@@ -32,7 +32,7 @@ void sflow_eta::wetdrydeep(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
     const int nj = p->jmax;
     const int *const flag = p->flagslice4, *const wet = p->wet;
     int *const deep = p->deep;
-    const double *const wl = WL.V;
+    const double *const wl = WL.data();
     const bool shore = (p->A221==0);
     const bool jd = (p->j_dir==1);
     
@@ -69,7 +69,7 @@ void sflow_eta::wetdrydeep(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
     
     {
     const int *const flag1 = p->flagslice1, *const flag2 = p->flagslice2;
-    int *const deep1 = b->deep1.V, *const deep2 = b->deep2.V;
+    int *const deep1 = b->deep1.data(), *const deep2 = b->deep2.data();
     const int ie = p->knox - p->ulast;
     const int je = p->knoy - p->vlast;
     

@@ -51,7 +51,7 @@ void sixdof_obj_cfd::update_trimesh_3D(lexer *p, fdm *a, ghostcell *pgc, bool fi
     // run time at every stage (OF1 in current); the level set is the same to the bit.
     if(fb_unchanged(p,a,pgc))
     {
-        std::copy(fbc_v.begin(),fbc_v.end(),a->fb.V);
+        std::copy(fbc_v.begin(),fbc_v.end(),a->fb.data());
         return;
     }
 
@@ -110,7 +110,7 @@ void sixdof_obj_cfd::fb_store(lexer *p, fdm *a)
         fbc_tri[c++] = t[q][e];
     }
     
-    fbc_v.assign(a->fb.V, a->fb.V + p->imax*p->jmax*p->kmax);
+    fbc_v.assign(a->fb.data(), a->fb.data() + p->imax*p->jmax*p->kmax);
     fbc_a = a;
 }
 

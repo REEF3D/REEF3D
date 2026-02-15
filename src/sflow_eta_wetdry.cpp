@@ -53,8 +53,8 @@ void sflow_eta::wetdry(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
     const int nj = p->jmax;
     const int *const flag = p->flagslice4;
     int *const wet = p->wet;
-    double *const eta = b->eta.V, *const wl = WL.V;
-    const double *const depth = b->depth.V;
+    double *const eta = b->eta.data(), *const wl = WL.data();
+    const double *const depth = b->depth.data();
     const double wdc = wd_criterion;
     
     for(int ii=0; ii<p->knox; ++ii)
@@ -209,9 +209,9 @@ void sflow_eta::wetdry(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
     // also: face wet flags (used by the turbulence model) and the water depth for the other modules
     {
     const int *const flag1 = p->flagslice1, *const flag2 = p->flagslice2;
-    double *const U = b->U.V, *const V = b->V.V, *const W = b->W.V, *const UH = b->UH.V, *const VH = b->VH.V, *const WH = b->WH.V;
-    double *const hp = b->hp.V;
-    int *const wet1 = b->wet1.V, *const wet2 = b->wet2.V;
+    double *const U = b->U.data(), *const V = b->V.data(), *const W = b->W.data(), *const UH = b->UH.data(), *const VH = b->VH.data(), *const WH = b->WH.data();
+    double *const hp = b->hp.data();
+    int *const wet1 = b->wet1.data(), *const wet2 = b->wet2.data();
     const int ie = p->knox - p->ulast;
     const int je = p->knoy - p->vlast;
     

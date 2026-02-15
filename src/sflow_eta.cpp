@@ -85,8 +85,8 @@ void sflow_eta::update(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *pflow, slice 
     {
     const int nj = p->jmax;
     const int *const flag = p->flagslice4, *const wet = p->wet;
-    const double *const FEx = b->FEx.V, *const FEy = b->FEy.V;
-    double *const Kv = K.V;
+    const double *const FEx = b->FEx.data(), *const FEy = b->FEy.data();
+    double *const Kv = K.data();
     
     for(int ii=0; ii<p->knox; ++ii)
     {
@@ -144,8 +144,8 @@ void sflow_eta::update(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *pflow, slice 
     // eta + boundary conditions
     {
     const int *const flag = p->flagslice4;
-    const double *const w0 = WL0.V, *const ws = WLs.V, *const Kv = K.V, *const depth = b->depth.V;
-    double *const wo = WLout.V, *const eta = b->eta.V;
+    const double *const w0 = WL0.data(), *const ws = WLs.data(), *const Kv = K.data(), *const depth = b->depth.data();
+    double *const wo = WLout.data(), *const eta = b->eta.data();
     
     for(int ii=0; ii<p->knox; ++ii)
     {
@@ -170,8 +170,8 @@ void sflow_eta::update(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *pflow, slice 
     
     {
     const int *const flag = p->flagslice4;
-    const double *const depth = b->depth.V, *const eta = b->eta.V;
-    double *const wo = WLout.V;
+    const double *const depth = b->depth.data(), *const eta = b->eta.data();
+    double *const wo = WLout.data();
     
     for(int ii=0; ii<p->knox; ++ii)
     {
@@ -202,8 +202,8 @@ void sflow_eta::positivity_limit(lexer *p, fdm2D *b, ghostcell *pgc, slice &WLs)
     {
     const int nj = p->jmax;
     const int *const flag = p->flagslice4;
-    const double *const FEx = b->FEx.V, *const FEy = b->FEy.V, *const wls = WLs.V;
-    double *const Kv = K.V;
+    const double *const FEx = b->FEx.data(), *const FEy = b->FEy.data(), *const wls = WLs.data();
+    double *const Kv = K.data();
     const double wdc = wd_criterion;
     
     for(int ii=0; ii<p->knox; ++ii)
@@ -261,8 +261,8 @@ void sflow_eta::positivity_limit(lexer *p, fdm2D *b, ghostcell *pgc, slice &WLs)
     {
     const int nj = p->jmax;
     const int *const flag1 = p->flagslice1, *const flag2 = p->flagslice2;
-    const double *const Kv = K.V;
-    double *const FEx = b->FEx.V, *const FEy = b->FEy.V;
+    const double *const Kv = K.data();
+    double *const FEx = b->FEx.data(), *const FEy = b->FEy.data();
     const int ie = p->knox - p->ulast;
     const int je = p->knoy - p->vlast;
     

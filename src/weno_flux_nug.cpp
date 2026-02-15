@@ -172,7 +172,7 @@ double weno_flux_nug::aij(lexer* p,fdm* a,field& b,int ipol, field& uvel, field&
 
         const long sI = (long)p->jmax*p->kmax, sJ = p->kmax;
         const long q = IJK;
-        const double *const B = b.V + q;
+        const double *const B = b.data() + q;
         const long nk = q%sJ;       // place in the line
         const long np = q%sI;       // place in the plane
 
@@ -327,56 +327,56 @@ double weno_flux_nug::fz(lexer *p,fdm *a, field& b, field& wvel, int ipol, doubl
 
 void weno_flux_nug::iqmin(lexer *p, field& f, field& uvel, int ipol)
 {	
-	q1 = f.V[Im2JK];
-	q2 = f.V[Im1JK];
-	q3 = f.V[IJK];
-	q4 = f.V[Ip1JK];
-	q5 = f.V[Ip2JK];
+	q1 = f(i-2,j,k);
+	q2 = f(i-1,j,k);
+	q3 = f(i,j,k);
+	q4 = f(i+1,j,k);
+	q5 = f(i+2,j,k);
 }
 
 void weno_flux_nug::jqmin(lexer *p, field& f, field& vvel, int ipol)
 {
-	q1 = f.V[IJm2K];
-	q2 = f.V[IJm1K];
-	q3 = f.V[IJK];
-	q4 = f.V[IJp1K];
-	q5 = f.V[IJp2K];
+	q1 = f(i,j-2,k);
+	q2 = f(i,j-1,k);
+	q3 = f(i,j,k);
+	q4 = f(i,j+1,k);
+	q5 = f(i,j+2,k);
 }
 
 void weno_flux_nug::kqmin(lexer *p, field& f, field& wvel, int ipol)
 {
-	q1 = f.V[IJKm2];
-	q2 = f.V[IJKm1];
-	q3 = f.V[IJK];
-	q4 = f.V[IJKp1];
-	q5 = f.V[IJKp2];
+	q1 = f(i,j,k-2);
+	q2 = f(i,j,k-1);
+	q3 = f(i,j,k);
+	q4 = f(i,j,k+1);
+	q5 = f(i,j,k+2);
 }
 
 void weno_flux_nug::iqmax(lexer *p, field& f, field& uvel, int ipol)
 {
-    q1 = f.V[Im1JK];
-	q2 = f.V[IJK];
-	q3 = f.V[Ip1JK];
-	q4 = f.V[Ip2JK];
-	q5 = f.V[Ip3JK];
+    q1 = f(i-1,j,k);
+	q2 = f(i,j,k);
+	q3 = f(i+1,j,k);
+	q4 = f(i+2,j,k);
+	q5 = f(i+3,j,k);
 }
 
 void weno_flux_nug::jqmax(lexer *p, field& f, field& vvel, int ipol)
 {
-	q1 = f.V[IJm1K];
-	q2 = f.V[IJK];
-	q3 = f.V[IJp1K];
-	q4 = f.V[IJp2K];
-	q5 = f.V[IJp3K];
+	q1 = f(i,j-1,k);
+	q2 = f(i,j,k);
+	q3 = f(i,j+1,k);
+	q4 = f(i,j+2,k);
+	q5 = f(i,j+3,k);
 }
 
 void weno_flux_nug::kqmax(lexer *p, field& f, field& wvel, int ipol)
 {
-	q1 = f.V[IJKm1];
-	q2 = f.V[IJK];
-	q3 = f.V[IJKp1];
-	q4 = f.V[IJKp2];
-	q5 = f.V[IJKp3];
+	q1 = f(i,j,k-1);
+	q2 = f(i,j,k);
+	q3 = f(i,j,k+1);
+	q4 = f(i,j,k+2);
+	q5 = f(i,j,k+3);
 }
 
 

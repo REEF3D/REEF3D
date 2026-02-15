@@ -71,6 +71,10 @@ public:
 #endif
     inline T& operator[](int n) noexcept {return V[n];};
 
+    T *data() noexcept {return V;}
+    const T *data() const noexcept {return V;}
+
+protected:
     T *V;
 
 private:

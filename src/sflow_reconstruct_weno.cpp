@@ -228,7 +228,7 @@ void sflow_reconstruct_weno::reconstruct_x(lexer* p, ghostcell *pgc, fdm2D*, sli
     for(int ii=0; ii<ie; ++ii)
     {
     const int q0 = (ii - p->imin)*nj - p->jmin;   // IJ of (ii,0)
-    const double *const r3 = f.V + q0;
+    const double *const r3 = f.data() + q0;
     const double *const r1 = r3 - 2*nj, *const r2 = r3 - nj, *const r4 = r3 + nj, *const r5 = r3 + 2*nj, *const r6 = r3 + 3*nj;
     const int ip = ii + marge;
 
@@ -243,8 +243,8 @@ void sflow_reconstruct_weno::reconstruct_x(lexer* p, ghostcell *pgc, fdm2D*, sli
     sflow_weno_row_x<0>(ny,r1,r2,r3,r4,r5,r6,L,R,isfx,cfx,qfx,ip,ps,ep,ct);
 
     const int *const flag = p->flagslice1 + q0;
-    double *const ws = fs.V + q0;
-    double *const wn = fn.V + q0;
+    double *const ws = fs.data() + q0;
+    double *const wn = fn.data() + q0;
 
         if(!drs)
         {
@@ -324,7 +324,7 @@ void sflow_reconstruct_weno::reconstruct_y(lexer* p, ghostcell *pgc, fdm2D*, sli
     for(int ii=0; ii<p->knox; ++ii)
     {
     const int q0 = (ii - p->imin)*nj - p->jmin;   // IJ of (ii,0)
-    const double *const r = f.V + q0;
+    const double *const r = f.data() + q0;
 
     if(wtype==1)
     sflow_weno_row_y<1>(je,ny,r,L,R,yt,ps,ep,ct);
@@ -337,8 +337,8 @@ void sflow_reconstruct_weno::reconstruct_y(lexer* p, ghostcell *pgc, fdm2D*, sli
     sflow_weno_row_y<0>(je,ny,r,L,R,yt,ps,ep,ct);
 
     const int *const flag = p->flagslice2 + q0;
-    double *const we = fe.V + q0;
-    double *const ww = fw.V + q0;
+    double *const we = fe.data() + q0;
+    double *const ww = fw.data() + q0;
 
         if(!drs)
         {
@@ -471,12 +471,12 @@ void sflow_reconstruct_weno::reconstruct_WL(lexer* p, ghostcell *pgc, fdm2D *b)
 {
     // water level  
     const int nj = p->jmax;
-    const double *const depth = b->depth.V;
+    const double *const depth = b->depth.data();
     const double a244 = p->A244;
     const int *const flag1 = p->flagslice1, *const flag2 = p->flagslice2;
     const int ie = p->knox - p->ulast;
     const int je = p->knoy - p->vlast;
-    double *const dfx = b->dfx.V, *const dfy = b->dfy.V;
+    double *const dfx = b->dfx.data(), *const dfy = b->dfy.data();
     
     // face depths below the still water level
     for(int ii=0; ii<ie; ++ii)
@@ -502,8 +502,8 @@ void sflow_reconstruct_weno::reconstruct_WL(lexer* p, ghostcell *pgc, fdm2D *b)
     
     // face water depths
     {
-    const double *const es = b->ETAs.V, *const en = b->ETAn.V;
-    double *const Ds = b->Ds.V, *const Dn = b->Dn.V;
+    const double *const es = b->ETAs.data(), *const en = b->ETAn.data();
+    double *const Ds = b->Ds.data(), *const Dn = b->Dn.data();
     
     for(int ii=0; ii<ie; ++ii)
     {
@@ -519,8 +519,8 @@ void sflow_reconstruct_weno::reconstruct_WL(lexer* p, ghostcell *pgc, fdm2D *b)
     }
     
     {
-    const double *const ee = b->ETAe.V, *const ew = b->ETAw.V;
-    double *const De = b->De.V, *const Dw = b->Dw.V;
+    const double *const ee = b->ETAe.data(), *const ew = b->ETAw.data();
+    double *const De = b->De.data(), *const Dw = b->Dw.data();
     
     for(int ii=0; ii<p->knox; ++ii)
     {

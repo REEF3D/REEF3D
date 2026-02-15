@@ -453,8 +453,8 @@ void sflow_amr::nh_apply(int kx, int ky)
         {
         const signed char *act = G.act->data();
         const int *row = G.row->data();
-        const double *xv = x.V;
-        double *yv = y.V;
+        const double *xv = x.data();
+        double *yv = y.data();
         const int nj = q->jmax;
 
         for(int ii=i0; ii<=i1; ++ii)
@@ -527,7 +527,7 @@ double sflow_amr::nh_dot(int ka, int kb)
         else    { i0=EXT; i1=EXT+P[g]->nx-1; j0=EY; j1=EY+P[g]->ny-1; }
 
         const signed char *act = G.act->data();
-        const double *av = a.V, *bw = bv.V;
+        const double *av = a.data(), *bw = bv.data();
 
         for(int ii=i0; ii<=i1; ++ii)
         for(int jj=j0; jj<=j1; ++jj)
@@ -768,8 +768,8 @@ void sflow_amr::nh_rows(F fn)
 
         double *v[NVEC];
         for(int k=0; k<NVEC; ++k)
-        v[k] = nh_vec(g,k).V;
-        double *pr = nh_vec(g,-1).V;
+        v[k] = nh_vec(g,k).data();
+        double *pr = nh_vec(g,-1).data();
         const signed char *act = G.act->data();
 
         for(int ii=i0; ii<=i1; ++ii)
@@ -886,7 +886,7 @@ void sflow_amr::nh_core(lexer *p)
         for(int k=0; k<MIN(nv,(int)NVEC); ++k)
         {
             slice &v = nh_vec(g,k);
-            std::fill(v.V,v.V+(size_t)q->imax*q->jmax,0.0);
+            std::fill(v.data(),v.data()+(size_t)q->imax*q->jmax,0.0);
         }
     }
 

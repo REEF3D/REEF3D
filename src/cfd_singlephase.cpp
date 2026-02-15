@@ -40,8 +40,8 @@ cfd_singlephase::cfd_singlephase(lexer *p) : km1(p), km2(p), km3(p), pid(p,p->F4
         const int size = p->imax*p->jmax*p->kmax;
         for(int n=0; n<size; ++n)
         {
-            pid.V[n] = -2.0;
-            pa.V[n] = 0.0;
+            pid.data()[n] = -2.0;
+            pa.data()[n] = 0.0;
         }
         pic_gfm_air_field(p,&pa);
     }
@@ -220,9 +220,9 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
         continue;
         // the colour by the global index, the same on every decomposition
         cells[(i+p->origin_i+j+p->origin_j+k+p->origin_k)&1].push_back(q);
-        umax = std::max(umax,std::max(fabs(u.V[q]),fabs(w.V[q])));
+        umax = std::max(umax,std::max(fabs(u.data()[q]),fabs(w.data()[q])));
         if(y)
-        umax = std::max(umax,fabs(v.V[q]));
+        umax = std::max(umax,fabs(v.data()[q]));
     }
 
     int any = (cells[0].size()+cells[1].size())>0 ? 1 : 0;
@@ -235,7 +235,7 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     return;
 
     for(int n=0; n<size; ++n)
-    bq.V[n] = 0.0;
+    bq.data()[n] = 0.0;
 
     auto ijk = [&](int q, int &i, int &j, int &k)
     {
@@ -243,7 +243,7 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
         j = (q%si)/sj + p->jmin;
         k = q%sj + p->kmin;
     };
-    auto qv = [&](int qn) { return (lay[qn]>=1 && lay[qn]<=nl) ? bq.V[qn] : 0.0; };
+    auto qv = [&](int qn) { return (lay[qn]>=1 && lay[qn]<=nl) ? bq.data()[qn] : 0.0; };
 
     const double tol = 1.0e-7*umax + 1.0e-12;
     const double om = 1.6;
@@ -278,14 +278,14 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
                 if(diag<=0.0)
                 continue;
 
-                double d = (u.V[q]-u.V[q-si])/p->DXN[i+marge] + (w.V[q]-w.V[q-1])/p->DZN[k+marge];
+                double d = (u.data()[q]-u.data()[q-si])/p->DXN[i+marge] + (w.data()[q]-w.data()[q-1])/p->DZN[k+marge];
                 if(y)
-                d += (v.V[q]-v.V[q-sj])/p->DYN[j+marge];
+                d += (v.data()[q]-v.data()[q-sj])/p->DYN[j+marge];
 
                 // off - diag q = div
-                const double r = off - diag*bq.V[q] - d;
+                const double r = off - diag*bq.data()[q] - d;
                 res = std::max(res,fabs(r)*p->DXN[i+marge]);
-                bq.V[q] += om*r/diag;
+                bq.data()[q] += om*r/diag;
             }
 
             if(!patch)
@@ -324,7 +324,7 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
             if(pass==0)
             dmax = std::max(dmax,fabs(d));
             else
-            f.V[q] -= d;
+            f.data()[q] -= d;
         };
         for(int i=ib; i<p->knox; ++i)
         for(int j=(y ? ib : 0); j<p->knoy; ++j)
@@ -366,7 +366,7 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
     if(c==1 && p->j_dir==0)
     {
         for(int n=0; n<size; ++n)
-        dst.V[n] = 0.0;
+        dst.data()[n] = 0.0;
         return;
     }
 
@@ -413,7 +413,7 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
                 if(!known[g1])
                 return;
 
-                sum += dst.V[g1];
+                sum += dst.data()[g1];
                 ++cnt;
             };
 
@@ -427,7 +427,7 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
 
             if(cnt>0)
             {
-            dst.V[f] = sum/double(cnt);
+            dst.data()[f] = sum/double(cnt);
             next[f] = 1;
             }
         }
@@ -435,12 +435,12 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
         known.swap(next);
 
         for(int n=0; n<size; ++n)
-        km.V[n] = known[n] ? 1.0 : 0.0;
+        km.data()[n] = known[n] ? 1.0 : 0.0;
 
         pgc->gcparax(p,km,c+1);
 
         for(int n=0; n<size; ++n)
-        known[n] = km.V[n]>0.5 ? 1 : 0;
+        known[n] = km.data()[n]>0.5 ? 1 : 0;
 
         if(c==0)
         pgc->start1(p,dst,10);
@@ -455,7 +455,7 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
     if(!known[cell_index(p,i,j,k)])
-    dst.V[cell_index(p,i,j,k)] = 0.0;
+    dst.data()[cell_index(p,i,j,k)] = 0.0;
 
     if(c==0)
     pgc->start1(p,dst,10);
@@ -472,7 +472,7 @@ void cfd_singlephase::ext_begin(lexer *p, fdm *a, int c)
     field &km = marks(c);
     const int size = p->imax*p->jmax*p->kmax;
     for(int n=0; n<size; ++n)
-    km.V[n] = 1.0;
+    km.data()[n] = 1.0;
 
     if(c==1 && p->j_dir==0)
     return;
@@ -494,9 +494,9 @@ void cfd_singlephase::ext_begin(lexer *p, fdm *a, int c)
         const double wl = pic_gfm_wet41_level(p);
         const bool water = (f0>=wl && p->flag4[q0]>0) || (f1>=wl && p->flag4[q1]>0);
         if(inner)
-        km.V[q0] = water ? 1.0 : 0.0;
+        km.data()[q0] = water ? 1.0 : 0.0;
         else
-        km.V[q0] = (water || (p->flag4[q0]>0 && p->flag4[q1]>0)) ? 1.0 : 0.0;
+        km.data()[q0] = (water || (p->flag4[q0]>0 && p->flag4[q1]>0)) ? 1.0 : 0.0;
     }
 }
 
@@ -526,7 +526,7 @@ void cfd_singlephase::ext_margin(lexer *p, fdm *a, field &dst, int c)
         continue;
         if(a->phi(i,j,k)>=wl || a->phi(i+di,j+dj,k+dk)>=wl)
         continue;
-        dst.V[q0] = km.V[q0];
+        dst.data()[q0] = km.data()[q0];
     }
 }
 
@@ -544,7 +544,7 @@ void cfd_singlephase::ext_layer(lexer *p, field &dst, int c)
     for(int k=0; k<p->knoz; ++k)
     {
         const int f = cell_index(p,i,j,k);
-        if(km.V[f]>0.5)
+        if(km.data()[f]>0.5)
         continue;
 
         double sum=0.0;
@@ -552,9 +552,9 @@ void cfd_singlephase::ext_layer(lexer *p, field &dst, int c)
         auto add = [&](int si, int sj, int sk)
         {
             const int g1 = cell_index(p,i+si,j+sj,k+sk);
-            if(km.V[g1]<=0.5)
+            if(km.data()[g1]<=0.5)
             return;
-            sum += dst.V[g1];
+            sum += dst.data()[g1];
             ++cnt;
         };
         add(-1,0,0); add(1,0,0);
@@ -570,8 +570,8 @@ void cfd_singlephase::ext_layer(lexer *p, field &dst, int c)
 
     for(const auto &q : set)
     {
-        dst.V[q.first] = q.second;
-        km.V[q.first] = 1.0;
+        dst.data()[q.first] = q.second;
+        km.data()[q.first] = 1.0;
     }
 }
 

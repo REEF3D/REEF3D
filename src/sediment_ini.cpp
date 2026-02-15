@@ -186,7 +186,7 @@ void sediment_f::ini_parameters(lexer *p, ghostcell *pgc)
     
     // exchange velocity of the suspended load with the bed before the first suspended solve
     for(int n=0; n<p->imax*p->jmax; ++n)
-    s->wsx.V[n] = s->ws;
+    s->wsx.data()[n] = s->ws;
 }
 
 void sediment_f::ini_guard(lexer *p, ghostcell *pgc)

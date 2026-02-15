@@ -359,7 +359,7 @@ void CPM::susp_load(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s, int q)
     const long long N = (long long)p->imax*p->jmax*p->kmax;
     
     for(long long m=0;m<N;++m)
-    a->conc.V[m] = mxC[q]->V[m];
+    a->conc.data()[m] = mxC[q]->data()[m];
     
     s->ws = mx_ws[q];
     
@@ -374,7 +374,7 @@ void CPM::susp_store(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s, int q)
     const long long N = (long long)p->imax*p->jmax*p->kmax;
     
     for(long long m=0;m<N;++m)
-    mxC[q]->V[m] = a->conc.V[m];
+    mxC[q]->data()[m] = a->conc.data()[m];
     
     slice4 &Sr = *mxSr[q];
     
@@ -403,9 +403,9 @@ void CPM::susp_total(lexer *p, fdm *a, ghostcell *pgc)
         double c=0.0;
         
         for(size_t q=0;q<mxC.size();++q)
-        c += mxC[q]->V[m];
+        c += mxC[q]->data()[m];
         
-        a->conc.V[m] = c;
+        a->conc.data()[m] = c;
     }
     
     blMc_ok=1;

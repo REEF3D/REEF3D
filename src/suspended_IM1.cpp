@@ -123,8 +123,8 @@ void suspended_IM1::fill_facevel(lexer *p, fdm *a)
     
     for(long long m=0;m<N;++m)
     {
-        uvel.V[m] = a->u.V[m];
-        vvel.V[m] = a->v.V[m];
+        uvel.data()[m] = a->u.data()[m];
+        vvel.data()[m] = a->v.data()[m];
     }
     
     LOOP

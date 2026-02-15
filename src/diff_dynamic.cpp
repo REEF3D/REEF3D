@@ -49,7 +49,7 @@ void diff_dynamic::update(lexer *p, fdm *a)
     // every cell of the arrays, ghost and solid cells included: rho and nu are set there by the
     // fluid update and its ghost-cell update
     for(int n=0; n<size; ++n)
-    mu->V[n] = a->ro.V[n]*(a->visc.V[n] + a->eddyv.V[n]);
+    mu->data()[n] = a->ro.data()[n]*(a->visc.data()[n] + a->eddyv.data()[n]);
 }
 
 field& diff_dynamic::visc(fdm *a)

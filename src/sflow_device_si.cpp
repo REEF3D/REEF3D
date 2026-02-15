@@ -144,16 +144,16 @@ void sflow_device::si_push(lexer *p,fdm2D *b)
     for(long q=0;q<N;++q)
     {
         const double dd=get(SFA_DEP,q);
-        double eta=b->eta.V[q];
+        double eta=b->eta.data()[q];
 
-        if(eta + b->depth.V[q] <= p->A244 + 1.0e-6)
+        if(eta + b->depth.data()[q] <= p->A244 + 1.0e-6)
         eta=-dd;
 
         set(SFA_ETA0,q,eta);
         set(SFA_EL0,q,two ? eta - get(SFA_ETA0,q) : 0.0);
         set(SFA_ETA1,q,get(SFA_ETA0,q));
         set(SFA_EL1,q,get(SFA_EL0,q));
-        set(SIA_KS,q,std::max(b->ks.V[q],0.0));
+        set(SIA_KS,q,std::max(b->ks.data()[q],0.0));
     }
 
     if(nh)

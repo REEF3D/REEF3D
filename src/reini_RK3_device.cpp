@@ -410,7 +410,7 @@ bool reini_RK3::device_start(lexer *p, fdm *a, ghostcell *pgc, field &f, const u
     for(j=0;j<p->knoy;++j)
     {
         k=0;
-        const double *src=f.V+(IJK);
+        const double *src=f.data()+(IJK);
         float *dst=F+lay.q(ox+i,oy+j,oz);
         for(int n=0;n<nz;++n)
         dst[n]=(float)src[n];
@@ -431,9 +431,9 @@ bool reini_RK3::device_start(lexer *p, fdm *a, ghostcell *pgc, field &f, const u
             const long q=lay.q(ox+i,oy+j,oz), c=IJK;
             for(int n=0;n<nz;++n)
             {
-                F[q+n]=(float)f.V[c+n];
-                F1[q+n]=(float)frk1.V[c+n];
-                F2[q+n]=(float)frk2.V[c+n];
+                F[q+n]=(float)f.data()[c+n];
+                F1[q+n]=(float)frk1.data()[c+n];
+                F2[q+n]=(float)frk2.data()[c+n];
             }
         }
     }
@@ -483,7 +483,7 @@ bool reini_RK3::device_start(lexer *p, fdm *a, ghostcell *pgc, field &f, const u
     for(j=0;j<p->knoy;++j)
     {
         k=0;
-        double *dst=f.V+(IJK);
+        double *dst=f.data()+(IJK);
         const float *src=F+lay.q(ox+i,oy+j,oz);
         for(int n=0;n<nz;++n)
         dst[n]+=(double)src[n]-(double)(float)dst[n];

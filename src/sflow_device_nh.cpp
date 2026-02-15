@@ -93,9 +93,9 @@ void sflow_device::nh_push(lexer *p,fdm2D *b)
 {
     for(long q=0;q<N;++q)
     {
-        const double P0=b->press.V[q]/p->W1;
+        const double P0=b->press.data()[q]/p->W1;
 
-        set(NHA_WH,q,b->WH.V[q]);
+        set(NHA_WH,q,b->WH.data()[q]);
         set(NHA_P,q,P0);
         set(NHA_PO,q,P0);
     }

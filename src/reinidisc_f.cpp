@@ -38,7 +38,7 @@ reinidisc_f::~reinidisc_f()
 void reinidisc_f::start(lexer *p, fdm *a, ghostcell *pgc, field &f, field &L, int ipol)
 {	
     BASELOOP
-    L.V[IJK] = 0.0;
+    L(i,j,k) = 0.0;
     
 	if(ipol==5)
     LOOP
@@ -53,7 +53,7 @@ void reinidisc_f::start_mask(lexer *p, fdm *a, ghostcell *pgc, field &f, field &
 {
     BASELOOP
     {
-        L.V[IJK] = 0.0;
+        L.data()[IJK] = 0.0;
 
         if(m[IJK])
         disc(p,a,pgc,f,L);
@@ -66,7 +66,7 @@ void reinidisc_f::start_box(lexer *p, fdm *a, ghostcell *pgc, field &f, field &L
     for(j=b[2]; j<b[3]; ++j)
     for(k=b[4]; k<b[5]; ++k)
     {
-        L.V[IJK] = 0.0;
+        L.data()[IJK] = 0.0;
 
         if(p->flag4[IJK]>0)
         disc(p,a,pgc,f,L);
@@ -79,27 +79,27 @@ void reinidisc_f::stage(lexer *p, fdm *a, ghostcell *pgc, field &f0, field &fs, 
     BASELOOP
     {
         const double Lv = (m==nullptr || m[IJK]) ? lval(p,a,fs) : 0.0;
-        fo.V[IJK] = f0.V[IJK] + dt.V[IJK]*Lv;
+        fo.data()[IJK] = f0.data()[IJK] + dt.data()[IJK]*Lv;
     }
 
     if(s==1)
     BASELOOP
     {
         const double Lv = (m==nullptr || m[IJK]) ? lval(p,a,fs) : 0.0;
-        fo.V[IJK] = 0.75*f0.V[IJK] + 0.25*fs.V[IJK] + 0.25*dt.V[IJK]*Lv;
+        fo.data()[IJK] = 0.75*f0.data()[IJK] + 0.25*fs.data()[IJK] + 0.25*dt.data()[IJK]*Lv;
     }
 
     if(s==2)
     BASELOOP
     {
         const double Lv = (m==nullptr || m[IJK]) ? lval(p,a,fs) : 0.0;
-        fo.V[IJK] = (1.0/3.0)*f0.V[IJK] + (2.0/3.0)*fs.V[IJK] + (2.0/3.0)*dt.V[IJK]*Lv;
+        fo.data()[IJK] = (1.0/3.0)*f0.data()[IJK] + (2.0/3.0)*fs.data()[IJK] + (2.0/3.0)*dt.data()[IJK]*Lv;
     }
 }
 
 void reinidisc_f::disc(lexer *p, fdm *a, ghostcell *pgc, field &f, field &L)
 {
-    L.V[IJK] = lval(p,a,f);
+    L.data()[IJK] = lval(p,a,f);
 }
 
 namespace
@@ -144,7 +144,7 @@ inline __attribute__((always_inline)) double dir5(const double *const F, const l
 double reinidisc_f::lval(lexer *p, fdm *a, field &f)
 {
     const long sI = (long)p->jmax*p->kmax, sJ = p->kmax;
-    const double *const F = f.V + (IJK);
+    const double *const F = f.data() + (IJK);
 
     if(fixed_interface)
     if(!((F[0]>=0.0 && F[sI]>=0.0 && F[-sI]>=0.0 && F[sJ]>=0.0 && F[-sJ]>=0.0 && F[1]>=0.0 && F[-1]>=0.0)

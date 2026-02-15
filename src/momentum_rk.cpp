@@ -453,7 +453,7 @@ void momentum_rk::amr_twoproj_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *
         if(pgod!=nullptr)
         {
             const size_t nn = size_t(p->imax)*p->jmax*p->kmax;
-            std::copy(a->phi.V, a->phi.V + nn, frk1->V);
+            std::copy(a->phi.data(), a->phi.data() + nn, frk1->data());
 
             pgod->consistent_set(nullptr,0.5*p->dt);
         }
@@ -586,9 +586,9 @@ void momentum_rk::amr_step_begin(lexer *p, fdm *a, ghostcell *pgc)
     if(stages==1)
     {
     const size_t nn = size_t(p->imax)*p->jmax*p->kmax;
-    std::copy(a->u.V, a->u.V + nn, urk1.V);
-    std::copy(a->v.V, a->v.V + nn, vrk1.V);
-    std::copy(a->w.V, a->w.V + nn, wrk1.V);
+    std::copy(a->u.data(), a->u.data() + nn, urk1.data());
+    std::copy(a->v.data(), a->v.data() + nn, vrk1.data());
+    std::copy(a->w.data(), a->w.data() + nn, wrk1.data());
     }
 
     if(stages==3 || twoproj)
@@ -614,7 +614,7 @@ void momentum_rk::amr_ls_transport(lexer *p, fdm *a, ghostcell *pgc, int s)
     // from it
     if(keepold)
     {
-    std::copy(a->phi.V, a->phi.V + size_t(p->imax)*p->jmax*p->kmax, frk1->V);
+    std::copy(a->phi.data(), a->phi.data() + size_t(p->imax)*p->jmax*p->kmax, frk1->data());
     phiold_valid = 1.0;
     }
 
@@ -695,9 +695,9 @@ void momentum_rk::amr_forcing(lexer *p, fdm *a, ghostcell *pgc, sixdof *p6dof, i
 // CPM on the mesh refinement
 void momentum_rk::amr_solid_forcing(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w, double alpha)
 {
-    std::fill(fx.V, fx.V + p->imax*p->jmax*p->kmax, 0.0);
-    std::fill(fy.V, fy.V + p->imax*p->jmax*p->kmax, 0.0);
-    std::fill(fz.V, fz.V + p->imax*p->jmax*p->kmax, 0.0);
+    std::fill(fx.data(), fx.data() + p->imax*p->jmax*p->kmax, 0.0);
+    std::fill(fy.data(), fy.data() + p->imax*p->jmax*p->kmax, 0.0);
+    std::fill(fz.data(), fz.data() + p->imax*p->jmax*p->kmax, 0.0);
 
     pgc->solid_forcing(p,a,alpha,u,v,w,fx,fy,fz);
 
@@ -783,7 +783,7 @@ void momentum_rk::ls_rk_begin(lexer *p, fdm *a)
     // of the mesh refinement start here and do not pass amr_ls_transport)
     if(keepold)
     {
-    std::copy(a->phi.V, a->phi.V + size_t(p->imax)*p->jmax*p->kmax, frk1->V);
+    std::copy(a->phi.data(), a->phi.data() + size_t(p->imax)*p->jmax*p->kmax, frk1->data());
     phiold_valid = 1.0;
     }
 
@@ -1295,7 +1295,7 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     // does not remove it, and it grows with the distance the interface moves in a step (N 47). Without
     // it (the first step, a new patch of the mesh refinement) the current level set.
     const bool pold = (pgold && phiold_valid>0.5);
-    auto pswap = [&](){ if(pold) std::swap(a->phi.V,frk1->V); };
+    auto pswap = [&](){ if(pold) std::swap(a->phi.data(),frk1->data()); };
 
     if(c==0)
     {
@@ -1395,7 +1395,7 @@ void momentum_rk::convection_start(lexer *p, fdm *a, int c, field &f, field &U, 
     if(ppic!=nullptr && ppic->flip())
     {
         field &F = FGH(a,c);
-        csave.assign(F.V, F.V + size_t(p->imax)*p->jmax*p->kmax);
+        csave.assign(F.data(), F.data() + size_t(p->imax)*p->jmax*p->kmax);
         pconvec->start(p,a,f,c+1,U,V,W);
         ppic->mask_convection(p,a,c,csave.data(),F);
         return;

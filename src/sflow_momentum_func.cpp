@@ -306,9 +306,9 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     // (used for Du/Dt in the quadratic pressure)
     {
     const int *const flag = p->flagslice4;
-    const double *const wl = b->WL.V, *const uh = b->UH.V, *const vh = b->VH.V, *const u = b->U.V, *const v = b->V.V;
-    const double *const eta = b->eta.V;
-    double *const un = Un.V, *const vn = Vn.V, *const es = etaS.V;
+    const double *const wl = b->WL.data(), *const uh = b->UH.data(), *const vh = b->VH.data(), *const u = b->U.data(), *const v = b->V.data();
+    const double *const eta = b->eta.data();
+    double *const un = Un.data(), *const vn = Vn.data(), *const es = etaS.data();
     const double a244 = p->A244;
     
     for(int ii=0; ii<p->knox; ++ii)
@@ -400,10 +400,10 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     
     {
     const int *const flag = p->flagslice4;
-    const double *const uh = b->UH.V, *const vh = b->VH.V, *const wh = b->WH.V;
-    const double *const F = b->F.V, *const G = b->G.V, *const H = b->H.V;
-    const double *const ud = UHDIFF.V, *const vd = VHDIFF.V, *const wd = WHDIFF.V, *const fr = fric.V;
-    double *const uo = UHo.V, *const vo = VHo.V, *const wo = WHo.V;
+    const double *const uh = b->UH.data(), *const vh = b->VH.data(), *const wh = b->WH.data();
+    const double *const F = b->F.data(), *const G = b->G.data(), *const H = b->H.data();
+    const double *const ud = UHDIFF.data(), *const vd = VHDIFF.data(), *const wd = WHDIFF.data(), *const fr = fric.data();
+    double *const uo = UHo.data(), *const vo = VHo.data(), *const wo = WHo.data();
     const double dt = p->dt;
     const bool rough = (p->A218==1);
     
@@ -751,9 +751,9 @@ void sflow_momentum_func::velcalc(lexer *p, fdm2D *b, ghostcell *pgc, slice &UH,
     {
     const int nj = p->jmax;
     const int *const flag = p->flagslice4, *const wet = p->wet;
-    const double *const wl = WL.V;
-    double *const uh = UH.V, *const vh = VH.V, *const wh = WH.V;
-    double *const U = b->U.V, *const V = b->V.V, *const W = b->W.V;
+    const double *const wl = WL.data();
+    double *const uh = UH.data(), *const vh = VH.data(), *const wh = WH.data();
+    double *const U = b->U.data(), *const V = b->V.data(), *const W = b->W.data();
     const double a531 = p->A531, a232 = p->A232, a244 = p->A244;
     const bool edge = (p->B60>=1);
     
@@ -1053,9 +1053,9 @@ void sflow_momentum_func::ghostcells(lexer *p, fdm2D *b, ghostcell *pgc, slice &
     // physical boundaries: conserved variables from the ghost velocities and water depth
     // (flat indices: the cells of all slices of the grid share one layout)
     const int sx = p->jmax;
-    double *eta = b->eta.V, *dep = b->depth.V, *U = b->U.V, *V = b->V.V, *W = b->W.V;
-    double *wl = WL.V, *uh = UH.V, *vh = VH.V, *wh = WH.V;
-    double *mx = b->MX.V, *my = b->MY.V;
+    double *eta = b->eta.data(), *dep = b->depth.data(), *U = b->U.data(), *V = b->V.data(), *W = b->W.data();
+    double *wl = WL.data(), *uh = UH.data(), *vh = VH.data(), *wh = WH.data();
+    double *mx = b->MX.data(), *my = b->MY.data();
     const bool ysk = gcsl_yskip(p);     // (one cell in y: the y sides skipped, gcsl_yskip.h)
     GCSL4LOOP
     {
@@ -1148,8 +1148,8 @@ void sflow_momentum_func::face_velocities(lexer *p, fdm2D *b, ghostcell *pgc, sl
     {
     const int nj = p->jmax;
     const int *const wet = p->wet, *const flag1 = p->flagslice1, *const flag2 = p->flagslice2, *const flag4 = p->flagslice4;
-    const double *const U = b->U.V, *const V = b->V.V, *const W = b->W.V, *const wl = WL.V;
-    double *const P = b->P.V, *const Q = b->Q.V, *const hx = b->hx.V, *const hy = b->hy.V, *const ws = b->ws.V;
+    const double *const U = b->U.data(), *const V = b->V.data(), *const W = b->W.data(), *const wl = WL.data();
+    double *const P = b->P.data(), *const Q = b->Q.data(), *const hx = b->hx.data(), *const hy = b->hy.data(), *const ws = b->ws.data();
     const int ie = p->knox - p->ulast;
     const int je = p->knoy - p->vlast;
     
