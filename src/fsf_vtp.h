@@ -24,8 +24,8 @@ Author: Hans Bihs
 #define FSF_VTP_H_
 
 #include"increment.h"
-#include"fieldint5.h"
-#include"field5.h"
+#include"fieldint4.h"
+#include"field4.h"
 #include"vtp3D.h"
 #include<memory>
 
@@ -61,9 +61,9 @@ private:
     const double zero,interfac;
     double epsi;
 
-    fieldint5 vertice, nodeflag;
+    fieldint4 vertice, nodeflag;
     std::shared_ptr<plic_distance> pplicd;  // VOF-PLIC (F 80 4): the surface of the PLIC planes
-    field5 eta;
+    field4 eta;
 
     void print(lexer*,fdm*);
     void pvtp(lexer*,int);
