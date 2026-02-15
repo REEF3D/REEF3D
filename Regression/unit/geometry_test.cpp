@@ -56,8 +56,8 @@ struct testgrid : public grid
         imax = knox+2*margin;
         jmax = knoy+2*margin;
 
-        xn.resize(knox+1+4*m); xp=dxn=dxp=xn;
-        yn.resize(knoy+1+4*m); yp=dyn=dyp=yn;
+        xn.resize(knox+1+2*m); xp=dxn=dxp=xn;
+        yn.resize(knoy+1+2*m); yp=dyn=dyp=yn;
         for(int i=-m; i<knox+1+m; ++i) xn[i+m] = fx(i);
         for(int j=-m; j<knoy+1+m; ++j) yn[j+m] = fy(j);
         for(int i=-m; i<knox+m; ++i) { xp[i+m] = 0.5*(xn[i+m]+xn[i+m+1]); dxn[i+m] = xn[i+m+1]-xn[i+m]; }
