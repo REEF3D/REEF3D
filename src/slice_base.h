@@ -48,6 +48,8 @@ public:
     {
         if(allocate)
         ckid = ckpt_registry::add(p,'S',std::is_same<T,int>::value,V.data());
+
+        cache_addressing();
     }
 
     slice_base(const slice_base&) = delete;
@@ -60,6 +62,9 @@ public:
         ckpt_registry::remove(ckid);
     }
 
+    /// Width of the cached stride; see field_base::stride_t for why.
+    using stride_t = long;
+
 #ifdef NHF_KCHECK
     // check build (nhf_kcheck.h): a row outside the slice is reported with the address of the caller
     __attribute__((noinline)) T& operator()(int ii, int jj) noexcept
@@ -69,7 +74,8 @@ public:
         return V[(ii-imin)*jmax + (jj-jmin)];
     }
 #else
-    inline T& operator()(int ii, int jj) noexcept {return V[(ii-imin)*jmax + (jj-jmin)];};
+    inline T &operator()(int ii, int jj) noexcept {return m_base[ii*m_js + jj];}
+    inline const T &operator()(int ii, int jj) const noexcept {return m_base[ii*m_js + jj];}
 #endif
 
     T *data() noexcept {return V.data();}
@@ -83,10 +89,30 @@ public:
     const T *end() const noexcept {return V.data()+V.size();}
 
 protected:
+    /*!
+     * @brief Precomputes the folded addressing used by the derived operator().
+     *
+     * 2D counterpart of field_base::cache_addressing — see there for the
+     * rationale. Here
+     *
+     *   V[(ii-imin)*jmax + (jj-jmin)] == m_base[ii*m_js + jj]
+     *
+     * Must be called after anything that reseats V.
+     */
+    void cache_addressing() noexcept
+    {
+        m_js   = jmax;
+        m_base = V.data() - static_cast<long>(imin)*jmax - jmin;
+    }
+
     std::vector<T,lazy_zero_alloc<T>> V;
 
 private:
-    const int imin,jmin,jmax;
+    T       *m_base = nullptr; ///< origin-folded base: m_base[ii*m_js + jj]
+    stride_t m_js   = 0;       ///< i-stride (jmax)
+
+    const int imin,jmin;
+    const stride_t jmax; ///< i-stride; stride_t like m_js, which it seeds
 
     unsigned long long ckid = 0;    // checkpoints (ckpt_registry.h)
 };
