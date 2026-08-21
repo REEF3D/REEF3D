@@ -25,12 +25,12 @@ Author: Alexander Hanke
 
 #include "lexer.h"
 #include "ckpt_registry.h"
-#include <type_traits>
-#include <cstdlib>
-#include <new>
 #ifdef NHF_KCHECK
-#include"nhf_kcheck.h"
+#include "nhf_kcheck.h"
 #endif
+
+#include <new>
+#include <type_traits>
 
 template<typename T>
 class slice_base
@@ -38,29 +38,25 @@ class slice_base
 public:
     // the zeros of a new slice from calloc: its pages take memory only when written (a slice an option never uses
     // costs nothing)
-    slice_base(lexer* p) : imin(p->imin), imax(p->imax), jmin(p->jmin), jmax(p->jmax)
+    slice_base(lexer *p, bool allocate=true) : imin(p->imin), imax(p->imax), jmin(p->jmin), jmax(p->jmax)
     {
-        V = zeros();
+        V = allocate ? zeros() : nullptr;
+        if(allocate)
         ckid = ckpt_registry::add(p,'S',std::is_same<T,int>::value,V);
-    }
-    // on = false: the slice of an option that is not used; no array (V = nullptr), not in the checkpoints
-    slice_base(lexer* p, bool on) : imin(p->imin), imax(p->imax), jmin(p->jmin), jmax(p->jmax)
-    {
-        V = on ? zeros() : nullptr;
-        if(on)
-        ckid = ckpt_registry::add(p,'S',std::is_same<T,int>::value,V);
-    }
-    virtual ~slice_base()
-    {
-        ckpt_registry::remove(ckid);
-        free(V);
-        V = nullptr;
     }
 
     slice_base(const slice_base&) = delete;
-    slice_base& operator=(const slice_base&) = delete;
+    slice_base &operator=(const slice_base&) = delete;
     slice_base(slice_base&&) = delete;
-    slice_base& operator=(slice_base&&) = delete;
+    slice_base &operator=(slice_base&&) = delete;
+
+    virtual ~slice_base()
+    {
+        ckpt_registry::remove(ckid);
+
+        free(V);
+        V = nullptr;
+    }
 
 #ifdef NHF_KCHECK
     // check build (nhf_kcheck.h): a row outside the slice is reported with the address of the caller
@@ -76,8 +72,9 @@ public:
     inline T& operator[](int n) noexcept {return V[n];};
 
     T *V;
-protected:
-    T* zeros() const
+
+private:
+    T *zeros() const
     {
         T *v = static_cast<T*>(calloc(size_t(imax)*size_t(jmax),sizeof(T)));
         if(v==nullptr)
@@ -86,6 +83,7 @@ protected:
     }
 
     const int imin,imax,jmin,jmax;
+
     unsigned long long ckid = 0;    // checkpoints (ckpt_registry.h)
 };
 
