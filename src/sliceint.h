@@ -29,7 +29,7 @@ class sliceint : public slice_base<int>
 {
 public:
     explicit sliceint(lexer *p, bool allocate=true) : slice_base<int>(p,allocate) {}
-    virtual ~sliceint() = default;
+    ~sliceint() override;
 };
 
 #endif

@@ -29,7 +29,7 @@ class field3 final : public field
 {
 public:
     explicit field3(lexer *p, bool allocate=true) : field(p,allocate) {}
-    virtual ~field3() = default;
+    ~field3() override;
 };
 
 #endif

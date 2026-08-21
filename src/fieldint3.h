@@ -29,7 +29,7 @@ class fieldint3 final : public fieldint
 {
 public:
     explicit fieldint3(lexer *p, bool allocate=true) : fieldint(p,allocate) {}
-    virtual ~fieldint3() = default;
+    ~fieldint3() override;
 };
 
 #endif

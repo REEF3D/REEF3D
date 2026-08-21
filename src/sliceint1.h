@@ -30,7 +30,7 @@ class sliceint1 final : public sliceint
 {
 public:
     explicit sliceint1(lexer *p, bool allocate=true) : sliceint(p,allocate) {}
-    virtual ~sliceint1() = default;
+    ~sliceint1() override;
 };
 
 #endif

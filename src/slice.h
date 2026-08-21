@@ -29,7 +29,7 @@ class slice : public slice_base<double>
 {
 public:
     explicit slice(lexer *p, bool allocate=true) : slice_base<double>(p,allocate) {}
-    virtual ~slice() = default;
+    ~slice() override;
 };
 
 #endif
