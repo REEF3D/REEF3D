@@ -25,6 +25,7 @@ Author: Alexander Hanke
 
 #include "lexer.h"
 #include "ckpt_registry.h"
+#include "lazy_zero_alloc.h"
 #ifdef NHF_KCHECK
 #include "nhf_kcheck.h"
 #endif
@@ -32,19 +33,21 @@ Author: Alexander Hanke
 #include <cstddef>
 #include <new>
 #include <type_traits>
+#include <vector>
 
 template<typename T>
 class slice_base
 {
 public:
-    // the zeros of a new slice from calloc: its pages take memory only when written (a slice an option never uses
-    // costs nothing)
-    explicit slice_base(lexer *p, bool allocate=true) : imin(p->imin), jmin(p->jmin), jmax(p->jmax),
-        m_size(allocate ? static_cast<std::size_t>(p->imax)*jmax : 0)
+    // the zeros of a new slice from calloc (lazy_zero_alloc.h): its pages take memory only when written (a slice an
+    // option never uses costs nothing); no T{} here, it would write them
+    explicit slice_base(lexer *p, bool allocate=true) :
+        V(allocate ? static_cast<std::size_t>(p->imax)*static_cast<std::size_t>(p->jmax) : 0),
+        imin(p->imin), jmin(p->jmin),
+        jmax(p->jmax)
     {
-        V = allocate ? zeros() : nullptr;
         if(allocate)
-        ckid = ckpt_registry::add(p,'S',std::is_same<T,int>::value,V);
+        ckid = ckpt_registry::add(p,'S',std::is_same<T,int>::value,V.data());
     }
 
     slice_base(const slice_base&) = delete;
@@ -55,9 +58,6 @@ public:
     virtual ~slice_base()
     {
         ckpt_registry::remove(ckid);
-
-        free(V);
-        V = nullptr;
     }
 
 #ifdef NHF_KCHECK
@@ -72,30 +72,21 @@ public:
     inline T& operator()(int ii, int jj) noexcept {return V[(ii-imin)*jmax + (jj-jmin)];};
 #endif
 
-    T *data() noexcept {return V;}
-    const T *data() const noexcept {return V;}
+    T *data() noexcept {return V.data();}
+    const T *data() const noexcept {return V.data();}
 
     // whole array including ghost cells
-    std::size_t size() const noexcept {return m_size;}
-    T *begin() noexcept {return V;}
-    const T *begin() const noexcept {return V;}
-    T *end() noexcept {return V+m_size;}
-    const T *end() const noexcept {return V+m_size;}
+    std::size_t size() const noexcept {return V.size();}
+    T *begin() noexcept {return V.data();}
+    const T *begin() const noexcept {return V.data();}
+    T *end() noexcept {return V.data()+V.size();}
+    const T *end() const noexcept {return V.data()+V.size();}
 
 protected:
-    T *V;
+    std::vector<T,lazy_zero_alloc<T>> V;
 
 private:
-    T *zeros() const
-    {
-        T *v = static_cast<T*>(calloc(m_size,sizeof(T)));
-        if(v==nullptr)
-        throw std::bad_alloc();
-        return v;
-    }
-
     const int imin,jmin,jmax;
-    const std::size_t m_size;
 
     unsigned long long ckid = 0;    // checkpoints (ckpt_registry.h)
 };
