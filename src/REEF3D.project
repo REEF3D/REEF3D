@@ -1441,6 +1441,7 @@
           <File Name="solid.h"/>
         </VirtualDirectory>
         <File Name="slice_base.h"/>
+        <File Name="lazy_zero_alloc.h"/>
         <VirtualDirectory Name="Sliceint">
           <File Name="sliceint.h"/>
           <File Name="sliceint1.h"/>

@@ -1294,7 +1294,7 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     // does not remove it, and it grows with the distance the interface moves in a step (N 47). Without
     // it (the first step, a new patch of the mesh refinement) the current level set.
     const bool pold = (pgold && phiold_valid>0.5);
-    auto pswap = [&](){ if(pold) std::swap(a->phi.data(),frk1->data()); };
+    auto pswap = [&](){ if(pold) a->phi.swap_storage(*frk1); };
 
     if(c==0)
     {
