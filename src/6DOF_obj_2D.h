@@ -68,7 +68,7 @@ protected:
     void time_preproc_2D(lexer*);
     
     slice4 press,lrk1,lrk2,K,dts,fs,Ls,Bs,Rxmin,Rxmax,Rymin,Rymax,draft;
-    sliceint5 cl,cr,fsio;
+    sliceint4 cl,cr,fsio;
 
 public:
     // SFLOW on a device (A 270) with the ship pressure (X 10 3, X 400 10): the level set, the draft and the pressure
