@@ -33,7 +33,6 @@ class sflow_roughness
 {
 
 public:
-
     virtual ~sflow_roughness() = default;
 
     // bed friction of a stage of the explicit integrators, implicit in the momentum: the factor 1/(1 + dt gamma) of
