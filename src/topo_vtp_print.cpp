@@ -89,7 +89,7 @@ void topo_vtp::print(lexer* p, fdm* a, ghostcell *pgc, sediment *psed)
     ++n;
     //---------------------------------------------
 
-    sprintf(name,"./REEF3D_CFD_Topo/REEF3D-CFD-Topo-%08i-%06i.vtp",num,p->mpirank+1);
+    snprintf(name,sizeof(name),"./REEF3D_CFD_Topo/REEF3D-CFD-Topo-%08i-%06i.vtp",num,p->mpirank+1);
 
     // the piece in memory: lagoon_surface::piece writes the file where it is wanted
     // (P 18 1: no file, so no folder, when the store takes it)

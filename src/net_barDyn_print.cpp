@@ -48,7 +48,7 @@ void net_barDyn::print(lexer *p)
     {
         char str[1000];
 
-        sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_Forces_%i.dat",nNet);
+        snprintf(str,sizeof(str),"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_Forces_%i.dat",nNet);
         ofstream header_out;
         output_folder_of(str);
         header_out.open(str, std::ofstream::out | std::ofstream::app);
@@ -62,7 +62,7 @@ void net_barDyn::print(lexer *p)
         for (int pp = 0; pp < p->X324; pp++)
         {
             char str[1000];
-            sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_%i_Point_Probe_%i.dat",nNet,pp+1);
+            snprintf(str,sizeof(str),"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_%i_Point_Probe_%i.dat",nNet,pp+1);
             ofstream header_out;
             output_folder_of(str);
             header_out.open(str, std::ofstream::out | std::ofstream::app);
@@ -125,7 +125,7 @@ void net_barDyn::print(lexer *p)
 
 		if(!(stored && p->P18==1))
 		{
-		sprintf(name,p->A10==5 ? "./REEF3D_NHFLOW_6DOF_Net/REEF3D-Net-%08i-%06i.vtk" : "./REEF3D_CFD_6DOF_Net/REEF3D-Net-%08i-%06i.vtk",nNet,num);
+		snprintf(name,sizeof(name),p->A10==5 ? "./REEF3D_NHFLOW_6DOF_Net/REEF3D-Net-%08i-%06i.vtk" : "./REEF3D_CFD_6DOF_Net/REEF3D-Net-%08i-%06i.vtk",nNet,num);
 
 
 		output_folder_of(name);  // the folder with the first file

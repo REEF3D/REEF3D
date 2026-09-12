@@ -39,13 +39,13 @@ void sixdof_obj::print_ini_vtp(lexer *p, ghostcell *pgc)
 
     // position
     if(p->A10==2)
-    sprintf(str,"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_position_%i.dat",n6DOF);
+    snprintf(str,sizeof(str),"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_position_%i.dat",n6DOF);
     
     if((p->A10==5||p->A10==3))
-    sprintf(str,(p->A10==3?"./REEF3D_FNPF_6DOF/REEF3D_6DOF_position_%i.dat":"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_position_%i.dat"),n6DOF);
+    snprintf(str,sizeof(str),(p->A10==3?"./REEF3D_FNPF_6DOF/REEF3D_6DOF_position_%i.dat":"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_position_%i.dat"),n6DOF);
     
     if(p->A10==6)
-    sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_position_%i.dat",n6DOF);
+    snprintf(str,sizeof(str),"./REEF3D_CFD_6DOF/REEF3D_6DOF_position_%i.dat",n6DOF);
 	
     output_folder_of(str);
     const bool printpos_new = reefckpt_open(printpos,str,p->I45);
@@ -61,13 +61,13 @@ void sixdof_obj::print_ini_vtp(lexer *p, ghostcell *pgc)
     
     // velocity
     if(p->A10==2)
-    sprintf(str,"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_velocity_%i.dat",n6DOF);
+    snprintf(str,sizeof(str),"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_velocity_%i.dat",n6DOF);
     
     if((p->A10==5||p->A10==3))
-    sprintf(str,(p->A10==3?"./REEF3D_FNPF_6DOF/REEF3D_6DOF_velocity_%i.dat":"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_velocity_%i.dat"),n6DOF);
+    snprintf(str,sizeof(str),(p->A10==3?"./REEF3D_FNPF_6DOF/REEF3D_6DOF_velocity_%i.dat":"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_velocity_%i.dat"),n6DOF);
     
     if(p->A10==6)
-    sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_velocity_%i.dat",n6DOF);
+    snprintf(str,sizeof(str),"./REEF3D_CFD_6DOF/REEF3D_6DOF_velocity_%i.dat",n6DOF);
 	
     output_folder_of(str);
     const bool printvel_new = reefckpt_open(printvel,str,p->I45);
@@ -82,13 +82,13 @@ void sixdof_obj::print_ini_vtp(lexer *p, ghostcell *pgc)
 
     // force
     if(p->A10==2)
-    sprintf(str,"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_forces_%i.dat",n6DOF);
+    snprintf(str,sizeof(str),"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_forces_%i.dat",n6DOF);
     
     if((p->A10==5||p->A10==3))
-    sprintf(str,(p->A10==3?"./REEF3D_FNPF_6DOF/REEF3D_6DOF_forces_%i.dat":"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_forces_%i.dat"),n6DOF);
+    snprintf(str,sizeof(str),(p->A10==3?"./REEF3D_FNPF_6DOF/REEF3D_6DOF_forces_%i.dat":"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_forces_%i.dat"),n6DOF);
     
     if(p->A10==6)
-    sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_forces_%i.dat",n6DOF);
+    snprintf(str,sizeof(str),"./REEF3D_CFD_6DOF/REEF3D_6DOF_forces_%i.dat",n6DOF);
 	
     output_folder_of(str);
     const bool printforce_new = reefckpt_open(printforce,str,p->I45);
@@ -125,13 +125,13 @@ void sixdof_obj::print_ini_stl(lexer *p, ghostcell *pgc)
     char str[1000];
     
     if(p->A10==2)
-    sprintf(str,"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_position_%i.dat",n6DOF);
+    snprintf(str,sizeof(str),"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_position_%i.dat",n6DOF);
     
     if((p->A10==5||p->A10==3))
-    sprintf(str,(p->A10==3?"./REEF3D_FNPF_6DOF/REEF3D_6DOF_position_%i.dat":"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_position_%i.dat"),n6DOF);
+    snprintf(str,sizeof(str),(p->A10==3?"./REEF3D_FNPF_6DOF/REEF3D_6DOF_position_%i.dat":"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_position_%i.dat"),n6DOF);
     
     if(p->A10==6)
-    sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_position_%i.dat",n6DOF);
+    snprintf(str,sizeof(str),"./REEF3D_CFD_6DOF/REEF3D_6DOF_position_%i.dat",n6DOF);
 	
     output_folder_of(str);
     if(reefckpt_open(print,str,p->I45))
@@ -141,13 +141,13 @@ void sixdof_obj::print_ini_stl(lexer *p, ghostcell *pgc)
 
 
     if(p->A10==2)
-    sprintf(str,"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_velocity_%i.dat",n6DOF);
+    snprintf(str,sizeof(str),"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_velocity_%i.dat",n6DOF);
     
     if((p->A10==5||p->A10==3))
-    sprintf(str,(p->A10==3?"./REEF3D_FNPF_6DOF/REEF3D_6DOF_velocity_%i.dat":"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_velocity_%i.dat"),n6DOF);
+    snprintf(str,sizeof(str),(p->A10==3?"./REEF3D_FNPF_6DOF/REEF3D_6DOF_velocity_%i.dat":"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_velocity_%i.dat"),n6DOF);
     
     if(p->A10==6)
-    sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_velocity_%i.dat",n6DOF);
+    snprintf(str,sizeof(str),"./REEF3D_CFD_6DOF/REEF3D_6DOF_velocity_%i.dat",n6DOF);
 	
     output_folder_of(str);
     if(reefckpt_open(print,str,p->I45))
@@ -157,13 +157,13 @@ void sixdof_obj::print_ini_stl(lexer *p, ghostcell *pgc)
 
     
     if(p->A10==2)
-    sprintf(str,"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_forces_%i.dat",n6DOF);
+    snprintf(str,sizeof(str),"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_forces_%i.dat",n6DOF);
     
     if((p->A10==5||p->A10==3))
-    sprintf(str,(p->A10==3?"./REEF3D_FNPF_6DOF/REEF3D_6DOF_forces_%i.dat":"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_forces_%i.dat"),n6DOF);
+    snprintf(str,sizeof(str),(p->A10==3?"./REEF3D_FNPF_6DOF/REEF3D_6DOF_forces_%i.dat":"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_forces_%i.dat"),n6DOF);
     
     if(p->A10==6)
-    sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_forces_%i.dat",n6DOF);
+    snprintf(str,sizeof(str),"./REEF3D_CFD_6DOF/REEF3D_6DOF_forces_%i.dat",n6DOF);
 	
     output_folder_of(str);
     if(reefckpt_open(print,str,p->I45))

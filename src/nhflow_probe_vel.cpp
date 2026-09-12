@@ -47,7 +47,7 @@ nhflow_probe_vel::nhflow_probe_vel(lexer *p, fdm_nhf *d) : probenum(p->P65)
 		// open file
 		for(n=0;n<probenum;++n)
 		{
-		sprintf(name,"./REEF3D_NHFLOW_ProbePoint/REEF3D-NHFLOW-Vel-Probe-%i.dat",n+1);
+		snprintf(name,sizeof(name),"./REEF3D_NHFLOW_ProbePoint/REEF3D-NHFLOW-Vel-Probe-%i.dat",n+1);
 		
 		output_folder_of(name);
 		pout[n].open(name);
