@@ -122,12 +122,12 @@ static inline __attribute__((always_inline)) void sflow_weno_row_x(const int n, 
                                const double *__restrict__ r2, const double *__restrict__ r3,
                                const double *__restrict__ r4, const double *__restrict__ r5,
                                const double *__restrict__ r6, double *__restrict__ L, double *__restrict__ R,
-                               double ****isf, double ***cf, double ****qf, const int ip,
+                               const weno_nug_func::isf_t *isf, const weno_nug_func::cf_t *cf, const weno_nug_func::qf_t *qf, const int ip,
                                const double psi, const double epsilon, const double ct)
 {
-    double **const is = isf[ip][1];
-    double **const q = qf[ip][1];
-    const double *const c = cf[ip][1];
+    const auto &is = isf[ip][1];
+    const auto &q = qf[ip][1];
+    const auto &c = cf[ip][1];
 
     const double a00=is[0][0], a01=is[0][1], a02=is[0][2], a10=is[1][0], a11=is[1][1], a12=is[1][2],
                  a20=is[2][0], a21=is[2][1], a22=is[2][2];
@@ -235,8 +235,7 @@ void sflow_reconstruct_weno::reconstruct_x(lexer* p, ghostcell *pgc, fdm2D*, sli
     if(wtype==1)
     sflow_weno_row_x<1>(ny,r1,r2,r3,r4,r5,r6,L,R,isfx,cfx,qfx,ip,ps,ep,ct);
 
-    else
-    if(wtype==2)
+    else if(wtype==2)
     sflow_weno_row_x<2>(ny,r1,r2,r3,r4,r5,r6,L,R,isfx,cfx,qfx,ip,ps,ep,ct);
 
     else
@@ -261,7 +260,7 @@ void sflow_reconstruct_weno::reconstruct_x(lexer* p, ghostcell *pgc, fdm2D*, sli
         // dry cells in the stencils of the two cells of the face (prepare)
         const unsigned char *const dl = drx.data() + q0;
         const unsigned char *const dr = dl + nj;
-        double **const qf = qfx[ip][1];
+        const auto &qf = qfx[ip][1];
 
         for(int jj=0; jj<ny; ++jj)
         if(flag[jj]>0)
@@ -357,7 +356,7 @@ void sflow_reconstruct_weno::reconstruct_y(lexer* p, ghostcell *pgc, fdm2D*, sli
         for(int jj=0; jj<je; ++jj)
         if(flag[jj]>0)
         {
-        double **const qf = qfy[jj+marge][1];
+            const auto &qf = qfy[jj+marge][1];
 
             if(dl[jj]==1)
             we[jj] = r[jj];

@@ -106,7 +106,8 @@ namespace
 // divided differences (iqmin_0, iqmax_0 and the like below).  st: the stride of the direction, D: the
 // spacings of the direction at the index of the cell.
 inline __attribute__((always_inline)) double hjd5(const double *const F, const long st, const double *const D, const double advec,
-                   double *const *const qf, const double *const cf, double *const *const isf,
+                   const std::array<std::array<double,2>,6> &qf, const std::array<double,6> &cf,
+                    const std::array<std::array<double,3>,6> &isf,
                    const double psi, const double epsilon, const int wtype, const double teno_ct)
 {
     if(advec>0.0)

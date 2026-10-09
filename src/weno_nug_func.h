@@ -27,6 +27,8 @@ Author: Hans Bihs
 #include "lexer.h"
 #include "field.h"
 #include "slice.h"
+#include <array>
+#include <vector>
 
 using namespace std;
 
@@ -96,7 +98,8 @@ static inline __attribute__((always_inline)) void weno_weights_zt(const int type
 // or divided differences (Hamilton-Jacobi).
 // qf, cf, isf: the tables at the index and staggering, e.g. qfx[IP][uf], cfx[IP][uf], isfx[IP][uf];
 // up: 0 the stencils of a positive velocity (rows 0..2 of the tables), 3 those of a negative one (rows 3..5)
-static inline __attribute__((always_inline)) double weno5_nug(double *const *const qf, const double *const cf, double *const *const isf, const int up,
+static inline __attribute__((always_inline)) double weno5_nug(const std::array<std::array<double,2>,6> &qf, const std::array<double,6> &cf,
+                  const std::array<std::array<double,3>,6> &isf, const int up,
                   const double q1, const double q2, const double q3, const double q4, const double q5,
                   const double psi, const double epsilon, const int wtype, const double teno_ct)
 {
@@ -107,7 +110,7 @@ static inline __attribute__((always_inline)) double weno5_nug(double *const *con
     const double dq43 = q4 - q3;
     const double dq54 = q5 - q4;
 
-    const double *const s1 = isf[up], *const s2 = isf[up+1], *const s3 = isf[up+2];
+    const auto &s1 = isf[up], &s2 = isf[up+1], &s3 = isf[up+2];
     const double is1 = s1[0]*dq54*dq54 + s1[1]*(dq54)*(dq34) + s1[2]*dq34*dq34;
     const double is2 = s2[0]*dq23*dq23 + s2[1]*(dq43)*(dq23) + s2[2]*dq43*dq43;
     const double is3 = s3[0]*dq12*dq12 + s3[1]*(dq32)*(dq12) + s3[2]*dq32*dq32;
@@ -149,7 +152,7 @@ class weno_nug_func : public increment
 public:
     weno_nug_func(lexer*);
     weno_nug_func(lexer*, int);   // own coefficient tables for the grid of this lexer
-    virtual ~weno_nug_func();
+    virtual ~weno_nug_func() = default;
 
     // qfx..isfz point into this instance's own_* vectors (or the shared statics): a copy
     // would keep pointing into the source object.
@@ -266,7 +269,7 @@ public:
         // same arithmetic as before; the shared sum is formed once and the
         // coefficient row is loaded once (the member stores in between kept
         // the compiler from doing either)
-        const double *const cf = cfx[IP][uf];
+        const auto &cf = cfx[IP][uf];
         const double c1 = cf[0], c2 = cf[1], c3 = cf[2];
 
         if(wtype!=0)
@@ -294,7 +297,7 @@ public:
         // same arithmetic as before; the shared sum is formed once and the
         // coefficient row is loaded once (the member stores in between kept
         // the compiler from doing either)
-        const double *const cf = cfx[IP][uf];
+        const auto &cf = cfx[IP][uf];
         const double c1 = cf[3], c2 = cf[4], c3 = cf[5];
 
         if(wtype!=0)
@@ -324,7 +327,7 @@ public:
         // same arithmetic as before; the shared sum is formed once and the
         // coefficient row is loaded once (the member stores in between kept
         // the compiler from doing either)
-        const double *const cf = cfy[JP][vf];
+        const auto &cf = cfy[JP][vf];
         const double c1 = cf[0], c2 = cf[1], c3 = cf[2];
 
         if(wtype!=0)
@@ -352,7 +355,7 @@ public:
         // same arithmetic as before; the shared sum is formed once and the
         // coefficient row is loaded once (the member stores in between kept
         // the compiler from doing either)
-        const double *const cf = cfy[JP][vf];
+        const auto &cf = cfy[JP][vf];
         const double c1 = cf[3], c2 = cf[4], c3 = cf[5];
 
         if(wtype!=0)
@@ -382,7 +385,7 @@ public:
         // same arithmetic as before; the shared sum is formed once and the
         // coefficient row is loaded once (the member stores in between kept
         // the compiler from doing either)
-        const double *const cf = cfz[KP][wf];
+        const auto &cf = cfz[KP][wf];
         const double c1 = cf[0], c2 = cf[1], c3 = cf[2];
 
         if(wtype!=0)
@@ -410,7 +413,7 @@ public:
         // same arithmetic as before; the shared sum is formed once and the
         // coefficient row is loaded once (the member stores in between kept
         // the compiler from doing either)
-        const double *const cf = cfz[KP][wf];
+        const auto &cf = cfz[KP][wf];
         const double c1 = cf[3], c2 = cf[4], c3 = cf[5];
 
         if(wtype!=0)
@@ -434,16 +437,26 @@ public:
         w3z = c3/(epsilon + a3*sum);
     }
 
+    // per-cell coefficient tables, indexed [cell][face/centre][row]...
+    using qf_t  = std::array<std::array<std::array<double, 2>, 6>, 2>;
+    using cf_t  = std::array<std::array<double, 6>, 2>;
+    using isf_t = std::array<std::array<std::array<double, 3>, 6>, 2>;
+
     // coefficient tables: by default shared by all instances (static storage, built
     // once for the rank grid); an instance built with weno_nug_func(p,1) owns tables
-    // for the grid of its own lexer (SFLOW AMR patches)
-    double ****qfx,****qfy,****qfz;
-    double ***cfx,***cfy,***cfz;
-    double ****isfx,****isfy,****isfz;
+    // for the grid of its own lexer (SFLOW AMR patches). The pointers are views into
+    // whichever storage this instance uses, so the hot loops index them unchanged.
+    qf_t  *qfx,*qfy,*qfz;
+    cf_t  *cfx,*cfy,*cfz;
+    isf_t *isfx,*isfy,*isfz;
 
-    static double ****s_qfx,****s_qfy,****s_qfz;
-    static double ***s_cfx,***s_cfy,***s_cfz;
-    static double ****s_isfx,****s_isfy,****s_isfz;
+    std::vector<qf_t>  own_qfx, own_qfy, own_qfz;
+    std::vector<cf_t>  own_cfx, own_cfy, own_cfz;
+    std::vector<isf_t> own_isfx, own_isfy, own_isfz;
+
+    static inline std::vector<qf_t>  s_qfx, s_qfy, s_qfz;
+    static inline std::vector<cf_t>  s_cfx, s_cfy, s_cfz;
+    static inline std::vector<isf_t> s_isfx, s_isfy, s_isfz;
 
     static inline lexer *s_lexer = nullptr;          // the lexer the shared tables were built for
     void own_ini(lexer*);
@@ -465,10 +478,6 @@ public:
     int uf,vf,wf;
 
     int wtype = 0;
-
-    int own_nx = 0, own_ny = 0, own_nz = 0;
-
-    bool own_tables = false;
 
 protected:
     inline void iqmin(field& f)

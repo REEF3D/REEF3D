@@ -135,7 +135,8 @@ namespace
 // The face value at the upper face of the cell at F in the direction of stride st for the face
 // velocity advec: fx, fy, fz below on local variables (weno5_nug of weno_nug_func.h), bitwise the same.
 inline __attribute__((always_inline)) double face5(const double *const F, const long st, const double advec,
-                    double *const *const qf, const double *const cf, double *const *const isf,
+                    const std::array<std::array<double,2>,6> &qf, const std::array<double,6> &cf,
+                    const std::array<std::array<double,3>,6> &isf,
                     const double psi, const double epsilon, const int wtype, const double teno_ct)
 {
     if(advec>0.0)

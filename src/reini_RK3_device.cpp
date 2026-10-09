@@ -325,9 +325,9 @@ void reini_RK3::device_setup(lexer *p, fdm *a, ghostcell *pgc)
         const int org[3]={p->origin_i,p->origin_j,p->origin_k};
         const int kn[3]={p->knox,p->knoy,p->knoz};
         const int gn[3]={p->gknox,p->gknoy,p->gknoz};
-        double ****qf[3]={prdisc_band->qfx,prdisc_band->qfy,prdisc_band->qfz};
-        double ***cf[3]={prdisc_band->cfx,prdisc_band->cfy,prdisc_band->cfz};
-        double ****isf[3]={prdisc_band->isfx,prdisc_band->isfy,prdisc_band->isfz};
+        weno_nug_func::qf_t *qf[3]={prdisc_band->qfx,prdisc_band->qfy,prdisc_band->qfz};
+        weno_nug_func::cf_t *cf[3]={prdisc_band->cfx,prdisc_band->cfy,prdisc_band->cfz};
+        weno_nug_func::isf_t *isf[3]={prdisc_band->isfx,prdisc_band->isfy,prdisc_band->isfz};
         const double *DP[3]={p->DXP,p->DYP,p->DZP};
         const double *DN[3]={p->DXN,p->DYN,p->DZN};
 
