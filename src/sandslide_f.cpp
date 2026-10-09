@@ -127,7 +127,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdh = tan(s->phi(i,j))*p->DXP[IM1];
         
         if(dh>maxdh && fabs(dh)<1.0e15)
-        if(p->DFBED[Im1J]>0 && SLIDE_NB(-1,0))
+        if(s->DFBED[Im1J]>0 && SLIDE_NB(-1,0))
 		{
             dh_corr = (dh-maxdh) + tan(p->S93*(PI/180.0))*p->DXP[IM1];
             
@@ -147,7 +147,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdh = tan(s->phi(i,j))*p->DXP[IP];
 		
         if(dh>maxdh && fabs(dh)<1.0e15)
-        if(p->DFBED[Ip1J]>0 && SLIDE_NB(1,0))
+        if(s->DFBED[Ip1J]>0 && SLIDE_NB(1,0))
 		{
 			dh_corr = (dh-maxdh) + tan(p->S93*(PI/180.0))*p->DXP[IP];
             
@@ -167,7 +167,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdh = tan(s->phi(i,j))*p->DYP[JM1];
         
         if(dh>maxdh && fabs(dh)<1.0e15)
-        if(p->DFBED[IJm1]>0 && SLIDE_NB(0,-1))
+        if(s->DFBED[IJm1]>0 && SLIDE_NB(0,-1))
 		{          
             dh_corr = (dh-maxdh) + tan(p->S93*(PI/180.0))*p->DYP[JM1];
             
@@ -187,7 +187,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdh = tan(s->phi(i,j))*p->DYP[JP];
         
         if(dh>maxdh && fabs(dh)<1.0e15)
-        if(p->DFBED[IJp1]>0 && SLIDE_NB(0,1))
+        if(s->DFBED[IJp1]>0 && SLIDE_NB(0,1))
 		{
             dh_corr = (dh-maxdh) + tan(p->S93*(PI/180.0))*p->DYP[JP];
             
@@ -208,7 +208,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdhs = tan(s->phi(i,j))*sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JM1]*p->DYP[JM1]);
 
         if(dh>maxdhs && fabs(dh)<1.0e15)
-        if(p->DFBED[Im1Jm1]>0 && SLIDE_NB(-1,-1))
+        if(s->DFBED[Im1Jm1]>0 && SLIDE_NB(-1,-1))
         {
             dh_corr = (dh-maxdhs) + tan(p->S93*(PI/180.0))*sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JM1]*p->DYP[JM1]);
             
@@ -229,7 +229,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdhs = tan(s->phi(i,j))*sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JP]*p->DYP[JP]);
         
         if(dh>maxdhs && fabs(dh)<1.0e15)
-        if(p->DFBED[Im1Jp1]>0 && SLIDE_NB(-1,1))
+        if(s->DFBED[Im1Jp1]>0 && SLIDE_NB(-1,1))
 		{   
             dh_corr = (dh-maxdhs) + tan(p->S93*(PI/180.0))*sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JP]*p->DYP[JP]);         
             
@@ -249,7 +249,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdhs = tan(s->phi(i,j))*sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JM1]*p->DYP[JM1]);
         
         if(dh>maxdhs && fabs(dh)<1.0e15)
-        if(p->DFBED[Ip1Jm1]>0 && SLIDE_NB(1,-1))
+        if(s->DFBED[Ip1Jm1]>0 && SLIDE_NB(1,-1))
 		{
             dh_corr = (dh-maxdhs) + tan(p->S93*(PI/180.0))*sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JM1]*p->DYP[JM1]);
             
@@ -269,7 +269,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdhs = tan(s->phi(i,j))*sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JP]*p->DYP[JP]);
 
         if(dh>maxdhs && fabs(dh)<1.0e15)
-        if(p->DFBED[Ip1Jp1]>0 && SLIDE_NB(1,1))
+        if(s->DFBED[Ip1Jp1]>0 && SLIDE_NB(1,1))
 		{   
             dh_corr = (dh-maxdhs) + tan(p->S93*(PI/180.0))*sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JP]*p->DYP[JP]);   
       
@@ -301,7 +301,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdh = tan(s->phi(i,j))*SLIDE_D(-1,0,p->DXP[IM1]);
         
         if(dh>maxdh && fabs(dh)<1.0e15)
-        if(p->DFBED[Im1J]>0 && SLIDE_NB(-1,0))
+        if(s->DFBED[Im1J]>0 && SLIDE_NB(-1,0))
 		{
             dh_corr = (dh-maxdh) + tan(p->S93*(PI/180.0))*SLIDE_D(-1,0,p->DXP[IM1]);
             
@@ -321,7 +321,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdh = tan(s->phi(i,j))*SLIDE_D(1,0,p->DXP[IP]);
 		
         if(dh>maxdh && fabs(dh)<1.0e15)
-        if(p->DFBED[Ip1J]>0 && SLIDE_NB(1,0))
+        if(s->DFBED[Ip1J]>0 && SLIDE_NB(1,0))
 		{
 			dh_corr = (dh-maxdh) + tan(p->S93*(PI/180.0))*SLIDE_D(1,0,p->DXP[IP]);
             
@@ -341,7 +341,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdh = tan(s->phi(i,j))*SLIDE_D(0,-1,p->DYP[JM1]);
         
         if(dh>maxdh && fabs(dh)<1.0e15)
-        if(p->DFBED[IJm1]>0 && SLIDE_NB(0,-1))
+        if(s->DFBED[IJm1]>0 && SLIDE_NB(0,-1))
 		{          
             dh_corr = (dh-maxdh) + tan(p->S93*(PI/180.0))*SLIDE_D(0,-1,p->DYP[JM1]);
             
@@ -361,7 +361,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdh = tan(s->phi(i,j))*SLIDE_D(0,1,p->DYP[JP]);
         
         if(dh>maxdh && fabs(dh)<1.0e15)
-        if(p->DFBED[IJp1]>0 && SLIDE_NB(0,1))
+        if(s->DFBED[IJp1]>0 && SLIDE_NB(0,1))
 		{
             dh_corr = (dh-maxdh) + tan(p->S93*(PI/180.0))*SLIDE_D(0,1,p->DYP[JP]);
             
@@ -382,7 +382,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdhs = tan(s->phi(i,j))*SLIDE_D(-1,-1,sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JM1]*p->DYP[JM1]));
 
         if(dh>maxdhs && fabs(dh)<1.0e15)
-        if(p->DFBED[Im1Jm1]>0 && SLIDE_NB(-1,-1))
+        if(s->DFBED[Im1Jm1]>0 && SLIDE_NB(-1,-1))
         {
             dh_corr = (dh-maxdhs) + tan(p->S93*(PI/180.0))*SLIDE_D(-1,-1,sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JM1]*p->DYP[JM1]));
             
@@ -403,7 +403,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdhs = tan(s->phi(i,j))*SLIDE_D(-1,1,sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JP]*p->DYP[JP]));
         
         if(dh>maxdhs && fabs(dh)<1.0e15)
-        if(p->DFBED[Im1Jp1]>0 && SLIDE_NB(-1,1))
+        if(s->DFBED[Im1Jp1]>0 && SLIDE_NB(-1,1))
 		{   
             dh_corr = (dh-maxdhs) + tan(p->S93*(PI/180.0))*SLIDE_D(-1,1,sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JP]*p->DYP[JP]));         
             
@@ -423,7 +423,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdhs = tan(s->phi(i,j))*SLIDE_D(1,-1,sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JM1]*p->DYP[JM1]));
         
         if(dh>maxdhs && fabs(dh)<1.0e15)
-        if(p->DFBED[Ip1Jm1]>0 && SLIDE_NB(1,-1))
+        if(s->DFBED[Ip1Jm1]>0 && SLIDE_NB(1,-1))
 		{
             dh_corr = (dh-maxdhs) + tan(p->S93*(PI/180.0))*SLIDE_D(1,-1,sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JM1]*p->DYP[JM1]));
             
@@ -443,7 +443,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         maxdhs = tan(s->phi(i,j))*SLIDE_D(1,1,sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JP]*p->DYP[JP]));
 
         if(dh>maxdhs && fabs(dh)<1.0e15)
-        if(p->DFBED[Ip1Jp1]>0 && SLIDE_NB(1,1))
+        if(s->DFBED[Ip1Jp1]>0 && SLIDE_NB(1,1))
 		{   
             dh_corr = (dh-maxdhs) + tan(p->S93*(PI/180.0))*SLIDE_D(1,1,sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JP]*p->DYP[JP]));   
       

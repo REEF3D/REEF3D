@@ -212,7 +212,7 @@ void sediment_exner::non_equillibrium_solve(lexer* p, ghostcell *pgc, sediment_f
         const int gi = i+di+p->origin_i;
         const int gj = j+dj+p->origin_j;
         
-        if(p->DFBED[nb]<0)
+        if(s->DFBED[nb]<0)
         return false;
         
         if(gi>=0 && gi<p->gknox && gj>=0 && gj<p->gknoy && p->flagslice4[nb]<0)
@@ -236,7 +236,7 @@ void sediment_exner::non_equillibrium_solve(lexer* p, ghostcell *pgc, sediment_f
             i = xrev?(p->knox-1-ii):ii;
             j = yrev?(p->knoy-1-jj):jj;
 
-            if(p->flagslice4[IJ]>0 && p->DFBED[IJ]>0 && lagfix(i,j)<=0.0)
+            if(p->flagslice4[IJ]>0 && s->DFBED[IJ]>0 && lagfix(i,j)<=0.0)
             {
             cx = cxn(i,j);
             cy = cyn(i,j);
@@ -437,7 +437,7 @@ void sediment_exner::non_equillibrium_solve_curv(lexer* p, ghostcell *pgc, sedim
         const int gi = i+di+p->origin_i;
         const int gj = j+dj+p->origin_j;
         
-        if(p->DFBED[nb]<0)
+        if(s->DFBED[nb]<0)
         return false;
         
         if(gi>=0 && gi<p->gknox && gj>=0 && gj<p->gknoy && p->flagslice4[nb]<0)
@@ -461,7 +461,7 @@ void sediment_exner::non_equillibrium_solve_curv(lexer* p, ghostcell *pgc, sedim
             i = xrev?(p->knox-1-ii):ii;
             j = yrev?(p->knoy-1-jj):jj;
 
-            if(p->flagslice4[IJ]>0 && p->DFBED[IJ]>0 && lagfix(i,j)<=0.0)
+            if(p->flagslice4[IJ]>0 && s->DFBED[IJ]>0 && lagfix(i,j)<=0.0)
             {
             cx = cxn(i,j);
             cy = cyn(i,j);
