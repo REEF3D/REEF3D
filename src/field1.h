@@ -28,7 +28,7 @@ Author: Hans Bihs
 class field1 final : public field
 {
 public:
-    field1(lexer* p, bool allocate=true) : field(p,allocate) {}
+    field1(lexer *p, bool allocate=true) : field(p,allocate) {}
     virtual ~field1() = default;
 };
 
