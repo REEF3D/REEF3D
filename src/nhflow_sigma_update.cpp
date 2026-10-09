@@ -96,18 +96,18 @@ void nhflow_sigma::sigma_update(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL)
     same = pgc->globalimin(same);
     
         if(same==1)
-        std::copy(dfilt.begin(),dfilt.end(),df.data());
+        std::copy(dfilt.begin(),dfilt.end(),df.begin());
         
         else
         {
-        dprev.assign(df.data(),df.data()+ns);
+        dprev.assign(df.begin(),df.end());
         dprev_bed = p->gcsldfbed4_count;
         
         filter_sg(p,pgc,df,sge);
     
         pgc->gcsl_start4(p,df,1);
         
-        dfilt.assign(df.data(),df.data()+ns);
+        dfilt.assign(df.begin(),df.end());
         }
     }
     

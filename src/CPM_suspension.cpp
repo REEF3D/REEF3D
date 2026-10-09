@@ -356,10 +356,7 @@ void CPM::susp_cbe_mixture(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
 // the concentration, settling velocity and erosion concentration of fraction q for its concentration step
 void CPM::susp_load(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s, int q)
 {
-    const long long N = (long long)p->imax*p->jmax*p->kmax;
-    
-    for(long long m=0;m<N;++m)
-    a->conc.data()[m] = mxC[q]->data()[m];
+    std::copy(mxC[q]->begin(), mxC[q]->end(), a->conc.begin());
     
     s->ws = mx_ws[q];
     
@@ -371,10 +368,7 @@ void CPM::susp_load(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s, int q)
 // after the concentration step of fraction q: its concentration, net exchange rate of its account, column mass
 void CPM::susp_store(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s, int q)
 {
-    const long long N = (long long)p->imax*p->jmax*p->kmax;
-    
-    for(long long m=0;m<N;++m)
-    mxC[q]->data()[m] = a->conc.data()[m];
+    std::copy(a->conc.begin(), a->conc.end(), mxC[q]->begin());
     
     slice4 &Sr = *mxSr[q];
     

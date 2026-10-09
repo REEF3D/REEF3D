@@ -38,11 +38,8 @@ sediment_fdm::sediment_fdm(lexer *p) : P(p),Q(p),
     dk = p->S20;
     pmix = nullptr;
     
-    for(int n=0; n<p->imax*p->jmax; ++n)
-    {
-    rbe.data()[n] = 1.0;
-    rbf.data()[n] = 1.0;
-    }
+    std::fill(rbe.begin(), rbe.end(), 1.0);
+    std::fill(rbf.begin(), rbf.end(), 1.0);
 
 }
 

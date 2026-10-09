@@ -3011,7 +3011,7 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     for(int m=0; m<s; ++m)
     {
         // with the ghost columns (from the neighbouring ranks)
-        std::copy(wa.data(), wa.data() + size_t(p->imax)*size_t(p->jmax), wb.data());
+        std::copy(wa.begin(), wa.end(), wb.begin());
 
         SLICELOOP4
         if(wb(i,j)<0.5)

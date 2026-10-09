@@ -350,14 +350,14 @@ void sflow_amr::si_nh_solve(lexer *p, ghostcell *pgc, rsi_result &res)
             {
                 if(pass==0)
                 {
-                c.r0.assign(m->nRm.data(),m->nRm.data()+na);
-                c.r0.insert(c.r0.end(),m->nRc.data(),m->nRc.data()+na);
+                c.r0.assign(m->nRm.begin(),m->nRm.end());
+                c.r0.insert(c.r0.end(),m->nRc.begin(),m->nRc.end());
                 }
 
                 else
                 {
-                std::copy(c.r0.begin(),c.r0.begin()+na,m->nRm.data());
-                std::copy(c.r0.begin()+na,c.r0.end(),m->nRc.data());
+                std::copy(c.r0.begin(),c.r0.begin()+na,m->nRm.begin());
+                std::copy(c.r0.begin()+na,c.r0.end(),m->nRc.begin());
                 }
             }
 
@@ -367,8 +367,8 @@ void sflow_amr::si_nh_solve(lexer *p, ghostcell *pgc, rsi_result &res)
                 {
                 // the interpolated correction of the level below on all cells of the patch (0 where the patch cell has
                 // no parent on this rank)
-                std::fill(m->nE.data(),m->nE.data()+na,0.0);
-                std::fill(m->nP.data(),m->nP.data()+na,0.0);
+                std::fill(m->nE.begin(),m->nE.end(),0.0);
+                std::fill(m->nP.begin(),m->nP.end(),0.0);
 
                 for(size_t k=0; k<c.tl.size(); k+=6)
                 {

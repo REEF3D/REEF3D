@@ -122,10 +122,7 @@ void CPM::mixture_ini(lexer *p)
         mxSr.push_back(new slice4(p));
         mxMc.push_back(new slice4(p));
         
-        const long long N = (long long)p->imax*p->jmax*p->kmax;
-        
-        for(long long m=0;m<N;++m)
-        mxC[q]->data()[m] = 0.0;
+        std::fill(mxC[q]->begin(), mxC[q]->end(), 0.0);
         
         for(int ii=-1;ii<p->knox+1;++ii)
         for(int jj=-1;jj<p->knoy+1;++jj)

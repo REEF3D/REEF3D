@@ -110,7 +110,7 @@ void sixdof_obj_cfd::fb_store(lexer *p, fdm *a)
         fbc_tri[c++] = t[q][e];
     }
     
-    fbc_v.assign(a->fb.data(), a->fb.data() + p->imax*p->jmax*p->kmax);
+    fbc_v.assign(a->fb.begin(), a->fb.end());
     fbc_a = a;
 }
 

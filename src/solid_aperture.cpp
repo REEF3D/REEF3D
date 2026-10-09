@@ -222,7 +222,7 @@ bool solid_distance(lexer *p, std::vector<double> &sd)
 
 void solid_aperture_update(lexer *p, fdm *a, ghostcell *pgc)
 {
-    if(p->D1!=2 || a->apx.data()==nullptr)
+    if(p->D1!=2 || a->apx.size()==0)
     return;
 
     const bool solids = p->solidread>0;
@@ -261,9 +261,9 @@ void solid_aperture_update(lexer *p, fdm *a, ghostcell *pgc)
     a->ap_done = true;
     a->ap_sum = sum;
 
-    std::fill(a->apx.data(), a->apx.data() + ncell, 1.0);
-    std::fill(a->apy.data(), a->apy.data() + ncell, 1.0);
-    std::fill(a->apz.data(), a->apz.data() + ncell, 1.0);
+    std::fill(a->apx.begin(), a->apx.end(), 1.0);
+    std::fill(a->apy.begin(), a->apy.end(), 1.0);
+    std::fill(a->apz.begin(), a->apz.end(), 1.0);
 
     if(!solids && !bed)
     return;
@@ -438,7 +438,7 @@ void solid_aperture_update(lexer *p, fdm *a, ghostcell *pgc)
 // for the dynamic part, exact for water at rest.  The cells deeper inside: 0.
 void solid_press_extend(lexer *p, fdm *a, ghostcell *pgc, field &press, int gcval)
 {
-    if(p->D1!=2 || a->apx.data()==nullptr || !a->ap_done)
+    if(p->D1!=2 || a->apx.size()==0 || !a->ap_done)
     return;
 
     int i,j,k;

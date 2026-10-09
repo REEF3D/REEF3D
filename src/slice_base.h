@@ -29,6 +29,7 @@ Author: Alexander Hanke
 #include "nhf_kcheck.h"
 #endif
 
+#include <cstddef>
 #include <new>
 #include <type_traits>
 
@@ -38,7 +39,8 @@ class slice_base
 public:
     // the zeros of a new slice from calloc: its pages take memory only when written (a slice an option never uses
     // costs nothing)
-    explicit slice_base(lexer *p, bool allocate=true) : imin(p->imin), imax(p->imax), jmin(p->jmin), jmax(p->jmax)
+    explicit slice_base(lexer *p, bool allocate=true) : imin(p->imin), jmin(p->jmin), jmax(p->jmax),
+        m_size(allocate ? static_cast<std::size_t>(p->imax)*jmax : 0)
     {
         V = allocate ? zeros() : nullptr;
         if(allocate)
@@ -74,19 +76,27 @@ public:
     T *data() noexcept {return V;}
     const T *data() const noexcept {return V;}
 
+    // whole array including ghost cells
+    std::size_t size() const noexcept {return m_size;}
+    T *begin() noexcept {return V;}
+    const T *begin() const noexcept {return V;}
+    T *end() noexcept {return V+m_size;}
+    const T *end() const noexcept {return V+m_size;}
+
 protected:
     T *V;
 
 private:
     T *zeros() const
     {
-        T *v = static_cast<T*>(calloc(size_t(imax)*size_t(jmax),sizeof(T)));
+        T *v = static_cast<T*>(calloc(m_size,sizeof(T)));
         if(v==nullptr)
         throw std::bad_alloc();
         return v;
     }
 
-    const int imin,imax,jmin,jmax;
+    const int imin,jmin,jmax;
+    const std::size_t m_size;
 
     unsigned long long ckid = 0;    // checkpoints (ckpt_registry.h)
 };
