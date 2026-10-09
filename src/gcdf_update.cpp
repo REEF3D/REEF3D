@@ -25,6 +25,48 @@ void gcbl_reset_all(lexer*);
 #include"lexer.h"
 #include"fdm.h"
 #include"fieldint4.h"
+#include"solid_aperture.h"
+#include"solid_closed.h"
+
+void ghostcell::set_DF(lexer *p, fdm *a)
+{
+    LOOP
+    {
+        int df = 1;
+
+        if(p->solidread>0 && a->solid(i,j,k)<0.0)
+            df = -1;
+        else if(p->toporead>0 && a->topo(i,j,k)<0.0)
+            df = -1;
+        else if(p->X10>0 && a->fb(i,j,k)<0.0)
+            df = -1;
+
+        p->DF[IJK] = df;
+    }
+
+    // D 1 2: the solids and the bed are walls of the pressure projection with the open fractions of
+    // the faces (solid_aperture.h).  A cell of a solid with an open face takes part in the flow: the
+    // solid is its cells with all faces closed, and a face is a wall where it is closed (below).
+    // With the centre of the cell as the criterion the implicit diffusion (D 22 1) set every face of
+    // a cell with its centre in the solid to 0, open or not: the fluid in the cut cells along a wall
+    // did not move, the free surface stayed behind in them (a film on a baffle, and a jet of 1.1 m/s
+    // beside it where the free surface fell with 0.5 m/s)
+    const bool walls = p->D1==2 && (p->solidread>0 || p->toporead>0);
+
+    // (a bed that is not a bed of the direct forcing keeps its flags)
+    auto other = [&](int ii, int jj, int kk) { return p->toporead>0 && p->topoforcing==0 && a->topo(ii,jj,kk)<0.0; };
+
+    if(walls)
+    {
+        solid_aperture_update(p,a,this);
+
+        LOOP
+        if(p->DF[IJK]<0 && !solid_cell_closed(p,a,i,j,k) && !(p->X10>0 && a->fb(i,j,k)<0.0) && !other(i,j,k))
+        p->DF[IJK]=1;
+    }
+
+    startintV(p,p->DF,1);
+}
 
 void ghostcell::gcdf_update(lexer *p, fdm *a)
 {
