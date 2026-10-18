@@ -315,7 +315,7 @@ void cfd_amr::pr_setup()
         for(int i=0; i<q->knox; ++i)
         for(int j=0; j<q->knoy; ++j)
         for(int k=0; k<q->knoz; ++k)
-        if(q->flag4[cell_index(q,i,j,k)]>0)
+        if(q->flag4(i,j,k)>0)
         row[cell_index(q,i,j,k)] = n++;
     };
 
@@ -1240,7 +1240,7 @@ void cfd_amr::pr_stencils()
             }
             if(cl[0]<-1 || cl[0]>qc->knox || cl[1]<-1 || cl[1]>qc->knoy || cl[2]<-1 || cl[2]>qc->knoz)
             return false;
-            return qc->flag4[cell_index(qc,cl[0],cl[1],cl[2])]>0;
+            return qc->flag4(cl[0],cl[1],cl[2])>0;
         };
 
         for(int t=0; t<3; ++t)
@@ -1644,7 +1644,7 @@ void cfd_amr::pr_hydro(int lsub)
         // densities as the grid has them: the local interface width (interface_width.h)
         auto rho = [&](double ph, double e) { const double H = heaviside(ph,e); return q->W1*H + q->W3*(1.0-H); };
         for(int k=k0; k<=MIN(kc+1,ktop); ++k)
-        if(q->flag4[cell_index(q,i,j,k)]<=0 && k<ktop)
+        if(q->flag4(i,j,k)<=0 && k<ktop)
         return false;
 
         const unsigned long long key = ((unsigned long long)(gg+1)<<50) | ((unsigned long long)(i+m)<<32) | ((unsigned long long)(j+m)<<14) | (unsigned long long)(ktop+m);   // (18 bits for i and j, 14 for k)
@@ -1696,7 +1696,7 @@ void cfd_amr::pr_hydro(int lsub)
 
         if(kc==ktop)
         {
-            if(q->flag4[cell_index(q,i,j,ktop)]<=0)
+            if(q->flag4(i,j,ktop)<=0)
             return false;
             val = c.hk[0] - g*rho(0.5*(phi(i,j,ktop-1)+phi(i,j,ktop)),interface_width_face(q,phi,i,j,ktop-1,0,0,1))*q->DZP[ktop-1+marge];
             return true;
@@ -1704,7 +1704,7 @@ void cfd_amr::pr_hydro(int lsub)
         while(c.kdone>kc && !c.bad)
         {
             const int k = c.kdone-1;
-            if(q->flag4[cell_index(q,i,j,k)]<=0)
+            if(q->flag4(i,j,k)<=0)
             {
                 c.bad = true;
                 break;

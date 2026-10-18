@@ -1081,7 +1081,7 @@ void nhflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
         for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
         for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
         for(int kk=pp->kmin; kk<pp->kmin+pp->kmax; ++kk)
-        if(pp->flag4[cidx(pp,ii,jj,kk)]>0)
+        if(pp->flag4(ii,jj,kk)>0)
         {
             d->POR[cidx(pp,ii,jj,kk)] = 1.0;
             d->RO[cidx(pp,ii,jj,kk)] = pp->W1;

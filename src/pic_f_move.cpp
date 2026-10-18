@@ -253,7 +253,7 @@ bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp)
     const int jj = p->j_dir==1 ? cell(p->YN,p->knoy,yp) : 0;
     const int kk = cell(p->ZN,p->knoz,zp);
 
-    if(p->flag4[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin]<0)
+    if(p->flag4(ii,jj,kk)<0)
     return true;
 
     if(p->solidread>0 && ipol(p,a->solid,4,xp,yp,zp)<0.0)

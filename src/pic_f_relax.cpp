@@ -96,7 +96,7 @@ void pic_f::zone_surface(lexer *p, fdm *a, ghostcell *pgc, std::vector<double> &
         for(int i=0; i<p->knox; ++i)
         for(int j=0; j<p->knoy; ++j)
         for(int k=0; k<p->knoz; ++k)
-        if(p->flag4[(i-p->imin)*p->jmax*p->kmax + (j-p->jmin)*p->kmax + k-p->kmin]>0 && a->topo(i,j,k)>=0.0)
+        if(p->flag4(i,j,k)>0 && a->topo(i,j,k)>=0.0)
         {
         const size_t g = size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j);
         zl[g] = std::min(zl[g], p->ZN[k+marge]);

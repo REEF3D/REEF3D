@@ -232,7 +232,7 @@ void fnpf_amr::theta_rows(fnpf_amr_patch &pc, slice &fs, double beta)
         T.colD(i,j) = 0.0;
 
         KLOOP
-        if(p->flag4[IJK]>0)
+        if(p->flag4(i,j,k)>0)
         {
             const int r = n;
             ++n;
@@ -366,7 +366,7 @@ void fnpf_amr::theta_solve(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f, int
             xmax = MAX(xmax,fabs(Fs));
 
             KLOOP
-            if(p->flag4[IJK]>0)
+            if(p->flag4(i,j,k)>0)
             {
                 dmax = MAX(dmax,fabs(c->Fi[FIJK]-T.fiold[FIJK]));
                 xmax = MAX(xmax,fabs(c->Fi[FIJK]));

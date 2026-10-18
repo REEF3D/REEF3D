@@ -68,7 +68,7 @@ inline bool column(lexer *p, int a, int b)
 inline bool cell(lexer *p, fdm_nhf *d, int a, int b, int c)
 {
     const int q = (a-p->imin)*p->jmax*p->kmax + (b-p->jmin)*p->kmax + c-p->kmin;
-    return p->flag4[q]>0 && !(d->SOLID[q]<0.0);   // SOLID: 0 everywhere without solids
+    return p->flag4(a,b,c)>0 && !(d->SOLID[q]<0.0);   // SOLID: 0 everywhere without solids
 }
 
 // the stencil i-2 .. i+2 of the cell (i,j,k)

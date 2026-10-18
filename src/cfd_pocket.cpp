@@ -109,7 +109,7 @@ void cfd_pocket_update(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, cfd_amr
     for(int i=0; i<p->knox; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
-    if(p->flag4[cell_index(p,i,j,k)]>0)
+    if(p->flag4(i,j,k)>0)
     G[0].cells.push_back({i,j,k});
 
     const std::vector<cfd_pocket_edge> E;

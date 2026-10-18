@@ -77,7 +77,7 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
 
     auto deep = [&](int ci, int cj, int ck)
     {
-        if(p->flag4[(ci-p->imin)*p->jmax*p->kmax + (cj-p->jmin)*p->kmax + ck-p->kmin]<0)
+        if(p->flag4(ci,cj,ck)<0)
         return false;
 
         const double h = p->j_dir==1 ? std::cbrt(p->DXN[ci+marge]*p->DYN[cj+marge]*p->DZN[ck+marge])

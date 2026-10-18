@@ -439,8 +439,8 @@ void CPM::stress_yield(lexer *p, ghostcell *pgc)
     auto dPdh = [&](int di, int dj, double &gx)
     {
         // horizontal derivative of Pov in direction (di,dj) at (i,j,k), one-sided at cells without load
-        bool okm = p->flag4[(i-di-p->imin)*p->jmax*p->kmax + (j-dj-p->jmin)*p->kmax + k-p->kmin]>0;
-        bool okp = p->flag4[(i+di-p->imin)*p->jmax*p->kmax + (j+dj-p->jmin)*p->kmax + k-p->kmin]>0;
+        bool okm = p->flag4(i-di,j-dj,k)>0;
+        bool okp = p->flag4(i+di,j+dj,k)>0;
         double h = di==1 ? p->DXN[IP] : p->DYN[JP];
         double pm = Pov(i-di,j-dj,k), pp = Pov(i+di,j+dj,k), pc = Pov(i,j,k);
         

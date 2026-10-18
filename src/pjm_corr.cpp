@@ -277,22 +277,22 @@ void pjm_corr::rhs(lexer *p, fdm* a, ghostcell *pgc, field &u, field &v, field &
     if(solid_walls(p))
     LOOP
     {
-        if(p->flag4[Ip1JK]>0 && solid_face_closed(p,a,i,j,k,1,0,0))
+        if(p->flag4(i+1,j,k)>0 && solid_face_closed(p,a,i,j,k,1,0,0))
         u(i,j,k) = 0.0;
-        if(p->flag4[Im1JK]>0 && solid_face_closed(p,a,i,j,k,-1,0,0))
+        if(p->flag4(i-1,j,k)>0 && solid_face_closed(p,a,i,j,k,-1,0,0))
         u(i-1,j,k) = 0.0;
 
         if(p->j_dir==1)
         {
-        if(p->flag4[IJp1K]>0 && solid_face_closed(p,a,i,j,k,0,1,0))
+        if(p->flag4(i,j+1,k)>0 && solid_face_closed(p,a,i,j,k,0,1,0))
         v(i,j,k) = 0.0;
-        if(p->flag4[IJm1K]>0 && solid_face_closed(p,a,i,j,k,0,-1,0))
+        if(p->flag4(i,j-1,k)>0 && solid_face_closed(p,a,i,j,k,0,-1,0))
         v(i,j-1,k) = 0.0;
         }
 
-        if(p->flag4[IJKp1]>0 && solid_face_closed(p,a,i,j,k,0,0,1))
+        if(p->flag4(i,j,k+1)>0 && solid_face_closed(p,a,i,j,k,0,0,1))
         w(i,j,k) = 0.0;
-        if(p->flag4[IJKm1]>0 && solid_face_closed(p,a,i,j,k,0,0,-1))
+        if(p->flag4(i,j,k-1)>0 && solid_face_closed(p,a,i,j,k,0,0,-1))
         w(i,j,k-1) = 0.0;
     }
 
@@ -303,12 +303,12 @@ void pjm_corr::rhs(lexer *p, fdm* a, ghostcell *pgc, field &u, field &v, field &
     count=0;
     LOOP
     {
-    const double Ae = p->flag4[Ip1JK]>0 ? a->apx(i,j,k) : 1.0;
-    const double Aw = p->flag4[Im1JK]>0 ? a->apx(i-1,j,k) : 1.0;
-    const double An = (p->j_dir==1 && p->flag4[IJp1K]>0) ? a->apy(i,j,k) : 1.0;
-    const double As = (p->j_dir==1 && p->flag4[IJm1K]>0) ? a->apy(i,j-1,k) : 1.0;
-    const double At = p->flag4[IJKp1]>0 ? a->apz(i,j,k) : 1.0;
-    const double Ab = p->flag4[IJKm1]>0 ? a->apz(i,j,k-1) : 1.0;
+    const double Ae = p->flag4(i+1,j,k)>0 ? a->apx(i,j,k) : 1.0;
+    const double Aw = p->flag4(i-1,j,k)>0 ? a->apx(i-1,j,k) : 1.0;
+    const double An = (p->j_dir==1 && p->flag4(i,j+1,k)>0) ? a->apy(i,j,k) : 1.0;
+    const double As = (p->j_dir==1 && p->flag4(i,j-1,k)>0) ? a->apy(i,j-1,k) : 1.0;
+    const double At = p->flag4(i,j,k+1)>0 ? a->apz(i,j,k) : 1.0;
+    const double Ab = p->flag4(i,j,k-1)>0 ? a->apz(i,j,k-1) : 1.0;
 
     a->rhsvec.V[count] =  -(Ae*u(i,j,k) - Aw*u(i-1,j,k))/(alpha*p->dt*p->DXN[IP])
                           -(An*v(i,j,k) - As*v(i,j-1,k))/(alpha*p->dt*p->DYN[JP])*p->y_dir

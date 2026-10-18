@@ -435,7 +435,7 @@ void lexer::read_grid()
     for(i=0; i<knox; ++i)
     for(j=0; j<knoy; ++j)
     for(k=0; k<knoz; ++k)
-    flag4[(i-imin)*jmax*kmax + (j-jmin)*kmax + k-kmin] = fl[m++];
+    flag4(i,j,k) = fl[m++];
     }
     
     // --------------------------------------------------------------------------------------------

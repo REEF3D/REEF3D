@@ -150,7 +150,7 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
             continue;
 
             // a neighbour in the domain (the boundary faces are set below)
-            if(p->flag4[(i+di[q]-p->imin)*p->jmax*p->kmax + (j+dj[q]-p->jmin)*p->kmax + k+dk[q]-p->kmin]<=0)
+            if(p->flag4(i+di[q],j+dj[q],k+dk[q])<=0)
             continue;
 
             const double o = forcing_open(p,a,i,j,k,di[q],dj[q],dk[q]);
@@ -200,7 +200,7 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
             continue;
 
             // a neighbour in the domain (the boundary faces are set below)
-            if(p->flag4[(i+di[q]-p->imin)*p->jmax*p->kmax + (j+dj[q]-p->jmin)*p->kmax + k+dk[q]-p->kmin]<=0)
+            if(p->flag4(i+di[q],j+dj[q],k+dk[q])<=0)
             continue;
 
             if(solid_face_closed(p,a,i,j,k,di[q],dj[q],dk[q]))
@@ -256,12 +256,12 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
 	{
         int nf = noflux[IJK];
         double *coef[6] = {&a->M.s[n],&a->M.w[n],&a->M.e[n],&a->M.n[n],&a->M.b[n],&a->M.t[n]};   // cs = 1..6
-        bool ghost[6] = {p->flag4[Im1JK]<0 && (i+p->origin_i>0 || p->periodic1==0),
-                         p->flag4[IJp1K]<0 && (j+p->origin_j<p->gknoy-1 || p->periodic2==0) && p->j_dir==1,
-                         p->flag4[IJm1K]<0 && (j+p->origin_j>0 || p->periodic2==0) && p->j_dir==1,
-                         p->flag4[Ip1JK]<0 && (i+p->origin_i<p->gknox-1 || p->periodic1==0),
-                         p->flag4[IJKm1]<0 && (k+p->origin_k>0 || p->periodic3==0),
-                         p->flag4[IJKp1]<0 && (k+p->origin_k<p->gknoz-1 || p->periodic3==0)};
+        bool ghost[6] = {p->flag4(i-1,j,k)<0 && (i+p->origin_i>0 || p->periodic1==0),
+                         p->flag4(i,j+1,k)<0 && (j+p->origin_j<p->gknoy-1 || p->periodic2==0) && p->j_dir==1,
+                         p->flag4(i,j-1,k)<0 && (j+p->origin_j>0 || p->periodic2==0) && p->j_dir==1,
+                         p->flag4(i+1,j,k)<0 && (i+p->origin_i<p->gknox-1 || p->periodic1==0),
+                         p->flag4(i,j,k-1)<0 && (k+p->origin_k>0 || p->periodic3==0),
+                         p->flag4(i,j,k+1)<0 && (k+p->origin_k<p->gknoz-1 || p->periodic3==0)};
 
         for(int cs=1; cs<=6; ++cs)
         {
@@ -338,7 +338,7 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
         }
 
         // inflow
-		if(p->flag4[Im1JK]<0 && (i+p->origin_i>0 || p->periodic1==0))
+		if(p->flag4(i-1,j,k)<0 && (i+p->origin_i>0 || p->periodic1==0))
 		{
 		a->rhsvec.V[n] -= a->M.s[n]*press(i-1,j,k);
 		a->M.s[n] = 0.0;
@@ -350,38 +350,38 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
         // part of the momentum step (ulast) and not corrected, so the ghost pressure set by
         // pressure_io alone has no effect: with (outflow_pressure - ghost pressure) = 0 the pressure
         // level at the outflow was not held and the water level drifted (outflow 26.10)
-        if(p->flag4[Ip1JK]<0 && (i+p->origin_i<p->gknox-1 || p->periodic1==0) && p->IO[Ip1JK]==2)
+        if(p->flag4(i+1,j,k)<0 && (i+p->origin_i<p->gknox-1 || p->periodic1==0) && p->IO[Ip1JK]==2)
 		{
 		a->rhsvec.V[n] -= a->M.n[n]*(outflow_pressure(p,a,i,j,k) - a->press(i,j,k));
 		a->M.n[n] = 0.0;
 		}
 
-		if(p->flag4[Ip1JK]<0 && (i+p->origin_i<p->gknox-1 || p->periodic1==0))
+		if(p->flag4(i+1,j,k)<0 && (i+p->origin_i<p->gknox-1 || p->periodic1==0))
 		{
 		a->rhsvec.V[n] -= a->M.n[n]*press(i+1,j,k);
 		a->M.n[n] = 0.0;
 		}
         
     // ----
-		if(p->flag4[IJm1K]<0 && (j+p->origin_j>0 || p->periodic2==0) && p->j_dir==1)
+		if(p->flag4(i,j-1,k)<0 && (j+p->origin_j>0 || p->periodic2==0) && p->j_dir==1)
 		{
 		a->rhsvec.V[n] -= a->M.e[n]*press(i,j-1,k);
 		a->M.e[n] = 0.0;
 		}
 		
-		if(p->flag4[IJp1K]<0 && (j+p->origin_j<p->gknoy-1 || p->periodic2==0) && p->j_dir==1)
+		if(p->flag4(i,j+1,k)<0 && (j+p->origin_j<p->gknoy-1 || p->periodic2==0) && p->j_dir==1)
 		{
 		a->rhsvec.V[n] -= a->M.w[n]*press(i,j+1,k);
 		a->M.w[n] = 0.0;
 		}
 		
-		if(p->flag4[IJKm1]<0 && (k+p->origin_k>0 || p->periodic3==0))
+		if(p->flag4(i,j,k-1)<0 && (k+p->origin_k>0 || p->periodic3==0))
 		{
 		a->rhsvec.V[n] -= a->M.b[n]*press(i,j,k-1);
 		a->M.b[n] = 0.0;
 		}
 		
-		if(p->flag4[IJKp1]<0 && (k+p->origin_k<p->gknoz-1 || p->periodic3==0))
+		if(p->flag4(i,j,k+1)<0 && (k+p->origin_k<p->gknoz-1 || p->periodic3==0))
 		{
 		a->rhsvec.V[n] -= a->M.t[n]*press(i,j,k+1);
 		a->M.t[n] = 0.0;

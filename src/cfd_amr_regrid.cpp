@@ -148,7 +148,7 @@ void cfd_amr::flags(vector<vector<unsigned char>> &seed, bool init)
             for(int j=0; j<q->knoy; ++j)
             for(int k=0; k<q->knoz; ++k)
             {
-                if(q->flag4[cell_index(q,i,j,k)]<=0)
+                if(q->flag4(i,j,k)<=0)
                 continue;
                 if(!flagged(g,i,j,k,lt,init))
                 continue;

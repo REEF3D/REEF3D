@@ -300,7 +300,7 @@ void cfd_amr::patch_relax_phi(int id, field &f)
         const double et = (dg<1.0e20) ? pwave0->wave_eta(p0,pgc0,xframe(xc,yc,x0,y0,gam),yframe(xc,yc,x0,y0,gam)) : 0.0;
         for(int k=0; k<pp->knoz; ++k)
         {
-            if(pp->flag4[cix_r(pp,i,j,k)]<=0)
+            if(pp->flag4(i,j,k)<=0)
             continue;
             const double zc = pp->ZP[k+marge];
             if(dg<1.0e20)
@@ -329,7 +329,7 @@ bool cfd_amr::patch_relax_turb(int id)
         continue;
         const double wg = zones0->relax_weight(xc,yc);
         for(int k=0; k<pp->knoz; ++k)
-        if(pp->flag4[cix_r(pp,i,j,k)]>0)
+        if(pp->flag4(i,j,k)>0)
         {
             a->eddyv(i,j,k) = wg*a->eddyv(i,j,k);
             any = true;
@@ -385,7 +385,7 @@ void cfd_amr::reference(lexer *p, ghostcell *pgc)
         {
             const int i = p->posc_i(p->B32_x), j = p->posc_j(p->B32_y);
             for(int k=0; k<p->knoz-1; ++k)
-            if(p->flag4[cix_r(p,i,j,k)]>0 && a0->phi(i,j,k)>=0.0 && a0->phi(i,j,k+1)<0.0)
+            if(p->flag4(i,j,k)>0 && a0->phi(i,j,k)>=0.0 && a0->phi(i,j,k+1)<0.0)
             zf = MAX(zf,-(a0->phi(i,j,k)*p->DZP[k+marge])/(a0->phi(i,j,k+1)-a0->phi(i,j,k)+1.0e-8) + p->ZP[k+marge]);
         }
         zf = pgc->globalmax(zf);

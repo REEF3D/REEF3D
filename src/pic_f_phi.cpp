@@ -350,7 +350,7 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
     for(int cj=0; cj<p->knoy; ++cj)
     for(int ck=0; ck<p->knoz; ++ck)
     {
-        if(p->flag4[(ci-p->imin)*p->jmax*p->kmax + (cj-p->jmin)*p->kmax + ck-p->kmin]<0)
+        if(p->flag4(ci,cj,ck)<0)
         continue;
 
         const int l = lid(p,ci,cj,ck);

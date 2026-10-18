@@ -484,10 +484,10 @@ static void solid_face_flux(lexer *p, fdm_nhf *d, int eq)
     LOOP
     WETDRY
     {
-        if(p->flag4[Im1JK]<0 && p->wet[Im1J]==0 && i+p->origin_i>0)
+        if(p->flag4(i-1,j,k)<0 && p->wet[Im1J]==0 && i+p->origin_i>0)
         d->Fx[Im1JK] = (eq==1) ? 0.5*g*d->eta(i,j)*d->eta(i,j) + g*d->eta(i,j)*d->dfx(i-1,j) : 0.0;
         
-        if(p->j_dir==1 && p->flag4[IJm1K]<0 && p->wet[IJm1]==0 && j+p->origin_j>0)
+        if(p->j_dir==1 && p->flag4(i,j-1,k)<0 && p->wet[IJm1]==0 && j+p->origin_j>0)
         d->Fy[IJm1K] = (eq==2) ? 0.5*g*d->eta(i,j)*d->eta(i,j) + g*d->eta(i,j)*d->dfy(i,j-1) : 0.0;
     }
 }

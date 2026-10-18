@@ -492,7 +492,7 @@ void fnpf_amr::build_lexer3D(fnpf_amr_patch &c)
         const bool fl = pp->flagslice4[lij(pp,ii,jj)]>0;
 
         for(int kk=pp->kmin; kk<pp->kmin+pp->kmax; ++kk)
-        pp->flag4[(ii-pp->imin)*pp->jmax*pp->kmax + (jj-pp->jmin)*pp->kmax + kk-pp->kmin] = (fl && kk>=0 && kk<pp->knoz) ? 1 : -10;
+        pp->flag4(ii,jj,kk) = (fl && kk>=0 && kk<pp->knoz) ? 1 : -10;
 
         if(fl)
         for(int kk=0; kk<=pp->knoz; ++kk)

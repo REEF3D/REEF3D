@@ -232,7 +232,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
     for(int ii=0; ii<p->knox; ++ii)
     for(int jj=0; jj<p->knoy; ++jj)
     for(int kk=0; kk<p->knoz; ++kk)
-    if(p->flag4[C(ii,jj,kk)]>0 && p->flag4[C(ii+1,jj,kk)]<0)
+    if(p->flag4(ii,jj,kk)>0 && p->flag4(ii+1,jj,kk)<0)
     {
         normal(p,1,ii,jj,nx,ny,len);
         const int a = C(ii,jj,kk), am = C(ii-1,jj,kk);
@@ -252,10 +252,10 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
     for(int ii=0; ii<p->knox; ++ii)
     for(int jj=0; jj<p->knoy; ++jj)
     for(int kk=0; kk<p->knoz; ++kk)
-    if(p->flag4[C(ii,jj,kk)]>0)
+    if(p->flag4(ii,jj,kk)>0)
     {
         // wall on the -j side
-        if(p->flag4[C(ii,jj-1,kk)]<0 && (p->open_ym==0 || p->origin_j+jj>0))
+        if(p->flag4(ii,jj-1,kk)<0 && (p->open_ym==0 || p->origin_j+jj>0))
         {
             normal(p,2,ii,jj-1,nx,ny,len);
             for(int q=0; q<3; ++q)
@@ -268,7 +268,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
         }
 
         // wall on the +j side
-        if(p->flag4[C(ii,jj+1,kk)]<0 && (p->open_yp==0 || p->origin_j+jj<p->gknoy-1))
+        if(p->flag4(ii,jj+1,kk)<0 && (p->open_yp==0 || p->origin_j+jj<p->gknoy-1))
         {
             normal(p,2,ii,jj,nx,ny,len);
             for(int q=0; q<3; ++q)
@@ -286,9 +286,9 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
     for(int ii=0; ii<p->knox; ++ii)
     for(int jj=0; jj<p->knoy; ++jj)
     for(int kk=0; kk<p->knoz; ++kk)
-    if(p->flag4[C(ii,jj,kk)]>0)
+    if(p->flag4(ii,jj,kk)>0)
     {
-        if(p->flag4[C(ii-1,jj,kk)]<0 && iwall(p,0))
+        if(p->flag4(ii-1,jj,kk)<0 && iwall(p,0))
         {
             normal(p,1,ii-1,jj,nx,ny,len);
             for(int q=0; q<3; ++q)
@@ -300,7 +300,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
             }
         }
 
-        if(p->flag4[C(ii+1,jj,kk)]<0 && iwall(p,1))
+        if(p->flag4(ii+1,jj,kk)<0 && iwall(p,1))
         {
             normal(p,1,ii,jj,nx,ny,len);
             for(int q=0; q<3; ++q)
@@ -330,13 +330,13 @@ void nhflow_curv::iwall_sym(lexer *p, double *f)
     for(int ii=0; ii<p->knox; ++ii)
     for(int jj=0; jj<p->knoy; ++jj)
     for(int kk=0; kk<p->knoz; ++kk)
-    if(p->flag4[C(ii,jj,kk)]>0)
+    if(p->flag4(ii,jj,kk)>0)
     {
-        if(p->flag4[C(ii-1,jj,kk)]<0 && iwall(p,0))
+        if(p->flag4(ii-1,jj,kk)<0 && iwall(p,0))
         for(int q=0; q<3; ++q)
         f[C(ii-1-q,jj,kk)] = f[C(ii+q,jj,kk)];
 
-        if(p->flag4[C(ii+1,jj,kk)]<0 && iwall(p,1))
+        if(p->flag4(ii+1,jj,kk)<0 && iwall(p,1))
         for(int q=0; q<3; ++q)
         f[C(ii+1+q,jj,kk)] = f[C(ii-q,jj,kk)];
     }

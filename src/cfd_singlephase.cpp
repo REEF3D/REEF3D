@@ -379,7 +379,7 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
 
         // next to a cell of the water (a fluid cell: the level set inside a solid is extended from the
         // water and says nothing about the face; F 66: the cells of the ghost fluid method, pic_gfm_water)
-        if((f0>=wl && p->flag4[cell_index(p,i,j,k)]>0) || (f1>=wl && p->flag4[cell_index(p,i+di,j+dj,k+dk)]>0))
+        if((f0>=wl && p->flag4(i,j,k)>0) || (f1>=wl && p->flag4(i+di,j+dj,k+dk)>0))
         known[cell_index(p,i,j,k)] = 1;
     }
 

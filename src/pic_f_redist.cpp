@@ -69,7 +69,7 @@ void pic_f::redistance(lexer *p, fdm *a, const std::vector<char> &inband)
     auto fluid = [&](int i, int j, int k)
     {
         return i>=-fm && i<p->knox+fm && k>=-fm && k<p->knoz+fm && (!d3 || (j>=-fm && j<p->knoy+fm))
-            && p->flag4[cell_index(p,i,j,k)]>0;
+            && p->flag4(i,j,k)>0;
     };
 
     for(int i=ilo; i<=ihi; ++i)

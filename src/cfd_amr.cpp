@@ -1797,7 +1797,7 @@ void cfd_amr::timestep(lexer *p, fdm *a, ghostcell *pgc)
         for(int j=0; j<pp->knoy; ++j)
         for(int k=0; k<pp->knoz; ++k)
         {
-            if(pp->flag4[cell_index(pp,i,j,k)]<=0)
+            if(pp->flag4(i,j,k)<=0)
             continue;
             const double dx = MIN3(pp->DXN[i+marge],pp->DYN[j+marge],pp->DZN[k+marge]);
 
@@ -2120,7 +2120,7 @@ void cfd_amr::restrict_press_hydro(int l)
                 lexer *q = glex(B->g);
                 fdm *ac = gfd(B->g);
                 const int i = P[0]-og[0], j = P[1]-og[1], k = P[2]-og[2];
-                if(q->flag4[cell_index(q,i,j,k)]<=0)
+                if(q->flag4(i,j,k)<=0)
                 {
                     ok = false;
                     break;
@@ -2180,7 +2180,7 @@ void cfd_amr::restrict_press_hydro(int l)
                     for(int e=rr[2]-1; e>=0; --e)
                     {
                         const int fk = P[2]*rr[2]+e-c->lo[2];
-                        if(pp->flag4[cell_index(pp,fi,fj,fk)]<=0)
+                        if(pp->flag4(fi,fj,fk)<=0)
                         {
                             ok = false;
                             break;
@@ -2302,7 +2302,7 @@ void cfd_amr::load_step(lexer *p)
         for(int i=0; i<p0->knox; ++i)
         for(int j=0; j<p0->knoy; ++j)
         for(int k=0; k<p0->knoz; ++k)
-        if(p0->flag4[cell_index(p0,i,j,k)]>0)
+        if(p0->flag4(i,j,k)>0)
         ++act;
         c.n0a = double(act);
 
