@@ -53,7 +53,7 @@ void reinidisc_f::start_mask(lexer *p, fdm *a, ghostcell *pgc, field &f, field &
 {
     BASELOOP
     {
-        L.data()[IJK] = 0.0;
+        L(i,j,k) = 0.0;
 
         if(m[IJK])
         disc(p,a,pgc,f,L);
@@ -66,7 +66,7 @@ void reinidisc_f::start_box(lexer *p, fdm *a, ghostcell *pgc, field &f, field &L
     for(j=b[2]; j<b[3]; ++j)
     for(k=b[4]; k<b[5]; ++k)
     {
-        L.data()[IJK] = 0.0;
+        L(i,j,k) = 0.0;
 
         if(p->flag4[IJK]>0)
         disc(p,a,pgc,f,L);
@@ -79,27 +79,27 @@ void reinidisc_f::stage(lexer *p, fdm *a, ghostcell *pgc, field &f0, field &fs, 
     BASELOOP
     {
         const double Lv = (m==nullptr || m[IJK]) ? lval(p,a,fs) : 0.0;
-        fo.data()[IJK] = f0.data()[IJK] + dt.data()[IJK]*Lv;
+        fo(i,j,k) = f0(i,j,k) + dt(i,j,k)*Lv;
     }
 
     if(s==1)
     BASELOOP
     {
         const double Lv = (m==nullptr || m[IJK]) ? lval(p,a,fs) : 0.0;
-        fo.data()[IJK] = 0.75*f0.data()[IJK] + 0.25*fs.data()[IJK] + 0.25*dt.data()[IJK]*Lv;
+        fo(i,j,k) = 0.75*f0(i,j,k) + 0.25*fs(i,j,k) + 0.25*dt(i,j,k)*Lv;
     }
 
     if(s==2)
     BASELOOP
     {
         const double Lv = (m==nullptr || m[IJK]) ? lval(p,a,fs) : 0.0;
-        fo.data()[IJK] = (1.0/3.0)*f0.data()[IJK] + (2.0/3.0)*fs.data()[IJK] + (2.0/3.0)*dt.data()[IJK]*Lv;
+        fo(i,j,k) = (1.0/3.0)*f0(i,j,k) + (2.0/3.0)*fs(i,j,k) + (2.0/3.0)*dt(i,j,k)*Lv;
     }
 }
 
 void reinidisc_f::disc(lexer *p, fdm *a, ghostcell *pgc, field &f, field &L)
 {
-    L.data()[IJK] = lval(p,a,f);
+    L(i,j,k) = lval(p,a,f);
 }
 
 namespace

@@ -310,9 +310,9 @@ void pjm_corr::rhs(lexer *p, fdm* a, ghostcell *pgc, field &u, field &v, field &
     const double At = p->flag4[IJKp1]>0 ? a->apz(i,j,k) : 1.0;
     const double Ab = p->flag4[IJKm1]>0 ? a->apz(i,j,k-1) : 1.0;
 
-    a->rhsvec.V[count] =  -(Ae*u.data()[IJK] - Aw*u.data()[Im1JK])/(alpha*p->dt*p->DXN[IP])
-                          -(An*v.data()[IJK] - As*v.data()[IJm1K])/(alpha*p->dt*p->DYN[JP])*p->y_dir
-                          -(At*w.data()[IJK] - Ab*w.data()[IJKm1])/(alpha*p->dt*p->DZN[KP]);
+    a->rhsvec.V[count] =  -(Ae*u(i,j,k) - Aw*u(i-1,j,k))/(alpha*p->dt*p->DXN[IP])
+                          -(An*v(i,j,k) - As*v(i,j-1,k))/(alpha*p->dt*p->DYN[JP])*p->y_dir
+                          -(At*w(i,j,k) - Ab*w(i,j,k-1))/(alpha*p->dt*p->DZN[KP]);
     ++count;
     }
     }
