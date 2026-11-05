@@ -38,7 +38,7 @@ class slice_base
 public:
     // the zeros of a new slice from calloc: its pages take memory only when written (a slice an option never uses
     // costs nothing)
-    slice_base(lexer *p, bool allocate=true) : imin(p->imin), imax(p->imax), jmin(p->jmin), jmax(p->jmax)
+    explicit slice_base(lexer *p, bool allocate=true) : imin(p->imin), imax(p->imax), jmin(p->jmin), jmax(p->jmax)
     {
         V = allocate ? zeros() : nullptr;
         if(allocate)

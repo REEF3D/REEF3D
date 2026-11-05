@@ -28,7 +28,7 @@ Author: Hans Bihs
 class sliceint2 final : public sliceint
 {
 public:
-    sliceint2(lexer *p, bool allocate=true) : sliceint(p,allocate) {}
+    explicit sliceint2(lexer *p, bool allocate=true) : sliceint(p,allocate) {}
     virtual ~sliceint2() = default;
 };
 

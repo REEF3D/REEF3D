@@ -28,7 +28,7 @@ Author: Hans Bihs
 class slice4 final : public slice
 {
 public:
-    slice4(lexer *p, bool allocate=true) : slice(p,allocate) {}
+    explicit slice4(lexer *p, bool allocate=true) : slice(p,allocate) {}
     virtual ~slice4() = default;
 };
 

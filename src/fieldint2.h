@@ -28,7 +28,7 @@ Author: Hans Bihs
 class fieldint2 final : public fieldint
 {
 public:
-    fieldint2(lexer *p, bool allocate=true) : fieldint(p,allocate) {}
+    explicit fieldint2(lexer *p, bool allocate=true) : fieldint(p,allocate) {}
     virtual ~fieldint2() = default;
 };
 
