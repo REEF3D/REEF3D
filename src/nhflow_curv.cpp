@@ -383,12 +383,12 @@ void nhflow_curv::bc_fluxes(lexer *p, fdm_nhf *d, int comp, double *Fx, double *
     for(int ii=0; ii<p->knox-p->ulast; ++ii)
     for(int jj=0; jj<p->knoy; ++jj)
     for(int kk=0; kk<p->knoz; ++kk)
-    if(p->flag1[C(ii,jj,kk)]>0)
+    if(p->flag1(ii,jj,kk)>0)
     {
-        if(p->flag1[C(ii-1,jj,kk)]<0 && (comp<4 || inflow==1))
+        if(p->flag1(ii-1,jj,kk)<0 && (comp<4 || inflow==1))
         Fx[C(ii-1,jj,kk)] = flux(1,ii-1,jj,C(ii-1,jj,kk),d->eta(ii-1,jj),d->dfx(ii,jj),inflow);
         
-        if(p->flag1[C(ii+1,jj,kk)]<0 && (comp<4 || outflow==1))
+        if(p->flag1(ii+1,jj,kk)<0 && (comp<4 || outflow==1))
         Fx[C(ii+1,jj,kk)] = flux(1,ii+1,jj,C(ii+2,jj,kk),d->eta(ii+2,jj),d->dfx(ii+1,jj),outflow);
     }
     
@@ -396,15 +396,15 @@ void nhflow_curv::bc_fluxes(lexer *p, fdm_nhf *d, int comp, double *Fx, double *
     for(int ii=0; ii<p->knox; ++ii)
     for(int jj=0; jj<p->knoy-p->vlast; ++jj)
     for(int kk=0; kk<p->knoz; ++kk)
-    if(p->flag2[C(ii,jj,kk)]>0)
+    if(p->flag2(ii,jj,kk)>0)
     {
         const int openm = (p->open_ym==1 && p->origin_j+jj==0) ? 1 : 0;
         const int openp = (p->open_yp==1 && p->origin_j+jj+1==p->gknoy-1) ? 1 : 0;
         
-        if(p->flag2[C(ii,jj-1,kk)]<0 && (comp<4 || openm==1))
+        if(p->flag2(ii,jj-1,kk)<0 && (comp<4 || openm==1))
         Fy[C(ii,jj-1,kk)] = flux(2,ii,jj-1,C(ii,jj-1,kk),d->eta(ii,jj-1),d->dfy(ii,jj),openm);
         
-        if(p->flag2[C(ii,jj+1,kk)]<0 && (comp<4 || openp==1))
+        if(p->flag2(ii,jj+1,kk)<0 && (comp<4 || openp==1))
         Fy[C(ii,jj+1,kk)] = flux(2,ii,jj+1,C(ii,jj+2,kk),d->eta(ii,jj+2),d->dfy(ii,jj+1),openp);
     }
 }

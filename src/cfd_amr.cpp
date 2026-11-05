@@ -1887,28 +1887,22 @@ void cfd_amr::velmax(lexer *p)
             if(covered(lv,I))
             continue;
 
-            int n = cell_index(q,i,j,k);
-            if(q->flag1[n]>0)
+            if(q->flag1(i,j,k)>0)
             vm[0] = MAX(vm[0],fabs(f->u(i,j,k)));
-            n = cell_index(q,i-1,j,k);
-            if(q->flag1[n]>0)
+            if(q->flag1(i-1,j,k)>0)
             vm[0] = MAX(vm[0],fabs(f->u(i-1,j,k)));
 
             if(q->j_dir==1)
             {
-            n = cell_index(q,i,j,k);
-            if(q->flag2[n]>0)
+            if(q->flag2(i,j,k)>0)
             vm[1] = MAX(vm[1],fabs(f->v(i,j,k)));
-            n = cell_index(q,i,j-1,k);
-            if(q->flag2[n]>0)
+            if(q->flag2(i,j-1,k)>0)
             vm[1] = MAX(vm[1],fabs(f->v(i,j-1,k)));
             }
 
-            n = cell_index(q,i,j,k);
-            if(q->flag3[n]>0)
+            if(q->flag3(i,j,k)>0)
             vm[2] = MAX(vm[2],fabs(f->w(i,j,k)));
-            n = cell_index(q,i,j,k-1);
-            if(q->flag3[n]>0)
+            if(q->flag3(i,j,k-1)>0)
             vm[2] = MAX(vm[2],fabs(f->w(i,j,k-1)));
         }
     };

@@ -283,7 +283,7 @@ bool pic_f::domain(lexer *p, double &xp, double &yp, double &zp)
 
         if((xp<xglo_s && xloc_s==xglo_s) || (xp>=xglo_e && xloc_e==xglo_e))
         {
-            const int f = p->flag1[(ib-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin];
+            const int f = p->flag1(ib,jj,kk);
 
             // B 60: the particles of the inflow live in its three ghost layers (pic_f_inflow.cpp)
             if(inflowsrc && f==INFLOW_FLAG && xp<xglo_s)
