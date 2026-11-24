@@ -28,7 +28,7 @@ Author: Hans Bihs
 class sliceint5 final : public sliceint
 {
 public:
-    sliceint5(lexer* p) : sliceint(p) {}
+    sliceint5(lexer *p, bool allocate=true) : sliceint(p,allocate) {}
     virtual ~sliceint5() = default;
 };
 
