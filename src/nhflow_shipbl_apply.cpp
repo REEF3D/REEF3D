@@ -57,6 +57,14 @@ Author: Ahmet Soydan
 //                     length, each from the mean flow of its interval (the flow around the body of the update before:
 //                     the stern flow settles as slowly as the waves, 3 L/U; early updates take most of the change)
 //   NHF_BL_DN         distance of the sample points from the wall [m]     default NHF_SRC_PSI + 0.01 L
+//   NHF_BL_DNBODY     1 (default): NHF_BL_DN is counted from the displacement body that is in the run, along the normal
+//                     of the wall; 0: from the wall, also with a body in the run (until 25 Nov 2026: at the stern the
+//                     body and its band reach such points, the velocity read there is that of the forcing, the layer
+//                     comes out thicker, and the stern end of the body grows from update to update)
+//   NHF_BL_CLEAR      smallest distance of a sample point from the body in any direction [m], default half way between
+//                     NHF_SRC_PSI and NHF_BL_DN (NHF_BL_DNBODY=1)
+//   NHF_BL_TRANSFER   1 (default): the double-body transfer of the velocity to the wall starts at the sample point as it
+//                     was moved (NHF_BL_DNBODY=1); 0: at NHF_BL_DN from the wall (runs of 25 Nov 2026, stern end 8 % thinner)
 //   NHF_BL_DUMP=1     writes REEF3D_NHFLOW_6DOF/NHF_BL_dispbody.stl (NHF_BL=2, 3: NHF_BL_dispbody2.stl and the mean
 //                     velocity at the sample points, NHF_BL_edge.bin, at NHF_BL_T1)
 //
@@ -84,7 +92,8 @@ namespace
         bool done = false, ready = false;
         double tlast = 0.0;
         int nup=1, iup=0;
-        std::vector<double> ph;             // sample points, hull frame at even keel (rank 0)
+        std::vector<double> ph;             // sample points, hull frame at even keel (rank 0): the wall + dn along its normal
+        std::vector<double> pw;             // the points of the wall themselves (rank 0)
         std::vector<double> pt;             // sample points in the tank, M x (x, y - yc, z)
         std::vector<double> acc;            // M x (u v w weight) port, then starboard: time integrals of this rank
         std::vector<double> last;           // the same of the last time step (NHF_BL_DUMP)
@@ -201,6 +210,60 @@ namespace
             }
             return count;
         }
+
+        // the point cp of the triangles nearest to p, if it is closer than rmax: its distance, else rmax
+        double nearest(const double *p, double rmax, double *cp)
+        {
+            ++mark;
+            double best = rmax*rmax;
+            const int b0 = bin(p[0]-rmax), b1 = bin(p[0]+rmax);
+            for(int b=b0; b<=b1; ++b)
+            for(int k=start[b]; k<start[b+1]; ++k)
+            {
+                const int n = id[k];
+                if(stamp[n]==mark)
+                continue;
+                stamp[n] = mark;
+                const double *a = &T[9*n];
+                const double ab[3] = {a[3]-a[0],a[4]-a[1],a[5]-a[2]}, ac[3] = {a[6]-a[0],a[7]-a[1],a[8]-a[2]};
+                const double ap[3] = {p[0]-a[0],p[1]-a[1],p[2]-a[2]};
+                const double bp[3] = {p[0]-a[3],p[1]-a[4],p[2]-a[5]}, cq[3] = {p[0]-a[6],p[1]-a[7],p[2]-a[8]};
+                auto dot = [](const double *u, const double *v) {return u[0]*v[0] + u[1]*v[1] + u[2]*v[2];};
+                const double d1 = dot(ab,ap), d2 = dot(ac,ap), d3 = dot(ab,bp), d4 = dot(ac,bp), d5 = dot(ab,cq), d6 = dot(ac,cq);
+                const double va = d3*d6 - d5*d4, vb = d5*d2 - d1*d6, vc = d1*d4 - d3*d2;
+                double v, w;        // nearest point a + v ab + w ac
+                if(d1<=0.0 && d2<=0.0)
+                {v = 0.0; w = 0.0;}
+                else if(d3>=0.0 && d4<=d3)
+                {v = 1.0; w = 0.0;}
+                else if(vc<=0.0 && d1>=0.0 && d3<=0.0)
+                {v = d1/std::max(d1-d3,1.0e-300); w = 0.0;}
+                else if(d6>=0.0 && d5<=d6)
+                {v = 0.0; w = 1.0;}
+                else if(vb<=0.0 && d2>=0.0 && d6<=0.0)
+                {v = 0.0; w = d2/std::max(d2-d6,1.0e-300);}
+                else if(va<=0.0 && d4-d3>=0.0 && d5-d6>=0.0)
+                {w = (d4-d3)/std::max((d4-d3)+(d5-d6),1.0e-300); v = 1.0-w;}
+                else
+                {
+                    const double den = va+vb+vc;
+                    if(!(fabs(den)>1.0e-300))
+                    continue;
+                    v = vb/den;
+                    w = vc/den;
+                }
+                const double c[3] = {a[0]+v*ab[0]+w*ac[0], a[1]+v*ab[1]+w*ac[1], a[2]+v*ab[2]+w*ac[2]};
+                const double r2 = (p[0]-c[0])*(p[0]-c[0]) + (p[1]-c[1])*(p[1]-c[1]) + (p[2]-c[2])*(p[2]-c[2]);
+                if(r2<best)
+                {
+                    best = r2;
+                    cp[0] = c[0];
+                    cp[1] = c[1];
+                    cp[2] = c[2];
+                }
+            }
+            return sqrt(best);
+        }
     };
 
     // unit normal of the winding and area of a triangle (9 numbers); false: no area
@@ -310,6 +373,100 @@ namespace
         const double xr = bs.xfp + hx - bs.xm;
         x = bs.xm + xr*bs.ct + hz*bs.st;
         z = bs.zw - xr*bs.st + hz*bs.ct - bs.sink;
+    }
+
+    // inverse of to_tank
+    inline void from_tank(double x, double z, double &hx, double &hz)
+    {
+        const double X = x - bs.xm, Z = z - bs.zw + bs.sink;
+        hx = bs.xm + X*bs.ct - Z*bs.st - bs.xfp;
+        hz = X*bs.st + Z*bs.ct;
+    }
+
+    // Sample points of the run in the tank (start pose), M x (x, y - yc, z): the wall point moved along its normal by
+    // the distance to the displacement body that is in the run (triangles buf; the last crossing within NHF_BL_LMAX,
+    // none: the wall) plus NHF_BL_DN. A point that is then still closer to the body than NHF_BL_CLEAR in any direction
+    // (under the lowered stern overhang, in the surface wake behind the transom) is moved away from the nearest point
+    // of the body to that distance, a point inside the body out through it. buf empty or NHF_BL_DNBODY=0: NHF_BL_DN
+    // from the wall. Rank 0
+    void sample_points(const std::vector<double> &buf, bool log)
+    {
+        const int M = int(bs.ph.size()/3);
+        const bool frombody = int(envd("NHF_BL_DNBODY",1.0))!=0 && !buf.empty();
+        const double dmax = envd("NHF_BL_LMAX",0.02*bs.L), back = 0.001*bs.L;
+        raybins rb;
+        if(frombody)
+        rb.build(buf.data(),int(buf.size()/9),0.25*dmax);
+        bs.pt.resize(3*M);
+        const double psi = envd("NHF_SRC_PSI",0.0);
+        const double clear = envd("NHF_BL_CLEAR",psi + 0.5*(bs.dn-psi));
+        const double down[3] = {0.0137/1.000119,0.0071/1.000119,-1.0/1.000119};
+        double esum=0.0, emax=0.0, pmax=0.0;
+        int nmoved=0, nband=0, npush=0, nclose=0;
+        for(int m=0; m<M; ++m)
+        {
+            double o[3], q[3], dv[3];
+            to_tank(bs.pw[3*m],bs.pw[3*m+2],o[0],o[2]);
+            to_tank(bs.ph[3*m],bs.ph[3*m+2],q[0],q[2]);
+            o[1] = bs.yc + bs.pw[3*m+1];
+            q[1] = bs.yc + bs.ph[3*m+1];
+            const double len = sqrt((q[0]-o[0])*(q[0]-o[0]) + (q[1]-o[1])*(q[1]-o[1]) + (q[2]-o[2])*(q[2]-o[2]));
+            for(int c=0; c<3; ++c)
+            dv[c] = (q[c]-o[c])/std::max(len,1.0e-30);
+            double e=0.0, tlo=-back, tmin=0.0;
+            if(frombody && len>0.0)
+            for(int it=0; it<16 && rb.cast(o,dv,tlo,dmax,-1,tmin)>0; ++it)
+            {
+                e = std::max(tmin,0.0);
+                tlo = tmin + 1.0e-6*bs.L;
+            }
+            bs.pt[3*m]   = q[0] + e*dv[0];
+            bs.pt[3*m+1] = bs.ph[3*m+1] + e*dv[1];
+            bs.pt[3*m+2] = q[2] + e*dv[2];
+
+            if(frombody && clear>0.0)
+            {
+                double pp[3] = {bs.pt[3*m],bs.yc+bs.pt[3*m+1],bs.pt[3*m+2]}, cp[3], tm;
+                const double p0[3] = {pp[0],pp[1],pp[2]};
+                bool pushed = false;
+                double dist = clear;
+                for(int it=0; it<12; ++it)
+                {
+                    dist = rb.nearest(pp,clear,cp);
+                    if(dist>=0.999*clear)
+                    break;
+                    const bool in = (rb.cast(pp,down,0.0,rb.diag,-1,tm)%2)==1;
+                    double g[3] = {pp[0]-cp[0],pp[1]-cp[1],pp[2]-cp[2]};
+                    if(dist<1.0e-9*bs.L)
+                    for(int c=0; c<3; ++c)
+                    g[c] = dv[c];
+                    const double gl = (in ? -1.0 : 1.0)/sqrt(g[0]*g[0] + g[1]*g[1] + g[2]*g[2]);
+                    for(int c=0; c<3; ++c)
+                    pp[c] = cp[c] + clear*gl*g[c];
+                    pushed = true;
+                }
+                if(pushed)
+                {
+                    ++npush;
+                    pmax = std::max(pmax,sqrt((pp[0]-p0[0])*(pp[0]-p0[0]) + (pp[1]-p0[1])*(pp[1]-p0[1]) + (pp[2]-p0[2])*(pp[2]-p0[2])));
+                    if(rb.nearest(pp,clear,cp)<0.98*clear || (rb.cast(pp,down,0.0,rb.diag,-1,tm)%2)==1)
+                    ++nclose;
+                    bs.pt[3*m]   = pp[0];
+                    bs.pt[3*m+1] = pp[1]-bs.yc;
+                    bs.pt[3*m+2] = pp[2];
+                }
+            }
+            esum += e;
+            emax = std::max(emax,e);
+            if(e>1.0e-4*bs.L)
+            ++nmoved;
+            if(e>len-envd("NHF_SRC_PSI",0.0))
+            ++nband;
+        }
+        if(log && frombody)
+        std::cout<<"NHF_BL: the sample points are "<<bs.dn<<" m from the displacement body: "<<nmoved<<" of "<<M<<" moved outwards by more than "<<0.1*bs.L
+                 <<" mm, mean "<<1.0e3*esum/std::max(M,1)<<" mm, largest "<<1.0e3*emax<<" mm; "<<nband<<" would lie in the band of the body or inside it at that distance from the wall. "
+                 <<npush<<" moved away from the body to "<<clear<<" m from it (by up to "<<1.0e3*pmax<<" mm), "<<nclose<<" of them still closer or inside"<<std::endl;
     }
 
     void write_stl(const char *name, const std::vector<double> &buf)
@@ -449,7 +606,10 @@ void nhflow_shipbl_apply(lexer *p, ghostcell *pgc, double **&tri_x, double **&tr
         bl.double_body();
 
         if(mode>=2)
-        bl.offset_points(bs.dn,bs.ph);
+        {
+            bl.offset_points(bs.dn,bs.ph);
+            bl.offset_points(0.0,bs.pw);
+        }
 
         if(mode!=2)
         {
@@ -484,11 +644,7 @@ void nhflow_shipbl_apply(lexer *p, ghostcell *pgc, double **&tri_x, double **&tr
         pgc->bcast_double(&bs.yc,1);
         bs.pt.resize(3*bs.M);
         if(p->mpirank==0)
-        for(int m=0; m<bs.M; ++m)
-        {
-            to_tank(bs.ph[3*m],bs.ph[3*m+2],bs.pt[3*m],bs.pt[3*m+2]);
-            bs.pt[3*m+1] = bs.ph[3*m+1];
-        }
+        sample_points(buf,true);
         pgc->bcast_double(bs.pt.data(),3*bs.M);
         bs.acc.assign(8*bs.M,0.0);
         bs.last.assign(8*bs.M,0.0);
@@ -725,7 +881,15 @@ void sixdof_obj_nhflow::shipbl_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
             }
         }
 
-        bl.set_edge(bs.ph,vs,1.0e29);
+        // the double-body transfer to the wall starts where the velocity was read
+        std::vector<double> pe(bs.ph);
+        if(int(envd("NHF_BL_DNBODY",1.0))!=0 && int(envd("NHF_BL_TRANSFER",1.0))!=0)
+        for(int m=0; m<M; ++m)
+        {
+            from_tank(bs.pt[3*m],bs.pt[3*m+2],pe[3*m],pe[3*m+2]);
+            pe[3*m+1] = bs.pt[3*m+1];
+        }
+        bl.set_edge(pe,vs,1.0e29);
 
         std::vector<nhflow_shipbl::tri3> body;
         bl.solve();
@@ -750,6 +914,14 @@ void sixdof_obj_nhflow::shipbl_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     bs.acc.assign(8*M,0.0);
     bs.tsum = 0.0;
+
+    // the next interval: the sample points at their distance from the new body
+    if(!bs.done)
+    {
+        if(p->mpirank==0)
+        sample_points(buf,true);
+        pgc->bcast_double(bs.pt.data(),3*M);
+    }
 
     pgc->bcast_int(&nnew,1);
     if(p->mpirank!=0)
