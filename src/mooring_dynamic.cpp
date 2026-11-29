@@ -26,6 +26,7 @@ Author: Tobias Martin
 #include"ckpt_pack.h"
 #include"6DOF_output_dir.h"
 #include"lagoon_nets.h"
+#include"lagoon_output.h"
 #include"runlog.h"
 #include<cstdio>
 
@@ -222,6 +223,7 @@ void mooring_dynamic::print_line(lexer *p)
     char name[1000];
     snprintf(name,sizeof(name),"%s_Mooring/REEF3D-Mooring-%08i-%06i.vtk",sixdof_output_dir(p),line,num);
 
+    lagoon_output::folder_of(p,name);  // P 18 1: the folder only now (the store did not take it)
     ofstream result;
     result.open(name, ios::binary);
 

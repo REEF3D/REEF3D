@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_curv_dambreak_rot30_lagoon_mpi2",
+ "steps": 11,
+ "tags": [
+  "3d",
+  "nhflow",
+  "curvilinear",
+  "mpi",
+  "lagoon",
+  "folders"
+ ],
+ "description": "nhflow_3d_curv_dambreak_rot30_lagoon_mpi2 (volume, free surface and bed in the LAGOON store, P 18 1) for 11 steps: no REEF3D_NHFLOW_VTU, REEF3D_NHFLOW_VTP_FSF, REEF3D_NHFLOW_VTP_BED",
+ "covers": [
+  "lagoon_output::folders_at_start (printer_nhflow, nhflow_vtp_fsf, nhflow_vtp_bed)"
+ ],
+ "folders_absent": [
+  "REEF3D_NHFLOW_VTU",
+  "REEF3D_NHFLOW_VTP_FSF",
+  "REEF3D_NHFLOW_VTP_BED"
+ ],
+ "folders_present": [
+  "REEF3D_NHFLOW.lagoon"
+ ]
+}

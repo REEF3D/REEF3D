@@ -1,0 +1,34 @@
+{
+ "base": "cfd_2d_bedshear_bed_at_centre",
+ "steps": 21,
+ "ctrl_add": [
+  "P 10 1",
+  "P 20 10",
+  "P 190 1",
+  "P 191 10",
+  "P 18 1"
+ ],
+ "keep_keys": [
+  "P 20"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "cfd",
+  "sediment",
+  "lagoon",
+  "folders"
+ ],
+ "description": "cfd_2d_bedshear_bed_at_centre with its volume (P 20 10) and bed (P 190 1, P 191 10) in the LAGOON store instead of the VTU/VTP files (P 18 1), 21 steps: the bed piece is made in memory (lagoon_surface::piece, no file written and removed again), no REEF3D_CFD_VTU and no REEF3D_CFD_Topo",
+ "covers": [
+  "topo_vtp::print (lagoon_surface::piece)",
+  "lagoon_output::folders_at_start (topo_vtp, printer_CFD)"
+ ],
+ "folders_absent": [
+  "REEF3D_CFD_VTU",
+  "REEF3D_CFD_Topo"
+ ],
+ "folders_present": [
+  "REEF3D_CFD.lagoon"
+ ]
+}

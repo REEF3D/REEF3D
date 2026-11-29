@@ -168,7 +168,8 @@ def load_case(name, _seen=None):
         for k, v in b.items():
             if k not in ("name", "dir", "base", "control_lines", "ctrl_lines", "files_abs", "files",
                          "control_set", "ctrl_set", "control_add", "ctrl_add", "description", "covers", "same_as",
-                         "same_as_rtol", "same_as_skip", "part_of", "remote"):
+                         "same_as_rtol", "same_as_skip", "part_of", "remote", "folders_absent",
+                         "folders_present"):
                 c.setdefault(k, v)
     else:
         control = read_lines(os.path.join(cdir, "control.txt"))
@@ -364,6 +365,15 @@ def run_case(c, args, outroot):
             # NaN check on the per-step norms
             if any(not math.isfinite(float.fromhex(x)) for x in last[3:]):
                 info["status"] = "NaN/Inf in solution"
+    # "folders_absent": output folders the run must not make (P 18 1: the LAGOON store takes those outputs);
+    # "folders_present": folders it must make (P 18 1 when the store gives up: the files after all)
+    if info["status"] == "ok":
+        made = [d for d in c.get("folders_absent", []) if os.path.isdir(os.path.join(rundir, d))]
+        lost = [d for d in c.get("folders_present", []) if not os.path.isdir(os.path.join(rundir, d))]
+        if made:
+            info["status"] = "folders made: " + ", ".join(made)
+        elif lost:
+            info["status"] = "folders missing: " + ", ".join(lost)
     return finish_run(rundir, info, args)
 
 

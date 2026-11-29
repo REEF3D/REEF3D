@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_stokes2_lagoon_mpi2",
+ "steps": 201,
+ "tags": [
+  "2d",
+  "sflow",
+  "mpi",
+  "lagoon",
+  "folders"
+ ],
+ "description": "sflow_2d_stokes2_lagoon_mpi2 (free surface and bed in the LAGOON store, P 18 1) for 201 steps: no REEF3D_SFLOW_VTP_FSF, REEF3D_SFLOW_VTP_BED",
+ "covers": [
+  "lagoon_output::folders_at_start (sflow_vtp_fsf, sflow_vtp_bed)"
+ ],
+ "folders_absent": [
+  "REEF3D_SFLOW_VTP_FSF",
+  "REEF3D_SFLOW_VTP_BED"
+ ],
+ "folders_present": [
+  "REEF3D_SFLOW.lagoon"
+ ]
+}

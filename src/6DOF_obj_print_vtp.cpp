@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"runlog.h"
 #include"lagoon_store.h"
+#include"lagoon_output.h"
 #include"6DOF_external.h"
 #include<cctype>
 #include<vector>
@@ -184,6 +185,7 @@ void sixdof_obj::print_vtp(lexer *p, ghostcell *pgc)
             return;
         }
 
+        lagoon_output::folder_of(p,path);  // P 18 1: the folder only now (the store did not take it)
         ofstream result;
         result.open(path, ios::binary);
 

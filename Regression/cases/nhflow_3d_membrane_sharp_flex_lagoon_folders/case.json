@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_membrane_sharp_flex_lagoon",
+ "steps": 20,
+ "tags": [
+  "3d",
+  "nhflow",
+  "membrane",
+  "lagoon",
+  "folders"
+ ],
+ "description": "nhflow_3d_membrane_sharp_flex_lagoon (the membrane in the LAGOON store, P 18 1) for 20 steps: no REEF3D_NHFLOW_Membrane_VTP; REEF3D_NHFLOW_Membrane with the time series is made",
+ "covers": [
+  "lagoon_output::folders_at_start (net_membrane)"
+ ],
+ "folders_absent": [
+  "REEF3D_NHFLOW_Membrane_VTP",
+  "REEF3D_NHFLOW_VTU"
+ ],
+ "folders_present": [
+  "REEF3D_NHFLOW_Membrane"
+ ]
+}

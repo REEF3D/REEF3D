@@ -23,6 +23,7 @@ Author: Tobias Martin
 #include<sys/stat.h>
 #include"net_sheet.h"
 #include"lexer.h"
+#include"lagoon_output.h"
 #include"fdm.h"
 #include"ghostcell.h"
 
@@ -94,6 +95,7 @@ void net_sheet::print(lexer *p)
         sprintf(name,"./REEF3D_CFD_6DOF_Net/REEF3D-Net-%08i-%06i.stl",nNet,num);
 
         // Save net as .stl
+        lagoon_output::folder_of(p,name);  // P 18 1: the folder is made only now (the bar nets go into the store)
         ofstream result;
         result.open(name, ios::binary);
 

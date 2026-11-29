@@ -27,6 +27,7 @@ Author: Tobias Martin
 #include"6DOF_output_dir.h"
 #include"runlog.h"
 #include"lagoon_nets.h"
+#include"lagoon_output.h"
 
 
 void mooring_barQuasiStatic::print(lexer *p, ghostcell *pgc)
@@ -82,6 +83,7 @@ void mooring_barQuasiStatic::print(lexer *p, ghostcell *pgc)
 
 		if(!(stored && p->P18==1))
 		{
+		lagoon_output::folder_of(p,name);  // P 18 1: the folder only now (the store did not take it)
 		ofstream result;
 		result.open(name, ios::binary);
 		

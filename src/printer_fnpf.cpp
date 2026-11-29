@@ -87,8 +87,8 @@ printer_fnpf::printer_fnpf(lexer* p, fdm_fnpf *c, ghostcell *pgc)
     for(int qn=0; qn<p->P185; ++qn)
         printfsftime_wT[qn] = p->P185_ts[qn];
 
-    // Create Folder
-    if(p->mpirank==0)
+    // Create Folder (P 18 1: only when a file goes into it, the store takes the output)
+    if(p->mpirank==0 && lagoon_output::folders_at_start(p))
         outputFormat->folder("FNPF");
 
     if(p->P18>0 && (p->P10==vtk3D::type::vtu || p->P10==vtk3D::type::vts))
@@ -402,7 +402,11 @@ void printer_fnpf::print(lexer* p, fdm_fnpf *c, ghostcell* pgc)
             num = p->count;
 
         if(p->mpirank==0 && lagoon_output::vtu_files(p))
+        {
+            if(!lagoon_output::folders_at_start(p))  // P 18 1: the folder only now (the store gave up)
+                outputFormat->folder("FNPF");
             parallel(p,num);
+        }
 
         if(initial_print)
         {
@@ -747,7 +751,10 @@ void printer_fnpf::print(lexer* p, fdm_fnpf *c, ghostcell* pgc)
         outputFormat->fileName(name,sizeof(name),"FNPF",num,p->mpirank+1);
 
         if(lagoon_output::vtu_files(p))
+        {
+            lagoon_output::folder_of(p,name);  // P 18 1: the folder only now (the store gave up)
             writeFile(name, total_size);
+        }
         
         release_buffer();
         

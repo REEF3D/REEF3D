@@ -26,6 +26,7 @@ Author: Tobias Martin
 #include"fdm.h"
 #include"ghostcell.h"
 #include"lagoon_nets.h"
+#include"lagoon_output.h"
 #include<vector>
 
 
@@ -125,6 +126,7 @@ void net_barDyn::print(lexer *p)
 		sprintf(name,p->A10==5 ? "./REEF3D_NHFLOW_6DOF_Net/REEF3D-Net-%08i-%06i.vtk" : "./REEF3D_CFD_6DOF_Net/REEF3D-Net-%08i-%06i.vtk",nNet,num);
 
 
+		lagoon_output::folder_of(p,name);  // P 18 1: the folder only now (the store did not take it)
 		ofstream result;
 		result.open(name, ios::binary);
 		

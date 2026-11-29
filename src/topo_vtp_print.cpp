@@ -26,6 +26,8 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"sediment.h"
 #include"lagoon_output.h"
+#include<sstream>
+#include<string>
 
 namespace
 {
@@ -41,7 +43,10 @@ void topo_vtp::print(lexer* p, fdm* a, ghostcell *pgc, sediment *psed)
         num = p->count;
 
     if(p->mpirank==0 && lagoon_output::vtu_files(p))  // P 18 1: the store instead
+    {
+        lagoon_output::folder(p,"./REEF3D_CFD_Topo");  // P 18 1: the folder only now (the store gave up)
         pvtp(p,psed,num);
+    }
 
     //---------------------------------------------
     n=0;
@@ -84,8 +89,9 @@ void topo_vtp::print(lexer* p, fdm* a, ghostcell *pgc, sediment *psed)
 
     sprintf(name,"./REEF3D_CFD_Topo/REEF3D-CFD-Topo-%08i-%06i.vtp",num,p->mpirank+1);
 
-    ofstream result;
-    result.open(name, ios::binary);
+    // the piece in memory: lagoon_surface::piece writes the file where it is wanted
+    // (P 18 1: no file, so no folder, when the store takes it)
+    std::ostringstream result(std::ios::out | std::ios::binary);
 
     vtp3D::beginning(p,result,p->pointnum2D,0,0,0,polygon_sum);
 
@@ -209,8 +215,7 @@ void topo_vtp::print(lexer* p, fdm* a, ghostcell *pgc, sediment *psed)
 
     vtp3D::footer(result);
 
-    result.close();
-
     // P 18: the piece in the LAGOON store (P 18 1: instead of the file, P 18 2: as well)
-    lagoon_surface::piece_written(p,pgc,lagoon_bed,"CFD","bed","REEF3D_CFD_Topo",name,num);
+    std::string piece = result.str();
+    lagoon_surface::piece(p,pgc,lagoon_bed,"CFD","bed","REEF3D_CFD_Topo",name,num,piece);
 }

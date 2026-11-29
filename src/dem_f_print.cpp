@@ -30,6 +30,7 @@ Author: Hans Bihs
 #include"runlog.h"
 #include"reefckpt.h"
 #include"lagoon_store.h"
+#include"lagoon_output.h"
 
 namespace
 {
@@ -149,6 +150,7 @@ void dem_f::print_vtp(lexer *p, const vector<dem_body> &bodies)
     char name[200];
     snprintf(name,sizeof(name),"./REEF3D_DEM_VTP/REEF3D-DEM-%06i.vtp",printcount);
 
+    lagoon_output::folder_of(p,name);  // P 18 1: the folder only now (the store did not take it)
     ofstream out(name);
     if(!out.is_open())
     return;

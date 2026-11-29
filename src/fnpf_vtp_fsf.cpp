@@ -42,8 +42,8 @@ fnpf_vtp_fsf::fnpf_vtp_fsf(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 
     printcount=0;
 
-    // Create Folder
-    if(p->mpirank==0)
+    // Create Folder (P 18 1: only when a file goes into it, the store takes the output)
+    if(p->mpirank==0 && lagoon_output::folders_at_start(p))
         mkdir("./REEF3D_FNPF_VTP_FSF",0777);
 
     // 3D
@@ -87,7 +87,10 @@ void fnpf_vtp_fsf::print2D(lexer *p, fdm_fnpf *c, ghostcell* pgc)
     num = p->count;
 
     if(p->mpirank==0 && lagoon_output::vtu_files(p))  // P 18 1: the store instead
-    pvtp(p,num);
+    {
+        lagoon_output::folder(p,"./REEF3D_FNPF_VTP_FSF");  // P 18 1: the folder only now (the store gave up)
+        pvtp(p,num);
+    }
 
     // offsets
     n=0;

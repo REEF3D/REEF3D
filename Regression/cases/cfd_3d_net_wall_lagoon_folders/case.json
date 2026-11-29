@@ -1,0 +1,23 @@
+{
+ "base": "cfd_3d_net_wall_lagoon",
+ "steps": 11,
+ "tags": [
+  "3d",
+  "net",
+  "mpi",
+  "lagoon",
+  "folders"
+ ],
+ "description": "cfd_3d_net_wall_lagoon (the wall net and the volume in the LAGOON store, P 18 1) for 11 steps: no REEF3D_CFD_6DOF_Net and no REEF3D_CFD_VTU; REEF3D_CFD_6DOF with the net's force and probe logs is made",
+ "covers": [
+  "lagoon_output::folders_at_start (net_interface_ini_cfd)"
+ ],
+ "folders_absent": [
+  "REEF3D_CFD_VTU",
+  "REEF3D_CFD_6DOF_Net"
+ ],
+ "folders_present": [
+  "REEF3D_CFD_6DOF",
+  "REEF3D_CFD.lagoon"
+ ]
+}

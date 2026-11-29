@@ -164,8 +164,8 @@ printer_CFD::printer_CFD(lexer* p, fdm *a, ghostcell *pgc)
     if(p->P230>0)
         pflowfile = new flowfile_out(p,a,pgc);
 
-    // Create Folder
-    if(p->mpirank==0)
+    // Create Folder (P 18 1: only when a file goes into it, the store takes the output)
+    if(p->mpirank==0 && lagoon_output::folders_at_start(p))
         outputFormat->folder("CFD");
 
     if(p->P18>0 && (p->P10==vtk3D::type::vtu || p->P10==vtk3D::type::vts))
@@ -397,7 +397,11 @@ void printer_CFD::print3D(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, h
             num = p->count;
 
         if(p->mpirank==0 && lagoon_output::vtu_files(p))
+        {
+            if(!lagoon_output::folders_at_start(p))  // P 18 1: the folder only now (the store gave up)
+                outputFormat->folder("CFD");
             parallel(p,a,pgc,pturb,pheat,pdata,pconc,pmp,psed,num);
+        }
 
         if(initial_print)
         {
@@ -909,7 +913,10 @@ void printer_CFD::print3D(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, h
         outputFormat->fileName(name,sizeof(name),"CFD",num,p->mpirank+1);
 
         if(lagoon_output::vtu_files(p))
+        {
+            lagoon_output::folder_of(p,name);  // P 18 1: the folder only now (the store gave up)
             writeFile(name, total_size);
+        }
         
         release_buffer();
 

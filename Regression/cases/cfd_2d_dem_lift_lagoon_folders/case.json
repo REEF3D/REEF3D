@@ -1,0 +1,25 @@
+{
+ "base": "cfd_2d_dem_lift",
+ "steps": 40,
+ "ctrl_add": [
+  "P 18 1"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "cfd",
+  "dem",
+  "lagoon",
+  "folders"
+ ],
+ "description": "cfd_2d_dem_lift with the DEM elements in the LAGOON store instead of the VTP files (P 18 1), 40 steps: no REEF3D_DEM_VTP; REEF3D_DEM with the state file is made",
+ "covers": [
+  "lagoon_output::folders_at_start (dem_f)"
+ ],
+ "folders_absent": [
+  "REEF3D_DEM_VTP"
+ ],
+ "folders_present": [
+  "REEF3D_DEM"
+ ]
+}

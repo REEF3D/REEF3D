@@ -33,6 +33,7 @@ Author: Hans Bihs
 #include<set>
 #include<random>
 #include<sys/stat.h>
+#include"lagoon_output.h"
 #include<mpi.h>
 
 dem_f::dem_f(lexer *p, ghostcell *pgc)
@@ -400,7 +401,7 @@ void dem_f::ini(lexer *p, ghostcell *pgc)
     if(p->mpirank==0)
     {
         mkdir("./REEF3D_DEM",0777);
-        if(p->E15>0.0)
+        if(p->E15>0.0 && lagoon_output::folders_at_start(p))  // P 18 1: only when a file goes into it
         mkdir("./REEF3D_DEM_VTP",0777);
 
         cout<<"DEM: "<<core.shapes.size()<<" shapes, "<<core.mats.size()<<" materials, "<<nglobal<<" particles, "<<core.planes.size()<<" walls"<<endl;

@@ -24,6 +24,7 @@ Author: Tobias Martin
 #include<sys/stat.h>
 #include"net_barQuasiStatic.h"
 #include"lexer.h"
+#include"lagoon_output.h"
 #include"fdm.h"
 #include"ghostcell.h"
 
@@ -134,6 +135,7 @@ void net_barQuasiStatic::bag_ini(lexer *p, ghostcell *pgc)
         if(p->A10==6)
         sprintf(str,"./REEF3D_CFD_6DOF_Net/REEF3D_6DOF_net_max_force_%i.dat",nNet);
         
+        lagoon_output::folder_of(p,str);  // P 18 1: the folder is made only now
         if(reefckpt_open(eTout,str,p->I45))   // I 45: continued from the checkpoint
         {
             eTout<<"time \t Tmax \t Fx \t Fy \t Fz"<<endl;

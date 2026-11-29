@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"net_interface.h"
 #include"lexer.h"
+#include"lagoon_output.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include<sys/stat.h>
@@ -43,7 +44,8 @@ void net_interface::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         
         if(p->mpirank==0)
         {
-        mkdir("./REEF3D_NHFLOW_6DOF_Net",0777);	
+        if(lagoon_output::folders_at_start(p))  // P 18 1: only when a file goes into it (the bar nets go into the store)
+        mkdir("./REEF3D_NHFLOW_6DOF_Net",0777);
         
         // the bar nets (X 320 1-3, 11-14) write their force and probe logs to REEF3D_CFD_6DOF also with NHFLOW;
         // with a floating body (X 10 1) nothing else creates that folder and the logs were lost

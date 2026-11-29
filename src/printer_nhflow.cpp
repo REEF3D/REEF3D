@@ -101,8 +101,8 @@ printer_nhflow::printer_nhflow(lexer* p, fdm_nhf *d, ghostcell *pgc)
         printfsfiter_wI[qn] = p->P184_its[qn];
 
 
-    // Create Folder
-    if(p->mpirank==0)
+    // Create Folder (P 18 1: only when a file goes into it, the store takes the output)
+    if(p->mpirank==0 && lagoon_output::folders_at_start(p))
         outputFormat->folder("NHFLOW");
 
     if(p->P18>0 && (p->P10==vtk3D::type::vtu || p->P10==vtk3D::type::vts))
@@ -487,9 +487,12 @@ void printer_nhflow::print(lexer* p, fdm_nhf *d, ghostcell* pgc, nhflow_turbulen
         else if(p->P15==2)
             num = p->count;
 
-        if(p->mpirank==0)
-            if(lagoon_output::vtu_files(p))
+        if(p->mpirank==0 && lagoon_output::vtu_files(p))
+        {
+            if(!lagoon_output::folders_at_start(p))  // P 18 1: the folder only now (the store gave up)
+                outputFormat->folder("NHFLOW");
             parallel(p,d,pgc,pnhfturb,psed,num);
+        }
 
         if(initial_print)
         {
@@ -999,7 +1002,10 @@ void printer_nhflow::print(lexer* p, fdm_nhf *d, ghostcell* pgc, nhflow_turbulen
         outputFormat->fileName(name,sizeof(name),"NHFLOW",num,p->mpirank+1);
 
         if(lagoon_output::vtu_files(p))
+        {
+            lagoon_output::folder_of(p,name);  // P 18 1: the folder only now (the store gave up)
             writeFile(name, total_size);
+        }
         
         release_buffer();
 

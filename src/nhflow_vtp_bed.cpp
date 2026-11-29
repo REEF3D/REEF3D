@@ -44,8 +44,8 @@ nhflow_vtp_bed::nhflow_vtp_bed(lexer *p)
 
     printcount=0;
 
-    // Create Folder
-    if(p->mpirank==0)
+    // Create Folder (P 18 1: only when a file goes into it, the store takes the output)
+    if(p->mpirank==0 && lagoon_output::folders_at_start(p))
         mkdir("./REEF3D_NHFLOW_VTP_BED",0777);
 }
 
@@ -63,7 +63,10 @@ void nhflow_vtp_bed::print2D(lexer *p, fdm_nhf *d, ghostcell* pgc, sediment *pse
         num = p->count;
 
     if(p->mpirank==0 && lagoon_output::vtu_files(p))  // P 18 1: the store instead
+    {
+        lagoon_output::folder(p,"./REEF3D_NHFLOW_VTP_BED");  // P 18 1: the folder only now (the store gave up)
         pvtp(p,psed,num);
+    }
 
     // offsets
     n=0;

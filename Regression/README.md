@@ -104,6 +104,8 @@ Each case is a directory in `cases/` with a `case.json` and either its own `cont
                                        // itself and the bins relative to the largest bin of the cell within this, not bitwise
  "same_as_skip": ["REEF3D_FNPF_AMR/*_log.dat"], // with same_as, a restart (not SEASTATE): text outputs not compared
  "rebalance": 3,                       // restarts after a rebalance stop (G 46), at most this many
+ "folders_absent": ["REEF3D_CFD_VTU"], // output folders the run must not make (P 18 1: the store takes the output); not inherited
+ "folders_present": ["REEF3D_CFD_VTU"],// output folders the run must make; not inherited (a run that breaks either: failed)
  "description": "...", "covers": ["code paths this case is meant to exercise"]
 }
 ```
@@ -881,6 +883,16 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `sflow_2d_stokes2_lagoon_mpi2` | 2 | the wave tank with its free surface and bed in the LAGOON store instead of the VTP files (P 18 1) (needs patch 0019) |
 | `cfd_2d_dambreak_amr_lagoon` | 1 | the dam break with one refined level, its volume and its refined patches in the LAGOON store instead of the VTU, .vtr and .vtm files (P 18 1): the AMR set `cfd_amr` of 3D blocks; the solution is that of `cfd_2d_dambreak_amr` (needs patch 0023) |
 | `nhflow_2d_channel_kepsilon_fsf_lagoon` | 1 | the k-epsilon channel with its free surface, now with eddyv, kin and epsilon of the top layer, in the LAGOON store instead of the VTP files (P 18 1); the solution is that of `nhflow_2d_channel_kepsilon` (needs patch 0022) |
+| `cfd_3d_heave_sphere_6dof_mooring_lagoon_folders` | 2 | `cfd_3d_heave_sphere_6dof_mooring_lagoon` (P 18 1) for 10 steps: `folders_absent` REEF3D_CFD_VTU, REEF3D_CFD_6DOF_VTP, REEF3D_CFD_6DOF_Normals_VTP, REEF3D_CFD_6DOF_Mooring, REEF3D_CFD_Topo (no empty ParaView folders of the outputs the store takes); `folders_present` REEF3D_CFD_6DOF (the body's logs) and the store (needs patch LAGOON/0032) |
+| `cfd_3d_net_wall_lagoon_folders` | 2 | `cfd_3d_net_wall_lagoon` (P 18 1) for 11 steps: no REEF3D_CFD_VTU, REEF3D_CFD_6DOF_Net; REEF3D_CFD_6DOF with the net's logs (needs patch LAGOON/0032) |
+| `cfd_2d_bedshear_bed_at_centre_topo_lagoon_folders` | 1 | `cfd_2d_bedshear_bed_at_centre` with its volume (P 20 10) and bed (P 190 1, P 191 10) in the store instead of the files (P 18 1): the bed piece made in memory (lagoon_surface::piece), no REEF3D_CFD_VTU, REEF3D_CFD_Topo; the store as with the bed file written and removed again (needs patch LAGOON/0032) |
+| `cfd_2d_bedshear_wave_s16_9_lagoon_refused_folders` | 1 | `cfd_2d_bedshear_wave_s16_9` (B 180) with P 18 1, P 20 10, P 190 1, P 191 10: the store refuses the grid, the VTU and bed VTP files are written after all and `folders_present` REEF3D_CFD_VTU, REEF3D_CFD_Topo are made when the first file goes into them; the files as without the patch (needs patch LAGOON/0032) |
+| `cfd_2d_dem_lift_lagoon_folders` | 1 | `cfd_2d_dem_lift` with the DEM elements in the store (P 18 1), 40 steps: no REEF3D_DEM_VTP; REEF3D_DEM with the state file (needs patch LAGOON/0032) |
+| `nhflow_3d_curv_dambreak_rot30_lagoon_folders_mpi2` | 2 | `nhflow_3d_curv_dambreak_rot30_lagoon_mpi2` (P 18 1) for 11 steps: no REEF3D_NHFLOW_VTU, REEF3D_NHFLOW_VTP_FSF, REEF3D_NHFLOW_VTP_BED (needs patch LAGOON/0032) |
+| `nhflow_3d_net_wall_dyn_lagoon_folders` | 2 | `nhflow_3d_net_wall_dyn_lagoon` (P 18 1) for 11 steps: no REEF3D_NHFLOW_6DOF_Net; REEF3D_CFD_6DOF with the net's logs (needs patch LAGOON/0032) |
+| `nhflow_3d_membrane_sharp_flex_lagoon_folders` | 1 | `nhflow_3d_membrane_sharp_flex_lagoon` (P 18 1) for 20 steps: no REEF3D_NHFLOW_Membrane_VTP, REEF3D_NHFLOW_VTU; REEF3D_NHFLOW_Membrane with the time series (needs patch LAGOON/0032) |
+| `sflow_2d_stokes2_lagoon_folders_mpi2` | 2 | `sflow_2d_stokes2_lagoon_mpi2` (P 18 1) for 201 steps: no REEF3D_SFLOW_VTP_FSF, REEF3D_SFLOW_VTP_BED (needs patch LAGOON/0032) |
+| `fnpf_2d_coral_mooring_system_lagoon_folders` | 1 | `fnpf_2d_coral_mooring_system_lagoon` with the volume (P 10 1, P 30 0.1) and free surface (P 180 1, P 182 0.1) in the store as well (P 18 1), 60 steps: no REEF3D_FNPF_VTU, REEF3D_FNPF_VTP_FSF, REEF3D_FNPF_VTP_BED, REEF3D_FNPF_6DOF_VTP, REEF3D_FNPF_6DOF_Normals_VTP; REEF3D_FNPF_6DOF with the body's logs (needs patch LAGOON/0032) |
 | `sflow_2d_stokes2_wenojs` | 1 | SFLOW with the previous WENO-JS weights (A 213 0; default WENO-Z) |
 | `sflow_2d_custom_zones` | 1 | old input: SFLOW with custom B 107 / B 108 zones |
 | `sflow_2d_dirichlet` | 1 | old input: SFLOW Dirichlet generation |

@@ -27,6 +27,7 @@ Architect: Hans Bihs
 // (forces_fnpf, 6DOF_obj_fnpf_forces.cpp) are FNPF specific.
 
 #include"6DOF_obj.h"
+#include"lagoon_output.h"
 #include"6DOF_obj_fnpf.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
@@ -56,7 +57,7 @@ void sixdof_obj_fnpf::initialize_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     mkdir("./REEF3D_FNPF_6DOF",0777);
     mkdir("./REEF3D_FNPF_6DOF_STL",0777);
     
-    if(p->X310>0)
+    if(p->X310>0 && lagoon_output::folders_at_start(p))  // P 18 1: only when a file goes into it
     mkdir("./REEF3D_FNPF_6DOF_Mooring",0777);
     }
     
