@@ -194,6 +194,29 @@ void control::ini_default()
     A405=1.0;    // double breaking A350 4/5 (FNPF): crest points kept out of this fraction of each relaxation zone, from its outer end (1: the whole zone; 0.5: breaking in the inner half, where the target weight is below 5 %)
     A403=1.0;    // double ice lid time step factor, dt <= A403/omega_lid; <0: old limit dt*1/sqrt(1+A381)
 
+    // FNPF two-layer internal waves
+    A450=0;       // int FNPF two-layer internal wave model, 1: on
+    A451=0.1;     // double upper layer thickness h_u at rest [m]
+    A452=0.97;    // double density ratio R = rho_u/rho_l
+    A453=10;      // int upper layer sigma cells
+    A454=10;      // int lower layer sigma cells
+    A455=1;       // int two-layer sigma grid, 0: uniform, 1: clustered at the interface and surface
+    A456=0;       // int two-layer wave, 0: none, 1: linear regular wave, 2: KdV internal solitary wave
+    A457=0.01;    // double two-layer wave amplitude (interface; surface for A 460 1) [m], solitary: signed
+    A458=10.0;    // double two-layer regular wave period [s]
+    A459=0.0;     // double two-layer solitary wave initial crest position x [m]
+    A460=0;       // int two-layer regular wave mode, 0: internal, 1: surface
+    A461=0;       // int two-layer initialise the whole domain from the theory, 0: off, 1: on
+    A462=0.0;     // double two-layer regular wave ramp-up time [s]
+    A463=0;       // int two-layer Laplace Picard iterations for the sigma cross terms
+    A464=-1.0;    // double two-layer slice output interval [s], <=0: off
+    A465=0;       // int two-layer filter every n time steps, 0: off
+    A466=0;       // int two-layer print vertical section with velocities at the slice interval
+    A467=4.0;     // double two-layer relaxation zones: e-foldings over the zone crossing time
+    A468=0.0;     // double two-layer interface hump (A 456 3) centre y [m]
+    A469=1.0;     // double two-layer interface hump (A 456 3) radius [m]
+    A470=2;       // int two-layer vertical discretisation order, 2 or 4 (defect correction)
+
     
     // PTF
     

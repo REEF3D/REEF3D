@@ -348,6 +348,8 @@ void printer_fnpf::print_end(lexer* p, fdm_fnpf *c, ghostcell* pgc)
 
 void printer_fnpf::print_fsf(lexer* p, fdm_fnpf *c, ghostcell* pgc)
 {
+    // the two-layer model (A 450) prints its own surface and interface VTP with the same keys
+    if(p->A450==0)
     pfsf->start(p,c,pgc);
     last_fsf = p->count;
 

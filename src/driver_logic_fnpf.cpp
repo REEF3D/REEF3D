@@ -38,6 +38,7 @@ Author: Hans Bihs
 #include"6DOF_header.h"
 #include"waves_header.h"
 #include"fnpf_amr.h"
+#include"fnpf_iwave.h"
 
 void driver::logic_fnpf()
 {    
@@ -126,4 +127,8 @@ void driver::logic_fnpf()
     ppfsg->attach_amr(pfamr);
     }
     
+//  Two-layer internal waves: a separate model with its own sigma grids,
+//  replaces the single-layer time stepping
+    if(p->A450>0)
+    piw = new fnpf_iwave(p,c,pgc);
 }

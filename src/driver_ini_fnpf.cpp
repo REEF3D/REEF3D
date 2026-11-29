@@ -24,6 +24,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"fnpf_ice.h"
+#include"fnpf_iwave.h"
 #include"freesurface_header.h"
 #include"turbulence_header.h"
 #include"momentum_header.h"
@@ -224,6 +225,10 @@ void driver::driver_ini_fnpf()
     // the wave gauges and probes of the printer on the finest grid
     if(pfamr!=nullptr)
     pprint->amr_columns(p,pfamr);
+
+    // two-layer internal waves: initial state, first solve, output
+    if(piw!=nullptr)
+    piw->ini(p,c,pgc);
     
     pftstep->ini(c,p,pgc);
     

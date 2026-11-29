@@ -48,6 +48,7 @@ Architect: Hans Bihs
 #include"reefcouple.h"
 #include"fnpf_couple_send.h"
 #include"fnpf_prof.h"
+#include"fnpf_iwave.h"
 
 void driver::loop_fnpf()
 {
@@ -95,8 +96,12 @@ void driver::loop_fnpf()
         if(pfice!=nullptr)
         pfice->prestep(p,c,pgc);
         
-        // FNPF
+        // FNPF: single layer, or the two-layer internal wave model
+        if(piw==nullptr)
 		{fnpf_prof::scope ps_(fnpf_prof::rk_total); ppfsg->start(p,c,pgc,plapsolv,pfsfdisc,pflow,preini);}
+        
+        if(piw!=nullptr)
+		{fnpf_prof::scope ps_(fnpf_prof::rk_total); piw->start(p,c,pgc);}
         
         // ice floes: forces at t^n+1, 6DOF + contact, output
         if(pfice!=nullptr)

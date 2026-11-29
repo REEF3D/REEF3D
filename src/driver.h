@@ -64,6 +64,7 @@ class fnpf_amr;
 class nhflow_amr;
 class nhflow_longrun;
 class cfd_amr;
+class fnpf_iwave;
 class nhflow_fsf;
 class nhflow_convection;
 class nhflow_scalar_convection;
@@ -202,6 +203,7 @@ public:
     std::vector<double> coral_ckpt;   // its state from the checkpoint (I 45 1), until coral_ini
     nhflow_amr *pnhfamr = nullptr;
     nhflow_longrun *plongrun = nullptr;
+    fnpf_iwave *piw = nullptr;
     nhflow_fsf *pnhfsf;
     sflow *psflow;
     seastate *pseastate = nullptr;
