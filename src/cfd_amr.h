@@ -358,6 +358,7 @@ public:
     // after the composite projection of stage s, over all patches of a level with the fills of the
     // siblings between the layers (cfd_singlephase::ext_begin, ext_layer, ext_end)
     void single_extend(ghostcell*, int);
+    void single_extend_level(ghostcell*, int l, int s, bool bc=true);   // (one level: G 7 1 after pr_level)
 
     double tm[8] = {0,0,0,0,0,0,0,0};
     double tp[4] = {0,0,0,0};
