@@ -649,7 +649,10 @@ void dem_shape::make_quadrature(int n)
     double h = 2.0*ext.maxCoeff()/double(n);
     int nq[3];
     for(int q=0; q<3; ++q)
-    nq[q] = std::max(1,int(ceil(2.0*ext(q)/h)));
+    {
+        nq[q] = std::max(1,int(ceil(2.0*ext(q)/h)));
+        qh(q) = 2.0*ext(q)/nq[q];
+    }
 
     for(int i=0; i<nq[0]; ++i)
     for(int j=0; j<nq[1]; ++j)
@@ -672,6 +675,17 @@ void dem_shape::make_quadrature(int n)
     y -= mean;
 
     qw.assign(qp.size(),volume/double(qp.size()));
+}
+
+double dem_shape::wet_fraction(const dem_mat &R, double zq, double eta, double &hz) const
+{
+    // vertical extent of the cell of the size qh, turned with the particle
+    hz = fabs(R(2,0))*qh(0) + fabs(R(2,1))*qh(1) + fabs(R(2,2))*qh(2);
+
+    if(hz<=0.0)
+    return zq<eta ? 1.0 : 0.0;
+
+    return std::max(0.0,std::min(1.0,(eta-zq)/hz + 0.5));
 }
 
 void dem_shape::icosphere(int levels)

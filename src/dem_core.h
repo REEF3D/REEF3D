@@ -78,6 +78,11 @@ public:
     void make_nodes(double spacing);
     void make_quadrature(int n);
 
+    // wet fraction of the quadrature cell with its centre at the height zq, for the water level eta
+    // and the orientation R of the particle: 1 fully below, 0 fully above, linear in between over the
+    // vertical extent of the cell, which is returned in hz
+    double wet_fraction(const dem_mat &R, double zq, double eta, double &hz) const;
+
     // signed distance in body frame (negative inside) and its gradient
     double sdf(const dem_vec &y) const;
     dem_vec sdf_grad(const dem_vec &y) const;
@@ -95,9 +100,11 @@ public:
     // surface nodes (body frame) used for level-set contacts
     vector<dem_vec> nodes;
 
-    // volume quadrature (body frame) used for buoyancy
+    // volume quadrature (body frame) used for buoyancy: cell centres, weights and the cell size
+    // along the body axes
     vector<dem_vec> qp;
     vector<double> qw;
+    dem_vec qh = dem_vec::Zero();
 
     // surface triangulation (body frame), used for output and meshes
     vector<dem_vec> vert;
