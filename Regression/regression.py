@@ -169,7 +169,7 @@ def load_case(name, _seen=None):
             if k not in ("name", "dir", "base", "control_lines", "ctrl_lines", "files_abs", "files",
                          "control_set", "ctrl_set", "control_add", "ctrl_add", "description", "covers", "same_as",
                          "same_as_rtol", "same_as_skip", "part_of", "remote", "folders_absent",
-                         "folders_present"):
+                         "folders_present", "files_present", "no_empty_folders"):
                 c.setdefault(k, v)
     else:
         control = read_lines(os.path.join(cdir, "control.txt"))
@@ -282,6 +282,10 @@ def run_case(c, args, outroot):
             return finish_run(rundir, info, args)
         for d in stage.get("copy", []):
             s = os.path.join(rundir, "_chain", stage["case"], d)
+            # an output folder is made with its first file (patch LAGOON/0036): one the stage left out had
+            # nothing to copy; the checkpoints and state files must be there
+            if not os.path.isdir(s) and d != "REEF3D_Checkpoint" and not d.endswith("_STATE"):
+                continue
             if not os.path.isdir(s):
                 info = {"case": c["name"], "np": c["np"], "steps": args.steps or c["steps"],
                         "status": "chain stage %s: no %s" % (stage["case"], d), "time_divemesh": 0.0, "time_reef3d": 0.0}
@@ -366,14 +370,20 @@ def run_case(c, args, outroot):
             if any(not math.isfinite(float.fromhex(x)) for x in last[3:]):
                 info["status"] = "NaN/Inf in solution"
     # "folders_absent": output folders the run must not make (P 18 1: the LAGOON store takes those outputs);
-    # "folders_present": folders it must make (P 18 1 when the store gives up: the files after all)
+    # "folders_present": folders it must make (P 18 1 when the store gives up: the files after all);
+    # "files_present": files (globs) it must write
     if info["status"] == "ok":
         made = [d for d in c.get("folders_absent", []) if os.path.isdir(os.path.join(rundir, d))]
         lost = [d for d in c.get("folders_present", []) if not os.path.isdir(os.path.join(rundir, d))]
+        lost += [g for g in c.get("files_present", []) if not glob.glob(os.path.join(rundir, g))]
+        # "no_empty_folders": true -- every REEF3D_* folder of the run holds something
+        if c.get("no_empty_folders"):
+            made += [os.path.basename(d) + " (empty)" for d in sorted(glob.glob(os.path.join(rundir, "REEF3D_*")))
+                     if os.path.isdir(d) and not os.listdir(d)]
         if made:
             info["status"] = "folders made: " + ", ".join(made)
         elif lost:
-            info["status"] = "folders missing: " + ", ".join(lost)
+            info["status"] = "missing: " + ", ".join(lost)
     return finish_run(rundir, info, args)
 
 

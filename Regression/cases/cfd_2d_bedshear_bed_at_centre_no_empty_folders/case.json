@@ -1,0 +1,22 @@
+{
+ "base": "cfd_2d_bedshear_bed_at_centre",
+ "steps": 3,
+ "tags": [
+  "quick",
+  "2d",
+  "cfd",
+  "folders"
+ ],
+ "description": "cfd_2d_bedshear_bed_at_centre for 3 steps: no gauges, probes, bodies or 3D output: no REEF3D_CFD_WSF, _WSFLINE, _WSFLINE_Y, _ProbePoint, _PressureProbe, _ProbeLine, REEF3D_CFD_6DOF, REEF3D_CFD_VTU; DIVEMesh makes no DIVEMesh_log (DIVEMesh patch 0021); no empty REEF3D_* folder (patch 0036)",
+ "covers": [
+  "output_folder_of (output_folder.h)"
+ ],
+ "no_empty_folders": true,
+ "folders_absent": [
+  "DIVEMesh_log",
+  "REEF3D_CFD_WSF",
+  "REEF3D_CFD_ProbePoint",
+  "REEF3D_CFD_6DOF",
+  "REEF3D_CFD_VTU"
+ ]
+}

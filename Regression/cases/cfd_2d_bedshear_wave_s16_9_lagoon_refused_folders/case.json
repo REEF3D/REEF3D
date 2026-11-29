@@ -19,12 +19,17 @@
   "lagoon",
   "folders"
  ],
- "description": "cfd_2d_bedshear_wave_s16_9 (oscillating body force B 180) with P 18 1, P 20 10, P 190 1, P 191 10: the store refuses the grid (B 180, no fixed grid) and the VTU and bed VTP files are written after all; their folders REEF3D_CFD_VTU and REEF3D_CFD_Topo are made then, before the first file goes into them",
+ "description": "cfd_2d_bedshear_wave_s16_9 (oscillating body force B 180) with P 18 1, P 20 10, P 190 1, P 191 10: the store refuses the grid (B 180, no fixed grid) and the VTU and bed VTP files are written after all; their folders REEF3D_CFD_VTU and REEF3D_CFD_Topo are made then, before the first file goes into them; the first output's parallel files REEF3D-CFD-00000000.pvtu and REEF3D-CFD-Topo-00000000.pvtp are written (patch 0033); no empty REEF3D_* folder (patch 0036)",
  "covers": [
   "lagoon_output::folder_of, lagoon_output::folder (printer_CFD::print3D, topo_vtp::print, lagoon_surface::piece)"
  ],
  "folders_present": [
   "REEF3D_CFD_VTU",
   "REEF3D_CFD_Topo"
+ ],
+ "no_empty_folders": true,
+ "files_present": [
+  "REEF3D_CFD_VTU/REEF3D-CFD-00000000.pvtu",
+  "REEF3D_CFD_Topo/REEF3D-CFD-Topo-00000000.pvtp"
  ]
 }

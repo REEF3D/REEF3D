@@ -19,7 +19,7 @@
   "lagoon",
   "folders"
  ],
- "description": "cfd_2d_bedshear_bed_at_centre with its volume (P 20 10) and bed (P 190 1, P 191 10) in the LAGOON store instead of the VTU/VTP files (P 18 1), 21 steps: the bed piece is made in memory (lagoon_surface::piece, no file written and removed again), no REEF3D_CFD_VTU and no REEF3D_CFD_Topo",
+ "description": "cfd_2d_bedshear_bed_at_centre with its volume (P 20 10) and bed (P 190 1, P 191 10) in the LAGOON store instead of the VTU/VTP files (P 18 1), 21 steps: the bed piece is made in memory (lagoon_surface::piece, no file written and removed again), no REEF3D_CFD_VTU and no REEF3D_CFD_Topo; no empty REEF3D_* folder at all (patch 0036)",
  "covers": [
   "topo_vtp::print (lagoon_surface::piece)",
   "lagoon_output::folders_at_start (topo_vtp, printer_CFD)"
@@ -30,5 +30,6 @@
  ],
  "folders_present": [
   "REEF3D_CFD.lagoon"
- ]
+ ],
+ "no_empty_folders": true
 }

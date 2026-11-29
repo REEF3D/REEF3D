@@ -12,7 +12,7 @@
   "lagoon",
   "folders"
  ],
- "description": "cfd_2d_dem_lift with the DEM elements in the LAGOON store instead of the VTP files (P 18 1), 40 steps: no REEF3D_DEM_VTP; REEF3D_DEM with the state file is made",
+ "description": "cfd_2d_dem_lift with the DEM elements in the LAGOON store instead of the VTP files (P 18 1), 40 steps: no REEF3D_DEM_VTP; REEF3D_DEM with the state file is made; no empty REEF3D_* folder at all (patch 0036)",
  "covers": [
   "lagoon_output::folders_at_start (dem_f)"
  ],
@@ -21,5 +21,6 @@
  ],
  "folders_present": [
   "REEF3D_DEM"
- ]
+ ],
+ "no_empty_folders": true
 }

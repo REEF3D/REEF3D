@@ -8,7 +8,7 @@
   "lagoon",
   "folders"
  ],
- "description": "nhflow_3d_membrane_sharp_flex_lagoon (the membrane in the LAGOON store, P 18 1) for 20 steps: no REEF3D_NHFLOW_Membrane_VTP; REEF3D_NHFLOW_Membrane with the time series is made",
+ "description": "nhflow_3d_membrane_sharp_flex_lagoon (the membrane in the LAGOON store, P 18 1) for 20 steps: no REEF3D_NHFLOW_Membrane_VTP; REEF3D_NHFLOW_Membrane with the time series is made; no empty REEF3D_* folder at all (patch 0036)",
  "covers": [
   "lagoon_output::folders_at_start (net_membrane)"
  ],
@@ -18,5 +18,6 @@
  ],
  "folders_present": [
   "REEF3D_NHFLOW_Membrane"
- ]
+ ],
+ "no_empty_folders": true
 }

@@ -108,6 +108,29 @@ int main()
         check(points==968, "points at offset 968 (not the cells)");
     }
 
+    std::cout<<"VTR header (CFD, P 10 3)"<<std::endl;
+    {
+        const std::string header =
+            "<VTKFile type=\"RectilinearGrid\">\n<RectilinearGrid WholeExtent=\"0 4 0 2 0 3\">\n<Piece Extent=\"0 4 0 2 0 3\">\n"
+            "<PointData>\n"
+            "<DataArray type=\"Float32\" Name=\"velocity\" NumberOfComponents=\"3\" format=\"appended\" offset=\"0\"/>\n"
+            "<DataArray type=\"Float32\" Name=\"phi\" format=\"appended\" offset=\"724\"/>\n"
+            "</PointData>\n<Coordinates>\n"
+            "<DataArray type=\"Float32\" Name=\"X\" format=\"appended\" offset=\"968\"/>\n"
+            "<DataArray type=\"Float32\" Name=\"Y\" format=\"appended\" offset=\"992\"/>\n"
+            "<DataArray type=\"Float32\" Name=\"Z\" format=\"appended\" offset=\"1008\"/>\n"
+            "</Coordinates>\n</Piece>\n</RectilinearGrid>\n<AppendedData encoding=\"raw\">\n_";
+        std::vector<lagoon_store::vtu_array> fields;
+        long long points=0;
+        const bool ok = lagoon_store::parse_vtu_header(header,fields,points);
+        check(ok && fields.size()==2, "two point arrays found (not the coordinates)");
+        check(ok && fields[0].var.name=="velocity" && fields[0].var.components==3 && fields[1].var.name=="phi"
+                 && fields[1].offset==724, "velocity and phi at their offsets");
+        check(points==-1, "no points: the grid lines (a Cartesian volume needs none)");
+        const std::string none = "<PointData>\n<DataArray type=\"Float32\" Name=\"phi\" format=\"appended\" offset=\"0\"/>\n</PointData>\n";
+        check(!lagoon_store::parse_vtu_header(none,fields,points), "neither points nor coordinates: refused");
+    }
+
     std::cout<<"level offsets"<<std::endl;
     {
         const std::vector<double> sigma={0.0,0.3,0.7,1.0};

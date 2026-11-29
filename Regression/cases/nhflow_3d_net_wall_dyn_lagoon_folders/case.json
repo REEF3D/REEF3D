@@ -9,7 +9,7 @@
   "lagoon",
   "folders"
  ],
- "description": "nhflow_3d_net_wall_dyn_lagoon (dynamic bar net in the LAGOON store, P 18 1) for 11 steps: no REEF3D_NHFLOW_6DOF_Net; REEF3D_CFD_6DOF with the net's logs is made",
+ "description": "nhflow_3d_net_wall_dyn_lagoon (dynamic bar net in the LAGOON store, P 18 1) for 11 steps: no REEF3D_NHFLOW_6DOF_Net; REEF3D_CFD_6DOF with the net's logs is made; no empty REEF3D_* folder at all (patch 0036)",
  "covers": [
   "lagoon_output::folders_at_start (net_interface_ini_nhflow)"
  ],
@@ -18,5 +18,6 @@
  ],
  "folders_present": [
   "REEF3D_CFD_6DOF"
- ]
+ ],
+ "no_empty_folders": true
 }

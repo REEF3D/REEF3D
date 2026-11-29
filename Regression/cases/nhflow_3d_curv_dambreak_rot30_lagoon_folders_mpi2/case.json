@@ -9,7 +9,7 @@
   "lagoon",
   "folders"
  ],
- "description": "nhflow_3d_curv_dambreak_rot30_lagoon_mpi2 (volume, free surface and bed in the LAGOON store, P 18 1) for 11 steps: no REEF3D_NHFLOW_VTU, REEF3D_NHFLOW_VTP_FSF, REEF3D_NHFLOW_VTP_BED",
+ "description": "nhflow_3d_curv_dambreak_rot30_lagoon_mpi2 (volume, free surface and bed in the LAGOON store, P 18 1) for 11 steps: no REEF3D_NHFLOW_VTU, REEF3D_NHFLOW_VTP_FSF, REEF3D_NHFLOW_VTP_BED; no empty REEF3D_* folder at all (patch 0036)",
  "covers": [
   "lagoon_output::folders_at_start (printer_nhflow, nhflow_vtp_fsf, nhflow_vtp_bed)"
  ],
@@ -20,5 +20,6 @@
  ],
  "folders_present": [
   "REEF3D_NHFLOW.lagoon"
- ]
+ ],
+ "no_empty_folders": true
 }
