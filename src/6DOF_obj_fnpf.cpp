@@ -55,7 +55,6 @@ void sixdof_obj_fnpf::initialize_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     {
     cout<<"6DOF_fnpf_ini "<<endl;
     mkdir("./REEF3D_FNPF_6DOF",0777);
-    mkdir("./REEF3D_FNPF_6DOF_STL",0777);
     
     if(p->X310>0 && lagoon_output::folders_at_start(p))  // P 18 1: only when a file goes into it
     mkdir("./REEF3D_FNPF_6DOF_Mooring",0777);

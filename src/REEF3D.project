@@ -1315,6 +1315,7 @@
           <File Name="print_gage_location.h"/>
         </VirtualDirectory>
         <File Name="printer.h"/>
+        <File Name="output_folder.h"/>
         <VirtualDirectory Name="Paraview">
           <File Name="vtu3D.h"/>
           <File Name="vts3D.h"/>

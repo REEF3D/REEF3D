@@ -45,20 +45,14 @@ void sixdof_obj::print_ini_vtp(lexer *p, ghostcell *pgc)
         if((p->A10==5||p->A10==3))
         {
         if(lagoon_output::folders_at_start(p))  // P 18 1: only when a file goes into it
-        {
         mkdir((p->A10==3?"./REEF3D_FNPF_6DOF_VTP":"./REEF3D_NHFLOW_6DOF_VTP"), 0777);
-        mkdir((p->A10==3?"./REEF3D_FNPF_6DOF_Normals_VTP":"./REEF3D_NHFLOW_6DOF_Normals_VTP"), 0777);
-        }
         mkdir((p->A10==3?"./REEF3D_FNPF_6DOF":"./REEF3D_NHFLOW_6DOF"), 0777);
         }
         
         if(p->A10==6)
         {
         if(lagoon_output::folders_at_start(p))  // P 18 1: only when a file goes into it
-        {
         mkdir("./REEF3D_CFD_6DOF_VTP", 0777);
-        mkdir("./REEF3D_CFD_6DOF_Normals_VTP", 0777);
-        }
         mkdir("./REEF3D_CFD_6DOF", 0777);
         }
     }
@@ -150,25 +144,16 @@ void sixdof_obj::print_ini_stl(lexer *p, ghostcell *pgc)
     {
         if(p->A10==2)
         {
-        if(lagoon_output::folders_at_start(p))  // P 18 1: only when a file goes into it
-        mkdir("./REEF3D_SFLOW_6DOF_VTP", 0777);
         mkdir("./REEF3D_SFLOW_6DOF", 0777);
         }
         
         if((p->A10==5||p->A10==3))
         {
-        if(lagoon_output::folders_at_start(p))  // P 18 1: only when a file goes into it
-        mkdir((p->A10==3?"./REEF3D_FNPF_6DOF_VTP":"./REEF3D_NHFLOW_6DOF_VTP"), 0777);
         mkdir((p->A10==3?"./REEF3D_FNPF_6DOF":"./REEF3D_NHFLOW_6DOF"), 0777);
         }
         
         if(p->A10==6)
         {
-        if(lagoon_output::folders_at_start(p))  // P 18 1: only when a file goes into it
-        {
-        mkdir("./REEF3D_CFD_6DOF_VTP", 0777);
-        mkdir("./REEF3D_CFD_6DOF_Normals_VTP", 0777);
-        }
         mkdir("./REEF3D_CFD_6DOF", 0777);
         }
     }
