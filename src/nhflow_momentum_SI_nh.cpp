@@ -1278,6 +1278,11 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
     for(k=0;k<K;++k)
     d->P[FIJK] = p->W1*PHI[PIJK];
 
+    // the ghost cells of the pressure for the output and the forces (as the explicit step, nhflow_pjm): those of the
+    // neighbouring rank and of the walls. Without them a pressure probe (P 64) next to a rank boundary read the zero
+    // of the ghost column (2 ranks: 2005.7 Pa instead of the 1989.0 Pa of 1 rank)
+    pgc->start7P(p,d->P,540);
+
     nh_fixed = false;
     nh_time = pgc->timer() - starttime_nh;
 }

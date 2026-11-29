@@ -120,6 +120,19 @@ void sflow_print_wsf::ini_location(lexer *p, fdm2D *b)
     for(n=0;n<gauge_num;++n)
     {
     // the cell that contains the gauge (also on stretched grids): the rank that writes it
+    // curvilinear grid (G 50): the gauge in physical coordinates, as the interpolation reads it (ccslipol4, geo_quad);
+    // the rank whose cell holds the point writes it. XP / YP are the logical box there: with posc_i a physical
+    // point was on no rank, and a point of the logical box read the first cell
+    // (one grid; the blocks of a multi-block grid as before)
+    if(p->geo_curv==1 && p->geo_mb==0)
+    {
+    int a=0, c=0;
+    flag[n] = p->geo_cell(x[n],y[n],a,c) ? 1 : 0;
+    iloc[n] = a;
+    jloc[n] = c;
+    continue;
+    }
+
     iloc[n]=p->posc_i(x[n]);
     
     if(p->j_dir==0)

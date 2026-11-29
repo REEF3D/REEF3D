@@ -125,6 +125,16 @@ void nhflow_probe_vel_theory::ini_location(lexer *p, fdm_nhf *d)
     
     if(p->j_dir==1)
     jloc[n]=p->posc_j(p->P66_y[n]);
+
+    // curvilinear grid (G 50): the probe in physical coordinates (XP / YP are the logical box there)
+    if(p->geo_curv==1 && p->geo_mb==0)
+    {
+    int a=0, b=0;
+        if(!p->geo_cell(p->P66_x[n],p->P66_y[n],a,b))
+        continue;
+    iloc[n] = a;
+    jloc[n] = b;
+    }
     
 	kloc[n]=p->posf_sig(iloc[n],jloc[n],p->P66_z[n]);
 

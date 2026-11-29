@@ -129,6 +129,17 @@ void nhflow_probe_vel::ini_location(lexer *p, fdm_nhf *d)
     for(n=0;n<probenum;++n)
     {
     check=0;
+
+    // curvilinear grid (G 50): the probe in physical coordinates, as the interpolation reads it (geo_quad); the rank
+    // whose cell holds the point writes it (XP / YP are the logical box there)
+    if(p->geo_curv==1 && p->geo_mb==0)
+    {
+    int a=0, b=0;
+    flag[n] = p->geo_cell(p->P65_x[n],p->P65_y[n],a,b) ? 1 : 0;
+    iloc[n] = a;
+    jloc[n] = b;
+    continue;
+    }
     
     iloc[n]=p->posc_i(p->P65_x[n]);
     
