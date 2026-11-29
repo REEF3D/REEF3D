@@ -27,7 +27,7 @@ so that later runs read it with `file`. The depth comes from `depth` or `waves d
 
 - Against Capytaine 3.0 on the same meshes: 1e-4 – 5e-4 (hemisphere, truncated cylinder, OC3 spar), with and without lid.
 - Finite depth: the Green function agrees with John's series to 1e-9; a cylinder in 3 m depth converges towards the
-  eigenfunction solution (validation 37).
+  eigenfunction solution (validation 40).
 - Cost per frequency for N panels: N^2/2 Green function evaluations (about 4 us in infinite depth, 3 – 30 us in finite
   depth) and an LU of N x N complex.
 
