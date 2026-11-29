@@ -140,6 +140,7 @@ void nhflow_momentum_func::velcalc(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
         // flow at an angle to the grid lines kept up to sqrt(2) times the limit and turned towards the diagonal, and a
         // grid turned against the flow gave another result (run-down on a beach, curvilinear grid turned by 30 deg:
         // 6 mm in eta at the shoreline). With one component zero the result is that of the limit per component
+        // This is the Froude limiter A 531 / A 532, a safety limit of the films
         auto limit = [&](const double lim)
         {
             const double m2 = UH[IJK]*UH[IJK] + VH[IJK]*VH[IJK];
@@ -167,9 +168,17 @@ void nhflow_momentum_func::velcalc(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
         if(p->wet[IJ]==1 && (p->A532==1 || (p->A532==2 && p->deep[IJ]==0)))
         limit(p->A531*WL(i,j)*sqrt(9.81*WL(i,j)));
         
+        // B 60 1: the limit next to dry cells and in shallow cells stays per component. It acts in ordinary flow along
+        // banks and solids (Froude number 0.1 A 531), where the vector form is up to 29 % tighter for a flow at an angle
+        // to the grid lines and changed validated cases (nhflow_3d_si_abutments_naot_rodi: V by 0.12 of 0.43 m/s)
         if(p->B60==1)
         if(p->wet[Ip1J]==0 || p->wet[Im1J]==0 || p->wet[IJp1]==0 || p->wet[IJm1]==0 || p->deep[IJ]==0)
-        limit(0.1*p->A531*WL(i,j)*sqrt(9.81*WL(i,j)));
+        {
+        const double lim = 0.1*p->A531*WL(i,j)*sqrt(9.81*WL(i,j));
+        UH[IJK] = MAX(MIN(UH[IJK], lim), -lim);
+        VH[IJK] = MAX(MIN(VH[IJK], lim), -lim);
+        WH[IJK] = MAX(MIN(WH[IJK], lim), -lim);
+        }
         
         if(p->wet[IJ]==1)
         {
