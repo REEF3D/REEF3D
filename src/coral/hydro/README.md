@@ -5,9 +5,9 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 ## Content
 
 * `coral_waves.h/.cpp`: `wave_kinematics`, the interface of every source of wave kinematics (elevation, velocity, acceleration, dynamic pressure; the keyed calls `elevation_at` / `kinematics_at` name the load and the point, for sources that are sampled at fixed points; `gradients`: the velocity gradient and the surface slope where the source has them); `wave_field`: incident waves as linear components (regular, JONSWAP, Pierson-Moskowitz with seeded phases), dispersion, kinematics and dynamic pressure, their gradients, start ramp
-* `coral_hydro_db.h/.cpp`: hydrodynamic database (C, A(w), B(w), A_inf, X(w, beta), reference points, volume): CORAL text format (read/write), WAMIT reader (.1, .3, .hst)
+* `coral_hydro_db.h/.cpp`: hydrodynamic database (C, A(w), B(w), A_inf, X(w, beta), mean drift D(w, beta), reference points, volume): CORAL text format (read/write), WAMIT reader (.1, .3, .hst)
 * `coral_radiation.h/.cpp`: retardation function K(t) (exact for B piecewise linear), A_inf from Ogilvie's relation, state-space realization of K (eigensystem realization, diagonal form, exact step for a linear velocity)
-* `coral_hydro_load.h/.cpp`: Cummins equation for the database bodies: buoyancy, hydrostatics, excitation, radiation (convolution or state-space), linear and quadratic damping
+* `coral_hydro_load.h/.cpp`: Cummins equation for the database bodies: buoyancy, hydrostatics, excitation, radiation (convolution or state-space), linear and quadratic damping, mean and slowly varying drift (Newman's approximation, `slow_drift`)
 * `coral_morison.h/.cpp`: Morison members on rigid bodies (strip theory, relative velocity, current, added mass of the member)
 * `coral_body_drag.h/.cpp`: quadratic (viscous) damping of a body (`drag`): diagonal coefficients, or rho Cd A / 2 along an axis (the drag a potential-flow solver such as FNPF leaves out)
 * `coral_fluid_load.h/.cpp`: loads of a resolved fluid (REEF3D, `fluid_body`) on rigid bodies: force and moment per body sampled at the fluid time levels, a polynomial in time through the last samples (a provisional sample of the next fluid stage turns the extrapolation into an interpolation, the predictor), the instantaneous added mass implicit on the accelerations of the current state; the artificial added mass with compensation for a fluid without its own (NHFLOW); one-way: the load acts at a point of the body (the REEF3D CoG, `set_attachment`) without added mass
@@ -20,7 +20,7 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 ## Planned
 
 * hydrostatics on the instantaneous wetted surface
-* drift coefficients and QTFs: second-order drift (Newman, full QTF)
+* full difference- and sum-frequency QTFs (the mean drift and Newman's approximation are in `hydro_db` and `hydro_load`)
 * MacCamy–Fuchs correction, marine growth, directional spreading
 * slamming: pressure-impulse and 3D impact distributions (Ghadirian and Bredmose), a slamming model fitted to the WiFi JIP tests
 * nonlinear Froude–Krylov loads from the incident wave field (REEF3D FNPF/NHFLOW or analytical)

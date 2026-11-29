@@ -21,7 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 // REEF3D::CORAL: linear potential-flow loads on the bodies of a hydrodynamic database (Cummins
 // equation), the engineering hydrodynamics of WEC-Sim / HydroDyn type:
-//   F = rho g V e_z - C xi + F_exc(t) - A_inf xi'' - int K(t - tau) xi'(tau) dtau - B_lin xi' - Q |xi'| xi'
+//   F = rho g V e_z - C xi + F_exc(t) [+ F_drift(t)] - A_inf xi'' - int K(t - tau) xi'(tau) dtau - B_lin xi' - Q |xi'| xi'
 // xi = [p - p0; theta] of the reference point of each database body (theta = log(R R0^T)), forces at
 // the reference point in the global frame. Buoyancy acts at the reference point (the hydrostatic
 // matrix of WAMIT-type databases holds the buoyancy terms about that point); gravity is a separate
@@ -56,6 +56,7 @@ namespace coral
         int ss_order = 12;            // state-space: max order per DOF pair
         MatX linear_damping;          // 6N x 6N (empty: none)
         MatX quadratic_drag;          // 6N x 6N, F_i = -Q_ij |xi'_j| xi'_j (empty: none)
+        int drift = 0;                // mean drift forces of the database: 0 off, 1 mean, 2 slowly varying (Newman)
     };
 
     class hydro_load : public load
@@ -86,6 +87,9 @@ namespace coral
         // force parts (6N) for the current state at time t
         VecX hydrostatic_force(const model&) const;
         VecX excitation_force(double t) const;
+        // second order: the mean drift of all components, sum a^2 D(w, beta), or Newman's approximation
+        // 2 (S+^2 - S-^2), S+- = sum over the components with D > 0 (< 0) of a |D|^(1/2) cos(w t + phase)
+        VecX drift_force(double t) const;
         VecX radiation_force(const model&, double t) const;
         VecX drag_force(const model&) const;
 
@@ -110,6 +114,7 @@ namespace coral
         retardation K_;
         radiation_ss ss_;
         std::vector<VecXc> Xc_;           // excitation of the wave components, a X exp(i phase)
+        std::vector<VecX> Dc_;            // mean drift of the wave components, D(w, beta)
 
         // committed history (convolution) or states (state-space)
         std::vector<double> th_;

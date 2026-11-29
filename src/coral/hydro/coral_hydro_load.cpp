@@ -64,6 +64,11 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
     if(set_.excitation && waves_)
         for(const auto &c : waves_->components())
             Xc_.push_back(c.a*std::exp(std::complex<double>(0.0, c.phase))*db_->excitation(c.w, c.beta));
+    if(set_.drift && !db_->has_drift)
+        throw std::runtime_error("coral::hydro_load: drift forces asked for, the database has none");
+    if(set_.drift && waves_)
+        for(const auto &c : waves_->components())
+            Dc_.push_back(db_->drift(c.w, c.beta));
 }
 
 VecX hydro_load::displacement(const model &m) const
@@ -136,6 +141,35 @@ VecX hydro_load::excitation_force(double t) const
     exc_t_ = t;
     exc_f_ = F;
     return F;
+}
+
+VecX hydro_load::drift_force(double t) const
+{
+    const int nd = db_->ndof();
+    VecX F = VecX::Zero(nd);
+    if(!set_.drift || !waves_)
+        return F;
+    const auto &comp = waves_->components();
+    if(set_.drift == 1)
+        for(size_t c=0; c<comp.size(); ++c)
+            F += comp[c].a*comp[c].a*Dc_[c];
+    else
+    {
+        VecX Sp = VecX::Zero(nd), Sm = VecX::Zero(nd);
+        for(size_t c=0; c<comp.size(); ++c)
+        {
+            const double cs = comp[c].a*std::cos(comp[c].w*t + comp[c].phase);
+            for(int i=0; i<nd; ++i)
+            {
+                const double d = Dc_[c](i);
+                if(d > 0.0) Sp(i) += cs*std::sqrt(d);
+                else if(d < 0.0) Sm(i) += cs*std::sqrt(-d);
+            }
+        }
+        F = 2.0*(Sp.cwiseProduct(Sp) - Sm.cwiseProduct(Sm));
+    }
+    const double r = waves_->ramp(t);
+    return r*r*F;
 }
 
 // int K(t - tau) v(tau) dtau over the memory: committed history (trapezoid on its times) plus the
@@ -213,7 +247,7 @@ VecX hydro_load::drag_force(const model &m) const
 
 void hydro_load::eval(const model &m, double t, VecX &f) const
 {
-    const VecX F = hydrostatic_force(m) + excitation_force(t) + radiation_force(m, t) + drag_force(m);
+    const VecX F = hydrostatic_force(m) + excitation_force(t) + drift_force(t) + radiation_force(m, t) + drag_force(m);
     for(int i=0; i<db_->nbody(); ++i)
     {
         const rigid_body &b = m.body(map_[i]);
@@ -278,16 +312,25 @@ void hydro_load::channel_names(std::vector<std::string> &c) const
         for(const char *part : {"exc", "rad", "hs"})
             for(int d=0; d<6; ++d)
                 c.push_back(b + "_" + part + "_" + dof[d]);
+        if(set_.drift)
+            for(int d=0; d<6; ++d)
+                c.push_back(b + "_drift_" + dof[d]);
     }
 }
 
 void hydro_load::channel_values(const model &m, double t, std::vector<double> &v) const
 {
     const VecX fe = excitation_force(t), fr = radiation_force(m, t), fh = hydrostatic_force(m);
+    const VecX fd = set_.drift ? drift_force(t) : VecX();
     for(int i=0; i<db_->nbody(); ++i)
+    {
         for(const VecX *F : {&fe, &fr, &fh})
             for(int d=0; d<6; ++d)
                 v.push_back((*F)(6*i+d));
+        if(set_.drift)
+            for(int d=0; d<6; ++d)
+                v.push_back(fd(6*i+d));
+    }
 }
 
 // restart from a checkpoint: the radiation memory (velocity history or the states of the state-space

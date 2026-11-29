@@ -1089,6 +1089,45 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     if(b < 0 || b >= (int)map.size()) it.fail("ref: body index out of range");
                     po.ref[b] = it.vec(i+2);
                 }
+                // mean drift: the body held fixed or free (its mass, centre of gravity and inertia from the model)
+                const int idr = it.find("drift");
+                if(idr >= 0)
+                {
+                    const std::string dm = it.word(idr+1);
+                    if(dm=="fixed") po.drift = 1;
+                    else if(dm=="free") po.drift = 2;
+                    else it.fail("drift fixed|free");
+                    if(it.has("drift_method"))
+                    {
+                        const std::string mm = it.word("drift_method");
+                        if(mm=="far") po.drift_method = 0;
+                        else if(mm=="near") po.drift_method = 1;
+                        else if(mm=="both") po.drift_method = 2;
+                        else it.fail("drift_method far|near|both");
+                    }
+                    const int nd = 6*(int)map.size();
+                    for(int i=0; i<(int)map.size(); ++i)
+                    {
+                        const rigid_body &b = m.body(map[i]);
+                        po.mass.push_back(b.mass);
+                        po.cog.push_back(b.x);
+                        po.inertia.push_back(b.R*b.inertia*b.R.transpose());
+                    }
+                    for(int i=it.find("drift_stiffness"); i>=0; i=it.find("drift_stiffness", i+1))
+                    {
+                        if(po.c_ext.size()==0) po.c_ext = MatX::Zero(nd, nd);
+                        const int d = (int)it.num(i+1) - 1;
+                        if(d < 0 || d >= nd) it.fail("drift_stiffness mode out of range");
+                        po.c_ext(d,d) = it.num(i+2);
+                    }
+                    for(int i=it.find("damping"); i>=0; i=it.find("damping", i+1))
+                    {
+                        if(po.b_ext.size()==0) po.b_ext = MatX::Zero(nd, nd);
+                        const int d = (int)it.num(i+1) - 1;
+                        if(d < 0 || d >= nd) it.fail("damping mode out of range");
+                        po.b_ext(d,d) = it.num(i+2);
+                    }
+                }
                 if(it.has("lid")) pm.add_lid();
                 if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
                 try {*db = panel_solver(pm, po).solve();}
@@ -1111,6 +1150,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             s.excitation = !it.has("no_excitation");
             s.hydrostatics = !it.has("no_hydrostatics");
             s.buoyancy = !it.has("no_buoyancy");
+            if(it.has("slow_drift"))
+            {
+                const std::string sd = it.word("slow_drift");
+                if(sd=="mean") s.drift = 1;
+                else if(sd=="newman") s.drift = 2;
+                else it.fail("slow_drift mean|newman");
+                if(!db->has_drift) it.fail("slow_drift: the database has no drift forces ('drift fixed|free' with 'panel', or a database with drift)");
+            }
             const int im = it.find("memory");
             if(im >= 0) {s.t_memory = it.num(im+1); s.dt_memory = it.num(im+2);}
             const int nd = db->ndof();

@@ -44,6 +44,8 @@ void hydro_db::resize(int N, int n, int m)
     Ainf = MatX::Zero(nd, nd);
     has_ainf = false;
     X.assign(n, std::vector<VecXc>(m, VecXc::Zero(nd)));
+    D.assign(n, std::vector<VecX>(m, VecX::Zero(nd)));
+    has_drift = false;
 }
 
 void hydro_db::check() const
@@ -61,6 +63,8 @@ void hydro_db::check() const
             throw std::runtime_error("coral::hydro_db: frequencies must be ascending");
         if(A[k].rows()!=nd || B[k].rows()!=nd || (int)X[k].size()!=m)
             throw std::runtime_error("coral::hydro_db: wrong size at a frequency");
+        if(has_drift && ((int)D.size()!=n || (int)D[k].size()!=m))
+            throw std::runtime_error("coral::hydro_db: drift forces have the wrong size");
     }
 }
 
@@ -117,6 +121,34 @@ VecXc hydro_db::excitation(double om, double hd) const
     int k; double f;
     bracket(w, om, k, f);
     if(k < 0 || (k >= nfreq()-1 && om > w.back())) return VecXc::Zero(nd);
+    if(k >= nfreq()-1) return at(k);
+    return (1.0 - f)*at(k) + f*at(k+1);
+}
+
+VecX hydro_db::drift(double om, double hd) const
+{
+    const int nd = ndof();
+    if(!has_drift || nfreq()==0 || nheading()==0)
+        return VecX::Zero(nd);
+    int j = 0; double fb = 0.0;
+    if(nheading() > 1)
+    {
+        if(hd <= beta.front()) {j = 0; fb = 0.0;}
+        else if(hd >= beta.back()) {j = nheading()-1; fb = 0.0;}
+        else
+        {
+            j = (int)(std::upper_bound(beta.begin(), beta.end(), hd) - beta.begin()) - 1;
+            fb = (hd - beta[j])/(beta[j+1] - beta[j]);
+        }
+    }
+    auto at = [&](int kk)
+    {
+        if(fb==0.0 || j+1 >= nheading()) return D[kk][j];
+        return VecX((1.0 - fb)*D[kk][j] + fb*D[kk][j+1]);
+    };
+    int k; double f;
+    bracket(w, om, k, f);
+    if(k < 0 || (k >= nfreq()-1 && om > w.back())) return VecX::Zero(nd);
     if(k >= nfreq()-1) return at(k);
     return (1.0 - f)*at(k) + f*at(k+1);
 }
@@ -217,6 +249,15 @@ void hydro_db::read(const std::string &file)
                 X[k][j](i) = std::complex<double>(re, im);
             }
         }
+        else if(key=="drift")
+        {
+            if(k<0) throw std::runtime_error("coral::hydro_db: drift before frequency");
+            const int j = (int)num() - 1;
+            if(j < 0 || j >= nh) throw std::runtime_error("coral::hydro_db: heading index out of range");
+            for(int i=0; i<ndof(); ++i)
+                D[k][j](i) = num();
+            has_drift = true;
+        }
         else
             throw std::runtime_error("coral::hydro_db: unknown keyword " + key + " in " + file);
     }
@@ -225,6 +266,7 @@ void hydro_db::read(const std::string &file)
     {
         const MatX Cs = C, Ai = Ainf;
         const bool ha = has_ainf;
+        // (no frequency blocks: no drift either)
         resize(N, std::max(nf, 0), std::max(nh, 0));
         C = Cs; Ainf = Ai; has_ainf = ha;
         w = wl; beta = bl;
@@ -269,6 +311,13 @@ void hydro_db::write(const std::string &file) const
             out<<"excitation "<<j+1<<"\n";
             for(int i=0; i<nd; ++i) out<<X[k][j](i).real()<<" "<<X[k][j](i).imag()<<"\n";
         }
+        if(has_drift)
+            for(int j=0; j<nheading(); ++j)
+            {
+                out<<"drift "<<j+1<<"\n";
+                for(int i=0; i<nd; ++i) out<<(i?" ":"")<<D[k][j](i);
+                out<<"\n";
+            }
     }
 }
 

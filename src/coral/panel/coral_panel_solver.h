@@ -41,6 +41,14 @@ Architect: Hans Bihs
 // too, with dphi/dn = 0 taken below the lid (the extended boundary condition; the interior problem then has no
 // eigenvalues). Lid panels have no generalised normal and enter no force integral.
 //
+// Mean drift (Maruo 1960, Newman 1967; Pinkster 1980), surge and sway, per unit wave amplitude squared:
+//   far field: the far-field elevation of the disturbance, eta_s ~ A(theta) exp(i k R)/R^(1/2),
+//     A(theta) = w C0f/(2g) (2/(pi k))^(1/2) exp(-i pi/4) sum_j sigma_j A_j f(zeta_j) exp(-i k (xi_j cos theta + eta_j sin theta))
+//     (C0f = K, f = exp(K zeta) in infinite depth), the momentum balance with the stationary-phase interaction term:
+//     F = -(rho g/2) Cg/c [2 (2 pi/k)^(1/2) Re{A(beta) exp(i pi/4)} e_beta + int |A|^2 e_theta dtheta]
+//   near field: -1/4 rho g oint |zeta_r|^2 n dl + 1/4 rho int |grad phi|^2 n dS + 1/2 rho Re int (X . conj(-i w grad phi)) n dS
+//     + 1/2 Re(alpha x conj(F1)), F1 the first-order fluid force (= -w^2 M xi - the external loads), on each body.
+//
 // Finite depth (depth > 0): G with the sea-bed image 1/r2 (exact over the panels) and the finite-depth wave part
 // (fd_green), the incident potential with cosh k0(z + h)/cosh k0 h, A_inf from the images of phi = 0 at z = 0 and
 // dphi/dz = 0 at z = -h.
@@ -50,6 +58,7 @@ Architect: Hans Bihs
 
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/panel/coral_panel_mesh.h"
+#include"coral/panel/coral_panel_green.h"
 #include<string>
 #include<vector>
 
@@ -66,6 +75,14 @@ namespace coral
         std::vector<Vec3> ref;             // per body (default the origin)
         bool ainf = true;
         bool verbose = true;
+        // mean drift forces (surge, sway): 0 none, 1 the body held fixed, 2 the body free (motions from M, A, B, C, c_ext,
+        // b_ext); method 0 far field (momentum, one body), 1 near field (pressure), 2 both (the far field stored)
+        int drift = 0;
+        int drift_method = 0;
+        std::vector<double> mass;          // per body [kg]
+        std::vector<Vec3> cog;             // per body, global
+        std::vector<Mat3> inertia;         // per body, about the cog, global axes
+        MatX c_ext, b_ext;                 // 6 nbody x 6 nbody additional stiffness and damping (empty: none)
     };
 
     class panel_solver
@@ -80,6 +97,11 @@ namespace coral
         // the last frequency solved, exp(-i w t)
         Eigen::MatrixXcd phi_rad, phi_dif;
         Eigen::MatrixXcd sigma_rad, sigma_dif;
+        // drift at the last frequency: far and near field (surge, sway per heading, body 1 for the far field), the
+        // motions per heading, and the energy balance of the far field (P_cross + P_scattered)/P_scattered
+        Eigen::MatrixXd drift_far, drift_near;
+        Eigen::MatrixXcd rao;
+        std::vector<double> energy_balance;
 
     private:
         const panel_mesh &m;
@@ -94,6 +116,8 @@ namespace coral
         void solve_frequency(double omega, hydro_db &db, int k);
         void solve_ainf(hydro_db &db);
         void hydrostatics(hydro_db &db) const;
+        void drift(double omega, double kw, const fd_green *fg, const Eigen::MatrixXcd &sigma, const Eigen::MatrixXcd &phi,
+                   const Eigen::MatrixXcd &phiI, hydro_db &db, int k);
     };
 }
 

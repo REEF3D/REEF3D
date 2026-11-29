@@ -38,6 +38,7 @@ Architect: Hans Bihs
 //   [added_mass_inf <6N x 6N>]
 //   frequency <k>  added_mass <6N x 6N>  damping <6N x 6N>
 //                  excitation <j> <6N pairs re im>  (one per heading)       (k = 1..n)
+//                  [drift <j> <6N values>]           (mean drift force per unit wave amplitude squared, one per heading)
 // Interpolation in w is linear; outside the frequency range A is kept at the end values and B and X
 // are zero.
 
@@ -74,6 +75,7 @@ namespace coral
         MatX added_mass(double omega) const;
         MatX damping(double omega) const;
         VecXc excitation(double omega, double heading) const;   // heading [rad]
+        VecX drift(double omega, double heading) const;         // zero without drift coefficients
 
         void read(const std::string &file);
         void write(const std::string &file) const;
@@ -96,6 +98,10 @@ namespace coral
         MatX Ainf;
         bool has_ainf = false;
         std::vector<std::vector<VecXc>> X;    // [frequency][heading]
+        // mean drift forces per unit wave amplitude squared [frequency][heading] (the diagonal of the difference-frequency
+        // QTF), global frame at the reference points
+        std::vector<std::vector<VecX>> D;
+        bool has_drift = false;
     };
 }
 
