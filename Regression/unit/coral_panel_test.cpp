@@ -1,0 +1,312 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+// REEF3D::CORAL panel solver (src/coral/panel): special functions, Green functions, panel integrals, meshes, the
+// radiation and diffraction solution against Capytaine 3.0 on the same mesh, irregular frequencies with the lid,
+// finite depth, and the hydro keyword.
+
+#include"coral/panel/coral_panel_green.h"
+#include"coral/panel/coral_panel_mesh.h"
+#include"coral/panel/coral_panel_solver.h"
+#include"coral/io/coral_input.h"
+#include<cmath>
+#include<cstdio>
+#include<fstream>
+#include<iostream>
+#include<string>
+#include<vector>
+
+using namespace coral;
+
+static int nfail = 0;
+static void check(bool ok, const std::string &what)
+{
+    std::cout<<(ok ? "  PASS  " : "  FAIL  ")<<what<<std::endl;
+    if(!ok) ++nfail;
+}
+static std::string fmt(const char *f, double a, double b=0.0, double c=0.0, double d=0.0)
+{
+    char s[320];
+    std::snprintf(s, sizeof(s), f, a, b, c, d);
+    return s;
+}
+static double rel(double a, double b) {return std::fabs(a - b)/std::max(1.0, std::fabs(b));}
+
+// Bessel, Struve, modified Bessel against mpmath (20 digits)
+static void test_special()
+{
+    struct ref {double x, j0, y0, y1, h0, h1, k0, k1;};
+    const ref r[3] = {
+        {0.5, 0.93846980724081290, -0.44451873350670656, -1.4714723926702431, 0.30955591458375472, 0.052173744242341070,
+         2.4270690247020166, 9.8538447808706056},
+        {7.3, 0.28821694763501440, 0.062773886374037598, -0.28459437186807211, 0.14854668865417282, 0.36342392464508984,
+         0.22522731683997458, 0.29388513420850063},
+        {25.0, 0.096266783275958116, -0.12724943226800614, -0.098829964783237410, -0.10182482016001510, 0.53880362132692948,
+         0.0036910983340425943, 0.0040446134454521642}};
+    double e = 0.0;
+    for(const ref &q : r)
+    {
+        e = std::max({e, rel(bessel_j0(q.x), q.j0), rel(bessel_y0(q.x), q.y0), rel(bessel_y1(q.x), q.y1),
+                      rel(struve_h0(q.x), q.h0), rel(struve_h1(q.x), q.h1),
+                      rel(bessel_k0(q.x/5.0), q.k0), rel(bessel_k1(q.x/5.0), q.k1)});
+    }
+    check(e < 2e-12, fmt("J0, Y0, Y1, H0, H1, K0, K1 at 0.5, 7.3, 25 (K at x/5) against mpmath: largest error %.1e", e));
+    // L(X, Y) of the infinite-depth Green function and dL/dX
+    struct lref {double X, Y, L, LX;};
+    const lref l[3] = {{0.02, 0.3, 0.22275757088666296, -0.14627338179642207},
+                       {2.5, 1.7, -0.64989578233559723, 0.20645539673408324},
+                       {40.0, 6.0, -0.025780253542769703, 0.00056498354939094733}};
+    double el = 0.0;
+    for(const lref &q : l)
+    {
+        double L, LX, LY;
+        fs_inf(q.X, q.Y, L, LX, LY);
+        el = std::max({el, rel(L, q.L), rel(LX, q.LX), rel(LY, -q.L - 1.0/std::hypot(q.X, q.Y))});
+    }
+    check(el < 2e-12, fmt("L, dL/dX, dL/dY of the free-surface Green function against mpmath: largest error %.1e", el));
+    // the outgoing wave: 2 K L + 2 pi i K exp(-Y) J0 -> 2 pi i K exp(-Y) H0^(1)(X) far away
+    cplx G; Eigen::Vector3cd gG;
+    const double K = 0.5;
+    wave_inf(K, Vec3(400.0, 0.0, -1.0), Vec3(0.0, 0.0, -1.0), G, gG);
+    const double X = K*400.0, eY = std::exp(-K*2.0);
+    const cplx H(bessel_j0(X), bessel_y0(X));
+    // and the non-wave rest of 2 K L: -2/R (pi/2 (H0 - Y0) -> 1/X, the s-integral -> (1 - e^-Y)/X)
+    const cplx far = 2.0*M_PI*K*eY*cplx(0.0, 1.0)*H - 2.0/400.0;
+    check(std::abs(G - far) < 1e-4*std::abs(far), fmt("the wave part far away is the outgoing 2 pi i K e^-Y H0(1)(KR) - 2/R: %.1e", std::abs(G - far)/std::abs(far)));
+}
+
+// the Rankine panel integral against a subdivided midpoint sum, the solid angle, the self panel
+static void test_rankine()
+{
+    panel_mesh m;
+    m.add({Vec3(0, 0, -1), Vec3(1.2, 0.1, -1), Vec3(1.0, 0.9, -1), Vec3(-0.1, 0.8, -1)}, 0);
+    const panel &q = m.p[0];
+    auto brute = [&q](const Vec3 &P, double &S, Vec3 &g)
+    {
+        const int n = 600;
+        S = 0.0; g.setZero();
+        for(int t = 1; t + 1 < q.nv; ++t)
+        {
+            const Vec3 a = q.v[0], b = q.v[t], c = q.v[t+1];
+            const double A = 0.5*(b - a).cross(c - a).norm()/(double(n)*n);
+            for(int i = 0; i < n; ++i)
+                for(int j = 0; j < n - i; ++j)
+                    for(int up = 0; up < (j < n - i - 1 ? 2 : 1); ++up)
+                    {
+                        const double u = up ? (i + 2.0/3.0)/n : (i + 1.0/3.0)/n, v = up ? (j + 2.0/3.0)/n : (j + 1.0/3.0)/n;
+                        const Vec3 x = a + u*(b - a) + v*(c - a);
+                        const Vec3 d = P - x;
+                        const double r = d.norm();
+                        S += A/r;
+                        g -= A*d/(r*r*r);
+                    }
+        }
+    };
+    double e = 0.0;
+    for(const Vec3 &P : {Vec3(0.4, 0.3, -0.6), Vec3(2.0, -1.0, -1.5), Vec3(0.5, 0.5, -0.95), Vec3(9.0, 3.0, 0.0)})
+    {
+        double S, Sb; Vec3 g, gb;
+        rankine_panel(q, P, false, S, g);
+        brute(P, Sb, gb);
+        e = std::max(e, std::max(std::fabs(S - Sb)/Sb, (g - gb).norm()/gb.norm()));
+    }
+    check(e < 5e-3, fmt("int dS/r and its gradient of a quadrilateral against a sum over 0.7 million points (near, far, 0.05 above): %.1e", e));
+    double S; Vec3 g;
+    rankine_panel(q, q.c, true, S, g);
+    check(std::fabs(g.dot(q.n) + 2.0*M_PI) < 1e-12, "self panel: the normal derivative is -2 pi (just outside)");
+    rankine_panel(q, q.c + 1e-7*q.n, false, S, g);
+    check(std::fabs(g.dot(q.n) + 2.0*M_PI) < 1e-5, "the solid angle just above the centroid is 2 pi");
+}
+
+// finite depth: the two evaluations agree, the boundary conditions hold
+static void test_finite_depth()
+{
+    const double h = 10.0, w = 1.2, K = w*w/9.81;
+    fd_green g(K, h);
+    double e = 0.0;
+    for(double R : {5.5, 8.0})
+        for(double z : {-0.3, -6.0})
+        {
+            cplx G1, G2; Eigen::Vector3cd g1, g2;
+            g.branch = 1; g.eval(Vec3(R, 0.0, z), Vec3(0.0, 0.0, -4.0), G1, g1);
+            g.branch = 2; g.eval(Vec3(R, 0.0, z), Vec3(0.0, 0.0, -4.0), G2, g2);
+            e = std::max(e, std::abs(G1 - G2) + (g1 - g2).norm());
+        }
+    g.branch = 0;
+    check(e < 1e-8, fmt("finite depth: the wave-number integral and John's series agree (R = 0.55h, 0.8h): %.1e", e));
+    check(std::fabs(g.k0*std::tanh(g.k0*h) - K) < 1e-14, "k0 tanh k0 h = K");
+    // full G = wave part + 1/r + 1/r1 + 1/r2: the free-surface and bed conditions
+    auto full = [&](const Vec3 &x, const Vec3 &xi, Eigen::Vector3cd &gr)
+    {
+        cplx G; g.eval(x, xi, G, gr);
+        const double R2 = std::pow(x(0) - xi(0), 2) + std::pow(x(1) - xi(1), 2);
+        const double d = x(2) - xi(2), s = x(2) + xi(2), b = s + 2.0*h;
+        const double r = std::sqrt(R2 + d*d), r1 = std::sqrt(R2 + s*s), r2 = std::sqrt(R2 + b*b);
+        gr(2) += -d/(r*r*r) - s/(r1*r1*r1) - b/(r2*r2*r2);
+        return G + 1.0/r + 1.0/r1 + 1.0/r2;
+    };
+    Eigen::Vector3cd gs, gb;
+    const Vec3 xi(0.3, 0.0, -4.0);
+    const cplx Gs = full(Vec3(3.0, 1.0, 0.0), xi, gs);
+    full(Vec3(3.0, 1.0, -h), xi, gb);
+    check(std::abs(K*Gs - gs(2)) < 1e-9*std::abs(K*Gs) + 1e-12, fmt("free surface: K G - dG/dz = 0 (%.1e)", std::abs(K*Gs - gs(2))));
+    check(std::abs(gb(2)) < 1e-9, fmt("sea bed: dG/dz = 0 (%.1e)", std::abs(gb(2))));
+}
+
+static void test_mesh()
+{
+    const panel_mesh b = panel_mesh::box(4.0, 2.0, 1.5, 8, 4, 3);
+    const panel_hydrostatics h = b.hydrostatics(0);
+    check(std::fabs(h.volume - 12.0) < 1e-12 && std::fabs(h.cob(2) + 0.75) < 1e-12 && std::fabs(h.awp - 8.0) < 1e-12
+          && std::fabs(h.sxx - 2.0*64.0/12.0) < 1e-12 && std::fabs(h.syy - 4.0*8.0/12.0) < 1e-12 && b.size() == 8*4 + 2*(8*3) + 2*(4*3),
+          "box 4 x 2 x 1.5: volume, centre of buoyancy, waterplane area and moments exact, 104 panels");
+    // GDF with a symmetry plane, the same box from one half
+    const std::string f = "coral_panel_test_box.gdf";
+    {
+        std::ofstream o(f);
+        o<<"half box\n1.0 9.81\n0 1\n2\n";
+        // the bottom (half, y >= 0) and the side y = 1, counter-clockwise seen from the fluid
+        o<<"-2 0 -1.5  -2 1 -1.5  2 1 -1.5  2 0 -1.5\n";
+        o<<"-2 1 -1.5  -2 1 0  2 1 0  2 1 -1.5\n";
+    }
+    const panel_mesh g = panel_mesh::read_gdf(f);
+    std::remove(f.c_str());
+    const panel_hydrostatics hg = g.hydrostatics(0);
+    check(g.size() == 4 && std::fabs(g.p[0].n(2) + 1.0) < 1e-12 && std::fabs(g.p[1].n(1) - 1.0) < 1e-12 && std::fabs(g.p[3].n(1) + 1.0) < 1e-12,
+          "GDF: ISY mirrors the panels (normals out of the body)");
+    check(std::fabs(hg.awp - 8.0) < 1e-12 && std::fabs(hg.volume - 12.0) < 1e-12, "GDF half box (ends open): waterplane 8 and volume 12 from bottom and sides");
+    // lid
+    panel_mesh c = panel_mesh::cylinder(1.0, 1.0, 32, 8, 6, true);
+    const int nl = c.add_lid();
+    double al = 0.0;
+    for(const panel &q : c.p) if(q.lid) al += q.area;
+    check(nl > 50 && al > 0.85*M_PI && al < M_PI && c.hydrostatics(0).awp == panel_mesh::cylinder(1.0, 1.0, 32, 8, 6, true).hydrostatics(0).awp,
+          fmt("lid of a cylinder: %.0f panels, %.3f of the waterplane, hydrostatics without the lid", nl, al/M_PI));
+}
+
+// the floating hemisphere (R 1, 24 x 8 panels) against Capytaine 3.0 on the same mesh
+static void test_hemisphere()
+{
+    const panel_mesh m = panel_mesh::sphere(1.0, 0.0, 24, 8);
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false;
+    o.w = {1.0, 2.0};
+    o.beta = {0.0};
+    panel_solver s(m, o);
+    const hydro_db db = s.solve();
+    // Capytaine: A11, B11, A33, B33, X1, X3 (conjugated to exp(i w t))
+    const double cap[2][6] = {{1156.24335, 2.55721, 1837.46582, 389.31538, 0.0, 0.0}, {1368.25621, 259.53881, 1367.43089, 1433.04132, 0.0, 0.0}};
+    const cplx X1c(370.4546, 10821.6159), X3c(17832.5026, 2951.6831), X3a(26643.9327, 390.3937);
+    double e = 0.0;
+    for(int k = 0; k < 2; ++k)
+    {
+        e = std::max({e, std::fabs(db.A[k](0,0) - cap[k][0])/cap[k][0], std::fabs(db.A[k](2,2) - cap[k][2])/cap[k][2],
+                      std::fabs(db.B[k](2,2) - cap[k][3])/cap[k][3]});
+    }
+    e = std::max(e, std::fabs(db.B[1](0,0) - cap[1][1])/cap[1][1]);
+    const double ex = std::max({std::abs(db.X[1][0](0) - X1c)/std::abs(X1c), std::abs(db.X[1][0](2) - X3c)/std::abs(X3c),
+                                std::abs(db.X[0][0](2) - X3a)/std::abs(X3a)});
+    check(e < 1e-3, fmt("hemisphere A11, B11, A33, B33 at w 1 and 2 rad/s against Capytaine: largest difference %.1e", e));
+    check(ex < 1e-3, fmt("excitation X1, X3 (amplitude and phase) against Capytaine: %.1e", ex));
+    check(std::fabs(db.A[1](0,4) - db.A[1](4,0)) < 2e-4*std::fabs(db.A[1](0,4)) && std::fabs(db.B[1](0,4) - db.B[1](4,0)) < 3e-3*std::fabs(db.B[1](0,4)),
+          fmt("A and B symmetric (surge-pitch) within the discretisation: A15 %.4f, A51 %.4f", db.A[1](0,4), db.A[1](4,0)));
+    const double V = db.body[0].volume, C33 = db.C(2,2);
+    check(std::fabs(C33 - 1000.0*9.81*m.hydrostatics(0).awp) < 1e-9*C33 && std::fabs(db.body[0].cob(2) + 3.0/8.0) < 0.01 && std::fabs(V - 2.0*M_PI/3.0) < 0.03*V,
+          fmt("hydrostatics: C33 = rho g Awp, cob -3/8 R (%.4f), volume %.4f (polyhedron)", db.body[0].cob(2), V));
+    check(db.has_ainf && db.Ainf(2,2) > 0.0 && db.Ainf(0,0) > 0.0, "A_inf");
+}
+
+// irregular frequencies: a cylinder R 1, draft 1 (first at about 4.88 rad/s); with the lid B33 is smooth and positive
+static void test_lid()
+{
+    panel_mesh m = panel_mesh::cylinder(1.0, 1.0, 32, 8, 6, true);
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false;
+    o.w = {4.5, 4.75, 5.0, 5.25};
+    panel_solver s0(m, o);
+    const hydro_db d0 = s0.solve();
+    m.add_lid();
+    panel_solver s1(m, o);
+    const hydro_db d1 = s1.solve();
+    // second difference of B33 over the four frequencies
+    auto curv = [](const hydro_db &d){return std::fabs(d.B[0](2,2) - 2.0*d.B[1](2,2) + d.B[2](2,2)) + std::fabs(d.B[1](2,2) - 2.0*d.B[2](2,2) + d.B[3](2,2));};
+    check(curv(d1) < 0.3*curv(d0), fmt("lid: B33 near the irregular frequency smooth (second differences %.1f, without the lid %.1f)", curv(d1), curv(d0)));
+    check(std::fabs(d1.A[0](0,0) - d0.A[0](0,0)) < 0.02*d0.A[0](0,0), "lid: A11 at 4.5 rad/s unchanged within 2 %");
+}
+
+// finite depth: a cylinder R 1, draft 1 in h 3 against the eigenfunction solution (Yeung 1981: A33 2633.5, B33 399.2 at
+// 0.5 rad/s); at large depth the deep-water result
+static void test_finite_depth_solver()
+{
+    const panel_mesh m = panel_mesh::cylinder(1.0, 1.0, 16, 4, 3, true);
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false;
+    o.w = {0.5, 2.0};
+    o.depth = 3.0;
+    panel_solver s(m, o);
+    const hydro_db d = s.solve();
+    check(std::fabs(d.A[0](2,2) - 2633.5)/2633.5 < 0.05 && std::fabs(d.B[0](2,2) - 399.2)/399.2 < 0.1,
+          fmt("h 3, 16 sides: A33 %.1f, B33 %.1f against 2633.5, 399.2 (Yeung; polygon of 16 sides)", d.A[0](2,2), d.B[0](2,2)));
+    o.depth = 200.0;
+    panel_solver s2(m, o);
+    const hydro_db d2 = s2.solve();
+    o.depth = -1.0;
+    panel_solver s3(m, o);
+    const hydro_db d3 = s3.solve();
+    const double e = std::max(std::fabs(d2.A[1](2,2) - d3.A[1](2,2))/d3.A[1](2,2), std::fabs(d2.B[1](2,2) - d3.B[1](2,2))/d3.B[1](2,2));
+    check(e < 1e-4, fmt("h 200 at 2 rad/s equals infinite depth: %.1e", e));
+}
+
+// the hydro keyword: a sphere floating at its centre, the database saved and read back
+static void test_keyword()
+{
+    const std::string db = "coral_panel_test.db";
+    coral_case c;
+    c.read_string("gravity 0 0 -9.81\nrho 1000\ntime dt 0.01 end 0.1\n"
+                  "body buoy mass 2146.8 inertia 500 500 500 cog 0 0 0\n"
+                  "hydro bem panel sphere 1.0 16 6 bodies buoy frequencies 0.5 3.0 6 headings 0 90 lid save " + db + "\n");
+    hydro_db d;
+    d.read(db);
+    std::remove(db.c_str());
+    check(d.nbody() == 1 && d.nfreq() == 6 && d.nheading() == 2 && std::fabs(d.w[5] - 3.0) < 1e-12 && std::fabs(d.beta[1] - M_PI/2) < 1e-6,
+          "hydro ... panel sphere: one body, 6 frequencies 0.5 .. 3, headings 0 and 90 deg");
+    check(d.body[0].name == "buoy" && d.body[0].volume > 1.9 && std::fabs(d.X[2][1](1)) > 0.0 && std::abs(d.X[2][1](0)) < 1e-2*std::abs(d.X[2][1](1)),
+          "body name and volume from the mesh; heading 90 deg excites sway, not surge");
+    auto err = [](const std::string &l, const char *msg)
+    {
+        try {coral_case e; e.read_string("body b mass 1 inertia 1 1 1\n" + l + "\n");}
+        catch(const std::exception &x) {return std::string(x.what()).find(msg) != std::string::npos;}
+        return false;
+    };
+    check(err("hydro h panel sphere 1 8 4 bodies b", "'frequencies") && err("hydro h panel sphere 1 8 4 panel sphere 1 8 4 bodies b frequencies 1 2 2", "more 'panel'"),
+          "errors: no frequencies, more meshes than bodies");
+}
+
+int main()
+{
+    test_special();
+    test_rankine();
+    test_finite_depth();
+    test_mesh();
+    test_hemisphere();
+    test_lid();
+    test_finite_depth_solver();
+    test_keyword();
+    std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
+    return nfail ? 1 : 0;
+}
