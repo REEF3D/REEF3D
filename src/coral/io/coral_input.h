@@ -42,10 +42,17 @@ Architect: Hans Bihs
 //   waves component a <a> w <w> [direction <deg>] [phase <deg>]
 //   waves <jonswap|pm> Hs <Hs> Tp <Tp> [gamma <g>] [wmin <w>] [wmax <w>] [n <n>] [seed <s>] [direction <deg>]
 //   waves depth <d> | ramp <t>                    (apply to all components; depth <= 0: infinite)
-//   hydro <name> <file <db> | wamit <root> ulen <L>> bodies <b1> [<b2> ...] [state_space]
+//   hydro <name> <file <db> | wamit <root> ulen <L> | panel ...> bodies <b1> [<b2> ...] [state_space]
 //        [memory <T> <dt>] [no_radiation] [no_excitation] [no_hydrostatics] [no_buoyancy]
 //        [damping <mode> <value>] [drag <mode> <value>] [volume <i> <V>] [ref <i> <x y z>]
 //        (modes 1..6N of the database; damping linear, drag quadratic, diagonal entries)
+//        panel: the database from CORAL's panel solver (coral/panel/coral_panel_solver.h), one 'panel' per body:
+//          panel <mesh.gdf | mesh.dat | mesh.stl | sphere <R> <n> <m> | cylinder <R> <draft> <n> <m> <nr>
+//                | box <Lx> <Ly> <draft> <nx> <ny> <nz>> [scale <s>] [rotz <deg>] [at <x y z>]
+//          frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [save <db>] [vtk <file>]
+//          (the mesh in the global frame at equilibrium, still water level z = 0; references default to the bodies'
+//          positions; lid: panels inside the waterlines against irregular frequencies; save writes the database
+//          in CORAL's format for 'file'; depth from 'depth' or 'waves depth', <= 0 infinite)
 //   pto <name> (joint <joint> [rotational] | a <body> <x y z> b <body> <x y z>) [k <k>] [c <c>] [q0 <q>] [F0 <F>]
 //        [coulomb <Fc>] [v_eps <v>] [c_loss <c>] [coulomb_loss <Fc>] [F_max <F>] [P_max <P>]
 //        [stops <qmin> <qmax> <k_stop> [<c_stop>]] [latching <t_hold> <c_latch> [<k_latch>]] [declutching <t_hold>]

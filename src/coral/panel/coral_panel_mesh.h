@@ -1,0 +1,101 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+// REEF3D::CORAL panel solver: the mesh of the wetted body surfaces. Flat panels (triangles and quadrilaterals; a warped
+// quadrilateral is projected onto its mean plane through the centroid, normal along the cross product of the diagonals,
+// as Hess and Smith), the normal pointing out of the body into the fluid, the still water level at z = 0, the fluid
+// below it. Each panel belongs to a body (0 .. nbody - 1).
+//
+// Sources:
+//   WAMIT .gdf      ULEN GRAV, ISX ISY (symmetry planes x = 0, y = 0: the panels are mirrored), NPAN, four vertices per
+//                   panel (x y z, a triangle repeats a vertex), counter-clockwise seen from the fluid
+//   NEMOH .dat      "2 <isym>" (isym 1: mirrored about y = 0), nodes "<id> x y z" ended by a line starting with 0, panels
+//                   "<n1> <n2> <n3> <n4>" ended by a line of zeros (Capytaine writes the same format)
+//   STL             ASCII or binary triangles with the outward normal; the part below z = 0 is kept (triangles cut at the
+//                   still water level), triangles in the waterplane dropped
+//   shapes          sphere, vertical cylinder (open or with its bottom), box, from their parameters
+// Every source can be scaled, moved and rotated about z before use (append). Hydrostatics of each body from its wetted
+// surface alone, closed by the waterplane (divergence theorem, exact for flat panels): volume, centre of buoyancy, the
+// waterplane area and its moments.
+
+#ifndef CORAL_PANEL_MESH_H_
+#define CORAL_PANEL_MESH_H_
+
+#include"coral/core/coral_types.h"
+#include<string>
+#include<vector>
+
+namespace coral
+{
+    struct panel
+    {
+        Vec3 v[4];             // vertices (planar after setup), counter-clockwise seen from the fluid
+        int nv = 4;            // 3 or 4
+        Vec3 c = Vec3::Zero(); // centroid
+        Vec3 n = Vec3::Zero(); // unit normal into the fluid
+        double area = 0.0;
+        double size = 0.0;     // largest distance from the centroid to a vertex
+        int body = 0;
+        bool lid = false;      // a lid panel inside the waterline (against irregular frequencies), not body surface
+    };
+
+    struct panel_hydrostatics
+    {
+        double volume = 0.0;
+        Vec3 cob = Vec3::Zero();
+        double awp = 0.0;               // waterplane area
+        double sx = 0.0, sy = 0.0;      // int x dA, int y dA over the waterplane
+        double sxx = 0.0, syy = 0.0, sxy = 0.0;
+    };
+
+    class panel_mesh
+    {
+    public:
+        // a panel from 3 or 4 vertices; degenerate panels (area < 1e-12 of the size squared) are skipped
+        void add(const std::vector<Vec3> &v, int body, bool lid=false);
+        // all panels of m, scaled, rotated about z by rotz [rad] and moved by shift, for body
+        void append(const panel_mesh &m, int body, double scale=1.0, double rotz=0.0, const Vec3 &shift=Vec3::Zero());
+
+        // readers (throw on errors)
+        static panel_mesh read_gdf(const std::string &file);
+        static panel_mesh read_nemoh(const std::string &file);
+        static panel_mesh read_stl(const std::string &file);
+        static panel_mesh read(const std::string &file);           // by extension: .gdf, .dat / .nemoh, .stl
+        // shapes: n around, m along (meridian, height), panels sized evenly
+        static panel_mesh sphere(double R, double zc, int n, int m);           // the part below z = 0
+        static panel_mesh cylinder(double R, double draft, int n, int m, int nr, bool bottom=true);
+        static panel_mesh box(double Lx, double Ly, double draft, int nx, int ny, int nz);
+
+        int size() const {return (int)p.size();}
+        int nbody() const;
+        panel_hydrostatics hydrostatics(int body) const;   // body panels only (lids left out)
+        // lids for all bodies inside their waterlines (edges at z = 0): a grid of cell size h (<= 0: the mean waterline
+        // edge), cells with their centre inside, corners pulled inside; at z (>= 0: 0.1 h below the still water level);
+        // returns the number of lid panels
+        int add_lid(double z=1.0, double h=-1.0);
+        // ASCII VTK polydata of the panels (body index as cell data)
+        void write_vtk(const std::string &file) const;
+
+        std::vector<panel> p;
+    };
+}
+
+#endif

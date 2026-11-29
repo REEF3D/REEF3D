@@ -932,6 +932,9 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Panel">
           <File Name="coral/panel/README.md"/>
+          <File Name="coral/panel/coral_panel_green.h"/>
+          <File Name="coral/panel/coral_panel_mesh.h"/>
+          <File Name="coral/panel/coral_panel_solver.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Mooring">
           <File Name="coral/mooring/README.md"/>
@@ -2649,7 +2652,11 @@
           <File Name="coral/hydro/coral_waves.cpp"/>
           <File Name="coral/hydro/coral_strip_hydro.cpp"/>
         </VirtualDirectory>
-        <VirtualDirectory Name="Panel"/>
+        <VirtualDirectory Name="Panel">
+          <File Name="coral/panel/coral_panel_green.cpp"/>
+          <File Name="coral/panel/coral_panel_mesh.cpp"/>
+          <File Name="coral/panel/coral_panel_solver.cpp"/>
+        </VirtualDirectory>
         <VirtualDirectory Name="Mooring">
           <File Name="coral/mooring/coral_catenary.cpp"/>
           <File Name="coral/mooring/coral_mooring.cpp"/>

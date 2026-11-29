@@ -32,6 +32,7 @@ Architect: Hans Bihs
 #include"coral/soil/coral_soil.h"
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_hydro_load.h"
+#include"coral/panel/coral_panel_solver.h"
 #include"coral/hydro/coral_morison.h"
 #include"coral/hydro/coral_strip_hydro.h"
 #include"coral/hydro/coral_member_morison.h"
@@ -59,6 +60,7 @@ Architect: Hans Bihs
 #include"coral/control/coral_turbine_controller.h"
 #include<algorithm>
 #include<cmath>
+#include<cstdlib>
 #include<fstream>
 #include<functional>
 #include<limits>
@@ -1031,10 +1033,72 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(map.empty()) it.fail("no known body after 'bodies'");
             if(it.has("file"))
                 db->read(path(it.word("file")));
+            else if(it.has("panel"))
+            {
+                // the CORAL panel solver: one 'panel <mesh>' per body, in the order of 'bodies'
+                panel_mesh pm;
+                int nbp = 0;
+                auto isnum = [&it](int i){if(i >= (int)it.t.size()) return false; char *e; std::strtod(it.t[i].c_str(), &e); return *e == 0;};
+                for(int i=it.find("panel"); i>=0; i=it.find("panel", i+1))
+                {
+                    if(nbp >= (int)map.size()) it.fail("more 'panel' meshes than bodies");
+                    const std::string sh = it.word(i+1);
+                    int j = i+2;
+                    panel_mesh one;
+                    if(sh=="sphere") {one = panel_mesh::sphere(it.num(j), 0.0, (int)it.num(j+1), (int)it.num(j+2)); j += 3;}
+                    else if(sh=="cylinder") {one = panel_mesh::cylinder(it.num(j), it.num(j+1), (int)it.num(j+2), (int)it.num(j+3), (int)it.num(j+4)); j += 5;}
+                    else if(sh=="box") {one = panel_mesh::box(it.num(j), it.num(j+1), it.num(j+2), (int)it.num(j+3), (int)it.num(j+4), (int)it.num(j+5)); j += 6;}
+                    else
+                    {
+                        try {one = panel_mesh::read(path(sh));}
+                        catch(const std::exception &e) {it.fail(e.what());}
+                    }
+                    double sc = 1.0, rz = 0.0;
+                    Vec3 at = Vec3::Zero();
+                    for(bool more = true; more && j < (int)it.t.size(); )
+                    {
+                        if(it.t[j]=="at") {at = it.vec(j+1); j += 4;}
+                        else if(it.t[j]=="rotz") {rz = it.num(j+1)*M_PI/180.0; j += 2;}
+                        else if(it.t[j]=="scale") {sc = it.num(j+1); j += 2;}
+                        else more = false;
+                    }
+                    pm.append(one, nbp, sc, rz, at);
+                    ++nbp;
+                }
+                if(nbp != (int)map.size()) it.fail("one 'panel <mesh>' per body is required");
+                panel_options po;
+                po.rho = rho;
+                po.g = std::fabs(m.gravity(2));
+                po.depth = it.get("depth", waves ? waves->depth() : wdepth);
+                const int ifr = it.find("frequencies");
+                if(ifr < 0) it.fail("'frequencies <w_min> <w_max> <n>' is required with 'panel'");
+                const double w0 = it.num(ifr+1), w1 = it.num(ifr+2);
+                const int nw = (int)it.num(ifr+3);
+                if(!(w0 > 0.0) || w1 < w0 || nw < 1) it.fail("frequencies: 0 < w_min <= w_max, n >= 1");
+                for(int k=0; k<nw; ++k) po.w.push_back(nw == 1 ? w0 : w0 + (w1 - w0)*k/(nw - 1));
+                const int ih = it.find("headings");
+                if(ih >= 0) for(int k=ih+1; isnum(k); ++k) po.beta.push_back(it.num(k)*M_PI/180.0);
+                for(int i=0; i<(int)map.size(); ++i)
+                {
+                    po.name.push_back(m.body(map[i]).name);
+                    po.ref.push_back(m.body(map[i]).x);
+                }
+                for(int i=it.find("ref"); i>=0; i=it.find("ref", i+1))
+                {
+                    const int b = (int)it.num(i+1) - 1;
+                    if(b < 0 || b >= (int)map.size()) it.fail("ref: body index out of range");
+                    po.ref[b] = it.vec(i+2);
+                }
+                if(it.has("lid")) pm.add_lid();
+                if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
+                try {*db = panel_solver(pm, po).solve();}
+                catch(const std::exception &e) {it.fail(e.what());}
+                if(it.has("save")) db->write(path(it.word("save")));
+            }
             else if(it.has("wamit"))
                 db->read_wamit(path(it.word("wamit")), (int)map.size(), it.need("ulen"), rho, std::fabs(m.gravity(2)), waves ? waves->depth() : -1.0);
             else
-                it.fail("'file' or 'wamit' is required");
+                it.fail("'file', 'wamit' or 'panel' is required");
             if(db->nbody() != (int)map.size())
                 it.fail("the database has " + std::to_string(db->nbody()) + " bodies, 'bodies' lists " + std::to_string(map.size()));
             for(int i=it.find("volume"); i>=0; i=it.find("volume", i+1))

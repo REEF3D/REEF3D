@@ -1,0 +1,100 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+// REEF3D::CORAL panel solver: linear radiation and diffraction by constant source panels (the method of NEMOH and
+// Capytaine), giving the hydrodynamic database of hydro_db.
+//
+// Source distribution sigma on the panels, collocation at the centroids, time factor exp(-i w t) inside (the results are
+// conjugated to CORAL's exp(i w t) at the end):
+//   phi(x) = -1/(4 pi) sum_j sigma_j int_Sj G(x, xi) dS,
+//   dphi/dn(x_i) = sigma_i/2 - 1/(4 pi) sum_j sigma_j n_i . grad int_Sj G dS     (the fluid side, n into the fluid)
+// G = 1/r + 1/r1 + the wave part (coral_panel_green.h); the Rankine parts exact over each panel, the wave part from the
+// centroid (one point per panel).
+//
+// Problems at each frequency, for each body b and mode j (the generalised normal n_j: n, (x - ref_b) x n on body b):
+//   radiation    dphi_j/dn = n_j,   A_ij = -rho Re int phi_j n_i dS,  B_ij = -rho w Im int phi_j n_i dS
+//   diffraction  dphi_D/dn = -dphi_I/dn,  phi_I = -i g/w exp(K z) exp(i K (x cos beta + y sin beta)) (unit amplitude),
+//                X_i = -i w rho int (phi_I + phi_D) n_i dS
+// A_inf from G = 1/r - 1/r1 (w -> infinity). Hydrostatics from the mesh (panel_mesh::hydrostatics): the buoyancy part of
+// the restoring matrix about the reference point (C33, C34, C35, C44, C45, C46, C55, C56; WAMIT's convention without the
+// body's weight), with the volume and centre of buoyancy in the body data.
+//
+// Irregular frequencies: lid panels (panel::lid, panel_mesh::add_lid) inside the waterline just below z = 0 carry sources
+// too, with dphi/dn = 0 taken below the lid (the extended boundary condition; the interior problem then has no
+// eigenvalues). Lid panels have no generalised normal and enter no force integral.
+//
+// Finite depth (depth > 0): G with the sea-bed image 1/r2 (exact over the panels) and the finite-depth wave part
+// (fd_green), the incident potential with cosh k0(z + h)/cosh k0 h, A_inf from the images of phi = 0 at z = 0 and
+// dphi/dz = 0 at z = -h.
+
+#ifndef CORAL_PANEL_SOLVER_H_
+#define CORAL_PANEL_SOLVER_H_
+
+#include"coral/hydro/coral_hydro_db.h"
+#include"coral/panel/coral_panel_mesh.h"
+#include<string>
+#include<vector>
+
+namespace coral
+{
+    struct panel_options
+    {
+        double rho = 1025.0;
+        double g = 9.81;
+        double depth = -1.0;               // <= 0: infinite
+        std::vector<double> w;             // rad/s
+        std::vector<double> beta;          // rad
+        std::vector<std::string> name;     // per body (default body_<i>)
+        std::vector<Vec3> ref;             // per body (default the origin)
+        bool ainf = true;
+        bool verbose = true;
+    };
+
+    class panel_solver
+    {
+    public:
+        panel_solver(const panel_mesh &mesh, const panel_options &opt);
+
+        // all frequencies and headings
+        hydro_db solve();
+
+        // the radiation potentials (6 nbody columns) and the diffraction potentials (one per heading) on the panels at
+        // the last frequency solved, exp(-i w t)
+        Eigen::MatrixXcd phi_rad, phi_dif;
+        Eigen::MatrixXcd sigma_rad, sigma_dif;
+
+    private:
+        const panel_mesh &m;
+        panel_options o;
+        int N, nb;
+        bool fd = false;                   // finite depth
+        Eigen::MatrixXd Sr, Si, Dr, Di;    // Rankine 1/r and 1/r1 parts: int G dS and n_i . grad int G dS
+        Eigen::MatrixXd Sb, Db;            // finite depth: 1/r2 (image about the sea bed)
+        Eigen::MatrixXd nj;                // N x 6 nbody generalised normals
+
+        void rankine();
+        void solve_frequency(double omega, hydro_db &db, int k);
+        void solve_ainf(hydro_db &db);
+        void hydrostatics(hydro_db &db) const;
+    };
+}
+
+#endif
