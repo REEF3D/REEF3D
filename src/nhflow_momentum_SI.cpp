@@ -3853,6 +3853,13 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // between two walls (nhflow_2d_si_kato_phillips_*, the horizontally uniform flow of one column) has no gradient
     const bool wz = tl2;
 
+    // the face terms of the mean with the explicit fourth-order part of the gradient of eta^{n+1} (cx0, cy0 of
+    // ho_gradient), as the face discharges have it and as gx0, gy0 have it for eta^n. It matters in the cells that keep
+    // the second-order mean next to a fourth-order face (the second cell from a wall): without it the cell term was
+    // not the mean of the terms of its faces there, and a turned grid, which has it, differed from the Cartesian one
+    // (wind set-up: 9 % in the velocity of the wall cells; sloshing 3e-6)
+    const bool hoX = ho;
+
     // the column mean of the sources of the predictor (per unit area, over the step), x and y
     auto wfor = [&](const double *F, const double *B) -> double
     {
@@ -3881,9 +3888,9 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
         const double wx1 = (wz && we+ww>0.0) ? wall(p,i,j,1) + wall(p,i,j,2) : 0.0;
         wsum = MAX(we + ww + wx1,1.0);
 
-        gu = (dt*g*(ww*Hx(i-1,j)*(theta*(etaI(i,j) - etaI(i-1,j))/p->DXP[IM1] + (1.0-theta)*gx0(i-1,j)
+        gu = (dt*g*(ww*Hx(i-1,j)*(theta*((etaI(i,j) - etaI(i-1,j))/p->DXP[IM1] + (hoX ? cx0(i-1,j) : 0.0)) + (1.0-theta)*gx0(i-1,j)
                             + (shipon ? shx(i-1,j) : 0.0))
-                  + we*Hx(i,j)*(theta*(etaI(i+1,j) - etaI(i,j))/p->DXP[IP] + (1.0-theta)*gx0(i,j)
+                  + we*Hx(i,j)*(theta*((etaI(i+1,j) - etaI(i,j))/p->DXP[IP] + (hoX ? cx0(i,j) : 0.0)) + (1.0-theta)*gx0(i,j)
                                 + (shipon ? shx(i,j) : 0.0)))
               + (wx1>0.0 ? wx1*wfor(FSx,Bx) : 0.0))/wsum;
         gv = 0.0;
@@ -3895,9 +3902,9 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
             const double wy1 = (wz && we+ww>0.0) ? wall(p,i,j,3) + wall(p,i,j,4) : 0.0;
             wsum = MAX(we + ww + wy1,1.0);
 
-            gv = (dt*g*(ww*Hy(i,j-1)*(theta*(etaI(i,j) - etaI(i,j-1))/p->DYP[JM1] + (1.0-theta)*gy0(i,j-1)
+            gv = (dt*g*(ww*Hy(i,j-1)*(theta*((etaI(i,j) - etaI(i,j-1))/p->DYP[JM1] + (hoX ? cy0(i,j-1) : 0.0)) + (1.0-theta)*gy0(i,j-1)
                                 + (shipon ? shy(i,j-1) : 0.0))
-                      + we*Hy(i,j)*(theta*(etaI(i,j+1) - etaI(i,j))/p->DYP[JP] + (1.0-theta)*gy0(i,j)
+                      + we*Hy(i,j)*(theta*((etaI(i,j+1) - etaI(i,j))/p->DYP[JP] + (hoX ? cy0(i,j) : 0.0)) + (1.0-theta)*gy0(i,j)
                                     + (shipon ? shy(i,j) : 0.0)))
                   + (wy1>0.0 ? wy1*wfor(FSy,By) : 0.0))/wsum;
             }
@@ -3951,8 +3958,6 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
                 gg = n>0 ? gg/double(n) : 0.0;
             };
 
-            // tl2: a wall side counts in the mean of the face terms of its direction, with the sources of the predictor
-            // normal to it (as on the Cartesian grid above); the normal of the wall is that of the open face
             // second-order time levels: the wall sides of the cell in the mean, as in the Cartesian branch
             int wa=0, wb_=0;
 
