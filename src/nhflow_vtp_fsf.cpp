@@ -284,7 +284,8 @@ void nhflow_vtp_fsf::print2D(lexer *p, fdm_nhf *d, ghostcell* pgc, sediment *pse
     else if(p->P15==2)
         num = p->count;
 
-    if(p->mpirank==0 && lagoon_output::vtu_files(p))  // P 18 1: the store instead
+    const bool files = lagoon_output::vtu_files(p);  // P 18 1: the store instead (until it gives up)
+    if(p->mpirank==0 && files)
     {
         lagoon_output::folder(p,"./REEF3D_NHFLOW_VTP_FSF");  // P 18 1: the folder only now (the store gave up)
         pvtp(p,d,pgc,pnhfturb,num);
@@ -672,6 +673,14 @@ void nhflow_vtp_fsf::print2D(lexer *p, fdm_nhf *d, ghostcell* pgc, sediment *pse
 
     // P 18: the piece in the LAGOON store (P 18 1: instead of the file, P 18 2: as well)
     lagoon_surface::piece(p,pgc,lagoon_free_surface,"NHFLOW","free_surface","REEF3D_NHFLOW_VTP_FSF",name,num,piece);
+
+    // the store gave up at this output (its first, or a rank could not write): the piece is written,
+    // and the parallel file now, after it
+    if(p->mpirank==0 && !files && lagoon_output::vtu_files(p))
+    {
+        lagoon_output::folder(p,"./REEF3D_NHFLOW_VTP_FSF");
+        pvtp(p,d,pgc,pnhfturb,num);
+    }
 
     ++printcount;
 }

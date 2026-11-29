@@ -403,7 +403,8 @@ void printer_fnpf::print(lexer* p, fdm_fnpf *c, ghostcell* pgc)
         else if(p->P15==2)
             num = p->count;
 
-        if(p->mpirank==0 && lagoon_output::vtu_files(p))
+        const bool files = lagoon_output::vtu_files(p);  // P 18 1: the store instead (until it gives up)
+        if(p->mpirank==0 && files)
         {
             if(!lagoon_output::folders_at_start(p))  // P 18 1: the folder only now (the store gave up)
                 outputFormat->folder("FNPF");
@@ -757,6 +758,11 @@ void printer_fnpf::print(lexer* p, fdm_fnpf *c, ghostcell* pgc)
             lagoon_output::folder_of(p,name);  // P 18 1: the folder only now (the store gave up)
             writeFile(name, total_size);
         }
+
+        // the store gave up at this output (its first, or a rank could not write): the pieces are
+        // written above, and their parallel file now, after them
+        if(p->mpirank==0 && !files && lagoon_output::vtu_files(p))
+            parallel(p,num);
         
         release_buffer();
         
