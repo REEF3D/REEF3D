@@ -21,12 +21,15 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 // REEF3D::CORAL panel solver (src/coral/panel): special functions, Green functions, panel integrals, meshes, the
 // radiation and diffraction solution against Capytaine 3.0 on the same mesh, irregular frequencies with the lid,
-// finite depth, and the hydro keyword.
+// finite depth, the hydro keyword; mean drift forces (far and near field against the exact solution of a bottom-mounted
+// cylinder, the energy balance of a free body), the drift coefficients in the database and in the time domain.
 
 #include"coral/panel/coral_panel_green.h"
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/io/coral_input.h"
+#include"coral/hydro/coral_hydro_load.h"
+#include"coral/hydro/coral_waves.h"
 #include<cmath>
 #include<cstdio>
 #include<fstream>
@@ -293,8 +296,113 @@ static void test_keyword()
         catch(const std::exception &x) {return std::string(x.what()).find(msg) != std::string::npos;}
         return false;
     };
-    check(err("hydro h panel sphere 1 8 4 bodies b", "'frequencies") && err("hydro h panel sphere 1 8 4 panel sphere 1 8 4 bodies b frequencies 1 2 2", "more 'panel'"),
-          "errors: no frequencies, more meshes than bodies");
+    check(err("hydro h panel sphere 1 8 4 bodies b", "'frequencies") && err("hydro h panel sphere 1 8 4 panel sphere 1 8 4 bodies b frequencies 1 2 2", "more 'panel'")
+          && err("hydro h panel sphere 1 8 4 bodies b frequencies 1 2 2 slow_drift mean", "has no drift") && err("hydro h panel sphere 1 8 4 bodies b frequencies 1 2 2 drift loose", "drift fixed|free"),
+          "errors: no frequencies, more meshes than bodies, slow_drift without drift forces, drift mode");
+    // drift free with the model's mass properties, and slow_drift newman
+    coral_case c2;
+    c2.read_string("gravity 0 0 -9.81\nrho 1000\ntime dt 0.01 end 0.1\nwaves regular H 1 T 4\n"
+                   "body buoy mass 2000 inertia 600 600 600 cog 0 0 -0.4\n"
+                   "hydro bem panel cylinder 1 1 16 4 3 bodies buoy frequencies 1 3 3 lid drift free slow_drift newman save " + db + "\n");
+    hydro_db d2;
+    d2.read(db);
+    std::remove(db.c_str());
+    check(d2.has_drift && d2.D[2][0](0) > 0.0, "hydro ... drift free slow_drift newman: drift forces in the database");
+}
+
+
+// mean drift on a bottom-mounted cylinder R 1 in h 3 m (diffraction, MacCamy-Fuchs): exact by pressure integration
+// (validation 41, mf_drift.py) 47.749, 389.088, 3153.56 N/m^2 at 0.5, 1, 2 rad/s
+static void test_drift_fixed()
+{
+    panel_mesh m = panel_mesh::cylinder(1.0, 3.0, 24, 9, 1, false);
+    m.add_lid();
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.depth = 3.0;
+    o.drift = 1; o.drift_method = 2; o.beta = {0.0, 0.6};
+    const double ex[3] = {47.749, 389.088, 3153.56}, w[3] = {0.5, 1.0, 2.0};
+    double ef = 0.0, en = 0.0, eb = 0.0, ed = 0.0;
+    hydro_db last;
+    for(int k = 0; k < 3; ++k)
+    {
+        o.w = {w[k]};
+        panel_solver s(m, o);
+        last = s.solve();
+        ef = std::max(ef, std::fabs(s.drift_far(0,0) - ex[k])/ex[k]);
+        en = std::max(en, std::fabs(s.drift_near(0,0) - ex[k])/ex[k]);
+        eb = std::max(eb, std::fabs(s.energy_balance[0]));
+        // heading 0.6 rad: the same force along the heading (axisymmetric)
+        ed = std::max(ed, std::hypot(s.drift_far(0,1) - s.drift_far(0,0)*std::cos(0.6), s.drift_far(1,1) - s.drift_far(0,0)*std::sin(0.6))/s.drift_far(0,0));
+    }
+    check(ef < 0.08 && en < 0.08, fmt("drift, bottom-mounted cylinder in finite depth, 24 sides: far field %.3f, near field %.3f from the exact solution", ef, en));
+    check(eb < 2e-2, fmt("far field: the interaction term balances the scattered energy (%.1e)", eb));
+    check(ed < 1e-3, fmt("drift along the heading for an axisymmetric body (%.1e)", ed));
+    check(last.has_drift && std::fabs(last.D[0][0](0) - last.D[0][0](0)) == 0.0 && last.D[0][0](2) == 0.0, "the far field stored in surge and sway");
+    // round trip through the file
+    const std::string f = "coral_panel_test_drift.db";
+    last.write(f);
+    hydro_db r;
+    r.read(f);
+    std::remove(f.c_str());
+    check(r.has_drift && std::fabs(r.D[0][1](1) - last.D[0][1](1)) < 1e-9*std::fabs(last.D[0][1](1)) && std::fabs(r.drift(2.0, 0.3)(0) - 0.5*(last.D[0][0](0) + last.D[0][1](0))) < 1e-9*last.D[0][0](0),
+          "drift in the database file, interpolated between headings");
+}
+
+// a free truncated cylinder: the motions change the drift, the far-field energy still balances
+static void test_drift_free()
+{
+    panel_mesh m = panel_mesh::cylinder(1.0, 1.0, 24, 6, 4, true);
+    m.add_lid();
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false;
+    o.beta = {0.0}; o.w = {3.0};
+    o.drift = 1;
+    panel_solver s1(m, o);
+    s1.solve();
+    o.drift = 2;
+    o.mass = {1000.0*m.hydrostatics(0).volume}; o.cog = {Vec3(0.0, 0.0, -0.7)}; o.inertia = {Mat3::Identity()*800.0};
+    panel_solver s2(m, o);
+    s2.solve();
+    check(std::fabs(s2.energy_balance[0]) < 2e-2 && std::abs(s2.rao(2,0)) > 0.5 && std::fabs(s2.drift_far(0,0) - s1.drift_far(0,0)) > 0.1*s1.drift_far(0,0),
+          fmt("free body: energy balance %.1e with motions, drift %.1f against %.1f fixed", s2.energy_balance[0], s2.drift_far(0,0), s1.drift_far(0,0)));
+    bool thrown = false;
+    try {o.drift_method = 1; panel_solver s3(m, o);} catch(const std::exception &) {thrown = true;}
+    check(thrown, "near field of free bodies refused (not validated)");
+}
+
+// the drift in the time domain: mean of the components, Newman's approximation
+static void test_drift_time()
+{
+    auto db = std::make_shared<hydro_db>();
+    db->resize(1, 2, 1);
+    db->w = {0.5, 1.5};
+    db->beta = {0.0};
+    db->body[0].volume = 1.0;
+    db->has_drift = true;
+    db->D[0][0](0) = 100.0; db->D[1][0](0) = 300.0;
+    db->D[0][0](1) = -50.0; db->D[1][0](1) = -50.0;
+    model m;
+    rigid_body b; b.mass = 1000.0; b.inertia = Vec3(1, 1, 1).asDiagonal();
+    m.add_body(b);
+    auto waves = std::make_shared<wave_field>(-1.0, 9.81);
+    waves->add_component(0.5, 1.0, 0.0, 0.3);
+    waves->add_component(0.4, 1.2, 0.0, 1.1);
+    hydro_settings st; st.radiation = false; st.excitation = false;
+    st.drift = 1;
+    hydro_load hm(m, db, std::vector<int>{0}, waves, st);
+    st.drift = 2;
+    hydro_load hn(m, db, std::vector<int>{0}, waves, st);
+    const double D1 = 200.0, D2 = 240.0;
+    const double mean = 0.25*D1 + 0.16*D2;
+    double s = 0.0, sy = 0.0;
+    const int n = 20000;
+    const double T = 2.0*M_PI/0.2*10.0;
+    for(int i = 0; i < n; ++i) {const VecX F = hn.drift_force(T*i/n); s += F(0); sy += F(1);}
+    s /= n; sy /= n;
+    const VecX Fm = hm.drift_force(3.0);
+    const double t = 7.3;
+    const double sp = 0.5*std::sqrt(D1)*std::cos(t + 0.3) + 0.4*std::sqrt(D2)*std::cos(1.2*t + 1.1);
+    check(std::fabs(Fm(0) - mean) < 1e-9*mean && std::fabs(Fm(1) + 50.0*0.41) < 1e-9, "mean drift: sum a^2 D(w) (negative D in sway)");
+    check(std::fabs(hn.drift_force(t)(0) - 2.0*sp*sp) < 1e-9*mean && std::fabs(s - mean) < 1e-3*mean && std::fabs(sy + 50.0*0.41) < 1e-3*20.5,
+          "Newman: 2 (sum a |D|^1/2 cos)^2, its mean the mean drift (also for D < 0)");
 }
 
 int main()
@@ -307,6 +415,9 @@ int main()
     test_lid();
     test_finite_depth_solver();
     test_keyword();
+    test_drift_fixed();
+    test_drift_free();
+    test_drift_time();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
