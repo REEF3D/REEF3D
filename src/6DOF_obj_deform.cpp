@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"reefckpt.h"
 #include"6DOF_brain.h"
 #include"6DOF_brain_link.h"
+#include"output_folder.h"
 #include<cstdio>
 
 //  Prescribed deformation of a 6DOF body (X 195): undulatory swimming. The deformation acts on the
@@ -83,12 +84,14 @@ void sixdof_obj::deform_setup(lexer *p, ghostcell *pgc)
         char str[1000];
         snprintf(str,sizeof(str),"%s/REEF3D_6DOF_fish_%i.dat",sixdof_output_dir(p),n6DOF);
 
+        output_folder_of(str);
         if(reefckpt_open(printfish,str,p->I45))
         printfish<<"time \t U_swim [m/s] \t U_lat [m/s] \t heading [deg] \t tail [m] \t ramp \t P_def [W] \t St \t Re"
                  <<(fish_->gait_on() ? " \t f [Hz] \t a \t b" : "")<<endl;
         
         snprintf(str,sizeof(str),"%s/REEF3D_6DOF_fish_beats_%i.dat",sixdof_output_dir(p),n6DOF);
         
+        output_folder_of(str);
         if(reefckpt_open(printbeats,str,p->I45))
         printbeats<<"# the tail beats of body "<<n6DOF<<" (one line per beat, the phase of the undulation through a multiple of 2 pi):"
                   <<" the mean frequency and amplitude factor of the gait, the speed along the axis and over the ground, the"
@@ -442,6 +445,7 @@ void sixdof_obj::brain_setup(lexer *p)
         char str[1000];
         snprintf(str,sizeof(str),"%s/REEF3D_6DOF_brain_%i.dat",sixdof_output_dir(p),n6DOF);
         
+        output_folder_of(str);
         if(reefckpt_open(printbrain,str,p->I45))
         printbrain<<"time \t target_x \t target_y \t target_z \t dist [m] \t bearing [deg] \t U [m/s] \t f [Hz] \t a \t b"
                   <<" \t dp_head/q \t p_head/q \t d_vision/L \t mode (0 target, 1 avoid, 2 escape, 3 at target, 4 external, 5 glide, 6 brake)"

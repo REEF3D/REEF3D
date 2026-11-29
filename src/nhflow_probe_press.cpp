@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"output_folder.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -37,9 +38,6 @@ nhflow_probe_press::nhflow_probe_press(lexer *p, fdm_nhf *d) : probenum(p->P64)
 	p->Iarray(flag,probenum);
     p->Darray(val,probenum*1);
 	
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_NHFLOW_ProbePoint",0777);
 	
 	pout = new ofstream[probenum];
 	
@@ -51,6 +49,7 @@ nhflow_probe_press::nhflow_probe_press(lexer *p, fdm_nhf *d) : probenum(p->P64)
 		{
 		sprintf(name,"./REEF3D_NHFLOW_ProbePoint/REEF3D-NHFLOW-Probe_Press-%i.dat",n+1);
 		
+		output_folder_of(name);
 		pout[n].open(name);
         
 	    pout[n]<<"Pressure Probe ID:  "<<n+1<<endl<<endl;

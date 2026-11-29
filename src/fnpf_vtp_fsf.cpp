@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include<sstream>
 #include<vector>
 #include"lagoon_output.h"
+#include"output_folder.h"
 
 namespace
 {
@@ -42,9 +43,6 @@ fnpf_vtp_fsf::fnpf_vtp_fsf(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 
     printcount=0;
 
-    // Create Folder (P 18 1: only when a file goes into it, the store takes the output)
-    if(p->mpirank==0 && lagoon_output::folders_at_start(p))
-        mkdir("./REEF3D_FNPF_VTP_FSF",0777);
 
     // 3D
     gcval_eta = 55;
@@ -86,9 +84,10 @@ void fnpf_vtp_fsf::print2D(lexer *p, fdm_fnpf *c, ghostcell* pgc)
     else if(p->P15==2)
     num = p->count;
 
-    if(p->mpirank==0 && lagoon_output::vtu_files(p))  // P 18 1: the store instead
+    const bool files = lagoon_output::vtu_files(p);  // P 18 1: the store instead (until it gives up)
+    if(p->mpirank==0 && files)
     {
-        lagoon_output::folder(p,"./REEF3D_FNPF_VTP_FSF");  // P 18 1: the folder only now (the store gave up)
+        output_folder("./REEF3D_FNPF_VTP_FSF");  // the folder with the first file
         pvtp(p,num);
     }
 
@@ -283,6 +282,14 @@ void fnpf_vtp_fsf::print2D(lexer *p, fdm_fnpf *c, ghostcell* pgc)
     // the file (P 18 0, 2) and the piece in the LAGOON store (P 18 1: instead of the file, P 18 2: as well)
     std::string piece = std::move(result).str();
     lagoon_surface::piece(p,pgc,lagoon_free_surface,"FNPF","free_surface","REEF3D_FNPF_VTP_FSF",name,num,piece);
+
+    // the store gave up at this output (its first, or a rank could not write): the piece is written,
+    // and the parallel file now, after it
+    if(p->mpirank==0 && !files && lagoon_output::vtu_files(p))
+    {
+        output_folder("./REEF3D_FNPF_VTP_FSF");
+        pvtp(p,num);
+    }
 
     ++printcount;
 }

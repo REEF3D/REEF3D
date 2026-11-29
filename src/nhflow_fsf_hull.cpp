@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"6DOF.h"
 #include"6DOF_obj_nhflow.h"
 #include"ioflow.h"
+#include"output_folder.h"
 #include<cmath>
 #include<sys/stat.h>
 
@@ -894,7 +895,7 @@ void nhflow_fsf_hull::print(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL)
     {
         if(!out.is_open())
         {
-        mkdir("./REEF3D_NHFLOW_6DOF",0777);
+        output_folder_of("./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_hull.dat");
         if(reefckpt_open(out,"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_hull.dat",p->I45))
         out<<"time \t columns \t edge \t sweeps \t omega \t res_before \t res_after \t dV_step \t dV_sum \t Fz_bottom \t Fx_sides"<<endl;
         }

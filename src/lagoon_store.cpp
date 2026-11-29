@@ -1029,7 +1029,8 @@ bool lagoon_store::parse_vtu_header(const std::string &header, std::vector<vtu_a
     const size_t begin = header.find("<PointData>");
     const size_t end = header.find("</PointData>");
     const size_t at_points = header.find("<Points>");
-    if(begin==std::string::npos || end==std::string::npos || at_points==std::string::npos)
+    const bool coordinates = header.find("<Coordinates>")!=std::string::npos;  // VTR (CFD, P 10 3): grid lines, no points
+    if(begin==std::string::npos || end==std::string::npos || (at_points==std::string::npos && !coordinates))
         return false;
     size_t at = begin;
     while((at = header.find("<DataArray", at))!=std::string::npos && at<end)
@@ -1048,6 +1049,8 @@ bool lagoon_store::parse_vtu_header(const std::string &header, std::vector<vtu_a
         fields.push_back(a);
         at += tag.size();
     }
+    if(at_points==std::string::npos)  // the grid lines: the points stay -1, a Cartesian volume needs none
+        return !fields.empty();
     const size_t tag_at = header.find("<DataArray", at_points);
     if(tag_at==std::string::npos)
         return false;

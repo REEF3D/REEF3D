@@ -89,15 +89,6 @@ public:
     // P 18 1: the VTU files are left out (P 18 2: written as well)
     static bool vtu_files(lexer*);
 
-    // the folders of the VTU/VTP/VTK files the store takes: P 18 1 makes none at the start, a
-    // folder is made only when a file goes into it after all (the store gave up, an output it does not take)
-    static bool folders_at_start(lexer*);
-
-    // P 18 1: the folder (and the folders above it) made now, before a file goes into it; nothing otherwise
-    static void folder(lexer*, const char *dir);
-
-    // P 18 1: the folder of the file made now, before it is written; nothing otherwise
-    static void folder_of(lexer*, const char *file);
 
     // set when any LAGOON output of this run gave up (on every rank alike): from then
     // on the VTU/VTP files are written again, also with P 18 1

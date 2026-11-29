@@ -34,8 +34,6 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
     
 sixdof_void::sixdof_void(lexer *p, ghostcell *pgc)
 {
-    if(p->mpirank==0)
-    mkdir("./REEF3D_CFD_6DOF",0777);
     
     pnetinter = new net_interface(p,pgc);
     

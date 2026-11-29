@@ -27,6 +27,7 @@ Author: Tobias Martin
 #include"fdm.h"
 #include"ghostcell.h"
 
+#include"output_folder.h"
 void net_barQuasiStatic::cyl_ini(lexer *p, ghostcell *pgc)
 {
     D = p->X322_D[nNet];        // Width of wall
@@ -539,6 +540,7 @@ void net_barQuasiStatic::cyl_ini(lexer *p, ghostcell *pgc)
     {
         char str[1000];
         sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_Forces_%i.dat",nNet);
+        output_folder_of(str);
         if(reefckpt_open(eTout,str,p->I45))   // I 45: continued from the checkpoint
         {
             eTout<<"time [s] \t Tmax [N] \t Fx [N] \t Fy [N] \t Fz [N]"<<endl;

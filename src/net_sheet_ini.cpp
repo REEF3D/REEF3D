@@ -26,6 +26,7 @@ Author: Tobias Martin
 #include"lexer.h"
 #include"ghostcell.h"
 
+#include"output_folder.h"
 void net_sheet::ini(lexer *p, ghostcell *pgc)
 {
     l_c = p->X321_lambda[nNet];  // Length of twine
@@ -336,6 +337,7 @@ void net_sheet::ini(lexer *p, ghostcell *pgc)
             // the file print() continues (NHFLOW: REEF3D_NHFLOW_6DOF)
             sprintf(str,p->A10==5 ? "./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_Net_%i_Point_Probe_%i.dat" : "./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_%i_Point_Probe_%i.dat",nNet,pp+1);
             ofstream header_out;
+            output_folder_of(str);
             if(reefckpt_open(header_out,str,p->I45))   // I 45: continued from the checkpoint
             {
                 header_out<<"Knot point probe located near ("<<ppI.transpose()<<")"<<endl;
@@ -349,10 +351,10 @@ void net_sheet::ini(lexer *p, ghostcell *pgc)
     if(p->mpirank==0)
     {
         char str[1000];
-        mkdir(p->A10==5 ? "./REEF3D_NHFLOW_6DOF" : "./REEF3D_CFD_6DOF",0777);
         // the file print() continues (NHFLOW: REEF3D_NHFLOW_6DOF)
         sprintf(str,p->A10==5 ? "./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_Net_Forces_%i.dat" : "./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_Forces_%i.dat",nNet);
         ofstream header_out;
+        output_folder_of(str);
         if(reefckpt_open(header_out,str,p->I45))   // I 45: continued from the checkpoint
         {
             header_out<<"time [s] \t Fx [N] \t Fy [N] \t Fz [N]"<<endl;

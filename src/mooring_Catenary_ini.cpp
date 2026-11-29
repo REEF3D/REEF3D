@@ -25,6 +25,7 @@ Author: Tobias Martin
 #include"lexer.h"
 #include"ghostcell.h"
 #include"6DOF_output_dir.h"
+#include"output_folder.h"
 #include<sys/stat.h>
 
 void mooring_Catenary::initialize(lexer *p, ghostcell *pgc)
@@ -55,6 +56,7 @@ void mooring_Catenary::initialize(lexer *p, ghostcell *pgc)
     {
         char str[1000];
         sprintf(str,"%s/REEF3D_6DOF_mooring_force_%i.dat",sixdof_output_dir(p),line);
+        output_folder_of(str);
         if(reefckpt_open(eTout,str,p->I45))
         eTout<<"time \t T"<<endl;
     }

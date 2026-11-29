@@ -32,6 +32,7 @@ Architect: Hans Bihs
 #include"field4.h"
 #include"forcing_share.h"
 #include"solid_closed.h"
+#include"output_folder.h"
 #include<sys/stat.h>
 
 // X 14 11: the added mass of the hull on the grid (CFD, as NHFLOW X 15 11, 6DOF_obj_nhflow_addedmass.cpp)
@@ -230,8 +231,8 @@ void sixdof_obj_cfd::added_mass_cfd(lexer *p, fdm *a, ghostcell *pgc, solver *ps
         if(!amout_.is_open())
         {
             char str[200];
-            mkdir("./REEF3D_CFD_6DOF",0777);
             snprintf(str,200,"./REEF3D_CFD_6DOF/REEF3D_6DOF_addedmass_%i.dat",n6DOF);
+            output_folder_of(str);
             amout_.open(str);
             amout_<<"time \t A11 \t A22 \t A33 \t A44 \t A55 \t A66 \t A15 \t A24 \t mass"<<endl;
         }

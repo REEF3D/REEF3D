@@ -27,7 +27,7 @@ Author: Tobias Martin
 #include"6DOF_output_dir.h"
 #include"runlog.h"
 #include"lagoon_nets.h"
-#include"lagoon_output.h"
+#include"output_folder.h"
 
 
 void mooring_barQuasiStatic::print(lexer *p, ghostcell *pgc)
@@ -83,8 +83,9 @@ void mooring_barQuasiStatic::print(lexer *p, ghostcell *pgc)
 
 		if(!(stored && p->P18==1))
 		{
-		lagoon_output::folder_of(p,name);  // P 18 1: the folder only now (the store did not take it)
+		output_folder_of(name);  // the folder with the first file
 		ofstream result;
+		output_folder_of(name);
 		result.open(name, ios::binary);
 		
 		result << "# vtk DataFile Version 2.0" << endl;

@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include"runlog.h"
 #include"reefckpt.h"
 
+#include"output_folder.h"
 fnpf_print_wsf::fnpf_print_wsf(lexer *p, fdm_fnpf *c) : fileFlushMaxCount(100)
 {
 
@@ -39,13 +40,11 @@ fnpf_print_wsf::fnpf_print_wsf(lexer *p, fdm_fnpf *c) : fileFlushMaxCount(100)
 	y = p->P51_y;
 
 	
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_FNPF_WSF",0777);
 	
     if(p->mpirank==0 && p->P51>0)
     {
     // open WSF file
+	output_folder_of("./REEF3D_FNPF_WSF/REEF3D-FNPF-WSF-HG.dat");
 	const bool head = reefckpt_open(wsfout,"./REEF3D_FNPF_WSF/REEF3D-FNPF-WSF-HG.dat",p->I45);   // I 45: continued
 	if(p->plog)
 	p->plog->table_file(p,"wsf","gauges","./REEF3D_FNPF_WSF/REEF3D-FNPF-WSF-HG.dat");
@@ -70,6 +69,7 @@ fnpf_print_wsf::fnpf_print_wsf(lexer *p, fdm_fnpf *c) : fileFlushMaxCount(100)
         if(p->P57==1 || p->P57==3)
         {
         // open rise velovity file
+        output_folder_of("./REEF3D_FNPF_WSF/REEF3D-FNPF-Rise-Velocity.dat");
         detaout.open("./REEF3D_FNPF_WSF/REEF3D-FNPF-Rise-Velocity.dat");
 
         detaout<<"number of rise velocity gauges:  "<<gauge_num<<endl<<endl;
@@ -89,6 +89,7 @@ fnpf_print_wsf::fnpf_print_wsf(lexer *p, fdm_fnpf *c) : fileFlushMaxCount(100)
         if(p->P57==2 || p->P57==3)
         {
         // open horizontal velocity file
+        output_folder_of("./REEF3D_FNPF_WSF/REEF3D-FNPF-Horiontal-FSF-Velocity.dat");
         Uhorzout.open("./REEF3D_FNPF_WSF/REEF3D-FNPF-Horiontal-FSF-Velocity.dat");
 
         Uhorzout<<"number of horizontal fsf velocity gauges:  "<<gauge_num<<endl<<endl;

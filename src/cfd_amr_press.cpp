@@ -3650,8 +3650,37 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
         lexer *ql = (F.dir>0) ? qp : qc;
         const double *dp[3] = {ql->DXP,ql->DYP,ql->DZP};
         const int Lc = (F.dir>0) ? F.pi[F.d] : F.ci[F.d];
-        const double Gc = double(F.dir)*(pC-pP)/(dp[F.d][Lc+marge]*roc);
-        const double Gf = double(F.dir)*(pCs-pf)/(F.dist*F.rof);
+        double Gc = double(F.dir)*(pC-pP)/(dp[F.d][Lc+marge]*roc);
+        double Gf = double(F.dir)*(pCs-pf)/(F.dist*F.rof);
+
+        // F 41 1: the gradients of the ghost fluid method, as pr_predict (the coarse face as the
+        // coarse momentum took it, the fine face with gs and gf of pr_weights; the whole pressures,
+        // p = 0 in the air, and the gravity kept where the surface lies between)
+        bool hyd = F.hok;
+        if(gfm_single(p0))
+        {
+            const double pm = (F.dir>0) ? pP : pC, fm = (F.dir>0) ? phP : phC;
+            const double pl = (F.dir>0) ? pC : pP, fl = (F.dir>0) ? phC : phP;
+            const double dx = dp[F.d][Lc+marge];
+            const double wm = pic_gfm_wet41_level((F.dir>0) ? qp : qc), wl = pic_gfm_wet41_level((F.dir>0) ? qc : qp);
+            double g = 0.0;
+            if(fm>=wm && fl>=wl)
+            g = (pl-pm)/dx;
+            else if(fm>=wm)
+            g = -pm/(pic_gfm_theta(fm,fl)*dx);
+            else if(fl>=wl)
+            g = pl/(pic_gfm_theta(fl,fm)*dx);
+            Gc = g/roc;
+
+            if(F.gs!=1.0 || F.gf!=1.0)
+            {
+                hyd = false;
+                double ps = 0.0;
+                for(int m=0; m<F.ns; ++m)
+                ps += F.sw[m]*tsf(F.sg[m],tl_press).V[F.sq[m]];
+                Gf = double(F.dir)*(F.gs*ps - F.gf*c->a->press.V[F.qf])/(F.dist*F.rof);
+            }
+        }
 
         // the share of the direct forcing alone (pr_predict)
         const double Hcs = forced_share(F.gface,F.cf,F.d);
@@ -3661,7 +3690,7 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
         if(!bodies && Hf>Hcs)
         v *= (1.0-Hf)/(1.0-Hcs);
         v += (1.0-Hf)*alpha*pp->dt*(Gc-Gf);
-        if(F.hok && F.d==2)
+        if(hyd && F.d==2)
         v -= (1.0-Hf)*alpha*pp->dt*p0->W22*fpc;
 
         // D 1 2: a closed face takes no flux
@@ -3703,7 +3732,10 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
         }
         matrix_diag &Mf = CP(F.pid)->a->M;
         double &cfn = mcoef(Mf,F.nf,F.d,F.dir);
-        Mf.p[F.nf] += cfn + F.kf;
+        // (F 41 1: a fine cell in the air keeps its row p = 0; gf on the diagonal, the coarse
+        // correction 0 at the coarse value or at the surface)
+        if(F.fw)
+        Mf.p[F.nf] += cfn + F.kf*F.gf;
         cfn = 0.0;
     }
     if(pr_ovl)
@@ -3848,7 +3880,7 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
         if(c->lev!=l)
         continue;
         const double xf = pvec(F.pid,-1)[F.qf];
-        F.ufin = F.ustar + double(F.dir)*alpha*c->pp->dt*xf/(F.dist*F.rof);
+        F.ufin = F.ustar + double(F.dir)*alpha*c->pp->dt*F.gf*xf/(F.dist*F.rof);
         // D 1 2: a closed face is not corrected
         if(p0->D1==2 && F.ap==0.0)
         F.ufin = F.ustar;
@@ -3866,6 +3898,9 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
         patch_relax_vel(id,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s));
         m->amr_project_after(c->pp,c->a,pgc,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s));
     }
+
+    // F 41 1, 2: the velocity of the water extended into the air on the patches of the level
+    single_extend_level(pgc,l,s);
 
     // back to the composite projection
     prl = -1;
@@ -4055,7 +4090,8 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
         continue;
         }
         const double rof = F.ap/(F.kf*F.dist*F.dxnf);
-        ff(F.ff[0],F.ff[1],F.ff[2]) = F.ustar - double(F.dir)*alpha*p->dt*(xc-xf)/(F.dist*rof);
+        // (F 41: the ghost fluid method across the face, gs and gf of pr_weights; 1 otherwise)
+        ff(F.ff[0],F.ff[1],F.ff[2]) = F.ustar - double(F.dir)*alpha*p->dt*(F.gs*xc-F.gf*xf)/(F.dist*rof);
     }
 
     mom0->amr_project_after(p,a0,pgc,u0,v0,w0);
@@ -4067,6 +4103,9 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
         patch_relax_vel(id,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s));
         m->amr_project_after(c->pp,c->a,pgc,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s));
     }
+
+    // F 41 1, 2: the velocity of the water extended into the air on the patches, level by level
+    single_extend(pgc,s);
 
     restrict_vel(s);
     cf_coarse_faces(s);
@@ -4106,12 +4145,13 @@ void cfd_amr::pr_wait()
 // edges to the coarser grid are known: those of the coarser grid, extended there before. Without
 // the fills the extension of a patch would end at its own edges, and the run would depend on how
 // the refined region is cut into patches (G 40 places them differently on several ranks)
-void cfd_amr::single_extend(ghostcell *pgc, int s)
+// one level of single_extend (G 7 1: after the projection of the level, pr_level); bc: the boundary
+// values of its patches after it
+void cfd_amr::single_extend_level(ghostcell *pgc, int l, int s, bool bc)
 {
     if(npat==0 || mom0->single()==nullptr)
     return;
 
-    for(int l=1; l<=maxlev; ++l)
     {
         vector<int> ids;
         for(int id=0; id<npat; ++id)
@@ -4177,6 +4217,26 @@ void cfd_amr::single_extend(ghostcell *pgc, int s)
             fill(l,fv,true);
         }
     }
+
+    if(!bc)
+    return;
+    for(int id : lev[l])
+    {
+        cfd_amr_patch *c = CP(id);
+        cfd_amr_scope ps(pgc,c->a,a0);
+        pgc->start1(c->pp,c->pmom->amr_velout(c->a,0,s),10);
+        pgc->start2(c->pp,c->pmom->amr_velout(c->a,1,s),11);
+        pgc->start3(c->pp,c->pmom->amr_velout(c->a,2,s),12);
+    }
+}
+
+void cfd_amr::single_extend(ghostcell *pgc, int s)
+{
+    if(npat==0 || mom0->single()==nullptr)
+    return;
+
+    for(int l=1; l<=maxlev; ++l)
+    single_extend_level(pgc,l,s,false);
 
     // the boundary values of the patches
     for(int id=0; id<npat; ++id)

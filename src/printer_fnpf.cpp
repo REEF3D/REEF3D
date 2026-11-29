@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"printer_fnpf.h"
 #include"lagoon_output.h"
+#include"output_folder.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
@@ -87,11 +88,9 @@ printer_fnpf::printer_fnpf(lexer* p, fdm_fnpf *c, ghostcell *pgc)
     for(int qn=0; qn<p->P185; ++qn)
         printfsftime_wT[qn] = p->P185_ts[qn];
 
-    // Create Folder (P 18 1: only when a file goes into it, the store takes the output)
-    if(p->mpirank==0 && lagoon_output::folders_at_start(p))
-        outputFormat->folder("FNPF");
 
-    if(p->P18>0 && (p->P10==vtk3D::type::vtu || p->P10==vtk3D::type::vts))
+    // P 18: the volume in the LAGOON store for every 3D output (P 10 > 0: VTU, VTS, VTR)
+    if(p->P18>0 && p->P10!=vtk3D::type::none)
         plagoon = new lagoon_output(p,pgc,"FNPF");
 
 
@@ -403,10 +402,10 @@ void printer_fnpf::print(lexer* p, fdm_fnpf *c, ghostcell* pgc)
         else if(p->P15==2)
             num = p->count;
 
-        if(p->mpirank==0 && lagoon_output::vtu_files(p))
+        const bool files = lagoon_output::vtu_files(p);  // P 18 1: the store instead (until it gives up)
+        if(p->mpirank==0 && files)
         {
-            if(!lagoon_output::folders_at_start(p))  // P 18 1: the folder only now (the store gave up)
-                outputFormat->folder("FNPF");
+            outputFormat->folder("FNPF");  // the folder with the first file
             parallel(p,num);
         }
 
@@ -754,9 +753,14 @@ void printer_fnpf::print(lexer* p, fdm_fnpf *c, ghostcell* pgc)
 
         if(lagoon_output::vtu_files(p))
         {
-            lagoon_output::folder_of(p,name);  // P 18 1: the folder only now (the store gave up)
+            output_folder_of(name);  // the folder with the first file
             writeFile(name, total_size);
         }
+
+        // the store gave up at this output (its first, or a rank could not write): the pieces are
+        // written above, and their parallel file now, after them
+        if(p->mpirank==0 && !files && lagoon_output::vtu_files(p))
+            parallel(p,num);
         
         release_buffer();
         

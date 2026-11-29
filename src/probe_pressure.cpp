@@ -32,6 +32,7 @@ Author: Hans Bihs
 #include<sys/types.h>
 #include"reefckpt.h"
 
+#include"output_folder.h"
 probe_pressure::probe_pressure(lexer *p, fdm* a, ghostcell *pgc) : probenum(p->P64)
 {
     p->Iarray(iloc,probenum);
@@ -40,9 +41,6 @@ probe_pressure::probe_pressure(lexer *p, fdm* a, ghostcell *pgc) : probenum(p->P
 	p->Iarray(flag,probenum);
     p->Darray(val,probenum*1);
 
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_CFD_PressureProbe",0777);
 	
 	pout = new ofstream[probenum+1];
     std::vector<char> head(probenum+1,1);
@@ -55,6 +53,7 @@ probe_pressure::probe_pressure(lexer *p, fdm* a, ghostcell *pgc) : probenum(p->P
 		sprintf(name,"./REEF3D_CFD_PressureProbe/REEF3D-CFD-Probe-Pressure-%i.dat",n+1);
         
         
+		output_folder_of(name);
 		head[n] = reefckpt_open(pout[n],name,p->I45);   // I 45: continued
 		}
         

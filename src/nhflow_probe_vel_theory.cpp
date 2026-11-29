@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"ioflow.h"
 #include"ghostcell.h"
+#include"output_folder.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -38,9 +39,6 @@ nhflow_probe_vel_theory::nhflow_probe_vel_theory(lexer *p, fdm_nhf *d) : probenu
 	p->Iarray(flag,probenum);
     p->Darray(val,probenum*3);
 	
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_NHFLOW_ProbePoint",0777);
 	
 	pout = new ofstream[probenum];
 	
@@ -52,6 +50,7 @@ nhflow_probe_vel_theory::nhflow_probe_vel_theory(lexer *p, fdm_nhf *d) : probenu
 		{
 		sprintf(name,"./REEF3D_NHFLOW_ProbePoint/REEF3D-NHFLOW-Vel-Probe-Theory-%i.dat",n+1);
 		
+		output_folder_of(name);
 		pout[n].open(name);
         
 	    pout[n]<<"Vel Probe Theory ID:  "<<n+1<<endl<<endl;

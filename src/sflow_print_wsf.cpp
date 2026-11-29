@@ -30,6 +30,7 @@ Author: Hans Bihs
 #include"runlog.h"
 #include"reefckpt.h"
 
+#include"output_folder.h"
 sflow_print_wsf::sflow_print_wsf(lexer *p, fdm2D* b) : fileFlushMaxCount(100)
 {
 
@@ -38,13 +39,11 @@ sflow_print_wsf::sflow_print_wsf(lexer *p, fdm2D* b) : fileFlushMaxCount(100)
 	y = p->P51_y;
 
 	
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_SFLOW_WSF",0777);
 	
     if(p->mpirank==0 && p->P51>0)
     {
     // open file
+	output_folder_of("./REEF3D_SFLOW_WSF/REEF3D-SFLOW-WSF-HG.dat");
 	const bool head = reefckpt_open(wsfout,"./REEF3D_SFLOW_WSF/REEF3D-SFLOW-WSF-HG.dat",p->I45);   // I 45: continued
 	if(p->plog)
 	p->plog->table_file(p,"wsf","gauges","./REEF3D_SFLOW_WSF/REEF3D-SFLOW-WSF-HG.dat");
