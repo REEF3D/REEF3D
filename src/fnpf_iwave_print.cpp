@@ -30,6 +30,7 @@ Author: Hans Bihs
 #include<sstream>
 #include<string>
 #include"lagoon_output.h"
+#include"output_folder.h"
 #include<sys/types.h>
 
 //  Output in ./REEF3D_FNPF_IW
@@ -102,9 +103,6 @@ void fnpf_iwave::print_ini(lexer *p, ghostcell *pgc)
     tvtp = 0.0;
     nvtp = 0;
 
-    // P 18 1: no folder at the start, the LAGOON store takes the output
-    if(p->mpirank==0 && p->P180==1 && lagoon_output::folders_at_start(p))
-    mkdir("./REEF3D_FNPF_IW_VTP",0777);
 }
 
 void fnpf_iwave::print(lexer *p, fdm_fnpf *c, ghostcell *pgc)
@@ -359,7 +357,7 @@ void fnpf_iwave::vtp_write(lexer *p, fdm_fnpf *c, ghostcell *pgc, const char *st
     // parallel header (P 18 1: the store instead)
     if(p->mpirank==0 && lagoon_output::vtu_files(p))
     {
-        lagoon_output::folder(p,"./REEF3D_FNPF_IW_VTP");
+        output_folder("./REEF3D_FNPF_IW_VTP");  // the folder with the first file
         snprintf(name,sizeof(name),"./REEF3D_FNPF_IW_VTP/REEF3D-FNPF-IW-%s-%08i.pvtp",stem,num);
         ofstream result(name);
 
