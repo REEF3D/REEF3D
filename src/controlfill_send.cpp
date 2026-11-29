@@ -219,6 +219,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = G18;
     ii++;
+    ictrl[ii] = G19;
+    ii++;
     ictrl[ii] = G14;
     ii++;
     ictrl[ii] = G60;

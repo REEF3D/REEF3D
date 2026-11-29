@@ -4123,6 +4123,18 @@ void cfd_amr::single_extend(ghostcell *pgc, int s)
             auto vel = [this,s,c](int g) -> field& { return gmom(g)->amr_velout(gfd(g),c,s); };
             auto mk = [this,c](int g) -> field& { return gmom(g)->single()->marks(c); };
 
+            // G 19: the faces around the patches in the air with the velocity of the coarser level
+            // after its extension (and of the siblings), not with that of the projection (fill_vel_after
+            // filled them before the extension: in the air the predictor, free fall, taken as known)
+            if(p0->G19==1)
+            {
+                vector<fspec> fx(1);
+                fx[0].type = c; fx[0].mode = 1; fx[0].f = vel; fx[0].fd = mk;
+                fill(l,fx);
+                for(int id : ids)
+                CP(id)->pmom->single()->ext_margin(CP(id)->pp,CP(id)->a,vel(id),c);
+            }
+
             for(int id : ids)
             CP(id)->pmom->single()->ext_begin(CP(id)->pp,CP(id)->a,c);
 

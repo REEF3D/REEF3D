@@ -54,6 +54,7 @@ public:
     // (the marks km), those around the patch known (the faces of the coarser grid there, extended
     // on it; the fill of the siblings sets their own marks); ext_layer: one layer; ext_end: 0 beyond
     void ext_begin(lexer*, fdm*, int);
+    void ext_margin(lexer*, fdm*, field&, int);     // G 19: the faces around the patch in the air from the coarser level, extended
     void ext_layer(lexer*, field&, int);
     void ext_end(lexer*, field&, int);
     field& marks(int c) { return c==0 ? static_cast<field&>(km1) : (c==1 ? static_cast<field&>(km2) : static_cast<field&>(km3)); }

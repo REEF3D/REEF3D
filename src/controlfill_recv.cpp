@@ -215,6 +215,8 @@ void control::ctrlrecv()
     ii++;
     G18 = ictrl[ii];
     ii++;
+    G19 = ictrl[ii];
+    ii++;
     G14 = ictrl[ii];
     ii++;
     G60 = ictrl[ii];

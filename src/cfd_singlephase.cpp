@@ -500,6 +500,36 @@ void cfd_singlephase::ext_begin(lexer *p, fdm *a, int c)
     }
 }
 
+// G 19: the faces around the patch between two fluid cells in the air (neither next to the water)
+// take the velocity of the coarser level after its extension (in the marks: cfd_amr::single_extend
+// filled them there). Before, they kept the velocity of the projection, which in the air is that of
+// the predictor (free fall), and the extension of the patch took it as known
+void cfd_singlephase::ext_margin(lexer *p, fdm *a, field &dst, int c)
+{
+    if(c==1 && p->j_dir==0)
+    return;
+
+    field &km = marks(c);
+    const int fm = fmarg;
+    const int di = c==0, dj = c==1, dk = c==2;
+    const int jlo = p->j_dir==1 ? -fm : 0;
+    const int jhi = p->j_dir==1 ? p->knoy+fm-1 : 0;
+    const double wl = pic_gfm_wet41_level(p);
+    for(int i=-fm; i<p->knox+fm-di; ++i)
+    for(int j=jlo; j<=jhi-(p->j_dir==1 ? dj : 0); ++j)
+    for(int k=-fm; k<p->knoz+fm-dk; ++k)
+    {
+        if(i>=0 && i<p->knox && j>=0 && j<p->knoy && k>=0 && k<p->knoz)
+        continue;
+        const int q0 = cell_index(p,i,j,k), q1 = cell_index(p,i+di,j+dj,k+dk);
+        if(p->flag4[q0]<=0 || p->flag4[q1]<=0)
+        continue;
+        if(a->phi(i,j,k)>=wl || a->phi(i+di,j+dj,k+dk)>=wl)
+        continue;
+        dst.V[q0] = km.V[q0];
+    }
+}
+
 // one layer: the unknown faces of the patch with known neighbours take their mean
 void cfd_singlephase::ext_layer(lexer *p, field &dst, int c)
 {
