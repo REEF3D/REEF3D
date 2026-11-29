@@ -136,32 +136,40 @@ void nhflow_momentum_func::velcalc(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
     // sequence of separate loops (limiter A532, limiter B60, U, dry).
     LOOP
     {
-        if(p->wet[IJ]==1 && (p->A532==1 || (p->A532==2 && p->deep[IJ]==0)))
+        // the horizontal transport as a vector: its magnitude is limited, the direction stays. Limited per component, a
+        // flow at an angle to the grid lines kept up to sqrt(2) times the limit and turned towards the diagonal, and a
+        // grid turned against the flow gave another result (run-down on a beach, curvilinear grid turned by 30 deg:
+        // 6 mm in eta at the shoreline). With one component zero the result is that of the limit per component
+        auto limit = [&](const double lim)
         {
-        const double lim = p->A531*WL(i,j)*sqrt(9.81*WL(i,j));
-        UH[IJK] = MIN(UH[IJK], lim);
-        VH[IJK] = MIN(VH[IJK], lim);
-        WH[IJK] = MIN(WH[IJK], lim);
-        
-        const double nlim = -p->A531*WL(i,j)*sqrt(9.81*WL(i,j));
-        UH[IJK] = MAX(UH[IJK], nlim);
-        VH[IJK] = MAX(VH[IJK], nlim);
-        WH[IJK] = MAX(WH[IJK], nlim);
-        }
+            const double m2 = UH[IJK]*UH[IJK] + VH[IJK]*VH[IJK];
+
+            if(m2>lim*lim)
+            {
+                if(VH[IJK]==0.0)
+                UH[IJK] = UH[IJK]>0.0 ? lim : -lim;
+
+                else
+                if(UH[IJK]==0.0)
+                VH[IJK] = VH[IJK]>0.0 ? lim : -lim;
+
+                else
+                {
+                const double fac = lim/sqrt(m2);
+                UH[IJK] *= fac;
+                VH[IJK] *= fac;
+                }
+            }
+
+            WH[IJK] = MAX(MIN(WH[IJK], lim), -lim);
+        };
+
+        if(p->wet[IJ]==1 && (p->A532==1 || (p->A532==2 && p->deep[IJ]==0)))
+        limit(p->A531*WL(i,j)*sqrt(9.81*WL(i,j)));
         
         if(p->B60==1)
         if(p->wet[Ip1J]==0 || p->wet[Im1J]==0 || p->wet[IJp1]==0 || p->wet[IJm1]==0 || p->deep[IJ]==0)
-        {
-        const double lim = 0.1*p->A531*WL(i,j)*sqrt(9.81*WL(i,j));
-        UH[IJK] = MIN(UH[IJK], lim);
-        VH[IJK] = MIN(VH[IJK], lim);
-        WH[IJK] = MIN(WH[IJK], lim);
-        
-        const double nlim = -0.1*p->A531*WL(i,j)*sqrt(9.81*WL(i,j));
-        UH[IJK] = MAX(UH[IJK], nlim);
-        VH[IJK] = MAX(VH[IJK], nlim);
-        WH[IJK] = MAX(WH[IJK], nlim);
-        }
+        limit(0.1*p->A531*WL(i,j)*sqrt(9.81*WL(i,j)));
         
         if(p->wet[IJ]==1)
         {

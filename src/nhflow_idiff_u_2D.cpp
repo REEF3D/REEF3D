@@ -231,11 +231,16 @@ void nhflow_idiff_2D::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow
     // free surface: zero gradient, implicit as the bed face, before A 513. With the value of the stage input
     // (A 513 1) or its ghost cell (A 513 2) the face carried the flux nu (UH - X)/dz^2 = nu dt F/dz^2 in the
     // steady state, a shear stress at the free surface in the direction of the forcing (uniform open-channel flow,
-    // k-epsilon, 10 layers, dt 1 s: the normal depth 4 % too small, in proportion to dt)
+    // k-epsilon, 10 layers, dt 1 s: the normal depth 4 % too small, in proportion to dt).
+    // Not in a breaking column (vb > 0, A 550): there the face keeps A 513, as before. The breaking viscosity of
+    // A 550 1 sits on that face in full (visc_KP1), and A 513 ties the top layer to the velocity of the stage input
+    // with it, part of the dissipation the breaking model was calibrated with; with the zero gradient the solitary wave
+    // of the conical island (Briggs et al. 1995, case C, RK2) ran over the top of the island, run-up error 0.22 d
+    // instead of 0.066 d
     n=0;
 	LOOP
 	{
-        if(p->wet[IJ]==1 && p->DF[IJK]>0 && k==p->knoz-1)
+        if(p->wet[IJ]==1 && p->DF[IJK]>0 && k==p->knoz-1 && !(p->A550>0 && d->vb(i,j)>0.0))
         {
         d->M.p[n] += d->M.t[n];
         d->M.t[n] = 0.0;
