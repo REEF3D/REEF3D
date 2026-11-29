@@ -806,6 +806,9 @@
         <VirtualDirectory Name="Initialize">
           <File Name="fnpf_ini.h"/>
         </VirtualDirectory>
+        <VirtualDirectory Name="IWave">
+          <File Name="fnpf_iwave.h"/>
+        </VirtualDirectory>
         <VirtualDirectory Name="FSFBC">
           <File Name="fnpf_fsfbc_wd.h"/>
           <File Name="fnpf_fsfbc.h"/>
@@ -2542,6 +2545,13 @@
           <File Name="fnpf_ini_restart_filename.cpp"/>
           <File Name="fnpf_ini_restart.cpp"/>
           <File Name="fnpf_ini.cpp"/>
+        </VirtualDirectory>
+        <VirtualDirectory Name="IWave">
+          <File Name="fnpf_iwave.cpp"/>
+          <File Name="fnpf_iwave_grid.cpp"/>
+          <File Name="fnpf_iwave_laplace.cpp"/>
+          <File Name="fnpf_iwave_print.cpp"/>
+          <File Name="fnpf_iwave_theory.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="FSFBC">
           <File Name="fnpf_fsfbc_wd_coastline.cpp"/>
