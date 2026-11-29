@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"reefckpt.h"
 #include"6DOF_brain.h"
+#include"output_folder.h"
 #include<algorithm>
 
 //  Lateral line of a 6DOF body (X 194 id n d): the senses of a fish along its flanks. Probes sit a
@@ -127,6 +128,7 @@ void sixdof_obj::lateral_line_setup(lexer *p)
         char str[1000];
         snprintf(str,sizeof(str),"%s/REEF3D_6DOF_lateralline_%i.dat",sixdof_output_dir(p),n6DOF);
         
+        output_folder_of(str);
         if(reefckpt_open(printll,str,p->I45))
         {
             printll<<"# lateral line of body "<<n6DOF<<": per probe p [Pa] and the fluid velocity relative to the hull in the body frame"

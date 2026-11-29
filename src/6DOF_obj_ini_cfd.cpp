@@ -21,7 +21,6 @@ Author: Tobias Martin
 --------------------------------------------------------------------*/
 
 #include"6DOF_obj.h"
-#include"lagoon_output.h"
 #include"6DOF_obj_cfd.h"
 #include"field1.h"
 #include"field2.h"
@@ -63,8 +62,6 @@ void sixdof_obj_cfd::initialize_cfd(lexer *p, fdm *a, ghostcell *pgc)
     if(p->mpirank==0)
     cout<<"6DOF_df_ini "<<endl;
     
-    if(p->mpirank==0)
-    mkdir("./REEF3D_CFD_6DOF",0777);
     
     // Initialise folder structure
     if(p->X50==1)
@@ -148,8 +145,6 @@ void sixdof_obj_cfd::initialize_cfd(lexer *p, fdm *a, ghostcell *pgc)
 		Mme.resize(p->mooring_count);
 		Nme.resize(p->mooring_count);
 
-		if(p->mpirank==0 && lagoon_output::folders_at_start(p))  // P 18 1: only when a file goes into it
-		mkdir("./REEF3D_CFD_6DOF_Mooring",0777);	
 
 		pmooring.reserve(p->mooring_count);
 		X311_xen.resize(p->mooring_count,0.0);

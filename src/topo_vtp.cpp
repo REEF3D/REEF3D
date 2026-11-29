@@ -24,15 +24,11 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
-#include"lagoon_output.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
 topo_vtp::topo_vtp(lexer* p)
 {
-    // Create Folder (P 18 1: only when a file goes into it, the store takes the output)
-    if(p->mpirank==0 && lagoon_output::folders_at_start(p))
-        mkdir("./REEF3D_CFD_Topo",0777);
 
     topoprintcount=0;
     polygon_sum=0;

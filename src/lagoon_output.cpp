@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"lagoon_output.h"
+#include"output_folder.h"
 #include"lagoon_nets.h"
 #include"lagoon_membranes.h"
 #include"lexer.h"
@@ -182,38 +183,6 @@ void lagoon_output::finish_all(lexer *p, ghostcell *pgc)
 bool lagoon_output::vtu_files(lexer *p)
 {
     return p->P18!=1 || failed;
-}
-
-bool lagoon_output::folders_at_start(lexer *p)
-{
-    return p->P18!=1;
-}
-
-void lagoon_output::folder(lexer *p, const char *dir)
-{
-    if(p->P18!=1 || dir==nullptr)
-        return;
-    // every level ("./A/B": "./A", then "./A/B"); one that is there already is left as it is
-    const std::string path(dir);
-    for(size_t slash=path.find('/', 1); ; slash=path.find('/', slash+1))
-    {
-        const std::string level = path.substr(0, slash);
-        if(!level.empty() && level!="." && level!="..")
-            mkdir(level.c_str(), 0777);
-        if(slash==std::string::npos)
-            break;
-    }
-}
-
-void lagoon_output::folder_of(lexer *p, const char *file)
-{
-    if(p->P18!=1 || file==nullptr)
-        return;
-    const std::string path(file);
-    const size_t slash = path.find_last_of('/');
-    if(slash==std::string::npos || slash==0)
-        return;
-    folder(p, path.substr(0, slash).c_str());
 }
 
 bool lagoon_output::start(lexer *p, ghostcell *pgc, const std::vector<lagoon_store::variable> &fields)
@@ -451,7 +420,7 @@ void lagoon_surface::piece(lexer *p, ghostcell *pgc, lagoon_surface *&writer, co
     const bool files = lagoon_output::vtu_files(p);
     if(files)
     {
-        lagoon_output::folder_of(p, file);  // P 18 1: the folder only now (the store gave up)
+        output_folder_of(file);  // the folder with the first file
         write_piece_file(file, buffer);
     }
     if(p->P18<=0)
@@ -464,7 +433,7 @@ void lagoon_surface::piece(lexer *p, ghostcell *pgc, lagoon_surface *&writer, co
     // the store did not take it (it cannot read the piece, or a rank failed before): the file after all
     if(!files && !buffer.empty())
     {
-        lagoon_output::folder_of(p, file);
+        output_folder_of(file);
         write_piece_file(file, buffer);
     }
 }

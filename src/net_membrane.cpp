@@ -22,7 +22,6 @@ Author: Hans Bihs
 
 #include"net_membrane.h"
 #include"lexer.h"
-#include"lagoon_output.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"slice.h"
@@ -249,8 +248,6 @@ void net_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
         mkdir(outdir.c_str(),0777);
         
-        if(prm.printdt!=0.0 && lagoon_output::folders_at_start(p))  // P 18 1: only when a file goes into it
-        mkdir(vtpdir.c_str(),0777);
 
         cout<<"Membrane "<<nMem<<" ("<<prm.name<<"): "<<(prm.shape==1?"box":(prm.shape==2?"cylinder":"cylinder on a cone"))<<", "<<tri_.size()<<" triangles, "
             <<"delta = "<<delta<<" m, R_n = "<<prm.Rn<<" m/s (K_n = "<<Kn<<" 1/s), R_t = "<<prm.Rt<<" m/s, "

@@ -32,6 +32,7 @@ Author: Hans Bihs
 #include<vector>
 #include"reefckpt.h"
 
+#include"output_folder.h"
 print_wsf::print_wsf(lexer *p, fdm* a, ghostcell *pgc, int num) : fileFlushMaxCount(100)
 {
 	gauge_num = p->P51;
@@ -59,13 +60,11 @@ print_wsf::print_wsf(lexer *p, fdm* a, ghostcell *pgc, int num) : fileFlushMaxCo
 	y = p->P352_y;
 	}
 	
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_CFD_WSF",0777);
 	
     if(p->mpirank==0 && p->P51>0 && num==0)
     {
     // open file
+	output_folder_of("./REEF3D_CFD_WSF/REEF3D-CFD-WSF-HG.dat");
 	const bool head = reefckpt_open(wsfout,"./REEF3D_CFD_WSF/REEF3D-CFD-WSF-HG.dat",p->I45);   // I 45: continued
 	if(p->plog)
 	p->plog->table_file(p,"wsf","gauges","./REEF3D_CFD_WSF/REEF3D-CFD-WSF-HG.dat");
@@ -92,6 +91,7 @@ print_wsf::print_wsf(lexer *p, fdm* a, ghostcell *pgc, int num) : fileFlushMaxCo
 	if(p->mpirank==0 && p->P351>0 && num==1)
     {
     // open file
+	output_folder_of("./REEF3D_CFD_WSF/REEF3D-CFD-WSF-HG-1.dat");
 	const bool head = reefckpt_open(wsfout,"./REEF3D_CFD_WSF/REEF3D-CFD-WSF-HG-1.dat",p->I45);   // I 45: continued
 
     if(head)
@@ -116,6 +116,7 @@ print_wsf::print_wsf(lexer *p, fdm* a, ghostcell *pgc, int num) : fileFlushMaxCo
 	if(p->mpirank==0 && p->P352>0 && num==2)
     {
     // open file
+	output_folder_of("./REEF3D_CFD_WSF/REEF3D-CFD-WSF-HG-2.dat");
 	const bool head = reefckpt_open(wsfout,"./REEF3D_CFD_WSF/REEF3D-CFD-WSF-HG-2.dat",p->I45);   // I 45: continued
 
     if(head)

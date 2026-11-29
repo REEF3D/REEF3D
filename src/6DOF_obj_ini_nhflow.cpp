@@ -21,7 +21,6 @@ Author: Tobias Martin
 --------------------------------------------------------------------*/
 
 #include"6DOF_obj_nhflow.h"
-#include"lagoon_output.h"
 #include"lexer.h"
 #include"momentum.h"
 #include"fdm_nhf.h"
@@ -59,8 +58,6 @@ void sixdof_obj_nhflow::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(p->mpirank==0)
     cout<<"6DOF_df_ini "<<endl;
     
-    if(p->mpirank==0)
-    mkdir("./REEF3D_NHFLOW_6DOF",0777);
     
     
     // mean horizontal spacing and band width of the ray cast
@@ -139,8 +136,6 @@ void sixdof_obj_nhflow::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 		Mme.resize(p->mooring_count);
 		Nme.resize(p->mooring_count);
 
-		if(p->mpirank==0 && lagoon_output::folders_at_start(p))  // P 18 1: only when a file goes into it
-		mkdir("./REEF3D_NHFLOW_6DOF_Mooring",0777);	
 
 		pmooring.reserve(p->mooring_count);
 		X311_xen.resize(p->mooring_count,0.0);

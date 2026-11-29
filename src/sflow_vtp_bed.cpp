@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"sediment.h"
 #include"lagoon_output.h"
+#include"output_folder.h"
 #include"vtp_piece_buffer.h"
 #include<sstream>
 #include<sys/stat.h>
@@ -44,9 +45,6 @@ sflow_vtp_bed::sflow_vtp_bed(lexer *p)
 
     printbedcount=0;
 
-    // Create Folder (P 18 1: only when a file goes into it, the store takes the output)
-    if(p->mpirank==0 && lagoon_output::folders_at_start(p))
-        mkdir("./REEF3D_SFLOW_VTP_BED",0777);
 }
 
 void sflow_vtp_bed::start(lexer *p, fdm2D* b, ghostcell* pgc, sediment *psed)
@@ -85,7 +83,7 @@ void sflow_vtp_bed::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sediment *psed)
     const bool files = lagoon_output::vtu_files(p);  // P 18 1: the store instead (until it gives up)
     if(p->mpirank==0 && files)
     {
-        lagoon_output::folder(p,"./REEF3D_SFLOW_VTP_BED");  // P 18 1: the folder only now (the store gave up)
+        output_folder("./REEF3D_SFLOW_VTP_BED");  // the folder with the first file
         pvtp(p,psed,num);
     }
 
@@ -333,7 +331,7 @@ void sflow_vtp_bed::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sediment *psed)
     // and the parallel file now, after it
     if(p->mpirank==0 && !files && lagoon_output::vtu_files(p))
     {
-        lagoon_output::folder(p,"./REEF3D_SFLOW_VTP_BED");
+        output_folder("./REEF3D_SFLOW_VTP_BED");
         pvtp(p,psed,num);
     }
 

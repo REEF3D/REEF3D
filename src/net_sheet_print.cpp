@@ -23,7 +23,7 @@ Author: Tobias Martin
 #include<sys/stat.h>
 #include"net_sheet.h"
 #include"lexer.h"
-#include"lagoon_output.h"
+#include"output_folder.h"
 #include"fdm.h"
 #include"ghostcell.h"
 
@@ -53,6 +53,7 @@ void net_sheet::print(lexer *p)
         sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_Forces_%i.dat",nNet);
             
         ofstream header_out;
+        output_folder_of(str);
         header_out.open(str, std::ofstream::out | std::ofstream::app);
 		header_out<<p->simtime<<" \t "<<Fx<<" "<<Fy<<" "<<Fz<<endl;
         header_out.close();
@@ -72,6 +73,7 @@ void net_sheet::print(lexer *p)
             sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_%i_Point_Probe_%i.dat",nNet,pp+1);
             
             ofstream header_out;
+            output_folder_of(str);
             header_out.open(str, std::ofstream::out | std::ofstream::app);
             header_out<<p->simtime<<" \t "<<x_(probeKnot(pp),0)<<" \t "<<x_(probeKnot(pp),1)<<" \t "<<x_(probeKnot(pp),2)<<endl;
             header_out.close();
@@ -95,8 +97,9 @@ void net_sheet::print(lexer *p)
         sprintf(name,"./REEF3D_CFD_6DOF_Net/REEF3D-Net-%08i-%06i.stl",nNet,num);
 
         // Save net as .stl
-        lagoon_output::folder_of(p,name);  // P 18 1: the folder is made only now (the bar nets go into the store)
+        output_folder_of(name);  // the folder with the first file
         ofstream result;
+        output_folder_of(name);
         result.open(name, ios::binary);
 
 	    result<<"solid"<<" "<<"ascii"<<endl;
@@ -147,6 +150,7 @@ void net_sheet::print(lexer *p)
         if(p->A10==6)
         sprintf(name,"./REEF3D_CFD_6DOF_Net/REEF3D-Net-Lagrange-%08i.pvtu",num);
         
+        output_folder_of(name);
         result.open(name, ios::binary);
         for (int ii = 0; ii < nK; ii++)
         {

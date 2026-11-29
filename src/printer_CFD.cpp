@@ -23,6 +23,7 @@ Authors: Hans Bihs, Alexander Hanke
 #include"printer_CFD.h"
 #include"plic_distance.h"
 #include"lagoon_output.h"
+#include"output_folder.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -164,9 +165,6 @@ printer_CFD::printer_CFD(lexer* p, fdm *a, ghostcell *pgc)
     if(p->P230>0)
         pflowfile = new flowfile_out(p,a,pgc);
 
-    // Create Folder (P 18 1: only when a file goes into it, the store takes the output)
-    if(p->mpirank==0 && lagoon_output::folders_at_start(p))
-        outputFormat->folder("CFD");
 
     // P 18: the volume in the LAGOON store for every 3D output (P 10 > 0: VTU, VTS, VTR)
     if(p->P18>0 && p->P10!=vtk3D::type::none)
@@ -400,8 +398,7 @@ void printer_CFD::print3D(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, h
         const bool files = lagoon_output::vtu_files(p);  // P 18 1: the store instead (until it gives up)
         if(p->mpirank==0 && files)
         {
-            if(!lagoon_output::folders_at_start(p))  // P 18 1: the folder only now (the store gave up)
-                outputFormat->folder("CFD");
+            outputFormat->folder("CFD");  // the folder with the first file
             parallel(p,a,pgc,pturb,pheat,pdata,pconc,pmp,psed,num);
         }
 
@@ -916,7 +913,7 @@ void printer_CFD::print3D(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, h
 
         if(lagoon_output::vtu_files(p))
         {
-            lagoon_output::folder_of(p,name);  // P 18 1: the folder only now (the store gave up)
+            output_folder_of(name);  // the folder with the first file
             writeFile(name, total_size);
         }
 

@@ -30,6 +30,7 @@ Author: Hans Bihs
 #include<sstream>
 #include<vector>
 #include"lagoon_output.h"
+#include"output_folder.h"
 
 namespace
 {
@@ -52,9 +53,6 @@ fnpf_vtp_bed::fnpf_vtp_bed(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 
     printcount=0;
 
-    // Create Folder (P 18 1: only when a file goes into it, the store takes the output)
-    if(p->mpirank==0 && lagoon_output::folders_at_start(p))
-        mkdir("./REEF3D_FNPF_VTP_BED",0777);
 }
 
 void fnpf_vtp_bed::start(lexer *p, fdm_fnpf *c, ghostcell* pgc, ioflow *pflow)
@@ -73,7 +71,7 @@ void fnpf_vtp_bed::print2D(lexer *p, fdm_fnpf *c, ghostcell* pgc)
     const bool files = lagoon_output::vtu_files(p);  // P 18 1: the store instead (until it gives up)
     if(p->mpirank==0 && files)
     {
-        lagoon_output::folder(p,"./REEF3D_FNPF_VTP_BED");  // P 18 1: the folder only now (the store gave up)
+        output_folder("./REEF3D_FNPF_VTP_BED");  // the folder with the first file
         pvtp(p,num);
     }
 
@@ -202,7 +200,7 @@ void fnpf_vtp_bed::print2D(lexer *p, fdm_fnpf *c, ghostcell* pgc)
     // and the parallel file now, after it
     if(p->mpirank==0 && !files && lagoon_output::vtu_files(p))
     {
-        lagoon_output::folder(p,"./REEF3D_FNPF_VTP_BED");
+        output_folder("./REEF3D_FNPF_VTP_BED");
         pvtp(p,num);
     }
 

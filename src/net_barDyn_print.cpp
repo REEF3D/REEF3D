@@ -26,7 +26,7 @@ Author: Tobias Martin
 #include"fdm.h"
 #include"ghostcell.h"
 #include"lagoon_nets.h"
-#include"lagoon_output.h"
+#include"output_folder.h"
 #include<vector>
 
 
@@ -50,6 +50,7 @@ void net_barDyn::print(lexer *p)
 
         sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_Forces_%i.dat",nNet);
         ofstream header_out;
+        output_folder_of(str);
         header_out.open(str, std::ofstream::out | std::ofstream::app);
 		header_out<<p->simtime<<" \t "<<Tne<<" "<<Fx<<" "<<Fy<<" "<<Fz<<endl;
         header_out.close();
@@ -63,6 +64,7 @@ void net_barDyn::print(lexer *p)
             char str[1000];
             sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_%i_Point_Probe_%i.dat",nNet,pp+1);
             ofstream header_out;
+            output_folder_of(str);
             header_out.open(str, std::ofstream::out | std::ofstream::app);
             header_out<<p->simtime<<" \t "<<x_(probeKnot(pp),0)<<" \t "<<x_(probeKnot(pp),1)<<" \t "<<x_(probeKnot(pp),2)<<endl;
             header_out.close();
@@ -126,8 +128,9 @@ void net_barDyn::print(lexer *p)
 		sprintf(name,p->A10==5 ? "./REEF3D_NHFLOW_6DOF_Net/REEF3D-Net-%08i-%06i.vtk" : "./REEF3D_CFD_6DOF_Net/REEF3D-Net-%08i-%06i.vtk",nNet,num);
 
 
-		lagoon_output::folder_of(p,name);  // P 18 1: the folder only now (the store did not take it)
+		output_folder_of(name);  // the folder with the first file
 		ofstream result;
+		output_folder_of(name);
 		result.open(name, ios::binary);
 		
         result << "# vtk DataFile Version 2.0" << endl;

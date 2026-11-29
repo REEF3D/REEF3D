@@ -30,6 +30,7 @@ Architect: Hans Bihs
 #include"6DOF_output_dir.h"
 #include"lexer.h"
 #include"increment.h"
+#include"output_folder.h"
 #include<iostream>
 #include<sstream>
 #include<cstdio>
@@ -812,6 +813,7 @@ void ship::print(lexer *p)
     {
         char name[1000];
         snprintf(name,sizeof(name),"%s/REEF3D_ship_%i.dat",sixdof_output_dir(p),id);
+        output_folder_of(name);
         if(reefckpt_open(out,name,p->I45))
         {
         out<<"time \t u [m/s] \t v [m/s] \t r [rad/s] \t psi [deg] \t Re \t C_F \t X_F [N] \t Y_cf [N] \t N_cf [Nm] \t K_roll [Nm] \t T_const [N]"

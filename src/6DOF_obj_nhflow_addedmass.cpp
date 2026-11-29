@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"solver.h"
 #include"nhflow_curv.h"
 #include"nhflow_bodyflux.h"
+#include"output_folder.h"
 #include<sys/stat.h>
 
 // X 15 11: coupling of the body and the water in the projection
@@ -261,8 +262,8 @@ void sixdof_obj_nhflow::added_mass_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, 
         if(!amout.is_open())
         {
             char str[200];
-            mkdir("./REEF3D_NHFLOW_6DOF",0777);
             snprintf(str,200,"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_addedmass_%i.dat",n6DOF);
+            output_folder_of(str);
             amout.open(str);
             amout<<"time \t A11 \t A22 \t A33 \t A44 \t A55 \t A66 \t A15 \t A24 \t mass"<<endl;
         }

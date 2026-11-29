@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include<sys/types.h>
 #include"reefckpt.h"
 
+#include"output_folder.h"
 probe_point::probe_point(lexer *p, fdm* a, ghostcell *pgc) : probenum(p->P61)
 {
     p->Iarray(iloc,probenum);
@@ -38,9 +39,6 @@ probe_point::probe_point(lexer *p, fdm* a, ghostcell *pgc) : probenum(p->P61)
 	p->Iarray(kloc,probenum);
 	p->Iarray(flag,probenum);
 	
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_CFD_ProbePoint",0777);
 	
 	pout = new ofstream[probenum];
 	
@@ -52,6 +50,7 @@ probe_point::probe_point(lexer *p, fdm* a, ghostcell *pgc) : probenum(p->P61)
 		{
 		sprintf(name,"./REEF3D_CFD_ProbePoint/REEF3D-CFD-Probe-Point-%i.dat",n+1);
 		
+		output_folder_of(name);
 		if(!reefckpt_open(pout[n],name,p->I45))   // I 45: continued
 		continue;
 

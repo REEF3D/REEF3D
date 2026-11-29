@@ -23,7 +23,7 @@ Author: Hans Bihs
 #include"net_membrane.h"
 #include"nhflow_thinbody.h"
 #include"lexer.h"
-#include"lagoon_output.h"
+#include"output_folder.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"lagoon_membranes.h"
@@ -220,7 +220,7 @@ void net_membrane::print_vtp(lexer *p)
     char name[400];
     snprintf(name,sizeof(name),"%s/REEF3D-NHFLOW-Membrane-%i-%06i.vtp",vtpdir.c_str(),nMem,printcount);
     
-    lagoon_output::folder_of(p,name);  // P 18 1: the folder only now (the store did not take it)
+    output_folder_of(name);  // the folder with the first file
     ofstream result(name, ios::binary);
     
     int offset[20];

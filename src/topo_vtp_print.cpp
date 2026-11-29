@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"sediment.h"
 #include"lagoon_output.h"
+#include"output_folder.h"
 #include<sstream>
 #include<string>
 
@@ -45,7 +46,7 @@ void topo_vtp::print(lexer* p, fdm* a, ghostcell *pgc, sediment *psed)
     const bool files = lagoon_output::vtu_files(p);  // P 18 1: the store instead (until it gives up)
     if(p->mpirank==0 && files)
     {
-        lagoon_output::folder(p,"./REEF3D_CFD_Topo");  // P 18 1: the folder only now (the store gave up)
+        output_folder("./REEF3D_CFD_Topo");  // the folder with the first file
         pvtp(p,psed,num);
     }
 
@@ -224,7 +225,7 @@ void topo_vtp::print(lexer* p, fdm* a, ghostcell *pgc, sediment *psed)
     // and the parallel file now, after it
     if(p->mpirank==0 && !files && lagoon_output::vtu_files(p))
     {
-        lagoon_output::folder(p,"./REEF3D_CFD_Topo");
+        output_folder("./REEF3D_CFD_Topo");
         pvtp(p,psed,num);
     }
 }

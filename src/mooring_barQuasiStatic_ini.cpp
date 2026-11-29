@@ -27,6 +27,7 @@ Author: Tobias Martin
 #include"6DOF_output_dir.h"
 #include"reefckpt.h"
 
+#include"output_folder.h"
 void mooring_barQuasiStatic::initialize(lexer *p, ghostcell *pgc)
 {		
 	sigma = p->X311_H[line];
@@ -66,6 +67,7 @@ void mooring_barQuasiStatic::initialize(lexer *p, ghostcell *pgc)
         
         sprintf(str,"%s/REEF3D_6DOF_mooring_force_%i.dat",sixdof_output_dir(p),line);
         
+		output_folder_of(str);
 		if(reefckpt_open(eTout,str,p->I45))   // I 45: continued
 		eTout<<"time \t T"<<endl;
 	}		

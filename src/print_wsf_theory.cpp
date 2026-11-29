@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"ioflow.h"
+#include"output_folder.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -41,13 +42,11 @@ print_wsf_theory::print_wsf_theory(lexer *p, fdm* a, ghostcell *pgc, int num)
 	y = p->P50_y;
 	}
 	
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_CFD_WSF",0777);
 	
     if(p->mpirank==0 && p->P50>0 && num==0)
     {
     // open file
+	output_folder_of("./REEF3D_CFD_WSF/REEF3D-CFD-WSF-HG-THEORY.dat");
 	wsfout.open("./REEF3D_CFD_WSF/REEF3D-CFD-WSF-HG-THEORY.dat");
 
     wsfout<<"number of gauges:  "<<gauge_num<<endl<<endl;

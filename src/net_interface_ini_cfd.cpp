@@ -22,7 +22,6 @@ Author: Hans Bihs
 
 #include"net_interface.h"
 #include"lexer.h"
-#include"lagoon_output.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include<sys/stat.h>
@@ -42,14 +41,8 @@ void net_interface::initialize_cfd(lexer *p, fdm *a, ghostcell *pgc)
     {
         pgc->bcast_int(&p->net_count, 1);
         
-        if(p->mpirank==0)
-        {
-        if(lagoon_output::folders_at_start(p))  // P 18 1: only when a file goes into it (the bar nets go into the store)
-        mkdir("./REEF3D_CFD_6DOF_Net",0777);
-        mkdir("./REEF3D_CFD_6DOF",0777);   // force and probe logs of the nets
-        }
-
-        else
+        // the nets' force and probe logs (REEF3D_CFD_6DOF) and their files make their folders
+        if(p->mpirank!=0)
         p->X320_type = new int[p->net_count];
 
         pnet.reserve(p->net_count);	

@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"turbulence.h"
+#include"output_folder.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -32,8 +33,6 @@ probe_line::probe_line(lexer *p, fdm* a, ghostcell *pgc) : probenum(p->P62), eps
 {
 	linecount=0;
 	
-	if(p->mpirank==0 )
-	mkdir("./REEF3D_CFD_ProbeLine",0777);
 	
 	if(p->mpirank==0 && p->P62>0)
 	cout<<"probeline_num: "<<probenum<<endl;
@@ -192,6 +191,7 @@ void probe_line::start(lexer *p, fdm *a, ghostcell *pgc, turbulence *pturb)
 
 
 			
+			output_folder_of(name);
 			lineout[n].open(name);
 
 			lineout[n]<<"Line Probe ID:  "<<n+1<<endl<<endl;

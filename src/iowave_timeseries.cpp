@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"output_folder.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -34,9 +35,6 @@ void iowave::timeseries(lexer *p, ghostcell* pgc)
     
     double time0=p->simtime;
 	
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_Log-Wave",0777);
     
     if(p->P58==0)
     {
@@ -70,6 +68,7 @@ void iowave::timeseries(lexer *p, ghostcell* pgc)
         
 		sprintf(name,"./REEF3D_Log-Wave/REEF3D-Wave-Timeseries-%i.dat",n+1);
 		
+		output_folder_of(name);
 		pout.open(name);
 
 	    pout<<"Wave Timeseries ID:  "<<n<<endl<<endl;
