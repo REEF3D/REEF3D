@@ -570,9 +570,12 @@ in Baldock M_E it is a quarter to a half of H, and the impact lands too close to
 with the crest eta_c of the last wave at the column (the largest eta between an up- and a down-crossing of the still
 water level), taken at the onset and over the front's columns until the impact window opens; no plunge for an event that starts where the
 still-water depth is below H_b/2 (swash, wetting fronts), and no impact where the still-water depth is below H_b/4.
-S 145 1: the impact window is placed by distance instead of time: the columns S 138 H_b to (S 138 + 1) H_b from the
-onset column of the event, whose position is carried with the front as H_b. With S 145 0 the front covers c t_b
-with the local c = sqrt(g h) of the column it has reached; in Baldock M_E (T17, S 138 2.5) the jet first landed
+S 145 1: the impact window is placed by distance instead of time: the columns S 138 H_b to (S 138 + S 146) H_b from
+the onset column of the event, whose position is carried with the front as H_b. S 146 (default 1) is the width of the
+window in H_b; with S 145 0 the window lasts S 146 H_b/c. Baldock M_E T20 (S 145 1, S 138 4.2, width 1 H_b): the
+impact stayed at 72.3-72.8 m and dug a trough of -261 mm in 23 min, but the bar reached only +93 mm at 71.4 m; with
+the time window (T17) each event swept the impact over 2.4 m (71.4-73.8 m), also over the shoreward face of the bar,
+which grew. With S 145 0 the front covers c t_b with the local c = sqrt(g h) of the column it has reached; in Baldock M_E (T17, S 138 2.5) the jet first landed
 4.6 H_b past the onset and, as the bar grew, 2.5 H_b, so the impact and the trough moved 1.6 m offshore in 23 min
 while the onset moved 0.25 m.
 Breaker type: with the wavenumber k of the crest (A 550 4, 5) only plunging breakers, Iribarren number
@@ -586,8 +589,8 @@ void nhflow_breaking::plunge(lexer *p, fdm_nhf *d, int ii, int jj, double age, d
     const int i0=i, j0=j;
     i=ii; j=jj;
     
-    // S 145 0: the window of the time S 138 H_b/c after the onset, H_b/c wide; S 145 1: the columns at the distance
-    // S 138 H_b to (S 138 + 1) H_b from the onset column of the event
+    // S 145 0: the window of the time S 138 H_b/c after the onset, S 146 H_b/c wide; S 145 1: the columns at the
+    // distance S 138 H_b to (S 138 + S 146) H_b from the onset column of the event
     bool window;
     
     if(p->S145==1)
@@ -596,13 +599,13 @@ void nhflow_breaking::plunge(lexer *p, fdm_nhf *d, int ii, int jj, double age, d
     const double dy0 = p->j_dir==1 ? p->YP[JP] - y0 : 0.0;
     const double ds = sqrt(dx0*dx0 + dy0*dy0);
     
-    window = ds>=p->S138*hb && ds<(p->S138+1.0)*hb;
+    window = ds>=p->S138*hb && ds<(p->S138+MAX(p->S146,0.0))*hb;
     }
     
     else
     {
     const double tp = p->S138*hb/c;
-    const double tw = hb/c;
+    const double tw = MAX(p->S146,0.0)*hb/c;
     
     window = age>=tp && age<tp+tw;
     }
