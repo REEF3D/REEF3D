@@ -23,7 +23,8 @@
 // sampled there once per fluid step: velocity, acceleration (time derivative of the polynomial) and
 // elevation against the waves themselves, the Morison force of a monopile (frame member, fluid_kinematics
 // in the input) against the same model with CORAL's waves (second order in the fluid step); points outside
-// the fluid domain and requests before the first sample take the background waves.
+// the fluid domain and requests before the first sample take the background waves; the dynamic pressure from the
+// sampled velocity potential (Bernoulli), 0 without one.
 // One-way loads: fluid_body ... one_way (load at the REEF3D CoG on another body: force and moment),
 // fluid_member (strip forces of a resolved hull along a frame member: element and weight of each strip,
 // total force and moment, the static deflection of a cantilever under a uniform strip load against
@@ -463,6 +464,51 @@ static void test_sampled()
         const double eu = (u - uw).norm()/2.0, ed = (du - duw).norm()/2.0;
         const double ee = std::fabs(cb.fluid_kin->elevation_at(mb, 30, p, t) - w.elevation(p(0), p(1), t));
         check(eu < 1.0e-4 && ed < 2.0e-3 && ee < 1.0e-4, fmt("velocity, acceleration, elevation between the samples (errors %.1e, %.1e, %.1e)", eu, ed, ee));
+    }
+    // the dynamic pressure from the fluid's velocity potential (FNPF): a deep-water wave phi = g a/om e^(kz) sin(kx - om t),
+    // sampled every T/80 with its velocity; p_dyn/rho = -(d phi/dt + |u|^2/2) at the point between the samples.
+    // Samples without the potential (NHFLOW) give 0
+    {
+        const double a = 1.0, T = 8.0, om = 2*M_PI/T, k = om*om/9.81, dt = T/80.0;
+        sampled_kinematics &sk = *cb.fluid_kin;
+        std::vector<Vec3> q;
+        sk.collect(cb.m, q);
+        auto fill = [&](double t, bool with_phi)
+        {
+            std::vector<Vec3> u(q.size());
+            std::vector<double> eta(q.size()), phi(q.size());
+            std::vector<int> in(q.size(), 1);
+            for(size_t i=0; i<q.size(); ++i)
+            {
+                const double z = std::min(q[i](2), 0.0), th = k*q[i](0) - om*t, e = std::exp(k*z);
+                u[i] = Vec3(a*om*e*std::cos(th), 0.0, a*om*e*std::sin(th));
+                eta[i] = a*std::cos(th);
+                phi[i] = 9.81*a/om*e*std::sin(th);
+            }
+            sk.add_sample(t, u, eta, in, {}, with_phi ? phi : std::vector<double>());
+        };
+        double e = 0.0, pmax = 0.0, p0 = 1.0;
+        for(int i=0; i<=40; ++i)
+        {
+            fill(20.0 + i*dt, true);
+            if(i < 2)
+                continue;
+            const double t = 20.0 + (i - 0.4)*dt;
+            Vec3 u, du; double pr;
+            cb.fluid_kin->kinematics_at(mb, 30, q[30], t, u, du, pr);
+            const double z = std::min(q[30](2), 0.0), th = k*q[30](0) - om*t, ez = std::exp(k*z);
+            const double exact = 9.81*a*ez*std::cos(th) - 0.5*a*a*om*om*ez*ez;
+            e = std::max(e, std::fabs(pr - exact));
+            pmax = std::max(pmax, std::fabs(exact));
+        }
+        for(int i=41; i<=44; ++i)
+            fill(20.0 + i*dt, false);
+        {
+            Vec3 u, du;
+            cb.fluid_kin->kinematics_at(mb, 30, q[30], 20.0 + 43.6*dt, u, du, p0);
+        }
+        check(e < 2.0e-3*pmax && p0 == 0.0, fmt("dynamic pressure from the sampled potential: max error %.1e of %.2f m2/s2; "
+                                               "0 without a potential", e, pmax));
     }
     // points outside the fluid domain: background; without background: still water
     {

@@ -92,9 +92,10 @@ namespace coral
         // the mooring lines take the bed of the resolved fluid (bathymetry fluid): the samples carry it
         bool wants_bed() const {return c_.fluid_bed || c_.sample_bed;}
         void kinematics_points(std::vector<Vec3> &pts) const;
-        // bed: z of the bed under the points (fluid frame; empty: none)
+        // bed: z of the bed under the points (fluid frame; empty: none); phi: the velocity potential of the fluid at
+        // the points (empty: none), for the dynamic pressure
         void kinematics(double t, const std::vector<Vec3> &u, const std::vector<double> &eta, const std::vector<int> &in,
-                        const std::vector<double> &bed={});
+                        const std::vector<double> &bed={}, const std::vector<double> &phi={});
 
         double time() const {return t_;}
         long steps() const {return nstep_;}

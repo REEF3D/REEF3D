@@ -29,7 +29,9 @@ Architect: Hans Bihs
 // the local acceleration is its time derivative. A request at an index of an owner returns the values
 // of that point; points outside the fluid domain, requests before the first sample and requests without
 // an index take the background waves (CORAL's own wave_field, if given) or still water.
-// The dynamic pressure is not sampled (0). The bed under the points (z) comes with the samples where the fluid
+// The dynamic pressure: from the fluid's velocity potential where the samples carry it (FNPF), Bernoulli's
+// p_dyn/rho = -(d phi/dt + |u|^2/2) with d phi/dt at the fixed point from the same polynomial in time; 0 for a fluid
+// without a potential (NHFLOW). The bed under the points (z) comes with the samples where the fluid
 // has one (bed_at: the last sample, for the seabed of the mooring lines with bathymetry fluid).
 
 #ifndef CORAL_SAMPLED_KINEMATICS_H_
@@ -64,8 +66,11 @@ namespace coral
         void collect(const model&, std::vector<Vec3> &points);
         // the fluid at time t at the points of the last collect: velocity, surface elevation, inside (0: outside the
         // fluid domain, 1: inside, 2: inside and the fluid flags breaking there)
+        // phi: the velocity potential at the points (empty: none). With it the dynamic pressure is that of the
+        // fluid, p_dyn/rho = -(d phi/dt + |u|^2/2) (Bernoulli; d phi/dt at the fixed point from the time polynomial
+        // through the samples); without it the dynamic pressure is 0, as for a fluid without a potential
         void add_sample(double t, const std::vector<Vec3> &u, const std::vector<double> &eta, const std::vector<int> &inside,
-                        const std::vector<double> &bed={});
+                        const std::vector<double> &bed={}, const std::vector<double> &phi={});
 
         int npoints() const {return n_;}
         int nsamples() const {return (int)lev_.size();}
@@ -78,7 +83,7 @@ namespace coral
         bool load_state(const std::vector<double>&, size_t &k);
 
     private:
-        struct level {double t; std::vector<Vec3> u; std::vector<double> eta; std::vector<int> in; std::vector<double> bed;};
+        struct level {double t; std::vector<Vec3> u; std::vector<double> eta; std::vector<int> in; std::vector<double> bed, phi;};
         // index of (owner, index) in the samples, -1: none
         int find(const void *owner, int index) const;
         // Lagrange weights of the last levels at t and of their time derivative

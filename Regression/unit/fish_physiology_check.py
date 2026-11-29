@@ -10,6 +10,8 @@
 #     fish's preferred speed every fish stands on it facing upstream, and exhausted fish end on the downstream net
 #   * the glide by a drag law (C_glide); in 0.9 m/s the fish burst and glide, at a lower cost than steady swimming, and
 #     hold their station; a fish pressed against the net escapes (patch 0044)
+#   * the forces of the fish on the water (fish_forces.dat for X 340): they cancel for fish standing on the current, and
+#     the fish held by the net are a sink (patch 0045)
 #   python3 fish_physiology_check.py        exit 1 on a failure
 # Architect: Hans Bihs
 import math, os, sys
@@ -128,6 +130,24 @@ st = {"net_escape": 1, "t_pin": 2.0, "net": [10.0, 8.0, 4.0, 1.0, 6.0]}
 f3.gait_override(f, 0, 100.0, st, (np.array([0.5]), np.array([0.0])), dict(base["body"]), 0.6)
 check(f.escape is not None and f.g["f"][2] == 3.2 and f.g["a"][2] == 1.0 and abs(f.g["b"][2]) == 1.0,
       "the escape: a fish pressed against the net for 2.5 s turns hard (b %.1f) at its fastest gait (%.1f Hz)" % (f.g["b"][2], f.g["f"][2]))
+
+
+# 7. the forces of the fish on the water for REEF3D (X 340, patch 0045): standing in 0.6 m/s the drag and the thrust
+# of the fish cancel; exhausted on the downstream net in 0.95 m/s they are a sink against the current
+import tempfile                # noqa: E402
+fres = {}
+with tempfile.TemporaryDirectory() as d:
+    for name, u, extra in (("strong", 0.6, {}), ("exhaust", 0.95, {"C": 2.0, "cv_C": 0.0, "f_resume": 0.0})):
+        fp = os.path.join(d, name + ".dat")
+        c = dict(base, flow={"type": "uniform", "u": [u, 0.0, 0.0]}, physiology=dict(base["physiology"], **extra),
+                 forces={"file": fp, "t0": 90.0, "t1": 120.0, "rep": 10.0, "every": 5})
+        f3.run(c)
+        hdr = [l for l in open(fp) if l.startswith("# the mean per sample")][0].split()
+        Fm = np.loadtxt(fp, comments="#")
+        fres[name] = (Fm[:, 3].sum(), Fm[:, 4].sum(), 10.0 * float(hdr[hdr.index("drag") + 1]), 10.0 * float(hdr[hdr.index("held") + 4]))
+Fs, Fe = fres["strong"], fres["exhaust"]
+check(abs(Fs[0]) < 0.05 * Fs[2], "the forces on the water, 0.6 m/s standing: the sum %.2f N against a drag of %.1f N (they cancel)" % (Fs[0], Fs[2]))
+check(Fe[0] < -0.5 * Fe[3] and Fe[3] > 0.0, "... exhausted on the net in 0.95 m/s: a sink of %.1f N against the current (held %.1f N)" % (Fe[0], Fe[3]))
 
 print("%d passed, %d failed" % (npass, nfail))
 sys.exit(1 if nfail else 0)

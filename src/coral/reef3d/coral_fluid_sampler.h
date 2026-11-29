@@ -24,7 +24,8 @@ Architect: Hans Bihs
 // Each rank fills the points that lie in its own cells (columns of level 0), the caller sums over the
 // ranks. Per point (REEF3D frame): u, v, w, z of the free surface, 1 if the point was sampled (0
 // elsewhere), z of the bed, 1 if the fluid flags breaking in the point's column (FNPF's breaking model, A 350;
-// 0 elsewhere). Above the free surface the velocity of the surface is taken, below the bed zero.
+// 0 elsewhere), the velocity potential and 1 if the fluid has one (FNPF: Fi, for the dynamic pressure in CORAL; 0 for
+// NHFLOW). Above the free surface the velocity and the potential of the surface are taken, below the bed zero.
 
 #ifndef CORAL_FLUID_SAMPLER_H_
 #define CORAL_FLUID_SAMPLER_H_
@@ -39,12 +40,14 @@ class coral_fluid_sampler
 {
 public:
     virtual ~coral_fluid_sampler() = default;
-    // xyz: 3 per point; out: 7 per point (u, v, w, surface z, sampled, bed z, breaking), filled for the own points only
+    // xyz: 3 per point; out: nval per point (u, v, w, surface z, sampled, bed z, breaking, potential, has a
+    // potential), filled for the own points only
+    static constexpr int nval = 9;
     virtual void sample(const std::vector<double> &xyz, std::vector<double> &out) = 0;
     virtual const char* name() const = 0;
 };
 
-// FNPF: velocities of the sigma grid (U, V, W of the last velcalc), free surface WL + bed, breaking flag
+// FNPF: velocities of the sigma grid (U, V, W of the last velcalc), free surface WL + bed, breaking flag, potential Fi
 class coral_sampler_fnpf : public coral_fluid_sampler
 {
 public:

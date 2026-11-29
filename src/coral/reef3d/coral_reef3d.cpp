@@ -155,33 +155,41 @@ void coral_reef3d::sample_kinematics(double t)
     const int n = (int)pts.size();
     if(n == 0)
         return;
-    std::vector<double> xyz(3*n), loc, sum(7*n, 0.0);
+    const int nv = coral_fluid_sampler::nval;
+    std::vector<double> xyz(3*n), loc, sum(nv*n, 0.0);
     for(int q=0; q<n; ++q)
         for(int d=0; d<3; ++d)
             xyz[3*q+d] = pts[q](d);
     sampler_->sample(xyz, loc);
-    MPI_Allreduce(loc.data(), sum.data(), 7*n, MPI_DOUBLE, MPI_SUM, pgc_->mpi_comm);
-    bcast(sum.data(), 7*n);
+    MPI_Allreduce(loc.data(), sum.data(), nv*n, MPI_DOUBLE, MPI_SUM, pgc_->mpi_comm);
+    bcast(sum.data(), nv*n);
     std::vector<coral::Vec3> u(n, coral::Vec3::Zero());
     std::vector<double> eta(n, 0.0), bed;
     std::vector<int> in(n, 0);
     // the bed under the points only for the mooring lines with bathymetry fluid
     if(cp_->wants_bed())
         bed.assign(n, std::numeric_limits<double>::quiet_NaN());
+    // the velocity potential of the fluid at the points (FNPF), for the dynamic pressure
+    std::vector<double> phi(n, 0.0);
+    bool has_phi = false;
     int nin = 0;
     for(int q=0; q<n; ++q)
     {
-        const double c = sum[7*q+4];
+        const double c = sum[nv*q+4];
         if(c > 0.5)
         {
-            u[q] = coral::Vec3(sum[7*q], sum[7*q+1], sum[7*q+2])/c;
-            eta[q] = sum[7*q+3]/c;
-            in[q] = sum[7*q+6]/c > 0.5 ? 2 : 1;      // 2: breaking flagged there
-            if(!bed.empty()) bed[q] = sum[7*q+5]/c;
+            u[q] = coral::Vec3(sum[nv*q], sum[nv*q+1], sum[nv*q+2])/c;
+            eta[q] = sum[nv*q+3]/c;
+            in[q] = sum[nv*q+6]/c > 0.5 ? 2 : 1;      // 2: breaking flagged there
+            if(!bed.empty()) bed[q] = sum[nv*q+5]/c;
+            phi[q] = sum[nv*q+7]/c;
+            has_phi = has_phi || sum[nv*q+8]/c > 0.5;
             ++nin;
         }
     }
-    cp_->kinematics(t, u, eta, in, bed);
+    if(!has_phi)
+        phi.clear();
+    cp_->kinematics(t, u, eta, in, bed, phi);
     if(!sampler_told_ && p_->mpirank==0)
     {
         std::cout<<"CORAL: fluid kinematics from "<<sampler_->name()<<" at "<<n<<" points ("<<nin<<" in the fluid domain)"<<std::endl;
