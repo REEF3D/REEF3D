@@ -146,8 +146,11 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             lift_sample(n,uat,&b[24]);
         }
 
-        // large particles (resolved or surface-piercing): ambient water level, avoids self-interaction
-        bool useRing = core.bodies[n].cpl.basemode==1 && ring[2*n+1]>0.5;
+        // resolved particles (large and fully submerged) force the fluid in their footprint: ambient
+        // water level from the ring, avoids self-interaction. A large surface-piercing particle is
+        // coupled one-way and does not disturb the water level, so it takes the local level at each
+        // quadrature point: it follows the slope of waves longer than itself and averages shorter ones
+        bool useRing = core.bodies[n].cpl.basemode==1 && B.mode==1 && ring[2*n+1]>0.5;
         double etaring = useRing ? ring[2*n]/ring[2*n+1] : 0.0;
 
         const dem_shape &S = core.shapes[B.shape];
