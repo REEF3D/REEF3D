@@ -1,0 +1,516 @@
+// Standalone verification of the DEM contact core (dem_core, dem_shape): no MPI, no REEF3D.
+// Build:  g++ -O2 -std=c++20 -I../../ThirdParty/eigen-5.0.0 -DEIGEN_MPL2_ONLY -I../../src
+//         dem_core_test.cpp ../../src/dem_core.cpp ../../src/dem_shape.cpp -o dem_core_test
+// Run:    ./dem_core_test          (about 15 s)
+//
+// Tests (dry, no fluid loads): rebound height of a sphere (restitution), box sliding on an incline
+// (Coulomb friction), sliding sphere going over to rolling, toppling threshold of a tall box,
+// sphere-sphere and box-box collisions (linear and angular momentum), chain of touching spheres,
+// stack of 5 cubes at rest, tunnelling of fast small particles through a thin plate, initial overlap,
+// shape templates (volume, inertia, signed distance, quadrature), particles at rest on curved shapes.
+//
+// Known failures are marked XFAIL with the work package of the DEM work plan that fixes them
+// (Dropbox Claude/dem_review/261129_REEF3D_DEM_workplan_handoff.md). They do not fail the test; a
+// known failure that passes (XPASS) does, so that the mark is removed with the fix:
+//   WP 1  torque-free rotation: energy and angular momentum
+//   WP 6  rolling of a cylinder and of an ellipsoid (contacts of curved shapes), edge-edge contact of boxes
+//   WP 8  broad phase with one large particle among small ones
+#include"dem_core.h"
+#include<iostream>
+#include<iomanip>
+#include<sstream>
+#include<cmath>
+#include<string>
+#include<chrono>
+#include<random>
+#include<algorithm>
+
+static int nfail = 0, nxfail = 0;
+
+static void check(bool ok, const std::string &what)
+{
+    std::cout<<(ok ? "  PASS  " : "  FAIL  ")<<what<<std::endl;
+    if(!ok) ++nfail;
+}
+
+// known failure until the work package wp
+static void xfail(bool ok, const std::string &what, int wp)
+{
+    if(ok)
+    {
+        std::cout<<"  XPASS "<<what<<"  (marked as known failure until WP "<<wp<<": remove the mark)"<<std::endl;
+        ++nfail;
+        return;
+    }
+    std::cout<<"  XFAIL "<<what<<"  (known, WP "<<wp<<")"<<std::endl;
+    ++nxfail;
+}
+
+template<class T> static std::string str(T v, int prec=5)
+{
+    std::ostringstream s;
+    s<<std::setprecision(prec)<<v;
+    return s.str();
+}
+
+static const double PI = 3.14159265358979323846;
+
+// ---------------------------------------------------------------------------------------------
+// set-up helpers: node spacing 0.15 d_eq and quadrature 6 are the defaults of dem.txt
+// ---------------------------------------------------------------------------------------------
+
+static int add_shape(dem_core &c, dem_shape S, double spacing=0.15)
+{
+    S.make_nodes(spacing*S.deq);
+    S.make_quadrature(6);
+    c.shapes.push_back(S);
+    return int(c.shapes.size())-1;
+}
+
+static int sphere(dem_core &c, double r) {dem_shape S; S.build_sphere(r); return add_shape(c,S);}
+static int box(dem_core &c, double lx, double ly, double lz) {dem_shape S; S.build_box(lx,ly,lz); return add_shape(c,S);}
+static int cylinder(dem_core &c, double r, double l) {dem_shape S; S.build_cylinder(r,l); return add_shape(c,S);}
+static int ellipsoid(dem_core &c, double a, double b, double d) {dem_shape S; S.build_ellipsoid(a,b,d,32); return add_shape(c,S);}
+
+// one material for the particles and the walls
+static void material(dem_core &c, double rho, double mu, double e)
+{
+    dem_material m;
+    m.rho=rho; m.friction=mu; m.restitution=e;
+    c.mats.push_back(m);
+    c.wallmat=m;
+}
+
+static void floor_plane(dem_core &c)
+{
+    dem_plane p;
+    p.n=dem_vec::UnitZ(); p.d=0.0;
+    c.planes.push_back(p);
+}
+
+// gravity tilted by the angle th: the floor z=0 becomes an incline falling towards +x
+static void incline(dem_core &c, double th) {c.gravity = 9.81*dem_vec(sin(th),0.0,-cos(th));}
+
+static dem_body& add(dem_core &c, int shape, const dem_vec &x, const dem_vec &v=dem_vec::Zero())
+{
+    dem_body B;
+    B.shape=shape; B.mat=0; B.x=x; B.v=v; B.id=int(c.bodies.size());
+    c.bodies.push_back(B);
+    return c.bodies.back();
+}
+
+static void run(dem_core &c, double dt, int nsteps) {for(int n=0; n<nsteps; ++n) c.step(dt,nullptr);}
+
+static dem_vec momentum(const dem_core &c)
+{
+    dem_vec P = dem_vec::Zero();
+    for(auto &B : c.bodies) P += B.m*B.v;
+    return P;
+}
+
+static dem_vec angular_momentum(const dem_core &c)
+{
+    dem_vec L = dem_vec::Zero();
+    for(auto &B : c.bodies)
+    {
+        dem_mat Iw = B.R*B.Ib.asDiagonal()*B.R.transpose();
+        L += Iw*B.w + B.m*B.x.cross(B.v);
+    }
+    return L;
+}
+
+// ---------------------------------------------------------------------------------------------
+
+static void test_bounce()
+{
+    std::cout<<"rebound of a sphere (r = 0.05 m) dropped from 1 m"<<std::endl;
+    // the rebound height is e^2 h; the velocity of the step before the impact is not the impact
+    // velocity (the speculative contact limits it), so the height is the measure
+    for(double e : {0.5,1.0})
+    for(double dt : {1.0e-4,1.0e-3,5.0e-3})
+    {
+        dem_core c;
+        material(c,2650.0,0.5,e);
+        floor_plane(c);
+        add(c,sphere(c,0.05),dem_vec(0.0,0.0,1.05));
+        c.initialize();
+        double zmax=0.0;
+        bool hit=false;
+        for(int n=0; n<int(1.2/dt); ++n)
+        {
+            c.step(dt,nullptr);
+            if(c.bodies[0].v(2)>0.0) hit=true;
+            if(hit) zmax = std::max(zmax,c.bodies[0].x(2)-0.05);
+        }
+        double ratio = zmax/(e*e);
+        check(std::fabs(ratio-1.0) < (dt>2.0e-3 ? 0.02 : 0.005), "e = "+str(e)+", dt = "+str(dt)+": rebound height / (e^2 h) = "+str(ratio));
+    }
+
+    dem_core c;
+    material(c,2650.0,0.0,1.0);
+    floor_plane(c);
+    add(c,sphere(c,0.05),dem_vec(0.0,0.0,0.55));
+    c.initialize();
+    run(c,1.0e-3,20000);
+    double zmax=0.0;
+    for(int n=0; n<1000; ++n) {c.step(1.0e-3,nullptr); zmax = std::max(zmax,c.bodies[0].x(2)-0.05);}
+    check(std::fabs(zmax-0.5)<0.01, "e = 1, 20 s of bouncing from 0.5 m at dt = 1 ms: apex "+str(zmax)+" m");
+}
+
+static void test_incline()
+{
+    std::cout<<"box 0.2 x 0.2 x 0.1 m on a 30 deg incline"<<std::endl;
+    const double th = 30.0*PI/180.0;
+    for(double mu : {0.3,0.5,0.7})
+    {
+        dem_core c;
+        material(c,2650.0,mu,0.0);
+        floor_plane(c);
+        incline(c,th);
+        add(c,box(c,0.2,0.2,0.1),dem_vec(0.0,0.0,0.05));
+        c.initialize();
+        run(c,2.0e-3,500);
+        double a = c.bodies[0].v(0)/1.0;
+        double exact = std::max(0.0,9.81*(sin(th)-mu*cos(th)));
+        check(std::fabs(a-exact)<1.0e-4 && c.bodies[0].w.norm()<1.0e-4, "mu = "+str(mu)+": a = "+str(a)+" m/s2 (g (sin - mu cos) = "+str(exact)+"), no tilting");
+    }
+
+    std::cout<<"sphere launched sliding at 2 m/s, mu = 0.3"<<std::endl;
+    {
+        dem_core c;
+        material(c,2650.0,0.3,0.0);
+        floor_plane(c);
+        add(c,sphere(c,0.05),dem_vec(0.0,0.0,0.05),dem_vec(2.0,0.0,0.0));
+        c.initialize();
+        run(c,1.0e-3,2000);
+        double v=c.bodies[0].v(0), wr=c.bodies[0].w(1)*0.05;
+        check(std::fabs(v-10.0/7.0)<1.0e-3 && std::fabs(wr-v)<1.0e-3, "rolls at 5/7 v0: v = "+str(v)+" m/s, w r = "+str(wr)+" m/s");
+        run(c,1.0e-3,20000);
+        check(std::fabs(c.bodies[0].v(0)-10.0/7.0)<1.0e-3, "20 s later: v = "+str(c.bodies[0].v(0))+" m/s (no rolling resistance)");
+    }
+
+    std::cout<<"box 0.1 x 0.1 x 0.3 m on an incline, mu = 1: topples above atan(1/3) = 18.43 deg"<<std::endl;
+    for(double deg : {16.0,18.0,19.0,21.0})
+    {
+        dem_core c;
+        material(c,2650.0,1.0,0.0);
+        floor_plane(c);
+        incline(c,deg*PI/180.0);
+        add(c,box(c,0.1,0.1,0.3),dem_vec(0.0,0.0,0.15));
+        c.initialize();
+        run(c,1.0e-3,3000);
+        double az = (c.bodies[0].R*dem_vec::UnitZ())(2);
+        check(deg<18.43 ? az>0.999 : az<0.5, str(deg)+" deg: "+(az>0.999 ? "stands" : az<0.5 ? "topples" : "tilted, axis z = "+str(az)));
+    }
+}
+
+static void test_free_rotation()
+{
+    std::cout<<"torque-free box 0.1 x 0.2 x 0.3 m, 10 rad/s about the intermediate axis, 10 s"<<std::endl;
+    for(double dt : {1.0e-4,1.0e-3,1.0e-2})
+    {
+        dem_core c;
+        material(c,1000.0,0.5,0.0);
+        c.gravity.setZero();
+        dem_body &B = add(c,box(c,0.1,0.2,0.3),dem_vec::Zero());
+        B.w = dem_vec(0.05,10.0,0.05);
+        c.initialize();
+        double E0 = c.kinetic_energy();
+        double L0 = angular_momentum(c).norm();
+        run(c,dt,int(std::lround(10.0/dt)));
+        double dE = c.kinetic_energy()/E0-1.0;
+        double dL = angular_momentum(c).norm()/L0-1.0;
+        xfail(std::fabs(dE)<1.0e-8 && std::fabs(dL)<1.0e-8, "dt = "+str(dt)+": E/E0 - 1 = "+str(dE,3)+", |L|/|L0| - 1 = "+str(dL,3), 1);
+    }
+}
+
+static void test_collisions()
+{
+    std::cout<<"oblique sphere-sphere collision, no gravity"<<std::endl;
+    for(int k=0; k<2; ++k)
+    {
+        dem_core c;
+        material(c,2650.0,k ? 0.3 : 0.0,k ? 0.5 : 1.0);
+        c.gravity.setZero();
+        int s1=sphere(c,0.05), s2=sphere(c,0.08);
+        add(c,s1,dem_vec(-0.3,0.03,0.0),dem_vec(2.0,0.0,0.0));
+        add(c,s2,dem_vec(0.3,-0.02,0.01),dem_vec(-1.0,0.0,0.0));
+        c.initialize();
+        double E0=c.kinetic_energy();
+        dem_vec P0=momentum(c), L0=angular_momentum(c);
+        run(c,1.0e-3,400);
+        double dP=(momentum(c)-P0).norm()/P0.norm(), dL=(angular_momentum(c)-L0).norm()/L0.norm(), Er=c.kinetic_energy()/E0;
+        bool energy = k ? Er<1.0 : std::fabs(Er-1.0)<1.0e-9;
+        check(dP<1.0e-12 && dL<1.0e-11 && energy, std::string(k ? "e = 0.5, mu = 0.3" : "e = 1, mu = 0")+": dP = "+str(dP,2)+", dL = "+str(dL,2)+", E/E0 = "+str(Er,10));
+    }
+
+    std::cout<<"box-box collision (corner on face), no gravity, e = 0.5, mu = 0.3"<<std::endl;
+    {
+        dem_core c;
+        material(c,2650.0,0.3,0.5);
+        c.gravity.setZero();
+        int s=box(c,0.1,0.1,0.1);
+        dem_body &A = add(c,s,dem_vec(-0.2,0.03,0.0),dem_vec(1.0,0.0,0.0));
+        A.q = dem_quat(Eigen::AngleAxisd(0.6,dem_vec(1.0,1.0,0.0).normalized()));
+        add(c,s,dem_vec(0.2,0.0,0.02),dem_vec(-1.0,0.0,0.0));
+        c.initialize();
+        double E0=c.kinetic_energy(), maxpen=0.0;
+        dem_vec P0=momentum(c), L0=angular_momentum(c);
+        double mv=c.bodies[0].m*1.0;
+        for(int n=0; n<600; ++n) {c.step(1.0e-3,nullptr); maxpen=std::max(maxpen,c.maxpen);}
+        double dP=(momentum(c)-P0).norm()/mv, dL=(angular_momentum(c)-L0).norm()/L0.norm(), Er=c.kinetic_energy()/E0;
+        check(dP<1.0e-12 && dL<1.0e-11 && Er<1.0 && Er>0.05 && maxpen<1.0e-4, "dP / (m v) = "+str(dP,2)+", dL = "+str(dL,2)+", E/E0 = "+str(Er)+", penetration "+str(maxpen*1000.0,2)+" mm");
+    }
+
+    std::cout<<"3 touching spheres hit by a fourth at 1 m/s, e = 1"<<std::endl;
+    {
+        // the simultaneous impact law gives -0.5 / 0.5 / 0.5 / 0.5, not the sequential result of a
+        // Newton cradle; momentum and energy are those of the elastic impact
+        dem_core c;
+        material(c,2650.0,0.0,1.0);
+        c.gravity.setZero();
+        int s=sphere(c,0.05);
+        add(c,s,dem_vec(-0.5,0.0,0.0),dem_vec(1.0,0.0,0.0));
+        for(int k=0; k<3; ++k) add(c,s,dem_vec(0.1*k,0.0,0.0));
+        c.initialize();
+        double E0=c.kinetic_energy();
+        dem_vec P0=momentum(c);
+        run(c,1.0e-3,1000);
+        double dP=(momentum(c)-P0).norm()/P0.norm(), Er=c.kinetic_energy()/E0;
+        check(dP<1.0e-12 && std::fabs(Er-1.0)<1.0e-4, "dP = "+str(dP,2)+", E/E0 = "+str(Er,8));
+    }
+}
+
+static void test_stack()
+{
+    std::cout<<"stack of 5 cubes of 0.1 m on the floor, mu = 0.5, dt = 10 ms, 5 s"<<std::endl;
+    dem_core c;
+    material(c,2650.0,0.5,0.0);
+    floor_plane(c);
+    int s=box(c,0.1,0.1,0.1);
+    for(int n=0; n<5; ++n) add(c,s,dem_vec(0.0,0.0,0.05+0.1*n));
+    c.initialize();
+    double kemax=0.0, maxpen=0.0;
+    for(int n=0; n<500; ++n)
+    {
+        c.step(1.0e-2,nullptr);
+        maxpen = std::max(maxpen,c.maxpen);
+        if(n>100) kemax = std::max(kemax,c.kinetic_energy());
+    }
+    const dem_body &T = c.bodies[4];
+    double drift = T.x.head<2>().norm();
+    check(std::fabs(T.x(2)-0.45)<1.0e-4 && drift<1.0e-4 && kemax<1.0e-10 && maxpen<1.0e-4,
+          "top cube z = "+str(T.x(2),6)+" m (0.45), drift "+str(drift*1000.0,2)+" mm, max E_kin "+str(kemax,2)+" J, penetration "+str(maxpen*1000.0,2)+" mm");
+}
+
+static void test_tunnelling()
+{
+    std::cout<<"tunnelling: particles at 20 m/s against a fixed plate of 2 mm, dt = 5 ms (0.1 m per step), e = 0.5"<<std::endl;
+    for(int k=0; k<2; ++k)
+    {
+        dem_core c;
+        material(c,2650.0,0.3,0.5);
+        c.gravity.setZero();
+        int s = k ? box(c,0.01,0.01,0.01) : sphere(c,0.005);
+        int plate = box(c,0.002,0.5,0.5);
+        dem_body &A = add(c,s,dem_vec(-0.33,0.0,0.0),dem_vec(20.0,0.0,0.0));
+        if(k) A.w = dem_vec(30.0,20.0,10.0);
+        dem_body &P = add(c,plate,dem_vec::Zero());
+        P.fixed=true;
+        c.initialize();
+        run(c,5.0e-3,20);
+        const dem_body &B = c.bodies[0];
+        check(B.x(0)<0.0 && std::fabs(B.v(0)+10.0)<0.1, std::string(k ? "spinning cube of 10 mm" : "sphere of 5 mm")+": x = "+str(B.x(0))+" m, v = "+str(B.v(0))+" m/s (reflected at -10)");
+    }
+}
+
+static void test_overlap()
+{
+    std::cout<<"two spheres (r = 0.05 m) starting with 20 mm overlap, at rest, no gravity"<<std::endl;
+    dem_core c;
+    material(c,2650.0,0.5,0.5);
+    c.gravity.setZero();
+    int s=sphere(c,0.05);
+    add(c,s,dem_vec(-0.04,0.0,0.0));
+    add(c,s,dem_vec(0.04,0.0,0.0));
+    c.initialize();
+    double vmax=0.0;
+    for(int n=0; n<2000; ++n) {c.step(1.0e-3,nullptr); vmax=std::max(vmax,c.bodies[0].v.norm());}
+    double gap = (c.bodies[1].x-c.bodies[0].x).norm()-0.1;
+    check(std::fabs(gap)<=2.0*c.slop && vmax<1.0e-9, "pushed apart without velocity: gap after 2 s "+str(gap*1000.0,3)+" mm, max velocity "+str(vmax,2)+" m/s");
+}
+
+static void test_shapes()
+{
+    std::cout<<"shape templates"<<std::endl;
+    dem_core c;
+    {
+        const double a=0.03, b=0.02, d=0.01;
+        const dem_shape &S = c.shapes[ellipsoid(c,a,b,d)];
+        double V = 4.0/3.0*PI*a*b*d;
+        double Ix = V*(b*b+d*d)/5.0, Iz = V*(a*a+b*b)/5.0;
+        check(std::fabs(S.volume/V-1.0)<0.01 && std::fabs(S.inertia_unit(0)/Ix-1.0)<0.02 && std::fabs(S.inertia_unit(2)/Iz-1.0)<0.02,
+              "ellipsoid: V/V_exact = "+str(S.volume/V)+", I/I_exact = "+str(S.inertia_unit(0)/Ix)+", "+str(S.inertia_unit(2)/Iz));
+        double s1=S.sdf(dem_vec(a,0.0,0.0)), s2=S.sdf(dem_vec(0.0,0.0,d)), s0=S.sdf(dem_vec::Zero());
+        dem_vec g = S.sdf_grad(dem_vec(0.0,0.0,1.2*d));
+        check(std::fabs(s1)<5.0e-4 && std::fabs(s2)<5.0e-4 && std::fabs(s0+d)<1.0e-3 && g(2)>0.999,
+              "ellipsoid: signed distance on the surface "+str(s1,2)+", "+str(s2,2)+" m, at the centre "+str(s0)+" m (-"+str(d)+"), gradient at the pole along z");
+    }
+    {
+        const dem_shape &S = c.shapes[box(c,0.1,0.2,0.3)];
+        double qv=0.0;
+        dem_vec qc=dem_vec::Zero();
+        for(size_t q=0; q<S.qp.size(); ++q) {qv+=S.qw[q]; qc+=S.qw[q]*S.qp[q];}
+        check(std::fabs(S.volume/0.006-1.0)<1.0e-12 && std::fabs(qv/S.volume-1.0)<1.0e-12 && qc.norm()/qv<1.0e-12,
+              "box: volume, sum of the "+str(S.qp.size())+" quadrature weights = volume, centred");
+        check(std::fabs(S.sdf(dem_vec(0.05,0.0,0.0)))<1.0e-12 && std::fabs(S.sdf(dem_vec(0.0,0.0,0.0))+0.05)<1.0e-12 && std::fabs(S.sdf(dem_vec(0.08,0.14,0.15))-0.05)<1.0e-12,
+              "box: signed distance on a face, at the centre and off an edge");
+    }
+    {
+        const dem_shape &S = c.shapes[sphere(c,0.05)];
+        double qv=0.0;
+        for(double w : S.qw) qv+=w;
+        check(std::fabs(S.volume/(4.0/3.0*PI*1.25e-4)-1.0)<1.0e-12 && std::fabs(qv/S.volume-1.0)<1.0e-12 && std::fabs(S.deq-0.1)<1.0e-12,
+              "sphere: volume, quadrature weights, d_eq");
+    }
+    {
+        const dem_shape &S = c.shapes[cylinder(c,0.05,0.2)];
+        double V = PI*0.05*0.05*0.2;
+        double Iz = 0.5*V*0.05*0.05, Ix = V*(3.0*0.05*0.05+0.2*0.2)/12.0;
+        check(std::fabs(S.volume/V-1.0)<1.0e-12 && std::fabs(S.inertia_unit(2)/Iz-1.0)<1.0e-12 && std::fabs(S.inertia_unit(0)/Ix-1.0)<1.0e-12,
+              "cylinder: volume and inertia");
+    }
+}
+
+static void test_curved_rest()
+{
+    std::cout<<"particles at rest on curved shapes"<<std::endl;
+    {
+        dem_core c;
+        material(c,2650.0,0.5,0.0);
+        floor_plane(c);
+        add(c,ellipsoid(c,0.03,0.02,0.01),dem_vec(0.0,0.0,0.02));
+        c.initialize();
+        run(c,1.0e-3,2000);
+        check(std::fabs(c.bodies[0].x(2)-0.01)<1.0e-4 && c.kinetic_energy()<1.0e-12, "ellipsoid (0.03, 0.02, 0.01) on the floor on its flat side: z = "+str(c.bodies[0].x(2),6)+" m (0.01)");
+    }
+    {
+        dem_core c;
+        material(c,2650.0,0.5,0.0);
+        int e=ellipsoid(c,0.03,0.02,0.01), s=sphere(c,0.02);
+        dem_body &E = add(c,e,dem_vec::Zero());
+        E.fixed=true;
+        add(c,s,dem_vec(0.0,0.0,0.035));
+        c.initialize();
+        run(c,1.0e-3,1000);
+        const dem_body &B = c.bodies[1];
+        check(std::fabs(B.x(2)-0.03)<1.0e-4 && B.x.head<2>().norm()<1.0e-6, "sphere (r = 0.02) on top of the fixed ellipsoid: z = "+str(B.x(2),6)+" m (0.03)");
+    }
+}
+
+static void test_curved_rolling()
+{
+    const double th = 10.0*PI/180.0;
+    std::cout<<"rolling without slipping down a 10 deg incline, mu = 0.6, node spacing 0.15 d_eq"<<std::endl;
+    {
+        // cylinder with its axis along y: a = 2/3 g sin
+        dem_core c;
+        material(c,2650.0,0.6,0.0);
+        floor_plane(c);
+        incline(c,th);
+        dem_body &B = add(c,cylinder(c,0.05,0.2),dem_vec(0.0,0.0,0.05));
+        B.q = dem_quat(Eigen::AngleAxisd(PI/2.0,dem_vec::UnitX()));
+        c.initialize();
+        run(c,1.0e-3,1000);
+        double a = c.bodies[0].v(0)/1.0, exact = 2.0/3.0*9.81*sin(th);
+        xfail(std::fabs(a/exact-1.0)<0.03, "cylinder r = 0.05, L = 0.2: a = "+str(a)+" m/s2 (2/3 g sin = "+str(exact)+", 3 %)", 6);
+    }
+    {
+        // wheel-like ellipsoid of revolution about y: I = 2/5 m r^2, a = 5/7 g sin
+        dem_core c;
+        material(c,2650.0,0.6,0.0);
+        floor_plane(c);
+        incline(c,th);
+        add(c,ellipsoid(c,0.05,0.02,0.05),dem_vec(0.0,0.0,0.05));
+        c.initialize();
+        run(c,1.0e-3,1000);
+        double a = c.bodies[0].v(0)/1.0, exact = 5.0/7.0*9.81*sin(th), y = c.bodies[0].x(1);
+        xfail(std::fabs(a/exact-1.0)<0.05 && std::fabs(y)<2.0e-3, "ellipsoid (0.05, 0.02, 0.05): a = "+str(a)+" m/s2 (5/7 g sin = "+str(exact)+", 5 %), sideways drift "+str(y*1000.0,3)+" mm (2 mm)", 6);
+    }
+}
+
+static void test_edge_edge()
+{
+    std::cout<<"edge-edge: box 0.31 x 0.05 x 0.05 m (edge down) at 0.5 m/s onto a fixed crossed box (edge up), no gravity, e = 0"<<std::endl;
+    dem_core c;
+    material(c,2650.0,0.5,0.0);
+    c.gravity.setZero();
+    int s=box(c,0.31,0.05,0.05);
+    const double zc = 0.05*sqrt(2.0);      // centre height at edge contact
+    dem_body &A = add(c,s,dem_vec(0.0137,0.0,0.0));
+    A.fixed=true;
+    A.q = dem_quat(Eigen::AngleAxisd(PI/4.0,dem_vec::UnitX()));
+    dem_body &B = add(c,s,dem_vec(0.0,0.0,zc+0.05),dem_vec(0.0,0.0,-0.5));
+    B.q = dem_quat(Eigen::AngleAxisd(PI/2.0,dem_vec::UnitZ())*Eigen::AngleAxisd(PI/4.0,dem_vec::UnitX()));
+    c.initialize();
+    double zmin=1.0e9;
+    for(int n=0; n<400; ++n) {c.step(1.0e-3,nullptr); zmin=std::min(zmin,c.bodies[1].x(2));}
+    double pen = zc-zmin;
+    xfail(pen<0.5e-3, "the edges interpenetrate "+str(pen*1000.0,3)+" mm (0.5 mm)", 6);
+}
+
+static void test_broad_phase()
+{
+    std::cout<<"broad phase: 3000 spheres of r = 5 mm, with and without one sphere of r = 0.5 m far away"<<std::endl;
+    double ms[2] = {0.0,0.0};
+    int nc[2] = {0,0};
+    for(int big=0; big<2; ++big)
+    {
+        dem_core c;
+        material(c,2650.0,0.5,0.2);
+        c.gravity.setZero();
+        int s=sphere(c,0.005), sb=sphere(c,0.5);
+        std::mt19937 rng(3);
+        std::uniform_real_distribution<double> u(0.0,1.0);
+        for(int k=0; k<3000; ++k)
+        {
+            double x=u(rng), y=u(rng), z=u(rng);
+            add(c,s,0.5*dem_vec(x,y,z));
+        }
+        if(big) add(c,sb,dem_vec(5.0,5.0,5.0));
+        c.initialize();
+        // best of 5 steps
+        ms[big]=1.0e30;
+        for(int n=0; n<5; ++n)
+        {
+            auto t0 = std::chrono::steady_clock::now();
+            c.step(1.0e-4,nullptr);
+            ms[big] = std::min(ms[big],1000.0*std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count());
+        }
+        nc[big]=c.ncontacts;
+    }
+    check(nc[0]==nc[1] && nc[0]>0, "same contacts with the large sphere ("+str(nc[0])+")");
+    xfail(ms[1]<1.5*ms[0], "time per step "+str(ms[0],3)+" ms without, "+str(ms[1],3)+" ms with the large sphere (factor "+str(ms[1]/ms[0],3)+", at most 1.5)", 8);
+}
+
+int main()
+{
+    test_bounce();
+    test_incline();
+    test_collisions();
+    test_stack();
+    test_tunnelling();
+    test_overlap();
+    test_shapes();
+    test_curved_rest();
+    test_free_rotation();
+    test_curved_rolling();
+    test_edge_edge();
+    test_broad_phase();
+
+    if(nfail)
+    std::cout<<"FAILED: "<<nfail<<std::endl;
+    else
+    std::cout<<"all tests passed ("<<nxfail<<" known failures)"<<std::endl;
+    return nfail ? 1 : 0;
+}
