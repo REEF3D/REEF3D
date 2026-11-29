@@ -168,7 +168,8 @@ printer_CFD::printer_CFD(lexer* p, fdm *a, ghostcell *pgc)
     if(p->mpirank==0 && lagoon_output::folders_at_start(p))
         outputFormat->folder("CFD");
 
-    if(p->P18>0 && (p->P10==vtk3D::type::vtu || p->P10==vtk3D::type::vts))
+    // P 18: the volume in the LAGOON store for every 3D output (P 10 > 0: VTU, VTS, VTR)
+    if(p->P18>0 && p->P10!=vtk3D::type::none)
         plagoon = new lagoon_output(p,pgc,"CFD");
 
     if(p->F80==4)

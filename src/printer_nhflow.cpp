@@ -105,7 +105,8 @@ printer_nhflow::printer_nhflow(lexer* p, fdm_nhf *d, ghostcell *pgc)
     if(p->mpirank==0 && lagoon_output::folders_at_start(p))
         outputFormat->folder("NHFLOW");
 
-    if(p->P18>0 && (p->P10==vtk3D::type::vtu || p->P10==vtk3D::type::vts))
+    // P 18: the volume in the LAGOON store for every 3D output (P 10 > 0: VTU, VTS, VTR)
+    if(p->P18>0 && p->P10!=vtk3D::type::none)
         plagoon = new lagoon_output(p,pgc,"NHFLOW");
 
     pwsf = new nhflow_print_wsf(p,d);
