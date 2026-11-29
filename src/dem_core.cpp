@@ -194,13 +194,39 @@ void dem_core::update_mass(double dt)
 
 dem_vec dem_core::gyro_free(const dem_body &B, double dt) const
 {
-    // implicit gyroscopic term, one Newton step (Catto 2015)
-    dem_vec wb = B.R.transpose()*B.w;
+    // torque-free rotation over the step with the implicit midpoint rule in the body frame:
+    //   Ib (w1 - w0) + dt wm x Ib wm = 0,  wm = (w0 + w1)/2
+    // It keeps the rotational energy and the magnitude of the angular momentum for any time step
+    // (both are quadratic in w). Solved with Newton, which ends after one step for equal principal
+    // moments (spheres).
+    dem_vec w0 = B.R.transpose()*B.w;
     dem_mat Ib = B.Ib.asDiagonal();
-    dem_vec f = dt*wb.cross(Ib*wb);
-    dem_mat J = Ib + dt*(skew(wb)*Ib - skew(Ib*wb));
-    wb = wb - J.inverse()*f;
-    return B.R*wb;
+    dem_vec w1 = w0;
+    bool converged = false;
+
+    for(int it=0; it<8 && !converged; ++it)
+    {
+        dem_vec wm = 0.5*(w0+w1);
+        dem_vec f = Ib*(w1-w0) + dt*wm.cross(Ib*wm);
+        dem_mat J = Ib + 0.5*dt*(skew(wm)*Ib - skew(Ib*wm));
+        dem_vec d = J.inverse()*f;
+        w1 -= d;
+
+        converged = d.norm()<1.0e-14*(1.0+w1.norm());
+    }
+
+    // no convergence (more than about one radian per step): one implicit Euler step, which is
+    // dissipative and stable for any time step (Catto 2015)
+    if(!converged)
+    {
+        dem_vec f = dt*w0.cross(Ib*w0);
+        dem_mat J = Ib + dt*(skew(w0)*Ib - skew(Ib*w0));
+        w1 = w0 - J.inverse()*f;
+    }
+
+    // w1 is the rate in the body frame at the end of the step; integrate() turns the body about this
+    // vector, which leaves its body-frame components unchanged
+    return B.R*w1;
 }
 
 // ---------------------------------------------------------------------------------------------

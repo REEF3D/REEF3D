@@ -7,12 +7,12 @@
 // (Coulomb friction), sliding sphere going over to rolling, toppling threshold of a tall box,
 // sphere-sphere and box-box collisions (linear and angular momentum), chain of touching spheres,
 // stack of 5 cubes at rest, tunnelling of fast small particles through a thin plate, initial overlap,
-// shape templates (volume, inertia, signed distance, quadrature), particles at rest on curved shapes.
+// shape templates (volume, inertia, signed distance, quadrature), particles at rest on curved shapes,
+// torque-free rotation about the intermediate axis (energy and angular momentum).
 //
 // Known failures are marked XFAIL with the work package of the DEM work plan that fixes them
 // (Dropbox Claude/dem_review/261129_REEF3D_DEM_workplan_handoff.md). They do not fail the test; a
 // known failure that passes (XPASS) does, so that the mark is removed with the fix:
-//   WP 1  torque-free rotation: energy and angular momentum
 //   WP 6  rolling of a cylinder and of an ellipsoid (contacts of curved shapes), edge-edge contact of boxes
 //   WP 8  broad phase with one large particle among small ones
 #include"dem_core.h"
@@ -216,11 +216,17 @@ static void test_free_rotation()
         B.w = dem_vec(0.05,10.0,0.05);
         c.initialize();
         double E0 = c.kinetic_energy();
-        double L0 = angular_momentum(c).norm();
+        dem_vec L0 = angular_momentum(c);
         run(c,dt,int(std::lround(10.0/dt)));
+        dem_vec L1 = angular_momentum(c);
         double dE = c.kinetic_energy()/E0-1.0;
-        double dL = angular_momentum(c).norm()/L0-1.0;
-        xfail(std::fabs(dE)<1.0e-8 && std::fabs(dL)<1.0e-8, "dt = "+str(dt)+": E/E0 - 1 = "+str(dE,3)+", |L|/|L0| - 1 = "+str(dL,3), 1);
+        double dL = L1.norm()/L0.norm()-1.0;
+        double ang = acos(std::min(1.0,L1.dot(L0)/(L1.norm()*L0.norm())))*180.0/PI;
+        // implicit midpoint: energy and |L| to rounding for any time step; the direction of L in space
+        // is first order in dt (the body is turned with the rate at the end of the step): 0.66 deg
+        // in 10 s at dt = 10 ms
+        check(std::fabs(dE)<1.0e-8 && std::fabs(dL)<1.0e-8 && ang<100.0*dt,
+              "dt = "+str(dt)+": E/E0 - 1 = "+str(dE,3)+", |L|/|L0| - 1 = "+str(dL,3)+", direction of L turned by "+str(ang,3)+" deg");
     }
 }
 
