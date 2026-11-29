@@ -1,0 +1,34 @@
+{
+ "base": "cfd_2d_dambreak_amr_mpi2_sub_onestep",
+ "np": 2,
+ "steps": 20,
+ "ctrl_set": {
+  "N 59": null,
+  "N 57": null,
+  "W 32": null
+ },
+ "ctrl_add": [
+  "N 63 3",
+  "N 54 1",
+  "F 41 1",
+  "F 66 0.05",
+  "F 67 2",
+  "G 18 1",
+  "G 19 1"
+ ],
+ "description": "cfd_2d_dambreak_amr_mpi2_sub_onestep with the single phase (F 41 1, F 66 0.05, F 67 2, G 18 1, G 19 1): subcycling with the single phase on two ranks (validation CFD AMR speed/30).",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset",
+  "amr",
+  "mpi",
+  "singlephase",
+  "sub"
+ ],
+ "covers": [
+  "pr_level, pr_sync_project and single_extend_level with F 41 1 on two ranks"
+ ],
+ "architect": "Hans Bihs"
+}
