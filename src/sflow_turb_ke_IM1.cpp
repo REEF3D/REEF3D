@@ -30,6 +30,10 @@ Author: Hans Bihs
 
 #define HP (fabs(b->hp(i,j))>(p->A244)?b->hp(i,j):1.0e20)
 
+// x^0.75 without pow(): the sources run per cell, pass and step, and pow() costs about 11 ns against 1.6 ns for
+// x*x*x and 4.7 ns for sqrt(x)*sqrt(sqrt(x)) (glibc, x86-64)
+static inline double pow075(double x) { const double r = sqrt(x); return r*sqrt(r); }
+
 sflow_turb_ke_IM1::sflow_turb_ke_IM1(lexer* p) : sflow_turb_io(p), kn(p), en(p), Pk(p), S(p), ustar(p), cf(p), rk(p),
                                                  wallf(p),ce1(1.44),ce2(1.92),sigk(1.0),sige(1.3),ceg(p->A264)
 {
@@ -197,7 +201,7 @@ void sflow_turb_ke_IM1::kin_source(lexer* p, fdm2D *b)
     
 	b->rhsvec.V[count]  += Pk(i,j)
 
-                        + (1.0/sqrt(fabs(cf(i,j))>1.0e-20?cf(i,j):1.0e20))*pow(ustar(i,j),3.0)/HP;
+                        + (1.0/sqrt(fabs(cf(i,j))>1.0e-20?cf(i,j):1.0e20))*ustar(i,j)*ustar(i,j)*ustar(i,j)/HP;
 	++count;
     }
 }
@@ -211,7 +215,7 @@ void sflow_turb_ke_IM1::eps_source(lexer* p, fdm2D *b)
 
     b->rhsvec.V[count] += ce1 * rk(i,j)*Pk(i,j)
 
-                       + (ceg*ce2/pow((fabs(cf(i,j))>1.0e-20?cf(i,j):1.0e20),0.75))*pow(p->cmu,0.5)*pow(ustar(i,j),4.0)/(HP*HP);
+                       + (ceg*ce2/pow075((fabs(cf(i,j))>1.0e-20?cf(i,j):1.0e20)))*sqrt(p->cmu)*(ustar(i,j)*ustar(i,j))*(ustar(i,j)*ustar(i,j))/(HP*HP);
     ++count;
     }
 }
@@ -315,8 +319,8 @@ void sflow_turb_ke_IM1::fresh_cells(lexer* p, fdm2D *b)
     SLICELOOP4
     if(p->wet[IJ]==1 && kn(i,j)<=0.0 && en(i,j)<=0.0 && ustar(i,j)>0.0 && cf(i,j)>1.0e-20)
     {
-    kin(i,j) = kn(i,j) = pow(ustar(i,j),2.0)/(ceg*sqrt(p->cmu)*pow(cf(i,j),0.25));
-    eps(i,j) = en(i,j) = pow(ustar(i,j),3.0)/(HP*sqrt(cf(i,j)));
+    kin(i,j) = kn(i,j) = ustar(i,j)*ustar(i,j)/(ceg*sqrt(p->cmu)*sqrt(sqrt(cf(i,j))));
+    eps(i,j) = en(i,j) = ustar(i,j)*ustar(i,j)*ustar(i,j)/(HP*sqrt(cf(i,j)));
     }
 }
 
