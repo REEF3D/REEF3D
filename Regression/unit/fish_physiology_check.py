@@ -11,7 +11,7 @@
 #   * the glide by a drag law (C_glide); in 0.9 m/s the fish burst and glide, at a lower cost than steady swimming, and
 #     hold their station; a fish pressed against the net escapes (patch 0044)
 #   * the forces of the fish on the water (fish_forces.dat for X 340): they cancel for fish standing on the current, and
-#     the fish held by the net are a sink (patch 0045)
+#     the fish held by the net are a sink (patch 0045); the oxygen they take (fish_oxygen.dat for C 30, patch 0046)
 #   python3 fish_physiology_check.py        exit 1 on a failure
 # Architect: Hans Bihs
 import math, os, sys
@@ -148,6 +148,18 @@ with tempfile.TemporaryDirectory() as d:
 Fs, Fe = fres["strong"], fres["exhaust"]
 check(abs(Fs[0]) < 0.05 * Fs[2], "the forces on the water, 0.6 m/s standing: the sum %.2f N against a drag of %.1f N (they cancel)" % (Fs[0], Fs[2]))
 check(Fe[0] < -0.5 * Fe[3] and Fe[3] > 0.0, "... exhausted on the net in 0.95 m/s: a sink of %.1f N against the current (held %.1f N)" % (Fe[0], Fe[3]))
+
+# 8. the oxygen the fish take, for REEF3D (C 30, fish_oxygen.dat, patch 0046): the file holds MO2 times the mass, times
+# the fish per agent
+with tempfile.TemporaryDirectory() as d:
+    fp, fo = os.path.join(d, "f.dat"), os.path.join(d, "o.dat")
+    c = dict(base, T=60.0, flow={"type": "uniform", "u": [0.1, 0.0, 0.0]},
+             forces={"file": fp, "oxygen": fo, "t0": 30.0, "t1": 60.0, "rep": 10.0, "every": 5})
+    fish, rows = f3.run(c)
+    Ro = np.array(rows); Ro = Ro[(Ro[:, 0] > 30.0) & (Ro[:, 0] <= 60.0)]
+    mo = np.loadtxt(fo, comments="#")[:, 3].sum()
+    me = Ro[:, 13].mean() * 2.5 * len(fish) * 10.0 * 1.0e-6 / 3600.0
+check(abs(mo / me - 1.0) < 0.03, "the oxygen of the fish for REEF3D: %.4g kg/s in the file, %.4g from MO2 x 2.5 kg x 20 x 10 fish" % (mo, me))
 
 print("%d passed, %d failed" % (npass, nfail))
 sys.exit(1 if nfail else 0)

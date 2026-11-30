@@ -28,8 +28,8 @@ so that later runs read it with `file`. The depth comes from `depth` or `waves d
 - `fixed`: the body held fixed; `free`: in its motions from the model's mass, centre of gravity and inertia, the database
   and the line's `damping` and `drift_stiffness` entries (linearised moorings);
 - far field (default, one body): momentum balance on the Kochin function (Maruo, Newman), with the finite-depth group
-  velocity; near field (`drift_method near`): pressure integration (Pinkster), for several bodies; for free bodies only
-  the far field so far.
+  velocity; near field (`drift_method near`): pressure integration (Pinkster), per body (several bodies); it converges
+  slowly at sharp edges (bottom corners, heave plates) and near heave resonance, where its terms cancel.
 
 `slow_drift mean` applies the mean drift of all wave components in the time domain, `slow_drift newman` the slowly
 varying drift by Newman's approximation.
@@ -46,7 +46,7 @@ varying drift by Newman's approximation.
 
 ## Not yet
 
-- drift moments (yaw), the near field of free bodies, the full difference- and sum-frequency QTFs;
+- drift moments (yaw) and heave, roll, pitch drift; the full difference- and sum-frequency QTFs;
 - symmetry planes in the solver (meshes with ISX/ISY are mirrored to the full body);
 - bodies standing on the sea bed (their bottom open).
 

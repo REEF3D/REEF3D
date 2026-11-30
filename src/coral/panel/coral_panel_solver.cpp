@@ -34,6 +34,11 @@ namespace coral
 namespace
 {
     constexpr double pi = 3.14159265358979323846;
+    // a x b for complex vectors (Eigen's cross conjugates its result for complex scalars)
+    Eigen::Vector3cd ccross(const Eigen::Vector3cd &a, const Eigen::Vector3cd &b)
+    {
+        return Eigen::Vector3cd(a(1)*b(2) - a(2)*b(1), a(2)*b(0) - a(0)*b(2), a(0)*b(1) - a(1)*b(0));
+    }
 }
 
 panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m(mesh), o(opt)
@@ -62,8 +67,6 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
     o.ref.resize(nb, Vec3::Zero());
     if(o.drift > 0 && nb > 1 && o.drift_method == 0)
         o.drift_method = 1;
-    if(o.drift == 2 && o.drift_method != 0)
-        throw std::runtime_error("coral::panel_solver: the near-field drift of free bodies is not validated yet; use the far field (one body)");
     if(o.drift == 2 && ((int)o.mass.size() != nb || (int)o.cog.size() != nb || (int)o.inertia.size() != nb))
         throw std::runtime_error("coral::panel_solver: drift of free bodies needs mass, cog and inertia of each body");
     if((o.c_ext.size() && (o.c_ext.rows() != 6*nb || o.c_ext.cols() != 6*nb)) || (o.b_ext.size() && (o.b_ext.rows() != 6*nb || o.b_ext.cols() != 6*nb)))
@@ -416,7 +419,7 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
                 }
                 const Eigen::Vector3cd gI(I*kk*cb*phiI(i, j), I*kk*sb*phiI(i, j), kk*tz*phiI(i, j));
                 const Eigen::Vector3cd gt = gI + gv[(size_t)a*nh + j];
-                const Eigen::Vector3cd X = xt + al.cross(r.cast<cplx>());
+                const Eigen::Vector3cd X = xt + ccross(al, r.cast<cplx>());
                 const double v2 = gt.squaredNorm();
                 const cplx xd = X.dot(-I*omega*gt);        // X . conj(-i w grad phi) (dot conjugates the first)
                 const double sc = 0.25*o.rho*v2 + 0.5*o.rho*std::conj(xd).real();
@@ -448,13 +451,19 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
                 for(int b = 0; b < nb; ++b)
                 {
                     const Eigen::Vector3cd al = rao.block<3,1>(6*b + 3, j), f = F1.segment<3>(6*b);
-                    const Eigen::Vector3cd t = al.cross(f.conjugate());
+                    const Eigen::Vector3cd t = ccross(al, f.conjugate());
                     drift_near(2*b, j) += 0.5*t(0).real();
                     drift_near(2*b + 1, j) += 0.5*t(1).real();
                 }
             }
         }
     }
+    if(o.verbose && o.drift_method == 2)
+        for(int j = 0; j < nh; ++j)
+            for(int b = 0; b < nb; ++b)
+                std::cout << "CORAL panel: drift w " << omega << " heading " << j + 1 << " body " << b + 1 << ": far "
+                          << (nb == 1 ? drift_far(0, j) : 0.0) << " " << (nb == 1 ? drift_far(1, j) : 0.0) << ", near "
+                          << drift_near(2*b, j) << " " << drift_near(2*b + 1, j) << std::endl;
     // stored: far field for one body, else near field
     for(int j = 0; j < nh; ++j)
     {

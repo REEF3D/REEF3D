@@ -363,9 +363,40 @@ static void test_drift_free()
     s2.solve();
     check(std::fabs(s2.energy_balance[0]) < 2e-2 && std::abs(s2.rao(2,0)) > 0.5 && std::fabs(s2.drift_far(0,0) - s1.drift_far(0,0)) > 0.1*s1.drift_far(0,0),
           fmt("free body: energy balance %.1e with motions, drift %.1f against %.1f fixed", s2.energy_balance[0], s2.drift_far(0,0), s1.drift_far(0,0)));
-    bool thrown = false;
-    try {o.drift_method = 1; panel_solver s3(m, o);} catch(const std::exception &) {thrown = true;}
-    check(thrown, "near field of free bodies refused (not validated)");
+    // near field of a free body (smooth, hemisphere), and the rotation of a sphere about its centre: no change of the flow
+    panel_mesh h = panel_mesh::sphere(1.0, 0.0, 24, 8);
+    h.add_lid();
+    panel_options oh; oh.rho = 1000.0; oh.g = 9.81; oh.verbose = false; oh.ainf = false; oh.beta = {0.0}; oh.w = {3.5};
+    oh.drift = 2; oh.drift_method = 2;
+    oh.mass = {1000.0*h.hydrostatics(0).volume}; oh.cog = {Vec3(0.0, 0.0, -0.6)}; oh.inertia = {Mat3::Identity()*0.4*oh.mass[0]};
+    panel_solver s4(h, oh);
+    s4.solve();
+    const double en = std::fabs(s4.drift_near(0,0) - s4.drift_far(0,0))/s4.drift_far(0,0);
+    check(en < 0.08 && std::abs(s4.rao(4,0)) > 0.3, fmt("free hemisphere (surge, heave, pitch free): near field within %.3f of the far field", en));
+}
+
+// drift of a body rotating about the centre of a submerged sphere: the flow is that of the fixed sphere; with a mass
+// distribution that makes the sphere pitch strongly, both methods keep the fixed sphere's drift (this caught Eigen's
+// cross product, which conjugates complex results)
+static void test_drift_rotation()
+{
+    const panel_mesh m = panel_mesh::sphere(1.0, -1.5, 24, 12);
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.beta = {0.0}; o.w = {2.5};
+    o.ref = {Vec3(0.0, 0.0, -1.5)};
+    o.drift = 1; o.drift_method = 2;
+    panel_solver s0(m, o);
+    s0.solve();
+    // free in pitch and surge only, centre of gravity below the centre
+    o.drift = 2;
+    const double V = m.hydrostatics(0).volume;
+    o.mass = {1000.0*V}; o.cog = {Vec3(0.0, 0.0, -1.8)}; o.inertia = {Mat3::Identity()*20.0};
+    o.c_ext = MatX::Zero(6, 6);
+    for(int i : {1, 2, 3, 5}) o.c_ext(i, i) = 1e9;
+    panel_solver s1(m, o);
+    s1.solve();
+    const double ref = std::fabs(s0.drift_far(0,0)) + 1.0;
+    check(std::abs(s1.rao(4,0)) > 0.05 && std::fabs(s1.drift_near(0,0) - s1.drift_far(0,0)) < 0.1*std::max(std::fabs(s1.drift_far(0,0)), ref),
+          fmt("submerged sphere in surge and pitch: near %.2f, far %.2f N/m^2", s1.drift_near(0,0), s1.drift_far(0,0)));
 }
 
 // the drift in the time domain: mean of the components, Newman's approximation
@@ -417,6 +448,7 @@ int main()
     test_keyword();
     test_drift_fixed();
     test_drift_free();
+    test_drift_rotation();
     test_drift_time();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
