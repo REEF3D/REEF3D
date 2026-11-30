@@ -1,0 +1,18 @@
+{
+ "description": "3D current through a channel carrying a concentration (C 10 3, C 15 4; passive: C 1-4 = 0, filled with 1.0) with the oxygen taken by a few fish as its sink (C 30 0.0085, fish_oxygen.dat): point sinks spread with the Peskin kernel of the nets onto the cell centres, across the boundary of 2 ranks; single phase, laminar.",
+ "np": 2,
+ "steps": 30,
+ "files": [
+  "fish_oxygen.dat"
+ ],
+ "tags": [
+  "3d",
+  "fish",
+  "concentration",
+  "inflow",
+  "mpi"
+ ],
+ "covers": [
+  "concentration_io::source_ini, add_source (C 30): reading fish_oxygen.dat, the spreading, the sink in concentration_RK3"
+ ]
+}
