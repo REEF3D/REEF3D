@@ -51,6 +51,9 @@ Author: Hans Bihs
 #include"fluid_update_fsf_concentration.h"
 #include"fluid_update_rheology.h"
 #include"fluid_update_void.h"
+#include"interface_width.h"
+#include"heaviside.h"
+#include"cell_index.h"
 #include"pic.h"
 #include"heat.h"
 #include"concentration.h"
@@ -849,6 +852,18 @@ void momentum_rk::ls_rk_all(lexer *p, fdm *a, ghostcell *pgc, field &U, field &V
 
 void momentum_rk::levelset_transport(lexer *p, fdm *a, ghostcell *pgc, int s)
 {
+    // F 69: H(phi) at the start of the step, for the conservative transport of the local volume
+    // correction (levelset_volume_local)
+    if(p->F69>0 && p->G1==0 && s==0)
+    {
+        const int n = p->imax*p->jmax*p->kmax;
+        lvc_h.assign(n,0.0);
+        for(int i=-p->margin; i<p->knox+p->margin; ++i)
+        for(int j=(p->j_dir==1 ? -p->margin : 0); j<(p->j_dir==1 ? p->knoy+p->margin : 1); ++j)
+        for(int k=-p->margin; k<p->knoz+p->margin; ++k)
+        lvc_h[cell_index(p,i,j,k)] = heaviside(a->phi(i,j,k),interface_width(p,a->phi,i,j,k));
+    }
+
     const bool final = (s==stages-1);
     field4 &fout = final ? *ls : (s==0 ? *frk1 : *frk2);
 
@@ -910,12 +925,21 @@ void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool 
     const bool final = (s==stages-1);
     field4 &fout = final ? *ls : (s==0 ? *frk1 : *frk2);
 
+    // F 69: the change of the volume by the relaxation zones, the boundary values of phi and the level
+    // set inside the solids is no loss of the transport: it goes into the target of the local volume correction
+    if(final && p->F69>0 && p->G1==0)
+    levelset_h(p,fout,lvc_r0);
+
     pflow->phi_relax(p,pgc,fout);
 
     pgc->start4(p,fout,gcval_phi);
 
+
     // the level set inside the solids of the direct forcing from the fluid around (X 48 2)
     levelset_solid_extend(p,a,pgc,fout,gcval_phi);
+
+    if(final && p->F69>0 && p->G1==0)
+    levelset_h(p,fout,lvc_r1);
 
     // F44 iterations in the final stage, one less in the others (default 3 / 2)
     p->reini_iter = final ? p->F44 : MAX(p->F44-1,1);
@@ -923,9 +947,204 @@ void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool 
     p->reini_iter = iters;
     preini->start(a,p,fout,pgc,pflow);
     
+    // F 69: the local volume correction, after the reinitialisation of the step
+    if(final && p->F69>0 && p->G1==0 && !lvc_h.empty())
+    levelset_volume_local(p,a,pgc,fout);
+
     // volume correction once per time step (it also adds Qi*dt-Qo*dt to the target volume)
     if(final && picard)
     ppicard->correct_ls(p,a,pgc,fout);
+}
+
+// F 69: H(phi) of the cells of the grid (the fluid cells, 0 elsewhere)
+void momentum_rk::levelset_h(lexer *p, field &f, std::vector<double> &h)
+{
+    h.assign(p->imax*p->jmax*p->kmax,0.0);
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    h[cell_index(p,i,j,k)] = heaviside(f(i,j,k),interface_width(p,f,i,j,k));
+}
+
+// F 69: the water volume of a level set (as fluid_update_fsf: the fluid cells, not those of the solids of the direct forcing)
+double momentum_rk::levelset_volume(lexer *p, ghostcell *pgc, field &f)
+{
+    const int m = p->margin;
+    double v = 0.0;
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    if(p->flag4[cell_index(p,i,j,k)]>0 && p->flagsf4[cell_index(p,i,j,k)]>0)
+    v += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*heaviside(f(i,j,k),interface_width(p,f,i,j,k));
+    return pgc->globalsum(v);
+}
+
+// F 69: the water volume of the step from a conservative transport of H(phi) of the start of the step
+// (first-order upwind fluxes with the velocity of the transport, ls_vel; the faces to a non-fluid cell
+// with the velocity there, 0 at a wall, the in- and outflow with the ghost values of phi), and the
+// difference to the volume of the level set after the transport and the reinitialisation put back
+// where the surface is curved: phi += lambda w h in the cells of the interface band, w = min(|kappa| h, 1).
+// The level set loses its water at the tips of tongues, jets and breakers (|kappa| h >= 0.3: the defect
+// against the conservative transport of the dam break, validation CFD AMR speed/32); a flat surface
+// (w = 0) is not moved. lambda by three Newton steps on the volume; with |lambda| > 0.5 the step is not corrected
+void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field &f)
+{
+    const int m = p->margin;
+    const bool y = p->j_dir==1;
+    field &U = ls_vel(a,0), &V = ls_vel(a,1), &W = ls_vel(a,2);
+    // the fluid: not a solid of the direct forcing either (flagsf4, as the volume of fluid_update_fsf); the
+    // faces to such a cell closed (the level set there is extended from the fluid, not transported)
+    auto fluid = [&](int i, int j, int k) { const int q = cell_index(p,i,j,k); return p->flag4[q]>0 && p->flagsf4[q]>0; };
+    auto Hn = [&](int i, int j, int k) { return lvc_h[cell_index(p,i,j,k)]; };
+
+    // the cells next to an open boundary (a face to a cell outside the domain with a velocity: in- and
+    // outflow) and those the relaxation zones, the boundary values or the solids changed, and 4 cells
+    // around them, are left out of the defect and of the correction: the level set there follows the
+    // boundary values of the ghost cells (an outflow level drawn down, an inflow level) or the zones,
+    // which a conservative transport does not see
+    const int n = p->imax*p->jmax*p->kmax;
+    std::vector<char> ex(n,0);
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    {
+        auto out = [&](int ii, int jj, int kk) { return p->flag4[cell_index(p,ii,jj,kk)]<0; };
+        if((out(i-1,j,k) && fabs(U(i-1,j,k))>0.0) || (out(i+1,j,k) && fabs(U(i,j,k))>0.0)
+        || (out(i,j,k-1) && fabs(W(i,j,k-1))>0.0) || (out(i,j,k+1) && fabs(W(i,j,k))>0.0)
+        || (y && ((out(i,j-1,k) && fabs(V(i,j-1,k))>0.0) || (out(i,j+1,k) && fabs(V(i,j,k))>0.0))))
+        ex[cell_index(p,i,j,k)] = 1;
+
+        // the cells whose level set the relaxation zones, the boundary values or the solids changed in
+        // this step: the zones generate and absorb the waves there
+        const int q = cell_index(p,i,j,k);
+        if(!lvc_r0.empty() && !lvc_r1.empty() && fabs(lvc_r1[q]-lvc_r0[q])>1.0e-12)
+        ex[q] = 1;
+    }
+    for(int it=0; it<4; ++it)
+    {
+        std::vector<char> e2 = ex;
+        for(int i=0; i<p->knox; ++i)
+        for(int j=0; j<p->knoy; ++j)
+        for(int k=0; k<p->knoz; ++k)
+        {
+            const int q = cell_index(p,i,j,k);
+            if(ex[q])
+            continue;
+            bool nb = (i>0 && ex[cell_index(p,i-1,j,k)]) || (i<p->knox-1 && ex[cell_index(p,i+1,j,k)])
+                   || (k>0 && ex[cell_index(p,i,j,k-1)]) || (k<p->knoz-1 && ex[cell_index(p,i,j,k+1)]);
+            if(y)
+            nb = nb || (j>0 && ex[cell_index(p,i,j-1,k)]) || (j<p->knoy-1 && ex[cell_index(p,i,j+1,k)]);
+            if(nb)
+            e2[q] = 1;
+        }
+        ex.swap(e2);
+    }
+
+    // the target: the conservative transport of H(phi(n)), and the volume of the level set now, over the
+    // fluid cells away from the open boundaries
+    double Vt = 0.0, Vn = 0.0, Vr = 0.0;
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    {
+        if(!fluid(i,j,k) || ex[cell_index(p,i,j,k)])
+        continue;
+        // (a face to a cell of a solid of the direct forcing closed; to a cell outside the domain, the in-
+        // and outflow, with its ghost value)
+        auto up = [&](double u, double hl, double hr, bool open) { return open ? u*(u>0.0 ? hl : hr) : 0.0; };
+        auto op = [&](int ii, int jj, int kk)
+        {
+            if(ii<0 || ii>=p->knox || jj<0 || jj>=p->knoy || kk<0 || kk>=p->knoz)
+            return true;
+            return p->flagsf4[cell_index(p,ii,jj,kk)]>0;
+        };
+        double div = (up(U(i,j,k),Hn(i,j,k),Hn(i+1,j,k),op(i+1,j,k)) - up(U(i-1,j,k),Hn(i-1,j,k),Hn(i,j,k),op(i-1,j,k)))/p->DXN[i+m]
+                   + (up(W(i,j,k),Hn(i,j,k),Hn(i,j,k+1),op(i,j,k+1)) - up(W(i,j,k-1),Hn(i,j,k-1),Hn(i,j,k),op(i,j,k-1)))/p->DZN[k+m];
+        if(y)
+        div += (up(V(i,j,k),Hn(i,j,k),Hn(i,j+1,k),op(i,j+1,k)) - up(V(i,j-1,k),Hn(i,j-1,k),Hn(i,j,k),op(i,j-1,k)))/p->DYN[j+m];
+        Vt += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*(Hn(i,j,k) - p->dt*div);
+        Vn += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*heaviside(f(i,j,k),interface_width(p,f,i,j,k));
+        // the change by the relaxation zones, the boundary values and the solids
+        if(!lvc_r0.empty() && !lvc_r1.empty())
+        Vr += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*(lvc_r1[cell_index(p,i,j,k)] - lvc_r0[cell_index(p,i,j,k)]);
+    }
+    // the volume the step lost (over the cells away from the open boundaries), the change of the
+    // relaxation, the boundary values and the solids not counted
+    const double dVr = pgc->globalsum(Vr);
+    const double dVl = pgc->globalsum(Vt) - pgc->globalsum(Vn) + dVr;
+
+    // the weights: |kappa| h in the interface band
+    std::vector<double> wh(n,0.0);
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    {
+        if(!fluid(i,j,k) || ex[cell_index(p,i,j,k)])
+        continue;
+        const double eps = interface_width(p,f,i,j,k);
+        if(fabs(f(i,j,k))>=eps)
+        continue;
+        const double dx = p->DXN[i+m], dz = p->DZN[k+m], dy = p->DYN[j+m];
+        const double fx = (f(i+1,j,k)-f(i-1,j,k))/(2.0*dx), fz = (f(i,j,k+1)-f(i,j,k-1))/(2.0*dz);
+        const double fxx = (f(i+1,j,k)-2.0*f(i,j,k)+f(i-1,j,k))/(dx*dx), fzz = (f(i,j,k+1)-2.0*f(i,j,k)+f(i,j,k-1))/(dz*dz);
+        const double fxz = (f(i+1,j,k+1)-f(i+1,j,k-1)-f(i-1,j,k+1)+f(i-1,j,k-1))/(4.0*dx*dz);
+        double fy = 0.0, fyy = 0.0, fxy = 0.0, fyz = 0.0;
+        if(y)
+        {
+            fy = (f(i,j+1,k)-f(i,j-1,k))/(2.0*dy);
+            fyy = (f(i,j+1,k)-2.0*f(i,j,k)+f(i,j-1,k))/(dy*dy);
+            fxy = (f(i+1,j+1,k)-f(i+1,j-1,k)-f(i-1,j+1,k)+f(i-1,j-1,k))/(4.0*dx*dy);
+            fyz = (f(i,j+1,k+1)-f(i,j+1,k-1)-f(i,j-1,k+1)+f(i,j-1,k-1))/(4.0*dy*dz);
+        }
+        const double g2 = fx*fx + fy*fy + fz*fz;
+        if(g2<1.0e-12)
+        continue;
+        // the mean curvature (sum of the principal curvatures) of the level sets of phi
+        const double num = fxx*(fy*fy+fz*fz) + fyy*(fx*fx+fz*fz) + fzz*(fx*fx+fy*fy) - 2.0*(fx*fy*fxy + fx*fz*fxz + fy*fz*fyz);
+        const double h = y ? cbrt(dx*dy*dz) : sqrt(dx*dz);
+        const double kap = fabs(num)/pow(g2,1.5);
+        wh[cell_index(p,i,j,k)] = MIN(kap*h,1.0)*h;
+    }
+
+    // lambda: the volume of phi + lambda w h (all fluid cells) equal to its volume now plus the loss
+    const double Vt0 = levelset_volume(p,pgc,f) + dVl;
+    double lam = 0.0;
+    for(int it=0; it<3; ++it)
+    {
+        double Vl = 0.0, dV = 0.0;
+        for(int i=0; i<p->knox; ++i)
+        for(int j=0; j<p->knoy; ++j)
+        for(int k=0; k<p->knoz; ++k)
+        {
+            if(!fluid(i,j,k))
+            continue;
+            const double vol = p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m];
+            const double w = wh[cell_index(p,i,j,k)];
+            const double eps = interface_width(p,f,i,j,k);
+            const double ph = f(i,j,k) + lam*w;
+            Vl += vol*heaviside(ph,eps);
+            if(w>0.0)
+            dV += vol*w*heaviside_delta(ph,eps);
+        }
+        Vl = pgc->globalsum(Vl);
+        dV = pgc->globalsum(dV);
+        if(dV<=1.0e-30)
+        return;
+        lam += (Vt0-Vl)/dV;
+    }
+
+    // a lambda beyond 0.5: the loss cannot be put back where the surface is curved (a flat surface, waves:
+    // the defect is that of the upwind transport against the level set at the edge of the cells left out,
+    // not a loss at a tip); no correction in this step
+    if(fabs(lam)>0.5)
+    return;
+
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    f(i,j,k) += lam*wh[cell_index(p,i,j,k)];
+
+    pgc->start4(p,f,gcval_phi);
 }
 
 void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c, int s)
