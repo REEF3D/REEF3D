@@ -8,7 +8,8 @@
 // sphere-sphere and box-box collisions (linear and angular momentum), chain of touching spheres,
 // stack of 5 cubes at rest, tunnelling of fast small particles through a thin plate, initial overlap,
 // shape templates (volume, inertia, signed distance, quadrature), particles at rest on curved shapes,
-// torque-free rotation about the intermediate axis (energy and angular momentum).
+// torque-free rotation about the intermediate axis (energy and angular momentum), buoyancy quadrature
+// with wet fractions (submerged volume, righting moment, floating box at rest).
 //
 // Known failures are marked XFAIL with the work package of the DEM work plan that fixes them
 // (Dropbox Claude/dem_review/261129_REEF3D_DEM_workplan_handoff.md). They do not fail the test; a
@@ -388,6 +389,96 @@ static void test_shapes()
     }
 }
 
+static void test_wet_fraction()
+{
+    std::cout<<"buoyancy quadrature with wet fractions (box 0.2 x 0.2 x 0.1 m, quadrature 6, water level 0)"<<std::endl;
+    dem_core c;
+    material(c,900.0,0.5,0.0);
+    int s=box(c,0.2,0.2,0.1);
+    const dem_shape &S = c.shapes[s];
+
+    // submerged volume and its moment about the centre for the centre at zc and the orientation R
+    auto submerged = [&](const dem_mat &R, double zc, dem_vec &M)
+    {
+        double v=0.0, hz;
+        M.setZero();
+        for(size_t q=0; q<S.qp.size(); ++q)
+        {
+            dem_vec r = R*S.qp[q];
+            double w = S.wet_fraction(R,zc+r(2),0.0,hz)*S.qw[q];
+            v += w;
+            M += r.cross(w*dem_vec::UnitZ());
+        }
+        return v;
+    };
+
+    {
+        // upright: exact for any draft
+        double err=0.0;
+        dem_vec M;
+        for(double zc : {0.06,0.05,0.031,0.0123,0.0,-0.0077,-0.04,-0.05,-0.07})
+        {
+            double draft = std::max(0.0,std::min(0.1,0.05-zc));
+            err = std::max(err,std::fabs(submerged(dem_mat::Identity(),zc,M)-0.04*draft));
+        }
+        check(err<1.0e-15, "upright: submerged volume = waterplane area x draft for 9 drafts (error "+str(err,2)+" m3)");
+    }
+    {
+        // heel about y near the draft of rho = 900, against the submerged prism from a fine sampling of
+        // the cross-section; the point in/out test gives no or the wrong righting moment below 5 deg
+        double emax=0.0, vmax=0.0;
+        for(double deg : {1.0,2.0,5.0,10.0})
+        {
+            double th = deg*PI/180.0;
+            dem_mat R = Eigen::AngleAxisd(th,dem_vec::UnitY()).toRotationMatrix();
+            dem_vec M;
+            double zc = -0.04/cos(th);
+            double v = submerged(R,zc,M);
+
+            const int N=800;
+            double Vex=0.0, Mex=0.0, dV=0.2*0.1/double(N*N)*0.2;
+            for(int i=0; i<N; ++i)
+            for(int k=0; k<N; ++k)
+            {
+                dem_vec r = R*dem_vec(-0.1+(i+0.5)*0.2/N,0.0,-0.05+(k+0.5)*0.1/N);
+                if(zc+r(2)<0.0) {Vex += dV; Mex -= r(0)*dV;}
+            }
+            vmax = std::max(vmax,std::fabs(v/Vex-1.0));
+            emax = std::max(emax,std::fabs(M(1)/Mex-1.0));
+        }
+        check(vmax<0.01 && emax<0.1, "heel of 1, 2, 5, 10 deg: submerged volume within "+str(vmax,2)+" (0.01), righting moment within "+str(emax,2)+" (0.1) of the exact prism");
+    }
+    {
+        // free heave with the buoyancy of the adapter (fluid_nhflow) and a linear damping: the box comes
+        // to rest at the draft of 0.09 m
+        dem_core f;
+        material(f,900.0,0.5,0.0);
+        add(f,box(f,0.2,0.2,0.1),dem_vec(0.0,0.0,0.0));
+        f.initialize();
+        const dem_shape &Sf = f.shapes[0];
+        dem_body &B = f.bodies[0];
+        double zmin=1.0e9, zmax=-1.0e9;
+        for(int n=0; n<4000; ++n)
+        {
+            double hz;
+            B.F.setZero();
+            B.T.setZero();
+            for(size_t q=0; q<Sf.qp.size(); ++q)
+            {
+                dem_vec r = B.R*Sf.qp[q];
+                dem_vec Fq = -Sf.wet_fraction(B.R,B.x(2)+r(2),0.0,hz)*Sf.qw[q]*1000.0*f.gravity;
+                B.F += Fq;
+                B.T += r.cross(Fq);
+            }
+            B.K = 40.0;
+            B.Kr = 0.05;
+            f.step(5.0e-3,nullptr);
+            if(n>=3000) {zmin=std::min(zmin,B.x(2)); zmax=std::max(zmax,B.x(2));}
+        }
+        check(std::fabs(0.5*(zmin+zmax)+0.04)<1.0e-5 && zmax-zmin<1.0e-5, "floating box, rho = 900: centre at "+str(0.5*(zmin+zmax),6)+" m (-0.04), at rest within "+str((zmax-zmin)*1000.0,2)+" mm");
+    }
+}
+
 static void test_curved_rest()
 {
     std::cout<<"particles at rest on curved shapes"<<std::endl;
@@ -508,6 +599,7 @@ int main()
     test_tunnelling();
     test_overlap();
     test_shapes();
+    test_wet_fraction();
     test_curved_rest();
     test_free_rotation();
     test_curved_rolling();

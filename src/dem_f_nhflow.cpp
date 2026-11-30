@@ -146,8 +146,11 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             lift_sample(n,uat,&b[24]);
         }
 
-        // large particles (resolved or surface-piercing): ambient water level, avoids self-interaction
-        bool useRing = core.bodies[n].cpl.basemode==1 && ring[2*n+1]>0.5;
+        // resolved particles (large and fully submerged) force the fluid in their footprint: ambient
+        // water level from the ring, avoids self-interaction. A large surface-piercing particle is
+        // coupled one-way and does not disturb the water level, so it takes the local level at each
+        // quadrature point: it follows the slope of waves longer than itself and averages shorter ones
+        bool useRing = core.bodies[n].cpl.basemode==1 && B.mode==1 && ring[2*n+1]>0.5;
         double etaring = useRing ? ring[2*n]/ring[2*n+1] : 0.0;
 
         const dem_shape &S = core.shapes[B.shape];
@@ -159,30 +162,37 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             continue;
 
             double eta = useRing ? etaring : p->ccslipol4(d->WL,xq(0),xq(1)) + p->ccslipol4(d->bed,xq(0),xq(1));
-            if(xq(2)>=eta)
-            continue;
 
-            dem_vec F = -S.qw[q]*p->W1*g;
+            // the quadrature cell counts with its wet fraction: the submerged volume follows the water
+            // level continuously (a point in/out test moves it in steps of a layer of cells)
+            double hz;
+            double wet = S.wet_fraction(B.R,xq(2),eta,hz);
+            if(wet<=0.0)
+            continue;
+            double wq = wet*S.qw[q];
+
+            dem_vec F = -wq*p->W1*g;
             dem_vec T = r.cross(F);
             b[7]+=F(0); b[8]+=F(1); b[9]+=F(2);
             b[10]+=T(0); b[11]+=T(1); b[12]+=T(2);
-            b[13]+=S.qw[q];
+            b[13]+=wq;
 
-            // E 26: fluid velocity at the submerged quadrature points
+            // E 26: fluid velocity at the submerged quadrature points (at the centre of the wet part)
             if(multipoint==1 && !useRing)
             {
-                dem_vec uq(p->ccipol4V(d->U,d->WL,d->bed,xq(0),xq(1),xq(2)),
-                           p->j_dir==1 ? p->ccipol4V(d->V,d->WL,d->bed,xq(0),xq(1),xq(2)) : 0.0,
-                           p->ccipol4V(d->W,d->WL,d->bed,xq(0),xq(1),xq(2)));
+                double zs = xq(2) - 0.5*(1.0-wet)*hz;
+                dem_vec uq(p->ccipol4V(d->U,d->WL,d->bed,xq(0),xq(1),zs),
+                           p->j_dir==1 ? p->ccipol4V(d->V,d->WL,d->bed,xq(0),xq(1),zs) : 0.0,
+                           p->ccipol4V(d->W,d->WL,d->bed,xq(0),xq(1),zs));
                 dem_vec rq = p->j_dir==1 ? r : dem_vec(r(0),0.0,r(2));
                 dem_vec m = rq.cross(uq);
                 for(int c=0; c<3; ++c)
                 {
-                    b[14+c] += S.qw[q]*uq(c);
-                    b[18+c] += S.qw[q]*m(c);
-                    b[21+c] += S.qw[q]*rq(c);
+                    b[14+c] += wq*uq(c);
+                    b[18+c] += wq*m(c);
+                    b[21+c] += wq*rq(c);
                 }
-                b[17] += S.qw[q];
+                b[17] += wq;
             }
         }
     }
@@ -481,9 +491,12 @@ void dem_f::feedback_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             {
                 dem_vec xq = B.x + B.R*S.qp[q];
                 double eta = p->ccslipol4(d->WL,xq(0),xq(1)) + p->ccslipol4(d->bed,xq(0),xq(1));
-                if(xq(2)>=eta)
+                double hz;
+                double wet = S.wet_fraction(B.R,xq(2),eta,hz);
+                if(wet<=0.0)
                 continue;
-                double share = S.qw[q]/B.cpl.vsub;
+                xq(2) -= 0.5*(1.0-wet)*hz;
+                double share = wet*S.qw[q]/B.cpl.vsub;
                 dem_vec fq = share*B.cpl.Ffp;
                 double kq = share*kd[n];
                 peskin_spread(p,d,xq,[&](double wc, double vol)
