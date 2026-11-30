@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_dambreak_onestep",
+ "np": 1,
+ "steps": 80,
+ "ctrl_add": [
+  "F 69 1"
+ ],
+ "description": "cfd_2d_dambreak_onestep (two phases) with the local volume correction F 69 1 (validation CFD AMR speed/32).",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset"
+ ],
+ "covers": [
+  "momentum_rk::levelset_volume_local (F 69) with two phases"
+ ],
+ "architect": "Hans Bihs"
+}
