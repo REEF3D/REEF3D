@@ -51,7 +51,7 @@ Architect: Hans Bihs
 //                | box <Lx> <Ly> <draft> <nx> <ny> <nz>> [scale <s>] [rotz <deg>] [at <x y z>]
 //          frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [save <db>] [vtk <file>]
 //          [drift <fixed|free> [drift_method <far|near|both|control|all>] [drift_control <factor>]
-//                 [drift_stiffness <mode> <k>] [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>]]
+//                 [drift_stiffness <mode> <k>] [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>] [qtf]]
 //          (the mesh in the global frame at equilibrium, still water level z = 0; references default to the bodies'
 //          positions; lid: panels inside the waterlines against irregular frequencies; save writes the database
 //          in CORAL's format for 'file'; depth from 'depth' or 'waves depth', <= 0 infinite; drift: the mean drift
@@ -60,9 +60,12 @@ Architect: Hans Bihs
 //          'damping' entries and drift_stiffness (moorings, linear) in its motions; far field (momentum, one body,
 //          the default for one body), near field (pressure, each body) or control surface (momentum through a
 //          cylinder about each body, radius drift_control (1.2) times the body's; surge, sway and yaw; the default
-//          for several bodies))
-//        [slow_drift <mean|newman>] (the drift forces of the database in the time domain: the mean of all wave
-//        components, or the slowly varying force by Newman's approximation)
+//          for several bodies); qtf: the difference-frequency QTF of all frequency pairs (near field, surge and sway,
+//          without the second-order potential))
+//        [slow_drift <mean|newman|qtf|qtf_mean>] [drift_damping] (the drift forces of the database in the time
+//        domain: the mean of all wave components, the slowly varying force by Newman's approximation, by the full
+//        difference-frequency QTF, or by the QTF with its diagonal the database's mean drift; drift_damping: wave drift
+//        damping by Aranha's formula from D(w, beta) on the bodies' horizontal velocities)
 //   pto <name> (joint <joint> [rotational] | a <body> <x y z> b <body> <x y z>) [k <k>] [c <c>] [q0 <q>] [F0 <F>]
 //        [coulomb <Fc>] [v_eps <v>] [c_loss <c>] [coulomb_loss <Fc>] [F_max <F>] [P_max <P>]
 //        [stops <qmin> <qmax> <k_stop> [<c_stop>]] [latching <t_hold> <c_latch> [<k_latch>]] [declutching <t_hold>]

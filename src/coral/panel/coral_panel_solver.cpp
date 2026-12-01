@@ -472,7 +472,7 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
             energy_balance[j] = s2 > 0.0 ? (cross + s2)/s2 : 0.0;
         }
     }
-    if(o.drift_method == 1 || o.drift_method == 2 || o.drift_method == 4 || (o.drift_method == 0 && nb > 1))
+    if(o.drift_method == 1 || o.drift_method == 2 || o.drift_method == 4 || (o.drift_method == 0 && nb > 1) || o.qtf)
     {
         // velocities of the disturbance at the body centroids (fluid side)
         std::vector<int> bp;
@@ -538,6 +538,20 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
                     pwl(a, hh) += c4*st(j, hh)*gt;
             }
         }
+        const bool keep = o.qtf;
+        if(keep)
+        {
+            if(q_bp.empty())
+            {
+                q_bp = bp;
+                for(const auto &e : wl) {q_wlp.push_back(e.panel); q_dl.push_back(e.dl);}
+            }
+            q_v.emplace_back((size_t)nbp*nh);
+            q_X.emplace_back((size_t)nbp*nh);
+            q_z.push_back(Eigen::MatrixXcd::Zero(nw, nh));
+            q_al.push_back(Eigen::MatrixXcd::Zero(3*nb, nh));
+            q_F.push_back(Eigen::MatrixXcd::Zero(3*nb, nh));
+        }
         for(int j = 0; j < nh; ++j)
         {
             const double cb = std::cos(o.beta[j]), sb = std::sin(o.beta[j]);
@@ -558,6 +572,7 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
                 const Eigen::Vector3cd gI(I*kk*cb*phiI(i, j), I*kk*sb*phiI(i, j), kk*tz*phiI(i, j));
                 const Eigen::Vector3cd gt = gI + gv[(size_t)a*nh + j];
                 const Eigen::Vector3cd X = xt + ccross(al, r.cast<cplx>());
+                if(keep) {q_v.back()[(size_t)a*nh + j] = gt; q_X.back()[(size_t)a*nh + j] = X;}
                 const double v2 = gt.squaredNorm();
                 const cplx xd = X.dot(-I*omega*gt);        // X . conj(-i w grad phi) (dot conjugates the first)
                 const double sc = 0.25*o.rho*v2 + 0.5*o.rho*std::conj(xd).real();
@@ -576,6 +591,7 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
                 const Vec3 mid = x - o.ref[b];
                 const cplx X3 = xt(2) + (al(0)*mid(1) - al(1)*mid(0));
                 const cplx zr = I*omega/o.g*(pI + pwl(a, j)) - X3;
+                if(keep) q_z.back()(a, j) = zr;
                 const double nh2 = std::hypot(q.n(0), q.n(1));
                 drift_near(2*b, j) -= 0.25*o.rho*o.g*std::norm(zr)*q.n(0)/nh2*wl[a].dl;
                 drift_near(2*b + 1, j) -= 0.25*o.rho*o.g*std::norm(zr)*q.n(1)/nh2*wl[a].dl;
@@ -589,6 +605,7 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
                 for(int b = 0; b < nb; ++b)
                 {
                     const Eigen::Vector3cd al = rao.block<3,1>(6*b + 3, j), f = F1.segment<3>(6*b);
+                    if(keep) {q_al.back().block<3,1>(3*b, j) = al; q_F.back().block<3,1>(3*b, j) = f;}
                     const Eigen::Vector3cd t = ccross(al, f.conjugate());
                     drift_near(2*b, j) += 0.5*t(0).real();
                     drift_near(2*b + 1, j) += 0.5*t(1).real();
@@ -867,8 +884,58 @@ hydro_db panel_solver::solve()
             std::cout << "CORAL panel: w " << w[k] << " rad/s (" << k + 1 << "/" << w.size() << ") " << secs() << " s"
                       << std::endl;
     }
+    if(o.qtf)
+        build_qtf(db);
     db.check();
     return db;
+}
+
+void panel_solver::build_qtf(hydro_db &db) const
+{
+    const int n = (int)q_v.size(), nh = (int)o.beta.size(), nbp = (int)q_bp.size(), nw = (int)q_wlp.size();
+    if(n != db.nfreq())
+        return;
+    db.resize_qtf();
+    db.has_qtf = true;
+    const cplx I(0.0, 1.0);
+#pragma omp parallel for schedule(dynamic, 1)
+    for(int k = 0; k < n; ++k)
+        for(int l = 0; l <= k; ++l)
+            for(int j = 0; j < nh; ++j)
+            {
+                const double wk = db.w[k], wl_ = db.w[l];
+                Eigen::VectorXcd T = Eigen::VectorXcd::Zero(6*nb);
+                for(int a = 0; a < nbp; ++a)
+                {
+                    const panel &q = m.p[q_bp[a]];
+                    const Eigen::Vector3cd &vk = q_v[k][(size_t)a*nh + j], &vl = q_v[l][(size_t)a*nh + j];
+                    const Eigen::Vector3cd &Xk = q_X[k][(size_t)a*nh + j], &Xl = q_X[l][(size_t)a*nh + j];
+                    // Eigen's dot conjugates its first argument
+                    const cplx s = 0.25*o.rho*(vl.dot(vk) + (-I*wl_*vl).dot(Xk) + Xl.dot(-I*wk*vk));
+                    T(6*q.body) += s*q.n(0)*q.area;
+                    T(6*q.body + 1) += s*q.n(1)*q.area;
+                }
+                for(int a = 0; a < nw; ++a)
+                {
+                    const panel &q = m.p[q_wlp[a]];
+                    const double nh2 = std::hypot(q.n(0), q.n(1));
+                    const cplx s = -0.25*o.rho*o.g*q_z[k](a, j)*std::conj(q_z[l](a, j))*q_dl[a]/nh2;
+                    T(6*q.body) += s*q.n(0);
+                    T(6*q.body + 1) += s*q.n(1);
+                }
+                if(o.drift == 2)
+                    for(int b = 0; b < nb; ++b)
+                    {
+                        const Eigen::Vector3cd ak = q_al[k].block<3,1>(3*b, j), al = q_al[l].block<3,1>(3*b, j);
+                        const Eigen::Vector3cd Fk = q_F[k].block<3,1>(3*b, j), Fl = q_F[l].block<3,1>(3*b, j);
+                        const Eigen::Vector3cd t = 0.25*(ccross(ak, Fl.conjugate()) + ccross(al.conjugate(), Fk));
+                        T(6*b) += t(0);
+                        T(6*b + 1) += t(1);
+                    }
+                // exp(i w t), as the database
+                db.qtf_at(k, l, j) = T.conjugate();
+                db.qtf_at(l, k, j) = T;
+            }
 }
 
 }

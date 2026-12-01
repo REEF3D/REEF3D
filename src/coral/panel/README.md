@@ -17,8 +17,8 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 hydro <name> panel <mesh> [scale <s>] [rotz <deg>] [at <x y z>] [panel <mesh of the next body> ...] bodies <b1> [<b2> ...]
       frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [save <db>] [vtk <file>]
       [drift <fixed|free> [drift_method <far|near|both|control|all>] [drift_control <factor>] [drift_stiffness <mode> <k>]
-             [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>]]
-      [slow_drift <mean|newman>] [the hydro options]
+             [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>] [qtf]]
+      [slow_drift <mean|newman|qtf|qtf_mean>] [drift_damping] [the hydro options]
 ```
 
 `<mesh>` is a file (`.gdf`, `.dat`, `.stl`) or `sphere <R> <n> <m>`, `cylinder <R> <draft> <n> <m> <nr>`,
@@ -42,8 +42,14 @@ so that later runs read it with `file`. The depth comes from `depth` or `waves d
 WAMIT databases (`wamit <root>`) read the mean drift from `root.12d` (the diagonal of the difference-frequency QTF)
 when it is there.
 
+`qtf` adds the difference-frequency QTF of all pairs of the frequencies (surge and sway per body, heading pairs equal):
+Pinkster's near-field terms, the part quadratic in the first-order solution; its diagonal is the near-field mean drift.
+The second-order potential's part is not included (it grows with w1 - w2, validation 44).
+
 `slow_drift mean` applies the mean drift of all wave components in the time domain, `slow_drift newman` the slowly
-varying drift by Newman's approximation.
+varying drift by Newman's approximation, `slow_drift qtf` by the full QTF, `slow_drift qtf_mean` by the QTF with its
+diagonal shifted to the stored mean drift (far field or control surface). `drift_damping`: wave drift damping by
+Aranha's formula from D(w, beta).
 
 ## Accuracy and cost
 
@@ -62,8 +68,8 @@ varying drift by Newman's approximation.
 
 ## Not yet
 
-- heave, roll and pitch drift; the yaw moment in the far and near field (it comes from the control surface); the full
-  difference- and sum-frequency QTFs;
+- heave, roll and pitch drift and QTF; the yaw moment in the far and near field (it comes from the control surface);
+  the second-order potential (its part of the difference-frequency QTF, the sum-frequency QTF);
 - symmetry about x = 0 (only y = 0 is used; meshes with ISX/ISY are mirrored to the full body);
 - bodies standing on the sea bed (their bottom open).
 
