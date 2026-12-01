@@ -37,7 +37,7 @@ Author: Hans Bihs
 
 void dem_f::fluid_cfd(lexer *p, fdm *a, ghostcell *pgc)
 {
-    const int nv = 14 + nlift;      // 14-22: lift samples (E 32, E 33)
+    const int nv = 14 + nlift + nacc;      // 14-22: lift samples (E 32, E 33); 23-25 (u - v).grad u (E 22)
     vector<double> buf(nb*nv,0.0);
     dem_vec g(p->W20,p->W21,p->W22);
     bool dolift = liftmodel>0 || magnus>0;
@@ -95,7 +95,10 @@ void dem_f::fluid_cfd(lexer *p, fdm *a, ghostcell *pgc)
             b[6] = 1.0;
 
             if(dolift && B.mode==0)
-            lift_sample(n,uat,&b[14]);
+            lift_sample(n,uat,1.0e20,&b[14]);
+
+            if(fluidacc==1 && B.mode==0 && core.bodies[n].cpl.fluidcount>0)
+            acc_sample(n,uat,core.bodies[n].cpl.ufl,1.0e20,&b[14+nlift]);
         }
 
         if(B.mode==0)
@@ -144,6 +147,8 @@ void dem_f::fluid_cfd(lexer *p, fdm *a, ghostcell *pgc)
 
         if(dolift)
         lift_store(n,&b[14],cnt);
+
+        core.bodies[n].cpl.aconv = cnt>0 ? dem_vec(dem_vec(b[14+nlift],b[15+nlift],b[16+nlift])/double(cnt)) : dem_vec(dem_vec::Zero());
     }
 }
 
@@ -474,6 +479,36 @@ void dem_f::walls_cfd(lexer *p, fdm *a, ghostcell *pgc, double margin, vector<de
             {
                 dem_vec nrm = normal(xw);
                 push(n,q,xw - 0.5*phi*nrm,nrm,phi);
+            }
+        }
+
+        // deepest point of a curved or meshed shape against the wall (dem_shape::support), as for the
+        // wall planes: found with the wall normal at the centroid, once more with the normal at the
+        // point found, on the rank that owns the centroid
+        if(owns(p,B.x(0),B.x(1),B.x(2)))
+        {
+            dem_vec ys[2];
+            int fs[2];
+            int ns = S.support(-(B.R.transpose()*normal(B.x)),ys,fs);
+            if(ns>0)
+            {
+                dem_vec xm = dem_vec::Zero();
+                for(int q=0; q<ns; ++q)
+                xm += (B.x + B.R*ys[q])/double(ns);
+                ns = owns(p,xm(0),xm(1),xm(2)) ? S.support(-(B.R.transpose()*normal(xm)),ys,fs) : 0;
+            }
+            for(int q=0; q<ns; ++q)
+            {
+                dem_vec xw = B.x + B.R*ys[q];
+                if(!owns(p,xw(0),xw(1),xw(2)))
+                continue;
+
+                double phi = wallphi_cfd(p,a,xw(0),xw(1),xw(2));
+                if(phi<margin)
+                {
+                    dem_vec nrm = normal(xw);
+                    push(n,fs[q],xw - 0.5*phi*nrm,nrm,phi);
+                }
             }
         }
     }

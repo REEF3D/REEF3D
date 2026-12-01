@@ -305,7 +305,7 @@ void dem_core::narrow(int a, int b, double margin)
     double mu = 0.5*(mats[A.mat].friction + mats[B.mat].friction);
     double e  = 0.5*(mats[A.mat].restitution + mats[B.mat].restitution);
 
-    auto add = [&](int ca, int cb, int feature, const dem_vec &x, const dem_vec &n, double gap)
+    auto add = [&](int ca, int cb, int feature, const dem_vec &x, const dem_vec &n, double gap, bool keep=false)
     {
         dem_contact C;
         C.a = ca;
@@ -316,6 +316,7 @@ void dem_core::narrow(int a, int b, double margin)
         C.gap = gap;
         C.mu = mu;
         C.e = e;
+        C.keep = keep;
         contacts.push_back(C);
     };
 
@@ -363,6 +364,54 @@ void dem_core::narrow(int a, int b, double margin)
         return;
     }
 
+    // box - box: crossing edges. The nodes of an edge reach the other box only after the edges have
+    // passed each other by up to the node spacing. An edge pair is a contact when its closest points
+    // lie inside both edges and the direction between them, n = eA x eB, is one that both edges
+    // support: -n between the normals of the two faces of A's edge, n between those of B's edge
+    if(SA.type==DEM_BOX && SB.type==DEM_BOX)
+    {
+        double dlim = 0.5*std::min(SA.dim.minCoeff(),SB.dim.minCoeff());
+        for(int ea=0; ea<12; ++ea)
+        for(int eb=0; eb<12; ++eb)
+        {
+            // edge: along the axis k, at the signs s1, s2 of the half extents of the other two axes
+            int ka = ea/4, ia = (ka+1)%3, ja = (ka+2)%3;
+            int kb = eb/4, ib = (kb+1)%3, jb = (kb+2)%3;
+            double sa1 = (ea&1) ? 1.0 : -1.0, sa2 = (ea&2) ? 1.0 : -1.0;
+            double sb1 = (eb&1) ? 1.0 : -1.0, sb2 = (eb&2) ? 1.0 : -1.0;
+
+            dem_vec dA = A.R.col(ka), dB = B.R.col(kb);
+            dem_vec n = dA.cross(dB);
+            double nn = n.norm();
+            if(nn<1.0e-6)
+            continue;
+            n /= nn;
+
+            dem_vec fa1 = sa1*A.R.col(ia), fa2 = sa2*A.R.col(ja);
+            dem_vec fb1 = sb1*B.R.col(ib), fb2 = sb2*B.R.col(jb);
+            // n points from B to A
+            if(n.dot(fb1)<0.0 || n.dot(fb2)<0.0)
+            n = -n;
+            if(n.dot(fb1)<0.0 || n.dot(fb2)<0.0 || n.dot(fa1)>0.0 || n.dot(fa2)>0.0)
+            continue;
+
+            dem_vec cA = A.x + SA.dim(ia)*fa1 + SA.dim(ja)*fa2;
+            dem_vec cB = B.x + SB.dim(ib)*fb1 + SB.dim(jb)*fb2;
+            dem_vec w = cA - cB;
+            double bb = dA.dot(dB), dd = dA.dot(w), ee = dB.dot(w);
+            double den = 1.0 - bb*bb;
+            double sA = (bb*ee - dd)/den, sB = (ee - bb*dd)/den;
+            // inside both edges; the ends belong to the corners, which are nodes
+            if(fabs(sA)>=(1.0-1.0e-6)*SA.dim(ka) || fabs(sB)>=(1.0-1.0e-6)*SB.dim(kb))
+            continue;
+
+            dem_vec pA = cA + sA*dA, pB = cB + sB*dB;
+            double gap = n.dot(pA - pB);
+            if(gap<margin && gap>-dlim)
+            add(a,b,dem_shape::support_feature + 16 + 12*ea + eb,0.5*(pA+pB),n,gap,true);
+        }
+    }
+
     // general - general: surface nodes of one body against the level set of the other, both ways
     for(int side=0; side<2; ++side)
     {
@@ -387,6 +436,75 @@ void dem_core::narrow(int a, int b, double margin)
                 dem_vec n = Bl.R*Sl.sdf_grad(y);
                 dem_vec xw = Bn.x + Bn.R*Sn.nodes[q];
                 add(na,nb,int(q) | (side<<23),xw - 0.5*phi*n,n,phi);
+            }
+        }
+
+        // deepest point of a curved or meshed node body on the other body (dem_shape::support): where
+        // its surface is farthest against the normal of the level set. Started with the normal at the
+        // centroid of the node body and repeated with the normal at the point found; exact after one
+        // step on a flat face. Between the nodes the body would rest on two of them
+        dem_vec ys[2];
+        int fs[2];
+        if(trel.squaredNorm() <= (rlim+Sn.rbound)*(rlim+Sn.rbound))
+        {
+            // a line of support (cylinder on its side): on a curved body the deepest point lies between
+            // its ends (crossed cylinders); the level set is convex along the line for a convex body
+            auto linemin = [&]()
+            {
+                dem_vec y0 = trel + Rrel*ys[0], y1 = trel + Rrel*ys[1];
+                double lo=0.0, hi=1.0;
+                for(int it=0; it<24; ++it)
+                {
+                    double m1 = lo + (hi-lo)/3.0, m2 = hi - (hi-lo)/3.0;
+                    if(Sl.sdf(y0 + m1*(y1-y0)) < Sl.sdf(y0 + m2*(y1-y0)))
+                    hi = m2;
+                    else
+                    lo = m1;
+                }
+                return 0.5*(lo+hi);
+            };
+
+            dem_vec g = Sl.sdf_grad(trel);
+            int ns = 0;
+            double sm = 0.5;
+            for(int it=0; it<4; ++it)
+            {
+                ns = Sn.support(-(Rrel.transpose()*g),ys,fs);
+                if(ns==0)
+                break;
+                if(ns==2)
+                sm = linemin();
+                dem_vec ym = ns==2 ? dem_vec(trel + Rrel*(ys[0] + sm*(ys[1]-ys[0]))) : dem_vec(trel + Rrel*ys[0]);
+                dem_vec gn = Sl.sdf_grad(ym);
+                bool same = gn.dot(g)>1.0-1.0e-12;
+                g = gn;
+                if(same)
+                break;
+            }
+
+            if(ns==2)
+            {
+                dem_vec y0 = trel + Rrel*ys[0], y1 = trel + Rrel*ys[1];
+                dem_vec y = y0 + sm*(y1-y0);
+                double phi = Sl.sdf(y);
+                if(phi<margin && sm>1.0e-3 && sm<1.0-1.0e-3 && phi<std::min(Sl.sdf(y0),Sl.sdf(y1))-1.0e-9*Sn.rbound)
+                {
+                    dem_vec n = Bl.R*Sl.sdf_grad(y);
+                    dem_vec xw = Bn.x + Bn.R*(ys[0] + sm*(ys[1]-ys[0]));
+                    add(na,nb,dem_shape::support_feature + 2 + (side<<26),xw - 0.5*phi*n,n,phi,true);
+                }
+            }
+
+            for(int q=0; q<ns; ++q)
+            {
+                dem_vec y = trel + Rrel*ys[q];
+                double phi = Sl.sdf(y);
+                if(phi<margin)
+                {
+                    dem_vec n = Bl.R*Sl.sdf_grad(y);
+                    dem_vec xw = Bn.x + Bn.R*ys[q];
+                    add(na,nb,fs[q] + (side<<26),xw - 0.5*phi*n,n,phi,true);
+                }
             }
         }
     }
@@ -414,7 +532,7 @@ void dem_core::planes_contacts(double margin)
             double mu = 0.5*(mats[B.mat].friction + wallmat.friction);
             double e  = 0.5*(mats[B.mat].restitution + wallmat.restitution);
 
-            auto add = [&](int feature, const dem_vec &x, double gap)
+            auto add = [&](int feature, const dem_vec &x, double gap, bool keep=false)
             {
                 dem_contact C;
                 C.a = nb;
@@ -425,6 +543,7 @@ void dem_core::planes_contacts(double margin)
                 C.gap = gap;
                 C.mu = mu;
                 C.e = e;
+                C.keep = keep;
                 contacts.push_back(C);
             };
 
@@ -442,6 +561,19 @@ void dem_core::planes_contacts(double margin)
                 double gap = P.n.dot(xw) - P.d;
                 if(gap<margin)
                 add(q,xw - 0.5*gap*P.n,gap);
+            }
+
+            // deepest point of a curved or meshed shape: between the nodes the body would rest on two
+            // of them, like a polygon (a cylinder then rolls with half its acceleration)
+            dem_vec ys[2];
+            int fs[2];
+            int ns = S.support(-(B.R.transpose()*P.n),ys,fs);
+            for(int q=0; q<ns; ++q)
+            {
+                dem_vec xw = B.x + B.R*ys[q];
+                double gap = P.n.dot(xw) - P.d;
+                if(gap<margin)
+                add(fs[q],xw - 0.5*gap*P.n,gap,true);
             }
         }
     }
@@ -491,10 +623,17 @@ void dem_core::reduce()
     if(manifold<=0 || contacts.size()<2)
     return;
 
-    std::stable_sort(contacts.begin(),contacts.end(),[](const dem_contact &c1, const dem_contact &c2)
+    // one manifold per body pair: the nodes of A on B and the nodes of B on A are the two sides of the
+    // same contact patch (a = the node body, normals opposite). The pair is taken in the order of the
+    // body indices, the normals of the second side reversed for the clustering
+    auto lo = [](const dem_contact &c) {return c.b>=0 ? std::min(c.a,c.b) : c.a;};
+    auto hi = [](const dem_contact &c) {return c.b>=0 ? std::max(c.a,c.b) : c.b;};
+    auto pn = [](const dem_contact &c) {return (c.b>=0 && c.a>c.b) ? dem_vec(-c.n) : c.n;};
+
+    std::stable_sort(contacts.begin(),contacts.end(),[&](const dem_contact &c1, const dem_contact &c2)
     {
-        if(c1.a!=c2.a) return c1.a<c2.a;
-        return c1.b<c2.b;
+        if(lo(c1)!=lo(c2)) return lo(c1)<lo(c2);
+        return hi(c1)<hi(c2);
     });
 
     vector<dem_contact> out;
@@ -504,7 +643,7 @@ void dem_core::reduce()
     while(s<contacts.size())
     {
         size_t e=s;
-        while(e<contacts.size() && contacts[e].a==contacts[s].a && contacts[e].b==contacts[s].b)
+        while(e<contacts.size() && lo(contacts[e])==lo(contacts[s]) && hi(contacts[e])==hi(contacts[s]))
         ++e;
 
         if(int(e-s)<=manifold)
@@ -522,7 +661,7 @@ void dem_core::reduce()
         {
             int found=-1;
             for(size_t q=0; q<cn.size(); ++q)
-            if(cn[q].dot(contacts[c].n)>0.95)
+            if(cn[q].dot(pn(contacts[c]))>0.95)
             {
                 found=q;
                 break;
@@ -530,7 +669,7 @@ void dem_core::reduce()
             if(found<0)
             {
                 found=cn.size();
-                cn.push_back(contacts[c].n);
+                cn.push_back(pn(contacts[c]));
             }
             cl[c-s]=found;
         }
@@ -596,6 +735,11 @@ void dem_core::reduce()
             deep=c;
             if(std::find(sel.begin(),sel.end(),deep)==sel.end())
             sel.push_back(deep);
+
+            // support points stay
+            for(size_t c : mem)
+            if(contacts[c].keep && std::find(sel.begin(),sel.end(),c)==sel.end())
+            sel.push_back(c);
 
             for(size_t c : sel)
             out.push_back(contacts[c]);

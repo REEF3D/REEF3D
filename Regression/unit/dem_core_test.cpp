@@ -9,12 +9,12 @@
 // stack of 5 cubes at rest, tunnelling of fast small particles through a thin plate, initial overlap,
 // shape templates (volume, inertia, signed distance, quadrature), particles at rest on curved shapes,
 // torque-free rotation about the intermediate axis (energy and angular momentum), buoyancy quadrature
-// with wet fractions (submerged volume, righting moment, floating box at rest).
+// with wet fractions (submerged volume, righting moment, floating box at rest), rolling of a cylinder and of
+// an ellipsoid on the floor and of a cylinder on a box, crossed cylinders, edge-edge contact of boxes.
 //
 // Known failures are marked XFAIL with the work package of the DEM work plan that fixes them
 // (Dropbox Claude/dem_review/261129_REEF3D_DEM_workplan_handoff.md). They do not fail the test; a
 // known failure that passes (XPASS) does, so that the mark is removed with the fix:
-//   WP 6  rolling of a cylinder and of an ellipsoid (contacts of curved shapes), edge-edge contact of boxes
 //   WP 8  broad phase with one large particle among small ones
 #include"dem_core.h"
 #include<iostream>
@@ -520,7 +520,7 @@ static void test_curved_rolling()
         c.initialize();
         run(c,1.0e-3,1000);
         double a = c.bodies[0].v(0)/1.0, exact = 2.0/3.0*9.81*sin(th);
-        xfail(std::fabs(a/exact-1.0)<0.03, "cylinder r = 0.05, L = 0.2: a = "+str(a)+" m/s2 (2/3 g sin = "+str(exact)+", 3 %)", 6);
+        check(std::fabs(a/exact-1.0)<0.03 && std::fabs(c.bodies[0].x(2)-0.05)<1.0e-4, "cylinder r = 0.05, L = 0.2 on the floor: a = "+str(a)+" m/s2 (2/3 g sin = "+str(exact)+", 3 %)");
     }
     {
         // wheel-like ellipsoid of revolution about y: I = 2/5 m r^2, a = 5/7 g sin
@@ -532,7 +532,46 @@ static void test_curved_rolling()
         c.initialize();
         run(c,1.0e-3,1000);
         double a = c.bodies[0].v(0)/1.0, exact = 5.0/7.0*9.81*sin(th), y = c.bodies[0].x(1);
-        xfail(std::fabs(a/exact-1.0)<0.05 && std::fabs(y)<2.0e-3, "ellipsoid (0.05, 0.02, 0.05): a = "+str(a)+" m/s2 (5/7 g sin = "+str(exact)+", 5 %), sideways drift "+str(y*1000.0,3)+" mm (2 mm)", 6);
+        check(std::fabs(a/exact-1.0)<0.05 && std::fabs(y)<2.0e-3, "ellipsoid (0.05, 0.02, 0.05) on the floor: a = "+str(a)+" m/s2 (5/7 g sin = "+str(exact)+", 5 %), sideways drift "+str(y*1000.0,3)+" mm (2 mm)");
+    }
+    {
+        // the same cylinder on the top face of a fixed box (body - body contact)
+        dem_core c;
+        material(c,2650.0,0.6,0.0);
+        incline(c,th);
+        int sb=box(c,4.0,0.4,0.1), sc=cylinder(c,0.05,0.2);
+        dem_body &P = add(c,sb,dem_vec(1.5,0.0,-0.05));
+        P.fixed=true;
+        dem_body &B = add(c,sc,dem_vec(0.0,0.0,0.05));
+        B.q = dem_quat(Eigen::AngleAxisd(PI/2.0,dem_vec::UnitX()));
+        c.initialize();
+        run(c,1.0e-3,1000);
+        double a = c.bodies[1].v(0)/1.0, exact = 2.0/3.0*9.81*sin(th);
+        check(std::fabs(a/exact-1.0)<0.03 && std::fabs(c.bodies[1].x(2)-0.05)<1.0e-4, "cylinder on a fixed box: a = "+str(a)+" m/s2 (3 %), z = "+str(c.bodies[1].x(2),6)+" m (0.05)");
+    }
+    {
+        // crossed cylinders, no gravity: the upper one comes down at 0.2 m/s, e = 0. The contact is off
+        // its centre, so it tips; the distance of the two axes must not fall below r1 + r2
+        dem_core c;
+        material(c,2650.0,0.5,0.0);
+        c.gravity.setZero();
+        int sc=cylinder(c,0.05,0.3);
+        dem_body &A = add(c,sc,dem_vec(0.013,0.0,0.0));
+        A.fixed=true;
+        A.q = dem_quat(Eigen::AngleAxisd(PI/2.0,dem_vec::UnitY()));
+        dem_body &B = add(c,sc,dem_vec(0.0,0.009,0.105),dem_vec(0.0,0.0,-0.2));
+        B.q = dem_quat(Eigen::AngleAxisd(PI/2.0,dem_vec::UnitX()));
+        c.initialize();
+        double dmin=1.0e9;
+        for(int n=0; n<300; ++n)
+        {
+            c.step(1.0e-3,nullptr);
+            dem_vec dA = c.bodies[0].R.col(2), dB = c.bodies[1].R.col(2);
+            dem_vec nx = dA.cross(dB);
+            dmin = std::min(dmin,std::fabs((c.bodies[1].x-c.bodies[0].x).dot(nx))/nx.norm());
+        }
+        double pen = 0.1-dmin;
+        check(pen<2.0e-4 && pen>-1.0e-3, "crossed cylinders: the surfaces interpenetrate "+str(pen*1000.0,3)+" mm (0.2 mm)");
     }
 }
 
@@ -553,7 +592,7 @@ static void test_edge_edge()
     double zmin=1.0e9;
     for(int n=0; n<400; ++n) {c.step(1.0e-3,nullptr); zmin=std::min(zmin,c.bodies[1].x(2));}
     double pen = zc-zmin;
-    xfail(pen<0.5e-3, "the edges interpenetrate "+str(pen*1000.0,3)+" mm (0.5 mm)", 6);
+    check(pen<0.5e-3 && pen>-0.5e-3, "the edges interpenetrate "+str(pen*1000.0,3)+" mm (0.5 mm)");
 }
 
 static void test_broad_phase()

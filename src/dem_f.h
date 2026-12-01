@@ -236,7 +236,10 @@ private:
     // lift of unresolved particles (E 32, E 33, E 34): the samples of the flow at the particle
     // (vorticity, velocity at the top and bottom) and the lift force from them
     static const int nlift = 9;
-    void lift_sample(int, const std::function<dem_vec(const dem_vec&)>&, double*);
+    static const int nacc = 3;
+    dem_mat velgrad(int, const std::function<dem_vec(const dem_vec&)>&, double);
+    void acc_sample(int, const std::function<dem_vec(const dem_vec&)>&, const dem_vec&, double, double*);
+    void lift_sample(int, const std::function<dem_vec(const dem_vec&)>&, double, double*);
     void lift_store(int, const double*, int);
     dem_vec lift(int);
     double planephi(const dem_vec&, dem_vec&) const;

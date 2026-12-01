@@ -87,6 +87,14 @@ public:
     double sdf(const dem_vec &y) const;
     dem_vec sdf_grad(const dem_vec &y) const;
 
+    // support points of curved and meshed shapes: the points of the surface farthest along the direction
+    // d (body frame), i.e. the deepest points against a plane with the inward normal -d. Returns their
+    // number (0: none, the surface nodes carry the contact) with a feature number for each:
+    // cylinder: the two ends of the generator line (0 if d is along the axis: the rim nodes),
+    // ellipsoid: the analytic point, mesh: the vertex; sphere and box: none
+    int support(const dem_vec &d, dem_vec y[2], int feature[2]) const;
+    static const int support_feature = 1<<24;      // above the node features (node | side<<23)
+
     int type = DEM_SPHERE;
     dem_vec dim = dem_vec::Zero();      // sphere: (r,-,-) box: half extents, cylinder: (r,r,half length), ellipsoid: semi axes
 
@@ -153,6 +161,9 @@ struct dem_cpl
     // lift (E 32, E 33): fluid vorticity at the centroid, fluid velocity at the top and bottom of the
     // particle (along -g), and the lift force of the step (its reaction goes to the fluid)
     dem_vec wfl = dem_vec::Zero(), uT = dem_vec::Zero(), uB = dem_vec::Zero(), Flift = dem_vec::Zero();
+    // fluid acceleration (E 22): (u - v).grad u at the centroid, the part of Du/Dt that the change of the
+    // fluid velocity along the particle path does not contain
+    dem_vec aconv = dem_vec::Zero();
 };
 
 struct dem_body
@@ -225,6 +236,7 @@ struct dem_contact
     double Pp = 0.0;            // split-impulse normal pseudo impulse
     double un0 = 0.0;
     bool speculative = false;
+    bool keep = false;          // not removed by the manifold reduction (support points)
 };
 
 struct dem_plane

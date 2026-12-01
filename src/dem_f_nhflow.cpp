@@ -35,7 +35,7 @@ Author: Hans Bihs
 
 void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    const int nv = 24 + nlift;     // 0-13 the base sums; E 26: 14-16 sum qw u_q, 17 sum qw, 18-20 sum qw r x u_q, 21-23 sum qw r; 24-32 lift samples (E 32, E 33)
+    const int nv = 24 + nlift + nacc;     // 0-13 the base sums; E 26: 14-16 sum qw u_q, 17 sum qw, 18-20 sum qw r x u_q, 21-23 sum qw r; 24-32 lift samples (E 32, E 33); 33-35 (u - v).grad u (E 22)
     bool dolift = liftmodel>0 || magnus>0;
 
     // fluid velocity for the lift samples: zero inside the bed and the solids, and between the bed and
@@ -209,8 +209,14 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             b[5] = 1.0 - std::max(0.0,p->ccipol4V(ALPHAV,d->WL,d->bed,B.x(0),B.x(1),B.x(2)) - core.bodies[n].cpl.aself);
             b[6] = 1.0;
 
+            // water level above the particle: the velocity gradient is sampled in the water
+            double etac = p->ccslipol4(d->WL,B.x(0),B.x(1)) + p->ccslipol4(d->bed,B.x(0),B.x(1));
+
             if(dolift && !B.fixed && B.mode==0)
-            lift_sample(n,uat,&b[24]);
+            lift_sample(n,uat,etac,&b[24]);
+
+            if(fluidacc==1 && !B.fixed && B.mode==0 && core.bodies[n].cpl.fluidcount>0)
+            acc_sample(n,uat,core.bodies[n].cpl.ufl,etac,&b[24+nlift]);
         }
 
         // resolved particles (large and fully submerged) force the fluid in their footprint: ambient
@@ -291,6 +297,8 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
         if(dolift)
         lift_store(n,&b[24],cnt);
+
+        core.bodies[n].cpl.aconv = cnt>0 ? dem_vec(dem_vec(b[24+nlift],b[25+nlift],b[26+nlift])/double(cnt)) : dem_vec(dem_vec::Zero());
 
         // E 26: volume-averaged fluid velocity over the submerged part, and the moment of the
         // velocity variation over the particle (gives the drag torque of a non-uniform flow)
@@ -814,6 +822,36 @@ void dem_f::walls_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double margin, ve
             {
                 dem_vec nrm = normal(xw);
                 push(n,q,xw - 0.5*phi*nrm,nrm,phi);
+            }
+        }
+
+        // deepest point of a curved or meshed shape against the wall (dem_shape::support), as for the
+        // wall planes: found with the wall normal at the centroid, once more with the normal at the
+        // point found, on the rank that owns the centroid
+        if(owns(p,B.x(0),B.x(1),B.x(2)))
+        {
+            dem_vec ys[2];
+            int fs[2];
+            int ns = S.support(-(B.R.transpose()*normal(B.x)),ys,fs);
+            if(ns>0)
+            {
+                dem_vec xm = dem_vec::Zero();
+                for(int q=0; q<ns; ++q)
+                xm += (B.x + B.R*ys[q])/double(ns);
+                ns = owns(p,xm(0),xm(1),xm(2)) ? S.support(-(B.R.transpose()*normal(xm)),ys,fs) : 0;
+            }
+            for(int q=0; q<ns; ++q)
+            {
+                dem_vec xw = B.x + B.R*ys[q];
+                if(!owns(p,xw(0),xw(1),xw(2)))
+                continue;
+
+                double phi = wallphi_nhflow(p,d,xw(0),xw(1),xw(2));
+                if(phi<margin)
+                {
+                    dem_vec nrm = normal(xw);
+                    push(n,fs[q],xw - 0.5*phi*nrm,nrm,phi);
+                }
             }
         }
     }
