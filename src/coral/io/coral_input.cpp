@@ -1103,7 +1103,16 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                         if(mm=="far") po.drift_method = 0;
                         else if(mm=="near") po.drift_method = 1;
                         else if(mm=="both") po.drift_method = 2;
-                        else it.fail("drift_method far|near|both");
+                        else if(mm=="control") po.drift_method = 3;
+                        else if(mm=="all") po.drift_method = 4;
+                        else it.fail("drift_method far|near|both|control|all");
+                    }
+                    else if(map.size() > 1)
+                        po.drift_method = 3;            // several bodies: the control surface about each
+                    if(it.has("drift_control"))
+                    {
+                        po.drift_control = it.need("drift_control");
+                        if(po.drift_control <= 1.0) it.fail("drift_control: the factor must be > 1");
                     }
                     const int nd = 6*(int)map.size();
                     for(int i=0; i<(int)map.size(); ++i)

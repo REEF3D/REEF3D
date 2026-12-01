@@ -180,6 +180,19 @@ static void test_finite_depth()
         ft = std::max(ft, std::abs(G1 - G2) + (g1 - g2).norm() + (t1 - t2).norm());
     }
     check(ft < 1e-8, fmt("finite depth: tabulated remainder against the integral: %.1e", ft));
+    // tables up to R = h (the control surface) against John's series at 0.6 - 1.0 h
+    fd_green gl(K, h);
+    gl.tabulate(h);
+    double fl = 0.0;
+    for(int i = 0; i < 100; ++i)
+    {
+        const Vec3 x(h*(0.6 + 0.004*i), 0.0, -h*((i % 13) + 0.5)/13.0), xi(0.0, 0.0, -h*((i % 11) + 0.3)/11.0);
+        cplx G1, G2; Eigen::Vector3cd g1, g2;
+        g.branch = 2; g.eval(x, xi, G1, g1); g.branch = 0;
+        gl.eval(x, xi, G2, g2);
+        fl = std::max(fl, std::abs(G1 - G2) + (g1 - g2).norm());
+    }
+    check(fl < 1e-7, fmt("finite depth: tables up to R = h against John's series (R 0.6 - 1.0 h): %.1e", fl));
     check(std::fabs(g.k0*std::tanh(g.k0*h) - K) < 1e-14, "k0 tanh k0 h = K");
     // full G = wave part + 1/r + 1/r1 + 1/r2: the free-surface and bed conditions
     auto full = [&](const Vec3 &x, const Vec3 &xi, Eigen::Vector3cd &gr)
@@ -482,6 +495,43 @@ static void test_drift_time()
           "Newman: 2 (sum a |D|^1/2 cos)^2, its mean the mean drift (also for D < 0)");
 }
 
+// control surface: the momentum balance through a cylinder about each body. It does not depend on the radius, agrees
+// with the far field for one body, and for two bodies their sum is the far field of the pair; the yaw moment of an
+// axisymmetric body about its axis is zero (r x n has no z part on its surface)
+static void test_drift_control()
+{
+    panel_mesh m = panel_mesh::cylinder(1.0, 1.0, 24, 6, 4, true);
+    m.add_lid();
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.beta = {0.0}; o.w = {3.0};
+    o.drift = 2; o.drift_method = 4;
+    o.mass = {1000.0*m.hydrostatics(0).volume}; o.cog = {Vec3(0.0, 0.0, -0.7)}; o.inertia = {Mat3::Identity()*800.0};
+    panel_solver s1(m, o);
+    s1.solve();
+    o.drift_control = 2.0;
+    panel_solver s2(m, o);
+    s2.solve();
+    const double er = std::fabs(s2.drift_ctrl(0,0) - s1.drift_ctrl(0,0))/s1.drift_ctrl(0,0);
+    const double ef = std::fabs(s1.drift_ctrl(0,0) - s1.drift_far(0,0))/s1.drift_far(0,0);
+    check(er < 2e-3 && ef < 0.03, fmt("control surface, free cylinder: radius 1.2 against 2.0 %.1e, against the far field %.1e", er, ef));
+    // two fixed hemispheres side by side, heading 30 deg, finite depth
+    const panel_mesh h = panel_mesh::sphere(1.0, 0.0, 24, 8);
+    panel_mesh m2;
+    m2.append(h, 0, 1.0, 0.0, Vec3(0.0, 1.6, 0.0));
+    m2.append(h, 1, 1.0, 0.0, Vec3(0.5, -1.6, 0.0));
+    m2.add_lid();
+    panel_options o2; o2.rho = 1000.0; o2.g = 9.81; o2.verbose = false; o2.ainf = false; o2.depth = 6.0;
+    o2.beta = {M_PI/6}; o2.w = {2.5}; o2.ref = {Vec3(0.0, 1.6, 0.0), Vec3(0.5, -1.6, 0.0)};
+    o2.drift = 1; o2.drift_method = 4;
+    panel_solver s3(m2, o2);
+    s3.solve();
+    const double fx = s3.drift_ctrl(0,0) + s3.drift_ctrl(3,0), fy = s3.drift_ctrl(1,0) + s3.drift_ctrl(4,0);
+    const double fn = std::hypot(s3.drift_far(0,0), s3.drift_far(1,0));
+    const double e2 = std::hypot(fx - s3.drift_far(0,0), fy - s3.drift_far(1,0))/fn;
+    const double ey = std::max(std::fabs(s3.drift_ctrl(2,0)), std::fabs(s3.drift_ctrl(5,0)))/fn;
+    check(e2 < 0.03 && std::fabs(s3.drift_ctrl(1,0) - s3.drift_ctrl(4,0)) > 0.05*fn && ey < 0.02,
+          fmt("two hemispheres: the sum of the control surfaces against the far field of the pair %.1e; yaw about their axes %.1e of the force", e2, ey));
+}
+
 // WAMIT .12d: the diagonal of the difference-frequency QTF read as the mean drift, interpolated onto the frequencies of .1
 static void test_wamit_12d()
 {
@@ -527,6 +577,7 @@ int main()
     test_drift_rotation();
     test_drift_time();
     test_wamit_12d();
+    test_drift_control();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

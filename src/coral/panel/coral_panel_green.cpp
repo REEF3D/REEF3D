@@ -731,16 +731,18 @@ void fd_green::table2::eval(double x, double y, double out[3]) const
         }
 }
 
-void fd_green::tabulate()
+void fd_green::tabulate(double rmax)
 {
-    // R in [0, h/2], s in [-2h, 0], d in [-h, h]; spacing h/60, at most 0.15/k with the poles (their exp(k s), J0(k R))
+    // R in [0, rtab], s in [-2h, 0], d in [-h, h]; spacing h/60, at most 0.15/k with the poles (their exp(k s), J0(k R));
+    // rtab h/2 (John's series beyond), up to h for many evaluations at larger R (the control surface)
+    rtab = std::max(0.5*h, std::min(rmax, h));
     const double del = deep ? h/60.0 : std::min(h/60.0, 0.15/std::max(K, k0));
     const double y0s[3] = {-2.0*h, -2.0*h, -h}, y1s[3] = {0.0, 0.0, h};
     for(int t = 0; t < 3; ++t)
     {
         table2 &T = tables[t];
         T.dx = del;
-        T.nx = (int)std::ceil(0.5*h/del) + 3;
+        T.nx = (int)std::ceil(rtab/del) + 3;
         T.y0 = y0s[t] - 2.0*del;
         T.ny = (int)std::ceil((y1s[t] - y0s[t])/del) + 5;
         T.dy = del;
@@ -774,7 +776,7 @@ void fd_green::eval(const Vec3 &x, const Vec3 &xi, cplx &G, Eigen::Vector3cd &gG
     const double J0v = bessel_j0(k0*R);
     const double im = P0*J0v, imR = -P0*k0*bessel_j1(k0*R), imz = P0z*J0v, imt = P0t*J0v;
 
-    const bool john = branch == 2 || (branch == 0 && R > 0.5*h);
+    const bool john = branch == 2 || (branch == 0 && R > (tab ? rtab : 0.5*h));
     if(john)
     {
         const double Y0v = bessel_y0(k0*R);

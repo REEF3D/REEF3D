@@ -50,15 +50,17 @@ Architect: Hans Bihs
 //          panel <mesh.gdf | mesh.dat | mesh.stl | sphere <R> <n> <m> | cylinder <R> <draft> <n> <m> <nr>
 //                | box <Lx> <Ly> <draft> <nx> <ny> <nz>> [scale <s>] [rotz <deg>] [at <x y z>]
 //          frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [save <db>] [vtk <file>]
-//          [drift <fixed|free> [drift_method <far|near|both>] [drift_stiffness <mode> <k>]
-//                 [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>]]
+//          [drift <fixed|free> [drift_method <far|near|both|control|all>] [drift_control <factor>]
+//                 [drift_stiffness <mode> <k>] [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>]]
 //          (the mesh in the global frame at equilibrium, still water level z = 0; references default to the bodies'
 //          positions; lid: panels inside the waterlines against irregular frequencies; save writes the database
 //          in CORAL's format for 'file'; depth from 'depth' or 'waves depth', <= 0 infinite; drift: the mean drift
 //          forces in surge and sway, the body held fixed or free with its mass, cog and inertia from the model (or
 //          drift_mass: those of the whole system, inertia about its cog), the
 //          'damping' entries and drift_stiffness (moorings, linear) in its motions; far field (momentum, one body,
-//          the default) or near field (pressure, each body))
+//          the default for one body), near field (pressure, each body) or control surface (momentum through a
+//          cylinder about each body, radius drift_control (1.2) times the body's; surge, sway and yaw; the default
+//          for several bodies))
 //        [slow_drift <mean|newman>] (the drift forces of the database in the time domain: the mean of all wave
 //        components, or the slowly varying force by Newman's approximation)
 //   pto <name> (joint <joint> [rotational] | a <body> <x y z> b <body> <x y z>) [k <k>] [c <c>] [q0 <q>] [F0 <F>]
