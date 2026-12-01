@@ -621,12 +621,13 @@ void dem_f::set_loads(lexer *p, ghostcell *pgc)
                     B.T += B.K/(ec*core.bodies[n].cpl.vq)*core.bodies[n].cpl.Aq;
                 }
 
-                // added mass; the fluid acceleration terms use the local Eulerian acceleration, which
-                // contains the particle's self-induced flow, hence optional (E 22)
+                // added mass; the fluid acceleration terms use the local fluid acceleration, which
+                // contains the particle's self-induced flow, hence optional (E 22). Du/Dt is the change
+                // of the fluid velocity along the particle path plus (u - v).grad u (acc_sample)
                 B.madd = Ca*core.bodies[n].cpl.rhof*S.volume*fsub;
                 if(fluidacc==1 && core.bodies[n].cpl.ufl_valid && dt_old>0.0)
                 {
-                    dem_vec af = (core.bodies[n].cpl.ufl-core.bodies[n].cpl.ufl_old)/dt_old;
+                    dem_vec af = (core.bodies[n].cpl.ufl-core.bodies[n].cpl.ufl_old)/dt_old + core.bodies[n].cpl.aconv;
                     B.af = af;
                     B.F += core.bodies[n].cpl.rhof*S.volume*fsub*af;
                 }
@@ -725,24 +726,57 @@ void dem_f::drag(lexer *p, int n, double rho, double nu, double eps)
 //  E 32 1 and 2 are alternatives for the shear lift (2 for grains resting on or in a bed).
 // ---------------------------------------------------------------------------------------------
 
-void dem_f::lift_sample(int n, const std::function<dem_vec(const dem_vec&)> &uat, double *b)
+// velocity gradient of the fluid at the centroid, G(i,c) = du_i/dx_c, central differences over h = d/2.
+// zmax is the water level above the particle (NHFLOW; 1.0e20: none): the upper sample of the vertical
+// difference stays in the water, so a particle at the surface gets a one-sided difference
+dem_mat dem_f::velgrad(int n, const std::function<dem_vec(const dem_vec&)> &uat, double zmax)
+{
+    const dem_body &B = core.bodies[n];
+    // the interpolated field is piecewise linear, so the half diameter is small enough
+    double h = std::max(0.5*core.shapes[B.shape].deq,0.01*dxs);
+    dem_mat G = dem_mat::Zero();
+    for(int c=0; c<3; ++c)
+    {
+        if(c==1 && core.plane2D)
+        continue;
+        dem_vec e = dem_vec::Zero();
+        e(c) = h;
+        if(c==2 && B.x(2)+h>zmax)
+        {
+            double hp = std::max(zmax-B.x(2),0.0);
+            dem_vec ep = dem_vec::Zero();
+            ep(2) = hp;
+            G.col(c) = (uat(B.x + ep) - uat(B.x - e))/(hp + h);
+            continue;
+        }
+        G.col(c) = (uat(B.x + e) - uat(B.x - e))/(2.0*h);
+    }
+    return G;
+}
+
+// fluid acceleration (E 22): the particle sees du/dt = d/dt u(x_p(t)) = du/dt|x + v.grad u along its
+// path; the pressure gradient force and the added mass need Du/Dt = du/dt|x + u.grad u. The sample is
+// the difference (u - v).grad u (on the rank that owns the centroid). u is the fluid velocity the
+// particle saw at the last step: the particle velocity is that of the last DEM step, one fluid step
+// older than the flow field sampled now, and u_now - v would contain dt dv/dt (measured for floes in
+// waves: a mean force of -dt <du/dt du/dx> that takes away most of their drift)
+void dem_f::acc_sample(int n, const std::function<dem_vec(const dem_vec&)> &uat, const dem_vec &u, double zmax, double *b)
+{
+    dem_vec c = velgrad(n,uat,zmax)*(u - core.bodies[n].v);
+    if(core.plane2D)
+    c(1) = 0.0;
+    for(int q=0; q<3; ++q)
+    b[q] = c(q);
+}
+
+void dem_f::lift_sample(int n, const std::function<dem_vec(const dem_vec&)> &uat, double zmax, double *b)
 {
     const dem_body &B = core.bodies[n];
     double d = core.shapes[B.shape].deq;
 
     if(liftmodel==1 || magnus==1)
     {
-        // the interpolated field is piecewise linear, so the half diameter is small enough
-        double h = std::max(0.5*d,0.01*dxs);
-        dem_mat G = dem_mat::Zero();       // G(i,c) = du_i/dx_c
-        for(int c=0; c<3; ++c)
-        {
-            if(c==1 && core.plane2D)
-            continue;
-            dem_vec e = dem_vec::Zero();
-            e(c) = h;
-            G.col(c) = (uat(B.x + e) - uat(B.x - e))/(2.0*h);
-        }
+        dem_mat G = velgrad(n,uat,zmax);
         b[0] = G(2,1) - G(1,2);
         b[1] = G(0,2) - G(2,0);
         b[2] = G(1,0) - G(0,1);

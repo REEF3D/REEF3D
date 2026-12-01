@@ -39,7 +39,11 @@ public:
     virtual ~nhflow_filter();
 
     // Savitzky-Golay filter smooth f in place; iterations>1 applies the filter repeatedly
-    void filter_sg(lexer*, ghostcell*, slice& f);
+    // ext > 0 (a mesh refinement patch): the ext cells beyond the computed range on every side hold valid values
+    // (filled from the neighbour patch or the parent); every iteration filters them as well, as far as the window
+    // reaches, so that the cells of the patch see the filter of a uniform grid (the valid band shrinks by hw per
+    // iteration and must still cover the patch interior plus the reach of the derivatives taken afterwards)
+    void filter_sg(lexer*, ghostcell*, slice& f, int ext=0);
 
 private:
     void build_coeffs(lexer*);
