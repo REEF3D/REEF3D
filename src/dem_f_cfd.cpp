@@ -476,6 +476,36 @@ void dem_f::walls_cfd(lexer *p, fdm *a, ghostcell *pgc, double margin, vector<de
                 push(n,q,xw - 0.5*phi*nrm,nrm,phi);
             }
         }
+
+        // deepest point of a curved or meshed shape against the wall (dem_shape::support), as for the
+        // wall planes: found with the wall normal at the centroid, once more with the normal at the
+        // point found, on the rank that owns the centroid
+        if(owns(p,B.x(0),B.x(1),B.x(2)))
+        {
+            dem_vec ys[2];
+            int fs[2];
+            int ns = S.support(-(B.R.transpose()*normal(B.x)),ys,fs);
+            if(ns>0)
+            {
+                dem_vec xm = dem_vec::Zero();
+                for(int q=0; q<ns; ++q)
+                xm += (B.x + B.R*ys[q])/double(ns);
+                ns = owns(p,xm(0),xm(1),xm(2)) ? S.support(-(B.R.transpose()*normal(xm)),ys,fs) : 0;
+            }
+            for(int q=0; q<ns; ++q)
+            {
+                dem_vec xw = B.x + B.R*ys[q];
+                if(!owns(p,xw(0),xw(1),xw(2)))
+                continue;
+
+                double phi = wallphi_cfd(p,a,xw(0),xw(1),xw(2));
+                if(phi<margin)
+                {
+                    dem_vec nrm = normal(xw);
+                    push(n,fs[q],xw - 0.5*phi*nrm,nrm,phi);
+                }
+            }
+        }
     }
 
     route_walls(p,pgc,loc,cts);
