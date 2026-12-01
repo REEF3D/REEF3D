@@ -456,6 +456,19 @@ static void test_drift_rotation()
     const double ref = std::fabs(s0.drift_far(0,0)) + 1.0;
     check(std::abs(s1.rao(4,0)) > 0.05 && std::fabs(s1.drift_near(0,0) - s1.drift_far(0,0)) < 0.1*std::max(std::fabs(s1.drift_far(0,0)), ref),
           fmt("submerged sphere in surge and pitch: near %.2f, far %.2f N/m^2", s1.drift_near(0,0), s1.drift_far(0,0)));
+    // the pressure on a sphere passes through its centre: about the mean centre the moment is x_c x F, its mean
+    // 1/2 Re(xi x conj F1) with F1 the first-order fluid force (Newton: M x_g'' + the restraints c_ext xi)
+    const std::complex<double> I(0.0, 1.0);
+    const Eigen::Vector3cd xi = s1.rao.block<3,1>(0, 0), al = s1.rao.block<3,1>(3, 0);
+    const Eigen::Vector3cd rg(0.0, 0.0, -0.3);
+    const Eigen::Vector3cd xg = xi + Eigen::Vector3cd(al(1)*rg(2) - al(2)*rg(1), al(2)*rg(0) - al(0)*rg(2), al(0)*rg(1) - al(1)*rg(0));
+    Eigen::Vector3cd F1 = -2.5*2.5*o.mass[0]*xg;
+    for(int i = 0; i < 3; ++i) F1(i) += o.c_ext(i, i)*xi(i);
+    const Eigen::Vector3cd Fc = F1.conjugate();
+    const Eigen::Vector3d Me = 0.5*Eigen::Vector3cd(xi(1)*Fc(2) - xi(2)*Fc(1), xi(2)*Fc(0) - xi(0)*Fc(2), xi(0)*Fc(1) - xi(1)*Fc(0)).real();
+    const Eigen::Vector3d Mn = s1.drift_near.block<3,1>(3, 0);
+    check(std::fabs(Me(1)) > 1.0 && (Mn - Me).norm() < 0.03*std::fabs(Me(1)),
+          fmt("submerged sphere: near-field moment about the centre %.2f against 1/2 Re(xi x conj F1) %.2f N m/m^2", Mn(1), Me(1)));
 }
 
 // the drift in the time domain: mean of the components, Newman's approximation
