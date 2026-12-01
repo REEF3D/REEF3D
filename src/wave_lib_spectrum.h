@@ -45,6 +45,7 @@ public:
 	  double JONSWAP(lexer*, double);
     double Goda_JONSWAP(lexer*, double);
     double TMA(lexer*, double);
+    double TMA_shape(lexer*, double);
 	  double Torsethaugen(lexer*, double);
 	  double spectrum_file(lexer*, double);
 
@@ -89,6 +90,7 @@ public:
 
 private:
     double S,Sval,sigma,wD;
+    double tma_scale=-1.0;   // B 85 22: factor that gives the TMA spectrum the input Hs, m0 = Hs^2/16
     double wL0,k0,S0;
     double s_f,G_0;
     double beta_J;
