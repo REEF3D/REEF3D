@@ -1031,6 +1031,12 @@ void nhflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
     if(pp->A534==1)
     c->pmom = new nhflow_momentum_SI(pp,d,pgc,c->p6dof,c->pvrans,c->pdf,true);
     
+    // the filter of the sigma metrics (nhflow_sigma::sigma_update) takes the filled cells around the patch up to the
+    // margin: without them the cells beyond the computed range were 0 in its slices and the depth filter gave wrong
+    // curvatures (sigxx) in the three cells along every patch edge
+    if(c->pmom!=nullptr && c->lev>=1)
+    c->pmom->sigma_margin(pp->margin);
+    
     // pierced-column water level (X 13): on the patch too, local to it
     if(c->pmom!=nullptr && c->pmom->pfsfbody!=nullptr)
     c->pmom->pfsfbody->set_patch();

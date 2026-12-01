@@ -36,16 +36,33 @@ Author: Hans Bihs
 
 void nhflow_sigma::sigma_update(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL)
 {
+    // a mesh refinement patch (sgext > 0): eta and depth of the cells beyond the computed range as well (filled from the
+    // neighbour patch or the parent at the start of the stage); the filter takes them, as on a single grid
+    const int sge = MIN(sgext,p->margin);
+    
+    if(sge>0)
+    {
+    for(i=-sge; i<p->knox+sge; ++i)
+    for(j=(p->knoy>1 ? -sge : 0); j<(p->knoy>1 ? p->knoy+sge : p->knoy); ++j)
+    ef(i,j) = d->eta(i,j);
+    }
+    else
     SLICELOOP4
     ef(i,j) = d->eta(i,j);
     
     pgc->gcsl_start4(p,ef,1);
     
-    filter_sg(p,pgc,ef);
+    filter_sg(p,pgc,ef,sge);
     
     pgc->gcsl_start4(p,ef,1);
     
-    
+    if(sge>0)
+    {
+    for(i=-sge; i<p->knox+sge; ++i)
+    for(j=(p->knoy>1 ? -sge : 0); j<(p->knoy>1 ? p->knoy+sge : p->knoy); ++j)
+    df(i,j) = d->depth(i,j);
+    }
+    else
     SLICELOOP4
     df(i,j) = d->depth(i,j);
     
@@ -86,7 +103,7 @@ void nhflow_sigma::sigma_update(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL)
         dprev.assign(df.V,df.V+ns);
         dprev_bed = p->gcsldfbed4_count;
         
-        filter_sg(p,pgc,df);
+        filter_sg(p,pgc,df,sge);
     
         pgc->gcsl_start4(p,df,1);
         

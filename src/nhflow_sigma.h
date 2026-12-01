@@ -47,8 +47,13 @@ public:
     
     void omega_update(lexer*,fdm_nhf*,ghostcell*,slice&,double*,double*,double*);
     
+    // mesh refinement patch (nhflow_amr): the cells beyond the computed range of the grid hold the filled eta and depth
+    // up to this many cells (the margin), the filter slices take them (0: a single grid, the ghost cells from the
+    // boundary conditions and the partition exchange)
+    void sigma_margin(int m) { sgext = m; }
     
 private:
+    int sgext = 0;
     
     slice4 ef,df;
 
