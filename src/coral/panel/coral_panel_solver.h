@@ -48,6 +48,12 @@ Architect: Hans Bihs
 //     F = -(rho g/2) Cg/c [2 (2 pi/k)^(1/2) Re{A(beta) exp(i pi/4)} e_beta + int |A|^2 e_theta dtheta]
 //   near field: -1/4 rho g oint |zeta_r|^2 n dl + 1/4 rho int |grad phi|^2 n dS + 1/2 rho Re int (X . conj(-i w grad phi)) n dS
 //     + 1/2 Re(alpha x conj(F1)), F1 the first-order fluid force (= -w^2 M xi - the external loads), on each body.
+//   control surface (Ferreira & Lee 1994): the momentum balance of the fluid inside a fixed vertical cylinder about each
+//     body (radius drift_control times the body's largest horizontal radius, closed by a disk below the body or by
+//     the sea bed): F = int [1/4 rho |grad phi|^2 n - 1/2 rho Re(grad phi conj(dphi/dn))] dS - 1/4 rho g oint |zeta|^2 n dl,
+//     and the yaw moment with r x n, r x grad phi; per body (bodies outside each other's cylinder). The field there is
+//     smooth, so the integrals (Gauss-Legendre in z and r, trapezoidal in theta) converge fast; for one body it equals
+//     the far field to the accuracy of the quadrature.
 //
 // Symmetry: when the mesh is symmetric about y = 0 (every panel has its mirror image, e.g. a .gdf with ISY or the
 // shapes), only the half with y > 0 is solved, for the symmetric and the antisymmetric parts of every right-hand side
@@ -81,9 +87,11 @@ namespace coral
         bool verbose = true;
         bool symmetry = true;              // use a symmetry about y = 0 if the mesh has it
         // mean drift forces (surge, sway): 0 none, 1 the body held fixed, 2 the body free (motions from M, A, B, C, c_ext,
-        // b_ext); method 0 far field (momentum, one body), 1 near field (pressure), 2 both (the far field stored)
+        // b_ext); method 0 far field (momentum, one body), 1 near field (pressure), 2 both (the far field stored),
+        // 3 control surface (surge, sway, yaw per body), 4 all three (the control surface stored)
         int drift = 0;
         int drift_method = 0;
+        double drift_control = 1.2;        // radius of the control cylinder / the body's largest horizontal radius
         std::vector<double> mass;          // per body [kg]
         std::vector<Vec3> cog;             // per body, global
         std::vector<Mat3> inertia;         // per body, about the cog, global axes
@@ -105,6 +113,7 @@ namespace coral
         // drift at the last frequency: far and near field (surge, sway per heading, body 1 for the far field), the
         // motions per heading, and the energy balance of the far field (P_cross + P_scattered)/P_scattered
         Eigen::MatrixXd drift_far, drift_near;
+        Eigen::MatrixXd drift_ctrl;        // control surface: surge, sway, yaw (about the reference point) per body
         Eigen::MatrixXcd rao;
         std::vector<double> energy_balance;
 

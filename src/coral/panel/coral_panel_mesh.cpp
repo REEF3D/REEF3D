@@ -458,7 +458,11 @@ int panel_mesh::add_lid(double z, double h)
                     in = !in;
             return in;
         };
-        const int nx = std::max(1, (int)std::ceil((x1 - x0)/hc)), ny = std::max(1, (int)std::ceil((y1 - y0)/hc));
+        const int nx = std::max(1, (int)std::ceil((x1 - x0)/hc));
+        int ny = std::max(1, (int)std::ceil((y1 - y0)/hc));
+        // a waterline symmetric about y = 0: an even number of rows, so that no lid panel lies across y = 0 and the
+        // solver can use the symmetry
+        if(std::fabs(y0 + y1) < 1e-9*(y1 - y0) && ny % 2) ++ny;
         const double dx = (x1 - x0)/nx, dy = (y1 - y0)/ny;
         const double zl = z < 0.0 ? z : -0.1*hc;
         // cells inside, cut to the waterline approximately: corners outside moved towards the cell centre until inside

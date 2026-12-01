@@ -245,7 +245,12 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
     if(fd)
     {
         fg = std::make_unique<fd_green>(K, o.depth);
-        if(N > 300) fg->tabulate();
+        // the control surface: many field points, at distances up to its radius plus the extent of the mesh
+        double ext = 0.0, x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
+        for(const panel &q : m.p) {x0 = std::min(x0, q.c(0)); x1 = std::max(x1, q.c(0)); y0 = std::min(y0, q.c(1)); y1 = std::max(y1, q.c(1));}
+        if(N > 0) ext = std::hypot(x1 - x0, y1 - y0);
+        if(o.drift_method >= 3) fg->tabulate((1.0 + 0.5*o.drift_control)*ext + 1e-6*o.depth);
+        else if(N > 300) fg->tabulate();
     }
     const double kw = fd ? fg->k0 : K;      // wave number
     const int nrow = (int)rows.size();
@@ -430,7 +435,7 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
     drift_far = Eigen::MatrixXd::Zero(2, nh);
     drift_near = Eigen::MatrixXd::Zero(2*nb, nh);
     energy_balance.assign(nh, 0.0);
-    if(o.drift_method != 1)
+    if(o.drift_method == 0 || o.drift_method == 2 || o.drift_method == 4)
     {
         const int nt = 360;
         const cplx pref = omega*C0f/(2.0*o.g)*std::sqrt(2.0/(pi*kk))*std::exp(-I*0.25*pi);
@@ -467,7 +472,7 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
             energy_balance[j] = s2 > 0.0 ? (cross + s2)/s2 : 0.0;
         }
     }
-    if(o.drift_method != 0 || nb > 1)
+    if(o.drift_method == 1 || o.drift_method == 2 || o.drift_method == 4 || (o.drift_method == 0 && nb > 1))
     {
         // velocities of the disturbance at the body centroids (fluid side)
         std::vector<int> bp;
@@ -591,17 +596,180 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
             }
         }
     }
-    if(o.verbose && o.drift_method == 2)
+    // control surface (Ferreira & Lee 1994; momentum balance of the fluid between the body and a fixed surface S_C):
+    // per body a vertical cylinder of radius R about the body, closed by a disk below it (or by the sea bed),
+    //   F = int_SC [1/4 rho |grad phi|^2 n - 1/2 rho Re(grad phi conj(dphi/dn))] dS - 1/4 rho g oint |zeta|^2 n dl,
+    // the yaw moment about the reference point likewise with r x n and r x grad phi; phi the total first-order potential
+    // (incident, diffraction, radiation with the motions), n out of the volume about the body
+    drift_ctrl = Eigen::MatrixXd::Zero(3*nb, nh);
+    if(o.drift_method >= 3)
+    {
+        static const double gx[4] = {-0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526};
+        static const double gw[4] = {0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.3478548451374538};
+        auto gauss = [&](double a, double b, double dmax, std::vector<double> &x, std::vector<double> &wq)
+        {
+            const int ns = std::max(1, (int)std::ceil((b - a)/dmax));
+            const double hs = (b - a)/ns;
+            for(int s = 0; s < ns; ++s)
+                for(int q = 0; q < 4; ++q)
+                {
+                    x.push_back(a + hs*(s + 0.5*(gx[q] + 1.0)));
+                    wq.push_back(0.5*hs*gw[q]);
+                }
+        };
+        const double lam = 2.0*pi/kk;
+        for(int b = 0; b < nb; ++b)
+        {
+            // the body's extent
+            double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300, zmin = 0.0;
+            for(const panel &q : m.p)
+                if(q.body == b && !q.lid)
+                    for(int e = 0; e < q.nv; ++e)
+                    {
+                        x0 = std::min(x0, q.v[e](0)); x1 = std::max(x1, q.v[e](0));
+                        y0 = std::min(y0, q.v[e](1)); y1 = std::max(y1, q.v[e](1));
+                        zmin = std::min(zmin, q.v[e](2));
+                    }
+            const double cx = 0.5*(x0 + x1), cy = 0.5*(y0 + y1);
+            double rmax = 0.0;
+            for(const panel &q : m.p)
+                if(q.body == b && !q.lid)
+                    for(int e = 0; e < q.nv; ++e)
+                        rmax = std::max(rmax, std::hypot(q.v[e](0) - cx, q.v[e](1) - cy));
+            const double R = o.drift_control*rmax, mg = R - rmax;
+            double zb = zmin - mg;
+            const bool bed = fd && zb <= -h;
+            if(bed) zb = -h;
+            for(const panel &q : m.p)
+                if(q.body != b)
+                    for(int e = 0; e < q.nv; ++e)
+                        if(std::hypot(q.v[e](0) - cx, q.v[e](1) - cy) < R && q.v[e](2) > zb)
+                            throw std::runtime_error("coral::panel_solver: the control surface of body " + std::to_string(b + 1)
+                                + " (radius " + std::to_string(R) + " m) reaches body " + std::to_string(q.body + 1)
+                                + "; a smaller drift_control factor, or drift_method near");
+            // the points: wall (theta, z), disk (theta, r), waterline (theta); weights include the surface element
+            const double ds = std::min(0.5*mg, lam/8.0);
+            const int nt = std::max(32, 4*(int)std::ceil(2.0*pi*R/ds/4.0));
+            const bool deep = kk*(-zb) > 3.0;
+            const int ntd = deep ? std::max(32, 4*(int)std::ceil(2.0*pi*R/(0.5*mg)/4.0)) : nt;
+            std::vector<double> zq, wz, rq, wr;
+            gauss(zb, 0.0, std::min(mg, 2.0/kk), zq, wz);
+            if(!bed) gauss(0.0, R, deep ? mg : std::min(mg, 2.0*ds), rq, wr);
+            struct cpt {Vec3 x, n; double w; int kind;};     // kind 0 wall or disk, 1 waterline
+            std::vector<cpt> pts;
+            for(int t = 0; t < nt; ++t)
+            {
+                const double th = 2.0*pi*(t + 0.5)/nt, ct_ = std::cos(th), st_ = std::sin(th);
+                const Vec3 nn(ct_, st_, 0.0);
+                for(size_t a = 0; a < zq.size(); ++a)
+                    pts.push_back({Vec3(cx + R*ct_, cy + R*st_, zq[a]), nn, 2.0*pi/nt*R*wz[a], 0});
+                pts.push_back({Vec3(cx + R*ct_, cy + R*st_, 0.0), nn, 2.0*pi/nt*R, 1});
+            }
+            // the disk in rings, the number of points on each in proportion to its radius
+            for(size_t a = 0; a < rq.size(); ++a)
+            {
+                const int nr_ = std::max(8, (int)std::ceil(ntd*rq[a]/R));
+                for(int t = 0; t < nr_; ++t)
+                {
+                    const double th = 2.0*pi*(t + 0.5)/nr_;
+                    pts.push_back({Vec3(cx + rq[a]*std::cos(th), cy + rq[a]*std::sin(th), zb), Vec3(0.0, 0.0, -1.0),
+                                   2.0*pi/nr_*rq[a]*wr[a], 0});
+                }
+            }
+            const int np_ = (int)pts.size();
+            std::vector<cplx> pv((size_t)np_*nh);
+            std::vector<Eigen::Vector3cd> gvv((size_t)np_*nh);
+#pragma omp parallel for schedule(dynamic, 8)
+            for(int a = 0; a < np_; ++a)
+            {
+                const Vec3 &x = pts[a].x;
+                const Vec3 xm(x(0), x(1), -x(2)), xb(x(0), x(1), -2.0*h - x(2));
+                std::vector<cplx> p0(nh, 0.0);
+                std::vector<Eigen::Vector3cd> g0(nh, Eigen::Vector3cd::Zero());
+                for(int j = 0; j < N; ++j)
+                {
+                    const panel &q = m.p[j];
+                    double s1, s2, s3 = 0.0; Vec3 g1, g2, g3 = Vec3::Zero();
+                    rankine_panel(q, x, false, s1, g1);
+                    rankine_panel(q, xm, false, s2, g2);
+                    g2(2) = -g2(2);
+                    if(fd) {rankine_panel(q, xb, false, s3, g3); g3(2) = -g3(2);}
+                    cplx G; Eigen::Vector3cd gW;
+                    if(fd) fg->eval(x, q.c, G, gW);
+                    else wave_inf(K, x, q.c, G, gW);
+                    const cplx pt = s1 + s2 + s3 + q.area*G;
+                    const Eigen::Vector3cd gt = (g1 + g2 + g3).cast<cplx>() + q.area*gW;
+                    for(int hh = 0; hh < nh; ++hh)
+                    {
+                        p0[hh] += c4*st(j, hh)*pt;
+                        g0[hh] += c4*st(j, hh)*gt;
+                    }
+                }
+                for(int hh = 0; hh < nh; ++hh)
+                {
+                    const double cb = std::cos(o.beta[hh]), sb = std::sin(o.beta[hh]);
+                    double tz = 1.0;
+                    if(fd)
+                    {
+                        const double e1 = std::exp(-2.0*kk*(x(2) + h));
+                        tz = (1.0 - e1)/(1.0 + e1);
+                    }
+                    const cplx pI = -I*o.g/omega*fz(x(2))*std::exp(I*kk*(x(0)*cb + x(1)*sb));
+                    pv[(size_t)a*nh + hh] = p0[hh] + pI;
+                    gvv[(size_t)a*nh + hh] = g0[hh] + Eigen::Vector3cd(I*kk*cb*pI, I*kk*sb*pI, kk*tz*pI);
+                }
+            }
+            const Vec3 &rf = o.ref[b];
+            for(int a = 0; a < np_; ++a)
+            {
+                const cpt &c = pts[a];
+                const double rxn = (c.x(0) - rf(0))*c.n(1) - (c.x(1) - rf(1))*c.n(0);
+                for(int hh = 0; hh < nh; ++hh)
+                {
+                    if(c.kind == 1)
+                    {
+                        const double z2 = std::norm(I*omega/o.g*pv[(size_t)a*nh + hh]);
+                        drift_ctrl(3*b, hh) -= 0.25*o.rho*o.g*z2*c.n(0)*c.w;
+                        drift_ctrl(3*b + 1, hh) -= 0.25*o.rho*o.g*z2*c.n(1)*c.w;
+                        drift_ctrl(3*b + 2, hh) -= 0.25*o.rho*o.g*z2*rxn*c.w;
+                        continue;
+                    }
+                    const Eigen::Vector3cd &v = gvv[(size_t)a*nh + hh];
+                    const cplx vn = v(0)*c.n(0) + v(1)*c.n(1) + v(2)*c.n(2);
+                    const double sc = 0.25*o.rho*v.squaredNorm();
+                    const cplx rv = (c.x(0) - rf(0))*v(1) - (c.x(1) - rf(1))*v(0);
+                    drift_ctrl(3*b, hh) += c.w*(sc*c.n(0) - 0.5*o.rho*(v(0)*std::conj(vn)).real());
+                    drift_ctrl(3*b + 1, hh) += c.w*(sc*c.n(1) - 0.5*o.rho*(v(1)*std::conj(vn)).real());
+                    drift_ctrl(3*b + 2, hh) += c.w*(sc*rxn - 0.5*o.rho*(rv*std::conj(vn)).real());
+                }
+            }
+        }
+    }
+    if(o.verbose && o.drift_method >= 2)
         for(int j = 0; j < nh; ++j)
             for(int b = 0; b < nb; ++b)
-                std::cout << "CORAL panel: drift w " << omega << " heading " << j + 1 << " body " << b + 1 << ": far "
-                          << (nb == 1 ? drift_far(0, j) : 0.0) << " " << (nb == 1 ? drift_far(1, j) : 0.0) << ", near "
-                          << drift_near(2*b, j) << " " << drift_near(2*b + 1, j) << std::endl;
-    // stored: far field for one body, else near field
+            {
+                std::cout << "CORAL panel: drift w " << omega << " heading " << j + 1 << " body " << b + 1 << ":";
+                if(o.drift_method != 3)
+                    std::cout << " far " << (nb == 1 ? drift_far(0, j) : 0.0) << " " << (nb == 1 ? drift_far(1, j) : 0.0)
+                              << ", near " << drift_near(2*b, j) << " " << drift_near(2*b + 1, j);
+                if(o.drift_method >= 3)
+                    std::cout << (o.drift_method == 4 ? "," : "") << " control " << drift_ctrl(3*b, j) << " "
+                              << drift_ctrl(3*b + 1, j) << " " << drift_ctrl(3*b + 2, j);
+                std::cout << std::endl;
+            }
+    // stored: the control surface if computed, else the far field for one body, else the near field
     for(int j = 0; j < nh; ++j)
     {
         db.D[k][j].setZero();
-        if(o.drift_method != 1 && nb == 1)
+        if(o.drift_method >= 3)
+            for(int b = 0; b < nb; ++b)
+            {
+                db.D[k][j](6*b) = drift_ctrl(3*b, j);
+                db.D[k][j](6*b + 1) = drift_ctrl(3*b + 1, j);
+                db.D[k][j](6*b + 5) = drift_ctrl(3*b + 2, j);
+            }
+        else if(o.drift_method != 1 && nb == 1)
         {
             db.D[k][j](0) = drift_far(0, j);
             db.D[k][j](1) = drift_far(1, j);

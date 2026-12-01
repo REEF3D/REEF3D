@@ -91,8 +91,9 @@ namespace coral
         double k0 = 0.0;
         // for tests: force the branch (0 automatic, 1 integral, 2 John's series)
         int branch = 0;
-        // the remainder integrals on grids in (R, z + zeta) and (R, z - zeta) (for many evaluations at one frequency)
-        void tabulate();
+        // the remainder integrals on grids in (R, z + zeta) and (R, z - zeta) (for many evaluations at one frequency),
+        // R up to max(h/2, min(rmax, h)); beyond, John's series
+        void tabulate(double rmax = 0.0);
     private:
         double K, h, C0f;                  // C0f = k0^2/((k0^2 - K^2) h + K)
         std::vector<double> kn, an;        // evanescent wave numbers and coefficients
@@ -109,6 +110,7 @@ namespace coral
         };
         table2 tables[3];
         bool tab = false;
+        double rtab = 0.0;                 // the tables' range in R
     };
 
     // Bessel and Struve functions (also used by the tests)

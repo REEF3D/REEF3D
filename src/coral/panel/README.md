@@ -16,7 +16,8 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 ```
 hydro <name> panel <mesh> [scale <s>] [rotz <deg>] [at <x y z>] [panel <mesh of the next body> ...] bodies <b1> [<b2> ...]
       frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [save <db>] [vtk <file>]
-      [drift <fixed|free> [drift_method <far|near|both>] [drift_stiffness <mode> <k>] [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>]]
+      [drift <fixed|free> [drift_method <far|near|both|control|all>] [drift_control <factor>] [drift_stiffness <mode> <k>]
+             [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>]]
       [slow_drift <mean|newman>] [the hydro options]
 ```
 
@@ -31,7 +32,12 @@ so that later runs read it with `file`. The depth comes from `depth` or `waves d
   and the line's `damping` and `drift_stiffness` entries (linearised moorings);
 - far field (default, one body): momentum balance on the Kochin function (Maruo, Newman), with the finite-depth group
   velocity; near field (`drift_method near`): pressure integration (Pinkster), per body (several bodies); it converges
-  slowly at sharp edges (bottom corners, heave plates) and near heave resonance, where its terms cancel.
+  slowly at sharp edges (bottom corners, heave plates) and near heave resonance, where its terms cancel;
+  control surface (`drift_method control`, the default for several bodies): the momentum balance of the fluid inside a
+  vertical cylinder about each body (radius `drift_control` times the body's largest horizontal radius, default 1.2,
+  closed by a disk below the body or by the sea bed), surge, sway and the yaw moment about the reference point, per
+  body. The field there is smooth and the result does not depend on the radius; for one body it equals the momentum
+  flux of the far field. The cylinder of a body must not reach another body. `all`: far, near and control (stored).
 
 WAMIT databases (`wamit <root>`) read the mean drift from `root.12d` (the diagonal of the difference-frequency QTF)
 when it is there.
@@ -45,7 +51,8 @@ varying drift by Newman's approximation.
 - Finite depth: the Green function agrees with John's series to 1e-9; a cylinder in 3 m depth converges towards the
   eigenfunction solution (validation 40).
 - Mean drift: a bottom-mounted cylinder in finite depth converges to the exact solution (far and near field, about 3 %
-  with 64 sides); the free OC4 semi against WAMIT (validation 41); the IEA 15 MW VolturnUS-S (validation 42). Without
+  with 64 sides); the free OC4 semi against WAMIT (validation 41); the IEA 15 MW VolturnUS-S (validation 42); the control
+  surface against far and near field and for two bodies (validation 43). Without
   external damping the far field takes the interaction term as minus the scattered energy (exact for a body that absorbs
   nothing), which keeps it accurate in long waves where the drift is a small difference of the two.
 - Cost per frequency for N panels: N^2/2 Green function evaluations and an LU of N x N complex. The wave part of the
@@ -55,7 +62,8 @@ varying drift by Newman's approximation.
 
 ## Not yet
 
-- drift moments (yaw) and heave, roll, pitch drift; the full difference- and sum-frequency QTFs;
+- heave, roll and pitch drift; the yaw moment in the far and near field (it comes from the control surface); the full
+  difference- and sum-frequency QTFs;
 - symmetry about x = 0 (only y = 0 is used; meshes with ISX/ISY are mirrored to the full body);
 - bodies standing on the sea bed (their bottom open).
 
