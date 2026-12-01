@@ -80,8 +80,9 @@ namespace coral
         void read(const std::string &file);
         void write(const std::string &file) const;
 
-        // WAMIT output root.1, root.3 (optional), root.hst (optional), nondimensional with the length
-        // ulen; periods in the first column (PER = -1: infinite frequency, PER = 0: zero frequency)
+        // WAMIT output root.1, root.3 (optional), root.hst (optional), root.12d (optional: the mean drift from the
+        // diagonal of the difference-frequency QTF), nondimensional with the length ulen; periods in the first column
+        // (PER = 0: infinite frequency, PER < 0: zero frequency)
         void read_wamit(const std::string &root, int N, double ulen, double rho, double g, double depth=-1.0);
 
         // consistency of the sizes (throws)

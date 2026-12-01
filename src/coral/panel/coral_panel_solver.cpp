@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include<chrono>
 #include<cmath>
 #include<iostream>
+#include<map>
 #include<memory>
 #include<stdexcept>
 
@@ -72,6 +73,48 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
     if((o.c_ext.size() && (o.c_ext.rows() != 6*nb || o.c_ext.cols() != 6*nb)) || (o.b_ext.size() && (o.b_ext.rows() != 6*nb || o.b_ext.cols() != 6*nb)))
         throw std::runtime_error("coral::panel_solver: c_ext and b_ext must be 6 nbody x 6 nbody");
 
+    // symmetry about y = 0: every panel has its mirror image (same body kind, area), none in the plane
+    rows.clear();
+    mir.assign(N, -1);
+    sym = false;
+    if(o.symmetry)
+    {
+        double ext = 1.0;
+        for(const panel &q : m.p) ext = std::max(ext, q.c.cwiseAbs().maxCoeff());
+        const double tol = 1e-7*ext, cell = 1e-3*ext;
+        // panels binned by x; the mirror image searched in the neighbouring bins
+        std::map<long long, std::vector<int>> bins;
+        for(int i = 0; i < N; ++i) bins[(long long)std::floor(m.p[i].c(0)/cell)].push_back(i);
+        bool ok = true;
+        for(int i = 0; i < N && ok; ++i)
+        {
+            const panel &q = m.p[i];
+            if(std::fabs(q.c(1)) < 1e3*tol) {ok = false; break;}
+            const Vec3 t(q.c(0), -q.c(1), q.c(2));
+            const long long b0 = (long long)std::floor(q.c(0)/cell);
+            int found = -1;
+            for(long long b = b0 - 1; b <= b0 + 1 && found < 0; ++b)
+            {
+                auto it = bins.find(b);
+                if(it == bins.end()) continue;
+                for(int j : it->second)
+                    if((m.p[j].c - t).norm() < 10.0*tol) {found = j; break;}
+            }
+            if(found < 0) {ok = false; break;}
+            const panel &r = m.p[found];
+            if(r.lid != q.lid || std::fabs(r.area - q.area) > 1e-6*q.area || std::fabs(r.n(1) + q.n(1)) > 1e-6
+               || std::fabs(r.n(0) - q.n(0)) > 1e-6 || std::fabs(r.n(2) - q.n(2)) > 1e-6) {ok = false; break;}
+            mir[i] = found;
+        }
+        if(ok)
+        {
+            sym = true;
+            for(int i = 0; i < N; ++i) if(m.p[i].c(1) > 0.0) rows.push_back(i);
+        }
+    }
+    if(!sym)
+        for(int i = 0; i < N; ++i) rows.push_back(i);
+
     nj = Eigen::MatrixXd::Zero(N, 6*nb);
     for(int i = 0; i < N; ++i)
     {
@@ -83,35 +126,79 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
     }
 }
 
+// D sigma = rhs, phi = S sigma; with the symmetry about y = 0 the rows are the panels with y > 0, the columns all
+// panels: the symmetric and antisymmetric parts are solved separately on the half
+template<class Mat> void panel_solver::solve_system(const Mat &S, const Mat &D, const Mat &rhs, Mat &sigma, Mat &phi) const
+{
+    using Sc = typename Mat::Scalar;
+    if(!sym)
+    {
+        Eigen::PartialPivLU<Mat> lu(D);
+        sigma = lu.solve(rhs);
+        phi = S*sigma;
+        return;
+    }
+    const int M = (int)rows.size(), nc = (int)rhs.cols();
+    Mat Ds(M, M), Da(M, M), Ss(M, M), Sa(M, M), rs(M, nc), ra(M, nc);
+    for(int a = 0; a < M; ++a)
+    {
+        for(int b = 0; b < M; ++b)
+        {
+            const int j = rows[b], jm = mir[j];
+            Ds(a, b) = D(a, j) + D(a, jm);
+            Da(a, b) = D(a, j) - D(a, jm);
+            Ss(a, b) = S(a, j) + S(a, jm);
+            Sa(a, b) = S(a, j) - S(a, jm);
+        }
+        const int i = rows[a], im = mir[i];
+        rs.row(a) = Sc(0.5)*(rhs.row(i) + rhs.row(im));
+        ra.row(a) = Sc(0.5)*(rhs.row(i) - rhs.row(im));
+    }
+    const Mat ss = Eigen::PartialPivLU<Mat>(Ds).solve(rs), sa = Eigen::PartialPivLU<Mat>(Da).solve(ra);
+    const Mat ps = Ss*ss, pa = Sa*sa;
+    sigma.resize(N, nc);
+    phi.resize(N, nc);
+    for(int a = 0; a < M; ++a)
+    {
+        const int i = rows[a], im = mir[i];
+        sigma.row(i) = ss.row(a) + sa.row(a);
+        sigma.row(im) = ss.row(a) - sa.row(a);
+        phi.row(i) = ps.row(a) + pa.row(a);
+        phi.row(im) = ps.row(a) - pa.row(a);
+    }
+}
+
 void panel_solver::rankine()
 {
-    Sr.resize(N, N); Si.resize(N, N); Dr.resize(N, N); Di.resize(N, N);
-    if(fd) {Sb.resize(N, N); Db.resize(N, N);}
+    const int nrow = (int)rows.size();
+    Sr.resize(nrow, N); Si.resize(nrow, N); Dr.resize(nrow, N); Di.resize(nrow, N);
+    if(fd) {Sb.resize(nrow, N); Db.resize(nrow, N);}
     const double h = o.depth;
 #pragma omp parallel for schedule(dynamic, 8)
-    for(int i = 0; i < N; ++i)
+    for(int a = 0; a < nrow; ++a)
     {
+        const int i = rows[a];
         const Vec3 &x = m.p[i].c, &ni = m.p[i].n;
         const Vec3 xm(x(0), x(1), -x(2)), xb(x(0), x(1), -2.0*h - x(2));
         for(int j = 0; j < N; ++j)
         {
             double s; Vec3 g;
             rankine_panel(m.p[j], x, i == j, s, g);
-            Sr(i, j) = s;
-            Dr(i, j) = ni.dot(g);
+            Sr(a, j) = s;
+            Dr(a, j) = ni.dot(g);
             // lid: the condition taken on the side opposite to n (below the lid, inside the body)
             if(i == j && m.p[i].lid)
-                Dr(i, j) = -Dr(i, j);
+                Dr(a, j) = -Dr(a, j);
             // 1/r1: the field point mirrored; d/dz changes sign
             rankine_panel(m.p[j], xm, false, s, g);
-            Si(i, j) = s;
-            Di(i, j) = ni(0)*g(0) + ni(1)*g(1) - ni(2)*g(2);
+            Si(a, j) = s;
+            Di(a, j) = ni(0)*g(0) + ni(1)*g(1) - ni(2)*g(2);
             // 1/r2: mirrored about the sea bed
             if(fd)
             {
                 rankine_panel(m.p[j], xb, false, s, g);
-                Sb(i, j) = s;
-                Db(i, j) = ni(0)*g(0) + ni(1)*g(1) - ni(2)*g(2);
+                Sb(a, j) = s;
+                Db(a, j) = ni(0)*g(0) + ni(1)*g(1) - ni(2)*g(2);
             }
         }
     }
@@ -152,38 +239,82 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
 {
     const double K = omega*omega/o.g;
     const int nr = 6*nb, nh = (int)o.beta.size();
-    Eigen::MatrixXcd S(N, N), D(N, N);
+    Eigen::MatrixXcd S, D;
     const double c4 = -1.0/(4.0*pi);
     std::unique_ptr<fd_green> fg;
-    if(fd) fg = std::make_unique<fd_green>(K, o.depth);
-    const double kw = fd ? fg->k0 : K;      // wave number
-    // the wave part from the centroids, symmetric in the two points (the horizontal gradient antisymmetric)
-#pragma omp parallel for schedule(dynamic, 4)
-    for(int i = 0; i < N; ++i)
+    if(fd)
     {
-        const panel &pi_ = m.p[i];
-        for(int j = i; j < N; ++j)
+        fg = std::make_unique<fd_green>(K, o.depth);
+        if(N > 300) fg->tabulate();
+    }
+    const double kw = fd ? fg->k0 : K;      // wave number
+    const int nrow = (int)rows.size();
+    S.resize(nrow, N); D.resize(nrow, N);
+    auto green = [&](const Vec3 &x, const Vec3 &xi, cplx &G, Eigen::Vector3cd &gG, Eigen::Vector3cd &gGt)
+    {
+        if(fd)
+            fg->eval(x, xi, G, gG, &gGt);
+        else
         {
-            const panel &pj = m.p[j];
-            cplx G; Eigen::Vector3cd gG, gGt;
-            if(fd)
-                fg->eval(pi_.c, pj.c, G, gG, &gGt);
-            else
+            wave_inf(K, x, xi, G, gG);
+            gGt << -gG(0), -gG(1), gG(2);
+        }
+    };
+    auto rs = [&](int a, int j) {return Sr(a, j) + Si(a, j) + (fd ? Sb(a, j) : 0.0);};
+    auto rd = [&](int a, int j) {return Dr(a, j) + Di(a, j) + (fd ? Db(a, j) : 0.0);};
+    if(!sym)
+    {
+        // the wave part from the centroids, symmetric in the two points (G(x_j, xi_i) = G(x_i, xi_j), its gradient with
+        // respect to x_j is the gradient with respect to the second point)
+#pragma omp parallel for schedule(dynamic, 4)
+        for(int i = 0; i < N; ++i)
+        {
+            const panel &pi_ = m.p[i];
+            for(int j = i; j < N; ++j)
             {
-                wave_inf(K, pi_.c, pj.c, G, gG);
-                gGt << -gG(0), -gG(1), gG(2);
+                const panel &pj = m.p[j];
+                cplx G; Eigen::Vector3cd gG, gGt;
+                green(pi_.c, pj.c, G, gG, gGt);
+                S(i, j) = c4*(rs(i, j) + pj.area*G);
+                D(i, j) = c4*(rd(i, j) + pj.area*pi_.n.cast<cplx>().dot(gG));
+                if(j != i)
+                {
+                    S(j, i) = c4*(rs(j, i) + pi_.area*G);
+                    D(j, i) = c4*(rd(j, i) + pi_.area*pj.n.cast<cplx>().dot(gGt));
+                }
             }
-            // at x_i from panel j, and at x_j from panel i (G symmetric; its gradient with respect to x_j is gGt)
-            const cplx dij = pi_.n(0)*gG(0) + pi_.n(1)*gG(1) + pi_.n(2)*gG(2);
-            const double sb_ij = fd ? Sb(i, j) : 0.0, db_ij = fd ? Db(i, j) : 0.0;
-            S(i, j) = c4*(Sr(i, j) + Si(i, j) + sb_ij + pj.area*G);
-            D(i, j) = c4*(Dr(i, j) + Di(i, j) + db_ij + pj.area*dij);
-            if(j != i)
+        }
+    }
+    else
+    {
+        // half of the panels (y > 0, rows); for rows a <= b (panels i, j) G(x_i, xi_j) and G(x_i, xi_j') give the entries
+        // (i, j), (i, j'), (j, i) and (j, i'): G(x_j, xi_i') = G(x_i, xi_j'), its gradient with respect to x_j the mirrored
+        // gradient with respect to xi_j'
+        const int M = nrow;
+#pragma omp parallel for schedule(dynamic, 4)
+        for(int a = 0; a < M; ++a)
+        {
+            const int i = rows[a], im = mir[i];
+            const panel &pi_ = m.p[i];
+            for(int b = a; b < M; ++b)
             {
-                const cplx dji = pj.n(0)*gGt(0) + pj.n(1)*gGt(1) + pj.n(2)*gGt(2);
-                const double sb_ji = fd ? Sb(j, i) : 0.0, db_ji = fd ? Db(j, i) : 0.0;
-                S(j, i) = c4*(Sr(j, i) + Si(j, i) + sb_ji + pi_.area*G);
-                D(j, i) = c4*(Dr(j, i) + Di(j, i) + db_ji + pi_.area*dji);
+                const int j = rows[b], jm = mir[j];
+                const panel &pj = m.p[j], &pjm = m.p[jm];
+                cplx G1, G2; Eigen::Vector3cd g1, g1t, g2, g2t;
+                green(pi_.c, pj.c, G1, g1, g1t);
+                green(pi_.c, pjm.c, G2, g2, g2t);
+                S(a, j) = c4*(rs(a, j) + pj.area*G1);
+                D(a, j) = c4*(rd(a, j) + pj.area*pi_.n.cast<cplx>().dot(g1));
+                S(a, jm) = c4*(rs(a, jm) + pjm.area*G2);
+                D(a, jm) = c4*(rd(a, jm) + pjm.area*pi_.n.cast<cplx>().dot(g2));
+                if(b != a)
+                {
+                    const Eigen::Vector3cd g2m(g2t(0), -g2t(1), g2t(2));
+                    S(b, i) = c4*(rs(b, i) + pi_.area*G1);
+                    D(b, i) = c4*(rd(b, i) + pi_.area*pj.n.cast<cplx>().dot(g1t));
+                    S(b, im) = c4*(rs(b, im) + pi_.area*G2);
+                    D(b, im) = c4*(rd(b, im) + pi_.area*pj.n.cast<cplx>().dot(g2m));
+                }
             }
         }
     }
@@ -218,9 +349,8 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
         }
     }
 
-    Eigen::PartialPivLU<Eigen::MatrixXcd> lu(D);
-    const Eigen::MatrixXcd sigma = lu.solve(rhs);
-    const Eigen::MatrixXcd phi = S*sigma;
+    Eigen::MatrixXcd sigma, phi;
+    solve_system(S, D, rhs, sigma, phi);
 
     // integrals int phi n_i dS
     Eigen::MatrixXd nA = nj;
@@ -329,8 +459,11 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
             const double cb = std::cos(o.beta[j]), sb = std::sin(o.beta[j]);
             const double cross = 2.0*std::sqrt(2.0*pi/kk)*(kochin(cb, sb)*std::exp(I*0.25*pi)).real();
             const double fac = 0.5*o.rho*o.g*Cgr/cph;
-            drift_far(0, j) = -fac*(cross*cb + sx);
-            drift_far(1, j) = -fac*(cross*sb + sy);
+            // without external damping no energy is absorbed: the interaction term equals minus the scattered energy
+            // exactly; using that is more accurate where the drift is a small difference of the two (long waves)
+            const double cr = o.b_ext.size() ? cross : -s2;
+            drift_far(0, j) = -fac*(cr*cb + sx);
+            drift_far(1, j) = -fac*(cr*sb + sy);
             energy_balance[j] = s2 > 0.0 ? (cross + s2)/s2 : 0.0;
         }
     }
@@ -496,8 +629,9 @@ void panel_solver::solve_ainf(hydro_db &db)
         S += c4*Sb;
         D += c4*Db;
 #pragma omp parallel for schedule(dynamic, 8)
-        for(int i = 0; i < N; ++i)
+        for(int a = 0; a < (int)rows.size(); ++a)
         {
+            const int i = rows[a];
             const Vec3 &x = m.p[i].c, &ni = m.p[i].n;
             for(int j = 0; j < N; ++j)
             {
@@ -516,13 +650,13 @@ void panel_solver::solve_ainf(hydro_db &db)
                         g -= sg[t]*Vec3(dx, dy, dz)/r3;
                     }
                 }
-                S(i, j) += c4*m.p[j].area*v;
-                D(i, j) += c4*m.p[j].area*ni.dot(g);
+                S(a, j) += c4*m.p[j].area*v;
+                D(a, j) += c4*m.p[j].area*ni.dot(g);
             }
         }
     }
-    Eigen::PartialPivLU<Eigen::MatrixXd> lu(D);
-    const Eigen::MatrixXd phi = S*lu.solve(nj);
+    Eigen::MatrixXd sigma, phi;
+    solve_system(S, D, nj, sigma, phi);
     Eigen::MatrixXd nA = nj;
     for(int i = 0; i < N; ++i)
         nA.row(i) *= m.p[i].area;
@@ -551,6 +685,8 @@ hydro_db panel_solver::solve()
     if(o.verbose)
         std::cout << "CORAL panel: " << N << " panels, " << nb << " bodies, " << w.size() << " frequencies, "
                   << o.beta.size() << " headings" << std::endl;
+    if(o.verbose && sym)
+        std::cout << "CORAL panel: symmetric about y = 0, " << rows.size() << " panels solved" << std::endl;
     rankine();
     if(o.verbose)
         std::cout << "CORAL panel: Rankine influence " << secs() << " s" << std::endl;

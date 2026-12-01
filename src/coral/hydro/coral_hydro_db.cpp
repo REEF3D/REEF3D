@@ -412,6 +412,48 @@ void hydro_db::read_wamit(const std::string &root, int N, double ulen, double rh
     Ainf = Ai;
     has_ainf = hai;
 
+    // .12d: the diagonal of the difference-frequency QTF (PER1 = PER2, BETA1 = BETA2), the mean drift; interpolated in
+    // w onto the frequencies of .1 (zero outside the range of .12d), headings matched to those of .3
+    std::ifstream f12(root + ".12d");
+    if(f12)
+    {
+        std::map<double, std::map<double, VecX>> dq;        // [heading deg][omega]
+        while(std::getline(f12, line))
+        {
+            std::istringstream s(line);
+            double P1, P2, b1, b2, mod, pha, re, im; int i;
+            if(!(s >> P1 >> P2 >> b1 >> b2 >> i >> mod >> pha >> re >> im))
+                continue;
+            if(P1 <= 0.0 || std::fabs(P1 - P2) > 1e-9*P1 || std::fabs(b1 - b2) > 1e-9 || i < 1 || i > nd)
+                continue;
+            auto &v = dq[b1][2.0*M_PI/P1];
+            if(v.size()==0) v = VecX::Zero(nd);
+            v(i-1) = re*rho*g*std::pow(L, 1 + rot(i));
+        }
+        bool any = false;
+        for(int j=0; j<(int)bl.size(); ++j)
+        {
+            const std::map<double, VecX> *row = nullptr;
+            for(const auto &e : dq)
+                if(std::fabs(e.first - bl[j]) < 1e-3) row = &e.second;
+            if(!row || row->size() < 2)
+                continue;
+            any = true;
+            std::vector<double> wq;
+            std::vector<VecX> vq;
+            for(const auto &e : *row) {wq.push_back(e.first); vq.push_back(e.second);}
+            for(int kk=0; kk<nfreq(); ++kk)
+            {
+                const double om = w[kk];
+                if(om < wq.front() || om > wq.back()) continue;
+                const size_t u = std::min((size_t)(std::upper_bound(wq.begin(), wq.end(), om) - wq.begin()), wq.size() - 1);
+                const double f = (om - wq[u-1])/(wq[u] - wq[u-1]);
+                D[kk][j] = (1.0 - f)*vq[u-1] + f*vq[u];
+            }
+        }
+        has_drift = any;
+    }
+
     // .hst: hydrostatics
     std::ifstream fh(root + ".hst");
     if(fh)

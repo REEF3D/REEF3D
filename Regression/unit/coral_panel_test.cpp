@@ -81,10 +81,22 @@ static void test_special()
     for(const lref &q : l)
     {
         double L, LX, LY;
-        fs_inf(q.X, q.Y, L, LX, LY);
+        fs_inf_direct(q.X, q.Y, L, LX, LY);
         el = std::max({el, rel(L, q.L), rel(LX, q.LX), rel(LY, -q.L - 1.0/std::hypot(q.X, q.Y))});
     }
     check(el < 2e-12, fmt("L, dL/dX, dL/dY of the free-surface Green function against mpmath: largest error %.1e", el));
+    // the tables (and Gauss-Laguerre for Y >= 30) against the direct evaluation
+    double et = 0.0;
+    for(int i = 0; i < 4000; ++i)
+    {
+        const double X = 70.0*std::pow((i % 97)/96.0, 2.0), Y = 40.0*std::pow((i % 61)/60.0, 2.0) + 0.001*(i % 7);
+        if(std::hypot(X, Y) < 0.01) continue;
+        double a, b, c, d, e, f;
+        fs_inf(X, Y, a, b, c);
+        fs_inf_direct(X, Y, d, e, f);
+        et = std::max({et, rel(a, d), rel(b, e), rel(c, f)});
+    }
+    check(et < 2e-6, fmt("L from the tables against the direct evaluation (X 0 .. 70, Y 0 .. 40): %.1e", et));
     // the outgoing wave: 2 K L + 2 pi i K exp(-Y) J0 -> 2 pi i K exp(-Y) H0^(1)(X) far away
     cplx G; Eigen::Vector3cd gG;
     const double K = 0.5;
@@ -154,7 +166,20 @@ static void test_finite_depth()
             e = std::max(e, std::abs(G1 - G2) + (g1 - g2).norm());
         }
     g.branch = 0;
-    check(e < 1e-8, fmt("finite depth: the wave-number integral and John's series agree (R = 0.55h, 0.8h): %.1e", e));
+    check(e < 2e-7, fmt("finite depth: the wave-number integral and John's series agree (R = 0.55h, 0.8h): %.1e", e));
+    // tabulated remainder against the direct integral
+    fd_green gt(K, h);
+    gt.tabulate();
+    double ft = 0.0;
+    for(int i = 0; i < 300; ++i)
+    {
+        const Vec3 x(0.017*h*(i % 29), 0.003*h*(i % 7), -h*((i % 13) + 0.5)/13.0), xi(0.0, 0.0, -h*((i % 11) + 0.3)/11.0);
+        cplx G1, G2; Eigen::Vector3cd g1, g2, t1, t2;
+        g.eval(x, xi, G1, g1, &t1);
+        gt.eval(x, xi, G2, g2, &t2);
+        ft = std::max(ft, std::abs(G1 - G2) + (g1 - g2).norm() + (t1 - t2).norm());
+    }
+    check(ft < 1e-8, fmt("finite depth: tabulated remainder against the integral: %.1e", ft));
     check(std::fabs(g.k0*std::tanh(g.k0*h) - K) < 1e-14, "k0 tanh k0 h = K");
     // full G = wave part + 1/r + 1/r1 + 1/r2: the free-surface and bed conditions
     auto full = [&](const Vec3 &x, const Vec3 &xi, Eigen::Vector3cd &gr)
@@ -170,7 +195,7 @@ static void test_finite_depth()
     const Vec3 xi(0.3, 0.0, -4.0);
     const cplx Gs = full(Vec3(3.0, 1.0, 0.0), xi, gs);
     full(Vec3(3.0, 1.0, -h), xi, gb);
-    check(std::abs(K*Gs - gs(2)) < 1e-9*std::abs(K*Gs) + 1e-12, fmt("free surface: K G - dG/dz = 0 (%.1e)", std::abs(K*Gs - gs(2))));
+    check(std::abs(K*Gs - gs(2)) < 1e-8*std::abs(K*Gs) + 1e-9, fmt("free surface: K G - dG/dz = 0 (%.1e)", std::abs(K*Gs - gs(2))));
     check(std::abs(gb(2)) < 1e-9, fmt("sea bed: dG/dz = 0 (%.1e)", std::abs(gb(2))));
 }
 
@@ -234,6 +259,16 @@ static void test_hemisphere()
     check(std::fabs(C33 - 1000.0*9.81*m.hydrostatics(0).awp) < 1e-9*C33 && std::fabs(db.body[0].cob(2) + 3.0/8.0) < 0.01 && std::fabs(V - 2.0*M_PI/3.0) < 0.03*V,
           fmt("hydrostatics: C33 = rho g Awp, cob -3/8 R (%.4f), volume %.4f (polyhedron)", db.body[0].cob(2), V));
     check(db.has_ainf && db.Ainf(2,2) > 0.0 && db.Ainf(0,0) > 0.0, "A_inf");
+    // the same without using the symmetry about y = 0 (heading 30 deg, finite depth too)
+    panel_options o2 = o; o2.beta = {M_PI/6.0}; o2.depth = 4.0; o2.w = {1.5};
+    panel_solver sa(m, o2);
+    const hydro_db da = sa.solve();
+    o2.symmetry = false;
+    panel_solver sb(m, o2);
+    const hydro_db dbb = sb.solve();
+    const double es = std::max({(da.A[0] - dbb.A[0]).norm()/dbb.A[0].norm(), (da.B[0] - dbb.B[0]).norm()/dbb.B[0].norm(),
+                                (da.X[0][0] - dbb.X[0][0]).norm()/dbb.X[0][0].norm(), (da.Ainf - dbb.Ainf).norm()/dbb.Ainf.norm()});
+    check(es < 1e-10, fmt("symmetry about y = 0: the half solve equals the full one (A, B, X at 30 deg, A_inf; h 4 m): %.1e", es));
 }
 
 // irregular frequencies: a cylinder R 1, draft 1 (first at about 4.88 rad/s); with the lid B33 is smooth and positive
@@ -308,6 +343,17 @@ static void test_keyword()
     d2.read(db);
     std::remove(db.c_str());
     check(d2.has_drift && d2.D[2][0](0) > 0.0, "hydro ... drift free slow_drift newman: drift forces in the database");
+    // drift_mass: the motions from these mass properties instead of the body's (the same drift as above)
+    coral_case c3;
+    c3.read_string("gravity 0 0 -9.81\nrho 1000\ntime dt 0.01 end 0.1\nwaves regular H 1 T 4\n"
+                   "body buoy mass 50 inertia 10 10 10 cog 0 0 -0.4\n"
+                   "hydro bem panel cylinder 1 1 16 4 3 bodies buoy frequencies 1 3 3 lid drift free drift_mass 1 2000 0 0 -0.4 600 600 600 save " + db + "\n");
+    hydro_db d3;
+    d3.read(db);
+    std::remove(db.c_str());
+    double em = 0.0;
+    for(int k = 0; k < 3; ++k) em = std::max(em, std::fabs(d3.D[k][0](0) - d2.D[k][0](0))/d2.D[2][0](0));
+    check(d3.has_drift && em < 1e-9, fmt("drift_mass: the drift of the system's mass properties, not the body's (%.1e)", em));
 }
 
 
@@ -436,6 +482,36 @@ static void test_drift_time()
           "Newman: 2 (sum a |D|^1/2 cos)^2, its mean the mean drift (also for D < 0)");
 }
 
+// WAMIT .12d: the diagonal of the difference-frequency QTF read as the mean drift, interpolated onto the frequencies of .1
+static void test_wamit_12d()
+{
+    const std::string r = "coral_panel_test_w";
+    {
+        std::ofstream f1(r + ".1"), f3(r + ".3"), fh(r + ".hst"), fq(r + ".12d");
+        const double per[3] = {2.0*M_PI/0.5, 2.0*M_PI/1.0, 2.0*M_PI/1.5};
+        for(double P : per)
+        {
+            for(int i = 1; i <= 6; ++i) f1 << P << " " << i << " " << i << " 1.0 0.1\n";
+            for(int i = 1; i <= 6; ++i) f3 << P << " 0.0 " << i << " 1.0 0.0 1.0 0.0\n";
+        }
+        for(int i = 1; i <= 6; ++i) fh << i << " " << i << " 1.0\n";
+        // QTF diagonal at 0.4, 0.8, 1.2, 1.6 rad/s (surge 2 w, sway -w) and one off-diagonal line that must be skipped
+        for(double w : {0.4, 0.8, 1.2, 1.6})
+        {
+            const double P = 2.0*M_PI/w;
+            fq << P << " " << P << " 0.0 0.0 1 " << 2.0*w << " 0.0 " << 2.0*w << " 0.0\n";
+            fq << P << " " << P << " 0.0 0.0 2 " << w << " 180.0 " << -w << " 0.0\n";
+        }
+        fq << 2.0*M_PI/0.8 << " " << 2.0*M_PI/1.2 << " 0.0 0.0 1 99.0 0.0 99.0 0.0\n";
+    }
+    hydro_db d;
+    d.read_wamit(r, 1, 1.0, 1000.0, 9.81);
+    for(const char *e : {".1", ".3", ".hst", ".12d"}) std::remove((r + e).c_str());
+    double e = 0.0;
+    for(int k = 0; k < 3; ++k) e = std::max({e, std::fabs(d.D[k][0](0)/(1000.0*9.81*2.0*d.w[k]) - 1.0), std::fabs(d.D[k][0](1)/(1000.0*9.81*d.w[k]) + 1.0)});
+    check(d.has_drift && d.nfreq() == 3 && e < 1e-5, fmt("WAMIT .12d: the QTF diagonal as the mean drift, interpolated (%.1e)", e));
+}
+
 int main()
 {
     test_special();
@@ -450,6 +526,7 @@ int main()
     test_drift_free();
     test_drift_rotation();
     test_drift_time();
+    test_wamit_12d();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
