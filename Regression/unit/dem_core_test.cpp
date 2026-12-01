@@ -1,6 +1,6 @@
 // Standalone verification of the DEM contact core (dem_core, dem_shape): no MPI, no REEF3D.
 // Build:  g++ -O2 -std=c++20 -I../../ThirdParty/eigen-5.0.0 -DEIGEN_MPL2_ONLY -I../../src
-//         dem_core_test.cpp ../../src/dem_core.cpp ../../src/dem_shape.cpp -o dem_core_test
+//         dem_core_test.cpp ../../src/dem_core.cpp ../../src/dem_core_detect.cpp ../../src/dem_shape.cpp -o dem_core_test
 // Run:    ./dem_core_test          (about 15 s)
 //
 // Tests (dry, no fluid loads): rebound height of a sphere (restitution), box sliding on an incline
@@ -306,6 +306,18 @@ static void test_stack()
     }
     const dem_body &T = c.bodies[4];
     double drift = T.x.head<2>().norm();
+
+    // the faces in contact: the clipped face polygon, 4 points with the face normal (node contacts on the
+    // coinciding edges had normals anywhere between the two faces)
+    int nbb=0;
+    double nzmin=1.0;
+    for(auto &C : c.contacts)
+    if(C.b>=0)
+    {
+        ++nbb;
+        nzmin = std::min(nzmin,std::fabs(C.n(2)));
+    }
+    check(nbb==16 && nzmin>1.0-1.0e-6, "contacts between the cubes: "+str(nbb)+" (4 per face pair), all normals vertical (smallest |n_z| "+str(nzmin,12)+")");
     check(std::fabs(T.x(2)-0.45)<1.0e-4 && drift<1.0e-4 && kemax<1.0e-10 && maxpen<1.0e-4,
           "top cube z = "+str(T.x(2),6)+" m (0.45), drift "+str(drift*1000.0,2)+" mm, max E_kin "+str(kemax,2)+" J, penetration "+str(maxpen*1000.0,2)+" mm");
 }

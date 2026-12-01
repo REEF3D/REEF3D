@@ -337,11 +337,39 @@ private:
     void integrate(double dt);
     dem_vec gyro_free(const dem_body &B, double dt) const;
 
-    void apply(int c, const dem_vec &Pw);
+    // relative velocity at a contact and an impulse on its bodies: the inner loop of the solver sweeps
+    inline void apply(int c, const dem_vec &Pw)
+    {
+        dem_contact &C = contacts[c];
+        dem_body &A = bodies[C.a];
+        A.v += A.invm.cwiseProduct(Pw);
+        A.w += A.invI*(C.ra.cross(Pw));
+
+        if(C.b>=0)
+        {
+            dem_body &B = bodies[C.b];
+            B.v -= B.invm.cwiseProduct(Pw);
+            B.w -= B.invI*(C.rb.cross(Pw));
+        }
+    }
     void apply_pseudo(int c, double Pn);
     double sweep(const vector<int> &idx, bool reverse);
     double sweep_pseudo(const vector<int> &idx, bool reverse);
-    dem_vec relvel(const dem_contact &C) const;
+    inline dem_vec relvel(const dem_contact &C) const
+    {
+        const dem_body &A = bodies[C.a];
+        dem_vec u = A.v + A.w.cross(C.ra);
+
+        if(C.b>=0)
+        {
+            const dem_body &B = bodies[C.b];
+            u -= B.v + B.w.cross(C.rb);
+        }
+        else
+        u -= C.vwall;
+
+        return u;
+    }
 
     const dem_hooks *hk = nullptr;
     unordered_map<uint64_t,dem_vec> cacheP;     // world impulse of last step
