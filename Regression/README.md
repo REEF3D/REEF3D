@@ -113,7 +113,8 @@ Each case is a directory in `cases/` with a `case.json` and either its own `cont
 ```
 
 The runner always sets `M 10` (ranks) in both files, `N 45` (steps), `N 41 1e9`, and removes the
-VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays small.
+VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays small. A case without
+`P 18` runs with `P 18 0` (no LAGOON store), as its references were made; REEF3D's default is `P 18 1`.
 
 | case | np | what it exercises |
 |---|---|---|
