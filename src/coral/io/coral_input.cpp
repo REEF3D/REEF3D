@@ -1109,6 +1109,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     }
                     else if(map.size() > 1)
                         po.drift_method = 3;            // several bodies: the control surface about each
+                    po.qtf = it.has("qtf");
                     if(it.has("drift_control"))
                     {
                         po.drift_control = it.need("drift_control");
@@ -1173,9 +1174,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 const std::string sd = it.word("slow_drift");
                 if(sd=="mean") s.drift = 1;
                 else if(sd=="newman") s.drift = 2;
-                else it.fail("slow_drift mean|newman");
+                else if(sd=="qtf") s.drift = 3;
+                else if(sd=="qtf_mean") s.drift = 4;
+                else it.fail("slow_drift mean|newman|qtf|qtf_mean");
                 if(!db->has_drift) it.fail("slow_drift: the database has no drift forces ('drift fixed|free' with 'panel', or a database with drift)");
+                if(s.drift >= 3 && !db->has_qtf) it.fail("slow_drift qtf: the database has no QTF ('qtf' with 'panel ... drift', or WAMIT .12d)");
             }
+            s.drift_damping = it.has("drift_damping");
+            if(s.drift_damping && !db->has_drift) it.fail("drift_damping: the database has no drift forces");
             const int im = it.find("memory");
             if(im >= 0) {s.t_memory = it.num(im+1); s.dt_memory = it.num(im+2);}
             const int nd = db->ndof();

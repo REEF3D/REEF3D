@@ -69,6 +69,83 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
     if(set_.drift && waves_)
         for(const auto &c : waves_->components())
             Dc_.push_back(db_->drift(c.w, c.beta));
+    const int nd = db_->ndof();
+    if(set_.drift >= 3)
+    {
+        if(!db_->has_qtf)
+            throw std::runtime_error("coral::hydro_load: slow_drift qtf asked for, the database has no QTF");
+        if(waves_)
+        {
+            const auto &comp = waves_->components();
+            const int nc = (int)comp.size();
+            std::vector<std::vector<VecXc>> T(nc, std::vector<VecXc>(nc));
+            VecX any = VecX::Zero(nd);
+            for(int k=0; k<nc; ++k)
+                for(int l=0; l<=k; ++l)
+                {
+                    T[k][l] = db_->qtf(comp[k].w, comp[l].w, 0.5*(comp[k].beta + comp[l].beta));
+                    T[l][k] = T[k][l].conjugate();
+                    any += T[k][l].cwiseAbs();
+                }
+            if(set_.drift == 4)
+            {
+                std::vector<VecX> dd(nc);
+                for(int k=0; k<nc; ++k) dd[k] = Dc_[k] - T[k][k].real();
+                for(int k=0; k<nc; ++k)
+                    for(int l=0; l<nc; ++l)
+                        T[k][l] += (0.5*(dd[k] + dd[l])).cast<std::complex<double>>();
+                for(int k=0; k<nc; ++k) any += Dc_[k].cwiseAbs();
+            }
+            for(int i=0; i<nd; ++i)
+            {
+                if(any(i) == 0.0) continue;
+                qdof_.push_back(i);
+                Eigen::MatrixXcd M(nc, nc);
+                for(int k=0; k<nc; ++k)
+                    for(int l=0; l<nc; ++l)
+                        M(k, l) = T[k][l](i);
+                Qm_.push_back(M);
+            }
+        }
+    }
+    Bw_ = MatX::Zero(nd, nd);
+    if(set_.drift_damping)
+    {
+        if(!db_->has_drift)
+            throw std::runtime_error("coral::hydro_load: drift_damping needs the drift forces of the database");
+        if(waves_)
+        {
+            const int n = db_->nfreq(), m = db_->nheading();
+            const double dw = n > 1 ? (db_->w.back() - db_->w.front())/(n - 1) : 0.1;
+            const double db = m > 1 ? (db_->beta.back() - db_->beta.front())/(m - 1) : 0.0;
+            for(const auto &c : waves_->components())
+            {
+                const double g = waves_->g(), h = waves_->depth();
+                const double k = c.k > 0.0 ? c.k : wave_field::wavenumber(c.w, h, g);
+                const double kh = h > 0.0 ? k*h : 1e3;
+                const double cg = kh > 20.0 ? 0.5*c.w/k : 0.5*c.w/k*(1.0 + 2.0*kh/std::sinh(2.0*kh));
+                const VecX D = db_->drift(c.w, c.beta);
+                const VecX Dw = (db_->drift(c.w + dw, c.beta) - db_->drift(std::max(c.w - dw, 1e-6), c.beta))/(2.0*dw);
+                const VecX Db = db > 0.0 ? VecX((db_->drift(c.w, c.beta + db) - db_->drift(c.w, c.beta - db))/(2.0*db)) : VecX(VecX::Zero(nd));
+                const double cb = std::cos(c.beta), sb = std::sin(c.beta), a2 = c.a*c.a;
+                for(int b=0; b<db_->nbody(); ++b)
+                    for(int i=0; i<2; ++i)
+                    {
+                        const int r = 6*b + i;
+                        Bw_(r, 6*b) += a2*(2.0*cb/cg*D(r) + k*cb*Dw(r) - sb/cg*Db(r));
+                        Bw_(r, 6*b + 1) += a2*(2.0*sb/cg*D(r) + k*sb*Dw(r) + cb/cg*Db(r));
+                    }
+            }
+        }
+    }
+}
+
+VecX hydro_load::drift_damping_force(const model &m, double t) const
+{
+    if(!set_.drift_damping || !waves_)
+        return VecX::Zero(db_->ndof());
+    const double r = waves_->ramp(t);
+    return -r*r*(Bw_*velocity(m));
 }
 
 VecX hydro_load::displacement(const model &m) const
@@ -149,8 +226,20 @@ VecX hydro_load::drift_force(double t) const
     VecX F = VecX::Zero(nd);
     if(!set_.drift || !waves_)
         return F;
+    if(t == drift_t_)
+        return drift_f_;
     const auto &comp = waves_->components();
-    if(set_.drift == 1)
+    if(set_.drift >= 3)
+    {
+        const int nc = (int)comp.size();
+        Eigen::VectorXcd u(nc);
+        for(int k=0; k<nc; ++k)
+            u(k) = comp[k].a*std::exp(std::complex<double>(0.0, comp[k].w*t + comp[k].phase));
+        const Eigen::VectorXcd uc = u.conjugate();
+        for(size_t q=0; q<qdof_.size(); ++q)
+            F(qdof_[q]) = (u.transpose()*(Qm_[q]*uc))(0).real();
+    }
+    else if(set_.drift == 1)
         for(size_t c=0; c<comp.size(); ++c)
             F += comp[c].a*comp[c].a*Dc_[c];
     else
@@ -169,7 +258,9 @@ VecX hydro_load::drift_force(double t) const
         F = 2.0*(Sp.cwiseProduct(Sp) - Sm.cwiseProduct(Sm));
     }
     const double r = waves_->ramp(t);
-    return r*r*F;
+    drift_t_ = t;
+    drift_f_ = r*r*F;
+    return drift_f_;
 }
 
 // int K(t - tau) v(tau) dtau over the memory: committed history (trapezoid on its times) plus the
@@ -247,7 +338,8 @@ VecX hydro_load::drag_force(const model &m) const
 
 void hydro_load::eval(const model &m, double t, VecX &f) const
 {
-    const VecX F = hydrostatic_force(m) + excitation_force(t) + drift_force(t) + radiation_force(m, t) + drag_force(m);
+    VecX F = hydrostatic_force(m) + excitation_force(t) + drift_force(t) + radiation_force(m, t) + drag_force(m);
+    if(set_.drift_damping) F += drift_damping_force(m, t);
     for(int i=0; i<db_->nbody(); ++i)
     {
         const rigid_body &b = m.body(map_[i]);
@@ -273,6 +365,7 @@ void hydro_load::initialize(const model &m, double t0)
     for(const auto &q : ss_.pairs)
         xs_.push_back(Eigen::VectorXcd::Zero(q.lam.size()));
     cache_t_ = -1.0e300;
+    drift_t_ = -1.0e300;
     exc_t_ = -1.0e300;
 }
 
@@ -312,7 +405,7 @@ void hydro_load::channel_names(std::vector<std::string> &c) const
         for(const char *part : {"exc", "rad", "hs"})
             for(int d=0; d<6; ++d)
                 c.push_back(b + "_" + part + "_" + dof[d]);
-        if(set_.drift)
+        if(set_.drift || set_.drift_damping)
             for(int d=0; d<6; ++d)
                 c.push_back(b + "_drift_" + dof[d]);
     }
@@ -321,13 +414,14 @@ void hydro_load::channel_names(std::vector<std::string> &c) const
 void hydro_load::channel_values(const model &m, double t, std::vector<double> &v) const
 {
     const VecX fe = excitation_force(t), fr = radiation_force(m, t), fh = hydrostatic_force(m);
-    const VecX fd = set_.drift ? drift_force(t) : VecX();
+    const bool dr = set_.drift || set_.drift_damping;
+    const VecX fd = dr ? VecX(drift_force(t) + drift_damping_force(m, t)) : VecX();
     for(int i=0; i<db_->nbody(); ++i)
     {
         for(const VecX *F : {&fe, &fr, &fh})
             for(int d=0; d<6; ++d)
                 v.push_back((*F)(6*i+d));
-        if(set_.drift)
+        if(dr)
             for(int d=0; d<6; ++d)
                 v.push_back(fd(6*i+d));
     }
@@ -356,6 +450,7 @@ bool hydro_load::load_state(const std::vector<double> &v, size_t &k)
     in.d(t_last_);
     in.b(started_);
     cache_t_ = -1.0e300;
+    drift_t_ = -1.0e300;
     exc_t_ = -1.0e300;
     k = in.k;
     return in.ok;

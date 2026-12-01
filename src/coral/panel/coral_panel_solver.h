@@ -48,6 +48,11 @@ Architect: Hans Bihs
 //     F = -(rho g/2) Cg/c [2 (2 pi/k)^(1/2) Re{A(beta) exp(i pi/4)} e_beta + int |A|^2 e_theta dtheta]
 //   near field: -1/4 rho g oint |zeta_r|^2 n dl + 1/4 rho int |grad phi|^2 n dS + 1/2 rho Re int (X . conj(-i w grad phi)) n dS
 //     + 1/2 Re(alpha x conj(F1)), F1 the first-order fluid force (= -w^2 M xi - the external loads), on each body.
+//   QTF (qtf, difference frequency, the part quadratic in the first-order solution; Pinkster's terms for the pair
+//     w_k, w_l, exp(-i w t) inside): T_kl = sum_body 1/4 rho [grad phi_k . conj grad phi_l + X_k . conj(-i w_l grad phi_l)
+//     + conj X_l . (-i w_k grad phi_k)] n A - sum_wl 1/4 rho g zeta_r,k conj zeta_r,l n dl
+//     + 1/4 [alpha_k x conj F1_l + conj alpha_l x F1_k]; its diagonal is the near-field mean drift; stored conjugated
+//     (WAMIT's exp(i w t) convention). The second-order potential's part is not included.
 //   control surface (Ferreira & Lee 1994): the momentum balance of the fluid inside a fixed vertical cylinder about each
 //     body (radius drift_control times the body's largest horizontal radius, closed by a disk below the body or by
 //     the sea bed): F = int [1/4 rho |grad phi|^2 n - 1/2 rho Re(grad phi conj(dphi/dn))] dS - 1/4 rho g oint |zeta|^2 n dl,
@@ -92,6 +97,7 @@ namespace coral
         int drift = 0;
         int drift_method = 0;
         double drift_control = 1.2;        // radius of the control cylinder / the body's largest horizontal radius
+        bool qtf = false;                  // the difference-frequency QTF (near field, surge and sway) for all frequency pairs
         std::vector<double> mass;          // per body [kg]
         std::vector<Vec3> cog;             // per body, global
         std::vector<Mat3> inertia;         // per body, about the cog, global axes
@@ -128,6 +134,14 @@ namespace coral
         Eigen::MatrixXd Sr, Si, Dr, Di;    // Rankine 1/r and 1/r1 parts: int G dS and n_i . grad int G dS
         Eigen::MatrixXd Sb, Db;            // finite depth: 1/r2 (image about the sea bed)
         Eigen::MatrixXd nj;                // N x 6 nbody generalised normals
+
+        // the first-order quantities of the near field per frequency, for the QTF: [k][a nh + j] on the body panels
+        // bp, [k] (nw x nh) at the waterline points, [k] (3 nb x nh) rotations and first-order forces
+        std::vector<int> q_bp, q_wlp;
+        std::vector<double> q_dl;
+        std::vector<std::vector<Eigen::Vector3cd>> q_v, q_X;
+        std::vector<Eigen::MatrixXcd> q_z, q_al, q_F;
+        void build_qtf(hydro_db &db) const;
 
         void rankine();
         template<class Mat> void solve_system(const Mat &S, const Mat &D, const Mat &rhs, Mat &sigma, Mat &phi) const;
