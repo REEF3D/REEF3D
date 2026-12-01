@@ -30,6 +30,10 @@ Author: Hans Bihs
 
 #define HP (fabs(b->hp(i,j))>(p->A244)?b->hp(i,j):1.0e20)
 
+// x^0.75 without pow(): the sources run per cell, pass and step, and pow() costs about 11 ns against 1.6 ns for
+// x*x*x and 4.7 ns for sqrt(x)*sqrt(sqrt(x)) (glibc, x86-64)
+static inline double pow075(double x) { const double r = sqrt(x); return r*sqrt(r); }
+
 sflow_turb_ke_IM1::sflow_turb_ke_IM1(lexer* p) : sflow_turb_io(p), kn(p), en(p), Pk(p), S(p), ustar(p), cf(p), rk(p),
                                                  wallf(p),ce1(1.44),ce2(1.92),sigk(1.0),sige(1.3),ceg(p->A264)
 {
@@ -59,12 +63,29 @@ void sflow_turb_ke_IM1::start(lexer *p, fdm2D *b, ghostcell *pgc, sflow_diffusio
     // momentum) k = P_k k_old/eps_old and eps = P_eps k_old/(ce2 eps_old) reach the equilibrium in two passes
     // from any state, while the eps equation with the k of the same pass (Gauss-Seidel) diverges there, each
     // pass 1.6 times further from the equilibrium than the last.
-    for(int pass=0; pass<2; ++pass)
+    // Where the sinks change little over the step (dt eps/k small everywhere) the second pass changes k and eps by
+    // O((dt eps/k)^2) only: one pass then.  With two passes, the transport part of the rows (convection, diffusion:
+    // the velocities and the eddy viscosity are those of the step in both passes) is assembled once per equation
+    // and reused in the second pass (transport_save / transport_load, bit-identical).
+    double rmax = 0.0;
+    SLICELOOP4
+    if(p->wet[IJ]==1)
+    rmax = MAX(rmax, ce2*p->dt*MAX(eps(i,j),0.0)/(kin(i,j)>(1.0e-10)?(fabs(kin(i,j))):(1.0e20)));
+    rmax = pgc->globalmax(rmax);
+    const int npass = (rmax<pass1_max) ? 1 : 2;
+    if(npass==1) ++npass1;
+    ++nsteps;
+    if(p->mpirank==0 && (p->count%p->P12==0))
+    cout<<"k-epsilon: max ce2 dt eps/k "<<setprecision(3)<<rmax<<", passes "<<npass<<" (one pass in "<<npass1<<" of "<<nsteps<<" steps)"<<endl;
+
+    for(int pass=0; pass<npass; ++pass)
     {
     turbulence_rate(p);
 
     //kin
         starttime=pgc->timer();
+        if(pass==0)
+        {
     	clearrhs(p,b);
         if(p->geo_curv==1)
         {
@@ -77,6 +98,11 @@ void sflow_turb_ke_IM1::start(lexer *p, fdm2D *b, ghostcell *pgc, sflow_diffusio
         pconvec->start(p,b,kin,4,b->P,b->Q);
         pdiff->diff_scalar(p,b,pgc,psolv,kin,sigk,1.0);
         }
+            if(npass>1)
+            transport_save(p,b,tk);
+        }
+        else
+        transport_load(p,b,tk);
     	kin_source(p,b);
     	timesource(p,b,kn);
         wall_bc(p,b,kin);
@@ -84,11 +110,13 @@ void sflow_turb_ke_IM1::start(lexer *p, fdm2D *b, ghostcell *pgc, sflow_diffusio
         pgc->gcsl_start4(p,kin,gcval_kin);
     	p->kintime=pgc->timer()-starttime;
     	p->kiniter=p->solveriter;
-    	if(p->mpirank==0 && pass==1 && (p->count%p->P12==0))
+    	if(p->mpirank==0 && pass==npass-1 && (p->count%p->P12==0))
     	cout<<"kin_iter: "<<p->kiniter<<"  kin_time: "<<setprecision(3)<<p->kintime<<endl;
 
     //eps
         starttime=pgc->timer();
+        if(pass==0)
+        {
     	clearrhs(p,b);
         if(p->geo_curv==1)
         {
@@ -101,6 +129,11 @@ void sflow_turb_ke_IM1::start(lexer *p, fdm2D *b, ghostcell *pgc, sflow_diffusio
         pconvec->start(p,b,eps,4,b->P,b->Q);
         pdiff->diff_scalar(p,b,pgc,psolv,eps,sige,1.0);
         }
+            if(npass>1)
+            transport_save(p,b,te);
+        }
+        else
+        transport_load(p,b,te);
     	eps_source(p,b);
     	timesource(p,b,en);
         wall_bc(p,b,eps);
@@ -108,7 +141,7 @@ void sflow_turb_ke_IM1::start(lexer *p, fdm2D *b, ghostcell *pgc, sflow_diffusio
         pgc->gcsl_start4(p,eps,gcval_eps);
     	p->epstime=pgc->timer()-starttime;
     	p->epsiter=p->solveriter;
-    	if(p->mpirank==0 && pass==1 && (p->count%p->P12==0))
+    	if(p->mpirank==0 && pass==npass-1 && (p->count%p->P12==0))
     	cout<<"eps_iter: "<<p->epsiter<<"  eps_time: "<<setprecision(3)<<p->epstime<<endl;
     }
 
@@ -168,7 +201,7 @@ void sflow_turb_ke_IM1::kin_source(lexer* p, fdm2D *b)
     
 	b->rhsvec.V[count]  += Pk(i,j)
 
-                        + (1.0/sqrt(fabs(cf(i,j))>1.0e-20?cf(i,j):1.0e20))*pow(ustar(i,j),3.0)/HP;
+                        + (1.0/sqrt(fabs(cf(i,j))>1.0e-20?cf(i,j):1.0e20))*ustar(i,j)*ustar(i,j)*ustar(i,j)/HP;
 	++count;
     }
 }
@@ -182,7 +215,7 @@ void sflow_turb_ke_IM1::eps_source(lexer* p, fdm2D *b)
 
     b->rhsvec.V[count] += ce1 * rk(i,j)*Pk(i,j)
 
-                       + (ceg*ce2/pow((fabs(cf(i,j))>1.0e-20?cf(i,j):1.0e20),0.75))*pow(p->cmu,0.5)*pow(ustar(i,j),4.0)/(HP*HP);
+                       + (ceg*ce2/pow075((fabs(cf(i,j))>1.0e-20?cf(i,j):1.0e20)))*sqrt(p->cmu)*(ustar(i,j)*ustar(i,j))*(ustar(i,j)*ustar(i,j))/(HP*HP);
     ++count;
     }
 }
@@ -286,8 +319,8 @@ void sflow_turb_ke_IM1::fresh_cells(lexer* p, fdm2D *b)
     SLICELOOP4
     if(p->wet[IJ]==1 && kn(i,j)<=0.0 && en(i,j)<=0.0 && ustar(i,j)>0.0 && cf(i,j)>1.0e-20)
     {
-    kin(i,j) = kn(i,j) = pow(ustar(i,j),2.0)/(ceg*sqrt(p->cmu)*pow(cf(i,j),0.25));
-    eps(i,j) = en(i,j) = pow(ustar(i,j),3.0)/(HP*sqrt(cf(i,j)));
+    kin(i,j) = kn(i,j) = ustar(i,j)*ustar(i,j)/(ceg*sqrt(p->cmu)*sqrt(sqrt(cf(i,j))));
+    eps(i,j) = en(i,j) = ustar(i,j)*ustar(i,j)*ustar(i,j)/(HP*sqrt(cf(i,j)));
     }
 }
 
@@ -311,3 +344,34 @@ void sflow_turb_ke_IM1::clearrhs(lexer* p, fdm2D *b)
     }
 }
 
+
+// the transport part of the rows of k or eps (M, right-hand side and the explicit part L) after the convection and
+// diffusion of the first pass, for the second pass
+void sflow_turb_ke_IM1::transport_save(lexer* p, fdm2D *b, std::vector<double> &t)
+{
+    int nr=0;
+    SLICELOOP4
+    ++nr;
+
+    t.resize(7*(size_t)nr);
+    size_t q=0;
+    n=0;
+    SLICELOOP4
+    {
+    t[q++]=b->M.p[n]; t[q++]=b->M.n[n]; t[q++]=b->M.s[n]; t[q++]=b->M.w[n]; t[q++]=b->M.e[n];
+    t[q++]=b->rhsvec.V[n]; t[q++]=b->L(i,j);
+    ++n;
+    }
+}
+
+void sflow_turb_ke_IM1::transport_load(lexer* p, fdm2D *b, const std::vector<double> &t)
+{
+    size_t q=0;
+    n=0;
+    SLICELOOP4
+    {
+    b->M.p[n]=t[q++]; b->M.n[n]=t[q++]; b->M.s[n]=t[q++]; b->M.w[n]=t[q++]; b->M.e[n]=t[q++];
+    b->rhsvec.V[n]=t[q++]; b->L(i,j)=t[q++];
+    ++n;
+    }
+}

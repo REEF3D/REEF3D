@@ -152,7 +152,7 @@ void sflow_turb_kw_IM1::kin_source(lexer* p, fdm2D *b)
     
 	b->rhsvec.V[count]  += Pk(i,j)
                     
-                        + (1.0/sqrt(fabs(cf(i,j))>1.0e-20?cf(i,j):1.0e20))*pow(ustar(i,j),3.0)/HP;
+                        + (1.0/sqrt(fabs(cf(i,j))>1.0e-20?cf(i,j):1.0e20))*ustar(i,j)*ustar(i,j)*ustar(i,j)/HP;
 
 	++count;
     }
@@ -176,7 +176,7 @@ void sflow_turb_kw_IM1::omega_source(lexer* p, fdm2D *b)
     
                        // depth-averaged bed source P_wv = beta*omega_eq^2 = ceg^2*beta/(cmu*sqrt(cf)) * u*^2/h^2,
                        // from the Rastogi-Rodi equilibrium (ceg = A264, as in sflow_turb_ke_IM1) with omega = eps/(cmu k)
-                       + (pow(p->A264,2.0)*kw_beta/(p->cmu*sqrt(fabs(cf(i,j))>1.0e-20?cf(i,j):1.0e20))) * (pow(ustar(i,j),2.0)/(HP*HP));
+                       + (p->A264*p->A264*kw_beta/(p->cmu*sqrt(fabs(cf(i,j))>1.0e-20?cf(i,j):1.0e20))) * (ustar(i,j)*ustar(i,j)/(HP*HP));
                        
                        //+ (ceg*ce2/pow((fabs(cf(i,j))>1.0e-20?cf(i,j):1.0e20),0.75))*pow(p->cmu,0.5)*pow(ustar(i,j),4.0)/(HP*HP);
     ++count;
@@ -264,9 +264,9 @@ void sflow_turb_kw_IM1::fresh_cells(lexer* p, fdm2D *b)
     SLICELOOP4
     if(p->wet[IJ]==1 && kn(i,j)<=0.0 && wn(i,j)<=0.0 && ustar(i,j)>0.0 && cf(i,j)>1.0e-20)
     {
-    const double c4 = p->A264*sqrt(p->cmu)*pow(cf(i,j),0.25);
+    const double c4 = p->A264*sqrt(p->cmu)*sqrt(sqrt(cf(i,j)));
 
-    kin(i,j) = kn(i,j) = pow(ustar(i,j),2.0)/c4;
+    kin(i,j) = kn(i,j) = ustar(i,j)*ustar(i,j)/c4;
     eps(i,j) = wn(i,j) = p->A264*p->A264*ustar(i,j)/(HP*c4);
     }
 }

@@ -4582,7 +4582,11 @@ void nhflow_momentum_SI::rz_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(p->j_dir==1)
     probe([&](double *f, double *fh){ pflow->V_relax(p,pgc,f,fh); },rzSV,rzVH);
 
-    probe([&](double *f, double *fh){ pflow->W_relax(p,pgc,f,fh); },rzSW,rzWH);
+    // w is not relaxed (rzSW, rzWH stay 0): it follows from the relaxed eta and u through the constraint. With w damped
+    // towards the target (W_relax, as the explicit blend) the zone made the periodic waves too low, the more the larger the
+    // step (Stokes-5 kh 3, H/L 0.066, at 1 L: 0.972 H at C 2, 0.985 at C 1, 0.989 at C 0.5, linear in the amplitude), and
+    // the more the stronger the zone; without it 0.993 / 0.992 at C 2 / C 1. The solitary wave of the conical island
+    // (H/d 0.181) then gives the run-up 0.046 d at C 2 instead of 0.057 d
 
     // the water level
     {

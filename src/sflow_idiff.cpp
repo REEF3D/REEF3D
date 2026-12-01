@@ -360,11 +360,37 @@ void sflow_idiff::curv_diff(lexer *p, fdm2D *b, ghostcell *pgc, solver2D *psolv,
 {
     auto fluid = [&](int a, int d) { const int q=(a-p->imin)*p->jmax+(d-p->jmin); return p->flagslice4[q]>0 && p->wet[q]==1; };
 
-    auto cgrad = [&](slice &g, int a, int d, double &gx, double &gy)
+    auto cgrad0 = [&](slice &g, int a, int d, double &gx, double &gy)
     {
         const double gc = g(a,d);
         sflow_curv::grad5(p,a,d, fluid(a+1,d) ? g(a+1,d) : gc, fluid(a-1,d) ? g(a-1,d) : gc,
                                   fluid(a,d+1) ? g(a,d+1) : gc, fluid(a,d-1) ? g(a,d-1) : gc, gx, gy);
+    };
+
+    // the cell gradients of U and V once per cell (the cells and their first ghost layer): every face used to compute
+    // them again for both of its cells, ten grad5 per cell and component (the same values, the run is bit-identical)
+    const size_t nq = (size_t)p->imax*p->jmax;
+    if(gux.size()!=nq)
+    {
+    gux.assign(nq,0.0); guy.assign(nq,0.0); gvx.assign(nq,0.0); gvy.assign(nq,0.0);
+    }
+
+    for(int a=-1; a<p->knox+1; ++a)
+    for(int d=-1; d<p->knoy+1; ++d)
+    {
+        const size_t q = (size_t)(a-p->imin)*p->jmax+(d-p->jmin);
+        const bool need = fluid(a,d) || (a>=0 && a<p->knox && d>=0 && d<p->knoy && p->flagslice4[q]>0);
+        if(!need)
+        continue;
+        cgrad0(U,a,d,gux[q],guy[q]);
+        cgrad0(V,a,d,gvx[q],gvy[q]);
+    }
+
+    auto cgrad = [&](slice &g, int a, int d, double &gx, double &gy)
+    {
+        const size_t q = (size_t)(a-p->imin)*p->jmax+(d-p->jmin);
+        if(&g==&U) { gx = gux[q]; gy = guy[q]; }
+        else       { gx = gvx[q]; gy = gvy[q]; }
     };
 
     slice &u = (comp==1) ? U : V;

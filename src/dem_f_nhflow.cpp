@@ -61,41 +61,108 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     vector<double> buf(nb*nv,0.0);
     dem_vec g(p->W20,p->W21,p->W22);
 
-    // resolved particles force the fluid inside them, including the free surface in their footprint;
-    // their hydrostatic buoyancy therefore uses the ambient water level, sampled on a ring around them
-    vector<double> ring(2*nb,0.0);
+    // Ambient water level around a particle, from a ring of samples around it (sums for the mean and
+    // the least-squares plane):
+    // - resolved particles force the fluid inside them, including the free surface in their footprint;
+    //   their hydrostatic buoyancy uses the mean level of the ring
+    // - floating unresolved particles act on the fluid with their reaction force (two-way). The water
+    //   level this makes at the particle rises with the particle's own upward velocity, and a
+    //   buoyancy taken from it feeds the heave (measured for a floe of 0.1 m in still water: the level
+    //   at the floe has a part of 0.0099 s x its velocity, a force of +0.48 kg/s x velocity against
+    //   -0.36 kg/s from the fluid acceleration: the heave grows). Their buoyancy uses the plane
+    //   through rings outside the exchange kernel: the level and the slope of the waves without the
+    //   particle's own disturbance. Fully submerged particles need no level and are left out
+    const int nrv = 18;
+    vector<double> ring(nrv*nb,0.0);
+    vector<double> ringrad(nb,0.0);
+    vector<char> afloat(nb,0);
     const int nring = 24;
     for(int n=0; n<nb; ++n)
     {
         const dem_body &B = core.bodies[n];
-        if(!B.active || B.fixed || coupling==0 || core.bodies[n].cpl.basemode!=1)
+        if(!B.active || B.fixed || coupling==0)
         continue;
 
-        double rr = core.shapes[B.shape].rbound + 2.0*dxs;
-        for(int m=0; m<nring; ++m)
+        const dem_shape &S = core.shapes[B.shape];
+        bool large = core.bodies[n].cpl.basemode==1;
+        // unresolved, two-way and not fully submerged at the last step (all particles at the first step)
+        afloat[n] = !large && fluidcoupled(B) && core.bodies[n].cpl.vsub < 0.999999*S.volume;
+        if(!large && !afloat[n])
+        continue;
+
+        // resolved: two cells outside the particle; floating: one cell outside the exchange kernel
+        double rr = large ? S.rbound + 2.0*dxs : std::max(S.rbound,kradius(n)) + dxs;
+        ringrad[n] = rr;
+        // floating particles: a second ring of twice the radius (see ringplane)
+        for(int ir=0; ir<(afloat[n] ? 2 : 1); ++ir)
         {
-            double phi = 2.0*3.14159265358979323846*m/nring;
-            double xr = B.x(0) + rr*cos(phi);
-            double yr = p->j_dir==1 ? B.x(1) + rr*sin(phi) : B.x(1);
-            if(p->j_dir==0 && m%(nring/2)!=0)
-            continue;
-            if(!owns(p,xr,yr,B.x(2)))
-            continue;
-            ring[2*n]   += p->ccslipol4(d->WL,xr,yr) + p->ccslipol4(d->bed,xr,yr);
-            ring[2*n+1] += 1.0;
+            double *r = &ring[nrv*n + 9*ir];
+            double ra = (ir+1)*rr;
+            for(int m=0; m<nring; ++m)
+            {
+                double phi = 2.0*3.14159265358979323846*m/nring;
+                double ex = ra*cos(phi);
+                double ey = p->j_dir==1 ? ra*sin(phi) : 0.0;
+                double xr = B.x(0) + ex;
+                double yr = B.x(1) + ey;
+                if(p->j_dir==0 && m%(nring/2)!=0)
+                continue;
+                if(!owns(p,xr,yr,B.x(2)))
+                continue;
+                double eta = p->ccslipol4(d->WL,xr,yr) + p->ccslipol4(d->bed,xr,yr);
+                r[0] += eta;
+                r[1] += 1.0;
+                r[2] += ex;      r[3] += ey;
+                r[4] += ex*ex;   r[5] += ex*ey;   r[6] += ey*ey;
+                r[7] += ex*eta;  r[8] += ey*eta;
+            }
         }
     }
-    reduce_owner(pgc,ring,2,true,false);
+    reduce_owner(pgc,ring,nrv,true,false);
+
+    // water level at the horizontal offset (ex,ey) from the centroid of particle n: least-squares plane
+    // through the samples of a ring. The mean and the slope of a ring of radius r in a wave are low by
+    // (k r)^2/4 and (k r)^2/8 of their values (in a flume (k r)^2/2 and (k r)^2/6); with the second
+    // ring of radius 2 r, (4 P_r - P_2r)/3 takes this error out
+    auto plane = [&](const double *r, double rad, double ex, double ey)
+    {
+        double N = r[1];
+        double mean = r[0]/N, mx = r[2]/N, my = r[3]/N;
+        double sxx = r[4]-N*mx*mx, sxy = r[5]-N*mx*my, syy = r[6]-N*my*my;
+        double bx = r[7]-mx*r[0], by = r[8]-my*r[0];
+        double tol = 1.0e-6*N*rad*rad;
+        double gx=0.0, gy=0.0;
+        double det = sxx*syy - sxy*sxy;
+        if(det>tol*tol)
+        {
+            gx = (bx*syy - by*sxy)/det;
+            gy = (by*sxx - bx*sxy)/det;
+        }
+        else if(sxx>tol)
+        gx = bx/sxx;
+        else if(syy>tol)
+        gy = by/syy;
+        return mean + gx*(ex-mx) + gy*(ey-my);
+    };
+    auto ringplane = [&](int n, double ex, double ey)
+    {
+        const double *r = &ring[nrv*n];
+        double p1 = plane(r,ringrad[n],ex,ey);
+        // the second ring only when it is as complete as the first (walls, dry cells)
+        if(r[9+1]<r[1]-0.5 || r[9+1]<0.5)
+        return p1;
+        return (4.0*p1 - plane(r+9,2.0*ringrad[n],ex,ey))/3.0;
+    };
 
     // NHFLOW has no free surface inside a forced particle: resolved forcing is used only while the
     // particle is fully submerged, surface-piercing particles are treated as unresolved
     for(int n=0; n<nb; ++n)
     {
         dem_body &B = core.bodies[n];
-        if(B.ghost || core.bodies[n].cpl.basemode!=1 || ring[2*n+1]<0.5)
+        if(B.ghost || core.bodies[n].cpl.basemode!=1 || ring[nrv*n+1]<0.5)
         continue;
 
-        double eta = ring[2*n]/ring[2*n+1];
+        double eta = ring[nrv*n]/ring[nrv*n+1];
         int mode = (B.x(2) + core.shapes[B.shape].rbound < eta - dxs) ? 1 : 0;
         if(mode!=B.mode)
         {
@@ -150,8 +217,9 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         // water level from the ring, avoids self-interaction. A large surface-piercing particle is
         // coupled one-way and does not disturb the water level, so it takes the local level at each
         // quadrature point: it follows the slope of waves longer than itself and averages shorter ones
-        bool useRing = core.bodies[n].cpl.basemode==1 && B.mode==1 && ring[2*n+1]>0.5;
-        double etaring = useRing ? ring[2*n]/ring[2*n+1] : 0.0;
+        bool useRing = core.bodies[n].cpl.basemode==1 && B.mode==1 && ring[nrv*n+1]>0.5;
+        double etaring = useRing ? ring[nrv*n]/ring[nrv*n+1] : 0.0;
+        bool usePlane = afloat[n] && ring[nrv*n+1]>0.5;
 
         const dem_shape &S = core.shapes[B.shape];
         for(size_t q=0; q<S.qp.size(); ++q)
@@ -161,7 +229,7 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             if(!owns(p,xq(0),xq(1),xq(2)))
             continue;
 
-            double eta = useRing ? etaring : p->ccslipol4(d->WL,xq(0),xq(1)) + p->ccslipol4(d->bed,xq(0),xq(1));
+            double eta = useRing ? etaring : usePlane ? ringplane(n,r(0),r(1)) : p->ccslipol4(d->WL,xq(0),xq(1)) + p->ccslipol4(d->bed,xq(0),xq(1));
 
             // the quadrature cell counts with its wet fraction: the submerged volume follows the water
             // level continuously (a point in/out test moves it in steps of a layer of cells)

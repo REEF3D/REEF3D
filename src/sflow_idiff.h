@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"sflow_diffusion.h"
 #include"increment.h"
 #include"slice4.h"
+#include<vector>
 
 class lexer;
 class fdm2D;
@@ -67,6 +68,8 @@ private:
     double starttime,time;
     
     double ev_ij, visc_ij,sqd;
+
+    std::vector<double> gux, guy, gvx, gvy;   // curv_diff: cell gradients of U and V
 
 };
 
