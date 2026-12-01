@@ -1113,6 +1113,15 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                         po.cog.push_back(b.x);
                         po.inertia.push_back(b.R*b.inertia*b.R.transpose());
                     }
+                    // the mass properties of the whole floating system (e.g. platform, tower and RNA as separate bodies)
+                    for(int i=it.find("drift_mass"); i>=0; i=it.find("drift_mass", i+1))
+                    {
+                        const int b = (int)it.num(i+1) - 1;
+                        if(b < 0 || b >= (int)map.size()) it.fail("drift_mass: body index out of range");
+                        po.mass[b] = it.num(i+2);
+                        po.cog[b] = it.vec(i+3);
+                        po.inertia[b] = it.vec(i+6).asDiagonal();
+                    }
                     for(int i=it.find("drift_stiffness"); i>=0; i=it.find("drift_stiffness", i+1))
                     {
                         if(po.c_ext.size()==0) po.c_ext = MatX::Zero(nd, nd);

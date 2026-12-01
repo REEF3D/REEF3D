@@ -8,15 +8,16 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 | file | content |
 |---|---|
 | `coral_panel_mesh` | panels (triangles and quadrilaterals, normals into the fluid) from WAMIT `.gdf` (ISX/ISY mirrored), NEMOH/Capytaine `.dat`, STL (cut at z = 0) and the shapes sphere, cylinder and box; lids against irregular frequencies; hydrostatics of each body; VTK output |
-| `coral_panel_green` | Bessel, Struve and modified Bessel functions; the Rankine panel integral (exact for flat panels, Newman 1986); the infinite-depth free-surface Green function and its gradient (Newman 1985, about 1e-12); the finite-depth Green function (wave-number integral with the closed-form images, or John's series) |
-| `coral_panel_solver` | the influence matrices, radiation and diffraction at each frequency (OpenMP), A_inf, the buoyancy part of the restoring matrix, the volume and centre of buoyancy; infinite and finite depth; mean drift forces in surge and sway (far field by momentum, near field by pressure), the body fixed or free |
+| `coral_panel_green` | Bessel, Struve and modified Bessel functions; the Rankine panel integral (exact for flat panels, Newman 1986); the infinite-depth free-surface Green function and its gradient (Newman 1985, about 1e-12; tabulated with cubic interpolation and Gauss-Laguerre far below the surface, about 1e-6); the finite-depth Green function (wave-number integral with the closed-form images, or John's series; the remainder tabulated per frequency) |
+| `coral_panel_solver` | the influence matrices, radiation and diffraction at each frequency (OpenMP), A_inf, the buoyancy part of the restoring matrix, the volume and centre of buoyancy; infinite and finite depth; mean drift forces in surge and sway (far field by momentum, near field by pressure), the body fixed or free; the symmetry about y = 0 |
 
 ## Use
 
 ```
 hydro <name> panel <mesh> [scale <s>] [rotz <deg>] [at <x y z>] [panel <mesh of the next body> ...] bodies <b1> [<b2> ...]
       frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [save <db>] [vtk <file>]
-      [drift <fixed|free> [drift_method <far|near|both>] [drift_stiffness <mode> <k>]] [slow_drift <mean|newman>] [the hydro options]
+      [drift <fixed|free> [drift_method <far|near|both>] [drift_stiffness <mode> <k>] [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>]]
+      [slow_drift <mean|newman>] [the hydro options]
 ```
 
 `<mesh>` is a file (`.gdf`, `.dat`, `.stl`) or `sphere <R> <n> <m>`, `cylinder <R> <draft> <n> <m> <nr>`,
@@ -25,11 +26,15 @@ references default to the bodies' positions (`ref <i> <x y z>` sets them). `save
 so that later runs read it with `file`. The depth comes from `depth` or `waves depth` (<= 0: infinite).
 
 `drift` adds the mean drift forces (surge, sway, per unit amplitude squared) to the database:
-- `fixed`: the body held fixed; `free`: in its motions from the model's mass, centre of gravity and inertia, the database
+- `fixed`: the body held fixed; `free`: in its motions from the model's mass, centre of gravity and inertia (or
+  `drift_mass`: those of the whole floating system when tower and RNA are other bodies), the database
   and the line's `damping` and `drift_stiffness` entries (linearised moorings);
 - far field (default, one body): momentum balance on the Kochin function (Maruo, Newman), with the finite-depth group
   velocity; near field (`drift_method near`): pressure integration (Pinkster), per body (several bodies); it converges
   slowly at sharp edges (bottom corners, heave plates) and near heave resonance, where its terms cancel.
+
+WAMIT databases (`wamit <root>`) read the mean drift from `root.12d` (the diagonal of the difference-frequency QTF)
+when it is there.
 
 `slow_drift mean` applies the mean drift of all wave components in the time domain, `slow_drift newman` the slowly
 varying drift by Newman's approximation.
@@ -40,14 +45,18 @@ varying drift by Newman's approximation.
 - Finite depth: the Green function agrees with John's series to 1e-9; a cylinder in 3 m depth converges towards the
   eigenfunction solution (validation 40).
 - Mean drift: a bottom-mounted cylinder in finite depth converges to the exact solution (far and near field, about 3 %
-  with 64 sides); the free OC4 semi against WAMIT (validation 41).
-- Cost per frequency for N panels: N^2/2 Green function evaluations (about 4 us in infinite depth, 3 – 30 us in finite
-  depth) and an LU of N x N complex.
+  with 64 sides); the free OC4 semi against WAMIT (validation 41); the IEA 15 MW VolturnUS-S (validation 42). Without
+  external damping the far field takes the interaction term as minus the scattered energy (exact for a body that absorbs
+  nothing), which keeps it accurate in long waves where the drift is a small difference of the two.
+- Cost per frequency for N panels: N^2/2 Green function evaluations and an LU of N x N complex. The wave part of the
+  Green function comes from tables (infinite depth: about 0.2 us, 1e-6; finite depth: the remainder of the
+  wave-number integral tabulated per frequency for N > 300, 1e-9). A mesh symmetric about y = 0 (detected) is solved as
+  two half systems, about 4 times faster.
 
 ## Not yet
 
 - drift moments (yaw) and heave, roll, pitch drift; the full difference- and sum-frequency QTFs;
-- symmetry planes in the solver (meshes with ISX/ISY are mirrored to the full body);
+- symmetry about x = 0 (only y = 0 is used; meshes with ISX/ISY are mirrored to the full body);
 - bodies standing on the sea bed (their bottom open).
 
 ## May include from

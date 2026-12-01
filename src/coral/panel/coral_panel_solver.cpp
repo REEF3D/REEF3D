@@ -459,8 +459,11 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
             const double cb = std::cos(o.beta[j]), sb = std::sin(o.beta[j]);
             const double cross = 2.0*std::sqrt(2.0*pi/kk)*(kochin(cb, sb)*std::exp(I*0.25*pi)).real();
             const double fac = 0.5*o.rho*o.g*Cgr/cph;
-            drift_far(0, j) = -fac*(cross*cb + sx);
-            drift_far(1, j) = -fac*(cross*sb + sy);
+            // without external damping no energy is absorbed: the interaction term equals minus the scattered energy
+            // exactly; using that is more accurate where the drift is a small difference of the two (long waves)
+            const double cr = o.b_ext.size() ? cross : -s2;
+            drift_far(0, j) = -fac*(cr*cb + sx);
+            drift_far(1, j) = -fac*(cr*sb + sy);
             energy_balance[j] = s2 > 0.0 ? (cross + s2)/s2 : 0.0;
         }
     }
