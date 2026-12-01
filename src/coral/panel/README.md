@@ -9,7 +9,7 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 |---|---|
 | `coral_panel_mesh` | panels (triangles and quadrilaterals, normals into the fluid) from WAMIT `.gdf` (ISX/ISY mirrored), NEMOH/Capytaine `.dat`, STL (cut at z = 0) and the shapes sphere, cylinder and box; lids against irregular frequencies; hydrostatics of each body; VTK output |
 | `coral_panel_green` | Bessel, Struve and modified Bessel functions; the Rankine panel integral (exact for flat panels, Newman 1986); the infinite-depth free-surface Green function and its gradient (Newman 1985, about 1e-12; tabulated with cubic interpolation and Gauss-Laguerre far below the surface, about 1e-6); the finite-depth Green function (wave-number integral with the closed-form images, or John's series; the remainder tabulated per frequency) |
-| `coral_panel_solver` | the influence matrices, radiation and diffraction at each frequency (OpenMP), A_inf, the buoyancy part of the restoring matrix, the volume and centre of buoyancy; infinite and finite depth; mean drift forces in surge and sway (far field by momentum, near field by pressure), the body fixed or free; the symmetry about y = 0 |
+| `coral_panel_solver` | the influence matrices, radiation and diffraction at each frequency (OpenMP), A_inf, the buoyancy part of the restoring matrix, the volume and centre of buoyancy; infinite and finite depth; mean drift forces and moments (far field by momentum in surge and sway, control surface in surge, sway and yaw, near field by pressure in all six modes), the body fixed or free; the difference-frequency QTF; the symmetry about y = 0 |
 
 ## Use
 
@@ -26,13 +26,15 @@ hydro <name> panel <mesh> [scale <s>] [rotz <deg>] [at <x y z>] [panel <mesh of 
 references default to the bodies' positions (`ref <i> <x y z>` sets them). `save` writes the database in CORAL's format,
 so that later runs read it with `file`. The depth comes from `depth` or `waves depth` (<= 0: infinite).
 
-`drift` adds the mean drift forces (surge, sway, per unit amplitude squared) to the database:
+`drift` adds the mean drift forces and moments (all six modes, per unit amplitude squared) to the database:
 - `fixed`: the body held fixed; `free`: in its motions from the model's mass, centre of gravity and inertia (or
   `drift_mass`: those of the whole floating system when tower and RNA are other bodies), the database
   and the line's `damping` and `drift_stiffness` entries (linearised moorings);
 - far field (default, one body): momentum balance on the Kochin function (Maruo, Newman), with the finite-depth group
   velocity; near field (`drift_method near`): pressure integration (Pinkster), per body (several bodies); it converges
-  slowly at sharp edges (bottom corners, heave plates) and near heave resonance, where its terms cancel;
+  slowly at sharp edges (bottom corners, heave plates) and near heave resonance, where its terms cancel. Heave, roll
+  and pitch always come from the near field (in the inertial frame, moments about the reference point, with the
+  hydrostatic terms of the second-order rotation as WAMIT);
   control surface (`drift_method control`, the default for several bodies): the momentum balance of the fluid inside a
   vertical cylinder about each body (radius `drift_control` times the body's largest horizontal radius, default 1.2,
   closed by a disk below the body or by the sea bed), surge, sway and the yaw moment about the reference point, per
@@ -42,7 +44,7 @@ so that later runs read it with `file`. The depth comes from `depth` or `waves d
 WAMIT databases (`wamit <root>`) read the mean drift from `root.12d` (the diagonal of the difference-frequency QTF)
 when it is there.
 
-`qtf` adds the difference-frequency QTF of all pairs of the frequencies (surge and sway per body, heading pairs equal):
+`qtf` adds the difference-frequency QTF of all pairs of the frequencies (six modes per body, heading pairs equal):
 Pinkster's near-field terms, the part quadratic in the first-order solution; its diagonal is the near-field mean drift.
 The second-order potential's part is not included (it grows with w1 - w2, validation 44).
 
@@ -68,8 +70,8 @@ Aranha's formula from D(w, beta).
 
 ## Not yet
 
-- heave, roll and pitch drift and QTF; the yaw moment in the far and near field (it comes from the control surface);
-  the second-order potential (its part of the difference-frequency QTF, the sum-frequency QTF);
+- the yaw moment in the far field; the second-order potential (its part of the difference-frequency QTF, the
+  sum-frequency QTF);
 - symmetry about x = 0 (only y = 0 is used; meshes with ISX/ISY are mirrored to the full body);
 - bodies standing on the sea bed (their bottom open).
 

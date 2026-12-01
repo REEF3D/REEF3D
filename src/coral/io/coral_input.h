@@ -55,13 +55,13 @@ Architect: Hans Bihs
 //          (the mesh in the global frame at equilibrium, still water level z = 0; references default to the bodies'
 //          positions; lid: panels inside the waterlines against irregular frequencies; save writes the database
 //          in CORAL's format for 'file'; depth from 'depth' or 'waves depth', <= 0 infinite; drift: the mean drift
-//          forces in surge and sway, the body held fixed or free with its mass, cog and inertia from the model (or
+//          forces and moments, the body held fixed or free with its mass, cog and inertia from the model (or
 //          drift_mass: those of the whole system, inertia about its cog), the
 //          'damping' entries and drift_stiffness (moorings, linear) in its motions; far field (momentum, one body,
 //          the default for one body), near field (pressure, each body) or control surface (momentum through a
 //          cylinder about each body, radius drift_control (1.2) times the body's; surge, sway and yaw; the default
-//          for several bodies); qtf: the difference-frequency QTF of all frequency pairs (near field, surge and sway,
-//          without the second-order potential))
+//          for several bodies) in surge and sway; heave, roll and pitch from the near field; qtf: the
+//          difference-frequency QTF of all frequency pairs (near field, six modes, without the second-order potential))
 //        [slow_drift <mean|newman|qtf|qtf_mean>] [drift_damping] (the drift forces of the database in the time
 //        domain: the mean of all wave components, the slowly varying force by Newman's approximation, by the full
 //        difference-frequency QTF, or by the QTF with its diagonal the database's mean drift; drift_damping: wave drift

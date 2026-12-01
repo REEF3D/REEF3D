@@ -41,18 +41,24 @@ Architect: Hans Bihs
 // too, with dphi/dn = 0 taken below the lid (the extended boundary condition; the interior problem then has no
 // eigenvalues). Lid panels have no generalised normal and enter no force integral.
 //
-// Mean drift (Maruo 1960, Newman 1967; Pinkster 1980), surge and sway, per unit wave amplitude squared:
+// Mean drift (Maruo 1960, Newman 1967; Pinkster 1980), per unit wave amplitude squared:
 //   far field: the far-field elevation of the disturbance, eta_s ~ A(theta) exp(i k R)/R^(1/2),
 //     A(theta) = w C0f/(2g) (2/(pi k))^(1/2) exp(-i pi/4) sum_j sigma_j A_j f(zeta_j) exp(-i k (xi_j cos theta + eta_j sin theta))
 //     (C0f = K, f = exp(K zeta) in infinite depth), the momentum balance with the stationary-phase interaction term:
 //     F = -(rho g/2) Cg/c [2 (2 pi/k)^(1/2) Re{A(beta) exp(i pi/4)} e_beta + int |A|^2 e_theta dtheta]
-//   near field: -1/4 rho g oint |zeta_r|^2 n dl + 1/4 rho int |grad phi|^2 n dS + 1/2 rho Re int (X . conj(-i w grad phi)) n dS
-//     + 1/2 Re(alpha x conj(F1)), F1 the first-order fluid force (= -w^2 M xi - the external loads), on each body.
-//   QTF (qtf, difference frequency, the part quadratic in the first-order solution; Pinkster's terms for the pair
-//     w_k, w_l, exp(-i w t) inside): T_kl = sum_body 1/4 rho [grad phi_k . conj grad phi_l + X_k . conj(-i w_l grad phi_l)
-//     + conj X_l . (-i w_k grad phi_k)] n A - sum_wl 1/4 rho g zeta_r,k conj zeta_r,l n dl
-//     + 1/4 [alpha_k x conj F1_l + conj alpha_l x F1_k]; its diagonal is the near-field mean drift; stored conjugated
-//     (WAMIT's exp(i w t) convention). The second-order potential's part is not included.
+//   near field (all six modes, inertial frame, moments about the reference point; Pinkster 1980): with the first-order
+//     translation xi, rotation alpha, X = xi + alpha x r, H the second-order rotation (lower triangular: H21 = a4 a5,
+//     H31 = a4 a6, H32 = a5 a6, H11 = -(a5^2 + a6^2)/2, ...), F1p, M1p the first-order pressure force and moment on the
+//     mean surface (from Newton: the fluid load minus the rotated buoyancy, the moment also minus the weight's),
+//     W_b = rho g int z n dS, M0 = rho g int z (r x n) dS:
+//     F = -1/4 rho g oint |zeta_r|^2 n dl + int [1/4 rho |grad phi|^2 + 1/2 rho Re(X . conj grad phi_t)] n dS
+//         + rho g int (H r)_z n dS + alpha x F1p + H W_b,
+//     M = the same with r x n, + alpha x M1p + xi x F1p + H M0 + xi x (alpha x W_b)
+//     (mean values: 1/2 Re of the products; in surge and sway the hydrostatic terms cancel).
+//   QTF (qtf, difference frequency, the part quadratic in the first-order solution, all six modes): the same terms
+//     for the pair w_k, w_l, each product B(P, Q) of two first-order quantities as 1/4 [B(P_k, conj Q_l) + B(conj P_l, Q_k)]
+//     (exp(-i w t) inside); its diagonal is the near-field mean drift; stored conjugated (WAMIT's exp(i w t)
+//     convention). The second-order potential's part is not included.
 //   control surface (Ferreira & Lee 1994): the momentum balance of the fluid inside a fixed vertical cylinder about each
 //     body (radius drift_control times the body's largest horizontal radius, closed by a disk below the body or by
 //     the sea bed): F = int [1/4 rho |grad phi|^2 n - 1/2 rho Re(grad phi conj(dphi/dn))] dS - 1/4 rho g oint |zeta|^2 n dl,
@@ -97,7 +103,7 @@ namespace coral
         int drift = 0;
         int drift_method = 0;
         double drift_control = 1.2;        // radius of the control cylinder / the body's largest horizontal radius
-        bool qtf = false;                  // the difference-frequency QTF (near field, surge and sway) for all frequency pairs
+        bool qtf = false;                  // the difference-frequency QTF (near field, all modes) for all frequency pairs
         std::vector<double> mass;          // per body [kg]
         std::vector<Vec3> cog;             // per body, global
         std::vector<Mat3> inertia;         // per body, about the cog, global axes
@@ -116,7 +122,7 @@ namespace coral
         // the last frequency solved, exp(-i w t)
         Eigen::MatrixXcd phi_rad, phi_dif;
         Eigen::MatrixXcd sigma_rad, sigma_dif;
-        // drift at the last frequency: far and near field (surge, sway per heading, body 1 for the far field), the
+        // drift at the last frequency: far field (surge, sway per heading, all bodies together), near field (6 per body), the
         // motions per heading, and the energy balance of the far field (P_cross + P_scattered)/P_scattered
         Eigen::MatrixXd drift_far, drift_near;
         Eigen::MatrixXd drift_ctrl;        // control surface: surge, sway, yaw (about the reference point) per body
@@ -135,12 +141,27 @@ namespace coral
         Eigen::MatrixXd Sb, Db;            // finite depth: 1/r2 (image about the sea bed)
         Eigen::MatrixXd nj;                // N x 6 nbody generalised normals
 
-        // the first-order quantities of the near field per frequency, for the QTF: [k][a nh + j] on the body panels
-        // bp, [k] (nw x nh) at the waterline points, [k] (3 nb x nh) rotations and first-order forces
+        // the near field: per frequency the first-order quantities, [a nh + j] on the body panels bp, (nw x nh) at the
+        // waterline points, (3 nb x nh) per body: translation, rotation, first-order pressure force and moment on the mean
+        // surface; and the geometry: per body int r_m n dS, int r_m (r x n) dS (columns m = x, y, z; r from the
+        // reference point), the buoyancy rho g int z n dS and its moment
+        struct near_data
+        {
+            double w = 0.0;
+            std::vector<Eigen::Vector3cd> v, X;
+            Eigen::MatrixXcd z, xi, al, F1p, M1p;
+        };
+        std::vector<near_data> q_;
         std::vector<int> q_bp, q_wlp;
+        std::vector<Vec3> q_wmid;
         std::vector<double> q_dl;
-        std::vector<std::vector<Eigen::Vector3cd>> q_v, q_X;
-        std::vector<Eigen::MatrixXcd> q_z, q_al, q_F;
+        std::vector<Mat3> qI, qJ;
+        std::vector<Vec3> qWb, qM0;
+        void near_geometry(const std::vector<int> &bp, const std::vector<int> &wlp, const std::vector<Vec3> &wmid,
+                           const std::vector<double> &dl);
+        // the quadratic second-order load (6 nb, exp(-i w t)) of the pair of frequencies k (K) and l (L), heading j:
+        // T = 1/4 [B(P_k, conj Q_l) + B(conj P_l, Q_k)] summed over Pinkster's terms; T(K, K) real: the mean drift
+        Eigen::VectorXcd near_pair(const near_data &K, const near_data &L, int j) const;
         void build_qtf(hydro_db &db) const;
 
         void rankine();
