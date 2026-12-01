@@ -1,0 +1,19 @@
+{
+ "np": 2,
+ "steps": 60,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Dry cylinder (r 0.05 m, L 0.2 m, E 11 0) lying on the bed of an NHFLOW grid (grid walls), gravity tilted by 10 deg (W 20, W 22): the contact against the wall level set at the deepest point of the cylinder (dem_shape::support), so it rolls without slipping with 2/3 g sin = 1.136 m/s2 at z = r (with the surface nodes alone: 0.26 m/s2 and 2.8 mm into the bed).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "dem",
+  "mpi"
+ ],
+ "covers": [
+  "dem_shape::support (cylinder)",
+  "dem_f::walls_nhflow: support point against the grid walls",
+  "dem_f::route_walls: support contacts kept by the manifold reduction"
+ ]
+}

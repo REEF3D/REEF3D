@@ -677,6 +677,58 @@ void dem_shape::make_quadrature(int n)
     qw.assign(qp.size(),volume/double(qp.size()));
 }
 
+int dem_shape::support(const dem_vec &d, dem_vec y[2], int feature[2]) const
+{
+    if(type==DEM_CYLINDER)
+    {
+        // generator line towards d: its two ends. Lying on its side the cylinder rests on both, tilted
+        // on the lower one (the other is then out of the contact margin)
+        double r = dim(0), h = dim(2);
+        double dxy = sqrt(d(0)*d(0) + d(1)*d(1));
+        if(dxy<1.0e-6*d.norm() || dxy<=0.0)
+        return 0;
+        y[0] = dem_vec(r*d(0)/dxy,r*d(1)/dxy,h);
+        y[1] = dem_vec(r*d(0)/dxy,r*d(1)/dxy,-h);
+        feature[0] = support_feature;
+        feature[1] = support_feature+1;
+        return 2;
+    }
+
+    if(type==DEM_ELLIPSOID)
+    {
+        dem_vec q(dim(0)*dim(0)*d(0),dim(1)*dim(1)*d(1),dim(2)*dim(2)*d(2));
+        double s = sqrt(q.dot(d));
+        if(s<=0.0)
+        return 0;
+        y[0] = q/s;
+        feature[0] = support_feature;
+        return 1;
+    }
+
+    if(type==DEM_MESH && !vert.empty())
+    {
+        // the vertex farthest along d; the first one within rounding, so that the choice does not
+        // flicker between the vertices of a face that lies on the plane
+        size_t best = 0;
+        double dbest = d.dot(vert[0]);
+        double tol = 1.0e-9*rbound*d.norm();
+        for(size_t v=1; v<vert.size(); ++v)
+        {
+            double dv = d.dot(vert[v]);
+            if(dv>dbest+tol)
+            {
+                dbest = dv;
+                best = v;
+            }
+        }
+        y[0] = vert[best];
+        feature[0] = support_feature + 2 + int(best);
+        return 1;
+    }
+
+    return 0;
+}
+
 double dem_shape::wet_fraction(const dem_mat &R, double zq, double eta, double &hz) const
 {
     // vertical extent of the cell of the size qh, turned with the particle

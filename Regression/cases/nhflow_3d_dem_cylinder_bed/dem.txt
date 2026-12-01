@@ -1,0 +1,6 @@
+# dry cylinder (r = 0.05 m, L = 0.2 m, axis along y) on the bed of the NHFLOW grid (grid walls, no DEM plane),
+# gravity tilted by 10 deg (W 20, W 22), no fluid coupling (E 11 0): rolls without slipping with 2/3 g sin = 1.136 m/s2
+material 1 2650 0.6 0.0
+wall_material 0.6 0.0
+shape 1 cylinder 0.05 0.2
+particle 1 1  0.5 0.2 0.05  90 0 0
