@@ -495,6 +495,74 @@ static void test_drift_time()
           "Newman: 2 (sum a |D|^1/2 cos)^2, its mean the mean drift (also for D < 0)");
 }
 
+// the difference-frequency QTF: from the panel solver its diagonal is the near-field mean drift and it is Hermitian;
+// the database file keeps it; in the time domain the sum over the pairs of components, qtf_mean with the diagonal
+// shifted to D; the wave drift damping by Aranha's formula
+static void test_qtf()
+{
+    panel_mesh m = panel_mesh::cylinder(1.0, 1.0, 24, 6, 4, true);
+    m.add_lid();
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.beta = {0.0}; o.w = {2.0, 2.5, 3.0};
+    o.drift = 2; o.drift_method = 1; o.qtf = true;
+    o.mass = {1000.0*m.hydrostatics(0).volume}; o.cog = {Vec3(0.0, 0.0, -0.7)}; o.inertia = {Mat3::Identity()*800.0};
+    panel_solver s(m, o);
+    const hydro_db d = s.solve();
+    double ed = 0.0, eh = 0.0, off = 0.0;
+    for(int k = 0; k < 3; ++k)
+    {
+        ed = std::max(ed, std::abs(d.qtf_at(k, k, 0)(0) - d.D[k][0](0))/std::fabs(d.D[2][0](0)));
+        for(int l = 0; l < 3; ++l)
+        {
+            eh = std::max(eh, (d.qtf_at(k, l, 0) - d.qtf_at(l, k, 0).conjugate()).norm());
+            if(k != l) off = std::max(off, std::abs(d.qtf_at(k, l, 0)(0)));
+        }
+    }
+    const std::string f = "coral_panel_test_qtf.db";
+    d.write(f);
+    hydro_db r; r.read(f); std::remove(f.c_str());
+    double er = 0.0;
+    for(int k = 0; k < 3; ++k) for(int l = 0; l < 3; ++l) er = std::max(er, (r.qtf_at(k, l, 0) - d.qtf_at(k, l, 0)).norm());
+    check(d.has_qtf && r.has_qtf && ed < 1e-12 && eh < 1e-12 && off > 0.0 && er < 1e-9*std::fabs(d.D[2][0](0)),
+          fmt("QTF: diagonal = near-field mean drift (%.1e), Hermitian, kept in the database file (%.1e)", ed, er));
+    // time domain, two components on the frequencies of the QTF
+    auto db = std::make_shared<hydro_db>();
+    db->resize(1, 2, 1);
+    db->w = {1.0, 1.2}; db->beta = {0.0}; db->body[0].volume = 1.0;
+    db->has_drift = true; db->D[0][0](0) = 100.0; db->D[1][0](0) = 160.0;
+    db->resize_qtf(); db->has_qtf = true;
+    const std::complex<double> c(40.0, -30.0);
+    db->qtf_at(0, 0, 0)(0) = 90.0; db->qtf_at(1, 1, 0)(0) = 150.0; db->qtf_at(1, 0, 0)(0) = c; db->qtf_at(0, 1, 0)(0) = std::conj(c);
+    model mm;
+    rigid_body b; b.mass = 1000.0; b.inertia = Vec3(1, 1, 1).asDiagonal();
+    mm.add_body(b);
+    auto waves = std::make_shared<wave_field>(-1.0, 9.81);
+    waves->add_component(0.5, 1.0, 0.0, 0.3);
+    waves->add_component(0.4, 1.2, 0.0, 1.1);
+    hydro_settings st; st.radiation = false; st.excitation = false; st.drift = 3;
+    hydro_load hq(mm, db, std::vector<int>{0}, waves, st);
+    st.drift = 4;
+    hydro_load hm(mm, db, std::vector<int>{0}, waves, st);
+    const double t = 7.3;
+    const std::complex<double> A1 = 0.5*std::exp(std::complex<double>(0.0, 0.3)), A2 = 0.4*std::exp(std::complex<double>(0.0, 1.1));
+    const std::complex<double> e = std::exp(std::complex<double>(0.0, (1.2 - 1.0)*t));
+    const double Fq = 0.25*90.0 + 0.16*150.0 + 2.0*(A2*std::conj(A1)*c*e).real();
+    const double Fm = 0.25*100.0 + 0.16*160.0 + 2.0*(A2*std::conj(A1)*(c + 10.0)*e).real();
+    check(std::fabs(hq.drift_force(t)(0) - Fq) < 1e-9*Fq && std::fabs(hm.drift_force(t)(0) - Fm) < 1e-9*Fm,
+          "slow_drift qtf: sum over the pairs A_k conj(A_l) T exp(i (w_k - w_l) t); qtf_mean: the diagonal shifted to D");
+    // wave drift damping, deep water, D = 100 w^2 on a grid: B_xx = a^2 (2 D/cg + k dD/dw) = a^2 600 w^3/g
+    auto dd = std::make_shared<hydro_db>();
+    dd->resize(1, 5, 1);
+    dd->w = {0.6, 0.8, 1.0, 1.2, 1.4}; dd->beta = {0.0}; dd->body[0].volume = 1.0; dd->has_drift = true;
+    for(int k = 0; k < 5; ++k) dd->D[k][0](0) = 100.0*dd->w[k]*dd->w[k];
+    auto w1 = std::make_shared<wave_field>(-1.0, 9.81);
+    w1->add_component(0.5, 1.0, 0.0, 0.0);
+    hydro_settings sd; sd.radiation = false; sd.excitation = false; sd.drift_damping = true;
+    hydro_load hd(mm, dd, std::vector<int>{0}, w1, sd);
+    const double Bx = 0.25*600.0/9.81;
+    check(std::fabs(hd.drift_damping_matrix()(0, 0) - Bx) < 1e-9*Bx && hd.drift_damping_matrix().cwiseAbs().sum() - std::fabs(hd.drift_damping_matrix()(0, 0)) < 1e-12,
+          fmt("drift damping (Aranha, deep water): B_xx = a^2 (2 D/cg + k dD/dw) = %.3f", hd.drift_damping_matrix()(0, 0)));
+}
+
 // control surface: the momentum balance through a cylinder about each body. It does not depend on the radius, agrees
 // with the far field for one body, and for two bodies their sum is the far field of the pair; the yaw moment of an
 // axisymmetric body about its axis is zero (r x n has no z part on its surface)
@@ -578,6 +646,7 @@ int main()
     test_drift_time();
     test_wamit_12d();
     test_drift_control();
+    test_qtf();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
