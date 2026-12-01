@@ -315,6 +315,7 @@ void dem_core::prepare(double dt)
         maxpen = std::max(maxpen,-C.gap);
 
         // warm start
+        C.idle = 0;
         C.P.setZero();
         auto itp = cacheP.find(C.key);
         // also for a contact that is speculative in this step: a contact at rest has a gap of +-1e-8 m,
@@ -337,15 +338,32 @@ void dem_core::prepare(double dt)
     ncontacts = contacts.size();
 }
 
-double dem_core::sweep(const vector<int> &idx, bool reverse)
+double dem_core::sweep(const vector<int> &idx, bool reverse, bool full)
 {
     double res = 0.0;
     int nc = idx.size();
 
-    for(int cc=0; cc<nc; ++cc)
+    // the contacts of one body pair are neighbours in idx (reduce): inner passes over each pair
+    int s0 = 0;
+    while(s0<nc)
     {
-        int c = reverse ? idx[nc-1-cc] : idx[cc];
+        auto at = [&](int k) -> int {return reverse ? idx[nc-1-k] : idx[k];};
+        const dem_contact &K0 = contacts[at(s0)];
+        int e0 = s0+1;
+        while(e0<nc && inner>1 && contacts[at(e0)].a+contacts[at(e0)].b==K0.a+K0.b
+              && std::min(contacts[at(e0)].a,contacts[at(e0)].b)==std::min(K0.a,K0.b))
+        ++e0;
+
+    for(int pass=0; pass<(e0-s0>1 ? inner : 1); ++pass)
+    for(int cc=s0; cc<e0; ++cc)
+    {
+        int c = at(cc);
         dem_contact &C = contacts[c];
+
+        // a contact without impulse for some sweeps (speculative, not reached): only in the full sweeps
+        if(!full && C.idle>=3)
+        continue;
+
         dem_vec u = relvel(C);
         double un = C.n.dot(u);
         Eigen::Vector2d ut(C.t1.dot(u),C.t2.dot(u));
@@ -380,11 +398,15 @@ double dem_core::sweep(const vector<int> &idx, bool reverse)
         dem_vec dP = C.n*dPn + C.t1*dPt(0) + C.t2*dPt(1);
         apply(c,dP);
 
+        C.idle = (Pn==0.0 && C.P(0)==0.0) ? C.idle+1 : 0;
+
         C.P(0) = Pn;
         C.P(1) = Ptn(0);
         C.P(2) = Ptn(1);
 
         res = std::max(res, fabs(dPn)*Wnn + dPt.norm()*std::max(Wt(0,0),Wt(1,1)));
+    }
+        s0 = e0;
     }
     return res;
 }
@@ -460,17 +482,22 @@ void dem_core::solve(double dt)
     if(dist)
     hk->sync(*this,0,0.0,false);
 
+    bool confirm = false;
     for(int it=0; it<maxiter; ++it)
     {
         bool rev = (it%2==1);   // symmetric Gauss-Seidel: alternate the order
 
         if(!dist || decoupled)
         {
-            double res = sweep(freec,rev);
+            // contacts without impulse are visited in every idleskip-th sweep; convergence is accepted
+            // from a sweep over all contacts
+            bool full = idleskip<=1 || it%idleskip==0 || confirm;
+            double res = sweep(freec,rev,full);
             iterations = it+1;
             residual = res/vref;
-            if(residual<tol)
+            if(residual<tol && full)
             break;
+            confirm = residual<tol;
             continue;
         }
 

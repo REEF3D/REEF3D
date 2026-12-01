@@ -237,6 +237,7 @@ struct dem_contact
     double un0 = 0.0;
     bool speculative = false;
     bool keep = false;          // not removed by the manifold reduction (support points)
+    int idle = 0;               // sweeps in a row without impulse (solver)
 };
 
 struct dem_plane
@@ -314,6 +315,8 @@ public:
     int manifold = 6;           // max contacts kept per body pair and normal cluster (0: keep all)
     int pseudoiter = 50;        // split-impulse iterations
     double sor = 1.0;           // relaxation factor of the Gauss-Seidel updates
+    int inner = 2;              // passes over the contacts of one body pair within a sweep
+    int idleskip = 8;           // contacts without impulse are visited in every n-th sweep only (0: in all)
 
     // statistics of the last step
     int ncontacts = 0;
@@ -353,7 +356,7 @@ private:
         }
     }
     void apply_pseudo(int c, double Pn);
-    double sweep(const vector<int> &idx, bool reverse);
+    double sweep(const vector<int> &idx, bool reverse, bool full=true);
     double sweep_pseudo(const vector<int> &idx, bool reverse);
     inline dem_vec relvel(const dem_contact &C) const
     {
