@@ -623,10 +623,17 @@ void dem_core::reduce()
     if(manifold<=0 || contacts.size()<2)
     return;
 
-    std::stable_sort(contacts.begin(),contacts.end(),[](const dem_contact &c1, const dem_contact &c2)
+    // one manifold per body pair: the nodes of A on B and the nodes of B on A are the two sides of the
+    // same contact patch (a = the node body, normals opposite). The pair is taken in the order of the
+    // body indices, the normals of the second side reversed for the clustering
+    auto lo = [](const dem_contact &c) {return c.b>=0 ? std::min(c.a,c.b) : c.a;};
+    auto hi = [](const dem_contact &c) {return c.b>=0 ? std::max(c.a,c.b) : c.b;};
+    auto pn = [](const dem_contact &c) {return (c.b>=0 && c.a>c.b) ? dem_vec(-c.n) : c.n;};
+
+    std::stable_sort(contacts.begin(),contacts.end(),[&](const dem_contact &c1, const dem_contact &c2)
     {
-        if(c1.a!=c2.a) return c1.a<c2.a;
-        return c1.b<c2.b;
+        if(lo(c1)!=lo(c2)) return lo(c1)<lo(c2);
+        return hi(c1)<hi(c2);
     });
 
     vector<dem_contact> out;
@@ -636,7 +643,7 @@ void dem_core::reduce()
     while(s<contacts.size())
     {
         size_t e=s;
-        while(e<contacts.size() && contacts[e].a==contacts[s].a && contacts[e].b==contacts[s].b)
+        while(e<contacts.size() && lo(contacts[e])==lo(contacts[s]) && hi(contacts[e])==hi(contacts[s]))
         ++e;
 
         if(int(e-s)<=manifold)
@@ -654,7 +661,7 @@ void dem_core::reduce()
         {
             int found=-1;
             for(size_t q=0; q<cn.size(); ++q)
-            if(cn[q].dot(contacts[c].n)>0.95)
+            if(cn[q].dot(pn(contacts[c]))>0.95)
             {
                 found=q;
                 break;
@@ -662,7 +669,7 @@ void dem_core::reduce()
             if(found<0)
             {
                 found=cn.size();
-                cn.push_back(contacts[c].n);
+                cn.push_back(pn(contacts[c]));
             }
             cl[c-s]=found;
         }
