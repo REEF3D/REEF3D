@@ -1,0 +1,634 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Author: Hans Bihs
+--------------------------------------------------------------------*/
+#include"dem_core.h"
+#include<cmath>
+#include<algorithm>
+
+// contact detection of the DEM core: broad phase, narrow phase of a body pair, wall planes, and the
+// reduction of the contact points of a patch. A file of its own beside the solver (dem_core.cpp): with
+// both in one file GCC stopped inlining the 3 x 3 operations of the solver sweeps (2.5 times the time
+// in dem_core::sweep).
+
+// ---------------------------------------------------------------------------------------------
+// contact detection
+// ---------------------------------------------------------------------------------------------
+
+void dem_core::detect(double margin)
+{
+    int N = bodies.size();
+    if(N<2)
+    return;
+
+    double rmax=0.0;
+    for(auto &B : bodies)
+    if(B.active)
+    rmax = std::max(rmax,shapes[B.shape].rbound);
+
+    auto test = [&](int a, int b)
+    {
+        const dem_body &A = bodies[a], &Bb = bodies[b];
+        if(!A.active || !Bb.active)
+        return;
+        if(A.fixed && Bb.fixed)
+        return;
+        if(!mine(a,b))
+        return;
+        double rs = shapes[A.shape].rbound + shapes[Bb.shape].rbound + margin;
+        if((A.x-Bb.x).squaredNorm() < rs*rs)
+        narrow(a,b,margin);
+    };
+
+    if(N<=64)
+    {
+        for(int a=0; a<N; ++a)
+        for(int b=a+1; b<N; ++b)
+        test(a,b);
+        return;
+    }
+
+    // uniform hash grid
+    double h = 2.0*rmax + margin;
+    unordered_map<uint64_t,vector<int>> cells;
+    auto ckey = [](long long ix, long long iy, long long iz)
+    {
+        return uint64_t((ix & 0x1FFFFF) | ((iy & 0x1FFFFF)<<21) | ((iz & 0x1FFFFF)<<42));
+    };
+
+    vector<long long> cx(N),cy(N),cz(N);
+    for(int a=0; a<N; ++a)
+    {
+        cx[a] = (long long)floor(bodies[a].x(0)/h);
+        cy[a] = (long long)floor(bodies[a].x(1)/h);
+        cz[a] = (long long)floor(bodies[a].x(2)/h);
+        cells[ckey(cx[a],cy[a],cz[a])].push_back(a);
+    }
+
+    for(int a=0; a<N; ++a)
+    for(int di=-1; di<=1; ++di)
+    for(int dj=-1; dj<=1; ++dj)
+    for(int dk=-1; dk<=1; ++dk)
+    {
+        auto it = cells.find(ckey(cx[a]+di,cy[a]+dj,cz[a]+dk));
+        if(it==cells.end())
+        continue;
+        for(int b : it->second)
+        if(b>a)
+        test(a,b);
+    }
+}
+
+void dem_core::narrow(int a, int b, double margin)
+{
+    const dem_body &A = bodies[a], &B = bodies[b];
+    const dem_shape &SA = shapes[A.shape], &SB = shapes[B.shape];
+
+    double mu = 0.5*(mats[A.mat].friction + mats[B.mat].friction);
+    double e  = 0.5*(mats[A.mat].restitution + mats[B.mat].restitution);
+
+    auto add = [&](int ca, int cb, int feature, const dem_vec &x, const dem_vec &n, double gap, bool keep=false)
+    {
+        dem_contact C;
+        C.a = ca;
+        C.b = cb;
+        C.key = make_key(bodies[ca].id,bodies[cb].id,feature);
+        C.x = x;
+        C.n = n;
+        C.gap = gap;
+        C.mu = mu;
+        C.e = e;
+        C.keep = keep;
+        contacts.push_back(C);
+    };
+
+    // sphere - sphere
+    if(SA.type==DEM_SPHERE && SB.type==DEM_SPHERE)
+    {
+        dem_vec d = A.x - B.x;
+        double dist = d.norm();
+        double gap = dist - SA.dim(0) - SB.dim(0);
+        if(gap<margin)
+        {
+            // (nearly) coincident centres: no direction from the centres, separate along z as the
+            // sphere level set does (sdf_grad); the sign from the particle ids, so that every rank
+            // and either order of the pair give the same normal
+            dem_vec n;
+            if(dist>1.0e-12*(SA.dim(0)+SB.dim(0)))
+            n = d/dist;
+            else
+            n = A.id>B.id ? dem_vec(dem_vec::UnitZ()) : dem_vec(-dem_vec::UnitZ());
+            
+            add(a,b,0,B.x + n*(SB.dim(0)+0.5*gap),n,gap);
+        }
+        return;
+    }
+
+    // sphere - general: sphere centre against the level set of the other body
+    if(SA.type==DEM_SPHERE || SB.type==DEM_SPHERE)
+    {
+        int s = SA.type==DEM_SPHERE ? a : b;
+        int g = SA.type==DEM_SPHERE ? b : a;
+        const dem_body &Bs = bodies[s], &Bg = bodies[g];
+        const dem_shape &Ss = shapes[Bs.shape], &Sg = shapes[Bg.shape];
+        double r = Ss.dim(0);
+
+        dem_vec y = Bg.R.transpose()*(Bs.x - Bg.x);
+        if(y.norm() > Sg.rbound + r + margin)
+        return;
+
+        double gap = Sg.sdf(y) - r;
+        if(gap<margin)
+        {
+            dem_vec n = Bg.R*Sg.sdf_grad(y);
+            add(s,g,0,Bs.x - n*(r+0.5*gap),n,gap);
+        }
+        return;
+    }
+
+    bool boxmanifold = false;
+
+    // box - box: separating axes. The axis of the largest separation (least penetration) tells what
+    // touches: a face of one box (the face of the other box that looks at it is clipped against it: the
+    // contact polygon, all points with the face normal), or two crossing edges. Node contacts are not
+    // used for box pairs: a node on an edge of the other box has no defined normal there (the edges of
+    // two stacked boxes coincide), and crossing edges meet only after they have passed each other.
+    if(SA.type==DEM_BOX && SB.type==DEM_BOX)
+    {
+        size_t nbefore = contacts.size();
+        dem_vec t = B.x - A.x;
+        const dem_mat &RA = A.R, &RB = B.R;
+
+        auto sep = [&](const dem_vec &L)
+        {
+            double ra = SA.dim(0)*fabs(L.dot(RA.col(0))) + SA.dim(1)*fabs(L.dot(RA.col(1))) + SA.dim(2)*fabs(L.dot(RA.col(2)));
+            double rb = SB.dim(0)*fabs(L.dot(RB.col(0))) + SB.dim(1)*fabs(L.dot(RB.col(1))) + SB.dim(2)*fabs(L.dot(RB.col(2)));
+            return fabs(t.dot(L)) - ra - rb;
+        };
+
+        double sface = -1.0e30, sedge = -1.0e30;
+        int fbest = 0;
+        for(int f=0; f<6; ++f)
+        {
+            double sf = sep(f<3 ? dem_vec(RA.col(f)) : dem_vec(RB.col(f-3)));
+            // the faces of A first: a tie (aligned boxes) goes to the same box at every step
+            if(sf>sface+1.0e-9*(SA.rbound+SB.rbound))
+            {
+                sface = sf;
+                fbest = f;
+            }
+        }
+        for(int ia=0; ia<3; ++ia)
+        for(int ib=0; ib<3; ++ib)
+        {
+            dem_vec L = RA.col(ia).cross(RB.col(ib));
+            double ln = L.norm();
+            if(ln<1.0e-6)
+            continue;
+            sedge = std::max(sedge,sep(L/ln));
+        }
+
+        if(std::max(sface,sedge)>=margin)
+        return;
+
+        // an edge axis only when it separates clearly better than the best face
+        bool edgecase = sedge > sface + 1.0e-3*std::min(SA.dim.minCoeff(),SB.dim.minCoeff());
+
+        // boxes that still approach each other (apart by more than the allowed penetration): the
+        // feature that will touch need not be the closest one now (a corner swinging in), so all
+        // nodes within the margin are taken as before, and the crossing edges
+        bool touching = std::max(sface,sedge) < 2.0*slop;
+
+        if(!edgecase && touching)
+        {
+            // reference box Rb with its face along nr, incident box Ob
+            bool refA = fbest<3;
+            int kr = refA ? fbest : fbest-3;
+            const dem_body &Rb = refA ? A : B, &Ob = refA ? B : A;
+            const dem_shape &SR = refA ? SA : SB, &SO = refA ? SB : SA;
+            int ir = refA ? a : b, io = refA ? b : a;
+            dem_vec nr = Rb.R.col(kr);
+            if(nr.dot(Ob.x - Rb.x)<0.0)
+            nr = -nr;
+
+            int ko = 0;
+            double amax = -1.0;
+            for(int m=0; m<3; ++m)
+            if(fabs(Ob.R.col(m).dot(nr))>amax)
+            {
+                amax = fabs(Ob.R.col(m).dot(nr));
+                ko = m;
+            }
+            double so = Ob.R.col(ko).dot(nr)>0.0 ? -1.0 : 1.0;
+            int po = (ko+1)%3, qo = (ko+2)%3;
+
+            // incident face, clipped against the four sides of the reference face
+            struct cpt {dem_vec x; int tag;};
+            vector<cpt> poly, tmp;
+            static const double sp[4] = {1.0,-1.0,-1.0,1.0}, sq[4] = {1.0,1.0,-1.0,-1.0};
+            for(int v=0; v<4; ++v)
+            poly.push_back({dem_vec(Ob.x + so*SO.dim(ko)*Ob.R.col(ko) + sp[v]*SO.dim(po)*Ob.R.col(po) + sq[v]*SO.dim(qo)*Ob.R.col(qo)),v});
+
+            int ax[2] = {(kr+1)%3,(kr+2)%3};
+            for(int pl=0; pl<4 && !poly.empty(); ++pl)
+            {
+                dem_vec np = (pl%2==0 ? 1.0 : -1.0)*Rb.R.col(ax[pl/2]);
+                double hp = SR.dim(ax[pl/2]);
+                tmp.clear();
+                int nv = poly.size();
+                for(int v=0; v<nv; ++v)
+                {
+                    const cpt &P0 = poly[v], &P1 = poly[(v+1)%nv];
+                    double d0 = np.dot(P0.x - Rb.x) - hp, d1 = np.dot(P1.x - Rb.x) - hp;
+                    if(d0<=0.0)
+                    tmp.push_back(P0);
+                    if((d0<=0.0) != (d1<=0.0))
+                    tmp.push_back({dem_vec(P0.x + (d0/(d0-d1))*(P1.x-P0.x)), 16 + 2*pl + (d0<=0.0 ? 1 : 0)});
+                }
+                poly.swap(tmp);
+            }
+
+            int fref = ((refA ? 0 : 6) + 2*kr + (nr.dot(Rb.R.col(kr))>0.0 ? 0 : 1))*6 + 2*ko + (so>0.0 ? 0 : 1);
+            for(const cpt &P : poly)
+            {
+                double gap = nr.dot(P.x - Rb.x) - SR.dim(kr);
+                if(gap<margin)
+                add(io,ir,dem_shape::support_feature + 256 + 32*fref + P.tag,P.x - 0.5*gap*nr,nr,gap);
+            }
+        }
+        else
+        {
+            // crossing edges: an edge pair is a contact when its closest points lie inside both edges
+            // and the direction between them, n = eA x eB, is one that both edges support: -n between
+            // the normals of the two faces of A's edge, n between those of B's edge
+            double dlim = 0.5*std::min(SA.dim.minCoeff(),SB.dim.minCoeff());
+            for(int ea=0; ea<12; ++ea)
+            for(int eb=0; eb<12; ++eb)
+            {
+                // edge: along the axis k, at the signs s1, s2 of the half extents of the other two axes
+                int ka = ea/4, ia = (ka+1)%3, ja = (ka+2)%3;
+                int kb = eb/4, ib = (kb+1)%3, jb = (kb+2)%3;
+                double sa1 = (ea&1) ? 1.0 : -1.0, sa2 = (ea&2) ? 1.0 : -1.0;
+                double sb1 = (eb&1) ? 1.0 : -1.0, sb2 = (eb&2) ? 1.0 : -1.0;
+
+                dem_vec dA = A.R.col(ka), dB = B.R.col(kb);
+                dem_vec n = dA.cross(dB);
+                double nn = n.norm();
+                if(nn<1.0e-6)
+                continue;
+                n /= nn;
+
+                dem_vec fa1 = sa1*A.R.col(ia), fa2 = sa2*A.R.col(ja);
+                dem_vec fb1 = sb1*B.R.col(ib), fb2 = sb2*B.R.col(jb);
+                // n points from B to A
+                if(n.dot(fb1)<0.0 || n.dot(fb2)<0.0)
+                n = -n;
+                if(n.dot(fb1)<0.0 || n.dot(fb2)<0.0 || n.dot(fa1)>0.0 || n.dot(fa2)>0.0)
+                continue;
+
+                dem_vec cA = A.x + SA.dim(ia)*fa1 + SA.dim(ja)*fa2;
+                dem_vec cB = B.x + SB.dim(ib)*fb1 + SB.dim(jb)*fb2;
+                dem_vec w = cA - cB;
+                double bb = dA.dot(dB), dd = dA.dot(w), ee = dB.dot(w);
+                double den = 1.0 - bb*bb;
+                double sA = (bb*ee - dd)/den, sB = (ee - bb*dd)/den;
+                // inside both edges; the ends belong to the corners, which are nodes
+                if(fabs(sA)>=(1.0-1.0e-6)*SA.dim(ka) || fabs(sB)>=(1.0-1.0e-6)*SB.dim(kb))
+                continue;
+
+                dem_vec pA = cA + sA*dA, pB = cB + sB*dB;
+                double gap = n.dot(pA - pB);
+                if(gap<margin && gap>-dlim)
+                add(a,b,dem_shape::support_feature + 16 + 12*ea + eb,0.5*(pA+pB),n,gap,true);
+            }
+        }
+
+        // in contact: the polygon or the edge pair is the manifold, and of the nodes only those that
+        // are still apart (speculative: a face turning onto the other box within the step). Nothing
+        // found (corner to corner), or still apart: all nodes
+        boxmanifold = touching && contacts.size()>nbefore;
+    }
+
+    // general - general: surface nodes of one body against the level set of the other, both ways
+    for(int side=0; side<2; ++side)
+    {
+        int na = side==0 ? a : b;     // node body, receives +P
+        int nb = side==0 ? b : a;     // level-set body
+        const dem_body &Bn = bodies[na], &Bl = bodies[nb];
+        const dem_shape &Sn = shapes[Bn.shape], &Sl = shapes[Bl.shape];
+
+        dem_mat Rrel = Bl.R.transpose()*Bn.R;
+        dem_vec trel = Bl.R.transpose()*(Bn.x - Bl.x);
+        double rlim = Sl.rbound + margin;
+
+        for(size_t q=0; q<Sn.nodes.size(); ++q)
+        {
+            dem_vec y = trel + Rrel*Sn.nodes[q];
+            if(y.squaredNorm() > rlim*rlim)
+            continue;
+
+            double phi = Sl.sdf(y);
+            if(phi<margin && !(boxmanifold && phi<2.0*slop))
+            {
+                dem_vec n = Bl.R*Sl.sdf_grad(y);
+                dem_vec xw = Bn.x + Bn.R*Sn.nodes[q];
+                add(na,nb,int(q) | (side<<23),xw - 0.5*phi*n,n,phi);
+            }
+        }
+
+        // deepest point of a curved or meshed node body on the other body (dem_shape::support): where
+        // its surface is farthest against the normal of the level set. Started with the normal at the
+        // centroid of the node body and repeated with the normal at the point found; exact after one
+        // step on a flat face. Between the nodes the body would rest on two of them
+        dem_vec ys[2];
+        int fs[2];
+        if(trel.squaredNorm() <= (rlim+Sn.rbound)*(rlim+Sn.rbound))
+        {
+            // a line of support (cylinder on its side): on a curved body the deepest point lies between
+            // its ends (crossed cylinders); the level set is convex along the line for a convex body
+            auto linemin = [&]()
+            {
+                dem_vec y0 = trel + Rrel*ys[0], y1 = trel + Rrel*ys[1];
+                double lo=0.0, hi=1.0;
+                for(int it=0; it<24; ++it)
+                {
+                    double m1 = lo + (hi-lo)/3.0, m2 = hi - (hi-lo)/3.0;
+                    if(Sl.sdf(y0 + m1*(y1-y0)) < Sl.sdf(y0 + m2*(y1-y0)))
+                    hi = m2;
+                    else
+                    lo = m1;
+                }
+                return 0.5*(lo+hi);
+            };
+
+            dem_vec g = Sl.sdf_grad(trel);
+            int ns = 0;
+            double sm = 0.5;
+            for(int it=0; it<4; ++it)
+            {
+                ns = Sn.support(-(Rrel.transpose()*g),ys,fs);
+                if(ns==0)
+                break;
+                if(ns==2)
+                sm = linemin();
+                dem_vec ym = ns==2 ? dem_vec(trel + Rrel*(ys[0] + sm*(ys[1]-ys[0]))) : dem_vec(trel + Rrel*ys[0]);
+                dem_vec gn = Sl.sdf_grad(ym);
+                bool same = gn.dot(g)>1.0-1.0e-12;
+                g = gn;
+                if(same)
+                break;
+            }
+
+            if(ns==2)
+            {
+                dem_vec y0 = trel + Rrel*ys[0], y1 = trel + Rrel*ys[1];
+                dem_vec y = y0 + sm*(y1-y0);
+                double phi = Sl.sdf(y);
+                if(phi<margin && sm>1.0e-3 && sm<1.0-1.0e-3 && phi<std::min(Sl.sdf(y0),Sl.sdf(y1))-1.0e-9*Sn.rbound)
+                {
+                    dem_vec n = Bl.R*Sl.sdf_grad(y);
+                    dem_vec xw = Bn.x + Bn.R*(ys[0] + sm*(ys[1]-ys[0]));
+                    add(na,nb,dem_shape::support_feature + 2 + (side<<26),xw - 0.5*phi*n,n,phi,true);
+                }
+            }
+
+            for(int q=0; q<ns; ++q)
+            {
+                dem_vec y = trel + Rrel*ys[q];
+                double phi = Sl.sdf(y);
+                if(phi<margin)
+                {
+                    dem_vec n = Bl.R*Sl.sdf_grad(y);
+                    dem_vec xw = Bn.x + Bn.R*ys[q];
+                    add(na,nb,fs[q] + (side<<26),xw - 0.5*phi*n,n,phi,true);
+                }
+            }
+        }
+    }
+}
+
+void dem_core::planes_contacts(double margin)
+{
+    for(size_t pl=0; pl<planes.size(); ++pl)
+    {
+        const dem_plane &P = planes[pl];
+
+        for(size_t nb=0; nb<bodies.size(); ++nb)
+        {
+            const dem_body &B = bodies[nb];
+            if(!B.active || B.fixed || B.ghost)
+            continue;
+            if(B.tier==1 && myrank!=0)
+            continue;
+
+            const dem_shape &S = shapes[B.shape];
+            double dc = P.n.dot(B.x) - P.d;
+            if(dc > S.rbound + margin)
+            continue;
+
+            double mu = 0.5*(mats[B.mat].friction + wallmat.friction);
+            double e  = 0.5*(mats[B.mat].restitution + wallmat.restitution);
+
+            auto add = [&](int feature, const dem_vec &x, double gap, bool keep=false)
+            {
+                dem_contact C;
+                C.a = nb;
+                C.b = -2-int(pl);
+                C.key = make_key(B.id,C.b,feature);
+                C.x = x;
+                C.n = P.n;
+                C.gap = gap;
+                C.mu = mu;
+                C.e = e;
+                C.keep = keep;
+                contacts.push_back(C);
+            };
+
+            if(S.type==DEM_SPHERE)
+            {
+                double gap = dc - S.dim(0);
+                if(gap<margin)
+                add(0,B.x - P.n*(S.dim(0)+0.5*gap),gap);
+                continue;
+            }
+
+            for(size_t q=0; q<S.nodes.size(); ++q)
+            {
+                dem_vec xw = B.x + B.R*S.nodes[q];
+                double gap = P.n.dot(xw) - P.d;
+                if(gap<margin)
+                add(q,xw - 0.5*gap*P.n,gap);
+            }
+
+            // deepest point of a curved or meshed shape: between the nodes the body would rest on two
+            // of them, like a polygon (a cylinder then rolls with half its acceleration)
+            dem_vec ys[2];
+            int fs[2];
+            int ns = S.support(-(B.R.transpose()*P.n),ys,fs);
+            for(int q=0; q<ns; ++q)
+            {
+                dem_vec xw = B.x + B.R*ys[q];
+                double gap = P.n.dot(xw) - P.d;
+                if(gap<margin)
+                add(fs[q],xw - 0.5*gap*P.n,gap,true);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// contact manifold reduction
+// ---------------------------------------------------------------------------------------------
+
+void dem_core::reduce()
+{
+    // contact manifold reduction: node-based detection gives many redundant points per patch.
+    // Per body pair (or body-wall), contacts are clustered by normal and each cluster is reduced to
+    // the deepest point plus farthest-point samples. This keeps the patch extent (and so the
+    // moment arm) but removes most of the static indeterminacy that slows projected Gauss-Seidel.
+    if(manifold<=0 || contacts.size()<2)
+    return;
+
+    // one manifold per body pair: the nodes of A on B and the nodes of B on A are the two sides of the
+    // same contact patch (a = the node body, normals opposite). The pair is taken in the order of the
+    // body indices, the normals of the second side reversed for the clustering
+    auto lo = [](const dem_contact &c) {return c.b>=0 ? std::min(c.a,c.b) : c.a;};
+    auto hi = [](const dem_contact &c) {return c.b>=0 ? std::max(c.a,c.b) : c.b;};
+    auto pn = [](const dem_contact &c) {return (c.b>=0 && c.a>c.b) ? dem_vec(-c.n) : c.n;};
+
+    std::stable_sort(contacts.begin(),contacts.end(),[&](const dem_contact &c1, const dem_contact &c2)
+    {
+        if(lo(c1)!=lo(c2)) return lo(c1)<lo(c2);
+        return hi(c1)<hi(c2);
+    });
+
+    vector<dem_contact> out;
+    out.reserve(contacts.size());
+
+    size_t s=0;
+    while(s<contacts.size())
+    {
+        size_t e=s;
+        while(e<contacts.size() && lo(contacts[e])==lo(contacts[s]) && hi(contacts[e])==hi(contacts[s]))
+        ++e;
+
+        if(int(e-s)<=manifold)
+        {
+            for(size_t c=s; c<e; ++c)
+            out.push_back(contacts[c]);
+            s=e;
+            continue;
+        }
+
+        // cluster by normal
+        vector<int> cl(e-s,-1);
+        vector<dem_vec> cn;
+        for(size_t c=s; c<e; ++c)
+        {
+            int found=-1;
+            for(size_t q=0; q<cn.size(); ++q)
+            if(cn[q].dot(pn(contacts[c]))>0.95)
+            {
+                found=q;
+                break;
+            }
+            if(found<0)
+            {
+                found=cn.size();
+                cn.push_back(pn(contacts[c]));
+            }
+            cl[c-s]=found;
+        }
+
+        for(size_t q=0; q<cn.size(); ++q)
+        {
+            vector<size_t> mem;
+            for(size_t c=s; c<e; ++c)
+            if(cl[c-s]==int(q))
+            mem.push_back(c);
+
+            if(int(mem.size())<=manifold)
+            {
+                for(size_t c : mem)
+                out.push_back(contacts[c]);
+                continue;
+            }
+
+            // farthest point sampling started from the point farthest from the patch centroid
+            // (geometric, hence stable between steps for warm starting), plus the deepest point
+            dem_vec cen = dem_vec::Zero();
+            for(size_t c : mem)
+            cen += contacts[c].x;
+            cen /= double(mem.size());
+
+            vector<size_t> sel;
+            size_t first = mem[0];
+            double dfar=-1.0;
+            for(size_t c : mem)
+            {
+                double d = (contacts[c].x-cen).squaredNorm();
+                if(d>dfar+1.0e-14*(1.0+d))
+                {
+                    dfar=d;
+                    first=c;
+                }
+            }
+            sel.push_back(first);
+
+            vector<double> dmin(mem.size(),1.0e30);
+            while(int(sel.size())<manifold)
+            {
+                size_t last = sel.back();
+                double best=-1.0;
+                size_t bi=mem[0];
+                for(size_t m=0; m<mem.size(); ++m)
+                {
+                    dmin[m] = std::min(dmin[m],(contacts[mem[m]].x - contacts[last].x).squaredNorm());
+                    if(dmin[m]>best+1.0e-14*(1.0+dmin[m]))
+                    {
+                        best=dmin[m];
+                        bi=mem[m];
+                    }
+                }
+                if(best<=0.0)
+                break;
+                sel.push_back(bi);
+            }
+
+            size_t deep = mem[0];
+            for(size_t c : mem)
+            if(contacts[c].gap<contacts[deep].gap)
+            deep=c;
+            if(std::find(sel.begin(),sel.end(),deep)==sel.end())
+            sel.push_back(deep);
+
+            // support points stay
+            for(size_t c : mem)
+            if(contacts[c].keep && std::find(sel.begin(),sel.end(),c)==sel.end())
+            sel.push_back(c);
+
+            for(size_t c : sel)
+            out.push_back(contacts[c]);
+        }
+        s=e;
+    }
+
+    contacts.swap(out);
+}

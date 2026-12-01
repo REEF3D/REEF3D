@@ -2710,6 +2710,7 @@
       </VirtualDirectory>
       <VirtualDirectory Name="DEM">
         <File Name="dem_core.cpp"/>
+        <File Name="dem_core_detect.cpp"/>
         <File Name="dem_shape.cpp"/>
         <File Name="dem_f.cpp"/>
         <File Name="dem_f_cfd.cpp"/>
