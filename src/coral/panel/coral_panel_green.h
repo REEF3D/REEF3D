@@ -51,7 +51,9 @@ Architect: Hans Bihs
 //   images A = 2h - d, 2h + d, 4h + s), and Rem decays like exp(-2kh): Gauss-Legendre on [0, 2 max(k0, K) + 20/h] with
 //   its two poles (K, k0) subtracted and integrated analytically (K h > 20: on [0, 20/h] without the poles). For R > h/2, John's eigenfunction series instead,
 //   2 pi C0 cosh cosh (i J0 - Y0)(k0 R) + 4 sum_n (k_n^2 + K^2)/((k_n^2 + K^2) h - K) cos k_n(z + h) cos k_n(zeta + h) K0(k_n R).
-// The wave part of fd_green is G - 1/r - 1/r1 - 1/r2 (the Rankine parts integrated over the panels).
+// The wave part of fd_green is G - 1/r - 1/r1 - 1/r2 (the Rankine parts integrated over the panels). The remainder is a
+// sum of three functions of two variables each, (R, s) for exp(k s) and exp(-k (s + 4h)), (R, d) for the two others:
+// tabulate() puts them on grids (spacing h/60, at most 0.08/k; cubic interpolation) for the many evaluations of a solve.
 
 #ifndef CORAL_PANEL_GREEN_H_
 #define CORAL_PANEL_GREEN_H_
@@ -69,8 +71,12 @@ namespace coral
     // normal derivative taken just outside on the side of n (Omega = 2 pi)
     void rankine_panel(const panel &q, const Vec3 &P, bool self, double &S, Vec3 &gS);
 
-    // L(X, Y) of the infinite-depth free-surface Green function and its derivatives (X >= 0, Y >= 0, not both 0)
+    // L(X, Y) of the infinite-depth free-surface Green function and its derivatives (X >= 0, Y >= 0, not both 0):
+    // from tables (X <= 60, Y < 30: spacing 0.05 for rho = (X^2 + Y^2)^(1/2) >= 1.5, 0.005 for 0.15 <= rho < 1.5; cubic
+    // interpolation, built at the first call),
+    // Gauss-Laguerre for Y >= 30 (exp(-Y) terms dropped), otherwise directly; fs_inf_direct always directly
     void fs_inf(double X, double Y, double &L, double &LX, double &LY);
+    void fs_inf_direct(double X, double Y, double &L, double &LX, double &LY);
 
     // the wave part 2 K L + 2 pi i K exp(-Y) J0(X) at x for a unit source at xi, and its gradient with respect to x
     void wave_inf(double K, const Vec3 &x, const Vec3 &xi, cplx &G, Eigen::Vector3cd &gG);
@@ -85,12 +91,24 @@ namespace coral
         double k0 = 0.0;
         // for tests: force the branch (0 automatic, 1 integral, 2 John's series)
         int branch = 0;
+        // the remainder integrals on grids in (R, z + zeta) and (R, z - zeta) (for many evaluations at one frequency)
+        void tabulate();
     private:
         double K, h, C0f;                  // C0f = k0^2/((k0^2 - K^2) h + K)
         std::vector<double> kn, an;        // evanescent wave numbers and coefficients
         std::vector<double> kq, wq, cq;    // quadrature nodes, weights, (k + K)^2 exp(-2kh)/((k - K) E)
         double B, rK, r0, lK, l0;          // end, residues of cq at K and k0, ln((B - p)/p)
         bool deep = false;
+        void remainder(double R, double u, int kind, double out[3]) const;
+        struct table2
+        {
+            double dx = 1.0, dy = 1.0, y0 = 0.0;
+            int nx = 0, ny = 0;
+            std::vector<double> v;      // 3 values per node
+            void eval(double x, double y, double out[3]) const;
+        };
+        table2 tables[3];
+        bool tab = false;
     };
 
     // Bessel and Struve functions (also used by the tests)

@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"coral/panel/coral_panel_green.h"
 #include<algorithm>
+#include<Eigen/Eigenvalues>
 #include<cmath>
 #include<stdexcept>
 
@@ -122,9 +123,25 @@ namespace
         return s;
     }
 
-    // Struve H0, H1 by their integrals, x <= 30 (96 points, 6 x 16)
+    // Struve H0, H1 by their integrals, x <= 30 (96 points, 6 x 16); x <= 8 by their power series
     void struve_int(double x, double &h0, double &h1)
     {
+        if(x <= 8.0)
+        {
+            // H0 = 2/pi sum (-1)^k x^(2k+1)/((2k+1)!!)^2, H1 = 2/pi sum (-1)^k x^(2k+2)/((2k+1)!!^2 (2k+3))
+            double t = x, s0 = 0.0, s1 = 0.0;
+            const double x2 = x*x;
+            for(int k = 0; k < 60; ++k)
+            {
+                s0 += t;
+                s1 += t*x/(2.0*k + 3.0);
+                t *= -x2/((2.0*k + 3.0)*(2.0*k + 3.0));
+                if(std::fabs(t) < 1e-17*std::fabs(s0) && k > 2) break;
+            }
+            h0 = 2.0/pi*s0;
+            h1 = 2.0/pi*s1;
+            return;
+        }
         double s0 = 0.0, s1 = 0.0;
         for(int seg = 0; seg < 6; ++seg)
         {
@@ -233,7 +250,7 @@ double struve_h1(double x)
     return bessel_y1(x) + struve_hmy(x, 1);
 }
 
-void fs_inf(double X, double Y, double &L, double &LX, double &LY)
+void fs_inf_direct(double X, double Y, double &L, double &LX, double &LY)
 {
     const double eY = std::exp(-Y);
     const double s1 = std::min(Y, 1.0);
@@ -329,6 +346,128 @@ void fs_inf(double X, double Y, double &L, double &LX, double &LY)
     LX = -eY*A1 + eY*(Y1c + I1) + J1s;
     if(X == 0.0)
         LX = 0.0;
+    LY = -L - 1.0/rho;
+}
+
+namespace
+{
+    // L and dL/dX on a grid (X <= 60, Y <= 30, spacing 0.05), cubic Lagrange interpolation in both directions; built once
+    struct l_table
+    {
+        static constexpr double xmax = 60.0, ymax = 30.0;
+        double h = 0.05;
+        int nx = 0, ny = 0;
+        std::vector<double> L, LX;
+        l_table(double h_, double xm, double ym) : h(h_)
+        {
+            nx = (int)std::lround(xm/h) + 1;
+            ny = (int)std::lround(ym/h) + 1;
+            L.resize((size_t)nx*ny);
+            LX.resize((size_t)nx*ny);
+#pragma omp parallel for schedule(dynamic, 4)
+            for(int i = 0; i < nx; ++i)
+                for(int j = 0; j < ny; ++j)
+                {
+                    double l = 0.0, lx = 0.0, ly;
+                    if(i > 0 || j > 0)
+                        fs_inf_direct(i*h, j*h, l, lx, ly);
+                    L[(size_t)i*ny + j] = l;
+                    LX[(size_t)i*ny + j] = lx;
+                }
+        }
+        static void w4(double t, double w[4])
+        {
+            // cubic Lagrange weights at nodes -1, 0, 1, 2 for t in [0, 1] (shifted at the edges)
+            w[0] = -t*(t - 1.0)*(t - 2.0)/6.0;
+            w[1] = (t + 1.0)*(t - 1.0)*(t - 2.0)/2.0;
+            w[2] = -(t + 1.0)*t*(t - 2.0)/2.0;
+            w[3] = (t + 1.0)*t*(t - 1.0)/6.0;
+        }
+        void eval(double X, double Y, double &l, double &lx) const
+        {
+            const double fx = X/h, fy = Y/h;
+            const int i0 = std::clamp((int)fx - 1, 0, nx - 4), j0 = std::clamp((int)fy - 1, 0, ny - 4);
+            double wx[4], wy[4];
+            w4(fx - i0 - 1.0, wx);
+            w4(fy - j0 - 1.0, wy);
+            l = 0.0; lx = 0.0;
+            for(int a = 0; a < 4; ++a)
+            {
+                const size_t row = (size_t)(i0 + a)*ny + j0;
+                double sl = 0.0, sx = 0.0;
+                for(int b = 0; b < 4; ++b) {sl += wy[b]*L[row + b]; sx += wy[b]*LX[row + b];}
+                l += wx[a]*sl; lx += wx[a]*sx;
+            }
+        }
+    };
+    const l_table &table()
+    {
+        static const l_table t(0.05, l_table::xmax, l_table::ymax);
+        return t;
+    }
+    // near the origin (0.15 <= rho < 1.5), spacing 0.005
+    const l_table &table_near()
+    {
+        static const l_table t(0.005, 1.6, 1.6);
+        return t;
+    }
+    // 24-point Gauss-Laguerre (Golub-Welsch), for Y >= 30
+    struct laguerre
+    {
+        double x[24], w[24];
+        laguerre()
+        {
+            const int n = 24;
+            Eigen::MatrixXd J = Eigen::MatrixXd::Zero(n, n);
+            for(int i = 0; i < n; ++i)
+            {
+                J(i, i) = 2.0*i + 1.0;
+                if(i + 1 < n) J(i, i + 1) = J(i + 1, i) = i + 1.0;
+            }
+            Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(J);
+            for(int i = 0; i < n; ++i)
+            {
+                x[i] = es.eigenvalues()(i);
+                w[i] = es.eigenvectors()(0, i)*es.eigenvectors()(0, i);
+            }
+        }
+    };
+    const laguerre &lag()
+    {
+        static const laguerre g;
+        return g;
+    }
+}
+
+void fs_inf(double X, double Y, double &L, double &LX, double &LY)
+{
+    const double rho = std::sqrt(X*X + Y*Y);
+    if(Y >= l_table::ymax)
+    {
+        // exp(-Y) < 1e-13: L = -int_0^inf exp(-t) (X^2 + (Y - t)^2)^(-1/2) dt, LX = X int exp(-t) (...)^(-3/2) dt
+        const laguerre &g = lag();
+        double a = 0.0, b = 0.0;
+        for(int i = 0; i < 24; ++i)
+        {
+            const double r2 = X*X + (Y - g.x[i])*(Y - g.x[i]);
+            const double r = std::sqrt(r2);
+            a += g.w[i]/r;
+            b += g.w[i]/(r2*r);
+        }
+        L = -a;
+        LX = X*b;
+        LY = -L - 1.0/rho;
+        return;
+    }
+    if(rho < 0.15 || X > l_table::xmax - 0.1)
+    {
+        fs_inf_direct(X, Y, L, LX, LY);
+        return;
+    }
+    if(rho < 1.5)
+        table_near().eval(X, Y, L, LX);
+    else
+        table().eval(X, Y, L, LX);
     LY = -L - 1.0/rho;
 }
 
@@ -527,6 +666,97 @@ fd_green::fd_green(double K_, double h_) : K(K_), h(h_)
     l0 = deep ? 0.0 : std::log((B - k0)/k0);
 }
 
+// the remainder integral of one kind of exponential: kind 0 exp(k u) (u = s), kind 1 exp(-k (u + 4h)) (u = s), kind 2
+// exp(k (u - 2h)) + exp(-k (u + 2h)) (u = d); out: the integral of Rem J0(kR), its R- and u-derivatives
+void fd_green::remainder(double R, double u, int kind, double out[3]) const
+{
+    auto E = [&](double k, double &Eu)
+    {
+        if(kind == 0) {const double e = std::exp(k*u); Eu = k*e; return e;}
+        if(kind == 1) {const double e = std::exp(-k*(u + 4.0*h)); Eu = -k*e; return e;}
+        const double e1 = std::exp(k*(u - 2.0*h)), e2 = std::exp(-k*(u + 2.0*h));
+        Eu = k*(e1 - e2);
+        return e1 + e2;
+    };
+    double EuK, Eu0;
+    const double EK = E(K, EuK), E0 = E(k0, Eu0);
+    double J0K, J1K, J00, J10;
+    bessel_j01(K*R, J0K, J1K);
+    bessel_j01(k0*R, J00, J10);
+    const double g[3] = {EK*J0K, -K*EK*J1K, EuK*J0K}, g0[3] = {E0*J00, -k0*E0*J10, Eu0*J00};
+    double I[3] = {0.0, 0.0, 0.0};
+    for(size_t q = 0; q < kq.size(); ++q)
+    {
+        const double k = kq[q];
+        double Eu;
+        const double Ev = E(k, Eu);
+        double j0, j1;
+        bessel_j01(k*R, j0, j1);
+        const double f[3] = {Ev*j0, -k*Ev*j1, Eu*j0};
+        if(deep)
+            for(int c = 0; c < 3; ++c)
+                I[c] += wq[q]*cq[q]*f[c];
+        else
+        {
+            const double iK = 1.0/(k - K), i0 = 1.0/(k - k0);
+            for(int c = 0; c < 3; ++c)
+                I[c] += wq[q]*(cq[q]*f[c] - rK*g[c]*iK - r0*g0[c]*i0);
+        }
+    }
+    for(int c = 0; c < 3; ++c)
+        out[c] = I[c] + (deep ? 0.0 : rK*g[c]*lK + r0*g0[c]*l0);
+}
+
+void fd_green::table2::eval(double x, double y, double out[3]) const
+{
+    const double fx = x/dx, fy = (y - y0)/dy;
+    const int i0 = std::clamp((int)std::floor(fx) - 1, 0, nx - 4), j0 = std::clamp((int)std::floor(fy) - 1, 0, ny - 4);
+    auto w4 = [](double t, double w[4])
+    {
+        w[0] = -t*(t - 1.0)*(t - 2.0)/6.0;
+        w[1] = (t + 1.0)*(t - 1.0)*(t - 2.0)/2.0;
+        w[2] = -(t + 1.0)*t*(t - 2.0)/2.0;
+        w[3] = (t + 1.0)*t*(t - 1.0)/6.0;
+    };
+    double wx[4], wy[4];
+    w4(fx - i0 - 1.0, wx);
+    w4(fy - j0 - 1.0, wy);
+    out[0] = out[1] = out[2] = 0.0;
+    for(int a = 0; a < 4; ++a)
+        for(int b = 0; b < 4; ++b)
+        {
+            const size_t k = 3*((size_t)(i0 + a)*ny + j0 + b);
+            const double w = wx[a]*wy[b];
+            out[0] += w*v[k]; out[1] += w*v[k + 1]; out[2] += w*v[k + 2];
+        }
+}
+
+void fd_green::tabulate()
+{
+    // R in [0, h/2], s in [-2h, 0], d in [-h, h]; spacing h/60, at most 0.15/k with the poles (their exp(k s), J0(k R))
+    const double del = deep ? h/60.0 : std::min(h/60.0, 0.15/std::max(K, k0));
+    const double y0s[3] = {-2.0*h, -2.0*h, -h}, y1s[3] = {0.0, 0.0, h};
+    for(int t = 0; t < 3; ++t)
+    {
+        table2 &T = tables[t];
+        T.dx = del;
+        T.nx = (int)std::ceil(0.5*h/del) + 3;
+        T.y0 = y0s[t] - 2.0*del;
+        T.ny = (int)std::ceil((y1s[t] - y0s[t])/del) + 5;
+        T.dy = del;
+        T.v.assign((size_t)3*T.nx*T.ny, 0.0);
+#pragma omp parallel for schedule(dynamic, 2)
+        for(int i = 0; i < T.nx; ++i)
+            for(int j = 0; j < T.ny; ++j)
+            {
+                double out[3];
+                remainder(i*T.dx, T.y0 + j*T.dy, t, out);
+                for(int c = 0; c < 3; ++c) T.v[3*((size_t)i*T.ny + j) + c] = out[c];
+            }
+    }
+    tab = true;
+}
+
 void fd_green::eval(const Vec3 &x, const Vec3 &xi, cplx &G, Eigen::Vector3cd &gG, Eigen::Vector3cd *gGt) const
 {
     const double dx = x(0) - xi(0), dy = x(1) - xi(1);
@@ -590,42 +820,30 @@ void fd_green::eval(const Vec3 &x, const Vec3 &xi, cplx &G, Eigen::Vector3cd &gG
             rez += (-A[m]/(rm*rm*rm) + 2.0*K*K*LY)*dA[m];
             ret += (-A[m]/(rm*rm*rm) + 2.0*K*K*LY)*dAt[m];
         }
-        // the remainder, poles at K and k0 subtracted
-        auto S = [&](double k, double &Sz, double &St)
+        // the remainder, poles at K and k0 subtracted: from the tables, or integrated here
+        double I[4];
+        if(tab)
         {
-            const double e0 = std::exp(k*s), e1 = std::exp(k*(d - 2.0*h)), e2 = std::exp(-k*(d + 2.0*h)), e3 = std::exp(-k*(s + 4.0*h));
-            Sz = k*(e0 + e1 - e2 - e3);
-            St = k*(e0 - e1 + e2 - e3);
-            return e0 + e1 + e2 + e3;
-        };
-        double SzK, Sz0, StK, St0;
-        const double SK = S(K, SzK, StK), S0 = S(k0, Sz0, St0);
-        double J0K, J1K, J00, J10;
-        bessel_j01(K*R, J0K, J1K);
-        bessel_j01(k0*R, J00, J10);
-        const double g[4] = {SK*J0K, -K*SK*J1K, SzK*J0K, StK*J0K}, g0[4] = {S0*J00, -k0*S0*J10, Sz0*J00, St0*J00};
-        double I[4] = {0.0, 0.0, 0.0, 0.0};
-        for(size_t q = 0; q < kq.size(); ++q)
-        {
-            const double k = kq[q];
-            double Sz, St;
-            const double Sv = S(k, Sz, St);
-            double j0, j1;
-            bessel_j01(k*R, j0, j1);
-            const double f[4] = {Sv*j0, -k*Sv*j1, Sz*j0, St*j0};
-            if(deep)
-                for(int c = 0; c < 4; ++c)
-                    I[c] += wq[q]*cq[q]*f[c];
-            else
-            {
-                const double iK = 1.0/(k - K), i0 = 1.0/(k - k0);
-                for(int c = 0; c < 4; ++c)
-                    I[c] += wq[q]*(cq[q]*f[c] - rK*g[c]*iK - r0*g0[c]*i0);
-            }
+            double a1[3], a3[3], bb[3];
+            tables[0].eval(R, s, a1);
+            tables[1].eval(R, s, a3);
+            tables[2].eval(R, d, bb);
+            I[0] = a1[0] + a3[0] + bb[0];
+            I[1] = a1[1] + a3[1] + bb[1];
+            I[2] = a1[2] + a3[2] + bb[2];
+            I[3] = a1[2] + a3[2] - bb[2];
         }
-        if(!deep)
-            for(int c = 0; c < 4; ++c)
-                I[c] += rK*g[c]*lK + r0*g0[c]*l0;
+        else
+        {
+            double a1[3], a3[3], bb[3];
+            remainder(R, s, 0, a1);
+            remainder(R, s, 1, a3);
+            remainder(R, d, 2, bb);
+            I[0] = a1[0] + a3[0] + bb[0];
+            I[1] = a1[1] + a3[1] + bb[1];
+            I[2] = a1[2] + a3[2] + bb[2];
+            I[3] = a1[2] + a3[2] - bb[2];
+        }
         re += I[0];
         reR += I[1];
         rez += I[2];

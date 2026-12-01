@@ -49,6 +49,10 @@ Architect: Hans Bihs
 //   near field: -1/4 rho g oint |zeta_r|^2 n dl + 1/4 rho int |grad phi|^2 n dS + 1/2 rho Re int (X . conj(-i w grad phi)) n dS
 //     + 1/2 Re(alpha x conj(F1)), F1 the first-order fluid force (= -w^2 M xi - the external loads), on each body.
 //
+// Symmetry: when the mesh is symmetric about y = 0 (every panel has its mirror image, e.g. a .gdf with ISY or the
+// shapes), only the half with y > 0 is solved, for the symmetric and the antisymmetric parts of every right-hand side
+// (half the Green function evaluations, a quarter of the LU).
+//
 // Finite depth (depth > 0): G with the sea-bed image 1/r2 (exact over the panels) and the finite-depth wave part
 // (fd_green), the incident potential with cosh k0(z + h)/cosh k0 h, A_inf from the images of phi = 0 at z = 0 and
 // dphi/dz = 0 at z = -h.
@@ -75,6 +79,7 @@ namespace coral
         std::vector<Vec3> ref;             // per body (default the origin)
         bool ainf = true;
         bool verbose = true;
+        bool symmetry = true;              // use a symmetry about y = 0 if the mesh has it
         // mean drift forces (surge, sway): 0 none, 1 the body held fixed, 2 the body free (motions from M, A, B, C, c_ext,
         // b_ext); method 0 far field (momentum, one body), 1 near field (pressure), 2 both (the far field stored)
         int drift = 0;
@@ -108,11 +113,15 @@ namespace coral
         panel_options o;
         int N, nb;
         bool fd = false;                   // finite depth
+        bool sym = false;                  // symmetric about y = 0
+        std::vector<int> rows;             // the panels of the rows (y > 0 with symmetry, else all)
+        std::vector<int> mir;              // mirror image of each panel about y = 0
         Eigen::MatrixXd Sr, Si, Dr, Di;    // Rankine 1/r and 1/r1 parts: int G dS and n_i . grad int G dS
         Eigen::MatrixXd Sb, Db;            // finite depth: 1/r2 (image about the sea bed)
         Eigen::MatrixXd nj;                // N x 6 nbody generalised normals
 
         void rankine();
+        template<class Mat> void solve_system(const Mat &S, const Mat &D, const Mat &rhs, Mat &sigma, Mat &phi) const;
         void solve_frequency(double omega, hydro_db &db, int k);
         void solve_ainf(hydro_db &db);
         void hydrostatics(hydro_db &db) const;
