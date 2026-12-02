@@ -350,6 +350,65 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
     }
 
     core.bodies = bodies;
+
+    // targets of the contact load output
+    for(auto &B : bodies)
+    if(B.fixed)
+    {
+        fixedslot[B.id] = fixedid.size();
+        fixedid.push_back(B.id);
+        fixedx.push_back(B.x);
+    }
+    cload.assign(6*(core.planes.size()+1+fixedid.size()),0.0);
+}
+
+// impulses of the contacts of the last DEM step on the walls and the fixed particles. The moment is
+// taken about the origin for the walls and about the centroid for a fixed particle. A contact is solved
+// on one rank, so the sum over the ranks (print_contact) has every contact once.
+void dem_f::contact_loads()
+{
+    const int np = core.planes.size();
+
+    auto add = [&](int slot, const dem_vec &P, const dem_vec &M)
+    {
+        for(int k=0; k<3; ++k)
+        {
+            cload[6*slot+k] += P(k);
+            cload[6*slot+3+k] += M(k);
+        }
+    };
+
+    for(auto &C : core.contacts)
+    {
+        if(C.P(0)<=0.0)
+        continue;
+
+        // impulse on body a, angular impulse of the rolling and twisting friction on a
+        dem_vec P = C.n*C.P(0) + C.t1*C.P(1) + C.t2*C.P(2);
+        dem_vec M = C.n*C.M(0) + C.t1*C.M(1) + C.t2*C.M(2);
+
+        if(C.b<0)
+        {
+            int slot = C.b<=-2 ? -2-C.b : np;
+            if(slot<=np)
+            add(slot,-P,-C.x.cross(P)-M);
+            continue;
+        }
+
+        const dem_body &A = core.bodies[C.a], &B = core.bodies[C.b];
+        if(B.fixed)
+        {
+            auto it = fixedslot.find(B.id);
+            if(it!=fixedslot.end())
+            add(np+1+it->second,-P,-(C.x-fixedx[it->second]).cross(P)-M);
+        }
+        if(A.fixed)
+        {
+            auto it = fixedslot.find(A.id);
+            if(it!=fixedslot.end())
+            add(np+1+it->second,P,(C.x-fixedx[it->second]).cross(P)+M);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1119,12 +1178,14 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
 
     nsub = substeps(p,pgc);
     maxiter_used = 0;
+    std::fill(cload.begin(),cload.end(),0.0);
     for(int s=0; s<nsub; ++s)
     {
         if(dist && s>0)
         migrate(p,pgc);
 
         core.step(p->dt/double(nsub),wf,dist ? &hk : nullptr);
+        contact_loads();
         maxiter_used = std::max(maxiter_used,core.iterations);
     }
 
