@@ -590,6 +590,10 @@ void control::ini_default()
     B532=0;        // int iowave: active beach relative to the wave theory at x+
     B533=0;        // int iowave: NHFLOW generating edge without the mean wave mass flux (A 515 2)
     B536=0;        // int iowave NHFLOW: wavemaker absorption target, 0 shallow water (legacy), 1 linear paddle theory
+    B538_fl=B538_fh=B538_tf=0.0;   // double iowave NHFLOW: paddle absorption x- (B 98 9): band, filter length, 0: automatic
+    B538_a=1.0;                    // double iowave NHFLOW: paddle absorption x- (B 98 9): amplification coefficient
+    B539_fl=B539_fh=B539_tf=0.0;   // double iowave NHFLOW: paddle absorption x+ (B 99 9): band, filter length, 0: automatic
+    B539_a=1.0;                    // double iowave NHFLOW: paddle absorption x+ (B 99 9): amplification coefficient
     B531=0;        // int iowave NHFLOW: 1 start with the background current (B 510-514, B 523) in the whole domain (ship frame: the hull fixed in surge, the water passing it), 0 at rest
     B110=0;        // int read wave generation  origin
     B111_zs=0.0;	// double flap start

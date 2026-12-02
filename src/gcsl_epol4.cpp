@@ -100,7 +100,7 @@ int ghostcell::gcsleval4(lexer *p, int gcv, int bc, int cs)
 	return 4;
     
     else
-    if((bc==7 || bc==8) && (gcv==51||gcv==52||gcv==53||gcv==54) && p->B99==3)
+    if((bc==7 || bc==8) && (gcv==51||gcv==52||gcv==53||gcv==54) && (p->B99==3 || p->B99==9))
 	return 4;
     
     else
@@ -139,7 +139,7 @@ int ghostcell::gcsleval4(lexer *p, int gcv, int bc, int cs)
 	return 14;
     
     else
-    if(bc==8 && (gcv==151||gcv==152||gcv==153||gcv==154) &&p->B99==3)
+    if(bc==8 && (gcv==151||gcv==152||gcv==153||gcv==154) && (p->B99==3 || p->B99==9))
 	return 14;
     
     else

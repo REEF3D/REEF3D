@@ -1,0 +1,19 @@
+{
+ "description": "nhflow_2d_paddle_beach on 2 ranks (decomposed along x): the gauge of the paddle face summed over the ranks",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 300,
+ "files": [
+  "wavemaker.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "waves",
+  "iowave"
+ ],
+ "covers": [
+  "iowave_paddle on 2 ranks"
+ ]
+}

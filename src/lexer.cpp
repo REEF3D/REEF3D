@@ -53,6 +53,7 @@ lexer::lexer() : cmu(0.09), position(this), interpolation(this), coordinates(thi
 
     // iowave Riemann / Flather edges: set by iowave on the base grid only (AMR patch grids have none)
     open_xm=open_xp=open_ym=open_yp=0;
+    paddle_xm=paddle_xp=0;
 
     // in- and outflow (set by the discharge of ioflow, used before it by the wave generation),
     // irregular wave parameters (set for irregular waves only, B 526-528 default to wTp otherwise),
@@ -102,6 +103,7 @@ lexer::lexer(const lexer &b, int) : control(b), position(this), interpolation(th
 
     // iowave Riemann / Flather edges: set by iowave on the base grid only (AMR patch grids have none)
     open_xm=open_xp=open_ym=open_yp=0;
+    paddle_xm=paddle_xp=0;
 
     // the runtime state of the base grid: time, in- and outflow, wave parameters, free-surface
     // levels, extent of the domain, ...; the grid's own counters and maxima reset (lexer_amr.cpp:

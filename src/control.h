@@ -219,6 +219,8 @@ public:
     int B532;           // iowave: active beach x+ (B 99 3 / 4 / 7) absorbs the deviation from the wave theory instead of from still water, 0 off, 1 on
     int B533;           // iowave: NHFLOW generating edge with A 515 2 without the mean mass flux of the waves (return current), 0 off, 1 on
     int B536;           // iowave NHFLOW: active absorption target of the piston wavemaker, 0 shallow water (legacy), 1 linear paddle theory
+    double B538_fl,B538_fh,B538_tf,B538_a;   // iowave NHFLOW: paddle absorption at x- (B 98 9): band [Hz] (0: from B 528), filter length [s] (0: 6/fl), amplification
+    double B539_fl,B539_fh,B539_tf,B539_a;   // iowave NHFLOW: paddle absorption at x+ (B 99 9): band [Hz] (0: from B 528), filter length [s] (0: 6/fl), amplification
     int B531;           // iowave NHFLOW: 1 start with the background current of the zones (B 510-514, B 523) in the whole domain
     int *B515_id; double *B515_x0,*B515_y0,*B515_href;
     int *B510_id,*B510_mode; double *B510_dir,*B510_tramp;

@@ -15,6 +15,9 @@
 # Flags are fixed so that two binaries built from different sources can be compared bitwise:
 #   -O2 -ffp-contract=off   (no FMA contraction, no -march=native, no -ffast-math, no LTO)
 # Use the same compiler and MPI for both binaries of an A/B comparison.
+# REEF3D_BUILD_VERSION / REEF3D_BUILD_BRANCH (environment) replace the commit and branch compiled into every
+# object, so that a compiler cache (ccache) hits across commits (CI: REEF3D_BUILD_VERSION=ci); the commit
+# still goes into <outdir>/REEF3D.version
 
 set -euo pipefail
 
@@ -33,10 +36,10 @@ while getopts "o:r:j:H:I:h" opt; do
         j) JOBS="$OPTARG" ;;
         H) HYPRE="$OPTARG" ;;
         I) HYPRE_INC="$OPTARG" ;;
-        *) sed -n '2,20p' "$0"; exit 1 ;;
+        *) sed -n '2,21p' "$0"; exit 1 ;;
     esac
 done
-[ -z "$OUT" ] && { sed -n '2,20p' "$0"; exit 1; }
+[ -z "$OUT" ] && { sed -n '2,21p' "$0"; exit 1; }
 
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
@@ -63,7 +66,9 @@ if [ ! -f "$SRC/src/regression_dump.cpp" ]; then
 fi
 
 echo "building REEF3D $BRANCH@$COMMIT from $SRC -> $OUT/REEF3D (jobs=$JOBS)"
-FLAGS="-std=c++20 -O2 -ffp-contract=off -w -DVERSION=\\\"$COMMIT\\\" -DBRANCH=\\\"$BRANCH\\\" -DBUILD=\\\"regression\\\""
+VER="${REEF3D_BUILD_VERSION:-$COMMIT}"
+VBRANCH="${REEF3D_BUILD_BRANCH:-$BRANCH}"
+FLAGS="-std=c++20 -O2 -ffp-contract=off -w -DVERSION=\\\"$VER\\\" -DBRANCH=\\\"$VBRANCH\\\" -DBUILD=\\\"regression\\\""
 if [ -n "$HYPRE" ]; then
     HYPRE_INC="${HYPRE_INC:-$HYPRE/include}"
     make -C "$SRC" -j "$JOBS" all HYPRE=1 \

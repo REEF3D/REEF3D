@@ -84,6 +84,13 @@ Other commands:
 - **Bitwise comparisons need identical build conditions**: same compiler, MPI, flags
   (`build_reef3d.sh` fixes them) and the same number of ranks. Stored references
   (`check`) are compared with a tolerance and are meant to work across machines.
+- **Smoke tier and CI:** `smoke.txt` lists 32 short cases, one or two per solver and main feature
+  (A/B: `--cases $(grep -v '^#' smoke.txt | xargs)`). `.github/workflows/regression-smoke.yml` builds
+  a push or pull request and its base commit with `build_reef3d.sh` and runs this A/B (Ubuntu 24.04,
+  gcc 13, OpenMPI 4.1.6); the check against the stored references is reported alongside. With
+  `REEF3D_BUILD_VERSION` (and `REEF3D_BUILD_BRANCH`) set, `build_reef3d.sh` compiles that string into
+  every object instead of the commit, so a compiler cache (ccache, without the precompiled header:
+  `PCH=0`) hits across commits.
 
 ## Cases
 
@@ -950,6 +957,8 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `nhflow_2d_awa_theory` | 1 | `nhflow_2d_awa` with B 532 1 (1000 steps): the Riemann edge at x+ with the waves of the theory outside (surface, velocity, non-hydrostatic pressure) |
 | `nhflow_2d_awa_twoband` | 1 | `nhflow_2d_awa` with B 99 7 (B 528 4.5, 1000 steps): two-band Riemann beach, the short part of the deviation leaves as an outgoing peak wave |
 | `nhflow_2d_awa_massflux` | 1 | `nhflow_2d_awa` with A 515 2 and B 533 1: the generating edge over the actual depth without the mean wave mass flux (return current -M / h) |
+| `nhflow_2d_paddle_beach` (+ `_mpi2`) | 1/2 | piston wavemaker (B 92 21) at x-, absorbing piston paddle at x+ (B 99 9, AwaSys system 2 type, B 539 0.25 2): FIR filter of the surface at the paddle face to the paddle velocity, moving-wall ghost cells, dp/dn = 0 at the paddle; `_mpi2`: the gauge summed over the ranks |
+| `nhflow_2d_paddle_wavemaker` | 1 | piston wavemaker with paddle absorption (B 98 9, B 538 0.25 2): the deviation from the linear near field of the paddle signal at the face, wall at x+, the reflected waves back at the paddle after about 5 s |
 | `nhflow_3d_source_global_frame` | 1 | 3D basin, B 105 20 5 3, no B 92 wave; source 2 given in the global frame (B 505 2 1), generated in a B 520 zone at x- |
 | `nhflow_2d_irregular_two_sources_decomp` | 1 | `nhflow_2d_irregular_two_sources` with B 89 1: the components of both sources decomposed (wave_field::dspace / dtime) |
 | `fnpf_2d_irregular_two_sources_decomp` | 1 | `fnpf_2d_irregular_decomp` plus an irregular source 2 (B 500, B 504): B 89 1 with several sources in FNPF |

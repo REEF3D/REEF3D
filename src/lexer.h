@@ -288,6 +288,7 @@ public:
     double printtime, sedprinttime,fsfprinttime,fsfsedprinttime,probeprinttime,stateprinttime,exportprinttime;
     double wavetime;
     int open_xm,open_xp,open_ym,open_yp;    // iowave Riemann / Flather edge on x- / x+ / y- / y+ (NHFLOW): ghost cells set by iowave
+    int paddle_xm,paddle_xp;                // iowave piston paddle (B 98 9 / B 99 9, NHFLOW) at x- / x+: a moving wall, dp/dn = 0 there
     int river_xm = 1, river_xp = 1;         // NHFLOW B 60: the -i / +i walls are in- / outflow faces (0: walls; a block with one open face, G 54)
 
 	// solver watch

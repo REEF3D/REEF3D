@@ -36,6 +36,7 @@ Author: Hans Bihs
 #include"sliceint4.h"
 #include"flowfile_in.h"
 #include"arc_sirw.h"
+#include"arc_paddle.h"
 
 class vec;
 class fdm_fnpf;
@@ -383,6 +384,15 @@ private:
     bool sirw_in_req = false, sirw_out_req = false;
     arc_sirw sirw_in, sirw_out;
     void sirw_ini(lexer*);
+    
+    // paddle absorption (AwaSys system 2 type, B 98 9 at the wavemaker x-, B 99 9 at an absorbing paddle x+,
+    // NHFLOW): the deviation of the surface elevation at the paddle face from the generated one through a causal
+    // FIR filter of linear piston theory (arc_paddle) to a paddle velocity, band and filter length of B 538 / B 539
+    bool paddle_in_req = false, paddle_out_req = false;
+    arc_paddle paddle_in, paddle_out;
+    void paddle_ini(lexer*, ghostcell*);
+    double paddle_gauge(lexer*, fdm_nhf*, ghostcell*, int side);
+    void nhflow_paddle_beach(lexer*,fdm_nhf*,ghostcell*,double*,double*,double*,double*,double*,double*);
     std::vector<double> sw_l1;
     std::vector<int> sw_c1;
     double sw_tau = 0.0;
