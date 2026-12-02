@@ -1477,6 +1477,9 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
                 }
 
                 brk[n] = 1;
+                
+                if(Hout!=nullptr)
+                (*Hout)(ii,jj) = MAX((*Hout)(ii,jj), R.H);
 
                 if(sc>=-R.sback && sc<=R.sa && R.mech==1 && R.nua>0.0)
                 {
