@@ -456,6 +456,15 @@ void dem_core::narrow(int a, int b, double margin)
         dem_vec trel = Bl.R.transpose()*(Bn.x - Bl.x);
         double rlim = Sl.rbound + margin;
 
+        // a curved convex body (ellipsoid, side of a cylinder) touches another convex body in one point
+        // or along one line. There its surface nodes only find the contact: the deepest of them starts
+        // the search for the deepest point of the surface below, and that point is the contact. As
+        // contacts of their own they would act like the corners of a polygon (a node ahead of the rolling
+        // point takes the load) and give several contacts where one is exact. Against a mesh they stay.
+        bool curved = (Sn.type==DEM_ELLIPSOID || Sn.type==DEM_CYLINDER) && Sl.type!=DEM_MESH;
+        int qdeep = -1;
+        double phideep = 1.0e30;
+
         for(size_t q=0; q<Sn.nodes.size(); ++q)
         {
             dem_vec y = trel + Rrel*Sn.nodes[q];
@@ -463,9 +472,16 @@ void dem_core::narrow(int a, int b, double margin)
             continue;
 
             double phi = Sl.sdf(y);
+            if(curved && phi<phideep && !Sn.node_contact(q,dem_vec::UnitX()))
+            {
+                phideep = phi;
+                qdeep = int(q);
+            }
             if(phi<margin && !(boxmanifold && phi<2.0*slop))
             {
                 dem_vec n = Bl.R*Sl.sdf_grad(y);
+                if(curved && !Sn.node_contact(q,Bn.R.transpose()*n))
+                continue;
                 dem_vec xw = Bn.x + Bn.R*Sn.nodes[q];
                 add(na,nb,int(q) | (side<<23),xw - 0.5*phi*n,n,phi);
             }
@@ -499,6 +515,90 @@ void dem_core::narrow(int a, int b, double margin)
             dem_vec g = Sl.sdf_grad(trel);
             int ns = 0;
             double sm = 0.5;
+
+            if(curved)
+            {
+                // deepest point of the surface of the node body in the level set: the surface point with
+                // the outward normal d (dem_shape::support), d towards -grad phi there. Fixed-point steps
+                // with a step length that is halved until the point is deeper, started from the better of
+                // the direction at the centroid and the normal of the deepest node. So the result is
+                // never above the deepest node, whatever the two curvatures are.
+                auto depth = [&](const dem_vec &d, double &s) -> double
+                {
+                    int n2 = Sn.support(d,ys,fs);
+                    if(n2==0)
+                    return 1.0e30;
+                    ns = n2;
+                    s = 0.5;
+                    if(n2==2)
+                    s = linemin();
+                    return Sl.sdf(n2==2 ? dem_vec(trel + Rrel*(ys[0] + s*(ys[1]-ys[0]))) : dem_vec(trel + Rrel*ys[0]));
+                };
+                auto point = [&](const dem_vec &d, double s) -> dem_vec
+                {
+                    int n2 = Sn.support(d,ys,fs);
+                    return n2==2 ? dem_vec(trel + Rrel*(ys[0] + s*(ys[1]-ys[0]))) : dem_vec(trel + Rrel*ys[0]);
+                };
+
+                dem_vec d = -(Rrel.transpose()*g);
+                double s = 0.5;
+                double f = depth(d,s);
+                if(qdeep>=0)
+                {
+                    dem_vec dn = Sn.sdf_grad(Sn.nodes[qdeep]);
+                    double s2 = 0.5;
+                    double f2 = depth(dn,s2);
+                    if(f2<f)
+                    {
+                        d = dn;
+                        f = f2;
+                        s = s2;
+                    }
+                }
+
+                for(int it=0; it<12 && f<1.0e29; ++it)
+                {
+                    dem_vec t = -(Rrel.transpose()*Sl.sdf_grad(point(d,s)));
+                    bool better = false;
+                    double al = 1.0;
+                    for(int ls=0; ls<6 && !better; ++ls)
+                    {
+                        dem_vec dt = d + al*(t-d);
+                        double nrm = dt.norm();
+                        if(nrm>1.0e-12)
+                        {
+                            dt /= nrm;
+                            double s2 = 0.5;
+                            double f2 = depth(dt,s2);
+                            if(f2 < f - 1.0e-14*Sn.rbound)
+                            {
+                                d = dt;
+                                f = f2;
+                                s = s2;
+                                better = true;
+                            }
+                        }
+                        al *= 0.5;
+                    }
+                    if(!better)
+                    break;
+                }
+
+                ns = f<1.0e29 ? Sn.support(d,ys,fs) : 0;
+                sm = s;
+                if(ns==2)
+                sm = linemin();
+
+                // the deepest node below the point found (it should not happen): the node is the contact
+                if(qdeep>=0 && phideep<margin && phideep < f - 1.0e-9*Sn.rbound)
+                {
+                    dem_vec y = trel + Rrel*Sn.nodes[qdeep];
+                    dem_vec n = Bl.R*Sl.sdf_grad(y);
+                    dem_vec xw = Bn.x + Bn.R*Sn.nodes[qdeep];
+                    add(na,nb,qdeep | (side<<23),xw - 0.5*phideep*n,n,phideep,true);
+                }
+            }
+            else
             for(int it=0; it<4; ++it)
             {
                 ns = Sn.support(-(Rrel.transpose()*g),ys,fs);

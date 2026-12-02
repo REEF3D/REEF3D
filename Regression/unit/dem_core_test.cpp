@@ -816,7 +816,7 @@ static void test_stl_orientation()
 
 static void test_rolling_cylinder()
 {
-    std::cout<<"small cylinder (r = 3 mm, l = 8 mm) rolling on a plane, launched sliding at 0.2 m/s, e = 0.3"<<std::endl;
+    std::cout<<"small cylinder (r = 3 mm, l = 8 mm) rolling on a plane and on a box, launched sliding at 0.2 m/s, e = 0.3"<<std::endl;
     // from sliding to rolling with 2/3 of the velocity, and then no loss: the surface nodes beside the
     // rolling line do not take load (they did: 60 % of the velocity gone after 1 s at dt = 2 ms)
     for(double dt : {5.0e-4,2.0e-3,5.0e-3})
@@ -833,6 +833,36 @@ static void test_rolling_cylinder()
         double v2 = c.bodies[0].v(0);
         check(std::fabs(v1/(0.2*2.0/3.0)-1.0)<0.01 && std::fabs(v2/v1-1.0)<0.002 && std::fabs(c.bodies[0].x(2)-0.003)<2.0e-5,
               "dt = "+str(dt)+": v = "+str(v1,4)+" m/s after 0.2 s (2/3 v0 = 0.1333), "+str(v2,4)+" m/s after 1.2 s");
+    }
+    // the same on a fixed box: between two bodies the deepest point of the curved surface is the contact
+    for(double dt : {5.0e-4,2.0e-3,5.0e-3})
+    {
+        dem_core c;
+        material(c,2650.0,0.5,0.3);
+        dem_body &F = add(c,box(c,1.0,0.2,0.02),dem_vec(0.3,0.0,0.01));
+        F.fixed=true;
+        dem_body &B = add(c,cylinder(c,0.003,0.008),dem_vec(0.0,0.0,0.023),dem_vec(0.2,0.0,0.0));
+        B.q = dem_quat(Eigen::AngleAxisd(0.5*PI,dem_vec::UnitX()));
+        c.initialize();
+        run(c,dt,int(0.2/dt));
+        double v1 = c.bodies[1].v(0);
+        run(c,dt,int(1.0/dt));
+        double v2 = c.bodies[1].v(0);
+        check(std::fabs(v1/(0.2*2.0/3.0)-1.0)<0.01 && std::fabs(v2/v1-1.0)<0.002 && std::fabs(c.bodies[1].x(2)-0.023)<2.0e-5,
+              "on a fixed box, dt = "+str(dt)+": v = "+str(v1,4)+" m/s after 0.2 s, "+str(v2,4)+" m/s after 1.2 s");
+    }
+    {
+        // two ellipsoids, one fixed, the other resting on top of it: at rest on one contact point per side
+        // (and the deepest node per side where the level-set grid of the ellipsoid reads it lower)
+        dem_core c;
+        material(c,2650.0,0.5,0.0);
+        int s = ellipsoid(c,0.03,0.02,0.01);
+        dem_body &F = add(c,s,dem_vec(0.0,0.0,0.0));
+        F.fixed=true;
+        add(c,s,dem_vec(0.0,0.0,0.0201));
+        c.initialize();
+        run(c,1.0e-3,2000);
+        check(std::fabs(c.bodies[1].x(2)-0.02)<5.0e-5 && c.bodies[1].x.head<2>().norm()<1.0e-3 && c.kinetic_energy()<1.0e-9 && c.ncontacts<=4, "ellipsoid resting on a fixed ellipsoid (flat sides): z = "+str(c.bodies[1].x(2),6)+" m (0.02), "+str(1000.0*c.bodies[1].x.head<2>().norm(),3)+" mm off the axis, kinetic energy "+str(c.kinetic_energy())+" J, "+str(c.ncontacts)+" contacts");
     }
     {
         // cylinder standing on its end face, and tilted on its rim: the nodes of the end face and the rim carry it
