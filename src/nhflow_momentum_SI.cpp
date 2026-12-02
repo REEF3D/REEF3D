@@ -1715,6 +1715,26 @@ void nhflow_momentum_SI::col_coef(lexer *p, fdm_nhf *d, double h, int i1, int j1
     vr_col(p,cu,cl,cd);
 }
 
+double nhflow_momentum_SI::col_depth(lexer *p, fdm_nhf *d, int a, int c)
+{
+    // the depth of the column operator of a cell (col_coef: the vertical advection and diffusion of UH, VH, WH per unit
+    // sigma). With the Crank-Nicolson vertical advection of tl2 the depth of t^{n+1/2}: the operator acts on UH^{n+1}
+    // (on WL^{n+1}) and on UH^n (on WL^n), so with WL^n the flux omega u of t^{n+1} came with the factor WL^{n+1}/WL^n,
+    // first order in dt and growing with the amplitude (the steep periodic wave, Stokes-5, kh 3, H/L 0.066, 4 layers,
+    // C 2, lost 1.3 % more of its height over 22 L). The faces have it already (H_f of t^{n+1/2}, nh_begin). With the
+    // non-hydrostatic pressure the depth of the layer thicknesses of the phi terms (nWLh, nh_levels: w* of the
+    // constraint, nh_prepare, and WH of cell_update must be the same); hydrostatic: the mean of WL^n and WL^{n+1}
+    // (cell_update, after eta_update)
+    const double h0 = WL0(a,c);
+
+    if(!tl2 || thv>=1.0 || elm_mode(p)==1 || h0<=10.0*p->A544)
+    return h0;
+
+    const double h = nh ? nWLh[(a-p->imin)*p->jmax + (c-p->jmin)] : 0.5*(h0 + d->WL(a,c));
+
+    return h>10.0*p->A544 ? h : h0;
+}
+
 void nhflow_momentum_SI::col_vadv_central(lexer *p, int q, double a, double ot, double ob)
 {
     // the vertical advection of layer q of col_coef with the interface values between the layer centres,
@@ -1778,7 +1798,7 @@ void nhflow_momentum_SI::col_va(lexer *p, const double *x1, const double *x0, do
 {
     // A 510 11 (tl2): the vertical advection of the step in a cell column, -(thv V x1 + (1 - thv) V x0), with x the layer
     // momentum per unit sigma (x1 of t^{n+1}, x0 of t^n) and the coefficients of the last col_coef; per unit time and
-    // depth, i.e. as an acceleration (finish: acc, of which it is a part)
+    // depth of t^{n+1} (h), i.e. as an acceleration (finish: acc, of which it is a part, on the same depth)
     const int K = p->knoz;
     const double s = 1.0/(MAX(h,p->A544)*p->dt);
 
@@ -4006,7 +4026,7 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
         col_nu(p,d,i,j,i,j,wnu.data());
         if(ld)
         ld_cell(p,0);
-        col_coef(p,d,WL0(i,j),i,j,i,j,wnu.data(),wcu.data(),wcl.data(),wcd.data());
+        col_coef(p,d,col_depth(p,d,i,j),i,j,i,j,wnu.data(),wcu.data(),wcl.data(),wcd.data());
 
         // A 505 1: the damping of the relaxation zones (rz_targets), as on the faces
         if(rzimp)
@@ -4071,7 +4091,7 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
             vaV[PIJK] = 0.0;
             }
 
-            col_va(p,wv1.data(),wv0.data(),WL0(i,j),wva.data());
+            col_va(p,wv1.data(),wv0.data(),elm_mode(p)==1 ? WL0(i,j) : d->WL(i,j),wva.data());
 
             for(k=0;k<p->knoz;++k)
             vaU[PIJK] = wva[k];
@@ -4110,7 +4130,7 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
                 wv0[k] = VH0[PIJK];
                 }
 
-                col_va(p,wv1.data(),wv0.data(),WL0(i,j),wva.data());
+                col_va(p,wv1.data(),wv0.data(),elm_mode(p)==1 ? WL0(i,j) : d->WL(i,j),wva.data());
 
                 for(k=0;k<p->knoz;++k)
                 vaV[PIJK] = wva[k];
@@ -4126,7 +4146,7 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
         if(ld)
         ld_cell(p,2);
-        col_coef(p,d,WL0(i,j),i,j,i,j,wnu.data(),wcu.data(),wcl.data(),wcd.data());
+        col_coef(p,d,col_depth(p,d,i,j),i,j,i,j,wnu.data(),wcu.data(),wcl.data(),wcd.data());
 
         // A 505 1: the damping of the relaxation zones (the phi term of nh_cell with the same factor)
         if(rzimp)
@@ -4153,7 +4173,7 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
             for(k=0;k<p->knoz;++k)
             wv0[k] = WH0[PIJK];
 
-            col_va(p,wx.data(),wv0.data(),WL0(i,j),wva.data());
+            col_va(p,wx.data(),wv0.data(),elm_mode(p)==1 ? WL0(i,j) : d->WL(i,j),wva.data());
 
             for(k=0;k<p->knoz;++k)
             vaW[PIJK] = wva[k];
@@ -4719,11 +4739,17 @@ void nhflow_momentum_SI::finish(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     const int N = p->imax*p->jmax*(p->kmax+2);
 
-    // tl2: the acceleration of the implicit part of the step, a = (u^{n+1} - u*)/dt with u* the predictor (on the depth
-    // of t^n): gravity, the non-hydrostatic pressure, the column operator (bed friction, vertical diffusion and
-    // advection) and the relaxation zones; the next step adds it to the advected velocities (stage velocities of
-    // SSP-RK, the source of the BCG face values of A 510 11). Gravity alone there made a river with bed friction
-    // less accurate (gravity and friction nearly balance)
+    // tl2: the acceleration of the implicit part of the step, a = (u^{n+1} - u*)/dt with u* = UH*/WL^{n+1}: gravity, the
+    // non-hydrostatic pressure, the column operator (bed friction, vertical diffusion and advection) and the relaxation
+    // zones; the next step adds it to the advected velocities (stage velocities of SSP-RK, the source of the BCG face
+    // values of A 510 11) and to the predictor in the velocity of [u . grad z] of the constraint (nh_prepare). Gravity
+    // alone there made a river with bed friction less accurate (gravity and friction nearly balance).
+    // u* on the depth of t^{n+1}: the predictor UH* is the conservative advection with the transport of the step, so it
+    // carries the change of the layer thickness over the step (the horizontal part; the vertical part is in the column
+    // operator). With UH*/WL^n, a held -u dWL/(WL dt), the dilution of the step: the BCG source (a less the vertical
+    // advection, col_va) had it as a force, and the velocity of [u . grad z], UH* + dt WL^{n+1} a over WL^{n+1}, was
+    // u WL^n/WL^{n+1}, both first order in dt and growing with the amplitude: the steep periodic wave (Stokes-5, kh 3,
+    // H/L 0.066, 4 layers, C 2) lost 1.2 % more of its height over 22 L
     if(tl2)
     {
         LOOP
@@ -4732,9 +4758,11 @@ void nhflow_momentum_SI::finish(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
             if(p->wet[IJ]==1 && h1>10.0*p->A544 && h0>10.0*p->A544)
             {
-            accU[PIJK] = (d->UH[IJK]/h1 - UHp[PIJK]/h0)/p->dt;
-            accV[PIJK] = p->j_dir==1 ? (d->VH[IJK]/h1 - VHp[PIJK]/h0)/p->dt : 0.0;
-            accW[PIJK] = (d->WH[IJK]/h1 - WHp[PIJK]/h0)/p->dt;
+            // (A 549 1: the predictor is the velocity form on the depth of t^n, h^n u_d)
+            const double hp = elm_mode(p)==1 ? h0 : h1;
+            accU[PIJK] = (d->UH[IJK]/h1 - UHp[PIJK]/hp)/p->dt;
+            accV[PIJK] = p->j_dir==1 ? (d->VH[IJK]/h1 - VHp[PIJK]/hp)/p->dt : 0.0;
+            accW[PIJK] = (d->WH[IJK]/h1 - WHp[PIJK]/hp)/p->dt;
             }
 
             else

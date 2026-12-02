@@ -161,9 +161,19 @@ void nhflow_momentum_SI::nh_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const double r = p->dt/MAX(p->dt_old,1.0e-20);
 
     // the face depth of the mass flux (hMx, hMy; si_assemble) between two wet non-shoreline cells, second order in
-    // space (BCG): WL of the upwind cell extrapolated to the face and to t^{n+1/2}, WL_f = WL_up + a (1 - a c) g dx/2,
-    // c = |u| dt/dx, g the slope of WL of the upwind cell, limited: van Leer, Superbee or van Albada (A 514 1, 2, 3),
-    // minmod otherwise. The face depth of the gravity term (Hx, Hy) stays the mean of the two cells (mlflux_faces)
+    // space: WL of the upwind cell of t^n extrapolated to the face, WL_f = WL_up + a g dx/2, g the slope of WL of the
+    // upwind cell, limited: van Leer, Superbee or van Albada (A 514 1, 2, 3), minmod otherwise. The face depth of the
+    // gravity term (Hx, Hy) stays the mean of the two cells (mlflux_faces).
+    // The depth of t^n, not that of t^{n+1/2}: the face discharge of the predictor is hMx times the cell velocities
+    // UHD/WL^n, and UHD (the conservative advection with the transport of the step) and the vertical advection of the
+    // face column already carry the change of the layer thickness over the step, so the discharge is that of WL^{n+1}.
+    // Before, the face depth was moved along u to t^{n+1/2} as well (BCG, WL_up + a (1 - a c) g dx/2, c = u dt/dx):
+    // half a step counted twice for the advective part of the change of the depth, and in a steady flow a face depth
+    // that depended on dt. The steep periodic wave (Stokes-5, kh 3, H/L 0.066, 4 layers, C 2) lost 0.4 % less of
+    // its height over 22 L without it; with the depth moved by the whole half step (from the estimate pass) it lost
+    // 3.5 % more. A 549 1 (the velocity form, nhflow_momentum_SI_elm.cpp) keeps it: there the predictor carries no change
+    // of the depth
+    const double cm = elm_mode(p)==1 ? 1.0 : 0.0;
     {
     auto glim = [&](double sl, double sr)
     {
@@ -201,9 +211,9 @@ void nhflow_momentum_SI::nh_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
         {
         const double u = qx(i,j)/Hx(i,j);
         const double dx = p->geo_curv==1 ? MAX(sflow_curv::dnorm(p,1,i,j),1.0e-12) : p->DXP[IP];   // curvilinear: along the normal
-        const double c = u*p->dt/dx;
-        const double a = c>=0.0 ? 1.0 : -1.0;
-        const int iu = c>=0.0 ? i : i+1;
+        const double c = cm*u*p->dt/dx;
+        const double a = u>=0.0 ? 1.0 : -1.0;
+        const int iu = u>=0.0 ? i : i+1;
         const double g = glim(d->WL(iu,j) - d->WL(iu-1,j),d->WL(iu+1,j) - d->WL(iu,j));
         hMx[IJ] = MAX(d->WL(iu,j) + a*(1.0 - a*c)*0.5*g, p->A544);
         }
@@ -214,9 +224,9 @@ void nhflow_momentum_SI::nh_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
         {
         const double u = qy(i,j)/Hy(i,j);
         const double dy = p->geo_curv==1 ? MAX(sflow_curv::dnorm(p,2,i,j),1.0e-12) : p->DYP[JP];
-        const double c = u*p->dt/dy;
-        const double a = c>=0.0 ? 1.0 : -1.0;
-        const int ju = c>=0.0 ? j : j+1;
+        const double c = cm*u*p->dt/dy;
+        const double a = u>=0.0 ? 1.0 : -1.0;
+        const int ju = u>=0.0 ? j : j+1;
         const double g = glim(d->WL(i,ju) - d->WL(i,ju-1),d->WL(i,ju+1) - d->WL(i,ju));
         hMy[IJ] = MAX(d->WL(i,ju) + a*(1.0 - a*c)*0.5*g, p->A544);
         }
@@ -350,7 +360,7 @@ void nhflow_momentum_SI::nh_prepare(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
         if(ld)
         ld_cell(p,2);
-        col_coef(p,d,WL0(i,j),i,j,i,j,wnu.data(),wcu.data(),wcl.data(),wcd.data());
+        col_coef(p,d,col_depth(p,d,i,j),i,j,i,j,wnu.data(),wcu.data(),wcl.data(),wcd.data());
 
         // A 505 1: the damping of the relaxation zones, as cell_update
         if(rzimp)
