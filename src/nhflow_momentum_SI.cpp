@@ -217,6 +217,12 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     // A 512 2 on one grid: the horizontal diffusion implicit after the predictor (nhflow_momentum_SI_hdiff.cpp)
     hdimp = visc && hdiff_implicit(p) && !block;
 
+    // the non-orthogonal part of the face gradients (below, cvE)
+    cvN = false;
+
+    if(p->geo_curv==1)
+    cvN = (p->geo_mb==0 && p->G1==0 && !block) ? curv_nonorth(p,pgc) : p->A539>=1;
+
     // non-hydrostatic pressure (A 520 > 0): the coupled eta-phi system (nhflow_momentum_SI_nh.cpp)
     nh_ini(p);
 
@@ -264,10 +270,23 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     // keep the time levels of the step before. Each step about 1.3 - 1.9 times the time of one pass
     tp2 = !tl2 && elm_mode(p)==0;
 
-    // one curvilinear grid with A 539 1: the non-orthogonal part of the face gradient of eta^{n+1} from eta of the
-    // estimate pass (si_assemble; that of eta^n for both time levels damped a sloshing wave on a grid sheared by 22 deg
-    // by 77 % in 34 periods, hydrostatic, dt T/90; 4 % with the estimate)
-    cvE = p->geo_curv==1 && p->A539==1 && p->geo_mb==0 && p->G1==0 && !block && (tl2 || tp2);
+    // The non-orthogonal part of the face gradients on a curvilinear grid (fcorr, nh_curv_phi_corr). One grid: on when
+    // the grid is not orthogonal (curv_nonorth, once; an orthogonal or turned grid has none and pays nothing), no key.
+    // It is iterated in the step: the part of eta^{n+1} from eta of the estimate pass in the first solve and from the
+    // solve before in one further solve of the eta system (curv_corr_update); with A 520 > 0 three coupled solves, the
+    // part of eta from the solve before, that of phi extrapolated in the first and from the solve before in the others.
+    // - From the estimate pass alone (the former A 539 1) the part of eta^{n+1} was first order in time and damped
+    //   (sloshing in a rectangular basin on a grid sheared by 22 / 39 deg, hydrostatic, 44 periods: 29 / 72 % of the
+    //   energy at dt T/23; iterated 10 / 12 %, which is the loss of the second-order step on an orthogonal grid).
+    // - Two coupled solves with the eta part of the solve before: the lag of the phi part let the wave grow at large
+    //   steps once the damping of the eta part was gone (39 deg, dt T/15: + 5.5 % of the energy in 17 periods; - 7 %
+    //   with three).
+    // - Without the part (the former default A 539 0) a grid sheared by 22 deg gave a wave speed 4.6 % off.
+    // Multi-block and refined grids: as before, explicit and only with the former key A 539 1 in the ctrl file (the
+    // blocks decide rank by rank otherwise); the key is not documented any more
+    cvE = p->geo_curv==1 && cvN && p->geo_mb==0 && p->G1==0 && !block && (tl2 || tp2);
+    cvE_n = cvE ? 1 : 0;
+    nhco_n = cvE ? 2 : 1;
 
     // A 510 11 without tl2 (multi-block and refined grids): Crank-Nicolson vertical advection with
     // omega at t^{n+1/2} (nh_begin), as with tl2
@@ -320,6 +339,9 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
 
     if(tp2)
     cout<<", estimate pass for the advecting transport";
+
+    if(cvE)
+    cout<<", non-orthogonal grid: that part of the gradients iterated in the step";
 
     if(p->A537==1)
     cout<<", wetting and drying iteration";
@@ -514,14 +536,6 @@ void nhflow_momentum_SI::check(lexer *p)
         // (one curvilinear grid, G 50 2: nhflow_momentum_SI_nhcurv.cpp)
         if(p->geo_mb>0 || p->G1>0)
         msg("the non-hydrostatic pressure (A 520 > 0) on multi-block or refined grids is");
-
-        static bool cvnote = false;
-
-        if(p->geo_curv==1 && p->A539!=1 && p->mpirank==0 && !cvnote)
-        cout<<"NHFLOW A 510 11/12/13 with A 520 "<<p->A520<<" on a curvilinear grid: without the non-orthogonal part of the "
-            <<"face gradients (A 539 0), exact on orthogonal grids only; A 539 1 on a non-orthogonal grid"<<endl;
-
-        cvnote = true;
 
         if(elm_mode(p)>0)
         msg("the non-hydrostatic pressure (A 520 > 0) with the semi-Lagrangian advection (A 549 1) is");
@@ -872,6 +886,10 @@ void nhflow_momentum_SI::step_single(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflo
         int it0 = nh_iter;
         for(nhco_it=1; nhco_it<=nhco_n; ++nhco_it)
         {
+        // the non-orthogonal part of the gradient of eta^{n+1} with eta of the solve before
+        if(cvE && !ho && cvE_n>0)
+        curv_corr_update(p,d,pgc,false);
+
         nh_solve(p,d,pgc);
         it0 += nh_iter;
         }
@@ -895,6 +913,16 @@ void nhflow_momentum_SI::step_single(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflo
         wd_iter = psi->solve_wetdry(p,pgc,psolv2D,ax,ay,rhsW,d->depth,bdiag,etaI,p->A537==1 ? 20 : 1,wd_cells);
         psi_iter = psi->iter;
         psi_time = psi->time;
+
+            // non-orthogonal grid: the non-orthogonal part of the gradient of eta^{n+1} with eta of the solve
+            if(cvE && !estimate && !ho)
+            for(int it=0; it<cvE_n; ++it)
+            {
+            curv_corr_update(p,d,pgc,true);
+            wd_iter += psi->solve_wetdry(p,pgc,psolv2D,ax,ay,rhsW,d->depth,bdiag,etaI,p->A537==1 ? 20 : 1,wd_cells);
+            psi_iter += psi->iter;
+            psi_time += psi->time;
+            }
         }
 
         // the estimate: the face discharges of t^{n+1} and with them the transport of the step (Tx, Ty)
@@ -5021,6 +5049,76 @@ void nhflow_momentum_SI::cgrad(lexer *p, slice &f, int ii, int jj, double &fx, d
     fx = fy = 0.0;
 }
 
+// non-orthogonal curvilinear grid: the non-orthogonal part of the face gradient of eta^{n+1} (cx0, cy0) from eta of the
+// solve just done instead of eta of the estimate pass, the explicit column discharge and (rhs) the right-hand side of
+// the eta system with it. One further solve with it (cvE_n) takes the first-order lag out of this part; a second one
+// changes nothing (the constructor)
+void nhflow_momentum_SI::curv_corr_update(lexer *p, fdm_nhf *d, ghostcell *pgc, bool rhs)
+{
+    const double dt = p->dt;
+
+    exchange4(p,pgc,etaI);
+
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    hoE(ii,jj) = etaI(ii,jj);
+
+    if(rhs)
+    SLICELOOP4
+    tS(i,j) = div(p,qxE,qyE);
+
+    SLICELOOP1
+    if(Hx(i,j)>0.0)
+    {
+    const double c = fcorr(p,hoE,1,i,j);
+    qxE(i,j) -= dt*g*Hx(i,j)*alx(i,j)*theta*(c - cx0(i,j));
+    cx0(i,j) = c;
+    }
+
+    SLICELOOP2
+    if(Hy(i,j)>0.0)
+    {
+    const double c = fcorr(p,hoE,2,i,j);
+    qyE(i,j) -= dt*g*Hy(i,j)*aly(i,j)*theta*(c - cy0(i,j));
+    cy0(i,j) = c;
+    }
+
+    exchange1(p,pgc,cx0);
+    exchange2(p,pgc,cy0);
+    exchange1(p,pgc,qxE);
+    exchange2(p,pgc,qyE);
+
+    if(rhs)
+    SLICELOOP4
+    rhsW(i,j) -= dt*theta*(div(p,qxE,qyE) - tS(i,j));
+}
+
+// one curvilinear grid: true if it is not orthogonal, on all ranks the same. The non-orthogonal vector of a face,
+// k = S - d |S|^2/(S.d) (sflow_curv::kvec), against the face length; an orthogonal grid (also a turned or a stretched
+// one) has k = 0 up to the rounding of its node coordinates (1e-6 as ho_turned: nodes at 1e6 m, cells of 0.1 m)
+bool nhflow_momentum_SI::curv_nonorth(lexer *p, ghostcell *pgc)
+{
+    double m = 0.0, kx, ky;
+    auto in = [&](int a, int b) { return p->flagslice4[(a-p->imin)*p->jmax + (b-p->jmin)]>0; };
+
+    SLICELOOP4
+    {
+        if(in(i+1,j))
+        {
+        sflow_curv::kvec(p,1,i,j,kx,ky);
+        m = MAX(m,sqrt(kx*kx + ky*ky)/MAX(flen(p,1,i,j),1.0e-20));
+        }
+
+        if(p->j_dir==1 && in(i,j+1))
+        {
+        sflow_curv::kvec(p,2,i,j,kx,ky);
+        m = MAX(m,sqrt(kx*kx + ky*ky)/MAX(flen(p,2,i,j),1.0e-20));
+        }
+    }
+
+    return pgc->globalmax(m)>1.0e-6;
+}
+
 double nhflow_momentum_SI::fcorr(lexer *p, slice &f, int dir, int ii, int jj)
 {
     // curvilinear grid: the non-orthogonal part of the normal gradient of the face, k.grad(f)/L with
@@ -5029,7 +5127,7 @@ double nhflow_momentum_SI::fcorr(lexer *p, slice &f, int dir, int ii, int jj)
     if(p->geo_curv!=1)
     return 0.0;
 
-    if(p->A539!=1)
+    if(!cvN)
     return 0.0;
 
     double kx,ky,fx1,fy1,fx2,fy2;
