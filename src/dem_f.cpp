@@ -79,6 +79,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     liftmodel = p->E32;
     magnus = p->E33;
     liftcoef = p->E34;
+    core.wetrest = p->E35==1;
     {
         dem_vec g(p->W20,p->W21,p->W22);
         upvec = g.norm()>1.0e-12 ? dem_vec(-g/g.norm()) : dem_vec(dem_vec::UnitZ());

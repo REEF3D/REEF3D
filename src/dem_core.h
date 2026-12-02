@@ -325,6 +325,12 @@ public:
     int idleskip = 8;           // contacts without impulse are visited in every n-th sweep only (0: in all)
 
     // statistics of the last step
+    // restitution in water (E 35): e = e_dry exp(-35/St), St = m* u_n/(6 pi mu r*^2) with the reduced
+    // mass (added mass coefficient wetrest_ca) and reduced radius of the pair and the fluid at the
+    // particles (dem_cpl::rhof, nuf, fluidcount); for a sphere on a wall St = (rho_p + C_a rho_f) d u_n/(9 mu)
+    bool wetrest = false;
+    double wetrest_ca = 0.5;
+    double wet_restitution(const dem_contact &C, double un) const;
     int broadphase = 1;            // 0: all pairs are tested (reference for the test of the broad phase)
     int ncontacts = 0;
     int iterations = 0;

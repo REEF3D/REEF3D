@@ -690,6 +690,63 @@ static void test_rolling_friction()
     }
 }
 
+static void test_wet_restitution()
+{
+    std::cout<<"restitution in water (E 35): sphere of d = 10 mm, 2650 kg/m3, at 0.5 m/s on a wall, e_dry = 0.9, water of 1000 kg/m3, no gravity"<<std::endl;
+    const double r=0.005, u0=0.5, ed=0.9, rhof=1000.0;
+    double worst=0.0;
+    std::string list;
+    for(double St : {5.0,20.0,50.0,100.0,300.0,1000.0})
+    {
+        dem_core c;
+        material(c,2650.0,0.0,ed);
+        c.gravity.setZero();
+        c.wetrest=true;
+        floor_plane(c);
+        dem_body &B = add(c,sphere(c,r),dem_vec(0.0,0.0,r+0.001),dem_vec(0.0,0.0,-u0));
+        // viscosity for this Stokes number, St = (rho_p + C_a rho_f) d u/(9 mu)
+        B.cpl.fluidcount=1; B.cpl.rhof=rhof; B.cpl.nuf=(2650.0+0.5*rhof)*2.0*r*u0/(9.0*St*rhof);
+        c.initialize();
+        run(c,1.0e-4,100);
+        double ratio = c.bodies[0].v(2)/(ed*u0);
+        double exact = exp(-35.0/St);
+        worst = std::max(worst,std::fabs(ratio-exact));
+        list += (list.size() ? ", " : "") + str(St)+": "+str(ratio,3);
+    }
+    check(worst<1.0e-3, "e/e_dry for St = "+list+"; largest difference to exp(-35/St) "+str(worst));
+    {
+        // dry particle (no fluid sampled): the dry value
+        dem_core c;
+        material(c,2650.0,0.0,ed);
+        c.gravity.setZero();
+        c.wetrest=true;
+        floor_plane(c);
+        add(c,sphere(c,r),dem_vec(0.0,0.0,r+0.001),dem_vec(0.0,0.0,-u0));
+        c.initialize();
+        run(c,1.0e-4,100);
+        check(std::fabs(c.bodies[0].v(2)/(ed*u0)-1.0)<1.0e-9, "no fluid at the particle: e/e_dry = "+str(c.bodies[0].v(2)/(ed*u0)));
+    }
+    {
+        // two equal spheres head-on: reduced mass m/2 and reduced radius r/2, i.e. twice the Stokes number
+        // of one of them hitting a wall with the relative velocity
+        const double St=50.0;
+        dem_core c;
+        material(c,2650.0,0.0,ed);
+        c.gravity.setZero();
+        c.wetrest=true;
+        int s=sphere(c,r);
+        for(int k=0; k<2; ++k)
+        {
+            dem_body &B = add(c,s,dem_vec(k ? 2.0*r+0.001 : 0.0,0.0,0.0),dem_vec(k ? -0.5*u0 : 0.5*u0,0.0,0.0));
+            B.cpl.fluidcount=1; B.cpl.rhof=rhof; B.cpl.nuf=(2650.0+0.5*rhof)*2.0*r*u0/(9.0*St*rhof);
+        }
+        c.initialize();
+        run(c,1.0e-4,100);
+        double ratio = (c.bodies[1].v(0)-c.bodies[0].v(0))/(ed*u0);
+        check(std::fabs(ratio-exp(-35.0/(2.0*St)))<1.0e-3, "two equal spheres head-on, St = 50 each: e/e_dry = "+str(ratio,3)+", exp(-35/100) = "+str(exp(-35.0/(2.0*St)),3));
+    }
+}
+
 static void test_broad_phase()
 {
     std::cout<<"broad phase: 3000 spheres of r = 5 mm, with and without one sphere of r = 0.5 m far away; clouds of mixed sizes"<<std::endl;
@@ -775,6 +832,7 @@ int main()
     test_edge_edge();
     test_broad_phase();
     test_rolling_friction();
+    test_wet_restitution();
 
     if(nfail)
     std::cout<<"FAILED: "<<nfail<<std::endl;

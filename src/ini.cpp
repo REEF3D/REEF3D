@@ -1239,6 +1239,7 @@ void control::ini_default()
     E30=1.0;            // double NHFLOW: relaxation time of the particle porosity [s] (E 28), 0 instantaneous
     E32=0;              // int unresolved: shear lift, 0 off, 1 Saffman-Mei (fluid vorticity at the centroid), 2 bed grains (velocity difference over the grain, E 34)
     E33=0;              // int unresolved: rotational lift (Magnus, Oesterle & Bui Dinh), 0 off, 1 on
+    E35=0;              // int restitution in water: 0 off (dry value), 1 e = e_dry exp(-35/St) with the Stokes number of the impact (Legendre et al. 2005)
     E34=0.2;            // double unresolved: lift coefficient of the bed-grain lift (E 32 2)
 
     // Particles

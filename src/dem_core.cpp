@@ -300,6 +300,8 @@ void dem_core::prepare(double dt)
             // active: Newton impact law plus penetration stabilisation
             C.speculative = false;
             C.target = (C.e>0.0 && uimp<-vrest) ? -C.e*uimp : -std::max(C.gap,0.0)/dt;
+            if(wetrest && C.e>0.0 && uimp<-vrest)
+            C.target = -C.e*wet_restitution(C,-uimp)*uimp;
 
             // penetration is removed by split impulses, which change positions but not velocities
             C.stab = std::min(beta*std::max(0.0,-(C.gap+slop))/dt, vstab_max);
@@ -446,6 +448,44 @@ double dem_core::sweep(const vector<int> &idx, bool reverse, bool full)
         s0 = e0;
     }
     return res;
+}
+
+// restitution in water: the factor on the dry coefficient for an impact with the normal velocity un.
+// The fluid between the surfaces is squeezed out before the impact and takes energy; the rebound
+// depends on the Stokes number of the impact only (Gondret et al. 2002), with the fit
+// e/e_dry = exp(-35/St) of Legendre et al. (2005). A particle without fluid around it (fluidcount 0)
+// counts as dry; in air the Stokes number is large and the factor is 1.
+double dem_core::wet_restitution(const dem_contact &C, double un) const
+{
+    double minv = 0.0, rinv = 0.0, mu = 0.0;
+    int nf = 0;
+
+    auto side = [&](const dem_body &B)
+    {
+        const dem_shape &S = shapes[B.shape];
+        bool wet = B.cpl.fluidcount>0 && B.cpl.rhof>0.0;
+        if(wet)
+        {
+            mu += B.cpl.rhof*B.cpl.nuf;
+            ++nf;
+        }
+        rinv += 2.0/S.deq;
+        if(B.active && !B.fixed)
+        minv += 1.0/(B.m + (wet ? wetrest_ca*B.cpl.rhof*S.volume : 0.0));
+    };
+
+    side(bodies[C.a]);
+    if(C.b>=0)
+    side(bodies[C.b]);
+
+    if(nf==0 || minv<=0.0)
+    return 1.0;
+    mu /= double(nf);
+    if(mu<=0.0)
+    return 1.0;
+
+    double St = un/(minv*6.0*3.14159265358979323846*mu)*rinv*rinv;
+    return St>1.0e-10 ? exp(-35.0/St) : 0.0;
 }
 
 // rolling and twisting friction of one contact, after its normal and friction rows: the relative
