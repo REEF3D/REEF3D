@@ -1463,6 +1463,7 @@
         <File Name="flowfile_in.h"/>
       </VirtualDirectory>
       <VirtualDirectory Name="ioFlow">
+        <File Name="arc_paddle.h"/>
         <File Name="arc_sirw.h"/>
         <File Name="ioflow_gcio.h"/>
         <File Name="outflow_pressure.h"/>
@@ -3719,7 +3720,9 @@
         </VirtualDirectory>
         <VirtualDirectory Name="ioWave">
           <File Name="iowave_fnpf_fullini_masked.cpp"/>
+          <File Name="arc_paddle.cpp"/>
           <File Name="arc_sirw.cpp"/>
+          <File Name="iowave_paddle.cpp"/>
           <File Name="iowave_sirw.cpp"/>
           <File Name="iowave_probes.cpp"/>
           <File Name="iowave_timeseries.cpp"/>

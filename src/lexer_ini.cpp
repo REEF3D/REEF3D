@@ -57,6 +57,7 @@ void lexer::lexer_ini()
 	maxdt=mindt=0.0;
     wavetime=0.0;
     open_xm=open_xp=open_ym=open_yp=0;
+    paddle_xm=paddle_xp=0;
     RK_alpha=0.0;
 
     wT=0.0;

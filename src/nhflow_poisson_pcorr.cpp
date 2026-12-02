@@ -252,7 +252,14 @@ void nhflow_poisson_pcorr::start(lexer* p, fdm_nhf *d, double *P)
             
             
             // pcorr inflow
-            if((p->flag7[FIm1JK]<0 || p->wet[Im1J]==0 || p->deep[Im1J]==0) && p->IO[Im1JK]==1 )
+            // piston paddle (B 98 9): a moving wall, homogeneous Neumann
+            if((p->flag7[FIm1JK]<0 || p->wet[Im1J]==0 || p->deep[Im1J]==0) && p->IO[Im1JK]==1 && p->paddle_xm==1)
+            {
+            d->M.p[n] += d->M.s[n];
+            d->M.s[n] = 0.0;
+            }
+            
+            if((p->flag7[FIm1JK]<0 || p->wet[Im1J]==0 || p->deep[Im1J]==0) && p->IO[Im1JK]==1 && p->paddle_xm==0)
             {
                 if(p->B76==0 || p->B90==1)
                 {
@@ -289,7 +296,14 @@ void nhflow_poisson_pcorr::start(lexer* p, fdm_nhf *d, double *P)
             }
             
             // pcorr outflow
-            if((p->flag7[FIp1JK]<0) && p->IO[Ip1JK]==2)
+            // piston paddle (B 99 9): a moving wall, homogeneous Neumann
+            if((p->flag7[FIp1JK]<0) && p->IO[Ip1JK]==2 && p->paddle_xp==1)
+            {
+            d->M.p[n] += d->M.n[n];
+            d->M.n[n] = 0.0;
+            }
+            
+            if((p->flag7[FIp1JK]<0) && p->IO[Ip1JK]==2 && p->paddle_xp==0)
             {
             // 0, or the non-hydrostatic pressure of the outgoing wave predicted at an absorbing edge (B 99 8)
             pval = d->Pbc!=nullptr ? d->Pbc[FIp1JK] : 0.0;

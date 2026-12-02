@@ -1,0 +1,42 @@
+# Smoke tier: one or two cases per solver and main feature, about 3.5 minutes per binary on 2 cores.
+# A/B on every change and in CI (.github/workflows/regression-smoke.yml):
+#   python3 regression.py ab --ref-bin REF --new-bin NEW --divemesh DM --out DIR --cases $(grep -v '^#' smoke.txt | xargs)
+# Every case here runs in under about 20 s (cfd_2d_6dof_fish_brain: about 60 s); keep it so when adding one.
+# Architect: Hans Bihs
+# CFD
+cfd_2d_nwt
+cfd_2d_nwt_komega
+cfd_2d_dambreak_mpi2
+cfd_2d_beach_b107_plic
+cfd_2d_nwt_amr
+cfd_2d_dambreak_amr3_adapt_onestep_n59
+cfd_3d_dambreak_amr
+cfd_2d_heave_onestep
+cfd_2d_cpm_bedload_layer
+cfd_2d_6dof_fish_brain
+cfd_2d_coral_one_way
+cfd_2d_dambreak_amr_adapt_sub_ckpt
+cfd_2d_dambreak_amr_adapt_sub_restart
+# NHFLOW
+nhflow_2d_awa
+nhflow_2d_current
+nhflow_3d_amr_still
+nhflow_3d_si_amr_still
+nhflow_3d_breakwater_a541_mpi2
+nhflow_3d_mb_breaking
+nhflow_3d_sediment_basin_susp
+# FNPF
+fnpf_2d_regular
+fnpf_2d_regular_mpi2
+fnpf_3d_coast_runup
+fnpf_2d_coral_point_absorber
+# SFLOW
+sflow_1d_si_thacker
+sflow_1d_channel_ke
+sflow_2d_curv_lake_island
+sflow_2d_hydro_source_si
+sflow_2d_amr_patch_inlet_mpi2
+# SEASTATE, HYDRO
+seastate_2d_init
+seastate_2d_front_mpi2
+hydro_coupled_chain_down

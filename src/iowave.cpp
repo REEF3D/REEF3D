@@ -101,6 +101,50 @@ iowave::iowave(lexer *p, ghostcell *pgc, patchBC_interface *ppBC)  : wave_interf
         }
     }
     
+    // paddle absorption (B 98 9 / B 99 9, AwaSys system 2 type), NHFLOW: at x- the active generation of B 98 4
+    // with the paddle velocity from the filtered deviation at the paddle face; at x+ a piston paddle that only
+    // absorbs (iowave_paddle.cpp). The other solvers run B 98 4 / B 99 3.
+    // the semi-implicit NHFLOW (A 534 1) has its own Riemann edges at x- / x+
+    if(p->A10==5 && p->A534==1 && (p->B98==9 || p->B99==9))
+    {
+        if(p->mpirank==0)
+        cout<<"iowave: the paddle absorption B 98 9 / B 99 9 is available for the explicit NHFLOW (A 510 2 / 3); runs as B 98 4 / B 99 3"<<endl;
+        
+        if(p->B98==9)
+        p->B98 = 4;
+        if(p->B99==9)
+        p->B99 = 3;
+    }
+    
+    if(p->B98==9)
+    {
+        if(p->A10==5)
+        {
+        paddle_in_req = true;
+        p->paddle_xm = 1;
+        p->B98 = 4;
+        }
+        else
+        {
+        p->B98 = (p->A10==3 || p->A10==6) ? 4 : 2;
+        if(p->mpirank==0)
+        cout<<"iowave: B 98 9 (paddle absorption) is available for NHFLOW; runs as B 98 "<<p->B98<<endl;
+        }
+    }
+    
+    if(p->B99==9 && p->A10!=5)
+    {
+        p->B99 = 3;
+        if(p->mpirank==0)
+        cout<<"iowave: B 99 9 (paddle absorption) is available for NHFLOW; runs as B 99 3"<<endl;
+    }
+    
+    if(p->B99==9)
+    {
+    paddle_out_req = true;
+    p->paddle_xp = 1;
+    }
+    
     if(p->B99==8)
     {
         if(p->A10==3 || p->A10==5)
@@ -325,6 +369,7 @@ iowave::iowave(lexer *p, ghostcell *pgc, patchBC_interface *ppBC)  : wave_interf
     b530_auto(p);
     zones_check(p);
     sirw_ini(p);
+    paddle_ini(p,pgc);
     nhflow_active_beach_edge(p,pgc);
     nhflow_gen_edge(p,pgc);
     
