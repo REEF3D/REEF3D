@@ -1,5 +1,5 @@
 {
- "description": "As nhflow_3d_si_nh_curv_slosh_skew on a grid with curved lines (the interior nodes displaced by up to one cell, the walls straight), turned by 30 deg, on 2 ranks: the centres and the cell gradients of the cells of the neighbouring rank. With the second-order time levels of v52 the sum of eta^2 stays within 2 % over 136 periods (it fell by 12 % before).",
+ "description": "As nhflow_3d_si_nh_curv_slosh_skew on a grid with curved lines (the interior nodes displaced by up to one cell, the walls straight), turned by 30 deg, on 2 ranks: the centres and the cell gradients of the cells of the neighbouring rank. With the second-order time levels of v52 the sum of eta^2 stays within 2 % over 136 periods (it fell by 12 % before). Since patch v61 the non-orthogonal part is on by itself on a non-orthogonal grid and iterated in the step (the key A 539 in the ctrl file is no longer read on one grid); the numbers above are those of the former A 539 1.",
  "solver": "nhflow",
  "np": 2,
  "steps": 100,
