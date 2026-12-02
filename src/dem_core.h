@@ -319,6 +319,7 @@ public:
     int idleskip = 8;           // contacts without impulse are visited in every n-th sweep only (0: in all)
 
     // statistics of the last step
+    int broadphase = 1;            // 0: all pairs are tested (reference for the test of the broad phase)
     int ncontacts = 0;
     int iterations = 0;
     double residual = 0.0;

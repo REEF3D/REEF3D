@@ -57,7 +57,7 @@ void dem_core::detect(double margin)
         narrow(a,b,margin);
     };
 
-    if(N<=64)
+    if(N<=64 || broadphase==0)
     {
         for(int a=0; a<N; ++a)
         for(int b=a+1; b<N; ++b)
@@ -65,8 +65,48 @@ void dem_core::detect(double margin)
         return;
     }
 
-    // uniform hash grid
-    double h = 2.0*rmax + margin;
+    // sizes: particles with a bounding radius above twice the median are "large". The cell of the hash
+    // grid follows the small ones; without large ones this is the grid of all particles as before.
+    vector<double> rad;
+    rad.reserve(N);
+    for(auto &B : bodies)
+    if(B.active)
+    rad.push_back(shapes[B.shape].rbound);
+
+    double rcut = rmax;
+    if(rad.size()>0)
+    {
+        std::nth_element(rad.begin(),rad.begin()+rad.size()/2,rad.end());
+        rcut = 2.0*rad[rad.size()/2];
+    }
+
+    vector<int> large;
+    double rsmall = 0.0;
+    if(rmax>rcut)
+    {
+        for(int a=0; a<N; ++a)
+        if(bodies[a].active)
+        {
+            double r = shapes[bodies[a].shape].rbound;
+            if(r>rcut)
+            large.push_back(a);
+            else
+            rsmall = std::max(rsmall,r);
+        }
+    }
+    else
+    rsmall = rmax;
+
+    vector<char> islarge;
+    if(large.size()>0)
+    {
+        islarge.assign(N,0);
+        for(int a : large)
+        islarge[a] = 1;
+    }
+
+    // uniform hash grid of the small particles
+    double h = 2.0*rsmall + margin;
     unordered_map<uint64_t,vector<int>> cells;
     auto ckey = [](long long ix, long long iy, long long iz)
     {
@@ -74,21 +114,99 @@ void dem_core::detect(double margin)
     };
 
     vector<long long> cx(N),cy(N),cz(N);
+    int nsmall = 0;
     for(int a=0; a<N; ++a)
     {
+        if(large.size()>0 && (islarge[a] || !bodies[a].active))
+        continue;
         cx[a] = (long long)floor(bodies[a].x(0)/h);
         cy[a] = (long long)floor(bodies[a].x(1)/h);
         cz[a] = (long long)floor(bodies[a].x(2)/h);
         cells[ckey(cx[a],cy[a],cz[a])].push_back(a);
+        ++nsmall;
     }
 
     for(int a=0; a<N; ++a)
+    {
+        if(large.size()>0 && (islarge[a] || !bodies[a].active))
+        continue;
+        for(int di=-1; di<=1; ++di)
+        for(int dj=-1; dj<=1; ++dj)
+        for(int dk=-1; dk<=1; ++dk)
+        {
+            auto it = cells.find(ckey(cx[a]+di,cy[a]+dj,cz[a]+dk));
+            if(it==cells.end())
+            continue;
+            for(int b : it->second)
+            if(b>a)
+            test(a,b);
+        }
+    }
+
+    if(large.size()==0)
+    return;
+
+    // large - small: the cells in the bounding box of the large particle, or all small particles if
+    // that is the shorter list.
+    for(int a : large)
+    {
+        double R = shapes[bodies[a].shape].rbound + rsmall + margin;
+        long long lo[3],hi[3];
+        double ncell = 1.0;
+        for(int d=0; d<3; ++d)
+        {
+            lo[d] = (long long)floor((bodies[a].x(d)-R)/h);
+            hi[d] = (long long)floor((bodies[a].x(d)+R)/h);
+            ncell *= double(hi[d]-lo[d]+1);
+        }
+
+        if(ncell > double(nsmall) || ncell > double(cells.size()))
+        {
+            for(auto &cl : cells)
+            for(int b : cl.second)
+            test(std::min(a,b),std::max(a,b));
+            continue;
+        }
+
+        for(long long ix=lo[0]; ix<=hi[0]; ++ix)
+        for(long long iy=lo[1]; iy<=hi[1]; ++iy)
+        for(long long iz=lo[2]; iz<=hi[2]; ++iz)
+        {
+            auto it = cells.find(ckey(ix,iy,iz));
+            if(it==cells.end())
+            continue;
+            for(int b : it->second)
+            test(std::min(a,b),std::max(a,b));
+        }
+    }
+
+    // large - large: a second grid with the cell of the largest particle
+    int NL = large.size();
+    if(NL<=64)
+    {
+        for(int i=0; i<NL; ++i)
+        for(int j=i+1; j<NL; ++j)
+        test(large[i],large[j]);
+        return;
+    }
+
+    double hl = 2.0*rmax + margin;
+    unordered_map<uint64_t,vector<int>> lcells;
+    for(int a : large)
+    {
+        cx[a] = (long long)floor(bodies[a].x(0)/hl);
+        cy[a] = (long long)floor(bodies[a].x(1)/hl);
+        cz[a] = (long long)floor(bodies[a].x(2)/hl);
+        lcells[ckey(cx[a],cy[a],cz[a])].push_back(a);
+    }
+
+    for(int a : large)
     for(int di=-1; di<=1; ++di)
     for(int dj=-1; dj<=1; ++dj)
     for(int dk=-1; dk<=1; ++dk)
     {
-        auto it = cells.find(ckey(cx[a]+di,cy[a]+dj,cz[a]+dk));
-        if(it==cells.end())
+        auto it = lcells.find(ckey(cx[a]+di,cy[a]+dj,cz[a]+dk));
+        if(it==lcells.end())
         continue;
         for(int b : it->second)
         if(b>a)

@@ -609,7 +609,7 @@ static void test_edge_edge()
 
 static void test_broad_phase()
 {
-    std::cout<<"broad phase: 3000 spheres of r = 5 mm, with and without one sphere of r = 0.5 m far away"<<std::endl;
+    std::cout<<"broad phase: 3000 spheres of r = 5 mm, with and without one sphere of r = 0.5 m far away; clouds of mixed sizes"<<std::endl;
     double ms[2] = {0.0,0.0};
     int nc[2] = {0,0};
     for(int big=0; big<2; ++big)
@@ -638,7 +638,42 @@ static void test_broad_phase()
         nc[big]=c.ncontacts;
     }
     check(nc[0]==nc[1] && nc[0]>0, "same contacts with the large sphere ("+str(nc[0])+")");
-    xfail(ms[1]<1.5*ms[0], "time per step "+str(ms[0],3)+" ms without, "+str(ms[1],3)+" ms with the large sphere (factor "+str(ms[1]/ms[0],3)+", at most 1.5)", 8);
+    check(ms[1]<1.5*ms[0], "time per step "+str(ms[0],3)+" ms without, "+str(ms[1],3)+" ms with the large sphere (factor "+str(ms[1]/ms[0],3)+", at most 1.5)");
+
+    // contacts of the broad phase against all pairs: 20 clouds of spheres and boxes of four sizes
+    int nbad=0, ntot=0, nlarge=0;
+    for(int seed=0; seed<20; ++seed)
+    {
+        std::vector<uint64_t> keys[2];
+        for(int bp=0; bp<2; ++bp)
+        {
+            dem_core c;
+            material(c,2650.0,0.5,0.2);
+            c.gravity.setZero();
+            c.broadphase=bp;
+            int sh[5] = {sphere(c,0.004), box(c,0.006,0.008,0.01), sphere(c,0.012), sphere(c,0.03), box(c,0.1,0.06,0.04)};
+            std::mt19937 rng(100+seed);
+            std::uniform_real_distribution<double> u(0.0,1.0);
+            int N = 300 + 40*seed;
+            double L = 0.011*cbrt(double(N))*(seed%2 ? 1.0 : 1.6);
+            for(int k=0; k<N; ++k)
+            {
+                double q=u(rng);
+                // seeds above 14: every third particle is large, so that the second grid is used
+                int s = seed<15 ? (q<0.6 ? 0 : (q<0.9 ? 1 : (q<0.96 ? 2 : (q<0.99 ? 3 : 4)))) : (q<0.67 ? 0 : (q<0.9 ? 3 : 4));
+                double x=u(rng), y=u(rng), z=u(rng);
+                add(c,sh[s],L*dem_vec(x,y,z));
+                if(bp==0 && s>=3) ++nlarge;
+            }
+            c.initialize();
+            c.step(1.0e-6,nullptr);
+            for(auto &C : c.contacts) keys[bp].push_back(C.key);
+            std::sort(keys[bp].begin(),keys[bp].end());
+        }
+        ntot += keys[0].size();
+        if(keys[0]!=keys[1] || keys[0].size()==0) ++nbad;
+    }
+    check(nbad==0, "20 clouds with four sizes ("+str(nlarge)+" large particles): the contacts of the broad phase are those of all pairs ("+str(ntot)+")");
 }
 
 int main()
