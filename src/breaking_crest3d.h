@@ -96,6 +96,7 @@ public:
     double Hmin = 0.0;          // smallest crest-to-trough height
     double Cmin = 0.5;          // onset only for crests travelling at least at Cmin of the linear phase speed
     double Tdom = 0.0;          // period of the generated waves (0: unknown, the phase speed from k = 2 pi / L)
+    double Treg = 0.0;          // period of regular generated waves (0: irregular or none): crest wavelength L at least the linear one
     int deep = 1;               // deep-water strength: 1 b(Gamma) (Derakhti et al. 2018), 2 (model 5) b(S) (Romero et al. 2012), 0 off
     // model 5 (A 350 5, fnpf_breaking_barthelemy.cpp): breaker scales at onset from linear dispersion at k_b = 2 pi / L
     // (c_b, T_b), b from the breaker slope (deep 2) or from Gamma = T_b dB/dt fitted over |B - Bth| < win (deep 1),

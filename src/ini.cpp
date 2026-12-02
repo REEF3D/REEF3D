@@ -342,7 +342,10 @@ void control::ini_default()
     A576_s=0.5;  // double Jeffreys sheltering coefficient
     A576_sc=0.3; // double Jeffreys critical slope
     A576_c=0.0;  // double Jeffreys wave phase speed, <=0: use wave generation celerity
+    A577=0.0;    // double NHFLOW breaking A 550 4/5: an event starts only in a column seeded by the crest tracking (B > A 359) whose front face is steeper than A 577 deg (the front of the overturning crest), 0 off
     A578=4;      // int low-pass filter passes on the wind forcing slope
+    A579=0.0;    // double NHFLOW breaking A 550 3/4/5: breaking viscosity at most A 579 h sqrt(g h) (the scale of the surf-zone turbulence, 0.01-0.03), 0 off
+    A582=0;      // int NHFLOW breaking A 550 3/4/5: 1 no breaking viscosity where the surface rises (deta/dt > 0, the front face and the trough ahead), 0 off
     A580=0;      // int DIVEMesh solids (S): 0 bed level, 1 immersed solids (direct forcing)
     
     A581=0;      // int solid box

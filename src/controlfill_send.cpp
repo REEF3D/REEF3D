@@ -766,7 +766,13 @@ void control::ctrlsend()
     dd++;
     dctrl[dd] = A576_c;
     dd++;
+    dctrl[dd] = A577;
+    dd++;
     ictrl[ii] = A578;
+    ii++;
+    dctrl[dd] = A579;
+    dd++;
+    ictrl[ii] = A582;
     ii++;
     ictrl[ii] = A580;
     ii++;
