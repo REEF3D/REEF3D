@@ -954,7 +954,9 @@ hydro_db panel_solver::solve()
     if(o.qtf)
         build_qtf(db);
     if(o.qtf && o.qtf_potential)
-        second_order(db);
+        second_order(db, false);
+    if(o.qtf && o.qtf_potential && o.qtf_sum > 0.0)
+        second_order(db, true);
     db.check();
     return db;
 }
@@ -1068,6 +1070,36 @@ void panel_solver::build_qtf(hydro_db &db) const
     const int n = (int)q_.size(), nh = (int)o.beta.size();
     if(n != db.nfreq())
         return;
+    if(o.qtf_sum > 0.0)
+    {
+        // sum frequency: the second wave conjugated (conj quantities at -w), T+ symmetric
+        std::vector<near_data> qc(n);
+        for(int l = 0; l < n; ++l)
+        {
+            const near_data &d = q_[l];
+            near_data &c = qc[l];
+            c.w = -d.w;
+            c.v.resize(d.v.size()); c.X.resize(d.X.size());
+            for(size_t i = 0; i < d.v.size(); ++i) {c.v[i] = d.v[i].conjugate(); c.X[i] = d.X[i].conjugate();}
+            c.z = d.z.conjugate(); c.xi = d.xi.conjugate(); c.al = d.al.conjugate();
+            c.F1p = d.F1p.conjugate(); c.M1p = d.M1p.conjugate();
+        }
+        db.resize_qtf_sum();
+        db.has_qtf_sum = true;
+#pragma omp parallel for schedule(dynamic, 1)
+        for(int k = 0; k < n; ++k)
+            for(int l = 0; l <= k; ++l)
+            {
+                if(q_[k].w + q_[l].w > o.qtf_sum + 1e-9) continue;
+                for(int j1 = 0; j1 < nh; ++j1)
+                    for(int j2 = 0; j2 < nh; ++j2)
+                    {
+                        const Eigen::VectorXcd T = near_pair(q_[k], qc[l], j1, j2).conjugate();
+                        db.qtfs_at(k, l, j1, j2) = T;
+                        db.qtfs_at(l, k, j2, j1) = T;
+                    }
+            }
+    }
     db.resize_qtf();
     db.has_qtf = true;
 #pragma omp parallel for schedule(dynamic, 1)

@@ -109,8 +109,11 @@ namespace coral
         bool qtf = false;                  // the difference-frequency QTF (near field, all modes) for all frequency pairs
         bool qtf_potential = false;        // and the second-order potential's part (indirect method) for 0 < w_k - w_l <= qtf_dw
         double qtf_dw = 0.5;               // [rad/s]
-        double qtf_fs_radius = 4.0;        // free-surface integral: out to this times the bodies' largest radius
+        double qtf_fs_radius = 4.0;        // free-surface integral: out to this times the bodies' largest radius (with
+                                           // qtf_sum at least three beat lengths 2 pi/(k(s) - 2 k(s/2)), s = qtf_sum)
         double qtf_fs_ds = 0.0;            // its cell size [m] (0: a sixth of the shortest wave length)
+        double qtf_sum = 0.0;              // > 0: the sum-frequency QTF for w_k + w_l <= qtf_sum (quadratic part, and with
+                                           // qtf_potential the second-order potential's part)
         std::vector<double> mass;          // per body [kg]
         std::vector<Vec3> cog;             // per body, global
         std::vector<Mat3> inertia;         // per body, about the cog, global axes
@@ -187,7 +190,7 @@ namespace coral
         void field(double K, const fd_green *fg, const Eigen::MatrixXcd &src, const std::vector<Vec3> &pts,
                    std::vector<Eigen::MatrixXcd> &out) const;
         void second_store(near_data &cur, double omega, double kw, const fd_green *fg, const Eigen::MatrixXcd &st) const;
-        void second_order(hydro_db &db);
+        void second_order(hydro_db &db, bool sum);
 
         void rankine();
         template<class Mat> void solve_system(const Mat &S, const Mat &D, const Mat &rhs, Mat &sigma, Mat &phi) const;

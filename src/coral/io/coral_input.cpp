@@ -1112,6 +1112,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     po.qtf = it.has("qtf") || it.has("qtf_potential");
                     po.qtf_potential = it.has("qtf_potential");
                     po.qtf_dw = it.get("qtf_dw", po.qtf_dw);
+                    po.qtf_sum = it.get("qtf_sum", 0.0);
+                    if(po.qtf_sum > 0.0) po.qtf = true;
                     {
                         const int i = it.find("qtf_fs");
                         if(i >= 0) {po.qtf_fs_radius = it.num(i+1); po.qtf_fs_ds = it.num(i+2);}
@@ -1188,6 +1190,17 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(s.drift >= 3 && !db->has_qtf) it.fail("slow_drift qtf: the database has no QTF ('qtf' with 'panel ... drift', or WAMIT .12d)");
             }
             s.drift_damping = it.has("drift_damping");
+            s.sum_frequency = it.has("sum_frequency");
+            {
+                const int ic = it.find("current");
+                if(ic >= 0)
+                {
+                    const double U = it.num(ic+1), dir = it.num(ic+2)*M_PI/180.0;
+                    s.current = Vec3(U*std::cos(dir), U*std::sin(dir), 0.0);
+                    s.drift_damping = true;
+                }
+            }
+            if(s.sum_frequency && !db->has_qtf_sum) it.fail("sum_frequency: the database has no sum-frequency QTF ('qtf_sum' with 'panel', or WAMIT .12s)");
             if(s.drift_damping && !db->has_drift) it.fail("drift_damping: the database has no drift forces");
             const int im = it.find("memory");
             if(im >= 0) {s.t_memory = it.num(im+1); s.dt_memory = it.num(im+2);}

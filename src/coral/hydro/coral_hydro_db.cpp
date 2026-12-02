@@ -51,6 +51,11 @@ void hydro_db::resize(int N, int n, int m)
     has_qtf = false;
 }
 
+void hydro_db::resize_qtf_sum()
+{
+    Qs.assign((size_t)nfreq()*nfreq()*nheading()*nheading(), VecXc::Zero(ndof()));
+}
+
 void hydro_db::resize_qtf()
 {
     Q.assign((size_t)nfreq()*nfreq()*nheading()*nheading(), VecXc::Zero(ndof()));
@@ -74,6 +79,8 @@ void hydro_db::check() const
         if(has_drift && ((int)D.size()!=n || (int)D[k].size()!=m))
             throw std::runtime_error("coral::hydro_db: drift forces have the wrong size");
     }
+    if(has_qtf_sum && Qs.size() != (size_t)n*n*m*m)
+        throw std::runtime_error("coral::hydro_db: the sum-frequency QTF has the wrong size");
     if(has_qtf && Q.size() != (size_t)n*n*m*m)
         throw std::runtime_error("coral::hydro_db: the QTF has the wrong size");
 }
@@ -184,6 +191,29 @@ VecXc hydro_db::qtf(double w1, double w2, double h1, double h2) const
     const int k1 = std::min(k + 1, n - 1), l1 = std::min(l + 1, n - 1);
     return (1.0 - f)*(1.0 - e)*qtf_at(k, l, j1, j2) + f*(1.0 - e)*qtf_at(k1, l, j1, j2) + (1.0 - f)*e*qtf_at(k, l1, j1, j2)
            + f*e*qtf_at(k1, l1, j1, j2);
+}
+
+VecXc hydro_db::qtf_sum(double w1, double w2, double h1, double h2) const
+{
+    const int nd = ndof(), n = nfreq();
+    if(!has_qtf_sum || n < 2)
+        return VecXc::Zero(nd);
+    auto nearest = [&](double hd)
+    {
+        int j = 0;
+        for(int jj=1; jj<nheading(); ++jj)
+            if(std::fabs(std::remainder(beta[jj] - hd, 2.0*M_PI)) < std::fabs(std::remainder(beta[j] - hd, 2.0*M_PI))) j = jj;
+        return j;
+    };
+    const int j1 = nearest(h1), j2 = nearest(h2);
+    int k, l; double f, e;
+    bracket(w, w1, k, f);
+    bracket(w, w2, l, e);
+    if(k < 0 || l < 0 || (k >= n-1 && w1 > w.back()) || (l >= n-1 && w2 > w.back()))
+        return VecXc::Zero(nd);
+    const int k1 = std::min(k + 1, n - 1), l1 = std::min(l + 1, n - 1);
+    return (1.0 - f)*(1.0 - e)*qtfs_at(k, l, j1, j2) + f*(1.0 - e)*qtfs_at(k1, l, j1, j2) + (1.0 - f)*e*qtfs_at(k, l1, j1, j2)
+           + f*e*qtfs_at(k1, l1, j1, j2);
 }
 
 // ---------------------------------------------------------------- CORAL format
@@ -305,6 +335,18 @@ void hydro_db::read(const std::string &file)
             qtf_at(a, b, j1, j2) = v;
             qtf_at(b, a, j2, j1) = v.conjugate();
         }
+        else if(key=="qtfs")
+        {
+            if(nf < 0 || nh < 0 || N < 0) throw std::runtime_error("coral::hydro_db: qtfs before frequencies and headings");
+            if(!has_qtf_sum) {resize_qtf_sum(); has_qtf_sum = true;}
+            const int a = (int)num() - 1, b = (int)num() - 1, j1 = (int)num() - 1, j2 = (int)num() - 1;
+            if(a < 0 || b < 0 || a >= nf || b >= nf || j1 < 0 || j1 >= nh || j2 < 0 || j2 >= nh)
+                throw std::runtime_error("coral::hydro_db: qtfs index out of range");
+            VecXc v(ndof());
+            for(int i=0; i<ndof(); ++i) {const double re = num(); v(i) = std::complex<double>(re, num());}
+            qtfs_at(a, b, j1, j2) = v;
+            qtfs_at(b, a, j2, j1) = v;
+        }
         else if(key=="drift")
         {
             if(k<0) throw std::runtime_error("coral::hydro_db: drift before frequency");
@@ -375,6 +417,19 @@ void hydro_db::write(const std::string &file) const
                 out<<"\n";
             }
     }
+    // the sum-frequency QTF, l <= k (the rest by symmetry), the nonzero entries
+    if(has_qtf_sum)
+        for(int k=0; k<nfreq(); ++k)
+            for(int l=0; l<=k; ++l)
+                for(int j1=0; j1<nheading(); ++j1)
+                    for(int j2=0; j2<nheading(); ++j2)
+                    {
+                        const VecXc &v = qtfs_at(k, l, j1, j2);
+                        if(v.cwiseAbs().maxCoeff() == 0.0) continue;
+                        out<<"qtfs "<<k+1<<" "<<l+1<<" "<<j1+1<<" "<<j2+1;
+                        for(int i=0; i<nd; ++i) out<<" "<<v(i).real()<<" "<<v(i).imag();
+                        out<<"\n";
+                    }
     // the QTF, l <= k (the rest is Hermitian)
     if(has_qtf)
         for(int k=0; k<nfreq(); ++k)
@@ -485,7 +540,9 @@ void hydro_db::read_wamit(const std::string &root, int N, double ulen, double rh
     // .12d: the difference-frequency QTF for the pairs of headings (BETA1, BETA2), each pair of periods once; its
     // diagonal (equal periods and headings) the mean drift (real). Interpolated in (w1, w2) onto the frequencies of .1
     // (zero outside the range of .12d), headings matched to those of .3
-    std::ifstream f12(root + ".12d");
+    auto read_qtf = [&](const std::string &ext, bool sum)
+    {
+    std::ifstream f12(root + ext);
     if(f12)
     {
         using key2 = std::pair<double,double>;
@@ -508,7 +565,7 @@ void hydro_db::read_wamit(const std::string &root, int N, double ulen, double rh
                 continue;
             const double w1 = 2.0*M_PI/P1, w2 = 2.0*M_PI/P2, sc = rho*g*std::pow(L, 1 + rot(i));
             put(b1, b2, w1, w2, i, std::complex<double>(re, im)*sc);
-            put(b2, b1, w2, w1, i, std::complex<double>(re, -im)*sc);
+            put(b2, b1, w2, w1, i, std::complex<double>(re, sum ? im : -im)*sc);
         }
         bool any = false;
         const int n = nfreq(), m = (int)bl.size();
@@ -522,7 +579,7 @@ void hydro_db::read_wamit(const std::string &root, int N, double ulen, double rh
                     {tab = &e.second; ws = &wset[e.first];}
                 if(!tab || ws->size() < 2)
                     continue;
-                if(!any) {resize_qtf(); any = true;}
+                if(!any) {if(sum) resize_qtf_sum(); else resize_qtf(); any = true;}
                 const std::vector<double> wq(ws->begin(), ws->end());
                 auto get = [&](int a, int b)
                 {
@@ -541,10 +598,10 @@ void hydro_db::read_wamit(const std::string &root, int N, double ulen, double rh
                     {
                         int u, v; double f, e;
                         if(!br(w[k], u, f) || !br(w[l], v, e)) continue;
-                        qtf_at(k, l, j1, j2) = (1.0 - f)*(1.0 - e)*get(u-1, v-1) + f*(1.0 - e)*get(u, v-1) + (1.0 - f)*e*get(u-1, v)
+                        (sum ? qtfs_at(k, l, j1, j2) : qtf_at(k, l, j1, j2)) = (1.0 - f)*(1.0 - e)*get(u-1, v-1) + f*(1.0 - e)*get(u, v-1) + (1.0 - f)*e*get(u-1, v)
                                                + f*e*get(u, v);
                     }
-                if(j1 != j2) continue;
+                if(j1 != j2 || sum) continue;
                 // the diagonal along the diagonal (the mean drift needs only those entries)
                 for(int k=0; k<n; ++k)
                 {
@@ -554,8 +611,12 @@ void hydro_db::read_wamit(const std::string &root, int N, double ulen, double rh
                     qtf_at(k, k, j1, j1) = D[k][j1].cast<std::complex<double>>();
                 }
             }
-        has_drift = has_qtf = any;
+        if(sum) has_qtf_sum = any;
+        else has_drift = has_qtf = any;
     }
+    };
+    read_qtf(".12d", false);
+    read_qtf(".12s", true);
 
     // .hst: hydrostatics
     std::ifstream fh(root + ".hst");

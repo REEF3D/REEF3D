@@ -52,7 +52,7 @@ Architect: Hans Bihs
 //          frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [save <db>] [vtk <file>]
 //          [drift <fixed|free> [drift_method <far|near|both|control|all>] [drift_control <factor>]
 //                 [drift_stiffness <mode> <k>] [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>] [qtf | qtf_potential
-//                 [qtf_dw <dw>] [qtf_fs <factor> <ds>]]]
+//                 [qtf_dw <dw>] [qtf_fs <factor> <ds>]] [qtf_sum <s_max>]]
 //          (the mesh in the global frame at equilibrium, still water level z = 0; references default to the bodies'
 //          positions; lid: panels inside the waterlines against irregular frequencies; save writes the database
 //          in CORAL's format for 'file'; depth from 'depth' or 'waves depth', <= 0 infinite; drift: the mean drift
@@ -64,11 +64,16 @@ Architect: Hans Bihs
 //          for several bodies) in surge and sway; heave, roll and pitch from the near field; qtf: the
 //          difference-frequency QTF of all frequency and heading pairs (near field, six modes); qtf_potential: with the
 //          second-order potential's part (indirect method) for the pairs with w_k - w_l <= dw (0.5 rad/s), the
-//          free-surface integral out to factor (4) times the bodies' radius, cells ds (0: a sixth of the shortest wave))
-//        [slow_drift <mean|newman|qtf|qtf_mean>] [drift_damping] (the drift forces of the database in the time
-//        domain: the mean of all wave components, the slowly varying force by Newman's approximation, by the full
-//        difference-frequency QTF, or by the QTF with its diagonal the database's mean drift; drift_damping: wave drift
-//        damping by Aranha's formula from D(w, beta) on the bodies' horizontal velocities)
+//          free-surface integral out to factor (4) times the bodies' radius, cells ds (0: a sixth of the shortest wave);
+//          qtf_sum: the sum-frequency QTF for w_k + w_l <= s_max, likewise; the free surface then out to at least
+//          three beat lengths 2 pi/(k(s_max) - 2 k(s_max/2)))
+//        [slow_drift <mean|newman|qtf|qtf_mean>] [drift_damping] [sum_frequency] [current <U> <dir deg>] (the drift
+//        forces of the database in the time domain: the mean of all wave components, the slowly varying force by
+//        Newman's approximation, by the full difference-frequency QTF, or by the QTF with its diagonal the database's
+//        mean drift; drift_damping: wave drift damping by Aranha's formula from D(w, beta) on the bodies' horizontal
+//        velocities relative to the current (current: U [m/s] towards dir; it implies drift_damping, and the drift
+//        then includes Aranha's change of the mean drift in the current); sum_frequency: the sum-frequency force of
+//        the database's QTF)
 //   pto <name> (joint <joint> [rotational] | a <body> <x y z> b <body> <x y z>) [k <k>] [c <c>] [q0 <q>] [F0 <F>]
 //        [coulomb <Fc>] [v_eps <v>] [c_loss <c>] [coulomb_loss <Fc>] [F_max <F>] [P_max <P>]
 //        [stops <qmin> <qmax> <k_stop> [<c_stop>]] [latching <t_hold> <c_latch> [<k_latch>]] [declutching <t_hold>]

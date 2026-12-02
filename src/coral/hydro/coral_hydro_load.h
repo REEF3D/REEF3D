@@ -59,6 +59,11 @@ namespace coral
         int drift = 0;                // mean drift forces of the database: 0 off, 1 mean, 2 slowly varying (Newman),
                                       // 3 the full difference-frequency QTF, 4 the QTF with its diagonal the mean drift D
         bool drift_damping = false;   // wave drift damping (Aranha) from D(w, beta) on the bodies' horizontal velocities
+                                      // relative to the current
+        Vec3 current = Vec3::Zero();  // uniform current [m/s] (horizontal): the wave components (intrinsic frequencies)
+                                      // arrive at w + k . U (excitation at that frequency, the drift's time series),
+                                      // the drift by Aranha: D(w) - B (v - U)
+        bool sum_frequency = false;   // the sum-frequency force of the database's QTF
     };
 
     class hydro_load : public load
@@ -94,10 +99,13 @@ namespace coral
         // QTF: Re sum_kl A_k conj(A_l) T(w_k, w_l) exp(i (w_k - w_l) t), A_k = a_k exp(i phase_k); qtf_mean: T shifted by
         // (D_k - T_kk + D_l - T_ll)/2, so that its diagonal is the database's mean drift
         VecX drift_force(double t) const;
-        // wave drift damping: -sum_k a_k^2 B(w_k, beta_k) v on the horizontal velocity of each body's reference point,
+        // wave drift damping: -sum_k a_k^2 B(w_k, beta_k) (v - U) on the horizontal velocity of each body's reference point
+        // relative to the current U (with a current: the mean drift in the current to first order in U),
         // Aranha (1994): for a velocity along x, B_i = (2 cos b/cg) D_i + k cos b dD_i/dw - (sin b/cg) dD_i/db; along y
         // with sin and cos exchanged (and + (cos b/cg) dD_i/db) (deep water; with k and cg of the depth otherwise)
         VecX drift_damping_force(const model&, double t) const;
+        // sum frequency: Re sum_kl A_k A_l T+(w_k, w_l) exp(i (w_k + w_l) t)
+        VecX sum_frequency_force(double t) const;
         const MatX &drift_damping_matrix() const {return Bw_;}
         VecX radiation_force(const model&, double t) const;
         VecX drag_force(const model&) const;
@@ -123,9 +131,12 @@ namespace coral
         retardation K_;
         radiation_ss ss_;
         std::vector<VecXc> Xc_;           // excitation of the wave components, a X exp(i phase)
+        std::vector<double> we_;          // their frequency at the bodies (Doppler-shifted by the current)
         std::vector<VecX> Dc_;            // mean drift of the wave components, D(w, beta)
         std::vector<int> qdof_;           // QTF: the DOFs with a QTF, and per DOF the matrix T(w_k, w_l) of the components
         std::vector<Eigen::MatrixXcd> Qm_;
+        std::vector<int> sdof_;           // sum frequency: the DOFs and the matrices T+(w_k, w_l)
+        std::vector<Eigen::MatrixXcd> Sm_;
         mutable double drift_t_ = -1.0e300;
         mutable VecX drift_f_;
         MatX Bw_;                         // wave drift damping, sum a^2 B (6N x 6N, surge and sway rows and columns)

@@ -87,12 +87,18 @@ namespace coral
         VecXc &qtf_at(int k, int l, int j) {return qtf_at(k, l, j, j);}
         const VecXc &qtf_at(int k, int l, int j) const {return qtf_at(k, l, j, j);}
         void resize_qtf();
+        // the sum-frequency QTF: F(t) = Re sum_ij A_i A_j T+(w_i, w_j) exp(i (w_i + w_j) t) (WAMIT's convention),
+        // T+(l, k, j2, j1) = T+(k, l, j1, j2); bilinear on the frequency grid, zero outside
+        VecXc qtf_sum(double w1, double w2, double b1, double b2) const;
+        VecXc &qtfs_at(int k, int l, int j1, int j2) {return Qs[(((size_t)k*nfreq() + l)*nheading() + j1)*nheading() + j2];}
+        const VecXc &qtfs_at(int k, int l, int j1, int j2) const {return Qs[(((size_t)k*nfreq() + l)*nheading() + j1)*nheading() + j2];}
+        void resize_qtf_sum();
 
         void read(const std::string &file);
         void write(const std::string &file) const;
 
         // WAMIT output root.1, root.3 (optional), root.hst (optional), root.12d (optional: the difference-frequency QTF
-        // for the pairs of headings, its diagonal the mean drift), nondimensional with the length ulen; periods in the first
+        // for the pairs of headings, its diagonal the mean drift), root.12s (optional: the sum-frequency QTF), nondimensional with the length ulen; periods in the first
         // column (PER = 0: infinite frequency, PER < 0: zero frequency)
         void read_wamit(const std::string &root, int N, double ulen, double rho, double g, double depth=-1.0);
 
@@ -119,6 +125,9 @@ namespace coral
         // none
         std::vector<VecXc> Q;
         bool has_qtf = false;
+        // the sum-frequency QTF, the same layout (has_qtf_sum false: none)
+        std::vector<VecXc> Qs;
+        bool has_qtf_sum = false;
     };
 }
 

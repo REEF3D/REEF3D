@@ -36,6 +36,10 @@ Architect: Hans Bihs
 //   c0 = i W nu_a nu_b + i/2 (w_a nu_b^2 - w_b nu_a^2), nu the outward normal of the free surface (into the body).
 // Q_S = Q - Q_II: the product of the two incident waves gives the second-order incident potential, analytic:
 //   phi2_I = Q_II/(g kappa tanh(kappa h) - W^2) cosh kappa (z + h)/cosh kappa h exp(i (k_a - k_b) . x), kappa = |k_a - k_b|.
+// The sum frequency S = w_a + w_b is the same with the second wave replaced by its conjugate (conj phi_b, -w_b, from the
+// opposite heading): products P_a conj Q_b become P_a Q_b; T+ = F/2 for k >= l, symmetric. Its free-surface integral
+// oscillates with the beat k(S) - k_a - k_b, which is short for high S: R_F is at least three beat lengths of the
+// highest sum frequency s_max, 2 pi/(k(s_max) - 2 k(s_max/2)) (at most 25 times the bodies' radius).
 // Body condition (Ogilvie 1983), each product of two first-order quantities P Q as 1/2 (P_a conj Q_b + conj P_b Q_a):
 //   B = (H r)_t . n + (alpha x n) . (X_t - grad phi) - n . (X . grad) grad phi,
 // the last from d/dn grad phi (incident analytic, disturbance by one-sided differences at two points off the panel).
@@ -138,9 +142,15 @@ void panel_solver::fs_setup()
         return in;
     };
     const double wmax = *std::max_element(o.w.begin(), o.w.end());
-    const double lam = 2.0*pi/wavenumber(wmax, o.g, o.depth);
+    const double lam = 2.0*pi/wavenumber(std::max(wmax, o.qtf_sum), o.g, o.depth);
     const double ds = o.qtf_fs_ds > 0.0 ? o.qtf_fs_ds : lam/6.0;
-    const double RF = o.qtf_fs_radius*rb, R1 = 0.5*RF;
+    double RF = o.qtf_fs_radius*rb;
+    if(o.qtf_sum > 0.0)
+    {
+        const double kb = wavenumber(o.qtf_sum, o.g, o.depth) - 2.0*wavenumber(0.5*o.qtf_sum, o.g, o.depth);
+        if(kb > 0.0) RF = std::max(RF, std::min(3.0*2.0*pi/kb, 25.0*rb));
+    }
+    const double R1 = 0.5*RF;
     const int nr = std::max(4, (int)std::ceil(RF/ds));
     const double dr = RF/nr;
     fs_x.clear(); fs_a.clear(); fs_w.clear(); fs_dw.clear();
@@ -236,20 +246,41 @@ void panel_solver::second_store(near_data &cur, double omega, double kw, const f
     }
 }
 
-void panel_solver::second_order(hydro_db &db)
+void panel_solver::second_order(hydro_db &db, bool sum)
 {
     const int n = (int)q_.size(), nh = (int)o.beta.size(), nbp = (int)q_bp.size(), nw = (int)q_wlp.size();
     const int nF = (int)fs_x.size(), nr = 6*nb;
     if(n != db.nfreq() || n < 2) return;
     const double h = o.depth, g = o.g, rho = o.rho;
     const cplx I(0.0, 1.0);
-    // the difference frequencies of the pairs within qtf_dw
+    // the pairs: difference frequencies within qtf_dw, or sum frequencies up to qtf_sum (k >= l). The sum frequency is
+    // the difference with the second wave conjugated: conj(phi_b) at -w_b from the opposite heading
+    auto use = [&](int k, int l)
+    {
+        if(sum) return k >= l && q_[k].w + q_[l].w <= o.qtf_sum + 1e-9;
+        const double d = q_[k].w - q_[l].w;
+        return d > 1e-9 && d <= o.qtf_dw + 1e-9;
+    };
+    std::vector<near_data> qc;
+    if(sum)
+        for(const near_data &d : q_)
+        {
+            near_data c;
+            c.w = -d.w;
+            c.v.resize(d.v.size()); c.X.resize(d.X.size()); c.wn.resize(d.wn.size());
+            for(size_t i = 0; i < d.v.size(); ++i) {c.v[i] = d.v[i].conjugate(); c.X[i] = d.X[i].conjugate();}
+            for(size_t i = 0; i < d.wn.size(); ++i) c.wn[i] = d.wn[i].conjugate();
+            c.al = d.al.conjugate(); c.xi = d.xi.conjugate();
+            c.fp = d.fp.conjugate(); c.fx = d.fx.conjugate(); c.fy = d.fy.conjugate();
+            c.wp = d.wp.conjugate(); c.wx = d.wx.conjugate(); c.wy = d.wy.conjugate();
+            qc.push_back(std::move(c));
+        }
     std::vector<double> W;
     for(int k = 0; k < n; ++k)
         for(int l = 0; l < n; ++l)
         {
-            const double d = q_[k].w - q_[l].w;
-            if(d <= 1e-9 || d > o.qtf_dw + 1e-9) continue;
+            if(!use(k, l)) continue;
+            const double d = sum ? q_[k].w + q_[l].w : q_[k].w - q_[l].w;
             bool have = false;
             for(double x : W) if(std::fabs(x - d) < 1e-9*(1.0 + d)) have = true;
             if(!have) W.push_back(d);
@@ -279,7 +310,8 @@ void panel_solver::second_order(hydro_db &db)
         field(K, fg.get(), sigma, q_wmid, f);
         R[m_].wp = f[0]; R[m_].wx = f[1]; R[m_].wy = f[2];
         if(o.verbose)
-            std::cout << "CORAL panel: second-order potential: radiation at W " << Om << " rad/s" << std::endl;
+            std::cout << "CORAL panel: second-order potential: radiation at " << (sum ? "w1 + w2 " : "w1 - w2 ") << Om << " rad/s"
+                      << std::endl;
     }
     // incident potential and its horizontal gradient at z = 0 (unit amplitude)
     auto inc = [&](double w, double k, double beta, const Vec3 &x, cplx &p, cplx &gx, cplx &gy)
@@ -294,18 +326,18 @@ void panel_solver::second_order(hydro_db &db)
     for(int ka = 0; ka < n; ++ka)
         for(int lb = 0; lb < n; ++lb)
         {
-            const double wa = q_[ka].w, wb = q_[lb].w, Om = wa - wb;
-            if(Om <= 1e-9 || Om > o.qtf_dw + 1e-9) continue;
+            if(!use(ka, lb)) continue;
+            const double wa = q_[ka].w, wb = sum ? -q_[lb].w : q_[lb].w, Om = wa - wb;
             int mi = 0;
             for(size_t m_ = 0; m_ < R.size(); ++m_) if(std::fabs(R[m_].W - Om) < std::fabs(R[mi].W - Om)) mi = (int)m_;
             const rad &P = R[mi];
-            const near_data &A = q_[ka], &B = q_[lb];
+            const near_data &A = q_[ka], &B = sum ? qc[lb] : q_[lb];
             const double ka_ = kq[ka], kb_ = kq[lb], nua = wa*wa/g, nub = wb*wb/g;
             const cplx c0 = I*Om*nua*nub + 0.5*I*(wa*nub*nub - wb*nua*nua);
             for(int ja = 0; ja < nh; ++ja)
                 for(int jb = 0; jb < nh; ++jb)
                 {
-                    const double ba = o.beta[ja], bb = o.beta[jb];
+                    const double ba = o.beta[ja], bb = o.beta[jb] + (sum ? pi : 0.0);
                     // second-order incident potential
                     const double kax = ka_*std::cos(ba), kay = ka_*std::sin(ba), kbx = kb_*std::cos(bb), kby = kb_*std::sin(bb);
                     const double dkx = kax - kbx, dky = kay - kby, kap = std::hypot(dkx, dky);
@@ -419,14 +451,23 @@ void panel_solver::second_order(hydro_db &db)
                     F *= -I*Om*rho;
                     // the pair's QTF (exp(-i w t)): F/2; stored conjugated, as the quadratic part
                     const Eigen::VectorXcd T = 0.5*F;
-                    db.qtf_at(ka, lb, ja, jb) += T.conjugate();
-                    db.qtf_at(lb, ka, jb, ja) += T;
+                    if(sum)
+                    {
+                        // symmetric: T+(l, k, jb, ja) = T+(k, l, ja, jb)
+                        db.qtfs_at(ka, lb, ja, jb) += T.conjugate();
+                        if(ka != lb) db.qtfs_at(lb, ka, jb, ja) += T.conjugate();
+                    }
+                    else
+                    {
+                        db.qtf_at(ka, lb, ja, jb) += T.conjugate();
+                        db.qtf_at(lb, ka, jb, ja) += T;
+                    }
                 }
             ++npairs;
         }
     if(o.verbose)
         std::cout << "CORAL panel: second-order potential: " << npairs << " frequency pairs, " << W.size()
-                  << " difference frequencies" << std::endl;
+                  << (sum ? " sum" : " difference") << " frequencies" << std::endl;
 }
 
 }
