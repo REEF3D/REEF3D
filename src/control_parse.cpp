@@ -61,6 +61,18 @@ void control::parse(lexer* p)
     else if(B98==5 && A10==5)
     B98=3;
 
+    // mean set-down and return current (B 537): FNPF only. The beaches of the other solvers absorb
+    // towards still water at rest (NHFLOW and SFLOW Riemann edge, relaxation zones), so the return
+    // current has no outlet there; in NHFLOW with B 98 4 / B 99 3 the mean level went to -1.05 mm
+    // against -0.35 mm of theory and +0.08 mm without B 537 (validation 27).
+    if(B537>0 && A10!=3)
+    {
+        if(p->mpirank==0)
+        std::cout<<"B 537: the mean set-down and return current are for FNPF (A 10 3) only, ignored"<<std::endl;
+
+        B537=0;
+    }
+
     if(X10>0)
     D22=2;
 
