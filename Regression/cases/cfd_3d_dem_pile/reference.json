@@ -108,6 +108,42 @@
   }
  },
  "text": {
+  "REEF3D_DEM/REEF3D-DEM-contact.dat": {
+   "rows": 54,
+   "last": [
+    0.1615610333,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "colsum": [
+    4.450281195,
+    9.0,
+    135.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "colabs": [
+    4.450281195,
+    9.0,
+    135.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
   "REEF3D_DEM/REEF3D-DEM-state.dat": {
    "rows": 2250,
    "last": [
@@ -220,7 +256,7 @@
   0.004864305840210048,
   0.004826451153267569
  ],
- "blessed_from": "/home/claude/dem/bin_wp7c/REEF3D",
+ "blessed_from": "/home/claude/dem/bin_wp11/REEF3D",
  "date": "2026-12-01",
- "note": "DEM solver sweeps skip contacts without impulse, two passes per body pair (DEM patch 0007c on hans_dev 9f678539d)"
+ "note": "REEF3D-DEM-contact.dat added to the text outputs (DEM patch 0011 on hans_dev 9f678539d)"
 }
