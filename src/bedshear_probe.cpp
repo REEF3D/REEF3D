@@ -35,6 +35,8 @@ bedshear_probe::bedshear_probe(lexer *p, ghostcell *pgc)
 	p->Iarray(jloc,p->P125);
 	p->Iarray(flag,p->P125);
 	p->Darray(bsg,p->P125);
+	p->Darray(bsgx,p->P125);
+	p->Darray(bsgy,p->P125);
 	
 	// Create Folder
 	// Create Folder
@@ -54,19 +56,17 @@ bedshear_probe::bedshear_probe(lexer *p, ghostcell *pgc)
     const char *name = p->A10==2 ? "./REEF3D_SFLOW_Sediment/REEF3D-SFLOW-Sediment-Bedshear.dat"
                      : (p->A10==5 ? "./REEF3D_NHFLOW_Sediment/REEF3D-NHFLOW-Sediment-Bedshear.dat" : "./REEF3D_CFD_Sediment/REEF3D-CFD-Sediment-Bedshear.dat");
     if(reefckpt_open(bsgout,name,p->I45))
+    header(p,bsgout);
+    
+    // signed components tau_x, tau_y of the same bed shear stress (direction of the velocity of the S 16 option);
+    // NHFLOW only (A 10 5): the CFD and SFLOW bed shear stress do not fill them
+    if(p->A10==5)
     {
-    bsgout<<"number of gauges:  "<<p->P125<<endl<<endl;
-    bsgout<<"x_coord     y_coord"<<endl;
-    for(n=0;n<p->P125;++n)
-            bsgout<<n+1<<"\t "<<p->P125_x[n]<<"\t "<<p->P125_y[n]<<endl;
-
-    bsgout<<endl<<endl;
-
-    bsgout<<"time";
-    for(n=0;n<p->P125;++n)
-    bsgout<<"\t P"<<n+1;
-
-    bsgout<<endl<<endl;
+    const string base = string(name).substr(0,string(name).size()-4);
+    if(reefckpt_open(bsgxout,(base+"-X.dat").c_str(),p->I45))
+    header(p,bsgxout);
+    if(reefckpt_open(bsgyout,(base+"-Y.dat").c_str(),p->I45))
+    header(p,bsgyout);
     }
     }
 	
@@ -77,12 +77,34 @@ bedshear_probe::bedshear_probe(lexer *p, ghostcell *pgc)
 bedshear_probe::~bedshear_probe()
 {
     bsgout.close();
+    bsgxout.close();
+    bsgyout.close();
+}
+
+void bedshear_probe::header(lexer *p, ofstream &out)
+{
+    out<<"number of gauges:  "<<p->P125<<endl<<endl;
+    out<<"x_coord     y_coord"<<endl;
+    for(n=0;n<p->P125;++n)
+            out<<n+1<<"\t "<<p->P125_x[n]<<"\t "<<p->P125_y[n]<<endl;
+
+    out<<endl<<endl;
+
+    out<<"time";
+    for(n=0;n<p->P125;++n)
+    out<<"\t P"<<n+1;
+
+    out<<endl<<endl;
 }
 
 void bedshear_probe::bedshear_gauge(lexer *p, ghostcell *pgc, sediment *psed)
 {
     for(n=0;n<p->P125;++n)
+    {
         bsg[n]=-1.0e20;
+        bsgx[n]=-1.0e20;
+        bsgy[n]=-1.0e20;
+    }
 
 	
     for(n=0;n<p->P125;++n)
@@ -92,10 +114,16 @@ void bedshear_probe::bedshear_gauge(lexer *p, ghostcell *pgc, sediment *psed)
             i=iloc[n];
             j=jloc[n];
             bsg[n] = psed->bedshear_point(p,pgc);
+            bsgx[n] = psed->bedshear_point_x(p,pgc);
+            bsgy[n] = psed->bedshear_point_y(p,pgc);
         }
 	
 	for(n=0;n<p->P125;++n)
+    {
         bsg[n]=pgc->globalmax(bsg[n]);
+        bsgx[n]=pgc->globalmax(bsgx[n]);   // the owning rank holds the value, the others -1e20: signed values pass
+        bsgy[n]=pgc->globalmax(bsgy[n]);
+    }
 
     // write to file
     if(p->mpirank==0)
@@ -104,6 +132,19 @@ void bedshear_probe::bedshear_gauge(lexer *p, ghostcell *pgc, sediment *psed)
         for(n=0;n<p->P125;++n)
             bsgout<<bsg[n]<<"  \t  ";
         bsgout<<endl;
+        
+        if(p->A10==5)
+        {
+        bsgxout<<p->sedtime<<"\t ";
+        for(n=0;n<p->P125;++n)
+            bsgxout<<bsgx[n]<<"  \t  ";
+        bsgxout<<endl;
+        
+        bsgyout<<p->sedtime<<"\t ";
+        for(n=0;n<p->P125;++n)
+            bsgyout<<bsgy[n]<<"  \t  ";
+        bsgyout<<endl;
+        }
     }
 }
 

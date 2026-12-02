@@ -416,6 +416,13 @@ void sediment_f::name_ParaView_parallel_bedshear(lexer *p, ofstream &result)
     {
     result<<"<PDataArray type=\"Float32\" Name=\"ST_tau_eff\"/>\n";
     result<<"<PDataArray type=\"Float32\" Name=\"ST_tau_crit\"/>\n";
+    
+    // signed components of tau_eff (filled by the NHFLOW bed shear stress only, A 10 5)
+    if(p->A10==5)
+    {
+    result<<"<PDataArray type=\"Float32\" Name=\"ST_tau_x\"/>\n";
+    result<<"<PDataArray type=\"Float32\" Name=\"ST_tau_y\"/>\n";
+    }
     }
     
     if(p->P79==2)
@@ -439,6 +446,14 @@ void sediment_f::name_ParaView_bedshear(lexer *p, ostream &result, int *offset, 
     ++n;
     result<<"<DataArray type=\"Float32\" Name=\"ST_tau_crit\" format=\"appended\" offset=\""<<offset[n]<<"\"/>\n";
     ++n;
+    
+    if(p->A10==5)
+    {
+    result<<"<DataArray type=\"Float32\" Name=\"ST_tau_x\" format=\"appended\" offset=\""<<offset[n]<<"\"/>\n";
+    ++n;
+    result<<"<DataArray type=\"Float32\" Name=\"ST_tau_y\" format=\"appended\" offset=\""<<offset[n]<<"\"/>\n";
+    ++n;
+    }
     }
     
     if(p->P79==2)
@@ -464,6 +479,14 @@ void sediment_f::offset_ParaView_2D_bedshear(lexer *p, int *offset, int &n)
 	++n;
     offset[n]=offset[n-1]+4*(p->pointnum2D)+4;
 	++n;
+    
+    if(p->P79==1 && p->A10==5)
+    {
+    offset[n]=offset[n-1]+4*(p->pointnum2D)+4;
+	++n;
+    offset[n]=offset[n-1]+4*(p->pointnum2D)+4;
+	++n;
+    }
 }
 
 void sediment_f::offset_ParaView_bedshear(lexer *p, int *offset, int &n)
@@ -472,6 +495,14 @@ void sediment_f::offset_ParaView_bedshear(lexer *p, int *offset, int &n)
 	++n;
     offset[n]=offset[n-1]+4*(p->pointnum)+4;
 	++n;
+    
+    if(p->P79==1 && p->A10==5)
+    {
+    offset[n]=offset[n-1]+4*(p->pointnum)+4;
+	++n;
+    offset[n]=offset[n-1]+4*(p->pointnum)+4;
+	++n;
+    }
 }
 
 void sediment_f::print_2D_bedshear(lexer* p, ghostcell *pgc, std::ostream &result)
@@ -505,6 +536,26 @@ void sediment_f::print_2D_bedshear(lexer* p, ghostcell *pgc, std::ostream &resul
     ffn=float(p->sl_ipol4(s->tau_crit));
 	result.write((char*)&ffn, sizeof (float));
 	}
+    
+    // tau_x, tau_y: signed components of tau_eff (NHFLOW only)
+    if(p->A10==5)
+    {
+    slice4 *tc[2] = {&s->tau_x,&s->tau_y};
+    
+    for(int q=0; q<2; ++q)
+    {
+    pgc->gcsl_start4(p,*tc[q],1);
+    
+	iin=4*(p->pointnum2D);
+    result.write((char*)&iin, sizeof (int));
+	
+	TPSLICELOOP
+	{
+    ffn=float(p->sl_ipol4(*tc[q]));
+	result.write((char*)&ffn, sizeof (float));
+	}
+    }
+    }
     }
     
     
@@ -600,6 +651,28 @@ void sediment_f::print_3D_bedshear(lexer* p, ghostcell *pgc, std::vector<char> &
 	std::memcpy(&buffer[m],&ffn,sizeof(float));
 	m+=sizeof(float);
 	}
+    
+    // tau_x, tau_y: signed components of tau_eff (NHFLOW only)
+    if(p->A10==5)
+    {
+    slice4 *tc[2] = {&s->tau_x,&s->tau_y};
+    
+    for(int q=0; q<2; ++q)
+    {
+    pgc->gcsl_start4(p,*tc[q],1);
+    
+	iin=4*(p->pointnum);
+    std::memcpy(&buffer[m],&iin,sizeof(int));
+    m+=sizeof(int);
+	
+	TPLOOP
+	{
+    ffn=float(p->sl_ipol4(*tc[q]));
+	std::memcpy(&buffer[m],&ffn,sizeof(float));
+	m+=sizeof(float);
+	}
+    }
+    }
     }
     
     
