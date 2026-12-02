@@ -108,6 +108,12 @@ inline int MPI_Comm_size(MPI_Comm c,int *s){*s=(c==MPI_COMM_SELF)? 1 : mpi_threa
 inline int MPI_Comm_dup(MPI_Comm c,MPI_Comm *d){*d=c; return 0;}
 inline int MPI_Comm_free(MPI_Comm *c){*c=MPI_COMM_NULL; return 0;}
 inline int MPI_Comm_split_type(MPI_Comm c,int,int,MPI_Info,MPI_Comm *out){*out=c; return 0;}
+// Sub-communicators - the agglomeration stages of reefmg_core (N 15 1) - are not modelled: the threads
+// share one communicator.  The agglomeration is tested with a real MPI (reefmg_agglomeration_test.cpp).
+inline int MPI_Comm_split(MPI_Comm,int,int,MPI_Comm*)
+{std::fprintf(stderr,"mpi_threads: MPI_Comm_split is not modelled (N 15 1 on several ranks)\n"); std::exit(2);}
+inline int MPI_Cart_create(MPI_Comm,int,const int*,const int*,int,MPI_Comm*)
+{std::fprintf(stderr,"mpi_threads: MPI_Cart_create is not modelled\n"); std::exit(2);}
 inline int MPI_Finalized(int *f){*f=0; return 0;}
 inline int MPI_Abort(MPI_Comm,int code){std::fprintf(stderr,"MPI_Abort %d\n",code); std::exit(2);}
 

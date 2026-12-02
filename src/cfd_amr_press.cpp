@@ -566,10 +566,11 @@ void cfd_amr::pr_setup()
     if(p0->mpirank==0 && p0->N15==1 && p0->M10>1 && !mg0->on_device())
     {
         if(mg0->agglomerated())
-        cout<<"CFD AMR: level-0 multigrid: coarse-grid agglomeration, "<<mg0->agglomerated_cells()<<" cells gathered on every rank"<<endl;
+        cout<<"CFD AMR: level-0 multigrid: coarse-grid agglomeration, coarsest grid "<<mg0->agglomerated_cells()
+            <<" cells, "<<mg0->agglomeration_info()<<endl;
         else
         cout<<"CFD AMR: level-0 multigrid: coarse-grid agglomeration (N 15) not used"
-            <<((p0->periodic1>0 || p0->periodic2>0) ? " with periodic boundaries" : ": the gathered problem is too large to hold on every rank")<<endl;
+            <<((p0->periodic1>0 || p0->periodic2>0) ? " with periodic boundaries" : ": it could not be set up")<<endl;
     }
     }
 

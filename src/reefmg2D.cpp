@@ -206,8 +206,8 @@ void reefmg2D::topology(lexer *p, ghostcell *pgc)
             <<(p->N13==0 ? " (truncated per solve to the screening length)" : "")<<endl;
 
         if(mg.agglomerated())
-        cout<<"REEFMG2D coarse-grid agglomeration: "<<mg.agglomerated_cells()
-            <<" cells gathered on every rank"<<endl;
+        cout<<"REEFMG2D coarse-grid agglomeration: coarsest grid "<<mg.agglomerated_cells()
+            <<" cells, "<<mg.agglomeration_info()<<endl;
 
         if(p->N16>0)
         cout<<"REEFMG2D "<<mg.device_status()<<endl;
@@ -681,7 +681,7 @@ void reefmg2D::solve_neumann(lexer *p, ghostcell *pgc, slice &f, matrix2D &M, ve
 #ifdef REEF3D_USE_HYPRE
         if(p->mpirank==0)
         cout<<"REEFMG2D pure-Neumann solve: coarsest grid "<<C.gnx<<" x "<<C.gny
-            <<" too large to resolve reliably and to agglomerate - solving it with "
+            <<" too large to resolve reliably without agglomeration (not used with periodic boundaries) - solving it with "
             <<"hypre GMRES+PFMG instead."<<endl;
 
         solve_hypre(p,pgc,f,M,xvec,rhsvec,var);
@@ -690,7 +690,7 @@ void reefmg2D::solve_neumann(lexer *p, ghostcell *pgc, slice &f, matrix2D &M, ve
         // no hypre in this build: solve it with the distributed hierarchy (the smooth mode may be inaccurate)
         if(p->mpirank==0)
         cout<<"REEFMG2D pure-Neumann solve: coarsest grid "<<C.gnx<<" x "<<C.gny
-            <<" too large to resolve reliably and to agglomerate; no hypre in this build (hypre is opt-in: make HYPRE=1), "
+            <<" too large to resolve reliably without agglomeration (not used with periodic boundaries); no hypre in this build (hypre is opt-in: make HYPRE=1), "
             <<"solving it with REEFMG anyway - check the result, or use fewer ranks."<<endl;
 #endif
     }

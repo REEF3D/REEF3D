@@ -80,11 +80,15 @@ reefmg::reefmg(lexer *p, ghostcell *pgc, int solve_input, int precon_input)
     //  unchanged.  Must be set before topology() calls setup().
     mg.set_precision(p->N14==32 ? 32 : 64);
 
-    //  N 15 1: gather the coarsest level onto every rank and solve it with a
-    //  serial full-depth hierarchy.  Not needed for convergence when the free
-    //  surface is Dirichlet - FNPF and the NHFLOW pressure - but it replaces
-    //  the coarsest-level sweeps, each a halo exchange, by one all-gather per
-    //  V-cycle, which may pay at high rank counts.  The CFD pressure of a
+    //  N 15 1: the coarsest level is agglomerated - telescoped onto ever
+    //  fewer ranks in groups of about four and coarsened further there, down
+    //  to one rank and a full-depth hierarchy (reefmg_core.h,
+    //  set_agglomeration; patch REEFMG/0020: before it the whole coarsest
+    //  level was gathered onto every rank, O(ranks) work per coarse solve).
+    //  Not needed for convergence when the free surface is Dirichlet - FNPF
+    //  and the NHFLOW pressure - but it replaces the coarsest-level sweeps,
+    //  each a halo exchange, by a few messages within each group per V-cycle,
+    //  which may pay at high rank counts.  The CFD pressure of a
     //  closed domain has no Dirichlet surface (start_solver5): there it takes
     //  out the growth of the iterations with the ranks, and it is on unless
     //  N 15 0 is given (lexer_read).  Must precede setup().
@@ -235,13 +239,12 @@ void reefmg::topology(lexer *p, ghostcell *pgc)
             <<", multigrid levels "<<mg.levels()<<endl;
 
         if(mg.agglomerated())
-        cout<<"REEFMG coarse-grid agglomeration: "<<mg.agglomerated_cells()
-            <<" cells gathered on every rank"<<endl;
+        cout<<"REEFMG coarse-grid agglomeration: coarsest grid "<<mg.agglomerated_cells()
+            <<" cells, "<<mg.agglomeration_info()<<endl;
         else if(p->N15==1 && npx*npy>1 && (p->periodic1>0 || p->periodic2>0))
         cout<<"REEFMG coarse-grid agglomeration is not used with periodic boundaries"<<endl;
         else if(p->N15==1 && npx*npy>1)
-        cout<<"REEFMG coarse-grid agglomeration refused: the gathered problem ("
-            <<mg.agglomerated_cells()<<" cells) is too large to hold on every rank"<<endl;
+        cout<<"REEFMG coarse-grid agglomeration could not be set up"<<endl;
 
         if(p->N16>0)
         cout<<"REEFMG "<<mg.device_status()<<endl;
@@ -327,12 +330,13 @@ void reefmg::startV(lexer *p, ghostcell *pgc, double *f, vec &rhs, matrix_diag &
 //  So this solve runs on its own temporary hierarchy - double precision,
 //  lexicographic smoothing, full depth - independent of the settings chosen
 //  for the time-stepping solves, and freed afterwards.  With more than one
-//  rank the coarsest level is agglomerated: gathered onto every rank and
-//  solved by a serial full-depth hierarchy, which resolves the depth-uniform
-//  mode however many ranks there are.  Only if the gathered problem is too
-//  large to replicate, and the distributed coarsest grid too large to resolve
-//  without it, is the solve handed to hypre GMRES+SMG, exactly as with
-//  N 10 1x, rather than risk an inaccurate initial velocity field.
+//  rank the coarsest level is agglomerated: telescoped onto ever fewer ranks
+//  down to a full-depth hierarchy on one (reefmg_core.h), which resolves the
+//  depth-uniform mode however many ranks there are.  Only where it is not
+//  used - periodic boundaries - and the distributed coarsest grid is too
+//  large to resolve without it, is the solve handed to hypre GMRES+SMG,
+//  exactly as with N 10 1x, rather than risk an inaccurate initial velocity
+//  field.
 //
 //  Thresholds from pure-Neumann tests without agglomeration: with 64
 //  coarsest-level sweeps accuracy failed at 512 coarsest columns, with 128
@@ -370,8 +374,8 @@ void reefmg::start_solver44(lexer *p, fdm *a, ghostcell *pgc, field *ff, double 
 #ifdef REEF3D_USE_HYPRE
         if(p->mpirank==0)
         cout<<"REEFMG potential (var 44): coarsest grid "<<C.gnx<<" x "<<C.gny
-            <<" is too large to resolve this pure-Neumann problem reliably, and too "
-            <<"large to agglomerate - solving it with hypre GMRES+SMG instead."<<endl;
+            <<" is too large to resolve this pure-Neumann problem reliably without "
+            <<"agglomeration (not used with periodic boundaries) - solving it with hypre GMRES+SMG instead."<<endl;
 
         hypre_struct fallback(p,pgc,14,11);
 
@@ -385,8 +389,8 @@ void reefmg::start_solver44(lexer *p, fdm *a, ghostcell *pgc, field *ff, double 
         // potential may be inaccurate
         if(p->mpirank==0)
         cout<<"REEFMG potential (var 44): coarsest grid "<<C.gnx<<" x "<<C.gny
-            <<" is too large to resolve this pure-Neumann problem reliably, and too "
-            <<"large to agglomerate; no hypre in this build (hypre is opt-in: make HYPRE=1), solving it with REEFMG anyway - "
+            <<" is too large to resolve this pure-Neumann problem reliably without "
+            <<"agglomeration (not used with periodic boundaries); no hypre in this build (hypre is opt-in: make HYPRE=1), solving it with REEFMG anyway - "
             <<"check the initial potential, or use fewer ranks for the initialisation."<<endl;
 #endif
     }
@@ -921,7 +925,10 @@ void reefmg::fillbackvec8(lexer *p, double *f)
 //  cells: 4.0, 6.2, 8.9 and 14.4 iterations per solve on 1, 4, 8 and 16
 //  ranks).  The agglomerated coarse solve, N 15 1, takes that back (4.0, 4.7,
 //  5.3 and 6.0) and is the default for CFD (lexer_read); the solve runs on
-//  the time-stepping hierarchy either way.
+//  the time-stepping hierarchy either way.  Since patch REEFMG/0020 it is
+//  telescoped (reefmg_core.h), so that it stays cheap on many ranks: 1.84 M
+//  cells on 31 x 4 ranks, 16 iterations, against 19 with the whole coarsest
+//  level (139 k cells) on every rank and 40 without agglomeration.
 //
 //  Two things differ from FNPF:
 //   - the active cells come from flag4, which changes with moving bodies

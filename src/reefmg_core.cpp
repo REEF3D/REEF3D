@@ -112,9 +112,13 @@ reefmg_core::reefmg_core()
     fexact=false;
     ordering=0;
     agg=0;
+    aggon=false;
     aggmode=0;
     agg_cycles=1;
+    agg_sweeps=1;
     agg_cells=0;
+    agg_maxblock=0;
+    agg_leader=0;
     nuse=0;
     devn=0;
     devkind=0;
@@ -158,8 +162,10 @@ bool reefmg_core::setup(MPI_Comm cart,
                              int nx,int ny,int nz,int gnx,int gny,int maxlevel,
                              const double *dxn,const double *dyn,int perx,int pery)
 {
-    //  a previous device hierarchy and its shared window go first
+    //  a previous device hierarchy and its shared window go first, and the
+    //  agglomeration stages, which hold communicators of their own
     device_release();
+    release_agglomeration();
 
     //  A duplicate keeps the topology but gives the solver its own message
     //  space, and outlives the caller's handle.
@@ -475,7 +481,7 @@ void reefmg_core::coarsen()
 
     //  the agglomerated coarse solve replaces the coarsest level only; with
     //  the hierarchy truncated it would never be reached
-    if(agg && nuse==(int)lev.size())
+    if(aggon && nuse==(int)lev.size())
     gather_coarse_matrix();
 }
 
@@ -1207,7 +1213,7 @@ void reefmg_core::vcycle(int l,int pre,int post)
 
     if(l==nuse-1)
     {
-        if(agg && nuse==(int)lev.size()) coarse_solve_agg();
+        if(aggon && nuse==(int)lev.size()) coarse_solve_agg();
         else    line_gs(L,l,coarse_sweeps,2);
         return;
     }
@@ -1688,12 +1694,39 @@ long reefmg_core::memory_bytes() const
 }
 
 //  ================================================ coarse-grid agglomeration
+//
+//  Telescoping.  The coarsest level of the distributed hierarchy has a few
+//  columns per rank, so the global coarsest grid grows with the number of
+//  ranks.  Gathering all of it onto every rank (as before patch REEFMG/0020)
+//  makes each coarse solve cost O(ranks) on every rank: on 124 ranks with a
+//  1.84 M-cell CFD grid the gathered problem was 146 k cells, ten times a
+//  rank's own grid, and the step took 4.6 times as long as without it.
+//
+//  Here the ranks are taken in groups of neighbours.  Each group's coarsest
+//  blocks are gathered onto its leader, the leaders form a Cartesian grid of
+//  their own, and a reefmg on that grid - whose fine level is the gathered
+//  blocks - coarsens further and telescopes again, until one rank is left,
+//  which coarsens to the end.  Per V-cycle the coarse solve is: the group
+//  sends its right-hand sides to the leader, the next stage cycles once,
+//  the leader sends the blocks of the answer back.  Messages stay within a
+//  group, every rank holds at most a group's worth of the coarse grid, and
+//  the work on the critical path is a few small levels per stage, log4 of
+//  the ranks stages.
+//
+//  When the whole decomposition is one group (fewer than 4 ranks in both
+//  directions, up to 3 x 3, or up to 7 ranks in a row), the leader holds
+//  exactly the problem every rank used to hold, solves it with the same
+//  serial hierarchy and the same cycles, and hands the blocks back: the
+//  result is bitwise that of before.
 
 namespace
 {
-    //  Every rank holds the gathered problem and its full hierarchy, roughly
-    //  150 bytes per cell; above this size agglomeration is refused.
-    const long AGG_MAX_CELLS = 1048576;
+    //  message tags of the group exchanges, on the communicator of the stage
+    //  (the halo tags are 701-704, 1000+ and 5000+ per level)
+    const int TAG_AGG_W = 9001;   // cell widths, setup
+    const int TAG_AGG_A = 9002;   // coarse matrix, once per solve
+    const int TAG_AGG_F = 9003;   // right-hand side, per V-cycle
+    const int TAG_AGG_U = 9004;   // answer, per V-cycle
 
     //  coefficients and activity of every interior cell, 8 values per cell,
     //  in (i,j,k) order with k innermost
@@ -1712,13 +1745,48 @@ namespace
             out[m++]=double(C.act[q]);
         }
     }
+
+    //  Groups of about four neighbouring ranks: 2 x 2, or 4 in a row when
+    //  only one direction is split; ngx x ngy groups, the last one in a
+    //  direction taking the remainder.
+    inline void agg_groups(int npx,int npy,int &gx,int &gy,int &ngx,int &ngy)
+    {
+        gx=1; gy=1;
+        if(npx>1 && npy>1){gx=2; gy=2;}
+        else if(npx>1) gx=std::min(npx,4);
+        else           gy=std::min(npy,4);
+        ngx=std::max(1,npx/gx);
+        ngy=std::max(1,npy/gy);
+    }
+
+    //  group of position c among n ranks in groups of g: the last group takes
+    //  the remainder, so no group is smaller than g (n >= g)
+    inline int agg_group(int c,int g,int ng){return std::min(c/g,ng-1);}
 }
 
-//  Lay out the global coarsest grid and build the serial sub-hierarchy that
-//  every rank will use to solve it.  The rank order is whatever the Cartesian
-//  communicator chose, so ranks and positions are mapped through it; every
-//  rank sharing an x position shares its block width (and likewise in y), so
-//  the global layout follows from the block sizes alone.
+std::string reefmg_core::agglomeration_info() const
+{
+    if(!aggon) return std::string();
+    return agg_chain+" ranks, at most "+std::to_string(agg_maxblock)+" coarse cells on one rank";
+}
+
+void reefmg_core::release_agglomeration()
+{
+    delete agg;
+    agg=0;
+    aggon=false;
+    agg_cells=agg_maxblock=0;
+    agg_chain.clear();
+    agg_leader=myrank;
+    agg_mem.clear(); agg_ox.clear(); agg_oy.clear(); agg_nx.clear(); agg_ny.clear(); agg_disp.clear();
+    agg_send.clear(); agg_recv.clear();
+}
+
+//  Lay out the groups and build the next stage on the leaders.  The rank
+//  order is whatever the Cartesian communicator chose, so ranks and positions
+//  are mapped through it; every rank sharing an x position shares its block
+//  width (and likewise in y), so the layout follows from the block sizes.
+//  Collective on comm; every rank comes out with the same aggon.
 void reefmg_core::setup_agglomeration(int npx,int npy)
 {
     sc_level &C=lev.back();
@@ -1750,77 +1818,183 @@ void reefmg_core::setup_agglomeration(int npx,int npy)
     for(int c=0;c<npx;++c) ox[c+1]=ox[c]+wx[c];
     for(int c=0;c<npy;++c) oy[c+1]=oy[c]+wy[c];
 
-    const int GX=ox[npx], GY=oy[npy];
-
-    agg_cells=(long)GX*GY*nz;
-    if(agg_cells>AGG_MAX_CELLS)
+    //  defensive, decided alike on every rank: the fine-level decomposition
+    //  check guarantees that the blocks line up
+    for(int r=0;r<nprocs;++r)
+    if(all[2*r]!=wx[rcx[r]] || all[2*r+1]!=wy[rcy[r]])
     return;
 
-    agg_ox.resize(nprocs); agg_oy.resize(nprocs);
-    agg_nx.resize(nprocs); agg_ny.resize(nprocs);
-    agg_cnt.resize(nprocs); agg_disp.resize(nprocs);
+    agg_cells=(long)ox[npx]*oy[npy]*nz;
 
-    long d=0;
-    for(int r=0;r<nprocs;++r)
+    //  groups of about four neighbours (agg_groups)
+    int gx,gy,ngx,ngy;
+    agg_groups(npx,npy,gx,gy,ngx,ngy);
+
+    const int mgx=agg_group(rcx[myrank],gx,ngx), mgy=agg_group(rcy[myrank],gy,ngy);
+    const int sx=mgx*gx, ex=(mgx==ngx-1)? npx : sx+gx;   // the group's columns [sx,ex)
+    const int sy=mgy*gy, ey=(mgy==ngy-1)? npy : sy+gy;   // and rows [sy,ey)
+
+    agg_leader=at[sy*npx+sx];
+    const bool lead=(agg_leader==myrank);
+
+    //  the leader's gathered block: the members, their place in it, and the
+    //  cell widths with the ghost cells of the group's edge
+    const int GX=ox[ex]-ox[sx], GY=oy[ey]-oy[sy];
+    std::vector<double> gxw, gyw;
+
+    if(lead)
     {
-        agg_ox[r]=ox[rcx[r]]; agg_oy[r]=oy[rcy[r]];
-        agg_nx[r]=all[2*r];   agg_ny[r]=all[2*r+1];
-
-        //  defensive: the fine-level decomposition check guarantees this
-        if(agg_nx[r]!=wx[rcx[r]] || agg_ny[r]!=wy[rcy[r]])
+        long d=0;
+        agg_mem.clear(); agg_ox.clear(); agg_oy.clear(); agg_nx.clear(); agg_ny.clear(); agg_disp.clear();
+        for(int cx=sx;cx<ex;++cx)
+        for(int cy=sy;cy<ey;++cy)
         {
-            agg_cells=0;
-            return;
+            const int r=at[cy*npx+cx];
+            agg_mem.push_back(r);
+            agg_ox.push_back(ox[cx]-ox[sx]); agg_oy.push_back(oy[cy]-oy[sy]);
+            agg_nx.push_back(wx[cx]);        agg_ny.push_back(wy[cy]);
+            agg_disp.push_back((int)d);
+            d+=(long)wx[cx]*wy[cy]*nz;
         }
+        //  itself first
+        for(size_t m=1;m<agg_mem.size();++m)
+        if(agg_mem[m]==myrank)
+        {
+            std::swap(agg_mem[0],agg_mem[m]); std::swap(agg_ox[0],agg_ox[m]); std::swap(agg_oy[0],agg_oy[m]);
+            std::swap(agg_nx[0],agg_nx[m]);   std::swap(agg_ny[0],agg_ny[m]);
+        }
+        //  receive offsets follow the order of agg_mem
+        d=0;
+        for(size_t m=0;m<agg_mem.size();++m){agg_disp[m]=(int)d; d+=(long)agg_nx[m]*agg_ny[m]*nz;}
 
-        agg_cnt[r]=agg_nx[r]*agg_ny[r]*nz;
-        agg_disp[r]=(int)d;
-        d+=agg_cnt[r];
+        agg_recv.assign(d*8,0.0);
+
+        //  widths: every member sends its hx and hy with their ghost entries
+        gxw.assign(GX+2,1.0); gyw.assign(GY+2,1.0);
+        const int nm=(int)agg_mem.size();
+        std::vector<std::vector<double> > wbuf(nm);
+        std::vector<MPI_Request> req;
+        req.reserve(nm);
+        for(int m=1;m<nm;++m)
+        {
+            wbuf[m].assign(agg_nx[m]+agg_ny[m]+4,0.0);
+            req.push_back(MPI_Request());
+            MPI_Irecv(&wbuf[m][0],agg_nx[m]+agg_ny[m]+4,MPI_DOUBLE,agg_mem[m],TAG_AGG_W,comm,&req.back());
+        }
+        if(!req.empty())
+        MPI_Waitall((int)req.size(),&req[0],MPI_STATUSES_IGNORE);
+
+        wbuf[0].assign(C.nx+C.ny+4,0.0);
+        for(int i=0;i<C.nx+2;++i) wbuf[0][i]=C.hx[i];
+        for(int j=0;j<C.ny+2;++j) wbuf[0][C.nx+2+j]=C.hy[j];
+
+        for(int m=0;m<nm;++m)
+        {
+            const double *hx=&wbuf[m][0], *hy=&wbuf[m][agg_nx[m]+2];
+            if(agg_oy[m]==0)                        // a member of the first row: the x widths
+            {
+                for(int i=0;i<agg_nx[m];++i) gxw[1+agg_ox[m]+i]=hx[1+i];
+                if(agg_ox[m]==0)                 gxw[0]   =hx[0];
+                if(agg_ox[m]+agg_nx[m]==GX)      gxw[GX+1]=hx[agg_nx[m]+1];
+            }
+            if(agg_ox[m]==0)                        // a member of the first column: the y widths
+            {
+                for(int j=0;j<agg_ny[m];++j) gyw[1+agg_oy[m]+j]=hy[1+j];
+                if(agg_oy[m]==0)                 gyw[0]   =hy[0];
+                if(agg_oy[m]+agg_ny[m]==GY)      gyw[GY+1]=hy[agg_ny[m]+1];
+            }
+        }
+    }
+    else
+    {
+        std::vector<double> w(C.nx+C.ny+4,0.0);
+        for(int i=0;i<C.nx+2;++i) w[i]=C.hx[i];
+        for(int j=0;j<C.ny+2;++j) w[C.nx+2+j]=C.hy[j];
+        MPI_Request q;
+        MPI_Isend(&w[0],C.nx+C.ny+4,MPI_DOUBLE,agg_leader,TAG_AGG_W,comm,&q);
+        MPI_Waitall(1,&q,MPI_STATUSES_IGNORE);
     }
 
     agg_send.assign((long)C.nx*C.ny*nz*8,0.0);
-    agg_recv.assign(d*8,0.0);
+    if(!lead) agg_recv.assign((long)C.nx*C.ny*nz,0.0);
 
-    //  global cell widths of the coarsest level, one ghost cell each side
-    std::vector<double> gx(GX+2,1.0), gy(GY+2,1.0);
+    //  The leaders as a Cartesian grid of their own, in the order of
+    //  MPI_Cart_create (x major), so that a leader's rank there matches its
+    //  group's position.  One group: the leader alone, on MPI_COMM_SELF.
+    MPI_Comm lsplit=MPI_COMM_NULL, lcart=MPI_COMM_NULL;
+    const bool alone=(ngx*ngy==1);
+    if(!alone)
     {
-        std::vector<int> cx_(nprocs),dx_(nprocs),cy_(nprocs),dy_(nprocs);
-        int ax=0, ay=0;
-        for(int r=0;r<nprocs;++r)
+        MPI_Comm_split(comm,lead? 0 : MPI_UNDEFINED,mgx*ngy+mgy,&lsplit);
+        if(lead)
         {
-            cx_[r]=agg_nx[r]; dx_[r]=ax; ax+=agg_nx[r];
-            cy_[r]=agg_ny[r]; dy_[r]=ay; ay+=agg_ny[r];
+            int dims[2]={ngx,ngy}, per[2]={0,0};
+            MPI_Cart_create(lsplit,2,dims,per,0,&lcart);
         }
-        std::vector<double> allx(ax),ally(ay);
-        MPI_Allgatherv(&C.hx[1],C.nx,MPI_DOUBLE,&allx[0],&cx_[0],&dx_[0],MPI_DOUBLE,comm);
-        MPI_Allgatherv(&C.hy[1],C.ny,MPI_DOUBLE,&ally[0],&cy_[0],&dy_[0],MPI_DOUBLE,comm);
-
-        for(int c=0;c<npx;++c)
-        for(int i=0;i<wx[c];++i) gx[1+ox[c]+i]=allx[dx_[at[c]]+i];
-        for(int c=0;c<npy;++c)
-        for(int j=0;j<wy[c];++j) gy[1+oy[c]+j]=ally[dy_[at[c*npx]]+j];
-
-        gx[0]=gx[1]; gx[GX+1]=gx[GX];
-        gy[0]=gy[1]; gy[GY+1]=gy[GY];
     }
 
-    //  The gathered problem is solved with reefmg itself: double precision,
-    //  full depth, lexicographic smoothing - everything already tested.
-    agg=new reefmg_core();
-    agg->set_precision(64);
-    agg->set_coarse_sweeps(coarse_sweeps);
-
-    if(!agg->setup(MPI_COMM_SELF,GX,GY,nz,GX,GY,0,&gx[0],&gy[0]))
+    //  The next stage, the same solver as the old serial sub-hierarchy:
+    //  double precision, lexicographic smoothing, the coarse sweeps of this
+    //  one - and agglomeration on, so that it telescopes again.
+    int ok=1;
+    if(lead)
     {
-        delete agg;
-        agg=0;
+        agg=new reefmg_core();
+        agg->set_precision(64);
+        agg->set_coarse_sweeps(coarse_sweeps);
+        agg->set_agglomeration(alone? 0 : 1);
+
+        if(!agg->setup(alone? MPI_COMM_SELF : lcart,GX,GY,nz,ox[npx],oy[npy],0,&gxw[0],&gyw[0]))
+        {
+            delete agg;
+            agg=0;
+            ok=0;
+        }
+    }
+
+    if(lcart!=MPI_COMM_NULL)  MPI_Comm_free(&lcart);
+    if(lsplit!=MPI_COMM_NULL) MPI_Comm_free(&lsplit);
+
+    int gok=0;
+    MPI_Allreduce(&ok,&gok,1,MPI_INT,MPI_MIN,comm);
+    if(!gok)
+    {
+        release_agglomeration();
+        return;
+    }
+    aggon=true;
+
+    //  Sweeps per level in the next stage's cycle: 1 when it is the serial
+    //  hierarchy on one rank, which smooths the whole coarse grid in one
+    //  lexicographic order (as before patch REEFMG/0020, bitwise); 2 when it
+    //  is spread over several leaders, whose sweeps couple across the blocks
+    //  only through the halo.  CFD pressure, 1.84 M cells on 31 x 4 ranks:
+    //  21 BiCGStab iterations with 1, 16 with 2 (19 with the whole coarse
+    //  grid on every rank, 40 without agglomeration).
+    agg_sweeps=alone? 1 : 2;
+
+    //  for the log, alike on every rank: the largest block gathered on one
+    //  rank in this or a later stage, and the ranks of the stages, which
+    //  follow from the process grid alone
+    long blk=lead? (long)GX*GY*nz : 0, mblk=0;
+    if(lead && agg->agglomerated()) blk=std::max(blk,agg->agg_maxblock);
+    MPI_Allreduce(&blk,&mblk,1,MPI_LONG,MPI_MAX,comm);
+    agg_maxblock=mblk;
+    agg_chain=std::to_string(nprocs);
+    for(int a=ngx, b=ngy;;)
+    {
+        agg_chain+=" -> "+std::to_string(a*b);
+        if(a*b==1) break;
+        int ga,gb;
+        agg_groups(a,b,ga,gb,a,b);
     }
 }
 
-//  Once per solve, after the distributed hierarchy has been rebuilt: gather
-//  the coarsest operator onto every rank and build the serial hierarchy.
-//  Couplings across former rank boundaries become ordinary interior
-//  couplings; couplings out of the global domain are already zero.
+//  Once per solve, after the distributed hierarchy has been rebuilt: the
+//  group's coarsest operators go to the leader, which builds the next stage
+//  (and with it the stages after it).  Couplings across former rank
+//  boundaries become ordinary interior couplings; couplings out of the
+//  global domain are already zero.
 void reefmg_core::gather_coarse_matrix()
 {
     sc_level &C=lev.back();
@@ -1829,41 +2003,53 @@ void reefmg_core::gather_coarse_matrix()
     if(pcbits==32) pack8<float >(C,&agg_send[0]);
     else           pack8<double>(C,&agg_send[0]);
 
-    std::vector<int> cnt8(nprocs),disp8(nprocs);
-    for(int r=0;r<nprocs;++r){cnt8[r]=agg_cnt[r]*8; disp8[r]=agg_disp[r]*8;}
+    if(!agg)
+    {
+        MPI_Request q;
+        MPI_Isend(&agg_send[0],C.nx*C.ny*nz*8,MPI_DOUBLE,agg_leader,TAG_AGG_A,comm,&q);
+        MPI_Waitall(1,&q,MPI_STATUSES_IGNORE);
+        return;
+    }
 
-    MPI_Allgatherv(&agg_send[0],C.nx*C.ny*nz*8,MPI_DOUBLE,
-                   &agg_recv[0],&cnt8[0],&disp8[0],MPI_DOUBLE,comm);
+    const int nm=(int)agg_mem.size();
+    std::vector<MPI_Request> req(nm>1? nm-1 : 1);
+    for(int m=1;m<nm;++m)
+    MPI_Irecv(&agg_recv[(long)agg_disp[m]*8],agg_nx[m]*agg_ny[m]*nz*8,MPI_DOUBLE,
+              agg_mem[m],TAG_AGG_A,comm,&req[m-1]);
+    std::copy(agg_send.begin(),agg_send.end(),agg_recv.begin()+(long)agg_disp[0]*8);
+    if(nm>1)
+    MPI_Waitall(nm-1,&req[0],MPI_STATUSES_IGNORE);
 
     sc_level &G=agg->fine();
     std::fill(G.act.begin(),G.act.end(),0);
 
-    for(int r=0;r<nprocs;++r)
+    for(int m=0;m<nm;++m)
     {
-        const double *in=&agg_recv[(long)agg_disp[r]*8];
-        long m=0;
-        for(int i=0;i<agg_nx[r];++i)
-        for(int j=0;j<agg_ny[r];++j)
+        const double *in=&agg_recv[(long)agg_disp[m]*8];
+        long q8=0;
+        for(int i=0;i<agg_nx[m];++i)
+        for(int j=0;j<agg_ny[m];++j)
         for(int k=0;k<nz;++k)
         {
-            const long q=G.idx(agg_ox[r]+i,agg_oy[r]+j,k);
-            G.p[q]=in[m++]; G.n[q]=in[m++]; G.s[q]=in[m++]; G.w[q]=in[m++];
-            G.e[q]=in[m++]; G.t[q]=in[m++]; G.b[q]=in[m++];
-            G.act[q]=(char)in[m++];
+            const long q=G.idx(agg_ox[m]+i,agg_oy[m]+j,k);
+            G.p[q]=in[q8++]; G.n[q]=in[q8++]; G.s[q]=in[q8++]; G.w[q]=in[q8++];
+            G.e[q]=in[q8++]; G.t[q]=in[q8++]; G.b[q]=in[q8++];
+            G.act[q]=(char)in[q8++];
         }
     }
 
     agg->coarsen();
 }
 
-//  The coarsest-level solve, replacing its smoothing sweeps: gather the
-//  right-hand side onto every rank, run the same serial V-cycles everywhere,
-//  and keep this rank's block of the answer.  Only interior values of the
+//  The coarsest-level solve, replacing its smoothing sweeps: the group's
+//  right-hand sides go to the leader, the next stage cycles, and every
+//  member gets its block of the answer back.  Only interior values of the
 //  coarsest correction are read afterwards, so no halo exchange is needed.
 void reefmg_core::coarse_solve_agg()
 {
     sc_level &C=lev.back();
     const int nz=C.nz;
+    const int n=C.nx*C.ny*nz;
 
     long m=0;
     for(int i=0;i<C.nx;++i)
@@ -1873,13 +2059,36 @@ void reefmg_core::coarse_solve_agg()
         for(int k=0;k<nz;++k) agg_send[m++]=fc[k];
     }
 
-    MPI_Allgatherv(&agg_send[0],C.nx*C.ny*nz,MPI_DOUBLE,
-                   &agg_recv[0],&agg_cnt[0],&agg_disp[0],MPI_DOUBLE,comm);
+    if(!agg)
+    {
+        MPI_Request q[2];
+        MPI_Irecv(&agg_recv[0],n,MPI_DOUBLE,agg_leader,TAG_AGG_U,comm,&q[0]);
+        MPI_Isend(&agg_send[0],n,MPI_DOUBLE,agg_leader,TAG_AGG_F,comm,&q[1]);
+        MPI_Waitall(2,q,MPI_STATUSES_IGNORE);
+
+        m=0;
+        for(int i=0;i<C.nx;++i)
+        for(int j=0;j<C.ny;++j)
+        {
+            double *cu=&C.u[C.idx(i,j,0)];
+            for(int k=0;k<nz;++k) cu[k]=agg_recv[m++];
+        }
+        return;
+    }
+
+    const int nm=(int)agg_mem.size();
+    std::vector<MPI_Request> req(nm>1? nm-1 : 1);
+    for(int r=1;r<nm;++r)
+    MPI_Irecv(&agg_recv[agg_disp[r]],agg_nx[r]*agg_ny[r]*nz,MPI_DOUBLE,
+              agg_mem[r],TAG_AGG_F,comm,&req[r-1]);
+    std::copy(agg_send.begin(),agg_send.begin()+n,agg_recv.begin()+agg_disp[0]);
+    if(nm>1)
+    MPI_Waitall(nm-1,&req[0],MPI_STATUSES_IGNORE);
 
     sc_level &G=agg->fine();
     std::fill(G.u.begin(),G.u.end(),0.0);
 
-    for(int r=0;r<nprocs;++r)
+    for(int r=0;r<nm;++r)
     {
         const double *in=&agg_recv[agg_disp[r]];
         long mm=0;
@@ -1892,16 +2101,36 @@ void reefmg_core::coarse_solve_agg()
     }
 
     for(int c=0;c<agg_cycles;++c)
-    agg->vcycle(0,1,1);
+    agg->vcycle(0,agg_sweeps,agg_sweeps);
 
-    const int ox=agg_ox[myrank], oy=agg_oy[myrank];
+    //  the blocks of the answer, into agg_recv in place of the right-hand
+    //  sides; this rank's own straight into C.u
+    for(int r=0;r<nm;++r)
+    {
+        double *out=&agg_recv[agg_disp[r]];
+        long mm=0;
+        for(int i=0;i<agg_nx[r];++i)
+        for(int j=0;j<agg_ny[r];++j)
+        {
+            const double *gu=&G.u[G.idx(agg_ox[r]+i,agg_oy[r]+j,0)];
+            for(int k=0;k<nz;++k) out[mm++]=gu[k];
+        }
+    }
+
+    for(int r=1;r<nm;++r)
+    MPI_Isend(&agg_recv[agg_disp[r]],agg_nx[r]*agg_ny[r]*nz,MPI_DOUBLE,
+              agg_mem[r],TAG_AGG_U,comm,&req[r-1]);
+
+    m=0;
     for(int i=0;i<C.nx;++i)
     for(int j=0;j<C.ny;++j)
     {
-        const double *gu=&G.u[G.idx(ox+i,oy+j,0)];
         double *cu=&C.u[C.idx(i,j,0)];
-        for(int k=0;k<nz;++k) cu[k]=gu[k];
+        for(int k=0;k<nz;++k) cu[k]=agg_recv[agg_disp[0]+m++];
     }
+
+    if(nm>1)
+    MPI_Waitall(nm-1,&req[0],MPI_STATUSES_IGNORE);
 }
 
 //  ======================================================= device path (N 16)

@@ -62,6 +62,9 @@ inline int MPI_Abort(MPI_Comm,int code){std::fprintf(stderr,"MPI_Abort %d\n",cod
 inline int MPI_Barrier(MPI_Comm){return 0;}
 inline int MPI_Bcast(void*,int,MPI_Datatype,int,MPI_Comm){return 0;}
 inline int MPI_Comm_split_type(MPI_Comm,int,int,MPI_Info,MPI_Comm *out){*out=MPI_COMM_SELF; return 0;}
+// the agglomeration stages of reefmg_core (needs several ranks, so never reached here)
+inline int MPI_Comm_split(MPI_Comm c,int color,int,MPI_Comm *out){*out=(color<0)? MPI_COMM_NULL : c; return 0;}
+inline int MPI_Cart_create(MPI_Comm c,int,const int*,const int*,int,MPI_Comm *out){*out=c; return 0;}
 
 // shared windows: plain memory of the single rank
 inline int MPI_Win_allocate_shared(MPI_Aint size,int,MPI_Info,MPI_Comm,void *baseptr,MPI_Win *win)
