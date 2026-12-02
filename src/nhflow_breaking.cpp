@@ -26,8 +26,6 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"ioflow.h"
 #include<vector>
-#include<cstdio>
-#include<cstdlib>
 #include"breaking_crest3d.h"
 
 nhflow_breaking::nhflow_breaking(lexer* p, fdm_nhf *d, ghostcell *pgc) : bx(p), by(p), bd(p), brkflag(p), brkzone(p),
@@ -774,11 +772,18 @@ void nhflow_breaking::beach_slope(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &W
     bslope_done = true;
 }
 
-// A 582 1: no breaking viscosity where the surface rises (deta/dt > 0: the front face and the trough ahead). The front
-// stays the bore of the shock-capturing scheme, which dissipates it; the viscosity sits on the crest and the back face,
-// where it damps the grid-scale crests of the roller (10 layers without breaking model: crests up to 1.4 m on a 1 m
-// shelf behind the bore front). On the front face the viscosity smoothed the front (A 550 4, A 504 0.4, A 579 0.03:
-// 45 deg instead of 78 deg on the shelf, GangWang).
+// A 582 > 0: no breaking viscosity on the rising faces steeper than A 582 deg (deta/dt > 0, |grad eta| > tan A 582;
+// 1: all rising faces, the front face and the trough ahead). The steep front stays the bore of the shock-capturing
+// scheme, which dissipates it; the viscosity sits on the crest, the back face and the gentler faces behind the front.
+// Those are the faces of the undulations that the non-hydrostatic pressure makes of the bore behind a plunging front
+// (an undular bore): with 10 layers they reached 2-4 cm in 0.1 m depth at a spacing of 4 h, 10 local maxima per
+// snapshot over the surf zone of Ting & Kirby (plunging) instead of 1-2, and the bore lost no height. With A 582 1
+// (all rising faces free) they stayed; with A 582 45 they are damped (2 maxima), the maximum wave height is at
+// x_TK 7.1-7.2 m (A 550 4: 6.7-6.8 m, measured 7.8 m) and the inner surf zone has the heights of A 550 4, with 4 and
+// 10 layers alike. On the steep front the viscosity smoothed it (A 550 4, A 504 0.4: 45 deg instead of 78 deg on the
+// shelf, GangWang). Open: on the 1:10 slope of GangWang the front is below 45 deg while it steepens, and A 582 45 smoothed
+// it (17 deg with 10 layers, 51 deg with 5 layers and A 579 0.1); there A 582 1 with A 579 0.03 (5 layers) keeps the
+// vertical front, but with 10 layers the undulations stay. No setting does both yet.
 // A 579 > 0: vb <= A 579 h sqrt(g h), the scale of the turbulent viscosity in the surf zone (0.01-0.03). The viscosity
 // of Kennedy et al. (2000), delta_b^2 h deta/dt, belongs to the wide fronts of a Boussinesq model; on the resolved front
 // of NHFLOW deta/dt grows with the steepness (79 deg: about 5 c) and so does the viscosity (up to 20 m^2/s).
@@ -790,10 +795,18 @@ void nhflow_breaking::vb_limit(lexer *p, fdm_nhf *d, slice &WL)
     // with A 577 > 0 only in the bands of plunging events (A 596)
     auto on = [&]() { return p->A577<=0.0 || p->A550<4 || plv(i,j)>0.5; };
     
-    if(p->A582==1)
+    // A 582 > 0: not on the rising faces steeper than A 582 deg (1: all rising faces)
+    const double trise = tan(MIN(MAX(double(p->A582),0.0),89.0)*PI/180.0);
+    
+    if(p->A582>0)
     SLICELOOP4
     if(d->detadt(i,j)>0.0 && on())
+    {
+    const double grad = sqrt(d->Ex(i,j)*d->Ex(i,j) + (p->j_dir==1 ? d->Ey(i,j)*d->Ey(i,j) : 0.0));
+    
+    if(grad>trise)
     d->vb(i,j) = 0.0;
+    }
     
     if(p->A579>0.0)
     SLICELOOP4
