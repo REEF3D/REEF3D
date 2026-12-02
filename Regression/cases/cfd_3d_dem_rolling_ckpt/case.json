@@ -1,0 +1,25 @@
+{
+ "base": "cfd_3d_dem_pile",
+ "np": 2,
+ "steps": 30,
+ "files": [
+  "dem.txt"
+ ],
+ "ctrl_set": {
+  "P 48": "10",
+  "P 49": "0"
+ },
+ "description": "Rolling and twisting friction (material and wall_material with mu_r = 0.1, mu_t = 0.05) in the tank of cfd_3d_dem_pile: four spheres rolling and spinning on the floor across the partition edge, 72 spheres and 25 boxes settling on the floor, contacts from the first step. Checkpoint every 10 steps, all kept: the uninterrupted run of cfd_3d_dem_rolling_restart.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "dem_core::sweep_rolling",
+  "dem_core::cache_state: angular impulses (cacheM)",
+  "dem.txt: material and wall_material with mu_r, mu_t"
+ ]
+}

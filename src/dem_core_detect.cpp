@@ -587,8 +587,11 @@ void dem_core::planes_contacts(double margin)
                 continue;
             }
 
+            dem_vec nbody = B.R.transpose()*P.n;
             for(size_t q=0; q<S.nodes.size(); ++q)
             {
+                if(!S.node_contact(q,nbody))
+                continue;
                 dem_vec xw = B.x + B.R*S.nodes[q];
                 double gap = P.n.dot(xw) - P.d;
                 if(gap<margin)

@@ -478,6 +478,8 @@ void dem_f::walls_cfd(lexer *p, fdm *a, ghostcell *pgc, double margin, vector<de
             if(phi<margin)
             {
                 dem_vec nrm = normal(xw);
+                if(!S.node_contact(q,B.R.transpose()*nrm))
+                continue;
                 push(n,q,xw - 0.5*phi*nrm,nrm,phi);
             }
         }
