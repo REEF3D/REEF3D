@@ -180,11 +180,24 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
             int id;
             dem_material m;
             ss>>id>>m.rho>>m.friction>>m.restitution;
+            // optional: rolling and twisting friction
+            double val;
+            if(ss>>val)
+            m.rolling = val;
+            if(ss>>val)
+            m.twisting = val;
             matindex[id] = core.mats.size();
             core.mats.push_back(m);
         }
         else if(key=="wall_material")
-        ss>>core.wallmat.friction>>core.wallmat.restitution;
+        {
+            ss>>core.wallmat.friction>>core.wallmat.restitution;
+            double val;
+            if(ss>>val)
+            core.wallmat.rolling = val;
+            if(ss>>val)
+            core.wallmat.twisting = val;
+        }
 
         else if(key=="shape")
         {
@@ -1297,8 +1310,8 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
 
         // the caches of all pieces (looked up by the key of the contact only)
         vector<double> all;
-        size_t np=0, nu=0;
-        vector<double> cp, cu;
+        size_t np=0, nu=0, nm=0;
+        vector<double> cp, cu, cm;
         for(const vector<double> &v : ckpt_ranks)
         {
             if(v.empty())
@@ -1316,12 +1329,25 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
             np += a;
             const size_t b = size_t(v[pos++]);
             cu.insert(cu.end(),v.begin()+pos,v.begin()+pos+3*b);
+            pos += 3*b;
             nu += b;
+            // rolling and twisting friction (only written if there are any)
+            if(pos<v.size())
+            {
+                const size_t c = size_t(v[pos++]);
+                cm.insert(cm.end(),v.begin()+pos,v.begin()+pos+5*c);
+                nm += c;
+            }
         }
         all.push_back(double(np));
         all.insert(all.end(),cp.begin(),cp.end());
         all.push_back(double(nu));
         all.insert(all.end(),cu.begin(),cu.end());
+        if(nm>0)
+        {
+            all.push_back(double(nm));
+            all.insert(all.end(),cm.begin(),cm.end());
+        }
         size_t pos = 0;
         core.cache_restore(all,pos);
     }

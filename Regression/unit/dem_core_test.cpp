@@ -607,6 +607,89 @@ static void test_edge_edge()
     check(pen<0.5e-3 && pen>-0.5e-3, "the edges interpenetrate "+str(pen*1000.0,3)+" mm (0.5 mm)");
 }
 
+static void test_rolling_friction()
+{
+    std::cout<<"rolling and twisting friction: sphere of r = 0.05 m on a plane, mu = 0.5"<<std::endl;
+    const double r=0.05;
+    // rolling at 1 m/s: deceleration (5/7) mu_r g
+    for(double mur : {0.02,0.1})
+    {
+        dem_core c;
+        material(c,2650.0,0.5,0.0);
+        c.mats[0].rolling=mur; c.wallmat.rolling=mur;
+        floor_plane(c);
+        dem_body &B = add(c,sphere(c,r),dem_vec(0.0,0.0,r),dem_vec(1.0,0.0,0.0));
+        B.w = dem_vec(0.0,1.0/r,0.0);
+        c.initialize();
+        const double dt=1.0e-3;
+        const int n = int(0.5*1.0/((5.0/7.0)*mur*9.81)/dt);     // half the time to rest
+        run(c,dt,n);
+        double a = (1.0-c.bodies[0].v(0))/(n*dt);
+        double exact = (5.0/7.0)*mur*9.81;
+        check(std::fabs(a/exact-1.0)<0.03, "mu_r = "+str(mur)+": deceleration "+str(a)+" m/s2, (5/7) mu_r g = "+str(exact)+" m/s2");
+        run(c,dt,2*n);
+        check(std::fabs(c.bodies[0].v(0))<1.0e-6 && std::fabs(c.bodies[0].w(1))<1.0e-5, "mu_r = "+str(mur)+": comes to rest (v = "+str(c.bodies[0].v(0))+" m/s)");
+    }
+    // on an incline the sphere stays for tan(th) < mu_r and rolls with (5/7) g (sin th - mu_r cos th) above
+    for(double thd : {4.0,8.0})
+    {
+        const double th = thd*PI/180.0, mur=0.1;
+        dem_core c;
+        material(c,2650.0,0.5,0.0);
+        c.mats[0].rolling=mur; c.wallmat.rolling=mur;
+        floor_plane(c);
+        incline(c,th);
+        add(c,sphere(c,r),dem_vec(0.0,0.0,r));
+        c.initialize();
+        run(c,1.0e-3,1000);
+        double a = c.bodies[0].v(0)/1.0;
+        double exact = std::max(0.0,(5.0/7.0)*9.81*(sin(th)-mur*cos(th)));
+        check(std::fabs(a-exact) < 0.03*exact+1.0e-6, "mu_r = 0.1, incline of "+str(thd)+" deg (tan = "+str(tan(th),3)+"): acceleration "+str(a)+" m/s2, exact "+str(exact)+" m/s2");
+    }
+    // spinning about the vertical: d omega/dt = (5/2) mu_t g / r
+    {
+        const double mut=0.05;
+        dem_core c;
+        material(c,2650.0,0.5,0.0);
+        c.mats[0].twisting=mut; c.wallmat.twisting=mut;
+        floor_plane(c);
+        dem_body &B = add(c,sphere(c,r),dem_vec(0.0,0.0,r));
+        B.w = dem_vec(0.0,0.0,20.0);
+        c.initialize();
+        run(c,1.0e-3,400);
+        double a = (20.0-c.bodies[0].w(2))/0.4;
+        double exact = 2.5*mut*9.81/r;
+        check(std::fabs(a/exact-1.0)<0.03, "mu_t = 0.05: spin about the vertical slows at "+str(a)+" rad/s2, (5/2) mu_t g / r = "+str(exact)+" rad/s2");
+        // without twisting friction the spin stays
+        dem_core c0;
+        material(c0,2650.0,0.5,0.0);
+        c0.mats[0].rolling=0.1; c0.wallmat.rolling=0.1;
+        floor_plane(c0);
+        dem_body &B0 = add(c0,sphere(c0,r),dem_vec(0.0,0.0,r));
+        B0.w = dem_vec(0.0,0.0,20.0);
+        c0.initialize();
+        run(c0,1.0e-3,400);
+        check(std::fabs(c0.bodies[0].w(2)-20.0)<1.0e-9, "mu_t = 0, mu_r = 0.1: the spin about the vertical stays ("+str(c0.bodies[0].w(2))+" rad/s)");
+    }
+    // two spinning spheres pressed together, no gravity: momentum and angular momentum are kept, the relative spin goes
+    {
+        dem_core c;
+        material(c,2650.0,0.5,0.0);
+        c.mats[0].rolling=0.2; c.mats[0].twisting=0.2;
+        c.gravity.setZero();
+        int s=sphere(c,r);
+        dem_body &A = add(c,s,dem_vec(0.0,0.0,0.0),dem_vec(0.05,0.0,0.0));
+        A.w = dem_vec(3.0,5.0,7.0);
+        dem_body &B = add(c,s,dem_vec(2.0*r,0.0,0.0),dem_vec(-0.05,0.0,0.0));
+        B.w = dem_vec(-2.0,1.0,-4.0);
+        c.initialize();
+        dem_vec L0 = angular_momentum(c), P0 = momentum(c);
+        run(c,1.0e-3,50);
+        dem_vec L1 = angular_momentum(c), P1 = momentum(c);
+        check((L1-L0).norm()<1.0e-10*L0.norm() && (P1-P0).norm()<1.0e-12, "two spinning spheres pressed together, mu_r = mu_t = 0.2: angular momentum kept (relative change "+str((L1-L0).norm()/L0.norm())+")");
+    }
+}
+
 static void test_broad_phase()
 {
     std::cout<<"broad phase: 3000 spheres of r = 5 mm, with and without one sphere of r = 0.5 m far away; clouds of mixed sizes"<<std::endl;
@@ -691,6 +774,7 @@ int main()
     test_curved_rolling();
     test_edge_edge();
     test_broad_phase();
+    test_rolling_friction();
 
     if(nfail)
     std::cout<<"FAILED: "<<nfail<<std::endl;

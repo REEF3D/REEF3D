@@ -61,6 +61,8 @@ struct dem_material
     double rho = 2650.0;
     double friction = 0.5;
     double restitution = 0.3;
+    double rolling = 0.0;       // rolling friction mu_r: moment up to mu_r r_eff P_n against rolling
+    double twisting = 0.0;      // twisting friction mu_t: moment up to mu_t r_eff P_n about the normal
 };
 
 class dem_shape
@@ -238,6 +240,10 @@ struct dem_contact
     bool speculative = false;
     bool keep = false;          // not removed by the manifold reduction (support points)
     int idle = 0;               // sweeps in a row without impulse (solver)
+    // rolling and twisting friction: angular impulse (n,t1,t2) on the relative angular velocity,
+    // bounded by rt P_n about the normal and rr P_n in the tangent plane (rr = mu_r r_eff, rt = mu_t r_eff)
+    dem_vec M = dem_vec::Zero();
+    double rr = 0.0, rt = 0.0, reff = 0.0;
 };
 
 struct dem_plane
@@ -356,6 +362,18 @@ private:
             B.w -= B.invI*(C.rb.cross(Pw));
         }
     }
+    // angular impulse Mw on a, -Mw on b (rolling and twisting friction)
+    inline void apply_moment(const dem_contact &C, const dem_vec &Mw)
+    {
+        dem_body &A = bodies[C.a];
+        A.w += A.invI*Mw;
+        if(C.b>=0)
+        {
+            dem_body &B = bodies[C.b];
+            B.w -= B.invI*Mw;
+        }
+    }
+    double sweep_rolling(dem_contact &C);
     void apply_pseudo(int c, double Pn);
     double sweep(const vector<int> &idx, bool reverse, bool full=true);
     double sweep_pseudo(const vector<int> &idx, bool reverse);
@@ -378,6 +396,7 @@ private:
     const dem_hooks *hk = nullptr;
     unordered_map<uint64_t,dem_vec> cacheP;     // world impulse of last step
     unordered_map<uint64_t,double> cacheU;      // approach velocity of speculative contacts
+    unordered_map<uint64_t,dem_vec> cacheM;     // world angular impulse of last step (rolling, twisting)
 };
 
 #endif
