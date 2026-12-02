@@ -73,25 +73,27 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
     if((o.c_ext.size() && (o.c_ext.rows() != 6*nb || o.c_ext.cols() != 6*nb)) || (o.b_ext.size() && (o.b_ext.rows() != 6*nb || o.b_ext.cols() != 6*nb)))
         throw std::runtime_error("coral::panel_solver: c_ext and b_ext must be 6 nbody x 6 nbody");
 
-    // symmetry about y = 0: every panel has its mirror image (same body kind, area), none in the plane
+    // symmetry about y = 0 (and then also about x = 0): every panel has its mirror image (same body kind, area), none
+    // in the plane
     rows.clear();
     mir.assign(N, -1);
-    sym = false;
-    if(o.symmetry)
+    mirx.assign(N, -1);
+    sym = symx = false;
+    auto mirror = [&](int ax, std::vector<int> &mp)
     {
         double ext = 1.0;
         for(const panel &q : m.p) ext = std::max(ext, q.c.cwiseAbs().maxCoeff());
         const double tol = 1e-7*ext, cell = 1e-3*ext;
-        // panels binned by x; the mirror image searched in the neighbouring bins
+        const int bx = 1 - ax;          // bin along the other horizontal axis
+        // panels binned; the mirror image searched in the neighbouring bins
         std::map<long long, std::vector<int>> bins;
-        for(int i = 0; i < N; ++i) bins[(long long)std::floor(m.p[i].c(0)/cell)].push_back(i);
-        bool ok = true;
-        for(int i = 0; i < N && ok; ++i)
+        for(int i = 0; i < N; ++i) bins[(long long)std::floor(m.p[i].c(bx)/cell)].push_back(i);
+        for(int i = 0; i < N; ++i)
         {
             const panel &q = m.p[i];
-            if(std::fabs(q.c(1)) < 1e3*tol) {ok = false; break;}
-            const Vec3 t(q.c(0), -q.c(1), q.c(2));
-            const long long b0 = (long long)std::floor(q.c(0)/cell);
+            if(std::fabs(q.c(ax)) < 1e3*tol) return false;
+            Vec3 t = q.c; t(ax) = -t(ax);
+            const long long b0 = (long long)std::floor(q.c(bx)/cell);
             int found = -1;
             for(long long b = b0 - 1; b <= b0 + 1 && found < 0; ++b)
             {
@@ -100,17 +102,23 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
                 for(int j : it->second)
                     if((m.p[j].c - t).norm() < 10.0*tol) {found = j; break;}
             }
-            if(found < 0) {ok = false; break;}
+            if(found < 0) return false;
             const panel &r = m.p[found];
-            if(r.lid != q.lid || std::fabs(r.area - q.area) > 1e-6*q.area || std::fabs(r.n(1) + q.n(1)) > 1e-6
-               || std::fabs(r.n(0) - q.n(0)) > 1e-6 || std::fabs(r.n(2) - q.n(2)) > 1e-6) {ok = false; break;}
-            mir[i] = found;
+            Vec3 nm = q.n; nm(ax) = -nm(ax);
+            if(r.lid != q.lid || std::fabs(r.area - q.area) > 1e-6*q.area || (r.n - nm).norm() > 1e-6)
+                return false;
+            mp[i] = found;
         }
-        if(ok)
-        {
-            sym = true;
-            for(int i = 0; i < N; ++i) if(m.p[i].c(1) > 0.0) rows.push_back(i);
-        }
+        return true;
+    };
+    if(o.symmetry)
+    {
+        sym = mirror(1, mir);
+        if(sym && o.symmetry_x) symx = mirror(0, mirx);
+        if(!sym) std::fill(mir.begin(), mir.end(), -1);
+        if(!symx) std::fill(mirx.begin(), mirx.end(), -1);
+        for(int i = 0; i < N && sym; ++i)
+            if(m.p[i].c(1) > 0.0 && (!symx || m.p[i].c(0) > 0.0)) rows.push_back(i);
     }
     if(!sym)
         for(int i = 0; i < N; ++i) rows.push_back(i);
@@ -139,6 +147,38 @@ template<class Mat> void panel_solver::solve_system(const Mat &S, const Mat &D, 
         return;
     }
     const int M = (int)rows.size(), nc = (int)rhs.cols();
+    if(symx)
+    {
+        // four parities (px, py) about x = 0 and y = 0: sigma(mirror) = parity sigma
+        sigma = Mat::Zero(N, nc);
+        phi = Mat::Zero(N, nc);
+        for(int px = 1; px >= -1; px -= 2)
+            for(int py = 1; py >= -1; py -= 2)
+            {
+                Mat Dp(M, M), Sp(M, M), rp(M, nc);
+                for(int a = 0; a < M; ++a)
+                {
+                    for(int b = 0; b < M; ++b)
+                    {
+                        const int j = rows[b], jy = mir[j], jx = mirx[j], jxy = mir[jx];
+                        Dp(a, b) = D(a, j) + Sc(py)*D(a, jy) + Sc(px)*D(a, jx) + Sc(px*py)*D(a, jxy);
+                        Sp(a, b) = S(a, j) + Sc(py)*S(a, jy) + Sc(px)*S(a, jx) + Sc(px*py)*S(a, jxy);
+                    }
+                    const int i = rows[a], iy = mir[i], ix = mirx[i], ixy = mir[ix];
+                    rp.row(a) = Sc(0.25)*(rhs.row(i) + Sc(py)*rhs.row(iy) + Sc(px)*rhs.row(ix) + Sc(px*py)*rhs.row(ixy));
+                }
+                const Mat sp = Eigen::PartialPivLU<Mat>(Dp).solve(rp), pp = Sp*sp;
+                for(int a = 0; a < M; ++a)
+                {
+                    const int i = rows[a], iy = mir[i], ix = mirx[i], ixy = mir[ix];
+                    sigma.row(i) += sp.row(a); phi.row(i) += pp.row(a);
+                    sigma.row(iy) += Sc(py)*sp.row(a); phi.row(iy) += Sc(py)*pp.row(a);
+                    sigma.row(ix) += Sc(px)*sp.row(a); phi.row(ix) += Sc(px)*pp.row(a);
+                    sigma.row(ixy) += Sc(px*py)*sp.row(a); phi.row(ixy) += Sc(px*py)*pp.row(a);
+                }
+            }
+        return;
+    }
     Mat Ds(M, M), Da(M, M), Ss(M, M), Sa(M, M), rs(M, nc), ra(M, nc);
     for(int a = 0; a < M; ++a)
     {
@@ -235,24 +275,11 @@ void panel_solver::hydrostatics(hydro_db &db) const
     }
 }
 
-void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
+// the influence matrices of the rows (Rankine parts precomputed, the wave part at this frequency)
+void panel_solver::influence(double omega, const fd_green *fg, Eigen::MatrixXcd &S, Eigen::MatrixXcd &D) const
 {
     const double K = omega*omega/o.g;
-    const int nr = 6*nb, nh = (int)o.beta.size();
-    Eigen::MatrixXcd S, D;
     const double c4 = -1.0/(4.0*pi);
-    std::unique_ptr<fd_green> fg;
-    if(fd)
-    {
-        fg = std::make_unique<fd_green>(K, o.depth);
-        // the control surface: many field points, at distances up to its radius plus the extent of the mesh
-        double ext = 0.0, x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
-        for(const panel &q : m.p) {x0 = std::min(x0, q.c(0)); x1 = std::max(x1, q.c(0)); y0 = std::min(y0, q.c(1)); y1 = std::max(y1, q.c(1));}
-        if(N > 0) ext = std::hypot(x1 - x0, y1 - y0);
-        if(o.drift_method >= 3) fg->tabulate((1.0 + 0.5*o.drift_control)*ext + 1e-6*o.depth);
-        else if(N > 300) fg->tabulate();
-    }
-    const double kw = fd ? fg->k0 : K;      // wave number
     const int nrow = (int)rows.size();
     S.resize(nrow, N); D.resize(nrow, N);
     auto green = [&](const Vec3 &x, const Vec3 &xi, cplx &G, Eigen::Vector3cd &gG, Eigen::Vector3cd &gGt)
@@ -290,6 +317,23 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
             }
         }
     }
+    else if(symx)
+    {
+        // a quarter of the panels (x > 0, y > 0) as rows, all panels as columns
+#pragma omp parallel for schedule(dynamic, 4)
+        for(int a = 0; a < nrow; ++a)
+        {
+            const panel &pi_ = m.p[rows[a]];
+            for(int j = 0; j < N; ++j)
+            {
+                const panel &pj = m.p[j];
+                cplx G; Eigen::Vector3cd gG, gGt;
+                green(pi_.c, pj.c, G, gG, gGt);
+                S(a, j) = c4*(rs(a, j) + pj.area*G);
+                D(a, j) = c4*(rd(a, j) + pj.area*pi_.n.cast<cplx>().dot(gG));
+            }
+        }
+    }
     else
     {
         // half of the panels (y > 0, rows); for rows a <= b (panels i, j) G(x_i, xi_j) and G(x_i, xi_j') give the entries
@@ -323,6 +367,29 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
             }
         }
     }
+
+}
+
+void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
+{
+    const double K = omega*omega/o.g;
+    const int nr = 6*nb, nh = (int)o.beta.size();
+    Eigen::MatrixXcd S, D;
+    const double c4 = -1.0/(4.0*pi);
+    std::unique_ptr<fd_green> fg;
+    if(fd)
+    {
+        fg = std::make_unique<fd_green>(K, o.depth);
+        // the control surface: many field points, at distances up to its radius plus the extent of the mesh
+        double ext = 0.0, x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
+        for(const panel &q : m.p) {x0 = std::min(x0, q.c(0)); x1 = std::max(x1, q.c(0)); y0 = std::min(y0, q.c(1)); y1 = std::max(y1, q.c(1));}
+        if(N > 0) ext = std::hypot(x1 - x0, y1 - y0);
+        if(o.qtf_potential) fg->tabulate((1.0 + o.qtf_fs_radius)*ext + 1e-6*o.depth);
+        else if(o.drift_method >= 3) fg->tabulate((1.0 + 0.5*o.drift_control)*ext + 1e-6*o.depth);
+        else if(N > 300) fg->tabulate();
+    }
+    const double kw = fd ? fg->k0 : K;      // wave number
+    influence(omega, fg.get(), S, D);
 
     // right-hand sides: radiation n_j, diffraction -dphi_I/dn
     Eigen::MatrixXcd rhs(N, nr + nh), phiI(N, nh);
@@ -605,8 +672,13 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
                 cur.F1p.block<3,1>(3*b, j) = Fl - ccross(al, Wb);
                 cur.M1p.block<3,1>(3*b, j) = Ml - Mw - ccross(al, M0) - ccross(xi, Wb);
             }
-            const Eigen::VectorXcd T = near_pair(cur, cur, j);
+            const Eigen::VectorXcd T = near_pair(cur, cur, j, j);
             drift_near.col(j) = T.real();
+        }
+        if(o.qtf && o.qtf_potential)
+        {
+            if(fs_x.empty()) fs_setup();
+            second_store(cur, omega, kk, fg, st);
         }
         if(o.qtf)
             q_.push_back(std::move(cur));
@@ -865,7 +937,8 @@ hydro_db panel_solver::solve()
         std::cout << "CORAL panel: " << N << " panels, " << nb << " bodies, " << w.size() << " frequencies, "
                   << o.beta.size() << " headings" << std::endl;
     if(o.verbose && sym)
-        std::cout << "CORAL panel: symmetric about y = 0, " << rows.size() << " panels solved" << std::endl;
+        std::cout << "CORAL panel: symmetric about " << (symx ? "x = 0 and y = 0" : "y = 0") << ", " << rows.size()
+                  << " panels solved" << std::endl;
     rankine();
     if(o.verbose)
         std::cout << "CORAL panel: Rankine influence " << secs() << " s" << std::endl;
@@ -880,6 +953,8 @@ hydro_db panel_solver::solve()
     }
     if(o.qtf)
         build_qtf(db);
+    if(o.qtf && o.qtf_potential)
+        second_order(db);
     db.check();
     return db;
 }
@@ -923,7 +998,7 @@ void panel_solver::near_geometry(const std::vector<int> &bp, const std::vector<i
     }
 }
 
-Eigen::VectorXcd panel_solver::near_pair(const near_data &K, const near_data &L, int j) const
+Eigen::VectorXcd panel_solver::near_pair(const near_data &K, const near_data &L, int jk, int jl) const
 {
     const int nh = (int)o.beta.size(), nbp = (int)q_bp.size(), nw = (int)q_wlp.size();
     const cplx I(0.0, 1.0);
@@ -938,8 +1013,8 @@ Eigen::VectorXcd panel_solver::near_pair(const near_data &K, const near_data &L,
         const panel &q = m.p[q_bp[a]];
         const int b = q.body;
         const Vec3 rn = (q.c - o.ref[b]).cross(q.n);
-        const Eigen::Vector3cd &vk = K.v[(size_t)a*nh + j], &vl = L.v[(size_t)a*nh + j];
-        const Eigen::Vector3cd &Xk = K.X[(size_t)a*nh + j], &Xl = L.X[(size_t)a*nh + j];
+        const Eigen::Vector3cd &vk = K.v[(size_t)a*nh + jk], &vl = L.v[(size_t)a*nh + jl];
+        const Eigen::Vector3cd &Xk = K.X[(size_t)a*nh + jk], &Xl = L.X[(size_t)a*nh + jl];
         // Eigen's dot conjugates its first argument
         const cplx s = 0.25*o.rho*(vl.dot(vk) + (-I*L.w*vl).dot(Xk) + Xl.dot(-I*K.w*vk))*q.area;
         T.segment<3>(6*b) += s*q.n.cast<cplx>();
@@ -951,17 +1026,17 @@ Eigen::VectorXcd panel_solver::near_pair(const near_data &K, const near_data &L,
         const int b = q.body;
         const double nh2 = std::hypot(q.n(0), q.n(1));
         const Vec3 rn = (q_wmid[a] - o.ref[b]).cross(q.n);
-        const cplx s = -0.25*o.rho*o.g*K.z(a, j)*std::conj(L.z(a, j))*q_dl[a]/nh2;
+        const cplx s = -0.25*o.rho*o.g*K.z(a, jk)*std::conj(L.z(a, jl))*q_dl[a]/nh2;
         T.segment<3>(6*b) += s*q.n.cast<cplx>();
         T.segment<3>(6*b + 3) += s*rn.cast<cplx>();
     }
     if(o.drift == 2)
         for(int b = 0; b < nb; ++b)
         {
-            const Eigen::Vector3cd ak = K.al.block<3,1>(3*b, j), al = L.al.block<3,1>(3*b, j);
-            const Eigen::Vector3cd xk = K.xi.block<3,1>(3*b, j), xl = L.xi.block<3,1>(3*b, j);
-            const Eigen::Vector3cd Fk = K.F1p.block<3,1>(3*b, j), Fl = L.F1p.block<3,1>(3*b, j);
-            const Eigen::Vector3cd Mk = K.M1p.block<3,1>(3*b, j), Ml = L.M1p.block<3,1>(3*b, j);
+            const Eigen::Vector3cd ak = K.al.block<3,1>(3*b, jk), al = L.al.block<3,1>(3*b, jl);
+            const Eigen::Vector3cd xk = K.xi.block<3,1>(3*b, jk), xl = L.xi.block<3,1>(3*b, jl);
+            const Eigen::Vector3cd Fk = K.F1p.block<3,1>(3*b, jk), Fl = L.F1p.block<3,1>(3*b, jl);
+            const Eigen::Vector3cd Mk = K.M1p.block<3,1>(3*b, jk), Ml = L.M1p.block<3,1>(3*b, jl);
             // the second-order rotation H (lower triangular), each product of two rotations as a pair
             auto pr = [&](int u, int v) {return P(ak(u), al(v), al(u), ak(v));};
             Eigen::Matrix3cd H = Eigen::Matrix3cd::Zero();
@@ -998,13 +1073,15 @@ void panel_solver::build_qtf(hydro_db &db) const
 #pragma omp parallel for schedule(dynamic, 1)
     for(int k = 0; k < n; ++k)
         for(int l = 0; l <= k; ++l)
-            for(int j = 0; j < nh; ++j)
-            {
-                const Eigen::VectorXcd T = near_pair(q_[k], q_[l], j);
-                // exp(i w t), as the database
-                db.qtf_at(k, l, j) = T.conjugate();
-                db.qtf_at(l, k, j) = T;
-            }
+            for(int j1 = 0; j1 < nh; ++j1)
+                for(int j2 = 0; j2 < nh; ++j2)
+                {
+                    Eigen::VectorXcd T = near_pair(q_[k], q_[l], j1, j2);
+                    if(k == l && j1 == j2) T = T.real().cast<cplx>();      // the mean drift (real up to rounding)
+                    // exp(i w t), as the database
+                    db.qtf_at(k, l, j1, j2) = T.conjugate();
+                    db.qtf_at(l, k, j2, j1) = T;
+                }
 }
 
 }

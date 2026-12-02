@@ -79,16 +79,20 @@ namespace coral
         // the difference-frequency QTF at (w1, w2), heading [rad]: F(t) = Re sum_ij A_i conj(A_j) T(w_i, w_j)
         // exp(i (w_i - w_j) t) (WAMIT's convention, A_i = a_i exp(i phase_i)); bilinear on the frequency grid, zero outside,
         // Hermitian (T(w2, w1) = conj T(w1, w2))
-        VecXc qtf(double w1, double w2, double heading) const;
-        VecXc &qtf_at(int k, int l, int j) {return Q[((size_t)k*nfreq() + l)*nheading() + j];}
-        const VecXc &qtf_at(int k, int l, int j) const {return Q[((size_t)k*nfreq() + l)*nheading() + j];}
+        VecXc qtf(double w1, double w2, double heading) const {return qtf(w1, w2, heading, heading);}
+        // waves from two headings (b1 with w1, b2 with w2; nearest headings of the database)
+        VecXc qtf(double w1, double w2, double b1, double b2) const;
+        VecXc &qtf_at(int k, int l, int j1, int j2) {return Q[(((size_t)k*nfreq() + l)*nheading() + j1)*nheading() + j2];}
+        const VecXc &qtf_at(int k, int l, int j1, int j2) const {return Q[(((size_t)k*nfreq() + l)*nheading() + j1)*nheading() + j2];}
+        VecXc &qtf_at(int k, int l, int j) {return qtf_at(k, l, j, j);}
+        const VecXc &qtf_at(int k, int l, int j) const {return qtf_at(k, l, j, j);}
         void resize_qtf();
 
         void read(const std::string &file);
         void write(const std::string &file) const;
 
         // WAMIT output root.1, root.3 (optional), root.hst (optional), root.12d (optional: the difference-frequency QTF
-        // for equal headings, its diagonal the mean drift), nondimensional with the length ulen; periods in the first
+        // for the pairs of headings, its diagonal the mean drift), nondimensional with the length ulen; periods in the first
         // column (PER = 0: infinite frequency, PER < 0: zero frequency)
         void read_wamit(const std::string &root, int N, double ulen, double rho, double g, double depth=-1.0);
 
@@ -110,8 +114,9 @@ namespace coral
         // QTF), global frame at the reference points
         std::vector<std::vector<VecX>> D;
         bool has_drift = false;
-        // the difference-frequency QTF [(k n + l) m + j] for the frequency pairs (w_k, w_l) and heading j (both waves
-        // from that heading), WAMIT's convention (see qtf); has_qtf false: none
+        // the difference-frequency QTF [((k n + l) m + j1) m + j2] for the frequency pairs (w_k, w_l) and the headings
+        // (j1, j2) of the two waves, WAMIT's convention (see qtf), T(l, k, j2, j1) = conj T(k, l, j1, j2); has_qtf false:
+        // none
         std::vector<VecXc> Q;
         bool has_qtf = false;
     };

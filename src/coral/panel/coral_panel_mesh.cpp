@@ -458,18 +458,23 @@ int panel_mesh::add_lid(double z, double h)
                     in = !in;
             return in;
         };
-        const int nx = std::max(1, (int)std::ceil((x1 - x0)/hc));
+        int nx = std::max(1, (int)std::ceil((x1 - x0)/hc));
         int ny = std::max(1, (int)std::ceil((y1 - y0)/hc));
-        // a waterline symmetric about y = 0: an even number of rows, so that no lid panel lies across y = 0 and the
-        // solver can use the symmetry
+        // a waterline symmetric about y = 0 (x = 0): an even number of rows (columns), so that no lid panel lies across
+        // the plane and the solver can use the symmetry
         if(std::fabs(y0 + y1) < 1e-9*(y1 - y0) && ny % 2) ++ny;
+        if(std::fabs(x0 + x1) < 1e-9*(x1 - x0) && nx % 2) ++nx;
         const double dx = (x1 - x0)/nx, dy = (y1 - y0)/ny;
         const double zl = z < 0.0 ? z : -0.1*hc;
-        // cells inside, cut to the waterline approximately: corners outside moved towards the cell centre until inside
+        // cells inside, cut to the waterline approximately: corners outside moved towards the cell centre until inside;
+        // with a symmetric waterline the cells of the half (quarter) are built and mirrored, so that the lid is exactly
+        // symmetric
+        const bool sy = std::fabs(y0 + y1) < 1e-9*(y1 - y0), sx = std::fabs(x0 + x1) < 1e-9*(x1 - x0);
         for(int i = 0; i < nx; ++i)
             for(int j = 0; j < ny; ++j)
             {
                 const double xc = x0 + (i + 0.5)*dx, yc = y0 + (j + 0.5)*dy;
+                if((sy && yc < 0.0) || (sx && xc < 0.0)) continue;
                 if(!inside(xc, yc)) continue;
                 std::vector<Vec3> v;
                 const double cx[4] = {-0.5, 0.5, 0.5, -0.5}, cy[4] = {-0.5, -0.5, 0.5, 0.5};
@@ -479,9 +484,16 @@ int panel_mesh::add_lid(double z, double h)
                     while(f > 0.05 && !inside(xc + f*cx[k]*dx, yc + f*cy[k]*dy)) f *= 0.8;
                     v.push_back(Vec3(xc + f*cx[k]*dx, yc + f*cy[k]*dy, zl));
                 }
-                const size_t n0 = p.size();
-                add(v, b, true);
-                added += (int)(p.size() - n0);
+                for(int mx = 0; mx < (sx ? 2 : 1); ++mx)
+                    for(int my = 0; my < (sy ? 2 : 1); ++my)
+                    {
+                        std::vector<Vec3> u = v;
+                        for(Vec3 &x : u) {if(mx) x(0) = -x(0); if(my) x(1) = -x(1);}
+                        if((mx + my) % 2) std::reverse(u.begin(), u.end());     // a mirror image keeps the orientation
+                        const size_t n0 = p.size();
+                        add(u, b, true);
+                        added += (int)(p.size() - n0);
+                    }
             }
     }
     return added;

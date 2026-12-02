@@ -734,8 +734,8 @@ void fd_green::table2::eval(double x, double y, double out[3]) const
 void fd_green::tabulate(double rmax)
 {
     // R in [0, rtab], s in [-2h, 0], d in [-h, h]; spacing h/60, at most 0.15/k with the poles (their exp(k s), J0(k R));
-    // rtab h/2 (John's series beyond), up to h for many evaluations at larger R (the control surface)
-    rtab = std::max(0.5*h, std::min(rmax, h));
+    // rtab h/2 (John's series beyond), up to 4 h for many evaluations at larger R (control surface, free surface)
+    rtab = std::max(0.5*h, std::min(rmax, 4.0*h));
     const double del = deep ? h/60.0 : std::min(h/60.0, 0.15/std::max(K, k0));
     const double y0s[3] = {-2.0*h, -2.0*h, -h}, y1s[3] = {0.0, 0.0, h};
     for(int t = 0; t < 3; ++t)
