@@ -385,23 +385,33 @@ void panel_solver::second_order(hydro_db &db)
                         for(int jj = 0; jj < nr; ++jj)
                             IF(jj) += P.fp(a, jj)*cp + P.fx(a, jj)*cx + P.fy(a, jj)*cy;
                     }
-                    // waterline: i/2 oint psi [w_a phi_a d_nu conj phi_b - w_b conj phi_b d_nu phi_a] dl, nu = -n_h
+                    // waterline: i/2 oint psi [w_a phi_a d_nu conj phi_b - w_b conj phi_b d_nu phi_a] dl, nu = -n_h/|n_h|
                     for(int a = 0; a < nw; ++a)
                     {
                         const panel &q = m.p[q_wlp[a]];
                         const double nhl = std::hypot(q.n(0), q.n(1));
                         const double nx = -q.n(0)/nhl, ny = -q.n(1)/nhl;
                         const Vec3 &x = q_wmid[a];
+                        const int b = q.body;
                         cplx pIa, gxIa, gyIa, pIb, gxIb, gyIb;
                         inc(wa, ka_, ba, x, pIa, gxIa, gyIa);
                         inc(wb, kb_, bb, x, pIb, gxIb, gyIb);
-                        auto line = [&](cplx pa, cplx gxa, cplx gya, cplx pb, cplx gxb, cplx gyb)
+                        auto line = [&](cplx pa, cplx dna, cplx pb, cplx dnb)
                         {
-                            const cplx dna = nx*gxa + ny*gya, dnb = nx*gxb + ny*gyb;
                             return 0.5*I*(wa*pa*std::conj(dnb) - wb*std::conj(pb)*dna);
                         };
-                        const cplx L = (line(pIa + A.wp(a, ja), gxIa + A.wx(a, ja), gyIa + A.wy(a, ja), pIb + B.wp(a, jb), gxIb + B.wx(a, jb),
-                                             gyIb + B.wy(a, jb)) - line(pIa, gxIa, gyIa, pIb, gxIb, gyIb))*q_dl[a];
+                        // the total: d_nu phi from the body condition, grad phi . n = V . n (V = -i w X, X = xi + alpha x r)
+                        // with phi_z = w^2/g phi at z = 0, rather than the source field's gradient on the waterline itself
+                        const Eigen::Vector3cd rr = (x - o.ref[b]).cast<cplx>(), nc = q.n.cast<cplx>();
+                        auto dn_total = [&](const near_data &D, int j, double w, cplx p)
+                        {
+                            const Eigen::Vector3cd X = D.xi.block<3,1>(3*b, j) + cross3(D.al.block<3,1>(3*b, j), rr);
+                            const cplx Vn = -I*w*(X(0)*nc(0) + X(1)*nc(1) + X(2)*nc(2));
+                            return -(Vn - q.n(2)*w*w/g*p)/nhl;
+                        };
+                        const cplx pa = pIa + A.wp(a, ja), pb = pIb + B.wp(a, jb);
+                        const cplx L = (line(pa, dn_total(A, ja, wa, pa), pb, dn_total(B, jb, wb, pb))
+                                        - line(pIa, nx*gxIa + ny*gyIa, pIb, nx*gxIb + ny*gyIb))*q_dl[a];
                         for(int jj = 0; jj < nr; ++jj)
                             IF(jj) += P.wp(a, jj)*L;
                     }
