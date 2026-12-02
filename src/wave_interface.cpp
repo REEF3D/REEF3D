@@ -440,3 +440,14 @@ void wave_interface::wave_mean(lexer *p, double &eta0, double &ux, double &uy)
     if(legacy_on)
     pwave->wave_mean(p,eta0,ux,uy);
 }
+
+// mean mass flux of the B 92 wave (B 533 1), linear theory; false without it (wave sources B 50x are not included)
+bool wave_interface::wave_mass_flux(lexer *p, double &Mx, double &My)
+{
+    Mx = My = 0.0;
+    
+    if(!legacy_on)
+    return false;
+    
+    return pwave->wave_mass_flux(p,Mx,My);
+}

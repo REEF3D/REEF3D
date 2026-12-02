@@ -217,6 +217,7 @@ public:
     double B535_d,B535_dx,B535_fl,B535_fh;   // iowave: SIRW absorption at x+ (B 99 8): gauge distance, spacing, band [Hz] (0: from B 528)
     int B537;           // iowave: mean set-down -sum a^2 k / (2 sinh 2kh) and return current of the 2nd-order irregular waves, 0 off, 1 on (FNPF, or with B 532 1)
     int B532;           // iowave: active beach x+ (B 99 3 / 4 / 7) absorbs the deviation from the wave theory instead of from still water, 0 off, 1 on
+    int B533;           // iowave: NHFLOW generating edge with A 515 2 without the mean mass flux of the waves (return current), 0 off, 1 on
     int B536;           // iowave NHFLOW: active absorption target of the piston wavemaker, 0 shallow water (legacy), 1 linear paddle theory
     int B531;           // iowave NHFLOW: 1 start with the background current of the zones (B 510-514, B 523) in the whole domain
     int *B515_id; double *B515_x0,*B515_y0,*B515_href;

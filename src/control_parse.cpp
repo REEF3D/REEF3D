@@ -86,6 +86,15 @@ void control::parse(lexer* p)
         
         A515=2;
     }
+    
+    // B 533: the mean wave mass flux out of the NHFLOW generating edge needs the flux over the actual depth
+    if(B533==1 && (A10!=5 || A515!=2))
+    {
+        if(p->mpirank==0)
+        std::cout<<"B 533: for NHFLOW with A 515 2 only, ignored"<<std::endl;
+        
+        B533=0;
+    }
 
     if(X10>0)
     D22=2;

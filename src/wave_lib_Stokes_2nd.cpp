@@ -119,3 +119,12 @@ void wave_lib_Stokes_2nd::parameters(lexer *p, ghostcell *pgc)
 void wave_lib_Stokes_2nd::wave_prestep(lexer *p, ghostcell *pgc)
 {
 }
+
+// B 533: mean mass flux of the wave, linear theory g a^2 k / (2 omega)
+bool wave_lib_Stokes_2nd::wave_mass_flux(lexer *p, double &Mx, double &My)
+{
+    const double M = ww>0.0 ? 9.81*wa*wa*wk/(2.0*ww) : 0.0;
+    Mx = cosgamma*M;
+    My = singamma*M;
+    return true;
+}

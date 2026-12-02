@@ -51,6 +51,7 @@ public:
     
     void parameters(lexer*,ghostcell*) override final;
     void wave_prestep(lexer*,ghostcell*) override final;
+    bool wave_mass_flux(lexer*, double&, double&) override final;   // B 533
     
     // cached-point evaluation (wave_lib_irregular_2nd_cache.h)
     void wave_cache_points(lexer*, const std::vector<double>&, const std::vector<double>&) override final;

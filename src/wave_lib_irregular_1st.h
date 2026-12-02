@@ -87,6 +87,7 @@ public:
     
     void parameters(lexer*,ghostcell*) override final;
     void wave_prestep(lexer*,ghostcell*) override final;
+    bool wave_mass_flux(lexer*, double&, double&) override final;   // B 533
     
     // waves on a background (iowave B 530, see wave_lib.h): irregular waves from a spectrum (B 92 31)
     int wave_ncomp() const override final {return bg_ok ? bg_n : 0;}

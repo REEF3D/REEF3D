@@ -295,3 +295,23 @@ void wave_lib_irregular_2nd_b::wave_mean(lexer *p, double &eta0, double &ux, dou
     uy = ury;
     rotate(p,ux,uy);
 }
+
+// B 533: mean mass flux of the components, sum g a^2 k / (2 omega); 0 with B 537 (the return current is in u)
+bool wave_lib_irregular_2nd_b::wave_mass_flux(lexer *p, double &Mx, double &My)
+{
+    Mx = My = 0.0;
+    terms(p);
+    
+    if(sdm)
+    return true;
+    
+    for(int n=0; n<Nw; ++n)
+    {
+    const double M = wi[n]>0.0 ? 9.81*Ai[n]*Ai[n]*ki[n]/(2.0*wi[n]) : 0.0;
+    Mx += M*cosbeta[n];
+    My += M*sinbeta[n];
+    }
+    
+    rotate(p,Mx,My);
+    return true;
+}

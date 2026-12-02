@@ -588,6 +588,7 @@ void control::ini_default()
     B535_d=B535_dx=B535_fl=B535_fh=0.0;   // double iowave: SIRW absorption at x+ (B 99 8), 0: automatic from the reference period
     B537=0;        // int iowave: mean set-down and return current of the 2nd-order irregular waves (FNPF, or with B 532 1)
     B532=0;        // int iowave: active beach relative to the wave theory at x+
+    B533=0;        // int iowave: NHFLOW generating edge without the mean wave mass flux (A 515 2)
     B536=0;        // int iowave NHFLOW: wavemaker absorption target, 0 shallow water (legacy), 1 linear paddle theory
     B531=0;        // int iowave NHFLOW: 1 start with the background current (B 510-514, B 523) in the whole domain (ship frame: the hull fixed in surge, the water passing it), 0 at rest
     B110=0;        // int read wave generation  origin

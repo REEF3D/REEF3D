@@ -78,6 +78,7 @@ public:
     void wave_parameters(lexer*,ghostcell*);
     void parameters(lexer*,ghostcell*) override final;
     void wave_prestep(lexer*,ghostcell*) override final;
+    bool wave_mass_flux(lexer*, double&, double&) override final;   // B 533
     
     // waves on a background (iowave B 530): k on h_eff and with Doppler
     int wave_ncomp() const override final {return 1;}

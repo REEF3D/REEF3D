@@ -860,3 +860,25 @@ void wave_lib_irregular_1st::wave_comp_update()
     zg.kz = uKmax;
     zg.invalidate();
 }
+
+// B 533: mean mass flux of the components, sum g a^2 k / (2 sigma) (sigma of B 530 when it is on)
+bool wave_lib_irregular_1st::wave_mass_flux(lexer *p, double &Mx, double &My)
+{
+    Mx = My = 0.0;
+    
+    for(int n=0; n<Nw; ++n)
+    {
+    const double s = (bg_ok && n<(int)bg_si.size() && bg_si[n]>0.0) ? bg_si[n] : wi[n];
+    const double M = s>0.0 ? 9.81*Ai[n]*Ai[n]*ki[n]/(2.0*s) : 0.0;
+    Mx += M*cosbeta[n];
+    My += M*sinbeta[n];
+    }
+    
+    if(B130v==0)
+    {
+    Mx *= cosgamma;
+    My *= singamma;
+    }
+    
+    return true;
+}

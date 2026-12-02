@@ -1277,6 +1277,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = B532;
     ii++;
+    ictrl[ii] = B533;
+    ii++;
     ictrl[ii] = B110;
     ii++;
     dctrl[dd] = B110_zs;

@@ -1584,6 +1584,9 @@ void control::read_control(lexer* p)
               case 532: control>>B532;
                          clear(c,numint);
                          break;
+              case 533: control>>B533;
+                         clear(c,numint);
+                         break;
               case 537: control>>B537;
                          clear(c,numint);
                          break;
