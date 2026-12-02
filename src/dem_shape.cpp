@@ -346,13 +346,57 @@ void dem_shape::finish_mesh_shape(bool rotate)
     {
         Eigen::SelfAdjointEigenSolver<dem_mat> es(J);
         dem_mat A = es.eigenvectors();
+        dem_vec L = es.eigenvalues();       // ascending
+
+        // equal principal moments (relative 1e-6): the eigenvectors of that subspace are arbitrary, so
+        // the frame of the file is kept there and the principal frame does not depend on round-off
+        double tol = 1.0e-6*std::max(fabs(L(2)),1.0e-300);
+        bool e01 = fabs(L(1)-L(0))<tol, e12 = fabs(L(2)-L(1))<tol;
+        if(e01 && e12)
+        A.setIdentity();
+        else if(e01 || e12)
+        {
+            // one distinct axis u (column 2 for e01, column 0 for e12); in the plane normal to it the
+            // file axis that is least aligned with u, projected, and the third axis from the cross product
+            int iu = e01 ? 2 : 0;
+            dem_vec u = A.col(iu);
+            int k=0;
+            for(int d=1; d<3; ++d)
+            if(fabs(u(d))<fabs(u(k)))
+            k=d;
+            dem_vec a = dem_vec::Unit(k) - u*u(k);
+            a.normalize();
+            dem_vec b = u.cross(a);
+            if(e01)
+            {
+                A.col(0) = a;
+                A.col(1) = b;
+            }
+            else
+            {
+                A.col(1) = a;
+                A.col(2) = b;
+            }
+        }
+
+        // signs: the largest component of each axis positive, right-handed
+        for(int c=0; c<3; ++c)
+        {
+            int k=0;
+            for(int d=1; d<3; ++d)
+            if(fabs(A(d,c))>fabs(A(k,c)))
+            k=d;
+            if(A(k,c)<0.0)
+            A.col(c) *= -1.0;
+        }
         if(A.determinant()<0.0)
         A.col(2) *= -1.0;
 
         for(auto &v : vert)
         v = A.transpose()*(v - com);
 
-        inertia_unit = es.eigenvalues();
+        inertia_unit = L;
+        frame = A;
     }
     else
     {

@@ -141,7 +141,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
     map<int,shapespec> shapedef;
     map<int,int> shapeindex, matindex;
     vector<dem_body> bodies;
-    vector<int> bshape, bmat;
+    vector<int> bshape, bmat, brandom;
 
     mt19937 rng(12345);
     uniform_real_distribution<double> uni(0.0,1.0);
@@ -260,6 +260,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
             B.q = rotation(rx,ry,rz);
             B.fixed = (key=="fixed");
             bodies.push_back(B);
+            brandom.push_back(0);
             bshape.push_back(sid);
             bmat.push_back(mid);
         }
@@ -283,6 +284,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
                 B.x = x0 + dem_vec(i*dx(0),j*dx(1),k*dx(2));
                 B.q = randrot ? random_rotation() : dem_quat::Identity();
                 bodies.push_back(B);
+                brandom.push_back(randrot ? 1 : 0);
                 bshape.push_back(sid);
                 bmat.push_back(mid);
             }
@@ -345,6 +347,10 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
             pgc->final(true);
         }
         bodies[n].shape = shapeindex[bshape[n]];
+        // STL shapes: the angles of dem.txt turn the particle from its orientation in the file (random
+        // orientations of a block stay as they are)
+        if(core.shapes[bodies[n].shape].type==DEM_MESH && !(n<brandom.size() && brandom[n]))
+        bodies[n].q = (bodies[n].q*dem_quat(core.shapes[bodies[n].shape].frame)).normalized();
         bodies[n].mat = matindex[bmat[n]];
         bodies[n].id = n;
     }

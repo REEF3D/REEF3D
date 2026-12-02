@@ -106,6 +106,9 @@ public:
     double deq = 0.0;                   // volume equivalent diameter
     double sphericity = 1.0;
     dem_vec inertia_unit = dem_vec::Zero();  // principal moments per unit density
+    // STL: rotation from the principal (body) frame to the frame of the file, x_file - centroid = frame x_body.
+    // A particle placed with the rotation R_user has R = R_user frame, so that zero angles show it as in the file
+    dem_mat frame = dem_mat::Identity();
 
     // surface nodes (body frame) used for level-set contacts
     vector<dem_vec> nodes;

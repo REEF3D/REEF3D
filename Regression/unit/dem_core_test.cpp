@@ -25,6 +25,9 @@
 #include<chrono>
 #include<random>
 #include<algorithm>
+#include<fstream>
+#include<cstdio>
+#include<vector>
 
 static int nfail = 0, nxfail = 0;
 
@@ -747,6 +750,70 @@ static void test_wet_restitution()
     }
 }
 
+// ASCII STL of a box with the edges lx, ly, lz, turned by the angle about z and moved to x0
+static std::vector<dem_vec> write_box_stl(const std::string &file, double lx, double ly, double lz, double angle, const dem_vec &x0)
+{
+    dem_mat Rz; Rz = Eigen::AngleAxisd(angle,dem_vec::UnitZ());
+    std::vector<dem_vec> v;
+    for(int k=0; k<8; ++k)
+    v.push_back(x0 + Rz*dem_vec((k&1 ? 0.5 : -0.5)*lx,(k&2 ? 0.5 : -0.5)*ly,(k&4 ? 0.5 : -0.5)*lz));
+    const int f[12][3] = {{0,2,1},{1,2,3},{4,5,6},{5,7,6},{0,1,4},{1,5,4},{2,6,3},{3,6,7},{0,4,2},{2,4,6},{1,3,5},{3,7,5}};
+    std::ofstream o(file);
+    o<<std::setprecision(17)<<"solid box\n";
+    for(auto &t : f)
+    {
+        o<<"facet normal 0 0 0\nouter loop\n";
+        for(int k=0; k<3; ++k) o<<"vertex "<<v[t[k]](0)<<" "<<v[t[k]](1)<<" "<<v[t[k]](2)<<"\n";
+        o<<"endloop\nendfacet\n";
+    }
+    o<<"endsolid box\n";
+    return v;
+}
+
+static void test_stl_orientation()
+{
+    std::cout<<"STL orientation: the shape keeps the rotation from its principal frame to the frame of the file"<<std::endl;
+    const std::string file = "dem_core_test_box.stl";
+    const dem_vec x0(0.3,-0.2,0.1);
+    {
+        // box 1 x 2 x 3 turned by 30 deg about z: frame * body vertices + centroid are the vertices of the file
+        std::vector<dem_vec> v = write_box_stl(file,0.1,0.2,0.3,30.0*PI/180.0,x0);
+        dem_shape S;
+        bool ok = S.build_mesh(file,1.0,24);
+        double dmax=0.0;
+        for(auto &y : S.vert)
+        {
+            dem_vec x = x0 + S.frame*y;
+            double d=1.0e30;
+            for(auto &q : v) d = std::min(d,(x-q).norm());
+            dmax = std::max(dmax,d);
+        }
+        // the long axis (smallest moment, body x) is the z axis of the file, the other two are turned by 30 deg
+        double ang = atan2(fabs(S.frame(1,2)),fabs(S.frame(0,2)))*180.0/PI;
+        check(ok && dmax<1.0e-12 && std::fabs(S.frame.determinant()-1.0)<1.0e-12, "box 1 x 2 x 3 turned by 30 deg about z: frame x body + centroid gives the vertices of the file (largest distance "+str(dmax)+" m)");
+        check(std::fabs(std::fabs(S.frame(2,0))-1.0)<1.0e-9 && (std::fabs(ang-30.0)<1.0e-6 || std::fabs(ang-60.0)<1.0e-6), "principal axes: smallest moment along z of the file, the others at "+str(ang)+" deg to x");
+        dem_vec I = S.inertia_unit;
+        dem_vec Ie = 0.006/12.0*dem_vec(0.01+0.04,0.01+0.09,0.04+0.09);
+        check((I-Ie).norm()<1.0e-9*Ie.norm(), "principal moments per unit density "+str(I(0))+", "+str(I(1))+", "+str(I(2))+" m5");
+    }
+    {
+        // cube: three equal moments, no rotation
+        write_box_stl(file,0.1,0.1,0.1,30.0*PI/180.0,x0);
+        dem_shape S;
+        S.build_mesh(file,1.0,24);
+        check((S.frame-dem_mat::Identity()).norm()<1.0e-14, "cube turned by 30 deg: frame = I");
+    }
+    {
+        // square bar 1 x 1 x 3 along z, turned by 30 deg about z: two equal moments, no rotation in their plane
+        write_box_stl(file,0.1,0.1,0.3,30.0*PI/180.0,x0);
+        dem_shape S;
+        S.build_mesh(file,1.0,24);
+        dem_mat E; E<<0,1,0, 0,0,1, 1,0,0;      // body x = file z, body y = file x, body z = file y
+        check((S.frame-E).norm()<1.0e-9, "bar 1 x 1 x 3 turned by 30 deg about its axis: body axes along the axes of the file (z, x, y)");
+    }
+    std::remove(file.c_str());
+}
+
 static void test_broad_phase()
 {
     std::cout<<"broad phase: 3000 spheres of r = 5 mm, with and without one sphere of r = 0.5 m far away; clouds of mixed sizes"<<std::endl;
@@ -833,6 +900,7 @@ int main()
     test_broad_phase();
     test_rolling_friction();
     test_wet_restitution();
+    test_stl_orientation();
 
     if(nfail)
     std::cout<<"FAILED: "<<nfail<<std::endl;
