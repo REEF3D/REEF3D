@@ -152,30 +152,30 @@
    ],
    "colsum": [
     247.18139211,
-    0.0476930454704,
+    -0.099272559097,
     0.0,
-    -1266.3988263600002,
+    -1286.01875316,
     0.0,
-    -0.017573775721,
+    -0.04812117462,
     0.0,
-    0.0476930454704,
+    -0.099272559097,
     0.0,
-    116453.602,
+    116433.991,
     0.0,
     0.0,
     0.0
    ],
    "colabs": [
     247.18139211,
-    0.1042108847956,
+    0.113869657923,
     0.0,
-    2203.85686664,
+    2223.35077984,
     0.0,
-    0.064995719159,
+    0.06376949766,
     0.0,
-    0.1042108847956,
+    0.113869657923,
     0.0,
-    118059.558,
+    118039.821,
     0.0,
     0.0,
     0.0
@@ -584,7 +584,7 @@
   0.005487285259272533,
   0.005487074599327949
  ],
- "blessed_from": "/home/claude/reg/n74/REEF3D",
- "date": "2026-11-30",
- "note": "hans_dev baad4a926 + Ship Hydrodynamics 0074 (X 15 11: the body on the sigma grid of the water level of the stage output)"
+ "blessed_from": "/home/claude/reg/n75/REEF3D",
+ "date": "2026-12-02",
+ "note": "hans_dev baad4a926 + Ship Hydrodynamics 0074 + 0075 (X 15 11: the hull pressure of a cut cell with its centre in the body from the next cell)"
 }

@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_si_nh_curv_slosh_skew",
+ "ctrl_set": {
+  "A 539": "2"
+ },
+ "description": "nhflow_3d_si_nh_curv_slosh_skew (sloshing with the non-hydrostatic pressure on a grid sheared by 22 deg) with A 539 2 (needs patch v60): three coupled solves per step instead of two, the non-orthogonal part of the gradient of eta^{n+1} from the solve before, that of phi as with A 539 1. In the parallelogram basin the energy after 34 periods at dt T/30 is 0.89 of the start instead of 0.62; the third solve keeps the step stable at large steps (dt T/15: two solves with the new eta part let the wave grow).",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::curv_corr_update in the coupled solves",
+  "step_single: nhco_n 2"
+ ],
+ "architect": "Hans Bihs"
+}

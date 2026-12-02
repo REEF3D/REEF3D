@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"coral/io/coral_coupling.h"
 #include"coral/io/coral_input.h"
 #include"coral/core/coral_version.h"
+#include"coral/io/coral_shape.h"
 #include"coral/mooring/coral_mooring.h"
 #include"coral/hydro/coral_morison.h"
 #include"coral/hydro/coral_member_morison.h"
@@ -228,6 +229,7 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
         check_ranks("restart");
         if(p->mpirank==0)
             std::cout<<"CORAL: restart at t = "<<cp_->time()<<" after "<<cp_->steps()<<" steps"<<std::endl;
+        store_timing(p);
         return;
     }
     try
@@ -244,6 +246,7 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
     // mooring lines of that output (output number 0)
     if(p->P18>0 && p->count==0)
         store_output(p, p->simtime, 0);
+    store_timing(p);
 }
 
 void coral_reef3d::step(lexer *p, ghostcell*)
@@ -263,6 +266,10 @@ void coral_reef3d::step(lexer *p, ghostcell*)
     {
         fail(e.what());
     }
+    // P 18 without 6DOF bodies: the objects of CORAL at the outputs the bodies would have (with bodies they go with
+    // the bodies' outputs, 6DOF_obj_print_vtp.cpp)
+    if(p->P18>0 && p->X10==0 && store_due(p, t1))
+        store_output(p, t1, p->P15==2 ? (long long)p->count : ++store_count_);
 }
 
 // ---- checkpoints (P 48, I 45)
@@ -418,7 +425,15 @@ void coral_reef3d::state(int n, double t, Eigen::Vector3d &c, Eigen::Matrix3d &R
 
 void coral_reef3d::store_output(lexer *p, double t, long long step)
 {
-    if(lagoon_mooring_off_ || p->mpirank!=0)
+    if(p->mpirank!=0)
+        return;
+    store_mooring(p, t, step);
+    store_structure(p, t, step);
+}
+
+void coral_reef3d::store_mooring(lexer *p, double t, long long step)
+{
+    if(lagoon_mooring_off_)
         return;
     // every line as a polyline in the frame of the fluid solver: a dynamic line its nodes (tension: that of the
     // adjacent segments, their mean inside), a quasi-static one its catenary in 20 segments
@@ -488,6 +503,123 @@ void coral_reef3d::store_output(lexer *p, double t, long long step)
         lagoon_mooring_off_ = true;
         std::cout<<"CORAL: WARNING the mooring lines could not be written to the LAGOON store, no more outputs of them"<<std::endl;
     }
+}
+
+void coral_reef3d::store_structure(lexer *p, double t, long long step)
+{
+    if(lagoon_structure_off_)
+        return;
+    coral::shape_mesh s;
+    try
+    {
+        coral::structure_shape(case_->m, t, s);
+    }
+    catch(const std::exception &e)
+    {
+        lagoon_structure_off_ = true;
+        std::cout<<"CORAL: WARNING the shape of the structure failed ("<<e.what()<<"), it is not written to the LAGOON store"<<std::endl;
+        return;
+    }
+    if(s.empty())
+    {
+        // the first output decides: a model without members, beams or rotors has no shape
+        if(!lagoon_structure_)
+            lagoon_structure_off_ = true;
+        return;
+    }
+    // in the frame of the fluid solver
+    const coral::Vec3 o = case_->fluid_origin;
+    std::vector<float> xyz(3*s.points.size());
+    for(size_t i=0; i<s.points.size(); ++i)
+        for(int d=0; d<3; ++d)
+            xyz[3*i+d] = float(s.points[i](d) + o(d));
+    std::vector<int32_t> body(s.body.begin(), s.body.end()), part(s.part.begin(), s.part.end());
+    std::vector<int32_t> connectivity, offsets;
+    connectivity.reserve(3*s.tri.size());
+    offsets.reserve(s.tri.size());
+    for(const auto &tri : s.tri)
+    {
+        for(int q=0; q<3; ++q)
+            connectivity.push_back(int32_t(tri[q]));
+        offsets.push_back(int32_t(connectivity.size()));
+    }
+    if(!lagoon_structure_)
+    {
+        const std::string solver = p->A10==6 ? "CFD" : p->A10==3 ? "FNPF" : p->A10==2 ? "SFLOW" : "NHFLOW";
+        std::string run;
+        if(p->plog)
+            run = "{\"type\": \"run\", \"run\": " + lagoon_store::json_string(p->plog->id()) + "}";
+        lagoon_structure_ = std::make_unique<lagoon_particles>("./REEF3D_" + solver + ".lagoon", solver, "coral_structure", "structure",
+                                                               "REEF3D_CORAL", run,
+                                                               std::vector<lagoon_particles::field>{{"body", 1, true}}, 1, "polys",
+                                                               std::vector<lagoon_particles::field>{{"part", 1, true}});
+        std::cout<<"CORAL: the structure in the LAGOON store (particles/coral_structure): "<<s.tri.size()<<" triangles"<<std::endl;
+    }
+    if(!lagoon_structure_->output(t, step, xyz.size()/3, xyz.data(), {body.data()}, connectivity, offsets, {part.data()}))
+    {
+        lagoon_structure_off_ = true;
+        std::cout<<"CORAL: WARNING the structure could not be written to the LAGOON store, no more outputs of it"<<std::endl;
+    }
+}
+
+// the rule of the outputs of the 6DOF bodies (6DOF_obj_print_vtp.cpp), for a run without them
+namespace
+{
+    bool store_surface_interval(lexer *p)
+    {
+        return p->A10==2 || ((p->A10==3 || p->A10==5) && p->P19==2);
+    }
+}
+
+void coral_reef3d::store_timing(lexer *p)
+{
+    // the next multiple of the interval after the current time (a restart continues there), each window from its start
+    const double dt = store_surface_interval(p) ? p->P182 : p->P30;
+    store_next_ = dt > 0.0 ? (std::floor(p->simtime/dt + 1.0e-9) + 1.0)*dt : 0.0;
+    if(p->P15==1 && dt > 0.0)
+        store_count_ = (long long)std::floor(p->simtime/dt + 1.0e-9);
+    const int nw = p->A10==6 ? p->P35 : p->P185;
+    const double *ts = p->A10==6 ? p->P35_ts : p->P185_ts, *wdt = p->A10==6 ? p->P35_dt : p->P185_dt;
+    store_window_.assign(std::max(0, nw), 0.0);
+    for(int q=0; q<nw; ++q)
+    {
+        store_window_[q] = ts[q];
+        if(wdt[q] > 0.0)
+            while(store_window_[q] < p->simtime - 1.0e-9*std::max(1.0, std::fabs(p->simtime)))
+                store_window_[q] += wdt[q];
+    }
+}
+
+bool coral_reef3d::store_due(lexer *p, double t)
+{
+    bool due = false;
+    if(p->A10==6 || p->A10==2 || ((p->A10==3 || p->A10==5) && (p->P19==1 || p->P19==2)))
+    {
+        const bool surface = store_surface_interval(p);
+        const int every = surface ? p->P181 : p->P20;
+        const double dt = surface ? p->P182 : p->P30;
+        if(dt > 0.0)
+        {
+            if(t > store_next_)
+            {
+                due = true;
+                while(store_next_ < t)
+                    store_next_ += dt;
+            }
+        }
+        else if(every > 0 && p->count%every==0)
+            due = true;
+    }
+    const int nw = (int)store_window_.size();
+    const double *ts = p->A10==6 ? p->P35_ts : p->P185_ts, *te = p->A10==6 ? p->P35_te : p->P185_te;
+    const double *wdt = p->A10==6 ? p->P35_dt : p->P185_dt;
+    for(int q=0; q<nw; ++q)
+        if(t > store_window_[q] && t >= ts[q] && t <= te[q] + 0.5*wdt[q])
+        {
+            due = true;
+            store_window_[q] += wdt[q];
+        }
+    return due;
 }
 
 void coral_reef3d::bcast(double *v, int n)

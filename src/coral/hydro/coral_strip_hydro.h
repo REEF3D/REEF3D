@@ -76,6 +76,8 @@ namespace coral
         void kinematics_points(const model&, const void *source, std::vector<Vec3>&) const override;
         void channel_names(std::vector<std::string>&) const override;
         void channel_values(const model&, double t, std::vector<double>&) const override;
+        // the strips as tubes (coral_shape.h joins the strips of a member)
+        void tubes(const model&, std::vector<tube_shape>&) const override;
 
         bool exact_kinematics = false;
 

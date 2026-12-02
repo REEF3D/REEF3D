@@ -48,6 +48,17 @@ strip_hydro::strip_hydro(const model &m, int body, const std::vector<strip_membe
     for(const end &q : ends_) p0_.push_back(b.point(q.s));
 }
 
+void strip_hydro::tubes(const model &m, std::vector<tube_shape> &out) const
+{
+    const rigid_body &b = m.body(b_);
+    for(const strip &st : strips_)
+    {
+        const Vec3 c = b.point(st.s), e = b.R*st.e;
+        const Vec3 ref = b.R*(std::fabs(st.e.z()) < 0.9 ? Vec3::UnitZ() : Vec3::UnitX());
+        out.push_back(tube_shape{c - 0.5*st.L*e, c + 0.5*st.L*e, st.D, st.D, false, b_, ref});
+    }
+}
+
 void strip_hydro::kinematics(int idx, const Vec3 &p, double t, kin &k) const
 {
     k.u.setZero(); k.du.setZero(); k.p = 0.0; k.eta = 0.0;

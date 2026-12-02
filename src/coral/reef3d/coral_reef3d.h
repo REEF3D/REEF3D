@@ -83,12 +83,27 @@ public:
     void advance(double t0, double t1) override;
     void predict(int n, double t, Eigen::Vector3d &c, Eigen::Matrix3d &R, Eigen::Vector3d &v, Eigen::Vector3d &w) override;
     void state(int n, double t, Eigen::Vector3d &c, Eigen::Matrix3d &R, Eigen::Vector3d &v, Eigen::Vector3d &w) override;
-    // P 18: the mooring lines of coral.txt (dynamic and quasi-static) in the LAGOON store, particles/coral_mooring
-    // (role "mooring", lines, the tension at the points, the line number per line), at the outputs of the bodies
+    // P 18: the objects of CORAL in the LAGOON store, at the outputs of the 6DOF bodies, or without 6DOF bodies (X 10 0)
+    // at the outputs they would have (6DOF_obj_print_vtp.cpp: P 181/P 182 and the windows P 185; NHFLOW and FNPF with
+    // P 19 1: P 20/P 30; CFD: P 20/P 30 and the windows P 35):
+    // * particles/coral_mooring: the mooring lines of coral.txt (dynamic and quasi-static; role "mooring", lines, the
+    //   tension at the points, the line number per line)
+    // * particles/coral_structure: the shape of the structure (coral/io/coral_shape.h: hulls and members as tubes,
+    //   the beam elements, the blades, hubs and nacelles of the rotors; role "structure", triangles, the CORAL body of
+    //   each point, the part of each triangle: 1 hull and members, 2 beam elements, 3 blades, 4 hub and nacelle)
     void store_output(lexer*, double t, long long step) override;
 
 private:
     void fail(const std::string&);
+    void store_mooring(lexer*, double t, long long step);
+    void store_structure(lexer*, double t, long long step);
+    // the outputs to the LAGOON store without 6DOF bodies: the next output time of the interval and of each window
+    // (set at ini and after a restart), and whether there is one at the end of a fluid step at time t
+    void store_timing(lexer*);
+    bool store_due(lexer*, double t);
+    double store_next_ = 0.0;
+    std::vector<double> store_window_;
+    long long store_count_ = 0;
     bool load_state(const std::vector<double>&);
     void sample_kinematics(double t);   // the fluid at the points of the sampled kinematics at time t
     // several ranks: every rank advances the same model; its input from the fluid is broadcast from
@@ -108,6 +123,8 @@ private:
     bool restart_ = false;
     std::unique_ptr<lagoon_particles> lagoon_mooring_;
     bool lagoon_mooring_off_ = false;   // no mooring lines, or the store could not be written
+    std::unique_ptr<lagoon_particles> lagoon_structure_;
+    bool lagoon_structure_off_ = false; // no shape (no members, beams or rotors), or the store could not be written
 };
 
 #endif

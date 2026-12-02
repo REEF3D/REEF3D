@@ -12,6 +12,8 @@
 #     hold their station; a fish pressed against the net escapes (patch 0044)
 #   * the forces of the fish on the water (fish_forces.dat for X 340): they cancel for fish standing on the current, and
 #     the fish held by the net are a sink (patch 0045); the oxygen they take (fish_oxygen.dat for C 30, patch 0046)
+#   * hypoxia: the scope left below o2_lim, the debt; the oxygen of a REEF3D field at each fish; the school moving to
+#     the better water (patch 0047)
 #   python3 fish_physiology_check.py        exit 1 on a failure
 # Architect: Hans Bihs
 import math, os, sys
@@ -160,6 +162,37 @@ with tempfile.TemporaryDirectory() as d:
     mo = np.loadtxt(fo, comments="#")[:, 3].sum()
     me = Ro[:, 13].mean() * 2.5 * len(fish) * 10.0 * 1.0e-6 / 3600.0
 check(abs(mo / me - 1.0) < 0.03, "the oxygen of the fish for REEF3D: %.4g kg/s in the file, %.4g from MO2 x 2.5 kg x 20 x 10 fish" % (mo, me))
+
+# 9. hypoxia (patch 0047): the scope the fish has left below o2_lim (o2_cap), its fatigue; the oxygen of a REEF3D field
+# (an npz with C) read at each fish; the school moves to the better water
+P = ph.Physiology(4, 1.0, vary=False)
+cap = P.o2_cap(np.array([0.9, 0.55, 0.35, 0.2]))
+rs = P.p["r_s"]
+check(np.allclose(cap, [1.0, rs + 0.5 * (1.0 - rs), rs, rs * 0.2 / 0.35]),
+      "the scope in hypoxia: %.3f / %.3f / %.3f / %.3f of MMR at 90 / 55 / 35 / 20 %% saturation" % tuple(cap))
+P = ph.Physiology(2, 1.0, vary=False)
+Uh = np.array([1.0, 1.0]) * float(P.u_aerobic()[0]) * 0.8
+for _ in range(600):
+    sth = P.step(Uh, 1.0, np.array([1.0, 0.45]))
+check(P.D[0] == 0.0 and P.D[1] > 0.0 and sth["MO2"][1] < sth["MO2"][0],
+      "at 0.8 U_a: no debt at 100 %%, a debt at 45 %% (F %.2f; MO2 %.0f against %.0f mg/kg/h)" % (sth["F"][1], sth["MO2"][1], sth["MO2"][0]))
+with tempfile.TemporaryDirectory() as d:
+    xs, ys, zs = np.linspace(0, 20, 41), np.linspace(0, 16, 33), np.linspace(0, 7, 15)
+    Zg = np.meshgrid(zs, ys, xs, indexing="ij")[0]
+    Ug = np.zeros(Zg.shape + (3,), np.float32); Ug[..., 0] = 0.05
+    np.savez(os.path.join(d, "f.npz"), xs=xs, ys=ys, zs=zs, U=Ug, C=(0.2 + 0.1 * Zg).astype(np.float32))
+    o2 = {}
+    for av in (0.0, 2.0):
+        c = dict(base, T=180.0, flow={"type": "npz", "file": os.path.join(d, "f.npz")}, hypoxia={"avoid": av})
+        fish, rows = f3.run(c)
+        Rh = np.array(rows)
+        o2[av] = Rh[Rh[:, 0] > 90.0][:, 16].mean()
+    err = np.abs(Rh[:, 16] - (0.2 + 0.1 * Rh[:, 4])).max()
+    wm = f3.welfare_metrics(rows)
+check(err < 2e-3 and "below60" in wm, "the oxygen at the fish from the npz field: within %.1e of 0.2 + 0.1 z; time below 60 %%: %.2f"
+      % (err, wm["below60"]))
+check(o2[2.0] > o2[0.0] + 0.1, "the school moves to the better water: %.0f %% at the fish against %.0f %% without avoiding"
+      % (100 * o2[2.0], 100 * o2[0.0]))
 
 print("%d passed, %d failed" % (npass, nfail))
 sys.exit(1 if nfail else 0)

@@ -30,6 +30,8 @@ Architect: Hans Bihs
 // kinematics_points(): the points where the load asks a sampled wave source (the resolved fluid of REEF3D)
 // for the kinematics, so that the coupling can sample the fluid there once per fluid step.
 // save_state()/load_state(): the history of the load for a restart (coral_state.h).
+// tubes(): the members of the load as closed circular tubes at the current state (the shape of the structure for
+// the output, coral_shape.h), nothing for loads without members.
 // coupling() tells the Jacobian which bodies the load couples: global (any body may act on any other;
 // the default), local (only the bodies listed by coupled_bodies() and the generalized coordinates
 // listed by coupled_coordinates()), diagonal (each body only on itself, e.g. gravity). Local and
@@ -53,6 +55,19 @@ namespace coral
 
     enum class coupling_kind {global, local, diagonal};
     using triplet = Eigen::Triplet<double>;
+
+    // a member as a closed circular tube from a to b (global), diameter Da at a and Db at b; estimated: the diameter is
+    // not given in the input (a beam section without D: from its stiffness, see coral_beam.h); body: the body it
+    // moves with (-1: the ground, or a beam element between two bodies); ref: a direction across the axis that turns
+    // with the body (the points of the tube then move with it), zero: chosen from the axis alone
+    struct tube_shape
+    {
+        Vec3 a = Vec3::Zero(), b = Vec3::Zero();
+        double Da = 0.0, Db = 0.0;
+        bool estimated = false;
+        int body = -1;
+        Vec3 ref = Vec3::Zero();
+    };
 
     class load
     {
@@ -101,6 +116,9 @@ namespace coral
         // without a history have none): appended to the vector, taken back from position k
         virtual void save_state(std::vector<double>&) const {}
         virtual bool load_state(const std::vector<double>&, size_t &k) {(void)k; return true;}
+
+        // the members of the load as tubes at the current state, appended
+        virtual void tubes(const model&, std::vector<tube_shape>&) const {}
     };
 }
 

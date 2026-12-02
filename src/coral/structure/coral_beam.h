@@ -95,6 +95,9 @@ namespace coral
         Vec3 acceleration_a(const model&) const;
         int body_a() const {return ba_;}
         int body_b() const {return bb_;}
+        // the element as a tube between its current end points: the outer diameter D of its section, or without one
+        // (estimated) that of a thin-walled tube of its stiffness, 2 sqrt(2 EI/EA) with EI the mean of EIy and EIz
+        void tubes(const model&, std::vector<tube_shape>&) const override;
 
     private:
         using Vec7 = Eigen::Matrix<double,7,1>;
