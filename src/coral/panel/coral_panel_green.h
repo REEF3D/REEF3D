@@ -92,7 +92,7 @@ namespace coral
         // for tests: force the branch (0 automatic, 1 integral, 2 John's series)
         int branch = 0;
         // the remainder integrals on grids in (R, z + zeta) and (R, z - zeta) (for many evaluations at one frequency),
-        // R up to max(h/2, min(rmax, h)); beyond, John's series
+        // R up to max(h/2, min(rmax, 4 h)); beyond, John's series
         void tabulate(double rmax = 0.0);
     private:
         double K, h, C0f;                  // C0f = k0^2/((k0^2 - K^2) h + K)

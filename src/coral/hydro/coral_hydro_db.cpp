@@ -53,7 +53,7 @@ void hydro_db::resize(int N, int n, int m)
 
 void hydro_db::resize_qtf()
 {
-    Q.assign((size_t)nfreq()*nfreq()*nheading(), VecXc::Zero(ndof()));
+    Q.assign((size_t)nfreq()*nfreq()*nheading()*nheading(), VecXc::Zero(ndof()));
 }
 
 void hydro_db::check() const
@@ -74,7 +74,7 @@ void hydro_db::check() const
         if(has_drift && ((int)D.size()!=n || (int)D[k].size()!=m))
             throw std::runtime_error("coral::hydro_db: drift forces have the wrong size");
     }
-    if(has_qtf && Q.size() != (size_t)n*n*m)
+    if(has_qtf && Q.size() != (size_t)n*n*m*m)
         throw std::runtime_error("coral::hydro_db: the QTF has the wrong size");
 }
 
@@ -163,22 +163,27 @@ VecX hydro_db::drift(double om, double hd) const
     return (1.0 - f)*at(k) + f*at(k+1);
 }
 
-VecXc hydro_db::qtf(double w1, double w2, double hd) const
+VecXc hydro_db::qtf(double w1, double w2, double h1, double h2) const
 {
     const int nd = ndof(), n = nfreq();
     if(!has_qtf || n < 2)
         return VecXc::Zero(nd);
-    // nearest heading (the QTF is for equal headings)
-    int j = 0;
-    for(int jj=1; jj<nheading(); ++jj)
-        if(std::fabs(std::remainder(beta[jj] - hd, 2.0*M_PI)) < std::fabs(std::remainder(beta[j] - hd, 2.0*M_PI))) j = jj;
+    auto nearest = [&](double hd)
+    {
+        int j = 0;
+        for(int jj=1; jj<nheading(); ++jj)
+            if(std::fabs(std::remainder(beta[jj] - hd, 2.0*M_PI)) < std::fabs(std::remainder(beta[j] - hd, 2.0*M_PI))) j = jj;
+        return j;
+    };
+    const int j1 = nearest(h1), j2 = nearest(h2);
     int k, l; double f, e;
     bracket(w, w1, k, f);
     bracket(w, w2, l, e);
     if(k < 0 || l < 0 || (k >= n-1 && w1 > w.back()) || (l >= n-1 && w2 > w.back()))
         return VecXc::Zero(nd);
     const int k1 = std::min(k + 1, n - 1), l1 = std::min(l + 1, n - 1);
-    return (1.0 - f)*(1.0 - e)*qtf_at(k, l, j) + f*(1.0 - e)*qtf_at(k1, l, j) + (1.0 - f)*e*qtf_at(k, l1, j) + f*e*qtf_at(k1, l1, j);
+    return (1.0 - f)*(1.0 - e)*qtf_at(k, l, j1, j2) + f*(1.0 - e)*qtf_at(k1, l, j1, j2) + (1.0 - f)*e*qtf_at(k, l1, j1, j2)
+           + f*e*qtf_at(k1, l1, j1, j2);
 }
 
 // ---------------------------------------------------------------- CORAL format
@@ -288,6 +293,18 @@ void hydro_db::read(const std::string &file)
             qtf_at(a, b, j) = v;
             qtf_at(b, a, j) = v.conjugate();
         }
+        else if(key=="qtf2")
+        {
+            if(nf < 0 || nh < 0 || N < 0) throw std::runtime_error("coral::hydro_db: qtf2 before frequencies and headings");
+            if(!has_qtf) {resize_qtf(); has_qtf = true;}
+            const int a = (int)num() - 1, b = (int)num() - 1, j1 = (int)num() - 1, j2 = (int)num() - 1;
+            if(a < 0 || b < 0 || a >= nf || b >= nf || j1 < 0 || j1 >= nh || j2 < 0 || j2 >= nh)
+                throw std::runtime_error("coral::hydro_db: qtf2 index out of range");
+            VecXc v(ndof());
+            for(int i=0; i<ndof(); ++i) {const double re = num(); v(i) = std::complex<double>(re, num());}
+            qtf_at(a, b, j1, j2) = v;
+            qtf_at(b, a, j2, j1) = v.conjugate();
+        }
         else if(key=="drift")
         {
             if(k<0) throw std::runtime_error("coral::hydro_db: drift before frequency");
@@ -362,12 +379,16 @@ void hydro_db::write(const std::string &file) const
     if(has_qtf)
         for(int k=0; k<nfreq(); ++k)
             for(int l=0; l<=k; ++l)
-                for(int j=0; j<nheading(); ++j)
-                {
-                    out<<"qtf "<<k+1<<" "<<l+1<<" "<<j+1;
-                    for(int i=0; i<nd; ++i) out<<" "<<qtf_at(k, l, j)(i).real()<<" "<<qtf_at(k, l, j)(i).imag();
-                    out<<"\n";
-                }
+                for(int j1=0; j1<nheading(); ++j1)
+                    for(int j2=0; j2<nheading(); ++j2)
+                    {
+                        const VecXc &v = qtf_at(k, l, j1, j2);
+                        if(j1 == j2) out<<"qtf "<<k+1<<" "<<l+1<<" "<<j1+1;
+                        else if(v.cwiseAbs().maxCoeff() == 0.0) continue;
+                        else out<<"qtf2 "<<k+1<<" "<<l+1<<" "<<j1+1<<" "<<j2+1;
+                        for(int i=0; i<nd; ++i) out<<" "<<v(i).real()<<" "<<v(i).imag();
+                        out<<"\n";
+                    }
 }
 
 // ---------------------------------------------------------------- WAMIT
@@ -461,71 +482,78 @@ void hydro_db::read_wamit(const std::string &root, int N, double ulen, double rh
     Ainf = Ai;
     has_ainf = hai;
 
-    // .12d: the difference-frequency QTF for equal headings (BETA1 = BETA2), each pair (PER1, PER2) once; its diagonal
-    // the mean drift (real). Interpolated in (w1, w2) onto the frequencies of .1 (zero outside the range of .12d),
-    // headings matched to those of .3
+    // .12d: the difference-frequency QTF for the pairs of headings (BETA1, BETA2), each pair of periods once; its
+    // diagonal (equal periods and headings) the mean drift (real). Interpolated in (w1, w2) onto the frequencies of .1
+    // (zero outside the range of .12d), headings matched to those of .3
     std::ifstream f12(root + ".12d");
     if(f12)
     {
-        std::map<double, std::map<std::pair<double,double>, VecXc>> dq;    // [heading deg][(w1, w2)]
-        std::map<double, std::set<double>> wset;
+        using key2 = std::pair<double,double>;
+        std::map<key2, std::map<key2, VecXc>> dq;          // [(heading 1, heading 2) deg][(w1, w2)]
+        std::map<key2, std::set<double>> wset;
+        auto put = [&](double b1, double b2, double w1, double w2, int i, std::complex<double> v)
+        {
+            auto &x = dq[{b1, b2}][{w1, w2}];
+            if(x.size()==0) x = VecXc::Zero(nd);
+            x(i-1) = v;
+            wset[{b1, b2}].insert(w1); wset[{b1, b2}].insert(w2);
+        };
         while(std::getline(f12, line))
         {
             std::istringstream s(line);
             double P1, P2, b1, b2, mod, pha, re, im; int i;
             if(!(s >> P1 >> P2 >> b1 >> b2 >> i >> mod >> pha >> re >> im))
                 continue;
-            if(P1 <= 0.0 || P2 <= 0.0 || std::fabs(b1 - b2) > 1e-9 || i < 1 || i > nd)
+            if(P1 <= 0.0 || P2 <= 0.0 || i < 1 || i > nd)
                 continue;
             const double w1 = 2.0*M_PI/P1, w2 = 2.0*M_PI/P2, sc = rho*g*std::pow(L, 1 + rot(i));
-            auto &v = dq[b1][{w1, w2}];
-            if(v.size()==0) v = VecXc::Zero(nd);
-            v(i-1) = std::complex<double>(re, im)*sc;
-            auto &u = dq[b1][{w2, w1}];
-            if(u.size()==0) u = VecXc::Zero(nd);
-            u(i-1) = std::complex<double>(re, -im)*sc;
-            wset[b1].insert(w1); wset[b1].insert(w2);
+            put(b1, b2, w1, w2, i, std::complex<double>(re, im)*sc);
+            put(b2, b1, w2, w1, i, std::complex<double>(re, -im)*sc);
         }
         bool any = false;
-        const int n = nfreq();
-        for(int j=0; j<(int)bl.size(); ++j)
-        {
-            const std::map<std::pair<double,double>, VecXc> *tab = nullptr;
-            const std::set<double> *ws = nullptr;
-            for(const auto &e : dq)
-                if(std::fabs(e.first - bl[j]) < 1e-3) {tab = &e.second; ws = &wset[e.first];}
-            if(!tab || ws->size() < 2)
-                continue;
-            if(!any) {resize_qtf(); any = true;}
-            const std::vector<double> wq(ws->begin(), ws->end());
-            auto get = [&](int a, int b)
+        const int n = nfreq(), m = (int)bl.size();
+        for(int j1=0; j1<m; ++j1)
+            for(int j2=0; j2<m; ++j2)
             {
-                auto it = tab->find({wq[a], wq[b]});
-                return it == tab->end() ? VecXc(VecXc::Zero(nd)) : it->second;
-            };
-            auto br = [&](double om, int &u, double &f)
-            {
-                if(om < wq.front() || om > wq.back()) return false;
-                u = std::min((int)(std::upper_bound(wq.begin(), wq.end(), om) - wq.begin()), (int)wq.size() - 1);
-                f = (om - wq[u-1])/(wq[u] - wq[u-1]);
-                return true;
-            };
-            for(int k=0; k<n; ++k)
-                for(int l=0; l<n; ++l)
+                const std::map<key2, VecXc> *tab = nullptr;
+                const std::set<double> *ws = nullptr;
+                for(const auto &e : dq)
+                    if(std::fabs(e.first.first - bl[j1]) < 1e-3 && std::fabs(e.first.second - bl[j2]) < 1e-3)
+                    {tab = &e.second; ws = &wset[e.first];}
+                if(!tab || ws->size() < 2)
+                    continue;
+                if(!any) {resize_qtf(); any = true;}
+                const std::vector<double> wq(ws->begin(), ws->end());
+                auto get = [&](int a, int b)
                 {
-                    int u, v; double f, e;
-                    if(!br(w[k], u, f) || !br(w[l], v, e)) continue;
-                    qtf_at(k, l, j) = (1.0 - f)*(1.0 - e)*get(u-1, v-1) + f*(1.0 - e)*get(u, v-1) + (1.0 - f)*e*get(u-1, v) + f*e*get(u, v);
+                    auto it = tab->find({wq[a], wq[b]});
+                    return it == tab->end() ? VecXc(VecXc::Zero(nd)) : it->second;
+                };
+                auto br = [&](double om, int &u, double &f)
+                {
+                    if(om < wq.front() || om > wq.back()) return false;
+                    u = std::max(1, std::min((int)(std::upper_bound(wq.begin(), wq.end(), om) - wq.begin()), (int)wq.size() - 1));
+                    f = (om - wq[u-1])/(wq[u] - wq[u-1]);
+                    return true;
+                };
+                for(int k=0; k<n; ++k)
+                    for(int l=0; l<n; ++l)
+                    {
+                        int u, v; double f, e;
+                        if(!br(w[k], u, f) || !br(w[l], v, e)) continue;
+                        qtf_at(k, l, j1, j2) = (1.0 - f)*(1.0 - e)*get(u-1, v-1) + f*(1.0 - e)*get(u, v-1) + (1.0 - f)*e*get(u-1, v)
+                                               + f*e*get(u, v);
+                    }
+                if(j1 != j2) continue;
+                // the diagonal along the diagonal (the mean drift needs only those entries)
+                for(int k=0; k<n; ++k)
+                {
+                    int u; double f;
+                    if(!br(w[k], u, f)) continue;
+                    D[k][j1] = ((1.0 - f)*get(u-1, u-1) + f*get(u, u)).real();
+                    qtf_at(k, k, j1, j1) = D[k][j1].cast<std::complex<double>>();
                 }
-            // the diagonal along the diagonal (the mean drift needs only those entries)
-            for(int k=0; k<n; ++k)
-            {
-                int u; double f;
-                if(!br(w[k], u, f)) continue;
-                D[k][j] = ((1.0 - f)*get(u-1, u-1) + f*get(u, u)).real();
-                qtf_at(k, k, j) = D[k][j].cast<std::complex<double>>();
             }
-        }
         has_drift = has_qtf = any;
     }
 

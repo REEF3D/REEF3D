@@ -83,7 +83,7 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
             for(int k=0; k<nc; ++k)
                 for(int l=0; l<=k; ++l)
                 {
-                    T[k][l] = db_->qtf(comp[k].w, comp[l].w, 0.5*(comp[k].beta + comp[l].beta));
+                    T[k][l] = db_->qtf(comp[k].w, comp[l].w, comp[k].beta, comp[l].beta);
                     T[l][k] = T[k][l].conjugate();
                     any += T[k][l].cwiseAbs();
                 }

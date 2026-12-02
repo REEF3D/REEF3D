@@ -613,6 +613,75 @@ static void test_drift_control()
           fmt("two hemispheres: the sum of the control surfaces against the far field of the pair %.1e; yaw about their axes %.1e of the force", e2, ey));
 }
 
+// symmetry about x = 0 and y = 0 (quarter solve, four parities) against the full solve; the QTF for pairs of headings
+// (Hermitian over the pair, the database file keeps it); the second-order potential's part (Hermitian, zero on the
+// diagonal, no sway, roll or yaw for an axisymmetric body in head waves)
+static void test_symmetry_qtf2()
+{
+    panel_mesh m = panel_mesh::cylinder(1.0, 1.0, 32, 8, 6, true);
+    m.add_lid();
+    double es = 0.0;
+    for(double depth : {-1.0, 6.0})
+    {
+        hydro_db d[2];
+        for(int c = 0; c < 2; ++c)
+        {
+            panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.depth = depth; o.beta = {0.0, 0.5}; o.w = {1.0, 2.5};
+            o.ref = {Vec3(0.3, 0.1, 0.0)}; o.symmetry = c > 0; o.symmetry_x = c > 0;
+            panel_solver s(m, o);
+            d[c] = s.solve();
+        }
+        for(int k = 0; k < 2; ++k)
+        {
+            es = std::max(es, (d[1].A[k] - d[0].A[k]).norm()/d[0].A[k].norm() + (d[1].B[k] - d[0].B[k]).norm()/d[0].B[k].norm());
+            for(int j = 0; j < 2; ++j) es = std::max(es, (d[1].X[k][j] - d[0].X[k][j]).norm()/d[0].X[k][j].norm());
+        }
+        es = std::max(es, (d[1].Ainf - d[0].Ainf).norm()/d[0].Ainf.norm());
+    }
+    check(es < 1e-10, fmt("symmetry about x = 0 and y = 0: the quarter solve equals the full one (A, B, X, A_inf; infinite and finite depth): %.1e", es));
+    // QTF for pairs of headings
+    panel_mesh hm = panel_mesh::sphere(1.0, 0.0, 24, 8);
+    hm.add_lid();
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.beta = {0.0, M_PI/6}; o.w = {2.0, 2.5};
+    o.drift = 2; o.drift_method = 1; o.qtf = true;
+    o.mass = {1000.0*hm.hydrostatics(0).volume}; o.cog = {Vec3(0.0, 0.0, -0.3)}; o.inertia = {Mat3::Identity()*0.2*o.mass[0]};
+    panel_solver s2(hm, o);
+    const hydro_db d2 = s2.solve();
+    double eh = 0.0, off = 0.0;
+    for(int k = 0; k < 2; ++k) for(int l = 0; l < 2; ++l) for(int a = 0; a < 2; ++a) for(int b = 0; b < 2; ++b)
+    {
+        eh = std::max(eh, (d2.qtf_at(k, l, a, b) - d2.qtf_at(l, k, b, a).conjugate()).norm());
+        if(a != b) off = std::max(off, d2.qtf_at(k, l, a, b).norm());
+    }
+    const std::string f = "coral_panel_test_qtf2.db";
+    d2.write(f);
+    hydro_db r; r.read(f); std::remove(f.c_str());
+    double er = 0.0;
+    for(int k = 0; k < 2; ++k) for(int l = 0; l < 2; ++l) for(int a = 0; a < 2; ++a) for(int b = 0; b < 2; ++b)
+        er = std::max(er, (r.qtf_at(k, l, a, b) - d2.qtf_at(k, l, a, b)).norm());
+    check(eh < 1e-9*off && off > 0.0 && er < 1e-9*off, fmt("QTF for pairs of headings: Hermitian over the pair, kept in the database file (%.1e)", er/off));
+    // the second-order potential's part
+    panel_options o3; o3.rho = 1000.0; o3.g = 9.81; o3.verbose = false; o3.ainf = false; o3.beta = {0.0}; o3.w = {1.6, 1.8, 2.0};
+    o3.drift = 1; o3.drift_method = 1; o3.qtf = true; o3.qtf_fs_radius = 6.0;
+    panel_solver s3(m, o3);
+    const hydro_db d3 = s3.solve();
+    o3.qtf_potential = true;
+    panel_solver s4(m, o3);
+    const hydro_db d4 = s4.solve();
+    double ed = 0.0, ep = 0.0, ea = 0.0;
+    for(int k = 0; k < 3; ++k)
+        for(int l = 0; l < 3; ++l)
+        {
+            const VecXc t = d4.qtf_at(k, l, 0) - d3.qtf_at(k, l, 0);
+            if(k == l) ed = std::max(ed, t.norm());
+            else ep = std::max(ep, std::abs(t(0)) + std::abs(t(2)) + std::abs(t(4)));
+            ea = std::max(ea, std::abs(t(1)) + std::abs(t(3)) + std::abs(t(5)));
+            ea = std::max(ea, (d4.qtf_at(k, l, 0) - d4.qtf_at(l, k, 0).conjugate()).norm());
+        }
+    check(ep > 0.0 && ed < 1e-12*ep && ea < 1e-6*ep,
+          fmt("second-order potential: zero on the diagonal, Hermitian, no sway, roll, yaw (%.1e of %.3g)", ea/ep, ep));
+}
+
 // WAMIT .12d: the diagonal of the difference-frequency QTF read as the mean drift, interpolated onto the frequencies of .1
 static void test_wamit_12d()
 {
@@ -660,6 +729,7 @@ int main()
     test_wamit_12d();
     test_drift_control();
     test_qtf();
+    test_symmetry_qtf2();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

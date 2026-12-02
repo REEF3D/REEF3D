@@ -1109,7 +1109,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     }
                     else if(map.size() > 1)
                         po.drift_method = 3;            // several bodies: the control surface about each
-                    po.qtf = it.has("qtf");
+                    po.qtf = it.has("qtf") || it.has("qtf_potential");
+                    po.qtf_potential = it.has("qtf_potential");
+                    po.qtf_dw = it.get("qtf_dw", po.qtf_dw);
+                    {
+                        const int i = it.find("qtf_fs");
+                        if(i >= 0) {po.qtf_fs_radius = it.num(i+1); po.qtf_fs_ds = it.num(i+2);}
+                        if(po.qtf_fs_radius <= 1.0) it.fail("qtf_fs: the radius factor must be > 1");
+                    }
                     if(it.has("drift_control"))
                     {
                         po.drift_control = it.need("drift_control");

@@ -55,10 +55,11 @@ Architect: Hans Bihs
 //         + rho g int (H r)_z n dS + alpha x F1p + H W_b,
 //     M = the same with r x n, + alpha x M1p + xi x F1p + H M0 + xi x (alpha x W_b)
 //     (mean values: 1/2 Re of the products; in surge and sway the hydrostatic terms cancel).
-//   QTF (qtf, difference frequency, the part quadratic in the first-order solution, all six modes): the same terms
-//     for the pair w_k, w_l, each product B(P, Q) of two first-order quantities as 1/4 [B(P_k, conj Q_l) + B(conj P_l, Q_k)]
-//     (exp(-i w t) inside); its diagonal is the near-field mean drift; stored conjugated (WAMIT's exp(i w t)
-//     convention). The second-order potential's part is not included.
+//   QTF (qtf, difference frequency, the part quadratic in the first-order solution, all six modes): the same terms for
+//     the pair (w_k, beta_k), (w_l, beta_l) of all frequencies and headings, each product B(P, Q) of two first-order
+//     quantities as 1/4 [B(P_k, conj Q_l) + B(conj P_l, Q_k)] (exp(-i w t) inside); its diagonal is the near-field mean
+//     drift; stored conjugated (WAMIT's exp(i w t) convention). qtf_potential adds the second-order potential's part
+//     (coral_panel_second.cpp).
 //   control surface (Ferreira & Lee 1994): the momentum balance of the fluid inside a fixed vertical cylinder about each
 //     body (radius drift_control times the body's largest horizontal radius, closed by a disk below the body or by
 //     the sea bed): F = int [1/4 rho |grad phi|^2 n - 1/2 rho Re(grad phi conj(dphi/dn))] dS - 1/4 rho g oint |zeta|^2 n dl,
@@ -68,7 +69,8 @@ Architect: Hans Bihs
 //
 // Symmetry: when the mesh is symmetric about y = 0 (every panel has its mirror image, e.g. a .gdf with ISY or the
 // shapes), only the half with y > 0 is solved, for the symmetric and the antisymmetric parts of every right-hand side
-// (half the Green function evaluations, a quarter of the LU).
+// (half the Green function evaluations, a quarter of the LU). When it is symmetric about x = 0 as well, a quarter
+// (x > 0, y > 0) is solved for the four parities (a quarter of the Green function evaluations, a sixteenth of the LU).
 //
 // Finite depth (depth > 0): G with the sea-bed image 1/r2 (exact over the panels) and the finite-depth wave part
 // (fd_green), the incident potential with cosh k0(z + h)/cosh k0 h, A_inf from the images of phi = 0 at z = 0 and
@@ -97,6 +99,7 @@ namespace coral
         bool ainf = true;
         bool verbose = true;
         bool symmetry = true;              // use a symmetry about y = 0 if the mesh has it
+        bool symmetry_x = true;            // and about x = 0 too
         // mean drift forces (surge, sway): 0 none, 1 the body held fixed, 2 the body free (motions from M, A, B, C, c_ext,
         // b_ext); method 0 far field (momentum, one body), 1 near field (pressure), 2 both (the far field stored),
         // 3 control surface (surge, sway, yaw per body), 4 all three (the control surface stored)
@@ -104,6 +107,10 @@ namespace coral
         int drift_method = 0;
         double drift_control = 1.2;        // radius of the control cylinder / the body's largest horizontal radius
         bool qtf = false;                  // the difference-frequency QTF (near field, all modes) for all frequency pairs
+        bool qtf_potential = false;        // and the second-order potential's part (indirect method) for 0 < w_k - w_l <= qtf_dw
+        double qtf_dw = 0.5;               // [rad/s]
+        double qtf_fs_radius = 4.0;        // free-surface integral: out to this times the bodies' largest radius
+        double qtf_fs_ds = 0.0;            // its cell size [m] (0: a sixth of the shortest wave length)
         std::vector<double> mass;          // per body [kg]
         std::vector<Vec3> cog;             // per body, global
         std::vector<Mat3> inertia;         // per body, about the cog, global axes
@@ -135,8 +142,10 @@ namespace coral
         int N, nb;
         bool fd = false;                   // finite depth
         bool sym = false;                  // symmetric about y = 0
+        bool symx = false;                 // and about x = 0
         std::vector<int> rows;             // the panels of the rows (y > 0 with symmetry, else all)
         std::vector<int> mir;              // mirror image of each panel about y = 0
+        std::vector<int> mirx;             // and about x = 0
         Eigen::MatrixXd Sr, Si, Dr, Di;    // Rankine 1/r and 1/r1 parts: int G dS and n_i . grad int G dS
         Eigen::MatrixXd Sb, Db;            // finite depth: 1/r2 (image about the sea bed)
         Eigen::MatrixXd nj;                // N x 6 nbody generalised normals
@@ -150,6 +159,10 @@ namespace coral
             double w = 0.0;
             std::vector<Eigen::Vector3cd> v, X;
             Eigen::MatrixXcd z, xi, al, F1p, M1p;
+            // second-order potential: the disturbance sources (N x nh), its potential and horizontal gradient on the
+            // free-surface points and at the waterline points, d/dn grad phi (total) on the body panels
+            Eigen::MatrixXcd st, fp, fx, fy, wp, wx, wy;
+            std::vector<Eigen::Vector3cd> wn;
         };
         std::vector<near_data> q_;
         std::vector<int> q_bp, q_wlp;
@@ -159,14 +172,27 @@ namespace coral
         std::vector<Vec3> qWb, qM0;
         void near_geometry(const std::vector<int> &bp, const std::vector<int> &wlp, const std::vector<Vec3> &wmid,
                            const std::vector<double> &dl);
-        // the quadratic second-order load (6 nb, exp(-i w t)) of the pair of frequencies k (K) and l (L), heading j:
+        // the quadratic second-order load (6 nb, exp(-i w t)) of the pair of waves: frequency k (K) from heading jk and
+        // frequency l (L) from heading jl:
         // T = 1/4 [B(P_k, conj Q_l) + B(conj P_l, Q_k)] summed over Pinkster's terms; T(K, K) real: the mean drift
-        Eigen::VectorXcd near_pair(const near_data &K, const near_data &L, int j) const;
+        Eigen::VectorXcd near_pair(const near_data &K, const near_data &L, int jk, int jl) const;
         void build_qtf(hydro_db &db) const;
+        // the second-order potential (coral_panel_second.cpp): the free-surface points (area, window, its radial
+        // derivative), the potential and gradient of sources at points, the first-order fields kept per frequency, and
+        // the QTF part -i W rho [int phi2_I n_j dS + int psi_j (B - dphi2_I/dn) dS - 1/g int_SF psi_j Q dS]/2
+        std::vector<Vec3> fs_x;
+        std::vector<double> fs_a, fs_w, fs_dw;
+        Vec3 fs_c = Vec3::Zero();
+        void fs_setup();
+        void field(double K, const fd_green *fg, const Eigen::MatrixXcd &src, const std::vector<Vec3> &pts,
+                   std::vector<Eigen::MatrixXcd> &out) const;
+        void second_store(near_data &cur, double omega, double kw, const fd_green *fg, const Eigen::MatrixXcd &st) const;
+        void second_order(hydro_db &db);
 
         void rankine();
         template<class Mat> void solve_system(const Mat &S, const Mat &D, const Mat &rhs, Mat &sigma, Mat &phi) const;
         void solve_frequency(double omega, hydro_db &db, int k);
+        void influence(double omega, const fd_green *fg, Eigen::MatrixXcd &S, Eigen::MatrixXcd &D) const;
         void solve_ainf(hydro_db &db);
         void hydrostatics(hydro_db &db) const;
         void drift(double omega, double kw, const fd_green *fg, const Eigen::MatrixXcd &sigma, const Eigen::MatrixXcd &phi,

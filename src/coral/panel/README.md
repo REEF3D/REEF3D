@@ -9,6 +9,7 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 |---|---|
 | `coral_panel_mesh` | panels (triangles and quadrilaterals, normals into the fluid) from WAMIT `.gdf` (ISX/ISY mirrored), NEMOH/Capytaine `.dat`, STL (cut at z = 0) and the shapes sphere, cylinder and box; lids against irregular frequencies; hydrostatics of each body; VTK output |
 | `coral_panel_green` | Bessel, Struve and modified Bessel functions; the Rankine panel integral (exact for flat panels, Newman 1986); the infinite-depth free-surface Green function and its gradient (Newman 1985, about 1e-12; tabulated with cubic interpolation and Gauss-Laguerre far below the surface, about 1e-6); the finite-depth Green function (wave-number integral with the closed-form images, or John's series; the remainder tabulated per frequency) |
+| `coral_panel_second` | the second-order potential's part of the difference-frequency QTF (indirect method): radiation potentials at the difference frequencies, the second-order incident potential, the body condition of moving bodies, the free-surface integral (window-summed) |
 | `coral_panel_solver` | the influence matrices, radiation and diffraction at each frequency (OpenMP), A_inf, the buoyancy part of the restoring matrix, the volume and centre of buoyancy; infinite and finite depth; mean drift forces and moments (far field by momentum in surge and sway, control surface in surge, sway and yaw, near field by pressure in all six modes), the body fixed or free; the difference-frequency QTF; the symmetry about y = 0 |
 
 ## Use
@@ -44,9 +45,13 @@ so that later runs read it with `file`. The depth comes from `depth` or `waves d
 WAMIT databases (`wamit <root>`) read the mean drift from `root.12d` (the diagonal of the difference-frequency QTF)
 when it is there.
 
-`qtf` adds the difference-frequency QTF of all pairs of the frequencies (six modes per body, heading pairs equal):
-Pinkster's near-field terms, the part quadratic in the first-order solution; its diagonal is the near-field mean drift.
-The second-order potential's part is not included (it grows with w1 - w2, validation 44).
+`qtf` adds the difference-frequency QTF of all pairs of frequencies and headings (six modes per body): Pinkster's
+near-field terms, the part quadratic in the first-order solution; its diagonal is the near-field mean drift.
+`qtf_potential` adds the second-order potential's part (indirect method, Molin) for the pairs with
+0 < w_k - w_l <= `qtf_dw` (default 0.5 rad/s): the radiation potentials at the difference frequencies, the second-order
+incident potential (analytic, finite depth), the second-order body condition of moving bodies, and the free-surface
+integral of the quadratic forcing out to `qtf_fs <factor> <ds>` (default 4 times the bodies' radius, cells of a sixth
+of the shortest wave), summed with a window over its outer half (validation 46).
 
 `slow_drift mean` applies the mean drift of all wave components in the time domain, `slow_drift newman` the slowly
 varying drift by Newman's approximation, `slow_drift qtf` by the full QTF, `slow_drift qtf_mean` by the QTF with its
@@ -66,13 +71,11 @@ Aranha's formula from D(w, beta).
 - Cost per frequency for N panels: N^2/2 Green function evaluations and an LU of N x N complex. The wave part of the
   Green function comes from tables (infinite depth: about 0.2 us, 1e-6; finite depth: the remainder of the
   wave-number integral tabulated per frequency for N > 300, 1e-9). A mesh symmetric about y = 0 (detected) is solved as
-  two half systems, about 4 times faster.
+  two half systems, about 4 times faster; symmetric about x = 0 as well, as four quarter systems.
 
 ## Not yet
 
-- the yaw moment in the far field; the second-order potential (its part of the difference-frequency QTF, the
-  sum-frequency QTF);
-- symmetry about x = 0 (only y = 0 is used; meshes with ISX/ISY are mirrored to the full body);
+- the yaw moment in the far field; the sum-frequency QTF;
 - bodies standing on the sea bed (their bottom open).
 
 ## May include from
