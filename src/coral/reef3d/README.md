@@ -39,7 +39,7 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
 * record and replay: `fluid_coupling record <file>` writes every fluid input into
   `REEF3D_CORAL/<file>`; the standalone `CORAL` replays it without the fluid (a changed structure
   with the same fluid points and strips: a tower, an RNA, a controller study on the same loads)
-* LAGOON store (`P 18`): the mooring lines (`particles/coral_mooring`, role mooring, lines with their tension) and the
+* LAGOON store (`P 18`): the mooring lines (`particles/coral_mooring`, role mooring, `Tension` at the points, each segment a line cell with its line number) and the
   shape of the structure (`particles/coral_structure`, role structure, triangles: `coral/io/coral_shape.h`; the CORAL
   body of each point, the part of each triangle: 1 hulls and members, 2 beam elements, 3 blades, 4 hub and nacelle)
   in the store of the fluid solver, in its frame (`fluid_coupling origin`), at the outputs of the 6DOF bodies; without

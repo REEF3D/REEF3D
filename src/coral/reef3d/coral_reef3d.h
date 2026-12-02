@@ -86,8 +86,8 @@ public:
     // P 18: the objects of CORAL in the LAGOON store, at the outputs of the 6DOF bodies, or without 6DOF bodies (X 10 0)
     // at the outputs they would have (6DOF_obj_print_vtp.cpp: P 181/P 182 and the windows P 185; NHFLOW and FNPF with
     // P 19 1: P 20/P 30; CFD: P 20/P 30 and the windows P 35):
-    // * particles/coral_mooring: the mooring lines of coral.txt (dynamic and quasi-static; role "mooring", lines, the
-    //   tension at the points, the line number per line)
+    // * particles/coral_mooring: the mooring lines of coral.txt (dynamic and quasi-static; role "mooring", Tension at
+    //   the points, each segment a line cell of two points with the number of its line, as LAGOON reads mooring sets)
     // * particles/coral_structure: the shape of the structure (coral/io/coral_shape.h: hulls and members as tubes,
     //   the beam elements, the blades, hubs and nacelles of the rotors; role "structure", triangles, the CORAL body of
     //   each point, the part of each triangle: 1 hull and members, 2 beam elements, 3 blades, 4 hub and nacelle)

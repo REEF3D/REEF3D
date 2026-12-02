@@ -435,12 +435,14 @@ void coral_reef3d::store_mooring(lexer *p, double t, long long step)
 {
     if(lagoon_mooring_off_)
         return;
-    // every line as a polyline in the frame of the fluid solver: a dynamic line its nodes (tension: that of the
-    // adjacent segments, their mean inside), a quasi-static one its catenary in 20 segments
+    // every line in the frame of the fluid solver, its points: a dynamic line its nodes (tension: that of the
+    // adjacent segments, their mean inside), a quasi-static one its catenary in 20 segments; each segment a line
+    // cell of two points with the number of its line (LAGOON SPEC 10: a mooring set's cells are the segments)
     const coral::model &m = case_->m;
     const coral::Vec3 o = case_->fluid_origin;
     std::vector<float> xyz, tension;
     std::vector<int32_t> connectivity, offsets, line;
+    int32_t nline = 0;
     auto add = [&](const std::vector<coral::Vec3> &x, const std::vector<double> &T)
     {
         const int32_t base = int32_t(xyz.size()/3);
@@ -449,10 +451,15 @@ void coral_reef3d::store_mooring(lexer *p, double t, long long step)
             for(int d=0; d<3; ++d)
                 xyz.push_back(float(x[i](d) + o(d)));
             tension.push_back(float(T[i]));
-            connectivity.push_back(base + int32_t(i));
+            if(i > 0)
+            {
+                connectivity.push_back(base + int32_t(i) - 1);
+                connectivity.push_back(base + int32_t(i));
+                offsets.push_back(int32_t(connectivity.size()));
+                line.push_back(nline);
+            }
         }
-        offsets.push_back(int32_t(connectivity.size()));
-        line.push_back(int32_t(line.size()));
+        ++nline;
     };
     for(const auto &l : m.load_list)
     {
@@ -483,7 +490,7 @@ void coral_reef3d::store_mooring(lexer *p, double t, long long step)
     }
     if(!lagoon_mooring_)
     {
-        if(line.empty())
+        if(nline==0 || line.empty())
         {
             lagoon_mooring_off_ = true;
             return;
@@ -494,9 +501,9 @@ void coral_reef3d::store_mooring(lexer *p, double t, long long step)
             run = "{\"type\": \"run\", \"run\": " + lagoon_store::json_string(p->plog->id()) + "}";
         lagoon_mooring_ = std::make_unique<lagoon_particles>("./REEF3D_" + solver + ".lagoon", solver, "coral_mooring", "mooring",
                                                              "REEF3D_CORAL", run,
-                                                             std::vector<lagoon_particles::field>{{"tension", 1, false}}, 1, "lines",
+                                                             std::vector<lagoon_particles::field>{{"Tension", 1, false}}, 1, "lines",
                                                              std::vector<lagoon_particles::field>{{"line", 1, true}});
-        std::cout<<"CORAL: "<<line.size()<<" mooring line"<<(line.size()>1 ? "s" : "")<<" in the LAGOON store (particles/coral_mooring)"<<std::endl;
+        std::cout<<"CORAL: "<<nline<<" mooring line"<<(nline>1 ? "s" : "")<<" in the LAGOON store (particles/coral_mooring)"<<std::endl;
     }
     if(!lagoon_mooring_->output(t, step, xyz.size()/3, xyz.data(), {tension.data()}, connectivity, offsets, {line.data()}))
     {
