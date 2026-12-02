@@ -239,6 +239,20 @@ struct wave_lib_irregular_2nd_terms
     static constexpr double lr_tol = 1.0e-10;          // relative Frobenius error of the truncated coefficients
 
     bool on=false;
+    
+    // mean set-down of the self terms (B 537 1), added to eta: the n = m difference term is left out of
+    // the sums (K = W = 0, its limit depends on the mean flow); with no mean flow (Longuet-Higgins &
+    // Stewart 1962) it is -a_n^2 k_n / (2 sinh 2 k_n h), set by setdown()
+    double eta0=0.0;
+    
+    static double setdown(int M, const double *A, const double *ki, double h)
+    {
+        double e = 0.0;
+        for(int n=0; n<M; ++n)
+        if(2.0*ki[n]*h<700.0)
+        e -= A[n]*A[n]*ki[n]/(2.0*sinh(2.0*ki[n]*h));
+        return e;
+    }
 
     void build(int m_, const double *A, const double *wi, const double *ki, const double *cb, const double *sb, double h_, double g)
     {
@@ -781,14 +795,16 @@ struct wave_lib_irregular_2nd_terms
     {
         std::vector<double> Ci, Si;
         map(C,S,Ci,Si);
-        return eta_i(Ci.data(),Si.data());
+        const double e = eta_i(Ci.data(),Si.data());
+        return eta0==0.0 ? e : e + eta0;
     }
     
     // eta from the phases of the cache
     double eta(wave_lib_irregular_2nd_cache &c) const
     {
         map(c.C.data(),c.S.data(),c.Ci,c.Si);
-        return eta_i(c.Ci.data(),c.Si.data());
+        const double e = eta_i(c.Ci.data(),c.Si.data());
+        return eta0==0.0 ? e : e + eta0;
     }
 
     // eta at a point for the times tv, with the phases phi_n = k_n.x - e_n (wave library order):
@@ -842,6 +858,10 @@ struct wave_lib_irregular_2nd_terms
         
         if(!lrb.empty())
         lr_series(phi,tv,ev);
+        
+        if(eta0!=0.0)
+        for(double &e : ev)
+        e += eta0;
     }
     
     // adds the terms of the low-rank blocks to the series ev: the phases T_n = phi_n - w_n t rotated

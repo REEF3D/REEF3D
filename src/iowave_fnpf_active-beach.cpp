@@ -38,12 +38,21 @@ void iowave::active_beach_fnpf(lexer *p, fdm_fnpf *c, ghostcell* pgc, double *Fi
     if(sirw_out.on)
     sirw_out.update(p,pgc,eta,p->simtime);
     
+    // B 537 1: the mean of the incident 2nd-order waves (set-down, return current) is not absorbed
+    double eta0=0.0, ur0=0.0, vr0=0.0;
+    if(p->B537==1)
+    {
+    wave_mean(p,eta0,ur0,vr0);
+    eta0 *= ramp(p);
+    ur0 *= ramp(p);
+    }
+    
 		for(n=0;n<p->gcslout_count;++n)
 		{
 		i=p->gcslout[n][0];
 		j=p->gcslout[n][1];
 		
-		eta_T = 0.0;
+		eta_T = eta0;
 		eta_M = eta(i,j); 
 		eta_R = eta_M-eta_T;
         
@@ -97,22 +106,22 @@ void iowave::active_beach_fnpf(lexer *p, fdm_fnpf *c, ghostcell* pgc, double *Fi
                 if(ab2_out)
                 Uc = eL*sqrt(9.81/hd) + ab2_prof(hd,z)*eS;
 				
-				Uin[FIp1JK]=Uc;
+				Uin[FIp1JK]=Uc + ur0;
 			}
         
         // free surface: the surface velocity (top level)
         if(p->A329==1)
         { 
-        Fifsf(i+1,j) = Fifsf(i,j) + Uc*1.0*p->DXP[IP1];
-        Fifsf(i+2,j) = Fifsf(i,j) + Uc*2.0*p->DXP[IP1];
-        Fifsf(i+3,j) = Fifsf(i,j) + Uc*3.0*p->DXP[IP1];
+        Fifsf(i+1,j) = Fifsf(i,j) + (Uc+ur0)*1.0*p->DXP[IP1];
+        Fifsf(i+2,j) = Fifsf(i,j) + (Uc+ur0)*2.0*p->DXP[IP1];
+        Fifsf(i+3,j) = Fifsf(i,j) + (Uc+ur0)*3.0*p->DXP[IP1];
         }
         
         if(p->A329>=2)
         {
-        Fifsf(i+1,j) = (4.0/3.0)*Fifsf(i,j) - (1.0/3.0)*Fifsf(i-1,j) - (2.0/3.0)*Uc*(-0.5*p->XP[IM1] + 2.0*p->XP[IP] - 1.5*p->XP[IP1]);
-        Fifsf(i+2,j) = (4.0/3.0)*Fifsf(i,j) - (1.0/3.0)*Fifsf(i-1,j) - (2.0/3.0)*Uc*(-0.5*p->XP[IM1] + 2.0*p->XP[IP] - 1.5*p->XP[IP2]);
-        Fifsf(i+3,j) = (4.0/3.0)*Fifsf(i,j) - (1.0/3.0)*Fifsf(i-1,j) - (2.0/3.0)*Uc*(-0.5*p->XP[IM1] + 2.0*p->XP[IP] - 1.5*p->XP[IP3]);
+        Fifsf(i+1,j) = (4.0/3.0)*Fifsf(i,j) - (1.0/3.0)*Fifsf(i-1,j) - (2.0/3.0)*(Uc+ur0)*(-0.5*p->XP[IM1] + 2.0*p->XP[IP] - 1.5*p->XP[IP1]);
+        Fifsf(i+2,j) = (4.0/3.0)*Fifsf(i,j) - (1.0/3.0)*Fifsf(i-1,j) - (2.0/3.0)*(Uc+ur0)*(-0.5*p->XP[IM1] + 2.0*p->XP[IP] - 1.5*p->XP[IP2]);
+        Fifsf(i+3,j) = (4.0/3.0)*Fifsf(i,j) - (1.0/3.0)*Fifsf(i-1,j) - (2.0/3.0)*(Uc+ur0)*(-0.5*p->XP[IM1] + 2.0*p->XP[IP] - 1.5*p->XP[IP3]);
         }
         
         // ghost potential with the velocity of its level
