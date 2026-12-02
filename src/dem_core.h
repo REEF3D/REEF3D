@@ -97,6 +97,15 @@ public:
     int support(const dem_vec &d, dem_vec y[2], int feature[2]) const;
     static const int support_feature = 1<<24;      // above the node features (node | side<<23)
 
+    // does the surface node q carry a contact with the normal n (body frame) against a plane or a grid
+    // wall? Not where the support point is the exact contact and a node beside it
+    // would act like the corner of a polygon (it takes the load ahead of the rolling point and brakes
+    // the rolling): no node of an ellipsoid; of a cylinder not the nodes of the curved side, and not
+    // those of the two rims while it lies on its side (normal more than 45 deg from the axis).
+    // Between two particles the nodes stay: there they also keep the bodies apart where the support
+    // iteration misses (penetration of a cylinder dropped on a box 0.7 -> 1.3 mm without them).
+    bool node_contact(size_t q, const dem_vec &n) const;
+
     int type = DEM_SPHERE;
     dem_vec dim = dem_vec::Zero();      // sphere: (r,-,-) box: half extents, cylinder: (r,r,half length), ellipsoid: semi axes
 
@@ -112,6 +121,7 @@ public:
 
     // surface nodes (body frame) used for level-set contacts
     vector<dem_vec> nodes;
+    vector<char> nodeside;              // cylinder: 1 node of the curved side, 2 node of a rim, 0 node of an end face
 
     // volume quadrature (body frame) used for buoyancy: cell centres, weights and the cell size
     // along the body axes

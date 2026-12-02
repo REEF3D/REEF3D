@@ -814,6 +814,46 @@ static void test_stl_orientation()
     std::remove(file.c_str());
 }
 
+static void test_rolling_cylinder()
+{
+    std::cout<<"small cylinder (r = 3 mm, l = 8 mm) rolling on a plane, launched sliding at 0.2 m/s, e = 0.3"<<std::endl;
+    // from sliding to rolling with 2/3 of the velocity, and then no loss: the surface nodes beside the
+    // rolling line do not take load (they did: 60 % of the velocity gone after 1 s at dt = 2 ms)
+    for(double dt : {5.0e-4,2.0e-3,5.0e-3})
+    {
+        dem_core c;
+        material(c,2650.0,0.5,0.3);
+        floor_plane(c);
+        dem_body &B = add(c,cylinder(c,0.003,0.008),dem_vec(0.0,0.0,0.003),dem_vec(0.2,0.0,0.0));
+        B.q = dem_quat(Eigen::AngleAxisd(0.5*PI,dem_vec::UnitX()));
+        c.initialize();
+        run(c,dt,int(0.2/dt));
+        double v1 = c.bodies[0].v(0);
+        run(c,dt,int(1.0/dt));
+        double v2 = c.bodies[0].v(0);
+        check(std::fabs(v1/(0.2*2.0/3.0)-1.0)<0.01 && std::fabs(v2/v1-1.0)<0.002 && std::fabs(c.bodies[0].x(2)-0.003)<2.0e-5,
+              "dt = "+str(dt)+": v = "+str(v1,4)+" m/s after 0.2 s (2/3 v0 = 0.1333), "+str(v2,4)+" m/s after 1.2 s");
+    }
+    {
+        // cylinder standing on its end face, and tilted on its rim: the nodes of the end face and the rim carry it
+        dem_core c;
+        material(c,2650.0,0.5,0.0);
+        floor_plane(c);
+        add(c,cylinder(c,0.02,0.03),dem_vec(0.0,0.0,0.0151));
+        c.initialize();
+        run(c,1.0e-3,1000);
+        check(std::fabs(c.bodies[0].x(2)-0.015)<2.0e-5 && c.kinetic_energy()<1.0e-12, "cylinder (r = 20 mm, l = 30 mm) standing on its end: z = "+str(c.bodies[0].x(2),6)+" m (0.015)");
+        dem_core t;
+        material(t,2650.0,0.5,0.0);
+        floor_plane(t);
+        dem_body &B = add(t,cylinder(t,0.02,0.03),dem_vec(0.0,0.0,0.0185));
+        B.q = dem_quat(Eigen::AngleAxisd(10.0*PI/180.0,dem_vec::UnitY()));
+        t.initialize();
+        run(t,1.0e-3,3000);
+        check(std::fabs(t.bodies[0].x(2)-0.015)<5.0e-5 && t.kinetic_energy()<1.0e-9, "the same tilted by 10 deg: falls back onto its end, z = "+str(t.bodies[0].x(2),6)+" m");
+    }
+}
+
 static void test_broad_phase()
 {
     std::cout<<"broad phase: 3000 spheres of r = 5 mm, with and without one sphere of r = 0.5 m far away; clouds of mixed sizes"<<std::endl;
@@ -897,6 +937,7 @@ int main()
     test_free_rotation();
     test_curved_rolling();
     test_edge_edge();
+    test_rolling_cylinder();
     test_broad_phase();
     test_rolling_friction();
     test_wet_restitution();

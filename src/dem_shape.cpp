@@ -577,6 +577,7 @@ dem_vec dem_shape::sdf_grad(const dem_vec &y) const
 void dem_shape::make_nodes(double spacing)
 {
     nodes.clear();
+    nodeside.clear();
 
     if(type==DEM_SPHERE)
     return;
@@ -611,6 +612,7 @@ void dem_shape::make_nodes(double spacing)
         {
             double phi = 2.0*3.14159265358979*m/nphi;
             nodes.push_back(dem_vec(r*cos(phi),r*sin(phi),-h+2.0*h*k/nz));
+            nodeside.push_back((k==0 || k==nz) ? 2 : 1);
         }
 
         for(int s=-1; s<=1; s+=2)
@@ -719,6 +721,21 @@ void dem_shape::make_quadrature(int n)
     y -= mean;
 
     qw.assign(qp.size(),volume/double(qp.size()));
+}
+
+bool dem_shape::node_contact(size_t q, const dem_vec &n) const
+{
+    if(type==DEM_ELLIPSOID)
+    return false;
+
+    if(type!=DEM_CYLINDER || q>=nodeside.size() || nodeside[q]==0)
+    return true;
+
+    if(nodeside[q]==1)
+    return false;
+
+    // rim: with the cylinder on its side the ends of the generator line are the contact
+    return n(2)*n(2) >= 0.5*n.squaredNorm();
 }
 
 int dem_shape::support(const dem_vec &d, dem_vec y[2], int feature[2]) const

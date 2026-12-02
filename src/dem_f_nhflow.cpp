@@ -821,6 +821,8 @@ void dem_f::walls_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double margin, ve
             if(phi<margin)
             {
                 dem_vec nrm = normal(xw);
+                if(!S.node_contact(q,B.R.transpose()*nrm))
+                continue;
                 push(n,q,xw - 0.5*phi*nrm,nrm,phi);
             }
         }
