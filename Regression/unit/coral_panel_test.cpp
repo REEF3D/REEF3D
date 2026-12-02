@@ -682,6 +682,67 @@ static void test_symmetry_qtf2()
           fmt("second-order potential: zero on the diagonal, Hermitian, no sway, roll, yaw (%.1e of %.3g)", ea/ep, ep));
 }
 
+// the sum-frequency QTF: symmetric, kept in the database file, with the second-order potential no sway, roll or yaw for
+// an axisymmetric body in head waves; in the time domain Re sum A_k A_l T+ exp(i (w_k + w_l) t); a current adds the
+// wave drift damping's force B U (Aranha: the mean drift in the current)
+static void test_sum_current()
+{
+    panel_mesh m = panel_mesh::cylinder(1.0, 1.0, 32, 8, 6, true);
+    m.add_lid();
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.beta = {0.0}; o.w = {1.6, 1.8, 2.0};
+    o.drift = 1; o.drift_method = 1; o.qtf = true; o.qtf_potential = true; o.qtf_sum = 4.0; o.qtf_fs_radius = 6.0;
+    panel_solver s(m, o);
+    const hydro_db d = s.solve();
+    double es = 0.0, sy = 0.0, mx = 0.0;
+    for(int k = 0; k < 3; ++k)
+        for(int l = 0; l < 3; ++l)
+        {
+            const VecXc &t = d.qtfs_at(k, l, 0, 0);
+            es = std::max(es, (t - d.qtfs_at(l, k, 0, 0)).norm());
+            sy = std::max(sy, std::abs(t(1)) + std::abs(t(3)) + std::abs(t(5)));
+            mx = std::max(mx, std::abs(t(0)) + std::abs(t(2)));
+        }
+    const std::string f = "coral_panel_test_qtfs.db";
+    d.write(f);
+    hydro_db r; r.read(f); std::remove(f.c_str());
+    double er = 0.0;
+    for(int k = 0; k < 3; ++k) for(int l = 0; l < 3; ++l) er = std::max(er, (r.qtfs_at(k, l, 0, 0) - d.qtfs_at(k, l, 0, 0)).norm());
+    check(d.has_qtf_sum && mx > 0.0 && es < 1e-12*mx && sy < 1e-6*mx && er < 1e-9*mx,
+          fmt("sum-frequency QTF: symmetric, no sway, roll, yaw (%.1e), kept in the database file (%.1e)", sy/mx, er/mx));
+    // time domain: two components on the frequencies of the database
+    auto db = std::make_shared<hydro_db>();
+    db->resize(1, 2, 1);
+    db->w = {1.0, 1.2}; db->beta = {0.0}; db->body[0].volume = 1.0;
+    db->has_drift = true; db->D[0][0](0) = 100.0; db->D[1][0](0) = 160.0;
+    db->resize_qtf_sum(); db->has_qtf_sum = true;
+    const std::complex<double> c(40.0, -30.0), c11(25.0, 5.0), c22(-10.0, 20.0);
+    db->qtfs_at(0, 0, 0, 0)(0) = c11; db->qtfs_at(1, 1, 0, 0)(0) = c22; db->qtfs_at(1, 0, 0, 0)(0) = c; db->qtfs_at(0, 1, 0, 0)(0) = c;
+    model mm;
+    rigid_body b; b.mass = 1000.0; b.inertia = Vec3(1, 1, 1).asDiagonal();
+    mm.add_body(b);
+    auto waves = std::make_shared<wave_field>(-1.0, 9.81);
+    waves->add_component(0.5, 1.0, 0.0, 0.3);
+    waves->add_component(0.4, 1.2, 0.0, 1.1);
+    hydro_settings st; st.radiation = false; st.excitation = false; st.sum_frequency = true;
+    hydro_load hs(mm, db, std::vector<int>{0}, waves, st);
+    const double t = 7.3;
+    const std::complex<double> u1 = 0.5*std::exp(std::complex<double>(0.0, 1.0*t + 0.3)), u2 = 0.4*std::exp(std::complex<double>(0.0, 1.2*t + 1.1));
+    const double Fs = (u1*u1*c11 + u2*u2*c22 + 2.0*u1*u2*c).real();
+    check(std::fabs(hs.sum_frequency_force(t)(0) - Fs) < 1e-9*std::fabs(Fs),
+          "sum_frequency: Re sum A_k A_l T+ exp(i (w_k + w_l) t)");
+    // current: the damping force on the relative velocity, -B (0 - U) = B U at rest
+    auto dd = std::make_shared<hydro_db>();
+    dd->resize(1, 5, 1);
+    dd->w = {0.6, 0.8, 1.0, 1.2, 1.4}; dd->beta = {0.0}; dd->body[0].volume = 1.0; dd->has_drift = true;
+    for(int k = 0; k < 5; ++k) dd->D[k][0](0) = 100.0*dd->w[k]*dd->w[k];
+    auto w1 = std::make_shared<wave_field>(-1.0, 9.81);
+    w1->add_component(0.5, 1.0, 0.0, 0.0);
+    hydro_settings sc; sc.radiation = false; sc.excitation = false; sc.drift_damping = true; sc.current = Vec3(-0.5, 0.0, 0.0);
+    hydro_load hc(mm, dd, std::vector<int>{0}, w1, sc);
+    const double Fc = hc.drift_damping_force(mm, 100.0)(0), B = 0.25*600.0/9.81;
+    check(std::fabs(Fc - B*(-0.5)) < 1e-9*B, fmt("current against the waves (-0.5 m/s): drift change B U = %.3f N (Aranha: the mean drift in the current)", Fc));
+}
+
 // WAMIT .12d: the diagonal of the difference-frequency QTF read as the mean drift, interpolated onto the frequencies of .1
 static void test_wamit_12d()
 {
@@ -730,6 +791,7 @@ int main()
     test_drift_control();
     test_qtf();
     test_symmetry_qtf2();
+    test_sum_current();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
