@@ -1029,6 +1029,7 @@ void reefamr::build_lexer(lexer *p, reefamr_patch &c)
     pp->vec2Dlength = nsl;
     pp->veclength = 0;
     pp->cellnum2D = pp->knox*pp->knoy;
+    pp->cellnum = pp->cellnumtot = pp->knox*pp->knoy*pp->knoz;
     pp->slicenum = nsl;
 
     pp->global_xmin = p->global_xmin; pp->global_ymin = p->global_ymin;
@@ -1060,6 +1061,7 @@ void reefamr::build_vertical(lexer *p, reefamr_patch &c)
     pp->kmax = pp->knoz+2*ms;
     pp->kmaxF = pp->knoz+1+2*ms;
     pp->gknoz = p->gknoz*f;
+    pp->cellnum = pp->cellnumtot = pp->knox*pp->knoy*pp->knoz;
 
     const int nza = pp->knoz+1+4*m;
     const int pnza = p->knoz+1+4*m;
