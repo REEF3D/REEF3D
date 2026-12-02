@@ -186,7 +186,7 @@ void iowave::sflow_open_edges(lexer *p, fdm2D *b, ghostcell *pgc, slice &U, slic
             {
                 xg = xgen(p);
                 yg = ygen(p);
-                const double rw = ramp(p);
+                const double rw = (side==2 && z->id==-99) ? ramp_beach(p,xg) : ramp(p);
                 const double ew = wave_eta(p,pgc,xg,yg);
                 const double dz = (eb + ew + p->wd - b->bed(i,j))/double(p->B160);
 

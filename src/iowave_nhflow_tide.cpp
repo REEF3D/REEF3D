@@ -291,6 +291,10 @@ void iowave::nhflow_open_edges(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, 
                 // waves up to 11 % too high for kh 2-3
                 if(side==1)
                 nhflow_edge_pressure(p,d,pgc,xg,yg);
+                
+                // B 532: the same at the x+ beach edge with the waves of the theory outside
+                if(side==2 && z->id==-99)
+                nhflow_edge_pressure(p,d,pgc,xg,yg,2,ramp_beach(p,xg));
             }
             }
         }
@@ -391,7 +395,7 @@ void iowave::nhflow_open_edges(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, 
                 xg = xgen(p);
                 yg = ygen(p);
                 const double zk = p->ZSP[IJK]-p->phimean;
-                const double rw = ramp(p);
+                const double rw = (side==2 && z->id==-99) ? ramp_beach(p,xg) : ramp(p);
                 
                 uwk = rw*wave_u(p,pgc,xg,yg,zk);
                 vwk = rw*wave_v(p,pgc,xg,yg,zk);
@@ -1092,12 +1096,13 @@ double iowave::bg_kweight(int b, double k, double h)
 // p_nh(z) = rho int_z^eta dw/dt dz (linear), the Dirichlet value of the Poisson equation there
 // (nhflow_poisson); used by the Riemann edge with waves and by Dirichlet / active generation
 // (B 98 3, 4). With p = 0 these generated waves up to 11-15 % too high for kh 2-3.
-void iowave::nhflow_edge_pressure(lexer *p, fdm_nhf *d, ghostcell *pgc, double xs, double ys)
+// side 1: ghost cell at x- (FIm1JK), side 2: at x+ (FIp1JK)
+void iowave::nhflow_edge_pressure(lexer *p, fdm_nhf *d, ghostcell *pgc, double xs, double ys, int side, double rwo)
 {
     if(d->Pbc==nullptr)
     p->Darray(d->Pbc,p->imax*p->jmax*(p->kmax+2));
     
-    const double rw = ramp(p);
+    const double rw = rwo>=0.0 ? rwo : ramp(p);
     const double dt = p->dt>0.0 ? p->dt : 1.0e-3;
     const double wt = p->wavetime;
     std::vector<double> a(p->knoz+1), zz(p->knoz+1);
@@ -1115,10 +1120,10 @@ void iowave::nhflow_edge_pressure(lexer *p, fdm_nhf *d, ghostcell *pgc, double x
     
     double pn = 0.0;
     k = p->knoz;
-    d->Pbc[FIm1JK] = 0.0;
+    (side==2 ? d->Pbc[FIp1JK] : d->Pbc[FIm1JK]) = 0.0;
     for(k=p->knoz-1; k>=0; --k)
     {
         pn += p->W1*0.5*(a[k]+a[k+1])*(zz[k+1]-zz[k]);
-        d->Pbc[FIm1JK] = pn;
+        (side==2 ? d->Pbc[FIp1JK] : d->Pbc[FIm1JK]) = pn;
     }
 }

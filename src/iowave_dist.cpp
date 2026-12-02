@@ -455,11 +455,24 @@ void iowave::nhflow_active_beach_edge(lexer *p, ghostcell *pgc)
     bc_zone e(-99,bc_method::riemann,0.0,0.0,0.0,0.0,0.0,1.0);
     e.edge = 2;
     e.active = beach_lp ? 6 : p->B99;
+    
+    // B 532 1: the waves of all sources outside instead of still water (the edge lets the theory wave through,
+    // the bound long waves and the mean of B 537 included, and absorbs the rest); not with B 99 6 / 8
+    const bool wtarget = p->B532==1 && !beach_lp && !sirw_out_req;
+    
+    if(wtarget)
+    for(int q=0; q<wave_nsources(); ++q)
+    {
+        int sid, stype;
+        double srot;
+        wave_source_lib(q,sid,stype,srot);
+        e.sources.push_back(sid);
+    }
     zones.edges.push_back(e);
     nhf_active_edge = true;
     
     if(p->mpirank==0)
-    cout<<"iowave: "<<(sirw_out.on ? "SIRW beach B 99 8" : beach_lp ? "combined beach B 99 6" : (p->B99==3 ? "active beach B 99 3" : "active beach B 99 4"))<<": absorbing Riemann edge at x+ with "<<(sirw_out.on ? "the predicted outgoing wave" : "still water")<<" outside"<<endl;
+    cout<<"iowave: "<<(sirw_out.on ? "SIRW beach B 99 8" : beach_lp ? "combined beach B 99 6" : (p->B99==3 ? "active beach B 99 3" : "active beach B 99 4"))<<": absorbing Riemann edge at x+ with "<<(sirw_out.on ? "the predicted outgoing wave" : wtarget ? "the waves of the theory (B 532)" : "still water")<<" outside"<<endl;
 }
 
 // NHFLOW combined generation (B 98 6): a Riemann edge at x- carrying the waves of all sources,
