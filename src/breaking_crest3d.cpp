@@ -276,6 +276,27 @@ double breaking_crest3d::celld(lexer *p, int ii, int jj, double nx, double ny)
     return 1.0/sqrt(nx*nx/(dx*dx) + ny*ny/(dy*dy));
 }
 
+// linear wavelength of the period T at the depth h
+static double bc3_linear_length(double T, double h)
+{
+    const double g = 9.81;
+    const double w = 2.0*M_PI/MAX(T,1.0e-6);
+    const double hh = MAX(h,1.0e-3);
+    double kk = MAX(w*w/g, w/sqrt(g*hh));
+    
+    for(int q=0; q<50; ++q)
+    {
+        const double th = tanh(kk*hh);
+        const double dk = (g*kk*th - w*w)/(g*th + g*kk*hh*(1.0-th*th));
+        kk -= dk;
+        
+        if(fabs(dk)<1.0e-12*kk)
+        break;
+    }
+    
+    return 2.0*M_PI/kk;
+}
+
 void breaking_crest3d::detect(lexer *p, ghostcell *pgc, slice &eta, slice &us, slice &vs, slice &WL, int *zone, double t, slice *phi)
 {
     const double g = fabs(p->W22);
@@ -940,6 +961,14 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
         R.sa = (ma[k]<1000000000) ? ma[k]*ds : -1.0;
         R.sb = (mb[k]<1000000000) ? mb[k]*ds : -1.0;
         R.L = (R.sa>0.0 && R.sb>0.0) ? R.sa+R.sb : 2.0*MAX(R.sa,0.0);
+        
+        // regular waves (Treg > 0): the crest wavelength at least the linear one of the period at the still-water depth
+        // of the crest. The first minimum behind the crest can be a ripple on the back face (the secondary trough of
+        // a Stokes 2nd order wave at Ursell 14: L 4.9 m instead of 12.9 m), and the short L made the crest a steep
+        // deep-water wave (k h 2.8, k H/2 0.55 > 1.25 A 404): A 550 5 broke it at the toe of a slope (GangWang)
+        if(Treg>0.0 && R.L>0.0)
+        R.L = MAX(R.L, bc3_linear_length(Treg, R.wl-R.eta));
+        
         R.kw = (R.L>0.0) ? 2.0*M_PI/R.L : 0.0;
         R.sback = (R.sa>0.0) ? MAX(sback(R),0.0) : 0.0;
     }

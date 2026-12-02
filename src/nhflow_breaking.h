@@ -64,6 +64,9 @@ public:
     // A 553: no breaking viscosity in thin water (h < A 553, full from 2 A 553)
     void swash_taper(lexer*, fdm_nhf*, slice&);
     
+    // A 582: no breaking viscosity on the rising surface, A 579: vb <= A 579 h sqrt(g h)
+    void vb_limit(lexer*, fdm_nhf*, slice&);
+    
     // S 137: impact of the plunging jet in column (i,j) of an event of age t_b, breaker height H_b, wavenumber k, speed c
     void plunge(lexer*, fdm_nhf*, int, int, double, double, double, double, double, double);
     

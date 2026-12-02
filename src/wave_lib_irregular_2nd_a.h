@@ -36,6 +36,7 @@ class wave_lib_irregular_2nd_a final : public wave_lib_precalc, public wave_lib_
                                public increment
 {
 public:
+    void wave_mean(lexer*, double&, double&, double&) override final;
     void ckpt_state(std::vector<double> &v) override { zg.state(v); }
     void ckpt_restore(const std::vector<double> &v, size_t &k) override { zg.restore(v,k); }
     int wave_lexer_fields() const override {return 0;}
@@ -50,6 +51,7 @@ public:
     
     void parameters(lexer*,ghostcell*) override final;
     void wave_prestep(lexer*,ghostcell*) override final;
+    bool wave_mass_flux(lexer*, double&, double&) override final;   // B 533
     
     // cached-point evaluation (wave_lib_irregular_2nd_cache.h)
     void wave_cache_points(lexer*, const std::vector<double>&, const std::vector<double>&) override final;
@@ -71,6 +73,8 @@ private:
     wave_lib_irregular_2nd_terms tt;      // second-order theory
     wave_lib_irregular_2nd_cache cc, dc;  // cached points / direct evaluation
     wave_lib_zgroup zg;                   // cached points: groups with the same phases, tables in z
+    bool sdm=false;                       // B 537 1: return current (urx, ury) of zero mean mass flux in u, v and the potential
+    double urx=0.0, ury=0.0;
     
     int Nw=0, B130v=0;   // p->wN, p->B130 at construction
 };

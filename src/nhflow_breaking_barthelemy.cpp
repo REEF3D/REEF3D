@@ -86,6 +86,11 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
         bt->deep = p->A367;
         bt->Tdom = (p->B90>0) ? ((p->wTp>0.0) ? p->wTp : p->wT) : 0.0;
         
+        // regular waves (periodic wave theories): the crest wavelength is at least the linear one of the period
+        // (breaking_crest3d: a ripple on the back face is no trough)
+        const bool regular = p->B90>0 && ((p->B92>=1 && p->B92<=8) || p->B92==11 || p->B92==70);
+        bt->Treg = regular ? bt->Tdom : 0.0;
+        
         // A 550 5: the deep-water breakers of FNPF A 350 5 (fnpf_breaking_barthelemy.cpp, breaking_crest3d.h) with the
         // same keys: onset A 359 - A 369/sqrt(N), b(S) of Romero et al. (2012) (A 367 1) or b(Gamma) of D18 (A 367 2),
         // b <= A 407, duration A 408 T_b, energy <= A 409 of the breaker, limiting slope A 404, window A 411. The

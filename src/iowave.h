@@ -273,6 +273,12 @@ private:
     int rb1_flag(lexer*,int);
 
     double ramp(lexer*);
+    
+    // B 532: ramp of the wave theory at the beach column at xb (wave frame): the B 101 ramp started when the
+    // waves can have arrived, t - xb / c_g with c_g of the reference period (B 528, Tp, T); without B 101 over
+    // two reference periods. Before, the edge would have sent the theory wave into the still flume.
+    double ramp_beach(lexer*, double xb);
+    double b532_cg = -1.0, b532_T = 0.0;
 	
 	double xgen(lexer*);
     double xgen1(lexer*);
@@ -358,7 +364,7 @@ private:
     void b530_auto(lexer*);
     void nhflow_active_beach_edge(lexer*, ghostcell*);
     double bg_kweight(int,double,double);
-    void nhflow_edge_pressure(lexer*, fdm_nhf*, ghostcell*, double, double);
+    void nhflow_edge_pressure(lexer*, fdm_nhf*, ghostcell*, double, double, int side=1, double rwo=-1.0);
     void select_zone_at(lexer*);
     bool nhf_active_edge = false;     // B 99 3 / 4 in NHFLOW: absorbing Riemann edge at x+
     std::vector<double> ua_edge;      // FNPF B 98 4: absorption velocity per inflow column

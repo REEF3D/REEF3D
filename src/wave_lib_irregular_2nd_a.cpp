@@ -106,6 +106,20 @@ void wave_lib_irregular_2nd_a::terms(lexer *p)
     return;
     
     tt.build(Nw,Ai,wi,ki,cosbeta,sinbeta,wdt,9.81);
+    
+    // mean set-down and return current (B 537 1): zero mean mass flux, -U h = sum g a^2 k / (2 omega)
+    // along the direction of each component
+    tt.eta0 = p->B537==1 ? wave_lib_irregular_2nd_terms::setdown(Nw,Ai,ki,wdt) : 0.0;
+    sdm = p->B537==1;
+    urx = ury = 0.0;
+    
+    if(sdm)
+    for(int n=0; n<Nw; ++n)
+    {
+    const double M = 9.81*Ai[n]*Ai[n]*ki[n]/(2.0*wi[n]);
+    urx -= M*cosbeta[n]/wdt;
+    ury -= M*sinbeta[n]/wdt;
+    }
     dc.M = Nw;
 }
 
@@ -136,6 +150,8 @@ double wave_lib_irregular_2nd_a::wave_fi(lexer *p, double x, double y, double z)
     direct(p,x,y);
     tt.pair_phases(dc);
     tt.kin(dc,z,4,u,v,w,f);
+    if(sdm)
+    f += urx*x + ury*y;
     return f;
 }
 
@@ -145,6 +161,8 @@ double wave_lib_irregular_2nd_a::wave_u(lexer *p, double x, double y, double z)
     direct(p,x,y);
     tt.pair_phases(dc);
     tt.kin(dc,z,1,u,v,w,f);
+    if(sdm)
+    u += urx;
     rotate(p,u,v);
     return u;
 }
@@ -155,6 +173,8 @@ double wave_lib_irregular_2nd_a::wave_v(lexer *p, double x, double y, double z)
     direct(p,x,y);
     tt.pair_phases(dc);
     tt.kin(dc,z,2,u,v,w,f);
+    if(sdm)
+    v += ury;
     rotate(p,u,v);
     return v;
 }
@@ -203,6 +223,8 @@ double wave_lib_irregular_2nd_a::wave_fi_c(lexer *p, int q, double z)
         double u,v,w,f;
         cc.phases_pairs(q,tt);
         tt.kin(cc,zz,4,u,v,w,f);
+        if(sdm)
+        f += urx*cache_x[q] + ury*cache_y[q];
         return f;
     });
 }
@@ -217,6 +239,12 @@ void wave_lib_irregular_2nd_a::wave_uvw_c(lexer *p, int q, double z, double &u, 
         double f;
         cc.phases_pairs(q,tt);
         tt.kin(cc,zz,mode,uu,vv,ww,f);
+        if(sdm)
+        {
+        uu += urx;
+        if(mode&2)
+        vv += ury;
+        }
     };
     
     if(!zg.uvw(q,cc.t,z,mode,ev,u,v,w))
@@ -256,4 +284,34 @@ void wave_lib_irregular_2nd_a::wave_eta_series(lexer *p, double x, double y, con
     phi[n] = ki[n]*(cosbeta[n]*x + sinbeta[n]*y) - ei[n];
     
     tt.series(phi.data(),tv,ev);
+}
+
+// mean of the wave (B 537 1): set-down and return current, the latter rotated like u, v
+void wave_lib_irregular_2nd_a::wave_mean(lexer *p, double &eta0, double &ux, double &uy)
+{
+    terms(p);
+    eta0 = tt.eta0;
+    ux = urx;
+    uy = ury;
+    rotate(p,ux,uy);
+}
+
+// B 533: mean mass flux of the components, sum g a^2 k / (2 omega); 0 with B 537 (the return current is in u)
+bool wave_lib_irregular_2nd_a::wave_mass_flux(lexer *p, double &Mx, double &My)
+{
+    Mx = My = 0.0;
+    terms(p);
+    
+    if(sdm)
+    return true;
+    
+    for(int n=0; n<Nw; ++n)
+    {
+    const double M = wi[n]>0.0 ? 9.81*Ai[n]*Ai[n]*ki[n]/(2.0*wi[n]) : 0.0;
+    Mx += M*cosbeta[n];
+    My += M*sinbeta[n];
+    }
+    
+    rotate(p,Mx,My);
+    return true;
 }

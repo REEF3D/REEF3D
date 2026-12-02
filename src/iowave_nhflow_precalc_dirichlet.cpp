@@ -32,6 +32,23 @@ void iowave::nhflow_precalc_dirichlet(lexer *p, fdm_nhf *d, ghostcell *pgc)
         
         p->wavetime = p->simtime;
         
+        // B 533 (A 515 2): the flux over the actual depth brings the mean mass flux M of the waves in; the
+        // return current -M / h (ramped like M, with the square of the ramp) takes it out again, so the edge
+        // brings no net water and keeps the slow modulation of the wave flux (bound long waves)
+        double umx=0.0, umy=0.0;
+        if(p->B533==1)
+        {
+            double Mx, My;
+            const bool ok = wave_mass_flux(p,Mx,My);
+            
+            if(!ok && p->mpirank==0 && p->count==0)
+            cout<<"iowave: B 533: the wave type gives no mean mass flux, none taken out"<<endl;
+            
+            const double r = ramp(p);
+            umx = r*Mx;
+            umy = r*My;
+        }
+        
         for(n=0;n<p->gcslin_count;n++)
         {
         i=p->gcslin[n][0];
@@ -109,6 +126,10 @@ void iowave::nhflow_precalc_dirichlet(lexer *p, fdm_nhf *d, ghostcell *pgc)
         // U
         uval[count] = wave_u(p,pgc,x,y,z) + p->Ui;
         
+        // B 533: minus the return current of the waves' mass flux
+        if(p->B533==1 && p->A515==2)
+        uval[count] -= umx/MAX(d->depth(i,j),1.0e-6);
+        
         // moving paddle: 2nd-order Taylor terms of the paddle BC (B119)
         if(p->B119==1 && (p->B92==21 || p->B92==22 || p->B92==23))
         uval[count] += wave_paddle_Q(p,pgc,z);
@@ -116,6 +137,10 @@ void iowave::nhflow_precalc_dirichlet(lexer *p, fdm_nhf *d, ghostcell *pgc)
         
         // V
         vval[count] = wave_v(p,pgc,x,y,z);
+        
+        if(p->B533==1 && p->A515==2)
+        vval[count] -= umy/MAX(d->depth(i,j),1.0e-6);
+        
         VHval[count] = (etaval + d->depth(i,j))*vval[count];
         
         // W

@@ -301,6 +301,20 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
             seedc = true;
         }
         
+        // A 577 (A 550 4, 5): a new event starts only in a column seeded by the crest tracking (B > A 359) whose front
+        // face is steeper than A 577 deg; the columns without seed continue events, they start none. The viscosity of
+        // an event that starts at B > A 359 (or at deta/dt > A 554 c) acts on the crest while it overturns: even
+        // 0.1-0.3 m^2/s (A 504 0.4) stopped the steepening within 0.3 s, and the front never got steeper than 30-45 deg
+        // (GangWang: H 0.85 m, T 3.25 s from 2.15 m up a 1:10 slope onto a 1.0 m shelf, B > 0.85 at 23.5-24 m, the front
+        // of the run without breaking model vertical at 26.5 m, 2-3 H_b later, the plunge distance)
+        bool canstart = true;
+        
+        if(seeded && p->A577>0.0 && age<=0.0)
+        {
+            const double grad = sqrt(d->Ex(i,j)*d->Ex(i,j) + (p->j_dir==1 ? d->Ey(i,j)*d->Ey(i,j) : 0.0));
+            canstart = seedc && grad>tan(p->A577*PI/180.0);
+        }
+        
         // length of the wave: h (A 550 3), tanh(k h)/k (A 550 4, deep water 1/k); c = sqrt(g L_k)
         const double Lk = (seeded && kw>0.0) ? tanh(kw*h)/kw : h;
         const double c = sqrt(g*Lk);
@@ -353,7 +367,7 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
             return age + p->dt < p->S138*hb/c;
         };
         
-            if(et>ets && ets>0.0)
+            if(canstart && et>ets && ets>0.0)
             {
             const double B = (et>=2.0*ets) ? 1.0 : et/ets - 1.0;
             
@@ -387,7 +401,7 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
             // A 550 4: the event of a seeded column ages also below the threshold, so the threshold relaxes from
             // eta_t^I at the onset of the crest and the viscosity grows continuously over T*
             else
-            if(seedc)
+            if(seedc && canstart)
             {
             brkage(i,j) = age + p->dt;
             brkk(i,j) = kw;
@@ -463,6 +477,8 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
     
     SLICELOOP4
     d->breaking(i,j) = brkflag(i,j);
+    
+    vb_limit(p,d,WL);
     
     swash_taper(p,d,WL);
     
@@ -640,6 +656,32 @@ void nhflow_breaking::plunge(lexer *p, fdm_nhf *d, int ii, int jj, double age, d
     }
     
     i=i0; j=j0;
+}
+
+// A 582 1: no breaking viscosity where the surface rises (deta/dt > 0: the front face and the trough ahead). The front
+// stays the bore of the shock-capturing scheme, which dissipates it; the viscosity sits on the crest and the back face,
+// where it damps the grid-scale crests of the roller (10 layers without breaking model: crests up to 1.4 m on a 1 m
+// shelf behind the bore front). On the front face the viscosity smoothed the front (A 550 4, A 504 0.4, A 579 0.03:
+// 45 deg instead of 78 deg on the shelf, GangWang).
+// A 579 > 0: vb <= A 579 h sqrt(g h), the scale of the turbulent viscosity in the surf zone (0.01-0.03). The viscosity
+// of Kennedy et al. (2000), delta_b^2 h deta/dt, belongs to the wide fronts of a Boussinesq model; on the resolved front
+// of NHFLOW deta/dt grows with the steepness (79 deg: about 5 c) and so does the viscosity (up to 20 m^2/s).
+// A bore dissipates by its jump: the viscosity only sets the width of the front.
+void nhflow_breaking::vb_limit(lexer *p, fdm_nhf *d, slice &WL)
+{
+    const double g = fabs(p->W22);
+    
+    if(p->A582==1)
+    SLICELOOP4
+    if(d->detadt(i,j)>0.0)
+    d->vb(i,j) = 0.0;
+    
+    if(p->A579>0.0)
+    SLICELOOP4
+    {
+    const double hh = MAX(WL(i,j),0.0);
+    d->vb(i,j) = MIN(d->vb(i,j), p->A579*hh*sqrt(g*hh));
+    }
 }
 
 // A 553: no breaking viscosity in thin water, h < A 553, linear to the full value at 2 A 553 (as S 132 for the

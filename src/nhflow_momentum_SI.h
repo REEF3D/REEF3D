@@ -337,6 +337,7 @@ private:
     solver2D* new_solver2D(lexer*, ghostcell*);
     void advection(lexer*, fdm_nhf*, ghostcell*, nhflow_reconstruct*);
     void si_corrector(lexer*, fdm_nhf*, ghostcell*);
+    void omega_step(lexer*, fdm_nhf*, ghostcell*);   // tl2: omega from the transport of the estimate pass
     void advection_bcg(lexer*, fdm_nhf*, ghostcell*, double*, double*, double*);
     std::vector<double> bcgF;     // advection_bcg: the half-step field f + dt/2 S (full layout)
     void hdiffusion(lexer*, fdm_nhf*, ghostcell*);

@@ -954,11 +954,11 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `nhflow_2d_b89_linear_fallback` | 1 | `nhflow_2d_two_sources` (linear) with B 89 1: falls back to B 89 0 with a message, bitwise as `nhflow_2d_two_sources` |
 | `nhflow_2d_irregular_2nd_a` | 1 | NHFLOW 2D, 2nd-order irregular waves A (B 92 32, 32 components) in the relaxation zone: cached-point evaluation of the pair terms (`wave_lib_irregular_2nd_cache.h`) |
 | `nhflow_2d_irregular_2nd_b` | 1 | as above with 2nd-order irregular waves B (B 92 33) |
-| `nhflow_2d_irregular_2nd_b_setdown` | 1 | 2nd-order waves B with B 98 4, B 99 3, B 532 1 and B 531 1 (1200 steps): NHFLOW mean set-down with the beach relative to the theory, A 515 2 set by B 531 |
+| `nhflow_2d_irregular_2nd_b_setdown` | 1 | 2nd-order waves B with B 98 4, B 99 3, B 532 1 and B 537 1 (1200 steps): NHFLOW mean set-down with the beach relative to the theory, A 515 2 set by B 537 |
 | `nhflow_2d_irregular_2nd_b_massflux` | 1 | 2nd-order waves B with B 98 4, B 99 3, A 515 2 and B 533 1 (300 steps): the mean mass flux of the components taken out at the generating edge |
 | `nhflow_3d_irregular_2nd_dir` | 2 | `nhflow_3d_irregular_decomp` with directional 2nd-order irregular waves A and B 89 0 |
 | `fnpf_2d_irregular_2nd_b` | 1 | FNPF 2D, 2nd-order irregular waves B (B 92 33): cached potential (`wave_fi_c`) and eta of the pair terms |
-| `fnpf_2d_irregular_2nd_b_setdown` | 1 | `fnpf_2d_irregular_2nd_b` with B 531 1: mean set-down and return current of zero mass flux in the 2nd-order target (FNPF, or NHFLOW / SFLOW with B 532 1) |
+| `fnpf_2d_irregular_2nd_b_setdown` | 1 | `fnpf_2d_irregular_2nd_b` with B 537 1: mean set-down and return current of zero mass flux in the 2nd-order target (FNPF, or NHFLOW / SFLOW with B 532 1) |
 | `fnpf_2d_irregular_2nd_b_deep` | 1 | `fnpf_2d_irregular_decomp` (600 m, Hs 5 m) with 2nd-order irregular waves B and B 89 0: the corrected second-order theory in deep water (the former coefficients stopped with a HYPRE breakdown) |
 | `nhflow_3d_two_edges_irregular_b89` | 2 | `nhflow_3d_two_edges` with irregular waves and B 89 1: zone sources (B 524) with decomposed precalc |
 | `fnpf_3d_two_edges_irregular_b89` | 2 | as above for FNPF |
@@ -999,7 +999,7 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `nhflow_2d_irregular_2nd_lowrank` | 1 | `nhflow_2d_irregular_2nd_a` with 128 components: the pair sums of the direction from low-rank expansions of their coefficients (`lr_build`, `lr_kin`, `lr_eta` in `wave_lib_irregular_2nd_cache.h`) |
 | `fnpf_2d_irregular_2nd_b_lowrank` | 1 | `fnpf_2d_irregular_2nd_b` with 128 components: eta and the potential of the sum terms low-rank, the potential of the difference terms direct |
 | `fnpf_2d_irregular_2nd_b_twoband_lowrank` | 1 | `fnpf_2d_irregular_2nd_b_twoband` with 128 components: B 98 7 / B 99 7 against the low-rank bound-wave target |
-| `fnpf_2d_irregular_2nd_b_twoband_theory` | 1 | `fnpf_2d_irregular_2nd_b_twoband` with B 532 1 and B 531 1 (2400 steps): the two-band beach absorbs the deviation from the 2nd-order waves at x+ |
+| `fnpf_2d_irregular_2nd_b_twoband_theory` | 1 | `fnpf_2d_irregular_2nd_b_twoband` with B 532 1 and B 537 1 (2400 steps): the two-band beach absorbs the deviation from the 2nd-order waves at x+ |
 | `nhflow_2d_irregular_2nd_combined_lowrank` | 1 | `nhflow_2d_irregular_2nd_lowrank` with B 98 6 / B 99 6: the low-rank target in the zone-column relaxation and at the generation edge |
 | `nhflow_3d_irregular_2nd_rows` | 2 | NHFLOW 3D, long-crested 2nd-order irregular waves A (128 components) along x: the cells across the crests share their phases, eta once per row, u, v, w from the Chebyshev tables in z of the row (`wave_lib_zgroup.h`) |
 | `nhflow_3d_irregular_rows` | 2 | `nhflow_3d_irregular_2nd_rows` with 1st-order irregular waves (64 components): groups and tables in z in `wave_lib_irregular_1st` |

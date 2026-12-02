@@ -237,7 +237,7 @@ void control::ini_default()
     A521=0;		// int wetdry/forcing flux 
     A524=2;      // int sigma gradients
     A526=1.1;    // double direct forcing factor
-    A527=0;      // int NHFLOW WENO5 nonlinear weights (A514 4,5): 0 WENO-JS, 1 WENO-Z (default), 2 TENO5
+    A527=0;      // int NHFLOW WENO5 nonlinear weights (A514 4,5): 0 WENO-JS (default), 1 WENO-Z, 2 TENO5
     A528=1.0e-5; // double NHFLOW TENO5 cutoff C_T (A527 2)
     A529=0;      // int NHFLOW Poisson sigma cross terms: 0 explicit (P of the last solve), 1 implicit in the matrix, 15-point (2D: 9-point) operator in REEFMG's BiCGStab (N 10 1 only)
     A530=0;      // int NHFLOW Poisson sigma cross terms in porous cells (POR < 1): 0 off, 1 on
@@ -342,7 +342,10 @@ void control::ini_default()
     A576_s=0.5;  // double Jeffreys sheltering coefficient
     A576_sc=0.3; // double Jeffreys critical slope
     A576_c=0.0;  // double Jeffreys wave phase speed, <=0: use wave generation celerity
+    A577=0.0;    // double NHFLOW breaking A 550 4/5: an event starts only in a column seeded by the crest tracking (B > A 359) whose front face is steeper than A 577 deg (the front of the overturning crest), 0 off
     A578=4;      // int low-pass filter passes on the wind forcing slope
+    A579=0.0;    // double NHFLOW breaking A 550 3/4/5: breaking viscosity at most A 579 h sqrt(g h) (the scale of the surf-zone turbulence, 0.01-0.03), 0 off
+    A582=0;      // int NHFLOW breaking A 550 3/4/5: 1 no breaking viscosity where the surface rises (deta/dt > 0, the front face and the trough ahead), 0 off
     A580=0;      // int DIVEMesh solids (S): 0 bed level, 1 immersed solids (direct forcing)
     
     A581=0;      // int solid box
@@ -583,6 +586,9 @@ void control::ini_default()
     B528=0.0;      // double iowave: reference period of the two-band absorption B 98 7 / B 99 7 (0: peak period of the B 92 wave)
     B534_d=B534_dx=B534_fl=B534_fh=0.0;   // double iowave: SIRW absorption at x- (B 98 8), 0: automatic from the reference period
     B535_d=B535_dx=B535_fl=B535_fh=0.0;   // double iowave: SIRW absorption at x+ (B 99 8), 0: automatic from the reference period
+    B537=0;        // int iowave: mean set-down and return current of the 2nd-order irregular waves (FNPF, or with B 532 1)
+    B532=0;        // int iowave: active beach relative to the wave theory at x+
+    B533=0;        // int iowave: NHFLOW generating edge without the mean wave mass flux (A 515 2)
     B536=0;        // int iowave NHFLOW: wavemaker absorption target, 0 shallow water (legacy), 1 linear paddle theory
     B531=0;        // int iowave NHFLOW: 1 start with the background current (B 510-514, B 523) in the whole domain (ship frame: the hull fixed in surge, the water passing it), 0 at rest
     B110=0;        // int read wave generation  origin
@@ -1239,6 +1245,7 @@ void control::ini_default()
     E30=1.0;            // double NHFLOW: relaxation time of the particle porosity [s] (E 28), 0 instantaneous
     E32=0;              // int unresolved: shear lift, 0 off, 1 Saffman-Mei (fluid vorticity at the centroid), 2 bed grains (velocity difference over the grain, E 34)
     E33=0;              // int unresolved: rotational lift (Magnus, Oesterle & Bui Dinh), 0 off, 1 on
+    E35=0;              // int restitution in water: 0 off (dry value), 1 e = e_dry exp(-35/St) with the Stokes number of the impact (Legendre et al. 2005)
     E34=0.2;            // double unresolved: lift coefficient of the bed-grain lift (E 32 2)
 
     // Particles

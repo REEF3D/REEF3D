@@ -921,12 +921,58 @@ void nhflow_momentum_SI::si_corrector(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     player_loop(p,lsi,lsj,lso,lrng,[&](size_t q){ Qx[q] = Qxn[q]; Qy[q] = Qyn[q]; });
 
+    // tl2: omega of the column operator from the transport of this step (the estimate pass), as finish() computes it
+    // from the transport at the end of the step, instead of omega of the step before extrapolated to t^{n+1/2}
+    // (nh_begin; the estimate pass keeps that). The extrapolation was the last first-order term of the propagation of
+    // steep waves: Stokes-5 kh 3, H/L 0.066, 4 layers, lost 2.5 % (C 2) / 2.1 % (C 1) / 1.2 % (C 0.5) of its height
+    // over 22 L with it, 1.2 / 1.1 / 1.2 % with omega of the step (the rest does not depend on dt)
+    if(tl2)
+    omega_step(p,d,pgc);
+
     for(i=p->imin; i<p->imin+p->imax; ++i)
     for(j=p->jmin; j<p->jmin+p->jmax; ++j)
     {
     qx(i,j) = qxn(i,j);
     qy(i,j) = qyn(i,j);
     }
+}
+
+void nhflow_momentum_SI::omega_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    // omega from the layer transport of the step (Tx, Ty of the estimate pass) and the change of the water level that
+    // transport gives (as eta_update, without the clipping at WL = 0 and without the damping of the relaxation zones,
+    // as finish()); deta/dt of the step before kept
+    SLICELOOP4
+    {
+    double s=0.0;
+
+    for(k=0;k<p->knoz;++k)
+    s += p->DZN[KP]*layer_div_p(p,Tx,Ty);
+
+    double w = -p->dt*s;
+
+    if(mass_source)
+    w += p->dt*wsrc(i,j);
+
+    // VRANS: the storage n_s
+    if(vr)
+    w /= d->PORS(i,j);
+
+    tS(i,j) = d->detadt(i,j);
+    d->detadt(i,j) = w/p->dt;
+    }
+
+    lget(p,Tx,d->FEx);
+    lget(p,Ty,d->FEy);
+
+    omega_update(p,d,pgc,d->WL,d->U,d->V,d->W);
+
+    // VRANS: omega with the porosity of the volume the moving layer interfaces sweep
+    if(vr)
+    vr_omega(p,d,pgc);
+
+    SLICELOOP4
+    d->detadt(i,j) = tS(i,j);
 }
 
 // tracers of one grid (the multi-block grid: nhflow_amr::si_tracer): the substeps with the partition

@@ -113,8 +113,8 @@ public:
     int A561;
     double A562_cs,A562_nub,A563;
     int A559;
-    int A570,A573,A574,A578,A580;
-    double A568,A571_u,A571_dir,A575,A576_s,A576_sc,A576_c;
+    int A570,A573,A574,A578,A580,A582;
+    double A568,A571_u,A571_dir,A575,A576_s,A576_sc,A576_c,A577,A579;
     int A572;
     double A572_xs,A572_xe,A572_ys,A572_ye;
     int A581;
@@ -215,6 +215,9 @@ public:
     double B528;        // iowave: reference (peak) period [s] of the two-band absorption B 98 7 / B 99 7 (0: Tp of the B 92 wave)
     double B534_d,B534_dx,B534_fl,B534_fh;   // iowave: SIRW absorption at x- (B 98 8): gauge distance, spacing, band [Hz] (0: from B 528)
     double B535_d,B535_dx,B535_fl,B535_fh;   // iowave: SIRW absorption at x+ (B 99 8): gauge distance, spacing, band [Hz] (0: from B 528)
+    int B537;           // iowave: mean set-down -sum a^2 k / (2 sinh 2kh) and return current of the 2nd-order irregular waves, 0 off, 1 on (FNPF, or with B 532 1)
+    int B532;           // iowave: active beach x+ (B 99 3 / 4 / 7) absorbs the deviation from the wave theory instead of from still water, 0 off, 1 on
+    int B533;           // iowave: NHFLOW generating edge with A 515 2 without the mean mass flux of the waves (return current), 0 off, 1 on
     int B536;           // iowave NHFLOW: active absorption target of the piston wavemaker, 0 shallow water (legacy), 1 linear paddle theory
     int B531;           // iowave NHFLOW: 1 start with the background current of the zones (B 510-514, B 523) in the whole domain
     int *B515_id; double *B515_x0,*B515_y0,*B515_href;
@@ -563,7 +566,7 @@ public:
     double *P352_x,*P352_y;
 
     // DEM
-    int E10,E11,E13,E16,E21,E22,E26,E27,E28,E29,E32,E33;
+    int E10,E11,E13,E16,E21,E22,E26,E27,E28,E29,E32,E33,E35;
     double E12,E14,E15,E17,E18,E19,E20,E23,E24,E25,E30,E34;
 
     // REEF3D::HYDRO, SFLOW (A 10 2): rain-on-grid, point sources, evaporation, infiltration, roughness raster

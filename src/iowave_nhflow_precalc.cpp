@@ -50,6 +50,17 @@ void iowave::wavegen_precalc_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     if(p->B89==1)
     {
+        // waves on the background (B 530): the spatial parts again with the k of this step, every
+        // B 530 N steps (when nhflow_wave_background sets a new target), at the current levels of the cells
+        if(p->B530>0 && p->count>0 && p->count%(p->B530_N>1 ? p->B530_N : 1)==0)
+        {
+            if(p->B98==2)
+            nhflow_wavegen_precalc_decomp_space(p,pgc);
+            
+            if(p->B98==3 || p->B98==4)
+            nhflow_wavegen_precalc_decomp_space_dirichlet(p,pgc);
+        }
+        
         if(p->B98==2)
         {
         nhflow_wavegen_precalc_decomp_time(p,pgc);

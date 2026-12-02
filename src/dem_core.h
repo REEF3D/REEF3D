@@ -61,6 +61,8 @@ struct dem_material
     double rho = 2650.0;
     double friction = 0.5;
     double restitution = 0.3;
+    double rolling = 0.0;       // rolling friction mu_r: moment up to mu_r r_eff P_n against rolling
+    double twisting = 0.0;      // twisting friction mu_t: moment up to mu_t r_eff P_n about the normal
 };
 
 class dem_shape
@@ -104,6 +106,9 @@ public:
     double deq = 0.0;                   // volume equivalent diameter
     double sphericity = 1.0;
     dem_vec inertia_unit = dem_vec::Zero();  // principal moments per unit density
+    // STL: rotation from the principal (body) frame to the frame of the file, x_file - centroid = frame x_body.
+    // A particle placed with the rotation R_user has R = R_user frame, so that zero angles show it as in the file
+    dem_mat frame = dem_mat::Identity();
 
     // surface nodes (body frame) used for level-set contacts
     vector<dem_vec> nodes;
@@ -238,6 +243,10 @@ struct dem_contact
     bool speculative = false;
     bool keep = false;          // not removed by the manifold reduction (support points)
     int idle = 0;               // sweeps in a row without impulse (solver)
+    // rolling and twisting friction: angular impulse (n,t1,t2) on the relative angular velocity,
+    // bounded by rt P_n about the normal and rr P_n in the tangent plane (rr = mu_r r_eff, rt = mu_t r_eff)
+    dem_vec M = dem_vec::Zero();
+    double rr = 0.0, rt = 0.0, reff = 0.0;
 };
 
 struct dem_plane
@@ -319,6 +328,13 @@ public:
     int idleskip = 8;           // contacts without impulse are visited in every n-th sweep only (0: in all)
 
     // statistics of the last step
+    // restitution in water (E 35): e = e_dry exp(-35/St), St = m* u_n/(6 pi mu r*^2) with the reduced
+    // mass (added mass coefficient wetrest_ca) and reduced radius of the pair and the fluid at the
+    // particles (dem_cpl::rhof, nuf, fluidcount); for a sphere on a wall St = (rho_p + C_a rho_f) d u_n/(9 mu)
+    bool wetrest = false;
+    double wetrest_ca = 0.5;
+    double wet_restitution(const dem_contact &C, double un) const;
+    int broadphase = 1;            // 0: all pairs are tested (reference for the test of the broad phase)
     int ncontacts = 0;
     int iterations = 0;
     double residual = 0.0;
@@ -355,6 +371,18 @@ private:
             B.w -= B.invI*(C.rb.cross(Pw));
         }
     }
+    // angular impulse Mw on a, -Mw on b (rolling and twisting friction)
+    inline void apply_moment(const dem_contact &C, const dem_vec &Mw)
+    {
+        dem_body &A = bodies[C.a];
+        A.w += A.invI*Mw;
+        if(C.b>=0)
+        {
+            dem_body &B = bodies[C.b];
+            B.w -= B.invI*Mw;
+        }
+    }
+    double sweep_rolling(dem_contact &C);
     void apply_pseudo(int c, double Pn);
     double sweep(const vector<int> &idx, bool reverse, bool full=true);
     double sweep_pseudo(const vector<int> &idx, bool reverse);
@@ -377,6 +405,7 @@ private:
     const dem_hooks *hk = nullptr;
     unordered_map<uint64_t,dem_vec> cacheP;     // world impulse of last step
     unordered_map<uint64_t,double> cacheU;      // approach velocity of speculative contacts
+    unordered_map<uint64_t,dem_vec> cacheM;     // world angular impulse of last step (rolling, twisting)
 };
 
 #endif

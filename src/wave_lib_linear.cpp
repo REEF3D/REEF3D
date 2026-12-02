@@ -145,3 +145,12 @@ void wave_lib_linear::wave_comp_set(int n, double k, double sigma, double af)
     waf = af;
     wa = wa0*af;
 }
+
+// B 533: mean mass flux of the wave, g a^2 k / (2 sigma)
+bool wave_lib_linear::wave_mass_flux(lexer *p, double &Mx, double &My)
+{
+    const double M = wsig>0.0 ? 9.81*wa*wa*wk/(2.0*wsig) : 0.0;
+    Mx = cosgamma*M;
+    My = singamma*M;
+    return true;
+}

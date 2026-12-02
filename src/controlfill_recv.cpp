@@ -762,7 +762,13 @@ void control::ctrlrecv()
     dd++;
     A576_c = dctrl[dd];
     dd++;
+    A577 = dctrl[dd];
+    dd++;
     A578 = ictrl[ii];
+    ii++;
+    A579 = dctrl[dd];
+    dd++;
+    A582 = ictrl[ii];
     ii++;
     A580 = ictrl[ii];
     ii++;
@@ -1262,6 +1268,12 @@ void control::ctrlrecv()
     B536 = ictrl[ii];
     ii++;
     B531 = ictrl[ii];
+    ii++;
+    B537 = ictrl[ii];
+    ii++;
+    B532 = ictrl[ii];
+    ii++;
+    B533 = ictrl[ii];
     ii++;
     B110 = ictrl[ii];
     ii++;
@@ -2474,6 +2486,8 @@ void control::ctrlrecv()
     E32 = ictrl[ii];
     ii++;
     E33 = ictrl[ii];
+    ii++;
+    E35 = ictrl[ii];
     ii++;
     E23 = dctrl[dd];
     dd++;

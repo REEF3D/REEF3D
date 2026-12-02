@@ -300,6 +300,8 @@ void dem_core::prepare(double dt)
             // active: Newton impact law plus penetration stabilisation
             C.speculative = false;
             C.target = (C.e>0.0 && uimp<-vrest) ? -C.e*uimp : -std::max(C.gap,0.0)/dt;
+            if(wetrest && C.e>0.0 && uimp<-vrest)
+            C.target = -C.e*wet_restitution(C,-uimp)*uimp;
 
             // penetration is removed by split impulses, which change positions but not velocities
             C.stab = std::min(beta*std::max(0.0,-(C.gap+slop))/dt, vstab_max);
@@ -332,6 +334,40 @@ void dem_core::prepare(double dt)
             }
             C.P = Pl;
             apply(c,C.n*Pl(0) + C.t1*Pl(1) + C.t2*Pl(2));
+        }
+
+        // rolling and twisting friction: mean of the two materials as for the friction, the reduced
+        // radius of the two particles from their volume-equivalent diameters
+        const dem_material &MA = mats[A.mat];
+        const dem_material &MB = C.b>=0 ? mats[bodies[C.b].mat] : wallmat;
+        C.M.setZero();
+        C.rr = C.rt = 0.0;
+        if(MA.rolling+MB.rolling>0.0 || MA.twisting+MB.twisting>0.0)
+        {
+            double r = 0.5*shapes[A.shape].deq;
+            if(C.b>=0)
+            {
+                double rb = 0.5*shapes[bodies[C.b].shape].deq;
+                r = r*rb/(r+rb);
+            }
+            C.reff = r;
+            C.rr = 0.5*(MA.rolling + MB.rolling)*r;
+            C.rt = 0.5*(MA.twisting + MB.twisting)*r;
+
+            auto itm = cacheM.find(C.key);
+            if(itm!=cacheM.end() && C.P(0)>0.0)
+            {
+                dem_vec Ml = Cm*(warmstart*itm->second);
+                Ml(0) = std::max(-C.rt*C.P(0),std::min(C.rt*C.P(0),Ml(0)));
+                double mt = sqrt(Ml(1)*Ml(1)+Ml(2)*Ml(2));
+                if(mt > C.rr*C.P(0))
+                {
+                    Ml(1) *= mt>0.0 ? C.rr*C.P(0)/mt : 0.0;
+                    Ml(2) *= mt>0.0 ? C.rr*C.P(0)/mt : 0.0;
+                }
+                C.M = Ml;
+                apply_moment(C,C.n*Ml(0) + C.t1*Ml(1) + C.t2*Ml(2));
+            }
         }
     }
 
@@ -405,9 +441,114 @@ double dem_core::sweep(const vector<int> &idx, bool reverse, bool full)
         C.P(2) = Ptn(1);
 
         res = std::max(res, fabs(dPn)*Wnn + dPt.norm()*std::max(Wt(0,0),Wt(1,1)));
+
+        if(C.rr>0.0 || C.rt>0.0)
+        res = std::max(res, sweep_rolling(C));
     }
         s0 = e0;
     }
+    return res;
+}
+
+// restitution in water: the factor on the dry coefficient for an impact with the normal velocity un.
+// The fluid between the surfaces is squeezed out before the impact and takes energy; the rebound
+// depends on the Stokes number of the impact only (Gondret et al. 2002), with the fit
+// e/e_dry = exp(-35/St) of Legendre et al. (2005). A particle without fluid around it (fluidcount 0)
+// counts as dry; in air the Stokes number is large and the factor is 1.
+double dem_core::wet_restitution(const dem_contact &C, double un) const
+{
+    double minv = 0.0, rinv = 0.0, mu = 0.0;
+    int nf = 0;
+
+    auto side = [&](const dem_body &B)
+    {
+        const dem_shape &S = shapes[B.shape];
+        bool wet = B.cpl.fluidcount>0 && B.cpl.rhof>0.0;
+        if(wet)
+        {
+            mu += B.cpl.rhof*B.cpl.nuf;
+            ++nf;
+        }
+        rinv += 2.0/S.deq;
+        if(B.active && !B.fixed)
+        minv += 1.0/(B.m + (wet ? wetrest_ca*B.cpl.rhof*S.volume : 0.0));
+    };
+
+    side(bodies[C.a]);
+    if(C.b>=0)
+    side(bodies[C.b]);
+
+    if(nf==0 || minv<=0.0)
+    return 1.0;
+    mu /= double(nf);
+    if(mu<=0.0)
+    return 1.0;
+
+    double St = un/(minv*6.0*3.14159265358979323846*mu)*rinv*rinv;
+    return St>1.0e-10 ? exp(-35.0/St) : 0.0;
+}
+
+// rolling and twisting friction of one contact, after its normal and friction rows: the relative
+// angular velocity is brought towards zero by an angular impulse, about the normal within
+// +-rt P_n (twisting) and in the tangent plane within the disc of radius rr P_n (rolling). Returns the
+// change as a velocity at the distance reff.
+double dem_core::sweep_rolling(dem_contact &C)
+{
+    const dem_body &A = bodies[C.a];
+    dem_mat J = A.invI;
+    if(C.b>=0)
+    J += bodies[C.b].invI;
+
+    auto wrel = [&]() -> dem_vec
+    {
+        dem_vec w = A.w;
+        if(C.b>=0)
+        w -= bodies[C.b].w;
+        return w;
+    };
+
+    double res = 0.0;
+    double Pn = C.P(0);
+
+    // twisting
+    if(C.rt>0.0 || C.M(0)!=0.0)
+    {
+        double Wn = C.n.dot(J*C.n);
+        if(Wn>1.0e-20)
+        {
+            double lim = C.rt*Pn;
+            double Mn = std::max(-lim,std::min(lim, C.M(0) - sor*C.n.dot(wrel())/Wn));
+            double dM = Mn - C.M(0);
+            if(dM!=0.0)
+            apply_moment(C,C.n*dM);
+            C.M(0) = Mn;
+            res = std::max(res,fabs(dM)*Wn*C.reff);
+        }
+    }
+
+    // rolling
+    if(C.rr>0.0 || C.M(1)!=0.0 || C.M(2)!=0.0)
+    {
+        double W1 = C.t1.dot(J*C.t1), W2 = C.t2.dot(J*C.t2);
+        double Wr = std::max(W1,W2);
+        if(Wr>1.0e-20)
+        {
+            dem_vec w = wrel();
+            Eigen::Vector2d Mt = C.M.tail<2>();
+            Eigen::Vector2d Mtn = Mt - sor*Eigen::Vector2d(C.t1.dot(w),C.t2.dot(w))/Wr;
+            double mt = Mtn.norm();
+            double lim = C.rr*Pn;
+            if(mt>lim && mt>0.0)
+            Mtn *= lim/mt;
+            Eigen::Vector2d dM = Mtn - Mt;
+            if(dM(0)!=0.0 || dM(1)!=0.0)
+            apply_moment(C,C.t1*dM(0) + C.t2*dM(1));
+            C.M(1) = Mtn(0);
+            C.M(2) = Mtn(1);
+            res = std::max(res,dM.norm()*Wr*C.reff);
+        }
+    }
+
     return res;
 }
 
@@ -614,8 +755,12 @@ void dem_core::integrate(double dt)
     // impulse cache for warm starting, approach velocity of binding speculative contacts
     cacheP.clear();
     cacheU.clear();
+    cacheM.clear();
     for(auto &C : contacts)
     {
+        if(C.M(0)!=0.0 || C.M(1)!=0.0 || C.M(2)!=0.0)
+        cacheM[C.key] = C.n*C.M(0) + C.t1*C.M(1) + C.t2*C.M(2);
+
         if(C.P(0)>0.0)
         cacheP[C.key] = C.n*C.P(0) + C.t1*C.P(1) + C.t2*C.P(2);
 
@@ -670,6 +815,21 @@ void dem_core::cache_state(vector<double> &v) const
         v.push_back(double(k>>32)); v.push_back(double(k&0xffffffffULL));
         v.push_back(cacheU.at(k));
     }
+
+    // angular impulses of the rolling and twisting friction: only if there are any, so that the
+    // checkpoint of a run without them is unchanged
+    if(cacheM.empty())
+    return;
+    vector<uint64_t> km;
+    for(const auto &e : cacheM) km.push_back(e.first);
+    std::sort(km.begin(),km.end());
+    v.push_back(double(km.size()));
+    for(uint64_t k : km)
+    {
+        const dem_vec &M = cacheM.at(k);
+        v.push_back(double(k>>32)); v.push_back(double(k&0xffffffffULL));
+        v.push_back(M(0)); v.push_back(M(1)); v.push_back(M(2));
+    }
 }
 
 void dem_core::cache_restore(const vector<double> &v, size_t &pos)
@@ -689,5 +849,15 @@ void dem_core::cache_restore(const vector<double> &v, size_t &pos)
     {
         const uint64_t k = key();
         cacheU[k] = v[pos++];
+    }
+    cacheM.clear();
+    if(pos>=v.size())
+    return;
+    const size_t nm = size_t(v[pos++]);
+    for(size_t n=0; n<nm; ++n)
+    {
+        const uint64_t k = key();
+        cacheM[k] = dem_vec(v[pos],v[pos+1],v[pos+2]);
+        pos += 3;
     }
 }

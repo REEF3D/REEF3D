@@ -79,6 +79,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     liftmodel = p->E32;
     magnus = p->E33;
     liftcoef = p->E34;
+    core.wetrest = p->E35==1;
     {
         dem_vec g(p->W20,p->W21,p->W22);
         upvec = g.norm()>1.0e-12 ? dem_vec(-g/g.norm()) : dem_vec(dem_vec::UnitZ());
@@ -140,7 +141,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
     map<int,shapespec> shapedef;
     map<int,int> shapeindex, matindex;
     vector<dem_body> bodies;
-    vector<int> bshape, bmat;
+    vector<int> bshape, bmat, brandom;
 
     mt19937 rng(12345);
     uniform_real_distribution<double> uni(0.0,1.0);
@@ -180,11 +181,24 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
             int id;
             dem_material m;
             ss>>id>>m.rho>>m.friction>>m.restitution;
+            // optional: rolling and twisting friction
+            double val;
+            if(ss>>val)
+            m.rolling = val;
+            if(ss>>val)
+            m.twisting = val;
             matindex[id] = core.mats.size();
             core.mats.push_back(m);
         }
         else if(key=="wall_material")
-        ss>>core.wallmat.friction>>core.wallmat.restitution;
+        {
+            ss>>core.wallmat.friction>>core.wallmat.restitution;
+            double val;
+            if(ss>>val)
+            core.wallmat.rolling = val;
+            if(ss>>val)
+            core.wallmat.twisting = val;
+        }
 
         else if(key=="shape")
         {
@@ -246,6 +260,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
             B.q = rotation(rx,ry,rz);
             B.fixed = (key=="fixed");
             bodies.push_back(B);
+            brandom.push_back(0);
             bshape.push_back(sid);
             bmat.push_back(mid);
         }
@@ -269,6 +284,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
                 B.x = x0 + dem_vec(i*dx(0),j*dx(1),k*dx(2));
                 B.q = randrot ? random_rotation() : dem_quat::Identity();
                 bodies.push_back(B);
+                brandom.push_back(randrot ? 1 : 0);
                 bshape.push_back(sid);
                 bmat.push_back(mid);
             }
@@ -331,11 +347,74 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
             pgc->final(true);
         }
         bodies[n].shape = shapeindex[bshape[n]];
+        // STL shapes: the angles of dem.txt turn the particle from its orientation in the file (random
+        // orientations of a block stay as they are)
+        if(core.shapes[bodies[n].shape].type==DEM_MESH && !(n<brandom.size() && brandom[n]))
+        bodies[n].q = (bodies[n].q*dem_quat(core.shapes[bodies[n].shape].frame)).normalized();
         bodies[n].mat = matindex[bmat[n]];
         bodies[n].id = n;
     }
 
     core.bodies = bodies;
+
+    // targets of the contact load output
+    for(auto &B : bodies)
+    if(B.fixed)
+    {
+        fixedslot[B.id] = fixedid.size();
+        fixedid.push_back(B.id);
+        fixedx.push_back(B.x);
+    }
+    cload.assign(6*(core.planes.size()+1+fixedid.size()),0.0);
+}
+
+// impulses of the contacts of the last DEM step on the walls and the fixed particles. The moment is
+// taken about the origin for the walls and about the centroid for a fixed particle. A contact is solved
+// on one rank, so the sum over the ranks (print_contact) has every contact once.
+void dem_f::contact_loads()
+{
+    const int np = core.planes.size();
+
+    auto add = [&](int slot, const dem_vec &P, const dem_vec &M)
+    {
+        for(int k=0; k<3; ++k)
+        {
+            cload[6*slot+k] += P(k);
+            cload[6*slot+3+k] += M(k);
+        }
+    };
+
+    for(auto &C : core.contacts)
+    {
+        if(C.P(0)<=0.0)
+        continue;
+
+        // impulse on body a, angular impulse of the rolling and twisting friction on a
+        dem_vec P = C.n*C.P(0) + C.t1*C.P(1) + C.t2*C.P(2);
+        dem_vec M = C.n*C.M(0) + C.t1*C.M(1) + C.t2*C.M(2);
+
+        if(C.b<0)
+        {
+            int slot = C.b<=-2 ? -2-C.b : np;
+            if(slot<=np)
+            add(slot,-P,-C.x.cross(P)-M);
+            continue;
+        }
+
+        const dem_body &A = core.bodies[C.a], &B = core.bodies[C.b];
+        if(B.fixed)
+        {
+            auto it = fixedslot.find(B.id);
+            if(it!=fixedslot.end())
+            add(np+1+it->second,-P,-(C.x-fixedx[it->second]).cross(P)-M);
+        }
+        if(A.fixed)
+        {
+            auto it = fixedslot.find(A.id);
+            if(it!=fixedslot.end())
+            add(np+1+it->second,P,(C.x-fixedx[it->second]).cross(P)+M);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1105,12 +1184,14 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
 
     nsub = substeps(p,pgc);
     maxiter_used = 0;
+    std::fill(cload.begin(),cload.end(),0.0);
     for(int s=0; s<nsub; ++s)
     {
         if(dist && s>0)
         migrate(p,pgc);
 
         core.step(p->dt/double(nsub),wf,dist ? &hk : nullptr);
+        contact_loads();
         maxiter_used = std::max(maxiter_used,core.iterations);
     }
 
@@ -1297,8 +1378,8 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
 
         // the caches of all pieces (looked up by the key of the contact only)
         vector<double> all;
-        size_t np=0, nu=0;
-        vector<double> cp, cu;
+        size_t np=0, nu=0, nm=0;
+        vector<double> cp, cu, cm;
         for(const vector<double> &v : ckpt_ranks)
         {
             if(v.empty())
@@ -1316,12 +1397,25 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
             np += a;
             const size_t b = size_t(v[pos++]);
             cu.insert(cu.end(),v.begin()+pos,v.begin()+pos+3*b);
+            pos += 3*b;
             nu += b;
+            // rolling and twisting friction (only written if there are any)
+            if(pos<v.size())
+            {
+                const size_t c = size_t(v[pos++]);
+                cm.insert(cm.end(),v.begin()+pos,v.begin()+pos+5*c);
+                nm += c;
+            }
         }
         all.push_back(double(np));
         all.insert(all.end(),cp.begin(),cp.end());
         all.push_back(double(nu));
         all.insert(all.end(),cu.begin(),cu.end());
+        if(nm>0)
+        {
+            all.push_back(double(nm));
+            all.insert(all.end(),cm.begin(),cm.end());
+        }
         size_t pos = 0;
         core.cache_restore(all,pos);
     }

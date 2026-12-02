@@ -157,7 +157,7 @@ double wave_lib_irregular_1st::wave_u_space_sin(lexer *p, double x, double y, do
 {
 	T = sin(ki[n]*(cosbeta[n]*x + sinbeta[n]*y));
 	
-    vel = wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinh(ki[n]*wdt) ) * T * cosbeta[n];
+    vel = wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinhkd[n] ) * T * cosbeta[n];
 
     if(B130v==0)
     vel*=cosgamma;
@@ -169,7 +169,7 @@ double wave_lib_irregular_1st::wave_u_space_cos(lexer *p, double x, double y, do
 {
 	T = cos(ki[qn]*(cosbeta[qn]*x + sinbeta[qn]*y));
 	
-    vel = wi[qn]*Ai[qn]* (cosh(ki[qn]*(wdt+z))/sinh(ki[qn]*wdt) ) * T * cosbeta[qn];
+    vel = wi[qn]*Ai[qn]* (cosh(ki[qn]*(wdt+z))/sinhkd[qn] ) * T * cosbeta[qn];
 
     if(B130v==0)
     vel*=cosgamma;
@@ -214,7 +214,7 @@ double wave_lib_irregular_1st::wave_v_space_sin(lexer *p, double x, double y, do
 {
 	T = sin(ki[n]*(cosbeta[n]*x + sinbeta[n]*y));
 	
-    vel = wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinh(ki[n]*wdt) ) * T * sinbeta[n];
+    vel = wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinhkd[n] ) * T * sinbeta[n];
 	
     if(B130v==0)
     vel*=singamma;
@@ -226,7 +226,7 @@ double wave_lib_irregular_1st::wave_v_space_cos(lexer *p, double x, double y, do
 {
 	T = cos(ki[n]*(cosbeta[n]*x + sinbeta[n]*y));
 	
-    vel = wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinh(ki[n]*wdt) ) * T * sinbeta[n];
+    vel = wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinhkd[n] ) * T * sinbeta[n];
 	
     if(B130v==0)
     vel*=singamma;
@@ -267,7 +267,7 @@ double wave_lib_irregular_1st::wave_w_space_sin(lexer *p, double x, double y, do
 {
 	T = sin(ki[n]*(cosbeta[n]*x + sinbeta[n]*y));
 
-    vel = wi[n]*Ai[n]* (sinh(ki[n]*(wdt+z))/sinh(ki[n]*wdt)) * T;
+    vel = wi[n]*Ai[n]* (sinh(ki[n]*(wdt+z))/sinhkd[n]) * T;
 	
     return vel;
 }
@@ -276,7 +276,7 @@ double wave_lib_irregular_1st::wave_w_space_cos(lexer *p, double x, double y, do
 {
 	T = cos(ki[n]*(cosbeta[n]*x + sinbeta[n]*y));
 
-    vel = wi[n]*Ai[n]* (sinh(ki[n]*(wdt+z))/sinh(ki[n]*wdt)) * T;
+    vel = wi[n]*Ai[n]* (sinh(ki[n]*(wdt+z))/sinhkd[n]) * T;
 	
     return vel;
 }
@@ -375,7 +375,7 @@ double wave_lib_irregular_1st::wave_fi_space_sin(lexer *p, double x, double y, d
 {
 	T = sin(ki[n]*(cosbeta[n]*x + sinbeta[n]*y));
 	
-    fi = ((wi[n]*Ai[n])/ki[n])*(cosh(ki[n]*(wdt+z))/sinh(ki[n]*wdt) ) * T;
+    fi = ((wi[n]*Ai[n])/ki[n])*(cosh(ki[n]*(wdt+z))/sinhkd[n] ) * T;
     
     return fi;
 }
@@ -384,7 +384,7 @@ double wave_lib_irregular_1st::wave_fi_space_cos(lexer *p, double x, double y, d
 {
     T = cos(ki[n]*(cosbeta[n]*x + sinbeta[n]*y));
 	
-    fi = ((wi[n]*Ai[n])/ki[n])*(cosh(ki[n]*(wdt+z))/sinh(ki[n]*wdt) ) * T;
+    fi = ((wi[n]*Ai[n])/ki[n])*(cosh(ki[n]*(wdt+z))/sinhkd[n] ) * T;
     
     return fi;
 }
@@ -859,4 +859,26 @@ void wave_lib_irregular_1st::wave_comp_update()
     
     zg.kz = uKmax;
     zg.invalidate();
+}
+
+// B 533: mean mass flux of the components, sum g a^2 k / (2 sigma) (sigma of B 530 when it is on)
+bool wave_lib_irregular_1st::wave_mass_flux(lexer *p, double &Mx, double &My)
+{
+    Mx = My = 0.0;
+    
+    for(int n=0; n<Nw; ++n)
+    {
+    const double s = (bg_ok && n<(int)bg_si.size() && bg_si[n]>0.0) ? bg_si[n] : wi[n];
+    const double M = s>0.0 ? 9.81*Ai[n]*Ai[n]*ki[n]/(2.0*s) : 0.0;
+    Mx += M*cosbeta[n];
+    My += M*sinbeta[n];
+    }
+    
+    if(B130v==0)
+    {
+    Mx *= cosgamma;
+    My *= singamma;
+    }
+    
+    return true;
 }

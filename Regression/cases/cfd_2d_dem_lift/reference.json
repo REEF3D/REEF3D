@@ -108,6 +108,42 @@
   }
  },
  "text": {
+  "REEF3D_DEM/REEF3D-DEM-contact.dat": {
+   "rows": 15,
+   "last": [
+    0.07011003179,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "colsum": [
+    0.528230204634,
+    15.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "colabs": [
+    0.528230204634,
+    15.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
   "REEF3D_DEM/REEF3D-DEM-state.dat": {
    "rows": 30,
    "last": [
@@ -349,7 +385,7 @@
   0.00048554144398733673,
   0.0004855291921647696
  ],
- "blessed_from": "/home/claude/dem/bin_wp5/REEF3D",
- "date": "2026-11-30",
- "note": "DEM fluid acceleration as Du/Dt (DEM patch 0005 on hans_dev 98f681fc9 + 0003b)"
+ "blessed_from": "/home/claude/dem/bin_wp11/REEF3D",
+ "date": "2026-12-01",
+ "note": "REEF3D-DEM-contact.dat added to the text outputs (DEM patch 0011 on hans_dev 9f678539d)"
 }

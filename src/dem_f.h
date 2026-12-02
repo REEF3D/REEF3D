@@ -50,6 +50,7 @@ that owns the evaluation point and returned to the particle's owner.
 #include<vector>
 #include<string>
 #include<unordered_map>
+#include<map>
 #include<functional>
 
 class lexer;
@@ -190,6 +191,16 @@ private:
     void print(lexer*, ghostcell*);
     void print_vtp(lexer*, const vector<dem_body>&);
     void print_state(lexer*, const vector<dem_body>&);
+    void print_contact(lexer*, ghostcell*);
+
+    // contact loads (REEF3D_DEM/REEF3D-DEM-contact.dat): impulse and angular impulse of the particles on
+    // the wall planes of dem.txt, on the grid walls and on the fixed particles, summed over the DEM steps
+    // of the fluid step. Six values per target: planes, grid walls, fixed particles (order of dem.txt)
+    void contact_loads();
+    vector<double> cload;
+    vector<int> fixedid;
+    vector<dem_vec> fixedx;
+    std::map<int,int> fixedslot;
     void print_log(lexer*, ghostcell*);
 
     dem_core core;
