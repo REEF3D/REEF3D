@@ -957,6 +957,12 @@ void control::read_control(lexer* p)
                 case 582: control>>A582;
                          clear(c,numint);
                          break;
+                case 595: control>>A595;
+                         clear(c,numint);
+                         break;
+                case 596: control>>A596;
+                         clear(c,numint);
+                         break;
                 case 581: ++A581;
                          clear(c,numint);
                          break;

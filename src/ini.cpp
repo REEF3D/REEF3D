@@ -251,7 +251,7 @@ void control::ini_default()
     A505=0;      // int NHFLOW semi-implicit: relaxation zones (B 98 2, B 99 1/2, B 520) 0 blended once after the step (B 95 as given), 1 inside the step as an implicit damping term of momentum and water level (one Cartesian grid, else blended), sigma dt = -ln r of the zone weight of the step; with B 95 0 the zones relax per unit time with the reference step 0.2 dx/sqrt(g h_max) from the grid, the zone strength of the explicit RK2 step, for any time step
     A538=0.0;    // double NHFLOW semi-implicit: mass flux dissipation for transcritical flow, 0 off
     A506=1.0e-4; // double NHFLOW semi-implicit with A 520 > 0 (2D, MPI): tolerance of the coupled eta-phi solve relative to the residual of the step's guess (FGMRES, max |r| <= A 506 max |r0|, rows in metres); the band LU of one row of columns is direct
-    A539=0;      // int NHFLOW semi-implicit, curvilinear grid: non-orthogonal part of the face gradient of eta (explicit, deferred), 1 on
+    A539=0;      // int no longer used on one grid: the semi-implicit NHFLOW takes the non-orthogonal part of the face gradients on a non-orthogonal curvilinear grid by itself (still read; multi-block and refined grids: 1 as before)
     A540=1;      // int NFHLOW wetdry scheme
     A508=0;      // int NHFLOW explicit (A 510 2/3, A 520 1/2): 1: fourth-order horizontal divergence and pressure gradient of the projection (nhflow_pjm_ho.h; second order next to boundaries, dry cells and solids, and on curvilinear, multi-block and refined grids, with membranes, thin bodies and 6DOF), 0: second order (default: the fourth-order projection grew grid-scale noise in breaking waves, Cox et al. 1996). No effect on the semi-implicit step (A 510 11/12/13), which uses its fourth-order operators on one Cartesian grid anyway
     A507=0;      // int NHFLOW semi-implicit with A 520 > 0 (2D, MPI): 1: eta and phi solved one after the other (one block Gauss-Seidel pass over the coupled system, eta with phi of the guess, then phi with the new eta), 0: the coupled solve
@@ -342,10 +342,12 @@ void control::ini_default()
     A576_s=0.5;  // double Jeffreys sheltering coefficient
     A576_sc=0.3; // double Jeffreys critical slope
     A576_c=0.0;  // double Jeffreys wave phase speed, <=0: use wave generation celerity
-    A577=0.0;    // double NHFLOW breaking A 550 4/5: an event starts only in a column seeded by the crest tracking (B > A 359) whose front face is steeper than A 577 deg (the front of the overturning crest), 0 off
+    A577=0.0;    // double NHFLOW breaking A 550 4/5: events start only at the onset of the crest tracking (B > A 359), their viscosity waits until the front face is steeper than A 577 deg (the front of the overturning crest), at the latest A 595 sqrt(L_k/g) after the onset; 0 off
     A578=4;      // int low-pass filter passes on the wind forcing slope
     A579=0.0;    // double NHFLOW breaking A 550 3/4/5: breaking viscosity at most A 579 h sqrt(g h) (the scale of the surf-zone turbulence, 0.01-0.03), 0 off
-    A582=0;      // int NHFLOW breaking A 550 3/4/5: 1 no breaking viscosity where the surface rises (deta/dt > 0, the front face and the trough ahead), 0 off
+    A582=0;      // int NHFLOW breaking A 550 3/4/5: no breaking viscosity on the rising faces (deta/dt > 0) steeper than A 582 deg (45: the steep bore front free, the undulations behind it damped; 1: all rising faces), 0 off; with A 577 > 0 only in plunging events
+    A595=2.0;    // double NHFLOW breaking A 577: latest start of the breaking viscosity after the onset of the crest tracking, in sqrt(L_k/g)
+    A596=0.3;    // double NHFLOW breaking A 577: plunging events, Iribarren number tan(beta)/sqrt(H_b/L_0) at the onset >= A 596; the others keep A 550 4
     A580=0;      // int DIVEMesh solids (S): 0 bed level, 1 immersed solids (direct forcing)
     
     A581=0;      // int solid box

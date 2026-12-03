@@ -770,6 +770,10 @@ void control::ctrlrecv()
     dd++;
     A582 = ictrl[ii];
     ii++;
+    A595 = dctrl[dd];
+    dd++;
+    A596 = dctrl[dd];
+    dd++;
     A580 = ictrl[ii];
     ii++;
     A581 = ictrl[ii];

@@ -129,7 +129,7 @@ void nhflow_momentum_SI::nh_ini(lexer *p)
 
     // one curvilinear grid (nhflow_momentum_SI_nhcurv.cpp)
     nhcv = (p->geo_curv==1);
-    nhco = nhcv && p->A539==1;
+    nhco = nhcv && cvN;
 
     if(nhcv)
     {

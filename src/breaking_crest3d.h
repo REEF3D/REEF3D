@@ -132,6 +132,9 @@ public:
               const std::function<double(const bc3_point&, double, double)> *integrand_pa=nullptr, slice *pa=nullptr,
               slice *vbd=nullptr, slice *kwd=nullptr);
 
+    // NHFLOW A 577: crest-to-trough height H of the breaking rays painted with the flags (largest), nullptr: none
+    slice *Hout = nullptr;
+
     // the rays of the last call (all ranks have them) and the number of breaking crest points
     std::vector<bc3_point> cand;
     int nbreak = 0;

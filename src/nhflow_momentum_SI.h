@@ -501,6 +501,10 @@ private:
     void nh_curv_metric(lexer*, int, int, bool, bool, int, int, bool, bool);
     void nh_curv_vel(lexer*);
     void nh_cell_faces_curv(lexer*, fdm_nhf*, double*, double*);
+    void curv_corr_update(lexer*, fdm_nhf*, ghostcell*, bool);
+    bool curv_nonorth(lexer*, ghostcell*);
+    bool cvN = false;          // the non-orthogonal part of the face gradients is on (one grid: the grid is not orthogonal)
+    int cvE_n = 0;             // further solves with the non-orthogonal part of grad eta^{n+1} from the solve before
     void curv_wall_sides(lexer*, double, double, double, double, int, int, int&, int&, double&, double&);
     void nh_curv_phi_corr(lexer*, fdm_nhf*, ghostcell*);
 

@@ -157,9 +157,13 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
     {
         bt_vbs(i,j) = 0.0;
         brkkseed(i,j) = 0.0;
+        brkHseed(i,j) = 0.0;
         brkseed(i,j) = 0;
     }
 
+    // A 577: the crest-to-trough height of the breaking crests for the breaker type (nhflow_breaking::kennedy_part)
+    bt->Hout = &brkHseed;
+    
     if(p->A550!=5)
     bt->rays(p,pgc,eta_n,d->WL,t,sback,integrand,epsf,bt_vbs,brkseed.V,&brkkseed);
     
@@ -268,6 +272,7 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
 
     pgc->gcsl_start4int(p,brkseed,50);
     pgc->gcsl_start4(p,brkkseed,1);
+    pgc->gcsl_start4(p,brkHseed,1);
 
     if(p->P59==1)
     {
