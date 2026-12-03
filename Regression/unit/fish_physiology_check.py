@@ -13,7 +13,7 @@
 #   * the forces of the fish on the water (fish_forces.dat for X 340): they cancel for fish standing on the current, and
 #     the fish held by the net are a sink (patch 0045); the oxygen they take (fish_oxygen.dat for C 30, patch 0046)
 #   * hypoxia: the scope left below o2_lim, the debt; the oxygen of a REEF3D field at each fish; the school moving to
-#     the better water (patch 0047)
+#     the better water (patch 0047); a series of REEF3D fields in time (patch 0049)
 #   python3 fish_physiology_check.py        exit 1 on a failure
 # Architect: Hans Bihs
 import math, os, sys
@@ -193,6 +193,23 @@ check(err < 2e-3 and "below60" in wm, "the oxygen at the fish from the npz field
       % (err, wm["below60"]))
 check(o2[2.0] > o2[0.0] + 0.1, "the school moves to the better water: %.0f %% at the fish against %.0f %% without avoiding"
       % (100 * o2[2.0], 100 * o2[0.0]))
+
+# 10. a series of REEF3D fields for the agents (patch 0049): the velocity and the oxygen linear in time between the
+# outputs and held beyond them, t0 the time of the series at the agents' t = 0
+with tempfile.TemporaryDirectory() as d:
+    xs, ys, zs = np.linspace(0, 20, 11), np.linspace(0, 16, 9), np.linspace(0, 7, 8)
+    nn = (len(zs), len(ys), len(xs))
+    Us = np.zeros((3,) + nn + (3,), np.float32); Us[0, ..., 0] = 0.1; Us[1, ..., 0] = 0.3; Us[2, ..., 0] = -0.1
+    Cs = np.stack([np.full(nn, 1.0), np.full(nn, 0.5), np.full(nn, 0.9)]).astype(np.float32)
+    np.savez(os.path.join(d, "s.npz"), xs=xs, ys=ys, zs=zs, U=Us, C=Cs, t=np.array([100.0, 200.0, 300.0]))
+    fl = f3.NpzFlow3(os.path.join(d, "s.npz"), 1.0, 100.0)
+    got = []
+    for tq in (0.0, 50.0, 150.0, 400.0):
+        fl.set_time(tq)
+        got.append((float(fl(tq, np.array([5.0]), np.array([5.0]), np.array([3.0]))[0][0]), float(fl.oxygen(5.0, 5.0, 3.0)[0])))
+check(np.allclose(got, [(0.1, 1.0), (0.2, 0.75), (0.1, 0.7), (-0.1, 0.9)], atol=1e-6),
+      "a series of fields: u and O2 at t 0 / 50 / 150 / 400 s: %s (linear between the outputs, a reversal held)" %
+      " / ".join("%.2f, %.2f" % g for g in got))
 
 print("%d passed, %d failed" % (npass, nfail))
 sys.exit(1 if nfail else 0)
