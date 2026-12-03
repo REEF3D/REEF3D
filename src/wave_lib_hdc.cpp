@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include<cmath>
 
 wave_lib_hdc::wave_lib_hdc(lexer *p, ghostcell *pgc) : wave_lib_parameters(p,pgc) 
 { 
@@ -44,6 +45,14 @@ wave_lib_hdc::wave_lib_hdc(lexer *p, ghostcell *pgc) : wave_lib_parameters(p,pgc
     cout<<" HDC Xs: "<<Xstart<<" Xe: "<<Xend<<" Ys: "<<Ystart<<" Ye: "<<Yend<<endl;
     cout<<" HDC numiter: "<<numiter<<" t_start: "<<t_start<<" t_end: "<<t_end<<endl;
     cout<<" HDC simtime[0]: "<<simtime[0]<<" simtime[numiter-1]: "<<simtime[numiter-1]<<endl;
+    cout<<" HDC source still water level: "<<wdC<<(swl_header ? " (from the HDC input)" : " (receiver F 60 + I 233, HDC input without it: rerun DIVEMesh H 10)")
+        <<" . receiver still water level: "<<p->wd<<" . I 233: "<<p->I233<<endl;
+    
+    if(swl_header && fabs(wdC-p->wd)>1.0e-6 && p->I233==0.0)
+    cout<<" HDC note: source and receiver frames differ in z by "<<wdC-p->wd<<" m (still water levels "<<wdC<<" and "<<p->wd<<"), taken into account"<<endl;
+    
+    if(swl_header && fabs(wdP-wdC)>1.0e-6)
+    cout<<" HDC warning: receiver F 60 + I 233 = "<<wdP<<" is not the source still water level "<<wdC<<": the still water levels do not coincide"<<endl;
     }
     
     startup=0;

@@ -117,7 +117,6 @@ void fnpf_state::write_header(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     
     for(i=is;i<ie;++i)
     for(j=js;j<je;++j)
-    PSLICECHECK4
     {
     ddn=c->bed(i,j);
     headout.write((char*)&ddn, sizeof (double));

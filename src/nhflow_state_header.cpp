@@ -117,7 +117,6 @@ void nhflow_state::write_header(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     for(i=is;i<ie;++i)
     for(j=js;j<je;++j)
-    PSLICECHECK4
     {
     ddn=d->bed(i,j);
     headout.write((char*)&ddn, sizeof (double));

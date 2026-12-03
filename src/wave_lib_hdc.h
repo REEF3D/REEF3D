@@ -135,6 +135,11 @@ private:
     int qs;         // continuous file: level of the next record in the stream
     int numiter,diter,jdir;
     int file_iter;
+    
+    // still water level of the source: wdC builds the source sigma columns (Z), wdP places the
+    // receiver point in them (zp = z + wdP, z relative to the receiver still water level)
+    double wdC,wdP;
+    bool swl_header;
 };
 
 #endif

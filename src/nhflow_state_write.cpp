@@ -75,36 +75,32 @@ void nhflow_state::write_result(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // write result section
     for(i=is;i<ie;++i)
     for(j=js;j<je;++j)
-    PSLICECHECK4
     {
-    ffn=float(d->eta(i,j));
+    ffn = p->flagslice4[IJ]>0 ? float(d->eta(i,j)) : 0.0f;
     result.write((char*)&ffn, sizeof (float));
     } 
     
     for(i=is;i<ie;++i)
     for(j=js;j<je;++j)
     for(k=0; k<p->knoz; ++k)
-    PCHECK  
     {
-    ffn=float(d->U[IJK]);
+    ffn = p->flag4[IJK]>0 ? float(d->U[IJK]) : 0.0f;
     result.write((char*)&ffn, sizeof (float));
     } 
 
 	for(i=is;i<ie;++i)
     for(j=js;j<je;++j)
     for(k=0; k<p->knoz; ++k)
-    PCHECK 
     {
-    ffn=float(d->V[IJK]);
+    ffn = p->flag4[IJK]>0 ? float(d->V[IJK]) : 0.0f;
     result.write((char*)&ffn, sizeof (float));
     } 
 
 	for(i=is;i<ie;++i)
     for(j=js;j<je;++j)
     for(k=0; k<p->knoz; ++k)
-    PCHECK 
     {
-    ffn=float(d->W[IJK]);
+    ffn = p->flag4[IJK]>0 ? float(d->W[IJK]) : 0.0f;
     result.write((char*)&ffn, sizeof (float));
     } 
     
@@ -112,9 +108,8 @@ void nhflow_state::write_result(lexer *p, fdm_nhf *d, ghostcell *pgc)
     for(i=is;i<ie;++i)
     for(j=js;j<je;++j)
     for(k=0; k<p->knoz+1; ++k)
-    FPCHECK 
     {
-    ffn=float(d->P[FIJK]);
+    ffn = p->flag7[FIJK]>0 ? float(d->P[FIJK]) : 0.0f;
     result.write((char*)&ffn, sizeof (float));
     } 
 	
