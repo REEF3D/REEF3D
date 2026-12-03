@@ -87,6 +87,8 @@ public:
     //
     virtual void relax(lexer*,ghostcell*){};
 	virtual double bedshear_point(lexer*,ghostcell*){return 0.0;};
+	virtual double bedshear_point_x(lexer*,ghostcell*){return 0.0;};
+	virtual double bedshear_point_y(lexer*,ghostcell*){return 0.0;};
     
     virtual double qbeval(int,int){return 0.0;};
     virtual void qbeget(int,int,double){};

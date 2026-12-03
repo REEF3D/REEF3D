@@ -161,6 +161,8 @@ public:
 	
     void relax(lexer*,ghostcell*) override final;
 	double bedshear_point(lexer*,ghostcell*) override final;
+	double bedshear_point_x(lexer*,ghostcell*) override final;
+	double bedshear_point_y(lexer*,ghostcell*) override final;
     
     double qbeval(int,int) override final;
     void qbeget(int,int,double) override final;
