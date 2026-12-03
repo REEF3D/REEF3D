@@ -237,8 +237,10 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
 
         tag(l-1,M[l]);
 
+        // every cell of the box, the solid ones as well: a box with solids in it (buildings, piers) stays one rectangle
+        // of tiles instead of a frame of small patches around every tile that lies in a solid
         for(size_t q=0; q+3<par.rbox.size(); q+=4)
-        SLICELOOP4
+        SLICEBASELOOP
         {
             // curvilinear grid: the cell centres (as F 72), not the logical coordinates
             const double xc = (p->geo_curv==1) ? p->XC2D[(i-p->imin)*p->jmax+(j-p->jmin)] : p->XP[IP];
