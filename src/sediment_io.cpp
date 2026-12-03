@@ -36,6 +36,16 @@ double sediment_f::bedshear_point(lexer *p, ghostcell *pgc)
 	return s->tau_eff(i,j);
 }
 
+double sediment_f::bedshear_point_x(lexer *p, ghostcell *pgc)
+{
+	return s->tau_x(i,j);
+}
+
+double sediment_f::bedshear_point_y(lexer *p, ghostcell *pgc)
+{
+	return s->tau_y(i,j);
+}
+
 void sediment_f::fill_bedk(lexer *p, fdm *a,ghostcell *pgc)
 {
     SLICELOOP4

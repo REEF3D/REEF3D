@@ -42,6 +42,8 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
     {
     s->tau_eff(i,j) = 0.0;
     s->tau_crit(i,j) = 0.0;
+    s->tau_x(i,j) = 0.0;
+    s->tau_y(i,j) = 0.0;
     }
     
     
@@ -55,7 +57,12 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
     {
         k=0;
         tau_eff = 0.0;   // unsupported S 16 options: no shear instead of an uninitialised value
-        
+
+        // direction of the signed output tau_x, tau_y (output only): the horizontal velocity the S 16 option uses,
+        // the first-cell velocity unless an option below sets another one
+        double dir_x = d->U[IJK];
+        double dir_y = p->j_dir==1 ? d->V[IJK] : 0.0;
+
         if(p->S16==1 && p->B22==1)
         {
         U = d->U[IJK];
@@ -163,6 +170,8 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         bedshear::column_tau(p,d,i,j,s->ks_eff(i,j),p->S63,p->S16==11?2:1,density,tx,ty);
         
         tau_eff = sqrt(tx*tx + ty*ty);
+        dir_x = tx;
+        dir_y = ty;
         }
         
         if(p->S16==3)
@@ -210,8 +219,10 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         manning = pow(s->ks(i,j),1.0/6.0)/(8.1*sqrt(9.81));   // Strickler: 1/n = 8.1 sqrt(g)/ks^(1/6) = 25.4/ks^(1/6)
         cf = pow(manning,2.0)/pow(MAX(d->WL(i,j),1.0e-6),1.0/3.0);
 
-        tau_eff = p->W1*9.81*cf*u_abs*u_abs; 
-        
+        tau_eff = p->W1*9.81*cf*u_abs*u_abs;
+        dir_x = U;
+        dir_y = p->j_dir==1 ? V : 0.0;
+
         }
         
         // tau_i for Ti
@@ -361,6 +372,14 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
 
     s->tau_eff(i,j) = tau_eff;
     s->tau_i(i,j) = tau_i;
+
+    // signed components of tau_eff for the output (P 125 Bedshear-X/Y): not used by the flow or the sediment
+    {
+    const double dm = sqrt(dir_x*dir_x + dir_y*dir_y);
+    s->tau_x(i,j) = dm>1.0e-12 ? tau_eff*dir_x/dm : 0.0;
+    s->tau_y(i,j) = dm>1.0e-12 ? tau_eff*dir_y/dm : 0.0;
+    }
+
     s->shearvel_eff(i,j) = sqrt(tau_eff/density);
     s->shields_eff(i,j) = tau_eff/((p->S22-density)*fabs(p->W22)*p->S20);
     }
