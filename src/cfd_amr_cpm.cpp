@@ -594,6 +594,7 @@ void cfd_amr::cpm_setup(lexer *p, fdm *a, ghostcell *pgc)
     g->flagx(q,q->flag4);
     g->gcxupdate(q);
     q->vecsize(g);
+    q->cellnumtot = g->globalisum(q->cellnum);
     {
         grid_helper gh(q);
         gh.fillgcb1(q);
