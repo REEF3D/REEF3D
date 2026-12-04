@@ -997,6 +997,38 @@ static void test_level_set_far()
     }
 }
 
+static void test_stl_nodes()
+{
+    std::cout<<"STL shapes: corner, edge and face nodes (cube of 0.1 m as an STL file)"<<std::endl;
+    const std::string file = "dem_core_test_cube.stl";
+    write_box_stl(file,0.1,0.1,0.1,0.0,dem_vec::Zero());
+    dem_core c;
+    material(c,2650.0,0.5,0.0);
+    floor_plane(c);
+    dem_shape S;
+    S.build_mesh(file,1.0,24);
+    std::remove(file.c_str());
+    int s = add_shape(c,S);
+    int nk[3] = {0,0,0};
+    for(char k : c.shapes[s].nodeside) ++nk[k==0 ? 0 : (k==3 ? 1 : 2)];
+    // 12 triangles: the diagonals of the six faces are not edges of the cube
+    check(nk[0]==8 && nk[1]>0 && nk[1]%12==0 && nk[2]>0 && nk[0]+nk[1]+nk[2]==int(c.shapes[s].nodes.size()),
+          str(nk[0])+" corner nodes, "+str(nk[1])+" on the 12 edges, "+str(nk[2])+" inside the faces (the face diagonals of the triangulation count as faces)");
+
+    // the cube on the floor, and a second one on top of it, shifted to the side: they rest on their
+    // corners and on the corners and edges of the other, the nodes inside the faces make no contacts
+    dem_body &F = add(c,s,dem_vec(0.0,0.0,0.05));
+    add(c,s,dem_vec(0.03,0.02,0.15));
+    (void)F;
+    c.initialize();
+    run(c,2.0e-3,1500);
+    check(std::fabs(c.bodies[0].x(2)-0.05)<3.0e-5 && std::fabs(c.bodies[1].x(2)-0.15)<6.0e-5 && std::fabs(c.bodies[1].x(0)-0.03)<1.0e-4 && c.kinetic_energy()<1.0e-10,
+          "two STL cubes stacked, the upper one 30 and 20 mm to the side: z = "+str(c.bodies[0].x(2),6)+" and "+str(c.bodies[1].x(2),6)+" m (0.05, 0.15), "+str(c.ncontacts)+" contacts, kinetic energy "+str(c.kinetic_energy())+" J");
+    int nplane=0;
+    for(auto &C : c.contacts) if(C.b<0) ++nplane;
+    check(nplane==4, "contacts with the floor: "+str(nplane)+" (the 4 corners)");
+}
+
 static void test_broad_phase()
 {
     std::cout<<"broad phase: 3000 spheres of r = 5 mm, with and without one sphere of r = 0.5 m far away; clouds of mixed sizes"<<std::endl;
@@ -1087,6 +1119,7 @@ int main()
     test_rolling_friction();
     test_wet_restitution();
     test_stl_orientation();
+    test_stl_nodes();
 
     if(nfail)
     std::cout<<"FAILED: "<<nfail<<std::endl;

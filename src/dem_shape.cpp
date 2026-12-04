@@ -759,35 +759,57 @@ void dem_shape::make_nodes(double spacing)
 
     // triangulated shapes: vertices, edge samples, face samples,
     // thinned to one node per voxel of half the node spacing (vertices first, so corners are kept)
+    // Each node knows what it lies on (nodeside): 0 a corner, 3 an edge, 4 the inside of a flat face.
+    // An edge between two triangles of one flat face (normals within 1.8 deg) is the inside of that
+    // face, and so is a vertex with flat edges only.
     map<array<long long,3>,int> voxel;
     double hv = 0.5*spacing;
-    auto addnode = [&](const dem_vec &y)
+    auto addnode = [&](const dem_vec &y, char kind)
     {
         array<long long,3> key = {llround(y(0)/hv),llround(y(1)/hv),llround(y(2)/hv)};
         if(voxel.find(key)==voxel.end())
         {
             voxel[key]=1;
             nodes.push_back(y);
+            nodeside.push_back(kind);
         }
     };
 
-    for(auto &v : vert)
-    addnode(v);
-
-    map<pair<int,int>,int> edges;
+    // edges with the normals of their (up to two) triangles
+    map<pair<int,int>,vector<dem_vec>> edges;
     for(size_t t=0; t<tri.size(); t+=3)
-    for(int e=0; e<3; ++e)
     {
-        int a = tri[t+e], b = tri[t+(e+1)%3];
-        edges[make_pair(std::min(a,b),std::max(a,b))] = 1;
+        dem_vec nt = (vert[tri[t+1]]-vert[tri[t]]).cross(vert[tri[t+2]]-vert[tri[t]]);
+        double nn = nt.norm();
+        if(nn>0.0)
+        nt /= nn;
+        for(int e=0; e<3; ++e)
+        {
+            int a = tri[t+e], b = tri[t+(e+1)%3];
+            edges[make_pair(std::min(a,b),std::max(a,b))].push_back(nt);
+        }
     }
+
+    auto sharp = [](const vector<dem_vec> &nt)
+    {
+        return nt.size()!=2 || nt[0].dot(nt[1])<0.9995;
+    };
+
+    vector<char> vsharp(vert.size(),0);
+    for(auto &ed : edges)
+    if(sharp(ed.second))
+    vsharp[ed.first.first] = vsharp[ed.first.second] = 1;
+
+    for(size_t v=0; v<vert.size(); ++v)
+    addnode(vert[v],vsharp[v] ? 0 : 4);
 
     for(auto &ed : edges)
     {
         const dem_vec &a = vert[ed.first.first], &b = vert[ed.first.second];
         int ns = int(floor((b-a).norm()/spacing));
+        char kind = sharp(ed.second) ? 3 : 4;
         for(int s=1; s<ns; ++s)
-        addnode(a + (b-a)*double(s)/double(ns));
+        addnode(a + (b-a)*double(s)/double(ns),kind);
     }
 
     for(size_t t=0; t<tri.size(); t+=3)
@@ -797,7 +819,7 @@ void dem_shape::make_nodes(double spacing)
         int ns = int(floor(lmax/spacing));
         for(int s1=1; s1<ns; ++s1)
         for(int s2=1; s1+s2<ns; ++s2)
-        addnode(a + (b-a)*double(s1)/ns + (c-a)*double(s2)/ns);
+        addnode(a + (b-a)*double(s1)/ns + (c-a)*double(s2)/ns,4);
     }
 }
 
@@ -848,10 +870,16 @@ void dem_shape::make_quadrature(int n)
     qw.assign(qp.size(),volume/double(qp.size()));
 }
 
-bool dem_shape::node_contact(size_t q, const dem_vec &n) const
+bool dem_shape::node_contact(size_t q, const dem_vec &n, bool plane) const
 {
     if(type==DEM_ELLIPSOID)
     return false;
+
+    // STL shape: the inside of a flat face touches another body only where that body has a corner or
+    // an edge (its own nodes carry that) or another flat face (the corners of both carry that)
+    // Against a plane the corners alone hold the shape.
+    if(type==DEM_MESH)
+    return q>=nodeside.size() || (plane ? nodeside[q]==0 : nodeside[q]!=4);
 
     if(type!=DEM_CYLINDER || q>=nodeside.size() || nodeside[q]==0)
     return true;
