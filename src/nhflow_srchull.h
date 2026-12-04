@@ -88,6 +88,22 @@ Author: Ahmet Soydan
 //                              the band; the projection takes u - chi V (see 6DOF_obj_forcing_nhflow.cpp); NHF_SRC_TBMIN, NHF_SRC_TVMAX
 //      NHF_SRC_VFLUX = 1       with NHF_SRC_VMATCH=3: the stream inside follows the water level inside the hull, V_x = Us T0/(T0 + eta),
 //                              tangent to the level: the flux and the sources of the still hull whatever the waves along the hull
+//      NHF_SRC_MOVE = 1        with NHF_SRC_VMATCH=3 and NHF_SRC_VFLUX=1 (experiment, 2 Dec 2026): the hull
+//                              moves. The cells inside are forced to F = V + the velocity u_b of the hull (its vertical part
+//                              falling to 0 at the water level inside the hull), the sources are q = div(chi (F - u_b)): the
+//                              water outside gets u_e.n = u_b.n at the hull (added mass, radiation damping). Without it the
+//                              hull is at rest for the water wherever it is (see 6DOF_obj_forcing_nhflow.cpp).
+//                              Test cases Cases/WIGLEY/mk_osc.py, analysis osc.py. Only the forced core moves: added mass too low
+//      NHF_SRC_MOVE = 2        (3 Dec 2026) the sources carry the velocity of the hull, the cells inside keep the stream; the one
+//                              used for the moving hull (forced heave and pitch, free model in head waves, Cases/WIGLEY/wwave.py)
+//      NHF_SRC_WALL = 1..4     with NHF_SRC_FORCE=2 (experiment, 3 Dec 2026, off by default): the cells between the forced core and
+//                              the hull surface are held too, 4 = slip wall (all components, tangential part from the water
+//                              outside); NHF_SRC_WALLC = 1 only where the core lies below the cell, NHF_SRC_WALLD, NHF_SRC_WALLN
+//                              (see 6DOF_obj_forcing_nhflow.cpp). Needs a band of about 0.8 cells or more (0.56: unstable)
+//      NHF_LOAD_D = d          loads of the source hull from the water outside its band, sampled at the distance d along the
+//                              normal, with the mass of the water layer in between; NHF_LOAD_PAR = 1 two samples (d, 2 d);
+//                              NHF_LOAD_PROBE = "d1,d2,.." loads at these distances written beside the run
+//                              (6DOF_obj_nhflow_forces_stl.cpp)
 //      NHF_SRC_RAMP = T        the sources grow from 0 over the first T seconds (soft start, see 6DOF_obj_forcing_nhflow.cpp); with
 //                              NHF_SRC_VMATCH=3 the stream the interior is held at grows with them, U0 + ramp (V - U0)
 //      NHF_SRC_LOCAL = 1|2|3   with NHF_SRC_VMATCH=3 (experiment, 20 Nov): rows of cells where the hull is thinner than the band

@@ -29,6 +29,7 @@ Authors: Tobias Martin, Hans Bihs
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"6DOF_motionext.h"
+#include<sstream>
 
 void sixdof_obj_cfd::solve_eqmotion_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, bool finalize)
 {
@@ -87,8 +88,57 @@ void sixdof_obj_cfd::solve_eqmotion_cfd(lexer *p, fdm *a, ghostcell *pgc, int it
 
 void sixdof_obj_nhflow::solve_eqmotion_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, bool finalize)
 {
+    // Test hooks (3 Dec 2026, Cases/WIGLEY/mk_free.py), no effect unless set:
+    // NHF_HOLD = t [s]: the free degrees of freedom (X 11 1) are held until the time t (the hull at rest while its flow is
+    // built up) and free from then on.
+    // NHF_TEST_LOAD = "t0,Fz,My[,t1]": from the time t0 (to t1, if given) a constant vertical force Fz [N] and a moment
+    // My [N m] about the y axis through the centre of gravity (axes of the tank) act on the body beside the loads of the
+    // water: the step response of the free hull (decay test with a known load).
+    static const double thold = getenv("NHF_HOLD")!=nullptr ? atof(getenv("NHF_HOLD")) : 0.0;
+    static double tload[4] = {-1.0,0.0,0.0,1.0e20};
+    static bool tload_read = false;
+
+    if(!tload_read)
+    {
+        tload_read = true;
+
+        if(getenv("NHF_TEST_LOAD")!=nullptr)
+        {
+            std::stringstream ss(getenv("NHF_TEST_LOAD"));
+            std::string tok;
+            int nt = 0;
+
+            while(std::getline(ss,tok,',') && nt<4)
+            tload[nt++] = atof(tok.c_str());
+
+            if(nt<3)
+            tload[0] = -1.0;
+        }
+
+        if(p->mpirank==0 && thold>0.0)
+        cout<<"NHF_HOLD: the free degrees of freedom are held until "<<thold<<" s"<<endl;
+
+        if(p->mpirank==0 && tload[0]>=0.0)
+        cout<<"NHF_TEST_LOAD: from "<<tload[0]<<" s to "<<tload[3]<<" s the force F_z = "<<tload[1]<<" N and the moment M_y = "<<tload[2]<<" N m act on the body"<<endl;
+    }
+
+    if(thold>0.0 && n6DOF==0)
+    {
+        const int x11[6] = {p->X11_u,p->X11_v,p->X11_w,p->X11_p,p->X11_q,p->X11_r};
+
+        for(int n=0; n<6; ++n)
+        if(x11[n]==1)
+        rb.dof[n] = (p->simtime<thold) ? 0 : 1;
+    }
+
     externalForces_nhflow(p, d, pgc, alpha[iter], finalize);
-    
+
+    if(tload[0]>=0.0 && n6DOF==0 && p->simtime>=tload[0] && p->simtime<tload[3])
+    {
+        Ze += tload[1];
+        Me += tload[2];
+    }
+
     // power take-off (X 500): load of the stage, as in FNPF
     if(pto_on_)
     pto_forces(p,pgc,iter);
@@ -113,6 +163,11 @@ void sixdof_obj_nhflow::solve_eqmotion_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
     // direct forcing with the body in the projection (X 15 11): the added mass of the hull on the grid on both sides
     if(p->X15==11 && p->X16==0)
     fraction_stabilisation(p);
+    
+    // source hull with the loads from outside its band (NHF_LOAD_D, force_calc_stl): the mass of the water layer between
+    // hull and sample points on both sides, (M + G) a = F + G a_prev (F holds -G a_prev). Used by the free Wigley runs in head waves, 3-4 Dec 2026
+    if(p->X15!=11 && layer_load_)
+    lagged_added_mass(p,Gdf_);
     
     // porous floating body: linearly implicit drag
     if(p->X16==1)

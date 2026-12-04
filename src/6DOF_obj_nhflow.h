@@ -79,6 +79,7 @@ public:
     // pressure field of the loads if not d->P
     double sample_dist_nhflow(lexer*, slice&, double, double, double, double, double, double);
     Eigen::Matrix<double,6,6> Gdf_ = Eigen::Matrix<double,6,6>::Zero();
+    bool layer_load_ = false;            // NHF_LOAD_D: loads of the source hull from outside its band, layer in Gdf_
     double *load_P = nullptr;
     // X 15 11, coupling: the added mass of the hull on the grid from unit accelerations of the free degrees of
     // freedom (6DOF_obj_nhflow_addedmass.cpp), (M + A) a = F + A a_prev

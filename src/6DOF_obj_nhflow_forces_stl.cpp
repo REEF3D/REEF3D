@@ -20,6 +20,9 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include<sstream>
+#include<vector>
+#include<fstream>
 #include"6DOF_obj_nhflow.h"
 #include"gradient.h"
 #include"lexer.h"
@@ -135,6 +138,54 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     const bool frac = (p->X15==11);
     double Gl[6][6];
     
+    // NHF_LOAD_D = d [m] (3 Dec 2026): the loads of the source hull from the water outside its band of sources. The band
+    // (half width NHF_SRC_PSI around the hull) holds the sources, and with NHF_SRC_WALL the cells inside the hull surface
+    // are held to the velocity of the hull: the pressure there is not that of the water at the hull (2D cylinder in forced
+    // heave, Cases/forcing_tests/gen_osc2d.py: added mass 0.85 of the exact one with the sample at the hull, and noisy
+    // with NHF_SRC_WALL). As X 15 11 does: the non-hydrostatic pressure at the distance d along the normal (d = the band
+    // half width or more), the water level for the hydrostatic part and for the wetted surface above that point, and the
+    // pressure brought to the hull with the normal gradient of the wall, dp/dn = -rho a_b.n: the load -G a_b, G = rho d
+    // int N N^T dS the mass of the water layer between hull and sample points (Gdf_), a_b the acceleration of the hull
+    // (prescribed degrees of freedom: from the velocities of the last two steps; free ones: the layer on both sides of the
+    // equation of motion, 6DOF_obj_solve.cpp - used by the free runs of 3-4 Dec 2026, Cases/WIGLEY/wwave.py).
+    // NHF_LOAD_PAR=1: two samples, at d and 2 d, and the parabola of X 15 11, p_wall = (4 p1 - p2)/3 + (2/3) rho d a_b.n.
+    static const double ldist = getenv("NHF_LOAD_D")!=nullptr ? atof(getenv("NHF_LOAD_D")) : 0.0;
+    static const bool lpar = getenv("NHF_LOAD_PAR")!=nullptr && atoi(getenv("NHF_LOAD_PAR"))==1;
+    const bool lsrc = (!frac && ldist>0.0 && load_P==nullptr && !amr_point_grid);
+    layer_load_ = lsrc;
+    
+    // NHF_LOAD_PROBE="d1,d2,..." (metres, at most 8; 3 Dec 2026): the loads of the non-hydrostatic pressure taken at these
+    // distances from the hull along its normal, beside the loads of the run (X 42), to REEF3D_6DOF_probe_<n>.dat:
+    // F_x, F_z, M_y (r_z F_x - r_x F_z about the origin of the body) per distance, first of the non-hydrostatic pressure
+    // at the sample point, then of the hydrostatic pressure of the water level above the sample point (at the hull the
+    // level is that of the columns the hull covers, off the hull that of the water at its side); then rho int n_z^2 dS,
+    // rho int n_z N_5 dS, rho int N_5^2 dS of the wet hull (N_5 = r_z n_x - r_x n_z): times the distance the mass of the
+    // water layer between hull and sample points. The source hull has its sources in a band around the hull: the
+    // pressure of the water outside is found at the outer edge of the band, not at the hull. No effect on the run.
+    static std::vector<double> probe;
+    static bool probe_read = false;
+    
+    if(!probe_read)
+    {
+        probe_read = true;
+        
+        if(getenv("NHF_LOAD_PROBE")!=nullptr)
+        {
+            std::stringstream ss(getenv("NHF_LOAD_PROBE"));
+            std::string tok;
+            
+            while(std::getline(ss,tok,',') && probe.size()<8)
+            if(!tok.empty())
+            probe.push_back(atof(tok.c_str()));
+        }
+    }
+    
+    const int nprobe = (load_P==nullptr && !frac) ? int(probe.size()) : 0;
+    double prl[51];
+    
+    for(int qa=0; qa<51; ++qa)
+    prl[qa] = 0.0;
+    
     for(int qa=0; qa<6; ++qa)
     for(int qb=0; qb<6; ++qb)
     Gl[qa][qb] = 0.0;
@@ -239,6 +290,14 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
         // it is the level of the column.
         auto eta_hull = [&](double x, double y, double z)
         {
+            if(lsrc)
+            {
+                const double off = ldist + bloff;
+                const double e1 = pl->ccslipol4(dl->eta,x + nx*off,y + ny*off);
+                
+                return lpar ? (4.0*e1 - pl->ccslipol4(dl->eta,x + 2.0*nx*off,y + 2.0*ny*off))/3.0 : e1;
+            }
+            
             if(!frac)
             return pl->ccslipol4(dl->eta,x,y);
             
@@ -340,28 +399,55 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
             for(int q=0; q<3; ++q)
             {
                 // non-hydrostatic pressure, optionally sampled X42 mean cell sizes off the wall
-                const double doff = frac ? sample_dist_nhflow(pl,*WLl,mx[q],my[q],mz[q],nx,ny,nz) : p->X42*dsm + bloff;
+                const double doff = frac ? sample_dist_nhflow(pl,*WLl,mx[q],my[q],mz[q],nx,ny,nz) : (lsrc ? ldist + bloff : p->X42*dsm + bloff);
                 
                 double pval = pl->ccipol7V(load_P!=nullptr ? load_P : dl->P, *WLl, dl->bed, mx[q] + nx*doff, 
                                                                     my[q] + ny*doff, 
                                                                     mz[q] + nz*doff);
                 
                 // X 15 11: second sample at twice the distance, p_wall = (4 p1 - p2)/3 - (2/3) doff dp/dn
-                if(frac)
+                if(frac || (lsrc && lpar))
                 pval = (4.0*pval - pl->ccipol7V(load_P!=nullptr ? load_P : dl->P, *WLl, dl->bed, mx[q] + 2.0*nx*doff, 
                                                                     my[q] + 2.0*ny*doff, 
                                                                     mz[q] + 2.0*nz*doff))/3.0;
                 // hydrostatic pressure at the quadrature point
                 const double hsp = load_P!=nullptr ? 0.0 : MAX(0.0, (p->wd + eta_hull(mx[q],my[q],mz[q]) - mz[q])*p->W1*fabs(p->W22));
                 
-                if(frac)
+                if(nprobe>0)
+                {
+                    const double rxq = mx[q] - c_(0), rzq = mz[q] - c_(2);
+                    const double wq = pfac*A_sub/3.0;
+                    const double N5 = rzq*nx - rxq*nz;
+                    
+                    for(int m=0; m<nprobe; ++m)
+                    {
+                        const double dm = probe[m] + bloff;
+                        const double pm = pl->ccipol7V(dl->P, *WLl, dl->bed, mx[q] + nx*dm, my[q] + ny*dm, mz[q] + nz*dm);
+                        
+                        const double hm = MAX(0.0, (p->wd + pl->ccslipol4(dl->eta, mx[q] + nx*dm, my[q] + ny*dm) - mz[q])*p->W1*fabs(p->W22));
+                        
+                        prl[6*m]   -= pm*wq*nx;
+                        prl[6*m+1] -= pm*wq*nz;
+                        prl[6*m+2] -= pm*wq*N5;
+                        prl[6*m+3] -= hm*wq*nx;
+                        prl[6*m+4] -= hm*wq*nz;
+                        prl[6*m+5] -= hm*wq*N5;
+                    }
+                    
+                    prl[48] += p->W1*wq*nz*nz;
+                    prl[49] += p->W1*wq*nz*N5;
+                    prl[50] += p->W1*wq*N5*N5;
+                }
+                
+                if(frac || lsrc)
                 {
                     const double rgx = mx[q] - c_(0), rgy = my[q] - c_(1), rgz = mz[q] - c_(2);
                     const double N[6] = {nx, ny, nz, rgy*nz - rgz*ny, rgz*nx - rgx*nz, rgx*ny - rgy*nx};
+                    const double gl = frac ? (2.0/3.0)*doff : (lpar ? 2.0/3.0 : 1.0)*ldist;
                     
                     for(int qa=0; qa<6; ++qa)
                     for(int qb=0; qb<6; ++qb)
-                    Gl[qa][qb] += p->W1*(2.0/3.0)*doff*(A_sub/3.0)*N[qa]*N[qb];
+                    Gl[qa][qb] += p->W1*gl*(A_sub/3.0)*N[qa]*N[qb];
                 }
                 
                 const double w  = A_sub/3.0;
@@ -436,8 +522,8 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
 	Ye_v = pgc->globalsum(Ye_v);
 	Ze_v = pgc->globalsum(Ze_v);
     
-    // X 15 11: the layer of water between the hull and the sample points
-    if(frac)
+    // X 15 11, NHF_LOAD_D: the layer of water between the hull and the sample points
+    if(frac || lsrc)
     {
         for(int qa=0; qa<6; ++qa)
         for(int qb=0; qb<6; ++qb)
@@ -504,6 +590,38 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
 	Ye += p->W21*Mass_fb;
 	Ze += p->W22*Mass_fb;
     
+    
+    // NHF_LOAD_PROBE
+    if(nprobe>0)
+    {
+        pgc->globalsum(prl,51);
+        
+        if(p->mpirank==0 && finalize==1)
+        {
+            static std::vector<std::ofstream*> pout;
+            
+            if(int(pout.size())<=n6DOF)
+            pout.resize(n6DOF+1,nullptr);
+            
+            if(pout[n6DOF]==nullptr)
+            {
+                char name[200];
+                snprintf(name,200,"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_probe_%i.dat",n6DOF);
+                pout[n6DOF] = new std::ofstream(name);
+                pout[n6DOF]->precision(9);
+                
+                *pout[n6DOF]<<"time";
+                for(int m=0; m<nprobe; ++m)
+                *pout[n6DOF]<<" \t Fx_"<<probe[m]<<" \t Fz_"<<probe[m]<<" \t My_"<<probe[m]<<" \t Fxh_"<<probe[m]<<" \t Fzh_"<<probe[m]<<" \t Myh_"<<probe[m];
+                *pout[n6DOF]<<" \t G33 \t G35 \t G55"<<endl;
+            }
+            
+            *pout[n6DOF]<<curr_time;
+            for(int m=0; m<6*nprobe; ++m)
+            *pout[n6DOF]<<" \t "<<prl[m];
+            *pout[n6DOF]<<" \t "<<prl[48]<<" \t "<<prl[49]<<" \t "<<prl[50]<<endl;
+        }
+    }
     
     // Print results	
     if (p->mpirank==0 && finalize==1) 

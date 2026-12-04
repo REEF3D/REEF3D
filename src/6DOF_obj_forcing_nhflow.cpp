@@ -79,6 +79,18 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
     // EXPERIMENT NHF_SRC (nhflow_srchull.h): the hull as mass sources, q = (1 + k1) Us d(chi)/dx, no forcing
     if(nhflow_srchull::active() && !wavemaker)
     {
+        // NHF_LOAD_D: acceleration of the hull over the time step, for the layer term of the loads (force_calc_stl)
+        static const bool lacc = getenv("NHF_LOAD_D")!=nullptr && atof(getenv("NHF_LOAD_D"))>0.0;
+        
+        if(lacc && p->X15!=11 && iter==0 && p->simtime!=tfd_)
+        {
+            if(tfd_>=0.0 && p->simtime>tfd_)
+            afd_ = (u_fb - ufd_)/(p->simtime - tfd_);
+            
+            ufd_ = u_fb;
+            tfd_ = p->simtime;
+        }
+        
         const int nn = p->imax*p->jmax*(p->kmax+2);
         
         if(int(nhflow_srchull::q.size())!=nn)
@@ -87,6 +99,10 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
         const double Us = nhflow_srchull::stream() - u_fb(0);
         const double fk = 1.0 + nhflow_srchull::k1();
         double Fx=0.0, Qp=0.0, Qn=0.0, Ffx=0.0, Ffz=0.0, Fqz=0.0;
+        int nwc=0, nfc=0, nws=0;
+        // budget in z and about the y axis through the origin of the body (NHF_SRC_MOVE): moment of the forcing, momentum
+        // and volume of the forced cells at their target velocity, momentum of the source water
+        double bz[8]={0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0};
         
         // NHF_SRC_FB = 1: feedback strength, 2: without the vertical term w d(chi)/dz; updated once per time step
         const bool fbk = nhflow_srchull::feedback()>0 && (iter==0 || nhflow_srchull::feedback()>=10);
@@ -680,6 +696,62 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
         // The pressure projection takes the difference u - chi V (nhflow_srchull::cv1..3, nhflow_pjm::rhs): it is free of
         // divergence in the discrete form of the projection itself, and 0 where the cells are forced.
         static const bool vtan = vmode==3;
+
+        // NHF_SRC_MOVE=1 (with NHF_SRC_VMATCH=3 and NHF_SRC_VFLUX=1; experiment, 2 Dec 2026; forced heave of the Wigley hull: added mass too low, see NHF_SRC_MOVE=2 below):
+        // the hull moves (heave, pitch, ... free or prescribed). Until now the stream inside and the sources are those of a
+        // hull at rest at its present position: the water outside has u_e.n = 0 at the hull, the hull displaces no water
+        // when it moves, and there is no added mass and no radiation damping (the free sinkage and trim of the steady
+        // runs come out because the loads are hydrostatic there). With the velocity u_b of the hull (rigid body, at the
+        // cell) the water outside needs u_e.n = u_b.n. For any field F the cells inside are forced to, the sources
+        //      q = div(chi S),   S = F - u_b
+        // give that (div u = chi div F + (F - u_e).grad(chi) with u = u_e + chi (F - u_e), and div u_b = 0). Here
+        //      F = V + (u_b1, u_b2, u_b3 (1 - zr) + (u_b1 eta_x + u_b2 eta_y) zr),      zr = (z - z_b)/d
+        // with the tangent stream V of the hull at rest (its speed relative to the surge of the hull) and z_b, d the hull
+        // bottom and the depth of the stream of the column (NHF_SRC_VFLUX): at the hull bottom F.n = u_b.n, the normal
+        // velocity is continuous across the hull as with the stream alone, and at the water level inside the hull F stays
+        // tangent to the level: the level inside does not go up and down with the hull (the loads take the hydrostatic
+        // pressure from it). S = V + (0, 0, (u_b1 eta_x + u_b2 eta_y - u_b3) zr): a hull going down has the sources
+        // -u_b3/d spread over its columns, their sum the water it displaces. Columns where the hull is below the water
+        // (no level inside): zr = 0, the cells inside move with the hull, no sources from the motion.
+        // The pressure projection takes u - chi S: inside the hull the rigid-body field u_b, free of divergence.
+        // 0 (default): as before, bit-identical. Test cases: Cases/WIGLEY/mk_osc.py (forced heave and pitch).
+        // NHF_SRC_MOVE=2 (3 Dec 2026): the sources carry the motion. With 1 the cells inside move with the hull, but only the
+        // core is forced (NHF_SRC_FORCE=2: deeper than the band half width inside the hull) and the motion has no sources:
+        // the body the water outside sees move is the core, the hull shrunk by the band half width (Wigley, forced heave
+        // and pitch, band 0.043 m, half beam 0.2 m: a33 38-42 % and a55 33-46 % below Journee 1992). Here
+        //      F = V (in the tank: plus the surge of the hull),      S = F - u_b
+        // the cells inside keep the stream of the hull at rest, and the motion is in the sources of the band,
+        // -u_b.grad(chi), centred on the hull as those of the stream. The level inside stays as it is (F tangent to it).
+        static const int smode = (vtan && getenv("NHF_SRC_MOVE")!=nullptr) ? atoi(getenv("NHF_SRC_MOVE")) : 0;
+        static const bool smove = smode>0;
+        static std::vector<double> FM1,FM2,FM3,ZRv,EXv,EYv;
+
+        // NHF_SRC_WALL=1 (3 Dec 2026, experiment): no flow through the hull surface inside the band. Only the core is forced
+        // (NHF_SRC_FORCE=2: deeper than the band half width inside the hull), the water between the core and the hull surface
+        // is free, and the sources sit on the hull surface: what they give off also flows along the hull inside that shell
+        // (thickness delta ~ 0.7 psi), and the normal velocity of the water outside misses delta div_s(u_s). Exact test, 2D
+        // cylinder in forced heave (Cases/forcing_tests/gen_osc2d.py): the field outside is (R^2 + R1^2)/(2 R^2) of the exact
+        // one, R1 the core (0.87 for psi = 0.2 R; measured 0.88), with NHF_SRC_MOVE=1 (R1/R)^2 (0.74; measured 0.75).
+        // The field with the hull as a rigid wall for u - chi S is known inside the hull: u = F - (1 - chi) S (F the field of
+        // the core, S that of the sources; u - chi S = F - S = the velocity of the hull, free of divergence). Here the cells
+        // inside the hull surface that are not in the core (0 < -FB - NHF_SRC_WALLD <= psi) are held to its NORMAL part,
+        //      u.n = (F - (1 - chi) S).n,
+        // the tangential part stays free (no shear at the hull, as before). The sources of the outer half band stay as they are.
+        // 2: all three components (shear at the hull; for comparison only). 0 (default): as before.
+        // 3: the normal part as 1 and the tangential part held to that of the core, u = F - (1 - chi) (S.n) n. Why: with 1 a thin
+        // body in a steady stream gets a numerical drag (2D lens, exact 0: C_D 0.03 without the wall, 0.3 with 1).
+        static const int nwall = (vtan && tfmode==2 && getenv("NHF_SRC_WALL")!=nullptr) ? atoi(getenv("NHF_SRC_WALL")) : 0;
+        static const double walld = getenv("NHF_SRC_WALLD")!=nullptr ? atof(getenv("NHF_SRC_WALLD")) : 0.0;
+        // NHF_SRC_WALLN=1: the normal of these cells from one-sided differences of the distance, the steeper side in every
+        // direction. The central difference (0, default) straddles the centre plane of a thin hull (keel, bow, stern: the ridge
+        // of the distance inside the hull) and gives about half the slope there, a normal that is 10 to 17 degrees off.
+        static const int walln = getenv("NHF_SRC_WALLN")!=nullptr ? atoi(getenv("NHF_SRC_WALLN")) : 0;
+        // NHF_SRC_WALLC=1: only the cells that have the core below them (the point half a cell deeper than the band half width
+        // on the inward normal lies in the core). The thin ends of the hull (bow, stern, keel: no core) stay free as without
+        // the wall. Why: with NHF_SRC_WALL=4 the cells of the thin ends are held to the stream of the hull at rest, and a jet
+        // leaves the pointed stern (2D lens: u/U 1.3 half a chord behind it).
+        static const int wallc = getenv("NHF_SRC_WALLC")!=nullptr ? atoi(getenv("NHF_SRC_WALLC")) : 0;
+
         static const double tbmin = getenv("NHF_SRC_TBMIN")!=nullptr ? atof(getenv("NHF_SRC_TBMIN")) : 0.5;
         static const double tvmax = getenv("NHF_SRC_TVMAX")!=nullptr ? atof(getenv("NHF_SRC_TVMAX")) : 1.0;
         const bool vfield = vmir || vtan;
@@ -751,8 +823,9 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
             auto rowb = [&](int ig, int kk) {const int n = tz ? ig : ig*nzl + kk; return 0.5*(acc[4*n+2] - acc[4*n]);};
             auto rowc = [&](int ig, int kk) {const int n = tz ? ig : ig*nzl + kk; return 0.5*(acc[4*n+2] + acc[4*n]);};
             
-            const double us = fk*nhflow_srchull::stream();
-            
+            // NHF_SRC_MOVE: the stream relative to the surge of the hull
+            const double us = fk*(nhflow_srchull::stream() - (smove ? u_fb(0) : 0.0));
+
             // NHF_SRC_LOCAL (1: u and w, 2: u only, 3: w only): rows without a forced core take the local flow as the stream.
             // Where the hull is thinner than the band (half beam b < psi: the ends, the keel; on the Wigley grid of
             // 19 Nov 31 % of the sources) no cell is forced, the water passes through and the sources are those of
@@ -897,7 +970,15 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
             // hull take T0 and z_b of the nearest pierced column (three cells around).
             static const bool vflux = getenv("NHF_SRC_VFLUX")!=nullptr && atoi(getenv("NHF_SRC_VFLUX"))>0;
             static std::vector<double> SF,SB;
-            
+
+            // NHF_SRC_MOVE: zr and the slope of the level of the cells of the pierced columns (0 elsewhere)
+            if(smove)
+            {
+                ZRv.assign(nn3,0.0);
+                EXv.assign(nn3,0.0);
+                EYv.assign(nn3,0.0);
+            }
+
             if(vflux && !tz)
             {
                 if(int(SF.size())!=nn3)
@@ -983,10 +1064,64 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                         VM1[IJK] *= s1;
                         VM2[IJK] *= s1;
                         VM3[IJK] = (om>0.0) ? (1.0-om)*(VM1[IJK]*ex + VM2[IJK]*ey)*zr + om*VM3[IJK] : (VM1[IJK]*ex + VM2[IJK]*ey)*zr;
+
+                        if(smove)
+                        {
+                            ZRv[IJK] = zr;
+                            EXv[IJK] = ex;
+                            EYv[IJK] = ey;
+                        }
                     }
                 }
             }
-            
+
+            // NHF_SRC_MOVE: F = V + the velocity of the hull (the field the cells inside are forced to, FM), and
+            // S = F - u_b (the field of the sources and of the pressure projection, kept in VM)
+            if(smove)
+            {
+                if(int(FM1.size())!=nn3)
+                {
+                FM1.assign(nn3,0.0);
+                FM2.assign(nn3,0.0);
+                FM3.assign(nn3,0.0);
+                }
+
+                LOOP
+                {
+                    double uf,vf,wf;
+                    target_velocity(p,false,uf,vf,wf);
+
+                    if(smode==2)
+                    {
+                        FM1[IJK] = VM1[IJK] + u_fb(0);
+                        FM2[IJK] = VM2[IJK];
+                        FM3[IJK] = VM3[IJK];
+
+                        VM1[IJK] -= uf - u_fb(0);
+                        VM2[IJK] -= vf;
+                        VM3[IJK] -= wf;
+                        continue;
+                    }
+
+                    const double zr = ZRv[IJK];
+                    const double tl = (uf*EXv[IJK] + vf*EYv[IJK])*zr;
+
+                    FM1[IJK] = VM1[IJK] + uf;
+                    FM2[IJK] = VM2[IJK] + vf;
+                    FM3[IJK] = VM3[IJK] + wf*(1.0-zr) + tl;
+
+                    VM3[IJK] += tl - wf*zr;
+                }
+
+                static bool said = false;
+
+                if(!said && p->mpirank==0)
+                {
+                    said = true;
+                    std::cout<<(smode==2 ? "NHF_SRC_MOVE=2: the sources carry the velocity of the hull, the cells inside keep the stream" : "NHF_SRC_MOVE: the velocity of the hull enters the stream inside it and the sources")<<(vflux ? "" : " (WITHOUT NHF_SRC_VFLUX: the level inside moves with the hull)")<<std::endl;
+                }
+            }
+
             pgc->start4V(p,VM1.data(),1);
             pgc->start4V(p,VM2.data(),1);
             pgc->start4V(p,VM3.data(),1);
@@ -1025,6 +1160,85 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
             return Vst[ig*nzl + MIN(MAX(kk,0),nzl-1)];
         };
         
+        // NHF_SRC_WALL=4: slip wall. The cells between the core and the hull surface are held in ALL components to the blend
+        //      u = chi F + (1 - chi) u_e,     u_e.n = u_b.n,   tangential part of u_e = that of the flow at the probe point
+        // on the normal of the cell, NHF_SRC_PROBE cells (1.5) outside the hull (sampled as for NHF_SRC_VMATCH=2). Normal
+        // part as with 1. Why: with 1 the tangential velocity of these cells is free but their pressure is not that of the
+        // flow (the projection works against the held normal velocity; 2D lens: 7 and 13 rho U^2 inside, -0.2 outside), the
+        // water along the hull loses its speed there (u/U 0.74 at the hull, 1.16 without the wall) and a thin body in a
+        // steady stream gets a drag (2D lens, exact 0: C_D 0.03 without the wall, 0.3 with 1). Cells without a clear
+        // normal (|grad FB| < 0.7) or without a probe point in the water of this partition: as 1.
+        if(nwall==4)
+        {
+            pgc->start4V(p,U,10);
+            pgc->start4V(p,V,11);
+            pgc->start4V(p,W,12);
+        }
+        
+        auto wzc = [&](int ii, int jj, int kk)
+        {
+            return p->ZP[kk+marge]*WL(ii,jj) + d->bed(ii,jj);
+        };
+        
+        auto wcol = [&](double *F, int ii, int jj, double zq)
+        {
+            int k0 = 0;
+            
+            while(k0<p->knoz-2 && wzc(ii,jj,k0+1)<zq)
+            ++k0;
+            
+            const double z0 = wzc(ii,jj,k0);
+            const double z1 = wzc(ii,jj,k0+1);
+            const double wz = (z1>z0) ? MIN(MAX((zq-z0)/(z1-z0),0.0),1.0) : 0.0;
+            
+            return (1.0-wz)*F[IDX(ii,jj,k0)] + wz*F[IDX(ii,jj,k0+1)];
+        };
+        
+        // velocity at the point (xq,yq,zq) near the cell (i,j,k); false: not in the water of this partition
+        auto wprobe = [&](double xq, double yq, double zq, double dp, double &up, double &vp, double &wp)
+        {
+            int i0 = i;
+            while(i0<i+6 && p->XP[i0+1+marge]<=xq) ++i0;
+            while(i0>i-6 && p->XP[i0+marge]>xq) --i0;
+            
+            int j0 = j;
+            if(p->j_dir==1)
+            {
+            while(j0<j+6 && p->YP[j0+1+marge]<=yq) ++j0;
+            while(j0>j-6 && p->YP[j0+marge]>yq) --j0;
+            }
+            
+            if(!(i0>=-2 && i0+1<=p->knox+1 && (p->j_dir==0 || (j0>=-2 && j0+1<=p->knoy+1))))
+            return false;
+            
+            const double wx = MIN(MAX((xq - p->XP[i0+marge])/(p->XP[i0+1+marge] - p->XP[i0+marge]),0.0),1.0);
+            const double wy = (p->j_dir==0) ? 0.0 : MIN(MAX((yq - p->YP[j0+marge])/(p->YP[j0+1+marge] - p->YP[j0+marge]),0.0),1.0);
+            
+            auto at = [&](double *F)
+            {
+                double v = (1.0-wx)*(1.0-wy)*wcol(F,i0,j0,zq) + wx*(1.0-wy)*wcol(F,i0+1,j0,zq);
+                
+                if(p->j_dir==1)
+                v += (1.0-wx)*wy*wcol(F,i0,j0+1,zq) + wx*wy*wcol(F,i0+1,j0+1,zq);
+                
+                return v;
+            };
+            
+            if(dp<0.0)
+            {
+                up = at(d->FB);         // dp < 0: only the distance at the point
+                return true;
+            }
+            
+            if(at(d->FB)<=0.5*dp)
+            return false;
+            
+            up = at(U);
+            vp = at(V);
+            wp = at(W);
+            return true;
+        };
+        
         LOOP
         {
             if(tforce)
@@ -1034,6 +1248,8 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                 double chi = fbv>psf ? 1.0 : (fbv<-psf ? 0.0 : 0.5*(1.0 + fbv/psf + (1.0/PI)*sin(PI*fbv/psf)));
                 
                 d->FHB[IJK] = MIN(d->FHB[IJK] + chi, 1.0);
+                
+                const double chis = chi;
                 
                 if(tfmode==2)
                 chi = fbv>psf ? 1.0 : 0.0;
@@ -1046,9 +1262,13 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                 // during the start-up ramp (NHF_SRC_RAMP) the sources are ramp div(chi V): the stream the interior is held at
                 // must have the divergence ramp div V, i.e. U0 + ramp (V - U0) with the uniform stream U0 (no hull at ramp 0)
                 const double us0 = fk*nhflow_srchull::stream();
-                const double vtx = vfield ? (ramp<1.0 ? us0 + ramp*(VM1[IJK]-us0) : VM1[IJK]) : Vin(i,k);
-                const double vty = vfield ? (ramp<1.0 ? ramp*VM2[IJK] : VM2[IJK]) : 0.0;
-                const double vtz = vfield ? (ramp<1.0 ? ramp*VM3[IJK] : VM3[IJK]) : 0.0;
+                // NHF_SRC_MOVE: the field F with the velocity of the hull (FM) instead of the stream of the hull at rest
+                const double w1 = vfield ? (smove ? FM1[IJK] : VM1[IJK]) : 0.0;
+                const double w2 = vfield ? (smove ? FM2[IJK] : VM2[IJK]) : 0.0;
+                const double w3 = vfield ? (smove ? FM3[IJK] : VM3[IJK]) : 0.0;
+                const double vtx = vfield ? (ramp<1.0 ? us0 + ramp*(w1-us0) : w1) : Vin(i,k);
+                const double vty = vfield ? (ramp<1.0 ? ramp*w2 : w2) : 0.0;
+                const double vtz = vfield ? (ramp<1.0 ? ramp*w3 : w3) : 0.0;
 
                 FX[IJK] += chit*(vtx - U[IJK])/(alpha[iter]*p->dt);
                 FY[IJK] += chi*(vty - V[IJK])/(alpha[iter]*p->dt);
@@ -1057,6 +1277,137 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                 // force of the forcing on the water (momentum budget)
                 Ffx += p->W1*chit*(vtx - U[IJK])/(alpha[iter]*p->dt)*p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*WL(i,j);
                 Ffz += p->W1*chit*(vtz - W[IJK])/(alpha[iter]*p->dt)*p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*WL(i,j);
+
+                if(chit>0.0)
+                ++nfc;
+                
+                // NHF_SRC_WALL: the cells between the core and the hull surface, normal velocity of the rigid hull
+                if(nwall>0 && chit==0.0 && fbv>walld && p->wet[IJ]==1)
+                {
+                    const double r1 = ramp*(1.0-chis);
+                    const double tx = vtx - r1*VM1[IJK];
+                    const double ty = vty - r1*VM2[IJK];
+                    const double tz = vtz - r1*VM3[IJK];
+                    double ax = tx - U[IJK];
+                    double ay = ty - V[IJK];
+                    double az = tz - W[IJK];
+                    bool wact = true;
+
+                    if(nwall==1 || nwall==3 || nwall==4)
+                    {
+                        const int kp = MIN(k+1,p->knoz-1);
+                        const int km = MAX(k-1,0);
+                        double dfs = (kp>km) ? (d->FB[IDX(i,j,kp)] - d->FB[IDX(i,j,km)])/(p->ZP[kp+marge] - p->ZP[km+marge]) : 0.0;
+                        double nx = (d->FB[Ip1JK] - d->FB[Im1JK])/(p->DXP[IP] + p->DXP[IM1]) + 0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*dfs;
+                        double ny = (p->j_dir==0) ? 0.0 : (d->FB[IJp1K] - d->FB[IJm1K])/(p->DYP[JP] + p->DYP[JM1]) + 0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*dfs;
+
+                        if(walln==1)
+                        {
+                            const double fb0 = d->FB[IJK];
+                            const double zu = (kp>k) ? (d->FB[IDX(i,j,kp)] - fb0)/(p->ZP[kp+marge] - p->ZP[k+marge]) : 0.0;
+                            const double zd = (k>km) ? (fb0 - d->FB[IDX(i,j,km)])/(p->ZP[k+marge] - p->ZP[km+marge]) : 0.0;
+                            dfs = fabs(zu)>fabs(zd) ? zu : zd;
+                            const double sx = 0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*dfs;
+                            const double xu = (d->FB[Ip1JK] - fb0)/p->DXP[IP] + sx;
+                            const double xd = (fb0 - d->FB[Im1JK])/p->DXP[IM1] + sx;
+                            nx = fabs(xu)>fabs(xd) ? xu : xd;
+                            if(p->j_dir==1)
+                            {
+                                const double sy = 0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*dfs;
+                                const double yu = (d->FB[IJp1K] - fb0)/p->DYP[JP] + sy;
+                                const double yd = (fb0 - d->FB[IJm1K])/p->DYP[JM1] + sy;
+                                ny = fabs(yu)>fabs(yd) ? yu : yd;
+                            }
+                        }
+
+                        double nz = dfs/WL(i,j);
+                        const double nn = sqrt(nx*nx + ny*ny + nz*nz);
+
+                        if(nn>1.0e-12)
+                        {
+                            nx /= nn; ny /= nn; nz /= nn;
+
+                            double up = 0.0, vp = 0.0, wp = 0.0;
+                            bool slip = false;
+                            
+                            if(wallc==1)
+                            {
+                                const double dl = (p->j_dir==0) ? p->DXN[IP] : 0.5*(p->DXN[IP] + p->DYN[JP]);
+                                const double dc = psf + 0.5*dl - fbv;
+                                double fq = 0.0, d1 = 0.0, d2 = 0.0;
+                                
+                                wact = wprobe(p->XP[IP] - dc*nx, p->YP[JP] - dc*ny, wzc(i,j,k) - dc*nz, -1.0, fq, d1, d2) && (-fq>psf);
+                            }
+                            
+                            if(nwall==4 && nn>0.7 && wact)
+                            {
+                                const double dl = (p->j_dir==0) ? p->DXN[IP] : 0.5*(p->DXN[IP] + p->DYN[JP]);
+                                const double dp = mprobe2*dl;
+                                
+                                slip = wprobe(p->XP[IP] + (fbv+dp)*nx, p->YP[JP] + (fbv+dp)*ny, wzc(i,j,k) + (fbv+dp)*nz, dp, up, vp, wp);
+                            }
+                            
+                            if(!wact)
+                            ax = ay = az = 0.0;
+                            else if(slip)
+                            {
+                                const double tn = tx*nx + ty*ny + tz*nz;
+                                const double vn = vtx*nx + vty*ny + vtz*nz;
+                                const double pn = up*nx + vp*ny + wp*nz;
+                                
+                                ax = tn*nx + (1.0-r1)*(vtx - vn*nx) + r1*(up - pn*nx) - U[IJK];
+                                ay = tn*ny + (1.0-r1)*(vty - vn*ny) + r1*(vp - pn*ny) - V[IJK];
+                                az = tn*nz + (1.0-r1)*(vtz - vn*nz) + r1*(wp - pn*nz) - W[IJK];
+                                ++nws;
+                            }
+                            else if(nwall==1 || nwall==4)
+                            {
+                                const double an = ax*nx + ay*ny + az*nz;
+                                ax = an*nx; ay = an*ny; az = an*nz;
+                            }
+                            else
+                            {
+                                // 3: normal part as 1, tangential part that of the core (F, the stream matched to the flow outside)
+                                const double sn = r1*(VM1[IJK]*nx + VM2[IJK]*ny + VM3[IJK]*nz);
+                                ax = vtx - sn*nx - U[IJK];
+                                ay = vty - sn*ny - V[IJK];
+                                az = vtz - sn*nz - W[IJK];
+                            }
+                        }
+                        else if(nwall==1 || nwall==4)
+                        {
+                            ax = ay = az = 0.0;
+                            wact = (wallc==0);
+                        }
+                        else
+                        {
+                            ax = vtx - U[IJK]; ay = vty - V[IJK]; az = vtz - W[IJK];
+                        }
+                    }
+
+                    FX[IJK] += ax/(alpha[iter]*p->dt);
+                    FY[IJK] += ay/(alpha[iter]*p->dt);
+                    FZ[IJK] += az/(alpha[iter]*p->dt);
+
+                    Ffx += p->W1*ax/(alpha[iter]*p->dt)*p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*WL(i,j);
+                    Ffz += p->W1*az/(alpha[iter]*p->dt)*p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*WL(i,j);
+                    
+                    if(wact)
+                    ++nwc;
+                }
+
+                if(smove && chit>0.0)
+                {
+                    const double dVf = p->W1*chit*p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*WL(i,j);
+                    const double rx = p->pos_x() - c_(0);
+                    const double rz = p->pos_z() - c_(2);
+
+                    bz[0] += dVf*(rz*(vtx - U[IJK]) - rx*(vtz - W[IJK]))/(alpha[iter]*p->dt);
+                    bz[1] += dVf*vtz;
+                    bz[2] += dVf*(rz*vtx - rx*vtz);
+                    bz[3] += dVf;
+                    bz[4] += dVf*rx;
+                }
             }
             
             if(keep)
@@ -1195,6 +1546,16 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
             
             const double dV = p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*WL(i,j);
             
+            if(smove && qv!=0.0)
+            {
+                const double rx = p->pos_x() - c_(0);
+                const double rz = p->pos_z() - c_(2);
+
+                bz[5] += p->W1*qv*W[IJK]*dV;
+                bz[6] += p->W1*qv*(rz*U[IJK] - rx*W[IJK])*dV;
+                bz[7] += qv*dV;
+            }
+            
             Fx -= p->W1*qv*((1.0-nhflow_srchull::qv())*U[IJK] + nhflow_srchull::qv()*fk*nhflow_srchull::stream())*dV;
             Qp += MAX(qv,0.0)*dV;
             Qn += MIN(qv,0.0)*dV;
@@ -1225,6 +1586,37 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
             Qn = pgc->globalsum(Qn);
             Ffx = pgc->globalsum(Ffx);
             Ffz = pgc->globalsum(Ffz);
+
+            // a band wider than the distance band of the ray casting (2D cylinder, band of 4 cells: 3 Dec 2026) or than the
+            // half beam leaves no core: nothing is forced and the water goes through the hull (added mass 0.48 of the exact one)
+            if(tfmode==2)
+            {
+                static bool saidf = false;
+                
+                if(!saidf)
+                {
+                    saidf = true;
+                    nfc = pgc->globalisum(nfc);
+                    
+                    if(p->mpirank==0 && nfc==0)
+                    std::cout<<"WARNING NHF_SRC_FORCE=2: no cell lies deeper than the band half width inside the hull, nothing is forced (band too wide?)"<<std::endl;
+                }
+            }
+            
+            if(nwall>0)
+            {
+                static bool saidw = false;
+
+                if(!saidw)
+                {
+                    saidw = true;
+                    nwc = pgc->globalisum(nwc);
+                    nws = pgc->globalisum(nws);
+
+                    if(p->mpirank==0)
+                    std::cout<<"NHF_SRC_WALL="<<nwall<<": "<<nwc<<" cells between the core and the hull surface held to the "<<((nwall==1 || nwall==4) ? "normal " : nwall==3 ? "normal velocity of the rigid hull and the tangential velocity of the core; " : "")<<"velocity of the rigid hull (offset "<<walld<<" m"<<(nwall==4 ? ", slip wall: "+std::to_string(nws)+" of them with the tangential velocity of the flow outside" : "")<<(walln==1 ? ", normal from the steeper one-sided differences" : "")<<(wallc==1 ? ", only above the core" : "")<<")"<<std::endl;
+                }
+            }
             
             // momentum budget: the water gets the forcing, the momentum of the source water (+q u, -Fx here) and the
             // momentum of the level reset of the pierced columns (X 13 1). In a steady flow the opposite of their sum
@@ -1272,6 +1664,50 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
             Ffs_acc[MIN(iter,2)] += Ffx;
             
             const double Rx = -(Ff_w - Fx_w + F13_w);
+
+            // NHF_SRC_MOVE: REEF3D_srchull_z.dat, the budget in z and about the y axis through the origin of the body
+            // (moments r_z F_x - r_x F_z). Forcing: both kernels of every stage with the weight of the stage, as F_forcing_x;
+            // source water once per stage; momentum and volume of the forced cells at the first kernel of the step.
+            // The pressure of the water on the forced cells is  d(P)/dt - F_forcing  where their velocity is uniform.
+            if(smove)
+            {
+                pgc->globalsum(bz,8);
+
+                static double fz_acc=0.0, my_acc=0.0, sz_acc=0.0, sy_acc=0.0, q_acc=0.0, snap[4]={0.0,0.0,0.0,0.0};
+                const double fz_w=fz_acc, my_w=my_acc, sz_w=sz_acc, sy_w=sy_acc, q_w=q_acc;
+                const double snap_w[4]={snap[0],snap[1],snap[2],snap[3]};
+
+                if(newstep)
+                {
+                    fz_acc = my_acc = sz_acc = sy_acc = q_acc = 0.0;
+                    snap[0] = bz[1]; snap[1] = bz[2]; snap[2] = bz[3]; snap[3] = bz[4];
+                }
+
+                if(newstage)
+                {
+                    sz_acc += ws*bz[5];
+                    sy_acc += ws*bz[6];
+                    q_acc += ws*bz[7];
+                }
+
+                fz_acc += ws*Ffz;
+                my_acc += ws*bz[0];
+
+                if(p->mpirank==0)
+                {
+                    static std::ofstream outz;
+
+                    if(!outz.is_open())
+                    {
+                        outz.open("./REEF3D_NHFLOW_6DOF/REEF3D_srchull_z.dat");
+                        outz.precision(9);
+                        outz<<"time \t F_forcing_z \t M_forcing_y \t P_forced_z \t L_forced_y \t mass_forced \t mass_x_forced \t S_source_z \t S_source_y \t Q_net"<<endl;
+                    }
+
+                    if(write)
+                    outz<<t_w<<" \t "<<fz_w<<" \t "<<my_w<<" \t "<<snap_w[0]<<" \t "<<snap_w[1]<<" \t "<<snap_w[2]<<" \t "<<snap_w[3]<<" \t "<<sz_w<<" \t "<<sy_w<<" \t "<<q_w<<endl;
+                }
+            }
             
             if(p->mpirank==0)
             {
