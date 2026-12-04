@@ -48,6 +48,12 @@ grading, slopes and exchange with the suspension follow from the parcels):
       mu_s        : static friction Q 36
       the slope term is limited to tan(beta) = 0.9 mu_s: without flow the layer stays at rest,
       slopes beyond the angle of repose avalanche through the packed-bed stress
+      grad(z_b)   : central difference over the two neighbour columns. It does not see a bed level that
+                    alternates from column to column, and the pickup and deposition of whole parcels
+                    make one: 1.2 mm rms on 5 mm cells after 40 min near the threshold (validation 55).
+                    Q 90 1: the difference to the column the bed shear stress points to. A grain on a
+                    high column descends to the next one and is picked up sooner, a grain in a low
+                    column has to climb and is picked up later
 
   grain velocity (Fernandez Luque & van Beek 1976):
       u_b = Q 59 sqrt(R g d) (sqrt|theta| - 0.7 sqrt(theta_c,d)),  along theta
@@ -169,6 +175,17 @@ void CPM::bedload_columns(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
         return ok ? zbl(s,ii,jj) : 0.0;
     };
 
+    const size_t njc = size_t(p->knoy+2);
+    
+    if(p->Q90==1)
+    {
+        const size_t nc = size_t(p->knox+2)*njc;
+        blGxp.assign(nc,0.0);
+        blGxm.assign(nc,0.0);
+        blGyp.assign(nc,0.0);
+        blGym.assign(nc,0.0);
+    }
+
     for(i=0;i<p->knox;++i)
     for(j=0;j<p->knoy;++j)
     {
@@ -179,6 +196,24 @@ void CPM::bedload_columns(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
         double dx = (okm ? p->DXP[IM1] : 0.0) + (okp ? p->DXP[IP] : 0.0);
 
         blGx(i,j) = dx>0.0 ? ((okp ? zp : zc) - (okm ? zm : zc))/dx : 0.0;
+        
+        if(p->Q90==1)
+        {
+            const size_t c = size_t(i+1)*njc + j+1;
+            
+            blGxp[c] = okp ? (zp-zc)/p->DXP[IP] : 0.0;
+            blGxm[c] = okm ? (zc-zm)/p->DXP[IM1] : 0.0;
+            
+            if(p->j_dir==1)
+            {
+                bool okm2,okp2;
+                double zm2 = zb(i,j-1,okm2);
+                double zp2 = zb(i,j+1,okp2);
+                
+                blGyp[c] = okp2 ? (zp2-zc)/p->DYP[JP] : 0.0;
+                blGym[c] = okm2 ? (zc-zm2)/p->DYP[JM1] : 0.0;
+            }
+        }
 
         blGy(i,j) = 0.0;
 
@@ -208,6 +243,25 @@ bool CPM::bedload_grain(lexer *p, int ic, int jc, double d, double &ub, double &
     // bed slope, at most 0.9 mu_s: beyond the angle of repose the packed bed avalanches by itself,
     // the layer only adds the slope effect to the transport by the flow
     double gx = blGx(ic,jc), gy = p->j_dir==1 ? blGy(ic,jc) : 0.0;
+    
+    // Q 90: the slope to the column the bed shear stress points to
+    if(p->Q90==1 && !blGxp.empty())
+    {
+        const size_t c = size_t(ic+1)*size_t(p->knoy+2) + jc+1;
+        
+        if(blTx(ic,jc)>0.0)
+        gx = blGxp[c];
+        
+        else if(blTx(ic,jc)<0.0)
+        gx = blGxm[c];
+        
+        if(p->j_dir==1 && blTy(ic,jc)>0.0)
+        gy = blGyp[c];
+        
+        else if(p->j_dir==1 && blTy(ic,jc)<0.0)
+        gy = blGym[c];
+    }
+    
     double gm = sqrt(gx*gx + gy*gy);
     
     if(gm>0.9*mu_s)
