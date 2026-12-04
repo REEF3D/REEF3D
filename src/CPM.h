@@ -208,6 +208,7 @@ private:
     void gradient(lexer*, ghostcell*, field&, field&, field&, field&);
     double contact_pressure(double, double);
     double contact_pressure_deriv(double, double);
+    double contact_pressure_both(double, double, double&);
     void dilatancy(lexer*, ghostcell*);
     void bed_diagnostics(lexer*, ghostcell*);
     
@@ -268,6 +269,8 @@ private:
     double kvol(lexer*, int, int, int);
     double kvol_calc(lexer*, int, int, int);
     std::vector<double> kvc;   // kvol of the nodes -1 .. kno (the grid is fixed)
+    std::vector<double> smw;   // smooth: weights of the 6 neighbours of each cell, -1 at a wall (the grid is fixed)
+    int smw_key[9];
     
     // parcel merge and split (Q 78), see CPM_resample.cpp
     void parcel_resample(lexer*, fdm*, ghostcell*);

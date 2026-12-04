@@ -22,6 +22,7 @@ Authors: Hans Bihs, Alexander Hanke
 
 #include"CPM.h"
 #include"lexer.h"
+#include"CPM_wallcell.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
@@ -91,6 +92,32 @@ double CPM::contact_pressure(double theta, double t0)
     
     if(theta>theta_cap)
     Pc += contact_pressure_deriv(theta_cap,t0)*(theta-theta_cap);
+    
+    return Pc;
+}
+
+// contact pressure and its derivative together: the same powers as contact_pressure and contact_pressure_deriv,
+// computed once (the results are the same to the bit)
+double CPM::contact_pressure_both(double theta, double t0, double &deriv)
+{
+    if(theta<=t0)
+    {
+        deriv = 0.0;
+        return 0.0;
+    }
+    
+    double tmax = t0 + (theta_max - theta_0);
+    double theta_cap = t0 + 0.5*(tmax - t0);
+    double th = MIN(theta,theta_cap);
+    
+    double Pc = Fr*pow(th-t0,eta0)/pow(tmax-th,eta1);
+    
+    // contact_pressure_deriv(th): the derivative at th = min(theta, theta_cap)
+    deriv = Pc*(eta0/(th-t0) + eta1/(tmax-th));
+    
+    // contact_pressure continues linearly above theta_cap with the derivative at theta_cap, which is deriv
+    if(theta>theta_cap)
+    Pc += deriv*(theta-theta_cap);
     
     return Pc;
 }
@@ -272,9 +299,11 @@ void CPM::stress_packedbed(lexer *p, ghostcell *pgc, sediment_fdm *s)
     
     BASELOOP
     {
-        Tau(i,j,k) = Pov(i,j,k) + contact_pressure(Ts(i,j,k),T0e(i,j,k));
+        double dPc;
         
-        cmax = MAX(cmax,contact_pressure_deriv(Ts(i,j,k),T0e(i,j,k)));
+        Tau(i,j,k) = Pov(i,j,k) + contact_pressure_both(Ts(i,j,k),T0e(i,j,k),dPc);
+        
+        cmax = MAX(cmax,dPc);
     }
     
     cmax = sqrt(pgc->globalmax(cmax)/p->S22);

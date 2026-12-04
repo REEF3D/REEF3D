@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"CPM.h"
 #include"lexer.h"
+#include"CPM_wallcell.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"soil_stress.h"
