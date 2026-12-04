@@ -1051,13 +1051,26 @@ void sflow_amr::tag(int l, vector<unsigned char> &M)
         nshore = MAX(nbuf, int(ceil(cells-1.0e-9)));
     }
 
-    // water deeper than hfilm within two cells of (ii,jj)
-    auto deep_near = [&](lexer *q, slice &WL, int ii, int jj)
+    // water deeper than hfilm within two cells of (ii,jj).  G 22 1: and moving there, faster than ushore: a shoreline
+    // at rest (still water before a wave arrives, the banks of a lake) needs no fine cells, the bed of the refined
+    // levels is the one of level 0.  The surface jump (G 20) or the second difference (G 21) flag the wave that comes;
+    // the shoreline is refined as soon as its water moves.  G 22 2: every shoreline.  ushore: 5 % of the wave speed
+    // in hfilm (A 244 1 mm: 8.6 mm/s), far above the velocities of water at rest (round-off)
+    const double ushore = 0.05*sqrt(9.81*hfilm);
+    auto deep_near = [&](lexer *q, fdm2D *bb, slice &WL, int ii, int jj)
     {
+        bool deep = false, moving = (shore!=1);
         for(int a=ii-2; a<=ii+2; ++a)
         for(int d=jj-2*sy; d<=jj+2*sy; ++d)
         if(q->flagslice4[lij(q,a,d)]>=0 && q->wet[lij(q,a,d)]==1 && WL(a,d)>hfilm)
-        return true;
+        {
+            deep = true;
+            if(!moving && (fabs(bb->U(a,d))>ushore || fabs(bb->U(a-1,d))>ushore
+                        || (sy==1 && (fabs(bb->V(a,d))>ushore || fabs(bb->V(a,d-1))>ushore))))
+            moving = true;
+            if(moving)
+            return true;
+        }
         return false;
     };
 
@@ -1098,7 +1111,7 @@ void sflow_amr::tag(int l, vector<unsigned char> &M)
 
             int wn = q->wet[lij(q,a,d)];
 
-            if(shore>0 && wc!=wn && deep_near(q,WL,ii,jj))
+            if(shore>0 && wc!=wn && deep_near(q,bb,WL,ii,jj))
             return 2;
 
             if(tol_eta>0.0 && wc==1 && wn==1)
