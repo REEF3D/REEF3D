@@ -92,6 +92,16 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     phll0 = pphll;
     pmom0 = ppmom;
 
+    // G 7, G 14 not given (-1): subcycling and the largest rectangles of marked tiles.  Subcycling for the hydrostatic and
+    // the Boussinesq model (A 220 0, 4): 15-50 % less time at the accuracy of one step for all levels in every case
+    // measured (validation 05 and 08 of SFLOW AMR speed); not with the non-hydrostatic pressure (A 220 1-3, where the
+    // level solves can cost more than they save), the semi-implicit water (A 210 11-13) and multi-block grids, which
+    // run without it.  G 14 2: the largest rectangles, merged where their box computes fewer cells (validation 09)
+    if(p->G7<0)
+    p->G7 = (p->G1>0 && (p->A220==0 || p->A220==4) && p->A226==0 && p->geo_mb==0) ? 1 : 0;
+    if(p->G14<0)
+    p->G14 = 2;
+
     reefamr_param q;
     q.name = "SFLOW AMR";
     q.maxlev = p->G1;
@@ -188,7 +198,9 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     q.ioband = 4;
 
     // G 14 1: the largest rectangles of marked tiles as patches (reefamr_regrid.cpp, tile_rects)
-    q.rects = (p->G14==1) ? 1 : 0;
+    // G 14 1: the largest rectangles of marked tiles as patches (reefamr_regrid.cpp, tile_rects); G 14 2: these merged
+    // over unmarked tiles where the box computes fewer cells (cluster_tiles): fewer, larger patches
+    q.rects = (p->G14==1 || p->G14==2) ? p->G14 : 0;
 
     // no refinement in the relaxation zones of the wave generation and the numerical beach (B 98 2,
     // B 99 1/2, B 107, B 108, B 520): the patches run without the in- and outflow (pflow_of), so their

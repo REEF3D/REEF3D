@@ -157,6 +157,177 @@ static void tile_rects(const vector<unsigned char> &M, int gty, int t0i, int t1i
     }
 }
 
+// rects 2 (G 14 2 of SFLOW): the rectangles of the marked tiles of every level, the largest first (rects 1), then merged:
+// the box around two or more rectangles replaces them when it computes fewer cells than they do on their own.  A patch
+// computes EXT cells beyond its box on every side and fills the ghost cells around them, so a front at an angle to the
+// grid or a refined region with notches gives many small patches whose cells around the boxes cost more than the
+// unmarked tiles a common box takes in.  Cost of a rectangle: (W + 2 g)(H + 2 gy) with W, H its cells, g = EXT + 1
+// (the EXT cells and about one cell for the ghost cells it fills: a filled cell costs a fraction of a computed one),
+// gy = EY + 1 (0 on a 2D grid: no cells beyond the box in y).  The box may only take tiles that the level may refine:
+// not forbidden (in- and outflow, relaxation zones, dry band) and, on level 2 and above, properly nested in the
+// tiles of the level below (as grown already: coarse first).  Merging stops when no box saves cells, so the cells
+// the patches compute never grow; the refined area does (the unmarked tiles in the boxes), the levels above do not
+// change (their tiles stay nested in the grown tiles).  The tile maps are global: every rank finds the same boxes.
+// Multi-block grids: no merging (the rectangles of rects 1).
+void reefamr::cluster_tiles(vector<vector<unsigned char>> &M, const std::function<bool(int,int,int)> &forbidden)
+{
+    const int T = tile;
+    crect.assign(maxlev+1,vector<std::array<int,4>>());
+
+    const double g = double(EXT+1);
+    const double gy = (EY>0 || sy==1) ? double(EY+1) : 0.0;
+
+    for(int l=1; l<=maxlev; ++l)
+    {
+        const int gx = gtnx[l], gyn = gtny[l];
+        vector<std::array<int,4>> R;
+        tile_rects(M[l],gyn,0,gx-1,0,gyn-1,1,R);
+
+        if(nblk>0 || R.size()<2)
+        {
+            crect[l] = R;
+            continue;
+        }
+
+        // the cells of a rectangle of tiles (clipped to the index space of the level)
+        const int NXl = (GNXV<<l), NYl = (GNYV<<ysh(l));
+        auto cost = [&](const std::array<int,4> &r)
+        {
+            const int I0 = r[0]*T, I1 = MIN((r[1]+1)*T-1,NXl-1);
+            const int J0 = r[2]*T, J1 = MIN((r[3]+1)*T-1,NYl-1);
+            return (double(I1-I0+1)+2.0*g)*(double(J1-J0+1)+2.0*gy);
+        };
+
+        // the tiles the level may refine: marked, or neither forbidden nor outside the proper nesting in level l-1
+        vector<unsigned char> A(M[l].size(),0);
+        for(int ti=0; ti<gx; ++ti)
+        for(int tj=0; tj<gyn; ++tj)
+        {
+            const size_t t = (size_t)ti*gyn+tj;
+            if(M[l][t])
+            {
+                A[t] = 1;
+                continue;
+            }
+            if(forbidden(l,ti,tj))
+            continue;
+
+            bool ok = true;
+            if(l>=2)
+            {
+                int a0 = (ti*T)/2-nest, a1 = ((ti+1)*T-1)/2+nest;
+                int d0 = ((tj*T)>>sy)-nest, d1 = (((tj+1)*T-1)>>sy)+nest;
+                a0 = MAX(a0,0)/T; a1 = MIN(a1,(GNXV<<(l-1))-1)/T;
+                d0 = MAX(d0,0)/T; d1 = MIN(d1,(GNYV<<ysh(l-1))-1)/T;
+                for(int a=a0; a<=a1 && ok; ++a)
+                for(int d=d0; d<=d1 && ok; ++d)
+                if(!M[l-1][(size_t)a*gtny[l-1]+d])
+                ok = false;
+            }
+            if(ok)
+            A[t] = 1;
+        }
+
+        // greedy: the merge that saves the most cells first, until none saves any.  A box takes the rectangles inside
+        // it along; one that it cuts stops the merge
+        vector<char> alive(R.size(),1);
+        vector<double> c(R.size());
+        for(size_t k=0; k<R.size(); ++k)
+        c[k] = cost(R[k]);
+
+        for(;;)
+        {
+            double best = 0.5;
+            std::array<int,4> bbox = {0,0,0,0};
+            const size_t n = R.size();
+            for(size_t i=0; i<n; ++i)
+            if(alive[i])
+            for(size_t j=i+1; j<n; ++j)
+            if(alive[j])
+            {
+                // only neighbours (at most two tiles apart): far rectangles hardly ever save cells
+                const int gxp = MAX(R[i][0],R[j][0]) - MIN(R[i][1],R[j][1]) - 1;
+                const int gyp = MAX(R[i][2],R[j][2]) - MIN(R[i][3],R[j][3]) - 1;
+                if(gxp>2 || gyp>2)
+                continue;
+
+                const std::array<int,4> b = {MIN(R[i][0],R[j][0]),MAX(R[i][1],R[j][1]),MIN(R[i][2],R[j][2]),MAX(R[i][3],R[j][3])};
+                double sum = 0.0;
+                bool cut = false;
+                for(size_t k=0; k<n && !cut; ++k)
+                if(alive[k])
+                {
+                    const bool in = R[k][0]>=b[0] && R[k][1]<=b[1] && R[k][2]>=b[2] && R[k][3]<=b[3];
+                    const bool out = R[k][1]<b[0] || R[k][0]>b[1] || R[k][3]<b[2] || R[k][2]>b[3];
+                    if(in)
+                    sum += c[k];
+                    else if(!out)
+                    cut = true;
+                }
+                if(cut)
+                continue;
+
+                const double gain = sum - cost(b);
+                if(gain<=best)
+                continue;
+
+                bool ok = true;
+                for(int a=b[0]; a<=b[1] && ok; ++a)
+                for(int d=b[2]; d<=b[3] && ok; ++d)
+                if(!A[(size_t)a*gyn+d])
+                ok = false;
+                if(!ok)
+                continue;
+
+                best = gain;
+                bbox = b;
+            }
+
+            if(best<=0.5)
+            break;
+
+            for(size_t k=0; k<n; ++k)
+            if(alive[k] && R[k][0]>=bbox[0] && R[k][1]<=bbox[1] && R[k][2]>=bbox[2] && R[k][3]<=bbox[3])
+            alive[k] = 0;
+            R.push_back(bbox);
+            alive.push_back(1);
+            c.push_back(cost(bbox));
+            ++clu_merges;
+        }
+
+        for(size_t k=0; k<R.size(); ++k)
+        if(alive[k])
+        {
+            crect[l].push_back(R[k]);
+            for(int a=R[k][0]; a<=R[k][1]; ++a)
+            for(int d=R[k][2]; d<=R[k][3]; ++d)
+            if(!M[l][(size_t)a*gyn+d])
+            {
+                M[l][(size_t)a*gyn+d] = 1;
+                ++clu_tiles;
+            }
+        }
+    }
+}
+
+// the rectangles of level l in the tile range [t0i,t1i] x [t0j,t1j]
+void reefamr::level_rects(int l, const vector<unsigned char> &Ml, int t0i, int t1i, int t0j, int t1j, vector<std::array<int,4>> &done)
+{
+    if(par.rects!=2 || l>=(int)crect.size())
+    {
+        tile_rects(Ml,gtny[l],t0i,t1i,t0j,t1j,par.rects,done);
+        return;
+    }
+
+    done.clear();
+    for(const auto &r : crect[l])
+    {
+        const std::array<int,4> q = {MAX(r[0],t0i),MIN(r[1],t1i),MAX(r[2],t0j),MIN(r[3],t1j)};
+        if(q[0]<=q[1] && q[2]<=q[3])
+        done.push_back(q);
+    }
+}
+
 void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
 {
     // restart (I 45): the regrid to the layout of the checkpoint restores the hierarchy only; the
@@ -426,6 +597,10 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
         }
     }
 
+    // ---- rects 2: the rectangles of every level merged where that saves cells, the tile maps grown by them
+    if(par.rects==2)
+    cluster_tiles(M,tile_forbidden);
+
     // ---- patches: marked tiles merged into rectangles, cut at the rank box (multi-block: at the
     //      block faces as well; the level-0 blocks stay first in the patch list)
     vector<reefamr_patch*> oldP = P;
@@ -452,7 +627,7 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
         auto merge = [&](int cx0, int cx1, int cy0, int cy1, int b)
         {
             vector<std::array<int,4>> done;
-            tile_rects(M[l],gtny[l],cx0/T,cx1/T,cy0/T,cy1/T,par.rects,done);
+            level_rects(l,M[l],cx0/T,cx1/T,cy0/T,cy1/T,done);
 
             for(auto &o : done)
             {
@@ -1103,7 +1278,7 @@ void reefamr::place_patches(lexer *p, ghostcell *pgc, vector<vector<unsigned cha
         gtile[l] = M[l];
 
         vector<std::array<int,4>> done;
-        tile_rects(M[l],gtny[l],0,gtnx[l]-1,0,gtny[l]-1,par.rects,done);
+        level_rects(l,M[l],0,gtnx[l]-1,0,gtny[l]-1,done);
 
         // tile ranges for now; multi-block: one piece per block the rectangle reaches, clipped to it
         for(auto &o : done)
