@@ -912,6 +912,7 @@
           <File Name="coral/aero/coral_rotor.h"/>
           <File Name="coral/aero/coral_rotor_aero.h"/>
           <File Name="coral/aero/coral_rotor_tune.h"/>
+          <File Name="coral/aero/coral_wake.h"/>
           <File Name="coral/aero/coral_unsteady_aero.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Control">
@@ -2646,6 +2647,7 @@
           <File Name="coral/aero/coral_rotor.cpp"/>
           <File Name="coral/aero/coral_rotor_aero.cpp"/>
           <File Name="coral/aero/coral_rotor_tune.cpp"/>
+          <File Name="coral/aero/coral_wake.cpp"/>
           <File Name="coral/aero/coral_unsteady_aero.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Control">

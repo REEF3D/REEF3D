@@ -54,6 +54,7 @@ Architect: Hans Bihs
 #include"coral/wind/coral_wind.h"
 #include"coral/wind/coral_wind_grid.h"
 #include"coral/wind/coral_wind_probe.h"
+#include"coral/aero/coral_wake.h"
 #include"coral/structure/coral_beam.h"
 #include"coral/aero/coral_rotor.h"
 #include"coral/aero/coral_rotor_tune.h"
@@ -207,10 +208,16 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     int fluid_kin_order = -1;            // fluid_kinematics: order of the time polynomial, -1: not used
     double wdepth = -1.0, wramp = 0.0;
     std::vector<item> wave_items, wind_items;
+    const item *wake_item = nullptr;
     for(const item &it : items)
     {
         const std::string &k = it.t[0];
-        if(k=="wind")
+        if(k=="wake")
+        {
+            if(wake_item) it.fail("wake given twice");
+            wake_item = &it;
+        }
+        else if(k=="wind")
         {
             if(it.t.size() < 2) it.fail("wind type missing");
             wind_items.push_back(it);
@@ -436,6 +443,33 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             wind = w;
         }
+    }
+    if(wake_item)
+    {
+        const item &w = *wake_item;
+        if(!wind) w.fail("wake needs a wind inflow (wind ...)");
+        wake_settings ws;
+        ws.k = w.get("k", ws.k);
+        ws.TI = w.get("TI", ws.TI);
+        if(w.has("sum"))
+        {
+            const std::string s = w.word("sum");
+            if(s != "linear" && s != "rss") w.fail("sum linear or sum rss");
+            ws.rss = s=="rss";
+        }
+        if(w.has("no_added_ti")) ws.added_ti = false;
+        ws.advection = w.get("advection", ws.advection);
+        ws.dt = w.get("dt", ws.dt);
+        if(w.has("startup")) ws.developed = false;
+        ws.length = w.get("length", ws.length);
+        if(w.has("meander")) ws.meander = true;
+        ws.k_m = w.get("k_m", ws.k_m);
+        ws.filter = w.get("filter", ws.filter);
+        if(w.has("k") && ws.k < 0.0) w.fail("k must not be negative");
+        if(w.has("k_m") && (ws.k_m < 0.0 || !ws.meander)) w.fail("k_m (not negative) goes with meander");
+        if(ws.TI < 0.0 || ws.advection <= 0.0 || ws.dt <= 0.0 || ws.length <= 0.0 || ws.filter <= 0.0)
+            w.fail("TI >= 0, advection, dt, length and filter > 0 needed");
+        wakes = std::make_shared<wake_field>(wind, ws);
     }
     // the kinematics of Morison members and mooring lines: CORAL's waves, or the resolved fluid of REEF3D
     // sampled at their points (with CORAL's waves outside the fluid domain and before the first sample)
@@ -2020,7 +2054,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             try
             {
-                const rotor_handles h = build_rotor(m, wind, sp);
+                const rotor_handles h = build_rotor(m, wakes ? wakes->inflow(wakes->size()) : wind, sp);
+                if(wakes) wakes->add_rotor(h.aero, sp.name);
                 rotors[sp.name] = h;
                 rotor_specs_[sp.name] = sp;
                 joints[sp.name + "_shaft"] = h.shaft;
@@ -2155,7 +2190,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         {
             if(!wind) it.fail("wind_probe needs a wind inflow (wind ...)");
             const int b = it.has("body") ? body_of(it, it.word("body")) : -1;
-            m.add_load(std::make_unique<wind_probe>(m, wind, b, it.vec(2), it.word(1)));
+            m.add_load(std::make_unique<wind_probe>(m, wakes ? wakes->inflow(-1) : wind, b, it.vec(2), it.word(1)));
         }
         else if(k=="fluid_coupling")
         {
@@ -2168,9 +2203,11 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="waves" && k!="body" && k!="joint"
                 && k!="section" && k!="member" && k!="point_mass" && k!="static" && k!="modes"
                 && k!="superelement" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
-                && k!="point" && k!="line_type" && k!="bathymetry" && k!="wind" && k!="rho_air" && k!="initial_pose")
+                && k!="point" && k!="line_type" && k!="bathymetry" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake")
             it.fail("unknown keyword");
     }
+    if(wakes && wakes->size() > 0)
+        m.add_load(std::make_unique<wake_load>(wakes));
     if(!fluid_bodies.empty())
     {
         std::vector<int> b;

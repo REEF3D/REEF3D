@@ -326,6 +326,18 @@ Architect: Hans Bihs
 //   wind turbsim <file.bts> [direction <deg>] [origin <x y>] [x0 <xi0>]
 //        (TurbSim full field, frozen: a point at the downwind distance xi from the origin sees the grid at
 //        t + (xi0 - xi)/u_hub; outside the grid its edge, below it the tower points)
+//   wake [k <k> | TI <I0>] [sum linear|rss] [no_added_ti] [advection <c>] [dt <s>] [startup] [length <n>]
+//        [meander [k_m <k>] [filter <n>]]
+//        (the wakes of the rotors: each rotor sees the wind minus the Gaussian deficits of the others (Bastankhah and
+//        Porte-Agel), from the thrust of its blade element momentum theory; growth rate k, or 0.3837 I + 0.003678 from
+//        the ambient turbulence intensity TI (default 0.06) and what upstream rotors add (no_added_ti: not); several
+//        wakes: the sum of the deficits or the root of the sum of squares; the wake travels with advection (1) times
+//        the inflow of its rotor and carries the hub position and thrust of the time it left (records every dt,
+//        default 1 s); startup: the wakes grow from the rotors (default: developed at the start); followed over
+//        length (30) diameters; meander: the wake centres move with the ambient wind's fluctuations across the mean
+//        wind, filtered over filter (2) wake diameters, the deficit with the growth rate k_m (default k) about the
+//        moving centre; channels wake_<rotor>_U _dU _Ct _TI [_y _z]; a wind_probe sees all wakes;
+//        coral/aero/coral_wake.h)
 //   wind_probe <name> <x y z> [body <b>]          (output channels <name>_u _v _w _U of the inflow at the point)
 //   beam_sensor <name> element <beam element>      (output channels <name>_Fx _Fy _Fz _Mx _My _Mz: the loads the element
 //        exerts on its end a with the half element lumped there (the section at the end point, as ElastoDyn's TwrBs and
@@ -398,6 +410,7 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_waves.h"
 #include"coral/wind/coral_wind.h"
 #include"coral/aero/coral_rotor.h"
+#include"coral/aero/coral_wake.h"
 #include<map>
 #include<memory>
 #include<string>
@@ -437,6 +450,7 @@ namespace coral
         run_settings run;
         std::shared_ptr<wave_field> waves;
         std::shared_ptr<wind_inflow> wind;
+        std::shared_ptr<wake_field> wakes;
         std::map<std::string, rotor_handles> rotors;       // rotor <name>
         double rho_air = 1.225;
         std::map<std::string, joint*> joints;

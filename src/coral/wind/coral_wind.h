@@ -52,6 +52,8 @@ namespace coral
         virtual Vec3 velocity(const Vec3 &p, double t) const = 0;
         // mean speed at the reference (hub) height at time t (convection of frozen turbulence, controllers)
         virtual double hub_speed(double t) const = 0;
+        // unit vector of the mean wind at p (the axis of the wakes); default: the horizontal direction of velocity()
+        virtual Vec3 mean_direction(const Vec3 &p, double t) const;
     };
 
     // IEC 61400-1 ed. 3 wind turbine class and the turbulence models
@@ -110,6 +112,7 @@ namespace coral
 
         Vec3 velocity(const Vec3 &p, double t) const override;
         double hub_speed(double t) const override;
+        Vec3 mean_direction(const Vec3 &p, double t) const override;
 
         // the mean speed (along the local direction) at height z and lateral position eta, the local direction
         double speed(double eta, double z, double t) const;
