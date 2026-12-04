@@ -385,7 +385,7 @@
   0.00048554144398733673,
   0.0004855291921647696
  ],
- "blessed_from": "/home/claude/dem/bin_wp11/REEF3D",
- "date": "2026-12-01",
- "note": "REEF3D-DEM-contact.dat added to the text outputs (DEM patch 0011 on hans_dev 9f678539d)"
+ "blessed_from": "/home/claude/dem/bin_wp18/REEF3D",
+ "date": "2026-12-03",
+ "note": "manifold reduction keeps the closing points, last two sweeps over all contacts (DEM patch 0018 on hans_dev 5b3466594)"
 }

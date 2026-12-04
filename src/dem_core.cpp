@@ -142,6 +142,7 @@ void dem_core::step(double dt, const wallfunc &walls, const dem_hooks *hooks)
     if(hk && hk->ghosts)
     hk->ghosts(*this);
 
+    dtstep = dt;
     contacts.clear();
     detect(margin);
     planes_contacts(margin);
@@ -632,7 +633,9 @@ void dem_core::solve(double dt)
         {
             // contacts without impulse are visited in every idleskip-th sweep; convergence is accepted
             // from a sweep over all contacts
-            bool full = idleskip<=1 || it%idleskip==0 || confirm;
+            // the last two sweeps go over all contacts: a step that ends at the iteration limit must
+            // not leave a contact unvisited whose gap the sweeps since its last visit have closed
+            bool full = idleskip<=1 || it%idleskip==0 || confirm || it>=maxiter-2;
             double res = sweep(freec,rev,full);
             iterations = it+1;
             residual = res/vref;
