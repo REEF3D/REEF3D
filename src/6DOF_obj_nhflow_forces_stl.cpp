@@ -137,6 +137,12 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     // 1.00; a semicircle R 0.5 m (KR 0.62, R/dx 5 / 10, limit 0.69): 0.743 / 0.716, now 0.696 / 0.693; the hemisphere
     // decay (R/dx 5): a33/M 0.50, now 0.45 (Hulme 0.43); the KCS in forced heave (dx 2 m): A33/(rho V) 1.13, now 1.06
     // (strip theory 0.96). Ship Hydrodynamics validation 54.
+    // Where the cell of the hull point is a cut cell with its centre in the body, the depth is taken from the water side
+    // of that cell (cell_depth_nhflow). The 2D box with its bottom 0.3 / 0.5 / 0.7 of a layer into a cell had A/m
+    // 1.231 / 1.219 / 1.156 (Frank 1.033 / 1.082 / 1.138), now 1.114 / 1.129 / 1.135; on the cell faces 0.980 and 1.242
+    // (0.970, 1.238). The semicircle (Frank 0.611) R/dx 5 / 10: 0.640 / 0.661 (were 0.687 / 0.686); the KCS 0.94 (strip
+    // theory 0.96; was 1.05); the KVLCC2-like hull at dx 0.15 m, zero speed, 4.02 rad/s: A33/m 1.03 (strip theory 0.92;
+    // was 1.09). Ship Hydrodynamics validation 58.
     // load_P: the loads of the pressure field load_P alone (added mass, 6DOF_obj_nhflow_addedmass.cpp)
     const bool frac = (p->X15==11);
     // the semi-implicit NHFLOW (A 510 11/12/13) samples the water level and the pressure at the sides of the hull from the
@@ -359,7 +365,7 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
                 
                 if(frac)
                 {
-                sq = MIN(cell_depth_nhflow(pl,dl,mx[q],my[q],mz[q])/MAX(doff,1.0e-12), 0.5);
+                sq = cell_depth_nhflow(pl,dl,*WLl,mx[q],my[q],mz[q],nx,ny,nz,doff);
                 pval = ((4.0 - sq*sq)*pval - (1.0 - sq*sq)*p2)/3.0;
                 }
                 
@@ -549,19 +555,47 @@ void sixdof_obj_nhflow::amr_point_nhflow(lexer *p, double x, double y, lexer *pl
     WLl = WLc;
 }
 
-// X 15 11: distance of the pressure sample point from the hull at (x,y,z) with the outward normal n: X 42 cells
-// (1 if not given) in the direction of the normal, the cell of the point with its height in the water column
-// X 15 11: |FB| at the centre of the cell that holds the point (x,y,z), the distance of the hull to the pressure that acts
-// on the water of that cell
-double sixdof_obj_nhflow::cell_depth_nhflow(lexer *pl, fdm_nhf *dl, double x, double y, double z)
+// X 15 11: the depth s (in units of doff) at which the hull pressure is taken, for the hull point (x,y,z) with the normal n
+// into the water. In the water the discrete momentum balance acts with the pressure of the cell that holds the hull
+// point: s = FB/doff at its centre (at most 1/2). A cut cell whose centre lies in the body (kap > 1/2) is forced with the
+// body, and its water with it: the flow sees the body at the water side of that cell, as if the hull lay on the cell
+// face (the pressure below a 2D box whose bottom is 0.3 of a layer into a cell is that of the box with its bottom on the
+// face). There the pressure is taken at the centre of the next cell along the normal, s = (FB + w)/doff, w the width of
+// the cell along the normal. The two are blended in with L = (kap - 0.35)/0.35, the range in which the flow goes over
+// from the one to the other (the forcing tau = 2 kap - 1 starts at kap = 1/2; below the box at 2.63 / 2.65 / 2.67 m,
+// kap 0.7 / 0.5 / 0.3, the pressure 0.1 m below the bottom was that of the box on the face / halfway / 0.1 of the way).
+double sixdof_obj_nhflow::cell_depth_nhflow(lexer *pl, fdm_nhf *dl, slice &WLl, double x, double y, double z,
+                                             double nx, double ny, double nz, double doff)
 {
+    const int marge = increment::marge;
     const int ii = MAX(0, MIN(pl->knox-1, pl->posc_i(x)));
     const int jj = (pl->j_dir==1) ? MAX(0, MIN(pl->knoy-1, pl->posc_j(y))) : 0;
     const int kk = MAX(0, MIN(pl->knoz-1, pl->posc_sig(ii,jj,z)));
+    const int q = (ii-pl->imin)*pl->jmax*pl->kmax + (jj-pl->jmin)*pl->kmax + kk-pl->kmin;
     
-    return fabs(dl->FB[(ii-pl->imin)*pl->jmax*pl->kmax + (jj-pl->jmin)*pl->kmax + kk-pl->kmin]);
+    const double fb = dl->FB[q];
+    const double dd = MAX(doff,1.0e-12);
+    const double so = MIN(fabs(fb)/dd, 0.5);
+    
+    if(dl->MBETA==nullptr)
+    return so;
+    
+    const double kap = 1.0 - dl->MBETA[q];
+    const double L = MIN(MAX((kap - 0.35)/0.35, 0.0), 1.0);
+    
+    if(L<=0.0)
+    return so;
+    
+    const double w = sqrt(pow(nx*pl->DXN[ii+marge],2.0) + (pl->j_dir==1 ? pow(ny*pl->DYN[jj+marge],2.0) : 0.0)
+                        + pow(nz*pl->DZN[kk+marge]*MAX(WLl(ii,jj),1.0e-6),2.0));
+    
+    const double sn = (fb + w)/dd;
+    
+    return MIN(MAX((1.0 - L)*(fb>0.0 ? so : 0.0) + L*sn, 0.0), 1.0);
 }
 
+// X 15 11: distance of the pressure sample point from the hull at (x,y,z) with the outward normal n: X 42 cells
+// (1 if not given) in the direction of the normal, the cell of the point with its height in the water column
 double sixdof_obj_nhflow::sample_dist_nhflow(lexer *pl, slice &WLl, double x, double y, double z, double nx, double ny, double nz)
 {
     const int marge = increment::marge;
