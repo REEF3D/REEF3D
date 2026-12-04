@@ -394,6 +394,18 @@ void nhflow_momentum_RK2::phase_P1(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_
     // X 13 2: the piezometric head under the hull (depth-integrated continuity of the footprint)
     phull->correct(p,d,pgc,s,alpha,UHo,VHo,WHo,WL);
     
+    // X 15 11: the body is placed on the sigma grid of the water level of the stage output, the level of the state
+    // that the projection makes divergence free. On the grid of the level of the stage input (phase_F) the cut
+    // fractions lag the free surface by the stage: in a current the water then crosses the closed part of the faces
+    // with (b(t+dt) - b(t)) u / dt, a source that does not vanish with dt, and the loads of the predictor and of the
+    // corrector projections differed by as much as their wave part (a fixed box in waves and a current of 1 m/s:
+    // heave force 50 against 94 N, now 71 against 73 N; the KVLCC2-like hull in head waves at speed: the rms of the
+    // difference of the stage loads 263 N in heave, 831 N m in pitch, now 58 N, 97 N m). The motion follows the mean of
+    // the stages and does not change; the force file, written with the loads of the last stage, now holds the load of
+    // the motion (heave force 199 N against m z'' 326 N, now 326 N). Ship Hydrodynamics validation 57.
+    if(p->X15==11 && p->X10>0)
+    sigma_update(p,d,pgc,WL);
+    
     pnhfdf->forcing(p, d, pgc, p6dof, s, alpha, UHo, VHo, WHo, WL, fin);
 }
 
