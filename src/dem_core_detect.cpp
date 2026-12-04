@@ -471,6 +471,16 @@ void dem_core::narrow(int a, int b, double margin)
             if(y.squaredNorm() > rlim*rlim)
             continue;
 
+            // ellipsoid as the level-set body: its exact distance costs an iteration. A node outside the
+            // ellipsoid scaled by k is at least (k-1) times the smallest semi-axis away from it.
+            if(Sl.type==DEM_ELLIPSOID)
+            {
+                double k2 = (y(0)/Sl.dim(0))*(y(0)/Sl.dim(0)) + (y(1)/Sl.dim(1))*(y(1)/Sl.dim(1)) + (y(2)/Sl.dim(2))*(y(2)/Sl.dim(2));
+                double far = (sqrt(k2)-1.0)*Sl.dim.minCoeff();
+                if(far>margin && (!curved || far>phideep))
+                continue;
+            }
+
             double phi = Sl.sdf(y);
             if(curved && phi<phideep && !Sn.node_contact(q,dem_vec::UnitX()))
             {
@@ -750,9 +760,48 @@ void dem_core::reduce()
         while(e<contacts.size() && lo(contacts[e])==lo(contacts[s]) && hi(contacts[e])==hi(contacts[s]))
         ++e;
 
+        // the same contact point from both sides of a pair (two curved bodies touch in one point, which
+        // is the deepest point of each in the other; aligned boxes share corners): once is enough, and
+        // twice the two friction cones at one point can keep the sweeps from converging. The point of
+        // the body with the lower index stays.
+        if(contacts[s].b>=0 && e-s>1)
+        {
+            double rmin = std::min(shapes[bodies[contacts[s].a].shape].rbound,shapes[bodies[contacts[s].b].shape].rbound);
+            double tol2 = std::max(4.0*slop,1.0e-3*rmin);
+            tol2 *= tol2;
+            size_t w = s;
+            for(size_t c=s; c<e; ++c)
+            {
+                bool twice = false;
+                if(contacts[c].a!=lo(contacts[c]))
+                for(size_t d=s; d<e && !twice; ++d)
+                if(contacts[d].a==lo(contacts[d]) && (contacts[c].x-contacts[d].x).squaredNorm()<tol2
+                   && contacts[c].n.dot(contacts[d].n)<-0.999)
+                twice = true;
+                if(!twice)
+                {
+                    if(w!=c)
+                    contacts[w] = contacts[c];
+                    ++w;
+                }
+            }
+            // the removed ones are skipped below
+            for(size_t c=w; c<e; ++c)
+            contacts[c].a = -1;
+            size_t e2 = w;
+            if(int(e2-s)<=manifold)
+            {
+                for(size_t c=s; c<e2; ++c)
+                out.push_back(contacts[c]);
+                s=e;
+                continue;
+            }
+        }
+
         if(int(e-s)<=manifold)
         {
             for(size_t c=s; c<e; ++c)
+            if(contacts[c].a>=0)
             out.push_back(contacts[c]);
             s=e;
             continue;
@@ -763,6 +812,8 @@ void dem_core::reduce()
         vector<dem_vec> cn;
         for(size_t c=s; c<e; ++c)
         {
+            if(contacts[c].a<0)
+            continue;
             int found=-1;
             for(size_t q=0; q<cn.size(); ++q)
             if(cn[q].dot(pn(contacts[c]))>0.95)
@@ -792,10 +843,11 @@ void dem_core::reduce()
                 continue;
             }
 
-            // the points that close within this step with the velocities before the contacts (gap plus
-            // dt times the normal velocity not above zero) come first: a corner that swings onto a face
-            // must not lose its place to points that are farther out but will not touch. A patch at
-            // rest has all its points in this set.
+            // the points that can touch within this step come first: those that close with the
+            // velocities before the contacts (gap plus dt times the normal velocity not above zero), and
+            // those within a third of the contact margin, which the impulses of the step can still
+            // close. A corner next to a face must not lose its place to points that are farther out
+            // but several millimetres away. A patch at rest has all its points in this set.
             vector<size_t> near;
             for(size_t c : mem)
             {
@@ -806,7 +858,7 @@ void dem_core::reduce()
                 u -= bodies[C.b].v + bodies[C.b].w.cross(C.x - bodies[C.b].x);
                 else
                 u -= C.vwall;
-                if(C.gap + dtstep*C.n.dot(u) <= 0.0)
+                if(C.gap + dtstep*C.n.dot(u) <= 0.0 || C.gap <= marginstep/3.0)
                 near.push_back(c);
             }
 
@@ -865,9 +917,56 @@ void dem_core::reduce()
                 }
             };
 
-            if(near.size()<mem.size())
-            sample(near);
-            sample(mem);
+            // each side of the pair on its own: the nodes of one body are a rigid set against the face
+            // of the other, and the outermost of them hold all of them. In the points of both sides
+            // together a corner of one body in the middle of a face of the other is an inner point and
+            // was left out. Points of the second side that coincide with a chosen point of the first
+            // (aligned boxes: the same corners from both sides) are not taken twice.
+            vector<size_t> chosen;
+            double rmin = shapes[bodies[contacts[mem[0]].a].shape].rbound;
+            if(contacts[mem[0]].b>=0)
+            rmin = std::min(rmin,shapes[bodies[contacts[mem[0]].b].shape].rbound);
+            double tol2 = std::max(4.0*slop,1.0e-3*rmin);
+            tol2 *= tol2;
+
+            for(int side=0; side<2; ++side)
+            {
+                vector<size_t> smem, snear;
+                for(size_t c : mem)
+                if((contacts[c].a==lo(contacts[c])) == (side==0))
+                smem.push_back(c);
+                for(size_t c : near)
+                if((contacts[c].a==lo(contacts[c])) == (side==0))
+                snear.push_back(c);
+                if(smem.empty())
+                continue;
+
+                sel.clear();
+                if(snear.size()<smem.size())
+                sample(snear);
+                sample(smem);
+
+                size_t sdeep = smem[0];
+                for(size_t c : smem)
+                if(contacts[c].gap<contacts[sdeep].gap)
+                sdeep=c;
+                if(std::find(sel.begin(),sel.end(),sdeep)==sel.end())
+                sel.push_back(sdeep);
+
+                for(size_t c : sel)
+                {
+                    bool twice = false;
+                    for(size_t d : chosen)
+                    if((contacts[c].x-contacts[d].x).squaredNorm()<tol2)
+                    {
+                        twice = true;
+                        break;
+                    }
+                    if(!twice)
+                    chosen.push_back(c);
+                }
+            }
+            sel = chosen;
 
             size_t deep = mem[0];
             for(size_t c : mem)

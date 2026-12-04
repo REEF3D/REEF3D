@@ -79,20 +79,236 @@ namespace
     }
 }
 
-// potential and gradient (out[0], out[1..3]) of the source strengths src (N x ncol) at points
+// potential and gradient (out[0], out[1..3]) of the source strengths src (N x ncol) at points.
+// Points on z = 0 far from the bodies (r >= r_far about fs_c) take
+// - the propagating wave by Graf's addition theorem about fs_c (exact for r > rho of every panel centroid):
+//     G_w = 2 pi i C cosh k(z + h) cosh k(zeta + h)/cosh^2 kh H0(k |x - xi|),  C = k^2/((k^2 - K^2) h + K) (K, e^{K(z+zeta)}
+//     deep),  H0(k |x - xi|) = sum_m H_m(k r) J_m(k rho) exp(i m (theta - alpha)),
+//   so phi_w = sum_m B_m H_m(k r) exp(i m theta) with the panels' coefficients B_m (phi_z = K phi on z = 0);
+// - the rest, G - G_w (Rankine parts and the local, non-oscillating field), from clusters of panels (cells of rho_max/32,
+//   each its total source strength at its centroid), interpolated in R from a table per cluster (steps rho_max/64). This
+//   rest decays like 1/R^3 but not with the depth of the sources (unlike G_w, by e^{k zeta}), so it can dominate the
+//   field of deep sources at high frequency.
+// r_far = 2.25 rho_max; qtf_fs_direct: every point directly.
+// The points evaluated directly use the mesh's symmetry: of a point and its mirror images about y = 0 (and x = 0) only
+// one is evaluated, for the sources and their mirror images (the field at T x of the sources is that at x of the sources
+// mirrored by T, the gradient mirrored).
 void panel_solver::field(double K, const fd_green *fg, const Eigen::MatrixXcd &src, const std::vector<Vec3> &pts,
                          std::vector<Eigen::MatrixXcd> &out) const
 {
     const int np_ = (int)pts.size(), nc = (int)src.cols();
     const double h = o.depth, c4 = -1.0/(4.0*pi);
     out.assign(4, Eigen::MatrixXcd::Zero(np_, nc));
+    // the far field: its coefficients, and which points use it
+    const cplx I(0.0, 1.0);
+    double rho_max = 0.0;
+    for(int j = 0; j < N; ++j) rho_max = std::max(rho_max, std::hypot(m.p[j].c(0) - fs_c(0), m.p[j].c(1) - fs_c(1)));
+    double r_far = 1e300;
+    const double s_cl = rho_max/32.0;         // cluster size for the local field
+    if(o.qtf_fs_far && K > 0.0 && rho_max > 0.0)
+        r_far = 2.25*rho_max;
+    std::vector<char> far(np_, 0);
+    int nfar = 0;
+    for(int a = 0; a < np_; ++a)
+        if(std::fabs(pts[a](2)) < 1e-9 && std::hypot(pts[a](0) - fs_c(0), pts[a](1) - fs_c(1)) >= r_far) {far[a] = 1; ++nfar;}
+    int M = 0;
+    double k = K, C = K;
+    Eigen::MatrixXcd Bm;                       // (2M + 1) x nc, row M + m
+    std::vector<Vec3> cl_c;                    // clusters: centroids, areas, source totals (int sigma dS)
+    std::vector<double> cl_a;
+    Eigen::MatrixXcd cl_s;
+    struct cl_table {double R0 = 0.0, dR = 1.0; int n = 0; std::vector<cplx> v;};
+    std::vector<cl_table> cl_t;
+    if(nfar > 0)
+    {
+        k = fd ? wavenumber(std::sqrt(K*o.g), o.g, h) : K;
+        C = fd ? k*k/((k*k - K*K)*h + K) : K;
+        M = (int)std::ceil(k*rho_max) + 50;
+        Bm = Eigen::MatrixXcd::Zero(2*M + 1, nc);
+        // clusters for the local field: cells of s_cl, the source total at the area-weighted centroid
+        std::map<std::array<long long,3>, int> cid;
+        std::vector<int> pc(N);
+        for(int j = 0; j < N; ++j)
+        {
+            const Vec3 &c = m.p[j].c;
+            const std::array<long long,3> key{(long long)std::floor(c(0)/s_cl), (long long)std::floor(c(1)/s_cl), (long long)std::floor(c(2)/s_cl)};
+            auto it = cid.find(key);
+            if(it == cid.end()) {it = cid.emplace(key, (int)cl_c.size()).first; cl_c.push_back(Vec3::Zero()); cl_a.push_back(0.0);}
+            pc[j] = it->second;
+            cl_c[it->second] += m.p[j].area*c; cl_a[it->second] += m.p[j].area;
+        }
+        for(size_t c = 0; c < cl_c.size(); ++c) cl_c[c] /= cl_a[c];
+        cl_s = Eigen::MatrixXcd::Zero((int)cl_c.size(), nc);
+        for(int j = 0; j < N; ++j) cl_s.row(pc[j]) += m.p[j].area*src.row(j);
+        // per cluster a table in R (z = 0) of G - G_w, its R- and z-derivative; R from the nearest to the farthest far point
+        double rmax = r_far;
+        for(int a = 0; a < np_; ++a) if(far[a]) rmax = std::max(rmax, std::hypot(pts[a](0) - fs_c(0), pts[a](1) - fs_c(1)));
+        cl_t.resize(cl_c.size());
+        for(size_t c = 0; c < cl_c.size(); ++c)
+        {
+            const Vec3 &xi = cl_c[c];
+            const double rc = std::hypot(xi(0) - fs_c(0), xi(1) - fs_c(1));
+            auto &tb = cl_t[c];
+            tb.R0 = std::max(r_far - rc, 1e-3*rho_max); tb.dR = rho_max/64.0;
+            tb.n = std::max(2, (int)std::ceil((rmax + rc - tb.R0)/tb.dR) + 2);
+            tb.v.resize(3*tb.n);
+            const double zt = std::min(0.0, xi(2));
+            const double vt = fd ? std::cosh(k*(zt + h))/std::cosh(k*h) : std::exp(k*zt);
+            const cplx A = 2.0*pi*I*C*vt;
+            for(int i = 0; i < tb.n; ++i)
+            {
+                const double R = tb.R0 + i*tb.dR;
+                const Vec3 x(xi(0) + R, xi(1), 0.0), xm = x, xb(x(0), x(1), -2.0*h);
+                cplx G; Eigen::Vector3cd gW;
+                if(fd) fg->eval(x, xi, G, gW);
+                else wave_inf(K, x, xi, G, gW);
+                cplx Gl = G, gR = gW(0), gZ = gW(2);
+                for(int im = 0; im < (fd ? 3 : 2); ++im)
+                {
+                    // 1/r, 1/r1 (image about z = 0), 1/r2 (about the sea bed)
+                    const double dz = im == 0 ? x(2) - xi(2) : im == 1 ? -x(2) - xi(2) : -2.0*h - x(2) - xi(2);
+                    const double rr = std::sqrt(R*R + dz*dz);
+                    Gl += 1.0/rr;
+                    gR += -R/(rr*rr*rr);
+                    gZ += (im == 0 ? -dz : dz)/(rr*rr*rr);
+                }
+                const cplx H0(bessel_j0(k*R), bessel_y0(k*R)), H1(bessel_j1(k*R), bessel_y1(k*R));
+                const double vzz = fd ? k*std::tanh(k*h) : k;
+                Gl -= A*H0;
+                gR -= A*(-k*H1);
+                gZ -= A*vzz*H0;
+                tb.v[3*i] = Gl; tb.v[3*i + 1] = gR; tb.v[3*i + 2] = gZ;
+                (void)xm; (void)xb;
+            }
+        }
+        for(int j = 0; j < N; ++j)
+        {
+            const panel &q = m.p[j];
+            const double dx = q.c(0) - fs_c(0), dy = q.c(1) - fs_c(1), rho = std::hypot(dx, dy), al = std::atan2(dy, dx);
+            const double zt = std::min(0.0, q.c(2));
+            const double vert = fd ? std::cosh(k*(zt + h))/std::cosh(k*h) : std::exp(k*zt);
+            const cplx w = c4*2.0*pi*I*C*vert*q.area;
+            for(int mm = -M; mm <= M; ++mm)
+            {
+                const int am = std::abs(mm);
+                const double Jm = (am % 2 && mm < 0 ? -1.0 : 1.0)*std::cyl_bessel_j((double)am, k*rho);
+                if(std::fabs(Jm) < 1e-300) continue;
+                Bm.row(M + mm) += (w*Jm*std::exp(-I*(double)mm*al))*src.row(j);
+            }
+        }
+    }
+    // symmetry: the transforms (y -> -y, x -> -x, both), the panels' images, and the points' images
+    std::vector<std::array<double,2>> T{{1.0, 1.0}};
+    std::vector<const std::vector<int>*> Tm{nullptr};
+    std::vector<int> mxy;
+    if(sym) {T.push_back({1.0, -1.0}); Tm.push_back(&mir);}
+    if(symx)
+    {
+        mxy.resize(N);
+        for(int j = 0; j < N; ++j) mxy[j] = mir[mirx[j]];
+        T.push_back({-1.0, 1.0}); Tm.push_back(&mirx);
+        T.push_back({-1.0, -1.0}); Tm.push_back(&mxy);
+    }
+    const int nT = (int)T.size();
+    Eigen::MatrixXcd srcA(N, nc*nT);
+    for(int t = 0; t < nT; ++t)
+        for(int j = 0; j < N; ++j) srcA.block(j, t*nc, 1, nc) = src.row(t ? (*Tm[t])[j] : j);
+    // tasks: a representative point and its images (transform, point); points without all images alone
+    std::vector<std::vector<std::array<int,2>>> tasks;
+    {
+        double sc = 1.0;
+        for(const Vec3 &x : pts) sc = std::max({sc, std::fabs(x(0)), std::fabs(x(1)), std::fabs(x(2))});
+        const double tol = 1e-7*sc;
+        auto key = [tol](double x, double y, double z)
+            {return std::array<long long,3>{std::llround(x/tol), std::llround(y/tol), std::llround(z/tol)};};
+        std::map<std::array<long long,3>, int> idx;
+        if(nT > 1) for(int a = 0; a < np_; ++a) if(!far[a]) idx[key(pts[a](0), pts[a](1), pts[a](2))] = a;
+        std::vector<char> done(np_, 0);
+        for(int a = 0; a < np_; ++a)
+        {
+            if(far[a] || done[a]) continue;
+            std::vector<std::array<int,2>> im{{0, a}};
+            bool all = true;
+            for(int t = 1; t < nT && all; ++t)
+            {
+                const auto it = idx.find(key(T[t][0]*pts[a](0), T[t][1]*pts[a](1), pts[a](2)));
+                if(it == idx.end() || done[it->second]) all = false;
+                else im.push_back({t, it->second});
+            }
+            if(!all) im.resize(1);
+            // a point on a symmetry plane is its own image: once
+            std::vector<std::array<int,2>> u;
+            for(const auto &e : im)
+            {
+                bool seen = false;
+                for(const auto &f : u) if(f[1] == e[1]) seen = true;
+                if(!seen) u.push_back(e);
+            }
+            for(const auto &e : u) done[e[1]] = 1;
+            tasks.push_back(u);
+        }
+    }
 #pragma omp parallel for schedule(dynamic, 16)
     for(int a = 0; a < np_; ++a)
     {
+        if(!far[a]) continue;
         const Vec3 &x = pts[a];
+        {
+            // H_m(k r), m = 0..M+1, by upward recurrence (stable: Y_m dominates where it grows)
+            const double dx = x(0) - fs_c(0), dy = x(1) - fs_c(1), r = std::hypot(dx, dy), th = std::atan2(dy, dx);
+            const double kr = k*r, ct = std::cos(th), st = std::sin(th);
+            std::vector<cplx> H(M + 2);
+            H[0] = cplx(bessel_j0(kr), bessel_y0(kr));
+            H[1] = cplx(bessel_j1(kr), bessel_y1(kr));
+            for(int mm = 1; mm <= M; ++mm) H[mm + 1] = 2.0*mm/kr*H[mm] - H[mm - 1];
+            Eigen::VectorXcd p = Eigen::VectorXcd::Zero(nc), pr = Eigen::VectorXcd::Zero(nc), pt = Eigen::VectorXcd::Zero(nc);
+            for(int mm = -M; mm <= M; ++mm)
+            {
+                const int am = std::abs(mm);
+                const double sg = (am % 2 && mm < 0) ? -1.0 : 1.0;          // H_{-m} = (-1)^m H_m
+                const cplx Hm = sg*H[am];
+                // H_m' = (H_{m-1} - H_{m+1})/2, with H_{-1} = -H_1
+                const cplx Hm1 = am == 0 ? -H[1] : H[am - 1], Hp1 = H[am + 1];
+                const cplx dHm = sg*0.5*(Hm1 - Hp1);
+                const cplx e = std::exp(I*(double)mm*th);
+                p += (Hm*e)*Bm.row(M + mm).transpose();
+                pr += (k*dHm*e)*Bm.row(M + mm).transpose();
+                pt += (I*(double)mm/r*Hm*e)*Bm.row(M + mm).transpose();
+            }
+            Eigen::VectorXcd gx = ct*pr - st*pt, gy = st*pr + ct*pt, gz = K*p;
+            // the local field from the clusters: G - G_w of each centroid, interpolated in R from its table
+            for(size_t c = 0; c < cl_c.size(); ++c)
+            {
+                const double ex = x(0) - cl_c[c](0), ey = x(1) - cl_c[c](1), R = std::hypot(ex, ey);
+                const auto &tb = cl_t[c];
+                const double u = std::min(std::max((R - tb.R0)/tb.dR, 0.0), (double)(tb.n - 1) - 1e-9);
+                const int i0 = std::min((int)u, tb.n - 2);
+                const double f = u - i0;
+                const cplx Gl = (1.0 - f)*tb.v[3*i0] + f*tb.v[3*i0 + 3];
+                const cplx gR = (1.0 - f)*tb.v[3*i0 + 1] + f*tb.v[3*i0 + 4];
+                const cplx gZ = (1.0 - f)*tb.v[3*i0 + 2] + f*tb.v[3*i0 + 5];
+                p += (c4*Gl)*cl_s.row(c).transpose();
+                gx += (c4*gR*ex/R)*cl_s.row(c).transpose();
+                gy += (c4*gR*ey/R)*cl_s.row(c).transpose();
+                gz += (c4*gZ)*cl_s.row(c).transpose();
+            }
+            out[0].row(a) = p.transpose();
+            out[1].row(a) = gx.transpose();
+            out[2].row(a) = gy.transpose();
+            out[3].row(a) = gz.transpose();
+        }
+    }
+    const int ntask = (int)tasks.size();
+#pragma omp parallel for schedule(dynamic, 16)
+    for(int ti = 0; ti < ntask; ++ti)
+    {
+        const auto &task = tasks[ti];
+        const int ncA = nc*(int)task.size();
+        const Vec3 &x = pts[task[0][1]];
         const Vec3 xm(x(0), x(1), -x(2)), xb(x(0), x(1), -2.0*h - x(2));
-        Eigen::VectorXcd p = Eigen::VectorXcd::Zero(nc);
-        Eigen::MatrixXcd g = Eigen::MatrixXcd::Zero(3, nc);
+        Eigen::VectorXcd p = Eigen::VectorXcd::Zero(ncA);
+        Eigen::MatrixXcd g = Eigen::MatrixXcd::Zero(3, ncA);
+        Eigen::RowVectorXcd row(ncA);
         for(int j = 0; j < N; ++j)
         {
             const panel &q = m.p[j];
@@ -106,11 +322,18 @@ void panel_solver::field(double K, const fd_green *fg, const Eigen::MatrixXcd &s
             else wave_inf(K, x, q.c, G, gW);
             const cplx pt = c4*(s1 + s2 + s3 + q.area*G);
             const Eigen::Vector3cd gt = c4*((g1 + g2 + g3).cast<cplx>() + q.area*gW);
-            p += pt*src.row(j).transpose();
-            g += gt*src.row(j);
+            for(size_t e = 0; e < task.size(); ++e) row.segment(e*nc, nc) = srcA.block(j, task[e][0]*nc, 1, nc);
+            p += pt*row.transpose();
+            g += gt*row;
         }
-        out[0].row(a) = p.transpose();
-        for(int c = 0; c < 3; ++c) out[1 + c].row(a) = g.row(c);
+        for(size_t e = 0; e < task.size(); ++e)
+        {
+            const int t = task[e][0], b = task[e][1];
+            out[0].row(b) = p.segment(e*nc, nc).transpose();
+            out[1].row(b) = T[t][0]*g.block(0, e*nc, 1, nc);
+            out[2].row(b) = T[t][1]*g.block(1, e*nc, 1, nc);
+            out[3].row(b) = g.block(2, e*nc, 1, nc);
+        }
     }
 }
 

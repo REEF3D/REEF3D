@@ -299,6 +299,13 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         core.mats.push_back(dem_material());
     }
 
+    // the largest sphere of the case: the level-set grids of the STL shapes reach that far from their
+    // surfaces, since the centre of a sphere is tested against them
+    double rsphere_max = 0.0;
+    for(auto &sd : shapedef)
+    if(sd.second.type=="sphere" && sd.second.par.size()>=1)
+    rsphere_max = std::max(rsphere_max,sd.second.par[0]);
+
     // build shapes
     for(auto &sd : shapedef)
     {
@@ -319,7 +326,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         S.build_ellipsoid(s.par[0],s.par[1],s.par[2],sdf_res);
 
         else if(s.type=="stl")
-        ok = S.build_mesh(s.file,s.par[0],sdf_res);
+        ok = S.build_mesh(s.file,s.par[0],sdf_res,rsphere_max);
 
         else
         ok=false;

@@ -82,17 +82,21 @@ namespace coral
         VecXc qtf(double w1, double w2, double heading) const {return qtf(w1, w2, heading, heading);}
         // waves from two headings (b1 with w1, b2 with w2; nearest headings of the database)
         VecXc qtf(double w1, double w2, double b1, double b2) const;
-        VecXc &qtf_at(int k, int l, int j1, int j2) {return Q[(((size_t)k*nfreq() + l)*nheading() + j1)*nheading() + j2];}
-        const VecXc &qtf_at(int k, int l, int j1, int j2) const {return Q[(((size_t)k*nfreq() + l)*nheading() + j1)*nheading() + j2];}
+        // the entry (k, l) for the headings (j1, j2); the non-const access creates a missing heading pair (not thread-safe:
+        // resize_qtf first for parallel writes), the const access gives zero for it
+        VecXc &qtf_at(int k, int l, int j1, int j2) {return Q.at(k, l, j1, j2);}
+        const VecXc &qtf_at(int k, int l, int j1, int j2) const {return Q.at(k, l, j1, j2);}
         VecXc &qtf_at(int k, int l, int j) {return qtf_at(k, l, j, j);}
         const VecXc &qtf_at(int k, int l, int j) const {return qtf_at(k, l, j, j);}
-        void resize_qtf();
+        void resize_qtf();                 // all heading pairs (zero)
+        void clear_qtf();                  // none yet: heading pairs added by writing them (qtf_at)
         // the sum-frequency QTF: F(t) = Re sum_ij A_i A_j T+(w_i, w_j) exp(i (w_i + w_j) t) (WAMIT's convention),
         // T+(l, k, j2, j1) = T+(k, l, j1, j2); bilinear on the frequency grid, zero outside
         VecXc qtf_sum(double w1, double w2, double b1, double b2) const;
-        VecXc &qtfs_at(int k, int l, int j1, int j2) {return Qs[(((size_t)k*nfreq() + l)*nheading() + j1)*nheading() + j2];}
-        const VecXc &qtfs_at(int k, int l, int j1, int j2) const {return Qs[(((size_t)k*nfreq() + l)*nheading() + j1)*nheading() + j2];}
+        VecXc &qtfs_at(int k, int l, int j1, int j2) {return Qs.at(k, l, j1, j2);}
+        const VecXc &qtfs_at(int k, int l, int j1, int j2) const {return Qs.at(k, l, j1, j2);}
         void resize_qtf_sum();
+        void clear_qtf_sum();
 
         void read(const std::string &file);
         void write(const std::string &file) const;
@@ -120,13 +124,39 @@ namespace coral
         // QTF), global frame at the reference points
         std::vector<std::vector<VecX>> D;
         bool has_drift = false;
-        // the difference-frequency QTF [((k n + l) m + j1) m + j2] for the frequency pairs (w_k, w_l) and the headings
-        // (j1, j2) of the two waves, WAMIT's convention (see qtf), T(l, k, j2, j1) = conj T(k, l, j1, j2); has_qtf false:
-        // none
-        std::vector<VecXc> Q;
+        // a QTF stored per heading pair (j1, j2) that has values: n x n entries (k n + l) each; a WAMIT database with
+        // many headings of .3 and a QTF for one heading keeps only that pair
+        struct qtf_store
+        {
+            int n = 0, m = 0;
+            std::vector<int> pair;                     // m x m: the block of the heading pair, -1 none
+            std::vector<std::vector<VecXc>> blk;
+            VecXc zero;
+            void reset(int n_, int m_, int nd)
+            {
+                n = n_; m = m_; pair.assign((size_t)m*m, -1); blk.clear(); zero = VecXc::Zero(nd);
+            }
+            void add(int p) {pair[p] = (int)blk.size(); blk.emplace_back((size_t)n*n, zero);}
+            void all() {for(int p = 0; p < m*m; ++p) if(pair[p] < 0) add(p);}
+            bool has(int j1, int j2) const {return !pair.empty() && pair[j1*m + j2] >= 0;}
+            VecXc &at(int k, int l, int j1, int j2)
+            {
+                const int p = j1*m + j2;
+                if(pair[p] < 0) add(p);
+                return blk[pair[p]][(size_t)k*n + l];
+            }
+            const VecXc &at(int k, int l, int j1, int j2) const
+            {
+                const int p = j1*m + j2;
+                return pair[p] < 0 ? zero : blk[pair[p]][(size_t)k*n + l];
+            }
+        };
+        // the difference-frequency QTF for the frequency pairs (w_k, w_l) and the headings (j1, j2) of the two waves,
+        // WAMIT's convention (see qtf), T(l, k, j2, j1) = conj T(k, l, j1, j2); has_qtf false: none
+        qtf_store Q;
         bool has_qtf = false;
         // the sum-frequency QTF, the same layout (has_qtf_sum false: none)
-        std::vector<VecXc> Qs;
+        qtf_store Qs;
         bool has_qtf_sum = false;
     };
 }

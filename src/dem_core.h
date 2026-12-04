@@ -75,7 +75,9 @@ public:
     void build_box(double lx, double ly, double lz);
     void build_cylinder(double r, double length);             // axis along body z
     void build_ellipsoid(double a, double b, double c, int res);
-    bool build_mesh(const string &file, double scale, int res); // ASCII or binary STL
+    // ASCII or binary STL. pad: distance from the surface up to which the level-set grid reaches (the
+    // radius of the largest sphere that can lie on the shape, whose centre is tested); at least 3 cells
+    bool build_mesh(const string &file, double scale, int res, double pad=0.0);
 
     void make_nodes(double spacing);
     void make_quadrature(int n);
@@ -135,9 +137,10 @@ public:
 
 private:
     void mesh_mass_properties(dem_vec &com, dem_mat &J, double &vol);
-    void build_sdf_grid(int res);
+    void build_sdf_grid(int res, double pad=0.0);
     void finish_mesh_shape(bool rotate=true);
     double sdf_grid(const dem_vec &y) const;
+    double ellipsoid_closest(const dem_vec &y, dem_vec &x) const;
     dem_vec sdf_grid_grad(const dem_vec &y) const;
     double mesh_distance(const dem_vec &y, double &winding) const;
     void icosphere(int levels);
@@ -344,7 +347,7 @@ public:
     bool wetrest = false;
     double wetrest_ca = 0.5;
     double wet_restitution(const dem_contact &C, double un) const;
-    double dtstep = 0.0;        // time step of the current step (manifold reduction)
+    double dtstep = 0.0, marginstep = 0.0;   // time step and contact margin of the current step (manifold reduction)
     int broadphase = 1;            // 0: all pairs are tested (reference for the test of the broad phase)
     int ncontacts = 0;
     int iterations = 0;

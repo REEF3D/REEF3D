@@ -92,6 +92,16 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     phll0 = pphll;
     pmom0 = ppmom;
 
+    // G 7, G 14 not given (-1): subcycling and the largest rectangles of marked tiles.  Subcycling for the hydrostatic and
+    // the Boussinesq model (A 220 0, 4): 15-50 % less time at the accuracy of one step for all levels in every case
+    // measured (validation 05 and 08 of SFLOW AMR speed); not with the non-hydrostatic pressure (A 220 1-3, where the
+    // level solves can cost more than they save), the semi-implicit water (A 210 11-13) and multi-block grids, which
+    // run without it.  G 14 2: the largest rectangles, merged where their box computes fewer cells (validation 09)
+    if(p->G7<0)
+    p->G7 = (p->G1>0 && (p->A220==0 || p->A220==4) && p->A226==0 && p->geo_mb==0) ? 1 : 0;
+    if(p->G14<0)
+    p->G14 = 2;
+
     reefamr_param q;
     q.name = "SFLOW AMR";
     q.maxlev = p->G1;
@@ -188,7 +198,9 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     q.ioband = 4;
 
     // G 14 1: the largest rectangles of marked tiles as patches (reefamr_regrid.cpp, tile_rects)
-    q.rects = (p->G14==1) ? 1 : 0;
+    // G 14 1: the largest rectangles of marked tiles as patches (reefamr_regrid.cpp, tile_rects); G 14 2: these merged
+    // over unmarked tiles where the box computes fewer cells (cluster_tiles): fewer, larger patches
+    q.rects = (p->G14==1 || p->G14==2) ? p->G14 : 0;
 
     // no refinement in the relaxation zones of the wave generation and the numerical beach (B 98 2,
     // B 99 1/2, B 107, B 108, B 520): the patches run without the in- and outflow (pflow_of), so their
@@ -1039,13 +1051,26 @@ void sflow_amr::tag(int l, vector<unsigned char> &M)
         nshore = MAX(nbuf, int(ceil(cells-1.0e-9)));
     }
 
-    // water deeper than hfilm within two cells of (ii,jj)
-    auto deep_near = [&](lexer *q, slice &WL, int ii, int jj)
+    // water deeper than hfilm within two cells of (ii,jj).  G 22 1: and moving there, faster than ushore: a shoreline
+    // at rest (still water before a wave arrives, the banks of a lake) needs no fine cells, the bed of the refined
+    // levels is the one of level 0.  The surface jump (G 20) or the second difference (G 21) flag the wave that comes;
+    // the shoreline is refined as soon as its water moves.  G 22 2: every shoreline.  ushore: 5 % of the wave speed
+    // in hfilm (A 244 1 mm: 8.6 mm/s), far above the velocities of water at rest (round-off)
+    const double ushore = 0.05*sqrt(9.81*hfilm);
+    auto deep_near = [&](lexer *q, fdm2D *bb, slice &WL, int ii, int jj)
     {
+        bool deep = false, moving = (shore!=1);
         for(int a=ii-2; a<=ii+2; ++a)
         for(int d=jj-2*sy; d<=jj+2*sy; ++d)
         if(q->flagslice4[lij(q,a,d)]>=0 && q->wet[lij(q,a,d)]==1 && WL(a,d)>hfilm)
-        return true;
+        {
+            deep = true;
+            if(!moving && (fabs(bb->U(a,d))>ushore || fabs(bb->U(a-1,d))>ushore
+                        || (sy==1 && (fabs(bb->V(a,d))>ushore || fabs(bb->V(a,d-1))>ushore))))
+            moving = true;
+            if(moving)
+            return true;
+        }
         return false;
     };
 
@@ -1086,7 +1111,7 @@ void sflow_amr::tag(int l, vector<unsigned char> &M)
 
             int wn = q->wet[lij(q,a,d)];
 
-            if(shore>0 && wc!=wn && deep_near(q,WL,ii,jj))
+            if(shore>0 && wc!=wn && deep_near(q,bb,WL,ii,jj))
             return 2;
 
             if(tol_eta>0.0 && wc==1 && wn==1)

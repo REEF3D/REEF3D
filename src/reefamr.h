@@ -28,6 +28,7 @@ Author: Hans Bihs
 #include"bc_zone.h"
 #include"background_state.h"
 #include<vector>
+#include<array>
 #include<cstddef>
 #include<algorithm>
 #include<limits>
@@ -175,7 +176,9 @@ struct reefamr_param
     int nest = 3;               // proper nesting width in coarse cells
     int keep = 0;               // regrids a refined tile is kept after its last flag (<= 250)
     int ext = 2;                // computed cells beyond the patch box on every side
-    int rects = 0;              // rectangles of the marked tiles (tile_rects): 0 row by row, 1 the largest rectangle first
+    int rects = 0;              // rectangles of the marked tiles (tile_rects): 0 row by row, 1 the largest rectangle first,
+                                // 2 the largest rectangle first, then merged over unmarked tiles where the box computes
+                                // fewer cells than the rectangles it replaces (cluster_tiles)
     vector<int> vref;           // vertical refinement (1 or 2) of level l over l-1, index l; empty: 1
     vector<double> rbox;        // refinement boxes: xs,xe,ys,ye
     vector<double> fbox;        // no-refinement boxes: xs,xe,ys,ye
@@ -1091,6 +1094,12 @@ private:
     void build_gtable();
     void place_patches(lexer*, ghostcell*, vector<vector<unsigned char>>&, vector<reefamr_patch*>&, vector<char>&,
                        vector<reefamr_patch*>&, vector<vector<int>>&);
+    // rects 2: the merged rectangles of every level in tiles (a0,a1,b0,b1), global; the tile maps grow by them
+    void cluster_tiles(vector<vector<unsigned char>>&, const std::function<bool(int,int,int)>&);
+    vector<vector<std::array<int,4>>> crect;
+    long clu_tiles = 0, clu_merges = 0;     // tiles added and merges (profile)
+    // the rectangles of level l in the tile range [t0i,t1i] x [t0j,t1j]: clipped from crect (rects 2) or tile_rects
+    void level_rects(int, const vector<unsigned char>&, int, int, int, int, vector<std::array<int,4>>&);
     void build_plans(ghostcell*);
 
     vector<int> fl0;

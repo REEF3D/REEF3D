@@ -143,6 +143,7 @@ void dem_core::step(double dt, const wallfunc &walls, const dem_hooks *hooks)
     hk->ghosts(*this);
 
     dtstep = dt;
+    marginstep = margin;
     contacts.clear();
     detect(margin);
     planes_contacts(margin);

@@ -1,0 +1,23 @@
+{
+ "base": "cfd_3d_dem_pile",
+ "np": 2,
+ "steps": 30,
+ "files": [
+  "dem.txt",
+  "stone1.stl",
+  "stone3.stl"
+ ],
+ "description": "STL stones (two shapes of about 20 mm) and spheres of 6 mm radius in the tank of cfd_3d_dem_pile on 2 ranks: three fixed stones on the floor across the partition edge, stones and spheres on them and falling onto them. The first DEM case with STL shapes: grid level set, its reach for the largest sphere of the case (the centre of a sphere is tested), STL particles in the orientation of their files and turned by the angles of dem.txt.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem",
+  "mpi"
+ ],
+ "covers": [
+  "dem_shape::build_mesh, build_sdf_grid with the reach for the largest sphere",
+  "dem_shape::sdf_grid outside the grid",
+  "dem_f::read_input: STL shapes, orientation of the file (dem_shape::frame)",
+  "contacts sphere - STL, STL - STL, STL - wall plane"
+ ]
+}

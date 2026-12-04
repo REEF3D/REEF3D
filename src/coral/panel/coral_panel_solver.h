@@ -112,6 +112,8 @@ namespace coral
         double qtf_fs_radius = 4.0;        // free-surface integral: out to this times the bodies' largest radius (with
                                            // qtf_sum at least three beat lengths 2 pi/(k(s) - 2 k(s/2)), s = qtf_sum)
         double qtf_fs_ds = 0.0;            // its cell size [m] (0: a sixth of the shortest wave length)
+        bool qtf_fs_far = true;            // free-surface points beyond 2.25 rho_max: the propagating wave by a multipole
+                                           // expansion, the local field from clusters of panels (else every point directly)
         double qtf_sum = 0.0;              // > 0: the sum-frequency QTF for w_k + w_l <= qtf_sum (quadratic part, and with
                                            // qtf_potential the second-order potential's part)
         std::vector<double> mass;          // per body [kg]
