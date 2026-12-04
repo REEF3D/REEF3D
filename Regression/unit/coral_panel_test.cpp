@@ -743,6 +743,43 @@ static void test_sum_current()
     check(std::fabs(Fc - B*(-0.5)) < 1e-9*B, fmt("current against the waves (-0.5 m/s): drift change B U = %.3f N (Aranha: the mean drift in the current)", Fc));
 }
 
+// the free-surface fields of the second-order potential: the far points by the propagating wave's multipole expansion
+// against the direct evaluation, and the mesh's symmetry against the full evaluation (exact)
+static void test_fs_far()
+{
+    panel_mesh m = panel_mesh::cylinder(1.0, 1.0, 16, 4, 3, true);
+    m.add_lid();
+    for(double h : {0.0, 5.0})
+    {
+        panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.beta = {0.0}; o.w = {1.6, 2.0};
+        o.depth = h; o.drift = 1; o.drift_method = 1; o.qtf = true; o.qtf_potential = true; o.qtf_dw = 0.5; o.qtf_sum = 4.0;
+        o.qtf_fs_radius = 12.0;
+        auto run = [&](bool far, bool symm)
+        {
+            panel_options q = o; q.qtf_fs_far = far; q.symmetry = symm;
+            panel_solver s(m, q);
+            return s.solve();
+        };
+        const hydro_db a = run(true, true), b = run(false, true), c = run(false, false);
+        double ef = 0.0, es = 0.0, mx = 0.0;
+        for(int k = 0; k < 2; ++k)
+            for(int l = 0; l < 2; ++l)
+            {
+                for(int j : {0, 2, 4})
+                {
+                    mx = std::max(mx, std::abs(b.qtfs_at(k, l, 0, 0)(j)));
+                    ef = std::max(ef, std::abs(a.qtfs_at(k, l, 0, 0)(j) - b.qtfs_at(k, l, 0, 0)(j)));
+                    es = std::max({es, std::abs(c.qtfs_at(k, l, 0, 0)(j) - b.qtfs_at(k, l, 0, 0)(j)),
+                                   std::abs(c.qtf_at(k, l, 0)(j) - b.qtf_at(k, l, 0)(j))});
+                }
+            }
+        check(mx > 0.0 && ef < 2e-3*mx && es < 1e-9*mx,
+              fmt(h > 0.0 ? "second-order free surface, depth 5 m: far field against direct %.1e, symmetry against the full mesh %.1e"
+                          : "second-order free surface, deep water: far field against direct %.1e, symmetry against the full mesh %.1e",
+                  ef/mx, es/mx));
+    }
+}
+
 // WAMIT .12d: the diagonal of the difference-frequency QTF read as the mean drift, interpolated onto the frequencies of .1
 static void test_wamit_12d()
 {
@@ -792,6 +829,7 @@ int main()
     test_qtf();
     test_symmetry_qtf2();
     test_sum_current();
+    test_fs_far();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
