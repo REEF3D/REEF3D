@@ -780,6 +780,27 @@ static void test_fs_far()
     }
 }
 
+// the QTF stored per heading pair: a database with many headings keeps only the pairs written (WAMIT: .12d for one
+// heading with the 36 headings of .3)
+static void test_qtf_storage()
+{
+    hydro_db d;
+    d.resize(1, 40, 36);
+    for(int k = 0; k < 40; ++k) d.w[k] = 0.2 + 0.05*k;
+    for(int j = 0; j < 36; ++j) d.beta[j] = j*10.0*M_PI/180.0;
+    d.clear_qtf(); d.has_qtf = true;
+    VecXc v = VecXc::Zero(6); v(0) = std::complex<double>(3.0, -1.0);
+    d.qtf_at(5, 3, 0, 0) = v; d.qtf_at(3, 5, 0, 0) = v.conjugate();
+    const hydro_db &c = d;
+    const bool zero_elsewhere = c.qtf_at(5, 3, 1, 1).norm() == 0.0 && c.qtf_at(5, 3, 0, 1).norm() == 0.0;
+    const std::string f = "coral_panel_test_qtf_storage.db";
+    d.write(f);
+    hydro_db r; r.read(f); std::remove(f.c_str());
+    const double e = (r.qtf(d.w[5], d.w[3], 0.0) - v).norm();
+    check(d.Q.blk.size() == 1 && zero_elsewhere && r.Q.blk.size() == 1 && e < 1e-12,
+          fmt("QTF per heading pair: 1 of %.0f pairs stored, zero for the others, kept in the database file (%.1e)", 36.0*36.0, e));
+}
+
 // WAMIT .12d: the diagonal of the difference-frequency QTF read as the mean drift, interpolated onto the frequencies of .1
 static void test_wamit_12d()
 {
@@ -830,6 +851,7 @@ int main()
     test_symmetry_qtf2();
     test_sum_current();
     test_fs_far();
+    test_qtf_storage();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
