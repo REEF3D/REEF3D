@@ -52,7 +52,7 @@ Architect: Hans Bihs
 //          frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [save <db>] [vtk <file>]
 //          [drift <fixed|free> [drift_method <far|near|both|control|all>] [drift_control <factor>]
 //                 [drift_stiffness <mode> <k>] [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>] [qtf | qtf_potential
-//                 [qtf_dw <dw>] [qtf_fs <factor> <ds>]] [qtf_sum <s_max>]]
+//                 [qtf_dw <dw>] [qtf_fs <factor> <ds>] [qtf_fs_direct]] [qtf_sum <s_max>]]
 //          (the mesh in the global frame at equilibrium, still water level z = 0; references default to the bodies'
 //          positions; lid: panels inside the waterlines against irregular frequencies; save writes the database
 //          in CORAL's format for 'file'; depth from 'depth' or 'waves depth', <= 0 infinite; drift: the mean drift
@@ -66,7 +66,9 @@ Architect: Hans Bihs
 //          second-order potential's part (indirect method) for the pairs with w_k - w_l <= dw (0.5 rad/s), the
 //          free-surface integral out to factor (4) times the bodies' radius, cells ds (0: a sixth of the shortest wave);
 //          qtf_sum: the sum-frequency QTF for w_k + w_l <= s_max, likewise; the free surface then out to at least
-//          three beat lengths 2 pi/(k(s_max) - 2 k(s_max/2)))
+//          three beat lengths 2 pi/(k(s_max) - 2 k(s_max/2)); the free-surface points beyond 2.25 times the bodies'
+//          radius take the propagating wave by a multipole expansion and the local field from clusters of panels,
+//          qtf_fs_direct evaluates every point from the panels)
 //        [slow_drift <mean|newman|qtf|qtf_mean>] [drift_damping] [sum_frequency] [current <U> <dir deg>] (the drift
 //        forces of the database in the time domain: the mean of all wave components, the slowly varying force by
 //        Newman's approximation, by the full difference-frequency QTF, or by the QTF with its diagonal the database's
