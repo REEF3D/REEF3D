@@ -289,11 +289,21 @@ void geo_raycast::sigma_band(lexer *p, double **tri_x, double **tri_y, double **
                              double band, double *LS, const int *use)
 {
     // band = NB*DSM, NB ~ 4 cells; must exceed A526 by 2-3
+    //
+    // On a grid refined to the body the band box of one triangle holds hundreds of columns, and with many triangles
+    // this loop is the largest single cost of a moving body. Two shortcuts, neither changes the result:
+    //   - the triangle lies in the sphere of radius rad around its centroid M, so a column or a cell further than
+    //     band + rad from M is further than the band from the triangle and cannot be set by it;
+    //   - the cells of a column between tzs and tze are found by walking from the range of the column before
+    //     (ZSP grows with k) instead of two searches posc_sig per column.
+    // Triangles without area keep the full box: dist2_tri does not return their true distance.
     int i,j,k,n;
+    int kc = p->knoz-1;
     const double band2 = band*band;
-
+    const double eps = 1.0 + 1.0e-9;
     double cbx0=0.0, cbx1=0.0, cby0=0.0, cby1=0.0;
     vector<int> cand;
+
     if(p->geo_curv==1)
     p->geo_box(cbx0,cbx1,cby0,cby1);
 
@@ -301,12 +311,12 @@ void geo_raycast::sigma_band(lexer *p, double **tri_x, double **tri_y, double **
     {
         if(use!=nullptr && use[n]==0)
         continue;
-        
+
         double Ax=tri_x[n][0], Ay=tri_y[n][0], Az=tri_z[n][0];
         double Bx=tri_x[n][1], By=tri_y[n][1], Bz=tri_z[n][1];
         double Cx=tri_x[n][2], Cy=tri_y[n][2], Cz=tri_z[n][2];
-        
-// 2D: skip the y-normal end caps. In a one-cell-wide domain they sit
+
+        // 2D: skip the y-normal end caps. In a one-cell-wide domain they sit
         // DYN/2 from every interior cell and win every distance comparison,
         // flattening the interior to a constant. Matches ray_cast_z and
         // force_calc_stl, which both drop |ny|>0.9 facets when j_dir==0.
@@ -316,7 +326,6 @@ void geo_raycast::sigma_band(lexer *p, double **tri_x, double **tri_y, double **
             double eny = (Cx-Ax)*(Bz-Az) - (Bx-Ax)*(Cz-Az);
             double enz = (Bx-Ax)*(Cy-Ay) - (Cx-Ax)*(By-Ay);
             double enm = sqrt(enx*enx + eny*eny + enz*enz);
-
             if(enm > 1.0e-20 && fabs(eny)/enm > 0.9)
             continue;
         }
@@ -324,6 +333,47 @@ void geo_raycast::sigma_band(lexer *p, double **tri_x, double **tri_y, double **
         double txs=MIN3(Ax,Bx,Cx)-band, txe=MAX3(Ax,Bx,Cx)+band;
         double tys=MIN3(Ay,By,Cy)-band, tye=MAX3(Ay,By,Cy)+band;
         double tzs=MIN3(Az,Bz,Cz)-band, tze=MAX3(Az,Bz,Cz)+band;
+
+        // centroid and the sphere around it that holds the triangle (radius rounded up); a triangle without area
+        // (smallest angle below about 1e-4) gets no sphere
+        const double Mx=(Ax+Bx+Cx)/3.0, My=(Ay+By+Cy)/3.0, Mz=(Az+Bz+Cz)/3.0;
+        const double ra2 = (Ax-Mx)*(Ax-Mx) + (Ay-My)*(Ay-My) + (Az-Mz)*(Az-Mz);
+        const double rb2 = (Bx-Mx)*(Bx-Mx) + (By-My)*(By-My) + (Bz-Mz)*(Bz-Mz);
+        const double rc2 = (Cx-Mx)*(Cx-Mx) + (Cy-My)*(Cy-My) + (Cz-Mz)*(Cz-Mz);
+        const double e1x=Bx-Ax, e1y=By-Ay, e1z=Bz-Az, e2x=Cx-Ax, e2y=Cy-Ay, e2z=Cz-Az;
+        const double crx=e1y*e2z-e1z*e2y, cry=e1z*e2x-e1x*e2z, crz=e1x*e2y-e1y*e2x;
+        const double l1=e1x*e1x+e1y*e1y+e1z*e1z, l2=e2x*e2x+e2y*e2y+e2z*e2z;
+        const double l3=(Cx-Bx)*(Cx-Bx)+(Cy-By)*(Cy-By)+(Cz-Bz)*(Cz-Bz);
+        const double lmax2 = MAX3(l1,l2,l3);
+        const bool flat = !(crx*crx + cry*cry + crz*crz > 1.0e-8*lmax2*lmax2);
+        const double rad = sqrt(MAX3(ra2,rb2,rc2))*(1.0 + 1.0e-12) + 1.0e-9*(band + sqrt(lmax2));
+        const double reach2 = flat ? 1.0e300 : (band + rad)*(band + rad)*eps;
+
+        // the cells of the column (i,j), centre (xc,yc), with tzs <= ZSP <= tze
+        auto column = [&](const double xc, const double yc, const double dxy2)
+        {
+            k = MIN(MAX(kc,0),p->knoz-1);
+
+            while(k<p->knoz-1 && p->ZSP[IJK+1] <= tze)
+            ++k;
+
+            while(k>=0 && p->ZSP[IJK] > tze)
+            --k;
+
+            kc = k;
+
+            for(; k>=0 && p->ZSP[IJK] >= tzs; --k)
+            {
+                const double zc = p->ZSP[IJK];
+
+                if(dxy2 + (zc-Mz)*(zc-Mz) > reach2) continue;
+
+                double dd = dist2_tri(xc, yc, zc, Ax,Ay,Az, Bx,By,Bz, Cx,Cy,Cz);
+
+                if(dd < band2 && dd < LS[IJK]*LS[IJK])
+                LS[IJK] = sqrt(dd);
+            }
+        };
 
         // curvilinear grid (G 50): the columns of the rank whose physical centre lies in the band box
         if(p->geo_curv==1)
@@ -336,20 +386,13 @@ void geo_raycast::sigma_band(lexer *p, double **tri_x, double **tri_y, double **
             {
             i = cand[c];
             j = cand[c+1];
+
             const double xc = p->XC2D[IJ], yc = p->YC2D[IJ];
+            const double dxy2 = (xc-Mx)*(xc-Mx) + (yc-My)*(yc-My);
 
-            int ks = MAX(p->posc_sig(i,j,tzs)-1, 0);
-            int ke = MIN(p->posc_sig(i,j,tze)+2, p->knoz);
+            if(dxy2 > reach2) continue;
 
-                for(k=ks; k<ke; ++k)
-                {
-                if(p->ZSP[IJK] < tzs || p->ZSP[IJK] > tze) continue;
-
-                double dd = dist2_tri(xc, yc, p->ZSP[IJK], Ax,Ay,Az, Bx,By,Bz, Cx,Cy,Cz);
-
-                if(dd < band2 && dd < LS[IJK]*LS[IJK])
-                LS[IJK] = sqrt(dd);
-                }
+            column(xc,yc,dxy2);
             }
             continue;
         }
@@ -368,23 +411,19 @@ void geo_raycast::sigma_band(lexer *p, double **tri_x, double **tri_y, double **
         }
 
         for(i=is; i<ie; ++i)
-        for(j=js; j<je; ++j)
         {
-            int ks = MAX(p->posc_sig(i,j,tzs)-1, 0);
-            int ke = MIN(p->posc_sig(i,j,tze)+2, p->knoz);
+            // AABB pre-test in physical space
+            if(p->XP[IP] < txs || p->XP[IP] > txe) continue;
 
-            for(k=ks; k<ke; ++k)
+            for(j=js; j<je; ++j)
             {
-                // AABB pre-test in physical space, avoids the full kernel
-                if(p->XP[IP] < txs || p->XP[IP] > txe) continue;
-                if(p->j_dir==1 && (p->YP[JP] < tys || p->YP[JP] > tye)) continue;
-                if(p->ZSP[IJK] < tzs || p->ZSP[IJK] > tze) continue;
+            if(p->j_dir==1 && (p->YP[JP] < tys || p->YP[JP] > tye)) continue;
 
-                double dd = dist2_tri(p->XP[IP], p->YP[JP], p->ZSP[IJK],
-                                      Ax,Ay,Az, Bx,By,Bz, Cx,Cy,Cz);
+            const double dxy2 = (p->XP[IP]-Mx)*(p->XP[IP]-Mx) + (p->YP[JP]-My)*(p->YP[JP]-My);
 
-                if(dd < band2 && dd < LS[IJK]*LS[IJK])
-                LS[IJK] = sqrt(dd);
+            if(dxy2 > reach2) continue;
+
+            column(p->XP[IP],p->YP[JP],dxy2);
             }
         }
     }
