@@ -812,7 +812,7 @@
   0.010442741808814902,
   0.010442534250126792
  ],
- "blessed_from": "/home/claude/dem/bin_wp18/REEF3D",
- "date": "2026-12-03",
- "note": "manifold reduction keeps the closing points, last two sweeps over all contacts (DEM patch 0018 on hans_dev 5b3466594)"
+ "blessed_from": "/home/claude/dem/bin_wp19/REEF3D",
+ "date": "2026-12-04",
+ "note": "manifold reduction per side of the pair, with the points within a third of the margin first (DEM patch 0019 on hans_dev 5b3466594)"
 }
