@@ -1041,12 +1041,17 @@ bool CPM::bedload_settle(lexer *p, fdm *a, sediment_fdm *s, int q)
 // (topo + 1.5 psi <= -0.5 psi, psi = Q 64 h; the solid level set only lowers it). Such a grain gets zero
 // velocity and stays in place whatever the drag, stress and friction are, and it is not dispersed (below
 // the bed surface). The update is skipped for it: the result is the same, up to the sign of a zero velocity.
-// Not with the column yield (Q 67) or the seepage (Q 69), which make Hjam smaller than 1 in the bed.
+// Not with the seepage (Q 69), which makes Hjam smaller than 1 in the bed. With the column yield (Q 67) Hjam is
+// 1 where the yield weight of the grain is 1 (yield ratio Yr <= 0.95). With Q 91 > 0 a grain sleeps as well where
+// the yield ratio is at most Q 91, otherwise (Q 91 0) every grain is updated with Q 67. With the friction on the
+// grid (Q 88) the horizontal motion of the packed bed comes from the friction solve, where the sleeping grains are
+// rigid: the yield ratio of the column does not see the thrust from upslope, so a margin below the yield is needed
+// (0.95: the 50 degree wedge collapsed in 4 s instead of 1 s; 0.5 as without Q 91, validation 59).
 bool CPM::bed_asleep(lexer *p, fdm *a, int q, double xp, double yp, double zp)
 {
     ++bl_nupd;
     
-    if(p->Q58<=0 || p->S10!=1 || p->Q67>0 || p->Q69>0 || P.Hop[q]!=0.0)
+    if(p->Q58<=0 || p->S10!=1 || (p->Q67>0 && p->Q91<=0.0) || p->Q69>0 || P.Hop[q]!=0.0)
     return false;
     
     i = pci(p,q,xp);
@@ -1058,6 +1063,10 @@ bool CPM::bed_asleep(lexer *p, fdm *a, int q, double xp, double yp, double zp)
     
     if(phi + 1.5*psi <= -0.5*psi)
     {
+        // Q 67, Q 91: only where the yield ratio of the column is at most Q 91 (and the jam weight 1)
+        if(p->Q67>0 && (yield_weight(p,xp,yp,zp)<1.0 || cip4a(p,Yr,xp,yp,zp)>p->Q91))
+        return false;
+        
         ++bl_nsleep;
         return true;
     }
