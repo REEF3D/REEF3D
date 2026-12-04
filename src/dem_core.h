@@ -345,7 +345,7 @@ public:
     bool wetrest = false;
     double wetrest_ca = 0.5;
     double wet_restitution(const dem_contact &C, double un) const;
-    double dtstep = 0.0;        // time step of the current step (manifold reduction)
+    double dtstep = 0.0, marginstep = 0.0;   // time step and contact margin of the current step (manifold reduction)
     int broadphase = 1;            // 0: all pairs are tested (reference for the test of the broad phase)
     int ncontacts = 0;
     int iterations = 0;
