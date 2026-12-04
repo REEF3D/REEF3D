@@ -3671,6 +3671,7 @@
           <File Name="controlfill_recv.cpp"/>
           <File Name="controlfill_send.cpp"/>
           <File Name="read_control.cpp"/>
+          <File Name="read_grading.cpp"/>
         </VirtualDirectory>
       </VirtualDirectory>
       <File Name="main.cpp"/>

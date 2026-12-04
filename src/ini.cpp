@@ -1396,6 +1396,7 @@ void control::ini_default()
     S54=1;                  // int hiding/exposure function, 0: off, 1: Wu, Wang & Jia (2000)
     S55=0.6;                // double hiding/exposure exponent m
     S56=0;                  // int grain size for bed roughness ks=S21*d, 0: S20, 1: local d50, 2: local dm, 3: local d90
+    S68=0;                  // int grading curve from the file grading.dat (d [mm], percent finer) in place of S 51: >=2 number of fractions (equal in log d), 1: the sieve intervals of the file; S 20 becomes the d50 of the curve
     S50=4;                  // int bc phi, 1: inflow fix or 2: outflow fix, 3: both fix
 	S57=-1.0e20;        // double ini z-dir
     S58=0.0;            // double wave period for the wave friction bed shear stress S 16 9, <=0: period of the wave generation

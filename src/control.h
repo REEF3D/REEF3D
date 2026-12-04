@@ -42,6 +42,8 @@ protected:
 private:
     void clear(char&, int&);
     void retired_key(std::ifstream&, lexer*, char, int);
+    int grading_classes(lexer*);
+    void read_grading(lexer*);
     void missing_parameter();
 public:
 
@@ -643,6 +645,7 @@ public:
     double *S76_xs,*S76_xe,*S76_ys,*S76_ye;   // S 76: boxes whose bed is held, their cells carry the bed load (sediment supply)
     double *S75_x,*S75_dist;
     double *S51_d,*S51_fa,*S51_fs;
+    int S68;
     double S77_xs,S77_xe;
     double S105;   // S 105: ramp time [s] of the morphological factor after the sediment start
     // soil stress model (CFD, S 200 - S 217)

@@ -2983,6 +2983,8 @@ void control::ctrlrecv()
     dd++;
     S56 = ictrl[ii];
     ii++;
+    S68 = ictrl[ii];
+    ii++;
 
     T10 = ictrl[ii];
     ii++;

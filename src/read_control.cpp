@@ -3940,6 +3940,9 @@ void control::read_control(lexer* p)
                 case 66: retired_key(control,p,c,numint);
                          clear(c,numint);
                          break;
+                case 68: control>>S68;
+                         clear(c,numint);
+                         break;
                 case 71: control>>S71;
                          clear(c,numint);
                          break;
@@ -5930,6 +5933,11 @@ void control::read_control(lexer* p)
     Darray(Q111_ze,Q111);
 
     // S
+    // S 68: the fractions come from the grading curve (read_grading); room for them and for S 51 lines of the file
+    const int nS51_lines = S51;
+    if(S68>0)
+    S51 = MAX(S51, grading_classes(p));
+    
     Darray(S51_d,S51);
     Darray(S51_fa,S51);
     Darray(S51_fs,S51);
@@ -7439,6 +7447,15 @@ void control::read_control(lexer* p)
     // B 101 0 keeps the impulsive start; an initialised field or a restart starts without a ramp.
     if(B101==-1)
     B101 = (A10==3 && B90>0 && I12==0 && I30==0 && I40==0 && I45==0) ? 1 : 0;
+    
+    // S 68: sediment fractions from the grading curve
+    if(S68>0)
+    {
+        if(nS51_lines>0 && p->mpirank==0)
+        cout<<"ctrl.txt: S 68 is set, the fractions come from grading.dat and the S 51 lines are ignored"<<endl;
+        
+        read_grading(p);
+    }
 }
 
 // keys that are read for old ctrl.txt files but no longer used: the values are skipped with a warning
