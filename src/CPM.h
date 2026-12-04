@@ -208,6 +208,7 @@ private:
     void gradient(lexer*, ghostcell*, field&, field&, field&, field&);
     double contact_pressure(double, double);
     double contact_pressure_deriv(double, double);
+    double contact_pressure_both(double, double, double&);
     void dilatancy(lexer*, ghostcell*);
     void bed_diagnostics(lexer*, ghostcell*);
     
@@ -268,6 +269,8 @@ private:
     double kvol(lexer*, int, int, int);
     double kvol_calc(lexer*, int, int, int);
     std::vector<double> kvc;   // kvol of the nodes -1 .. kno (the grid is fixed)
+    std::vector<double> smw;   // smooth: weights of the 6 neighbours of each cell, -1 at a wall (the grid is fixed)
+    int smw_key[9];
     
     // parcel merge and split (Q 78), see CPM_resample.cpp
     void parcel_resample(lexer*, fdm*, ghostcell*);
@@ -434,6 +437,8 @@ private:
     int bl_nsleep=0, bl_nupd=0;
     double bedload_place(lexer*, fdm*, double, double, double, int, int, double, double, double);
     slice4 blTx,blTy,blGx,blGy,blH,blC,blCs;
+    // Q 90: one-sided bed slopes per column ((i+1)(knoy+2) + j+1) to the next column in +x, -x, +y, -y
+    std::vector<double> blGxp,blGxm,blGyp,blGym;
     int bl_npick=0, bl_ndep=0, bl_nsus=0, bl_nset=0, bl_nslide=0;
     // hybrid suspension (Q 58 3), see CPM_suspension.cpp: erodible parcels per column, net exchange rate
     slice4 blNc,blSr,blMc;

@@ -1326,6 +1326,7 @@ void control::ini_default()
     Q87=0;              // int CPM: diagnostics of the packed bed in the VTU output, 1: shear rate CPM_Gd, inertial number CPM_I and yield ratio CPM_Yr (no change to the physics)
     Q88=0.0;            // double CPM: implicit Coulomb friction of the packed bed on the horizontal planes of the grid, regularisation shear rate [1/s] (0: off, the friction of the parcels on their substrate; 1e-4 as tested, CPM_shear_implicit.cpp)
     Q89=0.0;            // double CPM with Q 88: the packed bed dilates down to Q 89 theta_0 at most, below it its vertical velocity keeps the volume of the column (0: off; 0.85 as tested, CPM_shear_implicit.cpp)
+    Q90=0;              // int bedload layer: bed slope of the Shields vector, 0 central difference, 1 the difference to the column the bed shear stress points to (the grain climbs or descends to that column; damps the unevenness of the bed level from column to column)
     Q70=0.0;            // double seepage (Q 69): excess pore pressure [Pa] at the bottom of the domain (upflow tests), 0: closed bottom
     Q72=2;              // int bedload layer: passes of a 1-2-1 filter over the columns of the bed level seen by the fluid, 0: off
     Q74=0;              // int bedload layer: 1 grains of the bed not released into the suspension see no resolved flow and no dispersion
@@ -1396,6 +1397,7 @@ void control::ini_default()
     S54=1;                  // int hiding/exposure function, 0: off, 1: Wu, Wang & Jia (2000)
     S55=0.6;                // double hiding/exposure exponent m
     S56=0;                  // int grain size for bed roughness ks=S21*d, 0: S20, 1: local d50, 2: local dm, 3: local d90
+    S68=0;                  // int grading curve from the file grading.dat (d [mm], percent finer) in place of S 51: >=2 number of fractions (equal in log d), 1: the sieve intervals of the file; S 20 becomes the d50 of the curve
     S50=4;                  // int bc phi, 1: inflow fix or 2: outflow fix, 3: both fix
 	S57=-1.0e20;        // double ini z-dir
     S58=0.0;            // double wave period for the wave friction bed shear stress S 16 9, <=0: period of the wave generation

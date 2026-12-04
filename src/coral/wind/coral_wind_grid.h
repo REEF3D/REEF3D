@@ -41,6 +41,7 @@ Architect: Hans Bihs
 #define CORAL_WIND_GRID_H_
 
 #include"coral/wind/coral_wind.h"
+#include<cmath>
 #include<string>
 #include<vector>
 
@@ -70,6 +71,7 @@ namespace coral
         // the velocity in CORAL's frame (the full field; for fluctuations only their part)
         Vec3 velocity(const Vec3 &p, double t) const override;
         double hub_speed(double) const override {return u_hub;}
+        Vec3 mean_direction(const Vec3&, double) const override {return Vec3(std::cos(direction), std::sin(direction), 0.0);}
         double period() const {return periodic ? nt*dt : (nt - 1)*dt;}
         double eta0() const {return -0.5*(ny - 1)*dy;}
 

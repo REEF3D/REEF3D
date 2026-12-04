@@ -1,0 +1,8 @@
+{
+ "base": "cfd_2d_cpm_bedload_layer",
+ "ctrl_add": ["Q 90 1"],
+ "steps": 200,
+ "tags": ["quick", "2d", "cpm"],
+ "description": "as cfd_2d_cpm_bedload_layer with the bed slope of the Shields vector taken to the column the bed shear stress points to (Q 90 1)",
+ "covers": ["CPM bedload layer: one-sided bed slope of the Shields vector (Q 90 1)"]
+}

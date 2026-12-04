@@ -22,9 +22,11 @@ Authors: Alexander Hanke, Hans Bihs
 
 #include"CPM.h"
 #include"lexer.h"
+#include"CPM_wallcell.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
+#include<algorithm>
 
 // cell centred tri-linear kernel
 // particle contributions to ghost cells at physical boundaries are folded back into the domain,
@@ -101,22 +103,6 @@ void CPM::kernel(lexer *p, double xs, double ys, double zs, int q)
     kw[1][0][1] = (1.0-wx)*wy*(1.0-wz);
     kw[0][1][1] = wx*(1.0-wy)*(1.0-wz);
     kw[1][1][1] = (1.0-wx)*(1.0-wy)*(1.0-wz);
-}
-
-bool CPM::wallcell(lexer *p, int ii, int jj, int kkk)
-{
-    if(perx!=1)
-    if((ii<0 && p->nb1<0) || (ii>=p->knox && p->nb4<0))
-    return true;
-    
-    if(p->j_dir==1 && pery!=1)
-    if((jj<0 && p->nb3<0) || (jj>=p->knoy && p->nb2<0))
-    return true;
-    
-    if((kkk<0 && p->nb5<0) || (kkk>=p->knoz && p->nb6<0))
-    return true;
-    
-    return false;
 }
 
 void CPM::volfrac_update(lexer *p, ghostcell *pgc, sediment_fdm *s, double *PX, double *PY, double *PZ, double *PU, double *PV, double *PW)
@@ -257,43 +243,75 @@ double CPM::kvol_calc(lexer *p, int ii, int jj, int kk)
 // cell size changes (on a uniform grid the weights are 1)
 void CPM::smooth(lexer *p, ghostcell *pgc, field &f, int passes)
 {
-    double c = p->j_dir==1 ? 1.0/12.0 : 1.0/8.0;
-    double val,fc,vc;
+    if(passes<=0)
+    return;
     
-    auto wgt = [&](int ii, int jj, int kk) -> double
+    double c = p->j_dir==1 ? 1.0/12.0 : 1.0/8.0;
+    double val,fc;
+    
+    // the weights of the neighbours depend on the grid only: computed once
+    // (wallcell: -1, else the smaller kernel volume over the volume of the cell, 1 on a uniform grid)
+    const int key[9] = {p->knox,p->knoy,p->knoz,p->nb1,p->nb2,p->nb3,p->nb4,p->nb5,p->nb6};
+    
+    if(smw.size()!=size_t(p->knox)*p->knoy*p->knoz*6 || !std::equal(key,key+9,smw_key))
     {
-        double vn = kvol(p,ii,jj,kk);
-        return vn<vc ? vn/vc : 1.0;
-    };
+        std::copy(key,key+9,smw_key);
+        smw.assign(size_t(p->knox)*p->knoy*p->knoz*6,-1.0);
+        
+        for(int qi=0;qi<p->knox;++qi)
+        for(int qj=0;qj<p->knoy;++qj)
+        for(int qk=0;qk<p->knoz;++qk)
+        {
+            const double vc = kvol(p,qi,qj,qk);
+            double *w = &smw[((size_t(qi)*p->knoy + qj)*p->knoz + qk)*6];
+            
+            auto wgt = [&](int ii, int jj, int kk) -> double
+            {
+                if(wallcell(p,ii,jj,kk))
+                return -1.0;
+                
+                double vn = kvol(p,ii,jj,kk);
+                return vn<vc ? vn/vc : 1.0;
+            };
+            
+            w[0] = wgt(qi-1,qj,qk);
+            w[1] = wgt(qi+1,qj,qk);
+            w[2] = wgt(qi,qj-1,qk);
+            w[3] = wgt(qi,qj+1,qk);
+            w[4] = wgt(qi,qj,qk-1);
+            w[5] = wgt(qi,qj,qk+1);
+        }
+    }
     
     for(int qn=0;qn<passes;++qn)
     {
         BASELOOP
         {
+            const double *w = &smw[((size_t(i)*p->knoy + j)*p->knoz + k)*6];
+            
             fc = f(i,j,k);
-            vc = kvol(p,i,j,k);
             val = 0.0;
             
-            if(!wallcell(p,i-1,j,k))
-            val += (f(i-1,j,k) - fc)*wgt(i-1,j,k);
+            if(w[0]>=0.0)
+            val += (f(i-1,j,k) - fc)*w[0];
             
-            if(!wallcell(p,i+1,j,k))
-            val += (f(i+1,j,k) - fc)*wgt(i+1,j,k);
+            if(w[1]>=0.0)
+            val += (f(i+1,j,k) - fc)*w[1];
             
             if(p->j_dir==1)
             {
-            if(!wallcell(p,i,j-1,k))
-            val += (f(i,j-1,k) - fc)*wgt(i,j-1,k);
+            if(w[2]>=0.0)
+            val += (f(i,j-1,k) - fc)*w[2];
             
-            if(!wallcell(p,i,j+1,k))
-            val += (f(i,j+1,k) - fc)*wgt(i,j+1,k);
+            if(w[3]>=0.0)
+            val += (f(i,j+1,k) - fc)*w[3];
             }
             
-            if(!wallcell(p,i,j,k-1))
-            val += (f(i,j,k-1) - fc)*wgt(i,j,k-1);
+            if(w[4]>=0.0)
+            val += (f(i,j,k-1) - fc)*w[4];
             
-            if(!wallcell(p,i,j,k+1))
-            val += (f(i,j,k+1) - fc)*wgt(i,j,k+1);
+            if(w[5]>=0.0)
+            val += (f(i,j,k+1) - fc)*w[5];
             
             cellSum(i,j,k) = fc + c*val;
         }
