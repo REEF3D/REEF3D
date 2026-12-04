@@ -947,15 +947,16 @@ static void test_level_set_far()
         }
         o<<"endsolid e\n";
     }
-    dem_shape M;
+    dem_shape M, W;
     M.build_mesh(file,1.0,32);
+    W.build_mesh(file,1.0,32,0.006);      // grid reaching 6 mm from the surface, for spheres up to that radius
     std::remove(file.c_str());
 
     std::mt19937 rng(1);
     std::normal_distribution<double> g(0.0,1.0);
     for(double off : {0.0005,0.003,0.006})
     {
-        double ee=0.0, ea=0.0, me=0.0, ma=0.0;
+        double ee=0.0, ea=0.0, me=0.0, ma=0.0, we=0.0, wa=0.0;
         for(int k=0; k<2000; ++k)
         {
             dem_vec d(g(rng),g(rng),g(rng));
@@ -968,9 +969,13 @@ static void test_level_set_far()
             dem_vec yb = M.frame.transpose()*y;
             me = std::max(me,std::fabs(M.sdf(yb)-off));
             ma = std::max(ma,std::acos(std::min(1.0,(M.frame*M.sdf_grad(yb)).dot(n))));
+            dem_vec yw = W.frame.transpose()*y;
+            we = std::max(we,std::fabs(W.sdf(yw)-off));
+            wa = std::max(wa,std::acos(std::min(1.0,(W.frame*W.sdf_grad(yw)).dot(n))));
         }
         check(ee<1.0e-10 && ea<1.0e-6, str(1000.0*off)+" mm from the surface, ellipsoid: distance exact to "+str(ee)+" m, normal to "+str(ea)+" rad");
-        check(me<(off<0.001 ? 5.0e-5 : 0.06*off) && ma<12.0*PI/180.0, str(1000.0*off)+" mm from the surface, STL: distance within "+str(1000.0*me,3)+" mm, normal within "+str(ma*180.0/PI,3)+" deg (before at 3 mm: 0.34 mm and 53 deg)");
+        check(we<5.0e-5 && wa<9.0*PI/180.0, str(1000.0*off)+" mm from the surface, STL with a grid for spheres of 6 mm: distance within "+str(1000.0*we,3)+" mm, normal within "+str(wa*180.0/PI,3)+" deg");
+        check(me<(off<0.001 ? 5.0e-5 : 0.06*off) && ma<12.0*PI/180.0, str(1000.0*off)+" mm from the surface, STL with the grid of 3 cells: distance within "+str(1000.0*me,3)+" mm, normal within "+str(ma*180.0/PI,3)+" deg (before at 3 mm: 0.34 mm and 53 deg)");
     }
     {
         // a sphere of 3 mm dropped on the side of the fixed ellipsoid rolls off it without going in

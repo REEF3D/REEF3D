@@ -173,7 +173,7 @@ void dem_shape::build_ellipsoid(double a, double b, double c, int res)
 // STL
 // ---------------------------------------------------------------------------------------------
 
-bool dem_shape::build_mesh(const string &file, double scale, int res)
+bool dem_shape::build_mesh(const string &file, double scale, int res, double pad)
 {
     ifstream in(file, ios::binary);
     if(!in.is_open())
@@ -261,7 +261,7 @@ bool dem_shape::build_mesh(const string &file, double scale, int res)
         return false;
     }
     type = DEM_MESH;
-    build_sdf_grid(res);
+    build_sdf_grid(res,pad);
 
     return true;
 }
@@ -444,17 +444,32 @@ double dem_shape::mesh_distance(const dem_vec &y, double &winding) const
     return sqrt(dmin);
 }
 
-void dem_shape::build_sdf_grid(int res)
+void dem_shape::build_sdf_grid(int res, double pad)
 {
     dem_vec lo = vert[0], hi = vert[0];
     for(auto &v : vert) {lo = lo.cwiseMin(v); hi = hi.cwiseMax(v);}
 
     res = std::max(res,8);
     gdx = (hi-lo).maxCoeff()/double(res);
-    g0 = lo - dem_vec::Constant(3.0*gdx);
+
+    // cells around the shape: 3, or as many as the distance pad needs (the centre of a sphere on the
+    // shape is one radius from the surface), at most res on each side and within a bound on the work
+    // (grid points x triangles). Farther out sdf_grid goes over the closest point of the grid box.
+    int npad = std::max(3,std::min(res,int(ceil(pad/gdx))+2));
+    auto points = [&](int np)
+    {
+        double n = 1.0;
+        for(int q=0; q<3; ++q)
+        n *= ceil((hi(q)-lo(q))/gdx) + 2.0*np + 1.0;
+        return n;
+    };
+    while(npad>3 && points(npad)*double(tri.size()/3)>4.0e8)
+    --npad;
+
+    g0 = lo - dem_vec::Constant(double(npad)*gdx);
 
     for(int q=0; q<3; ++q)
-    gn[q] = int(ceil((hi(q)-lo(q))/gdx)) + 7;
+    gn[q] = int(ceil((hi(q)-lo(q))/gdx)) + 2*npad + 1;
 
     sdfval.assign(size_t(gn[0])*gn[1]*gn[2],0.0f);
 
