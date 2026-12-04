@@ -138,6 +138,7 @@ private:
     void build_sdf_grid(int res);
     void finish_mesh_shape(bool rotate=true);
     double sdf_grid(const dem_vec &y) const;
+    double ellipsoid_closest(const dem_vec &y, dem_vec &x) const;
     dem_vec sdf_grid_grad(const dem_vec &y) const;
     double mesh_distance(const dem_vec &y, double &winding) const;
     void icosphere(int levels);

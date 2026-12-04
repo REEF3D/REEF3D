@@ -471,6 +471,16 @@ void dem_core::narrow(int a, int b, double margin)
             if(y.squaredNorm() > rlim*rlim)
             continue;
 
+            // ellipsoid as the level-set body: its exact distance costs an iteration. A node outside the
+            // ellipsoid scaled by k is at least (k-1) times the smallest semi-axis away from it.
+            if(Sl.type==DEM_ELLIPSOID)
+            {
+                double k2 = (y(0)/Sl.dim(0))*(y(0)/Sl.dim(0)) + (y(1)/Sl.dim(1))*(y(1)/Sl.dim(1)) + (y(2)/Sl.dim(2))*(y(2)/Sl.dim(2));
+                double far = (sqrt(k2)-1.0)*Sl.dim.minCoeff();
+                if(far>margin && (!curved || far>phideep))
+                continue;
+            }
+
             double phi = Sl.sdf(y);
             if(curved && phi<phideep && !Sn.node_contact(q,dem_vec::UnitX()))
             {
@@ -750,9 +760,48 @@ void dem_core::reduce()
         while(e<contacts.size() && lo(contacts[e])==lo(contacts[s]) && hi(contacts[e])==hi(contacts[s]))
         ++e;
 
+        // the same contact point from both sides of a pair (two curved bodies touch in one point, which
+        // is the deepest point of each in the other; aligned boxes share corners): once is enough, and
+        // twice the two friction cones at one point can keep the sweeps from converging. The point of
+        // the body with the lower index stays.
+        if(contacts[s].b>=0 && e-s>1)
+        {
+            double rmin = std::min(shapes[bodies[contacts[s].a].shape].rbound,shapes[bodies[contacts[s].b].shape].rbound);
+            double tol2 = std::max(4.0*slop,1.0e-3*rmin);
+            tol2 *= tol2;
+            size_t w = s;
+            for(size_t c=s; c<e; ++c)
+            {
+                bool twice = false;
+                if(contacts[c].a!=lo(contacts[c]))
+                for(size_t d=s; d<e && !twice; ++d)
+                if(contacts[d].a==lo(contacts[d]) && (contacts[c].x-contacts[d].x).squaredNorm()<tol2
+                   && contacts[c].n.dot(contacts[d].n)<-0.999)
+                twice = true;
+                if(!twice)
+                {
+                    if(w!=c)
+                    contacts[w] = contacts[c];
+                    ++w;
+                }
+            }
+            // the removed ones are skipped below
+            for(size_t c=w; c<e; ++c)
+            contacts[c].a = -1;
+            size_t e2 = w;
+            if(int(e2-s)<=manifold)
+            {
+                for(size_t c=s; c<e2; ++c)
+                out.push_back(contacts[c]);
+                s=e;
+                continue;
+            }
+        }
+
         if(int(e-s)<=manifold)
         {
             for(size_t c=s; c<e; ++c)
+            if(contacts[c].a>=0)
             out.push_back(contacts[c]);
             s=e;
             continue;
@@ -763,6 +812,8 @@ void dem_core::reduce()
         vector<dem_vec> cn;
         for(size_t c=s; c<e; ++c)
         {
+            if(contacts[c].a<0)
+            continue;
             int found=-1;
             for(size_t q=0; q<cn.size(); ++q)
             if(cn[q].dot(pn(contacts[c]))>0.95)

@@ -166,7 +166,7 @@ void dem_shape::build_ellipsoid(double a, double b, double c, int res)
     finish_mesh_shape(false);
     type = DEM_ELLIPSOID;
     dim = dem_vec(a,b,c);
-    build_sdf_grid(res);
+    // the level set of the ellipsoid is analytic (ellipsoid_closest), no grid
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -490,7 +490,16 @@ double dem_shape::sdf_grid(const dem_vec &y) const
     double c11 = V(i,j+1,k+1)*(1-fx) + V(i+1,j+1,k+1)*fx;
     double val = (c00*(1-fy) + c10*fy)*(1-fz) + (c01*(1-fy) + c11*fy)*fz;
 
-    return val + gdx*(s-sc).norm();
+    if((s-sc).norm()<=1.0e-9)
+    return val;
+
+    // outside the grid (a sphere centre farther from the surface than the three cells around the shape):
+    // from the closest point of the grid box go to the surface point closest to it, and take the
+    // distance to that point. The value at the box plus the distance to the box is only an upper
+    // bound, with the normal of the box (0.3 mm and 50 deg off for a sphere of 3 mm on a stone of 10 mm)
+    dem_vec xb = g0 + gdx*sc;
+    dem_vec cs = xb - val*sdf_grid_grad(xb);
+    return (y-cs).norm();
 }
 
 dem_vec dem_shape::sdf_grid_grad(const dem_vec &y) const
@@ -501,7 +510,14 @@ dem_vec dem_shape::sdf_grid_grad(const dem_vec &y) const
     sc(q) = std::min(std::max(s(q),0.0),double(gn[q]-1)-1.0e-9);
 
     if((s-sc).norm()>1.0e-9)
-    return (s-sc).normalized();
+    {
+        // outside the grid: away from the surface point closest to the nearest point of the grid box
+        dem_vec xb = g0 + gdx*sc;
+        dem_vec cs = xb - sdf_grid(xb)*sdf_grid_grad(xb);
+        dem_vec d = y-cs;
+        double nd = d.norm();
+        return nd>1.0e-300 ? dem_vec(d/nd) : dem_vec((s-sc).normalized());
+    }
 
     int i = int(sc(0)), j = int(sc(1)), k = int(sc(2));
     double fx = sc(0)-i, fy = sc(1)-j, fz = sc(2)-k;
@@ -542,6 +558,12 @@ double dem_shape::sdf(const dem_vec &y) const
         return std::min(std::max(dr,dz),0.0) + sqrt(std::max(dr,0.0)*std::max(dr,0.0) + std::max(dz,0.0)*std::max(dz,0.0));
     }
 
+    if(type==DEM_ELLIPSOID)
+    {
+        dem_vec x;
+        return ellipsoid_closest(y,x);
+    }
+
     return sdf_grid(y);
 }
 
@@ -567,7 +589,95 @@ dem_vec dem_shape::sdf_grad(const dem_vec &y) const
         return nn>1.0e-14 ? dem_vec(g/nn) : dem_vec(dem_vec::UnitZ());
     }
 
+    if(type==DEM_ELLIPSOID)
+    {
+        // normal of the ellipsoid at the closest surface point
+        dem_vec x;
+        ellipsoid_closest(y,x);
+        dem_vec g(x(0)/(dim(0)*dim(0)),x(1)/(dim(1)*dim(1)),x(2)/(dim(2)*dim(2)));
+        double nn = g.norm();
+        return nn>1.0e-300 ? dem_vec(g/nn) : dem_vec(dem_vec::UnitZ());
+    }
+
     return sdf_grid_grad(y);
+}
+
+// closest point x of the ellipsoid surface to y and the signed distance (negative inside), exact:
+// in the octant of y the closest point is x_q = e_q^2 y_q/(t + e_q^2) with the root t > -e_min^2 of
+// sum (e_q y_q/(t + e_q^2))^2 = 1 (Eberly, Distance from a point to an ellipsoid), found by Newton. A component of y that is zero is taken as a very small positive one, which
+// picks one of the two mirror points where the closest point is not unique.
+double dem_shape::ellipsoid_closest(const dem_vec &y, dem_vec &x) const
+{
+    const dem_vec &e = dim;
+    int im = 0;
+    for(int q=1; q<3; ++q)
+    if(e(q)<e(im))
+    im = q;
+    double emin = e(im);
+
+    dem_vec p;
+    double inside = 0.0, s2 = 0.0;
+    for(int q=0; q<3; ++q)
+    {
+        p(q) = std::max(fabs(y(q)),1.0e-9*emin);
+        inside += (p(q)/e(q))*(p(q)/e(q));
+        s2 += e(q)*e(q)*p(q)*p(q);
+    }
+
+    // the function is convex and falls in t, positive at t0: Newton from t0 comes to the root from the
+    // left without passing it. Bisection between the bounds if it has not arrived after 30 steps.
+    double t0 = -emin*emin + emin*p(im);
+    double t1 = -emin*emin + sqrt(s2);
+    double t = t0;
+    bool done = false;
+    for(int it=0; it<30 && !done; ++it)
+    {
+        double f = -1.0, df = 0.0;
+        for(int q=0; q<3; ++q)
+        {
+            double den = t + e(q)*e(q);
+            double r = e(q)*p(q)/den;
+            f += r*r;
+            df -= 2.0*r*r/den;
+        }
+        if(f<=0.0 || df>=0.0)
+        {
+            done = true;
+            break;
+        }
+        double dt = -f/df;
+        t0 = t;
+        t += dt;
+        done = dt <= 1.0e-14*(fabs(t)+emin*emin);
+    }
+    if(!done)
+    {
+        for(int it=0; it<64 && t1-t0>1.0e-15*emin*emin; ++it)
+        {
+            double tm = 0.5*(t0+t1);
+            double f = -1.0;
+            for(int q=0; q<3; ++q)
+            {
+                double r = e(q)*p(q)/(tm + e(q)*e(q));
+                f += r*r;
+            }
+            if(f>0.0)
+            t0 = tm;
+            else
+            t1 = tm;
+        }
+        t = 0.5*(t0+t1);
+    }
+
+    double d2 = 0.0;
+    for(int q=0; q<3; ++q)
+    {
+        double xq = e(q)*e(q)*p(q)/(t + e(q)*e(q));
+        d2 += (xq-p(q))*(xq-p(q));
+        x(q) = y(q)<0.0 ? -xq : xq;
+    }
+
+    return inside<1.0 ? -sqrt(d2) : sqrt(d2);
 }
 
 // ---------------------------------------------------------------------------------------------
