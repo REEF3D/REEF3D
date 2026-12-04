@@ -209,6 +209,14 @@ struct sflow_amr_patch : public reefamr_patch
 class sflow_amr : public reefamr, public amr_column_lookup, public sediment_grids
 {
 public:
+    // fine bed (G 60 1, sflow_amr_bed.cpp): the tiles of amr-bed.dat, the mean of the samples in a box, and the
+    // level-0 bed from them (sflow_f::ini, before the water is set)
+    struct fbed_tile { int nx=0, ny=0; double x0=0.0, y0=0.0, dx=0.0; vector<float> z; };
+    static bool fbed_on(lexer*);
+    static void fbed_load(lexer*, vector<fbed_tile>&);
+    static bool fbed_box(lexer*, const vector<fbed_tile>&, double, double, double, double, double&);
+    static void fbed_level0(lexer*, fdm2D*, ghostcell*);
+
     // the output on the finest grid (amr_grid_lookup.h): the finest patch of this rank at (x,y)
     int finest_column(double x, double y, lexer *&q, void *&f) const override
     {
@@ -467,7 +475,6 @@ private:
     double area_at(int, int, int);
     unordered_map<uint64_t,double> bedmemo;     // the bed is static (S 10 0)
     // fine bed of the refined levels (G 60 1, amr-bed.dat, sflow_amr_bed.cpp)
-    struct fbed_tile { int nx=0, ny=0; double x0=0.0, y0=0.0, dx=0.0; vector<float> z; };
     vector<fbed_tile> fbed;
     void fbed_read(lexer*);
     bool fbed_mean(int, int, int, double&);
