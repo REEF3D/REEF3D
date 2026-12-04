@@ -47,18 +47,31 @@ void hydro_db::resize(int N, int n, int m)
     X.assign(n, std::vector<VecXc>(m, VecXc::Zero(nd)));
     D.assign(n, std::vector<VecX>(m, VecX::Zero(nd)));
     has_drift = false;
-    Q.clear();
-    has_qtf = false;
+    Q = qtf_store();
+    Qs = qtf_store();
+    has_qtf = has_qtf_sum = false;
 }
 
 void hydro_db::resize_qtf_sum()
 {
-    Qs.assign((size_t)nfreq()*nfreq()*nheading()*nheading(), VecXc::Zero(ndof()));
+    Qs.reset(nfreq(), nheading(), ndof());
+    Qs.all();
+}
+
+void hydro_db::clear_qtf_sum()
+{
+    Qs.reset(nfreq(), nheading(), ndof());
 }
 
 void hydro_db::resize_qtf()
 {
-    Q.assign((size_t)nfreq()*nfreq()*nheading()*nheading(), VecXc::Zero(ndof()));
+    Q.reset(nfreq(), nheading(), ndof());
+    Q.all();
+}
+
+void hydro_db::clear_qtf()
+{
+    Q.reset(nfreq(), nheading(), ndof());
 }
 
 void hydro_db::check() const
@@ -79,9 +92,9 @@ void hydro_db::check() const
         if(has_drift && ((int)D.size()!=n || (int)D[k].size()!=m))
             throw std::runtime_error("coral::hydro_db: drift forces have the wrong size");
     }
-    if(has_qtf_sum && Qs.size() != (size_t)n*n*m*m)
+    if(has_qtf_sum && (Qs.n != n || Qs.m != m || Qs.zero.size() != nd))
         throw std::runtime_error("coral::hydro_db: the sum-frequency QTF has the wrong size");
-    if(has_qtf && Q.size() != (size_t)n*n*m*m)
+    if(has_qtf && (Q.n != n || Q.m != m || Q.zero.size() != nd))
         throw std::runtime_error("coral::hydro_db: the QTF has the wrong size");
 }
 
@@ -315,7 +328,7 @@ void hydro_db::read(const std::string &file)
         else if(key=="qtf")
         {
             if(nf < 0 || nh < 0 || N < 0) throw std::runtime_error("coral::hydro_db: qtf before frequencies and headings");
-            if(!has_qtf) {resize_qtf(); has_qtf = true;}
+            if(!has_qtf) {clear_qtf(); has_qtf = true;}
             const int a = (int)num() - 1, b = (int)num() - 1, j = (int)num() - 1;
             if(a < 0 || b < 0 || a >= nf || b >= nf || j < 0 || j >= nh) throw std::runtime_error("coral::hydro_db: qtf index out of range");
             VecXc v(ndof());
@@ -326,7 +339,7 @@ void hydro_db::read(const std::string &file)
         else if(key=="qtf2")
         {
             if(nf < 0 || nh < 0 || N < 0) throw std::runtime_error("coral::hydro_db: qtf2 before frequencies and headings");
-            if(!has_qtf) {resize_qtf(); has_qtf = true;}
+            if(!has_qtf) {clear_qtf(); has_qtf = true;}
             const int a = (int)num() - 1, b = (int)num() - 1, j1 = (int)num() - 1, j2 = (int)num() - 1;
             if(a < 0 || b < 0 || a >= nf || b >= nf || j1 < 0 || j1 >= nh || j2 < 0 || j2 >= nh)
                 throw std::runtime_error("coral::hydro_db: qtf2 index out of range");
@@ -338,7 +351,7 @@ void hydro_db::read(const std::string &file)
         else if(key=="qtfs")
         {
             if(nf < 0 || nh < 0 || N < 0) throw std::runtime_error("coral::hydro_db: qtfs before frequencies and headings");
-            if(!has_qtf_sum) {resize_qtf_sum(); has_qtf_sum = true;}
+            if(!has_qtf_sum) {clear_qtf_sum(); has_qtf_sum = true;}
             const int a = (int)num() - 1, b = (int)num() - 1, j1 = (int)num() - 1, j2 = (int)num() - 1;
             if(a < 0 || b < 0 || a >= nf || b >= nf || j1 < 0 || j1 >= nh || j2 < 0 || j2 >= nh)
                 throw std::runtime_error("coral::hydro_db: qtfs index out of range");
@@ -424,6 +437,7 @@ void hydro_db::write(const std::string &file) const
                 for(int j1=0; j1<nheading(); ++j1)
                     for(int j2=0; j2<nheading(); ++j2)
                     {
+                        if(!Qs.has(j1, j2)) continue;
                         const VecXc &v = qtfs_at(k, l, j1, j2);
                         if(v.cwiseAbs().maxCoeff() == 0.0) continue;
                         out<<"qtfs "<<k+1<<" "<<l+1<<" "<<j1+1<<" "<<j2+1;
@@ -437,6 +451,7 @@ void hydro_db::write(const std::string &file) const
                 for(int j1=0; j1<nheading(); ++j1)
                     for(int j2=0; j2<nheading(); ++j2)
                     {
+                        if(!Q.has(j1, j2)) continue;
                         const VecXc &v = qtf_at(k, l, j1, j2);
                         if(j1 == j2) out<<"qtf "<<k+1<<" "<<l+1<<" "<<j1+1;
                         else if(v.cwiseAbs().maxCoeff() == 0.0) continue;
@@ -579,7 +594,7 @@ void hydro_db::read_wamit(const std::string &root, int N, double ulen, double rh
                     {tab = &e.second; ws = &wset[e.first];}
                 if(!tab || ws->size() < 2)
                     continue;
-                if(!any) {if(sum) resize_qtf_sum(); else resize_qtf(); any = true;}
+                if(!any) {if(sum) clear_qtf_sum(); else clear_qtf(); any = true;}
                 const std::vector<double> wq(ws->begin(), ws->end());
                 auto get = [&](int a, int b)
                 {
