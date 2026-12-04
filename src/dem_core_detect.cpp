@@ -792,46 +792,82 @@ void dem_core::reduce()
                 continue;
             }
 
-            // farthest point sampling started from the point farthest from the patch centroid
-            // (geometric, hence stable between steps for warm starting), plus the deepest point
-            dem_vec cen = dem_vec::Zero();
+            // the points that close within this step with the velocities before the contacts (gap plus
+            // dt times the normal velocity not above zero) come first: a corner that swings onto a face
+            // must not lose its place to points that are farther out but will not touch. A patch at
+            // rest has all its points in this set.
+            vector<size_t> near;
             for(size_t c : mem)
-            cen += contacts[c].x;
-            cen /= double(mem.size());
+            {
+                const dem_contact &C = contacts[c];
+                const dem_body &A = bodies[C.a];
+                dem_vec u = A.v + A.w.cross(C.x - A.x);
+                if(C.b>=0)
+                u -= bodies[C.b].v + bodies[C.b].w.cross(C.x - bodies[C.b].x);
+                else
+                u -= C.vwall;
+                if(C.gap + dtstep*C.n.dot(u) <= 0.0)
+                near.push_back(c);
+            }
 
+            // farthest point sampling started from the point farthest from the centroid of the set
+            // (geometric, hence stable between steps for warm starting), plus the deepest point:
+            // first in the closing points, then, if places are left, in all points of the patch
             vector<size_t> sel;
-            size_t first = mem[0];
-            double dfar=-1.0;
-            for(size_t c : mem)
+            auto sample = [&](const vector<size_t> &set)
             {
-                double d = (contacts[c].x-cen).squaredNorm();
-                if(d>dfar+1.0e-14*(1.0+d))
-                {
-                    dfar=d;
-                    first=c;
-                }
-            }
-            sel.push_back(first);
+                if(set.empty() || int(sel.size())>=manifold)
+                return;
 
-            vector<double> dmin(mem.size(),1.0e30);
-            while(int(sel.size())<manifold)
-            {
-                size_t last = sel.back();
-                double best=-1.0;
-                size_t bi=mem[0];
-                for(size_t m=0; m<mem.size(); ++m)
+                vector<double> dmin(set.size(),1.0e30);
+                for(size_t m=0; m<set.size(); ++m)
+                for(size_t c : sel)
+                dmin[m] = std::min(dmin[m],(contacts[set[m]].x - contacts[c].x).squaredNorm());
+
+                if(sel.empty())
                 {
-                    dmin[m] = std::min(dmin[m],(contacts[mem[m]].x - contacts[last].x).squaredNorm());
-                    if(dmin[m]>best+1.0e-14*(1.0+dmin[m]))
+                    dem_vec cen = dem_vec::Zero();
+                    for(size_t c : set)
+                    cen += contacts[c].x;
+                    cen /= double(set.size());
+
+                    size_t first = set[0];
+                    double dfar=-1.0;
+                    for(size_t c : set)
                     {
-                        best=dmin[m];
-                        bi=mem[m];
+                        double d = (contacts[c].x-cen).squaredNorm();
+                        if(d>dfar+1.0e-14*(1.0+d))
+                        {
+                            dfar=d;
+                            first=c;
+                        }
                     }
+                    sel.push_back(first);
                 }
-                if(best<=0.0)
-                break;
-                sel.push_back(bi);
-            }
+
+                while(int(sel.size())<manifold)
+                {
+                    size_t last = sel.back();
+                    double best=-1.0;
+                    size_t bi=set[0];
+                    for(size_t m=0; m<set.size(); ++m)
+                    {
+                        dmin[m] = std::min(dmin[m],(contacts[set[m]].x - contacts[last].x).squaredNorm());
+                        if(dmin[m]>best+1.0e-14*(1.0+dmin[m]))
+                        {
+                            best=dmin[m];
+                            bi=set[m];
+                        }
+                    }
+                    if(best<=0.0)
+                    break;
+                    sel.push_back(bi);
+                }
+            };
+
+            if(near.size()<mem.size())
+            sample(near);
+            sample(mem);
 
             size_t deep = mem[0];
             for(size_t c : mem)

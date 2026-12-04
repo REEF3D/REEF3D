@@ -884,6 +884,51 @@ static void test_rolling_cylinder()
     }
 }
 
+static void test_box_drops()
+{
+    std::cout<<"60 random drops of a box (cube of 16 mm or box 40 x 30 x 16 mm) on a fixed tilted box, 1 to 2 m/s, dt = 2 ms"<<std::endl;
+    // largest depth of a surface node of one box in the other, over each drop. The points of a contact
+    // patch that close within the step keep their place in the manifold reduction (before: mean 0.10 mm)
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> u(-1.0,1.0);
+    double worst=0.0, sum=0.0;
+    const int NT=60;
+    for(int tr=0; tr<NT; ++tr)
+    {
+        dem_core c;
+        material(c,2650.0,0.5,0.2);
+        floor_plane(c);
+        int s1 = box(c,0.016,0.016,0.016), s2 = box(c,0.04,0.03,0.016);
+        dem_body &F = add(c,s2,dem_vec(0.0,0.0,0.008));
+        F.fixed=true;
+        F.q = dem_quat(Eigen::AngleAxisd(0.5*u(rng),dem_vec(u(rng),u(rng),u(rng)).normalized()));
+        dem_body B0;
+        dem_vec x(0.012*u(rng),0.012*u(rng),0.045), v(0.3*u(rng),0.3*u(rng),0.0);
+        v(2) = -1.0-u(rng);
+        dem_vec w(8.0*u(rng),8.0*u(rng),8.0*u(rng));
+        double ang = 3.0*u(rng);
+        dem_vec ax(u(rng),u(rng),u(rng));
+        dem_body &B = add(c,tr%2 ? s2 : s1,x,v);
+        B.w = w;
+        B.q = dem_quat(Eigen::AngleAxisd(ang,ax.normalized()));
+        c.initialize();
+        double pm=0.0;
+        for(int n=0; n<150; ++n)
+        {
+            c.step(2.0e-3,nullptr);
+            for(int sd=0; sd<2; ++sd)
+            {
+                const dem_body &P = c.bodies[sd], &Q = c.bodies[1-sd];
+                for(auto &y : c.shapes[P.shape].nodes)
+                pm = std::max(pm,-c.shapes[Q.shape].sdf(Q.R.transpose()*(P.x+P.R*y-Q.x)));
+            }
+        }
+        worst = std::max(worst,pm);
+        sum += pm;
+    }
+    check(sum/NT<4.0e-5 && worst<5.0e-4, "largest interpenetration: mean "+str(1000.0*sum/NT,3)+" mm (0.04), worst "+str(1000.0*worst,3)+" mm (0.5)");
+}
+
 static void test_broad_phase()
 {
     std::cout<<"broad phase: 3000 spheres of r = 5 mm, with and without one sphere of r = 0.5 m far away; clouds of mixed sizes"<<std::endl;
@@ -968,6 +1013,7 @@ int main()
     test_curved_rolling();
     test_edge_edge();
     test_rolling_cylinder();
+    test_box_drops();
     test_broad_phase();
     test_rolling_friction();
     test_wet_restitution();
