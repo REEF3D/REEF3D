@@ -492,6 +492,9 @@ void dem_core::narrow(int a, int b, double margin)
                 dem_vec n = Bl.R*Sl.sdf_grad(y);
                 if(curved && !Sn.node_contact(q,Bn.R.transpose()*n))
                 continue;
+                // STL node body: the nodes inside its flat faces make no contacts with another body
+                if(Sn.type==DEM_MESH && !Sn.node_contact(q,dem_vec::UnitX()))
+                continue;
                 dem_vec xw = Bn.x + Bn.R*Sn.nodes[q];
                 add(na,nb,int(q) | (side<<23),xw - 0.5*phi*n,n,phi);
             }
@@ -700,7 +703,7 @@ void dem_core::planes_contacts(double margin)
             dem_vec nbody = B.R.transpose()*P.n;
             for(size_t q=0; q<S.nodes.size(); ++q)
             {
-                if(!S.node_contact(q,nbody))
+                if(!S.node_contact(q,nbody,true))
                 continue;
                 dem_vec xw = B.x + B.R*S.nodes[q];
                 double gap = P.n.dot(xw) - P.d;
@@ -760,20 +763,28 @@ void dem_core::reduce()
         while(e<contacts.size() && lo(contacts[e])==lo(contacts[s]) && hi(contacts[e])==hi(contacts[s]))
         ++e;
 
-        // the same contact point from both sides of a pair (two curved bodies touch in one point, which
-        // is the deepest point of each in the other; aligned boxes share corners): once is enough, and
-        // twice the two friction cones at one point can keep the sweeps from converging. The point of
-        // the body with the lower index stays.
-        if(contacts[s].b>=0 && e-s>1)
+        // the same contact point twice: from both sides of a pair (two curved bodies touch in one point,
+        // which is the deepest point of each in the other; aligned boxes share corners), or as a node
+        // and as the support point of the same body (the corner of a stone on a plane). Once is enough,
+        // and twice the two friction cones at one point can keep the sweeps from converging. The
+        // first one stays (in a pair the point of the body with the lower index).
+        if(e-s>1)
         {
-            double rmin = std::min(shapes[bodies[contacts[s].a].shape].rbound,shapes[bodies[contacts[s].b].shape].rbound);
+            double rmin = shapes[bodies[contacts[s].a].shape].rbound;
+            if(contacts[s].b>=0)
+            rmin = std::min(rmin,shapes[bodies[contacts[s].b].shape].rbound);
             double tol2 = std::max(4.0*slop,1.0e-3*rmin);
             tol2 *= tol2;
             size_t w = s;
             for(size_t c=s; c<e; ++c)
             {
                 bool twice = false;
-                if(contacts[c].a!=lo(contacts[c]))
+                bool second = contacts[c].a!=lo(contacts[c]);
+                for(size_t d=s; d<w && !twice; ++d)
+                if(contacts[d].a==contacts[c].a && (contacts[c].x-contacts[d].x).squaredNorm()<tol2
+                   && contacts[c].n.dot(contacts[d].n)>0.999)
+                twice = true;
+                if(second)
                 for(size_t d=s; d<e && !twice; ++d)
                 if(contacts[d].a==lo(contacts[d]) && (contacts[c].x-contacts[d].x).squaredNorm()<tol2
                    && contacts[c].n.dot(contacts[d].n)<-0.999)

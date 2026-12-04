@@ -106,7 +106,7 @@ public:
     // those of the two rims while it lies on its side (normal more than 45 deg from the axis).
     // Between two particles the nodes stay: there they also keep the bodies apart where the support
     // iteration misses (penetration of a cylinder dropped on a box 0.7 -> 1.3 mm without them).
-    bool node_contact(size_t q, const dem_vec &n) const;
+    bool node_contact(size_t q, const dem_vec &n, bool plane=false) const;
 
     int type = DEM_SPHERE;
     dem_vec dim = dem_vec::Zero();      // sphere: (r,-,-) box: half extents, cylinder: (r,r,half length), ellipsoid: semi axes
@@ -123,7 +123,8 @@ public:
 
     // surface nodes (body frame) used for level-set contacts
     vector<dem_vec> nodes;
-    vector<char> nodeside;              // cylinder: 1 node of the curved side, 2 node of a rim, 0 node of an end face
+    vector<char> nodeside;              // cylinder: 1 node of the curved side, 2 node of a rim, 0 node of an end face;
+                                        // STL: 0 corner, 3 edge, 4 inside of a flat face
 
     // volume quadrature (body frame) used for buoyancy: cell centres, weights and the cell size
     // along the body axes

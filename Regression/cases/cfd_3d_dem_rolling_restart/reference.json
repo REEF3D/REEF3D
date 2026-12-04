@@ -236,7 +236,7 @@
   0.006181324284877738,
   0.006181279901880682
  ],
- "blessed_from": "/home/claude/dem/bin_wp19/REEF3D",
+ "blessed_from": "/home/claude/dem/bin_wp23/REEF3D",
  "date": "2026-12-04",
- "note": "manifold reduction per side of the pair, with the points within a third of the margin first (DEM patch 0019 on hans_dev 5b3466594)"
+ "note": "STL shapes without the nodes inside their flat faces, the same contact point once (DEM patch 0022)"
 }
