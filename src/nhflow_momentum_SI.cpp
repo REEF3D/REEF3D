@@ -2959,6 +2959,85 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const double w1 = 2.0/double(s*s + s);
     nstage = s;
 
+    // The stages only in a window: the columns with a cell whose diffusion number dt sum_f c_f exceeds the forward
+    // Euler limit 0.45 (the breaking front), widened by s columns (a stage reaches one column further). The faces
+    // from the window to the columns outside carry the flux of u^n on both sides in every stage, and the columns
+    // outside take one forward Euler step of dt with u^n (their diffusion number is below the limit), so the flux
+    // of such a face is the same on both sides (conservative). Before, all s stages ran over the whole grid, where
+    // the breaking viscosity is zero away from the fronts: 12 % of the breaking Synolakis case with 2 layers
+    slice4 wa(p), wb(p);    // zeros
+
+    LOOP
+    WETDRY
+    {
+    const double *c = &hdN[4*(size_t)(IJK)];
+    if(p->dt*(c[0] + c[1] + c[2] + c[3])>0.45)
+    wa(i,j) = 1.0;
+    }
+
+    exchange4(p,pgc,wa);
+
+    for(int m=0; m<s; ++m)
+    {
+        // with the ghost columns (from the neighbouring ranks)
+        std::copy(wa.V, wa.V + size_t(p->imax)*size_t(p->jmax), wb.V);
+
+        SLICELOOP4
+        if(wb(i,j)<0.5)
+        if(wb(i-1,j)>0.5 || wb(i+1,j)>0.5 || (p->j_dir==1 && (wb(i,j-1)>0.5 || wb(i,j+1)>0.5)))
+        wa(i,j) = 1.0;
+
+        exchange4(p,pgc,wa);
+    }
+
+    auto inw = [&](int a, int c) { return wa(a,c)>0.5; };
+
+    // the index box of the window on this rank
+    int ilo=p->knox, ihi=-1, jlo=p->knoy, jhi=-1;
+
+    ILOOP
+    JLOOP
+    if(inw(i,j))
+    {
+    ilo = MIN(ilo,i); ihi = MAX(ihi,i);
+    jlo = MIN(jlo,j); jhi = MAX(jhi,j);
+    }
+
+    // L x of a cell of the window: faces to the columns outside with u^n (x0) on both sides
+    auto lapw = [&](const std::vector<double> &x, const double *x0) -> double
+    {
+        const double *c = &hdN[4*(size_t)(IJK)];
+        double f = 0.0;
+        if(c[0]>0.0) f += inw(i+1,j) ? c[0]*(x[Ip1JK] - x[IJK]) : c[0]*(x0[Ip1JK] - x0[IJK]);
+        if(c[1]>0.0) f += inw(i-1,j) ? c[1]*(x[Im1JK] - x[IJK]) : c[1]*(x0[Im1JK] - x0[IJK]);
+        if(c[2]>0.0) f += inw(i,j+1) ? c[2]*(x[IJp1K] - x[IJK]) : c[2]*(x0[IJp1K] - x0[IJK]);
+        if(c[3]>0.0) f += inw(i,j-1) ? c[3]*(x[IJm1K] - x[IJK]) : c[3]*(x0[IJm1K] - x0[IJK]);
+        return f;
+    };
+
+    // L x0 of a cell outside
+    auto lap0 = [&](const double *x0) -> double
+    {
+        const double *c = &hdN[4*(size_t)(IJK)];
+        double f = 0.0;
+        if(c[0]>0.0) f += c[0]*(x0[Ip1JK] - x0[IJK]);
+        if(c[1]>0.0) f += c[1]*(x0[Im1JK] - x0[IJK]);
+        if(c[2]>0.0) f += c[2]*(x0[IJp1K] - x0[IJK]);
+        if(c[3]>0.0) f += c[3]*(x0[IJm1K] - x0[IJK]);
+        return f;
+    };
+
+    // the cells of the window box (fluid, wet, in the window)
+    auto boxloop = [&](auto &&fn)
+    {
+        for(i=ilo; i<=ihi; ++i)
+        for(j=jlo; j<=jhi; ++j)
+        if(inw(i,j) && p->wet[IJ]==1)
+        for(k=0; k<p->knoz; ++k)
+        if(p->flag4[IJK]>0)
+        fn();
+    };
+
     std::vector<double> pu_(hdU), pv_(hdV), pw_(hdW);   // Y_{j-2}
 
         for(int m=1; m<=s; ++m)
@@ -2974,22 +3053,14 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
         const double nn = double(1-m)/double(m);
         const double mt = mu*w1*p->dt;
 
-            LOOP
+            boxloop([&]()
             {
-            nu_[IJK] = hdU[IJK];
-            nv_[IJK] = hdV[IJK];
-            nw_[IJK] = hdW[IJK];
-            }
+            nu_[IJK] = mu*hdU[IJK] + nn*pu_[IJK] + mt*lapw(hdU,d->U);
+            nv_[IJK] = mu*hdV[IJK] + nn*pv_[IJK] + mt*lapw(hdV,d->V);
+            nw_[IJK] = mu*hdW[IJK] + nn*pw_[IJK] + mt*lapw(hdW,d->W);
+            });
 
-            LOOP
-            WETDRY
-            {
-            nu_[IJK] = mu*hdU[IJK] + nn*pu_[IJK] + mt*lap(hdU);
-            nv_[IJK] = mu*hdV[IJK] + nn*pv_[IJK] + mt*lap(hdV);
-            nw_[IJK] = mu*hdW[IJK] + nn*pw_[IJK] + mt*lap(hdW);
-            }
-
-            LOOP
+            boxloop([&]()
             {
             pu_[IJK] = hdU[IJK];
             pv_[IJK] = hdV[IJK];
@@ -2997,8 +3068,18 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
             hdU[IJK] = nu_[IJK];
             hdV[IJK] = nv_[IJK];
             hdW[IJK] = nw_[IJK];
-            }
+            });
         }
+
+    // the columns outside: one forward Euler step of dt with u^n
+    LOOP
+    WETDRY
+    if(!inw(i,j))
+    {
+    hdU[IJK] = d->U[IJK] + p->dt*lap0(d->U);
+    hdV[IJK] = d->V[IJK] + p->dt*lap0(d->V);
+    hdW[IJK] = d->W[IJK] + p->dt*lap0(d->W);
+    }
     }
 
     LOOP
