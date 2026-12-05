@@ -222,6 +222,7 @@ private:
     field4a *shU=nullptr,*shV=nullptr,*shW=nullptr,*shF=nullptr,*shJ=nullptr,*shE=nullptr;
     field4a *shC=nullptr,*shR=nullptr,*shZ=nullptr,*shP=nullptr,*shA=nullptr,*shX=nullptr;
     field4a *shUo=nullptr,*shVo=nullptr,*shI=nullptr,*shS=nullptr;
+    std::vector<int> sh_klo,sh_khi;   // per column: the lowest and the highest active cell of the friction solve
     field4a *shWc=nullptr,*shWt=nullptr;   // Q 89: vertical velocity that keeps the volume of the packed bed (cell, top face)
     bool sh_alloc=false;
     std::vector<double> sh_hj,sh_fi;   // per parcel in the sub-step: jam weight Hjam (-1 bedload layer, 2 sleeping), 1 + dt D (drag)
