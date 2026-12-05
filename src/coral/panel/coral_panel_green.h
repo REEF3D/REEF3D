@@ -119,6 +119,11 @@ namespace coral
     void bessel_j01(double x, double &j0, double &j1);    // x >= 0
     double bessel_y0(double x);
     double bessel_y1(double x);
+    // J_0 .. J_nmax(x) and Y_0 .. Y_nmax(x) of integer order, x >= 0 (Y: x > 0). Our own because Apple's libc++ has no
+    // std::cyl_bessel_j / std::cyl_neumann. J: from J_0, J_1 forward while the order is below x, Miller's backward
+    // recurrence above (normalised to the forward value); Y: forward from Y_0, Y_1.
+    void bessel_jn(int nmax, double x, double *J);
+    void bessel_yn(int nmax, double x, double *Y);
     double struve_h0(double x);
     double struve_h1(double x);
     double bessel_k0(double x);

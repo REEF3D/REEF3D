@@ -181,6 +181,7 @@ void panel_solver::field(double K, const fd_green *fg, const Eigen::MatrixXcd &s
                 (void)xm; (void)xb;
             }
         }
+        std::vector<double> Jv(M + 1);
         for(int j = 0; j < N; ++j)
         {
             const panel &q = m.p[j];
@@ -188,10 +189,11 @@ void panel_solver::field(double K, const fd_green *fg, const Eigen::MatrixXcd &s
             const double zt = std::min(0.0, q.c(2));
             const double vert = fd ? std::cosh(k*(zt + h))/std::cosh(k*h) : std::exp(k*zt);
             const cplx w = c4*2.0*pi*I*C*vert*q.area;
+            bessel_jn(M, k*rho, Jv.data());
             for(int mm = -M; mm <= M; ++mm)
             {
                 const int am = std::abs(mm);
-                const double Jm = (am % 2 && mm < 0 ? -1.0 : 1.0)*std::cyl_bessel_j((double)am, k*rho);
+                const double Jm = (am % 2 && mm < 0 ? -1.0 : 1.0)*Jv[am];
                 if(std::fabs(Jm) < 1e-300) continue;
                 Bm.row(M + mm) += (w*Jm*std::exp(-I*(double)mm*al))*src.row(j);
             }

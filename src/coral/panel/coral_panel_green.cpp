@@ -228,6 +228,73 @@ double bessel_y1(double x)
     return Y;
 }
 
+void bessel_jn(int nmax, double x, double *J)
+{
+    if(nmax < 0)
+        return;
+    x = std::fabs(x);
+    if(x == 0.0)
+    {
+        J[0] = 1.0;
+        for(int n = 1; n <= nmax; ++n) J[n] = 0.0;
+        return;
+    }
+    double j0, j1;
+    bessel_j01(x, j0, j1);
+    J[0] = j0;
+    if(nmax == 0)
+        return;
+    J[1] = j1;
+    // forward recurrence, stable while the order stays below x
+    const int nf = std::min(nmax, std::max(1, (int)x));
+    for(int n = 1; n < nf; ++n) J[n + 1] = 2.0*n/x*J[n] - J[n - 1];
+    if(nf >= nmax)
+        return;
+    // the orders above: Miller's backward recurrence from far enough above nmax, scaled to J[nf]
+    const int ns = nmax + 20 + (int)std::sqrt(40.0*nmax) + (int)(4.0*std::cbrt(x));
+    double jp = 0.0, jc = 1e-300, scale = 1.0;
+    std::vector<double> t(nmax - nf + 1);
+    for(int n = ns; n > nf; --n)
+    {
+        const double jm = 2.0*n/x*jc - jp;
+        jp = jc; jc = jm;
+        if(n - 1 <= nmax) t[n - 1 - nf] = jc;
+        if(std::fabs(jc) > 1e250)
+        {
+            jc *= 1e-250; jp *= 1e-250;
+            for(int k = n - 1; k <= nmax; ++k) if(k >= nf) t[k - nf] *= 1e-250;
+        }
+    }
+    // t[0] ~ J_nf: normalise with the forward value; if J_nf is near a zero, use J_(nf-1) instead
+    if(std::fabs(J[nf]) > 1e-3*std::fabs(J[nf - 1]) || nf == 0)
+        scale = J[nf]/t[0];
+    else
+    {
+        const double tm = 2.0*nf/x*t[0] - t[1];       // the backward value of J_(nf-1)
+        scale = J[nf - 1]/tm;
+    }
+    for(int n = nf + 1; n <= nmax; ++n) J[n] = scale*t[n - nf];
+}
+
+void bessel_yn(int nmax, double x, double *Y)
+{
+    if(nmax < 0)
+        return;
+    Y[0] = bessel_y0(x);
+    if(nmax == 0)
+        return;
+    Y[1] = bessel_y1(x);
+    for(int n = 1; n < nmax; ++n)
+    {
+        Y[n + 1] = 2.0*n/x*Y[n] - Y[n - 1];
+        if(!std::isfinite(Y[n + 1]))
+        {
+            for(int k = n + 1; k <= nmax; ++k) Y[k] = -HUGE_VAL;
+            return;
+        }
+    }
+}
+
 double struve_h0(double x)
 {
     if(x <= 30.0)
