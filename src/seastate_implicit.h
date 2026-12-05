@@ -35,6 +35,7 @@ class fdm_seastate;
 class seastate_store;
 class seastate_exchange;
 class seastate_source;
+class seastate_device;
 class slice;
 class sliceint;
 
@@ -241,6 +242,19 @@ Phase 29: A 767 1 also with A 769 2: the conservative DIA of a cell once
 per iteration for all its bins, its loss rates and gains (ratios 1) kept
 with P and D, no second pass (cell). A 782: the settled cells of an
 iteration are not solved again (active_set).
+Phase 34 (A 759, seastate_device): the DIA quadruplets of all cells on
+a device, the GPU of an Apple Silicon Mac (Metal) or the same kernels on
+the threads of the CPU, in single precision. With A 767 1 the terms of a
+cell are evaluated from its spectrum at the start of the iteration, so
+they are evaluated for all cells before the sweeps (device_fill): the
+DIA of the cells that are not settled on the device, the other terms and
+the split into P and D per cell on the threads, P and D of all four
+quadrants kept; every sweep takes them. A 769 2: the gains and loss
+rates with ratios 1 from the device, the ratios of the second pass per
+cell, the gains with them from the device again. A cell that the maximum
+energy scales is evaluated by its solve as without the device. One rank,
+uniform grid, no spectral sparsity, FAS or source iterations
+(seastate_f::check_keys). Without A 759 nothing changes.
 Phase 6 (seastate_obstacle): faces blocked by obstacles, structures or
 reflecting coasts transmit Kt^2 of the inflow (per frequency for the
 structures of A 725) and return Kr^2 of the outflow into the mirrored
@@ -309,6 +323,14 @@ public:
     void source_once(bool s) {sonce = s;}
     // ... the floats kept per cell (0: not used)
     size_t source_cache_floats() const;
+    // A 759: the DIA quadruplets of all cells on a device (seastate_device), with A 767 1 on a uniform grid of one
+    // rank. Before the sweeps of an iteration the device computes the DIA of every cell from its spectrum, the terms
+    // of all quadrants are kept (device_fill) and every sweep takes them; nullptr: off
+    void device(seastate_device *d) {sdev = d;}
+    // ... the time of the fills [s] (the device included), their number and the cells filled
+    double device_fill_seconds() const {return dvs.wall;}
+    long device_fills() const {return dvs.fills;}
+    double device_cells() const {return dvs.cells;}
 
     // threads per rank (A 798): the tiles of a quadrant sweep, a tile once its two upwind tiles are solved (Phase 13;
     // Phase 7b: the cells of one diagonal i+j = const at the same time); not the surfbeat model
@@ -534,6 +556,12 @@ private:
     std::vector<float> hj;              // per slot: u* f_ref of the limiter of Hersbach and Janssen (A 769 1), 0 none
     std::vector<long> gen;              // per slot: the iteration of the evaluation (sgen), -1 none
     std::vector<float> ns;              // per slot (A 769 2, Phase 29): N* of the last evaluation for all bins, -1 none
+    // A 759: the terms of all quadrants are kept (qfill as well); per slot 0 not filled by the device in this
+    // iteration, 1 filled, 2 filled and the gains and loss rates of the conservative DIA still to add; the cells
+    // act: the slots that the fill of this iteration evaluates (not dry, not settled), in the order of the device
+    bool all = false;
+    std::vector<uint8_t> dev;
+    std::vector<int> ci, cj, act;
     int slot_of(int ci, int cj) const
     {
     if(!ready || ci<imin || ci>=imin+ni || cj<jmin || cj>=jmin+nj)
@@ -546,6 +574,14 @@ private:
     bool suse = false;                  // the current sweep evaluates or takes the kept terms
     long sgen = 0;                      // iterations counted by the sweeps of qfill
     void scache_alloc(lexer*, fdm_seastate*);
+    // A 759
+    seastate_device *sdev = nullptr;
+    struct device_stats {double wall = 0.0, cells = 0.0; long fills = 0;};
+    device_stats dvs;
+    bool device_on() const;
+    void device_fill(lexer*, fdm_seastate*, const seastate_store *N0, double rdt);
+    void device_cell(lexer*, fdm_seastate*, int cslot, int dcell, const float *N0c, double rdt);
+    void device_add(fdm_seastate*, int cslot, int dcell);
     vector<int> wlo, whi;               // window of directions solved per frequency (quadrant index)
     vector<double> thr;                 // threshold per frequency (action density)
     // the active ranges are shared with the copies of the solver that work the threads (A 798)

@@ -336,6 +336,41 @@ bool seastate_source::cap(float *N, double depth) const
     return true;
 }
 
+// the test of cap() alone, with the same sums
+bool seastate_source::cap_needed(const float *N, double depth) const
+{
+    if(!prm.emax || !prm.breaking || prm.breaking_model!=1 || !(depth>0.0))
+    return false;
+
+    double etot=0.0, elast=0.0;
+
+    if(!rows_ready)
+    rows(N);
+
+    for(int l=0; l<nsig; ++l)
+    {
+    double el = row[l];
+
+    el *= g.sig[l]*g.dtheta;
+    etot += el*g.dsig[l];
+
+        if(l==nsig-1)
+        elast = el;
+    }
+
+    if(nsig>1)
+    {
+    const double smax = g.sig[nsig-1];
+    const double se = smax*std::sqrt(g.ratio);
+    etot += elast*pw_smax*pw_se1/(tail_p-1.0);
+    }
+
+    const double hm = prm.gamma*depth;
+    const double emax = 0.25*hm*hm;
+
+    return etot>emax;
+}
+
 void seastate_source::limits(const float *k, const float *cg)
 {
     // as in compute: gamma alpha_PM/(2 sig k^3 c_g); A 769 1 from u* f_ref of the kept evaluation (take_hj)
@@ -550,7 +585,19 @@ void seastate_source::compute(const float *N, double depth, const float *k, cons
             }
         }
 
-        if(prm.dia)
+        // A 759: the quadruplets of the cell from the device (their transfers and diagonal derivative), else here
+        if(prm.dia && xdia)
+        {
+            if(xS!=nullptr)
+            for(int l=fa; l<=fb; ++l)
+            for(int m=wa; m<=wb; ++m)
+            {
+            const int b = g.bin(l,m);
+            S[b] += double(xS[b]);
+            L[b] += double(xL[b]);
+            }
+        }
+        else if(prm.dia)
         dia(N,depth);
 
         if(prm.triads)

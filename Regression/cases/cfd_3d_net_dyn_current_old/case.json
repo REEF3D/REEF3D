@@ -1,0 +1,15 @@
+{
+ "description": "cfd_3d_net_dyn_current with the dynamic net of patch 0048: each bar as stiff as one twine (X 326 0) and the force on the fluid from a screen model on the net's triangles (X 327 0); bitwise the results of patch 0048.",
+ "np": 2,
+ "steps": 12,
+ "files": [],
+ "tags": [
+  "3d",
+  "net",
+  "current",
+  "mpi"
+ ],
+ "covers": [
+  "net_barDyn with X 326 0 and X 327 0: startLoop (the iteration of 0048), coupling_dlm_cfd (the triangles)"
+ ]
+}

@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"seastate_vtp.h"
 #include"seastate_exchange.h"
 #include"seastate_implicit.h"
+#include"seastate_device.h"
 #include"seastate_source.h"
 #include"seastate_surfbeat.h"
 #include"seastate_roller.h"
@@ -70,6 +71,7 @@ seastate_f::~seastate_f()
     delete preg;
     delete pex;
     delete psolv;
+    delete pdev;
     delete N0;
     delete gNs;
     delete gM;
@@ -211,6 +213,16 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
     // Phase 33: the time of the threaded sweeps on one rank
     if(!kba && pgc->globalmax(double(psolv->thread_used()))>1.0)
     thread_report(p,pgc);
+
+    // A 759: the time of the device
+    if(pdev!=nullptr && p->mpirank==0 && psolv->device_fills()>0)
+    {
+    const double T = p->totaltime>0.0 ? p->totaltime : 1.0;
+    cout<<"SEASTATE device (A 759 "<<p->A759<<", "<<pdev->name()<<"): "<<psolv->device_fills()<<" fills of the source terms before the sweeps, "
+        <<setprecision(4)<<psolv->device_cells()/double(psolv->device_fills())<<" cells each; "<<psolv->device_fill_seconds()<<" s ("
+        <<100.0*psolv->device_fill_seconds()/T<<" % of the run), of that "<<pdev->seconds<<" s in the device; "
+        <<pdev->megabytes()<<" MB"<<setprecision(6)<<endl;
+    }
 
     // Phase 29 (A 782): the share of the cell solves that the settled cells saved
     if(active)

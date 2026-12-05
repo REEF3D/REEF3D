@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"seastate_vtp.h"
 #include"seastate_exchange.h"
 #include"seastate_implicit.h"
+#include"seastate_device.h"
 #include"seastate_source.h"
 #include"seastate_roller.h"
 #include"seastate_amr.h"
@@ -190,6 +191,32 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     if(p->A700==2)
     psolv->source_iterations(p->A738,p->A739);
     psolv->source_once(p->A767==1);
+
+    // A 759: the DIA quadruplets of all cells on a device (the keys it needs: check_keys)
+    if(p->A759>0)
+    {
+    std::string err;
+    pdev = seastate_device::create(p->A759,p->A798,err);
+        if(pdev!=nullptr && !seastate_device::supported(*e->grid,err))
+        {
+        delete pdev;
+        pdev = nullptr;
+        }
+
+        if(pdev==nullptr)
+        {
+        if(p->mpirank==0)
+        cout<<endl<<"SEASTATE input error  --  A 759 "<<p->A759<<": "<<err<<endl<<endl;
+
+        pgc->final(true);
+        }
+
+    psolv->device(pdev);
+
+    if(p->mpirank==0)
+    cout<<"SEASTATE solver (A 759 "<<p->A759<<"): the DIA quadruplets of all cells on the "<<pdev->name()
+        <<", in single precision, before the sweeps of every iteration; the source terms of all four quadrants kept"<<endl;
+    }
     // Phase 29 (A 782, default 0.001): the settled cells, in nonstationary runs; Phase 30: also on refined grids (G 1,
     // seastate_amr::active_set). Off by itself in stationary runs (with the pseudo time step of the wind sea a cell
     // changes little per iteration long before it has converged, and no new step solves it again), with the surfbeat
@@ -607,6 +634,16 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 798: at least one thread per rank";
     else if(p->A767!=0 && p->A767!=1)
     msg = "A 767: the source terms once per iteration must be 0 (off) or 1 (on)";
+    else if(p->A759<0 || p->A759>2)
+    msg = "A 759: the device of the DIA quadruplets must be 0 (off), 1 (the GPU of an Apple Silicon Mac) or 2 (the reference device)";
+    else if(p->A759>0 && !(p->A732>=1 && p->A733==1))
+    msg = "A 759: the device computes the DIA quadruplets (A 732 >= 1 with A 733 1)";
+    else if(p->A759>0 && p->A767!=1)
+    msg = "A 759: the device needs the source terms once per iteration (A 767 1)";
+    else if(p->A759>0 && (p->mpi_size>1 || g1>0 || coupled))
+    msg = "A 759: the device is for stand-alone runs on one rank (M 10 1, threads with A 798) without mesh refinement (G 1)";
+    else if(p->A759>0 && (p->A770==1 || p->A795>0.0 || p->A758_n>0 || (p->A700==2 && p->A738>1)))
+    msg = "A 759: the device is not available with the surfbeat model (A 770 1), the spectral sparsity (A 795), the FAS correction (A 758) or source iterations (A 738)";
     else if(p->A787!=0 && p->A787!=1)
     msg = "A 787: the online collocation must be 0 (off) or 1 (seastate-collocation.csv)";
     else if(p->A789<0.0)

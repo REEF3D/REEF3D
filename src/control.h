@@ -155,6 +155,7 @@ public:
     double A746,A747,A749,A771,A772,A780,A786;
     int A790,A792,A794,A796,A797,A738,A798,A799,A781,A767,A769,A776,A778,A715_k,A718,A719,A722,A783;
     int A758_m;
+    int A759;
     int A758_n;
     int A762;
     double A715_th1,A715_th2;

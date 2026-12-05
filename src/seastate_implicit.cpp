@@ -26,6 +26,8 @@ Architect: Hans Bihs
 #include"seastate_store.h"
 #include"seastate_dispersion.h"
 #include"seastate_source.h"
+#include"seastate_device.h"
+#include"reef3d_mpmd.h"
 #include"seastate_obstacle.h"
 #include"fdm_seastate.h"
 #include"sliceint.h"
@@ -353,6 +355,9 @@ void seastate_implicit::sweep(lexer *p, fdm_seastate *e, int q, const seastate_s
     scache_alloc(p,e);
     if(q==scache->qfill)
     ++sgen;
+    // A 759: the source terms of all cells for this iteration, the DIA from the device
+    if(q==scache->qfill && device_on())
+    device_fill(p,e,N0,rdt);
     }
 
     // Phase 14: pipelined across the ranks
@@ -965,6 +970,271 @@ void seastate_implicit::copy_config(const seastate_implicit &o)
     suse = o.suse;
     sgen = o.sgen;
     scache = o.scache;
+    sdev = o.sdev;
+}
+
+// A 759: the device takes the DIA of the sweeps that keep the source terms of an iteration (A 767 1) on the whole
+// uniform grid of one rank: not a patch of the mesh refinement or its composite sweep, not with the spectral sparsity
+// (the windows of a cell evaluate its terms again) or source iterations, not pipelined across ranks
+bool seastate_implicit::device_on() const
+{
+    return sdev!=nullptr && suse && src!=nullptr && src->param().dia && !ranged && skp==nullptr && !(eps>0.0)
+           && nsrcit==1 && !pipelined_sweep();
+}
+
+// A 759: the source terms of all cells for the iteration that starts with this sweep (of qfill). What the sweep of
+// qfill does cell by cell with A 767 1 (cell, sfill) is done here for all cells before it, which is the same: the
+// terms of a cell are evaluated from its own spectrum, and that is not changed before the cell is solved.
+//   1. the cells to evaluate (not dry, not settled, A 782): their spectra, wave numbers and depths into the arrays
+//      of the device, one after the other;
+//   2. the device: the DIA of these cells (seastate_device::evaluate);
+//   3. per cell (threads): the other source terms and the split into P and D with the DIA of the device
+//      (seastate_source::compute, external_dia), kept for all four quadrants. A 769 2: the conservative DIA as
+//      Phase 29, the gains G and loss rates L of the device with ratios 1, the ratios of the second pass from them;
+//   4. A 769 2: the device again, the gains with these ratios (seastate_device::gains), added with the loss rates.
+// A cell that the maximum energy would scale (A 737 1) is left to its solve (cell: sfill, on the CPU as without the
+// device).
+void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_store *N0, double rdt)
+{
+    source_cache &c = *scache;
+    const seastate_grid &g = *e->grid;
+    const int ns = int(c.ci.size());
+
+    if(!c.all || ns==0)
+    return;
+
+    const auto t0 = kclk::now();
+    seastate_device &dv = *sdev;
+    std::string err;
+    const bool mp = src->param().dia_mp && !c.ns.empty();
+
+    auto stop = [&](const std::string &what)
+    {
+    cout<<endl<<"SEASTATE device (A 759): "<<what<<endl<<endl;
+    MPI_Abort(reef3d_comm(),1);
+    };
+
+    if(dv.cells()!=ns && !dv.setup(g,ns,mp,err))
+    stop(err);
+
+    // 1.
+    c.act.clear();
+    for(int s=0; s<ns; ++s)
+    {
+    c.dev[s] = 0;
+    if(e->wet(c.ci[s],c.cj[s])==1 && !active_settled(c.ci[s],c.cj[s]))
+    c.act.push_back(s);
+    }
+    const int na = int(c.act.size());
+
+    if(na==0)
+    return;
+
+    // the copies of the solver and of the source terms for the threads, as sweep_threads
+    const int nt = std::max(1,std::min(nthreads,na));
+    worker_cache &W = workers;
+    if(W.from!=src)
+    {
+    W.wk.clear();
+    W.ws.clear();
+    W.from = src;
+    }
+    while(int(W.wk.size())<nt)
+    {
+    W.wk.push_back(std::make_shared<seastate_implicit>(*this));
+    W.ws.push_back(src!=nullptr ? std::make_shared<seastate_source>(*src) : nullptr);
+    }
+
+    std::vector<seastate_implicit*> sol(nt,this);
+    for(int t=1; t<nt; ++t)
+    {
+    seastate_implicit *w = W.wk[t].get();
+    w->copy_config(*this);
+    W.ws[t]->sync_param(*src);
+    w->src = W.ws[t].get();
+    sol[t] = w;
+    }
+
+    // f(thread, cell of the device) for the cells to evaluate, shared out in chunks
+    auto cells = [&](const std::function<void(int,int)> &f)
+    {
+    std::atomic<int> next(0);
+        run_threads(nt,[&](int t)
+        {
+            for(;;)
+            {
+            const int a = next.fetch_add(32,std::memory_order_relaxed);
+            if(a>=na)
+            break;
+            const int b = std::min(a+32,na);
+            for(int n=a; n<b; ++n)
+            f(t,n);
+            }
+        });
+    };
+
+    float *dN = dv.N(), *dk = dv.k(), *dd = dv.depth();
+    const size_t nbin = size_t(g.nbin);
+    cells([&](int, int n)
+    {
+    const int ci = c.ci[c.act[n]], cj = c.cj[c.act[n]];
+    std::copy(e->N->spec(ci,cj),e->N->spec(ci,cj)+nbin,dN+size_t(n)*nbin);
+    std::copy(e->kw->spec(ci,cj),e->kw->spec(ci,cj)+nsig,dk+size_t(n)*nsig);
+    dd[n] = float(e->depth(ci,cj));
+    });
+
+    // 2.
+    if(!dv.evaluate(na,err))
+    stop(err);
+
+    // 3.
+    cells([&](int t, int n)
+    {
+    const int s = c.act[n];
+    sol[t]->device_cell(p,e,s,n,N0!=nullptr ? N0->spec(c.ci[s],c.cj[s]) : nullptr,rdt);
+    });
+
+    // 4.
+    if(mp)
+    {
+    if(!dv.gains(na,err))
+    stop(err);
+
+    cells([&](int t, int n)
+    {
+    if(c.dev[c.act[n]]==2)
+    sol[t]->device_add(e,c.act[n],n);
+    });
+    }
+
+    double nc = 0.0;
+    for(int n=0; n<na; ++n)
+    nc += (c.dev[c.act[n]]!=0) ? 1.0 : 0.0;
+
+    dvs.cells += nc;
+    ++dvs.fills;
+    dvs.wall += std::chrono::duration<double>(kclk::now()-t0).count();
+}
+
+// A 759: the source terms of one cell for the iteration, as the sweep of qfill evaluates them (cell, sfill), with the
+// DIA of the device (its cell dcell), kept for all quadrants
+void seastate_implicit::device_cell(lexer *p, fdm_seastate *e, int cslot, int dcell, const float *N0c, double rdt)
+{
+    source_cache &c = *scache;
+    const seastate_grid &g = *e->grid;
+    const int ic = c.ci[cslot], jc = c.cj[cslot];
+
+    const float *N = e->N->spec(ic,jc);
+    const float *kc = e->kw->spec(ic,jc);
+    const float *cgc = e->cg->spec(ic,jc);
+    const double d = e->depth(ic,jc);
+    const size_t o = size_t(dcell)*g.nbin;
+
+    if(wU!=nullptr)
+    src->set_wind((*wU)(ic,jc),(*wD)(ic,jc));
+
+    if(vN!=nullptr)
+    src->set_vegetation((*vN)(ic,jc));
+
+    // the maximum energy would scale the spectrum: evaluated by the solve of the cell
+    if(src->cap_needed(N,d))
+    {
+    src->drop_rows();
+    return;
+    }
+
+    const bool mp = src->param().dia_mp && !c.ns.empty();
+
+    src->external_dia(mp ? nullptr : sdev->a()+o,mp ? nullptr : sdev->b()+o);
+    lag_start(p,ic,jc);
+    src->compute(N,d,kc,cgc,P.data(),D.data(),c.wa,c.wb,0,nsig-1);
+    lag_end(p,ic,jc);
+    src->external_dia_off();
+
+    c.dev[cslot] = 1;
+
+    // A 769 2 (Phase 29, as cell): N* = (N_old/dt + P + G)/(1/dt + D + L) from the gains G of the ratios 1 and the
+    // loss rates L, the ratios r = (N/N*_last) N*/N of the second pass for the device; its gains and L are added
+    // after it (device_add)
+    if(mp && src->Etot>0.0)
+    {
+    const float *No = (N0c!=nullptr) ? N0c : N;
+    const float *G = sdev->a()+o, *Lr = sdev->b()+o;
+    float *R = sdev->ratio()+o;
+    float *nsl = &c.ns[size_t(cslot)*g.nbin];
+
+    std::fill(R,R+g.nbin,1.0f);
+
+        for(int l=0; l<nsig; ++l)
+        for(int m=c.wa; m<=c.wb; ++m)
+        {
+        const int b = g.bin(l,m);
+        const double den = rdt + D[b] + double(Lr[b]);
+        const double nstar = (den>0.0) ? (rdt*double(No[b]) + P[b] + double(G[b]))/den : double(N[b]);
+            if(N[b]>0.0f)
+            {
+            const double cf = (nsl[b]>0.0f) ? std::min(std::max(double(N[b])/double(nsl[b]),0.25),4.0) : 1.0;
+            R[b] = float(cf*nstar/double(N[b]));
+            }
+        nsl[b] = float(nstar);
+        }
+
+    c.dev[cslot] = 2;
+    }
+
+    const size_t w = size_t(c.width);
+    float *cP = &c.PD[size_t(cslot)*2*nsig*w], *cD = cP + size_t(nsig)*w;
+
+    for(int qq=0; qq<4; ++qq)
+    if(c.qoff[qq]>=0)
+    {
+    const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1, oq = c.qoff[qq];
+        for(int l=0; l<nsig; ++l)
+        {
+        const double *Pl = P.data() + g.bin(l,mq), *Dl = D.data() + g.bin(l,mq);
+        float *pl = cP + size_t(l)*w + oq, *dl = cD + size_t(l)*w + oq;
+            for(int n=0; n<nqq; ++n)
+            {
+            pl[n] = float(Pl[n]);
+            dl[n] = float(Dl[n]);
+            }
+        }
+    }
+
+    c.etot[cslot] = src->Etot;
+    c.tri[cslot] = src->triads_active() ? 1 : 0;
+    c.tail[cslot] = int16_t(src->tail_from());
+    c.hj[cslot] = float(src->hj_scale());
+    c.gen[cslot] = sgen;
+}
+
+// A 759, A 769 2: the gains of the second pass and the loss rates of the device into the kept terms of a cell
+void seastate_implicit::device_add(fdm_seastate *e, int cslot, int dcell)
+{
+    source_cache &c = *scache;
+    const seastate_grid &g = *e->grid;
+    const size_t o = size_t(dcell)*g.nbin;
+    const float *G = sdev->a()+o, *Lr = sdev->b()+o;
+    const size_t w = size_t(c.width);
+    float *cP = &c.PD[size_t(cslot)*2*nsig*w], *cD = cP + size_t(nsig)*w;
+
+    for(int qq=0; qq<4; ++qq)
+    if(c.qoff[qq]>=0)
+    {
+    const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1, oq = c.qoff[qq];
+        for(int l=0; l<nsig; ++l)
+        {
+        const float *Gl = G + g.bin(l,mq), *Ll = Lr + g.bin(l,mq);
+        float *pl = cP + size_t(l)*w + oq, *dl = cD + size_t(l)*w + oq;
+            for(int n=0; n<nqq; ++n)
+            {
+            pl[n] += Gl[n];
+            dl[n] += Ll[n];
+            }
+        }
+    }
+
+    c.dev[cslot] = 1;
 }
 
 // Phase 21b (A 767 1): the slots of the wet cells and the layout of the kept rows, once
@@ -974,6 +1244,7 @@ void seastate_implicit::scache_alloc(lexer *p, fdm_seastate *e)
     if(c.ready)
     return;
 
+    c.all = device_on();
     c.qfill = -1;
     c.wa = ndir;
     c.wb = -1;
@@ -990,7 +1261,7 @@ void seastate_implicit::scache_alloc(lexer *p, fdm_seastate *e)
     for(int q=0; q<4; ++q)
     {
     c.qoff[q] = -1;
-        if(m0[q]<=m1[q] && q!=c.qfill)
+        if(m0[q]<=m1[q] && (q!=c.qfill || c.all))
         {
         c.qoff[q] = c.width;
         c.width += m1[q]-m0[q]+1;
@@ -1007,8 +1278,15 @@ void seastate_implicit::scache_alloc(lexer *p, fdm_seastate *e)
     if(e->wet(ci,cj)==1 && e->N->spec(ci,cj)!=nullptr)
     {
     const size_t x = size_t(ci-c.imin)*c.nj + (cj-c.jmin);
-    if(x<c.slot.size())
-    c.slot[x] = ns++;
+        if(x<c.slot.size())
+        {
+        c.slot[x] = ns++;
+            if(c.all)
+            {
+            c.ci.push_back(ci);
+            c.cj.push_back(cj);
+            }
+        }
     }
 
     c.PD.assign(size_t(ns)*2*nsig*c.width,0.0f);
@@ -1017,6 +1295,7 @@ void seastate_implicit::scache_alloc(lexer *p, fdm_seastate *e)
     c.tail.assign(ns,int16_t(nsig));
     c.hj.assign(ns,0.0f);
     c.gen.assign(ns,-1);
+    c.dev.assign(ns,0);
     if(src!=nullptr && src->param().dia_mp)
     c.ns.assign(size_t(ns)*size_t(nsig)*ndir,-1.0f);
     c.ready = true;
@@ -1853,6 +2132,9 @@ void seastate_implicit::cell(lexer *p, fdm_seastate *e, int q, int ci, int cj, c
         {
         sfill = (q==scache->qfill);
         skept = !sfill && scache->gen[cslot]==sgen;
+        // A 759: the terms of this quadrant were kept as well, by the device fill of this iteration
+        if(sfill && scache->all && scache->dev[cslot]!=0 && scache->gen[cslot]==sgen)
+        skept = true;
         }
     }
 

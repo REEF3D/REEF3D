@@ -33,6 +33,7 @@ class fdm_seastate;
 class seastate_vtp;
 class seastate_exchange;
 class seastate_implicit;
+class seastate_device;
 class seastate_source;
 class seastate_store;
 class seastate_grid;
@@ -259,6 +260,7 @@ private:
     regression_dump *preg;
     seastate_exchange *pex;
     seastate_implicit *psolv;
+    seastate_device *pdev = nullptr;        // A 759: the device of the DIA quadruplets
     seastate_store *N0;
     seastate_store *gNs = nullptr;          // A 776: the spectra after the transport, the right-hand side of the GSE step
     seastate_store *gM = nullptr;           // A 776 3: the age-weighted action t_a N per bin

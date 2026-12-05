@@ -1,0 +1,459 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+
+//  SEASTATE device for the Apple Silicon GPU (A 759 1), in plain C++, built as reefmg_device_metal.cpp:
+//
+//  Compiled into every build; active on macOS (reefmg_device.h: REEF3D_METAL, off with -DREEF3D_NO_METAL),
+//  elsewhere this file only says that Metal is not there. No build setting, no framework to link and no
+//  Objective-C compiler is needed:
+//  - The Objective-C runtime (libobjc) and the Metal framework are opened with dlopen() when A 759 1 asks
+//    for the GPU, and Metal is driven through objc_msgSend with the method names of its Objective-C API.
+//  - The kernels are the text of seastate_device_kernels.h plus the entry points below, compiled at run
+//    time (newLibraryWithSource): no offline Metal compiler.
+//  - The arrays of the device are MTLBuffers in shared storage: the solver writes the spectra into them and
+//    reads the results from them, nothing is copied to or from the GPU.
+//  - evaluate() and gains() are one command buffer each: the moments of the cells, then per batch of cells
+//    the interactions into the scratch array and the transfers from it (seastate_device::batch). A 769 2:
+//    when the cells fit one batch, gains() takes the interactions that evaluate() left in the scratch array.
+
+#include"seastate_device.h"
+#include"reefmg_device.h"
+
+#if REEF3D_METAL
+
+#include"seastate_device_kernels.h"
+#include"seastate_grid.h"
+
+#include<dlfcn.h>
+#include<algorithm>
+#include<chrono>
+#include<cstring>
+#include<string>
+#include<vector>
+
+namespace
+{
+    //  ------------------------------------------- Objective-C runtime, by hand
+    //  (as reefmg_device_metal.cpp)
+    typedef void* obj;
+    typedef void* sel;
+    typedef unsigned long nsuint;
+    struct mtl_size {nsuint w, h, d;};
+    const nsuint MTL_STORAGE_SHARED = 0;
+    const long MTL_CB_STATUS_ERROR = 5;
+
+    struct objc_rt
+    {
+        bool ok = false;
+        std::string err;
+        obj (*get_class)(const char*) = nullptr;
+        sel (*sel_reg)(const char*) = nullptr;
+        void (*msg_send)() = nullptr;
+        void* (*pool_push)() = nullptr;
+        void (*pool_pop)(void*) = nullptr;
+        obj (*create_device)() = nullptr;
+    };
+
+    objc_rt& rt()
+    {
+        static objc_rt r;
+        static bool init = false;
+        if(init) return r;
+        init = true;
+        void *ho = dlopen("/usr/lib/libobjc.A.dylib",RTLD_NOW|RTLD_GLOBAL);
+        void *hf = dlopen("/System/Library/Frameworks/Foundation.framework/Foundation",RTLD_NOW|RTLD_GLOBAL);
+        void *hm = dlopen("/System/Library/Frameworks/Metal.framework/Metal",RTLD_NOW|RTLD_GLOBAL);
+        if(!ho || !hf || !hm)
+        {
+            r.err = std::string("cannot load ")+(!ho ? "libobjc" : (!hf ? "Foundation" : "Metal"));
+            return r;
+        }
+        r.get_class = (obj(*)(const char*))dlsym(ho,"objc_getClass");
+        r.sel_reg = (sel(*)(const char*))dlsym(ho,"sel_registerName");
+        r.msg_send = (void(*)())dlsym(ho,"objc_msgSend");
+        r.pool_push = (void*(*)())dlsym(ho,"objc_autoreleasePoolPush");
+        r.pool_pop = (void(*)(void*))dlsym(ho,"objc_autoreleasePoolPop");
+        r.create_device = (obj(*)())dlsym(hm,"MTLCreateSystemDefaultDevice");
+        r.ok = (r.get_class && r.sel_reg && r.msg_send && r.pool_push && r.pool_pop && r.create_device);
+        if(!r.ok) r.err = "Objective-C runtime or Metal entry points not found";
+        return r;
+    }
+
+    template<class R,class... A>
+    R msg(obj o, sel s, A... a)
+    {
+        typedef R (*fn)(obj,sel,A...);
+        return ((fn)rt().msg_send)(o,s,a...);
+    }
+
+    #define SDK_SEL(name) ([]{ static sel s_ = rt().sel_reg(name); return s_; }())
+
+    void release(obj o){if(o) msg<void>(o,SDK_SEL("release"));}
+    obj nsstring(const char *s){return msg<obj>(rt().get_class("NSString"),SDK_SEL("stringWithUTF8String:"),s);}
+    std::string cstr(obj s)
+    {
+        if(!s) return std::string();
+        const char *c = msg<const char*>(s,SDK_SEL("UTF8String"));
+        return c ? std::string(c) : std::string();
+    }
+    std::string describe(obj e){return e ? cstr(msg<obj>(e,SDK_SEL("localizedDescription"))) : std::string("unknown error");}
+    struct pool
+    {
+        void *p;
+        pool() : p(rt().pool_push()) {}
+        ~pool(){rt().pool_pop(p);}
+    };
+
+    //  the three names seastate_device_kernels.h leaves to the MSL side
+    const char *sdk_prelude = R"MSL(
+
+inline float sdk_sqrt(float x){return sqrt(x);}
+inline float sdk_exp(float x){return exp(x);}
+inline float sdk_max(float a, float b){return max(a,b);}
+
+)MSL";
+
+    const char *sdk_entries = R"MSL(
+
+kernel void k_moments(constant sdk_par &P [[buffer(0)]], const device float *N [[buffer(1)]],
+                      const device float *fr [[buffer(2)]], const device float *kc [[buffer(3)]],
+                      const device float *depth [[buffer(4)]], device float *cons [[buffer(5)]],
+                      uint g [[thread_position_in_grid]])
+{
+    sdk_moments(P,int(g),N,fr,kc,depth,cons);
+}
+
+kernel void k_sa(constant sdk_par &P [[buffer(0)]], const device float *N [[buffer(1)]],
+                 const device float *fr [[buffer(2)]], const device float *cons [[buffer(5)]],
+                 device float *W [[buffer(8)]],
+                 uint3 g [[thread_position_in_grid]])
+{
+    sdk_sa_all(P,int(g.x),int(g.y),int(g.z),N,fr,cons,W);
+}
+
+kernel void k_gather(constant sdk_par &P [[buffer(0)]], const device float *fr [[buffer(2)]],
+                     const device float *W [[buffer(8)]],
+                     device float *Sout [[buffer(6)]], device float *Lout [[buffer(7)]],
+                     uint3 g [[thread_position_in_grid]])
+{
+    sdk_gather(P,int(g.x),int(g.y),int(g.z),fr,W,Sout,Lout);
+}
+
+kernel void k_mpc(constant sdk_par &P [[buffer(0)]], const device float *N [[buffer(1)]],
+                  const device float *fr [[buffer(2)]], const device float *cons [[buffer(5)]],
+                  device float *W [[buffer(8)]],
+                  uint3 g [[thread_position_in_grid]])
+{
+    sdk_mp_all(P,int(g.x),int(g.y),int(g.z),N,fr,cons,W);
+}
+
+kernel void k_mpg(constant sdk_par &P [[buffer(0)]], const device float *N [[buffer(1)]],
+                  const device float *fr [[buffer(2)]], const device float *W [[buffer(8)]],
+                  const device float *R [[buffer(9)]],
+                  device float *Gout [[buffer(6)]], device float *Lout [[buffer(7)]],
+                  uint3 g [[thread_position_in_grid]])
+{
+    sdk_mp_gather(P,int(g.x),int(g.y),int(g.z),N,fr,W,R,Gout,Lout);
+}
+
+)MSL";
+
+    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_N};
+    const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg"};
+
+    //  device, queue and kernels: once per process
+    struct metal_ctx
+    {
+        obj device = nullptr, queue = nullptr;
+        obj ps[PS_N] = {};
+        std::string err, name;
+        bool ok = false;
+    };
+
+    metal_ctx& context()
+    {
+        static metal_ctx c;
+        static bool init = false;
+        if(init) return c;
+        init = true;
+
+        objc_rt &r = rt();
+        if(!r.ok)
+        {
+            c.err = r.err;
+            return c;
+        }
+
+        pool p;
+        c.device = r.create_device();
+        if(!c.device)
+        {
+            c.err = "no Metal GPU found";
+            return c;
+        }
+        c.name = cstr(msg<obj>(c.device,SDK_SEL("name")));
+        c.queue = msg<obj>(c.device,SDK_SEL("newCommandQueue"));
+
+        std::string src = "#include <metal_stdlib>\nusing namespace metal;\n";
+        src += sdk_prelude;
+        src += "\n";
+        src += sdk_kernel_source;
+        src += "\n";
+        src += sdk_entries;
+
+        obj opts = msg<obj>(msg<obj>(r.get_class("MTLCompileOptions"),SDK_SEL("alloc")),SDK_SEL("init"));
+        obj e = nullptr;
+        obj lib = msg<obj>(c.device,SDK_SEL("newLibraryWithSource:options:error:"),nsstring(src.c_str()),opts,&e);
+        release(opts);
+        if(!lib)
+        {
+            c.err = "Metal kernel compilation failed: "+describe(e);
+            return c;
+        }
+
+        c.ok = true;
+        for(int k=0; k<PS_N && c.ok; ++k)
+        {
+            obj fn = msg<obj>(lib,SDK_SEL("newFunctionWithName:"),nsstring(ps_names[k]));
+            if(!fn)
+            {
+                c.err = std::string("Metal kernel ")+ps_names[k]+" not found";
+                c.ok = false;
+                break;
+            }
+            obj pe = nullptr;
+            c.ps[k] = msg<obj>(c.device,SDK_SEL("newComputePipelineStateWithFunction:error:"),fn,&pe);
+            release(fn);
+            if(!c.ps[k])
+            {
+                c.err = std::string("Metal pipeline ")+ps_names[k]+": "+describe(pe);
+                c.ok = false;
+            }
+        }
+        release(lib);
+        return c;
+    }
+
+    class seastate_device_metal final : public seastate_device
+    {
+    public:
+        explicit seastate_device_metal(metal_ctx &c) : ctx(c)
+        {
+            label = "Metal GPU ("+c.name+")";
+        }
+
+        ~seastate_device_metal() override
+        {
+            for(obj b : bufs)
+            release(b);
+        }
+
+        const char *name() const override {return label.c_str();}
+
+        bool setup(const seastate_grid &g, int ns, bool mp_, std::string &err) override
+        {
+            if(!supported(g,err))
+            return false;
+
+            nslot = ns;
+            mp = mp_;
+            std::vector<float> fr;
+            tables(g,&K,fr);
+            K.ncell = ns;
+            nf = mp ? 6 : 8;
+            nbatch = batch(K.nrow,K.ndir,nf,ns);
+
+            const size_t nb = size_t(ns)*g.nbin;
+            bN = buffer(nb*4,err);
+            bk = buffer(size_t(ns)*g.nsig*4,err);
+            bd = buffer(size_t(ns)*4,err);
+            bc = buffer(size_t(ns)*4,err);
+            bA = buffer(nb*4,err);
+            bB = buffer(nb*4,err);
+            bR = buffer(mp ? nb*4 : 16,err);
+            bW = buffer(size_t(nbatch)*K.nrow*K.ndir*size_t(nf)*4,err);
+            bfr = buffer(fr.size()*4,err);
+            if(!bN || !bk || !bd || !bc || !bA || !bB || !bR || !bW || !bfr)
+            return false;
+
+            std::memcpy(contents(bfr),fr.data(),fr.size()*4);
+            pN = (float*)contents(bN);
+            pk = (float*)contents(bk);
+            pd = (float*)contents(bd);
+            pA = (float*)contents(bA);
+            pB = (float*)contents(bB);
+            pR = mp ? (float*)contents(bR) : nullptr;
+            if(mp)
+            for(size_t n=0; n<nb; ++n)
+            pR[n] = 1.0f;
+            return true;
+        }
+
+        bool evaluate(int n, std::string &err) override
+        {
+            return run(0,std::min(n,nslot),err);
+        }
+
+        bool gains(int n, std::string &err) override
+        {
+            return mp ? run(1,std::min(n,nslot),err) : true;
+        }
+
+    private:
+
+        obj buffer(size_t n, std::string &err)
+        {
+            n = std::max<size_t>(n,16);
+            obj b = msg<obj>(ctx.device,SDK_SEL("newBufferWithLength:options:"),(nsuint)n,MTL_STORAGE_SHARED);
+            if(!b)
+            {
+                err = "Metal buffer allocation of "+std::to_string(n)+" bytes failed";
+                return nullptr;
+            }
+            std::memset(contents(b),0,n);
+            bufs.push_back(b);
+            bytes += double(n);
+            return b;
+        }
+
+        static void *contents(obj b){return msg<void*>(b,SDK_SEL("contents"));}
+
+        static void bind(obj e, obj b, int index)
+        {
+            msg<void>(e,SDK_SEL("setBuffer:offset:atIndex:"),b,(nsuint)0,(nsuint)index);
+        }
+
+        void kernel(obj e, int k, const sdk_kern::sdk_par &P)
+        {
+            msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[k]);
+            msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&P,(nsuint)sizeof(P),(nsuint)0);
+        }
+
+        void dispatch1(obj e, int k, long n)
+        {
+            nsuint w = msg<nsuint>(ctx.ps[k],SDK_SEL("maxTotalThreadsPerThreadgroup"));
+            if(w>256) w = 256;
+            if(w>(nsuint)n) w = (nsuint)n;
+            const mtl_size grid = {(nsuint)n,1,1}, group = {w,1,1};
+            msg<void>(e,SDK_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+        }
+
+        //  a grid (directions, frequencies, cells) of work items
+        void dispatch3(obj e, int k, long nx, long ny, long nz)
+        {
+            nsuint w = msg<nsuint>(ctx.ps[k],SDK_SEL("maxTotalThreadsPerThreadgroup"));
+            if(w>256) w = 256;
+            nsuint tx = (nsuint)(nx<64 ? nx : 64);
+            nsuint ty = w/tx; if(ty<1) ty = 1; if(ty>(nsuint)ny) ty = (nsuint)ny;
+            nsuint tz = w/(tx*ty); if(tz<1) tz = 1; if(tz>(nsuint)nz) tz = (nsuint)nz;
+            const mtl_size grid = {(nsuint)nx,(nsuint)ny,(nsuint)nz}, group = {tx,ty,tz};
+            msg<void>(e,SDK_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+        }
+
+        //  pass 0: the moments and the DIA of all cells; pass 1 (A 769 2): the gains with the ratios
+        bool run(int pass, int n, std::string &err)
+        {
+            if(n<=0)
+            return true;
+
+            //  the interactions of evaluate(n) are still in the scratch array (one batch, the same cells)
+            const bool kept = (pass==1 && wn==n && n<=nbatch);
+            wn = (pass==0) ? n : -1;
+            sdk_kern::sdk_par Kn = K;
+            Kn.ncell = n;
+
+            const auto t0 = std::chrono::steady_clock::now();
+            pool pl;
+            obj cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
+            obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
+
+            bind(e,bN,1); bind(e,bfr,2); bind(e,bk,3); bind(e,bd,4); bind(e,bc,5);
+            bind(e,bA,6); bind(e,bB,7); bind(e,bW,8); bind(e,bR,9);
+
+            if(pass==0)
+            {
+                kernel(e,PS_MOMENTS,Kn);
+                dispatch1(e,PS_MOMENTS,n);
+            }
+
+            for(int c0=0; c0<n; c0+=nbatch)
+            {
+                sdk_kern::sdk_par Kb = Kn;
+                Kb.cell0 = c0;
+                Kb.gonly = pass;
+                const int nb = std::min(nbatch,n-c0);
+                if(!kept)
+                {
+                    kernel(e,mp ? PS_MPC : PS_SA,Kb);
+                    dispatch3(e,mp ? PS_MPC : PS_SA,K.ndir,K.nrow,nb);
+                }
+                kernel(e,mp ? PS_MPG : PS_GATHER,Kb);
+                dispatch3(e,mp ? PS_MPG : PS_GATHER,K.ndir,K.nsig,nb);
+            }
+
+            msg<void>(e,SDK_SEL("endEncoding"));
+            msg<void>(cb,SDK_SEL("commit"));
+            msg<void>(cb,SDK_SEL("waitUntilCompleted"));
+
+            bool ok = true;
+            if(msg<long>(cb,SDK_SEL("status"))==MTL_CB_STATUS_ERROR)
+            {
+                err = "Metal command buffer failed: "+describe(msg<obj>(cb,SDK_SEL("error")));
+                ok = false;
+            }
+
+            seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+            ++calls;
+            return ok;
+        }
+
+        metal_ctx &ctx;
+        std::string label;
+        sdk_kern::sdk_par K;
+        int nf = 8, nbatch = 1;
+        int wn = -1;               // the cells whose interactions the scratch array holds, -1 none
+        obj bN = nullptr, bk = nullptr, bd = nullptr, bc = nullptr, bA = nullptr, bB = nullptr, bR = nullptr, bW = nullptr, bfr = nullptr;
+        std::vector<obj> bufs;
+    };
+}
+
+seastate_device *seastate_device_metal_create(std::string &err)
+{
+    metal_ctx &c = context();
+    if(!c.ok)
+    {
+        err = c.err;
+        return nullptr;
+    }
+    return new seastate_device_metal(c);
+}
+
+#else
+
+seastate_device *seastate_device_metal_create(std::string &err)
+{
+    err = "Metal is not part of this build (macOS only)";
+    return nullptr;
+}
+
+#endif

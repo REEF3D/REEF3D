@@ -1044,6 +1044,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = A758_m;
     ii++;
+    ictrl[ii] = A759;
+    ii++;
     ictrl[ii] = A758_n;
     ii++;
     ictrl[ii] = A762;

@@ -137,6 +137,8 @@
         <File Name="seastate_surfbeat.h"/>
         <File Name="seastate_roller.h"/>
         <File Name="seastate_coupling.h"/>
+        <File Name="seastate_device.h"/>
+        <File Name="seastate_device_kernels.h"/>
         <File Name="seastate_remote.h"/>
         <File Name="seastate_nhflow.h"/>
         <File Name="seastate_forcing.h"/>
@@ -1697,6 +1699,8 @@
           <File Name="seastate_remote.cpp"/>
           <File Name="seastate_coupling_bed.cpp"/>
           <File Name="seastate_coupling_grids.cpp"/>
+          <File Name="seastate_device.cpp"/>
+          <File Name="seastate_device_metal.cpp"/>
           <File Name="seastate_nhflow.cpp"/>
           <File Name="seastate_sflow.cpp"/>
         </VirtualDirectory>

@@ -1040,6 +1040,8 @@ void control::ctrlrecv()
     ii++;
     A758_m = ictrl[ii];
     ii++;
+    A759 = ictrl[ii];
+    ii++;
     A758_n = ictrl[ii];
     ii++;
     A762 = ictrl[ii];
