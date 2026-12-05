@@ -900,6 +900,51 @@ static void test_interaction_exact()
               eA, eB, eX, eD));
 }
 
+// qtf_band and qtf_heading_band: the pairs kept equal those of the full QTF, the others are zero and not stored; the
+// second-order potential's part and the sum frequency likewise
+static void test_qtf_band()
+{
+    panel_mesh m = panel_mesh::cylinder(1.0, 1.0, 12, 3, 2, true);
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.depth = 5.0;
+    o.w = {1.2, 1.5, 1.8, 2.1}; o.beta = {0.0, 40*M_PI/180, 100*M_PI/180};
+    const double ms = 1000.0*M_PI, Ix = ms*(3.0 + 1.0)/12.0, Iz = 0.5*ms;
+    o.mass = {ms}; o.cog = {Vec3(0, 0, -0.6)}; o.inertia = {Vec3(Ix, Ix, Iz).asDiagonal()};
+    o.drift = 2; o.drift_method = 1; o.qtf = true; o.qtf_potential = true; o.qtf_dw = 0.65; o.qtf_sum = 2.8;
+    o.qtf_fs_radius = 3.0;
+    hydro_db a, b;
+    {panel_solver s(m, o); a = s.solve();}
+    o.qtf_band = 0.35; o.qtf_heading_band = 65*M_PI/180;
+    {panel_solver s(m, o); b = s.solve();}
+    double ek = 0.0, nk = 0.0, eo = 0.0, es = 0.0;
+    int kept = 0;
+    for(int k = 0; k < 4; ++k) for(int l = 0; l < 4; ++l) for(int j1 = 0; j1 < 3; ++j1) for(int j2 = 0; j2 < 3; ++j2)
+    {
+        const bool hk = std::fabs(o.beta[j1] - o.beta[j2]) <= o.qtf_heading_band + 1e-9;
+        const bool fk = k == l || std::fabs(o.w[k] - o.w[l]) <= o.qtf_band + 1e-9;
+        const hydro_db &ca = a, &cb = b;
+        if(hk && fk) {ek = std::max(ek, (ca.qtf_at(k, l, j1, j2) - cb.qtf_at(k, l, j1, j2)).norm()); nk = std::max(nk, ca.qtf_at(k, l, j1, j2).norm()); ++kept;}
+        else eo = std::max(eo, cb.qtf_at(k, l, j1, j2).norm());
+        if(k >= l && o.w[k] + o.w[l] <= o.qtf_sum + 1e-9)
+            es = std::max(es, hk ? (ca.qtfs_at(k, l, j1, j2) - cb.qtfs_at(k, l, j1, j2)).norm()/ca.qtfs_at(k, l, j1, j2).norm()
+                                 : cb.qtfs_at(k, l, j1, j2).norm());
+    }
+    const std::string fa = "coral_panel_test_band_a.db", fb = "coral_panel_test_band_b.db";
+    a.write(fa); b.write(fb);
+    hydro_db r; r.read(fb);
+    std::ifstream sa(fa, std::ios::ate), sb(fb, std::ios::ate);
+    const double ratio = double(sb.tellg())/double(sa.tellg());
+    std::remove(fa.c_str()); std::remove(fb.c_str());
+    double er = 0.0;
+    for(int k = 0; k < 4; ++k) for(int l = 0; l < 4; ++l) for(int j1 = 0; j1 < 3; ++j1) for(int j2 = 0; j2 < 3; ++j2)
+    {
+        const hydro_db &cb = b, &cr = r;
+        er = std::max(er, (cb.qtf_at(k, l, j1, j2) - cr.qtf_at(k, l, j1, j2)).norm()/nk);
+    }
+    check(ek/nk < 1e-12 && eo == 0.0 && es < 1e-12 && b.Q.blk.size() == 7 && er < 1e-6 && ratio < 0.8,
+          fmt("qtf_band 0.35, qtf_heading_band 65 deg (%.0f of 144 pairs, 7 of 9 heading pairs): the kept pairs as the full QTF", double(kept))
+          + fmt(" (%.1e, with the second-order potential; sum frequency %.1e), the others zero, the file %.2f of the full one", ek/nk, es, ratio));
+}
+
 static void test_wamit_12d()
 {
     const std::string r = "coral_panel_test_w";
@@ -953,6 +998,7 @@ int main()
     test_qtf_storage();
     test_interaction();
     test_interaction_exact();
+    test_qtf_band();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
