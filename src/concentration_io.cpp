@@ -26,7 +26,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include<cstring>
 
-concentration_io::concentration_io(lexer *p, fdm *a) : C(p)
+concentration_io::concentration_io(lexer *p, fdm *a) : C(p), S(p), S_on(0)
 {
 }
 
@@ -89,4 +89,89 @@ void concentration_io::offset_ParaView(lexer *p, int *offset, int &n)
 	++n;
 	offset[n]=offset[n-1]+4*(p->pointnum)+4;
 	++n;
+}
+
+// C 30 > 0: the oxygen taken by a school of fish (fish_oxygen.dat, written by tools/fish_agents/fish_agents3d.py,
+// "oxygen"): lines "x y z m", m the oxygen taken at the point [kg/s]; "#" lines are comments.  Each point takes
+// m/C 30 of saturated water per second, spread onto the cell centres with the Peskin kernel of the nets
+// (net_interface::dlm_cfd_spread): the sink S [1/s] of the concentration, which is then the oxygen over its saturation.
+// It does not depend on the concentration (the fish take what they need, also below saturation).
+void concentration_io::source_ini(lexer *p, ghostcell *pgc)
+{
+    ifstream in("fish_oxygen.dat");
+
+    if(!in.good())
+    {
+        if(p->mpirank==0)
+        cout<<"C 30: fish_oxygen.dat not found"<<endl;
+
+        pgc->final();
+        exit(1);
+    }
+
+    LOOP
+    S(i,j,k) = 0.0;
+
+    auto kernel = [](double d) { return (d <= 2.0) ? 0.25*(1.0 + cos(PI*d/2.0)) : 0.0; };
+
+    double mtot = 0.0, mloc = 0.0;
+    int np = 0;
+    string line;
+    while(getline(in,line))
+    {
+        istringstream ss(line);
+        double x, y, z, m;
+
+        if(line.empty() || line[0]=='#' || !(ss>>x>>y>>z>>m))
+        continue;
+
+        mtot += m;
+        ++np;
+
+        const int ii = p->posc_i(x);
+        const int jj = p->posc_j(y);
+        const int kk = p->posc_k(z);
+
+        const int i0 = MAX(ii - 2, 0), i1 = MIN(ii + 2, p->knox - 1);
+        const int j0 = MAX(jj - 2, 0), j1 = MIN(jj + 2, p->knoy - 1);
+        const int k0 = MAX(kk - 2, 0), k1 = MIN(kk + 2, p->knoz - 1);
+
+        if(i0>i1 || j0>j1 || k0>k1)
+        continue;
+
+        const double dx = p->DXN[MAX(MIN(ii,p->knox - 1),0) + marge];
+        const double dy = p->DYN[MAX(MIN(jj,p->knoy - 1),0) + marge];
+        const double dz = p->DZN[MAX(MIN(kk,p->knoz - 1),0) + marge];
+
+        for(int i_it=i0; i_it<=i1; ++i_it)
+        for(int j_it=j0; j_it<=j1; ++j_it)
+        for(int k_it=k0; k_it<=k1; ++k_it)
+        {
+            const double w = kernel(fabs(p->XP[i_it + marge] - x)/dx)*kernel(fabs(p->YP[j_it + marge] - y)/dy)
+                           * kernel(fabs(p->ZP[k_it + marge] - z)/dz);
+            const double vol = p->DXN[i_it + marge]*p->DYN[j_it + marge]*p->DZN[k_it + marge];
+
+            S(i_it,j_it,k_it) -= m/p->C30*w/vol;
+        }
+    }
+
+    // the oxygen taken on the grid, against the file (a point near the edge of the domain loses a part)
+    LOOP
+    mloc -= S(i,j,k)*p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*p->C30;
+    mloc = pgc->globalsum(mloc);
+
+    S_on = 1;
+
+    if(p->mpirank==0)
+    cout<<"C 30: the oxygen of the fish, "<<np<<" points in fish_oxygen.dat, "<<mtot<<" kg/s, "<<mloc
+        <<" kg/s on the grid; the concentration is the oxygen over "<<p->C30<<" kg/m3"<<endl;
+}
+
+void concentration_io::add_source(lexer *p, fdm *a)
+{
+    if(S_on==0)
+    return;
+
+    LOOP
+    a->L(i,j,k) += S(i,j,k);
 }

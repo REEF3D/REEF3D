@@ -72,7 +72,9 @@
 #         and C m U^2/L while it glides, pushes the water along its heading at the body, and its thrust, the drag
 #         plus m dU/dt while it beats, pushes it back at the tail (the two cancel in steady swimming); a fish held
 #         by the net passes the drag of the current on it, and its thrust, to the water as a sink at its body. The
-#         points are merged on a grid of dx; m from "physiology" W, else "mass"
+#         points are merged on a grid of dx; m from "physiology" W, else "mass". With "oxygen": "fish_oxygen.dat"
+#         also the oxygen the fish take (MO2 of "physiology" times m, times rep) [kg/s] at their positions, for the
+#         oxygen sink of REEF3D (C 30, the concentration)
 #    with "physiology" the cost of swimming is that of the gait: the demand at the speed the gait would hold,
 #         s f a L (no faster than the fish can swim), and SMR with the tail still (a glide, a brake)
 # Output: the tracks (t id x y z heading_deg U f a b mode) every out_dt, with "physiology" also (stage F MO2 U_crit
@@ -441,6 +443,20 @@ def write_forces(fc, facc, fsum, fn):
           len(facc), tot[0], tot[1], r * fsum[0] / fn, r * fsum[1] / fn, r * fsum[2] / fn))
 
 
+def write_oxygen(fc, oacc, fn):
+    """fish_oxygen.dat for REEF3D (C 30): the mean oxygen the fish take at each point [kg/s], times rep"""
+    r, dx = fc["rep"], fc["dx"]
+    tot = 0.0
+    with open(fc["oxygen"], "w") as fo:
+        fo.write("# the oxygen the fish take [kg/s] (fish_agents3d.py, \"forces\", \"oxygen\"): the mean over t %g-%g s, %d samples,"
+                 " %g fish per agent\n# x y z m\n" % (fc["t0"], fc["t1"], fn, r))
+        for (i, j, k), v in sorted(oacc.items()):
+            m = r * v / fn * 1.0e-6 / 3600.0
+            tot += m
+            fo.write("%.3f %.3f %.3f %.6g\n" % (i * dx, j * dx, k * dx, m))
+    print("fish oxygen: %d points, %.4g kg/s (%.4g mg O2/h for all fish)" % (len(oacc), tot, tot * 3.6e9))
+
+
 def welfare_metrics(rows, t0=0.0, net=None, fish=None):
     """with "physiology": per fish the share of the time above 60 and 80 % of its U_crit (the speed through the
     water), the shares of the fish in each stage over time, the fish exhausted at least once; with the net, the share
@@ -546,6 +562,7 @@ def run(case):
         fc = dict({"rep": 1.0, "alpha": 4.0, "C": body.get("C_glide", 0.0) or 0.13, "every": 10, "dx": 0.1,
                    "mass": float(case.get("physiology", {}).get("W", 0.0)) / 1000.0 or 1.0}, **fc)
         facc, fn, fsum = {}, 0, np.zeros(3)                 # the points, the samples, (drag, thrust, net held)
+        oacc = {}                                           # the oxygen taken [mg/h], per point
         for f in fish:
             f.Uw_prev = 0.0
     step = 0
@@ -630,6 +647,10 @@ def run(case):
         if fc is not None and step % fc["every"] == 0:
             if fc["t0"] <= t <= fc["t1"]:
                 add_forces(fish, fc, facc, fsum, cur, body, L, dt * fc["every"])
+                if fc.get("oxygen") and ph is not None:
+                    for k_, f in enumerate(fish):
+                        kk = (round(f.x / fc["dx"]), round(f.y / fc["dx"]), round(f.z / fc["dx"]))
+                        oacc[kk] = oacc.get(kk, 0.0) + float(phst["MO2"][k_]) * fc["mass"]
                 fn += 1
             else:
                 for f in fish:
@@ -667,6 +688,8 @@ def run(case):
             t_out += out_dt
     if fc is not None and fn > 0:
         write_forces(fc, facc, fsum, fn)
+        if fc.get("oxygen"):
+            write_oxygen(fc, oacc, fn)
     return fish, rows
 
 

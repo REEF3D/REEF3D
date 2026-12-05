@@ -51,6 +51,13 @@ public:
     field4 C;
 	fluid_update *pupdate;
 
+    // C 30 > 0: the oxygen taken by a school of fish, from fish_oxygen.dat ("x y z m", m the oxygen taken [kg/s]),
+    // spread with the Peskin kernel of the nets as a sink of the concentration over C 30 (the saturation [kg/m3])
+    field4 S;
+    int S_on;
+    void source_ini(lexer*, ghostcell*);
+    void add_source(lexer*, fdm*);
+
 private:
 
 	float ffn;

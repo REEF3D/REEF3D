@@ -336,6 +336,7 @@ public:
 
     // Concentration Options
     double C1,C2,C3,C4;
+    double C30;
     int C10,C15,C20;
     double C50_1,C50_2;
     double C51,C52,C53,C54,C55,C56;

@@ -1961,6 +1961,9 @@ void control::read_control(lexer* p)
                 case 20: control>>C20;
                          clear(c,numint);
                          break;
+                case 30: control>>C30;
+                         clear(c,numint);
+                         break;
                 case 50: control>>C50_1>>C50_2;
                          clear(c,numint);
                          break;

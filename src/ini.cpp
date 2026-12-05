@@ -743,6 +743,7 @@ void control::ini_default()
 	C10=0;          // int concentration transfer on/off
 	C15=0;          // int concentration convection
 	C20=0;          // int concentration diffusion
+	C30=0.0;        // double the concentration at saturation [kg/m3]: the sink of fish_oxygen.dat on, the concentration over it
 	C50_1=1.0; 		// double fill ration concentration area 1
 	C50_2=0.0; 		// double fill ration concentration area 2
 	C51=-1.0e7;		// double i-dir zero level set start

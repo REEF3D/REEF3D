@@ -1600,6 +1600,8 @@ void control::ctrlrecv()
     ii++;
     C20 = ictrl[ii];
     ii++;
+    C30 = dctrl[dd];
+    dd++;
     C50_1=dctrl[dd];
     dd++;
     C50_2=dctrl[dd];
