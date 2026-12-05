@@ -989,9 +989,11 @@ bool seastate_implicit::device_on() const
 //      of the device, one after the other;
 //   2. the device: the DIA of these cells (seastate_device::evaluate);
 //   3. per cell (threads): the other source terms and the split into P and D with the DIA of the device
-//      (seastate_source::compute, external_dia), kept for all four quadrants. A 769 2: the conservative DIA as
-//      Phase 29, the gains G and loss rates L of the device with ratios 1, the ratios of the second pass from them;
-//   4. A 769 2: the device again, the gains with these ratios (seastate_device::gains), added with the loss rates.
+//      (seastate_source::compute, external_dia), kept for all four quadrants.
+// A 769 2 (the conservative DIA as Phase 29): the other source terms of the cells first (3., without the DIA), with
+// N_old/dt + P and 1/dt + D of every bin for the device; then the device (2.): the gains G and loss rates L with
+// ratios 1, the ratios of the second pass from them and the gains with these ratios, in one call; then (4.) these
+// gains and the loss rates added to the kept terms.
 // A cell that the maximum energy would scale (A 737 1) is left to its solve (cell: sfill, on the CPU as without the
 // device).
 void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_store *N0, double rdt)
@@ -1006,7 +1008,7 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
     const auto t0 = kclk::now();
     seastate_device &dv = *sdev;
     std::string err;
-    const bool mp = src->param().dia_mp && !c.ns.empty();
+    const bool mp = src->param().dia_mp && c.nsp!=nullptr;
 
     auto stop = [&](const std::string &what)
     {
@@ -1014,8 +1016,19 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
     MPI_Abort(reef3d_comm(),1);
     };
 
-    if(dv.cells()!=ns && !dv.setup(g,ns,mp,err))
+    if(dv.cells()!=ns)
+    {
+    if(!dv.setup(g,ns,mp,err))
     stop(err);
+
+        // A 769 2: N* of the last evaluation of every cell is kept by the device from here on
+        if(mp)
+        {
+        std::copy(c.ns.begin(),c.ns.end(),dv.state());
+        c.nsp = dv.state();
+        std::vector<float>().swap(c.ns);
+        }
+    }
 
     // 1.
     c.act.clear();
@@ -1083,21 +1096,29 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
     dd[n] = float(e->depth(ci,cj));
     });
 
-    // 2.
+    auto fill = [&]()
+    {
+        cells([&](int t, int n)
+        {
+        const int s = c.act[n];
+        sol[t]->device_cell(p,e,s,n,N0!=nullptr ? N0->spec(c.ci[s],c.cj[s]) : nullptr,rdt);
+        });
+    };
+
+    // 2., 3.
+    if(!mp)
+    {
     if(!dv.evaluate(na,err))
     stop(err);
 
-    // 3.
-    cells([&](int t, int n)
+    fill();
+    }
+    // A 769 2: 3., 2., 4.
+    else
     {
-    const int s = c.act[n];
-    sol[t]->device_cell(p,e,s,n,N0!=nullptr ? N0->spec(c.ci[s],c.cj[s]) : nullptr,rdt);
-    });
+    fill();
 
-    // 4.
-    if(mp)
-    {
-    if(!dv.gains(na,err))
+    if(!dv.evaluate(na,err))
     stop(err);
 
     cells([&](int t, int n)
@@ -1140,10 +1161,12 @@ void seastate_implicit::device_cell(lexer *p, fdm_seastate *e, int cslot, int dc
     if(src->cap_needed(N,d))
     {
     src->drop_rows();
+    if(sdev->slot()!=nullptr)
+    sdev->slot()[dcell] = -1;
     return;
     }
 
-    const bool mp = src->param().dia_mp && !c.ns.empty();
+    const bool mp = src->param().dia_mp && c.nsp!=nullptr;
 
     src->external_dia(mp ? nullptr : sdev->a()+o,mp ? nullptr : sdev->b()+o);
     lag_start(p,ic,jc);
@@ -1154,32 +1177,31 @@ void seastate_implicit::device_cell(lexer *p, fdm_seastate *e, int cslot, int dc
     c.dev[cslot] = 1;
 
     // A 769 2 (Phase 29, as cell): N* = (N_old/dt + P + G)/(1/dt + D + L) from the gains G of the ratios 1 and the
-    // loss rates L, the ratios r = (N/N*_last) N*/N of the second pass for the device; its gains and L are added
-    // after it (device_add)
-    if(mp && src->Etot>0.0)
+    // loss rates L, the ratios r = (N/N*_last) N*/N of the second pass and its gains: by the device, from
+    // N_old/dt + P and 1/dt + D of the bins; the gains and L are added after it (device_add)
+    if(mp)
     {
-    const float *No = (N0c!=nullptr) ? N0c : N;
-    const float *G = sdev->a()+o, *Lr = sdev->b()+o;
-    float *R = sdev->ratio()+o;
-    float *nsl = &c.ns[size_t(cslot)*g.nbin];
+    sdev->slot()[dcell] = -1;
 
-    std::fill(R,R+g.nbin,1.0f);
-
-        for(int l=0; l<nsig; ++l)
-        for(int m=c.wa; m<=c.wb; ++m)
+        if(src->Etot>0.0)
         {
-        const int b = g.bin(l,m);
-        const double den = rdt + D[b] + double(Lr[b]);
-        const double nstar = (den>0.0) ? (rdt*double(No[b]) + P[b] + double(G[b]))/den : double(N[b]);
-            if(N[b]>0.0f)
-            {
-            const double cf = (nsl[b]>0.0f) ? std::min(std::max(double(N[b])/double(nsl[b]),0.25),4.0) : 1.0;
-            R[b] = float(cf*nstar/double(N[b]));
-            }
-        nsl[b] = float(nstar);
-        }
+        const float *No = (N0c!=nullptr) ? N0c : N;
+        float *A = sdev->source_a()+o, *B = sdev->source_b()+o;
 
-    c.dev[cslot] = 2;
+        std::fill(A,A+g.nbin,0.0f);
+        std::fill(B,B+g.nbin,1.0f);
+
+            for(int l=0; l<nsig; ++l)
+            for(int m=c.wa; m<=c.wb; ++m)
+            {
+            const int b = g.bin(l,m);
+            A[b] = float(rdt*double(No[b]) + P[b]);
+            B[b] = float(rdt + D[b]);
+            }
+
+        sdev->slot()[dcell] = cslot;
+        c.dev[cslot] = 2;
+        }
     }
 
     const size_t w = size_t(c.width);
@@ -1296,8 +1318,12 @@ void seastate_implicit::scache_alloc(lexer *p, fdm_seastate *e)
     c.hj.assign(ns,0.0f);
     c.gen.assign(ns,-1);
     c.dev.assign(ns,0);
+    c.nsp = nullptr;
     if(src!=nullptr && src->param().dia_mp)
+    {
     c.ns.assign(size_t(ns)*size_t(nsig)*ndir,-1.0f);
+    c.nsp = c.ns.data();
+    }
     c.ready = true;
 }
 
@@ -2215,10 +2241,10 @@ void seastate_implicit::cell(lexer *p, fdm_seastate *e, int q, int ci, int cj, c
                 // of the second pass and the loss rates are solved with this quadrant and kept for the others.
                 // (validation 85: without the factor the converged Hs of a fetch-limited sea was 1.3 % high; without
                 // a second pass, ratios 1, the field case was 8 % high at 4 iterations per step)
-                if(src->param().dia_mp && src->Etot>0.0 && !c.ns.empty())
+                if(src->param().dia_mp && src->Etot>0.0 && c.nsp!=nullptr)
                 {
                 const float *No = (N0!=nullptr) ? N0 : N;
-                float *nsl = &c.ns[size_t(cslot)*g.nbin];
+                float *nsl = c.nsp + size_t(cslot)*g.nbin;
                 mpN.assign(N,N+g.nbin);
                 mpR.assign(g.nbin,1.0);
                 mpG.resize(g.nbin);

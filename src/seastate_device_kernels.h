@@ -66,6 +66,9 @@ version 3 or later (see seastate_source.cpp).
 //                centre of two half-interactions, and as one of the eight side bins of sixteen others;
 //                gonly = 0: the loss rate and the gain with ratios 1 (the first pass of dia_mp); gonly = 1: the
 //                gain alone, with the ratios N_new/N of the bins in R (the second pass)
+//  sdk_mp_ratio  the ratios of the second pass (Phase 29, seastate_implicit::cell): N* = (A + G)/(B + L) with
+//                A = N_old/dt + P and B = 1/dt + D of the other source terms, r = (N/N*_last) N*/N with the
+//                factor within 1/4 .. 4; N* is kept per slot of the solver (NS); a cell with slot -1 is left out
 
 #define SDK_DEVICE_SOURCE(...)                                               \
     static const char *const sdk_kernel_source = #__VA_ARGS__;               \
@@ -396,6 +399,44 @@ inline void sdk_mp_gather(const sdk_par P, int m, int l, int cb, const device fl
 
     if(P.gonly==0)
     Lout[q] = lv;
+}
+
+inline void sdk_mp_ratio(const sdk_par P, int m, int l, int cb, const device float *Nall, const device float *A,
+                         const device float *B, const device float *G, const device float *L, const device int *slot,
+                         device float *NS, device float *R)
+{
+    const int c = P.cell0 + cb;
+    const int q = c*P.nbin + l*P.ndir + m;
+    const int s = slot[c];
+
+    if(s<0)
+    {
+    R[q] = 1.0f;
+    return;
+    }
+
+    const float n = Nall[q];
+    const float den = B[q] + L[q];
+    const float nstar = den>0.0f ? (A[q] + G[q])/den : n;
+    const int qs = s*P.nbin + l*P.ndir + m;
+    float r = 1.0f;
+
+    if(n>0.0f)
+    {
+    const float old = NS[qs];
+    float cf = 1.0f;
+
+        if(old>0.0f)
+        {
+        cf = n/old;
+        cf = cf<0.25f ? 0.25f : (cf>4.0f ? 4.0f : cf);
+        }
+
+    r = cf*nstar/n;
+    }
+
+    NS[qs] = nstar;
+    R[q] = r;
 }
 
 )

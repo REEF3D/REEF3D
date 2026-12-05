@@ -57,10 +57,15 @@ copy to the GPU), calls evaluate(n) and reads the results of these n:
      a() = S, the transfers dN/dt, b() = L, their diagonal derivative
      dS/dN (seastate_source::dia), to be split into P and D with the
      other terms (seastate_source::compute with external_dia)
-  A 769 2, mp = true (the conservative DIA, seastate_source::dia_mp):
-     a() = G, the gains with ratios 1, b() = L, the loss rates;
-     then the caller writes the ratios N_new/N of the bins into ratio()
-     and calls gains(n): a() = the gains with these ratios
+  A 769 2, mp = true (the conservative DIA, seastate_source::dia_mp, as
+  Phase 29): the caller also writes per cell and bin A = N_old/dt + P
+  and B = 1/dt + D of the other source terms (source_a, source_b) and
+  per cell the slot of its state (slot; -1: the cell is left out). The
+  device computes the gains and loss rates with ratios 1, from them
+  Ns = (A + G)/(B + L) and the ratios r = (N/Ns_last) (Ns/N) of the
+  second pass, and the gains with these ratios, in one call:
+     a() = the gains of the second pass, b() = L, the loss rates;
+     state() holds Ns per slot and bin (Ns_last of the next call)
 
 No lexer or MPI dependency (unit test Regression/unit/
 seastate_device_test.cpp).
@@ -83,23 +88,26 @@ public:
     float *N() {return pN;}
     float *k() {return pk;}
     float *depth() {return pd;}
-    // A 769 2: the ratios N_new/N per cell and bin for gains()
-    float *ratio() {return pR;}
+    // A 769 2: per cell and bin N_old/dt + P and 1/dt + D of the other source terms; per cell the slot of its state,
+    // -1: no conservative DIA for this cell; per slot (the cells of setup) and bin N* of the last evaluation, -1 none
+    float *source_a() {return pSA;}
+    float *source_b() {return pSB;}
+    int *slot() {return pSlot;}
+    float *state() {return pNS;}
     // results per cell and bin
     const float *a() const {return pA;}
     const float *b() const {return pB;}
 
-    // the DIA of the first n cells from N, k, depth; false: err (the results are not valid)
+    // the DIA of the first n cells from N, k, depth (A 769 2: and source_a, source_b, slot, state); false: err (the
+    // results are not valid)
     virtual bool evaluate(int n, std::string &err) = 0;
-    // A 769 2: the gains of the first n cells with ratio() into a(); after evaluate(n) of the same N
-    virtual bool gains(int n, std::string &err) = 0;
 
     // DIA on a device: uniform directions, the offsets of the interactions within the directions of a periodic grid
     static bool supported(const seastate_grid &g, std::string &why);
 
     int cells() const {return nslot;}
     double megabytes() const {return bytes/1048576.0;}
-    // time in evaluate() and gains() [s] and their calls
+    // time in evaluate() [s] and its calls
     double seconds = 0.0;
     long calls = 0;
 
@@ -109,7 +117,9 @@ public:
     static int batch(int nrow, int ndir, int nf, int ncell);
 
 protected:
-    float *pN = nullptr, *pk = nullptr, *pd = nullptr, *pR = nullptr, *pA = nullptr, *pB = nullptr;
+    float *pN = nullptr, *pk = nullptr, *pd = nullptr, *pA = nullptr, *pB = nullptr;
+    float *pSA = nullptr, *pSB = nullptr, *pNS = nullptr;
+    int *pSlot = nullptr;
     int nslot = 0;
     bool mp = false;
     double bytes = 0.0;

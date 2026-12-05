@@ -32,9 +32,9 @@ Architect: Hans Bihs
 //    time (newLibraryWithSource): no offline Metal compiler.
 //  - The arrays of the device are MTLBuffers in shared storage: the solver writes the spectra into them and
 //    reads the results from them, nothing is copied to or from the GPU.
-//  - evaluate() and gains() are one command buffer each: the moments of the cells, then per batch of cells
-//    the interactions into the scratch array and the transfers from it (seastate_device::batch). A 769 2:
-//    when the cells fit one batch, gains() takes the interactions that evaluate() left in the scratch array.
+//  - evaluate() is one command buffer: the moments of the cells, then per batch of cells the interactions into
+//    the scratch array and the transfers from it (seastate_device::batch). A 769 2: per batch the gains and
+//    loss rates with ratios 1, the ratios, and the gains with them from the same interactions.
 
 #include"seastate_device.h"
 #include"reefmg_device.h"
@@ -176,10 +176,20 @@ kernel void k_mpg(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
     sdk_mp_gather(P,int(g.x),int(g.y),int(g.z),N,fr,W,R,Gout,Lout);
 }
 
+kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buffer(1)]],
+                  const device float *G [[buffer(6)]], const device float *L [[buffer(7)]],
+                  device float *R [[buffer(9)]],
+                  const device float *A [[buffer(10)]], const device float *B [[buffer(11)]],
+                  const device int *slot [[buffer(12)]], device float *NS [[buffer(13)]],
+                  uint3 g [[thread_position_in_grid]])
+{
+    sdk_mp_ratio(P,int(g.x),int(g.y),int(g.z),N,A,B,G,L,slot,NS,R);
+}
+
 )MSL";
 
-    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_N};
-    const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg"};
+    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_N};
+    const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg","k_mpr"};
 
     //  device, queue and kernels: once per process
     struct metal_ctx
@@ -291,9 +301,13 @@ kernel void k_mpg(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
             bA = buffer(nb*4,err);
             bB = buffer(nb*4,err);
             bR = buffer(mp ? nb*4 : 16,err);
+            bSA = buffer(mp ? nb*4 : 16,err);
+            bSB = buffer(mp ? nb*4 : 16,err);
+            bNS = buffer(mp ? nb*4 : 16,err);
+            bSl = buffer(mp ? size_t(ns)*4 : 16,err);
             bW = buffer(size_t(nbatch)*K.nrow*K.ndir*size_t(nf)*4,err);
             bfr = buffer(fr.size()*4,err);
-            if(!bN || !bk || !bd || !bc || !bA || !bB || !bR || !bW || !bfr)
+            if(!bN || !bk || !bd || !bc || !bA || !bB || !bR || !bSA || !bSB || !bNS || !bSl || !bW || !bfr)
             return false;
 
             std::memcpy(contents(bfr),fr.data(),fr.size()*4);
@@ -302,21 +316,23 @@ kernel void k_mpg(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
             pd = (float*)contents(bd);
             pA = (float*)contents(bA);
             pB = (float*)contents(bB);
-            pR = mp ? (float*)contents(bR) : nullptr;
             if(mp)
-            for(size_t n=0; n<nb; ++n)
-            pR[n] = 1.0f;
+            {
+                pSA = (float*)contents(bSA);
+                pSB = (float*)contents(bSB);
+                pNS = (float*)contents(bNS);
+                pSlot = (int*)contents(bSl);
+                for(size_t n=0; n<nb; ++n)
+                pNS[n] = -1.0f;
+                for(int n=0; n<ns; ++n)
+                pSlot[n] = -1;
+            }
             return true;
         }
 
         bool evaluate(int n, std::string &err) override
         {
-            return run(0,std::min(n,nslot),err);
-        }
-
-        bool gains(int n, std::string &err) override
-        {
-            return mp ? run(1,std::min(n,nslot),err) : true;
+            return run(std::min(n,nslot),err);
         }
 
     private:
@@ -370,15 +386,12 @@ kernel void k_mpg(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
             msg<void>(e,SDK_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
         }
 
-        //  pass 0: the moments and the DIA of all cells; pass 1 (A 769 2): the gains with the ratios
-        bool run(int pass, int n, std::string &err)
+        //  the moments and the DIA of the cells
+        bool run(int n, std::string &err)
         {
             if(n<=0)
             return true;
 
-            //  the interactions of evaluate(n) are still in the scratch array (one batch, the same cells)
-            const bool kept = (pass==1 && wn==n && n<=nbatch);
-            wn = (pass==0) ? n : -1;
             sdk_kern::sdk_par Kn = K;
             Kn.ncell = n;
 
@@ -389,26 +402,36 @@ kernel void k_mpg(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
 
             bind(e,bN,1); bind(e,bfr,2); bind(e,bk,3); bind(e,bd,4); bind(e,bc,5);
             bind(e,bA,6); bind(e,bB,7); bind(e,bW,8); bind(e,bR,9);
+            bind(e,bSA,10); bind(e,bSB,11); bind(e,bSl,12); bind(e,bNS,13);
 
-            if(pass==0)
-            {
-                kernel(e,PS_MOMENTS,Kn);
-                dispatch1(e,PS_MOMENTS,n);
-            }
+            kernel(e,PS_MOMENTS,Kn);
+            dispatch1(e,PS_MOMENTS,n);
 
             for(int c0=0; c0<n; c0+=nbatch)
             {
                 sdk_kern::sdk_par Kb = Kn;
                 Kb.cell0 = c0;
-                Kb.gonly = pass;
                 const int nb = std::min(nbatch,n-c0);
-                if(!kept)
+
+                if(!mp)
                 {
-                    kernel(e,mp ? PS_MPC : PS_SA,Kb);
-                    dispatch3(e,mp ? PS_MPC : PS_SA,K.ndir,K.nrow,nb);
+                    kernel(e,PS_SA,Kb);
+                    dispatch3(e,PS_SA,K.ndir,K.nrow,nb);
+                    kernel(e,PS_GATHER,Kb);
+                    dispatch3(e,PS_GATHER,K.ndir,K.nsig,nb);
                 }
-                kernel(e,mp ? PS_MPG : PS_GATHER,Kb);
-                dispatch3(e,mp ? PS_MPG : PS_GATHER,K.ndir,K.nsig,nb);
+                else
+                {
+                    kernel(e,PS_MPC,Kb);
+                    dispatch3(e,PS_MPC,K.ndir,K.nrow,nb);
+                    kernel(e,PS_MPG,Kb);
+                    dispatch3(e,PS_MPG,K.ndir,K.nsig,nb);
+                    kernel(e,PS_MPR,Kb);
+                    dispatch3(e,PS_MPR,K.ndir,K.nsig,nb);
+                    Kb.gonly = 1;
+                    kernel(e,PS_MPG,Kb);
+                    dispatch3(e,PS_MPG,K.ndir,K.nsig,nb);
+                }
             }
 
             msg<void>(e,SDK_SEL("endEncoding"));
@@ -431,8 +454,8 @@ kernel void k_mpg(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
         std::string label;
         sdk_kern::sdk_par K;
         int nf = 8, nbatch = 1;
-        int wn = -1;               // the cells whose interactions the scratch array holds, -1 none
         obj bN = nullptr, bk = nullptr, bd = nullptr, bc = nullptr, bA = nullptr, bB = nullptr, bR = nullptr, bW = nullptr, bfr = nullptr;
+        obj bSA = nullptr, bSB = nullptr, bNS = nullptr, bSl = nullptr;
         std::vector<obj> bufs;
     };
 }

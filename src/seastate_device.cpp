@@ -64,32 +64,34 @@ namespace
             vA.assign(nb,0.0f);
             vB.assign(nb,0.0f);
             if(mp)
+            {
             vR.assign(nb,1.0f);
+            vSA.assign(nb,0.0f);
+            vSB.assign(nb,1.0f);
+            vNS.assign(nb,-1.0f);
+            vSlot.assign(ns,-1);
+            }
             W.assign(nt,std::vector<float>(size_t(K.nrow)*K.ndir*(mp ? 6 : 8),0.0f));
 
-            pN = vN.data(); pk = vk.data(); pd = vd.data(); pR = mp ? vR.data() : nullptr;
+            pN = vN.data(); pk = vk.data(); pd = vd.data();
             pA = vA.data(); pB = vB.data();
-            bytes = 4.0*(double(nb)*(mp ? 4.0 : 3.0) + double(ns)*(g.nsig+2) + double(nt)*double(W[0].size()));
+            pSA = mp ? vSA.data() : nullptr; pSB = mp ? vSB.data() : nullptr; pNS = mp ? vNS.data() : nullptr;
+            pSlot = mp ? vSlot.data() : nullptr;
+            bytes = 4.0*(double(nb)*(mp ? 7.0 : 3.0) + double(ns)*(g.nsig+3) + double(nt)*double(W[0].size()));
             return true;
         }
 
         bool evaluate(int n, std::string&) override
         {
-            run(0,std::min(n,nslot));
-            return true;
-        }
-
-        bool gains(int n, std::string&) override
-        {
-            if(mp)
-            run(1,std::min(n,nslot));
+            run(std::min(n,nslot));
             return true;
         }
 
     private:
 
-        // pass 0: the moments and the DIA of every cell; pass 1 (A 769 2): the gains with the ratios
-        void run(int pass, int n)
+        // the moments and the DIA of every cell; A 769 2: the gains and loss rates with ratios 1, the ratios, the
+        // gains with them
+        void run(int n)
         {
             using namespace sdk_kern;
             const auto t0 = std::chrono::steady_clock::now();
@@ -111,7 +113,6 @@ namespace
                     {
                     Kc.cell0 = c;           // a batch of one cell, the scratch array of the thread
 
-                    if(pass==0)
                     sdk_moments(K,c,pN,fr.data(),pk,pd,vc.data());
 
                         if(!mp)
@@ -126,12 +127,20 @@ namespace
                         }
                         else
                         {
-                        Kc.gonly = pass;
-
                         for(int l=0; l<K.nrow; ++l)
                         for(int m=0; m<K.ndir; ++m)
                         sdk_mp_all(Kc,m,l,0,pN,fr.data(),vc.data(),w);
 
+                        Kc.gonly = 0;
+                        for(int l=0; l<K.nsig; ++l)
+                        for(int m=0; m<K.ndir; ++m)
+                        sdk_mp_gather(Kc,m,l,0,pN,fr.data(),w,vR.data(),vA.data(),vB.data());
+
+                        for(int l=0; l<K.nsig; ++l)
+                        for(int m=0; m<K.ndir; ++m)
+                        sdk_mp_ratio(Kc,m,l,0,pN,vSA.data(),vSB.data(),vA.data(),vB.data(),vSlot.data(),vNS.data(),vR.data());
+
+                        Kc.gonly = 1;
                         for(int l=0; l<K.nsig; ++l)
                         for(int m=0; m<K.ndir; ++m)
                         sdk_mp_gather(Kc,m,l,0,pN,fr.data(),w,vR.data(),vA.data(),vB.data());
@@ -153,7 +162,8 @@ namespace
 
         int nt;
         sdk_kern::sdk_par K;
-        std::vector<float> fr, vN, vk, vd, vc, vA, vB, vR;
+        std::vector<float> fr, vN, vk, vd, vc, vA, vB, vR, vSA, vSB, vNS;
+        std::vector<int> vSlot;
         std::vector<std::vector<float>> W;
     };
 }

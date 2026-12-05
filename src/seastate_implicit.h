@@ -556,6 +556,7 @@ private:
     std::vector<float> hj;              // per slot: u* f_ref of the limiter of Hersbach and Janssen (A 769 1), 0 none
     std::vector<long> gen;              // per slot: the iteration of the evaluation (sgen), -1 none
     std::vector<float> ns;              // per slot (A 769 2, Phase 29): N* of the last evaluation for all bins, -1 none
+    float *nsp = nullptr;               // ... where it is kept: ns, or (A 759) the state of the device; nullptr: not kept
     // A 759: the terms of all quadrants are kept (qfill as well); per slot 0 not filled by the device in this
     // iteration, 1 filled, 2 filled and the gains and loss rates of the conservative DIA still to add; the cells
     // act: the slots that the fill of this iteration evaluates (not dry, not settled), in the order of the device
