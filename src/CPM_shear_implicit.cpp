@@ -146,6 +146,9 @@ void CPM::shear_implicit(lexer *p, fdm *a, ghostcell *pgc, double dt)
     }
 
     // 2. classes: 1 active, 0 open, -1 rigid (solids, mostly sleeping grains)
+    sh_klo.assign(size_t(p->knox)*p->knoy, p->knoz);
+    sh_khi.assign(size_t(p->knox)*p->knoy, -1);
+    
     BASELOOP
     {
         double wt = Wf(i,j,k) + Wj(i,j,k);
@@ -173,12 +176,25 @@ void CPM::shear_implicit(lexer *p, fdm *a, ghostcell *pgc, double dt)
         cl = Wf(i,j,k) >= Wj(i,j,k) ? 1.0 : -1.0;
 
         Cl(i,j,k) = cl;
+        
+        // the range of the active cells of the column
+        if(cl>0.5)
+        {
+            const size_t c = size_t(i)*p->knoy + j;
+            sh_klo[c] = MIN(sh_klo[c],k);
+            sh_khi[c] = MAX(sh_khi[c],k);
+        }
     }
 
+    // the ghost cells of U*, of the start velocity, the viscosity and the sliding state are read only in the vertical,
+    // within the column: needed with a vertical domain decomposition only (the classes laterally in 4.)
+    if(zsplit==1)
+    {
     pgc->start4a(p,Ug,1);
     pgc->start4a(p,Vg,1);
     pgc->start4a(p,Uo,1);
     pgc->start4a(p,Vo,1);
+    }
     pgc->start4a(p,Cl,1);
 
     auto cls = [&](int ii, int jj, int kk) -> double
@@ -214,7 +230,10 @@ void CPM::shear_implicit(lexer *p, fdm *a, ghostcell *pgc, double dt)
     
     int nact = 0;
     
-    BASELOOP
+    ILOOP
+    JLOOP
+    for(k=sh_klo[size_t(i)*p->knoy + j]; k<=sh_khi[size_t(i)*p->knoy + j]; ++k)
+    if(p->flag4[IJK]>OBJ_FLAG)
     {
         Eta(i,j,k) = Gs(i,j,k) = 0.0;
         
@@ -235,6 +254,7 @@ void CPM::shear_implicit(lexer *p, fdm *a, ghostcell *pgc, double dt)
         Gs(i,j,k) = gamma;
     }
     
+    if(zsplit==1)
     pgc->start4a(p,Eta,1);
     
     // 3c. sliding: the cells of a column above its lowest yielded cell. A cell has yielded when its shear rate
@@ -271,6 +291,7 @@ void CPM::shear_implicit(lexer *p, fdm *a, ghostcell *pgc, double dt)
                 }
             }
             
+            if(zsplit==1)
             pgc->start4a(p,Sl,1);
             
             if(zsplit==1 && pgc->globalmax(change)<0.5)
@@ -289,7 +310,11 @@ void CPM::shear_implicit(lexer *p, fdm *a, ghostcell *pgc, double dt)
         if(Ts(i,j,k)<theta_bed)
         continue;
         
-        double hj = sh_hj[n]>1.5 ? 1.0 : sh_hj[n]*(1.0-Sl(i,j,k));
+        // a sleeping grain (hj = 1) adds nothing
+        if(sh_hj[n]>1.5)
+        continue;
+        
+        double hj = sh_hj[n]*(1.0-Sl(i,j,k));
         
         Wg(i,j,k) += P.ParcelFactor*Vp*P.Wt[n]*P.WRK1[n]*(1.0-hj);
     }
@@ -299,8 +324,6 @@ void CPM::shear_implicit(lexer *p, fdm *a, ghostcell *pgc, double dt)
         double wt = Wf(i,j,k) + Wj(i,j,k);
         Wg(i,j,k) = wt>1.0e-14 ? Wg(i,j,k)/wt : 0.0;
     }
-    
-    pgc->start4a(p,Wg,1);
     
     nact = pgc->globalisum(nact);
     sh_nact = nact;
@@ -347,6 +370,8 @@ void CPM::shear_implicit(lexer *p, fdm *a, ghostcell *pgc, double dt)
     
     // the diagonal (Jacobi preconditioner)
     field4a &Dg = *shJ;
+    
+    if(zsplit==1)
     apply(Ug,Dg,true);
     
     field4a *comp[2] = {&Ug,&Vg};
@@ -368,13 +393,17 @@ void CPM::shear_implicit(lexer *p, fdm *a, ghostcell *pgc, double dt)
             ILOOP
             JLOOP
             {
-                bool any = false;
+                // the rows of the cells that are not active are identities: the system of the column from its
+                // lowest to its highest active cell
+                const int k0 = sh_klo[size_t(i)*p->knoy + j], k1 = sh_khi[size_t(i)*p->knoy + j];
                 
-                for(k=0; k<nz; ++k)
+                if(k1<k0)
+                continue;
+                
+                for(k=k0; k<=k1; ++k)
                 {
                     if(Cl(i,j,k)>0.5)
                     {
-                        any = true;
                         double m = Ts(i,j,k)*p->S22*Fi(i,j,k)/dt;
                         double d = m;
                         lo[k] = -efac(k-1,p->DZP[KM1],d);
@@ -390,22 +419,19 @@ void CPM::shear_implicit(lexer *p, fdm *a, ghostcell *pgc, double dt)
                     }
                 }
                 
-                if(!any)
-                continue;
-                
-                for(k=1; k<nz; ++k)
+                for(k=k0+1; k<=k1; ++k)
                 {
                     double q = lo[k]/di[k-1];
                     di[k] -= q*up[k-1];
                     rh[k] -= q*rh[k-1];
                 }
                 
-                rh[nz-1] /= di[nz-1];
+                rh[k1] /= di[k1];
                 
-                for(k=nz-2; k>=0; --k)
+                for(k=k1-1; k>=k0; --k)
                 rh[k] = (rh[k] - up[k]*rh[k+1])/di[k];
                 
-                for(k=0; k<nz; ++k)
+                for(k=k0; k<=k1; ++k)
                 if(Cl(i,j,k)>0.5)
                 Us_(i,j,k) = rh[k];
             }
