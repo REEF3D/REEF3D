@@ -116,6 +116,10 @@ namespace coral
                                            // expansion, the local field from clusters of panels (else every point directly)
         double qtf_sum = 0.0;              // > 0: the sum-frequency QTF for w_k + w_l <= qtf_sum (quadratic part, and with
                                            // qtf_potential the second-order potential's part)
+        double qtf_band = 0.0;             // > 0: the difference-frequency QTF only for |w_k - w_l| <= qtf_band [rad/s] (the
+                                           // mean drift k = l always); the other pairs are zero and not stored
+        double qtf_heading_band = -1.0;    // >= 0: the QTF (difference and sum) only for the heading pairs with
+                                           // |beta_1 - beta_2| <= qtf_heading_band [rad]; the other pairs are not stored
         bool interaction = false;          // identical bodies (translated copies of body 1): the isolated body and the
                                            // interaction by partial waves (Kagemoto & Yue; coral_panel_farm.cpp), near-field drift
         std::vector<double> mass;          // per body [kg]
@@ -184,6 +188,9 @@ namespace coral
         // T = 1/4 [B(P_k, conj Q_l) + B(conj P_l, Q_k)] summed over Pinkster's terms; T(K, K) real: the mean drift
         Eigen::VectorXcd near_pair(const near_data &K, const near_data &L, int jk, int jl) const;
         void build_qtf(hydro_db &db) const;
+        // the pairs that qtf_band and qtf_heading_band keep
+        bool qtf_freqs(double wk, double wl) const;
+        bool qtf_heads(int j1, int j2) const;
         // the second-order potential (coral_panel_second.cpp): the free-surface points (area, window, its radial
         // derivative), the potential and gradient of sources at points, the first-order fields kept per frequency, and
         // the QTF part -i W rho [int phi2_I n_j dS + int psi_j (B - dphi2_I/dn) dS - 1/g int_SF psi_j Q dS]/2

@@ -484,7 +484,7 @@ void panel_solver::second_order(hydro_db &db, bool sum)
     {
         if(sum) return k >= l && q_[k].w + q_[l].w <= o.qtf_sum + 1e-9;
         const double d = q_[k].w - q_[l].w;
-        return d > 1e-9 && d <= o.qtf_dw + 1e-9;
+        return d > 1e-9 && d <= o.qtf_dw + 1e-9 && qtf_freqs(q_[k].w, q_[l].w);
     };
     std::vector<near_data> qc;
     if(sum)
@@ -562,6 +562,7 @@ void panel_solver::second_order(hydro_db &db, bool sum)
             for(int ja = 0; ja < nh; ++ja)
                 for(int jb = 0; jb < nh; ++jb)
                 {
+                    if(!qtf_heads(ja, jb)) continue;
                     const double ba = o.beta[ja], bb = o.beta[jb] + (sum ? pi : 0.0);
                     // second-order incident potential
                     const double kax = ka_*std::cos(ba), kay = ka_*std::sin(ba), kbx = kb_*std::cos(bb), kby = kb_*std::sin(bb);

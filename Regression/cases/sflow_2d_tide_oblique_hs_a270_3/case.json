@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_tide_oblique_hs",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_tide_oblique_hs",
+ "same_as_rtol": 1e-10,
+ "description": "sflow_2d_tide_oblique_hs on the reference device in double (A 270 3): open edges (Riemann, Flather) and the Coriolis force on the device, within 1e-10 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "tide",
+  "hydrostatic",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): open edges, sflow_f::device_edges, iowave::device_background, device_edge_level",
+  "SFLOW device path: Coriolis force"
+ ],
+ "architect": "Hans Bihs"
+}

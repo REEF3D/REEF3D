@@ -1014,6 +1014,14 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `sflow_2d_river_clamped` (+ `_mpi2`) | 1/2 | SFLOW river 40 m3/s through a clamped discharge edge (B 525), clamped level out; edge mass balance B 529 (RK-stage fluxes) to REEF3D_SFLOW_Log |
 | `sflow_2d_tide_oblique` (+ `_mpi2`) | 1/2 | SFLOW basin, oblique tide with open edges on all four sides (y edges flagged as outflow in DIVEMesh) |
 | `sflow_2d_tide_oblique_hllc` | 1 | sflow_2d_tide_oblique (hydrostatic) with the HLLC flux (A 225 2) |
+| `sflow_2d_tide_oblique_hs` | 1 | sflow_2d_tide_oblique hydrostatic (A 220 0) with the Coriolis force (W 211 1): Riemann edges at x- and y-, Flather edges at x+ and y+; the CPU run of the device cases `*_a270_*` |
+| `sflow_2d_tide_oblique_hs_a270_3` | 1 | sflow_2d_tide_oblique_hs on the reference device in double (A 270 3): open edges and the Coriolis force on the device, `same_as` within 1e-10 (needs patches Metal GPU/SFLOW/0001 and 0002) |
+| `sflow_2d_tide_oblique_hs_a270_2` | 1 | sflow_2d_tide_oblique_hs on the reference device in single precision (A 270 2): `same_as` the CPU run within 1e-5 (needs patches Metal GPU/SFLOW/0001 and 0002) |
+| `sflow_2d_tide_flat_hs` | 1 | SFLOW explicit hydrostatic tide over a tidal flat: Riemann edge at x- (tide 0.25 m, 600 s), the flat floods and drains (a third of the cells dry), Manning friction, 800 steps; the CPU run of the device cases `*_a270_*` |
+| `sflow_2d_tide_flat_hs_a270_3` | 1 | sflow_2d_tide_flat_hs on the reference device in double (A 270 3): an open edge with wetting and drying on the device, `same_as` within 1e-10 (needs patches Metal GPU/SFLOW/0001 and 0002) |
+| `sflow_2d_tide_flat_hs_a270_2` | 1 | sflow_2d_tide_flat_hs on the reference device in single precision (A 270 2): `same_as` the CPU run within 1e-4 (needs patches Metal GPU/SFLOW/0001 and 0002) |
+| `sflow_2d_river_clamped_2d_hs` | 1 | sflow_2d_river_clamped eight cells wide and hydrostatic (A 220 0), with a raised block of water (F 72) so that the flow is 2D: clamped discharge at x-, clamped level at x+; the CPU run of `sflow_2d_river_clamped_2d_hs_a270_3` |
+| `sflow_2d_river_clamped_2d_hs_a270_3` | 1 | sflow_2d_river_clamped_2d_hs on the reference device in double (A 270 3): clamped discharge and clamped level edges on the device, `same_as` within 1e-10 (needs patches Metal GPU/SFLOW/0001 and 0002) |
 | `sflow_2d_waves_current_doppler` | 1 | SFLOW linear waves on a following current of 1 m/s with Doppler (B 530 2 10) |
 | `sflow_2d_awa_edge` | 1 | SFLOW active beach B 99 3 as the absorbing Riemann edge at x+ (as NHFLOW) |
 | `sflow_2d_combined_beach` | 1 | SFLOW combined beach B 99 6: low-pass relaxation beach in front of the absorbing edge |

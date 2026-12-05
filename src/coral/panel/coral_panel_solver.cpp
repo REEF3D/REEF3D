@@ -1075,6 +1075,16 @@ Eigen::VectorXcd panel_solver::near_pair(const near_data &K, const near_data &L,
     return T;
 }
 
+bool panel_solver::qtf_freqs(double wk, double wl) const
+{
+    return o.qtf_band <= 0.0 || std::fabs(wk - wl) <= o.qtf_band + 1e-9;
+}
+
+bool panel_solver::qtf_heads(int j1, int j2) const
+{
+    return o.qtf_heading_band < 0.0 || std::fabs(std::remainder(o.beta[j1] - o.beta[j2], 2.0*pi)) <= o.qtf_heading_band + 1e-9;
+}
+
 void panel_solver::build_qtf(hydro_db &db) const
 {
     const int n = (int)q_.size(), nh = (int)o.beta.size();
@@ -1094,7 +1104,11 @@ void panel_solver::build_qtf(hydro_db &db) const
             c.z = d.z.conjugate(); c.xi = d.xi.conjugate(); c.al = d.al.conjugate();
             c.F1p = d.F1p.conjugate(); c.M1p = d.M1p.conjugate();
         }
-        db.resize_qtf_sum();
+        // the heading pairs kept (their blocks made here, before the parallel writes)
+        db.clear_qtf_sum();
+        for(int j1 = 0; j1 < nh; ++j1)
+            for(int j2 = 0; j2 < nh; ++j2)
+                if(qtf_heads(j1, j2)) (void)db.qtfs_at(0, 0, j1, j2);
         db.has_qtf_sum = true;
 #pragma omp parallel for schedule(dynamic, 1)
         for(int k = 0; k < n; ++k)
@@ -1104,26 +1118,34 @@ void panel_solver::build_qtf(hydro_db &db) const
                 for(int j1 = 0; j1 < nh; ++j1)
                     for(int j2 = 0; j2 < nh; ++j2)
                     {
+                        if(!qtf_heads(j1, j2)) continue;
                         const Eigen::VectorXcd T = near_pair(q_[k], qc[l], j1, j2).conjugate();
                         db.qtfs_at(k, l, j1, j2) = T;
                         db.qtfs_at(l, k, j2, j1) = T;
                     }
             }
     }
-    db.resize_qtf();
+    db.clear_qtf();
+    for(int j1 = 0; j1 < nh; ++j1)
+        for(int j2 = 0; j2 < nh; ++j2)
+            if(qtf_heads(j1, j2)) (void)db.qtf_at(0, 0, j1, j2);
     db.has_qtf = true;
 #pragma omp parallel for schedule(dynamic, 1)
     for(int k = 0; k < n; ++k)
         for(int l = 0; l <= k; ++l)
+        {
+            if(k != l && !qtf_freqs(q_[k].w, q_[l].w)) continue;
             for(int j1 = 0; j1 < nh; ++j1)
                 for(int j2 = 0; j2 < nh; ++j2)
                 {
+                    if(!qtf_heads(j1, j2)) continue;
                     Eigen::VectorXcd T = near_pair(q_[k], q_[l], j1, j2);
                     if(k == l && j1 == j2) T = T.real().cast<cplx>();      // the mean drift (real up to rounding)
                     // exp(i w t), as the database
                     db.qtf_at(k, l, j1, j2) = T.conjugate();
                     db.qtf_at(l, k, j2, j1) = T;
                 }
+        }
 }
 
 }

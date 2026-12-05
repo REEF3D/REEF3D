@@ -54,6 +54,15 @@ incident potential (analytic, finite depth), the second-order body condition of 
 integral of the quadratic forcing out to `qtf_fs <factor> <ds>` (default 4 times the bodies' radius, cells of a sixth
 of the shortest wave), summed with a window over its outer half (validation 46).
 
+`qtf_band <dw>` keeps the difference-frequency QTF of the pairs with |w_k - w_l| <= dw (rad/s) and
+`qtf_heading_band <deg>` the pairs of headings within deg of each other (difference and sum frequency, and the
+second-order potential's part); the other pairs are neither computed nor stored (zero). For slow drift in directional
+seas, with many headings: the slow drift at mu needs |w_k - w_l| up to mu, and in the time domain one frequency step
+more (the QTF is interpolated between the frequencies). Validation 54, a row of 10 VolturnUS-S with 41 headings:
+`qtf_band 0.1` writes 218 MB instead of 753 MB in 283 s instead of 608 s, the slow drift at 0.05 rad/s unchanged; with
+`qtf_heading_band 60` 147 MB, the slow drift within 0.3 % for cos^10 spreading but 8 % low for cos^2 (in broad seas
+the pairs of distant headings count).
+
 `interaction` (several bodies that are translated copies of body 1, not rotated, references translated with them):
 the isolated body is solved once per frequency and the bodies are coupled through cylindrical partial waves
 (Kagemoto & Yue 1986): the diffraction of each incident partial wave and the radiation of each mode give the body's

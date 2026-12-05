@@ -453,6 +453,7 @@ void hydro_db::write(const std::string &file) const
                     {
                         if(!Q.has(j1, j2)) continue;
                         const VecXc &v = qtf_at(k, l, j1, j2);
+                        if(k != l && v.cwiseAbs().maxCoeff() == 0.0) continue;    // pairs left out (qtf_band): zero
                         if(j1 == j2) out<<"qtf "<<k+1<<" "<<l+1<<" "<<j1+1;
                         else if(v.cwiseAbs().maxCoeff() == 0.0) continue;
                         else out<<"qtf2 "<<k+1<<" "<<l+1<<" "<<j1+1<<" "<<j2+1;
