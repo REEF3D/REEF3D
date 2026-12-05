@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_wetdry_island",
+ "ctrl_set": {
+  "A 220": "0",
+  "A 210": "2"
+ },
+ "ctrl_add": [
+  "A 243 1"
+ ],
+ "description": "sflow_2d_wetdry_island hydrostatic (A 220 0) with SSP-RK2 (A 210 2), wetting and drying by the depth alone (A 243 1), no friction; the CPU run of sflow_2d_wetdry_island_hs_rk2_a270_3.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "wetdry",
+  "hydrostatic"
+ ],
+ "covers": [
+  "SFLOW explicit hydrostatic step, A 243 1"
+ ],
+ "architect": "Hans Bihs"
+}

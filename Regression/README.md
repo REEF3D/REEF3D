@@ -992,6 +992,11 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `sflow_2d_wetdry_island_a221_0` | 1 | sflow_2d_wetdry_island with A 221 0: the band of the deep flags is 2 cells in x and y (3 cells in y: pairs 2.7e-2 m apart) |
 | `sflow_2d_wetdry_island_hllc` | 1 | sflow_2d_wetdry_island with the HLLC flux (A 225 2) and A 220 3: tangential and vertical face velocities, next to dry cells |
 | `sflow_2d_wetdry_island_teno` | 1 | sflow_2d_wetdry_island with the TENO5 weights of the reconstruction (A 213 2) |
+| `sflow_2d_wetdry_island_hs` | 1 | sflow_2d_wetdry_island hydrostatic (A 220 0) with SSP-RK3 (A 210 3) and Manning friction (A 218 1): the CPU run of the device cases `*_a270_*` |
+| `sflow_2d_wetdry_island_hs_a270_3` | 1 | sflow_2d_wetdry_island_hs on the reference device in double (A 270 3): the kernels of the SFLOW device path reproduce the CPU step, `same_as` within 1e-10 (needs patch Metal GPU/SFLOW/0001) |
+| `sflow_2d_wetdry_island_hs_a270_2` | 1 | sflow_2d_wetdry_island_hs on the reference device in single precision (A 270 2), the arithmetic of the Metal GPU: `same_as` the CPU run within 1e-5 (needs patch Metal GPU/SFLOW/0001) |
+| `sflow_2d_wetdry_island_hs_rk2` | 1 | sflow_2d_wetdry_island hydrostatic with SSP-RK2 (A 210 2) and wetting and drying by the depth alone (A 243 1): the CPU run of `sflow_2d_wetdry_island_hs_rk2_a270_3` |
+| `sflow_2d_wetdry_island_hs_rk2_a270_3` | 1 | sflow_2d_wetdry_island_hs_rk2 on the reference device in double (A 270 3): SSP-RK2 and A 243 1 on the device, `same_as` within 1e-10 (needs patch Metal GPU/SFLOW/0001) |
 | `sflow_2d_si_wetdry_island` | 1 | sflow_2d_wetdry_island with the semi-implicit step (A 210 11, A 220 3) |
 | `sflow_2d_si_wetdry_island_teno` | 1 | sflow_2d_si_wetdry_island with the TENO5 weights of the reconstruction (A 213 2) |
 | `sflow_2d_channel_one_cell` | 1 | SFLOW explicit: two basins joined by a gap one cell wide in a wall of dry land; the cells of the gap stay wet and the water runs through ('avoid isolated wet cells' dried them: no water passed) |
