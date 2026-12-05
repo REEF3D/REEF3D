@@ -127,10 +127,10 @@ BULK_OUTPUT = ["REEF3D_CFD_VTU", "REEF3D_CFD_6DOF_VTP", "REEF3D_CFD_6DOF_Normals
 
 LEVELS = ["identical", "close", "different", "failed"]
 
-# text outputs of measured quantities (the load maps of the rebalance, G 45, and the times of the pipeline: wall-clock
-# times): not compared
+# text outputs of measured quantities (the load maps of the rebalance, G 45, the times of the pipeline and of the threads:
+# wall-clock times): not compared
 def measured(fn):
-    return fn.endswith("_loadmap.dat") or fn.endswith("_pipeline.dat")
+    return fn.endswith("_loadmap.dat") or fn.endswith("_pipeline.dat") or fn.endswith("_threads.dat")
 
 
 # columns of text outputs that are measured quantities (wall-clock times): left out of the comparison and

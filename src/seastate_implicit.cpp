@@ -423,6 +423,7 @@ void seastate_implicit::sweep_threads(lexer *p, fdm_seastate *e, int q, const se
 {
     const bool idown = (q==1 || q==2);
     const bool jdown = (q==2 || q==3);
+    const auto tset0 = kclk::now();       // Phase 33: the set-up of the sweep
 
     // the whole grid, or (mesh refinement) the interior of a patch
     const int ia = ranged ? ri0 : 0, ja = ranged ? rj0 : 0;
@@ -481,7 +482,8 @@ void seastate_implicit::sweep_threads(lexer *p, fdm_seastate *e, int q, const se
     // upwind neighbours of a cell in the cache of its thread: on the sparse swell spectra the cells took 22 % more time
     // with 2 threads than alone. The thread that finishes a tile goes on with the next tile in j if it is ready
     // Phase 19: pipelined, tiles of tbI x tbJ cells: thin across a rank boundary (pipeline)
-    const int tbs = kba ? 16 : tile_size(ni,nj,nt);
+    // Phase 33 (A 784): the tile size of the threaded sweeps on one rank given
+    const int tbs = kba ? 16 : (p->A784>0 ? p->A784 : tile_size(ni,nj,nt));
     const int tbI = kba ? ktbI : tbs, tbJ = kba ? ktbJ : tbs;
     const int nI = (ni+tbI-1)/tbI, nJ = (nj+tbJ-1)/tbJ, ntile = nI*nJ;
 
@@ -794,6 +796,23 @@ void seastate_implicit::sweep_threads(lexer *p, fdm_seastate *e, int q, const se
 
     const std::function<void(int)> job = work;
     seastate_pool::get().run(nt,job);
+
+    // Phase 33: the threaded sweeps of the whole grid (not the patches of a refinement, which several threads sweep at the
+    // same time)
+    if(!kba && nt>1 && !ranged)
+    {
+    ++tst.sweeps;
+    tst.wall += dsec(kclk::now()-ks0);
+    tst.finish += dsec(ks0-tset0);
+        for(int t=0; t<nt; ++t)
+        {
+        tst.busy += tbusy[t];
+        tst.fill += tfill[t];
+        tst.idle += tidle[t];
+        }
+    ttb = tbs;
+    tnt = nt;
+    }
 
     if(kba)
     {

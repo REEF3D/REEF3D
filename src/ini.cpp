@@ -375,6 +375,7 @@ void control::ini_default()
     A702_fmax=1.0;    // double highest frequency [Hz]
     A703=36;          // int number of directions (full circle)
     A704=16;          // int tile size (cells) of the block-sparse action storage
+    A784=0;           // int the tile size [cells] of the threaded sweeps on one rank (A 798 > 1, Phase 33): 0 automatic (16, halved while the tile graph has less than 3 tiles per thread along its longest chain)
     A705=0.05;        // double minimum water depth of an active (wet) cell [m]
     A706=60.0;        // double time step [s]
     A707=0;           // int iterations per time step (0: 1 nonstationary, 50 stationary)

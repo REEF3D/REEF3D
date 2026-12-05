@@ -840,6 +840,8 @@ void control::ctrlsend()
     dd++;
     ictrl[ii] = A703;
     ii++;
+    ictrl[ii] = A784;
+    ii++;
     ictrl[ii] = A704;
     ii++;
     dctrl[dd] = A705;

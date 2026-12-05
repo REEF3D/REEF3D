@@ -366,6 +366,7 @@ private:
     double t_trans = 0.0;
     long n_trans = 0;
     void pipeline_report(lexer*, ghostcell*);
+    void thread_report(lexer*, ghostcell*);
     std::vector<double> hconv, hperc;       // stationary: the largest change of Hs and the percentage within A 708 per iteration
     double nwin = 0.0, nrun = 0.0;
     int wit = 0;                            // iterations of the open window

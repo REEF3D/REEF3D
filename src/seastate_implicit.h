@@ -358,6 +358,12 @@ public:
     void pipeline_exchange(double s) {kst.exch += s;}
     // Phase 19: the tile size of the pipelined sweeps along i (axis 0) and j (axis 1)
     int pipeline_tile(int axis) const {return axis==0 ? ktbI : ktbJ;}
+    // Phase 33: the same times for the threaded sweeps of the whole grid on one rank (not pipelined): their wall time,
+    // the work of the tiles, the waiting before the first tile and between the tiles (the threads together); the threads
+    // and the tile size of the last sweep
+    const kba_stats &thread_stats() const {return tst;}
+    int thread_tile() const {return ttb;}
+    int thread_used() const {return tnt;}
 
     // Phase 18: the measured work of the cells (the load map G 45 and the rebalance G 46): the time [s] of every solve of a
     // cell is added into w(i,j) (nullptr: not measured)
@@ -420,6 +426,8 @@ private:
                const vector<float> &Nb, const int side[4], bool refraction, bool fshift);
     slice *wfld = nullptr;
     kba_stats kst;                      // Phase 19
+    kba_stats tst;                      // Phase 33
+    int ttb = 0, tnt = 0;
 
     // Phase 29 (A 782): shared with the copies of the solver that work the threads (each cell is written by the thread
     // that solves it)

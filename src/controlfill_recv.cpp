@@ -836,6 +836,8 @@ void control::ctrlrecv()
     dd++;
     A703 = ictrl[ii];
     ii++;
+    A784 = ictrl[ii];
+    ii++;
     A704 = ictrl[ii];
     ii++;
     A705 = dctrl[dd];

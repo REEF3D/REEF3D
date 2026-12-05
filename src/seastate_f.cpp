@@ -208,6 +208,10 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
     if(kba)
     pipeline_report(p,pgc);
 
+    // Phase 33: the time of the threaded sweeps on one rank
+    if(!kba && pgc->globalmax(double(psolv->thread_used()))>1.0)
+    thread_report(p,pgc);
+
     // Phase 29 (A 782): the share of the cell solves that the settled cells saved
     if(active)
     {
@@ -263,6 +267,52 @@ void seastate_f::pipeline_report(lexer *p, ghostcell *pgc)
         const double T = v[0]>0.0 ? v[0] : 1.0;
         cout<<setprecision(3)<<"   "<<r<<"   "<<v[0]<<"   "<<100.0*v[3]/T<<" %   "<<100.0*v[4]/T<<" %   "<<100.0*v[5]/T<<" %   "
             <<100.0*v[6]/T<<" %   "<<100.0*v[7]/T<<" %   "<<100.0*v[8]/T<<" %   "<<100.0*v[9]/T<<" %"<<endl;
+    }
+    cout.precision(pr);
+}
+
+// Phase 33: the time of the threaded sweeps of every rank over the run (seastate_implicit::thread_stats): the run (the
+// time of the steps), in it the transport (the iterations), in that the threaded sweeps of the whole grid (their set-up,
+// the work of the tiles, the waiting of the threads for a tile before the first one and between the tiles, per thread)
+// and what is outside them; on stdout and in REEF3D_SEASTATE_Log/REEF3D_SEASTATE_threads.dat
+void seastate_f::thread_report(lexer *p, ghostcell *pgc)
+{
+    const seastate_implicit::kba_stats &s = psolv->thread_stats();
+    const double nt = std::max(1,psolv->thread_used());
+    const int nv = 11;
+    double mine[nv] = {p->totaltime,t_trans,double(n_trans),double(s.sweeps),s.wall,s.finish,s.busy/nt,s.fill/nt,s.idle/nt,nt,
+                       double(psolv->thread_tile())};
+    std::vector<double> all(size_t(nv)*p->mpi_size,0.0);
+    MPI_Gather(mine,nv,MPI_DOUBLE,all.data(),nv,MPI_DOUBLE,0,reef3d_comm());
+
+    if(p->mpirank!=0)
+    return;
+
+    mkdir("./REEF3D_SEASTATE_Log",0777);
+    ofstream out("./REEF3D_SEASTATE_Log/REEF3D_SEASTATE_threads.dat");
+    out<<"# SEASTATE threaded sweeps (A 798) per rank [s] over the run: the steps, the transport (iterations), their number, the"
+       <<" threaded sweeps of the whole grid, their wall time, their set-up, per thread the work of the tiles, the waiting before"
+       <<" the first tile (fill) and between the tiles; the threads, the tile size"<<endl;
+    out<<"# rank \t run [s] \t transport [s] \t iterations \t sweeps \t sweeps [s] \t set-up \t work \t fill \t idle \t threads \t tile"<<endl;
+    out<<setprecision(6);
+
+    const streamsize pr = cout.precision();
+    cout<<"SEASTATE threads (A 798 "<<int(nt)<<", tiles of "<<psolv->thread_tile()<<" x "<<psolv->thread_tile()
+        <<" cells): per rank the share of the run time"<<endl;
+    cout<<"   rank   run [s]   transport   sweeps   set-up   work   fill   between tiles   start and end of the threads"
+        <<"   in the transport outside the sweeps   efficiency of the sweeps"<<endl;
+    for(int r=0; r<p->mpi_size; ++r)
+    {
+        const double *v = &all[size_t(nv)*r];
+        out<<r;
+        for(int k=0; k<nv; ++k)
+        out<<" \t "<<v[k];
+        out<<"\n";
+        const double T = v[0]>0.0 ? v[0] : 1.0;
+        cout<<setprecision(3)<<"   "<<r<<"   "<<v[0]<<"   "<<100.0*v[1]/T<<" %   "<<100.0*v[4]/T<<" %   "<<100.0*v[5]/T<<" %   "
+            <<100.0*v[6]/T<<" %   "<<100.0*v[7]/T<<" %   "<<100.0*v[8]/T<<" %   "<<100.0*(v[4]-v[6]-v[7]-v[8])/T<<" %   "
+            <<100.0*(v[1]-v[4]-v[5])/T<<" %   "
+            <<100.0*v[6]/(v[4]>0.0 ? v[4] : 1.0)<<" %"<<endl;
     }
     cout.precision(pr);
 }
