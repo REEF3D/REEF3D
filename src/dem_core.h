@@ -89,6 +89,10 @@ public:
 
     // signed distance in body frame (negative inside) and its gradient
     double sdf(const dem_vec &y) const;
+    // the same where only values below cut matter: farther than cut from the box around an STL shape
+    // the distance to that box is returned (not larger than the distance to the shape, not below cut)
+    double sdf_cut(const dem_vec &y, double cut) const;
+    double box_distance(const dem_vec &y) const;
     dem_vec sdf_grad(const dem_vec &y) const;
 
     // support points of curved and meshed shapes: the points of the surface farthest along the direction
@@ -131,7 +135,14 @@ public:
     vector<int> nodeedge;
     vector<dem_vec> edgeend;            // two ends per edge (body frame)
     vector<int> edgenode;               // their nodes (-1: the vertex has no node of its own)
+    vector<int> corners;                // STL: the nodes on corners
+    // STL: flat faces and sharp edges only (the triangles on the two sides of every other edge lie in
+    // one plane), and every vertex on a sharp edge has a node. Then corners and edges carry all contacts
+    // with other particles; a rounded, finely triangulated shape needs its support point
+    bool polyhedron = false;
     vector<int> edgens;                 // intervals per edge
+    dem_vec bblo = dem_vec::Zero(), bbhi = dem_vec::Zero();   // STL: box around the vertices (body frame)
+    double edgehmax = 0.0;              // STL: longest interval of the sharp edges
 
     // volume quadrature (body frame) used for buoyancy: cell centres, weights and the cell size
     // along the body axes
@@ -364,6 +375,8 @@ public:
 
     vector<dem_contact> contacts;
     vector<double> edgephi,nodephi;     // work: level set along an edge and at the nodes (narrow phase)
+    vector<dem_vec> nodey;              // work: nodes in the frame of the other body
+    vector<char> nodeyset;
 
     // helpers for wall/other contact generators
     dem_vec node_world(const dem_body &B, const dem_vec &y) const {return B.x + B.R*y;}

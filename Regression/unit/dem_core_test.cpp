@@ -1058,6 +1058,57 @@ static void test_stl_nodes()
         check(ztop-zmin<5.0e-5 && std::fabs(e.bodies[2].x(2)-ztop)<5.0e-5 && ncmax==2,
               "STL cube lying with an edge across the edges of two fixed cubes: lowest "+str(1000.0*(zmin-ztop),4)+" mm, after 0.2 s "+str(1000.0*(e.bodies[2].x(2)-ztop),4)+" mm from edge on edge (0.05), "+str(ncmax)+" contacts (2)");
     }
+
+    // a shape that is not a polyhedron: the cube with a point 0.5 mm above the middle of one face (four
+    // triangles 0.6 deg from the face, no sharp edges between them). That point has no corner node, and
+    // only the support point holds it: the cube set with it on a fixed cube must not sink in
+    {
+        const std::string tent = "dem_core_test_tent.stl";
+        std::vector<dem_vec> v;
+        for(int k=0; k<8; ++k)
+        v.push_back(dem_vec(k&1 ? 0.05 : -0.05,k&2 ? 0.05 : -0.05,k&4 ? 0.05 : -0.05));
+        v.push_back(dem_vec(0.0,0.0,0.0505));
+        const int f[14][3] = {{0,2,1},{1,2,3},{4,5,8},{5,7,8},{7,6,8},{6,4,8},{0,1,4},{1,5,4},{2,6,3},{3,6,7},{0,4,2},{2,4,6},{1,3,5},{3,7,5}};
+        {
+            std::ofstream o(tent);
+            o<<std::setprecision(17)<<"solid tent\n";
+            for(auto &t : f)
+            {
+                o<<"facet normal 0 0 0\nouter loop\n";
+                for(int k=0; k<3; ++k) o<<"vertex "<<v[t[k]](0)<<" "<<v[t[k]](1)<<" "<<v[t[k]](2)<<"\n";
+                o<<"endloop\nendfacet\n";
+            }
+            o<<"endsolid tent\n";
+        }
+        dem_core e;
+        material(e,2650.0,0.5,0.0);
+        int sc = add_shape(e,S);
+        dem_shape T;
+        T.build_mesh(tent,1.0,24);
+        std::remove(tent.c_str());
+        int st = add_shape(e,T);
+        dem_body &F2 = add(e,sc,dem_vec(0.0,0.0,0.05));
+        F2.fixed = true;
+        dem_mat R; R = Eigen::AngleAxisd(M_PI,dem_vec::UnitX());
+        R = R*e.shapes[st].frame;
+        int low = 0;
+        for(size_t k=0; k<e.shapes[st].vert.size(); ++k)
+        if((R*e.shapes[st].vert[k])(2) < (R*e.shapes[st].vert[low])(2))
+        low = int(k);
+        dem_vec ylow = R*e.shapes[st].vert[low];
+        dem_body &U = add(e,st,dem_vec(-ylow(0),-ylow(1),0.1+1.0e-4-ylow(2)));
+        U.q = dem_quat(R);
+        e.initialize();
+        double worst = 0.0;
+        for(int n=0; n<300; ++n)
+        {
+            e.step(1.0e-3,nullptr);
+            const dem_body &B = e.bodies[1];
+            worst = std::max(worst,-e.shapes[sc].sdf(B.x + B.q.toRotationMatrix()*e.shapes[st].vert[low] - dem_vec(0.0,0.0,0.05)));
+        }
+        check(c.shapes[s].polyhedron && !e.shapes[st].polyhedron && worst<5.0e-5,
+              "cube: a polyhedron, the cube with the low point on a face: not one; set on that point on a fixed cube it goes in "+str(1000.0*worst,3)+" mm (0.05)");
+    }
 }
 
 static void test_broad_phase()

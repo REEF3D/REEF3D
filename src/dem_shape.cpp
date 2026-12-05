@@ -449,6 +449,9 @@ void dem_shape::build_sdf_grid(int res, double pad)
     dem_vec lo = vert[0], hi = vert[0];
     for(auto &v : vert) {lo = lo.cwiseMin(v); hi = hi.cwiseMax(v);}
 
+    bblo = lo;
+    bbhi = hi;
+
     res = std::max(res,8);
     gdx = (hi-lo).maxCoeff()/double(res);
 
@@ -485,6 +488,23 @@ void dem_shape::build_sdf_grid(int res, double pad)
         double d = mesh_distance(y,w);
         sdfval[(size_t(k)*gn[1] + j)*gn[0] + i] = float(w>0.5 ? -d : d);
     }
+}
+
+double dem_shape::box_distance(const dem_vec &y) const
+{
+    dem_vec d = (bblo-y).cwiseMax(y-bbhi).cwiseMax(0.0);
+    return d.norm();
+}
+
+double dem_shape::sdf_cut(const dem_vec &y, double cut) const
+{
+    if(type==DEM_MESH)
+    {
+        double d = box_distance(y);
+        if(d>=cut)
+        return d;
+    }
+    return sdf(y);
 }
 
 double dem_shape::sdf_grid(const dem_vec &y) const
@@ -705,6 +725,9 @@ void dem_shape::make_nodes(double spacing)
     nodeside.clear();
     nodeedge.clear();
     edgeend.clear();
+    edgehmax = 0.0;
+    corners.clear();
+    polyhedron = false;
     edgenode.clear();
     edgens.clear();
 
@@ -825,6 +848,7 @@ void dem_shape::make_nodes(double spacing)
             edgenode.push_back(vnode[ed.first.first]);
             edgenode.push_back(vnode[ed.first.second]);
             edgens.push_back(std::max(ns,2));
+            edgehmax = std::max(edgehmax,(b-a).norm()/double(edgens.back()));
         }
         for(int s=1; s<ns; ++s)
         addnode(a + (b-a)*double(s)/double(ns),kind,edge);
@@ -839,6 +863,18 @@ void dem_shape::make_nodes(double spacing)
         for(int s2=1; s1+s2<ns; ++s2)
         addnode(a + (b-a)*double(s1)/ns + (c-a)*double(s2)/ns,4);
     }
+
+    for(size_t q=0; q<nodes.size(); ++q)
+    if(nodeside[q]==0)
+    corners.push_back(int(q));
+
+    polyhedron = true;
+    for(auto &ed : edges)
+    if(!sharp(ed.second) && ed.second[0].dot(ed.second[1])<1.0-1.0e-9)
+    polyhedron = false;
+    for(size_t v=0; v<vert.size(); ++v)
+    if(vsharp[v] && vnode[v]<0)
+    polyhedron = false;
 }
 
 void dem_shape::make_quadrature(int n)
