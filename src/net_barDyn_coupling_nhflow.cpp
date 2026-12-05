@@ -50,6 +50,29 @@ void net_barDyn::coupling_dlm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 
 
+    //- X 327 1: the force on the fluid is the reaction of the hydrodynamic force on the knots (the drag and lift of
+    //  their screens, the knots and the sinkers, net_barDyn::dragForce), the mean over the sub-steps of the last step,
+    //  at the knots (w/o density, as below; the same on all ranks, no sum). With X 327 0 a second screen model on
+    //  the triangles of the net, with the solidity of the undeformed net and the fluid velocity of the stage: its force
+    //  was not that on the net (validation 41: 24.6 kN on the net, a wake as of much less).
+    if (p->X327 == 1)
+    {
+        const int k0 = nfK[0][0];      // the inner knots (those with a hydrodynamic force, dragForce)
+        
+        lagrangePoints.resize(nK - k0);
+        lagrangeForces.resize(nK - k0);
+        
+        for (int knotI = k0; knotI < nK; knotI++)
+        {
+            const double rho = coupledField[knotI][3] > 0.0 ? coupledField[knotI][3] : p->W1;
+            
+            lagrangePoints[knotI - k0] = x_.row(knotI);
+            lagrangeForces[knotI - k0] = hydroMean_.row(knotI)/rho;
+        }
+        
+        return;
+    }
+
     //- Triangulate net
     triangulation(p,pgc);
     

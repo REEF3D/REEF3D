@@ -5021,6 +5021,12 @@ void control::read_control(lexer* p)
                 case  330: control>>X330;
                          clear(c,numint);
                          break;
+                case  326: control>>X326;
+                         clear(c,numint);
+                         break;
+                case  327: control>>X327;
+                         clear(c,numint);
+                         break;
                 case  340: control>>X340;
                          clear(c,numint);
                          break;

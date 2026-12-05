@@ -41,8 +41,10 @@ void net_barDyn::getForces(lexer *p)
     // Add inertia 
     inertiaForce(p);
     
-    // Add drag
+    // Add drag; its share of the knots' forces is the hydrodynamic force on them (hydro_)
+    hydro_ = forces_knot;
     dragForce(p);  
+    hydro_ = forces_knot - hydro_;
 
     // Relax forces
     forces_knot.col(0) -= xdot_.col(0)*p->X325_relX;
@@ -233,8 +235,12 @@ Eigen::Vector3d net_barDyn::screenForce(lexer *p, const double& rho, const Vecto
     }
 
     // a sheared panel has less area for the same twine: its solidity rises; held below 0.9, where the screen model
-    // (1 - Sn)^2 in the drag coefficient) ends
-    Sn = std::min(Sn, 0.9);
+    // (1 - Sn)^2 in the drag coefficient) ends.  X 326 1: held at 0.45, where the drag coefficient of the screen
+    // face-on reaches that of a solid plate (cd_circ Sn (2 - Sn)/(2 (1 - Sn)^2) = 1.15 cd_circ). Above, the drag of
+    // a folding mesh grew without bound as its area shrank (4.6 times that of the undeformed mesh as a model cage
+    // at 0.52 m/s folded its meshes to a third of their area, 37 times on a cage of 12 m swept flat at 1 m/s); the
+    // drag folded the meshes further, and the knots' explicit drag failed within one sub-step.
+    Sn = std::min(Sn, (p->X326 == 1) ? 0.45 : 0.9);
 
 
     //- Angle between velocity and normal vector

@@ -3819,6 +3819,10 @@ void control::ctrlsend()
     dd++;
     ictrl[ii] = X324;
     ii++;
+    ictrl[ii] = X326;
+    ii++;
+    ictrl[ii] = X327;
+    ii++;
     ictrl[ii] = X330;
     ii++;
     ictrl[ii] = X340;

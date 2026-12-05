@@ -836,6 +836,7 @@ public:
     double *X321_Sn,*X321_d,*X321_lambda,*X321_dk,*X321_rho,*X321_nd,*X321_nl;
     double *X322_D,*X322_L,*X322_x0,*X322_y0,*X322_z0,*X322_phi,*X322_theta,*X322_psi;
     int X324;
+    int X326, X327;
     int X330;
     int X340;
     int X350;

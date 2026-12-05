@@ -48,6 +48,11 @@ void net_barDyn::initialize_cfd(lexer *p, fdm *a, ghostcell *pgc)
         buildNet_wall(p);    
     } 
 
+    //- The stiffness of the bars, the knots' hydrodynamic forces
+    twineStiffness(p);
+    hydro_ = MatrixXd::Zero(nK,3);
+    hydroMean_ = MatrixXd::Zero(nK,3);
+
     //- Initialise old variables   
     xnn_ = x_;    
     xn_ = x_;
@@ -110,6 +115,11 @@ void net_barDyn::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         zend[qn]   =  1.0e20;
     }
 
+    //- The stiffness of the bars, the knots' hydrodynamic forces
+    twineStiffness(p);
+    hydro_ = MatrixXd::Zero(nK,3);
+    hydroMean_ = MatrixXd::Zero(nK,3);
+
     //- Initialise old variables   
     xnn_ = x_;    
     xn_ = x_;
@@ -139,4 +149,42 @@ void net_barDyn::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     //- Update porous zone
     coupling_dlm_nhflow(p,d,pgc);
+}
+
+
+// X 326 1: a bar of the net stands for the twines of its share of the meshes, n = A_mesh/(l0 l_c) (A_mesh the mean area
+// of a mesh at the start, l0 the length of the bar, l_c the length of a twine, X 321 lambda): along the height of a
+// cylinder ad/l_c twines side by side, around it al/l_c. Its elastic law is that of one twine times n (it was that of
+// one twine: a bar of 50 twines then stretched as one, 8.5 % under 900 kg of sinkers in water)
+void net_barDyn::twineStiffness(lexer *p)
+{
+    C1b_ = VectorXd::Constant(nf, C1_);
+    C2b_ = VectorXd::Constant(nf, C2_);
+
+    if (p->X326 != 1 || meshID.size() == 0 || l_c <= 0.0)
+    return;
+
+    double A = 0.0;
+    for (size_t m = 0; m < meshID.size(); m++)
+    {
+        // the corners: the left bar (0 top, 1 bottom) and the right bar (2 top, 3 bottom); the diagonals 0-3 and 1-2
+        const Vector3d d1 = x0_.row(meshID[m][3]) - x0_.row(meshID[m][0]);
+        const Vector3d d2 = x0_.row(meshID[m][2]) - x0_.row(meshID[m][1]);
+        A += 0.5*d1.cross(d2).norm();
+    }
+    A /= double(meshID.size());
+
+    double nmin = 1.0e20, nmax = 0.0;
+    for (int b = 0; b < nf; b++)
+    {
+        const double lb = (x0_.row(Ni[b]) - x0_.row(Pi[b])).norm();
+        const double n = (lb > 1.0e-12) ? std::max(1.0, A/(lb*l_c)) : 1.0;
+        C1b_(b) = n*C1_;
+        C2b_(b) = n*C2_;
+        nmin = std::min(nmin, n);
+        nmax = std::max(nmax, n);
+    }
+
+    if (p->mpirank==0)
+    cout<<"dynamic net "<<nNet<<": the bars stand for "<<nmin<<" to "<<nmax<<" twines (X 326 1)"<<endl;
 }

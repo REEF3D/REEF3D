@@ -136,6 +136,15 @@ private:
 	
 	// Material constants
 	double EA, w, rho_c, l_c, d_c, kappa, C1_, C2_;
+    // the elastic law of each bar, T = C1b eps + C2b eps^2: that of one twine (C1_, C2_) times the twines the bar stands
+    // for (X 326 1), or of one twine (X 326 0)
+    VectorXd C1b_, C2b_;
+    void twineStiffness(lexer*);
+    double constraintError();
+    // the hydrodynamic force on each knot (drag and lift of its screens, the knot, the sinker) of the last sub-step and
+    // its mean over the sub-steps of the last fluid step: its reaction is the force on the fluid (X 327 1)
+    MatrixXd hydro_, hydroMean_;
+    bool hydroInit_ = false;    // hydro_ holds the drag of a sub-step (the sub-step limit of X 326 1)
 	
 	// Mesh
 	double origin_x, origin_y, origin_z, phi, theta, psi;

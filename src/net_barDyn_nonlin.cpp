@@ -75,6 +75,13 @@ void net_barDyn::fillNonLinSystem(lexer *p, ghostcell *pgc)
         A_ij << 0.0, 0.0, 0.0;
         if (mass_i > 0.0) A_ij -= F_i/mass_i;   
         if (mass_j > 0.0) A_ij += F_j/mass_j;
+        // X 326 1: the prescribed acceleration of a knot without mass (the floater) as in fillNonLinRhs, so that the
+        // Jacobian is that of the function it solves for
+        if (p->X326 == 1)
+        {
+            if (mass_i <= 0.0) A_ij -= xdotdot_.row(ownerKnot);
+            if (mass_j <= 0.0) A_ij += xdotdot_.row(neighKnot);
+        }
         
  
         // Length of original bar vector
@@ -193,12 +200,12 @@ void net_barDyn::fillNonLinSystem(lexer *p, ghostcell *pgc)
         } 
         
         A_(barI,barI) = 
-            2.0*bracket.dot(contrib) - pow(coeffs_(0), 4.0)*pow(l0_ij, 2.0)/C2_
+            2.0*bracket.dot(contrib) - pow(coeffs_(0), 4.0)*pow(l0_ij, 2.0)/C2b_(barI)
             *
             (
-                (-C1_ + 2.0*C2_ + sqrt(C1_*C1_ + 4.0*C2_*T_(barI)))
+                (-C1b_(barI) + 2.0*C2b_(barI) + sqrt(C1b_(barI)*C1b_(barI) + 4.0*C2b_(barI)*T_(barI)))
                 /
-                (sqrt(C1_*C1_ + 4.0*C2_*T_(barI)))
+                (sqrt(C1b_(barI)*C1b_(barI) + 4.0*C2b_(barI)*T_(barI)))
             );
     
  
@@ -430,7 +437,7 @@ void net_barDyn::fillNonLinRhs(lexer *p, ghostcell *pgc)
         
         B_(barI) = 
             FbarI.dot(FbarI) 
-            - pow(coeffs_(0), 4.0)*l0_ij*l0_ij/(4.0*C2_*C2_)
-            *pow((-C1_ + 2.0*C2_ + sqrt(C1_*C1_ + 4.0*C2_*T_(barI))), 2.0);     
+            - pow(coeffs_(0), 4.0)*l0_ij*l0_ij/(4.0*C2b_(barI)*C2b_(barI))
+            *pow((-C1b_(barI) + 2.0*C2b_(barI) + sqrt(C1b_(barI)*C1b_(barI) + 4.0*C2b_(barI)*T_(barI))), 2.0);     
     }    
 }
