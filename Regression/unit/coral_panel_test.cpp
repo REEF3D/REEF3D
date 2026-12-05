@@ -801,6 +801,43 @@ static void test_qtf_storage()
           fmt("QTF per heading pair: 1 of %.0f pairs stored, zero for the others, kept in the database file (%.1e)", 36.0*36.0, e));
 }
 
+// interaction of identical bodies (partial waves) against the direct solution of all bodies: two truncated cylinders,
+// free, 8 radii apart, depth 5 m
+static void test_interaction()
+{
+    const double L = 8.0;
+    panel_mesh one = panel_mesh::cylinder(1.0, 1.0, 16, 4, 2, true);
+    panel_mesh m; m.append(one, 0); m.append(one, 1, 1.0, 0.0, Vec3(L, 0.3*L, 0.0));
+    m.add_lid();
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.depth = 5.0;
+    o.w = {1.5, 2.2}; o.beta = {0.0, 0.5};
+    o.ref = {Vec3(0, 0, 0), Vec3(L, 0.3*L, 0)};
+    const double ms = 1000.0*M_PI, Ix = ms*(3.0 + 1.0)/12.0, Iz = 0.5*ms;
+    o.mass = {ms, ms}; o.cog = {Vec3(0, 0, -0.6), Vec3(L, 0.3*L, -0.6)};
+    o.inertia = {Vec3(Ix, Ix, Iz).asDiagonal(), Vec3(Ix, Ix, Iz).asDiagonal()};
+    o.drift = 2; o.drift_method = 1; o.qtf = true;
+    hydro_db a, b;
+    {panel_solver s(m, o); a = s.solve();}
+    o.interaction = true;
+    {panel_solver s(m, o); b = s.solve();}
+    double eA = 0.0, eB = 0.0, eX = 0.0, eD = 0.0, eQ = 0.0, nQ = 0.0;
+    for(int k = 0; k < 2; ++k)
+    {
+        eA = std::max(eA, (a.A[k] - b.A[k]).norm()/a.A[k].norm());
+        eB = std::max(eB, (a.B[k] - b.B[k]).norm()/a.B[k].norm());
+        for(int j = 0; j < 2; ++j)
+        {
+            eX = std::max(eX, (a.X[k][j] - b.X[k][j]).norm()/a.X[k][j].norm());
+            eD = std::max(eD, (a.D[k][j] - b.D[k][j]).norm()/a.D[k][j].norm());
+            for(int l = 0; l < 2; ++l) {eQ += (a.qtf_at(k, l, j) - b.qtf_at(k, l, j)).squaredNorm(); nQ += a.qtf_at(k, l, j).squaredNorm();}
+        }
+    }
+    eQ = std::sqrt(eQ/nQ);
+    check(eA < 5e-3 && eB < 5e-3 && eX < 5e-3 && eD < 2e-2 && eQ < 2e-2,
+          fmt("interaction (partial waves) against the direct solution, two cylinders: A %.1e, B %.1e, X %.1e, drift %.1e, QTF", eA, eB, eX, eD)
+          + fmt(" %.1e", eQ));
+}
+
 // WAMIT .12d: the diagonal of the difference-frequency QTF read as the mean drift, interpolated onto the frequencies of .1
 static void test_wamit_12d()
 {
@@ -852,6 +889,7 @@ int main()
     test_sum_current();
     test_fs_far();
     test_qtf_storage();
+    test_interaction();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
