@@ -90,6 +90,10 @@ public:
     slice4 zbf,blZb,zbt;
     int zbf_ini=0, zbl_ok=0;
     double zbl(sediment_fdm*, int, int);
+    // change of the layer bed level by the sand slide (Q 75) since the bed levels were computed from the parcels
+    // (topo_update, once per fluid step), per column: a sub-step sees the bed after the slides of the sub-steps before
+    std::vector<double> bl_dz;
+    int bl_dz_nx=0, bl_dz_ny=0;
 
     void timestep(lexer*, ghostcell*);
 

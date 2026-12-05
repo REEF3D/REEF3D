@@ -125,6 +125,23 @@ void wsfline_core::write_rows(lexer *p, ghostcell *pgc, ofstream &wsfout, int pr
 
 void wsfline_core::sort(double *a, double *b, int *c, int left, int right)
 {
+    // the points arrive along the line already in order on one rank (the cells of a row): the quicksort with the last
+    // point as pivot took n^2/2 comparisons there (a 1D line of 1580 points written every 0.025 s: 6.5 % of a 2-layer
+    // NHFLOW run). A strictly increasing range is left as it is, which is what the quicksort does with it
+    bool sorted = true;
+    for(int n=left; n<right; ++n)
+    if(!(a[n]<a[n+1]))
+    {
+    sorted = false;
+    break;
+    }
+
+    if(!sorted)
+    sort_qs(a,b,c,left,right);
+}
+
+void wsfline_core::sort_qs(double *a, double *b, int *c, int left, int right)
+{
   if (left < right)
   {
     double pivot = a[right];
@@ -155,8 +172,8 @@ void wsfline_core::sort(double *a, double *b, int *c, int left, int right)
       }
     } while (l <= r);
 
-    sort(a,b,c, left, r);
-    sort(a,b,c, l, right);
+    sort_qs(a,b,c, left, r);
+    sort_qs(a,b,c, l, right);
   }
 }
 

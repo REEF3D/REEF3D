@@ -391,6 +391,17 @@ void CPM::bedload_slide(lexer *p, fdm *a, sediment_fdm *s)
     const int nj = p->knoy;
     const double vpar = P.ParcelFactor*Vp;
     
+    // the bed levels of the columns are computed from the parcels once per fluid step (topo_update), the slide runs
+    // in every sub-step: the moves of the earlier sub-steps are kept in bl_dz (without them the same excess slope
+    // was relaxed again in every sub-step, and the slide moved more grains the more sub-steps a fluid step had:
+    // pipeline mound 16, 20 and 24 mm with 10, 5 and 3 sub-steps, validation 61)
+    if(bl_dz_nx!=p->knox || bl_dz_ny!=nj)
+    {
+        bl_dz_nx = p->knox;
+        bl_dz_ny = nj;
+        bl_dz.assign(size_t(p->knox)*nj, 0.0);
+    }
+    
     // bed level of the columns (updated by the moves) and the bed grains of each column, top first
     const size_t ncol = size_t(p->knox)*nj;
     std::vector<double> zc(ncol);
@@ -514,6 +525,10 @@ void CPM::bedload_slide(lexer *p, fdm *a, sediment_fdm *s)
             zh -= 0.375*(vpar*P.Wt[q])/(theta_0*Ah);
             zl += 0.375*(vpar*P.Wt[q])/(theta_0*Al);
             ++bl_nslide;
+            
+            // the raw levels for the next sub-steps of this fluid step
+            bl_dz[ch] -= (vpar*P.Wt[q])/(theta_0*Ah);
+            bl_dz[size_t(il)*nj + jl] += (vpar*P.Wt[q])/(theta_0*Al);
         }
     };
     
@@ -1117,5 +1132,7 @@ bool CPM::bedload_rest(lexer *p, fdm *a, int q)
 // bed level of a column for the layer: the actual level from the parcels (the fluid sees it relaxed in time, Q 63)
 double CPM::zbl(sediment_fdm *s, int ic, int jc)
 {
-    return zbl_ok ? blZb(ic,jc) : s->bedzh(ic,jc);
+    const double dz = (ic>=0 && ic<bl_dz_nx && jc>=0 && jc<bl_dz_ny) ? bl_dz[size_t(ic)*bl_dz_ny + jc] : 0.0;
+    
+    return (zbl_ok ? blZb(ic,jc) : s->bedzh(ic,jc)) + dz;
 }
