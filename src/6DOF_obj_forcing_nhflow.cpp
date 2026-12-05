@@ -536,6 +536,18 @@ void sixdof_obj_nhflow::forcing_kernel_fraction(lexer *p, fdm_nhf *d, ghostcell 
         
         target_velocity(p,wavemaker,uf,vf,wf);
         
+        // a cut cell with up to 3/4 of its volume in the body: the water in it slips along the hull. Its target is the
+        // velocity of the body plus the tangential velocity of the water relative to the body, from the neighbour cell
+        // on the water side along the normal. Forced to the velocity of the body alone (no slip), the cut cells
+        // dragged the water along a curved hull with the body: below the keel of a semicircle in forced heave the
+        // acceleration of the water was 13 % above Frank's potential flow (now 6.5 %), the heave added mass of the
+        // KVLCC2-like hull 12 % above strip theory (now 4 %). The cells beyond 3/4 keep the full forcing without
+        // slip: with slip in all cut cells (full or half), or with a weaker forcing of the cells beyond 0.65, 0.7 or
+        // 0.8 of the volume, the hull in the current of the ship frame formed jets of up to 17 m/s in the cut cells
+        // within the first second. Ship Hydrodynamics validations 59 and 60.
+        if(kap<0.75 && !wavemaker)
+        slip_velocity(p,U,V,W,ex,ey,ez,uf,vf,wf);
+        
         const double du = uf - U[IJK];
         const double dv = vf - V[IJK];
         const double dw = wf - W[IJK];
@@ -626,6 +638,43 @@ void sixdof_obj_nhflow::forcing_kernel_fraction(lexer *p, fdm_nhf *d, ghostcell 
     pgc->start4V(p,d->FBUX,1);
     pgc->start4V(p,d->FBUY,1);
     pgc->start4V(p,d->FBWZ,1);
+}
+
+// X 15 11: add the tangential velocity of the water relative to the body to the target (uf,vf,wf) of the cut cell
+// (i,j,k), from the neighbour cell on the water side along the normal e (into the body); no change if that neighbour
+// lies outside the layers or in a dry column
+void sixdof_obj_nhflow::slip_velocity(lexer *p, double *U, double *V, double *W, double ex, double ey, double ez,
+                                      double &uf, double &vf, double &wf)
+{
+    const int di = -(int)lround(ex);
+    const int dj = p->j_dir==1 ? -(int)lround(ey) : 0;
+    const int dk = -(int)lround(ez);
+    
+    if(k+dk<0 || k+dk>=p->knoz)
+    return;
+    
+    const int i0 = i, j0 = j, k0 = k;
+    
+    i = i0+di;
+    j = j0+dj;
+    k = k0+dk;
+    
+    const bool wet = p->wet[IJ]==1;
+    const double un = U[IJK], vn = V[IJK], wn = W[IJK];
+    
+    i = i0;
+    j = j0;
+    k = k0;
+    
+    if(!wet)
+    return;
+    
+    const double rx = un - uf, ry = vn - vf, rz = wn - wf;
+    const double rn = rx*ex + ry*ey + rz*ez;
+    
+    uf += rx - rn*ex;
+    vf += ry - rn*ey;
+    wf += rz - rn*ez;
 }
 
 double sixdof_obj_nhflow::linkfraction_nhflow(double fa, double fb, double ba, double bb, double w, double bmin)

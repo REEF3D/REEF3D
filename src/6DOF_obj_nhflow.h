@@ -70,6 +70,7 @@ public:
     // X 15 11: direct forcing with cell and face fractions, the body in the projection (6DOF_obj_forcing_nhflow.cpp)
     void forcing_kernel_fraction(lexer*, fdm_nhf*, ghostcell*, double*, double*, double*, double*, double*, double*, slice&, int, bool);
     double cellfraction_nhflow(lexer*, fdm_nhf*, slice&, double&, double&, double&);
+    void slip_velocity(lexer*, double*, double*, double*, double, double, double, double&, double&, double&);
     double linkfraction_nhflow(double, double, double, double, double, double);
     double *FNX=nullptr,*FNY=nullptr,*FNZ=nullptr;     // unit normal of the hull at the cells (X 15 11)
     void fraction_ini(lexer*, fdm_nhf*);
