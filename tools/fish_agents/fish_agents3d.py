@@ -65,6 +65,14 @@
 #         are counted (welfare_metrics: the time on the net, the contacts per fish and hour).
 #    "body": {"C_glide": 0.13}   (optional): the glide with the tail still by a drag law, dU/dt = -C_glide U^2/L,
 #         instead of tau_coast (a real salmon at Re 5e5: C_f 0.0066 on a wetted area 0.47 L^2, about 0.13)
+#    "forces": {"file": "fish_forces.dat", "t0": 2700, "t1": 4500, "rep": 105, "alpha": 4.0, "C": 0.13,
+#               "mass": 2.5, "every": 10, "dx": 0.1}   (optional): the forces of the fish on the water, averaged over
+#         t0-t1, for REEF3D (X 340, fish_forces.dat): each agent stands for rep fish (the stocking density);
+#         per fish the drag on its body, alpha C m U^2/L while it beats (alpha: the active over the passive drag)
+#         and C m U^2/L while it glides, pushes the water along its heading at the body, and its thrust, the drag
+#         plus m dU/dt while it beats, pushes it back at the tail (the two cancel in steady swimming); a fish held
+#         by the net passes the drag of the current on it, and its thrust, to the water as a sink at its body. The
+#         points are merged on a grid of dx; m from "physiology" W, else "mass"
 #    with "physiology" the cost of swimming is that of the gait: the demand at the speed the gait would hold,
 #         s f a L (no faster than the fish can swim), and SMR with the tail still (a glide, a brake)
 # Output: the tracks (t id x y z heading_deg U f a b mode) every out_dt, with "physiology" also (stage F MO2 U_crit
@@ -383,6 +391,56 @@ def gait_override(f, k, t, st, cur, body, L):
     f.second = None
 
 
+def add_forces(fish, fc, facc, fsum, cur, body, L, dts):
+    """one sample of the forces of the fish on the water (see "forces" in the header)"""
+    m, C, al, dx = fc["mass"], fc["C"], fc["alpha"], fc["dx"]
+    key = lambda x, y, z: (round(x / dx), round(y / dx), round(z / dx))
+    def put(x, y, z, Fx, Fy):
+        k = key(x, y, z)
+        v = facc.get(k)
+        if v is None:
+            facc[k] = [Fx, Fy]
+        else:
+            v[0] += Fx; v[1] += Fy
+    for k_, f in enumerate(fish):
+        ex, ey = math.cos(f.h), math.sin(f.h)
+        beat = f.g["a"][0] >= 0.5
+        Uw = f.Uw
+        acc = (Uw - f.Uw_prev) / dts
+        f.Uw_prev = Uw
+        D = (al if beat else 1.0) * C * m * Uw * Uw / L
+        T = max(0.0, D + m * acc) if beat else 0.0
+        if f.on_net:
+            ux, uy = float(cur[0][k_]), float(cur[1][k_])
+            uc = math.hypot(ux, uy)
+            Dn = (al if beat else 1.0) * C * m * uc / L
+            Fx, Fy = -Dn * ux - T * ex, -Dn * uy - T * ey
+            put(f.x, f.y, f.z, Fx, Fy)
+            fsum[2] += math.hypot(Fx, Fy)
+        else:
+            put(f.x, f.y, f.z, D * ex, D * ey)
+            put(f.x - 0.5 * L * ex, f.y - 0.5 * L * ey, f.z, -T * ex, -T * ey)
+            fsum[0] += D; fsum[1] += T
+
+
+def write_forces(fc, facc, fsum, fn):
+    """fish_forces.dat for REEF3D (X 340): the mean over the samples, times the fish per agent"""
+    r, dx = fc["rep"], fc["dx"]
+    tot = np.zeros(2)
+    with open(fc["file"], "w") as fo:
+        fo.write("# the forces of the fish on the water [N] (fish_agents3d.py, \"forces\"): the mean over t %g-%g s, %d samples,"
+                 " %g fish per agent\n# the mean per sample over the agents: drag %.4g N, thrust %.4g N, held by the net %.4g N"
+                 " (times rep)\n# x y z fx fy fz\n" % (fc["t0"], fc["t1"], fn, r, fsum[0] / fn, fsum[1] / fn, fsum[2] / fn))
+        for (i, j, k), (Fx, Fy) in sorted(facc.items()):
+            Fx, Fy = r * Fx / fn, r * Fy / fn
+            if abs(Fx) + abs(Fy) < 1e-9:
+                continue
+            tot += (Fx, Fy)
+            fo.write("%.3f %.3f %.3f %.6g %.6g 0\n" % (i * dx, j * dx, k * dx, Fx, Fy))
+    print("fish forces: %d points, the total %.4g %.4g N; drag %.4g, thrust %.4g, held %.4g N (all fish)" % (
+          len(facc), tot[0], tot[1], r * fsum[0] / fn, r * fsum[1] / fn, r * fsum[2] / fn))
+
+
 def welfare_metrics(rows, t0=0.0, net=None, fish=None):
     """with "physiology": per fish the share of the time above 60 and 80 % of its U_crit (the speed through the
     water), the shares of the fish in each stage over time, the fish exhausted at least once; with the net, the share
@@ -483,6 +541,14 @@ def run(case):
     for f in fish:
         f.Uw = 0.0
     cur = None
+    fc = case.get("forces")
+    if fc is not None:
+        fc = dict({"rep": 1.0, "alpha": 4.0, "C": body.get("C_glide", 0.0) or 0.13, "every": 10, "dx": 0.1,
+                   "mass": float(case.get("physiology", {}).get("W", 0.0)) / 1000.0 or 1.0}, **fc)
+        facc, fn, fsum = {}, 0, np.zeros(3)                 # the points, the samples, (drag, thrust, net held)
+        for f in fish:
+            f.Uw_prev = 0.0
+    step = 0
     while t < T - 1e-9:
         if school is not None:
             school_step(fish, school, dt)
@@ -560,6 +626,14 @@ def run(case):
                 P += (w[:, :, None] * D).sum(axis=1)
                 for k, f in enumerate(fish):
                     f.x, f.y, f.z = P[k]
+        step += 1
+        if fc is not None and step % fc["every"] == 0:
+            if fc["t0"] <= t <= fc["t1"]:
+                add_forces(fish, fc, facc, fsum, cur, body, L, dt * fc["every"])
+                fn += 1
+            else:
+                for f in fish:
+                    f.Uw_prev = f.Uw
         if ph is not None:
             phst = ph.step(np.array([f.Uc for f in fish]), dt)
             if stg is not None:
@@ -591,6 +665,8 @@ def run(case):
                           float(math.hypot(cur[0][k], cur[1][k])) if cur is not None else 0.0)
                 rows.append(r)
             t_out += out_dt
+    if fc is not None and fn > 0:
+        write_forces(fc, facc, fsum, fn)
     return fish, rows
 
 

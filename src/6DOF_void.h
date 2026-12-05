@@ -35,6 +35,7 @@ class fdm_nhf;
 class ghostcell;
 class mooring;
 class net_interface;
+class fish_forcing;
 
 using namespace std;
 
@@ -82,6 +83,7 @@ public:
     
 private:
     net_interface *pnetinter;
+    fish_forcing *pfish;           // X 340: the forces of a school of fish
     
     Eigen::Matrix3d quatRotMat;
 

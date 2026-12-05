@@ -5009,6 +5009,9 @@ void control::read_control(lexer* p)
                 case  330: control>>X330;
                          clear(c,numint);
                          break;
+                case  340: control>>X340;
+                         clear(c,numint);
+                         break;
                 case  350: control>>X350;
                          clear(c,numint);
                          break;

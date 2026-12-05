@@ -1845,6 +1845,7 @@ void control::ini_default()
     X325_dt=0.001;   // double dynamic net time step
     X324=0;     // int number of nets
     X330=0;     // int impermeable membranes, geometry in membrane.dat
+    X340=0;     // int the forces of a school of fish on the water, from fish_forces.dat
     X350=0;     // int ship module, parameters in ship.dat
 	X325_relX=X325_relY=X325_relZ=0.0; // double dynamic net relaxation factors: linear damping -rel*xdot [N s/m] of every knot (0: off; was 0.01, which damped light nets in waves)
 	X400=0;         // sflow external pressure term

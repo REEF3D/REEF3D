@@ -1260,6 +1260,7 @@
           <File Name="net_barDyn.h"/>
           <File Name="net_void.h"/>
           <File Name="net.h"/>
+          <File Name="fish_forcing.h"/>
         </VirtualDirectory>
         <File Name="6DOF.h"/>
         <File Name="6DOF_void.h"/>
@@ -3115,6 +3116,7 @@
           <File Name="net_interface_ini_nhflow.cpp"/>
           <File Name="net_interface_ini_cfd.cpp"/>
           <File Name="net_interface_dlm_kernel.cpp"/>
+          <File Name="fish_forcing.cpp"/>
           <File Name="net_interface.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="External Motion">

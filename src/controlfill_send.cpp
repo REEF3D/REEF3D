@@ -3807,6 +3807,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = X330;
     ii++;
+    ictrl[ii] = X340;
+    ii++;
     ictrl[ii] = X350;
     ii++;
     dctrl[dd] = X325_dt;
