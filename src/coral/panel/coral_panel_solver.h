@@ -116,6 +116,8 @@ namespace coral
                                            // expansion, the local field from clusters of panels (else every point directly)
         double qtf_sum = 0.0;              // > 0: the sum-frequency QTF for w_k + w_l <= qtf_sum (quadratic part, and with
                                            // qtf_potential the second-order potential's part)
+        bool interaction = false;          // identical bodies (translated copies of body 1): the isolated body and the
+                                           // interaction by partial waves (Kagemoto & Yue; coral_panel_farm.cpp), near-field drift
         std::vector<double> mass;          // per body [kg]
         std::vector<Vec3> cog;             // per body, global
         std::vector<Mat3> inertia;         // per body, about the cog, global axes
@@ -197,6 +199,7 @@ namespace coral
         void rankine();
         template<class Mat> void solve_system(const Mat &S, const Mat &D, const Mat &rhs, Mat &sigma, Mat &phi) const;
         void solve_frequency(double omega, hydro_db &db, int k);
+        void solve_interaction(hydro_db &db);
         void influence(double omega, const fd_green *fg, Eigen::MatrixXcd &S, Eigen::MatrixXcd &D) const;
         void solve_ainf(hydro_db &db);
         void hydrostatics(hydro_db &db) const;

@@ -8,6 +8,7 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 | file | content |
 |---|---|
 | `coral_panel_mesh` | panels (triangles and quadrilaterals, normals into the fluid) from WAMIT `.gdf` (ISX/ISY mirrored), NEMOH/Capytaine `.dat`, STL (cut at z = 0) and the shapes sphere, cylinder and box; lids against irregular frequencies; hydrostatics of each body; VTK output |
+| `coral_panel_farm` | the interaction of identical bodies (`interaction`, Kagemoto & Yue): the isolated body's diffraction transfer matrix, radiation characteristics and partial-wave forces, the bodies coupled by Graf's addition theorem (propagating partial waves); A, B, X of all bodies, the near-field drift and QTF per body |
 | `coral_panel_green` | Bessel, Struve and modified Bessel functions; the Rankine panel integral (exact for flat panels, Newman 1986); the infinite-depth free-surface Green function and its gradient (Newman 1985, about 1e-12; tabulated with cubic interpolation and Gauss-Laguerre far below the surface, about 1e-6); the finite-depth Green function (wave-number integral with the closed-form images, or John's series; the remainder tabulated per frequency) |
 | `coral_panel_second` | the second-order potential's part of the difference-frequency QTF (indirect method): radiation potentials at the difference frequencies, the second-order incident potential, the body condition of moving bodies, the free-surface integral (window-summed) |
 | `coral_panel_solver` | the influence matrices, radiation and diffraction at each frequency (OpenMP), A_inf, the buoyancy part of the restoring matrix, the volume and centre of buoyancy; infinite and finite depth; mean drift forces and moments (far field by momentum in surge and sway, control surface in surge, sway and yaw, near field by pressure in all six modes), the body fixed or free; the difference-frequency QTF; the symmetry about y = 0 |
@@ -52,6 +53,16 @@ near-field terms, the part quadratic in the first-order solution; its diagonal i
 incident potential (analytic, finite depth), the second-order body condition of moving bodies, and the free-surface
 integral of the quadratic forcing out to `qtf_fs <factor> <ds>` (default 4 times the bodies' radius, cells of a sixth
 of the shortest wave), summed with a window over its outer half (validation 46).
+
+`interaction` (several bodies that are translated copies of body 1, not rotated, references translated with them):
+the isolated body is solved once per frequency and the bodies are coupled through cylindrical partial waves
+(Kagemoto & Yue 1986): the diffraction of each incident partial wave and the radiation of each mode give the body's
+diffraction transfer matrix, radiation characteristics and partial-wave forces; the waves incident on each body are the
+ambient wave and the other bodies' outgoing waves (Graf's addition theorem). The added mass, damping and excitation of
+all bodies (coupled), the motions, and the near-field mean drift and QTF per body follow. The evanescent modes between
+the bodies are left out (spacings of several body sizes; A_inf is the isolated body's, block-diagonal); the bodies'
+circles must not overlap. Drift by the near field only; no `qtf_potential`. Validation 52: three VolturnUS-S 300 m
+apart against the direct solution within 1e-3 (A, B, X) and 0.1 % median (drift), 40 times faster.
 
 `slow_drift mean` applies the mean drift of all wave components in the time domain, `slow_drift newman` the slowly
 varying drift by Newman's approximation, `slow_drift qtf` by the full QTF, `slow_drift qtf_mean` by the QTF with its

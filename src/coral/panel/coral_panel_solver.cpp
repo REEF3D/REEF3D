@@ -208,6 +208,11 @@ template<class Mat> void panel_solver::solve_system(const Mat &S, const Mat &D, 
     }
 }
 
+template void panel_solver::solve_system<Eigen::MatrixXcd>(const Eigen::MatrixXcd&, const Eigen::MatrixXcd&, const Eigen::MatrixXcd&,
+                                                           Eigen::MatrixXcd&, Eigen::MatrixXcd&) const;
+template void panel_solver::solve_system<Eigen::MatrixXd>(const Eigen::MatrixXd&, const Eigen::MatrixXd&, const Eigen::MatrixXd&,
+                                                          Eigen::MatrixXd&, Eigen::MatrixXd&) const;
+
 void panel_solver::rankine()
 {
     const int nrow = (int)rows.size();
@@ -939,6 +944,10 @@ hydro_db panel_solver::solve()
     if(o.verbose && sym)
         std::cout << "CORAL panel: symmetric about " << (symx ? "x = 0 and y = 0" : "y = 0") << ", " << rows.size()
                   << " panels solved" << std::endl;
+    if(o.interaction)
+        solve_interaction(db);
+    else
+    {
     rankine();
     if(o.verbose)
         std::cout << "CORAL panel: Rankine influence " << secs() << " s" << std::endl;
@@ -950,6 +959,7 @@ hydro_db panel_solver::solve()
         if(o.verbose)
             std::cout << "CORAL panel: w " << w[k] << " rad/s (" << k + 1 << "/" << w.size() << ") " << secs() << " s"
                       << std::endl;
+    }
     }
     if(o.qtf)
         build_qtf(db);

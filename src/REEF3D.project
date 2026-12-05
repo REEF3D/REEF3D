@@ -2671,6 +2671,7 @@
         <VirtualDirectory Name="Panel">
           <File Name="coral/panel/coral_panel_green.cpp"/>
           <File Name="coral/panel/coral_panel_mesh.cpp"/>
+          <File Name="coral/panel/coral_panel_farm.cpp"/>
           <File Name="coral/panel/coral_panel_second.cpp"/>
           <File Name="coral/panel/coral_panel_solver.cpp"/>
         </VirtualDirectory>
