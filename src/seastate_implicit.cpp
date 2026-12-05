@@ -990,10 +990,11 @@ bool seastate_implicit::device_on() const
 //   2. the device: the DIA of these cells (seastate_device::evaluate);
 //   3. per cell (threads): the other source terms and the split into P and D with the DIA of the device
 //      (seastate_source::compute, external_dia), kept for all four quadrants.
-// A 769 2 (the conservative DIA as Phase 29): the other source terms of the cells first (3., without the DIA), with
-// N_old/dt + P and 1/dt + D of every bin for the device; then the device (2.): the gains G and loss rates L with
-// ratios 1, the ratios of the second pass from them and the gains with these ratios, in one call; then (4.) these
-// gains and the loss rates added to the kept terms.
+// A 769 2 (the conservative DIA as Phase 29): the device starts with the gains G and loss rates L with ratios 1
+// (seastate_device::start; the GPU works on) while the threads compute the other source terms of the cells (3.,
+// without the DIA) with N_old/dt + P and 1/dt + D of every bin for the device; then the device finishes
+// (seastate_device::finish): the ratios of the second pass from them and the gains with these ratios; then (4.)
+// these gains and the loss rates added to the kept terms.
 // A cell that the maximum energy would scale (A 737 1) is left to its solve (cell: sfill, on the CPU as without the
 // device).
 void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_store *N0, double rdt)
@@ -1113,12 +1114,15 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
 
     fill();
     }
-    // A 769 2: 3., 2., 4.
+    // A 769 2: 2. in two steps around 3., then 4.
     else
     {
+    if(!dv.start(na,err))
+    stop(err);
+
     fill();
 
-    if(!dv.evaluate(na,err))
+    if(!dv.finish(na,err))
     stop(err);
 
     cells([&](int t, int n)

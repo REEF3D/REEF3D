@@ -33,8 +33,14 @@ Architect: Hans Bihs
 //  - The arrays of the device are MTLBuffers in shared storage: the solver writes the spectra into them and
 //    reads the results from them, nothing is copied to or from the GPU.
 //  - evaluate() is one command buffer: the moments of the cells, then per batch of cells the interactions into
-//    the scratch array and the transfers from it (seastate_device::batch). A 769 2: per batch the gains and
-//    loss rates with ratios 1, the ratios, and the gains with them from the same interactions.
+//    the scratch array and the transfers from it (seastate_device::batch).
+//  - A 769 2: start() commits a command buffer with the moments and, per batch, the interactions and the gains
+//    and loss rates with ratios 1, and returns: the GPU works while the solver computes the other source terms
+//    on the threads of the CPU. finish() waits for it and runs a second one with the ratios and the gains with
+//    them, from the same interactions when the cells fit one batch (the scratch array: up to 4 GB and an eighth
+//    of the memory Metal recommends), else computed again. (A short call right after the CPU cores were busy
+//    takes the GPU more than twice as long as in a row of calls, Dropbox SEASTATE/Metal/phase0/results/
+//    gpu_idle.txt: this way nobody waits for the first one.)
 
 #include"seastate_device.h"
 #include"reefmg_device.h"
@@ -274,6 +280,11 @@ kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
 
         ~seastate_device_metal() override
         {
+            if(pending)
+            {
+                msg<void>(pending,SDK_SEL("waitUntilCompleted"));
+                release(pending);
+            }
             for(obj b : bufs)
             release(b);
         }
@@ -291,7 +302,15 @@ kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
             tables(g,&K,fr);
             K.ncell = ns;
             nf = mp ? 6 : 8;
-            nbatch = batch(K.nrow,K.ndir,nf,ns);
+            //  the scratch array: A 769 2 keeps the interactions of all cells between start() and finish() if it may
+            double budget = 1024.0e6;
+            if(mp)
+            {
+                const double rec = double(msg<nsuint>(ctx.device,SDK_SEL("recommendedMaxWorkingSetSize")));
+                const double mxb = double(msg<nsuint>(ctx.device,SDK_SEL("maxBufferLength")));
+                budget = std::max(budget,std::min(std::min(4096.0e6,rec/8.0),mxb));
+            }
+            nbatch = batch(K.nrow,K.ndir,nf,ns,budget);
 
             const size_t nb = size_t(ns)*g.nbin;
             bN = buffer(nb*4,err);
@@ -332,7 +351,46 @@ kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
 
         bool evaluate(int n, std::string &err) override
         {
-            return run(std::min(n,nslot),err);
+            if(mp)
+            return start(n,err) && finish(n,err);
+
+            const auto t0 = std::chrono::steady_clock::now();
+            obj cb = encode(std::min(n,nslot),0);
+            const bool ok = wait(cb,err);
+            seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+            ++calls;
+            return ok;
+        }
+
+        bool start(int n, std::string &err) override
+        {
+            if(!mp || n<=0)
+            return true;
+
+            const auto t0 = std::chrono::steady_clock::now();
+            bool ok = true;
+            if(pending)
+            ok = wait(pending,err);
+            pending = encode(std::min(n,nslot),1);
+            seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+            return ok;
+        }
+
+        bool finish(int n, std::string &err) override
+        {
+            if(!mp || n<=0)
+            return true;
+
+            const auto t0 = std::chrono::steady_clock::now();
+            bool ok = true;
+            if(pending)
+            ok = wait(pending,err);
+            pending = nullptr;
+            if(ok)
+            ok = wait(encode(std::min(n,nslot),2),err);
+            seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+            ++calls;
+            return ok;
         }
 
     private:
@@ -386,17 +444,14 @@ kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
             msg<void>(e,SDK_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
         }
 
-        //  the moments and the DIA of the cells
-        bool run(int n, std::string &err)
+        //  a command buffer for the first n cells, committed (retained: wait() releases it).
+        //  part 0: the moments and the DIA (A 733 1 with the limiters); A 769 2: part 1 the moments and the gains and
+        //  loss rates with ratios 1, part 2 the ratios and the gains with them
+        obj encode(int n, int part)
         {
-            if(n<=0)
-            return true;
-
+            pool pl;
             sdk_kern::sdk_par Kn = K;
             Kn.ncell = n;
-
-            const auto t0 = std::chrono::steady_clock::now();
-            pool pl;
             obj cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
             obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
 
@@ -404,8 +459,14 @@ kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
             bind(e,bA,6); bind(e,bB,7); bind(e,bW,8); bind(e,bR,9);
             bind(e,bSA,10); bind(e,bSB,11); bind(e,bSl,12); bind(e,bNS,13);
 
-            kernel(e,PS_MOMENTS,Kn);
-            dispatch1(e,PS_MOMENTS,n);
+            if(part!=2)
+            {
+                kernel(e,PS_MOMENTS,Kn);
+                dispatch1(e,PS_MOMENTS,n);
+            }
+
+            //  the interactions of part 1 are still in the scratch array (one batch)
+            const bool kept = (part==2 && n<=nbatch);
 
             for(int c0=0; c0<n; c0+=nbatch)
             {
@@ -413,19 +474,27 @@ kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
                 Kb.cell0 = c0;
                 const int nb = std::min(nbatch,n-c0);
 
-                if(!mp)
+                if(part==0)
                 {
                     kernel(e,PS_SA,Kb);
                     dispatch3(e,PS_SA,K.ndir,K.nrow,nb);
                     kernel(e,PS_GATHER,Kb);
                     dispatch3(e,PS_GATHER,K.ndir,K.nsig,nb);
                 }
-                else
+                else if(part==1)
                 {
                     kernel(e,PS_MPC,Kb);
                     dispatch3(e,PS_MPC,K.ndir,K.nrow,nb);
                     kernel(e,PS_MPG,Kb);
                     dispatch3(e,PS_MPG,K.ndir,K.nsig,nb);
+                }
+                else
+                {
+                    if(!kept)
+                    {
+                        kernel(e,PS_MPC,Kb);
+                        dispatch3(e,PS_MPC,K.ndir,K.nrow,nb);
+                    }
                     kernel(e,PS_MPR,Kb);
                     dispatch3(e,PS_MPR,K.ndir,K.nsig,nb);
                     Kb.gonly = 1;
@@ -436,17 +505,21 @@ kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
 
             msg<void>(e,SDK_SEL("endEncoding"));
             msg<void>(cb,SDK_SEL("commit"));
-            msg<void>(cb,SDK_SEL("waitUntilCompleted"));
+            return msg<obj>(cb,SDK_SEL("retain"));
+        }
 
+        //  the end of a command buffer of encode(); false: its error
+        bool wait(obj cb, std::string &err)
+        {
+            msg<void>(cb,SDK_SEL("waitUntilCompleted"));
             bool ok = true;
             if(msg<long>(cb,SDK_SEL("status"))==MTL_CB_STATUS_ERROR)
             {
+                pool pl;
                 err = "Metal command buffer failed: "+describe(msg<obj>(cb,SDK_SEL("error")));
                 ok = false;
             }
-
-            seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
-            ++calls;
+            release(cb);
             return ok;
         }
 
@@ -456,6 +529,7 @@ kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
         int nf = 8, nbatch = 1;
         obj bN = nullptr, bk = nullptr, bd = nullptr, bc = nullptr, bA = nullptr, bB = nullptr, bR = nullptr, bW = nullptr, bfr = nullptr;
         obj bSA = nullptr, bSB = nullptr, bNS = nullptr, bSl = nullptr;
+        obj pending = nullptr;     // the command buffer of start(), until finish()
         std::vector<obj> bufs;
     };
 }

@@ -66,6 +66,10 @@ copy to the GPU), calls evaluate(n) and reads the results of these n:
   second pass, and the gains with these ratios, in one call:
      a() = the gains of the second pass, b() = L, the loss rates;
      state() holds Ns per slot and bin (Ns_last of the next call)
+  or in two steps, so that the caller computes A and B while the device
+  works: start(n) after N, k and depth are written (the gains and loss
+  rates with ratios 1; the GPU does not wait), then finish(n) after A, B
+  and the slots are written (the ratios and the gains with them).
 
 No lexer or MPI dependency (unit test Regression/unit/
 seastate_device_test.cpp).
@@ -101,20 +105,25 @@ public:
     // the DIA of the first n cells from N, k, depth (A 769 2: and source_a, source_b, slot, state); false: err (the
     // results are not valid)
     virtual bool evaluate(int n, std::string &err) = 0;
+    // A 769 2 in two steps: start(n) needs N, k and depth and returns while the device may still work (nothing of
+    // these and no result may be touched until finish); finish(n) needs source_a, source_b and slot as well
+    virtual bool start(int n, std::string &err) = 0;
+    virtual bool finish(int n, std::string &err) = 0;
 
     // DIA on a device: uniform directions, the offsets of the interactions within the directions of a periodic grid
     static bool supported(const seastate_grid &g, std::string &why);
 
     int cells() const {return nslot;}
     double megabytes() const {return bytes/1048576.0;}
-    // time in evaluate() [s] and its calls
+    // time the caller spent in evaluate(), start() and finish() [s] (not the time the device worked after start()),
+    // and the evaluations
     double seconds = 0.0;
     long calls = 0;
 
     // the constants of the kernels for a grid (seastate_source's constructor, SWAN FAC4WW): K is a sdk_kern::sdk_par
     static void tables(const seastate_grid &g, void *K, std::vector<float> &fr);
-    // cells per dispatch: the scratch array of the interactions (nf floats per centre) below about 1 GB
-    static int batch(int nrow, int ndir, int nf, int ncell);
+    // cells per dispatch: the scratch array of the interactions (nf floats per centre) below budget bytes
+    static int batch(int nrow, int ndir, int nf, int ncell, double budget = 1024.0e6);
 
 protected:
     float *pN = nullptr, *pk = nullptr, *pd = nullptr, *pA = nullptr, *pB = nullptr;

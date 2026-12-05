@@ -83,15 +83,33 @@ namespace
 
         bool evaluate(int n, std::string&) override
         {
-            run(std::min(n,nslot));
+            run(std::min(n,nslot),mp ? 3 : 0);
+            ++calls;
+            return true;
+        }
+
+        bool start(int n, std::string&) override
+        {
+            if(mp)
+            run(std::min(n,nslot),1);
+            return true;
+        }
+
+        bool finish(int n, std::string&) override
+        {
+            if(mp)
+            {
+            run(std::min(n,nslot),2);
+            ++calls;
+            }
             return true;
         }
 
     private:
 
-        // the moments and the DIA of every cell; A 769 2: the gains and loss rates with ratios 1, the ratios, the
-        // gains with them
-        void run(int n)
+        // the moments and the DIA of every cell (part 0). A 769 2: the gains and loss rates with ratios 1 (part 1),
+        // the ratios and the gains with them (part 2), or both (part 3)
+        void run(int n, int part)
         {
             using namespace sdk_kern;
             const auto t0 = std::chrono::steady_clock::now();
@@ -113,6 +131,7 @@ namespace
                     {
                     Kc.cell0 = c;           // a batch of one cell, the scratch array of the thread
 
+                    if(part!=2)
                     sdk_moments(K,c,pN,fr.data(),pk,pd,vc.data());
 
                         if(!mp)
@@ -131,19 +150,25 @@ namespace
                         for(int m=0; m<K.ndir; ++m)
                         sdk_mp_all(Kc,m,l,0,pN,fr.data(),vc.data(),w);
 
-                        Kc.gonly = 0;
-                        for(int l=0; l<K.nsig; ++l)
-                        for(int m=0; m<K.ndir; ++m)
-                        sdk_mp_gather(Kc,m,l,0,pN,fr.data(),w,vR.data(),vA.data(),vB.data());
+                            if(part!=2)
+                            {
+                            Kc.gonly = 0;
+                            for(int l=0; l<K.nsig; ++l)
+                            for(int m=0; m<K.ndir; ++m)
+                            sdk_mp_gather(Kc,m,l,0,pN,fr.data(),w,vR.data(),vA.data(),vB.data());
+                            }
 
-                        for(int l=0; l<K.nsig; ++l)
-                        for(int m=0; m<K.ndir; ++m)
-                        sdk_mp_ratio(Kc,m,l,0,pN,vSA.data(),vSB.data(),vA.data(),vB.data(),vSlot.data(),vNS.data(),vR.data());
+                            if(part!=1)
+                            {
+                            for(int l=0; l<K.nsig; ++l)
+                            for(int m=0; m<K.ndir; ++m)
+                            sdk_mp_ratio(Kc,m,l,0,pN,vSA.data(),vSB.data(),vA.data(),vB.data(),vSlot.data(),vNS.data(),vR.data());
 
-                        Kc.gonly = 1;
-                        for(int l=0; l<K.nsig; ++l)
-                        for(int m=0; m<K.ndir; ++m)
-                        sdk_mp_gather(Kc,m,l,0,pN,fr.data(),w,vR.data(),vA.data(),vB.data());
+                            Kc.gonly = 1;
+                            for(int l=0; l<K.nsig; ++l)
+                            for(int m=0; m<K.ndir; ++m)
+                            sdk_mp_gather(Kc,m,l,0,pN,fr.data(),w,vR.data(),vA.data(),vB.data());
+                            }
                         }
                     }
                 }
@@ -157,7 +182,6 @@ namespace
             x.join();
 
             seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
-            ++calls;
         }
 
         int nt;
@@ -208,10 +232,10 @@ bool seastate_device::supported(const seastate_grid &g, std::string &why)
     return true;
 }
 
-int seastate_device::batch(int nrow, int ndir, int nf, int nslot)
+int seastate_device::batch(int nrow, int ndir, int nf, int nslot, double budget)
 {
     const double per = double(nrow)*ndir*double(nf)*4.0;
-    return std::max(1,std::min(nslot,int(1024.0e6/per)));
+    return std::max(1,int(std::min(double(nslot),budget/per)));
 }
 
 // the interpolation indices and weights of the DIA and the tables per frequency, as the constructor of
