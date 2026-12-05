@@ -119,6 +119,30 @@ static void test_waves()
     wave_field js2(-1.0, grav);
     js2.add_spectrum(wave_spectrum::jonswap, 2.5, 9.0, 3.3, 0.0, 0.2, 2.5, 300, 7u);
     check(js2.components()[17].phase==js.components()[17].phase, "same seed, same phases");
+    // directional spreading cos^s (one direction per frequency): the frequencies, amplitudes and phases of the
+    // long-crested sea with the same seed; the directions within +-90 deg of the mean, E[cos^2] = (s + 1)/(s + 2)
+    for(double s : {2.0, 10.0})
+    {
+        wave_field sp(-1.0, grav);
+        sp.add_spectrum(wave_spectrum::jonswap, 2.5, 9.0, 3.3, 0.3, 0.2, 2.5, 4000, 7u, s);
+        wave_field lc(-1.0, grav);
+        lc.add_spectrum(wave_spectrum::jonswap, 2.5, 9.0, 3.3, 0.3, 0.2, 2.5, 4000, 7u);
+        double c2 = 0.0, mean = 0.0, dmax = 0.0;
+        bool same = true;
+        for(size_t i = 0; i < sp.components().size(); ++i)
+        {
+            const auto &a = sp.components()[i], &b = lc.components()[i];
+            same = same && a.w == b.w && a.a == b.a && a.phase == b.phase;
+            const double d = a.beta - 0.3;
+            c2 += std::cos(d)*std::cos(d); mean += d; dmax = std::max(dmax, std::fabs(d));
+        }
+        const double n = (double)sp.components().size();
+        c2 /= n; mean /= n;
+        const double ex = (s + 1.0)/(s + 2.0);
+        check(same && dmax <= 0.5*M_PI && std::fabs(c2 - ex) < 0.01 && std::fabs(mean) < 0.03,
+              fmt("spread cos^%.0f: frequencies, amplitudes, phases as long-crested; E[cos^2] %.3f (%.3f), mean direction", s, c2, ex)
+              + fmt(" %+.3f rad, largest %.2f rad", mean, dmax));
+    }
 
     // regular wave in finite depth: w = d eta/dt at the surface, Bernoulli p/rho = g eta at z = 0
     wave_field rw(10.0, grav);
