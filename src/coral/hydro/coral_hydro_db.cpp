@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"coral/hydro/coral_hydro_db.h"
+#include"coral/hydro/coral_waves.h"
 #include<algorithm>
 #include<cmath>
 #include<fstream>
@@ -126,6 +127,15 @@ MatX hydro_db::damping(double om) const
     return (1.0 - f)*B[k] + f*B[k+1];
 }
 
+std::complex<double> hydro_db::ref_phase(int b, double om, double hd) const
+{
+    const Vec3 &r = body[b].ref;
+    if(r(0) == 0.0 && r(1) == 0.0)
+        return 1.0;
+    const double k = wave_field::wavenumber(om, depth, g);
+    return std::exp(std::complex<double>(0.0, -k*(r(0)*std::cos(hd) + r(1)*std::sin(hd))));
+}
+
 VecXc hydro_db::excitation(double om, double hd) const
 {
     const int nd = ndof();
@@ -143,16 +153,24 @@ VecXc hydro_db::excitation(double om, double hd) const
             fb = (hd - beta[j])/(beta[j+1] - beta[j]);
         }
     }
+    // without the incident wave's phase at each body's reference point
+    auto xt = [&](int kk, int jj)
+    {
+        VecXc v = X[kk][jj];
+        for(int b=0; b<nbody(); ++b) v.segment(6*b, 6) *= std::conj(ref_phase(b, w[kk], beta[jj]));
+        return v;
+    };
     auto at = [&](int kk)
     {
-        if(fb==0.0 || j+1 >= nheading()) return X[kk][j];
-        return VecXc((1.0 - fb)*X[kk][j] + fb*X[kk][j+1]);
+        if(fb==0.0 || j+1 >= nheading()) return xt(kk, j);
+        return VecXc((1.0 - fb)*xt(kk, j) + fb*xt(kk, j+1));
     };
     int k; double f;
     bracket(w, om, k, f);
     if(k < 0 || (k >= nfreq()-1 && om > w.back())) return VecXc::Zero(nd);
-    if(k >= nfreq()-1) return at(k);
-    return (1.0 - f)*at(k) + f*at(k+1);
+    VecXc v = (k >= nfreq()-1) ? at(k) : VecXc((1.0 - f)*at(k) + f*at(k+1));
+    for(int b=0; b<nbody(); ++b) v.segment(6*b, 6) *= ref_phase(b, om, hd);
+    return v;
 }
 
 VecX hydro_db::drift(double om, double hd) const
@@ -202,8 +220,16 @@ VecXc hydro_db::qtf(double w1, double w2, double h1, double h2) const
     if(k < 0 || l < 0 || (k >= n-1 && w1 > w.back()) || (l >= n-1 && w2 > w.back()))
         return VecXc::Zero(nd);
     const int k1 = std::min(k + 1, n - 1), l1 = std::min(l + 1, n - 1);
-    return (1.0 - f)*(1.0 - e)*qtf_at(k, l, j1, j2) + f*(1.0 - e)*qtf_at(k1, l, j1, j2) + (1.0 - f)*e*qtf_at(k, l1, j1, j2)
-           + f*e*qtf_at(k1, l1, j1, j2);
+    // without the incident waves' phase at each body's reference point: T ~ ref_phase(w_k, b_j1) conj ref_phase(w_l, b_j2)
+    auto tt = [&](int kk, int ll)
+    {
+        VecXc v = qtf_at(kk, ll, j1, j2);
+        for(int b=0; b<nbody(); ++b) v.segment(6*b, 6) *= std::conj(ref_phase(b, w[kk], beta[j1]))*ref_phase(b, w[ll], beta[j2]);
+        return v;
+    };
+    VecXc v = (1.0 - f)*(1.0 - e)*tt(k, l) + f*(1.0 - e)*tt(k1, l) + (1.0 - f)*e*tt(k, l1) + f*e*tt(k1, l1);
+    for(int b=0; b<nbody(); ++b) v.segment(6*b, 6) *= ref_phase(b, w1, h1)*std::conj(ref_phase(b, w2, h2));
+    return v;
 }
 
 VecXc hydro_db::qtf_sum(double w1, double w2, double h1, double h2) const
@@ -225,8 +251,16 @@ VecXc hydro_db::qtf_sum(double w1, double w2, double h1, double h2) const
     if(k < 0 || l < 0 || (k >= n-1 && w1 > w.back()) || (l >= n-1 && w2 > w.back()))
         return VecXc::Zero(nd);
     const int k1 = std::min(k + 1, n - 1), l1 = std::min(l + 1, n - 1);
-    return (1.0 - f)*(1.0 - e)*qtfs_at(k, l, j1, j2) + f*(1.0 - e)*qtfs_at(k1, l, j1, j2) + (1.0 - f)*e*qtfs_at(k, l1, j1, j2)
-           + f*e*qtfs_at(k1, l1, j1, j2);
+    // without the incident waves' phase at each body's reference point: T+ ~ ref_phase(w_k, b_j1) ref_phase(w_l, b_j2)
+    auto tt = [&](int kk, int ll)
+    {
+        VecXc v = qtfs_at(kk, ll, j1, j2);
+        for(int b=0; b<nbody(); ++b) v.segment(6*b, 6) *= std::conj(ref_phase(b, w[kk], beta[j1])*ref_phase(b, w[ll], beta[j2]));
+        return v;
+    };
+    VecXc v = (1.0 - f)*(1.0 - e)*tt(k, l) + f*(1.0 - e)*tt(k1, l) + (1.0 - f)*e*tt(k, l1) + f*e*tt(k1, l1);
+    for(int b=0; b<nbody(); ++b) v.segment(6*b, 6) *= ref_phase(b, w1, h1)*ref_phase(b, w2, h2);
+    return v;
 }
 
 // ---------------------------------------------------------------- CORAL format

@@ -74,13 +74,20 @@ namespace coral
 
         MatX added_mass(double omega) const;
         MatX damping(double omega) const;
-        VecXc excitation(double omega, double heading) const;   // heading [rad]
+        // heading [rad]; linear in frequency and heading with the incident wave's phase at each body's reference point
+        // taken out (ref_phase) and put back at (omega, heading): a body away from the origin (a farm) keeps its phase
+        VecXc excitation(double omega, double heading) const;
+        // the incident wave's phase at body b's reference point, exp(-i k (x cos heading + y sin heading)) (exp(i w t),
+        // k from the database's depth and g): the excitation of the body turns with it, the QTF with ref_phase(w1, b1)
+        // conj ref_phase(w2, b2) (difference) or ref_phase(w1, b1) ref_phase(w2, b2) (sum)
+        std::complex<double> ref_phase(int b, double omega, double heading) const;
         VecX drift(double omega, double heading) const;         // zero without drift coefficients
         // the difference-frequency QTF at (w1, w2), heading [rad]: F(t) = Re sum_ij A_i conj(A_j) T(w_i, w_j)
         // exp(i (w_i - w_j) t) (WAMIT's convention, A_i = a_i exp(i phase_i)); bilinear on the frequency grid, zero outside,
         // Hermitian (T(w2, w1) = conj T(w1, w2))
         VecXc qtf(double w1, double w2, double heading) const {return qtf(w1, w2, heading, heading);}
-        // waves from two headings (b1 with w1, b2 with w2; nearest headings of the database)
+        // waves from two headings (b1 with w1, b2 with w2; nearest headings of the database, the incident waves' phase at
+        // each body's reference point taken out on the grid and put back at (w1, b1), (w2, b2), as the excitation)
         VecXc qtf(double w1, double w2, double b1, double b2) const;
         // the entry (k, l) for the headings (j1, j2); the non-const access creates a missing heading pair (not thread-safe:
         // resize_qtf first for parallel writes), the const access gives zero for it
