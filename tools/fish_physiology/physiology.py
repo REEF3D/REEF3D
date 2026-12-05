@@ -30,6 +30,11 @@
 # "gamma" > 0: the demand as SMR plus a power of the speed, m = r_s + (1 - r_s) (U/U_a)^gamma, instead of the
 # exponential (fitted: gamma 2.7, a poorer fit).
 #
+# Hypoxia (step(U, dt, O2), O2 the oxygen at the fish over its saturation): the uptake the fish can reach falls
+# linearly from MMR at o2_lim (0.75) to SMR at o2_crit (0.35), and to 0 below it; a demand above it builds the debt.
+# o2_lim and o2_crit are of the order of the limiting oxygen saturation and the critical saturation measured for
+# Atlantic salmon (e.g. Remen et al. 2016); they are set, not fitted. Without O2 nothing changes.
+#
 #   import physiology as ph
 #   p = ph.Physiology(n=100, ucrit=ph.ucrit(W=800, T=9) , seed=1)   # or ucrit=[...] per fish
 #   for each step:  st = p.step(U, dt)        # U: the speed through the water of each fish [m/s]
@@ -41,7 +46,7 @@ import numpy as np
 
 # the constants of calibrate.py (validation 32): fitted to Athammer et al. (2024)
 DEFAULT = {"r_s": 0.25, "u_a": 0.785, "C": 1300.0, "tau_r": 450.0, "cv_ucrit": 0.0, "cv_C": 0.70, "f_resume": 0.5,
-           "MMR": 520.0, "gamma": 0.0}
+           "MMR": 520.0, "gamma": 0.0, "o2_crit": 0.35, "o2_lim": 0.75}
 
 
 def ucrit_cm(W, T):
@@ -88,17 +93,29 @@ class Physiology:
         """the fastest each fish can swim now: U_a when exhausted, else no limit (inf)"""
         return np.where(self.exhausted, self.u_aerobic(), np.inf)
 
-    def step(self, U, dt):
+    def o2_cap(self, O2):
+        """the oxygen uptake the fish can reach at the oxygen O2 (of saturation) [MMR]: MMR above o2_lim, falling
+        linearly to SMR at o2_crit and to 0 below it"""
+        p = self.p
+        O2 = np.asarray(O2, float)
+        a = np.clip((O2 - p["o2_crit"]) / (p["o2_lim"] - p["o2_crit"]), 0.0, 1.0)
+        return np.where(O2 >= p["o2_crit"], p["r_s"] + (1.0 - p["r_s"]) * a, p["r_s"] * np.clip(O2 / p["o2_crit"], 0.0, 1.0))
+
+    def step(self, U, dt, O2=None):
         p = self.p
         m = self.demand(U)
-        up = m > 1.0
+        if O2 is None:
+            cap = 1.0
+        else:                                  # hypoxia: the scope shrinks (o2_cap); above it the fish swims on a debt
+            cap = self.o2_cap(O2)
+        up = m > cap
         # above the aerobic limit the debt grows; below it is paid back at (1 - m) min(1, D/tau_r): all the spare scope
         # while D > tau_r, then first order (exact over dt)
-        sp = np.clip(1.0 - m, 0.0, None)
+        sp = np.clip(cap - m, 0.0, None)
         lin = self.D - sp * dt
-        Dn = np.where(up, self.D + (m - 1.0) * dt,
+        Dn = np.where(up, self.D + (m - cap) * dt,
                       np.where(lin >= p["tau_r"], lin, np.minimum(self.D, p["tau_r"]) * np.exp(-sp * dt / p["tau_r"])))
-        mo2 = np.where(up, 1.0, m + sp * np.minimum(self.D / p["tau_r"], 1.0))
+        mo2 = np.where(up, cap, m + sp * np.minimum(self.D / p["tau_r"], 1.0))
         self.D = Dn
         self.t += dt
         new = (~self.exhausted) & (self.D >= self.C)

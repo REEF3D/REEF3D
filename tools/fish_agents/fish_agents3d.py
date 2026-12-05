@@ -75,6 +75,17 @@
 #         points are merged on a grid of dx; m from "physiology" W, else "mass". With "oxygen": "fish_oxygen.dat"
 #         also the oxygen the fish take (MO2 of "physiology" times m, times rep) [kg/s] at their positions, for the
 #         oxygen sink of REEF3D (C 30, the concentration)
+#    "flow": {"type": "npz", "file": "<mean field>.npz"}: the mean field of a REEF3D run (xs, ys, zs, U[z, y, x, 3] and,
+#         optional, C[z, y, x], the oxygen over its saturation; validation 37, o2_flow.py), steady; "scale": f multiplies
+#         the velocity (with "ramp", a current event in a field computed at one speed)
+#    "hypoxia": {"avoid": 2.0}   (with "physiology" and the oxygen C of an npz flow): each fish reads the oxygen at
+#         its position; its physiology loses scope below o2_lim (physiology.py, o2_cap: what it can take, and so its
+#         MO2 and its fatigue); a school's fish steer their intention across their path up the gradient of the
+#         oxygen (to the better side of the cage and the better depth) with the weight avoid times how far below
+#         o2_lim it is; the school's circle and depth band move towards the better water (the band narrowing by up
+#         to half its width) as far as its net lets it, the more the more hypoxic it is (within "tau", 60 s);
+#         the tracks get the oxygen at each fish (O2), welfare_metrics() the time below 60 and 50 %.
+#         The school does not slow: its circling speed in a cage is set by the turns (0.25-0.27 m/s whatever U)
 #    with "physiology" the cost of swimming is that of the gait: the demand at the speed the gait would hold,
 #         s f a L (no faster than the fish can swim), and SMR with the tail still (a glide, a brake)
 # Output: the tracks (t id x y z heading_deg U f a b mode) every out_dt, with "physiology" also (stage F MO2 U_crit
@@ -158,6 +169,39 @@ class Reef3dFlow3:
 
     def mean(self):
         return np.mean(self.V, axis=0)
+
+
+class NpzFlow3(Reef3dFlow3):
+    """the steady mean field of a REEF3D run from an npz (xs, ys, zs, U[z, y, x, 3], optional C[z, y, x])"""
+
+    def __init__(self, path, scale=1.0):
+        d = np.load(path)
+        self.scale = float(scale)                            # the field times scale
+        self.xs, self.ys, self.zs = d["xs"], d["ys"], d["zs"]
+        self.t = np.array([0.0]); self.V = [d["U"].astype(np.float32)]; self.period = 1.0
+        self.O = None
+        if "C" in d.files:                                   # the vertices on the domain's faces carry half the value
+            C = d["C"].astype(np.float32)                    # (the ghost cells of the VTU output): take their neighbours
+            for ax_ in range(3):
+                sl = [slice(None)] * 3
+                for a, b in ((0, 1), (-1, -2)):
+                    sl[ax_] = a; t_ = tuple(sl); sl[ax_] = b
+                    C[t_] = C[tuple(sl)]
+            self.O = np.repeat(C[..., None], 3, axis=3)      # _interp takes three components
+
+    def __call__(self, t, x, y, z):
+        u, v, w = self._interp(self.V[0], x, y, z)
+        return self.scale * u, self.scale * v, self.scale * w
+
+    def oxygen(self, x, y, z):
+        if self.O is None:
+            return np.ones_like(np.asarray(x, float))
+        return self._interp(self.O, np.atleast_1d(x), np.atleast_1d(y), np.atleast_1d(z))[0]
+
+    def oxygen_grad(self, x, y, z, h=0.5):
+        x, y, z = np.atleast_1d(x), np.atleast_1d(y), np.atleast_1d(z)
+        return tuple((self.oxygen(x + h * e[0], y + h * e[1], z + h * e[2]) - self.oxygen(x - h * e[0], y - h * e[1], z - h * e[2])) / (2 * h)
+                     for e in ((1, 0, 0), (0, 1, 0), (0, 0, 1)))
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -265,6 +309,11 @@ def school_step(fish, sc, dt):
                 dc = D[i, nc2].mean(axis=0); nd = np.linalg.norm(dc)
                 if nd > 1e-6:
                     w += sc["w_coh"] * dc / nd
+        if "o2g" in sc:                                       # hypoxia: towards better water
+            g = sc["o2g"][i]; ng = np.linalg.norm(g)
+            if ng > 1e-9:                                     # across the path only: it shifts the circle and the
+                g = g / ng                                    # depth towards better water, not the speed along it
+                w += sc["avoid_w"][i] * (g - np.dot(g, e_t) * e_t)
         nw = np.linalg.norm(w)
         e = w / nw if nw > 1e-9 else e_t
         q = q + dt * sc["U"] * e
@@ -476,6 +525,10 @@ def welfare_metrics(rows, t0=0.0, net=None, fish=None):
     share = {k: float((R[:, 11] == k).mean()) for k in range(4)}
     out = {"above60_mean": float(np.mean(a60)), "above80_mean": float(np.mean(a80)), "exhausted_fish": float(np.mean(ex)),
            "stage_share": share, "F_max": float(R[:, 12].max()), "MO2_mean": float(R[:, 13].mean()), "leaning_on_net": lean}
+    if R.shape[1] > 16:                                      # the oxygen at the fish (hypoxia)
+        out["O2_mean"] = float(R[:, 16].mean())
+        out["below60"] = float(np.mean([(R[R[:, 1] == i, 16] < 0.6).mean() for i in ids]))
+        out["below50"] = float(np.mean([(R[R[:, 1] == i, 16] < 0.5).mean() for i in ids]))
     if fish is not None:
         dur = max(R[:, 0].max() - R[:, 0].min(), 1e-9)
         out["net_time_s_mean"] = float(np.mean([f.net_t for f in fish]))
@@ -499,7 +552,10 @@ def run(case):
     cyl = [list(c) for c in case.get("cylinders", [])]
     nets = [list(c) for c in case.get("nets", [])]
     fl = case.get("flow", {"type": "uniform", "u": [0.0, 0.0, 0.0]})
-    flow = UniformFlow3(fl["u"]) if fl["type"] == "uniform" else Reef3dFlow3(fl["run"], fl.get("t0"), fl.get("t1"))
+    if fl["type"] == "npz":
+        flow = NpzFlow3(fl["file"], fl.get("scale", 1.0))
+    else:
+        flow = UniformFlow3(fl["u"]) if fl["type"] == "uniform" else Reef3dFlow3(fl["run"], fl.get("t0"), fl.get("t1"))
     ramp = np.array(fl["ramp"], float) if "ramp" in fl else None
     inside = fl.get("inside", 1.0)
     t_start = case.get("t_start", max(1.0, 0.5 / f0))              # the brain starts at the end of the ramp
@@ -554,6 +610,15 @@ def run(case):
             rs = np.random.default_rng(case.get("seed", 1) + 101)
             U_pref = np.clip(stg["U_pref"][0] + stg["U_pref"][1] * rs.standard_normal(n), 0.05, None)
     phst = {"F": np.zeros(n), "MO2": np.zeros(n)}
+    hyp = case.get("hypoxia") if (ph is not None and isinstance(flow, NpzFlow3) and flow.O is not None) else None
+    O2 = np.ones(n)
+    if hyp is not None and school is not None:               # the room the school has in its net to move to better water
+        c0, z0, r0 = list(school["c"]), list(school["z"]), school["r"]
+        room = [2.0, 2.0, 2.0]                                # horizontal, down, up [m]
+        for nt in nets:
+            if math.hypot(c0[0] - nt[0], c0[1] - nt[1]) < nt[2]:
+                room = [max(0.0, nt[2] - r0[1] - 0.3), max(0.0, z0[0] - nt[3] - 0.3), max(0.0, nt[4] - 0.3 - z0[1])]
+        off = np.zeros(4)                                     # dx, dy, the shift of the bottom and of the top of the band
     for f in fish:
         f.Uw = 0.0
     cur = None
@@ -567,6 +632,32 @@ def run(case):
             f.Uw_prev = 0.0
     step = 0
     while t < T - 1e-9:
+        if hyp is not None:
+            P_ = np.array([[f.x, f.y, f.z] for f in fish])
+            O2 = flow.oxygen(P_[:, 0], P_[:, 1], P_[:, 2])
+            if school is not None:
+                if step % 10 == 0 or "o2g" not in school:
+                    gx, gy, gz = flow.oxygen_grad(P_[:, 0], P_[:, 1], P_[:, 2])
+                    school["o2g"] = np.stack([gx, gy, gz], axis=1)
+                lim, crit = ph.p["o2_lim"], ph.p["o2_crit"]
+                av = hyp.get("avoid", 2.0)
+                school["avoid_w"] = av * np.clip((lim - O2) / (lim - crit), 0.0, 1.0)
+                # the school as a whole: its circle and its depth band move towards the better water (the band
+                # narrows by up to half its width), as far as its net lets it, the more the more hypoxic it is
+                wv = school["avoid_w"]
+                if wv.sum() > 1e-9 and av > 0.0:
+                    g = school["o2g"]; g = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-12)
+                    gm = (wv[:, None] * g).sum(axis=0) / wv.sum()
+                    lev = float(wv.mean()) / av
+                    hw = 0.5 * (z0[1] - z0[0])
+                    gz = gm[2]
+                    tgt = np.array([lev * room[0] * gm[0], lev * room[0] * gm[1],
+                                    lev * gz * ((room[2] + hw) if gz > 0 else room[1]), lev * gz * (room[2] if gz > 0 else (room[1] + hw))])
+                else:
+                    tgt = np.zeros(4)
+                off += min(1.0, dt / hyp.get("tau", 60.0)) * (tgt - off)
+                school["c"] = [c0[0] + off[0], c0[1] + off[1]]
+                school["z"] = [z0[0] + off[2], z0[1] + off[3]]
         if school is not None:
             school_step(fish, school, dt)
         X = np.array([f.x for f in fish]); Y = np.array([f.y for f in fish]); Z = np.array([f.z for f in fish])
@@ -656,7 +747,7 @@ def run(case):
                 for f in fish:
                     f.Uw_prev = f.Uw
         if ph is not None:
-            phst = ph.step(np.array([f.Uc for f in fish]), dt)
+            phst = ph.step(np.array([f.Uc for f in fish]), dt, O2 if hyp is not None else None)
             if stg is not None:
                 stage_step(fish, stg, ph, cur, U_pref, L)
         t += dt
@@ -684,6 +775,8 @@ def run(case):
                 if ph is not None:
                     r += (f.stage, float(phst["F"][k]), float(phst["MO2"][k]), float(ph.ucrit[k]),
                           float(math.hypot(cur[0][k], cur[1][k])) if cur is not None else 0.0)
+                    if hyp is not None:
+                        r += (float(O2[k]),)
                 rows.append(r)
             t_out += out_dt
     if fc is not None and fn > 0:
@@ -716,9 +809,11 @@ def main():
     fish, rows = run(case)
     with open(a.out, "w") as fo:
         ext = len(rows[0]) > 11
-        fo.write("t id x y z heading U f a b mode" + (" stage F MO2 U_crit u_cur" if ext else "") + "\n")
+        oxy = len(rows[0]) > 16
+        fo.write("t id x y z heading U f a b mode" + (" stage F MO2 U_crit u_cur" if ext else "") + (" O2" if oxy else "") + "\n")
         for r in rows:
-            fo.write("%.3f %d %.4f %.4f %.4f %.3f %.5f %.4f %.4f %.4f %d" % r[:11] + (" %d %.4f %.1f %.4f %.4f" % r[11:] if ext else "") + "\n")
+            fo.write("%.3f %d %.4f %.4f %.4f %.3f %.5f %.4f %.4f %.4f %d" % r[:11] + (" %d %.4f %.1f %.4f %.4f" % r[11:16] if ext else "")
+                     + (" %.4f" % r[16] if oxy else "") + "\n")
     spec = case["fish"]
     if isinstance(spec, dict) and "school" in spec:
         net = case["nets"][0] if case.get("nets") else None

@@ -26,7 +26,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include<cstring>
 
-concentration_io::concentration_io(lexer *p, fdm *a) : C(p), S(p), S_on(0)
+concentration_io::concentration_io(lexer *p, fdm *a) : C(p), S(p), S_on(0), S_crit(0.0)
 {
 }
 
@@ -95,7 +95,10 @@ void concentration_io::offset_ParaView(lexer *p, int *offset, int &n)
 // "oxygen"): lines "x y z m", m the oxygen taken at the point [kg/s]; "#" lines are comments.  Each point takes
 // m/C 30 of saturated water per second, spread onto the cell centres with the Peskin kernel of the nets
 // (net_interface::dlm_cfd_spread): the sink S [1/s] of the concentration, which is then the oxygen over its saturation.
-// It does not depend on the concentration (the fish take what they need, also below saturation).
+// Without "crit" it does not depend on the concentration (the fish take what they need, also below saturation).
+// "factor t f" lines (t in s, ascending) multiply the sink by f, linear in the simulation time between them and
+// constant beyond them: feeding, the day.  "crit c" (the concentration over saturation, e.g. 0.35): below c the sink
+// falls in proportion to the local concentration, as the uptake of fish below their critical oxygen.
 void concentration_io::source_ini(lexer *p, ghostcell *pgc)
 {
     ifstream in("fish_oxygen.dat");
@@ -122,7 +125,29 @@ void concentration_io::source_ini(lexer *p, ghostcell *pgc)
         istringstream ss(line);
         double x, y, z, m;
 
-        if(line.empty() || line[0]=='#' || !(ss>>x>>y>>z>>m))
+        if(line.empty() || line[0]=='#')
+        continue;
+
+        string key;
+        istringstream sk(line);
+        sk>>key;
+        if(key=="factor")
+        {
+            double t, f;
+            if(sk>>t>>f)
+            {
+                S_t.push_back(t);
+                S_f.push_back(f);
+            }
+            continue;
+        }
+        if(key=="crit")
+        {
+            sk>>S_crit;
+            continue;
+        }
+
+        if(!(ss>>x>>y>>z>>m))
         continue;
 
         mtot += m;
@@ -165,6 +190,29 @@ void concentration_io::source_ini(lexer *p, ghostcell *pgc)
     if(p->mpirank==0)
     cout<<"C 30: the oxygen of the fish, "<<np<<" points in fish_oxygen.dat, "<<mtot<<" kg/s, "<<mloc
         <<" kg/s on the grid; the concentration is the oxygen over "<<p->C30<<" kg/m3"<<endl;
+
+    if(p->mpirank==0 && S_t.size()>0)
+    cout<<"C 30: the sink times f(t) from "<<S_t.size()<<" factor lines, "<<S_t.front()<<" s to "<<S_t.back()<<" s"<<endl;
+
+    if(p->mpirank==0 && S_crit>0.0)
+    cout<<"C 30: below the concentration "<<S_crit<<" the sink falls in proportion to it"<<endl;
+}
+
+double concentration_io::source_factor(double t)
+{
+    const int n = S_t.size();
+
+    if(n==0)
+    return 1.0;
+
+    if(t<=S_t[0])
+    return S_f[0];
+
+    for(int q=1; q<n; ++q)
+    if(t<=S_t[q])
+    return S_f[q-1] + (S_f[q] - S_f[q-1])*(t - S_t[q-1])/MAX(S_t[q] - S_t[q-1], 1.0e-20);
+
+    return S_f[n-1];
 }
 
 void concentration_io::add_source(lexer *p, fdm *a)
@@ -172,6 +220,17 @@ void concentration_io::add_source(lexer *p, fdm *a)
     if(S_on==0)
     return;
 
-    LOOP
-    a->L(i,j,k) += S(i,j,k);
+    const double f = source_factor(p->simtime);
+
+    if(S_crit<=0.0)
+    {
+        LOOP
+        a->L(i,j,k) += f*S(i,j,k);
+    }
+
+    if(S_crit>0.0)
+    {
+        LOOP
+        a->L(i,j,k) += f*S(i,j,k)*MIN(MAX(C(i,j,k),0.0)/S_crit, 1.0);
+    }
 }
