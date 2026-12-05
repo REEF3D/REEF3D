@@ -281,6 +281,25 @@ void dem_core::narrow(int a, int b, double margin)
         return;
     }
 
+    // two STL shapes: their boxes (body frames) farther apart than the margin along one of the six box
+    // axes
+    if(SA.type==DEM_MESH && SB.type==DEM_MESH)
+    {
+        dem_vec ca = 0.5*(SA.bblo+SA.bbhi), ea = 0.5*(SA.bbhi-SA.bblo);
+        dem_vec cb = 0.5*(SB.bblo+SB.bbhi), eb = 0.5*(SB.bbhi-SB.bblo);
+        dem_mat Rab = A.R.transpose()*B.R;            // frame of B in the frame of A
+        dem_vec t = A.R.transpose()*(B.x - A.x) + Rab*cb - ca;   // centre of the box of B in the frame of A, from the centre of the box of A
+        dem_mat Q = Rab.cwiseAbs();
+        for(int q=0; q<3; ++q)
+        {
+            // axis q of A, axis q of B
+            if(fabs(t(q)) - ea(q) - Q.row(q).dot(eb) > margin)
+            return;
+            if(fabs(Rab.col(q).dot(t)) - eb(q) - Q.col(q).dot(ea) > margin)
+            return;
+        }
+    }
+
     bool boxmanifold = false;
 
     // box - box: separating axes. The axis of the largest separation (least penetration) tells what
@@ -456,6 +475,15 @@ void dem_core::narrow(int a, int b, double margin)
         dem_vec trel = Bl.R.transpose()*(Bn.x - Bl.x);
         double rlim = Sl.rbound + margin;
 
+        // STL level-set body: nothing of the node body within the margin of the box around it
+        if(Sl.type==DEM_MESH && Sl.box_distance(trel) > Sn.rbound + margin)
+        continue;
+
+        // where only "within the margin" is asked, the level set of an STL shape is not evaluated
+        // far from its box (dem_shape::sdf_cut). The corners of an STL node body are also the ends of
+        // its edges below, which ask up to one interval beyond the margin
+        double cutn = margin + Sn.edgehmax;
+
         // a curved convex body (ellipsoid, side of a cylinder) touches another convex body in one point
         // or along one line. There its surface nodes only find the contact: the deepest of them starts
         // the search for the deepest point of the surface below, and that point is the contact. As
@@ -466,14 +494,19 @@ void dem_core::narrow(int a, int b, double margin)
         double phideep = 1.0e30;
 
         if(Sn.type==DEM_MESH)
-        nodephi.assign(Sn.nodes.size(),1.0e30);
-
-        for(size_t q=0; q<Sn.nodes.size(); ++q)
         {
-            // STL node body: only its corners. The sharp edges are searched below, and the nodes inside
-            // its flat faces make no contacts with another body
-            if(Sn.type==DEM_MESH && q<Sn.nodeside.size() && Sn.nodeside[q]!=0)
-            continue;
+            nodephi.assign(Sn.nodes.size(),1.0e30);
+            nodeyset.assign(Sn.nodes.size(),0);
+            nodey.resize(Sn.nodes.size());
+        }
+
+        // STL node body: only its corners (dem_shape::corners). The sharp edges are searched below, and
+        // the nodes inside its flat faces make no contacts with another body
+        bool cornersonly = Sn.type==DEM_MESH && Sn.nodeside.size()==Sn.nodes.size();
+        size_t nq = cornersonly ? Sn.corners.size() : Sn.nodes.size();
+        for(size_t iq=0; iq<nq; ++iq)
+        {
+            size_t q = cornersonly ? size_t(Sn.corners[iq]) : iq;
 
             dem_vec y = trel + Rrel*Sn.nodes[q];
             if(y.squaredNorm() > rlim*rlim)
@@ -489,9 +522,13 @@ void dem_core::narrow(int a, int b, double margin)
                 continue;
             }
 
-            double phi = Sl.sdf(y);
+            double phi = curved ? Sl.sdf(y) : Sl.sdf_cut(y,cutn);
             if(Sn.type==DEM_MESH)
-            nodephi[q] = phi;
+            {
+                nodephi[q] = phi;
+                nodey[q] = y;
+                nodeyset[q] = 1;
+            }
             if(curved && phi<phideep && !Sn.node_contact(q,dem_vec::UnitX()))
             {
                 phideep = phi;
@@ -520,20 +557,54 @@ void dem_core::narrow(int a, int b, double margin)
         {
             const dem_vec &ea = Sn.edgeend[2*ed], &eb = Sn.edgeend[2*ed+1];
             int ns = Sn.edgens[ed];
-            dem_vec ya = trel + Rrel*ea, yb = trel + Rrel*eb;
+
+            // the ends in the frame of the level-set body: once per corner (several edges meet there)
+            dem_vec ya, yb;
+            for(int en=0; en<2; ++en)
+            {
+                int qn = Sn.edgenode[2*ed+en];
+                dem_vec &ye = en==0 ? ya : yb;
+                if(qn<0)
+                ye = trel + Rrel*(en==0 ? ea : eb);
+                else
+                {
+                    if(!nodeyset[qn])
+                    {
+                        nodey[qn] = trel + Rrel*Sn.nodes[qn];
+                        nodeyset[qn] = 1;
+                    }
+                    ye = nodey[qn];
+                }
+            }
+
             double len = (yb-ya).norm();
-            if((0.5*(ya+yb)).norm() > rlim + 0.5*len)
+            double h = len/double(ns);
+            if((0.5*(ya+yb)).squaredNorm() > (rlim + 0.5*len)*(rlim + 0.5*len))
             continue;
 
-            double h = len/double(ns);
+            // STL level-set body: the edge on one side of its box, farther than the margin and half an interval
+            if(Sl.type==DEM_MESH)
+            {
+                double far = margin + 0.5*h;
+                bool out = false;
+                for(int q=0; q<3; ++q)
+                if(std::min(ya(q),yb(q)) > Sl.bbhi(q)+far || std::max(ya(q),yb(q)) < Sl.bblo(q)-far)
+                out = true;
+                if(out)
+                continue;
+            }
+
             vector<double> &p = edgephi;
             p.resize(ns+1);
 
-            // far from the other body: the level set in the middle of the edge tells (it changes by
-            // at most the distance). The corners have their level set from the nodes above
+            // far from the other body: the level set in the middle of the edge tells. It changes by at
+            // most the distance, so between two samples a and b it is not below (a + b - h)/2, and a
+            // minimum below the margin needs a sample between the corners, not above its neighbours,
+            // within the margin and half an interval. The corners have their level set from the nodes above
             int sm = ns/2;
-            p[sm] = Sl.sdf(ya + (double(sm)/double(ns))*(yb-ya));
-            if(p[sm] > margin + h + std::max(sm,ns-sm)*h)
+            double farm = margin + 0.5*h + double(std::max(sm-1,ns-1-sm))*h;
+            p[sm] = Sl.sdf_cut(ya + (double(sm)/double(ns))*(yb-ya),farm);
+            if(p[sm] >= farm)
             continue;
 
             bool close = false;
@@ -542,15 +613,15 @@ void dem_core::narrow(int a, int b, double margin)
                 if(si==0 || si==ns)
                 {
                     int qn = Sn.edgenode[2*ed + (si==0 ? 0 : 1)];
-                    p[si] = (qn>=0 && nodephi[qn]<1.0e29) ? nodephi[qn] : Sl.sdf(si==0 ? ya : yb);
+                    p[si] = (qn>=0 && nodephi[qn]<1.0e29) ? nodephi[qn] : Sl.sdf_cut(si==0 ? ya : yb,cutn);
                     if(qn>=0)
                     nodephi[qn] = p[si];
                 }
                 else
                 if(si!=sm)
-                p[si] = Sl.sdf(ya + (double(si)/double(ns))*(yb-ya));
+                p[si] = Sl.sdf_cut(ya + (double(si)/double(ns))*(yb-ya),margin+0.5*h);
 
-                if(si>0 && si<ns && p[si] < margin+h)
+                if(si>0 && si<ns && p[si] < margin+0.5*h)
                 close = true;
             }
             if(!close)
@@ -559,16 +630,26 @@ void dem_core::narrow(int a, int b, double margin)
             int found = 0;
             for(int si=1; si<ns; ++si)
             {
-                if(p[si]>=margin+h || p[si]>p[si-1] || p[si]>=p[si+1])
+                if(p[si]>=margin+0.5*h || p[si]>p[si-1] || p[si]>=p[si+1])
+                continue;
+                if(std::min(p[si-1],p[si+1]) + p[si] - h >= 2.0*margin)
                 continue;
                 double lo = double(si-1)/double(ns), hi = double(si+1)/double(ns);
 
-                // golden section: one level set per step
+                // golden section: one level set per step. Ended when the minimum cannot come below the
+                // margin any more (it is not lower than the lower of the two values by more than the
+                // length of the bracket)
                 const double gr = 0.6180339887498949;
                 double m1 = hi - gr*(hi-lo), m2 = lo + gr*(hi-lo);
                 double f1 = Sl.sdf(ya + m1*(yb-ya)), f2 = Sl.sdf(ya + m2*(yb-ya));
+                bool reach = true;
                 for(int it=0; it<16; ++it)
                 {
+                    if(std::min(f1,f2) - (hi-lo)*len >= margin)
+                    {
+                        reach = false;
+                        break;
+                    }
                     if(f1<f2)
                     {
                         hi = m2;
@@ -586,6 +667,8 @@ void dem_core::narrow(int a, int b, double margin)
                         f2 = Sl.sdf(ya + m2*(yb-ya));
                     }
                 }
+                if(!reach)
+                continue;
                 double t = 0.5*(lo+hi);
                 dem_vec y = ya + t*(yb-ya);
                 double phi = Sl.sdf(y);
@@ -597,9 +680,18 @@ void dem_core::narrow(int a, int b, double margin)
                     // then by bisection). Longer than a quarter of an interval: its two ends are the
                     // contacts; an end at a corner of the edge is left to the corner
                     double level = phi + slop;
-                    double tend[2];
-                    bool corner[2];
-                    for(int dir=0; dir<2; ++dir)
+                    double tend[2] = {t,t};
+                    bool corner[2] = {false,false};
+                    // (first an eighth of an interval to each side: the level set rises away from a
+                    // minimum, so above the level at both the part is shorter than a quarter)
+                    bool wide = false;
+                    for(int dir=0; dir<2 && !wide; ++dir)
+                    {
+                        double tq = t + (dir==0 ? -0.125 : 0.125)/double(ns);
+                        if(tq<=0.0 || tq>=1.0 || Sl.sdf(ya + tq*(yb-ya))<=level)
+                        wide = true;
+                    }
+                    for(int dir=0; dir<2 && wide; ++dir)
                     {
                         int k = dir==0 ? int(floor(t*double(ns))) : int(ceil(t*double(ns)));
                         while(k>0 && k<ns && p[k]<=level)
@@ -662,7 +754,8 @@ void dem_core::narrow(int a, int b, double margin)
         // step on a flat face. Between the nodes the body would rest on two of them
         dem_vec ys[2];
         int fs[2];
-        if(trel.squaredNorm() <= (rlim+Sn.rbound)*(rlim+Sn.rbound))
+        // (not for an STL polyhedron: its deepest point is a corner or lies on an edge, see above)
+        if(trel.squaredNorm() <= (rlim+Sn.rbound)*(rlim+Sn.rbound) && !(Sn.type==DEM_MESH && Sn.polyhedron))
         {
             // a line of support (cylinder on its side): on a curved body the deepest point lies between
             // its ends (crossed cylinders); the level set is convex along the line for a convex body
