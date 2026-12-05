@@ -2835,12 +2835,31 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     double *EVh = (p->A561>0) ? d->EVH : d->EV;
     const int N = p->imax*p->jmax*(p->kmax+2);
 
+    // tl2 (one grid) with one stage (A 510 11): the second pass diffuses the same velocities (those of t^n, the input of stage
+    // 0 is not touched by the first pass) with the same viscosity (the breaking viscosity and the eddy viscosity of
+    // the step before) on the same depth and wet cells, so its forcing is that of the first pass, bit for bit
+    const bool reuse = (rk==1 && si_pass>0 && hd_count==p->count);
+
+    if(reuse)
+    {
+        LOOP
+        WETDRY
+        {
+        d->F[IJK] += hdF[IJK];
+        d->G[IJK] += hdG[IJK];
+        d->H[IJK] += hdH[IJK];
+        }
+    hd_count = -1;
+    return;
+    }
+
     hdU.assign(d->U,d->U+N);
     hdV.assign(d->V,d->V+N);
     hdW.assign(d->W,d->W+N);
 
     // face coefficients per cell: east, west, north, south (0 where closed or dry)
-    hdN.assign((size_t)4*N,0.0);
+    // (the coefficients of the wet cells only are read: set in the loop, no zero fill of the whole array)
+    hdN.resize((size_t)4*N);
     double smax = 0.0;
 
     auto nub = [&](int a, int b, int q) { return d->VISC[q] + EVh[q] + vb_layer(p,d,a,b,k); };
@@ -2862,6 +2881,7 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
         }
 
     double *c = &hdN[4*(size_t)(IJK)];
+    c[0] = c[1] = c[2] = c[3] = 0.0;
 
     // the stress h nu du/dx at a face with the smaller depth of the two cells (flux form: the faces cancel in the
     // sum over the cells, so the diffusion has no net force; h_P du/dt = sum_f h_f nu_f du/dx_f, h_f/h_P <= 1, so
@@ -2891,7 +2911,9 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     smax = pgc->globalmax(smax);
     const int nsub = MAX(1,(int)ceil(smax/0.45));
 
-    std::vector<double> nu_(N), nv_(N), nw_(N);
+    // the stages (only the cells of the loops are written and read: no zero fill)
+    hdu_.resize(N); hdv_.resize(N); hdw_.resize(N);
+    double *nu_ = hdu_.data(), *nv_ = hdv_.data(), *nw_ = hdw_.data();
 
     // L u of the cell: sum_f c_f (u_nb - u_P)
     auto lap = [&](const std::vector<double> &x) -> double
@@ -3038,7 +3060,8 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
         fn();
     };
 
-    std::vector<double> pu_(hdU), pv_(hdV), pw_(hdW);   // Y_{j-2}
+    hdpu_.assign(hdU.begin(),hdU.end()); hdpv_.assign(hdV.begin(),hdV.end()); hdpw_.assign(hdW.begin(),hdW.end());
+    double *pu_ = hdpu_.data(), *pv_ = hdpv_.data(), *pw_ = hdpw_.data();     // Y_{j-2}
 
         for(int m=1; m<=s; ++m)
         {
@@ -3082,13 +3105,31 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
     }
 
+    const bool keep = (rk==1 && si_pass==0 && tl2);
+
+    if(keep)
+    {
+    hdF.resize(N); hdG.resize(N); hdH.resize(N);
+    hd_count = p->count;
+    }
+
     LOOP
     WETDRY
     {
     const double wl = WL0(i,j);
-    d->F[IJK] += wl*(hdU[IJK] - d->U[IJK])/p->dt;
-    d->G[IJK] += wl*(hdV[IJK] - d->V[IJK])/p->dt*p->y_dir;
-    d->H[IJK] += wl*(hdW[IJK] - d->W[IJK])/p->dt;
+    const double fu = wl*(hdU[IJK] - d->U[IJK])/p->dt;
+    const double fv = wl*(hdV[IJK] - d->V[IJK])/p->dt*p->y_dir;
+    const double fw = wl*(hdW[IJK] - d->W[IJK])/p->dt;
+    d->F[IJK] += fu;
+    d->G[IJK] += fv;
+    d->H[IJK] += fw;
+
+        if(keep)
+        {
+        hdF[IJK] = fu;
+        hdG[IJK] = fv;
+        hdH[IJK] = fw;
+        }
     }
 
     if(p->mpirank==0 && nsub>1 && p->count%p->P12==0)

@@ -352,6 +352,9 @@ private:
     int hd_iter = 0, hd_sys = 0;
     double hd_time = 0.0;
     std::vector<double> hdU, hdV, hdW, hdN;
+    std::vector<double> hdu_, hdv_, hdw_, hdpu_, hdpv_, hdpw_;     // hdiffusion_brk: the stages, Y_{j-2} of RKL
+    std::vector<double> hdF, hdG, hdH;      // hdiffusion_brk: the forcing of the first pass (tl2, A 510 11)
+    int hd_count = -1;                      // p->count of the step that hdF, hdG, hdH belong to
     void face_update(lexer*, fdm_nhf*, ghostcell*);
     void eta_update(lexer*, fdm_nhf*, ghostcell*, nhflow_fsf*);
     void cell_update(lexer*, fdm_nhf*, ghostcell*);
