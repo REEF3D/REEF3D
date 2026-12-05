@@ -76,8 +76,9 @@
 #         also the oxygen the fish take (MO2 of "physiology" times m, times rep) [kg/s] at their positions, for the
 #         oxygen sink of REEF3D (C 30, the concentration)
 #    "flow": {"type": "npz", "file": "<mean field>.npz"}: the mean field of a REEF3D run (xs, ys, zs, U[z, y, x, 3] and,
-#         optional, C[z, y, x], the oxygen over its saturation; validation 37, o2_flow.py), steady; "scale": f multiplies
-#         the velocity (with "ramp", a current event in a field computed at one speed)
+#         optional, C[z, y, x], the oxygen over its saturation; validation 37, o2_flow.py), steady, or a series of
+#         outputs (t[n], U[n, ...], C[n, ...]; tide_fields.py) linear in time, "t0" its time at the agents' t = 0;
+#         "scale": f multiplies the velocity (with "ramp", a current event in a field computed at one speed)
 #    "hypoxia": {"avoid": 2.0}   (with "physiology" and the oxygen C of an npz flow): each fish reads the oxygen at
 #         its position; its physiology loses scope below o2_lim (physiology.py, o2_cap: what it can take, and so its
 #         MO2 and its fatigue); a school's fish steer their intention across their path up the gradient of the
@@ -172,31 +173,58 @@ class Reef3dFlow3:
 
 
 class NpzFlow3(Reef3dFlow3):
-    """the steady mean field of a REEF3D run from an npz (xs, ys, zs, U[z, y, x, 3], optional C[z, y, x])"""
+    """a REEF3D field from an npz: steady (xs, ys, zs, U[z, y, x, 3], optional C[z, y, x]) or a series of outputs
+    (t[n], U[n, z, y, x, 3], optional C[n, z, y, x]), linear in time between them and held beyond them; t0: the
+    time of the series at the agents' t = 0"""
 
-    def __init__(self, path, scale=1.0):
+    def __init__(self, path, scale=1.0, t0=0.0):
         d = np.load(path)
         self.scale = float(scale)                            # the field times scale
         self.xs, self.ys, self.zs = d["xs"], d["ys"], d["zs"]
-        self.t = np.array([0.0]); self.V = [d["U"].astype(np.float32)]; self.period = 1.0
+        U = d["U"].astype(np.float32)
+        series = U.ndim == 5
+        self.t = (np.asarray(d["t"], float) - float(t0)) if series else np.array([0.0])
+        self.V = list(U) if series else [U]
+        self.period = 1.0
+        self.t_now = 0.0
         self.O = None
         if "C" in d.files:                                   # the vertices on the domain's faces carry half the value
             C = d["C"].astype(np.float32)                    # (the ghost cells of the VTU output): take their neighbours
+            off = 1 if series else 0
             for ax_ in range(3):
-                sl = [slice(None)] * 3
+                sl = [slice(None)] * (3 + off)
                 for a, b in ((0, 1), (-1, -2)):
-                    sl[ax_] = a; t_ = tuple(sl); sl[ax_] = b
+                    sl[ax_ + off] = a; t_ = tuple(sl); sl[ax_ + off] = b
                     C[t_] = C[tuple(sl)]
-            self.O = np.repeat(C[..., None], 3, axis=3)      # _interp takes three components
+            self.O = [np.repeat(c[..., None], 3, axis=3) for c in (C if series else [C])]   # _interp takes three components
+
+    def _bracket(self, t):
+        if len(self.t) == 1:
+            return 0, 0, 0.0
+        k = int(np.clip(np.searchsorted(self.t, t) - 1, 0, len(self.t) - 2))
+        w = float(np.clip((t - self.t[k]) / (self.t[k + 1] - self.t[k]), 0.0, 1.0))
+        return k, k + 1, w
+
+    def set_time(self, t):
+        self.t_now = t
 
     def __call__(self, t, x, y, z):
-        u, v, w = self._interp(self.V[0], x, y, z)
-        return self.scale * u, self.scale * v, self.scale * w
+        k0, k1, w = self._bracket(t)
+        a = self._interp(self.V[k0], x, y, z)
+        if w > 0.0:
+            b = self._interp(self.V[k1], x, y, z)
+            a = tuple((1 - w) * a[c] + w * b[c] for c in range(3))
+        return self.scale * a[0], self.scale * a[1], self.scale * a[2]
 
     def oxygen(self, x, y, z):
         if self.O is None:
             return np.ones_like(np.asarray(x, float))
-        return self._interp(self.O, np.atleast_1d(x), np.atleast_1d(y), np.atleast_1d(z))[0]
+        x, y, z = np.atleast_1d(x), np.atleast_1d(y), np.atleast_1d(z)
+        k0, k1, w = self._bracket(self.t_now)
+        o = self._interp(self.O[k0], x, y, z)[0]
+        if w > 0.0:
+            o = (1 - w) * o + w * self._interp(self.O[k1], x, y, z)[0]
+        return o
 
     def oxygen_grad(self, x, y, z, h=0.5):
         x, y, z = np.atleast_1d(x), np.atleast_1d(y), np.atleast_1d(z)
@@ -553,7 +581,7 @@ def run(case):
     nets = [list(c) for c in case.get("nets", [])]
     fl = case.get("flow", {"type": "uniform", "u": [0.0, 0.0, 0.0]})
     if fl["type"] == "npz":
-        flow = NpzFlow3(fl["file"], fl.get("scale", 1.0))
+        flow = NpzFlow3(fl["file"], fl.get("scale", 1.0), fl.get("t0", 0.0))
     else:
         flow = UniformFlow3(fl["u"]) if fl["type"] == "uniform" else Reef3dFlow3(fl["run"], fl.get("t0"), fl.get("t1"))
     ramp = np.array(fl["ramp"], float) if "ramp" in fl else None
@@ -632,6 +660,8 @@ def run(case):
             f.Uw_prev = 0.0
     step = 0
     while t < T - 1e-9:
+        if isinstance(flow, NpzFlow3):
+            flow.set_time(t)
         if hyp is not None:
             P_ = np.array([[f.x, f.y, f.z] for f in fish])
             O2 = flow.oxygen(P_[:, 0], P_[:, 1], P_[:, 2])
