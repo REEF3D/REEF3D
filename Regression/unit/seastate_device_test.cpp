@@ -22,7 +22,7 @@ Architect: Hans Bihs
 
 // SEASTATE device (A 759): the kernels of seastate_device_kernels.h on the reference device against
 // seastate_source, for the DIA quadruplets (dia: the transfers S and their diagonal derivative L) and the
-// conservative DIA of A 769 2 (dia_mp: the gains G and the loss rates L, with ratios 1 and with other ratios),
+// conservative DIA of A 769 2 (dia_mp as Phase 29: the loss rates L, N* and the ratios of the second pass, its gains G),
 // on full-circle directions and on a compact sector (A 717).
 //
 // Build:  g++ -O2 -std=c++20 -I../../src seastate_device_test.cpp ../../src/seastate_device.cpp ../../src/seastate_device_metal.cpp ../../src/seastate_source.cpp ../../src/seastate_st4.cpp ../../src/seastate_grid.cpp ../../src/seastate_dispersion.cpp -o seastate_device_test -pthread
@@ -151,43 +151,68 @@ namespace
             }
             else
             {
-                // pass 1 with ratios 1, then the gains with ratios between 0.5 and 1.5
-                std::vector<float> G1(dv->a(),dv->a()+N.size());
+                // A 769 2 in one call: the gains and loss rates with ratios 1, N* = (A + G)/(B + L), the ratios
+                // r = (N/N*_last) N*/N and the gains with them; twice, the second call with N*_last of the first.
+                // A = N_old/dt + P and B = 1/dt + D of made-up other source terms; some cells left out (slot -1)
+                const double rdt = 1.0/900.0;
+                std::vector<double> A(N.size()), B(N.size()), ns(N.size(),-1.0);
                 rng q(99ULL);
                 for(size_t n=0; n<N.size(); ++n)
-                dv->ratio()[n] = float(0.5+q());
-                if(!dv->gains(ncell,err))
-                return false;
-                // evaluate() again: ratios 1 whatever ratio() holds
-                std::vector<float> G2(dv->a(),dv->a()+N.size());
-                if(!dv->evaluate(ncell,err))
-                return false;
-                if(std::memcmp(G1.data(),dv->a(),N.size()*4)!=0)
                 {
-                    std::printf("%-34s A 769 2: evaluate() depends on ratio()\n",label);
-                    ok = false;
+                    A[n] = rdt*double(N[n])*(0.5+q()) + 1.0e-3*q()*double(N[n]);
+                    B[n] = rdt + 2.0e-3*q();
+                    dv->source_a()[n] = float(A[n]);
+                    dv->source_b()[n] = float(B[n]);
+                    A[n] = double(dv->source_a()[n]);
+                    B[n] = double(dv->source_b()[n]);
                 }
-                std::memcpy(const_cast<float*>(dv->a()),G2.data(),N.size()*4);
-                rng q2(99ULL);
                 for(int c=0; c<ncell; ++c)
+                dv->slot()[c] = (c%17==3 || c%7==2) ? -1 : ncell-1-c;      // the slots in another order
+
+                for(int call=0; call<2; ++call)
                 {
-                    const float *Nc = &N[size_t(c)*nbin];
-                    src.compute(Nc,double(depth[c]),&kc[size_t(c)*g.nsig],&cg[size_t(c)*g.nsig],P.data(),D.data());
-                    std::fill(R.begin(),R.end(),1.0);
-                    src.dia_mp(Nc,R.data(),G.data(),L.data());
-                    if(!(src.Etot>0.0))
+                    // (the evaluate() above ran before A, B and the slots were set: all cells left out)
+                    if(!dv->evaluate(ncell,err))
+                    return false;
+
+                    for(int c=0; c<ncell; ++c)
                     {
-                        std::fill(G.begin(),G.end(),0.0);
-                        std::fill(L.begin(),L.end(),0.0);
+                        const float *Nc = &N[size_t(c)*nbin];
+                        const int sl = dv->slot()[c];
+                        src.compute(Nc,double(depth[c]),&kc[size_t(c)*g.nsig],&cg[size_t(c)*g.nsig],P.data(),D.data());
+                        std::fill(R.begin(),R.end(),1.0);
+                        src.dia_mp(Nc,R.data(),G.data(),L.data());
+                        if(!(src.Etot>0.0))
+                        {
+                            std::fill(G.begin(),G.end(),0.0);
+                            std::fill(L.begin(),L.end(),0.0);
+                        }
+                        e2 = std::max(e2,diff(dv->b()+size_t(c)*nbin,L));
+
+                        if(sl>=0)
+                        {
+                            std::vector<double> st(nbin);
+                            for(int b=0; b<nbin; ++b)
+                            {
+                                const size_t x = size_t(c)*nbin+b, xs = size_t(sl)*nbin+b;
+                                const double den = B[x] + L[b];
+                                const double nstar = den>0.0 ? (A[x] + G[b])/den : double(Nc[b]);
+                                if(Nc[b]>0.0f)
+                                {
+                                    const double cf = ns[xs]>0.0 ? std::min(std::max(double(Nc[b])/ns[xs],0.25),4.0) : 1.0;
+                                    R[b] = cf*nstar/double(Nc[b]);
+                                }
+                                ns[xs] = nstar;
+                                st[b] = nstar;
+                            }
+                            e3 = std::max(e3,diff(dv->state()+size_t(sl)*nbin,st));
+                            src.dia_mp(Nc,R.data(),G.data(),L.data(),true);
+                            if(!(src.Etot>0.0))
+                            std::fill(G.begin(),G.end(),0.0);
+                        }
+
+                        e1 = std::max(e1,diff(dv->a()+size_t(c)*nbin,G));
                     }
-                    e1 = std::max(e1,diff(G1.data()+size_t(c)*nbin,G));
-                    e2 = std::max(e2,diff(dv->b()+size_t(c)*nbin,L));
-                    for(int b=0; b<nbin; ++b)
-                    R[b] = double(float(0.5+q2()));
-                    src.dia_mp(Nc,R.data(),G.data(),L.data(),true);
-                    if(!(src.Etot>0.0))
-                    std::fill(G.begin(),G.end(),0.0);
-                    e3 = std::max(e3,diff(dv->a()+size_t(c)*nbin,G));
                 }
             }
 
@@ -196,7 +221,7 @@ namespace
             if(mp==0)
             std::printf("%-34s DIA      S %.1e  L %.1e                 %s\n",label,e1,e2,pass ? "ok" : "FAIL");
             else
-            std::printf("%-34s A 769 2  G %.1e  L %.1e  G(ratios) %.1e  %s\n",label,e1,e2,e3,pass ? "ok" : "FAIL");
+            std::printf("%-34s A 769 2  G %.1e  L %.1e  N* %.1e          %s\n",label,e1,e2,e3,pass ? "ok" : "FAIL");
         }
         return ok;
     }
