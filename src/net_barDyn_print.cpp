@@ -136,6 +136,7 @@ void net_barDyn::print(lexer *p)
         result << "# vtk DataFile Version 2.0" << endl;
 		result << "Net " << nNet << endl;
 		result << "ASCII \nDATASET UNSTRUCTURED_GRID" << endl;
+		result << "FIELD FieldData 1\nTIME 1 1 double\n" << p->simtime << endl;
 		result << "POINTS " << nK << " float" <<endl;
 		
 		for(int n=0; n<nK; ++n)

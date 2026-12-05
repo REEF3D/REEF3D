@@ -496,6 +496,7 @@ void net_barDyn::cone_ini(lexer *p, ghostcell *pgc)
         if (i >= nK - nd)
         {
             mass_knot(i) += sinker_m;
+            sinker_knot(i) = 1.0;    // the knot carries a sinker (its drag in dragForce)
            
             weight_knot(i) += p->W1*PI/4.0*sinker_d*sinker_d*sinker_l;
 

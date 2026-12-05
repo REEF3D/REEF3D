@@ -94,7 +94,8 @@ void net_barDyn::coupling_dlm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
         area = 0.5*mag;
         
-        normalVec /= mag;
+        // a triangle folded to no area takes no force (and would divide by zero)
+        normalVec /= (mag > 1.0e-12 ? mag : 1.0);
 
         const Eigen::Vector3d& coordI = lagrangePoints[i];
         
@@ -128,7 +129,8 @@ void net_barDyn::coupling_dlm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             
             // Angle between velocity and normal vector
             
-            double thetan = acos(n_d.dot(n_s));     
+            // the dot product of two unit vectors can come out just above 1 in floating point: acos would give NaN
+            double thetan = acos(std::max(-1.0, std::min(1.0, double(n_d.dot(n_s)))));
 
 
             // Normal vector of lift force
@@ -151,8 +153,9 @@ void net_barDyn::coupling_dlm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
                 
                 screenForceCoeff(p,cd,cl,v_mag_corr,thetan,p->X321_Sn[nNet]);
                 
-                // Froude momentum theory
-                v_mag_corr = v_mag*cd/(2.0*(sqrt(1.0 + cd) - 1.0)); 
+                // Froude momentum theory: v cd/(2 (sqrt(1 + cd) - 1)), written as v (sqrt(1 + cd) + 1)/2, the same
+                // without the division by zero of a triangle along the flow (cd -> 0), which gave an infinite force
+                v_mag_corr = v_mag*0.5*(sqrt(1.0 + std::max(cd, -1.0)) + 1.0); 
 
                 error = fabs(v_mag_corr - error);
                 
@@ -168,7 +171,7 @@ void net_barDyn::coupling_dlm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
             // Save directional forces at lagrangian points (w/o density since multiplied later)
 
-            lagrangeForces[i] = 0.5*area*pow(v_mag_corr,2.0)*(cd*n_d + cl*n_l);
+            lagrangeForces[i] = (mag > 1.0e-12) ? Vector3d(0.5*area*pow(v_mag_corr,2.0)*(cd*n_d + cl*n_l)) : Vector3d(Vector3d::Zero());
         }
         else
         {

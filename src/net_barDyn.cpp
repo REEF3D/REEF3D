@@ -212,7 +212,9 @@ void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
 
             iter++;
 
-            if (norm_error < 1e-10) 
+            // relative to the tensions (it was 1e-10 N: below the rounding of tensions of order 100 N, so the iteration
+            // never converged and the tensions of the step before were always kept)
+            if (norm_error < 1e-10*max(1.0, T_.norm())) 
 	        { 
 		        break;
             }
@@ -221,6 +223,20 @@ void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
         if (iter >= 9)
         {
             T_ = T_backup;
+        }
+        // the tensions did not converge: those of the step before are kept, and the bars are not held to their
+        // lengths in this sub-step; reported once a second
+        static int nNonConv = 0, nSub = 0;
+        static double tWarn = -1.0e20;
+        ++nSub;
+        if (iter >= 9)
+        ++nNonConv;
+        if (p->mpirank==0 && nNonConv > 0 && p->simtime - tWarn >= 1.0)
+        {
+            cout<<"dynamic net "<<nNet<<": the tensions did not converge in "<<nNonConv<<" of "<<nSub
+                <<" sub-steps before t = "<<p->simtime<<" s"<<endl;
+            tWarn = p->simtime;
+            nNonConv = nSub = 0;
         }
     }
     
@@ -269,8 +285,9 @@ void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
 
 void net_barDyn::limitTension()
 { 
-    // Avoid unphysical tension forces
-    for (int barI = 0; barI < nK; barI++)
+    // Avoid unphysical tension forces: in every bar (nf; it was the first nK only, so the other bars could take
+    // a compression, and sqrt(C1^2 + 4 C2 T) of the elastic law gave NaN)
+    for (int barI = 0; barI < nf; barI++)
     {
         T_(barI) = max(T_(barI), 0.0);
     }

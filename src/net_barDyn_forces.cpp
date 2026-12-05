@@ -153,7 +153,8 @@ void net_barDyn::dragForce(lexer *p)
             }
 
             // Sinker drag
-            if (i >= nK - nd - 1)
+            if (sinker_knot(i) > 0.0)   // the knots with a sinker (it was nK - nd - 1 on: the bottom ring of a wall, but
+                                        // one knot too many on a cylinder or a cone, with nd knots in a ring)
             {
                 double Re = sinker_d*v_mag/p->W2;
 
@@ -204,6 +205,12 @@ Eigen::Vector3d net_barDyn::screenForce(lexer *p, const double& rho, const Vecto
     
     double A_panel = n_s.norm();
 
+    // a panel folded to no area, or no flow through it, takes no force (and would divide by zero)
+    if (A_panel < 1.0e-12 || v_mag < 1.0e-12)
+    {
+        return Vector3d::Zero();
+    }
+
     n_s /= A_panel;
     n_s = SIGN(n_d.dot(n_s))*n_s;
     
@@ -225,10 +232,15 @@ Eigen::Vector3d net_barDyn::screenForce(lexer *p, const double& rho, const Vecto
         Sn = p->X321_Sn[nNet]*0.25*l0[b1]*l0[b2]/As;
     }
 
+    // a sheared panel has less area for the same twine: its solidity rises; held below 0.9, where the screen model
+    // (1 - Sn)^2 in the drag coefficient) ends
+    Sn = std::min(Sn, 0.9);
+
 
     //- Angle between velocity and normal vector
     
-    double thetan = acos(n_d.dot(n_s));
+    // the dot product of two unit vectors can come out just above 1 in floating point: acos would give NaN
+    double thetan = acos(std::max(-1.0, std::min(1.0, double(n_d.dot(n_s)))));
 
 
     //- Normal vector of lift force
@@ -251,8 +263,9 @@ Eigen::Vector3d net_barDyn::screenForce(lexer *p, const double& rho, const Vecto
         
         screenForceCoeff(p,cd,cl,v_mag_corr,thetan,Sn);
         
-        // Froude momentum theory
-        v_mag_corr = v_mag*cd/(2.0*(sqrt(1.0 + cd) - 1.0)); 
+        // Froude momentum theory: v cd/(2 (sqrt(1 + cd) - 1)), written as v (sqrt(1 + cd) + 1)/2, the same without the
+        // division by zero of a panel along the flow (cd -> 0)
+        v_mag_corr = v_mag*0.5*(sqrt(1.0 + std::max(cd, -1.0)) + 1.0); 
 
         error = fabs(v_mag_corr - error);
         

@@ -465,6 +465,8 @@ void net_barDyn::wall_ini(lexer *p, ghostcell *pgc)
                 if (sinker_m < p->W1*PI/4.0*sinker_d*sinker_d*sinker_l) cout<<"Sinker is too light"<<endl;
                
                 mass_knot(i) += sinker_m;
+               
+                sinker_knot(i) = 1.0;    // the knot carries a sinker (its drag in dragForce)
                 
                 weight_knot(i) += p->W1*PI/4.0*sinker_d*sinker_d*sinker_l;
 
