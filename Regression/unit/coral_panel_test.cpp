@@ -874,6 +874,32 @@ static void test_interaction()
 }
 
 // WAMIT .12d: the diagonal of the difference-frequency QTF read as the mean drift, interpolated onto the frequencies of .1
+// the same without lids and 20 apart in 5 m of water, where the evanescent modes left out have decayed (e^-12): the method
+// is then exact up to round-off, also at 3 rad/s near the cylinders' pitch resonance, where the free drift is a small
+// difference of large terms (with lids the bodies' lid grids differ, by 1e-3 in X, which moves the drift there by 6 %)
+static void test_interaction_exact()
+{
+    const double L = 20.0;
+    panel_mesh one = panel_mesh::cylinder(1.0, 1.0, 16, 4, 2, true);
+    panel_mesh m; m.append(one, 0); m.append(one, 1, 1.0, 0.0, Vec3(L, 0.3*L, 0.0));
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.depth = 5.0;
+    o.w = {3.0}; o.beta = {0.0};
+    o.ref = {Vec3(0, 0, 0), Vec3(L, 0.3*L, 0)};
+    const double ms = 1000.0*M_PI, Ix = ms*(3.0 + 1.0)/12.0, Iz = 0.5*ms;
+    o.mass = {ms, ms}; o.cog = {Vec3(0, 0, -0.6), Vec3(L, 0.3*L, -0.6)};
+    o.inertia = {Vec3(Ix, Ix, Iz).asDiagonal(), Vec3(Ix, Ix, Iz).asDiagonal()};
+    o.drift = 2; o.drift_method = 1;
+    hydro_db a, b;
+    {panel_solver s(m, o); a = s.solve();}
+    o.interaction = true;
+    {panel_solver s(m, o); b = s.solve();}
+    const double eA = (a.A[0] - b.A[0]).norm()/a.A[0].norm(), eB = (a.B[0] - b.B[0]).norm()/a.B[0].norm();
+    const double eX = (a.X[0][0] - b.X[0][0]).norm()/a.X[0][0].norm(), eD = (a.D[0][0] - b.D[0][0]).norm()/a.D[0][0].norm();
+    check(eA < 1e-5 && eB < 1e-5 && eX < 1e-5 && eD < 1e-4,
+          fmt("interaction without lids, 20 apart, at the pitch resonance: A %.1e, B %.1e, X %.1e, drift %.1e from the direct solution",
+              eA, eB, eX, eD));
+}
+
 static void test_wamit_12d()
 {
     const std::string r = "coral_panel_test_w";
@@ -926,6 +952,7 @@ int main()
     test_fs_far();
     test_qtf_storage();
     test_interaction();
+    test_interaction_exact();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
