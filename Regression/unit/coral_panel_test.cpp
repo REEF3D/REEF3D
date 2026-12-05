@@ -108,6 +108,41 @@ static void test_special()
     check(std::abs(G - far) < 1e-4*std::abs(far), fmt("the wave part far away is the outgoing 2 pi i K e^-Y H0(1)(KR) - 2/R: %.1e", std::abs(G - far)/std::abs(far)));
 }
 
+// the Bessel functions of integer order (0115; Apple's libc++ has no std::cyl_bessel_j): against mpmath, the Wronskian
+static void test_bessel_n()
+{
+    struct ref {int n; double x, j, y;};
+    const ref r[6] = {{3, 0.5, 0.0025637299945872441, -42.059494304723883},
+                      {40, 7.3, 2.7440929135097692e-26, -2.9495238908966152e+23},
+                      {5, 25.0, -0.066007995398422993, -0.14705799311372266},
+                      {120, 100.0, 1.1476221795664936e-5, -418.56823639227737},
+                      {60, 300.0, -0.04084340882273173, -0.02230776680334423},
+                      {300, 250.0, 2.6464484999761609e-11, -72541998.243101341}};
+    double e = 0.0;
+    for(const ref &q : r)
+    {
+        std::vector<double> J(q.n + 1), Y(q.n + 1);
+        bessel_jn(q.n, q.x, J.data());
+        bessel_yn(q.n, q.x, Y.data());
+        e = std::max({e, rel(J[q.n], q.j), rel(Y[q.n], q.y)});
+    }
+    // J_(n+1) Y_n - J_n Y_(n+1) = 2/(pi x)
+    double ew = 0.0;
+    for(double x : {0.3, 4.0, 37.0, 180.0})
+    {
+        const int N = 150;
+        std::vector<double> J(N + 1), Y(N + 1);
+        bessel_jn(N, x, J.data());
+        bessel_yn(N, x, Y.data());
+        for(int n = 0; n < N; ++n)
+        {
+            if(!std::isfinite(Y[n + 1]) || std::fabs(Y[n + 1]) > 1e250) break;
+            ew = std::max(ew, std::fabs((J[n + 1]*Y[n] - J[n]*Y[n + 1])*M_PI*x/2.0 - 1.0));
+        }
+    }
+    check(e < 1e-11 && ew < 1e-11, fmt("J_n, Y_n of integer order (n 3 .. 300, x 0.5 .. 300) against mpmath: %.1e; Wronskian (n < 150): %.1e", e, ew));
+}
+
 // the Rankine panel integral against a subdivided midpoint sum, the solid angle, the self panel
 static void test_rankine()
 {
@@ -336,7 +371,7 @@ static void test_keyword()
     std::remove(db.c_str());
     check(d.nbody() == 1 && d.nfreq() == 6 && d.nheading() == 2 && std::fabs(d.w[5] - 3.0) < 1e-12 && std::fabs(d.beta[1] - M_PI/2) < 1e-6,
           "hydro ... panel sphere: one body, 6 frequencies 0.5 .. 3, headings 0 and 90 deg");
-    check(d.body[0].name == "buoy" && d.body[0].volume > 1.9 && std::fabs(d.X[2][1](1)) > 0.0 && std::abs(d.X[2][1](0)) < 1e-2*std::abs(d.X[2][1](1)),
+    check(d.body[0].name == "buoy" && d.body[0].volume > 1.9 && std::abs(d.X[2][1](1)) > 0.0 && std::abs(d.X[2][1](0)) < 1e-2*std::abs(d.X[2][1](1)),
           "body name and volume from the mesh; heading 90 deg excites sway, not surge");
     auto err = [](const std::string &l, const char *msg)
     {
@@ -871,6 +906,7 @@ static void test_wamit_12d()
 int main()
 {
     test_special();
+    test_bessel_n();
     test_rankine();
     test_finite_depth();
     test_mesh();
