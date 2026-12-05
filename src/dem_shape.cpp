@@ -703,6 +703,10 @@ void dem_shape::make_nodes(double spacing)
 {
     nodes.clear();
     nodeside.clear();
+    nodeedge.clear();
+    edgeend.clear();
+    edgenode.clear();
+    edgens.clear();
 
     if(type==DEM_SPHERE)
     return;
@@ -764,7 +768,7 @@ void dem_shape::make_nodes(double spacing)
     // face, and so is a vertex with flat edges only.
     map<array<long long,3>,int> voxel;
     double hv = 0.5*spacing;
-    auto addnode = [&](const dem_vec &y, char kind)
+    auto addnode = [&](const dem_vec &y, char kind, int edge=-1) -> int
     {
         array<long long,3> key = {llround(y(0)/hv),llround(y(1)/hv),llround(y(2)/hv)};
         if(voxel.find(key)==voxel.end())
@@ -772,7 +776,10 @@ void dem_shape::make_nodes(double spacing)
             voxel[key]=1;
             nodes.push_back(y);
             nodeside.push_back(kind);
+            nodeedge.push_back(edge);
+            return int(nodes.size())-1;
         }
+        return -1;
     };
 
     // edges with the normals of their (up to two) triangles
@@ -800,16 +807,27 @@ void dem_shape::make_nodes(double spacing)
     if(sharp(ed.second))
     vsharp[ed.first.first] = vsharp[ed.first.second] = 1;
 
+    vector<int> vnode(vert.size(),-1);
     for(size_t v=0; v<vert.size(); ++v)
-    addnode(vert[v],vsharp[v] ? 0 : 4);
+    vnode[v] = addnode(vert[v],vsharp[v] ? 0 : 4);
 
     for(auto &ed : edges)
     {
         const dem_vec &a = vert[ed.first.first], &b = vert[ed.first.second];
         int ns = int(floor((b-a).norm()/spacing));
         char kind = sharp(ed.second) ? 3 : 4;
+        int edge = -1;
+        if(kind==3)
+        {
+            edge = int(edgens.size());
+            edgeend.push_back(a);
+            edgeend.push_back(b);
+            edgenode.push_back(vnode[ed.first.first]);
+            edgenode.push_back(vnode[ed.first.second]);
+            edgens.push_back(std::max(ns,2));
+        }
         for(int s=1; s<ns; ++s)
-        addnode(a + (b-a)*double(s)/double(ns),kind);
+        addnode(a + (b-a)*double(s)/double(ns),kind,edge);
     }
 
     for(size_t t=0; t<tri.size(); t+=3)

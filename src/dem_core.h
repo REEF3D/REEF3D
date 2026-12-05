@@ -125,6 +125,13 @@ public:
     vector<dem_vec> nodes;
     vector<char> nodeside;              // cylinder: 1 node of the curved side, 2 node of a rim, 0 node of an end face;
                                         // STL: 0 corner, 3 edge, 4 inside of a flat face
+    // STL: the sharp edges. nodeedge: edge of a node (-1 none). Between two particles the edges are
+    // searched for their deepest point (dem_core::narrow) with the level set sampled at the ends of
+    // edgens intervals (at least 2); the nodes on the edges are for the grid walls
+    vector<int> nodeedge;
+    vector<dem_vec> edgeend;            // two ends per edge (body frame)
+    vector<int> edgenode;               // their nodes (-1: the vertex has no node of its own)
+    vector<int> edgens;                 // intervals per edge
 
     // volume quadrature (body frame) used for buoyancy: cell centres, weights and the cell size
     // along the body axes
@@ -356,6 +363,7 @@ public:
     double maxpen = 0.0;
 
     vector<dem_contact> contacts;
+    vector<double> edgephi,nodephi;     // work: level set along an edge and at the nodes (narrow phase)
 
     // helpers for wall/other contact generators
     dem_vec node_world(const dem_body &B, const dem_vec &y) const {return B.x + B.R*y;}

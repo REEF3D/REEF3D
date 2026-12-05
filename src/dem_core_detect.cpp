@@ -465,8 +465,16 @@ void dem_core::narrow(int a, int b, double margin)
         int qdeep = -1;
         double phideep = 1.0e30;
 
+        if(Sn.type==DEM_MESH)
+        nodephi.assign(Sn.nodes.size(),1.0e30);
+
         for(size_t q=0; q<Sn.nodes.size(); ++q)
         {
+            // STL node body: only its corners. The sharp edges are searched below, and the nodes inside
+            // its flat faces make no contacts with another body
+            if(Sn.type==DEM_MESH && q<Sn.nodeside.size() && Sn.nodeside[q]!=0)
+            continue;
+
             dem_vec y = trel + Rrel*Sn.nodes[q];
             if(y.squaredNorm() > rlim*rlim)
             continue;
@@ -482,6 +490,8 @@ void dem_core::narrow(int a, int b, double margin)
             }
 
             double phi = Sl.sdf(y);
+            if(Sn.type==DEM_MESH)
+            nodephi[q] = phi;
             if(curved && phi<phideep && !Sn.node_contact(q,dem_vec::UnitX()))
             {
                 phideep = phi;
@@ -492,11 +502,157 @@ void dem_core::narrow(int a, int b, double margin)
                 dem_vec n = Bl.R*Sl.sdf_grad(y);
                 if(curved && !Sn.node_contact(q,Bn.R.transpose()*n))
                 continue;
-                // STL node body: the nodes inside its flat faces make no contacts with another body
-                if(Sn.type==DEM_MESH && !Sn.node_contact(q,dem_vec::UnitX()))
-                continue;
                 dem_vec xw = Bn.x + Bn.R*Sn.nodes[q];
                 add(na,nb,int(q) | (side<<23),xw - 0.5*phi*n,n,phi);
+            }
+        }
+
+        // STL node body, sharp edges: an edge touches a convex body in one point, and where it lies along
+        // a flat face its two corners carry it. So an edge makes a contact only where the level set has
+        // a minimum along it, between its corners: at that point, and only if the point is deeper than
+        // the straight line between the two corners by more than the slop. The level set is sampled at
+        // the ends of the ns intervals of the edge and the minimum is searched between the samples; the
+        // sample itself may be farther than the margin while the edge already crosses the other body
+        // between two samples, so a sample within the margin plus one interval is searched.
+        // The nodes on the edges as contacts gave 19 contacts per stone, and missed such crossings.
+        if(Sn.type==DEM_MESH)
+        for(size_t ed=0; ed<Sn.edgens.size(); ++ed)
+        {
+            const dem_vec &ea = Sn.edgeend[2*ed], &eb = Sn.edgeend[2*ed+1];
+            int ns = Sn.edgens[ed];
+            dem_vec ya = trel + Rrel*ea, yb = trel + Rrel*eb;
+            double len = (yb-ya).norm();
+            if((0.5*(ya+yb)).norm() > rlim + 0.5*len)
+            continue;
+
+            double h = len/double(ns);
+            vector<double> &p = edgephi;
+            p.resize(ns+1);
+
+            // far from the other body: the level set in the middle of the edge tells (it changes by
+            // at most the distance). The corners have their level set from the nodes above
+            int sm = ns/2;
+            p[sm] = Sl.sdf(ya + (double(sm)/double(ns))*(yb-ya));
+            if(p[sm] > margin + h + std::max(sm,ns-sm)*h)
+            continue;
+
+            bool close = false;
+            for(int si=0; si<=ns; ++si)
+            {
+                if(si==0 || si==ns)
+                {
+                    int qn = Sn.edgenode[2*ed + (si==0 ? 0 : 1)];
+                    p[si] = (qn>=0 && nodephi[qn]<1.0e29) ? nodephi[qn] : Sl.sdf(si==0 ? ya : yb);
+                    if(qn>=0)
+                    nodephi[qn] = p[si];
+                }
+                else
+                if(si!=sm)
+                p[si] = Sl.sdf(ya + (double(si)/double(ns))*(yb-ya));
+
+                if(si>0 && si<ns && p[si] < margin+h)
+                close = true;
+            }
+            if(!close)
+            continue;
+
+            int found = 0;
+            for(int si=1; si<ns; ++si)
+            {
+                if(p[si]>=margin+h || p[si]>p[si-1] || p[si]>=p[si+1])
+                continue;
+                double lo = double(si-1)/double(ns), hi = double(si+1)/double(ns);
+
+                // golden section: one level set per step
+                const double gr = 0.6180339887498949;
+                double m1 = hi - gr*(hi-lo), m2 = lo + gr*(hi-lo);
+                double f1 = Sl.sdf(ya + m1*(yb-ya)), f2 = Sl.sdf(ya + m2*(yb-ya));
+                for(int it=0; it<16; ++it)
+                {
+                    if(f1<f2)
+                    {
+                        hi = m2;
+                        m2 = m1;
+                        f2 = f1;
+                        m1 = hi - gr*(hi-lo);
+                        f1 = Sl.sdf(ya + m1*(yb-ya));
+                    }
+                    else
+                    {
+                        lo = m1;
+                        m1 = m2;
+                        f1 = f2;
+                        m2 = lo + gr*(hi-lo);
+                        f2 = Sl.sdf(ya + m2*(yb-ya));
+                    }
+                }
+                double t = 0.5*(lo+hi);
+                dem_vec y = ya + t*(yb-ya);
+                double phi = Sl.sdf(y);
+                if(phi<margin && phi < p[0] + t*(p[ns]-p[0]) - slop && !(boxmanifold && phi<2.0*slop))
+                {
+                    // an edge lying along a flat face: the level set is the same along a part of the
+                    // edge, and the place of the minimum on it is arbitrary. The part within the slop of
+                    // the minimum is searched (to each side: over the samples to the first above it,
+                    // then by bisection). Longer than a quarter of an interval: its two ends are the
+                    // contacts; an end at a corner of the edge is left to the corner
+                    double level = phi + slop;
+                    double tend[2];
+                    bool corner[2];
+                    for(int dir=0; dir<2; ++dir)
+                    {
+                        int k = dir==0 ? int(floor(t*double(ns))) : int(ceil(t*double(ns)));
+                        while(k>0 && k<ns && p[k]<=level)
+                        k += dir==0 ? -1 : 1;
+                        corner[dir] = p[k]<=level;
+                        tend[dir] = double(k)/double(ns);
+                        if(!corner[dir])
+                        {
+                            double in = t, out = tend[dir];
+                            for(int it=0; it<16; ++it)
+                            {
+                                double m = 0.5*(in+out);
+                                if(Sl.sdf(ya + m*(yb-ya))<=level)
+                                in = m;
+                                else
+                                out = m;
+                            }
+                            tend[dir] = in;
+                        }
+                    }
+                    bool line = (tend[1]-tend[0])*double(ns) > 0.25;
+
+                    for(int dir=0; dir<(line ? 2 : 1); ++dir)
+                    {
+                        if(line && corner[dir])
+                        continue;
+                        double tc = line ? tend[dir] : t;
+                        dem_vec yc = ya + tc*(yb-ya);
+                        double phic = line ? Sl.sdf(yc) : phi;
+
+                        // normal: a minimum along the edge lies where the level set has a kink (the edge
+                        // crosses an edge of the other body: one face normal on each side; grid level
+                        // set: at the cell faces), and there the gradient jumps with the last digit of t.
+                        // The gradients a little to both sides are combined so that the normal is across
+                        // the edge, as it is in a smooth minimum (for two edges: across both)
+                        dem_vec e1 = (yb-ya)/double(ns);
+                        dem_vec gp = Sl.sdf_grad(yc + 0.05*e1), gm = Sl.sdf_grad(yc - 0.05*e1);
+                        double dp = std::max(gp.dot(e1),0.0), dm = std::max(-gm.dot(e1),0.0);
+                        dem_vec g = dp+dm > 1.0e-9*h ? dem_vec(dp*gm + dm*gp) : dem_vec(gp+gm);
+                        if(g.norm()>1.0e-12)
+                        g.normalize();
+                        else
+                        g = Sl.sdf_grad(yc);
+
+                        dem_vec n = Bl.R*g;
+                        dem_vec xw = Bn.x + Bn.R*(ea + tc*(eb-ea));
+                        // feature: the edge and the end (it stays while the point moves along the edge);
+                        // a second minimum of the same edge (other body not convex): its sample
+                        int id = int(Sn.nodes.size()) + 2*(found==0 ? int(ed) : int(Sn.edgens.size()) + int(ed)*8 + si%8) + dir;
+                        add(na,nb,id | (side<<23),xw - 0.5*phic*n,n,phic);
+                    }
+                    ++found;
+                }
             }
         }
 

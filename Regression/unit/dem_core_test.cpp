@@ -1027,6 +1027,37 @@ static void test_stl_nodes()
     int nplane=0;
     for(auto &C : c.contacts) if(C.b<0) ++nplane;
     check(nplane==4, "contacts with the floor: "+str(nplane)+" (the 4 corners)");
+
+    // edge on edge: two fixed cubes turned by 45 deg about x (their top edges along x, at y = -20 and
+    // +20 mm), and a cube turned by 45 deg about y lying with its lowest edge (along y) across them.
+    // The two crossings lie between the nodes of all three edges
+    {
+        dem_core e;
+        material(e,2650.0,0.5,0.0);
+        int se = add_shape(e,S);
+        dem_quat qx(Eigen::AngleAxisd(0.25*M_PI,dem_vec::UnitX())), qy(Eigen::AngleAxisd(0.25*M_PI,dem_vec::UnitY()));
+        for(int k=0; k<2; ++k)
+        {
+            dem_body &B = add(e,se,dem_vec(0.0,k==0 ? -0.02 : 0.02,0.0));
+            B.q = qx;
+            B.fixed = true;
+        }
+        const double ztop = 0.1*std::sqrt(2.0);
+        dem_body &U = add(e,se,dem_vec(0.0,0.0,ztop+1.0e-4));
+        U.q = qy;
+        e.initialize();
+        double zmin = 1.0;
+        int ncmax = 0;
+        for(int n=0; n<200; ++n)
+        {
+            e.step(1.0e-3,nullptr);
+            zmin = std::min(zmin,e.bodies[2].x(2));
+            if(n>=100)
+            ncmax = std::max(ncmax,e.ncontacts);
+        }
+        check(ztop-zmin<5.0e-5 && std::fabs(e.bodies[2].x(2)-ztop)<5.0e-5 && ncmax==2,
+              "STL cube lying with an edge across the edges of two fixed cubes: lowest "+str(1000.0*(zmin-ztop),4)+" mm, after 0.2 s "+str(1000.0*(e.bodies[2].x(2)-ztop),4)+" mm from edge on edge (0.05), "+str(ncmax)+" contacts (2)");
+    }
 }
 
 static void test_broad_phase()
