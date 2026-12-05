@@ -346,7 +346,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 waves->add_spectrum(type=="jonswap" ? wave_spectrum::jonswap : wave_spectrum::pierson_moskowitz,
                                     it.need("Hs"), Tp, it.get("gamma", type=="jonswap" ? 3.3 : 1.0), dir,
                                     it.get("wmin", 0.5*wp), it.get("wmax", 3.0*wp), (int)it.get("n", 200),
-                                    (unsigned)it.get("seed", 1));
+                                    (unsigned)it.get("seed", 1), it.get("spread", 0.0));
             }
             else
                 it.fail("unknown wave type '" + type + "'");

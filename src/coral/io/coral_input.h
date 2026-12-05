@@ -41,6 +41,9 @@ Architect: Hans Bihs
 //   waves regular H <H> T <T> [direction <deg>] [phase <deg>]
 //   waves component a <a> w <w> [direction <deg>] [phase <deg>]
 //   waves <jonswap|pm> Hs <Hs> Tp <Tp> [gamma <g>] [wmin <w>] [wmax <w>] [n <n>] [seed <s>] [direction <deg>]
+//        [spread <s>]                             (spread: each component its own direction about 'direction', drawn
+//                                                 from cos^s, |theta| <= 90 deg; the same frequencies, amplitudes and
+//                                                 phases as without spread)
 //   waves depth <d> | ramp <t>                    (apply to all components; depth <= 0: infinite)
 //   hydro <name> <file <db> | wamit <root> ulen <L> | panel ...> bodies <b1> [<b2> ...] [state_space]
 //        [memory <T> <dt>] [no_radiation] [no_excitation] [no_hydrostatics] [no_buoyancy]

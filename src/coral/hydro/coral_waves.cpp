@@ -21,9 +21,11 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"coral/hydro/coral_waves.h"
+#include<algorithm>
 #include<cmath>
 #include<random>
 #include<stdexcept>
+#include<vector>
 
 namespace coral
 {
@@ -94,18 +96,41 @@ double wave_field::spectrum(wave_spectrum type, double w, double Hs, double Tp, 
 }
 
 void wave_field::add_spectrum(wave_spectrum type, double Hs, double Tp, double gamma, double beta,
-                              double wmin, double wmax, int n, unsigned seed)
+                              double wmin, double wmax, int n, unsigned seed, double spread)
 {
     if(n < 1 || wmax <= wmin)
         throw std::runtime_error("coral::wave_field: spectrum needs n >= 1 and wmax > wmin");
+    if(spread < 0.0)
+        throw std::runtime_error("coral::wave_field: spread must be >= 0");
     std::mt19937 gen(seed);
     std::uniform_real_distribution<double> uni(0.0, 1.0);
+    // the spreading: the cumulative distribution of cos^s over [-pi/2, pi/2] (Simpson, 2000 intervals), inverted
+    // linearly; the directions from a stream of their own
+    const int nt = 2000;
+    std::vector<double> th(nt + 1), cdf(nt + 1, 0.0);
+    std::mt19937 gd(seed ^ 0x9e3779b9u);
+    if(spread > 0.0)
+    {
+        auto f = [spread](double t) {return std::pow(std::max(0.0, std::cos(t)), spread);};
+        for(int i=0; i<=nt; ++i) th[i] = -0.5*M_PI + M_PI*i/nt;
+        for(int i=1; i<=nt; ++i)
+            cdf[i] = cdf[i-1] + (th[i] - th[i-1])/6.0*(f(th[i-1]) + 4.0*f(0.5*(th[i-1] + th[i])) + f(th[i]));
+        for(int i=1; i<=nt; ++i) cdf[i] /= cdf[nt];
+    }
     const double dw = (wmax - wmin)/n;
     for(int i=0; i<n; ++i)
     {
         const double w = wmin + (i + 0.25 + 0.5*uni(gen))*dw;
         const double a = std::sqrt(2.0*spectrum(type, w, Hs, Tp, gamma)*dw);
-        add_component(a, w, beta, 2.0*M_PI*uni(gen));
+        double dir = beta;
+        if(spread > 0.0)
+        {
+            const double u = uni(gd);
+            const int j = std::max(1, (int)(std::lower_bound(cdf.begin(), cdf.end(), u) - cdf.begin()));
+            const double r = cdf[j] > cdf[j-1] ? (u - cdf[j-1])/(cdf[j] - cdf[j-1]) : 0.5;
+            dir = beta + th[j-1] + r*(th[j] - th[j-1]);
+        }
+        add_component(a, w, dir, 2.0*M_PI*uni(gen));
     }
 }
 
