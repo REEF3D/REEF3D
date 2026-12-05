@@ -382,7 +382,7 @@ private:
     void si_nh_solve(lexer*, ghostcell*, rsi_result&);
     std::vector<std::vector<double>> nhV, nhZ;    // si_nh_solve: the Krylov vectors
     void si_nh_quad(const std::function<slice&(int)> &F, bool wetonly);   // quadratic prolongation into the cells around the patches
-    void si_nh_qrestrict();            // the face discharges of the covered coarse faces: the mean of the fine faces
+    void si_qrestrict();            // the face discharges of the covered coarse faces: the mean of the fine faces
     void si_timestep(lexer*, ghostcell*);
     void si_log(lexer*, ghostcell*);
     static sflow_amr_patch* SP(reefamr_patch *c) { return static_cast<sflow_amr_patch*>(c); }

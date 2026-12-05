@@ -663,8 +663,9 @@ void sflow_amr::si_nh_quad(const std::function<slice&(int)> &F, bool wetonly)
 // the face discharges of the coarse faces inside the patches (east and north face of a covered cell: the mean of the
 // two fine faces on it), after the restriction of the cells: when a patch goes away, the uncovered cells start from
 // the fine solution and their faces from the fine discharges (q^n of the next step), instead of the discharges of the
-// coarse solution under the patch
-void sflow_amr::si_nh_qrestrict()
+// coarse solution under the patch.  Every semi-implicit step with patches (hydrostatic as well): the covered faces
+// otherwise keep discharges of their own, which can grow without bound under a shoreline of the fine bed
+void sflow_amr::si_qrestrict()
 {
     for(int l=maxlev; l>=1; --l)
     block_up(l,2,9700+l,

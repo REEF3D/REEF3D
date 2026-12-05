@@ -533,9 +533,12 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
     {
         restrict_levels(p,2);
 
-        // A 220 2/3: the face discharges of the covered faces from the fine faces (sflow_amr_sinh.cpp)
-        if(nhs)
-        si_nh_qrestrict();
+        // the face discharges of the covered faces from the fine faces (sflow_amr_sinh.cpp).  Without it the covered
+        // faces of the hydrostatic step keep discharges of their own, which nothing resets: under a patch with a
+        // shoreline of the fine bed (a dike half a coarse cell wide, dry on the patch, wet on level 0) they grew by
+        // 10-1000 per step from the fourth step on, overflowed after about 20 steps, and the NaN reached the eta system
+        // (sflow_2d_si_amr_finebed: N 61)
+        si_qrestrict();
 
         exchange_level0(p,b,pgc,2);
 
