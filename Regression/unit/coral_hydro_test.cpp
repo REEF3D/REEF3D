@@ -590,11 +590,67 @@ static void test_drag()
           fmt("keyword drag: Cd A along z (%.2f N up for 0.5 m/s down), power, pitch coefficient", Fz(2)));
 }
 
+// the excitation and the QTF of a body away from the origin, interpolated between frequencies and headings: the incident
+// wave's phase at the body's reference point is taken out and put back (hydro_db::ref_phase), so the body at (400, 150)
+// gets those of the same body at the origin times its phase, also off the grid (a farm: before, the phase turned by
+// k dx = 2.4 rad between two frequencies 0.05 rad/s apart and the linear interpolation lost it)
+static void test_db_phase()
+{
+    const int n = 12, m = 5;
+    hydro_db a, b;
+    for(hydro_db *d : {&a, &b})
+    {
+        d->resize(1, n, m); d->depth = 60.0; d->g = grav;
+        for(int k = 0; k < n; ++k) d->w[k] = 0.4 + 0.05*k;
+        for(int j = 0; j < m; ++j) d->beta[j] = (-20.0 + 10.0*j)*M_PI/180.0;
+        d->clear_qtf(); d->has_qtf = true; d->clear_qtf_sum(); d->has_qtf_sum = true;
+    }
+    b.body[0].ref = Vec3(400.0, 150.0, 0.0);
+    // smooth coefficients of the body at the origin
+    auto xs = [](double w, double be, int i) {return std::complex<double>(1.0 + 0.3*i + w*w, 0.2*std::sin(w + be + i));};
+    auto ts = [](double w1, double w2, double b1, double b2, int i) {return std::complex<double>(1.0 + i + w1*w2, 0.1*(w1 - w2) + 0.05*(b1 + b2));};
+    for(int k = 0; k < n; ++k)
+        for(int j = 0; j < m; ++j)
+            for(int i = 0; i < 6; ++i)
+            {
+                a.X[k][j](i) = xs(a.w[k], a.beta[j], i);
+                b.X[k][j](i) = a.X[k][j](i)*b.ref_phase(0, b.w[k], b.beta[j]);
+            }
+    for(int k = 0; k < n; ++k) for(int l = 0; l < n; ++l) for(int j1 = 0; j1 < m; ++j1) for(int j2 = 0; j2 < m; ++j2)
+        for(int i = 0; i < 6; ++i)
+        {
+            a.qtf_at(k, l, j1, j2)(i) = ts(a.w[k], a.w[l], a.beta[j1], a.beta[j2], i);
+            b.qtf_at(k, l, j1, j2)(i) = a.qtf_at(k, l, j1, j2)(i)*b.ref_phase(0, b.w[k], b.beta[j1])*std::conj(b.ref_phase(0, b.w[l], b.beta[j2]));
+            a.qtfs_at(k, l, j1, j2)(i) = ts(a.w[k], a.w[l], a.beta[j1], a.beta[j2], i);
+            b.qtfs_at(k, l, j1, j2)(i) = a.qtfs_at(k, l, j1, j2)(i)*b.ref_phase(0, b.w[k], b.beta[j1])*b.ref_phase(0, b.w[l], b.beta[j2]);
+        }
+    double ex = 0.0, eq = 0.0, es = 0.0, plain = 0.0;
+    for(double w1 : {0.427, 0.611, 0.893})
+        for(double h1 : {-0.31, 0.02, 0.27})
+        {
+            const double w2 = w1 - 0.083, h2 = h1 + 0.07;
+            const std::complex<double> p1 = b.ref_phase(0, w1, h1), p2 = b.ref_phase(0, w2, h2);
+            ex = std::max(ex, (b.excitation(w1, h1) - a.excitation(w1, h1)*p1).norm()/a.excitation(w1, h1).norm());
+            eq = std::max(eq, (b.qtf(w1, w2, h1, h2) - a.qtf(w1, w2, h1, h2)*p1*std::conj(p2)).norm()/a.qtf(w1, w2, h1, h2).norm());
+            es = std::max(es, (b.qtf_sum(w1, w2, h1, h2) - a.qtf_sum(w1, w2, h1, h2)*p1*p2).norm()/a.qtf_sum(w1, w2, h1, h2).norm());
+            // linear in the complex values, as before: the phase turns between the grid frequencies
+            int k = 0; while(k + 2 < n && b.w[k + 1] <= w1) ++k;
+            const double f = (w1 - b.w[k])/(b.w[k + 1] - b.w[k]);
+            const VecXc lin = (1.0 - f)*b.X[k][2] + f*b.X[k + 1][2];
+            plain = std::max(plain, (lin - a.excitation(w1, b.beta[2])*b.ref_phase(0, w1, b.beta[2])).norm()/a.excitation(w1, b.beta[2]).norm());
+        }
+    // a body at the origin is unchanged (ref_phase 1)
+    check(ex < 1e-12 && eq < 1e-12 && es < 1e-12 && a.ref_phase(0, 0.7, 0.3) == std::complex<double>(1.0, 0.0),
+          fmt("a body at (400, 150) m: excitation, QTF and sum-frequency QTF off the grid with its phase: %.1e, %.1e, %.1e", ex, eq, es)
+          + fmt(" (plain linear interpolation of the excitation: %.2f)", plain));
+}
+
 int main()
 {
     test_waves();
     test_retardation();
     test_db_files();
+    test_db_phase();
     test_rao(false);
     test_rao(true);
     test_decay();
