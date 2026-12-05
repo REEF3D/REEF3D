@@ -1030,6 +1030,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = A781;
     ii++;
+    ictrl[ii] = A783;
+    ii++;
     ictrl[ii] = A767;
     ii++;
     ictrl[ii] = A769;

@@ -154,9 +154,11 @@ void seastate_f::transport(lexer *p, ghostcell *pgc)
     // Phase 29 (A 782): the first iteration of a step solves all cells (new old time level, wind, boundary spectra)
     psolv->active_reset();
 
-    // stationary: 1/dt = 0; with the deep-water physics pseudo time step A 706 (the wind-sea
-    // source terms are lagged by one iteration, the pseudo time step damps the iteration)
-    const double rdt = stationary ? ((psrc!=nullptr && psrc->param().komen) ? 1.0/p->A706 : 0.0) : 1.0/dtw;
+    // stationary: 1/dt = 0. With the deep-water physics the pseudo time step A 706 only with A 783 1 or with the
+    // source terms once per iteration (A 767 1: lagged by an iteration, the pseudo time step damps the iteration,
+    // without it the iteration goes into a two-cycle). Every iteration with the pseudo time step is a time step of
+    // A 706: the waves cross the domain in L/(cg A 706) iterations and the stop test A 708 sees small changes early
+    const double rdt = stationary ? ((psrc!=nullptr && psrc->param().komen && (p->A783==1 || p->A767==1)) ? 1.0/p->A706 : 0.0) : 1.0/dtw;
     const bool refraction = (p->A713==1);
     const bool fshift = (p->A714==1 && sb==nullptr);      // surfbeat: one frequency, no frequency shift
 
@@ -379,7 +381,7 @@ void seastate_f::transport(lexer *p, ghostcell *pgc)
 void seastate_f::transport_amr(lexer *p, ghostcell *pgc)
 {
     const bool stationary = (p->A700==2);
-    const double rdt = stationary ? ((psrc!=nullptr && psrc->param().komen) ? 1.0/p->A706 : 0.0) : 1.0/dtw;
+    const double rdt = stationary ? ((psrc!=nullptr && psrc->param().komen && (p->A783==1 || p->A767==1)) ? 1.0/p->A706 : 0.0) : 1.0/dtw;
     const bool refraction = (p->A713==1);
     const bool fshift = (p->A714==1);
 

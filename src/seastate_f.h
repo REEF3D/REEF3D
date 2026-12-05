@@ -70,7 +70,8 @@ Phase 2: source terms (seastate_source, A 730-745): wind input,
 whitecapping and quadruplets (Komen, DIA), depth-induced breaking
 (Battjes-Janssen), bottom friction (JONSWAP), triads (LTA); zero-
 gradient sides (A 712 2). Stationary runs with the deep-water physics
-iterate in pseudo time with the time step A 706.
+iterate without a time term; in pseudo time with the time step A 706
+only with A 767 1 or A 783 1.
 
 Phase 3: coupling and handover.
   ini_coupled   set-up inside a host model (seastate_coupling: SFLOW

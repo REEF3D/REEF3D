@@ -482,6 +482,8 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 769 2: the limiter-free integration needs a nonstationary run (A 700 1); stationary runs keep the limiter";
     else if(p->A769==2 && p->A795>0.0)
     msg = "A 769 2: not with the spectral sparsity (A 795)";
+    else if(p->A783!=0 && p->A783!=1)
+    msg = "A 783: 0 (stationary runs with the deep-water physics without a time term) or 1 (pseudo time step A 706)";
     else if(p->A782<0.0 || p->A782>=1.0)
     msg = "A 782: the tolerance of the settled cells must be >= 0 (off) and below 1";
 
@@ -1069,8 +1071,30 @@ void seastate_f::sources(lexer *p, ghostcell *pgc)
         <<" m, "<<(p->A756==1 ? std::string("stems from seastate-vegetation.dat") : fmt(sp.vn)+" stems/m^2")<<", Cd "<<sp.vcd<<"),";
     cout<<endl;
 
-    if(p->A700==2 && sp.komen)
-    cout<<"SEASTATE stationary with the deep-water physics: pseudo time step "<<p->A706<<" s"<<endl;
+    if(p->A700==2 && sp.komen && p->A783==0 && p->A767!=1)
+    cout<<"SEASTATE stationary with the deep-water physics: no time term (A 783 0)"<<endl;
+
+    if(p->A700==2 && sp.komen && (p->A783==1 || p->A767==1))
+    {
+    cout<<"SEASTATE stationary with the deep-water physics: pseudo time step "<<p->A706<<" s ("<<(p->A783==1 ? "A 783 1" : "A 767 1")<<")"<<endl;
+
+    // every iteration is a time step of A 706: the iterations the slowest of the wind sea (fully developed,
+    // peak 0.13 g/U10) and the boundary peak (deep water) needs across the domain
+    const double L = std::max(p->global_xmax-p->global_xmin,p->global_ymax-p->global_ymin);
+    double cgs = 0.0;
+    if(p->A730==1 && p->A731_u10>0.0)
+    cgs = p->A731_u10/(4.0*PI*0.13);
+    if(p->A711>=1 && p->wTp>0.0)
+    {
+    const double cgb = 9.81*p->wTp/(4.0*PI);
+    cgs = cgs>0.0 ? std::min(cgs,cgb) : cgb;
+    }
+    const double ncross = cgs>0.0 ? L/(cgs*p->A706) : 0.0;
+    if(ncross>3.0)
+    cout<<"!!! the pseudo time step A 706 "<<p->A706<<" s is small: waves of cg "<<setprecision(3)<<cgs<<" m/s need about "<<int(ncross+0.5)
+        <<" iterations across the domain ("<<L/1000.0<<" km), and the stop test A 708 can end the run before the steady state. Use a larger A 706"
+        <<(p->A767==1 && p->A783==0 ? " or leave A 767 1 out (no time term then)" : " or A 783 0 (no time term)")<<setprecision(6)<<endl;
+    }
 
     cout<<endl;
     }
