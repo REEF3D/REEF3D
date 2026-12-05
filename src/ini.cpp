@@ -1000,6 +1000,10 @@ void control::ini_default()
 	I11=0;			// int initialize velocities with potential flow
 	I12=0;          // int initialize pressure
 	I13=0;          // int initialize turbulence
+    I16_1=0.0;      // double CFD: initial log profile of an atmospheric boundary layer with random perturbations (I 16 ustar z0 amp zp), u* [m/s] (0: off)
+    I16_2=0.1;      // double roughness length z0 [m] of the log profile u = (ustar/0.4) ln(z/z0), z above the bottom of the domain
+    I16_3=0.0;      // double amplitude [m/s] of the random perturbations of u, v, w (uniform in [-amp, amp])
+    I16_4=0.0;      // double the perturbations below this height above the bottom [m]
 	I21=0;          // int set phase 2 velocities to zero after potential flow solver
 	I30=0;			// int Fully intialize NWT
     I31=-1.0;       // double I 30 2: exposure mask smoothing length (< 0: automatic, 1 peak wave length)

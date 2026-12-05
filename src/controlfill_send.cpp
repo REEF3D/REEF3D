@@ -2029,6 +2029,14 @@ void control::ctrlsend()
     dd++;
     dctrl[dd] = I58_2;
     dd++;
+    dctrl[dd] = I16_1;
+    dd++;
+    dctrl[dd] = I16_2;
+    dd++;
+    dctrl[dd] = I16_3;
+    dd++;
+    dctrl[dd] = I16_4;
+    dd++;
     ictrl[ii] = I230;
     ii++;
     dctrl[dd] = I231;

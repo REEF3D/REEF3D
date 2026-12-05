@@ -2023,6 +2023,14 @@ void control::ctrlrecv()
     dd++;
     I58_2 = dctrl[dd];
     dd++;
+    I16_1 = dctrl[dd];
+    dd++;
+    I16_2 = dctrl[dd];
+    dd++;
+    I16_3 = dctrl[dd];
+    dd++;
+    I16_4 = dctrl[dd];
+    dd++;
     I230 = ictrl[ii];
     ii++;
     I231 = dctrl[dd];

@@ -187,6 +187,10 @@ void driver::driver_ini_cfd()
 	pflow->discharge(p,a,pgc);
 	pflow->inflow(p,a,pgc,a->u,a->v,a->w);
 	potflow->start(p,a,ppoissonsolv,pgc);
+
+    // I 16: log profile of an atmospheric boundary layer with random perturbations (LES spin-up)
+    if(p->I16_1>0.0)
+    pini->abl_ini(p,a,pgc);
     pflow->wavegen_precalc(p,pgc);
     
 	if(p->I12>=1)

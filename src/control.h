@@ -464,7 +464,7 @@ public:
     double I31,I33,I34,I35;     // I 30 2 (FNPF): exposure mask smoothing length [m], coarse mask cell size [m] (< 0: automatic), diffraction spreading coefficient, angular blur [deg]
     int I32;                    // I 30 2 (FNPF): number of direction bins of the exposure masks
     int I45_count;              // I 45 <count> (> 1): the restart from REEF3D_Checkpoint/<count>, 0 the latest
-    double I21,I50,I55,I58_1,I58_2;
+    double I16_1,I16_2,I16_3,I16_4,I21,I50,I55,I58_1,I58_2;
     int I230;
     double I231,I232,I233;
 
