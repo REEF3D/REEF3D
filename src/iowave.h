@@ -318,6 +318,7 @@ private:
     void zones_check(lexer*);
     std::vector<int> gen_idx;
     bool gen_built=false;
+    bool nhf_stage_done=false;     // wavegen_stage_nhflow has given the relaxation targets of a step (NHFLOW SI)
     // wavegen_2D_precalc: the values of the last evaluation (time, grid, bed of the zone columns); the SI step
     // (A 210 12/13, B 95) evaluates t^{n+1} in its relaxation, the main loop of the next step the same time again
     double pc2D_time=0.0;

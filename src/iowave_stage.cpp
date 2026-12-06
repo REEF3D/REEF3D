@@ -109,6 +109,8 @@ void iowave::wavegen_stage_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double t
 
     p->wavetime = t;
     p->simtime = ts;
+
+    nhf_stage_done = true;
 }
 
 void iowave::wavegen_2D_stage(lexer *p, fdm2D *b, ghostcell *pgc, double t)

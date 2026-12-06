@@ -363,6 +363,7 @@ private:
     // and cells and of the water level (the eta system), sigma dt = -ln r of the zone weight r of the step (B 95)
     bool rzimp = false;
     std::vector<double> rzSU, rzSV, rzSW, rzUH, rzVH, rzWH;   // packed (lN): sigma dt and the target
+    std::vector<double> rzA0, rzB0, rzA1, rzB1, rzP0, rzP1;   // rz_targets: the probe arrays (kept between steps)
     std::vector<double> rzSL, rzEL;                           // columns: sigma dt and the target eta
     std::vector<double> rzFx, rzFy;                           // packed faces: 1/(1 + sigma dt), the factor of the phi terms
     std::vector<double> rzDV;                                 // columns: the water depth the damping added in the step

@@ -704,14 +704,28 @@ void nhflow_momentum_SI::nh_dfaces(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // step; zeroing whole arrays was 5 % of a 1D non-hydrostatic step
     const bool row0 = p->j_dir==0 && dQxL.size()==(size_t)NC;
 
+    // one cell in y: the y-face arrays are written only by open y faces (none in 1D: then they stay 0 from the first
+    // step and are not zeroed again)
+    bool yopen = false;
+    for(const bc_face &f : bcf)
+    if(!(f.cs==1 || f.cs==4))
+    yopen = true;
+
     for(std::vector<double> *v : {&dQxL,&dQxR,&dQyL,&dQyR,&pQxL0,&pQxR0,&pQxL1,&pQxR1,&pQyL0,&pQyR0,&pQyL1,&pQyR1})
     {
         if(!row0)
         v->assign(NC,0.0);
 
         else
+        {
+        const bool yarr = (v==&dQyL || v==&dQyR || v==&pQyL0 || v==&pQyR0 || v==&pQyL1 || v==&pQyR1);
+
+        if(yarr && !yopen)
+        continue;
+
         for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
         std::fill(v->begin()+dqi(p,ii,0,0),v->begin()+dqi(p,ii,0,0)+K,0.0);
+        }
     }
 
     auto ci = [&]() { return dqi(p,i,j,k); };
