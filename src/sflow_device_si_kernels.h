@@ -1546,10 +1546,13 @@ SFL_INL void nhs_phi(const sfl_par P, int j, int i,
         ph = -dvdt*dddy - v*v*dddyy - 2.0f*u*v*dddxy;
         ph += -dudt*dddx - u*u*dddxx;
 
-        //  slope of the constraint: U (2 d_x - H_x) + V (2 d_y - H_y), H = eta + d at t^n
-        const int qe = ie==1 ? q+nj : q, qw = iw==1 ? q-nj : q, qn = jn==1 ? q+1 : q, qs = js==1 ? q-1 : q;
-        const sfr nsx = ((dE - dW) - sis_de(eta,el,qe,qw))/dx;
-        const sfr nsy = ((dN - dS) - sis_de(eta,el,qn,qs))/dy;
+        //  slope of the constraint: U (2 d_x - H_x) + V (2 d_y - H_y), H = eta + d at t^n; a step of the bed steeper
+        //  than 2 per cell mirrored as a wall (sflow_momentum_SI::nh_steep)
+        const int se = (ie==1 && sfl_abs(dE - dC)<=2.0f*dxe) ? 1 : 0, sw = (iw==1 && sfl_abs(dW - dC)<=2.0f*dxw) ? 1 : 0;
+        const int sn = (jn==1 && sfl_abs(dN - dC)<=2.0f*dyn) ? 1 : 0, ss = (js==1 && sfl_abs(dS - dC)<=2.0f*dys) ? 1 : 0;
+        const int qe = se==1 ? q+nj : q, qw = sw==1 ? q-nj : q, qn = sn==1 ? q+1 : q, qs = ss==1 ? q-1 : q;
+        const sfr nsx = (((se==1 ? dE : dC) - (sw==1 ? dW : dC)) - sis_de(eta,el,qe,qw))/dx;
+        const sfr nsy = (((sn==1 ? dN : dC) - (ss==1 ? dS : dC)) - sis_de(eta,el,qn,qs))/dy;
         const sfr H = wlq[q];
 
         w2 = 2.0f*P.dt*P.cwn/H;
@@ -1609,11 +1612,13 @@ SFL_INL void nhs_coef(const sfl_par P, int q, int st, sfr dp, int ho, const devi
         const sfr dd = dep[qr] - dep[q];
         const sfr HL = P.hq!=0 ? wlh[q] : wlq[q], HR = P.hq!=0 ? wlh[qr] : wlq[qr];
         const sfr s = P.dt*alf[q]/dp;
-        const sfr cR = s*(HR - 0.75f*dd), cL = s*(HL + 0.75f*dd);
+        //  a step of the bed steeper than 2 per cell: a wall for the pressure terms (sflow_momentum_SI::nh_steep)
+        const int sf = sfl_abs(dd)>2.0f*dp ? 0 : 1;
+        const sfr cR = sf==1 ? s*(HR - 0.75f*dd) : 0.0f, cL = sf==1 ? s*(HL + 0.75f*dd) : 0.0f;
 
-        c1 = s*0.125f*P.adisp*(HL*phi[q] + HR*phi[qr])*dd;
+        c1 = sf==1 ? s*0.125f*P.adisp*(HL*phi[q] + HR*phi[qr])*dd : 0.0f;
 
-        if(P.bdisp>0.0f && act[q]>0.5f && act[qr]>0.5f)
+        if(sf==1 && P.bdisp>0.0f && act[q]>0.5f && act[qr]>0.5f)
         {
             const sfr sb = s*P.g*P.bdisp;
 

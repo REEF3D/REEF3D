@@ -390,6 +390,9 @@ private:
     //  face coefficients of the step (nh_solve): q_NH = -R P_R + L P_L + B (L_R - L_L) + c0
     bool nh = false;
     double cb, cwn, adisp, Bdisp;
+    // a step of the bed steeper than this per cell (|d_R - d_L| > nh_steep dx) is a wall for the non-hydrostatic pressure
+    // terms of the face and for the bed slope of the constraint (sflow_momentum_SI_nh.cpp, nh_assemble)
+    static constexpr double nh_steep = 2.0;
     slice1 qxN, Hxo, qxo, qxa, nxR, nxL, nxB, nx0, kxEL, kxER, kxPL, kxPR, kx1, kx2;
     slice2 qyN, Hyo, qyo, qya, nyR, nyL, nyB, ny0, kyEL, kyER, kyPL, kyPR, ky1, ky2;
     slice4 phiN, WHp, Lc0, Unm1, Vnm1, WLh, WLo, AWo, WLq;

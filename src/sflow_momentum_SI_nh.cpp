@@ -485,6 +485,15 @@ void sflow_momentum_SI::nh_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         return;
 
         const double dd = b->depth(a1,c1) - b->depth(a,c);
+
+        // a step of the bed steeper than nh_steep per cell (a quay under water, the end of a bank) is a wall for the
+        // pressure terms of the face; the gravity term of the face stays. The bed terms of the quadratic pressure
+        // (0.75 dd P, the bed acceleration phi) hold for mild slopes: a step of 0.25 m under 0.3 m of water at dx
+        // 0.0375 m (6.7 per cell) blew up after 40 steps at any time step, at dx 0.075 m after 300 steps
+        // (sflow_2d_si12_step_nh); the end of a bank of the ship basin (5 mm of water next to 0.22 m) after 50 steps
+        if(fabs(dd)>nh_steep*dxp)
+        return;
+
         // the depth of the pressure terms: t^{n+1/2}, as the gravity term (the pressure acts over the step; with t^{n+1}
         // the nonlinear standing wave loses second order, the constraint stays at t^{n+1}); every predictor
         // (REEF3D::HYDRO with A 210 12/13: t^{n+1})
@@ -534,8 +543,15 @@ void sflow_momentum_SI::nh_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
     else
     SLICELOOP4
     {
-    // (A 221 2: mirrored at a wall of dry land, as at the domain edges)
-    auto io = [&](int a, int c) { return in(a,c) && !sflow_drywall::wall(p,a,c); };
+    // (A 221 2: mirrored at a wall of dry land, as at the domain edges; and at a step of the bed steeper than nh_steep
+    // per cell)
+    auto io = [&](int a, int c)
+    {
+        if(!in(a,c) || sflow_drywall::wall(p,a,c))
+        return false;
+        const double dl = a!=i ? p->DXP[a>i ? IP : IM1] : p->DYP[c>j ? JP : JM1];
+        return fabs(b->depth(a,c) - b->depth(i,j))<=nh_steep*dl;
+    };
     const double H = WL0(i,j);
     const double dx = p->DXP[IP] + p->DXP[IM1];
     nsx(i,j) = (2.0*((io(i+1,j) ? b->depth(i+1,j) : b->depth(i,j)) - (io(i-1,j) ? b->depth(i-1,j) : b->depth(i,j)))
