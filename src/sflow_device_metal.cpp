@@ -142,28 +142,28 @@ kernel void k_mom(constant sfl_par &P [[buffer(0)]],
                   const device float *FUx [[buffer(16)]], const device float *FVx [[buffer(17)]],
                   const device float *FUy [[buffer(18)]], const device float *FVy [[buffer(19)]],
                   const device float *rdx [[buffer(20)]], const device float *rdy [[buffer(21)]],
-                  const device float *ks2 [[buffer(22)]],
+                  const device float *ks2 [[buffer(22)]], const device float *fc [[buffer(23)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sfl_mom(P,int(g.x),int(g.y),etas,els,etao,elo,uh0,uhs,uho,vh0,vhs,vho,U,V,dep,wet,wetn,FUx,FVx,FUy,FVy,rdx,rdy,ks2);
+    sfl_mom(P,int(g.x),int(g.y),etas,els,etao,elo,uh0,uhs,uho,vh0,vhs,vho,U,V,dep,wet,wetn,FUx,FVx,FUy,FVy,rdx,rdy,ks2,fc);
 }
 
-kernel void k_wall_x(constant sfl_par &P [[buffer(0)]],
+kernel void k_edge_x(constant sfl_par &P [[buffer(0)]],
                      device float *eta [[buffer(1)]], device float *el [[buffer(2)]], device float *uh [[buffer(3)]],
                      device float *vh [[buffer(4)]], device float *U [[buffer(5)]], device float *V [[buffer(6)]],
-                     const device float *dep [[buffer(7)]],
+                     const device float *dep [[buffer(7)]], const device float *ed [[buffer(8)]],
                      uint2 g [[thread_position_in_grid]])
 {
-    sfl_wall_x(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep);
+    sfl_edge_x(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep,ed);
 }
 
-kernel void k_wall_y(constant sfl_par &P [[buffer(0)]],
+kernel void k_edge_y(constant sfl_par &P [[buffer(0)]],
                      device float *eta [[buffer(1)]], device float *el [[buffer(2)]], device float *uh [[buffer(3)]],
                      device float *vh [[buffer(4)]], device float *U [[buffer(5)]], device float *V [[buffer(6)]],
-                     const device float *dep [[buffer(7)]],
+                     const device float *dep [[buffer(7)]], const device float *ed [[buffer(8)]],
                      uint2 g [[thread_position_in_grid]])
 {
-    sfl_wall_y(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep);
+    sfl_edge_y(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep,ed);
 }
 
 kernel void k_reduce(constant sfl_par &P [[buffer(0)]],
@@ -191,7 +191,7 @@ kernel void k_dry(constant sfl_par &P [[buffer(0)]],
 
     //  in the order of sfl_kernel
     const char *ps_names[SFK_N]={"k_xface","k_yface","k_limit","k_eta","k_wetdry_a","k_wetdry_b","k_mom",
-                                 "k_wall_x","k_wall_y","k_reduce","k_dry"};
+                                 "k_edge_x","k_edge_y","k_reduce","k_dry"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
     typedef void* obj;                 // id
@@ -381,7 +381,8 @@ kernel void k_dry(constant sfl_par &P [[buffer(0)]],
         void launch(const sfl_host_par &H,const sfl_launch &L,const long *off) override
         {
             sfk32::sfl_par Q;
-            Q.nx=H.nx; Q.ny=H.ny; Q.nj=H.nj; Q.mode=H.mode; Q.a243=H.a243; Q.fric=H.fric; Q.rb=H.rb; Q.pad=0;
+            Q.nx=H.nx; Q.ny=H.ny; Q.nj=H.nj; Q.mode=H.mode; Q.a243=H.a243; Q.fric=H.fric; Q.rb=H.rb;
+            Q.cor=H.cor; Q.oxm=H.oxm; Q.oxp=H.oxp; Q.oym=H.oym; Q.oyp=H.oyp; Q.pass=H.pass;
             Q.g=float(H.g); Q.dt=float(H.dt); Q.a=float(H.a); Q.a244=float(H.a244); Q.a531=float(H.a531);
             Q.psi=float(H.psi); Q.wdc=float(H.wdc); Q.eps=float(H.eps);
 

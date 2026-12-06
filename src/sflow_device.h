@@ -29,6 +29,7 @@ Architect: Hans Bihs
 class lexer;
 class fdm2D;
 class ghostcell;
+class ioflow;
 struct sfl_launch;
 
 //  SFLOW on a device (A 270): the explicit hydrostatic step with wetting
@@ -37,8 +38,10 @@ struct sfl_launch;
 //  The device holds the whole state - level, discharges, velocities, wet
 //  flags - in its own arrays and runs every stage of the step on them with
 //  the kernels of sflow_device_kernels.h.  Between two outputs nothing comes
-//  back to the host but four numbers per 64 cells for the time step: the
-//  fields of fdm2D are filled by pull() when an output is due.
+//  back to the host but four numbers per 64 cells for the time step, and
+//  the cells along the open edges, from which the host sets their ghost
+//  cells once per step: the fields of fdm2D are filled by pull() when an
+//  output is due.
 //
 //    A 270 1  Metal - the GPU of an Apple Silicon Mac (sflow_device_metal.cpp,
 //             in every macOS build)
@@ -48,8 +51,10 @@ struct sfl_launch;
 //             round-off; tells a difference of the scheme from one of the
 //             precision
 //
-//  One rank, one Cartesian grid, all edges closed (unsupported() names what
-//  else is not in yet).
+//  One rank, one Cartesian grid; edges closed or open (B 520 methods 3-6:
+//  Riemann, Flather, clamped level, clamped discharge, with the tide
+//  backgrounds B 510), Coriolis force.  unsupported() names what is not in
+//  yet.
 
 //  arrays of the device, in one block of memory
 enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage states ...
@@ -60,6 +65,8 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_KS2,                            // g n^2 (Manning)
                 SFA_FEX, SFA_FUX, SFA_FVX, SFA_FEY, SFA_FUY, SFA_FVY,
                 SFA_KL,                             // factor of the positivity limiter
+                SFA_FC,                             // Coriolis parameter (W 211)
+                SFA_EDX, SFA_EDY,                   // state of the ghost cells of open edges, 5 numbers per cell of an edge
                 SFA_CX, SFA_CY,                     // WENO coefficients of the faces, 36 arrays each
                 SFA_RDX, SFA_RDY,                   // 1/dx, 1/dy of the cells
                 SFA_RED,                            // results of sfl_reduce
@@ -69,7 +76,7 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
 //  parameters of a launch, in double; a backend converts them to its precision
 struct sfl_host_par
 {
-    int nx, ny, nj, mode, a243, fric, rb;
+    int nx, ny, nj, mode, a243, fric, rb, cor, oxm, oxp, oym, oyp, pass;
     double g, dt, a, a244, a531, psi, wdc, eps;
 };
 
@@ -116,7 +123,7 @@ class sflow_device
 public:
     //  why A 270 cannot run this case; empty if it can.  After the
     //  initialisation of SFLOW (the objects of the coupled models exist)
-    static std::string unsupported(lexer*,fdm2D*);
+    static std::string unsupported(lexer*,fdm2D*,ioflow*);
 
     //  the backend of A 270; err if it is not available
     sflow_device(lexer*,fdm2D*,std::string &err);
@@ -130,6 +137,15 @@ public:
 
     //  one time step p->dt (queued)
     void step(lexer*);
+
+    //  Open edges (B 520 methods 3-6), side 1: x-, 2: x+, 3: y-, 4: y+.  Before a step, with the device waited
+    //  for: the cells along an edge (edge_get: level, depth, velocities, wet flag of cell n), from which the
+    //  host sets the ghost cells of the step (sflow_f::device_edges), and that state to the device (edge_set:
+    //  own = the level eg is held over the step, otherwise the ghost cells take the level of the cell)
+    bool edge_open(int side) const;
+    int edge_cells(int side) const {return side<=2 ? ny : nx;}
+    void edge_get(int side,int n,double &eta,double &wl,double &u,double &v,int &wet) const;
+    void edge_set(int side,int n,bool own,double eg,double ug,double vg);
 
     //  waits for the device; the time step of the next step from the state
     //  (sflow_etimestep): p->dt, p->dt_old, p->umax, p->vmax.  False if the
@@ -148,7 +164,8 @@ public:
 private:
     void launch(int k,const int *a,int na);
     void stage(int in,int out,double a);
-    void walls(int lv);
+    void edges(int lv,int pass);
+    long edge_q(int side,int n) const;
     double get(int a,long q) const;
     void set(int a,long q,double v);
 
@@ -161,6 +178,7 @@ private:
     int bits=32;
     int rk=3;        // stages
     int wc=0;        // the array of the current wet flags
+    bool anyopen=false;
     double twait=0.0;
     std::string fail;
 };

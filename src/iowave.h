@@ -419,6 +419,12 @@ private:
     void sflow_bg_update(lexer*,fdm2D*,ghostcell*);
     void sflow_open_edges(lexer*,fdm2D*,ghostcell*,slice&,slice&);
     void sflow_open_edges_eta(lexer*,fdm2D*,slice&);
+public:
+    // SFLOW on a device (A 270)
+    std::string device_unsupported(lexer*) override final;
+    void device_background(lexer*) override final;
+    bool device_edge_level(lexer*,int,int,int,double&) override final;
+private:
     void sflow_mass_balance(lexer*,fdm2D*,ghostcell*);
     void sflow_mass_flux_stage(lexer*,fdm2D*,ghostcell*);
     double mb_qs[5]={0.0,0.0,0.0,0.0,0.0};     // SFLOW: edge fluxes of the last step, RK-stage weighted

@@ -46,13 +46,15 @@ Architect: Hans Bihs
 //
 //  The scheme is the one of sflow_momentum_func::stage for A 210 2/3,
 //  A 220 0, A 211 4 with A 213 1 (WENO-Z), A 225 1 (HLL), A 218 0/1,
-//  A 243 0/1/2 on one Cartesian grid with closed edges:
+//  A 243 0/1/2 on one Cartesian grid with closed or open edges (B 520
+//  methods 3-6):
 //  sflow_reconstruct_weno (reconstruct_x/_y with the dry-stencil codes of
 //  prepare, reconstruct_WL), sflow_eta::wetdry_fluxes, sflow_signal_speed,
 //  sflow_HLL (flux_HLL, the wall faces of flux_bc, divergence),
 //  sflow_pressure::bedslope, sflow_eta (positivity_limit, update, wetdry),
 //  sflow_rough_manning::factor, the momentum update of the stage, velcalc
-//  and the wall ghost cells (vel_bc, ghostcells).
+//  and the ghost cells of walls and open edges (vel_bc, ghostcells,
+//  iowave::sflow_open_edges), the Coriolis force (met_forcing).
 //
 //  What differs from the CPU code, by design:
 //    - A face does everything at once: the dry-stencil codes, eight WENO5
@@ -88,8 +90,9 @@ Architect: Hans Bihs
 //    sfl_wetdry_b one cell: isolated wet cells, the film of a cell that dried
 //    sfl_mom      one cell: UH, VH of the stage output, U, V  (ny, nx)
 //    sfl_dry      one cell: no momentum in a dry cell          (ny, nx)
-//    sfl_wall_x   ghost cells of the west and east wall       (ny, 3)
-//    sfl_wall_y   the same south and north                    (3, nx)
+//    sfl_edge_x   ghost cells of the west and east edge: a wall or an
+//                 open edge                                   (ny, 3)
+//    sfl_edge_y   the same south and north                    (3, nx)
 //    sfl_reduce   SFL_RB cells of a row: largest Courant term, largest
 //                 velocities, values that are not finite      (nb, nx)
 
@@ -120,7 +123,10 @@ struct sfl_par
     int a243;            // wetting and drying, as A 243
     int fric;            // Manning friction (A 218 1)
     int rb;              // cells per work item of sfl_reduce
-    int pad;
+    int cor;             // Coriolis force (W 211)
+    int oxm, oxp;        // open edges (B 520 methods 3-6) at x-, x+ ...
+    int oym, oyp;        // ... y-, y+; 0: a wall
+    int pass;            // sfl_edge_x/_y: 0 all, 1 the level only, 2 velocities and momenta only
     sfr g, dt, a;        // a: weight of the state at the start of the step (RK2: 0, 1/2; RK3: 0, 3/4, 1/3)
     sfr a244, a531, psi;
     sfr wdc, eps;        // wetting criterion (A 244) and its margin (sflow_eta)
@@ -286,7 +292,7 @@ SFL_INL int sfl_code(const device sfl_u8 *wet, int q, int st, int n, int nn)
 //  floats), un: normal velocity, mn: normal momentum, mt: tangential
 //  momentum, dep: still water depth.  c: the WENO coefficients of the faces
 //  of the row direction (cs entries per coefficient, face n at n+3)
-SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, const device sfr *c, int cs,
+SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, int ohi, const device sfr *c, int cs,
                       const device sfr *e, const device sfr *l, const device sfr *un,
                       const device sfr *mn, const device sfr *mt,
                       const device sfr *dep, const device sfl_u8 *wet,
@@ -352,7 +358,7 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, const devic
 
     //  walls (sflow_HLL::flux_bc): no mass flux, no tangential momentum
     //  flux; the normal momentum flux from the cell at the wall, with the
-    //  still water depth of the first face inside
+    //  still water depth of the first face inside (the ghost faces of dfx)
     const int lo = n<0 ? 1 : 0;
     const int hi = n==nn-1 ? 1 : 0;
     const int qc = lo==1 ? q4 : q;
@@ -366,9 +372,21 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, const devic
 
     const int wall = lo + hi;
 
-    FE[q] = wall!=0 ? 0.0f : fe;
-    FN[q] = wall!=0 ? fw : fn;
-    FT[q] = wall!=0 ? 0.0f : ft;
+    //  open edges (sflow_HLL::flux_bc): the physical flux of the state of
+    //  the ghost cell (the edge kernels hold it: level, velocities, momenta)
+    const int qg = lo==1 ? q : q4;
+    const sfr eg = e[qg] + l[qg];
+    const sfr hg = sfl_wl(e[qg],l[qg],dep[qg]);
+    const sfr ug = un[qg];
+    const int op = lo*olo + hi*ohi;
+
+    const sfr be = op!=0 ? hg*ug : 0.0f;
+    const sfr bn = op!=0 ? hg*ug*ug + 0.5f*P.g*eg*eg + P.g*eg*dw : fw;
+    const sfr bt = op!=0 ? mt[qg]*ug : 0.0f;
+
+    FE[q] = wall!=0 ? be : fe;
+    FN[q] = wall!=0 ? bn : fn;
+    FT[q] = wall!=0 ? bt : ft;
 }
 
 SFL_INL void sfl_xface(const sfl_par P, int j, int gi,
@@ -379,7 +397,7 @@ SFL_INL void sfl_xface(const sfl_par P, int j, int gi,
 {
     const int i = gi - 1;
 
-    sfl_face(P,sfl_q(i,j,P.nj),P.nj,i,P.nx,cx,P.nx+6,eta,el,U,UH,VH,dep,wet,FE,FU,FV);
+    sfl_face(P,sfl_q(i,j,P.nj),P.nj,i,P.nx,P.oxm,P.oxp,cx,P.nx+6,eta,el,U,UH,VH,dep,wet,FE,FU,FV);
 }
 
 SFL_INL void sfl_yface(const sfl_par P, int gj, int i,
@@ -390,7 +408,7 @@ SFL_INL void sfl_yface(const sfl_par P, int gj, int i,
 {
     const int j = gj - 1;
 
-    sfl_face(P,sfl_q(i,j,P.nj),1,j,P.ny,cy,P.nj,eta,el,V,VH,UH,dep,wet,FE,FV,FU);
+    sfl_face(P,sfl_q(i,j,P.nj),1,j,P.ny,P.oym,P.oyp,cy,P.nj,eta,el,V,VH,UH,dep,wet,FE,FV,FU);
 }
 
 //  sflow_eta::positivity_limit: the outflow of a cell is at most its water
@@ -426,10 +444,11 @@ SFL_INL void sfl_eta(const sfl_par P, int j, int i,
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
 
-    const sfr fe = FEx[q]*(FEx[q]>0.0f ? KL[q] : KL[q+nj]);
-    const sfr fw = FEx[q-nj]*(FEx[q-nj]>0.0f ? KL[q-nj] : KL[q]);
-    const sfr fn = FEy[q]*(FEy[q]>0.0f ? KL[q] : KL[q+1]);
-    const sfr fs = FEy[q-1]*(FEy[q-1]>0.0f ? KL[q-1] : KL[q]);
+    //  the faces of the edges of the grid are not limited (in- and outflow of open edges)
+    const sfr fe = FEx[q]*(i+1<P.nx ? (FEx[q]>0.0f ? KL[q] : KL[q+nj]) : 1.0f);
+    const sfr fw = FEx[q-nj]*(i>0 ? (FEx[q-nj]>0.0f ? KL[q-nj] : KL[q]) : 1.0f);
+    const sfr fn = FEy[q]*(j+1<P.ny ? (FEy[q]>0.0f ? KL[q] : KL[q+1]) : 1.0f);
+    const sfr fs = FEy[q-1]*(j>0 ? (FEy[q-1]>0.0f ? KL[q-1] : KL[q]) : 1.0f);
 
     sfr K = -(fe - fw)*rdx[i+3] - (fn - fs)*rdy[j+3];
     K = int(wet[q])==1 ? K : 0.0f;
@@ -526,7 +545,8 @@ SFL_INL void sfl_wetdry_b(const sfl_par P, int j, int i,
 //  the wet flags of the stage (wet), Manning friction implicit in the Euler
 //  step of the stage (sflow_rough_manning::factor), the Froude limiter and
 //  the velocities with the flags after wetdry (wetn) and the depth of the
-//  stage output (velcalc).  ks2: g n^2 of the cell
+//  stage output (velcalc).  ks2: g n^2 of the cell, fc: its Coriolis
+//  parameter
 SFL_INL void sfl_mom(const sfl_par P, int j, int i,
                      const device sfr *etas, const device sfr *els,
                      const device sfr *etao, const device sfr *elo,
@@ -536,7 +556,8 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
                      const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *wetn,
                      const device sfr *FUx, const device sfr *FVx,
                      const device sfr *FUy, const device sfr *FVy,
-                     const device sfr *rdx, const device sfr *rdy, const device sfr *ks2)
+                     const device sfr *rdx, const device sfr *rdy, const device sfr *ks2,
+                     const device sfr *fc)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -561,6 +582,10 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
 
     sfr F = -(FUx[q] - FUx[q-nj])*rx - (FUy[q] - FUy[q-1])*ry + P.g*es*(dfe - dfw)*rx;
     sfr G = -(FVx[q] - FVx[q-nj])*rx - (FVy[q] - FVy[q-1])*ry + P.g*es*(dfn - dfs)*ry;
+
+    //  Coriolis force (met_forcing::source_sflow): f VH, -f UH of the stage state
+    F += P.cor!=0 ? fc[q]*vhs[q] : 0.0f;
+    G -= P.cor!=0 ? fc[q]*uhs[q] : 0.0f;
 
     F = w==1 ? F : 0.0f;
     G = w==1 ? G : 0.0f;
@@ -603,45 +628,109 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
     V[q] = vo/hv;
 }
 
-//  west and east wall: the ghost cells take the level and the depth of the
-//  cell at the wall (zero gradient), the velocities are mirrored (free slip:
-//  the normal one reversed), the momenta are velocity times the depth of
-//  the cell at the wall (vel_bc, ghostcells)
-SFL_INL void sfl_wall_x(const sfl_par P, int j, int s,
+//  The ghost cells of the west and east edge (vel_bc, ghostcells,
+//  iowave::sflow_open_edges).
+//
+//  A wall: the level of the cell at the wall (zero gradient), the velocities
+//  mirrored (free slip: the normal one reversed), the momenta velocity times
+//  the depth of the cell at the wall.
+//
+//  An open edge (B 520 methods 3-6): the host sets the state of the ghost
+//  cells once per step from the cell at the edge and the background (tide),
+//  five numbers per cell of the edge in ed, the edge at x- first:
+//  ed[(5*side + k)*ny + j], k = 0: 1 if the level is held over the step
+//  (Riemann, clamped level), 1 and 2 that level in two numbers, 3 and 4 the
+//  velocities u, v.  Otherwise the level of the cell at the edge (Flather,
+//  clamped discharge).  The momenta are velocity times the depth of the ghost
+//  cell.
+//
+//  P.pass 1: the level of the open edges only (after sfl_eta: wetdry reads
+//  it, and a cell at the edge that dries does not change it); 2: everything
+//  else
+SFL_INL void sfl_edge_x(const sfl_par P, int j, int s,
                         device sfr *eta, device sfr *el, device sfr *uh, device sfr *vh, device sfr *U, device sfr *V,
-                        const device sfr *dep)
+                        const device sfr *dep, const device sfr *ed)
 {
-    const int bw = sfl_q(0,j,P.nj), be = sfl_q(P.nx-1,j,P.nj);
-    const int gw = sfl_q(-1-s,j,P.nj), cw = sfl_q(s,j,P.nj);
-    const int ge = sfl_q(P.nx+s,j,P.nj), ce = sfl_q(P.nx-1-s,j,P.nj);
-    const sfr hw = sfl_wl(eta[bw],el[bw],dep[bw]);
-    const sfr he = sfl_wl(eta[be],el[be],dep[be]);
+    const int ny = P.ny;
 
-    eta[gw] = eta[bw];  eta[ge] = eta[be];
-    el[gw] = el[bw];    el[ge] = el[be];
-    U[gw] = -U[cw];     U[ge] = -U[ce];
-    V[gw] = V[cw];      V[ge] = V[ce];
-    uh[gw] = -U[cw]*hw; uh[ge] = -U[ce]*he;
-    vh[gw] = V[cw]*hw;  vh[ge] = V[ce]*he;
+    for(int side=0; side<2; ++side)
+    {
+        const int open = side==0 ? P.oxm : P.oxp;
+        const int bc = side==0 ? sfl_q(0,j,P.nj) : sfl_q(P.nx-1,j,P.nj);
+        const int g = side==0 ? sfl_q(-1-s,j,P.nj) : sfl_q(P.nx+s,j,P.nj);
+        const int c = side==0 ? sfl_q(s,j,P.nj) : sfl_q(P.nx-1-s,j,P.nj);
+        const int o = 5*side*ny + j;
+
+        const int own = (open!=0 && ed[o]>0.5f) ? 1 : 0;
+
+        //  the level
+        if(P.pass!=2 && (open!=0 || P.pass==0))
+        {
+            eta[g] = own==1 ? ed[o+ny] : eta[bc];
+            el[g] = own==1 ? ed[o+2*ny] : el[bc];
+        }
+
+        if(P.pass!=1)
+        {
+            if(open==0)
+            {
+                eta[g] = eta[bc];
+                el[g] = el[bc];
+            }
+
+            const sfr h = sfl_wl(eta[g],el[g],dep[g]);
+            const sfr ug = open!=0 ? ed[o+3*ny] : -U[c];
+            const sfr vg = open!=0 ? ed[o+4*ny] : V[c];
+
+            U[g] = ug;
+            V[g] = vg;
+            uh[g] = ug*h;
+            vh[g] = vg*h;
+        }
+    }
 }
 
-//  south and north wall
-SFL_INL void sfl_wall_y(const sfl_par P, int s, int i,
+//  south and north edge: ed[(5*side + k)*nx + i], the edge at y- first
+SFL_INL void sfl_edge_y(const sfl_par P, int s, int i,
                         device sfr *eta, device sfr *el, device sfr *uh, device sfr *vh, device sfr *U, device sfr *V,
-                        const device sfr *dep)
+                        const device sfr *dep, const device sfr *ed)
 {
-    const int bs = sfl_q(i,0,P.nj), bn = sfl_q(i,P.ny-1,P.nj);
-    const int gs = sfl_q(i,-1-s,P.nj), cs = sfl_q(i,s,P.nj);
-    const int gn = sfl_q(i,P.ny+s,P.nj), cn = sfl_q(i,P.ny-1-s,P.nj);
-    const sfr hs = sfl_wl(eta[bs],el[bs],dep[bs]);
-    const sfr hn = sfl_wl(eta[bn],el[bn],dep[bn]);
+    const int nx = P.nx;
 
-    eta[gs] = eta[bs];  eta[gn] = eta[bn];
-    el[gs] = el[bs];    el[gn] = el[bn];
-    U[gs] = U[cs];      U[gn] = U[cn];
-    V[gs] = -V[cs];     V[gn] = -V[cn];
-    uh[gs] = U[cs]*hs;  uh[gn] = U[cn]*hn;
-    vh[gs] = -V[cs]*hs; vh[gn] = -V[cn]*hn;
+    for(int side=0; side<2; ++side)
+    {
+        const int open = side==0 ? P.oym : P.oyp;
+        const int bc = side==0 ? sfl_q(i,0,P.nj) : sfl_q(i,P.ny-1,P.nj);
+        const int g = side==0 ? sfl_q(i,-1-s,P.nj) : sfl_q(i,P.ny+s,P.nj);
+        const int c = side==0 ? sfl_q(i,s,P.nj) : sfl_q(i,P.ny-1-s,P.nj);
+        const int o = 5*side*nx + i;
+
+        const int own = (open!=0 && ed[o]>0.5f) ? 1 : 0;
+
+        if(P.pass!=2 && (open!=0 || P.pass==0))
+        {
+            eta[g] = own==1 ? ed[o+nx] : eta[bc];
+            el[g] = own==1 ? ed[o+2*nx] : el[bc];
+        }
+
+        if(P.pass!=1)
+        {
+            if(open==0)
+            {
+                eta[g] = eta[bc];
+                el[g] = el[bc];
+            }
+
+            const sfr h = sfl_wl(eta[g],el[g],dep[g]);
+            const sfr ug = open!=0 ? ed[o+3*nx] : U[c];
+            const sfr vg = open!=0 ? ed[o+4*nx] : -V[c];
+
+            U[g] = ug;
+            V[g] = vg;
+            uh[g] = ug*h;
+            vh[g] = vg*h;
+        }
+    }
 }
 
 //  dry cells carry no momentum (the end of sflow_eta::wetdry, for the sweep
@@ -791,18 +880,18 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
         sfl_mom(P,j,i,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],b[13],b[14],       \
-                f[15],f[16],f[17],f[18],f[19],f[20],f[21]);                                                   \
+                f[15],f[16],f[17],f[18],f[19],f[20],f[21],f[22]);                                             \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_WALLX)                                                                                        \
     for(int s=r0;s<r1;++s)                                                                                    \
     for(int j=0;j<P.ny;++j)                                                                                   \
-    sfl_wall_x(P,j,s,f[0],f[1],f[2],f[3],f[4],f[5],f[6]);                                                     \
+    sfl_edge_x(P,j,s,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7]);                                                   \
                                                                                                               \
     if(L.k==SFK_WALLY)                                                                                        \
     for(int i=r0;i<r1;++i)                                                                                    \
     for(int s=0;s<3;++s)                                                                                      \
-    sfl_wall_y(P,s,i,f[0],f[1],f[2],f[3],f[4],f[5],f[6]);                                                     \
+    sfl_edge_y(P,s,i,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7]);                                                   \
                                                                                                               \
     if(L.k==SFK_DRY)                                                                                          \
     for(int i=r0;i<r1;++i)                                                                                    \

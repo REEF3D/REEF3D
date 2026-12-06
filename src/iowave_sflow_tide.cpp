@@ -319,6 +319,59 @@ void iowave::sflow_open_edges_eta(lexer *p, fdm2D *b, slice &eta)
     }
 }
 
+// SFLOW on a device (A 270, sflow_device.h): the open edges of this file are in - the ghost cells are set here once
+// per step from the cells at the edges (sflow_f::device_edges), the device holds them over the stages.
+std::string iowave::device_unsupported(lexer *p)
+{
+    if(p->B98!=0 || p->B99!=0)
+    return "wave generation and numerical beaches (B 98, B 99)";
+    if(zones.user_relax() || zones.user_beach())
+    return "relaxation and beach zones (B 520 methods 1 and 2)";
+    if(zones.has_sources())
+    return "waves at the open edges (B 524)";
+    if(p->B529>0)
+    return "the edge mass balance (B 529)";
+    if(p->B530>0)
+    return "waves on the background (B 530)";
+    if(p->B95!=0.0)
+    return "relaxation targets at the stage time (B 95)";
+    return "";
+}
+
+// the background at p->simtime (sflow_bg_update without the still water depth of all columns, which only the
+// waves on the background read)
+void iowave::device_background(lexer *p)
+{
+    p->wavetime = p->simtime;
+
+    if(!bg_on)
+    return;
+
+    if(!bg_built)
+    bg_build(p);
+
+    bgs.update(p,p->simtime);
+}
+
+bool iowave::device_edge_level(lexer *p, int side, int ci, int cj, double &hg)
+{
+    const bc_zone *z = zones.open_edge(side);
+
+    if(z==nullptr || sflow_edge_open(p,side)==0)
+    return false;
+
+    if(z->method!=bc_method::riemann && z->method!=bc_method::clamp_level)
+    return false;
+
+    const size_t e = size_t(side-1)*size_t(p->imax*p->jmax) + size_t((ci-p->imin)*p->jmax + (cj-p->jmin));
+
+    if(e>=edge_h.size() || edge_h[e]<=0.0)
+    return false;
+
+    hg = edge_h[e];
+    return true;
+}
+
 void iowave::sflow_mass_balance(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     const double t = p->simtime;

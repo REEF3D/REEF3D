@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"weno_nug_func.h"
 #include"met_forcing.h"
+#include"ioflow.h"
 #include<chrono>
 #include<cmath>
 #include<cstdlib>
@@ -65,7 +66,8 @@ namespace
         void launch(const sfl_host_par &H,const sfl_launch &L,const long *off) override
         {
             PAR Q;
-            Q.nx=H.nx; Q.ny=H.ny; Q.nj=H.nj; Q.mode=H.mode; Q.a243=H.a243; Q.fric=H.fric; Q.rb=H.rb; Q.pad=0;
+            Q.nx=H.nx; Q.ny=H.ny; Q.nj=H.nj; Q.mode=H.mode; Q.a243=H.a243; Q.fric=H.fric; Q.rb=H.rb;
+            Q.cor=H.cor; Q.oxm=H.oxm; Q.oxp=H.oxp; Q.oym=H.oym; Q.oyp=H.oyp; Q.pass=H.pass;
             Q.g=REAL(H.g); Q.dt=REAL(H.dt); Q.a=REAL(H.a); Q.a244=REAL(H.a244); Q.a531=REAL(H.a531);
             Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
             long gx,gy;
@@ -87,7 +89,7 @@ namespace
 }
 
 //  ---------------------------------------------------------- what is in
-std::string sflow_device::unsupported(lexer *p,fdm2D *b)
+std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
 {
     if(p->mpi_size>1)
     return "more than one rank (M 10): the device holds the whole grid, run it on one rank";
@@ -121,10 +123,15 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b)
     return "6DOF bodies and pressure patches (X 10)";
     if(p->S10>0)
     return "sediment transport (S 10)";
-    if(p->B60>0 || p->B90>0)
-    return "in- and outflow and waves (B 60, B 90)";
-    if(p->open_xm==1 || p->open_xp==1 || p->open_ym==1 || p->open_yp==1)
-    return "open edges (B 520)";
+    if(p->B60>0)
+    return "in- and outflow (B 60)";
+
+    //  waves and tides (B 90): the open edges are in
+    {
+        const std::string w=pflow->device_unsupported(p);
+        if(!w.empty())
+        return w;
+    }
     if(b->hydro!=nullptr)
     return "REEF3D::HYDRO (R 10, R 40, R 100)";
     if(b->wave!=nullptr || p->A750>0)
@@ -133,8 +140,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b)
     return "the slide layer (W 150)";
     if(p->W120>0 || p->W90>0)
     return "rheology (W 90, W 120)";
-    if(b->met!=nullptr || met_forcing::active(p))
-    return "atmospheric forcing and the Coriolis force (W 200, W 211)";
+    if(p->W200>0 || (b->met!=nullptr && (b->met->wind || b->met->pressure)))
+    return "wind and air pressure (W 200)";
     if(p->F74>0)
     return "the staged release (F 74)";
     if(p->P48>0 || p->P48_dt>0.0 || p->I45==1)
@@ -148,9 +155,18 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b)
     if(p->flagslice4[(i-p->imin)*p->jmax + (j-p->jmin)]<=0)
     return "solid cells inside the grid";
 
+    //  an open edge (iowave) is open along its whole length
     for(int n=0;n<p->gcbsl4_count;++n)
-    if(p->gcbsl4[n][4]!=21 && p->gcbsl4[n][4]!=3)
-    return "an edge that is not a wall (boundary condition "+std::to_string(p->gcbsl4[n][4])+")";
+    {
+        const int cs=p->gcbsl4[n][3], bc=p->gcbsl4[n][4];
+        const bool open=(cs==1 && p->open_xm==1) || (cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1);
+        const bool wall=(bc==21 || bc==3);
+
+        if(!open && !wall)
+        return "an in- or outflow edge that is not an open edge of B 520 (boundary condition "+std::to_string(bc)+")";
+        if(open && wall)
+        return "an open edge (B 520) with wall segments";
+    }
 
     return "";
 }
@@ -198,6 +214,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
         if(a==SFA_RDX) n=ni*w;
         if(a==SFA_RDY) n=nj*w;
         if(a==SFA_RED) n=4L*nx*nb*w;
+        if(a==SFA_EDX) n=10L*ny*w;
+        if(a==SFA_EDY) n=10L*nx*w;
         if(a>=SFA_WET0) n=N;
         o+=(n+255)/256*256;
     }
@@ -221,6 +239,10 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     P.a243=p->A243;
     P.fric=(p->A218==1) ? 1 : 0;
     P.rb=rb;
+    P.cor=(b->met!=nullptr && b->met->coriolis) ? 1 : 0;
+    P.oxm=p->open_xm; P.oxp=p->open_xp; P.oym=p->open_ym; P.oyp=p->open_yp;
+    P.pass=0;
+    anyopen=(P.oxm+P.oxp+P.oym+P.oyp)>0;
     P.g=fabs(p->W22);
     P.dt=0.0;
     P.a=0.0;
@@ -328,6 +350,16 @@ void sflow_device::push(lexer *p,fdm2D *b)
         //  g n^2, n = ks^(1/6)/20 (sflow_rough_manning)
         const double mn=pow(std::max(b->ks.V[q],0.0),1.0/6.0)/20.0;
         set(SFA_KS2,q,g*mn*mn);
+
+        set(SFA_FC,q,P.cor!=0 ? b->met->Fc.V[q] : 0.0);
+    }
+
+    //  open edges: the ghost cells as the host holds them, the level of the cell at the edge
+    for(int side=1;side<=4;++side)
+    for(int n=0;n<edge_cells(side);++n)
+    {
+        const long qg=edge_q(side,n) + (side==1 ? -nj : side==2 ? nj : side==3 ? -1 : 1);
+        edge_set(side,n,false,0.0,b->U.V[qg],b->V.V[qg]);
     }
 
     for(int i=0;i<nx;++i)
@@ -338,7 +370,7 @@ void sflow_device::push(lexer *p,fdm2D *b)
     }
 
     wc=0;
-    walls(0);
+    edges(0,0);
 }
 
 //  ------------------------------------------------------------ the step
@@ -351,11 +383,53 @@ void sflow_device::launch(int k,const int *a,int na)
     be->launch(P,L,off);
 }
 
-void sflow_device::walls(int lv)
+//  ghost cells of level lv; pass (sfl_edge_x): 0 all, 1 the level of the open edges, 2 the rest
+void sflow_device::edges(int lv,int pass)
 {
-    const int a[7]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP};
-    launch(SFK_WALLX,a,7);
-    launch(SFK_WALLY,a,7);
+    P.pass=pass;
+    const int ax[8]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDX};
+    launch(SFK_WALLX,ax,8);
+    const int ay[8]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDY};
+    launch(SFK_WALLY,ay,8);
+    P.pass=0;
+}
+
+//  ------------------------------------------------------------ open edges
+bool sflow_device::edge_open(int side) const
+{
+    return (side==1 ? P.oxm : side==2 ? P.oxp : side==3 ? P.oym : P.oyp)!=0;
+}
+
+//  cell n along the edge
+long sflow_device::edge_q(int side,int n) const
+{
+    const int i=side==1 ? 0 : side==2 ? nx-1 : n;
+    const int j=side==3 ? 0 : side==4 ? ny-1 : n;
+    return (long)(i+3)*nj + j+3;
+}
+
+void sflow_device::edge_get(int side,int n,double &eta,double &wl,double &u,double &v,int &wet) const
+{
+    const long q=edge_q(side,n);
+    eta=get(SFA_ETA0,q) + get(SFA_EL0,q);
+    wl=std::max((get(SFA_ETA0,q) + get(SFA_DEP,q)) + get(SFA_EL0,q),0.0);
+    u=get(SFA_U,q);
+    v=get(SFA_V,q);
+    wet=((const unsigned char*)(base+off[SFA_WET0+wc]))[q];
+}
+
+void sflow_device::edge_set(int side,int n,bool own,double eg,double ug,double vg)
+{
+    const int a=side<=2 ? SFA_EDX : SFA_EDY;
+    const long m=edge_cells(side);
+    const long o=5L*((side-1)%2)*m + n;
+    const bool two=(P.mode&2)!=0;
+
+    set(a,o,own ? 1.0 : 0.0);
+    set(a,o+m,eg);
+    set(a,o+2*m,two ? eg - get(a,o+m) : 0.0);
+    set(a,o+3*m,ug);
+    set(a,o+4*m,vg);
 }
 
 //  one stage: level in -> level out, a the weight of the state at the start of the step (level 0)
@@ -381,22 +455,33 @@ void sflow_device::stage(int in,int out,double a)
     {
         const int ae[12]={E,L,E+in,L+in,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_KL,SFA_RDX,SFA_RDY};
         launch(SFK_ETA,ae,12);
+    }
+
+    //  the level of the ghost cells of the open edges, before wetdry (sflow_eta::update: waterlevel2D)
+    if(anyopen)
+    edges(out,1);
+
+    {
         const int aa[5]={E+out,L+out,SFA_DEP,W,SFA_TMP};
         launch(SFK_WETDRY_A,aa,5);
         const int ab[6]={E+out,L+out,SFA_DEP,W,SFA_TMP,Wn};
         launch(SFK_WETDRY_B,ab,6);
-        const int am[22]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
-                          SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2};
-        launch(SFK_MOM,am,22);
+        const int am[23]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
+                          SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC};
+        launch(SFK_MOM,am,23);
     }
 
-    walls(out);
+    edges(out,2);
     wc=1-wc;
 }
 
 void sflow_device::step(lexer *p)
 {
     P.dt=p->dt;
+
+    //  the ghost cells of the open edges of this step (edge_set)
+    if(anyopen)
+    edges(0,0);
 
     //  SSP-RK2 and SSP-RK3 (sflow_momentum_RK2, sflow_momentum_RK3)
     if(rk==2)
@@ -421,7 +506,7 @@ void sflow_device::step(lexer *p)
         launch(SFK_WETDRY_B,ab,6);
         const int ad[5]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,Wn};
         launch(SFK_DRY,ad,5);
-        walls(0);
+        edges(0,2);
         wc=1-wc;
     }
 }

@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"fdm2D.h"
 #include"ghostcell.h"
 #include"sflow_momentum.h"
+#include"ioflow.h"
 #include"sflow_vtp_fsf.h"
 #include"sflow_vtp_bed.h"
 #include"sflow_print_max.h"
@@ -39,7 +40,7 @@ Architect: Hans Bihs
 
 void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 {
-    const string why = sflow_device::unsupported(p,b);
+    const string why = sflow_device::unsupported(p,b,pflow);
 
     if(!why.empty())
     {
@@ -115,6 +116,7 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     const int gcval_eta = 50 + p->F50;
 
     pgc->gcsl_start4Vint(p,p->wet,50);
+    pflow->waterlevel2D(p,b,pgc,b->eta);     // the level of the ghost cells of open edges
     pgc->gcsl_start4(p,b->eta,gcval_eta);
     pgc->gcsl_start4(p,b->WL,gcval_eta);
     pgc->gcsl_start4(p,b->hp,gcval_eta);
@@ -145,6 +147,7 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     // the step on the device, then the time step of the next one from its state (waits for the device)
     double temptime=pgc->timer();
+    device_edges(p,b,pgc);
     pdev->step(p);
 
     p->simtime+=p->dt;
@@ -189,4 +192,62 @@ void sflow_f::device_end(lexer *p)
     cout<<", device busy "<<setprecision(4)<<pdev->busy_time()<<" s";
 
     cout<<", host waited "<<setprecision(4)<<pdev->wait_time()<<" s"<<endl;
+}
+
+// Open edges (B 520 methods 3-6: Riemann, Flather, clamped level and discharge, with the backgrounds B 510): the
+// ghost cells of a step are set once, at its start, from the cells along the edges (sflow_momentum_func::inflow ->
+// iowave::sflow_open_edges). Those cells come from the device, the host code sets the ghost cells in fdm2D as in a CPU
+// step, and their state goes back to the device, which holds it over the stages.
+void sflow_f::device_edges(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    bool any = false;
+
+    for(int side=1; side<=4; ++side)
+    if(pdev->edge_open(side))
+    {
+        any = true;
+
+        for(n=0; n<pdev->edge_cells(side); ++n)
+        {
+        i = side==1 ? 0 : side==2 ? p->knox-1 : n;
+        j = side==3 ? 0 : side==4 ? p->knoy-1 : n;
+
+        double eta,wl,u,v;
+        int wet;
+        pdev->edge_get(side,n,eta,wl,u,v,wet);
+
+        b->eta(i,j) = eta;
+        b->WL(i,j) = wl;
+        b->hp(i,j) = wl;
+        b->U(i,j) = u;
+        b->V(i,j) = v;
+        b->W(i,j) = 0.0;
+        p->wet[IJ] = wet;
+        }
+    }
+
+    if(!any)
+    return;
+
+    pflow->device_background(p);
+    pflow->discharge2D(p,b,pgc);
+    pflow->inflow2D(p,b,pgc,b->U,b->V,b->bed,b->eta);
+
+    for(int side=1; side<=4; ++side)
+    if(pdev->edge_open(side))
+    {
+        const int di = side==1 ? -1 : side==2 ? 1 : 0;
+        const int dj = side==3 ? -1 : side==4 ? 1 : 0;
+
+        for(n=0; n<pdev->edge_cells(side); ++n)
+        {
+        i = side==1 ? 0 : side==2 ? p->knox-1 : n;
+        j = side==3 ? 0 : side==4 ? p->knoy-1 : n;
+
+        double hg = 0.0;
+        const bool own = pflow->device_edge_level(p,side,i,j,hg);
+
+        pdev->edge_set(side,n,own,own ? hg - b->depth(i,j) : 0.0,b->U(i+di,j+dj),b->V(i+di,j+dj));
+        }
+    }
 }

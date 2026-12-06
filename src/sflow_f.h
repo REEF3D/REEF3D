@@ -99,6 +99,7 @@ private:
     void device_step(lexer*, fdm2D*, ghostcell*, regression_dump&);
     bool device_fields_due(lexer*, regression_dump&);
     void device_pull(lexer*, fdm2D*, ghostcell*);
+    void device_edges(lexer*, fdm2D*, ghostcell*);
     void device_end(lexer*);
     sflow_device *pdev = nullptr;
     int device_pulled = -1;     // the step the fields of fdm2D are from

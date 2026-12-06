@@ -40,6 +40,7 @@ class turbulence;
 class patchBC_interface;
 
 #include<vector>
+#include<string>
 
 using namespace std;
 
@@ -93,6 +94,13 @@ public:
 	virtual void pm_relax(lexer*,ghostcell*,slice&)=0;
     
     virtual void wavegen_2D_precalc(lexer*,fdm2D*,ghostcell*)=0;
+    // SFLOW on a device (A 270, sflow_device.h): what of the boundary set-up the device does not have (empty: all
+    // of it is in); the background (tide, B 510) at p->simtime without a sweep over the grid; the level the ghost
+    // cells of an open edge (1: x-, 2: x+, 3: y-, 4: y+) hold over the step behind cell (i,j), false: the level of
+    // the cell
+    virtual std::string device_unsupported(lexer*) {return "";}
+    virtual void device_background(lexer*) {}
+    virtual bool device_edge_level(lexer*,int,int,int,double&) {return false;}
     // B 95: relaxation targets at the time of the stage output, relaxation factor for the step (iowave only)
     virtual void wavegen_2D_stage(lexer*,fdm2D*,ghostcell*,double) {}
     
