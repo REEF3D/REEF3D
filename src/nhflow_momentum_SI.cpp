@@ -2486,8 +2486,17 @@ void nhflow_momentum_SI::advection(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_
         if(p->j_dir==1)
         layer_loop(p,[&](size_t q){ d->Fx[q] = 0.0; d->Fy[q] = 0.0; });
 
+        // one cell in y: the fluxes are written in the row j = 0 only (the y ghost rows of Fx stay 0), so only that row
+        // is zeroed; all rows were 1 % of a 1D run with 2 layers
         else
-        layer_loop(p,[&](size_t q){ d->Fx[q] = 0.0; });
+        {
+        const int K = p->knoz;
+        for(int a=0; a<p->imax; ++a)
+        {
+        const size_t q0 = ((size_t)a*p->jmax + (0-p->jmin))*p->kmax - p->kmin;
+        std::fill(d->Fx+q0,d->Fx+q0+K,0.0);
+        }
+        }
 
         if(onestep)
         advection_bcg(p,d,pgc,comp==0 ? d->U : (comp==1 ? d->V : d->W),d->Fx,d->Fy);
@@ -4754,14 +4763,33 @@ void nhflow_momentum_SI::rz_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const int N = p->imax*p->jmax*(p->kmax+2);
     const size_t NC = (size_t)p->imax*p->jmax;
 
-    rzSU.assign(lN,0.0); rzSV.assign(lN,0.0); rzSW.assign(lN,0.0);
-    rzUH.assign(lN,0.0); rzVH.assign(lN,0.0); rzWH.assign(lN,0.0);
+    // the arrays nothing writes (w is not relaxed: rzSW, rzWH; one cell in y: rzSV, rzVH) are zeroed only when they
+    // are new; the probe arrays are kept between steps (filled or written where read before use). Zeroing and
+    // allocating them every step was 1 % of a 1D run with 2 layers
+    const bool fresh = rzSU.size()!=(size_t)lN;
+
+    rzSU.assign(lN,0.0); rzUH.assign(lN,0.0);
+
+    if(fresh || p->j_dir==1)
+    {
+    rzSV.assign(lN,0.0);
+    rzVH.assign(lN,0.0);
+    }
+
+    if(fresh)
+    {
+    rzSW.assign(lN,0.0);
+    rzWH.assign(lN,0.0);
+    }
+
     rzSL.assign(NC,0.0); rzEL.assign(NC,0.0);
     rzFx.assign(lN,1.0); rzFy.assign(lN,1.0);
     rzDV.assign(NC,0.0);
 
-    std::vector<double> a0(N), b0(N), a1(N), b1(N);
-    std::vector<double> pr0(lN), pr1(lN);
+    rzA0.resize(N); rzB0.resize(N); rzA1.resize(N); rzB1.resize(N);
+    rzP0.resize(lN); rzP1.resize(lN);
+    std::vector<double> &a0 = rzA0, &b0 = rzB0, &a1 = rzA1, &b1 = rzB1;
+    std::vector<double> &pr0 = rzP0, &pr1 = rzP1;
 
     auto rate = [](double r)
     {

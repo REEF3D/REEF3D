@@ -363,6 +363,7 @@ private:
     // and cells and of the water level (the eta system), sigma dt = -ln r of the zone weight r of the step (B 95)
     bool rzimp = false;
     std::vector<double> rzSU, rzSV, rzSW, rzUH, rzVH, rzWH;   // packed (lN): sigma dt and the target
+    std::vector<double> rzA0, rzB0, rzA1, rzB1, rzP0, rzP1;   // rz_targets: the probe arrays (kept between steps)
     std::vector<double> rzSL, rzEL;                           // columns: sigma dt and the target eta
     std::vector<double> rzFx, rzFy;                           // packed faces: 1/(1 + sigma dt), the factor of the phi terms
     std::vector<double> rzDV;                                 // columns: the water depth the damping added in the step
@@ -477,6 +478,7 @@ private:
     void nh_dfaces(lexer*, fdm_nhf*, ghostcell*);
     void nh_assemble(lexer*, const std::function<void(int,int,int,int,int,double)>&);
     void nh_assemble_col(lexer*, const std::function<void(int,int,const double*)>&);
+    void nh_band_assemble(lexer*, sflow_si_nh_lu&, const std::vector<int>&, int);
     // the layers of the columns only: index dqi
     size_t dqi(lexer *p, int a, int c, int m) const { return ((size_t)(a-p->imin)*p->jmax + (c-p->jmin))*p->knoz + m; }
     std::vector<double> dQxL, dQxR, dQyL, dQyR;                              // d Q / d eta (per layer)
