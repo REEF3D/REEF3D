@@ -109,6 +109,33 @@ static void bracket(const std::vector<double> &w, double om, int &k, double &f)
     f = (om - w[k])/(w[k+1] - w[k]);
 }
 
+// heading: the two headings j, j2 and the weight fb of j2 (value = (1-fb) v[j] + fb v[j2]). Linear between the
+// headings, nearest outside; headings around the full circle (the gap from the last to the first + 360 deg no larger
+// than the largest gap between them) periodically, also across the last and the first
+static void heading_bracket(const std::vector<double> &beta, double hd, int &j, int &j2, double &fb)
+{
+    const int m = (int)beta.size();
+    j = j2 = 0; fb = 0.0;
+    if(m < 2) return;
+    double gap = 0.0;
+    for(int i=0; i+1<m; ++i) gap = std::max(gap, beta[i+1] - beta[i]);
+    const double wrap = beta.front() + 2.0*M_PI - beta.back();
+    if(m >= 3 && wrap > 0.0 && wrap <= gap*(1.0 + 1e-9) + 1e-12)
+    {
+        double h = std::fmod(hd - beta.front(), 2.0*M_PI);
+        if(h < 0.0) h += 2.0*M_PI;
+        h += beta.front();
+        if(h >= beta.back()) {j = m-1; j2 = 0; fb = (h - beta.back())/wrap; return;}
+        j = (int)(std::upper_bound(beta.begin(), beta.end(), h) - beta.begin()) - 1;
+        j2 = j+1; fb = (h - beta[j])/(beta[j+1] - beta[j]);
+        return;
+    }
+    if(hd <= beta.front()) {j = j2 = 0; return;}
+    if(hd >= beta.back()) {j = j2 = m-1; return;}
+    j = (int)(std::upper_bound(beta.begin(), beta.end(), hd) - beta.begin()) - 1;
+    j2 = j+1; fb = (hd - beta[j])/(beta[j+1] - beta[j]);
+}
+
 MatX hydro_db::added_mass(double om) const
 {
     int k; double f;
@@ -141,18 +168,9 @@ VecXc hydro_db::excitation(double om, double hd) const
     const int nd = ndof();
     if(nfreq()==0 || nheading()==0)
         return VecXc::Zero(nd);
-    // heading: linear between the given headings, nearest outside
-    int j = 0; double fb = 0.0;
-    if(nheading() > 1)
-    {
-        if(hd <= beta.front()) {j = 0; fb = 0.0;}
-        else if(hd >= beta.back()) {j = nheading()-1; fb = 0.0;}
-        else
-        {
-            j = (int)(std::upper_bound(beta.begin(), beta.end(), hd) - beta.begin()) - 1;
-            fb = (hd - beta[j])/(beta[j+1] - beta[j]);
-        }
-    }
+    // heading: linear between the given headings (periodic around the full circle), nearest outside
+    int j, j2; double fb;
+    heading_bracket(beta, hd, j, j2, fb);
     // without the incident wave's phase at each body's reference point
     auto xt = [&](int kk, int jj)
     {
@@ -162,8 +180,8 @@ VecXc hydro_db::excitation(double om, double hd) const
     };
     auto at = [&](int kk)
     {
-        if(fb==0.0 || j+1 >= nheading()) return xt(kk, j);
-        return VecXc((1.0 - fb)*xt(kk, j) + fb*xt(kk, j+1));
+        if(fb==0.0) return xt(kk, j);
+        return VecXc((1.0 - fb)*xt(kk, j) + fb*xt(kk, j2));
     };
     int k; double f;
     bracket(w, om, k, f);
@@ -178,21 +196,12 @@ VecX hydro_db::drift(double om, double hd) const
     const int nd = ndof();
     if(!has_drift || nfreq()==0 || nheading()==0)
         return VecX::Zero(nd);
-    int j = 0; double fb = 0.0;
-    if(nheading() > 1)
-    {
-        if(hd <= beta.front()) {j = 0; fb = 0.0;}
-        else if(hd >= beta.back()) {j = nheading()-1; fb = 0.0;}
-        else
-        {
-            j = (int)(std::upper_bound(beta.begin(), beta.end(), hd) - beta.begin()) - 1;
-            fb = (hd - beta[j])/(beta[j+1] - beta[j]);
-        }
-    }
+    int j, j2; double fb;
+    heading_bracket(beta, hd, j, j2, fb);
     auto at = [&](int kk)
     {
-        if(fb==0.0 || j+1 >= nheading()) return D[kk][j];
-        return VecX((1.0 - fb)*D[kk][j] + fb*D[kk][j+1]);
+        if(fb==0.0) return D[kk][j];
+        return VecX((1.0 - fb)*D[kk][j] + fb*D[kk][j2]);
     };
     int k; double f;
     bracket(w, om, k, f);
@@ -261,6 +270,71 @@ VecXc hydro_db::qtf_sum(double w1, double w2, double h1, double h2) const
     VecXc v = (1.0 - f)*(1.0 - e)*tt(k, l) + f*(1.0 - e)*tt(k1, l) + (1.0 - f)*e*tt(k, l1) + f*e*tt(k1, l1);
     for(int b=0; b<nbody(); ++b) v.segment(6*b, 6) *= ref_phase(b, w1, h1)*ref_phase(b, w2, h2);
     return v;
+}
+
+// ---------------------------------------------------------------- placement
+
+hydro_db hydro_db::placed(const Vec3 &at, double psi) const
+{
+    using cplx = std::complex<double>;
+    const int N = nbody(), nd = ndof(), n = nfreq(), m = nheading();
+    const double c = std::cos(psi), s = std::sin(psi);
+    Mat3 R; R << c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0;
+    MatX T = MatX::Zero(nd, nd);
+    for(int b=0; b<N; ++b) {T.block<3,3>(6*b, 6*b) = R; T.block<3,3>(6*b + 3, 6*b + 3) = R;}
+    hydro_db r = *this;
+    for(int b=0; b<N; ++b)
+    {
+        r.body[b].ref = R*body[b].ref + at;
+        r.body[b].cob = R*body[b].cob + at;
+    }
+    if(C.rows() == nd) r.C = T*C*T.transpose();
+    for(int k=0; k<n; ++k) {r.A[k] = T*A[k]*T.transpose(); r.B[k] = T*B[k]*T.transpose();}
+    if(has_ainf) r.Ainf = T*Ainf*T.transpose();
+    // the headings shifted by psi, in [-pi, pi), sorted: new heading i is old heading perm[i]
+    std::vector<double> nb(m);
+    for(int j=0; j<m; ++j)
+    {
+        double v = std::fmod(beta[j] + psi + M_PI, 2.0*M_PI);
+        if(v < 0.0) v += 2.0*M_PI;
+        nb[j] = v - M_PI;
+    }
+    std::vector<int> perm(m), inv(m);
+    for(int j=0; j<m; ++j) perm[j] = j;
+    std::stable_sort(perm.begin(), perm.end(), [&nb](int a, int b){return nb[a] < nb[b];});
+    for(int i=0; i<m; ++i) {r.beta[i] = nb[perm[i]]; inv[perm[i]] = i;}
+    std::vector<double> kw(n);
+    for(int k=0; k<n; ++k) kw[k] = wave_field::wavenumber(w[k], depth, g);
+    // the incident wave's phase at the new place, relative to the database's origin
+    auto ph = [&](int k, double be) {return std::exp(cplx(0.0, -kw[k]*(at(0)*std::cos(be) + at(1)*std::sin(be))));};
+    const Eigen::MatrixXcd Tc = T.cast<cplx>();
+    for(int k=0; k<n; ++k)
+        for(int i=0; i<m; ++i)
+        {
+            r.X[k][i] = Tc*X[k][perm[i]]*ph(k, r.beta[i]);
+            if(has_drift) r.D[k][i] = T*D[k][perm[i]];
+        }
+    auto move = [&](const qtf_store &q, qtf_store &o, bool sum)
+    {
+        o.reset(q.n, q.m, nd, q.band);
+        for(int j1=0; j1<m; ++j1)
+            for(int j2=0; j2<m; ++j2)
+            {
+                if(!q.has(j1, j2)) continue;
+                const int i1 = inv[j1], i2 = inv[j2];
+                o.add(i1*m + i2);
+                for(int k=0; k<n; ++k)
+                    for(int l=0; l<n; ++l)
+                    {
+                        if(q.idx(k, l) < 0) continue;
+                        const cplx p = sum ? ph(k, r.beta[i1])*ph(l, r.beta[i2]) : ph(k, r.beta[i1])*std::conj(ph(l, r.beta[i2]));
+                        o.at(k, l, i1, i2) = Tc*q.at(k, l, j1, j2)*p;
+                    }
+            }
+    };
+    if(has_qtf) move(Q, r.Q, false);
+    if(has_qtf_sum) move(Qs, r.Qs, true);
+    return r;
 }
 
 // ---------------------------------------------------------------- CORAL format

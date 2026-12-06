@@ -1048,6 +1048,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
 
     // pass 3: loads in file order
     std::map<std::string, const hydro_load*> hydros;
+    std::map<std::string, std::shared_ptr<const hydro_db>> db_files;   // each database file read once (many boats, one hull)
     for(const item &it : items)
     {
         const std::string &k = it.t[0];
@@ -1066,7 +1067,18 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             if(map.empty()) it.fail("no known body after 'bodies'");
             if(it.has("file"))
-                db->read(path(it.word("file")));
+            {
+                const std::string f = path(it.word("file"));
+                auto &cached = db_files[f];
+                if(!cached)
+                {
+                    auto d = std::make_shared<hydro_db>();
+                    try {d->read(f);}
+                    catch(const std::exception &e) {it.fail(e.what());}
+                    cached = d;
+                }
+                *db = *cached;
+            }
             else if(it.has("panel"))
             {
                 // the CORAL panel solver: one 'panel <mesh>' per body, in the order of 'bodies'
@@ -1211,6 +1223,15 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 db->read_wamit(path(it.word("wamit")), (int)map.size(), it.need("ulen"), rho, std::fabs(m.gravity(2)), waves ? waves->depth() : -1.0);
             else
                 it.fail("'file', 'wamit' or 'panel' is required");
+            // a database placed: its frame turned by rotz about z and moved by at (file and wamit; panel meshes have their own
+            // 'at' and 'rotz')
+            if(!it.has("panel") && (it.has("at") || it.has("rotz")))
+            {
+                const Vec3 at = it.has("at") ? it.vec(it.find("at") + 1) : Vec3::Zero();
+                const double rz = it.get("rotz", 0.0)*M_PI/180.0;
+                if(std::fabs(at(2)) > 0.0) it.fail("at: the database moves horizontally only (z = 0)");
+                *db = db->placed(at, rz);
+            }
             if(db->nbody() != (int)map.size())
                 it.fail("the database has " + std::to_string(db->nbody()) + " bodies, 'bodies' lists " + std::to_string(map.size()));
             for(int i=it.find("volume"); i>=0; i=it.find("volume", i+1))

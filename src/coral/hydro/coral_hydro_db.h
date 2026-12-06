@@ -110,6 +110,13 @@ namespace coral
         void read(const std::string &file);
         void write(const std::string &file) const;
 
+        // the database moved: its frame turned by psi [rad] about z and moved by at (global = R(psi) x + at), e.g. one
+        // hull's database at every berth. Reference points and centres of buoyancy moved; A, B, C, A_inf turned
+        // (T M T^T, T = diag(R, R) per body); X, D and the QTFs turned (the heading of the waves relative to the hull is
+        // beta - psi: the headings shift by psi, wrapped to [-180, 180) deg and sorted again) and given the incident
+        // waves' phase at the new place, exp(-i k (at_x cos beta + at_y sin beta)) (QTF: of both waves)
+        hydro_db placed(const Vec3 &at, double psi) const;
+
         // WAMIT output root.1, root.3 (optional), root.hst (optional), root.12d (optional: the difference-frequency QTF
         // for the pairs of headings, its diagonal the mean drift), root.12s (optional: the sum-frequency QTF), nondimensional with the length ulen; periods in the first
         // column (PER = 0: infinite frequency, PER < 0: zero frequency)

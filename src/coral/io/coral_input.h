@@ -49,6 +49,10 @@ Architect: Hans Bihs
 //        [memory <T> <dt>] [no_radiation] [no_excitation] [no_hydrostatics] [no_buoyancy]
 //        [damping <mode> <value>] [drag <mode> <value>] [volume <i> <V>] [ref <i> <x y z>]
 //        (modes 1..6N of the database; damping linear, drag quadratic, diagonal entries)
+//        file and wamit: [at <x y z>] [rotz <deg>] places the database (its frame turned by rotz about z, then moved by
+//          at, z = 0): one hull's database for many bodies (boats in their berths); reference points moved, A, B, C and
+//          A_inf turned, X, the drift and the QTFs turned and with the incident waves' phase at the new place; each
+//          database file is read once
 //        panel: the database from CORAL's panel solver (coral/panel/coral_panel_solver.h), one 'panel' per body:
 //          panel <mesh.gdf | mesh.dat | mesh.stl | sphere <R> <n> <m> | cylinder <R> <draft> <n> <m> <nr>
 //                | box <Lx> <Ly> <draft> <nx> <ny> <nz>> [scale <s>] [rotz <deg>] [at <x y z>]
