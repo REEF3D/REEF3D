@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_3d_shortcrested",
+ "np": 2,
+ "ctrl_add": [
+  "N 16 1"
+ ],
+ "same_as": "fnpf_3d_shortcrested",
+ "description": "fnpf_3d_shortcrested with N 16 1, REEF3D's default (the suite runs the other cases with N 16 0): the REEFMG V-cycle of the uniform 3D solver goes to the Metal GPU only on an Apple Silicon Mac and only for grids from 1,000,000 cells, so this grid stays on the CPU on every machine, without a message, and the run is fnpf_3d_shortcrested bit for bit",
+ "tags": [
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave",
+  "irregular",
+  "mpi",
+  "solver"
+ ],
+ "covers": [
+  "reefmg_core::device_key: N 16 1 on a machine without the Metal GPU or on a small grid is the CPU path (reefmg.cpp, the Laplace solve)"
+ ]
+}

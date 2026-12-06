@@ -266,6 +266,11 @@ def write_inputs(c, rundir, steps_override=None):
     # references were made, on every machine; the *_f49_* cases set F 49 themselves
     if not any(key_of(l) == "F 49" for l in ctrl):
         ctrl.append("F 49 0")
+    # N 16 1 (the REEFMG preconditioner on the Metal GPU of an Apple Silicon Mac, for the uniform 3D solver
+    # on grids from 1,000,000 cells) is REEF3D's default now: a case without N 16 runs with N 16 0, on the
+    # CPU, as its references were made, on every machine; the *_n16_* cases set N 16 themselves
+    if not any(key_of(l) == "N 16" for l in ctrl):
+        ctrl.append("N 16 0")
     with open(os.path.join(rundir, "control.txt"), "w") as f:
         f.write("\n".join(control) + "\n")
     with open(os.path.join(rundir, "ctrl.txt"), "w") as f:

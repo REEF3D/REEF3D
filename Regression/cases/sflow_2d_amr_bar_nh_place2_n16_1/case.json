@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_amr_bar_nh_place2",
+ "np": 2,
+ "ctrl_add": [
+  "N 16 1"
+ ],
+ "same_as": "sflow_2d_amr_bar_nh_place2",
+ "description": "sflow_2d_amr_bar_nh_place2 with N 16 1, REEF3D's default (the suite runs the other cases with N 16 0): the default leaves the 2D multigrid of SFLOW (reefmg2D) on the CPU on every machine and for every size (N 16 3 or 5 put it on a device), bit for bit sflow_2d_amr_bar_nh_place2",
+ "tags": [
+  "2d",
+  "sflow",
+  "amr",
+  "nh",
+  "mpi",
+  "place",
+  "solver"
+ ],
+ "covers": [
+  "reefmg_core::device_key with cells -1: reefmg2D is not part of the default"
+ ]
+}
