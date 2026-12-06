@@ -173,6 +173,12 @@ Architect: Hans Bihs
 //        [break_tension <T>]                      (break_tension: lets go for good when the tension reaches T, e.g. a
 //                                                 mooring rope at its breaking load; the time is printed, channel
 //                                                 <name>_broken)
+//        [float [follow <T>]]                     (float: end b on the ground rides on the water surface, a cleat on a
+//                                                 floating pontoon: its z is the height above the water at its x, y;
+//                                                 the elevation from fluid_kinematics, else CORAL's waves, as late as
+//                                                 the bodies with excitation fluid (the lag; at least 0.05 s); follow:
+//                                                 the pontoon follows like a critically damped oscillator of period T
+//                                                 (0: exactly); channel <name>_float_z)
 //   linear6 <name> body <b> point <x y z> [k <k1..k6>] [c <c1..c6>]       (diagonal stiffness, damping)
 //        [K <36 values>] [C <36 values>]           (full 6x6 matrices, row by row, e.g. coupled springs)
 //   force <name> body <b> [point <x y z>] [F <fx fy fz>] [M <mx my mz>] [ramp <t>] [until <t>]
@@ -449,6 +455,7 @@ Architect: Hans Bihs
 #include"coral/wind/coral_wind.h"
 #include"coral/aero/coral_rotor.h"
 #include"coral/aero/coral_wake.h"
+#include<iostream>
 #include<map>
 #include<memory>
 #include<string>
@@ -492,6 +499,7 @@ namespace coral
 
         model m;
         run_settings run;
+        std::ostream *msg_out = &std::cout;     // the messages of read (REEF3D: rank 0 only)
         std::shared_ptr<wave_field> waves;
         std::shared_ptr<wind_inflow> wind;
         std::shared_ptr<wake_field> wakes;

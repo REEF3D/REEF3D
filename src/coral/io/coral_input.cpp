@@ -32,6 +32,7 @@ Architect: Hans Bihs
 #include"coral/soil/coral_soil.h"
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_hydro_load.h"
+#include"coral/hydro/coral_float_point.h"
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/hydro/coral_morison.h"
 #include"coral/hydro/coral_strip_hydro.h"
@@ -1068,6 +1069,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     std::map<std::string, const hydro_load*> hydros;
     std::map<std::string, std::shared_ptr<const hydro_db>> db_files;   // each database file read once (many boats, one hull)
     std::vector<hydro_load*> fluid_exc_auto;                           // excitation fluid without lag: one common lag
+    std::vector<float_point*> floats;                                  // spring ends on floating pontoons
     for(const item &it : items)
     {
         const std::string &k = it.t[0];
@@ -1332,7 +1334,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             {
                 try {hl.use_fluid_excitation(fluid_kin ? std::shared_ptr<const wave_kinematics>(fluid_kin) : std::shared_ptr<const wave_kinematics>(waves), fes);}
                 catch(const std::exception &e) {it.fail(e.what());}
-                std::cout << "CORAL: hydro " << name << ": excitation from the " << (fluid_kin ? "sampled fluid" : "waves at points")
+                (*msg_out) << "CORAL: hydro " << name << ": excitation from the " << (fluid_kin ? "sampled fluid" : "waves at points")
                           << ": " << hl.fluid()->summary() << std::endl;
                 if(fes.lag < 0.0)
                     fluid_exc_auto.push_back(&hl);
@@ -1669,6 +1671,21 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 const double Tb = it.need("break_tension");
                 if(!(Tb > 0.0)) it.fail("break_tension must be > 0");
                 sp.set_break_tension(Tb);
+            }
+            if(it.has("float"))
+            {
+                // end b on a floating pontoon: z of b is its height above the water surface (hydro/coral_float_point.h)
+                if(b != -1) it.fail("float: end b must be on the ground (b ground <x y z> float)");
+                if(!fluid_kin && !waves) it.fail("float needs fluid_kinematics (the resolved fluid) or waves");
+                const Vec3 pb = it.vec(ib+2);
+                const double T = it.get("follow", 0.0);
+                if(T < 0.0) it.fail("follow must be >= 0");
+                std::shared_ptr<const wave_kinematics> src = fluid_kin ? std::shared_ptr<const wave_kinematics>(fluid_kin)
+                                                                        : std::shared_ptr<const wave_kinematics>(waves);
+                auto &fp = static_cast<float_point&>(m.add_load(std::make_unique<float_point>(src, pb(0), pb(1), pb(2), T, 0.05,
+                                                                                               it.word(1) + "_float")));
+                floats.push_back(&fp);
+                sp.set_moving_b(&fp);
             }
         }
         else if(k=="linear6")
@@ -2306,7 +2323,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             lag = std::max(lag, h->fluid()->lag());
         for(hydro_load *h : fluid_exc_auto)
             h->set_fluid_lag(lag);
-        std::cout << "CORAL: " << fluid_exc_auto.size() << " hydro loads with excitation fluid: common lag " << lag << " s" << std::endl;
+        (*msg_out) << "CORAL: " << fluid_exc_auto.size() << " hydro loads with excitation fluid: common lag " << lag << " s" << std::endl;
     }
     if(wakes && wakes->size() > 0)
         m.add_load(std::make_unique<wake_load>(wakes));
@@ -2337,8 +2354,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(h->fluid()) fe.push_back(h);
                 else if(why.empty()) why = "hydro " + h->name() + " takes the waves of CORAL's time";
             }
-            else if(!dynamic_cast<const spring_damper*>(l.get()) && !dynamic_cast<const gravity_load*>(l.get()) && why.empty())
-                why = "load " + l->name() + " is not a hydro load with excitation fluid, a spring or gravity";
+            else if(!dynamic_cast<const spring_damper*>(l.get()) && !dynamic_cast<const gravity_load*>(l.get())
+                    && !dynamic_cast<const float_point*>(l.get()) && why.empty())
+                why = "load " + l->name() + " is not a hydro load with excitation fluid, a spring, a float or gravity";
         }
         if(!fe.empty())
         {
@@ -2363,13 +2381,27 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                         h->set_fluid_lag(lag);
                 }
                 run.out_shift = lag;
-                std::cout << "CORAL: the output in the time of the fluid: t = CORAL's time - " << lag
+                for(float_point *f : floats)
+                    f->set_lag(lag);
+                (*msg_out) << "CORAL: the output in the time of the fluid: t = CORAL's time - " << lag
                           << " s (the bodies follow the sampled waves by that lag)" << std::endl;
             }
             else
-                std::cout << "CORAL: the output in CORAL's time (the bodies follow the fluid by their lag; not shifted: "
+                (*msg_out) << "CORAL: the output in CORAL's time (the bodies follow the fluid by their lag; not shifted: "
                           << why << ")" << std::endl;
         }
+        // the floating spring ends follow the water as late as the bodies (the largest lag; at least their sampling step)
+        if(run.out_shift == 0.0 && !floats.empty())
+        {
+            double lag = 0.0;
+            for(const hydro_load *h : fe)
+                lag = std::max(lag, h->fluid()->lag());
+            for(float_point *f : floats)
+                f->set_lag(lag);
+        }
+        if(!floats.empty())
+            (*msg_out) << "CORAL: " << floats.size() << " spring end" << (floats.size() > 1 ? "s" : "") << " on the water surface"
+                      << " (float), " << floats[0]->lag() << " s late" << std::endl;
     }
 
     // initial displacements (the joints, the reference positions of the loads and the line attachments

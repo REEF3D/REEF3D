@@ -76,6 +76,8 @@ coral_reef3d::coral_reef3d(lexer *p, ghostcell *pgc) : p_(p), pgc_(pgc)
         MPI_Bcast(&text[0], n, MPI_CHAR, 0, pgc->mpi_comm);
 
     case_ = std::make_unique<coral::coral_case>();
+    if(p->mpirank!=0)
+        case_->msg_out = &nullout;
     try
     {
         case_->read_string(text, ".");

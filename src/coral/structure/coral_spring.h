@@ -26,10 +26,14 @@ Architect: Hans Bihs
 //   is printed and kept, channel <name>_broken), e.g. a mooring rope at its minimum breaking load
 // Points are given in the global frame in the configuration when the spring is created.
 // L0 < 0: the length at creation.
+// A moving end (set_moving_b, end b on the ground): the point and its velocity in time from a moving_point
+// (core/coral_anchor.h), e.g. a cleat on a floating pontoon (hydro/coral_float_point.h); L0 < 0 then takes it at
+// the start of the run.
 
 #ifndef CORAL_SPRING_H_
 #define CORAL_SPRING_H_
 
+#include"coral/core/coral_anchor.h"
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_types.h"
 
@@ -53,8 +57,14 @@ namespace coral
         void save_state(std::vector<double>&) const override;
         bool load_state(const std::vector<double>&, size_t &k) override;
 
+        // at the time of the last evaluation (eval, commit, channel_values; a moving end needs the time)
         double length(const model&) const;
         double tension(const model&) const;
+        double length(const model&, double t) const;
+        double tension(const model&, double t) const;
+        // end b (on the ground) moves on its own (the point outlives the spring: e.g. a load of the same model)
+        void set_moving_b(const moving_point*);
+        void initialize(const model&, double t0) override;
         void set_break_tension(double T) {T_break_ = T;}
         bool broken() const {return broken_;}
         double time_broken() const {return t_broken_;}
@@ -68,6 +78,10 @@ namespace coral
         double T_break_ = 0.0;
         bool broken_ = false;
         double t_broken_ = -1.0;
+        const moving_point *move_b_ = nullptr;
+        bool L0_at_start_ = false;
+        mutable double t_ = 0.0;
+        void ends(const model&, double t, Vec3 &pa, Vec3 &pb, Vec3 &va, Vec3 &vb) const;
     };
 }
 
