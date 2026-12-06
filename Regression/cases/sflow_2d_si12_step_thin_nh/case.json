@@ -1,0 +1,19 @@
+{
+ "description": "sflow_2d_si12_step_nh with the end of a bank as in the basin of the ship case at dx 0.0375 m: dry land, one cell with 5 mm of water (hydrostatic), then 0.3 m of water. Without nh_steep the discharge of the thin cell grows by a factor of 2 to 10 per step and the run blows up after about 50 steps.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 100,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "wetdry",
+  "a221"
+ ],
+ "covers": [
+  "sflow_momentum_SI::nh_assemble: a step of the bed steeper than nh_steep per cell between a hydrostatic thin cell and a non-hydrostatic cell"
+ ],
+ "architect": "Hans Bihs"
+}
