@@ -76,6 +76,7 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
 
     P.th=p->A227;
     P.a232=p->A232;
+    P.dw=(p->A221==2) ? 1 : 0;
     P.nb=snb;
 
     //  fourth-order operators: uniform spacing of the direction (sflow_momentum_SI::ho_begin)
@@ -427,14 +428,18 @@ void sflow_device::si_step(lexer *p)
     //  a cell the sweep after the last step dried has no momentum (sflow_eta::wetdry)
     {const int a[5]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,W}; launch(SFK_DRY,a,5);}
 
+    //  A 221 2: the cells that keep the dry land next to them as a wall (drywall_cells)
+    if(P.dw!=0)
+    {const int a[7]={E,L,SFA_DEP,W,SFA_RDX,SFA_RDY,SIA_DWC}; launch(SIK_CLIFF,a,7,ny,nx);}
+
     //  1. faces and cells at t^n
     {const int a[16]={E,L,SFA_DEP,W,SFA_V,SFA_UH0,SIA_KS,SIA_QX,SIA_HXO,SIA_QXO,SIA_HX,SIA_ALX,SIA_MFX,SIA_QXA,SIA_QXN,SIA_SEX};
      launch(SIK_XFACE_A,a,16,ny,nx+1);}
     {const int a[16]={E,L,SFA_DEP,W,SFA_U,SFA_VH0,SIA_KS,SIA_QY,SIA_HYO,SIA_QYO,SIA_HY,SIA_ALY,SIA_MFY,SIA_QYA,SIA_QYN,SIA_SEY};
      launch(SIK_YFACE_A,a,16,ny+1,nx);}
-    {const int a[18]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY,
-                      SIA_WLQ,SIA_FWC};
-     launch(SIK_CELL_A,a,18,ny,nx);}
+    {const int a[19]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY,
+                      SIA_WLQ,SIA_FWC,SIA_DWC};
+     launch(SIK_CELL_A,a,19,ny,nx);}
 
     //  3. predictor
     if(srk==1)
@@ -466,9 +471,9 @@ void sflow_device::si_step(lexer *p)
 
             if(s==1)
             {
-                const int a[16]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,
-                                 NHA_DNX,NHA_DNY};
-                launch(SIK_ACCEL,a,16,ny,nx);
+                const int a[17]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,
+                                 NHA_DNX,NHA_DNY,SIA_DWC};
+                launch(SIK_ACCEL,a,17,ny,nx);
             }
 
             if(s>=1)
@@ -607,12 +612,12 @@ void sflow_device::si_step(lexer *p)
     {const int a[6]={En,Ln,SFA_DEP,W,SFA_TMP,Wn}; launch(SFK_WETDRY_B,a,6);}
     P.nofilm=0;
 
-    {const int a[22]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_UH1,SFA_UH2,SIA_HX,SIA_MFX,SFA_FEX,SIA_CX0,SFA_ETA2,SFA_KL,SFA_UH0,SFA_U,SIA_DPX,SIA_SEX,
-                      NHA_QNX,NHA_DNX};
-     launch(SIK_XMOM,a,22,ny,nx);}
-    {const int a[22]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_VH1,SFA_VH2,SIA_HY,SIA_MFY,SFA_FEY,SIA_CY0,SFA_ETA2,SFA_KL,SFA_VH0,SFA_V,SIA_DPY,SIA_SEY,
-                      NHA_QNY,NHA_DNY};
-     launch(SIK_YMOM,a,22,ny,nx);}
+    {const int a[23]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_UH1,SFA_UH2,SIA_HX,SIA_MFX,SFA_FEX,SIA_CX0,SFA_ETA2,SFA_KL,SFA_UH0,SFA_U,SIA_DPX,SIA_SEX,
+                      NHA_QNX,NHA_DNX,SIA_DWC};
+     launch(SIK_XMOM,a,23,ny,nx);}
+    {const int a[23]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_VH1,SFA_VH2,SIA_HY,SIA_MFY,SFA_FEY,SIA_CY0,SFA_ETA2,SFA_KL,SFA_VH0,SFA_V,SIA_DPY,SIA_SEY,
+                      NHA_QNY,NHA_DNY,SIA_DWC};
+     launch(SIK_YMOM,a,23,ny,nx);}
 
     //  non-hydrostatic pressure: W H of t^{n+1} (nh_cell), P of the hydrostatic cells zero
     if(nh)

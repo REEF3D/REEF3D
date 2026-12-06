@@ -142,6 +142,7 @@ struct sfl_par
     int fast;            // stage state of fast flow (A 236), 0 off
     int nh;              // non-hydrostatic pressure: 0, or A 220 (2, 3)
     int hq, lap;         // ... depth of its face terms at t^{n+1/2}; face kernels with the A 220 3 term
+    int dw, pad4;        // dry land next to deep water as a wall (A 221 2)
     sfr cwn, adisp;      // ... 1.5/alpha, alpha (A 224)
     sfr bdisp, c;        // ... (alpha - 1)/3; factor of nhs_add
     sfr kw, pad3;        // ... 2 pi/10: wave number of a wave of 10 cells times dx (its limit of the time step)

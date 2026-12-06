@@ -107,8 +107,10 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "A 211 "+std::to_string(p->A211)+", A 213 "+std::to_string(p->A213)+": WENO5 with the WENO-Z weights only (A 211 4, A 213 1)";
     if(!sim && p->A225!=1)
     return "A 225 "+std::to_string(p->A225)+": the HLL flux A 225 1 only";
-    if(sim && p->A221!=1)
-    return "A 221 "+std::to_string(p->A221)+" with the semi-implicit step: A 221 1 only";
+    if(sim && p->A221!=1 && p->A221!=2)
+    return "A 221 "+std::to_string(p->A221)+" with the semi-implicit step: A 221 1 and 2 only";
+    if(sim && p->A221==2 && p->A210==1)
+    return "A 221 2 with A 210 11: A 210 12 and 13 only";
     if(sim && p->A231>0.0)
     return "the mass flux dissipation A 231 of the semi-implicit step";
     if(sim && p->A233!=0)
@@ -278,7 +280,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a==SIA_PART1 || a==SIA_PART2) n=(long)nx*snb*w;
             if(a==SIA_ROW1 || a==SIA_ROW2) n=nx*w;
             if(a==SIA_SC) n=16*w;
-            if(a==SIA_HOC || a==SIA_BCA) n=N;
+            if(a==SIA_HOC || a==SIA_BCA || a==SIA_DWC) n=N;
             if(a>=SIA_N && a<NHA_N)
             {
                 n=nh ? N*w : 0;

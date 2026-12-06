@@ -57,7 +57,8 @@ struct sfl_launch;
 //  Riemann, Flather, clamped level, clamped discharge, with the tide
 //  backgrounds B 510), Coriolis force.  The semi-implicit step (A 210 11,
 //  12, 13; sflow_device_si.cpp), with A 210 12 and 13 also with the
-//  non-hydrostatic pressure A 220 2 and 3 (sflow_device_nh.cpp).
+//  non-hydrostatic pressure A 220 2 and 3 (sflow_device_nh.cpp), and with
+//  dry land next to deep water as a wall (A 221 2).
 //  unsupported() names what is not in yet.
 
 //  arrays of the device, in one block of memory
@@ -98,6 +99,7 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_HOC, SIA_BCA,                // cells of the fourth-order operators, wet cells of the predictor (bytes)
                    SIA_R1, SIA_RR1, SIA_BD,         // wetting and drying iteration (A 229): the rows of the all-wet pattern,
                    SIA_PW, SIA_PW0, SIA_RCH,        // the wet pattern, the one before, the marks of the island search
+                   SIA_DWC,                         // A 221 2: the cells next to dry land that keep it as a wall (bytes)
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
@@ -121,7 +123,7 @@ struct sfl_host_par
     int nofilm=0, first=0, hox=0, hoy=0, lx=0, ly=0, lj=0, lg=0, j2=0, g2=0, col=0, slot=0, nb=0;
     double g, dt, a, a244, a531, psi, wdc, eps;
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
-    int fast=0, nh=0, hq=0, lap=0;
+    int fast=0, nh=0, hq=0, lap=0, dw=0;
     double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0;
 };
 
@@ -140,7 +142,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
     Q.th=REAL(H.th); Q.r=REAL(H.r); Q.a232=REAL(H.a232);
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
-    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap;
+    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.pad4=0;
     Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.pad3=REAL(0.0);
 }
 
