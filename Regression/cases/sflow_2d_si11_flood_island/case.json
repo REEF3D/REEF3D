@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_wetdry_island_hs",
+ "ctrl_set": {
+  "A 210": "11"
+ },
+ "ctrl_add": [
+  "A 227 0.55",
+  "N 44 1e-13"
+ ],
+ "steps": 40,
+ "description": "sflow_2d_wetdry_island_hs with the semi-implicit step (A 210 11, theta 0.55, eta system to N 44 1e-13): the dam break onto the beach and around the island, 40 steps; in 23 of them the wetting and drying iteration of the eta system (A 229) solves more than once. The CPU run of sflow_2d_si11_flood_island_a270_3.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "wetdry",
+  "flood"
+ ],
+ "covers": [
+  "SFLOW semi-implicit A 210 11: wetting and drying iteration of the eta system (A 229) at a flood front"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_si11_tide_oblique",
+ "ctrl_set": {
+  "A 210": "13"
+ },
+ "description": "sflow_2d_si11_tide_oblique with the SSP-RK3 predictor (A 210 13): the CPU run of the device cases *_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "tide"
+ ],
+ "covers": [
+  "SFLOW semi-implicit A 210 13, hydrostatic: Riemann and Flather edges, Coriolis force, eta system to 1e-14"
+ ],
+ "architect": "Hans Bihs"
+}

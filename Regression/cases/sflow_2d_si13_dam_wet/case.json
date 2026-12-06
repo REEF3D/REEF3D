@@ -1,0 +1,18 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 60,
+ "description": "SFLOW semi-implicit A 210 13, hydrostatic: dam break on a wet bed in a closed basin 1200 m x 900 m (3 m on 1 m over a part of the width), Manning friction, Froude numbers up to 1: the stage state of fast flow (A 236 1); the CPU run of the device cases *_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "dambreak"
+ ],
+ "covers": [
+  "SFLOW semi-implicit A 210 13 with the stage state of fast flow (A 236), walls, friction"
+ ],
+ "architect": "Hans Bihs"
+}

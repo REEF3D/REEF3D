@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si11_tide_flat",
+ "ctrl_set": {
+  "A 210": "13"
+ },
+ "steps": 46,
+ "description": "sflow_2d_si11_tide_flat with the SSP-RK3 predictor (A 210 13), 46 steps: the tide rises over the flat, at step 40 the wetting and drying iteration of the eta system (A 229) solves twice. The CPU run of the device cases sflow_2d_si13_tide_flat_wd_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "wetdry",
+  "tide"
+ ],
+ "covers": [
+  "SFLOW semi-implicit A 210 13: Riemann edge, friction, wetting, wetting and drying iteration of the eta system (A 229)"
+ ],
+ "architect": "Hans Bihs"
+}

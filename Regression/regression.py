@@ -261,6 +261,11 @@ def write_inputs(c, rundir, steps_override=None):
     # references were made (the VTU/VTP files, no store); the *_lagoon cases set P 18 themselves
     if not any(key_of(l) == "P 18" for l in ctrl):
         ctrl.append("P 18 0")
+    # F 49 1 (the reinitialisation of the CFD level set on the Metal GPU of an Apple Silicon Mac, for grids
+    # from 100,000 cells) is REEF3D's default now: a case without F 49 runs with F 49 0, on the CPU, as its
+    # references were made, on every machine; the *_f49_* cases set F 49 themselves
+    if not any(key_of(l) == "F 49" for l in ctrl):
+        ctrl.append("F 49 0")
     with open(os.path.join(rundir, "control.txt"), "w") as f:
         f.write("\n".join(control) + "\n")
     with open(os.path.join(rundir, "ctrl.txt"), "w") as f:

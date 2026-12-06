@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_shortcrested",
+ "np": 2,
+ "ctrl_add": [
+  "N 27 1"
+ ],
+ "same_as": "fnpf_3d_shortcrested",
+ "same_as_rtol": 1e-08,
+ "description": "fnpf_3d_shortcrested with REEFMG's products with the exact operator matrix-free in the regular columns (N 27 1, HANDOFF_7 step 2): the couplings of the rows k >= 1 from the column's horizontal couplings and sigma polynomials, the bed rows and the boundary columns from the stored rows; same_as the run with the stored rows within 1e-8 (regression.py ranks)",
+ "tags": [
+  "3d",
+  "fnpf",
+  "solver",
+  "mpi"
+ ],
+ "covers": [
+  "N 27 1: matrix-free A x (fine_apply) in the regular columns",
+  "the classification of the regular columns at the wave generation and beach edges"
+ ]
+}
