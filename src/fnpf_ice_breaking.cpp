@@ -302,8 +302,48 @@ void fnpf_ice::breaking_moments(lexer *p)
         }
     }
     
+    // the line loads to rank 0 only (breaking_decide), and from each rank only the floes it has cells of:
+    // an MPI_Allreduce of all floes cost nq doubles per floe on every rank every check (5 km MIZ case:
+    // 1668 floes x 768 bins = 10 MB per step on each of 128 ranks)
     if(p->mpi_size>1)
-    MPI_Allreduce(MPI_IN_PLACE, Mcut.data(), int(nq*nf), MPI_DOUBLE, MPI_SUM, comm);
+    {
+        vector<char> has(nf,0);
+        for(auto &e : cell)
+        if(floe[e.f].type==0)
+        has[e.f] = 1;
+        
+        vector<double> buf;
+        if(p->mpirank>0)
+        for(size_t f=0; f<nf; ++f)
+        if(has[f])
+        {
+            buf.push_back(double(f));
+            buf.insert(buf.end(), Mcut.begin()+nq*f, Mcut.begin()+nq*(f+1));
+        }
+        
+        int n = int(buf.size());
+        vector<int> counts(p->mpirank==0 ? p->mpi_size : 0), displs;
+        MPI_Gather(&n, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+        
+        vector<double> all;
+        if(p->mpirank==0)
+        {
+            displs.assign(p->mpi_size,0);
+            for(int r=1; r<p->mpi_size; ++r)
+            displs[r] = displs[r-1] + counts[r-1];
+            all.resize(size_t(displs.back() + counts.back()));
+        }
+        MPI_Gatherv(buf.data(), n, MPI_DOUBLE, all.data(), counts.data(), displs.data(), MPI_DOUBLE, 0, comm);
+        
+        // rank 0: in rank order, as the reduction summed them
+        if(p->mpirank==0)
+        for(size_t pos=0; pos+nq<all.size(); pos+=nq+1)
+        {
+            const size_t f = size_t(all[pos]);
+            for(int q=0; q<nq; ++q)
+            Mcut[nq*f+q] += all[pos+1+q];
+        }
+    }
 }
 
 void fnpf_ice::world_polygon(fnpf_ice_floe &fl, vector<double> &px, vector<double> &py)

@@ -28,7 +28,7 @@ Author: Hans Bihs
 #include"lagoon_store.h"
 #include<sstream>
 
-fnpf_ice::fnpf_ice(lexer *p, fdm_fnpf *c, ghostcell *pgc) : nfloe(0),nobst(0),etat(p),dtot(p),pcontact(nullptr),comm(pgc->mpi_comm),pgc_(pgc),
+fnpf_ice::fnpf_ice(lexer *p, fdm_fnpf *c, ghostcell *pgc) : nfloe(0),nobst(0),etat(p),dtot(p),cover(p),pcontact(nullptr),comm(pgc->mpi_comm),pgc_(pgc),
                                                         stage(0),nstage(3),stagewarn(0),printtime(0.0),printcount(0),lagwriter(nullptr)
 {
     // the floes are advanced inside the RK stages of the single-layer model (A 310 3, 4): not with the
@@ -56,6 +56,18 @@ fnpf_ice::fnpf_ice(lexer *p, fdm_fnpf *c, ghostcell *pgc) : nfloe(0),nobst(0),et
     Cd    = MAX(p->A383,0.0);
     nsub  = MAX(p->A386,1);
     is2D  = (p->j_dir==0) ? 1 : 0;
+
+    // wind (A 370, A 371): skin drag of the air on the top surface of the floes (A 413), in the wind
+    // forcing area (A 372); the drag of the water is A 383
+    Cai  = (p->A370>0 && p->A371_u>0.0) ? MAX(p->A413,0.0) : 0.0;
+    rhoa = p->W3;
+    Uwx  = p->A371_u*cos(p->A371_dir*(PI/180.0));
+    Uwy  = is2D ? 0.0 : p->A371_u*sin(p->A371_dir*(PI/180.0));
+    windarea = p->A372;
+    wxs = p->A372_xs;
+    wxe = p->A372_xe;
+    wys = p->A372_ys;
+    wye = p->A372_ye;
     
     // taper width from the global mean cell size, identical on all ranks
     double dxs=0.0, dxn=0.0;
@@ -108,6 +120,7 @@ fnpf_ice::fnpf_ice(lexer *p, fdm_fnpf *c, ghostcell *pgc) : nfloe(0),nobst(0),et
     {
     etat(i,j)=0.0;
     dtot(i,j)=0.0;
+    cover(i,j)=0.0;
     }
     
     read(p,pgc);
@@ -202,6 +215,8 @@ void fnpf_ice::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     else
     cout<<"FNPF ice: time step factor 1/sqrt(1+A381) = "<<dtfac<<" (A 403 < 0)"<<endl;
     cout<<"FNPF ice: footprint edge taper +-"<<taper<<" m"<<endl;
+    if(Cai>0.0)
+    cout<<"FNPF ice: wind drag on the floes, U10 = "<<p->A371_u<<" m/s, C_ai A413 = "<<Cai<<"; wind wave input (A 373 3, 4) on the open water only"<<endl;
     
     if(breakflag&1)
     {

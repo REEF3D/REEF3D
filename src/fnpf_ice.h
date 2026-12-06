@@ -88,6 +88,10 @@ public:
     bool ckpt_restore(lexer*, const vector<double>&);
     void flush_outputs();
 
+    // ice cover of the cells (sum of the footprint coverages, at most 1), from the footprints of the step:
+    // the wind wave growth (A 373 3, 4) acts on the open water only (wind_f_fnpf.cpp)
+    slice4& coverage() {return cover;}
+
 private:
     // input and geometry
     void read(lexer*, ghostcell*);
@@ -187,7 +191,12 @@ private:
     };
     vector<lidcell> cell;
 
-    slice4 etat,dtot;
+    slice4 etat,dtot,cover;
+
+    // wind drag on the floes (A 371, A 413)
+    double Cai,rhoa,Uwx,Uwy;
+    int windarea;
+    double wxs,wxe,wys,wye;
     ice_contact *pcontact;
     MPI_Comm comm;
     ghostcell *pgc_;

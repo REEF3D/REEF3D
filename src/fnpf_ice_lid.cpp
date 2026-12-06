@@ -312,6 +312,12 @@ void fnpf_ice::footprint(lexer *p, fdm_fnpf *c)
     e.phi = MIN(e.phi, MAX(0.0, 1.0 - dtot(e.i,e.j)));
     }
     
+    // ice cover of the cells (floes and fading rubble), for the wind
+    SLICELOOP4
+    cover(i,j) = 0.0;
+    for(auto &e : cell)
+    cover(e.i,e.j) = MIN(1.0, cover(e.i,e.j) + e.phi);
+
     // equilibrium depression of the surface, sum over the floes sharing a cell
     SLICELOOP4
     dtot(i,j) = 0.0;
@@ -393,6 +399,28 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         s[4] += rz0*Aw*exq0;
         s[5] += (e.xc-fl.x[0])*Aw*eyq0 - (e.yc-fl.x[1])*Aw*exq0;
         }
+        // air-ice skin drag on the top surface, relative to the floe (also where the floe lifts off)
+        if(Cai>0.0 && fl.type==0)
+        if(windarea!=1 || (e.xc>=wxs && e.xc<=wxe && (is2D || (e.yc>=wys && e.yc<=wye))))
+        {
+        const double A = e.phi*e.area;
+        const double rx = e.xc - fl.x[0];
+        const double ry = e.yc - fl.x[1];
+        const double rz = zbottom(fl,e.xc,e.yc) + e.off + fl.h - fl.x[2];
+        const double upx = fl.v[0] + fl.w[1]*rz - fl.w[2]*ry;
+        const double upy = is2D ? 0.0 : fl.v[1] + fl.w[2]*rx - fl.w[0]*rz;
+        const double du = Uwx - upx;
+        const double dv = Uwy - upy;
+        const double mag = sqrt(du*du + dv*dv);
+        const double fx = rhoa*Cai*A*mag*du;
+        const double fy = rhoa*Cai*A*mag*dv;
+        s[0] += fx;
+        s[1] += fy;
+        s[3] += -rz*fy;
+        s[4] +=  rz*fx;
+        s[5] += rx*fy - ry*fx;
+        }
+        
         if(arg<=0.0)
         continue;
         

@@ -566,6 +566,9 @@ void control::read_control(lexer* p)
                 case 403: control>>A403;
                          clear(c,numint);
                          break;
+                case 413: control>>A413;
+                         clear(c,numint);
+                         break;
 
                 case 450: control>>A450;
                          clear(c,numint);
