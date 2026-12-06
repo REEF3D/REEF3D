@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si_wetdry_island",
+ "ctrl_set": {
+  "A 210": "12",
+  "A 246": "0",
+  "A 248": "0"
+ },
+ "steps": 60,
+ "description": "sflow_2d_si_wetdry_island with the SSP-RK2 predictor (A 210 12) and without breaking (A 246 0, A 248 0), 60 steps: the non-hydrostatic pressure A 220 3 with wetting and drying around the island, the shallow cells next to dry ones hydrostatic. The CPU run of the device cases sflow_2d_si12_wetdry_island_nh_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "wetdry"
+ ],
+ "covers": [
+  "SFLOW semi-implicit A 210 12 with the non-hydrostatic pressure A 220 3: coupled eta-P solve, wetting and drying, hydrostatic shore cells"
+ ],
+ "architect": "Hans Bihs"
+}
