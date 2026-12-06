@@ -22,6 +22,8 @@ Architect: Hans Bihs
 // REEF3D::CORAL: spring-damper between two points (body a, body b; -1 ground), e.g. a tether.
 //   tension T = T0 + k (L - L0) + c dL/dt,  L = |p_b - p_a|
 //   tension_only: T = max(T, 0) (slack line)
+//   break_tension > 0: the spring lets go for good when T reaches it at the end of a step (T = 0 from then on; the time
+//   is printed and kept, channel <name>_broken), e.g. a mooring rope at its minimum breaking load
 // Points are given in the global frame in the configuration when the spring is created.
 // L0 < 0: the length at creation.
 
@@ -47,9 +49,15 @@ namespace coral
         double potential(const model&) const override;
         void channel_names(std::vector<std::string>&) const override;
         void channel_values(const model&, double t, std::vector<double>&) const override;
+        void commit(const model&, double t, double dt) override;
+        void save_state(std::vector<double>&) const override;
+        bool load_state(const std::vector<double>&, size_t &k) override;
 
         double length(const model&) const;
         double tension(const model&) const;
+        void set_break_tension(double T) {T_break_ = T;}
+        bool broken() const {return broken_;}
+        double time_broken() const {return t_broken_;}
 
     private:
         std::string name_;
@@ -57,6 +65,9 @@ namespace coral
         Vec3 sa_, sb_;
         double k_, c_, L0_, T0_;
         bool tension_only_;
+        double T_break_ = 0.0;
+        bool broken_ = false;
+        double t_broken_ = -1.0;
     };
 }
 

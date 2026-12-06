@@ -149,6 +149,9 @@ Architect: Hans Bihs
 //        (prescribed force along the joint axis, or torque about it, interpolated in the table, 0 outside
 //        it unless periodic; system identification with a multisine or chirp force, coral/pto/coral_joint_force.h)
 //   spring <name> a <body> <x y z> b <body> <x y z> k <k> [c <c>] [L0 <L>] [T0 <T>] [tension_only]
+//        [break_tension <T>]                      (break_tension: lets go for good when the tension reaches T, e.g. a
+//                                                 mooring rope at its breaking load; the time is printed, channel
+//                                                 <name>_broken)
 //   linear6 <name> body <b> point <x y z> [k <k1..k6>] [c <c1..c6>]       (diagonal stiffness, damping)
 //        [K <36 values>] [C <36 values>]           (full 6x6 matrices, row by row, e.g. coupled springs)
 //   force <name> body <b> [point <x y z>] [F <fx fy fz>] [M <mx my mz>] [ramp <t>] [until <t>]

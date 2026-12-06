@@ -1609,8 +1609,15 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             const int ia = it.find("a"), ib = it.find("b");
             if(ia < 0 || ib < 0) it.fail("'a <body> <x y z>' and 'b <body> <x y z>' are required");
             const int a = body_of(it, it.word(ia+1)), b = body_of(it, it.word(ib+1));
-            m.add_load(std::make_unique<spring_damper>(m, a, it.vec(ia+2), b, it.vec(ib+2), it.need("k"), it.get("c", 0.0),
-                                                       it.get("L0", -1.0), it.get("T0", 0.0), it.has("tension_only"), it.word(1)));
+            auto &sp = static_cast<spring_damper&>(m.add_load(std::make_unique<spring_damper>(m, a, it.vec(ia+2), b, it.vec(ib+2),
+                                                   it.need("k"), it.get("c", 0.0), it.get("L0", -1.0), it.get("T0", 0.0),
+                                                   it.has("tension_only"), it.word(1))));
+            if(it.has("break_tension"))
+            {
+                const double Tb = it.need("break_tension");
+                if(!(Tb > 0.0)) it.fail("break_tension must be > 0");
+                sp.set_break_tension(Tb);
+            }
         }
         else if(k=="linear6")
         {
