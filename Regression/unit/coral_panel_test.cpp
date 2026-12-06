@@ -1006,6 +1006,52 @@ static void test_interaction_dw()
           + fmt(" %.1e, QTF %.1e (of their largest values)", eD/nD, eQ/nq));
 }
 
+// hydro_db::placed: a box's database turned by 30 deg and moved to (40, 25), against the panel solution of the box
+// mesh turned and moved likewise: A, B, C, X, the drift and the QTF; and the excitation between headings across 360 deg
+static void test_db_placed()
+{
+    panel_options o; o.rho = 1025.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.depth = 10.0;
+    o.w = {0.8, 1.2, 1.6};
+    for(int j = 0; j < 12; ++j) o.beta.push_back(j*30.0*M_PI/180.0);
+    o.drift = 1; o.drift_method = 1; o.qtf = true;
+    const panel_mesh one = panel_mesh::box(4.0, 2.0, 1.0, 8, 4, 2);
+    const Vec3 at(40.0, 25.0, 0.0);
+    const double psi = 30.0*M_PI/180.0;
+    hydro_db a, b;
+    {panel_mesh m; m.append(one, 0); o.ref = {Vec3::Zero()}; panel_solver s(m, o); a = s.solve();}
+    {panel_mesh m; m.append(one, 0, 1.0, psi, at); o.ref = {at}; panel_solver s(m, o); b = s.solve();}
+    const hydro_db c = a.placed(at, psi);
+    double eA = 0.0, eB = 0.0, eX = 0.0, eD = 0.0, eQ = 0.0, nQ = 0.0;
+    int jb = 0;                                   // c's heading equal to b's heading 0
+    for(int i = 0; i < c.nheading(); ++i) if(std::fabs(std::remainder(c.beta[i] - b.beta[0], 2.0*M_PI)) < 1e-9) jb = i;
+    for(int k = 0; k < 3; ++k)
+    {
+        eA = std::max(eA, (c.A[k] - b.A[k]).norm()/b.A[k].norm());
+        eB = std::max(eB, (c.B[k] - b.B[k]).norm()/b.B[k].norm());
+        for(int j = 0; j < 12; ++j)
+        {
+            const int i = (jb + j) % 12;              // the same global heading
+            eX = std::max(eX, (c.X[k][i] - b.X[k][j]).norm()/b.X[k][j].norm());
+            eD = std::max(eD, (c.D[k][i] - b.D[k][j]).norm()/b.D[k][j].norm());
+            for(int l = 0; l < 3; ++l)
+            {
+                eQ = std::max(eQ, (c.qtf_at(k, l, i, (i + 1) % 12) - b.qtf_at(k, l, j, (j + 1) % 12)).norm());
+                nQ = std::max(nQ, b.qtf_at(k, l, j, (j + 1) % 12).norm());
+            }
+        }
+    }
+    const double eC = (c.C - b.C).norm()/b.C.norm();
+    // between the headings, also across 360 deg (b: 330 and 0 deg; c's headings run from -180)
+    double eI = 0.0;
+    for(double hd : {-12.0, 75.0, 344.0, 359.0})
+        eI = std::max(eI, (c.excitation(1.0, hd*M_PI/180.0) - b.excitation(1.0, hd*M_PI/180.0)).norm()/b.excitation(1.0, hd*M_PI/180.0).norm());
+    // the turned mesh is solved without its symmetry and the Green function's branches change with the distances:
+    // agreement to the panel solver's accuracy, not to round-off
+    check(eA < 2e-4 && eB < 2e-4 && eC < 1e-9 && eX < 2e-4 && eD < 2e-4 && eQ/nQ < 2e-4 && eI < 2e-4 && (c.body[0].ref - at).norm() < 1e-12,
+          fmt("a database turned by 30 deg and moved (placed) against the turned and moved mesh: A %.1e, B %.1e, C %.1e", eA, eB, eC)
+          + fmt(", X %.1e, drift %.1e, QTF %.1e", eX, eD, eQ/nQ) + fmt(", X between headings (across 360 deg) %.1e", eI));
+}
+
 static void test_wamit_12d()
 {
     const std::string r = "coral_panel_test_w";
@@ -1061,6 +1107,7 @@ int main()
     test_interaction_exact();
     test_qtf_band();
     test_interaction_dw();
+    test_db_placed();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
