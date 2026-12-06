@@ -42,7 +42,8 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
 * LAGOON store (`P 18`): the mooring lines (`particles/coral_mooring`, role mooring, `Tension` at the points, each segment a line cell with its line number) and the
   shape of the structure (`particles/coral_structure`, role structure, triangles: `coral/io/coral_shape.h`; the CORAL
   body of each point, the part of each triangle: 1 hulls and members, 2 beam elements, 3 blades, 4 hub and nacelle),
-  and the bodies with a shape (`shape <body> stl ...`) as rigid bodies (`bodies/coral_body`: the mesh once, the motion
+  and the bodies with a shape (`shape <body> stl ...`) as rigid bodies (`bodies/nhflow_body` etc., the set LAGOON plays as floating bodies; `bodies/coral_body` beside
+  the fluid solver's own 6DOF bodies, which LAGOON then does not play: the mesh once, the motion
   per output; in the time of the fluid an output is written once CORAL is the lag past it, so the last lag seconds of a
   run have none; not continued after a restart)
   in the store of the fluid solver, in its frame (`fluid_coupling origin`), at the outputs of the 6DOF bodies; without

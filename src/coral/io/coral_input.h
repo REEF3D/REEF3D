@@ -35,7 +35,8 @@ Architect: Hans Bihs
 //        output is in the time of the fluid: t = CORAL's time - lag, from the start on (the common lag rounded up to a
 //        multiple of the output interval, or of the step); model_time: CORAL's own time
 //   shape <body> stl <file> [at <x y z>] [rotz <deg>] [scale <s>]
-//        the surface of a body for the output of REEF3D (P 18: the LAGOON store, bodies/coral_body: the mesh once and the
+//        the surface of a body for the output of REEF3D (P 18: the LAGOON store, bodies/<solver>_body, or coral_body beside
+//        the fluid solver's 6DOF bodies: the mesh once and the
 //        rigid motion per output, in the time of the fluid): the STL (all its triangles) scaled, turned by rotz about z,
 //        then moved by at, in the configuration of the input (the same placement as a hull's database: hydro ... at ...
 //        rotz ...); each STL file read once

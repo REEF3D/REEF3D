@@ -249,6 +249,12 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
     // the bodies with a shape to the LAGOON store (rank 0): their outputs wait for CORAL to be the lag past them
     if(p->P18>0 && p->mpirank==0 && !case_->body_shapes.empty())
     {
+        // the set: <solver>_body, the name LAGOON shows and plays as floating bodies; the 6DOF bodies of the fluid solver
+        // use it themselves when there are any (X 10 1), then coral_body
+        {
+            std::string lower = p->A10==6 ? "cfd" : p->A10==3 ? "fnpf" : p->A10==2 ? "sflow" : "nhflow";
+            body_set_ = p->X10>0 ? std::string("coral_body") : lower + "_body";
+        }
         body_out_ = std::make_unique<coral::body_motion_output>(*case_,
             [this](int body, int points, const double *x0, const double *x, const double R[9], const double c[3], double time,
                    long long step)
@@ -259,7 +265,7 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
                     std::string run;
                     if(p_->plog)
                         run = "{\"type\": \"run\", \"run\": " + lagoon_store::json_string(p_->plog->id()) + "}";
-                    lagoon_bodies_ = std::make_unique<lagoon_bodies>("./REEF3D_" + solver + ".lagoon", solver, "coral_body",
+                    lagoon_bodies_ = std::make_unique<lagoon_bodies>("./REEF3D_" + solver + ".lagoon", solver, body_set_,
                                                                      "REEF3D_CORAL", run);
                 }
                 if(lagoon_bodies_->output(body, points, x0, x, R, c, time, step))
@@ -269,10 +275,13 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
             }, cp_->time());
         cp_->after_step = [this](double t){body_out_->after_step(t);};
         std::cout<<"CORAL: "<<case_->body_shapes.size()<<" bod"<<(case_->body_shapes.size()>1 ? "ies" : "y")
-                 <<" with a shape in the LAGOON store (bodies/coral_body)";
+                 <<" with a shape in the LAGOON store (bodies/"<<body_set_<<")";
         if(case_->run.out_shift > 0.0)
             std::cout<<", each output written "<<case_->run.out_shift<<" s later (the lag of the bodies)";
         std::cout<<std::endl;
+        if(p->X10>0)
+            std::cout<<"CORAL: NOTE the 6DOF bodies use bodies/"<<(p->A10==6 ? "cfd" : p->A10==3 ? "fnpf" : p->A10==2 ? "sflow" : "nhflow")
+                     <<"_body; LAGOON plays only that set"<<std::endl;
     }
     // P 18: the bodies wrote their first output before CORAL was set up (the fluid's initialisation): the
     // mooring lines of that output (output number 0)

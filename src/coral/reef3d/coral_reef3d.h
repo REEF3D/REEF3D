@@ -33,7 +33,8 @@ Architect: Hans Bihs
 //   (after the fluid step, or at its first stage with two-way bodies)
 // * fluid_coupling record: a journal of all of it for the standalone CORAL (replay)
 // * P 18: the mooring lines and the structure's shape to the LAGOON store with every output; the bodies with a shape
-//   (shape <body> stl ...) as rigid bodies (bodies/coral_body: their mesh once, the motion per output). In the time
+//   (shape <body> stl ...) as rigid bodies (bodies/<solver>_body, the set LAGOON plays as floating bodies; coral_body
+//   beside the fluid solver's own 6DOF bodies: their mesh once, the motion per output). In the time
 //   of the fluid (excitation fluid: CORAL's time - the lag) the bodies of an output are written once CORAL is that lag
 //   past it, with the output's time and step (between two CORAL steps interpolated); the outputs of the last lag
 //   seconds of a run have none. Not continued after a restart.
@@ -135,6 +136,7 @@ private:
     // the bodies with a shape (rank 0; coral/io/coral_shape.h)
     std::unique_ptr<lagoon_bodies> lagoon_bodies_;
     std::unique_ptr<coral::body_motion_output> body_out_;
+    std::string body_set_;
 };
 
 #endif
