@@ -229,7 +229,7 @@ private:
     void launch(int k,const int *a,int na);
     void launch(int k,const int *a,int na,int gx,int gy);
     void si_ini(lexer*,fdm2D*);
-    void pull_cell(lexer*,fdm2D*,int i,int j,bool pre);
+    template<class R> void pull_range(lexer*,fdm2D*,int i0,int i1,int j0,int j1,bool pre);
     void si_push(lexer*,fdm2D*);
     void si_level(int l);
     void si_half(int l,int col);
