@@ -114,7 +114,7 @@ SFL_INL void sis_face_a(const sfl_par P, int q, int st,
     const int qu = su==1 ? qr : q;
     const sfr h = (eta[qu] + df) + el[qu];
     const sfr hs = (eta[qu] + dep[qu]) + el[qu];
-    const sfr H = (h>P.a244 && hs>(101.0f/100.0f)*P.a244) ? h : 0.0f;
+    const sfr H = (h>P.a244 && hs>(sfr(101.0f)/sfr(100.0f))*P.a244) ? h : 0.0f;
 
     //  first step: the discharge from the cells
     const sfr qq = P.first!=0 ? (H>0.0f ? 0.5f*(mh[q] + mh[qr]) : 0.0f) : qo;
@@ -267,7 +267,7 @@ SFL_INL void sis_cell_a(const sfl_par P, int j, int i,
 SFL_INL sfr sis_slope(sfr fm, sfr f0, sfr fp, sfr dm, sfr dp, int om, int op)
 {
     const sfr sl = (f0 - fm)/dm, sr = (fp - f0)/dp, sc = (fp - fm)/(dm + dp);
-    const sfr th = 13.0f/10.0f;
+    const sfr th = sfr(13.0f)/sfr(10.0f);
     const sfr m = sfl_min(sfl_min(th*sfl_abs(sl),th*sfl_abs(sr)),sfl_abs(sc));
 
     return (om==0 || op==0 || sl*sr<=0.0f) ? 0.0f : (sl>0.0f ? m : -m);
