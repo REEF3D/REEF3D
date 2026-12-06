@@ -1158,6 +1158,7 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
     if(rsi_lev)
     rsi_couple();
 
+    std::vector<char> wdl;    // the pattern of the leaf cells before a pass
     rsi_space sp{this};
 
     auto etaF = [&](int g) -> slice& { for(auto c : rsg) if(c->g==g) return *c->R.etaI; return *rsg[0]->R.etaI; };
@@ -1218,14 +1219,25 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
         break;
 
         // new wet pattern (dry islands with water and without an exit wet again, si_eta2D::wd_islands; multi-block
-        // grids without patches)
+        // grids without patches).  Only the changes of the leaf cells count: the covered rows are not in the system,
+        // and their pattern follows the covered eta of the fill (the cells of an island under a patch, dry with the mean
+        // bed of level 0, wet at the start of the iteration, changed in every step and forced a second pass for
+        // nothing: sflow_2d_si_amr_finebed)
         int change=0;
         for(auto c : rsg)
         {
-        change += c->R.e->wd_update(c->q,*c->R.ax,*c->R.ay,*c->R.bdiag,*c->R.etaI,*c->R.depth,!rsi_lev);
-        isl[0] += c->R.e->wd_nisl;
-        isl[1] += c->R.e->wd_nisl_cells;
-        isl[2] += c->R.e->wd_nisl_empty;
+        si_eta2D *e = c->R.e;
+        const vector<int> &w = c->leaf;
+        wdl.resize(w.size()/3);
+        for(size_t k=0; k<w.size(); k+=3)
+        wdl[k/3] = e->wd_pattern(w[k],w[k+1])>0.5;
+        e->wd_update(c->q,*c->R.ax,*c->R.ay,*c->R.bdiag,*c->R.etaI,*c->R.depth,!rsi_lev);
+        for(size_t k=0; k<w.size(); k+=3)
+        if(wdl[k/3] != (e->wd_pattern(w[k],w[k+1])>0.5))
+        ++change;
+        isl[0] += e->wd_nisl;
+        isl[1] += e->wd_nisl_cells;
+        isl[2] += e->wd_nisl_empty;
         }
 
         int all=0;

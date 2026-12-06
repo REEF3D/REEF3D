@@ -214,7 +214,7 @@ public:
     struct fbed_tile { int nx=0, ny=0; double x0=0.0, y0=0.0, dx=0.0; vector<float> z; };
     static bool fbed_on(lexer*);
     static void fbed_load(lexer*, vector<fbed_tile>&);
-    static bool fbed_box(lexer*, const vector<fbed_tile>&, double, double, double, double, double&);
+    static bool fbed_box(lexer*, const vector<fbed_tile>&, double, double, double, double, double&, double *zmin=nullptr, double *zmax=nullptr);
     static void fbed_level0(lexer*, fdm2D*, ghostcell*);
 
     // the output on the finest grid (amr_grid_lookup.h): the finest patch of this rank at (x,y)
@@ -607,6 +607,7 @@ private:
 
     double tol_eta;
     double tol_curv = 0.0;          // G 21: second difference of the surface
+    double tol_bed = 0.0;           // G 61: the shoreline of the fine bed
     bool flagbreak = false;         // G 23 1: breaking cells (A 246 1/2)
     int shore;
     int nrelax = 0;                 // relaxation zones kept unrefined (ioflow::relax_boxes)

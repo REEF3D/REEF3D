@@ -165,7 +165,7 @@ void sflow_amr::fbed_load(lexer *p, vector<fbed_tile> &fb)
 
 // mean of the samples of the finest tile that covers the cell [xa,xb] x [ya,yb] and resolves it (spacing <= cell);
 // false where no tile does or a sample is missing (nan).  One cell in y (j_dir 0): the cell stands for every row
-bool sflow_amr::fbed_box(lexer *p, const vector<fbed_tile> &fb, double xa, double xb, double ya, double yb, double &z)
+bool sflow_amr::fbed_box(lexer *p, const vector<fbed_tile> &fb, double xa, double xb, double ya, double yb, double &z, double *zmin, double *zmax)
 {
     if(p->j_dir==0)
     {
@@ -198,7 +198,7 @@ bool sflow_amr::fbed_box(lexer *p, const vector<fbed_tile> &fb, double xa, doubl
         if(i1<=i0 || j1<=j0)
         continue;
 
-        double s = 0.0;
+        double s = 0.0, lo = numeric_limits<double>::max(), hi = -numeric_limits<double>::max();
         bool ok = true;
 
         for(int j=j0; j<j1 && ok; ++j)
@@ -213,12 +213,16 @@ bool sflow_amr::fbed_box(lexer *p, const vector<fbed_tile> &fb, double xa, doubl
             }
 
             s += v;
+            lo = MIN(lo,double(v));
+            hi = MAX(hi,double(v));
         }
 
         if(!ok)
         continue;
 
         z = s/double((i1-i0)*(j1-j0));
+        if(zmin) *zmin = lo;
+        if(zmax) *zmax = hi;
         return true;
     }
 

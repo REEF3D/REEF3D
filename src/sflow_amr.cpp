@@ -112,6 +112,8 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     // second difference of the surface (G 21), breaking (G 23 1 with A 246 1/2): as fnpf_amr
     tol_curv = MAX(p->G21,0.0);
     flagbreak = (p->G23==1 && p->A246>=1);
+    // the shoreline of the fine bed (G 61, with G 60 1 on a Cartesian grid without S 10: fbed_on)
+    tol_bed = (p->G61>0.0 && fbed_on(p) && p->geo_mb==0) ? p->G61 : 0.0;
     q.tile = MAX(p->G4,4);
     q.tile += q.tile%2;
     q.nest = 3;
@@ -181,7 +183,7 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     turb = ((p->A260==1 || p->A260==2) && p->geo_mb==0 && p->geo_curv==0) ? 1 : 0;
 
     // boxes only: static patches
-    if(tol_eta<=0.0 && tol_curv<=0.0 && !flagbreak && shore==0 && (p->G12==0 || shipmode==0))
+    if(tol_eta<=0.0 && tol_curv<=0.0 && tol_bed<=0.0 && !flagbreak && shore==0 && (p->G12==0 || shipmode==0))
     q.regrid = 0;
 
     // refinement boxes (G 10), no refinement in the G 11 boxes and next to in- and outflow
@@ -419,7 +421,9 @@ void sflow_amr::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         cout<<"SFLOW AMR: G 12 needs a moving body (X 10 2/3) -- ignored"<<endl;
         if(nrelax>0)
         cout<<"SFLOW AMR: no refinement in "<<nrelax<<" relaxation zone(s) of the wave generation and the numerical beach"<<endl;
-        if(tol_eta>0.0 || tol_curv>0.0 || shore>0 || flagbreak)
+        if(p->G61>0.0 && tol_bed<=0.0)
+        cout<<"SFLOW AMR: G 61 needs the fine bed G 60 1 on a Cartesian grid without S 10 -- ignored"<<endl;
+        if(tol_eta>0.0 || tol_curv>0.0 || tol_bed>0.0 || shore>0 || flagbreak)
         {
             cout<<"SFLOW AMR: flags:";
             if(tol_eta>0.0)
@@ -428,6 +432,8 @@ void sflow_amr::ini(lexer *p, fdm2D *b, ghostcell *pgc)
             cout<<" second difference > "<<tol_curv<<" m (G 21)";
             if(shore>0)
             cout<<" shoreline (G 22)";
+            if(tol_bed>0.0)
+            cout<<" shoreline of the fine bed, "<<tol_bed<<" m (G 61)";
             if(flagbreak)
             cout<<" breaking (G 23)";
             cout<<endl;
@@ -1052,8 +1058,8 @@ void sflow_amr::tag(int l, vector<unsigned char> &M)
     }
 
     // water deeper than hfilm within two cells of (ii,jj).  G 22 1: and moving there, faster than ushore: a shoreline
-    // at rest (still water before a wave arrives, the banks of a lake) needs no fine cells, the bed of the refined
-    // levels is the one of level 0.  The surface jump (G 20) or the second difference (G 21) flag the wave that comes;
+    // at rest (still water before a wave arrives, the banks of a lake) needs no fine cells where the refined levels
+    // take the bed of level 0 (with the fine bed G 60 1, G 61 flags the shoreline of the fine bed).  The surface jump (G 20) or the second difference (G 21) flag the wave that comes;
     // the shoreline is refined as soon as its water moves.  G 22 2: every shoreline.  ushore: 5 % of the wave speed
     // in hfilm (A 244 1 mm: 8.6 mm/s), far above the velocities of water at rest (round-off)
     const double ushore = 0.05*sqrt(9.81*hfilm);
@@ -1121,6 +1127,35 @@ void sflow_amr::tag(int l, vector<unsigned char> &M)
         return r;
     };
 
+    // G 61 (fine bed, G 60 1): the shoreline of the fine bed inside the cell.  A wet cell with samples more than
+    // G 61 above its surface (a dike or an island narrower than the cell: dry on the finer level, wet here with the
+    // mean bed), a dry cell with samples more than G 61 below the surface of a wet neighbour (a channel narrower than
+    // the cell).  Such a cell holds a shoreline whatever the water does, and the coarse cell carries it with a bed and
+    // a wet flag the finer level does not have; flagged from the first regrid on.  Box of cell (I,J) of level l as
+    // fbed_mean
+    auto bedtest = [&](lexer *q, fdm2D *bb, slice &WL, int ii, int jj, int I, int J)
+    {
+        if(tol_bed<=0.0 || fbed.empty() || q->flagslice4[lij(q,ii,jj)]<0)
+        return 0;
+
+        double zm, zlo, zhi;
+        if(!fbed_box(p0,fbed,gnode(0,l,I),gnode(0,l,I+1),gnode(1,l,J),gnode(1,l,J+1),zm,&zlo,&zhi))
+        return 0;
+
+        // the bed of the cell: depth = wd - bed (sflow), the surface WL + bed
+        if(q->wet[lij(q,ii,jj)]==1 && WL(ii,jj)>hfilm)
+        return (zhi > WL(ii,jj) + p0->wd - bb->depth(ii,jj) + tol_bed) ? 1 : 0;
+
+        const int di[4]={1,-1,0,0}, dj[4]={0,0,1,-1};
+        for(int k=0; k<2+2*sy; ++k)
+        {
+            const int a=ii+di[k], d=jj+dj[k];
+            if(wetc(q,a,d) && WL(a,d)>hfilm && zlo < WL(a,d) + p0->wd - bb->depth(a,d) - tol_bed)
+            return 1;
+        }
+        return 0;
+    };
+
     auto flag = [&](int r, int I, int J)
     {
         if(r>0)
@@ -1132,7 +1167,7 @@ void sflow_amr::tag(int l, vector<unsigned char> &M)
         for(int ii=0; ii<NX0; ++ii)
         for(int jj=0; jj<NY0; ++jj)
         if(nblk==0 || nring[lij(p0,ii,jj)]==0)
-        flag(test(p0,b0,b0->WL,ii,jj),ii+O0i,jj+O0j);
+        flag(MAX(test(p0,b0,b0->WL,ii,jj),bedtest(p0,b0,b0->WL,ii,jj,ii+O0i,jj+O0j)),ii+O0i,jj+O0j);
 
         // multi-block: the blocks 1.. (level-0 patches)
         for(int n : lev[0])
@@ -1140,7 +1175,7 @@ void sflow_amr::tag(int l, vector<unsigned char> &M)
             sflow_amr_patch *c = SP(n);
             for(int ii=EXT; ii<EXT+c->nx; ++ii)
             for(int jj=EY; jj<EY+c->ny; ++jj)
-            flag(test(c->pp,c->b,c->b->WL,ii,jj),ii-EXT+c->I0,jj-EY+c->J0);
+            flag(MAX(test(c->pp,c->b,c->b->WL,ii,jj),bedtest(c->pp,c->b,c->b->WL,ii,jj,ii-EXT+c->I0,jj-EY+c->J0)),ii-EXT+c->I0,jj-EY+c->J0);
         }
         return;
     }
@@ -1150,7 +1185,7 @@ void sflow_amr::tag(int l, vector<unsigned char> &M)
         sflow_amr_patch *c = SP(n);
         for(int ii=EXT; ii<EXT+c->nx; ++ii)
         for(int jj=EY; jj<EY+c->ny; ++jj)
-        flag(test(c->pp,c->b,c->b->WL,ii,jj),ii-EXT+c->I0,jj-EY+c->J0);
+        flag(MAX(test(c->pp,c->b,c->b->WL,ii,jj),bedtest(c->pp,c->b,c->b->WL,ii,jj,ii-EXT+c->I0,jj-EY+c->J0)),ii-EXT+c->I0,jj-EY+c->J0);
     }
 }
 

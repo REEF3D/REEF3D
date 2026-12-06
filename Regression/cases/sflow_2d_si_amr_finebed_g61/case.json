@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si_amr_finebed",
+ "description": "sflow_2d_si_amr_finebed without the refinement box: G 61 0.05 alone refines the dike (1 m wide, half a coarse cell) and the island from the first regrid on, the cells whose fine bed crosses the water surface (wet coarse cells with samples above it); regrid every 4 steps (G 2 4). The lake stays at rest.",
+ "ctrl_set": {
+  "G 10": null,
+  "G 2": "4",
+  "G 61": "0.05"
+ },
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "amr",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_amr::tag G 61 (bedtest)",
+  "sflow_amr::fbed_box min/max of the samples"
+ ]
+}
