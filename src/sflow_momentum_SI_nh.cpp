@@ -157,7 +157,10 @@ void sflow_momentum_SI::nh_levels(lexer *p, fdm2D *b, ghostcell *pgc)
 
     SLICELOOP4
     {
-    const bool ok = WLo(i,j)>0.0 && WL0(i,j)>p->A244;
+    // the depth is extrapolated in time from two wet levels (above the wetting criterion A 244). Not WLo > 0: a cell
+    // without water holds 0 or a round-off value of its volume balance (1e-20 m), and the result at a wetting front
+    // then depended on the sign of that round-off (millimetres to centimetres in a flood with A 210 12/13)
+    const bool ok = WLo(i,j)>p->A244 && WL0(i,j)>p->A244;
     WLh(i,j) = ok ? MAX(e1*WL0(i,j) - e0*WLo(i,j), p->A244) : WL0(i,j);
     WLq(i,j) = ok ? MAX((1.0+r)*WL0(i,j) - r*WLo(i,j), p->A244) : WL0(i,j);
     WLo(i,j) = WL0(i,j);

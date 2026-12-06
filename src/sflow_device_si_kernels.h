@@ -213,12 +213,12 @@ SFL_INL void sis_cell_a(const sfl_par P, int j, int i,
     const int w = int(wet[q]);
     const sfr h = sfl_wl(eta[q],el[q],dep[q]);
 
-    //  time level of the depth
+    //  time level of the depth: from two wet levels (nh_levels)
     const sfr e1 = 1.0f + 0.5f*P.r, e0 = 0.5f*P.r;
     const sfr ho = wlo[q];
 
-    wlh[q] = (ho>0.0f && h>P.a244) ? sfl_max(e1*h - e0*ho,P.a244) : h;
-    wlq[q] = (ho>0.0f && h>P.a244) ? sfl_max((1.0f + P.r)*h - P.r*ho,P.a244) : h;
+    wlh[q] = (ho>P.a244 && h>P.a244) ? sfl_max(e1*h - e0*ho,P.a244) : h;
+    wlq[q] = (ho>P.a244 && h>P.a244) ? sfl_max((1.0f + P.r)*h - P.r*ho,P.a244) : h;
     wlo[q] = h;
 
     //  implicit bed friction of the cell
