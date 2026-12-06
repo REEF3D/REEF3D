@@ -97,8 +97,12 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "A 210 "+std::to_string(10+p->A210)+" with A 211 "+std::to_string(p->A211)+", A 213 "+std::to_string(p->A213)+": WENO5 with the WENO-Z weights only (A 211 4, A 213 1)";
     if(!sim && p->A210!=2 && p->A210!=3)
     return "A 210 "+std::to_string(p->A210)+": the explicit schemes A 210 2 and 3 and the semi-implicit A 210 11, 12 and 13 only";
-    if(p->A220!=0)
-    return "A 220 "+std::to_string(p->A220)+": the hydrostatic model A 220 0 only";
+    if(p->A220!=0 && !(sim && (p->A220==2 || p->A220==3)))
+    return "A 220 "+std::to_string(p->A220)+": the hydrostatic model A 220 0, and with the semi-implicit step the non-hydrostatic pressure A 220 2 and 3";
+    if(p->A220!=0 && p->A210==1)
+    return "the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+") with A 210 11: A 210 12 and 13 only";
+    if(p->A220!=0 && (p->A246!=0 || p->A248==1))
+    return "wave breaking (A 246, A 248) with the non-hydrostatic pressure";
     if(!sim && (p->A211<4 || p->A213!=1))
     return "A 211 "+std::to_string(p->A211)+", A 213 "+std::to_string(p->A213)+": WENO5 with the WENO-Z weights only (A 211 4, A 213 1)";
     if(!sim && p->A225!=1)
@@ -214,6 +218,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     nb=(ny+rb-1)/rb;
 
     si=(p->A226==1);
+    nh=si && (p->A220==2 || p->A220==3);
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_NHM"))
+    nhm=std::max(atoi(e),2);
 
     const long w=bits/8;
     long o=0;
@@ -245,7 +252,12 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
         }
         snb=(ny+63)/64;
 
-        const int na=SIA_N + 6*((int)slx.size()-1);
+        //  the multigrid of the coupled solve (A 220 2/3): at most nhl levels of the eta solve
+        nhl=std::min(nhl,(int)slx.size());
+        nhc0=NHA_N + 6*((int)slx.size()-1);
+        nhv0=nhc0 + 3*(nhl-1);
+
+        const int na=nhv0 + (nh ? 4*nhm+2 : 0);
         off.assign(na+1,0);
         o=0;
         for(int a=0;a<na;++a)
@@ -267,10 +279,22 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a==SIA_ROW1 || a==SIA_ROW2) n=nx*w;
             if(a==SIA_SC) n=16*w;
             if(a==SIA_HOC || a==SIA_BCA) n=N;
-            if(a>=SIA_N)
+            if(a>=SIA_N && a<NHA_N)
             {
-                const int l=1 + (a-SIA_N)/6;
+                n=nh ? N*w : 0;
+                if(a==NHA_CC) n*=18;
+                if(a==NHA_CX || a==NHA_CY || a==NHA_M5 || a==NHA_M2) n*=5;
+                if(a==NHA_SC) n=nh ? (nhm+16)*w : 0;
+            }
+            if(a>=NHA_N && a<nhc0)
+            {
+                const int l=1 + (a-NHA_N)/6;
                 n=((long)(slx[l]+3)*(sly[l]+2) + 2)*w;
+            }
+            if(a>=nhc0 && a<nhv0)
+            {
+                const int l=1 + (a-nhc0)/3;
+                n=nh ? ((long)(slx[l]+3)*(sly[l]+2) + 2)*w*((a-nhc0)%3==0 ? 5 : 1) : 0;
             }
             o+=(n+255)/256*256;
         }
@@ -661,6 +685,7 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
     const R *E=(const R*)(base+off[SFA_ETA0+le]), *L=(const R*)(base+off[SFA_EL0+le]), *D=(const R*)(base+off[SFA_DEP]);
     const R *dUH=(const R*)(base+off[SFA_UH0]), *dVH=(const R*)(base+off[SFA_VH0]);
     const R *dU=(const R*)(base+off[SFA_U]), *dV=(const R*)(base+off[SFA_V]);
+    const R *dWH=nh ? (const R*)(base+off[NHA_WH]) : nullptr, *dP=nh ? (const R*)(base+off[NHA_P]) : nullptr;
     const double *depth=b->depth.V;
     double *beta=b->eta.V, *bWL=b->WL.V, *bhp=b->hp.V, *bUH=b->UH.V, *bVH=b->VH.V, *bWH=b->WH.V;
     double *bU=b->U.V, *bV=b->V.V, *bW=b->W.V;
@@ -705,10 +730,14 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
 
             bUH[q]=mk*double(dUH[q]);
             bVH[q]=mk*double(dVH[q]);
-            bWH[q]=0.0;
+            bWH[q]=nh ? mk*double(dWH[q]) : 0.0;
             bU[q]=mk*double(dU[q]);
             bV[q]=mk*double(dV[q]);
-            bW[q]=0.0;
+            bW[q]=(nh && wl>p->A244) ? bWH[q]/wl : 0.0;
+
+            //  non-hydrostatic pressure (A 220 2/3): p = W 1 P, zero in the hydrostatic cells
+            if(nh)
+            b->press.V[q]=p->W1*double(dP[q]);
 
             if(!pre)
             p->wet_n[q]=p->wet[q];

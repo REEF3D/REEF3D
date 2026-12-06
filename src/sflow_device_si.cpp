@@ -58,7 +58,7 @@ void sflow_device::launch(int k,const int *a,int na,int gx,int gy)
 int sflow_device::si_la(int l,int k) const
 {
     static const int l0[6]={SIA_AXS,SIA_AYS,SIA_RR,SIA_DG,SIA_Z,SIA_R};
-    return l==0 ? l0[k] : SIA_N + 6*(l-1) + k;
+    return l==0 ? l0[k] : NHA_N + 6*(l-1) + k;
 }
 
 void sflow_device::si_level(int l)
@@ -119,6 +119,8 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
 
     le=0;
     sfirst=true;
+
+    nh_ini(p);
 }
 
 //  the state of the host; a cell with no more than the film is dry, its level at the bed (si_restore)
@@ -140,6 +142,9 @@ void sflow_device::si_push(lexer *p,fdm2D *b)
         set(SFA_EL1,q,get(SFA_EL0,q));
         set(SIA_KS,q,std::max(b->ks.V[q],0.0));
     }
+
+    if(nh)
+    nh_push(p,b);
 
     le=0;
     sfirst=true;
@@ -461,8 +466,9 @@ void sflow_device::si_step(lexer *p)
 
             if(s==1)
             {
-                const int a[14]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY};
-                launch(SIK_ACCEL,a,14,ny,nx);
+                const int a[16]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,
+                                 NHA_DNX,NHA_DNY};
+                launch(SIK_ACCEL,a,16,ny,nx);
             }
 
             if(s>=1)
@@ -496,9 +502,17 @@ void sflow_device::si_step(lexer *p)
     {const int a[15]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R1,SIA_RR1,SIA_BD,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY};
      launch(SIK_RHS,a,15,ny,nx);}
 
+    //  non-hydrostatic pressure (A 220 2/3): the level and the pressure from one coupled system (sflow_device_nh.cpp)
+    if(nh)
+    {
+        nh_assemble(E,L,W);
+        nh_solve(E,L);
+    }
+
     //  6. the eta system for the increment of the level.  The wetting and drying iteration (A 229, Casulli 2009;
     //  si_eta2D::solve_wetdry): all rows wet first, then rows whose level falls to the bed lose their wet area and
     //  the system of the new pattern is solved from the last increment, until the pattern stays
+    else
     {
         double rr0=-1.0, pdry=0.0;
 
@@ -584,8 +598,8 @@ void sflow_device::si_step(lexer *p)
     }
 
     //  7.-9. q^{n+1}, the level, the wet cells, the momentum of the cells
-    {const int a[8]={E,L,SIA_D,SIA_HX,SIA_QXE,SIA_AX,SIA_QX,SIA_SEX}; launch(SIK_XQNEW,a,8,ny,nx+1);}
-    {const int a[8]={E,L,SIA_D,SIA_HY,SIA_QYE,SIA_AY,SIA_QY,SIA_SEY}; launch(SIK_YQNEW,a,8,ny+1,nx);}
+    {const int a[9]={E,L,SIA_D,SIA_HX,SIA_QXE,SIA_AX,SIA_QX,SIA_SEX,NHA_QNX}; launch(SIK_XQNEW,a,9,ny,nx+1);}
+    {const int a[9]={E,L,SIA_D,SIA_HY,SIA_QYE,SIA_AY,SIA_QY,SIA_SEY,NHA_QNY}; launch(SIK_YQNEW,a,9,ny+1,nx);}
     {const int a[12]={E,L,SFA_DEP,SIA_QX,SIA_QY,SIA_QXN,SIA_QYN,En,Ln,SFA_EL2,SFA_RDX,SFA_RDY}; launch(SIK_ETA,a,12,ny,nx);}
 
     P.nofilm=1;
@@ -593,10 +607,16 @@ void sflow_device::si_step(lexer *p)
     {const int a[6]={En,Ln,SFA_DEP,W,SFA_TMP,Wn}; launch(SFK_WETDRY_B,a,6);}
     P.nofilm=0;
 
-    {const int a[20]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_UH1,SFA_UH2,SIA_HX,SIA_MFX,SFA_FEX,SIA_CX0,SFA_ETA2,SFA_KL,SFA_UH0,SFA_U,SIA_DPX,SIA_SEX};
-     launch(SIK_XMOM,a,20,ny,nx);}
-    {const int a[20]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_VH1,SFA_VH2,SIA_HY,SIA_MFY,SFA_FEY,SIA_CY0,SFA_ETA2,SFA_KL,SFA_VH0,SFA_V,SIA_DPY,SIA_SEY};
-     launch(SIK_YMOM,a,20,ny,nx);}
+    {const int a[22]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_UH1,SFA_UH2,SIA_HX,SIA_MFX,SFA_FEX,SIA_CX0,SFA_ETA2,SFA_KL,SFA_UH0,SFA_U,SIA_DPX,SIA_SEX,
+                      NHA_QNX,NHA_DNX};
+     launch(SIK_XMOM,a,22,ny,nx);}
+    {const int a[22]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_VH1,SFA_VH2,SIA_HY,SIA_MFY,SFA_FEY,SIA_CY0,SFA_ETA2,SFA_KL,SFA_VH0,SFA_V,SIA_DPY,SIA_SEY,
+                      NHA_QNY,NHA_DNY};
+     launch(SIK_YMOM,a,22,ny,nx);}
+
+    //  non-hydrostatic pressure: W H of t^{n+1} (nh_cell), P of the hydrostatic cells zero
+    if(nh)
+    {const int a[10]={Wn,NHA_WHP,NHA_CC,NHA_P,SIA_WLQ,NHA_PHI,NHA_WH,En,Ln,SFA_DEP}; launch(NHK_FIN,a,10,ny,nx);}
 
     //  the wetting and drying sweep at the end of the step (sflow_f: sflow_eta::depth_update), flags only: the
     //  scheme keeps the water of a cell that dries (si_restore).  The flags of the sweep are in the array of the
@@ -652,7 +672,7 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
     }
 
     const double cmin=sg>0.0 ? 1.0/sg : 1.0e20;
-    const double cap=dtcap>0.0 ? dtcap : (cp>0.0 ? wavecr/cp : 1.0e20);
+    const double cap=dtcap>0.0 ? dtcap : (cp>0.0 ? (nh ? 1.0/(wavecr*cp) : wavecr/cp) : 1.0e20);
 
     p->dt=std::min(p->N47*2.0*cmin,cap);
     p->dt=pgc->timesync(p->dt);

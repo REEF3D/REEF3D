@@ -55,8 +55,10 @@ struct sfl_launch;
 //
 //  One rank, one Cartesian grid; edges closed or open (B 520 methods 3-6:
 //  Riemann, Flather, clamped level, clamped discharge, with the tide
-//  backgrounds B 510), Coriolis force.  unsupported() names what is not in
-//  yet.
+//  backgrounds B 510), Coriolis force.  The semi-implicit step (A 210 11,
+//  12, 13; sflow_device_si.cpp), with A 210 12 and 13 also with the
+//  non-hydrostatic pressure A 220 2 and 3 (sflow_device_nh.cpp).
+//  unsupported() names what is not in yet.
 
 //  arrays of the device, in one block of memory
 enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage states ...
@@ -98,6 +100,20 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_PW, SIA_PW0, SIA_RCH,        // the wet pattern, the one before, the marks of the island search
                    SIA_N};
 
+//  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
+//  empty.  After NHA_N: the coarse levels of the eta solve (six arrays each), of the multigrid of the coupled solve
+//  (matrix, solution, right-hand side), the Krylov vectors of FGMRES (two arrays each: d and P)
+enum sfl_nh_array {NHA_WH=SIA_N, NHA_AWO, NHA_WHP,      // W H, the divergence of its advection, its predictor
+                   NHA_NU, NHA_NV, NHA_UM1, NHA_VM1,    // U^n, V^n, U^{n-1}, V^{n-1}
+                   NHA_ACT, NHA_PHI, NHA_LC0, NHA_CST,  // non-hydrostatic cells, bed acceleration, h^3 lap(eta^n), constant
+                   NHA_P, NHA_PO,                       // P = p/W 1 and the one of the step before
+                   NHA_DNX, NHA_DNY, NHA_QNX, NHA_QNY,  // the increment of the cell momentum, of the face discharge
+                   NHA_K1X, NHA_K1Y, NHA_K2X, NHA_K2Y,  // constants of the faces: mass row, constraint
+                   NHA_CC, NHA_CX, NHA_CY, NHA_M5, NHA_M2,               // 18, 5, 5, 5, 5 numbers per cell
+                   NHA_BE, NHA_BP, NHA_YE, NHA_YP, NHA_LP, NHA_FX, NHA_FY, NHA_CE, NHA_CP, NHA_R, NHA_ZA, NHA_ZB,
+                   NHA_ZERO, NHA_SC,
+                   NHA_N};
+
 //  parameters of a launch, in double; a backend converts them to its precision
 struct sfl_host_par
 {
@@ -105,7 +121,8 @@ struct sfl_host_par
     int nofilm=0, first=0, hox=0, hoy=0, lx=0, ly=0, lj=0, lg=0, j2=0, g2=0, col=0, slot=0, nb=0;
     double g, dt, a, a244, a531, psi, wdc, eps;
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
-    int fast=0;
+    int fast=0, nh=0, hq=0, lap=0;
+    double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -123,7 +140,8 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
     Q.th=REAL(H.th); Q.r=REAL(H.r); Q.a232=REAL(H.a232);
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
-    Q.fast=H.fast; Q.pad2=0;
+    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap;
+    Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.pad3=REAL(0.0);
 }
 
 class sflow_device_backend
@@ -223,6 +241,12 @@ public:
     int si_wd_islands() const {return sisl;}       // dry islands it made wet again
     bool si_wd_singular() const {return ssing;}    // a singular system was solved again with regular dry rows
     const std::string& failure() const {return fail;}
+
+    //  the non-hydrostatic pressure (A 220 2/3) of the semi-implicit step: iterations of the coupled solve of the last
+    //  step, solves of its wetting and drying iteration
+    bool nonhydrostatic() const {return nh;}
+    int nh_iterations() const {return nhit;}
+    int nh_wd_iterations() const {return nhwd;}
     double si_volume() const {return svol;}
 
 private:
@@ -240,6 +264,19 @@ private:
     bool si_cg(double &rr0);
     long si_islands(long &dry);
     int si_la(int l,int k) const;
+    void nh_ini(lexer*);
+    void nh_push(lexer*,fdm2D*);
+    void nh_assemble(int E,int L,int W);
+    void nh_solve(int E,int L);
+    void nh_apply(int e,int p,int ye,int yp);
+    void nh_precond(int ve,int vp,int ze,int zp);
+    void nh_vcycle(int x0,int b0);
+    void nh_half(const int *a,int col);
+    void nh_dot(int ae,int ap,int be,int bp,int slot);
+    bool nh_wait(double *sc,int n,int at);
+    int nh_c5(int l) const {return nhc0 + 3*(l-1);}
+    int nh_v(int k) const {return nhv0 + k;}
+    int nh_z(int k) const {return nhv0 + 2*(nhm+1) + k;}
     void stage(int in,int out,double a);
     void edges(int lv,int pass);
     long edge_q(int side,int n) const;
@@ -276,6 +313,13 @@ private:
     bool anyopen=false;
     double twait=0.0;
     std::string fail;
+
+    bool nh=false;           // the non-hydrostatic pressure (A 220 2/3)
+    int nhm=20;              // FGMRES(m)
+    int nhl=4, nhnu=1, nhnc=2, nhh2=3;    // multigrid of the matrix of psi: levels, sweeps; sweeps of the A 220 3 matrix
+    int nhc0=0, nhv0=0;      // the first array of its coarse levels, of the Krylov vectors
+    int nhit=0, nhwd=0;      // iterations of the last coupled solve, solves of its wetting and drying iteration
+    double nhtol=1.0e-6;     // relative tolerance (nh_solve)
 };
 
 #endif
