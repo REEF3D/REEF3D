@@ -95,6 +95,8 @@ namespace coral
         // stay with the wave_field's components)
         void use_fluid_excitation(std::shared_ptr<const wave_kinematics> kin, const fluid_excitation_settings&);
         const fluid_excitation *fluid() const {return fe_.get();}
+        // a longer lag of the fluid excitation (set before the run)
+        void set_fluid_lag(double lag);
 
         // 6N vectors of the database bodies in the current state of the model
         VecX displacement(const model&) const;

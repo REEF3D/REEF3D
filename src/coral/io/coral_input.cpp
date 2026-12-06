@@ -1050,6 +1050,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     // pass 3: loads in file order
     std::map<std::string, const hydro_load*> hydros;
     std::map<std::string, std::shared_ptr<const hydro_db>> db_files;   // each database file read once (many boats, one hull)
+    std::vector<hydro_load*> fluid_exc_auto;                           // excitation fluid without lag: one common lag
     for(const item &it : items)
     {
         const std::string &k = it.t[0];
@@ -1316,6 +1317,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 catch(const std::exception &e) {it.fail(e.what());}
                 std::cout << "CORAL: hydro " << name << ": excitation from the " << (fluid_kin ? "sampled fluid" : "waves at points")
                           << ": " << hl.fluid()->summary() << std::endl;
+                if(fes.lag < 0.0)
+                    fluid_exc_auto.push_back(&hl);
             }
             hydros[name] = &hl;
         }
@@ -2276,6 +2279,17 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 && k!="superelement" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
                 && k!="point" && k!="line_type" && k!="bathymetry" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake")
             it.fail("unknown keyword");
+    }
+    // all hydro loads with excitation fluid and no lag of their own follow the fluid by the same lag, the largest they
+    // need: the bodies of different hulls move with the waves of the same time
+    if(fluid_exc_auto.size() > 1)
+    {
+        double lag = 0.0;
+        for(const hydro_load *h : fluid_exc_auto)
+            lag = std::max(lag, h->fluid()->lag());
+        for(hydro_load *h : fluid_exc_auto)
+            h->set_fluid_lag(lag);
+        std::cout << "CORAL: " << fluid_exc_auto.size() << " hydro loads with excitation fluid: common lag " << lag << " s" << std::endl;
     }
     if(wakes && wakes->size() > 0)
         m.add_load(std::make_unique<wake_load>(wakes));

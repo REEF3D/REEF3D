@@ -191,7 +191,7 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `cfd_3d_fish_oxygen` | 2 | a current through a channel carrying a passive concentration (C 10 3, C 15 4, C 1-4 = 0) with the oxygen taken by three fish as its sink (C 30 0.0085, `fish_oxygen.dat`, Fish Swimming patch 0046): point sinks spread with the Peskin kernel of the nets onto the cell centres, across the boundary of 2 ranks; single phase, laminar |
 | `cfd_3d_fish_oxygen_time` | 2 | as `cfd_3d_fish_oxygen` with the concentration filled with 0.3, below the critical 0.35 of the fish: the sink of `fish_oxygen.dat` times f(t) from its `factor` lines (0.5 at 0 s to 2.0 at 2 s, then held) and in proportion to the concentration below its `crit` 0.35 (Fish Swimming patch 0047) |
 | `cfd_3d_net_dyn_current` | 2 | a dynamic cylindrical net (X 320 12, 24 x 7 bars, 400 kg of sinkers) in a current of 1 m/s from the start, single phase, laminar: the tensions converge and the bars keep their elastic lengths, and the triangles along the flow take a finite force (Fish Swimming patch 0048; before it the net forces are NaN within the 12 steps); from Fish Swimming patch 0050 with its defaults: the bars as stiff as their twines (X 326 1: 33-52 here) and the force on the fluid the reaction of the knots' drag, spread over the net's meshes as a sheet (X 327 1, patch 0051) |
-| `cfd_3d_net_dyn_current_old` | 2 | `cfd_3d_net_dyn_current` with X 326 0 and X 327 0: each bar as soft as one twine and the fluid's force from a screen model on the net's triangles, bitwise the code before Fish Swimming patch 0050 |
+| `cfd_3d_net_dyn_current_old` | 2 | `cfd_3d_net_dyn_current` with X 326 0, X 327 0 and X 328 0: each bar as soft as one twine and the fluid's force from a screen model on the net's triangles, bitwise the code before Fish Swimming patch 0050 |
 | `cfd_3d_net_wall_amr` (+ `_twoproj`) | 2 | `cfd_3d_net_wall` (fixed wall net, no body) with a static refined box around the net (G 1 1, G 15, G 7 0), N 40 3 and N 40 6: the net forces on the fluid spread onto the patches (cfd_amr::net_forces); before, the flow of a patch went through the net unhindered (needs patch OF1/0002) |
 | `cfd_3d_6dof_net_sheet_collar_amr_twoproj` | 2 | the OF1 set-up in small: `cfd_3d_6dof_net_sheet_collar` with four catenary lines (X 310 1), the refinement zone of the body (G 1 1, G 12 0.15, G 7 0) and N 40 6: body, mooring and nets on the mesh refinement (needs patches OF1/0001-0002) |
 | `cfd_2d_heave_amr_onestep`, `cfd_2d_heave_amr_sub_onestep` | 1 | the floating box of `cfd_2d_heave_amr` with N 40 5 on the refinement with G 7 0 and with the subcycling G 7 1 (the uniform grid: `cfd_2d_heave_onestep`, whose reference of Ship Hydrodynamics/0059 patch OF1/0003 meets): the body with one semi-implicit Euler step per step (sixdof_rigidbody::step_symplectic); with G 7 1 the finest level advances it in cfd_amr::patch_step_onestep (needs patch OF1/0003) |
@@ -1686,6 +1686,13 @@ run `./regression.py run ... --cases <new>`, check it, then `bless`.
   reference); `cfd_3d_net_dyn_current_old` and the 16 net cases without the dynamic net (`cfd_3d_net_wall*`,
   `nhflow_3d_net_wall`, `_lagoon`, `nhflow_3d_si_net_wall`) are bitwise the same as with 0050 (A/B). Fish Swimming
   validation 44.
+- Fish Swimming patch 0052 (X 328 1: the lift coefficients of Martin et al. 2020 for the dynamic net; Y 1 1 kept to
+  the fit of its polynomials in all three net models): `cfd_3d_net_dyn_current`, `nhflow_3d_net_wall_dyn` and its
+  `_ckpt`, `_lagoon`, `_restart`, and `nhflow_3d_si_net_wall_dyn_rk2` change and have their reference.json;
+  `cfd_3d_net_dyn_current_old` has X 328 0 (the lift before). 0052 adds a key to control.h, so all of REEF3D is
+  recompiled: the other net cases and the smoke cases compared against 0051 are bitwise the same or differ by
+  round-off (1e-15 relative, also `cfd_3d_dambreak_amr` without a net); the 6DOF sheet collars amplify it to 1e-3
+  over their steps. No regression case uses Y 1. All blessed at de36b6b90 + 0045-0052. Fish Swimming validation 45.
 - Patches SFLOW Sediment Check/0001-0004 (I 11 1 outflow of the SFLOW potential flow start; flow and sediment start
   from the same bed with S 10 > 0; Exner S 31 2 upwind flux by flux splitting; S 129 supply with S 31 2 and the SFLOW
   inflow guard S 78): new `sflow_2d_sed_lake_rest`, `sflow_2d_sed_mound_sym`, `_mpi2`, `sflow_1d_sediment_feed_const`.

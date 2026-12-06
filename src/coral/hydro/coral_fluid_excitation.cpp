@@ -244,6 +244,17 @@ std::string fluid_excitation::summary() const
     return o.str();
 }
 
+void fluid_excitation::set_lag(double lag)
+{
+    if(lag < tauc_ + s_.dt - 1e-12)
+    {
+        std::ostringstream o;
+        o << "coral::fluid_excitation: lag " << lag << " s is shorter than tau_c + dt = " << tauc_ + s_.dt << " s";
+        throw std::runtime_error(o.str());
+    }
+    lag_ = lag;
+}
+
 void fluid_excitation::points(std::vector<Vec3> &pts) const
 {
     const double d = s_.spacing;

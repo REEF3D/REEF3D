@@ -81,6 +81,8 @@ namespace coral
         int npoints_per_body() const {return npt_;}
         double tau_c() const {return tauc_;}
         double lag() const {return lag_;}
+        // a longer lag (>= tau_c + dt; before the run): several loads that follow the same fluid by the same time
+        void set_lag(double lag);
         // the share of sum_beta |X|^2 in the harmonics used, per body and DOF (at the frequency of its largest |X|)
         const std::vector<Vec6> &captured() const {return captured_;}
         // the sampling points of all bodies (global, at the reference points at rest), npoints_per_body() each

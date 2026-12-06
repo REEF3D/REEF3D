@@ -31,6 +31,24 @@ Architect: Hans Bihs
 namespace coral
 {
 
+namespace
+{
+    // the whole name against a pattern with * (any characters) and ? (one character)
+    bool glob_match(const char *p, const char *s)
+    {
+        const char *star = nullptr, *ss = s;
+        while(*s)
+        {
+            if(*p=='?' || *p==*s) {++p; ++s;}
+            else if(*p=='*') {star = p++; ss = s;}
+            else if(star) {p = star + 1; s = ++ss;}
+            else return false;
+        }
+        while(*p=='*') ++p;
+        return *p==0;
+    }
+}
+
 void time_series::open(const std::string &file, const model &m, bool append, const std::vector<std::string> &only)
 {
     // a restart continues an existing file (no new header)
@@ -60,7 +78,8 @@ void time_series::open(const std::string &file, const model &m, bool append, con
         {
             bool k = i==0;
             for(const auto &p : only)
-                if(cols_[i].compare(0, p.size(), p)==0) k = true;
+                if(p.find_first_of("*?") != std::string::npos ? glob_match(p.c_str(), cols_[i].c_str())
+                                                              : cols_[i].compare(0, p.size(), p)==0) k = true;
             keep_[i] = k;
             if(k) kept.push_back(cols_[i]);
         }

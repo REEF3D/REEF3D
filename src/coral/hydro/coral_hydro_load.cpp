@@ -346,9 +346,9 @@ VecX hydro_load::memory_force(const VecX &v1, double t) const
     if(t != cache_t_ || n != cache_n_)
     {
         // weights of the history points for the trapezoid over [.., t_n, t]
+        // (no temporaries: with many bodies this sum is most of a step's work)
         VecX Fh = VecX::Zero(nd);
         const double T = K_.tmax();
-        MatX Kt(nd, nd);
         for(size_t j=n; j-- > 0;)
         {
             const double age = t - th_[j];
@@ -360,9 +360,10 @@ VecX hydro_load::memory_force(const VecX &v1, double t) const
             const double x = age/K_.dt();
             int k = (int)x;
             if(k >= K_.nsample()-1) {k = K_.nsample()-2;}
-            const double f = x - k;
-            Kt = (1.0 - f)*K_.sample(k) + f*K_.sample(k+1);
-            Fh += 0.5*(left + right)*(Kt*vh_[j]);
+            const double f = x - k, wt = 0.5*(left + right);
+            Fh.noalias() += (wt*(1.0 - f))*(K_.sample(k)*vh_[j]);
+            if(f > 1.0e-12)
+                Fh.noalias() += (wt*f)*(K_.sample(k+1)*vh_[j]);
         }
         cache_hist_ = Fh;
         cache_t_ = t;
@@ -434,6 +435,14 @@ void hydro_load::use_fluid_excitation(std::shared_ptr<const wave_kinematics> kin
         throw std::runtime_error("coral::hydro_load: excitation fluid needs a wave field or the sampled fluid");
     kin_ = std::move(kin);
     fe_ = std::make_unique<fluid_excitation>(*db_, s);
+    exc_t_ = -1.0e300;
+}
+
+void hydro_load::set_fluid_lag(double lag)
+{
+    if(!fe_)
+        throw std::runtime_error("coral::hydro_load: set_fluid_lag without excitation fluid");
+    fe_->set_lag(lag);
     exc_t_ = -1.0e300;
 }
 

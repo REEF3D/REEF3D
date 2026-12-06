@@ -28,7 +28,8 @@ Architect: Hans Bihs
 //   gravity <gx> <gy> <gz>                        default 0 0 -9.81 (gravity on all bodies)
 //   rho <rho>                                     water density for Morison and mooring (1025)
 //   time dt <h> end <t> [start <t0>] [rho_inf <r>] [tol <tol>] [full_newton]
-//   output dt <h> [file <name>] [only <prefix> ...]   (only: the columns whose names start with one of the prefixes)
+//   output dt <h> [file <name>] [only <prefix> ...]   (only: the columns whose names start with one of the prefixes; a
+//        prefix with * or ? is a pattern for the whole name instead, e.g. only *_tension b*_z: many bodies)
 //   body <name> mass <m> [inertia <Ixx Iyy Izz> [<Ixy Ixz Iyz>]] [cog <x y z>] [rpy <r p y>]
 //        [velocity <vx vy vz>] [omega <wx wy wz>] [offset <dx dy dz>]
 //        (inertia about the CoG, body axes; the joints and loads are set up in the configuration given by
@@ -57,7 +58,9 @@ Architect: Hans Bihs
 //          the heading harmonics |n| <= 2 (no wave direction needed; harmonics 1: elevation and velocity; heading: the
 //          elevation alone with X at that heading); kernels every kernel_dt (0.05 s), not causal (tau_c, where their
 //          tail is below kernel_tol, 0.01), tapered to zero up to kernel_wmax (the database's highest frequency): the
-//          force follows the waves by lag (tau_c + kernel_dt); not with slow_drift, sum_frequency or drift_damping;
+//          force follows the waves by lag (tau_c + kernel_dt; several hydro lines without lag: all the largest of
+//          theirs, so that all bodies move with the waves of the same time); not with slow_drift, sum_frequency or
+//          drift_damping;
 //          channel <name>_<body>_eta (the elevation at t - lag)
 //        file and wamit: [at <x y z>] [rotz <deg>] places the database (its frame turned by rotz about z, then moved by
 //          at, z = 0): one hull's database for many bodies (boats in their berths); reference points moved, A, B, C and
