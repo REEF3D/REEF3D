@@ -1143,8 +1143,13 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
         });
     };
 
+    // the band from the column blocks (nhflow_momentum_SI_nhband.cpp: the entries of direct, without its two
+    // std::function calls per entry)
     if(!probe)
-    direct([&](int rr, int cc, double v){ S.at(rr,cc) = v; });
+    {
+    nh_dfaces(p,d,pgc);
+    nh_band_assemble(p,S,cell,B);
+    }
 
     std::vector<double> e(probe ? n2 : 0);
 
