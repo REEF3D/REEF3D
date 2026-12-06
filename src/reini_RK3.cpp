@@ -145,36 +145,22 @@ void reini_RK3::start(fdm *a, lexer *p, field &f, ghostcell *pgc, ioflow* pflow)
 
     for(int q=0;q<reiniter;++q)
     {
-        // Step 1
-        if(nb)
-        prdisc_band->start_mask(p,a,pgc,f,a->L,band.data());
-        else
-        prdisc->start(p,a,pgc,f,a->L,4);
+        // the three stages, each in one pass: L and the update of a cell together (reinidisc_f::stage);
+        // nb: the cells of the narrow band only, the others keep their value
+        const unsigned char *m = nb ? band.data() : nullptr;
 
-        BASELOOP
-        frk1.V[IJK] = f.V[IJK] + dt.V[IJK]*a->L.V[IJK];
-        
+        // Step 1
+        prdisc_band->stage(p,a,pgc,f,f,frk1,dt,0,m);
+
         pgc->start4(p,frk1,gcval);
 
         // Step 2
-        if(nb)
-        prdisc_band->start_mask(p,a,pgc,frk1,a->L,band.data());
-        else
-        prdisc->start(p,a,pgc,frk1,a->L,4);
-
-        BASELOOP
-        frk2.V[IJK] = 0.75*f.V[IJK] + 0.25*frk1.V[IJK] + 0.25*dt.V[IJK]*a->L.V[IJK];
+        prdisc_band->stage(p,a,pgc,f,frk1,frk2,dt,1,m);
 
         pgc->start4(p,frk2,gcval);
 
         // Step 3
-        if(nb)
-        prdisc_band->start_mask(p,a,pgc,frk2,a->L,band.data());
-        else
-        prdisc->start(p,a,pgc,frk2,a->L,4);
-
-        BASELOOP
-        f.V[IJK] = (1.0/3.0)*f.V[IJK] + (2.0/3.0)*frk2.V[IJK] + (2.0/3.0)*dt.V[IJK]*a->L.V[IJK];
+        prdisc_band->stage(p,a,pgc,f,frk2,f,dt,2,m);
 
         pgc->start4(p,f,gcval);
 	}
