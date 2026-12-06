@@ -13,7 +13,7 @@
 #   * the forces of the fish on the water (fish_forces.dat for X 340): they cancel for fish standing on the current, and
 #     the fish held by the net are a sink (patch 0045); the oxygen they take (fish_oxygen.dat for C 30, patch 0046)
 #   * hypoxia: the scope left below o2_lim, the debt; the oxygen of a REEF3D field at each fish; the school moving to
-#     the better water (patch 0047); a series of REEF3D fields in time (patch 0049)
+#     the better water (patch 0047); a series of REEF3D fields in time (patch 0049); the oxygen in time blocks (patch 0053)
 #   python3 fish_physiology_check.py        exit 1 on a failure
 # Architect: Hans Bihs
 import math, os, sys
@@ -210,6 +210,26 @@ with tempfile.TemporaryDirectory() as d:
 check(np.allclose(got, [(0.1, 1.0), (0.2, 0.75), (0.1, 0.7), (-0.1, 0.9)], atol=1e-6),
       "a series of fields: u and O2 at t 0 / 50 / 150 / 400 s: %s (linear between the outputs, a reversal held)" %
       " / ".join("%.2f, %.2f" % g for g in got))
+
+# 11. the oxygen of moving fish in time blocks (patch 0053, "oxygen_every"): a block per window at its middle, the time
+# of the REEF3D run (the flow's t0 added); the blocks' mean the uptake over the windows; "copies" doubles each block
+with tempfile.TemporaryDirectory() as d:
+    fp, fo = os.path.join(d, "f.dat"), os.path.join(d, "o.dat")
+    c = dict(base, T=60.0, flow={"type": "uniform", "u": [0.1, 0.0, 0.0]},
+             forces={"file": fp, "oxygen": fo, "t0": 0.0, "t1": 60.0, "rep": 10.0, "every": 5, "oxygen_every": 20.0,
+                     "copies": [[0.0, 18.0]]})
+    fish, rows = f3.run(c)
+    Ro = np.array(rows)
+    tb, mb = [], []
+    for line in open(fo):
+        if line.startswith("time"):
+            tb.append(float(line.split()[1])); mb.append(0.0)
+        elif line.strip() and not line.startswith("#"):
+            mb[-1] += float(line.split()[3])
+    me = [Ro[(Ro[:, 0] > w * 20.0) & (Ro[:, 0] <= (w + 1) * 20.0), 13].mean() * 2.5 * len(fish) * 10.0 * 2 * 1.0e-6 / 3600.0 for w in range(3)]
+check(tb == [10.0, 30.0, 50.0] and all(abs(a / b - 1.0) < 0.05 for a, b in zip(mb, me)),
+      "the oxygen in time blocks: at %s s, %s kg/s against %s from MO2 (twice: one copy)" %
+      (tb, " / ".join("%.4g" % v for v in mb), " / ".join("%.4g" % v for v in me)))
 
 print("%d passed, %d failed" % (npass, nfail))
 sys.exit(1 if nfail else 0)

@@ -254,13 +254,30 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             {
                 run.out_dt = it.get("dt", 0.0);
                 if(it.has("file")) run.out_file = it.word("file");
+                run.out_model_time = it.has("model_time");
                 const int io = it.find("only");
                 if(io >= 0)
                 {
-                    for(int i=io+1; i<(int)it.t.size() && it.t[i]!="dt" && it.t[i]!="file"; ++i)
+                    for(int i=io+1; i<(int)it.t.size() && it.t[i]!="dt" && it.t[i]!="file" && it.t[i]!="model_time"; ++i)
                         run.out_only.push_back(it.t[i]);
                     if(run.out_only.empty()) it.fail("only needs at least one column prefix");
                 }
+            }
+        }
+        else if(k=="statistics")
+        {
+            if(it.t.size() < 2 || it.t[1]=="from" || it.t[1]=="every" || it.t[1]=="only")
+                it.fail("statistics <file> [from <t>] [every <s>] [only <prefix or pattern> ...]");
+            run.stats_file = it.t[1];
+            run.stats_from = it.get("from", std::nan(""));
+            run.stats_every = it.get("every", run.stats_every);
+            if(run.stats_every <= 0.0) it.fail("statistics: every must be > 0");
+            const int io = it.find("only");
+            if(io >= 0)
+            {
+                for(int i=io+1; i<(int)it.t.size() && it.t[i]!="from" && it.t[i]!="every"; ++i)
+                    run.stats_only.push_back(it.t[i]);
+                if(run.stats_only.empty()) it.fail("only needs at least one column prefix or pattern");
             }
         }
         else if(k=="static")
@@ -2274,7 +2291,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(it.has("origin")) fluid_origin = it.need_vec("origin");
             if(it.has("record")) fluid_record = it.word("record");
         }
-        else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="waves" && k!="body" && k!="joint"
+        else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="statistics" && k!="waves" && k!="body" && k!="joint"
                 && k!="section" && k!="member" && k!="point_mass" && k!="static" && k!="modes"
                 && k!="superelement" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
                 && k!="point" && k!="line_type" && k!="bathymetry" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake")
@@ -2303,6 +2320,56 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         for(int k=0; k<(int)fluid_bodies.size(); ++k)
             if(fluid_bodies[k].added_mass.any())
                 fluid->set_artificial_added_mass(k, fluid_bodies[k].added_mass.asDiagonal());
+    }
+
+    // the output in the time of the fluid (excitation fluid): the bodies follow the fluid by one lag; when nothing else
+    // takes the waves or the fluid, the model lag seconds late is the model in time, shifted
+    if(std::isnan(run.stats_from))
+        run.stats_from = run.t_start;
+    run.out_shift = 0.0;
+    {
+        std::vector<hydro_load*> fe;
+        std::string why;
+        for(const auto &l : m.load_list)
+        {
+            if(auto *h = dynamic_cast<hydro_load*>(l.get()))
+            {
+                if(h->fluid()) fe.push_back(h);
+                else if(why.empty()) why = "hydro " + h->name() + " takes the waves of CORAL's time";
+            }
+            else if(!dynamic_cast<const spring_damper*>(l.get()) && !dynamic_cast<const gravity_load*>(l.get()) && why.empty())
+                why = "load " + l->name() + " is not a hydro load with excitation fluid, a spring or gravity";
+        }
+        if(!fe.empty())
+        {
+            bool same = true, autolag = true;
+            for(const hydro_load *h : fe)
+            {
+                same = same && std::fabs(h->fluid()->lag() - fe[0]->fluid()->lag()) < 1.0e-12;
+                autolag = autolag && std::find(fluid_exc_auto.begin(), fluid_exc_auto.end(), h) != fluid_exc_auto.end();
+            }
+            if(!same && why.empty()) why = "the hydro loads with excitation fluid have different lags";
+            if(run.out_model_time) why = "output ... model_time";
+            if(why.empty())
+            {
+                double lag = fe[0]->fluid()->lag();
+                if(autolag)
+                {
+                    // rounded up to a multiple of the output interval (or the step): the lines of the output at round times
+                    const double q = run.out_dt > 0.0 && std::fabs(run.out_dt/run.dt - std::round(run.out_dt/run.dt)) < 1.0e-9
+                                     ? run.out_dt : run.dt;
+                    lag = std::ceil(lag/q - 1.0e-9)*q;
+                    for(hydro_load *h : fe)
+                        h->set_fluid_lag(lag);
+                }
+                run.out_shift = lag;
+                std::cout << "CORAL: the output in the time of the fluid: t = CORAL's time - " << lag
+                          << " s (the bodies follow the sampled waves by that lag)" << std::endl;
+            }
+            else
+                std::cout << "CORAL: the output in CORAL's time (the bodies follow the fluid by their lag; not shifted: "
+                          << why << ")" << std::endl;
+        }
     }
 
     // initial displacements (the joints, the reference positions of the loads and the line attachments

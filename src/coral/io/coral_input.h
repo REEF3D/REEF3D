@@ -28,8 +28,16 @@ Architect: Hans Bihs
 //   gravity <gx> <gy> <gz>                        default 0 0 -9.81 (gravity on all bodies)
 //   rho <rho>                                     water density for Morison and mooring (1025)
 //   time dt <h> end <t> [start <t0>] [rho_inf <r>] [tol <tol>] [full_newton]
-//   output dt <h> [file <name>] [only <prefix> ...]   (only: the columns whose names start with one of the prefixes; a
-//        prefix with * or ? is a pattern for the whole name instead, e.g. only *_tension b*_z: many bodies)
+//   output dt <h> [file <name>] [only <prefix> ...] [model_time]   (only: the columns whose names start with one of the
+//        prefixes; a prefix with * or ? is a pattern for the whole name instead, e.g. only *_tension b*_z: many bodies)
+//        With excitation fluid the bodies follow the fluid by a lag; when all hydro loads with it share one lag and no
+//        other load takes the waves or the fluid (only hydro loads with excitation fluid, springs and gravity), the
+//        output is in the time of the fluid: t = CORAL's time - lag, from the start on (the common lag rounded up to a
+//        multiple of the output interval, or of the step); model_time: CORAL's own time
+//   statistics <file> [from <t>] [every <s>] [only <prefix> ...]
+//        per column (all, or those of only, as for output): number of samples, mean, standard deviation, min and max and
+//        their first times, sampled every step from t = from (the start; in the time of the output), angles unwrapped;
+//        written anew every s (60) of simulated time and at the end; kept in checkpoints
 //   body <name> mass <m> [inertia <Ixx Iyy Izz> [<Ixy Ixz Iyz>]] [cog <x y z>] [rpy <r p y>]
 //        [velocity <vx vy vz>] [omega <wx wy wz>] [offset <dx dy dz>]
 //        (inertia about the CoG, body axes; the joints and loads are set up in the configuration given by
@@ -461,6 +469,12 @@ namespace coral
         double out_dt = 0.0;          // 0: every step
         std::string out_file = "coral_results.dat";
         std::vector<std::string> out_only;    // output ... only: column name prefixes (empty: all)
+        bool out_model_time = false;  // output ... model_time: no shift to the time of the fluid
+        double out_shift = 0.0;       // the time of the fluid = CORAL's time - out_shift (excitation fluid; set by read)
+        std::string stats_file;       // statistics <file> (empty: none)
+        double stats_from = 0.0;      // statistics ... from <t> (in the time of the output)
+        double stats_every = 60.0;    // statistics ... every <s>: the file written anew
+        std::vector<std::string> stats_only;
         double vtp_dt = -1.0;         // < 0: no VTP output of the structure
         bool static_ini = false;      // static equilibrium before the time integration
         int modes = 0;                // number of modes of the linear analysis (0: none)

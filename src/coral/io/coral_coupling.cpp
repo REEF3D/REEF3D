@@ -72,6 +72,8 @@ coupling::~coupling()
 {
     if(out_)
         out_->close();
+    if(stats_ && out_on_)
+        stats_->write();
 }
 
 void coupling::jrec(int tag, const std::vector<double> &v)
@@ -132,9 +134,20 @@ void coupling::ini(double t0, const std::string &dir)
     if(out_on_)
     {
         out_ = std::make_unique<time_series>();
-        out_->open(dir + "/" + file_name(c_.run.out_file), c_.m, restart_, c_.run.out_only);
+        if(!restart_)
+            out_t0_ = t_;
+        out_->open(dir + "/" + file_name(c_.run.out_file), c_.m, restart_, c_.run.out_only, c_.run.out_shift, out_t0_);
         if(!restart_)
         out_->write(c_.m, t_);
+    }
+    if(!c_.run.stats_file.empty())
+    {
+        // every rank keeps the sums (the same model), rank 0 writes them
+        stats_ = std::make_unique<channel_statistics>();
+        stats_->interval = c_.run.stats_every;
+        stats_->open(dir + "/" + file_name(c_.run.stats_file), c_.m, c_.run.stats_only, c_.run.stats_from, c_.run.out_shift);
+        if(!restart_)
+            stats_->sample(c_.m, t_);
     }
     next_out_ = t_ + c_.run.out_dt;
 }
@@ -223,6 +236,15 @@ void coupling::advance_to(double t1)
         }
         ++nstep_;
         track_.record(c_.m, t + h);
+        if(stats_)
+        {
+            stats_->sample(c_.m, t + h);
+            if(stats_->due(t + h))
+            {
+                if(out_on_) stats_->write();
+                stats_->written(t + h);
+            }
+        }
         if(out_ && (c_.run.out_dt <= 0.0 || t + h >= next_out_ - 1.0e-9*h))
         {
             out_->write(c_.m, t + h);
@@ -730,6 +752,8 @@ void coupling::flush()
 {
     if(out_)
         out_->flush();
+    if(stats_ && out_on_)
+        stats_->write();
     if(jout_.is_open())
         jout_.flush();
 }
@@ -737,7 +761,7 @@ void coupling::flush()
 void coupling::save_state(std::vector<double> &v) const
 {
     state_out o{v};
-    o.d(1.0);       // version
+    o.d(2.0);       // version
     for(double x : {t_, next_out_, t_commit_, t_load_})
         o.d(x);
     o.i(nstep_);
@@ -751,6 +775,12 @@ void coupling::save_state(std::vector<double> &v) const
     o.b(c_.fluid_kin != nullptr);
     if(c_.fluid_kin)
         c_.fluid_kin->save_state(v);
+    // version 2: the start of the output and the statistics
+    state_out o2{v};
+    o2.d(out_t0_);
+    o2.b(stats_ != nullptr);
+    if(stats_)
+        stats_->save_state(v);
 }
 
 bool coupling::load_state(const std::vector<double> &v)
@@ -758,7 +788,7 @@ bool coupling::load_state(const std::vector<double> &v)
     state_in in{v};
     double version = 0.0;
     in.d(version);
-    if(!in.ok || int(version) != 1)
+    if(!in.ok || (int(version) != 1 && int(version) != 2))
         return false;
     in.d(t_); in.d(next_out_); in.d(t_commit_); in.d(t_load_);
     in.i(nstep_);
@@ -779,6 +809,21 @@ bool coupling::load_state(const std::vector<double> &v)
     k = in2.k;
     if(kin && !c_.fluid_kin->load_state(v, k))
         return false;
+    if(int(version) >= 2)
+    {
+        state_in in3{v, k};
+        bool st = false;
+        in3.d(out_t0_);
+        in3.b(st);
+        if(!in3.ok)
+            return false;
+        k = in3.k;
+        if(out_)
+            out_->set_start(out_t0_);
+        // the statistics of the checkpoint (a checkpoint without them: they start again here)
+        if(st && stats_ && !stats_->load_state(v, k))
+            return false;
+    }
     return true;
 }
 
