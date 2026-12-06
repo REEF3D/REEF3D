@@ -24,6 +24,8 @@
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_radiation.h"
 #include"coral/hydro/coral_hydro_load.h"
+#include"coral/hydro/coral_float_point.h"
+#include"coral/structure/coral_spring.h"
 #include"coral/hydro/coral_morison.h"
 #include"coral/hydro/coral_body_drag.h"
 #include"coral/io/coral_input.h"
@@ -801,6 +803,125 @@ static void test_fluid_excitation()
     }
 }
 
+// the buoyancy at the centre of buoyancy: a hull with its CoG above the CoB but the reference point elsewhere floats
+// level (gravity and buoyancy balance at rest); without a known CoB (WAMIT) the buoyancy stays at the reference point
+static void test_buoyancy_cob()
+{
+    std::cout<<"buoyancy at the centre of buoyancy"<<std::endl;
+    auto make = [&](bool cob, Vec3 &M)
+    {
+        auto db = std::make_shared<hydro_db>();
+        db->resize(1, 2, 1); db->rho = rho; db->g = grav; db->w = {0.5, 1.0};
+        db->body[0].ref = Vec3(0.0, 0.0, 0.0);
+        db->body[0].volume = 9.31;
+        db->body[0].cob = Vec3(-0.638, 0.05, -0.234);
+        db->body[0].has_cob = cob;
+        db->C(2,2) = 2.2e5; db->C(3,3) = 1.0e5; db->C(4,4) = 1.4e6;
+        db->write("/tmp/coral_cob.chd");
+        hydro_db rd;
+        rd.read("/tmp/coral_cob.chd");
+        model m;
+        rigid_body b; b.mass = rho*9.31; b.inertia = Vec3(1e4, 6e4, 6e4).asDiagonal(); b.x = Vec3(-0.638, 0.05, 0.25);
+        m.add_body(b);
+        m.gravity = Vec3(0.0, 0.0, -grav);
+        m.add_load(std::make_unique<gravity_load>());
+        hydro_settings s; s.radiation = false; s.excitation = false;
+        m.add_load(std::make_unique<hydro_load>(m, std::make_shared<hydro_db>(rd), std::vector<int>{0}, nullptr, s));
+        VecX f = VecX::Zero(6);
+        m.forces(0.0, f);
+        M = f.segment<3>(3);
+        return rd.body[0].has_cob == cob;
+    };
+    Vec3 M1, M0;
+    const bool r1 = make(true, M1), r0 = make(false, M0);
+    const double B = rho*grav*9.31;
+    check(r1 && r0 && M1.norm() < 1e-9*B && std::fabs(M0(1) - (-0.638)*B) < 1e-6*B && std::fabs(M0(0) + 0.05*B) < 1e-6*B,
+          fmt("CoG over the CoB, reference point 0.64 m away: moment at rest %.1e N m with the CoB (file: kept), ", M1.norm())
+          + fmt("%.0f N m without it (buoyancy at the reference point)", M0.norm()));
+}
+
+// a spring end on the water surface (float): it follows the elevation lag seconds late, exactly or like a
+// critically damped oscillator (follow T); through a checkpoint; with excitation fluid the same lag as the bodies
+static void test_float_point()
+{
+    std::cout<<"spring end on the water surface (float)"<<std::endl;
+    const double Tw = 4.0, a = 0.2, w = 2.0*M_PI/Tw;
+    auto wf = std::make_shared<wave_field>(5.0, grav);
+    wf->add_regular(2.0*a, Tw, 30.0*M_PI/180.0, 0.4);
+    const double x = 3.0, y = -2.0;
+    model m0;
+    // exactly, 1.5 s late
+    float_point f(wf, x, y, 0.5, 0.0, 0.05, "f");
+    f.set_lag(1.5);
+    f.initialize(m0, 0.0);
+    double e1 = 0.0;
+    Vec3 p, v;
+    for(double t = 0.0; t <= 30.0; t += 0.0137)
+    {
+        f.at(t, p, v);
+        const double ref = 0.5 + (t >= 1.5 ? wf->elevation(x, y, t - 1.5) : 0.0);
+        if(t > 1.6) e1 = std::max(e1, std::fabs(p(2) - ref));
+        f.commit(m0, t, 0.0137);
+    }
+    // the checkpoint: the same values after save / load
+    std::vector<double> st;
+    f.save_state(st);
+    float_point g(wf, x, y, 0.5, 0.0, 0.05, "g");
+    size_t k = 0;
+    const bool lk = g.load_state(st, k) && k == st.size();
+    double e2 = 0.0;
+    for(double t = 30.01; t <= 40.0; t += 0.0137)
+    {
+        Vec3 p1, v1, p2, v2;
+        f.at(t, p1, v1); g.at(t, p2, v2);
+        e2 = std::max(e2, (p1 - p2).norm() + (v1 - v2).norm());
+    }
+    // follow T = Tw: amplitude 1/(1 + (w/w0)^2) = 1/2 of the wave's (critically damped)
+    float_point h(wf, x, y, 0.0, Tw, 0.05, "h");
+    h.set_lag(0.05);
+    h.initialize(m0, 0.0);
+    double zmax = 0.0, zmin = 0.0;
+    for(double t = 0.0; t <= 80.0; t += 0.05)
+    {
+        h.at(t, p, v);
+        if(t > 50.0) {zmax = std::max(zmax, p(2)); zmin = std::min(zmin, p(2));}
+        h.commit(m0, t, 0.05);
+    }
+    const double ratio = 0.5*(zmax - zmin)/a;
+    (void)w;
+    // in a model: a spring from a fixed body to a float end; with excitation fluid the float has the bodies' lag
+    coral_case c;
+    c.read_string("rho 1025\ngravity 0 0 -9.81\nwaves depth 5\nwaves regular H 0.4 T 4 direction 40\ntime dt 0.05 end 1\n"
+                  "output dt 0.5\nbody a mass 1000 cog 0 0 0\nbody q mass 1000 cog 20 0 0\n"
+                  "hydro ha file /tmp/coral_fluid_lag.chd at 0 0 0 bodies a no_radiation excitation fluid kernel_wmax 3.5\n"
+                  "spring s a a 0 0 -2 b ground 0 0 0.5 k 1e5 L0 2.5 float\n"
+                  "spring s2 a q 20 0 -2 b ground 20 0 0.5 k 1e5 L0 2.5 float follow 2\n", ".");
+    const float_point *fa = nullptr; const spring_damper *sa = nullptr;
+    for(const auto &l : c.m.load_list)
+    {
+        if(auto q = dynamic_cast<const float_point*>(l.get())) if(!fa) fa = q;
+        if(auto q = dynamic_cast<const spring_damper*>(l.get())) if(!sa) sa = q;
+    }
+    double e3 = 1.0;
+    if(fa && sa)
+    {
+        e3 = 0.0;
+        const double lag = fa->lag();
+        for(double t = 20.0; t <= 30.0; t += 0.05)
+        {
+            Vec3 q, u;
+            fa->at(t, q, u);
+            e3 = std::max(e3, std::fabs(sa->length(c.m, t) - (2.5 + c.waves->elevation(0.0, 0.0, t - lag))));
+        }
+    }
+    check(e1 < 2e-3*a && lk && e2 < 1e-14 && std::fabs(ratio - 0.5) < 0.01 && fa && std::fabs(fa->lag() - c.run.out_shift) < 1e-12
+          && c.run.out_shift > 1.0 && e3 < 2e-3*a,
+          fmt("exactly, 1.5 s late: %.1e of the amplitude; through a checkpoint %.0e; follow T = the wave period: amplitude ratio %.3f (1/2); ",
+              e1/a, e2, ratio)
+          + fmt("in a model: the bodies' lag %.2f s, the spring length = 2.5 m + the elevation then (%.1e of the amplitude)",
+                fa ? fa->lag() : -1.0, e3/a));
+}
+
 int main()
 {
     test_waves();
@@ -808,6 +929,8 @@ int main()
     test_db_files();
     test_db_phase();
     test_fluid_excitation();
+    test_buoyancy_cob();
+    test_float_point();
     test_rao(false);
     test_rao(true);
     test_decay();
