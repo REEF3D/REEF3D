@@ -631,51 +631,67 @@ void sflow_device::pull(lexer *p,fdm2D *b,bool pre)
     be->sync(fail);
     twait+=now()-t0;
 
-    const unsigned char *wet=(const unsigned char*)(base+off[SFA_WET0+wc]);
-    const unsigned char *wetp=(const unsigned char*)(base+off[SFA_WET0+1-wc]);
-
     for(int i=0;i<nx;++i)
     for(int j=0;j<ny;++j)
+    pull_cell(p,b,i,j,pre);
+}
+
+//  The fields of the cells i0..i1, j0..j1 only (clipped to the grid), as pull gives them after a step: for outputs
+//  that read a few cells every step (wave gauges).  The device memory is the one of the host (shared), so this costs
+//  the cells it reads; the device has been waited for by the time step of the step.
+void sflow_device::pull_box(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1)
+{
+    const double t0=now();
+    be->sync(fail);
+    twait+=now()-t0;
+
+    for(int i=std::max(i0,0);i<=std::min(i1,nx-1);++i)
+    for(int j=std::max(j0,0);j<=std::min(j1,ny-1);++j)
+    pull_cell(p,b,i,j,false);
+}
+
+void sflow_device::pull_cell(lexer *p,fdm2D *b,int i,int j,bool pre)
+{
+    const unsigned char *wet=(const unsigned char*)(base+off[SFA_WET0+wc]);
+    const unsigned char *wetp=(const unsigned char*)(base+off[SFA_WET0+1-wc]);
+    const long q=(long)(i+3)*nj + j+3;
+    const double d=b->depth.V[q];
+    const int w=(si && pre) ? wetp[q] : wet[q];
+
+    //  the water depth as the device holds it (the kernels: sfl_wl), so that the film of a cell is A 244 to the
+    //  last digit here too; in single precision it differs from eta + depth by the rounding of the depth
+    //  (3e-8 of it).  The level of a dry cell is its bed plus the film
+    double eta=get(SFA_ETA0+le,q) + get(SFA_EL0+le,q);
+    double wl=std::max((get(SFA_ETA0+le,q) + get(SFA_DEP,q)) + get(SFA_EL0+le,q),0.0);
+
+    //  the semi-implicit step keeps the water of a cell that dries; the fields of the CPU step show the film
+    //  there (the wetting and drying sweep after the step: sflow_eta::wetdry)
+    if(si && !pre)
     {
-        const long q=(long)(i+3)*nj + j+3;
-        const double d=b->depth.V[q];
-        const int w=(si && pre) ? wetp[q] : wet[q];
+        const int wp=wetp[q];
+        const double lim=P.wdc + P.eps;
+        const bool dried=(P.a243==2) ? (wp==1 && wl<=lim) : (P.a243==1 ? wl<lim : wl<P.wdc);
 
-        //  the water depth as the device holds it (the kernels: sfl_wl), so that the film of a cell is A 244 to the
-        //  last digit here too; in single precision it differs from eta + depth by the rounding of the depth
-        //  (3e-8 of it).  The level of a dry cell is its bed plus the film
-        double eta=get(SFA_ETA0+le,q) + get(SFA_EL0+le,q);
-        double wl=std::max((get(SFA_ETA0+le,q) + get(SFA_DEP,q)) + get(SFA_EL0+le,q),0.0);
-
-        //  the semi-implicit step keeps the water of a cell that dries; the fields of the CPU step show the film
-        //  there (the wetting and drying sweep after the step: sflow_eta::wetdry)
-        if(si && !pre)
-        {
-            const int wp=wetp[q];
-            const double lim=P.wdc + P.eps;
-            const bool dried=(P.a243==2) ? (wp==1 && wl<=lim) : (P.a243==1 ? wl<lim : wl<P.wdc);
-
-            if(dried)
-            wl=P.wdc;
-        }
-
-        if(w==0)
-        eta=wl - d;
-
-        b->eta.V[q]=eta;
-        b->WL.V[q]=wl;
-        b->hp.V[q]=wl;
-        //  semi-implicit step: a cell the sweep after the step dried has no momentum
-        const double mk=(si && !pre && w==0) ? 0.0 : 1.0;
-
-        b->UH.V[q]=mk*get(SFA_UH0,q);
-        b->VH.V[q]=mk*get(SFA_VH0,q);
-        b->WH.V[q]=0.0;
-        b->U.V[q]=mk*get(SFA_U,q);
-        b->V.V[q]=mk*get(SFA_V,q);
-        b->W.V[q]=0.0;
-        if(!pre)
-        p->wet_n[q]=p->wet[q];
-        p->wet[q]=w;
+        if(dried)
+        wl=P.wdc;
     }
+
+    if(w==0)
+    eta=wl - d;
+
+    b->eta.V[q]=eta;
+    b->WL.V[q]=wl;
+    b->hp.V[q]=wl;
+    //  semi-implicit step: a cell the sweep after the step dried has no momentum
+    const double mk=(si && !pre && w==0) ? 0.0 : 1.0;
+
+    b->UH.V[q]=mk*get(SFA_UH0,q);
+    b->VH.V[q]=mk*get(SFA_VH0,q);
+    b->WH.V[q]=0.0;
+    b->U.V[q]=mk*get(SFA_U,q);
+    b->V.V[q]=mk*get(SFA_V,q);
+    b->W.V[q]=0.0;
+    if(!pre)
+    p->wet_n[q]=p->wet[q];
+    p->wet[q]=w;
 }

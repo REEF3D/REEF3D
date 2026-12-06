@@ -78,8 +78,8 @@ bool sflow_f::device_fields_due(lexer *p, regression_dump &rdump)
     if(p->count>=p->N45 || p->simtime>=p->N41)
     return true;
 
-    // maxima of the run, gauges, significant wave height: every step
-    if(sflow_print_max::active(p) || p->P51>0 || p->P110==1)
+    // maxima of the run, significant wave height: every step (the wave gauges P 51 read their cells: device_gauges)
+    if(sflow_print_max::active(p) || p->P110==1)
     return true;
 
     if(p->P181>0 && p->P10>0 && p->P182<0.0 && p->count%p->P181==0)
@@ -105,6 +105,41 @@ bool sflow_f::device_fields_due(lexer *p, regression_dump &rdump)
 
 // the state of the device in fdm2D: the cells from the device, then the ghost cells and the diagnostics the
 // CPU step leaves behind (sflow_eta::wetdry, sflow_momentum_func::velcalc)
+// The wave gauges (P 51) are written every step from the level around each gauge (sflow_print_wsf: bilinear between
+// the cell centres). In a step without the fields of the host only those cells come from the device, which shares
+// its memory with the host: the device keeps going, the gauge files are the same.
+void sflow_f::device_gauges(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(p->P51<=0 || device_pulled==p->count)
+    return;
+
+    bool edge = false;
+
+    for(int n=0; n<p->P51; ++n)
+    {
+    const int ic = p->posc_i(p->P51_x[n]);
+    const int jc = p->posc_j(p->P51_y[n]);
+
+        if(ic<0 || ic>=p->knox || jc<0 || jc>=p->knoy)
+        continue;
+
+    pdev->pull_box(p,b,ic-2,ic+2,jc-2,jc+2);
+
+        if(ic<2 || ic>=p->knox-2 || jc<2 || jc>=p->knoy-2)
+        edge = true;
+    }
+
+    // the ghost cells of the level, only for a gauge next to an edge of the grid (they take a pass over the grid)
+    if(edge)
+    {
+    const int gcval_eta = 50 + p->F50;
+
+    pgc->gcsl_start4Vint(p,p->wet,50);
+    pflow->waterlevel2D(p,b,pgc,b->eta);
+    pgc->gcsl_start4(p,b->eta,gcval_eta);
+    }
+}
+
 void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     if(device_pulled==p->count)
@@ -205,6 +240,8 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     // the fields for the host when it reads them
     if(!good || p->umax>p->N61 || p->vmax>p->N61 || device_fields_due(p,rdump))
     device_pull(p,b,pgc);
+    else
+    device_gauges(p,b,pgc);
 
     // printer
     double printstart=pgc->timer();

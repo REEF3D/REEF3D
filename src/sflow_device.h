@@ -199,6 +199,7 @@ public:
     //  pre (semi-implicit step): the state before the wetting and drying sweep after the step, from which the CPU
     //  step takes the staggered diagnostics (sflow_momentum_SI::cell_update)
     void pull(lexer*,fdm2D*,bool pre=false);
+    void pull_box(lexer*,fdm2D*,int i0,int i1,int j0,int j1);     // the fields of a box of cells only (wave gauges)
 
     //  seconds: the device busy, the host waiting in timestep() and pull()
     double busy_time() const;
@@ -228,6 +229,7 @@ private:
     void launch(int k,const int *a,int na);
     void launch(int k,const int *a,int na,int gx,int gy);
     void si_ini(lexer*,fdm2D*);
+    void pull_cell(lexer*,fdm2D*,int i,int j,bool pre);
     void si_push(lexer*,fdm2D*);
     void si_level(int l);
     void si_half(int l,int col);

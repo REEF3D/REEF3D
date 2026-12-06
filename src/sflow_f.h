@@ -99,6 +99,7 @@ private:
     void device_step(lexer*, fdm2D*, ghostcell*, regression_dump&);
     bool device_fields_due(lexer*, regression_dump&);
     void device_pull(lexer*, fdm2D*, ghostcell*);
+    void device_gauges(lexer*, fdm2D*, ghostcell*);     // the cells around the wave gauges (P 51) in a step without device_pull
     void device_edges(lexer*, fdm2D*, ghostcell*);
     void device_end(lexer*);
     sflow_device *pdev = nullptr;
