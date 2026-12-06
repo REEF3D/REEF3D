@@ -256,8 +256,14 @@ SFL_INL void sis_cell_a(const sfl_par P, int j, int i,
     const sfr js = (j>0 && sis_dwall(P,q,q-1,1,dwc,wet)==0) ? sfl_abs(sfl_wl(eta[q-1],el[q-1],dep[q-1]) - h) : 0.0f;
     const sfr dxm = 1.0f/sfl_max(rdx[i+3],rdy[j+3]);
     const sfr mm = uh[q]*uh[q] + vh[q]*vh[q];
+    //  the Courant number of the shortest wave (2 dx) at most 1, with the phase speed of the model (non-hydrostatic:
+    //  kh = pi h/dx); A 220 3: that of the long wave at most 0.7 (sflow_momentum_SI::ho_begin)
+    const sfr pi = sfr(3.14159274101257324f) - sfr(8.742278e-8f);     //  pi in float and (to 4e-15) in double
+    const sfr kh = pi*h/dxm;
+    const sfr dk = P.nh!=0 ? (1.0f + P.bdisp*kh*kh)/(1.0f + (P.bdisp + 1.0f/3.0f)*kh*kh) : 1.0f;
+    const int fc = (sfl_sqrt(P.g*h*dk)*P.dt<=dxm && !(P.nh!=0 && P.bdisp>0.0f && sfl_sqrt(P.g*h)*P.dt>0.7f*dxm)) ? 1 : 0;
     const int f = (w==1 && h>10.0f*P.a244 && mm<0.25f*P.g*h*h*h && sfl_max(je,jw)<h/10.0f
-                   && sfl_sqrt(P.g*h)*P.dt<=dxm && sfl_max(jn,js)<h/10.0f) ? 1 : 0;
+                   && fc==1 && sfl_max(jn,js)<h/10.0f) ? 1 : 0;
 
     hoc[q] = sfl_u8((P.hox!=0 || P.hoy!=0) ? f : 0);
 
