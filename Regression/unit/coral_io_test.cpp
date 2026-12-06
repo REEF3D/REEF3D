@@ -547,6 +547,26 @@ static void test_output_only()
           "output only a_ sp_: t, the 12 columns of body a and the spring's channels; header and values agree");
 }
 
+// output ... only with patterns: * and ? against the whole name (many bodies: one channel of each)
+static void test_output_pattern()
+{
+    std::cout<<"output only with patterns"<<std::endl;
+    coral_case c;
+    c.read_string("time dt 0.05 end 1\noutput dt 0.1 file /tmp/coral_only2.dat only *_tension b?_z a_x\n"
+                  "body a mass 1 cog 0 0 0\nbody b1 mass 1 cog 1 0 0\nbody b2 mass 1 cog 2 0 0\nbody b10 mass 1 cog 3 0 0\n"
+                  "spring s1 a a 0 0 0 b b1 1 0 0 k 10\nspring s2 a b1 1 0 0 b b2 2 0 0 k 10\n", ".");
+    time_series ts;
+    ts.open("/tmp/coral_only2.dat", c.m, false, c.run.out_only);
+    const std::vector<std::string> &got = ts.columns();
+    std::string all;
+    for(const auto &n : got) all += n + " ";
+    // a_x a prefix (a_x only here); b?_z: b1_z and b2_z, not b10_z; *_tension: both springs
+    const bool ok = got.size()==6 && got[0]=="t" && got[1]=="a_x" && got[2]=="b1_z" && got[3]=="b2_z"
+                    && got[4]=="s1_tension" && got[5]=="s2_tension";
+    check(ok, "output only *_tension b?_z a_x: " + all);
+    ts.close();
+}
+
 int main()
 {
     test_full_model();
@@ -558,6 +578,7 @@ int main()
     test_mooring_points();
     test_mooring_sections();
     test_bathymetry_input();
+    test_output_pattern();
     test_initial_pose();
     test_output_only();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;

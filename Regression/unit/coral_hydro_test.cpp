@@ -706,6 +706,48 @@ static void test_fluid_excitation()
     check(er < 0.02 && es < 0.03 && et < 0.02 && hr < 0.02 && ht > 0.3,
           fmt("five channels (lag %.2f s): regular %.3f, cos^2 sea %.3f, standing wave %.3f; one heading: regular %.3f", lag, er, es, et)
           + fmt(", standing wave %.2f (largest rms error / rms over the DOFs)", ht));
+
+    // a longer lag: the same force later; a shorter one than tau_c + dt is refused
+    {
+        hydro_load f1(mo, db, {0}, reg, hs), f2(mo, db, {0}, reg, hs);
+        fluid_excitation_settings fs; fs.w_max = 3.5;
+        f1.use_fluid_excitation(reg, fs); f2.use_fluid_excitation(reg, fs);
+        const double l0 = f1.fluid()->lag();
+        f2.set_fluid_lag(l0 + 1.3);
+        f1.initialize(mo, 0.0); f2.initialize(mo, 0.0);
+        double e = 0.0, nrm = 0.0;
+        for(double t = 25.0; t <= 40.0; t += 0.037)
+        {
+            const VecX a1 = f1.excitation_force(t - 1.3), a2 = f2.excitation_force(t);
+            e = std::max(e, (a2 - a1).cwiseAbs().maxCoeff()); nrm = std::max(nrm, a1.cwiseAbs().maxCoeff());
+        }
+        bool refused = false;
+        try {f2.set_fluid_lag(0.5*l0);} catch(const std::exception&) {refused = true;}
+        check(e <= 1e-9*nrm && refused, fmt("set_fluid_lag: lag + 1.3 s gives the force 1.3 s later (difference %.1e), ", e/nrm)
+              + "a lag below tau_c + dt is refused");
+    }
+    // several hydro lines with excitation fluid and no lag: all take the largest; a lag of its own stays
+    {
+        db->body[0].name = "hull";
+        db->write("/tmp/coral_fluid_lag.chd");
+        coral_case c;
+        c.read_string("rho 1025\ngravity 0 0 -9.81\nwaves depth 5\nwaves regular H 0.4 T 4 direction 40\ntime dt 0.05 end 1\n"
+                      "body a mass 1000 cog 0 0 0\nbody b mass 1000 cog 20 0 0\nbody c mass 1000 cog 40 0 0\n"
+                      "hydro ha file /tmp/coral_fluid_lag.chd at 0 0 0 bodies a no_radiation excitation fluid kernel_wmax 3.5\n"
+                      "hydro hb file /tmp/coral_fluid_lag.chd at 20 0 0 bodies b no_radiation excitation fluid kernel_wmax 1.5\n"
+                      "hydro hc file /tmp/coral_fluid_lag.chd at 40 0 0 bodies c no_radiation excitation fluid kernel_wmax 3.5 lag 20\n", ".");
+        std::vector<const hydro_load*> h;
+        for(const auto &l : c.m.load_list)
+            if(auto p = dynamic_cast<const hydro_load*>(l.get())) h.push_back(p);
+        hydro_load own(mo, db, {0}, reg, hs);
+        fluid_excitation_settings fs; fs.w_max = 1.5; own.use_fluid_excitation(reg, fs);
+        fs.w_max = 3.5; hydro_load own2(mo, db, {0}, reg, hs); own2.use_fluid_excitation(reg, fs);
+        const double la = own2.fluid()->lag(), lb = own.fluid()->lag();
+        check(h.size()==3 && std::fabs(h[0]->fluid()->lag() - std::max(la, lb)) < 1e-12
+              && std::fabs(h[1]->fluid()->lag() - std::max(la, lb)) < 1e-12 && std::fabs(h[2]->fluid()->lag() - 20.0) < 1e-12
+              && std::fabs(la - lb) > 0.1,
+              fmt("common lag: own lags %.2f and %.2f s, both run with %.2f s; lag 20 stays", la, lb, h.size()==3 ? h[0]->fluid()->lag() : -1.0));
+    }
 }
 
 int main()
