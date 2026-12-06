@@ -108,6 +108,9 @@ public:
     // the face discharges of the checkpoint; the time levels (nh_levels), the W tendency, U^{n-1} and the initial guess
     // of the coupled solve hold the step before (a checkpoint written after the first step)
     void ckpt_restored() override { qini = true;  nh_first = false;  nh_x0 = nh;  ho_eo = true; }
+    // SFLOW on a device (A 270, sflow_device_si.cpp): the open boundaries of a step, set here from the cells along
+    // the edges with bc_setup and handed to the device (sflow_momentum_SI_device.cpp)
+    void device_edges(lexer*, fdm2D*, ghostcell*, sflow_device*) override;
     void water_column(lexer*, fdm2D*) override;      // REEF3D::HYDRO losses: WLk = WL
     bool boundary_flow(double &qin, double &qout) override { qin = Qin;  qout = -Qout;  return true; }
     void ckpt_fields(const std::function<void(const char*, char, double*)> &fd, const std::function<void(const char*, char, int*)> &fi) override
@@ -265,6 +268,7 @@ private:
     double theta, g;
     int rk, wd_iter, wd_cells;
     bool qini;
+    bool dev_strips = false;    // bc_setup for the device: only the cells along the edges hold the state
 
     // A 210 11 (inside A210 = 1): one predictor stage, the advection by the BCG scheme with its source term (as NHFLOW
     // A 510 11), the time levels of nh_levels also without the non-hydrostatic pressure (tlev); bcA: the cells the BCG

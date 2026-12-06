@@ -26,6 +26,8 @@ Architect: Hans Bihs
 #include <string>
 #include <vector>
 
+#include<vector>
+
 class lexer;
 class fdm2D;
 class ghostcell;
@@ -73,17 +75,50 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_WET0, SFA_WET1, SFA_TMP,        // wet flags (stage, after wetdry), one byte per cell
                 SFA_N};
 
+//  arrays of the semi-implicit step (A 210 11), after the ones above.  It also uses, of the arrays above: ETA0/1 and
+//  EL0/1 in turn for the level, UH0, VH0, U, V, UH1 and VH1 for the predictor, UH2 and VH2 for its sources, FUX, FVX,
+//  FUY, FVY for the advective fluxes, FEX and FEY for the face gradient of eta^n, KL for the friction factor of the
+//  cells, ETA2 for the depth of the gravity term, EL2 for the last increment of the level.  After SIA_N: six arrays
+//  per coarse level of the eta solve (couplings, reaction, diagonal, solution, right-hand side)
+enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
+                   SIA_HXO, SIA_HYO, SIA_QXO, SIA_QYO, SIA_WLO,     // time levels: depth and discharge of the faces, depth
+                   SIA_KS,                          // roughness height (friction of the faces)
+                   SIA_HX, SIA_HY, SIA_ALX, SIA_ALY, SIA_MFX, SIA_MFY, SIA_QXA, SIA_QYA, SIA_QXN, SIA_QYN,
+                   SIA_CX0, SIA_CY0, SIA_QXE, SIA_QYE, SIA_AX, SIA_AY,
+                   SIA_AXS, SIA_AYS, SIA_RR, SIA_DG, SIA_Z, SIA_R,  // eta solve, level 0
+                   SIA_D, SIA_PP, SIA_AP,                           // increment of the level, direction, A p
+                   SIA_DPX, SIA_DPY,                // distance of the cell centres
+                   SIA_SEX, SIA_SEY,                // the edges of the step, 14 numbers per cell of an edge
+                   SIA_RED,                         // results of sis_reduce
+                   SIA_PART1, SIA_PART2, SIA_ROW1, SIA_ROW2, SIA_SC,    // sums of the eta solve
+                   SIA_HOC, SIA_BCA,                // cells of the fourth-order operators, wet cells of the predictor (bytes)
+                   SIA_N};
+
 //  parameters of a launch, in double; a backend converts them to its precision
 struct sfl_host_par
 {
     int nx, ny, nj, mode, a243, fric, rb, cor, oxm, oxp, oym, oyp, pass;
+    int nofilm=0, first=0, hox=0, hoy=0, lx=0, ly=0, lj=0, lg=0, j2=0, g2=0, col=0, slot=0, nb=0;
     double g, dt, a, a244, a531, psi, wdc, eps;
+    double th=0.0, r=1.0, a232=0.0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
 //  and completed at sync(); the arrays are visible to the host (unified
 //  memory on Apple Silicon) and may be used by it only between sync() and
 //  the next launch.
+//  the parameters in the precision of a backend
+template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
+{
+    Q.nx=H.nx; Q.ny=H.ny; Q.nj=H.nj; Q.mode=H.mode; Q.a243=H.a243; Q.fric=H.fric; Q.rb=H.rb;
+    Q.cor=H.cor; Q.oxm=H.oxm; Q.oxp=H.oxp; Q.oym=H.oym; Q.oyp=H.oyp; Q.pass=H.pass;
+    Q.nofilm=H.nofilm; Q.first=H.first; Q.hox=H.hox; Q.hoy=H.hoy;
+    Q.lx=H.lx; Q.ly=H.ly; Q.lj=H.lj; Q.lg=H.lg; Q.j2=H.j2; Q.g2=H.g2; Q.col=H.col; Q.slot=H.slot; Q.nb=H.nb;
+    Q.g=REAL(H.g); Q.dt=REAL(H.dt); Q.a=REAL(H.a); Q.a244=REAL(H.a244); Q.a531=REAL(H.a531);
+    Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
+    Q.th=REAL(H.th); Q.r=REAL(H.r); Q.a232=REAL(H.a232);
+}
+
 class sflow_device_backend
 {
 public:
@@ -154,15 +189,40 @@ public:
 
     //  the state of the device to fdm2D: eta, WL, hp, UH, VH, U, V and the
     //  wet flags of the cells (the caller sets ghost cells and diagnostics)
-    void pull(lexer*,fdm2D*);
+    //  pre (semi-implicit step): the state before the wetting and drying sweep after the step, from which the CPU
+    //  step takes the staggered diagnostics (sflow_momentum_SI::cell_update)
+    void pull(lexer*,fdm2D*,bool pre=false);
 
     //  seconds: the device busy, the host waiting in timestep() and pull()
     double busy_time() const;
     double wait_time() const {return twait;}
-    long memory_bytes() const {return off[SFA_N];}
+    long memory_bytes() const {return bytes;}
+
+    //  The semi-implicit step (A 210 11; sflow_device_si.cpp).  semi_implicit(): the device runs it.  Before a step,
+    //  with the device waited for, the host sets the edges (sflow_momentum_SI::device_edges): si_edge_get gives the
+    //  cell n along side (1: x-, 2: x+, 3: y-, 4: y+) and the discharge of its edge face, si_edge_set takes the 14
+    //  numbers of the edge at that cell (sflow_device_si_kernels.h)
+    bool semi_implicit() const {return si;}
+    bool si_first() const {return sfirst;}
+    void si_edge_get(int side,int n,double &eta,double &wl,double &u,double &v,double &uh,double &vh,int &wet,double &q) const;
+    void si_edge_set(int side,int n,const double *e);
+    void si_step(lexer*);
+    bool si_timestep(lexer*,ghostcell*);
+    int si_iterations() const {return siter;}
+    const std::string& failure() const {return fail;}
+    double si_volume() const {return svol;}
 
 private:
     void launch(int k,const int *a,int na);
+    void launch(int k,const int *a,int na,int gx,int gy);
+    void si_ini(lexer*,fdm2D*);
+    void si_push(lexer*,fdm2D*);
+    void si_level(int l);
+    void si_half(int l,int col);
+    void si_vcycle();
+    void si_sums(int part,int row,int slot);
+    void si_dots(int a0,int a1,int slot);
+    int si_la(int l,int k) const;
     void stage(int in,int out,double a);
     void edges(int lv,int pass);
     long edge_q(int side,int n) const;
@@ -171,7 +231,17 @@ private:
 
     sflow_device_backend *be=nullptr;
     char *base=nullptr;
-    long off[SFA_N+1];
+    std::vector<long> off;
+    long bytes=0;
+    bool si=false;           // the semi-implicit step
+    bool sfirst=true;        // its first step
+    int le=0;                // the arrays of the level of the current state (the semi-implicit step: 0 and 1 in turn)
+    std::vector<int> slx, sly;   // cells of the levels of the eta solve
+    int snb=0;               // partial sums per row
+    int siter=0;             // iterations of the last eta solve
+    double stol=1.0e-5;      // its tolerance (residual of the increment against the first one)
+    double svol=0.0;         // volume after the last step
+    double flowfac=1.0, wavecr=10.0, dtcap=0.0;      // sflow_timestep_SI
     sfl_host_par P;
     int nx=0, ny=0, ni=0, nj=0, nb=0;
     long N=0;

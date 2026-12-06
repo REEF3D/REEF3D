@@ -110,8 +110,11 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     if(device_pulled==p->count)
     return;
 
-    pdev->pull(p,b);
-    device_pulled = p->count;
+    // semi-implicit step: the staggered diagnostics are those of the end of the step, before the wetting and drying
+    // sweep after it (sflow_momentum_SI::cell_update); then the fields after the sweep
+    for(int pass = pdev->semi_implicit() ? 0 : 1; pass<2; ++pass)
+    {
+    pdev->pull(p,b,pass==0);
 
     const int gcval_eta = 50 + p->F50;
 
@@ -135,7 +138,11 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
 
     pgc->gcsl_start4(p,b->eta_n,gcval_eta);
 
-    pmom->device_fields(p,b,pgc);
+        if(pass==0 || !pdev->semi_implicit())
+        pmom->device_fields(p,b,pgc);
+    }
+
+    device_pulled = p->count;
 }
 
 void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &rdump)
@@ -147,12 +154,30 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     // the step on the device, then the time step of the next one from its state (waits for the device)
     double temptime=pgc->timer();
+    bool good;
+
+    if(pdev->semi_implicit())
+    {
+    // the open boundaries of the step from the cells along the edges, the step, the time step of the next one
+    pmom->device_edges(p,b,pgc,pdev);
+    pdev->si_step(p);
+
+    p->simtime+=p->dt;
+
+    good = pdev->si_timestep(p,pgc);
+
+    if(!good && p->mpirank==0 && !pdev->failure().empty())
+    cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): "<<pdev->failure()<<" !!!"<<endl;
+    }
+    else
+    {
     device_edges(p,b,pgc);
     pdev->step(p);
 
     p->simtime+=p->dt;
 
-    const bool good = pdev->timestep(p,pgc);
+    good = pdev->timestep(p,pgc);
+    }
     double mtime=pgc->timer()-temptime;
 
     if(p->mpirank==0 && (p->count%p->P12==0))
@@ -160,6 +185,8 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     cout<<"umax: "<<setprecision(3)<<p->umax<<endl;
     cout<<"vmax: "<<setprecision(3)<<p->vmax<<endl;
     cout<<"devicetime: "<<setprecision(3)<<mtime<<endl;
+    if(pdev->semi_implicit())
+    cout<<"SI eta on the device: iter "<<pdev->si_iterations()<<"  volume "<<setprecision(9)<<pdev->si_volume()<<endl;
     }
 
     // the fields for the host when it reads them

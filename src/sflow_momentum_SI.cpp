@@ -1277,6 +1277,18 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
     bco.clear();
 
     // eta with the boundary values: water level outflow (ioflow), open edges (iowave)
+    if(dev_strips)
+    {
+        // the device step: the cells along the edges and their ghost cells
+        GCSL4LOOP
+        {
+        const int ci = p->gcbsl4[n][0], cj = p->gcbsl4[n][1], cs = p->gcbsl4[n][3];
+        const int di = cs==1 ? -1 : (cs==4 ? 1 : 0), dj = cs==3 ? -1 : (cs==2 ? 1 : 0);
+            for(int q=0; q<=3; ++q)
+            etaB(ci+q*di,cj+q*dj) = b->eta(ci+q*di,cj+q*dj);
+        }
+    }
+    else
     for(i=p->imin; i<p->imin+p->imax; ++i)
     for(j=p->jmin; j<p->jmin+p->jmax; ++j)
     etaB(i,j) = b->eta(i,j);

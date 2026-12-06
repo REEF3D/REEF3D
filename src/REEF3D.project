@@ -527,6 +527,7 @@
           <File Name="sflow_f.h"/>
           <File Name="sflow_device.h"/>
           <File Name="sflow_device_kernels.h"/>
+          <File Name="sflow_device_si_kernels.h"/>
           <File Name="sflow.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="FSF">
@@ -2100,6 +2101,7 @@
         <File Name="sflow_f.cpp"/>
         <File Name="sflow_f_device.cpp"/>
         <File Name="sflow_device.cpp"/>
+        <File Name="sflow_device_si.cpp"/>
         <File Name="sflow_device_metal.cpp"/>
         <VirtualDirectory Name="Turbulence">
           <File Name="sflow_turb_io_void.cpp"/>
@@ -2174,6 +2176,7 @@
           <File Name="sflow_momentum_RK3.cpp"/>
           <File Name="sflow_momentum_RK2.cpp"/>
           <File Name="sflow_momentum_SI.cpp"/>
+          <File Name="sflow_momentum_SI_device.cpp"/>
           <File Name="si_eta2D.cpp"/>
           <File Name="si_tridiag2D.cpp"/>
           <VirtualDirectory Name="Roughness">

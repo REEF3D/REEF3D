@@ -127,9 +127,16 @@ struct sfl_par
     int oxm, oxp;        // open edges (B 520 methods 3-6) at x-, x+ ...
     int oym, oyp;        // ... y-, y+; 0: a wall
     int pass;            // sfl_edge_x/_y: 0 all, 1 the level only, 2 velocities and momenta only
+    int nofilm;          // sfl_wetdry_b: the flags only, the level of a dried cell stays (semi-implicit step)
+    int first;           // semi-implicit step: the first one (no face discharges, no time levels yet)
+    int hox, hoy;        // semi-implicit step: fourth-order operators in x, y (uniform spacing)
+    int lx, ly, lj, lg;  // eta solve: cells, row length and ghost width of the level of the launch
+    int j2, g2;          // eta solve: row length and ghost width of the other level (transfers)
+    int col, slot, nb;   // eta solve: colour of a half sweep, scalar slot, partial sums per row
     sfr g, dt, a;        // a: weight of the state at the start of the step (RK2: 0, 1/2; RK3: 0, 3/4, 1/3)
     sfr a244, a531, psi;
     sfr wdc, eps;        // wetting criterion (A 244) and its margin (sflow_eta)
+    sfr th, r, a232;     // semi-implicit step: theta (A 227), dt/dt_old, thin water depth (A 232)
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)
@@ -537,8 +544,10 @@ SFL_INL void sfl_wetdry_b(const sfl_par P, int j, int i,
     const sfr bb = s - a;
     const sfr e = (a - (s - bb)) + (b - bb);
 
-    eta[q] = dried==1 ? s : eta[q];
-    el[q] = dried==1 ? ((P.mode&2)!=0 ? e : 0.0f) : el[q];
+    const int film = (dried==1 && P.nofilm==0) ? 1 : 0;
+
+    eta[q] = film==1 ? s : eta[q];
+    el[q] = film==1 ? ((P.mode&2)!=0 ? e : 0.0f) : el[q];
 }
 
 //  The momentum of the stage output: flux divergence and bed slope term with
@@ -795,7 +804,8 @@ struct sfl_launch
 {
     int k;
     int na;
-    int a[24];
+    int a[32];
+    int gx, gy;      // kernels of the semi-implicit step (sflow_device_si_kernels.h): their grid of work items
 };
 
 //  the grid of work items of a kernel (fast index, slow index)
@@ -822,6 +832,7 @@ inline void sfl_grid(int k,int nx,int ny,int rb,long &gx,long &gy)
 #define SFL_HOST_LOOPS                                                                                        \
 inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *off,int r0,int r1)           \
 {                                                                                                             \
+    if(L.k>=SFK_N){sfl_run_si(P,L,base,off,r0,r1); return;}                                                   \
     sfr *f[24];                                                                                               \
     sfl_u8 *b[24];                                                                                            \
     for(int n=0;n<L.na;++n){f[n]=(sfr*)(base+off[L.a[n]]); b[n]=(sfl_u8*)(base+off[L.a[n]]);}                \
@@ -907,7 +918,6 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     sfl_reduce(P,bj,i,f[0],f[1],f[2],f[3],f[4],b[5],f[6],f[7],f[8]);                                          \
 }
 
-namespace sfk32 { SFL_HOST_LOOPS }
-namespace sfk64 { SFL_HOST_LOOPS }
+//  (instantiated in sflow_device_si_kernels.h, after the kernels of the semi-implicit step)
 
 #endif

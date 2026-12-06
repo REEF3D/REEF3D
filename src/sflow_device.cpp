@@ -21,7 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_device.h"
-#include"sflow_device_kernels.h"
+#include"sflow_device_si_kernels.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -66,13 +66,10 @@ namespace
         void launch(const sfl_host_par &H,const sfl_launch &L,const long *off) override
         {
             PAR Q;
-            Q.nx=H.nx; Q.ny=H.ny; Q.nj=H.nj; Q.mode=H.mode; Q.a243=H.a243; Q.fric=H.fric; Q.rb=H.rb;
-            Q.cor=H.cor; Q.oxm=H.oxm; Q.oxp=H.oxp; Q.oym=H.oym; Q.oyp=H.oyp; Q.pass=H.pass;
-            Q.g=REAL(H.g); Q.dt=REAL(H.dt); Q.a=REAL(H.a); Q.a244=REAL(H.a244); Q.a531=REAL(H.a531);
-            Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
+            sfl_par_from<PAR,REAL>(Q,H);
             long gx,gy;
             sfl_grid(L.k,H.nx,H.ny,H.rb,gx,gy);
-            RUN(Q,L,mem,off,0,(int)gy);
+            RUN(Q,L,mem,off,0,L.k>=SFK_N ? L.gy : (int)gy);
         }
 
         bool sync(std::string&) override {return true;}
@@ -93,14 +90,27 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
 {
     if(p->mpi_size>1)
     return "more than one rank (M 10): the device holds the whole grid, run it on one rank";
-    if(p->A226==1 || (p->A210!=2 && p->A210!=3))
-    return "A 210 "+std::to_string(p->A226==1 ? 10+p->A210 : p->A210)+": the explicit schemes A 210 2 and 3 only";
+    //  the semi-implicit step (sflow_device_si.cpp): A 210 11 so far
+    const bool sim=(p->A226==1);
+
+    if(sim && p->A210!=1)
+    return "A 210 "+std::to_string(10+p->A210)+": of the semi-implicit schemes A 210 11 only";
+    if(!sim && p->A210!=2 && p->A210!=3)
+    return "A 210 "+std::to_string(p->A210)+": the explicit schemes A 210 2 and 3 and the semi-implicit A 210 11 only";
     if(p->A220!=0)
     return "A 220 "+std::to_string(p->A220)+": the hydrostatic model A 220 0 only";
-    if(p->A211<4 || p->A213!=1)
+    if(!sim && (p->A211<4 || p->A213!=1))
     return "A 211 "+std::to_string(p->A211)+", A 213 "+std::to_string(p->A213)+": WENO5 with the WENO-Z weights only (A 211 4, A 213 1)";
-    if(p->A225!=1)
+    if(!sim && p->A225!=1)
     return "A 225 "+std::to_string(p->A225)+": the HLL flux A 225 1 only";
+    if(sim && p->A221!=1)
+    return "A 221 "+std::to_string(p->A221)+" with the semi-implicit step: A 221 1 only";
+    if(sim && p->A231>0.0)
+    return "the mass flux dissipation A 231 of the semi-implicit step";
+    if(sim && p->A233!=0)
+    return "A 233 1 (the device has its own eta solve)";
+    if(sim && p->W120!=0)
+    return "the rheology core (W 120)";
     if(p->A212!=0 || p->A260!=0)
     return "diffusion and turbulence models (A 212, A 260)";
     if(p->A218!=0 && p->A218!=1)
@@ -203,8 +213,11 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     const int rb=SFL_RB;
     nb=(ny+rb-1)/rb;
 
+    si=(p->A226==1);
+
     const long w=bits/8;
     long o=0;
+    off.assign(SFA_N+1,0);
     for(int a=0;a<SFA_N;++a)
     {
         off[a]=o;
@@ -220,6 +233,50 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
         o+=(n+255)/256*256;
     }
     off[SFA_N]=o;
+
+    //  the arrays of the semi-implicit step and the levels of its eta solve
+    if(si)
+    {
+        slx.push_back(nx); sly.push_back(ny);
+        for(int l=1;l<6 && slx.back()>=8 && sly.back()>=8;++l)
+        {
+            slx.push_back((slx.back()+1)/2);
+            sly.push_back((sly.back()+1)/2);
+        }
+        snb=(ny+63)/64;
+
+        const int na=SIA_N + 6*((int)slx.size()-1);
+        off.assign(na+1,0);
+        o=0;
+        for(int a=0;a<na;++a)
+        {
+            off[a]=o;
+            long n=N*w;
+            if(a==SFA_CX)  n=36L*ni*w;
+            if(a==SFA_CY)  n=36L*nj*w;
+            if(a==SFA_RDX || a==SIA_DPX) n=ni*w;
+            if(a==SFA_RDY || a==SIA_DPY) n=nj*w;
+            if(a==SFA_RED) n=4L*nx*nb*w;
+            if(a==SFA_EDX) n=10L*ny*w;
+            if(a==SFA_EDY) n=10L*nx*w;
+            if(a>=SFA_WET0 && a<SFA_N) n=N;
+            if(a==SIA_SEX) n=28L*ny*w;
+            if(a==SIA_SEY) n=28L*nx*w;
+            if(a==SIA_RED) n=8L*nx*nb*w;
+            if(a==SIA_PART1 || a==SIA_PART2) n=(long)nx*snb*w;
+            if(a==SIA_ROW1 || a==SIA_ROW2) n=nx*w;
+            if(a==SIA_SC) n=16*w;
+            if(a==SIA_HOC || a==SIA_BCA) n=N;
+            if(a>=SIA_N)
+            {
+                const int l=1 + (a-SIA_N)/6;
+                n=((long)(slx[l]+3)*(sly[l]+2) + 2)*w;
+            }
+            o+=(n+255)/256*256;
+        }
+        off[na]=o;
+    }
+    bytes=o;
 
     base=be->alloc(o,err);
     if(base==nullptr)
@@ -289,6 +346,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     std::memset(base+off[SFA_WET0],1,(size_t)N);
     std::memset(base+off[SFA_WET1],1,(size_t)N);
     std::memset(base+off[SFA_TMP],1,(size_t)N);
+
+    if(si)
+    si_ini(p,b);
 }
 
 sflow_device::~sflow_device()
@@ -370,6 +430,13 @@ void sflow_device::push(lexer *p,fdm2D *b)
     }
 
     wc=0;
+
+    if(si)
+    {
+        si_push(p,b);
+        return;
+    }
+
     edges(0,0);
 }
 
@@ -379,8 +446,9 @@ void sflow_device::launch(int k,const int *a,int na)
     sfl_launch L;
     L.k=k;
     L.na=na;
+    L.gx=L.gy=0;
     for(int n=0;n<na;++n) L.a[n]=a[n];
-    be->launch(P,L,off);
+    be->launch(P,L,off.data());
 }
 
 //  ghost cells of level lv; pass (sfl_edge_x): 0 all, 1 the level of the open edges, 2 the rest
@@ -557,26 +625,39 @@ bool sflow_device::timestep(lexer *p,ghostcell *pgc)
 }
 
 //  ------------------------------------------------------ device -> host
-void sflow_device::pull(lexer *p,fdm2D *b)
+void sflow_device::pull(lexer *p,fdm2D *b,bool pre)
 {
     const double t0=now();
     be->sync(fail);
     twait+=now()-t0;
 
     const unsigned char *wet=(const unsigned char*)(base+off[SFA_WET0+wc]);
+    const unsigned char *wetp=(const unsigned char*)(base+off[SFA_WET0+1-wc]);
 
     for(int i=0;i<nx;++i)
     for(int j=0;j<ny;++j)
     {
         const long q=(long)(i+3)*nj + j+3;
         const double d=b->depth.V[q];
-        const int w=wet[q];
+        const int w=(si && pre) ? wetp[q] : wet[q];
 
         //  the water depth as the device holds it (the kernels: sfl_wl), so that the film of a cell is A 244 to the
         //  last digit here too; in single precision it differs from eta + depth by the rounding of the depth
         //  (3e-8 of it).  The level of a dry cell is its bed plus the film
-        double eta=get(SFA_ETA0,q) + get(SFA_EL0,q);
-        const double wl=std::max((get(SFA_ETA0,q) + get(SFA_DEP,q)) + get(SFA_EL0,q),0.0);
+        double eta=get(SFA_ETA0+le,q) + get(SFA_EL0+le,q);
+        double wl=std::max((get(SFA_ETA0+le,q) + get(SFA_DEP,q)) + get(SFA_EL0+le,q),0.0);
+
+        //  the semi-implicit step keeps the water of a cell that dries; the fields of the CPU step show the film
+        //  there (the wetting and drying sweep after the step: sflow_eta::wetdry)
+        if(si && !pre)
+        {
+            const int wp=wetp[q];
+            const double lim=P.wdc + P.eps;
+            const bool dried=(P.a243==2) ? (wp==1 && wl<=lim) : (P.a243==1 ? wl<lim : wl<P.wdc);
+
+            if(dried)
+            wl=P.wdc;
+        }
 
         if(w==0)
         eta=wl - d;
@@ -584,12 +665,16 @@ void sflow_device::pull(lexer *p,fdm2D *b)
         b->eta.V[q]=eta;
         b->WL.V[q]=wl;
         b->hp.V[q]=wl;
-        b->UH.V[q]=get(SFA_UH0,q);
-        b->VH.V[q]=get(SFA_VH0,q);
+        //  semi-implicit step: a cell the sweep after the step dried has no momentum
+        const double mk=(si && !pre && w==0) ? 0.0 : 1.0;
+
+        b->UH.V[q]=mk*get(SFA_UH0,q);
+        b->VH.V[q]=mk*get(SFA_VH0,q);
         b->WH.V[q]=0.0;
-        b->U.V[q]=get(SFA_U,q);
-        b->V.V[q]=get(SFA_V,q);
+        b->U.V[q]=mk*get(SFA_U,q);
+        b->V.V[q]=mk*get(SFA_V,q);
         b->W.V[q]=0.0;
+        if(!pre)
         p->wet_n[q]=p->wet[q];
         p->wet[q]=w;
     }
