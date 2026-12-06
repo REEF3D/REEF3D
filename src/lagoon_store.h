@@ -130,6 +130,11 @@ public:
     // rank 0, after every rank has written output t: its time and output number
     void commit(const std::string &output, int t, double time, long long step);
 
+    // the same in two parts, for outputs counted in batches (lagoon_particles::defer): the time and
+    // number of output t kept, then the outputs t0..t1 written at once
+    void record(const std::string &output, int t, double time, long long step);
+    void commit_range(const std::string &output, int t0, int t1);
+
     // the outputs committed so far (0 for a new output group)
     int committed(const std::string &output) const;
 
@@ -253,6 +258,10 @@ public:
     // shard and the array's zarr.json are written
     void append(array &a, const unsigned char *data, size_t rows) const;
     void write_meta(const array &a) const;
+    // append in two parts: the rows added (full inner chunks encoded, full shards written), then the shard
+    // being filled and the zarr.json written (lagoon_particles::defer: once for several outputs)
+    void add(array &a, const unsigned char *data, size_t rows) const;
+    void flush(array &a) const;
 
     // an int64 array dir with these values, written whole (end of each output's rows)
     void write_ends(const std::string &dir, const std::vector<long long> &rows, const char *dimension) const;
@@ -301,6 +310,17 @@ public:
 
     bool usable() const { return ok; }
 
+    // outputs to the store in batches: an output is kept in memory and the store written (rows, ends,
+    // times) once `outputs` are pending or `seconds` of run time (wall clock) have passed since the last
+    // write, at flush() (checkpoints) and at the end of the run (flush_all, lagoon_output::finish_all).
+    // For small sets written often (ice floes): every write of the open shard re-encodes its padded
+    // inner chunks (65536 rows each), a few ms however few rows. Default 1: every output at once.
+    void defer(int outputs, double seconds);
+    void flush();
+    static void flush_all();
+
+    ~lagoon_particles();
+
     static constexpr long long ROWS = lagoon_rows::ROWS;
     static constexpr int CHUNKS_PER_SHARD = lagoon_rows::CHUNKS_PER_SHARD;
 
@@ -316,6 +336,21 @@ private:
     std::vector<int32_t> last_connectivity, last_offsets;
     lagoon_store store;
     lagoon_rows rw;
+
+    // defer: the batch
+    int defer_n = 1;
+    double defer_s = 0.0;
+    int pending = 0;                       // outputs kept, not yet in the store
+    int pending_t0 = 0;                    // the first of them
+    bool sets_pending = false;             // new cell sets among them
+    double last_flush = 0.0;               // wall clock of the last write
+    std::vector<char> dirty, cell_dirty;   // arrays with rows added since the last write
+    static std::vector<lagoon_particles*> &deferred();
+    static double wall();
+    bool output_deferred(double time, long long step, size_t n, const float *xyz,
+                         const std::vector<const void*> &values,
+                         const std::vector<int32_t> &connectivity, const std::vector<int32_t> &offsets,
+                         const std::vector<const void*> &cell_values);
 
     void start();
     growing make(const std::string &dir, const field &f) const;
