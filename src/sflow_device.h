@@ -75,7 +75,7 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_WET0, SFA_WET1, SFA_TMP,        // wet flags (stage, after wetdry), one byte per cell
                 SFA_N};
 
-//  arrays of the semi-implicit step (A 210 11), after the ones above.  It also uses, of the arrays above: ETA0/1 and
+//  arrays of the semi-implicit step (A 210 11/12/13), after the ones above.  It also uses, of the arrays above: ETA0/1 and
 //  EL0/1 in turn for the level, UH0, VH0, U, V, UH1 and VH1 for the predictor, UH2 and VH2 for its sources, FUX, FVX,
 //  FUY, FVY for the advective fluxes, FEX and FEY for the face gradient of eta^n, KL for the friction factor of the
 //  cells, ETA2 for the depth of the gravity term, EL2 for the last increment of the level.  After SIA_N: six arrays
@@ -87,6 +87,8 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_CX0, SIA_CY0, SIA_QXE, SIA_QYE, SIA_AX, SIA_AY,
                    SIA_AXS, SIA_AYS, SIA_RR, SIA_DG, SIA_Z, SIA_R,  // eta solve, level 0
                    SIA_D, SIA_PP, SIA_AP,                           // increment of the level, direction, A p
+                   SIA_UHA, SIA_VHA, SIA_UHB, SIA_VHB,              // stages of the SSP-RK predictors (A 210 12/13)
+                   SIA_ACU, SIA_ACV, SIA_FWC, SIA_WLQ,              // acceleration of t^n, weight of fast flow, depth at t^{n+1}
                    SIA_DPX, SIA_DPY,                // distance of the cell centres
                    SIA_SEX, SIA_SEY,                // the edges of the step, 14 numbers per cell of an edge
                    SIA_RED,                         // results of sis_reduce
@@ -100,7 +102,8 @@ struct sfl_host_par
     int nx, ny, nj, mode, a243, fric, rb, cor, oxm, oxp, oym, oyp, pass;
     int nofilm=0, first=0, hox=0, hoy=0, lx=0, ly=0, lj=0, lg=0, j2=0, g2=0, col=0, slot=0, nb=0;
     double g, dt, a, a244, a531, psi, wdc, eps;
-    double th=0.0, r=1.0, a232=0.0;
+    double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
+    int fast=0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -117,6 +120,8 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.g=REAL(H.g); Q.dt=REAL(H.dt); Q.a=REAL(H.a); Q.a244=REAL(H.a244); Q.a531=REAL(H.a531);
     Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
     Q.th=REAL(H.th); Q.r=REAL(H.r); Q.a232=REAL(H.a232);
+    Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
+    Q.fast=H.fast; Q.pad2=0;
 }
 
 class sflow_device_backend
@@ -198,7 +203,7 @@ public:
     double wait_time() const {return twait;}
     long memory_bytes() const {return bytes;}
 
-    //  The semi-implicit step (A 210 11; sflow_device_si.cpp).  semi_implicit(): the device runs it.  Before a step,
+    //  The semi-implicit step (A 210 11/12/13; sflow_device_si.cpp).  semi_implicit(): the device runs it.  Before a step,
     //  with the device waited for, the host sets the edges (sflow_momentum_SI::device_edges): si_edge_get gives the
     //  cell n along side (1: x-, 2: x+, 3: y-, 4: y+) and the discharge of its edge face, si_edge_set takes the 14
     //  numbers of the edge at that cell (sflow_device_si_kernels.h)
@@ -241,7 +246,8 @@ private:
     int siter=0;             // iterations of the last eta solve
     double stol=1.0e-5;      // its tolerance (residual of the increment against the first one)
     double svol=0.0;         // volume after the last step
-    double flowfac=1.0, wavecr=10.0, dtcap=0.0;      // sflow_timestep_SI
+    double wavecr=10.0, dtcap=0.0;                   // sflow_timestep_SI
+    int srk=1;               // stages of the predictor: 1 (A 210 11), 2, 3 (SSP-RK, A 210 12/13)
     sfl_host_par P;
     int nx=0, ny=0, ni=0, nj=0, nb=0;
     long N=0;

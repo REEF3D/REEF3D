@@ -151,7 +151,17 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
     for(int side=1; side<=4; ++side)
     if(pdev->edge_open(side))
     for(int m=0; m<pdev->edge_cells(side); ++m)
+    {
     pdev->si_edge_set(side,m,&E[side][size_t(14*m)]);
+
+    // the velocities of the ghost cells (the reconstruction of the SSP-RK predictors reads them)
+    const int ci = side==1 ? 0 : side==2 ? p->knox-1 : m;
+    const int cj = side==3 ? 0 : side==4 ? p->knoy-1 : m;
+    const int di = side==1 ? -1 : side==2 ? 1 : 0;
+    const int dj = side==3 ? -1 : side==4 ? 1 : 0;
+
+    pdev->edge_set(side,m,false,0.0,b->U(ci+di,cj+dj),b->V(ci+di,cj+dj)*p->y_dir);
+    }
 
     qini = true;
 }

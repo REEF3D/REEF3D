@@ -90,13 +90,13 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
 {
     if(p->mpi_size>1)
     return "more than one rank (M 10): the device holds the whole grid, run it on one rank";
-    //  the semi-implicit step (sflow_device_si.cpp): A 210 11 so far
+    //  the semi-implicit step (sflow_device_si.cpp)
     const bool sim=(p->A226==1);
 
-    if(sim && p->A210!=1)
-    return "A 210 "+std::to_string(10+p->A210)+": of the semi-implicit schemes A 210 11 only";
+    if(sim && p->A210!=1 && (p->A211<4 || p->A213!=1))
+    return "A 210 "+std::to_string(10+p->A210)+" with A 211 "+std::to_string(p->A211)+", A 213 "+std::to_string(p->A213)+": WENO5 with the WENO-Z weights only (A 211 4, A 213 1)";
     if(!sim && p->A210!=2 && p->A210!=3)
-    return "A 210 "+std::to_string(p->A210)+": the explicit schemes A 210 2 and 3 and the semi-implicit A 210 11 only";
+    return "A 210 "+std::to_string(p->A210)+": the explicit schemes A 210 2 and 3 and the semi-implicit A 210 11, 12 and 13 only";
     if(p->A220!=0)
     return "A 220 "+std::to_string(p->A220)+": the hydrostatic model A 220 0 only";
     if(!sim && (p->A211<4 || p->A213!=1))

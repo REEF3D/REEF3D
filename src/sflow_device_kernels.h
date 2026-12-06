@@ -137,6 +137,9 @@ struct sfl_par
     sfr a244, a531, psi;
     sfr wdc, eps;        // wetting criterion (A 244) and its margin (sflow_eta)
     sfr th, r, a232;     // semi-implicit step: theta (A 227), dt/dt_old, thin water depth (A 232)
+    sfr stc, fts;        // SSP-RK predictors: the part of the step a stage state is at (time levels, fast flow)
+    sfr ff, ffm;         // factor of the advective limit of the time step, and the one of fast flow
+    int fast, pad2;      // stage state of fast flow (A 236), 0 off
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)

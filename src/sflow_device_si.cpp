@@ -103,8 +103,14 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
     if(const char *e=getenv("REEF3D_SFLOW_DEVICE_SITOL"))
     stol=atof(e);
 
-    //  sflow_timestep_SI: factor of the advective limit, gravity wave Courant number or the cap in seconds
-    flowfac=(p->A235>0.0) ? 2.0*p->N47/p->A235 : ((p->A210==1) ? 2.5 : 1.0);
+    //  the predictor: one step (A 210 11) or SSP-RK2/3 (A 210 12/13) with the stage state of fast flow (A 236)
+    srk=(p->A210==1) ? 1 : ((p->A210==2) ? 2 : 3);
+    P.fast=(srk>1 && p->A236>=1) ? p->A236 : 0;
+
+    //  sflow_timestep_SI: factor of the advective limit (in fast flow the limit of the stage state), gravity wave
+    //  Courant number or the cap in seconds
+    P.ff=(p->A235>0.0) ? 2.0*p->N47/p->A235 : ((srk==1) ? 2.5 : 1.0);
+    P.ffm=2.0*p->N47/((p->A210==2) ? 0.5 : 0.8);
     wavecr=(p->A228<0.0) ? -p->A228 : 10.0;
     dtcap=(p->A228>0.0) ? p->A228 : 0.0;
 
@@ -254,16 +260,66 @@ void sflow_device::si_step(lexer *p)
      launch(SIK_XFACE_A,a,16,ny,nx+1);}
     {const int a[16]={E,L,SFA_DEP,W,SFA_U,SFA_VH0,SIA_KS,SIA_QY,SIA_HYO,SIA_QYO,SIA_HY,SIA_ALY,SIA_MFY,SIA_QYA,SIA_QYN,SIA_SEY};
      launch(SIK_YFACE_A,a,16,ny+1,nx);}
-    {const int a[16]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY};
-     launch(SIK_CELL_A,a,16,ny,nx);}
+    {const int a[18]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY,
+                      SIA_WLQ,SIA_FWC};
+     launch(SIK_CELL_A,a,18,ny,nx);}
 
-    //  3. predictor: BCG advection, sources
-    {const int a[18]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY};
-     launch(SIK_XFLUX,a,18,ny,nx+1);}
-    {const int a[18]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY};
-     launch(SIK_YFLUX,a,18,ny+1,nx);}
-    {const int a[14]={SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC};
-     launch(SIK_PRED,a,14,ny,nx);}
+    //  3. predictor
+    if(srk==1)
+    {
+        //  one step: BCG advection with its source term
+        P.a=0.0;
+        {const int a[18]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY};
+         launch(SIK_XFLUX,a,18,ny,nx+1);}
+        {const int a[18]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY};
+         launch(SIK_YFLUX,a,18,ny+1,nx);}
+        {const int a[16]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC};
+         launch(SIK_PRED,a,16,ny,nx);}
+    }
+    else
+    {
+        //  SSP-RK2/3 with q^n and H^n (si_stage_vel, si_stage_rhs): the stage velocities (later stages: with the
+        //  acceleration of t^n at the depth of the time level; fast flow on its stage state), their ghost cells,
+        //  WENO fluxes, the stage
+        const int us[3]={SFA_UH0,SIA_UHA,SIA_UHB}, vs[3]={SFA_VH0,SIA_VHA,SIA_VHB};
+
+        for(int s=0;s<srk;++s)
+        {
+            const int UHs=us[s], VHs=vs[s];
+            const int UHo=(s==srk-1) ? SFA_UH1 : us[s+1], VHo=(s==srk-1) ? SFA_VH1 : vs[s+1];
+
+            P.stc=(s==0) ? 0.0 : ((s==1) ? 1.0 : 0.5);
+            P.fts=(P.fast==0 || s==0) ? 0.0 : ((s==1) ? 1.0 : 0.5);
+            P.a=(srk==2) ? ((s==0) ? 0.0 : 0.5) : ((s==0) ? 0.0 : ((s==1) ? 0.75 : 1.0/3.0));
+
+            if(s==1)
+            {
+                const int a[14]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY};
+                launch(SIK_ACCEL,a,14,ny,nx);
+            }
+
+            if(s>=1)
+            {
+                const int a[17]={E,L,SFA_DEP,W,UHs,VHs,SIA_ACU,SIA_ACV,SFA_ETA2,SIA_WLQ,SIA_FWC,SIA_QXO,SIA_QYO,SFA_U,SFA_V,SFA_RDX,SFA_RDY};
+                launch(SIK_SVEL,a,17,ny,nx);
+            }
+
+            //  ghost cells of the velocities: walls mirrored, open edges as the host set them (sfl_edge_x)
+            P.pass=2;
+            {const int a[8]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDX}; launch(SFK_WALLX,a,8);}
+            {const int a[8]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDY}; launch(SFK_WALLY,a,8);}
+            P.pass=0;
+
+            {const int a[16]={E,L,SFA_U,SFA_V,UHs,SFA_UH0,SIA_FWC,SIA_ALX,SIA_HX,SIA_QXO,SIA_QXN,SFA_FUX,SFA_FVX,SFA_CX,SIA_DPX,SIA_SEX};
+             launch(SIK_XFLUXR,a,16,ny,nx+1);}
+            {const int a[16]={E,L,SFA_U,SFA_V,VHs,SFA_VH0,SIA_FWC,SIA_ALY,SIA_HY,SIA_QYO,SIA_QYN,SFA_FUY,SFA_FVY,SFA_CY,SIA_DPY,SIA_SEY};
+             launch(SIK_YFLUXR,a,16,ny+1,nx);}
+            {const int a[16]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC};
+             launch(SIK_PRED,a,16,ny,nx);}
+        }
+
+        P.stc=P.fts=0.0;
+    }
 
     //  4.-6. face predictor and the eta system for the increment of the level
     {const int a[15]={E,L,SFA_EL2,SIA_HOC,SFA_UH1,SIA_HX,SIA_ALX,SFA_FEX,SIA_CX0,SIA_QXE,SIA_AX,SIA_AXS,SFA_RDY,SIA_DPX,SIA_SEX};
@@ -363,7 +419,7 @@ void sflow_device::si_step(lexer *p)
 }
 
 //  --------------------------------------------------------- the time step
-//  sflow_timestep_SI: dt = min( 2 N 47/(flowfac max(|u|/dx + |v|/dy)), cap ), the cap A 228 in seconds or the
+//  sflow_timestep_SI: dt = min( 2 N 47/max(flowfac (|u|/dx + |v|/dy)), cap ), the cap A 228 in seconds or the
 //  gravity wave Courant number (10; A 228 < 0: -A 228) over the wet cells
 bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
 {
@@ -410,7 +466,7 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
         return false;
     }
 
-    const double cmin=sg>0.0 ? 1.0/(sg*flowfac) : 1.0e20;
+    const double cmin=sg>0.0 ? 1.0/sg : 1.0e20;
     const double cap=dtcap>0.0 ? dtcap : (cp>0.0 ? wavecr/cp : 1.0e20);
 
     p->dt=std::min(p->N47*2.0*cmin,cap);
