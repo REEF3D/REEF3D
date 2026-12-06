@@ -1088,7 +1088,7 @@ bool panel_solver::qtf_heads(int j1, int j2) const
 void panel_solver::build_qtf(hydro_db &db) const
 {
     const int n = (int)q_.size(), nh = (int)o.beta.size();
-    if(n != db.nfreq())
+    if(qtf_done_ || n != db.nfreq())
         return;
     if(o.qtf_sum > 0.0)
     {
@@ -1125,7 +1125,16 @@ void panel_solver::build_qtf(hydro_db &db) const
                     }
             }
     }
-    db.clear_qtf();
+    // qtf_band: only the frequency pairs within the band are stored (the band in grid steps)
+    int band = -1;
+    if(o.qtf_band > 0.0)
+    {
+        band = 0;
+        for(int k = 0; k < n; ++k)
+            for(int l = 0; l < k; ++l)
+                if(qtf_freqs(q_[k].w, q_[l].w)) band = std::max(band, k - l);
+    }
+    db.clear_qtf(band);
     for(int j1 = 0; j1 < nh; ++j1)
         for(int j2 = 0; j2 < nh; ++j2)
             if(qtf_heads(j1, j2)) (void)db.qtf_at(0, 0, j1, j2);

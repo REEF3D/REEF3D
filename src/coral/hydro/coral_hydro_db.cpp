@@ -70,9 +70,9 @@ void hydro_db::resize_qtf()
     Q.all();
 }
 
-void hydro_db::clear_qtf()
+void hydro_db::clear_qtf(int band)
 {
-    Q.reset(nfreq(), nheading(), ndof());
+    Q.reset(nfreq(), nheading(), ndof(), band);
 }
 
 void hydro_db::check() const
@@ -297,7 +297,7 @@ void hydro_db::read(const std::string &file)
     if(str() != "coral_hydro_db")
         throw std::runtime_error("coral::hydro_db: " + file + " is not a CORAL hydrodynamic database");
     num();    // version
-    int N = -1, nf = -1, nh = -1;
+    int N = -1, nf = -1, nh = -1, qband = -1;
     std::vector<double> wl, bl;
     std::vector<body_info> bi;
     int k = -1;
@@ -359,10 +359,12 @@ void hydro_db::read(const std::string &file)
                 X[k][j](i) = std::complex<double>(re, im);
             }
         }
+        else if(key=="qtf_band")
+            qband = (int)num();                  // the stored frequency band of the QTF (before its entries)
         else if(key=="qtf")
         {
             if(nf < 0 || nh < 0 || N < 0) throw std::runtime_error("coral::hydro_db: qtf before frequencies and headings");
-            if(!has_qtf) {clear_qtf(); has_qtf = true;}
+            if(!has_qtf) {clear_qtf(qband); has_qtf = true;}
             const int a = (int)num() - 1, b = (int)num() - 1, j = (int)num() - 1;
             if(a < 0 || b < 0 || a >= nf || b >= nf || j < 0 || j >= nh) throw std::runtime_error("coral::hydro_db: qtf index out of range");
             VecXc v(ndof());
@@ -373,7 +375,7 @@ void hydro_db::read(const std::string &file)
         else if(key=="qtf2")
         {
             if(nf < 0 || nh < 0 || N < 0) throw std::runtime_error("coral::hydro_db: qtf2 before frequencies and headings");
-            if(!has_qtf) {clear_qtf(); has_qtf = true;}
+            if(!has_qtf) {clear_qtf(qband); has_qtf = true;}
             const int a = (int)num() - 1, b = (int)num() - 1, j1 = (int)num() - 1, j2 = (int)num() - 1;
             if(a < 0 || b < 0 || a >= nf || b >= nf || j1 < 0 || j1 >= nh || j2 < 0 || j2 >= nh)
                 throw std::runtime_error("coral::hydro_db: qtf2 index out of range");
@@ -478,10 +480,12 @@ void hydro_db::write(const std::string &file) const
                         for(int i=0; i<nd; ++i) out<<" "<<v(i).real()<<" "<<v(i).imag();
                         out<<"\n";
                     }
-    // the QTF, l <= k (the rest is Hermitian)
+    // the QTF, l <= k (the rest is Hermitian); a banded store keeps its band
+    if(has_qtf && Q.band >= 0)
+        out<<"qtf_band "<<Q.band<<"\n";
     if(has_qtf)
         for(int k=0; k<nfreq(); ++k)
-            for(int l=0; l<=k; ++l)
+            for(int l=std::max(0, Q.band < 0 ? 0 : k - Q.band); l<=k; ++l)
                 for(int j1=0; j1<nheading(); ++j1)
                     for(int j2=0; j2<nheading(); ++j2)
                     {

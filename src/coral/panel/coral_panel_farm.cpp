@@ -50,6 +50,7 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_green.h"
 #include<algorithm>
+#include<array>
 #include<chrono>
 #include<cmath>
 #include<iostream>
@@ -386,6 +387,24 @@ void panel_solver::solve_interaction(hydro_db &db)
         return r;
     };
 
+    // qtf with qtf_band (no sum frequency): the QTF made frequency by frequency, keeping the first-order fields of the
+    // frequencies within the band only (a fine frequency grid with many headings would not fit otherwise)
+    const bool stream = o.qtf && o.qtf_band > 0.0 && o.qtf_sum <= 0.0 && o.drift > 0;
+    std::vector<int> qk;                        // the frequency of each kept q_
+    if(stream)
+    {
+        int band = 0;
+        for(int k = 0; k < nf; ++k)
+            for(int l = 0; l < k; ++l)
+                if(qtf_freqs(db.w[k], db.w[l])) band = std::max(band, k - l);
+        db.clear_qtf(band);
+        for(int j1 = 0; j1 < nh; ++j1)
+            for(int j2 = 0; j2 < nh; ++j2)
+                if(qtf_heads(j1, j2)) (void)db.qtf_at(0, 0, j1, j2);
+        db.has_qtf = true;
+        qtf_done_ = true;
+    }
+
     for(int k = 0; k < nf; ++k)
     {
         const double omega = db.w[k];
@@ -520,6 +539,34 @@ void panel_solver::solve_interaction(hydro_db &db)
             }
             if(o.qtf)
                 q_.push_back(std::move(cur));
+            if(stream)
+            {
+                qk.push_back(k);
+                // the pairs (k, l) with the kept frequencies l <= k within the band, then drop those out of reach
+                std::vector<std::array<int, 3>> jobs;
+                const int last = (int)q_.size() - 1;
+                for(int t = 0; t <= last; ++t)
+                {
+                    if(qk[t] != k && !qtf_freqs(db.w[k], db.w[qk[t]])) continue;
+                    for(int j1 = 0; j1 < nh; ++j1)
+                        for(int j2 = 0; j2 < nh; ++j2)
+                            if(qtf_heads(j1, j2)) jobs.push_back({t, j1, j2});
+                }
+#pragma omp parallel for schedule(dynamic, 4)
+                for(int q = 0; q < (int)jobs.size(); ++q)
+                {
+                    const int t = jobs[q][0], j1 = jobs[q][1], j2 = jobs[q][2], l = qk[t];
+                    Eigen::VectorXcd Tq = near_pair(q_[last], q_[t], j1, j2);
+                    if(l == k && j1 == j2) Tq = Tq.real().cast<cplx>();       // the mean drift (real up to rounding)
+                    db.qtf_at(k, l, j1, j2) = Tq.conjugate();                  // exp(i w t), as the database
+                    if(l != k) db.qtf_at(l, k, j2, j1) = Tq;                   // (l = k: each heading pair its own job)
+                }
+                while(!q_.empty() && qk.front() != k && !qtf_freqs(db.w[k + 1 < nf ? k + 1 : k], db.w[qk.front()]))
+                {
+                    q_.erase(q_.begin());
+                    qk.erase(qk.begin());
+                }
+            }
         }
         if(o.verbose)
             std::cout << "CORAL panel: interaction, w " << omega << " rad/s (" << k + 1 << "/" << nf << "), " << nm

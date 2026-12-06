@@ -61,7 +61,9 @@ seas, with many headings: the slow drift at mu needs |w_k - w_l| up to mu, and i
 more (the QTF is interpolated between the frequencies). Validation 54, a row of 10 VolturnUS-S with 41 headings:
 `qtf_band 0.1` writes 218 MB instead of 753 MB in 283 s instead of 608 s, the slow drift at 0.05 rad/s unchanged; with
 `qtf_heading_band 60` 147 MB, the slow drift within 0.3 % for cos^10 spreading but 8 % low for cos^2 (in broad seas
-the pairs of distant headings count).
+the pairs of distant headings count). The QTF within `qtf_band` is stored banded (the frequency pairs within the band
+only, `qtf_band` in the database file), and with `interaction` it is made frequency by frequency, keeping the
+first-order fields of the frequencies within the band only.
 
 `interaction` (several bodies that are translated copies of body 1, not rotated, references translated with them):
 the isolated body is solved once per frequency and the bodies are coupled through cylindrical partial waves
@@ -72,6 +74,12 @@ all bodies (coupled), the motions, and the near-field mean drift and QTF per bod
 the bodies are left out (spacings of several body sizes; A_inf is the isolated body's, block-diagonal); the bodies'
 circles must not overlap. Drift by the near field only; no `qtf_potential`. Validation 52: three VolturnUS-S 300 m
 apart against the direct solution within 1e-3 (A, B, X) and 0.1 % median (drift), 40 times faster.
+`interaction_dw <dw>` solves the isolated body every dw only and interpolates it (cubic) to the frequencies; the
+interaction, which turns quickly with the frequency, is solved at every frequency. The waves reflected between the
+bodies make the farm's coefficients oscillate with a period of about 2 pi g/(2 w L) in w for a path difference L, so a
+farm needs a fine frequency grid (validation 54: 0.0125 rad/s for 5 hulls 300 m apart); with `interaction_dw 0.05`
+it costs about as much as a coarse one (validation 55: 145 frequencies in 155 s instead of 1078 s, the mean drift per
+hull within 0.1 %).
 
 `slow_drift mean` applies the mean drift of all wave components in the time domain, `slow_drift newman` the slowly
 varying drift by Newman's approximation, `slow_drift qtf` by the full QTF, `slow_drift qtf_mean` by the QTF with its

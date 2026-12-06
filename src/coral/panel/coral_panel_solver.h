@@ -179,6 +179,7 @@ namespace coral
             std::vector<Eigen::Vector3cd> wn;
         };
         std::vector<near_data> q_;
+        bool qtf_done_ = false;            // the QTF already made frequency by frequency (interaction with qtf_band)
         std::vector<int> q_bp, q_wlp;
         std::vector<Vec3> q_wmid;
         std::vector<double> q_dl;

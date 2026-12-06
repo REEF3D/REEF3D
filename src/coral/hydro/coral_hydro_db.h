@@ -47,6 +47,7 @@ Architect: Hans Bihs
 
 #include"coral/core/coral_types.h"
 #include<string>
+#include<stdexcept>
 #include<vector>
 
 namespace coral
@@ -96,7 +97,8 @@ namespace coral
         VecXc &qtf_at(int k, int l, int j) {return qtf_at(k, l, j, j);}
         const VecXc &qtf_at(int k, int l, int j) const {return qtf_at(k, l, j, j);}
         void resize_qtf();                 // all heading pairs (zero)
-        void clear_qtf();                  // none yet: heading pairs added by writing them (qtf_at)
+        void clear_qtf(int band = -1);     // none yet: heading pairs added by writing them (qtf_at); band >= 0: only the
+                                           // frequency pairs |k - l| <= band are stored
         // the sum-frequency QTF: F(t) = Re sum_ij A_i A_j T+(w_i, w_j) exp(i (w_i + w_j) t) (WAMIT's convention),
         // T+(l, k, j2, j1) = T+(k, l, j1, j2); bilinear on the frequency grid, zero outside
         VecXc qtf_sum(double w1, double w2, double b1, double b2) const;
@@ -131,31 +133,43 @@ namespace coral
         // QTF), global frame at the reference points
         std::vector<std::vector<VecX>> D;
         bool has_drift = false;
-        // a QTF stored per heading pair (j1, j2) that has values: n x n entries (k n + l) each; a WAMIT database with
-        // many headings of .3 and a QTF for one heading keeps only that pair
+        // a QTF stored per heading pair (j1, j2) that has values: n x n entries (k n + l) each, or with band >= 0 only
+        // the frequency pairs |k - l| <= band (n (2 band + 1) entries; the others zero); a WAMIT database with many
+        // headings of .3 and a QTF for one heading keeps only that pair
         struct qtf_store
         {
-            int n = 0, m = 0;
+            int n = 0, m = 0, band = -1;
             std::vector<int> pair;                     // m x m: the block of the heading pair, -1 none
             std::vector<std::vector<VecXc>> blk;
             VecXc zero;
-            void reset(int n_, int m_, int nd)
+            void reset(int n_, int m_, int nd, int band_ = -1)
             {
-                n = n_; m = m_; pair.assign((size_t)m*m, -1); blk.clear(); zero = VecXc::Zero(nd);
+                n = n_; m = m_; band = (band_ >= 0 && band_ < n_ - 1) ? band_ : -1;
+                pair.assign((size_t)m*m, -1); blk.clear(); zero = VecXc::Zero(nd);
             }
-            void add(int p) {pair[p] = (int)blk.size(); blk.emplace_back((size_t)n*n, zero);}
+            size_t len() const {return band < 0 ? (size_t)n*n : (size_t)n*(2*band + 1);}
+            // the entry's index in a block, -1 outside the band
+            long idx(int k, int l) const
+            {
+                if(band < 0) return (long)k*n + l;
+                return std::abs(k - l) > band ? -1 : (long)k*(2*band + 1) + (l - k + band);
+            }
+            void add(int p) {pair[p] = (int)blk.size(); blk.emplace_back(len(), zero);}
             void all() {for(int p = 0; p < m*m; ++p) if(pair[p] < 0) add(p);}
             bool has(int j1, int j2) const {return !pair.empty() && pair[j1*m + j2] >= 0;}
             VecXc &at(int k, int l, int j1, int j2)
             {
                 const int p = j1*m + j2;
+                const long i = idx(k, l);
+                if(i < 0) throw std::runtime_error("coral::hydro_db: QTF entry outside the stored frequency band");
                 if(pair[p] < 0) add(p);
-                return blk[pair[p]][(size_t)k*n + l];
+                return blk[pair[p]][(size_t)i];
             }
             const VecXc &at(int k, int l, int j1, int j2) const
             {
                 const int p = j1*m + j2;
-                return pair[p] < 0 ? zero : blk[pair[p]][(size_t)k*n + l];
+                const long i = idx(k, l);
+                return (pair[p] < 0 || i < 0) ? zero : blk[pair[p]][(size_t)i];
             }
         };
         // the difference-frequency QTF for the frequency pairs (w_k, w_l) and the headings (j1, j2) of the two waves,
