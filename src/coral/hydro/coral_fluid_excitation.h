@@ -42,8 +42,9 @@ Architect: Hans Bihs
 // at high frequency also depends on its mesh. The kernels are not causal: they reach tau_c into the future (|K|
 // beyond tau_c below tol of its integral, cosine-tapered there). So the force at t is that of the waves at t - lag,
 // lag >= tau_c + dt: the bodies follow the fluid lag seconds late (one-way coupling: the motions are those of the
-// waves lag seconds earlier). The channels are sampled every dt from the kinematics source (at times up to the
-// current one) and kept as long as needed; before the start they are zero (still water).
+// waves lag seconds earlier). The channels are sampled every dt from the kinematics source as the time passes (every
+// sample up to the current time at each evaluation: the sampled fluid keeps only its last time levels) and kept as long
+// as needed; before the start they are zero (still water).
 
 #ifndef CORAL_FLUID_EXCITATION_H_
 #define CORAL_FLUID_EXCITATION_H_

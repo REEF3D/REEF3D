@@ -341,6 +341,9 @@ const VecX &fluid_excitation::f_grid(const wave_kinematics &kin, const void *own
 
 VecX fluid_excitation::force(const wave_kinematics &kin, const void *owner, double t) const
 {
+    // every sample up to the current time now, while the source has it: the sampled fluid keeps only its last time
+    // levels, and with a lag longer than tau_c + dt (a common lag) the kernels reach no further than lag - tau_c back
+    sample_to(kin, owner, (long)std::floor((t - t0_)/s_.dt + 1.0e-9));
     const double s = (t - lag_ - t0_)/s_.dt;
     const long j = (long)std::floor(s);
     const double f = s - j;
@@ -353,6 +356,7 @@ VecX fluid_excitation::force(const wave_kinematics &kin, const void *owner, doub
 
 double fluid_excitation::eta(const wave_kinematics &kin, const void *owner, int b, double t) const
 {
+    sample_to(kin, owner, (long)std::floor((t - t0_)/s_.dt + 1.0e-9));
     const double s = (t - lag_ - t0_)/s_.dt;
     const long j = (long)std::floor(s);
     const double f = s - j;

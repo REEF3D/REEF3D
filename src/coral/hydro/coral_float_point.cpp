@@ -92,6 +92,9 @@ double float_point::z_grid(long n) const
 
 void float_point::at(double t, Vec3 &p, Vec3 &v) const
 {
+    // every sample up to the current time now, while the source has it (the sampled fluid keeps only its last time
+    // levels: a sample lag seconds old asked for later would be an extrapolation)
+    sample_to((long)std::floor((t - t0_)/dt_ + 1.0e-9));
     const double s = (t - lag_ - t0_)/dt_;
     const long j = (long)std::floor(s);
     const double f = s - j, z0 = z_grid(j), z1 = z_grid(j + 1);
@@ -101,6 +104,7 @@ void float_point::at(double t, Vec3 &p, Vec3 &v) const
 
 void float_point::commit(const model&, double t, double)
 {
+    sample_to((long)std::floor((t - t0_)/dt_ + 1.0e-9));
     // keep the samples from the one before t - lag on
     const long keep = (long)std::floor((t - lag_ - t0_)/dt_) - 2;
     while(keep > n0_ && eta_.size() > 1)

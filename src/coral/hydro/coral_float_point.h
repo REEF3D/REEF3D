@@ -21,8 +21,9 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 // REEF3D::CORAL: a point that floats on the water surface, e.g. a cleat on a floating pontoon: x, y fixed, z = the
 // elevation at (x, y) plus its height above the water (freeboard). The elevation comes from a wave field known at
-// points (the resolved fluid sampled there, fluid_kinematics, or CORAL's waves), sampled every dt at times up to the
-// current one and kept as long as needed; the point follows the elevation lag seconds late, as the bodies with
+// points (the resolved fluid sampled there, fluid_kinematics, or CORAL's waves), sampled every dt as the time passes
+// (every sample up to the current time at each evaluation and commit: the sampled fluid keeps only its last time levels)
+// and kept as long as needed; the point follows the elevation lag seconds late, as the bodies with
 // excitation fluid do (lag >= dt; the same lag for all, so that the boats and their pontoons see the waves of the same
 // time). follow T > 0: the pontoon follows the water like a critically damped oscillator of period T (it does not ride
 // waves much shorter than itself; trapezoidal rule on the grid of the samples); T = 0: exactly.
