@@ -405,6 +405,10 @@ int main(int argc,char **argv)
         check(reefmg_core::device_key(1,lim-1)==0,"device_key: N 16 1 below the size limit is the CPU");
         check(reefmg_core::device_key(1,-1)==0,"device_key: N 16 1 for a solver outside the default is the CPU");
         check(reefmg_core::device_key(1,lim)==big,"device_key: N 16 1 from the size limit is the Metal GPU on an Apple Silicon Mac, else the CPU");
+        const long limf=reefmg_core::device_auto_cells_fnpf;
+        check(limf<lim && reefmg_core::device_key(1,limf)==0 && reefmg_core::device_key(1,limf-1,limf)==0
+              && reefmg_core::device_key(1,limf,limf)==big,
+              "device_key: FNPF has its own, smaller size limit");
         bool same=true;
         for(int n=2;n<=5;++n)
         same=same && reefmg_core::device_key(n,0)==n && reefmg_core::device_key(n,-1)==n;

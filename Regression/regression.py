@@ -267,7 +267,7 @@ def write_inputs(c, rundir, steps_override=None):
     if not any(key_of(l) == "F 49" for l in ctrl):
         ctrl.append("F 49 0")
     # N 16 1 (the REEFMG preconditioner on the Metal GPU of an Apple Silicon Mac, for the uniform 3D solver
-    # on grids from 1,000,000 cells) is REEF3D's default now: a case without N 16 runs with N 16 0, on the
+    # on large grids: FNPF from 1,250,000 cells, NHFLOW and CFD from 2,500,000) is REEF3D's default now: a case without N 16 runs with N 16 0, on the
     # CPU, as its references were made, on every machine; the *_n16_* cases set N 16 themselves
     if not any(key_of(l) == "N 16" for l in ctrl):
         ctrl.append("N 16 0")
