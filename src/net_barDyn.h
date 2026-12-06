@@ -33,6 +33,7 @@ Authors: Tobias Martin, Hans Bihs
 #include"fieldint5.h"
 #include"vec.h"
 #include<fstream>
+#include<functional>
 #include<iostream>
 #include<vector>
 #include"boundarycheck.h"
@@ -145,6 +146,16 @@ private:
     // its mean over the sub-steps of the last fluid step: its reaction is the force on the fluid (X 327 1)
     MatrixXd hydro_, hydroMean_;
     bool hydroInit_ = false;    // hydro_ holds the drag of a sub-step (the sub-step limit of X 326 1)
+    
+    // X 327 1: the net as a sheet for the fluid. Points on its meshes (sheetPoints: n x n per mesh, n the longest side
+    // over the grid's DXM), each with the bilinear weights of the mesh's 4 knots: the force of a knot spread over its
+    // meshes with its weights, and its fluid velocity the mean over the same points with the same weights (sheetVelocity)
+    void sheetPoints(lexer*);
+    void sheetVelocity(lexer*, ghostcell*, const std::function<void(double,double,double,double*)>&);
+    void sheetForces(lexer*);
+    MatrixXd sheetX_, sheetW_;
+    std::vector<int> sheetK_;
+    Eigen::VectorXd sheetSum_;
 	
 	// Mesh
 	double origin_x, origin_y, origin_z, phi, theta, psi;

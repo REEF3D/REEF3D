@@ -41,7 +41,16 @@ void net_barDyn::update_velocity_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     updateField_nhflow(p, d, pgc, 2);
     
     //- Get density at knots
-    updateField_nhflow(p, d, pgc, 3);  
+    updateField_nhflow(p, d, pgc, 3);
+    
+    //- X 327 1: the velocity of a knot the mean over the sheet points of its meshes (with its weights), as its force
+    if (p->X327 == 1)
+    sheetVelocity(p, pgc, [&](double x, double y, double z, double *u)
+    {
+        u[0] = p->ccipol4V(d->U,d->WL,d->bed,x,y,z);
+        u[1] = p->ccipol4V(d->V,d->WL,d->bed,x,y,z);
+        u[2] = p->ccipol4V(d->W,d->WL,d->bed,x,y,z);
+    });
 }
 
 

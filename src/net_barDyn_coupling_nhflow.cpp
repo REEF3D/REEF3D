@@ -50,12 +50,24 @@ void net_barDyn::coupling_dlm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 
 
-    //- X 327 1: the force on the fluid is the reaction of the hydrodynamic force on the knots (the drag and lift of
+    //- X 327 1, 2: the force on the fluid is the reaction of the hydrodynamic force on the knots (the drag and lift of
     //  their screens, the knots and the sinkers, net_barDyn::dragForce), the mean over the sub-steps of the last step,
     //  at the knots (w/o density, as below; the same on all ranks, no sum). With X 327 0 a second screen model on
     //  the triangles of the net, with the solidity of the undeformed net and the fluid velocity of the stage: its force
     //  was not that on the net (validation 41: 24.6 kN on the net, a wake as of much less).
-    if (p->X327 == 1)
+    //- X 327 1: the same force spread over the net as a sheet (sheetForces: points on its meshes, the force of a knot
+    //  shared out with its bilinear weights). At the knots alone (X 327 2) the force of a knot is a point load in the
+    //  kernel of the grid (4 cells): once the cells are smaller than about a quarter of the knots' spacing the kernels
+    //  no longer overlap, the fluid passes between the knots and each knot samples the deficit of its own load: the
+    //  model cage of Lader & Enerhaug (2005) at 0.33 m/s took 57, 52 and 37 N on grids of 0.1, 0.075 and 0.05 m, as a
+    //  sheet 57.8, 57.4 and 57.1 N. (The cylinder, the cone and the wall all have their meshes, meshID.)
+    if (p->X327 == 1 && meshID.size() > 0)
+    {
+        sheetForces(p);
+        return;
+    }
+    
+    if (p->X327 >= 1)
     {
         const int k0 = nfK[0][0];      // the inner knots (those with a hydrodynamic force, dragForce)
         
