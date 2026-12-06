@@ -260,6 +260,7 @@ void panel_solver::hydrostatics(hydro_db &db) const
         db.body[b].ref = r;
         db.body[b].volume = h.volume;
         db.body[b].cob = h.cob;
+        db.body[b].has_cob = true;
         // waterplane moments about the reference point
         const double A = h.awp;
         const double sx = h.sx - r(0)*A, sy = h.sy - r(1)*A;

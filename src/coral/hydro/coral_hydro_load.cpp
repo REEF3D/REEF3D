@@ -42,6 +42,7 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
     p0_.resize(N);
     R0_.resize(N);
     buoy_.resize(N);
+    buoy_m_.assign(N, Vec3::Zero());
     for(int i=0; i<N; ++i)
     {
         const rigid_body &b = m.body(map_[i]);
@@ -49,6 +50,9 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
         s_[i] = b.to_body(p0_[i]);
         R0_[i] = b.R;
         buoy_[i] = db_->body[i].volume >= 0.0 ? db_->rho*db_->g*db_->body[i].volume : b.mass*std::fabs(m.gravity(2));
+        // the buoyancy at the centre of buoyancy at rest (the hydrostatic matrix holds how it changes with the motion)
+        if(db_->body[i].volume >= 0.0 && db_->body[i].has_cob)
+            buoy_m_[i] = (db_->body[i].cob - p0_[i]).cross(Vec3(0.0, 0.0, buoy_[i]));
     }
     // radiation
     if(set_.radiation)
@@ -251,7 +255,10 @@ VecX hydro_load::hydrostatic_force(const model &m) const
         F -= db_->C*displacement(m);
     if(set_.buoyancy)
         for(int i=0; i<N; ++i)
+        {
             F(6*i+2) += buoy_[i];
+            F.segment<3>(6*i+3) += buoy_m_[i];
+        }
     return F;
 }
 

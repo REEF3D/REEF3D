@@ -397,7 +397,7 @@ void hydro_db::read(const std::string &file)
                 if(k2=="name") {++p; bi[i].name = str();}
                 else if(k2=="ref") {++p; bi[i].ref(0) = num(); bi[i].ref(1) = num(); bi[i].ref(2) = num();}
                 else if(k2=="volume") {++p; bi[i].volume = num();}
-                else if(k2=="cob") {++p; bi[i].cob(0) = num(); bi[i].cob(1) = num(); bi[i].cob(2) = num();}
+                else if(k2=="cob") {++p; bi[i].cob(0) = num(); bi[i].cob(1) = num(); bi[i].cob(2) = num(); bi[i].has_cob = true;}
                 else break;
             }
         }
@@ -513,7 +513,9 @@ void hydro_db::write(const std::string &file) const
         out<<"body "<<i+1<<" name "<<(b.name.empty() ? "body"+std::to_string(i+1) : b.name)
            <<" ref "<<b.ref(0)<<" "<<b.ref(1)<<" "<<b.ref(2);
         if(b.volume >= 0.0)
-            out<<" volume "<<b.volume<<" cob "<<b.cob(0)<<" "<<b.cob(1)<<" "<<b.cob(2);
+            out<<" volume "<<b.volume;
+        if(b.has_cob)
+            out<<" cob "<<b.cob(0)<<" "<<b.cob(1)<<" "<<b.cob(2);
         out<<"\n";
     }
     out<<"hydrostatics\n"; mat(C);

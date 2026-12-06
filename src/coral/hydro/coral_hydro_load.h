@@ -24,7 +24,9 @@ Architect: Hans Bihs
 //   F = rho g V e_z - C xi + F_exc(t) [+ F_drift(t)] - A_inf xi'' - int K(t - tau) xi'(tau) dtau - B_lin xi' - Q |xi'| xi'
 // xi = [p - p0; theta] of the reference point of each database body (theta = log(R R0^T)), forces at
 // the reference point in the global frame. Buoyancy acts at the reference point (the hydrostatic
-// matrix of WAMIT-type databases holds the buoyancy terms about that point); gravity is a separate
+// matrix of WAMIT-type databases holds the buoyancy terms about that point), with the moment of the buoyancy at the
+// centre of buoyancy about it where the database knows that centre (panel solver, CORAL format): a body with its
+// centre of gravity above the centre of buoyancy floats level whatever its reference point; gravity is a separate
 // load at the centre of gravity. Unknown volume: buoyancy = weight of the body (equilibrium).
 // Radiation memory by convolution with the committed velocity history or by state-space.
 // Excitation from the incident waves (wave_field) and X(w, beta) of the database, or from a wave field known at points
@@ -139,6 +141,7 @@ namespace coral
         std::vector<Vec3> s_, p0_;        // reference points (body frame), at equilibrium (global)
         std::vector<Mat3> R0_;
         std::vector<double> buoy_;
+        std::vector<Vec3> buoy_m_;          // the moment of the buoyancy at the centre of buoyancy about the reference point
         MatX Ainf_;
         retardation K_;
         radiation_ss ss_;

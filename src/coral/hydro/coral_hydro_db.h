@@ -63,6 +63,7 @@ namespace coral
             Vec3 ref = Vec3::Zero();     // reference point of the coefficients (global, equilibrium)
             double volume = -1.0;        // displaced volume; < 0: unknown (buoyancy = weight)
             Vec3 cob = Vec3::Zero();     // centre of buoyancy (global, equilibrium)
+            bool has_cob = false;        // cob known (panel solver, CORAL format); else buoyancy at the reference point
         };
 
         int nbody() const {return (int)body.size();}
