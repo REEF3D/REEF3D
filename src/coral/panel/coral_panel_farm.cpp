@@ -49,6 +49,7 @@ Architect: Hans Bihs
 
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_green.h"
+#include<algorithm>
 #include<chrono>
 #include<cmath>
 #include<iostream>
@@ -201,56 +202,69 @@ void panel_solver::solve_interaction(hydro_db &db)
         std::cout << "CORAL panel: interaction of " << nb << " bodies (" << N0 << " panels each), partial waves about ("
                   << c0(0) << ", " << c0(1) << ") of body 1, radius " << rho_max << " m" << std::endl;
 
-    for(int k = 0; k < nf; ++k)
+    // the isolated body at one frequency, partial waves |m| <= M: the forces of the radiation modes (F0) and of the
+    // incident partial waves (G), the outgoing coefficients of both (Rr, Bd), and for the drift the scattered fields of
+    // every column: velocity at the body panels (gv), potential at the waterline points (pw)
+    struct iso_fd
     {
-        const double omega = db.w[k], K = omega*omega/o.g;
+        double w = 0.0;
+        int M = 0;
+        Eigen::MatrixXcd F0, G, Rr, Bd, pw;
+        std::vector<Eigen::MatrixXcd> gv;
+    };
+    auto wavenumber = [&](double omega)
+    {
+        const double K = omega*omega/o.g;
+        return fd ? fd_green(K, h).k0 : K;
+    };
+    auto Vf = [&](double kw, double z)
+    {
+        if(!fd) return std::exp(kw*z);
+        return std::exp(kw*z)*(1.0 + std::exp(-2.0*kw*(z + h)))/(1.0 + std::exp(-2.0*kw*h));
+    };
+    // the partial waves |m| <= M and their gradient at a point (relative to c0): column M + m
+    auto partial = [&](double kw, int M, const Vec3 &x, Eigen::VectorXcd &p, Eigen::MatrixXcd &g)
+    {
+        const int nm = 2*M + 1;
+        const double dx = x(0) - c0(0), dy = x(1) - c0(1), r = std::max(std::hypot(dx, dy), 1e-9*(1.0 + rho_max));
+        const double th = std::atan2(dy, dx), ct = std::cos(th), st = std::sin(th), kr = kw*r;
+        const double z = std::min(0.0, x(2)), v = Vf(kw, z);
+        double vz = kw*v;                                     // dV/dz
+        if(fd) {const double e1 = std::exp(-2.0*kw*(z + h)); vz = kw*(1.0 - e1)/(1.0 + e1)*v;}
+        p.resize(nm); g.resize(3, nm);
+        std::vector<double> Jv(M + 2);
+        bessel_jn(M + 1, kr, Jv.data());
+        for(int mm = -M; mm <= M; ++mm)
+        {
+            const cplx e = std::exp(I*(double)mm*th);
+            const double J = jn(Jv, mm), Jd = 0.5*(jn(Jv, mm - 1) - jn(Jv, mm + 1));
+            const cplx dr = v*kw*Jd*e, dt = v*I*(double)mm/r*J*e;
+            p(M + mm) = v*J*e;
+            g(0, M + mm) = ct*dr - st*dt;
+            g(1, M + mm) = st*dr + ct*dt;
+            g(2, M + mm) = vz*J*e;
+        }
+    };
+    auto solve_iso = [&](double omega, int M)
+    {
+        iso_fd r;
+        r.w = omega; r.M = M;
+        const double K = omega*omega/o.g;
         std::unique_ptr<fd_green> fg;
         if(fd) {fg = std::make_unique<fd_green>(K, h); if(N0 > 300) fg->tabulate();}
         const double kw = fd ? fg->k0 : K;
         const double C = fd ? kw*kw/((kw*kw - K*K)*h + K) : K;
-        auto V = [&](double z)
-        {
-            if(!fd) return std::exp(kw*z);
-            return std::exp(kw*z)*(1.0 + std::exp(-2.0*kw*(z + h)))/(1.0 + std::exp(-2.0*kw*h));
-        };
-        auto Vz = [&](double z)       // dV/dz
-        {
-            if(!fd) return kw*std::exp(kw*z);
-            const double e1 = std::exp(-2.0*kw*(z + h));
-            return kw*(1.0 - e1)/(1.0 + e1)*V(z);
-        };
-        const int M = (int)std::ceil(kw*rho_max) + 10, nm = 2*M + 1;
-        // the partial waves and their gradient at a point (relative to c0): column M + m
-        auto partial = [&](const Vec3 &x, Eigen::VectorXcd &p, Eigen::MatrixXcd &g)
-        {
-            const double dx = x(0) - c0(0), dy = x(1) - c0(1), r = std::max(std::hypot(dx, dy), 1e-9*(1.0 + rho_max));
-            const double th = std::atan2(dy, dx), ct = std::cos(th), st = std::sin(th), kr = kw*r;
-            const double v = V(std::min(0.0, x(2))), vz = Vz(std::min(0.0, x(2)));
-            p.resize(nm); g.resize(3, nm);
-            std::vector<double> Jv(M + 2);
-            bessel_jn(M + 1, kr, Jv.data());
-            for(int mm = -M; mm <= M; ++mm)
-            {
-                const cplx e = std::exp(I*(double)mm*th);
-                const double J = jn(Jv, mm), Jd = 0.5*(jn(Jv, mm - 1) - jn(Jv, mm + 1));
-                const cplx dr = v*kw*Jd*e, dt = v*I*(double)mm/r*J*e;
-                p(M + mm) = v*J*e;
-                g(0, M + mm) = ct*dr - st*dt;
-                g(1, M + mm) = st*dr + ct*dt;
-                g(2, M + mm) = vz*J*e;
-            }
-        };
-        // the isolated body: radiation (unit normal velocity) and the diffraction of the incident partial waves
+        const int nm = 2*M + 1, nc = 6 + nm;
+        // radiation (unit normal velocity) and the diffraction of the incident partial waves
         Eigen::MatrixXcd S, D;
         iso.influence(omega, fg.get(), S, D);
-        const int nc = 6 + nm;
         Eigen::MatrixXcd rhs = Eigen::MatrixXcd::Zero(N0, nc), phiP = Eigen::MatrixXcd::Zero(N0, nm);
         rhs.leftCols(6) = iso.nj.cast<cplx>();
         for(int i = 0; i < N0; ++i)
         {
             if(im.p[i].lid) continue;
             Eigen::VectorXcd p; Eigen::MatrixXcd g;
-            partial(im.p[i].c, p, g);
+            partial(kw, M, im.p[i].c, p, g);
             phiP.row(i) = p.transpose();
             const Eigen::Vector3cd n = im.p[i].n.cast<cplx>();
             rhs.block(i, 6, 1, nm) = -(n.transpose()*g);
@@ -259,8 +273,8 @@ void panel_solver::solve_interaction(hydro_db &db)
         iso.solve_system(S, D, rhs, sigma, phi);
         Eigen::MatrixXd nA = iso.nj;
         for(int i = 0; i < N0; ++i) nA.row(i) *= im.p[i].area;
-        const Eigen::MatrixXcd F0 = nA.transpose().cast<cplx>()*phi.leftCols(6);                    // int phi_R n
-        const Eigen::MatrixXcd G = nA.transpose().cast<cplx>()*(phiP + phi.rightCols(nm));           // int (phi_I + phi_S) n
+        r.F0 = nA.transpose().cast<cplx>()*phi.leftCols(6);                    // int phi_R n
+        r.G = nA.transpose().cast<cplx>()*(phiP + phi.rightCols(nm));           // int (phi_I + phi_S) n
         // the outgoing coefficients of each column's sources
         Eigen::MatrixXcd Aout = Eigen::MatrixXcd::Zero(nm, nc);
         std::vector<double> Jr(M + 1);
@@ -268,12 +282,117 @@ void panel_solver::solve_interaction(hydro_db &db)
         {
             const panel &q = im.p[j];
             const double dx = q.c(0) - c0(0), dy = q.c(1) - c0(1), rho = std::hypot(dx, dy), al = std::atan2(dy, dx);
-            const cplx w = c4*q.area*2.0*pi*I*C*V(std::min(0.0, q.c(2)));
+            const cplx w = c4*q.area*2.0*pi*I*C*Vf(kw, std::min(0.0, q.c(2)));
             bessel_jn(M, kw*rho, Jr.data());
             for(int mm = -M; mm <= M; ++mm)
                 Aout.row(M + mm) += (w*jn(Jr, mm)*std::exp(-I*(double)mm*al))*sigma.row(j);
         }
-        const Eigen::MatrixXcd Rr = Aout.leftCols(6), Bd = Aout.rightCols(nm);
+        r.Rr = Aout.leftCols(6); r.Bd = Aout.rightCols(nm);
+        if(o.drift <= 0) return r;
+        // the scattered fields: velocity at the body panels (fluid side), potential at the waterline points
+        r.gv.assign(nbp0, Eigen::MatrixXcd::Zero(3, nc));
+#pragma omp parallel for schedule(dynamic, 4)
+        for(int aa = 0; aa < nbp0; ++aa)
+        {
+            const int i = bp0[aa];
+            const Vec3 &x = im.p[i].c;
+            const Vec3 xm(x(0), x(1), -x(2)), xb(x(0), x(1), -2.0*h - x(2));
+            for(int j = 0; j < N0; ++j)
+            {
+                const panel &q = im.p[j];
+                double sv; Vec3 g1, g2, g3 = Vec3::Zero();
+                rankine_panel(q, x, i == j, sv, g1);
+                rankine_panel(q, xm, false, sv, g2);
+                g2(2) = -g2(2);
+                if(fd) {rankine_panel(q, xb, false, sv, g3); g3(2) = -g3(2);}
+                cplx Gv; Eigen::Vector3cd gW;
+                if(fd) fg->eval(x, q.c, Gv, gW);
+                else wave_inf(K, x, q.c, Gv, gW);
+                const Eigen::Vector3cd gt = c4*((g1 + g2 + g3).cast<cplx>() + q.area*gW);
+                r.gv[aa] += gt*sigma.row(j);
+            }
+        }
+        r.pw = Eigen::MatrixXcd::Zero(nw0, nc);
+#pragma omp parallel for schedule(dynamic, 4)
+        for(int aa = 0; aa < nw0; ++aa)
+        {
+            const Vec3 &x = wl0[aa].mid;
+            const Vec3 xm(x(0), x(1), -x(2)), xb(x(0), x(1), -2.0*h - x(2));
+            for(int j = 0; j < N0; ++j)
+            {
+                const panel &q = im.p[j];
+                double s1, s2, s3 = 0.0; Vec3 g;
+                rankine_panel(q, x, false, s1, g);
+                rankine_panel(q, xm, false, s2, g);
+                if(fd) rankine_panel(q, xb, false, s3, g);
+                cplx Gv; Eigen::Vector3cd gW;
+                if(fd) fg->eval(x, q.c, Gv, gW);
+                else wave_inf(K, x, q.c, Gv, gW);
+                r.pw.row(aa) += (c4*(s1 + s2 + s3 + q.area*Gv))*sigma.row(j);
+            }
+        }
+        return r;
+    };
+    // interaction_dw > 0: the isolated body on its own grid (step interaction_dw over the frequencies, partial waves
+    // |m| <= M of the highest frequency), interpolated to each frequency by cubic Lagrange polynomials through the four
+    // nearest grid points with that frequency's partial waves |m| <= k rho_max + 10; the interaction (which turns quickly
+    // with the frequency, k L) at every frequency
+    std::vector<iso_fd> ig;
+    if(o.interaction_dw > 0.0 && nf > 0)
+    {
+        const double wa = *std::min_element(db.w.begin(), db.w.end()), wb = *std::max_element(db.w.begin(), db.w.end());
+        const int ni = std::max(4, (int)std::ceil((wb - wa)/o.interaction_dw - 1e-9) + 1);
+        const int Mg = (int)std::ceil(wavenumber(wb)*rho_max) + 10;
+        for(int i = 0; i < ni; ++i)
+        {
+            const double wi = wa + (wb - wa)*i/(ni - 1);
+            ig.push_back(solve_iso(wi, Mg));
+            if(o.verbose)
+                std::cout << "CORAL panel: interaction, the isolated body at w " << wi << " rad/s (" << i + 1 << "/" << ni
+                          << "), " << 2*Mg + 1 << " partial waves, " << secs() << " s" << std::endl;
+        }
+    }
+    auto interp_iso = [&](double omega)
+    {
+        const int ni = (int)ig.size();
+        const double wa = ig.front().w, dw = (ig.back().w - wa)/(ni - 1);
+        int i0 = (int)std::floor((omega - wa)/dw) - 1;
+        i0 = std::max(0, std::min(ni - 4, i0));
+        double l[4];
+        for(int a = 0; a < 4; ++a)
+        {
+            l[a] = 1.0;
+            for(int b = 0; b < 4; ++b) if(b != a) l[a] *= (omega - ig[i0 + b].w)/(ig[i0 + a].w - ig[i0 + b].w);
+        }
+        // the partial waves of this frequency, |m| <= M (as without interaction_dw): the grid's |m| <= Mg are kept, the
+        // higher orders left out (at low frequency H_m(k L) of high order grows beyond any use and would spoil the system)
+        const int Mg = ig[0].M, M = std::min(Mg, (int)std::ceil(wavenumber(omega)*rho_max) + 10), nm = 2*M + 1, o0 = Mg - M;
+        iso_fd r;
+        r.w = omega; r.M = M;
+        auto mix = [&](auto get) {auto v = (l[0]*get(ig[i0])).eval(); for(int a = 1; a < 4; ++a) v += l[a]*get(ig[i0 + a]); return v;};
+        // the columns of the radiation modes and of the partial waves |m| <= M
+        auto cols = [&](const Eigen::MatrixXcd &x) {Eigen::MatrixXcd y(x.rows(), 6 + nm); y << x.leftCols(6), x.middleCols(6 + o0, nm); return y;};
+        r.F0 = mix([](const iso_fd &q) -> const Eigen::MatrixXcd & {return q.F0;});
+        r.G = mix([&](const iso_fd &q) {return Eigen::MatrixXcd(q.G.middleCols(o0, nm));});
+        r.Rr = mix([&](const iso_fd &q) {return Eigen::MatrixXcd(q.Rr.middleRows(o0, nm));});
+        r.Bd = mix([&](const iso_fd &q) {return Eigen::MatrixXcd(q.Bd.block(o0, o0, nm, nm));});
+        if(o.drift > 0)
+        {
+            r.pw = mix([&](const iso_fd &q) {return cols(q.pw);});
+            r.gv.resize(nbp0);
+            for(int aa = 0; aa < nbp0; ++aa)
+                r.gv[aa] = mix([&, aa](const iso_fd &q) {return cols(q.gv[aa]);});
+        }
+        return r;
+    };
+
+    for(int k = 0; k < nf; ++k)
+    {
+        const double omega = db.w[k];
+        const double kw = wavenumber(omega);
+        const iso_fd is = ig.empty() ? solve_iso(omega, (int)std::ceil(kw*rho_max) + 10) : interp_iso(omega);
+        const int M = is.M, nm = 2*M + 1, nc = 6 + nm;
+        const Eigen::MatrixXcd &F0 = is.F0, &G = is.G, &Rr = is.Rr, &Bd = is.Bd;
         // the interaction: (I - T Bd) a = a0 + T R u, a stacked per body (nb nm)
         const int na = nb*nm;
         Eigen::MatrixXcd T = Eigen::MatrixXcd::Zero(na, na);
@@ -331,53 +450,13 @@ void panel_solver::solve_interaction(hydro_db &db)
             }
             const Eigen::MatrixXcd U = -I*omega*rao;                                // velocities
             const Eigen::MatrixXcd atot = a.leftCols(nh) + a.rightCols(nd)*U;     // incident partial waves per body
-            // the isolated scattered fields: velocity at the body panels (fluid side), potential at the waterline points
-            std::vector<Eigen::MatrixXcd> gv(nbp0, Eigen::MatrixXcd::Zero(3, nc));
-#pragma omp parallel for schedule(dynamic, 4)
-            for(int aa = 0; aa < nbp0; ++aa)
-            {
-                const int i = bp0[aa];
-                const Vec3 &x = im.p[i].c;
-                const Vec3 xm(x(0), x(1), -x(2)), xb(x(0), x(1), -2.0*h - x(2));
-                for(int j = 0; j < N0; ++j)
-                {
-                    const panel &q = im.p[j];
-                    double sv; Vec3 g1, g2, g3 = Vec3::Zero();
-                    rankine_panel(q, x, i == j, sv, g1);
-                    rankine_panel(q, xm, false, sv, g2);
-                    g2(2) = -g2(2);
-                    if(fd) {rankine_panel(q, xb, false, sv, g3); g3(2) = -g3(2);}
-                    cplx Gv; Eigen::Vector3cd gW;
-                    if(fd) fg->eval(x, q.c, Gv, gW);
-                    else wave_inf(K, x, q.c, Gv, gW);
-                    const Eigen::Vector3cd gt = c4*((g1 + g2 + g3).cast<cplx>() + q.area*gW);
-                    gv[aa] += gt*sigma.row(j);
-                }
-            }
-            Eigen::MatrixXcd pw = Eigen::MatrixXcd::Zero(nw0, nc);
-#pragma omp parallel for schedule(dynamic, 4)
-            for(int aa = 0; aa < nw0; ++aa)
-            {
-                const Vec3 &x = wl0[aa].mid;
-                const Vec3 xm(x(0), x(1), -x(2)), xb(x(0), x(1), -2.0*h - x(2));
-                for(int j = 0; j < N0; ++j)
-                {
-                    const panel &q = im.p[j];
-                    double s1, s2, s3 = 0.0; Vec3 g;
-                    rankine_panel(q, x, false, s1, g);
-                    rankine_panel(q, xm, false, s2, g);
-                    if(fd) rankine_panel(q, xb, false, s3, g);
-                    cplx Gv; Eigen::Vector3cd gW;
-                    if(fd) fg->eval(x, q.c, Gv, gW);
-                    else wave_inf(K, x, q.c, Gv, gW);
-                    pw.row(aa) += (c4*(s1 + s2 + s3 + q.area*Gv))*sigma.row(j);
-                }
-            }
+            const std::vector<Eigen::MatrixXcd> &gv = is.gv;
+            const Eigen::MatrixXcd &pw = is.pw;
             // the incident partial waves there
             std::vector<Eigen::MatrixXcd> gI(nbp0);
             Eigen::MatrixXcd pI(nw0, nm);
-            for(int aa = 0; aa < nbp0; ++aa) {Eigen::VectorXcd p; partial(im.p[bp0[aa]].c, p, gI[aa]);}
-            for(int aa = 0; aa < nw0; ++aa) {Eigen::VectorXcd p; Eigen::MatrixXcd g; partial(wl0[aa].mid, p, g); pI.row(aa) = p.transpose();}
+            for(int aa = 0; aa < nbp0; ++aa) {Eigen::VectorXcd p; partial(kw, M, im.p[bp0[aa]].c, p, gI[aa]);}
+            for(int aa = 0; aa < nw0; ++aa) {Eigen::VectorXcd p; Eigen::MatrixXcd g; partial(kw, M, wl0[aa].mid, p, g); pI.row(aa) = p.transpose();}
             // the first-order quantities of all bodies (as drift)
             near_data cur;
             cur.w = omega;

@@ -1,0 +1,12 @@
+{
+ "base": "cfd_2d_nwt",
+ "np": 2,
+ "ctrl_add": [
+  "F 49 2"
+ ],
+ "same_as": "cfd_2d_nwt_f49_2",
+ "same_as_rtol": 0.0001,
+ "description": "cfd_2d_nwt_f49_2 on 2 ranks: every rank writes its block of phi into the shared memory of the device and reads its increment; `same_as` the one-rank device run within 1e-4 (the device result does not depend on the decomposition; the pressure solver does)",
+ "tags": ["2d", "waves", "levelset", "device", "mpi"],
+ "covers": ["level set device path (F 49) on several ranks", "MPI shared-memory window of reini_RK3_device.cpp"]
+}

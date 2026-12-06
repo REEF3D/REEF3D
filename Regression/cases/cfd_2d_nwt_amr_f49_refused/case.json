@@ -1,0 +1,10 @@
+{
+ "base": "cfd_2d_nwt_amr",
+ "ctrl_add": [
+  "F 49 2"
+ ],
+ "same_as": "cfd_2d_nwt_amr",
+ "description": "cfd_2d_nwt_amr with F 49 2: mesh refinement is not on the device, so the reinitialisation stays on the CPU (a message at the first step) and the run is cfd_2d_nwt_amr bit for bit",
+ "tags": ["2d", "waves", "levelset", "device", "amr"],
+ "covers": ["reini_RK3::device_setup: F 49 refused with mesh refinement"]
+}

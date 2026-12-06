@@ -1161,6 +1161,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                         if(po.qtf_heading_band < 0.0) it.fail("qtf_heading_band: the angle must be >= 0");
                     }
                     po.interaction = it.has("interaction");
+                    po.interaction_dw = it.get("interaction_dw", 0.0);
+                    if(po.interaction_dw > 0.0) po.interaction = true;
                     if(po.interaction && po.drift_method != 1 && po.drift > 0) po.drift_method = 1;   // near field only
                     if(it.has("drift_control"))
                     {

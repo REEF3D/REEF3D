@@ -122,6 +122,9 @@ namespace coral
                                            // |beta_1 - beta_2| <= qtf_heading_band [rad]; the other pairs are not stored
         bool interaction = false;          // identical bodies (translated copies of body 1): the isolated body and the
                                            // interaction by partial waves (Kagemoto & Yue; coral_panel_farm.cpp), near-field drift
+        double interaction_dw = 0.0;       // > 0: the isolated body on a grid of this step [rad/s], interpolated (cubic) to
+                                           // the frequencies, the interaction at every frequency (fine frequency steps for
+                                           // farms at the cost of a coarse one)
         std::vector<double> mass;          // per body [kg]
         std::vector<Vec3> cog;             // per body, global
         std::vector<Mat3> inertia;         // per body, about the cog, global axes

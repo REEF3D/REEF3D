@@ -1,0 +1,11 @@
+{
+ "base": "cfd_2d_nwt_f48",
+ "ctrl_add": [
+  "F 49 2"
+ ],
+ "same_as": "cfd_2d_nwt_f48",
+ "same_as_rtol": 0.0001,
+ "description": "cfd_2d_nwt_f48 (narrow band F 48) with the reinitialisation on the reference device (F 49 2): the mask of the band goes to the device, a cell outside keeps its value exactly; `same_as` the CPU run within 1e-4",
+ "tags": ["2d", "waves", "levelset", "device"],
+ "covers": ["level set device path (F 49) with the narrow band F 48"]
+}

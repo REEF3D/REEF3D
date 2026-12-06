@@ -1,0 +1,11 @@
+{
+ "base": "cfd_2d_nwt",
+ "ctrl_add": [
+  "F 49 2"
+ ],
+ "same_as": "cfd_2d_nwt",
+ "same_as_rtol": 0.0001,
+ "description": "cfd_2d_nwt with the reinitialisation of the level set on the reference device (F 49 2: the device kernels of levelset_device_kernels.h in loops on the CPU, single precision, the increment added to the double field); inflow and outflow ghost values kept in the halo of the device, zero gradient at bed and top; `same_as` the CPU run within 1e-4 (`regression.py ranks`)",
+ "tags": ["quick", "2d", "waves", "levelset", "device"],
+ "covers": ["level set device path (F 49), reference device", "reini_RK3::device_start", "kept ghost values at inflow and outflow"]
+}

@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si11_tide_oblique",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_si11_tide_oblique",
+ "same_as_rtol": 1e-08,
+ "description": "sflow_2d_si11_tide_oblique on the reference device in double (A 270 3): the semi-implicit step with Riemann and Flather edges, the Coriolis force and the eta solve on the device, within 1e-08 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "tide",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270), semi-implicit step A 210 11: the semi-implicit step with Riemann and Flather edges, the Coriolis force and the eta solve"
+ ],
+ "architect": "Hans Bihs"
+}
