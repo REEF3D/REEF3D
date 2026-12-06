@@ -305,6 +305,8 @@
             <File Name="reini_RK3.h"/>
             <File Name="reini_fsm.h"/>
             <File Name="levelset_band.h"/>
+            <File Name="levelset_device.h"/>
+            <File Name="levelset_device_kernels.h"/>
             <File Name="step_repeat.h"/>
             <File Name="reini.h"/>
             <VirtualDirectory Name="Reinidisc">
@@ -2057,6 +2059,7 @@
             <File Name="reini_walld.cpp"/>
             <File Name="reini_void.cpp"/>
             <File Name="reini_RK3.cpp"/>
+            <File Name="reini_RK3_device.cpp"/>
             <File Name="reini_fsm.cpp"/>
             <VirtualDirectory Name="Reinidisc">
               <File Name="reinidisc_f.cpp"/>
@@ -2065,6 +2068,8 @@
           <VirtualDirectory Name="Level Set">
             <File Name="levelset_void.cpp"/>
             <File Name="levelset_RK3.cpp"/>
+            <File Name="levelset_device.cpp"/>
+            <File Name="levelset_device_metal.cpp"/>
             <File Name="levelset_RK2.cpp"/>
             <File Name="levelset_solid_extend.cpp"/>
             <VirtualDirectory Name="Picard">

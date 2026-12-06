@@ -34,6 +34,9 @@ Author: Hans Bihs
 
 reini_RK3::reini_RK3(lexer* p, int type) : frk1(p),frk2(p),dt(p)
 {
+    dh=nullptr;
+    devtried=0;
+
 	if(p->F50==1)
 	gcval_phi=51;
 
@@ -85,6 +88,7 @@ reini_RK3::reini_RK3(lexer* p, int type) : frk1(p),frk2(p),dt(p)
 
 reini_RK3::~reini_RK3()
 {
+    device_release();
     delete ppicard;
     delete prdisc;
 }
@@ -142,6 +146,15 @@ void reini_RK3::start(fdm *a, lexer *p, field &f, ghostcell *pgc, ioflow* pflow)
     const bool nb = (p->F48>0.0 && p->count>0);
     if(nb)
     levelset_band_mask(p,f,p->F48,band,bandt);
+
+    // F 49: all pseudo-time steps on a device (reini_RK3_device.cpp); the first reinitialisation and
+    // what the device does not take stay here
+    if(p->F49>0 && p->count>0 && p->amr_patch==0)
+    if(device_start(p,a,pgc,f,nb ? band.data() : nullptr))
+    {
+        p->reinitime+=pgc->timer()-starttime;
+        return;
+    }
 
     for(int q=0;q<reiniter;++q)
     {

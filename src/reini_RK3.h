@@ -49,6 +49,13 @@ private:
     class reinidisc_f *prdisc_band;     // prdisc, for the narrow band (F 48)
     std::vector<unsigned char> band, bandt;
 
+    // the reinitialisation on a device (F 49), reini_RK3_device.cpp
+    struct reini_device_host *dh;
+    int devtried;
+    void device_setup(lexer*, fdm*, ghostcell*);
+    bool device_start(lexer*, fdm*, ghostcell*, field&, const unsigned char*);
+    void device_release();
+
 	void step(lexer*, fdm*);
     void time_preproc(lexer*);
 

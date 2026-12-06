@@ -1698,6 +1698,8 @@ void control::ctrlrecv()
     ii++;
     F48 = dctrl[dd];
     dd++;
+    F49 = ictrl[ii];
+    ii++;
     F50 = ictrl[ii];
     ii++;
     F50_flag = ictrl[ii];

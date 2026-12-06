@@ -1703,6 +1703,8 @@ void control::ctrlsend()
     ii++;
     dctrl[dd] = F48;
     dd++;
+    ictrl[ii] = F49;
+    ii++;
     ictrl[ii] = F50;
     ii++;
     ictrl[ii] = F50_flag;
