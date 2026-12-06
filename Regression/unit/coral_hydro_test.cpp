@@ -748,6 +748,57 @@ static void test_fluid_excitation()
               && std::fabs(la - lb) > 0.1,
               fmt("common lag: own lags %.2f and %.2f s, both run with %.2f s; lag 20 stays", la, lb, h.size()==3 ? h[0]->fluid()->lag() : -1.0));
     }
+    // the output in the time of the fluid: the common lag rounded up to the output interval; not with model_time or
+    // with a load that takes the waves in CORAL's time
+    {
+        const std::string base = "rho 1025\ngravity 0 0 -9.81\nwaves depth 5\nwaves regular H 0.4 T 4 direction 40\ntime dt 0.05 end 1\n"
+                                 "body a mass 1000 cog 0 0 0\nbody b mass 1000 cog 20 0 0\n"
+                                 "hydro ha file /tmp/coral_fluid_lag.chd at 0 0 0 bodies a no_radiation excitation fluid kernel_wmax 3.5\n"
+                                 "hydro hb file /tmp/coral_fluid_lag.chd at 20 0 0 bodies b no_radiation excitation fluid kernel_wmax 1.5\n"
+                                 "spring s a a 0 0 0 b ground 0 0 -3 k 1000\n";
+        coral_case c1, c2, c3;
+        c1.read_string(base + "output dt 0.5\n", ".");
+        c2.read_string(base + "output dt 0.5 model_time\n", ".");
+        c3.read_string(base + "output dt 0.5\nmorison m body a p1 0 0 -2 p2 0 0 0 D 0.5 Cd 1 Ca 1 n 4\n", ".");
+        const hydro_load *h1 = nullptr;
+        for(const auto &l : c1.m.load_list) if(auto p = dynamic_cast<const hydro_load*>(l.get())) {h1 = p; break;}
+        const double s1 = c1.run.out_shift;
+        check(h1 && std::fabs(s1 - 18.5) < 1e-12 && std::fabs(h1->fluid()->lag() - 18.5) < 1e-12 && c2.run.out_shift==0.0
+              && c3.run.out_shift==0.0,
+              fmt("output in the time of the fluid: shift %.2f s (lag 18.4 rounded up to the output interval 0.5); ", s1)
+              + fmt("model_time %.0f, with a Morison member %.0f", c2.run.out_shift, c3.run.out_shift));
+    }
+    // a model lag seconds late is the model in time, shifted: a body on a spring, driven by excitation fluid with
+    // lags of 12 and 13.3 s, moves the same 1.3 s later
+    {
+        auto run = [&](double lag, std::vector<double> &z)
+        {
+            coral_case c;
+            c.read_string("rho 1025\ngravity 0 0 0\nwaves depth 5\nwaves regular H 0.4 T 4 direction 40\nwaves ramp 3\ntime dt 0.05 end 1\n"
+                          "body a mass 20000 cog 0 0 0 inertia 1e5 1e5 1e5\n"
+                          "hydro ha file /tmp/coral_fluid_lag.chd at 0 0 0 bodies a no_radiation excitation fluid kernel_wmax 3.5 lag "
+                          + std::to_string(lag) + "\nspring s a a 0 0 0 b ground 0 0 -3 k 2e5 c 1e4 L0 3\n"
+                          "spring s2 a a 1 0 0 b ground 4 0 0 k 2e5 c 1e4 L0 3\nspring s3 a a 0 1 0 b ground 0 4 0 k 2e5 c 1e4 L0 3\n", ".");
+            timeint ti;
+            ti.initialize(c.m, 0.0);
+            z.clear();
+            for(int i=0; i<800; ++i)
+            {
+                if(!ti.step(c.m, i*0.05, 0.05)) break;
+                z.push_back(c.m.bodies[0].x(2));
+            }
+        };
+        std::vector<double> z1, z2;
+        run(12.0, z1); run(13.3, z2);
+        double e = 0.0, nrm = 0.0;
+        for(size_t i=26; i<z2.size() && i<z1.size(); ++i)
+        {
+            e = std::max(e, std::fabs(z2[i] - z1[i-26]));
+            nrm = std::max(nrm, std::fabs(z1[i-26]));
+        }
+        check(z1.size()==800 && z2.size()==800 && nrm > 1e-4 && e <= 1e-9*nrm,
+              fmt("lags 12 and 13.3 s: the heave 1.3 s later the same (difference %.1e of %.3f m)", e/nrm, nrm));
+    }
 }
 
 int main()
