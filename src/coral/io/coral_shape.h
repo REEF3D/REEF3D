@@ -34,12 +34,20 @@ Architect: Hans Bihs
 // * mooring lines are not in it (they are written as lines of their own).
 // Every triangle has its part (1: hull and Morison members, 2: beam elements, 3: blades, 4: hub and nacelle), every
 // point the body it moves with (-1: the ground, or none).
+// body_motion_output: the bodies with a surface of their own (shape <body> stl ...) as rigid bodies, their mesh once and
+// the rigid motion per output (the LAGOON store's bodies, written by coral_reef3d). In the time of the fluid (the
+// output shift of excitation fluid) the bodies of an output at fluid time t are written once CORAL has reached t +
+// shift, with that output's time and step; the motion between two CORAL steps is interpolated (the centre of gravity
+// linearly, the rotation by slerp).
 
 #ifndef CORAL_SHAPE_H_
 #define CORAL_SHAPE_H_
 
 #include"coral/core/coral_types.h"
+#include<Eigen/Geometry>
 #include<array>
+#include<deque>
+#include<functional>
 #include<vector>
 
 namespace coral
@@ -60,6 +68,40 @@ namespace coral
 
     // the shape of the structure at the current state of the model at time t (pitch tables), into out (cleared first)
     void structure_shape(const model&, double t, shape_mesh &out, int sides=16);
+
+    class coral_case;
+
+    class body_motion_output
+    {
+    public:
+        // one output of one body (frame of the fluid): its mesh about the centre of gravity at the start x0 (3 per
+        // corner, 3 corners per triangle), the corners now x = R x0 + c, R row major; false: no more outputs
+        using writer = std::function<bool(int body, int points, const double *x0, const double *x, const double R[9],
+                                          const double c[3], double time, long long step)>;
+
+        // the bodies of c.body_shapes at their current state, CORAL's time t0 (the start), in the frame of the fluid
+        // (fluid_coupling origin)
+        body_motion_output(const coral_case &c, writer w, double t0);
+
+        // an output of the fluid at time t: written now, or once CORAL is shift past it (after_step); t_now: CORAL's time
+        void output(double t, long long step, double t_now);
+        // after every CORAL step (time reached)
+        void after_step(double t);
+        bool on() const {return on_;}
+        size_t waiting() const {return queue_.size();}
+
+    private:
+        const coral_case &c_;
+        writer w_;
+        bool on_ = true;
+        std::deque<std::pair<double, long long>> queue_;
+        double t_ = 0.0;
+        std::vector<Vec3> cg_;
+        std::vector<Eigen::Quaterniond> q_;
+        std::vector<Mat3> R0_;
+        std::vector<std::vector<double>> x0_;
+        void now(std::vector<Vec3> &c, std::vector<Eigen::Quaterniond> &q) const;
+    };
 }
 
 #endif

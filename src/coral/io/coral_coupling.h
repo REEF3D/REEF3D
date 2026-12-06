@@ -109,6 +109,8 @@ namespace coral
         bool load_state(const std::vector<double>&);
         // the time series and the journal on disk (a checkpoint, the stop of a rebalance)
         void flush();
+        // called after every CORAL step with the time reached (e.g. the bodies to the LAGOON store, coral_reef3d)
+        std::function<void(double)> after_step;
 
         // replays the journal file on the case, output to dir; returns the number of events; after(t) is called
         // after every CORAL step of the replay with the time reached (e.g. the VTP of the structure)

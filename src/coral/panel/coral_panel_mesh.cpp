@@ -199,7 +199,7 @@ panel_mesh panel_mesh::read_nemoh(const std::string &file)
     return m;
 }
 
-panel_mesh panel_mesh::read_stl(const std::string &file)
+std::vector<std::array<Vec3,3>> panel_mesh::stl_triangles(const std::string &file)
 {
     std::ifstream in(file, std::ios::binary);
     if(!in) throw std::runtime_error("panel mesh: cannot open " + file);
@@ -239,6 +239,12 @@ panel_mesh panel_mesh::read_stl(const std::string &file)
             tri.push_back(t);
         }
     }
+    return tri;
+}
+
+panel_mesh panel_mesh::read_stl(const std::string &file)
+{
+    const std::vector<std::array<Vec3,3>> tri = stl_triangles(file);
     // the part below z = 0 (Sutherland-Hodgman against z <= 0); triangles lying in the waterplane are dropped
     panel_mesh m;
     double ext = 0.0;

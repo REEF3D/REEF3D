@@ -226,6 +226,8 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
         }
         if(!ok)
             fail("I 45: the CORAL state of the checkpoint does not fit coral.txt");
+        if(p->P18>0 && p->mpirank==0 && !case_->body_shapes.empty())
+            std::cout<<"CORAL: the bodies with a shape are not written to the LAGOON store after a restart"<<std::endl;
         restart_state_.clear();
         restart_state_.shrink_to_fit();
         check_ranks("restart");
@@ -243,6 +245,34 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
     catch(const std::exception &e)
     {
         fail(e.what());
+    }
+    // the bodies with a shape to the LAGOON store (rank 0): their outputs wait for CORAL to be the lag past them
+    if(p->P18>0 && p->mpirank==0 && !case_->body_shapes.empty())
+    {
+        body_out_ = std::make_unique<coral::body_motion_output>(*case_,
+            [this](int body, int points, const double *x0, const double *x, const double R[9], const double c[3], double time,
+                   long long step)
+            {
+                if(!lagoon_bodies_)
+                {
+                    const std::string solver = p_->A10==6 ? "CFD" : p_->A10==3 ? "FNPF" : p_->A10==2 ? "SFLOW" : "NHFLOW";
+                    std::string run;
+                    if(p_->plog)
+                        run = "{\"type\": \"run\", \"run\": " + lagoon_store::json_string(p_->plog->id()) + "}";
+                    lagoon_bodies_ = std::make_unique<lagoon_bodies>("./REEF3D_" + solver + ".lagoon", solver, "coral_body",
+                                                                     "REEF3D_CORAL", run);
+                }
+                if(lagoon_bodies_->output(body, points, x0, x, R, c, time, step))
+                    return true;
+                std::cout<<"CORAL: WARNING the bodies could not be written to the LAGOON store, no more outputs of them"<<std::endl;
+                return false;
+            }, cp_->time());
+        cp_->after_step = [this](double t){body_out_->after_step(t);};
+        std::cout<<"CORAL: "<<case_->body_shapes.size()<<" bod"<<(case_->body_shapes.size()>1 ? "ies" : "y")
+                 <<" with a shape in the LAGOON store (bodies/coral_body)";
+        if(case_->run.out_shift > 0.0)
+            std::cout<<", each output written "<<case_->run.out_shift<<" s later (the lag of the bodies)";
+        std::cout<<std::endl;
     }
     // P 18: the bodies wrote their first output before CORAL was set up (the fluid's initialisation): the
     // mooring lines of that output (output number 0)
@@ -431,6 +461,8 @@ void coral_reef3d::store_output(lexer *p, double t, long long step)
         return;
     store_mooring(p, t, step);
     store_structure(p, t, step);
+    if(body_out_)
+        body_out_->output(t, step, cp_->time());
 }
 
 void coral_reef3d::store_mooring(lexer *p, double t, long long step)

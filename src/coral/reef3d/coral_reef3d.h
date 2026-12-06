@@ -32,6 +32,11 @@ Architect: Hans Bihs
 //   surface of the resolved fluid (FNPF, NHFLOW), sampled at their points at every fluid time level
 //   (after the fluid step, or at its first stage with two-way bodies)
 // * fluid_coupling record: a journal of all of it for the standalone CORAL (replay)
+// * P 18: the mooring lines and the structure's shape to the LAGOON store with every output; the bodies with a shape
+//   (shape <body> stl ...) as rigid bodies (bodies/coral_body: their mesh once, the motion per output). In the time
+//   of the fluid (excitation fluid: CORAL's time - the lag) the bodies of an output are written once CORAL is that lag
+//   past it, with the output's time and step (between two CORAL steps interpolated); the outputs of the last lag
+//   seconds of a run have none. Not continued after a restart.
 
 #ifndef CORAL_REEF3D_H_
 #define CORAL_REEF3D_H_
@@ -45,11 +50,13 @@ class lexer;
 class ghostcell;
 class coral_fluid_sampler;
 class lagoon_particles;
+class lagoon_bodies;
 
 namespace coral
 {
     class coral_case;
     class coupling;
+    class body_motion_output;
 }
 
 class coral_reef3d : public sixdof_external
@@ -125,6 +132,9 @@ private:
     bool lagoon_mooring_off_ = false;   // no mooring lines, or the store could not be written
     std::unique_ptr<lagoon_particles> lagoon_structure_;
     bool lagoon_structure_off_ = false; // no shape (no members, beams or rotors), or the store could not be written
+    // the bodies with a shape (rank 0; coral/io/coral_shape.h)
+    std::unique_ptr<lagoon_bodies> lagoon_bodies_;
+    std::unique_ptr<coral::body_motion_output> body_out_;
 };
 
 #endif

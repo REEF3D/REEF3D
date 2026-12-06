@@ -34,6 +34,11 @@ Architect: Hans Bihs
 //        other load takes the waves or the fluid (only hydro loads with excitation fluid, springs and gravity), the
 //        output is in the time of the fluid: t = CORAL's time - lag, from the start on (the common lag rounded up to a
 //        multiple of the output interval, or of the step); model_time: CORAL's own time
+//   shape <body> stl <file> [at <x y z>] [rotz <deg>] [scale <s>]
+//        the surface of a body for the output of REEF3D (P 18: the LAGOON store, bodies/coral_body: the mesh once and the
+//        rigid motion per output, in the time of the fluid): the STL (all its triangles) scaled, turned by rotz about z,
+//        then moved by at, in the configuration of the input (the same placement as a hull's database: hydro ... at ...
+//        rotz ...); each STL file read once
 //   statistics <file> [from <t>] [every <s>] [only <prefix> ...]
 //        per column (all, or those of only, as for output): number of samples, mean, standard deviation, min and max and
 //        their first times, sampled every step from t = from (the start; in the time of the output), angles unwrapped;
@@ -500,6 +505,10 @@ namespace coral
         model m;
         run_settings run;
         std::ostream *msg_out = &std::cout;     // the messages of read (REEF3D: rank 0 only)
+        // shape <body> stl ...: the surface of a body for the output, its triangles' corners in the body's frame (about
+        // its centre of gravity), 3 per triangle
+        struct body_shape {int body = -1; std::vector<Vec3> vertices;};
+        std::vector<body_shape> body_shapes;
         std::shared_ptr<wave_field> waves;
         std::shared_ptr<wind_inflow> wind;
         std::shared_ptr<wake_field> wakes;

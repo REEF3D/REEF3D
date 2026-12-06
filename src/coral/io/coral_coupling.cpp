@@ -236,6 +236,8 @@ void coupling::advance_to(double t1)
         }
         ++nstep_;
         track_.record(c_.m, t + h);
+        if(after_step)
+            after_step(t + h);
         if(stats_)
         {
             stats_->sample(c_.m, t + h);

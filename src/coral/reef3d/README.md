@@ -41,7 +41,10 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   with the same fluid points and strips: a tower, an RNA, a controller study on the same loads)
 * LAGOON store (`P 18`): the mooring lines (`particles/coral_mooring`, role mooring, `Tension` at the points, each segment a line cell with its line number) and the
   shape of the structure (`particles/coral_structure`, role structure, triangles: `coral/io/coral_shape.h`; the CORAL
-  body of each point, the part of each triangle: 1 hulls and members, 2 beam elements, 3 blades, 4 hub and nacelle)
+  body of each point, the part of each triangle: 1 hulls and members, 2 beam elements, 3 blades, 4 hub and nacelle),
+  and the bodies with a shape (`shape <body> stl ...`) as rigid bodies (`bodies/coral_body`: the mesh once, the motion
+  per output; in the time of the fluid an output is written once CORAL is the lag past it, so the last lag seconds of a
+  run have none; not continued after a restart)
   in the store of the fluid solver, in its frame (`fluid_coupling origin`), at the outputs of the 6DOF bodies; without
   6DOF bodies (`X 10 0`, e.g. a farm on the sampled kinematics of FNPF) at the outputs the bodies would have (FNPF and
   NHFLOW: `P 181`/`P 182` and the windows `P 185`, with `P 19 1` `P 20`/`P 30`; CFD: `P 20`/`P 30`, windows `P 35`),

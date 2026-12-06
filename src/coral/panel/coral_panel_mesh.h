@@ -40,6 +40,7 @@ Architect: Hans Bihs
 #define CORAL_PANEL_MESH_H_
 
 #include"coral/core/coral_types.h"
+#include<array>
 #include<string>
 #include<vector>
 
@@ -78,6 +79,8 @@ namespace coral
         static panel_mesh read_gdf(const std::string &file);
         static panel_mesh read_nemoh(const std::string &file);
         static panel_mesh read_stl(const std::string &file);
+        // all triangles of an STL file (ASCII or binary), as they are (read_stl keeps the part below z = 0)
+        static std::vector<std::array<Vec3,3>> stl_triangles(const std::string &file);
         static panel_mesh read(const std::string &file);           // by extension: .gdf, .dat / .nemoh, .stl
         // shapes: n around, m along (meridian, height), panels sized evenly
         static panel_mesh sphere(double R, double zc, int n, int m);           // the part below z = 0

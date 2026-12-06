@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"coral/io/coral_shape.h"
 #include"coral/core/coral_model.h"
+#include"coral/io/coral_input.h"
 #include"coral/structure/coral_beam.h"
 #include"coral/aero/coral_rotor_aero.h"
 #include<algorithm>
@@ -216,6 +217,83 @@ void structure_shape(const model &m, double t, shape_mesh &o, int sides)
                 add_tube(o, tube_shape{r.tower_top, q, r.D_top, r.D_top, false, -1}, shape_mesh::hub, sides);
         }
     }
+}
+
+// ---- the bodies with a shape, rigid
+
+body_motion_output::body_motion_output(const coral_case &c, writer w, double t0) : c_(c), w_(std::move(w)), t_(t0)
+{
+    for(const auto &bs : c_.body_shapes)
+    {
+        const rigid_body &b = c_.m.body(bs.body);
+        R0_.push_back(b.R);
+        std::vector<double> x0(3*bs.vertices.size());
+        for(size_t i=0; i<bs.vertices.size(); ++i)
+        {
+            const Vec3 v = b.R*bs.vertices[i];
+            for(int d=0; d<3; ++d) x0[3*i+d] = v(d);
+        }
+        x0_.push_back(std::move(x0));
+    }
+    now(cg_, q_);
+    on_ = !c_.body_shapes.empty();
+}
+
+void body_motion_output::now(std::vector<Vec3> &c, std::vector<Eigen::Quaterniond> &q) const
+{
+    const size_t n = c_.body_shapes.size();
+    c.resize(n);
+    q.resize(n);
+    for(size_t k=0; k<n; ++k)
+    {
+        const rigid_body &b = c_.m.body(c_.body_shapes[k].body);
+        c[k] = b.x + c_.fluid_origin;
+        q[k] = Eigen::Quaterniond(Mat3(b.R*R0_[k].transpose())).normalized();
+    }
+}
+
+void body_motion_output::output(double t, long long step, double t_now)
+{
+    if(!on_)
+        return;
+    queue_.push_back({t, step});
+    after_step(t_now);
+}
+
+void body_motion_output::after_step(double t)
+{
+    if(!on_)
+        return;
+    std::vector<Vec3> c;
+    std::vector<Eigen::Quaterniond> q;
+    now(c, q);
+    const double lag = c_.run.out_shift;
+    while(on_ && !queue_.empty() && t >= queue_.front().first + lag - 1.0e-9*std::max(1.0, std::fabs(t)))
+    {
+        const double target = queue_.front().first + lag;
+        const double f = t > t_ && target > t_ ? std::min(1.0, (target - t_)/(t - t_)) : 1.0;
+        for(size_t k=0; k<c.size() && on_; ++k)
+        {
+            const Vec3 ck = (1.0 - f)*cg_[k] + f*c[k];
+            Eigen::Quaterniond qa = q_[k];
+            if(qa.dot(q[k]) < 0.0) qa.coeffs() = -qa.coeffs();
+            const Mat3 R = qa.slerp(f, q[k]).toRotationMatrix();
+            const std::vector<double> &x0 = x0_[k];
+            std::vector<double> x(x0.size());
+            for(size_t i=0; i<x0.size(); i+=3)
+            {
+                const Vec3 v = R*Vec3(x0[i], x0[i+1], x0[i+2]) + ck;
+                x[i] = v(0); x[i+1] = v(1); x[i+2] = v(2);
+            }
+            double Rr[9], cc[3] = {ck(0), ck(1), ck(2)};
+            for(int r=0; r<3; ++r) for(int cl=0; cl<3; ++cl) Rr[3*r+cl] = R(r, cl);
+            on_ = w_(c_.body_shapes[k].body, int(x0.size()/3), x0.data(), x.data(), Rr, cc, queue_.front().first, queue_.front().second);
+        }
+        queue_.pop_front();
+    }
+    t_ = t;
+    cg_ = c;
+    q_ = q;
 }
 
 }

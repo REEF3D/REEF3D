@@ -33,6 +33,7 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_hydro_load.h"
 #include"coral/hydro/coral_float_point.h"
+#include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/hydro/coral_morison.h"
 #include"coral/hydro/coral_strip_hydro.h"
@@ -61,6 +62,7 @@ Architect: Hans Bihs
 #include"coral/aero/coral_rotor_tune.h"
 #include"coral/control/coral_turbine_controller.h"
 #include<algorithm>
+#include<array>
 #include<cmath>
 #include<cstdlib>
 #include<fstream>
@@ -1070,6 +1072,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     std::map<std::string, std::shared_ptr<const hydro_db>> db_files;   // each database file read once (many boats, one hull)
     std::vector<hydro_load*> fluid_exc_auto;                           // excitation fluid without lag: one common lag
     std::vector<float_point*> floats;                                  // spring ends on floating pontoons
+    std::map<std::string, std::vector<std::array<Vec3,3>>> stl_cache;  // shape: each STL file read once
     for(const item &it : items)
     {
         const std::string &k = it.t[0];
@@ -1687,6 +1690,33 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 floats.push_back(&fp);
                 sp.set_moving_b(&fp);
             }
+        }
+        else if(k=="shape")
+        {
+            // the surface of a body for the output (the LAGOON store of REEF3D): an STL turned by rotz, then moved by
+            // at (the same placement as its hull's database), kept in the body's frame
+            const int b = body_of(it, it.word(1));
+            if(b < 0) it.fail("shape: the ground has no shape");
+            if(it.find("stl") != 2) it.fail("shape <body> stl <file> [at <x y z>] [rotz <deg>] [scale <s>]");
+            const std::string f = path(it.word(3));
+            auto st = stl_cache.find(f);
+            if(st == stl_cache.end())
+            {
+                try {st = stl_cache.emplace(f, panel_mesh::stl_triangles(f)).first;}
+                catch(const std::exception &e) {it.fail(e.what());}
+                if(st->second.empty()) it.fail("shape: no triangles in " + f);
+            }
+            const Vec3 at = it.vec("at", Vec3::Zero());
+            const double rz = it.get("rotz", 0.0)*M_PI/180.0, sc = it.get("scale", 1.0);
+            const Mat3 Rz = Eigen::AngleAxisd(rz, Vec3::UnitZ()).toRotationMatrix();
+            const rigid_body &rb = m.body(b);
+            body_shape bs;
+            bs.body = b;
+            bs.vertices.reserve(3*st->second.size());
+            for(const auto &t : st->second)
+                for(const Vec3 &v : t)
+                    bs.vertices.push_back(rb.R.transpose()*(Rz*(sc*v) + at - rb.x));
+            body_shapes.push_back(std::move(bs));
         }
         else if(k=="linear6")
         {
