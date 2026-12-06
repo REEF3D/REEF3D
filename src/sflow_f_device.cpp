@@ -166,6 +166,9 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     good = pdev->si_timestep(p,pgc);
 
+    if(pdev->si_wd_singular() && p->mpirank==0)
+    cout<<"SI eta on the device: singular wetting and drying system (dry cells connected only among themselves), solved again with regular dry rows"<<endl;
+
     if(!good && p->mpirank==0 && !pdev->failure().empty())
     cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): "<<pdev->failure()<<" !!!"<<endl;
     }
@@ -186,7 +189,17 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     cout<<"vmax: "<<setprecision(3)<<p->vmax<<endl;
     cout<<"devicetime: "<<setprecision(3)<<mtime<<endl;
     if(pdev->semi_implicit())
-    cout<<"SI eta on the device: iter "<<pdev->si_iterations()<<"  volume "<<setprecision(9)<<pdev->si_volume()<<endl;
+    {
+    cout<<"SI eta on the device: iter "<<pdev->si_iterations();
+
+    if(pdev->si_wd())
+    cout<<"  wetdry iterations "<<pdev->si_wd_iterations()<<"  dry cells "<<pdev->si_wd_dry();
+
+    if(pdev->si_wd_islands()>0)
+    cout<<"  islands made wet "<<pdev->si_wd_islands();
+
+    cout<<"  volume "<<setprecision(9)<<pdev->si_volume()<<endl;
+    }
     }
 
     // the fields for the host when it reads them

@@ -313,11 +313,12 @@ kernel void k_sis_rhs(constant sfl_par &P [[buffer(0)]],
                   const device float *qxn [[buffer(5)]], const device float *qyn [[buffer(6)]],
                   const device float *ax [[buffer(7)]], const device float *ay [[buffer(8)]],
                   device float *res [[buffer(9)]], device float *rr [[buffer(10)]],
-                  const device float *rdx [[buffer(11)]], const device float *rdy [[buffer(12)]],
-                  const device float *edx [[buffer(13)]], const device float *edy [[buffer(14)]],
+                  device float *bd [[buffer(11)]], const device float *rdx [[buffer(12)]],
+                  const device float *rdy [[buffer(13)]], const device float *edx [[buffer(14)]],
+                  const device float *edy [[buffer(15)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_rhs(P,int(g.x),int(g.y),eta,el,qxe,qye,qxn,qyn,ax,ay,res,rr,rdx,rdy,edx,edy);
+    sis_rhs(P,int(g.x),int(g.y),eta,el,qxe,qye,qxn,qyn,ax,ay,res,rr,bd,rdx,rdy,edx,edy);
 }
 
 kernel void k_sis_xqnew(constant sfl_par &P [[buffer(0)]],
@@ -560,6 +561,56 @@ kernel void k_sis_yflux_rk(constant sfl_par &P [[buffer(0)]],
     sis_yflux_rk(P,int(g.x),int(g.y),eta,el,U,V,vhs,vh0,fwc,aly,hy,qyo,qyn,fyu,fyv,cy,dpy,edy);
 }
 
+kernel void k_sis_wd_rows(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device float *r1 [[buffer(4)]],
+                  const device float *rr1 [[buffer(5)]], const device float *bd [[buffer(6)]],
+                  device float *pw [[buffer(7)]], const device float *d [[buffer(8)]],
+                  const device float *ax [[buffer(9)]], const device float *ay [[buffer(10)]],
+                  device float *r [[buffer(11)]], device float *rr [[buffer(12)]],
+                  const device float *rdx [[buffer(13)]], const device float *rdy [[buffer(14)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_wd_rows(P,int(g.x),int(g.y),eta,el,dep,r1,rr1,bd,pw,d,ax,ay,r,rr,rdx,rdy);
+}
+
+kernel void k_sis_wd_update(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device float *d [[buffer(4)]],
+                  const device float *ax [[buffer(5)]], const device float *ay [[buffer(6)]],
+                  const device float *bd [[buffer(7)]], device float *pw [[buffer(8)]],
+                  device float *pw0 [[buffer(9)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_wd_update(P,int(g.x),int(g.y),eta,el,dep,d,ax,ay,bd,pw,pw0);
+}
+
+kernel void k_sis_wd_seed(constant sfl_par &P [[buffer(0)]],
+                  const device float *ax [[buffer(1)]], const device float *ay [[buffer(2)]],
+                  const device float *bd [[buffer(3)]], const device float *pw [[buffer(4)]],
+                  device float *rch [[buffer(5)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_wd_seed(P,int(g.x),int(g.y),ax,ay,bd,pw,rch);
+}
+
+kernel void k_sis_wd_reach(constant sfl_par &P [[buffer(0)]],
+                  const device float *ax [[buffer(1)]], const device float *ay [[buffer(2)]],
+                  device float *rch [[buffer(3)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_wd_reach(P,int(g.x),int(g.y),ax,ay,rch);
+}
+
+kernel void k_sis_wd_count(constant sfl_par &P [[buffer(0)]],
+                  const device float *pw [[buffer(1)]], const device float *pw0 [[buffer(2)]],
+                  const device float *rch [[buffer(3)]], device float *part [[buffer(4)]],
+                  device float *part2 [[buffer(5)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_wd_count(P,int(g.x),int(g.y),pw,pw0,rch,part,part2);
+}
+
 )MSL";
 
     //  in the order of sfl_kernel and sfl_si_kernel
@@ -569,7 +620,8 @@ kernel void k_sis_yflux_rk(constant sfl_par &P [[buffer(0)]],
                                  "k_sis_yasm","k_sis_rhs","k_sis_xqnew","k_sis_yqnew","k_sis_eta","k_sis_xmom","k_sis_ymom","k_sis_reduce",
                                  "k_sil_diag","k_sil_coarsen","k_sil_smooth0","k_sil_smooth","k_sil_resrest","k_sil_prolong",
                                  "k_sil_ap","k_sil_dot","k_sil_dot2","k_sil_sum1","k_sil_sum2","k_sil_xr","k_sil_pupd","k_sis_accel",
-                                 "k_sis_stage_vel","k_sis_xflux_rk","k_sis_yflux_rk"};
+                                 "k_sis_stage_vel","k_sis_xflux_rk","k_sis_yflux_rk","k_sis_wd_rows","k_sis_wd_update","k_sis_wd_seed",
+                                 "k_sis_wd_reach","k_sis_wd_count"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
     typedef void* obj;                 // id

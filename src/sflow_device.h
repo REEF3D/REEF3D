@@ -94,6 +94,8 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_RED,                         // results of sis_reduce
                    SIA_PART1, SIA_PART2, SIA_ROW1, SIA_ROW2, SIA_SC,    // sums of the eta solve
                    SIA_HOC, SIA_BCA,                // cells of the fourth-order operators, wet cells of the predictor (bytes)
+                   SIA_R1, SIA_RR1, SIA_BD,         // wetting and drying iteration (A 229): the rows of the all-wet pattern,
+                   SIA_PW, SIA_PW0, SIA_RCH,        // the wet pattern, the one before, the marks of the island search
                    SIA_N};
 
 //  parameters of a launch, in double; a backend converts them to its precision
@@ -214,6 +216,11 @@ public:
     void si_step(lexer*);
     bool si_timestep(lexer*,ghostcell*);
     int si_iterations() const {return siter;}
+    int si_wd_iterations() const {return swd;}     // solves of the wetting and drying iteration of the last step
+    long si_wd_dry() const {return sdry;}          // rows of its last pattern without wet area
+    bool si_wd() const {return wdmax>1;}
+    int si_wd_islands() const {return sisl;}       // dry islands it made wet again
+    bool si_wd_singular() const {return ssing;}    // a singular system was solved again with regular dry rows
     const std::string& failure() const {return fail;}
     double si_volume() const {return svol;}
 
@@ -227,6 +234,9 @@ private:
     void si_vcycle();
     void si_sums(int part,int row,int slot);
     void si_dots(int a0,int a1,int slot);
+    void si_rows(int pass,double pdry);
+    bool si_cg(double &rr0);
+    long si_islands(long &dry);
     int si_la(int l,int k) const;
     void stage(int in,int out,double a);
     void edges(int lv,int pass);
@@ -247,6 +257,13 @@ private:
     double stol=1.0e-5;      // its tolerance (residual of the increment against the first one)
     double svol=0.0;         // volume after the last step
     double wavecr=10.0, dtcap=0.0;                   // sflow_timestep_SI
+    int wdmax=1;             // solves of the wetting and drying iteration (A 229): 20, off 1
+    int swd=0;               // ... of the last step
+    long sdry=0;             // dry rows of its last pattern
+    int sisl=0;              // dry islands made wet in the last step
+    std::vector<char> spr;   // rows of an island made wet in this step (once per step)
+    bool sprset=false;
+    bool ssing=false;        // the last step solved a singular system again with regular dry rows
     int srk=1;               // stages of the predictor: 1 (A 210 11), 2, 3 (SSP-RK, A 210 12/13)
     sfl_host_par P;
     int nx=0, ny=0, ni=0, nj=0, nb=0;

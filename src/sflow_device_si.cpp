@@ -114,6 +114,9 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
     wavecr=(p->A228<0.0) ? -p->A228 : 10.0;
     dtcap=(p->A228>0.0) ? p->A228 : 0.0;
 
+    //  wetting and drying iteration of the eta system (A 229; si_eta2D::solve_wetdry)
+    wdmax=(p->A229==1) ? 20 : 1;
+
     le=0;
     sfirst=true;
 }
@@ -236,6 +239,170 @@ void sflow_device::si_dots(int a0,int a1,int slot)
     si_sums(SIA_PART2,SIA_ROW2,1);
 }
 
+//  the rows of the pattern (pass 0: all wet, the increment zero) and the operators of the levels
+void sflow_device::si_rows(int pass,double pdry)
+{
+    const int E=SFA_ETA0+le, L=SFA_EL0+le;
+
+    si_level(0);
+    P.pass=pass;
+    P.a=pdry;
+    {const int a[14]={E,L,SFA_DEP,SIA_R1,SIA_RR1,SIA_BD,SIA_PW,SIA_D,SIA_AXS,SIA_AYS,SIA_R,SIA_RR,SFA_RDX,SFA_RDY};
+     launch(SIK_WDROWS,a,14,ny,nx);}
+    P.pass=0;
+    P.a=0.0;
+
+    {const int a[4]={SIA_AXS,SIA_AYS,SIA_RR,SIA_DG}; launch(SIK_DIAG,a,4,ny,nx);}
+
+    for(int l=1;l<(int)slx.size();++l)
+    {
+        si_level(l);
+        P.j2=sly[l-1] + (l==1 ? 6 : 2);
+        P.g2=(l==1) ? 3 : 1;
+        const int c[7]={si_la(l-1,0),si_la(l-1,1),si_la(l-1,2),si_la(l,0),si_la(l,1),si_la(l,2),si_la(l,3)};
+        launch(SIK_COARSEN,c,7,sly[l],slx[l]);
+    }
+
+    si_level(0);
+}
+
+//  Conjugate gradients with one V cycle as preconditioner on the increment SIA_D and its residual SIA_R.  rr0: the
+//  squared residual the tolerance is relative to, the first one of the step (< 0: not set yet).  Returns false
+//  when the solve broke down (not finite, or far from converged at the last iteration).
+bool sflow_device::si_cg(double &rr0)
+{
+    int cur=2, it=0, check=3;
+    const int maxit=200;
+    double rel=0.0;
+
+    si_vcycle();
+    si_dots(SIA_R,SIA_Z,cur);
+    {si_level(0); P.col=1; P.slot=cur; const int a[3]={SIA_SC,SIA_Z,SIA_PP}; launch(SIK_PUPD,a,3,ny,nx);}
+
+    double t0=si_now();
+    bool good=be->sync(fail);
+    twait+=si_now()-t0;
+
+    const double rr=get(SIA_SC,1);
+
+    if(rr0<0.0)
+    rr0=rr;
+
+    if(good && rr0>0.0)
+    rel=sqrt(rr/rr0);
+
+    if(good && rr0>0.0 && !(rel<=stol))
+    while(it<maxit)
+    {
+        si_level(0);
+        {const int a[5]={SIA_PP,SIA_AXS,SIA_AYS,SIA_DG,SIA_AP}; launch(SIK_AP,a,5,ny,nx);}
+        {const int a[3]={SIA_PP,SIA_AP,SIA_PART1}; launch(SIK_DOT,a,3,snb,nx);}
+        si_sums(SIA_PART1,SIA_ROW1,0);
+        {si_level(0); P.slot=cur; const int a[5]={SIA_SC,SIA_PP,SIA_AP,SIA_D,SIA_R}; launch(SIK_XR,a,5,ny,nx);}
+        si_vcycle();
+        si_dots(SIA_R,SIA_Z,5-cur);
+        {si_level(0); P.col=0; P.slot=cur; const int a[3]={SIA_SC,SIA_Z,SIA_PP}; launch(SIK_PUPD,a,3,ny,nx);}
+        cur=5-cur;
+        ++it;
+
+        if(it>=check || it==maxit)
+        {
+            t0=si_now();
+            good=be->sync(fail);
+            twait+=si_now()-t0;
+
+            rel=sqrt(get(SIA_SC,1)/rr0);
+            if(!good || !(rel>stol))
+            break;
+            check=it+2;
+        }
+    }
+
+    siter+=it;
+
+    return good && std::isfinite(rel) && !(it==maxit && rel>1.0e3*stol);
+}
+
+//  Dry islands (si_eta2D::wd_islands), on the host: the dry rows the search on the device left without an exit
+//  (SIA_RCH 1) in connected groups.  A group that holds water (the sum of its volume equations, more than a film
+//  of 1 mm) and was not made wet before in this step becomes wet again: the iteration then finds the level that
+//  holds its volume.  Returns the change of the number of rows whose pattern changed; dry: the number of dry rows.
+long sflow_device::si_islands(long &dry)
+{
+    const int E=SFA_ETA0+le, L=SFA_EL0+le;
+    const double film=1.0e-3;
+    long change=0;
+
+    if(!sprset)
+    {
+        spr.assign((size_t)nx*ny,0);
+        sprset=true;
+    }
+
+    std::vector<long> comp, stack;
+    const long dq[4]={nj,-nj,1,-1};
+
+    for(int i=0;i<nx;++i)
+    for(int j=0;j<ny;++j)
+    {
+        const long q0=(long)(i+3)*nj + j+3;
+
+        if(get(SIA_RCH,q0)!=1.0)
+        continue;
+
+        comp.clear();
+        stack.clear();
+        stack.push_back(q0);
+        set(SIA_RCH,q0,3.0);
+
+        while(!stack.empty())
+        {
+            const long q=stack.back();
+            stack.pop_back();
+            comp.push_back(q);
+
+            const double c[4]={get(SIA_AXS,q),get(SIA_AXS,q-nj),get(SIA_AYS,q),get(SIA_AYS,q-1)};
+
+            for(int d=0;d<4;++d)
+            if(c[d]>0.0 && get(SIA_RCH,q+dq[d])==1.0)
+            {
+                set(SIA_RCH,q+dq[d],3.0);
+                stack.push_back(q+dq[d]);
+            }
+        }
+
+        double vol=0.0, area=0.0;
+        bool again=false;
+
+        for(long q : comp)
+        {
+            const int ci=(int)(q/nj) - 3, cj=(int)(q%nj) - 3;
+            const double A=1.0/(get(SFA_RDX,ci+3)*get(SFA_RDY,cj+3));
+
+            vol+=get(SIA_R1,q) + A*((get(E,q) + get(SFA_DEP,q)) + get(L,q));
+            area+=A;
+            again=again || spr[(size_t)ci*ny + cj]!=0;
+        }
+
+        if(vol<=film*area || again)
+        continue;
+
+        for(long q : comp)
+        {
+            const int ci=(int)(q/nj) - 3, cj=(int)(q%nj) - 3;
+
+            change+=(get(SIA_PW0,q)<0.5) ? 1 : -1;
+            set(SIA_PW,q,1.0);
+            spr[(size_t)ci*ny + cj]=1;
+            --dry;
+        }
+
+        ++sisl;
+    }
+
+    return change;
+}
+
 //  -------------------------------------------------------------------- step
 void sflow_device::si_step(lexer *p)
 {
@@ -326,68 +493,94 @@ void sflow_device::si_step(lexer *p)
      launch(SIK_XASM,a,15,ny,nx+1);}
     {const int a[15]={E,L,SFA_EL2,SIA_HOC,SFA_VH1,SIA_HY,SIA_ALY,SFA_FEY,SIA_CY0,SIA_QYE,SIA_AY,SIA_AYS,SFA_RDX,SIA_DPY,SIA_SEY};
      launch(SIK_YASM,a,15,ny+1,nx);}
-    {const int a[14]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R,SIA_RR,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY};
-     launch(SIK_RHS,a,14,ny,nx);}
+    {const int a[15]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R1,SIA_RR1,SIA_BD,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY};
+     launch(SIK_RHS,a,15,ny,nx);}
 
-    //  coarse operators
+    //  6. the eta system for the increment of the level.  The wetting and drying iteration (A 229, Casulli 2009;
+    //  si_eta2D::solve_wetdry): all rows wet first, then rows whose level falls to the bed lose their wet area and
+    //  the system of the new pattern is solved from the last increment, until the pattern stays
     {
-        si_level(0);
-        const int a[4]={SIA_AXS,SIA_AYS,SIA_RR,SIA_DG};
-        launch(SIK_DIAG,a,4,ny,nx);
+        double rr0=-1.0, pdry=0.0;
 
-        for(int l=1;l<(int)slx.size();++l)
+        swd=0;
+        sdry=0;
+        sisl=0;
+        siter=0;
+        sprset=false;
+        ssing=false;
+
+        for(int it=0;it<wdmax;++it)
         {
-            si_level(l);
-            P.j2=sly[l-1] + (l==1 ? 6 : 2);
-            P.g2=(l==1) ? 3 : 1;
-            const int c[7]={si_la(l-1,0),si_la(l-1,1),si_la(l-1,2),si_la(l,0),si_la(l,1),si_la(l,2),si_la(l,3)};
-            launch(SIK_COARSEN,c,7,sly[l],slx[l]);
-        }
-    }
+            si_rows((it>0 || pdry>0.0) ? 1 : 0,pdry);
 
-    //  conjugate gradients
-    {
-        int cur=2, it=0, check=3;
-        const int maxit=200;
-
-        si_vcycle();
-        si_dots(SIA_R,SIA_Z,cur);
-        {si_level(0); P.col=1; P.slot=cur; const int a[3]={SIA_SC,SIA_Z,SIA_PP}; launch(SIK_PUPD,a,3,ny,nx);}
-
-        double t0=si_now();
-        bool good=be->sync(fail);
-        twait+=si_now()-t0;
-
-        const double rr0=get(SIA_SC,1);
-
-        if(good && rr0>0.0)
-        while(it<maxit)
-        {
-            si_level(0);
-            {const int a[5]={SIA_PP,SIA_AXS,SIA_AYS,SIA_DG,SIA_AP}; launch(SIK_AP,a,5,ny,nx);}
-            {const int a[3]={SIA_PP,SIA_AP,SIA_PART1}; launch(SIK_DOT,a,3,snb,nx);}
-            si_sums(SIA_PART1,SIA_ROW1,0);
-            {si_level(0); P.slot=cur; const int a[5]={SIA_SC,SIA_PP,SIA_AP,SIA_D,SIA_R}; launch(SIK_XR,a,5,ny,nx);}
-            si_vcycle();
-            si_dots(SIA_R,SIA_Z,5-cur);
-            {si_level(0); P.col=0; P.slot=cur; const int a[3]={SIA_SC,SIA_Z,SIA_PP}; launch(SIK_PUPD,a,3,ny,nx);}
-            cur=5-cur;
-            ++it;
-
-            if(it>=check || it==maxit)
+            //  a pattern with dry rows connected only among themselves and no water to speak of is singular: when
+            //  the solve breaks down it is repeated from the level of the start of the step with dry rows of a
+            //  wet area 1.0e-6 of the cell, which stay for the rest of the step
+            if(!si_cg(rr0) && pdry==0.0 && fail.empty())
             {
+                std::memset(base+off[SIA_D],0,(size_t)(N*w));
+                pdry=1.0e-6;
+                ssing=true;
+                si_rows(1,pdry);
+                si_cg(rr0);
+            }
+
+            ++swd;
+
+            if(wdmax==1)
+            break;
+
+            //  the new pattern, the numbers of rows that changed and of dry rows; dry rows without an exit
+            si_level(0);
+            {const int a[9]={E,L,SFA_DEP,SIA_D,SIA_AXS,SIA_AYS,SIA_BD,SIA_PW,SIA_PW0}; launch(SIK_WDUPD,a,9,ny,nx);}
+            {const int a[5]={SIA_AXS,SIA_AYS,SIA_BD,SIA_PW,SIA_RCH}; launch(SIK_WDSEED,a,5,ny,nx);}
+            for(int s=0;s<4;++s)
+            {const int a[3]={SIA_AXS,SIA_AYS,SIA_RCH}; launch(SIK_WDREACH,a,3,ny,nx);}
+
+            P.col=0;
+            {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
+            si_sums(SIA_PART1,SIA_ROW1,6);
+            si_sums(SIA_PART2,SIA_ROW2,7);
+            P.col=1;
+            {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
+            si_sums(SIA_PART1,SIA_ROW1,8);
+            P.col=0;
+
+            double t0=si_now();
+            bool good=be->sync(fail);
+            twait+=si_now()-t0;
+
+            long change=(long)(get(SIA_SC,6) + 0.5);
+            sdry=(long)(get(SIA_SC,7) + 0.5);
+            double left=get(SIA_SC,8);
+
+            //  rows left without an exit: more sweeps until one changes nothing, then they are islands
+            while(good && left>0.0)
+            {
+                for(int s=0;s<8;++s)
+                {const int a[3]={SIA_AXS,SIA_AYS,SIA_RCH}; launch(SIK_WDREACH,a,3,ny,nx);}
+
+                P.col=1;
+                {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
+                si_sums(SIA_PART1,SIA_ROW1,8);
+                P.col=0;
+
                 t0=si_now();
                 good=be->sync(fail);
                 twait+=si_now()-t0;
 
-                const double rel=sqrt(get(SIA_SC,1)/rr0);
-                if(!good || !(rel>stol))
+                const double now=get(SIA_SC,8);
+                if(now==left)
                 break;
-                check=it+2;
+                left=now;
             }
-        }
 
-        siter=it;
+            if(good && left>0.0)
+            change+=si_islands(sdry);
+
+            if(!good || change==0)
+            break;
+        }
     }
 
     //  7.-9. q^{n+1}, the level, the wet cells, the momentum of the cells
@@ -433,7 +626,7 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
     const bool good=be->sync(fail);
     twait+=si_now()-t0;
 
-    double sg=0.0, cp=0.0, hm=0.0, um=0.0, vm=0.0, bad=0.0, vol=0.0, neg=0.0;
+    double sg=0.0, cp=0.0, hm=0.0, um=0.0, vm=0.0, bad=0.0, vol=0.0;
     const long nr=(long)nx*nb;
     for(long r=0;r<nr;++r)
     {
@@ -444,7 +637,6 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
         vm=std::max(vm,get(SIA_RED,8*r+4));
         bad+=get(SIA_RED,8*r+5);
         vol+=get(SIA_RED,8*r+6);
-        neg+=get(SIA_RED,8*r+7);
     }
 
     p->dt_old=p->dt;
@@ -452,13 +644,6 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
     p->vmax=vm;
     p->viscmax=0.0;
     svol=vol;
-
-    if(neg>0.0)
-    {
-        fail="the wetting and drying iteration (A 229) would set "+std::to_string((long)neg)+" cells dry: it is not on the device yet";
-        p->umax=p->vmax=NAN;
-        return false;
-    }
 
     if(!good || bad>0.0 || !(sg==sg))
     {

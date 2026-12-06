@@ -749,7 +749,7 @@ SFL_INL void sis_rhs(const sfl_par P, int j, int i,
                      const device sfr *eta, const device sfr *el,
                      const device sfr *qxe, const device sfr *qye, const device sfr *qxn, const device sfr *qyn,
                      const device sfr *ax, const device sfr *ay,
-                     device sfr *res, device sfr *rr,
+                     device sfr *res, device sfr *rr, device sfr *bd,
                      const device sfr *rdx, const device sfr *rdy, const device sfr *edx, const device sfr *edy)
 {
     const int nj = P.nj;
@@ -804,6 +804,120 @@ SFL_INL void sis_rhs(const sfl_par P, int j, int i,
 
     res[q] = area*r;
     rr[q] = area*re;
+    bd[q] = area*(re - 1.0f);
+}
+
+//  The wetting and drying iteration of the eta system (A 229, Casulli 2009; si_eta2D::solve_wetdry).  A row
+//  predicted dry has no wet area: pw = 0.  For the increment d of the level:
+//      rr = a area + bd,   r = r1 + (1 - a) area (eta0 + depth) - A d
+//  with r1, rr1 the row of the all-wet pattern (sis_rhs), a = 1 (wet) or P.a (dry: 0, or 1.0e-6 for a system that
+//  is solved again with regular dry rows) and A the matrix of the pattern.  P.pass 0: the first solve of the step
+//  (all wet, d = 0): the row of sis_rhs as it is, and the pattern starts all wet.
+SFL_INL void sis_wd_rows(const sfl_par P, int j, int i,
+                         const device sfr *eta, const device sfr *el, const device sfr *dep,
+                         const device sfr *r1, const device sfr *rr1, const device sfr *bd,
+                         device sfr *pw, const device sfr *d,
+                         const device sfr *ax, const device sfr *ay,
+                         device sfr *r, device sfr *rr,
+                         const device sfr *rdx, const device sfr *rdy)
+{
+    const int nj = P.nj;
+    const int q = sfl_q(i,j,nj);
+
+    if(P.pass==0)
+    {
+        r[q] = r1[q];
+        rr[q] = rr1[q];
+        pw[q] = 1.0f;
+    }
+    else
+    {
+        const sfr area = 1.0f/(rdx[i+3]*rdy[j+3]);
+        const int wet = pw[q]>0.5f ? 1 : 0;
+        const sfr re = wet==1 ? rr1[q] : P.a*area + bd[q];
+        const sfr dg = re + ax[q] + ax[q-nj] + ay[q] + ay[q-1];
+        const sfr ad = dg*d[q] - ax[q]*d[q+nj] - ax[q-nj]*d[q-nj] - ay[q]*d[q+1] - ay[q-1]*d[q-1];
+        const sfr h0 = (eta[q] + dep[q]) + el[q];
+
+        r[q] = r1[q] + (wet==1 ? 0.0f : (1.0f - P.a)*area*h0) - ad;
+        rr[q] = re;
+    }
+}
+
+//  the wet pattern of the new level (si_eta2D::wd_update): dry where eta + depth <= 0 in a row with a coupling
+SFL_INL void sis_wd_update(const sfl_par P, int j, int i,
+                           const device sfr *eta, const device sfr *el, const device sfr *dep, const device sfr *d,
+                           const device sfr *ax, const device sfr *ay, const device sfr *bd,
+                           device sfr *pw, device sfr *pw0)
+{
+    const int nj = P.nj;
+    const int q = sfl_q(i,j,nj);
+    const int coupled = (ax[q]>0.0f || ax[q-nj]>0.0f || ay[q]>0.0f || ay[q-1]>0.0f || bd[q]>0.0f) ? 1 : 0;
+    const sfr h = ((eta[q] + dep[q]) + el[q]) + d[q];
+
+    pw0[q] = pw[q];
+    pw[q] = (h>0.0f || coupled==0) ? 1.0f : 0.0f;
+}
+
+//  Dry islands (si_eta2D::wd_islands): dry rows whose open faces lead only to each other.  rch: 0 a wet row,
+//  2 a dry row with an exit (a boundary coefficient, an open face to a wet row), 1 a dry row without one.
+//  sis_wd_reach passes the exit on through the open faces between dry rows, in place (the marks only grow);
+//  the rows left at 1 when a sweep changes nothing are the islands.
+SFL_INL void sis_wd_seed(const sfl_par P, int j, int i,
+                         const device sfr *ax, const device sfr *ay, const device sfr *bd,
+                         const device sfr *pw, device sfr *rch)
+{
+    const int nj = P.nj;
+    const int q = sfl_q(i,j,nj);
+    sfr m = 0.0f;
+
+    if(pw[q]<0.5f)
+    {
+        const int ex = (bd[q]>0.0f
+                     || (ax[q]>0.0f && pw[q+nj]>0.5f) || (ax[q-nj]>0.0f && pw[q-nj]>0.5f)
+                     || (ay[q]>0.0f && pw[q+1]>0.5f) || (ay[q-1]>0.0f && pw[q-1]>0.5f)) ? 1 : 0;
+        m = ex==1 ? 2.0f : 1.0f;
+    }
+
+    rch[q] = m;
+}
+
+SFL_INL void sis_wd_reach(const sfl_par P, int j, int i,
+                          const device sfr *ax, const device sfr *ay, device sfr *rch)
+{
+    const int nj = P.nj;
+    const int q = sfl_q(i,j,nj);
+
+    if(rch[q]==1.0f)
+    {
+        if((ax[q]>0.0f && rch[q+nj]==2.0f) || (ax[q-nj]>0.0f && rch[q-nj]==2.0f)
+        || (ay[q]>0.0f && rch[q+1]==2.0f) || (ay[q-1]>0.0f && rch[q-1]==2.0f))
+        rch[q] = 2.0f;
+    }
+}
+
+//  numbers of rows per block of 64 (the sums as sil_sum1, sil_sum2): part: P.col 0 the rows whose pattern
+//  changed, 1 the dry rows without an exit;  part2: the dry rows
+SFL_INL void sis_wd_count(const sfl_par P, int jb, int i,
+                          const device sfr *pw, const device sfr *pw0, const device sfr *rch,
+                          device sfr *part, device sfr *part2)
+{
+    const int j0 = 64*jb;
+    const int j1 = j0+64<P.ny ? j0+64 : P.ny;
+    const int q0 = sfl_q(i,0,P.nj);
+    sfr s = 0.0f, t = 0.0f;
+
+    for(int j=j0; j<j1; ++j)
+    {
+        const int q = q0 + j;
+        const int c = P.col==0 ? ((pw[q]>0.5f)!=(pw0[q]>0.5f) ? 1 : 0) : (rch[q]==1.0f ? 1 : 0);
+
+        s += c==1 ? 1.0f : 0.0f;
+        t += pw[q]<0.5f ? 1.0f : 0.0f;
+    }
+
+    part[i*P.nb + jb] = s;
+    part2[i*P.nb + jb] = t;
 }
 
 //  q^{n+1} of a face
@@ -1224,7 +1338,8 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     SIK_RHS, SIK_XQNEW, SIK_YQNEW, SIK_ETA, SIK_XMOM, SIK_YMOM, SIK_REDUCE,
                     SIK_DIAG, SIK_COARSEN, SIK_SMOOTH0, SIK_SMOOTH, SIK_RESREST, SIK_PROLONG, SIK_AP, SIK_DOT, SIK_DOT2,
                     SIK_SUM1, SIK_SUM2, SIK_XR, SIK_PUPD,
-                    SIK_ACCEL, SIK_SVEL, SIK_XFLUXR, SIK_YFLUXR, SIK_N};
+                    SIK_ACCEL, SIK_SVEL, SIK_XFLUXR, SIK_YFLUXR,
+                    SIK_WDROWS, SIK_WDUPD, SIK_WDSEED, SIK_WDREACH, SIK_WDCOUNT, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -1242,7 +1357,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_PRED,sis_pred(P,x,y,f[0],f[1],f[2],f[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15])) \
     SFL_SI_LOOP(SIK_XASM,sis_xasm(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14])) \
     SFL_SI_LOOP(SIK_YASM,sis_yasm(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14])) \
-    SFL_SI_LOOP(SIK_RHS,sis_rhs(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13])) \
+    SFL_SI_LOOP(SIK_RHS,sis_rhs(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14])) \
     SFL_SI_LOOP(SIK_XQNEW,sis_xqnew(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7]))                           \
     SFL_SI_LOOP(SIK_YQNEW,sis_yqnew(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7]))                           \
     SFL_SI_LOOP(SIK_ETA,sis_eta(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11]))         \
@@ -1266,6 +1381,11 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_SVEL,sis_stage_vel(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16])) \
     SFL_SI_LOOP(SIK_XFLUXR,sis_xflux_rk(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15])) \
     SFL_SI_LOOP(SIK_YFLUXR,sis_yflux_rk(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15])) \
+    SFL_SI_LOOP(SIK_WDROWS,sis_wd_rows(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13])) \
+    SFL_SI_LOOP(SIK_WDUPD,sis_wd_update(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8])) \
+    SFL_SI_LOOP(SIK_WDSEED,sis_wd_seed(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
+    SFL_SI_LOOP(SIK_WDREACH,sis_wd_reach(P,x,y,f[0],f[1],f[2])) \
+    SFL_SI_LOOP(SIK_WDCOUNT,sis_wd_count(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
 }
 
 namespace sfk32 { SFL_HOST_LOOPS_SI SFL_HOST_LOOPS }
