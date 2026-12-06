@@ -945,6 +945,67 @@ static void test_qtf_band()
           + fmt(" (%.1e, with the second-order potential; sum frequency %.1e), the others zero, the file %.2f of the full one", ek/nk, es, ratio));
 }
 
+// interaction_dw (the isolated body every 0.1 rad/s, interpolated) and the QTF within qtf_band made frequency by
+// frequency into a banded store: two free cylinders 20 apart without lids, 21 frequencies 1 - 2 rad/s, two headings
+static void test_interaction_dw()
+{
+    const double L = 20.0;
+    panel_mesh one = panel_mesh::cylinder(1.0, 1.0, 16, 4, 2, true);
+    panel_mesh m; m.append(one, 0); m.append(one, 1, 1.0, 0.0, Vec3(L, 0.3*L, 0.0));
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.depth = 5.0;
+    for(int k = 0; k <= 20; ++k) o.w.push_back(1.0 + 0.05*k);
+    o.beta = {0.0, 0.4};
+    o.ref = {Vec3(0, 0, 0), Vec3(L, 0.3*L, 0)};
+    const double ms = 1000.0*M_PI, Ix = ms*(3.0 + 1.0)/12.0, Iz = 0.5*ms;
+    o.mass = {ms, ms}; o.cog = {Vec3(0, 0, -0.6), Vec3(L, 0.3*L, -0.6)};
+    o.inertia = {Vec3(Ix, Ix, Iz).asDiagonal(), Vec3(Ix, Ix, Iz).asDiagonal()};
+    o.drift = 2; o.drift_method = 1; o.qtf = true; o.interaction = true;
+    hydro_db a, b, c;
+    {panel_solver s(m, o); a = s.solve();}                       // every frequency, the full QTF
+    o.qtf_band = 0.11;
+    {panel_solver s(m, o); b = s.solve();}                       // the QTF within the band, frequency by frequency
+    o.interaction_dw = 0.1;
+    {panel_solver s(m, o); c = s.solve();}                       // and the isolated body every 0.1 rad/s
+    const hydro_db &ca = a, &cb = b, &cc = c;
+    double eb = 0.0, eo = 0.0, nq = 0.0, eA = 0.0, eB = 0.0, eX = 0.0, eD = 0.0, eQ = 0.0, nA = 0.0, nB = 0.0, nX = 0.0, nD = 0.0;
+    for(int k = 0; k <= 20; ++k)
+    {
+        eA = std::max(eA, (a.A[k] - c.A[k]).norm()); nA = std::max(nA, a.A[k].norm());
+        eB = std::max(eB, (a.B[k] - c.B[k]).norm()); nB = std::max(nB, a.B[k].norm());
+        for(int j = 0; j < 2; ++j)
+        {
+            eX = std::max(eX, (a.X[k][j] - c.X[k][j]).norm()); nX = std::max(nX, a.X[k][j].norm());
+            eD = std::max(eD, (a.D[k][j] - c.D[k][j]).norm()); nD = std::max(nD, a.D[k][j].norm());
+        }
+        for(int l = 0; l <= 20; ++l)
+            for(int j1 = 0; j1 < 2; ++j1)
+                for(int j2 = 0; j2 < 2; ++j2)
+                {
+                    const VecXc &qa = ca.qtf_at(k, l, j1, j2);
+                    if(std::abs(k - l) <= 2)
+                    {
+                        nq = std::max(nq, qa.norm());
+                        eb = std::max(eb, (qa - cb.qtf_at(k, l, j1, j2)).norm());
+                        eQ = std::max(eQ, (qa - cc.qtf_at(k, l, j1, j2)).norm());
+                    }
+                    else eo = std::max(eo, cb.qtf_at(k, l, j1, j2).norm());
+                }
+    }
+    // the banded database through its file
+    const std::string f = "coral_panel_test_banded.db";
+    b.write(f);
+    hydro_db r; r.read(f); std::remove(f.c_str());
+    double er = 0.0;
+    for(int k = 0; k <= 20; ++k) for(int l = std::max(0, k - 2); l <= std::min(20, k + 2); ++l)
+        er = std::max(er, (cb.qtf_at(k, l, 1, 0) - static_cast<const hydro_db &>(r).qtf_at(k, l, 1, 0)).norm()/nq);
+    check(b.Q.band == 2 && b.Q.len() == 21*5 && eb/nq < 1e-12 && eo == 0.0 && r.Q.band == 2 && er < 1e-9,
+          fmt("QTF within qtf_band 0.11 made frequency by frequency: band of 2 frequency steps stored (%.0f entries per heading pair),", double(b.Q.len()))
+          + fmt(" equal to the full QTF (%.1e), zero outside, through the database file (%.1e)", eb/nq, er));
+    check(eA/nA < 2e-3 && eB/nB < 2e-3 && eX/nX < 2e-3 && eD/nD < 5e-3 && eQ/nq < 5e-3,
+          fmt("interaction_dw 0.1: the isolated body interpolated, against every frequency: A %.1e, B %.1e, X %.1e, drift", eA/nA, eB/nB, eX/nX)
+          + fmt(" %.1e, QTF %.1e (of their largest values)", eD/nD, eQ/nq));
+}
+
 static void test_wamit_12d()
 {
     const std::string r = "coral_panel_test_w";
@@ -999,6 +1060,7 @@ int main()
     test_interaction();
     test_interaction_exact();
     test_qtf_band();
+    test_interaction_dw();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
