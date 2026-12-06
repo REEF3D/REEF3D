@@ -35,6 +35,9 @@
 //      and 1 the same (Metal N 16 2: the same iterations +-1)
 //   5. Metal (if built): one V-cycle = the reference device to 1e-5, the
 //      same BiCGStab iterations (+-1)
+//   6. the key (reefmg_core::device_key): N 16 1, the default, is the Metal
+//      GPU only on an Apple Silicon Mac from the size limit of the default;
+//      N 16 5 creates the Metal device whatever the size
 
 #include "reefmg_core.h"
 #include "reefmg_device.h"
@@ -386,6 +389,33 @@ int main(int argc,char **argv)
         config c; c.device=7;
         const result r=run(pr,c);
         check(!r.on_device && r.relres<=1.0e-10,"unknown device: falls back to the CPU ("+r.status+")");
+    }
+
+    // N 16 as read from ctrl.txt to the device asked for (reefmg_core::device_key): N 16 1, the default, is
+    // the Metal GPU only on an Apple Silicon Mac and only for a uniform 3D grid from device_auto_cells
+    // cells; N 16 5 is the Metal GPU whatever the size
+    {
+        const long lim=reefmg_core::device_auto_cells;
+#if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__)) && !defined(REEF3D_NO_METAL)
+        const int big=1;
+#else
+        const int big=0;
+#endif
+        check(reefmg_core::device_key(0,10*lim)==0,"device_key: N 16 0 is the CPU");
+        check(reefmg_core::device_key(1,lim-1)==0,"device_key: N 16 1 below the size limit is the CPU");
+        check(reefmg_core::device_key(1,-1)==0,"device_key: N 16 1 for a solver outside the default is the CPU");
+        check(reefmg_core::device_key(1,lim)==big,"device_key: N 16 1 from the size limit is the Metal GPU on an Apple Silicon Mac, else the CPU");
+        bool same=true;
+        for(int n=2;n<=5;++n)
+        same=same && reefmg_core::device_key(n,0)==n && reefmg_core::device_key(n,-1)==n;
+        check(same,"device_key: N 16 2, 3, 4, 5 as given, whatever the size");
+        check(reefmg_core::vcycle_device(5)==5,"vcycle_device: N 16 5 stays the Metal V-cycle");
+
+        problem pr=make_problem(16,16,4,false,false);
+        config c; c.device=5;
+        const result r=run(pr,c);
+        check(r.on_device==metal && r.relres<=1.0e-10,
+              std::string("N 16 5: the Metal GPU below the size limit")+(metal? "" : " (none here: the CPU)")+" ("+r.status+")");
     }
 
     std::printf("\n%s: %d failure(s)\n",nfail? "FAILED" : "PASSED",nfail);
