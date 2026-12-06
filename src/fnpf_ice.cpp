@@ -152,9 +152,6 @@ fnpf_ice::~fnpf_ice()
 {
     delete pcontact;
 
-    if(lagwriter!=nullptr)
-    lagwriter->flush();
-
     if(logout.is_open())
     logout.close();
 
@@ -648,6 +645,4 @@ void fnpf_ice::flush_outputs()
     breakout.flush();
     if(crushout.is_open())
     crushout.flush();
-    if(lagwriter!=nullptr)
-    lagwriter->flush();
 }
