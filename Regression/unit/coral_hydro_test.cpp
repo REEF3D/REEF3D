@@ -922,6 +922,58 @@ static void test_float_point()
                 fa ? fa->lag() : -1.0, e3/a));
 }
 
+// a source that knows only its last time levels (as the sampled fluid): a request older than 0.12 s before "now" is
+// flagged. The fluid excitation with a lag longer than tau_c + dt (a common lag) and the float ends must sample as the
+// time passes, not when the lagged value is needed.
+struct recent_waves : public wave_kinematics
+{
+    std::shared_ptr<wave_field> w;
+    double now = 0.0;
+    mutable int stale = 0;
+    void check(double t) const {if(t < now - 0.12) ++stale;}
+    double elevation(double x, double y, double t) const override {check(t); return w->elevation(x, y, t);}
+    void kinematics(const Vec3 &p, double t, Vec3 &u, Vec3 &du, double &pr) const override {check(t); w->kinematics(p, t, u, du, pr);}
+};
+
+static void test_recent_source()
+{
+    std::cout<<"lagged excitation and float ends from a source that keeps only its last time levels"<<std::endl;
+    const double h = 5.0;
+    auto wf = std::make_shared<wave_field>(h, grav);
+    wf->add_regular(0.4, 4.0, 30.0*M_PI/180.0, 0.4);
+    auto src = std::make_shared<recent_waves>(); src->w = wf;
+    // the database of test_fluid_excitation (written there)
+    hydro_db db; db.read("/tmp/coral_fluid_lag.chd");
+    auto pdb = std::make_shared<hydro_db>(db);
+    model mo;
+    rigid_body b; b.mass = 1000.0; b.inertia = Vec3(1,1,1).asDiagonal(); b.x = pdb->body[0].ref;
+    mo.add_body(b);
+    hydro_settings hs; hs.radiation = false; hs.hydrostatics = false; hs.buoyancy = false;
+    hydro_load fr(mo, pdb, {0}, wf, hs), fa(mo, pdb, {0}, wf, hs);
+    fluid_excitation_settings fs; fs.w_max = 3.5;
+    fr.use_fluid_excitation(src, fs); fa.use_fluid_excitation(wf, fs);
+    const double lag = fr.fluid()->lag() + 0.6;          // as a common lag rounded up
+    fr.set_fluid_lag(lag); fa.set_fluid_lag(lag);
+    fr.initialize(mo, 0.0); fa.initialize(mo, 0.0);
+    float_point fp(src, 3.0, -2.0, 0.5, 0.0, 0.05, "f");
+    fp.set_lag(lag);
+    fp.initialize(mo, 0.0);
+    double e = 0.0, nrm = 0.0, ez = 0.0;
+    for(double t = 0.0; t <= 40.0; t += 0.05)
+    {
+        src->now = t;
+        const VecX a = fr.excitation_force(t), r = fa.excitation_force(t);
+        e = std::max(e, (a - r).cwiseAbs().maxCoeff()); nrm = std::max(nrm, r.cwiseAbs().maxCoeff());
+        Vec3 p, v;
+        fp.at(t, p, v);
+        if(t > lag + 0.1) ez = std::max(ez, std::fabs(p(2) - 0.5 - wf->elevation(3.0, -2.0, t - lag)));
+        fr.commit(mo, t, 0.05); fa.commit(mo, t, 0.05); fp.commit(mo, t, 0.05);
+    }
+    check(src->stale == 0 && e <= 1e-12*nrm && ez < 1e-12,
+          fmt("lag tau_c + 0.65 s: no request older than 0.12 s (%.0f), excitation as from the full wave field (%.0e), ", src->stale, e/nrm)
+          + fmt("float end the elevation lag seconds ago (%.0e m)", ez));
+}
+
 int main()
 {
     test_waves();
@@ -931,6 +983,7 @@ int main()
     test_fluid_excitation();
     test_buoyancy_cob();
     test_float_point();
+    test_recent_source();
     test_rao(false);
     test_rao(true);
     test_decay();
