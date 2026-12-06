@@ -27,13 +27,16 @@ Architect: Hans Bihs
 // matrix of WAMIT-type databases holds the buoyancy terms about that point); gravity is a separate
 // load at the centre of gravity. Unknown volume: buoyancy = weight of the body (equilibrium).
 // Radiation memory by convolution with the committed velocity history or by state-space.
-// Excitation from the incident waves (wave_field) and X(w, beta) of the database.
+// Excitation from the incident waves (wave_field) and X(w, beta) of the database, or from a wave field known at points
+// (the resolved fluid sampled at the bodies: use_fluid_excitation, coral_fluid_excitation.h), the waves lag seconds
+// earlier.
 
 #ifndef CORAL_HYDRO_LOAD_H_
 #define CORAL_HYDRO_LOAD_H_
 
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_state.h"
+#include"coral/hydro/coral_fluid_excitation.h"
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_radiation.h"
 #include"coral/hydro/coral_waves.h"
@@ -85,6 +88,13 @@ namespace coral
         bool load_state(const std::vector<double>&, size_t &k) override;
         void channel_names(std::vector<std::string>&) const override;
         void channel_values(const model&, double t, std::vector<double>&) const override;
+        void kinematics_points(const model&, const void *source, std::vector<Vec3>&) const override;
+
+        // the excitation from a wave field known at points (kin: the sampled fluid, or any wave_kinematics) instead of the
+        // components of the wave_field: the channels sampled at each body's reference point at rest (the drift forces
+        // stay with the wave_field's components)
+        void use_fluid_excitation(std::shared_ptr<const wave_kinematics> kin, const fluid_excitation_settings&);
+        const fluid_excitation *fluid() const {return fe_.get();}
 
         // 6N vectors of the database bodies in the current state of the model
         VecX displacement(const model&) const;
@@ -155,6 +165,8 @@ namespace coral
         mutable VecX cache_hist_;
         mutable double exc_t_ = -1.0e300;
         mutable VecX exc_f_;
+        std::shared_ptr<const wave_kinematics> kin_;
+        std::unique_ptr<fluid_excitation> fe_;
     };
 }
 

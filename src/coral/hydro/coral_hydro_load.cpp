@@ -261,7 +261,9 @@ VecX hydro_load::excitation_force(double t) const
     if(t == exc_t_)
         return exc_f_;
     VecX F = VecX::Zero(nd);
-    if(set_.excitation && waves_)
+    if(set_.excitation && fe_)
+        F = fe_->force(*kin_, this, t);
+    else if(set_.excitation && waves_)
     {
         const auto &comp = waves_->components();
         for(size_t c=0; c<comp.size(); ++c)
@@ -423,10 +425,27 @@ void hydro_load::initialize(const model &m, double t0)
     cache_t_ = -1.0e300;
     drift_t_ = -1.0e300;
     exc_t_ = -1.0e300;
+    if(fe_) fe_->reset(t0);
+}
+
+void hydro_load::use_fluid_excitation(std::shared_ptr<const wave_kinematics> kin, const fluid_excitation_settings &s)
+{
+    if(!kin)
+        throw std::runtime_error("coral::hydro_load: excitation fluid needs a wave field or the sampled fluid");
+    kin_ = std::move(kin);
+    fe_ = std::make_unique<fluid_excitation>(*db_, s);
+    exc_t_ = -1.0e300;
+}
+
+void hydro_load::kinematics_points(const model&, const void *source, std::vector<Vec3> &pts) const
+{
+    if(fe_ && kin_.get() == source)
+        fe_->points(pts);
 }
 
 void hydro_load::commit(const model &m, double t, double)
 {
+    if(fe_) fe_->commit(t);
     const VecX v = velocity(m);
     if(set_.state_space)
     {
@@ -464,6 +483,8 @@ void hydro_load::channel_names(std::vector<std::string> &c) const
         if(set_.drift || set_.drift_damping || set_.sum_frequency)
             for(int d=0; d<6; ++d)
                 c.push_back(b + "_drift_" + dof[d]);
+        if(fe_)
+            c.push_back(b + "_eta");
     }
 }
 
@@ -480,6 +501,8 @@ void hydro_load::channel_values(const model &m, double t, std::vector<double> &v
         if(dr)
             for(int d=0; d<6; ++d)
                 v.push_back(fd(6*i+d));
+        if(fe_)
+            v.push_back(fe_->eta(*kin_, this, i, t));     // at t - lag, the waves of the excitation
     }
 }
 
@@ -494,6 +517,7 @@ void hydro_load::save_state(std::vector<double> &v) const
     o.m(v_last_);
     o.d(t_last_);
     o.b(started_);
+    if(fe_) fe_->save_state(v);
 }
 
 bool hydro_load::load_state(const std::vector<double> &v, size_t &k)
@@ -509,6 +533,7 @@ bool hydro_load::load_state(const std::vector<double> &v, size_t &k)
     drift_t_ = -1.0e300;
     exc_t_ = -1.0e300;
     k = in.k;
+    if(fe_ && in.ok) return fe_->load_state(v, k);
     return in.ok;
 }
 

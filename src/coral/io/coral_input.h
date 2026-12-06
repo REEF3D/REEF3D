@@ -49,6 +49,16 @@ Architect: Hans Bihs
 //        [memory <T> <dt>] [no_radiation] [no_excitation] [no_hydrostatics] [no_buoyancy]
 //        [damping <mode> <value>] [drag <mode> <value>] [volume <i> <V>] [ref <i> <x y z>]
 //        (modes 1..6N of the database; damping linear, drag quadratic, diagonal entries)
+//        [excitation fluid [harmonics <1|2> | heading <deg>] [lag <s>] [sample_depth <z>] [stencil <d>]
+//          [kernel_dt <s>] [kernel_tol <x>] [kernel_wmax <w>]]
+//        excitation fluid: the excitation from the waves at the bodies: the sampled fluid (fluid_kinematics), or CORAL's
+//          waves at points, one-way (coral/hydro/coral_fluid_excitation.h): the elevation, the horizontal velocity at
+//          sample_depth (-1 m) and its gradients (stencil +-d, 1 m) at each body's reference point drive X expanded in
+//          the heading harmonics |n| <= 2 (no wave direction needed; harmonics 1: elevation and velocity; heading: the
+//          elevation alone with X at that heading); kernels every kernel_dt (0.05 s), not causal (tau_c, where their
+//          tail is below kernel_tol, 0.01), tapered to zero up to kernel_wmax (the database's highest frequency): the
+//          force follows the waves by lag (tau_c + kernel_dt); not with slow_drift, sum_frequency or drift_damping;
+//          channel <name>_<body>_eta (the elevation at t - lag)
 //        file and wamit: [at <x y z>] [rotz <deg>] places the database (its frame turned by rotz about z, then moved by
 //          at, z = 0): one hull's database for many bodies (boats in their berths); reference points moved, A, B, C and
 //          A_inf turned, X, the drift and the QTFs turned and with the incident waves' phase at the new place; each

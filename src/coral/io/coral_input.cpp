@@ -63,6 +63,7 @@ Architect: Hans Bihs
 #include<cmath>
 #include<cstdlib>
 #include<fstream>
+#include<iostream>
 #include<functional>
 #include<limits>
 #include<set>
@@ -1285,7 +1286,38 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(d < 0 || d >= nd) it.fail("drag mode out of range");
                 s.quadratic_drag(d,d) = it.num(i+2);
             }
-            hydros[name] = &static_cast<hydro_load&>(m.add_load(std::make_unique<hydro_load>(m, db, map, waves, s, name)));
+            // the excitation from a wave field known at points: the sampled fluid (fluid_kinematics), else CORAL's waves
+            const int ie = it.find("excitation");
+            const bool fluid_exc = ie >= 0 && ie + 1 < (int)it.t.size() && it.t[ie+1] == "fluid";
+            fluid_excitation_settings fes;
+            if(fluid_exc)
+            {
+                if(s.drift || s.sum_frequency || s.drift_damping)
+                    it.fail("excitation fluid: the drift forces (slow_drift, sum_frequency, drift_damping) need CORAL's own waves; not with excitation fluid");
+                if(!fluid_kin && !waves) it.fail("excitation fluid needs fluid_kinematics (the resolved fluid) or waves");
+                if(it.has("heading")) {fes.harmonics = 0; fes.heading = it.need("heading")*M_PI/180.0;}
+                if(it.has("harmonics"))
+                {
+                    if(fes.harmonics == 0) it.fail("heading and harmonics exclude each other");
+                    fes.harmonics = (int)it.need("harmonics");
+                    if(fes.harmonics < 1 || fes.harmonics > 2) it.fail("harmonics 1 or 2");
+                }
+                fes.lag = it.get("lag", -1.0);
+                fes.z_sample = it.get("sample_depth", fes.z_sample);
+                fes.spacing = it.get("stencil", fes.spacing);
+                fes.dt = it.get("kernel_dt", fes.dt);
+                fes.tol = it.get("kernel_tol", fes.tol);
+                fes.w_max = it.get("kernel_wmax", 0.0);
+            }
+            hydro_load &hl = static_cast<hydro_load&>(m.add_load(std::make_unique<hydro_load>(m, db, map, waves, s, name)));
+            if(fluid_exc)
+            {
+                try {hl.use_fluid_excitation(fluid_kin ? std::shared_ptr<const wave_kinematics>(fluid_kin) : std::shared_ptr<const wave_kinematics>(waves), fes);}
+                catch(const std::exception &e) {it.fail(e.what());}
+                std::cout << "CORAL: hydro " << name << ": excitation from the " << (fluid_kin ? "sampled fluid" : "waves at points")
+                          << ": " << hl.fluid()->summary() << std::endl;
+            }
+            hydros[name] = &hl;
         }
         else if(k=="pto")
         {
