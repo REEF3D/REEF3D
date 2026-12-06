@@ -84,6 +84,7 @@ weno_flux_nug::~weno_flux_nug()
 void weno_flux_nug::start(lexer* p, fdm* a, field& b, int ipol, field& uvel, field& vvel, field& wvel)
 {
     uf=vf=wf=0;
+    cache_reset(p);
     
         if(ipol==1)
         {
@@ -129,37 +130,93 @@ double weno_flux_nug::face_value(lexer *p, fdm *a, field &b, field &vel, int d, 
     return fz(p,a,b,vel,4,vel_face);
 }
 
+namespace
+{
+// The face value at the upper face of the cell at F in the direction of stride st for the face
+// velocity advec: fx, fy, fz below on local variables (weno5_nug of weno_nug_func.h), bitwise the same.
+inline __attribute__((always_inline)) double face5(const double *const F, const long st, const double advec,
+                    double *const *const qf, const double *const cf, double *const *const isf,
+                    const double psi, const double epsilon, const int wtype, const double teno_ct)
+{
+    if(advec>0.0)
+    return weno5_nug(qf,cf,isf,0,F[-2*st],F[-st],F[0],F[st],F[2*st],psi,epsilon,wtype,teno_ct);
+
+    if(advec<0.0)
+    return weno5_nug(qf,cf,isf,3,F[-st],F[0],F[st],F[2*st],F[3*st],psi,epsilon,wtype,teno_ct);
+
+    return 0.0;
+}
+}
+
+void weno_flux_nug::cache_reset(lexer *p)
+{
+    const size_t np=(size_t)p->jmax*p->kmax, nl=(size_t)p->kmax;
+    cx_q.assign(np,-1);
+    cx_v.resize(np);
+    cx_f.resize(np);
+    cy_q.assign(nl,-1);
+    cy_v.resize(nl);
+    cy_f.resize(nl);
+    cz_q=-1;
+    cz_v=cz_f=0.0;
+}
+
+// The convective term of the cell.  Each face value is the former fx, fy, fz (kept below for
+// face_value); the value at a lower face is taken from the neighbour that computed it for the same
+// face velocity (the value depends on the field, the index and the sign of the velocity only).
 double weno_flux_nug::aij(lexer* p,fdm* a,field& b,int ipol, field& uvel, field& vvel, field& wvel, double *DX,double *DY, double *DZ)
 {
         pflux->u_flux(a,ipol,uvel,ivel1,ivel2);
         pflux->v_flux(a,ipol,vvel,jvel1,jvel2);
         pflux->w_flux(a,ipol,wvel,kvel1,kvel2);
-        
+
+        const long sI = (long)p->jmax*p->kmax, sJ = p->kmax;
+        const long q = IJK;
+        const double *const B = b.V + q;
+        const long nk = q%sJ;       // place in the line
+        const long np = q%sI;       // place in the plane
+
         fv1=fv2=0.0;
-		
-		i-=1;
-		fu1 = fx(p,a,b,uvel,ipol,ivel1);
-		i+=1;
-		
-		fu2 = fx(p,a,b,uvel,ipol,ivel2);
 
+        // x
+        if(cx_q[np]==q-sI && cx_v[np]==ivel1)
+        fu1 = cx_f[np];
+        else
+        fu1 = face5(B-sI,sI,ivel1,qfx[IM1][uf],cfx[IM1][uf],isfx[IM1][uf],psi,epsilon,wtype,teno_ct);
 
-		if(p->j_dir==1)
+        fu2 = face5(B,sI,ivel2,qfx[IP][uf],cfx[IP][uf],isfx[IP][uf],psi,epsilon,wtype,teno_ct);
+
+        cx_q[np]=q;
+        cx_v[np]=ivel2;
+        cx_f[np]=fu2;
+
+        // y
+        if(p->j_dir==1)
         {
-		j-=1;
-		fv1 = fy(p,a,b,vvel,ipol,jvel1);
-		j+=1;
-		
-		fv2 = fy(p,a,b,vvel,ipol,jvel2);
+        if(cy_q[nk]==q-sJ && cy_v[nk]==jvel1)
+        fv1 = cy_f[nk];
+        else
+        fv1 = face5(B-sJ,sJ,jvel1,qfy[JM1][vf],cfy[JM1][vf],isfy[JM1][vf],psi,epsilon,wtype,teno_ct);
+
+        fv2 = face5(B,sJ,jvel2,qfy[JP][vf],cfy[JP][vf],isfy[JP][vf],psi,epsilon,wtype,teno_ct);
+
+        cy_q[nk]=q;
+        cy_v[nk]=jvel2;
+        cy_f[nk]=fv2;
         }
 
+        // z
+        if(cz_q==q-1 && cz_v==kvel1)
+        fw1 = cz_f;
+        else
+        fw1 = face5(B-1,1,kvel1,qfz[KM1][wf],cfz[KM1][wf],isfz[KM1][wf],psi,epsilon,wtype,teno_ct);
 
-		k-=1;
-		fw1 = fz(p,a,b,wvel,ipol,kvel1);
-		k+=1;
-		
-		fw2 = fz(p,a,b,wvel,ipol,kvel2);
-    
+        fw2 = face5(B,1,kvel2,qfz[KP][wf],cfz[KP][wf],isfz[KP][wf],psi,epsilon,wtype,teno_ct);
+
+        cz_q=q;
+        cz_v=kvel2;
+        cz_f=fw2;
+
 		L =   - ((ivel2*fu2-ivel1*fu1)/DX[IP]) 
 		      - ((jvel2*fv2-jvel1*fv1)/DY[JP]) 
 			  - ((kvel2*fw2-kvel1*fw1)/DZ[KP]);

@@ -90,6 +90,61 @@ static inline __attribute__((always_inline)) void weno_weights_zt(const int type
     }
 }
 
+// The WENO5 value of one direction from the five values of its stencils: the arithmetic of
+// is_min/is_max, weight_min/weight_max and of the sum of the users of weno_nug_func (weno_flux_nug::fx,
+// ddweno_nug::ddwenox, ...), on local variables and with the rows of the coefficient tables of the
+// index taken once, so the result is bitwise theirs.  The values are cell values (conservative flux)
+// or divided differences (Hamilton-Jacobi).
+// qf, cf, isf: the tables at the index and staggering, e.g. qfx[IP][uf], cfx[IP][uf], isfx[IP][uf];
+// up: 0 the stencils of a positive velocity (rows 0..2 of the tables), 3 those of a negative one (rows 3..5)
+static inline __attribute__((always_inline)) double weno5_nug(double *const *const qf, const double *const cf, double *const *const isf, const int up,
+                  const double q1, const double q2, const double q3, const double q4, const double q5,
+                  const double psi, const double epsilon, const int wtype, const double teno_ct)
+{
+    const double dq12 = q1 - q2;
+    const double dq23 = q2 - q3;
+    const double dq32 = q3 - q2;
+    const double dq34 = q3 - q4;
+    const double dq43 = q4 - q3;
+    const double dq54 = q5 - q4;
+
+    const double *const s1 = isf[up], *const s2 = isf[up+1], *const s3 = isf[up+2];
+    const double is1 = s1[0]*dq54*dq54 + s1[1]*(dq54)*(dq34) + s1[2]*dq34*dq34;
+    const double is2 = s2[0]*dq23*dq23 + s2[1]*(dq43)*(dq23) + s2[2]*dq43*dq43;
+    const double is3 = s3[0]*dq12*dq12 + s3[1]*(dq32)*(dq12) + s3[2]*dq32*dq32;
+
+    const double c1 = cf[up], c2 = cf[up+1], c3 = cf[up+2];
+    double w1,w2,w3;
+    if(wtype!=0)
+    weno_weights_zt(wtype,teno_ct,psi,c1,c2,c3,is1,is2,is3,w1,w2,w3);
+    else
+    {
+        const double is1_psi = is1 + psi;
+        const double is2_psi = is2 + psi;
+        const double is3_psi = is3 + psi;
+        const double a1 = is1_psi*is1_psi;
+        const double a2 = is2_psi*is2_psi;
+        const double a3 = is3_psi*is3_psi;
+        const double sum = c1/a1 + c2/a2 + c3/a3;
+        w1 = c1/(epsilon + a1*sum);
+        w2 = c2/(epsilon + a2*sum);
+        w3 = c3/(epsilon + a3*sum);
+    }
+
+    if(up==0)
+    return w1*(q4 + qf[0][0]*(q3-q4) - qf[0][1]*(q5-q4))
+
+         + w2*(q3 + qf[1][0]*(q4-q3) - qf[1][1]*(q2-q3))
+
+         + w3*(q2 + qf[2][0]*(q1-q2) + qf[2][1]*(q3-q2));
+
+    return w1*(q4 + qf[3][0]*(q3-q4) + qf[3][1]*(q5-q4))
+
+         + w2*(q3 + qf[4][0]*(q2-q3) - qf[4][1]*(q4-q3))
+
+         + w3*(q2 + qf[5][0]*(q3-q2) - qf[5][1]*(q1-q2));
+}
+
 class weno_nug_func : public increment
 {
 public:

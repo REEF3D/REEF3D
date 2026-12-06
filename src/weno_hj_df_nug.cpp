@@ -100,6 +100,31 @@ void weno_hj_df_nug::start(lexer* p, fdm* a, field& b, int ipol, field& uvel, fi
     a->L(i,j,k)+=aij(p,a,b,5,uvel,vvel,wvel,p->DXP,p->DYP,p->DZP);
 }
 
+namespace
+{
+// The WENO5-HJ derivative of one direction at the cell at F for the velocity advec, from the plain
+// divided differences (iqmin_0, iqmax_0 and the like below).  st: the stride of the direction, D: the
+// spacings of the direction at the index of the cell.
+inline __attribute__((always_inline)) double hjd5(const double *const F, const long st, const double *const D, const double advec,
+                   double *const *const qf, const double *const cf, double *const *const isf,
+                   const double psi, const double epsilon, const int wtype, const double teno_ct)
+{
+    if(advec>0.0)
+    return weno5_nug(qf,cf,isf,0,
+                     (F[-2*st]-F[-3*st])/D[-3], (F[-st]-F[-2*st])/D[-2], (F[0]-F[-st])/D[-1],
+                     (F[st]-F[0])/D[0], (F[2*st]-F[st])/D[1],
+                     psi,epsilon,wtype,teno_ct);
+
+    if(advec<0.0)
+    return weno5_nug(qf,cf,isf,3,
+                     (F[-st]-F[-2*st])/D[-2], (F[0]-F[-st])/D[-1], (F[st]-F[0])/D[0],
+                     (F[2*st]-F[st])/D[1], (F[3*st]-F[2*st])/D[2],
+                     psi,epsilon,wtype,teno_ct);
+
+    return 0.0;
+}
+}
+
 double weno_hj_df_nug::aij(lexer* p,fdm* a,field& b,int ipol, field& uvel, field& vvel, field& wvel, double *DXD,double *DYD, double *DZD)
 {
         DX=DXD;
@@ -109,6 +134,24 @@ double weno_hj_df_nug::aij(lexer* p,fdm* a,field& b,int ipol, field& uvel, field
 		pflux->u_flux(a,ipol,uvel,iadvec,ivel2);
         pflux->v_flux(a,ipol,vvel,jadvec,jvel2);
         pflux->w_flux(a,ipol,wvel,kadvec,kvel2);
+
+        // X 45 0, the plain divided differences: the cell on local variables (hjd5 above, weno5_nug of
+        // weno_nug_func.h), bitwise the values of fx, fy, fz below
+        if(p->X45==0)
+        {
+            const long sI = (long)p->jmax*p->kmax, sJ = p->kmax;
+            const double *const B = b.V + (IJK);
+            const double eps0 = weno_nug_func::epsilon;
+
+            L = -iadvec*hjd5(B,sI,DX+IP,iadvec,qfx[IP][uf],cfx[IP][uf],isfx[IP][uf],psi,eps0,wtype,teno_ct);
+
+            if(p->j_dir==1)
+            L -= jadvec*hjd5(B,sJ,DY+JP,jadvec,qfy[JP][vf],cfy[JP][vf],isfy[JP][vf],psi,eps0,wtype,teno_ct);
+
+            L -= kadvec*hjd5(B,1,DZ+KP,kadvec,qfz[KP][wf],cfz[KP][wf],isfz[KP][wf],psi,eps0,wtype,teno_ct);
+
+            return L;
+        }
 		
 		L = -iadvec*fx(p,a,b,uvel,ipol,iadvec);
         

@@ -104,58 +104,6 @@ void reinidisc_f::disc(lexer *p, fdm *a, ghostcell *pgc, field &f, field &L)
 
 namespace
 {
-// The WENO5-HJ derivative of one direction from its five divided differences: the arithmetic of
-// ddweno_nug::ddwenox/y/z (weno_nug_func: is_min/is_max, weight_min/weight_max and the sum), on local
-// variables and with the rows of the coefficient tables of the index taken once.
-// up: 0 the stencil of uw > 0 (rows 0..2 of the tables), 3 that of uw < 0 (rows 3..5)
-inline __attribute__((always_inline)) double hj5(double *const *const qf, const double *const cf, double *const *const isf, const int up,
-                  const double q1, const double q2, const double q3, const double q4, const double q5,
-                  const double psi, const double epsilon, const int wtype, const double teno_ct)
-{
-    const double dq12 = q1 - q2;
-    const double dq23 = q2 - q3;
-    const double dq32 = q3 - q2;
-    const double dq34 = q3 - q4;
-    const double dq43 = q4 - q3;
-    const double dq54 = q5 - q4;
-
-    const double *const s1 = isf[up], *const s2 = isf[up+1], *const s3 = isf[up+2];
-    const double is1 = s1[0]*dq54*dq54 + s1[1]*(dq54)*(dq34) + s1[2]*dq34*dq34;
-    const double is2 = s2[0]*dq23*dq23 + s2[1]*(dq43)*(dq23) + s2[2]*dq43*dq43;
-    const double is3 = s3[0]*dq12*dq12 + s3[1]*(dq32)*(dq12) + s3[2]*dq32*dq32;
-
-    const double c1 = cf[up], c2 = cf[up+1], c3 = cf[up+2];
-    double w1,w2,w3;
-    if(wtype!=0)
-    weno_weights_zt(wtype,teno_ct,psi,c1,c2,c3,is1,is2,is3,w1,w2,w3);
-    else
-    {
-        const double is1_psi = is1 + psi;
-        const double is2_psi = is2 + psi;
-        const double is3_psi = is3 + psi;
-        const double a1 = is1_psi*is1_psi;
-        const double a2 = is2_psi*is2_psi;
-        const double a3 = is3_psi*is3_psi;
-        const double sum = c1/a1 + c2/a2 + c3/a3;
-        w1 = c1/(epsilon + a1*sum);
-        w2 = c2/(epsilon + a2*sum);
-        w3 = c3/(epsilon + a3*sum);
-    }
-
-    if(up==0)
-    return w1*(q4 + qf[0][0]*(q3-q4) - qf[0][1]*(q5-q4))
-
-         + w2*(q3 + qf[1][0]*(q4-q3) - qf[1][1]*(q2-q3))
-
-         + w3*(q2 + qf[2][0]*(q1-q2) + qf[2][1]*(q3-q2));
-
-    return w1*(q4 + qf[3][0]*(q3-q4) + qf[3][1]*(q5-q4))
-
-         + w2*(q3 + qf[4][0]*(q2-q3) - qf[4][1]*(q4-q3))
-
-         + w3*(q2 + qf[5][0]*(q3-q2) - qf[5][1]*(q1-q2));
-}
-
 // The derivative of one direction of the reinitialisation: the upwind choice of reinidisc_f::disc and
 // the WENO5-HJ derivative on that side.  F: the field at the cell, st: the stride of the direction,
 // D: the spacings DXP/DYP/DZP at the index of the cell.  The two one-sided differences of the cell are
@@ -174,12 +122,12 @@ inline __attribute__((always_inline)) double dir5(const double *const F, const l
     double g=0.0;
 
     if(xmin*lsSig>0.0 && xplus*lsSig>-xmin*lsSig)
-    g = hj5(qf,cf,isf,0,
+    g = weno5_nug(qf,cf,isf,0,
             (F[-2*st]-F[-3*st])/D[-3], (F[-st]-F[-2*st])/D[-2], dm, dp, (F[2*st]-F[st])/D[1],
             psi,epsilon,wtype,teno_ct);
 
     if(xplus*lsSig<0.0 && xmin*lsSig<-xplus*lsSig)
-    g = hj5(qf,cf,isf,3,
+    g = weno5_nug(qf,cf,isf,3,
             (F[-st]-F[-2*st])/D[-2], dm, dp, (F[2*st]-F[st])/D[1], (F[3*st]-F[2*st])/D[2],
             psi,epsilon,wtype,teno_ct);
 
@@ -192,7 +140,7 @@ inline __attribute__((always_inline)) double dir5(const double *const F, const l
 
 // L of the cell i,j,k; 0 where fixed_interface keeps the cell.
 // The values are bitwise those of the former disc with ddweno_nug::ddwenox/y/z; the cell is worked out
-// on local variables (dir5, hj5 above).
+// on local variables (dir5 above, weno5_nug of weno_nug_func.h).
 double reinidisc_f::lval(lexer *p, fdm *a, field &f)
 {
     const long sI = (long)p->jmax*p->kmax, sJ = p->kmax;
