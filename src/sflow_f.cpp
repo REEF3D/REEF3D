@@ -91,6 +91,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 	regression_dump rdump(p);
 	rdump.sflow_ini(p,b,pgc);
 
+    // SFLOW on a device (A 270): the state goes to the device, which runs the steps
+    if(p->A270>0)
+    device_ini(p,b,pgc);
+
     // the memory the set-up has freed back to the system (sflow_memory.h)
     sflow_malloc_trim();
 	
@@ -102,6 +106,13 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 //-----------MAINLOOP SFLOW----------------------------
 	while(p->count<p->N45 && p->simtime<p->N41 && p->sedtime<p->S19)
 	{		
+        // SFLOW on a device (A 270): the step of the device (sflow_f_device.cpp)
+        if(pdev!=nullptr)
+        {
+        device_step(p,b,pgc,rdump);
+        continue;
+        }
+
         ++p->count;
         starttime=pgc->timer();
 
@@ -209,6 +220,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
         // end of the step
         ckpt(p,b,pgc).step();
 	}
+
+    // SFLOW on a device (A 270): where the time went
+    if(pdev!=nullptr)
+    device_end(p);
 
 	// the state at the end of the run (N 45, N 41, S 19), unless the last step wrote it: before the
 	// checkpoint, which keeps the output counters

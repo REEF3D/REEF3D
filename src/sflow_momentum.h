@@ -49,6 +49,9 @@ public:
     // the discharges over the open boundaries of the step [m3/s], inflow and outflow positive (REEF3D::HYDRO budget);
     // false: not known exactly (explicit schemes: the budget takes the ioflow discharges)
     virtual bool boundary_flow(double&, double&) { return false; }
+    // SFLOW on a device (A 270): the state of the cells was set from the device; ghost cells and the staggered
+    // diagnostics of the output from it
+    virtual void device_fields(lexer*, fdm2D*, ghostcell*) {}
 
 	virtual void start(lexer*, fdm2D*, ghostcell*)=0;
     virtual void ini(lexer*, fdm2D*, ghostcell*)=0;

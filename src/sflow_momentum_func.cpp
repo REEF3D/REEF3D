@@ -193,6 +193,13 @@ void sflow_momentum_func::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     velcalc(p,b,pgc,b->UH,b->VH,b->WH,b->WL,2);
 }
 
+// SFLOW on a device (A 270): the cells hold the state of the device; the ghost cells of the momenta and the
+// velocities, and the staggered diagnostics of the output
+void sflow_momentum_func::device_fields(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    velcalc(p,b,pgc,b->UH,b->VH,b->WH,b->WL,2);
+}
+
 void sflow_momentum_func::inflow(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *pflow)
 {
     // ghost cell velocities at in- and outflow boundaries (cell centred)

@@ -525,6 +525,8 @@
         <VirtualDirectory Name="Main">
           <File Name="sflow_header.h"/>
           <File Name="sflow_f.h"/>
+          <File Name="sflow_device.h"/>
+          <File Name="sflow_device_kernels.h"/>
           <File Name="sflow.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="FSF">
@@ -2096,6 +2098,9 @@
         <File Name="sflow_f_ini_river.cpp"/>
         <File Name="river_ini.cpp"/>
         <File Name="sflow_f.cpp"/>
+        <File Name="sflow_f_device.cpp"/>
+        <File Name="sflow_device.cpp"/>
+        <File Name="sflow_device_metal.cpp"/>
         <VirtualDirectory Name="Turbulence">
           <File Name="sflow_turb_io_void.cpp"/>
           <File Name="sflow_turb_io.cpp"/>

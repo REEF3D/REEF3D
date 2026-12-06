@@ -56,6 +56,8 @@ class patchBC_interface;
 class sixdof;
 class sflow_amr;
 class reefrun_ckpt;
+class sflow_device;
+class regression_dump;
 
 using namespace std;
 
@@ -90,6 +92,16 @@ private:
     std::string ckpt_unsupported(lexer*);
     reefrun_ckpt& ckpt(lexer*, fdm2D*, ghostcell*);
     reefrun_ckpt *rck = nullptr;
+
+    // SFLOW on a device (A 270, sflow_device.h): set-up, the time step of the main loop, the fields of fdm2D
+    // from the device when the host reads them (sflow_f_device.cpp)
+    void device_ini(lexer*, fdm2D*, ghostcell*);
+    void device_step(lexer*, fdm2D*, ghostcell*, regression_dump&);
+    bool device_fields_due(lexer*, regression_dump&);
+    void device_pull(lexer*, fdm2D*, ghostcell*);
+    void device_end(lexer*);
+    sflow_device *pdev = nullptr;
+    int device_pulled = -1;     // the step the fields of fdm2D are from
 
     void log_ini(lexer*);
     void mainlog(lexer*);

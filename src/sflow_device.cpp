@@ -1,0 +1,511 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"sflow_device.h"
+#include"sflow_device_kernels.h"
+#include"lexer.h"
+#include"fdm2D.h"
+#include"ghostcell.h"
+#include"weno_nug_func.h"
+#include"met_forcing.h"
+#include<chrono>
+#include<cmath>
+#include<cstdlib>
+#include<cstring>
+
+namespace
+{
+    double now()
+    {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
+    //  ------------------------------------------------ reference backends
+    //  the kernels in loops on the CPU, one thread, run at once
+    template<class PAR,class REAL,void (*RUN)(const PAR&,const sfl_launch&,char*,const long*,int,int)>
+    class sfl_reference final : public sflow_device_backend
+    {
+    public:
+        ~sfl_reference() override {std::free(mem);}
+
+        std::string name() const override
+        {
+            return sizeof(REAL)==4 ? "reference (CPU, single precision)" : "reference (CPU, double precision)";
+        }
+
+        int bits() const override {return 8*(int)sizeof(REAL);}
+
+        char* alloc(long bytes,std::string &err) override
+        {
+            std::free(mem);
+            mem=(char*)std::calloc((size_t)bytes,1);
+            if(mem==nullptr) err="no memory for "+std::to_string(bytes)+" bytes";
+            return mem;
+        }
+
+        void launch(const sfl_host_par &H,const sfl_launch &L,const long *off) override
+        {
+            PAR Q;
+            Q.nx=H.nx; Q.ny=H.ny; Q.nj=H.nj; Q.mode=H.mode; Q.a243=H.a243; Q.fric=H.fric; Q.rb=H.rb; Q.pad=0;
+            Q.g=REAL(H.g); Q.dt=REAL(H.dt); Q.a=REAL(H.a); Q.a244=REAL(H.a244); Q.a531=REAL(H.a531);
+            Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
+            long gx,gy;
+            sfl_grid(L.k,H.nx,H.ny,H.rb,gx,gy);
+            RUN(Q,L,mem,off,0,(int)gy);
+        }
+
+        bool sync(std::string&) override {return true;}
+
+    private:
+        char *mem=nullptr;
+    };
+
+    //  the tables of the WENO coefficients of the grid
+    struct sfl_weno_tables : public weno_nug_func
+    {
+        explicit sfl_weno_tables(lexer *p) : weno_nug_func(p) {}
+    };
+}
+
+//  ---------------------------------------------------------- what is in
+std::string sflow_device::unsupported(lexer *p,fdm2D *b)
+{
+    if(p->mpi_size>1)
+    return "more than one rank (M 10): the device holds the whole grid, run it on one rank";
+    if(p->A226==1 || (p->A210!=2 && p->A210!=3))
+    return "A 210 "+std::to_string(p->A226==1 ? 10+p->A210 : p->A210)+": the explicit schemes A 210 2 and 3 only";
+    if(p->A220!=0)
+    return "A 220 "+std::to_string(p->A220)+": the hydrostatic model A 220 0 only";
+    if(p->A211<4 || p->A213!=1)
+    return "A 211 "+std::to_string(p->A211)+", A 213 "+std::to_string(p->A213)+": WENO5 with the WENO-Z weights only (A 211 4, A 213 1)";
+    if(p->A225!=1)
+    return "A 225 "+std::to_string(p->A225)+": the HLL flux A 225 1 only";
+    if(p->A212!=0 || p->A260!=0)
+    return "diffusion and turbulence models (A 212, A 260)";
+    if(p->A218!=0 && p->A218!=1)
+    return "A 218 "+std::to_string(p->A218);
+    if(p->A243<0 || p->A243>2)
+    return "A 243 "+std::to_string(p->A243);
+    if(p->A246==4 || p->A242!=0)
+    return "the breaking models A 246 4 and A 242";
+    if(p->A219==2)
+    return "the advective time step limit A 219 2";
+    if(p->N48==0)
+    return "a fixed time step (N 48 0)";
+    if(p->G1>0 || p->geo_mb>0)
+    return "mesh refinement and multi-block grids (G 1, G 50 1)";
+    if(p->geo_curv==1)
+    return "curvilinear grids (G 50)";
+    if(p->j_dir!=1 || p->knox<4 || p->knoy<4)
+    return "grids with fewer than 4 cells in x or y";
+    if(p->X10>0)
+    return "6DOF bodies and pressure patches (X 10)";
+    if(p->S10>0)
+    return "sediment transport (S 10)";
+    if(p->B60>0 || p->B90>0)
+    return "in- and outflow and waves (B 60, B 90)";
+    if(p->open_xm==1 || p->open_xp==1 || p->open_ym==1 || p->open_yp==1)
+    return "open edges (B 520)";
+    if(b->hydro!=nullptr)
+    return "REEF3D::HYDRO (R 10, R 40, R 100)";
+    if(b->wave!=nullptr || p->A750>0)
+    return "REEF3D::SEASTATE (A 750)";
+    if(b->slide!=nullptr || p->W150>0)
+    return "the slide layer (W 150)";
+    if(p->W120>0 || p->W90>0)
+    return "rheology (W 90, W 120)";
+    if(b->met!=nullptr || met_forcing::active(p))
+    return "atmospheric forcing and the Coriolis force (W 200, W 211)";
+    if(p->F74>0)
+    return "the staged release (F 74)";
+    if(p->P48>0 || p->P48_dt>0.0 || p->I45==1)
+    return "checkpoints and restarts (P 48, I 45)";
+    if(p->imin!=-3 || p->jmin!=-3 || p->imax!=p->knox+6 || p->jmax!=p->knoy+6)
+    return "this layout of the slices";
+
+    //  every cell active, every edge a wall
+    for(int i=0;i<p->knox;++i)
+    for(int j=0;j<p->knoy;++j)
+    if(p->flagslice4[(i-p->imin)*p->jmax + (j-p->jmin)]<=0)
+    return "solid cells inside the grid";
+
+    for(int n=0;n<p->gcbsl4_count;++n)
+    if(p->gcbsl4[n][4]!=21 && p->gcbsl4[n][4]!=3)
+    return "an edge that is not a wall (boundary condition "+std::to_string(p->gcbsl4[n][4])+")";
+
+    return "";
+}
+
+//  ------------------------------------------------------------- set-up
+sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
+{
+    if(p->A270==1)
+    {
+#if REEF3D_SFLOW_METAL
+    be=sflow_device_metal_create(err);
+#else
+    err="the Metal GPU (A 270 1) is in the macOS builds only; A 270 2 is the reference device on the CPU";
+#endif
+    }
+    else if(p->A270==2)
+    be=new sfl_reference<sfk32::sfl_par,float,&sfk32::sfl_run>();
+    else if(p->A270==3)
+    be=new sfl_reference<sfk64::sfl_par,double,&sfk64::sfl_run>();
+    else
+    err="A 270 "+std::to_string(p->A270)+": 1 Metal GPU, 2 reference device, 3 reference device in double";
+
+    if(be==nullptr)
+    return;
+
+    bits=be->bits();
+    nx=p->knox;
+    ny=p->knoy;
+    ni=nx+6;
+    nj=ny+6;
+    N=(long)ni*nj;
+    rk=(p->A210==2) ? 2 : 3;
+
+    const int rb=SFL_RB;
+    nb=(ny+rb-1)/rb;
+
+    const long w=bits/8;
+    long o=0;
+    for(int a=0;a<SFA_N;++a)
+    {
+        off[a]=o;
+        long n=N*w;
+        if(a==SFA_CX)  n=36L*ni*w;
+        if(a==SFA_CY)  n=36L*nj*w;
+        if(a==SFA_RDX) n=ni*w;
+        if(a==SFA_RDY) n=nj*w;
+        if(a==SFA_RED) n=4L*nx*nb*w;
+        if(a>=SFA_WET0) n=N;
+        o+=(n+255)/256*256;
+    }
+    off[SFA_N]=o;
+
+    base=be->alloc(o,err);
+    if(base==nullptr)
+    {
+        delete be;
+        be=nullptr;
+        return;
+    }
+
+    P.nx=nx; P.ny=ny; P.nj=nj;
+    //  eta as two numbers in both precisions: the film of a dry cell, level wdc above its bed, is then a depth of
+    //  exactly wdc, as on the CPU, where the depth is the prognostic variable (the comparisons with A 244 in
+    //  velcalc and wetdry are decided by it).  Single precision: also the mass-flux dissipation from eta
+    P.mode=(bits==32) ? 3 : 2;
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_MODE"))
+    P.mode=atoi(e);
+    P.a243=p->A243;
+    P.fric=(p->A218==1) ? 1 : 0;
+    P.rb=rb;
+    P.g=fabs(p->W22);
+    P.dt=0.0;
+    P.a=0.0;
+    P.a244=p->A244;
+    P.a531=p->A531;
+    P.psi=1.0e-6;       // weno_nug_func
+    P.wdc=p->A244;      // sflow_eta: wd_criterion, eps
+    P.eps=1.0e-6;
+
+    //  WENO coefficients of the faces (weno_nug_func; the order of sflow_weno5: left state, right state, each 9
+    //  smoothness coefficients, 3 linear weights, 6 of the candidates), one array per coefficient; the walls and
+    //  the halo take the nearest face, their values are not used
+    {
+        sfl_weno_tables T(p);
+        const int mg=increment::marge;     // the offset of the grid tables (IP, JP)
+
+        for(int n=0;n<ni;++n)
+        {
+            const int ip=std::min(std::max(n-3,0),nx-1) + mg;
+            for(int s=0;s<2;++s)
+            {
+                for(int r=0;r<3;++r) for(int c=0;c<3;++c) set(SFA_CX,(long)(18*s+3*r+c)*ni+n,T.isfx[ip][1][3*s+r][c]);
+                for(int r=0;r<3;++r) set(SFA_CX,(long)(18*s+9+r)*ni+n,T.cfx[ip][1][3*s+r]);
+                for(int r=0;r<3;++r) for(int c=0;c<2;++c) set(SFA_CX,(long)(18*s+12+2*r+c)*ni+n,T.qfx[ip][1][3*s+r][c]);
+            }
+            set(SFA_RDX,n,1.0/p->DXN[ip]);
+        }
+
+        for(int n=0;n<nj;++n)
+        {
+            const int jp=std::min(std::max(n-3,0),ny-1) + mg;
+            for(int s=0;s<2;++s)
+            {
+                for(int r=0;r<3;++r) for(int c=0;c<3;++c) set(SFA_CY,(long)(18*s+3*r+c)*nj+n,T.isfy[jp][1][3*s+r][c]);
+                for(int r=0;r<3;++r) set(SFA_CY,(long)(18*s+9+r)*nj+n,T.cfy[jp][1][3*s+r]);
+                for(int r=0;r<3;++r) for(int c=0;c<2;++c) set(SFA_CY,(long)(18*s+12+2*r+c)*nj+n,T.qfy[jp][1][3*s+r][c]);
+            }
+            set(SFA_RDY,n,1.0/p->DYN[jp]);
+        }
+    }
+
+    //  no limit and wet until the kernels say otherwise, the halo for good
+    for(long q=0;q<N;++q) set(SFA_KL,q,1.0);
+    std::memset(base+off[SFA_WET0],1,(size_t)N);
+    std::memset(base+off[SFA_WET1],1,(size_t)N);
+    std::memset(base+off[SFA_TMP],1,(size_t)N);
+}
+
+sflow_device::~sflow_device()
+{
+    delete be;
+}
+
+std::string sflow_device::name() const
+{
+    return be!=nullptr ? be->name() : std::string("none");
+}
+
+double sflow_device::busy_time() const
+{
+    return be!=nullptr ? be->busy() : 0.0;
+}
+
+double sflow_device::get(int a,long q) const
+{
+    return bits==32 ? (double)((const float*)(base+off[a]))[q] : ((const double*)(base+off[a]))[q];
+}
+
+void sflow_device::set(int a,long q,double v)
+{
+    if(bits==32) ((float*)(base+off[a]))[q]=(float)v;
+    else ((double*)(base+off[a]))[q]=v;
+}
+
+//  ------------------------------------------------------ host -> device
+void sflow_device::push(lexer *p,fdm2D *b)
+{
+    std::string e;
+    be->sync(e);
+
+    const bool two=(P.mode&2)!=0;
+    const double g=fabs(p->W22);
+    unsigned char *wet=(unsigned char*)(base+off[SFA_WET0]);
+
+    //  the slices and the device arrays share the layout (unsupported() checks it): the halo comes along
+    for(long q=0;q<N;++q)
+    {
+        const double d=b->depth.V[q];
+        set(SFA_DEP,q,d);
+        const double dd=get(SFA_DEP,q);
+        double eta=b->eta.V[q];
+
+        //  a dry cell holds the film above its bed: exact with the depth as the device holds it
+        if(p->wet[q]==0)
+        eta=P.wdc - dd;
+
+        set(SFA_ETA0,q,eta);
+        set(SFA_EL0,q,two ? eta - get(SFA_ETA0,q) : 0.0);
+
+        set(SFA_UH0,q,b->UH.V[q]);
+        set(SFA_VH0,q,b->VH.V[q]);
+        set(SFA_U,q,b->U.V[q]);
+        set(SFA_V,q,b->V.V[q]);
+
+        //  g n^2, n = ks^(1/6)/20 (sflow_rough_manning)
+        const double mn=pow(std::max(b->ks.V[q],0.0),1.0/6.0)/20.0;
+        set(SFA_KS2,q,g*mn*mn);
+    }
+
+    for(int i=0;i<nx;++i)
+    for(int j=0;j<ny;++j)
+    {
+        const long q=(long)(i+3)*nj + j+3;
+        wet[q]=(unsigned char)(p->wet[q]==1 ? 1 : 0);
+    }
+
+    wc=0;
+    walls(0);
+}
+
+//  ------------------------------------------------------------ the step
+void sflow_device::launch(int k,const int *a,int na)
+{
+    sfl_launch L;
+    L.k=k;
+    L.na=na;
+    for(int n=0;n<na;++n) L.a[n]=a[n];
+    be->launch(P,L,off);
+}
+
+void sflow_device::walls(int lv)
+{
+    const int a[7]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP};
+    launch(SFK_WALLX,a,7);
+    launch(SFK_WALLY,a,7);
+}
+
+//  one stage: level in -> level out, a the weight of the state at the start of the step (level 0)
+void sflow_device::stage(int in,int out,double a)
+{
+    P.a=a;
+    const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
+    const int E=SFA_ETA0, L=SFA_EL0, UH=SFA_UH0, VH=SFA_VH0;
+
+    {
+        const int ax[11]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX};
+        launch(SFK_XFACE,ax,11);
+        const int ay[11]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY};
+        launch(SFK_YFACE,ay,11);
+    }
+
+    if(P.a243>0)
+    {
+        const int al[8]={E+in,L+in,SFA_DEP,SFA_FEX,SFA_FEY,SFA_RDX,SFA_RDY,SFA_KL};
+        launch(SFK_LIMIT,al,8);
+    }
+
+    {
+        const int ae[12]={E,L,E+in,L+in,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_KL,SFA_RDX,SFA_RDY};
+        launch(SFK_ETA,ae,12);
+        const int aa[5]={E+out,L+out,SFA_DEP,W,SFA_TMP};
+        launch(SFK_WETDRY_A,aa,5);
+        const int ab[6]={E+out,L+out,SFA_DEP,W,SFA_TMP,Wn};
+        launch(SFK_WETDRY_B,ab,6);
+        const int am[22]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
+                          SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2};
+        launch(SFK_MOM,am,22);
+    }
+
+    walls(out);
+    wc=1-wc;
+}
+
+void sflow_device::step(lexer *p)
+{
+    P.dt=p->dt;
+
+    //  SSP-RK2 and SSP-RK3 (sflow_momentum_RK2, sflow_momentum_RK3)
+    if(rk==2)
+    {
+        stage(0,1,0.0);
+        stage(1,0,0.5);
+    }
+    else
+    {
+        stage(0,1,0.0);
+        stage(1,2,0.75);
+        stage(2,0,1.0/3.0);
+    }
+
+    //  the wetting and drying sweep at the end of the step (sflow_eta::depth_update): a cell that got wet in the
+    //  last stage and holds no more than the film is dry again, the front can take one more cell
+    {
+        const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
+        const int aa[5]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP};
+        launch(SFK_WETDRY_A,aa,5);
+        const int ab[6]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,Wn};
+        launch(SFK_WETDRY_B,ab,6);
+        const int ad[5]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,Wn};
+        launch(SFK_DRY,ad,5);
+        walls(0);
+        wc=1-wc;
+    }
+}
+
+//  ------------------------------------------------------- the time step
+bool sflow_device::timestep(lexer *p,ghostcell *pgc)
+{
+    {
+        const int a[9]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_RDX,SFA_RDY,SFA_RED};
+        launch(SFK_REDUCE,a,9);
+    }
+
+    const double t0=now();
+    const bool good=be->sync(fail);
+    twait+=now()-t0;
+
+    double sg=0.0, um=0.0, vm=0.0, bad=0.0;
+    const long nr=(long)nx*nb;
+    for(long r=0;r<nr;++r)
+    {
+        sg=std::max(sg,get(SFA_RED,4*r));
+        um=std::max(um,get(SFA_RED,4*r+1));
+        vm=std::max(vm,get(SFA_RED,4*r+2));
+        bad+=get(SFA_RED,4*r+3);
+    }
+
+    p->dt_old=p->dt;
+    p->umax=um;
+    p->vmax=vm;
+    p->viscmax=0.0;
+
+    if(!good || bad>0.0 || !(sg==sg))
+    {
+        p->umax=p->vmax=NAN;
+        return false;
+    }
+
+    //  sflow_etimestep: dt = N 47 * 2 / max( (|u|+c)/dx + (|v|+c)/dy )
+    double cmin=sg>0.0 ? 1.0/sg : 1.0e20;
+
+    if(cmin>1.0e19)
+    cmin=p->DXM/sqrt(P.g*std::max(p->wd,P.wdc));
+
+    p->dt=p->N47*2.0*cmin;
+    p->dt=pgc->timesync(p->dt);
+
+    return true;
+}
+
+//  ------------------------------------------------------ device -> host
+void sflow_device::pull(lexer *p,fdm2D *b)
+{
+    const double t0=now();
+    be->sync(fail);
+    twait+=now()-t0;
+
+    const unsigned char *wet=(const unsigned char*)(base+off[SFA_WET0+wc]);
+
+    for(int i=0;i<nx;++i)
+    for(int j=0;j<ny;++j)
+    {
+        const long q=(long)(i+3)*nj + j+3;
+        const double d=b->depth.V[q];
+        const int w=wet[q];
+
+        //  the water depth as the device holds it (the kernels: sfl_wl), so that the film of a cell is A 244 to the
+        //  last digit here too; in single precision it differs from eta + depth by the rounding of the depth
+        //  (3e-8 of it).  The level of a dry cell is its bed plus the film
+        double eta=get(SFA_ETA0,q) + get(SFA_EL0,q);
+        const double wl=std::max((get(SFA_ETA0,q) + get(SFA_DEP,q)) + get(SFA_EL0,q),0.0);
+
+        if(w==0)
+        eta=wl - d;
+
+        b->eta.V[q]=eta;
+        b->WL.V[q]=wl;
+        b->hp.V[q]=wl;
+        b->UH.V[q]=get(SFA_UH0,q);
+        b->VH.V[q]=get(SFA_VH0,q);
+        b->WH.V[q]=0.0;
+        b->U.V[q]=get(SFA_U,q);
+        b->V.V[q]=get(SFA_V,q);
+        b->W.V[q]=0.0;
+        p->wet_n[q]=p->wet[q];
+        p->wet[q]=w;
+    }
+}

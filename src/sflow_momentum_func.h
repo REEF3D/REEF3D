@@ -60,6 +60,7 @@ public:
 	virtual ~sflow_momentum_func();
     
     void ini(lexer*, fdm2D*, ghostcell*) override final;
+    void device_fields(lexer*, fdm2D*, ghostcell*) override final;
     void stage(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, slice&, slice&, slice&, slice&, slice&, double, int, bool);
     
     // second part of a stage, after the non-hydrostatic pressure: velocities, relaxation zones

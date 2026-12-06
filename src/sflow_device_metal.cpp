@@ -1,0 +1,470 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+//  SFLOW device for the Apple Silicon GPU (A 270 1), in plain C++.
+//
+//  Compiled into every build; active on macOS (sflow_device.h:
+//  REEF3D_SFLOW_METAL, off with -DREEF3D_NO_METAL), elsewhere this file is
+//  empty.  The way of reefmg_device_metal.cpp: the Objective-C runtime and
+//  the Metal framework are opened with dlopen() when A 270 1 asks for the
+//  GPU, Metal is driven through objc_msgSend, and the kernels are the text
+//  of sflow_device_kernels.h plus the entry points below, compiled at run
+//  time - no build setting, no framework to link, no offline Metal compiler.
+//
+//  - All arrays are one MTLBuffer in shared storage (unified memory: the
+//    host reads and writes it without a copy, between sync() and the next
+//    launch).
+//  - Launches are queued into one compute encoder of serial dispatch type
+//    and committed at sync(): a time step is one command buffer and one
+//    wait.
+//  - Fast math is switched off when the kernels are compiled: the two-float
+//    sum of eta does not survive it, and the results would differ from the
+//    reference device.  REEF3D_SFLOW_DEVICE_FASTMATH=1 leaves it on (about
+//    1.4 times faster in the micro-benchmark; for timing only).
+
+#include "sflow_device.h"
+
+#if REEF3D_SFLOW_METAL
+
+#include "sflow_device_kernels.h"
+
+#include <dlfcn.h>
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+namespace
+{
+    //  the names sflow_device_kernels.h leaves to the MSL side
+    const char *sfl_metal_prelude = R"MSL(
+#define SFL_INL inline
+typedef float sfr;
+typedef uchar sfl_u8;
+inline float sfl_sqrt(float x){return sqrt(x);}
+inline float sfl_cbrt(float x){return pow(x,1.0f/3.0f);}
+)MSL";
+
+    const char *sfl_metal_entries = R"MSL(
+
+kernel void k_xface(constant sfl_par &P [[buffer(0)]],
+                    const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                    const device float *U [[buffer(3)]], const device float *UH [[buffer(4)]],
+                    const device float *VH [[buffer(5)]], const device float *dep [[buffer(6)]],
+                    const device uchar *wet [[buffer(7)]], const device float *cx [[buffer(8)]],
+                    device float *FE [[buffer(9)]], device float *FU [[buffer(10)]], device float *FV [[buffer(11)]],
+                    uint2 g [[thread_position_in_grid]])
+{
+    sfl_xface(P,int(g.x),int(g.y),eta,el,U,UH,VH,dep,wet,cx,FE,FU,FV);
+}
+
+kernel void k_yface(constant sfl_par &P [[buffer(0)]],
+                    const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                    const device float *V [[buffer(3)]], const device float *UH [[buffer(4)]],
+                    const device float *VH [[buffer(5)]], const device float *dep [[buffer(6)]],
+                    const device uchar *wet [[buffer(7)]], const device float *cy [[buffer(8)]],
+                    device float *FE [[buffer(9)]], device float *FU [[buffer(10)]], device float *FV [[buffer(11)]],
+                    uint2 g [[thread_position_in_grid]])
+{
+    sfl_yface(P,int(g.x),int(g.y),eta,el,V,UH,VH,dep,wet,cy,FE,FU,FV);
+}
+
+kernel void k_limit(constant sfl_par &P [[buffer(0)]],
+                    const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                    const device float *dep [[buffer(3)]],
+                    const device float *FEx [[buffer(4)]], const device float *FEy [[buffer(5)]],
+                    const device float *rdx [[buffer(6)]], const device float *rdy [[buffer(7)]],
+                    device float *KL [[buffer(8)]],
+                    uint2 g [[thread_position_in_grid]])
+{
+    sfl_limit(P,int(g.x),int(g.y),eta,el,dep,FEx,FEy,rdx,rdy,KL);
+}
+
+kernel void k_eta(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta0 [[buffer(1)]], const device float *el0 [[buffer(2)]],
+                  const device float *etas [[buffer(3)]], const device float *els [[buffer(4)]],
+                  device float *etao [[buffer(5)]], device float *elo [[buffer(6)]],
+                  const device uchar *wet [[buffer(7)]],
+                  const device float *FEx [[buffer(8)]], const device float *FEy [[buffer(9)]],
+                  const device float *KL [[buffer(10)]],
+                  const device float *rdx [[buffer(11)]], const device float *rdy [[buffer(12)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfl_eta(P,int(g.x),int(g.y),eta0,el0,etas,els,etao,elo,wet,FEx,FEy,KL,rdx,rdy);
+}
+
+kernel void k_wetdry_a(constant sfl_par &P [[buffer(0)]],
+                       const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                       const device float *dep [[buffer(3)]], const device uchar *wet [[buffer(4)]],
+                       device uchar *T [[buffer(5)]],
+                       uint2 g [[thread_position_in_grid]])
+{
+    sfl_wetdry_a(P,int(g.x),int(g.y),eta,el,dep,wet,T);
+}
+
+kernel void k_wetdry_b(constant sfl_par &P [[buffer(0)]],
+                       device float *eta [[buffer(1)]], device float *el [[buffer(2)]],
+                       const device float *dep [[buffer(3)]], const device uchar *wet [[buffer(4)]],
+                       const device uchar *T [[buffer(5)]], device uchar *wetn [[buffer(6)]],
+                       uint2 g [[thread_position_in_grid]])
+{
+    sfl_wetdry_b(P,int(g.x),int(g.y),eta,el,dep,wet,T,wetn);
+}
+
+kernel void k_mom(constant sfl_par &P [[buffer(0)]],
+                  const device float *etas [[buffer(1)]], const device float *els [[buffer(2)]],
+                  const device float *etao [[buffer(3)]], const device float *elo [[buffer(4)]],
+                  device float *uh0 [[buffer(5)]], const device float *uhs [[buffer(6)]], device float *uho [[buffer(7)]],
+                  device float *vh0 [[buffer(8)]], const device float *vhs [[buffer(9)]], device float *vho [[buffer(10)]],
+                  device float *U [[buffer(11)]], device float *V [[buffer(12)]],
+                  const device float *dep [[buffer(13)]], const device uchar *wet [[buffer(14)]],
+                  const device uchar *wetn [[buffer(15)]],
+                  const device float *FUx [[buffer(16)]], const device float *FVx [[buffer(17)]],
+                  const device float *FUy [[buffer(18)]], const device float *FVy [[buffer(19)]],
+                  const device float *rdx [[buffer(20)]], const device float *rdy [[buffer(21)]],
+                  const device float *ks2 [[buffer(22)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfl_mom(P,int(g.x),int(g.y),etas,els,etao,elo,uh0,uhs,uho,vh0,vhs,vho,U,V,dep,wet,wetn,FUx,FVx,FUy,FVy,rdx,rdy,ks2);
+}
+
+kernel void k_wall_x(constant sfl_par &P [[buffer(0)]],
+                     device float *eta [[buffer(1)]], device float *el [[buffer(2)]], device float *uh [[buffer(3)]],
+                     device float *vh [[buffer(4)]], device float *U [[buffer(5)]], device float *V [[buffer(6)]],
+                     const device float *dep [[buffer(7)]],
+                     uint2 g [[thread_position_in_grid]])
+{
+    sfl_wall_x(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep);
+}
+
+kernel void k_wall_y(constant sfl_par &P [[buffer(0)]],
+                     device float *eta [[buffer(1)]], device float *el [[buffer(2)]], device float *uh [[buffer(3)]],
+                     device float *vh [[buffer(4)]], device float *U [[buffer(5)]], device float *V [[buffer(6)]],
+                     const device float *dep [[buffer(7)]],
+                     uint2 g [[thread_position_in_grid]])
+{
+    sfl_wall_y(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep);
+}
+
+kernel void k_reduce(constant sfl_par &P [[buffer(0)]],
+                     const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                     const device float *dep [[buffer(3)]],
+                     const device float *U [[buffer(4)]], const device float *V [[buffer(5)]],
+                     const device uchar *wet [[buffer(6)]],
+                     const device float *rdx [[buffer(7)]], const device float *rdy [[buffer(8)]],
+                     device float *red [[buffer(9)]],
+                     uint2 g [[thread_position_in_grid]])
+{
+    sfl_reduce(P,int(g.x),int(g.y),eta,el,dep,U,V,wet,rdx,rdy,red);
+}
+
+kernel void k_dry(constant sfl_par &P [[buffer(0)]],
+                  device float *uh [[buffer(1)]], device float *vh [[buffer(2)]],
+                  device float *U [[buffer(3)]], device float *V [[buffer(4)]],
+                  const device uchar *wet [[buffer(5)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfl_dry(P,int(g.x),int(g.y),uh,vh,U,V,wet);
+}
+
+)MSL";
+
+    //  in the order of sfl_kernel
+    const char *ps_names[SFK_N]={"k_xface","k_yface","k_limit","k_eta","k_wetdry_a","k_wetdry_b","k_mom",
+                                 "k_wall_x","k_wall_y","k_reduce","k_dry"};
+
+    //  ------------------------------------------- Objective-C runtime, by hand
+    typedef void* obj;                 // id
+    typedef void* sel;                 // SEL
+    typedef unsigned long nsuint;      // NSUInteger
+    struct mtl_size {nsuint w, h, d;}; // MTLSize
+    struct ns_range {nsuint loc, len;};// NSRange
+
+    const nsuint MTL_STORAGE_SHARED=0;     // MTLResourceStorageModeShared
+    const long   MTL_CB_STATUS_ERROR=5;    // MTLCommandBufferStatusError
+
+    struct objc_rt
+    {
+        bool ok=false;
+        std::string err;
+        obj (*get_class)(const char*)=nullptr;
+        sel (*sel_reg)(const char*)=nullptr;
+        void (*msg_send)()=nullptr;
+        void* (*pool_push)()=nullptr;
+        void (*pool_pop)(void*)=nullptr;
+        obj (*create_device)()=nullptr;
+    };
+
+    objc_rt& rt()
+    {
+        static objc_rt r;
+        static bool init=false;
+        if(init) return r;
+        init=true;
+
+        void *ho=dlopen("/usr/lib/libobjc.A.dylib",RTLD_NOW|RTLD_GLOBAL);
+        void *hf=dlopen("/System/Library/Frameworks/Foundation.framework/Foundation",RTLD_NOW|RTLD_GLOBAL);
+        void *hm=dlopen("/System/Library/Frameworks/Metal.framework/Metal",RTLD_NOW|RTLD_GLOBAL);
+        if(!ho || !hf || !hm)
+        {
+            r.err=std::string("cannot load ")+(!ho? "libobjc" : (!hf? "Foundation" : "Metal"))+": "+(dlerror()? dlerror() : "");
+            return r;
+        }
+        r.get_class=(obj(*)(const char*))dlsym(ho,"objc_getClass");
+        r.sel_reg=(sel(*)(const char*))dlsym(ho,"sel_registerName");
+        r.msg_send=(void(*)())dlsym(ho,"objc_msgSend");
+        r.pool_push=(void*(*)())dlsym(ho,"objc_autoreleasePoolPush");
+        r.pool_pop=(void(*)(void*))dlsym(ho,"objc_autoreleasePoolPop");
+        r.create_device=(obj(*)())dlsym(hm,"MTLCreateSystemDefaultDevice");
+        r.ok=(r.get_class && r.sel_reg && r.msg_send && r.pool_push && r.pool_pop && r.create_device);
+        if(!r.ok) r.err="Objective-C runtime or Metal entry points not found";
+        return r;
+    }
+
+    //  [o name:args...] - objc_msgSend called through a pointer of the exact
+    //  type of the method, as the arm64 calling convention requires
+    template<class R,class... A>
+    R msg(obj o,sel s,A... a)
+    {
+        typedef R (*fn)(obj,sel,A...);
+        return ((fn)rt().msg_send)(o,s,a...);
+    }
+
+    #define SFL_SEL(name) ([]{ static sel s_=rt().sel_reg(name); return s_; }())
+
+    void release(obj o){if(o) msg<void>(o,SFL_SEL("release"));}
+    obj  retain(obj o){return o? msg<obj>(o,SFL_SEL("retain")) : o;}
+
+    obj nsstring(const char *s)
+    {
+        return msg<obj>(rt().get_class("NSString"),SFL_SEL("stringWithUTF8String:"),s);
+    }
+
+    std::string cstr(obj nsstr)
+    {
+        if(!nsstr) return std::string();
+        const char *c=msg<const char*>(nsstr,SFL_SEL("UTF8String"));
+        return c? std::string(c) : std::string();
+    }
+
+    std::string describe(obj nserror)
+    {
+        return nserror? cstr(msg<obj>(nserror,SFL_SEL("localizedDescription"))) : std::string("unknown error");
+    }
+
+    struct pool
+    {
+        void *p;
+        pool() : p(rt().pool_push()) {}
+        ~pool(){rt().pool_pop(p);}
+    };
+
+    //  ------------------------------------------------------------ backend
+    class sflow_device_metal final : public sflow_device_backend
+    {
+    public:
+
+        //  ok() false with error() if there is no GPU or the kernels do not compile
+        sflow_device_metal()
+        {
+            objc_rt &r=rt();
+            if(!r.ok)
+            {
+                err=r.err;
+                return;
+            }
+
+            pool p;
+            dev=r.create_device();
+            if(!dev)
+            {
+                err="no Metal GPU found";
+                return;
+            }
+            queue=msg<obj>(dev,SFL_SEL("newCommandQueue"));
+
+            std::string src="#include <metal_stdlib>\nusing namespace metal;\n";
+            src+=sfl_metal_prelude;
+            src+="\n";
+            src+=sfl_kernel_source;
+            src+="\n";
+            src+=sfl_metal_entries;
+
+            obj opts=msg<obj>(msg<obj>(r.get_class("MTLCompileOptions"),SFL_SEL("alloc")),SFL_SEL("init"));
+            const char *fm=getenv("REEF3D_SFLOW_DEVICE_FASTMATH");
+            fast=(fm && fm[0]=='1');
+            msg<void>(opts,SFL_SEL("setFastMathEnabled:"),(bool)fast);
+            obj e=nullptr;
+            obj lib=msg<obj>(dev,SFL_SEL("newLibraryWithSource:options:error:"),nsstring(src.c_str()),opts,&e);
+            release(opts);
+            if(!lib)
+            {
+                err="Metal kernel compilation failed: "+describe(e);
+                return;
+            }
+
+            good=true;
+            for(int k=0;k<SFK_N && good;++k)
+            {
+                obj fn=msg<obj>(lib,SFL_SEL("newFunctionWithName:"),nsstring(ps_names[k]));
+                if(!fn)
+                {
+                    err=std::string("Metal kernel ")+ps_names[k]+" not found";
+                    good=false;
+                    break;
+                }
+                obj pe=nullptr;
+                ps[k]=msg<obj>(dev,SFL_SEL("newComputePipelineStateWithFunction:error:"),fn,&pe);
+                release(fn);
+                if(!ps[k])
+                {
+                    err=std::string("Metal pipeline ")+ps_names[k]+": "+describe(pe);
+                    good=false;
+                }
+            }
+            release(lib);
+        }
+
+        ~sflow_device_metal() override
+        {
+            std::string e;
+            if(good) sync(e);
+            release(buf);
+        }
+
+        bool ok() const {return good;}
+        const std::string& error() const {return err;}
+
+        std::string name() const override
+        {
+            pool p;
+            return "Metal GPU "+cstr(msg<obj>(dev,SFL_SEL("name")))+(fast? " (fast math)" : "");
+        }
+
+        int bits() const override {return 32;}
+
+        char* alloc(long bytes,std::string &e) override
+        {
+            sync(e);
+            release(buf);
+            buf=msg<obj>(dev,SFL_SEL("newBufferWithLength:options:"),(nsuint)bytes,MTL_STORAGE_SHARED);
+            if(!buf)
+            {
+                e="Metal buffer allocation of "+std::to_string(bytes)+" bytes failed";
+                return nullptr;
+            }
+            char *c=(char*)msg<void*>(buf,SFL_SEL("contents"));
+            std::memset(c,0,(size_t)bytes);
+            return c;
+        }
+
+        void launch(const sfl_host_par &H,const sfl_launch &L,const long *off) override
+        {
+            sfk32::sfl_par Q;
+            Q.nx=H.nx; Q.ny=H.ny; Q.nj=H.nj; Q.mode=H.mode; Q.a243=H.a243; Q.fric=H.fric; Q.rb=H.rb; Q.pad=0;
+            Q.g=float(H.g); Q.dt=float(H.dt); Q.a=float(H.a); Q.a244=float(H.a244); Q.a531=float(H.a531);
+            Q.psi=float(H.psi); Q.wdc=float(H.wdc); Q.eps=float(H.eps);
+
+            if(!enc)
+            {
+                pool p;
+                cb=retain(msg<obj>(queue,SFL_SEL("commandBuffer")));
+                enc=retain(msg<obj>(cb,SFL_SEL("computeCommandEncoder")));
+            }
+            msg<void>(enc,SFL_SEL("setComputePipelineState:"),ps[L.k]);
+            msg<void>(enc,SFL_SEL("setBytes:length:atIndex:"),(const void*)&Q,(nsuint)sizeof(Q),(nsuint)0);
+
+            obj b[24];
+            nsuint o[24];
+            for(int n=0;n<L.na;++n)
+            {
+                b[n]=buf;
+                o[n]=(nsuint)off[L.a[n]];
+            }
+            const ns_range r={(nsuint)1,(nsuint)L.na};
+            msg<void>(enc,SFL_SEL("setBuffers:offsets:withRange:"),(const obj*)b,(const nsuint*)o,r);
+
+            //  groups of up to 64 along the fast, contiguous, index and 256 work items in all
+            long gx,gy;
+            sfl_grid(L.k,H.nx,H.ny,H.rb,gx,gy);
+            nsuint w=msg<nsuint>(ps[L.k],SFL_SEL("maxTotalThreadsPerThreadgroup"));
+            if(w>256) w=256;
+            nsuint tx=(nsuint)(gx<64? gx : 64);
+            nsuint ty=w/tx; if(ty<1) ty=1; if(ty>(nsuint)gy) ty=(nsuint)gy;
+            const mtl_size grid={(nsuint)gx,(nsuint)gy,1}, group={tx,ty,1};
+            msg<void>(enc,SFL_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+        }
+
+        bool sync(std::string &e) override
+        {
+            if(enc)
+            {
+                pool p;
+                msg<void>(enc,SFL_SEL("endEncoding"));
+                msg<void>(cb,SFL_SEL("commit"));
+                msg<void>(cb,SFL_SEL("waitUntilCompleted"));
+                gpu+=msg<double>(cb,SFL_SEL("GPUEndTime"))-msg<double>(cb,SFL_SEL("GPUStartTime"));
+                if(msg<long>(cb,SFL_SEL("status"))==MTL_CB_STATUS_ERROR)
+                {
+                    fail="command buffer failed: "+describe(msg<obj>(cb,SFL_SEL("error")));
+                    failed=true;
+                }
+                release(enc);
+                release(cb);
+                enc=nullptr;
+                cb=nullptr;
+            }
+            if(failed)
+            {
+                e=fail;
+                return false;
+            }
+            return true;
+        }
+
+        double busy() const override {return gpu;}
+
+    private:
+        obj dev=nullptr, queue=nullptr, buf=nullptr, cb=nullptr, enc=nullptr;
+        obj ps[SFK_N]={};
+        bool good=false, fast=false, failed=false;
+        std::string err, fail;
+        double gpu=0.0;
+    };
+
+    #undef SFL_SEL
+}
+
+sflow_device_backend* sflow_device_metal_create(std::string &err)
+{
+    sflow_device_metal *d=new sflow_device_metal();
+    if(!d->ok())
+    {
+        err=d->error();
+        delete d;
+        return nullptr;
+    }
+    return d;
+}
+
+#endif

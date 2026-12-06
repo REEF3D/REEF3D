@@ -1,0 +1,192 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"sflow_f.h"
+#include"sflow_device.h"
+#include"lexer.h"
+#include"fdm2D.h"
+#include"ghostcell.h"
+#include"sflow_momentum.h"
+#include"sflow_vtp_fsf.h"
+#include"sflow_vtp_bed.h"
+#include"sflow_print_max.h"
+#include"lagoon_output.h"
+#include"regression_dump.h"
+#include<iostream>
+#include<iomanip>
+
+// SFLOW on a device (A 270, sflow_device.h). The device holds the state and runs the steps; the fields of fdm2D are
+// the state of the last output. The CPU path is not touched: sflow_f::start branches here per step.
+
+void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    const string why = sflow_device::unsupported(p,b);
+
+    if(!why.empty())
+    {
+        if(p->mpirank==0)
+        cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): not available with "<<why<<" !!!"<<endl;
+        pgc->final(true);
+    }
+
+    string err;
+    pdev = new sflow_device(p,b,err);
+
+    if(!pdev->ok())
+    {
+        if(p->mpirank==0)
+        cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): "<<err<<" !!!"<<endl;
+        pgc->final(true);
+    }
+
+    pdev->push(p,b);
+    device_pulled = p->count;
+
+    if(p->mpirank==0)
+    cout<<"SFLOW device: "<<pdev->name()<<", "<<p->knox<<" x "<<p->knoy<<" cells, "
+        <<setprecision(4)<<double(pdev->memory_bytes())/1048576.0<<" MB"<<endl;
+}
+
+// the host reads the fields in this step: the outputs of sflow_vtp_fsf::start and sflow_vtp_bed::start (the same
+// conditions), the regression dump, the end of the run
+bool sflow_f::device_fields_due(lexer *p, regression_dump &rdump)
+{
+    if(rdump.active())
+    return true;
+
+    // the end of the run: the last output, the final state
+    if(p->count>=p->N45 || p->simtime>=p->N41)
+    return true;
+
+    // maxima of the run, gauges, significant wave height: every step
+    if(sflow_print_max::active(p) || p->P51>0 || p->P110==1)
+    return true;
+
+    if(p->P181>0 && p->P10>0 && p->P182<0.0 && p->count%p->P181==0)
+    return true;
+
+    if(p->simtime>p->printtime && p->P182>0.0 && p->P10>0)
+    return true;
+
+    if((p->P52>0 || p->P56>0) && ((p->count%p->P54==0 && p->P55<0.0) || (p->simtime>p->probeprinttime && p->P55>0.0)))
+    return true;
+
+    if(p->P63>0 && p->count%p->P54==0)
+    return true;
+
+    if(p->P40>0 && p->P41>0 && p->count%p->P41==0 && p->P42<0.0)
+    return true;
+
+    if(p->P40>0 && p->P42>0.0 && p->simtime>p->stateprinttime)
+    return true;
+
+    return false;
+}
+
+// the state of the device in fdm2D: the cells from the device, then the ghost cells and the diagnostics the
+// CPU step leaves behind (sflow_eta::wetdry, sflow_momentum_func::velcalc)
+void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(device_pulled==p->count)
+    return;
+
+    pdev->pull(p,b);
+    device_pulled = p->count;
+
+    const int gcval_eta = 50 + p->F50;
+
+    pgc->gcsl_start4Vint(p,p->wet,50);
+    pgc->gcsl_start4(p,b->eta,gcval_eta);
+    pgc->gcsl_start4(p,b->WL,gcval_eta);
+    pgc->gcsl_start4(p,b->hp,gcval_eta);
+
+    SLICELOOP1
+    b->wet1(i,j) = (p->wet[IJ]==1 && p->wet[Ip1J]==1)?1:0;
+
+    SLICELOOP2
+    b->wet2(i,j) = (p->wet[IJ]==1 && p->wet[IJp1]==1)?1:0;
+
+    pgc->gcsl_start1int(p,b->wet1,50);
+    pgc->gcsl_start2int(p,b->wet2,50);
+
+    SLICELOOP4
+    b->eta_n(i,j) = b->eta(i,j);
+
+    pgc->gcsl_start4(p,b->eta_n,gcval_eta);
+
+    pmom->device_fields(p,b,pgc);
+}
+
+void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &rdump)
+{
+    ++p->count;
+    starttime=pgc->timer();
+
+    screen_step(p);
+
+    // the step on the device, then the time step of the next one from its state (waits for the device)
+    double temptime=pgc->timer();
+    pdev->step(p);
+
+    p->simtime+=p->dt;
+
+    const bool good = pdev->timestep(p,pgc);
+    double mtime=pgc->timer()-temptime;
+
+    if(p->mpirank==0 && (p->count%p->P12==0))
+    {
+    cout<<"umax: "<<setprecision(3)<<p->umax<<endl;
+    cout<<"vmax: "<<setprecision(3)<<p->vmax<<endl;
+    cout<<"devicetime: "<<setprecision(3)<<mtime<<endl;
+    }
+
+    // the fields for the host when it reads them
+    if(!good || p->umax>p->N61 || p->vmax>p->N61 || device_fields_due(p,rdump))
+    device_pull(p,b,pgc);
+
+    // printer
+    double printstart=pgc->timer();
+
+    pprint->start(p,b,pgc,pflow,pturb,psed);
+    pprintbed->start(p,b,pgc,psed);
+    lagoon_output::poll_all(p,pgc);  // outputs of the LAGOON store written by now (P 18)
+    rdump.sflow_step(p,b,pgc);
+
+    p->printouttime=pgc->timer()-printstart;
+
+    screen_timing(p,pgc,mtime);
+
+    emergency_stop(p,b,pgc);
+}
+
+void sflow_f::device_end(lexer *p)
+{
+    if(p->mpirank!=0)
+    return;
+
+    cout<<"SFLOW device: "<<pdev->name()<<", "<<p->count<<" steps";
+
+    if(pdev->busy_time()>0.0)
+    cout<<", device busy "<<setprecision(4)<<pdev->busy_time()<<" s";
+
+    cout<<", host waited "<<setprecision(4)<<pdev->wait_time()<<" s"<<endl;
+}
