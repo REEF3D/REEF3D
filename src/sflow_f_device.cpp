@@ -35,6 +35,12 @@ Architect: Hans Bihs
 #include<iostream>
 #include<iomanip>
 
+namespace
+{
+// time of the main thread for the output of a run on the device
+struct { int pulls=0; double pull=0.0, fsf=0.0, bed=0.0; } dev_out;
+}
+
 // SFLOW on a device (A 270, sflow_device.h). The device holds the state and runs the steps; the fields of fdm2D are
 // the state of the last output. The CPU path is not touched: sflow_f::start branches here per step.
 
@@ -238,8 +244,14 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     }
 
     // the fields for the host when it reads them
+    const double pullstart=pgc->timer();
+
     if(!good || p->umax>p->N61 || p->vmax>p->N61 || device_fields_due(p,rdump))
+    {
     device_pull(p,b,pgc);
+    ++dev_out.pulls;
+    dev_out.pull+=pgc->timer()-pullstart;
+    }
     else
     device_gauges(p,b,pgc);
 
@@ -247,7 +259,11 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     double printstart=pgc->timer();
 
     pprint->start(p,b,pgc,pflow,pturb,psed);
+    dev_out.fsf+=pgc->timer()-printstart;
+
+    const double bedstart=pgc->timer();
     pprintbed->start(p,b,pgc,psed);
+    dev_out.bed+=pgc->timer()-bedstart;
     lagoon_output::poll_all(p,pgc);  // outputs of the LAGOON store written by now (P 18)
     rdump.sflow_step(p,b,pgc);
 
@@ -269,6 +285,10 @@ void sflow_f::device_end(lexer *p)
     cout<<", device busy "<<setprecision(4)<<pdev->busy_time()<<" s";
 
     cout<<", host waited "<<setprecision(4)<<pdev->wait_time()<<" s"<<endl;
+
+    // what the output cost the main thread (the device waits meanwhile)
+    cout<<"SFLOW device: fields to the host "<<dev_out.pulls<<" times, "<<setprecision(4)<<dev_out.pull<<" s; printer of the free surface "
+        <<dev_out.fsf<<" s, of the bed "<<dev_out.bed<<" s"<<endl;
 }
 
 // Open edges (B 520 methods 3-6: Riemann, Flather, clamped level and discharge, with the backgrounds B 510): the
