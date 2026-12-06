@@ -101,7 +101,21 @@ void reini_RK3::device_setup(lexer *p, fdm *a, ghostcell *pgc)
 {
     devtried=1;
 
-    const char *kindname = p->F49==1 ? "F 49 1" : "F 49 2";
+    // F 49 1, the default: the Metal GPU of an Apple Silicon Mac, for a grid large enough to gain from
+    // it (the call of the device costs about a millisecond).  On other machines and for small grids the
+    // CPU, without a word.  F 49 3: the Metal GPU whatever the size, F 49 2: the reference device.
+    if(p->F49==1)
+    {
+#if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__)) && !defined(REEF3D_NO_METAL)
+        if((long)p->gknox*p->gknoy*p->gknoz<100000)
+        return;
+#else
+        return;
+#endif
+    }
+
+    const int kind = (p->F49==2) ? 2 : 1;
+    const char *kindname = p->F49==1 ? "F 49 1" : (p->F49==2 ? "F 49 2" : "F 49 3");
     std::string err;
     MPI_Comm comm=pgc->mpi_comm;
     const bool twod=(p->j_dir==0);
@@ -110,7 +124,7 @@ void reini_RK3::device_setup(lexer *p, fdm *a, ghostcell *pgc)
     //  0 fine; the largest code of all ranks is reported
     int code=0;
 
-    if(p->F49!=1 && p->F49!=2)
+    if(p->F49<1 || p->F49>3)
     code=1;
 
     if(p->F37!=0)
@@ -221,7 +235,7 @@ void reini_RK3::device_setup(lexer *p, fdm *a, ghostcell *pgc)
     }
 
     const char *why[9]={"",
-        "F 49 is 0 (CPU), 1 (Metal GPU) or 2 (reference device)",
+        "F 49 is 0 (CPU), 1 (Metal GPU where it pays), 2 (reference device) or 3 (Metal GPU)",
         "the WENO weights F 37 1 and 2 are not on the device",
         "mesh refinement and multi-block grids are not on the device",
         "periodic sides are not on the device",
@@ -238,7 +252,7 @@ void reini_RK3::device_setup(lexer *p, fdm *a, ghostcell *pgc)
     levelset_device *dev=nullptr;
     if(p->mpirank==0 && ok)
     {
-        dev=levelset_device_create(p->F49,err);
+        dev=levelset_device_create(kind,err);
         if(dev==nullptr)
         ok=0;
     }
@@ -287,7 +301,7 @@ void reini_RK3::device_setup(lexer *p, fdm *a, ghostcell *pgc)
         if(!dev->build(lay,dh->mem,err))
         {
             delete dev;
-            dev=dh->dev=levelset_device_create(p->F49,err);
+            dev=dh->dev=levelset_device_create(kind,err);
             copied=1;
             ok=(dev!=nullptr && dev->build(lay,nullptr,err)) ? 1 : 0;
             if(ok)
