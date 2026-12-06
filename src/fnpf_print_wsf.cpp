@@ -70,8 +70,8 @@ fnpf_print_wsf::fnpf_print_wsf(lexer *p, fdm_fnpf *c) : fileFlushMaxCount(100)
         {
         // open rise velovity file
         output_folder_of("./REEF3D_FNPF_WSF/REEF3D-FNPF-Rise-Velocity.dat");
-        detaout.open("./REEF3D_FNPF_WSF/REEF3D-FNPF-Rise-Velocity.dat");
-
+        if(reefckpt_open(detaout,"./REEF3D_FNPF_WSF/REEF3D-FNPF-Rise-Velocity.dat",p->I45))   // I 45: continued
+        {
         detaout<<"number of rise velocity gauges:  "<<gauge_num<<endl<<endl;
         detaout<<"x_coord     y_coord"<<endl;
         for(n=0;n<gauge_num;++n)
@@ -85,13 +85,14 @@ fnpf_print_wsf::fnpf_print_wsf(lexer *p, fdm_fnpf *c) : fileFlushMaxCount(100)
 
         detaout<<endl;
         }
+        }
         
         if(p->P57==2 || p->P57==3)
         {
         // open horizontal velocity file
         output_folder_of("./REEF3D_FNPF_WSF/REEF3D-FNPF-Horiontal-FSF-Velocity.dat");
-        Uhorzout.open("./REEF3D_FNPF_WSF/REEF3D-FNPF-Horiontal-FSF-Velocity.dat");
-
+        if(reefckpt_open(Uhorzout,"./REEF3D_FNPF_WSF/REEF3D-FNPF-Horiontal-FSF-Velocity.dat",p->I45))   // I 45: continued
+        {
         Uhorzout<<"number of horizontal fsf velocity gauges:  "<<gauge_num<<endl<<endl;
         Uhorzout<<"x_coord     y_coord"<<endl;
         for(n=0;n<gauge_num;++n)
@@ -104,6 +105,7 @@ fnpf_print_wsf::fnpf_print_wsf(lexer *p, fdm_fnpf *c) : fileFlushMaxCount(100)
         Uhorzout<<"\t P"<<n+1;
 
         Uhorzout<<endl;
+        }
         }
     }
 	

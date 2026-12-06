@@ -180,10 +180,9 @@ void fnpf_ice::print_vtp(lexer *p, int num)
             lagwriter = new lagoon_particles("./REEF3D_FNPF.lagoon", "FNPF", "fnpf_ice", "ice", "REEF3D_FNPF_ICE", run,
                                           {}, 1, "polys",
                                           {{"id", 1, true}, {"type", 1, true}, {"speed", 1, false}, {"contact_force", 1, false}});
-            // the floe sets are small and often written (A 387): to the store in batches, every 100
-            // outputs or 5 s of run time, at a checkpoint and at the end of the run (each write of the open
-            // shard re-encodes its padded chunks, ~ms however few the floes)
-            lagwriter->defer(100,5.0);
+            // the floe sets are small and often written (A 387): inner chunks sized to them (every output
+            // re-encodes the padded chunk being filled, 65536 rows would cost ms however few the floes)
+            lagwriter->chunk_rows(0);
         }
         std::vector<float> xyz, speed, force;
         std::vector<int32_t> connectivity, offsets, id, type;
