@@ -50,6 +50,7 @@ public:
 
 private:
     void print2D(lexer*,fdm2D*,ghostcell*,sediment*);
+    bool bed_due(lexer*,fdm2D*,ghostcell*);
     void pvtp(lexer*,sediment*,int);
 
     char name[200];
@@ -57,6 +58,8 @@ private:
     float ffn;
     int printbedcount;
     double printbedtime;
+    double bedsum1=0.0, bedsum2=0.0;     // the bed of the last piece written (bed_due)
+    bool bedfirst=true;
     int last_print = -1;    // the iteration of the last output (print_end)
 };
 #endif

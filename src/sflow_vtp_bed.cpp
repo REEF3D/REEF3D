@@ -52,16 +52,47 @@ void sflow_vtp_bed::start(lexer *p, fdm2D* b, ghostcell* pgc, sediment *psed)
     // Print out based on iteration
     if((p->count%p->P181==0 && p->P182<0.0 && p->P10>0 && p->P181>0)  || (p->count==0 &&  p->P182<0.0))
     {
+        if(bed_due(p,b,pgc))
         print2D(p,b,pgc,psed);
     }
 
     // Print out based on time
     if((p->simtime>printbedtime && p->P182>0.0 && p->P10>0) || (p->count==0 &&  p->P182>0.0))
     {
+        if(bed_due(p,b,pgc))
         print2D(p,b,pgc,psed);
 
         printbedtime+=p->P182;
     }
+}
+
+// The LAGOON store alone (P 18 1, no VTP files): a piece of the bed only when the bed has changed since the last
+// one written; LAGOON shows the last piece until the next. Without sediment transport that is one piece per run
+// instead of one per output: building it took 40 % of the time of an output on the main thread. With VTP files
+// (the series ParaView reads) every output as before.
+bool sflow_vtp_bed::bed_due(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(lagoon_output::vtu_files(p))
+    return true;
+
+    double s1=0.0, s2=0.0;
+
+    SLICELOOP4
+    {
+    s1 += b->bed(i,j);
+    s2 += b->bed(i,j)*b->bed(i,j);
+    }
+
+    s1 = pgc->globalsum(s1);
+    s2 = pgc->globalsum(s2);
+
+    const bool due = bedfirst || s1!=bedsum1 || s2!=bedsum2;
+
+    bedsum1 = s1;
+    bedsum2 = s2;
+    bedfirst = false;
+
+    return due;
 }
 
 void sflow_vtp_bed::print_end(lexer *p, fdm2D* b, ghostcell* pgc, sediment *psed)

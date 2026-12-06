@@ -362,7 +362,7 @@
   25.801130931894185,
   25.95753067614882
  ],
- "blessed_from": "/home/claude/reef3d_reg/ref/REEF3D",
+ "blessed_from": "/tmp/sfl/bin1/REEF3D",
  "date": "2026-12-06",
- "note": "re-blessed on hans_dev 5c56413ba, reproducible build (build_reef3d.sh): the references of 12 Nov no longer matched the code"
+ "note": ""
 }
