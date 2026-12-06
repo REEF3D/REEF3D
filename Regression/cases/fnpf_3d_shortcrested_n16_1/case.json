@@ -5,7 +5,7 @@
   "N 16 1"
  ],
  "same_as": "fnpf_3d_shortcrested",
- "description": "fnpf_3d_shortcrested with N 16 1, REEF3D's default (the suite runs the other cases with N 16 0): the REEFMG V-cycle of the uniform 3D solver goes to the Metal GPU only on an Apple Silicon Mac and only for grids from 1,000,000 cells, so this grid stays on the CPU on every machine, without a message, and the run is fnpf_3d_shortcrested bit for bit",
+ "description": "fnpf_3d_shortcrested with N 16 1, REEF3D's default (the suite runs the other cases with N 16 0): the REEFMG V-cycle of the uniform 3D solver goes to the Metal GPU only on an Apple Silicon Mac and only for grids from 1,250,000 cells, so this grid stays on the CPU on every machine, without a message, and the run is fnpf_3d_shortcrested bit for bit",
  "tags": [
   "3d",
   "fnpf",

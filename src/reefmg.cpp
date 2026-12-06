@@ -46,6 +46,14 @@ Architect: Hans Bihs
 
 bool reefmg::keep_coarse=false;
 
+//  N 16 to the device asked for (reefmg_core::device_key): the default,
+//  N 16 1, by the cells of the grid, FNPF (A 10 3) from fewer cells
+static int reefmg_device_key(lexer *p)
+{
+    return reefmg_core::device_key(p->N16,(long)p->gknox*p->gknoy*p->gknoz,
+                                   p->A10==3? reefmg_core::device_auto_cells_fnpf : reefmg_core::device_auto_cells);
+}
+
 reefmg::reefmg(lexer *p, ghostcell *pgc, int solve_input, int precon_input)
 {
     //  solver_mode : 0 V-cycles only, 1 BiCGStab preconditioned by the V-cycle
@@ -94,9 +102,10 @@ reefmg::reefmg(lexer *p, ghostcell *pgc, int solve_input, int precon_input)
     //  N 15 0 is given (lexer_read).  Must precede setup().
     mg.set_agglomeration(p->N15==1 ? 1 : 0);
 
-    //  N 16: the V-cycle on a device - 1 the Apple Silicon GPU (Metal, in
-    //  every macOS build), 3 the reference device (the GPU kernels on the
-    //  CPU, for tests).  One single-precision hierarchy of the whole domain
+    //  N 16: the V-cycle on a device - 1 (the default) the Apple Silicon GPU
+    //  (Metal, in every macOS build) where it pays, 5 whatever the size of
+    //  the grid (reefmg_core::device_key), 3 the reference device (the GPU
+    //  kernels on the CPU, for tests).  One single-precision hierarchy of the whole domain
     //  on the device, built and cycled by rank 0 for all ranks through an
     //  MPI shared-memory window (all ranks on one node); red-black line
     //  smoothing whatever N 12 says.  BiCGStab and the exact operator stay
@@ -106,7 +115,7 @@ reefmg::reefmg(lexer *p, ghostcell *pgc, int solve_input, int precon_input)
     //  the CPU ranks, about two exact-operator products per solve instead of
     //  four (reefmg_core::set_device).  Falls back to the CPU with a message
     //  if the device is not available.  Must precede setup().
-    mg.set_device(p->N16);
+    mg.set_device(reefmg_device_key(p));
 
     //  N 17 / N 19: V-cycles per preconditioner application and smoothing
     //  sweeps on the device (0: 2 and 2)
@@ -246,7 +255,7 @@ void reefmg::topology(lexer *p, ghostcell *pgc)
         else if(p->N15==1 && npx*npy>1)
         cout<<"REEFMG coarse-grid agglomeration could not be set up"<<endl;
 
-        if(p->N16>0)
+        if(reefmg_device_key(p)>0)
         cout<<"REEFMG "<<mg.device_status()<<endl;
 
         /*if(p->knox%2!=0 || (p->knoy>1 && p->knoy%2!=0))

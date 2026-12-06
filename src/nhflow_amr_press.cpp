@@ -390,7 +390,7 @@ void nhflow_amr::pr_prepare(ghostcell *pgc)
             const bool l0dev = !(sy==0 && nblk==0);
             if(l0dev)
             {
-                mg0->set_device(reefmg_core::vcycle_device(p0->N16));   // N 16 2, 4: the V-cycle device
+                mg0->set_device(reefmg_core::vcycle_device(reefmg_core::device_key(p0->N16,-1)));   // N 16 2, 4: the V-cycle device
                 mg0->set_device_cycle(p0->N17,p0->N19);
                 mg0->set_device_precision(p0->N21);
             }
@@ -400,7 +400,7 @@ void nhflow_amr::pr_prepare(ghostcell *pgc)
                 cout<<"NHFLOW AMR: level-0 multigrid "<<mg0->err()<<endl;
                 MPI_Abort(MPI_COMM_WORLD,-2760);
             }
-            if(p0->mpirank==0 && p0->N16>0)
+            if(p0->mpirank==0 && reefmg_core::device_key(p0->N16,-1)>0)
             cout<<"NHFLOW AMR: level-0 multigrid: "<<(l0dev ? mg0->device_status() : string("the exact x-z solve of a 2D grid, N 16 not used"))<<endl;
         }
 

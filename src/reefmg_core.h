@@ -266,10 +266,42 @@ public:
     //  level-0 multigrids): the Krylov variants 2 and 4 as their V-cycle
     //  devices 1 and 3
     static int vcycle_device(int n){return n==2? 1 : (n==4? 3 : n);}
+
+    //  N 16 as read from ctrl.txt to the device asked for.
+    //  N 16 1, the default, is the Metal GPU where it pays: on an Apple
+    //  Silicon Mac, for a uniform 3D grid of at least limit cells (the
+    //  caller gives its cells; -1: a solver the default leaves on the CPU -
+    //  the 2D solver of SFLOW and the level-0 multigrids of the mesh
+    //  refinement).  Otherwise 0, the CPU, without a message.
+    //  N 16 5 is the Metal GPU whatever the solver and the size (as N 16 1
+    //  was before it became the default); 2, 3, 4, 5 are returned as they are.
+    //
+    //  The limits are measured (Apple M3 Max, 12 ranks; Metal GPU/validation/
+    //  07_n16_default): the step with the V-cycle on the GPU against the
+    //  step on the CPU, by cells -
+    //      FNPF     0.63 M: 0.76   1.31 M: 1.12   2.54 M: 1.86
+    //      NHFLOW   1.28 M: 0.92   2.56 M: 1.21
+    //      CFD      1.31 M: 0.85   2.56 M: 1.04
+    //  FNPF, where the Laplace solve is most of the step, gains from fewer
+    //  cells than NHFLOW and CFD.
+    static constexpr long device_auto_cells=2500000;        // NHFLOW, CFD and any other solver
+    static constexpr long device_auto_cells_fnpf=1250000;   // FNPF
+    static int device_key(int n,long cells,long limit=device_auto_cells)
+    {
+        if(n!=1)
+        return n;
+#if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__)) && !defined(REEF3D_NO_METAL)
+        return (cells>=limit)? 1 : 0;
+#else
+        (void)cells;
+        (void)limit;
+        return 0;
+#endif
+    }
     void set_device(int n)
     {
         devn=n;
-        devkind=(n==1 || n==2)? 1 : ((n==3 || n==4)? 2 : (n>0? n : 0));
+        devkind=(n==1 || n==2 || n==5)? 1 : ((n==3 || n==4)? 2 : (n>0? n : 0));
         devkry=(n==2 || n==4);
     }
 

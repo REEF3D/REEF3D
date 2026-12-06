@@ -59,7 +59,7 @@ reefmg2D::reefmg2D(lexer *p, ghostcell *pgc)
     mg.set_ordering(p->N12==2 ? 1 : 0);
     mg.set_precision(p->N14==32 ? 32 : 64);
     mg.set_agglomeration(p->N15==1 ? 1 : 0);
-    mg.set_device(p->N16);   // N 16, see reefmg.cpp
+    mg.set_device(reefmg_core::device_key(p->N16,-1));   // N 16, see reefmg.cpp; the default N 16 1 leaves the 2D solver on the CPU
     mg.set_device_cycle(p->N17,p->N19);
     mg.set_device_precision(p->N21);
 
@@ -80,7 +80,7 @@ reefmg2D::reefmg2D(lexer *p, ghostcell *pgc, bool loc)
     mg.set_ordering(p->N12==2 ? 1 : 0);
     mg.set_precision(p->N14==32 ? 32 : 64);
     mg.set_agglomeration(0);
-    mg.set_device(p->N16);   // N 16, see reefmg.cpp
+    mg.set_device(reefmg_core::device_key(p->N16,-1));   // N 16, see reefmg.cpp; the default N 16 1 leaves the 2D solver on the CPU
     mg.set_device_cycle(p->N17,p->N19);
     mg.set_device_precision(p->N21);
 
@@ -209,7 +209,7 @@ void reefmg2D::topology(lexer *p, ghostcell *pgc)
         cout<<"REEFMG2D coarse-grid agglomeration: coarsest grid "<<mg.agglomerated_cells()
             <<" cells, "<<mg.agglomeration_info()<<endl;
 
-        if(p->N16>0)
+        if(reefmg_core::device_key(p->N16,-1)>0)
         cout<<"REEFMG2D "<<mg.device_status()<<endl;
     }
 }
