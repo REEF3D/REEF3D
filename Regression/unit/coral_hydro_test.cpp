@@ -645,12 +645,76 @@ static void test_db_phase()
           + fmt(" (plain linear interpolation of the excitation: %.2f)", plain));
 }
 
+// excitation from a wave field known at points (fluid_excitation): a database whose X(w, beta) holds exactly the
+// heading harmonics |n| <= 2 for a body at (12, -7) in 5 m of water; the force from the five channels (eta, u, v and
+// the two velocity-gradient combinations at the body) against the analytic excitation of the wave components, the
+// waves lag seconds earlier: regular, short-crested (cos^2) and a standing wave; one heading only for the latter
+static void test_fluid_excitation()
+{
+    std::cout<<"excitation from the waves at points (fluid_excitation)"<<std::endl;
+    const double h = 5.0;
+    const int n = 75, m = 24;
+    auto db = std::make_shared<hydro_db>();
+    db->resize(1, n, m); db->rho = rho; db->g = grav; db->depth = h;
+    db->body[0].ref = Vec3(12.0, -7.0, 0.0);
+    for(int j = 0; j < m; ++j) db->beta[j] = j*2.0*M_PI/m;
+    for(int k = 0; k < n; ++k)
+    {
+        const double w = 0.2 + 0.05*k, g = std::exp(-std::pow((w - 1.4)/0.6, 2));
+        db->w[k] = w;
+        const double kw = wave_field::wavenumber(w, h, grav);
+        for(int j = 0; j < m; ++j)
+        {
+            const double be = db->beta[j];
+            for(int d = 0; d < 6; ++d)
+            {
+                cplx x = 0.0;
+                for(int q = -2; q <= 2; ++q)
+                    x += (1.0 + 0.3*d - 0.2*q*q + 0.1*q)*1e4*g*std::exp(cplx(0.0, 0.4*q + 0.2*d - 0.5*w + q*be));
+                db->X[k][j](d) = x*std::exp(cplx(0.0, -kw*(12.0*std::cos(be) - 7.0*std::sin(be))));
+            }
+        }
+    }
+    hydro_settings hs; hs.radiation = false; hs.hydrostatics = false; hs.buoyancy = false;
+    model mo;
+    rigid_body b; b.mass = 1000.0; b.inertia = Vec3(1,1,1).asDiagonal(); b.x = Vec3(12.0, -7.0, 0.0);
+    mo.add_body(b);
+    auto run = [&](std::shared_ptr<wave_field> wf, int harmonics, double heading, double &lag)
+    {
+        hydro_load a(mo, db, {0}, wf, hs), f(mo, db, {0}, wf, hs);
+        fluid_excitation_settings fs; fs.harmonics = harmonics; fs.heading = heading; fs.w_max = 3.5;
+        f.use_fluid_excitation(wf, fs);
+        a.initialize(mo, 0.0); f.initialize(mo, 0.0);
+        lag = f.fluid()->lag();
+        Vec6 e = Vec6::Zero(), nrm = Vec6::Zero();
+        for(double t = 25.0; t <= 70.0; t += 0.037)
+        {
+            const VecX fa = a.excitation_force(t - lag), ff = f.excitation_force(t);
+            e += (ff - fa).cwiseAbs2(); nrm += fa.cwiseAbs2();
+            f.commit(mo, t, 0.037);
+        }
+        return std::sqrt((e.array()/nrm.array()).maxCoeff());
+    };
+    auto reg = std::make_shared<wave_field>(h, grav); reg->add_regular(0.4, 2.0*M_PI/1.3, 40.0*M_PI/180.0, 0.3);
+    auto sea = std::make_shared<wave_field>(h, grav);
+    sea->add_spectrum(wave_spectrum::jonswap, 0.8, 4.5, 3.3, 20.0*M_PI/180.0, 0.7, 2.6, 200, 5u, 2.0);
+    auto stand = std::make_shared<wave_field>(h, grav);
+    stand->add_regular(0.4, 2.0*M_PI/1.3, 40.0*M_PI/180.0, 0.0); stand->add_regular(0.4, 2.0*M_PI/1.3, 220.0*M_PI/180.0, 0.7);
+    double lag, lag1;
+    const double er = run(reg, 2, 0.0, lag), es = run(sea, 2, 0.0, lag), et = run(stand, 2, 0.0, lag);
+    const double hr = run(reg, 0, 40.0*M_PI/180.0, lag1), ht = run(stand, 0, 40.0*M_PI/180.0, lag1);
+    check(er < 0.02 && es < 0.03 && et < 0.02 && hr < 0.02 && ht > 0.3,
+          fmt("five channels (lag %.2f s): regular %.3f, cos^2 sea %.3f, standing wave %.3f; one heading: regular %.3f", lag, er, es, et)
+          + fmt(", standing wave %.2f (largest rms error / rms over the DOFs)", ht));
+}
+
 int main()
 {
     test_waves();
     test_retardation();
     test_db_files();
     test_db_phase();
+    test_fluid_excitation();
     test_rao(false);
     test_rao(true);
     test_decay();
