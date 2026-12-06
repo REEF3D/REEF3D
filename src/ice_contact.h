@@ -63,6 +63,10 @@ public:
     virtual ~ice_contact() = default;
     virtual void solve(vector<ice_body2D>&, double dt, int is2D)=0;
     virtual const vector<ice_contact_record>& records() const=0;
+
+    // checkpoints: what the solver carries from step to step (warm start, crushing faces); empty: nothing
+    virtual void ckpt_state(vector<double> &v) const {v.clear();}
+    virtual bool ckpt_restore(const vector<double> &v) {return v.empty();}
 };
 
 #endif

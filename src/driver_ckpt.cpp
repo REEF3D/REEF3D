@@ -48,6 +48,7 @@ Author: Hans Bihs
 #include"fnpf_amr.h"
 #include"fnpf.h"
 #include"fnpf_body.h"
+#include"fnpf_ice.h"
 #include"reefckpt.h"
 #include"reefrun_ckpt.h"
 #include"fnpf_ckpt_fields.h"
@@ -161,6 +162,14 @@ reefrun_ckpt& driver::ckpt()
             vector<double> sd;
             p6dof->ckpt_state(p,sd);
             ck.blob("sixdof_void",sd);
+        }
+
+        // FNPF ice floes (A 380): global, rank 0's state
+        if(p->A10==3 && pfice!=nullptr)
+        {
+            vector<double> is;
+            pfice->ckpt_state(is);
+            ck.blob("fnpf_ice",is);
         }
 
         // REEF3D::CORAL (the same on all ranks), its outputs on disk up to the checkpoint
@@ -331,6 +340,14 @@ reefrun_ckpt& driver::ckpt()
             return false;
         }
 
+        // FNPF ice floes (A 380)
+        if(p->A10==3 && pfice!=nullptr)
+        if(!ck.has("fnpf_ice") || !pfice->ckpt_restore(p,ck.get_blob("fnpf_ice")))
+        {
+            msg = "the checkpoint has no ice floe state that fits this run (A 380)";
+            return false;
+        }
+
         // REEF3D::CORAL: its state for coral_ini (the model is set up after the fluid)
         if(p->Z40>0)
         {
@@ -389,6 +406,8 @@ reefrun_ckpt& driver::ckpt()
         pprint->flush_outputs();
         if(pcoral!=nullptr)
         pcoral->flush();
+        if(pfice!=nullptr)
+        pfice->flush_outputs();
         if(pfamr!=nullptr)
         pfamr->flush_outputs();
         if(pnhfamr!=nullptr)

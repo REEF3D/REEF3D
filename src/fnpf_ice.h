@@ -38,6 +38,7 @@ class fdm_fnpf;
 class ghostcell;
 class slice;
 class ice_contact;
+class lagoon_particles;
 
 using namespace std;
 
@@ -81,6 +82,11 @@ public:
     void lid_forcing(lexer*, fdm_fnpf*, slice&, slice&);
     void poststep(lexer*, fdm_fnpf*, ghostcell*);
     void timestep(lexer*, fdm_fnpf*, ghostcell*);
+
+    // checkpoints (P 48, I 45, G 46): the floes are global, rank 0's state is written (driver_ckpt.cpp)
+    void ckpt_state(vector<double>&) const;
+    bool ckpt_restore(lexer*, const vector<double>&);
+    void flush_outputs();
 
 private:
     // input and geometry
@@ -203,6 +209,7 @@ private:
     double printtime;
     int printcount;
     ofstream logout,obstout;
+    lagoon_particles *lagwriter;    // P 18: the floes in the LAGOON store (rank 0)
 };
 
 #endif

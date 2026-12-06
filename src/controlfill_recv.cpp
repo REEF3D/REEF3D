@@ -123,6 +123,8 @@ void control::ctrlrecv()
     ii++;
     G20 = dctrl[dd];
     dd++;
+    G61 = dctrl[dd];
+    dd++;
     G4 = ictrl[ii];
     ii++;
     G10 = ictrl[ii];

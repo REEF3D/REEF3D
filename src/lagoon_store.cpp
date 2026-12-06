@@ -25,6 +25,7 @@ Architect: Hans Bihs
 
 #include<algorithm>
 #include<atomic>
+#include<chrono>
 #include<cctype>
 #include<cerrno>
 #include<cmath>
@@ -924,25 +925,40 @@ void lagoon_store::write_shard(const array_info &a, int t, const float *data) co
 
 void lagoon_store::commit(const std::string &output, int t, double time, long long step)
 {
+    if(t>=0)
+        record(output, t, time, step);
+    commit_range(output, t, t);
+}
+
+void lagoon_store::record(const std::string &output, int t, double time, long long step)
+{
     std::vector<double> &tv = times[output];
     std::vector<long long> &sv = steps[output];
-    if(t>=0)
-    {
-        tv.resize(t+1, std::numeric_limits<double>::quiet_NaN());
-        sv.resize(t+1, 0);
-        tv[t] = time;
-        sv[t] = step;
-    }
+    if(t<0)
+        return;
+    tv.resize(t+1, std::numeric_limits<double>::quiet_NaN());
+    sv.resize(t+1, 0);
+    tv[t] = time;
+    sv[t] = step;
+}
+
+void lagoon_store::commit_range(const std::string &output, int t0, int t1)
+{
+    std::vector<double> &tv = times[output];
+    std::vector<long long> &sv = steps[output];
     const int chunk = 4096;
     const std::string dir = path + "/" + output;
     const size_t nt = tv.size();
+    const size_t c0 = size_t(t0>=0 ? t0 : 0)/chunk;
+    const size_t c1 = std::max(c0, size_t(t1>=0 ? t1 : 0)/chunk);
     for(int which=0; which<2; ++which)
     {
         const std::string adir = dir + (which==0 ? "/step" : "/time");  // step first, time last
         make_dirs(adir + "/c");
         if(nt>0)
+        for(size_t cc=c0; cc<=c1; ++cc)
         {
-            const size_t first = (t>=0 ? size_t(t) : 0)/chunk*chunk;
+            const size_t first = cc*chunk;
             std::string bytes;
             for(size_t i=first; i<first+chunk; ++i)
             {
@@ -1422,6 +1438,14 @@ void lagoon_rows::write_shard(const array &a, long long shard, const std::vector
 
 void lagoon_rows::append(array &a, const unsigned char *data, size_t rows) const
 {
+    add(a, data, rows);
+    if(rows==0)
+        return;
+    flush(a);
+}
+
+void lagoon_rows::add(array &a, const unsigned char *data, size_t rows) const
+{
     const size_t row_bytes = size_t(a.itemsize)*a.components;
     const size_t chunk_bytes = size_t(ROWS)*row_bytes;
     const size_t values_per_chunk = size_t(ROWS)*a.components;
@@ -1444,9 +1468,14 @@ void lagoon_rows::append(array &a, const unsigned char *data, size_t rows) const
             }
         }
     }
-    if(rows==0)
-        return;
     a.rows += (long long)rows;
+}
+
+void lagoon_rows::flush(array &a) const
+{
+    const size_t row_bytes = size_t(a.itemsize)*a.components;
+    const size_t chunk_bytes = size_t(ROWS)*row_bytes;
+    const size_t values_per_chunk = size_t(ROWS)*a.components;
     // the shard being filled, with the inner chunk being filled (padded with the fill value)
     if(!a.tail.empty() || !a.encoded.empty())
     {
@@ -1515,6 +1544,8 @@ bool lagoon_particles::output(double time, long long step, size_t n, const float
             throw std::runtime_error("lagoon_particles: the last offset is not the number of corners");
         if(!started)
             start();
+        if(defer_n>1)
+            return output_deferred(time, step, n, xyz, values, connectivity, offsets, cell_values);
         append(arrays[0], reinterpret_cast<const unsigned char*>(xyz), n);
         for(size_t f=0; f<fields.size(); ++f)
             append(arrays[f+1], static_cast<const unsigned char*>(values[f]), n);
@@ -1553,6 +1584,127 @@ bool lagoon_particles::output(double time, long long step, size_t n, const float
         ok = false;
         return false;
     }
+}
+
+// defer: the output kept (rows added to the arrays, ends and time in memory), the store written as a batch
+bool lagoon_particles::output_deferred(double time, long long step, size_t n, const float *xyz,
+                                       const std::vector<const void*> &values,
+                                       const std::vector<int32_t> &connectivity, const std::vector<int32_t> &offsets,
+                                       const std::vector<const void*> &cell_values)
+{
+    if(dirty.size()!=arrays.size())
+        dirty.assign(arrays.size(), 0);
+    if(cell_dirty.size()!=cell_arrays.size())
+        cell_dirty.assign(cell_arrays.size(), 0);
+    auto add = [&](std::vector<growing> &list, std::vector<char> &flag, size_t q, const void *data, size_t rows)
+    {
+        rw.add(list[q], static_cast<const unsigned char*>(data), rows);
+        if(rows>0)
+            flag[q] = 1;
+    };
+    add(arrays, dirty, 0, xyz, n);
+    for(size_t f=0; f<fields.size(); ++f)
+        add(arrays, dirty, f+1, values[f], n);
+    if(!cells.empty())
+    {
+        const bool same = !cell_end.empty() && connectivity==last_connectivity && offsets==last_offsets;
+        if(!same)
+        {
+            add(cell_arrays, cell_dirty, 0, offsets.data(), offsets.size());
+            add(cell_arrays, cell_dirty, 1, connectivity.data(), connectivity.size());
+            cell_end.push_back((cell_end.empty() ? 0 : cell_end.back()) + (long long)offsets.size());
+            connectivity_end.push_back((connectivity_end.empty() ? 0 : connectivity_end.back()) + (long long)connectivity.size());
+            last_connectivity = connectivity;
+            last_offsets = offsets;
+            sets_pending = true;
+        }
+        for(size_t f=0; f<cell_fields.size(); ++f)
+            add(cell_arrays, cell_dirty, f+2, cell_values[f], offsets.size());
+        cell_set.push_back((long long)cell_end.size() - 1);
+        if(!cell_fields.empty())
+            cell_data_end.push_back((cell_data_end.empty() ? 0 : cell_data_end.back()) + (long long)offsets.size());
+    }
+    point_end.push_back((point_end.empty() ? 0 : point_end.back()) + (long long)n);
+    const int t = int(point_end.size()-1);
+    store.record("particles/" + key, t, time, step);
+    if(pending==0)
+        pending_t0 = t;
+    ++pending;
+    if(pending>=defer_n || wall()-last_flush>=defer_s)
+        flush();
+    return ok;
+}
+
+void lagoon_particles::defer(int outputs, double seconds)
+{
+    defer_n = std::max(outputs, 1);
+    defer_s = std::max(seconds, 0.0);
+    std::vector<lagoon_particles*> &list = deferred();
+    if(std::find(list.begin(), list.end(), this)==list.end())
+        list.push_back(this);
+}
+
+void lagoon_particles::flush()
+{
+    if(!ok || pending==0)
+        return;
+    try
+    {
+        // the rows first, then where the outputs end, the times last: a reader sees whole outputs
+        for(size_t q=0; q<arrays.size(); ++q)
+            if(q<dirty.size() && dirty[q])
+                rw.flush(arrays[q]);
+        for(size_t q=0; q<cell_arrays.size(); ++q)
+            if(q<cell_dirty.size() && cell_dirty[q])
+                rw.flush(cell_arrays[q]);
+        std::fill(dirty.begin(), dirty.end(), 0);
+        std::fill(cell_dirty.begin(), cell_dirty.end(), 0);
+        if(!cells.empty())
+        {
+            if(sets_pending)
+            {
+                write_rows("cell_sets/cell_end", cell_end, "set");
+                write_rows("cell_sets/connectivity_end", connectivity_end, "set");
+                sets_pending = false;
+            }
+            write_rows("cell_set", cell_set, "time");
+            if(!cell_fields.empty())
+                write_rows("cell_data_end", cell_data_end, "time");
+        }
+        write_rows("point_end", point_end, "time");
+        store.commit_range("particles/" + key, pending_t0, int(point_end.size()-1));
+        pending = 0;
+        last_flush = wall();
+    }
+    catch(std::exception &problem)
+    {
+        std::cout<<"LAGOON: "<<problem.what()<<"; no more "<<role<<" in the LAGOON store"<<std::endl;
+        ok = false;
+    }
+}
+
+void lagoon_particles::flush_all()
+{
+    for(lagoon_particles *w : deferred())
+        w->flush();
+}
+
+lagoon_particles::~lagoon_particles()
+{
+    flush();
+    std::vector<lagoon_particles*> &list = deferred();
+    list.erase(std::remove(list.begin(), list.end(), this), list.end());
+}
+
+std::vector<lagoon_particles*> &lagoon_particles::deferred()
+{
+    static std::vector<lagoon_particles*> list;
+    return list;
+}
+
+double lagoon_particles::wall()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 // ======================================================================== AMR surfaces

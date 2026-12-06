@@ -127,6 +127,8 @@ void control::ctrlsend()
     ii++;
     dctrl[dd] = G20;
     dd++;
+    dctrl[dd] = G61;
+    dd++;
     ictrl[ii] = G4;
     ii++;
     ictrl[ii] = G10;

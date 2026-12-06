@@ -175,6 +175,7 @@ void lagoon_output::finish_all(lexer *p, ghostcell *pgc)
     lagoon_nets::finish(p);  // the nets' and mooring lines' last output (rank 0)
     lagoon_moorings::finish(p);
     lagoon_membranes::finish(p);  // the membranes' last output (rank 0)
+    lagoon_particles::flush_all();  // the outputs of the particle sets written in batches (defer: FNPF ice)
     for(lagoon_output *writer : all())
         writer->finish(p, pgc);
     lagoon_surface::finish_all(p, pgc);

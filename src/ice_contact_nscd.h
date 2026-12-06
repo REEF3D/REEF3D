@@ -56,6 +56,9 @@ public:
     void solve(vector<ice_body2D>&, double dt, int is2D) override final;
     const vector<ice_contact_record>& records() const override final {return rec;}
 
+    void ckpt_state(vector<double>&) const override final;
+    bool ckpt_restore(const vector<double>&) override final;
+
 private:
     struct contact
     {

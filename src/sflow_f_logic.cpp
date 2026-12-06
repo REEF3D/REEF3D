@@ -44,7 +44,7 @@ void sflow_f::logic(lexer *p, fdm2D* b, ghostcell* pgc)
     // mesh refinement given: a box (G 10), a flag (G 20 surface jump, G 21 second difference, G 22 shoreline,
     // G 23 breaking) or the body zone (G 12).  One test for every choice below that depends on it (eddy viscosity,
     // sflow_amr, the message without anything to refine)
-    const bool amr_given = (p->G10>0 || p->G20>0.0 || p->G21>0.0 || p->G22>0 || p->G23==1 || p->G12>0);
+    const bool amr_given = (p->G10>0 || p->G20>0.0 || p->G21>0.0 || p->G22>0 || p->G23==1 || p->G12>0 || (p->G61>0.0 && p->G60==1));
 
     // forcing
     psfdf=new sflow_forcing(p);
@@ -254,7 +254,7 @@ void sflow_f::logic(lexer *p, fdm2D* b, ghostcell* pgc)
 
     // G 1 without anything to refine: no box (G 10), no flag (G 20-23) and no body zone (G 12)
     if(p->G1>0 && !amr_given && p->geo_mb==0 && p->mpirank==0)
-    cout<<"SFLOW AMR (G 1): no refinement box (G 10), flag (G 20-23) or body zone (G 12) given -- refinement switched off"<<endl;
+    cout<<"SFLOW AMR (G 1): no refinement box (G 10), flag (G 20-23, G 61) or body zone (G 12) given -- refinement switched off"<<endl;
     
     // two-layer landslide (W 150, slide2D): the explicit HLL (A 210 2/3) and the semi-implicit (A 210 11/12/13)
     // water on one Cartesian grid; the semi-implicit step keeps the water column of the end of the step before
