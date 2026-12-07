@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #define SFLOW_DEVICE_H_
 
 #include <string>
+#include <functional>
 #include <vector>
 
 #include<vector>
@@ -173,6 +174,8 @@ public:
 
     //  wait for everything queued; false with a message if the device failed
     virtual bool sync(std::string &err)=0;
+    //  the launches so far start on the device, without waiting for them (the host goes on meanwhile; sync waits)
+    virtual void flush() {}
 
     //  seconds the device was busy (Metal: GPU start to end of every command
     //  buffer); 0 where not measured
@@ -227,7 +230,8 @@ public:
     //  pre (semi-implicit step): the state before the wetting and drying sweep after the step, from which the CPU
     //  step takes the staggered diagnostics (sflow_momentum_SI::cell_update)
     void pull(lexer*,fdm2D*,bool pre=false);
-    void pull_box(lexer*,fdm2D*,int i0,int i1,int j0,int j1);     // the fields of a box of cells only (wave gauges)
+    void pull_box(lexer*,fdm2D*,int i0,int i1,int j0,int j1,bool pre=false);   // the fields of a box of cells only (wave gauges, probes);
+                                                                                // pre: the semi-implicit step before its wetting and drying sweep
 
     //  seconds: the device busy, the host waiting in timestep() and pull()
     double busy_time() const;
@@ -243,6 +247,9 @@ public:
     void si_edge_get(int side,int n,double &eta,double &wl,double &u,double &v,double &uh,double &vh,int &wet,double &q) const;
     void si_edge_set(int side,int n,const double *e);
     void si_step(lexer*);
+    //  ... with mid() on the host while the device runs the first stage of the predictor (A 210 12/13; A 210 11: before
+    //  the step); mid may write arrays the first stage does not read (the ship pressure, SIA_SPS)
+    void si_step(lexer*,const std::function<void()> &mid);
     bool si_timestep(lexer*,ghostcell*);
     int si_iterations() const {return siter;}
     int si_wd_iterations() const {return swd;}     // solves of the wetting and drying iteration of the last step

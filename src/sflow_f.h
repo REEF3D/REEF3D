@@ -102,6 +102,8 @@ private:
     void device_gauges(lexer*, fdm2D*, ghostcell*);     // the cells around the wave gauges (P 51) in a step without device_pull
     void device_edges(lexer*, fdm2D*, ghostcell*);
     void device_ship(lexer*, fdm2D*, ghostcell*);       // X 10 3: the body to the end of the step, its pressure to the device
+    bool device_probes_local(lexer*);                   // the depth-averaged probes (P 63) away from the edges of the grid
+    void device_probes(lexer*, fdm2D*, ghostcell*);     // ... their cells and staggered diagnostics in a step without device_pull
     void device_end(lexer*);
     sflow_device *pdev = nullptr;
     int device_pulled = -1;     // the step the fields of fdm2D are from

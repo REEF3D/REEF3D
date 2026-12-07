@@ -758,16 +758,16 @@ void sflow_device::pull(lexer *p,fdm2D *b,bool pre)
 //  The fields of the cells i0..i1, j0..j1 only (clipped to the grid), as pull gives them after a step: for outputs
 //  that read a few cells every step (wave gauges).  The device memory is the one of the host (shared), so this costs
 //  the cells it reads; the device has been waited for by the time step of the step.
-void sflow_device::pull_box(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1)
+void sflow_device::pull_box(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1,bool pre)
 {
     const double t0=now();
     be->sync(fail);
     twait+=now()-t0;
 
     if(bits==32)
-    pull_range<float>(p,b,std::max(i0,0),std::min(i1,nx-1),std::max(j0,0),std::min(j1,ny-1),false);
+    pull_range<float>(p,b,std::max(i0,0),std::min(i1,nx-1),std::max(j0,0),std::min(j1,ny-1),pre && si);
     else
-    pull_range<double>(p,b,std::max(i0,0),std::min(i1,nx-1),std::max(j0,0),std::min(j1,ny-1),false);
+    pull_range<double>(p,b,std::max(i0,0),std::min(i1,nx-1),std::max(j0,0),std::min(j1,ny-1),pre && si);
 }
 
 //  The arrays of the device in its precision R, row by row (a call per value took 20 ms per million cells on the

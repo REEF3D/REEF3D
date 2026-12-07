@@ -1221,24 +1221,44 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
             msg<void>(enc,SFL_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
         }
 
-        bool sync(std::string &e) override
+        //  the command buffer so far is committed without waiting; the next launch starts a new one (the queue runs
+        //  them in order)
+        void flush() override
         {
             if(enc)
             {
                 pool p;
                 msg<void>(enc,SFL_SEL("endEncoding"));
                 msg<void>(cb,SFL_SEL("commit"));
-                msg<void>(cb,SFL_SEL("waitUntilCompleted"));
-                gpu+=msg<double>(cb,SFL_SEL("GPUEndTime"))-msg<double>(cb,SFL_SEL("GPUStartTime"));
-                if(msg<long>(cb,SFL_SEL("status"))==MTL_CB_STATUS_ERROR)
-                {
-                    fail="command buffer failed: "+describe(msg<obj>(cb,SFL_SEL("error")));
-                    failed=true;
-                }
                 release(enc);
-                release(cb);
+                done.push_back(cb);
                 enc=nullptr;
                 cb=nullptr;
+            }
+        }
+
+        bool sync(std::string &e) override
+        {
+            flush();
+
+            if(!done.empty())
+            {
+                pool p;
+                msg<void>(done.back(),SFL_SEL("waitUntilCompleted"));
+
+                for(obj c : done)
+                {
+                    msg<void>(c,SFL_SEL("waitUntilCompleted"));
+                    gpu+=msg<double>(c,SFL_SEL("GPUEndTime"))-msg<double>(c,SFL_SEL("GPUStartTime"));
+                    if(msg<long>(c,SFL_SEL("status"))==MTL_CB_STATUS_ERROR && !failed)
+                    {
+                        fail="command buffer failed: "+describe(msg<obj>(c,SFL_SEL("error")));
+                        failed=true;
+                    }
+                    release(c);
+                }
+
+                done.clear();
             }
             if(failed)
             {
@@ -1252,6 +1272,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
 
     private:
         obj dev=nullptr, queue=nullptr, buf=nullptr, cb=nullptr, enc=nullptr;
+        std::vector<obj> done;      //  committed command buffers not waited for yet (flush)
         obj ps[SIK_N]={};
         bool good=false, fast=false, failed=false;
         std::string err, fail;

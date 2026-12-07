@@ -474,6 +474,11 @@ void sflow_device::diffusion(lexer *p,int E,int L,int W,int uhs,int vhs)
 
 void sflow_device::si_step(lexer *p)
 {
+    si_step(p,nullptr);
+}
+
+void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
+{
     const int E=SFA_ETA0+le, L=SFA_EL0+le, En=SFA_ETA0+1-le, Ln=SFA_EL0+1-le;
     const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
     const long w=bits/8;
@@ -506,6 +511,13 @@ void sflow_device::si_step(lexer *p)
     //  3. predictor
     if(srk==1)
     {
+        //  the host part of the step that only the predictor reads (the ship pressure), while the device runs the faces
+        if(mid)
+        {
+            be->flush();
+            mid();
+        }
+
         //  one step: BCG advection with its source term
         P.a=0.0;
         {const int a[20]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS};
@@ -580,6 +592,14 @@ void sflow_device::si_step(lexer *p)
             {const int a[18]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
                               idiff ? SIA_UHD : UHs,idiff ? SIA_VHD : VHs};
              launch(SIK_PRED,a,18,ny,nx);}
+
+            //  the host part of the step that the later stages read (the ship pressure: sis_accel), while the device
+            //  runs the first stage
+            if(s==0 && mid)
+            {
+                be->flush();
+                mid();
+            }
         }
 
         P.stc=P.fts=0.0;
