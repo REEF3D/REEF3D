@@ -103,6 +103,7 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_PW, SIA_PW0, SIA_RCH,        // the wet pattern, the one before, the marks of the island search
                    SIA_DWC,                         // A 221 2: the cells next to dry land that keep it as a wall (bytes)
                    SIA_GL,                          // the ghost cells of the solids inside the grid, 4 numbers per entry
+                   SIA_GT,                          // ... as single copies (ghost cell, source cell, sign of U), 3 numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
                    SIA_SPS,                         // X 10 3: the level of the ship pressure of the step, -p/(rho g)
                    SIA_DCE, SIA_DCW, SIA_DCN, SIA_DCS, // A 212 2: the coefficients of the implicit diffusion of a component
@@ -352,6 +353,18 @@ private:
     //  solids inside the grid: the ghost cells the CPU fills from the boundary list (sflow_momentum_func::vel_bc),
     //  in its order: cell, step outwards, ghost depth, 1 a face of x (2 of y)
     int ngl=0;
+    int ngt=0;               // the single copies of the ghost list, each ghost cell once (its last entry)
+    bool gpar=false;         // ... no copy reads a ghost cell of another: one work item per copy (sis_solid_ghost_p)
+    std::vector<double> gt;
+    void solid_ghosts();
+  public:
+    std::string solid_ghost_info() const
+    {
+        if(ngl==0) return "";
+        return "the ghost cells of the solids inside the grid: "+std::to_string(ngl)+" entries, "+std::to_string(ngt)+" ghost cells"
+               +(gpar ? ", a work item each" : " (one reads another: the list in its order, one work item)");
+    }
+  private:
     std::vector<double> gl;
     void solid_list(lexer*);
     //  the numerical beach (B 99 1/2, iowave::eta_relax, um_relax ...): relaxation towards still water at the end of

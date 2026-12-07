@@ -503,6 +503,21 @@ kernel void k_sil_sum2(constant sfl_par &P [[buffer(0)]],
     sil_sum2(P,row,sc);
 }
 
+kernel void k_sil_sum2a(constant sfl_par &P [[buffer(0)]],
+                  device float *row [[buffer(1)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_sum2a(P,int(g.x),row);
+}
+
+kernel void k_sis_solid_ghost_p(constant sfl_par &P [[buffer(0)]],
+                  const device float *gt [[buffer(1)]], device float *U [[buffer(2)]],
+                  device float *V [[buffer(3)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_solid_ghost_p(P,int(g.x),int(g.y),gt,U,V);
+}
+
 kernel void k_sil_xr(constant sfl_par &P [[buffer(0)]],
                   const device float *sc [[buffer(1)]], const device float *p [[buffer(2)]],
                   const device float *ap [[buffer(3)]], device float *x [[buffer(4)]],

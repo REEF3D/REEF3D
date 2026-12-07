@@ -394,6 +394,37 @@ SFL_INL void sis_solid_ghost(const sfl_par P, int j, int i, const device sfr *gl
     }
 }
 
+//  the same as single copies, each ghost cell once (the last entry of the list that writes it), when no copy reads a
+//  ghost cell: a work item per copy
+SFL_INL void sis_solid_ghost_p(const sfl_par P, int j, int i, const device sfr *gt, device sfr *U, device sfr *V)
+{
+    const int c = j;
+    const int dst = int(gt[3*c]), src = int(gt[3*c+1]);
+    const sfr su = gt[3*c+2];
+
+    U[dst] = su*U[src];
+    V[dst] = -su*V[src];
+}
+
+//  the second level of a sum (sil_sum2a): the rows in 64 blocks, compensated; work item t
+SFL_INL void sil_sum2a(const sfl_par P, int t, device sfr *row)
+{
+    const int c = (P.lx + 63)/64;
+    const int n0 = t*c;
+    const int n1 = n0+c<P.lx ? n0+c : P.lx;
+    sfr s = 0.0f, e = 0.0f;
+
+    for(int n=n0; n<n1; ++n)
+    {
+        const sfr y = row[n] - e;
+        const sfr u = s + y;
+        e = (u - s) - y;
+        s = u;
+    }
+
+    row[P.lx + t] = s;
+}
+
 //  the numerical beach at the end of the step (sflow_momentum_SI::relax with iowave::eta_relax, um_relax, vm_relax;
 //  B 99 1/2, still water): the level of a wet cell, the velocities and the momenta times the weight of the cell (1
 //  outside the zones); the depth not below zero; duh, dvh the change of the momenta (for the faces); deta, the change
@@ -1648,12 +1679,12 @@ SFL_INL void sil_sum1(const sfl_par P, int i, const device sfr *part, device sfr
     row[i] = s;
 }
 
-//  compensated, so that the scalar has all the digits of its type
+//  compensated, so that the scalar has all the digits of its type: the 64 block sums of sil_sum2a
 SFL_INL void sil_sum2(const sfl_par P, const device sfr *row, device sfr *sc)
 {
     sfr s = 0.0f, c = 0.0f;
 
-    for(int n=0; n<P.lx; ++n)
+    for(int n=P.lx; n<P.lx+64; ++n)
     {
         const sfr y = row[n] - c;
         const sfr t = s + y;
@@ -2321,7 +2352,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_PRE, NHK_PHI, NHK_XCOEF, NHK_YCOEF, NHK_MAT, NHK_RHS, NHK_LAP, NHK_XFACE, NHK_YFACE,
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
-                    SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_N};
+                    SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -2357,6 +2388,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_DOT2,sil_dot2(P,x,y,f[0],f[1],f[2],f[3])) \
     SFL_SI_LOOP(SIK_SUM1,sil_sum1(P,x,f[0],f[1])) \
     SFL_SI_LOOP(SIK_SUM2,sil_sum2(P,f[0],f[1])) \
+    SFL_SI_LOOP(SIK_SUM2A,sil_sum2a(P,x,f[0])) \
     SFL_SI_LOOP(SIK_XR,sil_xr(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
     SFL_SI_LOOP(SIK_PUPD,sil_pupd(P,x,y,f[0],f[1],f[2])) \
     SFL_SI_LOOP(SIK_ACCEL,sis_accel(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],b[16],b[17],f[18])) \
@@ -2402,6 +2434,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_DSET,sis_dset(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17])) \
     SFL_SI_LOOP(SIK_DJAC,sis_djac(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7])) \
     SFL_SI_LOOP(SIK_DFIN,sis_dfin(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8])) \
+    SFL_SI_LOOP(SIK_SGHOSTP,sis_solid_ghost_p(P,x,y,f[0],f[1],f[2])) \
 }
 
 namespace sfk32 { SFL_HOST_LOOPS_SI SFL_HOST_LOOPS }
@@ -2419,6 +2452,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_rhs","k_nhs_lap","k_nhs_xface","k_nhs_yface","k_nhs_rows","k_nhs_res","k_nhs_pre_b","k_nhs_pre_r",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
-                                                   "k_sis_dset","k_sis_djac","k_sis_dfin"};
+                                                   "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a"};
 
 #endif

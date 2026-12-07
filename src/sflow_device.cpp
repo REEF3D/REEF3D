@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"met_forcing.h"
 #include"ioflow.h"
 #include<chrono>
+#include<unordered_map>
 #include<cmath>
 #include<cstdlib>
 #include<cstring>
@@ -228,6 +229,44 @@ void sflow_device::solid_list(lexer *p)
     }
 
     ngl=(int)gl.size()/4;
+
+    //  the copies of the list in its order, each ghost cell with its last one; if no copy reads a cell another one
+    //  writes, the order does not matter and each copy is a work item of its own (sis_solid_ghost_p)
+    std::vector<long> dst, src;
+    std::vector<double> sgn;
+    std::unordered_map<long,long> last;
+
+    for(int n=0;n<ngl;++n)
+    {
+        const long q=(long)gl[4*n], d=(long)gl[4*n+1];
+        const int gd=(int)gl[4*n+2];
+        const double su=((int)gl[4*n+3]==1) ? -1.0 : 1.0;
+
+        for(int k=0;k<gd;++k)
+        {
+            last[q+(k+1)*d]=(long)dst.size();
+            dst.push_back(q+(k+1)*d);
+            src.push_back(q-k*d);
+            sgn.push_back(su);
+        }
+    }
+
+    gpar=true;
+    for(long s : src)
+    if(last.count(s)>0)
+    gpar=false;
+
+    gt.clear();
+    for(long c=0;c<(long)dst.size();++c)
+    if(last[dst[c]]==c)
+    {
+        gt.push_back((double)dst[c]);
+        gt.push_back((double)src[c]);
+        gt.push_back(sgn[c]);
+    }
+
+    ngt=(int)gt.size()/3;
+    gpar=gpar && ngt>0;
 }
 
 //  the weights of the numerical beach (B 99 1/2) of the cells, from the ioflow of the CPU (sflow_f::device_ini)
@@ -351,9 +390,10 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a==SIA_SEY) n=28L*nx*w;
             if(a==SIA_RED) n=8L*nx*nb*w;
             if(a==SIA_PART1 || a==SIA_PART2) n=(long)nx*snb*w;
-            if(a==SIA_ROW1 || a==SIA_ROW2) n=nx*w;
+            if(a==SIA_ROW1 || a==SIA_ROW2) n=(nx+64)*w;
             if(a==SIA_SC) n=16*w;
             if(a==SIA_GL) n=4L*std::max(ngl,1)*w;
+            if(a==SIA_GT) n=3L*std::max(ngt,1)*w;
             if(a==SIA_HOC || a==SIA_BCA || a==SIA_DWC) n=N;
             if(a>=SIA_DCE && a<=SIA_VHD) n=idiff ? N*w : 0;
             if(a>=SIA_N && a<NHA_N)
@@ -466,6 +506,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     {
         P.ngl=ngl;
         for(long k=0;k<(long)gl.size();++k) set(SIA_GL,k,gl[k]);
+        for(long k=0;k<(long)gt.size();++k) set(SIA_GT,k,gt[k]);
     }
 
     if(si)

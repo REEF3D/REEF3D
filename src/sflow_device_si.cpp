@@ -240,10 +240,20 @@ void sflow_device::si_vcycle()
     si_level(0);
 }
 
+//  the ghost velocities of the solids inside the grid: a work item per copy, or the list in its order in one
+void sflow_device::solid_ghosts()
+{
+    if(gpar)
+    {const int a[3]={SIA_GT,SFA_U,SFA_V}; launch(SIK_SGHOSTP,a,3,ngt,1);}
+    else
+    {const int a[3]={SIA_GL,SFA_U,SFA_V}; launch(SIK_SGHOST,a,3,1,1);}
+}
+
 void sflow_device::si_sums(int part,int row,int slot)
 {
     si_level(0);
     {const int a[2]={part,row}; launch(SIK_SUM1,a,2,nx,1);}
+    {const int a[1]={row}; launch(SIK_SUM2A,a,1,64,1);}
     P.slot=slot;
     {const int a[2]={row,SIA_SC}; launch(SIK_SUM2,a,2,1,1);}
 }
@@ -536,7 +546,7 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
             P.pass=0;
 
             if(ngl>0)
-            {const int a[3]={SIA_GL,SFA_U,SFA_V}; launch(SIK_SGHOST,a,3,1,1);}
+            solid_ghosts();
 
             diffusion(p,E,L,W,SFA_UH0,SFA_VH0);
         }
@@ -582,7 +592,7 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
 
             //  and those of the solids inside the grid
             if(ngl>0)
-            {const int a[3]={SIA_GL,SFA_U,SFA_V}; launch(SIK_SGHOST,a,3,1,1);}
+            solid_ghosts();
 
             {const int a[16]={E,L,SFA_U,SFA_V,UHs,SFA_UH0,SIA_FWC,SIA_ALX,SIA_HX,SIA_QXO,SIA_QXN,SFA_FUX,SFA_FVX,SFA_CX,SIA_DPX,SIA_SEX};
              launch(SIK_XFLUXR,a,16,ny,nx+1);}

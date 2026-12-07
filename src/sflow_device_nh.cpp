@@ -113,6 +113,7 @@ void sflow_device::nh_dot(int ae,int ap,int be_,int bp,int slot)
     si_level(0);
     {const int a[5]={ae,ap,be_,bp,SIA_PART1}; launch(NHK_DOT,a,5,snb,nx);}
     {const int a[2]={SIA_PART1,SIA_ROW1}; launch(SIK_SUM1,a,2,nx,1);}
+    {const int a[1]={SIA_ROW1}; launch(SIK_SUM2A,a,1,64,1);}
     P.slot=slot;
     {const int a[2]={SIA_ROW1,NHA_SC}; launch(SIK_SUM2,a,2,1,1);}
 }

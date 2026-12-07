@@ -99,6 +99,9 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     if(p->mpirank==0)
     cout<<"SFLOW device: "<<pdev->name()<<", "<<p->knox<<" x "<<p->knoy<<" cells, "
         <<setprecision(4)<<double(pdev->memory_bytes())/1048576.0<<" MB"<<endl;
+
+    if(p->mpirank==0 && !pdev->solid_ghost_info().empty())
+    cout<<"SFLOW device: "<<pdev->solid_ghost_info()<<endl;
 }
 
 // the host reads the fields in this step: the outputs of sflow_vtp_fsf::start and sflow_vtp_bed::start (the same
