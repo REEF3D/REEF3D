@@ -318,8 +318,20 @@ void fnpf_ice::lid_forcing(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
     if(fl.type==0)
     kinematics(fl);
 
+    // The footprint (coverage, edge taper, surface offset) follows the floes through the RK stages.
+    // Kept at t^n, as before, it lagged behind the stage floe by up to u*dt: the floe sampled the wave
+    // slope with a small phase lag, and the mean of (weight x slope) braked the drift. A single floe in
+    // H/lambda = 0.044 waves lost its Stokes drift within ~20 s at 40 cells per wave length; with the
+    // stage footprint it keeps it, as on the twice finer grid.
+    if(stage>1)
+    footprint(p,c);
+
     // lid pressure into the dynamic FSBC, stage loads on the floes
     stage_forces(p,c,K,eta);
+
+    // the bending moments use the loads of the first stage on the footprint of the first stage
+    if(stage==1 && (breakflag&1))
+    cell1 = cell;
 
     // advance the floes with the same RK stage as the free surface
     if(stage<=nstage)

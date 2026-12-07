@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_shortcrested_n16_3",
+ "np": 2,
+ "ctrl_add": [
+  "N 27 1"
+ ],
+ "same_as": "fnpf_3d_shortcrested_n16_3",
+ "same_as_rtol": 1e-08,
+ "description": "fnpf_3d_shortcrested_n16_3 (the V-cycle on the reference device) with N 27 1: level 0 of the device V-cycle from the FNPF columns (rmg_smooth_mf, rmg_restrict_residual_mf: no stored rows read for a regular column) and the matrix-free exact operator on the CPU ranks; same_as the run with the stored rows within 1e-8 (HANDOFF_7 step 3, patch FNPF_matrix_free/0005)",
+ "tags": [
+  "3d",
+  "fnpf",
+  "solver",
+  "mpi",
+  "device"
+ ],
+ "covers": [
+  "N 27 1 with the device: level 0 from the column data (RMG_MC, RMG_ML)"
+ ]
+}

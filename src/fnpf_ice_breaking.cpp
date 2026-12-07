@@ -275,7 +275,7 @@ void fnpf_ice::breaking_moments(lexer *p)
         }
     }
     
-    for(auto &e : cell)
+    for(auto &e : cell1)
     {
         const fnpf_ice_floe &fl = floe[e.f];
         
@@ -308,7 +308,7 @@ void fnpf_ice::breaking_moments(lexer *p)
     if(p->mpi_size>1)
     {
         vector<char> has(nf,0);
-        for(auto &e : cell)
+        for(auto &e : cell1)
         if(floe[e.f].type==0)
         has[e.f] = 1;
         

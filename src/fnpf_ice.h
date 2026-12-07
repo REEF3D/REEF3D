@@ -59,8 +59,8 @@ using namespace std;
 // hydrodynamic force and moment on the floe: heave/roll/pitch from the lid, surge/sway from the
 // bottom slope and the drag, yaw from the drag. Radiation damping and added mass come from FNPF.
 //
-// Step:  prestep   footprint coverage phi from the floe state at t^n (frozen over the step)
-//        RK stages lid_forcing: z_b, dz_b/dt from the stage floe state, lid pressure with the stage eta
+// Step:  prestep   footprint coverage phi from the floe state at t^n
+//        RK stages lid_forcing: footprint, z_b, dz_b/dt from the stage floe state, lid pressure with the stage eta
 //                  and stage deta/dt (store_etat), stage loads on the floes, and the floe 6DOF state
 //                  advanced with the same RK scheme as the free surface (A 310: SSP-RK3 or RK4).
 //                  Integrating floes and surface as one explicit system avoids the added-mass type
@@ -180,7 +180,7 @@ private:
     vector<fnpf_ice_floe> floe;
     int nfloe,nobst;
 
-    // footprint cells, rebuilt every step
+    // footprint cells, rebuilt every RK stage from the stage floe state
     struct lidcell
     {
         int i,j,f;
@@ -190,6 +190,7 @@ private:
         double pl1;     // lid pressure of the first RK stage, i.e. at the accepted state t^n (bending moments)
     };
     vector<lidcell> cell;
+    vector<lidcell> cell1;  // footprint of the first RK stage (accepted state t^n), for the bending moments
 
     slice4 etat,dtot,cover;
 
