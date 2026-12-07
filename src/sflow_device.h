@@ -104,6 +104,10 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_GL,                          // the ghost cells of the solids inside the grid, 4 numbers per entry
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
                    SIA_SPS,                         // X 10 3: the level of the ship pressure of the step, -p/(rho g)
+                   SIA_DCE, SIA_DCW, SIA_DCN, SIA_DCS, // A 212 2: the coefficients of the implicit diffusion of a component
+                   SIA_DDG, SIA_DRH,                // ... its diagonal and right-hand side
+                   SIA_DF0, SIA_DF1,                // ... the velocity of its Jacobi sweeps
+                   SIA_UHD, SIA_VHD,                // ... the stage momenta after the diffusion (sflow_idiff: UHDIFF, VHDIFF)
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
@@ -127,8 +131,8 @@ struct sfl_host_par
     int nofilm=0, first=0, hox=0, hoy=0, lx=0, ly=0, lj=0, lg=0, j2=0, g2=0, col=0, slot=0, nb=0;
     double g, dt, a, a244, a531, psi, wdc, eps;
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
-    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0;
-    double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0;
+    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0;
+    double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -146,8 +150,8 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
     Q.th=REAL(H.th); Q.r=REAL(H.r); Q.a232=REAL(H.a232);
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
-    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.pad4=0;
-    Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.pad3=REAL(0.0);
+    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc;
+    Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu);
 }
 
 class sflow_device_backend
@@ -321,6 +325,9 @@ private:
     std::string fail;
 
     bool nh=false;           // the non-hydrostatic pressure (A 220 2/3)
+    bool idiff=false;        // the implicit horizontal diffusion (A 212 2, sflow_idiff)
+    int dsweeps(lexer*,double);   // ... the Jacobi sweeps of a stage with the weight 1 - a of the stage
+    void diffusion(lexer*,int,int,int,int,int);   // ... of the stage momenta UHs, VHs into SIA_UHD, SIA_VHD (eta, el, wet of t^n)
     int nhm=20;              // FGMRES(m)
     int nhl=4, nhnu=1, nhnc=2, nhh2=3;    // multigrid of the matrix of psi: levels, sweeps; sweeps of the A 220 3 matrix
     //  solids inside the grid: the ghost cells the CPU fills from the boundary list (sflow_momentum_func::vel_bc),

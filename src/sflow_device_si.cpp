@@ -87,6 +87,14 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
     P.hox=(ux<1.0e-8 && p->X10!=3) ? 1 : 0;
     P.hoy=(uy<1.0e-8 && p->j_dir==1 && p->X10!=3) ? 1 : 0;
     P.ship=(p->X10==3) ? 1 : 0;
+    P.nu=p->W2;
+
+    if(idiff)
+    for(long q=0;q<N;++q)
+    {
+        set(SIA_DF0,q,0.0);
+        set(SIA_DF1,q,0.0);
+    }
 
     for(long q=0;q<N;++q) set(SIA_SPS,q,0.0);
 
@@ -414,6 +422,56 @@ long sflow_device::si_islands(long &dry)
 }
 
 //  -------------------------------------------------------------------- step
+//  A 212 2: the Jacobi sweeps of a stage. The coefficients of a cell sum to at most S = nu max(2/(dx_p dx) + ...),
+//  (h nu)_f/h_P <= nu; the error falls by S/(S + 1/(alpha dt)) per sweep, to the round-off of the precision
+int sflow_device::dsweeps(lexer *p,double alpha)
+{
+    const int mg=increment::marge;
+    double sx=0.0, sy=0.0;
+
+    for(int i=0;i<nx;++i) sx=std::max(sx,(1.0/p->DXP[i+mg] + 1.0/p->DXP[i-1+mg])/p->DXN[i+mg]);
+    for(int j=0;j<ny;++j) sy=std::max(sy,(1.0/p->DYP[j+mg] + 1.0/p->DYP[j-1+mg])/p->DYN[j+mg]);
+
+    const double s=p->W2*(2.0*std::max(sx,sy) + std::min(sx,sy));
+    const double rho=s/(s + 1.0/(alpha*p->dt));
+    const double eps=(bits==64) ? 1.0e-16 : 1.0e-8;
+
+    if(!(rho>0.0))
+    return 1;
+
+    return std::min(std::max((int)ceil(log(eps)/log(rho)),2),400);
+}
+
+//  A 212 2 (sflow_idiff::diff_u, diff_v): the stage momenta uhs, vhs with the implicit diffusion of the stage
+//  velocities SFA_U, SFA_V into SIA_UHD, SIA_VHD
+void sflow_device::diffusion(lexer *p,int E,int L,int W,int uhs,int vhs)
+{
+    const int n=dsweeps(p,1.0-P.a);
+
+    for(int c=1;c<=2;++c)
+    {
+        P.dc=c;
+
+        {const int a[18]={E,L,SFA_DEP,W,SFA_FL,SFA_U,SFA_V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,
+                          SIA_DCE,SIA_DCW,SIA_DCN,SIA_DCS,SIA_DDG,SIA_DRH,SIA_DF0};
+         launch(SIK_DSET,a,18,ny,nx);}
+
+        int f0=SIA_DF0, f1=SIA_DF1;
+
+        for(int k=0;k<n;++k)
+        {
+            const int a[8]={SIA_DCE,SIA_DCW,SIA_DCN,SIA_DCS,SIA_DDG,SIA_DRH,f0,f1};
+            launch(SIK_DJAC,a,8,ny,nx);
+            std::swap(f0,f1);
+        }
+
+        {const int a[9]={E,L,SFA_DEP,W,SFA_U,SFA_V,c==1 ? uhs : vhs,f0,c==1 ? SIA_UHD : SIA_VHD};
+         launch(SIK_DFIN,a,9,ny,nx);}
+    }
+
+    P.dc=0;
+}
+
 void sflow_device::si_step(lexer *p)
 {
     const int E=SFA_ETA0+le, L=SFA_EL0+le, En=SFA_ETA0+1-le, Ln=SFA_EL0+1-le;
@@ -454,8 +512,24 @@ void sflow_device::si_step(lexer *p)
          launch(SIK_XFLUX,a,20,ny,nx+1);}
         {const int a[20]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS};
          launch(SIK_YFLUX,a,20,ny+1,nx);}
-        {const int a[16]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC};
-         launch(SIK_PRED,a,16,ny,nx);}
+        //  A 212 2: the ghost cells of the velocities first (walls mirrored, open edges as the host set them, solids), as
+        //  the stages of the SSP-RK predictors
+        if(idiff)
+        {
+            P.pass=2;
+            {const int a[8]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDX}; launch(SFK_WALLX,a,8);}
+            {const int a[8]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDY}; launch(SFK_WALLY,a,8);}
+            P.pass=0;
+
+            if(ngl>0)
+            {const int a[3]={SIA_GL,SFA_U,SFA_V}; launch(SIK_SGHOST,a,3,1,1);}
+
+            diffusion(p,E,L,W,SFA_UH0,SFA_VH0);
+        }
+
+        {const int a[18]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
+                          idiff ? SIA_UHD : SFA_UH0,idiff ? SIA_VHD : SFA_VH0};
+         launch(SIK_PRED,a,18,ny,nx);}
     }
     else
     {
@@ -500,8 +574,12 @@ void sflow_device::si_step(lexer *p)
              launch(SIK_XFLUXR,a,16,ny,nx+1);}
             {const int a[16]={E,L,SFA_U,SFA_V,VHs,SFA_VH0,SIA_FWC,SIA_ALY,SIA_HY,SIA_QYO,SIA_QYN,SFA_FUY,SFA_FVY,SFA_CY,SIA_DPY,SIA_SEY};
              launch(SIK_YFLUXR,a,16,ny+1,nx);}
-            {const int a[16]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC};
-             launch(SIK_PRED,a,16,ny,nx);}
+            if(idiff)
+            diffusion(p,E,L,W,UHs,VHs);
+
+            {const int a[18]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
+                              idiff ? SIA_UHD : UHs,idiff ? SIA_VHD : VHs};
+             launch(SIK_PRED,a,18,ny,nx);}
         }
 
         P.stc=P.fts=0.0;

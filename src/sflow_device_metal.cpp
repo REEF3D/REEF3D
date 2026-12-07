@@ -280,9 +280,10 @@ kernel void k_sis_pred(constant sfl_par &P [[buffer(0)]],
                   device float *vhp [[buffer(11)]], device float *fsx [[buffer(12)]],
                   device float *fsy [[buffer(13)]], const device float *rdx [[buffer(14)]],
                   const device float *rdy [[buffer(15)]], const device float *fc [[buffer(16)]],
+                  const device float *uhd [[buffer(17)]], const device float *vhd [[buffer(18)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_pred(P,int(g.x),int(g.y),uh,vh,uhs,vhs,wet,fxu,fxv,fyu,fyv,uhp,vhp,fsx,fsy,rdx,rdy,fc);
+    sis_pred(P,int(g.x),int(g.y),uh,vh,uhs,vhs,wet,fxu,fxv,fyu,fyv,uhp,vhp,fsx,fsy,rdx,rdy,fc,uhd,vhd);
 }
 
 kernel void k_sis_xasm(constant sfl_par &P [[buffer(0)]],
@@ -939,6 +940,42 @@ kernel void k_nhs_relax(constant sfl_par &P [[buffer(0)]],
     nhs_relax(P,int(g.x),int(g.y),nb,wh,p);
 }
 
+kernel void k_sis_dset(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device uchar *wet [[buffer(4)]],
+                  const device uchar *fl [[buffer(5)]], const device float *U [[buffer(6)]],
+                  const device float *V [[buffer(7)]], const device float *rdx [[buffer(8)]],
+                  const device float *rdy [[buffer(9)]], const device float *dpx [[buffer(10)]],
+                  const device float *dpy [[buffer(11)]], device float *ce [[buffer(12)]],
+                  device float *cw [[buffer(13)]], device float *cn [[buffer(14)]],
+                  device float *cs [[buffer(15)]], device float *dg [[buffer(16)]],
+                  device float *rh [[buffer(17)]], device float *f0 [[buffer(18)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_dset(P,int(g.x),int(g.y),eta,el,dep,wet,fl,U,V,rdx,rdy,dpx,dpy,ce,cw,cn,cs,dg,rh,f0);
+}
+
+kernel void k_sis_djac(constant sfl_par &P [[buffer(0)]],
+                  const device float *ce [[buffer(1)]], const device float *cw [[buffer(2)]],
+                  const device float *cn [[buffer(3)]], const device float *cs [[buffer(4)]],
+                  const device float *dg [[buffer(5)]], const device float *rh [[buffer(6)]],
+                  const device float *f0 [[buffer(7)]], device float *f1 [[buffer(8)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_djac(P,int(g.x),int(g.y),ce,cw,cn,cs,dg,rh,f0,f1);
+}
+
+kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device uchar *wet [[buffer(4)]],
+                  const device float *U [[buffer(5)]], const device float *V [[buffer(6)]],
+                  const device float *mh [[buffer(7)]], const device float *f [[buffer(8)]],
+                  device float *md [[buffer(9)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_dfin(P,int(g.x),int(g.y),eta,el,dep,wet,U,V,mh,f,md);
+}
+
 )MSL";
 
     //  in the order of sfl_kernel and sfl_si_kernel
@@ -952,7 +989,8 @@ kernel void k_nhs_relax(constant sfl_par &P [[buffer(0)]],
                                  "k_sis_wd_reach","k_sis_wd_count","k_nhs_pre","k_nhs_phi","k_nhs_xcoef","k_nhs_ycoef","k_nhs_mat",
                                  "k_nhs_rhs","k_nhs_lap","k_nhs_xface","k_nhs_yface","k_nhs_rows","k_nhs_res","k_nhs_pre_b","k_nhs_pre_r",
                                  "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
-                                 "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax"};
+                                 "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
+                                 "k_sis_dset","k_sis_djac","k_sis_dfin"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
     typedef void* obj;                 // id

@@ -471,6 +471,139 @@ SFL_INL void nhs_relax(const sfl_par P, int j, int i, const device sfr *nb, devi
     p[q] = nb[q]*p[q];
 }
 
+//  A 212 2: the implicit horizontal diffusion of a stage (sflow_idiff::diff_u, diff_v; sflow_diffusion_flux.h) with the
+//  molecular viscosity W 2 (P.nu): (h nu) of a face the viscosity times the smaller depth, towards a dry cell 0, towards
+//  a solid or the edge of the grid the cell's own (with the ghost value of the velocity on the right-hand side). The
+//  system of component P.dc (1 u, 2 v) for the velocity f of the cell,
+//    (sum c + 1/(alpha dt)) f - sum c f_nb = dxy + u/(alpha dt),   alpha = 1 - P.a,
+//  is solved by Jacobi sweeps (sis_djac): sum c is less than 1/(alpha dt) by orders of magnitude for water
+SFL_INL sfr sis_hnu(const sfl_par P, int q, int k, sfr hp, const device sfr *eta, const device sfr *el,
+                    const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *fl)
+{
+    if(int(fl[k])==0)
+    return P.nu*hp;
+
+    if(int(wet[k])==0)
+    return 0.0f;
+
+    const sfr hn = sfl_max(sfl_wl(eta[k],el[k],dep[k]),0.0f);
+
+    return P.nu*(hp<hn ? hp : hn);
+}
+
+SFL_INL void sis_dset(const sfl_par P, int j, int i,
+                      const device sfr *eta, const device sfr *el, const device sfr *dep, const device sfl_u8 *wet,
+                      const device sfl_u8 *fl, const device sfr *U, const device sfr *V,
+                      const device sfr *rdx, const device sfr *rdy, const device sfr *dpx, const device sfr *dpy,
+                      device sfr *ce, device sfr *cw, device sfr *cn, device sfr *cs, device sfr *dg, device sfr *rh,
+                      device sfr *f0)
+{
+    const int nj = P.nj;
+    const int q = sfl_q(i,j,nj);
+    const device sfr *u = P.dc==1 ? U : V;
+    const sfr ia = 1.0f/((1.0f - P.a)*P.dt);
+    const sfr wl = sfl_wl(eta[q],el[q],dep[q]);
+    sfr cxp = 0.0f, cxm = 0.0f, cyp = 0.0f, cym = 0.0f, dxy = 0.0f;
+
+    f0[q] = u[q];
+
+    if(int(fl[q])==0)
+    {
+        ce[q] = cw[q] = cn[q] = cs[q] = 0.0f;
+        dg[q] = 1.0f;
+        rh[q] = u[q];
+        return;
+    }
+
+    if(int(wet[q])==1 && wl>0.0f)
+    {
+        const sfr ih = 1.0f/wl;
+        const sfr hp = wl;
+        const sfr fx = P.dc==1 ? 2.0f : 1.0f, fy = P.dc==1 ? 1.0f : 2.0f;
+        const sfr he = sis_hnu(P,q,q+nj,hp,eta,el,dep,wet,fl), hw = sis_hnu(P,q,q-nj,hp,eta,el,dep,wet,fl);
+        const sfr hn = sis_hnu(P,q,q+1,hp,eta,el,dep,wet,fl), hs = sis_hnu(P,q,q-1,hp,eta,el,dep,wet,fl);
+
+        cxp = fx*he*ih*rdx[i+3]/dpx[i+3];
+        cxm = fx*hw*ih*rdx[i+3]/dpx[i+2];
+        cyp = fy*hn*ih*rdy[j+3]/dpy[j+3];
+        cym = fy*hs*ih*rdy[j+3]/dpy[j+2];
+
+        //  the cross term, explicit with the other component (sflow_dflux::cross): 0 unless the eight neighbours are
+        //  wet fluid cells
+        int all = 1;
+
+        for(int a=-1; a<=1; ++a)
+        for(int c=-1; c<=1; ++c)
+        {
+            const int k = q + a*nj + c;
+            all = (int(fl[k])==1 && int(wet[k])==1) ? all : 0;
+        }
+
+        if(all==1)
+        {
+            if(P.dc==1)
+            {
+                const sfr sx = dpx[i+3] + dpx[i+2];
+                const sfr gn = 0.5f*((V[q+nj] - V[q-nj]) + (V[q+nj+1] - V[q-nj+1]))/sx;
+                const sfr gs = 0.5f*((V[q+nj] - V[q-nj]) + (V[q+nj-1] - V[q-nj-1]))/sx;
+                dxy = (hn*gn - hs*gs)*rdy[j+3]*ih;
+            }
+            else
+            {
+                const sfr sy = dpy[j+3] + dpy[j+2];
+                const sfr ge = 0.5f*((U[q+1] - U[q-1]) + (U[q+nj+1] - U[q+nj-1]))/sy;
+                const sfr gw = 0.5f*((U[q+1] - U[q-1]) + (U[q-nj+1] - U[q-nj-1]))/sy;
+                dxy = (he*ge - hw*gw)*rdx[i+3]*ih;
+            }
+        }
+    }
+
+    sfr r = dxy + u[q]*ia;
+    sfr d = cxp + cxm + cyp + cym + ia;
+
+    //  solids and the edge of the grid: the ghost value of the velocity on the right-hand side (sflow_idiff::bc)
+    if(int(fl[q+nj])==0) {r += cxp*u[q+nj]; cxp = 0.0f;}
+    if(int(fl[q-nj])==0) {r += cxm*u[q-nj]; cxm = 0.0f;}
+    if(int(fl[q+1])==0)  {r += cyp*u[q+1];  cyp = 0.0f;}
+    if(int(fl[q-1])==0)  {r += cym*u[q-1];  cym = 0.0f;}
+
+    //  a dry cell: f = 0
+    if(int(wet[q])==0)
+    {
+        cxp = cxm = cyp = cym = 0.0f;
+        d = 1.0f;
+        r = 0.0f;
+    }
+
+    ce[q] = cxp;
+    cw[q] = cxm;
+    cn[q] = cyp;
+    cs[q] = cym;
+    dg[q] = d;
+    rh[q] = r;
+}
+
+SFL_INL void sis_djac(const sfl_par P, int j, int i,
+                      const device sfr *ce, const device sfr *cw, const device sfr *cn, const device sfr *cs,
+                      const device sfr *dg, const device sfr *rh, const device sfr *f0, device sfr *f1)
+{
+    const int nj = P.nj;
+    const int q = sfl_q(i,j,nj);
+
+    f1[q] = (rh[q] + ce[q]*f0[q+nj] + cw[q]*f0[q-nj] + cn[q]*f0[q+1] + cs[q]*f0[q-1])/dg[q];
+}
+
+//  the stage momentum after the diffusion: mh + H (f - u) in the wet cells (sflow_idiff: UHdiff)
+SFL_INL void sis_dfin(const sfl_par P, int j, int i,
+                      const device sfr *eta, const device sfr *el, const device sfr *dep, const device sfl_u8 *wet,
+                      const device sfr *U, const device sfr *V, const device sfr *mh, const device sfr *f, device sfr *md)
+{
+    const int q = sfl_q(i,j,P.nj);
+    const device sfr *u = P.dc==1 ? U : V;
+
+    md[q] = int(wet[q])==1 ? mh[q] + sfl_wl(eta[q],el[q],dep[q])*(f[q] - u[q]) : mh[q];
+}
+
 //  advective fluxes of UH and VH through an x-face: the BCG face values upwind of the discharge at t^{n+1/2}
 SFL_INL void sis_xflux(const sfl_par P, int j, int gi,
                        const device sfr *eta, const device sfr *el, const device sfr *dep, const device sfl_u8 *bca,
@@ -814,7 +947,8 @@ SFL_INL void sis_pred(const sfl_par P, int j, int i,
                       const device sfl_u8 *wet,
                       const device sfr *fxu, const device sfr *fxv, const device sfr *fyu, const device sfr *fyv,
                       device sfr *uhp, device sfr *vhp, device sfr *fsx, device sfr *fsy,
-                      const device sfr *rdx, const device sfr *rdy, const device sfr *fc)
+                      const device sfr *rdx, const device sfr *rdy, const device sfr *fc,
+                      const device sfr *uhd, const device sfr *vhd)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -826,8 +960,9 @@ SFL_INL void sis_pred(const sfl_par P, int j, int i,
     const sfr G = -(fxv[q] - fxv[q-nj])*rx - (fyv[q] - fyv[q-1])*ry + sy;
 
     //  stage of the predictor: a the weight of t^n (one-step predictor: 0, the stage state is t^n)
-    uhp[q] = w==1 ? P.a*uh[q] + (1.0f - P.a)*(uhs[q] + P.dt*F) : 0.0f;
-    vhp[q] = w==1 ? P.a*vh[q] + (1.0f - P.a)*(vhs[q] + P.dt*G) : 0.0f;
+    //  uhd, vhd: the stage momenta after the implicit diffusion (A 212 2), else uhs, vhs
+    uhp[q] = w==1 ? P.a*uh[q] + (1.0f - P.a)*(uhd[q] + P.dt*F) : 0.0f;
+    vhp[q] = w==1 ? P.a*vh[q] + (1.0f - P.a)*(vhd[q] + P.dt*G) : 0.0f;
     fsx[q] = sx;
     fsy[q] = sy;
 }
@@ -2185,7 +2320,8 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     SIK_WDROWS, SIK_WDUPD, SIK_WDSEED, SIK_WDREACH, SIK_WDCOUNT,
                     NHK_PRE, NHK_PHI, NHK_XCOEF, NHK_YCOEF, NHK_MAT, NHK_RHS, NHK_LAP, NHK_XFACE, NHK_YFACE,
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
-                    NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX, SIK_N};
+                    NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
+                    SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -2200,7 +2336,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_CELL_A,sis_cell_a(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],b[12],b[13],f[14],f[15],f[16],f[17],b[18],b[19])) \
     SFL_SI_LOOP(SIK_XFLUX,sis_xflux(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],b[18],f[19])) \
     SFL_SI_LOOP(SIK_YFLUX,sis_yflux(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],b[18],f[19])) \
-    SFL_SI_LOOP(SIK_PRED,sis_pred(P,x,y,f[0],f[1],f[2],f[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15])) \
+    SFL_SI_LOOP(SIK_PRED,sis_pred(P,x,y,f[0],f[1],f[2],f[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17])) \
     SFL_SI_LOOP(SIK_XASM,sis_xasm(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15])) \
     SFL_SI_LOOP(SIK_YASM,sis_yasm(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15])) \
     SFL_SI_LOOP(SIK_RHS,sis_rhs(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14])) \
@@ -2263,6 +2399,9 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_XRELAX,sis_xrelax(P,x,y,f[0],f[1],f[2])) \
     SFL_SI_LOOP(SIK_YRELAX,sis_yrelax(P,x,y,f[0],f[1],f[2])) \
     SFL_SI_LOOP(NHK_RELAX,nhs_relax(P,x,y,f[0],f[1],f[2])) \
+    SFL_SI_LOOP(SIK_DSET,sis_dset(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17])) \
+    SFL_SI_LOOP(SIK_DJAC,sis_djac(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7])) \
+    SFL_SI_LOOP(SIK_DFIN,sis_dfin(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8])) \
 }
 
 namespace sfk32 { SFL_HOST_LOOPS_SI SFL_HOST_LOOPS }

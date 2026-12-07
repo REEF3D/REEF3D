@@ -117,8 +117,13 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "A 233 1 (the device has its own eta solve)";
     if(sim && p->W120!=0)
     return "the rheology core (W 120)";
-    if(p->A212!=0 || p->A260!=0)
-    return "diffusion and turbulence models (A 212, A 260)";
+    //  the implicit horizontal diffusion (A 212 2) with the semi-implicit step and the molecular viscosity W 2
+    if(p->A260!=0)
+    return "turbulence models (A 260)";
+    if(p->A212!=0 && (p->A212!=2 || !sim))
+    return "diffusion A 212 "+std::to_string(p->A212)+(sim ? "" : " with the explicit step")+" (the semi-implicit step: A 212 2)";
+    if(p->A212==2 && (p->A246==2 || p->A246==4))
+    return "the implicit diffusion (A 212 2) with the viscosity of breaking (A 246 2, 4)";
     if(p->A218!=0 && p->A218!=1)
     return "A 218 "+std::to_string(p->A218);
     if(p->A243<0 || p->A243>2)
@@ -281,6 +286,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
 
     si=(p->A226==1);
     nh=si && (p->A220==2 || p->A220==3);
+    idiff=si && p->A212==2;
     if(const char *e=getenv("REEF3D_SFLOW_DEVICE_NHM"))
     nhm=std::max(atoi(e),2);
 
@@ -346,6 +352,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a==SIA_SC) n=16*w;
             if(a==SIA_GL) n=4L*std::max(ngl,1)*w;
             if(a==SIA_HOC || a==SIA_BCA || a==SIA_DWC) n=N;
+            if(a>=SIA_DCE && a<=SIA_VHD) n=idiff ? N*w : 0;
             if(a>=SIA_N && a<NHA_N)
             {
                 n=nh ? N*w : 0;
