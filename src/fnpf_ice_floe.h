@@ -83,6 +83,8 @@ struct fnpf_ice_floe
     double sigmax = 0.0;            // largest flexural stress of the last breaking check [Pa]
 
     double Fc[2] = {0.0};           // contact force (obstacles: ice load), world, planar
+    double Vo = 0.0;                // overwash water on the top (A 414) [m^3]
+    double qo = 0.0;                // net overwash inflow of the step, RK-weighted [m^3/s]
     int ncontact = 0;
 };
 

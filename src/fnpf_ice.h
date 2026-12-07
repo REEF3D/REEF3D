@@ -67,6 +67,18 @@ using namespace std;
 //                  instability of a staggered coupling with a stiff lid and light floes.
 //        poststep  planar non-smooth contact (ice_contact) as a velocity/position correction, output
 //
+// Overwash (A 414): water above the floe top flows onto the floe over the edges as over a weir,
+// q = C_w*sqrt(2g)*dh^1.5 per edge length (A 415), dh = outside level - (top + h_o), and back when the
+// water on the top stands higher. h_o = V_o/A is spread over the floe: its weight goes into the lid
+// pressure and the draft, its mass into the floe inertia (translation), the inflow brings the
+// momentum rho*q*(u_s - u_floe). The volume is taken from and given back to the edge cells.
+//
+// Lid pressure cap (A 416, default 1): the net load a floe carries is at most its full-submergence
+// buoyancy rho_w*g*(h + h_o). Where a crest stands above the floe top, the lid no longer presses the
+// surface down: the water passes over the swamped floe within the potential flow.
+// Edge form drag (A 417, default off): 1/2 rho_w C_e d |du_n| du_n per edge length on the submerged
+// edges, with the surface velocity relative to the floe normal to the edge.
+//
 // Floes are global: every rank sums its own cells, one MPI_Allreduce per stage, every rank advances
 // the floes, rank 0 solves the contact and broadcasts the state.
 
@@ -193,6 +205,16 @@ private:
     vector<lidcell> cell1;  // footprint of the first RK stage (accepted state t^n), for the bending moments
 
     slice4 etat,dtot,cover;
+
+    // overwash (A 414): water on the floe tops as a bulk volume per floe, weir flow over the edges
+    int owflag;
+    double Cw;
+    
+    double pcap;    // lid pressure cap in units of the full-submergence buoyancy (A 416)
+    double Ce;      // form drag coefficient of the submerged edges (A 417)
+    slice4 owr;     // RK-weighted rate of the surface height taken from (>0) or given back to the cells
+    double draft_eff(const fnpf_ice_floe&) const;
+    double rkweight() const;
 
     // wind drag on the floes (A 371, A 413)
     double Cai,rhoa,Uwx,Uwy;

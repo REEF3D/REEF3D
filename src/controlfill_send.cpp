@@ -456,6 +456,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = A412;
     ii++;
+    ictrl[ii] = A414;
+    ii++;
     ictrl[ii] = A400;
     ii++;
     ictrl[ii] = A401;
@@ -469,6 +471,12 @@ void control::ctrlsend()
     dctrl[dd] = A403;
     dd++;
     dctrl[dd] = A413;
+    dd++;
+    dctrl[dd] = A415;
+    dd++;
+    dctrl[dd] = A416;
+    dd++;
+    dctrl[dd] = A417;
     dd++;
 
     ictrl[ii] = A450;

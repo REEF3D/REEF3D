@@ -28,7 +28,7 @@ Author: Hans Bihs
 #include"lagoon_store.h"
 #include<sstream>
 
-fnpf_ice::fnpf_ice(lexer *p, fdm_fnpf *c, ghostcell *pgc) : nfloe(0),nobst(0),etat(p),dtot(p),cover(p),pcontact(nullptr),comm(pgc->mpi_comm),pgc_(pgc),
+fnpf_ice::fnpf_ice(lexer *p, fdm_fnpf *c, ghostcell *pgc) : nfloe(0),nobst(0),etat(p),dtot(p),cover(p),owr(p),pcontact(nullptr),comm(pgc->mpi_comm),pgc_(pgc),
                                                         stage(0),nstage(3),stagewarn(0),printtime(0.0),printcount(0),lagwriter(nullptr)
 {
     // the floes are advanced inside the RK stages of the single-layer model (A 310 3, 4): not with the
@@ -64,6 +64,10 @@ fnpf_ice::fnpf_ice(lexer *p, fdm_fnpf *c, ghostcell *pgc) : nfloe(0),nobst(0),et
     Uwx  = p->A371_u*cos(p->A371_dir*(PI/180.0));
     Uwy  = is2D ? 0.0 : p->A371_u*sin(p->A371_dir*(PI/180.0));
     windarea = p->A372;
+    owflag = (p->A414>0) ? 1 : 0;
+    Cw     = MAX(p->A415,0.0);
+    pcap   = MAX(p->A416,0.0);
+    Ce     = MAX(p->A417,0.0);
     wxs = p->A372_xs;
     wxe = p->A372_xe;
     wys = p->A372_ys;
@@ -121,6 +125,7 @@ fnpf_ice::fnpf_ice(lexer *p, fdm_fnpf *c, ghostcell *pgc) : nfloe(0),nobst(0),et
     etat(i,j)=0.0;
     dtot(i,j)=0.0;
     cover(i,j)=0.0;
+    owr(i,j)=0.0;
     }
     
     read(p,pgc);
@@ -270,7 +275,13 @@ void fnpf_ice::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 void fnpf_ice::prestep(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 {
     SLICELOOP4
+    {
     etat(i,j) = 0.0;
+    owr(i,j) = 0.0;
+    }
+    
+    for(auto &fl : floe)
+    fl.qo = 0.0;
 
     // spalled rubble: the lid fades out over t_r (A 402), then the chip is removed
     for(auto &fl : floe)
@@ -340,6 +351,22 @@ void fnpf_ice::lid_forcing(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
 
 void fnpf_ice::poststep(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 {
+    // overwash: the volume that went onto (or came off) the floes leaves (or returns to) the edge cells
+    if(owflag)
+    {
+    SLICELOOP4
+    c->eta(i,j) -= p->dt*owr(i,j);
+    
+    pgc->gcsl_start4(p,c->eta, p->j_dir==0 ? 155 : 55);
+    
+    for(auto &fl : floe)
+    {
+    fl.Vo = MAX(0.0, fl.Vo + p->dt*fl.qo);
+    if(fl.type!=0)
+    fl.Vo = 0.0;
+    }
+    }
+    
     const int checkbreak = (breakflag>0 && p->count%MAX(1,p->A394)==0);
     
     // bending moments from the first RK stage loads (accepted state t^n), before contact moves the floes
@@ -464,7 +491,7 @@ void fnpf_ice::set_state(fnpf_ice_floe &fl, const double *y)
 // restart continues bit for bit; the per-step quantities (footprint, stage loads) are rebuilt in prestep.
 namespace
 {
-    constexpr double ICE_CKPT_VERSION = 1.0;
+    constexpr double ICE_CKPT_VERSION = 2.0;     // 2: overwash volume per floe (A 414); 1 is read with V_o = 0
 }
 
 void fnpf_ice::ckpt_state(vector<double> &v) const
@@ -515,6 +542,7 @@ void fnpf_ice::ckpt_state(vector<double> &v) const
         v.push_back(fl.Fc[0]);
         v.push_back(fl.Fc[1]);
         v.push_back(double(fl.ncontact));
+        v.push_back(fl.Vo);
         v.push_back(double(fl.bx.size()));
         for(double b : fl.bx) v.push_back(b);
         for(double b : fl.by) v.push_back(b);
@@ -555,7 +583,8 @@ bool fnpf_ice::ckpt_restore(lexer *p, const vector<double> &v)
         return v[pos++];
     };
 
-    if(get()!=ICE_CKPT_VERSION || !ok)
+    const double version = get();
+    if((version!=ICE_CKPT_VERSION && version!=1.0) || !ok)
     return false;
 
     const int nf = int(get());
@@ -600,6 +629,7 @@ bool fnpf_ice::ckpt_restore(lexer *p, const vector<double> &v)
         fl.Fc[0] = get();
         fl.Fc[1] = get();
         fl.ncontact = int(get());
+        fl.Vo = (version>=2.0) ? get() : 0.0;
         const int nv = int(get());
         if(!ok || nv<0 || pos+2*size_t(nv)>v.size())
         return false;
@@ -672,4 +702,21 @@ void fnpf_ice::flush_outputs()
     breakout.flush();
     if(crushout.is_open())
     crushout.flush();
+}
+
+// equilibrium draft of a floe with its overwash water: (rho_i*h + rho_w*h_o)/rho_w
+double fnpf_ice::draft_eff(const fnpf_ice_floe &fl) const
+{
+    double d = fl.rho*fl.h/rhow;
+    if(owflag && fl.Vo>0.0 && fl.area>0.0)
+    d += fl.Vo/fl.area;
+    return d;
+}
+
+// weight of the current RK stage in the step increment (SSP-RK3: 1/6 1/6 2/3, RK4: 1/6 1/3 1/3 1/6)
+double fnpf_ice::rkweight() const
+{
+    if(nstage==4)
+    return (stage==1 || stage==4) ? 1.0/6.0 : 1.0/3.0;
+    return (stage==3) ? 2.0/3.0 : 1.0/6.0;
 }

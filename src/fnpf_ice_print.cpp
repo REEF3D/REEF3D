@@ -46,8 +46,8 @@ void fnpf_ice::print_ini(lexer *p)
     // a restart (I 45): the files of the checkpoint continue (cut back to it), their headers are there
     if(reefckpt_open(logout,"./REEF3D_FNPF_ICE/REEF3D-FNPF-ICE-floes.dat",p->I45))
     {
-    logout<<"# FNPF ice floes: time, id, centre of mass, Euler angles ZYX [deg], velocity, hydrodynamic force, contact force (planar), loaded area, flexural strength, largest flexural stress of the last breaking check"<<endl;
-    logout<<"# t id x y z roll pitch yaw u v w Fx_hyd Fy_hyd Fz_hyd Fx_c Fy_c A_wet sigma_f sigma_max"<<endl;
+    logout<<"# FNPF ice floes: time, id, centre of mass, Euler angles ZYX [deg], velocity, hydrodynamic force, contact force (planar), loaded area, flexural strength, largest flexural stress of the last breaking check, overwash water depth on the top (A 414)"<<endl;
+    logout<<"# t id x y z roll pitch yaw u v w Fx_hyd Fy_hyd Fz_hyd Fx_c Fy_c A_wet sigma_f sigma_max h_over"<<endl;
     }
 
     if(breakflag>0)
@@ -144,7 +144,7 @@ void fnpf_ice::print_log(lexer *p)
               <<roll*deg<<" "<<pitch*deg<<" "<<yaw*deg<<" "
               <<fl.v[0]<<" "<<fl.v[1]<<" "<<fl.v[2]<<" "
               <<fl.F[0]<<" "<<fl.F[1]<<" "<<fl.F[2]<<" "
-              <<fl.Fc[0]<<" "<<fl.Fc[1]<<" "<<fl.Awet<<" "<<fl.sigf<<" "<<fl.sigmax<<endl;
+              <<fl.Fc[0]<<" "<<fl.Fc[1]<<" "<<fl.Awet<<" "<<fl.sigf<<" "<<fl.sigmax<<" "<<(fl.area>0.0 ? fl.Vo/fl.area : 0.0)<<endl;
     }
 }
 
@@ -179,12 +179,13 @@ void fnpf_ice::print_vtp(lexer *p, int num)
             run = "{\"type\": \"run\", \"run\": " + lagoon_store::json_string(p->plog->id()) + "}";
             lagwriter = new lagoon_particles("./REEF3D_FNPF.lagoon", "FNPF", "fnpf_ice", "ice", "REEF3D_FNPF_ICE", run,
                                           {}, 1, "polys",
-                                          {{"id", 1, true}, {"type", 1, true}, {"speed", 1, false}, {"contact_force", 1, false}});
+                                          owflag ? std::vector<lagoon_particles::field>{{"id", 1, true}, {"type", 1, true}, {"speed", 1, false}, {"contact_force", 1, false}, {"h_over", 1, false}}
+                                                 : std::vector<lagoon_particles::field>{{"id", 1, true}, {"type", 1, true}, {"speed", 1, false}, {"contact_force", 1, false}});
             // the floe sets are small and often written (A 387): inner chunks sized to them (every output
             // re-encodes the padded chunk being filled, 65536 rows would cost ms however few the floes)
             lagwriter->chunk_rows(0);
         }
-        std::vector<float> xyz, speed, force;
+        std::vector<float> xyz, speed, force, hover;
         std::vector<int32_t> connectivity, offsets, id, type;
         int base = 0;
         for(auto &fl : vis)
@@ -226,12 +227,14 @@ void fnpf_ice::print_vtp(lexer *p, int num)
                 type.push_back(int32_t(fl.type));
                 speed.push_back(float(sqrt(fl.v[0]*fl.v[0]+fl.v[1]*fl.v[1]+fl.v[2]*fl.v[2])));
                 force.push_back(float(sqrt(fl.Fc[0]*fl.Fc[0]+fl.Fc[1]*fl.Fc[1])));
+                hover.push_back(float(fl.area>0.0 ? fl.Vo/fl.area : 0.0));
             }
             base += 2*nv;
         }
         const double when = (p->count==0) ? p->simtime : p->simtime + p->dt;
         const bool stored = lagwriter->output(when, num, xyz.size()/3, xyz.data(), {}, connectivity, offsets,
-                                           {id.data(), type.data(), speed.data(), force.data()});
+                                           owflag ? std::vector<const void*>{id.data(), type.data(), speed.data(), force.data(), hover.data()}
+                                                  : std::vector<const void*>{id.data(), type.data(), speed.data(), force.data()});
         if(stored && p->P18==1)
         return;
     }
@@ -301,6 +304,14 @@ void fnpf_ice::print_vtp(lexer *p, int num)
     for(size_t q=0; q<fl.bx.size()+2; ++q)
     out<<sqrt(fl.Fc[0]*fl.Fc[0]+fl.Fc[1]*fl.Fc[1])<<endl;
     out<<"</DataArray>"<<endl;
+    if(owflag)
+    {
+    out<<"<DataArray type=\"Float32\" Name=\"h_over\" format=\"ascii\">"<<endl;
+    for(auto &fl : vis)
+    for(size_t q=0; q<fl.bx.size()+2; ++q)
+    out<<(fl.area>0.0 ? fl.Vo/fl.area : 0.0)<<endl;
+    out<<"</DataArray>"<<endl;
+    }
     out<<"</CellData>"<<endl;
 
     out<<"<Polys>"<<endl;

@@ -452,6 +452,8 @@ void control::ctrlrecv()
     ii++;
     A412 = ictrl[ii];
     ii++;
+    A414 = ictrl[ii];
+    ii++;
     A400 = ictrl[ii];
     ii++;
     A401 = ictrl[ii];
@@ -465,6 +467,12 @@ void control::ctrlrecv()
     A403 = dctrl[dd];
     dd++;
     A413 = dctrl[dd];
+    dd++;
+    A415 = dctrl[dd];
+    dd++;
+    A416 = dctrl[dd];
+    dd++;
+    A417 = dctrl[dd];
     dd++;
 
     A450 = ictrl[ii];

@@ -287,7 +287,8 @@ void fnpf_ice::breaking_moments(lexer *p)
         // loads of the first RK stage, i.e. of the accepted state t^n: the intermediate stages carry the
         // stiff lid modes with O(1) errors once omega_lid*dt ~ 1, the accepted state does not
         const double az = fl.acc1[2] + fl.alp1[0]*ry - fl.alp1[1]*rx;
-        const double qA = e.phi*e.area*(e.pl1 - fl.pw - fl.rho*fl.h*az);
+        const double ho = (owflag && fl.area>0.0) ? fl.Vo/fl.area : 0.0;
+        const double qA = e.phi*e.area*(e.pl1 - fl.pw - rhow*g*ho - (fl.rho*fl.h + rhow*ho)*az);
         
         double *Q = &Mcut[nq*e.f];
         
@@ -836,6 +837,10 @@ int fnpf_ice::split_floe(lexer *p, size_t f, double nbx, double nby, double s, i
     make_piece(bx,by,pb);
     Aa = pa.area;
     Ab = pb.area;
+    
+    // overwash water shared by area (a chip cleared as rubble takes none: its share stays on the floe)
+    pa.Vo = (mode==2) ? parent.Vo : parent.Vo*Aa/MAX(Aa+Ab,1.0e-20);
+    pb.Vo = (mode==2) ? 0.0 : parent.Vo*Ab/MAX(Aa+Ab,1.0e-20);
     
     if(mode==2)
     {
