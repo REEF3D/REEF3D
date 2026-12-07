@@ -32,6 +32,8 @@ concentration_io::concentration_io(lexer *p, fdm *a) : C(p), S(p), S_on(0), S_cr
 
 concentration_io::~concentration_io()
 {
+    for(field4 *f : Sb)
+    delete f;
 }
 
 void concentration_io::print_3D(lexer* p, fdm *a, ghostcell *pgc, std::vector<char> &buffer, size_t &m)
@@ -99,6 +101,9 @@ void concentration_io::offset_ParaView(lexer *p, int *offset, int &n)
 // "factor t f" lines (t in s, ascending) multiply the sink by f, linear in the simulation time between them and
 // constant beyond them: feeding, the day.  "crit c" (the concentration over saturation, e.g. 0.35): below c the sink
 // falls in proportion to the local concentration, as the uptake of fish below their critical oxygen.
+// "time t" (t in s, ascending): the points after it, up to the next "time" line, are the uptake at the time t; the
+// sink between two such times is linear between theirs, held before the first and after the last (the agents' uptake
+// over a tide, fish_agents3d.py "oxygen_every"). Points before the first "time" line are taken at all times.
 void concentration_io::source_ini(lexer *p, ghostcell *pgc)
 {
     ifstream in("fish_oxygen.dat");
@@ -119,6 +124,8 @@ void concentration_io::source_ini(lexer *p, ghostcell *pgc)
 
     double mtot = 0.0, mloc = 0.0;
     int np = 0;
+    field4 *target = &S;            // the field the points go to: S, or the block of the last "time" line
+    vector<double> btot;            // the oxygen of each block in the file [kg/s]
     string line;
     while(getline(in,line))
     {
@@ -146,12 +153,33 @@ void concentration_io::source_ini(lexer *p, ghostcell *pgc)
             sk>>S_crit;
             continue;
         }
+        if(key=="time")
+        {
+            double t;
+            if(sk>>t)
+            {
+                Sb_t.push_back(t);
+                Sb.push_back(new field4(p));
+                target = Sb.back();
+                btot.push_back(0.0);
+                
+                field4 &B = *target;
+                LOOP
+                B(i,j,k) = 0.0;
+            }
+            continue;
+        }
 
         if(!(ss>>x>>y>>z>>m))
         continue;
 
+        if(Sb.size()>0)
+        btot.back() += m;
+        else
         mtot += m;
         ++np;
+        
+        field4 &T = *target;
 
         const int ii = p->posc_i(x);
         const int jj = p->posc_j(y);
@@ -176,7 +204,7 @@ void concentration_io::source_ini(lexer *p, ghostcell *pgc)
                            * kernel(fabs(p->ZP[k_it + marge] - z)/dz);
             const double vol = p->DXN[i_it + marge]*p->DYN[j_it + marge]*p->DZN[k_it + marge];
 
-            S(i_it,j_it,k_it) -= m/p->C30*w/vol;
+            T(i_it,j_it,k_it) -= m/p->C30*w/vol;
         }
     }
 
@@ -196,6 +224,47 @@ void concentration_io::source_ini(lexer *p, ghostcell *pgc)
 
     if(p->mpirank==0 && S_crit>0.0)
     cout<<"C 30: below the concentration "<<S_crit<<" the sink falls in proportion to it"<<endl;
+    
+    if(p->mpirank==0 && Sb.size()>0)
+    {
+        double bmin = btot[0], bmax = btot[0];
+        for(double b : btot)
+        {
+            bmin = MIN(bmin, b);
+            bmax = MAX(bmax, b);
+        }
+        cout<<"C 30: "<<Sb.size()<<" time blocks from "<<Sb_t.front()<<" s to "<<Sb_t.back()<<" s, "<<bmin<<" to "<<bmax
+            <<" kg/s in the file (the points before the first: "<<mtot<<" kg/s, at all times)"<<endl;
+    }
+}
+
+// the sink of the time blocks at the time t: linear between the two blocks around t, held beyond them
+static void block_weights(const vector<double> &tb, double t, int &q0, int &q1, double &w1)
+{
+    const int n = tb.size();
+    q0 = q1 = 0;
+    w1 = 0.0;
+    
+    if(n==0)
+    return;
+    
+    if(t<=tb[0])
+    return;
+    
+    if(t>=tb[n-1])
+    {
+        q0 = q1 = n-1;
+        return;
+    }
+    
+    for(int q=1; q<n; ++q)
+    if(t<=tb[q])
+    {
+        q0 = q-1;
+        q1 = q;
+        w1 = (t - tb[q-1])/MAX(tb[q] - tb[q-1], 1.0e-20);
+        return;
+    }
 }
 
 double concentration_io::source_factor(double t)
@@ -221,6 +290,22 @@ void concentration_io::add_source(lexer *p, fdm *a)
     return;
 
     const double f = source_factor(p->simtime);
+    
+    if(Sb.size()>0)
+    {
+        int q0, q1;
+        double w1;
+        block_weights(Sb_t, p->simtime, q0, q1, w1);
+        field4 &B0 = *Sb[q0];
+        field4 &B1 = *Sb[q1];
+        
+        LOOP
+        {
+            const double s = S(i,j,k) + (1.0 - w1)*B0(i,j,k) + w1*B1(i,j,k);
+            a->L(i,j,k) += f*s*(S_crit>0.0 ? MIN(MAX(C(i,j,k),0.0)/S_crit, 1.0) : 1.0);
+        }
+        return;
+    }
 
     if(S_crit<=0.0)
     {

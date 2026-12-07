@@ -74,7 +74,10 @@
 #         by the net passes the drag of the current on it, and its thrust, to the water as a sink at its body. The
 #         points are merged on a grid of dx; m from "physiology" W, else "mass". With "oxygen": "fish_oxygen.dat"
 #         also the oxygen the fish take (MO2 of "physiology" times m, times rep) [kg/s] at their positions, for the
-#         oxygen sink of REEF3D (C 30, the concentration)
+#         oxygen sink of REEF3D (C 30, the concentration); "oxygen_every": T (s): instead of the mean over t0-t1 a
+#         block every T s ("time" lines, REEF3D patch 0053) with the mean over its window, at the time of the REEF3D
+#         run (the flow's "t0" added): the uptake of fish that move, over a tide; "copies": [[dx, dy], ...] writes the
+#         points again shifted by each (the other cages of a farm with the same fish)
 #    "flow": {"type": "npz", "file": "<mean field>.npz"}: the mean field of a REEF3D run (xs, ys, zs, U[z, y, x, 3] and,
 #         optional, C[z, y, x], the oxygen over its saturation; validation 37, o2_flow.py), steady, or a series of
 #         outputs (t[n], U[n, ...], C[n, ...]; tide_fields.py) linear in time, "t0" its time at the agents' t = 0;
@@ -520,18 +523,38 @@ def write_forces(fc, facc, fsum, fn):
           len(facc), tot[0], tot[1], r * fsum[0] / fn, r * fsum[1] / fn, r * fsum[2] / fn))
 
 
-def write_oxygen(fc, oacc, fn):
-    """fish_oxygen.dat for REEF3D (C 30): the mean oxygen the fish take at each point [kg/s], times rep"""
+def write_oxygen(fc, oacc, fn, oblk=None, t_flow=0.0):
+    """fish_oxygen.dat for REEF3D (C 30): the mean oxygen the fish take at each point [kg/s], times rep; with
+    "oxygen_every" (oblk: window -> (points, samples)) a "time" block per window at its middle (t_flow added); with
+    "copies" the points again at each shift"""
     r, dx = fc["rep"], fc["dx"]
-    tot = 0.0
+    sh = [(0.0, 0.0)] + [tuple(c) for c in fc.get("copies", [])]
+
+    def points(fo, acc, n):
+        tot = 0.0
+        for (i, j, k), v in sorted(acc.items()):
+            m = r * v / n * 1.0e-6 / 3600.0
+            for sx, sy in sh:
+                tot += m
+                fo.write("%.3f %.3f %.3f %.6g\n" % (i * dx + sx, j * dx + sy, k * dx, m))
+        return tot
+
     with open(fc["oxygen"], "w") as fo:
-        fo.write("# the oxygen the fish take [kg/s] (fish_agents3d.py, \"forces\", \"oxygen\"): the mean over t %g-%g s, %d samples,"
-                 " %g fish per agent\n# x y z m\n" % (fc["t0"], fc["t1"], fn, r))
-        for (i, j, k), v in sorted(oacc.items()):
-            m = r * v / fn * 1.0e-6 / 3600.0
-            tot += m
-            fo.write("%.3f %.3f %.3f %.6g\n" % (i * dx, j * dx, k * dx, m))
-    print("fish oxygen: %d points, %.4g kg/s (%.4g mg O2/h for all fish)" % (len(oacc), tot, tot * 3.6e9))
+        if oblk is None:
+            fo.write("# the oxygen the fish take [kg/s] (fish_agents3d.py, \"forces\", \"oxygen\"): the mean over t %g-%g s, %d samples,"
+                     " %g fish per agent, %d copies\n# x y z m\n" % (fc["t0"], fc["t1"], fn, r, len(sh)))
+            tot = points(fo, oacc, fn)
+            print("fish oxygen: %d points, %.4g kg/s (%.4g mg O2/h for all fish)" % (len(oacc) * len(sh), tot, tot * 3.6e9))
+            return
+        T = fc["oxygen_every"]
+        fo.write("# the oxygen the fish take [kg/s] (fish_agents3d.py, \"forces\", \"oxygen\", \"oxygen_every\" %g s): a block per"
+                 " window at its middle, the time of the REEF3D run; %g fish per agent, %d copies\n# time t, then x y z m\n" % (T, r, len(sh)))
+        tots = []
+        for w in sorted(oblk):
+            acc, n = oblk[w]
+            fo.write("time %g\n" % ((w + 0.5) * T + t_flow))
+            tots.append(points(fo, acc, n))
+        print("fish oxygen: %d blocks every %g s, %.4g to %.4g kg/s" % (len(tots), T, min(tots), max(tots)))
 
 
 def welfare_metrics(rows, t0=0.0, net=None, fish=None):
@@ -656,6 +679,7 @@ def run(case):
                    "mass": float(case.get("physiology", {}).get("W", 0.0)) / 1000.0 or 1.0}, **fc)
         facc, fn, fsum = {}, 0, np.zeros(3)                 # the points, the samples, (drag, thrust, net held)
         oacc = {}                                           # the oxygen taken [mg/h], per point
+        oblk = {} if fc.get("oxygen_every") else None       # per window of "oxygen_every": (the points, the samples)
         for f in fish:
             f.Uw_prev = 0.0
     step = 0
@@ -772,6 +796,11 @@ def run(case):
                     for k_, f in enumerate(fish):
                         kk = (round(f.x / fc["dx"]), round(f.y / fc["dx"]), round(f.z / fc["dx"]))
                         oacc[kk] = oacc.get(kk, 0.0) + float(phst["MO2"][k_]) * fc["mass"]
+                        if oblk is not None:
+                            wb = oblk.setdefault(int(t // fc["oxygen_every"]), [{}, 0])[0]
+                            wb[kk] = wb.get(kk, 0.0) + float(phst["MO2"][k_]) * fc["mass"]
+                    if oblk is not None:
+                        oblk[int(t // fc["oxygen_every"])][1] += 1
                 fn += 1
             else:
                 for f in fish:
@@ -812,7 +841,7 @@ def run(case):
     if fc is not None and fn > 0:
         write_forces(fc, facc, fsum, fn)
         if fc.get("oxygen"):
-            write_oxygen(fc, oacc, fn)
+            write_oxygen(fc, oacc, fn, oblk, float(case.get("flow", {}).get("t0", 0.0)))
     return fish, rows
 
 

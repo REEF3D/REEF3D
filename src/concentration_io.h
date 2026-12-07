@@ -60,6 +60,11 @@ public:
     int S_on;
     vector<double> S_t, S_f;
     double S_crit;
+    // "time t" lines: the points after each make a sink of its own at the time t (in s, ascending), linear in the
+    // simulation time between them and held beyond them (moving fish: the uptake of agents over a tide); the points
+    // before the first "time" line stay at all times
+    vector<double> Sb_t;
+    vector<field4*> Sb;
     double source_factor(double);
     void source_ini(lexer*, ghostcell*);
     void add_source(lexer*, fdm*);
