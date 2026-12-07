@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si_nh_ship",
+ "ctrl_set": {
+  "A 220": "0",
+  "A 246": "0",
+  "A 248": "0",
+  "N 44": "1e-13"
+ },
+ "description": "sflow_2d_si_nh_ship hydrostatic (A 220 0), without breaking (A 246 0, A 248 0), N 44 1e-13: the box pressure (X 400 2) towed at a depth-Froude number of 0.7 with A 210 12, the level of the ship pressure in the gravity term (ship_level, src_cell, si_assemble, cell_update). The CPU run of the device cases sflow_2d_si12_ship_box_hs_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "ship"
+ ],
+ "covers": [
+  "sflow_momentum_SI: the ship pressure X 10 3 (hydrostatic)"
+ ],
+ "architect": "Hans Bihs"
+}

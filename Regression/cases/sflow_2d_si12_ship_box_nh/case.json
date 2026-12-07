@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_si_nh_ship",
+ "ctrl_set": {
+  "A 246": "0",
+  "A 248": "0"
+ },
+ "description": "sflow_2d_si_nh_ship without breaking (A 246 0, A 248 0): the box pressure with A 220 3. The CPU run of the device cases sflow_2d_si12_ship_box_nh_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "ship",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "sflow_momentum_SI: the ship pressure X 10 3 with A 220 3"
+ ],
+ "architect": "Hans Bihs"
+}
