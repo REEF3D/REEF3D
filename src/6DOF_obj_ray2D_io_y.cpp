@@ -46,7 +46,7 @@ void sixdof_obj_2D::ray_cast_2D_io_ycorr(lexer* p, ghostcell* pgc, int ts, int t
 	double denom;
 	double psi = 1.0e-8*p->DXM;
 
-    SLICELOOP4
+    WSLICELOOP4
 	{
 	cl(i,j)=0;
 	cr(i,j)=0;
@@ -178,7 +178,7 @@ void sixdof_obj_2D::ray_cast_2D_io_ycorr(lexer* p, ghostcell* pgc, int ts, int t
 			Ry = u*Ay + v*By + w*Cy;
 			
             
-			for(j=0;j<p->knoy;++j)
+			for(j=wj0;j<wj1;++j)
             {
 				if(p->YP[JP]<Ry)
 				cr(i,j) += 1;
@@ -192,7 +192,7 @@ void sixdof_obj_2D::ray_cast_2D_io_ycorr(lexer* p, ghostcell* pgc, int ts, int t
     }
 	}
     
-    SLICELOOP4
+    WSLICELOOP4
 	if((cl(i,j)+1)%2==0  && (cr(i,j)+1)%2==0)
 	fsio(i,j)=-1;
 

@@ -36,7 +36,7 @@ void sixdof_obj_2D::update_position_2D(lexer *p, ghostcell *pgc, slice &fsglobal
     // Update angular velocities 
     rb.update_omega();
     
-    SLICELOOP4
+    WSLICELOOP4
     fsglobal(i,j) = fs(i,j);
     
     pgc->gcsl_start4(p,fsglobal,50);
@@ -56,3 +56,40 @@ void sixdof_obj_2D::update_trimesh_2D(lexer *p, ghostcell *pgc)
     pgc->gcsl_start4(p,fs,50);  
 }
 
+
+void sixdof_obj_2D::ship_window(lexer *p)
+{
+    // without the window (the CPU, NHFLOW): the whole grid
+    if(!wwin || p->geo_curv==1)
+    {
+    wi0 = 0;
+    wi1 = p->knox;
+    wj0 = 0;
+    wj1 = p->knoy;
+    return;
+    }
+
+    // the cells of the hull and a margin: the level set is cut at 10 cells (ray_cast_2D) and each iteration of its
+    // reinitialisation (G 541, three RK3 stages with the WENO stencil of three cells) reaches 9 cells further; beyond
+    // the margin the pressure is zero (fs > X 41 dx), so the window gives the pressure of the whole grid
+    double xs=1.0e20, xe=-1.0e20, ys=1.0e20, ye=-1.0e20;
+
+    for(int n=0; n<tricount; ++n)
+    for(int q=0; q<3; ++q)
+    {
+    xs = MIN(xs,tri_x[n][q]);
+    xe = MAX(xe,tri_x[n][q]);
+    ys = MIN(ys,tri_y[n][q]);
+    ye = MAX(ye,tri_y[n][q]);
+    }
+
+    const int m = 16 + 9*MAX(p->G541,1) + int(ceil(p->X41));
+
+    wi0 = MAX(p->posc_i(xs) - m, 0);
+    wi1 = MIN(p->posc_i(xe) + m + 1, p->knox);
+    wj0 = MAX(p->posc_j(ys) - m, 0);
+    wj1 = MIN(p->posc_j(ye) + m + 1, p->knoy);
+
+    if(tricount==0 || wi1<=wi0 || wj1<=wj0)
+    wi0 = wi1 = wj0 = wj1 = 0;
+}

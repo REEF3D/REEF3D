@@ -28,6 +28,10 @@ Author: Hans Bihs
 
 void sixdof_obj_2D::ray_cast_2D(lexer *p, ghostcell *pgc)
 {
+    // the cells of the level set, the draft and the pressure: the whole grid, or the window around the hull
+    // (SFLOW on a device, ship_window)
+    ship_window(p);
+
     // curvilinear grid (G 50): no rays along the grid lines (6DOF_obj_ray2D_curv.cpp)
     if(p->geo_curv==1)
     {
@@ -35,7 +39,7 @@ void sixdof_obj_2D::ray_cast_2D(lexer *p, ghostcell *pgc)
     return;
     }
 
-	SLICELOOP4
+	WSLICELOOP4
 	{
         fsio(i,j)=1;
 	    fs(i,j)=1.0e9;
@@ -66,7 +70,7 @@ void sixdof_obj_2D::ray_cast_2D(lexer *p, ghostcell *pgc)
         }
     }
     
-	SLICELOOP4
+	WSLICELOOP4
     {
         if(fsio(i,j)==-1)
         fs(i,j) = -fabs(fs(i,j));
@@ -75,7 +79,7 @@ void sixdof_obj_2D::ray_cast_2D(lexer *p, ghostcell *pgc)
         fs(i,j) = fabs(fs(i,j));
     }
     
-	SLICELOOP4
+	WSLICELOOP4
 	{
 		if(fs(i,j) > 10.0*p->DXM)
 		fs(i,j) = 10.0*p->DXM;
@@ -84,7 +88,7 @@ void sixdof_obj_2D::ray_cast_2D(lexer *p, ghostcell *pgc)
 		fs(i,j) = -10.0*p->DXM;
 	}
     
-    SLICELOOP4
+    WSLICELOOP4
 	{
     if(Rxmax(i,j)>-1.0e9 && Rxmin(i,j)<1.0e9)
     Ls(i,j) = Rxmax(i,j)-Rxmin(i,j);
@@ -117,7 +121,7 @@ void sixdof_obj_2D::draft_extension(lexer *p, ghostcell *pgc)
     {
         changed = 0;
 
-        SLICELOOP4
+        WSLICELOOP4
         {
         psi = p->X41*(1.0/2.0)*(p->DXN[IP] + p->DYN[JP]);
 

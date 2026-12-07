@@ -3822,6 +3822,8 @@ void control::ctrlrecv()
     ii++;
     X327 = ictrl[ii];
     ii++;
+    X328 = ictrl[ii];
+    ii++;
     X330 = ictrl[ii];
     ii++;
     X340 = ictrl[ii];

@@ -1856,6 +1856,7 @@ void control::ini_default()
     X325_dt=0.001;   // double dynamic net time step
     X324=0;     // int number of nets
     X326=1;     // int dynamic nets: 1 the stiffness of a bar that of the twines it stands for (the tensions meet the bars' lengths, a folded screen's solidity held at 0.45, the sub-step below the explicit drag limit), 0 that of one twine
+    X328=1;     // int dynamic nets: the lift coefficients of the screen model, 1 those of Martin, Kamath and Bihs (2020) (b2 1.22905, b4 0.11155, b6 0), 0 the earlier set (b2 1.45, b4 0.05369, b6 0.000367)
     X327=1;     // int dynamic nets: the force on the fluid, 1 the reaction of the knots' drag spread over the net's meshes as a sheet, 2 the same at the knots (patch 0050), 0 a screen model on the net's triangles
     X330=0;     // int impermeable membranes, geometry in membrane.dat
     X340=0;     // int the forces of a school of fish on the water, from fish_forces.dat

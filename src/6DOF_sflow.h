@@ -74,6 +74,8 @@ public:
     void jsource2D(lexer*,fdm2D*,ghostcell*) override final;
     void sflow_midpoint(bool on) override final {mid = on;}
     bool sflow_press_step(lexer*, slice&) override final;
+    bool sflow_window(lexer*, bool) override final;
+    bool sflow_press_window(lexer*, int&, int&, int&, int&, std::vector<double>&) override final;
 
     // checkpoints (P 48, I 45): the bodies one after the other, each with its length; the pressure
     // patch of the ship waves as a slice
@@ -101,6 +103,8 @@ private:
     slice4 press;
     slice4 press_n;     // A 210 12/13 (sflow_midpoint): the pressure of the start of the step
     bool mid = false;
+    bool win = false;           // SFLOW on a device: the window around the hull (sflow_window)
+    int pw[4] = {0,0,0,0};      // ... the window of the pressure of the step before
 
 
 };

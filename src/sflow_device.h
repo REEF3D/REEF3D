@@ -76,6 +76,7 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_RDX, SFA_RDY,                   // 1/dx, 1/dy of the cells
                 SFA_RED,                            // results of sfl_reduce
                 SFA_WET0, SFA_WET1, SFA_TMP,        // wet flags (stage, after wetdry), one byte per cell
+                SFA_FL,                             // 1 a cell of the fluid, 0 a solid and the halo (bytes)
                 SFA_N};
 
 //  arrays of the semi-implicit step (A 210 11/12/13), after the ones above.  It also uses, of the arrays above: ETA0/1 and
@@ -100,6 +101,9 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_R1, SIA_RR1, SIA_BD,         // wetting and drying iteration (A 229): the rows of the all-wet pattern,
                    SIA_PW, SIA_PW0, SIA_RCH,        // the wet pattern, the one before, the marks of the island search
                    SIA_DWC,                         // A 221 2: the cells next to dry land that keep it as a wall (bytes)
+                   SIA_GL,                          // the ghost cells of the solids inside the grid, 4 numbers per entry
+                   SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
+                   SIA_SPS,                         // X 10 3: the level of the ship pressure of the step, -p/(rho g)
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
@@ -123,7 +127,7 @@ struct sfl_host_par
     int nofilm=0, first=0, hox=0, hoy=0, lx=0, ly=0, lj=0, lg=0, j2=0, g2=0, col=0, slot=0, nb=0;
     double g, dt, a, a244, a531, psi, wdc, eps;
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
-    int fast=0, nh=0, hq=0, lap=0, dw=0;
+    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0;
     double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0;
 };
 
@@ -142,7 +146,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
     Q.th=REAL(H.th); Q.r=REAL(H.r); Q.a232=REAL(H.a232);
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
-    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.pad4=0;
+    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.pad4=0;
     Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.pad3=REAL(0.0);
 }
 
@@ -319,6 +323,20 @@ private:
     bool nh=false;           // the non-hydrostatic pressure (A 220 2/3)
     int nhm=20;              // FGMRES(m)
     int nhl=4, nhnu=1, nhnc=2, nhh2=3;    // multigrid of the matrix of psi: levels, sweeps; sweeps of the A 220 3 matrix
+    //  solids inside the grid: the ghost cells the CPU fills from the boundary list (sflow_momentum_func::vel_bc),
+    //  in its order: cell, step outwards, ghost depth, 1 a face of x (2 of y)
+    int ngl=0;
+    std::vector<double> gl;
+    void solid_list(lexer*);
+    //  the numerical beach (B 99 1/2, iowave::eta_relax, um_relax ...): relaxation towards still water at the end of
+    //  the step with the weights of the cells (sflow_momentum_SI::relax)
+    bool beach=false;
+  public:
+    void set_beach(lexer*,const std::vector<double>&);
+    //  X 10 3: the ship pressure of the step (the stored sign, minus the pressure on the water) of the cells i0 <= i < i1,
+    //  j0 <= j < j1 (row by row) as the level it holds (sflow_momentum_SI::ship_level); the other cells keep theirs
+    void set_ship(lexer*,int,int,int,int,const std::vector<double>&);
+  private:
     int nhc0=0, nhv0=0;      // the first array of its coarse levels, of the Krylov vectors
     int nhit=0, nhwd=0;      // iterations of the last coupled solve, solves of its wetting and drying iteration
     double nhtol=1.0e-6;     // relative tolerance (nh_solve)

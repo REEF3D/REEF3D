@@ -105,8 +105,22 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
     // the semi-implicit step: the pressure of the start of the step, before the body moves to its end
     if(finalize==1 && mid)
     {
-    SLICELOOP4
-    press_n(i,j) = press(i,j);
+        // the window around the hull (SFLOW on a device): the pressure is zero outside it
+        if(win)
+        {
+        int i0,i1,j0,j1;
+        fb_obj[0]->window(i0,i1,j0,j1);
+
+        for(i=i0; i<i1; ++i)
+        for(j=j0; j<j1; ++j)
+        PSLICECHECK4
+        press_n(i,j) = press(i,j);
+        }
+
+        else
+        SLICELOOP4
+        press_n(i,j) = press(i,j);
+
     pgc->gcsl_start4(p,press_n,50);
     }
 
@@ -226,6 +240,19 @@ void sixdof_sflow::pressure_head(lexer *p, fdm2D *b, ghostcell *pgc)
     // so the depression eta = pbh under a hull at rest is an exact discrete steady state
     const double rg = p->W1*fabs(p->W22);
     
+    // the window around the hull (SFLOW on a device): the pressure is zero outside it
+    if(win)
+    {
+    int i0,i1,j0,j1;
+    fb_obj[0]->window(i0,i1,j0,j1);
+
+    for(i=i0; i<i1; ++i)
+    for(j=j0; j<j1; ++j)
+    PSLICECHECK4
+    b->pbh(i,j) = p->X402==1 ? press(i,j)/rg : 0.0;
+    }
+
+    else
     if(p->X402==1)
     {
     SLICELOOP4
@@ -239,4 +266,58 @@ void sixdof_sflow::pressure_head(lexer *p, fdm2D *b, ghostcell *pgc)
     }
     
     pgc->gcsl_start4(p,b->pbh,50);
+}
+
+bool sixdof_sflow::sflow_window(lexer *p, bool on)
+{
+    if(on && (number6DOF!=1 || p->X10!=3 || (p->X400!=2 && p->X400!=10) || p->geo_curv==1))
+    return false;
+
+    win = on;
+
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->window_on(on);
+
+    pw[0] = pw[1] = pw[2] = pw[3] = 0;
+
+    return true;
+}
+
+bool sixdof_sflow::sflow_press_window(lexer *p, int &i0, int &i1, int &j0, int &j1, std::vector<double> &v)
+{
+    if(p->X10!=3 || !win)
+    return false;
+
+    // the window of the step and the one of the step before (its cells keep a pressure of zero now)
+    int w0,w1,w2,w3;
+    fb_obj[0]->window(w0,w1,w2,w3);
+
+    const bool cur = w1>w0 && w3>w2, pre = pw[1]>pw[0] && pw[3]>pw[2];
+
+    i0 = cur ? w0 : pw[0];
+    i1 = cur ? w1 : pw[1];
+    j0 = cur ? w2 : pw[2];
+    j1 = cur ? w3 : pw[3];
+
+    if(cur && pre)
+    {
+    i0 = MIN(w0,pw[0]);
+    i1 = MAX(w1,pw[1]);
+    j0 = MIN(w2,pw[2]);
+    j1 = MAX(w3,pw[3]);
+    }
+
+    pw[0] = w0;
+    pw[1] = w1;
+    pw[2] = w2;
+    pw[3] = w3;
+
+    v.resize(size_t(MAX(i1-i0,0))*size_t(MAX(j1-j0,0)));
+    size_t k = 0;
+
+    for(int ii=i0; ii<i1; ++ii)
+    for(int jj=j0; jj<j1; ++jj)
+    v[k++] = mid ? 0.5*(press(ii,jj) + press_n(ii,jj)) : press(ii,jj);
+
+    return true;
 }
