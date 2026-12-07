@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"sflow_f.h"
 #include"sflow_device.h"
 #include"slice4.h"
+#include"6DOF.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -63,6 +64,14 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     {
         if(p->mpirank==0)
         cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): "<<err<<" !!!"<<endl;
+        pgc->final(true);
+    }
+
+    // the ship pressure (X 10 3): the body computes its level set, draft and pressure in a window around the hull
+    if(p->X10==3 && !p6dof->sflow_window(p,true))
+    {
+        if(p->mpirank==0)
+        cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): the ship pressure (X 10 3) only with one body !!!"<<endl;
         pgc->final(true);
     }
 
@@ -259,6 +268,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     {
     // the open boundaries of the step from the cells along the edges, the step, the time step of the next one
     pmom->device_edges(p,b,pgc,pdev);
+
+    if(p->X10==3)
+    device_ship(p,b,pgc);
+
     pdev->si_step(p);
 
     p->simtime+=p->dt;
@@ -330,6 +343,20 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     screen_timing(p,pgc,mtime);
 
     emergency_stop(p,b,pgc);
+}
+
+// X 10 3: the body moves to the end of the step and its pressure of the start is kept (sixdof_sflow::start_shipwave,
+// as sflow_momentum_SI::ship_begin); the pressure of the step, the mean of the two, of the cells of the window around the
+// hull to the device (sflow_momentum_SI::ship_level)
+void sflow_f::device_ship(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    p6dof->start_sflow(p,b,pgc,p->count,b->fs,b->U,b->V,b->W,b->fx,b->fy,b->eta,true);
+
+    int i0,i1,j0,j1;
+    std::vector<double> v;
+
+    if(p6dof->sflow_press_window(p,i0,i1,j0,j1,v))
+    pdev->set_ship(p,i0,i1,j0,j1,v);
 }
 
 void sflow_f::device_end(lexer *p)

@@ -135,8 +135,17 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "curvilinear grids (G 50)";
     if(p->j_dir!=1 || p->knox<4 || p->knoy<4)
     return "grids with fewer than 4 cells in x or y";
-    if(p->X10>0)
-    return "6DOF bodies and pressure patches (X 10)";
+    if(p->X10>0 && p->X10!=3)
+    return "6DOF bodies (X 10 1, 2)";
+    //  the ship pressure (X 10 3): the semi-implicit step, the pressure of the hull of an STL file at its draft
+    if(p->X10==3 && p->A226!=1)
+    return "the ship pressure (X 10 3) with the explicit step";
+    if(p->X10==3 && p->X400!=2 && p->X400!=10)
+    return "pressure patches other than the box (X 400 2) and the draft of an STL hull (X 400 10)";
+    //  X 410 1: the pressure from the level at the hull, which the host does not have (X 402: the HLL fluxes of the
+    //  explicit step, not in the semi-implicit one)
+    if(p->X10==3 && p->X410!=0)
+    return "the ship pressure with the level at the hull (X 410 1)";
     if(p->S10>0)
     return "sediment transport (S 10)";
     if(p->B60>0)
@@ -225,6 +234,17 @@ void sflow_device::set_beach(lexer *p,const std::vector<double> &w)
     beach=true;
     for(long q=0;q<N;++q)
     set(SIA_NB,q,q<(long)w.size() ? w[q] : 1.0);
+}
+
+//  X 10 3: the level of the ship pressure of the step in a window of cells (sflow_f::device_ship)
+void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vector<double> &v)
+{
+    const double rg=p->W1*fabs(p->W22);
+    long k=0;
+
+    for(int i=i0;i<i1;++i)
+    for(int j=j0;j<j1;++j)
+    set(SIA_SPS,(long)(i+3)*nj + j+3,-v[k++]/rg);
 }
 
 //  ------------------------------------------------------------- set-up

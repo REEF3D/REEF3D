@@ -185,11 +185,11 @@ void sixdof_obj_2D::ray_cast_2D_x(lexer *p, ghostcell *pgc, int ts, int te)
             distcheck=0;
 
             if(distcheck==1)
-			for(i=0;i<p->knox;++i)
+			for(i=wi0;i<wi1;++i)
 			fs(i,j)=MIN(fabs(Rx-p->XP[IP]),fabs(fs(i,j)));
 
             
-			for(i=0;i<p->knox;++i)
+			for(i=wi0;i<wi1;++i)
             {
             Rxmin(i,j) = MIN(Rx,Rxmin(i,j));
             Rxmax(i,j) = MAX(Rx,Rxmax(i,j));

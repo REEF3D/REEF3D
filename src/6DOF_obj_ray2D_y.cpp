@@ -188,10 +188,10 @@ void sixdof_obj_2D::ray_cast_2D_y(lexer *p, ghostcell *pgc, int ts, int te)
             distcheck=0;
 
             if(distcheck==1)
-			for(j=0;j<p->knoy;++j)
+			for(j=wj0;j<wj1;++j)
 			fs(i,j)=MIN(fabs(Ry-p->YP[JP]),fabs(fs(i,j)));
             
-			for(j=0;j<p->knoy;++j)
+			for(j=wj0;j<wj1;++j)
             {
             Rymin(i,j) = MIN(Ry,Rymin(i,j));
             Rymax(i,j) = MAX(Ry,Rymax(i,j));

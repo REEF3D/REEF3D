@@ -113,6 +113,12 @@ public:
     // the pressure of the step (the stored sign: minus the pressure on the water) into ps, all cells of the array;
     // false: none
     virtual bool sflow_press_step(lexer*, slice&) { return false; }
+    // SFLOW on a device (A 270) with the ship pressure (X 10 3): the body computes its level set, draft and pressure
+    // only in a window of cells around the hull (false: not available, e.g. more than one body)
+    virtual bool sflow_window(lexer*, bool) { return false; }
+    // ... the pressure of the step (as sflow_press_step) of the cells i0 <= i < i1, j0 <= j < j1 into v, row by row: the
+    // window and the one of the step before; false: none
+    virtual bool sflow_press_window(lexer*, int&, int&, int&, int&, std::vector<double>&) { return false; }
     // NHFLOW ship waves (X 10 3) with the semi-implicit step (A 510 11/12/13): the pressure of the ship at the pose of
     // the body (the stored sign: minus the pressure on the water) into ps, all cells of the array; false: none
     virtual bool nhflow_press(lexer*, slice&) { return false; }
