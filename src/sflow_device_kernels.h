@@ -142,7 +142,7 @@ struct sfl_par
     int fast;            // stage state of fast flow (A 236), 0 off
     int nh;              // non-hydrostatic pressure: 0, or A 220 (2, 3)
     int hq, lap;         // ... depth of its face terms at t^{n+1/2}; face kernels with the A 220 3 term
-    int dw, pad4;        // dry land next to deep water as a wall (A 221 2)
+    int dw, ngl;         // dry land next to deep water as a wall (A 221 2); entries of the ghost list of the solids
     sfr cwn, adisp;      // ... 1.5/alpha, alpha (A 224)
     sfr bdisp, c;        // ... (alpha - 1)/3; factor of nhs_add
     sfr kw, pad3;        // ... 2 pi/10: wave number of a wave of 10 cells times dx (its limit of the time step)
@@ -488,18 +488,18 @@ SFL_INL void sfl_eta(const sfl_par P, int j, int i,
 //  the stage output as they are
 SFL_INL void sfl_wetdry_a(const sfl_par P, int j, int i,
                           const device sfr *eta, const device sfr *el, const device sfr *dep,
-                          const device sfl_u8 *wet, device sfl_u8 *T)
+                          const device sfl_u8 *wet, device sfl_u8 *T, const device sfl_u8 *fl)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
     const sfr lim = P.wdc + P.eps;
     const sfr h = sfl_wl(eta[q],el[q],dep[q]);
 
-    //  a neighbour inside the grid, wet, higher, with water above the film
-    const int qe = i+1<P.nx ? q+nj : q;
-    const int qw = i>0 ? q-nj : q;
-    const int qn = j+1<P.ny ? q+1 : q;
-    const int qs = j>0 ? q-1 : q;
+    //  a neighbour of the fluid (fl: not outside the grid, not a solid), wet, higher, with water above the film
+    const int qe = int(fl[q+nj])==1 ? q+nj : q;
+    const int qw = int(fl[q-nj])==1 ? q-nj : q;
+    const int qn = int(fl[q+1])==1 ? q+1 : q;
+    const int qs = int(fl[q-1])==1 ? q-1 : q;
 
     const int ge = (int(wet[qe])==1 && ((eta[qe] - eta[q]) + (el[qe] - el[q]))>0.0f && sfl_wl(eta[qe],el[qe],dep[qe])>lim) ? 1 : 0;
     const int gw = (int(wet[qw])==1 && ((eta[qw] - eta[q]) + (el[qw] - el[q]))>0.0f && sfl_wl(eta[qw],el[qw],dep[qw])>lim) ? 1 : 0;
@@ -509,7 +509,7 @@ SFL_INL void sfl_wetdry_a(const sfl_par P, int j, int i,
     const int t2 = int(wet[q])==0 ? (ge | gw | gn | gs) : (h<=lim ? 0 : 1);
     const int t1 = h<lim ? 0 : 1;
 
-    T[q] = sfl_u8(P.a243==2 ? t2 : (P.a243==1 ? t1 : 1));
+    T[q] = sfl_u8(int(fl[q])==0 ? 0 : (P.a243==2 ? t2 : (P.a243==1 ? t1 : 1)));
 }
 
 //  second sweep: a wet cell without a wet neighbour in x and in y is dry
@@ -517,7 +517,7 @@ SFL_INL void sfl_wetdry_a(const sfl_par P, int j, int i,
 //  level wdc above its bed, exact in two floats
 SFL_INL void sfl_wetdry_b(const sfl_par P, int j, int i,
                           device sfr *eta, device sfr *el, const device sfr *dep,
-                          const device sfl_u8 *wet, const device sfl_u8 *T, device sfl_u8 *wetn)
+                          const device sfl_u8 *wet, const device sfl_u8 *T, device sfl_u8 *wetn, const device sfl_u8 *fl)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -525,10 +525,11 @@ SFL_INL void sfl_wetdry_b(const sfl_par P, int j, int i,
     const sfr d = dep[q];
     const sfr h = sfl_wl(eta[q],el[q],d);
 
-    const int oe = i+1<P.nx ? 0 : 1;
-    const int ow = i>0 ? 0 : 1;
-    const int on = j+1<P.ny ? 0 : 1;
-    const int os = j>0 ? 0 : 1;
+    //  a wall: the edge of the grid or a solid
+    const int oe = int(fl[q+nj])==1 ? 0 : 1;
+    const int ow = int(fl[q-nj])==1 ? 0 : 1;
+    const int on = int(fl[q+1])==1 ? 0 : 1;
+    const int os = int(fl[q-1])==1 ? 0 : 1;
 
     //  dry neighbours; beyond a wall the flag of the cell itself, wet
     const int de = oe==1 ? 0 : 1 - int(T[q+nj]);
@@ -541,7 +542,7 @@ SFL_INL void sfl_wetdry_b(const sfl_par P, int j, int i,
 
     const int t = int(T[q]);
 
-    wetn[q] = sfl_u8((P.a243>0 && (isox & isoy)!=0) ? 0 : t);
+    wetn[q] = sfl_u8((int(fl[q])==0 || (P.a243>0 && (isox & isoy)!=0)) ? 0 : t);
 
     //  the film
     const int dried = P.a243==2 ? ((int(wet[q])==1 && h<=lim) ? 1 : 0)
@@ -553,7 +554,7 @@ SFL_INL void sfl_wetdry_b(const sfl_par P, int j, int i,
     const sfr bb = s - a;
     const sfr e = (a - (s - bb)) + (b - bb);
 
-    const int film = (dried==1 && P.nofilm==0) ? 1 : 0;
+    const int film = (dried==1 && P.nofilm==0 && int(fl[q])==1) ? 1 : 0;
 
     eta[q] = film==1 ? s : eta[q];
     el[q] = film==1 ? ((P.mode&2)!=0 ? e : 0.0f) : el[q];
@@ -883,7 +884,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
-        sfl_wetdry_a(P,j,i,f[0],f[1],f[2],b[3],b[4]);                                                         \
+        sfl_wetdry_a(P,j,i,f[0],f[1],f[2],b[3],b[4],b[5]);                                                    \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_WETDRY_B)                                                                                     \
@@ -891,7 +892,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
-        sfl_wetdry_b(P,j,i,f[0],f[1],f[2],b[3],b[4],b[5]);                                                    \
+        sfl_wetdry_b(P,j,i,f[0],f[1],f[2],b[3],b[4],b[5],b[6]);                                               \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_MOM)                                                                                          \

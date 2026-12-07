@@ -216,12 +216,12 @@ bool sflow_device::nh_wait(double *sc,int n,int at)
 //  after the eta system of the step is assembled (sis_xasm, sis_yasm, sis_rhs)
 void sflow_device::nh_assemble(int E,int L,int W)
 {
-    {const int a[20]={E,L,SFA_DEP,W,NHA_WH,NHA_AWO,NHA_WHP,SIA_QXN,SIA_QYN,SFA_UH0,SFA_VH0,NHA_NU,NHA_NV,NHA_UM1,NHA_VM1,
-                      NHA_ACT,SFA_RDX,SFA_RDY,SIA_PW,SIA_DWC};
-     launch(NHK_PRE,a,20,ny,nx);}
-    {const int a[22]={E,L,SFA_DEP,SFA_U,SFA_V,NHA_NU,NHA_NV,NHA_UM1,NHA_VM1,NHA_ACT,SFA_ETA2,SIA_WLQ,NHA_WHP,NHA_PHI,NHA_LC0,
-                      NHA_CC,NHA_CST,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,W};
-     launch(NHK_PHI,a,22,ny,nx);}
+    {const int a[21]={E,L,SFA_DEP,W,NHA_WH,NHA_AWO,NHA_WHP,SIA_QXN,SIA_QYN,SFA_UH0,SFA_VH0,NHA_NU,NHA_NV,NHA_UM1,NHA_VM1,
+                      NHA_ACT,SFA_RDX,SFA_RDY,SIA_PW,SIA_DWC,SFA_FL};
+     launch(NHK_PRE,a,21,ny,nx);}
+    {const int a[23]={E,L,SFA_DEP,SFA_U,SFA_V,NHA_NU,NHA_NV,NHA_UM1,NHA_VM1,NHA_ACT,SFA_ETA2,SIA_WLQ,NHA_WHP,NHA_PHI,NHA_LC0,
+                      NHA_CC,NHA_CST,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,W,SFA_FL};
+     launch(NHK_PHI,a,23,ny,nx);}
     {const int a[20]={E,L,SFA_DEP,SIA_HX,SIA_ALX,SIA_AX,SIA_QXE,SFA_ETA2,SIA_WLQ,NHA_PHI,NHA_LC0,NHA_ACT,NHA_CX,NHA_K1X,
                       NHA_K2X,SIA_DPX,SIA_SEX,SIA_HOC,NHA_P,NHA_PO};
      launch(NHK_XCOEF,a,20,ny,nx+1);}

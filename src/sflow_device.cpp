@@ -165,11 +165,12 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     if(p->imin!=-3 || p->jmin!=-3 || p->imax!=p->knox+6 || p->jmax!=p->knoy+6)
     return "this layout of the slices";
 
-    //  every cell active, every edge a wall
+    //  the explicit step: every cell active (the semi-implicit step takes solids inside the grid)
+    if(!sim)
     for(int i=0;i<p->knox;++i)
     for(int j=0;j<p->knoy;++j)
     if(p->flagslice4[(i-p->imin)*p->jmax + (j-p->jmin)]<=0)
-    return "solid cells inside the grid";
+    return "solid cells inside the grid with the explicit step (A 210 2, 3)";
 
     //  an open edge (iowave) is open along its whole length
     for(int n=0;n<p->gcbsl4_count;++n)
@@ -185,6 +186,31 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     }
 
     return "";
+}
+
+//  the ghost cells of the solids inside the grid, from the boundary list of the cells (gcbsl4) in its order: an entry
+//  whose first ghost cell lies inside the grid (the edges of the grid are the edge kernels'); ghost depth as
+//  sflow_momentum_func::ghost_depth
+void sflow_device::solid_list(lexer *p)
+{
+    gl.clear();
+
+    for(int n=0;n<p->gcbsl4_count;++n)
+    {
+        const int i=p->gcbsl4[n][0], j=p->gcbsl4[n][1], cs=p->gcbsl4[n][3];
+        const int di=(cs==1) ? -1 : (cs==4 ? 1 : 0), dj=(cs==3) ? -1 : (cs==2 ? 1 : 0);
+
+        if(i+di<0 || i+di>=nx || j+dj<0 || j+dj>=ny)
+        continue;
+
+        const int d=p->gcbsl4[n][2];
+        gl.push_back((double)((long)(i+3)*nj + j+3));
+        gl.push_back((double)(di*nj + dj));
+        gl.push_back((double)((d>0 && d<3) ? d : 3));
+        gl.push_back(di!=0 ? 1.0 : 2.0);
+    }
+
+    ngl=(int)gl.size()/4;
 }
 
 //  ------------------------------------------------------------- set-up
@@ -243,6 +269,10 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     }
     off[SFA_N]=o;
 
+    //  the ghost cells of the solids inside the grid
+    if(si)
+    solid_list(p);
+
     //  the arrays of the semi-implicit step and the levels of its eta solve
     if(si)
     {
@@ -280,6 +310,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a==SIA_PART1 || a==SIA_PART2) n=(long)nx*snb*w;
             if(a==SIA_ROW1 || a==SIA_ROW2) n=nx*w;
             if(a==SIA_SC) n=16*w;
+            if(a==SIA_GL) n=4L*std::max(ngl,1)*w;
             if(a==SIA_HOC || a==SIA_BCA || a==SIA_DWC) n=N;
             if(a>=SIA_N && a<NHA_N)
             {
@@ -372,6 +403,26 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     std::memset(base+off[SFA_WET0],1,(size_t)N);
     std::memset(base+off[SFA_WET1],1,(size_t)N);
     std::memset(base+off[SFA_TMP],1,(size_t)N);
+
+    //  the cells of the fluid (solids and the halo 0); a solid is dry for good (sflow_eta::wetdry)
+    {
+        unsigned char *fl=(unsigned char*)(base+off[SFA_FL]);
+        for(long q=0;q<N;++q)
+        {
+            const int i=int(q/nj)-3, j=int(q%nj)-3;
+            fl[q]=(i>=0 && i<nx && j>=0 && j<ny && p->flagslice4[q]>0) ? 1 : 0;
+
+            if(i>=0 && i<nx && j>=0 && j<ny && fl[q]==0)
+            for(int a=SFA_WET0;a<=SFA_TMP;++a)
+            ((unsigned char*)(base+off[a]))[q]=0;
+        }
+    }
+
+    if(si)
+    {
+        P.ngl=ngl;
+        for(long k=0;k<(long)gl.size();++k) set(SIA_GL,k,gl[k]);
+    }
 
     if(si)
     si_ini(p,b);
@@ -556,10 +607,10 @@ void sflow_device::stage(int in,int out,double a)
     edges(out,1);
 
     {
-        const int aa[5]={E+out,L+out,SFA_DEP,W,SFA_TMP};
-        launch(SFK_WETDRY_A,aa,5);
-        const int ab[6]={E+out,L+out,SFA_DEP,W,SFA_TMP,Wn};
-        launch(SFK_WETDRY_B,ab,6);
+        const int aa[6]={E+out,L+out,SFA_DEP,W,SFA_TMP,SFA_FL};
+        launch(SFK_WETDRY_A,aa,6);
+        const int ab[7]={E+out,L+out,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
+        launch(SFK_WETDRY_B,ab,7);
         const int am[23]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
                           SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC};
         launch(SFK_MOM,am,23);
@@ -594,10 +645,10 @@ void sflow_device::step(lexer *p)
     //  last stage and holds no more than the film is dry again, the front can take one more cell
     {
         const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
-        const int aa[5]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP};
-        launch(SFK_WETDRY_A,aa,5);
-        const int ab[6]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,Wn};
-        launch(SFK_WETDRY_B,ab,6);
+        const int aa[6]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,SFA_FL};
+        launch(SFK_WETDRY_A,aa,6);
+        const int ab[7]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
+        launch(SFK_WETDRY_B,ab,7);
         const int ad[5]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,Wn};
         launch(SFK_DRY,ad,5);
         edges(0,2);

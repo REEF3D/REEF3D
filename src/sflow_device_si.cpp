@@ -430,26 +430,26 @@ void sflow_device::si_step(lexer *p)
 
     //  A 221 2: the cells that keep the dry land next to them as a wall (drywall_cells)
     if(P.dw!=0)
-    {const int a[7]={E,L,SFA_DEP,W,SFA_RDX,SFA_RDY,SIA_DWC}; launch(SIK_CLIFF,a,7,ny,nx);}
+    {const int a[8]={E,L,SFA_DEP,W,SFA_RDX,SFA_RDY,SIA_DWC,SFA_FL}; launch(SIK_CLIFF,a,8,ny,nx);}
 
     //  1. faces and cells at t^n
-    {const int a[16]={E,L,SFA_DEP,W,SFA_V,SFA_UH0,SIA_KS,SIA_QX,SIA_HXO,SIA_QXO,SIA_HX,SIA_ALX,SIA_MFX,SIA_QXA,SIA_QXN,SIA_SEX};
-     launch(SIK_XFACE_A,a,16,ny,nx+1);}
-    {const int a[16]={E,L,SFA_DEP,W,SFA_U,SFA_VH0,SIA_KS,SIA_QY,SIA_HYO,SIA_QYO,SIA_HY,SIA_ALY,SIA_MFY,SIA_QYA,SIA_QYN,SIA_SEY};
-     launch(SIK_YFACE_A,a,16,ny+1,nx);}
-    {const int a[19]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY,
-                      SIA_WLQ,SIA_FWC,SIA_DWC};
-     launch(SIK_CELL_A,a,19,ny,nx);}
+    {const int a[17]={E,L,SFA_DEP,W,SFA_V,SFA_UH0,SIA_KS,SIA_QX,SIA_HXO,SIA_QXO,SIA_HX,SIA_ALX,SIA_MFX,SIA_QXA,SIA_QXN,SIA_SEX,SFA_FL};
+     launch(SIK_XFACE_A,a,17,ny,nx+1);}
+    {const int a[17]={E,L,SFA_DEP,W,SFA_U,SFA_VH0,SIA_KS,SIA_QY,SIA_HYO,SIA_QYO,SIA_HY,SIA_ALY,SIA_MFY,SIA_QYA,SIA_QYN,SIA_SEY,SFA_FL};
+     launch(SIK_YFACE_A,a,17,ny+1,nx);}
+    {const int a[20]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY,
+                      SIA_WLQ,SIA_FWC,SIA_DWC,SFA_FL};
+     launch(SIK_CELL_A,a,20,ny,nx);}
 
     //  3. predictor
     if(srk==1)
     {
         //  one step: BCG advection with its source term
         P.a=0.0;
-        {const int a[18]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY};
-         launch(SIK_XFLUX,a,18,ny,nx+1);}
-        {const int a[18]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY};
-         launch(SIK_YFLUX,a,18,ny+1,nx);}
+        {const int a[19]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL};
+         launch(SIK_XFLUX,a,19,ny,nx+1);}
+        {const int a[19]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL};
+         launch(SIK_YFLUX,a,19,ny+1,nx);}
         {const int a[16]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC};
          launch(SIK_PRED,a,16,ny,nx);}
     }
@@ -471,9 +471,9 @@ void sflow_device::si_step(lexer *p)
 
             if(s==1)
             {
-                const int a[17]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,
-                                 NHA_DNX,NHA_DNY,SIA_DWC};
-                launch(SIK_ACCEL,a,17,ny,nx);
+                const int a[18]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,
+                                 NHA_DNX,NHA_DNY,SIA_DWC,SFA_FL};
+                launch(SIK_ACCEL,a,18,ny,nx);
             }
 
             if(s>=1)
@@ -487,6 +487,10 @@ void sflow_device::si_step(lexer *p)
             {const int a[8]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDX}; launch(SFK_WALLX,a,8);}
             {const int a[8]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDY}; launch(SFK_WALLY,a,8);}
             P.pass=0;
+
+            //  and those of the solids inside the grid
+            if(ngl>0)
+            {const int a[3]={SIA_GL,SFA_U,SFA_V}; launch(SIK_SGHOST,a,3,1,1);}
 
             {const int a[16]={E,L,SFA_U,SFA_V,UHs,SFA_UH0,SIA_FWC,SIA_ALX,SIA_HX,SIA_QXO,SIA_QXN,SFA_FUX,SFA_FVX,SFA_CX,SIA_DPX,SIA_SEX};
              launch(SIK_XFLUXR,a,16,ny,nx+1);}
@@ -608,16 +612,16 @@ void sflow_device::si_step(lexer *p)
     {const int a[12]={E,L,SFA_DEP,SIA_QX,SIA_QY,SIA_QXN,SIA_QYN,En,Ln,SFA_EL2,SFA_RDX,SFA_RDY}; launch(SIK_ETA,a,12,ny,nx);}
 
     P.nofilm=1;
-    {const int a[5]={En,Ln,SFA_DEP,W,SFA_TMP}; launch(SFK_WETDRY_A,a,5);}
-    {const int a[6]={En,Ln,SFA_DEP,W,SFA_TMP,Wn}; launch(SFK_WETDRY_B,a,6);}
+    {const int a[6]={En,Ln,SFA_DEP,W,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
+    {const int a[7]={En,Ln,SFA_DEP,W,SFA_TMP,Wn,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
     P.nofilm=0;
 
-    {const int a[23]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_UH1,SFA_UH2,SIA_HX,SIA_MFX,SFA_FEX,SIA_CX0,SFA_ETA2,SFA_KL,SFA_UH0,SFA_U,SIA_DPX,SIA_SEX,
-                      NHA_QNX,NHA_DNX,SIA_DWC};
-     launch(SIK_XMOM,a,23,ny,nx);}
-    {const int a[23]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_VH1,SFA_VH2,SIA_HY,SIA_MFY,SFA_FEY,SIA_CY0,SFA_ETA2,SFA_KL,SFA_VH0,SFA_V,SIA_DPY,SIA_SEY,
-                      NHA_QNY,NHA_DNY,SIA_DWC};
-     launch(SIK_YMOM,a,23,ny,nx);}
+    {const int a[24]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_UH1,SFA_UH2,SIA_HX,SIA_MFX,SFA_FEX,SIA_CX0,SFA_ETA2,SFA_KL,SFA_UH0,SFA_U,SIA_DPX,SIA_SEX,
+                      NHA_QNX,NHA_DNX,SIA_DWC,SFA_FL};
+     launch(SIK_XMOM,a,24,ny,nx);}
+    {const int a[24]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_VH1,SFA_VH2,SIA_HY,SIA_MFY,SFA_FEY,SIA_CY0,SFA_ETA2,SFA_KL,SFA_VH0,SFA_V,SIA_DPY,SIA_SEY,
+                      NHA_QNY,NHA_DNY,SIA_DWC,SFA_FL};
+     launch(SIK_YMOM,a,24,ny,nx);}
 
     //  non-hydrostatic pressure: W H of t^{n+1} (nh_cell), P of the hydrostatic cells zero
     if(nh)
@@ -628,8 +632,8 @@ void sflow_device::si_step(lexer *p)
     //  start of the step again, the ones before it in the other (pull: the film and the diagnostics of the output).
     //  The momentum of a cell the sweep dried goes at the start of the next step (above)
     P.nofilm=1;
-    {const int a[5]={En,Ln,SFA_DEP,Wn,SFA_TMP}; launch(SFK_WETDRY_A,a,5);}
-    {const int a[6]={En,Ln,SFA_DEP,Wn,SFA_TMP,W}; launch(SFK_WETDRY_B,a,6);}
+    {const int a[6]={En,Ln,SFA_DEP,Wn,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
+    {const int a[7]={En,Ln,SFA_DEP,Wn,SFA_TMP,W,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
     P.nofilm=0;
 
     le=1-le;
