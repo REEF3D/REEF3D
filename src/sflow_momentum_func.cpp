@@ -197,6 +197,36 @@ void sflow_momentum_func::ini(lexer *p, fdm2D *b, ghostcell *pgc)
 // velocities, and the staggered diagnostics of the output
 void sflow_momentum_func::device_fields(lexer *p, fdm2D *b, ghostcell *pgc)
 {
+    // semi-implicit step: the velocities of the cells as the device left them (the numerical beach relaxes them after
+    // the momenta, sflow_momentum_SI::relax), the face diagnostics from them (sflow_momentum_SI::cell_update)
+    if(p->A226==1)
+    {
+        slice4 tU(p), tV(p), tUH(p), tVH(p), tWL(p);
+
+        SLICELOOP4
+        {
+        tU(i,j) = b->U(i,j);
+        tV(i,j) = b->V(i,j);
+        tUH(i,j) = b->UH(i,j);
+        tVH(i,j) = b->VH(i,j);
+        tWL(i,j) = b->WL(i,j);
+        }
+
+        velcalc(p,b,pgc,b->UH,b->VH,b->WH,b->WL,2);
+
+        SLICELOOP4
+        {
+        b->U(i,j) = tU(i,j);
+        b->V(i,j) = tV(i,j);
+        b->UH(i,j) = tUH(i,j);
+        b->VH(i,j) = tVH(i,j);
+        b->WL(i,j) = tWL(i,j);
+        }
+
+        face_velocities(p,b,pgc,b->WL);
+        return;
+    }
+
     velcalc(p,b,pgc,b->UH,b->VH,b->WH,b->WL,2);
 }
 

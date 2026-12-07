@@ -323,8 +323,12 @@ void iowave::sflow_open_edges_eta(lexer *p, fdm2D *b, slice &eta)
 // per step from the cells at the edges (sflow_f::device_edges), the device holds them over the stages.
 std::string iowave::device_unsupported(lexer *p)
 {
-    if(p->B98!=0 || p->B99!=0)
-    return "wave generation and numerical beaches (B 98, B 99)";
+    if(p->B98!=0)
+    return "wave generation (B 98)";
+    if(p->B99!=0 && p->B99!=1 && p->B99!=2)
+    return "numerical beaches other than B 99 1 and 2";
+    if(beach_relax==1 && (p->A226!=1 || bg_on || beach_lp))
+    return "the numerical beach (B 99, B 107) with the explicit step, a background (B 523) or the low-pass beach";
     if(zones.user_relax() || zones.user_beach())
     return "relaxation and beach zones (B 520 methods 1 and 2)";
     if(zones.has_sources())
@@ -336,6 +340,12 @@ std::string iowave::device_unsupported(lexer *p)
     if(p->B95!=0.0)
     return "relaxation targets at the stage time (B 95)";
     return "";
+}
+
+// the numerical beach of SFLOW applies (B 99 1/2, the zones of B 107): towards still water, weights of the cells
+bool iowave::device_beach(lexer *p)
+{
+    return beach_relax==1 && p->A10==2;
 }
 
 // the background at p->simtime (sflow_bg_update without the still water depth of all columns, which only the

@@ -177,9 +177,12 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     {
         const int cs=p->gcbsl4[n][3], bc=p->gcbsl4[n][4];
         const bool open=(cs==1 && p->open_xm==1) || (cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1);
+        //  an in- or outflow side that is not open (no B 98 3+, B 99 3+, B 60): a wall, as the CPU (vel_bc, bc_setup)
+        const bool ioin=(bc==1 || bc==6) && p->B98<3 && p->B60<1;
+        const bool ioout=(bc==2 || bc==7 || bc==8) && p->B99<3 && p->B60<1;
         const bool wall=(bc==21 || bc==3);
 
-        if(!open && !wall)
+        if(!open && !wall && !ioin && !ioout)
         return "an in- or outflow edge that is not an open edge of B 520 (boundary condition "+std::to_string(bc)+")";
         if(open && wall)
         return "an open edge (B 520) with wall segments";
@@ -211,6 +214,17 @@ void sflow_device::solid_list(lexer *p)
     }
 
     ngl=(int)gl.size()/4;
+}
+
+//  the weights of the numerical beach (B 99 1/2) of the cells, from the ioflow of the CPU (sflow_f::device_ini)
+void sflow_device::set_beach(lexer *p,const std::vector<double> &w)
+{
+    if(!si)
+    return;
+
+    beach=true;
+    for(long q=0;q<N;++q)
+    set(SIA_NB,q,q<(long)w.size() ? w[q] : 1.0);
 }
 
 //  ------------------------------------------------------------- set-up

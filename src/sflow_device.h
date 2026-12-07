@@ -102,6 +102,7 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_PW, SIA_PW0, SIA_RCH,        // the wet pattern, the one before, the marks of the island search
                    SIA_DWC,                         // A 221 2: the cells next to dry land that keep it as a wall (bytes)
                    SIA_GL,                          // the ghost cells of the solids inside the grid, 4 numbers per entry
+                   SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
@@ -326,6 +327,12 @@ private:
     int ngl=0;
     std::vector<double> gl;
     void solid_list(lexer*);
+    //  the numerical beach (B 99 1/2, iowave::eta_relax, um_relax ...): relaxation towards still water at the end of
+    //  the step with the weights of the cells (sflow_momentum_SI::relax)
+    bool beach=false;
+  public:
+    void set_beach(lexer*,const std::vector<double>&);
+  private:
     int nhc0=0, nhv0=0;      // the first array of its coarse levels, of the Krylov vectors
     int nhit=0, nhwd=0;      // iterations of the last coupled solve, solves of its wetting and drying iteration
     double nhtol=1.0e-6;     // relative tolerance (nh_solve)

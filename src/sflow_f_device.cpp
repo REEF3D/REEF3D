@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"sflow_f.h"
 #include"sflow_device.h"
+#include"slice4.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -63,6 +64,24 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         if(p->mpirank==0)
         cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): "<<err<<" !!!"<<endl;
         pgc->final(true);
+    }
+
+    // the numerical beach (B 99 1/2, the zones of B 107): the weights of the cells, from the relaxation of a unit velocity (iowave::um_relax:
+    // U = w U towards still water); 1 outside the zones
+    if(pflow->device_beach(p))
+    {
+        slice4 w1(p), w2(p), w3(p);
+        SLICELOOP4
+        {
+        w1(i,j) = 1.0;
+        w2(i,j) = 1.0;
+        w3(i,j) = 1.0;
+        }
+        pflow->um_relax(p,pgc,w1,w2,w3);
+        std::vector<double> w(size_t(p->imax*p->jmax),1.0);
+        SLICELOOP4
+        w[size_t(IJ)] = w1(i,j);
+        pdev->set_beach(p,w);
     }
 
     pdev->push(p,b);
@@ -181,6 +200,45 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
 
         if(pass==0 || !pdev->semi_implicit())
         pmom->device_fields(p,b,pgc);
+    }
+
+    // the level of the wet cells of an outflow side that is no open edge (F 50 2/3; sflow_eta::depth_update after the
+    // step): the fields of the output as those of the CPU. The step itself takes the water column it kept
+    // (sflow_momentum_SI::si_restore), on the CPU as on the device
+    if(p->F50==2 || p->F50==3)
+    {
+        double wsfout = p->phimean;
+
+        if(p->F62>-1.0e20)
+        {
+            if(p->F64==0)
+            wsfout = p->F62;
+
+            if(p->F64>0)
+            {
+            const double f = p->count<p->F64 ? 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5 : 1.0;
+            wsfout = f*p->F62 + (1.0-f)*p->F60;
+            }
+        }
+
+        for(int n=0; n<p->gcslout_count; ++n)
+        {
+        i = p->gcslout[n][0];
+        j = p->gcslout[n][1];
+        const int cs = p->gcslout[n][3];
+
+            if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
+            continue;
+
+            if(p->wet[IJ]==1)
+            {
+            b->eta(i,j) = wsfout - p->wd;
+            b->WL(i,j) = MAX(b->eta(i,j) + b->depth(i,j), 0.0);
+            }
+        }
+
+    pgc->gcsl_start4(p,b->eta,50 + p->F50);
+    pgc->gcsl_start4(p,b->WL,50 + p->F50);
     }
 
     device_pulled = p->count;

@@ -393,6 +393,83 @@ SFL_INL void sis_solid_ghost(const sfl_par P, int j, int i, const device sfr *gl
     }
 }
 
+//  the numerical beach at the end of the step (sflow_momentum_SI::relax with iowave::eta_relax, um_relax, vm_relax;
+//  B 99 1/2, still water): the level of a wet cell, the velocities and the momenta times the weight of the cell (1
+//  outside the zones); the depth not below zero; duh, dvh the change of the momenta (for the faces); deta, the change
+//  of the level over the step (the fourth-order operators: eta^n - eta^{n-1}, ho_begin), gets that of the level
+SFL_INL void sis_relax(const sfl_par P, int j, int i, const device sfr *nb, device sfr *eta, device sfr *el,
+                       const device sfr *dep, const device sfl_u8 *wet, device sfr *uh, device sfr *vh,
+                       device sfr *U, device sfr *V, device sfr *duh, device sfr *dvh, const device sfl_u8 *fl,
+                       device sfr *deta)
+{
+    const int q = sfl_q(i,j,P.nj);
+    const sfr w = nb[q];
+
+    if(int(fl[q])==0)
+    {
+        duh[q] = 0.0f;
+        dvh[q] = 0.0f;
+        return;
+    }
+
+    const sfr e0 = eta[q], l0 = el[q];
+
+    if(int(wet[q])==1)
+    {
+        eta[q] = w*eta[q];
+        el[q] = w*el[q];
+    }
+
+    //  WL = max(eta + d, 0), eta = WL - d (in one number: as the CPU, in two: the clamp only)
+    const sfr h = (eta[q] + dep[q]) + el[q];
+
+    if((P.mode&2)==0)
+    eta[q] = sfl_max(h,0.0f) - dep[q];
+    else
+    if(h<0.0f)
+    {
+        eta[q] = -dep[q];
+        el[q] = 0.0f;
+    }
+
+    deta[q] = deta[q] + ((eta[q] - e0) + (el[q] - l0));
+
+    const sfr u0 = uh[q], v0 = vh[q];
+
+    U[q] = w*U[q];
+    V[q] = w*V[q];
+    uh[q] = w*u0;
+    vh[q] = w*v0;
+    duh[q] = uh[q] - u0;
+    dvh[q] = vh[q] - v0;
+}
+
+//  the face discharges follow the change of the momenta of the two cells (relax)
+SFL_INL void sis_xrelax(const sfl_par P, int j, int i, const device sfr *hx, const device sfr *duh, device sfr *qx)
+{
+    const int q = sfl_q(i,j,P.nj);
+
+    if(i<P.nx-1 && hx[q]>0.0f)
+    qx[q] = qx[q] + 0.5f*(duh[q] + duh[q+P.nj]);
+}
+
+SFL_INL void sis_yrelax(const sfl_par P, int j, int i, const device sfr *hy, const device sfr *dvh, device sfr *qy)
+{
+    const int q = sfl_q(i,j,P.nj);
+
+    if(j<P.ny-1 && hy[q]>0.0f)
+    qy[q] = qy[q] + 0.5f*(dvh[q] + dvh[q+1]);
+}
+
+//  the same for the non-hydrostatic pressure (iowave::wm_relax, pm_relax): W H and P times the weight
+SFL_INL void nhs_relax(const sfl_par P, int j, int i, const device sfr *nb, device sfr *wh, device sfr *p)
+{
+    const int q = sfl_q(i,j,P.nj);
+
+    wh[q] = nb[q]*wh[q];
+    p[q] = nb[q]*p[q];
+}
+
 //  advective fluxes of UH and VH through an x-face: the BCG face values upwind of the discharge at t^{n+1/2}
 SFL_INL void sis_xflux(const sfl_par P, int j, int gi,
                        const device sfr *eta, const device sfr *el, const device sfr *dep, const device sfl_u8 *bca,
@@ -2093,7 +2170,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     SIK_WDROWS, SIK_WDUPD, SIK_WDSEED, SIK_WDREACH, SIK_WDCOUNT,
                     NHK_PRE, NHK_PHI, NHK_XCOEF, NHK_YCOEF, NHK_MAT, NHK_RHS, NHK_LAP, NHK_XFACE, NHK_YFACE,
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
-                    NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_N};
+                    NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -2167,6 +2244,10 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(NHK_FIN,nhs_fin(P,x,y,b[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9])) \
     SFL_SI_LOOP(SIK_CLIFF,sis_cliff(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],b[6],b[7])) \
     SFL_SI_LOOP(SIK_SGHOST,sis_solid_ghost(P,x,y,f[0],f[1],f[2])) \
+    SFL_SI_LOOP(SIK_RELAX,sis_relax(P,x,y,f[0],f[1],f[2],f[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],b[11],f[12])) \
+    SFL_SI_LOOP(SIK_XRELAX,sis_xrelax(P,x,y,f[0],f[1],f[2])) \
+    SFL_SI_LOOP(SIK_YRELAX,sis_yrelax(P,x,y,f[0],f[1],f[2])) \
+    SFL_SI_LOOP(NHK_RELAX,nhs_relax(P,x,y,f[0],f[1],f[2])) \
 }
 
 namespace sfk32 { SFL_HOST_LOOPS_SI SFL_HOST_LOOPS }

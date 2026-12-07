@@ -423,6 +423,7 @@ private:
 public:
     // SFLOW on a device (A 270)
     std::string device_unsupported(lexer*) override final;
+    bool device_beach(lexer*) override final;
     void device_background(lexer*) override final;
     bool device_edge_level(lexer*,int,int,int,double&) override final;
 private:

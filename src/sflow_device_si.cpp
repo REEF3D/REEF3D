@@ -627,6 +627,16 @@ void sflow_device::si_step(lexer *p)
     if(nh)
     {const int a[10]={Wn,NHA_WHP,NHA_CC,NHA_P,SIA_WLQ,NHA_PHI,NHA_WH,En,Ln,SFA_DEP}; launch(NHK_FIN,a,10,ny,nx);}
 
+    //  the numerical beach (B 99 1/2: relax, once per step); the face discharges follow the change of the momenta
+    if(beach)
+    {
+        {const int a[13]={SIA_NB,En,Ln,SFA_DEP,Wn,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_UH2,SFA_VH2,SFA_FL,SFA_EL2}; launch(SIK_RELAX,a,13,ny,nx);}
+        {const int a[3]={SIA_HX,SFA_UH2,SIA_QX}; launch(SIK_XRELAX,a,3,ny,nx);}
+        {const int a[3]={SIA_HY,SFA_VH2,SIA_QY}; launch(SIK_YRELAX,a,3,ny,nx);}
+        if(nh)
+        {const int a[3]={SIA_NB,NHA_WH,NHA_P}; launch(NHK_RELAX,a,3,ny,nx);}
+    }
+
     //  the wetting and drying sweep at the end of the step (sflow_f: sflow_eta::depth_update), flags only: the
     //  scheme keeps the water of a cell that dries (si_restore).  The flags of the sweep are in the array of the
     //  start of the step again, the ones before it in the other (pull: the film and the diagnostics of the output).

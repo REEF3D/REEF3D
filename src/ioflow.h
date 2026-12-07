@@ -99,6 +99,8 @@ public:
     // cells of an open edge (1: x-, 2: x+, 3: y-, 4: y+) hold over the step behind cell (i,j), false: the level of
     // the cell
     virtual std::string device_unsupported(lexer*) {return "";}
+    // the numerical beach of SFLOW applies (sflow_momentum_SI::relax with eta_relax, um_relax ...): the device relaxes
+    virtual bool device_beach(lexer*) {return false;}
     virtual void device_background(lexer*) {}
     virtual bool device_edge_level(lexer*,int,int,int,double&) {return false;}
     // B 95: relaxation targets at the time of the stage output, relaxation factor for the step (iowave only)

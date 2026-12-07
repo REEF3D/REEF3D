@@ -899,6 +899,43 @@ kernel void k_sis_solid_ghost(constant sfl_par &P [[buffer(0)]],
     sis_solid_ghost(P,int(g.x),int(g.y),gl,U,V);
 }
 
+kernel void k_sis_relax(constant sfl_par &P [[buffer(0)]],
+                  const device float *nb [[buffer(1)]], device float *eta [[buffer(2)]],
+                  device float *el [[buffer(3)]], const device float *dep [[buffer(4)]],
+                  const device uchar *wet [[buffer(5)]], device float *uh [[buffer(6)]],
+                  device float *vh [[buffer(7)]], device float *U [[buffer(8)]],
+                  device float *V [[buffer(9)]], device float *duh [[buffer(10)]],
+                  device float *dvh [[buffer(11)]], const device uchar *fl [[buffer(12)]],
+                  device float *deta [[buffer(13)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_relax(P,int(g.x),int(g.y),nb,eta,el,dep,wet,uh,vh,U,V,duh,dvh,fl,deta);
+}
+
+kernel void k_sis_xrelax(constant sfl_par &P [[buffer(0)]],
+                  const device float *hx [[buffer(1)]], const device float *duh [[buffer(2)]],
+                  device float *qx [[buffer(3)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_xrelax(P,int(g.x),int(g.y),hx,duh,qx);
+}
+
+kernel void k_sis_yrelax(constant sfl_par &P [[buffer(0)]],
+                  const device float *hy [[buffer(1)]], const device float *dvh [[buffer(2)]],
+                  device float *qy [[buffer(3)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_yrelax(P,int(g.x),int(g.y),hy,dvh,qy);
+}
+
+kernel void k_nhs_relax(constant sfl_par &P [[buffer(0)]],
+                  const device float *nb [[buffer(1)]], device float *wh [[buffer(2)]],
+                  device float *p [[buffer(3)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    nhs_relax(P,int(g.x),int(g.y),nb,wh,p);
+}
+
 )MSL";
 
     //  in the order of sfl_kernel and sfl_si_kernel
@@ -912,7 +949,7 @@ kernel void k_sis_solid_ghost(constant sfl_par &P [[buffer(0)]],
                                  "k_sis_wd_reach","k_sis_wd_count","k_nhs_pre","k_nhs_phi","k_nhs_xcoef","k_nhs_ycoef","k_nhs_mat",
                                  "k_nhs_rhs","k_nhs_lap","k_nhs_xface","k_nhs_yface","k_nhs_rows","k_nhs_res","k_nhs_pre_b","k_nhs_pre_r",
                                  "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
-                                 "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost"};
+                                 "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
     typedef void* obj;                 // id
