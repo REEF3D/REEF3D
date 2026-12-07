@@ -51,7 +51,7 @@ void sflow_device::launch(int k,const int *a,int na,int gx,int gy)
     L.gx=gx;
     L.gy=gy;
     for(int n=0;n<na;++n) L.a[n]=a[n];
-    be->launch(P,L,off.data());
+    counted_launch(L);
 }
 
 //  array k of level l of the eta solve: 0, 1 couplings, 2 reaction, 3 diagonal, 4 solution, 5 right-hand side
@@ -300,6 +300,7 @@ bool sflow_device::si_cg(double &rr0)
     double t0=si_now();
     bool good=be->sync(fail);
     twait+=si_now()-t0;
+    ++nsync;
 
     const double rr=get(SIA_SC,1);
 
@@ -328,6 +329,7 @@ bool sflow_device::si_cg(double &rr0)
             t0=si_now();
             good=be->sync(fail);
             twait+=si_now()-t0;
+            ++nsync;
 
             rel=sqrt(get(SIA_SC,1)/rr0);
             if(!good || !(rel>stol))
@@ -674,6 +676,7 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
             double t0=si_now();
             bool good=be->sync(fail);
             twait+=si_now()-t0;
+            ++nsync;
 
             long change=(long)(get(SIA_SC,6) + 0.5);
             sdry=(long)(get(SIA_SC,7) + 0.5);
@@ -693,6 +696,7 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
                 t0=si_now();
                 good=be->sync(fail);
                 twait+=si_now()-t0;
+                ++nsync;
 
                 const double now=get(SIA_SC,8);
                 if(now==left)
@@ -766,6 +770,7 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
     const double t0=si_now();
     const bool good=be->sync(fail);
     twait+=si_now()-t0;
+    ++nsync;
 
     double sg=0.0, cp=0.0, hm=0.0, um=0.0, vm=0.0, bad=0.0, vol=0.0;
     const long nr=(long)nx*nb;

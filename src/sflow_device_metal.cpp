@@ -978,19 +978,8 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
 
 )MSL";
 
-    //  in the order of sfl_kernel and sfl_si_kernel
-    const char *ps_names[SIK_N]={"k_xface","k_yface","k_limit","k_eta","k_wetdry_a","k_wetdry_b","k_mom",
-                                 "k_edge_x","k_edge_y","k_reduce","k_dry",
-                                 "k_sis_xface_a","k_sis_yface_a","k_sis_cell_a","k_sis_xflux","k_sis_yflux","k_sis_pred","k_sis_xasm",
-                                 "k_sis_yasm","k_sis_rhs","k_sis_xqnew","k_sis_yqnew","k_sis_eta","k_sis_xmom","k_sis_ymom","k_sis_reduce",
-                                 "k_sil_diag","k_sil_coarsen","k_sil_smooth0","k_sil_smooth","k_sil_resrest","k_sil_prolong",
-                                 "k_sil_ap","k_sil_dot","k_sil_dot2","k_sil_sum1","k_sil_sum2","k_sil_xr","k_sil_pupd","k_sis_accel",
-                                 "k_sis_stage_vel","k_sis_xflux_rk","k_sis_yflux_rk","k_sis_wd_rows","k_sis_wd_update","k_sis_wd_seed",
-                                 "k_sis_wd_reach","k_sis_wd_count","k_nhs_pre","k_nhs_phi","k_nhs_xcoef","k_nhs_ycoef","k_nhs_mat",
-                                 "k_nhs_rhs","k_nhs_lap","k_nhs_xface","k_nhs_yface","k_nhs_rows","k_nhs_res","k_nhs_pre_b","k_nhs_pre_r",
-                                 "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
-                                 "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
-                                 "k_sis_dset","k_sis_djac","k_sis_dfin"};
+    //  in the order of sfl_kernel and sfl_si_kernel (sflow_device_si_kernels.h)
+    const char *const *ps_names=sfl_kernel_names;
 
     //  ------------------------------------------- Objective-C runtime, by hand
     typedef void* obj;                 // id

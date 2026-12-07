@@ -445,6 +445,13 @@ void sflow_f::device_end(lexer *p)
     // what the output cost the main thread (the device waits meanwhile)
     cout<<"SFLOW device: fields to the host "<<dev_out.pulls<<" times, "<<setprecision(4)<<dev_out.pull<<" s; printer of the free surface "
         <<dev_out.fsf<<" s, of the bed "<<dev_out.bed<<" s"<<endl;
+
+    // the launches the host queued and the times it waited for the device
+    const double st = double(std::max(p->count,1));
+    cout<<"SFLOW device: "<<pdev->launches()<<" launches ("<<setprecision(4)<<double(pdev->launches())/st<<" per step), queued in "
+        <<pdev->launch_time()<<" s on the host; "<<pdev->syncs()<<" waits ("<<double(pdev->syncs())/st<<" per step)"<<endl;
+
+    cout<<pdev->profile(p->count);
 }
 
 // Open edges (B 520 methods 3-6: Riemann, Flather, clamped level and discharge, with the backgrounds B 510): the

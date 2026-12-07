@@ -236,6 +236,12 @@ public:
     //  seconds: the device busy, the host waiting in timestep() and pull()
     double busy_time() const;
     double wait_time() const {return twait;}
+    //  the launches and waits of the run; REEF3D_SFLOW_DEVICE_PROFILE=1: each launch waited for, the time of each kernel
+    //  (Metal: on the GPU) - the table of the kernels by their time
+    long launches() const {return nlaunch;}
+    long syncs() const {return nsync;}
+    double launch_time() const {return tlaunch;}
+    std::string profile(int steps) const;
     long memory_bytes() const {return bytes;}
 
     //  The semi-implicit step (A 210 11/12/13; sflow_device_si.cpp).  semi_implicit(): the device runs it.  Before a step,
@@ -332,6 +338,12 @@ private:
     std::string fail;
 
     bool nh=false;           // the non-hydrostatic pressure (A 220 2/3)
+    bool prof=false;         // REEF3D_SFLOW_DEVICE_PROFILE
+    std::vector<double> ktime;
+    std::vector<long> kcnt;
+    double tlaunch=0.0;
+    long nlaunch=0, nsync=0;
+    void counted_launch(const sfl_launch&);
     bool idiff=false;        // the implicit horizontal diffusion (A 212 2, sflow_idiff)
     int dsweeps(lexer*,double);   // ... the Jacobi sweeps of a stage with the weight 1 - a of the stage
     void diffusion(lexer*,int,int,int,int,int);   // ... of the stage momenta UHs, VHs into SIA_UHD, SIA_VHD (eta, el, wet of t^n)

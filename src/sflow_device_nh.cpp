@@ -204,6 +204,7 @@ bool sflow_device::nh_wait(double *sc,int n,int at)
     const double t0=nh_now();
     const bool good=be->sync(fail);
     twait+=nh_now()-t0;
+    ++nsync;
 
     if(good && sc!=nullptr)
     for(int k=0;k<n;++k)

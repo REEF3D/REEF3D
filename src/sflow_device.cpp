@@ -287,6 +287,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     si=(p->A226==1);
     nh=si && (p->A220==2 || p->A220==3);
     idiff=si && p->A212==2;
+    prof=getenv("REEF3D_SFLOW_DEVICE_PROFILE")!=nullptr;
+    ktime.assign(SIK_N,0.0);
+    kcnt.assign(SIK_N,0);
     if(const char *e=getenv("REEF3D_SFLOW_DEVICE_NHM"))
     nhm=std::max(atoi(e),2);
 
@@ -566,7 +569,63 @@ void sflow_device::launch(int k,const int *a,int na)
     L.na=na;
     L.gx=L.gy=0;
     for(int n=0;n<na;++n) L.a[n]=a[n];
+    counted_launch(L);
+}
+
+//  a launch, counted with the time the host takes to queue it; with the profile each waited for and timed
+void sflow_device::counted_launch(const sfl_launch &L)
+{
+    const double t0=now();
+
+    if(prof)
+    {
+        const double g0=be->busy();
+        std::string e;
+        be->launch(P,L,off.data());
+        be->sync(e);
+        const double g1=be->busy();
+        ktime[L.k]+=(g1>0.0) ? g1-g0 : now()-t0;
+        ++kcnt[L.k];
+    }
+
+    else
     be->launch(P,L,off.data());
+
+    tlaunch+=now()-t0;
+    ++nlaunch;
+}
+
+std::string sflow_device::profile(int steps) const
+{
+    if(!prof)
+    return "";
+
+    std::vector<int> o;
+    double tot=0.0;
+    for(int k=0;k<SIK_N;++k)
+    if(kcnt[k]>0)
+    {
+        o.push_back(k);
+        tot+=ktime[k];
+    }
+
+    std::sort(o.begin(),o.end(),[&](int a,int b){return ktime[a]>ktime[b];});
+
+    char line[200];
+    std::string s="SFLOW device profile (REEF3D_SFLOW_DEVICE_PROFILE): kernels by time, "+std::string(be->busy()>0.0 ? "on the device" : "on the host")+"\n";
+    snprintf(line,sizeof(line),"  %-22s %10s %10s %10s %7s\n","kernel","launches","per step","ms/step","share");
+    s+=line;
+
+    for(int k : o)
+    {
+        snprintf(line,sizeof(line),"  %-22s %10ld %10.1f %10.3f %6.1f%%\n",sfl_kernel_names[k],kcnt[k],double(kcnt[k])/std::max(steps,1),
+                 1.0e3*ktime[k]/std::max(steps,1),100.0*ktime[k]/std::max(tot,1.0e-30));
+        s+=line;
+    }
+
+    snprintf(line,sizeof(line),"  %-22s %10ld %10.1f %10.3f\n","all",nlaunch,double(nlaunch)/std::max(steps,1),1.0e3*tot/std::max(steps,1));
+    s+=line;
+    return s;
 }
 
 //  ghost cells of level lv; pass (sfl_edge_x): 0 all, 1 the level of the open edges, 2 the rest
@@ -708,6 +767,7 @@ bool sflow_device::timestep(lexer *p,ghostcell *pgc)
     const double t0=now();
     const bool good=be->sync(fail);
     twait+=now()-t0;
+    ++nsync;
 
     double sg=0.0, um=0.0, vm=0.0, bad=0.0;
     const long nr=(long)nx*nb;
@@ -748,6 +808,7 @@ void sflow_device::pull(lexer *p,fdm2D *b,bool pre)
     const double t0=now();
     be->sync(fail);
     twait+=now()-t0;
+    ++nsync;
 
     if(bits==32)
     pull_range<float>(p,b,0,nx-1,0,ny-1,pre);
@@ -763,6 +824,7 @@ void sflow_device::pull_box(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1,bool p
     const double t0=now();
     be->sync(fail);
     twait+=now()-t0;
+    ++nsync;
 
     if(bits==32)
     pull_range<float>(p,b,std::max(i0,0),std::min(i1,nx-1),std::max(j0,0),std::min(j1,ny-1),pre && si);
