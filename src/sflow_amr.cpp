@@ -353,9 +353,9 @@ void sflow_amr::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     // hierarchy: rank boxes, tiles, level-0 flags, no-refinement cells
     setup(p,pgc);
 
-    // fine bed of the refined levels (G 60 1)
-    if(p->G60==1)
-    fbed_read(p);
+    // fine bed of the refined levels (G 60 1: amr-bed.dat, 2: the geometry of the grid file)
+    if(p->G60==1 || p->G60==2)
+    fbed_read(p,pgc);
 
     // bed and still water depth in the level-0 halo (the fine bed is prolonged from it)
     pgc->gcslparax(p,b->bed,4);

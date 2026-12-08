@@ -1,0 +1,20 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 40,
+ "files": [
+  "geo.dat"
+ ],
+ "description": "SFLOW explicit lake at rest (2 x 1 m, 0.04 m cells, still water 1 m) with a patch of two levels (0.01 m) and the fine bed from the geometry of the grid file (G 60 2): LeVeque's bump in geo.dat (G 10 1) and a cone S 43 (r 0.15 m, 0.9 m high, S 19 0.005: 2000 triangles) beside it. The samples are the vertical rays at the cell centres of the finest level (the cone) over the geodat bed bilinear between the level-0 cells (the bump); level 0 takes their means after A 209 (default 1), the patches the parent bed plus their deviation: the finest level carries the cone as a uniform 0.01 m grid does, and the lake stays at rest.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr"
+ ],
+ "covers": [
+  "sflow_amr::fbed_geometry: rays against the solids of the grid file, geodat bilinear",
+  "sflow_amr::fbed_level0 with G 60 2"
+ ],
+ "architect": "Hans Bihs"
+}
