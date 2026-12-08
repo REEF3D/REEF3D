@@ -62,6 +62,7 @@ Author: Hans Bihs
 #include"density_vof.h"
 #include"density_rheo.h"
 #include"rheology_cfd_wall.h"
+#include<algorithm>
 
 // loop over the cells of velocity component c (0 u, 1 v, 2 w); cpor is the porosity factor CPOR1/2/3
 #define MOMRK_LOOP(c, ...) \
@@ -452,8 +453,7 @@ void momentum_rk::amr_twoproj_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *
     {
         if(pgod!=nullptr)
         {
-            const size_t nn = size_t(p->imax)*p->jmax*p->kmax;
-            std::copy(a->phi.V, a->phi.V + nn, frk1->V);
+            std::copy(a->phi.begin(), a->phi.end() , frk1->data());
 
             pgod->consistent_set(nullptr,0.5*p->dt);
         }
@@ -585,10 +585,9 @@ void momentum_rk::amr_step_begin(lexer *p, fdm *a, ghostcell *pgc)
     // one step: u(n) with its ghost cells as the input of the stage
     if(stages==1)
     {
-    const size_t nn = size_t(p->imax)*p->jmax*p->kmax;
-    std::copy(a->u.V, a->u.V + nn, urk1.V);
-    std::copy(a->v.V, a->v.V + nn, vrk1.V);
-    std::copy(a->w.V, a->w.V + nn, wrk1.V);
+    std::copy(a->u.begin(), a->u.end(), urk1.begin());
+    std::copy(a->v.begin(), a->v.end(), vrk1.begin());
+    std::copy(a->w.begin(), a->w.end(), wrk1.begin());
     }
 
     if(stages==3 || twoproj)
@@ -614,7 +613,7 @@ void momentum_rk::amr_ls_transport(lexer *p, fdm *a, ghostcell *pgc, int s)
     // from it
     if(keepold)
     {
-    std::copy(a->phi.V, a->phi.V + size_t(p->imax)*p->jmax*p->kmax, frk1->V);
+    std::copy(a->phi.begin(), a->phi.end(), frk1->data());
     phiold_valid = 1.0;
     }
 
@@ -695,9 +694,9 @@ void momentum_rk::amr_forcing(lexer *p, fdm *a, ghostcell *pgc, sixdof *p6dof, i
 // CPM on the mesh refinement
 void momentum_rk::amr_solid_forcing(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w, double alpha)
 {
-    std::fill(fx.V, fx.V + p->imax*p->jmax*p->kmax, 0.0);
-    std::fill(fy.V, fy.V + p->imax*p->jmax*p->kmax, 0.0);
-    std::fill(fz.V, fz.V + p->imax*p->jmax*p->kmax, 0.0);
+    std::ranges::fill(fx, 0.0);
+    std::ranges::fill(fy, 0.0);
+    std::ranges::fill(fz, 0.0);
 
     pgc->solid_forcing(p,a,alpha,u,v,w,fx,fy,fz);
 
@@ -783,7 +782,7 @@ void momentum_rk::ls_rk_begin(lexer *p, fdm *a)
     // of the mesh refinement start here and do not pass amr_ls_transport)
     if(keepold)
     {
-    std::copy(a->phi.V, a->phi.V + size_t(p->imax)*p->jmax*p->kmax, frk1->V);
+    std::copy(a->phi.begin(), a->phi.end(), frk1->data());
     phiold_valid = 1.0;
     }
 
@@ -1295,7 +1294,7 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     // does not remove it, and it grows with the distance the interface moves in a step (N 47). Without
     // it (the first step, a new patch of the mesh refinement) the current level set.
     const bool pold = (pgold && phiold_valid>0.5);
-    auto pswap = [&](){ if(pold) std::swap(a->phi.V,frk1->V); };
+    auto pswap = [&](){ if(pold) a->phi.swap_storage(*frk1); };
 
     if(c==0)
     {
@@ -1395,7 +1394,7 @@ void momentum_rk::convection_start(lexer *p, fdm *a, int c, field &f, field &U, 
     if(ppic!=nullptr && ppic->flip())
     {
         field &F = FGH(a,c);
-        csave.assign(F.V, F.V + size_t(p->imax)*p->jmax*p->kmax);
+        csave.assign(F.begin(), F.end());
         pconvec->start(p,a,f,c+1,U,V,W);
         ppic->mask_convection(p,a,c,csave.data(),F);
         return;

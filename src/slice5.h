@@ -28,8 +28,8 @@ Author: Hans Bihs
 class slice5 final : public slice
 {
 public:
-	slice5(lexer *p) : slice(p) {};
-	virtual ~slice5() = default;
+    explicit slice5(lexer *p, bool allocate=true) : slice(p,allocate) {}
+	~slice5() override;
 };
 
 #endif

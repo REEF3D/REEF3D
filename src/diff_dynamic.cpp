@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"field4.h"
+#include<algorithm>
 
 diff_dynamic::diff_dynamic(lexer *p) : mode(p->D24>0 ? p->D24 : 0), mu(nullptr), zero(nullptr), size(0)
 {
@@ -48,8 +49,11 @@ void diff_dynamic::update(lexer *p, fdm *a)
 
     // every cell of the arrays, ghost and solid cells included: rho and nu are set there by the
     // fluid update and its ghost-cell update
-    for(int n=0; n<size; ++n)
-    mu->V[n] = a->ro.V[n]*(a->visc.V[n] + a->eddyv.V[n]);
+    std::transform(a->visc.begin(), a->visc.end(), a->eddyv.begin(), mu->begin(),
+                   [](double nu, double nut){return nu + nut;});
+    std::transform(mu->begin(), mu->end(), a->ro.begin(), mu->begin(),
+                   [](double m, double r){return r*m;});
+
 }
 
 field& diff_dynamic::visc(fdm *a)

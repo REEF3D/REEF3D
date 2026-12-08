@@ -119,13 +119,8 @@ bool suspended_IM1::closed(lexer *p, fdm *a, int ii, int jj, int kk)
 // stayed in the water while the bed received it (Exner, CPM hybrid Q 58 3 and 4), and sediment was made.
 void suspended_IM1::fill_facevel(lexer *p, fdm *a)
 {
-    const long long N = (long long)p->imax*p->jmax*p->kmax;
-    
-    for(long long m=0;m<N;++m)
-    {
-        uvel.V[m] = a->u.V[m];
-        vvel.V[m] = a->v.V[m];
-    }
+    std::copy(a->u.begin(), a->u.end(), uvel.begin());
+    std::copy(a->v.begin(), a->v.end(), vvel.begin());
     
     LOOP
     {

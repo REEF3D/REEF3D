@@ -552,10 +552,10 @@ void sflow_device::push(lexer *p,fdm2D *b)
     //  the slices and the device arrays share the layout (unsupported() checks it): the halo comes along
     for(long q=0;q<N;++q)
     {
-        const double d=b->depth.V[q];
+        const double d=b->depth.data()[q];
         set(SFA_DEP,q,d);
         const double dd=get(SFA_DEP,q);
-        double eta=b->eta.V[q];
+        double eta=b->eta.data()[q];
 
         //  a dry cell holds the film above its bed: exact with the depth as the device holds it
         if(p->wet[q]==0)
@@ -564,16 +564,16 @@ void sflow_device::push(lexer *p,fdm2D *b)
         set(SFA_ETA0,q,eta);
         set(SFA_EL0,q,two ? eta - get(SFA_ETA0,q) : 0.0);
 
-        set(SFA_UH0,q,b->UH.V[q]);
-        set(SFA_VH0,q,b->VH.V[q]);
-        set(SFA_U,q,b->U.V[q]);
-        set(SFA_V,q,b->V.V[q]);
+        set(SFA_UH0,q,b->UH.data()[q]);
+        set(SFA_VH0,q,b->VH.data()[q]);
+        set(SFA_U,q,b->U.data()[q]);
+        set(SFA_V,q,b->V.data()[q]);
 
         //  g n^2, n = ks^(1/6)/20 (sflow_rough_manning)
-        const double mn=pow(std::max(b->ks.V[q],0.0),1.0/6.0)/20.0;
+        const double mn=pow(std::max(b->ks.data()[q],0.0),1.0/6.0)/20.0;
         set(SFA_KS2,q,g*mn*mn);
 
-        set(SFA_FC,q,P.cor!=0 ? b->met->Fc.V[q] : 0.0);
+        set(SFA_FC,q,P.cor!=0 ? b->met->Fc.data()[q] : 0.0);
     }
 
     //  open edges: the ghost cells as the host holds them, the level of the cell at the edge
@@ -581,7 +581,7 @@ void sflow_device::push(lexer *p,fdm2D *b)
     for(int n=0;n<edge_cells(side);++n)
     {
         const long qg=edge_q(side,n) + (side==1 ? -nj : side==2 ? nj : side==3 ? -1 : 1);
-        edge_set(side,n,false,0.0,b->U.V[qg],b->V.V[qg]);
+        edge_set(side,n,false,0.0,b->U.data()[qg],b->V.data()[qg]);
     }
 
     for(int i=0;i<nx;++i)
@@ -883,9 +883,9 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
     const R *dUH=(const R*)(base+off[SFA_UH0]), *dVH=(const R*)(base+off[SFA_VH0]);
     const R *dU=(const R*)(base+off[SFA_U]), *dV=(const R*)(base+off[SFA_V]);
     const R *dWH=nh ? (const R*)(base+off[NHA_WH]) : nullptr, *dP=nh ? (const R*)(base+off[NHA_P]) : nullptr;
-    const double *depth=b->depth.V;
-    double *beta=b->eta.V, *bWL=b->WL.V, *bhp=b->hp.V, *bUH=b->UH.V, *bVH=b->VH.V, *bWH=b->WH.V;
-    double *bU=b->U.V, *bV=b->V.V, *bW=b->W.V;
+    const double *depth=b->depth.data();
+    double *beta=b->eta.data(), *bWL=b->WL.data(), *bhp=b->hp.data(), *bUH=b->UH.data(), *bVH=b->VH.data(), *bWH=b->WH.data();
+    double *bU=b->U.data(), *bV=b->V.data(), *bW=b->W.data();
     const double lim=P.wdc + P.eps;
     const bool sifin=(si && !pre), sipre=(si && pre);
 
@@ -934,7 +934,7 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
 
             //  non-hydrostatic pressure (A 220 2/3): p = W 1 P, zero in the hydrostatic cells
             if(nh)
-            b->press.V[q]=p->W1*double(dP[q]);
+            b->press.data()[q]=p->W1*double(dP[q]);
 
             if(!pre)
             p->wet_n[q]=p->wet[q];

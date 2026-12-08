@@ -57,6 +57,7 @@ Author: Hans Bihs
 #include"ioflow_void.h"
 #include"patchBC_void.h"
 #include"ioflow_amr_block.h"
+#include<algorithm>
 #include<cmath>
 #include<mpi.h>
 #include<iomanip>
@@ -363,7 +364,7 @@ void sflow_amr::ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // shoreline: restricted water surface of the covered level-0 cells
     sfs0 = new slice4(p);
-    std::fill(sfs0->V,sfs0->V+(size_t)p->imax*p->jmax,NAN);
+    std::ranges::fill(*sfs0,NAN);
 
     // multi-block grid: blocks 1.. as level-0 patches, their initial state, the fill plans
     if(p->geo_mb>0)
@@ -1755,7 +1756,7 @@ void sflow_amr::cache_stage(int s)
 double *sflow_amr::sfc_of(int g)
 {
     if(g<0)
-    return sfs0->V;
+    return sfs0->data();
     return SP(g)->sfc.data();
 }
 
@@ -1777,7 +1778,7 @@ void sflow_amr::sfc_stage(int l)
     };
 
     if(l==0)
-    shift(p0,b0,sfs0->V);
+    shift(p0,b0,sfs0->data());
 
     for(int n : lev[l])
     shift(SP(n)->pp,SP(n)->b,SP(n)->sfc.data());
@@ -1787,7 +1788,7 @@ void sflow_amr::sfc_stage(int l)
 void sflow_amr::sfc_reset(int l)
 {
     if(l==0)
-    std::fill(sfs0->V,sfs0->V+(size_t)p0->imax*p0->jmax,NAN);
+    std::ranges::fill(*sfs0,NAN);
 
     for(int n : lev[l])
     std::fill(SP(n)->sfc.begin(),SP(n)->sfc.end(),NAN);
@@ -2160,9 +2161,9 @@ void sflow_amr::eval_fill(const reefamr_fill &f, double *v)
             gh G = grid(f.g);
             S.g = f.g;
             S.imin = G.q->imin; S.jmin = G.q->jmin; S.jmax = G.q->jmax;
-            S.WL = sWL[f.g+1]->V; S.UH = sUH[f.g+1]->V; S.VH = sVH[f.g+1]->V; S.WH = sWH[f.g+1]->V;
-            S.eta = G.b->eta.V; S.U = G.b->U.V; S.V = G.b->V.V; S.W = G.b->W.V;
-            S.UA = G.b->UA.V; S.VA = G.b->VA.V; S.MX = G.b->MX.V; S.MY = G.b->MY.V;
+            S.WL = sWL[f.g+1]->data(); S.UH = sUH[f.g+1]->data(); S.VH = sVH[f.g+1]->data(); S.WH = sWH[f.g+1]->data();
+            S.eta = G.b->eta.data(); S.U = G.b->U.data(); S.V = G.b->V.data(); S.W = G.b->W.data();
+            S.UA = G.b->UA.data(); S.VA = G.b->VA.data(); S.MX = G.b->MX.data(); S.MY = G.b->MY.data();
             S.wet = G.q->wet; S.deep = G.q->deep;
             S.sfc = sfc_of(f.g);
         }
@@ -2210,9 +2211,9 @@ void sflow_amr::store_fill(sflow_amr_patch *c, int n, int ii, int jj, const doub
         fdm2D *b = c->b;
         D.g = n;
         D.imin = pp->imin; D.jmin = pp->jmin; D.jmax = pp->jmax;
-        D.WL = sWL[n+1]->V; D.UH = sUH[n+1]->V; D.VH = sVH[n+1]->V; D.WH = sWH[n+1]->V;
-        D.eta = b->eta.V; D.U = b->U.V; D.V = b->V.V; D.W = b->W.V; D.hp = b->hp.V;
-        D.UA = b->UA.V; D.VA = b->VA.V; D.MX = b->MX.V; D.MY = b->MY.V;
+        D.WL = sWL[n+1]->data(); D.UH = sUH[n+1]->data(); D.VH = sVH[n+1]->data(); D.WH = sWH[n+1]->data();
+        D.eta = b->eta.data(); D.U = b->U.data(); D.V = b->V.data(); D.W = b->W.data(); D.hp = b->hp.data();
+        D.UA = b->UA.data(); D.VA = b->VA.data(); D.MX = b->MX.data(); D.MY = b->MY.data();
         D.wet = pp->wet; D.deep = pp->deep;
         D.gsf = c->gsf.data(); D.sfcw = c->sfc.data();
     }
@@ -2278,7 +2279,7 @@ void sflow_amr::fill_bulk(sflow_amr_patch &c, int n)
 
     lexer *pp = c.pp;
     fdm2D *b = c.b;
-    double *const dWL = sWL[n+1]->V, *const dUH = sUH[n+1]->V, *const dVH = sVH[n+1]->V, *const dWH = sWH[n+1]->V;
+    double *const dWL = sWL[n+1]->data(), *const dUH = sUH[n+1]->data(), *const dVH = sVH[n+1]->data(), *const dWH = sWH[n+1]->data();
     double *const gsf = c.gsf.data(), *const dsf = c.sfc.data();
 
     for(const sflow_amr_patch::frun &r : c.fcopy)
@@ -2286,30 +2287,28 @@ void sflow_amr::fill_bulk(sflow_amr_patch &c, int n)
         gh G = grid(r.g);
         fdm2D *sb = G.b;
         const int m = r.n;
-        auto cp = [&](double *d, const double *s) { d += r.dq; s += r.sq; for(int k=0; k<m; ++k) d[k] = s[k]; };
-        auto ci = [&](int *d, const int *s) { d += r.dq; s += r.sq; for(int k=0; k<m; ++k) d[k] = s[k]; };
+        auto cp = [&](auto *d, const auto *s) { std::copy_n(s + r.sq, m, d + r.dq); };
 
-        const double *const sw = sWL[r.g+1]->V;
+        const double *const sw = sWL[r.g+1]->data();
         cp(dWL,sw);
-        cp(dUH,sUH[r.g+1]->V);
-        cp(dVH,sVH[r.g+1]->V);
-        cp(b->eta.V,sb->eta.V);
-        cp(b->U.V,sb->U.V);
-        cp(b->V.V,sb->V.V);
-        cp(b->hp.V,sw);
-        ci(pp->wet,G.q->wet);
-        ci(pp->deep,G.q->deep);
-        cp(dWH,sWH[r.g+1]->V);
-        cp(b->W.V,sb->W.V);
+        cp(dUH,sUH[r.g+1]->data());
+        cp(dVH,sVH[r.g+1]->data());
+        cp(b->eta.data(),sb->eta.data());
+        cp(b->U.data(),sb->U.data());
+        cp(b->V.data(),sb->V.data());
+        cp(b->hp.data(),sw);
+        cp(pp->wet,G.q->wet);
+        cp(pp->deep,G.q->deep);
+        cp(dWH,sWH[r.g+1]->data());
+        cp(b->W.data(),sb->W.data());
         if(bous==1)
         {
-        cp(b->UA.V,sb->UA.V);
-        cp(b->VA.V,sb->VA.V);
-        cp(b->MX.V,sb->MX.V);
-        cp(b->MY.V,sb->MY.V);
+        cp(b->UA.data(),sb->UA.data());
+        cp(b->VA.data(),sb->VA.data());
+        cp(b->MX.data(),sb->MX.data());
+        cp(b->MY.data(),sb->MY.data());
         }
-        for(int k=0; k<m; ++k)
-        gsf[r.dq+k] = NAN;
+        std::fill_n(gsf + r.dq, m, NAN);
         cp(dsf,sfc_of(r.g));
     }
 }

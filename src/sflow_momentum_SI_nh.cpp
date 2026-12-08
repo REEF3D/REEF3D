@@ -768,11 +768,11 @@ void sflow_momentum_SI::nh_solve(lexer *p, fdm2D *b, ghostcell *pgc)
     }
     }
 
-    double *E = nE.V, *Pp = nP.V, *Lp = nL.V;
-    const double *XEL = kxEL.V, *XER = kxER.V, *XPL = kxPL.V, *XPR = kxPR.V, *XB = nxB.V, *X1 = kx1.V, *X2 = kx2.V;
-    const double *YEL = kyEL.V, *YER = kyER.V, *YPL = kyPL.V, *YPR = kyPR.V, *YB = nyB.V, *Y1 = ky1.V, *Y2 = ky2.V;
-    const double *Ac = nA.V;
-    double *PW = nPW.V;
+    double *E = nE.data(), *Pp = nP.data(), *Lp = nL.data();
+    const double *XEL = kxEL.data(), *XER = kxER.data(), *XPL = kxPL.data(), *XPR = kxPR.data(), *XB = nxB.data(), *X1 = kx1.data(), *X2 = kx2.data();
+    const double *YEL = kyEL.data(), *YER = kyER.data(), *YPL = kyPL.data(), *YPR = kyPR.data(), *YB = nyB.data(), *Y1 = ky1.data(), *Y2 = ky2.data();
+    const double *Ac = nA.data();
+    double *PW = nPW.data();
 
     // wet pattern of the mass rows (A 243 > 0: Newton iteration on WL = max(eta + d, 0), Casulli 2009), all wet first
     SLICELOOP4
@@ -1096,9 +1096,9 @@ void sflow_momentum_SI::nh_solve(lexer *p, fdm2D *b, ghostcell *pgc)
         // contribution of the face qf between the cells qL and qR (slice indices; x face: qR = qL + J, y face:
         // qR = qL + 1, qf = qL) to the row of the cell on side self_left (true: the left cell)
         const int *FL = p->flagslice4;
-        const double *HXV = Hx.V, *HYV = Hy.V, *AXV = ax.V, *AYV = ay.V;
-        const double *XR = nxR.V, *XL = nxL.V, *YR = nyR.V, *YL = nyL.V;
-        const double *AE = nAE.V, *AP = nAP.V;
+        const double *HXV = Hx.data(), *HYV = Hy.data(), *AXV = ax.data(), *AYV = ay.data();
+        const double *XR = nxR.data(), *XL = nxL.data(), *YR = nyR.data(), *YL = nyL.data();
+        const double *AE = nAE.data(), *AP = nAP.data();
 
         auto face_pre = [&](int dir, int qL, int qR, bool self_left, double dn, double &diag, double &off)
         {
@@ -1169,7 +1169,7 @@ void sflow_momentum_SI::nh_solve(lexer *p, fdm2D *b, ghostcell *pgc)
 
             // h^3 of the cells, computed once per cell (the faces take the mean of their two cells)
             S.h3c.assign((size_t)p->imax*p->jmax,-1.0);
-            const double *WH3 = WLh.V;
+            const double *WH3 = WLh.data();
             auto h3of = [&](int q)
             {
                 double &v = S.h3c[q];
@@ -1182,7 +1182,7 @@ void sflow_momentum_SI::nh_solve(lexer *p, fdm2D *b, ghostcell *pgc)
             // (kept in FX2, FY2, which are free here: the operator writes them before it reads them)
             std::fill(S.FX2.begin(),S.FX2.end(),-1.0);
             std::fill(S.FY2.begin(),S.FY2.end(),-1.0);
-            const double *XBV = nxB.V, *YBV = nyB.V;
+            const double *XBV = nxB.data(), *YBV = nyB.data();
 
             auto rho = [&](int dir, int qL, int qR)
             {
@@ -1280,8 +1280,8 @@ void sflow_momentum_SI::nh_solve(lexer *p, fdm2D *b, ghostcell *pgc)
             const int q = cq[n];
             const double rm = v[2*n], rc = v[2*n+1];
             const bool a = Ac[q]>0.5;
-            E[q]  = nBE.V[q] = a ? rm - tdt*rc : 0.0;
-            Pp[q] = nBP.V[q] = a ? 0.0 : rc;
+            E[q]  = nBE.data()[q] = a ? rm - tdt*rc : 0.0;
+            Pp[q] = nBP.data()[q] = a ? 0.0 : rc;
             }
 
             exchange4(p,pgc,nE);
@@ -1302,7 +1302,7 @@ void sflow_momentum_SI::nh_solve(lexer *p, fdm2D *b, ghostcell *pgc)
             }
 
             S.r1->V[n] = v[2*n] - (E[q] + tdt*dv);
-            nZ.V[q] = 0.0;
+            nZ.data()[q] = 0.0;
             }
 
             S.mg1->vcycle(p,pgc,nZ,M,*S.r1,rebuild);
@@ -1310,7 +1310,7 @@ void sflow_momentum_SI::nh_solve(lexer *p, fdm2D *b, ghostcell *pgc)
             if(Bdisp>0.0)
             {
             for(int n=0; n<N; ++n)
-            S.r2->V[n] = nZ.V[cq[n]];
+            S.r2->V[n] = nZ.data()[cq[n]];
 
             S.mg2->vcycle(p,pgc,nZ,*S.M2,*S.r2,rebuild);
             }
@@ -1321,8 +1321,8 @@ void sflow_momentum_SI::nh_solve(lexer *p, fdm2D *b, ghostcell *pgc)
             for(int n=0; n<N; ++n)
             {
             const int q = cq[n];
-            z[2*n]   = nBE.V[q] + nAE.V[q]*nZ.V[q];
-            z[2*n+1] = nBP.V[q] + nAP.V[q]*nZ.V[q];
+            z[2*n]   = nBE.data()[q] + nAE.data()[q]*nZ.data()[q];
+            z[2*n+1] = nBP.data()[q] + nAP.data()[q]*nZ.data()[q];
             }
         };
 

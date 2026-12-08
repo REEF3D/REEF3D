@@ -209,8 +209,8 @@ void sflow_HLL::divergence(lexer *p, fdm2D *b, slice &f)
     
     const int nj = p->jmax;
     const int *const flag = p->flagslice4, *const wet = p->wet;
-    const double *const Fx = b->Fx.V, *const Fy = b->Fy.V;
-    double *const fv = f.V;
+    const double *const Fx = b->Fx.data(), *const Fy = b->Fy.data();
+    double *const fv = f.data();
     
     for(int ii=0; ii<p->knox; ++ii)
     {
@@ -256,16 +256,16 @@ void sflow_HLL::flux_HLL(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy)
     const double g = fabs(p->W22);
     const bool wb = (p->X10==3 && p->X402==1);
     const bool bq = (p->A220==4);
-    const double *const pbh = b->pbh.V;
+    const double *const pbh = b->pbh.data();
     
     // x-faces
     if(ipol!=2 || p->j_dir==1)
     {
     const int *const flag = p->flagslice1;
-    const double *const Ss = b->Ss.V, *const Sn = b->Sn.V;
-    const double *const Us = b->Us.V, *const Un = b->Un.V;
-    const double *const UHs = b->UHs.V, *const UHn = b->UHn.V;
-    double *const F = Fx.V;
+    const double *const Ss = b->Ss.data(), *const Sn = b->Sn.data();
+    const double *const Us = b->Us.data(), *const Un = b->Un.data();
+    const double *const UHs = b->UHs.data(), *const UHn = b->UHn.data();
+    double *const F = Fx.data();
     const int ie = p->knox - p->ulast;
     const int ny = p->knoy;
     
@@ -275,9 +275,9 @@ void sflow_HLL::flux_HLL(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy)
     
         if(ipol==1)
         {
-        const double *const es = b->ETAs.V, *const en = b->ETAn.V, *const dfx = b->dfx.V;
+        const double *const es = b->ETAs.data(), *const en = b->ETAn.data(), *const dfx = b->dfx.data();
         // Boussinesq: fluxes from the volume flux M, dissipation from the conserved V
-        const double *const qs = bq ? b->QUs.V : UHs, *const qn = bq ? b->QUn.V : UHn;
+        const double *const qs = bq ? b->QUs.data() : UHs, *const qn = bq ? b->QUn.data() : UHn;
         
         for(int q=q0; q<q0+ny; ++q)
         if(flag[q]>0)
@@ -303,7 +303,7 @@ void sflow_HLL::flux_HLL(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy)
         else
         if(ipol==4)
         {
-        const double *const Ds = b->Ds.V, *const Dn = b->Dn.V;
+        const double *const Ds = b->Ds.data(), *const Dn = b->Dn.data();
         
         for(int q=q0; q<q0+ny; ++q)
         if(flag[q]>0)
@@ -313,8 +313,8 @@ void sflow_HLL::flux_HLL(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy)
         else
         {
         // the momentum tangential to the face, carried by the normal velocity
-        const double *const ts = ipol==2 ? b->VHs.V : b->WHs.V, *const tn = ipol==2 ? b->VHn.V : b->WHn.V;
-        const double *const qs = (ipol==2 && bq) ? b->QVs.V : ts, *const qn = (ipol==2 && bq) ? b->QVn.V : tn;
+        const double *const ts = ipol==2 ? b->VHs.data() : b->WHs.data(), *const tn = ipol==2 ? b->VHn.data() : b->WHn.data();
+        const double *const qs = (ipol==2 && bq) ? b->QVs.data() : ts, *const qn = (ipol==2 && bq) ? b->QVn.data() : tn;
         
         for(int q=q0; q<q0+ny; ++q)
         if(flag[q]>0)
@@ -327,10 +327,10 @@ void sflow_HLL::flux_HLL(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy)
     if(p->j_dir==1)
     {
     const int *const flag = p->flagslice2;
-    const double *const Se = b->Se.V, *const Sw = b->Sw.V;
-    const double *const Ve = b->Ve.V, *const Vw = b->Vw.V;
-    const double *const VHe = b->VHe.V, *const VHw = b->VHw.V;
-    double *const F = Fy.V;
+    const double *const Se = b->Se.data(), *const Sw = b->Sw.data();
+    const double *const Ve = b->Ve.data(), *const Vw = b->Vw.data();
+    const double *const VHe = b->VHe.data(), *const VHw = b->VHw.data();
+    double *const F = Fy.data();
     const int je = p->knoy - p->vlast;
     
     for(int ii=0; ii<p->knox; ++ii)
@@ -339,8 +339,8 @@ void sflow_HLL::flux_HLL(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy)
     
         if(ipol==2)
         {
-        const double *const ee = b->ETAe.V, *const ew = b->ETAw.V, *const dfy = b->dfy.V;
-        const double *const qe = bq ? b->QVe.V : VHe, *const qw = bq ? b->QVw.V : VHw;
+        const double *const ee = b->ETAe.data(), *const ew = b->ETAw.data(), *const dfy = b->dfy.data();
+        const double *const qe = bq ? b->QVe.data() : VHe, *const qw = bq ? b->QVw.data() : VHw;
         
         for(int q=q0; q<q0+je; ++q)
         if(flag[q]>0)
@@ -364,7 +364,7 @@ void sflow_HLL::flux_HLL(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy)
         else
         if(ipol==4)
         {
-        const double *const De = b->De.V, *const Dw = b->Dw.V;
+        const double *const De = b->De.data(), *const Dw = b->Dw.data();
         
         for(int q=q0; q<q0+je; ++q)
         if(flag[q]>0)
@@ -373,8 +373,8 @@ void sflow_HLL::flux_HLL(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy)
         
         else
         {
-        const double *const te = ipol==1 ? b->UHe.V : b->WHe.V, *const tw = ipol==1 ? b->UHw.V : b->WHw.V;
-        const double *const qe = (ipol==1 && bq) ? b->QUe.V : te, *const qw = (ipol==1 && bq) ? b->QUw.V : tw;
+        const double *const te = ipol==1 ? b->UHe.data() : b->WHe.data(), *const tw = ipol==1 ? b->UHw.data() : b->WHw.data();
+        const double *const qe = (ipol==1 && bq) ? b->QUe.data() : te, *const qw = (ipol==1 && bq) ? b->QUw.data() : tw;
         
         for(int q=q0; q<q0+je; ++q)
         if(flag[q]>0)
@@ -391,9 +391,9 @@ void sflow_HLL::HLL(lexer *p, fdm2D *b, slice &Qs, slice &Qn, slice &Qe, slice &
     // HLL flux x-dir
     {
     const int *const flag = p->flagslice1;
-    const double *const Ss = b->Ss.V, *const Sn = b->Sn.V, *const Fs = b->Fs.V, *const Fn = b->Fn.V;
-    const double *const qs = Qs.V, *const qn = Qn.V;
-    double *const F = Fx.V;
+    const double *const Ss = b->Ss.data(), *const Sn = b->Sn.data(), *const Fs = b->Fs.data(), *const Fn = b->Fn.data();
+    const double *const qs = Qs.data(), *const qn = Qn.data();
+    double *const F = Fx.data();
     const int ie = p->knox - p->ulast;
     
     for(int ii=0; ii<ie; ++ii)
@@ -427,9 +427,9 @@ void sflow_HLL::HLL(lexer *p, fdm2D *b, slice &Qs, slice &Qn, slice &Qe, slice &
     if(p->j_dir==1)
     {
     const int *const flag = p->flagslice2;
-    const double *const Se = b->Se.V, *const Sw = b->Sw.V, *const Fe = b->Fe.V, *const Fw = b->Fw.V;
-    const double *const qe = Qe.V, *const qw = Qw.V;
-    double *const F = Fy.V;
+    const double *const Se = b->Se.data(), *const Sw = b->Sw.data(), *const Fe = b->Fe.data(), *const Fw = b->Fw.data();
+    const double *const qe = Qe.data(), *const qw = Qw.data();
+    double *const F = Fy.data();
     const int je = p->knoy - p->vlast;
     
     for(int ii=0; ii<p->knox; ++ii)

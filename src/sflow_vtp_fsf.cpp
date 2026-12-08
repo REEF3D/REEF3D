@@ -171,7 +171,7 @@ void node4(lexer *p, vtp_piece_buffer &bin, std::vector<float> &w, slice &f)
 
     if(node_fast(p))
     {
-        const double *V = f.V;
+        const double *V = f.data();
         const int nj = p->jmax;
 
         for(int a=-1; a<p->knox; ++a)
@@ -197,7 +197,7 @@ void node4v(lexer *p, vtp_piece_buffer &bin, std::vector<float> &w, slice &f1, s
 
     if(node_fast(p))
     {
-        const double *V1 = f1.V, *V2 = f2.V, *V3 = f3.V;
+        const double *V1 = f1.data(), *V2 = f2.data(), *V3 = f3.data();
         const int nj = p->jmax;
 
         for(int a=-1; a<p->knox; ++a)

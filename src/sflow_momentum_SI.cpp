@@ -1515,10 +1515,10 @@ void sflow_momentum_SI::stage_vel(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     // (the sweeps of this function run over the arrays of the slices, in the order of SLICELOOP4)
     const int nj = p->jmax;
     const int *const flag = p->flagslice4, *const wet = p->wet;
-    double *const U = b->U.V, *const V = b->V.V, *const W = b->W.V;
-    double *const uhs = UHs.V, *const vhs = VHs.V;
-    const double *const wl0 = WL0.V, *const wlq = WLq.V, *const wlh = WLh.V, *const au = acU.V, *const av = acV.V;
-    const double *const fw = fwc.V, *const hf = hst.V;
+    double *const U = b->U.data(), *const V = b->V.data(), *const W = b->W.data();
+    double *const uhs = UHs.data(), *const vhs = VHs.data();
+    const double *const wl0 = WL0.data(), *const wlq = WLq.data(), *const wlh = WLh.data(), *const au = acU.data(), *const av = acV.data();
+    const double *const fw = fwc.data(), *const hf = hst.data();
     const double a232 = p->A232, a244 = p->A244, dt = p->dt;
     const bool fst = (fts>0.0);    // A 236 1: the fast cells on their stage state
     
@@ -1580,7 +1580,7 @@ void sflow_momentum_SI::stage_vel(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     // MPI and boundary ghost cells of U, V and UH, VH
     // the interior is kept: the ghost cells of a wall reach three cells into a solid
     // (sflow_momentum_func::mirror, ::ghostcells), into the fluid behind a thin solid
-    double *const tu = tU.V, *const tv = tV.V, *const tuh = tUH.V, *const tvh = tVH.V;
+    double *const tu = tU.data(), *const tv = tV.data(), *const tuh = tUH.data(), *const tvh = tVH.data();
     
     for(int ii=0; ii<p->knox; ++ii)
     {
@@ -1598,7 +1598,7 @@ void sflow_momentum_SI::stage_vel(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
 
     ghostcells(p,b,pgc,UHs,VHs,WHz,b->WL);
 
-    double *const wl = b->WL.V;
+    double *const wl = b->WL.data();
     
     for(int ii=0; ii<p->knox; ++ii)
     {
@@ -1680,9 +1680,9 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     {
     const int nj = p->jmax;
     const int *const flag = p->flagslice4, *const wet = p->wet;
-    const double *const uh0 = UH0.V, *const vh0 = VH0.V, *const ud = UHDIFF.V, *const vd = VHDIFF.V;
-    const double *const F = b->F.V, *const G = b->G.V;
-    double *const uo = UHo.V, *const vo = VHo.V;
+    const double *const uh0 = UH0.data(), *const vh0 = VH0.data(), *const ud = UHDIFF.data(), *const vd = VHDIFF.data();
+    const double *const F = b->F.data(), *const G = b->G.data();
+    double *const uo = UHo.data(), *const vo = VHo.data();
     const double dt = p->dt;
     
     for(int ii=0; ii<p->knox; ++ii)
@@ -1740,10 +1740,10 @@ void sflow_momentum_SI::advection(lexer *p, fdm2D *b, ghostcell *pgc)
         const int nj = p->jmax;
         const bool jd = (p->j_dir==1);
         const int *const flag1 = p->flagslice1, *const flag2 = p->flagslice2;
-        const double *const qx = qa.V, *const qy = qb.V;
-        const double *const Us = b->Us.V, *const Un = b->Un.V, *const Vs = b->Vs.V, *const Vn = b->Vn.V;
-        const double *const Ue = b->Ue.V, *const Uw = b->Uw.V, *const Ve = b->Ve.V, *const Vw = b->Vw.V;
-        double *const fxu = fxU.V, *const fxv = fxV.V, *const fyu = fyU.V, *const fyv = fyV.V;
+        const double *const qx = qa.data(), *const qy = qb.data();
+        const double *const Us = b->Us.data(), *const Un = b->Un.data(), *const Vs = b->Vs.data(), *const Vn = b->Vn.data();
+        const double *const Ue = b->Ue.data(), *const Uw = b->Uw.data(), *const Ve = b->Ve.data(), *const Vw = b->Vw.data();
+        double *const fxu = fxU.data(), *const fxv = fxV.data(), *const fyu = fyU.data(), *const fyv = fyV.data();
         const int ie = p->knox - p->ulast;
         const int je = p->knoy - p->vlast;
         
@@ -1823,8 +1823,8 @@ void sflow_momentum_SI::advection(lexer *p, fdm2D *b, ghostcell *pgc)
     const int nj = p->jmax;
     const bool jd = (p->j_dir==1);
     const int *const flag = p->flagslice4, *const wet = p->wet;
-    const double *const fxu = fxU.V, *const fxv = fxV.V, *const fyu = fyU.V, *const fyv = fyV.V;
-    double *const F = b->F.V, *const G = b->G.V;
+    const double *const fxu = fxU.data(), *const fxv = fxV.data(), *const fyu = fyU.data(), *const fyv = fyV.data();
+    double *const F = b->F.data(), *const G = b->G.data();
     
     for(int ii=0; ii<p->knox; ++ii)
     {

@@ -1181,20 +1181,20 @@ void slide2D::print_vtp(lexer *p, std::ostream &result)
 
 void slide2D::ckpt_fields(const std::function<void(const char*, char, double*)> &fd, const std::function<void(const char*, char, int*)> &fi)
 {
-    fd("slide_h",'S',h.V);
-    fd("slide_qx",'S',qx.V);
-    fd("slide_qy",'S',qy.V);
-    fd("slide_lambda",'S',lambda.V);
-    fd("slide_zb",'S',zb.V);
+    fd("slide_h",'S',h.data());
+    fd("slide_qx",'S',qx.data());
+    fd("slide_qy",'S',qy.data());
+    fd("slide_lambda",'S',lambda.data());
+    fd("slide_zb",'S',zb.data());
     
     // W 162: the filtered slide (the start of the filter solve of the next step)
     if(p_W162>0.0)
-    fd("slide_hf",'S',hf.V);
+    fd("slide_hf",'S',hf.data());
 
     // W 164: the solid fraction and tan(psi)
     if(dil)
     {
-    fd("slide_phi",'S',phis.V);
-    fd("slide_tanpsi",'S',tpsi.V);
+    fd("slide_phi",'S',phis.data());
+    fd("slide_tanpsi",'S',tpsi.data());
     }
 }

@@ -23,13 +23,13 @@ Author: Hans Bihs
 #ifndef FIELD3_H_
 #define FIELD3_H_
 
-#include"field.h"
+#include "field.h"
 
 class field3 final : public field
 {
 public:
-    field3(lexer* p, bool allocate=true) : field(p,allocate) {}
-    virtual ~field3() = default;
+    explicit field3(lexer *p, bool allocate=true) : field(p,allocate) {}
+    ~field3() override;
 };
 
 #endif

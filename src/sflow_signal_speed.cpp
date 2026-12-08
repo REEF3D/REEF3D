@@ -45,8 +45,8 @@ void sflow_signal_speed::signal_speed_update(lexer* p, ghostcell *pgc, fdm2D *b,
     // signal speed x-dir; the two wave speeds of a face are taken once (the same values as before)
     {
     const int *const flag = p->flagslice1;
-    const double *const us = Us.V, *const un = Un.V, *const ds = Ds.V, *const dn = Dn.V;
-    double *const Ss = b->Ss.V, *const Sn = b->Sn.V;
+    const double *const us = Us.data(), *const un = Un.data(), *const ds = Ds.data(), *const dn = Dn.data();
+    double *const Ss = b->Ss.data(), *const Sn = b->Sn.data();
     const int ie = p->knox - p->ulast;
     
     for(int ii=0; ii<ie; ++ii)
@@ -97,8 +97,8 @@ void sflow_signal_speed::signal_speed_update(lexer* p, ghostcell *pgc, fdm2D *b,
     if(p->j_dir==1)
     {
     const int *const flag = p->flagslice2;
-    const double *const ve = Ve.V, *const vw = Vw.V, *const de = De.V, *const dw = Dw.V;
-    double *const Se = b->Se.V, *const Sw = b->Sw.V;
+    const double *const ve = Ve.data(), *const vw = Vw.data(), *const de = De.data(), *const dw = Dw.data();
+    double *const Se = b->Se.data(), *const Sw = b->Sw.data();
     const int je = p->knoy - p->vlast;
     
     for(int ii=0; ii<p->knox; ++ii)

@@ -251,14 +251,12 @@ void sixdof_cfd::fb_combine(lexer *p, fdm *a, int nb)
     if(fball==nullptr)
     return;
     
-    const int n = p->imax*p->jmax*p->kmax;
-    
     if(nb==0)
-    std::copy(a->fb.V, a->fb.V+n, fball->V);
+    std::copy(a->fb.begin(), a->fb.end(), fball->begin());
     
     if(nb>0)
-    for(int q=0; q<n; ++q)
-    fball->V[q] = MIN(fball->V[q], a->fb.V[q]);
+    std::transform(fball->begin(), fball->end(), a->fb.begin(), fball->begin(),
+                   [](double x, double y){return std::min(x,y);});
 }
 
 void sixdof_cfd::fb_finish(lexer *p, fdm *a, ghostcell *pgc)
@@ -266,7 +264,7 @@ void sixdof_cfd::fb_finish(lexer *p, fdm *a, ghostcell *pgc)
     if(fball==nullptr)
     return;
     
-    std::copy(fball->V, fball->V+p->imax*p->jmax*p->kmax, a->fb.V);
+    std::copy(fball->begin(), fball->end(), a->fb.begin());
     
     pgc->start4a(p,a->fb,50);
 }
@@ -280,25 +278,24 @@ void sixdof_cfd::refit_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, field &uv
     for(int nb=0; nb<number6DOF; ++nb)
     fb_obj[nb]->momentum_refit(p,a,pgc,uvel,vvel,wvel);
     
-    std::fill(fx.V, fx.V + p->imax*p->jmax*p->kmax, 0.0);
-    std::fill(fy.V, fy.V + p->imax*p->jmax*p->kmax, 0.0);
-    std::fill(fz.V, fz.V + p->imax*p->jmax*p->kmax, 0.0);
+    std::fill(fx.begin(), fx.end(), 0.0);
+    std::fill(fy.begin(), fy.end(), 0.0);
+    std::fill(fz.begin(), fz.end(), 0.0);
     
     // the weights of the hull of this stage again from those of the solids alone
-    const int n = p->imax*p->jmax*p->kmax;
     if(sf[0]!=nullptr)
     {
-    std::copy(sf[0]->V, sf[0]->V+n, a->fbh1.V);
-    std::copy(sf[1]->V, sf[1]->V+n, a->fbh2.V);
-    std::copy(sf[2]->V, sf[2]->V+n, a->fbh3.V);
+    std::copy(sf[0]->begin(), sf[0]->end(), a->fbh1.begin());
+    std::copy(sf[1]->begin(), sf[1]->end(), a->fbh2.begin());
+    std::copy(sf[2]->begin(), sf[2]->end(), a->fbh3.begin());
     }
     else
     {
-    std::fill(a->fbh1.V, a->fbh1.V+n, 0.0);
-    std::fill(a->fbh2.V, a->fbh2.V+n, 0.0);
-    std::fill(a->fbh3.V, a->fbh3.V+n, 0.0);
+    std::fill(a->fbh1.begin(), a->fbh1.end(), 0.0);
+    std::fill(a->fbh2.begin(), a->fbh2.end(), 0.0);
+    std::fill(a->fbh3.begin(), a->fbh3.end(), 0.0);
     }
-    std::fill(a->fbh4.V, a->fbh4.V+n, 0.0);
+    std::fill(a->fbh4.begin(), a->fbh4.end(), 0.0);
     
     for(int nb=0; nb<number6DOF; ++nb)
     {
