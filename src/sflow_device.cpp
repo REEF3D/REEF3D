@@ -98,8 +98,28 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "A 210 "+std::to_string(10+p->A210)+" with A 211 "+std::to_string(p->A211)+", A 213 "+std::to_string(p->A213)+": WENO5 with the WENO-Z weights only (A 211 4, A 213 1)";
     if(!sim && p->A210!=2 && p->A210!=3)
     return "A 210 "+std::to_string(p->A210)+": the explicit schemes A 210 2 and 3 and the semi-implicit A 210 11, 12 and 13 only";
-    if(p->A220!=0 && !(sim && (p->A220==2 || p->A220==3)))
-    return "A 220 "+std::to_string(p->A220)+": the hydrostatic model A 220 0, and with the semi-implicit step the non-hydrostatic pressure A 220 2 and 3";
+    if(p->A220!=0 && p->A220!=2 && p->A220!=3)
+    return "A 220 "+std::to_string(p->A220)+": the hydrostatic model A 220 0 and the non-hydrostatic pressure A 220 2 and 3";
+    //  the explicit step with the non-hydrostatic pressure (sflow_device_ex.cpp): the flux of WH (A 214 1), a uniform grid
+    //  (the rows of the pressure divided by the depth are symmetric), closed edges
+    if(!sim && p->A220!=0)
+    {
+        if(p->A214!=1)
+        return "the non-hydrostatic pressure with the explicit step and A 214 "+std::to_string(p->A214)+" (A 214 1 only)";
+        const int mg=increment::marge;
+        for(int q=1;q<p->knox;++q)
+        if(fabs(p->DXN[q+mg] - p->DXN[mg])>1.0e-10*p->DXN[mg] || fabs(p->DXP[q+mg] - p->DXP[mg])>1.0e-10*p->DXP[mg])
+        return "the non-hydrostatic pressure with the explicit step on a grid with a varying cell size in x";
+        for(int q=1;q<p->knoy;++q)
+        if(fabs(p->DYN[q+mg] - p->DYN[mg])>1.0e-10*p->DYN[mg] || fabs(p->DYP[q+mg] - p->DYP[mg])>1.0e-10*p->DYP[mg])
+        return "the non-hydrostatic pressure with the explicit step on a grid with a varying cell size in y";
+        if(p->open_xm==1 || p->open_xp==1 || p->open_ym==1 || p->open_yp==1)
+        return "the non-hydrostatic pressure with the explicit step and open edges (B 520)";
+        if(p->X10==3)
+        return "the non-hydrostatic pressure with the explicit step and the ship pressure (X 10 3)";
+        if(p->A212!=0)
+        return "the non-hydrostatic pressure with the explicit step and diffusion A 212 "+std::to_string(p->A212);
+    }
     if(p->A220!=0 && p->A210==1)
     return "the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+") with A 210 11: A 210 12 and 13 only";
     if(p->A220!=0 && (p->A246!=0 || p->A248==1))
@@ -326,6 +346,7 @@ void sflow_device::set_walls(lexer *p,const std::vector<double> &dx,const std::v
 void sflow_device::set_beach(lexer *p,const std::vector<double> &w)
 {
     beach=true;
+    P.xbeach=xnh ? 1 : 0;
     for(long q=0;q<N;++q)
     set(SIA_NB,q,q<(long)w.size() ? w[q] : 1.0);
 }
@@ -375,6 +396,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
 
     si=(p->A226==1);
     nh=si && (p->A220==2 || p->A220==3);
+    xnh=!si && (p->A220==2 || p->A220==3);
     idiff=si && p->A212==2;
     prof=getenv("REEF3D_SFLOW_DEVICE_PROFILE")!=nullptr;
     ktime.assign(SIK_N,0.0);
@@ -421,12 +443,24 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     nout=(int)ol.size();
 
     //  the explicit step: the arrays above and the lists of the ghost cells of the solids (the other arrays of the
-    //  semi-implicit step empty)
+    //  semi-implicit step empty); with the non-hydrostatic pressure its arrays and the solver of the semi-implicit step
     if(!si)
     {
-        off.assign(SIA_N+1,0);
+        int na=SIA_N;
+        if(xnh)
+        {
+            slx.push_back(nx); sly.push_back(ny);
+            for(int l=1;l<6 && slx.back()>=8 && sly.back()>=8;++l)
+            {
+                slx.push_back((slx.back()+1)/2);
+                sly.push_back((sly.back()+1)/2);
+            }
+            snb=(ny+63)/64;
+            na=NHA_N + 6*((int)slx.size()-1);
+        }
+        off.assign(na+1,0);
         o=0;
-        for(int a=0;a<SIA_N;++a)
+        for(int a=0;a<na;++a)
         {
             off[a]=o;
             long n=N*w;
@@ -440,13 +474,30 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
             if(a==SIA_NB) n=N*w;
+            if(xnh)
+            {
+                if(a==SIA_AXS || a==SIA_AYS || a==SIA_RR || a==SIA_DG || a==SIA_Z || a==SIA_R || a==SIA_D || a==SIA_PP
+                   || a==SIA_AP || a==NHA_WH || a==NHA_P || a==NHA_PHI || (a>=XNA_WH1 && a<=XNA_GS)) n=N*w;
+                if(a==SIA_DPX) n=ni*w;
+                if(a==SIA_DPY) n=nj*w;
+                if(a==SIA_PART1 || a==SIA_PART2) n=(long)nx*snb*w;
+                if(a==SIA_ROW1 || a==SIA_ROW2) n=(nx+64)*w;
+                if(a==SIA_SC) n=16*w;
+                if(a==XNA_RD) n=(long)nx*nb*w;
+                if(a==XNA_ACT || a==XNA_XW) n=N;
+                if(a>=NHA_N)
+                {
+                    const int l=1 + (a-NHA_N)/6;
+                    n=((long)(slx[l]+3)*(sly[l]+2) + 2)*w;
+                }
+            }
             if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
             if(a==SIA_GX) n=4L*std::max(ngx,1)*w;
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             o+=(n+255)/256*256;
         }
-        off[SIA_N]=o;
+        off[na]=o;
     }
 
     //  the arrays of the semi-implicit step and the levels of its eta solve
@@ -494,7 +545,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a>=SIA_DCE && a<=SIA_VHD) n=idiff ? N*w : 0;
             if(a>=SIA_N && a<NHA_N)
             {
-                n=nh ? N*w : 0;
+                n=(nh && !(a>=XNA_WH1 && a<=XNA_XW)) ? N*w : 0;
                 if(a==NHA_CC) n*=18;
                 if(a==NHA_CX || a==NHA_CY || a==NHA_M5 || a==NHA_M2) n*=5;
                 if(a==NHA_SC) n=nh ? (nhm+16)*w : 0;
@@ -615,6 +666,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
 
     if(si)
     si_ini(p,b);
+
+    if(xnh)
+    ex_ini(p,b);
 }
 
 sflow_device::~sflow_device()
@@ -705,6 +759,13 @@ void sflow_device::push(lexer *p,fdm2D *b)
 
     edges(0,0);
     solid_ghosts_e(0);
+
+    if(xnh)
+    {
+        ex_push(p,b);
+        ex_wghost(0);
+        ex_neu(NHA_P);
+    }
 }
 
 //  ------------------------------------------------------------ the step
@@ -830,6 +891,10 @@ void sflow_device::stage(int in,int out,double a)
     const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
     const int E=SFA_ETA0, L=SFA_EL0, UH=SFA_UH0, VH=SFA_VH0;
 
+    //  the non-hydrostatic pressure: Un, Vn, the flux of WH, the dispersion term (sflow_device_ex.cpp)
+    if(xnh)
+    ex_pre(in);
+
     {
         const int ax[13]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX};
         launch(SFK_XFACE,ax,13);
@@ -861,17 +926,24 @@ void sflow_device::stage(int in,int out,double a)
         launch(SFK_WETDRY_A,aa,6);
         const int ab[7]={E+out,L+out,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
         launch(SFK_WETDRY_B,ab,7);
-        const int am[26]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
-                          SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC,SFA_FL,SFA_DWX,SFA_DWY};
-        launch(SFK_MOM,am,26);
+        const int am[28]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
+                          SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC,SFA_FL,SFA_DWX,SFA_DWY,
+                          xnh ? XNA_FDX : SFA_KL,xnh ? XNA_FDY : SFA_KL};
+        launch(SFK_MOM,am,28);
     }
 
-    //  the numerical beach (B 99 1/2, B 107): the momenta and velocities of the stage output (sflow_momentum_func::
-    //  stage_finish: um_relax, vm_relax, then velcalc)
-    if(beach)
-    {const int a[9]={SIA_NB,UH+out,VH+out,SFA_U,SFA_V,E+out,L+out,SFA_DEP,Wn}; launch(SFK_RLXM,a,9,ny,nx);}
+    //  the non-hydrostatic pressure: WH, the projection, the velocities, the beach, the ghost cells
+    if(xnh)
+    ex_post(in,out);
+    else
+    {
+        //  the numerical beach (B 99 1/2, B 107): the momenta and velocities of the stage output (sflow_momentum_func::
+        //  stage_finish: um_relax, vm_relax, then velcalc)
+        if(beach)
+        {const int a[9]={SIA_NB,UH+out,VH+out,SFA_U,SFA_V,E+out,L+out,SFA_DEP,Wn}; launch(SFK_RLXM,a,9,ny,nx);}
 
-    solid_ghosts_e(out);
+        solid_ghosts_e(out);
+    }
 
     edges(out,2);
     wc=1-wc;
@@ -909,11 +981,19 @@ void sflow_device::step(lexer *p)
         const int ad[5]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,Wn};
         launch(SFK_DRY,ad,5);
 
+        if(xnh)
+        ex_end();
+
         //  the level of the outflow sides (F 50 2/3, sflow_eta::depth_update)
         if(nout>0)
         {const int ao[5]={SIA_OL,SFA_ETA0,SFA_EL0,Wn,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
 
         edges(0,2);
+
+        //  the vertical momentum of the ghost cells from the level the outflow sides took (sflow_momentum_func::inflow:
+        //  ghostcells at the start of the next step, WH = W WL of the ghost cell)
+        if(xnh && nout>0)
+        ex_wghost(0);
         wc=1-wc;
     }
 
@@ -939,6 +1019,10 @@ bool sflow_device::timestep(lexer *p,ghostcell *pgc)
         const int a[9]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_RDX,SFA_RDY,SFA_RED};
         launch(SFK_REDUCE,a,9);
     }
+
+    //  the dispersion term of A 220 3 (sflow_etimestep)
+    if(xnh && P.bdisp>0.0)
+    {const int a[7]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_WET0+wc,SFA_RDX,SFA_RDY,XNA_RD}; launch(XK_DTD,a,7,nb,nx);}
 
     const double t0=now();
     const bool good=be->sync(fail);
@@ -968,6 +1052,10 @@ bool sflow_device::timestep(lexer *p,ghostcell *pgc)
 
     //  sflow_etimestep: dt = N 47 * 2 / max( (|u|+c)/dx + (|v|+c)/dy )
     double cmin=sg>0.0 ? 1.0/sg : 1.0e20;
+
+    //  the dispersion term of A 220 3: dt <= 1.2/((1/dx^2+1/dy^2) sqrt(g B h^3)), cmin is scaled by 2 N 47 below
+    if(xnh && P.bdisp>0.0)
+    cmin=std::min(cmin,ex_dtd()/(2.0*p->N47));
 
     if(cmin>1.0e19)
     cmin=p->DXM/sqrt(P.g*std::max(p->wd,P.wdc));
@@ -1047,7 +1135,7 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
     const R *E=(const R*)(base+off[SFA_ETA0+le]), *L=(const R*)(base+off[SFA_EL0+le]), *D=(const R*)(base+off[SFA_DEP]);
     const R *dUH=(const R*)(base+off[SFA_UH0]), *dVH=(const R*)(base+off[SFA_VH0]);
     const R *dU=(const R*)(base+off[SFA_U]), *dV=(const R*)(base+off[SFA_V]);
-    const R *dWH=nh ? (const R*)(base+off[NHA_WH]) : nullptr, *dP=nh ? (const R*)(base+off[NHA_P]) : nullptr;
+    const R *dWH=(nh || xnh) ? (const R*)(base+off[NHA_WH]) : nullptr, *dP=(nh || xnh) ? (const R*)(base+off[NHA_P]) : nullptr;
     const double *depth=b->depth.V;
     double *beta=b->eta.V, *bWL=b->WL.V, *bhp=b->hp.V, *bUH=b->UH.V, *bVH=b->VH.V, *bWH=b->WH.V;
     double *bU=b->U.V, *bV=b->V.V, *bW=b->W.V;
@@ -1092,13 +1180,13 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
 
             bUH[q]=mk*double(dUH[q]);
             bVH[q]=mk*double(dVH[q]);
-            bWH[q]=nh ? mk*double(dWH[q]) : 0.0;
+            bWH[q]=(nh || xnh) ? mk*double(dWH[q]) : 0.0;
             bU[q]=mk*double(dU[q]);
             bV[q]=mk*double(dV[q]);
-            bW[q]=(nh && wl>p->A244) ? bWH[q]/wl : 0.0;
+            bW[q]=((nh || xnh) && wl>p->A244) ? bWH[q]/wl : 0.0;
 
             //  non-hydrostatic pressure (A 220 2/3): p = W 1 P, zero in the hydrostatic cells
-            if(nh)
+            if(nh || xnh)
             b->press.V[q]=p->W1*double(dP[q]);
 
             if(!pre)

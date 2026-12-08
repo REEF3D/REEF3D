@@ -146,6 +146,7 @@ struct sfl_par
     int ship, dc;        // the ship pressure (X 10 3): its level sps in the gravity term; A 212 2: the component (1 u, 2 v)
     int ncc, ndg;        // the cells of the grid: the stride of the 18 planes of the coefficients of the coupled solve (NHA_CC);
                          // the corner copies after the ghost list (sfl_solid_ghost_e)
+    int xbeach, xpad;    // the explicit step with the non-hydrostatic pressure: a numerical beach
     sfr cwn, adisp;      // ... 1.5/alpha, alpha (A 224)
     sfr bdisp, c;        // ... (alpha - 1)/3; factor of nhs_add
     sfr kw, nu;          // ... 2 pi/10: wave number of a wave of 10 cells times dx (its limit of the time step); A 212 2: W 2
@@ -582,7 +583,8 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
                      const device sfr *FUx, const device sfr *FVx,
                      const device sfr *FUy, const device sfr *FVy,
                      const device sfr *rdx, const device sfr *rdy, const device sfr *ks2,
-                     const device sfr *fc, const device sfl_u8 *fl, const device sfr *dwx, const device sfr *dwy)
+                     const device sfr *fc, const device sfl_u8 *fl, const device sfr *dwx, const device sfr *dwy,
+                     const device sfr *fdx, const device sfr *fdy)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -608,6 +610,10 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
 
     sfr F = -(FUx[q] - FUx[q-nj])*rx - (FUy[q] - FUy[q-1])*ry + P.g*es*(dfe - dfw)*rx;
     sfr G = -(FVx[q] - FVx[q-nj])*rx - (FVy[q] - FVy[q-1])*ry + P.g*es*(dfn - dfs)*ry;
+
+    //  the dispersion term of A 220 3 (sflow_pjm_quad::upgrad; the explicit step with the non-hydrostatic pressure)
+    F += P.nh!=0 ? fdx[q] : 0.0f;
+    G += P.nh!=0 ? fdy[q] : 0.0f;
 
     //  Coriolis force (met_forcing::source_sflow): f VH, -f UH of the stage state
     F += P.cor!=0 ? fc[q]*vhs[q] : 0.0f;
@@ -908,7 +914,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
         sfl_mom(P,j,i,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],b[13],b[14],       \
-                f[15],f[16],f[17],f[18],f[19],f[20],f[21],f[22],b[23],f[24],f[25]);                                     \
+                f[15],f[16],f[17],f[18],f[19],f[20],f[21],f[22],b[23],f[24],f[25],f[26],f[27]);                                     \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_WALLX)                                                                                        \

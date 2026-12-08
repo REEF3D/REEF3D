@@ -128,6 +128,12 @@ enum sfl_nh_array {NHA_WH=SIA_N, NHA_AWO, NHA_WHP,      // W H, the divergence o
                    NHA_CC, NHA_CX, NHA_CY, NHA_M5, NHA_M2,               // 18 (planes of N), 5, 5, 5, 5 numbers per cell
                    NHA_BE, NHA_BP, NHA_YE, NHA_YP, NHA_LP, NHA_FX, NHA_FY, NHA_CE, NHA_CP, NHA_R, NHA_ZA, NHA_ZB,
                    NHA_ZERO, NHA_SC,
+                   //  the explicit step with the non-hydrostatic pressure (sflow_device_ex.cpp): WH of the stage states 1, 2
+                   //  (0: NHA_WH), W, the fluxes of WH, Un, Vn, Uest, Vest, the gradient of the level and h^3 lap(eta) of the
+                   //  dispersion term, its force, the right-hand side of the pressure, the ghost cell a solid copies its wet
+                   //  flag from, the time step of the dispersion term per row block, the non-hydrostatic cells, the walls
+                   XNA_WH1, XNA_WH2, XNA_W, XNA_FWX, XNA_FWY, XNA_UN, XNA_VN, XNA_UE, XNA_VE, XNA_GX, XNA_GY, XNA_LD,
+                   XNA_FDX, XNA_FDY, XNA_RB, XNA_GS, XNA_RD, XNA_ACT, XNA_XW,
                    NHA_N};
 
 //  parameters of a launch, in double; a backend converts them to its precision
@@ -137,7 +143,7 @@ struct sfl_host_par
     int nofilm=0, first=0, hox=0, hoy=0, lx=0, ly=0, lj=0, lg=0, j2=0, g2=0, col=0, slot=0, nb=0;
     double g, dt, a, a244, a531, psi, wdc, eps;
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
-    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0, ndg=0;
+    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0, ndg=0, xbeach=0;
     double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0, lvo=0.0, lvl=0.0;
 };
 
@@ -156,7 +162,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
     Q.th=REAL(H.th); Q.r=REAL(H.r); Q.a232=REAL(H.a232);
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
-    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg;
+    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg; Q.xbeach=H.xbeach; Q.xpad=0;
     Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu); Q.lvo=REAL(H.lvo); Q.lvl=REAL(H.lvl);
 }
 
@@ -399,6 +405,23 @@ private:
     int nhp0=0;              // ... of the matrices of the smoother by colour
     int nhit=0, nhwd=0;      // iterations of the last coupled solve, solves of its wetting and drying iteration
     double nhtol=1.0e-6;     // relative tolerance (nh_solve)
+    //  the explicit step with the non-hydrostatic pressure (sflow_device_ex.cpp)
+    bool xnh=false;
+    double xtol=1.0e-12;     // relative tolerance of its pressure (REEF3D_SFLOW_DEVICE_XTOL)
+    int xit=0;               // iterations of the last solve
+    int ex_wh(int lv) const {return lv==0 ? NHA_WH : (lv==1 ? XNA_WH1 : XNA_WH2);}
+    void ex_ini(lexer*,fdm2D*);
+    void ex_push(lexer*,fdm2D*);
+    void ex_neu(int a);
+    void ex_wghost(int lv);
+    void ex_pre(int in);
+    void ex_post(int in,int out);
+    void ex_end();
+    double ex_dtd();
+  public:
+    bool explicit_nh() const {return xnh;}
+    int ex_iterations() const {return xit;}
+  private:
 };
 
 #endif
