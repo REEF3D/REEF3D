@@ -61,6 +61,14 @@ protected:
     double nby(lexer *p, slice &f, int a, double s=1.0) { return sflow_drywall::wall(p,i,j+a) ? s*f(i,j) : f(i,j+a); }
     double hqx(lexer *p, fdm2D *b, slice &WL, int a) { return sflow_drywall::wall(p,i+a,j) ? WL(i,j)*b->press(i,j) : WL(i+a,j)*b->press(i+a,j); }
     double hqy(lexer *p, fdm2D *b, slice &WL, int a) { return sflow_drywall::wall(p,i,j+a) ? WL(i,j)*b->press(i,j) : WL(i,j+a)*b->press(i,j+a); }
+    
+    // A 220 2/3 (sflow_pjm_quad: steep = true): a cell next to a step of the bed steeper than nh_steep per cell (a quay
+    // under water, the end of a bank) is hydrostatic, as the semi-implicit step makes such a face a wall for the pressure
+    // terms (sflow_momentum_SI::nh_steep). The bed terms of the quadratic pressure hold for mild slopes; with the face as
+    // a wall alone the collocated projection still grew at the start of a bank of the ship basin (a non-hydrostatic cell
+    // between a step of 0.17 m and a wet cell of 5 mm at dx 0.0375 m; without either rule NaN after 12 steps)
+    bool steep = false;
+    static constexpr double nh_steep = 2.0;
 };
 
 #endif

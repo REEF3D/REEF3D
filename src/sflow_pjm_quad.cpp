@@ -49,6 +49,9 @@ sflow_pjm_quad::sflow_pjm_quad(lexer* p, fdm2D *b, ghostcell *ppgc, patchBC_inte
     adisp = MAX(p->A224,1.0);
     
     cw = cb/adisp;
+    
+    // the cells next to a steep step of the bed hydrostatic (sflow_pressure_nh::active)
+    steep = true;
     Bdisp = (adisp-1.0)/3.0;
     
     // (not for the patches of the mesh refinement, whose lexer has no domain origin)
