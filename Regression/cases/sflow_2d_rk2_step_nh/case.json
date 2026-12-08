@@ -1,0 +1,16 @@
+{
+ "description": "sflow_2d_si12_step_nh with the explicit SSP-RK2 step A 210 2 (A 220 3, the projection of sflow_pjm_quad): a shelf with 0.05 m of water above a step of 0.25 m (6.7 per cell) at dx 0.0375 m, a level 1e-5 m higher at the far end, 100 steps. The cells next to a step of the bed steeper than 2 per cell are hydrostatic (sflow_pressure_nh::active, nh_steep); without it umax 10 m/s after 40 steps and the time step falls to 3e-4 s.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 100,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "sflow_pressure_nh::active: hydrostatic next to a step of the bed steeper than nh_steep per cell (A 220 2/3, explicit step)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,16 @@
+{
+ "description": "sflow_2d_rk2_step_nh with the end of a bank as in the basin of the ship case at dx 0.0375 m (sflow_2d_si12_step_thin_nh with A 210 2): dry land, one cell with 5 mm of water (hydrostatic), then 0.3 m of water. Without the hydrostatic cells next to the step (nh_steep) the still water moves at 0.1 to 0.5 m/s.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 100,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "sflow_pressure_nh::active: hydrostatic next to a step of the bed steeper than nh_steep per cell, the end of a bank (A 220 3, explicit step)"
+ ],
+ "architect": "Hans Bihs"
+}
