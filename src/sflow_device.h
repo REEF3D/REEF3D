@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #define SFLOW_DEVICE_H_
 
 #include <string>
+#include <functional>
 #include <vector>
 
 #include<vector>
@@ -102,8 +103,13 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_PW, SIA_PW0, SIA_RCH,        // the wet pattern, the one before, the marks of the island search
                    SIA_DWC,                         // A 221 2: the cells next to dry land that keep it as a wall (bytes)
                    SIA_GL,                          // the ghost cells of the solids inside the grid, 4 numbers per entry
+                   SIA_GT,                          // ... as single copies (ghost cell, source cell, sign of U), 3 numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
                    SIA_SPS,                         // X 10 3: the level of the ship pressure of the step, -p/(rho g)
+                   SIA_DCE, SIA_DCW, SIA_DCN, SIA_DCS, // A 212 2: the coefficients of the implicit diffusion of a component
+                   SIA_DDG, SIA_DRH,                // ... its diagonal and right-hand side
+                   SIA_DF0, SIA_DF1,                // ... the velocity of its Jacobi sweeps
+                   SIA_UHD, SIA_VHD,                // ... the stage momenta after the diffusion (sflow_idiff: UHDIFF, VHDIFF)
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
@@ -127,8 +133,8 @@ struct sfl_host_par
     int nofilm=0, first=0, hox=0, hoy=0, lx=0, ly=0, lj=0, lg=0, j2=0, g2=0, col=0, slot=0, nb=0;
     double g, dt, a, a244, a531, psi, wdc, eps;
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
-    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0;
-    double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0;
+    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0;
+    double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -146,8 +152,8 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
     Q.th=REAL(H.th); Q.r=REAL(H.r); Q.a232=REAL(H.a232);
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
-    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.pad4=0;
-    Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.pad3=REAL(0.0);
+    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc;
+    Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu);
 }
 
 class sflow_device_backend
@@ -169,6 +175,8 @@ public:
 
     //  wait for everything queued; false with a message if the device failed
     virtual bool sync(std::string &err)=0;
+    //  the launches so far start on the device, without waiting for them (the host goes on meanwhile; sync waits)
+    virtual void flush() {}
 
     //  seconds the device was busy (Metal: GPU start to end of every command
     //  buffer); 0 where not measured
@@ -223,11 +231,18 @@ public:
     //  pre (semi-implicit step): the state before the wetting and drying sweep after the step, from which the CPU
     //  step takes the staggered diagnostics (sflow_momentum_SI::cell_update)
     void pull(lexer*,fdm2D*,bool pre=false);
-    void pull_box(lexer*,fdm2D*,int i0,int i1,int j0,int j1);     // the fields of a box of cells only (wave gauges)
+    void pull_box(lexer*,fdm2D*,int i0,int i1,int j0,int j1,bool pre=false);   // the fields of a box of cells only (wave gauges, probes);
+                                                                                // pre: the semi-implicit step before its wetting and drying sweep
 
     //  seconds: the device busy, the host waiting in timestep() and pull()
     double busy_time() const;
     double wait_time() const {return twait;}
+    //  the launches and waits of the run; REEF3D_SFLOW_DEVICE_PROFILE=1: each launch waited for, the time of each kernel
+    //  (Metal: on the GPU) - the table of the kernels by their time
+    long launches() const {return nlaunch;}
+    long syncs() const {return nsync;}
+    double launch_time() const {return tlaunch;}
+    std::string profile(int steps) const;
     long memory_bytes() const {return bytes;}
 
     //  The semi-implicit step (A 210 11/12/13; sflow_device_si.cpp).  semi_implicit(): the device runs it.  Before a step,
@@ -239,6 +254,9 @@ public:
     void si_edge_get(int side,int n,double &eta,double &wl,double &u,double &v,double &uh,double &vh,int &wet,double &q) const;
     void si_edge_set(int side,int n,const double *e);
     void si_step(lexer*);
+    //  ... with mid() on the host while the device runs the first stage of the predictor (A 210 12/13; A 210 11: before
+    //  the step); mid may write arrays the first stage does not read (the ship pressure, SIA_SPS)
+    void si_step(lexer*,const std::function<void()> &mid);
     bool si_timestep(lexer*,ghostcell*);
     int si_iterations() const {return siter;}
     int si_wd_iterations() const {return swd;}     // solves of the wetting and drying iteration of the last step
@@ -321,11 +339,32 @@ private:
     std::string fail;
 
     bool nh=false;           // the non-hydrostatic pressure (A 220 2/3)
+    bool prof=false;         // REEF3D_SFLOW_DEVICE_PROFILE
+    std::vector<double> ktime;
+    std::vector<long> kcnt;
+    double tlaunch=0.0;
+    long nlaunch=0, nsync=0;
+    void counted_launch(const sfl_launch&);
+    bool idiff=false;        // the implicit horizontal diffusion (A 212 2, sflow_idiff)
+    int dsweeps(lexer*,double);   // ... the Jacobi sweeps of a stage with the weight 1 - a of the stage
+    void diffusion(lexer*,int,int,int,int,int);   // ... of the stage momenta UHs, VHs into SIA_UHD, SIA_VHD (eta, el, wet of t^n)
     int nhm=20;              // FGMRES(m)
     int nhl=4, nhnu=1, nhnc=2, nhh2=3;    // multigrid of the matrix of psi: levels, sweeps; sweeps of the A 220 3 matrix
     //  solids inside the grid: the ghost cells the CPU fills from the boundary list (sflow_momentum_func::vel_bc),
     //  in its order: cell, step outwards, ghost depth, 1 a face of x (2 of y)
     int ngl=0;
+    int ngt=0;               // the single copies of the ghost list, each ghost cell once (its last entry)
+    bool gpar=false;         // ... no copy reads a ghost cell of another: one work item per copy (sis_solid_ghost_p)
+    std::vector<double> gt;
+    void solid_ghosts();
+  public:
+    std::string solid_ghost_info() const
+    {
+        if(ngl==0) return "";
+        return "the ghost cells of the solids inside the grid: "+std::to_string(ngl)+" entries, "+std::to_string(ngt)+" ghost cells"
+               +(gpar ? ", a work item each" : " (one reads another: the list in its order, one work item)");
+    }
+  private:
     std::vector<double> gl;
     void solid_list(lexer*);
     //  the numerical beach (B 99 1/2, iowave::eta_relax, um_relax ...): relaxation towards still water at the end of

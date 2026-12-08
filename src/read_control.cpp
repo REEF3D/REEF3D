@@ -3199,6 +3199,12 @@ void control::read_control(lexer* p)
                 case 59: control>>P59;
                          clear(c,numint);
                          break;
+                case 170: control>>P170_1>>P170_2>>P170_3;
+                         clear(c,numint);
+                         break;
+                case 171: control>>P171_1>>P171_2>>P171_3>>P171_4;
+                         clear(c,numint);
+                         break;
                 case 61: ++P61;
                          clear(c,numint);
                          break;

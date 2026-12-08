@@ -21,7 +21,8 @@
 // cross-flow vortex-induced vibration (a taut string in a current: lock-in, the band of the synchronization
 // model, the direction, none with Cl 0, restart), the static equilibrium and the linear analysis of a body on dynamic
 // lines (the lines in their own equilibrium at every trial configuration: the offset under a load and the surge
-// frequency as with quasi-static lines, the run starts at rest).
+// frequency as with quasi-static lines, the run starts at rest), the pretension (the length of a tendon and of a chain
+// from the tension at an end, the start positions of the ends, a tension below the hanging weight refused).
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_timeint.h"
@@ -1463,6 +1464,100 @@ static void test_static_mode()
     check(moved < 1.0e-4*x[1] && rest < 1.0e-5, fmt("the run stays in the static equilibrium: moves %.2e m, speed %.2e m/s in 20 s", moved, rest));
 }
 
+static void test_pretension()
+{
+    std::cout<<"pretension: the unstretched length from the end tension"<<std::endl;
+    const double g = 9.81;
+    // a TLP tendon (model scale), vertical between two fixed ends: the discrete line has the tension T - w l (N-1-j)
+    // in segment j, so S = sum l (1 + T_j/EA) gives L exactly
+    {
+        model m;
+        mooring_props p;
+        p.L = 2.9; p.d = 0.005; p.mass = 0.15; p.EA = 146294.9; p.BA = -1.0; p.rho = 998.2;
+        const int N = 20;
+        const double T = 1207.0, S = 2.95, w = (p.mass - p.rho*0.25*M_PI*p.d*p.d)*g;
+        mooring_end an, fl;
+        an.body = -1; an.p = Vec3(0.0, 0.0, -4.04);
+        fl.body = -1; fl.p = Vec3(0.0, 0.0, -1.09);
+        p.L = mooring_pretension_length(an.p, fl.p, p, T, 1, -1.0e30, g);
+        double Le = S;
+        for(int i=0; i<100; ++i)
+            Le = S/(1.0 + (T - 0.5*w*(Le/N)*(N - 1))/p.EA);
+        check(std::fabs(p.L - Le) < 1.0e-4*Le, fmt("start value %.7f m, discrete line %.7f m", p.L, Le));
+        mooring_line line(m, an, fl, p, N);
+        line.set_pretension(0, T, 1);
+        line.initialize(m, 0.0);
+        check(std::fabs(line.tension(N - 1) - T) < 1.0e-8*T, fmt("tension at the fairlead %.9f N (1207)", line.tension(N - 1)));
+        check(std::fabs(line.line_length(0) - Le) < 1.0e-9*Le, fmt("length %.9f m, analytic %.9f m", line.line_length(0), Le));
+        check(std::fabs(line.tension(0) - (T - w*(Le/N)*(N - 1))) < 1.0e-6*T, fmt("tension at the anchor %.4f N", line.tension(0)));
+        // BA < 0 follows the solved segment length: the same as a line given that length
+        p.L = line.line_length(0);
+        mooring_line l2(m, an, fl, p, N);
+        l2.initialize(m, 0.0);
+        check(std::fabs(l2.tension(N - 1) - T) < 1.0e-7*T && l2.dt_line()==line.dt_line(), "the line of the solved length: same tension and time step");
+    }
+    // a chain with a seabed portion, the tension at the fairlead and at the anchor end; the elastic catenary
+    {
+        for(int e=1; e>=0; --e)
+        {
+            model m;
+            mooring_props p = chain();
+            p.L = 0.0;
+            mooring_end an, fl;
+            an.body = -1; an.p = Vec3(0.0, 0.0, -50.0);
+            fl.body = -1; fl.p = Vec3(100.0, 0.0, -5.0);
+            const double T = e==1 ? 1.5e5 : 6.0e4;
+            p.L = mooring_pretension_length(an.p, fl.p, p, T, e, -50.0, g);
+            const double L0 = p.L;
+            mooring_line line(m, an, fl, p, 40, nullptr, Vec3::Zero(), -50.0);
+            line.set_pretension(0, T, e);
+            line.initialize(m, 0.0);
+            const double Te = line.tension(e==1 ? 39 : 0);
+            check(std::fabs(Te - T) < 1.0e-8*T && std::fabs(line.line_length(0) - L0) < 0.01*L0,
+                  fmt(e==1 ? "chain, fairlead: %.3f kN, length %.3f m (catenary %.3f m)" : "chain, anchor end: %.3f kN, length %.3f m (catenary %.3f m)",
+                      Te/1e3, line.line_length(0), L0));
+        }
+    }
+    // the length belongs to the start positions of the ends (add_line), not to a displaced start of the body
+    {
+        double Ls[2];
+        for(int k=0; k<2; ++k)
+        {
+            model m;
+            rigid_body b;
+            b.mass = 500.0;
+            b.inertia = Vec3(100.0, 100.0, 100.0).asDiagonal();
+            m.add_body(b);
+            mooring_props p;
+            p.L = 2.9; p.d = 0.005; p.mass = 0.15; p.EA = 146294.9; p.rho = 998.2;
+            mooring_end an, fl;
+            an.body = -1; an.p = Vec3(0.0, 0.0, -4.04);
+            fl.body = 0; fl.p = Vec3(0.0, 0.0, -1.09);
+            mooring_line line(m, an, fl, p, 20);
+            line.set_pretension(0, 1207.0, 1);
+            if(k==1) m.bodies[0].x(2) = 0.01;
+            line.initialize(m, 0.0);
+            Ls[k] = line.line_length(0);
+            if(k==1)
+                check(std::fabs(Ls[1] - Ls[0]) < 1.0e-12*Ls[0] && line.tension(19) > 1207.0 + 0.9*50000.0*0.01,
+                      fmt("body 10 mm higher at the start: the same length, tension %.1f N", line.tension(19)));
+        }
+    }
+    // below the weight of the line over the height between its ends: refused
+    {
+        model m;
+        mooring_props p = chain();
+        mooring_end an, fl;
+        an.body = -1; an.p = Vec3(0.0, 0.0, -50.0);
+        fl.body = -1; fl.p = Vec3(100.0, 0.0, -5.0);
+        mooring_line line(m, an, fl, p, 40, nullptr, Vec3::Zero(), -50.0);
+        line.set_pretension(0, 1.0e4, 1);
+        bool threw = false;
+        try {line.initialize(m, 0.0);} catch(const std::exception&) {threw = true;}
+        check(threw, "pretension below the hanging weight: refused");
+    }
+}
+
 int main()
 {
     test_catenary();
@@ -1483,6 +1578,7 @@ int main()
     test_stick_slip();
     test_viv();
     test_static_mode();
+    test_pretension();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

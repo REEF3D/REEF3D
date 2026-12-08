@@ -1,0 +1,20 @@
+{
+ "description": "The oxygen of a school (C 30, fish_oxygen.dat) that comes between two steps: none to 0.1925 s (two empty time blocks), the school's uptake from 0.1975 s (a third block, held after it), at a fixed time step of 0.01 s (N 48 0, N 49 0.01): from step 21 on. The uninterrupted run of cfd_3d_fish_oxygen_switch_restart (Fish Swimming patch 0054).",
+ "np": 2,
+ "steps": 30,
+ "files": [
+  "fish_oxygen.dat"
+ ],
+ "tags": [
+  "3d",
+  "fish",
+  "concentration",
+  "inflow",
+  "mpi",
+  "time",
+  "blocks"
+ ],
+ "covers": [
+  "concentration_io::source_ini (time blocks), add_source"
+ ]
+}

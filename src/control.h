@@ -502,6 +502,7 @@ public:
     double P47_ts,P47_te;
     int P160;
     double P160_ts,P160_dt,P161;
+    double P170_1,P170_2,P170_3,P171_1,P171_2,P171_3,P171_4;   // P 170, P 171: statistics of an atmospheric boundary layer (les_abl_stats)
     int P162, P162_y, P162_mo, P162_d, P162_h, P162_mi;   // P 162: the start of the run (UTC) for Greenwich phases
     double *P50_x,*P50_y;
     double *P51_x,*P51_y;

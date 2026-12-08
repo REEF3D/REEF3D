@@ -1,0 +1,6 @@
+# cfd_3d_fish_oxygen_switch_ckpt: no fish yet (the two empty blocks of cfd_3d_fish_oxygen_switch)
+factor 0.0 0.5
+factor 2.0 2.0
+crit 0.35
+time 0.0
+time 0.1925

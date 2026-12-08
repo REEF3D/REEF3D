@@ -143,10 +143,10 @@ struct sfl_par
     int nh;              // non-hydrostatic pressure: 0, or A 220 (2, 3)
     int hq, lap;         // ... depth of its face terms at t^{n+1/2}; face kernels with the A 220 3 term
     int dw, ngl;         // dry land next to deep water as a wall (A 221 2); entries of the ghost list of the solids
-    int ship, pad4;      // the ship pressure (X 10 3): its level sps in the gravity term
+    int ship, dc;        // the ship pressure (X 10 3): its level sps in the gravity term; A 212 2: the component (1 u, 2 v)
     sfr cwn, adisp;      // ... 1.5/alpha, alpha (A 224)
     sfr bdisp, c;        // ... (alpha - 1)/3; factor of nhs_add
-    sfr kw, pad3;        // ... 2 pi/10: wave number of a wave of 10 cells times dx (its limit of the time step)
+    sfr kw, nu;          // ... 2 pi/10: wave number of a wave of 10 cells times dx (its limit of the time step); A 212 2: W 2
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)

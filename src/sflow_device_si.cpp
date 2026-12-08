@@ -51,7 +51,7 @@ void sflow_device::launch(int k,const int *a,int na,int gx,int gy)
     L.gx=gx;
     L.gy=gy;
     for(int n=0;n<na;++n) L.a[n]=a[n];
-    be->launch(P,L,off.data());
+    counted_launch(L);
 }
 
 //  array k of level l of the eta solve: 0, 1 couplings, 2 reaction, 3 diagonal, 4 solution, 5 right-hand side
@@ -87,6 +87,14 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
     P.hox=(ux<1.0e-8 && p->X10!=3) ? 1 : 0;
     P.hoy=(uy<1.0e-8 && p->j_dir==1 && p->X10!=3) ? 1 : 0;
     P.ship=(p->X10==3) ? 1 : 0;
+    P.nu=p->W2;
+
+    if(idiff)
+    for(long q=0;q<N;++q)
+    {
+        set(SIA_DF0,q,0.0);
+        set(SIA_DF1,q,0.0);
+    }
 
     for(long q=0;q<N;++q) set(SIA_SPS,q,0.0);
 
@@ -232,10 +240,20 @@ void sflow_device::si_vcycle()
     si_level(0);
 }
 
+//  the ghost velocities of the solids inside the grid: a work item per copy, or the list in its order in one
+void sflow_device::solid_ghosts()
+{
+    if(gpar)
+    {const int a[3]={SIA_GT,SFA_U,SFA_V}; launch(SIK_SGHOSTP,a,3,ngt,1);}
+    else
+    {const int a[3]={SIA_GL,SFA_U,SFA_V}; launch(SIK_SGHOST,a,3,1,1);}
+}
+
 void sflow_device::si_sums(int part,int row,int slot)
 {
     si_level(0);
     {const int a[2]={part,row}; launch(SIK_SUM1,a,2,nx,1);}
+    {const int a[1]={row}; launch(SIK_SUM2A,a,1,64,1);}
     P.slot=slot;
     {const int a[2]={row,SIA_SC}; launch(SIK_SUM2,a,2,1,1);}
 }
@@ -292,6 +310,7 @@ bool sflow_device::si_cg(double &rr0)
     double t0=si_now();
     bool good=be->sync(fail);
     twait+=si_now()-t0;
+    ++nsync;
 
     const double rr=get(SIA_SC,1);
 
@@ -320,6 +339,7 @@ bool sflow_device::si_cg(double &rr0)
             t0=si_now();
             good=be->sync(fail);
             twait+=si_now()-t0;
+            ++nsync;
 
             rel=sqrt(get(SIA_SC,1)/rr0);
             if(!good || !(rel>stol))
@@ -414,7 +434,62 @@ long sflow_device::si_islands(long &dry)
 }
 
 //  -------------------------------------------------------------------- step
+//  A 212 2: the Jacobi sweeps of a stage. The coefficients of a cell sum to at most S = nu max(2/(dx_p dx) + ...),
+//  (h nu)_f/h_P <= nu; the error falls by S/(S + 1/(alpha dt)) per sweep, to the round-off of the precision
+int sflow_device::dsweeps(lexer *p,double alpha)
+{
+    const int mg=increment::marge;
+    double sx=0.0, sy=0.0;
+
+    for(int i=0;i<nx;++i) sx=std::max(sx,(1.0/p->DXP[i+mg] + 1.0/p->DXP[i-1+mg])/p->DXN[i+mg]);
+    for(int j=0;j<ny;++j) sy=std::max(sy,(1.0/p->DYP[j+mg] + 1.0/p->DYP[j-1+mg])/p->DYN[j+mg]);
+
+    const double s=p->W2*(2.0*std::max(sx,sy) + std::min(sx,sy));
+    const double rho=s/(s + 1.0/(alpha*p->dt));
+    const double eps=(bits==64) ? 1.0e-16 : 1.0e-8;
+
+    if(!(rho>0.0))
+    return 1;
+
+    return std::min(std::max((int)ceil(log(eps)/log(rho)),2),400);
+}
+
+//  A 212 2 (sflow_idiff::diff_u, diff_v): the stage momenta uhs, vhs with the implicit diffusion of the stage
+//  velocities SFA_U, SFA_V into SIA_UHD, SIA_VHD
+void sflow_device::diffusion(lexer *p,int E,int L,int W,int uhs,int vhs)
+{
+    const int n=dsweeps(p,1.0-P.a);
+
+    for(int c=1;c<=2;++c)
+    {
+        P.dc=c;
+
+        {const int a[18]={E,L,SFA_DEP,W,SFA_FL,SFA_U,SFA_V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,
+                          SIA_DCE,SIA_DCW,SIA_DCN,SIA_DCS,SIA_DDG,SIA_DRH,SIA_DF0};
+         launch(SIK_DSET,a,18,ny,nx);}
+
+        int f0=SIA_DF0, f1=SIA_DF1;
+
+        for(int k=0;k<n;++k)
+        {
+            const int a[8]={SIA_DCE,SIA_DCW,SIA_DCN,SIA_DCS,SIA_DDG,SIA_DRH,f0,f1};
+            launch(SIK_DJAC,a,8,ny,nx);
+            std::swap(f0,f1);
+        }
+
+        {const int a[9]={E,L,SFA_DEP,W,SFA_U,SFA_V,c==1 ? uhs : vhs,f0,c==1 ? SIA_UHD : SIA_VHD};
+         launch(SIK_DFIN,a,9,ny,nx);}
+    }
+
+    P.dc=0;
+}
+
 void sflow_device::si_step(lexer *p)
+{
+    si_step(p,nullptr);
+}
+
+void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
 {
     const int E=SFA_ETA0+le, L=SFA_EL0+le, En=SFA_ETA0+1-le, Ln=SFA_EL0+1-le;
     const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
@@ -448,14 +523,37 @@ void sflow_device::si_step(lexer *p)
     //  3. predictor
     if(srk==1)
     {
+        //  the host part of the step that only the predictor reads (the ship pressure), while the device runs the faces
+        if(mid)
+        {
+            be->flush();
+            mid();
+        }
+
         //  one step: BCG advection with its source term
         P.a=0.0;
         {const int a[20]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS};
          launch(SIK_XFLUX,a,20,ny,nx+1);}
         {const int a[20]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS};
          launch(SIK_YFLUX,a,20,ny+1,nx);}
-        {const int a[16]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC};
-         launch(SIK_PRED,a,16,ny,nx);}
+        //  A 212 2: the ghost cells of the velocities first (walls mirrored, open edges as the host set them, solids), as
+        //  the stages of the SSP-RK predictors
+        if(idiff)
+        {
+            P.pass=2;
+            {const int a[8]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDX}; launch(SFK_WALLX,a,8);}
+            {const int a[8]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDY}; launch(SFK_WALLY,a,8);}
+            P.pass=0;
+
+            if(ngl>0)
+            solid_ghosts();
+
+            diffusion(p,E,L,W,SFA_UH0,SFA_VH0);
+        }
+
+        {const int a[18]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
+                          idiff ? SIA_UHD : SFA_UH0,idiff ? SIA_VHD : SFA_VH0};
+         launch(SIK_PRED,a,18,ny,nx);}
     }
     else
     {
@@ -494,14 +592,26 @@ void sflow_device::si_step(lexer *p)
 
             //  and those of the solids inside the grid
             if(ngl>0)
-            {const int a[3]={SIA_GL,SFA_U,SFA_V}; launch(SIK_SGHOST,a,3,1,1);}
+            solid_ghosts();
 
             {const int a[16]={E,L,SFA_U,SFA_V,UHs,SFA_UH0,SIA_FWC,SIA_ALX,SIA_HX,SIA_QXO,SIA_QXN,SFA_FUX,SFA_FVX,SFA_CX,SIA_DPX,SIA_SEX};
              launch(SIK_XFLUXR,a,16,ny,nx+1);}
             {const int a[16]={E,L,SFA_U,SFA_V,VHs,SFA_VH0,SIA_FWC,SIA_ALY,SIA_HY,SIA_QYO,SIA_QYN,SFA_FUY,SFA_FVY,SFA_CY,SIA_DPY,SIA_SEY};
              launch(SIK_YFLUXR,a,16,ny+1,nx);}
-            {const int a[16]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC};
-             launch(SIK_PRED,a,16,ny,nx);}
+            if(idiff)
+            diffusion(p,E,L,W,UHs,VHs);
+
+            {const int a[18]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
+                              idiff ? SIA_UHD : UHs,idiff ? SIA_VHD : VHs};
+             launch(SIK_PRED,a,18,ny,nx);}
+
+            //  the host part of the step that the later stages read (the ship pressure: sis_accel), while the device
+            //  runs the first stage
+            if(s==0 && mid)
+            {
+                be->flush();
+                mid();
+            }
         }
 
         P.stc=P.fts=0.0;
@@ -576,6 +686,7 @@ void sflow_device::si_step(lexer *p)
             double t0=si_now();
             bool good=be->sync(fail);
             twait+=si_now()-t0;
+            ++nsync;
 
             long change=(long)(get(SIA_SC,6) + 0.5);
             sdry=(long)(get(SIA_SC,7) + 0.5);
@@ -595,6 +706,7 @@ void sflow_device::si_step(lexer *p)
                 t0=si_now();
                 good=be->sync(fail);
                 twait+=si_now()-t0;
+                ++nsync;
 
                 const double now=get(SIA_SC,8);
                 if(now==left)
@@ -668,6 +780,7 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
     const double t0=si_now();
     const bool good=be->sync(fail);
     twait+=si_now()-t0;
+    ++nsync;
 
     double sg=0.0, cp=0.0, hm=0.0, um=0.0, vm=0.0, bad=0.0, vol=0.0;
     const long nr=(long)nx*nb;

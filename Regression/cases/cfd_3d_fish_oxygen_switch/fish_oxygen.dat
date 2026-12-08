@@ -1,0 +1,11 @@
+# the oxygen taken by a school [kg/s] (Regression: cfd_3d_fish_oxygen_switch): none to 0.1925 s (two empty time blocks),
+# the school's from 0.1975 s (a third block, held after it): at the fixed step of 0.01 s from step 21 on, as in
+# cfd_3d_fish_oxygen_switch_restart, which continues cfd_3d_fish_oxygen_switch_ckpt (no fish) from step 20 with the school
+factor 0.0 0.5
+factor 2.0 2.0
+crit 0.35
+time 0.0
+time 0.1925
+time 0.1975
+0.70 0.70 0.15 2.0e-7
+0.75 0.75 0.25 2.5e-7

@@ -99,6 +99,9 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     if(p->mpirank==0)
     cout<<"SFLOW device: "<<pdev->name()<<", "<<p->knox<<" x "<<p->knoy<<" cells, "
         <<setprecision(4)<<double(pdev->memory_bytes())/1048576.0<<" MB"<<endl;
+
+    if(p->mpirank==0 && !pdev->solid_ghost_info().empty())
+    cout<<"SFLOW device: "<<pdev->solid_ghost_info()<<endl;
 }
 
 // the host reads the fields in this step: the outputs of sflow_vtp_fsf::start and sflow_vtp_bed::start (the same
@@ -125,7 +128,8 @@ bool sflow_f::device_fields_due(lexer *p, regression_dump &rdump)
     if((p->P52>0 || p->P56>0) && ((p->count%p->P54==0 && p->P55<0.0) || (p->simtime>p->probeprinttime && p->P55>0.0)))
     return true;
 
-    if(p->P63>0 && p->count%p->P54==0)
+    // the depth-averaged probes: from the cells around them (device_probes), next to an edge of the grid all fields
+    if(p->P63>0 && p->count%p->P54==0 && !device_probes_local(p))
     return true;
 
     if(p->P40>0 && p->P41>0 && p->count%p->P41==0 && p->P42<0.0)
@@ -171,6 +175,69 @@ void sflow_f::device_gauges(lexer *p, fdm2D *b, ghostcell *pgc)
     pgc->gcsl_start4Vint(p,p->wet,50);
     pflow->waterlevel2D(p,b,pgc,b->eta);
     pgc->gcsl_start4(p,b->eta,gcval_eta);
+    }
+}
+
+// the depth-averaged probes (P 63, sflow_print_probe_da) at least three cells from the edges of the grid
+bool sflow_f::device_probes_local(lexer *p)
+{
+    for(int n=0; n<p->P63; ++n)
+    {
+    const int ic = p->posc_i(p->P63_x[n]);
+    const int jc = p->posc_j(p->P63_y[n]);
+
+        if(ic<3 || ic>=p->knox-3 || jc<3 || jc>=p->knoy-3)
+        return false;
+    }
+
+    return true;
+}
+
+// The depth-averaged probes read P, Q, ws, press, eta and the bed around them. In a step without the fields of the host
+// only the cells around each probe come from the device, as device_pull does it: the staggered diagnostics of the
+// end of the step before the wetting and drying sweep (sflow_momentum_func::device_fields, face_velocities: P and Q
+// the mean of the velocities of two wet cells, ws the vertical velocity of velcalc), then the fields after the sweep
+void sflow_f::device_probes(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(device_pulled==p->count)
+    return;
+
+    const double g = fabs(p->W22);
+
+    for(int n=0; n<p->P63; ++n)
+    {
+    const int ic = p->posc_i(p->P63_x[n]);
+    const int jc = p->posc_j(p->P63_y[n]);
+
+    pdev->pull_box(p,b,ic-3,ic+3,jc-3,jc+3,true);
+
+        for(i=ic-3; i<=ic+3; ++i)
+        for(j=jc-3; j<=jc+3; ++j)
+        {
+            if(p->flagslice4[IJ]>0)
+            {
+            const double h = b->WL(i,j);
+            double wh = b->WH(i,j);
+
+                if(p->wet[IJ]==1)
+                {
+                const double lim = p->A531*h*sqrt(g*h);
+                wh = MAX(MIN(wh, lim), -lim);
+                b->ws(i,j) = wh/(fabs(h)>p->A244 ? h : 1.0e20);
+                }
+
+                else
+                b->ws(i,j) = 0.0;
+            }
+
+            if(i<ic+3 && p->flagslice1[IJ]>0)
+            b->P(i,j) = (p->wet[IJ]==1 && p->wet[Ip1J]==1) ? 0.5*(b->U(i,j) + b->U(i+1,j)) : 0.0;
+
+            if(j<jc+3 && p->flagslice2[IJ]>0)
+            b->Q(i,j) = (p->wet[IJ]==1 && p->wet[IJp1]==1) ? 0.5*(b->V(i,j) + b->V(i,j+1)) : 0.0;
+        }
+
+    pdev->pull_box(p,b,ic-3,ic+3,jc-3,jc+3,false);
     }
 }
 
@@ -269,9 +336,11 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     // the open boundaries of the step from the cells along the edges, the step, the time step of the next one
     pmom->device_edges(p,b,pgc,pdev);
 
+    // the ship pressure (X 10 3): on the host while the device runs the first stage of the step
     if(p->X10==3)
-    device_ship(p,b,pgc);
+    pdev->si_step(p,[&](){device_ship(p,b,pgc);});
 
+    else
     pdev->si_step(p);
 
     p->simtime+=p->dt;
@@ -324,7 +393,12 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     dev_out.pull+=pgc->timer()-pullstart;
     }
     else
+    {
     device_gauges(p,b,pgc);
+
+    if(p->P63>0 && p->count%p->P54==0)
+    device_probes(p,b,pgc);
+    }
 
     // printer
     double printstart=pgc->timer();
@@ -374,6 +448,13 @@ void sflow_f::device_end(lexer *p)
     // what the output cost the main thread (the device waits meanwhile)
     cout<<"SFLOW device: fields to the host "<<dev_out.pulls<<" times, "<<setprecision(4)<<dev_out.pull<<" s; printer of the free surface "
         <<dev_out.fsf<<" s, of the bed "<<dev_out.bed<<" s"<<endl;
+
+    // the launches the host queued and the times it waited for the device
+    const double st = double(std::max(p->count,1));
+    cout<<"SFLOW device: "<<pdev->launches()<<" launches ("<<setprecision(4)<<double(pdev->launches())/st<<" per step), queued in "
+        <<pdev->launch_time()<<" s on the host; "<<pdev->syncs()<<" waits ("<<double(pdev->syncs())/st<<" per step)"<<endl;
+
+    cout<<pdev->profile(p->count);
 }
 
 // Open edges (B 520 methods 3-6: Riemann, Flather, clamped level and discharge, with the backgrounds B 510): the

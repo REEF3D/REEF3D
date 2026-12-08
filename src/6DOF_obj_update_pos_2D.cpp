@@ -36,6 +36,16 @@ void sixdof_obj_2D::update_position_2D(lexer *p, ghostcell *pgc, slice &fsglobal
     // Update angular velocities 
     rb.update_omega();
     
+    // the whole grid once after the window was switched on (ship_window)
+    if(wcopy)
+    {
+    SLICELOOP4
+    fsglobal(i,j) = fs(i,j);
+
+    wcopy = false;
+    }
+
+    else
     WSLICELOOP4
     fsglobal(i,j) = fs(i,j);
     
@@ -85,6 +95,30 @@ void sixdof_obj_2D::ship_window(lexer *p)
 
     const int m = 16 + 9*MAX(p->G541,1) + int(ceil(p->X41));
 
+    // switched on: every cell far from the hull (the level set at its cut-off of 10 cells, no draft), the window then
+    // computes the cells around it (also the first reinitialisation, 2 x length / dx iterations, at the start)
+    if(wfirst)
+    {
+        SLICELOOP4
+        {
+        fsio(i,j) = 1;
+        fs(i,j) = 10.0*p->DXM;
+        Rxmin(i,j) = 1.0e9;
+        Rxmax(i,j) = -1.0e9;
+        Rymin(i,j) = 1.0e9;
+        Rymax(i,j) = -1.0e9;
+        Ls(i,j) = 1.0e-6;
+        Bs(i,j) = 1.0e-6;
+        draft(i,j) = 0.0;
+        press(i,j) = 0.0;
+        }
+
+    wfirst = false;
+    wcopy = true;
+    }
+
+    const int o0 = wi0, o1 = wi1, o2 = wj0, o3 = wj1;
+
     wi0 = MAX(p->posc_i(xs) - m, 0);
     wi1 = MIN(p->posc_i(xe) + m + 1, p->knox);
     wj0 = MAX(p->posc_j(ys) - m, 0);
@@ -92,4 +126,18 @@ void sixdof_obj_2D::ship_window(lexer *p)
 
     if(tricount==0 || wi1<=wi0 || wj1<=wj0)
     wi0 = wi1 = wj0 = wj1 = 0;
+
+    // the cells the window leaves: far from the hull again (as the whole grid computes them; e.g. the first ray
+    // casting of the set-up with the body before its initial position)
+    for(i=o0; i<o1; ++i)
+    for(j=o2; j<o3; ++j)
+    PSLICECHECK4
+    if(i<wi0 || i>=wi1 || j<wj0 || j>=wj1)
+    {
+    fsio(i,j) = 1;
+    fs(i,j) = 10.0*p->DXM;
+    Ls(i,j) = 1.0e-6;
+    Bs(i,j) = 1.0e-6;
+    draft(i,j) = 0.0;
+    }
 }

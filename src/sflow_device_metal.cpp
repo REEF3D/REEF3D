@@ -280,9 +280,10 @@ kernel void k_sis_pred(constant sfl_par &P [[buffer(0)]],
                   device float *vhp [[buffer(11)]], device float *fsx [[buffer(12)]],
                   device float *fsy [[buffer(13)]], const device float *rdx [[buffer(14)]],
                   const device float *rdy [[buffer(15)]], const device float *fc [[buffer(16)]],
+                  const device float *uhd [[buffer(17)]], const device float *vhd [[buffer(18)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_pred(P,int(g.x),int(g.y),uh,vh,uhs,vhs,wet,fxu,fxv,fyu,fyv,uhp,vhp,fsx,fsy,rdx,rdy,fc);
+    sis_pred(P,int(g.x),int(g.y),uh,vh,uhs,vhs,wet,fxu,fxv,fyu,fyv,uhp,vhp,fsx,fsy,rdx,rdy,fc,uhd,vhd);
 }
 
 kernel void k_sis_xasm(constant sfl_par &P [[buffer(0)]],
@@ -500,6 +501,21 @@ kernel void k_sil_sum2(constant sfl_par &P [[buffer(0)]],
                   uint2 g [[thread_position_in_grid]])
 {
     sil_sum2(P,row,sc);
+}
+
+kernel void k_sil_sum2a(constant sfl_par &P [[buffer(0)]],
+                  device float *row [[buffer(1)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_sum2a(P,int(g.x),row);
+}
+
+kernel void k_sis_solid_ghost_p(constant sfl_par &P [[buffer(0)]],
+                  const device float *gt [[buffer(1)]], device float *U [[buffer(2)]],
+                  device float *V [[buffer(3)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_solid_ghost_p(P,int(g.x),int(g.y),gt,U,V);
 }
 
 kernel void k_sil_xr(constant sfl_par &P [[buffer(0)]],
@@ -939,20 +955,46 @@ kernel void k_nhs_relax(constant sfl_par &P [[buffer(0)]],
     nhs_relax(P,int(g.x),int(g.y),nb,wh,p);
 }
 
+kernel void k_sis_dset(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device uchar *wet [[buffer(4)]],
+                  const device uchar *fl [[buffer(5)]], const device float *U [[buffer(6)]],
+                  const device float *V [[buffer(7)]], const device float *rdx [[buffer(8)]],
+                  const device float *rdy [[buffer(9)]], const device float *dpx [[buffer(10)]],
+                  const device float *dpy [[buffer(11)]], device float *ce [[buffer(12)]],
+                  device float *cw [[buffer(13)]], device float *cn [[buffer(14)]],
+                  device float *cs [[buffer(15)]], device float *dg [[buffer(16)]],
+                  device float *rh [[buffer(17)]], device float *f0 [[buffer(18)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_dset(P,int(g.x),int(g.y),eta,el,dep,wet,fl,U,V,rdx,rdy,dpx,dpy,ce,cw,cn,cs,dg,rh,f0);
+}
+
+kernel void k_sis_djac(constant sfl_par &P [[buffer(0)]],
+                  const device float *ce [[buffer(1)]], const device float *cw [[buffer(2)]],
+                  const device float *cn [[buffer(3)]], const device float *cs [[buffer(4)]],
+                  const device float *dg [[buffer(5)]], const device float *rh [[buffer(6)]],
+                  const device float *f0 [[buffer(7)]], device float *f1 [[buffer(8)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_djac(P,int(g.x),int(g.y),ce,cw,cn,cs,dg,rh,f0,f1);
+}
+
+kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device uchar *wet [[buffer(4)]],
+                  const device float *U [[buffer(5)]], const device float *V [[buffer(6)]],
+                  const device float *mh [[buffer(7)]], const device float *f [[buffer(8)]],
+                  device float *md [[buffer(9)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_dfin(P,int(g.x),int(g.y),eta,el,dep,wet,U,V,mh,f,md);
+}
+
 )MSL";
 
-    //  in the order of sfl_kernel and sfl_si_kernel
-    const char *ps_names[SIK_N]={"k_xface","k_yface","k_limit","k_eta","k_wetdry_a","k_wetdry_b","k_mom",
-                                 "k_edge_x","k_edge_y","k_reduce","k_dry",
-                                 "k_sis_xface_a","k_sis_yface_a","k_sis_cell_a","k_sis_xflux","k_sis_yflux","k_sis_pred","k_sis_xasm",
-                                 "k_sis_yasm","k_sis_rhs","k_sis_xqnew","k_sis_yqnew","k_sis_eta","k_sis_xmom","k_sis_ymom","k_sis_reduce",
-                                 "k_sil_diag","k_sil_coarsen","k_sil_smooth0","k_sil_smooth","k_sil_resrest","k_sil_prolong",
-                                 "k_sil_ap","k_sil_dot","k_sil_dot2","k_sil_sum1","k_sil_sum2","k_sil_xr","k_sil_pupd","k_sis_accel",
-                                 "k_sis_stage_vel","k_sis_xflux_rk","k_sis_yflux_rk","k_sis_wd_rows","k_sis_wd_update","k_sis_wd_seed",
-                                 "k_sis_wd_reach","k_sis_wd_count","k_nhs_pre","k_nhs_phi","k_nhs_xcoef","k_nhs_ycoef","k_nhs_mat",
-                                 "k_nhs_rhs","k_nhs_lap","k_nhs_xface","k_nhs_yface","k_nhs_rows","k_nhs_res","k_nhs_pre_b","k_nhs_pre_r",
-                                 "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
-                                 "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax"};
+    //  in the order of sfl_kernel and sfl_si_kernel (sflow_device_si_kernels.h)
+    const char *const *ps_names=sfl_kernel_names;
 
     //  ------------------------------------------- Objective-C runtime, by hand
     typedef void* obj;                 // id
@@ -1183,24 +1225,44 @@ kernel void k_nhs_relax(constant sfl_par &P [[buffer(0)]],
             msg<void>(enc,SFL_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
         }
 
-        bool sync(std::string &e) override
+        //  the command buffer so far is committed without waiting; the next launch starts a new one (the queue runs
+        //  them in order)
+        void flush() override
         {
             if(enc)
             {
                 pool p;
                 msg<void>(enc,SFL_SEL("endEncoding"));
                 msg<void>(cb,SFL_SEL("commit"));
-                msg<void>(cb,SFL_SEL("waitUntilCompleted"));
-                gpu+=msg<double>(cb,SFL_SEL("GPUEndTime"))-msg<double>(cb,SFL_SEL("GPUStartTime"));
-                if(msg<long>(cb,SFL_SEL("status"))==MTL_CB_STATUS_ERROR)
-                {
-                    fail="command buffer failed: "+describe(msg<obj>(cb,SFL_SEL("error")));
-                    failed=true;
-                }
                 release(enc);
-                release(cb);
+                done.push_back(cb);
                 enc=nullptr;
                 cb=nullptr;
+            }
+        }
+
+        bool sync(std::string &e) override
+        {
+            flush();
+
+            if(!done.empty())
+            {
+                pool p;
+                msg<void>(done.back(),SFL_SEL("waitUntilCompleted"));
+
+                for(obj c : done)
+                {
+                    msg<void>(c,SFL_SEL("waitUntilCompleted"));
+                    gpu+=msg<double>(c,SFL_SEL("GPUEndTime"))-msg<double>(c,SFL_SEL("GPUStartTime"));
+                    if(msg<long>(c,SFL_SEL("status"))==MTL_CB_STATUS_ERROR && !failed)
+                    {
+                        fail="command buffer failed: "+describe(msg<obj>(c,SFL_SEL("error")));
+                        failed=true;
+                    }
+                    release(c);
+                }
+
+                done.clear();
             }
             if(failed)
             {
@@ -1214,6 +1276,7 @@ kernel void k_nhs_relax(constant sfl_par &P [[buffer(0)]],
 
     private:
         obj dev=nullptr, queue=nullptr, buf=nullptr, cb=nullptr, enc=nullptr;
+        std::vector<obj> done;      //  committed command buffers not waited for yet (flush)
         obj ps[SIK_N]={};
         bool good=false, fast=false, failed=false;
         std::string err, fail;

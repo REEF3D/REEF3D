@@ -57,6 +57,7 @@ class flowfile_out;
 class print_averaging;
 class plic_distance;
 class lagoon_output;
+class les_abl_stats;
 
 using namespace std;
 
@@ -99,6 +100,7 @@ private:
     int nforce = 0;     // P 81
     vorticity *pvort;
     probe_point *pprobe;
+    les_abl_stats *pabl = nullptr;    // P 170: statistics of an atmospheric boundary layer
     probe_pressure *ppressprobe;
 	probe_line *pline;
 	

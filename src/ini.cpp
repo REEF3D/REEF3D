@@ -1134,6 +1134,13 @@ void control::ini_default()
     P58=0;            // int print wave time series
     P59=0;              // int print breaking wave log FNPF
     P61=0;              // int print point probes
+    P170_1=0.0;         // double CFD ABL statistics (P 170 dt_sample t_start dt_write, on with dt_write > 0): plane averages every dt_sample s (0: every step)
+    P170_2=0.0;         // double CFD ABL statistics: time averages from t_start [s]
+    P170_3=0.0;         // double CFD ABL statistics: write the profiles and the time averages every dt_write s (0: off)
+    P171_1=0.0;         // double CFD ABL statistics: streamwise spectra at up to four heights (P 171 z1 z2 z3 z4, <= 0: unused)
+    P171_2=0.0;
+    P171_3=0.0;
+    P171_4=0.0;
     P62=0;              // int print line probes
     P63=0;              // int print depth averaged point probe
     P64=0;              // int print pressure probes

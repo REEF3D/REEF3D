@@ -37,6 +37,7 @@ Authors: Hans Bihs, Alexander Hanke
 #include"vorticity_f.h"
 #include"vorticity_void.h"
 #include"probe_point.h"
+#include"les_abl_stats.h"
 #include"amr_grid_lookup.h"
 #include"probe_pressure.h"
 #include"probe_line.h"
@@ -112,6 +113,9 @@ printer_CFD::printer_CFD(lexer* p, fdm *a, ghostcell *pgc)
     pwsfline_x = new print_wsfline_x(p,a,pgc);
     pwsfline_y = new print_wsfline_y(p,a,pgc);
     pprobe = new probe_point(p,a,pgc);
+
+    if(p->P170_3>0.0)
+    pabl = new les_abl_stats(p,a,pgc);
     ppressprobe = new probe_pressure(p,a,pgc);
     pline = new probe_line(p,a,pgc);
     pq = new gage_discharge_x(p,a,pgc);
@@ -238,6 +242,9 @@ void printer_CFD::start(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, hea
 
     if(p->P61>0)
     pprobe->start(p,a,pgc,pturb);
+
+    if(pabl!=nullptr)
+    pabl->start(p,a,pgc);
 
     if(p->P64>0)
     ppressprobe->start(p,a,pgc,pturb);

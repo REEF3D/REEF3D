@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"met_forcing.h"
 #include"ioflow.h"
 #include<chrono>
+#include<unordered_map>
 #include<cmath>
 #include<cstdlib>
 #include<cstring>
@@ -117,8 +118,13 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "A 233 1 (the device has its own eta solve)";
     if(sim && p->W120!=0)
     return "the rheology core (W 120)";
-    if(p->A212!=0 || p->A260!=0)
-    return "diffusion and turbulence models (A 212, A 260)";
+    //  the implicit horizontal diffusion (A 212 2) with the semi-implicit step and the molecular viscosity W 2
+    if(p->A260!=0)
+    return "turbulence models (A 260)";
+    if(p->A212!=0 && (p->A212!=2 || !sim))
+    return "diffusion A 212 "+std::to_string(p->A212)+(sim ? "" : " with the explicit step")+" (the semi-implicit step: A 212 2)";
+    if(p->A212==2 && (p->A246==2 || p->A246==4))
+    return "the implicit diffusion (A 212 2) with the viscosity of breaking (A 246 2, 4)";
     if(p->A218!=0 && p->A218!=1)
     return "A 218 "+std::to_string(p->A218);
     if(p->A243<0 || p->A243>2)
@@ -223,6 +229,44 @@ void sflow_device::solid_list(lexer *p)
     }
 
     ngl=(int)gl.size()/4;
+
+    //  the copies of the list in its order, each ghost cell with its last one; if no copy reads a cell another one
+    //  writes, the order does not matter and each copy is a work item of its own (sis_solid_ghost_p)
+    std::vector<long> dst, src;
+    std::vector<double> sgn;
+    std::unordered_map<long,long> last;
+
+    for(int n=0;n<ngl;++n)
+    {
+        const long q=(long)gl[4*n], d=(long)gl[4*n+1];
+        const int gd=(int)gl[4*n+2];
+        const double su=((int)gl[4*n+3]==1) ? -1.0 : 1.0;
+
+        for(int k=0;k<gd;++k)
+        {
+            last[q+(k+1)*d]=(long)dst.size();
+            dst.push_back(q+(k+1)*d);
+            src.push_back(q-k*d);
+            sgn.push_back(su);
+        }
+    }
+
+    gpar=true;
+    for(long s : src)
+    if(last.count(s)>0)
+    gpar=false;
+
+    gt.clear();
+    for(long c=0;c<(long)dst.size();++c)
+    if(last[dst[c]]==c)
+    {
+        gt.push_back((double)dst[c]);
+        gt.push_back((double)src[c]);
+        gt.push_back(sgn[c]);
+    }
+
+    ngt=(int)gt.size()/3;
+    gpar=gpar && ngt>0;
 }
 
 //  the weights of the numerical beach (B 99 1/2) of the cells, from the ioflow of the CPU (sflow_f::device_ini)
@@ -281,6 +325,10 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
 
     si=(p->A226==1);
     nh=si && (p->A220==2 || p->A220==3);
+    idiff=si && p->A212==2;
+    prof=getenv("REEF3D_SFLOW_DEVICE_PROFILE")!=nullptr;
+    ktime.assign(SIK_N,0.0);
+    kcnt.assign(SIK_N,0);
     if(const char *e=getenv("REEF3D_SFLOW_DEVICE_NHM"))
     nhm=std::max(atoi(e),2);
 
@@ -342,10 +390,12 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a==SIA_SEY) n=28L*nx*w;
             if(a==SIA_RED) n=8L*nx*nb*w;
             if(a==SIA_PART1 || a==SIA_PART2) n=(long)nx*snb*w;
-            if(a==SIA_ROW1 || a==SIA_ROW2) n=nx*w;
+            if(a==SIA_ROW1 || a==SIA_ROW2) n=(nx+64)*w;
             if(a==SIA_SC) n=16*w;
             if(a==SIA_GL) n=4L*std::max(ngl,1)*w;
+            if(a==SIA_GT) n=3L*std::max(ngt,1)*w;
             if(a==SIA_HOC || a==SIA_BCA || a==SIA_DWC) n=N;
+            if(a>=SIA_DCE && a<=SIA_VHD) n=idiff ? N*w : 0;
             if(a>=SIA_N && a<NHA_N)
             {
                 n=nh ? N*w : 0;
@@ -456,6 +506,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     {
         P.ngl=ngl;
         for(long k=0;k<(long)gl.size();++k) set(SIA_GL,k,gl[k]);
+        for(long k=0;k<(long)gt.size();++k) set(SIA_GT,k,gt[k]);
     }
 
     if(si)
@@ -559,7 +610,63 @@ void sflow_device::launch(int k,const int *a,int na)
     L.na=na;
     L.gx=L.gy=0;
     for(int n=0;n<na;++n) L.a[n]=a[n];
+    counted_launch(L);
+}
+
+//  a launch, counted with the time the host takes to queue it; with the profile each waited for and timed
+void sflow_device::counted_launch(const sfl_launch &L)
+{
+    const double t0=now();
+
+    if(prof)
+    {
+        const double g0=be->busy();
+        std::string e;
+        be->launch(P,L,off.data());
+        be->sync(e);
+        const double g1=be->busy();
+        ktime[L.k]+=(g1>0.0) ? g1-g0 : now()-t0;
+        ++kcnt[L.k];
+    }
+
+    else
     be->launch(P,L,off.data());
+
+    tlaunch+=now()-t0;
+    ++nlaunch;
+}
+
+std::string sflow_device::profile(int steps) const
+{
+    if(!prof)
+    return "";
+
+    std::vector<int> o;
+    double tot=0.0;
+    for(int k=0;k<SIK_N;++k)
+    if(kcnt[k]>0)
+    {
+        o.push_back(k);
+        tot+=ktime[k];
+    }
+
+    std::sort(o.begin(),o.end(),[&](int a,int b){return ktime[a]>ktime[b];});
+
+    char line[200];
+    std::string s="SFLOW device profile (REEF3D_SFLOW_DEVICE_PROFILE): kernels by time, "+std::string(be->busy()>0.0 ? "on the device" : "on the host")+"\n";
+    snprintf(line,sizeof(line),"  %-22s %10s %10s %10s %7s\n","kernel","launches","per step","ms/step","share");
+    s+=line;
+
+    for(int k : o)
+    {
+        snprintf(line,sizeof(line),"  %-22s %10ld %10.1f %10.3f %6.1f%%\n",sfl_kernel_names[k],kcnt[k],double(kcnt[k])/std::max(steps,1),
+                 1.0e3*ktime[k]/std::max(steps,1),100.0*ktime[k]/std::max(tot,1.0e-30));
+        s+=line;
+    }
+
+    snprintf(line,sizeof(line),"  %-22s %10ld %10.1f %10.3f\n","all",nlaunch,double(nlaunch)/std::max(steps,1),1.0e3*tot/std::max(steps,1));
+    s+=line;
+    return s;
 }
 
 //  ghost cells of level lv; pass (sfl_edge_x): 0 all, 1 the level of the open edges, 2 the rest
@@ -701,6 +808,7 @@ bool sflow_device::timestep(lexer *p,ghostcell *pgc)
     const double t0=now();
     const bool good=be->sync(fail);
     twait+=now()-t0;
+    ++nsync;
 
     double sg=0.0, um=0.0, vm=0.0, bad=0.0;
     const long nr=(long)nx*nb;
@@ -741,6 +849,7 @@ void sflow_device::pull(lexer *p,fdm2D *b,bool pre)
     const double t0=now();
     be->sync(fail);
     twait+=now()-t0;
+    ++nsync;
 
     if(bits==32)
     pull_range<float>(p,b,0,nx-1,0,ny-1,pre);
@@ -751,16 +860,17 @@ void sflow_device::pull(lexer *p,fdm2D *b,bool pre)
 //  The fields of the cells i0..i1, j0..j1 only (clipped to the grid), as pull gives them after a step: for outputs
 //  that read a few cells every step (wave gauges).  The device memory is the one of the host (shared), so this costs
 //  the cells it reads; the device has been waited for by the time step of the step.
-void sflow_device::pull_box(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1)
+void sflow_device::pull_box(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1,bool pre)
 {
     const double t0=now();
     be->sync(fail);
     twait+=now()-t0;
+    ++nsync;
 
     if(bits==32)
-    pull_range<float>(p,b,std::max(i0,0),std::min(i1,nx-1),std::max(j0,0),std::min(j1,ny-1),false);
+    pull_range<float>(p,b,std::max(i0,0),std::min(i1,nx-1),std::max(j0,0),std::min(j1,ny-1),pre && si);
     else
-    pull_range<double>(p,b,std::max(i0,0),std::min(i1,nx-1),std::max(j0,0),std::min(j1,ny-1),false);
+    pull_range<double>(p,b,std::max(i0,0),std::min(i1,nx-1),std::max(j0,0),std::min(j1,ny-1),pre && si);
 }
 
 //  The arrays of the device in its precision R, row by row (a call per value took 20 ms per million cells on the
