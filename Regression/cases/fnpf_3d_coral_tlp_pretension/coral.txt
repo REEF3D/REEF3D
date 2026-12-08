@@ -1,0 +1,14 @@
+# REEF3D::CORAL model for fnpf_3d_coral_tlp_pretension: the cylinder of fnpf_3d_coral_amr (D 0.3 m, draft 0.0984 m)
+# as a TLP, 4 kg, all six DOF free, on four vertical dynamic tendons with a pretension (the unstretched length solved
+# so that each carries 7.25 N at the body: the buoyancy 68.24 N less the weight 39.24 N, over four)
+# Architect: Hans Bihs
+time dt 0.005 end 100
+output dt 0.01 file tlp.dat
+fluid_coupling origin 0 0 1.0
+fluid_kinematics
+body tlp mass 4.0 cog 5.0 1.0 0.0516
+mooring t1 dynamic a ground 4.9 0.9 -1.0 b tlp 4.9 0.9 -0.0984 pretension 7.25 d 0.002 mass 0.01 EA 2000 BA -1 nseg 10 no_seabed
+mooring t2 dynamic a ground 5.1 0.9 -1.0 b tlp 5.1 0.9 -0.0984 pretension 7.25 d 0.002 mass 0.01 EA 2000 BA -1 nseg 10 no_seabed
+mooring t3 dynamic a ground 4.9 1.1 -1.0 b tlp 4.9 1.1 -0.0984 pretension 7.25 d 0.002 mass 0.01 EA 2000 BA -1 nseg 10 no_seabed
+mooring t4 dynamic a ground 5.1 1.1 -1.0 b tlp 5.1 1.1 -0.0984 pretension 7.25 d 0.002 mass 0.01 EA 2000 BA -1 nseg 10 no_seabed
+fluid_body tlp

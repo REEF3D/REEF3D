@@ -1,0 +1,32 @@
+{
+ "base": "cfd_3d_fish_oxygen_switch",
+ "np": 2,
+ "steps": 30,
+ "same_as": "cfd_3d_fish_oxygen_switch",
+ "chain": [
+  {
+   "case": "cfd_3d_fish_oxygen_switch_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "20"
+ },
+ "description": "The restart of cfd_3d_fish_oxygen_switch_ckpt (no fish) at step 20 (I 45 20) with a new fish_oxygen.dat: the school has come, its uptake without time lines, as a coupled run writes the fish's uptake for each segment (tools/fish_agents/coupled_tide.py). The sink is read again at the restart and is not in the checkpoint (Fish Swimming patch 0054: before it, the checkpoint brought back the sink of the first run, here none, silently); regression.py ranks: the final state bitwise that of cfd_3d_fish_oxygen_switch, which has the school as a third time block from step 21.",
+ "tags": [
+  "3d",
+  "fish",
+  "concentration",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "field_base::ckpt_skip",
+  "concentration_io (the sink read at a restart)"
+ ],
+ "files": [
+  "fish_oxygen.dat"
+ ]
+}

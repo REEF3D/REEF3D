@@ -13,7 +13,8 @@
 #   * the forces of the fish on the water (fish_forces.dat for X 340): they cancel for fish standing on the current, and
 #     the fish held by the net are a sink (patch 0045); the oxygen they take (fish_oxygen.dat for C 30, patch 0046)
 #   * hypoxia: the scope left below o2_lim, the debt; the oxygen of a REEF3D field at each fish; the school moving to
-#     the better water (patch 0047); a series of REEF3D fields in time (patch 0049); the oxygen in time blocks (patch 0053)
+#     the better water (patch 0047); a series of REEF3D fields in time (patch 0049); the oxygen in time blocks (patch 0053);
+#     a series that grows while the fish swim, for the coupled run (patch 0054)
 #   python3 fish_physiology_check.py        exit 1 on a failure
 # Architect: Hans Bihs
 import math, os, sys
@@ -230,6 +231,39 @@ with tempfile.TemporaryDirectory() as d:
 check(tb == [10.0, 30.0, 50.0] and all(abs(a / b - 1.0) < 0.05 for a, b in zip(mb, me)),
       "the oxygen in time blocks: at %s s, %s kg/s against %s from MO2 (twice: one copy)" %
       (tb, " / ".join("%.4g" % v for v in mb), " / ".join("%.4g" % v for v in me)))
+
+# 12. a series that grows while the fish swim (patch 0054, the flow's "live", for coupled_tide.py): past its last
+# output the fish wait until the file reaches their time; their tracks are those with the whole series from the start,
+# and "tracks_live" writes them as they are made
+import threading, time       # noqa: E402
+with tempfile.TemporaryDirectory() as d:
+    xs, ys, zs = np.linspace(0, 20, 11), np.linspace(0, 16, 9), np.linspace(0, 7, 8)
+    nn = (len(zs), len(ys), len(xs))
+    ts = np.array([0.0, 20.0, 40.0, 60.0])
+    Us = np.zeros((4,) + nn + (3,), np.float32); Us[..., 0] = np.array([0.05, 0.2, -0.1, 0.1])[:, None, None, None]
+    Cs = (np.array([0.9, 0.5, 0.4, 0.8])[:, None, None, None] * np.ones(nn)).astype(np.float32)
+    full, part = os.path.join(d, "full.npz"), os.path.join(d, "live.npz")
+    np.savez(full, xs=xs, ys=ys, zs=zs, U=Us, C=Cs, t=ts)
+    np.savez(part, xs=xs, ys=ys, zs=zs, U=Us[:2], C=Cs[:2], t=ts[:2])
+    c = dict(base, T=60.0, hypoxia={"avoid": 2.0})
+    _, rows_a = f3.run(dict(c, flow={"type": "npz", "file": full}))
+
+    def grow():
+        time.sleep(1.5)
+        tmp = os.path.join(d, "tmp.npz")
+        np.savez(tmp, xs=xs, ys=ys, zs=zs, U=Us, C=Cs, t=ts)
+        os.utime(tmp, (time.time() + 5, time.time() + 5))        # a new modification time whatever the clock's resolution
+        os.replace(tmp, part)
+    th = threading.Thread(target=grow); th.start()
+    tl = os.path.join(d, "live.csv")
+    w0 = time.time()
+    _, rows_b = f3.run(dict(c, flow={"type": "npz", "file": part, "live": {"poll": 0.1}}, tracks_live=tl))
+    waited = time.time() - w0
+    th.join()
+    lines = open(tl).read().splitlines() if os.path.exists(tl) else ["(no live tracks)"]
+check(rows_a == rows_b and lines[0] == f3.track_header(rows_a[0]).strip() and lines[1:] == [f3.track_line(r).strip() for r in rows_a],
+      "a series that grows while the fish swim: the same %d tracks as with the whole series (waited %.1f s), written live" %
+      (len(rows_b), waited))
 
 print("%d passed, %d failed" % (npass, nfail))
 sys.exit(1 if nfail else 0)
