@@ -177,14 +177,14 @@ void sflow_device::ex_pre(int in)
     {const int a[11]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_FL,XNA_UN,XNA_VN,XNA_UN};
      launch(XK_BEGIN,a,10,ny,nx);}
 
-    {const int a[11]={E,L,SFA_U,ex_wh(in),SFA_DEP,W,SFA_CX,SFA_FL,XNA_FWX}; launch(XK_WXFACE,a,9,ny,nx+1);}
-    {const int a[11]={E,L,SFA_V,ex_wh(in),SFA_DEP,W,SFA_CY,SFA_FL,XNA_FWY}; launch(XK_WYFACE,a,9,ny+1,nx);}
+    {const int a[11]={E,L,SFA_U,ex_wh(in),SFA_DEP,W,SFA_CX,SFA_FL,XNA_FWX,shp()}; launch(XK_WXFACE,a,10,ny,nx+1);}
+    {const int a[11]={E,L,SFA_V,ex_wh(in),SFA_DEP,W,SFA_CY,SFA_FL,XNA_FWY,shp()}; launch(XK_WYFACE,a,10,ny+1,nx);}
 
     if(P.bdisp>0.0)
     {
         {const int a[14]={E,L,SFA_DEP,W,SFA_FL,XNA_GS,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,XNA_ACT};
          launch(XK_ACT,a,11,ny,nx);}
-        {const int a[9]={E,L,W,SFA_FL,SIA_DPX,SIA_DPY,XNA_GX,XNA_GY}; launch(XK_GRAD,a,8,ny,nx);}
+        {const int a[9]={E,L,W,SFA_FL,SIA_DPX,SIA_DPY,XNA_GX,XNA_GY,shp()}; launch(XK_GRAD,a,9,ny,nx);}
         ex_neu(XNA_GX);
         ex_neu(XNA_GY);
         {const int a[14]={E,L,SFA_DEP,W,SFA_FL,XNA_ACT,XNA_XW,XNA_GX,XNA_GY,SIA_DPX,SIA_DPY,XNA_LD};
@@ -201,8 +201,8 @@ void sflow_device::ex_post(int in,int out)
     const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
     const int E=SFA_ETA0+out, L=SFA_EL0+out, UH=SFA_UH0+out, VH=SFA_VH0+out, WH=ex_wh(out);
 
-    {const int a[16]={E,L,NHA_WH,ex_wh(in),WH,XNA_W,SFA_DEP,W,Wn,XNA_FWX,XNA_FWY,SFA_RDX,SFA_RDY,SFA_FL};
-     launch(XK_WMOM,a,14,ny,nx);}
+    {const int a[16]={E,L,NHA_WH,ex_wh(in),WH,XNA_W,SFA_DEP,W,Wn,XNA_FWX,XNA_FWY,SFA_RDX,SFA_RDY,SFA_FL,xdf ? SIA_UHD : SFA_DEP};
+     launch(XK_WMOM,a,15,ny,nx);}
 
     solid_ghosts_e(out);
     ex_wghost(out);

@@ -143,7 +143,7 @@ struct sfl_host_par
     int nofilm=0, first=0, hox=0, hoy=0, lx=0, ly=0, lj=0, lg=0, j2=0, g2=0, col=0, slot=0, nb=0;
     double g, dt, a, a244, a531, psi, wdc, eps;
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
-    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0, ndg=0, xbeach=0;
+    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0, ndg=0, xbeach=0, xps=0, xfd=0;
     double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0, lvo=0.0, lvl=0.0;
 };
 
@@ -162,7 +162,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
     Q.th=REAL(H.th); Q.r=REAL(H.r); Q.a232=REAL(H.a232);
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
-    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg; Q.xbeach=H.xbeach; Q.xpad=0;
+    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg; Q.xbeach=H.xbeach; Q.xps=H.xps; Q.xfd=H.xfd; Q.xpad2=0;
     Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu); Q.lvo=REAL(H.lvo); Q.lvl=REAL(H.lvl);
 }
 
@@ -358,7 +358,7 @@ private:
     void counted_launch(const sfl_launch&);
     bool idiff=false;        // the implicit horizontal diffusion (A 212 2, sflow_idiff)
     int dsweeps(lexer*,double);   // ... the Jacobi sweeps of a stage with the weight 1 - a of the stage
-    void diffusion(lexer*,int,int,int,int,int);   // ... of the stage momenta UHs, VHs into SIA_UHD, SIA_VHD (eta, el, wet of t^n)
+    void diffusion(lexer*,int,int,int,int,int,int c0=1,int c1=2,int wv=-1);   // ... of the stage momenta UHs, VHs into SIA_UHD, SIA_VHD (eta, el, wet of t^n)
     int nhm=20;              // FGMRES(m)
     int nhl=4, nhnu=2, nhnc=2, nhh2=3;    // multigrid of the matrix of psi: levels, sweeps (two before and after: about a fifth
                                           // fewer iterations than one; REEF3D_SFLOW_DEVICE_NHNU); sweeps of the A 220 3 matrix
@@ -407,6 +407,8 @@ private:
     double nhtol=1.0e-6;     // relative tolerance (nh_solve)
     //  the explicit step with the non-hydrostatic pressure (sflow_device_ex.cpp)
     bool xnh=false;
+    bool xdf=false;          // the explicit step with the implicit diffusion (A 212 2)
+    lexer *lxp=nullptr;      // the lexer of the step (the sweeps of the diffusion of a stage)
     double xtol=1.0e-12;     // relative tolerance of its pressure (REEF3D_SFLOW_DEVICE_XTOL)
     int xit=0;               // iterations of the last solve
     int ex_wh(int lv) const {return lv==0 ? NHA_WH : (lv==1 ? XNA_WH1 : XNA_WH2);}
@@ -421,6 +423,8 @@ private:
   public:
     bool explicit_nh() const {return xnh;}
     int ex_iterations() const {return xit;}
+    //  the explicit step with the ship pressure of X 402 1: its level sps (= -pbh); otherwise an array the kernels do not read
+    int shp() const {return P.xps!=0 ? SIA_SPS : SFA_DEP;}
   private:
 };
 

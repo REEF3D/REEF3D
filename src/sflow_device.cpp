@@ -115,10 +115,6 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
         return "the non-hydrostatic pressure with the explicit step on a grid with a varying cell size in y";
         if(p->open_xm==1 || p->open_xp==1 || p->open_ym==1 || p->open_yp==1)
         return "the non-hydrostatic pressure with the explicit step and open edges (B 520)";
-        if(p->X10==3)
-        return "the non-hydrostatic pressure with the explicit step and the ship pressure (X 10 3)";
-        if(p->A212!=0)
-        return "the non-hydrostatic pressure with the explicit step and diffusion A 212 "+std::to_string(p->A212);
     }
     if(p->A220!=0 && p->A210==1)
     return "the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+") with A 210 11: A 210 12 and 13 only";
@@ -141,8 +137,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     //  the implicit horizontal diffusion (A 212 2) with the semi-implicit step and the molecular viscosity W 2
     if(p->A260!=0)
     return "turbulence models (A 260)";
-    if(p->A212!=0 && (p->A212!=2 || !sim))
-    return "diffusion A 212 "+std::to_string(p->A212)+(sim ? "" : " with the explicit step")+" (the semi-implicit step: A 212 2)";
+    if(p->A212!=0 && p->A212!=2)
+    return "diffusion A 212 "+std::to_string(p->A212)+" (the implicit diffusion A 212 2 only)";
     if(p->A212==2 && (p->A246==2 || p->A246==4))
     return "the implicit diffusion (A 212 2) with the viscosity of breaking (A 246 2, 4)";
     if(p->A218!=0 && p->A218!=1)
@@ -164,8 +160,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     if(p->X10>0 && p->X10!=3)
     return "6DOF bodies (X 10 1, 2)";
     //  the ship pressure (X 10 3): the semi-implicit step, the pressure of the hull of an STL file at its draft
-    if(p->X10==3 && p->A226!=1)
-    return "the ship pressure (X 10 3) with the explicit step";
+    if(p->X10==3 && p->A226!=1 && p->X402!=1)
+    return "the ship pressure (X 10 3) with the explicit step and X 402 "+std::to_string(p->X402)+" (X 402 1 only)";
     if(p->X10==3 && p->X400!=2 && p->X400!=10)
     return "pressure patches other than the box (X 400 2) and the draft of an STL hull (X 400 10)";
     //  X 410 1: the pressure from the level at the hull, which the host does not have (X 402: the HLL fluxes of the
@@ -360,6 +356,11 @@ void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vect
     for(int i=i0;i<i1;++i)
     for(int j=j0;j<j1;++j)
     set(SIA_SPS,(long)(i+3)*nj + j+3,-v[k++]/rg);
+
+    //  the explicit step: the ghost cells of the grid and of the solids take the level of their cell (pressure_head:
+    //  gcsl_start4 with 50)
+    if(!si)
+    ex_neu(SIA_SPS);
 }
 
 //  ------------------------------------------------------------- set-up
@@ -397,6 +398,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     si=(p->A226==1);
     nh=si && (p->A220==2 || p->A220==3);
     xnh=!si && (p->A220==2 || p->A220==3);
+    P.xps=(!si && p->X10==3 && p->X402==1) ? 1 : 0;
+    xdf=!si && p->A212==2;
+    P.xfd=xdf ? 1 : 0;
     idiff=si && p->A212==2;
     prof=getenv("REEF3D_SFLOW_DEVICE_PROFILE")!=nullptr;
     ktime.assign(SIK_N,0.0);
@@ -458,6 +462,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             snb=(ny+63)/64;
             na=NHA_N + 6*((int)slx.size()-1);
         }
+        else
+        if(xdf)
+        na=NHA_N;
         off.assign(na+1,0);
         o=0;
         for(int a=0;a<na;++a)
@@ -474,6 +481,15 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
             if(a==SIA_NB) n=N*w;
+            if(a==SIA_SPS && P.xps!=0) n=N*w;
+            //  A 212 2: the arrays of the diffusion of the semi-implicit step, its increments in fdx, fdy
+            if(xdf)
+            {
+                if(a>=SIA_DCE && a<=SIA_VHD) n=N*w;
+                if(a==SIA_DPX) n=ni*w;
+                if(a==SIA_DPY) n=nj*w;
+                if(a==XNA_FDX || a==XNA_FDY) n=N*w;
+            }
             if(xnh)
             {
                 if(a==SIA_AXS || a==SIA_AYS || a==SIA_RR || a==SIA_DG || a==SIA_Z || a==SIA_R || a==SIA_D || a==SIA_PP
@@ -669,6 +685,22 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
 
     if(xnh)
     ex_ini(p,b);
+
+    //  A 212 2 with the explicit step: the distances of the cell centres, W 2
+    if(xdf)
+    {
+        const int mg=increment::marge;
+        for(int n=0;n<ni;++n) set(SIA_DPX,n,p->DXP[std::min(std::max(n-3,-3),nx+2)+mg]);
+        for(int n=0;n<nj;++n) set(SIA_DPY,n,p->DYP[std::min(std::max(n-3,-3),ny+2)+mg]);
+        P.nu=p->W2;
+        for(long q=0;q<N;++q)
+        {
+            set(SIA_DF0,q,0.0);
+            set(SIA_DF1,q,0.0);
+            set(XNA_FDX,q,0.0);
+            set(XNA_FDY,q,0.0);
+        }
+    }
 }
 
 sflow_device::~sflow_device()
@@ -759,6 +791,12 @@ void sflow_device::push(lexer *p,fdm2D *b)
 
     edges(0,0);
     solid_ghosts_e(0);
+
+    //  the ship pressure of X 402 1: the pressure head of the hull as the CPU holds it (sixdof_sflow::pressure_head, its
+    //  ghost cells with it)
+    if(P.xps!=0)
+    for(long q=0;q<N;++q)
+    set(SIA_SPS,q,-b->pbh.V[q]);
 
     if(xnh)
     {
@@ -896,10 +934,21 @@ void sflow_device::stage(int in,int out,double a)
     ex_pre(in);
 
     {
-        const int ax[13]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX};
-        launch(SFK_XFACE,ax,13);
-        const int ay[13]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY};
-        launch(SFK_YFACE,ay,13);
+        const int ax[14]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp()};
+        launch(SFK_XFACE,ax,14);
+        const int ay[14]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp()};
+        launch(SFK_YFACE,ay,14);
+    }
+
+    //  A 212 2 (sflow_idiff): the stage momenta with the implicit diffusion of the stage velocities, as increments of
+    //  the momenta per time (fdx, fdy, after the dispersion term); with the non-hydrostatic pressure WH as well (diff_w)
+    if(xdf)
+    {
+        diffusion(lxp,E+in,L+in,W,UH+in,VH+in);
+        {const int a[6]={SIA_UHD,SIA_VHD,UH+in,VH+in,XNA_FDX,XNA_FDY}; launch(XK_DADD,a,6,ny,nx);}
+
+        if(xnh)
+        diffusion(lxp,E+in,L+in,W,ex_wh(in),ex_wh(in),3,3,XNA_W);
     }
 
     if(P.a243>0)
@@ -926,10 +975,10 @@ void sflow_device::stage(int in,int out,double a)
         launch(SFK_WETDRY_A,aa,6);
         const int ab[7]={E+out,L+out,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
         launch(SFK_WETDRY_B,ab,7);
-        const int am[28]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
+        const int am[29]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
                           SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC,SFA_FL,SFA_DWX,SFA_DWY,
-                          xnh ? XNA_FDX : SFA_KL,xnh ? XNA_FDY : SFA_KL};
-        launch(SFK_MOM,am,28);
+                          (xnh || xdf) ? XNA_FDX : SFA_KL,(xnh || xdf) ? XNA_FDY : SFA_KL,shp()};
+        launch(SFK_MOM,am,29);
     }
 
     //  the non-hydrostatic pressure: WH, the projection, the velocities, the beach, the ghost cells
@@ -952,6 +1001,7 @@ void sflow_device::stage(int in,int out,double a)
 void sflow_device::step(lexer *p)
 {
     P.dt=p->dt;
+    lxp=p;
 
     //  the ghost cells of the open edges of this step (edge_set)
     if(anyopen)

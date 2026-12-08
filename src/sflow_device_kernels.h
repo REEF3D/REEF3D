@@ -146,7 +146,10 @@ struct sfl_par
     int ship, dc;        // the ship pressure (X 10 3): its level sps in the gravity term; A 212 2: the component (1 u, 2 v)
     int ncc, ndg;        // the cells of the grid: the stride of the 18 planes of the coefficients of the coupled solve (NHA_CC);
                          // the corner copies after the ghost list (sfl_solid_ghost_e)
-    int xbeach, xpad;    // the explicit step with the non-hydrostatic pressure: a numerical beach
+    int xbeach, xps;     // the explicit step with the non-hydrostatic pressure: a numerical beach; the explicit step with the
+                         // ship pressure of X 402 1 (sps = -pbh in the pre-balanced HLL fluxes, sflow_momentum_func::reconstruct)
+    int xfd, xpad2;      // the explicit step with the implicit diffusion A 212 2: its increments of the momenta in fdx, fdy
+                         // (and the stage vertical momentum after it in the non-hydrostatic step)
     sfr cwn, adisp;      // ... 1.5/alpha, alpha (A 224)
     sfr bdisp, c;        // ... (alpha - 1)/3; factor of nhs_add
     sfr kw, nu;          // ... 2 pi/10: wave number of a wave of 10 cells times dx (its limit of the time step); A 212 2: W 2
@@ -318,7 +321,7 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
                       const device sfr *e, const device sfr *l, const device sfr *un,
                       const device sfr *mn, const device sfr *mt,
                       const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *flg, const device sfr *dwf,
-                      device sfr *FE, device sfr *FN, device sfr *FT)
+                      device sfr *FE, device sfr *FN, device sfr *FT, const device sfr *sp)
 {
     const int q1 = q-2*st, q2 = q-st, q4 = q+st, q5 = q+2*st, q6 = q+3*st;
     const int o = n+3;
@@ -328,9 +331,14 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
     const int cl = sfl_code(wet,flg,q,st);
     const int cr = sfl_code(wet,flg,q4,st);
 
-    //  face states (both cells wet)
-    sfr el = sfl_weno_l(e[q1],e[q2],e[q],e[q4],e[q5],c,o,cs,cl,P.psi);
-    sfr er = sfl_weno_r(e[q2],e[q],e[q4],e[q5],e[q6],c,o+18*cs,cs,cr,P.psi);
+    //  face states (both cells wet); X 402 1: the surface of the pressure head zeta = eta - pbh (sps = -pbh), the
+    //  level of the face from it with the pressure head of the face ps (sflow_momentum_func::reconstruct)
+    const int xs = P.xps;
+    const sfr ps = xs!=0 ? -0.5f*(sp[q] + sp[q4]) : 0.0f;
+    sfr el = xs!=0 ? sfl_weno_l(e[q1]+sp[q1],e[q2]+sp[q2],e[q]+sp[q],e[q4]+sp[q4],e[q5]+sp[q5],c,o,cs,cl,P.psi) + ps
+                   : sfl_weno_l(e[q1],e[q2],e[q],e[q4],e[q5],c,o,cs,cl,P.psi);
+    sfr er = xs!=0 ? sfl_weno_r(e[q2]+sp[q2],e[q]+sp[q],e[q4]+sp[q4],e[q5]+sp[q5],e[q6]+sp[q6],c,o+18*cs,cs,cr,P.psi) + ps
+                   : sfl_weno_r(e[q2],e[q],e[q4],e[q5],e[q6],c,o+18*cs,cs,cr,P.psi);
 
     sfr ul = sfl_weno_l(un[q1],un[q2],un[q],un[q4],un[q5],c,o,cs,cl,P.psi);
     sfr ur = sfl_weno_r(un[q2],un[q],un[q4],un[q5],un[q6],c,o+18*cs,cs,cr,P.psi);
@@ -369,8 +377,10 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
 
     sfr fe = sfl_hll(s.sl,s.sr,ml,mr,dD);
 
-    const sfr fl = ml*ul + 0.5f*P.g*el*el + P.g*el*df;
-    const sfr fr = mr*ur + 0.5f*P.g*er*er + P.g*er*df;
+    //  X 402 1: the pre-balanced form 0.5 g zeta^2 + g zeta (d + ps), zeta = eta - ps (ps 0 without it)
+    const sfr zl = el - ps, zr = er - ps;
+    const sfr fl = ml*ul + 0.5f*P.g*zl*zl + P.g*zl*(df + ps);
+    const sfr fr = mr*ur + 0.5f*P.g*zr*zr + P.g*zr*(df + ps);
 
     sfr fn = sfl_hll(s.sl,s.sr,fl,fr,mr-ml);
     sfr ft = sfl_hll(s.sl,s.sr,ul*tl,ur*tr,tr-tl);
@@ -391,7 +401,8 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
     const sfr hc = sfl_wl(e[qc],l[qc],dep[qc]);
     const sfr uc = un[qc];
     const sfr sw = sfl_abs(uc) + sfl_sqrt(P.g*hc);
-    const sfr fw = 0.5f*P.g*ec*ec + P.g*ec*dw + hc*uc*uc + (lo==1 ? -sw*hc*uc : sw*hc*uc);
+    const sfr zc = xs!=0 ? ec + sp[qc] : ec;
+    const sfr fw = 0.5f*P.g*zc*zc + P.g*zc*(dw + ps) + hc*uc*uc + (lo==1 ? -sw*hc*uc : sw*hc*uc);
 
     const int wall = lo + hi;
 
@@ -404,7 +415,8 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
     const int op = (n<0 ? olo : 0) + (n==nn-1 ? ohi : 0);
 
     const sfr be = op!=0 ? hg*ug : 0.0f;
-    const sfr bn = op!=0 ? hg*ug*ug + 0.5f*P.g*eg*eg + P.g*eg*dw : fw;
+    const sfr zg = xs!=0 ? eg + sp[qg] : eg;
+    const sfr bn = op!=0 ? hg*ug*ug + 0.5f*P.g*zg*zg + P.g*zg*(dw + ps) : fw;
     const sfr bt = op!=0 ? mt[qg]*ug : 0.0f;
 
     FE[q] = wall!=0 ? be : fe;
@@ -416,22 +428,24 @@ SFL_INL void sfl_xface(const sfl_par P, int j, int gi,
                        const device sfr *eta, const device sfr *el, const device sfr *U,
                        const device sfr *UH, const device sfr *VH,
                        const device sfr *dep, const device sfl_u8 *wet, const device sfr *cx,
-                       device sfr *FE, device sfr *FU, device sfr *FV, const device sfl_u8 *fl, const device sfr *dwx)
+                       device sfr *FE, device sfr *FU, device sfr *FV, const device sfl_u8 *fl, const device sfr *dwx,
+                       const device sfr *sp)
 {
     const int i = gi - 1;
 
-    sfl_face(P,sfl_q(i,j,P.nj),P.nj,i,P.nx,P.oxm,P.oxp,cx,P.nx+6,eta,el,U,UH,VH,dep,wet,fl,dwx,FE,FU,FV);
+    sfl_face(P,sfl_q(i,j,P.nj),P.nj,i,P.nx,P.oxm,P.oxp,cx,P.nx+6,eta,el,U,UH,VH,dep,wet,fl,dwx,FE,FU,FV,sp);
 }
 
 SFL_INL void sfl_yface(const sfl_par P, int gj, int i,
                        const device sfr *eta, const device sfr *el, const device sfr *V,
                        const device sfr *UH, const device sfr *VH,
                        const device sfr *dep, const device sfl_u8 *wet, const device sfr *cy,
-                       device sfr *FE, device sfr *FU, device sfr *FV, const device sfl_u8 *fl, const device sfr *dwy)
+                       device sfr *FE, device sfr *FU, device sfr *FV, const device sfl_u8 *fl, const device sfr *dwy,
+                       const device sfr *sp)
 {
     const int j = gj - 1;
 
-    sfl_face(P,sfl_q(i,j,P.nj),1,j,P.ny,P.oym,P.oyp,cy,P.nj,eta,el,V,VH,UH,dep,wet,fl,dwy,FE,FV,FU);
+    sfl_face(P,sfl_q(i,j,P.nj),1,j,P.ny,P.oym,P.oyp,cy,P.nj,eta,el,V,VH,UH,dep,wet,fl,dwy,FE,FV,FU,sp);
 }
 
 //  sflow_eta::positivity_limit: the outflow of a cell is at most its water
@@ -584,7 +598,7 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
                      const device sfr *FUy, const device sfr *FVy,
                      const device sfr *rdx, const device sfr *rdy, const device sfr *ks2,
                      const device sfr *fc, const device sfl_u8 *fl, const device sfr *dwx, const device sfr *dwy,
-                     const device sfr *fdx, const device sfr *fdy)
+                     const device sfr *fdx, const device sfr *fdy, const device sfr *sp)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -608,12 +622,19 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
     const sfr dfn = qn==q ? sfl_df(dep[qn],dep[qn+1],int(wet[qn]),int(wet[qn+1])) : dwy[q];
     const sfr dfs = qs==q-1 ? sfl_df(dep[qs],dep[qs+1],int(wet[qs]),int(wet[qs+1])) : dwy[q-1];
 
-    sfr F = -(FUx[q] - FUx[q-nj])*rx - (FUy[q] - FUy[q-1])*ry + P.g*es*(dfe - dfw)*rx;
-    sfr G = -(FVx[q] - FVx[q-nj])*rx - (FVy[q] - FVy[q-1])*ry + P.g*es*(dfn - dfs)*ry;
+    //  X 402 1: g zeta d(d + ps)/dx, zeta = eta - pbh, ps the pressure head of the faces (sflow_pressure::bedslope_x)
+    const int xs = P.xps;
+    const sfr ze = xs!=0 ? es + sp[q] : es;
+    const sfr pe = xs!=0 ? -0.5f*(sp[q] + sp[q+nj]) : 0.0f, pw = xs!=0 ? -0.5f*(sp[q-nj] + sp[q]) : 0.0f;
+    const sfr pn = xs!=0 ? -0.5f*(sp[q] + sp[q+1]) : 0.0f, pz = xs!=0 ? -0.5f*(sp[q-1] + sp[q]) : 0.0f;
+
+    sfr F = -(FUx[q] - FUx[q-nj])*rx - (FUy[q] - FUy[q-1])*ry + P.g*ze*((dfe + pe) - (dfw + pw))*rx;
+    sfr G = -(FVx[q] - FVx[q-nj])*rx - (FVy[q] - FVy[q-1])*ry + P.g*ze*((dfn + pn) - (dfs + pz))*ry;
 
     //  the dispersion term of A 220 3 (sflow_pjm_quad::upgrad; the explicit step with the non-hydrostatic pressure)
-    F += P.nh!=0 ? fdx[q] : 0.0f;
-    G += P.nh!=0 ? fdy[q] : 0.0f;
+    //  and the implicit diffusion of A 212 2 (its increments of the momenta per time)
+    F += (P.nh!=0 || P.xfd!=0) ? fdx[q] : 0.0f;
+    G += (P.nh!=0 || P.xfd!=0) ? fdy[q] : 0.0f;
 
     //  Coriolis force (met_forcing::source_sflow): f VH, -f UH of the stage state
     F += P.cor!=0 ? fc[q]*vhs[q] : 0.0f;
@@ -856,8 +877,8 @@ inline void sfl_grid(int k,int nx,int ny,int rb,long &gx,long &gy)
 inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *off,int r0,int r1)           \
 {                                                                                                             \
     if(L.k>=SFK_N){sfl_run_si(P,L,base,off,r0,r1); return;}                                                   \
-    sfr *f[28];                                                                                               \
-    sfl_u8 *b[28];                                                                                            \
+    sfr *f[32];                                                                                               \
+    sfl_u8 *b[32];                                                                                            \
     for(int n=0;n<L.na;++n){f[n]=(sfr*)(base+off[L.a[n]]); b[n]=(sfl_u8*)(base+off[L.a[n]]);}                \
                                                                                                               \
     if(L.k==SFK_XFACE)                                                                                        \
@@ -865,7 +886,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
-        sfl_xface(P,j,gi,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12]);                      \
+        sfl_xface(P,j,gi,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12],f[13]);                \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_YFACE)                                                                                        \
@@ -873,7 +894,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int gj=0;gj<P.ny+1;++gj)                                                                          \
-        sfl_yface(P,gj,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12]);                      \
+        sfl_yface(P,gj,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12],f[13]);                \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_LIMIT)                                                                                        \
@@ -914,7 +935,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
         sfl_mom(P,j,i,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],b[13],b[14],       \
-                f[15],f[16],f[17],f[18],f[19],f[20],f[21],f[22],b[23],f[24],f[25],f[26],f[27]);                                     \
+                f[15],f[16],f[17],f[18],f[19],f[20],f[21],f[22],b[23],f[24],f[25],f[26],f[27],f[28]);                           \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_WALLX)                                                                                        \

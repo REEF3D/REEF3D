@@ -455,16 +455,18 @@ int sflow_device::dsweeps(lexer *p,double alpha)
 }
 
 //  A 212 2 (sflow_idiff::diff_u, diff_v): the stage momenta uhs, vhs with the implicit diffusion of the stage
-//  velocities SFA_U, SFA_V into SIA_UHD, SIA_VHD
-void sflow_device::diffusion(lexer *p,int E,int L,int W,int uhs,int vhs)
+//  velocities SFA_U, SFA_V into SIA_UHD, SIA_VHD; components c0..c1 (3: diff_w of the explicit step with the
+//  non-hydrostatic pressure, the velocity wv, the momentum uhs, into SIA_UHD)
+void sflow_device::diffusion(lexer *p,int E,int L,int W,int uhs,int vhs,int c0,int c1,int wv)
 {
     const int n=dsweeps(p,1.0-P.a);
+    const int V=(wv>=0) ? wv : SFA_V;
 
-    for(int c=1;c<=2;++c)
+    for(int c=c0;c<=c1;++c)
     {
         P.dc=c;
 
-        {const int a[18]={E,L,SFA_DEP,W,SFA_FL,SFA_U,SFA_V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,
+        {const int a[18]={E,L,SFA_DEP,W,SFA_FL,SFA_U,V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,
                           SIA_DCE,SIA_DCW,SIA_DCN,SIA_DCS,SIA_DDG,SIA_DRH,SIA_DF0};
          launch(SIK_DSET,a,18,ny,nx);}
 
@@ -477,7 +479,7 @@ void sflow_device::diffusion(lexer *p,int E,int L,int W,int uhs,int vhs)
             std::swap(f0,f1);
         }
 
-        {const int a[9]={E,L,SFA_DEP,W,SFA_U,SFA_V,c==1 ? uhs : vhs,f0,c==1 ? SIA_UHD : SIA_VHD};
+        {const int a[9]={E,L,SFA_DEP,W,SFA_U,V,c==2 ? vhs : uhs,f0,c==2 ? SIA_VHD : SIA_UHD};
          launch(SIK_DFIN,a,9,ny,nx);}
     }
 

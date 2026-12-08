@@ -399,9 +399,25 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     pdev->step(p);
 
+    // the ship pressure (X 10 3): the body moves at the end of the step, its pressure acts in the next one
+    // (sixdof_sflow::start_shipwave in the last stage, sflow_forcing); on the host while the device runs the step, to
+    // the device once it has finished it
+    int si0=0,si1=0,sj0=0,sj1=0;
+    std::vector<double> sv;
+    bool ship=false;
+
+    if(p->X10==3)
+    {
+    p6dof->start_sflow(p,b,pgc,p->count,b->fs,b->U,b->V,b->W,b->fx,b->fy,b->eta,true);
+    ship = p6dof->sflow_press_window(p,si0,si1,sj0,sj1,sv);
+    }
+
     p->simtime+=p->dt;
 
     good = pdev->timestep(p,pgc);
+
+    if(ship)
+    pdev->set_ship(p,si0,si1,sj0,sj1,sv);
     }
     double mtime=pgc->timer()-temptime;
 
@@ -422,6 +438,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     cout<<"  volume "<<setprecision(9)<<pdev->si_volume()<<endl;
     }
+
+    // the explicit step with the non-hydrostatic pressure: the iterations of its last solve
+    if(pdev->explicit_nh())
+    cout<<"piter (device): "<<pdev->ex_iterations()<<endl;
     }
 
     // the fields for the host when it reads them

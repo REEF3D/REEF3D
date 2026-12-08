@@ -517,7 +517,7 @@ SFL_INL void sfx_begin(const sfl_par P, int j, int i, const device sfr *eta0, co
 //  the flux of the vertical momentum WH of a face (sflow_HLL::aij_W with the face states of start_W; walls: none)
 SFL_INL sfr sfx_wf(const sfl_par P, int q, int st, int n, int nn, const device sfr *c, int cs,
                    const device sfr *e, const device sfr *l, const device sfr *un, const device sfr *wh,
-                   const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *flg)
+                   const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *flg, const device sfr *sp)
 {
     const int q1 = q-2*st, q2 = q-st, q4 = q+st, q5 = q+2*st, q6 = q+3*st;
     const int o = n+3;
@@ -526,8 +526,12 @@ SFL_INL sfr sfx_wf(const sfl_par P, int q, int st, int n, int nn, const device s
     const int cl = sfl_code(wet,flg,q,st);
     const int cr = sfl_code(wet,flg,q4,st);
 
-    sfr el = sfl_weno_l(e[q1],e[q2],e[q],e[q4],e[q5],c,o,cs,cl,P.psi);
-    sfr er = sfl_weno_r(e[q2],e[q],e[q4],e[q5],e[q6],c,o+18*cs,cs,cr,P.psi);
+    //  X 402 1: the level of the faces from the surface of the pressure head, as sfl_face
+    const sfr ps = P.xps!=0 ? -0.5f*(sp[q] + sp[q4]) : 0.0f;
+    sfr el = P.xps!=0 ? sfl_weno_l(e[q1]+sp[q1],e[q2]+sp[q2],e[q]+sp[q],e[q4]+sp[q4],e[q5]+sp[q5],c,o,cs,cl,P.psi) + ps
+                      : sfl_weno_l(e[q1],e[q2],e[q],e[q4],e[q5],c,o,cs,cl,P.psi);
+    sfr er = P.xps!=0 ? sfl_weno_r(e[q2]+sp[q2],e[q]+sp[q],e[q4]+sp[q4],e[q5]+sp[q5],e[q6]+sp[q6],c,o+18*cs,cs,cr,P.psi) + ps
+                      : sfl_weno_r(e[q2],e[q],e[q4],e[q5],e[q6],c,o+18*cs,cs,cr,P.psi);
     sfr ul = sfl_weno_l(un[q1],un[q2],un[q],un[q4],un[q5],c,o,cs,cl,P.psi);
     sfr ur = sfl_weno_r(un[q2],un[q],un[q4],un[q5],un[q6],c,o+18*cs,cs,cr,P.psi);
     sfr tl = sfl_weno_l(wh[q1],wh[q2],wh[q],wh[q4],wh[q5],c,o,cs,cl,P.psi);
@@ -553,20 +557,20 @@ SFL_INL sfr sfx_wf(const sfl_par P, int q, int st, int n, int nn, const device s
 
 SFL_INL void sfx_wxface(const sfl_par P, int j, int gi, const device sfr *eta, const device sfr *el, const device sfr *U,
                         const device sfr *WH, const device sfr *dep, const device sfl_u8 *wet, const device sfr *cx,
-                        const device sfl_u8 *fl, device sfr *FW)
+                        const device sfl_u8 *fl, device sfr *FW, const device sfr *sp)
 {
     const int i = gi - 1;
     const int q = sfl_q(i,j,P.nj);
-    FW[q] = sfx_wf(P,q,P.nj,i,P.nx,cx,P.nx+6,eta,el,U,WH,dep,wet,fl);
+    FW[q] = sfx_wf(P,q,P.nj,i,P.nx,cx,P.nx+6,eta,el,U,WH,dep,wet,fl,sp);
 }
 
 SFL_INL void sfx_wyface(const sfl_par P, int gj, int i, const device sfr *eta, const device sfr *el, const device sfr *V,
                         const device sfr *WH, const device sfr *dep, const device sfl_u8 *wet, const device sfr *cy,
-                        const device sfl_u8 *fl, device sfr *FW)
+                        const device sfl_u8 *fl, device sfr *FW, const device sfr *sp)
 {
     const int j = gj - 1;
     const int q = sfl_q(i,j,P.nj);
-    FW[q] = sfx_wf(P,q,1,j,P.ny,cy,P.nj,eta,el,V,WH,dep,wet,fl);
+    FW[q] = sfx_wf(P,q,1,j,P.ny,cy,P.nj,eta,el,V,WH,dep,wet,fl,sp);
 }
 
 //  the non-hydrostatic cells (sflow_pressure_nh::active): wet (A 221 2: deep = wet), next to a dry cell only at a cliff
@@ -625,7 +629,8 @@ SFL_INL void sfx_act(const sfl_par P, int j, int i, const device sfr *eta, const
 //  A 220 3, the dispersion term (sflow_pjm_quad::upgrad): the gradient of the level, a dry neighbour at the level of the
 //  cell (sflow_drywall::dry); every cell of the fluid
 SFL_INL void sfx_grad(const sfl_par P, int j, int i, const device sfr *eta, const device sfr *el, const device sfl_u8 *wet,
-                      const device sfl_u8 *fl, const device sfr *dpx, const device sfr *dpy, device sfr *gx, device sfr *gy)
+                      const device sfl_u8 *fl, const device sfr *dpx, const device sfr *dpy, device sfr *gx, device sfr *gy,
+                      const device sfr *sp)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -638,8 +643,10 @@ SFL_INL void sfx_grad(const sfl_par P, int j, int i, const device sfr *eta, cons
     const int qn = (int(fl[q+1])==1 && int(wet[q+1])==0) ? q : q+1;
     const int qs = (int(fl[q-1])==1 && int(wet[q-1])==0) ? q : q-1;
 
-    gx[q] = ((eta[qe] - eta[qw]) + (el[qe] - el[qw]))/(dpx[i+3] + dpx[i+2]);
-    gy[q] = ((eta[qn] - eta[qs]) + (el[qn] - el[qs]))/(dpy[j+3] + dpy[j+2]);
+    //  X 402 1: the slope of the surface of the pressure head eta - pbh (sps = -pbh)
+    const sfr sx = P.xps!=0 ? sp[qe] - sp[qw] : 0.0f, sy = P.xps!=0 ? sp[qn] - sp[qs] : 0.0f;
+    gx[q] = ((eta[qe] - eta[qw]) + (el[qe] - el[qw]) + sx)/(dpx[i+3] + dpx[i+2]);
+    gy[q] = ((eta[qn] - eta[qs]) + (el[qn] - el[qs]) + sy)/(dpy[j+3] + dpy[j+2]);
 }
 
 //  the ghost cells of a field outside the grid (gcsl_start4, Neumann): x sides, work item (j, s), s 0..5
@@ -726,12 +733,24 @@ SFL_INL void sfx_disp(const sfl_par P, int j, int i, const device sfr *ld, const
     fdy[q] = a==1 ? P.bdisp*P.g*(ln - ls)/(dpy[j+3] + dpy[j+2]) : 0.0f;
 }
 
+//  A 212 2 with the explicit step: the increments of the momenta of the stage by the implicit diffusion, per time, to the
+//  terms of the stage (after the dispersion term of A 220 3); a dry cell none (UHdiff = UH)
+SFL_INL void sfx_dadd(const sfl_par P, int j, int i, const device sfr *uhd, const device sfr *vhd, const device sfr *uhs,
+                      const device sfr *vhs, device sfr *fdx, device sfr *fdy)
+{
+    const int q = sfl_q(i,j,P.nj);
+    const sfr r = 1.0f/P.dt;
+
+    fdx[q] = (P.nh!=0 ? fdx[q] : 0.0f) + (uhd[q] - uhs[q])*r;
+    fdy[q] = (P.nh!=0 ? fdy[q] : 0.0f) + (vhd[q] - vhs[q])*r;
+}
+
 //  the vertical momentum of the stage output (sflow_momentum_func::stage: no friction), its velocity (velcalc: the
 //  Froude limiter, a dry cell none)
 SFL_INL void sfx_wmom(const sfl_par P, int j, int i, const device sfr *etao, const device sfr *elo, device sfr *wh0,
                       const device sfr *whs, device sfr *who, device sfr *W, const device sfr *dep,
                       const device sfl_u8 *wet, const device sfl_u8 *wetn, const device sfr *FWx, const device sfr *FWy,
-                      const device sfr *rdx, const device sfr *rdy, const device sfl_u8 *fl)
+                      const device sfr *rdx, const device sfr *rdy, const device sfl_u8 *fl, const device sfr *whd)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -743,8 +762,10 @@ SFL_INL void sfx_wmom(const sfl_par P, int j, int i, const device sfr *etao, con
     sfr H = -(FWx[q] - FWx[q-nj])*rdx[i+3] - (FWy[q] - FWy[q-1])*rdy[j+3];
     H = w==1 ? H : 0.0f;
 
+    //  A 212 2: the stage momentum after the implicit diffusion (WHdiff)
     const sfr s = whs[q], u0 = wh0[q];
-    sfr wo = s + (P.a*(u0 - s) + (1.0f - P.a)*((s + P.dt*H) - s));
+    const sfr sd = P.xfd!=0 ? whd[q] : s;
+    sfr wo = s + (P.a*(u0 - s) + (1.0f - P.a)*((sd + P.dt*H) - s));
 
     const sfr h = sfl_wl(etao[q],elo[q],dep[q]);
     const sfr lim = P.a531*h*sfl_sqrt(P.g*h);
@@ -1288,7 +1309,7 @@ SFL_INL void sis_dset(const sfl_par P, int j, int i,
     {
         const sfr ih = 1.0f/wl;
         const sfr hp = wl;
-        const sfr fx = P.dc==1 ? 2.0f : 1.0f, fy = P.dc==1 ? 1.0f : 2.0f;
+        const sfr fx = P.dc==1 ? 2.0f : 1.0f, fy = P.dc==2 ? 2.0f : 1.0f;
         const sfr he = sis_hnu(P,q,q+nj,hp,eta,el,dep,wet,fl), hw = sis_hnu(P,q,q-nj,hp,eta,el,dep,wet,fl);
         const sfr hn = sis_hnu(P,q,q+1,hp,eta,el,dep,wet,fl), hs = sis_hnu(P,q,q-1,hp,eta,el,dep,wet,fl);
 
@@ -1308,7 +1329,8 @@ SFL_INL void sis_dset(const sfl_par P, int j, int i,
             all = (int(fl[k])==1 && int(wet[k])==1) ? all : 0;
         }
 
-        if(all==1)
+        //  (the vertical velocity, P.dc 3: none, sflow_idiff::diff_w)
+        if(all==1 && P.dc!=3)
         {
             if(P.dc==1)
             {
@@ -1370,7 +1392,9 @@ SFL_INL void sis_dfin(const sfl_par P, int j, int i,
     const int q = sfl_q(i,j,P.nj);
     const device sfr *u = P.dc==1 ? U : V;
 
-    md[q] = int(wet[q])==1 ? mh[q] + sfl_wl(eta[q],el[q],dep[q])*(f[q] - u[q]) : mh[q];
+    //  (the vertical momentum, P.dc 3: h f, sflow_idiff::diff_w)
+    const sfr h = sfl_wl(eta[q],el[q],dep[q]);
+    md[q] = int(wet[q])==1 ? (P.dc==3 ? h*f[q] : mh[q] + h*(f[q] - u[q])) : mh[q];
 }
 
 //  advective fluxes of UH and VH through an x-face: the BCG face values upwind of the discharge at t^{n+1/2}
@@ -3192,7 +3216,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
                     SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, NHK_PACK, NHK_SMOOTH_P, SFK_SGHOST_E, SFK_SGHOST_EP, SFK_OUTLV, SFK_RLXE, SFK_RLXM,
-                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, SIK_N};
+                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -3285,17 +3309,17 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SFK_RLXE,sfl_relax_eta(P,x,y,f[0],f[1],f[2],b[3])) \
     SFL_SI_LOOP(SFK_RLXM,sfl_relax_mom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],b[8])) \
     SFL_SI_LOOP(XK_BEGIN,sfx_begin(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],b[7],f[8],f[9])) \
-    SFL_SI_LOOP(XK_WXFACE,sfx_wxface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8])) \
-    SFL_SI_LOOP(XK_WYFACE,sfx_wyface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8])) \
+    SFL_SI_LOOP(XK_WXFACE,sfx_wxface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9])) \
+    SFL_SI_LOOP(XK_WYFACE,sfx_wyface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9])) \
     SFL_SI_LOOP(XK_ACT,sfx_act(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],b[10])) \
-    SFL_SI_LOOP(XK_GRAD,sfx_grad(P,x,y,f[0],f[1],b[2],b[3],f[4],f[5],f[6],f[7])) \
+    SFL_SI_LOOP(XK_GRAD,sfx_grad(P,x,y,f[0],f[1],b[2],b[3],f[4],f[5],f[6],f[7],f[8])) \
     SFL_SI_LOOP(XK_HX,sfx_hx(P,x,y,f[0])) \
     SFL_SI_LOOP(XK_HY,sfx_hy(P,x,y,f[0])) \
     SFL_SI_LOOP(XK_SNEU,sfx_sneu(P,x,y,f[0],f[1])) \
     SFL_SI_LOOP(XK_SNEU1,sfx_sneu1(P,x,y,f[0],f[1])) \
     SFL_SI_LOOP(XK_LD,sfx_ld(P,x,y,f[0],f[1],f[2],b[3],b[4],b[5],b[6],f[7],f[8],f[9],f[10],f[11])) \
     SFL_SI_LOOP(XK_DISP,sfx_disp(P,x,y,f[0],b[1],b[2],b[3],f[4],f[5],f[6],f[7])) \
-    SFL_SI_LOOP(XK_WMOM,sfx_wmom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],b[7],b[8],f[9],f[10],f[11],f[12],b[13])) \
+    SFL_SI_LOOP(XK_WMOM,sfx_wmom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],b[7],b[8],f[9],f[10],f[11],f[12],b[13],f[14])) \
     SFL_SI_LOOP(XK_WGHOST,sfx_wghost(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(XK_WGHOST1,sfx_wghost1(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(XK_WHX,sfx_whx(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
@@ -3310,6 +3334,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(XK_DRYW,sfx_dryw(P,x,y,f[0],f[1],b[2],b[3])) \
     SFL_SI_LOOP(XK_DTD,sfx_dtd(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6])) \
     SFL_SI_LOOP(XK_PRELAX,sfx_prelax(P,x,y,b[0],f[1],f[2])) \
+    SFL_SI_LOOP(XK_DADD,sfx_dadd(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(SFK_OUTLV,sfl_outlevel(P,x,y,f[0],f[1],f[2],b[3],f[4])) \
 }
 
@@ -3329,6 +3354,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
                                                    "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb","k_nhs_pack","k_nhs_smooth_p","k_sfl_solid_ghost_e","k_sfl_solid_ghost_ep","k_sfl_outlevel","k_sfl_relax_eta","k_sfl_relax_mom",
-                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax"};
+                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd"};
 
 #endif
