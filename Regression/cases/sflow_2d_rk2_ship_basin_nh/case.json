@@ -1,0 +1,16 @@
+{
+ "description": "sflow_2d_rk2_ship_basin_hs with the non-hydrostatic pressure of the explicit step: A 210 2, A 220 3 (sflow_pjm_quad with the dispersion term A 224), dry land as walls (A 221 2), the quays, the banks with dry land, the outflow sides with the level of F 50 2, the hump of 0.02 m; N 44 1e-14; 150 steps. The CPU run of the device cases sflow_2d_rk2_ship_basin_nh_a270_*.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 150,
+ "tags": [
+  "2d",
+  "sflow",
+  "solids",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "SFLOW explicit step with the quadratic non-hydrostatic pressure (A 220 3) and solids, dry land walls and outflow sides (the CPU run of the device cases)"
+ ],
+ "architect": "Hans Bihs"
+}
