@@ -487,7 +487,7 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
         const double epsP = d->VISC[IJK] + d->EV0[IJK];
         const double sz2 = p->sigz[IJ]*p->sigz[IJ];
         const double sxyz2 = pow(0.5*(p->sigx[FIJK]+p->sigx[FIJKp1]),2.0) + pow(0.5*(p->sigy[FIJK]+p->sigy[FIJKp1]),2.0) + sz2;
-        const bool bedcell = p->DFBED[IJ]>0 && p->knoz>1;
+        const bool bedcell = s->DFBED[IJ]>0 && p->knoz>1;
         
             // the face between the bottom cell and the cell above, seen from either cell
             if(bedcell && (k==0 || k==1) && p->DF[k==0 ? IJKp1 : IJKm1]>0)
@@ -570,7 +570,7 @@ void nhflow_suspended_IM1::suspsource(lexer* p, fdm_nhf *d, double *CONC, sedime
         // (bedconc_VR: cbe = rbe c_a is the cell mean). The equilibrium c_0 = cbe is that of ws (cbe - c_0); away
         // from it the exchange does not slow down with the thickness of the bottom cell (rbe << 1 in a thick
         // cell). S 127 1: the fall velocity hindered with the concentration of the cell, as at the faces above.
-        if(k==0 && p->DF[IJK]>0 && WETS[IJ]==1 && p->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72)
+        if(k==0 && p->DF[IJK]>0 && WETS[IJ]==1 && s->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72)
         {
         zdist = p->DZN[KP]*d->WL(i,j);
         
@@ -848,7 +848,7 @@ void nhflow_suspended_IM1::exchange_sum(lexer *p, fdm_nhf *d, sediment_fdm *s)
     
     k=0;
     SLICELOOP4
-    if(p->DF[IJK]>0 && WETS[IJ]==1 && p->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72)
+    if(p->DF[IJK]>0 && WETS[IJ]==1 && s->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72)
     ED(i,j) += s->wsx(i,j)*(s->cbe(i,j) - d->CONC[IJK])*p->dt;
     
     acc[0] += p->dt;

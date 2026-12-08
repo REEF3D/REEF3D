@@ -35,16 +35,26 @@ sediment_fdm::sediment_fdm(lexer *p) : P(p),Q(p),
                                        cbe(p),cb(p),cbn(p),conc(p),rbe(p),wsx(p),rbf(p),rbz(p),ub(p),vb(p),dryd(p),
                                        waterlevel(p),guard(p),MOB(p),tau_i(p),tau_x(p),tau_y(p)
 {
+    bedmax = 0.0;
+    bedmin = 0.0;
+
     dk = p->S20;
     pmix = nullptr;
-    
+
     std::fill(rbe.begin(), rbe.end(), 1.0);
     std::fill(rbf.begin(), rbf.end(), 1.0);
 
+    p->Iarray(DFBED,p->imax*p->jmax);
+
+    int i,j;
+    IMALOOP
+    JMALOOP
+    DFBED[IJ] = 1;
 }
 
 sediment_fdm::~sediment_fdm()
 {
+    delete[] DFBED;
 }
 
 // S 41 1: after the sediment step of flow step S 43 (the suspended solve of that step ran before it, without a
