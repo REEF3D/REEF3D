@@ -30,10 +30,10 @@ void sixdof_motionext_file_CoG::read_format_1(lexer *p, ghostcell *pgc)
     char name[100];
 	
 	// the file of the body (several bodies), otherwise the common one
-	sprintf(name,"6DOF_motion-%i.dat",id);
+	snprintf(name,sizeof(name),"6DOF_motion-%i.dat",id);
 
 	if(!std::ifstream(name))
-	sprintf(name,"6DOF_motion.dat");
+	snprintf(name,sizeof(name),"6DOF_motion.dat");
 
     try {
         auto table = readTable(name, colnum);

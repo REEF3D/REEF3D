@@ -68,7 +68,7 @@ void mooring_barQuasiStatic::print(lexer *p, ghostcell *pgc)
 	{
 		printtime+=p->P30;
 		
-        sprintf(name,"%s_Mooring/REEF3D-Mooring-%08i-%06i.vtk",sixdof_output_dir(p),line,num);
+        snprintf(name,sizeof(name),"%s_Mooring/REEF3D-Mooring-%08i-%06i.vtk",sixdof_output_dir(p),line,num);
 
 		// P 18: the line in the LAGOON store as well (lagoon_moorings); P 18 1: instead of the .vtk file
 		lagoon_line_points k;

@@ -65,7 +65,7 @@ void mooring_barQuasiStatic::initialize(lexer *p, ghostcell *pgc)
 	{
 		char str[1000];
         
-        sprintf(str,"%s/REEF3D_6DOF_mooring_force_%i.dat",sixdof_output_dir(p),line);
+        snprintf(str,sizeof(str),"%s/REEF3D_6DOF_mooring_force_%i.dat",sixdof_output_dir(p),line);
         
 		output_folder_of(str);
 		if(reefckpt_open(eTout,str,p->I45))   // I 45: continued

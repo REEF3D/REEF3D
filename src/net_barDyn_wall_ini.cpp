@@ -506,7 +506,7 @@ void net_barDyn::wall_ini(lexer *p, ghostcell *pgc)
             char str[1000];
             
             // the file print() continues (as for the other nets, also with NHFLOW)
-            sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_%i_Point_Probe_%i.dat",nNet,pp+1);
+            snprintf(str,sizeof(str),"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_%i_Point_Probe_%i.dat",nNet,pp+1);
             
             ofstream header_out;
             output_folder_of(str);
@@ -526,7 +526,7 @@ void net_barDyn::wall_ini(lexer *p, ghostcell *pgc)
         char str[1000];
         
         // the file print() continues (as for the other nets, also with NHFLOW)
-        sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_Forces_%i.dat",nNet);
+        snprintf(str,sizeof(str),"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_Forces_%i.dat",nNet);
         
         ofstream header_out;
         output_folder_of(str);
