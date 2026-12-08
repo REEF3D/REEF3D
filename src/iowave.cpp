@@ -94,10 +94,18 @@ iowave::iowave(lexer *p, ghostcell *pgc, patchBC_interface *ppBC)  : wave_interf
         p->B98 = (p->A10==5 && (p->B92<20 || p->B92>29)) ? 2 : 4;
         }
         else
+        // SFLOW: the Dirichlet generation of B 98 3/4 with the SIRW correction (iowave_sflow_wavegen.cpp), wave
+        // theories and wavemakers (B 92 20: the eta time series)
+        if(p->A10==2)
+        {
+        sirw_in_req = true;
+        p->B98 = 4;
+        }
+        else
         {
         p->B98 = p->A10==6 ? 4 : 2;
         if(p->mpirank==0)
-        cout<<"iowave: B 98 8 (SIRW absorption) is available for FNPF and NHFLOW; runs as B 98 "<<p->B98<<endl;
+        cout<<"iowave: B 98 8 (SIRW absorption) is available for FNPF, NHFLOW and SFLOW; runs as B 98 "<<p->B98<<endl;
         }
     }
     

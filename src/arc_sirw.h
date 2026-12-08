@@ -75,6 +75,9 @@ public:
     void ckpt_restore(const std::vector<double>&, size_t&);
     
     bool on=false;
+    // shallow-water dispersion (hydrostatic SFLOW, A 10 2 with A 220 0): k = omega/sqrt(g h), the velocity
+    // eta sqrt(g/h) uniform over the depth, no non-hydrostatic pressure; set before ini
+    bool swdisp=false;
     double x1=0.0,x2=0.0,flow=0.0,fhigh=0.0,dtf=0.0;
     int M=0;
     
