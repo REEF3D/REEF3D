@@ -595,11 +595,11 @@ void sixdof_obj_nhflow::forcing_kernel_fraction(lexer *p, fdm_nhf *d, ghostcell 
         d->FBUY[IJK] = u_fb(1) + u_fb(5)*rx - u_fb(3)*(0.5*(p->ZSP[IJK] + p->ZSP[IJp1K]) - c_(2));
         }
         
-        if(p->wet[Ip1J]==1 && p->flag4[Ip1JK]>0)
+        if(p->wet[Ip1J]==1 && p->flag4(i+1,j,k)>0)
         d->MBX[IJK] = linkfraction_nhflow(d->FB[IJK],d->FB[Ip1JK],d->MBETA[IJK],d->MBETA[Ip1JK],
                                           (p->j_dir==1 ? 0.5*fabs(FNY[IJK]+FNY[Ip1JK])*p->DYN[JP] : 0.0) + 0.5*fabs(FNZ[IJK]+FNZ[Ip1JK])*dz, bmin);
         
-        if(p->j_dir==1 && p->wet[IJp1]==1 && p->flag4[IJp1K]>0)
+        if(p->j_dir==1 && p->wet[IJp1]==1 && p->flag4(i,j+1,k)>0)
         d->MBY[IJK] = linkfraction_nhflow(d->FB[IJK],d->FB[IJp1K],d->MBETA[IJK],d->MBETA[IJp1K],
                                           0.5*fabs(FNX[IJK]+FNX[IJp1K])*p->DXN[IP] + 0.5*fabs(FNZ[IJK]+FNZ[IJp1K])*dz, bmin);
     }

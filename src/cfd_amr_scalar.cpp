@@ -228,7 +228,7 @@ void cfd_amr::sc_flux(int g)
 
     auto act = [&](int i, int j, int k) -> bool
     {
-        return i>=0 && i<n[0] && j>=0 && j<n[1] && k>=0 && k<n[2] && q->flag4[cell_index(q,i,j,k)]>0;
+        return i>=0 && i<n[0] && j>=0 && j<n[1] && k>=0 && k<n[2] && q->flag4(i,j,k)>0;
     };
 
     for(int d=0; d<3; ++d)
@@ -426,7 +426,7 @@ void cfd_amr::sc_diffuse(int g)
     for(int i=0; i<q->knox; ++i)
     for(int j=0; j<q->knoy; ++j)
     for(int k=0; k<q->knoz; ++k)
-    if(q->flag4[cell_index(q,i,j,k)]>0)
+    if(q->flag4(i,j,k)>0)
     a->rhsvec.V[n++] = 0.0;
 
     if(g<0)

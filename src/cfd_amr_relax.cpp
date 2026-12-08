@@ -57,11 +57,6 @@ Architect: Hans Bihs
 
 namespace
 {
-inline int cix_r(const lexer *q, int i, int j, int k)
-{
-    return (i-q->imin)*q->jmax*q->kmax + (j-q->jmin)*q->kmax + k-q->kmin;
-}
-
 // the Heaviside function of the relaxation (iowave_relax.cpp): H = G
 inline double relax_H(double phival, double epsi, double psi)
 {
@@ -183,7 +178,7 @@ void cfd_amr::patch_relax_vel(int id, field &u, field &v, field &w)
         const double et = 0.5*(E(i,j)+E(i+1,j));
         for(int k=0; k<nz; ++k)
         {
-            if(pp->flag1[cix_r(pp,i,j,k)]<=0)
+            if(pp->flag1(i,j,k)<=0)
             continue;
             const double H = relax_H(0.5*(a->phi(i,j,k)+a->phi(i+1,j,k)),epsi,psi);
             if(dg<1.0e20)
@@ -216,7 +211,7 @@ void cfd_amr::patch_relax_vel(int id, field &u, field &v, field &w)
         const double et = 0.5*(E(i,j)+E(i,j+1));
         for(int k=0; k<nz; ++k)
         {
-            if(pp->flag2[cix_r(pp,i,j,k)]<=0)
+            if(pp->flag2(i,j,k)<=0)
             continue;
             const double H = relax_H(0.5*(a->phi(i,j,k)+a->phi(i,j+1,k)),epsi,psi);
             if(dg<1.0e20)
@@ -246,8 +241,7 @@ void cfd_amr::patch_relax_vel(int id, field &u, field &v, field &w)
         const double et = E(i,j);
         for(int k=0; k<nz; ++k)
         {
-            const int q = cix_r(pp,i,j,k);
-            if(pp->flag3[q]>0)
+            if(pp->flag3(i,j,k)>0)
             {
                 const double H = relax_H(0.5*(a->phi(i,j,k)+a->phi(i,j,k+1)),epsi,psi);
                 if(dg<1.0e20)
@@ -261,7 +255,7 @@ void cfd_amr::patch_relax_vel(int id, field &u, field &v, field &w)
                 if(db<1.0e20)
                 w(i,j,k) = wb*w(i,j,k);
             }
-            if(pp->flag4[q]>0 && db<1.0e20)
+            if(pp->flag4(i,j,k)>0 && db<1.0e20)
             a->press(i,j,k) = (1.0-wb)*((phimean - pp->ZP[k+marge])*a->ro(i,j,k)*fabs(p0->W22)) + wb*a->press(i,j,k);
         }
     }
@@ -300,7 +294,7 @@ void cfd_amr::patch_relax_phi(int id, field &f)
         const double et = (dg<1.0e20) ? pwave0->wave_eta(p0,pgc0,xframe(xc,yc,x0,y0,gam),yframe(xc,yc,x0,y0,gam)) : 0.0;
         for(int k=0; k<pp->knoz; ++k)
         {
-            if(pp->flag4[cix_r(pp,i,j,k)]<=0)
+            if(pp->flag4(i,j,k)<=0)
             continue;
             const double zc = pp->ZP[k+marge];
             if(dg<1.0e20)
@@ -329,7 +323,7 @@ bool cfd_amr::patch_relax_turb(int id)
         continue;
         const double wg = zones0->relax_weight(xc,yc);
         for(int k=0; k<pp->knoz; ++k)
-        if(pp->flag4[cix_r(pp,i,j,k)]>0)
+        if(pp->flag4(i,j,k)>0)
         {
             a->eddyv(i,j,k) = wg*a->eddyv(i,j,k);
             any = true;
@@ -385,7 +379,7 @@ void cfd_amr::reference(lexer *p, ghostcell *pgc)
         {
             const int i = p->posc_i(p->B32_x), j = p->posc_j(p->B32_y);
             for(int k=0; k<p->knoz-1; ++k)
-            if(p->flag4[cix_r(p,i,j,k)]>0 && a0->phi(i,j,k)>=0.0 && a0->phi(i,j,k+1)<0.0)
+            if(p->flag4(i,j,k)>0 && a0->phi(i,j,k)>=0.0 && a0->phi(i,j,k+1)<0.0)
             zf = MAX(zf,-(a0->phi(i,j,k)*p->DZP[k+marge])/(a0->phi(i,j,k+1)-a0->phi(i,j,k)+1.0e-8) + p->ZP[k+marge]);
         }
         zf = pgc->globalmax(zf);

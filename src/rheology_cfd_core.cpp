@@ -189,7 +189,7 @@ double rheology_cfd_core::viscosity(lexer *p, fdm *a, ghostcell *pgc, field &u, 
         
         const int ii=i0+di[n], jj=j0+dj[n], kk=k0+dk[n];
         
-        if(p->flag4[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin]<0 || in_solid(p,a,ii,jj,kk))
+        if(p->flag4(ii,jj,kk)<0 || in_solid(p,a,ii,jj,kk))
         continue;
         
         i=ii; j=jj; k=kk;

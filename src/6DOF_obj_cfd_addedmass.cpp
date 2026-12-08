@@ -150,12 +150,12 @@ void sixdof_obj_cfd::added_mass_cfd(lexer *p, fdm *a, ghostcell *pgc, solver *ps
         
         LOOP
         {
-            const double Ae = (ap && p->flag4[Ip1JK]>0) ? a->apx(i,j,k) : 1.0;
-            const double Aw = (ap && p->flag4[Im1JK]>0) ? a->apx(i-1,j,k) : 1.0;
-            const double An = (ap && p->j_dir==1 && p->flag4[IJp1K]>0) ? a->apy(i,j,k) : 1.0;
-            const double As = (ap && p->j_dir==1 && p->flag4[IJm1K]>0) ? a->apy(i,j-1,k) : 1.0;
-            const double At = (ap && p->flag4[IJKp1]>0) ? a->apz(i,j,k) : 1.0;
-            const double Ab = (ap && p->flag4[IJKm1]>0) ? a->apz(i,j,k-1) : 1.0;
+            const double Ae = (ap && p->flag4(i+1,j,k)>0) ? a->apx(i,j,k) : 1.0;
+            const double Aw = (ap && p->flag4(i-1,j,k)>0) ? a->apx(i-1,j,k) : 1.0;
+            const double An = (ap && p->j_dir==1 && p->flag4(i,j+1,k)>0) ? a->apy(i,j,k) : 1.0;
+            const double As = (ap && p->j_dir==1 && p->flag4(i,j-1,k)>0) ? a->apy(i,j-1,k) : 1.0;
+            const double At = (ap && p->flag4(i,j,k+1)>0) ? a->apz(i,j,k) : 1.0;
+            const double Ab = (ap && p->flag4(i,j,k-1)>0) ? a->apz(i,j,k-1) : 1.0;
             
             a->rhsvec.V[n] = -(Ae*ua(i,j,k) - Aw*ua(i-1,j,k))/p->DXN[IP]
                              -(An*va(i,j,k) - As*va(i,j-1,k))/p->DYN[JP]*p->y_dir

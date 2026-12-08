@@ -67,7 +67,7 @@ int CPM::susp_cell(lexer *p, fdm *a, sediment_fdm *s, int ii, int jj)
     {
         int ijk = (ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin;
         
-        if(p->flag4[ijk]>0 && p->DF[ijk]>0 && a->topo(ii,jj,kk)>0.0 && a->topo(ii,jj,kk-1)<0.0)
+        if(p->flag4(i,j,k)>0 && p->DF[ijk]>0 && a->topo(ii,jj,kk)>0.0 && a->topo(ii,jj,kk-1)<0.0)
         return a->phi(ii,jj,kk)>=0.0 ? kk : -1;
     }
     
@@ -227,11 +227,9 @@ double CPM::susp_column(lexer *p, fdm *a, int ii, int jj)
     
     for(int kk=0; kk<p->knoz; ++kk)
     {
-        int ijk = (ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin;
-        
         // flow cells only: a cell taken into the fluid's bed (topo < 0) keeps its value until the
         // concentration step sets it to zero
-        if(p->flag4[ijk]>0 && a->phi(ii,jj,kk)>=0.0 && a->topo(ii,jj,kk)>0.0)
+        if(p->flag4(i,j,k)>0 && a->phi(ii,jj,kk)>=0.0 && a->topo(ii,jj,kk)>0.0)
         vol += MAX(a->conc(ii,jj,kk),0.0)*p->DXN[ii+marge]*p->DYN[jj+marge]*p->DZN[kk+marge];
     }
     
@@ -258,9 +256,7 @@ double CPM::susp_column(lexer *p, fdm *a, field &c, int ii, int jj)
     
     for(int kk=0; kk<p->knoz; ++kk)
     {
-        int ijk = (ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin;
-        
-        if(p->flag4[ijk]>0 && a->phi(ii,jj,kk)>=0.0 && a->topo(ii,jj,kk)>0.0)
+        if(p->flag4(i,j,k)>0 && a->phi(ii,jj,kk)>=0.0 && a->topo(ii,jj,kk)>0.0)
         vol += MAX(c(ii,jj,kk),0.0)*p->DXN[ii+marge]*p->DYN[jj+marge]*p->DZN[kk+marge];
     }
     

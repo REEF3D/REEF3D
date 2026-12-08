@@ -143,11 +143,8 @@ void rheology_cfd_3phase::smooth(lexer *p, ghostcell *pgc)
             const int di = dir==0, dj = dir==1, dk = dir==2;
             const double c = alphas(i,j,k);
 
-            const int nm = (i-di-p->imin)*p->jmax*p->kmax + (j-dj-p->jmin)*p->kmax + k-dk-p->kmin;
-            const int np = (i+di-p->imin)*p->jmax*p->kmax + (j+dj-p->jmin)*p->kmax + k+dk-p->kmin;
-
-            const double am = p->flag4[nm]>0 ? alphas(i-di,j-dj,k-dk) : c;
-            const double ap = p->flag4[np]>0 ? alphas(i+di,j+dj,k+dk) : c;
+            const double am = p->flag4(i-di,j-dj,k-dk)>0 ? alphas(i-di,j-dj,k-dk) : c;
+            const double ap = p->flag4(i+di,j+dj,k+dk)>0 ? alphas(i+di,j+dj,k+dk) : c;
 
             flux(i,j,k) = 0.25*am + 0.5*c + 0.25*ap;
         }
@@ -181,7 +178,7 @@ void rheology_cfd_3phase::band(lexer *p, fdm *a, ghostcell *pgc)
         {
             pband(i,j,k) = 0.0;
 
-            if(p->flag4[IJK]<=0)
+            if(p->flag4(i,j,k)<=0)
             {
             sum = 0.0;
             continue;
@@ -940,17 +937,17 @@ void rheology_cfd_3phase::excess(lexer *p, fdm *a, ghostcell *pgc, solver *psolv
         double cb = Kf(K0,Kc(i,j,k-1))/(p->DZN[KP]*p->DZP[KM1]);
         double ct = Kf(K0,Kc(i,j,k+1))/(p->DZN[KP]*p->DZP[KP]);
 
-        if(p->flag4[Im1JK]<0)
+        if(p->flag4(i-1,j,k)<0)
         cs = 0.0;
-        if(p->flag4[Ip1JK]<0)
+        if(p->flag4(i+1,j,k)<0)
         cn = 0.0;
-        if(p->flag4[IJm1K]<0)
+        if(p->flag4(i,j-1,k)<0)
         ce = 0.0;
-        if(p->flag4[IJp1K]<0)
+        if(p->flag4(i,j+1,k)<0)
         cw = 0.0;
-        if(p->flag4[IJKm1]<0)
+        if(p->flag4(i,j,k-1)<0)
         cb = 0.0;
-        if(p->flag4[IJKp1]<0)
+        if(p->flag4(i,j,k+1)<0)
         ct = 0.0;
 
         a->M.p[nn] = idt + cs + cn + ce + cw + cb + ct;

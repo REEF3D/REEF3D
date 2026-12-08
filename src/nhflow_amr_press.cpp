@@ -250,7 +250,7 @@ void nhflow_amr::pr_rows()
         for(int ii=0; ii<q->knox; ++ii)
         for(int jj=0; jj<q->knoy; ++jj)
         for(int kk=0; kk<q->knoz; ++kk)
-        if(q->flag4[cidx(q,ii,jj,kk)]>0)
+        if(q->flag4(ii,jj,kk)>0)
         row[fidx(q,ii,jj,kk)] = n++;
     };
 

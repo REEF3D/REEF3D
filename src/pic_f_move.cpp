@@ -253,7 +253,7 @@ bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp)
     const int jj = p->j_dir==1 ? cell(p->YN,p->knoy,yp) : 0;
     const int kk = cell(p->ZN,p->knoz,zp);
 
-    if(p->flag4[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin]<0)
+    if(p->flag4(ii,jj,kk)<0)
     return true;
 
     if(p->solidread>0 && ipol(p,a->solid,4,xp,yp,zp)<0.0)
@@ -283,7 +283,7 @@ bool pic_f::domain(lexer *p, double &xp, double &yp, double &zp)
 
         if((xp<xglo_s && xloc_s==xglo_s) || (xp>=xglo_e && xloc_e==xglo_e))
         {
-            const int f = p->flag1[(ib-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin];
+            const int f = p->flag1(ib,jj,kk);
 
             // B 60: the particles of the inflow live in its three ghost layers (pic_f_inflow.cpp)
             if(inflowsrc && f==INFLOW_FLAG && xp<xglo_s)

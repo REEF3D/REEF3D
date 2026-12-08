@@ -33,7 +33,7 @@ int ii,jj;
 	for(i=0; i<knox; ++i)
     for(j=0; j<knoy; ++j)
     for(k=0; k<knoz+flast; ++k)
-    if(flag4[(i-imin)*jmax*kmax + (j-jmin)*kmax + k-kmin]>0)
+    if(flag4(i,j,k)>0)
     ++cellnum;
 // --------
 

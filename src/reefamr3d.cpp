@@ -588,7 +588,6 @@ void reefamr3d::make_shadows(vector<r3patch*> *old, vector<int> &fresh_sh)
 void reefamr3d::fetch_raw(const vector<int> &ids)
 {
     const int m = 3;
-    auto lidx = [&](int i, int j, int k) { return (i-p0->imin)*p0->jmax*p0->kmax + (j-p0->jmin)*p0->kmax + k-p0->kmin; };
     auto lij = [&](int i, int j) { return (i-p0->imin)*p0->jmax + (j-p0->jmin); };
 
     for(int id : ids)
@@ -674,7 +673,7 @@ void reefamr3d::fetch_raw(const vector<int> &ids)
         exchange(req,3,7,[&](const int *I, double *v)
                  {
                      const int i = I[0]-org[0], j = I[1]-org[1], k = I[2]-org[2];
-                     v[0] = p0->flag4[lidx(i,j,k)];
+                     v[0] = p0->flag4(i,j,k);
                      for(int s=1; s<=6; ++s)
                      {
                          auto it = grp.find(r3raw::gkey(i,j,k,s));
@@ -2159,7 +2158,7 @@ void reefamr3d::build_lexer(r3patch &c)
     auto idx = [&](lexer *q, int ii, int jj, int kk) { return (ii-q->imin)*q->jmax*q->kmax + (jj-q->jmin)*q->kmax + kk-q->kmin; };
     auto lij = [&](lexer *q, int ii, int jj) { return (ii-q->imin)*q->jmax + (jj-q->jmin); };
 
-    pp->Iarray(pp->flag4,pp->imax*pp->jmax*pp->kmax);
+    pp->flag4.resize();
     pp->Darray(pp->flag_solid,pp->imax*pp->jmax*pp->kmax);
     pp->Darray(pp->flag_topo,pp->imax*pp->jmax*pp->kmax);
     pp->Darray(pp->solidbed,pp->imax*pp->jmax);
@@ -2207,7 +2206,7 @@ void reefamr3d::build_lexer(r3patch &c)
         int L[3];
         below(ii,jj,kk,L);
         const int q = idx(pp,ii,jj,kk);
-        pp->flag4[q] = src ? src->flag4[src->c3(L[0],L[1],L[2])] : p->flag4[idx(p,L[0],L[1],L[2])];
+        pp->flag4[q] = src ? src->flag4[src->c3(L[0],L[1],L[2])] : p->flag4(L[0],L[1],L[2]);
         pp->flag_solid[q] = 1.0e8;
         pp->flag_topo[q] = 1.0e8;
     }
@@ -2268,12 +2267,12 @@ void reefamr3d::build_lexer(r3patch &c)
     for(int jj=0; jj<pp->knoy; ++jj)
     for(int kk=0; kk<pp->knoz; ++kk)
     {
-        if(pp->flag4[idx(pp,ii,jj,kk)]<0)
+        if(pp->flag4(ii,jj,kk)<0)
         continue;
         for(int cs=1; cs<=6; ++cs)
         {
             const int a = ii+off[cs][0], b = jj+off[cs][1], e = kk+off[cs][2];
-            if(pp->flag4[idx(pp,a,b,e)]>0)
+            if(pp->flag4(a,b,e)>0)
             continue;
             int L[3];
             below(ii,jj,kk,L);
@@ -2425,10 +2424,10 @@ void reefamr3d::build_lexer(r3patch &c)
     pgc0->flagfield(pp);
 
     pgc0->flagx(pp,pp->flagsf4);
-    pgc0->flagx(pp,pp->flag1);
-    pgc0->flagx(pp,pp->flag2);
-    pgc0->flagx(pp,pp->flag3);
-    pgc0->flagx(pp,pp->flag4);
+    pgc0->flagx(pp,pp->flag1.data());
+    pgc0->flagx(pp,pp->flag2.data());
+    pgc0->flagx(pp,pp->flag3.data());
+    pgc0->flagx(pp,pp->flag4.data());
     pgc0->gcxupdate(pp);
 
     pp->vecsize(pgc0);

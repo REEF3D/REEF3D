@@ -106,11 +106,6 @@ const int PSWEEP = 1;
 // safety net: a solve that stagnates again after a BiCGStab restart stops if its relative
 // residual is below STAGTOL*N 44 (0: run to N 46)
 const double STAGTOL = 100.0;
-
-inline long ijk4(const lexer *q, int ii, int jj, int kk)
-{
-    return (long)(ii-q->imin)*q->jmax*q->kmax + (long)(jj-q->jmin)*q->kmax + kk-q->kmin;
-}
 }
 
 double* fnpf_amr::lvec(int g, int k)
@@ -136,7 +131,7 @@ void fnpf_amr::lap_rows()
         for(int ii=0; ii<q->knox; ++ii)
         for(int jj=0; jj<q->knoy; ++jj)
         for(int kk=0; kk<q->knoz; ++kk)
-        if(q->flag4[ijk4(q,ii,jj,kk)]>0)
+        if(q->flag4(ii,jj,kk)>0)
         row[fidx(q,ii,jj,kk)] = n++;
     };
 

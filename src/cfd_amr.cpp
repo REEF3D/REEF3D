@@ -106,11 +106,11 @@ public:
 
     void start(lexer *p, fdm *a, ghostcell *pgc, field &f, vec &rhsvec, int var) override
     {
-        int *flag = p->flag4;
+        int *flag = p->flag4.data();
         int ul=0, vl=0, wl=0;
-        if(var==1) { flag = p->flag1; ul = p->ulast; }
-        if(var==2) { flag = p->flag2; vl = p->vlast; }
-        if(var==3) { flag = p->flag3; wl = p->wlast; }
+        if(var==1) { flag = p->flag1.data(); ul = p->ulast; }
+        if(var==2) { flag = p->flag2.data(); vl = p->vlast; }
+        if(var==3) { flag = p->flag3.data(); wl = p->wlast; }
 
         const int sI = p->jmax*p->kmax, sJ = p->kmax;
         const vector<signed char> &mk = *mkind;
@@ -699,8 +699,7 @@ namespace
 // the cell arrays of a patch lexer (build_lexer, flagini); the lexer has no destructor for them
 void free_lexer_cells(lexer *q)
 {
-    int **ia[] = {&q->flag1,&q->flag2,&q->flag3,&q->flag4,&q->flag5,&q->flagsf4,
-                  &q->IO,&q->DF,&q->DF1,&q->DF2,&q->DF3,&q->DFF};
+    int **ia[] = {&q->flag5,&q->flagsf4,&q->IO,&q->DF,&q->DF1,&q->DF2,&q->DF3,&q->DFF};
     for(int **a : ia)
     {
         delete [] *a;
@@ -1797,7 +1796,7 @@ void cfd_amr::timestep(lexer *p, fdm *a, ghostcell *pgc)
         for(int j=0; j<pp->knoy; ++j)
         for(int k=0; k<pp->knoz; ++k)
         {
-            if(pp->flag4[cell_index(pp,i,j,k)]<=0)
+            if(pp->flag4(i,j,k)<=0)
             continue;
             const double dx = MIN3(pp->DXN[i+marge],pp->DYN[j+marge],pp->DZN[k+marge]);
 
@@ -1888,28 +1887,22 @@ void cfd_amr::velmax(lexer *p)
             if(covered(lv,I))
             continue;
 
-            int n = cell_index(q,i,j,k);
-            if(q->flag1[n]>0)
+            if(q->flag1(i,j,k)>0)
             vm[0] = MAX(vm[0],fabs(f->u(i,j,k)));
-            n = cell_index(q,i-1,j,k);
-            if(q->flag1[n]>0)
+            if(q->flag1(i-1,j,k)>0)
             vm[0] = MAX(vm[0],fabs(f->u(i-1,j,k)));
 
             if(q->j_dir==1)
             {
-            n = cell_index(q,i,j,k);
-            if(q->flag2[n]>0)
+            if(q->flag2(i,j,k)>0)
             vm[1] = MAX(vm[1],fabs(f->v(i,j,k)));
-            n = cell_index(q,i,j-1,k);
-            if(q->flag2[n]>0)
+            if(q->flag2(i,j-1,k)>0)
             vm[1] = MAX(vm[1],fabs(f->v(i,j-1,k)));
             }
 
-            n = cell_index(q,i,j,k);
-            if(q->flag3[n]>0)
+            if(q->flag3(i,j,k)>0)
             vm[2] = MAX(vm[2],fabs(f->w(i,j,k)));
-            n = cell_index(q,i,j,k-1);
-            if(q->flag3[n]>0)
+            if(q->flag3(i,j,k-1)>0)
             vm[2] = MAX(vm[2],fabs(f->w(i,j,k-1)));
         }
     };
@@ -2120,7 +2113,7 @@ void cfd_amr::restrict_press_hydro(int l)
                 lexer *q = glex(B->g);
                 fdm *ac = gfd(B->g);
                 const int i = P[0]-og[0], j = P[1]-og[1], k = P[2]-og[2];
-                if(q->flag4[cell_index(q,i,j,k)]<=0)
+                if(q->flag4(i,j,k)<=0)
                 {
                     ok = false;
                     break;
@@ -2180,7 +2173,7 @@ void cfd_amr::restrict_press_hydro(int l)
                     for(int e=rr[2]-1; e>=0; --e)
                     {
                         const int fk = P[2]*rr[2]+e-c->lo[2];
-                        if(pp->flag4[cell_index(pp,fi,fj,fk)]<=0)
+                        if(pp->flag4(fi,fj,fk)<=0)
                         {
                             ok = false;
                             break;
@@ -2302,7 +2295,7 @@ void cfd_amr::load_step(lexer *p)
         for(int i=0; i<p0->knox; ++i)
         for(int j=0; j<p0->knoy; ++j)
         for(int k=0; k<p0->knoz; ++k)
-        if(p0->flag4[cell_index(p0,i,j,k)]>0)
+        if(p0->flag4(i,j,k)>0)
         ++act;
         c.n0a = double(act);
 

@@ -122,7 +122,7 @@ void pic_gfm_matrix(lexer *p, fdm *a)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
     {
-        if(p->flag4[cell_index(p,i,j,k)]<=0)    // the cells of LOOP (PCHECK)
+        if(p->flag4(i,j,k)<=0)    // the cells of LOOP (PCHECK)
         continue;
 
         const double f0 = a->phi(i,j,k);
@@ -150,7 +150,7 @@ void pic_gfm_matrix(lexer *p, fdm *a)
 
             const int ni = i+di[s], nj = j+dj[s], nk = k+dk[s];
 
-            if(p->flag4[cell_index(p,ni,nj,nk)]<0 || *coef[s]==0.0)
+            if(p->flag4(ni,nj,nk)<0 || *coef[s]==0.0)
             continue;
 
             const double f1 = a->phi(ni,nj,nk);

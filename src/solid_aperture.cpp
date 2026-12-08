@@ -477,7 +477,7 @@ void solid_press_extend(lexer *p, fdm *a, ghostcell *pgc, field &press, int gcva
 
             auto take = [&](int ii, int jj, int kk, double gx, double gy, double gz)
             {
-                if(p->flag4[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin]<=0)
+                if(p->flag4(ii,jj,kk)<=0)
                 return;
                 const double pn = press(ii,jj,kk);
                 if(pn>0.5*unset)

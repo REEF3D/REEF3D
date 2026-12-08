@@ -779,7 +779,7 @@ void fnpf_theta::robin_build(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     ILOOP
     JLOOP
     KLOOP
-    if(p->flag4[IJK]>0)
+    if(p->flag4(i,j,k)>0)
     {
     L.rid[i*N+k] = n;
     ++n;
@@ -1040,7 +1040,7 @@ void fnpf_theta::robin_build_mg(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *p
         colD(i,j) = 0.0;
         
         KLOOP
-        if(p->flag4[IJK]>0)
+        if(p->flag4(i,j,k)>0)
         {
             const int r = n;
             ++n;
@@ -1172,7 +1172,7 @@ double fnpf_theta::robin_solve_mg(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver 
         }
         
         KLOOP
-        if(p->flag4[IJK]>0)
+        if(p->flag4(i,j,k)>0)
         {
         dmax = MAX(dmax,fabs(c->Fi[FIJK]-fiold[FIJK]));
         xmax = MAX(xmax,fabs(c->Fi[FIJK]));

@@ -152,7 +152,7 @@ void komega_func_PLIC::eddyvisc(lexer* p, fdm* a, ghostcell* pgc, vrans* pvrans)
 		j=p->gcin[n][1];
 		k=p->gcin[n][2];
         
-        if(i>=p->knox || p->flag4[IJK]<0)   // stay inside the local subdomain and the fluid
+        if(i>=p->knox || p->flag4(i,j,k)<0)   // stay inside the local subdomain and the fluid
         continue;
 
 		// no eddy viscosity in the air next to the boundary; the water keeps the value from above (it was
