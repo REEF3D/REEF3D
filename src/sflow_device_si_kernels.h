@@ -406,6 +406,104 @@ SFL_INL void sis_solid_ghost_p(const sfl_par P, int j, int i, const device sfr *
     V[dst] = -su*V[src];
 }
 
+//  The ghost cells of the solids inside the grid for the explicit step (A 210 2/3): the level of the cell at the solid
+//  (sflow_eta::update, gcsl Neumann), the velocities mirrored with the normal one reversed (sflow_momentum_func::vel_bc)
+//  and the momenta as the velocity times the depth of the ghost cell (sflow_momentum_func::ghostcells), in the order of
+//  the boundary list (sis_solid_ghost); one work item
+SFL_INL void sfl_solid_ghost_e(const sfl_par P, int j, int i, const device sfr *gl, device sfr *eta, device sfr *el,
+                               device sfr *U, device sfr *V, device sfr *UH, device sfr *VH, const device sfr *dep)
+{
+    if(i!=0 || j!=0)
+    return;
+
+    for(int n=0; n<P.ngl; ++n)
+    {
+        const int q = int(gl[4*n]), d = int(gl[4*n+1]), gd = int(gl[4*n+2]);
+
+        for(int k=0; k<gd; ++k)
+        {
+            eta[q+(k+1)*d] = eta[q];
+            el[q+(k+1)*d] = el[q];
+        }
+    }
+
+    //  the corners (ghostcell::dgcslpol4, Y 40 1/3): the diagonal ghost cell of a cell at a corner takes its level,
+    //  after the list (entries ngl .. ngl+ndg-1: cell, step to the diagonal cell)
+    for(int n=P.ngl; n<P.ngl+P.ndg; ++n)
+    {
+        const int q = int(gl[4*n]), d = int(gl[4*n+1]);
+        eta[q+d] = eta[q];
+        el[q+d] = el[q];
+    }
+
+    for(int n=0; n<P.ngl; ++n)
+    {
+        const int q = int(gl[4*n]), d = int(gl[4*n+1]), gd = int(gl[4*n+2]);
+        const sfr su = int(gl[4*n+3])==1 ? -1.0f : 1.0f;
+
+        for(int k=0; k<gd; ++k)
+        {
+            U[q+(k+1)*d] = su*U[q-k*d];
+            V[q+(k+1)*d] = -su*V[q-k*d];
+        }
+    }
+
+    for(int n=0; n<P.ngl; ++n)
+    {
+        const int q = int(gl[4*n]), d = int(gl[4*n+1]), gd = int(gl[4*n+2]);
+
+        for(int k=0; k<gd; ++k)
+        {
+            const int g = q+(k+1)*d;
+            const sfr h = sfl_wl(eta[g],el[g],dep[g]);
+            UH[g] = U[g]*h;
+            VH[g] = V[g]*h;
+        }
+    }
+}
+
+//  the same as single copies, each ghost cell once (its last entry: ghost cell, source of the velocities, the cell whose
+//  level it takes, sign of U; sign 0: a diagonal ghost cell of a corner only, the level alone), when no copy reads a
+//  ghost cell: work item j per copy
+SFL_INL void sfl_solid_ghost_ep(const sfl_par P, int j, int i, const device sfr *gx, device sfr *eta, device sfr *el,
+                                device sfr *U, device sfr *V, device sfr *UH, device sfr *VH, const device sfr *dep)
+{
+    const int c = j;
+    const int dst = int(gx[4*c]), src = int(gx[4*c+1]), cell = int(gx[4*c+2]);
+    const sfr su = gx[4*c+3];
+
+    eta[dst] = eta[cell];
+    el[dst] = el[cell];
+
+    if(su==0.0f)
+    return;
+
+    U[dst] = su*U[src];
+    V[dst] = -su*V[src];
+
+    const sfr h = sfl_wl(eta[dst],el[dst],dep[dst]);
+    UH[dst] = U[dst]*h;
+    VH[dst] = V[dst]*h;
+}
+
+//  the explicit step: a wet cell of an outflow side that is no open edge takes the level of the outflow at the end of the
+//  step (sflow_eta::depth_update, F 50 2/3); work item j per cell of the list ol. olv keeps the level before (the fields
+//  of the step, from which the host takes the face discharges of an output: sflow_device::pull)
+SFL_INL void sfl_outlevel(const sfl_par P, int j, int i, const device sfr *ol, device sfr *eta, device sfr *el,
+                          const device sfl_u8 *wet, device sfr *olv)
+{
+    const int q = int(ol[j]);
+
+    olv[2*j] = eta[q];
+    olv[2*j+1] = el[q];
+
+    if(int(wet[q])==1)
+    {
+        eta[q] = P.lvo;
+        el[q] = P.lvl;
+    }
+}
+
 //  the second level of a sum (sil_sum2a): the rows in 64 blocks, compensated; work item t
 SFL_INL void sil_sum2a(const sfl_par P, int t, device sfr *row)
 {
@@ -2453,7 +2551,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_PRE, NHK_PHI, NHK_XCOEF, NHK_YCOEF, NHK_MAT, NHK_RHS, NHK_LAP, NHK_XFACE, NHK_YFACE,
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
-                    SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, NHK_PACK, NHK_SMOOTH_P, SIK_N};
+                    SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, NHK_PACK, NHK_SMOOTH_P, SFK_SGHOST_E, SFK_SGHOST_EP, SFK_OUTLV, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -2541,6 +2639,9 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_DJAC,sis_djac(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7])) \
     SFL_SI_LOOP(SIK_DFIN,sis_dfin(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8])) \
     SFL_SI_LOOP(SIK_SGHOSTP,sis_solid_ghost_p(P,x,y,f[0],f[1],f[2])) \
+    SFL_SI_LOOP(SFK_SGHOST_E,sfl_solid_ghost_e(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7])) \
+    SFL_SI_LOOP(SFK_SGHOST_EP,sfl_solid_ghost_ep(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7])) \
+    SFL_SI_LOOP(SFK_OUTLV,sfl_outlevel(P,x,y,f[0],f[1],f[2],b[3],f[4])) \
 }
 
 namespace sfk32 { SFL_HOST_LOOPS_SI SFL_HOST_LOOPS }
@@ -2558,6 +2659,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_rhs","k_nhs_lap","k_nhs_xface","k_nhs_yface","k_nhs_rows","k_nhs_res","k_nhs_pre_b","k_nhs_pre_r",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
-                                                   "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb","k_nhs_pack","k_nhs_smooth_p"};
+                                                   "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb","k_nhs_pack","k_nhs_smooth_p","k_sfl_solid_ghost_e","k_sfl_solid_ghost_ep","k_sfl_outlevel"};
 
 #endif

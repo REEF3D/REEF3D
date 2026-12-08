@@ -144,10 +144,12 @@ struct sfl_par
     int hq, lap;         // ... depth of its face terms at t^{n+1/2}; face kernels with the A 220 3 term
     int dw, ngl;         // dry land next to deep water as a wall (A 221 2); entries of the ghost list of the solids
     int ship, dc;        // the ship pressure (X 10 3): its level sps in the gravity term; A 212 2: the component (1 u, 2 v)
-    int ncc, pad5;       // the cells of the grid: the stride of the 18 planes of the coefficients of the coupled solve (NHA_CC)
+    int ncc, ndg;        // the cells of the grid: the stride of the 18 planes of the coefficients of the coupled solve (NHA_CC);
+                         // the corner copies after the ghost list (sfl_solid_ghost_e)
     sfr cwn, adisp;      // ... 1.5/alpha, alpha (A 224)
     sfr bdisp, c;        // ... (alpha - 1)/3; factor of nhs_add
     sfr kw, nu;          // ... 2 pi/10: wave number of a wave of 10 cells times dx (its limit of the time step); A 212 2: W 2
+    sfr lvo, lvl;        // the explicit step: the level of the outflow sides (F 50 2/3) in two numbers
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)
@@ -286,15 +288,15 @@ SFL_INL sfr sfl_df(sfr dl, sfr dr, int wL, int wR)
     return (wL==1 && wR==0) ? dl : ((wL==0 && wR==1) ? dr : m);
 }
 
-//  dry-stencil code of the cell at place n of a row of nn cells
-//  (sflow_reconstruct_weno::prepare); q: its index, st: the stride of the
-//  row.  Cells outside the row (walls) are not dry
-SFL_INL int sfl_code(const device sfl_u8 *wet, int q, int st, int n, int nn)
+//  dry-stencil code of the cell q (sflow_reconstruct_weno::prepare); st:
+//  the stride of the row.  Cells outside the grid and solids (fl 0) are
+//  not dry
+SFL_INL int sfl_code(const device sfl_u8 *wet, const device sfl_u8 *fl, int q, int st)
 {
-    const int m2 = (n-2>=0) ? 1 - int(wet[q-2*st]) : 0;
-    const int m1 = (n-1>=0) ? 1 - int(wet[q-st]) : 0;
-    const int p1 = (n+1<nn) ? 1 - int(wet[q+st]) : 0;
-    const int p2 = (n+2<nn) ? 1 - int(wet[q+2*st]) : 0;
+    const int m2 = int(fl[q-2*st])*(1 - int(wet[q-2*st]));
+    const int m1 = int(fl[q-st])*(1 - int(wet[q-st]));
+    const int p1 = int(fl[q+st])*(1 - int(wet[q+st]));
+    const int p2 = int(fl[q+2*st])*(1 - int(wet[q+2*st]));
 
     const int d3 = m1 | m2;
     const int d2 = m1 | p1;
@@ -306,14 +308,15 @@ SFL_INL int sfl_code(const device sfl_u8 *wet, int q, int st, int n, int nn)
 }
 
 //  One face between the cells q and q+st of a row of nn cells; n: the place
-//  of cell q in the row, -1 and nn-1 are the walls.  e, l: level (two
+//  of cell q in the row, -1 and nn-1 are the edges of the grid; a face
+//  towards a solid inside the grid (fl 0) is a wall as well.  e, l: level (two
 //  floats), un: normal velocity, mn: normal momentum, mt: tangential
 //  momentum, dep: still water depth.  c: the WENO coefficients of the faces
 //  of the row direction (cs entries per coefficient, face n at n+3)
 SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, int ohi, const device sfr *c, int cs,
                       const device sfr *e, const device sfr *l, const device sfr *un,
                       const device sfr *mn, const device sfr *mt,
-                      const device sfr *dep, const device sfl_u8 *wet,
+                      const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *flg, const device sfr *dwf,
                       device sfr *FE, device sfr *FN, device sfr *FT)
 {
     const int q1 = q-2*st, q2 = q-st, q4 = q+st, q5 = q+2*st, q6 = q+3*st;
@@ -321,8 +324,8 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
     const int wL = int(wet[q]), wR = int(wet[q4]);
     const int ww = wL*wR;
 
-    const int cl = sfl_code(wet,q,st,n,nn);
-    const int cr = sfl_code(wet,q4,st,n+1,nn);
+    const int cl = sfl_code(wet,flg,q,st);
+    const int cr = sfl_code(wet,flg,q4,st);
 
     //  face states (both cells wet)
     sfr el = sfl_weno_l(e[q1],e[q2],e[q],e[q4],e[q5],c,o,cs,cl,P.psi);
@@ -376,12 +379,13 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
 
     //  walls (sflow_HLL::flux_bc): no mass flux, no tangential momentum
     //  flux; the normal momentum flux from the cell at the wall, with the
-    //  still water depth of the first face inside (the ghost faces of dfx)
-    const int lo = n<0 ? 1 : 0;
-    const int hi = n==nn-1 ? 1 : 0;
+    //  still water depth of the wall face as the CPU holds it (dwf: the
+    //  ghost faces of dfx, sflow_device::set_walls)
+    const int lo = int(flg[q])==0 ? 1 : 0;
+    const int hi = int(flg[q4])==0 ? 1 : 0;
     const int qc = lo==1 ? q4 : q;
     const int qa = lo==1 ? q4 : q2;
-    const sfr dw = sfl_df(dep[qa],dep[qa+st],int(wet[qa]),int(wet[qa+st]));
+    const sfr dw = dwf[q];
     const sfr ec = e[qc] + l[qc];
     const sfr hc = sfl_wl(e[qc],l[qc],dep[qc]);
     const sfr uc = un[qc];
@@ -396,7 +400,7 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
     const sfr eg = e[qg] + l[qg];
     const sfr hg = sfl_wl(e[qg],l[qg],dep[qg]);
     const sfr ug = un[qg];
-    const int op = lo*olo + hi*ohi;
+    const int op = (n<0 ? olo : 0) + (n==nn-1 ? ohi : 0);
 
     const sfr be = op!=0 ? hg*ug : 0.0f;
     const sfr bn = op!=0 ? hg*ug*ug + 0.5f*P.g*eg*eg + P.g*eg*dw : fw;
@@ -411,22 +415,22 @@ SFL_INL void sfl_xface(const sfl_par P, int j, int gi,
                        const device sfr *eta, const device sfr *el, const device sfr *U,
                        const device sfr *UH, const device sfr *VH,
                        const device sfr *dep, const device sfl_u8 *wet, const device sfr *cx,
-                       device sfr *FE, device sfr *FU, device sfr *FV)
+                       device sfr *FE, device sfr *FU, device sfr *FV, const device sfl_u8 *fl, const device sfr *dwx)
 {
     const int i = gi - 1;
 
-    sfl_face(P,sfl_q(i,j,P.nj),P.nj,i,P.nx,P.oxm,P.oxp,cx,P.nx+6,eta,el,U,UH,VH,dep,wet,FE,FU,FV);
+    sfl_face(P,sfl_q(i,j,P.nj),P.nj,i,P.nx,P.oxm,P.oxp,cx,P.nx+6,eta,el,U,UH,VH,dep,wet,fl,dwx,FE,FU,FV);
 }
 
 SFL_INL void sfl_yface(const sfl_par P, int gj, int i,
                        const device sfr *eta, const device sfr *el, const device sfr *V,
                        const device sfr *UH, const device sfr *VH,
                        const device sfr *dep, const device sfl_u8 *wet, const device sfr *cy,
-                       device sfr *FE, device sfr *FU, device sfr *FV)
+                       device sfr *FE, device sfr *FU, device sfr *FV, const device sfl_u8 *fl, const device sfr *dwy)
 {
     const int j = gj - 1;
 
-    sfl_face(P,sfl_q(i,j,P.nj),1,j,P.ny,P.oym,P.oyp,cy,P.nj,eta,el,V,VH,UH,dep,wet,FE,FV,FU);
+    sfl_face(P,sfl_q(i,j,P.nj),1,j,P.ny,P.oym,P.oyp,cy,P.nj,eta,el,V,VH,UH,dep,wet,fl,dwy,FE,FV,FU);
 }
 
 //  sflow_eta::positivity_limit: the outflow of a cell is at most its water
@@ -578,7 +582,7 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
                      const device sfr *FUx, const device sfr *FVx,
                      const device sfr *FUy, const device sfr *FVy,
                      const device sfr *rdx, const device sfr *rdy, const device sfr *ks2,
-                     const device sfr *fc)
+                     const device sfr *fc, const device sfl_u8 *fl, const device sfr *dwx, const device sfr *dwy)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -589,17 +593,18 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
     const sfr d = dep[q];
     const sfr es = etas[q] + els[q];
 
-    //  still water depth of the four faces; a wall face takes the one of
-    //  the first face inside (the ghost faces of dfx, dfy)
-    const int qe = i+1<P.nx ? q : q-nj;
-    const int qw = i>0 ? q-nj : q;
-    const int qn = j+1<P.ny ? q : q-1;
-    const int qs = j>0 ? q-1 : q;
+    //  still water depth of the four faces; a wall face (the edge of the
+    //  grid, a solid) the one the CPU holds (dwx, dwy: the ghost faces of
+    //  dfx, dfy, sflow_device::set_walls)
+    const int qe = int(fl[q+nj])==1 ? q : q-nj;
+    const int qw = int(fl[q-nj])==1 ? q-nj : q;
+    const int qn = int(fl[q+1])==1 ? q : q-1;
+    const int qs = int(fl[q-1])==1 ? q-1 : q;
 
-    const sfr dfe = sfl_df(dep[qe],dep[qe+nj],int(wet[qe]),int(wet[qe+nj]));
-    const sfr dfw = sfl_df(dep[qw],dep[qw+nj],int(wet[qw]),int(wet[qw+nj]));
-    const sfr dfn = sfl_df(dep[qn],dep[qn+1],int(wet[qn]),int(wet[qn+1]));
-    const sfr dfs = sfl_df(dep[qs],dep[qs+1],int(wet[qs]),int(wet[qs+1]));
+    const sfr dfe = qe==q ? sfl_df(dep[qe],dep[qe+nj],int(wet[qe]),int(wet[qe+nj])) : dwx[q];
+    const sfr dfw = qw==q-nj ? sfl_df(dep[qw],dep[qw+nj],int(wet[qw]),int(wet[qw+nj])) : dwx[q-nj];
+    const sfr dfn = qn==q ? sfl_df(dep[qn],dep[qn+1],int(wet[qn]),int(wet[qn+1])) : dwy[q];
+    const sfr dfs = qs==q-1 ? sfl_df(dep[qs],dep[qs+1],int(wet[qs]),int(wet[qs+1])) : dwy[q-1];
 
     sfr F = -(FUx[q] - FUx[q-nj])*rx - (FUy[q] - FUy[q-1])*ry + P.g*es*(dfe - dfw)*rx;
     sfr G = -(FVx[q] - FVx[q-nj])*rx - (FVy[q] - FVy[q-1])*ry + P.g*es*(dfn - dfs)*ry;
@@ -845,8 +850,8 @@ inline void sfl_grid(int k,int nx,int ny,int rb,long &gx,long &gy)
 inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *off,int r0,int r1)           \
 {                                                                                                             \
     if(L.k>=SFK_N){sfl_run_si(P,L,base,off,r0,r1); return;}                                                   \
-    sfr *f[24];                                                                                               \
-    sfl_u8 *b[24];                                                                                            \
+    sfr *f[28];                                                                                               \
+    sfl_u8 *b[28];                                                                                            \
     for(int n=0;n<L.na;++n){f[n]=(sfr*)(base+off[L.a[n]]); b[n]=(sfl_u8*)(base+off[L.a[n]]);}                \
                                                                                                               \
     if(L.k==SFK_XFACE)                                                                                        \
@@ -854,7 +859,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
-        sfl_xface(P,j,gi,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10]);                            \
+        sfl_xface(P,j,gi,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12]);                      \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_YFACE)                                                                                        \
@@ -862,7 +867,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int gj=0;gj<P.ny+1;++gj)                                                                          \
-        sfl_yface(P,gj,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10]);                            \
+        sfl_yface(P,gj,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12]);                      \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_LIMIT)                                                                                        \
@@ -903,7 +908,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
         sfl_mom(P,j,i,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],b[13],b[14],       \
-                f[15],f[16],f[17],f[18],f[19],f[20],f[21],f[22]);                                             \
+                f[15],f[16],f[17],f[18],f[19],f[20],f[21],f[22],b[23],f[24],f[25]);                                     \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_WALLX)                                                                                        \

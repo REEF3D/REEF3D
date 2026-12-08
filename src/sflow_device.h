@@ -76,6 +76,7 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_CX, SFA_CY,                     // WENO coefficients of the faces, 36 arrays each
                 SFA_RDX, SFA_RDY,                   // 1/dx, 1/dy of the cells
                 SFA_RED,                            // results of sfl_reduce
+                SFA_DWX, SFA_DWY,                   // still water depth of a wall face (the ghost faces of dfx, dfy: sflow_f::device_ini)
                 SFA_WET0, SFA_WET1, SFA_TMP,        // wet flags (stage, after wetdry), one byte per cell
                 SFA_FL,                             // 1 a cell of the fluid, 0 a solid and the halo (bytes)
                 SFA_N};
@@ -104,6 +105,9 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_DWC,                         // A 221 2: the cells next to dry land that keep it as a wall (bytes)
                    SIA_GL,                          // the ghost cells of the solids inside the grid, 4 numbers per entry
                    SIA_GT,                          // ... as single copies (ghost cell, source cell, sign of U), 3 numbers each
+                   SIA_GX,                          // ... the explicit step: ghost cell, source, cell at the solid, sign; 4 numbers each
+                   SIA_OL,                          // the explicit step: the cells of the outflow sides with the level of F 50 2/3
+                   SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
                    SIA_SPS,                         // X 10 3: the level of the ship pressure of the step, -p/(rho g)
                    SIA_DCE, SIA_DCW, SIA_DCN, SIA_DCS, // A 212 2: the coefficients of the implicit diffusion of a component
@@ -133,8 +137,8 @@ struct sfl_host_par
     int nofilm=0, first=0, hox=0, hoy=0, lx=0, ly=0, lj=0, lg=0, j2=0, g2=0, col=0, slot=0, nb=0;
     double g, dt, a, a244, a531, psi, wdc, eps;
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
-    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0;
-    double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0;
+    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0, ndg=0;
+    double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0, lvo=0.0, lvl=0.0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -152,8 +156,8 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
     Q.th=REAL(H.th); Q.r=REAL(H.r); Q.a232=REAL(H.a232);
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
-    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.pad5=0;
-    Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu);
+    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg;
+    Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu); Q.lvo=REAL(H.lvo); Q.lvl=REAL(H.lvl);
 }
 
 class sflow_device_backend
@@ -358,7 +362,13 @@ private:
     int ngt=0;               // the single copies of the ghost list, each ghost cell once (its last entry)
     bool gpar=false;         // ... no copy reads a ghost cell of another: one work item per copy (sis_solid_ghost_p)
     std::vector<double> gt;
+    std::vector<double> gx;  // the copies for the explicit step (sfl_solid_ghost_ep)
+    int nout=0;              // the explicit step: the cells of the outflow sides that take the level of F 50 2/3 (SIA_OL)
+    std::vector<long> olq;   // ... their cells
+    template<class R> void pull_out(fdm2D*,int i0,int i1,int j0,int j1);   // ... the level of the step before it in the pulled fields
+    int ngx=0, ndg=0;        // ... their number; the corners after the list in gl (dgcslpol4)
     void solid_ghosts();
+    void solid_ghosts_e(int lv);   // the explicit step: level, velocities and momenta of the state lv in the solids
   public:
     std::string solid_ghost_info() const
     {
@@ -374,6 +384,13 @@ private:
     bool beach=false;
   public:
     void set_beach(lexer*,const std::vector<double>&);
+    //  the still water depth of the faces as the CPU holds it at walls (the edges of the grid, solids inside it): dfx of
+    //  face i|i+1 of cell q, dfy of face j|j+1, with the ghost faces filled by gcsl_start1/2 (sflow_reconstruct::
+    //  reconstruct_WL), whole grids in the layout of the slices
+    void set_walls(lexer*,const std::vector<double>&,const std::vector<double>&);
+    //  the explicit step: the level a wet cell of an outflow side that is no open edge takes at the end of the step (F 50
+    //  2/3, sflow_eta::depth_update: wsfout - wd), set before each step
+    void set_outlevel(double v);
     //  X 10 3: the ship pressure of the step (the stored sign, minus the pressure on the water) of the cells i0 <= i < i1,
     //  j0 <= j < j1 (row by row) as the level it holds (sflow_momentum_SI::ship_level); the other cells keep theirs
     void set_ship(lexer*,int,int,int,int,const std::vector<double>&);

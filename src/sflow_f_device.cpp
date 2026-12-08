@@ -93,6 +93,26 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         pdev->set_beach(p,w);
     }
 
+    // the still water depth of the wall faces as the CPU step holds it (sflow_reconstruct_*::reconstruct_WL: the mean of
+    // the two cells, the ghost faces from gcsl_start1/2)
+    {
+        slice1 fx(p);
+        slice2 fy(p);
+        SLICELOOP1
+        fx(i,j) = 0.5*(b->depth(i+1,j)+b->depth(i,j));
+        SLICELOOP2
+        fy(i,j) = 0.5*(b->depth(i,j+1)+b->depth(i,j));
+        pgc->gcsl_start1(p,fx,1);
+        pgc->gcsl_start2(p,fy,1);
+        std::vector<double> dx(size_t(p->imax*p->jmax),0.0), dy(size_t(p->imax*p->jmax),0.0);
+        for(long q=0;q<long(p->imax*p->jmax);++q)
+        {
+        dx[q] = fx.V[q];
+        dy[q] = fy.V[q];
+        }
+        pdev->set_walls(p,dx,dy);
+    }
+
     pdev->push(p,b);
     device_pulled = p->count;
 
@@ -356,6 +376,27 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     else
     {
     device_edges(p,b,pgc);
+
+    // the level of the outflow sides at the end of the step (F 50 2/3, sflow_eta::depth_update)
+    if(p->F50==2 || p->F50==3)
+    {
+        double wsfout = p->phimean;
+
+        if(p->F62>-1.0e20)
+        {
+            if(p->F64==0)
+            wsfout = p->F62;
+
+            if(p->F64>0)
+            {
+            const double f = p->count<p->F64 ? 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5 : 1.0;
+            wsfout = f*p->F62 + (1.0-f)*p->F60;
+            }
+        }
+
+        pdev->set_outlevel(wsfout - p->wd);
+    }
+
     pdev->step(p);
 
     p->simtime+=p->dt;

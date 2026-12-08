@@ -180,13 +180,6 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     if(p->imin!=-3 || p->jmin!=-3 || p->imax!=p->knox+6 || p->jmax!=p->knoy+6)
     return "this layout of the slices";
 
-    //  the explicit step: every cell active (the semi-implicit step takes solids inside the grid)
-    if(!sim)
-    for(int i=0;i<p->knox;++i)
-    for(int j=0;j<p->knoy;++j)
-    if(p->flagslice4[(i-p->imin)*p->jmax + (j-p->jmin)]<=0)
-    return "solid cells inside the grid with the explicit step (A 210 2, 3)";
-
     //  an open edge (iowave) is open along its whole length
     for(int n=0;n<p->gcbsl4_count;++n)
     {
@@ -230,10 +223,33 @@ void sflow_device::solid_list(lexer *p)
 
     ngl=(int)gl.size()/4;
 
+    //  the corners (ghostcell::dgcslpol4 after the list in gcsl_start4, Y 40 1/3): the diagonal ghost cell of a cell at
+    //  a corner takes the level of the cell (the explicit step: sfl_solid_ghost_e); entries after the list
+    std::vector<long> dgd, dgs;
+    if(p->Y40==1 || p->Y40==3)
+    for(int n=0;n<p->dgcsl4_count;++n)
+    {
+        const int i=p->dgcsl4[n][0], j=p->dgcsl4[n][1], c=p->dgcsl4[n][2];
+        const int di=(c==1 || c==4) ? -1 : 1, dj=(c==1 || c==2) ? -1 : 1;
+
+        if(c<1 || c>4 || i+di<0 || i+di>=nx || j+dj<0 || j+dj>=ny)
+        continue;
+
+        const long q=(long)(i+3)*nj + j+3;
+        gl.push_back((double)q);
+        gl.push_back((double)(di*nj + dj));
+        gl.push_back(0.0);
+        gl.push_back(0.0);
+        dgd.push_back(q + di*nj + dj);
+        dgs.push_back(q);
+    }
+    ndg=(int)dgd.size();
+
     //  the copies of the list in its order, each ghost cell with its last one; if no copy reads a cell another one
     //  writes, the order does not matter and each copy is a work item of its own (sis_solid_ghost_p)
     std::vector<long> dst, src;
     std::vector<double> sgn;
+    std::vector<long> cel;
     std::unordered_map<long,long> last;
 
     for(int n=0;n<ngl;++n)
@@ -248,6 +264,7 @@ void sflow_device::solid_list(lexer *p)
             dst.push_back(q+(k+1)*d);
             src.push_back(q-k*d);
             sgn.push_back(su);
+            cel.push_back(q);
         }
     }
 
@@ -256,20 +273,56 @@ void sflow_device::solid_list(lexer *p)
     if(last.count(s)>0)
     gpar=false;
 
+    //  the level of a ghost cell: of its last corner if it has one, else of the cell of its last entry
+    std::unordered_map<long,long> dlast;
+    for(long c=0;c<(long)dgd.size();++c)
+    dlast[dgd[c]]=dgs[c];
+
     gt.clear();
+    gx.clear();
     for(long c=0;c<(long)dst.size();++c)
     if(last[dst[c]]==c)
     {
         gt.push_back((double)dst[c]);
         gt.push_back((double)src[c]);
         gt.push_back(sgn[c]);
+        gx.push_back((double)dst[c]);
+        gx.push_back((double)src[c]);
+        gx.push_back((double)(dlast.count(dst[c])>0 ? dlast[dst[c]] : cel[c]));
+        gx.push_back(sgn[c]);
     }
+
+    //  corners whose diagonal cell no entry of the list writes: the level alone
+    for(auto &e : dlast)
+    if(last.count(e.first)==0)
+    {
+        gx.push_back((double)e.first);
+        gx.push_back((double)e.first);
+        gx.push_back((double)e.second);
+        gx.push_back(0.0);
+    }
+    ngx=(int)gx.size()/4;
 
     ngt=(int)gt.size()/3;
     gpar=gpar && ngt>0;
 }
 
 //  the weights of the numerical beach (B 99 1/2) of the cells, from the ioflow of the CPU (sflow_f::device_ini)
+void sflow_device::set_outlevel(double v)
+{
+    P.lvo=v;
+    P.lvl=bits==32 ? v - (double)(float)v : 0.0;
+}
+
+void sflow_device::set_walls(lexer *p,const std::vector<double> &dx,const std::vector<double> &dy)
+{
+    for(long q=0;q<N;++q)
+    {
+        set(SFA_DWX,q,dx[q]);
+        set(SFA_DWY,q,dy[q]);
+    }
+}
+
 void sflow_device::set_beach(lexer *p,const std::vector<double> &w)
 {
     if(!si)
@@ -352,8 +405,51 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     off[SFA_N]=o;
 
     //  the ghost cells of the solids inside the grid
-    if(si)
     solid_list(p);
+
+    //  the explicit step: the cells of the outflow sides that take the level of F 50 2/3 (sflow_eta::depth_update)
+    std::vector<double> ol;
+    if(!si && (p->F50==2 || p->F50==3))
+    for(int n=0;n<p->gcslout_count;++n)
+    {
+        const int i=p->gcslout[n][0], j=p->gcslout[n][1], cs=p->gcslout[n][3];
+
+        if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
+        continue;
+
+        if(i>=0 && i<nx && j>=0 && j<ny)
+        ol.push_back((double)((long)(i+3)*nj + j+3));
+        olq.push_back((long)(i+3)*nj + j+3);
+    }
+    nout=(int)ol.size();
+
+    //  the explicit step: the arrays above and the lists of the ghost cells of the solids (the other arrays of the
+    //  semi-implicit step empty)
+    if(!si)
+    {
+        off.assign(SIA_N+1,0);
+        o=0;
+        for(int a=0;a<SIA_N;++a)
+        {
+            off[a]=o;
+            long n=N*w;
+            if(a==SFA_CX)  n=36L*ni*w;
+            if(a==SFA_CY)  n=36L*nj*w;
+            if(a==SFA_RDX) n=ni*w;
+            if(a==SFA_RDY) n=nj*w;
+            if(a==SFA_RED) n=4L*nx*nb*w;
+            if(a==SFA_EDX) n=10L*ny*w;
+            if(a==SFA_EDY) n=10L*nx*w;
+            if(a>=SFA_WET0) n=N;
+            if(a>=SFA_N) n=0;
+            if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
+            if(a==SIA_GX) n=4L*std::max(ngx,1)*w;
+            if(a==SIA_OL) n=std::max(nout,1)*w;
+            if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
+            o+=(n+255)/256*256;
+        }
+        off[SIA_N]=o;
+    }
 
     //  the arrays of the semi-implicit step and the levels of its eta solve
     if(si)
@@ -393,8 +489,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a==SIA_PART1 || a==SIA_PART2) n=(long)nx*snb*w;
             if(a==SIA_ROW1 || a==SIA_ROW2) n=(nx+64)*w;
             if(a==SIA_SC) n=16*w;
-            if(a==SIA_GL) n=4L*std::max(ngl,1)*w;
+            if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
             if(a==SIA_GT) n=3L*std::max(ngt,1)*w;
+            if(a==SIA_GX || a==SIA_OL || a==SIA_OLV) n=0;
             if(a==SIA_HOC || a==SIA_BCA || a==SIA_DWC) n=N;
             if(a>=SIA_DCE && a<=SIA_VHD) n=idiff ? N*w : 0;
             if(a>=SIA_N && a<NHA_N)
@@ -509,12 +606,14 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
         }
     }
 
+    P.ngl=ngl;
+    P.ndg=si ? 0 : ndg;
+    for(long k=0;k<(long)gl.size();++k) set(SIA_GL,k,gl[k]);
+    for(long k=0;k<(long)ol.size();++k) set(SIA_OL,k,ol[k]);
     if(si)
-    {
-        P.ngl=ngl;
-        for(long k=0;k<(long)gl.size();++k) set(SIA_GL,k,gl[k]);
-        for(long k=0;k<(long)gt.size();++k) set(SIA_GT,k,gt[k]);
-    }
+    for(long k=0;k<(long)gt.size();++k) set(SIA_GT,k,gt[k]);
+    else
+    for(long k=0;k<(long)gx.size();++k) set(SIA_GX,k,gx[k]);
 
     if(si)
     si_ini(p,b);
@@ -607,6 +706,7 @@ void sflow_device::push(lexer *p,fdm2D *b)
     }
 
     edges(0,0);
+    solid_ghosts_e(0);
 }
 
 //  ------------------------------------------------------------ the step
@@ -733,10 +833,10 @@ void sflow_device::stage(int in,int out,double a)
     const int E=SFA_ETA0, L=SFA_EL0, UH=SFA_UH0, VH=SFA_VH0;
 
     {
-        const int ax[11]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX};
-        launch(SFK_XFACE,ax,11);
-        const int ay[11]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY};
-        launch(SFK_YFACE,ay,11);
+        const int ax[13]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX};
+        launch(SFK_XFACE,ax,13);
+        const int ay[13]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY};
+        launch(SFK_YFACE,ay,13);
     }
 
     if(P.a243>0)
@@ -759,10 +859,12 @@ void sflow_device::stage(int in,int out,double a)
         launch(SFK_WETDRY_A,aa,6);
         const int ab[7]={E+out,L+out,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
         launch(SFK_WETDRY_B,ab,7);
-        const int am[23]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
-                          SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC};
-        launch(SFK_MOM,am,23);
+        const int am[26]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
+                          SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC,SFA_FL,SFA_DWX,SFA_DWY};
+        launch(SFK_MOM,am,26);
     }
+
+    solid_ghosts_e(out);
 
     edges(out,2);
     wc=1-wc;
@@ -799,9 +901,28 @@ void sflow_device::step(lexer *p)
         launch(SFK_WETDRY_B,ab,7);
         const int ad[5]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,Wn};
         launch(SFK_DRY,ad,5);
+
+        //  the level of the outflow sides (F 50 2/3, sflow_eta::depth_update)
+        if(nout>0)
+        {const int ao[5]={SIA_OL,SFA_ETA0,SFA_EL0,Wn,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
+
         edges(0,2);
         wc=1-wc;
     }
+
+    solid_ghosts_e(0);
+}
+
+//  the explicit step: the ghost cells of the solids inside the grid of the state lv (sfl_solid_ghost_e)
+void sflow_device::solid_ghosts_e(int lv)
+{
+    if(ngl==0)
+    return;
+
+    if(gpar)
+    {const int a[8]={SIA_GX,SFA_ETA0+lv,SFA_EL0+lv,SFA_U,SFA_V,SFA_UH0+lv,SFA_VH0+lv,SFA_DEP}; launch(SFK_SGHOST_EP,a,8,ngx,1);}
+    else
+    {const int a[8]={SIA_GL,SFA_ETA0+lv,SFA_EL0+lv,SFA_U,SFA_V,SFA_UH0+lv,SFA_VH0+lv,SFA_DEP}; launch(SFK_SGHOST_E,a,8,1,1);}
 }
 
 //  ------------------------------------------------------- the time step
@@ -862,6 +983,14 @@ void sflow_device::pull(lexer *p,fdm2D *b,bool pre)
     pull_range<float>(p,b,0,nx-1,0,ny-1,pre);
     else
     pull_range<double>(p,b,0,nx-1,0,ny-1,pre);
+
+    if(!si && nout>0)
+    {
+        if(bits==32)
+        pull_out<float>(b,0,nx-1,0,ny-1);
+        else
+        pull_out<double>(b,0,nx-1,0,ny-1);
+    }
 }
 
 //  The fields of the cells i0..i1, j0..j1 only (clipped to the grid), as pull gives them after a step: for outputs
@@ -882,6 +1011,28 @@ void sflow_device::pull_box(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1,bool p
 
 //  The arrays of the device in its precision R, row by row (a call per value took 20 ms per million cells on the
 //  main thread at every output of the fields)
+//  the explicit step with the level of the outflow sides (F 50 2/3): the pulled fields show the level of the step before
+//  it (the CPU takes the face discharges of an output from them, then sets the level: sflow_f::device_pull)
+template<class R> void sflow_device::pull_out(fdm2D *b,int i0,int i1,int j0,int j1)
+{
+    const R *O=(const R*)(base+off[SIA_OLV]), *D=(const R*)(base+off[SFA_DEP]);
+    const unsigned char *wet=(const unsigned char*)(base+off[SFA_WET0+wc]);
+
+    for(int k=0;k<nout;++k)
+    {
+        const long q=olq[k];
+        const int i=int(q/nj)-3, j=int(q%nj)-3;
+
+        if(i<i0 || i>i1 || j<j0 || j>j1 || wet[q]==0)
+        continue;
+
+        const double wl=std::max((double(O[2*k]) + double(D[q])) + double(O[2*k+1]),0.0);
+        b->eta.V[q]=double(O[2*k]) + double(O[2*k+1]);
+        b->WL.V[q]=wl;
+        b->hp.V[q]=wl;
+    }
+}
+
 template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1,bool pre)
 {
     const unsigned char *wet=(const unsigned char*)(base+off[SFA_WET0+wc]);
