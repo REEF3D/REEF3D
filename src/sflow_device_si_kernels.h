@@ -1806,7 +1806,6 @@ SFL_INL void nhs_phi(const sfl_par P, int j, int i,
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
-    const int k = 18*q;
     const int a = act[q]>0.5f ? 1 : 0;
     //  the neighbours of the fluid (not outside the grid, not a solid)
     const int ie0 = int(fl[q+nj]), iw0 = int(fl[q-nj]), jn0 = int(fl[q+1]), js0 = int(fl[q-1]);
@@ -1884,24 +1883,24 @@ SFL_INL void nhs_phi(const sfl_par P, int j, int i,
     um1[q] = u;
     vm1[q] = v;
 
-    cc[k] = 1.0f;
-    cc[k+1] = sfr(a);
-    cc[k+2] = 1.0f;
-    cc[k+3] = rx;
-    cc[k+4] = ry;
-    cc[k+5] = bdv==1 ? hh*hh*hh : 0.0f;
-    cc[k+6] = (bdv==1 && ie==1) ? rx/dxe : 0.0f;
-    cc[k+7] = (bdv==1 && iw==1) ? rx/dxw : 0.0f;
-    cc[k+8] = (bdv==1 && jn==1) ? ry/dyn : 0.0f;
-    cc[k+9] = (bdv==1 && js==1) ? ry/dys : 0.0f;
-    cc[k+10] = w2;
-    cc[k+11] = z0;
-    cc[k+12] = z1;
-    cc[k+13] = z2;
-    cc[k+14] = z3;
-    cc[k+15] = z4;
-    cc[k+16] = a==1 ? tdt*w2 : 1.0f;
-    cc[k+17] = a==1 ? 1.0f : 0.0f;
+    cc[q] = 1.0f;
+    cc[1*P.ncc + q] = sfr(a);
+    cc[2*P.ncc + q] = 1.0f;
+    cc[3*P.ncc + q] = rx;
+    cc[4*P.ncc + q] = ry;
+    cc[5*P.ncc + q] = bdv==1 ? hh*hh*hh : 0.0f;
+    cc[6*P.ncc + q] = (bdv==1 && ie==1) ? rx/dxe : 0.0f;
+    cc[7*P.ncc + q] = (bdv==1 && iw==1) ? rx/dxw : 0.0f;
+    cc[8*P.ncc + q] = (bdv==1 && jn==1) ? ry/dyn : 0.0f;
+    cc[9*P.ncc + q] = (bdv==1 && js==1) ? ry/dys : 0.0f;
+    cc[10*P.ncc + q] = w2;
+    cc[11*P.ncc + q] = z0;
+    cc[12*P.ncc + q] = z1;
+    cc[13*P.ncc + q] = z2;
+    cc[14*P.ncc + q] = z3;
+    cc[15*P.ncc + q] = z4;
+    cc[16*P.ncc + q] = a==1 ? tdt*w2 : 1.0f;
+    cc[17*P.ncc + q] = a==1 ? 1.0f : 0.0f;
 }
 
 //  one face between two cells of the grid, direction x (st = nj) or y (st = 1): q the lower cell
@@ -2031,9 +2030,9 @@ SFL_INL void nhs_ycoef(const sfl_par P, int gj, int i,
 SFL_INL sfr nhs_rho(const sfl_par P, const device sfr *cf, int kf, const device sfr *cc, int qa, int qb)
 {
     const sfr tdt = P.th*P.dt;
-    const sfr aE = 0.5f*(cc[18*qa+16] + cc[18*qb+16]);
+    const sfr aE = 0.5f*(cc[16*P.ncc + qa] + cc[16*P.ncc + qb]);
     const sfr K = cf[kf]*tdt*aE + tdt*0.5f*(cf[kf+2] - cf[kf+3]);
-    const sfr h3 = 0.5f*(cc[18*qa+5] + cc[18*qb+5]);
+    const sfr h3 = 0.5f*(cc[5*P.ncc + qa] + cc[5*P.ncc + qb]);
 
     return (cf[kf+4]>0.0f && K>0.0f) ? tdt*cf[kf+4]*h3*aE/K : 0.0f;
 }
@@ -2044,23 +2043,23 @@ SFL_INL void nhs_mat(const sfl_par P, int j, int i,
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
-    const int k = 18*q, m = 5*q;
+    const int m = 5*q;
     const int ke = 5*q, kw = 5*(q-nj), kn = 5*q, ks = 5*(q-1);
     const sfr tdt = P.th*P.dt;
-    const sfr tx = tdt*cc[k+3], ty = tdt*cc[k+4];
-    const sfr ae = cc[k+16], ap = cc[k+17];
+    const sfr tx = tdt*cc[3*P.ncc + q], ty = tdt*cc[4*P.ncc + q];
+    const sfr ae = cc[16*P.ncc + q], ap = cc[17*P.ncc + q];
 
     m5[m] = pw[q]*ae + tx*(cx[ke]*ae + cx[ke+2]*ap) - tx*(cx[kw+1]*ae + cx[kw+3]*ap)
                      + ty*(cy[kn]*ae + cy[kn+2]*ap) - ty*(cy[ks+1]*ae + cy[ks+3]*ap);
-    m5[m+1] = tx*(cx[ke+1]*cc[18*(q+nj)+16] + cx[ke+3]*cc[18*(q+nj)+17]);
-    m5[m+2] = -tx*(cx[kw]*cc[18*(q-nj)+16] + cx[kw+2]*cc[18*(q-nj)+17]);
-    m5[m+3] = ty*(cy[kn+1]*cc[18*(q+1)+16] + cy[kn+3]*cc[18*(q+1)+17]);
-    m5[m+4] = -ty*(cy[ks]*cc[18*(q-1)+16] + cy[ks+2]*cc[18*(q-1)+17]);
+    m5[m+1] = tx*(cx[ke+1]*cc[16*P.ncc + (q+nj)] + cx[ke+3]*cc[17*P.ncc + (q+nj)]);
+    m5[m+2] = -tx*(cx[kw]*cc[16*P.ncc + (q-nj)] + cx[kw+2]*cc[17*P.ncc + (q-nj)]);
+    m5[m+3] = ty*(cy[kn+1]*cc[16*P.ncc + (q+1)] + cy[kn+3]*cc[17*P.ncc + (q+1)]);
+    m5[m+4] = -ty*(cy[ks]*cc[16*P.ncc + (q-1)] + cy[ks+2]*cc[17*P.ncc + (q-1)]);
 
-    const sfr re = P.bdisp>0.0f ? nhs_rho(P,cx,ke,cc,q,q+nj)*cc[k+6] : 0.0f;
-    const sfr rw = P.bdisp>0.0f ? nhs_rho(P,cx,kw,cc,q-nj,q)*cc[k+7] : 0.0f;
-    const sfr rn = P.bdisp>0.0f ? nhs_rho(P,cy,kn,cc,q,q+1)*cc[k+8] : 0.0f;
-    const sfr rs = P.bdisp>0.0f ? nhs_rho(P,cy,ks,cc,q-1,q)*cc[k+9] : 0.0f;
+    const sfr re = P.bdisp>0.0f ? nhs_rho(P,cx,ke,cc,q,q+nj)*cc[6*P.ncc + q] : 0.0f;
+    const sfr rw = P.bdisp>0.0f ? nhs_rho(P,cx,kw,cc,q-nj,q)*cc[7*P.ncc + q] : 0.0f;
+    const sfr rn = P.bdisp>0.0f ? nhs_rho(P,cy,kn,cc,q,q+1)*cc[8*P.ncc + q] : 0.0f;
+    const sfr rs = P.bdisp>0.0f ? nhs_rho(P,cy,ks,cc,q-1,q)*cc[9*P.ncc + q] : 0.0f;
 
     m2[m] = 1.0f + re + rw + rn + rs;
     m2[m+1] = -re;
@@ -2077,11 +2076,10 @@ SFL_INL void nhs_rhs(const sfl_par P, int j, int i,
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
-    const int k = 18*q;
-    const sfr rx = cc[k+3], ry = cc[k+4];
+    const sfr rx = cc[3*P.ncc + q], ry = cc[4*P.ncc + q];
     const sfr tdt = P.th*P.dt;
     const sfr wl0 = (eta[q] + dep[q]) + el[q];
-    const int a = cc[k+1]>0.5f ? 1 : 0;
+    const int a = cc[1*P.ncc + q]>0.5f ? 1 : 0;
 
     be[q] = r1[q]*rx*ry + (1.0f - pw[q])*wl0 - tdt*((k1x[q] - k1x[q-nj])*rx + (k1y[q] - k1y[q-1])*ry);
     bp[q] = a==1 ? -(((k2x[q] - k2x[q-nj])*rx + (k2y[q] - k2y[q-1])*ry) + cst[q]) : 0.0f;
@@ -2100,9 +2098,8 @@ SFL_INL void nhs_lap(const sfl_par P, int j, int i, const device sfr *e, const d
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
-    const int k = 18*q;
 
-    lp[q] = cc[k+5]*(cc[k+6]*(e[q+nj] - e[q]) - cc[k+7]*(e[q] - e[q-nj]) + cc[k+8]*(e[q+1] - e[q]) - cc[k+9]*(e[q] - e[q-1]));
+    lp[q] = cc[5*P.ncc + q]*(cc[6*P.ncc + q]*(e[q+nj] - e[q]) - cc[7*P.ncc + q]*(e[q] - e[q-nj]) + cc[8*P.ncc + q]*(e[q+1] - e[q]) - cc[9*P.ncc + q]*(e[q] - e[q-1]));
 }
 
 SFL_INL void nhs_xface(const sfl_par P, int j, int gi, const device sfr *e, const device sfr *p, const device sfr *lp,
@@ -2132,18 +2129,91 @@ SFL_INL void nhs_yface(const sfl_par P, int gj, int i, const device sfr *e, cons
     fy[q] = v;
 }
 
+//  the face terms of nhs_xface, nhs_yface for the fused kernels below (the same expressions)
+SFL_INL sfr nhs_fxv(const sfl_par P, int q, int st, const device sfr *e, const device sfr *p, const device sfr *lp,
+                    const device sfr *cf)
+{
+    const int k = 5*q;
+    sfr v = cf[k]*e[q] + cf[k+1]*e[q+st] + cf[k+2]*p[q] + cf[k+3]*p[q+st];
+
+    if(P.lap!=0)
+    v += cf[k+4]*(lp[q+st] - lp[q]);
+
+    return v;
+}
+
+//  y = A x as nhs_xface, nhs_yface and nhs_rows in one pass (the faces of the cell computed where they are needed)
+SFL_INL void nhs_rows_f(const sfl_par P, int j, int i, const device sfr *e, const device sfr *p, const device sfr *lp,
+                        const device sfr *cx, const device sfr *cy, const device sfr *cc, const device sfr *pw,
+                        device sfr *ye, device sfr *yp)
+{
+    const int nj = P.nj;
+    const int q = sfl_q(i,j,nj);
+    const sfr fxe = nhs_fxv(P,q,nj,e,p,lp,cx), fxw = nhs_fxv(P,q-nj,nj,e,p,lp,cx);
+    const sfr fyn = nhs_fxv(P,q,1,e,p,lp,cy), fys = nhs_fxv(P,q-1,1,e,p,lp,cy);
+    const sfr dv = (fxe - fxw)*cc[3*P.ncc + q] + (fyn - fys)*cc[4*P.ncc + q];
+    const sfr con = dv + cc[10*P.ncc + q]*p[q] + cc[11*P.ncc + q]*e[q] + cc[12*P.ncc + q]*e[q+nj] + cc[13*P.ncc + q]*e[q-nj] + cc[14*P.ncc + q]*e[q+1] + cc[15*P.ncc + q]*e[q-1];
+
+    ye[q] = pw[q]*e[q] + P.th*P.dt*dv;
+    yp[q] = cc[1*P.ncc + q]<0.5f ? p[q] : con;
+}
+
+//  the local part of nhs_pre_b of cell k, 0 outside the grid (where nhs_pre_b does not write)
+SFL_INL sfr nhs_ce(const sfl_par P, int k, int in, const device sfr *ve, const device sfr *vp, const device sfr *cc)
+{
+    return in==1 ? (cc[1*P.ncc + k]>0.5f ? ve[k] - P.th*P.dt*vp[k] : 0.0f) : 0.0f;
+}
+
+SFL_INL sfr nhs_cp(const sfl_par P, int k, int in, const device sfr *vp, const device sfr *cc)
+{
+    return in==1 ? (cc[1*P.ncc + k]>0.5f ? 0.0f : vp[k]) : 0.0f;
+}
+
+//  nhs_pre_b, nhs_xface, nhs_yface (without the A 220 3 term) and nhs_pre_r in one pass
+SFL_INL void nhs_pre_br(const sfl_par P, int j, int i, const device sfr *ve, const device sfr *vp, const device sfr *cc,
+                        const device sfr *cx, const device sfr *cy, device sfr *r)
+{
+    const int nj = P.nj;
+    const int q = sfl_q(i,j,nj);
+    const int ie = i<P.nx-1 ? 1 : 0, iw = i>0 ? 1 : 0, jn = j<P.ny-1 ? 1 : 0, js = j>0 ? 1 : 0;
+    const sfr ec = nhs_ce(P,q,1,ve,vp,cc), pc = nhs_cp(P,q,1,vp,cc);
+    const sfr ee = nhs_ce(P,q+nj,ie,ve,vp,cc), pe = nhs_cp(P,q+nj,ie,vp,cc);
+    const sfr ew = nhs_ce(P,q-nj,iw,ve,vp,cc), pw_ = nhs_cp(P,q-nj,iw,vp,cc);
+    const sfr en = nhs_ce(P,q+1,jn,ve,vp,cc), pn = nhs_cp(P,q+1,jn,vp,cc);
+    const sfr es = nhs_ce(P,q-1,js,ve,vp,cc), ps = nhs_cp(P,q-1,js,vp,cc);
+
+    const int ke = 5*q, kw = 5*(q-nj), kn = 5*q, ks = 5*(q-1);
+    const sfr fxe = cx[ke]*ec + cx[ke+1]*ee + cx[ke+2]*pc + cx[ke+3]*pe;
+    const sfr fxw = cx[kw]*ew + cx[kw+1]*ec + cx[kw+2]*pw_ + cx[kw+3]*pc;
+    const sfr fyn = cy[kn]*ec + cy[kn+1]*en + cy[kn+2]*pc + cy[kn+3]*pn;
+    const sfr fys = cy[ks]*es + cy[ks+1]*ec + cy[ks+2]*ps + cy[ks+3]*pc;
+    const sfr dv = (fxe - fxw)*cc[3*P.ncc + q] + (fyn - fys)*cc[4*P.ncc + q];
+
+    r[q] = ve[q] - (ec + P.th*P.dt*dv);
+}
+
+//  nhs_pre_z with the local part of nhs_pre_b again
+SFL_INL void nhs_pre_zb(const sfl_par P, int j, int i, const device sfr *ve, const device sfr *vp, const device sfr *z,
+                        const device sfr *cc, device sfr *ze, device sfr *zp)
+{
+    const int q = sfl_q(i,j,P.nj);
+    const sfr ce = nhs_ce(P,q,1,ve,vp,cc), cp = nhs_cp(P,q,1,vp,cc);
+
+    ze[q] = ce + cc[16*P.ncc + q]*z[q];
+    zp[q] = cp + cc[17*P.ncc + q]*z[q];
+}
+
 SFL_INL void nhs_rows(const sfl_par P, int j, int i, const device sfr *e, const device sfr *p,
                       const device sfr *fx, const device sfr *fy, const device sfr *cc, const device sfr *pw,
                       device sfr *ye, device sfr *yp)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
-    const int k = 18*q;
-    const sfr dv = (fx[q] - fx[q-nj])*cc[k+3] + (fy[q] - fy[q-1])*cc[k+4];
-    const sfr con = dv + cc[k+10]*p[q] + cc[k+11]*e[q] + cc[k+12]*e[q+nj] + cc[k+13]*e[q-nj] + cc[k+14]*e[q+1] + cc[k+15]*e[q-1];
+    const sfr dv = (fx[q] - fx[q-nj])*cc[3*P.ncc + q] + (fy[q] - fy[q-1])*cc[4*P.ncc + q];
+    const sfr con = dv + cc[10*P.ncc + q]*p[q] + cc[11*P.ncc + q]*e[q] + cc[12*P.ncc + q]*e[q+nj] + cc[13*P.ncc + q]*e[q-nj] + cc[14*P.ncc + q]*e[q+1] + cc[15*P.ncc + q]*e[q-1];
 
     ye[q] = pw[q]*e[q] + P.th*P.dt*dv;
-    yp[q] = cc[k+1]<0.5f ? p[q] : con;
+    yp[q] = cc[1*P.ncc + q]<0.5f ? p[q] : con;
 }
 
 SFL_INL void nhs_res(const sfl_par P, int j, int i, const device sfr *be, const device sfr *bp,
@@ -2160,7 +2230,7 @@ SFL_INL void nhs_pre_b(const sfl_par P, int j, int i, const device sfr *ve, cons
                        device sfr *ce, device sfr *cp)
 {
     const int q = sfl_q(i,j,P.nj);
-    const int a = cc[18*q+1]>0.5f ? 1 : 0;
+    const int a = cc[1*P.ncc + q]>0.5f ? 1 : 0;
 
     ce[q] = a==1 ? ve[q] - P.th*P.dt*vp[q] : 0.0f;
     cp[q] = a==0 ? vp[q] : 0.0f;
@@ -2171,8 +2241,7 @@ SFL_INL void nhs_pre_r(const sfl_par P, int j, int i, const device sfr *ve, cons
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
-    const int k = 18*q;
-    const sfr dv = (fx[q] - fx[q-nj])*cc[k+3] + (fy[q] - fy[q-1])*cc[k+4];
+    const sfr dv = (fx[q] - fx[q-nj])*cc[3*P.ncc + q] + (fy[q] - fy[q-1])*cc[4*P.ncc + q];
 
     r[q] = ve[q] - (ce[q] + P.th*P.dt*dv);
 }
@@ -2252,10 +2321,9 @@ SFL_INL void nhs_pre_z(const sfl_par P, int j, int i, const device sfr *ce, cons
                        const device sfr *cc, device sfr *ze, device sfr *zp)
 {
     const int q = sfl_q(i,j,P.nj);
-    const int k = 18*q;
 
-    ze[q] = ce[q] + cc[k+16]*z[q];
-    zp[q] = cp[q] + cc[k+17]*z[q];
+    ze[q] = ce[q] + cc[16*P.ncc + q]*z[q];
+    zp[q] = cp[q] + cc[17*P.ncc + q]*z[q];
 }
 
 //  64 cells of a row: a.b of two vectors (d part and P part)
@@ -2327,7 +2395,7 @@ SFL_INL void nhs_fin(const sfl_par P, int j, int i, const device sfl_u8 *wetn, c
                      const device sfr *etan, const device sfr *eln, const device sfr *dep)
 {
     const int q = sfl_q(i,j,P.nj);
-    const int a = cc[18*q+1]>0.5f ? 1 : 0;
+    const int a = cc[1*P.ncc + q]>0.5f ? 1 : 0;
     const int w = int(wetn[q]);
     const sfr h = sfl_wl(etan[q],eln[q],dep[q]);
     const sfr lim = P.a531*h*sfl_sqrt(P.g*h);
@@ -2352,7 +2420,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_PRE, NHK_PHI, NHK_XCOEF, NHK_YCOEF, NHK_MAT, NHK_RHS, NHK_LAP, NHK_XFACE, NHK_YFACE,
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
-                    SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, SIK_N};
+                    SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -2389,6 +2457,9 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_SUM1,sil_sum1(P,x,f[0],f[1])) \
     SFL_SI_LOOP(SIK_SUM2,sil_sum2(P,f[0],f[1])) \
     SFL_SI_LOOP(SIK_SUM2A,sil_sum2a(P,x,f[0])) \
+    SFL_SI_LOOP(NHK_ROWS_F,nhs_rows_f(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8])) \
+    SFL_SI_LOOP(NHK_PRE_BR,nhs_pre_br(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
+    SFL_SI_LOOP(NHK_PRE_ZB,nhs_pre_zb(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(SIK_XR,sil_xr(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
     SFL_SI_LOOP(SIK_PUPD,sil_pupd(P,x,y,f[0],f[1],f[2])) \
     SFL_SI_LOOP(SIK_ACCEL,sis_accel(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],b[16],b[17],f[18])) \
@@ -2452,6 +2523,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_rhs","k_nhs_lap","k_nhs_xface","k_nhs_yface","k_nhs_rows","k_nhs_res","k_nhs_pre_b","k_nhs_pre_r",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
-                                                   "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a"};
+                                                   "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb"};
 
 #endif

@@ -65,6 +65,7 @@ void sflow_device::nh_ini(lexer *p)
     const double adisp=(p->A220==3) ? std::max(p->A224,1.0) : 1.0;
 
     P.nh=p->A220;
+    P.ncc=(int)N;        // the 18 numbers of a cell of NHA_CC in planes: a kernel reads only the ones it needs
     P.hq=1;              // the depth of the pressure terms of the faces at t^{n+1/2} (A 210 12/13)
     P.adisp=adisp;
     P.cwn=1.5/adisp;
@@ -86,6 +87,8 @@ void sflow_device::nh_ini(lexer *p)
     nhtol=atof(e);
     if(const char *e=getenv("REEF3D_SFLOW_DEVICE_NHLEV"))
     nhl=std::max(1,std::min(atoi(e),nhl));
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_NHNU"))
+    nhnu=std::max(1,atoi(e));
 }
 
 //  W H and the pressure of the host (a restart, or zero)
@@ -126,11 +129,10 @@ void sflow_device::nh_apply(int e,int p,int ye,int yp)
     if(bd==1)
     {const int a[3]={e,NHA_CC,NHA_LP}; launch(NHK_LAP,a,3,ny,nx);}
 
+    //  the faces of a cell in the pass of its row (nhs_rows_f: nhs_xface, nhs_yface, nhs_rows)
     P.lap=bd;
-    {const int a[5]={e,p,NHA_LP,NHA_CX,NHA_FX}; launch(NHK_XFACE,a,5,ny,nx+1);}
-    {const int a[5]={e,p,NHA_LP,NHA_CY,NHA_FY}; launch(NHK_YFACE,a,5,ny+1,nx);}
+    {const int a[9]={e,p,NHA_LP,NHA_CX,NHA_CY,NHA_CC,SIA_PW,ye,yp}; launch(NHK_ROWS_F,a,9,ny,nx);}
     P.lap=0;
-    {const int a[8]={e,p,NHA_FX,NHA_FY,NHA_CC,SIA_PW,ye,yp}; launch(NHK_ROWS,a,8,ny,nx);}
 }
 
 //  x0 = M^-1 b0 for the matrix of psi: one V cycle from zero, red-black before and black-red after the coarse level
@@ -177,11 +179,9 @@ void sflow_device::nh_vcycle(int x0,int b0)
 //  z = M^-1 v (nh_solve: precond)
 void sflow_device::nh_precond(int ve,int vp,int ze,int zp)
 {
-    {const int a[5]={ve,vp,NHA_CC,NHA_CE,NHA_CP}; launch(NHK_PRE_B,a,5,ny,nx);}
+    //  nhs_pre_b, the faces and nhs_pre_r in one pass (nhs_pre_br)
     P.lap=0;
-    {const int a[5]={NHA_CE,NHA_CP,NHA_LP,NHA_CX,NHA_FX}; launch(NHK_XFACE,a,5,ny,nx+1);}
-    {const int a[5]={NHA_CE,NHA_CP,NHA_LP,NHA_CY,NHA_FY}; launch(NHK_YFACE,a,5,ny+1,nx);}
-    {const int a[6]={ve,NHA_CE,NHA_FX,NHA_FY,NHA_CC,NHA_R}; launch(NHK_PRE_R,a,6,ny,nx);}
+    {const int a[6]={ve,vp,NHA_CC,NHA_CX,NHA_CY,NHA_R}; launch(NHK_PRE_BR,a,6,ny,nx);}
 
     nh_vcycle(NHA_ZA,NHA_R);
     int z=NHA_ZA;
@@ -196,7 +196,7 @@ void sflow_device::nh_precond(int ve,int vp,int ze,int zp)
         z=NHA_ZB;
     }
 
-    {const int a[6]={NHA_CE,NHA_CP,z,NHA_CC,ze,zp}; launch(NHK_PRE_Z,a,6,ny,nx);}
+    {const int a[6]={ve,vp,z,NHA_CC,ze,zp}; launch(NHK_PRE_ZB,a,6,ny,nx);}
 }
 
 //  waits for the device; false if it failed

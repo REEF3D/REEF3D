@@ -121,7 +121,7 @@ enum sfl_nh_array {NHA_WH=SIA_N, NHA_AWO, NHA_WHP,      // W H, the divergence o
                    NHA_P, NHA_PO,                       // P = p/W 1 and the one of the step before
                    NHA_DNX, NHA_DNY, NHA_QNX, NHA_QNY,  // the increment of the cell momentum, of the face discharge
                    NHA_K1X, NHA_K1Y, NHA_K2X, NHA_K2Y,  // constants of the faces: mass row, constraint
-                   NHA_CC, NHA_CX, NHA_CY, NHA_M5, NHA_M2,               // 18, 5, 5, 5, 5 numbers per cell
+                   NHA_CC, NHA_CX, NHA_CY, NHA_M5, NHA_M2,               // 18 (planes of N), 5, 5, 5, 5 numbers per cell
                    NHA_BE, NHA_BP, NHA_YE, NHA_YP, NHA_LP, NHA_FX, NHA_FY, NHA_CE, NHA_CP, NHA_R, NHA_ZA, NHA_ZB,
                    NHA_ZERO, NHA_SC,
                    NHA_N};
@@ -133,7 +133,7 @@ struct sfl_host_par
     int nofilm=0, first=0, hox=0, hoy=0, lx=0, ly=0, lj=0, lg=0, j2=0, g2=0, col=0, slot=0, nb=0;
     double g, dt, a, a244, a531, psi, wdc, eps;
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
-    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0;
+    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0;
     double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0;
 };
 
@@ -152,7 +152,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
     Q.th=REAL(H.th); Q.r=REAL(H.r); Q.a232=REAL(H.a232);
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
-    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc;
+    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.pad5=0;
     Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu);
 }
 
@@ -349,7 +349,8 @@ private:
     int dsweeps(lexer*,double);   // ... the Jacobi sweeps of a stage with the weight 1 - a of the stage
     void diffusion(lexer*,int,int,int,int,int);   // ... of the stage momenta UHs, VHs into SIA_UHD, SIA_VHD (eta, el, wet of t^n)
     int nhm=20;              // FGMRES(m)
-    int nhl=4, nhnu=1, nhnc=2, nhh2=3;    // multigrid of the matrix of psi: levels, sweeps; sweeps of the A 220 3 matrix
+    int nhl=4, nhnu=2, nhnc=2, nhh2=3;    // multigrid of the matrix of psi: levels, sweeps (two before and after: about a fifth
+                                          // fewer iterations than one; REEF3D_SFLOW_DEVICE_NHNU); sweeps of the A 220 3 matrix
     //  solids inside the grid: the ghost cells the CPU fills from the boundary list (sflow_momentum_func::vel_bc),
     //  in its order: cell, step outwards, ghost depth, 1 a face of x (2 of y)
     int ngl=0;

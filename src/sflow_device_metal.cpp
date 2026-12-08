@@ -518,6 +518,35 @@ kernel void k_sis_solid_ghost_p(constant sfl_par &P [[buffer(0)]],
     sis_solid_ghost_p(P,int(g.x),int(g.y),gt,U,V);
 }
 
+kernel void k_nhs_rows_f(constant sfl_par &P [[buffer(0)]],
+                  const device float *e [[buffer(1)]], const device float *p [[buffer(2)]],
+                  const device float *lp [[buffer(3)]], const device float *cx [[buffer(4)]],
+                  const device float *cy [[buffer(5)]], const device float *cc [[buffer(6)]],
+                  const device float *pw [[buffer(7)]], device float *ye [[buffer(8)]],
+                  device float *yp [[buffer(9)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    nhs_rows_f(P,int(g.x),int(g.y),e,p,lp,cx,cy,cc,pw,ye,yp);
+}
+
+kernel void k_nhs_pre_br(constant sfl_par &P [[buffer(0)]],
+                  const device float *ve [[buffer(1)]], const device float *vp [[buffer(2)]],
+                  const device float *cc [[buffer(3)]], const device float *cx [[buffer(4)]],
+                  const device float *cy [[buffer(5)]], device float *r [[buffer(6)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    nhs_pre_br(P,int(g.x),int(g.y),ve,vp,cc,cx,cy,r);
+}
+
+kernel void k_nhs_pre_zb(constant sfl_par &P [[buffer(0)]],
+                  const device float *ve [[buffer(1)]], const device float *vp [[buffer(2)]],
+                  const device float *z [[buffer(3)]], const device float *cc [[buffer(4)]],
+                  device float *ze [[buffer(5)]], device float *zp [[buffer(6)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    nhs_pre_zb(P,int(g.x),int(g.y),ve,vp,z,cc,ze,zp);
+}
+
 kernel void k_sil_xr(constant sfl_par &P [[buffer(0)]],
                   const device float *sc [[buffer(1)]], const device float *p [[buffer(2)]],
                   const device float *ap [[buffer(3)]], device float *x [[buffer(4)]],
