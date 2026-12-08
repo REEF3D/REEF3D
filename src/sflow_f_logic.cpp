@@ -44,7 +44,7 @@ void sflow_f::logic(lexer *p, fdm2D* b, ghostcell* pgc)
     // mesh refinement given: a box (G 10), a flag (G 20 surface jump, G 21 second difference, G 22 shoreline,
     // G 23 breaking) or the body zone (G 12).  One test for every choice below that depends on it (eddy viscosity,
     // sflow_amr, the message without anything to refine)
-    const bool amr_given = (p->G10>0 || p->G20>0.0 || p->G21>0.0 || p->G22>0 || p->G23==1 || p->G12>0 || (p->G61>0.0 && p->G60==1));
+    const bool amr_given = (p->G10>0 || p->G20>0.0 || p->G21>0.0 || p->G22>0 || p->G23==1 || p->G12>0 || (p->G61>0.0 && (p->G60==1 || p->G60==2)));
 
     // forcing
     psfdf=new sflow_forcing(p);

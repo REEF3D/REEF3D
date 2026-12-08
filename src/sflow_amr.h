@@ -213,7 +213,9 @@ public:
     // level-0 bed from them (sflow_f::ini, before the water is set)
     struct fbed_tile { int nx=0, ny=0; double x0=0.0, y0=0.0, dx=0.0; vector<float> z; };
     static bool fbed_on(lexer*);
-    static void fbed_load(lexer*, vector<fbed_tile>&);
+    static void fbed_load(lexer*, ghostcell*, vector<fbed_tile>&);
+    static void fbed_file(lexer*, vector<fbed_tile>&, bool needed);
+    static void fbed_geometry(lexer*, ghostcell*, vector<fbed_tile>&);
     static bool fbed_box(lexer*, const vector<fbed_tile>&, double, double, double, double, double&, double *zmin=nullptr, double *zmax=nullptr);
     static void fbed_level0(lexer*, fdm2D*, ghostcell*);
 
@@ -476,7 +478,7 @@ private:
     unordered_map<uint64_t,double> bedmemo;     // the bed is static (S 10 0)
     // fine bed of the refined levels (G 60 1, amr-bed.dat, sflow_amr_bed.cpp)
     vector<fbed_tile> fbed;
-    void fbed_read(lexer*);
+    void fbed_read(lexer*, ghostcell*);
     bool fbed_mean(int, int, int, double&);
     void ini_patch_defaults(sflow_amr_patch&);
     // S 10 (sflow_amr_sed.cpp)

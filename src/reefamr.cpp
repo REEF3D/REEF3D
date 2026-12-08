@@ -591,7 +591,7 @@ void reefamr::setup(lexer *p, ghostcell *pgc)
     // multi-block grids: the solid flags (a block on any rank reaches the native cells next to it);
     // the fine bed of SFLOW (G 60 1): the global level-0 nodes (gnode), not the flags
     const bool gflags = (par.place>0 || p->geo_mb>0);
-    if(gflags || p->G60==1)
+    if(gflags || p->G60==1 || p->G60==2)
     {
         const int np = p->mpi_size;
         const int m = marge;

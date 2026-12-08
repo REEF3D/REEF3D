@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
+#include"geo_mesh.h"
 #include<algorithm>
 #include<cmath>
 #include<fstream>
@@ -65,43 +66,117 @@ samples (geo.dat interpolated to the cell centres before: Monai valley, 0.056 m 
 0.014 m level of a 0.056 m grid, the same bed as a uniform 0.014 m grid with G 60 1 (without refinement,
 G 1 0, the grid takes the means of its samples: with one sample per cell, DIVEMesh G 70 1, the samples).
 
+G 60 2: the samples from the geometry of the grid file instead of amr-bed.dat, at the cell centres of the finest
+level over the whole domain: the highest crossing of a vertical ray with the solids and the topography (S and T keys
+of DIVEMesh: STL, boxes, cylinders, cones ...), as REEF3D finds the bed of the level-0 cells from them
+(lexer_grid_solids, geo_raycast::cart_dist, the same ray and crossing test), above the geodat bed: from amr-bed.dat
+where the file has a tile there (DIVEMesh G 70 r), otherwise bilinear between the level-0 cell centres.  A cone
+(S 43) on the flat bed of LeVeque's lake had its level-0 bed on the patches, prolonged; with G 60 2 the 0.0017 m
+level carries the cone as a uniform 0.0017 m grid does.  Uniform grids in x and y (B 1, B 2).
+
 Cartesian grids only (not G 50, not multi-block); not with the sediment transport (S 10 1), whose bed
 evolves.
 --------------------------------------------------------------------*/
 
-// the fine bed applies: G 60 1 on a Cartesian grid (not G 50, not multi-block) without S 10
-bool sflow_amr::fbed_on(lexer *p)
+namespace
 {
-    return p->G60==1 && p->geo_curv==0 && p->geo_mb==0 && p->S10==0;
+    // vertical ray through (x,y) against ABC (geo_raycast_cart.cpp: cross, tolerance 1e-20 in z): the height of the
+    // crossing
+    inline bool vcross(double x, double y, double zs, double ze,
+                       double Ax, double Ay, double Az, double Bx, double By, double Bz,
+                       double Cx, double Cy, double Cz, double &z)
+    {
+        const double tol = 1.0e-20;
+        const double PQz = ze-zs;
+        const double Mx = -PQz*y;
+        const double My = PQz*x;
+
+        double u = PQz*(Cx*By - Cy*Bx) + Mx*(Cx-Bx) + My*(Cy-By);
+        double v = PQz*(Ax*Cy - Ay*Cx) + Mx*(Ax-Cx) + My*(Ay-Cy);
+        double w = PQz*(Bx*Ay - By*Ax) + Mx*(Bx-Ax) + My*(By-Ay);
+
+        if(fabs(u)<=tol && fabs(v)<=tol && fabs(w)<=tol)
+        return false;
+
+        if(!((u>tol && v>tol && w>tol) || (u<-tol && v<-tol && w<-tol)))
+        return false;
+
+        const double d = 1.0/(u+v+w);
+        z = (u*Az + v*Bz + w*Cz)*d;
+        return true;
+    }
+
+    // bilinear between the sample centres of a tile; false outside its centres or next to a missing sample
+    bool tile_bilinear(const sflow_amr::fbed_tile &t, double x, double y, bool onerow, double &z)
+    {
+        const double fx = (x - t.x0)/t.dx - 0.5;
+        const double fy = onerow ? 0.0 : (y - t.y0)/t.dx - 0.5;
+
+        if(fx<-1.0e-9 || fx>t.nx-1+1.0e-9 || fy<-1.0e-9 || fy>t.ny-1+1.0e-9)
+        return false;
+
+        const int i0 = MAX(0,MIN((int)floor(fx),t.nx-2>0?t.nx-2:0)), j0 = MAX(0,MIN((int)floor(fy),t.ny-2>0?t.ny-2:0));
+        const int i1 = MIN(i0+1,t.nx-1), j1 = MIN(j0+1,t.ny-1);
+        const double a = MAX(0.0,MIN(1.0,fx-i0)), c = MAX(0.0,MIN(1.0,fy-j0));
+
+        const double z00 = t.z[(size_t)j0*t.nx+i0], z10 = t.z[(size_t)j0*t.nx+i1];
+        const double z01 = t.z[(size_t)j1*t.nx+i0], z11 = t.z[(size_t)j1*t.nx+i1];
+
+        if(!(std::isfinite(z00) && std::isfinite(z10) && std::isfinite(z01) && std::isfinite(z11)))
+        return false;
+
+        z = (1.0-a)*(1.0-c)*z00 + a*(1.0-c)*z10 + (1.0-a)*c*z01 + a*c*z11;
+        return true;
+    }
 }
 
-void sflow_amr::fbed_read(lexer *p)
+// the fine bed applies: G 60 1 or 2 on a Cartesian grid (not G 50, not multi-block) without S 10
+bool sflow_amr::fbed_on(lexer *p)
+{
+    return (p->G60==1 || p->G60==2) && p->geo_curv==0 && p->geo_mb==0 && p->S10==0;
+}
+
+void sflow_amr::fbed_read(lexer *p, ghostcell *pgc)
 {
     fbed.clear();
 
     if(!fbed_on(p) || nblk>0 || p->G1==0)
     {
         if(p->mpirank==0)
-        cout<<"!!! SFLOW AMR fine bed (G 60 1): only on a Cartesian grid (not G 50, not multi-block) without S 10 -- fine bed off !!!"<<endl;
+        cout<<"!!! SFLOW AMR fine bed (G 60 "<<p->G60<<"): only on a Cartesian grid (not G 50, not multi-block) without S 10 -- fine bed off !!!"<<endl;
         return;
     }
 
-    fbed_load(p,fbed);
+    fbed_load(p,pgc,fbed);
 
     if(p->mpirank==0)
     {
-        cout<<"SFLOW AMR fine bed (G 60 1): "<<fbed.size()<<" tile(s) from amr-bed.dat"<<endl;
+        cout<<"SFLOW AMR fine bed (G 60 "<<p->G60<<"): "<<fbed.size()<<" tile(s) "<<(p->G60==2 ? "from the geometry of the grid file" : "from amr-bed.dat")<<endl;
 
         for(const fbed_tile &t : fbed)
         cout<<"   "<<t.nx<<" x "<<t.ny<<" samples of "<<t.dx<<" m from ("<<t.x0<<", "<<t.y0<<")"<<endl;
     }
 }
 
-void sflow_amr::fbed_load(lexer *p, vector<fbed_tile> &fb)
+void sflow_amr::fbed_load(lexer *p, ghostcell *pgc, vector<fbed_tile> &fb)
+{
+    if(p->G60==2)
+    {
+    fbed_geometry(p,pgc,fb);
+    return;
+    }
+
+    fbed_file(p,fb,true);
+}
+
+void sflow_amr::fbed_file(lexer *p, vector<fbed_tile> &fb, bool needed)
 {
     fb.clear();
 
     ifstream in("amr-bed.dat");
+
+    if(!in.good() && !needed)
+    return;
 
     if(!in.good())
     {
@@ -247,7 +322,10 @@ void sflow_amr::fbed_level0(lexer *p, fdm2D *b, ghostcell *pgc)
     return;
 
     vector<fbed_tile> fb;
-    fbed_load(p,fb);
+    fbed_load(p,pgc,fb);
+
+    if(fb.empty())
+    return;
 
     int n = 0;
     double z;
@@ -265,5 +343,149 @@ void sflow_amr::fbed_level0(lexer *p, fdm2D *b, ghostcell *pgc)
     n = pgc->globalisum(n);
 
     if(p->mpirank==0)
-    cout<<"SFLOW AMR fine bed (G 60 1): "<<n<<" level-0 cells take the mean of their samples as their bed"<<endl;
+    cout<<"SFLOW AMR fine bed (G 60 "<<p->G60<<"): "<<n<<" level-0 cells take the mean of their samples as their bed"<<endl;
+}
+
+// G 60 2: the samples of the finest level from the geometry of the grid file (header).  Built once (the level-0 bed and
+// the patches take the same tile)
+void sflow_amr::fbed_geometry(lexer *p, ghostcell *pgc, vector<fbed_tile> &fb)
+{
+    static vector<fbed_tile> cache;
+    static bool built = false;
+
+    if(built)
+    {
+    fb = cache;
+    return;
+    }
+
+    built = true;
+    cache.clear();
+    fb.clear();
+
+    const int r = 1<<MAX(0,p->G1);
+    const bool onerow = (p->j_dir==0);
+
+    // uniform grid, square cells (the spacing of the global extent; DXM is a mean over x, y and z)
+    const double lx = p->global_xmax - p->global_xmin, ly = p->global_ymax - p->global_ymin;
+    const double dxm = lx/double(p->gknox);
+    if(fabs(p->XN[marge+1]-p->XN[marge] - dxm)>1.0e-6*dxm
+    || (!onerow && (fabs(ly/double(p->gknoy) - dxm)>1.0e-6*dxm || fabs(p->YN[marge+1]-p->YN[marge] - dxm)>1.0e-6*dxm)))
+    {
+        if(p->mpirank==0)
+        cout<<"!!! SFLOW AMR fine bed (G 60 2): the grid is not uniform with square cells -- fine bed off !!!"<<endl;
+        return;
+    }
+
+    fbed_tile t;
+    t.dx = dxm/double(r);
+    t.nx = p->gknox*r;
+    t.ny = onerow ? 1 : p->gknoy*r;
+    t.x0 = p->global_xmin;
+    t.y0 = p->global_ymin;
+    t.z.assign((size_t)t.nx*t.ny,-numeric_limits<float>::max());
+
+    const double ymid = 0.5*(p->global_ymin + p->global_ymax);
+    auto xs = [&](int i){ return t.x0 + (i+0.5)*t.dx; };
+    auto ys = [&](int j){ return onerow ? ymid : t.y0 + (j+0.5)*t.dx; };
+
+    geo_mesh *G = p->gridgeo;
+
+    // the geodat bed: amr-bed.dat where the file has a tile (DIVEMesh G 70 r), otherwise bilinear between the
+    // level-0 cell centres of the grid file (all ranks: the geodat bed of the whole grid)
+    if(G==nullptr || G->geodat>0)
+    {
+        vector<fbed_tile> ft;
+        fbed_file(p,ft,false);
+
+        vector<double> gb((size_t)p->gknox*p->gknoy,0.0);
+        for(int i=0; i<p->knox; ++i)
+        for(int j=0; j<p->knoy; ++j)
+        gb[(size_t)(i+p->origin_i)*p->gknoy + (j+p->origin_j)] = (G==nullptr) ? p->bed[(i-p->imin)*p->jmax + (j-p->jmin)]
+                                                                                : p->geobed[(i-p->imin)*p->jmax + (j-p->jmin)];
+        MPI_Allreduce(MPI_IN_PLACE,gb.data(),(int)gb.size(),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+
+        for(int j=0; j<t.ny; ++j)
+        for(int i=0; i<t.nx; ++i)
+        {
+            const double x = xs(i), y = ys(j);
+            double z = 0.0;
+            bool got = false;
+
+            for(const fbed_tile &f : ft)
+            if(f.dx<=dxm*(1.0+1.0e-9) && tile_bilinear(f,x,y,onerow,z))
+            {
+            got = true;
+            break;
+            }
+
+            if(!got)
+            {
+                const double fx = MAX(0.0,MIN(p->gknox-1.0,(x - p->global_xmin)/dxm - 0.5));
+                const double fy = onerow ? 0.0 : MAX(0.0,MIN(p->gknoy-1.0,(y - p->global_ymin)/dxm - 0.5));
+                const int i0 = MIN((int)fx,MAX(0,p->gknox-2)), j0 = MIN((int)fy,MAX(0,p->gknoy-2));
+                const int i1 = MIN(i0+1,p->gknox-1), j1 = MIN(j0+1,p->gknoy-1);
+                const double a = MIN(1.0,fx-i0), c = MIN(1.0,fy-j0);
+                auto g = [&](int a1, int b1){ return gb[(size_t)a1*p->gknoy + b1]; };
+                z = (1.0-a)*(1.0-c)*g(i0,j0) + a*(1.0-c)*g(i1,j0) + (1.0-a)*c*g(i0,j1) + a*c*g(i1,j1);
+            }
+
+            t.z[(size_t)j*t.nx + i] = float(z);
+        }
+    }
+
+    // the solids and the topography: the highest crossing of the vertical ray inside the domain, shifted by psi
+    // against rays through edges and vertices (geo_raycast::extended, setray)
+    int nobj = 0;
+    if(G!=nullptr)
+    {
+        const double gdx = (G->dxm>0.0) ? G->dxm : dxm;
+        const double psi = 1.0e-8*gdx, ext = 10.0*gdx;
+        const double zs = p->global_zmin - ext, ze = p->global_zmax + ext;
+
+        for(const geo_object &ob : G->obj)
+        {
+            if((ob.role!=geo_mesh::role_solid && ob.role!=geo_mesh::role_topo) || ob.te<=ob.ts)
+            continue;
+
+            ++nobj;
+
+            for(int n=ob.ts; n<ob.te; ++n)
+            {
+                const double Ax=G->tri_x[n][0], Ay=G->tri_y[n][0], Az=G->tri_z[n][0];
+                const double Bx=G->tri_x[n][1], By=G->tri_y[n][1], Bz=G->tri_z[n][1];
+                const double Cx=G->tri_x[n][2], Cy=G->tri_y[n][2], Cz=G->tri_z[n][2];
+
+                const double xa = MIN(Ax,MIN(Bx,Cx)), xb = MAX(Ax,MAX(Bx,Cx));
+                const double ya = MIN(Ay,MIN(By,Cy)), yb = MAX(Ay,MAX(By,Cy));
+
+                const int i0 = MAX(0,(int)floor((xa - psi - t.x0)/t.dx - 0.5));
+                const int i1 = MIN(t.nx-1,(int)ceil((xb - psi - t.x0)/t.dx - 0.5));
+                const int j0 = onerow ? 0 : MAX(0,(int)floor((ya - psi - t.y0)/t.dx - 0.5));
+                const int j1 = onerow ? 0 : MIN(t.ny-1,(int)ceil((yb - psi - t.y0)/t.dx - 0.5));
+
+                for(int j=j0; j<=j1; ++j)
+                for(int i=i0; i<=i1; ++i)
+                {
+                    double z;
+                    if(vcross(xs(i)+psi,ys(j)+psi,zs,ze,Ax,Ay,Az,Bx,By,Bz,Cx,Cy,Cz,z))
+                    if(z>p->global_zmin && z<p->global_zmax-1.0e-10)
+                    {
+                    float &s = t.z[(size_t)j*t.nx + i];
+                    s = MAX(s,float(z));
+                    }
+                }
+            }
+        }
+    }
+
+    for(float &s : t.z)
+    s = MAX(s,float(p->global_zmin));
+
+    if(p->mpirank==0)
+    cout<<"SFLOW AMR fine bed (G 60 2): "<<t.nx<<" x "<<t.ny<<" samples of "<<t.dx<<" m from the geometry of the grid file ("
+        <<nobj<<" solid and topography objects"<<(G==nullptr ? ", none: grid format without geometry" : "")<<")"<<endl;
+
+    cache.push_back(std::move(t));
+    fb = cache;
 }
