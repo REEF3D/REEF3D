@@ -595,6 +595,25 @@ kernel void k_sfl_outlevel(constant sfl_par &P [[buffer(0)]],
     sfl_outlevel(P,int(g.x),int(g.y),ol,eta,el,wet,olv);
 }
 
+kernel void k_sfl_relax_eta(constant sfl_par &P [[buffer(0)]],
+                  const device float *nb [[buffer(1)]], device float *eta [[buffer(2)]],
+                  device float *el [[buffer(3)]], const device uchar *wet [[buffer(4)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfl_relax_eta(P,int(g.x),int(g.y),nb,eta,el,wet);
+}
+
+kernel void k_sfl_relax_mom(constant sfl_par &P [[buffer(0)]],
+                  const device float *nb [[buffer(1)]], device float *uh [[buffer(2)]],
+                  device float *vh [[buffer(3)]], device float *U [[buffer(4)]],
+                  device float *V [[buffer(5)]], const device float *eta [[buffer(6)]],
+                  const device float *el [[buffer(7)]], const device float *dep [[buffer(8)]],
+                  const device uchar *wet [[buffer(9)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfl_relax_mom(P,int(g.x),int(g.y),nb,uh,vh,U,V,eta,el,dep,wet);
+}
+
 kernel void k_sil_xr(constant sfl_par &P [[buffer(0)]],
                   const device float *sc [[buffer(1)]], const device float *p [[buffer(2)]],
                   const device float *ap [[buffer(3)]], device float *x [[buffer(4)]],

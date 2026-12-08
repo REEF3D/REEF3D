@@ -325,9 +325,6 @@ void sflow_device::set_walls(lexer *p,const std::vector<double> &dx,const std::v
 
 void sflow_device::set_beach(lexer *p,const std::vector<double> &w)
 {
-    if(!si)
-    return;
-
     beach=true;
     for(long q=0;q<N;++q)
     set(SIA_NB,q,q<(long)w.size() ? w[q] : 1.0);
@@ -442,6 +439,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a==SFA_EDY) n=10L*nx*w;
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
+            if(a==SIA_NB) n=N*w;
             if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
             if(a==SIA_GX) n=4L*std::max(ngx,1)*w;
             if(a==SIA_OL) n=std::max(nout,1)*w;
@@ -850,6 +848,10 @@ void sflow_device::stage(int in,int out,double a)
         launch(SFK_ETA,ae,12);
     }
 
+    //  the numerical beach: the level of the wet cells of the zones (sflow_eta::update: eta_relax)
+    if(beach)
+    {const int a[4]={SIA_NB,E+out,L+out,W}; launch(SFK_RLXE,a,4,ny,nx);}
+
     //  the level of the ghost cells of the open edges, before wetdry (sflow_eta::update: waterlevel2D)
     if(anyopen)
     edges(out,1);
@@ -863,6 +865,11 @@ void sflow_device::stage(int in,int out,double a)
                           SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC,SFA_FL,SFA_DWX,SFA_DWY};
         launch(SFK_MOM,am,26);
     }
+
+    //  the numerical beach (B 99 1/2, B 107): the momenta and velocities of the stage output (sflow_momentum_func::
+    //  stage_finish: um_relax, vm_relax, then velcalc)
+    if(beach)
+    {const int a[9]={SIA_NB,UH+out,VH+out,SFA_U,SFA_V,E+out,L+out,SFA_DEP,Wn}; launch(SFK_RLXM,a,9,ny,nx);}
 
     solid_ghosts_e(out);
 

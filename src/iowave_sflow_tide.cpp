@@ -327,8 +327,8 @@ std::string iowave::device_unsupported(lexer *p)
     return "wave generation (B 98)";
     if(p->B99!=0 && p->B99!=1 && p->B99!=2)
     return "numerical beaches other than B 99 1 and 2";
-    if(beach_relax==1 && (p->A226!=1 || bg_on || beach_lp))
-    return "the numerical beach (B 99, B 107) with the explicit step, a background (B 523) or the low-pass beach";
+    if(beach_relax==1 && (bg_on || beach_lp))
+    return "the numerical beach (B 99, B 107) with a background (B 523) or the low-pass beach";
     if(zones.user_relax() || zones.user_beach())
     return "relaxation and beach zones (B 520 methods 1 and 2)";
     if(zones.has_sources())
