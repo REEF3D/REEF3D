@@ -109,7 +109,8 @@ namespace
 // D: the spacings DXP/DYP/DZP at the index of the cell.  The two one-sided differences of the cell are
 // two of the five of either stencil and are divided once.
 inline __attribute__((always_inline)) double dir5(const double *const F, const long st, const double *const D,
-                   double *const *const qf, const double *const cf, double *const *const isf,
+                   const std::array<std::array<double,2>,6> &qf, const std::array<double,6> &cf,
+                   const std::array<std::array<double,3>,6> &isf,
                    const double lsSig, const double tie,
                    const double psi, const double epsilon, const int wtype, const double teno_ct)
 {
