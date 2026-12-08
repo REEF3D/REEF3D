@@ -104,10 +104,11 @@ void sflow_device::nh_push(lexer *p,fdm2D *b)
     }
 }
 
+//  half a red-black sweep; a[2]: the matrix of the level by colour (nhs_pack)
 void sflow_device::nh_half(const int *a,int col)
 {
     P.col=col;
-    launch(NHK_SMOOTH,a,3,P.ly,(P.lx+1)/2);
+    launch(NHK_SMOOTH_P,a,3,(P.ly+1)/2,P.lx);
 }
 
 //  a.b of two vectors (d and P parts) -> scalar slot
@@ -141,7 +142,8 @@ void sflow_device::nh_vcycle(int x0,int b0)
     for(int l=0;l<nhl;++l)
     {
         si_level(l);
-        const int a[3]={l==0 ? x0 : nh_c5(l)+1,l==0 ? b0 : nh_c5(l)+2,l==0 ? (int)NHA_M5 : nh_c5(l)};
+        const int a[3]={l==0 ? x0 : nh_c5(l)+1,l==0 ? b0 : nh_c5(l)+2,nh_p5(l)};
+        const int r[3]={a[0],a[1],l==0 ? (int)NHA_M5 : nh_c5(l)};
         const bool last=(l==nhl-1);
         const int n=last ? nhnc : nhnu;
 
@@ -158,8 +160,8 @@ void sflow_device::nh_vcycle(int x0,int b0)
         si_level(l+1);
         P.j2=sly[l] + (l==0 ? 6 : 2);
         P.g2=(l==0) ? 3 : 1;
-        const int r[4]={a[0],a[1],a[2],nh_c5(l+1)+2};
-        launch(NHK_RESREST,r,4,sly[l+1],slx[l+1]);
+        const int rr[4]={r[0],r[1],r[2],nh_c5(l+1)+2};
+        launch(NHK_RESREST,rr,4,sly[l+1],slx[l+1]);
     }
 
     for(int l=nhl-2;l>=0;--l)
@@ -167,7 +169,7 @@ void sflow_device::nh_vcycle(int x0,int b0)
         si_level(l);
         P.j2=sly[l+1] + 2;
         P.g2=1;
-        const int a[3]={l==0 ? x0 : nh_c5(l)+1,l==0 ? b0 : nh_c5(l)+2,l==0 ? (int)NHA_M5 : nh_c5(l)};
+        const int a[3]={l==0 ? x0 : nh_c5(l)+1,l==0 ? b0 : nh_c5(l)+2,nh_p5(l)};
         {const int r[2]={nh_c5(l+1)+1,a[0]}; launch(NHK_PROLONG,r,2,sly[l],slx[l]);}
         for(int s=0;s<nhnu;++s){nh_half(a,1); nh_half(a,0);}
     }
@@ -190,7 +192,7 @@ void sflow_device::nh_precond(int ve,int vp,int ze,int zp)
     if(P.bdisp>0.0 && nhh2>0)
     {
         si_level(0);
-        const int a[3]={NHA_ZB,NHA_ZA,NHA_M2};
+        const int a[3]={NHA_ZB,NHA_ZA,nh_p5(nhl)};
         for(int s=0;s<nhh2;++s) nh_half(a,s==0 ? 2 : (s&1));
         P.col=0;
         z=NHA_ZB;
@@ -258,7 +260,15 @@ void sflow_device::nh_solve(int E,int L)
             const int a[2]={l==1 ? (int)NHA_M5 : nh_c5(l-1),nh_c5(l)};
             launch(NHK_COARSEN,a,2,sly[l],slx[l]);
         }
+        //  the matrices by colour for the smoother (nhs_pack)
+        for(int l=0;l<nhl;++l)
+        {
+            si_level(l);
+            const int a[2]={l==0 ? (int)NHA_M5 : nh_c5(l),nh_p5(l)};
+            launch(NHK_PACK,a,2,sly[l],slx[l]);
+        }
         si_level(0);
+        {const int a[2]={NHA_M2,nh_p5(nhl)}; launch(NHK_PACK,a,2,ny,nx);}
 
         //  right-hand side; the first pass: the start values (d and P extrapolated), later passes go on from the
         //  last solution

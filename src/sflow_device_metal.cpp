@@ -547,6 +547,21 @@ kernel void k_nhs_pre_zb(constant sfl_par &P [[buffer(0)]],
     nhs_pre_zb(P,int(g.x),int(g.y),ve,vp,z,cc,ze,zp);
 }
 
+kernel void k_nhs_pack(constant sfl_par &P [[buffer(0)]],
+                  const device float *m [[buffer(1)]], device float *mp [[buffer(2)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    nhs_pack(P,int(g.x),int(g.y),m,mp);
+}
+
+kernel void k_nhs_smooth_p(constant sfl_par &P [[buffer(0)]],
+                  device float *x [[buffer(1)]], const device float *b [[buffer(2)]],
+                  const device float *mp [[buffer(3)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    nhs_smooth_p(P,int(g.x),int(g.y),x,b,mp);
+}
+
 kernel void k_sil_xr(constant sfl_par &P [[buffer(0)]],
                   const device float *sc [[buffer(1)]], const device float *p [[buffer(2)]],
                   const device float *ap [[buffer(3)]], device float *x [[buffer(4)]],

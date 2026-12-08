@@ -299,6 +299,7 @@ private:
     void nh_dot(int ae,int ap,int be,int bp,int slot);
     bool nh_wait(double *sc,int n,int at);
     int nh_c5(int l) const {return nhc0 + 3*(l-1);}
+    int nh_p5(int l) const {return nhp0 + l;}         // the matrix of level l by colour (nhs_pack); nhl: the one of A 220 3
     int nh_v(int k) const {return nhv0 + k;}
     int nh_z(int k) const {return nhv0 + 2*(nhm+1) + k;}
     void stage(int in,int out,double a);
@@ -378,6 +379,7 @@ private:
     void set_ship(lexer*,int,int,int,int,const std::vector<double>&);
   private:
     int nhc0=0, nhv0=0;      // the first array of its coarse levels, of the Krylov vectors
+    int nhp0=0;              // ... of the matrices of the smoother by colour
     int nhit=0, nhwd=0;      // iterations of the last coupled solve, solves of its wetting and drying iteration
     double nhtol=1.0e-6;     // relative tolerance (nh_solve)
 };

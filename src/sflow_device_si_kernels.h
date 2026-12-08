@@ -2263,6 +2263,39 @@ SFL_INL void nhs_smooth(const sfl_par P, int j, int gi, device sfr *x, const dev
     }
 }
 
+//  the matrix of a level by colour for the smoother (nhs_smooth_p): coefficient k of cell (i,j) of colour c = (i+j)&1
+//  at ((2k + c) lx + i) ljh + j/2, ljh = (ly+1)/2; a half sweep reads only the coefficients of its colour
+SFL_INL void nhs_pack(const sfl_par P, int j, int i, const device sfr *m, device sfr *mp)
+{
+    const int q = sil_q(i,j,P.lj,P.lg);
+    const int c = (i + j)&1;
+    const int ljh = (P.ly + 1)/2;
+
+    for(int k=0; k<5; ++k)
+    mp[((2*k + c)*P.lx + i)*ljh + j/2] = m[5*q + k];
+}
+
+//  nhs_smooth with the matrix by colour: work item (t, i) the cell j = 2t + ((i + c)&1) of row i, c the colour of the
+//  half sweep (the same update)
+SFL_INL void nhs_smooth_p(const sfl_par P, int t, int i, device sfr *x, const device sfr *b, const device sfr *mp)
+{
+    const int nj = P.lj;
+    const int c = P.col&1;
+    const int j = 2*t + ((i + c)&1);
+
+    if(j<P.ly)
+    {
+        const int q = sil_q(i,j,nj,P.lg);
+        const int ljh = (P.ly + 1)/2;
+        const int pl = P.lx*ljh;
+        const int k = (c*P.lx + i)*ljh + t;
+        const sfr d = mp[k];
+        const sfr s = (P.col&2)!=0 ? b[q] : b[q] - mp[k+2*pl]*x[q+nj] - mp[k+4*pl]*x[q-nj] - mp[k+6*pl]*x[q+1] - mp[k+8*pl]*x[q-1];
+
+        x[q] = d!=0.0f ? s/d : 0.0f;
+    }
+}
+
 //  the row sum of a fine row with couplings; a negative one counts as zero (rows of psi where a hydrostatic cell
 //  meets a non-hydrostatic one are not diagonally dominant, and a coarse row that inherits that lets the sweeps
 //  grow the round-off of single precision)
@@ -2420,7 +2453,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_PRE, NHK_PHI, NHK_XCOEF, NHK_YCOEF, NHK_MAT, NHK_RHS, NHK_LAP, NHK_XFACE, NHK_YFACE,
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
-                    SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, SIK_N};
+                    SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, NHK_PACK, NHK_SMOOTH_P, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -2460,6 +2493,8 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(NHK_ROWS_F,nhs_rows_f(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8])) \
     SFL_SI_LOOP(NHK_PRE_BR,nhs_pre_br(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(NHK_PRE_ZB,nhs_pre_zb(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
+    SFL_SI_LOOP(NHK_PACK,nhs_pack(P,x,y,f[0],f[1])) \
+    SFL_SI_LOOP(NHK_SMOOTH_P,nhs_smooth_p(P,x,y,f[0],f[1],f[2])) \
     SFL_SI_LOOP(SIK_XR,sil_xr(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
     SFL_SI_LOOP(SIK_PUPD,sil_pupd(P,x,y,f[0],f[1],f[2])) \
     SFL_SI_LOOP(SIK_ACCEL,sis_accel(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],b[16],b[17],f[18])) \
@@ -2523,6 +2558,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_rhs","k_nhs_lap","k_nhs_xface","k_nhs_yface","k_nhs_rows","k_nhs_res","k_nhs_pre_b","k_nhs_pre_r",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
-                                                   "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb"};
+                                                   "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb","k_nhs_pack","k_nhs_smooth_p"};
 
 #endif

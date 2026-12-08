@@ -369,7 +369,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
         //  the multigrid of the coupled solve (A 220 2/3): at most nhl levels of the eta solve
         nhl=std::min(nhl,(int)slx.size());
         nhc0=NHA_N + 6*((int)slx.size()-1);
-        nhv0=nhc0 + 3*(nhl-1);
+        nhp0=nhc0 + 3*(nhl-1);
+        nhv0=nhp0 + nhl + 1;
 
         const int na=nhv0 + (nh ? 4*nhm+2 : 0);
         off.assign(na+1,0);
@@ -408,7 +409,13 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
                 const int l=1 + (a-NHA_N)/6;
                 n=((long)(slx[l]+3)*(sly[l]+2) + 2)*w;
             }
-            if(a>=nhc0 && a<nhv0)
+            //  the matrices of the smoother by colour (nhs_pack): those of the levels, then the one of A 220 3
+            if(a>=nhp0 && a<nhv0)
+            {
+                const int l=(a-nhp0<nhl) ? a-nhp0 : 0;
+                n=nh ? 10L*slx[l]*((sly[l]+1)/2)*w : 0;
+            }
+            if(a>=nhc0 && a<nhp0)
             {
                 const int l=1 + (a-nhc0)/3;
                 n=nh ? ((long)(slx[l]+3)*(sly[l]+2) + 2)*w*((a-nhc0)%3==0 ? 5 : 1) : 0;
