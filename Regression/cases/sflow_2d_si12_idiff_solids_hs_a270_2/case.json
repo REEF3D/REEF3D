@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si12_idiff_solids_hs",
+ "ctrl_add": [
+  "A 270 2"
+ ],
+ "same_as": "sflow_2d_si12_idiff_solids_hs",
+ "same_as_rtol": 0.001,
+ "description": "sflow_2d_si12_idiff_solids_hs on the reference device in single precision (A 270 2): the implicit horizontal diffusion on the device (the system of each component of a stage by Jacobi sweeps to the round-off of the precision, sis_dset, sis_djac, sis_dfin), within 0.001 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "diffusion",
+  "solids",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): the implicit diffusion (A 212 2)"
+ ],
+ "architect": "Hans Bihs"
+}

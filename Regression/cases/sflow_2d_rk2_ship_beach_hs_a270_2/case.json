@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_rk2_ship_beach_hs",
+ "ctrl_add": [
+  "A 270 2"
+ ],
+ "same_as": "sflow_2d_rk2_ship_beach_hs",
+ "same_as_rtol": 0.001,
+ "description": "sflow_2d_rk2_ship_beach_hs on the reference device in single precision (A 270 2): the numerical beach with the explicit step on the device (the level of the wet cells of the zones after the continuity of a stage, the momenta of the stage output and the velocities from them), within 0.001 of the CPU run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "relaxation",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): the numerical beach B 99 1/2 with the explicit step"
+ ],
+ "architect": "Hans Bihs"
+}

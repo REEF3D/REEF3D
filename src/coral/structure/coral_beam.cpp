@@ -125,6 +125,21 @@ Eigen::Matrix<double,7,1> beam_element::deformation(const model &m) const
     return deformation(pa, Ta, pb, Tb);
 }
 
+void beam_element::tubes(const model &m, std::vector<tube_shape> &out) const
+{
+    tube_shape t;
+    frame(m, t.a, t.b);
+    double D = s_.D;
+    if(D <= 0.0 && s_.EA > 0.0 && s_.EIy > 0.0 && s_.EIz > 0.0)
+    {
+        D = 2.0*std::sqrt(2.0*std::sqrt(s_.EIy*s_.EIz)/s_.EA);
+        t.estimated = true;
+    }
+    t.Da = t.Db = D;
+    t.body = ba_;
+    out.push_back(t);
+}
+
 Mat3 beam_element::frame(const model &m, Vec3 &pa, Vec3 &pb) const
 {
     Mat3 Ta, Tb;

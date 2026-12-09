@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"output_folder.h"
 
 void sixdof_obj::print_stl(lexer *p, ghostcell *pgc)
 {
@@ -130,6 +131,7 @@ void sixdof_obj::print_stl(lexer *p, ghostcell *pgc)
         sprintf(path,"./REEF3D_CFD_6DOF_STL/REEF3D-6DOF-%i-%06i.stl",n6DOF,num);
 
 
+        output_folder_of(path);  // REEF3D_<solver>_6DOF_STL with the first STL file (X 50 2)
         ofstream result;
         result.open(path, ios::binary);
 

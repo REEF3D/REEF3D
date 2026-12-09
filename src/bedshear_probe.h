@@ -47,9 +47,10 @@ private:
     void ini_location(lexer*, ghostcell*);
 
     int *iloc,*jloc,*flag;
-    double *bsg;
+    double *bsg,*bsgx,*bsgy;
     int n;
-    ofstream bsgout;
+    ofstream bsgout,bsgxout,bsgyout;
+    void header(lexer*, ofstream&);
 
 };
 

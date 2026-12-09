@@ -26,12 +26,14 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include<cstring>
 
-concentration_io::concentration_io(lexer *p, fdm *a) : C(p)
+concentration_io::concentration_io(lexer *p, fdm *a) : C(p), S(p), S_on(0), S_crit(0.0)
 {
 }
 
 concentration_io::~concentration_io()
 {
+    for(field4 *f : Sb)
+    delete f;
 }
 
 void concentration_io::print_3D(lexer* p, fdm *a, ghostcell *pgc, std::vector<char> &buffer, size_t &m)
@@ -89,4 +91,231 @@ void concentration_io::offset_ParaView(lexer *p, int *offset, int &n)
 	++n;
 	offset[n]=offset[n-1]+4*(p->pointnum)+4;
 	++n;
+}
+
+// C 30 > 0: the oxygen taken by a school of fish (fish_oxygen.dat, written by tools/fish_agents/fish_agents3d.py,
+// "oxygen"): lines "x y z m", m the oxygen taken at the point [kg/s]; "#" lines are comments.  Each point takes
+// m/C 30 of saturated water per second, spread onto the cell centres with the Peskin kernel of the nets
+// (net_interface::dlm_cfd_spread): the sink S [1/s] of the concentration, which is then the oxygen over its saturation.
+// Without "crit" it does not depend on the concentration (the fish take what they need, also below saturation).
+// "factor t f" lines (t in s, ascending) multiply the sink by f, linear in the simulation time between them and
+// constant beyond them: feeding, the day.  "crit c" (the concentration over saturation, e.g. 0.35): below c the sink
+// falls in proportion to the local concentration, as the uptake of fish below their critical oxygen.
+// "time t" (t in s, ascending): the points after it, up to the next "time" line, are the uptake at the time t; the
+// sink between two such times is linear between theirs, held before the first and after the last (the agents' uptake
+// over a tide, fish_agents3d.py "oxygen_every"). Points before the first "time" line are taken at all times.
+void concentration_io::source_ini(lexer *p, ghostcell *pgc)
+{
+    ifstream in("fish_oxygen.dat");
+
+    if(!in.good())
+    {
+        if(p->mpirank==0)
+        cout<<"C 30: fish_oxygen.dat not found"<<endl;
+
+        pgc->final();
+        exit(1);
+    }
+
+    LOOP
+    S(i,j,k) = 0.0;
+
+    auto kernel = [](double d) { return (d <= 2.0) ? 0.25*(1.0 + cos(PI*d/2.0)) : 0.0; };
+
+    double mtot = 0.0, mloc = 0.0;
+    int np = 0;
+    field4 *target = &S;            // the field the points go to: S, or the block of the last "time" line
+    vector<double> btot;            // the oxygen of each block in the file [kg/s]
+    string line;
+    while(getline(in,line))
+    {
+        istringstream ss(line);
+        double x, y, z, m;
+
+        if(line.empty() || line[0]=='#')
+        continue;
+
+        string key;
+        istringstream sk(line);
+        sk>>key;
+        if(key=="factor")
+        {
+            double t, f;
+            if(sk>>t>>f)
+            {
+                S_t.push_back(t);
+                S_f.push_back(f);
+            }
+            continue;
+        }
+        if(key=="crit")
+        {
+            sk>>S_crit;
+            continue;
+        }
+        if(key=="time")
+        {
+            double t;
+            if(sk>>t)
+            {
+                Sb_t.push_back(t);
+                Sb.push_back(new field4(p));
+                target = Sb.back();
+                btot.push_back(0.0);
+                
+                field4 &B = *target;
+                LOOP
+                B(i,j,k) = 0.0;
+            }
+            continue;
+        }
+
+        if(!(ss>>x>>y>>z>>m))
+        continue;
+
+        if(Sb.size()>0)
+        btot.back() += m;
+        else
+        mtot += m;
+        ++np;
+        
+        field4 &T = *target;
+
+        const int ii = p->posc_i(x);
+        const int jj = p->posc_j(y);
+        const int kk = p->posc_k(z);
+
+        const int i0 = MAX(ii - 2, 0), i1 = MIN(ii + 2, p->knox - 1);
+        const int j0 = MAX(jj - 2, 0), j1 = MIN(jj + 2, p->knoy - 1);
+        const int k0 = MAX(kk - 2, 0), k1 = MIN(kk + 2, p->knoz - 1);
+
+        if(i0>i1 || j0>j1 || k0>k1)
+        continue;
+
+        const double dx = p->DXN[MAX(MIN(ii,p->knox - 1),0) + marge];
+        const double dy = p->DYN[MAX(MIN(jj,p->knoy - 1),0) + marge];
+        const double dz = p->DZN[MAX(MIN(kk,p->knoz - 1),0) + marge];
+
+        for(int i_it=i0; i_it<=i1; ++i_it)
+        for(int j_it=j0; j_it<=j1; ++j_it)
+        for(int k_it=k0; k_it<=k1; ++k_it)
+        {
+            const double w = kernel(fabs(p->XP[i_it + marge] - x)/dx)*kernel(fabs(p->YP[j_it + marge] - y)/dy)
+                           * kernel(fabs(p->ZP[k_it + marge] - z)/dz);
+            const double vol = p->DXN[i_it + marge]*p->DYN[j_it + marge]*p->DZN[k_it + marge];
+
+            T(i_it,j_it,k_it) -= m/p->C30*w/vol;
+        }
+    }
+
+    // the oxygen taken on the grid, against the file (a point near the edge of the domain loses a part)
+    LOOP
+    mloc -= S(i,j,k)*p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*p->C30;
+    mloc = pgc->globalsum(mloc);
+
+    S_on = 1;
+
+    if(p->mpirank==0)
+    cout<<"C 30: the oxygen of the fish, "<<np<<" points in fish_oxygen.dat, "<<mtot<<" kg/s, "<<mloc
+        <<" kg/s on the grid; the concentration is the oxygen over "<<p->C30<<" kg/m3"<<endl;
+
+    if(p->mpirank==0 && S_t.size()>0)
+    cout<<"C 30: the sink times f(t) from "<<S_t.size()<<" factor lines, "<<S_t.front()<<" s to "<<S_t.back()<<" s"<<endl;
+
+    if(p->mpirank==0 && S_crit>0.0)
+    cout<<"C 30: below the concentration "<<S_crit<<" the sink falls in proportion to it"<<endl;
+    
+    if(p->mpirank==0 && Sb.size()>0)
+    {
+        double bmin = btot[0], bmax = btot[0];
+        for(double b : btot)
+        {
+            bmin = MIN(bmin, b);
+            bmax = MAX(bmax, b);
+        }
+        cout<<"C 30: "<<Sb.size()<<" time blocks from "<<Sb_t.front()<<" s to "<<Sb_t.back()<<" s, "<<bmin<<" to "<<bmax
+            <<" kg/s in the file (the points before the first: "<<mtot<<" kg/s, at all times)"<<endl;
+    }
+}
+
+// the sink of the time blocks at the time t: linear between the two blocks around t, held beyond them
+static void block_weights(const vector<double> &tb, double t, int &q0, int &q1, double &w1)
+{
+    const int n = tb.size();
+    q0 = q1 = 0;
+    w1 = 0.0;
+    
+    if(n==0)
+    return;
+    
+    if(t<=tb[0])
+    return;
+    
+    if(t>=tb[n-1])
+    {
+        q0 = q1 = n-1;
+        return;
+    }
+    
+    for(int q=1; q<n; ++q)
+    if(t<=tb[q])
+    {
+        q0 = q-1;
+        q1 = q;
+        w1 = (t - tb[q-1])/MAX(tb[q] - tb[q-1], 1.0e-20);
+        return;
+    }
+}
+
+double concentration_io::source_factor(double t)
+{
+    const int n = S_t.size();
+
+    if(n==0)
+    return 1.0;
+
+    if(t<=S_t[0])
+    return S_f[0];
+
+    for(int q=1; q<n; ++q)
+    if(t<=S_t[q])
+    return S_f[q-1] + (S_f[q] - S_f[q-1])*(t - S_t[q-1])/MAX(S_t[q] - S_t[q-1], 1.0e-20);
+
+    return S_f[n-1];
+}
+
+void concentration_io::add_source(lexer *p, fdm *a)
+{
+    if(S_on==0)
+    return;
+
+    const double f = source_factor(p->simtime);
+    
+    if(Sb.size()>0)
+    {
+        int q0, q1;
+        double w1;
+        block_weights(Sb_t, p->simtime, q0, q1, w1);
+        field4 &B0 = *Sb[q0];
+        field4 &B1 = *Sb[q1];
+        
+        LOOP
+        {
+            const double s = S(i,j,k) + (1.0 - w1)*B0(i,j,k) + w1*B1(i,j,k);
+            a->L(i,j,k) += f*s*(S_crit>0.0 ? MIN(MAX(C(i,j,k),0.0)/S_crit, 1.0) : 1.0);
+        }
+        return;
+    }
+
+    if(S_crit<=0.0)
+    {
+        LOOP
+        a->L(i,j,k) += f*S(i,j,k);
+    }
+
+    if(S_crit>0.0)
+    {
+        LOOP
+        a->L(i,j,k) += f*S(i,j,k)*MIN(MAX(C(i,j,k),0.0)/S_crit, 1.0);
+    }
 }

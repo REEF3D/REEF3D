@@ -136,6 +136,8 @@ void concentration_io::ini(lexer* p, fdm *a, ghostcell* pgc,concentration *pconc
     pgc->start4(p,C,80);
 	pupdate->start(p,a,pgc,a->u,a->v,a->w);
 
+    if(p->C30>0.0)
+    source_ini(p,pgc);
 }
 
 double concentration_io::fx(double x1, double z1, double x2, double z2, double x)

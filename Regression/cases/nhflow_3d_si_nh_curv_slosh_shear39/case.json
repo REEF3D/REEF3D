@@ -1,0 +1,22 @@
+{
+ "description": "NHFLOW semi-implicit step with the non-hydrostatic pressure (A 520 2) on a non-orthogonal curvilinear grid (needs patch v61): sloshing (second mode, amplitude 0.1 mm) in a rectangular basin of 2 x 0.5 m, d 0.5 m, 80 x 8 x 4 cells, the grid sheared by 39 deg in the interior, dt 0.04 s. The non-orthogonal part of the face gradients is on by itself on a non-orthogonal grid (curv_nonorth) and iterated in the step: three coupled solves, the part of eta^{n+1} from the solve before. Energy after 40 s: 0.95 of the start (0.52 with the part from the estimate pass alone, the former A 539 1; 0.96 on an orthogonal second-order grid).",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 100,
+ "files": [
+  "curvgrid.dat"
+ ],
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::curv_nonorth",
+  "nhflow_momentum_SI::curv_corr_update in the coupled solves, nhco_n 2"
+ ],
+ "architect": "Hans Bihs"
+}

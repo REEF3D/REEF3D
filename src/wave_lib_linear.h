@@ -50,6 +50,7 @@ public:
     
     void parameters(lexer*,ghostcell*) override final;
     void wave_prestep(lexer*,ghostcell*) override final;
+    bool wave_mass_flux(lexer*, double&, double&) override final;   // B 533
     
     int wave_ncomp() const override final {return 1;}
     void wave_comp(int, double&, double&, double&, double&, double&) const override final;

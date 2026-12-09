@@ -1,0 +1,23 @@
+{
+ "description": "sflow_2d_amr_dambreak without G 7 and G 14: the defaults of SFLOW with mesh refinement, subcycling (G 7 1) and the largest rectangles merged where their box computes fewer cells (G 14 2).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 60,
+ "tags": [
+  "2d",
+  "sflow",
+  "amr",
+  "adaptive",
+  "sub"
+ ],
+ "covers": [
+  "sflow_amr: G 7, G 14 not given (subcycling, G 14 2)",
+  "reefamr::cluster_tiles (G 14 2)"
+ ],
+ "base": "sflow_2d_amr_dambreak",
+ "ctrl_set": {
+  "G 7": null,
+  "G 14": null
+ },
+ "architect": "Hans Bihs"
+}

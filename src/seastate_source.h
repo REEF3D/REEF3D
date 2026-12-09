@@ -230,6 +230,15 @@ public:
     // maximum energy (prm.emax, Battjes-Janssen breaking): scales the spectrum of a cell down to the
     // total energy (gamma d)^2/4 (tail included, as SWAN SINTGRL); true if it was scaled
     bool cap(float *N, double depth) const;
+    // ... true if cap() would scale this spectrum (it is not changed; the row sums are kept as cap() keeps them)
+    bool cap_needed(const float *N, double depth) const;
+
+    // A 759 (seastate_device): the quadruplets of the next computes come from outside. S, L: the transfers dN/dt and
+    // their diagonal derivative dS/dN of all bins of the cell (what dia() adds), added before the split into P and D;
+    // nullptr: nothing is added (A 769 2: the conservative DIA is added by the caller, as dia_mp()). Until
+    // external_dia_off(); dia() and dia_mp() are not valid for these computes
+    void external_dia(const float *S_, const float *L_) {xdia = true; xS = S_; xL = L_;}
+    void external_dia_off() {xdia = false; xS = xL = nullptr;}
 
     // A 769 2 (prm.dia_mp, Phase 25): the DIA of the last compute as a conservative production-destruction system per
     // interaction (modified Patankar): Lr the loss rate of every bin [1/s] (the donors, implicit), G the gain [N/s] with
@@ -287,11 +296,17 @@ public:
 
 private:
     double hjs = 0.0;                   // A 769 1: u* f_ref of the last compute (or taken)
+    bool xdia = false;                  // A 759: the quadruplets from outside (external_dia)
+    const float *xS = nullptr, *xL = nullptr;
     int mp_l0 = 0, mp_l1 = -1, mp_m0 = 0, mp_m1 = -1;   // A 769 2: the centres of the last dia()
     std::vector<double> rsg;            // 1/(2 pi sig)
     std::vector<double> nmaxk;          // prm.flmax: N_max per frequency (as seastate_st4)
     mutable std::vector<int> mpW;       // A 769 2: the bin direction of each padded direction, -1 none
     mutable std::vector<double> mpR, mpG, mpL, mpA;   // A 769 2: padded rows of the ratios, gains and loss rates; rates
+    // Phase 29: the rates |d|/E+ and |d|/E- of all rows of the first pass of dia_mp(), taken by the second pass (the
+    // same values, not computed twice); mp_pok: they belong to the last dia()
+    mutable std::vector<double> mpP;
+    mutable bool mp_pok = false;
     void hj_limits(int la, int lb);     // A 769 1: dNmax of the frequencies la..lb from hjs
     void moments(const float *N, double depth, const float *k);
     void dia(const float *N, double depth);

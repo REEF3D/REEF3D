@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"lagoon_output.h"
+#include"output_folder.h"
 #include"lagoon_nets.h"
 #include"lagoon_membranes.h"
 #include"lexer.h"
@@ -171,7 +172,8 @@ std::vector<lagoon_output*> &lagoon_output::all()
 
 void lagoon_output::finish_all(lexer *p, ghostcell *pgc)
 {
-    lagoon_nets::finish(p);  // the nets' last output (rank 0)
+    lagoon_nets::finish(p);  // the nets' and mooring lines' last output (rank 0)
+    lagoon_moorings::finish(p);
     lagoon_membranes::finish(p);  // the membranes' last output (rank 0)
     for(lagoon_output *writer : all())
         writer->finish(p, pgc);
@@ -417,7 +419,10 @@ void lagoon_surface::piece(lexer *p, ghostcell *pgc, lagoon_surface *&writer, co
 {
     const bool files = lagoon_output::vtu_files(p);
     if(files)
+    {
+        output_folder_of(file);  // the folder with the first file
         write_piece_file(file, buffer);
+    }
     if(p->P18<=0)
         return;
     settle_all(p, pgc);  // the outputs before this one, also of the other surfaces (the bed)
@@ -427,7 +432,10 @@ void lagoon_surface::piece(lexer *p, ghostcell *pgc, lagoon_surface *&writer, co
     writer->vtp_piece(p, pgc, buffer, num, files ? std::string(file) : std::string());
     // the store did not take it (it cannot read the piece, or a rank failed before): the file after all
     if(!files && !buffer.empty())
+    {
+        output_folder_of(file);
         write_piece_file(file, buffer);
+    }
 }
 
 void lagoon_surface::settle_all(lexer *p, ghostcell *pgc)

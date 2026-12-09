@@ -57,6 +57,10 @@ struct sc_level
                                          // super-diagonal and reciprocal pivots
     std::vector<char>   colact;          // 1 if the column has any active cell
     std::vector<long>   zcol[2];         // active columns by red-black colour
+    std::vector<int>    acol;            // active columns i*ny+j in (i,j) order, and the
+    std::vector<long>   aoff;            // index idx(i,j,0) of each: the loops of the solve
+                                         // skip the other columns (dry, solid), whose entries
+                                         // stay zero in every vector (column_activity)
 
     //  Coefficients live in exactly one of the two sets, depending on the
     //  storage precision chosen before setup: p..b and tc,ti in fp64 mode,
@@ -189,17 +193,31 @@ public:
     //  Coarse-grid agglomeration.  The distributed hierarchy stops coarsening
     //  at a few cells per rank, which leaves a coarsest grid that grows with
     //  the number of ranks.  With agglomeration on, that coarsest level is
-    //  gathered onto every rank and solved redundantly by a serial,
-    //  full-depth reefmg sub-hierarchy: no scatter, no idle ranks, and the
-    //  coarse matrix is gathered once per solve, the right-hand side once per
-    //  V-cycle.  Required when the coarse correction must span the whole
-    //  domain (pure-Neumann problems); optional otherwise.  Refused, and left
-    //  off, if the gathered problem would be too large to hold on every rank.
-    //  0 off, 1 on.  Must be called before setup().
+    //  telescoped: the ranks are taken in groups of neighbours (2 x 2, or 4
+    //  in a row for a decomposition in one direction), each group's blocks
+    //  are gathered onto its first rank, and these leaders - a Cartesian
+    //  grid of about a quarter of the ranks - carry on with a reefmg of
+    //  their own on the gathered blocks, which coarsens them further and
+    //  telescopes again, down to one rank and a full-depth hierarchy there.
+    //  Every rank holds at most a group's worth of the coarse grid, whatever
+    //  the number of ranks; a coarse solve costs a few small levels per
+    //  stage and log4(ranks) stages, and its messages stay within the
+    //  groups.  The other ranks of a group wait for their block of the
+    //  answer.  With fewer than 4 ranks in both directions (up to 3 x 3), or
+    //  up to 7 in a row, there is one group, and the result is bitwise that
+    //  of gathering the coarsest level onto every rank and solving it there,
+    //  as before patch REEFMG/0020.  Required when the coarse correction must span the
+    //  whole domain (pure-Neumann problems); optional otherwise.  Not used
+    //  with periodic boundaries.  0 off, 1 on.  Must be called before
+    //  setup().
     void set_agglomeration(int mode){aggmode=(mode==1?1:0);}
     void set_agglomeration_cycles(int n){agg_cycles=(n>0?n:1);}
-    bool agglomerated() const {return agg!=0;}
+    bool agglomerated() const {return aggon;}
+    //  cells of the global coarsest level that is agglomerated
     long agglomerated_cells() const {return agg_cells;}
+    //  the stages, for the log: "124 -> 30 -> 7 -> 1 ranks, at most 8680
+    //  coarse cells on one rank"
+    std::string agglomeration_info() const;
 
     reefmg_core(const reefmg_core&)=delete;
     reefmg_core& operator=(const reefmg_core&)=delete;
@@ -248,10 +266,42 @@ public:
     //  level-0 multigrids): the Krylov variants 2 and 4 as their V-cycle
     //  devices 1 and 3
     static int vcycle_device(int n){return n==2? 1 : (n==4? 3 : n);}
+
+    //  N 16 as read from ctrl.txt to the device asked for.
+    //  N 16 1, the default, is the Metal GPU where it pays: on an Apple
+    //  Silicon Mac, for a uniform 3D grid of at least limit cells (the
+    //  caller gives its cells; -1: a solver the default leaves on the CPU -
+    //  the 2D solver of SFLOW and the level-0 multigrids of the mesh
+    //  refinement).  Otherwise 0, the CPU, without a message.
+    //  N 16 5 is the Metal GPU whatever the solver and the size (as N 16 1
+    //  was before it became the default); 2, 3, 4, 5 are returned as they are.
+    //
+    //  The limits are measured (Apple M3 Max, 12 ranks; Metal GPU/validation/
+    //  07_n16_default): the step with the V-cycle on the GPU against the
+    //  step on the CPU, by cells -
+    //      FNPF     0.63 M: 0.76   1.31 M: 1.12   2.54 M: 1.86
+    //      NHFLOW   1.28 M: 0.92   2.56 M: 1.21
+    //      CFD      1.31 M: 0.85   2.56 M: 1.04
+    //  FNPF, where the Laplace solve is most of the step, gains from fewer
+    //  cells than NHFLOW and CFD.
+    static constexpr long device_auto_cells=2500000;        // NHFLOW, CFD and any other solver
+    static constexpr long device_auto_cells_fnpf=1250000;   // FNPF
+    static int device_key(int n,long cells,long limit=device_auto_cells)
+    {
+        if(n!=1)
+        return n;
+#if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__)) && !defined(REEF3D_NO_METAL)
+        return (cells>=limit)? 1 : 0;
+#else
+        (void)cells;
+        (void)limit;
+        return 0;
+#endif
+    }
     void set_device(int n)
     {
         devn=n;
-        devkind=(n==1 || n==2)? 1 : ((n==3 || n==4)? 2 : (n>0? n : 0));
+        devkind=(n==1 || n==2 || n==5)? 1 : ((n==3 || n==4)? 2 : (n>0? n : 0));
         devkry=(n==2 || n==4);
     }
 
@@ -316,6 +366,8 @@ private:
     void precondition(std::vector<double> &rhs,std::vector<double> &x,int pre,int post);
     void cycle_step(int pre,int post);   // one stationary step, defect correction in fp32
     void factor_lines();
+    void column_activity(sc_level &L);   // colact, acol, aoff from act
+    void fine_activity();                // the same for the fine level, vectors cleared on a change
 
     //  device path (N 16), see set_device()
     void device_setup(int maxlevel,int perx,int pery);
@@ -341,6 +393,8 @@ private:
     MPI_Win devwin;          // shared memory: the device's fine level
     char *dev0;              // its start on this rank
     bool dev0copy;           // rank 0: the device keeps its own fine level, copied
+    bool devfull=true;       // device_precondition: write the whole block of the right-hand side once (fine_activity)
+    bool devclear=false;     // device_upload: clear the fine level on the device (fine_activity)
     int devgx,devgy;         // global fine extent
     int devox,devoy;         // offset of this rank's block in it
     int devnlev;             // levels of the device hierarchy
@@ -377,16 +431,24 @@ private:
     int nfallback;
     char errmsg[512];
 
-    //  coarse-grid agglomeration
+    //  coarse-grid agglomeration (telescoping), see set_agglomeration()
     void setup_agglomeration(int npx,int npy);
+    void release_agglomeration();
     void gather_coarse_matrix();
     void coarse_solve_agg();
 
-    reefmg_core *agg;                               // serial sub-hierarchy, on every rank
+    reefmg_core *agg;            // the next stage: a reefmg on the leaders, whose fine level is
+                                 // the gathered coarsest level of the group; leaders only
+    bool aggon;                  // the agglomerated coarse solve is in use (every rank)
     int  aggmode, agg_cycles;
-    long agg_cells;                                 // cells of the gathered problem
-    std::vector<int> agg_ox,agg_oy,agg_nx,agg_ny;   // every rank's block of the coarsest level
-    std::vector<int> agg_cnt,agg_disp;              // gather counts and offsets, in cells
+    int  agg_sweeps;             // sweeps per level in the next stage's cycle
+    long agg_cells;              // cells of the global coarsest level
+    long agg_maxblock;           // largest block gathered on one rank in this and the later stages
+    std::string agg_chain;       // ranks of this and the later stages, "124 -> 30 -> 7 -> 1"
+    int  agg_leader;             // rank in comm of this rank's leader (itself if it leads)
+    //  leader: the members of its group, itself first, with each member's block in the
+    //  gathered block (offset and extent) and its offset in agg_recv, in cells
+    std::vector<int> agg_mem,agg_ox,agg_oy,agg_nx,agg_ny,agg_disp;
     std::vector<double> agg_send,agg_recv;
 };
 

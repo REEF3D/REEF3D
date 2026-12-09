@@ -41,10 +41,9 @@ void net_interface::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
         pgc->bcast_int(&p->net_count, 1);
         
-        if(p->mpirank==0)
-        mkdir("./REEF3D_NHFLOW_6DOF_Net",0777);	
-
-        else
+        // the bar nets (X 320 1-3, 11-14) write their force and probe logs to REEF3D_CFD_6DOF also with NHFLOW;
+        // the logs and the nets' files make their folders
+        if(p->mpirank!=0)
         p->X320_type = new int[p->net_count];
 
 		

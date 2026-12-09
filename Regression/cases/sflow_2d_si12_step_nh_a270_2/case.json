@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si12_step_nh",
+ "ctrl_add": [
+  "A 270 2"
+ ],
+ "same_as": "sflow_2d_si12_step_nh",
+ "same_as_rtol": 0.001,
+ "same_as_atol": 1e-09,
+ "description": "sflow_2d_si12_step_nh on the reference device in single precision (A 270 2): the steep step as a wall of the non-hydrostatic pressure on the device (nhs_coef, nhs_pre), within 0.001 of the CPU run; within 1e-9 absolute as well, for the cross-flow Q, which is round-off (1e-10) in this channel along x.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): a step of the bed steeper than 2 per cell as a wall of the non-hydrostatic pressure"
+ ],
+ "architect": "Hans Bihs"
+}

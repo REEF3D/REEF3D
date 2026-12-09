@@ -51,6 +51,15 @@ void iowave::nhflow_active_wavegen(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
             }
         }
         
+        // B 98 9: gauge on the paddle face and filter once per step on all ranks (global sums), one paddle velocity
+        double Upad = 0.0;
+        if(paddle_in.on)
+        {
+        const double e = paddle_gauge(p,d,pgc,-1);
+        paddle_in.update(p,e,p->simtime);
+        Upad = paddle_in.velocity(p->simtime);
+        }
+        
         // wave theory
         if(p->B92<20 || p->B92>29)
         for(n=0;n<p->gcslin_count;n++)
@@ -178,6 +187,28 @@ void iowave::nhflow_active_wavegen(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
                 UH[Im1JK] += (eta_R+d->depth(i,j))*Uc;
                 UH[Im2JK] += (eta_R+d->depth(i,j))*Uc;
                 UH[Im3JK] += (eta_R+d->depth(i,j))*Uc;
+                
+                // B 98 9: the paddle velocity of the filter, uniform over the depth (piston); the paddle as a moving
+                // slip wall, the ghost cells mirrored about the paddle velocity (U, UH, flux over the actual depth) and
+                // symmetric (V, W). A ghost velocity equal to the paddle velocity with a zero-gradient surface lets half
+                // of the incoming flux out: the B 98 3 paddle at rest absorbed 66-96 % of the returning waves.
+                if(paddle_in_req)
+                {
+                const double Dc = d->eta(i,j)+d->depth(i,j);
+                const double Up = uval[count]*ramp(p) + p->Ui + Upad;
+                const int c[3] = {Im1JK,Im2JK,Im3JK};
+                const int m[3] = {IJK,Ip1JK,Ip2JK};
+                
+                    for(int q=0; q<3; ++q)
+                    {
+                    U[c[q]]  = 2.0*Up - U[m[q]];
+                    UH[c[q]] = 2.0*Dc*Up - UH[m[q]];
+                    V[c[q]]  = V[m[q]];
+                    VH[c[q]] = VH[m[q]];
+                    W[c[q]]  = W[m[q]];
+                    WH[c[q]] = WH[m[q]];
+                    }
+                }
                 
                 // curvilinear grid (G 50): current and correction along the normal of the inflow face
                 if(p->geo_curv==1)

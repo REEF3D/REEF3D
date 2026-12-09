@@ -22,7 +22,10 @@ Architect: Hans Bihs
 
 #include"coral/structure/coral_spring.h"
 #include"coral/core/coral_model.h"
+#include"coral/core/coral_state.h"
 #include<algorithm>
+#include<iostream>
+#include<stdexcept>
 
 namespace coral
 {
@@ -34,38 +37,87 @@ spring_damper::spring_damper(const model &m, int a, const Vec3 &pa, int b, const
     sa_ = m.body(a).to_body(pa);
     sb_ = m.body(b).to_body(pb);
     if(L0_ < 0.0)
+    {
         L0_ = (pb - pa).norm();
+        L0_at_start_ = true;
+    }
+}
+
+void spring_damper::set_moving_b(const moving_point *mp)
+{
+    if(b_ != -1)
+        throw std::runtime_error("coral::spring_damper " + name_ + ": only an end on the ground can move on its own");
+    move_b_ = mp;
+}
+
+void spring_damper::initialize(const model &m, double t0)
+{
+    t_ = t0;
+    if(move_b_ && L0_at_start_)
+        L0_ = length(m, t0);
+}
+
+void spring_damper::ends(const model &m, double t, Vec3 &pa, Vec3 &pb, Vec3 &va, Vec3 &vb) const
+{
+    t_ = t;
+    pa = m.body(a_).point(sa_);
+    va = m.body(a_).point_velocity(sa_);
+    if(move_b_)
+        move_b_->at(t, pb, vb);
+    else
+    {
+        pb = m.body(b_).point(sb_);
+        vb = m.body(b_).point_velocity(sb_);
+    }
 }
 
 double spring_damper::length(const model &m) const
 {
-    return (m.body(b_).point(sb_) - m.body(a_).point(sa_)).norm();
+    return length(m, t_);
 }
 
 double spring_damper::tension(const model &m) const
 {
-    const Vec3 pa = m.body(a_).point(sa_), pb = m.body(b_).point(sb_);
+    return tension(m, t_);
+}
+
+double spring_damper::length(const model &m, double t) const
+{
+    Vec3 pa, pb, va, vb;
+    ends(m, t, pa, pb, va, vb);
+    return (pb - pa).norm();
+}
+
+double spring_damper::tension(const model &m, double t) const
+{
+    if(broken_)
+        return 0.0;
+    Vec3 pa, pb, va, vb;
+    ends(m, t, pa, pb, va, vb);
     const Vec3 d = pb - pa;
     const double L = d.norm();
     if(L < 1.0e-14)
         return 0.0;
     const Vec3 e = d/L;
-    const double Ld = (m.body(b_).point_velocity(sb_) - m.body(a_).point_velocity(sa_)).dot(e);
+    const double Ld = (vb - va).dot(e);
     double T = T0_ + k_*(L - L0_) + c_*Ld;
     if(tension_only_)
         T = std::max(T, 0.0);
     return T;
 }
 
-void spring_damper::eval(const model &m, double, VecX &f) const
+void spring_damper::eval(const model &m, double t, VecX &f) const
 {
-    const Vec3 pa = m.body(a_).point(sa_), pb = m.body(b_).point(sb_);
+    if(broken_)
+        return;
+    Vec3 pa, pb, va, vb;
+    ends(m, t, pa, pb, va, vb);
     const Vec3 d = pb - pa;
     const double L = d.norm();
     if(L < 1.0e-14)
         return;
     const Vec3 e = d/L;
-    const double T = tension(m);
+    const double T = tension(m, t);
     m.add_force(f, a_, pa, T*e);
     m.add_force(f, b_, pb, -T*e);
 }
@@ -73,7 +125,9 @@ void spring_damper::eval(const model &m, double, VecX &f) const
 double spring_damper::potential(const model &m) const
 {
     // conservative part (no damper); for a slack tension-only line the energy of the slack range is 0
-    const double s = length(m) - L0_;
+    if(broken_)
+        return 0.0;
+    const double s = length(m, t_) - L0_;
     if(tension_only_)
     {
         if(k_ <= 0.0)
@@ -90,12 +144,47 @@ void spring_damper::channel_names(std::vector<std::string> &c) const
 {
     c.push_back(name_ + "_length");
     c.push_back(name_ + "_tension");
+    if(T_break_ > 0.0)
+        c.push_back(name_ + "_broken");
 }
 
-void spring_damper::channel_values(const model &m, double, std::vector<double> &v) const
+void spring_damper::channel_values(const model &m, double t, std::vector<double> &v) const
 {
-    v.push_back(length(m));
-    v.push_back(tension(m));
+    v.push_back(length(m, t));
+    v.push_back(tension(m, t));
+    if(T_break_ > 0.0)
+        v.push_back(broken_ ? 1.0 : 0.0);
+}
+
+void spring_damper::commit(const model &m, double t, double)
+{
+    t_ = t;
+    if(T_break_ <= 0.0 || broken_)
+        return;
+    const double T = tension(m, t);
+    if(T >= T_break_)
+    {
+        broken_ = true;
+        t_broken_ = t;
+        (*m.msg) << "CORAL: spring " << name_ << " broke at t = " << t << " s (tension " << T << " N, break tension "
+                  << T_break_ << " N)" << std::endl;
+    }
+}
+
+void spring_damper::save_state(std::vector<double> &v) const
+{
+    state_out o{v};
+    o.b(broken_);
+    o.d(t_broken_);
+}
+
+bool spring_damper::load_state(const std::vector<double> &v, size_t &k)
+{
+    state_in in{v, k};
+    in.b(broken_);
+    in.d(t_broken_);
+    k = in.k;
+    return in.ok;
 }
 
 }

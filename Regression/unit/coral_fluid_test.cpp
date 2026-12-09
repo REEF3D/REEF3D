@@ -23,7 +23,8 @@
 // sampled there once per fluid step: velocity, acceleration (time derivative of the polynomial) and
 // elevation against the waves themselves, the Morison force of a monopile (frame member, fluid_kinematics
 // in the input) against the same model with CORAL's waves (second order in the fluid step); points outside
-// the fluid domain and requests before the first sample take the background waves.
+// the fluid domain and requests before the first sample take the background waves; the dynamic pressure from the
+// sampled velocity potential (Bernoulli), 0 without one.
 // One-way loads: fluid_body ... one_way (load at the REEF3D CoG on another body: force and moment),
 // fluid_member (strip forces of a resolved hull along a frame member: element and weight of each strip,
 // total force and moment, the static deflection of a cantilever under a uniform strip load against
@@ -464,6 +465,51 @@ static void test_sampled()
         const double ee = std::fabs(cb.fluid_kin->elevation_at(mb, 30, p, t) - w.elevation(p(0), p(1), t));
         check(eu < 1.0e-4 && ed < 2.0e-3 && ee < 1.0e-4, fmt("velocity, acceleration, elevation between the samples (errors %.1e, %.1e, %.1e)", eu, ed, ee));
     }
+    // the dynamic pressure from the fluid's velocity potential (FNPF): a deep-water wave phi = g a/om e^(kz) sin(kx - om t),
+    // sampled every T/80 with its velocity; p_dyn/rho = -(d phi/dt + |u|^2/2) at the point between the samples.
+    // Samples without the potential (NHFLOW) give 0
+    {
+        const double a = 1.0, T = 8.0, om = 2*M_PI/T, k = om*om/9.81, dt = T/80.0;
+        sampled_kinematics &sk = *cb.fluid_kin;
+        std::vector<Vec3> q;
+        sk.collect(cb.m, q);
+        auto fill = [&](double t, bool with_phi)
+        {
+            std::vector<Vec3> u(q.size());
+            std::vector<double> eta(q.size()), phi(q.size());
+            std::vector<int> in(q.size(), 1);
+            for(size_t i=0; i<q.size(); ++i)
+            {
+                const double z = std::min(q[i](2), 0.0), th = k*q[i](0) - om*t, e = std::exp(k*z);
+                u[i] = Vec3(a*om*e*std::cos(th), 0.0, a*om*e*std::sin(th));
+                eta[i] = a*std::cos(th);
+                phi[i] = 9.81*a/om*e*std::sin(th);
+            }
+            sk.add_sample(t, u, eta, in, {}, with_phi ? phi : std::vector<double>());
+        };
+        double e = 0.0, pmax = 0.0, p0 = 1.0;
+        for(int i=0; i<=40; ++i)
+        {
+            fill(20.0 + i*dt, true);
+            if(i < 2)
+                continue;
+            const double t = 20.0 + (i - 0.4)*dt;
+            Vec3 u, du; double pr;
+            cb.fluid_kin->kinematics_at(mb, 30, q[30], t, u, du, pr);
+            const double z = std::min(q[30](2), 0.0), th = k*q[30](0) - om*t, ez = std::exp(k*z);
+            const double exact = 9.81*a*ez*std::cos(th) - 0.5*a*a*om*om*ez*ez;
+            e = std::max(e, std::fabs(pr - exact));
+            pmax = std::max(pmax, std::fabs(exact));
+        }
+        for(int i=41; i<=44; ++i)
+            fill(20.0 + i*dt, false);
+        {
+            Vec3 u, du;
+            cb.fluid_kin->kinematics_at(mb, 30, q[30], 20.0 + 43.6*dt, u, du, p0);
+        }
+        check(e < 2.0e-3*pmax && p0 == 0.0, fmt("dynamic pressure from the sampled potential: max error %.1e of %.2f m2/s2; "
+                                               "0 without a potential", e, pmax));
+    }
     // points outside the fluid domain: background; without background: still water
     {
         model m;
@@ -640,6 +686,82 @@ static void test_replay()
     fs::remove_all(d1); fs::remove_all(d2);
 }
 
+// a load that gives NaN at the end of the step from 0 to 0.1 until a sub-step of h/4 has been evaluated: the
+// step of h and the second sub-step of h/2 fail, the sub-steps of h/4 go through
+class nan_trap : public load
+{
+public:
+    std::string name() const override {return "trap";}
+    void eval(const model&, double t, VecX &f) const override
+    {
+        if(t > 0.02 && t < 0.03)
+            armed_ = false;
+        if(armed_ && t > 0.1 - 1.0e-9)
+            f(0) = std::nan("");
+    }
+    mutable bool armed_ = true;
+};
+
+static void test_failed_step()
+{
+    std::cout<<"failed steps: sub-steps from the state of t, the message"<<std::endl;
+    {
+        coral_case c;
+        c.read_string("time dt 0.1 end 1\nbody b mass 2 inertia 1 1 1 cog 0 0 0\n");
+        c.m.add_load(std::make_unique<nan_trap>());
+        std::ostringstream log;
+        coupling cp(c, log, false);
+        cp.ini(0.0, ".");
+        cp.step_to(0.1);
+        const double z = c.m.bodies[0].x(2), ze = -0.5*9.81*0.1*0.1;
+        check(std::fabs(z - ze) < 1.0e-9*std::fabs(ze) && std::fabs(cp.time() - 0.1) < 1.0e-15,
+              fmt("free fall over a step that needed sub-steps of h/4: z %.9g (exact %.9g; from the state of h/2: -0.110)", z, ze));
+    }
+    {
+        coral_case c;
+        c.read_string("time dt 0.01 end 1\nbody f mass 1 cog 0 0 0\nfluid_body f n 0\n");
+        std::ostringstream log;
+        std::filesystem::create_directories("coral_fluid_test_fail");
+        coupling cp(c, log, true);
+        cp.ini(0.0, "coral_fluid_test_fail");
+        cp.connect(0, 100.0, Vec3::Zero(), Mat3::Identity(), 10.0*Mat3::Identity());
+        std::vector<Vec6> F(1, Vec6::Zero());
+        F[0](2) = 981.0;
+        Mat6 A = Mat6::Zero();
+        A.diagonal() << 20.0, 20.0, 50.0, 1.0, 1.0, 1.0;
+        cp.fluid_loads(0.0, F, {A}, false);
+        Mat6 Ab = A;
+        Ab(2,2) = -150.0;
+        cp.fluid_loads(0.01, F, {Ab}, true);
+        const bool warn_am = log.str().find("WARNING the added mass") != std::string::npos
+                          && log.str().find("not positive definite") != std::string::npos;
+        F[0](0) = 3.0e9;
+        cp.fluid_loads(0.01, F, {A}, true);
+        const bool warn_jump = log.str().find("WARNING a jump in the fluid load of f") != std::string::npos;
+        F[0](0) = std::nan("");
+        cp.fluid_loads(0.01, F, {}, true);
+        const bool warn_nan = log.str().find("WARNING non-finite fluid load of f at t = 0.01 s (provisional") != std::string::npos;
+        std::string err;
+        try
+        {
+            cp.advance(0.0, 0.01);
+        }
+        catch(const std::exception &e)
+        {
+            err = e.what();
+        }
+        const std::string l = log.str();
+        check(warn_am && warn_jump && warn_nan, "warnings at once: indefinite mass matrix with the added mass, a jump, a NaN in a sample");
+        check(err.find("time step failed at t = 0.0") == 0 && l.find("the step from t = 0 s failed") != std::string::npos
+              && l.find("non-finite residual at f x") != std::string::npos && l.find("provisional f (nan") != std::string::npos
+              && l.find("fluid at t = 0.01: NON-FINITE at f x") != std::string::npos,
+              "the failed step: Newton's reason with the degree of freedom, the load and the sample that are not finite");
+        if(nfail)
+            std::cout<<l;
+        std::filesystem::remove_all("coral_fluid_test_fail");
+    }
+}
+
 int main()
 {
     test_track();
@@ -650,6 +772,7 @@ int main()
     test_sampled();
     test_one_way();
     test_replay();
+    test_failed_step();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

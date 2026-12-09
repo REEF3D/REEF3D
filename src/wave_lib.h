@@ -127,6 +127,15 @@ public:
     //   wave_depth0/depth construction depth wdt / current h_eff
     //   wave_comp_set, wave_depth_set, then wave_comp_update once to refresh derived data
     virtual int wave_ncomp() const {return 0;}
+    
+    // mean of the second-order wave (B 537 1): set-down eta0 and Eulerian return current (ux, uy) of zero
+    // mean mass flux, in the global frame; 0 for the other theories
+    virtual void wave_mean(lexer*, double &eta0, double &ux, double &uy) {eta0=ux=uy=0.0;}
+    
+    // B 533: mean mass flux per unit width of the waves, linear theory per component sum g a^2 k / (2 sigma),
+    // in the directions of the wave velocities; false when the library does not give it. 0 when the library
+    // balances it itself (2nd-order waves with the return current of B 537)
+    virtual bool wave_mass_flux(lexer*, double &Mx, double &My) {Mx=My=0.0; return false;}
     virtual void wave_comp(int n, double &k, double &omega, double &sigma, double &beta, double &af) const {}
     virtual double wave_depth0() const {return 0.0;}
     // propagation direction (rad, in the wave frame of B 105) of the decomposed component n (B 89 /

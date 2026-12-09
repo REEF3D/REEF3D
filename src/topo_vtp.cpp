@@ -29,9 +29,6 @@ Author: Hans Bihs
 
 topo_vtp::topo_vtp(lexer* p)
 {
-    // Create Folder
-    if(p->mpirank==0)
-        mkdir("./REEF3D_CFD_Topo",0777);
 
     topoprintcount=0;
     polygon_sum=0;

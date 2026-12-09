@@ -1,0 +1,19 @@
+{
+ "base": "fnpf_3d_two_edges",
+ "np": 2,
+ "ctrl_add": [
+  "N 27 1"
+ ],
+ "same_as": "fnpf_3d_two_edges",
+ "same_as_rtol": 1e-08,
+ "description": "fnpf_3d_two_edges with the matrix-free exact operator in the regular columns (N 27 1): waves from two edges; same_as the run with the stored rows within 1e-8",
+ "tags": [
+  "3d",
+  "fnpf",
+  "solver",
+  "mpi"
+ ],
+ "covers": [
+  "N 27 1 with wave generation at two edges"
+ ]
+}

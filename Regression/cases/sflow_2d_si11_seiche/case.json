@@ -1,0 +1,18 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 150,
+ "description": "SFLOW semi-implicit A 210 11, hydrostatic: closed basin 1200 m x 900 m, 10 m deep, a step of 0.3 m in the level, Manning friction, gravity wave Courant number 10, eta system to 1e-14; the CPU run of the device cases *_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "seiche"
+ ],
+ "covers": [
+  "SFLOW semi-implicit A 210 11: walls, friction, fourth-order operators"
+ ],
+ "architect": "Hans Bihs"
+}

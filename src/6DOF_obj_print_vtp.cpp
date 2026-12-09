@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"runlog.h"
 #include"lagoon_store.h"
+#include"output_folder.h"
 #include"6DOF_external.h"
 #include<cctype>
 #include<vector>
@@ -184,6 +185,7 @@ void sixdof_obj::print_vtp(lexer *p, ghostcell *pgc)
             return;
         }
 
+        output_folder_of(path);  // the folder with the first file
         ofstream result;
         result.open(path, ios::binary);
 

@@ -35,7 +35,7 @@ Author: Hans Bihs
 
 void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    const int nv = 24 + nlift;     // 0-13 the base sums; E 26: 14-16 sum qw u_q, 17 sum qw, 18-20 sum qw r x u_q, 21-23 sum qw r; 24-32 lift samples (E 32, E 33)
+    const int nv = 24 + nlift + nacc;     // 0-13 the base sums; E 26: 14-16 sum qw u_q, 17 sum qw, 18-20 sum qw r x u_q, 21-23 sum qw r; 24-32 lift samples (E 32, E 33); 33-35 (u - v).grad u (E 22)
     bool dolift = liftmodel>0 || magnus>0;
 
     // fluid velocity for the lift samples: zero inside the bed and the solids, and between the bed and
@@ -61,41 +61,108 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     vector<double> buf(nb*nv,0.0);
     dem_vec g(p->W20,p->W21,p->W22);
 
-    // resolved particles force the fluid inside them, including the free surface in their footprint;
-    // their hydrostatic buoyancy therefore uses the ambient water level, sampled on a ring around them
-    vector<double> ring(2*nb,0.0);
+    // Ambient water level around a particle, from a ring of samples around it (sums for the mean and
+    // the least-squares plane):
+    // - resolved particles force the fluid inside them, including the free surface in their footprint;
+    //   their hydrostatic buoyancy uses the mean level of the ring
+    // - floating unresolved particles act on the fluid with their reaction force (two-way). The water
+    //   level this makes at the particle rises with the particle's own upward velocity, and a
+    //   buoyancy taken from it feeds the heave (measured for a floe of 0.1 m in still water: the level
+    //   at the floe has a part of 0.0099 s x its velocity, a force of +0.48 kg/s x velocity against
+    //   -0.36 kg/s from the fluid acceleration: the heave grows). Their buoyancy uses the plane
+    //   through rings outside the exchange kernel: the level and the slope of the waves without the
+    //   particle's own disturbance. Fully submerged particles need no level and are left out
+    const int nrv = 18;
+    vector<double> ring(nrv*nb,0.0);
+    vector<double> ringrad(nb,0.0);
+    vector<char> afloat(nb,0);
     const int nring = 24;
     for(int n=0; n<nb; ++n)
     {
         const dem_body &B = core.bodies[n];
-        if(!B.active || B.fixed || coupling==0 || core.bodies[n].cpl.basemode!=1)
+        if(!B.active || B.fixed || coupling==0)
         continue;
 
-        double rr = core.shapes[B.shape].rbound + 2.0*dxs;
-        for(int m=0; m<nring; ++m)
+        const dem_shape &S = core.shapes[B.shape];
+        bool large = core.bodies[n].cpl.basemode==1;
+        // unresolved, two-way and not fully submerged at the last step (all particles at the first step)
+        afloat[n] = !large && fluidcoupled(B) && core.bodies[n].cpl.vsub < 0.999999*S.volume;
+        if(!large && !afloat[n])
+        continue;
+
+        // resolved: two cells outside the particle; floating: one cell outside the exchange kernel
+        double rr = large ? S.rbound + 2.0*dxs : std::max(S.rbound,kradius(n)) + dxs;
+        ringrad[n] = rr;
+        // floating particles: a second ring of twice the radius (see ringplane)
+        for(int ir=0; ir<(afloat[n] ? 2 : 1); ++ir)
         {
-            double phi = 2.0*3.14159265358979323846*m/nring;
-            double xr = B.x(0) + rr*cos(phi);
-            double yr = p->j_dir==1 ? B.x(1) + rr*sin(phi) : B.x(1);
-            if(p->j_dir==0 && m%(nring/2)!=0)
-            continue;
-            if(!owns(p,xr,yr,B.x(2)))
-            continue;
-            ring[2*n]   += p->ccslipol4(d->WL,xr,yr) + p->ccslipol4(d->bed,xr,yr);
-            ring[2*n+1] += 1.0;
+            double *r = &ring[nrv*n + 9*ir];
+            double ra = (ir+1)*rr;
+            for(int m=0; m<nring; ++m)
+            {
+                double phi = 2.0*3.14159265358979323846*m/nring;
+                double ex = ra*cos(phi);
+                double ey = p->j_dir==1 ? ra*sin(phi) : 0.0;
+                double xr = B.x(0) + ex;
+                double yr = B.x(1) + ey;
+                if(p->j_dir==0 && m%(nring/2)!=0)
+                continue;
+                if(!owns(p,xr,yr,B.x(2)))
+                continue;
+                double eta = p->ccslipol4(d->WL,xr,yr) + p->ccslipol4(d->bed,xr,yr);
+                r[0] += eta;
+                r[1] += 1.0;
+                r[2] += ex;      r[3] += ey;
+                r[4] += ex*ex;   r[5] += ex*ey;   r[6] += ey*ey;
+                r[7] += ex*eta;  r[8] += ey*eta;
+            }
         }
     }
-    reduce_owner(pgc,ring,2,true,false);
+    reduce_owner(pgc,ring,nrv,true,false);
+
+    // water level at the horizontal offset (ex,ey) from the centroid of particle n: least-squares plane
+    // through the samples of a ring. The mean and the slope of a ring of radius r in a wave are low by
+    // (k r)^2/4 and (k r)^2/8 of their values (in a flume (k r)^2/2 and (k r)^2/6); with the second
+    // ring of radius 2 r, (4 P_r - P_2r)/3 takes this error out
+    auto plane = [&](const double *r, double rad, double ex, double ey)
+    {
+        double N = r[1];
+        double mean = r[0]/N, mx = r[2]/N, my = r[3]/N;
+        double sxx = r[4]-N*mx*mx, sxy = r[5]-N*mx*my, syy = r[6]-N*my*my;
+        double bx = r[7]-mx*r[0], by = r[8]-my*r[0];
+        double tol = 1.0e-6*N*rad*rad;
+        double gx=0.0, gy=0.0;
+        double det = sxx*syy - sxy*sxy;
+        if(det>tol*tol)
+        {
+            gx = (bx*syy - by*sxy)/det;
+            gy = (by*sxx - bx*sxy)/det;
+        }
+        else if(sxx>tol)
+        gx = bx/sxx;
+        else if(syy>tol)
+        gy = by/syy;
+        return mean + gx*(ex-mx) + gy*(ey-my);
+    };
+    auto ringplane = [&](int n, double ex, double ey)
+    {
+        const double *r = &ring[nrv*n];
+        double p1 = plane(r,ringrad[n],ex,ey);
+        // the second ring only when it is as complete as the first (walls, dry cells)
+        if(r[9+1]<r[1]-0.5 || r[9+1]<0.5)
+        return p1;
+        return (4.0*p1 - plane(r+9,2.0*ringrad[n],ex,ey))/3.0;
+    };
 
     // NHFLOW has no free surface inside a forced particle: resolved forcing is used only while the
     // particle is fully submerged, surface-piercing particles are treated as unresolved
     for(int n=0; n<nb; ++n)
     {
         dem_body &B = core.bodies[n];
-        if(B.ghost || core.bodies[n].cpl.basemode!=1 || ring[2*n+1]<0.5)
+        if(B.ghost || core.bodies[n].cpl.basemode!=1 || ring[nrv*n+1]<0.5)
         continue;
 
-        double eta = ring[2*n]/ring[2*n+1];
+        double eta = ring[nrv*n]/ring[nrv*n+1];
         int mode = (B.x(2) + core.shapes[B.shape].rbound < eta - dxs) ? 1 : 0;
         if(mode!=B.mode)
         {
@@ -142,13 +209,23 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             b[5] = 1.0 - std::max(0.0,p->ccipol4V(ALPHAV,d->WL,d->bed,B.x(0),B.x(1),B.x(2)) - core.bodies[n].cpl.aself);
             b[6] = 1.0;
 
+            // water level above the particle: the velocity gradient is sampled in the water
+            double etac = p->ccslipol4(d->WL,B.x(0),B.x(1)) + p->ccslipol4(d->bed,B.x(0),B.x(1));
+
             if(dolift && !B.fixed && B.mode==0)
-            lift_sample(n,uat,&b[24]);
+            lift_sample(n,uat,etac,&b[24]);
+
+            if(fluidacc==1 && !B.fixed && B.mode==0 && core.bodies[n].cpl.fluidcount>0)
+            acc_sample(n,uat,core.bodies[n].cpl.ufl,etac,&b[24+nlift]);
         }
 
-        // large particles (resolved or surface-piercing): ambient water level, avoids self-interaction
-        bool useRing = core.bodies[n].cpl.basemode==1 && ring[2*n+1]>0.5;
-        double etaring = useRing ? ring[2*n]/ring[2*n+1] : 0.0;
+        // resolved particles (large and fully submerged) force the fluid in their footprint: ambient
+        // water level from the ring, avoids self-interaction. A large surface-piercing particle is
+        // coupled one-way and does not disturb the water level, so it takes the local level at each
+        // quadrature point: it follows the slope of waves longer than itself and averages shorter ones
+        bool useRing = core.bodies[n].cpl.basemode==1 && B.mode==1 && ring[nrv*n+1]>0.5;
+        double etaring = useRing ? ring[nrv*n]/ring[nrv*n+1] : 0.0;
+        bool usePlane = afloat[n] && ring[nrv*n+1]>0.5;
 
         const dem_shape &S = core.shapes[B.shape];
         for(size_t q=0; q<S.qp.size(); ++q)
@@ -158,31 +235,38 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             if(!owns(p,xq(0),xq(1),xq(2)))
             continue;
 
-            double eta = useRing ? etaring : p->ccslipol4(d->WL,xq(0),xq(1)) + p->ccslipol4(d->bed,xq(0),xq(1));
-            if(xq(2)>=eta)
-            continue;
+            double eta = useRing ? etaring : usePlane ? ringplane(n,r(0),r(1)) : p->ccslipol4(d->WL,xq(0),xq(1)) + p->ccslipol4(d->bed,xq(0),xq(1));
 
-            dem_vec F = -S.qw[q]*p->W1*g;
+            // the quadrature cell counts with its wet fraction: the submerged volume follows the water
+            // level continuously (a point in/out test moves it in steps of a layer of cells)
+            double hz;
+            double wet = S.wet_fraction(B.R,xq(2),eta,hz);
+            if(wet<=0.0)
+            continue;
+            double wq = wet*S.qw[q];
+
+            dem_vec F = -wq*p->W1*g;
             dem_vec T = r.cross(F);
             b[7]+=F(0); b[8]+=F(1); b[9]+=F(2);
             b[10]+=T(0); b[11]+=T(1); b[12]+=T(2);
-            b[13]+=S.qw[q];
+            b[13]+=wq;
 
-            // E 26: fluid velocity at the submerged quadrature points
+            // E 26: fluid velocity at the submerged quadrature points (at the centre of the wet part)
             if(multipoint==1 && !useRing)
             {
-                dem_vec uq(p->ccipol4V(d->U,d->WL,d->bed,xq(0),xq(1),xq(2)),
-                           p->j_dir==1 ? p->ccipol4V(d->V,d->WL,d->bed,xq(0),xq(1),xq(2)) : 0.0,
-                           p->ccipol4V(d->W,d->WL,d->bed,xq(0),xq(1),xq(2)));
+                double zs = xq(2) - 0.5*(1.0-wet)*hz;
+                dem_vec uq(p->ccipol4V(d->U,d->WL,d->bed,xq(0),xq(1),zs),
+                           p->j_dir==1 ? p->ccipol4V(d->V,d->WL,d->bed,xq(0),xq(1),zs) : 0.0,
+                           p->ccipol4V(d->W,d->WL,d->bed,xq(0),xq(1),zs));
                 dem_vec rq = p->j_dir==1 ? r : dem_vec(r(0),0.0,r(2));
                 dem_vec m = rq.cross(uq);
                 for(int c=0; c<3; ++c)
                 {
-                    b[14+c] += S.qw[q]*uq(c);
-                    b[18+c] += S.qw[q]*m(c);
-                    b[21+c] += S.qw[q]*rq(c);
+                    b[14+c] += wq*uq(c);
+                    b[18+c] += wq*m(c);
+                    b[21+c] += wq*rq(c);
                 }
-                b[17] += S.qw[q];
+                b[17] += wq;
             }
         }
     }
@@ -213,6 +297,8 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
         if(dolift)
         lift_store(n,&b[24],cnt);
+
+        core.bodies[n].cpl.aconv = cnt>0 ? dem_vec(dem_vec(b[24+nlift],b[25+nlift],b[26+nlift])/double(cnt)) : dem_vec(dem_vec::Zero());
 
         // E 26: volume-averaged fluid velocity over the submerged part, and the moment of the
         // velocity variation over the particle (gives the drag torque of a non-uniform flow)
@@ -481,9 +567,12 @@ void dem_f::feedback_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             {
                 dem_vec xq = B.x + B.R*S.qp[q];
                 double eta = p->ccslipol4(d->WL,xq(0),xq(1)) + p->ccslipol4(d->bed,xq(0),xq(1));
-                if(xq(2)>=eta)
+                double hz;
+                double wet = S.wet_fraction(B.R,xq(2),eta,hz);
+                if(wet<=0.0)
                 continue;
-                double share = S.qw[q]/B.cpl.vsub;
+                xq(2) -= 0.5*(1.0-wet)*hz;
+                double share = wet*S.qw[q]/B.cpl.vsub;
                 dem_vec fq = share*B.cpl.Ffp;
                 double kq = share*kd[n];
                 peskin_spread(p,d,xq,[&](double wc, double vol)
@@ -732,7 +821,40 @@ void dem_f::walls_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double margin, ve
             if(phi<margin)
             {
                 dem_vec nrm = normal(xw);
+                // (all nodes of an STL shape stay: a grid wall can have a ridge under a flat face)
+                if(S.type!=DEM_MESH && !S.node_contact(q,B.R.transpose()*nrm))
+                continue;
                 push(n,q,xw - 0.5*phi*nrm,nrm,phi);
+            }
+        }
+
+        // deepest point of a curved or meshed shape against the wall (dem_shape::support), as for the
+        // wall planes: found with the wall normal at the centroid, once more with the normal at the
+        // point found, on the rank that owns the centroid
+        if(owns(p,B.x(0),B.x(1),B.x(2)))
+        {
+            dem_vec ys[2];
+            int fs[2];
+            int ns = S.support(-(B.R.transpose()*normal(B.x)),ys,fs);
+            if(ns>0)
+            {
+                dem_vec xm = dem_vec::Zero();
+                for(int q=0; q<ns; ++q)
+                xm += (B.x + B.R*ys[q])/double(ns);
+                ns = owns(p,xm(0),xm(1),xm(2)) ? S.support(-(B.R.transpose()*normal(xm)),ys,fs) : 0;
+            }
+            for(int q=0; q<ns; ++q)
+            {
+                dem_vec xw = B.x + B.R*ys[q];
+                if(!owns(p,xw(0),xw(1),xw(2)))
+                continue;
+
+                double phi = wallphi_nhflow(p,d,xw(0),xw(1),xw(2));
+                if(phi<margin)
+                {
+                    dem_vec nrm = normal(xw);
+                    push(n,fs[q],xw - 0.5*phi*nrm,nrm,phi);
+                }
             }
         }
     }

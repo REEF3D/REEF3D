@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si11_tide_flat",
+ "ctrl_add": [
+  "A 270 2"
+ ],
+ "same_as": "sflow_2d_si11_tide_flat",
+ "same_as_rtol": 1e-05,
+ "description": "sflow_2d_si11_tide_flat on the reference device in single precision (A 270 2): within 1e-05 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "tide",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270) in single precision, semi-implicit step A 210 11: wetting and drying (the sweeps after the level and after the step), friction, a Riemann edge"
+ ],
+ "architect": "Hans Bihs"
+}

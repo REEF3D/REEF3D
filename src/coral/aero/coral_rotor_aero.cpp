@@ -79,6 +79,42 @@ double rotor_aero::pitch(int blade, double t) const
 
 Vec3 rotor_aero::hub_centre(const model &m) const {return m.body(hub_).point(sH_);}
 
+void rotor_aero::shape(const model &m, double t, rotor_shape &o) const
+{
+    const rigid_body &hb = m.body(hub_);
+    o.H = hb.point(sH_);
+    o.e = shaft_->axis(m);
+    o.R_hub = set_.R_hub;
+    o.hub = hub_;
+    const size_t n = st_.size();
+    o.P.resize(n); o.chord.resize(n); o.c.resize(n); o.blade.resize(n); o.body.resize(n);
+    for(size_t i=0; i<n; ++i)
+    {
+        // as station(): the chord's angle from the rotor plane with the pitch of rigid blades, the chord then in the
+        // plane of n and t
+        const aero_station &s = st_[i];
+        const rigid_body &b = m.body(s.body);
+        const Vec3 z = b.R*s.z0, c = b.R*s.c0;
+        const Vec3 nn = (o.e - o.e.dot(z)*z).normalized();
+        const Vec3 tt = set_.sense*o.e.cross(z).normalized();
+        const double theta = std::atan2(-c.dot(nn), c.dot(tt)) + pitch(s.blade, t);
+        o.P[i] = b.point(s.s);
+        o.chord[i] = std::cos(theta)*tt - std::sin(theta)*nn;
+        o.c[i] = s.chord;
+        o.blade[i] = s.blade;
+        o.body[i] = s.body;
+    }
+    o.tower = set_.tower;
+    if(set_.tower)
+    {
+        const rigid_body &tb = m.body(set_.tower_body);
+        o.tower_base = tb.point(tb_);
+        o.tower_top = tb.point(tt_);
+        o.D_base = set_.D_base;
+        o.D_top = set_.D_top;
+    }
+}
+
 Vec3 rotor_aero::tower_influence(const model &m, const Vec3 &P, const Vec3 &u) const
 {
     if(!set_.tower)

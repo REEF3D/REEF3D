@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
+#include"output_folder.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -37,9 +38,6 @@ fnpf_vel_probe::fnpf_vel_probe(lexer *p, fdm_fnpf *c) : probenum(p->P65)
 	p->Iarray(flag,probenum);
     p->Darray(val,probenum*4);
 	
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_FNPF_ProbePoint",0777);
 	
 	pout = new ofstream[probenum];
 	
@@ -51,6 +49,7 @@ fnpf_vel_probe::fnpf_vel_probe(lexer *p, fdm_fnpf *c) : probenum(p->P65)
 		{
 		sprintf(name,"./REEF3D_FNPF_ProbePoint/REEF3D-FNPF-Vel-Probe-%i.dat",n+1);
 		
+		output_folder_of(name);
 		pout[n].open(name);
         
 

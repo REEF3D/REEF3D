@@ -23,6 +23,7 @@ Author: Hans Bihs
 
 #ifndef SFLOW_TURB_KE_IM1_H_
 #define SFLOW_TURB_KE_IM1_H_
+#include<vector>
 
 #include"sflow_turb_io.h"
 #include"slice4.h"
@@ -48,7 +49,7 @@ public:
     sflow_turb_ke_IM1(lexer*);
 	virtual ~sflow_turb_ke_IM1();
     
-	void start(lexer*, fdm2D*, ghostcell*, sflow_convection*, sflow_diffusion*, solver2D*, ioflow*) override final;
+	void start(lexer*, fdm2D*, ghostcell*, sflow_diffusion*, solver2D*, ioflow*) override final;
 	void ktimesave(lexer*, fdm2D*, ghostcell*) override final;
 	void etimesave(lexer*, fdm2D*, ghostcell*) override final;
     
@@ -67,6 +68,11 @@ private:
     double const ce1,ce2,sigk,sige,ceg;
     
     int gcval_kin, gcval_eps;
+    const double pass1_max = 0.1;   // one pass of the k and eps solves when ce2 dt eps/k stays below this everywhere
+    long npass1 = 0, nsteps = 0;
+    std::vector<double> tk, te;   // transport part of the k and eps rows of the first pass
+    void transport_save(lexer*, fdm2D*, std::vector<double>&);
+    void transport_load(lexer*, fdm2D*, const std::vector<double>&);
     int count;
     double starttime;
     

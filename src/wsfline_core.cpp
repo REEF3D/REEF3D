@@ -24,6 +24,9 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"ghostcell.h"
 #include<iomanip>
+#include<cstdio>
+#include<charconv>
+#include<string>
 
 wsfline_core::wsfline_core(lexer *p, ghostcell *pgc, int nl, int nloc) : nline(nl)
 {
@@ -94,6 +97,29 @@ void wsfline_core::write_rows(lexer *p, ghostcell *pgc, ofstream &wsfout, int pr
 			rowflag[n]=1;
 		}
 
+        // the rows into one buffer, written once: the numbers as snprintf %.*g (the format the stream uses for a
+        // double of precision prec, so the files are byte-identical), one newline per row. Before, std::endl flushed
+        // every row, one write call per point of the line: with the formatting 16 % of a breaking NHFLOW run with 2
+        // layers, which writes a line of 1580 points every 0.025 s
+        std::string out;
+        out.reserve((size_t)sumn*nline*(theory ? 3 : 2)*(prec+12));
+        char buf[64];
+        int last = -1;      // the precision the stream would be left with
+
+        auto num = [&](double v, const char *sep)
+        {
+#if defined(__cpp_lib_to_chars) && !defined(_LIBCPP_VERSION)
+            // libstdc++: std::to_chars, the same characters as printf (the standard says so), faster
+            const std::to_chars_result r = std::to_chars(buf,buf+sizeof(buf),v,std::chars_format::general,prec);
+            out.append(buf,r.ptr);
+#else
+            const int len = snprintf(buf,sizeof(buf),"%.*g",prec,v);
+            out.append(buf,(size_t)MAX(0,MIN(len,(int)sizeof(buf)-1)));
+#endif
+            out.append(sep);
+            last = prec;
+        };
+
         for(int n=0;n<sumn;++n)
         {
 			check=0;
@@ -101,29 +127,52 @@ void wsfline_core::write_rows(lexer *p, ghostcell *pgc, ofstream &wsfout, int pr
 			{
 				if(flag_all[q][n]>0 && loc_all[q][n]<1.0e20)
 				{
-				wsfout<<setprecision(prec)<<coord(loc_all[q][n])<<" \t ";
-				wsfout<<setprecision(prec)<<wsf_all[q][n]<<" \t  ";
+				num(coord(loc_all[q][n])," \t ");
+				num(wsf_all[q][n]," \t  ");
 
 					if(theory)
-					wsfout<<theory(loc_all[q][n])<<" \t  ";
+					num(theory(loc_all[q][n])," \t  ");
 
 				check=1;
 				}
 
 				if((flag_all[q][n]<0 || loc_all[q][n]>=1.0e20) && rowflag[n]==1)
 				{
-					wsfout<<setprecision(5)<<fill;
-					wsfout<<setprecision(5)<<fill;
+					out.append(fill);
+					out.append(fill);
+					last = 5;
 				}
 			}
 
 			if(check==1)
-            wsfout<<endl;
+            out.push_back('\n');
         }
+
+        wsfout.write(out.data(),(std::streamsize)out.size());
+
+        if(last>0)
+        wsfout<<setprecision(last);
     }
 }
 
 void wsfline_core::sort(double *a, double *b, int *c, int left, int right)
+{
+    // the points arrive along the line already in order on one rank (the cells of a row): the quicksort with the last
+    // point as pivot took n^2/2 comparisons there (a 1D line of 1580 points written every 0.025 s: 6.5 % of a 2-layer
+    // NHFLOW run). A strictly increasing range is left as it is, which is what the quicksort does with it
+    bool sorted = true;
+    for(int n=left; n<right; ++n)
+    if(!(a[n]<a[n+1]))
+    {
+    sorted = false;
+    break;
+    }
+
+    if(!sorted)
+    sort_qs(a,b,c,left,right);
+}
+
+void wsfline_core::sort_qs(double *a, double *b, int *c, int left, int right)
 {
   if (left < right)
   {
@@ -155,8 +204,8 @@ void wsfline_core::sort(double *a, double *b, int *c, int left, int right)
       }
     } while (l <= r);
 
-    sort(a,b,c, left, r);
-    sort(a,b,c, l, right);
+    sort_qs(a,b,c, left, r);
+    sort_qs(a,b,c, l, right);
   }
 }
 

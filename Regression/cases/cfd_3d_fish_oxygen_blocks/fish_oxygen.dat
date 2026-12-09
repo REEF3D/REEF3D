@@ -1,0 +1,17 @@
+# the oxygen taken by a few fish [kg/s] (Regression: cfd_3d_fish_oxygen_blocks): x y z m; a fish at all times (before
+# the first "time" line), and a school that swims across the channel: its uptake at 0.0, 0.4 and 0.8 s ("time"
+# blocks), linear in the simulation time between them and held after; the sink times f(t) (factor lines) and, below
+# the concentration 0.35 (crit), in proportion to the concentration
+factor 0.0 0.5
+factor 2.0 2.0
+crit 0.35
+0.60 0.30 0.20 2.0e-7
+time 0.0
+0.70 0.20 0.15 3.0e-7
+0.75 0.25 0.25 1.0e-7
+time 0.4
+0.70 0.45 0.15 3.0e-7
+0.75 0.50 0.25 1.5e-7
+time 0.8
+0.70 0.70 0.15 2.0e-7
+0.75 0.75 0.25 2.0e-7

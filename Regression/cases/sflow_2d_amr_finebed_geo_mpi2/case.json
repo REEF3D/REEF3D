@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_amr_finebed_geo",
+ "np": 2,
+ "control_set": {
+  "M 10": "2"
+ },
+ "description": "sflow_2d_amr_finebed_geo on 2 ranks: every rank builds the samples of the whole domain (the geodat bed of all ranks by MPI_Allreduce); the bed and the lake at rest as on one rank.",
+ "tags": [
+  "2d",
+  "sflow",
+  "amr",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_amr::fbed_geometry on several ranks"
+ ],
+ "architect": "Hans Bihs"
+}

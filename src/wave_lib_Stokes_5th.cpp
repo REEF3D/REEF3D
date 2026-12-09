@@ -956,3 +956,12 @@ void wave_lib_Stokes_5th::wave_comp_update()
     parameters(nullptr,nullptr);
 }
 
+// B 533: mean mass flux of the wave, linear theory with a = H / 2, g a^2 k / (2 sigma)
+bool wave_lib_Stokes_5th::wave_mass_flux(lexer *p, double &Mx, double &My)
+{
+    const double a = 0.5*wH;
+    const double M = wsig>0.0 ? 9.81*a*a*wk/(2.0*wsig) : 0.0;
+    Mx = cosgamma*M;
+    My = singamma*M;
+    return true;
+}

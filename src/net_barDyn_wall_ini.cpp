@@ -27,6 +27,7 @@ Author: Tobias Martin
 #include"fdm.h"
 #include"ghostcell.h"
 
+#include"output_folder.h"
 void net_barDyn::wall_ini(lexer *p, ghostcell *pgc)
 {
     D = p->X322_D[nNet];        // Width of wall
@@ -464,6 +465,8 @@ void net_barDyn::wall_ini(lexer *p, ghostcell *pgc)
                 if (sinker_m < p->W1*PI/4.0*sinker_d*sinker_d*sinker_l) cout<<"Sinker is too light"<<endl;
                
                 mass_knot(i) += sinker_m;
+               
+                sinker_knot(i) = 1.0;    // the knot carries a sinker (its drag in dragForce)
                 
                 weight_knot(i) += p->W1*PI/4.0*sinker_d*sinker_d*sinker_l;
 
@@ -506,6 +509,7 @@ void net_barDyn::wall_ini(lexer *p, ghostcell *pgc)
             sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_%i_Point_Probe_%i.dat",nNet,pp+1);
             
             ofstream header_out;
+            output_folder_of(str);
             if(reefckpt_open(header_out,str,p->I45))   // I 45: continued from the checkpoint
             {
                 header_out<<"Knot point probe located near ("<<ppI.transpose()<<")"<<endl;
@@ -525,6 +529,7 @@ void net_barDyn::wall_ini(lexer *p, ghostcell *pgc)
         sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_Forces_%i.dat",nNet);
         
         ofstream header_out;
+        output_folder_of(str);
         if(reefckpt_open(header_out,str,p->I45))   // I 45: continued from the checkpoint
         {
             header_out<<"time [s] \t Ttop [N] \t Fx [N] \t Fy [N] \t Fz [N]"<<endl;

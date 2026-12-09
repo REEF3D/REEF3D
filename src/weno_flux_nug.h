@@ -25,6 +25,7 @@ Author: Hans Bihs
 
 #include"convection.h"
 #include"weno_nug_func.h"
+#include<vector>
 
 class flux;
 
@@ -45,6 +46,18 @@ public:
 
 private:
     double aij(lexer*, fdm*, field&, int,field&,field&,field&,double*,double*,double*);
+
+    // The face values of the last cells, to take the value at the lower face of a cell from its
+    // neighbour, which computed it as the value at its upper face: in z from the cell before (cz_*),
+    // in y from the line before (cy_*, by k), in x from the plane before (cx_*, by j and k).
+    // *_q: the cell that stored the value (its index IJK), *_v: its face velocity, *_f: the value.
+    // A stored value is taken only if it is of the neighbour and for the same face velocity, so the
+    // result is the one computed here.
+    void cache_reset(lexer*);
+    std::vector<long> cx_q, cy_q;
+    std::vector<double> cx_v, cx_f, cy_v, cy_f;
+    long cz_q;
+    double cz_v, cz_f;
     
 	double fx(lexer*, fdm*, field&, field&, int, double);
 	double fy(lexer*, fdm*, field&, field&, int, double);

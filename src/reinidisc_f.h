@@ -41,9 +41,16 @@ public:
 	void start_box(lexer*, fdm*, ghostcell*, field&, field&, const int*);
 	// the cells of start with ipol 4 that the mask marks; L 0 in the others
 	void start_mask(lexer*, fdm*, ghostcell*, field&, field&, const unsigned char*);
+	// One stage of the reinitialisation (reini_RK3) in one pass over the cells of start with ipol 4,
+	// L not stored: s 0: fo = f0 + dt L(fs),  s 1: fo = 3/4 f0 + 1/4 fs + 1/4 dt L(fs),
+	// s 2: fo = 1/3 f0 + 2/3 fs + 2/3 dt L(fs) (fo may be f0: of f0 only the cell itself is read).
+	// m: the cells the mask marks (F 48), L 0 in the others; nullptr: all.  The values are bitwise
+	// those of start or start_mask followed by the update.
+	void stage(lexer*, fdm*, ghostcell*, field &f0, field &fs, field &fo, field &dt, int s, const unsigned char *m);
 	
 private:
 	void disc(lexer*, fdm*, ghostcell*, field&, field&);
+	double lval(lexer*, fdm*, field&);
 	
 	double xmin,xplus,ymin,yplus,zmin,zplus;
 	double lsv,lsSig;

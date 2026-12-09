@@ -1,0 +1,21 @@
+{
+ "description": "SFLOW explicit hydrostatic (A 210 3, A 220 0) tide over a tidal flat: Riemann edge at x- with a tide of 0.25 m and 600 s, walls elsewhere, the bed rises from 10 m depth to a flat that the tide floods and drains (a third of the cells dry), Manning friction; the CPU run of the device cases *_a270_*.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 800,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "tide",
+  "hydrostatic",
+  "wetdry"
+ ],
+ "covers": [
+  "SFLOW explicit hydrostatic step: an open edge with wetting and drying and friction"
+ ],
+ "files": [
+  "geo.dat"
+ ],
+ "architect": "Hans Bihs"
+}

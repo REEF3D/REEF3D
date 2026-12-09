@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_river_clamped_2d_hs",
+ "ctrl_set": {
+  "A 210": "11"
+ },
+ "ctrl_add": [
+  "N 44 1.0e-14"
+ ],
+ "steps": 150,
+ "description": "sflow_2d_river_clamped_2d_hs with the semi-implicit step A 210 11 (eta system to 1e-14): clamped discharge at x-, clamped level at x+; the CPU run of sflow_2d_si11_river_clamped_a270_3.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "river"
+ ],
+ "covers": [
+  "SFLOW semi-implicit A 210 11: discharge and level boundaries in 2D"
+ ],
+ "architect": "Hans Bihs"
+}

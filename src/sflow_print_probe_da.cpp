@@ -28,15 +28,13 @@ Author: Hans Bihs
 #include<sys/types.h>
 #include"reefckpt.h"
 
+#include"output_folder.h"
 sflow_print_probe_da::sflow_print_probe_da(lexer *p, fdm2D *b, ghostcell *pgc) : probenum(p->P63)
 {
     p->Iarray(iloc,probenum);
 	p->Iarray(jloc,probenum);
 	p->Iarray(flag,probenum);
 	
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_SFLOW_ProbePoint",0777);
 	
 	pout = new ofstream[probenum];
 	
@@ -48,6 +46,7 @@ sflow_print_probe_da::sflow_print_probe_da(lexer *p, fdm2D *b, ghostcell *pgc) :
 		{
 		sprintf(name,"./REEF3D_SFLOW_ProbePoint/REEF3D-SFLOW-Probe-Point-%i.dat",n+1);
 		
+		output_folder_of(name);
 		if(reefckpt_open(pout[n],name,p->I45))   // I 45: continued
 		{
 	    pout[n]<<"Depth Averaged Point Probe ID:  "<<n<<endl<<endl;
@@ -114,6 +113,7 @@ void sflow_print_probe_da::start(lexer *p, fdm2D *b, ghostcell *pgc)
         if(p->mpirank==0)
         {
             sprintf(name,"./REEF3D_SFLOW_ProbePoint/REEF3D-SFLOW-Probe-Point-%i.dat",n+1);
+            output_folder_of(name);
             pout[n].open(name, std::ofstream::out | std::ofstream::app);
             pout[n]<<setprecision(9)<<p->simtime<<" \t "<<uval<<" \t "<<vval<<" \t "<<wval<<" \t "<<pval<<" \t "<<eval<<" \t "<<bval<<endl;
             pout[n].close();

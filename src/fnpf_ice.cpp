@@ -25,10 +25,29 @@ Author: Hans Bihs
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
 #include"ice_contact_nscd.h"
+#include"lagoon_store.h"
+#include<sstream>
 
-fnpf_ice::fnpf_ice(lexer *p, fdm_fnpf *c, ghostcell *pgc) : nfloe(0),nobst(0),etat(p),dtot(p),pcontact(nullptr),comm(pgc->mpi_comm),pgc_(pgc),
-                                                        stage(0),nstage(3),stagewarn(0),printtime(0.0),printcount(0)
+fnpf_ice::fnpf_ice(lexer *p, fdm_fnpf *c, ghostcell *pgc) : nfloe(0),nobst(0),etat(p),dtot(p),cover(p),owr(p),pcontact(nullptr),comm(pgc->mpi_comm),pgc_(pgc),
+                                                        stage(0),nstage(3),stagewarn(0),printtime(0.0),printcount(0),lagwriter(nullptr)
 {
+    // the floes are advanced inside the RK stages of the single-layer model (A 310 3, 4): not with the
+    // theta-Robin step (A 310 5, more FSBC calls per step than stages) nor the two-layer model (A 450, no FSBC)
+    if(p->A310!=3 && p->A310!=4)
+    {
+        if(p->mpirank==0)
+        cout<<"!!! FNPF ice (A 380): only with A 310 3 or 4 (RK3, RK4), not with A 310 "<<p->A310<<" !!!"<<endl;
+        pgc->final(true);
+        exit(1);
+    }
+    if(p->A450>0)
+    {
+        if(p->mpirank==0)
+        cout<<"!!! FNPF ice (A 380): not with the two-layer internal wave model (A 450) !!!"<<endl;
+        pgc->final(true);
+        exit(1);
+    }
+
     rhow  = p->W1;
     g     = fabs(p->W22);
     wd    = p->wd;
@@ -37,6 +56,22 @@ fnpf_ice::fnpf_ice(lexer *p, fdm_fnpf *c, ghostcell *pgc) : nfloe(0),nobst(0),et
     Cd    = MAX(p->A383,0.0);
     nsub  = MAX(p->A386,1);
     is2D  = (p->j_dir==0) ? 1 : 0;
+
+    // wind (A 370, A 371): skin drag of the air on the top surface of the floes (A 413), in the wind
+    // forcing area (A 372); the drag of the water is A 383
+    Cai  = (p->A370>0 && p->A371_u>0.0) ? MAX(p->A413,0.0) : 0.0;
+    rhoa = p->W3;
+    Uwx  = p->A371_u*cos(p->A371_dir*(PI/180.0));
+    Uwy  = is2D ? 0.0 : p->A371_u*sin(p->A371_dir*(PI/180.0));
+    windarea = p->A372;
+    owflag = (p->A414>0) ? 1 : 0;
+    Cw     = MAX(p->A415,0.0);
+    pcap   = MAX(p->A416,0.0);
+    Ce     = MAX(p->A417,0.0);
+    wxs = p->A372_xs;
+    wxe = p->A372_xe;
+    wys = p->A372_ys;
+    wye = p->A372_ye;
     
     // taper width from the global mean cell size, identical on all ranks
     double dxs=0.0, dxn=0.0;
@@ -89,6 +124,8 @@ fnpf_ice::fnpf_ice(lexer *p, fdm_fnpf *c, ghostcell *pgc) : nfloe(0),nobst(0),et
     {
     etat(i,j)=0.0;
     dtot(i,j)=0.0;
+    cover(i,j)=0.0;
+    owr(i,j)=0.0;
     }
     
     read(p,pgc);
@@ -169,6 +206,9 @@ void fnpf_ice::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     pgc->gcsl_start4(p,c->eta, p->j_dir==0 ? 155 : 55);
 
     print_ini(p);
+
+    // a restart (I 45): the outputs continue from the checkpoint, the floes come from it (ckpt_restore)
+    if(p->I45!=1)
     print(p,c,pgc);
 
     if(p->mpirank==0)
@@ -180,6 +220,8 @@ void fnpf_ice::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     else
     cout<<"FNPF ice: time step factor 1/sqrt(1+A381) = "<<dtfac<<" (A 403 < 0)"<<endl;
     cout<<"FNPF ice: footprint edge taper +-"<<taper<<" m"<<endl;
+    if(Cai>0.0)
+    cout<<"FNPF ice: wind drag on the floes, U10 = "<<p->A371_u<<" m/s, C_ai A413 = "<<Cai<<"; wind wave input (A 373 3, 4) on the open water only"<<endl;
     
     if(breakflag&1)
     {
@@ -233,7 +275,13 @@ void fnpf_ice::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 void fnpf_ice::prestep(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 {
     SLICELOOP4
+    {
     etat(i,j) = 0.0;
+    owr(i,j) = 0.0;
+    }
+    
+    for(auto &fl : floe)
+    fl.qo = 0.0;
 
     // spalled rubble: the lid fades out over t_r (A 402), then the chip is removed
     for(auto &fl : floe)
@@ -281,8 +329,20 @@ void fnpf_ice::lid_forcing(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
     if(fl.type==0)
     kinematics(fl);
 
+    // The footprint (coverage, edge taper, surface offset) follows the floes through the RK stages.
+    // Kept at t^n, as before, it lagged behind the stage floe by up to u*dt: the floe sampled the wave
+    // slope with a small phase lag, and the mean of (weight x slope) braked the drift. A single floe in
+    // H/lambda = 0.044 waves lost its Stokes drift within ~20 s at 40 cells per wave length; with the
+    // stage footprint it keeps it, as on the twice finer grid.
+    if(stage>1)
+    footprint(p,c);
+
     // lid pressure into the dynamic FSBC, stage loads on the floes
     stage_forces(p,c,K,eta);
+
+    // the bending moments use the loads of the first stage on the footprint of the first stage
+    if(stage==1 && (breakflag&1))
+    cell1 = cell;
 
     // advance the floes with the same RK stage as the free surface
     if(stage<=nstage)
@@ -291,6 +351,22 @@ void fnpf_ice::lid_forcing(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
 
 void fnpf_ice::poststep(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 {
+    // overwash: the volume that went onto (or came off) the floes leaves (or returns to) the edge cells
+    if(owflag)
+    {
+    SLICELOOP4
+    c->eta(i,j) -= p->dt*owr(i,j);
+    
+    pgc->gcsl_start4(p,c->eta, p->j_dir==0 ? 155 : 55);
+    
+    for(auto &fl : floe)
+    {
+    fl.Vo = MAX(0.0, fl.Vo + p->dt*fl.qo);
+    if(fl.type!=0)
+    fl.Vo = 0.0;
+    }
+    }
+    
     const int checkbreak = (breakflag>0 && p->count%MAX(1,p->A394)==0);
     
     // bending moments from the first RK stage loads (accepted state t^n), before contact moves the floes
@@ -406,4 +482,241 @@ void fnpf_ice::set_state(fnpf_ice_floe &fl, const double *y)
     for(int q=0;q<4;++q) fl.q[q] = y[3+q];
     for(int q=0;q<3;++q) fl.v[q] = y[7+q];
     for(int q=0;q<3;++q) fl.w[q] = y[10+q];
+}
+
+// Checkpoints (P 48, I 45, G 46). The floes are global and the same on all ranks after poststep; rank 0's
+// state goes into the checkpoint as one blob, with what only rank 0 keeps (the time-averaged contact loads
+// for splitting, the warm start and crushing faces of the contact solver) and the random state of the
+// Weibull strengths. The derived quantities (mass, inertia, lid constants) are stored as they are, so a
+// restart continues bit for bit; the per-step quantities (footprint, stage loads) are rebuilt in prestep.
+namespace
+{
+    constexpr double ICE_CKPT_VERSION = 2.0;     // 2: overwash volume per floe (A 414); 1 is read with V_o = 0
+}
+
+void fnpf_ice::ckpt_state(vector<double> &v) const
+{
+    v.clear();
+    v.push_back(ICE_CKPT_VERSION);
+    v.push_back(double(floe.size()));
+    v.push_back(double(nfloe));
+    v.push_back(double(nobst));
+    v.push_back(double(nbreak));
+    v.push_back(Arubble);
+    v.push_back(printtime);
+    v.push_back(double(printcount));
+
+    // the random sequence of the strengths (A 399)
+    ostringstream rs;
+    rs<<rng;
+    const string r = rs.str();
+    v.push_back(double(r.size()));
+    for(char ch : r)
+    v.push_back(double((unsigned char)ch));
+
+    for(const auto &fl : floe)
+    {
+        v.push_back(double(fl.id));
+        v.push_back(double(fl.type));
+        v.push_back(fl.t0);
+        v.push_back(fl.fade);
+        v.push_back(fl.h);
+        v.push_back(fl.rho);
+        v.push_back(fl.area);
+        v.push_back(fl.mass);
+        for(int a=0;a<3;++a)
+        for(int b=0;b<3;++b)
+        v.push_back(fl.Ib[a][b]);
+        v.push_back(fl.rbound);
+        v.push_back(fl.width2D);
+        v.push_back(fl.wmin);
+        v.push_back(fl.sigf);
+        v.push_back(fl.pw);
+        v.push_back(fl.klid);
+        v.push_back(fl.clid);
+        v.push_back(fl.sigmax);
+        for(int q=0;q<3;++q) v.push_back(fl.x[q]);
+        for(int q=0;q<4;++q) v.push_back(fl.q[q]);
+        for(int q=0;q<3;++q) v.push_back(fl.v[q]);
+        for(int q=0;q<3;++q) v.push_back(fl.w[q]);
+        v.push_back(fl.Fc[0]);
+        v.push_back(fl.Fc[1]);
+        v.push_back(double(fl.ncontact));
+        v.push_back(fl.Vo);
+        v.push_back(double(fl.bx.size()));
+        for(double b : fl.bx) v.push_back(b);
+        for(double b : fl.by) v.push_back(b);
+    }
+
+    // rank 0: the averaged contact loads (A 396)
+    v.push_back(double(cforce.size()));
+    for(const auto &kv : cforce)
+    {
+        v.push_back(double(kv.first.first));
+        v.push_back(double(kv.first.second));
+        v.push_back(kv.second.F);
+        v.push_back(kv.second.px);
+        v.push_back(kv.second.py);
+        v.push_back(kv.second.nx);
+        v.push_back(kv.second.ny);
+    }
+
+    // rank 0: the contact solver
+    vector<double> cs;
+    if(pcontact!=nullptr)
+    pcontact->ckpt_state(cs);
+    v.push_back(double(cs.size()));
+    v.insert(v.end(),cs.begin(),cs.end());
+}
+
+bool fnpf_ice::ckpt_restore(lexer *p, const vector<double> &v)
+{
+    size_t pos=0;
+    bool ok=true;
+    auto get = [&]() -> double
+    {
+        if(pos>=v.size())
+        {
+        ok=false;
+        return 0.0;
+        }
+        return v[pos++];
+    };
+
+    const double version = get();
+    if((version!=ICE_CKPT_VERSION && version!=1.0) || !ok)
+    return false;
+
+    const int nf = int(get());
+    const int nfl = int(get());
+    const int nob = int(get());
+    const int nbr = int(get());
+    const double Arub = get();
+    const double ptime = get();
+    const int pcount = int(get());
+
+    const int nr = int(get());
+    string r;
+    for(int n=0; n<nr && ok; ++n)
+    r.push_back(char((unsigned char)int(get())));
+
+    vector<fnpf_ice_floe> fls(MAX(nf,0));
+    for(auto &fl : fls)
+    {
+        fl.id   = int(get());
+        fl.type = int(get());
+        fl.t0   = get();
+        fl.fade = get();
+        fl.h    = get();
+        fl.rho  = get();
+        fl.area = get();
+        fl.mass = get();
+        for(int a=0;a<3;++a)
+        for(int b=0;b<3;++b)
+        fl.Ib[a][b] = get();
+        fl.rbound  = get();
+        fl.width2D = get();
+        fl.wmin    = get();
+        fl.sigf    = get();
+        fl.pw      = get();
+        fl.klid    = get();
+        fl.clid    = get();
+        fl.sigmax  = get();
+        for(int q=0;q<3;++q) fl.x[q] = get();
+        for(int q=0;q<4;++q) fl.q[q] = get();
+        for(int q=0;q<3;++q) fl.v[q] = get();
+        for(int q=0;q<3;++q) fl.w[q] = get();
+        fl.Fc[0] = get();
+        fl.Fc[1] = get();
+        fl.ncontact = int(get());
+        fl.Vo = (version>=2.0) ? get() : 0.0;
+        const int nv = int(get());
+        if(!ok || nv<0 || pos+2*size_t(nv)>v.size())
+        return false;
+        fl.bx.assign(v.begin()+pos, v.begin()+pos+nv); pos+=nv;
+        fl.by.assign(v.begin()+pos, v.begin()+pos+nv); pos+=nv;
+    }
+
+    map<pair<int,int>,cavg> cf;
+    const int ncf = int(get());
+    for(int n=0; n<ncf && ok; ++n)
+    {
+        const int a = int(get());
+        const int b = int(get());
+        cavg ca;
+        ca.F  = get();
+        ca.px = get();
+        ca.py = get();
+        ca.nx = get();
+        ca.ny = get();
+        cf[make_pair(a,b)] = ca;
+    }
+
+    const int ncs = int(get());
+    if(!ok || ncs<0 || pos+size_t(ncs)!=v.size())
+    return false;
+    const vector<double> cs(v.begin()+pos, v.end());
+    if(pcontact!=nullptr && !pcontact->ckpt_restore(cs))
+    return false;
+
+    istringstream rs(r);
+    mt19937 rr;
+    rs>>rr;
+    if(rs.fail())
+    return false;
+
+    floe.swap(fls);
+    nfloe   = nfl;
+    nobst   = nob;
+    nbreak  = nbr;
+    Arubble = Arub;
+    printtime  = ptime;
+    printcount = pcount;
+    rng = rr;
+    cforce.swap(cf);
+    splits.clear();
+    cmap.clear();
+    cell.clear();
+
+    for(auto &fl : floe)
+    kinematics(fl);
+
+    Yn.assign(floe.size(),array<double,NY>{});
+    D1.assign(floe.size(),array<double,NY>{});
+    D2.assign(floe.size(),array<double,NY>{});
+    D3.assign(floe.size(),array<double,NY>{});
+
+    if(p->mpirank==0)
+    cout<<"FNPF ice: "<<nfloe<<" floes from the checkpoint ("<<nbreak<<" breaks so far)"<<endl;
+
+    return true;
+}
+
+void fnpf_ice::flush_outputs()
+{
+    if(logout.is_open())
+    logout.flush();
+    if(obstout.is_open())
+    obstout.flush();
+    if(breakout.is_open())
+    breakout.flush();
+    if(crushout.is_open())
+    crushout.flush();
+}
+
+// equilibrium draft of a floe with its overwash water: (rho_i*h + rho_w*h_o)/rho_w
+double fnpf_ice::draft_eff(const fnpf_ice_floe &fl) const
+{
+    double d = fl.rho*fl.h/rhow;
+    if(owflag && fl.Vo>0.0 && fl.area>0.0)
+    d += fl.Vo/fl.area;
+    return d;
+}
+
+// weight of the current RK stage in the step increment (SSP-RK3: 1/6 1/6 2/3, RK4: 1/6 1/3 1/3 1/6)
+double fnpf_ice::rkweight() const
+{
+    if(nstage==4)
+    return (stage==1 || stage==4) ? 1.0/6.0 : 1.0/3.0;
+    return (stage==3) ? 2.0/3.0 : 1.0/6.0;
 }

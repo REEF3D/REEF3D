@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_net_wall_dyn",
+ "steps": 11,
+ "tags": [
+  "3d",
+  "nhflow",
+  "net",
+  "mpi",
+  "folders"
+ ],
+ "description": "nhflow_3d_net_wall_dyn for 11 steps: NHFLOW dynamic bar net, P 18 0; no empty REEF3D_* folder (patch 0036)",
+ "covers": [
+  "output_folder_of (output_folder.h)"
+ ],
+ "no_empty_folders": true,
+ "folders_present": [
+  "REEF3D_NHFLOW_6DOF_Net",
+  "REEF3D_CFD_6DOF"
+ ]
+}

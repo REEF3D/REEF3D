@@ -41,11 +41,20 @@ void iowave::sirw_ini(lexer *p)
     return;
     
     const double Tr = p->B528>0.0 ? p->B528 : (p->wTp>0.0 ? p->wTp : p->wT);
-    const double h  = p->wd;
+    // depth at the boundary; SFLOW: the wave depth B 94 where given (p->wd is the still water level above the
+    // datum of the bed, the depth only for a bed at 0)
+    const double h  = (p->A10==2 && p->B94==1 && p->B94_wdt>0.0) ? p->B94_wdt : p->wd;
     const double g  = 9.81;
+    
+    // hydrostatic SFLOW: shallow-water dispersion (arc_sirw::swdisp)
+    const bool swd = (p->A10==2 && p->A220==0);
+    sirw_in.swdisp = sirw_out.swdisp = swd;
     
     auto Lof = [&](double f)
     {
+        if(swd)
+        return sqrt(g*h)/f;
+        
         const double w = 2.0*PI*f;
         double k = std::max(w/sqrt(g*h), w*w/g);
         for(int q=0; q<60; ++q)
@@ -69,7 +78,7 @@ void iowave::sirw_ini(lexer *p)
         if((fl<=0.0 || fh<=0.0) && Tr<=0.0)
         {
             if(p->mpirank==0)
-            cout<<"iowave: B "<<(side<0?"98":"99")<<" 8 needs the band (B "<<(side<0?534:535)<<") or the reference period B 528; switched off"<<endl;
+            cout<<"iowave: B "<<(side<0?"98":"99")<<" 8 needs the band (B "<<(side<0?534:535)<<") or the reference period B 528; switched off"<<(p->A10==2 && side<0 ? " (SFLOW: the shallow-water absorption at the inlet runs)" : "")<<endl;
             continue;
         }
         
@@ -84,7 +93,7 @@ void iowave::sirw_ini(lexer *p)
         if(xg<=p->global_xmin || xg>=p->global_xmax)
         {
             if(p->mpirank==0)
-            cout<<"iowave: B "<<(side<0?"98":"99")<<" 8: gauges at "<<xb-side*d<<" / "<<xg<<" m outside the domain; switched off"<<endl;
+            cout<<"iowave: B "<<(side<0?"98":"99")<<" 8: gauges at "<<xb-side*d<<" / "<<xg<<" m outside the domain; switched off"<<(p->A10==2 && side<0 ? " (SFLOW: the shallow-water absorption at the inlet runs)" : "")<<endl;
             continue;
         }
         

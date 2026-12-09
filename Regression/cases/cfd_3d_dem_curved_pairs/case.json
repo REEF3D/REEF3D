@@ -1,0 +1,20 @@
+{
+ "base": "cfd_3d_dem_pile",
+ "np": 2,
+ "steps": 30,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Curved particles on each other from the first step, in the tank of cfd_3d_dem_pile on 2 ranks: a bed of fixed cylinders and ellipsoids across the partition edge with cylinders and ellipsoids lying and rolling on it and on each other. The contact of a curved body with another body is the deepest surface point (found from the deepest node), the nodes of the curved surface make no contacts of their own.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem",
+  "mpi"
+ ],
+ "covers": [
+  "dem_core::narrow: deepest point of a curved body on another body (cylinder-cylinder, cylinder-ellipsoid, ellipsoid-ellipsoid)",
+  "dem_shape::node_contact between two particles",
+  "contact loads on fixed particles (REEF3D-DEM-contact.dat, target 2)"
+ ]
+}

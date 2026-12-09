@@ -71,6 +71,7 @@ public:
     // X 15 11: direct forcing with cell and face fractions, the body in the projection (6DOF_obj_forcing_nhflow.cpp)
     void forcing_kernel_fraction(lexer*, fdm_nhf*, ghostcell*, double*, double*, double*, double*, double*, double*, slice&, int, bool);
     double cellfraction_nhflow(lexer*, fdm_nhf*, slice&, double&, double&, double&);
+    void slip_velocity(lexer*, double*, double*, double*, double, double, double, double&, double&, double&);
     double linkfraction_nhflow(double, double, double, double, double, double);
     double *FNX=nullptr,*FNY=nullptr,*FNZ=nullptr;     // unit normal of the hull at the cells (X 15 11)
     void fraction_ini(lexer*, fdm_nhf*);
@@ -79,6 +80,7 @@ public:
     // X 15 11, loads: sample distance of the pressure, the water layer between hull and sample points (G), the
     // pressure field of the loads if not d->P
     double sample_dist_nhflow(lexer*, slice&, double, double, double, double, double, double);
+    double cell_depth_nhflow(lexer*, fdm_nhf*, slice&, double, double, double, double, double, double, double);
     Eigen::Matrix<double,6,6> Gdf_ = Eigen::Matrix<double,6,6>::Zero();
     bool layer_load_ = false;            // NHF_LOAD_D: loads of the source hull from outside its band, layer in Gdf_
     double *load_P = nullptr;

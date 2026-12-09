@@ -30,6 +30,7 @@ Author: Hans Bihs
 #include"runlog.h"
 #include"reefckpt.h"
 #include"lagoon_store.h"
+#include"output_folder.h"
 
 namespace
 {
@@ -55,6 +56,7 @@ void dem_f::print(lexer *p, ghostcell *pgc)
     // collective: owned particles are gathered on rank 0
     vector<dem_body> all;
     gather_output(pgc,all);
+    print_contact(p,pgc);
 
     if(p->mpirank==0)
     {
@@ -149,6 +151,7 @@ void dem_f::print_vtp(lexer *p, const vector<dem_body> &bodies)
     char name[200];
     snprintf(name,sizeof(name),"./REEF3D_DEM_VTP/REEF3D-DEM-%06i.vtp",printcount);
 
+    output_folder_of(name);  // the folder with the first file
     ofstream out(name);
     if(!out.is_open())
     return;
@@ -252,6 +255,60 @@ void dem_f::print_state(lexer *p, const vector<dem_body> &bodies)
            <<B.cpl.ufl(0)<<" "<<B.cpl.ufl(1)<<" "<<B.cpl.ufl(2);
         if(wlift)
         out<<" "<<B.cpl.Flift(0)<<" "<<B.cpl.Flift(1)<<" "<<B.cpl.Flift(2);
+        out<<"\n";
+    }
+}
+
+// contact loads: force and moment of the particles on each wall plane of dem.txt, on the grid walls
+// (topo and solid in CFD, bed and solid in NHFLOW, one target) and on each fixed particle, as the
+// mean over the last fluid time step (sum of the contact impulses of its DEM steps / dt)
+void dem_f::print_contact(lexer *p, ghostcell *pgc)
+{
+    vector<double> sum(cload);
+    if(sum.empty())
+    return;
+    MPI_Allreduce(MPI_IN_PLACE,sum.data(),int(sum.size()),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+
+    if(p->mpirank!=0)
+    return;
+
+    // a restart (I 45): the file of the checkpoint continues, as the state file
+    const char *name = "./REEF3D_DEM/REEF3D-DEM-contact.dat";
+    ofstream out;
+    bool head = false;
+    if(p->I45==1 || printcount==0)
+    head = reefckpt_open(out,name,p->I45==1 ? 1 : 0);
+    else
+    out.open(name,ios::app);
+    if(!out.is_open())
+    return;
+
+    const int np = core.planes.size();
+    const int nf = fixedid.size();
+
+    if(head)
+    {
+        out<<"# force and moment of the particles on walls and fixed particles, mean over the last fluid time step"<<endl;
+        out<<"# target 0: wall plane of dem.txt (id: number of the wall line, from 1), 1: grid walls (topo, solid, bed; id 0),"<<endl;
+        out<<"# 2: fixed particle (id: particle id; with more than 100 fixed particles only those with a load)"<<endl;
+        out<<"# moment about the origin for target 0 and 1, about the centroid for a fixed particle"<<endl;
+        out<<"# time target id Fx Fy Fz Mx My Mz"<<endl;
+    }
+
+    const double dtinv = p->dt>0.0 ? 1.0/p->dt : 0.0;
+    out<<setprecision(10);
+    for(int s=0; s<np+1+nf; ++s)
+    {
+        const double *v = &sum[6*s];
+        bool load = false;
+        for(int k=0; k<6; ++k)
+        load = load || v[k]!=0.0;
+        if(s>np && nf>100 && !load)
+        continue;
+
+        out<<p->simtime<<" "<<(s<np ? 0 : (s==np ? 1 : 2))<<" "<<(s<np ? s+1 : (s==np ? 0 : fixedid[s-np-1]));
+        for(int k=0; k<6; ++k)
+        out<<" "<<v[k]*dtinv;
         out<<"\n";
     }
 }

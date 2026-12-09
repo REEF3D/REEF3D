@@ -61,6 +61,8 @@ struct dem_material
     double rho = 2650.0;
     double friction = 0.5;
     double restitution = 0.3;
+    double rolling = 0.0;       // rolling friction mu_r: moment up to mu_r r_eff P_n against rolling
+    double twisting = 0.0;      // twisting friction mu_t: moment up to mu_t r_eff P_n about the normal
 };
 
 class dem_shape
@@ -73,14 +75,42 @@ public:
     void build_box(double lx, double ly, double lz);
     void build_cylinder(double r, double length);             // axis along body z
     void build_ellipsoid(double a, double b, double c, int res);
-    bool build_mesh(const string &file, double scale, int res); // ASCII or binary STL
+    // ASCII or binary STL. pad: distance from the surface up to which the level-set grid reaches (the
+    // radius of the largest sphere that can lie on the shape, whose centre is tested); at least 3 cells
+    bool build_mesh(const string &file, double scale, int res, double pad=0.0);
 
     void make_nodes(double spacing);
     void make_quadrature(int n);
 
+    // wet fraction of the quadrature cell with its centre at the height zq, for the water level eta
+    // and the orientation R of the particle: 1 fully below, 0 fully above, linear in between over the
+    // vertical extent of the cell, which is returned in hz
+    double wet_fraction(const dem_mat &R, double zq, double eta, double &hz) const;
+
     // signed distance in body frame (negative inside) and its gradient
     double sdf(const dem_vec &y) const;
+    // the same where only values below cut matter: farther than cut from the box around an STL shape
+    // the distance to that box is returned (not larger than the distance to the shape, not below cut)
+    double sdf_cut(const dem_vec &y, double cut) const;
+    double box_distance(const dem_vec &y) const;
     dem_vec sdf_grad(const dem_vec &y) const;
+
+    // support points of curved and meshed shapes: the points of the surface farthest along the direction
+    // d (body frame), i.e. the deepest points against a plane with the inward normal -d. Returns their
+    // number (0: none, the surface nodes carry the contact) with a feature number for each:
+    // cylinder: the two ends of the generator line (0 if d is along the axis: the rim nodes),
+    // ellipsoid: the analytic point, mesh: the vertex; sphere and box: none
+    int support(const dem_vec &d, dem_vec y[2], int feature[2]) const;
+    static const int support_feature = 1<<24;      // above the node features (node | side<<23)
+
+    // does the surface node q carry a contact with the normal n (body frame) against a plane or a grid
+    // wall? Not where the support point is the exact contact and a node beside it
+    // would act like the corner of a polygon (it takes the load ahead of the rolling point and brakes
+    // the rolling): no node of an ellipsoid; of a cylinder not the nodes of the curved side, and not
+    // those of the two rims while it lies on its side (normal more than 45 deg from the axis).
+    // Between two particles the nodes stay: there they also keep the bodies apart where the support
+    // iteration misses (penetration of a cylinder dropped on a box 0.7 -> 1.3 mm without them).
+    bool node_contact(size_t q, const dem_vec &n, bool plane=false) const;
 
     int type = DEM_SPHERE;
     dem_vec dim = dem_vec::Zero();      // sphere: (r,-,-) box: half extents, cylinder: (r,r,half length), ellipsoid: semi axes
@@ -91,13 +121,34 @@ public:
     double deq = 0.0;                   // volume equivalent diameter
     double sphericity = 1.0;
     dem_vec inertia_unit = dem_vec::Zero();  // principal moments per unit density
+    // STL: rotation from the principal (body) frame to the frame of the file, x_file - centroid = frame x_body.
+    // A particle placed with the rotation R_user has R = R_user frame, so that zero angles show it as in the file
+    dem_mat frame = dem_mat::Identity();
 
     // surface nodes (body frame) used for level-set contacts
     vector<dem_vec> nodes;
+    vector<char> nodeside;              // cylinder: 1 node of the curved side, 2 node of a rim, 0 node of an end face;
+                                        // STL: 0 corner, 3 edge, 4 inside of a flat face
+    // STL: the sharp edges. nodeedge: edge of a node (-1 none). Between two particles the edges are
+    // searched for their deepest point (dem_core::narrow) with the level set sampled at the ends of
+    // edgens intervals (at least 2); the nodes on the edges are for the grid walls
+    vector<int> nodeedge;
+    vector<dem_vec> edgeend;            // two ends per edge (body frame)
+    vector<int> edgenode;               // their nodes (-1: the vertex has no node of its own)
+    vector<int> corners;                // STL: the nodes on corners
+    // STL: flat faces and sharp edges only (the triangles on the two sides of every other edge lie in
+    // one plane), and every vertex on a sharp edge has a node. Then corners and edges carry all contacts
+    // with other particles; a rounded, finely triangulated shape needs its support point
+    bool polyhedron = false;
+    vector<int> edgens;                 // intervals per edge
+    dem_vec bblo = dem_vec::Zero(), bbhi = dem_vec::Zero();   // STL: box around the vertices (body frame)
+    double edgehmax = 0.0;              // STL: longest interval of the sharp edges
 
-    // volume quadrature (body frame) used for buoyancy
+    // volume quadrature (body frame) used for buoyancy: cell centres, weights and the cell size
+    // along the body axes
     vector<dem_vec> qp;
     vector<double> qw;
+    dem_vec qh = dem_vec::Zero();
 
     // surface triangulation (body frame), used for output and meshes
     vector<dem_vec> vert;
@@ -105,9 +156,10 @@ public:
 
 private:
     void mesh_mass_properties(dem_vec &com, dem_mat &J, double &vol);
-    void build_sdf_grid(int res);
+    void build_sdf_grid(int res, double pad=0.0);
     void finish_mesh_shape(bool rotate=true);
     double sdf_grid(const dem_vec &y) const;
+    double ellipsoid_closest(const dem_vec &y, dem_vec &x) const;
     dem_vec sdf_grid_grad(const dem_vec &y) const;
     double mesh_distance(const dem_vec &y, double &winding) const;
     void icosphere(int levels);
@@ -146,6 +198,9 @@ struct dem_cpl
     // lift (E 32, E 33): fluid vorticity at the centroid, fluid velocity at the top and bottom of the
     // particle (along -g), and the lift force of the step (its reaction goes to the fluid)
     dem_vec wfl = dem_vec::Zero(), uT = dem_vec::Zero(), uB = dem_vec::Zero(), Flift = dem_vec::Zero();
+    // fluid acceleration (E 22): (u - v).grad u at the centroid, the part of Du/Dt that the change of the
+    // fluid velocity along the particle path does not contain
+    dem_vec aconv = dem_vec::Zero();
 };
 
 struct dem_body
@@ -218,6 +273,12 @@ struct dem_contact
     double Pp = 0.0;            // split-impulse normal pseudo impulse
     double un0 = 0.0;
     bool speculative = false;
+    bool keep = false;          // not removed by the manifold reduction (support points)
+    int idle = 0;               // sweeps in a row without impulse (solver)
+    // rolling and twisting friction: angular impulse (n,t1,t2) on the relative angular velocity,
+    // bounded by rt P_n about the normal and rr P_n in the tangent plane (rr = mu_r r_eff, rt = mu_t r_eff)
+    dem_vec M = dem_vec::Zero();
+    double rr = 0.0, rt = 0.0, reff = 0.0;
 };
 
 struct dem_plane
@@ -295,14 +356,27 @@ public:
     int manifold = 6;           // max contacts kept per body pair and normal cluster (0: keep all)
     int pseudoiter = 50;        // split-impulse iterations
     double sor = 1.0;           // relaxation factor of the Gauss-Seidel updates
+    int inner = 2;              // passes over the contacts of one body pair within a sweep
+    int idleskip = 8;           // contacts without impulse are visited in every n-th sweep only (0: in all)
 
     // statistics of the last step
+    // restitution in water (E 35): e = e_dry exp(-35/St), St = m* u_n/(6 pi mu r*^2) with the reduced
+    // mass (added mass coefficient wetrest_ca) and reduced radius of the pair and the fluid at the
+    // particles (dem_cpl::rhof, nuf, fluidcount); for a sphere on a wall St = (rho_p + C_a rho_f) d u_n/(9 mu)
+    bool wetrest = false;
+    double wetrest_ca = 0.5;
+    double wet_restitution(const dem_contact &C, double un) const;
+    double dtstep = 0.0, marginstep = 0.0;   // time step and contact margin of the current step (manifold reduction)
+    int broadphase = 1;            // 0: all pairs are tested (reference for the test of the broad phase)
     int ncontacts = 0;
     int iterations = 0;
     double residual = 0.0;
     double maxpen = 0.0;
 
     vector<dem_contact> contacts;
+    vector<double> edgephi,nodephi;     // work: level set along an edge and at the nodes (narrow phase)
+    vector<dem_vec> nodey;              // work: nodes in the frame of the other body
+    vector<char> nodeyset;
 
     // helpers for wall/other contact generators
     dem_vec node_world(const dem_body &B, const dem_vec &y) const {return B.x + B.R*y;}
@@ -318,15 +392,56 @@ private:
     void integrate(double dt);
     dem_vec gyro_free(const dem_body &B, double dt) const;
 
-    void apply(int c, const dem_vec &Pw);
+    // relative velocity at a contact and an impulse on its bodies: the inner loop of the solver sweeps
+    inline void apply(int c, const dem_vec &Pw)
+    {
+        dem_contact &C = contacts[c];
+        dem_body &A = bodies[C.a];
+        A.v += A.invm.cwiseProduct(Pw);
+        A.w += A.invI*(C.ra.cross(Pw));
+
+        if(C.b>=0)
+        {
+            dem_body &B = bodies[C.b];
+            B.v -= B.invm.cwiseProduct(Pw);
+            B.w -= B.invI*(C.rb.cross(Pw));
+        }
+    }
+    // angular impulse Mw on a, -Mw on b (rolling and twisting friction)
+    inline void apply_moment(const dem_contact &C, const dem_vec &Mw)
+    {
+        dem_body &A = bodies[C.a];
+        A.w += A.invI*Mw;
+        if(C.b>=0)
+        {
+            dem_body &B = bodies[C.b];
+            B.w -= B.invI*Mw;
+        }
+    }
+    double sweep_rolling(dem_contact &C);
     void apply_pseudo(int c, double Pn);
-    double sweep(const vector<int> &idx, bool reverse);
+    double sweep(const vector<int> &idx, bool reverse, bool full=true);
     double sweep_pseudo(const vector<int> &idx, bool reverse);
-    dem_vec relvel(const dem_contact &C) const;
+    inline dem_vec relvel(const dem_contact &C) const
+    {
+        const dem_body &A = bodies[C.a];
+        dem_vec u = A.v + A.w.cross(C.ra);
+
+        if(C.b>=0)
+        {
+            const dem_body &B = bodies[C.b];
+            u -= B.v + B.w.cross(C.rb);
+        }
+        else
+        u -= C.vwall;
+
+        return u;
+    }
 
     const dem_hooks *hk = nullptr;
     unordered_map<uint64_t,dem_vec> cacheP;     // world impulse of last step
     unordered_map<uint64_t,double> cacheU;      // approach velocity of speculative contacts
+    unordered_map<uint64_t,dem_vec> cacheM;     // world angular impulse of last step (rolling, twisting)
 };
 
 #endif

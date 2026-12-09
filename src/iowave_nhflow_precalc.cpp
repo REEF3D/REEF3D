@@ -39,9 +39,16 @@ void iowave::wavegen_precalc_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // tidal / current background (B 510-514)
     nhflow_bg_update(p,d,pgc);
     
+    // the semi-implicit step on one grid (A 534 1, no mesh refinement or blocks) with B 95: the relaxation targets come
+    // from wavegen_stage_nhflow at t^{n+1} in the step (rz_targets, or relax at its end) before anything reads them, so
+    // those of t^n are not computed here (1.5 % of a 1D run with 2 layers). The arrays then hold the targets of t^n from
+    // the step before, the same numbers. Not before the first step (nhf_stage_done): the initialisation (and a restart)
+    // relaxes the fields with the targets of this call
+    const bool si_stage = nhf_stage_done && p->A534==1 && p->G1==0 && p->geo_mb==0 && p->B95!=0.0 && p->B98==2;
+
     if(p->B89==0)
     {
-        if(p->B98==2)
+        if(p->B98==2 && !si_stage)
         nhflow_precalc_relax(p,d,pgc);
                 
         if(p->B98==3 || p->B98==4)
@@ -50,7 +57,18 @@ void iowave::wavegen_precalc_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     if(p->B89==1)
     {
-        if(p->B98==2)
+        // waves on the background (B 530): the spatial parts again with the k of this step, every
+        // B 530 N steps (when nhflow_wave_background sets a new target), at the current levels of the cells
+        if(p->B530>0 && p->count>0 && p->count%(p->B530_N>1 ? p->B530_N : 1)==0)
+        {
+            if(p->B98==2)
+            nhflow_wavegen_precalc_decomp_space(p,pgc);
+            
+            if(p->B98==3 || p->B98==4)
+            nhflow_wavegen_precalc_decomp_space_dirichlet(p,pgc);
+        }
+        
+        if(p->B98==2 && !si_stage)
         {
         nhflow_wavegen_precalc_decomp_time(p,pgc);
         nhflow_wavegen_precalc_decomp_relax(p,d,pgc);

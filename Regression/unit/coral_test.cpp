@@ -19,8 +19,10 @@
 #include"coral/core/coral_timeint.h"
 #include"coral/core/coral_gravity.h"
 #include"coral/structure/coral_spring.h"
+#include"coral/core/coral_force.h"
 #include"coral/structure/coral_linear6.h"
 #include<iostream>
+#include<sstream>
 #include<string>
 #include<cstring>
 #include<cstdio>
@@ -468,6 +470,76 @@ static void test_tether()
     check(dE < 1.0e-3*mass*g, fmt("energy through slack and taut phases: error %.1e J", dE));
 }
 
+static void test_rope_break()
+{
+    std::cout<<"mooring ropes (tension-only springs with slack, break tension)"<<std::endl;
+    // a boat on four ropes with 0.3 m slack: two to the pontoon (+x), two to piles (-x); pushed along +x by F and damped,
+    // it settles where the two pile ropes carry F: 2 k (L - L0) cos(a) = F
+    {
+        model m;
+        m.add_body(make_body(1.0e4, Vec3(1e4, 1e4, 1e4), Vec3::Zero()));
+        const double k = 2.0e4, slack = 0.3, F = 6.0e3;
+        std::vector<spring_damper*> sp;
+        const double ys[2] = {1.0, -1.0};
+        for(double y : ys)
+        {
+            const Vec3 pa(5.0, y, 0.0), pg(8.0, 2.0*y, 0.0), qa(-5.0, y, 0.0), qg(-9.0, 2.0*y, 0.0);
+            sp.push_back(&static_cast<spring_damper&>(m.add_load(std::make_unique<spring_damper>(m, 0, pa, -1, pg, k, 0.0, (pg - pa).norm() + slack, 0.0, true))));
+            sp.push_back(&static_cast<spring_damper&>(m.add_load(std::make_unique<spring_damper>(m, 0, qa, -1, qg, k, 0.0, (qg - qa).norm() + slack, 0.0, true))));
+        }
+        Mat6 C = Mat6::Identity()*4.0e4; C(3,3) = C(4,4) = C(5,5) = 4.0e5;
+        m.add_load(std::make_unique<linear6>(m, 0, Vec3::Zero(), Mat6::Zero(), C));
+        double Tslack = 0.0;
+        for(auto *q : sp) Tslack = std::max(Tslack, q->tension(m));
+        m.add_load(std::make_unique<point_force>(m, 0, Vec3::Zero(), Vec3(F, 0.0, 0.0), Vec3::Zero()));
+        timeint ti;
+        run(m, ti, 0.0, 60.0, 0.01);
+        const double x = m.bodies[0].x(0);
+        // the analytic equilibrium of the pile ropes: from (x - 5, +-1) to (-9, +-2), length L(x), cos a = (x + 4)/L
+        auto Fx = [&](double xx){const double L = std::hypot(xx + 4.0, 1.0); const double L0 = std::hypot(4.0, 1.0) + slack;
+                                  return L > L0 ? 2.0*k*(L - L0)*(xx + 4.0)/L : 0.0;};
+        double lo = 0.0, hi = 2.0;
+        for(int i = 0; i < 100; ++i) {const double mid = 0.5*(lo + hi); (Fx(mid) < F ? lo : hi) = mid;}
+        const double bow = sp[0]->tension(m) + sp[2]->tension(m);
+        check(Tslack == 0.0 && std::fabs(x - lo) < 1e-4 && bow == 0.0,
+              fmt("at rest all four ropes slack (%.1f N); pushed by %.0f N it settles at x %.4f m", Tslack, F, x)
+              + fmt(" (the pile ropes: %.4f m), the pontoon ropes slack", lo));
+    }
+    // a body dropped onto a rope that breaks at 40 N (the drop would pull it to 59 N): it lets go once, at the first time the tension reaches it, and the body
+    // falls freely from then on
+    {
+        model m;
+        const double mass = 1.0, k = 400.0, L0 = 1.0, Tb = 40.0;
+        m.add_body(make_body(mass, Vec3(0.01,0.01,0.01), Vec3(0,0,-0.7)));
+        m.add_load(std::make_unique<gravity_load>());
+        spring_damper &sp = static_cast<spring_damper&>(m.add_load(std::make_unique<spring_damper>(m, -1, Vec3::Zero(), 0, Vec3(0,0,-0.7), k, 0.0, L0, 0.0, true)));
+        sp.set_break_tension(Tb);
+        m.add_constraint(std::make_unique<joint>(m, joint_type::prismatic, -1, 0, Vec3(0,0,-0.7), Vec3::UnitZ()));
+        std::ostringstream msg;     // the message of the break goes to the model's stream (REEF3D: rank 0's only)
+        m.msg = &msg;
+        timeint ti;
+        double Tmax = 0.0, t_first = -1.0, vz_b = 0.0;
+        int breaks = 0;
+        bool was = false;
+        run(m, ti, 0.0, 1.5, 1.0e-4, [&](double t){
+            Tmax = std::max(Tmax, sp.tension(m));
+            if(sp.broken() && !was) {++breaks; t_first = t; vz_b = m.bodies[0].v(2);}
+            was = sp.broken();});
+        // free fall after the break: v = v_b - g (t - t_b)
+        const double vex = vz_b - 9.81*(1.5 - t_first);
+        std::vector<double> st; sp.save_state(st);
+        spring_damper sp2(m, -1, Vec3::Zero(), 0, m.bodies[0].x, k, 0.0, L0, 0.0, true);
+        size_t kk = 0;
+        const bool ok = sp2.load_state(st, kk) && sp2.broken() && sp2.time_broken() == sp.time_broken();
+        std::vector<std::string> cn; sp.channel_names(cn);
+        const std::string ms = msg.str();
+        const bool one_msg = ms.find("spring spring broke at") != std::string::npos && ms.find("broke") == ms.rfind("broke");
+        check(breaks == 1 && Tmax < Tb + 2.0 && sp.tension(m) == 0.0 && std::fabs(m.bodies[0].v(2) - vex) < 5e-3 && ok && cn.back() == "spring_broken",
+              fmt("a rope with break tension %.0f N lets go once at t %.4f s (largest tension %.1f N), then the body falls freely", Tb, t_first, Tmax)
+              + fmt(" (v %.4f m/s, %.4f expected); the break kept through a checkpoint; one message, on the model's stream", m.bodies[0].v(2), vex));
+    }
+}
+
 static void test_newton_reuse()
 {
     std::cout<<"modified Newton"<<std::endl;
@@ -499,6 +571,7 @@ int main()
     test_heavy_top();
     test_cylindrical_planar();
     test_tether();
+    test_rope_break();
     test_newton_reuse();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;

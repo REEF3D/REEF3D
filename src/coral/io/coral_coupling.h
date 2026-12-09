@@ -29,6 +29,13 @@ Architect: Hans Bihs
 // without the fluid: a different PTO, controller or structure on the same fluid input (one-way coupling;
 // for two-way bodies the replay only repeats the recorded run).
 //
+// A step that fails (Newton does not converge in it nor in sub-steps down to h/64, each level from the state of
+// its start) stops the run after a message in the log: Newton's attempts (increments, thresholds, the degree of
+// freedom of a non-finite residual), the state, every load by itself, the fluid samples with the added mass and
+// the eigenvalues of the mass matrix with it. A fluid sample that is not finite or jumps by more than 100 times
+// the body's weight (or its last committed load), and an added mass that leaves the mass matrix not positive
+// definite, give a warning at once.
+//
 // Positions passed in and out are in the frame of the fluid solver (CORAL's frame plus fluid_coupling
 // origin); loads, velocities and rotations are the same in both frames.
 
@@ -83,11 +90,12 @@ namespace coral
         // in the fluid frame; inside 0/1)
         bool has_kinematics() const {return c_.fluid_kin != nullptr;}
         // the mooring lines take the bed of the resolved fluid (bathymetry fluid): the samples carry it
-        bool wants_bed() const {return c_.fluid_bed;}
+        bool wants_bed() const {return c_.fluid_bed || c_.sample_bed;}
         void kinematics_points(std::vector<Vec3> &pts) const;
-        // bed: z of the bed under the points (fluid frame; empty: none)
+        // bed: z of the bed under the points (fluid frame; empty: none); phi: the velocity potential of the fluid at
+        // the points (empty: none), for the dynamic pressure
         void kinematics(double t, const std::vector<Vec3> &u, const std::vector<double> &eta, const std::vector<int> &in,
-                        const std::vector<double> &bed={});
+                        const std::vector<double> &bed={}, const std::vector<double> &phi={});
 
         double time() const {return t_;}
         long steps() const {return nstep_;}
@@ -101,6 +109,8 @@ namespace coral
         bool load_state(const std::vector<double>&);
         // the time series and the journal on disk (a checkpoint, the stop of a rebalance)
         void flush();
+        // called after every CORAL step with the time reached (e.g. the bodies to the LAGOON store, coral_reef3d)
+        std::function<void(double)> after_step;
 
         // replays the journal file on the case, output to dir; returns the number of events; after(t) is called
         // after every CORAL step of the replay with the time reached (e.g. the VTP of the structure)
@@ -109,6 +119,11 @@ namespace coral
 
     private:
         void advance_to(double t1);
+        // a failed step from t (h, k of n): what Newton saw, the state, the loads and the fluid samples
+        void diagnose(double t, double h, int k, int n, double t1, const std::string &why_h, const std::string &why_sub);
+        // a fluid sample: non-finite, a jump of more than 100 times the scale, or a mass matrix with the added
+        // mass that is not positive definite -> a warning at once (at most 20)
+        void check_sample(double t, const VecX &f, const MatX &A, bool provisional);
         int fluid_index(int n) const;
         int member_index(int n) const;
         void jrec(int tag, const std::vector<double> &v);
@@ -118,6 +133,8 @@ namespace coral
         bool out_on_;
         std::unique_ptr<timeint> ti_;
         std::unique_ptr<time_series> out_;
+        std::unique_ptr<channel_statistics> stats_;
+        double out_t0_ = -1.0e300;      // the start of the output (in the time of the fluid)
         body_track track_;
         double t_ = 0.0, next_out_ = 0.0;
         long nstep_ = 0;
@@ -130,6 +147,8 @@ namespace coral
         std::vector<VecX> F_ref_;
         std::ofstream jout_;
         bool restart_ = false;
+        VecX f_checked_;                // the last committed fluid sample (check_sample)
+        int sample_warnings_ = 0;
     };
 }
 

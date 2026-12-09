@@ -1,0 +1,280 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"sflow_device.h"
+#include"sflow_device_si_kernels.h"
+#include"lexer.h"
+#include"fdm2D.h"
+#include<cmath>
+#include<cstdlib>
+#include<vector>
+
+//  The explicit step (A 210 2/3) with the non-hydrostatic pressure A 220 2/3 on the device: the projection of
+//  sflow_pjm_quad after each stage (Uest, the bed acceleration phi, the pressure P = p/W 1 of the rows divided by the
+//  water depth: symmetric on a uniform grid, solved by the conjugate gradients of the semi-implicit step with its
+//  multigrid), the vertical momentum WH with its HLL flux (A 214 1), the dispersion term of A 220 3 (A 224).
+
+//  the set-up: the walls of the cells as the CPU step holds them, the cell a solid copies its wet flag from, the
+//  distances of the cell centres, the levels of the solver
+void sflow_device::ex_ini(lexer *p,fdm2D *b)
+{
+    const int mg=increment::marge;
+
+    P.nh=p->A220;
+    P.dw=(p->A221==2 && p->geo_curv==0) ? 1 : 0;
+    P.adisp=(p->A220==3) ? std::max(p->A224,1.0) : 1.0;
+    P.bdisp=(P.adisp - 1.0)/3.0;
+    P.cwn=1.5/P.adisp;
+    P.nb=snb;
+
+    for(int n=0;n<ni;++n) set(SIA_DPX,n,p->DXP[std::min(std::max(n-3,-3),nx+2)+mg]);
+    for(int n=0;n<nj;++n) set(SIA_DPY,n,p->DYP[std::min(std::max(n-3,-3),ny+2)+mg]);
+
+    //  the walls (sflow_pressure_nh::poisson, sflow_pjm_quad::upgrad): 1 x+ closed, 2 x- closed, 4 x+ in- or outflow,
+    //  8 x- in- or outflow, 16 y+ outside the fluid, 32 y- outside
+    unsigned char *xw=(unsigned char*)(base+off[XNA_XW]);
+    for(long q=0;q<N;++q)
+    {
+        xw[q]=0;
+        const int i=int(q/nj)-3, j=int(q%nj)-3;
+
+        if(i<0 || i>=nx || j<0 || j>=ny)
+        continue;
+
+        const long e=q+nj, w=q-nj;
+        if(p->flagslice4[e]<0) xw[q]|=(p->IOSL[e]==0) ? 1 : 4;
+        if(p->flagslice4[w]<0) xw[q]|=(p->IOSL[w]==0) ? 2 : 8;
+        if(p->flagslice4[q+1]<0) xw[q]|=16;
+        if(p->flagslice4[q-1]<0) xw[q]|=32;
+    }
+
+    //  the cell a solid inside the grid copies its wet flag from (gcsl_start4Vint: the cell of the last entry of the
+    //  boundary list, then the corners: a cell with a solid in x and in y gives its flag to the diagonal solid)
+    std::vector<double> gs((size_t)N,-1.0);
+    for(int n=0;n<p->gcbsl4_count;++n)
+    {
+        const int i=p->gcbsl4[n][0], j=p->gcbsl4[n][1], cs=p->gcbsl4[n][3];
+        const int di=(cs==1) ? -1 : (cs==4 ? 1 : 0), dj=(cs==3) ? -1 : (cs==2 ? 1 : 0);
+        const int d=p->gcbsl4[n][2];
+        const int gd=(d>0 && d<3) ? d : 3;
+        const long q=(long)(i+3)*nj + j+3;
+
+        for(int k=1;k<=gd;++k)
+        {
+            const int a=i+k*di, c=j+k*dj;
+            if(a>=0 && a<nx && c>=0 && c<ny)
+            gs[(size_t)((long)(a+3)*nj + c+3)]=(double)q;
+        }
+    }
+    for(int i=0;i<nx;++i)
+    for(int j=0;j<ny;++j)
+    {
+        const long q=(long)(i+3)*nj + j+3;
+        const int *f=p->flagslice4;
+
+        if(f[q]<=0)
+        continue;
+
+        const bool xm=f[q-nj]<0, xp=f[q+nj]<0, ym=f[q-1]<0, yp=f[q+1]<0;
+
+        if(!xm && !xp)
+        continue;
+
+        if(xm && ym && f[q-nj-1]<0) gs[(size_t)(q-nj-1)]=(double)q;
+        if(xm && yp && f[q-nj+1]<0) gs[(size_t)(q-nj+1)]=(double)q;
+        if(xp && ym && f[q+nj-1]<0) gs[(size_t)(q+nj-1)]=(double)q;
+        if(xp && yp && f[q+nj+1]<0) gs[(size_t)(q+nj+1)]=(double)q;
+    }
+    for(long q=0;q<N;++q)
+    {
+        const int i=int(q/nj)-3, j=int(q%nj)-3;
+        set(XNA_GS,q,(i>=0 && i<nx && j>=0 && j<ny) ? gs[(size_t)q] : -1.0);
+    }
+
+    for(long q=0;q<N;++q)
+    {
+        set(NHA_P,q,0.0);
+        set(NHA_PHI,q,0.0);
+        set(XNA_FDX,q,0.0);
+        set(XNA_FDY,q,0.0);
+    }
+
+    //  the relative tolerance of the pressure, as the semi-implicit step (sflow_device_si.cpp)
+    xtol=(bits==32) ? 1.0e-5 : 1.0e-12;
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_XTOL"))
+    xtol=atof(e);
+}
+
+//  the state of the CPU: WH, W, the pressure
+void sflow_device::ex_push(lexer *p,fdm2D *b)
+{
+    for(long q=0;q<N;++q)
+    {
+        set(NHA_WH,q,b->WH.V[q]);
+        set(XNA_W,q,b->W.V[q]);
+        set(NHA_P,q,b->press.V[q]/p->W1);
+    }
+}
+
+//  a field outside the fluid as the CPU fills it with a Neumann condition (gcsl_start4, labels 4: the cell next to
+//  it; the corners of dgcslpol4)
+void sflow_device::ex_neu(int a)
+{
+    {const int x[1]={a}; launch(XK_HX,x,1,ny,6);}
+    {const int x[1]={a}; launch(XK_HY,x,1,6,nx);}
+
+    if(ngl+ndg==0)
+    return;
+
+    if(gpar)
+    {const int x[2]={SIA_GX,a}; launch(XK_SNEU,x,2,ngx,1);}
+    else
+    {const int x[2]={SIA_GL,a}; launch(XK_SNEU1,x,2,1,1);}
+}
+
+//  the ghost cells of W, WH of the state lv: solids, the closed edges of the grid
+void sflow_device::ex_wghost(int lv)
+{
+    const int E=SFA_ETA0+lv, L=SFA_EL0+lv, WH=ex_wh(lv);
+
+    {const int a[5]={XNA_W,WH,E,L,SFA_DEP}; launch(XK_WHX,a,5,ny,6);}
+    {const int a[5]={XNA_W,WH,E,L,SFA_DEP}; launch(XK_WHY,a,5,6,nx);}
+
+    if(ngl==0)
+    return;
+
+    if(gpar)
+    {const int a[6]={SIA_GX,XNA_W,WH,E,L,SFA_DEP}; launch(XK_WGHOST,a,6,ngx,1);}
+    else
+    {const int a[6]={SIA_GL,XNA_W,WH,E,L,SFA_DEP}; launch(XK_WGHOST1,a,6,1,1);}
+}
+
+//  the start of a stage (state in): Un, Vn, the non-hydrostatic cells, the flux of WH, the dispersion term
+void sflow_device::ex_pre(int in)
+{
+    const int W=SFA_WET0+wc;
+    const int E=SFA_ETA0+in, L=SFA_EL0+in;
+
+    {const int a[11]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_FL,XNA_UN,XNA_VN,XNA_UN};
+     launch(XK_BEGIN,a,10,ny,nx);}
+
+    {const int a[11]={E,L,SFA_U,ex_wh(in),SFA_DEP,W,SFA_CX,SFA_FL,XNA_FWX,shp()}; launch(XK_WXFACE,a,10,ny,nx+1);}
+    {const int a[11]={E,L,SFA_V,ex_wh(in),SFA_DEP,W,SFA_CY,SFA_FL,XNA_FWY,shp()}; launch(XK_WYFACE,a,10,ny+1,nx);}
+
+    if(P.bdisp>0.0)
+    {
+        {const int a[14]={E,L,SFA_DEP,W,SFA_FL,XNA_GS,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,XNA_ACT};
+         launch(XK_ACT,a,11,ny,nx);}
+        {const int a[9]={E,L,W,SFA_FL,SIA_DPX,SIA_DPY,XNA_GX,XNA_GY,shp()}; launch(XK_GRAD,a,9,ny,nx);}
+        ex_neu(XNA_GX);
+        ex_neu(XNA_GY);
+        {const int a[14]={E,L,SFA_DEP,W,SFA_FL,XNA_ACT,XNA_XW,XNA_GX,XNA_GY,SIA_DPX,SIA_DPY,XNA_LD};
+         launch(XK_LD,a,12,ny,nx);}
+        ex_neu(XNA_LD);
+        {const int a[9]={XNA_LD,W,SFA_FL,XNA_ACT,SIA_DPX,SIA_DPY,XNA_FDX,XNA_FDY}; launch(XK_DISP,a,8,ny,nx);}
+    }
+}
+
+//  after the momenta of the stage (state in, output out, the wet flags after the stage Wn): WH, the ghost cells, the
+//  projection, the velocities, the numerical beach, the ghost cells again
+void sflow_device::ex_post(int in,int out)
+{
+    const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
+    const int E=SFA_ETA0+out, L=SFA_EL0+out, UH=SFA_UH0+out, VH=SFA_VH0+out, WH=ex_wh(out);
+
+    {const int a[16]={E,L,NHA_WH,ex_wh(in),WH,XNA_W,SFA_DEP,W,Wn,XNA_FWX,XNA_FWY,SFA_RDX,SFA_RDY,SFA_FL,xdf ? SIA_UHD : SFA_DEP};
+     launch(XK_WMOM,a,15,ny,nx);}
+
+    solid_ghosts_e(out);
+    ex_wghost(out);
+    edges(out,2);
+
+    //  the non-hydrostatic cells after the stage, Uest, phi
+    {const int a[14]={E,L,SFA_DEP,Wn,SFA_FL,XNA_GS,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,XNA_ACT}; launch(XK_ACT,a,11,ny,nx);}
+    {const int a[16]={XNA_ACT,UH,VH,SFA_U,SFA_V,E,L,SFA_DEP,Wn,SFA_FL,NHA_P,SIA_DPX,SIA_DPY,XNA_UE,XNA_VE};
+     launch(XK_QUAD,a,15,ny,nx);}
+    {const int a[16]={XNA_ACT,XNA_UE,XNA_VE,XNA_UN,XNA_VN,SFA_DEP,Wn,SFA_FL,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,NHA_PHI};
+     launch(XK_PHI,a,13,ny,nx);}
+
+    //  the rows, the operators of the levels, the residual of the pressure of before
+    {const int a[20]={XNA_ACT,SFA_U,SFA_V,XNA_W,E,L,SFA_DEP,Wn,SFA_FL,XNA_XW,NHA_PHI,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,
+                      SIA_AXS,SIA_AYS,SIA_RR,XNA_RB};
+     launch(XK_ROWS,a,19,ny,nx);}
+    si_level(0);
+    {const int a[4]={SIA_AXS,SIA_AYS,SIA_RR,SIA_DG}; launch(SIK_DIAG,a,4,ny,nx);}
+    for(int l=1;l<(int)slx.size();++l)
+    {
+        si_level(l);
+        P.j2=sly[l-1] + (l==1 ? 6 : 2);
+        P.g2=(l==1) ? 3 : 1;
+        const int c[7]={si_la(l-1,0),si_la(l-1,1),si_la(l-1,2),si_la(l,0),si_la(l,1),si_la(l,2),si_la(l,3)};
+        launch(SIK_COARSEN,c,7,sly[l],slx[l]);
+    }
+    si_level(0);
+    {const int a[8]={NHA_P,XNA_RB,SIA_AXS,SIA_AYS,SIA_DG,SIA_R,SIA_D,SFA_FL}; launch(XK_RES,a,8,ny,nx);}
+
+    //  the conjugate gradients of the semi-implicit step, with the tolerance of the projection
+    {
+        const double s=stol;
+        stol=xtol;
+        double rr0=-1.0;
+        const int i0=siter;
+        if(!si_cg(rr0) && fail.empty())
+        fail="the pressure of the explicit step did not converge";
+        xit=siter-i0;
+        siter=i0;
+        stol=s;
+    }
+
+    {const int a[5]={SIA_D,XNA_ACT,SFA_FL,SIA_NB,NHA_P}; launch(XK_PUPD,a,5,ny,nx);}
+    ex_neu(NHA_P);
+
+    {const int a[16]={XNA_ACT,NHA_P,NHA_PHI,E,L,SFA_DEP,Wn,SFA_FL,SIA_DPX,SIA_DPY,UH,VH,WH}; launch(XK_CORR,a,13,ny,nx);}
+    {const int a[16]={E,L,SFA_DEP,Wn,SFA_FL,SIA_NB,UH,VH,WH,SFA_U,SFA_V,XNA_W}; launch(XK_VEL,a,12,ny,nx);}
+
+    if(beach)
+    {
+        {const int a[9]={SIA_NB,UH,VH,SFA_U,SFA_V,E,L,SFA_DEP,Wn}; launch(SFK_RLXM,a,9,ny,nx);}
+        {const int a[3]={SFA_FL,SIA_NB,NHA_P}; launch(XK_PRELAX,a,3,ny,nx);}
+    }
+
+    solid_ghosts_e(out);
+    ex_wghost(out);
+}
+
+//  the end of the step: a cell that dried has no vertical momentum
+void sflow_device::ex_end()
+{
+    const int Wn=SFA_WET0+1-wc;
+    {const int a[4]={NHA_WH,XNA_W,Wn,SFA_FL}; launch(XK_DRYW,a,4,ny,nx);}
+}
+
+//  the time step of the dispersion term of A 220 3: 1/max (1/dx^2 + 1/dy^2) sqrt(g B h^3) of the wet cells, times 1.2
+double sflow_device::ex_dtd()
+{
+    double m=0.0;
+    const long nr=(long)nx*nb;
+    for(long r=0;r<nr;++r)
+    m=std::max(m,get(XNA_RD,r));
+
+    return m>0.0 ? 1.2/m : 1.0e20;
+}

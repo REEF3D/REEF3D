@@ -23,6 +23,7 @@ Author: Hans Bihs
 #ifndef SFLOW_VTP_FSF_H_
 #define SFLOW_VTP_FSF_H_
 
+#include<string>
 #include"increment.h"
 #include"vtp3D.h"
 #include<functional>
@@ -71,6 +72,8 @@ private:
     char name[200];
     int n,iin,offset[200];
     float ffn;
+    std::string conn_cache;     // connectivity of the piece and its offsets (print2D)
+    long conn_key[6] = {0,0,0,0,0,0};
 
     sflow_print_wsf *pwsf;
     sflow_print_wsf_theory *pwsf_theory;

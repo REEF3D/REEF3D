@@ -59,6 +59,7 @@ public:
 
 private:
     void sort(double*, double*, int*, int, int);
+    void sort_qs(double*, double*, int*, int, int);
     void remove_multientry(lexer*, double*, double*, int*, int&);
 
     double **loc_all, **wsf_all;

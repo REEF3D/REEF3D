@@ -32,6 +32,12 @@ Architect: Hans Bihs
 //   surface of the resolved fluid (FNPF, NHFLOW), sampled at their points at every fluid time level
 //   (after the fluid step, or at its first stage with two-way bodies)
 // * fluid_coupling record: a journal of all of it for the standalone CORAL (replay)
+// * P 18: the mooring lines and the structure's shape to the LAGOON store with every output; the bodies with a shape
+//   (shape <body> stl ...) as rigid bodies (bodies/<solver>_body, the set LAGOON plays as floating bodies; coral_body
+//   beside the fluid solver's own 6DOF bodies: their mesh once, the motion per output). In the time
+//   of the fluid (excitation fluid: CORAL's time - the lag) the bodies of an output are written once CORAL is that lag
+//   past it, with the output's time and step (between two CORAL steps interpolated); the outputs of the last lag
+//   seconds of a run have none. Not continued after a restart.
 
 #ifndef CORAL_REEF3D_H_
 #define CORAL_REEF3D_H_
@@ -45,11 +51,13 @@ class lexer;
 class ghostcell;
 class coral_fluid_sampler;
 class lagoon_particles;
+class lagoon_bodies;
 
 namespace coral
 {
     class coral_case;
     class coupling;
+    class body_motion_output;
 }
 
 class coral_reef3d : public sixdof_external
@@ -83,12 +91,27 @@ public:
     void advance(double t0, double t1) override;
     void predict(int n, double t, Eigen::Vector3d &c, Eigen::Matrix3d &R, Eigen::Vector3d &v, Eigen::Vector3d &w) override;
     void state(int n, double t, Eigen::Vector3d &c, Eigen::Matrix3d &R, Eigen::Vector3d &v, Eigen::Vector3d &w) override;
-    // P 18: the mooring lines of coral.txt (dynamic and quasi-static) in the LAGOON store, particles/coral_mooring
-    // (role "mooring", lines, the tension at the points, the line number per line), at the outputs of the bodies
+    // P 18: the objects of CORAL in the LAGOON store, at the outputs of the 6DOF bodies, or without 6DOF bodies (X 10 0)
+    // at the outputs they would have (6DOF_obj_print_vtp.cpp: P 181/P 182 and the windows P 185; NHFLOW and FNPF with
+    // P 19 1: P 20/P 30; CFD: P 20/P 30 and the windows P 35):
+    // * particles/coral_mooring: the mooring lines of coral.txt (dynamic and quasi-static; role "mooring", Tension at
+    //   the points, each segment a line cell of two points with the number of its line, as LAGOON reads mooring sets)
+    // * particles/coral_structure: the shape of the structure (coral/io/coral_shape.h: hulls and members as tubes,
+    //   the beam elements, the blades, hubs and nacelles of the rotors; role "structure", triangles, the CORAL body of
+    //   each point, the part of each triangle: 1 hull and members, 2 beam elements, 3 blades, 4 hub and nacelle)
     void store_output(lexer*, double t, long long step) override;
 
 private:
     void fail(const std::string&);
+    void store_mooring(lexer*, double t, long long step);
+    void store_structure(lexer*, double t, long long step);
+    // the outputs to the LAGOON store without 6DOF bodies: the next output time of the interval and of each window
+    // (set at ini and after a restart), and whether there is one at the end of a fluid step at time t
+    void store_timing(lexer*);
+    bool store_due(lexer*, double t);
+    double store_next_ = 0.0;
+    std::vector<double> store_window_;
+    long long store_count_ = 0;
     bool load_state(const std::vector<double>&);
     void sample_kinematics(double t);   // the fluid at the points of the sampled kinematics at time t
     // several ranks: every rank advances the same model; its input from the fluid is broadcast from
@@ -108,6 +131,12 @@ private:
     bool restart_ = false;
     std::unique_ptr<lagoon_particles> lagoon_mooring_;
     bool lagoon_mooring_off_ = false;   // no mooring lines, or the store could not be written
+    std::unique_ptr<lagoon_particles> lagoon_structure_;
+    bool lagoon_structure_off_ = false; // no shape (no members, beams or rotors), or the store could not be written
+    // the bodies with a shape (rank 0; coral/io/coral_shape.h)
+    std::unique_ptr<lagoon_bodies> lagoon_bodies_;
+    std::unique_ptr<coral::body_motion_output> body_out_;
+    std::string body_set_;
 };
 
 #endif

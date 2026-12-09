@@ -39,6 +39,7 @@ Architect: Hans Bihs
 #include<cstdio>
 #include<exception>
 #include<fstream>
+#include<memory>
 #include<iostream>
 #include<string>
 
@@ -110,8 +111,16 @@ int main(int argc, char **argv)
         if(r.vtp_dt >= 0.0) vtp();
         const long nvtp_every = r.vtp_dt > 0.0 ? std::max(1L, std::lround(r.vtp_dt/r.dt)) : 1L;
         time_series out;
-        out.open(r.out_file, c.m);
+        out.open(r.out_file, c.m, false, r.out_only, r.out_shift, r.t_start);
         out.write(c.m, r.t_start);
+        std::unique_ptr<channel_statistics> stats;
+        if(!r.stats_file.empty())
+        {
+            stats = std::make_unique<channel_statistics>();
+            stats->interval = r.stats_every;
+            stats->open(r.stats_file, c.m, r.stats_only, r.stats_from, r.out_shift);
+            stats->sample(c.m, r.t_start);
+        }
         const long n = std::lround((r.t_end - r.t_start)/r.dt);
         const long nout = r.out_dt > 0.0 ? std::max(1L, std::lround(r.out_dt/r.dt)) : 1L;
         long next_report = n/10;
@@ -133,11 +142,18 @@ int main(int argc, char **argv)
                 {
                     std::fprintf(stderr, "CORAL: the time step at t = %g s failed, stopping\n", t);
                     out.close();
+                    if(stats) stats->write();
                     return 2;
                 }
             }
             if((i+1)%nout==0)
                 out.write(c.m, r.t_start + (i+1)*r.dt);
+            if(stats)
+            {
+                const double t1 = r.t_start + (i+1)*r.dt;
+                stats->sample(c.m, t1);
+                if(stats->due(t1)) {stats->write(); stats->written(t1);}
+            }
             if(r.vtp_dt >= 0.0 && (i+1)%nvtp_every==0)
                 vtp();
             if(n >= 10 && i+1 >= next_report)
@@ -148,6 +164,11 @@ int main(int argc, char **argv)
             }
         }
         out.close();
+        if(stats)
+        {
+            stats->write();
+            std::printf("statistics: %s (%ld samples)\n", r.stats_file.c_str(), stats->samples());
+        }
         const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
         std::printf("done: %ld steps, %ld Newton iterations, %ld Jacobians, %ld retries, %ld failures, max |g| %.1e, %.2f s\n",
                     ti.stats.steps, ti.stats.iterations, ti.stats.jacobians, ti.stats.retries, ti.stats.failures,

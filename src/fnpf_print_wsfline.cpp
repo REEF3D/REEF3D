@@ -33,6 +33,7 @@ Author: Hans Bihs
 #include"runlog.h"
 #include"wsfline_ipol.h"
 
+#include"output_folder.h"
 fnpf_print_wsfline::fnpf_print_wsfline(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 {
 	p->Iarray(jloc,p->P52);
@@ -41,9 +42,6 @@ fnpf_print_wsfline::fnpf_print_wsfline(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 
     ini_location(p,c,pgc);
 
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_FNPF_WSFLINE",0777);
 }
 
 fnpf_print_wsfline::~fnpf_print_wsfline()
@@ -64,6 +62,7 @@ void fnpf_print_wsfline::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pf
 		// open file
 		sprintf(name,"./REEF3D_FNPF_WSFLINE/REEF3D-FNPF-wsfline-%06i.dat",num);
 		
+		output_folder_of(name);
 		wsfout.open(name);
 
 		wsfout<<"simtime:  "<<p->simtime<<endl;

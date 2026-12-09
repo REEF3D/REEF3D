@@ -79,6 +79,7 @@ public:
     slice4 waterlevel;
     slice4 guard;
     slice4 MOB,tau_i;
+    slice4 tau_x,tau_y;   // signed components of tau_eff (output only, NHFLOW)
     
     double ws;
     

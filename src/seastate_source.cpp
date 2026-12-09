@@ -336,6 +336,41 @@ bool seastate_source::cap(float *N, double depth) const
     return true;
 }
 
+// the test of cap() alone, with the same sums
+bool seastate_source::cap_needed(const float *N, double depth) const
+{
+    if(!prm.emax || !prm.breaking || prm.breaking_model!=1 || !(depth>0.0))
+    return false;
+
+    double etot=0.0, elast=0.0;
+
+    if(!rows_ready)
+    rows(N);
+
+    for(int l=0; l<nsig; ++l)
+    {
+    double el = row[l];
+
+    el *= g.sig[l]*g.dtheta;
+    etot += el*g.dsig[l];
+
+        if(l==nsig-1)
+        elast = el;
+    }
+
+    if(nsig>1)
+    {
+    const double smax = g.sig[nsig-1];
+    const double se = smax*std::sqrt(g.ratio);
+    etot += elast*pw_smax*pw_se1/(tail_p-1.0);
+    }
+
+    const double hm = prm.gamma*depth;
+    const double emax = 0.25*hm*hm;
+
+    return etot>emax;
+}
+
 void seastate_source::limits(const float *k, const float *cg)
 {
     // as in compute: gamma alpha_PM/(2 sig k^3 c_g); A 769 1 from u* f_ref of the kept evaluation (take_hj)
@@ -550,7 +585,19 @@ void seastate_source::compute(const float *N, double depth, const float *k, cons
             }
         }
 
-        if(prm.dia)
+        // A 759: the quadruplets of the cell from the device (their transfers and diagonal derivative), else here
+        if(prm.dia && xdia)
+        {
+            if(xS!=nullptr)
+            for(int l=fa; l<=fb; ++l)
+            for(int m=wa; m<=wb; ++m)
+            {
+            const int b = g.bin(l,m);
+            S[b] += double(xS[b]);
+            L[b] += double(xL[b]);
+            }
+        }
+        else if(prm.dia)
         dia(N,depth);
 
         if(prm.triads)
@@ -845,6 +892,7 @@ void seastate_source::dia(const float *N, double depth)
     mp_l1 = l1;
     mp_m0 = s0;
     mp_m1 = s1;
+    mp_pok = false;
     if(prm.dia_mp)
     return;
 
@@ -944,6 +992,15 @@ void seastate_source::dia_mp(const float *N, const double *r, double *G, double 
     }
     const int *__restrict wi = mpW.data();
 
+    // Phase 29: the rates |d|/E+ and |d|/E- of every row and side, from the first pass of this dia() if there was one
+    const size_t npr = size_t(mp_l1-mp_l0+1)*4*size_t(nc);
+    const bool kept = gains_only && mp_pok && mpP.size()==npr;
+    if(!kept)
+    {
+    mpP.resize(npr);
+    mp_pok = !gains_only;
+    }
+
     // the ratios of the bins with the padding of the directions (0 beyond a compact sector)
     mpR.assign(size_t(nsig)*pw,0.0);
     mpG.assign(size_t(nsig)*pw,0.0);
@@ -997,8 +1054,9 @@ void seastate_source::dia_mp(const float *N, const double *r, double *G, double 
     double *gc = top ? nullptr : &mpG[size_t(l)*pw + c0+po];
     double *lc = (top || gains_only) ? nullptr : &mpL[size_t(l)*pw + c0+po];
 
-        mpA.resize(size_t(3*nc));
-        double *__restrict ap = mpA.data(), *__restrict am = ap + nc, *__restrict dq = am + nc;
+        mpA.resize(size_t(nc));
+        double *__restrict dq = mpA.data();
+        double *__restrict ap = &mpP[(size_t(l-mp_l0)*2+q)*2*nc], *__restrict am = ap + nc;
 
         // d > 0: the centre gives, the sides take (d r of the centre first)
         if(!top)
@@ -1025,6 +1083,7 @@ void seastate_source::dia_mp(const float *N, const double *r, double *G, double 
 
         // d < 0: the sides give in proportion to their weight of E+ (E-), the centre takes their action (vectorised over
         // the directions: the rates |d|/E+ and |d|/E- first)
+            if(!kept)
             #pragma GCC ivdep
             for(int n=0; n<nc; ++n)
             {

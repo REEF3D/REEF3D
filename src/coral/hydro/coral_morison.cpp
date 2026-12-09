@@ -119,4 +119,15 @@ void morison_load::channel_values(const model &m, double t, std::vector<double> 
         v.push_back(F(i));
 }
 
+void morison_load::tubes(const model &m, std::vector<tube_shape> &out) const
+{
+    const rigid_body &b = m.body(b_);
+    for(const strip &st : strips_)
+    {
+        const Vec3 c = b.point(st.s), e = b.R*st.e;
+        const Vec3 ref = b.R*(std::fabs(st.e.z()) < 0.9 ? Vec3::UnitZ() : Vec3::UnitX());
+        out.push_back(tube_shape{c - 0.5*st.L*e, c + 0.5*st.L*e, st.D, st.D, false, b_, ref});
+    }
+}
+
 }

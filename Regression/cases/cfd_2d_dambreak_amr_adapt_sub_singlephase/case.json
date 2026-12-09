@@ -1,0 +1,25 @@
+{
+ "base": "cfd_2d_dambreak_amr_adapt_singlephase_f67",
+ "np": 1,
+ "steps": 60,
+ "ctrl_add": [
+  "G 18 1",
+  "G 19 1",
+  "G 7 1"
+ ],
+ "description": "cfd_2d_dambreak_amr_adapt_singlephase_f67 with G 18 1, G 19 1 and subcycling (G 7 1): the single phase with adaptive patches stepping on their own (validation CFD AMR speed/30).",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset",
+  "amr",
+  "adaptive",
+  "singlephase",
+  "sub"
+ ],
+ "covers": [
+  "subcycling with F 41 1 on adaptive patches"
+ ],
+ "architect": "Hans Bihs"
+}

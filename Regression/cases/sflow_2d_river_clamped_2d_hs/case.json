@@ -1,0 +1,30 @@
+{
+ "base": "sflow_2d_river_clamped",
+ "control_set": {
+  "B 2": "150 8 3",
+  "B 10": "0.0 3000.0 0.0 160.0 0.0 1.0"
+ },
+ "ctrl_set": {
+  "B 529": null,
+  "P 65": null,
+  "P 67": null,
+  "P 54": null,
+  "P 51": "1500.0 80.0"
+ },
+ "ctrl_add": [
+  "A 220 0",
+  "F 72 1000.0 1400.0 0.0 80.0 10.2"
+ ],
+ "description": "sflow_2d_river_clamped eight cells wide and hydrostatic (A 220 0), with a block of water raised by 0.2 m over half the width (F 72) so that the flow is 2D: clamped discharge at x- (B 520 method 6, B 525), clamped level at x+ (method 5); the CPU run of sflow_2d_river_clamped_2d_hs_a270_3.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "river",
+  "hydrostatic"
+ ],
+ "covers": [
+  "SFLOW explicit hydrostatic step with clamped edges in 2D"
+ ],
+ "architect": "Hans Bihs"
+}

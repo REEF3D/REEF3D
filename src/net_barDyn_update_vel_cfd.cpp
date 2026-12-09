@@ -41,7 +41,16 @@ void net_barDyn::update_velocity_cfd(lexer *p, fdm *a, ghostcell *pgc)
     updateField_cfd(p, a, pgc, 2);
     
     //- Get density at knots
-    updateField_cfd(p, a, pgc, 3);  
+    updateField_cfd(p, a, pgc, 3);
+    
+    //- X 327 1: the velocity of a knot the mean over the sheet points of its meshes (with its weights), as its force
+    if (p->X327 == 1)
+    sheetVelocity(p, pgc, [&](double x, double y, double z, double *u)
+    {
+        u[0] = p->ccipol1_a(a->u,x,y,z);
+        u[1] = p->ccipol2_a(a->v,x,y,z);
+        u[2] = p->ccipol3_a(a->w,x,y,z);
+    });
 }
 
 void net_barDyn::updateField_cfd(lexer *p, fdm *a, ghostcell *pgc, int cmp)

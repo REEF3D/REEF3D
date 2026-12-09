@@ -21,19 +21,24 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 // REEF3D::CORAL: linear potential-flow loads on the bodies of a hydrodynamic database (Cummins
 // equation), the engineering hydrodynamics of WEC-Sim / HydroDyn type:
-//   F = rho g V e_z - C xi + F_exc(t) - A_inf xi'' - int K(t - tau) xi'(tau) dtau - B_lin xi' - Q |xi'| xi'
+//   F = rho g V e_z - C xi + F_exc(t) [+ F_drift(t)] - A_inf xi'' - int K(t - tau) xi'(tau) dtau - B_lin xi' - Q |xi'| xi'
 // xi = [p - p0; theta] of the reference point of each database body (theta = log(R R0^T)), forces at
 // the reference point in the global frame. Buoyancy acts at the reference point (the hydrostatic
-// matrix of WAMIT-type databases holds the buoyancy terms about that point); gravity is a separate
+// matrix of WAMIT-type databases holds the buoyancy terms about that point), with the moment of the buoyancy at the
+// centre of buoyancy about it where the database knows that centre (panel solver, CORAL format): a body with its
+// centre of gravity above the centre of buoyancy floats level whatever its reference point; gravity is a separate
 // load at the centre of gravity. Unknown volume: buoyancy = weight of the body (equilibrium).
 // Radiation memory by convolution with the committed velocity history or by state-space.
-// Excitation from the incident waves (wave_field) and X(w, beta) of the database.
+// Excitation from the incident waves (wave_field) and X(w, beta) of the database, or from a wave field known at points
+// (the resolved fluid sampled at the bodies: use_fluid_excitation, coral_fluid_excitation.h), the waves lag seconds
+// earlier.
 
 #ifndef CORAL_HYDRO_LOAD_H_
 #define CORAL_HYDRO_LOAD_H_
 
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_state.h"
+#include"coral/hydro/coral_fluid_excitation.h"
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_radiation.h"
 #include"coral/hydro/coral_waves.h"
@@ -56,6 +61,14 @@ namespace coral
         int ss_order = 12;            // state-space: max order per DOF pair
         MatX linear_damping;          // 6N x 6N (empty: none)
         MatX quadratic_drag;          // 6N x 6N, F_i = -Q_ij |xi'_j| xi'_j (empty: none)
+        int drift = 0;                // mean drift forces of the database: 0 off, 1 mean, 2 slowly varying (Newman),
+                                      // 3 the full difference-frequency QTF, 4 the QTF with its diagonal the mean drift D
+        bool drift_damping = false;   // wave drift damping (Aranha) from D(w, beta) on the bodies' horizontal velocities
+                                      // relative to the current
+        Vec3 current = Vec3::Zero();  // uniform current [m/s] (horizontal): the wave components (intrinsic frequencies)
+                                      // arrive at w + k . U (excitation at that frequency, the drift's time series),
+                                      // the drift by Aranha: D(w) - B (v - U)
+        bool sum_frequency = false;   // the sum-frequency force of the database's QTF
     };
 
     class hydro_load : public load
@@ -77,6 +90,16 @@ namespace coral
         bool load_state(const std::vector<double>&, size_t &k) override;
         void channel_names(std::vector<std::string>&) const override;
         void channel_values(const model&, double t, std::vector<double>&) const override;
+        void kinematics_points(const model&, const void *source, std::vector<Vec3>&) const override;
+
+        // the excitation from a wave field known at points (kin: the sampled fluid, or any wave_kinematics) instead of the
+        // components of the wave_field: the channels sampled at each body's reference point at rest. drift 2 (Newman)
+        // then comes from the same channels (fluid_excitation_settings::drift, set here); the other drift forces need the
+        // wave_field's components and are refused
+        void use_fluid_excitation(std::shared_ptr<const wave_kinematics> kin, const fluid_excitation_settings&);
+        const fluid_excitation *fluid() const {return fe_.get();}
+        // a longer lag of the fluid excitation (set before the run)
+        void set_fluid_lag(double lag);
 
         // 6N vectors of the database bodies in the current state of the model
         VecX displacement(const model&) const;
@@ -86,6 +109,20 @@ namespace coral
         // force parts (6N) for the current state at time t
         VecX hydrostatic_force(const model&) const;
         VecX excitation_force(double t) const;
+        // second order: the mean drift of all components, sum a^2 D(w, beta), or Newman's approximation
+        // 2 (S+^2 - S-^2), S+- = sum over the components with D > 0 (< 0) of a |D|^(1/2) cos(w t + phase), or the full
+        // QTF: Re sum_kl A_k conj(A_l) T(w_k, w_l) exp(i (w_k - w_l) t), A_k = a_k exp(i phase_k); qtf_mean: T shifted by
+        // (D_k - T_kk + D_l - T_ll)/2, so that its diagonal is the database's mean drift; with excitation fluid the
+        // slowly varying drift of the sampled waves (fluid_excitation::drift: Newman's, no sum-frequency part)
+        VecX drift_force(double t) const;
+        // wave drift damping: -sum_k a_k^2 B(w_k, beta_k) (v - U) on the horizontal velocity of each body's reference point
+        // relative to the current U (with a current: the mean drift in the current to first order in U),
+        // Aranha (1994): for a velocity along x, B_i = (2 cos b/cg) D_i + k cos b dD_i/dw - (sin b/cg) dD_i/db; along y
+        // with sin and cos exchanged (and + (cos b/cg) dD_i/db) (deep water; with k and cg of the depth otherwise)
+        VecX drift_damping_force(const model&, double t) const;
+        // sum frequency: Re sum_kl A_k A_l T+(w_k, w_l) exp(i (w_k + w_l) t)
+        VecX sum_frequency_force(double t) const;
+        const MatX &drift_damping_matrix() const {return Bw_;}
         VecX radiation_force(const model&, double t) const;
         VecX drag_force(const model&) const;
 
@@ -106,10 +143,20 @@ namespace coral
         std::vector<Vec3> s_, p0_;        // reference points (body frame), at equilibrium (global)
         std::vector<Mat3> R0_;
         std::vector<double> buoy_;
+        std::vector<Vec3> buoy_m_;          // the moment of the buoyancy at the centre of buoyancy about the reference point
         MatX Ainf_;
         retardation K_;
         radiation_ss ss_;
         std::vector<VecXc> Xc_;           // excitation of the wave components, a X exp(i phase)
+        std::vector<double> we_;          // their frequency at the bodies (Doppler-shifted by the current)
+        std::vector<VecX> Dc_;            // mean drift of the wave components, D(w, beta)
+        std::vector<int> qdof_;           // QTF: the DOFs with a QTF, and per DOF the matrix T(w_k, w_l) of the components
+        std::vector<Eigen::MatrixXcd> Qm_;
+        std::vector<int> sdof_;           // sum frequency: the DOFs and the matrices T+(w_k, w_l)
+        std::vector<Eigen::MatrixXcd> Sm_;
+        mutable double drift_t_ = -1.0e300;
+        mutable VecX drift_f_;
+        MatX Bw_;                         // wave drift damping, sum a^2 B (6N x 6N, surge and sway rows and columns)
 
         // committed history (convolution) or states (state-space)
         std::vector<double> th_;
@@ -125,6 +172,8 @@ namespace coral
         mutable VecX cache_hist_;
         mutable double exc_t_ = -1.0e300;
         mutable VecX exc_f_;
+        std::shared_ptr<const wave_kinematics> kin_;
+        std::unique_ptr<fluid_excitation> fe_;
     };
 }
 

@@ -1,0 +1,23 @@
+{
+ "base": "seastate_2d_phase26_mp_komen_dt900",
+ "ctrl_set": {
+  "A 707": "8"
+ },
+ "ctrl_add": [
+  "A 767 1",
+  "A 782 0.01",
+  "A 798 2",
+  "A 759 2"
+ ],
+ "same_as": "seastate_2d_phase29_all",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase29_all (A 769 2, A 767 1 and the settled cells, A 782 0.01 with A 707 8) with the DIA on the reference device (A 759 2) and 2 threads: a settled cell is not evaluated by the fill; within 1e-4 of the CPU run",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_implicit::device_fill with the settled cells (A 782)"
+ ]
+}

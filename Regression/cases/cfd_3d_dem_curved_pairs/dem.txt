@@ -1,0 +1,31 @@
+# curved particles on each other from the first step: a bed of fixed cylinders and ellipsoids across the
+# partition edge, with cylinders and ellipsoids lying and rolling on it and on each other
+material 1 2650 0.5 0.3
+wall_material 0.5 0.3
+node_spacing 0.2
+shape 1 cylinder 0.004 0.012
+shape 2 ellipsoid 0.006 0.004 0.003
+wall 0 0 1  0 0 0
+wall 1 0 0  0 0 0
+wall -1 0 0  0.2 0 0
+wall 0 1 0  0 0 0
+wall 0 -1 0  0 0.2 0
+fixed 1 1  0.070 0.10 0.004  90 0 0
+fixed 1 1  0.082 0.10 0.004  90 0 0
+fixed 1 1  0.094 0.10 0.004  90 0 0
+fixed 1 1  0.106 0.10 0.004  90 0 0
+fixed 1 1  0.118 0.10 0.004  90 0 0
+fixed 1 1  0.130 0.10 0.004  90 0 0
+fixed 2 1  0.090 0.06 0.003
+fixed 2 1  0.110 0.06 0.003
+fixed 2 1  0.090 0.14 0.003
+fixed 2 1  0.110 0.14 0.003
+particle 1 1  0.076 0.10 0.0105  90 0 0   0.2 0.0 0.0
+particle 1 1  0.100 0.10 0.0105  90 0 0  -0.1 0.0 0.0
+particle 1 1  0.124 0.10 0.0105  90 20 0  0.0 0.1 0.0
+particle 2 1  0.088 0.10 0.0165  0 0 30   0.1 0.0 0.0   0 20 0
+particle 2 1  0.112 0.10 0.0165  0 30 0  -0.1 0.0 0.0
+particle 2 1  0.100 0.06 0.0085  0 0 0    0.0 0.1 0.0
+particle 2 1  0.100 0.14 0.0085  0 0 60   0.0 -0.1 0.0  10 0 0
+particle 1 1  0.090 0.06 0.0105  0 90 0   0.0 0.0 0.0
+particle 1 1  0.110 0.14 0.0105  0 90 0   0.0 0.0 0.0

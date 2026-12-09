@@ -1,0 +1,19 @@
+{
+ "description": "As cfd_3d_fish_oxygen with the concentration filled with 0.3, below the critical 0.35 of the fish: the sink of fish_oxygen.dat times f(t) from its factor lines (0.5 at 0 s to 2.0 at 2 s, then held) and in proportion to the concentration below crit 0.35.",
+ "np": 2,
+ "steps": 30,
+ "files": [
+  "fish_oxygen.dat"
+ ],
+ "tags": [
+  "3d",
+  "fish",
+  "concentration",
+  "inflow",
+  "mpi",
+  "time"
+ ],
+ "covers": [
+  "concentration_io::source_ini (factor and crit lines in fish_oxygen.dat), source_factor, add_source with the time factor and the critical concentration"
+ ]
+}

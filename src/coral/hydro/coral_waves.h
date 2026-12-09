@@ -66,6 +66,8 @@ namespace coral
         {kinematics(p, t, u, du, p_rho);}
         // z of the bed under point index of owner (a resolved fluid's bed); NaN: not known
         virtual double bed_at(const void*, int, const Vec3&) const {return std::numeric_limits<double>::quiet_NaN();}
+        // the resolved fluid flags breaking at point index of owner (REEF3D::FNPF's breaking model); false: not known
+        virtual bool breaking_at(const void*, int) const {return false;}
         // velocity gradient G(i,j) = du_i/dx_j and the slope of the free surface (d eta/dx, d eta/dy, 0) at any point,
         // for the higher-order slender-body loads (Rainey, Kristiansen-Faltinsen); a source without them (a sampled
         // fluid) returns false and the load differences its own stencil points
@@ -82,9 +84,12 @@ namespace coral
         void add_component(double a, double w, double beta=0.0, double phase=0.0);
         void add_regular(double H, double T, double beta=0.0, double phase=0.0);
         // n components between wmin and wmax (equal spacing, frequencies shifted randomly inside their
-        // bin against the repetition of the series), random phases from seed; gamma for JONSWAP
+        // bin against the repetition of the series), random phases from seed; gamma for JONSWAP. spread > 0: each
+        // component its own direction about beta, drawn from D(theta) ~ cos^spread(theta - beta), |theta - beta| <= 90 deg
+        // (one direction per frequency: no phase locking of the directions; its own random stream, so the frequencies,
+        // amplitudes and phases are those of the long-crested sea with the same seed)
         void add_spectrum(wave_spectrum, double Hs, double Tp, double gamma, double beta,
-                          double wmin, double wmax, int n, unsigned seed);
+                          double wmin, double wmax, int n, unsigned seed, double spread=0.0);
 
         // smooth start: 0.5 (1 - cos(pi t / t_ramp)) for t < t_ramp
         void set_ramp(double t_ramp) {t_ramp_ = t_ramp;}

@@ -1,0 +1,8 @@
+{
+ "base": "cfd_2d_cpm_bedload_layer_q88",
+ "ctrl_add": ["Q 67 1", "Q 91 0.5"],
+ "steps": 150,
+ "tags": ["quick", "2d", "cpm"],
+ "description": "the periodic channel of cfd_2d_cpm_bedload_layer_q88 with the column yield (Q 67 1) and sleeping grains where the yield ratio is at most 0.5 (Q 91 0.5)",
+ "covers": ["CPM bedload layer with Q 67, Q 88 and Q 91 0.5: sleeping grains of the jammed bed where the yield ratio of the column is at most Q 91"]
+}

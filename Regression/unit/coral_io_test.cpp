@@ -16,12 +16,14 @@
 // turns and moves the whole model with its joints closed; output ... only selects the columns.
 // Architect: Hans Bihs
 #include"coral/core/coral_gravity.h"
+#include"coral/core/coral_rotation.h"
 #include"coral/core/coral_constraint.h"
 #include"coral/core/coral_timeint.h"
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/io/coral_input.h"
 #include"coral/mooring/coral_mooring.h"
 #include"coral/io/coral_output.h"
+#include"coral/io/coral_shape.h"
 #include"coral/io/coral_modes_out.h"
 #include"coral/io/coral_vtp.h"
 #include"coral/core/coral_static.h"
@@ -547,6 +549,193 @@ static void test_output_only()
           "output only a_ sp_: t, the 12 columns of body a and the spring's channels; header and values agree");
 }
 
+// output ... only with patterns: * and ? against the whole name (many bodies: one channel of each)
+static void test_output_pattern()
+{
+    std::cout<<"output only with patterns"<<std::endl;
+    coral_case c;
+    c.read_string("time dt 0.05 end 1\noutput dt 0.1 file /tmp/coral_only2.dat only *_tension b?_z a_x\n"
+                  "body a mass 1 cog 0 0 0\nbody b1 mass 1 cog 1 0 0\nbody b2 mass 1 cog 2 0 0\nbody b10 mass 1 cog 3 0 0\n"
+                  "spring s1 a a 0 0 0 b b1 1 0 0 k 10\nspring s2 a b1 1 0 0 b b2 2 0 0 k 10\n", ".");
+    time_series ts;
+    ts.open("/tmp/coral_only2.dat", c.m, false, c.run.out_only);
+    const std::vector<std::string> &got = ts.columns();
+    std::string all;
+    for(const auto &n : got) all += n + " ";
+    // a_x a prefix (a_x only here); b?_z: b1_z and b2_z, not b10_z; *_tension: both springs
+    const bool ok = got.size()==6 && got[0]=="t" && got[1]=="a_x" && got[2]=="b1_z" && got[3]=="b2_z"
+                    && got[4]=="s1_tension" && got[5]=="s2_tension";
+    check(ok, "output only *_tension b?_z a_x: " + all);
+    ts.close();
+}
+
+// the output in the time of the fluid: the column t is CORAL's time minus the shift, lines before the start left out
+static void test_output_shift()
+{
+    std::cout<<"output shifted to the time of the fluid"<<std::endl;
+    coral_case c;
+    c.read_string("time dt 0.05 end 1\nbody a mass 1 cog 0 0 0\n", ".");
+    time_series ts;
+    ts.open("/tmp/coral_shift.dat", c.m, false, {"a_x"}, 1.0, 0.0);
+    for(double t : {0.0, 0.5, 1.0, 1.5}) {c.m.bodies[0].x(0) = t; ts.write(c.m, t);}
+    ts.close();
+    std::ifstream f("/tmp/coral_shift.dat");
+    std::string l, note;
+    std::vector<std::pair<double, double>> rows;
+    while(std::getline(f, l))
+    {
+        if(l.rfind("# t:", 0)==0) note = l;
+        if(l.empty() || l[0]=='#') continue;
+        std::istringstream r(l); double t, x; r>>t>>x; rows.push_back({t, x});
+    }
+    const bool ok = rows.size()==2 && rows[0].first==0.0 && rows[0].second==1.0 && rows[1].first==0.5 && rows[1].second==1.5
+                    && note.find("- 1 s")!=std::string::npos;
+    check(ok, "shift 1 s: the states at CORAL's 1 and 1.5 s written as t = 0 and 0.5, the earlier ones left out, header note");
+}
+
+// statistics of the channels: mean, std, extremes and their times, angles unwrapped, sums through a checkpoint
+static void test_statistics()
+{
+    std::cout<<"statistics of the channels"<<std::endl;
+    coral_case c;
+    c.read_string("time dt 0.1 end 1\nbody a mass 1 cog 0 0 0\nbody b mass 1 cog 1 0 0\n"
+                  "spring sp a a 0 0 0 b b 1 0 0 k 10 L0 0.5\n", ".");
+    auto set = [&](int i)
+    {
+        // a_x: 0 1 2 ... 9 (i = 0..9); the yaw of a goes from 172 through 180 to 217 deg; b stays
+        c.m.bodies[0].x(0) = double(i);
+        c.m.bodies[0].R = matrix_from_euler(Vec3(0.0, 0.0, (172.0 + 5.0*i)*M_PI/180.0));
+    };
+    channel_statistics st, st2;
+    st.open("/tmp/coral_stats.txt", c.m, {"a_x", "a_yaw", "sp_*"}, 0.2, 0.0);
+    st2.open("/tmp/coral_stats.txt", c.m, {"a_x", "a_yaw", "sp_*"}, 0.2, 0.0);
+    std::vector<double> ck;
+    for(int i=0; i<12; ++i)
+    {
+        set(std::min(i, 9));
+        st.sample(c.m, 0.1*i);
+        if(i==6)
+        {
+            st.save_state(ck);
+            size_t k = 0;
+            if(!st2.load_state(ck, k) || k != ck.size()) st2 = channel_statistics();
+        }
+        if(i > 6) st2.sample(c.m, 0.1*i);
+    }
+    // samples from t = 0.2: i = 2..11 -> x = 2..9, 9, 9
+    const std::vector<double> x = {2, 3, 4, 5, 6, 7, 8, 9, 9, 9};
+    double m = 0.0, v = 0.0;
+    for(double q : x) m += q/x.size();
+    for(double q : x) v += (q - m)*(q - m)/(x.size() - 1);
+    double mean, sd, mn, tmn, mx, tmx, ym, ysd, ymn, ytmn, ymx, ytmx;
+    (void)ym; (void)ysd; (void)ytmn; (void)ytmx;
+    const auto &names = st.columns();
+    st.column(0, mean, sd, mn, tmn, mx, tmx);
+    st.column(1, ym, ysd, ymn, ytmn, ymx, ytmx);
+    bool same = st2.samples()==st.samples() && st2.columns().size()==names.size();
+    for(size_t i=0; same && i<names.size(); ++i)
+    {
+        double a[6], b[6];
+        st.column(i, a[0], a[1], a[2], a[3], a[4], a[5]); st2.column(i, b[0], b[1], b[2], b[3], b[4], b[5]);
+        for(int q=0; q<6; ++q) same = same && std::fabs(a[q] - b[q]) <= 1e-12*(1.0 + std::fabs(a[q]));
+    }
+    st.write();
+    std::ifstream f("/tmp/coral_stats.txt");
+    std::string l; int lines = 0;
+    while(std::getline(f, l)) if(!l.empty() && l[0]!='#') ++lines;
+    const bool ok = names.size() >= 3 && names[0]=="a_x" && names[1]=="a_yaw" && names[2].rfind("sp_", 0)==0
+                    && st.samples()==10 && std::fabs(mean - m) < 1e-12 && std::fabs(sd - std::sqrt(v)) < 1e-12
+                    && mn==2.0 && std::fabs(tmn - 0.2) < 1e-12 && mx==9.0 && std::fabs(tmx - 0.9) < 1e-12
+                    && std::fabs(std::remainder(ymn - 182.0, 360.0)) < 1e-9 && std::fabs(ymx - ymn - 35.0) < 1e-9
+                    && same && lines==(int)names.size();
+    char msg[400];
+    std::snprintf(msg, sizeof(msg), "a_x from t = 0.2: mean %.3f, std %.3f, min %.0f at %.1f s, max %.0f at %.1f s; the yaw through "
+                  "180 deg unwrapped: %.1f to %.1f deg (182 to 217); %s", mean, sd, mn, tmn, mx, tmx, ymn, ymx,
+                  same ? "the same after a checkpoint" : "NOT the same after a checkpoint");
+    check(ok, msg);
+}
+
+// shape <body> stl: the surface of a body (all triangles of the STL), placed like a hull's database; the rigid motion per
+// output in the time of the fluid: the bodies of an output at fluid time T written once CORAL is the shift past it,
+// interpolated between CORAL's steps, with the output's time and step (body_motion_output)
+static void test_body_shape_output()
+{
+    std::cout<<"bodies with a shape, their motion per output (LAGOON bodies)"<<std::endl;
+    {
+        std::ofstream f("/tmp/coral_tri.stl");
+        f<<"solid t\n facet normal 0 0 1\n  outer loop\n   vertex 0 0 -0.5\n   vertex 2 0 -0.5\n   vertex 0 1 0.8\n  endloop\n endfacet\n"
+           " facet normal 0 0 1\n  outer loop\n   vertex 0 0 0.9\n   vertex -1 0 0.9\n   vertex 0 -1 0.9\n  endloop\n endfacet\nendsolid t\n";
+    }
+    coral_case c;
+    c.read_string("time dt 0.1 end 4\nfluid_coupling origin 0 0 1.95\nbody a mass 1 cog 1.4 2 0.25 rpy 0 0 30\nbody b mass 1 cog 5 0 0\n"
+                  "shape a stl /tmp/coral_tri.stl at 1 2 0 rotz 30\nshape b stl /tmp/coral_tri.stl at 5 0 0\n", ".");
+    const Mat3 Rz = matrix_from_euler(Vec3(0.0, 0.0, 30.0*M_PI/180.0));
+    double eshape = 0.0;
+    const std::vector<Vec3> stl = {Vec3(0,0,-0.5), Vec3(2,0,-0.5), Vec3(0,1,0.8), Vec3(0,0,0.9), Vec3(-1,0,0.9), Vec3(0,-1,0.9)};
+    if(c.body_shapes.size()==2 && c.body_shapes[0].vertices.size()==6)
+        for(int i=0; i<6; ++i)
+            eshape = std::max(eshape, (c.m.bodies[0].R*c.body_shapes[0].vertices[i] + c.m.bodies[0].x - (Rz*stl[i] + Vec3(1, 2, 0))).norm());
+    else
+        eshape = 1.0;
+    c.run.out_shift = 1.0;
+    struct rec {int body; double t; long long step; Vec3 c; Mat3 R; double ex, ex0;};
+    std::vector<rec> out;
+    const Vec3 xa0 = c.m.bodies[0].x, xb0 = c.m.bodies[1].x;
+    const Mat3 Ra0 = c.m.bodies[0].R;
+    const Vec3 o(0.0, 0.0, 1.95);
+    body_motion_output bm(c, [&](int body, int points, const double *x0, const double *x, const double R[9], const double cc[3],
+                                 double t, long long step)
+    {
+        rec r; r.body = body; r.t = t; r.step = step; r.c = Vec3(cc[0], cc[1], cc[2]); r.ex = 0.0; r.ex0 = 0.0;
+        for(int i=0; i<3; ++i) for(int j=0; j<3; ++j) r.R(i, j) = R[3*i+j];
+        for(int p=0; p<points; ++p)
+        {
+            const Vec3 v0(x0[3*p], x0[3*p+1], x0[3*p+2]), v(x[3*p], x[3*p+1], x[3*p+2]);
+            r.ex = std::max(r.ex, (v - (r.R*v0 + r.c)).norm());
+            // the mesh at the start, in the fluid's frame
+            const Vec3 start = body==0 ? Vec3(Rz*stl[p] + Vec3(1, 2, 0)) : Vec3(stl[p] + Vec3(5, 0, 0));
+            r.ex0 = std::max(r.ex0, (v0 + (body==0 ? xa0 : xb0) + o - (start + o)).norm());
+        }
+        out.push_back(r);
+        return true;
+    }, 0.0);
+    // CORAL steps of 0.1 s: body a moves 0.3 m/s along x and turns 10 deg/s about z, b heaves 0.2 m/s; fluid outputs at
+    // 0.25, 0.75, 2.0 and 3.5 s
+    const std::vector<std::pair<double, long long>> outputs = {{0.25, 1}, {0.75, 2}, {2.0, 3}, {3.5, 4}};
+    size_t next = 0;
+    for(int i=1; i<=40; ++i)
+    {
+        const double t = 0.1*i;
+        c.m.bodies[0].x = xa0 + Vec3(0.3*t, 0.0, 0.0);
+        c.m.bodies[0].R = matrix_from_euler(Vec3(0.0, 0.0, 10.0*t*M_PI/180.0))*Ra0;
+        c.m.bodies[1].x = xb0 + Vec3(0.0, 0.0, 0.2*t);
+        bm.after_step(t);
+        while(next < outputs.size() && outputs[next].first <= t + 1e-12)
+        {
+            bm.output(outputs[next].first, outputs[next].second, t);
+            ++next;
+        }
+    }
+    // the outputs 0.25, 0.75, 2.0 written (CORAL past 1.25, 1.75, 3.0), 3.5 still waiting
+    double ec = 0.0, eR = 0.0, ex = 0.0, ex0 = 0.0;
+    bool order = out.size()==6;
+    for(size_t k=0; k<out.size(); ++k)
+    {
+        const rec &r = out[k];
+        const double T = r.t + 1.0;
+        const Vec3 cref = r.body==0 ? Vec3(xa0 + Vec3(0.3*T, 0, 0) + o) : Vec3(xb0 + Vec3(0, 0, 0.2*T) + o);
+        const Mat3 Rref = r.body==0 ? matrix_from_euler(Vec3(0.0, 0.0, 10.0*T*M_PI/180.0)) : Mat3::Identity();
+        ec = std::max(ec, (r.c - cref).norm()); eR = std::max(eR, (r.R - Rref).norm());
+        ex = std::max(ex, r.ex); ex0 = std::max(ex0, r.ex0);
+        order = order && r.t==outputs[k/2].first && r.step==outputs[k/2].second && r.body==int(k%2);
+    }
+    char msg[400];
+    std::snprintf(msg, sizeof(msg), "shapes in the body frames (%.1e, the triangle above the water kept); 3 outputs of 2 bodies written "
+                  "1 s late with their times and steps, 1 waiting (%d); motion at t + 1 s: centre %.1e, rotation %.1e; "
+                  "corners = R x0 + c (%.1e); x0 the mesh at the start (%.1e)", eshape, int(bm.waiting()), ec, eR, ex, ex0);
+    check(eshape < 1e-12 && order && bm.waiting()==1 && ec < 1e-12 && eR < 1e-12 && ex < 1e-12 && ex0 < 1e-12, msg);
+}
+
 int main()
 {
     test_full_model();
@@ -558,6 +747,10 @@ int main()
     test_mooring_points();
     test_mooring_sections();
     test_bathymetry_input();
+    test_output_pattern();
+    test_output_shift();
+    test_statistics();
+    test_body_shape_output();
     test_initial_pose();
     test_output_only();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;

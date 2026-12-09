@@ -22,14 +22,19 @@ Authors: Hans Bihs, Alexander Hanke
 
 #include"CPM.h"
 #include"lexer.h"
+#include"CPM_wallcell.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
+#include<algorithm>
 
 // bed interface from the particles: iso-surface of the solid volume fraction theta_bed = Q 26 (1-S 24)
 // first order level set estimate, reinitialised afterwards by reinitopo
 void CPM::topo_update(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
 {
+    // the bed levels are computed anew from the parcels: no change by the slides (Q 75) since
+    std::fill(bl_dz.begin(), bl_dz.end(), 0.0);
+
     // sub-grid bedload layer (Q 58): the parcels keep the iso-surface (exposure, near-bed closure),
     // the fluid and the layer get the single valued bed surface from the solid volume of each column
     if(p->Q58>0 && p->S10==1 && zsplit==0)

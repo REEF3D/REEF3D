@@ -44,6 +44,7 @@ public:
 
 	void start(fdm*, lexer*, ghostcell*);
     void droplet_ini(lexer*,fdm*,ghostcell*);
+    void abl_ini(lexer*,fdm*,ghostcell*);
 	void hydrostatic(lexer*,fdm*,ghostcell*);
 	void iniphi_io(fdm*, lexer*,ghostcell*);
 	void stateini(lexer*,fdm*,ghostcell*,turbulence*,sediment*);

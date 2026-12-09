@@ -29,8 +29,8 @@ Author: Hans Bihs
 #include"breaking_crest3d.h"
 
 nhflow_breaking::nhflow_breaking(lexer* p, fdm_nhf *d, ghostcell *pgc) : bx(p), by(p), bd(p), brkflag(p), brkzone(p),
-                                                                            brkage(p), brkage_n(p), brkvb(p), bt_us(p), bt_vs(p), bt_vbs(p), brkseed(p),
-                                                                            brkkseed(p), brkk(p), brkk_n(p), brkr(p), brkr_n(p), bt_vbd(p), bt_kwd(p), bt_pa(p), count_n(-1)
+                                                                            brkage(p), brkage_n(p), brkvb(p), bt_us(p), bt_vs(p), bt_vbs(p), brkseed(p), brkHseed(p), bslope(p), bslope2(p),
+                                                                            brkkseed(p), brkk(p), brkk_n(p), brkr(p), brkr_n(p), brkh(p), brkh_n(p), brkp(p), brkp_n(p), plv(p), plv2(p), brkx(p), brkx_n(p), brky(p), brky_n(p), plk_n(p), plh_n(p), crc(p), crp(p), etf(p), etf2(p), bt_vbd(p), bt_kwd(p), bt_pa(p), count_n(-1)
 {
     SLICELOOP4
     {
@@ -41,10 +41,29 @@ nhflow_breaking::nhflow_breaking(lexer* p, fdm_nhf *d, ghostcell *pgc) : bx(p), 
     brkage_n(i,j)=0.0;
     brkseed(i,j)=0;
     brkkseed(i,j)=0.0;
+    brkHseed(i,j)=0.0;
+    bslope(i,j)=0.0;
+    bslope2(i,j)=0.0;
     brkk(i,j)=0.0;
     brkk_n(i,j)=0.0;
     brkr(i,j)=0.0;
     brkr_n(i,j)=0.0;
+    brkh(i,j)=0.0;
+    brkh_n(i,j)=0.0;
+    brkp(i,j)=0.0;
+    brkp_n(i,j)=0.0;
+    plv(i,j)=0.0;
+    plv2(i,j)=0.0;
+    brkx(i,j)=0.0;
+    brkx_n(i,j)=0.0;
+    brky(i,j)=0.0;
+    brky_n(i,j)=0.0;
+    plk_n(i,j)=0.0;
+    plh_n(i,j)=0.0;
+    crc(i,j)=0.0;
+    crp(i,j)=0.0;
+    d->plk(i,j)=0.0;
+    d->plh(i,j)=0.0;
     bt_vbd(i,j)=0.0;
     bt_kwd(i,j)=0.0;
     bt_pa(i,j)=0.0;
@@ -148,6 +167,22 @@ void nhflow_breaking::breaking_kennedy(lexer *p, fdm_nhf *d, ghostcell *pgc, sli
     
     if(p->mpirank==0 && (p->count%p->P12==0))
     cout<<"breaking: "<<count<<endl;
+    
+    const int non = pgc->globalisum(on_count);
+    const double xon = pgc->globalsum(on_xsum);
+    
+    if(p->mpirank==0 && non>0 && (p->P12<=1 || p->count%p->P12==0 || p->A542>0.0))
+    cout<<"onset: "<<non<<" columns at x = "<<xon/double(non)<<" t = "<<p->simtime<<endl;
+    
+    if(p->S137>0.0)
+    {
+    const int npl = pgc->globalisum(pl_count);
+    const double xpl = pgc->globalsum(pl_xsum);
+    const double hpl = pgc->globalsum(pl_hsum);
+    
+    if(p->mpirank==0 && npl>0)
+    cout<<"plunge: "<<npl<<" columns at x = "<<xpl/double(npl)<<" t = "<<p->simtime<<" H_b = "<<hpl/double(npl)<<endl;
+    }
 }
 
 // the parts of breaking_kennedy: 0 the ages of the last step, 1 the viscosity of the columns (kn_count) and the width
@@ -166,11 +201,46 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
     brkage_n(i,j) = brkage(i,j);
     brkk_n(i,j) = brkk(i,j);
     brkr_n(i,j) = brkr(i,j);
+    brkh_n(i,j) = brkh(i,j);
+    brkp_n(i,j) = brkp(i,j);
+    brkx_n(i,j) = brkx(i,j);
+    brky_n(i,j) = brky(i,j);
+    
+    // S 142: the impact turbulence decays over the time S 142 sqrt(H_b/g) (0: only in the impact window)
+    const double td = p->S142*sqrt(MAX(d->plh(i,j),0.0)/g);
+    plk_n(i,j) = (td>0.0 && d->plk(i,j)>0.0) ? d->plk(i,j)*exp(-p->dt/td) : 0.0;
+    plh_n(i,j) = plk_n(i,j)>1.0e-8 ? d->plh(i,j) : 0.0;
+    
+    if(plk_n(i,j)<=1.0e-8)
+    plk_n(i,j) = 0.0;
+    
+    // S 143: the crest of the last wave at the column, the largest eta between an up- and the next down-crossing
+    // of the still water level (eta at the end of the last step)
+    if(p->S143>0.0)
+    {
+        if(p->wet[IJ]!=1)
+        crc(i,j) = 0.0;
+        
+        else
+        if(d->eta(i,j)>0.0)
+        crc(i,j) = MAX(crc(i,j), d->eta(i,j));
+        
+        else
+        if(crc(i,j)>0.0)
+        {
+        crp(i,j) = crc(i,j);
+        crc(i,j) = 0.0;
+        }
+    }
     }
     
     pgc->gcsl_start4(p,brkage_n,1);
     pgc->gcsl_start4(p,brkk_n,1);
     pgc->gcsl_start4(p,brkr_n,1);
+    pgc->gcsl_start4(p,brkh_n,1);
+    pgc->gcsl_start4(p,brkp_n,1);
+    pgc->gcsl_start4(p,brkx_n,1);
+    pgc->gcsl_start4(p,brky_n,1);
     
     count_n=p->count;
     }
@@ -180,27 +250,48 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
     if(part==1)
     {
     const bool seeded = (p->A550==4 || p->A550==5);
+    
+    if(seeded && p->A577>0.0 && (!bslope_done || p->S10>0))
+    beach_slope(p,d,pgc,WL);
     kn_count=0;
+    pl_count=0;
+    pl_xsum=0.0;
+    pl_hsum=0.0;
+    on_count=0;
+    on_xsum=0.0;
+    
+    if(p->A542>0.0)
+    onset_filter(p,d,pgc,WL);
     
     SLICELOOP4
     {
     brkage(i,j) = 0.0;
     brkk(i,j) = 0.0;
     brkr(i,j) = 0.0;
+    brkh(i,j) = 0.0;
+    brkp(i,j) = 0.0;
+    brkx(i,j) = 0.0;
+    brky(i,j) = 0.0;
     brkflag(i,j) = 0;
     d->vb(i,j) = 0.0;
+    d->plk(i,j) = p->wet[IJ]==1 ? plk_n(i,j) : 0.0;
+    d->plh(i,j) = p->wet[IJ]==1 ? plh_n(i,j) : 0.0;
     
         if(p->wet[IJ]==1 && brkzone(i,j)==0 && p->count>1)
         {
         const double h = MAX(WL(i,j),0.0);
-        const double et = d->detadt(i,j);
+        const double et = (p->A542>0.0) ? etf(i,j) : d->detadt(i,j);
         
         // the largest age of the column and its neighbours, and the wavenumber and initial threshold of that event (A 550 4)
         double age = brkage_n(i,j);
         double kw = brkk_n(i,j);
         double r0 = brkr_n(i,j);
+        double hb = brkh_n(i,j);
+        double pl = brkp_n(i,j);
+        double x0 = brkx_n(i,j);
+        double y0 = brky_n(i,j);
         
-        auto take = [&](int ii, int jj) { if(brkage_n(ii,jj)>age) { age = brkage_n(ii,jj); kw = brkk_n(ii,jj); r0 = brkr_n(ii,jj); } };
+        auto take = [&](int ii, int jj) { if(brkage_n(ii,jj)>age) { age = brkage_n(ii,jj); kw = brkk_n(ii,jj); r0 = brkr_n(ii,jj); hb = brkh_n(ii,jj); pl = brkp_n(ii,jj); x0 = brkx_n(ii,jj); y0 = brky_n(ii,jj); } };
         take(i-1,j);
         take(i+1,j);
         
@@ -239,26 +330,124 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
         
         const double ets = (age>0.0 && tstar>0.0) ? etI + MIN(age/tstar,1.0)*(etF - etI) : etI;
         
-            if(et>ets && ets>0.0)
+        // S 137: the breaker height of a new event from its crest, H_b = eta_c/0.75 (crest of a breaker about 3/4 of
+        // its height above the still water level); carried with the front as the age
+        // no plunge of an event that starts in the swash or on a shoal shallower than H_b/2 (still-water depth WL - eta):
+        // a wetting front has deta/dt > 0 and counts as breaking, but it is no plunging breaker (hb < 0 marks it)
+        // S 143: H_b from the crest of the last wave at the column, if higher (the onset sees the front, well below
+        // the crest)
+        if(age<=0.0 || hb==0.0)
+        {
+        hb = MAX(d->eta(i,j),0.0)/0.75;
+        
+        if(p->S143>0.0)
+        hb = MAX(hb, crp(i,j)/0.75);
+        
+        if(WL(i,j) - d->eta(i,j) < 0.5*hb)
+        hb = -1.0;
+        }
+        
+        // S 145 1: the onset column of a new event, carried with the front for the plunge distance
+        if(age<=0.0)
+        {
+        x0 = p->XP[IP];
+        y0 = p->YP[JP];
+        }
+        
+        // A 577 (A 550 4, 5): plunging fronts. A plunging event starts only at the onset of the crest tracking (seeded
+        // column, B > A 359); the columns without seed continue it. Its viscosity waits while the crest
+        // overturns: until the front face is steeper than A 577 deg, at the latest A 595 sqrt(L_k/g) after the onset
+        // (the event ages meanwhile and moves with the front). A spilling breaker, whose front never gets steep, breaks
+        // after that delay; a plunging breaker when its front has formed. The viscosity of an event that starts at the
+        // onset acts on the crest while it overturns: even 0.1-0.3 m^2/s (A 504 0.4) stopped the steepening within 0.3 s,
+        // and the front never got steeper than 30-45 deg (GangWang: H 0.85 m, T 3.25 s from 2.15 m up a 1:10 slope onto a
+        // 1.0 m shelf, B > 0.85 at 23.5-24 m, the front of the run without breaking model vertical at 26.5 m, 2-3 H_b
+        // later, the plunge distance; 2.5 H_b/c is about 2 sqrt(L_k/g) there and in the plunging case of Ting & Kirby)
+        // A 596: only plunging breakers wait, Iribarren number xi_b = tan(beta)/sqrt(H_b/L_0) >= A 596 at the onset
+        // (Battjes 1974: spilling below 0.4), H_b the crest-to-trough height of the breaking crest of the seed (without
+        // seed: the generated wave height), tan(beta) the local bed slope, L_0 = g T^2/(2 pi) of the generated waves or
+        // 2 pi/(k tanh(k h)) of the crest; carried with the event. A spilling breaker keeps the onset and the viscosity of
+        // A 550 4 (GangWang about 0.4, Ting & Kirby plunging 0.4, spilling 0.16). The band of a plunging event carries
+        // the flag (plv) for A 579 and A 582.
+        if(seeded && p->A577>0.0 && age<=0.0)
+        {
+            // the height of the breaking crest (seed) or, without seed, the generated wave height
+            const double Hb = (seedc && brkHseed(i,j)>0.0) ? brkHseed(i,j) : ((p->B90>0 && p->wH>0.0) ? p->wH : hb);
+            const double Tw = (p->B90>0) ? ((p->wTp>0.0) ? p->wTp : p->wT) : 0.0;
+            const double L0 = (Tw>0.0) ? g*Tw*Tw/(2.0*PI) : ((kw>0.0) ? 2.0*PI/(kw*tanh(kw*MAX(h,1.0e-6))) : 0.0);
+            
+            pl = (Hb>1.0e-4 && L0>0.0 && bslope(i,j)/sqrt(Hb/L0)>=p->A596) ? 1.0 : 0.0;
+        }
+        
+        bool canstart = !(seeded && p->A577>0.0 && age<=0.0 && !seedc && pl>0.5);
+        
+        if(seeded && p->A577>0.0 && pl>0.5)
+        {
+            const double grad = sqrt(d->Ex(i,j)*d->Ex(i,j) + (p->j_dir==1 ? d->Ey(i,j)*d->Ey(i,j) : 0.0));
+            const bool steep = grad>tan(p->A577*PI/180.0);
+            
+            if(!steep && age + p->dt < p->A595*sqrt(Lk/g))
+            canstart = false;
+        }
+        
+        
+        // S 137: the impact window has not opened yet (S 145 0: the time S 138 H_b/c; 1: the distance S 138 H_b)
+        auto before_impact = [&]()
+        {
+            if(p->S145==1)
+            {
+            const double dx0 = p->XP[IP] - x0;
+            const double dy0 = p->j_dir==1 ? p->YP[JP] - y0 : 0.0;
+            return sqrt(dx0*dx0 + dy0*dy0) < p->S138*hb;
+            }
+            
+            return age + p->dt < p->S138*hb/c;
+        };
+        
+            if(canstart && et>ets && ets>0.0)
             {
             const double B = (et>=2.0*ets) ? 1.0 : et/ets - 1.0;
             
             d->vb(i,j) = B*p->A504*p->A504*Lk*et;
+            
+            // S 143: H_b grows with the crests of the front's columns until the impact window opens. At the onset
+            // the front is still a slope and eta of the onset column well below the crest (Baldock et al. 2011 M_E,
+            // A 550 3, A 542 1: eta/0.75 = 0.29 m at the onset, H = 0.64 m), so the jet landed 0.6 m past the onset
+            // with S 138 2
+            if(p->S143>0.0 && p->S137>0.0 && hb>0.0 && before_impact())
+            hb = MAX(hb, MAX(MAX(d->eta(i,j),0.0), crp(i,j))/0.75);
+            
             brkage(i,j) = age + p->dt;
             brkk(i,j) = kw;
             brkr(i,j) = r0;
+            brkh(i,j) = hb;
+            brkp(i,j) = pl;
+            brkx(i,j) = x0;
+            brky(i,j) = y0;
             brkflag(i,j) = 1;
             ++kn_count;
+            
+            if(age<=0.0)
+            {
+            ++on_count;
+            on_xsum += p->XP[IP];
+            }
+            
+            plunge(p,d,i,j,age + p->dt,hb,kw,c,x0,y0);
             }
             
             // A 550 4: the event of a seeded column ages also below the threshold, so the threshold relaxes from
             // eta_t^I at the onset of the crest and the viscosity grows continuously over T*
             else
-            if(seedc)
+            if(seedc || (!canstart && age>0.0 && et>ets && ets>0.0))
             {
             brkage(i,j) = age + p->dt;
             brkk(i,j) = kw;
             brkr(i,j) = r0;
+            brkh(i,j) = hb;
+            brkp(i,j) = pl;
+            brkx(i,j) = x0;
+            brky(i,j) = y0;
             }
         }
     }
@@ -278,7 +467,10 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
     }
     
     SLICELOOP4
+    {
     d->vbk(i,j) = brkk(i,j);
+    plv(i,j) = brkp(i,j);
+    }
     return;
     }
     
@@ -286,6 +478,7 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
     {
     pgc->gcsl_start4(p,d->vb,1);
     pgc->gcsl_start4(p,d->vbk,1);
+    pgc->gcsl_start4(p,plv,1);
     return;
     }
     
@@ -297,6 +490,7 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
     {
     brkvb(i,j) = d->vb(i,j);
     bt_vbs(i,j) = d->vbk(i,j);
+    plv2(i,j) = plv(i,j);
     
         if(qn<bd(i,j))
         {
@@ -305,7 +499,7 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
         const double hb = MAX(WL(i,j),0.0);
         const double dxb = (p->j_dir==1) ? MIN(p->DXN[IP],p->DYN[JP]) : p->DXN[IP];
         auto inband = [&](double kv) { return !(seeded && kv>0.0) || qn < int(ceil(p->A502*tanh(kv*hb)/kv/dxb - 1.0e-9)); };
-        auto take = [&](int ii, int jj) { if(d->vb(ii,jj)>brkvb(i,j) && inband(d->vbk(ii,jj))) { brkvb(i,j) = d->vb(ii,jj); bt_vbs(i,j) = d->vbk(ii,jj); } };
+        auto take = [&](int ii, int jj) { if(d->vb(ii,jj)>brkvb(i,j) && inband(d->vbk(ii,jj))) { brkvb(i,j) = d->vb(ii,jj); bt_vbs(i,j) = d->vbk(ii,jj); plv2(i,j) = plv(ii,jj); } };
         take(i-1,j);
         take(i+1,j);
         
@@ -321,6 +515,7 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
     {
     d->vb(i,j) = brkvb(i,j);
     d->vbk(i,j) = bt_vbs(i,j);
+    plv(i,j) = plv2(i,j);
     }
     return;
     }
@@ -328,9 +523,311 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
     SLICELOOP4
     d->breaking(i,j) = brkflag(i,j);
     
+    vb_limit(p,d,WL);
+    
+    swash_taper(p,d,WL);
+    
     pgc->gcsl_start4(p,d->vb,1);
     pgc->gcsl_start4(p,d->vbk,1);
     pgc->gcsl_start4int(p,d->breaking,50);
+    
+    if(p->S137>0.0)
+    {
+    pgc->gcsl_start4(p,d->plk,1);
+    pgc->gcsl_start4(p,d->plh,1);
+    }
+}
+
+/*--------------------------------------------------------------------
+A 542: onset of breaking independent of the grid (A 550 3, 4, 5). The test deta/dt > eta_t* (A 554 sqrt(g h)) sees
+the front of a captured bore, which is 4-5 cells wide on every grid: deta/dt at the front grows as 1/dx, and the
+onset moved with the grid (Baldock et al. 2011: 4 m between dx 0.1 and 0.05 m; Roelvink 1989 at dx 0.1 m never
+reached A 554 0.6). The integral of deta/dt across a front, c H, does not depend on dx: deta/dt filtered over a
+physical length l = A 542 h (Gaussian of the same variance as a box of width l, as explicit diffusion passes) is the
+same on every grid finer than l. The onset test and the viscosity of breaking_kennedy use the filtered value.
+Conservative passes (the dry columns and the relaxation zones are closed), sigma^2 = l^2/12.
+--------------------------------------------------------------------*/
+void nhflow_breaking::onset_filter(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL)
+{
+    double r2max = 0.0;
+    
+    SLICELOOP4
+    {
+    etf(i,j) = (p->wet[IJ]==1 && brkzone(i,j)==0) ? d->detadt(i,j) : 0.0;
+    
+        if(p->wet[IJ]==1)
+        {
+        const double l = p->A542*MAX(WL(i,j),0.0);
+        const double dx = (p->j_dir==1) ? MIN(p->DXN[IP],p->DYN[JP]) : p->DXN[IP];
+        r2max = MAX(r2max, l*l/(dx*dx));
+        }
+    }
+    
+    r2max = pgc->globalmax(r2max);
+    
+    // passes: variance 2 a dx^2 per pass and direction, a <= 0.25 (stable in 2D), total l^2/12
+    const int np = MAX(1, int(ceil(r2max/(12.0*2.0*0.25))));
+    
+    pgc->gcsl_start4(p,etf,1);
+    
+    for(int q=0; q<np; ++q)
+    {
+        SLICELOOP4
+        {
+        etf2(i,j) = etf(i,j);
+        
+            if(p->wet[IJ]==1 && brkzone(i,j)==0)
+            {
+            const double l = p->A542*MAX(WL(i,j),0.0);
+            
+            auto coef = [&](int ii, int jj, double dx)
+            {
+                if(p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]!=1 || brkzone(ii,jj)!=0)
+                return 0.0;
+                
+                const double ln = 0.5*(l + p->A542*MAX(WL(ii,jj),0.0));
+                
+                return MIN(0.25, ln*ln/(24.0*double(np)*dx*dx));
+            };
+            
+            double sum = 0.0;
+            
+            const double ce = coef(i+1,j,p->DXP[IP]);
+            const double cw = coef(i-1,j,p->DXP[IM1]);
+            sum += ce*(etf(i+1,j)-etf(i,j)) + cw*(etf(i-1,j)-etf(i,j));
+            
+                if(p->j_dir==1)
+                {
+                const double cn = coef(i,j+1,p->DYP[JP]);
+                const double cs = coef(i,j-1,p->DYP[JM1]);
+                sum += cn*(etf(i,j+1)-etf(i,j)) + cs*(etf(i,j-1)-etf(i,j));
+                }
+            
+            etf2(i,j) = etf(i,j) + sum;
+            }
+        }
+        
+        SLICELOOP4
+        etf(i,j) = etf2(i,j);
+        
+        pgc->gcsl_start4(p,etf,1);
+    }
+}
+
+/*--------------------------------------------------------------------
+S 137: impact of the plunging jet (A 550 3, 4, 5). A single-valued surface turns the plunging jet into a bore, and
+the breaking viscosity is spread over a band behind the front, so nothing marks the point where the jet hits the
+water and drives the turbulence down to the bed (the trough under a plunging breaker, Baldock et al. 2011). The
+jet lands a plunge distance l_p = S 138 H_b shoreward of the onset (Galvin 1969, Smith & Kraus 1991: 1.5 - 4 H_b).
+The front travels with the event of the breaking model: its age t_b is the time since the onset, so the front is
+at the impact point when t_b = l_p/c, and it crosses a footprint of width H_b in H_b/c. In that window the column
+carries the impact turbulence at the surface,
+    k_p = S 137 c^2        (the jet falls with about the crest speed c; S 137 its share as turbulent energy),
+decaying with the depth below the surface as exp(-d/(S 139 H_b)), and H_b of the event (d->plk, d->plh). With
+S 142 > 0 the impact turbulence stays in the column after the window and decays over S 142 sqrt(H_b/g). The bed
+shear (bedshear_nhflow, u_eff^2 = u^2 + 1.45 k_b) and the suspended-load diffusivity (nhflow_suspended_IM1,
+sqrt(k) 0.1 H_b) take it. H_b = eta/0.75 of the onset column (S 143 0). That is the front, well below the crest:
+in Baldock M_E it is a quarter to a half of H, and the impact lands too close to the onset. S 143 1: H_b = eta_c/0.75
+with the crest eta_c of the last wave at the column (the largest eta between an up- and a down-crossing of the still
+water level), taken at the onset and over the front's columns until the impact window opens; no plunge for an event that starts where the
+still-water depth is below H_b/2 (swash, wetting fronts), and no impact where the still-water depth is below H_b/4.
+S 145 1: the impact window is placed by distance instead of time: the columns S 138 H_b to (S 138 + S 146) H_b from
+the onset column of the event, whose position is carried with the front as H_b. S 146 (default 1) is the width of the
+window in H_b; with S 145 0 the window lasts S 146 H_b/c. Baldock M_E T20 (S 145 1, S 138 4.2, width 1 H_b): the
+impact stayed at 72.3-72.8 m and dug a trough of -261 mm in 23 min, but the bar reached only +93 mm at 71.4 m; with
+the time window (T17) each event swept the impact over 2.4 m (71.4-73.8 m), also over the shoreward face of the bar,
+which grew. With S 145 0 the front covers c t_b with the local c = sqrt(g h) of the column it has reached; in Baldock M_E (T17, S 138 2.5) the jet first landed
+4.6 H_b past the onset and, as the bar grew, 2.5 H_b, so the impact and the trough moved 1.6 m offshore in 23 min
+while the onset moved 0.25 m.
+Breaker type: with the wavenumber k of the crest (A 550 4, 5) only plunging breakers, Iribarren number
+xi_b = tan(beta)/sqrt(H_b/L_0) >= 0.4 (Battjes 1974), L_0 = 2 pi/(k tanh(k h)); A 550 3 has no k: every event.
+--------------------------------------------------------------------*/
+void nhflow_breaking::plunge(lexer *p, fdm_nhf *d, int ii, int jj, double age, double hb, double kw, double c, double x0, double y0)
+{
+    if(p->S137<=0.0 || hb<=1.0e-4 || c<=0.0)
+    return;   // hb < 0: an event of the swash (no plunge)
+    
+    const int i0=i, j0=j;
+    i=ii; j=jj;
+    
+    // S 145 0: the window of the time S 138 H_b/c after the onset, S 146 H_b/c wide; S 145 1: the columns at the
+    // distance S 138 H_b to (S 138 + S 146) H_b from the onset column of the event
+    bool window;
+    
+    if(p->S145==1)
+    {
+    const double dx0 = p->XP[IP] - x0;
+    const double dy0 = p->j_dir==1 ? p->YP[JP] - y0 : 0.0;
+    const double ds = sqrt(dx0*dx0 + dy0*dy0);
+    
+    window = ds>=p->S138*hb && ds<(p->S138+MAX(p->S146,0.0))*hb;
+    }
+    
+    else
+    {
+    const double tp = p->S138*hb/c;
+    const double tw = MAX(p->S146,0.0)*hb/c;
+    
+    window = age>=tp && age<tp+tw;
+    }
+    
+    if(!window)
+    {
+    i=i0; j=j0;
+    return;
+    }
+    
+    // the jet lands in water: still-water depth at the impact at least H_b/4 (not in the swash)
+    bool plunging = d->WL(i,j) - d->eta(i,j) >= 0.25*hb;
+    
+    if(plunging && kw>0.0)
+    {
+    const double h = MAX(d->WL(i,j),1.0e-6);
+    double sx = (d->bed(i+1,j)-d->bed(i-1,j))/(p->DXP[IP]+p->DXP[IM1]);
+    double sy = p->j_dir==1 ? (d->bed(i,j+1)-d->bed(i,j-1))/(p->DYP[JP]+p->DYP[JM1]) : 0.0;
+    const double L0 = 6.283185307179586/(kw*tanh(kw*h));
+    const double xi = sqrt(sx*sx + sy*sy)/sqrt(hb/L0);
+    
+    plunging = xi>=0.4;
+    }
+    
+    if(plunging && p->S137*c*c>d->plk(i,j))
+    {
+    d->plk(i,j) = p->S137*c*c;
+    d->plh(i,j) = hb;
+    ++pl_count;
+    pl_xsum += p->XP[IP];
+    pl_hsum += hb;
+    }
+    
+    i=i0; j=j0;
+}
+
+// A 596: the beach slope of the Iribarren number, the largest bed slope within a quarter of the linear wavelength of the
+// generated waves (or 4 h) around the column: a breaking crest seeds the columns ahead of it, over the shelf of a reef or
+// a bar, whose own slope is 0 (GangWang: the crests break on the 1:10 slope, the seed reaches 3 m onto the flat shelf)
+void nhflow_breaking::beach_slope(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL)
+{
+    const double g = fabs(p->W22);
+    const double Tw = (p->B90>0) ? ((p->wTp>0.0) ? p->wTp : p->wT) : 0.0;
+    int nmax = 0;
+    
+    SLICELOOP4
+    {
+    const double sx = (d->bed(i+1,j)-d->bed(i-1,j))/(p->DXP[IP]+p->DXP[IM1]);
+    const double sy = p->j_dir==1 ? (d->bed(i,j+1)-d->bed(i,j-1))/(p->DYP[JP]+p->DYP[JM1]) : 0.0;
+    bslope(i,j) = (p->wet[IJ]==1) ? sqrt(sx*sx + sy*sy) : 0.0;
+    
+    // radius: a quarter of the linear wavelength (Tw) at the still-water depth, else 4 h
+    const double hs = MAX(p->wd - d->bed(i,j), 1.0e-3);
+    double L = 16.0*hs;
+    
+    if(Tw>0.0)
+    {
+        const double w = 2.0*PI/Tw;
+        double kk = MAX(w*w/g, w/sqrt(g*hs));
+        
+        for(int q=0; q<50; ++q)
+        {
+            const double th = tanh(kk*hs);
+            const double dk = (g*kk*th - w*w)/(g*th + g*kk*hs*(1.0-th*th));
+            kk -= dk;
+            
+            if(fabs(dk)<1.0e-12*kk)
+            break;
+        }
+        
+        L = 2.0*PI/kk;
+    }
+    
+    const double dxl = (p->j_dir==1) ? MIN(p->DXN[IP],p->DYN[JP]) : p->DXN[IP];
+    bd(i,j) = int(ceil(0.25*L/dxl));
+    nmax = MAX(nmax,bd(i,j));
+    }
+    
+    nmax = pgc->globalimax(nmax);
+    pgc->gcsl_start4(p,bslope,1);
+    
+    for(int q=0; q<nmax; ++q)
+    {
+        SLICELOOP4
+        {
+        bslope2(i,j) = bslope(i,j);
+        
+            if(q<bd(i,j))
+            {
+            bslope2(i,j) = MAX(bslope2(i,j), MAX(bslope(i-1,j),bslope(i+1,j)));
+            
+            if(p->j_dir==1)
+            bslope2(i,j) = MAX(bslope2(i,j), MAX(bslope(i,j-1),bslope(i,j+1)));
+            }
+        }
+        
+        SLICELOOP4
+        bslope(i,j) = bslope2(i,j);
+        
+        pgc->gcsl_start4(p,bslope,1);
+    }
+    
+    bslope_done = true;
+}
+
+// A 582 > 0: no breaking viscosity on the rising faces steeper than A 582 deg (deta/dt > 0, |grad eta| > tan A 582;
+// 1: all rising faces, the front face and the trough ahead). The steep front stays the bore of the shock-capturing
+// scheme, which dissipates it; the viscosity sits on the crest, the back face and the gentler faces behind the front.
+// Those are the faces of the undulations that the non-hydrostatic pressure makes of the bore behind a plunging front
+// (an undular bore): with 10 layers they reached 2-4 cm in 0.1 m depth at a spacing of 4 h, 10 local maxima per
+// snapshot over the surf zone of Ting & Kirby (plunging) instead of 1-2, and the bore lost no height. With A 582 1
+// (all rising faces free) they stayed; with A 582 45 they are damped (2 maxima), the maximum wave height is at
+// x_TK 7.1-7.2 m (A 550 4: 6.7-6.8 m, measured 7.8 m) and the inner surf zone has the heights of A 550 4, with 4 and
+// 10 layers alike. On the steep front the viscosity smoothed it (A 550 4, A 504 0.4: 45 deg instead of 78 deg on the
+// shelf, GangWang). Open: on the 1:10 slope of GangWang the front is below 45 deg while it steepens, and A 582 45 smoothed
+// it (17 deg with 10 layers, 51 deg with 5 layers and A 579 0.1); there A 582 1 with A 579 0.03 (5 layers) keeps the
+// vertical front, but with 10 layers the undulations stay. No setting does both yet.
+// A 579 > 0: vb <= A 579 h sqrt(g h), the scale of the turbulent viscosity in the surf zone (0.01-0.03). The viscosity
+// of Kennedy et al. (2000), delta_b^2 h deta/dt, belongs to the wide fronts of a Boussinesq model; on the resolved front
+// of NHFLOW deta/dt grows with the steepness (79 deg: about 5 c) and so does the viscosity (up to 20 m^2/s).
+// A bore dissipates by its jump: the viscosity only sets the width of the front.
+void nhflow_breaking::vb_limit(lexer *p, fdm_nhf *d, slice &WL)
+{
+    const double g = fabs(p->W22);
+    
+    // with A 577 > 0 only in the bands of plunging events (A 596)
+    auto on = [&]() { return p->A577<=0.0 || p->A550<4 || plv(i,j)>0.5; };
+    
+    // A 582 > 0: not on the rising faces steeper than A 582 deg (1: all rising faces)
+    const double trise = tan(MIN(MAX(double(p->A582),0.0),89.0)*PI/180.0);
+    
+    if(p->A582>0)
+    SLICELOOP4
+    if(d->detadt(i,j)>0.0 && on())
+    {
+    const double grad = sqrt(d->Ex(i,j)*d->Ex(i,j) + (p->j_dir==1 ? d->Ey(i,j)*d->Ey(i,j) : 0.0));
+    
+    if(grad>trise)
+    d->vb(i,j) = 0.0;
+    }
+    
+    if(p->A579>0.0)
+    SLICELOOP4
+    if(on())
+    {
+    const double hh = MAX(WL(i,j),0.0);
+    d->vb(i,j) = MIN(d->vb(i,j), p->A579*hh*sqrt(g*hh));
+    }
+}
+
+// A 553: no breaking viscosity in thin water, h < A 553, linear to the full value at 2 A 553 (as S 132 for the
+// sediment). The swash and the run-up tongue have a rising level (deta/dt > 0) and a threshold that goes to zero
+// with the depth (A 554 sqrt(g h)), so every wetting front counts as breaking; A 550 1 then puts the full A 557
+// into a layer of a few mm. The flags (output, breaking count) are kept.
+void nhflow_breaking::swash_taper(lexer *p, fdm_nhf *d, slice &WL)
+{
+    if(p->A553<=0.0)
+    return;
+    
+    SLICELOOP4
+    d->vb(i,j) *= MAX(0.0, MIN(1.0, MAX(WL(i,j),0.0)/p->A553 - 1.0));
 }
 
 // the relaxation zones of the wave generation and the numerical beach (ioflow::relax_boxes): deta/dt of the
@@ -513,10 +1010,12 @@ void nhflow_breaking::breaking_flags(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(bx(i,j)==20 || bx(i-1,j)==20 || bx(i-2,j)==20 || bx(i+1,j)==20)
     brkflag(i,j)=1;
     
-    // y
+    // y (by is zero with one cell in y)
+    if(p->j_dir==1)
     if(by(i,j)==10 || by(i,j-1)==10 || by(i,j+1)==10 || by(i,j+2)==10)
     brkflag(i,j)=1;
     
+    if(p->j_dir==1)
     if(by(i,j)==20 || by(i,j-1)==20 || by(i,j-2)==20 || by(i,j+1)==20)
     brkflag(i,j)=1;
         
@@ -608,6 +1107,8 @@ void nhflow_breaking::breaking_vb(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &W
     // the flags for the output (VTP 'breaking') and the breaking count of the log
     SLICELOOP4
     d->breaking(i,j) = brkflag(i,j);
+    
+    swash_taper(p,d,WL);
     
     pgc->gcsl_start4(p,d->vb,1);
     pgc->gcsl_start4int(p,d->breaking,50);

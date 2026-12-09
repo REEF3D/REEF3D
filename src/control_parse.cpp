@@ -61,6 +61,41 @@ void control::parse(lexer* p)
     else if(B98==5 && A10==5)
     B98=3;
 
+    // mean set-down and return current (B 537): FNPF, or NHFLOW / SFLOW with the beach relative to the
+    // wave theory (B 532 1, B 99 3 / 4). The beaches of the other solvers absorb towards still water at
+    // rest (Riemann edge, relaxation zones), so the return current has no outlet there; in NHFLOW with
+    // B 98 4 / B 99 3 the mean level went to -1.05 mm against -0.35 mm of theory and +0.08 mm without
+    // B 537 (validation 27).
+    if(B537>0 && A10!=3 && !(B532==1 && (A10==5 || A10==2) && (B99==3 || B99==4)))
+    {
+        if(p->mpirank==0)
+        std::cout<<"B 537: the mean set-down and return current need FNPF (A 10 3) or B 532 1 with B 99 3 / 4, ignored"<<std::endl;
+        
+        B537=0;
+    }
+    
+    // NHFLOW active generation (B 98 3 / 4) with B 537: the flux of the generating edge over the actual depth
+    // (A 515 2). The still-water flux of A 515 1 / 4 carries no wave mass flux and not its slow modulation, so
+    // with the return current the boundary drained the flume (mean level -1.0 mm against -0.35 mm of the
+    // set-down) and it sent a free long wave of 0.6 mm (a quarter of the bound wave) into the flume; with
+    // A 515 2: -0.40 mm and 0.16 mm (validation 28).
+    if(B537==1 && A10==5 && (B98==3 || B98==4) && A515!=2)
+    {
+        if(p->mpirank==0)
+        std::cout<<"B 537 with NHFLOW active generation: A 515 "<<A515<<" -> 2 (flux over the actual depth)"<<std::endl;
+        
+        A515=2;
+    }
+    
+    // B 533: the mean wave mass flux out of the NHFLOW generating edge needs the flux over the actual depth
+    if(B533==1 && (A10!=5 || A515!=2))
+    {
+        if(p->mpirank==0)
+        std::cout<<"B 533: for NHFLOW with A 515 2 only, ignored"<<std::endl;
+        
+        B533=0;
+    }
+
     if(X10>0)
     D22=2;
 

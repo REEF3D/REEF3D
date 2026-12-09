@@ -39,7 +39,7 @@ void sixdof_obj_2D::updateForcing_box(lexer *p, ghostcell *pgc, slice &press)
     Ls = p->X110_xe[0] - p->X110_xs[0];
     Bs = p->X110_ye[0] - p->X110_ys[0];
 
-	SLICELOOP4
+	WSLICELOOP4
     {
         xpos = p->pos_x() - p->xg;
         ypos = p->pos_y() - p->yg;
@@ -64,7 +64,7 @@ void sixdof_obj_2D::updateForcing_stl(lexer *p, ghostcell *pgc, slice &press, sl
     double H,etaval,fbval;
     double dfdx,dfdy,dnorm,nx,xc,yc;
 
-	SLICELOOP4
+	WSLICELOOP4
     {
         H = Hsolidface_2D(p,0,0);
         

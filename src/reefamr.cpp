@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"ghostcell.h"
 #include"slice.h"
+#include"patchBC_codes.h"
 #include"mgcslice1.h"
 #include"mgcslice2.h"
 #include"mgcslice4.h"
@@ -587,8 +588,10 @@ void reefamr::setup(lexer *p, ghostcell *pgc)
     build_flags(p);
 
     // placed patches: the global level-0 nodes and solid flags (a patch may lie outside the rank box);
-    // multi-block grids: the solid flags (a block on any rank reaches the native cells next to it)
-    if(par.place>0 || p->geo_mb>0)
+    // multi-block grids: the solid flags (a block on any rank reaches the native cells next to it);
+    // the fine bed of SFLOW (G 60 1): the global level-0 nodes (gnode), not the flags
+    const bool gflags = (par.place>0 || p->geo_mb>0);
+    if(gflags || p->G60==1 || p->G60==2)
     {
         const int np = p->mpi_size;
         const int m = marge;
@@ -626,6 +629,11 @@ void reefamr::setup(lexer *p, ghostcell *pgc)
         };
         nodes(p->XN,O0i,NX0,GNX,gxn);
         nodes(p->YN,O0j,NY0,GNY,gyn);
+    }
+
+    if(gflags)
+    {
+        const int np = p->mpi_size;
 
         vector<short> mine((size_t)NX0*NY0);
         for(int ii=0; ii<NX0; ++ii)
@@ -665,6 +673,19 @@ void reefamr::setup(lexer *p, ghostcell *pgc)
     forbid_around(p->gcslin[n][0],p->gcslin[n][1]);
     for(n=0; n<p->gcslout_count; ++n)
     forbid_around(p->gcslout[n][0],p->gcslout[n][1]);
+
+    // nor next to the faces of the patch boundary conditions (B 440-442, the codes of patchBC_ini on the wall faces of
+    // level 0): the patch in- and outlets act on level 0 only, as the in- and outflow (CFD: reefamr3d)
+    int npatch = 0;
+    for(n=0; n<p->gcbsl4_count; ++n)
+    if(p->gcbsl4[n][3]>0 && patch_bc(p->gcbsl4[n][4]))
+    {
+    forbid_around(p->gcbsl4[n][0],p->gcbsl4[n][1]);
+    ++npatch;
+    }
+    MPI_Allreduce(MPI_IN_PLACE,&npatch,1,MPI_INT,MPI_SUM,reef3d_comm());
+    if(npatch>0 && p->mpirank==0)
+    cout<<"REEFAMR: no refinement within "<<B<<" cells of the "<<npatch<<" faces of the patch boundary conditions (B 440-442)"<<endl;
 
     // (curvilinear grid: the cell centres, as F 72)
     for(size_t q=0; q+3<par.fbox.size(); q+=4)
@@ -1008,6 +1029,7 @@ void reefamr::build_lexer(lexer *p, reefamr_patch &c)
     pp->vec2Dlength = nsl;
     pp->veclength = 0;
     pp->cellnum2D = pp->knox*pp->knoy;
+    pp->cellnum = pp->cellnumtot = pp->knox*pp->knoy*pp->knoz;
     pp->slicenum = nsl;
 
     pp->global_xmin = p->global_xmin; pp->global_ymin = p->global_ymin;
@@ -1039,6 +1061,7 @@ void reefamr::build_vertical(lexer *p, reefamr_patch &c)
     pp->kmax = pp->knoz+2*ms;
     pp->kmaxF = pp->knoz+1+2*ms;
     pp->gknoz = p->gknoz*f;
+    pp->cellnum = pp->cellnumtot = pp->knox*pp->knoy*pp->knoz;
 
     const int nza = pp->knoz+1+4*m;
     const int pnza = p->knoz+1+4*m;

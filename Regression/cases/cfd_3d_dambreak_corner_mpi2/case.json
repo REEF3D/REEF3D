@@ -1,0 +1,6 @@
+{
+ "description": "3D dam break of a water column in the corner of a closed box (F 70), no obstacle, 24 x 16 x 16 cells on 2 MPI ranks, N40=3: a free surface that moves in x, y and z on one box of fluid cells. Base of cfd_3d_dambreak_corner_mpi2_f49_2.",
+ "np": 2, "steps": 40,
+ "tags": ["quick", "3d", "dambreak", "levelset", "mpi"],
+ "covers": ["3D free surface in a closed box without solids", "F 70 initial water box", "reini_RK3 in 3D on 2 ranks"]
+}

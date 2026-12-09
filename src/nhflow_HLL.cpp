@@ -143,6 +143,28 @@ inline double mirror_flux(lexer *p, int kind, bool fluid_left, double Ff, double
     return FD*phif;
 }
 
+
+// X 15 11: the closed part of a face of the body reflects the velocity of the water only as far as the wall faces the
+// face. share = n_f^2, n_f the component of the unit wall normal (the gradient of FB at the cell of the water) along
+// the face normal (dir 0: x, 1: y); the reference velocity of the mirror state is share u_b + (1 - share) u_water. A
+// wall across the face (the end of a hull) reflects as before; a wall along it (the side of a hull, parallel to the
+// face normal) does not: before, the closed part of the x faces of the cells cut by a hull side acted as a wall that
+// stopped the stream, and where those cells end, at the stern, the water was pushed out as a jet (3-6 m/s beside a
+// KVLCC2-like hull in a current of 1.18 m/s, 5 m/s beside a box whose side lies half a cell into the water, against
+// 1.2 m/s with X 15 10). Ship Hydrodynamics validation 56.
+inline double nhflow_bodyface_share(lexer *p, fdm_nhf *d, const double *fb, int i, int j, int k, int dir)
+{
+    const int marge = increment::marge;
+    const double gx = (fb[Ip1JK]-fb[Im1JK])/(p->DXP[IP]+p->DXP[IM1]);
+    const double gy = p->j_dir==1 ? (fb[IJp1K]-fb[IJm1K])/(p->DYP[JP]+p->DYP[JM1]) : 0.0;
+    const double gz = (fb[IJKp1]-fb[IJKm1])/((p->DZP[KP]+p->DZP[KM1])*MAX(d->WL(i,j),1.0e-6));
+    const double g2 = gx*gx + gy*gy + gz*gz;
+    
+    if(g2<1.0e-12)
+    return 1.0;
+    
+    return (dir==0 ? gx*gx : gy*gy)/g2;
+}
 template<class FL, class FR, class DQ>
 inline void hll_sweep_x(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq_in, const double *fb=nullptr, int kind=-1, const double *phic=nullptr, int split=0)
 {
@@ -187,11 +209,13 @@ inline void hll_sweep_x(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq_in,
     };
     
     // X 15 11: the faces of the body with their open fractions, F = b F_HLL + (1 - b) F_wall, the wall the
-    // reflective wall of X 15 6 with the normal velocity of the body at the face (nhflow_bodyflux.h)
+    // reflective wall of X 15 6 with the normal velocity of the body at the face (nhflow_bodyflux.h), reflecting the
+    // velocity of the water by the share of the wall normal along the face normal (nhflow_bodyface_share)
     // Source hull with the wall in the fluxes (NHF_SRC_WALL=5, NHF_SRC_WALLP bit 4): faces open (1) or closed, 0 with the
     // velocity of the face in the field u of the fluxes (d->FBUX), -1 with the mean velocity of the two cells
     const double *ap = (fb!=nullptr && kind>=0 && nhflow_bodyflux::mom(p,d)) ? nhflow_bodyflux::fox(d) : nullptr;
-    
+    const bool srcw = !nhflow_srchull::wfx.empty();
+
     // X 15 11, tangential momentum near the body: the continuity flux of the layer times the velocity of the cell it
     // comes from (as the HLLC flux, A 511 2, with the cell values). The HLL flux exchanges the tangential momentum
     // of the two cells with the gravity wave speed, a viscosity of c dx/2: across the face at the edge of the keel
@@ -238,10 +262,21 @@ inline void hll_sweep_x(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq_in,
                 Fo = (SR*fl(i,j,k) - SL*fr(i,j,k) + SR*SL*dq(i,j,k))/denom;
                 }
                 
-                const double ub = nhflow_bodyflux::mux(d,d->U,nhflow_srchull::wfx,nhflow_srchull::cv1,d->FBUX,ap[IJK],IJK,IJK,Ip1JK,fb[IJK]>=fb[Ip1JK] ? IJK : Ip1JK);
+                const bool left = fb[IJK]>=fb[Ip1JK];
+                double ub;
+
+                if(srcw)
+                ub = nhflow_bodyflux::mux(d,d->U,nhflow_srchull::wfx,nhflow_srchull::cv1,d->FBUX,ap[IJK],IJK,IJK,Ip1JK,left ? IJK : Ip1JK);
+
+                else
+                {
+                const double sh = nhflow_bodyface_share(p,d,fb,left?i:i+1,j,k,0);
+                ub = sh*d->FBUX[IJK] + (1.0-sh)*(left ? d->Us[IJK] : d->Un[IJK]);
+                }
+
                 const double ao = MAX(ap[IJK],0.0);
                 double Fw;
-                
+
                 // NHF_SRC_WALLP bit 16: normal momentum without the jump term of the mirror pair, the pressure terms of the
                 // water side and its own momentum carried by the flux of the face
                 if(nojump && kind==1)
@@ -325,7 +360,8 @@ inline void hll_sweep_y(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq_in,
     
     // X 15 11: as hll_sweep_x
     const double *ap = (fb!=nullptr && kind>=0 && nhflow_bodyflux::mom(p,d)) ? nhflow_bodyflux::foy(d) : nullptr;
-    
+    const bool srcw = !nhflow_srchull::wfy.empty();
+
     const int *nb = (ap!=nullptr && kind==2 && phic!=nullptr) ? d->FBNEAR : nullptr;
     const bool nbc = (nhflow_srchull::wallp()&8)!=0;
     const bool nojump = (nhflow_srchull::wallp()&16)!=0;
@@ -367,10 +403,21 @@ inline void hll_sweep_y(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq_in,
                 Fo = (SR*fl(i,j,k) - SL*fr(i,j,k) + SR*SL*dq(i,j,k))/denom;
                 }
                 
-                const double ub = nhflow_bodyflux::mux(d,d->V,nhflow_srchull::wfy,nhflow_srchull::cv2,d->FBUY,ap[IJK],IJK,IJK,IJp1K,fb[IJK]>=fb[IJp1K] ? IJK : IJp1K);
+                const bool left = fb[IJK]>=fb[IJp1K];
+                double ub;
+
+                if(srcw)
+                ub = nhflow_bodyflux::mux(d,d->V,nhflow_srchull::wfy,nhflow_srchull::cv2,d->FBUY,ap[IJK],IJK,IJK,IJp1K,left ? IJK : IJp1K);
+
+                else
+                {
+                const double sh = nhflow_bodyface_share(p,d,fb,i,left?j:j+1,k,1);
+                ub = sh*d->FBUY[IJK] + (1.0-sh)*(left ? d->Ve[IJK] : d->Vw[IJK]);
+                }
+
                 const double ao = MAX(ap[IJK],0.0);
                 double Fw;
-                
+
                 if(nojump && kind==1)
                 Fw = fb[IJK]>=fb[IJp1K] ? fl(i,j,k) - d->VHe[IJK]*d->Ve[IJK] + MAX(d->De(i,j),0.0)*ub*d->Ve[IJK]
                                         : fr(i,j,k) - d->VHw[IJK]*d->Vw[IJK] + MAX(d->Dw(i,j),0.0)*ub*d->Vw[IJK];

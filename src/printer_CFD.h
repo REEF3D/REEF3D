@@ -55,7 +55,9 @@ class probe_vel_theory;
 class exportfile;
 class flowfile_out;
 class print_averaging;
+class plic_distance;
 class lagoon_output;
+class les_abl_stats;
 
 using namespace std;
 
@@ -98,6 +100,7 @@ private:
     int nforce = 0;     // P 81
     vorticity *pvort;
     probe_point *pprobe;
+    les_abl_stats *pabl = nullptr;    // P 170: statistics of an atmospheric boundary layer
     probe_pressure *ppressprobe;
 	probe_line *pline;
 	
@@ -118,6 +121,7 @@ private:
     probe_vel *pvel;
     probe_vel_theory *pveltheo;
     lagoon_output *plagoon = nullptr;  // P 18: LAGOON store of the volume
+    plic_distance *pplicd = nullptr;   // VOF-PLIC (F 80 4): the printed phi, the distance to the PLIC planes
 };
 
 #endif

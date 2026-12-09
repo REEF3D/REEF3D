@@ -102,13 +102,17 @@ double CPM::wcell(lexer *p, int ii, int jj, int kk)
 // a grain held at rest by the jammed bed (the criterion of bed_asleep, without its counters)
 bool CPM::jammed(lexer *p, fdm *a, int q)
 {
-    if(p->Q58<=0 || p->S10!=1 || p->Q67>0 || p->Q69>0 || P.Hop[q]!=0.0 || P.Test[q]<0.0)
+    if(p->Q58<=0 || p->S10!=1 || (p->Q67>0 && p->Q91<=0.0) || p->Q69>0 || P.Hop[q]!=0.0 || P.Test[q]<0.0)
     return false;
 
     const int kk = pck(p,q,P.Z[q]);
     const double psi = p->Q64*p->DZN[kk+marge];
 
-    return ptopo_p(p,a,q,P.X[q],P.Y[q],P.Z[q]) + 1.5*psi <= -0.5*psi;
+    if(ptopo_p(p,a,q,P.X[q],P.Y[q],P.Z[q]) + 1.5*psi > -0.5*psi)
+    return false;
+
+    // Q 67, Q 91: only where the yield ratio of the column is at most Q 91 (and the jam weight 1)
+    return !(p->Q67>0 && (yield_weight(p,P.X[q],P.Y[q],P.Z[q])<1.0 || cip4a(p,Yr,P.X[q],P.Y[q],P.Z[q])>p->Q91));
 }
 
 void CPM::parcel_resample(lexer *p, fdm *a, ghostcell *pgc)

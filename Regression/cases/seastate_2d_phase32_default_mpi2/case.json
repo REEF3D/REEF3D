@@ -1,0 +1,15 @@
+{
+ "base": "seastate_2d_phase32_default",
+ "np": 2,
+ "same_as": "seastate_2d_phase32_default",
+ "description": "seastate_2d_phase32_default on 2 ranks: the result of one rank (pipelined sweeps, A 781 1); A 783 reaches the second rank (controlfill).",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate",
+  "mpi"
+ ],
+ "covers": [
+  "A 783 in controlfill_send / controlfill_recv"
+ ]
+}

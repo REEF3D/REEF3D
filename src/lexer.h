@@ -69,7 +69,9 @@ public:
 //---- setup
     void lexer_read(ghostcell*);
     void flagini();
+    void gridfree_sflow();  // SFLOW: the boundary lists and sigma heights of the 3D grid, given back after the grid set-up
     void flagfree_fnpf();   // FNPF: the 3D flags only the grid set-up reads, given back after the initialisation
+    void flagfree_nhflow_si();   // the semi-implicit NHFLOW: the 3D flags of the CFD velocities and solid forcing
 	void gridini(ghostcell*);
     void grid_solids(ghostcell*);   // solids and topography of the grid file for all modules
     void geometry_ini(ghostcell*);  // horizontal geometry layer of the grid (lexer_geometry.cpp)
@@ -286,6 +288,7 @@ public:
     double printtime, sedprinttime,fsfprinttime,fsfsedprinttime,probeprinttime,stateprinttime,exportprinttime;
     double wavetime;
     int open_xm,open_xp,open_ym,open_yp;    // iowave Riemann / Flather edge on x- / x+ / y- / y+ (NHFLOW): ghost cells set by iowave
+    int paddle_xm,paddle_xp;                // iowave piston paddle (B 98 9 / B 99 9, NHFLOW) at x- / x+: a moving wall, dp/dn = 0 there
     int river_xm = 1, river_xp = 1;         // NHFLOW B 60: the -i / +i walls are in- / outflow faces (0: walls; a block with one open face, G 54)
 
 	// solver watch

@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"reefckpt.h"
+#include"seastate_nhflow.h"
 #include"nhflow_amr.h"
 #include"nhflow_momentum_SI.h"
 #include"nhflow_amr_fill.h"
@@ -1030,6 +1031,12 @@ void nhflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
     if(pp->A534==1)
     c->pmom = new nhflow_momentum_SI(pp,d,pgc,c->p6dof,c->pvrans,c->pdf,true);
     
+    // the filter of the sigma metrics (nhflow_sigma::sigma_update) takes the filled cells around the patch up to the
+    // margin: without them the cells beyond the computed range were 0 in its slices and the depth filter gave wrong
+    // curvatures (sigxx) in the three cells along every patch edge
+    if(c->pmom!=nullptr && c->lev>=1)
+    c->pmom->sigma_margin(pp->margin);
+    
     // pierced-column water level (X 13): on the patch too, local to it
     if(c->pmom!=nullptr && c->pmom->pfsfbody!=nullptr)
     c->pmom->pfsfbody->set_patch();
@@ -1092,6 +1099,14 @@ void nhflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
     }
 }
 
+void nhflow_amr::wave_grids(std::vector<std::pair<lexer*,fdm_nhf*>> &g)
+{
+    g.clear();
+
+    for(auto q : P)
+    g.push_back({q->pp,NP(q)->d});
+}
+
 void nhflow_amr::patch_delete(reefamr_patch *q)
 {
     nhflow_amr_patch *c = NP(q);
@@ -1102,6 +1117,9 @@ void nhflow_amr::patch_delete(reefamr_patch *q)
 
     delete c->sed;
     delete c->pmom;
+    // A 750 2: the wave fields of the block (seastate_nhflow::attach)
+    delete c->d->wave;
+    c->d->wave = nullptr;
     delete c->pio;
     if(c->pio!=nullptr)
     {

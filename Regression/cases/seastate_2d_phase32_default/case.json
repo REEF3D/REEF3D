@@ -1,0 +1,15 @@
+{
+ "base": "seastate_2d_bathy_raster",
+ "ctrl_set": {
+  "A 706": "600.0"
+ },
+ "description": "seastate_2d_bathy_raster (island on the 200 m grid, stationary, Komen whitecapping without quadruplets, SWAN-type stop) with A 706 600 and no A 783 in the ctrl file: the default A 783 0 (Phase 32, 0073) takes the time term out of the stationary run, so A 706 does not set the number of iterations. Validation in Dropbox SEASTATE/validation/87_widar_pseudo_step.",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "the default A 783 0 (ini.cpp), seastate_f_transport: rdt = 0 in stationary runs with the deep-water physics"
+ ]
+}

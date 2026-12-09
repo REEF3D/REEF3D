@@ -79,6 +79,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     liftmodel = p->E32;
     magnus = p->E33;
     liftcoef = p->E34;
+    core.wetrest = p->E35==1;
     {
         dem_vec g(p->W20,p->W21,p->W22);
         upvec = g.norm()>1.0e-12 ? dem_vec(-g/g.norm()) : dem_vec(dem_vec::UnitZ());
@@ -140,7 +141,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
     map<int,shapespec> shapedef;
     map<int,int> shapeindex, matindex;
     vector<dem_body> bodies;
-    vector<int> bshape, bmat;
+    vector<int> bshape, bmat, brandom;
 
     mt19937 rng(12345);
     uniform_real_distribution<double> uni(0.0,1.0);
@@ -180,11 +181,24 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
             int id;
             dem_material m;
             ss>>id>>m.rho>>m.friction>>m.restitution;
+            // optional: rolling and twisting friction
+            double val;
+            if(ss>>val)
+            m.rolling = val;
+            if(ss>>val)
+            m.twisting = val;
             matindex[id] = core.mats.size();
             core.mats.push_back(m);
         }
         else if(key=="wall_material")
-        ss>>core.wallmat.friction>>core.wallmat.restitution;
+        {
+            ss>>core.wallmat.friction>>core.wallmat.restitution;
+            double val;
+            if(ss>>val)
+            core.wallmat.rolling = val;
+            if(ss>>val)
+            core.wallmat.twisting = val;
+        }
 
         else if(key=="shape")
         {
@@ -246,6 +260,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
             B.q = rotation(rx,ry,rz);
             B.fixed = (key=="fixed");
             bodies.push_back(B);
+            brandom.push_back(0);
             bshape.push_back(sid);
             bmat.push_back(mid);
         }
@@ -269,6 +284,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
                 B.x = x0 + dem_vec(i*dx(0),j*dx(1),k*dx(2));
                 B.q = randrot ? random_rotation() : dem_quat::Identity();
                 bodies.push_back(B);
+                brandom.push_back(randrot ? 1 : 0);
                 bshape.push_back(sid);
                 bmat.push_back(mid);
             }
@@ -282,6 +298,13 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         matindex[0]=0;
         core.mats.push_back(dem_material());
     }
+
+    // the largest sphere of the case: the level-set grids of the STL shapes reach that far from their
+    // surfaces, since the centre of a sphere is tested against them
+    double rsphere_max = 0.0;
+    for(auto &sd : shapedef)
+    if(sd.second.type=="sphere" && sd.second.par.size()>=1)
+    rsphere_max = std::max(rsphere_max,sd.second.par[0]);
 
     // build shapes
     for(auto &sd : shapedef)
@@ -303,7 +326,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         S.build_ellipsoid(s.par[0],s.par[1],s.par[2],sdf_res);
 
         else if(s.type=="stl")
-        ok = S.build_mesh(s.file,s.par[0],sdf_res);
+        ok = S.build_mesh(s.file,s.par[0],sdf_res,rsphere_max);
 
         else
         ok=false;
@@ -331,11 +354,74 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
             pgc->final(true);
         }
         bodies[n].shape = shapeindex[bshape[n]];
+        // STL shapes: the angles of dem.txt turn the particle from its orientation in the file (random
+        // orientations of a block stay as they are)
+        if(core.shapes[bodies[n].shape].type==DEM_MESH && !(n<brandom.size() && brandom[n]))
+        bodies[n].q = (bodies[n].q*dem_quat(core.shapes[bodies[n].shape].frame)).normalized();
         bodies[n].mat = matindex[bmat[n]];
         bodies[n].id = n;
     }
 
     core.bodies = bodies;
+
+    // targets of the contact load output
+    for(auto &B : bodies)
+    if(B.fixed)
+    {
+        fixedslot[B.id] = fixedid.size();
+        fixedid.push_back(B.id);
+        fixedx.push_back(B.x);
+    }
+    cload.assign(6*(core.planes.size()+1+fixedid.size()),0.0);
+}
+
+// impulses of the contacts of the last DEM step on the walls and the fixed particles. The moment is
+// taken about the origin for the walls and about the centroid for a fixed particle. A contact is solved
+// on one rank, so the sum over the ranks (print_contact) has every contact once.
+void dem_f::contact_loads()
+{
+    const int np = core.planes.size();
+
+    auto add = [&](int slot, const dem_vec &P, const dem_vec &M)
+    {
+        for(int k=0; k<3; ++k)
+        {
+            cload[6*slot+k] += P(k);
+            cload[6*slot+3+k] += M(k);
+        }
+    };
+
+    for(auto &C : core.contacts)
+    {
+        if(C.P(0)<=0.0)
+        continue;
+
+        // impulse on body a, angular impulse of the rolling and twisting friction on a
+        dem_vec P = C.n*C.P(0) + C.t1*C.P(1) + C.t2*C.P(2);
+        dem_vec M = C.n*C.M(0) + C.t1*C.M(1) + C.t2*C.M(2);
+
+        if(C.b<0)
+        {
+            int slot = C.b<=-2 ? -2-C.b : np;
+            if(slot<=np)
+            add(slot,-P,-C.x.cross(P)-M);
+            continue;
+        }
+
+        const dem_body &A = core.bodies[C.a], &B = core.bodies[C.b];
+        if(B.fixed)
+        {
+            auto it = fixedslot.find(B.id);
+            if(it!=fixedslot.end())
+            add(np+1+it->second,-P,-(C.x-fixedx[it->second]).cross(P)-M);
+        }
+        if(A.fixed)
+        {
+            auto it = fixedslot.find(A.id);
+            if(it!=fixedslot.end())
+            add(np+1+it->second,P,(C.x-fixedx[it->second]).cross(P)+M);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -400,8 +486,6 @@ void dem_f::ini(lexer *p, ghostcell *pgc)
     if(p->mpirank==0)
     {
         mkdir("./REEF3D_DEM",0777);
-        if(p->E15>0.0)
-        mkdir("./REEF3D_DEM_VTP",0777);
 
         cout<<"DEM: "<<core.shapes.size()<<" shapes, "<<core.mats.size()<<" materials, "<<nglobal<<" particles, "<<core.planes.size()<<" walls"<<endl;
         for(size_t s=0; s<core.shapes.size(); ++s)
@@ -623,12 +707,13 @@ void dem_f::set_loads(lexer *p, ghostcell *pgc)
                     B.T += B.K/(ec*core.bodies[n].cpl.vq)*core.bodies[n].cpl.Aq;
                 }
 
-                // added mass; the fluid acceleration terms use the local Eulerian acceleration, which
-                // contains the particle's self-induced flow, hence optional (E 22)
+                // added mass; the fluid acceleration terms use the local fluid acceleration, which
+                // contains the particle's self-induced flow, hence optional (E 22). Du/Dt is the change
+                // of the fluid velocity along the particle path plus (u - v).grad u (acc_sample)
                 B.madd = Ca*core.bodies[n].cpl.rhof*S.volume*fsub;
                 if(fluidacc==1 && core.bodies[n].cpl.ufl_valid && dt_old>0.0)
                 {
-                    dem_vec af = (core.bodies[n].cpl.ufl-core.bodies[n].cpl.ufl_old)/dt_old;
+                    dem_vec af = (core.bodies[n].cpl.ufl-core.bodies[n].cpl.ufl_old)/dt_old + core.bodies[n].cpl.aconv;
                     B.af = af;
                     B.F += core.bodies[n].cpl.rhof*S.volume*fsub*af;
                 }
@@ -727,24 +812,57 @@ void dem_f::drag(lexer *p, int n, double rho, double nu, double eps)
 //  E 32 1 and 2 are alternatives for the shear lift (2 for grains resting on or in a bed).
 // ---------------------------------------------------------------------------------------------
 
-void dem_f::lift_sample(int n, const std::function<dem_vec(const dem_vec&)> &uat, double *b)
+// velocity gradient of the fluid at the centroid, G(i,c) = du_i/dx_c, central differences over h = d/2.
+// zmax is the water level above the particle (NHFLOW; 1.0e20: none): the upper sample of the vertical
+// difference stays in the water, so a particle at the surface gets a one-sided difference
+dem_mat dem_f::velgrad(int n, const std::function<dem_vec(const dem_vec&)> &uat, double zmax)
+{
+    const dem_body &B = core.bodies[n];
+    // the interpolated field is piecewise linear, so the half diameter is small enough
+    double h = std::max(0.5*core.shapes[B.shape].deq,0.01*dxs);
+    dem_mat G = dem_mat::Zero();
+    for(int c=0; c<3; ++c)
+    {
+        if(c==1 && core.plane2D)
+        continue;
+        dem_vec e = dem_vec::Zero();
+        e(c) = h;
+        if(c==2 && B.x(2)+h>zmax)
+        {
+            double hp = std::max(zmax-B.x(2),0.0);
+            dem_vec ep = dem_vec::Zero();
+            ep(2) = hp;
+            G.col(c) = (uat(B.x + ep) - uat(B.x - e))/(hp + h);
+            continue;
+        }
+        G.col(c) = (uat(B.x + e) - uat(B.x - e))/(2.0*h);
+    }
+    return G;
+}
+
+// fluid acceleration (E 22): the particle sees du/dt = d/dt u(x_p(t)) = du/dt|x + v.grad u along its
+// path; the pressure gradient force and the added mass need Du/Dt = du/dt|x + u.grad u. The sample is
+// the difference (u - v).grad u (on the rank that owns the centroid). u is the fluid velocity the
+// particle saw at the last step: the particle velocity is that of the last DEM step, one fluid step
+// older than the flow field sampled now, and u_now - v would contain dt dv/dt (measured for floes in
+// waves: a mean force of -dt <du/dt du/dx> that takes away most of their drift)
+void dem_f::acc_sample(int n, const std::function<dem_vec(const dem_vec&)> &uat, const dem_vec &u, double zmax, double *b)
+{
+    dem_vec c = velgrad(n,uat,zmax)*(u - core.bodies[n].v);
+    if(core.plane2D)
+    c(1) = 0.0;
+    for(int q=0; q<3; ++q)
+    b[q] = c(q);
+}
+
+void dem_f::lift_sample(int n, const std::function<dem_vec(const dem_vec&)> &uat, double zmax, double *b)
 {
     const dem_body &B = core.bodies[n];
     double d = core.shapes[B.shape].deq;
 
     if(liftmodel==1 || magnus==1)
     {
-        // the interpolated field is piecewise linear, so the half diameter is small enough
-        double h = std::max(0.5*d,0.01*dxs);
-        dem_mat G = dem_mat::Zero();       // G(i,c) = du_i/dx_c
-        for(int c=0; c<3; ++c)
-        {
-            if(c==1 && core.plane2D)
-            continue;
-            dem_vec e = dem_vec::Zero();
-            e(c) = h;
-            G.col(c) = (uat(B.x + e) - uat(B.x - e))/(2.0*h);
-        }
+        dem_mat G = velgrad(n,uat,zmax);
         b[0] = G(2,1) - G(1,2);
         b[1] = G(0,2) - G(2,0);
         b[2] = G(1,0) - G(0,1);
@@ -1073,12 +1191,14 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
 
     nsub = substeps(p,pgc);
     maxiter_used = 0;
+    std::fill(cload.begin(),cload.end(),0.0);
     for(int s=0; s<nsub; ++s)
     {
         if(dist && s>0)
         migrate(p,pgc);
 
         core.step(p->dt/double(nsub),wf,dist ? &hk : nullptr);
+        contact_loads();
         maxiter_used = std::max(maxiter_used,core.iterations);
     }
 
@@ -1265,8 +1385,8 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
 
         // the caches of all pieces (looked up by the key of the contact only)
         vector<double> all;
-        size_t np=0, nu=0;
-        vector<double> cp, cu;
+        size_t np=0, nu=0, nm=0;
+        vector<double> cp, cu, cm;
         for(const vector<double> &v : ckpt_ranks)
         {
             if(v.empty())
@@ -1284,12 +1404,25 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
             np += a;
             const size_t b = size_t(v[pos++]);
             cu.insert(cu.end(),v.begin()+pos,v.begin()+pos+3*b);
+            pos += 3*b;
             nu += b;
+            // rolling and twisting friction (only written if there are any)
+            if(pos<v.size())
+            {
+                const size_t c = size_t(v[pos++]);
+                cm.insert(cm.end(),v.begin()+pos,v.begin()+pos+5*c);
+                nm += c;
+            }
         }
         all.push_back(double(np));
         all.insert(all.end(),cp.begin(),cp.end());
         all.push_back(double(nu));
         all.insert(all.end(),cu.begin(),cu.end());
+        if(nm>0)
+        {
+            all.push_back(double(nm));
+            all.insert(all.end(),cm.begin(),cm.end());
+        }
         size_t pos = 0;
         core.cache_restore(all,pos);
     }

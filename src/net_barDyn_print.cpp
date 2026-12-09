@@ -26,6 +26,7 @@ Author: Tobias Martin
 #include"fdm.h"
 #include"ghostcell.h"
 #include"lagoon_nets.h"
+#include"output_folder.h"
 #include<vector>
 
 
@@ -49,6 +50,7 @@ void net_barDyn::print(lexer *p)
 
         sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_Forces_%i.dat",nNet);
         ofstream header_out;
+        output_folder_of(str);
         header_out.open(str, std::ofstream::out | std::ofstream::app);
 		header_out<<p->simtime<<" \t "<<Tne<<" "<<Fx<<" "<<Fy<<" "<<Fz<<endl;
         header_out.close();
@@ -62,6 +64,7 @@ void net_barDyn::print(lexer *p)
             char str[1000];
             sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_Net_%i_Point_Probe_%i.dat",nNet,pp+1);
             ofstream header_out;
+            output_folder_of(str);
             header_out.open(str, std::ofstream::out | std::ofstream::app);
             header_out<<p->simtime<<" \t "<<x_(probeKnot(pp),0)<<" \t "<<x_(probeKnot(pp),1)<<" \t "<<x_(probeKnot(pp),2)<<endl;
             header_out.close();
@@ -122,15 +125,18 @@ void net_barDyn::print(lexer *p)
 
 		if(!(stored && p->P18==1))
 		{
-		sprintf(name,"./REEF3D_CFD_6DOF_Net/REEF3D-Net-%08i-%06i.vtk",nNet,num);
+		sprintf(name,p->A10==5 ? "./REEF3D_NHFLOW_6DOF_Net/REEF3D-Net-%08i-%06i.vtk" : "./REEF3D_CFD_6DOF_Net/REEF3D-Net-%08i-%06i.vtk",nNet,num);
 
 
+		output_folder_of(name);  // the folder with the first file
 		ofstream result;
+		output_folder_of(name);
 		result.open(name, ios::binary);
 		
         result << "# vtk DataFile Version 2.0" << endl;
 		result << "Net " << nNet << endl;
 		result << "ASCII \nDATASET UNSTRUCTURED_GRID" << endl;
+		result << "FIELD FieldData 1\nTIME 1 1 double\n" << p->simtime << endl;
 		result << "POINTS " << nK << " float" <<endl;
 		
 		for(int n=0; n<nK; ++n)

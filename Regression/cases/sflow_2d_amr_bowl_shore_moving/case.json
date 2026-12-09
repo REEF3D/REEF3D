@@ -1,0 +1,20 @@
+{
+ "description": "sflow_2d_amr_bowl_shore with G 22 1: the shoreline is flagged only where its water moves (faster than 5 % of the wave speed in 3 A 244); the sloshing shoreline is refined, as with G 22 2.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 280,
+ "tags": [
+  "2d",
+  "sflow",
+  "amr",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_amr::tag: the moving shoreline (G 22 1)"
+ ],
+ "base": "sflow_2d_amr_bowl_shore",
+ "ctrl_set": {
+  "G 22": "1"
+ },
+ "architect": "Hans Bihs"
+}

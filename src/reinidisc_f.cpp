@@ -73,93 +73,103 @@ void reinidisc_f::start_box(lexer *p, fdm *a, ghostcell *pgc, field &f, field &L
     }
 }
 
-void reinidisc_f::disc(lexer *p, fdm *a, ghostcell *pgc, field &f, field &L)
+void reinidisc_f::stage(lexer *p, fdm *a, ghostcell *pgc, field &f0, field &fs, field &fo, field &dt, int s, const unsigned char *m)
 {
-    if(fixed_interface)
-    if(!((f.V[IJK]>=0.0 && f.V[Ip1JK]>=0.0 && f.V[Im1JK]>=0.0 && f.V[IJp1K]>=0.0 && f.V[IJm1K]>=0.0 && f.V[IJKp1]>=0.0 && f.V[IJKm1]>=0.0) 
-	|| (f.V[IJK]<0.0  && f.V[Ip1JK]<0.0  && f.V[Im1JK]<0.0  && f.V[IJp1K]<0.0  && f.V[IJm1K]<0.0   && f.V[IJKp1]<0.0  && f.V[IJKm1]<0.0)))
-    return;
-    
-	dx=0.0;
-	dy=0.0;
-	dz=0.0;
-	lsv=f.V[IJK];
-    lsSig=lsv/sqrt(lsv*lsv);
-
-    if(fabs(lsv)<1.0e-8)
-    lsSig=1.0;
-
-// x	
-	xmin=(lsv-f.V[Im1JK])/p->DXP[IM1];
-	xplus=(f.V[Ip1JK]-lsv)/p->DXP[IP];
-    
-    if(fabs(xmin)<tie)
-    xmin=0.0;
-    if(fabs(xplus)<tie)
-    xplus=0.0;
-	
-	if(xmin*lsSig>0.0 && xplus*lsSig>-xmin*lsSig)
-	dx=ddwenox(a,f,1.0);
-
-	if(xplus*lsSig<0.0 && xmin*lsSig<-xplus*lsSig)
-	dx=ddwenox(a,f,-1.0);
-
-	if(xplus*lsSig>0.0 && xmin*lsSig<0.0)
-	dx=0.0;
-
-// y
-    if(p->j_dir==1)
+    if(s==0)
+    BASELOOP
     {
-	ymin=(lsv-f.V[IJm1K])/p->DYP[JM1];
-	yplus=(f.V[IJp1K]-lsv)/p->DYP[JP];
-    
-    if(fabs(ymin)<tie)
-    ymin=0.0;
-    if(fabs(yplus)<tie)
-    yplus=0.0;
-	
-	if(ymin*lsSig>0.0 && yplus*lsSig>-ymin*lsSig)
-	dy=ddwenoy(a,f,1.0);
-
-	if(yplus*lsSig<0.0 && ymin*lsSig<-yplus*lsSig)
-	dy=ddwenoy(a,f,-1.0);
-
-	if(yplus*lsSig>0.0 && ymin*lsSig<0.0)
-	dy=0.0;
+        const double Lv = (m==nullptr || m[IJK]) ? lval(p,a,fs) : 0.0;
+        fo.V[IJK] = f0.V[IJK] + dt.V[IJK]*Lv;
     }
 
-// z
-	zmin=(lsv-f.V[IJKm1])/p->DZP[KM1];
-	zplus=(f.V[IJKp1]-lsv)/p->DZP[KP];
-    
-    if(fabs(zmin)<tie)
-    zmin=0.0;
-    if(fabs(zplus)<tie)
-    zplus=0.0;
-	
-	if(zmin*lsSig>0.0 && zplus*lsSig>-zmin*lsSig)
-	dz=ddwenoz(a,f,1.0);
+    if(s==1)
+    BASELOOP
+    {
+        const double Lv = (m==nullptr || m[IJK]) ? lval(p,a,fs) : 0.0;
+        fo.V[IJK] = 0.75*f0.V[IJK] + 0.25*fs.V[IJK] + 0.25*dt.V[IJK]*Lv;
+    }
 
-	if(zplus*lsSig<0.0 && zmin*lsSig<-zplus*lsSig)
-	dz=ddwenoz(a,f,-1.0);
+    if(s==2)
+    BASELOOP
+    {
+        const double Lv = (m==nullptr || m[IJK]) ? lval(p,a,fs) : 0.0;
+        fo.V[IJK] = (1.0/3.0)*f0.V[IJK] + (2.0/3.0)*fs.V[IJK] + (2.0/3.0)*dt.V[IJK]*Lv;
+    }
+}
 
-	if(zplus*lsSig>0.0 && zmin*lsSig<0.0)
-	dz=0.0;	
+void reinidisc_f::disc(lexer *p, fdm *a, ghostcell *pgc, field &f, field &L)
+{
+    L.V[IJK] = lval(p,a,f);
+}
 
+namespace
+{
+// The derivative of one direction of the reinitialisation: the upwind choice of reinidisc_f::disc and
+// the WENO5-HJ derivative on that side.  F: the field at the cell, st: the stride of the direction,
+// D: the spacings DXP/DYP/DZP at the index of the cell.  The two one-sided differences of the cell are
+// two of the five of either stencil and are divided once.
+inline __attribute__((always_inline)) double dir5(const double *const F, const long st, const double *const D,
+                   double *const *const qf, const double *const cf, double *const *const isf,
+                   const double lsSig, const double tie,
+                   const double psi, const double epsilon, const int wtype, const double teno_ct)
+{
+    const double dm = (F[0]-F[-st])/D[-1];
+    const double dp = (F[st]-F[0])/D[0];
 
-	dnorm=sqrt(dx*dx + dy*dy + dz*dz);
-	
-    if(p->j_dir==0)
-    deltax = (1.0/2.0)*(p->DXN[IP] + p->DZN[KP]);
-	
-    if(p->j_dir==1)
-    deltax = (1.0/3.0)*(p->DXN[IP] + p->DYN[JP] + p->DZN[KP]);
-    
-    sign=lsv/sqrt(lsv*lsv+ dnorm*dnorm*deltax*deltax);
-    
+    const double xmin  = fabs(dm)<tie ? 0.0 : dm;
+    const double xplus = fabs(dp)<tie ? 0.0 : dp;
+
+    double g=0.0;
+
+    if(xmin*lsSig>0.0 && xplus*lsSig>-xmin*lsSig)
+    g = weno5_nug(qf,cf,isf,0,
+            (F[-2*st]-F[-3*st])/D[-3], (F[-st]-F[-2*st])/D[-2], dm, dp, (F[2*st]-F[st])/D[1],
+            psi,epsilon,wtype,teno_ct);
+
+    if(xplus*lsSig<0.0 && xmin*lsSig<-xplus*lsSig)
+    g = weno5_nug(qf,cf,isf,3,
+            (F[-st]-F[-2*st])/D[-2], dm, dp, (F[2*st]-F[st])/D[1], (F[3*st]-F[2*st])/D[2],
+            psi,epsilon,wtype,teno_ct);
+
+    if(xplus*lsSig>0.0 && xmin*lsSig<0.0)
+    g = 0.0;
+
+    return g;
+}
+}
+
+// L of the cell i,j,k; 0 where fixed_interface keeps the cell.
+// The values are bitwise those of the former disc with ddweno_nug::ddwenox/y/z; the cell is worked out
+// on local variables (dir5 above, weno5_nug of weno_nug_func.h).
+double reinidisc_f::lval(lexer *p, fdm *a, field &f)
+{
+    const long sI = (long)p->jmax*p->kmax, sJ = p->kmax;
+    const double *const F = f.V + (IJK);
+
+    if(fixed_interface)
+    if(!((F[0]>=0.0 && F[sI]>=0.0 && F[-sI]>=0.0 && F[sJ]>=0.0 && F[-sJ]>=0.0 && F[1]>=0.0 && F[-1]>=0.0)
+	|| (F[0]<0.0  && F[sI]<0.0  && F[-sI]<0.0  && F[sJ]<0.0  && F[-sJ]<0.0   && F[1]<0.0  && F[-1]<0.0)))
+    return 0.0;
+
+    const double lsv = F[0];
+
+    // lsv/sqrt(lsv*lsv): the sign, exactly (the square root of a rounded square is the absolute value)
+    const double lsSig = (fabs(lsv)<1.0e-8) ? 1.0 : (lsv<0.0 ? -1.0 : 1.0);
+
+    const double dx = dir5(F,sI,p->DXP+IP,qfx[IP][0],cfx[IP][0],isfx[IP][0],lsSig,tie,psi,epsilon,wtype,teno_ct);
+
+    const double dy = (p->j_dir==1) ? dir5(F,sJ,p->DYP+JP,qfy[JP][0],cfy[JP][0],isfy[JP][0],lsSig,tie,psi,epsilon,wtype,teno_ct) : 0.0;
+
+    const double dz = dir5(F,1,p->DZP+KP,qfz[KP][0],cfz[KP][0],isfz[KP][0],lsSig,tie,psi,epsilon,wtype,teno_ct);
+
+    const double dnorm = sqrt(dx*dx + dy*dy + dz*dz);
+
+    const double deltax = (p->j_dir==0) ? (1.0/2.0)*(p->DXN[IP] + p->DZN[KP]) : (1.0/3.0)*(p->DXN[IP] + p->DYN[JP] + p->DZN[KP]);
+
+    double sign = lsv/sqrt(lsv*lsv + dnorm*dnorm*deltax*deltax);
+
     if(sign!=sign)
     sign=1.0;
-    
 
-	L.V[IJK] = -(sign*dnorm - sign);
+    return -(sign*dnorm - sign);
 }

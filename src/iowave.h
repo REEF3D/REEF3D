@@ -36,6 +36,7 @@ Author: Hans Bihs
 #include"sliceint4.h"
 #include"flowfile_in.h"
 #include"arc_sirw.h"
+#include"arc_paddle.h"
 
 class vec;
 class fdm_fnpf;
@@ -189,6 +190,7 @@ public:
     // NHFLOW
     void wavegen_precalc_nhflow(lexer*,fdm_nhf*,ghostcell*) override final;
     void wavegen_stage_nhflow(lexer*,fdm_nhf*,ghostcell*,double) override final;
+    bool relax_lowpass() const override {return gen_lp || beach_lp;}
     void wavegen_stage_fnpf(lexer*,fdm_fnpf*,ghostcell*,double,double) override final;
     void wavegen_2D_stage(lexer*,fdm2D*,ghostcell*,double) override final;
     void wavegen_precalc_ini_nhflow(lexer*,fdm_nhf*,ghostcell*);
@@ -272,6 +274,12 @@ private:
     int rb1_flag(lexer*,int);
 
     double ramp(lexer*);
+    
+    // B 532: ramp of the wave theory at the beach column at xb (wave frame): the B 101 ramp started when the
+    // waves can have arrived, t - xb / c_g with c_g of the reference period (B 528, Tp, T); without B 101 over
+    // two reference periods. Before, the edge would have sent the theory wave into the still flume.
+    double ramp_beach(lexer*, double xb);
+    double b532_cg = -1.0, b532_T = 0.0;
 	
 	double xgen(lexer*);
     double xgen1(lexer*);
@@ -310,6 +318,7 @@ private:
     void zones_check(lexer*);
     std::vector<int> gen_idx;
     bool gen_built=false;
+    bool nhf_stage_done=false;     // wavegen_stage_nhflow has given the relaxation targets of a step (NHFLOW SI)
     // wavegen_2D_precalc: the values of the last evaluation (time, grid, bed of the zone columns); the SI step
     // (A 210 12/13, B 95) evaluates t^{n+1} in its relaxation, the main loop of the next step the same time again
     double pc2D_time=0.0;
@@ -357,7 +366,7 @@ private:
     void b530_auto(lexer*);
     void nhflow_active_beach_edge(lexer*, ghostcell*);
     double bg_kweight(int,double,double);
-    void nhflow_edge_pressure(lexer*, fdm_nhf*, ghostcell*, double, double);
+    void nhflow_edge_pressure(lexer*, fdm_nhf*, ghostcell*, double, double, int side=1, double rwo=-1.0);
     void select_zone_at(lexer*);
     bool nhf_active_edge = false;     // B 99 3 / 4 in NHFLOW: absorbing Riemann edge at x+
     std::vector<double> ua_edge;      // FNPF B 98 4: absorption velocity per inflow column
@@ -376,6 +385,15 @@ private:
     bool sirw_in_req = false, sirw_out_req = false;
     arc_sirw sirw_in, sirw_out;
     void sirw_ini(lexer*);
+    
+    // paddle absorption (AwaSys system 2 type, B 98 9 at the wavemaker x-, B 99 9 at an absorbing paddle x+,
+    // NHFLOW): the deviation of the surface elevation at the paddle face from the generated one through a causal
+    // FIR filter of linear piston theory (arc_paddle) to a paddle velocity, band and filter length of B 538 / B 539
+    bool paddle_in_req = false, paddle_out_req = false;
+    arc_paddle paddle_in, paddle_out;
+    void paddle_ini(lexer*, ghostcell*);
+    double paddle_gauge(lexer*, fdm_nhf*, ghostcell*, int side);
+    void nhflow_paddle_beach(lexer*,fdm_nhf*,ghostcell*,double*,double*,double*,double*,double*,double*);
     std::vector<double> sw_l1;
     std::vector<int> sw_c1;
     double sw_tau = 0.0;
@@ -402,6 +420,13 @@ private:
     void sflow_bg_update(lexer*,fdm2D*,ghostcell*);
     void sflow_open_edges(lexer*,fdm2D*,ghostcell*,slice&,slice&);
     void sflow_open_edges_eta(lexer*,fdm2D*,slice&);
+public:
+    // SFLOW on a device (A 270)
+    std::string device_unsupported(lexer*) override final;
+    bool device_beach(lexer*) override final;
+    void device_background(lexer*) override final;
+    bool device_edge_level(lexer*,int,int,int,double&) override final;
+private:
     void sflow_mass_balance(lexer*,fdm2D*,ghostcell*);
     void sflow_mass_flux_stage(lexer*,fdm2D*,ghostcell*);
     double mb_qs[5]={0.0,0.0,0.0,0.0,0.0};     // SFLOW: edge fluxes of the last step, RK-stage weighted
@@ -416,11 +441,6 @@ private:
     slice4 vofheight;
     slice4 genheight;
 
-    //  Written only by wavegen_precalc_relax under F80==4 (VOF-PLIC), which
-    //  FNPF never reaches - it goes through fnpf_precalc_relax instead.  Held
-    //  by pointer so a run that cannot use it does not pay for a full 3D
-    //  field: 3.5 MiB per rank on a 133x200x10 box.
-    std::unique_ptr<field4> vofgen;
 
     int n,count;
     int wtype;

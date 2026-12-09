@@ -43,7 +43,7 @@ inline bool fnpf_sigma_3D(lexer *p)
 // (fdm_fnpf::vel3D_make)
 inline bool fnpf_vel_3D(lexer *p)
 {
-    return p->X10>0 || p->P85>0 || p->P88>0 || p->P140>0 || p->P40>0 || p->G1>0 || p->A380>0
+    return p->X10>0 || p->P65>0 || p->P85>0 || p->P88>0 || p->P140>0 || p->P40>0 || p->G1>0 || p->A380>0
         || p->Z40>0 || p->P48>0 || p->P48_dt>0.0 || p->I45==1 || reefcouple::source();
 }
 

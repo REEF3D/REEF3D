@@ -32,6 +32,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_body.h"
 #include"coral/core/coral_constraint.h"
 #include"coral/core/coral_load.h"
+#include<iostream>
 #include<memory>
 #include<string>
 #include<vector>
@@ -74,6 +75,9 @@ namespace coral
 
         void initialize(double t0);
         void commit(double t, double dt);
+        // static mode of the loads (load::static_mode) around evaluations of configurations at rest
+        void static_begin(double t);
+        void static_end(double t);
 
         // helpers for loads: force F (global) at the global point p of body i, moment M (global)
         void add_force(VecX &f, int i, const Vec3 &p, const Vec3 &F) const;
@@ -103,6 +107,8 @@ namespace coral
         // largest entry of an increment of the generalized coordinates (6 per body, then coordinates),
         // the coordinates weighted with cscale
         double increment_norm(const VecX &d) const;
+        // name of degree of freedom i: <body> x|y|z|rx|ry|rz, or <coordinate block>[k] (messages)
+        std::string dof_name(int i) const;
 
         double kinetic_energy() const;
         // restart from a checkpoint: the state of the bodies (and their mass and inertia, which the
@@ -112,6 +118,8 @@ namespace coral
         double potential_energy() const;
 
         Vec3 gravity = Vec3(0.0, 0.0, -9.81);
+        // messages of the loads during the run (a rope that breaks); REEF3D: rank 0 only
+        std::ostream *msg = &std::cout;
 
         std::vector<rigid_body> bodies;
         std::vector<std::unique_ptr<constraint>> constraint_list;

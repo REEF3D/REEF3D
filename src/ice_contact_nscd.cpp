@@ -571,3 +571,51 @@ void ice_contact_nscd::walls(vector<ice_body2D> &b, int n, double dt)
         }
     }
 }
+
+// checkpoints: the warm start impulses and the reference faces of the crushing pairs
+void ice_contact_nscd::ckpt_state(vector<double> &v) const
+{
+    v.clear();
+    v.push_back(double(cache.size()));
+    for(const auto &kv : cache)
+    {
+        v.push_back(double(get<0>(kv.first)));
+        v.push_back(double(get<1>(kv.first)));
+        v.push_back(double(get<2>(kv.first)));
+        v.push_back(kv.second.first);
+        v.push_back(kv.second.second);
+    }
+    v.push_back(double(crushref.size()));
+    for(const auto &kv : crushref)
+    {
+        v.push_back(double(kv.first.first));
+        v.push_back(double(kv.first.second));
+        v.push_back(double(kv.second.first));
+        v.push_back(double(kv.second.second));
+    }
+}
+
+bool ice_contact_nscd::ckpt_restore(const vector<double> &v)
+{
+    size_t pos=0;
+    if(v.empty())
+    return false;
+    
+    map<tuple<int,int,long>,pair<double,double>> ca;
+    const size_t nc = size_t(v[pos++]);
+    if(pos+5*nc+1>v.size())
+    return false;
+    for(size_t n=0; n<nc; ++n, pos+=5)
+    ca[make_tuple(int(v[pos]),int(v[pos+1]),long(v[pos+2]))] = make_pair(v[pos+3],v[pos+4]);
+    
+    map<pair<int,int>,pair<int,int>> cr;
+    const size_t nr = size_t(v[pos++]);
+    if(pos+4*nr!=v.size())
+    return false;
+    for(size_t n=0; n<nr; ++n, pos+=4)
+    cr[make_pair(int(v[pos]),int(v[pos+1]))] = make_pair(int(v[pos+2]),int(v[pos+3]));
+    
+    cache.swap(ca);
+    crushref.swap(cr);
+    return true;
+}

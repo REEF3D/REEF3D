@@ -96,7 +96,7 @@ static void wave_libs_restore(const wave_interface &w, const std::vector<double>
 void iowave::ckpt_state(lexer *p, std::vector<double> &v)
 {
     ckw w{v};
-    w.d(2.0);   // version (2: SIRW)
+    w.d(3.0);   // version (2: SIRW, 3: paddle absorption)
 
     for(lowpass *l : {&lp_wl,&lp_u,&lp_uh,&lp_v,&lp_vh,&lp_w,&lp_wh,&lp_fifsf,
                       &lpg_eta,&lpg_fifsf,&lpg_wl,&lpg_u,&lpg_uh,&lpg_v,&lpg_vh,&lpg_w,&lpg_wh})
@@ -128,6 +128,10 @@ void iowave::ckpt_state(lexer *p, std::vector<double> &v)
     sirw_out.ckpt_state(v);
     w.vd(sw_l1);
     w.vi(sw_c1);
+    
+    // paddle absorption (B 98 9, B 99 9): the samples and filter outputs
+    paddle_in.ckpt_state(v);
+    paddle_out.ckpt_state(v);
 
     // the wave libraries (cached evaluation of irregular waves)
     wave_libs_state(*this,v);
@@ -140,7 +144,7 @@ void iowave::ckpt_restore(lexer *p, const std::vector<double> &v)
 
     ckr r{v};
     const int version = int(r.d());
-    if(version!=1 && version!=2)
+    if(version<1 || version>3)
     return;
 
     for(lowpass *l : {&lp_wl,&lp_u,&lp_uh,&lp_v,&lp_vh,&lp_w,&lp_wh,&lp_fifsf,
@@ -174,6 +178,12 @@ void iowave::ckpt_restore(lexer *p, const std::vector<double> &v)
         sirw_out.ckpt_restore(v,r.k);
         r.vd(sw_l1);
         r.vi(sw_c1);
+    }
+    
+    if(version>=3 && r.ok)
+    {
+        paddle_in.ckpt_restore(v,r.k);
+        paddle_out.ckpt_restore(v,r.k);
     }
 
     if(r.ok && r.k<v.size())

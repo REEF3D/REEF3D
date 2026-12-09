@@ -58,6 +58,8 @@ namespace coral
         coupling_kind coupling() const override {return coupling_kind::local;}
         void coupled_bodies(std::vector<int> &b) const override {b.push_back(b_);}
         void eval(const model&, double t, VecX &f) const override;
+        // the strips as tubes (coral_shape.h joins the strips of a member)
+        void tubes(const model&, std::vector<tube_shape>&) const override;
         void kinematics_points(const model&, const void *source, std::vector<Vec3>&) const override;
         void channel_names(std::vector<std::string>&) const override;
         void channel_values(const model&, double t, std::vector<double>&) const override;

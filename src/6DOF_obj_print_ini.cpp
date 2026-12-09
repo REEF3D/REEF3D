@@ -30,31 +30,10 @@ Author: Hans Bihs
 #include"runlog.h"
 #include"reefckpt.h"
 
+#include"output_folder.h"
 void sixdof_obj::print_ini_vtp(lexer *p, ghostcell *pgc)
 {
-	if(p->mpirank==0)
-    {
-        if(p->A10==2)
-        {
-        mkdir("./REEF3D_SFLOW_6DOF_VTP", 0777);
-        mkdir("./REEF3D_SFLOW_6DOF", 0777);
-        }
-        
-        if((p->A10==5||p->A10==3))
-        {
-        mkdir((p->A10==3?"./REEF3D_FNPF_6DOF_VTP":"./REEF3D_NHFLOW_6DOF_VTP"), 0777);
-        mkdir((p->A10==3?"./REEF3D_FNPF_6DOF":"./REEF3D_NHFLOW_6DOF"), 0777);
-        mkdir((p->A10==3?"./REEF3D_FNPF_6DOF_Normals_VTP":"./REEF3D_NHFLOW_6DOF_Normals_VTP"), 0777);
-        }
-        
-        if(p->A10==6)
-        {
-        mkdir("./REEF3D_CFD_6DOF_VTP", 0777);
-        mkdir("./REEF3D_CFD_6DOF_Normals_VTP", 0777);
-        mkdir("./REEF3D_CFD_6DOF", 0777);
-        }
-    }
-	
+    // the logs make their folder (REEF3D_<solver>_6DOF) with their first file
     ofstream print;
     char str[1000];
 
@@ -68,6 +47,7 @@ void sixdof_obj::print_ini_vtp(lexer *p, ghostcell *pgc)
     if(p->A10==6)
     sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_position_%i.dat",n6DOF);
 	
+    output_folder_of(str);
     const bool printpos_new = reefckpt_open(printpos,str,p->I45);
     {
     char sname[32];
@@ -89,6 +69,7 @@ void sixdof_obj::print_ini_vtp(lexer *p, ghostcell *pgc)
     if(p->A10==6)
     sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_velocity_%i.dat",n6DOF);
 	
+    output_folder_of(str);
     const bool printvel_new = reefckpt_open(printvel,str,p->I45);
     {
     char sname[32];
@@ -109,6 +90,7 @@ void sixdof_obj::print_ini_vtp(lexer *p, ghostcell *pgc)
     if(p->A10==6)
     sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_forces_%i.dat",n6DOF);
 	
+    output_folder_of(str);
     const bool printforce_new = reefckpt_open(printforce,str,p->I45);
     {
     char sname[32];
@@ -138,28 +120,7 @@ void sixdof_obj::print_ini_vtp(lexer *p, ghostcell *pgc)
 
 void sixdof_obj::print_ini_stl(lexer *p, ghostcell *pgc)
 {
-	if(p->mpirank==0)
-    {
-        if(p->A10==2)
-        {
-        mkdir("./REEF3D_SFLOW_6DOF_VTP", 0777);
-        mkdir("./REEF3D_SFLOW_6DOF", 0777);
-        }
-        
-        if((p->A10==5||p->A10==3))
-        {
-        mkdir((p->A10==3?"./REEF3D_FNPF_6DOF_VTP":"./REEF3D_NHFLOW_6DOF_VTP"), 0777);
-        mkdir((p->A10==3?"./REEF3D_FNPF_6DOF":"./REEF3D_NHFLOW_6DOF"), 0777);
-        }
-        
-        if(p->A10==6)
-        {
-        mkdir("./REEF3D_CFD_6DOF_VTP", 0777);
-        mkdir("./REEF3D_CFD_6DOF_Normals_VTP", 0777);
-        mkdir("./REEF3D_CFD_6DOF", 0777);
-        }
-    }
-	
+    // the logs make their folder (REEF3D_<solver>_6DOF) with their first file
     ofstream print;
     char str[1000];
     
@@ -172,6 +133,7 @@ void sixdof_obj::print_ini_stl(lexer *p, ghostcell *pgc)
     if(p->A10==6)
     sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_position_%i.dat",n6DOF);
 	
+    output_folder_of(str);
     if(reefckpt_open(print,str,p->I45))
 	print<<"time \t XG \t YG \t ZG \t Phi \t Theta \t Psi"<<endl;
 	print.close();
@@ -187,6 +149,7 @@ void sixdof_obj::print_ini_stl(lexer *p, ghostcell *pgc)
     if(p->A10==6)
     sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_velocity_%i.dat",n6DOF);
 	
+    output_folder_of(str);
     if(reefckpt_open(print,str,p->I45))
 	print<<"time \t Ue [m/s] \t Ve [m/s] \t We [m/s] \t Pe [rad/s] \t Qe [rad/s] \t Re [rad/s]"<<endl;
     print.close();
@@ -202,6 +165,7 @@ void sixdof_obj::print_ini_stl(lexer *p, ghostcell *pgc)
     if(p->A10==6)
     sprintf(str,"./REEF3D_CFD_6DOF/REEF3D_6DOF_forces_%i.dat",n6DOF);
 	
+    output_folder_of(str);
     if(reefckpt_open(print,str,p->I45))
 	print<<"time \t Fx \t Fy \t Fz \t Mx \t My \t Mz \t Fx_p \t Fy_p \t Fz_p \t Fx_v \t Fy_v \t Fz_v"<<endl;
     print.close();    

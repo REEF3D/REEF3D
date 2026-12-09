@@ -38,6 +38,7 @@ class fdm_fnpf;
 class ghostcell;
 class slice;
 class ice_contact;
+class lagoon_particles;
 
 using namespace std;
 
@@ -58,13 +59,25 @@ using namespace std;
 // hydrodynamic force and moment on the floe: heave/roll/pitch from the lid, surge/sway from the
 // bottom slope and the drag, yaw from the drag. Radiation damping and added mass come from FNPF.
 //
-// Step:  prestep   footprint coverage phi from the floe state at t^n (frozen over the step)
-//        RK stages lid_forcing: z_b, dz_b/dt from the stage floe state, lid pressure with the stage eta
+// Step:  prestep   footprint coverage phi from the floe state at t^n
+//        RK stages lid_forcing: footprint, z_b, dz_b/dt from the stage floe state, lid pressure with the stage eta
 //                  and stage deta/dt (store_etat), stage loads on the floes, and the floe 6DOF state
 //                  advanced with the same RK scheme as the free surface (A 310: SSP-RK3 or RK4).
 //                  Integrating floes and surface as one explicit system avoids the added-mass type
 //                  instability of a staggered coupling with a stiff lid and light floes.
 //        poststep  planar non-smooth contact (ice_contact) as a velocity/position correction, output
+//
+// Overwash (A 414): water above the floe top flows onto the floe over the edges as over a weir,
+// q = C_w*sqrt(2g)*dh^1.5 per edge length (A 415), dh = outside level - (top + h_o), and back when the
+// water on the top stands higher. h_o = V_o/A is spread over the floe: its weight goes into the lid
+// pressure and the draft, its mass into the floe inertia (translation), the inflow brings the
+// momentum rho*q*(u_s - u_floe). The volume is taken from and given back to the edge cells.
+//
+// Lid pressure cap (A 416, default 1): the net load a floe carries is at most its full-submergence
+// buoyancy rho_w*g*(h + h_o). Where a crest stands above the floe top, the lid no longer presses the
+// surface down: the water passes over the swamped floe within the potential flow.
+// Edge form drag (A 417, default off): 1/2 rho_w C_e d |du_n| du_n per edge length on the submerged
+// edges, with the surface velocity relative to the floe normal to the edge.
 //
 // Floes are global: every rank sums its own cells, one MPI_Allreduce per stage, every rank advances
 // the floes, rank 0 solves the contact and broadcasts the state.
@@ -81,6 +94,15 @@ public:
     void lid_forcing(lexer*, fdm_fnpf*, slice&, slice&);
     void poststep(lexer*, fdm_fnpf*, ghostcell*);
     void timestep(lexer*, fdm_fnpf*, ghostcell*);
+
+    // checkpoints (P 48, I 45, G 46): the floes are global, rank 0's state is written (driver_ckpt.cpp)
+    void ckpt_state(vector<double>&) const;
+    bool ckpt_restore(lexer*, const vector<double>&);
+    void flush_outputs();
+
+    // ice cover of the cells (sum of the footprint coverages, at most 1), from the footprints of the step:
+    // the wind wave growth (A 373 3, 4) acts on the open water only (wind_f_fnpf.cpp)
+    slice4& coverage() {return cover;}
 
 private:
     // input and geometry
@@ -170,7 +192,7 @@ private:
     vector<fnpf_ice_floe> floe;
     int nfloe,nobst;
 
-    // footprint cells, rebuilt every step
+    // footprint cells, rebuilt every RK stage from the stage floe state
     struct lidcell
     {
         int i,j,f;
@@ -180,8 +202,24 @@ private:
         double pl1;     // lid pressure of the first RK stage, i.e. at the accepted state t^n (bending moments)
     };
     vector<lidcell> cell;
+    vector<lidcell> cell1;  // footprint of the first RK stage (accepted state t^n), for the bending moments
 
-    slice4 etat,dtot;
+    slice4 etat,dtot,cover;
+
+    // overwash (A 414): water on the floe tops as a bulk volume per floe, weir flow over the edges
+    int owflag;
+    double Cw;
+    
+    double pcap;    // lid pressure cap in units of the full-submergence buoyancy (A 416)
+    double Ce;      // form drag coefficient of the submerged edges (A 417)
+    slice4 owr;     // RK-weighted rate of the surface height taken from (>0) or given back to the cells
+    double draft_eff(const fnpf_ice_floe&) const;
+    double rkweight() const;
+
+    // wind drag on the floes (A 371, A 413)
+    double Cai,rhoa,Uwx,Uwy;
+    int windarea;
+    double wxs,wxe,wys,wye;
     ice_contact *pcontact;
     MPI_Comm comm;
     ghostcell *pgc_;
@@ -203,6 +241,7 @@ private:
     double printtime;
     int printcount;
     ofstream logout,obstout;
+    lagoon_particles *lagwriter;    // P 18: the floes in the LAGOON store (rank 0)
 };
 
 #endif

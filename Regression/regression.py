@@ -127,10 +127,10 @@ BULK_OUTPUT = ["REEF3D_CFD_VTU", "REEF3D_CFD_6DOF_VTP", "REEF3D_CFD_6DOF_Normals
 
 LEVELS = ["identical", "close", "different", "failed"]
 
-# text outputs of measured quantities (the load maps of the rebalance, G 45, and the times of the pipeline: wall-clock
-# times): not compared
+# text outputs of measured quantities (the load maps of the rebalance, G 45, the times of the pipeline and of the threads:
+# wall-clock times): not compared
 def measured(fn):
-    return fn.endswith("_loadmap.dat") or fn.endswith("_pipeline.dat")
+    return fn.endswith("_loadmap.dat") or fn.endswith("_pipeline.dat") or fn.endswith("_threads.dat")
 
 
 # columns of text outputs that are measured quantities (wall-clock times): left out of the comparison and
@@ -168,7 +168,8 @@ def load_case(name, _seen=None):
         for k, v in b.items():
             if k not in ("name", "dir", "base", "control_lines", "ctrl_lines", "files_abs", "files",
                          "control_set", "ctrl_set", "control_add", "ctrl_add", "description", "covers", "same_as",
-                         "same_as_rtol", "same_as_skip", "part_of", "remote"):
+                         "same_as_rtol", "same_as_atol", "same_as_skip", "part_of", "remote", "folders_absent",
+                         "folders_present", "files_present", "no_empty_folders"):
                 c.setdefault(k, v)
     else:
         control = read_lines(os.path.join(cdir, "control.txt"))
@@ -256,6 +257,20 @@ def write_inputs(c, rundir, steps_override=None):
     for k in c.get("keep_keys", []):
         suite.pop(k, None)
     ctrl = apply_overrides(c["ctrl_lines"], suite, [])
+    # P 18 1 (LAGOON store) is REEF3D's default now: a case without P 18 runs with P 18 0 as its
+    # references were made (the VTU/VTP files, no store); the *_lagoon cases set P 18 themselves
+    if not any(key_of(l) == "P 18" for l in ctrl):
+        ctrl.append("P 18 0")
+    # F 49 1 (the reinitialisation of the CFD level set on the Metal GPU of an Apple Silicon Mac, for grids
+    # from 100,000 cells) is REEF3D's default now: a case without F 49 runs with F 49 0, on the CPU, as its
+    # references were made, on every machine; the *_f49_* cases set F 49 themselves
+    if not any(key_of(l) == "F 49" for l in ctrl):
+        ctrl.append("F 49 0")
+    # N 16 1 (the REEFMG preconditioner on the Metal GPU of an Apple Silicon Mac, for the uniform 3D solver
+    # on large grids: FNPF from 1,250,000 cells, NHFLOW and CFD from 2,500,000) is REEF3D's default now: a case without N 16 runs with N 16 0, on the
+    # CPU, as its references were made, on every machine; the *_n16_* cases set N 16 themselves
+    if not any(key_of(l) == "N 16" for l in ctrl):
+        ctrl.append("N 16 0")
     with open(os.path.join(rundir, "control.txt"), "w") as f:
         f.write("\n".join(control) + "\n")
     with open(os.path.join(rundir, "ctrl.txt"), "w") as f:
@@ -281,6 +296,10 @@ def run_case(c, args, outroot):
             return finish_run(rundir, info, args)
         for d in stage.get("copy", []):
             s = os.path.join(rundir, "_chain", stage["case"], d)
+            # an output folder is made with its first file (patch LAGOON/0036): one the stage left out had
+            # nothing to copy; the checkpoints and state files must be there
+            if not os.path.isdir(s) and d != "REEF3D_Checkpoint" and not d.endswith("_STATE"):
+                continue
             if not os.path.isdir(s):
                 info = {"case": c["name"], "np": c["np"], "steps": args.steps or c["steps"],
                         "status": "chain stage %s: no %s" % (stage["case"], d), "time_divemesh": 0.0, "time_reef3d": 0.0}
@@ -364,6 +383,21 @@ def run_case(c, args, outroot):
             # NaN check on the per-step norms
             if any(not math.isfinite(float.fromhex(x)) for x in last[3:]):
                 info["status"] = "NaN/Inf in solution"
+    # "folders_absent": output folders the run must not make (P 18 1: the LAGOON store takes those outputs);
+    # "folders_present": folders it must make (P 18 1 when the store gives up: the files after all);
+    # "files_present": files (globs) it must write
+    if info["status"] == "ok":
+        made = [d for d in c.get("folders_absent", []) if os.path.isdir(os.path.join(rundir, d))]
+        lost = [d for d in c.get("folders_present", []) if not os.path.isdir(os.path.join(rundir, d))]
+        lost += [g for g in c.get("files_present", []) if not glob.glob(os.path.join(rundir, g))]
+        # "no_empty_folders": true -- every REEF3D_* folder of the run holds something
+        if c.get("no_empty_folders"):
+            made += [os.path.basename(d) + " (empty)" for d in sorted(glob.glob(os.path.join(rundir, "REEF3D_*")))
+                     if os.path.isdir(d) and not os.listdir(d)]
+        if made:
+            info["status"] = "folders made: " + ", ".join(made)
+        elif lost:
+            info["status"] = "missing: " + ", ".join(lost)
     return finish_run(rundir, info, args)
 
 
@@ -754,12 +788,13 @@ def merged_by_cell(rundir, names=None):
     return count, cells
 
 
-def same_as_run(da, db, rt, skip=None):
+def same_as_run(da, db, rt, skip=None, at=None):
     """A restart against the full run it continues (FNPF, NHFLOW, CFD, SFLOW): the final state rank by rank
     (on the same number of ranks; on another decomposition only the final step) and the text outputs
     (TEXT_OUTPUT_GLOBS: cut back to the checkpoint and continued, the same rows). Bitwise, or with rt within rt
     (relative to the largest value of the field or file); skip: globs of text outputs not compared (e.g. logs
-    with the number of ranks). (ok, message)"""
+    with the number of ranks); at ("same_as_atol"): an absolute tolerance of the state as well, for a field that
+    is only round-off (e.g. the cross-flow of a channel along x). (ok, message)"""
     sa, sb = merged_final_state(da), merged_final_state(db)
     if sa is None or sb is None:
         return False, "FAILED (missing state dump)"
@@ -769,7 +804,7 @@ def same_as_run(da, db, rt, skip=None):
     notes = []
     worst = 0
     if len(sa[1]) == len(sb[1]):
-        st = compare_states(da, db, tol, 0.0)
+        st = compare_states(da, db, tol, at or 0.0)
         worst = max(worst, LEVELS.index(st["level"]))
         bad = [n for n, g in st["fields"].items() if g.get("level") not in ("identical", None)]
         notes.append("state %s%s" % (st["level"], (" (" + ", ".join(sorted(bad)) + ")") if bad else ""))
@@ -810,7 +845,7 @@ def cmd_ranks(args):
             # not SEASTATE (no cell indices): a restart against the run it continues (FNPF, NHFLOW, CFD, SFLOW)
             cb = load_case(b)
             ok, msg = same_as_run(os.path.join(args.run, a), os.path.join(args.run, b), cb.get("same_as_rtol"),
-                                  cb.get("same_as_skip"))
+                                  cb.get("same_as_skip"), cb.get("same_as_atol"))
             rc |= 0 if ok else 1
             print("%-48s %-40s %s" % (b, "= " + a, msg))
             continue

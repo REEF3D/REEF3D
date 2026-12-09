@@ -63,13 +63,14 @@ void sampled_kinematics::collect(const model &m, std::vector<Vec3> &points)
 }
 
 void sampled_kinematics::add_sample(double t, const std::vector<Vec3> &u, const std::vector<double> &eta, const std::vector<int> &inside,
-                                    const std::vector<double> &bed)
+                                    const std::vector<double> &bed, const std::vector<double> &phi)
 {
-    if((int)u.size() != n_ || (int)eta.size() != n_ || (int)inside.size() != n_ || (!bed.empty() && (int)bed.size() != n_))
+    if((int)u.size() != n_ || (int)eta.size() != n_ || (int)inside.size() != n_ || (!bed.empty() && (int)bed.size() != n_)
+       || (!phi.empty() && (int)phi.size() != n_))
         return;
     while(!lev_.empty() && lev_.back().t >= t)
         lev_.pop_back();
-    lev_.push_back(level{t, u, eta, inside, bed});
+    lev_.push_back(level{t, u, eta, inside, bed, phi});
     while(lev_.size() > 3)
         lev_.pop_front();
 }
@@ -141,7 +142,19 @@ void sampled_kinematics::kinematics_at(const void *owner, int index, const Vec3 
         u += w[i]*lev_[i0+i].u[q];
         du += dw[i]*lev_[i0+i].u[q];
     }
+    // Bernoulli with the potential of the fluid at the point: p_dyn/rho = -(d phi/dt + |u|^2/2); the time
+    // derivative needs two samples with the potential that were both inside the fluid
     p_rho = 0.0;
+    bool hp = k >= 2;
+    for(int i=0; i<k && hp; ++i)
+        hp = !lev_[i0+i].phi.empty() && lev_[i0+i].in[q];
+    if(hp)
+    {
+        double dphi = 0.0;
+        for(int i=0; i<k; ++i)
+            dphi += dw[i]*lev_[i0+i].phi[q];
+        p_rho = -(dphi + 0.5*u.squaredNorm());
+    }
 }
 
 double sampled_kinematics::bed_at(const void *owner, int index, const Vec3&) const
@@ -150,6 +163,12 @@ double sampled_kinematics::bed_at(const void *owner, int index, const Vec3&) con
     if(q < 0 || lev_.empty() || lev_.back().bed.empty())
         return std::numeric_limits<double>::quiet_NaN();
     return lev_.back().bed[q];
+}
+
+bool sampled_kinematics::breaking_at(const void *owner, int index) const
+{
+    const int q = find(owner, index);
+    return q >= 0 && lev_.back().in[q] == 2;
 }
 
 void sampled_kinematics::save_state(std::vector<double> &v) const
@@ -163,6 +182,7 @@ void sampled_kinematics::save_state(std::vector<double> &v) const
         o.vd(l.eta);
         o.list(l.in, [&](int x){o.i(x);});
         o.vd(l.bed);
+        o.vd(l.phi);
     });
 }
 
@@ -177,6 +197,7 @@ bool sampled_kinematics::load_state(const std::vector<double> &v, size_t &k)
         in.vd(l.eta);
         in.list(l.in, [&](int &x){in.i(x);});
         in.vd(l.bed);
+        in.vd(l.phi);
     });
     k = in.k;
     return in.ok;

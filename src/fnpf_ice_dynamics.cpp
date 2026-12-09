@@ -68,9 +68,12 @@ void fnpf_ice::derivative(const fnpf_ice_floe &fl, double *D) const
     D[5] = 0.5*(-w[0]*q[3] + w[1]*q[0] + w[2]*q[1]);
     D[6] = 0.5*( w[0]*q[2] - w[1]*q[1] + w[2]*q[0]);
 
-    D[7] = fl.F[0]/fl.mass;
-    D[8] = fl.F[1]/fl.mass;
-    D[9] = fl.F[2]/fl.mass - g;
+    // the overwash water moves with the floe: its mass is added to the translational inertia, its
+    // weight (in the lid pressure) is balanced by the same gravity (A 414)
+    const double me = fl.mass + (owflag ? rhow*fl.Vo : 0.0);
+    D[7] = fl.F[0]/me;
+    D[8] = fl.F[1]/me;
+    D[9] = fl.F[2]/me - g;
 
     double I[3][3];
     for(int a=0;a<3;++a)

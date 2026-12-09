@@ -42,6 +42,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"reefckpt.h"
 #include"ckpt_pack.h"
+#include"output_folder.h"
 #include<cmath>
 
 void sixdof_obj::ini_pto(lexer *p, ghostcell *pgc)
@@ -163,6 +164,7 @@ void sixdof_obj::ini_pto(lexer *p, ghostcell *pgc)
         sprintf(str,"%s/REEF3D_6DOF_pto_%i.dat",sixdof_output_dir(p),n6DOF);
 
         // a restart from a checkpoint (I 45 1) continues the file
+        output_folder_of(str);
         if(reefckpt_open(printpto,str,p->I45))
         {
         printpto<<"time \t q \t qd \t F_pto \t P_abs \t E_abs \t gain \t latch \t sat";

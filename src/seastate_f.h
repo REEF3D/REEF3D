@@ -33,6 +33,7 @@ class fdm_seastate;
 class seastate_vtp;
 class seastate_exchange;
 class seastate_implicit;
+class seastate_device;
 class seastate_source;
 class seastate_store;
 class seastate_grid;
@@ -70,7 +71,8 @@ Phase 2: source terms (seastate_source, A 730-745): wind input,
 whitecapping and quadruplets (Komen, DIA), depth-induced breaking
 (Battjes-Janssen), bottom friction (JONSWAP), triads (LTA); zero-
 gradient sides (A 712 2). Stationary runs with the deep-water physics
-iterate in pseudo time with the time step A 706.
+iterate without a time term; in pseudo time with the time step A 706
+only with A 767 1 or A 783 1.
 
 Phase 3: coupling and handover.
   ini_coupled   set-up inside a host model (seastate_coupling: SFLOW
@@ -258,6 +260,7 @@ private:
     regression_dump *preg;
     seastate_exchange *pex;
     seastate_implicit *psolv;
+    seastate_device *pdev = nullptr;        // A 759: the device of the DIA quadruplets
     seastate_store *N0;
     seastate_store *gNs = nullptr;          // A 776: the spectra after the transport, the right-hand side of the GSE step
     seastate_store *gM = nullptr;           // A 776 3: the age-weighted action t_a N per bin
@@ -342,6 +345,7 @@ private:
 
     // Phase 18: checkpoints and the rebalance (seastate_f_ckpt.cpp)
     reefrun_ckpt *rck = nullptr;
+    bool active = false;                // Phase 29: the settled cells (A 782) in use
     bool restart = false;                   // I 45 1: from a checkpoint
     int ss_resume = 0;                      // stationary: the iterations done in the step of the checkpoint (continued)
     std::vector<double> dprev;              // stationary: the last change of Hs of every leaf cell (A 799 1)
@@ -364,6 +368,7 @@ private:
     double t_trans = 0.0;
     long n_trans = 0;
     void pipeline_report(lexer*, ghostcell*);
+    void thread_report(lexer*, ghostcell*);
     std::vector<double> hconv, hperc;       // stationary: the largest change of Hs and the percentage within A 708 per iteration
     double nwin = 0.0, nrun = 0.0;
     int wit = 0;                            // iterations of the open window

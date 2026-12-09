@@ -50,6 +50,7 @@ that owns the evaluation point and returned to the particle's owner.
 #include<vector>
 #include<string>
 #include<unordered_map>
+#include<map>
 #include<functional>
 
 class lexer;
@@ -190,6 +191,16 @@ private:
     void print(lexer*, ghostcell*);
     void print_vtp(lexer*, const vector<dem_body>&);
     void print_state(lexer*, const vector<dem_body>&);
+    void print_contact(lexer*, ghostcell*);
+
+    // contact loads (REEF3D_DEM/REEF3D-DEM-contact.dat): impulse and angular impulse of the particles on
+    // the wall planes of dem.txt, on the grid walls and on the fixed particles, summed over the DEM steps
+    // of the fluid step. Six values per target: planes, grid walls, fixed particles (order of dem.txt)
+    void contact_loads();
+    vector<double> cload;
+    vector<int> fixedid;
+    vector<dem_vec> fixedx;
+    std::map<int,int> fixedslot;
     void print_log(lexer*, ghostcell*);
 
     dem_core core;
@@ -236,7 +247,10 @@ private:
     // lift of unresolved particles (E 32, E 33, E 34): the samples of the flow at the particle
     // (vorticity, velocity at the top and bottom) and the lift force from them
     static const int nlift = 9;
-    void lift_sample(int, const std::function<dem_vec(const dem_vec&)>&, double*);
+    static const int nacc = 3;
+    dem_mat velgrad(int, const std::function<dem_vec(const dem_vec&)>&, double);
+    void acc_sample(int, const std::function<dem_vec(const dem_vec&)>&, const dem_vec&, double, double*);
+    void lift_sample(int, const std::function<dem_vec(const dem_vec&)>&, double, double*);
     void lift_store(int, const double*, int);
     dem_vec lift(int);
     double planephi(const dem_vec&, dem_vec&) const;

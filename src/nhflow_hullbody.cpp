@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"slice.h"
 #include"6DOF_obj_nhflow.h"
 #include"nhflow_thinbody.h"
+#include"output_folder.h"
 #include<cmath>
 #include<cstdlib>
 #include<sys/stat.h>
@@ -911,7 +912,7 @@ void nhflow_hullbody::print(lexer *p, fdm_nhf *d, ghostcell *pgc, const double *
     {
         if(!out.is_open())
         {
-        mkdir("./REEF3D_NHFLOW_6DOF",0777);
+        output_folder_of("./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_hullbody.dat");
         if(reefckpt_open(out,"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_hullbody.dat",p->I45))
         out<<"time \t links_x \t links_y \t links_z \t lower_cells \t V_inner \t Fx \t Fy \t Fz \t Mx \t My \t Mz"<<endl;
         }

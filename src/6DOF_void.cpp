@@ -24,6 +24,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"fdm.h"
 #include"ghostcell.h"
 #include"net_interface.h"
+#include"fish_forcing.h"
 #include<sys/stat.h>
 
 #include"mooring_void.h"
@@ -34,10 +35,10 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
     
 sixdof_void::sixdof_void(lexer *p, ghostcell *pgc)
 {
-    if(p->mpirank==0)
-    mkdir("./REEF3D_CFD_6DOF",0777);
     
     pnetinter = new net_interface(p,pgc);
+    
+    pfish = (p->X340>0) ? new fish_forcing(p,pgc) : nullptr;
     
     printtime = 0.0;
     
@@ -138,6 +139,10 @@ void sixdof_void::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &u
     // Net
     if(p->X320>0)
     pnetinter->netForces_cfd(p,a,pgc,1.0,quatRotMat,Xne,Yne,Zne,Kne,Mne,Nne,finalize);
+    
+    // the forces of a school of fish on the water (X 340)
+    if(pfish!=nullptr)
+    pfish->spread_cfd(p,a,pgc);
 
     // print counter
     if((((p->count%p->P20==0) && p->P30<0.0)  || (p->simtime>printtime && p->P30>0.0)   || p->count==0) && finalize==true)

@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include<array>
 #include"reefamr.h"
 #include"lexer.h"
 #include"ghostcell.h"
@@ -42,6 +43,291 @@ inline int fsh(int a, int l) { return (a>=0) ? (a>>l) : -(((-a)-1)>>l)-1; }
 //  rectangles and cut at the partition edges.  A patch with the same box as before is kept
 //  with its state.
 
+// rectangles of the marked tiles of a level in the tile range [t0i,t1i] x [t0j,t1j] (ta, tb, tj0, tj1), which cover every
+// marked tile once
+//  mode 0: row by row.  The run of marked tiles of a row continues the rectangle of the row before only when it starts and
+//          ends at the same tiles, so a front that runs at an angle to the grid gives one strip per tile row
+//  mode 1: the largest rectangle of marked tiles first, then the largest of what is left, until none is left (on a tie the
+//          one with the shorter edge, then the first found).  Fewer and more compact patches: fewer of the cells a patch
+//          computes around its box
+static void tile_rects(const vector<unsigned char> &M, int gty, int t0i, int t1i, int t0j, int t1j, int mode, vector<std::array<int,4>> &done)
+{
+    done.clear();
+
+    if(mode==0)
+    {
+        struct R { int ta,tb,tj0,tj1; };
+        vector<R> open;
+
+        for(int tj=t0j; tj<=t1j; ++tj)
+        {
+            vector<R> next;
+            int ti=t0i;
+            while(ti<=t1i)
+            {
+                if(!M[(size_t)ti*gty+tj]) { ++ti; continue; }
+                int ta=ti;
+                while(ti<=t1i && M[(size_t)ti*gty+tj]) ++ti;
+                int tb=ti-1;
+
+                bool ext=false;
+                for(auto &o : open)
+                if(o.ta==ta && o.tb==tb && o.tj1==tj-1)
+                {
+                    o.tj1=tj;
+                    next.push_back(o);
+                    o.ta=-1;
+                    ext=true;
+                    break;
+                }
+                if(!ext)
+                next.push_back({ta,tb,tj,tj});
+            }
+            for(auto &o : open)
+            if(o.ta>=0)
+            done.push_back({o.ta,o.tb,o.tj0,o.tj1});
+            open = next;
+        }
+        for(auto &o : open)
+        done.push_back({o.ta,o.tb,o.tj0,o.tj1});
+        return;
+    }
+
+    const int nx = t1i-t0i+1, ny = t1j-t0j+1;
+    if(nx<=0 || ny<=0)
+    return;
+
+    vector<unsigned char> A((size_t)nx*ny,0);
+    int ilo=nx, ihi=-1, jlo=ny, jhi=-1;
+    for(int a=0; a<nx; ++a)
+    for(int d=0; d<ny; ++d)
+    if(M[(size_t)(t0i+a)*gty+t0j+d])
+    {
+        A[(size_t)a*ny+d]=1;
+        ilo=MIN(ilo,a); ihi=MAX(ihi,a); jlo=MIN(jlo,d); jhi=MAX(jhi,d);
+    }
+
+    vector<int> h(nx), st(nx+1);
+    while(ihi>=ilo)
+    {
+        // the largest rectangle below every row: the histogram of the heights of the marked columns
+        long best=0;
+        int ba=0, bb=0, bc=0, bd=0, bedge=0;
+        std::fill(h.begin(),h.end(),0);
+        for(int d=jlo; d<=jhi; ++d)
+        {
+            int sp=0;
+            for(int a=ilo; a<=ihi+1; ++a)
+            {
+                const int ha = (a<=ihi && A[(size_t)a*ny+d]) ? h[a]+1 : 0;
+                if(a<=ihi)
+                h[a]=ha;
+                while(sp>0 && h[st[sp-1]]>=ha)
+                {
+                    const int hh = h[st[--sp]];
+                    const int left = (sp>0) ? st[sp-1]+1 : ilo;
+                    const int w = a-left;
+                    const long ar = (long)hh*w;
+                    const int edge = MIN(hh,w);
+                    if(ar>best || (ar==best && ar>0 && edge>bedge))
+                    {
+                        best=ar; ba=left; bb=a-1; bc=d-hh+1; bd=d; bedge=edge;
+                    }
+                }
+                st[sp++]=a;
+            }
+        }
+        if(best==0)
+        break;
+
+        done.push_back({t0i+ba,t0i+bb,t0j+bc,t0j+bd});
+        for(int a=ba; a<=bb; ++a)
+        for(int d=bc; d<=bd; ++d)
+        A[(size_t)a*ny+d]=0;
+
+        // the range of what is left
+        int nilo=nx, nihi=-1, njlo=ny, njhi=-1;
+        for(int a=ilo; a<=ihi; ++a)
+        for(int d=jlo; d<=jhi; ++d)
+        if(A[(size_t)a*ny+d])
+        {
+            nilo=MIN(nilo,a); nihi=MAX(nihi,a); njlo=MIN(njlo,d); njhi=MAX(njhi,d);
+        }
+        ilo=nilo; ihi=nihi; jlo=njlo; jhi=njhi;
+    }
+}
+
+// rects 2 (G 14 2 of SFLOW): the rectangles of the marked tiles of every level, the largest first (rects 1), then merged:
+// the box around two or more rectangles replaces them when it computes fewer cells than they do on their own.  A patch
+// computes EXT cells beyond its box on every side and fills the ghost cells around them, so a front at an angle to the
+// grid or a refined region with notches gives many small patches whose cells around the boxes cost more than the
+// unmarked tiles a common box takes in.  Cost of a rectangle: (W + 2 g)(H + 2 gy) with W, H its cells, g = EXT + 1
+// (the EXT cells and about one cell for the ghost cells it fills: a filled cell costs a fraction of a computed one),
+// gy = EY + 1 (0 on a 2D grid: no cells beyond the box in y).  The box may only take tiles that the level may refine:
+// not forbidden (in- and outflow, relaxation zones, dry band) and, on level 2 and above, properly nested in the
+// tiles of the level below (as grown already: coarse first).  Merging stops when no box saves cells, so the cells
+// the patches compute never grow; the refined area does (the unmarked tiles in the boxes), the levels above do not
+// change (their tiles stay nested in the grown tiles).  The tile maps are global: every rank finds the same boxes.
+// Multi-block grids: no merging (the rectangles of rects 1).
+void reefamr::cluster_tiles(vector<vector<unsigned char>> &M, const std::function<bool(int,int,int)> &forbidden)
+{
+    const int T = tile;
+    crect.assign(maxlev+1,vector<std::array<int,4>>());
+
+    const double g = double(EXT+1);
+    const double gy = (EY>0 || sy==1) ? double(EY+1) : 0.0;
+
+    for(int l=1; l<=maxlev; ++l)
+    {
+        const int gx = gtnx[l], gyn = gtny[l];
+        vector<std::array<int,4>> R;
+        tile_rects(M[l],gyn,0,gx-1,0,gyn-1,1,R);
+
+        if(nblk>0 || R.size()<2)
+        {
+            crect[l] = R;
+            continue;
+        }
+
+        // the cells of a rectangle of tiles (clipped to the index space of the level)
+        const int NXl = (GNXV<<l), NYl = (GNYV<<ysh(l));
+        auto cost = [&](const std::array<int,4> &r)
+        {
+            const int I0 = r[0]*T, I1 = MIN((r[1]+1)*T-1,NXl-1);
+            const int J0 = r[2]*T, J1 = MIN((r[3]+1)*T-1,NYl-1);
+            return (double(I1-I0+1)+2.0*g)*(double(J1-J0+1)+2.0*gy);
+        };
+
+        // the tiles the level may refine: marked, or neither forbidden nor outside the proper nesting in level l-1
+        vector<unsigned char> A(M[l].size(),0);
+        for(int ti=0; ti<gx; ++ti)
+        for(int tj=0; tj<gyn; ++tj)
+        {
+            const size_t t = (size_t)ti*gyn+tj;
+            if(M[l][t])
+            {
+                A[t] = 1;
+                continue;
+            }
+            if(forbidden(l,ti,tj))
+            continue;
+
+            bool ok = true;
+            if(l>=2)
+            {
+                int a0 = (ti*T)/2-nest, a1 = ((ti+1)*T-1)/2+nest;
+                int d0 = ((tj*T)>>sy)-nest, d1 = (((tj+1)*T-1)>>sy)+nest;
+                a0 = MAX(a0,0)/T; a1 = MIN(a1,(GNXV<<(l-1))-1)/T;
+                d0 = MAX(d0,0)/T; d1 = MIN(d1,(GNYV<<ysh(l-1))-1)/T;
+                for(int a=a0; a<=a1 && ok; ++a)
+                for(int d=d0; d<=d1 && ok; ++d)
+                if(!M[l-1][(size_t)a*gtny[l-1]+d])
+                ok = false;
+            }
+            if(ok)
+            A[t] = 1;
+        }
+
+        // greedy: the merge that saves the most cells first, until none saves any.  A box takes the rectangles inside
+        // it along; one that it cuts stops the merge
+        vector<char> alive(R.size(),1);
+        vector<double> c(R.size());
+        for(size_t k=0; k<R.size(); ++k)
+        c[k] = cost(R[k]);
+
+        for(;;)
+        {
+            double best = 0.5;
+            std::array<int,4> bbox = {0,0,0,0};
+            const size_t n = R.size();
+            for(size_t i=0; i<n; ++i)
+            if(alive[i])
+            for(size_t j=i+1; j<n; ++j)
+            if(alive[j])
+            {
+                // only neighbours (at most two tiles apart): far rectangles hardly ever save cells
+                const int gxp = MAX(R[i][0],R[j][0]) - MIN(R[i][1],R[j][1]) - 1;
+                const int gyp = MAX(R[i][2],R[j][2]) - MIN(R[i][3],R[j][3]) - 1;
+                if(gxp>2 || gyp>2)
+                continue;
+
+                const std::array<int,4> b = {MIN(R[i][0],R[j][0]),MAX(R[i][1],R[j][1]),MIN(R[i][2],R[j][2]),MAX(R[i][3],R[j][3])};
+                double sum = 0.0;
+                bool cut = false;
+                for(size_t k=0; k<n && !cut; ++k)
+                if(alive[k])
+                {
+                    const bool in = R[k][0]>=b[0] && R[k][1]<=b[1] && R[k][2]>=b[2] && R[k][3]<=b[3];
+                    const bool out = R[k][1]<b[0] || R[k][0]>b[1] || R[k][3]<b[2] || R[k][2]>b[3];
+                    if(in)
+                    sum += c[k];
+                    else if(!out)
+                    cut = true;
+                }
+                if(cut)
+                continue;
+
+                const double gain = sum - cost(b);
+                if(gain<=best)
+                continue;
+
+                bool ok = true;
+                for(int a=b[0]; a<=b[1] && ok; ++a)
+                for(int d=b[2]; d<=b[3] && ok; ++d)
+                if(!A[(size_t)a*gyn+d])
+                ok = false;
+                if(!ok)
+                continue;
+
+                best = gain;
+                bbox = b;
+            }
+
+            if(best<=0.5)
+            break;
+
+            for(size_t k=0; k<n; ++k)
+            if(alive[k] && R[k][0]>=bbox[0] && R[k][1]<=bbox[1] && R[k][2]>=bbox[2] && R[k][3]<=bbox[3])
+            alive[k] = 0;
+            R.push_back(bbox);
+            alive.push_back(1);
+            c.push_back(cost(bbox));
+            ++clu_merges;
+        }
+
+        for(size_t k=0; k<R.size(); ++k)
+        if(alive[k])
+        {
+            crect[l].push_back(R[k]);
+            for(int a=R[k][0]; a<=R[k][1]; ++a)
+            for(int d=R[k][2]; d<=R[k][3]; ++d)
+            if(!M[l][(size_t)a*gyn+d])
+            {
+                M[l][(size_t)a*gyn+d] = 1;
+                ++clu_tiles;
+            }
+        }
+    }
+}
+
+// the rectangles of level l in the tile range [t0i,t1i] x [t0j,t1j]
+void reefamr::level_rects(int l, const vector<unsigned char> &Ml, int t0i, int t1i, int t0j, int t1j, vector<std::array<int,4>> &done)
+{
+    if(par.rects!=2 || l>=(int)crect.size())
+    {
+        tile_rects(Ml,gtny[l],t0i,t1i,t0j,t1j,par.rects,done);
+        return;
+    }
+
+    done.clear();
+    for(const auto &r : crect[l])
+    {
+        const std::array<int,4> q = {MAX(r[0],t0i),MIN(r[1],t1i),MAX(r[2],t0j),MIN(r[3],t1j)};
+        if(q[0]<=q[1] && q[2]<=q[3])
+        done.push_back(q);
+    }
+}
+
 void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
 {
     // restart (I 45): the regrid to the layout of the checkpoint restores the hierarchy only; the
@@ -60,7 +346,10 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
     const int old_total = patches_total;
 
     // current hierarchy: final state with filled ghost cells
+    double rt0 = MPI_Wtime();
     regrid_prepare(pgc);
+    rgt[0] += MPI_Wtime()-rt0;
+    rt0 = MPI_Wtime();
 
     // ---- tile maps, finest first: flags of the next coarser level, the refinement boxes
     //      and the footprint of the finer level grown by the nesting width
@@ -119,8 +408,10 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
 
         tag(l-1,M[l]);
 
+        // every cell of the box, the solid ones as well: a box with solids in it (buildings, piers) stays one rectangle
+        // of tiles instead of a frame of small patches around every tile that lies in a solid
         for(size_t q=0; q+3<par.rbox.size(); q+=4)
-        SLICELOOP4
+        SLICEBASELOOP
         {
             // curvilinear grid: the cell centres (as F 72), not the logical coordinates
             const double xc = (p->geo_curv==1) ? p->XC2D[(i-p->imin)*p->jmax+(j-p->jmin)] : p->XP[IP];
@@ -301,9 +592,14 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
         if(same)
         {
             ++regrids_skipped;
+            rgt[1] += MPI_Wtime()-rt0;
             return;
         }
     }
+
+    // ---- rects 2: the rectangles of every level merged where that saves cells, the tile maps grown by them
+    if(par.rects==2)
+    cluster_tiles(M,tile_forbidden);
 
     // ---- patches: marked tiles merged into rectangles, cut at the rank box (multi-block: at the
     //      block faces as well; the level-0 blocks stay first in the patch list)
@@ -330,46 +626,13 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
         // the marked tiles of the tile range, rectangles clipped to the cell box [cx0,cx1]x[cy0,cy1]
         auto merge = [&](int cx0, int cx1, int cy0, int cy1, int b)
         {
-            struct R { int ta,tb,tj0,tj1; };
-            vector<R> open, done;
-            int t0i=cx0/T, t1i=cx1/T, t0j=cy0/T, t1j=cy1/T;
-
-            for(int tj=t0j; tj<=t1j; ++tj)
-            {
-                vector<R> next;
-                int ti=t0i;
-                while(ti<=t1i)
-                {
-                    if(!M[l][(size_t)ti*gtny[l]+tj]) { ++ti; continue; }
-                    int ta=ti;
-                    while(ti<=t1i && M[l][(size_t)ti*gtny[l]+tj]) ++ti;
-                    int tb=ti-1;
-
-                    bool ext=false;
-                    for(auto &o : open)
-                    if(o.ta==ta && o.tb==tb && o.tj1==tj-1)
-                    {
-                        o.tj1=tj;
-                        next.push_back(o);
-                        o.ta=-1;
-                        ext=true;
-                        break;
-                    }
-                    if(!ext)
-                    next.push_back({ta,tb,tj,tj});
-                }
-                for(auto &o : open)
-                if(o.ta>=0)
-                done.push_back(o);
-                open = next;
-            }
-            for(auto &o : open)
-            done.push_back(o);
+            vector<std::array<int,4>> done;
+            level_rects(l,M[l],cx0/T,cx1/T,cy0/T,cy1/T,done);
 
             for(auto &o : done)
             {
-                int I0 = MAX(o.ta*T,cx0), I1 = MIN((o.tb+1)*T-1,cx1);
-                int J0 = MAX(o.tj0*T,cy0), J1 = MIN((o.tj1+1)*T-1,cy1);
+                int I0 = MAX(o[0]*T,cx0), I1 = MIN((o[1]+1)*T-1,cx1);
+                int J0 = MAX(o[2]*T,cy0), J1 = MIN((o[3]+1)*T-1,cy1);
 
                 // only solid cells: no patch
                 int fluid=0;
@@ -432,13 +695,29 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
     build_gtable();
 
     // ---- time-independent data of the new patches (bed)
+    rgt[1] += MPI_Wtime()-rt0;
+    rt0 = MPI_Wtime();
     regrid_static(pgc);
+    rgt[2] += MPI_Wtime()-rt0;
 
     // ---- fill, restriction and flux matching plans of the new hierarchy
+    rt0 = MPI_Wtime();
     build_plans(pgc);
+    rgt[3] += MPI_Wtime()-rt0;
 
     // ---- state of the new patches, coarse to fine
+    rt0 = MPI_Wtime();
     regrid_state(pgc,oldP);
+    rgt[4] += MPI_Wtime()-rt0;
+
+    for(auto c : P)
+    if(c->lev>=1)
+    {
+        if(c->fresh)
+        ++rg_fresh;
+        else
+        ++rg_kept;
+    }
 
     for(auto c : gone)
     free_patch(c);
@@ -464,7 +743,9 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
     cells_local = cells;
 
     // ---- level 0 consistent with the patches
+    rt0 = MPI_Wtime();
     regrid_finish(pgc,old_total);
+    rgt[5] += MPI_Wtime()-rt0;
 
     ++regrids;
     lmap_dirty = true;      // load map (G 45): a new layout
@@ -480,6 +761,7 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
 // --------------------------------------------------------------------- plans
 void reefamr::build_plans(ghostcell *pgc)
 {
+    ++plan_gen;
     const int me = p0->mpirank;
     const int np = p0->mpi_size;
 
@@ -995,52 +1277,20 @@ void reefamr::place_patches(lexer *p, ghostcell *pgc, vector<vector<unsigned cha
     {
         gtile[l] = M[l];
 
-        struct R { int ta,tb,tj0,tj1; };
-        vector<R> open, done;
-
-        for(int tj=0; tj<gtny[l]; ++tj)
-        {
-            vector<R> next;
-            int ti=0;
-            while(ti<gtnx[l])
-            {
-                if(!M[l][(size_t)ti*gtny[l]+tj]) { ++ti; continue; }
-                int ta=ti;
-                while(ti<gtnx[l] && M[l][(size_t)ti*gtny[l]+tj]) ++ti;
-                int tb=ti-1;
-
-                bool ext=false;
-                for(auto &o : open)
-                if(o.ta==ta && o.tb==tb && o.tj1==tj-1)
-                {
-                    o.tj1=tj;
-                    next.push_back(o);
-                    o.ta=-1;
-                    ext=true;
-                    break;
-                }
-                if(!ext)
-                next.push_back({ta,tb,tj,tj});
-            }
-            for(auto &o : open)
-            if(o.ta>=0)
-            done.push_back(o);
-            open = next;
-        }
-        for(auto &o : open)
-        done.push_back(o);
+        vector<std::array<int,4>> done;
+        level_rects(l,M[l],0,gtnx[l]-1,0,gtny[l]-1,done);
 
         // tile ranges for now; multi-block: one piece per block the rectangle reaches, clipped to it
         for(auto &o : done)
         if(nblk==0)
-        pcs.push_back({l,o.ta,o.tb,o.tj0,o.tj1,0.0,-1,0,(GNX<<l)-1,0,(GNY<<ysh(l))-1,0});
+        pcs.push_back({l,o[0],o[1],o[2],o[3],0.0,-1,0,(GNX<<l)-1,0,(GNY<<ysh(l))-1,0});
         else
         for(int b=0; b<nblk; ++b)
         {
             int X0,X1,Y0,Y1;
             block_region(l,b,X0,X1,Y0,Y1);
-            const int ta = MAX(o.ta,X0/T), tb = MIN(o.tb,X1/T);
-            const int tc = MAX(o.tj0,Y0/T), td = MIN(o.tj1,Y1/T);
+            const int ta = MAX(o[0],X0/T), tb = MIN(o[1],X1/T);
+            const int tc = MAX(o[2],Y0/T), td = MIN(o[3],Y1/T);
             if(ta<=tb && tc<=td)
             pcs.push_back({l,ta,tb,tc,td,0.0,-1,X0,X1,Y0,Y1,b});
         }

@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"ioflow.h"
 #include"ghostcell.h"
+#include"output_folder.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -38,9 +39,6 @@ nhflow_probe_vel_theory::nhflow_probe_vel_theory(lexer *p, fdm_nhf *d) : probenu
 	p->Iarray(flag,probenum);
     p->Darray(val,probenum*3);
 	
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_NHFLOW_ProbePoint",0777);
 	
 	pout = new ofstream[probenum];
 	
@@ -52,6 +50,7 @@ nhflow_probe_vel_theory::nhflow_probe_vel_theory(lexer *p, fdm_nhf *d) : probenu
 		{
 		sprintf(name,"./REEF3D_NHFLOW_ProbePoint/REEF3D-NHFLOW-Vel-Probe-Theory-%i.dat",n+1);
 		
+		output_folder_of(name);
 		pout[n].open(name);
         
 	    pout[n]<<"Vel Probe Theory ID:  "<<n+1<<endl<<endl;
@@ -125,6 +124,16 @@ void nhflow_probe_vel_theory::ini_location(lexer *p, fdm_nhf *d)
     
     if(p->j_dir==1)
     jloc[n]=p->posc_j(p->P66_y[n]);
+
+    // curvilinear grid (G 50): the probe in physical coordinates (XP / YP are the logical box there)
+    if(p->geo_curv==1 && p->geo_mb==0)
+    {
+    int a=0, b=0;
+        if(!p->geo_cell(p->P66_x[n],p->P66_y[n],a,b))
+        continue;
+    iloc[n] = a;
+    jloc[n] = b;
+    }
     
 	kloc[n]=p->posf_sig(iloc[n],jloc[n],p->P66_z[n]);
 

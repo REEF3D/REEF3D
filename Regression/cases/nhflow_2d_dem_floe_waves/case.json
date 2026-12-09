@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 600,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "NHFLOW 2D wave flume (H 0.04 m, T 1.5 s, depth 0.5 m) with a floe of 0.28 m (a tenth of the wave length), density 900, as a large surface-piercing particle (E 11 3, E 12 1.5): coupled one-way, buoyancy from the wet fractions of the quadrature cells with the local water level at each of them, so the floe heaves with the wave and pitches with its slope (with the ring-mean level: no pitch). Amplitudes against the wave: Dropbox/Claude/dem_review/floe_waves.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "dem"
+ ],
+ "covers": [
+  "dem_f::fluid_nhflow: surface-piercing large particle, local water level",
+  "dem_shape::wet_fraction"
+ ]
+}

@@ -90,6 +90,10 @@ public:
     slice4 zbf,blZb,zbt;
     int zbf_ini=0, zbl_ok=0;
     double zbl(sediment_fdm*, int, int);
+    // change of the layer bed level by the sand slide (Q 75) since the bed levels were computed from the parcels
+    // (topo_update, once per fluid step), per column: a sub-step sees the bed after the slides of the sub-steps before
+    std::vector<double> bl_dz;
+    int bl_dz_nx=0, bl_dz_ny=0;
 
     void timestep(lexer*, ghostcell*);
 
@@ -208,6 +212,7 @@ private:
     void gradient(lexer*, ghostcell*, field&, field&, field&, field&);
     double contact_pressure(double, double);
     double contact_pressure_deriv(double, double);
+    double contact_pressure_both(double, double, double&);
     void dilatancy(lexer*, ghostcell*);
     void bed_diagnostics(lexer*, ghostcell*);
     
@@ -217,6 +222,7 @@ private:
     field4a *shU=nullptr,*shV=nullptr,*shW=nullptr,*shF=nullptr,*shJ=nullptr,*shE=nullptr;
     field4a *shC=nullptr,*shR=nullptr,*shZ=nullptr,*shP=nullptr,*shA=nullptr,*shX=nullptr;
     field4a *shUo=nullptr,*shVo=nullptr,*shI=nullptr,*shS=nullptr;
+    std::vector<int> sh_klo,sh_khi;   // per column: the lowest and the highest active cell of the friction solve
     field4a *shWc=nullptr,*shWt=nullptr;   // Q 89: vertical velocity that keeps the volume of the packed bed (cell, top face)
     bool sh_alloc=false;
     std::vector<double> sh_hj,sh_fi;   // per parcel in the sub-step: jam weight Hjam (-1 bedload layer, 2 sleeping), 1 + dt D (drag)
@@ -226,11 +232,14 @@ private:
     void stress_gradient(lexer*, fdm*, ghostcell*, sediment_fdm*);
     void pressure_gradient(lexer*, fdm*, ghostcell*, sediment_fdm*);
     
-    // seepage flow in the bed (Q 69): piezometric pore pressure p* = p - rho_f g.x (Darcy, Laplace in the bed)
+    // seepage flow in the bed (Q 69): piezometric pore pressure p* = p - rho_f g.x (Darcy, Laplace in the bed;
+    // Q 69 2: p* at the start of the soil stress model plus its excess pore pressure, S 200)
     void seepage_update(lexer*, fdm*, ghostcell*);
+    void seepage_gradient(lexer*, fdm*, ghostcell*, double);
     bool seep_bed(lexer*, fdm*, int, int, int);
     double pstar_fluid(lexer*, fdm*, int, int, int);
     field4a Pse,Gsz,Pnos;   // p* (bed: pore pressure, fluid: fluid), vertical gradient of p* in the bed, overburden without the seepage
+    field4a Pse0;           // Q 69 2: p* of the bed at the start of the soil stress model
     int seep_ini=0;
     
     turbulence *pturb_=nullptr;   // turbulence model of the last call of move (bed shear stress of the layer, Q 68)
@@ -265,6 +274,8 @@ private:
     double kvol(lexer*, int, int, int);
     double kvol_calc(lexer*, int, int, int);
     std::vector<double> kvc;   // kvol of the nodes -1 .. kno (the grid is fixed)
+    std::vector<double> smw;   // smooth: weights of the 6 neighbours of each cell, -1 at a wall (the grid is fixed)
+    int smw_key[9];
     
     // parcel merge and split (Q 78), see CPM_resample.cpp
     void parcel_resample(lexer*, fdm*, ghostcell*);
@@ -431,6 +442,8 @@ private:
     int bl_nsleep=0, bl_nupd=0;
     double bedload_place(lexer*, fdm*, double, double, double, int, int, double, double, double);
     slice4 blTx,blTy,blGx,blGy,blH,blC,blCs;
+    // Q 90: one-sided bed slopes per column ((i+1)(knoy+2) + j+1) to the next column in +x, -x, +y, -y
+    std::vector<double> blGxp,blGxm,blGyp,blGym;
     int bl_npick=0, bl_ndep=0, bl_nsus=0, bl_nset=0, bl_nslide=0;
     // hybrid suspension (Q 58 3), see CPM_suspension.cpp: erodible parcels per column, net exchange rate
     slice4 blNc,blSr,blMc;

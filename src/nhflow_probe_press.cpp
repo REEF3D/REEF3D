@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"output_folder.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -37,9 +38,6 @@ nhflow_probe_press::nhflow_probe_press(lexer *p, fdm_nhf *d) : probenum(p->P64)
 	p->Iarray(flag,probenum);
     p->Darray(val,probenum*1);
 	
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_NHFLOW_ProbePoint",0777);
 	
 	pout = new ofstream[probenum];
 	
@@ -51,6 +49,7 @@ nhflow_probe_press::nhflow_probe_press(lexer *p, fdm_nhf *d) : probenum(p->P64)
 		{
 		sprintf(name,"./REEF3D_NHFLOW_ProbePoint/REEF3D-NHFLOW-Probe_Press-%i.dat",n+1);
 		
+		output_folder_of(name);
 		pout[n].open(name);
         
 	    pout[n]<<"Pressure Probe ID:  "<<n+1<<endl<<endl;
@@ -130,6 +129,17 @@ void nhflow_probe_press::ini_location(lexer *p, fdm_nhf *d)
     for(n=0;n<probenum;++n)
     {
     check=0;
+
+    // curvilinear grid (G 50): the probe in physical coordinates, as the interpolation reads it (geo_quad); the rank
+    // whose cell holds the point writes it (XP / YP are the logical box there)
+    if(p->geo_curv==1 && p->geo_mb==0)
+    {
+    int a=0, b=0;
+    flag[n] = p->geo_cell(p->P64_x[n],p->P64_y[n],a,b) ? 1 : 0;
+    iloc[n] = a;
+    jloc[n] = b;
+    continue;
+    }
     
     iloc[n]=p->posc_i(p->P64_x[n]);
     

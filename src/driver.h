@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"increment.h"
 
 class field;
+class rheology_cfd_3phase;
 class printer;
 class initialize;
 class diffusion;
@@ -63,6 +64,7 @@ class fnpf_amr;
 class nhflow_amr;
 class nhflow_longrun;
 class cfd_amr;
+class fnpf_iwave;
 class nhflow_fsf;
 class nhflow_convection;
 class nhflow_scalar_convection;
@@ -197,9 +199,11 @@ public:
     fnpf_amr *pfamr = nullptr;
     coral_reef3d *pcoral = nullptr;   // REEF3D::CORAL structural solver (Z 40)
     soil_stress *psoil = nullptr;     // REEF3D::CFD soil stress model (S 200)
+    rheology_cfd_3phase *p3ph = nullptr;   // REEF3D::CFD three-phase slide model (W 140)
     std::vector<double> coral_ckpt;   // its state from the checkpoint (I 45 1), until coral_ini
     nhflow_amr *pnhfamr = nullptr;
     nhflow_longrun *plongrun = nullptr;
+    fnpf_iwave *piw = nullptr;
     nhflow_fsf *pnhfsf;
     sflow *psflow;
     seastate *pseastate = nullptr;

@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"fdm2D.h"
 #include"met_forcing.h"
 #include"hydro_sflow.h"
+#include"slide2D.h"
 #include"ghostcell.h"
 #include"sediment.h"
 #include"sflow_print_wsf.h"
@@ -37,7 +38,10 @@ Author: Hans Bihs
 #include"fnpf_print_Hs.h"
 #include"sflow_print_max.h"
 #include"lagoon_output.h"
+#include"output_folder.h"
+#include<vector>
 #include"vtp_piece_buffer.h"
+#include"gcsl_yskip.h"
 #include<sstream>
 #include<sys/stat.h>
 #include<sys/types.h>
@@ -58,9 +62,6 @@ sflow_vtp_fsf::sflow_vtp_fsf(lexer *p, fdm2D *b, ghostcell *pgc)
 
     p->printcount=0;
 
-    // Create Folder
-    if(p->mpirank==0)
-        mkdir("./REEF3D_SFLOW_VTP_FSF",0777);
 
     pwsf = new sflow_print_wsf(p,b);
 
@@ -152,6 +153,97 @@ void sflow_vtp_fsf::print_end(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulen
         print2D(p,b,pgc,pturb,psed);
 }
 
+namespace
+{
+// The values of a slice at the nodes of the piece (the mean of the four cells around a node, as
+// interpolation::sl_ipol4, in the order of TPSLICELOOP) as floats, appended to the piece in one block: the same bytes
+// as the loop over the nodes with one call and one write per value, in a fraction of the time (the printer of the
+// free surface was half of the time of an output on the main thread)
+inline bool node_fast(lexer *p)
+{
+    return !gcsl_yskip(p);
+}
+
+void node4(lexer *p, vtp_piece_buffer &bin, std::vector<float> &w, slice &f)
+{
+    w.resize(size_t(p->knox+1)*size_t(p->knoy+1));
+    size_t m=0;
+
+    if(node_fast(p))
+    {
+        const double *V = f.V;
+        const int nj = p->jmax;
+
+        for(int a=-1; a<p->knox; ++a)
+        {
+            int q = (a - p->imin)*nj + (-1 - p->jmin);
+
+            for(int c=-1; c<p->knoy; ++c, ++q)
+            w[m++] = float(0.25*(V[q] + V[q+nj] + V[q+1] + V[q+nj+1]));
+        }
+    }
+    else
+    for(int a=-1; a<p->knox; ++a)
+    for(int c=-1; c<p->knoy; ++c)
+    w[m++] = float(0.25*(f(a,0) + f(a+1,0) + f(a,0) + f(a+1,0)));
+
+    bin.write((const char*)w.data(), std::streamsize(w.size()*sizeof(float)));
+}
+
+void node4v(lexer *p, vtp_piece_buffer &bin, std::vector<float> &w, slice &f1, slice &f2, slice &f3)
+{
+    w.resize(3*size_t(p->knox+1)*size_t(p->knoy+1));
+    size_t m=0;
+
+    if(node_fast(p))
+    {
+        const double *V1 = f1.V, *V2 = f2.V, *V3 = f3.V;
+        const int nj = p->jmax;
+
+        for(int a=-1; a<p->knox; ++a)
+        {
+            int q = (a - p->imin)*nj + (-1 - p->jmin);
+
+            for(int c=-1; c<p->knoy; ++c, ++q)
+            {
+            w[m++] = float(0.25*(V1[q] + V1[q+nj] + V1[q+1] + V1[q+nj+1]));
+            w[m++] = float(0.25*(V2[q] + V2[q+nj] + V2[q+1] + V2[q+nj+1]));
+            w[m++] = float(0.25*(V3[q] + V3[q+nj] + V3[q+1] + V3[q+nj+1]));
+            }
+        }
+    }
+    else
+    for(int a=-1; a<p->knox; ++a)
+    for(int c=-1; c<p->knoy; ++c)
+    {
+    w[m++] = float(0.25*(f1(a,0) + f1(a+1,0) + f1(a,0) + f1(a+1,0)));
+    w[m++] = float(0.25*(f2(a,0) + f2(a+1,0) + f2(a,0) + f2(a+1,0)));
+    w[m++] = float(0.25*(f3(a,0) + f3(a+1,0) + f3(a,0) + f3(a+1,0)));
+    }
+
+    bin.write((const char*)w.data(), std::streamsize(w.size()*sizeof(float)));
+}
+
+// the wet flags at the nodes: the part of the four cells that is wet
+void node4wet(lexer *p, vtp_piece_buffer &bin, std::vector<float> &w)
+{
+    w.resize(size_t(p->knox+1)*size_t(p->knoy+1));
+    size_t m=0;
+    const int *wet = p->wet;
+    const int nj = p->jmax;
+
+    for(int a=-1; a<p->knox; ++a)
+    {
+        int q = (a - p->imin)*nj + (-1 - p->jmin);
+
+        for(int c=-1; c<p->knoy; ++c, ++q)
+        w[m++] = 0.25*float((wet[q] + wet[q+nj] + wet[q+1] + wet[q+nj+1]));
+    }
+
+    bin.write((const char*)w.data(), std::streamsize(w.size()*sizeof(float)));
+}
+}
+
 void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence *pturb, sediment *psed)
 {
     last_print = p->count;
@@ -162,8 +254,12 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
     else if(p->P15==2)
         num = p->count;
     
-    if(p->mpirank==0 && lagoon_output::vtu_files(p))  // P 18 1: the store instead
+    const bool files = lagoon_output::vtu_files(p);  // P 18 1: the store instead (until it gives up)
+    if(p->mpirank==0 && files)
+    {
+        output_folder("./REEF3D_SFLOW_VTP_FSF");  // the folder with the first file
         pvtp(p,b,pgc,pturb,psed,num);
+    }
 
     if(p->origin_i==0 && p->origin_j==0)
     {
@@ -262,6 +358,10 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
     if(b->hydro!=nullptr)
         b->hydro->offset_vtp(p,offset,n);
 
+    // slide layer (W 150)
+    if(b->slide!=nullptr)
+        b->slide->offset_vtp(p,offset,n);
+
     // Cells
     offset[n]=offset[n-1] + sizeof(int)*p->polygon_sum*3+sizeof(int);
     ++n;
@@ -273,7 +373,7 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
     // the piece in memory: lagoon_surface::piece writes the file where it is wanted (vtp_piece_buffer.h)
     std::ostringstream result(std::ios::out | std::ios::binary);
     vtp_piece_buffer bin;
-    bin.s.reserve(size_t(p->pointnum2D)*80);
+    std::vector<float> nodebuf;
 
     vtp3D::beginning(p,result,p->pointnum2D,0,0,0,p->polygon_sum);
 
@@ -318,6 +418,8 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
         b->met->name_vtp(result,offset,n);
     if(b->hydro!=nullptr)
         b->hydro->name_vtp(result,offset,n);
+    if(b->slide!=nullptr)
+        b->slide->name_vtp(result,offset,n);
     result<<"</PointData>\n";
 
     vtp3D::polys(result,offset,n);
@@ -327,6 +429,14 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
     //----------------------------------------------------------------------------
 
     //  XYZ
+    // the piece is made in one buffer: the header, then the binary part (so far a second copy of the binary part
+    // was put together at the end, a third of the time of the printer)
+    {
+    const std::string head = result.str();
+    bin.s.reserve(head.size() + size_t(p->pointnum2D)*96 + size_t(p->polygon_sum)*16 + 4096);
+    bin.s += head;
+    }
+
     iin=sizeof(float)*p->pointnum2D*3;
     bin.write((char*)&iin, sizeof(int));
     TPSLICELOOP
@@ -358,35 +468,17 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
     //  Velocities
     iin=sizeof(float)*p->pointnum2D*3;
     bin.write((char*)&iin, sizeof(int));
-    TPSLICELOOP
-    {
-        ffn=float(p->sl_ipol4(b->U));
-        bin.write((char*)&ffn, sizeof(float));
-
-        ffn=float(p->sl_ipol4(b->V));
-        bin.write((char*)&ffn, sizeof(float));
-
-        ffn=float(p->sl_ipol4(b->ws));
-        bin.write((char*)&ffn, sizeof(float));
-    }
+    node4v(p,bin,nodebuf,b->U,b->V,b->ws);
 
     //  Pressure
     iin=sizeof(float)*p->pointnum2D;
     bin.write((char*)&iin, sizeof(int));
-    TPSLICELOOP
-    {
-        ffn=float(p->sl_ipol4(b->press));
-        bin.write((char*)&ffn, sizeof(float));
-    }
+    node4(p,bin,nodebuf,b->press);
 
     //  eddyv
     iin=sizeof(float)*p->pointnum2D;
     bin.write((char*)&iin, sizeof(int));
-    TPSLICELOOP
-    {
-        ffn=float(p->sl_ipol4(b->eddyv));
-        bin.write((char*)&ffn, sizeof(float));
-    }
+    node4(p,bin,nodebuf,b->eddyv);
 
     //  turbulence
     {std::ostringstream part(std::ios::out | std::ios::binary); pturb->print_2D(p,b,pgc,part); bin.s += part.str();}
@@ -403,40 +495,24 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
     //  Waterlevel
     iin=sizeof(float)*p->pointnum2D;
     bin.write((char*)&iin, sizeof(int));
-    TPSLICELOOP
-    {
-        ffn=float(p->sl_ipol4(b->hp));
-        bin.write((char*)&ffn, sizeof(float));
-    }
+    node4(p,bin,nodebuf,b->hp);
 
     //  wetdry
     iin=sizeof(float)*p->pointnum2D;
     bin.write((char*)&iin, sizeof(int));
-    TPSLICELOOP
-    {
-        ffn=0.25*float((p->wet[IJ]+p->wet[Ip1J]+p->wet[IJp1]+p->wet[Ip1Jp1]));
-        bin.write((char*)&ffn, sizeof(float));
-    }
+    node4wet(p,bin,nodebuf);
 
     //  Breaking
     iin=sizeof(float)*p->pointnum2D;
     bin.write((char*)&iin, sizeof(int));
-    TPSLICELOOP
-    {
-        ffn=float(p->sl_ipol4(b->breaking_print));
-        bin.write((char*)&ffn, sizeof(float));
-    }
+    node4(p,bin,nodebuf,b->breaking_print);
 
     //  test
     if(p->P23==1)
     {
         iin=sizeof(float)*p->pointnum2D;
         bin.write((char*)&iin, sizeof(int));
-        TPSLICELOOP
-        {
-            ffn=float(p->sl_ipol4(b->test));
-            bin.write((char*)&ffn, sizeof(float));
-        }
+        node4(p,bin,nodebuf,b->test);
     }
 
     //  fb
@@ -444,11 +520,7 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
     {
         iin=sizeof(float)*p->pointnum2D;
         bin.write((char*)&iin, sizeof(int));
-        TPSLICELOOP
-        {
-            ffn=float(p->sl_ipol4(b->fs));
-            bin.write((char*)&ffn, sizeof(float));
-        }
+        node4(p,bin,nodebuf,b->fs);
     }
 
     //  Hs
@@ -456,11 +528,7 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
     {
         iin=sizeof(float)*p->pointnum2D;
         bin.write((char*)&iin, sizeof(int));
-        TPSLICELOOP
-        {
-            ffn=float(p->sl_ipol4(b->Hs));
-            bin.write((char*)&ffn, sizeof(float));
-        }
+        node4(p,bin,nodebuf,b->Hs);
     }
 
     //  wind10, air_pressure, wind_stress (W 200)
@@ -468,6 +536,22 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
         {std::ostringstream part(std::ios::out | std::ios::binary); b->met->print_vtp(p,part); bin.s += part.str();}
     if(b->hydro!=nullptr)
         {std::ostringstream part(std::ios::out | std::ios::binary); b->hydro->print_vtp(p,part); bin.s += part.str();}
+    if(b->slide!=nullptr)
+        {std::ostringstream part(std::ios::out | std::ios::binary); b->slide->print_vtp(p,part); bin.s += part.str();}
+
+    //  Connectivity and its offsets: the same for every output of a fixed grid, built once (they were 8 values per
+    //  cell written one by one). Not kept with mesh refinement and multi-block grids, whose pieces change
+    const bool conn_keep = (p->G1==0 && p->geo_mb==0);
+    const long conn_id[6] = {long(p->polygon_sum),long(p->pointnum2D),long(p->knox),long(p->knoy),long(p->origin_i),long(p->origin_j)};
+    bool conn_ok = conn_keep && !conn_cache.empty();
+
+    for(int q=0; q<6 && conn_ok; ++q)
+    conn_ok = (conn_key[q]==conn_id[q]);
+
+    if(!conn_ok)
+    {
+    vtp_piece_buffer keep;
+    keep.s.swap(bin.s);
 
     //  Connectivity
     iin=sizeof(int)*p->polygon_sum*3;
@@ -504,9 +588,22 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
         bin.write((char*)&iin, sizeof(int));
     }
 
+
+    conn_cache.swap(bin.s);
+    bin.s.swap(keep.s);
+
+        for(int q=0; q<6; ++q)
+        conn_key[q] = conn_id[q];
+    }
+
+    bin.s += conn_cache;
+
+    if(!conn_keep)
+    conn_cache.clear();
+
     // the header, the binary part and the footer
-    std::string piece = result.str();
-    piece += bin.s;
+    std::string piece;
+    piece.swap(bin.s);
     {
     std::ostringstream foot;
     vtp3D::footer(foot);
@@ -515,6 +612,14 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
 
     // P 18: the piece in the LAGOON store (P 18 1: instead of the file, P 18 2: as well)
     lagoon_surface::piece(p,pgc,lagoon_free_surface,"SFLOW","free_surface","REEF3D_SFLOW_VTP_FSF",name,num,piece);
+
+    // the store gave up at this output (its first, or a rank could not write): the piece is written,
+    // and the parallel file now, after it
+    if(p->mpirank==0 && !files && lagoon_output::vtu_files(p))
+    {
+        output_folder("./REEF3D_SFLOW_VTP_FSF");
+        pvtp(p,b,pgc,pturb,psed,num);
+    }
 
     ++p->printcount;
 

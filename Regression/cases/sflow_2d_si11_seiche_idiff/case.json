@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_si11_seiche",
+ "ctrl_set": {
+  "A 212": "2",
+  "W 2": "0.05",
+  "N 44": "1e-16"
+ },
+ "description": "sflow_2d_si11_seiche with the implicit horizontal diffusion (A 212 2) and a viscosity of 0.05 m2/s (W 2), N 44 1e-16 (the diffusion solve of the CPU to round-off): sflow_idiff with the one-step predictor (A 210 11), walls on all sides (the ghost velocities in the right-hand side). The CPU run of the device cases sflow_2d_si11_seiche_idiff_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "diffusion"
+ ],
+ "covers": [
+  "sflow_idiff::diff_u, diff_v (A 212 2) with the semi-implicit step"
+ ],
+ "architect": "Hans Bihs"
+}

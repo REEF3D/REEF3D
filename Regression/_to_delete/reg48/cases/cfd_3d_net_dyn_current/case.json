@@ -1,0 +1,15 @@
+{
+ "description": "A dynamic cylindrical net (X 320 12, 24 x 7 bars, 400 kg of sinkers) in a current of 1 m/s from the start (single phase, laminar, 2 ranks): the bars keep their lengths (the tensions converge), and the triangles of the net along the flow take a finite force (Fish Swimming patch 0048).",
+ "np": 2,
+ "steps": 12,
+ "files": [],
+ "tags": [
+  "3d",
+  "net",
+  "current",
+  "mpi"
+ ],
+ "covers": [
+  "net_barDyn::startLoop (the tolerance of the tension iteration), limitTension (all bars), screenForce and coupling_dlm_cfd (the Froude correction and acos without division by zero or NaN), dragForce (the sinkers on the bottom ring)"
+ ]
+}

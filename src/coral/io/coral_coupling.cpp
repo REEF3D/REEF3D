@@ -32,7 +32,10 @@ Architect: Hans Bihs
 #include<algorithm>
 #include<cmath>
 #include<cstdint>
+#include<cstdio>
+#include<sstream>
 #include<stdexcept>
+#include<Eigen/Eigenvalues>
 
 namespace coral
 {
@@ -40,7 +43,8 @@ namespace coral
 namespace
 {
     // journal events: tag, count, doubles
-    enum jtag {J_KIN = 1, J_INI = 2, J_CONNECT = 3, J_LOADS = 4, J_STRIPS = 5, J_STEPTO = 6, J_ADVANCE = 7, J_KIN_BED = 8};
+    enum jtag {J_KIN = 1, J_INI = 2, J_CONNECT = 3, J_LOADS = 4, J_STRIPS = 5, J_STEPTO = 6, J_ADVANCE = 7, J_KIN_BED = 8,
+               J_KIN_PHI = 9, J_KIN_BED_PHI = 10};
     const char J_MAGIC[8] = {'C','O','R','A','L','J','1','\n'};
 
     std::string file_name(const std::string &f)
@@ -68,6 +72,8 @@ coupling::~coupling()
 {
     if(out_)
         out_->close();
+    if(stats_ && out_on_)
+        stats_->write();
 }
 
 void coupling::jrec(int tag, const std::vector<double> &v)
@@ -128,9 +134,20 @@ void coupling::ini(double t0, const std::string &dir)
     if(out_on_)
     {
         out_ = std::make_unique<time_series>();
-        out_->open(dir + "/" + file_name(c_.run.out_file), c_.m, restart_);
+        if(!restart_)
+            out_t0_ = t_;
+        out_->open(dir + "/" + file_name(c_.run.out_file), c_.m, restart_, c_.run.out_only, c_.run.out_shift, out_t0_);
         if(!restart_)
         out_->write(c_.m, t_);
+    }
+    if(!c_.run.stats_file.empty())
+    {
+        // every rank keeps the sums (the same model), rank 0 writes them
+        stats_ = std::make_unique<channel_statistics>();
+        stats_->interval = c_.run.stats_every;
+        stats_->open(dir + "/" + file_name(c_.run.stats_file), c_.m, c_.run.stats_only, c_.run.stats_from, c_.run.out_shift);
+        if(!restart_)
+            stats_->sample(c_.m, t_);
     }
     next_out_ = t_ + c_.run.out_dt;
 }
@@ -179,20 +196,57 @@ void coupling::advance_to(double t1)
         const double t = t_ + k*h;
         if(!ti_->step(c_.m, t, h))
         {
-            // sub-steps of the failed step
+            const std::string why_h = ti_->failure();
+            // sub-steps of the failed step, every level from the state at t (the failed step left the model
+            // there; a level that failed part-way has moved it on)
+            std::vector<double> s0;
+            ti_->save_state(s0);
+            c_.m.save_state(s0);
+            auto back_to_t = [&]()
+            {
+                const timeint_stats st = ti_->stats;
+                size_t j = 0;
+                if(!ti_->load_state(c_.m, s0, j) || !c_.m.load_state(s0, j))
+                    throw std::runtime_error("the state of t = " + std::to_string(t) + " s could not be restored");
+                ti_->stats = st;
+            };
             bool ok = false;
+            std::string why_sub;
             for(int level=1; level<=6 && !ok; ++level)
             {
                 const int m = 1<<level;
+                if(level > 1)
+                    back_to_t();
                 ok = true;
                 for(int s=0; s<m && ok; ++s)
+                {
                     ok = ti_->step(c_.m, t + s*h/m, h/m);
+                    if(!ok)
+                        why_sub = "h/" + std::to_string(m) + ", sub-step " + std::to_string(s+1) + " from t = "
+                                + std::to_string(t + s*h/m) + " s:\n" + ti_->failure();
+                }
             }
             if(!ok)
-                throw std::runtime_error("time step failed at t = " + std::to_string(t) + " s");
+            {
+                back_to_t();
+                diagnose(t, h, k, n, t1, why_h, why_sub);
+                throw std::runtime_error("time step failed at t = " + std::to_string(t) + " s (the reason: CORAL's message"
+                                         " before this one in the log)");
+            }
         }
         ++nstep_;
         track_.record(c_.m, t + h);
+        if(after_step)
+            after_step(t + h);
+        if(stats_)
+        {
+            stats_->sample(c_.m, t + h);
+            if(stats_->due(t + h))
+            {
+                if(out_on_) stats_->write();
+                stats_->written(t + h);
+            }
+        }
         if(out_ && (c_.run.out_dt <= 0.0 || t + h >= next_out_ - 1.0e-9*h))
         {
             out_->write(c_.m, t + h);
@@ -204,6 +258,132 @@ void coupling::advance_to(double t1)
     t_ = t1;
     if(jout_.is_open())
         jout_.flush();
+}
+
+// ---- messages
+
+void coupling::check_sample(double t, const VecX &f, const MatX &A, bool provisional)
+{
+    if(sample_warnings_ > 20)
+        return;
+    const int N = (int)c_.fluid_bodies.size();
+    const double g = c_.m.gravity.norm();
+    std::ostringstream os;
+    for(int k=0; k<N && 6*k+6 <= f.size(); ++k)
+    {
+        const auto &spec = c_.fluid_bodies[k];
+        const rigid_body &b = c_.m.body(spec.body);
+        const Vec6 F = f.segment<6>(6*k);
+        const char *what = nullptr;
+        double jump = 0.0, scale = 0.0;
+        if(!F.allFinite())
+            what = "non-finite";
+        else if(f_checked_.size() == f.size())
+        {
+            const Vec6 F0 = f_checked_.segment<6>(6*k);
+            scale = std::max(F0.head<3>().cwiseAbs().maxCoeff(), b.mass*g);
+            jump = (F - F0).head<3>().cwiseAbs().maxCoeff();
+            if(jump > 100.0*scale)
+                what = "a jump in the";
+        }
+        if(what)
+        {
+            char s[256];
+            std::snprintf(s, sizeof(s), "CORAL: WARNING %s fluid load of %s at t = %.9g s (%s): F = (%.4g %.4g %.4g), M = (%.4g %.4g %.4g)",
+                          what, b.name.c_str(), t, provisional ? "provisional, the predicted pose of the next stage" : "committed",
+                          F(0), F(1), F(2), F(3), F(4), F(5));
+            os<<s;
+            if(jump > 0.0)
+            {
+                std::snprintf(s, sizeof(s), ", %.3g N from the last committed sample (scale %.3g N)", jump, scale);
+                os<<s;
+            }
+            os<<std::endl;
+        }
+        // the added mass (two-way bodies): the mass matrix with it must stay positive definite
+        if(A.rows() >= 6*k+6 && !spec.one_way)
+        {
+            const Mat6 Ak = A.block<6,6>(6*k, 6*k);
+            if(!Ak.allFinite())
+                os<<"CORAL: WARNING non-finite added mass of "<<b.name<<" at t = "<<t<<" s"<<std::endl;
+            else
+            {
+                Mat6 M = Mat6::Zero();
+                M.block<3,3>(0,0) = b.mass*Mat3::Identity();
+                M.block<3,3>(3,3) = b.R*b.inertia*b.R.transpose();
+                const Mat6 S = M + 0.5*(Ak + Ak.transpose());
+                const double e0 = Eigen::SelfAdjointEigenSolver<Mat6>(S, Eigen::EigenvaluesOnly).eigenvalues()(0);
+                if(!(e0 > 0.0) && b.mass > 0.0)
+                    os<<"CORAL: WARNING the added mass at t = "<<t<<" s leaves the mass matrix of "<<b.name
+                      <<" not positive definite (smallest eigenvalue "<<e0<<"; diagonal of the added mass "
+                      <<Ak.diagonal().transpose()<<")"<<std::endl;
+            }
+        }
+    }
+    if(!provisional && f.allFinite())
+        f_checked_ = f;
+    if(!os.str().empty())
+    {
+        log_<<os.str();
+        if(++sample_warnings_ > 20)
+            log_<<"CORAL: further warnings on the fluid samples suppressed"<<std::endl;
+    }
+}
+
+void coupling::diagnose(double t, double h, int k, int n, double t1, const std::string &why_h, const std::string &why_sub)
+{
+    char b[512];
+    std::ostringstream os;
+    os<<"\nCORAL: the step from t = "<<t<<" s failed (h = "<<h<<" s, step "<<k+1<<" of "<<n<<" to t = "<<t1
+      <<" s), also in sub-steps down to h/64"<<std::endl;
+    os<<"  Newton in the step of h:"<<std::endl<<why_h;
+    os<<"  the last sub-step: "<<why_sub;
+    os<<"  state at t (CORAL frame; the fluid frame adds "<<c_.fluid_origin.transpose()<<"):"<<std::endl;
+    for(const auto &bd : c_.m.bodies)
+    {
+        std::snprintf(b, sizeof(b), "    %s: x (%.6g %.6g %.6g), v (%.4g %.4g %.4g), w (%.4g %.4g %.4g), dv/dt (%.4g %.4g %.4g), "
+                      "dw/dt (%.4g %.4g %.4g)", bd.name.c_str(), bd.x(0), bd.x(1), bd.x(2), bd.v(0), bd.v(1), bd.v(2),
+                      bd.w(0), bd.w(1), bd.w(2), bd.vd(0), bd.vd(1), bd.vd(2), bd.wd(0), bd.wd(1), bd.wd(2));
+        os<<b<<(bd.x.allFinite() && bd.v.allFinite() && bd.w.allFinite() && bd.vd.allFinite() && bd.wd.allFinite()
+                ? "" : "  NON-FINITE")<<std::endl;
+    }
+    // every load by itself on the state of t (its accelerations those of the last step), at t and at t + h
+    os<<"  loads on the state at t: the largest entry of each (the generalized forces of the bodies)"<<std::endl;
+    for(const auto &l : c_.m.load_list)
+        for(const double tt : {t, t + h})
+        {
+            VecX f = VecX::Zero(c_.m.ndof());
+            std::string err;
+            try
+            {
+                l->eval(c_.m, tt, f);
+            }
+            catch(const std::exception &e)
+            {
+                err = e.what();
+            }
+            os<<"    "<<l->name()<<" at t = "<<tt<<": ";
+            if(!err.empty())
+                os<<"throws: "<<err<<std::endl;
+            else if(!f.allFinite())
+            {
+                int i = 0;
+                while(i < f.size() && std::isfinite(f(i))) ++i;
+                os<<"NON-FINITE at "<<c_.m.dof_name(i)<<std::endl;
+            }
+            else
+            {
+                int i = 0;
+                const double fm = f.size() ? f.cwiseAbs().maxCoeff(&i) : 0.0;
+                os<<fm<<(f.size() ? " at " + c_.m.dof_name(i) : std::string())<<std::endl;
+            }
+        }
+    if(c_.fluid)
+        c_.fluid->describe(os, c_.m, t, t + h);
+    if(c_.fluid_record.empty())
+        os<<"  with fluid_coupling ... record <file> the run writes a journal of the fluid input; the standalone CORAL"
+            " repeats this step from it: CORAL coral.txt replay <file>"<<std::endl;
+    log_<<os.str()<<std::endl;
 }
 
 // ---- the bodies of the fluid solver
@@ -386,6 +566,7 @@ void coupling::fluid_loads(double t, const std::vector<Vec6> &F, const std::vect
                     break;
                 }
         am_told_ = true;
+        check_sample(t, f, Am, provisional);
         c_.fluid->set_sample(t, f, Am, provisional, acc);
     }
     // first loads: consistent accelerations of the start with the fluid loads, masses of the fluid
@@ -438,12 +619,12 @@ void coupling::kinematics_points(std::vector<Vec3> &pts) const
 }
 
 void coupling::kinematics(double t, const std::vector<Vec3> &u, const std::vector<double> &eta, const std::vector<int> &in,
-                          const std::vector<double> &bed)
+                          const std::vector<double> &bed, const std::vector<double> &phi)
 {
     if(!c_.fluid_kin)
         return;
     const size_t n = u.size();
-    const bool hb = bed.size()==n && n > 0;
+    const bool hb = bed.size()==n && n > 0, hp = phi.size()==n && n > 0;
     {
         std::vector<double> v = {t, (double)n};
         for(size_t q=0; q<n; ++q)
@@ -452,8 +633,9 @@ void coupling::kinematics(double t, const std::vector<Vec3> &u, const std::vecto
             v.push_back(eta[q]);
             v.push_back(in[q]);
             if(hb) v.push_back(bed[q]);
+            if(hp) v.push_back(phi[q]);
         }
-        jrec(hb ? J_KIN_BED : J_KIN, v);
+        jrec(hp ? (hb ? J_KIN_BED_PHI : J_KIN_PHI) : (hb ? J_KIN_BED : J_KIN), v);
     }
     std::vector<double> e(n), b;
     for(size_t q=0; q<n; ++q)
@@ -464,7 +646,7 @@ void coupling::kinematics(double t, const std::vector<Vec3> &u, const std::vecto
         for(size_t q=0; q<n; ++q)
             b[q] = bed[q] - c_.fluid_origin(2);
     }
-    c_.fluid_kin->add_sample(t, u, e, in, b);
+    c_.fluid_kin->add_sample(t, u, e, in, b, hp ? phi : std::vector<double>());
 }
 
 // ---- replay
@@ -498,10 +680,13 @@ long coupling::replay(coral_case &c, const std::string &journal, const std::stri
             break;
         case J_KIN:
         case J_KIN_BED:
+        case J_KIN_PHI:
+        case J_KIN_BED_PHI:
         {
-            const int np = (int)v.at(1), w = tag==J_KIN_BED ? 6 : 5;
+            const bool jb = tag==J_KIN_BED || tag==J_KIN_BED_PHI, jp = tag==J_KIN_PHI || tag==J_KIN_BED_PHI;
+            const int np = (int)v.at(1), w = 5 + (jb ? 1 : 0) + (jp ? 1 : 0);
             std::vector<Vec3> pts, u(np);
-            std::vector<double> eta(np), bed;
+            std::vector<double> eta(np), bed, phi;
             std::vector<int> ins(np);
             cp.kinematics_points(pts);
             for(int q=0; q<np; ++q)
@@ -509,9 +694,10 @@ long coupling::replay(coral_case &c, const std::string &journal, const std::stri
                 u[q] = Vec3(v.at(2+w*q), v.at(3+w*q), v.at(4+w*q));
                 eta[q] = v.at(5+w*q);
                 ins[q] = (int)v.at(6+w*q);
-                if(w==6) bed.push_back(v.at(7+w*q));
+                if(jb) bed.push_back(v.at(7+w*q));
+                if(jp) phi.push_back(v.at((jb ? 8 : 7)+w*q));
             }
-            cp.kinematics(v[0], u, eta, ins, bed);
+            cp.kinematics(v[0], u, eta, ins, bed, phi);
             break;
         }
         case J_CONNECT:
@@ -568,6 +754,8 @@ void coupling::flush()
 {
     if(out_)
         out_->flush();
+    if(stats_ && out_on_)
+        stats_->write();
     if(jout_.is_open())
         jout_.flush();
 }
@@ -575,7 +763,7 @@ void coupling::flush()
 void coupling::save_state(std::vector<double> &v) const
 {
     state_out o{v};
-    o.d(1.0);       // version
+    o.d(2.0);       // version
     for(double x : {t_, next_out_, t_commit_, t_load_})
         o.d(x);
     o.i(nstep_);
@@ -589,6 +777,12 @@ void coupling::save_state(std::vector<double> &v) const
     o.b(c_.fluid_kin != nullptr);
     if(c_.fluid_kin)
         c_.fluid_kin->save_state(v);
+    // version 2: the start of the output and the statistics
+    state_out o2{v};
+    o2.d(out_t0_);
+    o2.b(stats_ != nullptr);
+    if(stats_)
+        stats_->save_state(v);
 }
 
 bool coupling::load_state(const std::vector<double> &v)
@@ -596,7 +790,7 @@ bool coupling::load_state(const std::vector<double> &v)
     state_in in{v};
     double version = 0.0;
     in.d(version);
-    if(!in.ok || int(version) != 1)
+    if(!in.ok || (int(version) != 1 && int(version) != 2))
         return false;
     in.d(t_); in.d(next_out_); in.d(t_commit_); in.d(t_load_);
     in.i(nstep_);
@@ -617,6 +811,21 @@ bool coupling::load_state(const std::vector<double> &v)
     k = in2.k;
     if(kin && !c_.fluid_kin->load_state(v, k))
         return false;
+    if(int(version) >= 2)
+    {
+        state_in in3{v, k};
+        bool st = false;
+        in3.d(out_t0_);
+        in3.b(st);
+        if(!in3.ok)
+            return false;
+        k = in3.k;
+        if(out_)
+            out_->set_start(out_t0_);
+        // the statistics of the checkpoint (a checkpoint without them: they start again here)
+        if(st && stats_ && !stats_->load_state(v, k))
+            return false;
+    }
     return true;
 }
 

@@ -1,0 +1,23 @@
+{
+ "base": "cfd_3d_fish_oxygen_switch",
+ "np": 2,
+ "steps": 30,
+ "ctrl_set": {
+  "P 48": "10",
+  "P 49": "0"
+ },
+ "files": [
+  "fish_oxygen.dat"
+ ],
+ "description": "cfd_3d_fish_oxygen_switch with only its two empty blocks in fish_oxygen.dat (no fish) and a checkpoint every 10 steps (P 48 10, P 49 0): the first part of cfd_3d_fish_oxygen_switch_restart, the same as cfd_3d_fish_oxygen_switch to step 20.",
+ "tags": [
+  "3d",
+  "fish",
+  "concentration",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "field_base::ckpt_skip (the sink of concentration_io out of the checkpoints)"
+ ]
+}

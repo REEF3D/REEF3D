@@ -53,11 +53,7 @@ void sixdof_obj_fnpf::initialize_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     if(p->mpirank==0)
     {
     cout<<"6DOF_fnpf_ini "<<endl;
-    mkdir("./REEF3D_FNPF_6DOF",0777);
-    mkdir("./REEF3D_FNPF_6DOF_STL",0777);
     
-    if(p->X310>0)
-    mkdir("./REEF3D_FNPF_6DOF_Mooring",0777);
     }
     
     // all objects are triangulated; mass, CoG and inertia from the surface triangles

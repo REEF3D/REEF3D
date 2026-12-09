@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"sediment.h"
 #include"lagoon_output.h"
+#include"output_folder.h"
 #include"vtp_piece_buffer.h"
 #include<sstream>
 #include<sys/stat.h>
@@ -44,9 +45,6 @@ sflow_vtp_bed::sflow_vtp_bed(lexer *p)
 
     printbedcount=0;
 
-    // Create Folder
-    if(p->mpirank==0)
-        mkdir("./REEF3D_SFLOW_VTP_BED",0777);
 }
 
 void sflow_vtp_bed::start(lexer *p, fdm2D* b, ghostcell* pgc, sediment *psed)
@@ -54,16 +52,47 @@ void sflow_vtp_bed::start(lexer *p, fdm2D* b, ghostcell* pgc, sediment *psed)
     // Print out based on iteration
     if((p->count%p->P181==0 && p->P182<0.0 && p->P10>0 && p->P181>0)  || (p->count==0 &&  p->P182<0.0))
     {
+        if(bed_due(p,b,pgc))
         print2D(p,b,pgc,psed);
     }
 
     // Print out based on time
     if((p->simtime>printbedtime && p->P182>0.0 && p->P10>0) || (p->count==0 &&  p->P182>0.0))
     {
+        if(bed_due(p,b,pgc))
         print2D(p,b,pgc,psed);
 
         printbedtime+=p->P182;
     }
+}
+
+// The LAGOON store alone (P 18 1, no VTP files): a piece of the bed only when the bed has changed since the last
+// one written; LAGOON shows the last piece until the next. Without sediment transport that is one piece per run
+// instead of one per output: building it took 40 % of the time of an output on the main thread. With VTP files
+// (the series ParaView reads) every output as before.
+bool sflow_vtp_bed::bed_due(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(lagoon_output::vtu_files(p))
+    return true;
+
+    double s1=0.0, s2=0.0;
+
+    SLICELOOP4
+    {
+    s1 += b->bed(i,j);
+    s2 += b->bed(i,j)*b->bed(i,j);
+    }
+
+    s1 = pgc->globalsum(s1);
+    s2 = pgc->globalsum(s2);
+
+    const bool due = bedfirst || s1!=bedsum1 || s2!=bedsum2;
+
+    bedsum1 = s1;
+    bedsum2 = s2;
+    bedfirst = false;
+
+    return due;
 }
 
 void sflow_vtp_bed::print_end(lexer *p, fdm2D* b, ghostcell* pgc, sediment *psed)
@@ -82,8 +111,12 @@ void sflow_vtp_bed::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sediment *psed)
     if(p->P15==2)
         num = p->count;
 
-    if(p->mpirank==0 && lagoon_output::vtu_files(p))  // P 18 1: the store instead
+    const bool files = lagoon_output::vtu_files(p);  // P 18 1: the store instead (until it gives up)
+    if(p->mpirank==0 && files)
+    {
+        output_folder("./REEF3D_SFLOW_VTP_BED");  // the folder with the first file
         pvtp(p,psed,num);
+    }
 
     pgc->gcsl_start4(p,b->depth,50);
     pgc->gcsl_start4(p,b->bed,50);
@@ -324,6 +357,14 @@ void sflow_vtp_bed::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sediment *psed)
 
     // P 18: the piece in the LAGOON store (P 18 1: instead of the file, P 18 2: as well)
     lagoon_surface::piece(p,pgc,lagoon_bed,"SFLOW","bed","REEF3D_SFLOW_VTP_BED",name,num,piece);
+
+    // the store gave up at this output (its first, or a rank could not write): the piece is written,
+    // and the parallel file now, after it
+    if(p->mpirank==0 && !files && lagoon_output::vtu_files(p))
+    {
+        output_folder("./REEF3D_SFLOW_VTP_BED");
+        pvtp(p,psed,num);
+    }
 
     ++printbedcount;
 }

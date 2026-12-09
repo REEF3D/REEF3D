@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si11_seiche_idiff",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_si11_seiche_idiff",
+ "same_as_rtol": 1e-08,
+ "description": "sflow_2d_si11_seiche_idiff on the reference device in double (A 270 3): the implicit horizontal diffusion on the device (the system of each component of a stage by Jacobi sweeps to the round-off of the precision, sis_dset, sis_djac, sis_dfin), within 1e-08 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "diffusion",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): the implicit diffusion (A 212 2)"
+ ],
+ "architect": "Hans Bihs"
+}

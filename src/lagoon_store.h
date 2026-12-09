@@ -74,9 +74,24 @@ public:
     // triangles int32 (nt, 3)) from DIVEMesh's <paraview>/REEF3D_Solid.vtp, when that is
     // the case's (DIVEMesh writes it only for a case with solids: a file older than
     // its DIVEMesh_Partition.vtp or DIVEMesh_grid-preview.vts by more than an hour is
-    // left over from another case). begin_run writes them into a new store, so a store
-    // copied elsewhere shows its structures. Returns the triangles written (0: none).
-    int write_solids(const std::string &paraview="./DIVEMesh_Paraview") const;
+    // left over from another case; so is any when <control> has no solid commands, S).
+    // begin_run writes them into a new store, so a store copied elsewhere shows its
+    // structures. Returns the triangles written (0: none).
+    int write_solids(const std::string &paraview="./DIVEMesh_Paraview",
+                     const std::string &control="./control.txt") const;
+
+    // false if DIVEMesh's control file has no solid commands (S); true if it has, or
+    // there is no such file (results copied without their input)
+    static bool has_solid_commands(const std::string &control);
+
+    // NHFLOW's direct forcing solids (A 581 - A 590; SPEC 12, group "forcing", role
+    // "forcing"): rank 0 hands them over where it makes them, before the first output
+    // (nhflow_geometry::objects_create_forcing; the grid file's solids of A 580 1 are
+    // DIVEMesh's, in "solids"), points (np, 3) and triangles (nt, 3) as point numbers.
+    // They go into the NHFLOW stores this run began (begin_run, before or after), so a
+    // store copied elsewhere shows them.
+    static void set_forcing_solids(std::vector<double> points, std::vector<int32_t> triangles);
+    int write_forcing() const;
 
     // DIVEMesh's REEF3D_Solid.vtp (raw appended Float64 or Float32 points, Int32
     // connectivity and offsets of triangles) read: false if it is not such a file
@@ -210,7 +225,7 @@ private:
 };
 
 // Growing arrays of a store (LAGOON SPEC.md sections 10 and 11): rows appended at the
-// end, in shards of 16 inner chunks of 65536 rows (byte shuffle + gzip). The shard
+// end, in shards of 16 inner chunks of 65536 rows (chunk_rows: fewer) (byte shuffle + gzip). The shard
 // being filled is written again with every append, its last inner chunk padded with
 // the fill value, so the store can be read while it grows. Per-output (or per-set)
 // int64 arrays are written whole, in chunks of 4096.
@@ -226,6 +241,7 @@ public:
         long long shard = 0;                  // the shard being filled
         std::vector<std::string> encoded;     // its full inner chunks
         std::vector<unsigned char> tail;      // rows of the inner chunk being filled
+        long long chunk_rows = ROWS;          // rows of an inner chunk (a shard: CHUNKS_PER_SHARD of them)
     };
 
     explicit lagoon_rows(int gzip_level=1) : gzip_level(gzip_level) {}
@@ -286,6 +302,11 @@ public:
 
     bool usable() const { return ok; }
 
+    // the rows of the inner chunks of the arrays, before the first output; 0: from the first output (16
+    // outputs per chunk, 1024 to 65536 rows). Small sets written often (ice floes): every output re-encodes
+    // the padded chunk being filled, with 65536 rows a few ms however few the rows
+    void chunk_rows(long long rows);
+
     static constexpr long long ROWS = lagoon_rows::ROWS;
     static constexpr int CHUNKS_PER_SHARD = lagoon_rows::CHUNKS_PER_SHARD;
 
@@ -301,6 +322,8 @@ private:
     std::vector<int32_t> last_connectivity, last_offsets;
     lagoon_store store;
     lagoon_rows rw;
+    long long chunk = ROWS;
+    bool chunk_auto = false;
 
     void start();
     growing make(const std::string &dir, const field &f) const;

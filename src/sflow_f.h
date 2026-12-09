@@ -41,9 +41,9 @@ class sflow_pressure;
 class solver2D;
 class ioflow;
 class sflow_fsf;
+class sflow_release;
 class sflow_vtp_fsf;
 class sflow_vtp_bed;
-class sflow_convection;
 class sflow_HLL;
 class sflow_signal_speed;
 class sflow_reconstruct;
@@ -56,6 +56,8 @@ class patchBC_interface;
 class sixdof;
 class sflow_amr;
 class reefrun_ckpt;
+class sflow_device;
+class regression_dump;
 
 using namespace std;
 
@@ -91,6 +93,21 @@ private:
     reefrun_ckpt& ckpt(lexer*, fdm2D*, ghostcell*);
     reefrun_ckpt *rck = nullptr;
 
+    // SFLOW on a device (A 270, sflow_device.h): set-up, the time step of the main loop, the fields of fdm2D
+    // from the device when the host reads them (sflow_f_device.cpp)
+    void device_ini(lexer*, fdm2D*, ghostcell*);
+    void device_step(lexer*, fdm2D*, ghostcell*, regression_dump&);
+    bool device_fields_due(lexer*, regression_dump&);
+    void device_pull(lexer*, fdm2D*, ghostcell*);
+    void device_gauges(lexer*, fdm2D*, ghostcell*);     // the cells around the wave gauges (P 51) in a step without device_pull
+    void device_edges(lexer*, fdm2D*, ghostcell*);
+    void device_ship(lexer*, fdm2D*, ghostcell*);       // X 10 3: the body to the end of the step, its pressure to the device
+    bool device_probes_local(lexer*);                   // the depth-averaged probes (P 63) away from the edges of the grid
+    void device_probes(lexer*, fdm2D*, ghostcell*);     // ... their cells and staggered diagnostics in a step without device_pull
+    void device_end(lexer*);
+    sflow_device *pdev = nullptr;
+    int device_pulled = -1;     // the step the fields of fdm2D are from
+
     void log_ini(lexer*);
     void mainlog(lexer*);
 	
@@ -104,7 +121,6 @@ private:
 	sflow_fsf *pfsf;
 	sflow_vtp_fsf *pprint;
 	sflow_vtp_bed *pprintbed;
-	sflow_convection *pconvec;
 	sflow_HLL *phll;
     sflow_signal_speed *pss;
     sflow_reconstruct *precon;
@@ -117,6 +133,7 @@ private:
     
     sixdof *p6dof;
     sflow_amr *pamr = nullptr;
+    sflow_release *prelease = nullptr;     // F 74: staged release of the material of F 73
     hydro_couple *pcpl = nullptr;      // REEF3D::HYDRO catchment model coupled (R 100 2)
 	
 	double starttime, endtime;

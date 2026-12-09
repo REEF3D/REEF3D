@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"slice.h"
 #include"slice4.h"
+#include"fnpf_ice.h"
 
 // FNPF wind forcing, added to the dynamic free surface boundary condition:
 //
@@ -47,6 +48,10 @@ Author: Hans Bihs
 //             switched on smoothly over 0.8..1.0 of the critical slope. s, slope_c, c from A376.
 // A374 == 1 (with A372): cos^2 downwind decay of the pressure forcing over [xs,xe], as in NHFLOW.
 // A378 : number of 1-2-1 low-pass passes on the forcing slope (default 4).
+// Ice floes (A 380): the pressure modes act on the open water only, weighted by 1 - ice cover; the floes
+//             get the air-ice drag A413 instead (fnpf_ice). The setup (A373 1) is left on everywhere:
+//             under drifting ice the stress still reaches the water (through the ice), and the setup
+//             potential needs a forcing without curl.
 
 void wind_f::wind_forcing_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &K, slice &eta)
 {
@@ -108,8 +113,19 @@ void wind_f::wind_forcing_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &K, 
     {
     wind_pressure(p,pgc,eta,p->A373,p->A371_u,p->A375,p->A376_s,p->A376_sc,p->A376_c,p->A378,p->A374,p->A372);
     
+    // ice floes (A 380): wind waves grow on the open water only, the floes take their own wind drag (A 413)
+    if(c->ice!=nullptr)
+    {
+    slice4 &cov = c->ice->coverage();
+    SLICELOOP4
+    WETDRY
+    K(i,j) -= (1.0 - cov(i,j))*(*Pa)(i,j)/p->W1;
+    }
+    else
+    {
     SLICELOOP4
     WETDRY
     K(i,j) -= (*Pa)(i,j)/p->W1;
+    }
     }
 }

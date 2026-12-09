@@ -21,6 +21,8 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_momentum_SI.h"
+#include"reefmg2D.h"
+#include"slide2D.h"
 #include"sflow_drywall.h"
 #include"si_eta2D.h"
 #include"bc_zone.h"
@@ -62,9 +64,18 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
                                       nPW(p),nEb(p),nEo(p),nPo(p),nU(p),nV(p),nUs(p),nVs(p),nA(p),nsx(p),nsy(p),nE(p),
                                       nP(p),nL(p),nZ(p),nAE(p),nAP(p),nBE(p),nBP(p),nGx(p),nGy(p),sps(p),nF1x(p),
                                       nF2x(p),nF1y(p),nF2y(p),nH3(p),nW2(p),nCs(p),nRm(p),nRc(p),nZE(p),nZP(p),rUH(p),
-                                      rVH(p),rlc(p),rlx(p),rly(p)
+                                      rVH(p),rlc(p),rlx(p),rly(p),etaP(p,p->A233==1),
+                                      fwc(p),hst(p),qxs(p),qys(p)
 {
     check(p);
+
+    // A 233 1: the eta system with V(2,2) cycles instead of BiCGStab (REEFMG; another solver keeps its own iteration)
+    etaP_ok = false;
+    etaP_time = etaP_dt = 0.0;
+
+    if(p->A233==1)
+    if(reefmg2D *mg = dynamic_cast<reefmg2D*>(ppoissonsolv))
+    mg->set_cycles(2,2);
 
     psi = new si_eta2D(p);
 
@@ -96,6 +107,9 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
     tl12 = !onestep && !hydro_sflow::wetting(p);
     tlev = (nh || onestep || tl12);
 
+    // A 236 1: the stage state of fast flow (A 210 12/13, hydrostatic; sflow_momentum_SI.h)
+    fast = fast_on(p);
+
     patch = block;
 
     // X 10 3: the ship pressure of the step is the mean of its start and its end (ship_level; a refined patch: its
@@ -118,6 +132,9 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
     cout<<", mass flux dissipation "<<p->A231;
 
     cout<<", thin-water velocities below "<<p->A232<<" m (A 232)";
+
+    if(fast)
+    cout<<", stage state of fast flow (A 236 "<<p->A236<<")";
 
     if(nh)
     cout<<", non-hydrostatic quadratic pressure (A 220 "<<p->A220<<") coupled implicitly, alpha "<<adisp;
@@ -176,10 +193,10 @@ void sflow_momentum_SI::check(lexer *p)
     msg("subcycling of the mesh refinement (G 7 1) is");
 
 
-    // patch boundary conditions (B 411-422 on B 440-442): one grid (bc_setup); curvilinear grids refuse them in
-    // sflow_curv
-    if((p->B440>0 || p->B441>0 || p->B442>0) && (p->G1>0 || p->geo_mb>0))
-    msg("patch boundary conditions (B 411-422) with mesh refinement (G 1) and on multi-block grids are");
+    // patch boundary conditions (B 411-422 on B 440-442): on level 0 (bc_setup; curvilinear grids: the face normals),
+    // the mesh refinement keeps off their faces (reefamr::setup, as off the in- and outflow); multi-block grids not yet
+    if((p->B440>0 || p->B441>0 || p->B442>0) && p->geo_mb>0)
+    msg("patch boundary conditions (B 411-422) on multi-block grids are");
 
     // X 10 3: ship waves from the pressure of the moving body (sixdof_sflow, X 400), with the gravity term; X 10 2: the
     // direct forcing of the moving body on the cells after the step (cell_update), one grid, Cartesian
@@ -343,6 +360,28 @@ void sflow_momentum_SI::si_restore(lexer *p, fdm2D* b, ghostcell* pgc)
     exchange4(p,pgc,b->WL);
     exchange4(p,pgc,b->eta);
     }
+
+    // the first step of the grid (the start; a patch new at a regrid): sflow_eta::wetdry has given the dry cells
+    // the film of the wetting criterion (WL = A 244, eta = A 244 - d). It is no water: a face between a film cell
+    // and its neighbour has the depth eta_up + min(d) = A 244 and opens with the round-off of eta (H_f > A 244),
+    // so the film of a dry slope drains into the thin shoreline cells, whose velocities UH/WL then reach
+    // 0.01-1 m/s in a lake at rest. The semi-implicit step starts from WL = 0 there; the wetting and drying of
+    // the eta system keeps WL >= 0 afterwards, and the steps after take WLk, not the film the main loop puts back.
+    // Not with REEF3D::HYDRO rain and sources (hydro_sflow::wetting): its volume budget starts from the film and
+    // the rain falls on dry land, where the film is the wetting criterion of the runoff
+    else
+    if(!hydro_sflow::wetting(p))
+    {
+        SLICELOOP4
+        if(b->WL(i,j)<=p->A244+1.0e-6)
+        {
+        b->WL(i,j) = 0.0;
+        b->eta(i,j) = -b->depth(i,j);
+        }
+
+    exchange4(p,pgc,b->WL);
+    exchange4(p,pgc,b->eta);
+    }
 }
 
 void sflow_momentum_SI::si_begin(lexer *p, fdm2D* b, ghostcell* pgc)
@@ -477,6 +516,173 @@ void sflow_momentum_SI::si_begin(lexer *p, fdm2D* b, ghostcell* pgc)
 
     // A 221 2: the cells with dry land as a wall, from the state of t^n
     drywall_cells(p,b,pgc);
+
+    // A 236 1: the cells of fast flow, from the state of t^n
+    if(fast)
+    fast_begin(p,b,pgc);
+}
+
+bool sflow_momentum_SI::fast_on(lexer *p)
+{
+    // the SSP-RK predictors of the hydrostatic step (A 210 12/13 with A 220 0)
+    return p->A236>=1 && p->A226==1 && p->A210!=1 && p->A220!=2 && p->A220!=3 && p->X10==0;
+}
+
+double sflow_momentum_SI::fast_weight(lexer *p, double fr, double cg)
+{
+    // the weight of the stage state of a cell from its Froude number fr: 0 up to 0.5, 1 from 1.0
+    const double wf = fr<=0.5 ? 0.0 : (fr>=1.0 ? 1.0 : (fr-0.5)/0.5);
+
+    // A 236 2: also where the step resolves the gravity waves, from the gravity wave Courant number cg of the cell,
+    // sqrt(g h) dt/dx: 1 up to 1, 0 from 2 (slow flow at small time steps: there the stages are a predictor as well).
+    // Not at any time step: with the stage state in all cells the start of a river with a drop of 1 m to the outflow
+    // level blew up within a few steps at a gravity wave Courant number of 10 (sflow_1d_si_backwater, _uniform_rk3)
+    if(p->A236==2)
+    return MAX(wf, cg<=1.0 ? 1.0 : (cg>=2.0 ? 0.0 : 2.0-cg));
+
+    return wf;
+}
+
+void sflow_momentum_SI::fast_begin(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // the weight of the cells from the Froude number at t^n (sflow_momentum_SI.h): wet, deeper than 10 A 244 and the
+    // thin-water depth A 232. One grid of several: all cells of the arrays (the state around the grid is filled)
+    const double hd = MAX(10.0*p->A244,p->A232);
+
+    auto wgt = [&](int a, int c)
+    {
+        const int q = (a-p->imin)*p->jmax + c-p->jmin;
+        const double h = WL0(a,c);
+
+        if(p->flagslice4[q]<=0 || p->wet[q]!=1 || h<=hd)
+        return 0.0;
+
+        // the gravity wave Courant number of the step (A 236 2), with the cell width of sflow_timestep_SI
+        double cg = 1.0e20;
+
+        if(p->A236==2)
+        {
+        const int ai = MIN(MAX(a,0),p->knox-1), ci = MIN(MAX(c,0),p->knoy-1);
+        const double dxc = p->geo_curv==1 ? sqrt(2.0/MAX(sflow_curv::inv2(p,ai,ci),1.0e-20))
+                         : ((p->j_dir==1) ? MIN(p->DXN[ai+marge],p->DYN[ci+marge]) : p->DXN[ai+marge]);
+        cg = sqrt(g*h)*p->dt/dxc;
+        }
+
+        return fast_weight(p,sqrt(UH0(a,c)*UH0(a,c) + VH0(a,c)*VH0(a,c))/(h*sqrt(g*h)),cg);
+    };
+
+    fts = 0.0;
+
+    if(amrgrid)
+    {
+        for(int a=p->imin; a<p->imin+p->imax; ++a)
+        for(int c=p->jmin; c<p->jmin+p->jmax; ++c)
+        fwc(a,c) = wgt(a,c);
+
+    return;
+    }
+
+    SLICELOOP4
+    fwc(i,j) = wgt(i,j);
+
+    // the cells of the neighbouring ranks: the weights and the momentum of t^n of the faces of a partition
+    exchange4(p,pgc,fwc);
+    exchange4(p,pgc,UH0);
+    exchange4(p,pgc,VH0);
+}
+
+void sflow_momentum_SI::fast_depth(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // the depth of the fast cells at the time of the stage from the continuity equation with q^n, within 0.5-1.5 H^n,
+    // weighted with the depth the stage has otherwise: H^n, with the time levels (tl12) the levels extrapolated from
+    // t^{n-1} and t^n (WLq, WLh of nh_levels). With the extrapolated levels in the fast cells the uniform flow at Froude
+    // number 2.6 kept an unsteady wave of +-0.3 m and 100 m length before the outflow at a flow Courant number of 0.8
+    // (RK3; steady at 0.5)
+    SLICELOOP4
+    {
+    hst(i,j) = WL0(i,j);
+
+        if(fwc(i,j)>0.0)
+        {
+        const double h0 = (tl12 && WL0(i,j)>=p->A232) ? (fts>0.75 ? WLq(i,j) : WLh(i,j)) : WL0(i,j);
+        const double hc = MIN(MAX(WL0(i,j) - fts*p->dt*div(p,qxn,qyn), 0.5*WL0(i,j)), 1.5*WL0(i,j));
+
+        hst(i,j) = MAX(h0 + fwc(i,j)*(hc - h0), p->A232);
+        }
+    }
+}
+
+void sflow_momentum_SI::fast_discharge(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs, slice &VHs)
+{
+    // the face discharge of the stage in fast flow (sflow_momentum_SI.h): q^n plus the increment of the stage momentum
+    // of the two cells (the weights of the face predictor, si_assemble) plus the acceleration of the gravity term at
+    // t^n with the bed friction of the face up to the time of the stage (the compact face gradient of eta^n)
+    const double dt = p->dt;
+    const bool cv = (p->geo_curv==1);
+    const bool hbed = hydro_sflow::wetting(p);
+    double nx,ny,wl,wr;
+
+    SLICELOOP1
+    {
+    qxs(i,j) = qxn(i,j);
+
+    const double wf = (fwc(i,j)>0.0 && fwc(i+1,j)>0.0) ? 0.5*(fwc(i,j) + fwc(i+1,j)) : 0.0;
+
+        if(wf>0.0 && Hx(i,j)>0.0)
+        {
+        wl = wr = 0.5;
+
+        if(hbed)
+        face_weights(p,b,1,i,j,wl,wr);
+
+        double dq = wl*(UHs(i,j) - UH0(i,j)) + wr*(UHs(i+1,j) - UH0(i+1,j));
+        double dn = p->DXP[IP];
+
+        if(cv)
+        {
+        fnorm(p,1,i,j,nx,ny);
+        dq = wl*((UHs(i,j) - UH0(i,j))*nx + (VHs(i,j) - VH0(i,j))*ny) + wr*((UHs(i+1,j) - UH0(i+1,j))*nx + (VHs(i+1,j) - VH0(i+1,j))*ny);
+        dn = fdn(p,1,i,j);
+        }
+
+        const double af = alx(i,j)*(qxn(i,j) - dt*g*Hx(i,j)*(b->eta(i+1,j) - b->eta(i,j))/dn) - qxn(i,j);
+
+        qxs(i,j) = qxn(i,j) + wf*(dq + fts*af);
+        }
+    }
+
+    if(p->j_dir==1)
+    SLICELOOP2
+    {
+    qys(i,j) = qyn(i,j);
+
+    const double wf = (fwc(i,j)>0.0 && fwc(i,j+1)>0.0) ? 0.5*(fwc(i,j) + fwc(i,j+1)) : 0.0;
+
+        if(wf>0.0 && Hy(i,j)>0.0)
+        {
+        wl = wr = 0.5;
+
+        if(hbed)
+        face_weights(p,b,2,i,j,wl,wr);
+
+        double dq = wl*(VHs(i,j) - VH0(i,j)) + wr*(VHs(i,j+1) - VH0(i,j+1));
+        double dn = p->DYP[JP];
+
+        if(cv)
+        {
+        fnorm(p,2,i,j,nx,ny);
+        dq = wl*((UHs(i,j) - UH0(i,j))*nx + (VHs(i,j) - VH0(i,j))*ny) + wr*((UHs(i,j+1) - UH0(i,j+1))*nx + (VHs(i,j+1) - VH0(i,j+1))*ny);
+        dn = fdn(p,2,i,j);
+        }
+
+        const double af = aly(i,j)*(qyn(i,j) - dt*g*Hy(i,j)*(b->eta(i,j+1) - b->eta(i,j))/dn) - qyn(i,j);
+
+        qys(i,j) = qyn(i,j) + wf*(dq + fts*af);
+        }
+    }
+
+    exchange1(p,pgc,qxs);
+    exchange2(p,pgc,qys);
 }
 
 void sflow_momentum_SI::drywall_cells(lexer *p, fdm2D* b, ghostcell* pgc)
@@ -538,8 +744,14 @@ void sflow_momentum_SI::si_stage_vel(lexer *p, fdm2D* b, ghostcell* pgc, int s)
     stc = (!tl12 || s==0) ? 0.0 : (s==1 ? 1.0 : 0.5);
 
     // A 210 12/13: the acceleration of the gravity term at t^n for the later stages, once per step (stage_accel)
-    if(tl12 && s==1)
+    if((tl12 || fast) && s==1)
     stage_accel(p,b,pgc);
+
+    // A 236 1: the time of the stage for the fast cells, their depth at that time (without the time levels of tl12)
+    fts = (!fast || s==0) ? 0.0 : (s==1 ? 1.0 : 0.5);
+
+    if(fts>0.0)
+    fast_depth(p,b,pgc);
 
     stage_vel(p,b,pgc,*UHs,*VHs);
     stc = 0.0;
@@ -949,8 +1161,8 @@ void sflow_momentum_SI::rheo_friction(lexer *p, fdm2D *b, ghostcell *pgc)
     //   cells  UH* - dt g H G_c(eta)   (G_c the mean of the open face gradients, as cell_update)
     //   faces  avg(UH*) - dt g H_f grad_f eta along the face, the tangential part the mean of the two cells,
     // Ustar = |.|/H, with eta = eta^n in the first pass (rpass 0) and theta eta^{n+1} + (1 - theta) eta^n of the pass
-    // before in the passes after it (step_single: the eta system solved again with the factors of the new level; the
-// factor of a pass at most that of the pass before).
+    // before in the passes after it (W 129 > 0, step_single: the eta system solved again with the factors of the new
+    // level, damped).
     // Below the static threshold (the driving force of the step, gravity, the along-slope gravity W 20/W 21 and the
     // sources of the predictor, cannot overcome the static friction) the factor is 0 and the face and the cell stay at
     // rest, also with the implicit gravity term (it carries alpha_f); above it the factor 1/(1 + dt tau_b(s)/(rho h s))
@@ -974,9 +1186,11 @@ void sflow_momentum_SI::rheo_friction(lexer *p, fdm2D *b, ghostcell *pgc)
         rlc(i,j) = alc(i,j);
     }
 
-    // the factor of a pass is at most that of the pass before: the passes of a step converge from above (with a free
-    // factor the faces near the yield threshold flip between rest and motion from pass to pass)
-    auto rmin = [&](double al, double al0, double f) { return rpass==0 ? f : MIN(al0>0.0 ? al/al0 : 1.0, f); };
+    // the factor of a pass is the mean of its own and that of the pass before (damped Picard iteration): with the
+    // free factor the faces near the yield threshold flipped between rest and motion from pass to pass; with the
+    // smaller of the two a face once at rest could not move again in the step, and in a uniform Herschel-Bulkley-Coulomb
+    // layer the faces next to the static zones at the walls froze one after the other (case 05 at Courant number 10)
+    auto rmin = [&](double al, double al0, double f) { return rpass==0 ? f : 0.5*(f + (al0>0.0 ? al/al0 : 1.0)); };
 
     const double te = rpass==0 ? 0.0 : theta;
     auto lev = [&](int ii, int jj) { return te*etaI(ii,jj) + (1.0-te)*b->eta(ii,jj); };
@@ -1012,7 +1226,9 @@ void sflow_momentum_SI::rheo_friction(lexer *p, fdm2D *b, ghostcell *pgc)
     {
     const double qn = 0.5*(UHp(i,j) + UHp(i+1,j)) - dt*g*Hx(i,j)*gxf(i,j);
     const double qt = 0.5*(rVH(i,j) + rVH(i+1,j));
-    alx(i,j) = rlx(i,j)*rmin(alx(i,j),rlx(i,j),prheo->si_factor(p,b,i,j,1,Hx(i,j),sqrt(qn*qn + qt*qt)/Hx(i,j),dt));
+    const double qa = sqrt(qn*qn + qt*qt);
+    const double u0 = qa>0.0 ? (qxn(i,j)*qn + 0.5*(b->VH(i,j) + b->VH(i+1,j))*p->y_dir*qt)/qa : 0.0;
+    alx(i,j) = rlx(i,j)*rmin(alx(i,j),rlx(i,j),prheo->si_factor(p,b,i,j,1,Hx(i,j),MAX(u0,0.0)/Hx(i,j),qa/Hx(i,j),dt));
     }
 
     if(p->j_dir==1)
@@ -1021,7 +1237,9 @@ void sflow_momentum_SI::rheo_friction(lexer *p, fdm2D *b, ghostcell *pgc)
     {
     const double qn = 0.5*(VHp(i,j) + VHp(i,j+1)) - dt*g*Hy(i,j)*gyf(i,j);
     const double qt = 0.5*(rUH(i,j) + rUH(i,j+1));
-    aly(i,j) = rly(i,j)*rmin(aly(i,j),rly(i,j),prheo->si_factor(p,b,i,j,2,Hy(i,j),sqrt(qn*qn + qt*qt)/Hy(i,j),dt));
+    const double qa = sqrt(qn*qn + qt*qt);
+    const double u0 = qa>0.0 ? (qyn(i,j)*qn + 0.5*(b->UH(i,j) + b->UH(i,j+1))*qt)/qa : 0.0;
+    aly(i,j) = rly(i,j)*rmin(aly(i,j),rly(i,j),prheo->si_factor(p,b,i,j,2,Hy(i,j),MAX(u0,0.0)/Hy(i,j),qa/Hy(i,j),dt));
     }
 
     exchange1(p,pgc,alx);
@@ -1035,7 +1253,9 @@ void sflow_momentum_SI::rheo_friction(lexer *p, fdm2D *b, ghostcell *pgc)
         if(p->wet[IJ]==0 || h<=p->A244)
         continue;
 
-        alc(i,j) = rlc(i,j)*rmin(alc(i,j),rlc(i,j),prheo->si_factor(p,b,i,j,0,h,sqrt(rUH(i,j)*rUH(i,j) + rVH(i,j)*rVH(i,j))/h,dt));
+        const double ua = sqrt(rUH(i,j)*rUH(i,j) + rVH(i,j)*rVH(i,j));
+        const double u0 = ua>0.0 ? (UH0(i,j)*rUH(i,j) + VH0(i,j)*rVH(i,j))/ua : 0.0;
+        alc(i,j) = rlc(i,j)*rmin(alc(i,j),rlc(i,j),prheo->si_factor(p,b,i,j,0,h,MAX(u0,0.0)/h,ua/h,dt));
     }
 }
 
@@ -1057,6 +1277,18 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
     bco.clear();
 
     // eta with the boundary values: water level outflow (ioflow), open edges (iowave)
+    if(dev_strips)
+    {
+        // the device step: the cells along the edges and their ghost cells
+        GCSL4LOOP
+        {
+        const int ci = p->gcbsl4[n][0], cj = p->gcbsl4[n][1], cs = p->gcbsl4[n][3];
+        const int di = cs==1 ? -1 : (cs==4 ? 1 : 0), dj = cs==3 ? -1 : (cs==2 ? 1 : 0);
+            for(int q=0; q<=3; ++q)
+            etaB(ci+q*di,cj+q*dj) = b->eta(ci+q*di,cj+q*dj);
+        }
+    }
+    else
     for(i=p->imin; i<p->imin+p->imax; ++i)
     for(j=p->jmin; j<p->jmin+p->jmax; ++j)
     etaB(i,j) = b->eta(i,j);
@@ -1280,65 +1512,107 @@ void sflow_momentum_SI::stage_vel(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     // into the face predictor of the next faces
     const double hv4 = p->A232*p->A232*p->A232*p->A232;
 
-    SLICELOOP4
+    // (the sweeps of this function run over the arrays of the slices, in the order of SLICELOOP4)
+    const int nj = p->jmax;
+    const int *const flag = p->flagslice4, *const wet = p->wet;
+    double *const U = b->U.V, *const V = b->V.V, *const W = b->W.V;
+    double *const uhs = UHs.V, *const vhs = VHs.V;
+    const double *const wl0 = WL0.V, *const wlq = WLq.V, *const wlh = WLh.V, *const au = acU.V, *const av = acV.V;
+    const double *const fw = fwc.V, *const hf = hst.V;
+    const double a232 = p->A232, a244 = p->A244, dt = p->dt;
+    const bool fst = (fts>0.0);    // A 236 1: the fast cells on their stage state
+    
+    for(int ii=0; ii<p->knox; ++ii)
     {
-        if(p->wet[IJ]==1 && WL0(i,j)>p->A244)
+    const int q0 = (ii - p->imin)*nj - p->jmin;
+    
+        for(int q=q0; q<q0+p->knoy; ++q)
+        if(flag[q]>0)
         {
-            // a later stage of A 210 12/13 (stc > 0): the momentum with the acceleration of the gravity term at t^n
-            // (stage_accel) up to the time of the stage, on the depth of that time; thin water (the depth of the stage
-            // or of t^n below A 232) as before
-            if(stc>0.0 && WL0(i,j)>=p->A232 && (stc>0.75 ? WLq(i,j) : WLh(i,j))>=p->A232)
+            if(wet[q]==1 && wl0[q]>a244)
             {
-            const double hs = stc>0.75 ? WLq(i,j) : WLh(i,j);
-            b->U(i,j) = (UHs(i,j) + stc*p->dt*acU(i,j))/hs;
-            b->V(i,j) = (VHs(i,j) + stc*p->dt*acV(i,j))/hs*p->y_dir;
-            }
+                // a later stage of A 210 12/13 (stc > 0): the momentum with the acceleration of the gravity term at t^n
+                // (stage_accel) up to the time of the stage, on the depth of that time; thin water (the depth of the stage
+                // or of t^n below A 232) as before
+                // a later stage in fast flow (A 236 1): the momentum with the acceleration of gravity and bed friction at
+                // t^n up to the time of the stage, on the depth of that time (fast_depth)
+                if(fst && fw[q]>0.0)
+                {
+                const double wa = stc>0.0 ? 1.0 : fw[q];
+                U[q] = (uhs[q] + wa*fts*dt*au[q])/hf[q];
+                V[q] = (vhs[q] + wa*fts*dt*av[q])/hf[q]*p->y_dir;
+                }
 
+                else
+                if(stc>0.0 && wl0[q]>=a232 && (stc>0.75 ? wlq[q] : wlh[q])>=a232)
+                {
+                const double hs = stc>0.75 ? wlq[q] : wlh[q];
+                U[q] = (uhs[q] + stc*dt*au[q])/hs;
+                V[q] = (vhs[q] + stc*dt*av[q])/hs*p->y_dir;
+                }
+
+                else
+                if(wl0[q]>=a232)
+                {
+                U[q] = uhs[q]/wl0[q];
+                V[q] = vhs[q]/wl0[q]*p->y_dir;
+                }
+                
+                else
+                {
+                const double h = wl0[q];
+                const double r = sqrt(2.0)*h/sqrt(h*h*h*h + hv4);
+                U[q] = r*uhs[q];
+                V[q] = r*vhs[q]*p->y_dir;
+                }
+            }
+            
             else
-            if(WL0(i,j)>=p->A232)
             {
-            b->U(i,j) = UHs(i,j)/WL0(i,j);
-            b->V(i,j) = VHs(i,j)/WL0(i,j)*p->y_dir;
+            U[q] = 0.0;
+            V[q] = 0.0;
             }
-
-            else
-            {
-            const double h = WL0(i,j);
-            const double r = sqrt(2.0)*h/sqrt(h*h*h*h + hv4);
-            b->U(i,j) = r*UHs(i,j);
-            b->V(i,j) = r*VHs(i,j)*p->y_dir;
-            }
+        
+        W[q] = 0.0;
         }
-
-        else
-        {
-        b->U(i,j) = 0.0;
-        b->V(i,j) = 0.0;
-        }
-
-    b->W(i,j) = 0.0;
     }
 
     // MPI and boundary ghost cells of U, V and UH, VH
     // the interior is kept: the ghost cells of a wall reach three cells into a solid
     // (sflow_momentum_func::mirror, ::ghostcells), into the fluid behind a thin solid
-    SLICELOOP4
+    double *const tu = tU.V, *const tv = tV.V, *const tuh = tUH.V, *const tvh = tVH.V;
+    
+    for(int ii=0; ii<p->knox; ++ii)
     {
-    tU(i,j) = b->U(i,j);
-    tV(i,j) = b->V(i,j);
-    tUH(i,j) = UHs(i,j);
-    tVH(i,j) = VHs(i,j);
+    const int q0 = (ii - p->imin)*nj - p->jmin;
+    
+        for(int q=q0; q<q0+p->knoy; ++q)
+        if(flag[q]>0)
+        {
+        tu[q] = U[q];
+        tv[q] = V[q];
+        tuh[q] = uhs[q];
+        tvh[q] = vhs[q];
+        }
     }
 
     ghostcells(p,b,pgc,UHs,VHs,WHz,b->WL);
 
-    SLICELOOP4
+    double *const wl = b->WL.V;
+    
+    for(int ii=0; ii<p->knox; ++ii)
     {
-    b->U(i,j) = tU(i,j);
-    b->V(i,j) = tV(i,j);
-    UHs(i,j) = tUH(i,j);
-    VHs(i,j) = tVH(i,j);
-    b->WL(i,j) = WL0(i,j);
+    const int q0 = (ii - p->imin)*nj - p->jmin;
+    
+        for(int q=q0; q<q0+p->knoy; ++q)
+        if(flag[q]>0)
+        {
+        U[q] = tu[q];
+        V[q] = tv[q];
+        uhs[q] = tuh[q];
+        vhs[q] = tvh[q];
+        wl[q] = wl0[q];
+        }
     }
 }
 
@@ -1347,6 +1621,10 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     const double alpha = 1.0-a;
 
     clearrhs(p,b);
+
+    // A 236 1: the face discharges of the stage in fast flow (q^n elsewhere)
+    if(fts>0.0)
+    fast_discharge(p,b,pgc,UHs,VHs);
 
     // advection with the face discharges of t^n
     advection(p,b,pgc);
@@ -1361,10 +1639,15 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     // sources and diffusion (as the explicit stage, without gravity and bed friction; the ship pressure X 10 3 with
     // the gravity term, si_assemble and cell_update)
     prheo->u_source(p,b,b->U,b->V,WL0);
+    if(b->slide!=nullptr)
+    b->slide->u_source(p,b,b->U,b->V,WL0);
     if(pmet!=nullptr)
     pmet->source_sflow(p,pgc,b->F,0,WL0,UHs,VHs);
     if(b->wave!=nullptr)
     b->wave->u_source(p,b);
+    // S 98: the dispersion of the main-flow momentum by the spiral flow (sflow_momentum_func::spiral_source)
+    if(p->S98>0.0)
+    spiral_source(p,b,pgc,WL0,0);
     irhs(p,b);
 
     SLICELOOP4
@@ -1375,10 +1658,14 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     if(p->j_dir==1)
     {
     prheo->v_source(p,b,b->U,b->V,WL0);
+    if(b->slide!=nullptr)
+    b->slide->v_source(p,b,b->U,b->V,WL0);
     if(pmet!=nullptr)
     pmet->source_sflow(p,pgc,b->G,1,WL0,UHs,VHs);
     if(b->wave!=nullptr)
     b->wave->v_source(p,b);
+    if(p->S98>0.0)
+    spiral_source(p,b,pgc,WL0,1);
     jrhs(p,b);
 
         SLICELOOP4
@@ -1390,19 +1677,34 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     FSy(i,j) = 0.0;
     pdiff->diff_v(p,b,pgc,psolv,VHDIFF,VHs,b->U,b->V,WL0,alpha);
 
-    SLICELOOP4
     {
-        if(p->wet[IJ]==1)
+    const int nj = p->jmax;
+    const int *const flag = p->flagslice4, *const wet = p->wet;
+    const double *const uh0 = UH0.V, *const vh0 = VH0.V, *const ud = UHDIFF.V, *const vd = VHDIFF.V;
+    const double *const F = b->F.V, *const G = b->G.V;
+    double *const uo = UHo.V, *const vo = VHo.V;
+    const double dt = p->dt;
+    
+    for(int ii=0; ii<p->knox; ++ii)
+    {
+    const int q0 = (ii - p->imin)*nj - p->jmin;
+    
+        for(int q=q0; q<q0+p->knoy; ++q)
+        if(flag[q]>0)
         {
-        UHo(i,j) = a*UH0(i,j) + alpha*(UHDIFF(i,j) + p->dt*b->F(i,j));
-        VHo(i,j) = (a*VH0(i,j) + alpha*(VHDIFF(i,j) + p->dt*b->G(i,j)))*p->y_dir;
+            if(wet[q]==1)
+            {
+            uo[q] = a*uh0[q] + alpha*(ud[q] + dt*F[q]);
+            vo[q] = (a*vh0[q] + alpha*(vd[q] + dt*G[q]))*p->y_dir;
+            }
+            
+            else
+            {
+            uo[q] = 0.0;
+            vo[q] = 0.0;
+            }
         }
-
-        else
-        {
-        UHo(i,j) = 0.0;
-        VHo(i,j) = 0.0;
-        }
+    }
     }
 }
 
@@ -1414,9 +1716,11 @@ void sflow_momentum_SI::advection(lexer *p, fdm2D *b, ghostcell *pgc)
     // the SSP-RK predictors of A 210 12/13: q^n in all stages (with the discharge extrapolated to t^{n+1/2}, and the
     // lagged acceleration of the step before in the stage velocities, steady uniform river flow kept a standing
     // oscillation of +-0.1 m with theta 0.55; stage_accel)
+    // A 236 1: a later stage with the discharge of the stage in fast flow (fast_discharge; q^n in the other faces)
     const bool qrk = (tl12 && !onestep);
-    slice &qa = (tlev && !qrk) ? (slice&)qxa : (slice&)qxn;
-    slice &qb = (tlev && !qrk) ? (slice&)qya : (slice&)qyn;
+    const bool qfs = (fast && fts>0.0);
+    slice &qa = qfs ? (slice&)qxs : ((tlev && !qrk) ? (slice&)qxa : (slice&)qxn);
+    slice &qb = qfs ? (slice&)qys : ((tlev && !qrk) ? (slice&)qya : (slice&)qyn);
 
     if(onestep)
     advection_bcg(p,b,pgc,qa,qb);
@@ -1432,20 +1736,41 @@ void sflow_momentum_SI::advection(lexer *p, fdm2D *b, ghostcell *pgc)
         precon->reconstruct_y(p, pgc, b, b->V, b->Ve, b->Vw);
         }
 
-        SLICELOOP1
         {
-        fxU(i,j) = qa(i,j)>=0.0 ? qa(i,j)*b->Us(i,j) : qa(i,j)*b->Un(i,j);
-        fxV(i,j) = 0.0;
-
-        if(p->j_dir==1)
-        fxV(i,j) = qa(i,j)>=0.0 ? qa(i,j)*b->Vs(i,j) : qa(i,j)*b->Vn(i,j);
+        const int nj = p->jmax;
+        const bool jd = (p->j_dir==1);
+        const int *const flag1 = p->flagslice1, *const flag2 = p->flagslice2;
+        const double *const qx = qa.V, *const qy = qb.V;
+        const double *const Us = b->Us.V, *const Un = b->Un.V, *const Vs = b->Vs.V, *const Vn = b->Vn.V;
+        const double *const Ue = b->Ue.V, *const Uw = b->Uw.V, *const Ve = b->Ve.V, *const Vw = b->Vw.V;
+        double *const fxu = fxU.V, *const fxv = fxV.V, *const fyu = fyU.V, *const fyv = fyV.V;
+        const int ie = p->knox - p->ulast;
+        const int je = p->knoy - p->vlast;
+        
+        for(int ii=0; ii<p->knox; ++ii)
+        {
+        const int q0 = (ii - p->imin)*nj - p->jmin;
+        
+            if(ii<ie)
+            for(int q=q0; q<q0+p->knoy; ++q)
+            if(flag1[q]>0)
+            {
+            const double qf = qx[q];
+            
+            fxu[q] = qf>=0.0 ? qf*Us[q] : qf*Un[q];
+            fxv[q] = jd ? (qf>=0.0 ? qf*Vs[q] : qf*Vn[q]) : 0.0;
+            }
+            
+            if(jd)
+            for(int q=q0; q<q0+je; ++q)
+            if(flag2[q]>0)
+            {
+            const double qf = qy[q];
+            
+            fyu[q] = qf>=0.0 ? qf*Ue[q] : qf*Uw[q];
+            fyv[q] = qf>=0.0 ? qf*Ve[q] : qf*Vw[q];
+            }
         }
-
-        if(p->j_dir==1)
-        SLICELOOP2
-        {
-        fyU(i,j) = qb(i,j)>=0.0 ? qb(i,j)*b->Ue(i,j) : qb(i,j)*b->Uw(i,j);
-        fyV(i,j) = qb(i,j)>=0.0 ? qb(i,j)*b->Ve(i,j) : qb(i,j)*b->Vw(i,j);
         }
     }
 
@@ -1494,18 +1819,38 @@ void sflow_momentum_SI::advection(lexer *p, fdm2D *b, ghostcell *pgc)
         return;
     }
 
-    SLICELOOP4
-    WETDRY
     {
-    b->F(i,j) -= (fxU(i,j) - fxU(i-1,j))/p->DXN[IP];
-
-        if(p->j_dir==1)
+    const int nj = p->jmax;
+    const bool jd = (p->j_dir==1);
+    const int *const flag = p->flagslice4, *const wet = p->wet;
+    const double *const fxu = fxU.V, *const fxv = fxV.V, *const fyu = fyU.V, *const fyv = fyV.V;
+    double *const F = b->F.V, *const G = b->G.V;
+    
+    for(int ii=0; ii<p->knox; ++ii)
+    {
+    const int q0 = (ii - p->imin)*nj - p->jmin;
+    const double dxn = p->DXN[ii+marge];
+    
+        for(int jj=0; jj<p->knoy; ++jj)
         {
-        b->F(i,j) -= (fyU(i,j) - fyU(i,j-1))/p->DYN[JP];
-
-        b->G(i,j) -= (fxV(i,j) - fxV(i-1,j))/p->DXN[IP]
-                   + (fyV(i,j) - fyV(i,j-1))/p->DYN[JP];
+        const int q = q0 + jj;
+        
+        if(flag[q]>0 && wet[q]==1)
+        {
+        F[q] -= (fxu[q] - fxu[q-nj])/dxn;
+        
+            if(jd)
+            {
+            const double dyn = p->DYN[jj+marge];
+            
+            F[q] -= (fyu[q] - fyu[q-1])/dyn;
+            
+            G[q] -= (fxv[q] - fxv[q-nj])/dxn
+                  + (fyv[q] - fyv[q-1])/dyn;
+            }
         }
+        }
+    }
     }
 }
 
@@ -2097,6 +2442,41 @@ void sflow_momentum_SI::si_rhs(lexer *p, fdm2D *b, ghostcell *pgc)
     // Newton iteration on WL = max(eta + d, 0) (Casulli 2009), converging from above
     SLICELOOP4
     etaI(i,j) = eta0(i,j);
+
+    if(p->A233==1)
+    eta_guess(p);
+}
+
+// A 233 1: the eta solve starts from the level extrapolated from the last two steps, eta^n + (dt/dt_old)(eta^n - eta^{n-1}),
+// in the wet cells deeper than A 232. Only the start value of the linear solve: the solution is the one of the system
+// within N 44, the wet pattern starts from all wet as before. Not on the first step of a run, of a restart or of a new
+// refinement patch (no level of the step before), and not for a second solve of the same time (the rheology passes,
+// the ship iteration): there from eta^n.
+void sflow_momentum_SI::eta_guess(lexer *p)
+{
+    const double told = etaP_time, dtold = etaP_dt;
+    const bool use = etaP_ok && dtold>0.0 && fabs(p->simtime - (told + dtold))<=1.0e-9*MAX(dtold,p->dt)
+                     && p->dt<5.0*dtold && p->dt>0.2*dtold;
+
+    if(use)
+    {
+    const double r = p->dt/dtold;
+
+    SLICELOOP4
+    if(p->wet[IJ]==1 && WL0(i,j)>p->A232)
+    etaI(i,j) = eta0(i,j) + r*(eta0(i,j) - etaP(i,j));
+    }
+
+    // the level of this step for the next one (once per time)
+    if(!etaP_ok || p->simtime!=told)
+    {
+    SLICELOOP4
+    etaP(i,j) = eta0(i,j);
+
+    etaP_time = p->simtime;
+    etaP_dt = p->dt;
+    etaP_ok = true;
+    }
 }
 
 void sflow_momentum_SI::face_update(lexer *p, fdm2D *b, ghostcell *pgc)

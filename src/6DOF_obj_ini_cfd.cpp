@@ -62,8 +62,6 @@ void sixdof_obj_cfd::initialize_cfd(lexer *p, fdm *a, ghostcell *pgc)
     if(p->mpirank==0)
     cout<<"6DOF_df_ini "<<endl;
     
-    if(p->mpirank==0)
-    mkdir("./REEF3D_CFD_6DOF",0777);
     
     // Initialise folder structure
     if(p->X50==1)
@@ -147,8 +145,6 @@ void sixdof_obj_cfd::initialize_cfd(lexer *p, fdm *a, ghostcell *pgc)
 		Mme.resize(p->mooring_count);
 		Nme.resize(p->mooring_count);
 
-		if(p->mpirank==0)
-		mkdir("./REEF3D_CFD_6DOF_Mooring",0777);	
 
 		pmooring.reserve(p->mooring_count);
 		X311_xen.resize(p->mooring_count,0.0);

@@ -29,6 +29,8 @@ Author: Tobias Martin
 
 net_barDyn::net_barDyn(int number, lexer *p):nNet(number)
 {
+    // the first line of the force log is printed before the first drag force (count 0)
+    Tne = Fx = Fy = Fz = 0.0;
 }
 
 net_barDyn::~net_barDyn()
@@ -123,12 +125,36 @@ void net_barDyn::advanceNet(lexer *p, ghostcell *pgc, const Eigen::MatrixXd& uOl
     
     dt_ = p->X325_dt > 0.0 ? min(dtm, p->X325_dt) : dtm;
     
+    // X 326 1: the drag on a knot is explicit in its velocity, a relaxation at the rate k = 2 |F|/(|v_rel| m) (the
+    // drag of the last sub-step, quadratic in the relative velocity; m with the added mass): the sub-step is held
+    // below 0.5/k. A light net in a fast current (a model cage of nylon at 0.52 m/s: k up to 500 1/s against
+    // X 325 0.001 s) failed within one sub-step.
+    if (p->X326 == 1 && hydroInit_)
+    {
+        double kmax = 0.0;
+        
+        for (int i = nfK[0][0]; i < nK; i++)
+        {
+            const double m = mass_knot(i) + added_mass(i);
+            const double v = (uNew.row(i) - xdot_.row(i)).norm();
+            
+            if (m > 0.0 && v > 1.0e-6)
+            kmax = std::max(kmax, 2.0*hydro_.row(i).norm()/(v*m));
+        }
+        
+        if (kmax > 0.0)
+        dt_ = min(dt_, 0.5/kmax);
+    }
+    
     int loops = int(ceil(dtm/dt_ - 1.0e-10));
     loops = max(loops,1);
     dt_ = dtm/loops;
     
     //- Sub-cycle with the fluid velocity interpolated linearly in time,
-    //  i.e. a constant fluid acceleration (uNew-uOld)/dtm for the inertia force
+    //  i.e. a constant fluid acceleration (uNew-uOld)/dtm for the inertia force;
+    //  the hydrodynamic force on the knots averaged over the sub-steps (for the fluid, X 327 1)
+    MatrixXd hydroSum = MatrixXd::Zero(nK,3);
+    
     for (int loop = 0; loop < loops; loop++)
     {
         const double s0 = double(loop)/double(loops);
@@ -143,7 +169,11 @@ void net_barDyn::advanceNet(lexer *p, ghostcell *pgc, const Eigen::MatrixXd& uOl
         
         int iter = loop;
         startLoop(p,pgc,iter);
+        hydroSum += hydro_;
     }
+    
+    hydroMean_ = hydroSum/double(loops);
+    hydroInit_ = true;
 }
 
 void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
@@ -171,6 +201,94 @@ void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
 	    limitTension();
 
         iter = 1;
+    }
+
+    else if (p->X326 == 1)
+    {
+        //- X 326 1: Newton on the tensions until the bars meet their lengths: the constraint error of each bar
+        //  (constraintError) below 1e-10, each step halved until it lowers the error. The bars are stiff now (their
+        //  twines), and a full step can overshoot into a negative tension; clamped to zero (limitTension) the
+        //  iteration then stopped on a small change of the tensions with the bar too long (a model cage of
+        //  1.4 m stretched its rings by 3 % and ended in NaN). A bar without tension may be shorter than its length
+        //  (slack), not longer: the slack bars are kept out of the step (an active set).
+        T_backup = T_;
+        iter = 0;
+        
+        fillNonLinRhs(p, pgc);
+        double err = constraintError();
+        
+        for (int it = 0; it < 20 && err > 1.0e-10; it++)
+        {
+            fillNonLinSystem(p, pgc);
+            
+            // the slack bars (no tension, shorter than their length) keep no tension: their rows of the system
+            // become T = 0, so that they do not ask the others for the negative tension they cannot have
+            VectorXd Bs = B_;
+            const double c4 = pow(coeffs_(0), 4.0);
+            for (int barI = 0; barI < nf; barI++)
+            if (T_(barI) <= 0.0 && B_(barI) < 0.0)
+            {
+                A_.row(barI).setZero();
+                A_(barI,barI) = c4;
+                Bs(barI) = 0.0;
+            }
+            
+            Eigen::PartialPivLU<MatrixXd> inv(A_);
+            
+            const VectorXd dT = inv.solve(Bs.transpose());     // VectorXd is a row here (net_barDyn.h)
+            
+            T_old = T_;
+            
+            double lambda = 1.0, errNew = err;
+            bool lower = false;
+            
+            for (int ls = 0; ls < 8; ls++)
+            {
+                T_ = T_old - lambda*dT;
+                limitTension();
+                fillNonLinRhs(p, pgc);
+                errNew = constraintError();
+                
+                if (errNew < err)       // false for NaN
+                {
+                    lower = true;
+                    break;
+                }
+                
+                lambda *= 0.5;
+            }
+            
+            iter++;
+            
+            // no step lowered the error: the tensions before the step are kept (the last, halved step could have
+            // raised the error, or have brought a NaN from a singular system)
+            if (!lower)
+            {
+                T_ = T_old;
+                fillNonLinRhs(p, pgc);
+                break;
+            }
+            
+            err = errNew;
+        }
+        
+        // not converged: the best tensions found are kept, reported once a second
+        static int nNonConv = 0, nSub = 0;
+        static double tWarn = -1.0e20, errMax = 0.0;
+        ++nSub;
+        if (err > 1.0e-10)
+        {
+            ++nNonConv;
+            errMax = std::max(errMax, err);
+        }
+        if (p->mpirank==0 && nNonConv > 0 && p->simtime - tWarn >= 1.0)
+        {
+            cout<<"dynamic net "<<nNet<<": the bars did not meet their lengths in "<<nNonConv<<" of "<<nSub
+                <<" sub-steps before t = "<<p->simtime<<" s (the error at most "<<errMax<<")"<<endl;
+            tWarn = p->simtime;
+            nNonConv = nSub = 0;
+            errMax = 0.0;
+        }
     }
 
     else
@@ -210,7 +328,9 @@ void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
 
             iter++;
 
-            if (norm_error < 1e-10) 
+            // relative to the tensions (it was 1e-10 N: below the rounding of tensions of order 100 N, so the iteration
+            // never converged and the tensions of the step before were always kept)
+            if (norm_error < 1e-10*max(1.0, T_.norm())) 
 	        { 
 		        break;
             }
@@ -219,6 +339,20 @@ void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
         if (iter >= 9)
         {
             T_ = T_backup;
+        }
+        // the tensions did not converge: those of the step before are kept, and the bars are not held to their
+        // lengths in this sub-step; reported once a second
+        static int nNonConv = 0, nSub = 0;
+        static double tWarn = -1.0e20;
+        ++nSub;
+        if (iter >= 9)
+        ++nNonConv;
+        if (p->mpirank==0 && nNonConv > 0 && p->simtime - tWarn >= 1.0)
+        {
+            cout<<"dynamic net "<<nNet<<": the tensions did not converge in "<<nNonConv<<" of "<<nSub
+                <<" sub-steps before t = "<<p->simtime<<" s"<<endl;
+            tWarn = p->simtime;
+            nNonConv = nSub = 0;
         }
     }
     
@@ -265,10 +399,29 @@ void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
 }
 
 
+// the error of the bars' lengths after the step (B_ of fillNonLinRhs, |x_ij|^2 - l(T)^2 times the time weights,
+// over l0^2 times them): a bar in tension must have its length, a bar without tension may be shorter (slack)
+double net_barDyn::constraintError()
+{
+    double err = 0.0;
+    const double c4 = pow(coeffs_(0), 4.0);
+    
+    for (int barI = 0; barI < nf; barI++)
+    {
+        const double l0b = (x0_.row(Ni[barI]) - x0_.row(Pi[barI])).norm();
+        const double e = B_(barI)/(c4*l0b*l0b + 1.0e-300);
+        
+        err = std::max(err, (T_(barI) > 0.0) ? fabs(e) : std::max(e, 0.0));
+    }
+    
+    return err;
+}
+
 void net_barDyn::limitTension()
 { 
-    // Avoid unphysical tension forces
-    for (int barI = 0; barI < nK; barI++)
+    // Avoid unphysical tension forces: in every bar (nf; it was the first nK only, so the other bars could take
+    // a compression, and sqrt(C1^2 + 4 C2 T) of the elastic law gave NaN)
+    for (int barI = 0; barI < nf; barI++)
     {
         T_(barI) = max(T_(barI), 0.0);
     }
@@ -343,7 +496,7 @@ Eigen::VectorXd net_barDyn::timeWeight(lexer* p)
 void net_barDyn::ckpt_state(std::vector<double> &v) const
 {
     ckpt_put w{v};
-    for(const MatrixXd *a : {&x_,&xn_,&xnn_,&xdot_,&xdotn_,&xdotnn_,&xdotdot_,&top_xdot_,&top_xdotdot_,&forces_knot})
+    for(const MatrixXd *a : {&x_,&xn_,&xnn_,&xdot_,&xdotn_,&xdotnn_,&xdotdot_,&top_xdot_,&top_xdotdot_,&forces_knot,&hydroMean_})
     w.md(*a);
     for(const VectorXd *a : {&B_,&T_,&T_old,&T_backup,&coeffs_})
     w.md(*a);
@@ -362,7 +515,7 @@ void net_barDyn::ckpt_restore(const std::vector<double> &v, size_t &k)
 {
     ckpt_get r{v};
     r.k = k;
-    for(MatrixXd *a : {&x_,&xn_,&xnn_,&xdot_,&xdotn_,&xdotnn_,&xdotdot_,&top_xdot_,&top_xdotdot_,&forces_knot})
+    for(MatrixXd *a : {&x_,&xn_,&xnn_,&xdot_,&xdotn_,&xdotnn_,&xdotdot_,&top_xdot_,&top_xdotdot_,&forces_knot,&hydroMean_})
     r.md(*a);
     for(VectorXd *a : {&B_,&T_,&T_old,&T_backup,&coeffs_})
     r.md(*a);

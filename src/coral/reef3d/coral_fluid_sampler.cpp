@@ -40,11 +40,13 @@ namespace
         return j >= 0 && j < p->knoy;
     }
 
-    template<class F>
-    void sample_points(lexer *p, slice &WL, slice &bed, const std::vector<double> &xyz, std::vector<double> &out, F vel)
+    // pot(x, y, z, phi): the potential at the point, false for a fluid without one
+    template<class F, class B, class P>
+    void sample_points(lexer *p, slice &WL, slice &bed, const std::vector<double> &xyz, std::vector<double> &out, F vel, B brk, P pot)
     {
+        const int nv = coral_fluid_sampler::nval;
         const int n = (int)xyz.size()/3;
-        out.assign(6*n, 0.0);
+        out.assign(nv*n, 0.0);
         for(int q=0; q<n; ++q)
         {
             const double x = xyz[3*q], y = xyz[3*q+1], z = xyz[3*q+2];
@@ -52,7 +54,8 @@ namespace
                 continue;
             const double wl = p->ccslipol4(WL, x, y), zb = p->ccslipol4(bed, x, y);
             const double zs = zb + wl;
-            double u = 0.0, v = 0.0, w = 0.0;
+            double u = 0.0, v = 0.0, w = 0.0, phi = 0.0;
+            bool hp = false;
             if(z >= zb && wl > 0.0)
             {
                 // above the surface: the value just below it; the interpolation of the sigma grid may give
@@ -62,13 +65,21 @@ namespace
                 for(double f : {0.01, 0.03})
                     if(u == 0.0 && v == 0.0 && w == 0.0 && zc > zb + wl*(1.0 - f))
                         vel(x, y, zb + wl*(1.0 - f), u, v, w);
+                // the potential at the same height; where the interpolation gives nothing in the top cell, lower
+                hp = pot(x, y, zc, phi);
+                for(double f : {0.01, 0.03})
+                    if(hp && phi == 0.0 && zc > zb + wl*(1.0 - f))
+                        pot(x, y, zb + wl*(1.0 - f), phi);
             }
-            out[6*q] = u;
-            out[6*q+1] = v;
-            out[6*q+2] = w;
-            out[6*q+3] = zs;
-            out[6*q+4] = 1.0;
-            out[6*q+5] = zb;
+            out[nv*q] = u;
+            out[nv*q+1] = v;
+            out[nv*q+2] = w;
+            out[nv*q+3] = zs;
+            out[nv*q+4] = 1.0;
+            out[nv*q+5] = zb;
+            out[nv*q+6] = brk(x, y) ? 1.0 : 0.0;
+            out[nv*q+7] = phi;
+            out[nv*q+8] = hp ? 1.0 : 0.0;
         }
     }
 }
@@ -82,6 +93,16 @@ void coral_sampler_fnpf::sample(const std::vector<double> &xyz, std::vector<doub
         u = p->ccipol7V(c->U, c->WL, c->bed, x, y, z);
         v = p->ccipol7V(c->V, c->WL, c->bed, x, y, z);
         w = p->ccipol7V(c->W, c->WL, c->bed, x, y, z);
+    },
+    [&](double x, double y)
+    {
+        const int i = p->posc_i(x), j = p->j_dir == 0 ? 0 : p->posc_j(y);
+        return c->breaking(i,j) >= 1;
+    },
+    [&](double x, double y, double z, double &phi)
+    {
+        phi = p->ccipol7V(c->Fi, c->WL, c->bed, x, y, z);
+        return true;
     });
 }
 
@@ -94,5 +115,7 @@ void coral_sampler_nhflow::sample(const std::vector<double> &xyz, std::vector<do
         u = p->ccipol4V(d->U, d->WL, d->bed, x, y, z);
         v = p->ccipol4V(d->V, d->WL, d->bed, x, y, z);
         w = p->ccipol4V(d->W, d->WL, d->bed, x, y, z);
-    });
+    },
+    [](double, double) {return false;},
+    [](double, double, double, double&) {return false;});
 }

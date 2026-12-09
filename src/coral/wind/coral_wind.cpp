@@ -69,6 +69,19 @@ iec_event iec_event_from(const std::string &s)
     return iec_event::none;
 }
 
+Vec3 wind_inflow::mean_direction(const Vec3 &p, double t) const
+{
+    Vec3 u = velocity(p, t);
+    u(2) = 0.0;
+    return u.norm() > 1.0e-12 ? Vec3(u.normalized()) : Vec3(Vec3::UnitX());
+}
+
+Vec3 wind_field::mean_direction(const Vec3 &p, double t) const
+{
+    const double a = direction(p(2), t);
+    return Vec3(std::cos(a), std::sin(a), 0.0);
+}
+
 wind_field::wind_field(double U_ref, double z_ref, double direction) : U_ref_(U_ref), z_ref_(z_ref), dir_(direction) {}
 
 void wind_field::set_series(const std::vector<series_row> &rows, double L_ref)

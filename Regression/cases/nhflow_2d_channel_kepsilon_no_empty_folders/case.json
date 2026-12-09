@@ -1,0 +1,15 @@
+{
+ "base": "nhflow_2d_channel_kepsilon",
+ "steps": 3,
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "folders"
+ ],
+ "description": "nhflow_2d_channel_kepsilon for 3 steps: NHFLOW channel; no empty REEF3D_* folder (patch 0036)",
+ "covers": [
+  "output_folder_of (output_folder.h)"
+ ],
+ "no_empty_folders": true
+}

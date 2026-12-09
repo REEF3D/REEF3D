@@ -104,6 +104,23 @@ namespace coral
         dynamic_stall_settings dyn_stall;
     };
 
+    // the shape of a rotor at the current state for the output (coral_shape.h), global: the hub centre H and the shaft
+    // axis e (downwind), the hub radius; per station its point, the chord direction towards the leading edge (twist,
+    // pitch and elastic torsion included: as the aerodynamics sees it), its chord and blade; the tower of the tower
+    // potential flow (its base and top where its body is now, the diameters), if any
+    struct rotor_shape
+    {
+        Vec3 H = Vec3::Zero(), e = Vec3::UnitX();
+        double R_hub = 0.0;
+        int hub = -1;
+        std::vector<Vec3> P, chord;
+        std::vector<double> c;
+        std::vector<int> blade, body;
+        bool tower = false;
+        Vec3 tower_base = Vec3::Zero(), tower_top = Vec3::Zero();
+        double D_base = 0.0, D_top = 0.0;
+    };
+
     struct station_load
     {
         Vec3 P, F, M;
@@ -147,6 +164,9 @@ namespace coral
         Vec3 tower_influence(const model&, const Vec3 &P, const Vec3 &u) const;
 
         Vec3 hub_centre(const model&) const;
+        int hub_body() const {return hub_;}
+        // the shape of the rotor at the current state (no aerodynamics computed)
+        void shape(const model&, double t, rotor_shape&) const;
         const std::vector<aero_station> &stations() const {return st_;}
         const rotor_aero_settings &settings() const {return set_;}
         bool unsteady() const {return set_.dyn_inflow.on || set_.dyn_stall.model > 0;}

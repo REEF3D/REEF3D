@@ -12,6 +12,7 @@
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_timeint.h"
 #include"coral/io/coral_input.h"
+#include"coral/panel/coral_panel_green.h"
 #include"coral/wind/coral_wind.h"
 #include<cmath>
 #include<complex>
@@ -208,8 +209,8 @@ static void test_stall()
             const std::complex<double> ik(0, kr);
             const std::complex<double> ex = 1.0 - p.A1 - p.A2 + p.A1*p.b1/(p.b1 + ik) + p.A2*p.b2/(p.b2 + ik);
             // Theodorsen's function C(k) = H1(k)/(H1(k) + i H0(k)), H = J - i Y (Hankel functions of the second kind)
-            const std::complex<double> H1(std::cyl_bessel_j(1.0, kr), -std::cyl_neumann(1.0, kr));
-            const std::complex<double> H0(std::cyl_bessel_j(0.0, kr), -std::cyl_neumann(0.0, kr));
+            const std::complex<double> H1(bessel_j1(kr), -bessel_y1(kr));     // coral_panel_green (Apple's libc++ has no
+            const std::complex<double> H0(bessel_j0(kr), -bessel_y0(kr));     // std::cyl_bessel_j)
             const std::complex<double> Ck = H1/(H1 + std::complex<double>(0, 1)*H0);
             check(std::abs(got - ex) < 2e-3 && std::abs(got - Ck) < 0.02,
                   fmt("HGM attached flow at k = %.2f: cl/(Cl_alpha alpha) = %.4f at %.2f deg (the model's indicial function: %.4f",

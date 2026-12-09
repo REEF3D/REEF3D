@@ -75,17 +75,15 @@ void fnpf_state::write_result(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     // read result section
     for(i=is;i<ie;++i)
     for(j=js;j<je;++j)
-    PSLICECHECK4
     {
-    ffn=float(c->eta(i,j));
+    ffn = p->flagslice4[IJ]>0 ? float(c->eta(i,j)) : 0.0f;
     result.write((char*)&ffn, sizeof (float));
     } 
     
     for(i=is;i<ie;++i)
     for(j=js;j<je;++j)
-    PSLICECHECK4
     {
-    ffn=float(c->Fifsf(i,j));
+    ffn = p->flagslice4[IJ]>0 ? float(c->Fifsf(i,j)) : 0.0f;
     result.write((char*)&ffn, sizeof (float));
     } 
     
@@ -94,27 +92,24 @@ void fnpf_state::write_result(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     for(i=is;i<ie;++i)
     for(j=js;j<je;++j)
     for(k=0; k<p->knoz+1; ++k)
-    FPCHECK  
     {
-    ffn=float(c->U[FIJK]);
+    ffn = p->flag7[FIJK]>0 ? float(c->U[FIJK]) : 0.0f;
     result.write((char*)&ffn, sizeof (float));
     } 
 
 	for(i=is;i<ie;++i)
     for(j=js;j<je;++j)
     for(k=0; k<p->knoz+1; ++k)
-    FPCHECK 
     {
-    ffn=float(c->V[FIJK]);
+    ffn = p->flag7[FIJK]>0 ? float(c->V[FIJK]) : 0.0f;
     result.write((char*)&ffn, sizeof (float));
     } 
 
 	for(i=is;i<ie;++i)
     for(j=js;j<je;++j)
     for(k=0; k<p->knoz+1; ++k)
-    FPCHECK 
     {
-    ffn=float(c->W[FIJK]);
+    ffn = p->flag7[FIJK]>0 ? float(c->W[FIJK]) : 0.0f;
     result.write((char*)&ffn, sizeof (float));
     } 
     }
@@ -123,9 +118,8 @@ void fnpf_state::write_result(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     for(i=is;i<ie;++i)
     for(j=js;j<je;++j)
     for(k=0; k<p->knoz+1; ++k)
-    FPCHECK 
     {
-    ffn=float(c->Fi[FIJK]);
+    ffn = p->flag7[FIJK]>0 ? float(c->Fi[FIJK]) : 0.0f;
     result.write((char*)&ffn, sizeof (float));
     } 
 	

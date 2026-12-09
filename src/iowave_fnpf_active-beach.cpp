@@ -32,18 +32,46 @@ void iowave::active_beach_fnpf(lexer *p, fdm_fnpf *c, ghostcell* pgc, double *Fi
     // B 99 4: linear-theory profile of the B 92 wave, eta omega cosh(k(h+z))/sinh(kh)
     // B 99 5: shallow-water flux, carried linearly between z = B 123 and the surface
     // B 99 7: two-band, shallow-water velocity for the low-passed deviation, B 99 4 profile for the rest
+    // B 532 1: the deviation from the wave theory at x+ (surface and velocity per level, ramped) instead of
+    // from still water, so the edge lets the theory wave through and absorbs only the rest. For flumes where
+    // the waves of the theory reach the beach (constant depth): the bound long waves of 2nd-order waves (and
+    // the mean of B 537) then leave without the reflection of 15-20 % that the shallow-water velocity of the
+    // edge gives them (their flux per elevation differs from that of a free long wave, validation 28).
     double eta_R,Uc,eta_T,eta_M,hd,z,zabs,wsf,fac,multiplier;
     
     // B 99 8: gauges and filter once per step on all ranks (global sums)
     if(sirw_out.on)
     sirw_out.update(p,pgc,eta,p->simtime);
     
+    // B 537 1: the mean of the incident 2nd-order waves (set-down, return current) is not absorbed
+    double eta0=0.0, ur0=0.0, vr0=0.0;
+    const bool wtarget = p->B532==1 && !sirw_out.on;
+    double rw = 0.0;
+    
+    if(p->B537==1 && !wtarget)
+    {
+    wave_mean(p,eta0,ur0,vr0);
+    eta0 *= ramp(p);
+    ur0 *= ramp(p);
+    }
+    
 		for(n=0;n<p->gcslout_count;++n)
 		{
 		i=p->gcslout[n][0];
 		j=p->gcslout[n][1];
 		
-		eta_T = 0.0;
+		eta_T = eta0;
+        
+        // B 532: the wave theory at the beach column
+        double xb=0.0, yb=0.0;
+        if(wtarget)
+        {
+        xb = xgen(p);
+        yb = ygen(p);
+        rw = ramp_beach(p,xb);
+        eta_T = rw*wave_eta(p,pgc,xb,yb);
+        }
+        
 		eta_M = eta(i,j); 
 		eta_R = eta_M-eta_T;
         
@@ -97,22 +125,31 @@ void iowave::active_beach_fnpf(lexer *p, fdm_fnpf *c, ghostcell* pgc, double *Fi
                 if(ab2_out)
                 Uc = eL*sqrt(9.81/hd) + ab2_prof(hd,z)*eS;
 				
-				Uin[FIp1JK]=Uc;
+                // B 532: plus the velocity of the theory at the level
+                double uT = ur0;
+                if(wtarget)
+                uT = rw*wave_u(p,pgc,xb,yb,z);
+                
+				Uin[FIp1JK]=Uc + uT;
 			}
+        
+        // B 532: the surface velocity of the theory
+        if(wtarget)
+        ur0 = rw*wave_u(p,pgc,xb,yb,eta_T);
         
         // free surface: the surface velocity (top level)
         if(p->A329==1)
         { 
-        Fifsf(i+1,j) = Fifsf(i,j) + Uc*1.0*p->DXP[IP1];
-        Fifsf(i+2,j) = Fifsf(i,j) + Uc*2.0*p->DXP[IP1];
-        Fifsf(i+3,j) = Fifsf(i,j) + Uc*3.0*p->DXP[IP1];
+        Fifsf(i+1,j) = Fifsf(i,j) + (Uc+ur0)*1.0*p->DXP[IP1];
+        Fifsf(i+2,j) = Fifsf(i,j) + (Uc+ur0)*2.0*p->DXP[IP1];
+        Fifsf(i+3,j) = Fifsf(i,j) + (Uc+ur0)*3.0*p->DXP[IP1];
         }
         
         if(p->A329>=2)
         {
-        Fifsf(i+1,j) = (4.0/3.0)*Fifsf(i,j) - (1.0/3.0)*Fifsf(i-1,j) - (2.0/3.0)*Uc*(-0.5*p->XP[IM1] + 2.0*p->XP[IP] - 1.5*p->XP[IP1]);
-        Fifsf(i+2,j) = (4.0/3.0)*Fifsf(i,j) - (1.0/3.0)*Fifsf(i-1,j) - (2.0/3.0)*Uc*(-0.5*p->XP[IM1] + 2.0*p->XP[IP] - 1.5*p->XP[IP2]);
-        Fifsf(i+3,j) = (4.0/3.0)*Fifsf(i,j) - (1.0/3.0)*Fifsf(i-1,j) - (2.0/3.0)*Uc*(-0.5*p->XP[IM1] + 2.0*p->XP[IP] - 1.5*p->XP[IP3]);
+        Fifsf(i+1,j) = (4.0/3.0)*Fifsf(i,j) - (1.0/3.0)*Fifsf(i-1,j) - (2.0/3.0)*(Uc+ur0)*(-0.5*p->XP[IM1] + 2.0*p->XP[IP] - 1.5*p->XP[IP1]);
+        Fifsf(i+2,j) = (4.0/3.0)*Fifsf(i,j) - (1.0/3.0)*Fifsf(i-1,j) - (2.0/3.0)*(Uc+ur0)*(-0.5*p->XP[IM1] + 2.0*p->XP[IP] - 1.5*p->XP[IP2]);
+        Fifsf(i+3,j) = (4.0/3.0)*Fifsf(i,j) - (1.0/3.0)*Fifsf(i-1,j) - (2.0/3.0)*(Uc+ur0)*(-0.5*p->XP[IM1] + 2.0*p->XP[IP] - 1.5*p->XP[IP3]);
         }
         
         // ghost potential with the velocity of its level

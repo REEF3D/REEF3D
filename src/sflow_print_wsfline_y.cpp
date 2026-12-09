@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include<sys/types.h>
 #include"wsfline_ipol.h"
 
+#include"output_folder.h"
 sflow_print_wsfline_y::sflow_print_wsfline_y(lexer *p, fdm2D *b, ghostcell *pgc)
 {
 	p->Iarray(iloc,p->P56);
@@ -39,9 +40,6 @@ sflow_print_wsfline_y::sflow_print_wsfline_y(lexer *p, fdm2D *b, ghostcell *pgc)
 
     ini_location(p,b,pgc);
 
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_SFLOW_WSFLINE_Y",0777);
 }
 
 sflow_print_wsfline_y::~sflow_print_wsfline_y()
@@ -62,6 +60,7 @@ void sflow_print_wsfline_y::start(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *pf
 		// open file
 		sprintf(name,"./REEF3D_SFLOW_WSFLINE_Y/REEF3D-SFLOW-wsfline_y-%08i.dat",num);
 		
+		output_folder_of(name);
 		wsfout.open(name);
 
 		wsfout<<"simtime:  "<<p->simtime<<endl;

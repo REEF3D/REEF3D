@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_tide_flat_hs",
+ "ctrl_set": {
+  "A 210": "11"
+ },
+ "ctrl_add": [
+  "N 44 1.0e-14"
+ ],
+ "steps": 200,
+ "description": "sflow_2d_tide_flat_hs with the semi-implicit step A 210 11 (eta system to 1e-14): the tide floods and drains the flat, the cells dry and wet without the wetting and drying iteration changing the pattern; the CPU run of the device cases *_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "tide",
+  "wetdry"
+ ],
+ "covers": [
+  "SFLOW semi-implicit A 210 11: Riemann edge, friction, wetting and drying"
+ ],
+ "architect": "Hans Bihs"
+}

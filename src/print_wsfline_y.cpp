@@ -28,6 +28,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"wave_interface.h"
+#include"output_folder.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -39,9 +40,6 @@ print_wsfline_y::print_wsfline_y(lexer *p, fdm* a, ghostcell *pgc)
 
     ini_location(p,a,pgc);
 
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_CFD_WSFLINE_Y",0777);
 }
 
 print_wsfline_y::~print_wsfline_y()
@@ -62,6 +60,7 @@ void print_wsfline_y::wsfline(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow)
 		// open file
 		sprintf(name,"./REEF3D_CFD_WSFLINE_Y/REEF3D-CFD-wsfline_y-%08i.dat",num);
 
+		output_folder_of(name);
 		wsfout.open(name);
 
 		wsfout<<"simtime:  "<<p->simtime<<endl;

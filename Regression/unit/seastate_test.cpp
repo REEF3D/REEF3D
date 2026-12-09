@@ -415,6 +415,44 @@ static void test_swan_spc()
     seastate_swan_spc bad;
     check(!bad.read("no_such_file.spc",err),"missing file reported");
 
+    // location and record of a nonstationary file with several locations
+    {
+        std::ofstream o("seastate_test_tmp.spc");
+        o<<"SWAN   1\n$ test\nTIME\n     1\nLOCATIONS\n     3\n 10.0 20.0\n 30.0 40.0\n 50.0 60.0\n";
+        o<<"AFREQ\n     2\n 0.1\n 0.2\nNDIR\n     2\n 270.0\n 90.0\n";
+        o<<"QUANT\n     1\nVaDens\nm2/Hz/degr\n -0.9900E+02\n";
+        o<<"20240101.000000\nFACTOR\n 1.0\n 1 2\n 3 4\nFACTOR\n 1.0\n 5 6\n 7 8\nNODATA\n";
+        o<<"20240101.060000\nFACTOR\n 2.0\n 1 2\n 3 4\nZERO\nFACTOR\n 1.0\n 9 9\n 9 9\n";
+    }
+    {
+        seastate_swan_spc s;
+        seastate_swan_spc_select q;
+
+        q.loc = 2; q.time = 1;
+        check(s.read("seastate_test_tmp.spc",err,q) && s.E[0]==5.0 && s.E[1]==6.0 && s.x==30.0 && s.date=="20240101.000000","SPC: location 2, record 1");
+
+        q.loc = 1; q.time = 2;
+        check(s.read("seastate_test_tmp.spc",err,q) && s.E[0]==2.0 && s.E[3]==8.0 && s.date=="20240101.060000","SPC: location 1, record 2 with its FACTOR");
+
+        q.loc = 3; q.time = -1;
+        check(s.read("seastate_test_tmp.spc",err,q) && s.time==2 && !s.nodata && s.E[0]==9.0,"SPC: last record");
+
+        q.loc = 3; q.time = 1;
+        check(s.read("seastate_test_tmp.spc",err,q) && s.nodata,"SPC: NODATA location reported");
+
+        q.loc = 2; q.time = 2;
+        check(s.read("seastate_test_tmp.spc",err,q) && s.nodata,"SPC: ZERO location reported");
+
+        q.loc = 1; q.time = 1; q.nearest = true; q.x = 49.0; q.y = 59.0;
+        check(s.read("seastate_test_tmp.spc",err,q) && s.loc==3,"SPC: closest location");
+
+        q.nearest = false; q.loc = 4;
+        check(!s.read("seastate_test_tmp.spc",err,q),"SPC: location out of range reported");
+
+        q.loc = 1; q.time = 3;
+        check(!s.read("seastate_test_tmp.spc",err,q),"SPC: record out of range reported");
+    }
+    std::remove("seastate_test_tmp.spc");
     // a file on a direction sector (SWAN CGRID SECTOR, the nesting output of a run with A 717), 270 to 90 deg through 0,
     // with energy up to its end at 90 deg (cos^2 around 60 deg): no energy in the directions of the gap beyond half a
     // bin from its ends, the directions inside as from the file of the full circle
@@ -1599,6 +1637,51 @@ static void test_st4()
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Phase 29: the rates of the first pass of dia_mp kept for the second
+// ---------------------------------------------------------------------------------------------
+static void test_phase29()
+{
+    std::cout<<"Phase 29: second pass of dia_mp with the rates of the first"<<std::endl;
+
+    seastate_grid sg(32,0.04,1.0,36);
+    const int nb=sg.nbin;
+    const double d=60.0;
+    cell_kin ck(sg,d);
+    std::vector<float> N=make_spectrum(sg,2.5,8.0,3.3,0.6,4.0);
+
+    // the second pass (gains only) with the rates kept from the first pass against a second pass that computes them
+    // itself, for the full circle and for a window of the sweep
+    for(int win=0; win<2; ++win)
+    {
+        seastate_source_param a; a.dia=true; a.dia_mp=true;
+        seastate_source s1(sg,a), s2(sg,a);
+        std::vector<double> P(nb), D(nb), G(nb), L(nb), Gk(nb), Gn(nb), Ln(nb), r1(nb,1.0), r(nb);
+        for(int x=0;x<nb;++x) r[x]=0.5+0.01*double(x%97);
+        const int ma=win ? 9 : 0, mb=win ? 17 : -1;
+        s1.compute(N.data(),d,ck.k.data(),ck.cg.data(),P.data(),D.data(),ma,mb);
+        s1.dia_mp(N.data(),r1.data(),G.data(),L.data());
+        s1.dia_mp(N.data(),r.data(),Gk.data(),L.data(),true);
+        s2.compute(N.data(),d,ck.k.data(),ck.cg.data(),P.data(),D.data(),ma,mb);
+        s2.dia_mp(N.data(),r.data(),Gn.data(),Ln.data(),true);
+        double e=0.0, gm=0.0;
+        for(int x=0;x<nb;++x) {e=std::max(e,std::fabs(Gk[x]-Gn[x])); gm=std::max(gm,Gn[x]);}
+        check(gm>0.0 && e==0.0,std::string("dia_mp: the second pass with the kept rates gives the same gains, bitwise (")+(win ? "window" : "full circle")+")");
+
+        // a new compute drops the kept rates: the second pass after it belongs to the new spectrum
+        std::vector<float> N2(N);
+        for(float &v : N2) v*=1.5f;
+        s1.compute(N2.data(),d,ck.k.data(),ck.cg.data(),P.data(),D.data(),ma,mb);
+        s1.dia_mp(N2.data(),r.data(),Gk.data(),L.data(),true);
+        s2.compute(N2.data(),d,ck.k.data(),ck.cg.data(),P.data(),D.data(),ma,mb);
+        s2.dia_mp(N2.data(),r1.data(),G.data(),Ln.data());
+        s2.dia_mp(N2.data(),r.data(),Gn.data(),Ln.data(),true);
+        e=0.0;
+        for(int x=0;x<nb;++x) e=std::max(e,std::fabs(Gk[x]-Gn[x]));
+        check(e==0.0,std::string("dia_mp: the rates of an earlier compute are not taken (")+(win ? "window" : "full circle")+")");
+    }
+}
+
 int main()
 {
     test_grid();
@@ -1617,6 +1700,7 @@ int main()
     test_memory();
     test_st4();
     test_limiter_free();
+    test_phase29();
 
     std::cout<<std::endl<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : std::string())<<std::endl;
     return nfail ? 1 : 0;

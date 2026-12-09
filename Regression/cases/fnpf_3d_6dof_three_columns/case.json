@@ -1,0 +1,9 @@
+{
+ "description": "FNPF: three identical vertical columns (D 0.24 m, draft 0.28 m, 0.577 m from the centre: the offset columns of the OC4 semi at 1:50) as one body in one STL, all six DOF free, in still water. The orientation of the STL triangles (sixdof_geometry::orient) cast one ray from the centroid of each triangle; between identical shells such a ray runs exactly through an edge of the next column, the hit is lost and 116 of 1920 outward triangles were switched: a lateral force and a yaw moment at t = 0, the body drifted and turned in still water (the full OC4 semi blew up on every grid). With three rays from generic points and a majority vote (patch FNPF AMR Floating/0001) no triangle is switched and the body stays at rest.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 20,
+ "files": ["floating.stl"],
+ "tags": ["3d", "fnpf", "6dof", "floating"],
+ "covers": ["sixdof_geometry::orient: several identical shells in one STL (ray through an edge)"]
+}

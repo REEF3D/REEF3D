@@ -136,6 +136,37 @@ void wave_lib_hdc::read_header(lexer *p, ghostcell *pgc)
         
         t_start = simtime[0];
         t_end   = simtime[numiter-1];
+        
+        // still water level of the source (written by DIVEMesh after the simtimes; older HDC
+        // inputs end with the simtimes)
+        swl_header=false;
+        header.read((char*)&ddn, sizeof (double));
+        
+        if(header.gcount()==sizeof(double))
+        swl_header=true;
+        
+        // I 233 is the vertical offset of the source frame: z_source = z_receiver + I 233.
+        // Before, the source columns were built with the receiver's p->wd: with I 233 != 0, or a
+        // receiver still water level (F 60) other than the source's, the velocity profile was
+        // sampled at the wrong heights and the upper part of the water column got the clamped
+        // surface velocity (too much inflow).
+        
+        // with the source still water level: the source columns reach up to SWL + eta; the receiver
+        // point is placed with I 233 if given, otherwise the still water levels are taken to coincide
+        // (z_source = z_receiver + SWL - F 60)
+        if(swl_header)
+        {
+        wdC = ddn;
+        wdP = p->I233!=0.0 ? p->wd + p->I233 : ddn;
+        }
+        
+        // older input without it: the receiver's still water level shifted by I 233, for the columns
+        // and the sampling point alike
+        if(!swl_header)
+        {
+        wdC = p->wd + p->I233;
+        wdP = p->wd + p->I233;
+        }
 
         
         if(Nx==0)

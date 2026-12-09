@@ -1,0 +1,828 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"sflow_device.h"
+#include"sflow_device_si_kernels.h"
+#include"lexer.h"
+#include"fdm2D.h"
+#include"ghostcell.h"
+#include<algorithm>
+#include<chrono>
+#include<cmath>
+#include<cstdlib>
+#include<cstring>
+
+//  SFLOW on a device (A 270): the semi-implicit step A 210 11 (sflow_momentum_SI::step_single, hydrostatic) with
+//  the kernels of sflow_device_si_kernels.h.  The eta system is solved on the device for the increment of the
+//  level (conjugate gradients, a V(1,1) cycle as preconditioner); the host waits only where it tests the residual.
+
+namespace
+{
+    double si_now()
+    {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+}
+
+void sflow_device::launch(int k,const int *a,int na,int gx,int gy)
+{
+    sfl_launch L;
+    L.k=k;
+    L.na=na;
+    L.gx=gx;
+    L.gy=gy;
+    for(int n=0;n<na;++n) L.a[n]=a[n];
+    counted_launch(L);
+}
+
+//  array k of level l of the eta solve: 0, 1 couplings, 2 reaction, 3 diagonal, 4 solution, 5 right-hand side
+int sflow_device::si_la(int l,int k) const
+{
+    static const int l0[6]={SIA_AXS,SIA_AYS,SIA_RR,SIA_DG,SIA_Z,SIA_R};
+    return l==0 ? l0[k] : NHA_N + 6*(l-1) + k;
+}
+
+void sflow_device::si_level(int l)
+{
+    P.lx=slx[l];
+    P.ly=sly[l];
+    P.lg=(l==0) ? 3 : 1;
+    P.lj=sly[l] + 2*P.lg;
+}
+
+//  ------------------------------------------------------------------ set-up
+void sflow_device::si_ini(lexer *p,fdm2D *b)
+{
+    const int mg=increment::marge;
+
+    P.th=p->A227;
+    P.a232=p->A232;
+    P.dw=(p->A221==2) ? 1 : 0;
+    P.nb=snb;
+
+    //  fourth-order operators: uniform spacing of the direction (sflow_momentum_SI::ho_begin)
+    double ux=0.0, uy=0.0;
+    for(int q=0;q<nx;++q) ux=std::max(ux,fabs(p->DXN[q+mg] - p->DXN[mg])/p->DXN[mg]);
+    for(int q=0;q<ny;++q) uy=std::max(uy,fabs(p->DYN[q+mg] - p->DYN[mg])/p->DYN[mg]);
+    //  not with the ship pressure (X 10 3), as the CPU
+    P.hox=(ux<1.0e-8 && p->X10!=3) ? 1 : 0;
+    P.hoy=(uy<1.0e-8 && p->j_dir==1 && p->X10!=3) ? 1 : 0;
+    P.ship=(p->X10==3) ? 1 : 0;
+    P.nu=p->W2;
+
+    if(idiff)
+    for(long q=0;q<N;++q)
+    {
+        set(SIA_DF0,q,0.0);
+        set(SIA_DF1,q,0.0);
+    }
+
+    for(long q=0;q<N;++q) set(SIA_SPS,q,0.0);
+
+    for(int n=0;n<ni;++n) set(SIA_DPX,n,p->DXP[n-3+mg]);
+    for(int n=0;n<nj;++n) set(SIA_DPY,n,p->DYP[n-3+mg]);
+
+    //  every edge a wall until the host sets it
+    for(int side=1;side<=4;++side)
+    for(int n=0;n<edge_cells(side);++n)
+    {
+        double e[14]={0.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0};
+        si_edge_set(side,n,e);
+    }
+
+    for(long q=0;q<N;++q) set(SIA_WLO,q,-1.0);
+
+    //  tolerance of the eta solve: single precision reaches about 1e-5 of the first residual of the increment
+    stol=(bits==32) ? 1.0e-5 : 1.0e-12;
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_SITOL"))
+    stol=atof(e);
+
+    //  the predictor: one step (A 210 11) or SSP-RK2/3 (A 210 12/13) with the stage state of fast flow (A 236)
+    srk=(p->A210==1) ? 1 : ((p->A210==2) ? 2 : 3);
+    P.fast=(srk>1 && p->A236>=1) ? p->A236 : 0;
+
+    //  sflow_timestep_SI: factor of the advective limit (in fast flow the limit of the stage state), gravity wave
+    //  Courant number or the cap in seconds
+    P.ff=(p->A235>0.0) ? 2.0*p->N47/p->A235 : ((srk==1) ? 2.5 : 1.0);
+    P.ffm=2.0*p->N47/((p->A210==2) ? 0.5 : 0.8);
+    wavecr=(p->A228<0.0) ? -p->A228 : 10.0;
+    dtcap=(p->A228>0.0) ? p->A228 : 0.0;
+
+    //  wetting and drying iteration of the eta system (A 229; si_eta2D::solve_wetdry)
+    wdmax=(p->A229==1) ? 20 : 1;
+
+    le=0;
+    sfirst=true;
+
+    nh_ini(p);
+}
+
+//  the state of the host; a cell with no more than the film is dry, its level at the bed (si_restore)
+void sflow_device::si_push(lexer *p,fdm2D *b)
+{
+    const bool two=(P.mode&2)!=0;
+
+    for(long q=0;q<N;++q)
+    {
+        const double dd=get(SFA_DEP,q);
+        double eta=b->eta.V[q];
+
+        if(eta + b->depth.V[q] <= p->A244 + 1.0e-6)
+        eta=-dd;
+
+        set(SFA_ETA0,q,eta);
+        set(SFA_EL0,q,two ? eta - get(SFA_ETA0,q) : 0.0);
+        set(SFA_ETA1,q,get(SFA_ETA0,q));
+        set(SFA_EL1,q,get(SFA_EL0,q));
+        set(SIA_KS,q,std::max(b->ks.V[q],0.0));
+    }
+
+    if(nh)
+    nh_push(p,b);
+
+    le=0;
+    sfirst=true;
+}
+
+//  ------------------------------------------------------------------- edges
+void sflow_device::si_edge_get(int side,int n,double &eta,double &wl,double &u,double &v,double &uh,double &vh,int &wet,double &q) const
+{
+    const long c=edge_q(side,n);
+    const int E=SFA_ETA0+le, L=SFA_EL0+le;
+
+    eta=get(E,c) + get(L,c);
+    wl=std::max((get(E,c) + get(SFA_DEP,c)) + get(L,c),0.0);
+    u=get(SFA_U,c);
+    v=get(SFA_V,c);
+    uh=get(SFA_UH0,c);
+    vh=get(SFA_VH0,c);
+    wet=((const unsigned char*)(base+off[SFA_WET0+wc]))[c];
+    if(wet==0)
+    u=v=uh=vh=0.0;
+    q=side==1 ? get(SIA_QX,c-nj) : side==2 ? get(SIA_QX,c) : side==3 ? get(SIA_QY,c-1) : get(SIA_QY,c);
+}
+
+void sflow_device::si_edge_set(int side,int n,const double *e)
+{
+    const int a=side<=2 ? SIA_SEX : SIA_SEY;
+    const long m=edge_cells(side);
+    const long sd=(side-1)%2;
+
+    for(int k=0;k<14;++k)
+    set(a,(14*sd + k)*m + n,e[k]);
+}
+
+//  ---------------------------------------------------------------- eta solve
+void sflow_device::si_half(int l,int col)
+{
+    si_level(l);
+    P.col=col;
+    const int a[5]={si_la(l,4),si_la(l,5),si_la(l,0),si_la(l,1),si_la(l,3)};
+    launch(SIK_SMOOTH,a,5,sly[l],(slx[l]+1)/2);
+}
+
+//  z = M^-1 r: one V(1,1) cycle, red-black before and black-red after the coarse level
+void sflow_device::si_vcycle()
+{
+    const int L=(int)slx.size();
+    const int nc=4;
+
+    for(int l=0;l<L;++l)
+    {
+        si_level(l);
+        P.col=0;
+        {const int a[3]={si_la(l,4),si_la(l,5),si_la(l,3)}; launch(SIK_SMOOTH0,a,3,sly[l],slx[l]);}
+        si_half(l,1);
+
+        if(l==L-1)
+        {
+            for(int s=1;s<nc;++s){si_half(l,0); si_half(l,1);}
+            for(int s=0;s<nc;++s){si_half(l,1); si_half(l,0);}
+            break;
+        }
+
+        si_level(l+1);
+        P.j2=sly[l] + (l==0 ? 6 : 2);
+        P.g2=(l==0) ? 3 : 1;
+        const int a[6]={si_la(l,4),si_la(l,5),si_la(l,0),si_la(l,1),si_la(l,3),si_la(l+1,5)};
+        launch(SIK_RESREST,a,6,sly[l+1],slx[l+1]);
+    }
+
+    for(int l=L-2;l>=0;--l)
+    {
+        si_level(l);
+        P.j2=sly[l+1] + 2;
+        P.g2=1;
+        {const int a[2]={si_la(l+1,4),si_la(l,4)}; launch(SIK_PROLONG,a,2,sly[l],slx[l]);}
+        si_half(l,1);
+        si_half(l,0);
+    }
+
+    si_level(0);
+}
+
+//  the ghost velocities of the solids inside the grid: a work item per copy, or the list in its order in one
+void sflow_device::solid_ghosts()
+{
+    if(gpar)
+    {const int a[3]={SIA_GT,SFA_U,SFA_V}; launch(SIK_SGHOSTP,a,3,ngt,1);}
+    else
+    {const int a[3]={SIA_GL,SFA_U,SFA_V}; launch(SIK_SGHOST,a,3,1,1);}
+}
+
+void sflow_device::si_sums(int part,int row,int slot)
+{
+    si_level(0);
+    {const int a[2]={part,row}; launch(SIK_SUM1,a,2,nx,1);}
+    {const int a[1]={row}; launch(SIK_SUM2A,a,1,64,1);}
+    P.slot=slot;
+    {const int a[2]={row,SIA_SC}; launch(SIK_SUM2,a,2,1,1);}
+}
+
+//  a0.a1 -> slot, a0.a0 -> 1
+void sflow_device::si_dots(int a0,int a1,int slot)
+{
+    si_level(0);
+    {const int a[4]={a0,a1,SIA_PART1,SIA_PART2}; launch(SIK_DOT2,a,4,snb,nx);}
+    si_sums(SIA_PART1,SIA_ROW1,slot);
+    si_sums(SIA_PART2,SIA_ROW2,1);
+}
+
+//  the rows of the pattern (pass 0: all wet, the increment zero) and the operators of the levels
+void sflow_device::si_rows(int pass,double pdry)
+{
+    const int E=SFA_ETA0+le, L=SFA_EL0+le;
+
+    si_level(0);
+    P.pass=pass;
+    P.a=pdry;
+    {const int a[14]={E,L,SFA_DEP,SIA_R1,SIA_RR1,SIA_BD,SIA_PW,SIA_D,SIA_AXS,SIA_AYS,SIA_R,SIA_RR,SFA_RDX,SFA_RDY};
+     launch(SIK_WDROWS,a,14,ny,nx);}
+    P.pass=0;
+    P.a=0.0;
+
+    {const int a[4]={SIA_AXS,SIA_AYS,SIA_RR,SIA_DG}; launch(SIK_DIAG,a,4,ny,nx);}
+
+    for(int l=1;l<(int)slx.size();++l)
+    {
+        si_level(l);
+        P.j2=sly[l-1] + (l==1 ? 6 : 2);
+        P.g2=(l==1) ? 3 : 1;
+        const int c[7]={si_la(l-1,0),si_la(l-1,1),si_la(l-1,2),si_la(l,0),si_la(l,1),si_la(l,2),si_la(l,3)};
+        launch(SIK_COARSEN,c,7,sly[l],slx[l]);
+    }
+
+    si_level(0);
+}
+
+//  Conjugate gradients with one V cycle as preconditioner on the increment SIA_D and its residual SIA_R.  rr0: the
+//  squared residual the tolerance is relative to, the first one of the step (< 0: not set yet).  Returns false
+//  when the solve broke down (not finite, or far from converged at the last iteration).
+bool sflow_device::si_cg(double &rr0)
+{
+    int cur=2, it=0, check=3;
+    const int maxit=200;
+    double rel=0.0;
+
+    si_vcycle();
+    si_dots(SIA_R,SIA_Z,cur);
+    {si_level(0); P.col=1; P.slot=cur; const int a[3]={SIA_SC,SIA_Z,SIA_PP}; launch(SIK_PUPD,a,3,ny,nx);}
+
+    double t0=si_now();
+    bool good=be->sync(fail);
+    twait+=si_now()-t0;
+    ++nsync;
+
+    const double rr=get(SIA_SC,1);
+
+    if(rr0<0.0)
+    rr0=rr;
+
+    if(good && rr0>0.0)
+    rel=sqrt(rr/rr0);
+
+    if(good && rr0>0.0 && !(rel<=stol))
+    while(it<maxit)
+    {
+        si_level(0);
+        {const int a[5]={SIA_PP,SIA_AXS,SIA_AYS,SIA_DG,SIA_AP}; launch(SIK_AP,a,5,ny,nx);}
+        {const int a[3]={SIA_PP,SIA_AP,SIA_PART1}; launch(SIK_DOT,a,3,snb,nx);}
+        si_sums(SIA_PART1,SIA_ROW1,0);
+        {si_level(0); P.slot=cur; const int a[5]={SIA_SC,SIA_PP,SIA_AP,SIA_D,SIA_R}; launch(SIK_XR,a,5,ny,nx);}
+        si_vcycle();
+        si_dots(SIA_R,SIA_Z,5-cur);
+        {si_level(0); P.col=0; P.slot=cur; const int a[3]={SIA_SC,SIA_Z,SIA_PP}; launch(SIK_PUPD,a,3,ny,nx);}
+        cur=5-cur;
+        ++it;
+
+        if(it>=check || it==maxit)
+        {
+            t0=si_now();
+            good=be->sync(fail);
+            twait+=si_now()-t0;
+            ++nsync;
+
+            rel=sqrt(get(SIA_SC,1)/rr0);
+            if(!good || !(rel>stol))
+            break;
+            check=it+2;
+        }
+    }
+
+    siter+=it;
+
+    return good && std::isfinite(rel) && !(it==maxit && rel>1.0e3*stol);
+}
+
+//  Dry islands (si_eta2D::wd_islands), on the host: the dry rows the search on the device left without an exit
+//  (SIA_RCH 1) in connected groups.  A group that holds water (the sum of its volume equations, more than a film
+//  of 1 mm) and was not made wet before in this step becomes wet again: the iteration then finds the level that
+//  holds its volume.  Returns the change of the number of rows whose pattern changed; dry: the number of dry rows.
+long sflow_device::si_islands(long &dry)
+{
+    const int E=SFA_ETA0+le, L=SFA_EL0+le;
+    const double film=1.0e-3;
+    long change=0;
+
+    if(!sprset)
+    {
+        spr.assign((size_t)nx*ny,0);
+        sprset=true;
+    }
+
+    std::vector<long> comp, stack;
+    const long dq[4]={nj,-nj,1,-1};
+
+    for(int i=0;i<nx;++i)
+    for(int j=0;j<ny;++j)
+    {
+        const long q0=(long)(i+3)*nj + j+3;
+
+        if(get(SIA_RCH,q0)!=1.0)
+        continue;
+
+        comp.clear();
+        stack.clear();
+        stack.push_back(q0);
+        set(SIA_RCH,q0,3.0);
+
+        while(!stack.empty())
+        {
+            const long q=stack.back();
+            stack.pop_back();
+            comp.push_back(q);
+
+            const double c[4]={get(SIA_AXS,q),get(SIA_AXS,q-nj),get(SIA_AYS,q),get(SIA_AYS,q-1)};
+
+            for(int d=0;d<4;++d)
+            if(c[d]>0.0 && get(SIA_RCH,q+dq[d])==1.0)
+            {
+                set(SIA_RCH,q+dq[d],3.0);
+                stack.push_back(q+dq[d]);
+            }
+        }
+
+        double vol=0.0, area=0.0;
+        bool again=false;
+
+        for(long q : comp)
+        {
+            const int ci=(int)(q/nj) - 3, cj=(int)(q%nj) - 3;
+            const double A=1.0/(get(SFA_RDX,ci+3)*get(SFA_RDY,cj+3));
+
+            vol+=get(SIA_R1,q) + A*((get(E,q) + get(SFA_DEP,q)) + get(L,q));
+            area+=A;
+            again=again || spr[(size_t)ci*ny + cj]!=0;
+        }
+
+        if(vol<=film*area || again)
+        continue;
+
+        for(long q : comp)
+        {
+            const int ci=(int)(q/nj) - 3, cj=(int)(q%nj) - 3;
+
+            change+=(get(SIA_PW0,q)<0.5) ? 1 : -1;
+            set(SIA_PW,q,1.0);
+            spr[(size_t)ci*ny + cj]=1;
+            --dry;
+        }
+
+        ++sisl;
+    }
+
+    return change;
+}
+
+//  -------------------------------------------------------------------- step
+//  A 212 2: the Jacobi sweeps of a stage. The coefficients of a cell sum to at most S = nu max(2/(dx_p dx) + ...),
+//  (h nu)_f/h_P <= nu; the error falls by S/(S + 1/(alpha dt)) per sweep, to the round-off of the precision
+int sflow_device::dsweeps(lexer *p,double alpha)
+{
+    const int mg=increment::marge;
+    double sx=0.0, sy=0.0;
+
+    for(int i=0;i<nx;++i) sx=std::max(sx,(1.0/p->DXP[i+mg] + 1.0/p->DXP[i-1+mg])/p->DXN[i+mg]);
+    for(int j=0;j<ny;++j) sy=std::max(sy,(1.0/p->DYP[j+mg] + 1.0/p->DYP[j-1+mg])/p->DYN[j+mg]);
+
+    const double s=p->W2*(2.0*std::max(sx,sy) + std::min(sx,sy));
+    const double rho=s/(s + 1.0/(alpha*p->dt));
+    const double eps=(bits==64) ? 1.0e-16 : 1.0e-8;
+
+    if(!(rho>0.0))
+    return 1;
+
+    return std::min(std::max((int)ceil(log(eps)/log(rho)),2),400);
+}
+
+//  A 212 2 (sflow_idiff::diff_u, diff_v): the stage momenta uhs, vhs with the implicit diffusion of the stage
+//  velocities SFA_U, SFA_V into SIA_UHD, SIA_VHD; components c0..c1 (3: diff_w of the explicit step with the
+//  non-hydrostatic pressure, the velocity wv, the momentum uhs, into SIA_UHD)
+void sflow_device::diffusion(lexer *p,int E,int L,int W,int uhs,int vhs,int c0,int c1,int wv)
+{
+    const int n=dsweeps(p,1.0-P.a);
+    const int V=(wv>=0) ? wv : SFA_V;
+
+    for(int c=c0;c<=c1;++c)
+    {
+        P.dc=c;
+
+        {const int a[18]={E,L,SFA_DEP,W,SFA_FL,SFA_U,V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,
+                          SIA_DCE,SIA_DCW,SIA_DCN,SIA_DCS,SIA_DDG,SIA_DRH,SIA_DF0};
+         launch(SIK_DSET,a,18,ny,nx);}
+
+        int f0=SIA_DF0, f1=SIA_DF1;
+
+        for(int k=0;k<n;++k)
+        {
+            const int a[8]={SIA_DCE,SIA_DCW,SIA_DCN,SIA_DCS,SIA_DDG,SIA_DRH,f0,f1};
+            launch(SIK_DJAC,a,8,ny,nx);
+            std::swap(f0,f1);
+        }
+
+        {const int a[9]={E,L,SFA_DEP,W,SFA_U,V,c==2 ? vhs : uhs,f0,c==2 ? SIA_VHD : SIA_UHD};
+         launch(SIK_DFIN,a,9,ny,nx);}
+    }
+
+    P.dc=0;
+}
+
+void sflow_device::si_step(lexer *p)
+{
+    si_step(p,nullptr);
+}
+
+void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
+{
+    const int E=SFA_ETA0+le, L=SFA_EL0+le, En=SFA_ETA0+1-le, Ln=SFA_EL0+1-le;
+    const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
+    const long w=bits/8;
+
+    P.dt=p->dt;
+    P.r=p->dt/std::max(p->dt_old,1.0e-20);
+    P.first=sfirst ? 1 : 0;
+    P.nb=snb;
+
+    //  the device has been waited for (timestep, edges): the increment and the scalars start at zero
+    std::memset(base+off[SIA_D],0,(size_t)(N*w));
+    std::memset(base+off[SIA_SC],0,(size_t)(16*w));
+
+    //  a cell the sweep after the last step dried has no momentum (sflow_eta::wetdry)
+    {const int a[5]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,W}; launch(SFK_DRY,a,5);}
+
+    //  A 221 2: the cells that keep the dry land next to them as a wall (drywall_cells)
+    if(P.dw!=0)
+    {const int a[8]={E,L,SFA_DEP,W,SFA_RDX,SFA_RDY,SIA_DWC,SFA_FL}; launch(SIK_CLIFF,a,8,ny,nx);}
+
+    //  1. faces and cells at t^n
+    {const int a[17]={E,L,SFA_DEP,W,SFA_V,SFA_UH0,SIA_KS,SIA_QX,SIA_HXO,SIA_QXO,SIA_HX,SIA_ALX,SIA_MFX,SIA_QXA,SIA_QXN,SIA_SEX,SFA_FL};
+     launch(SIK_XFACE_A,a,17,ny,nx+1);}
+    {const int a[17]={E,L,SFA_DEP,W,SFA_U,SFA_VH0,SIA_KS,SIA_QY,SIA_HYO,SIA_QYO,SIA_HY,SIA_ALY,SIA_MFY,SIA_QYA,SIA_QYN,SIA_SEY,SFA_FL};
+     launch(SIK_YFACE_A,a,17,ny+1,nx);}
+    {const int a[20]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY,
+                      SIA_WLQ,SIA_FWC,SIA_DWC,SFA_FL};
+     launch(SIK_CELL_A,a,20,ny,nx);}
+
+    //  3. predictor
+    if(srk==1)
+    {
+        //  the host part of the step that only the predictor reads (the ship pressure), while the device runs the faces
+        if(mid)
+        {
+            be->flush();
+            mid();
+        }
+
+        //  one step: BCG advection with its source term
+        P.a=0.0;
+        {const int a[20]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS};
+         launch(SIK_XFLUX,a,20,ny,nx+1);}
+        {const int a[20]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS};
+         launch(SIK_YFLUX,a,20,ny+1,nx);}
+        //  A 212 2: the ghost cells of the velocities first (walls mirrored, open edges as the host set them, solids), as
+        //  the stages of the SSP-RK predictors
+        if(idiff)
+        {
+            P.pass=2;
+            {const int a[8]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDX}; launch(SFK_WALLX,a,8);}
+            {const int a[8]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDY}; launch(SFK_WALLY,a,8);}
+            P.pass=0;
+
+            if(ngl>0)
+            solid_ghosts();
+
+            diffusion(p,E,L,W,SFA_UH0,SFA_VH0);
+        }
+
+        {const int a[18]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
+                          idiff ? SIA_UHD : SFA_UH0,idiff ? SIA_VHD : SFA_VH0};
+         launch(SIK_PRED,a,18,ny,nx);}
+    }
+    else
+    {
+        //  SSP-RK2/3 with q^n and H^n (si_stage_vel, si_stage_rhs): the stage velocities (later stages: with the
+        //  acceleration of t^n at the depth of the time level; fast flow on its stage state), their ghost cells,
+        //  WENO fluxes, the stage
+        const int us[3]={SFA_UH0,SIA_UHA,SIA_UHB}, vs[3]={SFA_VH0,SIA_VHA,SIA_VHB};
+
+        for(int s=0;s<srk;++s)
+        {
+            const int UHs=us[s], VHs=vs[s];
+            const int UHo=(s==srk-1) ? SFA_UH1 : us[s+1], VHo=(s==srk-1) ? SFA_VH1 : vs[s+1];
+
+            P.stc=(s==0) ? 0.0 : ((s==1) ? 1.0 : 0.5);
+            P.fts=(P.fast==0 || s==0) ? 0.0 : ((s==1) ? 1.0 : 0.5);
+            P.a=(srk==2) ? ((s==0) ? 0.0 : 0.5) : ((s==0) ? 0.0 : ((s==1) ? 0.75 : 1.0/3.0));
+
+            if(s==1)
+            {
+                const int a[19]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,
+                                 NHA_DNX,NHA_DNY,SIA_DWC,SFA_FL,SIA_SPS};
+                launch(SIK_ACCEL,a,19,ny,nx);
+            }
+
+            if(s>=1)
+            {
+                const int a[17]={E,L,SFA_DEP,W,UHs,VHs,SIA_ACU,SIA_ACV,SFA_ETA2,SIA_WLQ,SIA_FWC,SIA_QXO,SIA_QYO,SFA_U,SFA_V,SFA_RDX,SFA_RDY};
+                launch(SIK_SVEL,a,17,ny,nx);
+            }
+
+            //  ghost cells of the velocities: walls mirrored, open edges as the host set them (sfl_edge_x)
+            P.pass=2;
+            {const int a[8]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDX}; launch(SFK_WALLX,a,8);}
+            {const int a[8]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDY}; launch(SFK_WALLY,a,8);}
+            P.pass=0;
+
+            //  and those of the solids inside the grid
+            if(ngl>0)
+            solid_ghosts();
+
+            {const int a[16]={E,L,SFA_U,SFA_V,UHs,SFA_UH0,SIA_FWC,SIA_ALX,SIA_HX,SIA_QXO,SIA_QXN,SFA_FUX,SFA_FVX,SFA_CX,SIA_DPX,SIA_SEX};
+             launch(SIK_XFLUXR,a,16,ny,nx+1);}
+            {const int a[16]={E,L,SFA_U,SFA_V,VHs,SFA_VH0,SIA_FWC,SIA_ALY,SIA_HY,SIA_QYO,SIA_QYN,SFA_FUY,SFA_FVY,SFA_CY,SIA_DPY,SIA_SEY};
+             launch(SIK_YFLUXR,a,16,ny+1,nx);}
+            if(idiff)
+            diffusion(p,E,L,W,UHs,VHs);
+
+            {const int a[18]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
+                              idiff ? SIA_UHD : UHs,idiff ? SIA_VHD : VHs};
+             launch(SIK_PRED,a,18,ny,nx);}
+
+            //  the host part of the step that the later stages read (the ship pressure: sis_accel), while the device
+            //  runs the first stage
+            if(s==0 && mid)
+            {
+                be->flush();
+                mid();
+            }
+        }
+
+        P.stc=P.fts=0.0;
+    }
+
+    //  4.-6. face predictor and the eta system for the increment of the level
+    {const int a[16]={E,L,SFA_EL2,SIA_HOC,SFA_UH1,SIA_HX,SIA_ALX,SFA_FEX,SIA_CX0,SIA_QXE,SIA_AX,SIA_AXS,SFA_RDY,SIA_DPX,SIA_SEX,SIA_SPS};
+     launch(SIK_XASM,a,16,ny,nx+1);}
+    {const int a[16]={E,L,SFA_EL2,SIA_HOC,SFA_VH1,SIA_HY,SIA_ALY,SFA_FEY,SIA_CY0,SIA_QYE,SIA_AY,SIA_AYS,SFA_RDX,SIA_DPY,SIA_SEY,SIA_SPS};
+     launch(SIK_YASM,a,16,ny+1,nx);}
+    {const int a[15]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R1,SIA_RR1,SIA_BD,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY};
+     launch(SIK_RHS,a,15,ny,nx);}
+
+    //  non-hydrostatic pressure (A 220 2/3): the level and the pressure from one coupled system (sflow_device_nh.cpp)
+    if(nh)
+    {
+        nh_assemble(E,L,W);
+        nh_solve(E,L);
+    }
+
+    //  6. the eta system for the increment of the level.  The wetting and drying iteration (A 229, Casulli 2009;
+    //  si_eta2D::solve_wetdry): all rows wet first, then rows whose level falls to the bed lose their wet area and
+    //  the system of the new pattern is solved from the last increment, until the pattern stays
+    else
+    {
+        double rr0=-1.0, pdry=0.0;
+
+        swd=0;
+        sdry=0;
+        sisl=0;
+        siter=0;
+        sprset=false;
+        ssing=false;
+
+        for(int it=0;it<wdmax;++it)
+        {
+            si_rows((it>0 || pdry>0.0) ? 1 : 0,pdry);
+
+            //  a pattern with dry rows connected only among themselves and no water to speak of is singular: when
+            //  the solve breaks down it is repeated from the level of the start of the step with dry rows of a
+            //  wet area 1.0e-6 of the cell, which stay for the rest of the step
+            if(!si_cg(rr0) && pdry==0.0 && fail.empty())
+            {
+                std::memset(base+off[SIA_D],0,(size_t)(N*w));
+                pdry=1.0e-6;
+                ssing=true;
+                si_rows(1,pdry);
+                si_cg(rr0);
+            }
+
+            ++swd;
+
+            if(wdmax==1)
+            break;
+
+            //  the new pattern, the numbers of rows that changed and of dry rows; dry rows without an exit
+            si_level(0);
+            {const int a[9]={E,L,SFA_DEP,SIA_D,SIA_AXS,SIA_AYS,SIA_BD,SIA_PW,SIA_PW0}; launch(SIK_WDUPD,a,9,ny,nx);}
+            {const int a[5]={SIA_AXS,SIA_AYS,SIA_BD,SIA_PW,SIA_RCH}; launch(SIK_WDSEED,a,5,ny,nx);}
+            for(int s=0;s<4;++s)
+            {const int a[3]={SIA_AXS,SIA_AYS,SIA_RCH}; launch(SIK_WDREACH,a,3,ny,nx);}
+
+            P.col=0;
+            {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
+            si_sums(SIA_PART1,SIA_ROW1,6);
+            si_sums(SIA_PART2,SIA_ROW2,7);
+            P.col=1;
+            {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
+            si_sums(SIA_PART1,SIA_ROW1,8);
+            P.col=0;
+
+            double t0=si_now();
+            bool good=be->sync(fail);
+            twait+=si_now()-t0;
+            ++nsync;
+
+            long change=(long)(get(SIA_SC,6) + 0.5);
+            sdry=(long)(get(SIA_SC,7) + 0.5);
+            double left=get(SIA_SC,8);
+
+            //  rows left without an exit: more sweeps until one changes nothing, then they are islands
+            while(good && left>0.0)
+            {
+                for(int s=0;s<8;++s)
+                {const int a[3]={SIA_AXS,SIA_AYS,SIA_RCH}; launch(SIK_WDREACH,a,3,ny,nx);}
+
+                P.col=1;
+                {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
+                si_sums(SIA_PART1,SIA_ROW1,8);
+                P.col=0;
+
+                t0=si_now();
+                good=be->sync(fail);
+                twait+=si_now()-t0;
+                ++nsync;
+
+                const double now=get(SIA_SC,8);
+                if(now==left)
+                break;
+                left=now;
+            }
+
+            if(good && left>0.0)
+            change+=si_islands(sdry);
+
+            if(!good || change==0)
+            break;
+        }
+    }
+
+    //  7.-9. q^{n+1}, the level, the wet cells, the momentum of the cells
+    {const int a[9]={E,L,SIA_D,SIA_HX,SIA_QXE,SIA_AX,SIA_QX,SIA_SEX,NHA_QNX}; launch(SIK_XQNEW,a,9,ny,nx+1);}
+    {const int a[9]={E,L,SIA_D,SIA_HY,SIA_QYE,SIA_AY,SIA_QY,SIA_SEY,NHA_QNY}; launch(SIK_YQNEW,a,9,ny+1,nx);}
+    {const int a[12]={E,L,SFA_DEP,SIA_QX,SIA_QY,SIA_QXN,SIA_QYN,En,Ln,SFA_EL2,SFA_RDX,SFA_RDY}; launch(SIK_ETA,a,12,ny,nx);}
+
+    P.nofilm=1;
+    {const int a[6]={En,Ln,SFA_DEP,W,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
+    {const int a[7]={En,Ln,SFA_DEP,W,SFA_TMP,Wn,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
+    P.nofilm=0;
+
+    {const int a[25]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_UH1,SFA_UH2,SIA_HX,SIA_MFX,SFA_FEX,SIA_CX0,SFA_ETA2,SFA_KL,SFA_UH0,SFA_U,SIA_DPX,SIA_SEX,
+                      NHA_QNX,NHA_DNX,SIA_DWC,SFA_FL,SIA_SPS};
+     launch(SIK_XMOM,a,25,ny,nx);}
+    {const int a[25]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_VH1,SFA_VH2,SIA_HY,SIA_MFY,SFA_FEY,SIA_CY0,SFA_ETA2,SFA_KL,SFA_VH0,SFA_V,SIA_DPY,SIA_SEY,
+                      NHA_QNY,NHA_DNY,SIA_DWC,SFA_FL,SIA_SPS};
+     launch(SIK_YMOM,a,25,ny,nx);}
+
+    //  non-hydrostatic pressure: W H of t^{n+1} (nh_cell), P of the hydrostatic cells zero
+    if(nh)
+    {const int a[10]={Wn,NHA_WHP,NHA_CC,NHA_P,SIA_WLQ,NHA_PHI,NHA_WH,En,Ln,SFA_DEP}; launch(NHK_FIN,a,10,ny,nx);}
+
+    //  the numerical beach (B 99 1/2: relax, once per step); the face discharges follow the change of the momenta
+    if(beach)
+    {
+        {const int a[13]={SIA_NB,En,Ln,SFA_DEP,Wn,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_UH2,SFA_VH2,SFA_FL,SFA_EL2}; launch(SIK_RELAX,a,13,ny,nx);}
+        {const int a[3]={SIA_HX,SFA_UH2,SIA_QX}; launch(SIK_XRELAX,a,3,ny,nx);}
+        {const int a[3]={SIA_HY,SFA_VH2,SIA_QY}; launch(SIK_YRELAX,a,3,ny,nx);}
+        if(nh)
+        {const int a[3]={SIA_NB,NHA_WH,NHA_P}; launch(NHK_RELAX,a,3,ny,nx);}
+    }
+
+    //  the wetting and drying sweep at the end of the step (sflow_f: sflow_eta::depth_update), flags only: the
+    //  scheme keeps the water of a cell that dries (si_restore).  The flags of the sweep are in the array of the
+    //  start of the step again, the ones before it in the other (pull: the film and the diagnostics of the output).
+    //  The momentum of a cell the sweep dried goes at the start of the next step (above)
+    P.nofilm=1;
+    {const int a[6]={En,Ln,SFA_DEP,Wn,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
+    {const int a[7]={En,Ln,SFA_DEP,Wn,SFA_TMP,W,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
+    P.nofilm=0;
+
+    le=1-le;
+    sfirst=false;
+}
+
+//  --------------------------------------------------------- the time step
+//  sflow_timestep_SI: dt = min( 2 N 47/max(flowfac (|u|/dx + |v|/dy)), cap ), the cap A 228 in seconds or the
+//  gravity wave Courant number (10; A 228 < 0: -A 228) over the wet cells
+bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
+{
+    {
+        const int a[14]={SFA_ETA0+le,SFA_EL0+le,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_ETA0+1-le,SFA_EL0+1-le,SIA_D,SIA_AX,SIA_AY,
+                         SFA_RDX,SFA_RDY,SIA_RED};
+        launch(SIK_REDUCE,a,14,nb,nx);
+    }
+
+    const double t0=si_now();
+    const bool good=be->sync(fail);
+    twait+=si_now()-t0;
+    ++nsync;
+
+    double sg=0.0, cp=0.0, hm=0.0, um=0.0, vm=0.0, bad=0.0, vol=0.0;
+    const long nr=(long)nx*nb;
+    for(long r=0;r<nr;++r)
+    {
+        sg=std::max(sg,get(SIA_RED,8*r));
+        cp=std::max(cp,get(SIA_RED,8*r+1));
+        hm=std::max(hm,get(SIA_RED,8*r+2));
+        um=std::max(um,get(SIA_RED,8*r+3));
+        vm=std::max(vm,get(SIA_RED,8*r+4));
+        bad+=get(SIA_RED,8*r+5);
+        vol+=get(SIA_RED,8*r+6);
+    }
+
+    p->dt_old=p->dt;
+    p->umax=um;
+    p->vmax=vm;
+    p->viscmax=0.0;
+    svol=vol;
+
+    if(!good || bad>0.0 || !(sg==sg))
+    {
+        p->umax=p->vmax=NAN;
+        return false;
+    }
+
+    double cmin=sg>0.0 ? 1.0/sg : 1.0e20;
+
+    //  X 10 3: the moving pressure travels at most about one cell per step (sflow_timestep_SI)
+    if(p->X10==3)
+    {
+        const double us=fabs(p->ufbi)/p->DXM + p->y_dir*fabs(p->vfbi)/p->DXM;
+
+        if(us>1.0e-20)
+        cmin=std::min(cmin,1.0/us);
+    }
+    const double cap=dtcap>0.0 ? dtcap : (cp>0.0 ? (nh ? 1.0/(wavecr*cp) : wavecr/cp) : 1.0e20);
+
+    p->dt=std::min(p->N47*2.0*cmin,cap);
+    p->dt=pgc->timesync(p->dt);
+
+    return true;
+}

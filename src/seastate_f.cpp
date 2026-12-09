@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"seastate_vtp.h"
 #include"seastate_exchange.h"
 #include"seastate_implicit.h"
+#include"seastate_device.h"
 #include"seastate_source.h"
 #include"seastate_surfbeat.h"
 #include"seastate_roller.h"
@@ -70,6 +71,7 @@ seastate_f::~seastate_f()
     delete preg;
     delete pex;
     delete psolv;
+    delete pdev;
     delete N0;
     delete gNs;
     delete gM;
@@ -125,7 +127,7 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
         ++p->count;
         starttime=pgc->timer();
 
-        if(p->mpirank==0 && (p->count%p->P12==0))
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
         {
         cout<<"------------------------------------"<<endl;
         cout<<p->count<<endl;
@@ -166,7 +168,7 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
         p->totaltime+=p->itertime;
         p->meantime=p->totaltime/double(p->count);
 
-        if(p->mpirank==0 && (p->count%p->P12==0))
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
         {
         cout<<"Hs max: "<<setprecision(5)<<hsmax<<"   Hs mean: "<<setprecision(5)<<hsmean<<"   iterations: "<<iter_done;
         if(p->A700==2)
@@ -207,6 +209,32 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
     // Phase 19: the time of the pipelined sweeps per rank
     if(kba)
     pipeline_report(p,pgc);
+
+    // Phase 33: the time of the threaded sweeps on one rank
+    if(!kba && pgc->globalmax(double(psolv->thread_used()))>1.0)
+    thread_report(p,pgc);
+
+    // A 759: the time of the device
+    if(pdev!=nullptr && p->mpirank==0 && psolv->device_fills()>0)
+    {
+    const double T = p->totaltime>0.0 ? p->totaltime : 1.0;
+    cout<<"SEASTATE device (A 759 "<<p->A759<<", "<<pdev->name()<<"): "<<psolv->device_fills()<<" fills of the source terms before the sweeps, "
+        <<setprecision(4)<<psolv->device_cells()/double(psolv->device_fills())<<" cells each; "<<psolv->device_fill_seconds()<<" s ("
+        <<100.0*psolv->device_fill_seconds()/T<<" % of the run), of that "<<pdev->seconds<<" s in the device; "
+        <<pdev->megabytes()<<" MB"<<setprecision(6)<<endl;
+    }
+
+    // Phase 29 (A 782): the share of the cell solves that the settled cells saved
+    if(active)
+    {
+    double ns = psolv->active_solved(), nc = psolv->active_cells();
+    if(pamr!=nullptr)
+    pamr->active_counts(ns,nc);
+    ns = pgc->globalsum(ns);
+    nc = pgc->globalsum(nc);
+    if(p->mpirank==0 && nc>0.0)
+    cout<<"SEASTATE settled cells (A 782 "<<p->A782<<"): "<<setprecision(4)<<100.0*ns/nc<<" % of the cells solved over all iterations"<<endl;
+    }
 
     // online collocation (A 787 1): a stationary run takes the final field; the statistics
     colloc_end(p,pgc);
@@ -251,6 +279,52 @@ void seastate_f::pipeline_report(lexer *p, ghostcell *pgc)
         const double T = v[0]>0.0 ? v[0] : 1.0;
         cout<<setprecision(3)<<"   "<<r<<"   "<<v[0]<<"   "<<100.0*v[3]/T<<" %   "<<100.0*v[4]/T<<" %   "<<100.0*v[5]/T<<" %   "
             <<100.0*v[6]/T<<" %   "<<100.0*v[7]/T<<" %   "<<100.0*v[8]/T<<" %   "<<100.0*v[9]/T<<" %"<<endl;
+    }
+    cout.precision(pr);
+}
+
+// Phase 33: the time of the threaded sweeps of every rank over the run (seastate_implicit::thread_stats): the run (the
+// time of the steps), in it the transport (the iterations), in that the threaded sweeps of the whole grid (their set-up,
+// the work of the tiles, the waiting of the threads for a tile before the first one and between the tiles, per thread)
+// and what is outside them; on stdout and in REEF3D_SEASTATE_Log/REEF3D_SEASTATE_threads.dat
+void seastate_f::thread_report(lexer *p, ghostcell *pgc)
+{
+    const seastate_implicit::kba_stats &s = psolv->thread_stats();
+    const double nt = std::max(1,psolv->thread_used());
+    const int nv = 11;
+    double mine[nv] = {p->totaltime,t_trans,double(n_trans),double(s.sweeps),s.wall,s.finish,s.busy/nt,s.fill/nt,s.idle/nt,nt,
+                       double(psolv->thread_tile())};
+    std::vector<double> all(size_t(nv)*p->mpi_size,0.0);
+    MPI_Gather(mine,nv,MPI_DOUBLE,all.data(),nv,MPI_DOUBLE,0,reef3d_comm());
+
+    if(p->mpirank!=0)
+    return;
+
+    mkdir("./REEF3D_SEASTATE_Log",0777);
+    ofstream out("./REEF3D_SEASTATE_Log/REEF3D_SEASTATE_threads.dat");
+    out<<"# SEASTATE threaded sweeps (A 798) per rank [s] over the run: the steps, the transport (iterations), their number, the"
+       <<" threaded sweeps of the whole grid, their wall time, their set-up, per thread the work of the tiles, the waiting before"
+       <<" the first tile (fill) and between the tiles; the threads, the tile size"<<endl;
+    out<<"# rank \t run [s] \t transport [s] \t iterations \t sweeps \t sweeps [s] \t set-up \t work \t fill \t idle \t threads \t tile"<<endl;
+    out<<setprecision(6);
+
+    const streamsize pr = cout.precision();
+    cout<<"SEASTATE threads (A 798 "<<int(nt)<<", tiles of "<<psolv->thread_tile()<<" x "<<psolv->thread_tile()
+        <<" cells): per rank the share of the run time"<<endl;
+    cout<<"   rank   run [s]   transport   sweeps   set-up   work   fill   between tiles   start and end of the threads"
+        <<"   in the transport outside the sweeps   efficiency of the sweeps"<<endl;
+    for(int r=0; r<p->mpi_size; ++r)
+    {
+        const double *v = &all[size_t(nv)*r];
+        out<<r;
+        for(int k=0; k<nv; ++k)
+        out<<" \t "<<v[k];
+        out<<"\n";
+        const double T = v[0]>0.0 ? v[0] : 1.0;
+        cout<<setprecision(3)<<"   "<<r<<"   "<<v[0]<<"   "<<100.0*v[1]/T<<" %   "<<100.0*v[4]/T<<" %   "<<100.0*v[5]/T<<" %   "
+            <<100.0*v[6]/T<<" %   "<<100.0*v[7]/T<<" %   "<<100.0*v[8]/T<<" %   "<<100.0*(v[4]-v[6]-v[7]-v[8])/T<<" %   "
+            <<100.0*(v[1]-v[4]-v[5])/T<<" %   "
+            <<100.0*v[6]/(v[4]>0.0 ? v[4] : 1.0)<<" %"<<endl;
     }
     cout.precision(pr);
 }

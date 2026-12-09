@@ -49,6 +49,41 @@ void net_barDyn::coupling_dlm_cfd(lexer *p, fdm *a, ghostcell *pgc)
     }
 
 
+    //- X 327 1, 2: the force on the fluid is the reaction of the hydrodynamic force on the knots (the drag and lift of
+    //  their screens, the knots and the sinkers, net_barDyn::dragForce), the mean over the sub-steps of the last step,
+    //  at the knots (w/o density, as below; the same on all ranks, no sum). With X 327 0 a second screen model on
+    //  the triangles of the net, with the solidity of the undeformed net and the fluid velocity of the stage: its force
+    //  was not that on the net (validation 41: 24.6 kN on the net, a wake as of much less).
+    //- X 327 1: the same force spread over the net as a sheet (sheetForces: points on its meshes, the force of a knot
+    //  shared out with its bilinear weights). At the knots alone (X 327 2) the force of a knot is a point load in the
+    //  kernel of the grid (4 cells): once the cells are smaller than about a quarter of the knots' spacing the kernels
+    //  no longer overlap, the fluid passes between the knots and each knot samples the deficit of its own load: the
+    //  model cage of Lader & Enerhaug (2005) at 0.33 m/s took 57, 52 and 37 N on grids of 0.1, 0.075 and 0.05 m, as a
+    //  sheet 57.8, 57.4 and 57.1 N. (The cylinder, the cone and the wall all have their meshes, meshID.)
+    if (p->X327 == 1 && meshID.size() > 0)
+    {
+        sheetForces(p);
+        return;
+    }
+    
+    if (p->X327 >= 1)
+    {
+        const int k0 = nfK[0][0];      // the inner knots (those with a hydrodynamic force, dragForce)
+        
+        lagrangePoints.resize(nK - k0);
+        lagrangeForces.resize(nK - k0);
+        
+        for (int knotI = k0; knotI < nK; knotI++)
+        {
+            const double rho = coupledField[knotI][3] > 0.0 ? coupledField[knotI][3] : p->W1;
+            
+            lagrangePoints[knotI - k0] = x_.row(knotI);
+            lagrangeForces[knotI - k0] = hydroMean_.row(knotI)/rho;
+        }
+        
+        return;
+    }
+
     //- Triangulate net
     triangulation(p,pgc);
     
@@ -96,7 +131,8 @@ void net_barDyn::coupling_dlm_cfd(lexer *p, fdm *a, ghostcell *pgc)
 
         area = 0.5*mag;
         
-        normalVec /= mag;
+        // a triangle folded to no area takes no force (and would divide by zero)
+        normalVec /= (mag > 1.0e-12 ? mag : 1.0);
 
         const Eigen::Vector3d& coordI = lagrangePoints[i];
         
@@ -129,7 +165,8 @@ void net_barDyn::coupling_dlm_cfd(lexer *p, fdm *a, ghostcell *pgc)
             
             // Angle between velocity and normal vector
             
-            double thetan = acos(n_d.dot(n_s));     
+            // the dot product of two unit vectors can come out just above 1 in floating point: acos would give NaN
+            double thetan = acos(std::max(-1.0, std::min(1.0, double(n_d.dot(n_s)))));
 
 
             // Normal vector of lift force
@@ -152,8 +189,9 @@ void net_barDyn::coupling_dlm_cfd(lexer *p, fdm *a, ghostcell *pgc)
                 
                 screenForceCoeff(p,cd,cl,v_mag_corr,thetan,p->X321_Sn[nNet]);
                 
-                // Froude momentum theory
-                v_mag_corr = v_mag*cd/(2.0*(sqrt(1.0 + cd) - 1.0)); 
+                // Froude momentum theory: v cd/(2 (sqrt(1 + cd) - 1)), written as v (sqrt(1 + cd) + 1)/2, the same
+                // without the division by zero of a triangle along the flow (cd -> 0), which gave an infinite force
+                v_mag_corr = v_mag*0.5*(sqrt(1.0 + std::max(cd, -1.0)) + 1.0); 
 
                 error = fabs(v_mag_corr - error);
                 
@@ -169,7 +207,7 @@ void net_barDyn::coupling_dlm_cfd(lexer *p, fdm *a, ghostcell *pgc)
 
             // Save directional forces at lagrangian points (w/o density since multiplied later)
 
-            lagrangeForces[i] = 0.5*area*pow(v_mag_corr,2.0)*(cd*n_d + cl*n_l);
+            lagrangeForces[i] = (mag > 1.0e-12) ? Vector3d(0.5*area*pow(v_mag_corr,2.0)*(cd*n_d + cl*n_l)) : Vector3d(Vector3d::Zero());
             
             //cout<<lagrangeForces[i]<<endl;
 

@@ -741,6 +741,7 @@ void dem_f::route_walls(lexer *p, ghostcell *pgc, const vector<double> &loc, vec
         C.x = dem_vec(b[1],b[2],b[3]);
         C.n = dem_vec(b[4],b[5],b[6]);
         C.gap = b[7];
+        C.keep = int(llround(b[0]))>=dem_shape::support_feature;
         const dem_material &M = core.mats[core.bodies[n].mat];
         C.mu = 0.5*(M.friction + core.wallmat.friction);
         C.e  = 0.5*(M.restitution + core.wallmat.restitution);

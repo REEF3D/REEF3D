@@ -26,6 +26,8 @@ Author: Tobias Martin
 #include"ghostcell.h"
 #include"6DOF_output_dir.h"
 #include"runlog.h"
+#include"lagoon_nets.h"
+#include"output_folder.h"
 
 
 void mooring_Catenary::print(lexer *p)
@@ -54,10 +56,24 @@ void mooring_Catenary::print(lexer *p)
 		
 		// Reconstruct line
 		buildLine(p);
-		
 
+		// P 18: the line in the LAGOON store as well (lagoon_moorings); P 18 1: instead of the .vtk file
+		lagoon_line_points k;
+		for (int n = 0; n < H; ++n)
+		{
+			k.xyz.insert(k.xyz.end(), {float(x[n]), float(y[n]), float(z[n])});
+			k.tension.push_back(float(T[n]));
+		}
+		for (int n = 0; n < H-1; ++n)
+		k.bars.insert(k.bars.end(), {n, n+1});
+		const bool stored = lagoon_moorings::output(p, line, num, std::move(k));
+
+		if(!(stored && p->P18==1))
+		{
 		// Print results
+		output_folder_of(name);  // the folder with the first file
 		ofstream result;
+		output_folder_of(name);
 		result.open(name, ios::binary);
 		
 		result << "# vtk DataFile Version 2.0" << endl;
@@ -90,7 +106,7 @@ void mooring_Catenary::print(lexer *p)
 		snprintf(sname,sizeof(sname),"mooring%i",line);
 		if(p->plog)
 		p->plog->written(p,num,sname,"mooring",name,0);
-
+		}
 
 		eTout<<p->simtime<<" \t "<<T[H-1]<<endl;	
 	}

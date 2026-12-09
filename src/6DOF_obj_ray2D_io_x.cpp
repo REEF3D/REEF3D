@@ -46,7 +46,7 @@ void sixdof_obj_2D::ray_cast_2D_io_x(lexer* p, ghostcell* pgc,int ts,int te)
     int checkin;
 	double psi = 1.0e-8*p->DXM;
     
-    SLICELOOP4
+    WSLICELOOP4
 	{
         cl(i,j) = 0;
         cr(i,j) = 0;
@@ -171,7 +171,7 @@ void sixdof_obj_2D::ray_cast_2D_io_x(lexer* p, ghostcell* pgc,int ts,int te)
                 
                 Rx = u*Ax + v*Bx + w*Cx;
                 
-                for(i=0;i<p->knox;++i)
+                for(i=wi0;i<wi1;++i)
                 {
                     if(p->XP[IP]<Rx)
                     cr(i,j) += 1;
@@ -184,7 +184,7 @@ void sixdof_obj_2D::ray_cast_2D_io_x(lexer* p, ghostcell* pgc,int ts,int te)
         }
     }
     
-    SLICELOOP4
+    WSLICELOOP4
 	if((cl(i,j)+1)%2==0  && (cr(i,j)+1)%2==0)
 	fsio(i,j)=-1;
 

@@ -275,7 +275,7 @@ void fnpf_ice::breaking_moments(lexer *p)
         }
     }
     
-    for(auto &e : cell)
+    for(auto &e : cell1)
     {
         const fnpf_ice_floe &fl = floe[e.f];
         
@@ -287,7 +287,8 @@ void fnpf_ice::breaking_moments(lexer *p)
         // loads of the first RK stage, i.e. of the accepted state t^n: the intermediate stages carry the
         // stiff lid modes with O(1) errors once omega_lid*dt ~ 1, the accepted state does not
         const double az = fl.acc1[2] + fl.alp1[0]*ry - fl.alp1[1]*rx;
-        const double qA = e.phi*e.area*(e.pl1 - fl.pw - fl.rho*fl.h*az);
+        const double ho = (owflag && fl.area>0.0) ? fl.Vo/fl.area : 0.0;
+        const double qA = e.phi*e.area*(e.pl1 - fl.pw - rhow*g*ho - (fl.rho*fl.h + rhow*ho)*az);
         
         double *Q = &Mcut[nq*e.f];
         
@@ -302,8 +303,48 @@ void fnpf_ice::breaking_moments(lexer *p)
         }
     }
     
+    // the line loads to rank 0 only (breaking_decide), and from each rank only the floes it has cells of:
+    // an MPI_Allreduce of all floes cost nq doubles per floe on every rank every check (5 km MIZ case:
+    // 1668 floes x 768 bins = 10 MB per step on each of 128 ranks)
     if(p->mpi_size>1)
-    MPI_Allreduce(MPI_IN_PLACE, Mcut.data(), int(nq*nf), MPI_DOUBLE, MPI_SUM, comm);
+    {
+        vector<char> has(nf,0);
+        for(auto &e : cell1)
+        if(floe[e.f].type==0)
+        has[e.f] = 1;
+        
+        vector<double> buf;
+        if(p->mpirank>0)
+        for(size_t f=0; f<nf; ++f)
+        if(has[f])
+        {
+            buf.push_back(double(f));
+            buf.insert(buf.end(), Mcut.begin()+nq*f, Mcut.begin()+nq*(f+1));
+        }
+        
+        int n = int(buf.size());
+        vector<int> counts(p->mpirank==0 ? p->mpi_size : 0), displs;
+        MPI_Gather(&n, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+        
+        vector<double> all;
+        if(p->mpirank==0)
+        {
+            displs.assign(p->mpi_size,0);
+            for(int r=1; r<p->mpi_size; ++r)
+            displs[r] = displs[r-1] + counts[r-1];
+            all.resize(size_t(displs.back() + counts.back()));
+        }
+        MPI_Gatherv(buf.data(), n, MPI_DOUBLE, all.data(), counts.data(), displs.data(), MPI_DOUBLE, 0, comm);
+        
+        // rank 0: in rank order, as the reduction summed them
+        if(p->mpirank==0)
+        for(size_t pos=0; pos+nq<all.size(); pos+=nq+1)
+        {
+            const size_t f = size_t(all[pos]);
+            for(int q=0; q<nq; ++q)
+            Mcut[nq*f+q] += all[pos+1+q];
+        }
+    }
 }
 
 void fnpf_ice::world_polygon(fnpf_ice_floe &fl, vector<double> &px, vector<double> &py)
@@ -796,6 +837,10 @@ int fnpf_ice::split_floe(lexer *p, size_t f, double nbx, double nby, double s, i
     make_piece(bx,by,pb);
     Aa = pa.area;
     Ab = pb.area;
+    
+    // overwash water shared by area (a chip cleared as rubble takes none: its share stays on the floe)
+    pa.Vo = (mode==2) ? parent.Vo : parent.Vo*Aa/MAX(Aa+Ab,1.0e-20);
+    pb.Vo = (mode==2) ? 0.0 : parent.Vo*Ab/MAX(Aa+Ab,1.0e-20);
     
     if(mode==2)
     {

@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_3d_amr_tow_vref_rk3",
+ "steps": 5,
+ "tags": [
+  "3d",
+  "nhflow",
+  "6dof",
+  "amr",
+  "folders"
+ ],
+ "description": "nhflow_3d_amr_tow_vref_rk3 (a towed body without logs, X 50 0) for 5 steps: no empty REEF3D_NHFLOW_6DOF, no empty REEF3D_* folder at all (patch 0036)",
+ "covers": [
+  "output_folder_of (sixdof_obj_nhflow::initialize_nhflow makes no folder)"
+ ],
+ "folders_absent": [
+  "REEF3D_NHFLOW_6DOF"
+ ],
+ "no_empty_folders": true
+}

@@ -30,6 +30,7 @@ Author: Hans Bihs
 #include<sys/types.h>
 #include"runlog.h"
 
+#include"output_folder.h"
 nhflow_print_wsf::nhflow_print_wsf(lexer *p, fdm_nhf *d) : fileFlushMaxCount(100)
 {
 
@@ -38,13 +39,11 @@ nhflow_print_wsf::nhflow_print_wsf(lexer *p, fdm_nhf *d) : fileFlushMaxCount(100
 	y = p->P51_y;
 
 	
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_NHFLOW_WSF",0777);
 	
     if(p->mpirank==0 && p->P51>0)
     {
     // open WSF file
+	output_folder_of("./REEF3D_NHFLOW_WSF/REEF3D-NHFLOW-WSF-HG.dat");
 	const bool head = reefckpt_open(wsfout,"./REEF3D_NHFLOW_WSF/REEF3D-NHFLOW-WSF-HG.dat",p->I45);   // I 45: continued
 	if(p->plog)
 	p->plog->table_file(p,"wsf","gauges","./REEF3D_NHFLOW_WSF/REEF3D-NHFLOW-WSF-HG.dat");
@@ -124,6 +123,19 @@ void nhflow_print_wsf::ini_location(lexer *p, fdm_nhf *d)
 {
     for(n=0;n<gauge_num;++n)
     {
+        // curvilinear grid (G 50): the gauge in physical coordinates, as the interpolation reads it (ccslipol4, geo_quad);
+        // the rank whose cell holds the point writes it. XP / YP are the logical box there: with posc_i a physical
+        // point was on no rank, and a point of the logical box read the first cell
+        // (one grid; the blocks of a multi-block grid as before)
+        if(p->geo_curv==1 && p->geo_mb==0)
+        {
+        int a=0, b=0;
+        flag[n] = p->geo_cell(x[n],y[n],a,b) ? 1 : 0;
+        iloc[n] = a;
+        jloc[n] = b;
+        continue;
+        }
+
         iloc[n] = p->posc_i(x[n]); 
         
         if(p->j_dir==0)

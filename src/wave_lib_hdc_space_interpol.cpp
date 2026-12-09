@@ -33,7 +33,7 @@ double wave_lib_hdc::space_interpol(lexer *p, double ***F, double x, double y, d
     
     xp = x + p->I231;
     yp = y + p->I232;
-    zp = z + p->I233 + p->wd;
+    zp = z + wdP;
     
     
     if(xp>=Xstart  && xp<Xend && ((yp>=Ystart && yp<Yend)|| jdir==0))

@@ -48,6 +48,7 @@ void concentration_AB::start(fdm* a, lexer* p, convection* pconvec, diffusion* p
     clearrhs(p,a,pgc);
 	pconvec->start(p,a,C,4,a->u,a->v,a->w);
 	pdiff->diff_scalar(p,a,pgc,psolv,C,a->visc,a->eddyv,1.0,1.0);
+    add_source(p,a);
 
 	if(p->count==1)
 	LOOP

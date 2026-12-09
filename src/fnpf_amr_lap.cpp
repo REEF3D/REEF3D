@@ -266,7 +266,7 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
             // the patch-local cycles stay on the CPU.  A 2D grid solves level 0 exactly (xz0), no device
             if(sy!=0)
             {
-                mg0->set_device(reefmg_core::vcycle_device(p0->N16));   // N 16 2, 4: the V-cycle device
+                mg0->set_device(reefmg_core::vcycle_device(reefmg_core::device_key(p0->N16,-1)));   // N 16 2, 4: the V-cycle device
                 mg0->set_device_cycle(p0->N17,p0->N19);
                 mg0->set_device_precision(p0->N21);
             }
@@ -276,7 +276,7 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
                 cout<<"FNPF AMR: level-0 multigrid "<<mg0->err()<<endl;
                 MPI_Abort(MPI_COMM_WORLD,-2760);
             }
-            if(p0->mpirank==0 && p0->N16>0)
+            if(p0->mpirank==0 && reefmg_core::device_key(p0->N16,-1)>0)
             cout<<"FNPF AMR: level-0 multigrid: "<<(sy!=0 ? mg0->device_status() : string("the exact x-z solve of a 2D grid, N 16 not used"))<<endl;
         }
 

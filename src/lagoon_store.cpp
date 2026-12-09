@@ -25,6 +25,7 @@ Architect: Hans Bihs
 
 #include<algorithm>
 #include<atomic>
+#include<bit>
 #include<cctype>
 #include<cerrno>
 #include<cmath>
@@ -51,8 +52,25 @@ namespace
 const uint64_t EMPTY = std::numeric_limits<uint64_t>::max();
 const int CHUNK_VALUES = 2048;  // values an inner chunk should hold at least
 
+// the folders made so far by this process: a store writes the same files with every output, the folders
+// of each path were made again each time (~100 mkdir per output of a particle set). Forgotten when a store
+// is moved aside (begin_run). Shared by the writer threads of the volume outputs: a mutex.
+std::mutex made_mutex;
+std::set<std::string> made;
+
+void forget_dirs()
+{
+    std::lock_guard<std::mutex> lock(made_mutex);
+    made.clear();
+}
+
 void make_dirs(const std::string &dir)
 {
+    {
+        std::lock_guard<std::mutex> lock(made_mutex);
+        if(made.count(dir))
+            return;
+    }
     std::string part;
     std::stringstream ss(dir);
     std::string item;
@@ -67,6 +85,8 @@ void make_dirs(const std::string &dir)
             throw std::runtime_error("lagoon_store: cannot create "+part);
         part += "/";
     }
+    std::lock_guard<std::mutex> lock(made_mutex);
+    made.insert(dir);
 }
 
 // write a file so that a reader never sees half of it
@@ -201,6 +221,24 @@ void put_u64(std::string &s, uint64_t v)
 {
     for(int b=0; b<8; ++b)
         s.push_back(char((v >> (8*b)) & 0xFF));
+}
+
+// the same at a place of a buffer sized before (the per-output arrays: 4096 values with every output,
+// byte by byte push_back was most of the time of a small particle set's output)
+inline void set_u64(char *s, uint64_t v)
+{
+    for(int b=0; b<8; ++b)
+        s[b] = char((v >> (8*b)) & 0xFF);
+}
+
+// n values little endian (a copy on a little-endian machine)
+void put_u64s(char *s, const uint64_t *v, size_t n)
+{
+    if constexpr(std::endian::native==std::endian::little)
+        std::memcpy(s, v, 8*n);
+    else
+        for(size_t i=0; i<n; ++i)
+            set_u64(s+8*i, v[i]);
 }
 
 uint64_t get_u64(const unsigned char *p)
@@ -421,6 +459,15 @@ std::string lagoon_store::run_id(const std::string &json)
     return end==std::string::npos ? "" : json.substr(at + key.size(), end - at - key.size());
 }
 
+namespace
+{
+    // NHFLOW's direct forcing solids of this run (set_forcing_solids) and the NHFLOW stores begun in it: the solids
+    // are made after the printers began their stores (the forcing initialisation comes later)
+    std::vector<double> forcing_points;
+    std::vector<int32_t> forcing_triangles;
+    std::vector<std::string> nhflow_stores;
+}
+
 std::string lagoon_store::begin_run(const std::string &solver, const std::string &run_json)
 {
     // the stores begun in this run: the first writer moves an earlier run's store
@@ -459,11 +506,44 @@ std::string lagoon_store::begin_run(const std::string &solver, const std::string
             aside.clear();
         }
         else
+        {
+            forget_dirs();  // its folders are gone from path
             std::cout<<"LAGOON: the store of the earlier run is now "<<aside<<std::endl;
+        }
     }
     create_root(solver, run_json);
     write_solids();
+    if(solver=="NHFLOW")
+    {
+        nhflow_stores.push_back(path);
+        write_forcing();
+    }
     return aside;
+}
+
+void lagoon_store::set_forcing_solids(std::vector<double> points, std::vector<int32_t> triangles)
+{
+    forcing_points.swap(points);
+    forcing_triangles.swap(triangles);
+
+    // the NHFLOW stores this run began already (their printers come before the forcing initialisation)
+    for(const std::string &store : nhflow_stores)
+        lagoon_store(store).write_forcing();
+}
+
+int lagoon_store::write_forcing() const
+{
+    if(forcing_triangles.empty())
+        return 0;
+    const std::string dir = path + "/forcing";
+    make_dirs(dir);
+    write_file(dir + "/zarr.json",
+               "{\"zarr_format\": 3, \"node_type\": \"group\", \"attributes\": {\"lagoon\": "
+               "{\"role\": \"forcing\", \"source\": \"REEF3D_NHFLOW_FORCING_VTP/REEF3D-NHFLOW-FORCING.vtp\"}}}");
+    const size_t np = forcing_points.size()/3, nt = forcing_triangles.size()/3;
+    write_plain_rows(dir + "/points", forcing_points.data(), np, 3, "float64", 8, "point", "xyz");
+    write_plain_rows(dir + "/triangles", forcing_triangles.data(), nt, 3, "int32", 4, "triangle", "corner");
+    return int(nt);
 }
 
 bool lagoon_store::read_solid_vtp(const std::string &file, std::vector<double> &points,
@@ -535,11 +615,31 @@ bool lagoon_store::read_solid_vtp(const std::string &file, std::vector<double> &
     return true;
 }
 
-int lagoon_store::write_solids(const std::string &paraview) const
+bool lagoon_store::has_solid_commands(const std::string &control)
+{
+    std::ifstream in(control.c_str());
+    if(!in)
+        return true;
+    std::string line;
+    while(std::getline(in, line))
+    {
+        std::istringstream words(line.substr(0, line.find("//")));
+        std::string word;
+        if(words>>word && word=="S")
+            return true;
+    }
+    return false;
+}
+
+int lagoon_store::write_solids(const std::string &paraview, const std::string &control) const
 {
     const std::string file = paraview + "/REEF3D_Solid.vtp";
     struct stat solid;
     if(stat(file.c_str(), &solid)!=0)
+        return 0;
+    // another case's, left in the folder: this case has no solids (as LAGOON decides,
+    // divemesh.find_solids)
+    if(!has_solid_commands(control))
         return 0;
     // left over from another case's DIVEMesh run (as LAGOON decides, divemesh.left_over)
     for(const char *mark : {"/DIVEMesh_Partition.vtp", "/DIVEMesh_grid-preview.vts"})
@@ -884,21 +984,18 @@ void lagoon_store::commit(const std::string &output, int t, double time, long lo
         if(nt>0)
         {
             const size_t first = (t>=0 ? size_t(t) : 0)/chunk*chunk;
-            std::string bytes;
-            for(size_t i=first; i<first+chunk; ++i)
+            std::string bytes(size_t(chunk)*8, '\0');
+            const size_t have = nt>first ? std::min(nt-first, size_t(chunk)) : 0;
+            if(which==0)
+                put_u64s(&bytes[0], reinterpret_cast<const uint64_t*>(sv.data()+first), have);
+            else
             {
-                if(which==0)
-                {
-                    const long long v = i<nt ? sv[i] : 0;
-                    put_u64(bytes, (uint64_t)v);
-                }
-                else
-                {
-                    const double v = i<nt ? tv[i] : std::numeric_limits<double>::quiet_NaN();
-                    uint64_t bits;
-                    std::memcpy(&bits, &v, 8);
-                    put_u64(bytes, bits);
-                }
+                put_u64s(&bytes[0], reinterpret_cast<const uint64_t*>(tv.data()+first), have);
+                const double nan = std::numeric_limits<double>::quiet_NaN();
+                uint64_t bits;
+                std::memcpy(&bits, &nan, 8);
+                for(size_t i=have; i<size_t(chunk); ++i)
+                    set_u64(&bytes[8*i], bits);
             }
             write_file(adir + "/c/" + std::to_string(first/chunk), bytes);
         }
@@ -970,7 +1067,8 @@ bool lagoon_store::parse_vtu_header(const std::string &header, std::vector<vtu_a
     const size_t begin = header.find("<PointData>");
     const size_t end = header.find("</PointData>");
     const size_t at_points = header.find("<Points>");
-    if(begin==std::string::npos || end==std::string::npos || at_points==std::string::npos)
+    const bool coordinates = header.find("<Coordinates>")!=std::string::npos;  // VTR (CFD, P 10 3): grid lines, no points
+    if(begin==std::string::npos || end==std::string::npos || (at_points==std::string::npos && !coordinates))
         return false;
     size_t at = begin;
     while((at = header.find("<DataArray", at))!=std::string::npos && at<end)
@@ -989,6 +1087,8 @@ bool lagoon_store::parse_vtu_header(const std::string &header, std::vector<vtu_a
         fields.push_back(a);
         at += tag.size();
     }
+    if(at_points==std::string::npos)  // the grid lines: the points stay -1, a Cartesian volume needs none
+        return !fields.empty();
     const size_t tag_at = header.find("<DataArray", at_points);
     if(tag_at==std::string::npos)
         return false;
@@ -1228,7 +1328,17 @@ void write_group(const std::string &dir)
 
 lagoon_particles::growing lagoon_particles::make(const std::string &where, const field &f) const
 {
-    return lagoon_rows::make(where, f.integer ? "int32" : "float32", f.components);
+    growing a = lagoon_rows::make(where, f.integer ? "int32" : "float32", f.components);
+    a.chunk_rows = chunk;
+    return a;
+}
+
+void lagoon_particles::chunk_rows(long long rows)
+{
+    if(started)
+        return;
+    chunk_auto = rows<=0;
+    chunk = rows>0 ? std::max(1LL, std::min(rows, ROWS)) : ROWS;
 }
 
 std::string lagoon_particles::fields_json(const std::vector<field> &list) const
@@ -1309,7 +1419,7 @@ lagoon_rows::array lagoon_rows::make(const std::string &dir, const std::string &
 void lagoon_rows::write_meta(const array &a) const
 {
     std::ostringstream j;
-    std::vector<long long> shape = {a.rows}, shard = {ROWS*CHUNKS_PER_SHARD}, inner = {ROWS};
+    std::vector<long long> shape = {a.rows}, shard = {a.chunk_rows*CHUNKS_PER_SHARD}, inner = {a.chunk_rows};
     std::vector<std::string> dims = {a.dimension};
     if(a.components>1)
     {
@@ -1361,8 +1471,8 @@ void lagoon_rows::write_shard(const array &a, long long shard, const std::vector
 void lagoon_rows::append(array &a, const unsigned char *data, size_t rows) const
 {
     const size_t row_bytes = size_t(a.itemsize)*a.components;
-    const size_t chunk_bytes = size_t(ROWS)*row_bytes;
-    const size_t values_per_chunk = size_t(ROWS)*a.components;
+    const size_t chunk_bytes = size_t(a.chunk_rows)*row_bytes;
+    const size_t values_per_chunk = size_t(a.chunk_rows)*a.components;
     size_t done = 0;
     while(done < rows)
     {
@@ -1420,9 +1530,8 @@ void lagoon_rows::write_ends(const std::string &adir, const std::vector<long lon
     if(nt>0)
     {
         const size_t first = (nt-1)/chunk*chunk;
-        std::string bytes;
-        for(size_t i=first; i<first+chunk; ++i)
-            put_u64(bytes, (uint64_t)(i<nt ? rows[i] : 0));
+        std::string bytes(size_t(chunk)*8, '\0');
+        put_u64s(&bytes[0], reinterpret_cast<const uint64_t*>(rows.data()+first), nt-first);
         write_file(adir + "/c/" + std::to_string(first/chunk), bytes);
     }
     std::ostringstream j;
@@ -1452,7 +1561,15 @@ bool lagoon_particles::output(double time, long long step, size_t n, const float
         if(!offsets.empty() && size_t(offsets.back())!=connectivity.size())
             throw std::runtime_error("lagoon_particles: the last offset is not the number of corners");
         if(!started)
+        {
+            if(chunk_auto)
+            {
+                chunk = 1024;
+                while(chunk < 16*(long long)n && chunk < ROWS)
+                    chunk *= 2;
+            }
             start();
+        }
         append(arrays[0], reinterpret_cast<const unsigned char*>(xyz), n);
         for(size_t f=0; f<fields.size(); ++f)
             append(arrays[f+1], static_cast<const unsigned char*>(values[f]), n);

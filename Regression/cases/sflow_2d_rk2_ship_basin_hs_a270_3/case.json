@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_rk2_ship_basin_hs",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_rk2_ship_basin_hs",
+ "same_as_rtol": 1e-08,
+ "description": "sflow_2d_rk2_ship_basin_hs on the reference device in double (A 270 3): the basin of the ship case with the explicit step on the device: quays, thin walls, corners (the diagonal ghost cells of dgcslpol4), the depth of the wall faces as the CPU holds it, the level of the outflow sides (F 50 2), within 1e-8 of the CPU run (the level to round-off).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "solids",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): solids, corners and the outflow level of F 50 2/3 with the explicit step"
+ ],
+ "architect": "Hans Bihs"
+}

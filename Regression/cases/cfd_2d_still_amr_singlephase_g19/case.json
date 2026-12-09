@@ -1,0 +1,21 @@
+{
+ "base": "cfd_2d_still_amr_singlephase_g18",
+ "np": 1,
+ "steps": 120,
+ "ctrl_add": [
+  "G 19 1"
+ ],
+ "description": "cfd_2d_still_amr_singlephase_g18 with G 19 1: the faces around a patch in the air take the extended velocities of the coarser level before the extension of the patch (cfd_amr::single_extend, cfd_singlephase::ext_margin), instead of the free fall of the predictor. Still water at the patch edges within 7e-5 m/s over 3 s (5e-4 m/s without; validation CFD AMR speed/29).",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "amr",
+  "singlephase",
+  "still"
+ ],
+ "covers": [
+  "cfd_amr::single_extend with G 19: the fill of the marks from the coarser level, cfd_singlephase::ext_margin"
+ ],
+ "architect": "Hans Bihs"
+}

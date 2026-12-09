@@ -312,6 +312,12 @@ void fnpf_ice::footprint(lexer *p, fdm_fnpf *c)
     e.phi = MIN(e.phi, MAX(0.0, 1.0 - dtot(e.i,e.j)));
     }
     
+    // ice cover of the cells (floes and fading rubble), for the wind
+    SLICELOOP4
+    cover(i,j) = 0.0;
+    for(auto &e : cell)
+    cover(e.i,e.j) = MIN(1.0, cover(e.i,e.j) + e.phi);
+
     // equilibrium depression of the surface, sum over the floes sharing a cell
     SLICELOOP4
     dtot(i,j) = 0.0;
@@ -320,14 +326,14 @@ void fnpf_ice::footprint(lexer *p, fdm_fnpf *c)
     {
     i=e.i;
     j=e.j;
-    dtot(i,j) += e.phi*floe[e.f].rho*floe[e.f].h/rhow;
+    dtot(i,j) += e.phi*draft_eff(floe[e.f]);
     }
     
     for(auto &e : cell)
     {
     i=e.i;
     j=e.j;
-    e.off = floe[e.f].rho*floe[e.f].h/rhow - dtot(i,j);
+    e.off = draft_eff(floe[e.f]) - dtot(i,j);
     }
     
     // ghost values for the equilibrium surface gradient in stage_forces
@@ -336,9 +342,10 @@ void fnpf_ice::footprint(lexer *p, fdm_fnpf *c)
 
 void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
 {
-    // per floe: F[3], M[3], Awet
-    const int nv = 7;
+    // per floe: F[3], M[3], Awet, net overwash inflow
+    const int nv = 8;
     vector<double> sum(nv*floe.size(),0.0);
+    const double wrk = (stage<=nstage) ? rkweight() : 0.0;
     
     for(auto &e : cell)
     {
@@ -350,13 +357,24 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         const fnpf_ice_floe &fl = floe[e.f];
         double *s = &sum[nv*e.f];
         
+        // overwash water on the top: its weight is carried by the lid like the floe weight
+        const double ho  = (owflag && fl.Vo>0.0 && fl.area>0.0) ? fl.Vo/fl.area : 0.0;
+        const double pwe = fl.pw + rhow*g*ho;
+        
         // bottom plane of the stage floe state at the cell centre; in the edge taper and in cells shared
         // by several floes the bottom is shifted by draft_f - sum_g phi_g*draft_g, so every floe is in
         // equilibrium with the depressed surface (single floe: (1-phi)*draft)
         const double zb  = zbottom(fl,e.xc,e.yc) + e.off;
         const double zbt = zbottom_t(fl,e.xc,e.yc,zb);
         
-        const double arg = fl.pw + fl.klid*(wd + eta(i,j) - zb) + fl.clid*(etat(i,j) - zbt);
+        double arg = pwe + fl.klid*(wd + eta(i,j) - zb) + fl.clid*(etat(i,j) - zbt);
+        
+        // The net load a floe can carry is its full-submergence buoyancy (plus the water on its top):
+        // where the surface stands above the floe top (a pitching edge under a crest), the stiff lid
+        // spring would otherwise press the surface down by k*(eta - z_b) >> rho_w*g*h and squeeze out a
+        // spike in front of the edge; on fine grids this lifted the floe off (A 416, 0: no cap).
+        if(pcap>0.0)
+        arg = MIN(arg, pcap*rhow*g*(fl.h + ho));
         
         e.pl = MAX(arg,0.0);
         if(stage==1)
@@ -367,7 +385,7 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         // tapered and rescaled footprint centroid differs slightly from the polygon centroid; without this
         // every floe starts with a moment, tilts, and a tilted floe slides in still water.
         {
-        const double Aw = e.phi*e.area*fl.pw;
+        const double Aw = e.phi*e.area*pwe;
         s[3] -= (e.yc - fl.x[1])*Aw;
         s[4] += (e.xc - fl.x[0])*Aw;
         }
@@ -380,7 +398,7 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         // zero sum whenever part of a floe lifted off and gave a mean up-wave force (~0.6 N on a
         // 134 kg floe in H = 0.2 m waves). What remains is exactly zero at rest and keeps the
         // wave-induced terms p_eq*grad(eta'), p'*grad(eta_eq) (side/waterline force), p'*grad(eta').
-        const double Aw = fl.pw*e.phi*e.area;
+        const double Aw = pwe*e.phi*e.area;
         const double dxc0 = p->XP[IP1]-p->XP[IM1];
         const double exq0 = -(dtot(i+1,j)-dtot(i-1,j))/dxc0;
         double eyq0 = 0.0;
@@ -393,6 +411,105 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         s[4] += rz0*Aw*exq0;
         s[5] += (e.xc-fl.x[0])*Aw*eyq0 - (e.yc-fl.x[1])*Aw*exq0;
         }
+        // air-ice skin drag on the top surface, relative to the floe (also where the floe lifts off)
+        if(Cai>0.0 && fl.type==0)
+        if(windarea!=1 || (e.xc>=wxs && e.xc<=wxe && (is2D || (e.yc>=wys && e.yc<=wye))))
+        {
+        const double A = e.phi*e.area;
+        const double rx = e.xc - fl.x[0];
+        const double ry = e.yc - fl.x[1];
+        const double rz = zbottom(fl,e.xc,e.yc) + e.off + fl.h - fl.x[2];
+        const double upx = fl.v[0] + fl.w[1]*rz - fl.w[2]*ry;
+        const double upy = is2D ? 0.0 : fl.v[1] + fl.w[2]*rx - fl.w[0]*rz;
+        const double du = Uwx - upx;
+        const double dv = Uwy - upy;
+        const double mag = sqrt(du*du + dv*dv);
+        const double fx = rhoa*Cai*A*mag*du;
+        const double fy = rhoa*Cai*A*mag*dv;
+        s[0] += fx;
+        s[1] += fy;
+        s[3] += -rz*fy;
+        s[4] +=  rz*fx;
+        s[5] += rx*fy - ry*fx;
+        }
+        
+        // Form drag of the submerged edges (A 417): the outer half of the edge taper carries the edge length
+        // A/tap; the edge normal is the gradient of the footprint depression, the submerged height the
+        // draft. F = 1/2 rho_w C_e d len |du_n| du_n n with the relative surface velocity du.
+        if(Ce>0.0 && fl.type==0 && e.phi<=0.5 && fl.tap>0.0)
+        {
+        const double dxc = p->XP[IP1]-p->XP[IM1];
+        double nx = (dtot(i+1,j)-dtot(i-1,j))/dxc;
+        double ny = is2D ? 0.0 : (dtot(i,j+1)-dtot(i,j-1))/(p->YP[JP1]-p->YP[JM1]);
+        const double nn = sqrt(nx*nx + ny*ny);
+        if(nn>1.0e-12)
+        {
+        nx/=nn;
+        ny/=nn;
+        const double d   = draft_eff(fl);
+        const double len = e.area/fl.tap;
+        const double rx = e.xc - fl.x[0];
+        const double ry = e.yc - fl.x[1];
+        const double rz = zbottom(fl,e.xc,e.yc) + e.off + 0.5*d - fl.x[2];
+        const double us = c->Fx(i,j) - c->Ex(i,j)*c->Fz(i,j);
+        const double vs = is2D ? 0.0 : c->Fy(i,j) - c->Ey(i,j)*c->Fz(i,j);
+        const double upx = fl.v[0] + fl.w[1]*rz - fl.w[2]*ry;
+        const double upy = is2D ? 0.0 : fl.v[1] + fl.w[2]*rx - fl.w[0]*rz;
+        const double dun = (us - upx)*nx + (vs - upy)*ny;
+        const double fn  = 0.5*rhow*Ce*d*len*fabs(dun)*dun;
+        const double fx = fn*nx;
+        const double fy = fn*ny;
+        s[0] += fx;
+        s[1] += fy;
+        s[3] += -rz*fy;
+        s[4] +=  rz*fx;
+        s[5] += rx*fy - ry*fx;
+        }
+        }
+        
+        // Overwash over the outer half of the edge taper (phi <= 1/2, a band of width tap along the edge,
+        // so each cell carries the edge length A/tap). Outside level: surface without the equilibrium
+        // depression of the footprint. Weir flow onto the top when it stands above top + h_o, off the
+        // top when the water on it stands higher; the inflow is brought to the floe velocity.
+        if(owflag && fl.type==0 && e.phi<=0.5 && fl.tap>0.0)
+        {
+        const double zt = zbottom(fl,e.xc,e.yc) + fl.h;
+        const double zo = wd + eta(i,j) + dtot(i,j);
+        const double len = e.area/fl.tap;
+        const double dh = zo - (zt + ho);
+        double q = 0.0;
+        
+        if(dh>0.0)
+        q = Cw*sqrt(2.0*g)*dh*sqrt(dh)*len;
+        
+        if(dh<=0.0 && ho>0.0)
+        {
+        const double hd = MIN(ho, MAX(0.0, zt + ho - MAX(zo,zt)));
+        q = -Cw*sqrt(2.0*g)*hd*sqrt(hd)*len;
+        }
+        
+        if(q>0.0)
+        {
+        const double rx = e.xc - fl.x[0];
+        const double ry = e.yc - fl.x[1];
+        const double rz = zt - fl.x[2];
+        const double us = c->Fx(i,j) - c->Ex(i,j)*c->Fz(i,j);
+        const double vs = is2D ? 0.0 : c->Fy(i,j) - c->Ey(i,j)*c->Fz(i,j);
+        const double upx = fl.v[0] + fl.w[1]*rz - fl.w[2]*ry;
+        const double upy = is2D ? 0.0 : fl.v[1] + fl.w[2]*rx - fl.w[0]*rz;
+        const double fx = rhow*q*(us - upx);
+        const double fy = rhow*q*(vs - upy);
+        s[0] += fx;
+        s[1] += fy;
+        s[3] += -rz*fy;
+        s[4] +=  rz*fx;
+        s[5] += rx*fy - ry*fx;
+        }
+        
+        s[7] += q;
+        owr(i,j) += wrk*q/e.area;
+        }
+        
         if(arg<=0.0)
         continue;
         
@@ -460,6 +577,7 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         fl.M[q] = s[3+q];
         }
         fl.Awet = s[6];
+        fl.qo += wrk*s[7];
     }
 }
 

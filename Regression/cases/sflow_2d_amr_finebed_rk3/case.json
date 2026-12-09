@@ -1,0 +1,25 @@
+{
+ "description": "sflow_2d_si_amr_finebed with the explicit HLL step (A 210 3) and the bed sweep of A 209 (default 1): level 0 takes the 2 m means of the 0.5 m tile of amr-bed.dat after the sweep (G 60 1), the patch cells the parent bed plus their deviation in the tile; the dike and the island dry on the patch, the lake at rest.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 60,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_amr::fbed_level0: level 0 from the tile means after A 209",
+  "sflow_amr::bed_at with the fine bed (G 60 1) on the explicit step"
+ ],
+ "base": "sflow_2d_si_amr_finebed",
+ "ctrl_set": {
+  "A 210": "3",
+  "A 227": null,
+  "A 228": null,
+  "A 209": null
+ },
+ "architect": "Hans Bihs"
+}

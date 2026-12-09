@@ -21,7 +21,9 @@ Authors: Hans Bihs, Alexander Hanke
 --------------------------------------------------------------------*/
 
 #include"printer_CFD.h"
+#include"plic_distance.h"
 #include"lagoon_output.h"
+#include"output_folder.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -35,12 +37,14 @@ Authors: Hans Bihs, Alexander Hanke
 #include"vorticity_f.h"
 #include"vorticity_void.h"
 #include"probe_point.h"
+#include"les_abl_stats.h"
 #include"amr_grid_lookup.h"
 #include"probe_pressure.h"
 #include"probe_line.h"
 #include"ioflow.h"
 #include"expdata.h"
 #include"concentration.h"
+#include"rheology_cfd_3phase.h"
 #include"gage_discharge_x.h"
 #include"gage_discharge_window_x.h"
 #include"fsf_vtp.h"
@@ -109,6 +113,9 @@ printer_CFD::printer_CFD(lexer* p, fdm *a, ghostcell *pgc)
     pwsfline_x = new print_wsfline_x(p,a,pgc);
     pwsfline_y = new print_wsfline_y(p,a,pgc);
     pprobe = new probe_point(p,a,pgc);
+
+    if(p->P170_3>0.0)
+    pabl = new les_abl_stats(p,a,pgc);
     ppressprobe = new probe_pressure(p,a,pgc);
     pline = new probe_line(p,a,pgc);
     pq = new gage_discharge_x(p,a,pgc);
@@ -162,12 +169,13 @@ printer_CFD::printer_CFD(lexer* p, fdm *a, ghostcell *pgc)
     if(p->P230>0)
         pflowfile = new flowfile_out(p,a,pgc);
 
-    // Create Folder
-    if(p->mpirank==0)
-        outputFormat->folder("CFD");
 
-    if(p->P18>0 && (p->P10==vtk3D::type::vtu || p->P10==vtk3D::type::vts))
+    // P 18: the volume in the LAGOON store for every 3D output (P 10 > 0: VTU, VTS, VTR)
+    if(p->P18>0 && p->P10!=vtk3D::type::none)
         plagoon = new lagoon_output(p,pgc,"CFD");
+
+    if(p->F80==4)
+        pplicd = new plic_distance(p);
 }
 
 void printer_CFD::start(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, heat *pheat, ioflow *pflow, expdata *pdata, concentration *pconc, multiphase *pmp, sediment *psed)
@@ -234,6 +242,9 @@ void printer_CFD::start(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, hea
 
     if(p->P61>0)
     pprobe->start(p,a,pgc,pturb);
+
+    if(pabl!=nullptr)
+    pabl->start(p,a,pgc);
 
     if(p->P64>0)
     ppressprobe->start(p,a,pgc,pturb);
@@ -391,8 +402,12 @@ void printer_CFD::print3D(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, h
         else if(p->P15==2)
             num = p->count;
 
-        if(p->mpirank==0 && lagoon_output::vtu_files(p))
+        const bool files = lagoon_output::vtu_files(p);  // P 18 1: the store instead (until it gives up)
+        if(p->mpirank==0 && files)
+        {
+            outputFormat->folder("CFD");  // the folder with the first file
             parallel(p,a,pgc,pturb,pheat,pdata,pconc,pmp,psed,num);
+        }
 
         if(initial_print)
         {
@@ -429,6 +444,9 @@ void printer_CFD::print3D(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, h
             pdata->offset_ParaView(p,offset,n);
             // concentration
             pconc->offset_ParaView(p,offset,n);
+            // three-phase slide model (W 140)
+            if(rheology_cfd_3phase::self!=nullptr)
+            rheology_cfd_3phase::self->offset_vtu(p,offset,n);
             // rho
             if(p->P24==1 && p->F300==0)
             {
@@ -551,6 +569,9 @@ void printer_CFD::print3D(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, h
         pdata->name_ParaView(p,result,offset,n);
 
         pconc->name_ParaView(p,result,offset,n);
+
+        if(rheology_cfd_3phase::self!=nullptr)
+        rheology_cfd_3phase::self->name_vtu(p,result,offset,n);
 
         if(p->P24==1 && p->F300==0)
         {
@@ -688,13 +709,15 @@ void printer_CFD::print3D(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, h
             file_offset+=sizeof(float);
         }
 
-        //  phi
+        //  phi; VOF-PLIC (F 80 4): the signed distance to the PLIC planes instead of the
+        //  solver's phase marker (+1 / -1, whose zero lies at the cell centres)
+        field &phiout = pplicd ? static_cast<field&>(pplicd->start(p,pgc,a->vof)) : static_cast<field&>(a->phi);
         iin=sizeof(float)*p->pointnum;
         memcpy(&buffer[file_offset],&iin,sizeof(int));
         file_offset+=sizeof(int);
         TPLOOP
         {
-            ffn=float(p->ipol4phi(a,a->phi));
+            ffn=float(p->ipol4phi(a,phiout));
             memcpy(&buffer[file_offset],&ffn,sizeof(float));
             file_offset+=sizeof(float);
         }
@@ -713,6 +736,9 @@ void printer_CFD::print3D(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, h
 
         //  Concentration
         pconc->print_3D(p,a,pgc,buffer,file_offset);
+
+        if(rheology_cfd_3phase::self!=nullptr)
+        rheology_cfd_3phase::self->print_vtu(p,a,pgc,buffer,file_offset);
 
         //  density
         if(p->P24==1 && p->F300==0)
@@ -893,7 +919,15 @@ void printer_CFD::print3D(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, h
         outputFormat->fileName(name,sizeof(name),"CFD",num,p->mpirank+1);
 
         if(lagoon_output::vtu_files(p))
+        {
+            output_folder_of(name);  // the folder with the first file
             writeFile(name, total_size);
+        }
+
+        // the store gave up at this output (its first, or a rank could not write): the pieces are
+        // written above, and their parallel file now, after them
+        if(p->mpirank==0 && !files && lagoon_output::vtu_files(p))
+            parallel(p,a,pgc,pturb,pheat,pdata,pconc,pmp,psed,num);
         
         release_buffer();
 

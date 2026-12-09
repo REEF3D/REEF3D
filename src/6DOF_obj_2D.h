@@ -69,6 +69,21 @@ protected:
     
     slice4 press,lrk1,lrk2,K,dts,fs,Ls,Bs,Rxmin,Rxmax,Rymin,Rymax,draft;
     sliceint5 cl,cr,fsio;
+
+public:
+    // SFLOW on a device (A 270) with the ship pressure (X 10 3, X 400 10): the level set, the draft and the pressure
+    // only in a window of cells around the hull (ship_window); off (the default): the whole grid, as before
+    void window_on(bool on) {wfirst = wfirst || (on && !wwin); wwin = on;}
+    void window(int &i0, int &i1, int &j0, int &j1) const {i0 = wi0; i1 = wi1; j0 = wj0; j1 = wj1;}
+protected:
+    void ship_window(lexer*);
+    bool wwin = false;
+    bool wfirst = false;        // the window has just been switched on: the cells outside it far from the hull
+    bool wcopy = false;         // ... and the level set of the whole grid to the copy of the SFLOW grid (fsglobal)
+    int wi0 = 0, wi1 = 0, wj0 = 0, wj1 = 0;
 };
+
+// the cells of the window in the order of SLICELOOP4 (the whole grid without the window)
+#define WSLICELOOP4 for(i=wi0; i<wi1; ++i) for(j=wj0; j<wj1; ++j) PSLICECHECK4
 
 #endif

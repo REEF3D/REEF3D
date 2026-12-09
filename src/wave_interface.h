@@ -47,6 +47,8 @@ public:
     double wave_h(lexer*,ghostcell*,double,double,double);
     double wave_fi(lexer*,ghostcell*,double,double,double);
     double wave_eta(lexer*,ghostcell*,double,double);
+    void wave_mean(lexer*,double&,double&,double&);   // B 537: set-down and return current of the B 92 wave
+    bool wave_mass_flux(lexer*,double&,double&);      // B 533: mean mass flux of the B 92 wave
     
     // cached-point evaluation (wave_lib.h): register the generation-zone
     // cells once, then evaluate by index; same time window and z clamp as above

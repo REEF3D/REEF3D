@@ -39,6 +39,17 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
 * record and replay: `fluid_coupling record <file>` writes every fluid input into
   `REEF3D_CORAL/<file>`; the standalone `CORAL` replays it without the fluid (a changed structure
   with the same fluid points and strips: a tower, an RNA, a controller study on the same loads)
+* LAGOON store (`P 18`): the mooring lines (`particles/coral_mooring`, role mooring, `Tension` at the points, each segment a line cell with its line number) and the
+  shape of the structure (`particles/coral_structure`, role structure, triangles: `coral/io/coral_shape.h`; the CORAL
+  body of each point, the part of each triangle: 1 hulls and members, 2 beam elements, 3 blades, 4 hub and nacelle),
+  and the bodies with a shape (`shape <body> stl ...`) as rigid bodies (`bodies/nhflow_body` etc., the set LAGOON plays as floating bodies; `bodies/coral_body` beside
+  the fluid solver's own 6DOF bodies, which LAGOON then does not play: the mesh once, the motion
+  per output; in the time of the fluid an output is written once CORAL is the lag past it, so the last lag seconds of a
+  run have none; not continued after a restart)
+  in the store of the fluid solver, in its frame (`fluid_coupling origin`), at the outputs of the 6DOF bodies; without
+  6DOF bodies (`X 10 0`, e.g. a farm on the sampled kinematics of FNPF) at the outputs the bodies would have (FNPF and
+  NHFLOW: `P 181`/`P 182` and the windows `P 185`, with `P 19 1` `P 20`/`P 30`; CFD: `P 20`/`P 30`, windows `P 35`),
+  continued after a restart
 * `coral_sixdof_pto.cpp`: the PTO of the REEF3D 6DOF body of FNPF and NHFLOW (ctrl.txt X 500 - X 508;
   members of `sixdof_obj`, formerly `6DOF_obj_pto.cpp`): joint, elements and controllers from
   `pto/`, the stage times and energy weights of the body's Runge-Kutta scheme, the linearly implicit

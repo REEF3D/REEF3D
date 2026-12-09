@@ -51,6 +51,10 @@ void iowave::inflow_nhflow(lexer *p, fdm_nhf *d, ghostcell* pgc, double *U, doub
 	if(p->B99==3||p->B99==4||p->B99==5)
 	nhflow_active_beach(p,d,pgc,U,V,W,UH,VH,WH);
     
+    // B 99 9: absorbing piston paddle at x+
+    if(p->B99==9)
+    nhflow_paddle_beach(p,d,pgc,U,V,W,UH,VH,WH);
+    
     // Riemann / Flather edges (B 520 method 3, 4)
     nhflow_open_edges(p,d,pgc,U,V,W,UH,VH,WH,WL);
 }
@@ -63,6 +67,18 @@ void iowave::rkinflow_nhflow(lexer *p, fdm_nhf *d, ghostcell* pgc, double *U, do
     j=p->gcin[n][1];
     k=p->gcin[n][2];
 
+        // B 98 9: the mirrored ghost cells of the paddle one by one
+        if(p->paddle_xm==1)
+        {
+        const int c[3] = {Im1JK,Im2JK,Im3JK};
+            for(int q=0; q<3; ++q)
+            {
+            U[c[q]]=d->U[c[q]];   V[c[q]]=d->V[c[q]];   W[c[q]]=d->W[c[q]];
+            UH[c[q]]=d->UH[c[q]]; VH[c[q]]=d->VH[c[q]]; WH[c[q]]=d->WH[c[q]];
+            }
+        continue;
+        }
+        
         U[Im3JK]=U[Im2JK]=U[Im1JK]=d->U[Im1JK];
         V[Im3JK]=V[Im2JK]=V[Im1JK]=d->V[Im1JK];
         W[Im3JK]=W[Im2JK]=W[Im1JK]=d->W[Im1JK];
@@ -74,6 +90,9 @@ void iowave::rkinflow_nhflow(lexer *p, fdm_nhf *d, ghostcell* pgc, double *U, do
     
     if(p->B99==3||p->B99==4||p->B99==5)
 	nhflow_active_beach(p,d,pgc,U,V,W,UH,VH,WH);
+    
+    if(p->B99==9)
+    nhflow_paddle_beach(p,d,pgc,U,V,W,UH,VH,WH);
     
     nhflow_open_edges_rk(p,d,U,V,W,UH,VH,WH);
 }
@@ -148,6 +167,15 @@ void iowave::fsfinflow_nhflow(lexer *p, fdm_nhf* d, ghostcell* pgc, slice &WL)
     {
     i=p->gcslin[n][0];
     j=p->gcslin[n][1];
+    
+    // B 98 9: the paddle is a wall, the level mirrored
+    if(p->paddle_xm==1)
+    {
+    WL(i-1,j) = WL(i,j);
+    WL(i-2,j) = WL(i+1,j);
+    WL(i-3,j) = WL(i+2,j);
+    continue;
+    }
     
     WL(i-1,j) = eta(i,j) + d->depth(i,j);
     WL(i-2,j) = eta(i,j) + d->depth(i,j);

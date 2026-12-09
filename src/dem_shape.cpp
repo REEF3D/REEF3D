@@ -166,14 +166,14 @@ void dem_shape::build_ellipsoid(double a, double b, double c, int res)
     finish_mesh_shape(false);
     type = DEM_ELLIPSOID;
     dim = dem_vec(a,b,c);
-    build_sdf_grid(res);
+    // the level set of the ellipsoid is analytic (ellipsoid_closest), no grid
 }
 
 // ---------------------------------------------------------------------------------------------
 // STL
 // ---------------------------------------------------------------------------------------------
 
-bool dem_shape::build_mesh(const string &file, double scale, int res)
+bool dem_shape::build_mesh(const string &file, double scale, int res, double pad)
 {
     ifstream in(file, ios::binary);
     if(!in.is_open())
@@ -261,7 +261,7 @@ bool dem_shape::build_mesh(const string &file, double scale, int res)
         return false;
     }
     type = DEM_MESH;
-    build_sdf_grid(res);
+    build_sdf_grid(res,pad);
 
     return true;
 }
@@ -346,13 +346,57 @@ void dem_shape::finish_mesh_shape(bool rotate)
     {
         Eigen::SelfAdjointEigenSolver<dem_mat> es(J);
         dem_mat A = es.eigenvectors();
+        dem_vec L = es.eigenvalues();       // ascending
+
+        // equal principal moments (relative 1e-6): the eigenvectors of that subspace are arbitrary, so
+        // the frame of the file is kept there and the principal frame does not depend on round-off
+        double tol = 1.0e-6*std::max(fabs(L(2)),1.0e-300);
+        bool e01 = fabs(L(1)-L(0))<tol, e12 = fabs(L(2)-L(1))<tol;
+        if(e01 && e12)
+        A.setIdentity();
+        else if(e01 || e12)
+        {
+            // one distinct axis u (column 2 for e01, column 0 for e12); in the plane normal to it the
+            // file axis that is least aligned with u, projected, and the third axis from the cross product
+            int iu = e01 ? 2 : 0;
+            dem_vec u = A.col(iu);
+            int k=0;
+            for(int d=1; d<3; ++d)
+            if(fabs(u(d))<fabs(u(k)))
+            k=d;
+            dem_vec a = dem_vec::Unit(k) - u*u(k);
+            a.normalize();
+            dem_vec b = u.cross(a);
+            if(e01)
+            {
+                A.col(0) = a;
+                A.col(1) = b;
+            }
+            else
+            {
+                A.col(1) = a;
+                A.col(2) = b;
+            }
+        }
+
+        // signs: the largest component of each axis positive, right-handed
+        for(int c=0; c<3; ++c)
+        {
+            int k=0;
+            for(int d=1; d<3; ++d)
+            if(fabs(A(d,c))>fabs(A(k,c)))
+            k=d;
+            if(A(k,c)<0.0)
+            A.col(c) *= -1.0;
+        }
         if(A.determinant()<0.0)
         A.col(2) *= -1.0;
 
         for(auto &v : vert)
         v = A.transpose()*(v - com);
 
-        inertia_unit = es.eigenvalues();
+        inertia_unit = L;
+        frame = A;
     }
     else
     {
@@ -400,17 +444,35 @@ double dem_shape::mesh_distance(const dem_vec &y, double &winding) const
     return sqrt(dmin);
 }
 
-void dem_shape::build_sdf_grid(int res)
+void dem_shape::build_sdf_grid(int res, double pad)
 {
     dem_vec lo = vert[0], hi = vert[0];
     for(auto &v : vert) {lo = lo.cwiseMin(v); hi = hi.cwiseMax(v);}
 
+    bblo = lo;
+    bbhi = hi;
+
     res = std::max(res,8);
     gdx = (hi-lo).maxCoeff()/double(res);
-    g0 = lo - dem_vec::Constant(3.0*gdx);
+
+    // cells around the shape: 3, or as many as the distance pad needs (the centre of a sphere on the
+    // shape is one radius from the surface), at most res on each side and within a bound on the work
+    // (grid points x triangles). Farther out sdf_grid goes over the closest point of the grid box.
+    int npad = std::max(3,std::min(res,int(ceil(pad/gdx))+2));
+    auto points = [&](int np)
+    {
+        double n = 1.0;
+        for(int q=0; q<3; ++q)
+        n *= ceil((hi(q)-lo(q))/gdx) + 2.0*np + 1.0;
+        return n;
+    };
+    while(npad>3 && points(npad)*double(tri.size()/3)>4.0e8)
+    --npad;
+
+    g0 = lo - dem_vec::Constant(double(npad)*gdx);
 
     for(int q=0; q<3; ++q)
-    gn[q] = int(ceil((hi(q)-lo(q))/gdx)) + 7;
+    gn[q] = int(ceil((hi(q)-lo(q))/gdx)) + 2*npad + 1;
 
     sdfval.assign(size_t(gn[0])*gn[1]*gn[2],0.0f);
 
@@ -426,6 +488,23 @@ void dem_shape::build_sdf_grid(int res)
         double d = mesh_distance(y,w);
         sdfval[(size_t(k)*gn[1] + j)*gn[0] + i] = float(w>0.5 ? -d : d);
     }
+}
+
+double dem_shape::box_distance(const dem_vec &y) const
+{
+    dem_vec d = (bblo-y).cwiseMax(y-bbhi).cwiseMax(0.0);
+    return d.norm();
+}
+
+double dem_shape::sdf_cut(const dem_vec &y, double cut) const
+{
+    if(type==DEM_MESH)
+    {
+        double d = box_distance(y);
+        if(d>=cut)
+        return d;
+    }
+    return sdf(y);
 }
 
 double dem_shape::sdf_grid(const dem_vec &y) const
@@ -446,7 +525,16 @@ double dem_shape::sdf_grid(const dem_vec &y) const
     double c11 = V(i,j+1,k+1)*(1-fx) + V(i+1,j+1,k+1)*fx;
     double val = (c00*(1-fy) + c10*fy)*(1-fz) + (c01*(1-fy) + c11*fy)*fz;
 
-    return val + gdx*(s-sc).norm();
+    if((s-sc).norm()<=1.0e-9)
+    return val;
+
+    // outside the grid (a sphere centre farther from the surface than the three cells around the shape):
+    // from the closest point of the grid box go to the surface point closest to it, and take the
+    // distance to that point. The value at the box plus the distance to the box is only an upper
+    // bound, with the normal of the box (0.3 mm and 50 deg off for a sphere of 3 mm on a stone of 10 mm)
+    dem_vec xb = g0 + gdx*sc;
+    dem_vec cs = xb - val*sdf_grid_grad(xb);
+    return (y-cs).norm();
 }
 
 dem_vec dem_shape::sdf_grid_grad(const dem_vec &y) const
@@ -457,7 +545,14 @@ dem_vec dem_shape::sdf_grid_grad(const dem_vec &y) const
     sc(q) = std::min(std::max(s(q),0.0),double(gn[q]-1)-1.0e-9);
 
     if((s-sc).norm()>1.0e-9)
-    return (s-sc).normalized();
+    {
+        // outside the grid: away from the surface point closest to the nearest point of the grid box
+        dem_vec xb = g0 + gdx*sc;
+        dem_vec cs = xb - sdf_grid(xb)*sdf_grid_grad(xb);
+        dem_vec d = y-cs;
+        double nd = d.norm();
+        return nd>1.0e-300 ? dem_vec(d/nd) : dem_vec((s-sc).normalized());
+    }
 
     int i = int(sc(0)), j = int(sc(1)), k = int(sc(2));
     double fx = sc(0)-i, fy = sc(1)-j, fz = sc(2)-k;
@@ -498,6 +593,12 @@ double dem_shape::sdf(const dem_vec &y) const
         return std::min(std::max(dr,dz),0.0) + sqrt(std::max(dr,0.0)*std::max(dr,0.0) + std::max(dz,0.0)*std::max(dz,0.0));
     }
 
+    if(type==DEM_ELLIPSOID)
+    {
+        dem_vec x;
+        return ellipsoid_closest(y,x);
+    }
+
     return sdf_grid(y);
 }
 
@@ -523,7 +624,95 @@ dem_vec dem_shape::sdf_grad(const dem_vec &y) const
         return nn>1.0e-14 ? dem_vec(g/nn) : dem_vec(dem_vec::UnitZ());
     }
 
+    if(type==DEM_ELLIPSOID)
+    {
+        // normal of the ellipsoid at the closest surface point
+        dem_vec x;
+        ellipsoid_closest(y,x);
+        dem_vec g(x(0)/(dim(0)*dim(0)),x(1)/(dim(1)*dim(1)),x(2)/(dim(2)*dim(2)));
+        double nn = g.norm();
+        return nn>1.0e-300 ? dem_vec(g/nn) : dem_vec(dem_vec::UnitZ());
+    }
+
     return sdf_grid_grad(y);
+}
+
+// closest point x of the ellipsoid surface to y and the signed distance (negative inside), exact:
+// in the octant of y the closest point is x_q = e_q^2 y_q/(t + e_q^2) with the root t > -e_min^2 of
+// sum (e_q y_q/(t + e_q^2))^2 = 1 (Eberly, Distance from a point to an ellipsoid), found by Newton. A component of y that is zero is taken as a very small positive one, which
+// picks one of the two mirror points where the closest point is not unique.
+double dem_shape::ellipsoid_closest(const dem_vec &y, dem_vec &x) const
+{
+    const dem_vec &e = dim;
+    int im = 0;
+    for(int q=1; q<3; ++q)
+    if(e(q)<e(im))
+    im = q;
+    double emin = e(im);
+
+    dem_vec p;
+    double inside = 0.0, s2 = 0.0;
+    for(int q=0; q<3; ++q)
+    {
+        p(q) = std::max(fabs(y(q)),1.0e-9*emin);
+        inside += (p(q)/e(q))*(p(q)/e(q));
+        s2 += e(q)*e(q)*p(q)*p(q);
+    }
+
+    // the function is convex and falls in t, positive at t0: Newton from t0 comes to the root from the
+    // left without passing it. Bisection between the bounds if it has not arrived after 30 steps.
+    double t0 = -emin*emin + emin*p(im);
+    double t1 = -emin*emin + sqrt(s2);
+    double t = t0;
+    bool done = false;
+    for(int it=0; it<30 && !done; ++it)
+    {
+        double f = -1.0, df = 0.0;
+        for(int q=0; q<3; ++q)
+        {
+            double den = t + e(q)*e(q);
+            double r = e(q)*p(q)/den;
+            f += r*r;
+            df -= 2.0*r*r/den;
+        }
+        if(f<=0.0 || df>=0.0)
+        {
+            done = true;
+            break;
+        }
+        double dt = -f/df;
+        t0 = t;
+        t += dt;
+        done = dt <= 1.0e-14*(fabs(t)+emin*emin);
+    }
+    if(!done)
+    {
+        for(int it=0; it<64 && t1-t0>1.0e-15*emin*emin; ++it)
+        {
+            double tm = 0.5*(t0+t1);
+            double f = -1.0;
+            for(int q=0; q<3; ++q)
+            {
+                double r = e(q)*p(q)/(tm + e(q)*e(q));
+                f += r*r;
+            }
+            if(f>0.0)
+            t0 = tm;
+            else
+            t1 = tm;
+        }
+        t = 0.5*(t0+t1);
+    }
+
+    double d2 = 0.0;
+    for(int q=0; q<3; ++q)
+    {
+        double xq = e(q)*e(q)*p(q)/(t + e(q)*e(q));
+        d2 += (xq-p(q))*(xq-p(q));
+        x(q) = y(q)<0.0 ? -xq : xq;
+    }
+
+    return inside<1.0 ? -sqrt(d2) : sqrt(d2);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -533,6 +722,14 @@ dem_vec dem_shape::sdf_grad(const dem_vec &y) const
 void dem_shape::make_nodes(double spacing)
 {
     nodes.clear();
+    nodeside.clear();
+    nodeedge.clear();
+    edgeend.clear();
+    edgehmax = 0.0;
+    corners.clear();
+    polyhedron = false;
+    edgenode.clear();
+    edgens.clear();
 
     if(type==DEM_SPHERE)
     return;
@@ -567,6 +764,7 @@ void dem_shape::make_nodes(double spacing)
         {
             double phi = 2.0*3.14159265358979*m/nphi;
             nodes.push_back(dem_vec(r*cos(phi),r*sin(phi),-h+2.0*h*k/nz));
+            nodeside.push_back((k==0 || k==nz) ? 2 : 1);
         }
 
         for(int s=-1; s<=1; s+=2)
@@ -588,35 +786,72 @@ void dem_shape::make_nodes(double spacing)
 
     // triangulated shapes: vertices, edge samples, face samples,
     // thinned to one node per voxel of half the node spacing (vertices first, so corners are kept)
+    // Each node knows what it lies on (nodeside): 0 a corner, 3 an edge, 4 the inside of a flat face.
+    // An edge between two triangles of one flat face (normals within 1.8 deg) is the inside of that
+    // face, and so is a vertex with flat edges only.
     map<array<long long,3>,int> voxel;
     double hv = 0.5*spacing;
-    auto addnode = [&](const dem_vec &y)
+    auto addnode = [&](const dem_vec &y, char kind, int edge=-1) -> int
     {
         array<long long,3> key = {llround(y(0)/hv),llround(y(1)/hv),llround(y(2)/hv)};
         if(voxel.find(key)==voxel.end())
         {
             voxel[key]=1;
             nodes.push_back(y);
+            nodeside.push_back(kind);
+            nodeedge.push_back(edge);
+            return int(nodes.size())-1;
         }
+        return -1;
     };
 
-    for(auto &v : vert)
-    addnode(v);
-
-    map<pair<int,int>,int> edges;
+    // edges with the normals of their (up to two) triangles
+    map<pair<int,int>,vector<dem_vec>> edges;
     for(size_t t=0; t<tri.size(); t+=3)
-    for(int e=0; e<3; ++e)
     {
-        int a = tri[t+e], b = tri[t+(e+1)%3];
-        edges[make_pair(std::min(a,b),std::max(a,b))] = 1;
+        dem_vec nt = (vert[tri[t+1]]-vert[tri[t]]).cross(vert[tri[t+2]]-vert[tri[t]]);
+        double nn = nt.norm();
+        if(nn>0.0)
+        nt /= nn;
+        for(int e=0; e<3; ++e)
+        {
+            int a = tri[t+e], b = tri[t+(e+1)%3];
+            edges[make_pair(std::min(a,b),std::max(a,b))].push_back(nt);
+        }
     }
+
+    auto sharp = [](const vector<dem_vec> &nt)
+    {
+        return nt.size()!=2 || nt[0].dot(nt[1])<0.9995;
+    };
+
+    vector<char> vsharp(vert.size(),0);
+    for(auto &ed : edges)
+    if(sharp(ed.second))
+    vsharp[ed.first.first] = vsharp[ed.first.second] = 1;
+
+    vector<int> vnode(vert.size(),-1);
+    for(size_t v=0; v<vert.size(); ++v)
+    vnode[v] = addnode(vert[v],vsharp[v] ? 0 : 4);
 
     for(auto &ed : edges)
     {
         const dem_vec &a = vert[ed.first.first], &b = vert[ed.first.second];
         int ns = int(floor((b-a).norm()/spacing));
+        char kind = sharp(ed.second) ? 3 : 4;
+        int edge = -1;
+        if(kind==3)
+        {
+            edge = int(edgens.size());
+            edgeend.push_back(a);
+            edgeend.push_back(b);
+            edgenode.push_back(vnode[ed.first.first]);
+            edgenode.push_back(vnode[ed.first.second]);
+            edgens.push_back(std::max(ns,2));
+            edgehmax = std::max(edgehmax,(b-a).norm()/double(edgens.back()));
+        }
         for(int s=1; s<ns; ++s)
-        addnode(a + (b-a)*double(s)/double(ns));
+        addnode(a + (b-a)*double(s)/double(ns),kind,edge);
     }
 
     for(size_t t=0; t<tri.size(); t+=3)
@@ -626,8 +861,20 @@ void dem_shape::make_nodes(double spacing)
         int ns = int(floor(lmax/spacing));
         for(int s1=1; s1<ns; ++s1)
         for(int s2=1; s1+s2<ns; ++s2)
-        addnode(a + (b-a)*double(s1)/ns + (c-a)*double(s2)/ns);
+        addnode(a + (b-a)*double(s1)/ns + (c-a)*double(s2)/ns,4);
     }
+
+    for(size_t q=0; q<nodes.size(); ++q)
+    if(nodeside[q]==0)
+    corners.push_back(int(q));
+
+    polyhedron = true;
+    for(auto &ed : edges)
+    if(!sharp(ed.second) && ed.second[0].dot(ed.second[1])<1.0-1.0e-9)
+    polyhedron = false;
+    for(size_t v=0; v<vert.size(); ++v)
+    if(vsharp[v] && vnode[v]<0)
+    polyhedron = false;
 }
 
 void dem_shape::make_quadrature(int n)
@@ -649,7 +896,10 @@ void dem_shape::make_quadrature(int n)
     double h = 2.0*ext.maxCoeff()/double(n);
     int nq[3];
     for(int q=0; q<3; ++q)
-    nq[q] = std::max(1,int(ceil(2.0*ext(q)/h)));
+    {
+        nq[q] = std::max(1,int(ceil(2.0*ext(q)/h)));
+        qh(q) = 2.0*ext(q)/nq[q];
+    }
 
     for(int i=0; i<nq[0]; ++i)
     for(int j=0; j<nq[1]; ++j)
@@ -672,6 +922,90 @@ void dem_shape::make_quadrature(int n)
     y -= mean;
 
     qw.assign(qp.size(),volume/double(qp.size()));
+}
+
+bool dem_shape::node_contact(size_t q, const dem_vec &n, bool plane) const
+{
+    if(type==DEM_ELLIPSOID)
+    return false;
+
+    // STL shape: the inside of a flat face touches another body only where that body has a corner or
+    // an edge (its own nodes carry that) or another flat face (the corners of both carry that)
+    // Against a plane the corners alone hold the shape.
+    if(type==DEM_MESH)
+    return q>=nodeside.size() || (plane ? nodeside[q]==0 : nodeside[q]!=4);
+
+    if(type!=DEM_CYLINDER || q>=nodeside.size() || nodeside[q]==0)
+    return true;
+
+    if(nodeside[q]==1)
+    return false;
+
+    // rim: with the cylinder on its side the ends of the generator line are the contact
+    return n(2)*n(2) >= 0.5*n.squaredNorm();
+}
+
+int dem_shape::support(const dem_vec &d, dem_vec y[2], int feature[2]) const
+{
+    if(type==DEM_CYLINDER)
+    {
+        // generator line towards d: its two ends. Lying on its side the cylinder rests on both, tilted
+        // on the lower one (the other is then out of the contact margin)
+        double r = dim(0), h = dim(2);
+        double dxy = sqrt(d(0)*d(0) + d(1)*d(1));
+        if(dxy<1.0e-6*d.norm() || dxy<=0.0)
+        return 0;
+        y[0] = dem_vec(r*d(0)/dxy,r*d(1)/dxy,h);
+        y[1] = dem_vec(r*d(0)/dxy,r*d(1)/dxy,-h);
+        feature[0] = support_feature;
+        feature[1] = support_feature+1;
+        return 2;
+    }
+
+    if(type==DEM_ELLIPSOID)
+    {
+        dem_vec q(dim(0)*dim(0)*d(0),dim(1)*dim(1)*d(1),dim(2)*dim(2)*d(2));
+        double s = sqrt(q.dot(d));
+        if(s<=0.0)
+        return 0;
+        y[0] = q/s;
+        feature[0] = support_feature;
+        return 1;
+    }
+
+    if(type==DEM_MESH && !vert.empty())
+    {
+        // the vertex farthest along d; the first one within rounding, so that the choice does not
+        // flicker between the vertices of a face that lies on the plane
+        size_t best = 0;
+        double dbest = d.dot(vert[0]);
+        double tol = 1.0e-9*rbound*d.norm();
+        for(size_t v=1; v<vert.size(); ++v)
+        {
+            double dv = d.dot(vert[v]);
+            if(dv>dbest+tol)
+            {
+                dbest = dv;
+                best = v;
+            }
+        }
+        y[0] = vert[best];
+        feature[0] = support_feature + 2 + int(best);
+        return 1;
+    }
+
+    return 0;
+}
+
+double dem_shape::wet_fraction(const dem_mat &R, double zq, double eta, double &hz) const
+{
+    // vertical extent of the cell of the size qh, turned with the particle
+    hz = fabs(R(2,0))*qh(0) + fabs(R(2,1))*qh(1) + fabs(R(2,2))*qh(2);
+
+    if(hz<=0.0)
+    return zq<eta ? 1.0 : 0.0;
+
+    return std::max(0.0,std::min(1.0,(eta-zq)/hz + 0.5));
 }
 
 void dem_shape::icosphere(int levels)

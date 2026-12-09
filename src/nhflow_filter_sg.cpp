@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_filter.h"
+#include"gcsl_yskip.h"
 #include"lexer.h"
 #include"ghostcell.h"
 #include"slice.h"
@@ -41,13 +42,65 @@ static inline double ipow(double x, int n)
 // contaminated by already-written cells: pass 1 buffers all filtered
 // values in loop order, pass 2 writes them back.
 // ---------------------------------------------------------------------
-void nhflow_filter::filter_sg(lexer *p, ghostcell *pgc, slice &f)
+void nhflow_filter::filter_sg(lexer *p, ghostcell *pgc, slice &f, int ext)
 {
     int iterations = 5;
 
     // the ghost cells once before the iterations and after each (the fill at the start of an iteration repeated the
     // one at the end of the iteration before: the same values)
     pgc->gcsl_start4(p, f, 1);
+
+    // one cell in y (gcsl_yskip: the y ghost rows not kept): the rows of the window read from the cell row, which is
+    // what their Neumann ghost cells held
+    const int ym = gcsl_yskip(p) ? 0 : 1;
+
+    // a mesh refinement patch (ext > 0): the computed range and the ext valid cells around it, every iteration over
+    // the cells whose window lies inside the arrays. Before, the cells beyond the computed range were only reset by
+    // the wall ghost cells (gcsl_start4 has no partition exchange on a patch): elsewhere they kept their old values
+    // (0 in the filter slices of nhflow_sigma), and the 5 iterations carried them 5 cells into the patch, beyond its
+    // EXT = 3 computed cells (the depth: Bxx, sigxx and the Poisson rows of the three cells along every patch edge
+    // and along both sides of a partition cut through a patch)
+    if(ext>0)
+    {
+        const int e = MIN(ext,p->margin);
+        const int ilo = -e+hw, ihi = p->knox-1+e-hw;
+        // (one cell in y: the window reads the cell row, as its Neumann ghost rows; the y ghost rows of the cells
+        // beyond the computed range in x are not set by the wall conditions)
+        const int yme = (p->knoy>1) ? ym : 0;
+        const int jlo = yme==1 ? -e+hw : 0, jhi = yme==1 ? p->knoy-1+e-hw : p->knoy-1;
+        
+        for(int it=0; it<iterations; ++it)
+        {
+            buffer.clear();
+            
+            for(i=ilo; i<=ihi; ++i)
+            for(j=jlo; j<=jhi; ++j)
+            if(p->flagslice4[IJ]>0)
+            {
+                double val=0.0;
+                int k=0;
+                for(int dv=-hw; dv<=hw; ++dv)
+                for(int du=-hw; du<=hw; ++du)
+                {
+                    val += kernel[k]*f(i+du, j+yme*dv);
+                    ++k;
+                }
+                buffer.push_back(val);
+            }
+            
+            size_t n=0;
+            for(i=ilo; i<=ihi; ++i)
+            for(j=jlo; j<=jhi; ++j)
+            if(p->flagslice4[IJ]>0)
+            {
+                f(i,j) = buffer[n];
+                ++n;
+            }
+            
+            pgc->gcsl_start4(p, f, 1);
+        }
+        return;
+    }
 
     for(int it=0; it<iterations; ++it)
     {
@@ -60,7 +113,7 @@ void nhflow_filter::filter_sg(lexer *p, ghostcell *pgc, slice &f)
             for(int dv=-hw; dv<=hw; ++dv)
             for(int du=-hw; du<=hw; ++du)
             {
-                val += kernel[k]*f(i+du, j+dv);
+                val += kernel[k]*f(i+du, j+ym*dv);
                 ++k;
             }
             buffer.push_back(val);

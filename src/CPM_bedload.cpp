@@ -48,6 +48,12 @@ grading, slopes and exchange with the suspension follow from the parcels):
       mu_s        : static friction Q 36
       the slope term is limited to tan(beta) = 0.9 mu_s: without flow the layer stays at rest,
       slopes beyond the angle of repose avalanche through the packed-bed stress
+      grad(z_b)   : central difference over the two neighbour columns. It does not see a bed level that
+                    alternates from column to column, and the pickup and deposition of whole parcels
+                    make one: 1.2 mm rms on 5 mm cells after 40 min near the threshold (validation 55).
+                    Q 90 1: the difference to the column the bed shear stress points to. A grain on a
+                    high column descends to the next one and is picked up sooner, a grain in a low
+                    column has to climb and is picked up later
 
   grain velocity (Fernandez Luque & van Beek 1976):
       u_b = Q 59 sqrt(R g d) (sqrt|theta| - 0.7 sqrt(theta_c,d)),  along theta
@@ -169,6 +175,17 @@ void CPM::bedload_columns(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
         return ok ? zbl(s,ii,jj) : 0.0;
     };
 
+    const size_t njc = size_t(p->knoy+2);
+    
+    if(p->Q90==1)
+    {
+        const size_t nc = size_t(p->knox+2)*njc;
+        blGxp.assign(nc,0.0);
+        blGxm.assign(nc,0.0);
+        blGyp.assign(nc,0.0);
+        blGym.assign(nc,0.0);
+    }
+
     for(i=0;i<p->knox;++i)
     for(j=0;j<p->knoy;++j)
     {
@@ -179,6 +196,24 @@ void CPM::bedload_columns(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
         double dx = (okm ? p->DXP[IM1] : 0.0) + (okp ? p->DXP[IP] : 0.0);
 
         blGx(i,j) = dx>0.0 ? ((okp ? zp : zc) - (okm ? zm : zc))/dx : 0.0;
+        
+        if(p->Q90==1)
+        {
+            const size_t c = size_t(i+1)*njc + j+1;
+            
+            blGxp[c] = okp ? (zp-zc)/p->DXP[IP] : 0.0;
+            blGxm[c] = okm ? (zc-zm)/p->DXP[IM1] : 0.0;
+            
+            if(p->j_dir==1)
+            {
+                bool okm2,okp2;
+                double zm2 = zb(i,j-1,okm2);
+                double zp2 = zb(i,j+1,okp2);
+                
+                blGyp[c] = okp2 ? (zp2-zc)/p->DYP[JP] : 0.0;
+                blGym[c] = okm2 ? (zc-zm2)/p->DYP[JM1] : 0.0;
+            }
+        }
 
         blGy(i,j) = 0.0;
 
@@ -208,6 +243,25 @@ bool CPM::bedload_grain(lexer *p, int ic, int jc, double d, double &ub, double &
     // bed slope, at most 0.9 mu_s: beyond the angle of repose the packed bed avalanches by itself,
     // the layer only adds the slope effect to the transport by the flow
     double gx = blGx(ic,jc), gy = p->j_dir==1 ? blGy(ic,jc) : 0.0;
+    
+    // Q 90: the slope to the column the bed shear stress points to
+    if(p->Q90==1 && !blGxp.empty())
+    {
+        const size_t c = size_t(ic+1)*size_t(p->knoy+2) + jc+1;
+        
+        if(blTx(ic,jc)>0.0)
+        gx = blGxp[c];
+        
+        else if(blTx(ic,jc)<0.0)
+        gx = blGxm[c];
+        
+        if(p->j_dir==1 && blTy(ic,jc)>0.0)
+        gy = blGyp[c];
+        
+        else if(p->j_dir==1 && blTy(ic,jc)<0.0)
+        gy = blGym[c];
+    }
+    
     double gm = sqrt(gx*gx + gy*gy);
     
     if(gm>0.9*mu_s)
@@ -337,6 +391,17 @@ void CPM::bedload_slide(lexer *p, fdm *a, sediment_fdm *s)
     const int nj = p->knoy;
     const double vpar = P.ParcelFactor*Vp;
     
+    // the bed levels of the columns are computed from the parcels once per fluid step (topo_update), the slide runs
+    // in every sub-step: the moves of the earlier sub-steps are kept in bl_dz (without them the same excess slope
+    // was relaxed again in every sub-step, and the slide moved more grains the more sub-steps a fluid step had:
+    // pipeline mound 16, 20 and 24 mm with 10, 5 and 3 sub-steps, validation 61)
+    if(bl_dz_nx!=p->knox || bl_dz_ny!=nj)
+    {
+        bl_dz_nx = p->knox;
+        bl_dz_ny = nj;
+        bl_dz.assign(size_t(p->knox)*nj, 0.0);
+    }
+    
     // bed level of the columns (updated by the moves) and the bed grains of each column, top first
     const size_t ncol = size_t(p->knox)*nj;
     std::vector<double> zc(ncol);
@@ -460,6 +525,10 @@ void CPM::bedload_slide(lexer *p, fdm *a, sediment_fdm *s)
             zh -= 0.375*(vpar*P.Wt[q])/(theta_0*Ah);
             zl += 0.375*(vpar*P.Wt[q])/(theta_0*Al);
             ++bl_nslide;
+            
+            // the raw levels for the next sub-steps of this fluid step
+            bl_dz[ch] -= (vpar*P.Wt[q])/(theta_0*Ah);
+            bl_dz[size_t(il)*nj + jl] += (vpar*P.Wt[q])/(theta_0*Al);
         }
     };
     
@@ -987,12 +1056,17 @@ bool CPM::bedload_settle(lexer *p, fdm *a, sediment_fdm *s, int q)
 // (topo + 1.5 psi <= -0.5 psi, psi = Q 64 h; the solid level set only lowers it). Such a grain gets zero
 // velocity and stays in place whatever the drag, stress and friction are, and it is not dispersed (below
 // the bed surface). The update is skipped for it: the result is the same, up to the sign of a zero velocity.
-// Not with the column yield (Q 67) or the seepage (Q 69), which make Hjam smaller than 1 in the bed.
+// Not with the seepage (Q 69), which makes Hjam smaller than 1 in the bed. With the column yield (Q 67) Hjam is
+// 1 where the yield weight of the grain is 1 (yield ratio Yr <= 0.95). With Q 91 > 0 a grain sleeps as well where
+// the yield ratio is at most Q 91, otherwise (Q 91 0) every grain is updated with Q 67. With the friction on the
+// grid (Q 88) the horizontal motion of the packed bed comes from the friction solve, where the sleeping grains are
+// rigid: the yield ratio of the column does not see the thrust from upslope, so a margin below the yield is needed
+// (0.95: the 50 degree wedge collapsed in 4 s instead of 1 s; 0.5 as without Q 91, validation 59).
 bool CPM::bed_asleep(lexer *p, fdm *a, int q, double xp, double yp, double zp)
 {
     ++bl_nupd;
     
-    if(p->Q58<=0 || p->S10!=1 || p->Q67>0 || p->Q69>0 || P.Hop[q]!=0.0)
+    if(p->Q58<=0 || p->S10!=1 || (p->Q67>0 && p->Q91<=0.0) || p->Q69>0 || P.Hop[q]!=0.0)
     return false;
     
     i = pci(p,q,xp);
@@ -1004,6 +1078,10 @@ bool CPM::bed_asleep(lexer *p, fdm *a, int q, double xp, double yp, double zp)
     
     if(phi + 1.5*psi <= -0.5*psi)
     {
+        // Q 67, Q 91: only where the yield ratio of the column is at most Q 91 (and the jam weight 1)
+        if(p->Q67>0 && (yield_weight(p,xp,yp,zp)<1.0 || cip4a(p,Yr,xp,yp,zp)>p->Q91))
+        return false;
+        
         ++bl_nsleep;
         return true;
     }
@@ -1054,5 +1132,7 @@ bool CPM::bedload_rest(lexer *p, fdm *a, int q)
 // bed level of a column for the layer: the actual level from the parcels (the fluid sees it relaxed in time, Q 63)
 double CPM::zbl(sediment_fdm *s, int ic, int jc)
 {
-    return zbl_ok ? blZb(ic,jc) : s->bedzh(ic,jc);
+    const double dz = (ic>=0 && ic<bl_dz_nx && jc>=0 && jc<bl_dz_ny) ? bl_dz[size_t(ic)*bl_dz_ny + jc] : 0.0;
+    
+    return (zbl_ok ? blZb(ic,jc) : s->bedzh(ic,jc)) + dz;
 }
