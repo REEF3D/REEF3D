@@ -45,6 +45,20 @@ Architect: Hans Bihs
 // waves lag seconds earlier). The channels are sampled every dt from the kinematics source as the time passes (every
 // sample up to the current time at each evaluation: the sampled fluid keeps only its last time levels) and kept as long
 // as needed; before the start they are zero (still water).
+//
+// drift: also the slowly varying drift force from the same channels, by Newman's approximation with the database's mean
+// drift D(w, beta) per unit amplitude squared. For each DOF d, with r_d(w) = sqrt(max_beta |D_d(w, beta)|), two
+// signals are filtered from the channels like the excitation: z+ with the transfer r_d(w) (eta alone: no heading
+// needed) and z- with D_d(w, beta)/r_d(w) (in the heading harmonics, as X), each with its Hilbert transform (transfer
+// times -i), so that Z = z + i H[z] holds only positive frequencies. The drift is Re(Z+ conj Z-): a wave component of
+// amplitude a from beta gives a^2 D_d(w, beta), exactly the mean drift, two of them in addition the difference-
+// frequency term a1 a2 (r1 D2/r2 + r2 D1/r1)/2 cos(...) per pair (Newman: the QTF off the diagonal from the diagonal,
+// here its arithmetic mean for r smooth in w), no sum-frequency part. The product r D/r splits D so that the factor with
+// the heading is D itself, as smooth in beta as the drift is (surge ~ cos, sway ~ sin, yaw ~ sin 2 beta), and so held by
+// the harmonics |n| <= 2 (the share is reported). Waves of two directions at once give the cross terms of D at each of
+// them (Newman's approximation has no bidirectional drift either). The drift kernels count in tau_c and so the lag; a
+// D(w) with narrow peaks (a hull's resonances with radiation damping only) gives long kernels: drift_tau cuts them,
+// which smooths D in w.
 
 #ifndef CORAL_FLUID_EXCITATION_H_
 #define CORAL_FLUID_EXCITATION_H_
@@ -71,6 +85,9 @@ namespace coral
         double w_max = 0.0;         // > 0: the kernels tapered to zero over [0.7 w_max, w_max] (the band the fluid
                                     // resolves and the database is good for; 0: the database's highest frequency, taper
                                     // over its top tenth)
+        bool drift = false;         // also the slowly varying drift (Newman, from the database's mean drift)
+        double drift_tau = 0.0;     // > 0: the drift kernels cut to |tau| <= drift_tau (cosine taper over its last fifth),
+                                    // so that they do not lengthen the lag: D(w) smoothed over about 2 pi/drift_tau
     };
 
     class fluid_excitation
@@ -86,6 +103,9 @@ namespace coral
         void set_lag(double lag);
         // the share of sum_beta |X|^2 in the harmonics used, per body and DOF (at the frequency of its largest |X|)
         const std::vector<Vec6> &captured() const {return captured_;}
+        // drift: the same for D(w, beta) (at the frequency of its largest |D|)
+        bool has_drift() const {return s_.drift;}
+        const std::vector<Vec6> &drift_captured() const {return dcaptured_;}
         // the sampling points of all bodies (global, at the reference points at rest), npoints_per_body() each
         void points(std::vector<Vec3> &pts) const;
         // start: no samples, the channels zero before t0
@@ -95,34 +115,42 @@ namespace coral
         VecX force(const wave_kinematics &kin, const void *owner, double t) const;
         // the elevation at the centre of body b at t - lag (the waves the force belongs to)
         double eta(const wave_kinematics &kin, const void *owner, int b, double t) const;
+        // drift: the slowly varying drift force (6N, global, at the reference points) at t, of the waves at t - lag
+        VecX drift(const wave_kinematics &kin, const void *owner, double t) const;
         // drop the samples no longer needed after time t
         void commit(double t);
 
         void save_state(std::vector<double>&) const;
         bool load_state(const std::vector<double>&, size_t &k);
 
-        // the kernels of body b, channel ch: 6 x n (tau = -tau_c + i dt), for tests
+        // the kernels of body b, channel ch: 6 x n (tau = -tau_c + i dt), for tests; with drift rows 0-5 the
+        // excitation, then per DOF z-, H[z-], z+, H[z+] (rows 6 + d, 12 + d, 18 + d, 24 + d): 30 rows for eta, 18 for the
+        // other channels
         const MatX &kernel(int b, int ch) const {return K_[b][ch];}
         std::string summary() const;
 
     private:
         void sample_to(const wave_kinematics &kin, const void *owner, long n) const;
         const VecX &f_grid(const wave_kinematics &kin, const void *owner, long j) const;
+        // all rows (nrow_ per body) at t, of the waves at t - lag; empty before the kernels reach the start
+        VecX rows_at(const wave_kinematics &kin, const void *owner, double t) const;
         double channel(long n, int b, int ch) const;
+        // the rows channel ch carries: all for eta, without z+ for the others
+        int nrows(int ch) const {return (ch == 0 || nrow_ == 6) ? nrow_ : 18;}
 
         fluid_excitation_settings s_;
-        int N_ = 0, nch_ = 0, npt_ = 0;
+        int N_ = 0, nch_ = 0, npt_ = 0, nrow_ = 6;
         std::vector<Vec3> c_;                       // the reference points (centres)
-        std::vector<std::vector<MatX>> K_;          // [body][channel] 6 x nk
+        std::vector<std::vector<MatX>> K_;          // [body][channel] nrow_ x nk
         int nk_ = 0;
         double tauc_ = 0.0, lag_ = 0.0;
-        std::vector<Vec6> captured_;
+        std::vector<Vec6> captured_, dcaptured_;
         // the channels every dt from t0: sample n at t0 + n dt, kept from n0_ on; the force on the same grid
         double t0_ = 0.0;
         mutable long n0_ = 0;
         mutable std::deque<VecX> ch_;               // 5 N (or nch N) values per sample
         mutable long j0_ = 0;
-        mutable std::deque<VecX> fg_;               // the force at t0 + j dt from j0_ on (computed lazily)
+        mutable std::deque<VecX> fg_;               // the rows at t0 + j dt from j0_ on (computed lazily)
         mutable std::deque<bool> fok_;
     };
 }

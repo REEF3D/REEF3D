@@ -1352,8 +1352,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             fluid_excitation_settings fes;
             if(fluid_exc)
             {
-                if(s.drift || s.sum_frequency || s.drift_damping)
-                    it.fail("excitation fluid: the drift forces (slow_drift, sum_frequency, drift_damping) need CORAL's own waves; not with excitation fluid");
+                if(s.sum_frequency || s.drift_damping || (s.drift && s.drift != 2))
+                    it.fail("excitation fluid: of the drift forces only slow_drift newman (from the sampled waves); slow_drift mean, qtf, "
+                            "qtf_mean, sum_frequency and drift_damping need CORAL's own wave components");
                 if(!fluid_kin && !waves) it.fail("excitation fluid needs fluid_kinematics (the resolved fluid) or waves");
                 if(it.has("heading")) {fes.harmonics = 0; fes.heading = it.need("heading")*M_PI/180.0;}
                 if(it.has("harmonics"))
@@ -1368,6 +1369,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 fes.dt = it.get("kernel_dt", fes.dt);
                 fes.tol = it.get("kernel_tol", fes.tol);
                 fes.w_max = it.get("kernel_wmax", 0.0);
+                fes.drift_tau = it.get("drift_tau", 0.0);
+                if(fes.drift_tau < 0.0) it.fail("drift_tau >= 0");
             }
             hydro_load &hl = static_cast<hydro_load&>(m.add_load(std::make_unique<hydro_load>(m, db, map, waves, s, name)));
             if(fluid_exc)

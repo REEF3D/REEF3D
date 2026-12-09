@@ -93,8 +93,9 @@ namespace coral
         void kinematics_points(const model&, const void *source, std::vector<Vec3>&) const override;
 
         // the excitation from a wave field known at points (kin: the sampled fluid, or any wave_kinematics) instead of the
-        // components of the wave_field: the channels sampled at each body's reference point at rest (the drift forces
-        // stay with the wave_field's components)
+        // components of the wave_field: the channels sampled at each body's reference point at rest. drift 2 (Newman)
+        // then comes from the same channels (fluid_excitation_settings::drift, set here); the other drift forces need the
+        // wave_field's components and are refused
         void use_fluid_excitation(std::shared_ptr<const wave_kinematics> kin, const fluid_excitation_settings&);
         const fluid_excitation *fluid() const {return fe_.get();}
         // a longer lag of the fluid excitation (set before the run)
@@ -111,7 +112,8 @@ namespace coral
         // second order: the mean drift of all components, sum a^2 D(w, beta), or Newman's approximation
         // 2 (S+^2 - S-^2), S+- = sum over the components with D > 0 (< 0) of a |D|^(1/2) cos(w t + phase), or the full
         // QTF: Re sum_kl A_k conj(A_l) T(w_k, w_l) exp(i (w_k - w_l) t), A_k = a_k exp(i phase_k); qtf_mean: T shifted by
-        // (D_k - T_kk + D_l - T_ll)/2, so that its diagonal is the database's mean drift
+        // (D_k - T_kk + D_l - T_ll)/2, so that its diagonal is the database's mean drift; with excitation fluid the
+        // slowly varying drift of the sampled waves (fluid_excitation::drift: Newman's, no sum-frequency part)
         VecX drift_force(double t) const;
         // wave drift damping: -sum_k a_k^2 B(w_k, beta_k) (v - U) on the horizontal velocity of each body's reference point
         // relative to the current U (with a current: the mean drift in the current to first order in U),

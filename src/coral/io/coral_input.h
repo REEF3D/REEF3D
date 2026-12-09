@@ -65,7 +65,7 @@ Architect: Hans Bihs
 //        [damping <mode> <value>] [drag <mode> <value>] [volume <i> <V>] [ref <i> <x y z>]
 //        (modes 1..6N of the database; damping linear, drag quadratic, diagonal entries)
 //        [excitation fluid [harmonics <1|2> | heading <deg>] [lag <s>] [sample_depth <z>] [stencil <d>]
-//          [kernel_dt <s>] [kernel_tol <x>] [kernel_wmax <w>]]
+//          [kernel_dt <s>] [kernel_tol <x>] [kernel_wmax <w>] [drift_tau <s>]]
 //        excitation fluid: the excitation from the waves at the bodies: the sampled fluid (fluid_kinematics), or CORAL's
 //          waves at points, one-way (coral/hydro/coral_fluid_excitation.h): the elevation, the horizontal velocity at
 //          sample_depth (-1 m) and its gradients (stencil +-d, 1 m) at each body's reference point drive X expanded in
@@ -73,8 +73,11 @@ Architect: Hans Bihs
 //          elevation alone with X at that heading); kernels every kernel_dt (0.05 s), not causal (tau_c, where their
 //          tail is below kernel_tol, 0.01), tapered to zero up to kernel_wmax (the database's highest frequency): the
 //          force follows the waves by lag (tau_c + kernel_dt; several hydro lines without lag: all the largest of
-//          theirs, so that all bodies move with the waves of the same time); not with slow_drift, sum_frequency or
-//          drift_damping;
+//          theirs, so that all bodies move with the waves of the same time); slow_drift newman: the slowly varying drift
+//          from the same channels (Newman's approximation with the database's D(w, beta), no sum-frequency part; the
+//          drift kernels count in the lag; drift_tau cuts them at |tau| <= s, D smoothed over about 2 pi/s in w: a D with
+//          narrow resonance peaks otherwise lengthens the lag); not with slow_drift mean|qtf|qtf_mean, sum_frequency or
+//          drift_damping (they need CORAL's wave components);
 //          channel <name>_<body>_eta (the elevation at t - lag)
 //        file and wamit: [at <x y z>] [rotz <deg>] places the database (its frame turned by rotz about z, then moved by
 //          at, z = 0): one hull's database for many bodies (boats in their berths); reference points moved, A, B, C and
