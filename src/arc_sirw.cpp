@@ -68,7 +68,7 @@ void arc_sirw::ini(lexer *p, int side_, double xb, double h, double d, double dx
     // boundary with a margin (the causal response must not be cut by the taper)
     const double wh = 2.0*PI*fhigh;
     const double kh_ = kdisp(wh,h)*h;
-    const double cgh = 0.5*wh/kdisp(wh,h)*(1.0 + 2.0*kh_/sinh(std::min(2.0*kh_,60.0)));
+    const double cgh = swdisp ? sqrt(g_*h) : 0.5*wh/kdisp(wh,h)*(1.0 + 2.0*kh_/sinh(std::min(2.0*kh_,60.0)));
     M = int(ceil(std::max(6.0/flow, 1.5*(d+dx)/cgh)/dtf));
     const int N = 2*M+1;
     
@@ -92,7 +92,7 @@ void arc_sirw::ini(lexer *p, int side_, double xb, double h, double d, double dx
         continue;
         
         om[r] = 2.0*PI*f;
-        const double k = kdisp(om[r],h);
+        const double k = swdisp ? om[r]/sqrt(g_*h) : kdisp(om[r],h);
         kr[r] = k;
         
         // solve G1 A1 + G2 A2 = target for both wave components (rows: incident, reflected)
@@ -135,6 +135,9 @@ void arc_sirw::ini(lexer *p, int side_, double xb, double h, double d, double dx
             // velocity: u = +- omega cosh(k s)/sinh(kh) eta (side: direction of travel), elevation: eta, pressure:
             // p_nh/rho = g eta (cosh(k s)/cosh(kh) - 1) (linear, p = rho g (eta - z) + p_nh)
             double fac;
+            if(swdisp)
+            fac = l<nlev ? double(side)*sqrt(g_/h) : (l==nlev ? 1.0 : 0.0);
+            else
             if(l<nlev)
             fac = double(side)*om[r]*(kr[r]*h<30.0 ? cosh(kr[r]*s)/sinh(kh) : exp(kr[r]*(s-h)));
             else
@@ -186,7 +189,7 @@ void arc_sirw::ini(lexer *p, int side_, double xb, double h, double d, double dx
     on = true;
     
     if(p->mpirank==0)
-    std::cout<<"arc_sirw: "<<(side<0?"x- (B 98 8)":"x+ (B 99 8)")<<" gauges at x = "<<x1<<" and "<<x2<<" m, band "<<flow<<" - "<<fhigh
+    std::cout<<"arc_sirw: "<<(side<0?"x- (B 98 8)":"x+ (B 99 8)")<<(swdisp ? ", shallow-water dispersion" : "")<<" gauges at x = "<<x1<<" and "<<x2<<" m, band "<<flow<<" - "<<fhigh
              <<" Hz, filters "<<M+1<<" taps at "<<dtf<<" s on "<<nlev<<" levels, non-causal energy dropped: "<<100.0*en/std::max(en+ec,1.0e-30)<<" %"<<std::endl;
 }
 
