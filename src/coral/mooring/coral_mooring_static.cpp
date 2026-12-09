@@ -48,9 +48,14 @@ double mooring_system::roundoff(const line_t &L) const
 
 bool mooring_system::equilibrium(const model &m, double t)
 {
+    return equilibrium_at(m, t, false);
+}
+
+bool mooring_system::equilibrium_at(const model &m, double t, bool start_ends)
+{
     for(attach_t &a : att_)
     {
-        a.r = m.body(a.body).point(a.s);
+        a.r = start_ends ? a.r0 : m.body(a.body).point(a.s);
         a.v.setZero();
         r_[a.idx] = a.r;
         if(!a.ds.isZero())

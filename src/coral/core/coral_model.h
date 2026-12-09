@@ -32,6 +32,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_body.h"
 #include"coral/core/coral_constraint.h"
 #include"coral/core/coral_load.h"
+#include<iostream>
 #include<memory>
 #include<string>
 #include<vector>
@@ -117,6 +118,8 @@ namespace coral
         double potential_energy() const;
 
         Vec3 gravity = Vec3(0.0, 0.0, -9.81);
+        // messages of the loads during the run (a rope that breaks); REEF3D: rank 0 only
+        std::ostream *msg = &std::cout;
 
         std::vector<rigid_body> bodies;
         std::vector<std::unique_ptr<constraint>> constraint_list;

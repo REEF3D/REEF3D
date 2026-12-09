@@ -166,7 +166,7 @@ void spring_damper::commit(const model &m, double t, double)
     {
         broken_ = true;
         t_broken_ = t;
-        std::cout << "CORAL: spring " << name_ << " broke at t = " << t << " s (tension " << T << " N, break tension "
+        (*m.msg) << "CORAL: spring " << name_ << " broke at t = " << t << " s (tension " << T << " N, break tension "
                   << T_break_ << " N)" << std::endl;
     }
 }

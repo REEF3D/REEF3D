@@ -209,7 +209,15 @@ Architect: Hans Bihs
 //        [viv_tau <t>] (over those of the type)
 //        [nseg <n>] [seabed <z> | no_seabed] [dt_line <dt>] [settle <T>] [current <ux uy uz>] [exact_kinematics]
 //        [no_static] [break_time <t>] [break_tension <T>] [break_end <a|b>] [EI <EI>] [clamp_a [<dx dy dz>]] [clamp_b [...]]
-//        [EA_curve <file>] [current_profile <file>] [outputs <p|t|pt>]
+//        [EA_curve <file>] [current_profile <file>] [outputs <p|t|pt>] [pretension <T> [pretension_end <a|b>]]
+//        (pretension: the unstretched length L is solved so that the line carries the tension T at its end
+//        (pretension_end; default the end on a body, b if both ends or neither are on one) in the static
+//        equilibrium at the start positions of its ends, in the water at rest; L is then optional, the start value
+//        (default: the elastic catenary with T at that end, or the straight elastic line for a vertical one); the
+//        dynamic line solves its discretized static equilibrium (the lengths of all such lines of a mooring system
+//        together, before the static start; needs the static start), the quasi-static line the elastic catenary;
+//        the solved length is printed. A line of one section; T above the weight of the line hanging from that end
+//        onto its seabed; MoorDyn has no pretension: there the length is set by hand)
 //        (current_profile: a file of 'z ux uy uz' per line, z increasing, linear in z, the end values outside, added to
 //        'current' (MoorDyn's steady current profile); the lines of a mooring system take that of its first line;
 //        outputs: channels of the dynamic line at its nodes, p the node positions <name>_n<i>_x .. _z (i = 0 .. nseg,

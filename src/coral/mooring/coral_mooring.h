@@ -70,6 +70,7 @@ Architect: Hans Bihs
 #include<algorithm>
 #include<limits>
 #include<memory>
+#include<ostream>
 #include<string>
 #include<vector>
 
@@ -191,6 +192,13 @@ namespace coral
     std::vector<Vec3> mooring_junctions(const Vec3 &pa, const Vec3 &pb, const std::vector<mooring_props> &sections,
                                         double z_seabed, double g);
 
+    // the start value of the unstretched length of a line with the tension T at its end e (0: a, 1: b) between pa and
+    // pb: the elastic catenary with that tension there (a seabed portion at the lower end if it lies on z_seabed),
+    // else (a vertical or floating line, no catenary through the ends) the straight elastic line with its weight
+    // along it; mooring_system::set_pretension solves the discretized line from it
+    double mooring_pretension_length(const Vec3 &pa, const Vec3 &pb, const mooring_props&, double T, int e,
+                                     double z_seabed, double g);
+
     // a free point of a mooring system (MoorDyn's free points): a bridle node, a clump weight, a buoy, the
     // junction of two lines. Its mass, buoyancy (volume, by the submerged fraction of the volume-equivalent
     // sphere), drag 1/2 rho CdA |u - v| (u - v), added mass rho V Ca and Froude-Krylov force rho V (1 + Ca) du/dt,
@@ -308,6 +316,17 @@ namespace coral
         // that drops and snaps)
         bool equilibrium(const model&, double t);
         void set_static_start(bool b) {static_start_ = b;}
+        // pretension: the unstretched length of line k is set so that the tension of its end segment at end e
+        // (0: a, 1: b) is T in the static equilibrium of the system between the start positions of its ends (those
+        // of add_line) in the water at rest. Solved once before the static start (initialize, static mode), with
+        // the lengths of all such lines together; the length given to add_line is the start value. Needs the
+        // static start (set_static_start(true)); a line that cannot reach T (below the weight of a line hanging
+        // from that end onto its seabed) throws
+        void set_pretension(int k, double T, int e) {lines_[k].preT = T; lines_[k].pre_end = e; pre_done_ = false;}
+        // the stream of the solved lengths (nullptr: none; REEF3D: rank 0)
+        void set_messages(std::ostream *o) {msg_ = o;}
+        // the unstretched length of line k (after the pretension solve: the solved length)
+        double line_length(int k) const {return lines_[k].p.L;}
 
     protected:
         struct state {std::vector<Vec3> r, v;};
@@ -324,6 +343,9 @@ namespace coral
             mooring_props p;
             int N = 0;
             double l = 0.0;            // unstretched segment length
+            double zeta = 0.0;         // BA < 0 of the input: the damping ratio of a segment's axial mode
+            double preT = 0.0;         // pretension at end pre_end (0: none), set_pretension
+            int pre_end = 1;
             double zbed = -1.0e30;     // flat seabed
             bool surf = false, fbed = false;               // seabed: the surface, the fluid's bed
             int off = 0;               // first node in the system's node arrays (N + 1 nodes)
@@ -362,6 +384,7 @@ namespace coral
             int line = 0, end = 0;
             int idx = 0;               // node in the node arrays
             Vec3 r = Vec3::Zero(), v = Vec3::Zero();        // converged
+            Vec3 r0 = Vec3::Zero();    // start position (add_line): the ends of the pretension solve
             Vec3 F = Vec3::Zero();     // converged force on the body (with the end inertia)
             Vec3 ds = Vec3::Zero();    // clamp direction in the body frame (zero: pinned)
             Vec3 d = Vec3::Zero();     // converged clamp direction (global)
@@ -409,6 +432,12 @@ namespace coral
         // keep the segment tensions and end forces of the converged state; throws if it is not finite
         void keep_converged();
         void update_dt();
+        // explicit sub-step of a line (axial, seabed, damping, bending, friction)
+        double line_dt(const line_t&) const;
+        // the unstretched length of line k: segment length, BA of a damping ratio, sub-step
+        void set_length(int k, double L);
+        // the pretension solve (set_pretension) if not done yet; the system's state is kept
+        void pretension(const model&, double t);
         bool line_catenary(const line_t&, const Vec3 &pa, const Vec3 &pb, double g, Vec3 &Fa, Vec3 &Fb, std::vector<Vec3> *nodes) const;
         // quasi-static positions of the points on the catenaries of their lines (start of equilibrium_system)
         bool point_statics(const model&);
@@ -419,6 +448,8 @@ namespace coral
         bool equilibrium_lines(const model&, double t);     // each line on its own (no points)
         double roundoff(const line_t&) const;              // round-off of the accelerations of a line's nodes
         bool equilibrium_system(const model&, double t);    // lines and points together
+        // equilibrium() with the body ends at their start positions (attach_t::r0) instead of the bodies' points
+        bool equilibrium_at(const model&, double t, bool start_ends);
 
         std::string name_;
         std::shared_ptr<const wave_kinematics> waves_;
@@ -449,6 +480,8 @@ namespace coral
         bool static_ = false;          // static mode (eval: the equilibrium of the lines at the configuration)
         void eval_static(const model&, double t, VecX &f);
         bool started_ = false;
+        bool pre_done_ = true;         // the pretension solve is done (or none asked for)
+        std::ostream *msg_ = nullptr;
 
         // wave kinematics: per step at the converged nodes (slots: start, end of the step) or exact
         bool exact_kin_ = false;
