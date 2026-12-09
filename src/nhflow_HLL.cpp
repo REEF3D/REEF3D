@@ -188,7 +188,9 @@ inline void hll_sweep_x(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq_in,
     
     // X 15 11: the faces of the body with their open fractions, F = b F_HLL + (1 - b) F_wall, the wall the
     // reflective wall of X 15 6 with the normal velocity of the body at the face (nhflow_bodyflux.h)
-    const double *ap = (fb!=nullptr && kind>=0 && nhflow_bodyflux::active(p,d)) ? d->MBX : nullptr;
+    // Source hull with the wall in the fluxes (NHF_SRC_WALL=5, NHF_SRC_WALLP bit 4): faces open (1) or closed, 0 with the
+    // velocity of the face in the field u of the fluxes (d->FBUX), -1 with the mean velocity of the two cells
+    const double *ap = (fb!=nullptr && kind>=0 && nhflow_bodyflux::mom(p,d)) ? nhflow_bodyflux::fox(d) : nullptr;
     
     // X 15 11, tangential momentum near the body: the continuity flux of the layer times the velocity of the cell it
     // comes from (as the HLLC flux, A 511 2, with the cell values). The HLL flux exchanges the tangential momentum
@@ -196,12 +198,19 @@ inline void hll_sweep_x(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq_in,
     // the water below the hull, which moves with it, drags the water beside the hull along (heave added mass of a
     // box in forced motion 1.26 instead of 1.14 of the displaced mass, Frank 0.975); and the continuity flux near the
     // body is the one of the projection.
+    // NHF_SRC_WALLP bit 8: only at the closed faces, with the velocity of the water cell whatever the direction (what
+    // comes out of a held cell has the velocity of the water there, not that of the held cell); open faces the HLL flux
     const int *nb = (ap!=nullptr && kind==2 && phic!=nullptr) ? d->FBNEAR : nullptr;
+    const bool nbc = (nhflow_srchull::wallp()&8)!=0;
+    const bool nojump = (nhflow_srchull::wallp()&16)!=0;
     
     ULOOP
     {
-        if(nb!=nullptr && (nb[IJ]==1 || nb[Ip1J]==1))
+        if(nb!=nullptr && (nb[IJ]==1 || nb[Ip1J]==1) && (!nbc || ap[IJK]<1.0))
         {
+            if(nbc)
+            F[IJK] = d->FEx[IJK]*(fb[IJK]>=fb[Ip1JK] ? phic[IJK] : phic[Ip1JK])/(PORVALNH1*PORVALNH1);
+            else
             F[IJK] = d->FEx[IJK]*(d->FEx[IJK]>=0.0 ? phic[IJK] : phic[Ip1JK])/(PORVALNH1*PORVALNH1);
             continue;
         }
@@ -229,11 +238,20 @@ inline void hll_sweep_x(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq_in,
                 Fo = (SR*fl(i,j,k) - SL*fr(i,j,k) + SR*SL*dq(i,j,k))/denom;
                 }
                 
-                const double ub = d->FBUX[IJK];
-                const double Fw = fb[IJK]>=fb[Ip1JK] ? mirror_flux(p,kind,true, kind==1?fl(i,j,k):0.0,d->UHs[IJK],d->Us[IJK],ub,d->Ds(i,j),phic!=nullptr?phic[IJK]:0.0)
-                                                     : mirror_flux(p,kind,false,kind==1?fr(i,j,k):0.0,d->UHn[IJK],d->Un[IJK],ub,d->Dn(i,j),phic!=nullptr?phic[Ip1JK]:0.0);
+                const double ub = nhflow_bodyflux::mux(d,d->U,nhflow_srchull::wfx,nhflow_srchull::cv1,d->FBUX,ap[IJK],IJK,IJK,Ip1JK,fb[IJK]>=fb[Ip1JK] ? IJK : Ip1JK);
+                const double ao = MAX(ap[IJK],0.0);
+                double Fw;
                 
-                F[IJK] = ap[IJK]*Fo + (1.0 - ap[IJK])*Fw;
+                // NHF_SRC_WALLP bit 16: normal momentum without the jump term of the mirror pair, the pressure terms of the
+                // water side and its own momentum carried by the flux of the face
+                if(nojump && kind==1)
+                Fw = fb[IJK]>=fb[Ip1JK] ? fl(i,j,k) - d->UHs[IJK]*d->Us[IJK] + MAX(d->Ds(i,j),0.0)*ub*d->Us[IJK]
+                                        : fr(i,j,k) - d->UHn[IJK]*d->Un[IJK] + MAX(d->Dn(i,j),0.0)*ub*d->Un[IJK];
+                else
+                Fw = fb[IJK]>=fb[Ip1JK] ? mirror_flux(p,kind,true, kind==1?fl(i,j,k):0.0,d->UHs[IJK],d->Us[IJK],ub,d->Ds(i,j),phic!=nullptr?phic[IJK]:0.0)
+                                        : mirror_flux(p,kind,false,kind==1?fr(i,j,k):0.0,d->UHn[IJK],d->Un[IJK],ub,d->Dn(i,j),phic!=nullptr?phic[Ip1JK]:0.0);
+                
+                F[IJK] = ao*Fo + (1.0 - ao)*Fw;
                 continue;
             }
         }
@@ -306,13 +324,21 @@ inline void hll_sweep_y(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq_in,
     };
     
     // X 15 11: as hll_sweep_x
-    const double *ap = (fb!=nullptr && kind>=0 && nhflow_bodyflux::active(p,d)) ? d->MBY : nullptr;
+    const double *ap = (fb!=nullptr && kind>=0 && nhflow_bodyflux::mom(p,d)) ? nhflow_bodyflux::foy(d) : nullptr;
     
     const int *nb = (ap!=nullptr && kind==2 && phic!=nullptr) ? d->FBNEAR : nullptr;
+    const bool nbc = (nhflow_srchull::wallp()&8)!=0;
+    const bool nojump = (nhflow_srchull::wallp()&16)!=0;
     
     VLOOP
     {
-        if(nb!=nullptr && (nb[IJ]==1 || nb[IJp1]==1))
+        if(nb!=nullptr && nbc && (nb[IJ]==1 || nb[IJp1]==1) && ap[IJK]<1.0)
+        {
+            F[IJK] = d->FEy[IJK]*(fb[IJK]>=fb[IJp1K] ? phic[IJK] : phic[IJp1K])/(PORVALNH2*PORVALNH2);
+            continue;
+        }
+        
+        if(nb!=nullptr && !nbc && (nb[IJ]==1 || nb[IJp1]==1))
         {
             F[IJK] = d->FEy[IJK]*(d->FEy[IJK]>=0.0 ? phic[IJK] : phic[IJp1K])/(PORVALNH2*PORVALNH2);
             continue;
@@ -341,11 +367,18 @@ inline void hll_sweep_y(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq_in,
                 Fo = (SR*fl(i,j,k) - SL*fr(i,j,k) + SR*SL*dq(i,j,k))/denom;
                 }
                 
-                const double ub = d->FBUY[IJK];
-                const double Fw = fb[IJK]>=fb[IJp1K] ? mirror_flux(p,kind,true, kind==1?fl(i,j,k):0.0,d->VHe[IJK],d->Ve[IJK],ub,d->De(i,j),phic!=nullptr?phic[IJK]:0.0)
-                                                     : mirror_flux(p,kind,false,kind==1?fr(i,j,k):0.0,d->VHw[IJK],d->Vw[IJK],ub,d->Dw(i,j),phic!=nullptr?phic[IJp1K]:0.0);
+                const double ub = nhflow_bodyflux::mux(d,d->V,nhflow_srchull::wfy,nhflow_srchull::cv2,d->FBUY,ap[IJK],IJK,IJK,IJp1K,fb[IJK]>=fb[IJp1K] ? IJK : IJp1K);
+                const double ao = MAX(ap[IJK],0.0);
+                double Fw;
                 
-                F[IJK] = ap[IJK]*Fo + (1.0 - ap[IJK])*Fw;
+                if(nojump && kind==1)
+                Fw = fb[IJK]>=fb[IJp1K] ? fl(i,j,k) - d->VHe[IJK]*d->Ve[IJK] + MAX(d->De(i,j),0.0)*ub*d->Ve[IJK]
+                                        : fr(i,j,k) - d->VHw[IJK]*d->Vw[IJK] + MAX(d->Dw(i,j),0.0)*ub*d->Vw[IJK];
+                else
+                Fw = fb[IJK]>=fb[IJp1K] ? mirror_flux(p,kind,true, kind==1?fl(i,j,k):0.0,d->VHe[IJK],d->Ve[IJK],ub,d->De(i,j),phic!=nullptr?phic[IJK]:0.0)
+                                        : mirror_flux(p,kind,false,kind==1?fr(i,j,k):0.0,d->VHw[IJK],d->Vw[IJK],ub,d->Dw(i,j),phic!=nullptr?phic[IJp1K]:0.0);
+                
+                F[IJK] = ao*Fo + (1.0 - ao)*Fw;
                 continue;
             }
         }
@@ -409,8 +442,21 @@ inline void hllc_sweep_x(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, PHL phl,
 {
     int i,j,k;
     
+    // Source hull with the wall in the fluxes (NHF_SRC_WALL=5, NHF_SRC_WALLP bits 2 and 4): at a closed face the flux of
+    // the layer that the water level takes (nhflow_bodyflux::continuity_flux) with the tangential velocity of the water
+    // side. The mirror state below would move it with the velocity of the held cell instead, which is not the flux of
+    // the face (the held cell keeps the stream of the sources, the face is a wall for the water).
+    const double *ac = (fb!=nullptr && mirror && nhflow_bodyflux::srcwall(d,2) && nhflow_bodyflux::srcwall(d,4) && !nhflow_srchull::fcx.empty()) 
+                       ? nhflow_srchull::fcx.data() : nullptr;
+    
     ULOOP
     {
+        if(ac!=nullptr && ac[IJK]<1.0)
+        {
+        F[IJK] = d->FEx[IJK]*(fb[IJK]>=fb[Ip1JK] ? phl(i,j,k) : phr(i,j,k));
+        continue;
+        }
+        
         if(fb!=nullptr && ((fb[IJK]<0.0) != (fb[Ip1JK]<0.0)))
         {
         if(mirror)   // X 15 6, 7: the mass flux through the moving wall times the tangential velocity of the fluid side
@@ -449,8 +495,17 @@ inline void hllc_sweep_y(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, PHL phl,
 {
     int i,j,k;
     
+    const double *ac = (fb!=nullptr && mirror && nhflow_bodyflux::srcwall(d,2) && nhflow_bodyflux::srcwall(d,4) && !nhflow_srchull::fcy.empty()) 
+                       ? nhflow_srchull::fcy.data() : nullptr;
+    
     VLOOP
     {
+        if(ac!=nullptr && ac[IJK]<1.0)
+        {
+        F[IJK] = d->FEy[IJK]*(fb[IJK]>=fb[IJp1K] ? phl(i,j,k) : phr(i,j,k));
+        continue;
+        }
+        
         if(fb!=nullptr && ((fb[IJK]<0.0) != (fb[IJp1K]<0.0)))
         {
         if(mirror)   // X 15 6, 7: the mass flux through the moving wall times the tangential velocity of the fluid side
@@ -541,8 +596,8 @@ void nhflow_HLL::aij_U(lexer *&p,fdm_nhf *&d, int ipol)
 {
     // X 15 3: momentum fluxes at body faces from the fluid side only (hll_sweep_x/y, body_zflux)
     // X 15 6, 7: body faces as reflective walls (mirror state; kn normal, kt tangential momentum; Cartesian grid)
-    const double *fbm = ((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0) ? d->FB : nullptr;
-    const bool mir = (p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0 && p->geo_curv==0;
+    const double *fbm = ((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::mom(p,d)) && p->X10>0) ? d->FB : nullptr;
+    const bool mir = (p->X15==6 || p->X15==7 || nhflow_bodyflux::mom(p,d)) && p->X10>0 && p->geo_curv==0;
     const int kn = mir ? 1 : -1;
     const int kt = mir ? 2 : -1;
 
@@ -616,6 +671,12 @@ void nhflow_HLL::aij_U(lexer *&p,fdm_nhf *&d, int ipol)
     WETDRY
     d->F[IJK] += nhflow_srchull::at(IJK)*d->WL(i,j)*((1.0-nhflow_srchull::qv())*d->U[IJK] + nhflow_srchull::qv()*(1.0+nhflow_srchull::k1())*nhflow_srchull::stream());
     
+    // NHF_SRC_WALLP bit 256: the water given back to the columns with a free surface next to the hull (nhflow_bodyflux.h)
+    if(!nhflow_srchull::gb.empty())
+    LOOP
+    WETDRY
+    d->F[IJK] += nhflow_srchull::gb[IJK]*d->U[IJK];
+    
     // VRANS (B 221 2): grid-motion part of the vertical flux not scaled by the inertia factor
     if(p->B200==1 && p->B221>=2)
     LOOP
@@ -627,8 +688,8 @@ void nhflow_HLL::aij_V(lexer *&p, fdm_nhf *&d, int ipol)
 {
     // X 15 3: momentum fluxes at body faces from the fluid side only (hll_sweep_x/y, body_zflux)
     // X 15 6, 7: body faces as reflective walls (mirror state; kn normal, kt tangential momentum; Cartesian grid)
-    const double *fbm = ((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0) ? d->FB : nullptr;
-    const bool mir = (p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0 && p->geo_curv==0;
+    const double *fbm = ((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::mom(p,d)) && p->X10>0) ? d->FB : nullptr;
+    const bool mir = (p->X15==6 || p->X15==7 || nhflow_bodyflux::mom(p,d)) && p->X10>0 && p->geo_curv==0;
     const int kn = mir ? 1 : -1;
     const int kt = mir ? 2 : -1;
 
@@ -702,6 +763,12 @@ void nhflow_HLL::aij_V(lexer *&p, fdm_nhf *&d, int ipol)
     WETDRY
     d->G[IJK] += nhflow_srchull::at(IJK)*d->WL(i,j)*(1.0-nhflow_srchull::qv())*d->V[IJK];
     
+    // NHF_SRC_WALLP bit 256: the water given back to the columns with a free surface next to the hull (nhflow_bodyflux.h)
+    if(!nhflow_srchull::gb.empty())
+    LOOP
+    WETDRY
+    d->G[IJK] += nhflow_srchull::gb[IJK]*d->V[IJK];
+    
     // VRANS (B 221 2): grid-motion part of the vertical flux not scaled by the inertia factor
     if(p->B200==1 && p->B221>=2)
     LOOP
@@ -713,8 +780,8 @@ void nhflow_HLL::aij_W(lexer *&p,fdm_nhf *&d, int ipol)
 {
     // X 15 3: momentum fluxes at body faces from the fluid side only (hll_sweep_x/y, body_zflux)
     // X 15 6, 7: body faces as reflective walls (mirror state; kn normal, kt tangential momentum; Cartesian grid)
-    const double *fbm = ((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0) ? d->FB : nullptr;
-    const bool mir = (p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0 && p->geo_curv==0;
+    const double *fbm = ((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::mom(p,d)) && p->X10>0) ? d->FB : nullptr;
+    const bool mir = (p->X15==6 || p->X15==7 || nhflow_bodyflux::mom(p,d)) && p->X10>0 && p->geo_curv==0;
     const int kt = mir ? 2 : -1;
 
     // HLL flux 
@@ -798,6 +865,12 @@ void nhflow_HLL::aij_W(lexer *&p,fdm_nhf *&d, int ipol)
     WETDRY
     d->H[IJK] += nhflow_srchull::at(IJK)*d->WL(i,j)*(1.0-nhflow_srchull::qv())*d->W[IJK];
     
+    // NHF_SRC_WALLP bit 256: the water given back to the columns with a free surface next to the hull (nhflow_bodyflux.h)
+    if(!nhflow_srchull::gb.empty())
+    LOOP
+    WETDRY
+    d->H[IJK] += nhflow_srchull::gb[IJK]*d->W[IJK];
+    
     // VRANS (B 221 2): grid-motion part of the vertical flux not scaled by the inertia factor
     if(p->B200==1 && p->B221>=2)
     LOOP
@@ -825,7 +898,7 @@ void nhflow_HLL::aij_E(lexer *&p, fdm_nhf *&d, int ipol)
     else
     {
     // X 15 6, 7: no continuity flux through the faces between body and fluid cells (reflective wall)
-    const double *fbe = ((p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0) ? d->FB : nullptr;
+    const double *fbe = ((p->X15==6 || p->X15==7 || nhflow_bodyflux::cont(p,d)) && p->X10>0) ? d->FB : nullptr;
     
     hll_sweep_x(p, d, d->FEx,
                 [p,d](int i, int j, int k){return d->UHs[IJK];},
@@ -840,13 +913,14 @@ void nhflow_HLL::aij_E(lexer *&p, fdm_nhf *&d, int ipol)
     }
     
     // membranes (X 330): Rhie-Chow continuity flux at faces next to membrane cells, see nhflow_membrane_beta.h
-    if(d->MBETA!=nullptr && !nhflow_bodyflux::active(p,d))
+    // (not with the source hull wall, NHF_SRC_WALL=5: its faces are open or closed, nhflow_bodyflux.h)
+    if(d->MBETA!=nullptr && !nhflow_bodyflux::active(p,d) && nhflow_srchull::wallp()==0)
     nhflow_membrane_rc_flux(p,d);
     
     // direct forcing with the body in the projection (X 15 11): the face velocities of the projection near the body,
     // the body through the closed part of its faces
-    if(nhflow_bodyflux::active(p,d))
-    nhflow_bodyflux::continuity_flux(p,d);
+    if(nhflow_bodyflux::cont(p,d))
+    nhflow_bodyflux::continuity_flux(p,d,pgc);
     
     LOOP
     WETDRY

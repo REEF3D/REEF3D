@@ -26,6 +26,14 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"met_provider.h"
 
+// NHF_GEN_FLOAT=1 (9 Dec 2026): the generation zone on a background (B 523) lets its mean level and mean current float.
+// The zone relaxes to background + offset + waves, the offsets being the means over the zone of level - target and of
+// U - target, taken at the previous call. A zone that holds the level and the current ahead of a hull in a stream works
+// against the flow of the tank (the test section of the Wigley hull at Fn 0.40 lost water for the whole run, the
+// resistance drifted); with the offsets it shapes the waves only.
+static const bool gfloat = getenv("NHF_GEN_FLOAT")!=nullptr && atoi(getenv("NHF_GEN_FLOAT"))>0;
+static double gf_eta = 0.0, gf_u = 0.0;
+
 void iowave::WL_relax(lexer *p, ghostcell *pgc, slice &WL, slice &depth)
 {
     starttime=pgc->timer();
@@ -36,6 +44,14 @@ void iowave::WL_relax(lexer *p, ghostcell *pgc, slice &WL, slice &depth)
     
 	count=0;
     if(!zc_built) zonecol_build(p);
+    
+    // NHF_BEACH_CONS=1 (9 Dec 2026): the beach keeps the volume. The relaxation of the level takes the set-up of the
+    // decaying waves out of the tank with its water: the steady wave train of a hull at Fn 0.40 loses 0.06 m3/s in the beach,
+    // the level ahead of the hull sinks and the resistance drifts. The volume taken in the step is given back over the
+    // beach with the weight of the relaxation, so the beach flattens the level and moves no water out of the tank.
+    static const bool bcons = getenv("NHF_BEACH_CONS")!=nullptr && atoi(getenv("NHF_BEACH_CONS"))>0;
+    double bsum[2] = {0.0,0.0};
+    double gsum[2] = {0.0,0.0};
     ZSLICELOOP4
     {
 		dg = distgen(p);
@@ -68,7 +84,18 @@ void iowave::WL_relax(lexer *p, ghostcell *pgc, slice &WL, slice &depth)
             }
             
             if(b>=0)
-            WL(i,j) = (1.0-relax4_wg(i,j))*(hd + bgs.eta(b,p->pos_x(),p->pos_y()) + ramp(p)*eta(i,j)) + relax4_wg(i,j) * WL(i,j);
+            {
+            double tg = hd + bgs.eta(b,p->pos_x(),p->pos_y()) + ramp(p)*eta(i,j);
+            
+            if(gfloat)
+            {
+            gsum[0] += (WL(i,j)-tg)*p->DXN[IP]*p->DYN[JP];
+            gsum[1] += p->DXN[IP]*p->DYN[JP];
+            tg += gf_eta;
+            }
+            
+            WL(i,j) = (1.0-relax4_wg(i,j))*tg + relax4_wg(i,j) * WL(i,j);
+            }
             }
             ++count;
             }
@@ -85,6 +112,7 @@ void iowave::WL_relax(lexer *p, ghostcell *pgc, slice &WL, slice &depth)
             {
             // with a background (B 523): relax to the background level instead of still water
             const int b = bg_on ? beach_bg(p) : -1;
+            const double wl0 = WL(i,j);
             
             // inverse barometer of the met forcing (W 210 1)
             const double hd = met_provider::ib_on(p) ? depth(i,j) + eta_ib(p,pgc,p->pos_x(),p->pos_y()) : depth(i,j);
@@ -97,8 +125,35 @@ void iowave::WL_relax(lexer *p, ghostcell *pgc, slice &WL, slice &depth)
             
             if(b>=0)
             WL(i,j) = (1.0-relax4_nb(i,j))*(hd + bgs.eta(b,p->pos_x(),p->pos_y())) + relax4_nb(i,j)*WL(i,j);
+            
+            if(bcons)
+            {
+            bsum[0] += (WL(i,j)-wl0)*p->DXN[IP]*p->DYN[JP];
+            bsum[1] += (1.0-relax4_nb(i,j))*p->DXN[IP]*p->DYN[JP];
             }
             }
+            }
+        }
+    }
+    
+    if(gfloat)
+    {
+        pgc->globalsum(gsum,2);
+        if(gsum[1]>1.0e-12)
+        gf_eta = gsum[0]/gsum[1];
+    }
+    
+    if(bcons && beach_wl)
+    {
+        pgc->globalsum(bsum,2);
+        
+        if(bsum[1]>1.0e-12)
+        {
+        const double c = bsum[0]/bsum[1];
+        
+        ZSLICELOOP4
+        if(distbeach(p)<1.0e20 && p->wet[IJ]==1)
+        WL(i,j) -= (1.0-relax4_nb(i,j))*c;
         }
     }
     p->wavecalctime+=pgc->timer()-starttime;
@@ -107,6 +162,7 @@ void iowave::WL_relax(lexer *p, ghostcell *pgc, slice &WL, slice &depth)
 void iowave::U_relax(lexer *p, ghostcell *pgc, double *U, double *UH)
 {
     starttime=pgc->timer();
+    double gsum[2] = {0.0,0.0};
     
     count=0;
     if(!zc_built) zonecol_build(p);
@@ -151,8 +207,16 @@ void iowave::U_relax(lexer *p, ghostcell *pgc, double *U, double *UH)
             ub *= fp;
             vb *= fp;
             }
-            const double ut = ub + ramp(p)*(uval[count]-p->Ui);
-            const double ht = col_h0[IJ] + bgs.eta(b,p->pos_x(),p->pos_y()) + ramp(p)*eta(i,j);
+            double ut = ub + ramp(p)*(uval[count]-p->Ui);
+            double ht = col_h0[IJ] + bgs.eta(b,p->pos_x(),p->pos_y()) + ramp(p)*eta(i,j);
+            if(gfloat)
+            {
+            gsum[0] += (U[IJK]-ut)*p->DXN[IP]*p->DYN[JP];
+            gsum[1] += p->DXN[IP]*p->DYN[JP];
+            ut += gf_u;
+            ht += gf_eta;
+            }
+            
             U[IJK]  = (1.0-relax4_wg(i,j))*ut + relax4_wg(i,j)*U[IJK];
             UH[IJK] = (1.0-relax4_wg(i,j))*ht*ut + relax4_wg(i,j)*UH[IJK];
             }
@@ -206,6 +270,13 @@ void iowave::U_relax(lexer *p, ghostcell *pgc, double *U, double *UH)
             }
         }
     }
+    if(gfloat)
+    {
+        pgc->globalsum(gsum,2);
+        if(gsum[1]>1.0e-12)
+        gf_u = gsum[0]/gsum[1];
+    }
+    
     p->wavecalctime+=pgc->timer()-starttime;
 }
 

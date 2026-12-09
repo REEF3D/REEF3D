@@ -190,6 +190,19 @@ void nhflow_momentum_RK2::phase_F(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     pfsf->rk2_step1(p, d, pgc, pflow, d->UH, d->VH, d->WH, WLRK1, WLRK1, 1.0);
     pfsfbody->level(p,d,pgc,p6dof,pflow,s,WLRK1,1.0);
     phull->level(p,d,pgc,p6dof,pflow,s,WLRK1,1.0);
+
+    // NHF_SIGMA_STAGE=1 (test, 7 Dec 2026; off by default): the sigma metrics once more, at the water level of the stage,
+    // before omega, the pressure gradient of the predictor and the projection. Without it they are those of the level
+    // BEFORE the free surface step of the stage (sigma_update above), while the projection closes the stage at the new
+    // level: in waves the pressures of the two stages then carry equal and opposite errors of second order in the wave
+    // amplitude (the pressure left in d->P, and so every mean load, is the one of the last stage alone), and the
+    // horizontal pressure force of the first stage is off at first order in the time step (2D wave tank: a mean force
+    // of 0.06 x 1/2 rho g a^2 per metre against the waves, halved with the time step). nhflow_cvbox.cpp.
+    static const bool sigstage = (getenv("NHF_SIGMA_STAGE")!=nullptr && atoi(getenv("NHF_SIGMA_STAGE"))>0);
+
+    if(sigstage)
+    sigma_update(p,d,pgc,WLRK1);
+
     omega_update(p,d,pgc,WLRK1,d->U,d->V,d->W);
     breaking_zones(p,pflow);
     breaking(p,d,pgc,d->eta,d->eta_n,WLRK1,1.0);
@@ -212,6 +225,13 @@ void nhflow_momentum_RK2::phase_F(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     pfsf->rk2_step2(p, d, pgc, pflow, UHRK1,VHRK1,WHRK1, WLRK1, WLRK1, 0.5);
     pfsfbody->level(p,d,pgc,p6dof,pflow,s,d->WL,0.5);
     phull->level(p,d,pgc,p6dof,pflow,s,d->WL,0.5);
+
+    // NHF_SIGMA_STAGE (see the first stage)
+    static const bool sigstage = (getenv("NHF_SIGMA_STAGE")!=nullptr && atoi(getenv("NHF_SIGMA_STAGE"))>0);
+
+    if(sigstage)
+    sigma_update(p,d,pgc,d->WL);
+
     omega_update(p,d,pgc,d->WL,d->U,d->V,d->W);
     breaking_zones(p,pflow);
     breaking(p,d,pgc,d->eta,d->eta_n,d->WL,0.5);

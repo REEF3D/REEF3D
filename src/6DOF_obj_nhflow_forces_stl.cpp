@@ -151,6 +151,13 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     // NHF_LOAD_PAR=1: two samples, at d and 2 d, and the parabola of X 15 11, p_wall = (4 p1 - p2)/3 + (2/3) rho d a_b.n.
     static const double ldist = getenv("NHF_LOAD_D")!=nullptr ? atof(getenv("NHF_LOAD_D")) : 0.0;
     static const bool lpar = getenv("NHF_LOAD_PAR")!=nullptr && atoi(getenv("NHF_LOAD_PAR"))==1;
+    // NHF_LOAD_DN = c (5 Dec 2026): the distance is at least c cells in the direction of the normal, c (|n_x| dx + |n_y| dy +
+    // |n_z| dz) at the point (sample_dist_nhflow), and d where that is less. Why: with the held cells in the projection
+    // (NHF_SRC_WALL=4 and 5 with NHF_SRC_WALLU=3) the pressure of the first cell and a half in front of a wall that faces
+    // a coarse grid direction is not that of the water (2D box in waves: first harmonic of F_x 0.50 of the exact one at
+    // 0.8 dx, 0.89 at 2 dx; with the samples at 2 and 4 dx 0.93 of what the reflection gives, and the added mass and damping
+    // of the 2D cylinder as with 0.8 dx; jobs 1849867, 1849873). Ship grids have the band at 0.8 dx but 1.4 dy and 2-3 dz.
+    static const double ldn = getenv("NHF_LOAD_DN")!=nullptr ? atof(getenv("NHF_LOAD_DN")) : 0.0;
     const bool lsrc = (!frac && ldist>0.0 && load_P==nullptr && !amr_point_grid);
     layer_load_ = lsrc;
     
@@ -182,6 +189,115 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     
     const int nprobe = (load_P==nullptr && !frac) ? int(probe.size()) : 0;
     double prl[51];
+    
+    // NHF_LOAD_BINS="n,x0,x1" (test hook, 5 Dec 2026; at most 40 bins): the vertical force of the run's own loads split
+    // into n sections of equal length between the tank positions x0 and x1 [m], to REEF3D_6DOF_bins_<n>.dat: per
+    // section first the force of the non-hydrostatic pressure, then that of the hydrostatic pressure. Where along the
+    // hull a load comes from (the release of the free 5512 with NHF_SRC_WALL=5). No effect on the run.
+    static int nbin = 0;
+    static double binx0 = 0.0, binx1 = 1.0;
+    static bool bin_read = false;
+    
+    if(!bin_read)
+    {
+        bin_read = true;
+        
+        if(getenv("NHF_LOAD_BINS")!=nullptr)
+        {
+            double v[3] = {0.0,0.0,1.0};
+            std::stringstream ss(getenv("NHF_LOAD_BINS"));
+            std::string tok;
+            int nt = 0;
+            
+            while(std::getline(ss,tok,',') && nt<3)
+            v[nt++] = atof(tok.c_str());
+            
+            if(nt==3 && v[2]>v[1])
+            {
+                nbin = MAX(0,MIN(40,int(v[0])));
+                binx0 = v[1];
+                binx1 = v[2];
+            }
+        }
+    }
+    
+    const int nb = (load_P==nullptr && !frac) ? nbin : 0;
+    double binl[80];
+    
+    for(int qa=0; qa<80; ++qa)
+    binl[qa] = 0.0;
+    
+    // NHF_LOAD_MASK=1 (5 Dec 2026, off by default): the non-hydrostatic pressure of the loads interpolated from the nodes of
+    // the water only. With the slip wall inside the projection (NHF_SRC_WALL=5) the cells inside the hull are closed
+    // (d->MBETA < 0.5) and a node between two closed cells holds no pressure of the water. The eight-point interpolation of
+    // a sample less than about a cell from the hull takes such nodes in: on the free DTMB 5512 the loads at the hull
+    // surface answered a heave acceleration with the wrong sign and the hull went unstable at its release, at 0.8 / 1.6
+    // cells there was no answer for ten steps, at two cells the right one (Betzy jobs 1850092, 1850101; the Wigley hull
+    // with its steep sides did not show it). A node counts if the cell below or the cell above it is open; the others
+    // are dropped and the weights scaled. No node left: the plain interpolation. Curvilinear grids: plain.
+    static const int lmask = getenv("NHF_LOAD_MASK")!=nullptr ? atoi(getenv("NHF_LOAD_MASK")) : 0;
+    
+    auto psample = [&](lexer *p, fdm_nhf *d, slice &WLs, double *f, double xp, double yp, double zp) -> double
+    {
+        if(lmask==0 || d->MBETA==nullptr || p->geo_curv==1)
+        return p->ccipol7V(f, WLs, d->bed, xp, yp, zp);
+        
+        int i = p->posf_i(xp);
+        int j = p->posf_j(yp);
+        int k = p->posc_sig(i,j,xp,yp,zp);
+        
+        if(zp >= p->ccslipol4(WLs,xp,yp) + p->ccslipol4(d->bed,xp,yp) || k>p->knoz)
+        return 0.0;
+        
+        double wa = (p->XP[IP1]-xp)/p->DXP[IP];
+        double wb = (p->YP[JP1]-yp)/p->DYP[JP];
+        double Z1,Z2;
+        
+        if(p->j_dir==0)
+        {
+            j = 0;
+            Z1 = ((p->ZSN[FIp1JK] - p->ZSN[FIJK])/p->DXP[IP])*(xp - p->XP[IP]) + p->ZSN[FIJK];
+            Z2 = ((p->ZSN[FIp1JKp1] - p->ZSN[FIJKp1])/p->DXP[IP])*(xp - p->XP[IP]) + p->ZSN[FIJKp1];
+        }
+        
+        else
+        {
+            Z1 = ((p->ZSN[FIp1JK] - p->ZSN[FIJK])/p->DXP[IP])*(xp - p->XP[IP])
+               + ((p->ZSN[FIJp1K] - p->ZSN[FIJK])/p->DYP[JP])*(yp - p->YP[JP]) + p->ZSN[FIJK];
+            Z2 = ((p->ZSN[FIp1JKp1] - p->ZSN[FIJKp1])/p->DXP[IP])*(xp - p->XP[IP])
+               + ((p->ZSN[FIJp1Kp1] - p->ZSN[FIJKp1])/p->DYP[JP])*(yp - p->YP[JP]) + p->ZSN[FIJKp1];
+        }
+        
+        double wc = (Z2-zp)/(Z2-Z1);
+        
+        wa = MAX(0.0,MIN(1.0,wa));
+        wb = p->j_dir==0 ? 1.0 : MAX(0.0,MIN(1.0,wb));
+        wc = MAX(0.0,MIN(1.0,wc));
+        
+        double sum = 0.0, wsum = 0.0, plain = 0.0;
+        
+        for(int di=0; di<2; ++di)
+        for(int dj=0; dj<(p->j_dir==0 ? 1 : 2); ++dj)
+        for(int dk=0; dk<2; ++dk)
+        {
+            const int ic = i+di, jc = j+dj, kn = k+dk;
+            const double w = (di==0 ? wa : 1.0-wa)*(dj==0 ? wb : 1.0-wb)*(dk==0 ? wc : 1.0-wc);
+            const double fv = f[(ic-p->imin)*p->jmax*p->kmaxF + (jc-p->jmin)*p->kmaxF + kn-p->kmin];
+            const int klo = MAX(kn-1,0), khi = MIN(kn,p->knoz-1);
+            const bool open = d->MBETA[(ic-p->imin)*p->jmax*p->kmax + (jc-p->jmin)*p->kmax + klo-p->kmin]>=0.5
+                           || d->MBETA[(ic-p->imin)*p->jmax*p->kmax + (jc-p->jmin)*p->kmax + khi-p->kmin]>=0.5;
+            
+            plain += w*fv;
+            
+            if(open)
+            {
+                sum += w*fv;
+                wsum += w;
+            }
+        }
+        
+        return wsum>1.0e-6 ? sum/wsum : plain;
+    };
     
     for(int qa=0; qa<51; ++qa)
     prl[qa] = 0.0;
@@ -292,7 +408,7 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
         {
             if(lsrc)
             {
-                const double off = ldist + bloff;
+                const double off = (ldn>0.0 ? MAX(ldist, ldn*sample_dist_nhflow(pl,*WLl,x,y,z,nx,ny,nz)/(pl->X42>0.0 ? pl->X42 : 1.0)) : ldist) + bloff;
                 const double e1 = pl->ccslipol4(dl->eta,x + nx*off,y + ny*off);
                 
                 return lpar ? (4.0*e1 - pl->ccslipol4(dl->eta,x + 2.0*nx*off,y + 2.0*ny*off))/3.0 : e1;
@@ -399,15 +515,16 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
             for(int q=0; q<3; ++q)
             {
                 // non-hydrostatic pressure, optionally sampled X42 mean cell sizes off the wall
-                const double doff = frac ? sample_dist_nhflow(pl,*WLl,mx[q],my[q],mz[q],nx,ny,nz) : (lsrc ? ldist + bloff : p->X42*dsm + bloff);
+                const double ldq = (lsrc && ldn>0.0) ? MAX(ldist, ldn*sample_dist_nhflow(pl,*WLl,mx[q],my[q],mz[q],nx,ny,nz)/(pl->X42>0.0 ? pl->X42 : 1.0)) : ldist;
+                const double doff = frac ? sample_dist_nhflow(pl,*WLl,mx[q],my[q],mz[q],nx,ny,nz) : (lsrc ? ldq + bloff : p->X42*dsm + bloff);
                 
-                double pval = pl->ccipol7V(load_P!=nullptr ? load_P : dl->P, *WLl, dl->bed, mx[q] + nx*doff, 
+                double pval = psample(pl, dl, *WLl, load_P!=nullptr ? load_P : dl->P, mx[q] + nx*doff, 
                                                                     my[q] + ny*doff, 
                                                                     mz[q] + nz*doff);
                 
                 // X 15 11: second sample at twice the distance, p_wall = (4 p1 - p2)/3 - (2/3) doff dp/dn
                 if(frac || (lsrc && lpar))
-                pval = (4.0*pval - pl->ccipol7V(load_P!=nullptr ? load_P : dl->P, *WLl, dl->bed, mx[q] + 2.0*nx*doff, 
+                pval = (4.0*pval - psample(pl, dl, *WLl, load_P!=nullptr ? load_P : dl->P, mx[q] + 2.0*nx*doff, 
                                                                     my[q] + 2.0*ny*doff, 
                                                                     mz[q] + 2.0*nz*doff))/3.0;
                 // hydrostatic pressure at the quadrature point
@@ -422,7 +539,7 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
                     for(int m=0; m<nprobe; ++m)
                     {
                         const double dm = probe[m] + bloff;
-                        const double pm = pl->ccipol7V(dl->P, *WLl, dl->bed, mx[q] + nx*dm, my[q] + ny*dm, mz[q] + nz*dm);
+                        const double pm = psample(pl, dl, *WLl, dl->P, mx[q] + nx*dm, my[q] + ny*dm, mz[q] + nz*dm);
                         
                         const double hm = MAX(0.0, (p->wd + pl->ccslipol4(dl->eta, mx[q] + nx*dm, my[q] + ny*dm) - mz[q])*p->W1*fabs(p->W22));
                         
@@ -443,7 +560,7 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
                 {
                     const double rgx = mx[q] - c_(0), rgy = my[q] - c_(1), rgz = mz[q] - c_(2);
                     const double N[6] = {nx, ny, nz, rgy*nz - rgz*ny, rgz*nx - rgx*nz, rgx*ny - rgy*nx};
-                    const double gl = frac ? (2.0/3.0)*doff : (lpar ? 2.0/3.0 : 1.0)*ldist;
+                    const double gl = frac ? (2.0/3.0)*doff : (lpar ? 2.0/3.0 : 1.0)*ldq;
                     
                     for(int qa=0; qa<6; ++qa)
                     for(int qb=0; qb<6; ++qb)
@@ -452,6 +569,14 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
                 
                 const double w  = A_sub/3.0;
                 pq[q] = pfac*(pval + hsp);
+                
+                if(nb>0)
+                {
+                    const int ib = MAX(0,MIN(nb-1,int(double(nb)*(mx[q]-binx0)/(binx1-binx0))));
+                    binl[ib]    -= pfac*pval*w*nz;
+                    binl[nb+ib] -= pfac*hsp*w*nz;
+                }
+                
                 const double fx = -pfac*(pval + hsp)*w*nx;
                 const double fy = -pfac*(pval + hsp)*w*ny;
                 const double fz = -pfac*(pval + hsp)*w*nz;
@@ -623,8 +748,119 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
         }
     }
     
-    // Print results	
-    if (p->mpirank==0 && finalize==1) 
+    // NHF_LOAD_BINS
+    if(nb>0)
+    {
+        pgc->globalsum(binl,2*nb);
+        
+        if(p->mpirank==0 && finalize==1)
+        {
+            static std::vector<std::ofstream*> bout;
+            
+            if(int(bout.size())<=n6DOF)
+            bout.resize(n6DOF+1,nullptr);
+            
+            if(bout[n6DOF]==nullptr)
+            {
+                char name[200];
+                snprintf(name,200,"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_bins_%i.dat",n6DOF);
+                bout[n6DOF] = new std::ofstream(name);
+                bout[n6DOF]->precision(9);
+                *bout[n6DOF]<<"time \t "<<nb<<" sections from x = "<<binx0<<" to "<<binx1<<" m: Fz of the non-hydrostatic pressure, then Fz of the hydrostatic pressure"<<endl;
+            }
+            
+            *bout[n6DOF]<<curr_time;
+            for(int m=0; m<2*nb; ++m)
+            *bout[n6DOF]<<" \t "<<binl[m];
+            *bout[n6DOF]<<endl;
+        }
+    }
+    
+    // NHF_LOAD_STAGE=1 (test hook, 7 Dec 2026): the loads of every Runge-Kutta stage of the step and their mean with
+    // the weights of the scheme (1/2, 1/2 with two stages; 1/6, 1/6, 2/3 with three), to REEF3D_6DOF_stage_<n>.dat.
+    // The pressure left at the end of a step is the one of the last stage alone, and its mean is off at second order
+    // in the wave amplitude (nhflow_cvbox.cpp); the momentum the water gave to the hull over the step is the weighted
+    // mean. Columns: time; mean Fx, Fz, My; Fx of stage 1, 2, 3; Fz of stage 1, 2, 3; the means of the probe columns.
+    // No effect on the run.
+    static const bool lstage = (getenv("NHF_LOAD_STAGE")!=nullptr && atoi(getenv("NHF_LOAD_STAGE"))>0);
+
+    if(lstage && load_P==nullptr)
+    {
+        struct stage_rec
+        {
+            int count = -1, n = 0;
+            double v[3][51];
+            std::ofstream *out = nullptr;
+        };
+
+        static std::vector<stage_rec> rec;
+
+        if(int(rec.size())<=n6DOF)
+        rec.resize(n6DOF+1);
+
+        stage_rec &r = rec[n6DOF];
+
+        if(r.count!=p->count)
+        {
+            r.count = p->count;
+            r.n = 0;
+        }
+
+        if(r.n<3)
+        {
+            r.v[r.n][0] = Xe;
+            r.v[r.n][1] = Ze;
+            r.v[r.n][2] = Me;
+
+            for(int m=0; m<48; ++m)
+            r.v[r.n][3+m] = m<6*nprobe ? prl[m] : 0.0;
+
+            ++r.n;
+        }
+
+        if(p->mpirank==0 && finalize==1)
+        {
+            if(r.out==nullptr)
+            {
+                char name[200];
+                snprintf(name,200,"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_stage_%i.dat",n6DOF);
+                r.out = new std::ofstream(name);
+                r.out->precision(9);
+
+                *r.out<<"time \t Fx \t Fz \t My \t Fx_1 \t Fx_2 \t Fx_3 \t Fz_1 \t Fz_2 \t Fz_3";
+                for(int m=0; m<nprobe; ++m)
+                *r.out<<" \t Fx_"<<probe[m]<<" \t Fz_"<<probe[m]<<" \t My_"<<probe[m]<<" \t Fxh_"<<probe[m]<<" \t Fzh_"<<probe[m]<<" \t Myh_"<<probe[m];
+                *r.out<<endl;
+            }
+
+            double w[3] = {1.0,0.0,0.0};
+
+            if(r.n==2)
+            w[0] = w[1] = 0.5;
+
+            if(r.n==3)
+            {
+                w[0] = w[1] = 1.0/6.0;
+                w[2] = 2.0/3.0;
+            }
+
+            auto mean = [&](int m) { double s = 0.0; for(int q=0; q<r.n; ++q) s += w[q]*r.v[q][m]; return s; };
+
+            *r.out<<curr_time<<" \t "<<mean(0)<<" \t "<<mean(1)<<" \t "<<mean(2);
+
+            for(int m=0; m<2; ++m)
+            for(int q=0; q<3; ++q)
+            *r.out<<" \t "<<(q<r.n ? r.v[q][m] : 0.0);
+
+            for(int m=0; m<6*nprobe; ++m)
+            *r.out<<" \t "<<mean(3+m);
+
+            *r.out<<endl;
+        }
+    }
+
+    // Print results
+    if (p->mpirank==0 && finalize==1)
     {
         printforce<<curr_time<<" \t "<<Xe<<" \t "<<Ye<<" \t "<<Ze<<" \t "<<Ke
         <<" \t "<<Me<<" \t "<<Ne<<" \t "<<Xe_p<<" \t "<<Ye_p<<" \t "<<Ze_p<<" \t "<<Xe_v<<" \t "<<Ye_v<<" \t "<<Ze_v<<endl;   

@@ -30,6 +30,15 @@ Author: Hans Bihs
 #include<fstream>
 #include<vector>
 #include<cmath>
+#include<cstdio>
+
+namespace
+{
+    // NHF_SRC_WALL=5, NHF_SRC_WALLU=4 (kernel -> srcwall_links): the flow outside continued into the held wall cells, the
+    // normal velocity of the hull with the tangential velocity of the water at the probe point, in the field u - chi S of
+    // the projection. wueon: 1 in the cells that have it. Index IJK, with ghost cells
+    std::vector<double> wue1, wue2, wue3, wueon;
+}
 
 void sixdof_obj_nhflow::update_forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, 
                              double *U, double *V, double *W, double *FX, double *FY, double *FZ, slice &WL, slice &fe, int iter)
@@ -95,7 +104,14 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
         
         if(int(nhflow_srchull::q.size())!=nn)
         nhflow_srchull::q.assign(nn,0.0);
-        
+
+        // NHF_SRC_PHELD=1: the cells held in all three components, marked for the pressure projection (nhflow_srchull.h)
+        static const bool pheld = nhflow_srchull::pheld();
+        std::vector<double> &hd = nhflow_srchull::held;
+
+        if(pheld && int(hd.size())!=nn)
+        hd.assign(nn,0.0);
+
         const double Us = nhflow_srchull::stream() - u_fb(0);
         const double fk = 1.0 + nhflow_srchull::k1();
         double Fx=0.0, Qp=0.0, Qn=0.0, Ffx=0.0, Ffz=0.0, Fqz=0.0;
@@ -740,7 +756,16 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
         // 2: all three components (shear at the hull; for comparison only). 0 (default): as before.
         // 3: the normal part as 1 and the tangential part held to that of the core, u = F - (1 - chi) (S.n) n. Why: with 1 a thin
         // body in a steady stream gets a numerical drag (2D lens, exact 0: C_D 0.03 without the wall, 0.3 with 1).
-        static const int nwall = (vtan && tfmode==2 && getenv("NHF_SRC_WALL")!=nullptr) ? atoi(getenv("NHF_SRC_WALL")) : 0;
+        // 5 (4 Dec 2026): the slip wall of 4 inside the pressure projection. With 4 the held cells are set to their target
+        // before the projection, which then corrects them as water, and set again after it; the loads then depend on the time
+        // step (2D cylinder in forced heave: damping +20 to +60 % from N 47 0.5 to 0.125) and the pressure of the first cell
+        // outside the hull is wrong (2D box in short waves: 0.6 of the pressure at the hull and two cells further out). Here
+        // the held cells (the core and the wall cells) take no pressure correction: their faces are closed in the Poisson
+        // matrix and carry a prescribed velocity in the divergence (srcwall_links below, nhflow_bodyflux.h). Targets of the
+        // held cells as with 4.
+        static const int nwall_in = (vtan && tfmode==2 && getenv("NHF_SRC_WALL")!=nullptr) ? atoi(getenv("NHF_SRC_WALL")) : 0;
+        static const bool wproj = (nwall_in==5);
+        static const int nwall = wproj ? 4 : nwall_in;
         static const double walld = getenv("NHF_SRC_WALLD")!=nullptr ? atof(getenv("NHF_SRC_WALLD")) : 0.0;
         // NHF_SRC_WALLN=1: the normal of these cells from one-sided differences of the distance, the steeper side in every
         // direction. The central difference (0, default) straddles the centre plane of a thin hull (keel, bow, stern: the ridge
@@ -751,6 +776,25 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
         // the wall. Why: with NHF_SRC_WALL=4 the cells of the thin ends are held to the stream of the hull at rest, and a jet
         // leaves the pointed stern (2D lens: u/U 1.3 half a chord behind it).
         static const int wallc = getenv("NHF_SRC_WALLC")!=nullptr ? atoi(getenv("NHF_SRC_WALLC")) : 0;
+        static const int wallh = getenv("NHF_SRC_WALLH")!=nullptr ? atoi(getenv("NHF_SRC_WALLH")) : 1;
+        // NHF_SRC_WALLR=r (0 < r < 1; 7 Dec 2026, test; default 1 = off): the velocity of the probe point of a slip wall cell
+        // (NHF_SRC_WALL=4) relaxed in time, u_p <- (1 - r) u_p(last call) + r u_p(now), per cell. Why: the tangential
+        // velocity of the wall cells is copied from the flow 1.5 cells outside the hull at every call, and that flow answers
+        // to the wall cells; under the keel of the Wigley hull this loop gives bursts of 5 to 60 m/s for a few steps
+        // (2 % of the steps at Fn 0.20, 13 % at 0.30, 40 % at 0.40, where one does not recover; none with NHF_SRC_WALL=1,
+        // which has no probe; jobs 1865674, 1865768).
+        static const double wallr = getenv("NHF_SRC_WALLR")!=nullptr ? MIN(MAX(atof(getenv("NHF_SRC_WALLR")),0.001),1.0) : 1.0;
+        static std::vector<double> WR1,WR2,WR3;
+        static std::vector<int> WRC;
+        
+        if(wallr<1.0 && nwall==4 && int(WRC.size())!=p->imax*p->jmax*(p->kmax+2))
+        {
+            const int nn3 = p->imax*p->jmax*(p->kmax+2);
+            WR1.assign(nn3,0.0);
+            WR2.assign(nn3,0.0);
+            WR3.assign(nn3,0.0);
+            WRC.assign(nn3,-10);
+        }
 
         static const double tbmin = getenv("NHF_SRC_TBMIN")!=nullptr ? atof(getenv("NHF_SRC_TBMIN")) : 0.5;
         static const double tvmax = getenv("NHF_SRC_TVMAX")!=nullptr ? atof(getenv("NHF_SRC_TVMAX")) : 1.0;
@@ -1175,6 +1219,22 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
             pgc->start4V(p,W,12);
         }
         
+        // NHF_SRC_WALL=5: the open fractions of the cells, 1 = water; the held cells are marked in the loop below
+        if(wproj)
+        {
+            fraction_ini(p,d);
+            
+            const int nn3 = p->imax*p->jmax*(p->kmax+2);
+            
+            for(int q=0; q<nn3; ++q)
+            d->MBETA[q] = 1.0;
+            
+            wue1.assign(nn3,0.0);
+            wue2.assign(nn3,0.0);
+            wue3.assign(nn3,0.0);
+            wueon.assign(nn3,0.0);
+        }
+        
         auto wzc = [&](int ii, int jj, int kk)
         {
             return p->ZP[kk+marge]*WL(ii,jj) + d->bed(ii,jj);
@@ -1239,12 +1299,44 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
             return true;
         };
         
+        // NHF_SRC_WALLDUMP="t0,t1" (test, 7 Dec 2026): between these times every rank writes to
+        // REEF3D_NHFLOW_6DOF/walldump_<rank>.dat (a) line C: every cell near the hull (|FB| < 0.3 m) with |v| or |w| above
+        // 2 m/s as the forcing finds it, (b) line W: every wall cell whose correction is above 1 m/s, with its normal, its
+        // target, its probe velocity. To see what the bursts under the keel with NHF_SRC_WALL=4 are. No effect on the run.
+        static double wdt0 = 1.0e20, wdt1 = -1.0e20;
+        static bool wdread = false;
+        static FILE *wdf = nullptr;
+        
+        if(!wdread)
+        {
+            wdread = true;
+            if(getenv("NHF_SRC_WALLDUMP")!=nullptr)
+            sscanf(getenv("NHF_SRC_WALLDUMP"),"%lf,%lf",&wdt0,&wdt1);
+        }
+        
+        const bool wdump = (p->simtime>=wdt0 && p->simtime<=wdt1);
+        
+        auto wdopen = [&]()
+        {
+            if(wdf==nullptr)
+            {
+                char name[200];
+                snprintf(name,200,"./REEF3D_NHFLOW_6DOF/walldump_%i.dat",p->mpirank);
+                wdf = fopen(name,"w");
+            }
+            return wdf!=nullptr;
+        };
+        
         LOOP
         {
             if(tforce)
             {
                 const double psf = psiAt(i,j,k);
                 const double fbv = -d->FB[IJK];
+                
+                if(wdump && fabs(fbv)<0.3 && (fabs(V[IJK])>2.0 || fabs(W[IJK])>2.0) && wdopen())
+                fprintf(wdf,"C %.5f %d %d %d %d %.4f %.4f %.4f %.4f %.3f %.3f %.3f\n",p->simtime,iter,i,j,k,
+                        p->XP[IP],p->YP[JP],wzc(i,j,k),fbv,U[IJK],V[IJK],W[IJK]);
                 double chi = fbv>psf ? 1.0 : (fbv<-psf ? 0.0 : 0.5*(1.0 + fbv/psf + (1.0/PI)*sin(PI*fbv/psf)));
                 
                 d->FHB[IJK] = MIN(d->FHB[IJK] + chi, 1.0);
@@ -1256,6 +1348,10 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                 
                 // NHF_SRC_THIN: x and z in the centre cells of the rows without a core
                 const double chit = (tfmode==2 && !THW.empty()) ? MAX(chi,THW[IJK]) : chi;
+
+                // NHF_SRC_PHELD: the core is held in all components (the wall cells with a complete target below)
+                if(pheld)
+                hd[IJK] = (chi>=1.0 && p->wet[IJ]==1) ? 1.0 : 0.0;
                 
                 // any uniform velocity V inside gives no flow through the hull if the sources are -V n_x: (1 + k1) Us for
                 // both (NHF_SRC_K). k1 then only sets the slip between inside and outside, not the boundary condition
@@ -1281,6 +1377,10 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                 if(chit>0.0)
                 ++nfc;
                 
+                // NHF_SRC_WALL=5: the core is closed in the pressure projection
+                if(wproj && chit>=1.0 && p->wet[IJ]==1)
+                d->MBETA[IJK] = 1.0e-4;
+                
                 // NHF_SRC_WALL: the cells between the core and the hull surface, normal velocity of the rigid hull
                 if(nwall>0 && chit==0.0 && fbv>walld && p->wet[IJ]==1)
                 {
@@ -1292,6 +1392,7 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                     double ay = ty - V[IJK];
                     double az = tz - W[IJK];
                     bool wact = true;
+                    bool wfull = false;       // all three components of the cell are given (slip wall with its probe point)
 
                     if(nwall==1 || nwall==3 || nwall==4)
                     {
@@ -1345,6 +1446,22 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                                 const double dp = mprobe2*dl;
                                 
                                 slip = wprobe(p->XP[IP] + (fbv+dp)*nx, p->YP[JP] + (fbv+dp)*ny, wzc(i,j,k) + (fbv+dp)*nz, dp, up, vp, wp);
+                                
+                                // NHF_SRC_WALLR: relaxed in time (a cell that was no slip cell in the last step starts anew)
+                                if(slip && wallr<1.0)
+                                {
+                                    if(p->count - WRC[IJK] <= 1)
+                                    {
+                                        up = (1.0-wallr)*WR1[IJK] + wallr*up;
+                                        vp = (1.0-wallr)*WR2[IJK] + wallr*vp;
+                                        wp = (1.0-wallr)*WR3[IJK] + wallr*wp;
+                                    }
+                                    
+                                    WR1[IJK] = up;
+                                    WR2[IJK] = vp;
+                                    WR3[IJK] = wp;
+                                    WRC[IJK] = p->count;
+                                }
                             }
                             
                             if(!wact)
@@ -1359,6 +1476,20 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                                 ay = tn*ny + (1.0-r1)*(vty - vn*ny) + r1*(vp - pn*ny) - V[IJK];
                                 az = tn*nz + (1.0-r1)*(vtz - vn*nz) + r1*(wp - pn*nz) - W[IJK];
                                 ++nws;
+                                wfull = true;
+                                
+                                // NHF_SRC_WALLU=4: the flow outside continued into the cell, u_e of the blend above without
+                                // the stream of the sources (normal part t - chi S = the hull)
+                                if(wproj)
+                                {
+                                    const bool cs = !nhflow_srchull::cv1.empty();
+                                    const double sn = tn - (cs ? nhflow_srchull::cv1[IJK]*nx + nhflow_srchull::cv2[IJK]*ny + nhflow_srchull::cv3[IJK]*nz : 0.0);
+                                    
+                                    wue1[IJK] = sn*nx + up - pn*nx;
+                                    wue2[IJK] = sn*ny + vp - pn*ny;
+                                    wue3[IJK] = sn*nz + wp - pn*nz;
+                                    wueon[IJK] = 1.0;
+                                }
                             }
                             else if(nwall==1 || nwall==4)
                             {
@@ -1373,6 +1504,12 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                                 ay = vty - sn*ny - V[IJK];
                                 az = vtz - sn*nz - W[IJK];
                             }
+                            
+                            // NHF_SRC_WALLDUMP
+                            if(wdump && fabs(ax)+fabs(ay)+fabs(az)>1.0 && wdopen())
+                            fprintf(wdf,"W %.5f %d %d %d %d %.4f %.4f %.4f %.4f %.3f %.3f %.3f %d %d %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f\n",p->simtime,iter,
+                                    i,j,k,p->XP[IP],p->YP[JP],wzc(i,j,k),fbv,nx,ny,nz,int(slip),int(wact),
+                                    U[IJK],V[IJK],W[IJK],U[IJK]+ax,V[IJK]+ay,W[IJK]+az,up,vp,wp,r1);
                         }
                         else if(nwall==1 || nwall==4)
                         {
@@ -1394,6 +1531,19 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                     
                     if(wact)
                     ++nwc;
+
+                    // NHF_SRC_PHELD: a wall cell whose three components are given (slip wall with its probe point; 2 and 3)
+                    if(pheld && wact && (wfull || nwall==2 || nwall==3))
+                    hd[IJK] = 1.0;
+
+                    // NHF_SRC_WALL=5: so are the held wall cells. Only those with a complete target (NHF_SRC_WALLH, default 1):
+                    // a wall cell without a probe point in the water (thin and concave parts of a hull, the probe point
+                    // beyond the ghost cells of the partition) is forced in its normal velocity alone, and held in the
+                    // projection its tangential velocity would be left to the advection, with no pressure to answer it.
+                    // Such a cell stays a cell of the projection as with NHF_SRC_WALL=4. (DTMB 5512, 19 of 4078 wall cells,
+                    // jobs 1849902/3: 190 m/s within 0.2 s; the 2D tests have none.) 0: hold them all.
+                    if(wproj && wact && (wfull || wallh==0))
+                    d->MBETA[IJK] = 1.0e-4;
                 }
 
                 if(smove && chit>0.0)
@@ -1562,6 +1712,13 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
         }
         
         first = false;
+
+        if(pheld)
+        pgc->start4V(p,hd.data(),1);
+
+        // NHF_SRC_WALL=5: the faces of the held cells
+        if(wproj)
+        srcwall_links(p,d,pgc,WL,U,V,W,FX,FY,FZ,alpha[iter]*p->dt);
         
         // NHF_SRC_DUMP: the sources of the first stage as text (x y z q dV), one file per rank, for checks
         static bool dumped = getenv("NHF_SRC_DUMP")==nullptr;
@@ -2114,6 +2271,372 @@ double sixdof_obj_nhflow::cellfraction_nhflow(lexer *p, fdm_nhf *d, slice &WL, d
     
     // no cells and links that are open or closed by less than 1 %: their pressure nodes are nearly without water
     return kap>0.99 ? 1.0 : (kap<0.01 ? 0.0 : kap);
+}
+
+// Source hull with the slip wall inside the pressure projection (NHF_SRC_WALL=5, nhflow_srchull.h). The kernel has marked the
+// held cells (the forced core and the wall cells between it and the hull surface) with the open fraction bmin in d->MBETA.
+// Here the links of the Poisson matrix and of the velocity correction (nhflow_membrane_beta.h, link mode): a face of a held
+// cell is closed, the vertical link through a held cell is closed; every other link is open. The closed faces carry a
+// prescribed velocity in the divergence of the projection (d->FBUX, FBUY, FBWZ; nhflow_bodyflux::rhs). The wall of the
+// projection is the staircase of the faces between held cells and water; nodes between two held cells hold no pressure.
+//
+// NHF_SRC_WALLS (default 0): the sources next to the wall.
+// 0: all sources stay as with NHF_SRC_WALL=4: the projection works on u - chi S in every cell (nhflow_srchull::cv1-3), the
+//    water level and the momentum keep q. The closed faces then carry velocities of that field, target - chi S. Only the
+//    projection differs from NHF_SRC_WALL=4: it leaves the held cells alone and takes their velocity as given.
+// 1: chi S and q zero in the water cells within two cells of a held cell, unchanged in the held cells; faces carry the
+//    targets themselves. Unstable (job 1849653: every 2D cylinder case, u and w grow from the start): the water level and
+//    the momentum then see half of the sources.
+// 2: as 1 and zero in the held cells too: no sources near the wall at all (only at thin ends without held cells).
+//
+// NHF_SRC_WALLU (default 1): what the closed faces carry.
+// 0: the normal velocity of the hull at the face. The wall of the projection is then the staircase itself: the water has to
+//    go around every step, and a body in a steady stream gets the drag of the plain direct forcing (2D cylinder, exact 0:
+//    F_x 700-1000 N per 1.05 m against 170-250 N with NHF_SRC_WALL=4; job 1849646, without any sources).
+// 1: the velocity the held cell is forced to (its target: the normal velocity of the hull and the tangential velocity of the
+//    water outside, the slip wall of NHF_SRC_WALL=4), as the velocity of the face; between two held cells their mean. The
+//    water along a hull that is oblique to the grid then passes through the faces of the steps as the flow tangent to the hull
+//    does; no flow through the hull surface to the order of the cell size. The divergence of a water cell next to the hull
+//    takes this face velocity instead of the mean of its own and the held cell: both sets of every-other cells of the
+//    collocated divergence are tied to the wall.
+// 2: the mean of the two cells of the face, as at an open face: the divergence of NHF_SRC_WALL=4, only the pressure
+//    correction of the held cells is left out. Not a wall: the flux of a closed face is then whatever the water cell
+//    brings, and the held cell behind it has no continuity equation (2D cylinder, job 1849659: clean and independent of
+//    the time step, but the drag of the hull without the wall).
+// 3: the held cells as cells with a given velocity in the usual projection. The faces between a held cell and a water
+//    cell are half open (mobility 1/2: of the two cells of the face only the water cell is corrected), the held cells
+//    next to the water keep their pressure nodes and their continuity equations (met by the water cells around them),
+//    the held cells take no correction and the water cells the plain wide gradient (nhflow_membrane_gradx). Divergence as
+//    with 2. This is what NHF_SRC_WALL=4 converges to if forcing and projection are repeated within the step.
+// 4: as 1, but the faces between a held cell and the water (and the vertical links of the held cells) carry the flow outside
+//    continued into the held cell: the normal velocity of the hull and the full tangential velocity of the water at the probe
+//    point of the cell. Why: the target of a held wall cell is the blend chi F + (1 - chi) u_e, in the field of the
+//    projection (1 - chi) u_e,tan + the hull: with the band of 0.8 cells chi is about 0.9 in these cells, and with 1 the
+//    faces of the steps carry a tenth of the flow along the hull. The projection then sees the staircase nearly as with 0
+//    (2D cylinder, exact 0: F_x 1300-2200 N with 1, 700-1000 N with 0, 150-260 N with NHF_SRC_WALL=4). With u_e the water
+//    passes through the faces of the steps as the flow tangent to the hull does, what a step takes in through its x face
+//    leaves through its z face.
+// U, V, W: the velocity before this forcing, FX, FY, FZ the forcing, adt = alpha dt: target = U + adt FX in the held cells.
+void sixdof_obj_nhflow::srcwall_links(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL, double *U, double *V, double *W, 
+                                      double *FX, double *FY, double *FZ, double adt)
+{
+    const double bmin = 1.0e-4;
+    static const int wallu = getenv("NHF_SRC_WALLU")!=nullptr ? atoi(getenv("NHF_SRC_WALLU")) : 1;
+    static const int walls = getenv("NHF_SRC_WALLS")!=nullptr ? atoi(getenv("NHF_SRC_WALLS")) : 0;
+    const bool shifted = (walls==0 && !nhflow_srchull::cv1.empty());
+    
+    pgc->start4V(p,d->MBETA,1);
+    
+    LOOP
+    {
+        d->MBZ[IJK] = d->MBETA[IJK];
+        d->MBX[IJK] = 1.0;
+        d->MBY[IJK] = 1.0;
+        d->FBUX[IJK] = 0.0;
+        d->FBUY[IJK] = 0.0;
+        d->FBWZ[IJK] = 0.0;
+        
+        if(p->wet[IJ]==0)
+        continue;
+        
+        // normal velocity of the hull at the centres of the x and y faces, vertical velocity at the cell centre
+        // (as forcing_kernel_fraction)
+        const double ry = p->pos_y() - c_(1);
+        const double rx = p->pos_x() - c_(0);
+        
+        d->FBWZ[IJK] = u_fb(2) + u_fb(3)*ry - u_fb(4)*rx;
+        
+        if(p->wet[Ip1J]==1)
+        d->FBUX[IJK] = u_fb(0) + u_fb(4)*(0.5*(p->ZSP[IJK] + p->ZSP[Ip1JK]) - c_(2)) - u_fb(5)*ry;
+        
+        if(p->j_dir==1 && p->wet[IJp1]==1)
+        d->FBUY[IJK] = u_fb(1) + u_fb(5)*rx - u_fb(3)*(0.5*(p->ZSP[IJK] + p->ZSP[IJp1K]) - c_(2));
+        
+        // NHF_SRC_WALLU=3: half open between a held cell and a water cell
+        if(p->wet[Ip1J]==1 && p->flag4[Ip1JK]>0 && (d->MBETA[IJK]<0.5 || d->MBETA[Ip1JK]<0.5))
+        d->MBX[IJK] = (wallu==3 && (d->MBETA[IJK]<0.5)!=(d->MBETA[Ip1JK]<0.5)) ? 0.5 : bmin;
+        
+        if(p->j_dir==1 && p->wet[IJp1]==1 && p->flag4[IJp1K]>0 && (d->MBETA[IJK]<0.5 || d->MBETA[IJp1K]<0.5))
+        d->MBY[IJK] = (wallu==3 && (d->MBETA[IJK]<0.5)!=(d->MBETA[IJp1K]<0.5)) ? 0.5 : bmin;
+    }
+    
+    // columns near the hull
+    for(int q=0; q<p->imax*p->jmax; ++q)
+    d->FBNEAR[q] = 0;
+    
+    LOOP
+    if(d->MBETA[IJK]<1.0)
+    d->FBNEAR[IJ] = 1;
+    
+    pgc->gcsl_start4Vint(p,d->FBNEAR,1);
+    
+    for(int qn=0; qn<nhflow_bodyflux::nnear; ++qn)
+    {
+        SLICELOOP4
+        if(d->FBNEAR[IJ]==0 && (d->FBNEAR[Ip1J]==1 || d->FBNEAR[Im1J]==1 
+           || (p->j_dir==1 && (d->FBNEAR[IJp1]==1 || d->FBNEAR[IJm1]==1))))
+        d->FBNEAR[IJ] = 2;
+        
+        SLICELOOP4
+        if(d->FBNEAR[IJ]==2)
+        d->FBNEAR[IJ] = 1;
+        
+        pgc->gcsl_start4Vint(p,d->FBNEAR,1);
+    }
+    
+    if(wallu>=1)
+    {
+        static std::vector<double> UT,VT,WT;
+        const size_t nn3 = size_t(p->imax)*p->jmax*(p->kmax+2);
+        
+        UT.assign(nn3,0.0);
+        VT.assign(nn3,0.0);
+        WT.assign(nn3,0.0);
+        
+        LOOP
+        {
+            UT[IJK] = U[IJK] + adt*FX[IJK] - (shifted ? nhflow_srchull::cv1[IJK] : 0.0);
+            VT[IJK] = V[IJK] + adt*FY[IJK] - (shifted ? nhflow_srchull::cv2[IJK] : 0.0);
+            WT[IJK] = W[IJK] + adt*FZ[IJK] - (shifted ? nhflow_srchull::cv3[IJK] : 0.0);
+        }
+        
+        pgc->start4V(p,UT.data(),1);
+        pgc->start4V(p,VT.data(),1);
+        pgc->start4V(p,WT.data(),1);
+        
+        // 4: the faces between a held cell and the water and the vertical links of the held cells carry the flow continued
+        // into the held cell (wue1-3, kernel) where it has one
+        const bool ue = (wallu==4 && wueon.size()==nn3);
+        
+        if(ue)
+        {
+            pgc->start4V(p,wue1.data(),1);
+            pgc->start4V(p,wue2.data(),1);
+            pgc->start4V(p,wue3.data(),1);
+            pgc->start4V(p,wueon.data(),1);
+        }
+        
+        const bool fmean = (wallu==2 || wallu==3);
+        
+        auto fv = [&](int q, const std::vector<double> &T, const std::vector<double> &E) {return (ue && wueon[q]>0.5) ? E[q] : T[q];};
+        
+        LOOP
+        if(p->wet[IJ]==1)
+        {
+            const bool h0 = d->MBETA[IJK]<0.5;
+            
+            if(h0)
+            d->FBWZ[IJK] = fv(IJK,WT,wue3);
+            
+            if(d->MBX[IJK]<1.0)
+            {
+                const bool h1 = d->MBETA[Ip1JK]<0.5;
+                d->FBUX[IJK] = (fmean || (h0 && h1)) ? 0.5*(UT[IJK] + UT[Ip1JK]) : (h0 ? fv(IJK,UT,wue1) : fv(Ip1JK,UT,wue1));
+            }
+            
+            if(d->MBY[IJK]<1.0)
+            {
+                const bool h1 = d->MBETA[IJp1K]<0.5;
+                d->FBUY[IJK] = (fmean || (h0 && h1)) ? 0.5*(VT[IJK] + VT[IJp1K]) : (h0 ? fv(IJK,VT,wue2) : fv(IJp1K,VT,wue2));
+            }
+        }
+    }
+    
+    // The wall in the fluxes of the water level and the momentum (NHF_SRC_WALLP bits 2, 4; nhflow_bodyflux.h, nhflow_HLL).
+    // The projection works on u - chi S, the fluxes on u, and the source q of the water level is the divergence of chi S
+    // with the mean of two cells as the face value. The closed faces therefore carry two velocities: the one above for the
+    // projection (kept in nhflow_srchull::wfx, wfy) and that plus the mean chi S of the two cells for the fluxes (d->FBUX,
+    // FBUY): flux and q then leave the water level of a column next to the hull what the projection made divergence free,
+    // and the faces are walls for the water although the stream of the sources passes through them. A wall for the fluxes
+    // is every face of a held cell, with NHF_SRC_WALLU=3 too (half open in the projection only); there the face has the
+    // mean velocity of its two cells as they are (-1), the held cell is a cell of the projection.
+    // Why the fluxes: a face between a held cell and the water is otherwise a face between two columns of water with their
+    // own levels and velocities; a wave at the hull raises the level outside, and the difference drives water and momentum
+    // through the face into the hull (the dam break of the HLL flux). 2D box in waves, exact reflection 1: 0.46-0.60 with
+    // the projection alone, 1.01 with the fluxes (job 1849659).
+    // The mirror state of the momentum fluxes is taken about wfx + chi S of the water cell (nhflow_bodyflux::mux): the
+    // jump term of the HLL flux, c D (u_water - u_wall) with c = sqrt(g D), then compares both in the field of the
+    // projection. About d->FBUX it would see the difference of chi S between the face and the cell, in a stream of 1 m/s
+    // and 4 m depth 2.8 m2/s2 against a dynamic pressure of 0.5.
+    if((nhflow_srchull::wallp()&6)!=0)
+    {
+        std::vector<double> &wfx = nhflow_srchull::wfx;
+        std::vector<double> &wfy = nhflow_srchull::wfy;
+        std::vector<double> &fcx = nhflow_srchull::fcx;
+        std::vector<double> &fcy = nhflow_srchull::fcy;
+        const size_t nn3 = size_t(p->imax)*p->jmax*(p->kmax+2);
+        
+        wfx.assign(nn3,0.0);
+        wfy.assign(nn3,0.0);
+        fcx.assign(nn3,1.0);
+        fcy.assign(nn3,1.0);
+        
+        LOOP
+        if(p->wet[IJ]==1)
+        {
+            if(d->MBX[IJK]<1.0)
+            {
+                wfx[IJK] = d->FBUX[IJK];
+                fcx[IJK] = d->MBX[IJK]>0.25 ? -1.0 : 0.0;
+                
+                if(shifted)
+                d->FBUX[IJK] += 0.5*(nhflow_srchull::cv1[IJK] + nhflow_srchull::cv1[Ip1JK]);
+            }
+            
+            if(d->MBY[IJK]<1.0)
+            {
+                wfy[IJK] = d->FBUY[IJK];
+                fcy[IJK] = d->MBY[IJK]>0.25 ? -1.0 : 0.0;
+                
+                if(shifted)
+                d->FBUY[IJK] += 0.5*(nhflow_srchull::cv2[IJK] + nhflow_srchull::cv2[IJp1K]);
+            }
+        }
+        
+        pgc->start4V(p,wfx.data(),1);
+        pgc->start4V(p,wfy.data(),1);
+        pgc->start4V(p,fcx.data(),1);
+        pgc->start4V(p,fcy.data(),1);
+    }
+    
+    pgc->start4V(p,d->MBZ,1);
+    pgc->start4V(p,d->MBX,1);
+    pgc->start4V(p,d->MBY,1);
+    pgc->start4V(p,d->FBUX,1);
+    pgc->start4V(p,d->FBUY,1);
+    pgc->start4V(p,d->FBWZ,1);
+    
+    // NHF_SRC_WALLS=1, 2: no sources next to the wall. chi S (the field the projection takes off, nhflow_srchull::cv1-3) and q
+    // (water level, momentum) are set to zero in the water cells within two cells of a held cell, with 2 in the held cells
+    // too. Rows of the hull without held cells (thin ends with NHF_SRC_WALLC=1) keep their sources and stay as without the
+    // wall.
+    if(walls>=1 && !nhflow_srchull::cv1.empty())
+    {
+        static std::vector<double> N1,N2;
+        const size_t nn3 = size_t(p->imax)*p->jmax*(p->kmax+2);
+        
+        N1.assign(nn3,0.0);
+        N2.assign(nn3,0.0);
+        
+        auto spread = [&](const double *A, std::vector<double> &B)
+        {
+            LOOP
+            {
+                double m = 0.0;
+                
+                for(int di=-1; di<=1; ++di)
+                for(int dj=(p->j_dir==1 ? -1 : 0); dj<=(p->j_dir==1 ? 1 : 0); ++dj)
+                for(int dk=-1; dk<=1; ++dk)
+                {
+                    const int kk = MIN(MAX(k+dk,0),p->knoz-1);
+                    m = MAX(m, A[(i+di-p->imin)*p->jmax*p->kmax + (j+dj-p->jmin)*p->kmax + kk-p->kmin]);
+                }
+                
+                B[IJK] = m;
+            }
+            
+            pgc->start4V(p,B.data(),1);
+        };
+        
+        LOOP
+        N2[IJK] = d->MBETA[IJK]<0.5 ? 1.0 : 0.0;
+        
+        pgc->start4V(p,N2.data(),1);
+        
+        spread(N2.data(),N1);
+        spread(N1.data(),N2);
+        
+        std::vector<double> &c1 = nhflow_srchull::cv1;
+        std::vector<double> &c2 = nhflow_srchull::cv2;
+        std::vector<double> &c3 = nhflow_srchull::cv3;
+        
+        LOOP
+        if((d->MBETA[IJK]>0.5 || walls==2) && N2[IJK]>0.5)
+        {
+            c1[IJK] = c2[IJK] = c3[IJK] = 0.0;
+            
+            if(!nhflow_srchull::q.empty())
+            nhflow_srchull::q[IJK] = 0.0;
+        }
+        
+        pgc->start4V(p,c1.data(),1);
+        pgc->start4V(p,c2.data(),1);
+        pgc->start4V(p,c3.data(),1);
+    }
+    
+    // NHF_SRC_DIAG = n (test hook, 5 Dec 2026): every n-th call the cell with the largest velocity before the forcing and
+    // the held cell with the largest target, each printed by the rank that owns it
+    static const int diag = getenv("NHF_SRC_DIAG")!=nullptr ? atoi(getenv("NHF_SRC_DIAG")) : 0;
+    static int ndiag = 0;
+    
+    if(diag>0 && (ndiag++ % diag)==0)
+    {
+        double vm = 0.0, tm = 0.0;
+        int iv = 0, jv = 0, kv = 0, it = 0, jt = 0, kt = 0;
+        
+        LOOP
+        if(p->wet[IJ]==1)
+        {
+            const double v = sqrt(U[IJK]*U[IJK] + V[IJK]*V[IJK] + W[IJK]*W[IJK]);
+            
+            if(v>vm)
+            {vm = v; iv = i; jv = j; kv = k;}
+            
+            if(d->MBETA[IJK]<0.5)
+            {
+                const double t = sqrt(pow(U[IJK] + adt*FX[IJK],2.0) + pow(V[IJK] + adt*FY[IJK],2.0) + pow(W[IJK] + adt*FZ[IJK],2.0));
+                
+                if(t>tm)
+                {tm = t; it = i; jt = j; kt = k;}
+            }
+        }
+        
+        const double vg = pgc->globalmax(vm);
+        const double tg = pgc->globalmax(tm);
+        
+        auto say = [&](const char *what, int ii, int jj, int kk)
+        {
+            i = ii; j = jj; k = kk;
+            
+            std::cout<<"NHF_SRC_DIAG "<<what<<" call "<<ndiag<<" t "<<p->simtime<<" rank "<<p->mpirank<<" ijk "<<i<<" "<<j<<" "<<k<<" of "<<p->knox<<" "<<p->knoy<<" "<<p->knoz
+                     <<" xyz "<<p->pos_x()<<" "<<p->pos_y()<<" "<<p->ZSP[IJK]<<" FB "<<d->FB[IJK]<<" WL "<<WL(i,j)
+                     <<" U "<<U[IJK]<<" "<<V[IJK]<<" "<<W[IJK]<<" target "<<U[IJK] + adt*FX[IJK]<<" "<<V[IJK] + adt*FY[IJK]<<" "<<W[IJK] + adt*FZ[IJK]
+                     <<" held c,w,e,s,n,b,t "<<(d->MBETA[IJK]<0.5)<<(d->MBETA[Im1JK]<0.5)<<(d->MBETA[Ip1JK]<0.5)<<(d->MBETA[IJm1K]<0.5)<<(d->MBETA[IJp1K]<0.5)<<(d->MBETA[IJKm1]<0.5)<<(d->MBETA[IJKp1]<0.5)
+                     <<" MBX w,e "<<d->MBX[Im1JK]<<" "<<d->MBX[IJK]<<" MBY s,n "<<d->MBY[IJm1K]<<" "<<d->MBY[IJK]<<" MBZ b,c "<<d->MBZ[IJKm1]<<" "<<d->MBZ[IJK]
+                     <<" wet w,e,s,n "<<p->wet[Im1J]<<p->wet[Ip1J]<<p->wet[IJm1]<<p->wet[IJp1]<<" near "<<d->FBNEAR[IJ]
+                     <<" chiS "<<(nhflow_srchull::cv1.empty() ? 0.0 : nhflow_srchull::cv1[IJK])<<" "<<(nhflow_srchull::cv2.empty() ? 0.0 : nhflow_srchull::cv2[IJK])<<" "<<(nhflow_srchull::cv3.empty() ? 0.0 : nhflow_srchull::cv3[IJK])<<std::endl;
+        };
+        
+        if(vm>=vg && vg>0.0)
+        say("largest velocity",iv,jv,kv);
+        
+        if(tm>=tg && tg>0.0)
+        say("largest target of a held cell",it,jt,kt);
+    }
+    
+    static bool said = false;
+    
+    if(!said)
+    {
+        said = true;
+        
+        int nc = 0, nx = 0;
+        
+        LOOP
+        {
+            if(d->MBETA[IJK]<0.5)
+            ++nc;
+            
+            if((d->MBETA[IJK]<0.5) != (d->MBETA[Ip1JK]<0.5))
+            ++nx;
+        }
+        
+        nc = pgc->globalisum(nc);
+        nx = pgc->globalisum(nx);
+        
+        if(p->mpirank==0)
+        std::cout<<"NHF_SRC_WALL=5: the slip wall inside the pressure projection, "<<nc<<" held cells closed, "<<nx<<" x faces between them and the water; NHF_SRC_WALLP="<<nhflow_srchull::wallp()<<", NHF_SRC_WALLU="<<wallu<<", NHF_SRC_WALLS="<<walls<<std::endl;
+    }
 }
 
 void sixdof_obj_nhflow::fraction_ini(lexer *p, fdm_nhf *d)

@@ -51,6 +51,7 @@ Author: Hans Bihs
 #include"wave_lib_fnpf_couple.h"
 
 void nhflow_shipbl_sample(lexer*, fdm_nhf*, ghostcell*);
+void nhflow_cvbox_sample(lexer*, fdm_nhf*, ghostcell*);
 
 void driver::loop_nhflow()
 {
@@ -126,6 +127,9 @@ void driver::loop_nhflow()
 
         // ship boundary layer from the mean flow of the run (NHF_BL=2, 3; nhflow_shipbl_apply.cpp)
         nhflow_shipbl_sample(p,d,pgc);
+
+        // momentum budget in x of boxes of water around a body (NHF_CV; nhflow_cvbox.cpp), fields at the end of the step
+        nhflow_cvbox_sample(p,d,pgc);
 
         // long-run statistics (P 160), weight dt of the step just done
         if(plongrun!=nullptr)

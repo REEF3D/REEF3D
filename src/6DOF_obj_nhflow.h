@@ -74,6 +74,7 @@ public:
     double linkfraction_nhflow(double, double, double, double, double, double);
     double *FNX=nullptr,*FNY=nullptr,*FNZ=nullptr;     // unit normal of the hull at the cells (X 15 11)
     void fraction_ini(lexer*, fdm_nhf*);
+    void srcwall_links(lexer*, fdm_nhf*, ghostcell*, slice&, double*, double*, double*, double*, double*, double*, double);   // NHF_SRC_WALL=5: the held cells of the source hull closed in the projection
     bool fraction_reforce = false;      // after the projection: fractions only, no forcing
     // X 15 11, loads: sample distance of the pressure, the water layer between hull and sample points (G), the
     // pressure field of the loads if not d->P

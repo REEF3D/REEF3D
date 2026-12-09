@@ -48,6 +48,11 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"increment.h"
+#include"nhflow_srchull.h"
+#include"ghostcell.h"
+#include"nhflow_membrane_beta.h"
+#include<vector>
+#include<cmath>
 
 namespace nhflow_bodyflux
 {
@@ -56,6 +61,48 @@ namespace nhflow_bodyflux
     inline bool active(lexer *p, const fdm_nhf *d)
     {
         return p->X15==11 && p->X10>0 && d->FBUX!=nullptr && d->MBX!=nullptr;
+    }
+    
+    // source hull with the slip wall inside the projection (NHF_SRC_WALL=5, nhflow_srchull.h; open fractions 0 or 1 from
+    // sixdof_obj_nhflow::srcwall_links): which parts of the above are used
+    inline bool srcwall(const fdm_nhf *d, int bit)
+    {
+        return (nhflow_srchull::wallp()&bit)!=0 && d->FBUX!=nullptr && d->MBX!=nullptr;
+    }
+    
+    inline bool proj(lexer *p, const fdm_nhf *d) {return active(p,d) || srcwall(d,1);}   // divergence and Poisson matrix
+    inline bool cont(lexer *p, const fdm_nhf *d) {return active(p,d) || srcwall(d,2);}   // continuity flux of the water level
+    inline bool mom(lexer *p, const fdm_nhf *d)  {return active(p,d) || srcwall(d,4);}   // momentum fluxes at the faces
+    
+    // Rhie-Chow correction of the open faces near the body, in the projection and in the continuity flux alike. Not with
+    // the held cells as cells of the usual projection (NHF_SRC_WALLU=3): their correction is not the mean of their faces
+    // nor with the continuity flux of the wall at the closed faces only (NHF_SRC_WALLP bit 32)
+    inline bool rcon(lexer *p, const fdm_nhf *d) {return cont(p,d) && nhflow_srchull::wallu()!=3 && (nhflow_srchull::wallp()&32)==0;}
+    
+    // velocity of the closed faces in the projection (source hull: in its field u - chi S, nhflow_srchull.h)
+    inline const double* pux(const fdm_nhf *d) {return nhflow_srchull::wfx.empty() ? d->FBUX : nhflow_srchull::wfx.data();}
+    inline const double* puy(const fdm_nhf *d) {return nhflow_srchull::wfy.empty() ? d->FBUY : nhflow_srchull::wfy.data();}
+    
+    // the faces in the fluxes of the water level and the momentum: the open fractions; source hull: 1 open, 0 closed with
+    // the velocity d->FBUX, FBUY, -1 closed with the mean velocity of the two cells
+    inline const double* fox(const fdm_nhf *d) {return nhflow_srchull::fcx.empty() ? d->MBX : nhflow_srchull::fcx.data();}
+    inline const double* foy(const fdm_nhf *d) {return nhflow_srchull::fcy.empty() ? d->MBY : nhflow_srchull::fcy.data();}
+    
+    // velocity of the closed x / y face qf for the mirror state of the momentum fluxes, qc and qn its two cells, qw the
+    // one on the water side. Source hull: the face velocity of the projection + chi S of the water cell, so that the
+    // water and the wall are compared in the same field (srcwall_links); a = -1: the mean of the two cells likewise
+    inline double mux(const fdm_nhf *d, const double *U, const std::vector<double> &wf, const std::vector<double> &cv, 
+                      const double *fbu, double a, int qf, int qc, int qn, int qw)
+    {
+        if(wf.empty())
+        return fbu[qf];
+        
+        const bool cs = !cv.empty();
+        
+        if(a<0.0)
+        return 0.5*(U[qc] + U[qn]) + (cs ? cv[qw] - 0.5*(cv[qc] + cv[qn]) : 0.0);
+        
+        return wf[qf] + (cs ? cv[qw] : 0.0);
     }
     
     // Rhie-Chow correction of the velocity at the x face (i+1/2,j,k) / y face (i,j+1/2,k): the correction of the face
@@ -142,19 +189,211 @@ namespace nhflow_bodyflux
     
     // continuity flux of the layers at the x and y faces near the body (after the HLL flux): the face velocity of
     // the projection on the open part, the body on the closed part
-    inline void continuity_flux(lexer *p, fdm_nhf *d)
+    inline void continuity_flux(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
         int i,j,k;
         const int marge = increment::marge;
+
+        const bool rc = rcon(p,d);
+        const int wp = nhflow_srchull::wallp();
+
+        // non-hydrostatic pressure of the layer k in the column (ii,jj) as a height [m]: the mean of its two nodes
+        const double rg = p->W1*fabs(p->W22);
+        auto pm = [&](int ii, int jj, int kk) {const int i=ii, j=jj, k=kk; return 0.5*(d->P[FIJK] + d->P[FIJKp1])/rg;};
+        const double *ax = fox(d);
+        const double *ay = foy(d);
         
+        // NHF_SRC_WALLP bit 32 (source hull): only the closed faces, the open faces near the hull keep their HLL flux.
+        // Why: the mean of two cells at every face of the columns near the hull has no dissipation (2D cylinder in a
+        // stream, job 1849867: noise of the load rms 900 N against 227 N with the projection alone)
+        const bool co = (nhflow_srchull::wallp()&32)!=0 && !nhflow_srchull::fcx.empty();
+        
+        // NHF_SRC_WALLP bit 64 (with 32): also the open layers of a face that is closed in the top layer, the water line of
+        // the hull. Why: the columns under the hull keep a water level of their own, which the waves outside do not move;
+        // the jump across the water line stays, and the jump term of the HLL flux, c (eta_out - eta_in) / 2 in every layer,
+        // lets the water level through the layers that are open below the keel (the dam break again). 2D box with 60 % of
+        // the depth open below it: reflection 0.67 with bit 32, 1.01 with the mean at all faces near the hull (bit 2 alone),
+        // which has no dissipation in a stream (3D, DTMB 5512 at Fr 0.28: the three runs of job 1850993 ended in the ramp)
+        const bool ce = co && (nhflow_srchull::wallp()&64)!=0;
+        const int ktop = p->knoz-1;
+
+        // NHF_SRC_WALLP bit 128: the open part of these faces takes the water depth from the side the water comes from
+        // (Ds, De: the side of the cell; Dn, Dw: the side of the next cell) instead of the mean of the two sides.
+        // Why: the mean has no dissipation, and in a stream the jump of the level at the water line does not stay where
+        // it is (DTMB 5512 at Fr 0.28, job 1851180: bit 64 unstable from 1.5 s of the ramp, the same run without it
+        // stable); the jump term this gives is |u| (D_next - D_cell) / 2 with the velocity through the face, not with
+        // the wave speed c = sqrt(g D) of the HLL flux, which is what lets the water level through below the keel
+        const bool up = (nhflow_srchull::wallp()&128)!=0;
+
+        // NHF_SRC_WALLP bit 512 (without 256): the open faces that lost the jump term of the HLL flux get it back for
+        // the total head, c (H_next - H_cell) / 2 with H = eta + q / g, q the non-hydrostatic pressure of the layer from
+        // the last projection. Why: across an open face below the water line the pressure is continuous, the level is
+        // not (the level of a column under the hull is no free surface, its pressure there is eta + q / g); H has no
+        // jump in the balanced state, so nothing leaks, and a deviation is damped with the wave speed as elsewhere.
+        // What it does not do: the level under the hull itself is not held by it (H does not change with that level)
+        const bool hj = (wp&512)!=0 && (wp&256)==0;
+
+        // jump term of the HLL flux per unit jump at the x / y face, 0 where the flow is supercritical
+        auto cfx = [&]() {return (d->Ss[IJK]<0.0 && d->Sn[IJK]>0.0) ? d->Sn[IJK]*d->Ss[IJK]/(d->Sn[IJK] - d->Ss[IJK]) : 0.0;};
+        auto cfy = [&]() {return (d->Se[IJK]<0.0 && d->Sw[IJK]>0.0) ? d->Sw[IJK]*d->Se[IJK]/(d->Sw[IJK] - d->Se[IJK]) : 0.0;};
+
+        // a face closed with the mean velocity of its two cells (-1): the mean as at an open face
         ULOOP
-        if(d->FBNEAR[IJ]==1 || d->FBNEAR[Ip1J]==1)
-        d->FEx[IJK] = 0.5*(d->Ds(i,j) + d->Dn(i,j))*(d->MBX[IJK]*(0.5*(d->U[IJK] + d->U[Ip1JK]) + rcx(p,d,i,j,k)) + (1.0 - d->MBX[IJK])*d->FBUX[IJK]);
-        
+        if((d->FBNEAR[IJ]==1 || d->FBNEAR[Ip1J]==1) && (!co || ax[IJK]<1.0 || (ce && ax[IJK+ktop-k]<1.0)))
+        {
+        const double b = ax[IJK]<0.0 ? 1.0 : ax[IJK];
+        const double um = 0.5*(d->U[IJK] + d->U[Ip1JK]) + (rc ? rcx(p,d,i,j,k) : 0.0);
+        const double Dm = 0.5*(d->Ds(i,j) + d->Dn(i,j));
+        d->FEx[IJK] = up ? b*(um>=0.0 ? d->Ds(i,j) : d->Dn(i,j))*um + (1.0 - b)*Dm*d->FBUX[IJK] : Dm*(b*um + (1.0 - b)*d->FBUX[IJK]);
+
+        if(hj && ax[IJK]>=1.0)
+        d->FEx[IJK] += cfx()*((d->Dn(i,j) - d->Ds(i,j)) + (pm(i+1,j,k) - pm(i,j,k)));
+        }
+
         if(p->j_dir==1)
         VLOOP
-        if(d->FBNEAR[IJ]==1 || d->FBNEAR[IJp1]==1)
-        d->FEy[IJK] = 0.5*(d->De(i,j) + d->Dw(i,j))*(d->MBY[IJK]*(0.5*(d->V[IJK] + d->V[IJp1K]) + rcy(p,d,i,j,k)) + (1.0 - d->MBY[IJK])*d->FBUY[IJK]);
+        if((d->FBNEAR[IJ]==1 || d->FBNEAR[IJp1]==1) && (!co || ay[IJK]<1.0 || (ce && ay[IJK+ktop-k]<1.0)))
+        {
+        const double b = ay[IJK]<0.0 ? 1.0 : ay[IJK];
+        const double vm = 0.5*(d->V[IJK] + d->V[IJp1K]) + (rc ? rcy(p,d,i,j,k) : 0.0);
+        const double Dm = 0.5*(d->De(i,j) + d->Dw(i,j));
+        d->FEy[IJK] = up ? b*(vm>=0.0 ? d->De(i,j) : d->Dw(i,j))*vm + (1.0 - b)*Dm*d->FBUY[IJK] : Dm*(b*vm + (1.0 - b)*d->FBUY[IJK]);
+
+        if(hj && ay[IJK]>=1.0)
+        d->FEy[IJK] += cfy()*((d->Dw(i,j) - d->De(i,j)) + (pm(i,j+1,k) - pm(i,j,k)));
+        }
+
+        // NHF_SRC_WALLP bit 256 (with 2 and 32, without 64): the open faces keep the HLL flux, and a column with a free
+        // surface gets back what the jump term takes from it through a face to a column under the hull (top cell inside
+        // the hull surface or held): nhflow_srchull::gb, a source of the cell as the sources of the hull (water level,
+        // sigma velocity, momentum with the velocity of the cell).
+        // Why: the level of a column under the hull is no free surface, only the height its pressure and its layers are
+        // counted from. With the HLL flux it follows the level outside, which keeps the grid smooth and the scheme
+        // stable in a stream, but the water it takes for that is taken from the wave outside (2D box 0.67). Without the
+        // jump term (bit 64) nothing holds it, and the jump at the water line grows (unstable in a stream). Here it
+        // follows as with the HLL flux, and the water outside loses nothing: its flux through these faces is the one
+        // without the jump of the levels. The sum of the levels is then not conserved, the water with a free surface is.
+        // With 512: the water outside keeps the jump term of the total head H = eta + q / g (above) instead of none
+        if((wp&256)!=0 && co)
+        {
+            static std::vector<double> XL, XR, YL, YR;
+            std::vector<double> &gb = nhflow_srchull::gb;
+            const size_t nn3 = size_t(p->imax)*p->jmax*(p->kmax+2);
+            const bool hh = (wp&512)!=0;
+
+            XL.assign(nn3,0.0);
+            XR.assign(nn3,0.0);
+            YL.assign(nn3,0.0);
+            YR.assign(nn3,0.0);
+            gb.assign(nn3,0.0);
+
+            // a column with a free surface: its top cell is water outside the hull surface and not held
+            auto out = [&](int ii, int jj) {const int i=ii, j=jj, k=ktop; return d->FB[IJK]>=0.0 && d->MBETA[IJK]>=0.5;};
+
+            // XL, YL: to the cell of the face, XR, YR: to the next cell [m2/s]
+            ULOOP
+            if((d->FBNEAR[IJ]==1 || d->FBNEAR[Ip1J]==1) && ax[IJK]>=1.0 && !(ce && ax[IJK+ktop-k]<1.0))
+            {
+            const bool o0 = out(i,j), o1 = out(i+1,j);
+
+                if(o0!=o1)
+                {
+                const double g = cfx()*(hh ? -(pm(i+1,j,k) - pm(i,j,k)) : (d->Dn(i,j) - d->Ds(i,j)));
+
+                if(o0)
+                XL[IJK] = g;
+                else
+                XR[IJK] = -g;
+                }
+            }
+
+            if(p->j_dir==1)
+            VLOOP
+            if((d->FBNEAR[IJ]==1 || d->FBNEAR[IJp1]==1) && ay[IJK]>=1.0 && !(ce && ay[IJK+ktop-k]<1.0))
+            {
+            const bool o0 = out(i,j), o1 = out(i,j+1);
+
+                if(o0!=o1)
+                {
+                const double g = cfy()*(hh ? -(pm(i,j+1,k) - pm(i,j,k)) : (d->Dw(i,j) - d->De(i,j)));
+
+                if(o0)
+                YL[IJK] = g;
+                else
+                YR[IJK] = -g;
+                }
+            }
+
+            pgc->start4V(p,XR.data(),1);
+            pgc->start4V(p,YR.data(),1);
+
+            LOOP
+            if(p->wet[IJ]==1 && d->FBNEAR[IJ]==1)
+            gb[IJK] = (XL[IJK] + XR[Im1JK])/p->DXN[IP] + (p->j_dir==1 ? (YL[IJK] + YR[IJm1K])/p->DYN[JP] : 0.0);
+        }
+    }
+    
+    // NHF_SRC_WALL=5: the pressure nodes inside the hull (no open link; their rows of the Poisson matrix are
+    // p = 0, nhflow_membrane_row) take the mean of their neighbours, three node layers deep. The closed
+    // links let nothing of it act on the water; the loads of the hull, which take the pressure near the hull surface
+    // from the nodes around their sample points, then see no jump to zero there.
+    inline void extend_pressure(lexer *p, fdm_nhf *d, ghostcell *pgc, double *P, int gcval)
+    {
+        int i,j,k;
+        const int marge = increment::marge;
+        const double big = 1.0e30, bcl = 2.0e-4;
+        static std::vector<double> T;
+        
+        // the nodes without an open link: those with the row p = 0 (nhflow_membrane_row)
+        LOOP
+        if(d->FBNEAR[IJ]==1 && nhflow_membrane_node_open(p,d,i,j,k)<=bcl)
+        P[FIJK] = big;
+        
+        pgc->start7P(p,P,gcval);
+        
+        for(int sw=0; sw<3; ++sw)
+        {
+            T.clear();
+            
+            LOOP
+            if(d->FBNEAR[IJ]==1 && fabs(P[FIJK])>0.5*big)
+            {
+                double s = 0.0;
+                int n = 0;
+                
+                auto add = [&](double v) {if(fabs(v)<0.5*big) {s += v; ++n;}};
+                
+                add(P[FIp1JK]);
+                add(P[FIm1JK]);
+                
+                if(p->j_dir==1)
+                {
+                add(P[FIJp1K]);
+                add(P[FIJm1K]);
+                }
+                
+                add(P[FIJKp1]);
+                
+                if(k>0)
+                add(P[FIJKm1]);
+                
+                T.push_back(n>0 ? s/double(n) : big);
+            }
+            
+            size_t m = 0;
+            
+            LOOP
+            if(d->FBNEAR[IJ]==1 && fabs(P[FIJK])>0.5*big)
+            P[FIJK] = T[m++];
+            
+            pgc->start7P(p,P,gcval);
+        }
+        
+        LOOP
+        if(d->FBNEAR[IJ]==1 && fabs(P[FIJK])>0.5*big)
+        P[FIJK] = 0.0;
+        
+        pgc->start7P(p,P,gcval);
     }
 }
 

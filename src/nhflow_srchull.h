@@ -100,10 +100,78 @@ Author: Ahmet Soydan
 //                              the hull surface are held too, 4 = slip wall (all components, tangential part from the water
 //                              outside); NHF_SRC_WALLC = 1 only where the core lies below the cell, NHF_SRC_WALLD, NHF_SRC_WALLN
 //                              (see 6DOF_obj_forcing_nhflow.cpp). Needs a band of about 0.8 cells or more (0.56: unstable)
+//      NHF_SRC_PHELD = 1       (8 Dec 2026) with NHF_SRC_WALL=2..4: no source of pressure at the nodes that lie between held
+//                              cells only (every cell of the divergence of the node is held in all three components: the
+//                              core, and the wall cells with a complete target). Why: the incremental projection (A 520 2)
+//                              adds a pressure correction at every stage, and at such a node its right-hand side is the
+//                              divergence of the targets, which no pressure can change. The slip wall target (blend of the
+//                              core field and the flow at the probe point) is not free of divergence, so the pressure of
+//                              these nodes grows without bound (Wigley, Fn 0.40, job 1865852: the old pressure gradient
+//                              throws a wall cell near the water line to 25 m/s at 6.8 s and 47 m/s at 8.3 s in every
+//                              predictor, the forcing takes it back). It acts on held cells only, until the layers move
+//                              with the water level and such a node gets a water cell: the velocity bursts next to the
+//                              hull (2 % of the steps at Fn 0.20, 14 % at 0.30, 40 % at 0.40, where one does not recover).
+//                              With the right-hand side 0 the pressure of these nodes is the continuation of the pressure
+//                              around them, and the divergence of the targets no longer leaks to the water as a source.
+//                              (nhflow_pjm_corr::rhs, nhflow_pjm::rhs; flags nhflow_srchull::held)
+//      NHF_SRC_WALL = 5        (4 Dec 2026, experiment) the slip wall of 4 inside the pressure projection: the held cells (core and
+//                              wall cells) take no pressure correction, their faces are closed in the Poisson matrix and carry
+//                              a prescribed velocity in the divergence (the body-flux terms of X 15 11, nhflow_bodyflux.h, with
+//                              open fractions 0 or 1); the pressure of the closed nodes is continued from the water. Why: with 4
+//                              the held cells are set before and again after the projection, which treats them as water; the
+//                              loads then depend on the time step and the pressure of the first cell outside the hull is wrong
+//                              (Cases/forcing_tests, 2D cylinder and box).
+//                              NHF_SRC_WALLP = bits, default 1: 1 projection, 2 the continuity flux of the water level with the
+//                              same face velocities, 4 the momentum fluxes at the closed faces as a reflective wall, 8 with 4:
+//                              tangential momentum at the closed faces with the velocity of the water cell and the HLL flux
+//                              at the open faces (without 8: the continuity flux times the upwind cell in all columns near
+//                              the hull, as X 15 11; no effect with A 511 2, whose tangential fluxes take the flux of the
+//                              layer through a closed face with the velocity of the water side), 16 with 4: normal momentum at the closed faces without the jump term
+//                              of the mirror pair (c D (u_water - u_face), c = sqrt(g D): where the faces of the steps
+//                              carry less than the flow along the hull it holds the water back, the staircase again);
+//                              the pressure terms of the water side and its momentum carried by the flux of the face, as
+//                              at a domain wall; 32 with 2: the continuity flux of the wall at the closed faces only, the
+//                              open faces near the hull keep the HLL flux; 64 with 2 and 32: the continuity flux without the
+//                              HLL jump term also in the open layers of a face that is closed in the top layer, the water line
+//                              (the level under the hull does not follow the waves, and the jump lets the water level through
+//                              below the keel; 2D box 0.67 -> 0.90, but no dissipation in a stream: DTMB 5512, job 1851180,
+//                              unstable in the ramp); 128 with 2: the open part of these faces takes the water depth from the
+//                              side the water comes from instead of the mean (nhflow_bodyflux.h); 256 with 2 and 32: the open faces keep the HLL flux, and
+//                              a column with a free surface gets back what the jump term takes from it through a face to a column
+//                              under the hull (the level there is no free surface: it follows the level outside as before, but
+//                              not with the water of the wave); 512: the jump term for the total head eta + q / g, q the
+//                              non-hydrostatic pressure of the layer, at the faces that lost it (with 64 or without 32) or, with
+//                              256, as what the water outside keeps of it. With 2 or 4 the closed faces carry two velocities: the
+//                              projection works on u - chi S, the fluxes on u (wfx, fcx below). Why 2 and 4: a face between
+//                              a held cell and the water is otherwise a face between two water columns, and a difference of
+//                              their levels drives water and momentum through the hull (2D box in waves, exact reflection 1:
+//                              0.46-0.60 with the projection alone, 0.63-0.66 with every forcing hull before, 1.01 with 7)
+//                              NHF_SRC_WALLU = what the closed faces carry: 1 (default) the velocity the held cell is forced to,
+//                              2 the mean of the two cells of the face, 0 the normal velocity of the hull (the staircase as the
+//                              wall; drag as the plain direct forcing); 3 the held cells as cells with a given velocity: they
+//                              keep their pressure nodes and their continuity, the faces to the water are half open (only the
+//                              water cell of the face is corrected), the held cells take no correction; 4 as 1, the faces to
+//                              the water with the flow outside continued into the held cell (normal velocity of the hull,
+//                              full tangential velocity of the water at the probe point) instead of its target
+//                              NHF_SRC_WALLS = sources next to the wall: 0 (default) all as with 4, 1 none in the water within
+//                              two cells of a held cell (unstable), 2 none in the held cells either
+//                              NHF_SRC_WALLH = 1 (default) only the wall cells with a complete target (slip wall with its
+//                              probe point in the water) are held in the projection, the others stay cells of the
+//                              projection as with 4; 0 all (a ship hull then fails: free tangential velocity in held cells)
+//                              NHF_SRC_DIAG = n test print of the fastest cell and the held cell with the largest target
+//                              (sixdof_obj_nhflow::srcwall_links)
 //      NHF_LOAD_D = d          loads of the source hull from the water outside its band, sampled at the distance d along the
 //                              normal, with the mass of the water layer in between; NHF_LOAD_PAR = 1 two samples (d, 2 d);
-//                              NHF_LOAD_PROBE = "d1,d2,.." loads at these distances written beside the run
-//                              (6DOF_obj_nhflow_forces_stl.cpp)
+//                              NHF_LOAD_DN = c the distance is at least c cells along the normal, c (|n_x| dx + |n_y| dy +
+//                              |n_z| dz) at the point (the pressure of the first cell and a half in front of a held cell
+//                              is not that of the water); NHF_LOAD_PROBE = "d1,d2,.." loads at these distances written beside the run;
+//                              NHF_LOAD_MASK = 1 the pressure of the loads interpolated from the nodes of the water only (nodes
+//                              between two closed cells of NHF_SRC_WALL=5 dropped); NHF_LOAD_BINS = "n,x0,x1" test output of the
+//                              vertical load in n sections along the hull (6DOF_obj_nhflow_forces_stl.cpp)
+//      NHF_AM = c | "a1,..,a6" free hull: a given added mass on both sides of the equation of motion beside the layer of NHF_LOAD_D,
+//                              c times mass and inertia of the body or the diagonal [kg, kg m2]. Needed with NHF_SRC_WALL=5
+//                              where the added mass of the hull exceeds its mass (the alternating mode of the explicit
+//                              coupling, 6DOF_obj_solve.cpp)
 //      NHF_SRC_RAMP = T        the sources grow from 0 over the first T seconds (soft start, see 6DOF_obj_forcing_nhflow.cpp); with
 //                              NHF_SRC_VMATCH=3 the stream the interior is held at grows with them, U0 + ramp (V - U0)
 //      NHF_SRC_LOCAL = 1|2|3   with NHF_SRC_VMATCH=3 (experiment, 20 Nov): rows of cells where the hull is thinner than the band
@@ -137,6 +205,8 @@ namespace nhflow_srchull
     bool mirror();                      // NHF_SRC_FORCE=3: mirror hull, the cells inside the hull (FB < 0) are ghost cells and no water:
                                         // out of the pressure projection (rhs 0 at the nodes inside), the water level and the sigma velocity
     int feedback();                     // NHF_SRC_FB: 1 strength from the local flow (no k1), 2 without the w term, +10 every stage
+    int wallp();                        // NHF_SRC_WALL=5: bits of NHF_SRC_WALLP (default 1), 0 otherwise
+    int wallu();                        // NHF_SRC_WALL=5: NHF_SRC_WALLU (default 1), -1 otherwise
     int opt();                          // NHF_SRC_OPT, tests: 1 no momentum term, 2 no sigma velocity term, 4 no water level term
     
     extern std::vector<double> q;       // source of the cells [1/s], index IJK; empty until the first stage
@@ -145,11 +215,32 @@ namespace nhflow_srchull
     // The pressure projection then takes u - chi V instead of u and no q (nhflow_pjm::rhs, nhflow_pjm_corr::rhs)
     extern std::vector<double> cv1, cv2, cv3;
     
+    // NHF_SRC_WALL=5 with the wall in the fluxes of the water level and the momentum (NHF_SRC_WALLP bits 2, 4); index IJK, with
+    // ghost cells; empty: not used (sixdof_obj_nhflow::srcwall_links).
+    // wfx, wfy: the velocity of the closed x and y faces for the pressure projection, in its field u - chi S. d->FBUX, FBUY
+    //           then hold the velocity of these faces in the field u of the fluxes: wfx + the mean chi S of the two cells,
+    //           the face value that the source q = div(chi S) of the water level is the divergence of
+    // fcx, fcy: the faces in the fluxes: 1 open, 0 closed with the velocity d->FBUX, FBUY, -1 closed with the mean velocity
+    //           of the two cells (NHF_SRC_WALLU=3)
+    extern std::vector<double> wfx, wfy, fcx, fcy;
+    
+    // NHF_SRC_WALLP bit 256: what the jump term of the HLL continuity flux takes from a cell of a column with a free surface
+    // through its faces to the columns under the hull, given back to the cell [m/s per unit sigma; index IJK; empty: not used]
+    // (nhflow_bodyflux::continuity_flux; water level nhflow_fsf_rk2, sigma velocity nhflow_sigma_omega, momentum nhflow_HLL)
+    extern std::vector<double> gb;
+
+    // NHF_SRC_PHELD: 1 in the cells that the forcing holds in all three components (the core and the wall cells with a
+    // complete target), 0 elsewhere; index IJK, with ghost cells; empty: not used (sixdof_obj_nhflow::forcing_kernel_nhflow).
+    // A pressure node with held cells only around it gets no right-hand side in the projection (nhflow_pjm_corr::rhs, nhflow_pjm::rhs)
+    extern std::vector<double> held;
+    bool pheld();                       // NHF_SRC_PHELD=1
+
     // momentum budget of the hull representation (REEF3D_srchull.dat): x and z momentum that the level reset of the pierced
     // columns (X 13 1, nhflow_fsf_body) gave to the water in its last stage [kg m/s] of this rank, and alpha dt of that stage
     extern double x13_mx, x13_mz, x13_adt, x13_dv;
     
     inline double at(int n) {return q.empty() ? 0.0 : q[n];}
+    inline double back(int n) {return gb.empty() ? 0.0 : gb[n];}
 }
 
 #endif

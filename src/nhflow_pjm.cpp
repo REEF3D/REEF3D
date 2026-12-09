@@ -39,6 +39,8 @@ Author: Hans Bihs
 #include"vrans.h"
 #include"vrans_definitions.h"
 
+void nhflow_cvbox_stage(lexer*, fdm_nhf*, ghostcell*, slice&);
+
 #define WLVL (fabs(WL(i,j))>(p->A544)?WL(i,j):1.0e20)
 
 nhflow_pjm::nhflow_pjm(lexer* p, fdm_nhf *d, ghostcell *pgc, patchBC_interface *ppBC) : teta(1.0)
@@ -125,6 +127,13 @@ void nhflow_pjm::start(lexer *p, fdm_nhf *d, solver* psolv, ghostcell* pgc, iofl
     // membranes (X 330): face corrections for the Rhie-Chow continuity flux of the next stage
     if(d->MBETA!=nullptr)
     nhflow_membrane_rc_store(p,d,pgc,d->P,alpha*p->dt);
+    
+    // NHF_SRC_WALL=5: the pressure of the closed nodes inside the hull from the water next to them (for the loads only)
+    if(nhflow_bodyflux::srcwall(d,1))
+    nhflow_bodyflux::extend_pressure(p,d,pgc,d->P,gcval_press);
+
+    // NHF_CV: the pressure term of the momentum boxes with the pressure of this stage (nhflow_cvbox.cpp)
+    nhflow_cvbox_stage(p,d,pgc,WL);
 
     p->poissoniter=p->solveriter;
 
@@ -257,11 +266,14 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
     }
     
     const bool ho = nhflow_pjm_ho::active(p,d);
-    
+
+    // NHF_SRC_PHELD (nhflow_srchull.h)
+    const bool pheld = nhflow_srchull::pheld() && !nhflow_srchull::held.empty();
+
     n=0;
     LOOP
     {
-    
+
         WETDRYDEEP
         {
         // bed node (k==0): the velocity below the bed is taken as 0 here, whatever the bed ghost cells of the velocity
@@ -331,18 +343,35 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
         // error of the flow. Node inside the hull (the cells above and below it are ghost cells): no source of pressure
         if(nhflow_srchull::mirror() && d->FB[IJK]<0.0 && (bednode || d->FB[IJKm1]<0.0))
         d->rhsvec.V[n] = 0.0;
+
+        // NHF_SRC_PHELD=1 (nhflow_srchull.h): every cell in the divergence of this node is held by the forcing in all three
+        // components, no source of pressure here (as nhflow_pjm_corr::rhs; here the divergence of the targets would
+        // only leak to the water, the pressure is new at every stage)
+        if(pheld)
+        {
+            const std::vector<double> &hd = nhflow_srchull::held;
+
+            bool all = hd[IJK]>0.5 && hd[Im1JK]>0.5 && hd[Ip1JK]>0.5 && (p->j_dir==0 || (hd[IJm1K]>0.5 && hd[IJp1K]>0.5));
+
+            if(all && !bednode)
+            all = hd[IJKm1]>0.5 && hd[Im1JKm1]>0.5 && hd[Ip1JKm1]>0.5 && (p->j_dir==0 || (hd[IJm1Km1]>0.5 && hd[IJp1Km1]>0.5));
+
+            if(all)
+            d->rhsvec.V[n] = 0.0;
         }
-                            
+        }
+
     ++n;
     }
-    
+
     // sharp thin bodies (X 330 'mobility sharp'): wall velocity at the blocked links
     if(d->thinbody!=nullptr)
     d->thinbody->projection_rhs(p,d,U,V,W,alpha);
     
     // direct forcing with the body in the projection (X 15 11): the flux of the body through the closed part of its faces
-    if(nhflow_bodyflux::active(p,d))
-    nhflow_bodyflux::rhs(p,d,U,V,W,d->FBUX,d->FBUY,d->FBWZ,alpha*p->dt,true);
+    // source hull with the wall in the projection (NHF_SRC_WALL=5): the same terms with open fractions 0 or 1
+    if(nhflow_bodyflux::proj(p,d))
+    nhflow_bodyflux::rhs(p,d,U,V,W,nhflow_bodyflux::pux(d),nhflow_bodyflux::puy(d),d->FBWZ,alpha*p->dt,nhflow_bodyflux::rcon(p,d));
 }
 
 void nhflow_pjm::upgrad(lexer*p, fdm_nhf *d, slice &WL)

@@ -37,6 +37,8 @@ Author: Hans Bihs
 #include"patchBC_interface.h"
 #include"vrans.h"
 #include"vrans_definitions.h"
+
+void nhflow_cvbox_stage(lexer*, fdm_nhf*, ghostcell*, slice&);
 #include"nhflow_thinbody.h"
 #include"nhflow_bodyflux.h"
 
@@ -138,7 +140,14 @@ void nhflow_pjm_corr::start(lexer *p, fdm_nhf *d, solver* psolv, ghostcell* pgc,
     // (upgrad, vpgrad, wpgrad), so the cell velocities carry the face-mobility gradient of the total pressure and the
     // Rhie-Chow faces are stored with it
     if(d->MBETA!=nullptr)
-    nhflow_membrane_rc_store(p,d,pgc,(d->thinbody!=nullptr || (p->X15==11 && p->X10>0)) ? d->P : PCORR,alpha*p->dt);
+    nhflow_membrane_rc_store(p,d,pgc,(d->thinbody!=nullptr || (p->X15==11 && p->X10>0) || nhflow_bodyflux::srcwall(d,1)) ? d->P : PCORR,alpha*p->dt);
+    
+    // NHF_SRC_WALL=5: the pressure of the closed nodes inside the hull from the water next to them (for the loads only)
+    if(nhflow_bodyflux::srcwall(d,1))
+    nhflow_bodyflux::extend_pressure(p,d,pgc,d->P,gcval_press);
+
+    // NHF_CV: the pressure term of the momentum boxes with the pressure of this stage (nhflow_cvbox.cpp)
+    nhflow_cvbox_stage(p,d,pgc,WL);
 
     p->poissoniter=p->solveriter;
 
@@ -226,7 +235,11 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
     }
     
     const bool ho = nhflow_pjm_ho::active(p,d);
-    
+
+    // NHF_SRC_PHELD (nhflow_srchull.h)
+    const bool pheld = nhflow_srchull::pheld() && !nhflow_srchull::held.empty();
+    int nheld = 0;
+
     n=0;
     LOOP
     {
@@ -298,18 +311,53 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
         // error of the flow. Node inside the hull (the cells above and below it are ghost cells): no source of pressure
         if(nhflow_srchull::mirror() && d->FB[IJK]<0.0 && (bednode || d->FB[IJKm1]<0.0))
         d->rhsvec.V[n] = 0.0;
+
+        // NHF_SRC_PHELD=1 (nhflow_srchull.h): every cell in the divergence of this node is held by the forcing in all three
+        // components. No pressure can change that divergence, and with the incremental projection the pressure of the node
+        // would grow by the same correction at every stage: no source of pressure here
+        if(pheld)
+        {
+            const std::vector<double> &hd = nhflow_srchull::held;
+
+            bool all = hd[IJK]>0.5 && hd[Im1JK]>0.5 && hd[Ip1JK]>0.5 && (p->j_dir==0 || (hd[IJm1K]>0.5 && hd[IJp1K]>0.5));
+
+            if(all && !bednode)
+            all = hd[IJKm1]>0.5 && hd[Im1JKm1]>0.5 && hd[Ip1JKm1]>0.5 && (p->j_dir==0 || (hd[IJm1Km1]>0.5 && hd[IJp1Km1]>0.5));
+
+            if(all)
+            {
+            d->rhsvec.V[n] = 0.0;
+            ++nheld;
+            }
         }
-                            
+        }
+
     ++n;
     }
-    
+
+    // NHF_SRC_PHELD: said once
+    if(pheld)
+    {
+        static bool saidh = false;
+
+        if(!saidh)
+        {
+            saidh = true;
+            nheld = pgc->globalisum(nheld);
+
+            if(p->mpirank==0)
+            cout<<"NHF_SRC_PHELD=1: "<<nheld<<" pressure nodes between held cells only, no right-hand side there"<<endl;
+        }
+    }
+
     // sharp thin bodies: wall velocity at the blocked links (as nhflow_pjm::rhs)
     if(d->thinbody!=nullptr)
     d->thinbody->projection_rhs(p,d,U,V,W,alpha);
     
     // direct forcing with the body in the projection (X 15 11): the flux of the body through the closed part of its faces
-    if(nhflow_bodyflux::active(p,d))
-    nhflow_bodyflux::rhs(p,d,U,V,W,d->FBUX,d->FBUY,d->FBWZ,alpha*p->dt,true);
+    // source hull with the wall in the projection (NHF_SRC_WALL=5): the same terms with open fractions 0 or 1
+    if(nhflow_bodyflux::proj(p,d))
+    nhflow_bodyflux::rhs(p,d,U,V,W,nhflow_bodyflux::pux(d),nhflow_bodyflux::puy(d),d->FBWZ,alpha*p->dt,nhflow_bodyflux::rcon(p,d));
 }
 
 void nhflow_pjm_corr::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double *PCORR, double alpha)
@@ -410,7 +458,7 @@ void nhflow_pjm_corr::upgrad(lexer*p, fdm_nhf *d, slice &WL)
     dPdx = (p->A541>0.0 ? nhflow_drywall::gradx(p,d->P,i,j,k) : (0.5*(d->P[FIp1JKp1]+d->P[FIp1JK])-0.5*(d->P[FIm1JKp1]+d->P[FIm1JK]))/(p->DXP[IP]+p->DXP[IM1]));
     
     // sharp thin bodies: the old pressure with the link mobilities, as the correction (no pressure across the hull)
-    const bool tb = (d->thinbody!=nullptr || (p->X15==11 && p->X10>0)) && d->MBETA!=nullptr;   // X 15 11: the open fractions of the links
+    const bool tb = (d->thinbody!=nullptr || (p->X15==11 && p->X10>0) || nhflow_bodyflux::srcwall(d,1)) && d->MBETA!=nullptr;   // X 15 11: the open fractions of the links
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
     
     // cut faces (X 15 10): the finite-volume force of the cell (sigma faces included), as the correction; the cut cell
@@ -455,7 +503,7 @@ void nhflow_pjm_corr::vpgrad(lexer*p, fdm_nhf *d, slice &WL)
     else
     dPdy = (p->A541>0.0 ? nhflow_drywall::grady(p,d->P,i,j,k) : (0.5*(d->P[FIJp1Kp1]+d->P[FIJp1K])-0.5*(d->P[FIJm1Kp1]+d->P[FIJm1K]))/(p->DYP[JP]+p->DYP[JM1]));
     
-    const bool tb = (d->thinbody!=nullptr || (p->X15==11 && p->X10>0)) && d->MBETA!=nullptr;   // X 15 11: the open fractions of the links
+    const bool tb = (d->thinbody!=nullptr || (p->X15==11 && p->X10>0) || nhflow_bodyflux::srcwall(d,1)) && d->MBETA!=nullptr;   // X 15 11: the open fractions of the links
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
     
     // cut faces (X 15 10): the finite-volume force of the cell (sigma faces included), as the correction; the cut cell
@@ -479,6 +527,6 @@ void nhflow_pjm_corr::wpgrad(lexer*p, fdm_nhf *d, slice &WL)
 {
     LOOP
     WETDRYDEEP
-    d->H[IJK] -= ((d->thinbody!=nullptr || (p->X15==11 && p->X10>0)) && d->MBETA!=nullptr ? MBETAVAL : 1.0)*(1.0/p->W1)*((d->P[FIJKp1]-d->P[FIJK])/(p->DZN[KP]));
+    d->H[IJK] -= ((d->thinbody!=nullptr || (p->X15==11 && p->X10>0) || nhflow_bodyflux::srcwall(d,1)) && d->MBETA!=nullptr ? MBETAVAL : 1.0)*(1.0/p->W1)*((d->P[FIJKp1]-d->P[FIJK])/(p->DZN[KP]));
 }
 

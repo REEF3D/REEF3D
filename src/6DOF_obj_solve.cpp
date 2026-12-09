@@ -166,7 +166,64 @@ void sixdof_obj_nhflow::solve_eqmotion_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
     
     // source hull with the loads from outside its band (NHF_LOAD_D, force_calc_stl): the mass of the water layer between
     // hull and sample points on both sides, (M + G) a = F + G a_prev (F holds -G a_prev). Used by the free Wigley runs in head waves, 3-4 Dec 2026
-    if(p->X15!=11 && layer_load_)
+    //
+    // NHF_AM (5 Dec 2026): a given added mass Av beside the layer, (M + G + Av) a = F + (G + Av) a_prev. Why: the loads
+    // hold the reaction of the water to the acceleration of the last stage, F = F_rest - A a_prev (A the added mass of the
+    // hull), so the deviation from a = F_rest/(M + A) changes by -(A - G - Av)/(M + G + Av) from stage to stage and grows
+    // for A > M + 2 (G + Av): the alternating mode of the explicit coupling (as X 15 11, 6DOF_obj_nhflow_addedmass.cpp).
+    // With the slip wall inside the projection (NHF_SRC_WALL=5) the water answers with its whole added mass within the
+    // stage: DTMB 5512 in heave, A = 1.27 M, loads at the hull surface: load and acceleration swing from stage to stage,
+    // growth 1.61 a step (jobs 1850092, 1850101; NHF_SRC_WALL=4 answers with about half of it and stays stable). Av is
+    // on both sides: no change where the acceleration is smooth, a lag (A - G - Av)/(M + G + Av) (a - a_prev) otherwise.
+    //      NHF_AM = c                  Av = c (mass, inertia) of the body
+    //      NHF_AM = "a1,a2,..,a6"      the diagonal of Av [kg, kg m2], axes of the tank, moments about the centre of gravity
+    static double amv[6] = {0.0,0.0,0.0,0.0,0.0,0.0};
+    static int amn = -1;
+
+    if(amn<0)
+    {
+        amn = 0;
+
+        if(getenv("NHF_AM")!=nullptr)
+        {
+            std::stringstream ss(getenv("NHF_AM"));
+            std::string tok;
+
+            while(std::getline(ss,tok,',') && amn<6)
+            amv[amn++] = atof(tok.c_str());
+
+            if(amn!=1 && amn!=6)
+            amn = 0;
+
+            if(p->mpirank==0 && amn==1)
+            cout<<"NHF_AM: added mass of "<<amv[0]<<" times the mass and the inertia of the body on both sides of the equation of motion"<<endl;
+
+            if(p->mpirank==0 && amn==6)
+            cout<<"NHF_AM: added mass "<<amv[0]<<" "<<amv[1]<<" "<<amv[2]<<" kg, "<<amv[3]<<" "<<amv[4]<<" "<<amv[5]<<" kg m2 on both sides of the equation of motion"<<endl;
+        }
+    }
+
+    if(p->X15!=11 && amn>0)
+    {
+        Eigen::Matrix<double,6,6> Av = Eigen::Matrix<double,6,6>::Zero();
+
+        if(amn==1)
+        {
+            Av.block<3,3>(0,0) = amv[0]*Mass_fb*Eigen::Matrix3d::Identity();
+            Av.block<3,3>(3,3) = amv[0]*(R_*I_*R_.transpose());
+        }
+
+        else
+        for(int q=0; q<6; ++q)
+        Av(q,q) = amv[q];
+
+        if(layer_load_)
+        Av += Gdf_;
+
+        lagged_added_mass(p,Av);
+    }
+
+    else if(p->X15!=11 && layer_load_)
     lagged_added_mass(p,Gdf_);
     
     // porous floating body: linearly implicit drag

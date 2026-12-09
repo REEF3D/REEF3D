@@ -92,7 +92,7 @@ void nhflow_fsf_f::rk2_step1(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     if(nhflow_srchull::active() && (nhflow_srchull::opt()&4)==0)
     LOOP
     WETDRY
-    K(i,j) += p->DZN[KP]*nhflow_srchull::at(IJK)*d->WL(i,j);
+    K(i,j) += p->DZN[KP]*(nhflow_srchull::at(IJK)*d->WL(i,j) + nhflow_srchull::back(IJK));
     
     // REEF3D::SEASTATE: Stokes transport in the continuity (A 751 2)
     if(d->wave!=nullptr)
@@ -159,7 +159,7 @@ void nhflow_fsf_f::rk2_step2(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     if(nhflow_srchull::active() && (nhflow_srchull::opt()&4)==0)
     LOOP
     WETDRY
-    K(i,j) += p->DZN[KP]*nhflow_srchull::at(IJK)*WLRK1(i,j);
+    K(i,j) += p->DZN[KP]*(nhflow_srchull::at(IJK)*WLRK1(i,j) + nhflow_srchull::back(IJK));
     
     // REEF3D::SEASTATE: Stokes transport in the continuity (A 751 2)
     if(d->wave!=nullptr)

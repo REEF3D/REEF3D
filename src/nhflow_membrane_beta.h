@@ -58,6 +58,7 @@ Author: Hans Bihs
 #include"increment.h"
 #include"vrans_definitions.h"
 #include"nhflow_thinbody.h"
+#include"nhflow_srchull.h"
 #include"slice.h"
 
 // mobility of the vertical velocity correction in cell (i,j,k): compact difference of the nodes k, k+1,
@@ -117,6 +118,11 @@ inline double nhflow_membrane_gradx(lexer *p, fdm_nhf *d, const double *P, int i
     
     const double dxp = p->DXP[IP], dxm = p->DXP[IM1];
     
+    // source hull, NHF_SRC_WALL=5 with NHF_SRC_WALLU=3: a held cell keeps its velocity, a water cell takes the plain wide
+    // gradient (the link to a held cell has the mobility 1/2 in the matrix because only the water cell of that face moves)
+    if(nhflow_srchull::wallu()==3 && d->MBX!=nullptr)
+    return d->MBETA[IJK]<0.5 ? 0.0 : (Pn-Ps)/(dxp+dxm);
+    
     return (nhflow_mbx(d,IJK,Ip1JK)*(Pn-Pc) + nhflow_mbx(d,Im1JK,IJK)*(Pc-Ps))/(dxp+dxm);
 }
 
@@ -130,6 +136,9 @@ inline double nhflow_membrane_grady(lexer *p, fdm_nhf *d, const double *P, int i
     const double Pe = tb!=nullptr ? tb->pcell(p,P,i,j-1,k) : 0.5*(P[FIJm1K]+P[FIJm1Kp1]);
     
     const double dyp = p->DYP[JP], dym = p->DYP[JM1];
+    
+    if(nhflow_srchull::wallu()==3 && d->MBX!=nullptr)
+    return d->MBETA[IJK]<0.5 ? 0.0 : (Pw-Pe)/(dyp+dym);
     
     return (nhflow_mby(d,IJK,IJp1K)*(Pw-Pc) + nhflow_mby(d,IJm1K,IJK)*(Pc-Pe))/(dyp+dym);
 }
@@ -182,6 +191,27 @@ inline double nhflow_cut_gy(lexer *p, fdm_nhf *d, slice &WL, const double *P, in
     const double F = -((pn-pc)*an*Hn - (ps-pc)*as*Hs) + p->DYN[JP]*((P[FIJKp1]-pc)*a1*s1 - (P[FIJK]-pc)*a0*s0);
     
     return -F/(WL(i,j)*p->DYN[JP]*p->DZN[KP]);
+}
+
+// link mode: the largest mobility of the links of the pressure node at the bottom of cell (i,j,k), as nhflow_membrane_row
+// forms them; the y links only in 3D
+inline double nhflow_membrane_node_open(lexer *p, const fdm_nhf *d, int i, int j, int k)
+{
+    const int marge = increment::marge;
+    const double fac = k>0 ? p->DZN[KM1]/(p->DZN[KP]+p->DZN[KM1]) : 0.0;
+    
+    double b = MAX(d->MBZ[IJK], k>0 ? d->MBZ[IJKm1] : d->MBZ[IJK]);
+    
+    b = MAX(b, (1.0-fac)*d->MBX[IJK]   + fac*(k>0 ? d->MBX[IJKm1]   : d->MBX[IJK]));
+    b = MAX(b, (1.0-fac)*d->MBX[Im1JK] + fac*(k>0 ? d->MBX[Im1JKm1] : d->MBX[Im1JK]));
+    
+    if(p->j_dir==1)
+    {
+    b = MAX(b, (1.0-fac)*d->MBY[IJK]   + fac*(k>0 ? d->MBY[IJKm1]   : d->MBY[IJK]));
+    b = MAX(b, (1.0-fac)*d->MBY[IJm1K] + fac*(k>0 ? d->MBY[IJm1Km1] : d->MBY[IJm1K]));
+    }
+    
+    return b;
 }
 
 inline void nhflow_membrane_row(lexer *p, fdm_nhf *d, int i, int j, int k, int n, double ct, double cb, double sxx, double rhs0)
@@ -300,7 +330,12 @@ inline void nhflow_membrane_row(lexer *p, fdm_nhf *d, int i, int j, int k, int n
     // direct forcing with the body in the projection (X 15 11): a node without an open link lies inside the body, it
     // holds no pressure. Its row with the smallest fractions alone leaves its pressure open: the solver returns
     // values of any size there, which then act on the water through the closed links.
-    if(p->X15==11 && p->X10>0 && d->FBUX!=nullptr && d->thinbody==nullptr && d->MBX!=nullptr && MAX(MAX(MAX(bn,bs),MAX(bw,be)),MAX(bt,bb))<=2.0e-4)
+    // Source hull wall (NHF_SRC_WALL=5): the y links count only in 3D. (With bw = be = 1 of a 2D grid the test below never
+    // holds: the 2D runs of X 15 11 and those of the wall up to REEF3D_mv14 had such open rows, 3D runs not.)
+    const bool sw = (nhflow_srchull::wallp()&1)!=0;
+    
+    if((p->X15==11 || sw) && p->X10>0 && d->FBUX!=nullptr && d->thinbody==nullptr && d->MBX!=nullptr 
+       && (sw ? nhflow_membrane_node_open(p,d,i,j,k) : MAX(MAX(MAX(bn,bs),MAX(bw,be)),MAX(bt,bb)))<=2.0e-4)
     {
         d->M.p[n] = 1.0;
         d->M.n[n] = d->M.s[n] = d->M.w[n] = d->M.e[n] = d->M.t[n] = d->M.b[n] = 0.0;

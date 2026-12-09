@@ -27,6 +27,9 @@ namespace nhflow_srchull
 {
     std::vector<double> q;
     std::vector<double> cv1, cv2, cv3;
+    std::vector<double> wfx, wfy, fcx, fcy;
+    std::vector<double> gb;
+    std::vector<double> held;
     double x13_mx = 0.0, x13_mz = 0.0, x13_adt = 1.0, x13_dv = 0.0;
     
     bool active()
@@ -71,6 +74,25 @@ namespace nhflow_srchull
         return m;
     }
     
+    int wallp()
+    {
+        static const int w = (getenv("NHF_SRC")!=nullptr && getenv("NHF_SRC_WALL")!=nullptr && atoi(getenv("NHF_SRC_WALL"))==5)
+                             ? (getenv("NHF_SRC_WALLP")!=nullptr ? atoi(getenv("NHF_SRC_WALLP")) : 1) : 0;
+        return w;
+    }
+
+    int wallu()
+    {
+        static const int w = wallp()!=0 ? (getenv("NHF_SRC_WALLU")!=nullptr ? atoi(getenv("NHF_SRC_WALLU")) : 1) : -1;
+        return w;
+    }
+    
+    bool pheld()
+    {
+        static const bool h = getenv("NHF_SRC")!=nullptr && getenv("NHF_SRC_PHELD")!=nullptr && atoi(getenv("NHF_SRC_PHELD"))>0;
+        return h;
+    }
+
     double qv()
     {
         static const double t = getenv("NHF_SRC_QV")!=nullptr ? atof(getenv("NHF_SRC_QV")) : 0.0;
