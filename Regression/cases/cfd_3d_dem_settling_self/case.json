@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 100,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Unresolved sphere (d 15 mm, density 1120) settling in a fluid of 960 kg/m3 and 6.04e-5 m2/s (ten Cate et al. 2002, case 4, Re 32) at d/dx = 2.4: the particle's own disturbance is removed from the fluid velocity at the particle (E 36 1, regularised Oseenlet of Balachandar et al. 2019 with the width of the DEM kernel and the grid) and from the convective part of the fluid acceleration (E 22); before, the sphere settled 57 % faster than its drag law allows. 100 steps of the 1.6 s run. Check cases: Dropbox/Claude/dem_review/validation/01_settling_self_disturbance.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem"
+ ],
+ "covers": [
+  "dem_f::undisturbed, dem_f::oseen_factor (E 36)",
+  "dem_f::self_convective: the disturbance in the convective fluid acceleration (E 22)"
+ ]
+}

@@ -1,0 +1,9 @@
+{
+ "base": "nhflow_3d_irregular_rows_si_mpi4",
+ "env": {"REEF3D_WAVEGEN_LOCAL": "1"},
+ "same_as": "nhflow_3d_irregular_rows_si_mpi4",
+ "description": "nhflow_3d_irregular_rows_si_mpi4 with REEF3D_WAVEGEN_LOCAL=1: each rank its own columns; ranks: bitwise the spread (NHFLOW Wave Generation Spread patches 0002-0004)",
+ "tags": ["3d", "nhflow", "waves", "iowave", "irregular", "semi_implicit", "mpi"],
+ "covers": ["REEF3D_WAVEGEN_LOCAL with the SI stage"],
+ "architect": "Hans Bihs"
+}

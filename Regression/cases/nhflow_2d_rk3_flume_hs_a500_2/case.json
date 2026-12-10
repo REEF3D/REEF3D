@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_2d_rk3_flume_hs",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "same_as": "nhflow_2d_rk3_flume_hs",
+ "same_as_rtol": 0.0001,
+ "description": "nhflow_2d_rk3_flume_hs on the reference device in single precision (A 500 2): within 1e-4 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "hydrostatic",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): SSP-RK3 in single precision"
+ ],
+ "architect": "Hans Bihs"
+}

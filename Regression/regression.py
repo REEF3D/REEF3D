@@ -169,7 +169,7 @@ def load_case(name, _seen=None):
             if k not in ("name", "dir", "base", "control_lines", "ctrl_lines", "files_abs", "files",
                          "control_set", "ctrl_set", "control_add", "ctrl_add", "description", "covers", "same_as",
                          "same_as_rtol", "same_as_atol", "same_as_skip", "part_of", "remote", "folders_absent",
-                         "folders_present", "files_present", "no_empty_folders"):
+                         "folders_present", "files_present", "no_empty_folders", "env"):
                 c.setdefault(k, v)
     else:
         control = read_lines(os.path.join(cdir, "control.txt"))
@@ -331,6 +331,9 @@ def run_case(c, args, outroot):
         remote = (rc, os.path.abspath(rdir))
         info["remote_dir"] = os.path.relpath(rdir, rundir)
     env = dict(os.environ)
+    # "env": {"NAME": "value"} in case.json: environment variables of this case's run (not inherited by
+    # cases based on it), e.g. REEF3D_WAVEGEN_LOCAL=1 against the wave generation spread over the ranks
+    env.update({k: str(v) for k, v in c.get("env", {}).items()})
     env["REEF3D_REGRESSION_DIR"] = DUMP_DIR
     env["REEF3D_REGRESSION_EVERY"] = str(c.get("dump_every", 0))
     env.setdefault("OMP_NUM_THREADS", "1")

@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_rk2_basin_hs",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "same_as": "nhflow_3d_rk2_basin_hs",
+ "same_as_rtol": 0.0001,
+ "description": "nhflow_3d_rk2_basin_hs on the reference device in single precision (A 500 2), the arithmetic of the Metal GPU: within 1e-4 of the CPU run.",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "hydrostatic",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): single precision, eta as the deviation from still water"
+ ],
+ "architect": "Hans Bihs"
+}
