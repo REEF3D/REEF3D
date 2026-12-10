@@ -2577,6 +2577,8 @@ void control::ctrlsend()
     dd++;
     dctrl[dd] = E25;
     dd++;
+    dctrl[dd] = E37;
+    dd++;
     dctrl[dd] = E30;
     dd++;
     dctrl[dd] = E34;

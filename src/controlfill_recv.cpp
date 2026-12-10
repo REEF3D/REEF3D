@@ -2569,6 +2569,8 @@ void control::ctrlrecv()
     dd++;
     E25 = dctrl[dd];
     dd++;
+    E37 = dctrl[dd];
+    dd++;
     E30 = dctrl[dd];
     dd++;
     E34 = dctrl[dd];

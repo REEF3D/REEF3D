@@ -862,22 +862,50 @@ void dem_f::sync(lexer *p, ghostcell *pgc)
 // global quantities
 // ---------------------------------------------------------------------------------------------
 
-void dem_f::global_stats(ghostcell *pgc, double &vmax, double &rmin)
+void dem_f::global_stats(ghostcell *pgc, double &vmax, double &rmin, double &aflight)
 {
     vmax = 0.0;
     rmin = 1.0e20;
-    for(auto &B : core.bodies)
+    aflight = 0.0;
+
+    // particles with a loaded contact in the last DEM step (on this rank; a contact of a ghost solved
+    // on another rank is not seen, which only makes the step smaller)
+    vector<char> touching(core.bodies.size(),0);
+    for(const auto &C : core.contacts)
+    if(C.P(0)>0.0)
     {
+        if(C.a>=0 && C.a<int(touching.size()))
+        touching[C.a] = 1;
+        if(C.b>=0 && C.b<int(touching.size()))
+        touching[C.b] = 1;
+    }
+
+    for(size_t n=0; n<core.bodies.size(); ++n)
+    {
+        const dem_body &B = core.bodies[n];
         // travel limit per substep: moving particles only, fixed ones are caught by the speculative contacts
         if(B.ghost || !B.active || B.fixed)
         continue;
-        rmin = std::min(rmin,core.shapes[B.shape].rbound);
-        vmax = std::max(vmax, B.v.norm() + core.shapes[B.shape].rbound*B.w.norm());
+        double rb = core.shapes[B.shape].rbound;
+        rmin = std::min(rmin,rb);
+        vmax = std::max(vmax, B.v.norm() + rb*B.w.norm());
+
+        // free flight (E 37): acceleration of a particle without contact over its bounding radius
+        if(flight>0.0 && !touching[n] && rb>0.0)
+        {
+            double meff = B.m + B.madd;
+            if(meff>0.0)
+            {
+                dem_vec a = (B.F + B.m*core.gravity + B.K*(B.uf - B.v) + B.madd*B.af)/meff;
+                aflight = std::max(aflight,a.norm()/rb);
+            }
+        }
     }
-    double buf[2] = {vmax,-rmin};
-    MPI_Allreduce(MPI_IN_PLACE,buf,2,MPI_DOUBLE,MPI_MAX,pgc->mpi_comm);
+    double buf[3] = {vmax,-rmin,aflight};
+    MPI_Allreduce(MPI_IN_PLACE,buf,3,MPI_DOUBLE,MPI_MAX,pgc->mpi_comm);
     vmax = buf[0];
     rmin = -buf[1];
+    aflight = buf[2];
 }
 
 // gather the owned particles on rank 0 for output (sorted by global id)

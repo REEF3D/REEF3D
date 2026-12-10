@@ -161,7 +161,7 @@ private:
     double sync_solver(ghostcell*, int, double, bool);
     void mass_split(ghostcell*);
     void route_walls(lexer*, ghostcell*, const vector<double>&, vector<dem_contact>&);
-    void global_stats(ghostcell*, double&, double&);
+    void global_stats(ghostcell*, double&, double&, double&);
     void gather_output(ghostcell*, vector<dem_body>&);
     void run_step(lexer*, ghostcell*, const dem_core::wallfunc&);
 
@@ -272,7 +272,7 @@ private:
     vector<vector<double>> selftab;     // per shape: Re_s I_h and Re_s J_h at log-spaced Re_s (self_tables)
 
     // parameters
-    double hybrid_ratio, Ca, hs_factor, travel, kernel_cells, void_factor;
+    double hybrid_ratio, Ca, hs_factor, travel, kernel_cells, void_factor, flight;
     int fluidacc;
     int minsub, nsub;
 
