@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"nhflow_rankprof.h"
 #include"met_provider.h"
 
 void iowave::WL_relax(lexer *p, ghostcell *pgc, slice &WL, slice &depth)
@@ -101,7 +102,9 @@ void iowave::WL_relax(lexer *p, ghostcell *pgc, slice &WL, slice &depth)
             }
         }
     }
-    p->wavecalctime+=pgc->timer()-starttime;
+    const double tw = pgc->timer()-starttime;
+    p->wavecalctime+=tw;
+    nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
 }
 
 void iowave::U_relax(lexer *p, ghostcell *pgc, double *U, double *UH)
@@ -206,7 +209,9 @@ void iowave::U_relax(lexer *p, ghostcell *pgc, double *U, double *UH)
             }
         }
     }
-    p->wavecalctime+=pgc->timer()-starttime;
+    const double tw = pgc->timer()-starttime;
+    p->wavecalctime+=tw;
+    nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
 }
 
 void iowave::V_relax(lexer *p, ghostcell *pgc, double *V, double *VH)
@@ -305,7 +310,9 @@ void iowave::V_relax(lexer *p, ghostcell *pgc, double *V, double *VH)
             
         }
     }
-    p->wavecalctime+=pgc->timer()-starttime;
+    const double tw = pgc->timer()-starttime;
+    p->wavecalctime+=tw;
+    nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
 }
 
 void iowave::W_relax(lexer *p, ghostcell *pgc, double *W, double *WH)
@@ -374,7 +381,9 @@ void iowave::W_relax(lexer *p, ghostcell *pgc, double *W, double *WH)
             }
         }
     }
-    p->wavecalctime+=pgc->timer()-starttime;		
+    const double tw = pgc->timer()-starttime;
+    p->wavecalctime+=tw;
+    nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
 }
 
 void iowave::P_relax(lexer *p, ghostcell *pgc, double *P)
@@ -395,7 +404,9 @@ void iowave::P_relax(lexer *p, ghostcell *pgc, double *P)
             P[FIJK] = relax4_nb(i,j)*P[FIJK];
         }
     }	
-    p->wavecalctime+=pgc->timer()-starttime;
+    const double tw = pgc->timer()-starttime;
+    p->wavecalctime+=tw;
+    nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
 }
 
 void iowave::turb_relax_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double *F)
@@ -428,7 +439,9 @@ void iowave::turb_relax_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double *F)
         }
     }
     
-    p->wavecalctime+=pgc->timer()-starttime;
+    const double tw = pgc->timer()-starttime;
+    p->wavecalctime+=tw;
+    nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
 }
 
 // combined beach (B 99 6): low-passed state of a cell, updated once per step,

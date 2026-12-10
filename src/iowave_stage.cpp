@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"fdm_nhf.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
+#include"nhflow_rankprof.h"
 #include<cmath>
 
 //  B 95: step-size consistent relaxation zones (SFLOW and NHFLOW, B 98 2).
@@ -105,7 +106,9 @@ void iowave::wavegen_stage_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double t
     nhflow_wavegen_precalc_decomp_relax(p,d,pgc);
     }
 
-    p->wavecalctime+=pgc->timer()-starttime;
+    const double tw = pgc->timer()-starttime;
+    p->wavecalctime+=tw;
+    nhflow_rankprof::t[nhflow_rankprof::stage] += tw;
 
     p->wavetime = t;
     p->simtime = ts;

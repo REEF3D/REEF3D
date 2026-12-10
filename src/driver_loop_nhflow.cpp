@@ -50,11 +50,15 @@ Author: Hans Bihs
 #include"reefrun_ckpt.h"
 #include"reefcouple.h"
 #include"wave_lib_fnpf_couple.h"
+#include"nhflow_rankprof.h"
 
 void driver::loop_nhflow()
 {
     if(p->mpirank==0)
     cout<<"starting mainloop.NHFLOW"<<endl;
+    
+    // wave generation by rank: the main loop only (not the initialisation)
+    nhflow_rankprof::reset();
     
 //-----------MAINLOOP NHFLOW----------------------------
 	while(p->count<p->N45 && p->simtime<p->N41  && p->sedtime<p->S19)
@@ -146,6 +150,9 @@ void driver::loop_nhflow()
         if(pnhfamr!=nullptr)
         pnhfamr->print(p,d,pgc);
 
+        // the step and the wave generation of this rank, before the global maximum below
+        nhflow_rankprof::step_end(pgc->timer()-starttime,p->wavecalctime);
+        
         // Shell-Printout
         p->wavecalctime = pgc->globalmax(p->wavecalctime);
         
@@ -224,6 +231,10 @@ void driver::loop_nhflow()
     vollogout.close();
     solvlogout.close();
 	}
+
+    // the wave generation by rank (relaxation zone, B 98 2): collective
+    if(p->B90>0 && p->B98==2 && p->mpi_size>1)
+    nhflow_rankprof::report(p,pgc);
 
     preg->nhflow_final(p,d,pgc);
 

@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"nhflow_rankprof.h"
 
 void iowave::nhflow_precalc_relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
@@ -32,6 +33,9 @@ void iowave::nhflow_precalc_relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(!gen_built) genzone4_build(p,pgc);
     
     const bool zsel = zones.has_sources();
+    
+    double tp0 = pgc->timer();
+    long ncol = 0;
     
 // ETA (SLICELOOP4 order)
     if(p->B98==2)
@@ -44,12 +48,21 @@ void iowave::nhflow_precalc_relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
         select_sources(gen_src[q]);
         
         PSLICECHECK4
+        {
         eta(i,j) = wave_eta_c(p,pgc,int(q));
+        ++ncol;
+        }
     }
     
     if(zsel)
     select_sources(nullptr);
+    
+    double tp1 = pgc->timer();
+    nhflow_rankprof::t[nhflow_rankprof::theory_eta] += tp1-tp0;
+    
     pgc->gcsl_start4(p,eta,50);
+    
+    tp0 = pgc->timer();
     
 // U, V, W in one pass over the generation-zone cells (LOOP order), with the
 // three velocities of a cell from one evaluation of the phase and depth
@@ -96,5 +109,10 @@ void iowave::nhflow_precalc_relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     if(zsel)
     select_sources(nullptr);
+    
+    tp1 = pgc->timer();
+    nhflow_rankprof::t[nhflow_rankprof::theory_uvw] += tp1-tp0;
+    nhflow_rankprof::cols = ncol;
+    nhflow_rankprof::cells = count;
 }
     
