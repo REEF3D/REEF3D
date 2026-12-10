@@ -392,7 +392,7 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
         {
             const char *e=getenv("REEFMG_DEVICE_PROFILE");
             profile=(e && e[0]=='1');
-            for(int k=0;k<PS_N;++k){prof[k]=0.0; profn[k]=0;}
+            for(int k=0;k<PS_N;++k){prof[k]=0.0; profn[k]=0; prof0[k]=0.0; prof0n[k]=0;}
         }
 
         ~reefmg_device_metal() override
@@ -495,6 +495,46 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
                 snprintf(b,sizeof(b),"    %-11s %8ld launches %9.3f ms  %5.1f %%\n",ps_names[k],profn[k],1.0e3*prof[k],
                          tot>0.0? 100.0*prof[k]/tot : 0.0);
                 r+=b;
+            }
+            //  level 0 by kernel, with the memory traffic of a byte model (HANDOFF_7 step 3): bytes per
+            //  cell of level 0 that a launch must move at least, from the arrays it reads and writes
+            //  (u of the neighbours and the coarse level counted once, from the caches); GB/s = model /
+            //  GPU time. k_axpy3 streams four arrays and shows what the memory gives.
+            if(!desc.empty())
+            {
+                const double cells=double(desc[0].nx)*desc[0].ny*desc[0].nz;
+                //  per cell of the launch: k_smooth(_h) does one colour (half the cells)
+                double bpc[PS_N]={};
+                bpc[PS_SMOOTH]=0.5*(4+7*4+1+4+4);       // f, cn..cb ctc cti, act, u written, u of the other colour
+                bpc[PS_SMOOTH_H]=0.5*(4+4+6*2+1+4+4);   // f, cti, 6 couplings in half precision, act, u, u other colour
+                bpc[PS_RESTRICT]=4+4+7*4;               // f, u, the 7 coefficients
+                bpc[PS_PROLONG]=4+4+1;                  // u read and written, act
+                bpc[PS_COARSEN]=7*4+1;                  // the 7 coefficients, act
+                bpc[PS_FACTOR]=7*4+2*4;                 // the coefficients, ctc and cti written
+                bpc[PS_FACTOR_H]=7*4+6*2+4;             // the coefficients, 6 couplings and cti written
+                bpc[PS_APPLY]=7*4+4+4+4;                // the coefficients, u, f, y
+                bpc[PS_AXPY3]=4*4;                      // w read and written, a, b
+                bpc[PS_AXPY3_DOT]=5*4;                  // and h
+                bpc[PS_DOT2]=4*4;
+                bpc[PS_ZERO]=4;
+                bool head=false;
+                for(int k=0;k<PS_N;++k)
+                if(prof0n[k]>0)
+                {
+                    if(!head)
+                    {
+                        snprintf(b,sizeof(b),"    level 0 (%.2f M cells) by kernel: launches, ms per launch, bytes per cell of the model, GB/s\n",1.0e-6*cells);
+                        r+=b;
+                        head=true;
+                    }
+                    const double per=prof0[k]/prof0n[k];
+                    if(bpc[k]>0.0)
+                    snprintf(b,sizeof(b),"      %-11s %7ld %9.3f ms %6.1f B %8.1f GB/s\n",ps_names[k],prof0n[k],1.0e3*per,bpc[k],
+                             bpc[k]*cells/per*1.0e-9);
+                    else
+                    snprintf(b,sizeof(b),"      %-11s %7ld %9.3f ms\n",ps_names[k],prof0n[k],1.0e3*per);
+                    r+=b;
+                }
             }
             //  by level; the tail is counted with its first level
             for(size_t l=0;l<profl.size();++l)
@@ -775,6 +815,7 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
             prof[k]+=t;
             ++profn[k];
             if(curlev>=0 && curlev<(int)profl.size()) profl[curlev]+=t;
+            if(curlev==0){prof0[k]+=t; ++prof0n[k];}
         }
 
         metal_ctx &ctx;
@@ -789,6 +830,8 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
         bool profile=false;
         double prof[PS_N];
         long profn[PS_N];
+        double prof0[PS_N];        // level 0 by kernel
+        long prof0n[PS_N];
         std::vector<double> profl;
         int curlev=-1, proftail=-1;
     };
