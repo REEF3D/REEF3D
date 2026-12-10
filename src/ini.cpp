@@ -1511,6 +1511,12 @@ void control::ini_default()
     S133=0.0;              // double NHFLOW: upper limit of the Shields number of the bed shear stress, 0: off
     S134=0;                // int NHFLOW: the solids of the grid (DIVEMesh, A 580 0) are part of the sediment bed: 0 erodible as sediment (as before), 1 not erodible: where the bed has come down to the solid surface no bed load, no pick-up and no sand slide from the column (as SFLOW); a rigid apron or sill
     S140=51.0;             // double S 37 2: phase lead of the near-bed velocity in deg (Nielsen 2006)
+    S150=0;                // int NHFLOW sediment: seepage (sediment_seepage.cpp), beach groundwater table with infiltration under the swash and exfiltration at the seepage face; 0: off, 1: modified Shields parameter (Nielsen 1997) and the infiltration/exfiltration as a mass sink/source of the flow, 2: modified Shields parameter only
+    S151=-1.0;             // double NHFLOW S 150: hydraulic conductivity K of the bed [m/s], <=0: 0.01 (d50[mm])^2 (Hazen)
+    S152=16.0;             // double NHFLOW S 150: alpha of the modified Shields parameter (boundary layer thinning/thickening), theta' = theta (1 - alpha w/u*) (s-1)/(s-1 - beta w/K)
+    S153=0.4;              // double NHFLOW S 150: beta of the modified Shields parameter (seepage force on the grains)
+    S155=1.0;              // double NHFLOW S 150: largest vertical hydraulic gradient at the bed, |w| <= S 155 K
+    S154=-1.0e10;          // double NHFLOW S 150: elevation of the impermeable base of the aquifer [m], -1e10: the lowest initial bed level
     S141=0.0;              // double S 37 2: wave period of the phase lead [s], <=0: S 58, else the period of the wave generation
 
     // CFD: soil stress model (soil_stress.h), Biot u-p in the cells below the bed

@@ -274,6 +274,13 @@ public:
     slice4 *pl_U0 = nullptr, *pl_aU = nullptr, *pl_V0 = nullptr, *pl_aV = nullptr;
     double pl_t0 = -1.0;
     
+    // NHFLOW, S 150: seepage through the beach (sediment_seepage.cpp), Boussinesq water table H, seepage
+    // velocity w at the bed (positive upward), the modified Shields parameter of Nielsen (1997)
+    void seepage_nhflow(lexer*,fdm_nhf*,ghostcell*);
+    slice4 *gw_H = nullptr, *gw_w = nullptr, *gw_phi = nullptr, *gw_D = nullptr, *gw_Hn = nullptr;
+    double gw_t0 = -1.0, gw_tprint = -1.0e20, gw_zA = 0.0;
+    int gw_first = 1;
+    
     double starttime;
     
     int volume_token,sedcalc;

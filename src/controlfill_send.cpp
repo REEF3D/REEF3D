@@ -2990,6 +2990,18 @@ void control::ctrlsend()
     dd++;
     dctrl[dd] = S141;
     dd++;
+    ictrl[ii] = S150;
+    ii++;
+    dctrl[dd] = S151;
+    dd++;
+    dctrl[dd] = S152;
+    dd++;
+    dctrl[dd] = S153;
+    dd++;
+    dctrl[dd] = S154;
+    dd++;
+    dctrl[dd] = S155;
+    dd++;
     ictrl[ii] = S200;
     ii++;
     dctrl[dd] = S201;

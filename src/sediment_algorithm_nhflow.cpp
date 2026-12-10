@@ -87,6 +87,10 @@ void sediment_f::sediment_algorithm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc,
     pwaves->bedshear(p,pgc,s);
     }
     
+    // seepage through the beach (S 150): the modified Shields parameter, the infiltration into the bed
+    if(p->S150>0 && p->geo_curv==0)
+    seepage_nhflow(p,d,pgc);
+    
     pbedshear->taucritbed(p,d,pgc,s);
     
     // wave formulas (S 11 6-9): the depth-averaged current of the log profile through the bottom layer
