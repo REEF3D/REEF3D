@@ -93,7 +93,8 @@ Architect: Hans Bihs
 //                  partial sums of (w,w) and (w,h)
 //    rmg_df_resid, rmg_df_apply, rmg_df_supd, rmg_df_xr, rmg_df_p
 //                  the outer BiCGStab on the device in double-float (N 28):
-//                  the entries of one partial sum each, see the block below
+//                  the entries (resid, apply: the columns) of one partial sum
+//                  each, see the block below
 //
 //  And one threadgroup:
 //    rmg_tail_run  the whole V-cycle of the small coarse levels at the bottom
@@ -1161,7 +1162,7 @@ inline rmg_df rmg_df_acc(const rmg_df s, float a, float b)
     return rmg_dfv(t.h,s.l + (t.l + p.l));
 }
 
-//  the same cheap arithmetic for the rows of rmg_df_row: a + b and a b with one
+//  the same cheap arithmetic for the rows of rmg_df_cellrow: a + b and a b with one
 //  quick_two_sum each (error relative to |a| + |b|, |a b|: about 2^-46)
 inline rmg_df rmg_df_adds(const rmg_df a, const rmg_df b)
 {
@@ -1255,50 +1256,70 @@ inline rmg_ijk rmg_dfit_cell(const rmg_dfp P, const rmg_dfit it)
     return x;
 }
 
-//  entry q of the operand: double-float (isdf) or single
-inline rmg_df rmg_dfx(const device rmg_df *xd, const device float *xf, int q, int isdf)
-{
-    return (isdf!=0) ? xd[q] : rmg_dfv(xf[q],0.0f);
-}
-
 //  plane c of the column data at the column's place qc
 inline rmg_df rmg_dfc(const device float *mc, const device float *mcl, int c, int sk, int qc)
 {
     return rmg_dfv(mc[c*sk+qc],mcl[c*sk+qc]);
 }
 
-//  (A x) at the cell x (entry q), double-float.  Every row is a sum of exact products
-//  (rmg_df_term) renormalised once; a regular column's row in the difference form of
-//  mf_column, its coefficients s2, sxx from the column data with rmg_df_adds, rmg_df_muls
-inline rmg_df rmg_df_row(const rmg_dfp P, const rmg_ijk x, int q,
-                         const device rmg_df *xd, const device float *xf, int isdf,
-                         const device unsigned char *act,
-                         const device float *cp, const device float *cn,
-                         const device float *cs, const device float *cw,
-                         const device float *ce, const device float *ct,
-                         const device float *cb,
-                         const device float *lp, const device float *ln,
-                         const device float *ls, const device float *lw,
-                         const device float *le, const device float *lt,
-                         const device float *lb,
-                         const device float *mc, const device float *mcl,
-                         const device float *ml, const device float *mll)
+//  The operator kernels walk whole columns: work item t takes the columns t, t+g, ... of
+//  the plane (rmg_dfit over the first sk entries) and goes up each column, x0, xp, xm in
+//  registers and a regular column's data (RMG_MC, RMG_MCL) read once for all its layers - not
+//  once per layer, which costs about 80 bytes per cell (the 20 planes of a regular column
+//  do not stay in the cache between the layers when the grid is walked plane by plane).
+
+//  the per-column data of a regular column (act 2) for the layers k >= 1, double-float
+struct rmg_dfcol
+{
+    rmg_df mn, ms, mw, me, hxy, g, d, e, a, b;
+};
+
+inline rmg_dfcol rmg_dfcol_load(const device float *mc, const device float *mcl, int sk, int qc)
+{
+    rmg_dfcol C;
+    C.mn = rmg_dfc(mc,mcl,0,sk,qc);
+    C.ms = rmg_dfc(mc,mcl,1,sk,qc);
+    C.mw = rmg_dfc(mc,mcl,2,sk,qc);
+    C.me = rmg_dfc(mc,mcl,3,sk,qc);
+    C.hxy = rmg_dfc(mc,mcl,4,sk,qc);
+    C.g = rmg_dfc(mc,mcl,5,sk,qc);
+    C.d = rmg_dfc(mc,mcl,6,sk,qc);
+    C.e = rmg_dfc(mc,mcl,7,sk,qc);
+    C.a = rmg_dfc(mc,mcl,8,sk,qc);
+    C.b = rmg_dfc(mc,mcl,9,sk,qc);
+    return C;
+}
+
+inline rmg_dfcol rmg_dfcol_zero()
+{
+    rmg_dfcol C;
+    const rmg_df z = rmg_dfv(0.0f,0.0f);
+    C.mn = z; C.ms = z; C.mw = z; C.me = z; C.hxy = z;
+    C.g = z; C.d = z; C.e = z; C.a = z; C.b = z;
+    return C;
+}
+
+//  (A x) of the active cell q (layer k, column place qc) from its operand values, double-float:
+//  a sum of exact products (rmg_df_term) renormalised once; act 1 the stored rows and their
+//  low parts, act 2 a regular column in the difference form of mf_column (its coefficients
+//  s2, sxx, s2 A, s2 B, sxx C with rmg_df_adds, rmg_df_muls), the bed layer from planes 10..15
+inline rmg_df rmg_df_cellrow(const rmg_dfp P, int a, int k, int q, int qc,
+                             const rmg_df x0, const rmg_df xn, const rmg_df xs,
+                             const rmg_df xw, const rmg_df xe, const rmg_df xp, const rmg_df xm,
+                             const device float *cp, const device float *cn,
+                             const device float *cs, const device float *cw,
+                             const device float *ce, const device float *ct,
+                             const device float *cb,
+                             const device float *lp, const device float *ln,
+                             const device float *ls, const device float *lw,
+                             const device float *le, const device float *lt,
+                             const device float *lb,
+                             const rmg_dfcol C,
+                             const device float *mc, const device float *mcl,
+                             const device float *ml, const device float *mll)
 {
     rmg_df S = rmg_dfv(0.0f,0.0f);
-    const int a = act[q];
-    if(a==0)
-    return S;
-
-    const int o = (1-2*x.c)*P.hh;
-    const bool top = (x.k==P.nz-1), bed = (x.k==0);
-    const rmg_df x0 = rmg_dfx(xd,xf,q,isdf);
-    const rmg_df xn = rmg_dfx(xd,xf,q+P.si+o,isdf);
-    const rmg_df xs = rmg_dfx(xd,xf,q-P.si+o,isdf);
-    const rmg_df xw = rmg_dfx(xd,xf,q+o+x.b,isdf);
-    const rmg_df xe = rmg_dfx(xd,xf,q+o+x.b-1,isdf);
-    const rmg_df xp = top ? rmg_dfv(0.0f,0.0f) : rmg_dfx(xd,xf,q+P.sk,isdf);
-    const rmg_df xm = bed ? rmg_dfv(0.0f,0.0f) : rmg_dfx(xd,xf,q-P.sk,isdf);
-
+    const bool top = (k==P.nz-1), bed = (k==0);
     if(a==1)
     {
         S = rmg_df_term(S,rmg_dfv(cp[q],lp[q]),x0);
@@ -1312,10 +1333,7 @@ inline rmg_df rmg_df_row(const rmg_dfp P, const rmg_ijk x, int q,
         S = rmg_df_term(S,rmg_dfv(cb[q],lb[q]),xm);
         return rmg_df_end(S);
     }
-
-    //  a regular column (act 2), the planes of rmg_mf_row
     const int sk = P.sk;
-    const int qc = q - x.k*sk;
     if(bed)
     {
         S = rmg_df_term(S,rmg_dfc(mc,mcl,10,sk,qc),x0);
@@ -1327,21 +1345,20 @@ inline rmg_df rmg_df_row(const rmg_dfp P, const rmg_ijk x, int q,
         S = rmg_df_term(S,rmg_dfc(mc,mcl,15,sk,qc),xp);
         return rmg_df_end(S);
     }
-    const int k = x.k, nz = P.nz;
+    const int nz = P.nz;
     const rmg_df s = rmg_dfv(ml[k],mll[k]);
-    const rmg_df s2 = rmg_df_adds(rmg_dfc(mc,mcl,5,sk,qc),
-                                  rmg_df_muls(s,rmg_df_adds(rmg_dfc(mc,mcl,6,sk,qc),rmg_df_muls(s,rmg_dfc(mc,mcl,7,sk,qc)))));
-    const rmg_df sxx = rmg_df_adds(rmg_dfc(mc,mcl,8,sk,qc),rmg_df_muls(s,rmg_dfc(mc,mcl,9,sk,qc)));
+    const rmg_df s2 = rmg_df_adds(C.g,rmg_df_muls(s,rmg_df_adds(C.d,rmg_df_muls(s,C.e))));
+    const rmg_df sxx = rmg_df_adds(C.a,rmg_df_muls(s,C.b));
     const rmg_df s2A = rmg_df_muls(s2,rmg_dfv(ml[nz+k],mll[nz+k]));
     const rmg_df s2B = rmg_df_muls(s2,rmg_dfv(ml[2*nz+k],mll[2*nz+k]));
     const rmg_df sC = rmg_df_muls(sxx,rmg_dfv(ml[3*nz+k],mll[3*nz+k]));
 
     //  hxy x0 + mn xn + ms xs + mw xw + me xe
-    S = rmg_df_term(S,rmg_dfc(mc,mcl,4,sk,qc),x0);
-    S = rmg_df_term(S,rmg_dfc(mc,mcl,0,sk,qc),xn);
-    S = rmg_df_term(S,rmg_dfc(mc,mcl,1,sk,qc),xs);
-    S = rmg_df_term(S,rmg_dfc(mc,mcl,2,sk,qc),xw);
-    S = rmg_df_term(S,rmg_dfc(mc,mcl,3,sk,qc),xe);
+    S = rmg_df_term(S,C.hxy,x0);
+    S = rmg_df_term(S,C.mn,xn);
+    S = rmg_df_term(S,C.ms,xs);
+    S = rmg_df_term(S,C.mw,xw);
+    S = rmg_df_term(S,C.me,xe);
     //  + s2 (A (x0 - xp) + B (x0 - xm)) - sxx C (xp - xm); at the top xp = 0
     S = rmg_df_term(S,s2A,rmg_df_diff(x0,xp));
     S = rmg_df_term(S,s2B,rmg_df_diff(x0,xm));
@@ -1365,21 +1382,45 @@ inline void rmg_df_resid(const rmg_dfp P, unsigned t,
                          const device float *ml, const device float *mll,
                          device rmg_df *part)
 {
-    rmg_df s1 = rmg_dfv(0.0f,0.0f), s2 = rmg_dfv(0.0f,0.0f);
-    for(rmg_dfit it=rmg_dfit_start(P,int(t)); it.q<P.n; it=rmg_dfit_next(P,it))
+    const rmg_df z = rmg_dfv(0.0f,0.0f);
+    rmg_df s1 = z, s2 = z;
+    for(rmg_dfit it=rmg_dfit_start(P,int(t)); it.q<P.sk; it=rmg_dfit_next(P,it))
     {
-        const int q = it.q;
         const rmg_ijk c = rmg_dfit_cell(P,it);
         if(!c.ok)
         continue;
-        const rmg_df y = rmg_df_row(P,c,q,x,p,1,act,cp,cn,cs,cw,ce,ct,cb,lp,ln,ls,lw,le,lt,lb,mc,mcl,ml,mll);
-        const rmg_df bq = b[q];
-        const rmg_df rq = rmg_df_sub(bq,y);
-        r[q] = rq;
-        h[q] = rq.h;
-        p[q] = rq.h;
-        s1 = rmg_df_acc(s1,bq.h,bq.h);
-        s2 = rmg_df_acc(s2,rq.h,rq.h);
+        const int qc = it.q;
+        const int o = (1-2*c.c)*P.hh;
+        const int dn = P.si+o, ds = o-P.si, dw = o+c.b, de = o+c.b-1;
+        rmg_dfcol C = rmg_dfcol_zero();
+        bool have = false;
+        rmg_df xm = z, x0 = x[qc];
+        for(int k=0; k<P.nz; ++k)
+        {
+            const int q = qc + k*P.sk;
+            const rmg_df xp = (k<P.nz-1) ? x[q+P.sk] : z;
+            const int a = act[q];
+            rmg_df y = z;
+            if(a!=0)
+            {
+                if(a==2 && !have)
+                {
+                    C = rmg_dfcol_load(mc,mcl,P.sk,qc);
+                    have = true;
+                }
+                y = rmg_df_cellrow(P,a,k,q,qc,x0,x[q+dn],x[q+ds],x[q+dw],x[q+de],xp,xm,
+                                   cp,cn,cs,cw,ce,ct,cb,lp,ln,ls,lw,le,lt,lb,C,mc,mcl,ml,mll);
+            }
+            const rmg_df bq = b[q];
+            const rmg_df rq = rmg_df_sub(bq,y);
+            r[q] = rq;
+            h[q] = rq.h;
+            p[q] = rq.h;
+            s1 = rmg_df_acc(s1,bq.h,bq.h);
+            s2 = rmg_df_acc(s2,rq.h,rq.h);
+            xm = x0;
+            x0 = xp;
+        }
     }
     part[t] = s1;
     part[P.g+int(t)] = s2;
@@ -1403,21 +1444,46 @@ inline void rmg_df_apply(const rmg_dfp P, unsigned t,
                          const device float *ml, const device float *mll,
                          device rmg_df *part)
 {
-    rmg_df s1 = rmg_dfv(0.0f,0.0f), s2 = rmg_dfv(0.0f,0.0f);
-    for(rmg_dfit it=rmg_dfit_start(P,int(t)); it.q<P.n; it=rmg_dfit_next(P,it))
+    const rmg_df z = rmg_dfv(0.0f,0.0f);
+    rmg_df s1 = z, s2 = z;
+    for(rmg_dfit it=rmg_dfit_start(P,int(t)); it.q<P.sk; it=rmg_dfit_next(P,it))
     {
-        const int q = it.q;
         const rmg_ijk c = rmg_dfit_cell(P,it);
         if(!c.ok)
         continue;
-        const rmg_df v = rmg_df_row(P,c,q,s,u,0,act,cp,cn,cs,cw,ce,ct,cb,lp,ln,ls,lw,le,lt,lb,mc,mcl,ml,mll);
-        y[q] = v;
-        if(P.mode==0)
-        s1 = rmg_df_acc(s1,v.h,h[q]);
-        else
+        const int qc = it.q;
+        const int o = (1-2*c.c)*P.hh;
+        const int dn = P.si+o, ds = o-P.si, dw = o+c.b, de = o+c.b-1;
+        rmg_dfcol C = rmg_dfcol_zero();
+        bool have = false;
+        float xm = 0.0f, x0 = u[qc];
+        for(int k=0; k<P.nz; ++k)
         {
-            s1 = rmg_df_acc(s1,v.h,v.h);
-            s2 = rmg_df_acc(s2,v.h,s[q].h);
+            const int q = qc + k*P.sk;
+            const float xp = (k<P.nz-1) ? u[q+P.sk] : 0.0f;
+            const int a = act[q];
+            rmg_df v = z;
+            if(a!=0)
+            {
+                if(a==2 && !have)
+                {
+                    C = rmg_dfcol_load(mc,mcl,P.sk,qc);
+                    have = true;
+                }
+                v = rmg_df_cellrow(P,a,k,q,qc,rmg_dfv(x0,0.0f),rmg_dfv(u[q+dn],0.0f),rmg_dfv(u[q+ds],0.0f),
+                                   rmg_dfv(u[q+dw],0.0f),rmg_dfv(u[q+de],0.0f),rmg_dfv(xp,0.0f),rmg_dfv(xm,0.0f),
+                                   cp,cn,cs,cw,ce,ct,cb,lp,ln,ls,lw,le,lt,lb,C,mc,mcl,ml,mll);
+            }
+            y[q] = v;
+            if(P.mode==0)
+            s1 = rmg_df_acc(s1,v.h,h[q]);
+            else
+            {
+                s1 = rmg_df_acc(s1,v.h,v.h);
+                s2 = rmg_df_acc(s2,v.h,s[q].h);
+            }
+            xm = x0;
+            x0 = xp;
         }
     }
     part[t] = s1;
