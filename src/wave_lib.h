@@ -100,6 +100,20 @@ public:
         cache_x=x;
         cache_y=y;
     }
+    
+    // points of several ranks in one cache (iowave: the wave generation spread over the ranks): the rank
+    // of each registered point, set by the caller around wave_cache_points (nullptr: one rank). Points of
+    // different ranks never share state (the groups of wave_lib_zgroup).
+    const std::vector<int> *cache_tag = nullptr;
+    
+    // the points of the cache that share state over the steps (a group: their results depend on the
+    // values asked for the other points of the group); default: none, every point its own group
+    virtual void wave_cache_groups(std::vector<int> &g) const
+    {
+        g.resize(cache_x.size());
+        for(size_t q=0; q<g.size(); ++q)
+        g[q] = int(q);
+    }
 
     virtual double wave_eta_c(lexer *p, int q) {return wave_eta(p,cache_x[q],cache_y[q]);}
     virtual double wave_fi_c(lexer *p, int q, double z) {return wave_fi(p,cache_x[q],cache_y[q],z);}

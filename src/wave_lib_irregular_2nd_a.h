@@ -39,6 +39,7 @@ public:
     void wave_mean(lexer*, double&, double&, double&) override final;
     void ckpt_state(std::vector<double> &v) override { zg.state(v); }
     void ckpt_restore(const std::vector<double> &v, size_t &k) override { zg.restore(v,k); }
+    void wave_cache_groups(std::vector<int> &g) const override { g = zg.gq; }
     int wave_lexer_fields() const override {return 0;}
     wave_lib_irregular_2nd_a(lexer*, ghostcell*);
 	virtual ~wave_lib_irregular_2nd_a();
