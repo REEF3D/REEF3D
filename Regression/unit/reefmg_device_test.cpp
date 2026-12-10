@@ -84,6 +84,7 @@ struct config
     const struct mfdata *mf=nullptr;   // N 27: the columns of level 0 (check 7)
     bool outer=false;                  // N 28: the outer iteration on the device (check 8)
     const std::vector<double> *u0=nullptr;   // start value (default 0)
+    bool direct=false;                 // N 28: u, f by fine_vectors, the solution by fine_solution
 };
 
 // N 27: per-column data of level 0, the layout of matrix_diag::fnpf_columns
@@ -103,6 +104,7 @@ struct result
     std::string timing, profile;
     bool on_device=false;
     bool outer=false;        // N 28 in use
+    bool direct=false;       // N 28 with fine_vectors / fine_solution
     std::string status;
 };
 
@@ -154,8 +156,19 @@ static result run(const problem &pr,const config &c,int repeat=1)
     mg.coarsen();
 
     double best=1.0e30;
+    std::vector<double> dout;
     for(int r=0;r<repeat;++r)
     {
+        //  direct: L.u, f stay as garbage (NaN): the device must not read them
+        if(c.direct && mg.device_solve_ready())
+        {
+            dout.assign(Nc,0.0);
+            op.u0=c.u0;
+            op.out=&dout;
+            for(long q=0;q<Nc;++q){L.f[q]=std::nan(""); L.u[q]=std::nan("");}
+            mg.set_device_direct(true);
+        }
+        else
         for(long q=0;q<Nc;++q){L.f[q]=pr.F[q]; L.u[q]=c.u0? (*c.u0)[q] : 0.0;}
         mg.reset_timers();
         const auto t0=std::chrono::steady_clock::now();
@@ -176,7 +189,8 @@ static result run(const problem &pr,const config &c,int repeat=1)
     }
     res.seconds=best;
     res.profile=mg.device_profile();
-    res.u=L.u;
+    res.u=dout.empty()? L.u : dout;
+    res.direct=!dout.empty();
     return res;
 }
 
@@ -601,6 +615,23 @@ static void suite_df_one(const char *name,const problem &pr,const mfdata *md,boo
         const result rgw=run(pr,gw);
         const double egw=maxdiff(pr,r0.u,rgw.u);
         check(rgw.it==0 && egw<1.0e-13,fmt("Metal, start value = the solution: %g iterations, x unchanged to %.1e",rgw.it,egw));
+    }
+    //  direct (u, f from the caller per column, the fine level's u, f NaN): the same solve bit for bit
+    for(int d: {3,1})
+    {
+        if(d==1 && !metal) continue;
+        config a=dfo; a.device=d;
+        config b=a; b.direct=true;
+        std::vector<double> u0(r0.u.size(),0.0);
+        for(size_t q=0;q<u0.size();++q) u0[q]=0.5*r0.u[q];
+        a.u0=&u0; b.u0=&u0;
+        const result ra=run(pr,a), rb=run(pr,b);
+        double e=0.0;
+        for(size_t q=0;q<ra.u.size();++q) if(pr.act[q]) e=std::max(e,std::fabs(ra.u[q]-rb.u[q]));
+        check(rb.direct && rb.it==ra.it && e==0.0,
+              std::string(d==1? "Metal" : "reference")+
+              fmt(" direct (fine_vectors, fine_solution; start value half the solution): %g = %g iterations, solution bitwise (difference %.1e)",
+                  rb.it,ra.it,e));
     }
 }
 

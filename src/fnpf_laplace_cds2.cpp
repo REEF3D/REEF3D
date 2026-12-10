@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"fnpf_laplace_cds2.h"
+#include<mpi.h>
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
@@ -246,10 +247,86 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
         int nreg = 0;
         double bed[6] = {0.0,0.0,0.0,0.0,0.0,0.0};   // the row k = 0: mp, mn, ms, mw, me, mt
         
+        // the solver read no stored row of a regular column in the last solve (matrix_diag.h, norows): a
+        // regular column gets its right-hand side and its column data (the bed row k = 0 in full), not
+        // its rows. Whether the column is regular is known only after its rows; the same test on the
+        // flags first (the rows' test below must agree: the row k = 0 checks it, rows k >= 1 of such a
+        // column are the interior formula by the flags' test)
+        bool norow = false;
+        
+        if(reg && mf.norows && mf.check==0)
+        {
+        norow = true;
+        
+        for(int kk=0; kk<p->knoz && norow; ++kk)
+        {
+            k = kk;
+            const int q = c0 + kk;
+            
+            if(p->flag4[IJK]<=0 || flag7[q]<=0 || body.body(q))
+            norow = false;
+            
+            else
+            if(kk>0)
+            {
+            const bool sdry = (flag7[q-sI]<0 || wS==0);
+            const bool ndry = (flag7[q+sI]<0 || wN==0);
+            const bool top = (kk==p->knoz-1);
+            const bool fs = (flag7[q+2]<0 && flag7[q+1]>0);
+            
+            if(flag7[q-1]<0 || sdry || ndry || flag7[q-sJ]<0 || flag7[q+sJ]<0 || fs!=top)
+            norow = false;
+            }
+        }
+        }
+        
         KLOOP
         if(p->flag4[IJK]>0)
         {
             const int q = c0 + k;
+            
+            // a regular column without its rows (norow), k >= 1: the right-hand side only, by the same
+            // expressions as the full row below - such a row has no wall, bed, inflow or body term, its
+            // neighbours are wet (oN = sI, ...), the free surface is above its top row and only there
+            if(norow && k>0)
+            {
+            double sx,sy;
+            
+            if(sigx!=nullptr)
+            {
+            sx  = sigx[q];
+            sy  = sigy[q];
+            }
+            else
+            {
+            const double s = p->ZN[KP];
+            sx  = col.sx(s);
+            sy  = col.sy(s);
+            }
+            const double dzc = p->DZN[KP]+p->DZN[KM1];
+            
+            double rv = 2.0*sx*(f[q+sI+1] - f[q-sI+1] - f[q+sI-1] + f[q-sI-1])/(dxc*dzc)
+                      + 2.0*sy*(f[q+sJ+1] - f[q-sJ+1] - f[q+sJ-1] + f[q-sJ-1])/(dyc*dzc)*ydir;
+            double sbm_row = 0.0;
+            
+            // FSFBC
+            if(k==p->knoz-1)
+            {
+            const double sxx = (sigx!=nullptr) ? sigxx[q] : col.sxx(p->ZN[KP],sx,sy);
+            const double s2  = sx*sx + sy*sy + sz*sz;
+            const double mt = -(s2/(p->DZP[KM1]*p->DZN[KP])  + sxx/dzc);
+            rv -= mt*f[q+2];
+            sbm_row = mt*fm;
+            }
+            
+            sb  += rv*rv;
+            sbm += (rv+sbm_row)*(rv+sbm_row);
+            
+            ++nreg;
+            rhs[n] = rv;
+            ++n;
+            continue;
+            }
             
             if(wP==1 && flag7[q]>0 && !body.body(q))
             {
@@ -483,6 +560,8 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
             reg = false;
             }
             
+            if(!norow)
+            {
             Mp[n] = mp;
             Mn[n] = mn;
             Ms[n] = ms;
@@ -490,6 +569,7 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
             Me[n] = me;
             Mt[n] = mt;
             Mb[n] = mb;
+            }
             rhs[n] = rv;
             
             if(reg && k==0)
@@ -558,6 +638,13 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
         
         reg = reg && nreg==p->knoz;
         mf.reg[ic] = reg ? 1 : 0;
+        
+        // the flags' test and the rows' test must agree (no row of a column left out that the solver reads)
+        if(norow && !reg)
+        {
+        cout<<"fnpf_laplace_cds2 (N 27): column "<<i<<" "<<j<<" regular by its flags, not by its rows"<<endl;
+        MPI_Abort(MPI_COMM_WORLD,1);
+        }
         
         if(reg)
         {

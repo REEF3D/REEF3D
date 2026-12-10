@@ -81,6 +81,10 @@ public:
         std::vector<char> reg;                  // 1: a regular column
         std::vector<double> lay;                // s_k, A_k, B_k, C_k: four arrays of nz
         int check = 0;                          // N 27 2: compare with the rows in every solve
+        //  set by the solver after a solve (reefmg, N 27 with the device in mode 2): the stored rows of the
+        //  regular columns were read by nobody; the next assembly leaves them out (rows k = 0 .. nz-1;
+        //  the bed row goes into col as before)
+        bool norows = false;
     };
     fnpf_columns mf;
 };

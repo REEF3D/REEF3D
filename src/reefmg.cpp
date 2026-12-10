@@ -624,6 +624,15 @@ void reefmg::start_solver8(lexer *p, ghostcell *pgc, double *f, vec &rhs,
 
     p->final_res=relres;
 
+    //  N 28 direct: the solution is in f already (fine_solution)
+    if(direct)
+    {
+        if(vecnan) p->solver_error=1;
+        vecnan=false;
+        direct=false;
+        mg.set_device_direct(false);
+    }
+    else
     fillbackvec8(p,f);
 
     //  N 27: the columns are those of this assembly only
@@ -695,6 +704,14 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
     if(mfuse && mg.device_columns())
     mg.set_fine_columns(M.mf.col.data(),M.mf.reg.data(),M.mf.lay.data());
 
+    //  N 28: the device solve takes u and f straight from f and the right-hand side (fine_vectors) and
+    //  gives the solution back into f (fine_solution): the fine level's u and f are not filled
+    pcur=p;
+    fcur=f;
+    rcur=rhs.V.data();
+    direct = fp32 && !mixed && mg.device_solve_ready();
+    mg.set_device_direct(direct);
+
     //  First call: zero everything once (this also leaves the halo of the
     //  coefficients, f and act at zero for good - nothing else writes it) and
     //  number the rows. CVAL4 depends on flag4 only, which is fixed.
@@ -730,6 +747,7 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
         fill_ini=true;
     }
     else
+    if(!direct)
     {
         //  the solve leaves neighbour values in the halo of u; the original
         //  per-solve fill reset it to zero, so do the same for the halo only
@@ -825,13 +843,17 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
                     if(rtopo) rowmap[q]=r;
                 }
 
+                L.act[q]=1;
+
+                if(!direct)
+                {
                 const double fv=R[r], uv=f[fc+kk];
                 L.f[q]=fv;
                 L.u[q]=uv;
-                L.act[q]=1;
 
                 if(uv!=uv || fv!=fv)
                 err=1;
+                }
             }
             else
             {
@@ -850,8 +872,11 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
                     L.n[q]=L.s[q]=L.w[q]=L.e[q]=L.t[q]=L.b[q]=0.0;
                 }
 
+                if(!direct)
+                {
                 L.f[q]=0.0;
                 L.u[q]=0.0;
+                }
                 L.act[q]=0;
             }
         }
@@ -859,6 +884,9 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
 
     if(err)
     p->solver_error=1;
+
+    //  the next assembly may leave out the rows of the regular columns (fnpf_laplace_cds2, matrix_diag.h)
+    M.mf.norows = mfskip && M.mf.check==0;
 
     //  A 310 5: the in-column couplings xcol (row k to k-3, k-4, ... of the higher-order free-surface stencils)
     //  lumped into the k-1 coupling of the V-cycle operator: the line solve stays tridiagonal, and the row sums
@@ -1054,6 +1082,43 @@ bool reefmg::fine_column(const sc_level &L,int i,int j,double *const c[7]) const
         c[4][kk]=M.e[r]; c[5][kk]=M.t[r]; c[6][kk]=M.b[r];
     }
     return true;
+}
+
+//  N 28 direct (fill_matrix8): u and b of column (i,j) straight from f and the right-hand side, as
+//  fill_matrix8 would copy them (zero where the cell is not a row); a NaN sets solver_error after the solve
+void reefmg::fine_vectors(const sc_level &L,int i,int j,double *u,double *b) const
+{
+    const lexer *p=pcur;
+    //  FIJK, IJK, IJ at k = 0 (i, j: the local indices of ILOOP, JLOOP and of the fine level)
+    const long fc=(long)(i-p->imin)*p->jmax*p->kmaxF + (long)(j-p->jmin)*p->kmaxF - p->kmin;
+    const long cc=(long)(i-p->imin)*p->jmax*p->kmax + (long)(j-p->jmin)*p->kmax - p->kmin;
+    const int w=p->wet[(i-p->imin)*p->jmax + (j-p->jmin)];
+    const int *const flag7=p->flag7;
+    bool nan=false;
+    for(int kk=0;kk<L.nz;++kk)
+    {
+        if(flag7[fc+kk]>0 && w>0)
+        {
+            const double uv=fcur[fc+kk], fv=rcur[CVAL4[cc+kk]];
+            u[kk]=uv;
+            b[kk]=fv;
+            if(uv!=uv || fv!=fv) nan=true;
+        }
+        else
+        u[kk]=b[kk]=0.0;
+    }
+    if(nan) vecnan=true;
+}
+
+void reefmg::fine_solution(const sc_level &L,int i,int j,const double *u)
+{
+    const lexer *p=pcur;
+    const long fc=(long)(i-p->imin)*p->jmax*p->kmaxF + (long)(j-p->jmin)*p->kmaxF - p->kmin;
+    const int w=p->wet[(i-p->imin)*p->jmax + (j-p->jmin)];
+    const int *const flag7=p->flag7;
+    for(int kk=0;kk<L.nz;++kk)
+    if(flag7[fc+kk]>0 && w>0)
+    fcur[fc+kk]=u[kk];
 }
 
 //  N 27 2: y = A x for a random x, matrix-free in the regular columns and from the stored rows; the largest

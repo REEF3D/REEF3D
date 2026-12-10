@@ -115,6 +115,27 @@ inline problem make_problem(int nx,int ny,int nz,bool perx,bool holes)
 struct test_op : public sc_operator
 {
     const problem *pr;
+    //  N 28 direct (reefmg_core::set_device_direct): u0 and pr.F per column, the solution into out
+    const std::vector<double> *u0=nullptr;
+    std::vector<double> *out=nullptr;
+    void fine_vectors(const sc_level &L,int i,int j,double *u,double *b) const override
+    {
+        for(int k=0;k<L.nz;++k)
+        {
+            const long q=L.idx(i,j,k);
+            const bool a=pr->act[q]!=0;
+            u[k]=(a && u0)? (*u0)[q] : 0.0;
+            b[k]=a? pr->F[q] : 0.0;
+        }
+    }
+    void fine_solution(const sc_level &L,int i,int j,const double *u) override
+    {
+        for(int k=0;k<L.nz;++k)
+        {
+            const long q=L.idx(i,j,k);
+            if(pr->act[q]) (*out)[q]=u[k];
+        }
+    }
     void fine_apply(const sc_level &L,const double *x,double *y) override
     {
         const problem &p=*pr;

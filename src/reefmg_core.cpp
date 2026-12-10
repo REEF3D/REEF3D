@@ -2806,11 +2806,17 @@ int reefmg_core::device_solve(double tol,int maxiter,double &relres,int pre,int 
     fine_activity();
     const long N=F.size();
     const int nz=F.nz;
+    //  direct (set_device_direct): u and f come from the caller per column (fine_vectors), the
+    //  solution goes back the same way (fine_solution); the fine level's u and f are not used
+    const bool direct=devdirect;
+    if(!direct)
     for(long q=0;q<N;++q) if(F.act[q]==0){F.u[q]=0.0; F.f[q]=0.0;}
 
     const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry,devmf,devdf());
     const long si=lay.si, sk=lay.sk;
     int off[JB];
+    std::vector<double> cu, cb;     // direct: the u and b of a strip of columns, JB x nz
+    if(direct){cu.resize((size_t)JB*nz); cb.resize((size_t)JB*nz);}
 
     float *gx=window_array(RMG_DX), *gb=window_array(RMG_DB);
     for(int i=0;i<F.nx;++i)
@@ -2819,13 +2825,22 @@ int reefmg_core::device_solve(double tol,int maxiter,double &relres,int pre,int 
         const int j1=std::min(F.ny,j0+JB);
         const long c0=F.idx(i,0,0);
         row_offsets(devox+i,devoy,j0,j1,lay.hh,off);
+        //  the strip's columns: from the caller, or from the fine level (consecutive in k)
+        //  (column j at (j-j0) nz in both)
+        const double *su=&F.u[c0+(long)j0*nz], *sb=&F.f[c0+(long)j0*nz];
+        if(direct)
+        {
+            for(int j=j0;j<j1;++j)
+            fineop->fine_vectors(F,i,j,&cu[(size_t)(j-j0)*nz],&cb[(size_t)(j-j0)*nz]);
+            su=cu.data(); sb=cb.data();
+        }
         for(int k=0;k<nz;++k)
         {
             const long qr=k*sk+(devox+i+1)*si;
             for(int j=j0;j<j1;++j)
             {
                 const long q=2*(qr+off[j-j0]);
-                const double u=F.u[c0+(long)j*nz+k], f=F.f[c0+(long)j*nz+k];
+                const double u=su[(long)(j-j0)*nz+k], f=sb[(long)(j-j0)*nz+k];
                 const float uh=float(u), fh=float(f);
                 gx[q]=uh; gx[q+1]=float(u-(double)uh);
                 gb[q]=fh; gb[q+1]=float(f-(double)fh);
@@ -2869,7 +2884,17 @@ int reefmg_core::device_solve(double tol,int maxiter,double &relres,int pre,int 
 
     //  b = 0: x = 0, as solve()
     if(res[2]==0.0)
-    std::fill(F.u.begin(),F.u.end(),0.0);
+    {
+        if(direct)
+        {
+            std::fill(cu.begin(),cu.end(),0.0);
+            for(int i=0;i<F.nx;++i)
+            for(int j=0;j<F.ny;++j)
+            if(F.colact[(long)i*F.ny+j]) fineop->fine_solution(F,i,j,cu.data());
+        }
+        else
+        std::fill(F.u.begin(),F.u.end(),0.0);
+    }
     else
     for(int i=0;i<F.nx;++i)
     for(int j0=0;j0<F.ny;j0+=JB)
@@ -2880,15 +2905,19 @@ int reefmg_core::device_solve(double tol,int maxiter,double &relres,int pre,int 
         if(na==0) continue;
         const long c0=F.idx(i,0,0);
         row_offsets(devox+i,devoy,j0,j1,lay.hh,off);
+        double *du=direct? cu.data() : &F.u[c0+(long)j0*nz];
         for(int k=0;k<nz;++k)
         {
             const long qr=k*sk+(devox+i+1)*si;
             for(int j=j0;j<j1;++j)
             {
                 const long q=2*(qr+off[j-j0]);
-                F.u[c0+(long)j*nz+k]=(double)gx[q]+(double)gx[q+1];
+                du[(long)(j-j0)*nz+k]=(double)gx[q]+(double)gx[q+1];
             }
         }
+        if(direct)
+        for(int j=j0;j<j1;++j)
+        if(F.colact[(long)i*F.ny+j]) fineop->fine_solution(F,i,j,&cu[(size_t)(j-j0)*nz]);
     }
     const double t5=wtime();
 

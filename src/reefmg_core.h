@@ -100,6 +100,18 @@ public:
         (void)L; (void)i; (void)j; (void)c;
         return false;
     }
+
+    //  N 28 without the copies of the fine level (reefmg_core::set_device_direct): the start value
+    //  u and the right-hand side b of the fine column (i,j), k < nz, straight from the caller's
+    //  arrays (zero at the inactive cells), and the solution u back into them (the active cells)
+    virtual void fine_vectors(const sc_level &L,int i,int j,double *u,double *b) const
+    {
+        (void)L; (void)i; (void)j; (void)u; (void)b;
+    }
+    virtual void fine_solution(const sc_level &L,int i,int j,const double *u)
+    {
+        (void)L; (void)i; (void)j; (void)u;
+    }
 };
 
 class reefmg_core
@@ -348,6 +360,14 @@ public:
     //  the CPU ranks.  Must be called before setup().
     void set_device_outer(bool on){devouter=on;}
     bool device_outer() const {return devmode && devdf();}
+    //  N 28: the caller has not filled the fine level's u and f for this solve; device_solve() takes the
+    //  start value and the right-hand side from sc_operator::fine_vectors and gives the solution back by
+    //  fine_solution (the fine level's u is then not the solution).  For one solve; only where
+    //  device_outer() holds and the host operator is 7-point.
+    void set_device_direct(bool on){devdirect=on;}
+    //  solve() would run on the device (N 28) for a 7-point host operator: for the caller's choice of
+    //  set_device_direct before the solve
+    bool device_solve_ready() const {return devmode && devdf() && !dfbad && pcbits==32 && fineop!=nullptr;}
     void set_fine_columns(const double *col,const char *reg,const double *lay){mfcol=col; mfreg=reg; mflay=lay;}
     bool device_columns() const {return devmf && devmode;}
     //  1: the regular columns are smoothed from their data, their rows still uploaded; 2 (the default):
@@ -449,6 +469,7 @@ private:
     int devprec;             // see set_device_precision()
     bool devmf;              // see set_device_columns()
     bool devouter=false;     // see set_device_outer()
+    bool devdirect=false;    // see set_device_direct()
     bool devdf() const {return devouter && !devkry;}
     bool devnorows=false;    // device_upload: the rows of the regular columns were not written (no low parts either)
     long devoit=0;           // outer iterations on the device since reset_timers()

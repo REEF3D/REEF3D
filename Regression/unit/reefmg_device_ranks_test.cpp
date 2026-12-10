@@ -91,7 +91,8 @@ namespace
 
     // solve the global problem g on an npx x npy decomposition; blocks as
     // DIVEMesh cuts them: the first (n % np) blocks one cell wider
-    block_result solve(const problem &g,int npx,int npy,int device,int mode,int maxiter,double tol,bool outer=false)
+    block_result solve(const problem &g,int npx,int npy,int device,int mode,int maxiter,double tol,bool outer=false,
+                       bool direct=false)
     {
         std::vector<int> bx(npx),by(npy),ox(npx+1,0),oy(npy+1,0);
         for(int c=0;c<npx;++c){bx[c]=g.nx/npx+(c<g.nx%npx?1:0); ox[c+1]=ox[c]+bx[c];}
@@ -127,6 +128,15 @@ namespace
                 L.act[q]=p.act[q]; L.f[q]=p.F[q]; L.u[q]=0.0;
             }
             mg.coarsen();
+            //  N 28 direct: u and f by fine_vectors, the fine level's NaN; the solution by fine_solution
+            std::vector<double> dout;
+            if(direct && mg.device_solve_ready())
+            {
+                dout.assign(L.size(),0.0);
+                op.out=&dout;
+                for(long q=0;q<L.size();++q){L.f[q]=std::nan(""); L.u[q]=std::nan("");}
+                mg.set_device_direct(true);
+            }
             double rr=0.0;
             int it=0;
             if(maxiter<0)      // -n: n host-driven vcycle(0) from u = 0 (REEFAMR level 0, reefmg2D)
@@ -138,7 +148,7 @@ namespace
             for(int i=0;i<p.nx;++i)
             for(int j=0;j<p.ny;++j)
             for(int k=0;k<p.nz;++k)
-            out.u[gidx(g,ox[cx]+i,oy[cy]+j,k)]=L.u[L.idx(i,j,k)];
+            out.u[gidx(g,ox[cx]+i,oy[cy]+j,k)]=dout.empty()? L.u[L.idx(i,j,k)] : dout[L.idx(i,j,k)];
             out.it=it; out.relres=rr;
             all_dev=all_dev && mg.on_device() && (!outer || mg.device_outer());
             if(rank==0) out.status=mg.device_status();
@@ -243,6 +253,11 @@ int main()
                 check(s.on_device && s.it==one.it && e==0.0,
                       sfmt("%s N 28 %d x %d: %d iterations = one rank, solution = one rank bitwise (difference %.1e)",
                            dn,d.npx,d.npy,s.it,e));
+                const block_result sd=solve(g,d.npx,d.npy,device,1,200,1.0e-10,true,true);
+                const double ed=maxrel(g,one.u,sd.u);
+                check(sd.on_device && sd.it==one.it && ed==0.0,
+                      sfmt("%s N 28 direct %d x %d: %d iterations, solution = one rank bitwise (difference %.1e)",
+                           dn,d.npx,d.npy,sd.it,ed));
             }
         }
     }
