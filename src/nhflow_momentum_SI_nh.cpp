@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 // ---------------------------------------------------------------------------
@@ -557,9 +557,15 @@ void nhflow_momentum_SI::nh_residual(lexer *p, fdm_nhf *d, ghostcell *pgc, const
 {
     // F(x): the mass rows (eta_update) and the constraint rows of the step with x = (eta, phi_0 .. phi_{K-1}) per column;
     // rows false: only the state of x (etaI, PHI, the face terms and discharges), for the solution
-    const double dt = p->dt;
+    nh_load(p,pgc,x);
+    nh_eval(p,d,pgc,x,y,zero,rows);
+}
+
+void nhflow_momentum_SI::nh_load(lexer *p, ghostcell *pgc, const std::vector<double> &x)
+{
+    // x into etaI and PHI of the columns of the grid (SLICELOOP4 order), their ghost cells; on a multi-block grid the
+    // cells around the block are filled from the cells they stand for after this (nhflow_amr::si_nh_solve)
     const int K = p->knoz, B = K+1;
-    const bool yd = (p->j_dir==1);
 
     int n=0;
     SLICELOOP4
@@ -573,6 +579,14 @@ void nhflow_momentum_SI::nh_residual(lexer *p, fdm_nhf *d, ghostcell *pgc, const
 
     exchange4(p,pgc,etaI);
     pexchC(p,pgc,PHI);
+}
+
+void nhflow_momentum_SI::nh_eval(lexer *p, fdm_nhf *d, ghostcell *pgc, const std::vector<double> &x, std::vector<double> &y, bool zero, bool rows)
+{
+    // F(x) with etaI and PHI of nh_load
+    const double dt = p->dt;
+    const int K = p->knoz, B = K+1;
+    const bool yd = (p->j_dir==1);
 
     // x = 0: phi = 0, the phi faces zero (nh_faces gives 0 on every face, and so the exchange)
     if(zero)
@@ -596,7 +610,7 @@ void nhflow_momentum_SI::nh_residual(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     if(!rows)
     return;
 
-    n=0;
+    int n=0;
     SLICELOOP4
     {
     // mass row: as eta_update, without the clipping at WL = 0
@@ -1981,6 +1995,169 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
         for(int t=0; t<B; ++t)
         xr[(size_t)B*n+t] = x[q+t];
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// the coupled system on the level-0 grids of a multi-block grid (nhflow_amr::si_nh_solve): the parts of nh_solve and
+// nh_solve_mg that act on one grid
+// ---------------------------------------------------------------------------------------------------------------------
+
+// the start of the solve of the step (as nh_solve): the column data, the explicit corrections, all columns wet
+void nhflow_momentum_SI::nh_mb_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    nh_prepare(p,d,pgc);
+    nh_fixed = true;
+
+    if(ho)
+    ho_phi_corr(p,d,pgc);
+
+    if(nhco && hoT!=1)
+    nh_curv_phi_corr(p,d,pgc);
+
+    nPw.assign((size_t)p->imax*p->jmax,1.0);
+    nh_wdpass = false;
+    nh_warm = false;
+}
+
+// the multigrid of the grid (nhmg) from the face derivatives, rows in metres as nh_solve_mg. rows (per box column):
+// 1 an own column, 2 a column of the overlap (around a block, in the ring of the native grid: the rows the grid
+// assembles there from the filled cells, for the preconditioner), 0 an identity row (solid columns, the rest). The
+// product of nhflow_amr::si_nh_solve takes the own rows of nhmg; the values of the other columns enter them through the
+// coupling blocks (filled before the product). sub (a block): the preconditioner on the rectangle (i0, j0, nx, ny) of
+// its own and overlap columns (nhmgs), the columns outside it zero in the cycle
+void nhflow_momentum_SI::nh_mb_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc, MPI_Comm comm, const int nbr[4], const std::vector<char> &own,
+                                        const int *sub)
+{
+    const int K = p->knoz, B = K+1;
+    const int nx = p->knox, ny = p->knoy;
+    const bool yd = (p->j_dir==1);
+    const int nd = yd ? 5 : 3;
+    const std::vector<char> mk = nh_mask(B,yd);
+
+    if(!nhmg)
+    {
+    nhmg = std::make_shared<nhflow_si_nhmg>();
+    nhmg->setup(comm,B,nx,ny,nbr,&mk);
+    }
+
+    // the preconditioner of a block on the rectangle of its own and overlap columns, not on its box: the cells around
+    // it beyond the overlap as identity rows in the box would enter the 2 x 2 aggregates of the coarse levels with the
+    // own rows (rows in metres, about 1e-6 of the identity)
+    if(sub!=nullptr && (!nhmgs || nhmgs_box[0]!=sub[0] || nhmgs_box[1]!=sub[1] || nhmgs_box[2]!=sub[2] || nhmgs_box[3]!=sub[3]))
+    {
+    const int nb0[4] = {-2,-2,-2,-2};
+    nhmgs = std::make_shared<nhflow_si_nhmg>();
+    nhmgs->setup(MPI_COMM_SELF,B,sub[2],sub[3],nb0,&mk);
+    for(int q=0; q<4; ++q)
+    nhmgs_box[q] = sub[q];
+    }
+
+    if(sub==nullptr)
+    nhmgs.reset();
+
+    nhflow_si_nhmg &M = *nhmg;
+    M.zero();
+
+    if(nhmgs)
+    nhmgs->zero();
+
+    const double rs = 0.5*p->dt*p->dt;
+
+    nh_dfaces(p,d,pgc);
+    nh_assemble_col(p,[&](int ii, int jj, const double *A)
+    {
+        if(!own[(size_t)ii*ny + jj])
+        return;
+
+        const int qq = (ii-p->imin)*p->jmax + (jj-p->jmin);
+        M.set_column(ii,jj,nd,A,1,nAct[qq] ? rs : 1.0);
+
+        if(nhmgs && ii>=sub[0] && ii<sub[0]+sub[2] && jj>=sub[1] && jj<sub[1]+sub[3])
+        nhmgs->set_column(ii-sub[0],jj-sub[1],nd,A,1,nAct[qq] ? rs : 1.0);
+    });
+
+    for(int ii=0; ii<nx; ++ii)
+    for(int jj=0; jj<ny; ++jj)
+    if(!own[(size_t)ii*ny + jj])
+    {
+        for(int r=0; r<B; ++r)
+        M.set(ii,jj,0,r,r,1.0);
+
+        if(nhmgs && ii>=sub[0] && ii<sub[0]+sub[2] && jj>=sub[1] && jj<sub[1]+sub[3])
+        for(int r=0; r<B; ++r)
+        nhmgs->set(ii-sub[0],jj-sub[1],0,r,r,1.0);
+    }
+
+    if(nhmgs)
+    {
+    M.pattern();
+    nhmgs->finalize(true);
+    }
+
+    else
+    M.finalize(true);
+}
+
+// the initial guess on the own columns of the box vector xb (as nh_solve_mg): eta^n and phi of the step before, both
+// extrapolated in time; the levels of this step for the guess of the next one
+void nhflow_momentum_SI::nh_mb_guess(lexer *p, std::vector<double> &xb, const std::vector<char> &own)
+{
+    const int K = p->knoz, B = K+1;
+    const int ny = p->knoy;
+    const bool hist = nEtaP.size()==(size_t)p->imax*p->jmax;
+    const double r = p->dt/MAX(p->dt_old,1.0e-20);
+
+    SLICELOOP4
+    if(own[(size_t)i*ny + j])
+    {
+    const size_t q = ((size_t)i*ny + j)*B;
+    xb[q] = eta0(i,j);
+        for(k=0;k<K;++k)
+        xb[q+1+k] = nAct[IJ] ? PHI[PIJK] : 0.0;
+
+        if(hist)
+        {
+        xb[q] += r*(eta0(i,j) - nEtaP[IJ]);
+            for(k=0;k<K;++k)
+            if(nAct[IJ])
+            xb[q+1+k] += r*(PHI[PIJK] - nPhiP[IJK]);
+        }
+    }
+
+    const int NC = p->imax*p->jmax*(p->kmax+2);
+    nEtaP.resize((size_t)p->imax*p->jmax);
+    nPhiP.resize(NC);
+    SLICELOOP4
+    {
+    nEtaP[IJ] = eta0(i,j);
+        for(k=0;k<K;++k)
+        nPhiP[IJK] = PHI[PIJK];
+    }
+}
+
+// the end of the solve (as nh_solve, after the state of the solution, nh_eval with rows false): the face discharges
+// set, the pressure for the output
+void nhflow_momentum_SI::nh_mb_end(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    const int K = p->knoz;
+
+    faces_set = true;
+    for(const bc_face &f : bcf)
+    if(f.type==bc_riemann || f.type==bc_flather)
+    faces_set = false;
+
+    faces_set = pgc->globalimin(faces_set ? 1 : 0)==1;
+
+    FLOOP
+    d->P[FIJK] = 0.0;
+
+    SLICELOOP4
+    for(k=0;k<K;++k)
+    d->P[FIJK] = p->W1*PHI[PIJK];
+
+    pgc->start7P(p,d->P,540);
+
+    nh_fixed = false;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

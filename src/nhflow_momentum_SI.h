@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #ifndef NHFLOW_MOMENTUM_SI_H_
@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include<fstream>
 #include<functional>
 #include<memory>
+#include<mpi.h>
 
 class si_eta2D;
 struct sflow_si_nh_lu;
@@ -491,6 +492,15 @@ private:
     std::vector<double> nsx, nsF0, nsy, nmb, nmx, nmw, nmv;     // work vectors of nh_solve and nh_solve_mg (kept)
     // zero: x = 0 (F(0); no phi faces)
     void nh_residual(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&, bool zero=false, bool rows=true);
+    void nh_load(lexer*, ghostcell*, const std::vector<double>&);       // nh_residual in two parts: x into etaI, PHI
+    void nh_eval(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&, bool zero, bool rows);
+    // the coupled system on the level-0 grids of a multi-block grid (nhflow_amr::si_nh_solve, nhflow_amr_si_nh.cpp)
+    void nh_mb_begin(lexer*, fdm_nhf*, ghostcell*);
+    void nh_mb_assemble(lexer*, fdm_nhf*, ghostcell*, MPI_Comm, const int nbr[4], const std::vector<char> &own, const int *sub=nullptr);
+    std::shared_ptr<nhflow_si_nhmg> nhmgs;      // the preconditioner on the own rectangle of a block (nh_mb_assemble)
+    int nhmgs_box[4] = {0,0,0,0};
+    void nh_mb_guess(lexer*, std::vector<double> &xb, const std::vector<char> &own);
+    void nh_mb_end(lexer*, fdm_nhf*, ghostcell*);
     void nh_solve(lexer*, fdm_nhf*, ghostcell*);
     void nh_solve_mg(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&);
     void nh_cell(lexer*, fdm_nhf*, ghostcell*);

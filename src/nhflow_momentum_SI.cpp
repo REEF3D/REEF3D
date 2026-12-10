@@ -538,9 +538,10 @@ void nhflow_momentum_SI::check(lexer *p)
     //   P12b (4 km x 10 m) the fronts of the hydrostatic run
     if(p->A520!=0)
     {
-        // (one curvilinear grid, G 50 2: nhflow_momentum_SI_nhcurv.cpp)
-        if(p->geo_mb>0 || p->G1>0)
-        msg("the non-hydrostatic pressure (A 520 > 0) on multi-block or refined grids is");
+        // (one curvilinear grid, G 50 2: nhflow_momentum_SI_nhcurv.cpp; the level-0 grids of a multi-block grid, G 50 1:
+        // nhflow_amr::si_nh_solve)
+        if(p->G1>0)
+        msg("the non-hydrostatic pressure (A 520 > 0) on refined grids (G 1) is");
 
         if(elm_mode(p)>0)
         msg("the non-hydrostatic pressure (A 520 > 0) with the semi-Lagrangian advection (A 549 1) is");
