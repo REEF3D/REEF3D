@@ -1439,6 +1439,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
     struct ns_range {nsuint loc, len;};// NSRange
 
     const nsuint MTL_STORAGE_SHARED=0;     // MTLResourceStorageModeShared
+    const long   MTL_CB_STATUS_COMPLETED=4;    // MTLCommandBufferStatusCompleted
     const long   MTL_CB_STATUS_ERROR=5;    // MTLCommandBufferStatusError
 
     struct objc_rt
@@ -1683,6 +1684,16 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
             if(!done.empty())
             {
                 pool p;
+
+                // the host polls the status of the last command buffer before it waits (REEF3D_SFLOW_DEVICE_SPIN,
+                // default 1; 0: it sleeps in waitUntilCompleted). Sleeping made the steps slower on the M3 Max (the
+                // ship case, explicit step: 7.2 -> 6.8 ms per step with polling): the host wakes up late, and an
+                // idle host runs its next work and the GPU slower
+                if(spin)
+                while(msg<long>(done.back(),SFL_SEL("status"))<MTL_CB_STATUS_COMPLETED)
+                {
+                }
+
                 msg<void>(done.back(),SFL_SEL("waitUntilCompleted"));
 
                 for(obj c : done)
@@ -1714,6 +1725,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         std::vector<obj> done;      //  committed command buffers not waited for yet (flush)
         obj ps[SIK_N]={};
         bool good=false, fast=false, failed=false;
+        const bool spin=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_SPIN"); return e==nullptr || atoi(e)>0;}();
         std::string err, fail;
         double gpu=0.0;
     };
