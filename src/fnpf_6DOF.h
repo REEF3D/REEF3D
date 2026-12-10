@@ -171,6 +171,7 @@ private:
     void close_pockets(fnpf_6DOF_grid&, double *FBF);
     void body_velocities(fnpf_6DOF_grid&, ghostcell*);
     void ini(lexer*, fdm_fnpf*, ghostcell*);
+    void sigma_aspect(lexer*, fdm_fnpf*, ghostcell*);   // top sigma layer against the finest cell at the bodies, X 47 auto
     void forces(lexer*, fdm_fnpf*, ghostcell*, solver*, fnpf_fsf*, slice&, slice&, int);
     void forces_amr(lexer*, fdm_fnpf*, ghostcell*, solver*, fnpf_fsf*, slice&, slice&, int);
     void motion(lexer*, fdm_fnpf*, ghostcell*, int);

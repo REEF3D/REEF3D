@@ -646,7 +646,63 @@ void fnpf_6DOF::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     geometry(g0,pgc);
     extrapolate(g0,pgc,c->Fi);
     
+    sigma_aspect(p,c,pgc);
+    
     initialized = true;
+}
+
+// The free-surface columns at the waterline of a hull feed a 2-cell mode of eta and Fifsf when the top
+// sigma layer is thick against the horizontal spacing there: OC4 semi at 1:50 (dx 0.05 m, top layer
+// 0.29 m, B 116 at mid-depth) blew up in the first wave periods on level 0, on a refined level and on
+// the uniform grid alike, and ran without any filter with the layers focused at the surface (top layer
+// 0.06 m); LUPA (1 m float) ran with one refined level (top layer 1.9 times the cell) and blew up with
+// two (3.7 times) unless the sawtooth filter X 47 was on. The ratio is taken from the top level-0 sigma
+// layer at the deepest footprint column (G 6 1: halved on every refined level) and the finest cell
+// spacing (DXM / 2^G1 with mesh refinement). X 47 not given (-1): above the ratio 2.5 the filter is
+// switched on (X 47 1.0 2); above 5 a warning asks for finer layers at the surface. X 47 0 keeps it off.
+void fnpf_6DOF::sigma_aspect(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    slice4 &foot = *g0.foot;
+    double hmax = 0.0;
+    
+    SLICELOOP4
+    if(foot(i,j)>0.5)
+    hmax = MAX(hmax,c->WL(i,j));
+    
+    hmax = pgc->globalmax(hmax);
+    
+    if(hmax<=0.0)
+    return;
+    
+    const double ds = p->ZN[p->knoz+marge] - p->ZN[p->knoz-1+marge];
+    const int lev = (p->G1>0) ? p->G1 : 0;
+    const double dzt = ds*hmax/((p->G6==1 && lev>0) ? double(1<<lev) : 1.0);
+    const double dxf = p->DXM/double(1<<lev);
+    const double r = dzt/MAX(dxf,1.0e-12);
+    const double rlim = 2.5;
+    const bool autof = (p->X47<0.0);
+    
+    if(autof && r>rlim)
+    {
+    p->X47 = 1.0;
+    p->X47_n = 2;
+    }
+    
+    if(autof && p->X47<0.0)
+    p->X47 = 0.0;
+    
+    if(p->mpirank==0)
+    {
+        cout<<"6DOF FNPF: top sigma layer at the bodies "<<dzt<<" m, finest cell "<<dxf<<" m, ratio "<<r;
+        
+        if(autof && r>rlim)
+        cout<<" > "<<rlim<<": sawtooth filter at the footprint on (X 47 1.0 2)";
+        
+        cout<<endl;
+        
+        if(r>2.0*rlim)
+        cout<<"6DOF FNPF: WARNING the top sigma layer is "<<r<<" times the cell at the bodies: focus the layers at the free surface (B 116 = the water depth with B 103 5), add layers or double them on the refined levels (G 6 1)"<<endl;
+    }
 }
 
 void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_fsf *pf,
