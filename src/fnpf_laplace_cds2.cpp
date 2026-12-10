@@ -244,6 +244,7 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
         // N 27: a regular column (matrix_diag.h): wet with wet neighbours, every row k >= 1 the interior formula
         bool reg = mfon && wP==1 && wS==1 && wN==1 && wE==1 && wW==1;
         int nreg = 0;
+        double bed[6] = {0.0,0.0,0.0,0.0,0.0,0.0};   // the row k = 0: mp, mn, ms, mw, me, mt
         
         KLOOP
         if(p->flag4[IJK]>0)
@@ -491,6 +492,11 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
             Mb[n] = mb;
             rhs[n] = rv;
             
+            if(reg && k==0)
+            {
+            bed[0]=mp; bed[1]=mn; bed[2]=ms; bed[3]=mw; bed[4]=me; bed[5]=mt;
+            }
+            
             if(mix)
             {
             Xnt[n]=cnt; Xnb[n]=cnb; Xst[n]=cst; Xsb[n]=csb;
@@ -573,6 +579,12 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
         cc[F::e]   = ux*ux + uy*uy;
         cc[F::a]   = (col.tbx + col.tby)/W - (col.bxW*col.sbex + col.byW*col.sbey)/W - (col.bex + col.bey)/W2;
         cc[F::b]   = -(col.tbx + col.tby + col.tex + col.tey)/W + (ux*col.sbex + uy*col.sbey)/W + 2.0*(col.bex + col.bey)/W2;
+        cc[F::p0]  = bed[0];
+        cc[F::n0]  = bed[1];
+        cc[F::s0]  = bed[2];
+        cc[F::w0]  = bed[3];
+        cc[F::e0]  = bed[4];
+        cc[F::t0]  = bed[5];
         }
         }
     }

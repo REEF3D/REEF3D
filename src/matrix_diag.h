@@ -60,8 +60,8 @@ public:
 
     //  Optional (N 27 1): the FNPF Laplace operator of a regular column without its stored rows, for
     //  REEFMG's products with the exact operator (fine_apply). Written by the assembly
-    //  (fnpf_laplace_cds2) next to the rows, which stay complete (the V-cycle, the other columns and
-    //  the bed rows k = 0 read them). A column is regular if its rows k >= 1 are the interior formula:
+    //  (fnpf_laplace_cds2) next to the rows, which stay complete (the V-cycle and the other columns
+    //  read them); the bed row k = 0 of a regular column is copied into its column data. A column is regular if its rows k >= 1 are the interior formula:
     //  wet, its four neighbours wet and unknowns, no bed, wall, inflow or body condition, the free
     //  surface above the top row. Their couplings follow from the column's horizontal couplings and
     //  the sigma metrics, which are polynomials in sigma within a column (fnpf_sigma_col):
@@ -72,7 +72,9 @@ public:
     //  writes it and cleared by the solve that used it (reefmg::start_solver8).
     struct fnpf_columns
     {
-        enum {mn,ms,mw,me,hxy,g,d,e,a,b,NC};   // per column (i*ny + j, local i and j)
+        //  per column (i*ny + j, local i and j); p0 .. t0: the bed row k = 0 (read here and not from the
+        //  stored rows: one element per column of each of the 7 row arrays would load a cache line of each)
+        enum {mn,ms,mw,me,hxy,g,d,e,a,b,p0,n0,s0,w0,e0,t0,NC};
         bool on = false;
         int nz = 0, ny = 0;                     // rows per column, columns per i
         std::vector<double> col;                // NC per column

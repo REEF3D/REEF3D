@@ -871,6 +871,51 @@ void reefmg::build_colrow0(const sc_level &L)
     }
 }
 
+//  N 27: y = A x in one regular column (matrix_diag.h, fnpf_columns): the bed row k = 0 and the
+//  polynomials of the column from cc, the layer factors s_k, A_k, B_k, C_k from ls (4 arrays of nz).
+//  The rows as sums of independent terms, for SIMD over k (the number of rows as a run-time value
+//  measured faster than fixed at compile time: apply_bench, M3 Max); the top row has no coupling to
+//  the free-surface node above it:
+//      y_k = hxy x_k + (mn x_n + ms x_s) + (mw x_w + me x_e)
+//            + s2 (A_k (x_k - x_k+1) + B_k (x_k - x_k-1)) - sxx C_k (x_k+1 - x_k-1)
+//  which is mp x_k + mt x_k+1 + mb x_k-1 + ... of the rows (matrix_diag.h) to round-off.
+static inline void mf_column(const double *__restrict cc, const double *__restrict ls,
+                             const double *__restrict xc, const double *__restrict xn, const double *__restrict xs,
+                             const double *__restrict xw, const double *__restrict xe, double *__restrict yc, int nz)
+{
+    typedef matrix_diag::fnpf_columns F;
+    const double *__restrict lA=ls+nz, *__restrict lB=lA+nz, *__restrict lC=lB+nz;
+    const double mn=cc[F::mn], ms=cc[F::ms], mw=cc[F::mw], me=cc[F::me], hxy=cc[F::hxy];
+    const double cg=cc[F::g], cd=cc[F::d], ce=cc[F::e], ca=cc[F::a], cb=cc[F::b];
+
+    //  k = 0: the bed row
+    double v0=cc[F::p0]*xc[0]+cc[F::n0]*xn[0]+cc[F::s0]*xs[0]+cc[F::w0]*xw[0]+cc[F::e0]*xe[0];
+    if(nz>1) v0+=cc[F::t0]*xc[1];
+    yc[0]=v0;
+
+    if(nz<2) return;
+
+    for(int k=1;k<nz-1;++k)
+    {
+        const double s=ls[k];
+        const double s2=cg+s*(cd+s*ce);
+        const double sxx=ca+s*cb;
+        const double x0=xc[k], xp=xc[k+1], xm=xc[k-1];
+        const double hz=(mn*xn[k]+ms*xs[k])+(mw*xw[k]+me*xe[k]);
+        const double vz=s2*(lA[k]*(x0-xp)+lB[k]*(x0-xm))-(sxx*lC[k])*(xp-xm);
+        yc[k]=(hxy*x0+hz)+vz;
+    }
+
+    const int k=nz-1;
+    const double s=ls[k];
+    const double s2=cg+s*(cd+s*ce);
+    const double sxx=ca+s*cb;
+    const double x0=xc[k], xm=xc[k-1];
+    const double hz=(mn*xn[k]+ms*xs[k])+(mw*xw[k]+me*xe[k]);
+    const double vz=s2*(lA[k]*x0+lB[k]*(x0-xm))+(sxx*lC[k])*xm;
+    yc[k]=(hxy*x0+hz)+vz;
+}
+
 //  y = A x with the exact double operator, read from REEF3D's matrix_diag.
 //  Used by the Krylov iteration in fp32 mode, where reefmg keeps no double
 //  coefficients.  CVAL4 numbers rows in LOOP order - i, then j, then k
@@ -904,42 +949,12 @@ void reefmg::fine_apply(const sc_level &L,const double *x,double *y)
             const double *xc=x+col, *xn=xc+sx, *xs=xc-sx, *xw=xc+sy, *xe=xc-sy;
             double *yc=y+col;
 
-            //  N 27: a regular column without its stored rows k >= 1 (matrix_diag.h, fnpf_columns):
-            //  the couplings from the column's horizontal couplings and sigma polynomials
+            //  N 27: a regular column without its stored rows (matrix_diag.h, fnpf_columns)
             if(mfuse && M.mf.reg[L.acol[a]])
             {
-                typedef matrix_diag::fnpf_columns F;
-                const double *cc=M.mf.col.data()+(long)L.acol[a]*F::NC;
-                const double mn=cc[F::mn], ms=cc[F::ms], mw=cc[F::mw], me=cc[F::me], hxy=cc[F::hxy];
-                const double cg=cc[F::g], cd=cc[F::d], ce=cc[F::e], ca=cc[F::a], cb=cc[F::b];
-                const double *ls=M.mf.lay.data(), *lA=ls+nzl, *lB=lA+nzl, *lC=lB+nzl;
-
-                //  k = 0: the bed row, stored
-                double v0=P[0]*xc[0]+Nn[0]*xn[0]+S[0]*xs[0]+W[0]*xw[0]+E[0]*xe[0];
-                if(nzl>1) v0+=T[0]*xc[1];
-                yc[0]=v0;
-
-                //  k = 1 .. nz-2, then the top row (free surface above: no k+1 coupling)
-                for(int kk=1;kk<nzl-1;++kk)
-                {
-                    const double s=ls[kk];
-                    const double s2=cg+s*(cd+s*ce), sxx=ca+s*cb;
-                    const double t1=s2*lA[kk], t2=s2*lB[kk], t3=sxx*lC[kk];
-                    double v=(hxy+t1+t2)*xc[kk]+mn*xn[kk]+ms*xs[kk]+mw*xw[kk]+me*xe[kk];
-                    v+=-(t1+t3)*xc[kk+1];
-                    v+=-(t2-t3)*xc[kk-1];
-                    yc[kk]=v;
-                }
-                if(nzl>1)
-                {
-                    const int kk=nzl-1;
-                    const double s=ls[kk];
-                    const double s2=cg+s*(cd+s*ce), sxx=ca+s*cb;
-                    const double t1=s2*lA[kk], t2=s2*lB[kk], t3=sxx*lC[kk];
-                    double v=(hxy+t1+t2)*xc[kk]+mn*xn[kk]+ms*xs[kk]+mw*xw[kk]+me*xe[kk];
-                    v+=-(t2-t3)*xc[kk-1];
-                    yc[kk]=v;
-                }
+                const double *cc=M.mf.col.data()+(long)L.acol[a]*matrix_diag::fnpf_columns::NC;
+                const double *ls=M.mf.lay.data();
+                mf_column(cc,ls,xc,xn,xs,xw,xe,yc,nzl);
                 continue;
             }
 
