@@ -1055,6 +1055,7 @@ void control::ini_default()
     N17=0;         //  int REEFMG device: V-cycles per preconditioner application, 0: 2 (N 16 2, 4: in the device solve, 0: 1)
     N19=0;         //  int REEFMG device: pre- and post-smoothing sweeps, 0: 2
     N21=0;         //  int REEFMG device: precision of the smoother coefficients, 16 (0: 16) or 32
+    N27=0;         //  int FNPF Laplace, REEFMG: 1 the products with the exact operator matrix-free in the regular columns (the 7-point operator, A 328 0), 2 as 1 and compared with the stored rows in every solve; 0 the stored rows
     N23=0;         //  int precondioner switch FNPF
     N25=0;         //  int precondioner switch NHFLOW
     N26=1;         //  int precondioner switch CFD

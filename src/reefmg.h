@@ -102,6 +102,9 @@ private:
                                 // also in fp64 mode
     bool cross=false;           // the FNPF sigma cross-couplings nt..eb (A 328 1)
     bool colx=false;            // in-column couplings xcol (FNPF theta-Robin, A 310 5)
+    bool mfuse=false;           // N 27: fine_apply() computes the regular columns of Mcur->mf
+    void mf_check(lexer*,ghostcell*);   // N 27 2: the matrix-free product against the rows
+    unsigned long long mfcheck_n=0;
     std::vector<int> rowmap;    // reefmg fine cell -> matrix_diag row, -1 inactive
     std::vector<int> colrow0;   // first row of a fully active column with
                                 // consecutive rows, -1 otherwise

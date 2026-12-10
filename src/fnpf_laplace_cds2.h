@@ -65,6 +65,10 @@ public:
 private:
     fnpf_bed_update *pbed;
     
+    // N 27: matrix_diag::fnpf_columns of this assembly (see there)
+    bool mf_setup(lexer*, fdm_fnpf*, bool mix);
+    bool mf_told = false;
+    
     double ab,denom;
     double starttime,endtime;
     int gcval;

@@ -57,6 +57,30 @@ public:
     //  them, the V-cycle preconditions with the 7-point part.
     struct colcoupling {int i,j,k,kc; double v;};
     std::vector<colcoupling> xcol;
+
+    //  Optional (N 27 1): the FNPF Laplace operator of a regular column without its stored rows, for
+    //  REEFMG's products with the exact operator (fine_apply). Written by the assembly
+    //  (fnpf_laplace_cds2) next to the rows, which stay complete (the V-cycle, the other columns and
+    //  the bed rows k = 0 read them). A column is regular if its rows k >= 1 are the interior formula:
+    //  wet, its four neighbours wet and unknowns, no bed, wall, inflow or body condition, the free
+    //  surface above the top row. Their couplings follow from the column's horizontal couplings and
+    //  the sigma metrics, which are polynomials in sigma within a column (fnpf_sigma_col):
+    //      s2 = sx^2 + sy^2 + sz^2 = g + s (d + s e),   sxx = a + s b
+    //      mp = hxy + s2 A_k + s2 B_k,   mt = -(s2 A_k + sxx C_k),   mb = -(s2 B_k - sxx C_k)
+    //  with A_k = 1/(DZP[k-1] DZN[k]), B_k = 1/(DZP[k-1] DZN[k-1]), C_k = 1/(DZN[k] + DZN[k-1]).
+    //  The same operator as the rows to round-off (not bit for bit). on is set by every assembly that
+    //  writes it and cleared by the solve that used it (reefmg::start_solver8).
+    struct fnpf_columns
+    {
+        enum {mn,ms,mw,me,hxy,g,d,e,a,b,NC};   // per column (i*ny + j, local i and j)
+        bool on = false;
+        int nz = 0, ny = 0;                     // rows per column, columns per i
+        std::vector<double> col;                // NC per column
+        std::vector<char> reg;                  // 1: a regular column
+        std::vector<double> lay;                // s_k, A_k, B_k, C_k: four arrays of nz
+        int check = 0;                          // N 27 2: compare with the rows in every solve
+    };
+    fnpf_columns mf;
 };
 
 #endif

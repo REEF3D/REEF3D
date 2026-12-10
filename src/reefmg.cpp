@@ -593,6 +593,10 @@ void reefmg::start_solver8(lexer *p, ghostcell *pgc, double *f, vec &rhs,
     keep_coarse=false;
     const double coarsentime=pgc->timer()-starttime;
 
+    //  N 27 2: the matrix-free products against the stored rows
+    if(mfuse && M.mf.check)
+    mf_check(p,pgc);
+
     starttime=pgc->timer();
     double relres=1.0;
     p->solveriter = mg.solve_auto(p->N44,p->N46,relres,presweep,postsweep,solve_mode);
@@ -601,6 +605,10 @@ void reefmg::start_solver8(lexer *p, ghostcell *pgc, double *f, vec &rhs,
     p->final_res=relres;
 
     fillbackvec8(p,f);
+
+    //  N 27: the columns are those of this assembly only
+    M.mf.on=false;
+    mfuse=false;
 
     //  FNPF step profile: the parts of this solve on this rank (the times of the core are cumulative)
     if(prof)
@@ -658,6 +666,10 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
     colx = !M.xcol.empty();
     mixed = cross || colx;
     const bool rmap = fp32 || mixed;
+
+    //  N 27: the regular columns of the 7-point operator without their stored rows (matrix_diag.h)
+    mfuse = M.mf.on && fp32 && !mixed && M.mf.nz==nzl && M.mf.ny==L.ny
+         && M.mf.col.size()==size_t(L.nx)*size_t(L.ny)*matrix_diag::fnpf_columns::NC;
 
     //  First call: zero everything once (this also leaves the halo of the
     //  coefficients, f and act at zero for good - nothing else writes it) and
@@ -892,6 +904,45 @@ void reefmg::fine_apply(const sc_level &L,const double *x,double *y)
             const double *xc=x+col, *xn=xc+sx, *xs=xc-sx, *xw=xc+sy, *xe=xc-sy;
             double *yc=y+col;
 
+            //  N 27: a regular column without its stored rows k >= 1 (matrix_diag.h, fnpf_columns):
+            //  the couplings from the column's horizontal couplings and sigma polynomials
+            if(mfuse && M.mf.reg[L.acol[a]])
+            {
+                typedef matrix_diag::fnpf_columns F;
+                const double *cc=M.mf.col.data()+(long)L.acol[a]*F::NC;
+                const double mn=cc[F::mn], ms=cc[F::ms], mw=cc[F::mw], me=cc[F::me], hxy=cc[F::hxy];
+                const double cg=cc[F::g], cd=cc[F::d], ce=cc[F::e], ca=cc[F::a], cb=cc[F::b];
+                const double *ls=M.mf.lay.data(), *lA=ls+nzl, *lB=lA+nzl, *lC=lB+nzl;
+
+                //  k = 0: the bed row, stored
+                double v0=P[0]*xc[0]+Nn[0]*xn[0]+S[0]*xs[0]+W[0]*xw[0]+E[0]*xe[0];
+                if(nzl>1) v0+=T[0]*xc[1];
+                yc[0]=v0;
+
+                //  k = 1 .. nz-2, then the top row (free surface above: no k+1 coupling)
+                for(int kk=1;kk<nzl-1;++kk)
+                {
+                    const double s=ls[kk];
+                    const double s2=cg+s*(cd+s*ce), sxx=ca+s*cb;
+                    const double t1=s2*lA[kk], t2=s2*lB[kk], t3=sxx*lC[kk];
+                    double v=(hxy+t1+t2)*xc[kk]+mn*xn[kk]+ms*xs[kk]+mw*xw[kk]+me*xe[kk];
+                    v+=-(t1+t3)*xc[kk+1];
+                    v+=-(t2-t3)*xc[kk-1];
+                    yc[kk]=v;
+                }
+                if(nzl>1)
+                {
+                    const int kk=nzl-1;
+                    const double s=ls[kk];
+                    const double s2=cg+s*(cd+s*ce), sxx=ca+s*cb;
+                    const double t1=s2*lA[kk], t2=s2*lB[kk], t3=sxx*lC[kk];
+                    double v=(hxy+t1+t2)*xc[kk]+mn*xn[kk]+ms*xs[kk]+mw*xw[kk]+me*xe[kk];
+                    v+=-(t2-t3)*xc[kk-1];
+                    yc[kk]=v;
+                }
+                continue;
+            }
+
             for(int kk=0;kk<nzl;++kk)
             yc[kk]=P[kk]*xc[kk]+Nn[kk]*xn[kk]+S[kk]*xs[kk]+W[kk]*xw[kk]+E[kk]*xe[kk];
             for(int kk=0;kk<nzl-1;++kk) yc[kk]+=T[kk]*xc[kk+1];
@@ -935,6 +986,60 @@ void reefmg::fine_apply(const sc_level &L,const double *x,double *y)
     if(colx)
     for(const matrix_diag::colcoupling &X : M.xcol)
     y[L.idx(X.i,X.j,X.k)]+=X.v*x[L.idx(X.i,X.j,X.kc)];
+}
+
+//  N 27 2: y = A x for a random x, matrix-free in the regular columns and from the stored rows; the largest
+//  difference of a row relative to the sum of |a_ij x_j| of its stored couplings (round-off: a few 1e-16), and
+//  the share of the active columns that are regular
+void reefmg::mf_check(lexer *p, ghostcell *pgc)
+{
+    sc_level &L=mg.fine();
+    const long N=L.size();
+    std::vector<double> xv(N,0.0), y1(N,0.0), y2(N,0.0);
+
+    //  a fixed pseudo-random sequence (the same on every run), different on every rank and solve
+    unsigned long long st=0x9E3779B97F4A7C15ULL*(unsigned long long)(p->mpirank+1)+(unsigned long long)(++mfcheck_n);
+    for(long q=0;q<N;++q)
+    if(L.act[q])
+    {
+        st=st*6364136223846793005ULL+1442695040888963407ULL;
+        xv[q]=double(st>>11)*(1.0/9007199254740992.0)-0.5;
+    }
+    mg.halo_vec(L,xv);
+
+    fine_apply(L,xv.data(),y1.data());
+    mfuse=false;
+    fine_apply(L,xv.data(),y2.data());
+    mfuse=true;
+
+    //  per row: |difference| / sum |a_ij x_j| of the stored row
+    const matrix_diag &M=*Mcur;
+    const long sx=(long)(L.ny+2)*L.nz, sy=L.nz;
+    double dmax=0.0, nreg=0.0, nact=0.0;
+    for(long q=0;q<N;++q)
+    if(L.act[q] && rowmap[q]>=0)
+    {
+        const int r=rowmap[q];
+        const int kk=int(q%L.nz);
+        double sc=fabs(M.p[r]*xv[q])+fabs(M.n[r]*xv[q+sx])+fabs(M.s[r]*xv[q-sx])+fabs(M.w[r]*xv[q+sy])+fabs(M.e[r]*xv[q-sy]);
+        if(kk<L.nz-1) sc+=fabs(M.t[r]*xv[q+1]);
+        if(kk>0)      sc+=fabs(M.b[r]*xv[q-1]);
+        const double d=sc>0.0 ? fabs(y1[q]-y2[q])/sc : fabs(y1[q]-y2[q]);
+        dmax=std::max(dmax,d);
+    }
+    for(const int ac : L.acol)
+    {
+        nact+=1.0;
+        if(colrow0[ac]>=0 && Mcur->mf.reg[ac]) nreg+=1.0;
+    }
+
+    dmax=pgc->globalmax(dmax);
+    nreg=pgc->globalsum(nreg);
+    nact=pgc->globalsum(nact);
+
+    if(p->mpirank==0)
+    cout<<"N 27 2: matrix-free A x against the rows: max over the rows of |difference| / sum |a_ij x_j| "<<setprecision(3)
+        <<dmax<<", regular columns "<<(nact>0.0 ? 100.0*nreg/nact : 0.0)<<" %"<<endl;
 }
 
 void reefmg::fillbackvec8(lexer *p, double *f)
