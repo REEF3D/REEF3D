@@ -34,9 +34,29 @@ void iowave::fnpf_precalc_relax(lexer *p, ghostcell *pgc)
     gdist = 0;
     }
     
-    // the cost of a column: eta and Fifsf
+    // the cost of a column: eta and Fifsf; the probe: as below for column q
     if(gdist==0)
-    gdist_build(p,pgc,std::vector<double>(gen_i.size(),1.0));
+    {
+        const bool zs = zones.has_sources();
+        gdist_build(p,pgc,std::vector<double>(gen_i.size(),1.0),[&](int q)
+        {
+            i = gen_i[q];
+            j = gen_j[q];
+
+            if(zs)
+            select_sources(gen_src[q]);
+
+            PSLICECHECK4
+            {
+            const double e = wave_eta_c(p,pgc,q);
+            if(f_switch==1)
+            wave_fi_c(p,pgc,q,e);
+            }
+
+            if(zs)
+            select_sources(nullptr);
+        });
+    }
     
     // the evaluation spread over the ranks
     if(gdist==1)

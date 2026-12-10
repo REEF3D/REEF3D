@@ -38,6 +38,7 @@ Author: Hans Bihs
 #include"arc_sirw.h"
 #include"arc_paddle.h"
 #include"wavegen_spread.h"
+#include<functional>
 
 class vec;
 class fdm_fnpf;
@@ -325,7 +326,8 @@ private:
     // and the values sent back to the rank of the column (FNPF: fnpf_precalc_relax, NHFLOW:
     // nhflow_precalc_relax). gdist: 0 not decided, 1 on, -1 off (one rank, REEF3D_WAVEGEN_LOCAL=1, wave
     // data of the rank: B 92 61 HDC, B 92 62 coupled FNPF, B 530 waves on the background)
-    void gdist_build(lexer*,ghostcell*,const std::vector<double>&);
+    void gdist_build(lexer*,ghostcell*,const std::vector<double>&,const std::function<void(int)>&);
+    bool gdist_worth(lexer*,ghostcell*,const std::vector<double>&,const std::function<void(int)>&);
     void fnpf_precalc_relax_dist(lexer*,ghostcell*);
     void nhflow_precalc_relax_dist(lexer*,fdm_nhf*,ghostcell*);
     int gdist=0;

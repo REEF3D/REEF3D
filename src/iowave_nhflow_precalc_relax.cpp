@@ -53,7 +53,30 @@ void iowave::nhflow_precalc_relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
             
             w[q] = 1.0 + double(nc);
         }
-        gdist_build(p,pgc,w);
+
+        // the probe: as below for column q
+        const bool zs = zones.has_sources();
+        gdist_build(p,pgc,w,[&](int q)
+        {
+            i = gen_i[q];
+            j = gen_j[q];
+
+            if(zs)
+            select_sources(gen_src[q]);
+
+            PSLICECHECK4
+            wave_eta_c(p,pgc,q);
+
+            KLOOP
+            PCHECK
+            {
+            double uw,vw,ww;
+            wave_uvw_c(p,pgc,q,p->ZSP[IJK]-p->phimean,uw,vw,ww);
+            }
+
+            if(zs)
+            select_sources(nullptr);
+        });
     }
     
     if(gdist==1 && p->B98==2)
