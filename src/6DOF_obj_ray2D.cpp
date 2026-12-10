@@ -25,11 +25,14 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"fieldint.h"
+#include<cstdlib>
+#include<thread>
 
 void sixdof_obj_2D::ray_cast_2D(lexer *p, ghostcell *pgc)
 {
     // the cells of the level set, the draft and the pressure: the whole grid, or the window around the hull
-    // (SFLOW on a device, ship_window)
+    // (SFLOW on a device, ship_window); with the window the extent of the hull and the triangles the rays can hit come
+    // from the transformation of the triangles (update_trimesh_2D: sixdof_geometry::transform_window)
     ship_window(p);
 
     // curvilinear grid (G 50): no rays along the grid lines (6DOF_obj_ray2D_curv.cpp)
@@ -56,16 +59,20 @@ void sixdof_obj_2D::ray_cast_2D(lexer *p, ghostcell *pgc)
     {
         if(rayiter==0)
         {
-            ray_cast_2D_io_x(p,pgc,0,tricount);
-            ray_cast_2D_io_ycorr(p,pgc,0,tricount);
+            ray_pass([&](int ts,int te){ray_cast_2D_io_x(p,pgc,ts,te);});
+            ray_pass([&](int ts,int te){ray_cast_2D_io_ycorr(p,pgc,ts,te);});
         }
     
         if(rayiter==1)
         {
             pgc->gcslparax_int(p,fsio,1);
             
-            ray_cast_2D_x(p,pgc,0,tricount);
-            ray_cast_2D_y(p,pgc,0,tricount);
+            ray_pass([&](int ts,int te){ray_cast_2D_x(p,pgc,ts,te);});
+            ray_pass([&](int ts,int te){ray_cast_2D_y(p,pgc,ts,te);});
+            if(rbb)
+            ray_cast_2D_z_window(p);
+
+            else
             ray_cast_2D_z(p,pgc,0,tricount);
         }
     }
@@ -97,8 +104,10 @@ void sixdof_obj_2D::ray_cast_2D(lexer *p, ghostcell *pgc)
     Bs(i,j) = Rymax(i,j)-Rymin(i,j);
     }
     
-	pgc->gcsl_start4(p,fs,50);
-    pgc->gcsl_start4(p,draft,50);
+	wgcsl(p,pgc,fs);
+    wgcsl(p,pgc,draft);
+
+    rbb = false;
 
     // X 411 1: the draft continued outside the hull outline over the smoothing width of the patch
     if(p->X411==1)
@@ -177,3 +186,42 @@ void sixdof_obj_2D::draft_extension(lexer *p, ghostcell *pgc)
 
 
 
+
+//  a pass of the ray casting (io_x, io_ycorr, x, y) with the window over the triangles across the still water level, else
+//  over all triangles
+void sixdof_obj_2D::ray_pass(const std::function<void(int,int)> &f)
+{
+    if(rbb)
+    {
+    rl = &rlw;
+    f(0,int(rl->size()));
+    rl = nullptr;
+    }
+
+    else
+    f(0,tricount);
+}
+
+//  the threads of the ship of the window (the transformation of the triangles, ray_cast_2D_z_window):
+//  REEF3D_SFLOW_SHIP_THREADS; default with the semi-implicit step the cores, at most 4 (more were slower on the M3 Max),
+//  with the explicit step one (the ship runs while the device runs the whole step; with more threads the M3 Max ran
+//  the ship and the step slower)
+int sixdof_obj_2D::ship_threads() const
+{
+    static int n = -2;
+
+    if(n==-2)
+    {
+    const char *e = getenv("REEF3D_SFLOW_SHIP_THREADS");
+    n = e!=nullptr ? MAX(atoi(e),1) : -1;
+    }
+
+    if(n>0)
+    return n;
+
+    if(!wsi)
+    return 1;
+
+    const int hw = int(std::thread::hardware_concurrency());
+    return MIN(MAX(hw,1),4);
+}

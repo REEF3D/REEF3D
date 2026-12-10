@@ -25,6 +25,7 @@ Authors: Hans Bihs, Tobias Martin
 
 #include"6DOF_obj.h"
 #include<functional>
+#include<vector>
 
 //  6DOF body on a horizontal (2D) grid: level set of the waterline section and the pressure
 //  patch of the hull (ship waves, X 400) for SFLOW and the NHFLOW ship-wave mode (X 10 3).
@@ -74,13 +75,34 @@ public:
     // SFLOW on a device (A 270) with the ship pressure (X 10 3, X 400 10): the level set, the draft and the pressure
     // only in a window of cells around the hull (ship_window); off (the default): the whole grid, as before
     void window_on(bool on) {wfirst = wfirst || (on && !wwin); wwin = on;}
+    //  ... with the semi-implicit step (the threads of the ship, ship_threads)
+    void window_si(bool si) {wsi = si;}
     void window(int &i0, int &i1, int &j0, int &j1) const {i0 = wi0; i1 = wi1; j0 = wj0; j1 = wj1;}
+    //  ... the boundary values of a slice that changes only in the window: the boundary cells near the windows of this
+    //  step and the last (ghostcell::gcsl_start4_box), the others keep theirs; without the window, or in the step it
+    //  is switched on (the whole grid set), all of them (ghostcell::gcsl_start4)
+    void wgcsl(lexer*,ghostcell*,slice&);
 protected:
     void ship_window(lexer*);
+    //  ... with the window: the triangles the rays can hit, from the transformation of the triangles with the extent of
+    //  the hull (sixdof_geometry::transform_window): the ones across the still water level (io_x, io_ycorr, x, y), the
+    //  ones not above it (z, on threads)
+    void ray_pass(const std::function<void(int,int)>&);
+    void ray_cast_2D_z_window(lexer*);      // ray_cast_2D_z over the triangles not above the still water level, on threads
+    bool ray_z_tri(lexer*,int,double*,bool);
+    std::vector<double> zbuf;
+    int ship_threads() const;
+    std::vector<int> rlw, rlz;
+    const std::vector<int> *rl = nullptr;   // the list of the pass, or all triangles
+    bool rbb = false;
+    double rbx0, rbx1, rby0, rby1;
     bool wwin = false;
+    bool wsi = false;
     bool wfirst = false;        // the window has just been switched on: the cells outside it far from the hull
     bool wcopy = false;         // ... and the level set of the whole grid to the copy of the SFLOW grid (fsglobal)
     int wi0 = 0, wi1 = 0, wj0 = 0, wj1 = 0;
+    bool wgfull = true;         // wgcsl: all boundary cells
+    int wg0 = 0, wg1 = 0, wg2 = 0, wg3 = 0;     // ... else the ones in these cells
 };
 
 // the cells of the window in the order of SLICELOOP4 (the whole grid without the window)

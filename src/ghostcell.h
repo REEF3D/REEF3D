@@ -191,6 +191,9 @@ public:
     void gcsl_start1(lexer*,slice&, int);
 	void gcsl_start2(lexer*,slice&, int);
 	void gcsl_start4(lexer*,slice&, int);
+    // ... only the boundary cells i0 <= i < i1, j0 <= j < j1 of the sides, the corners all (the window of the ship
+    // pressure of SFLOW on a device, sixdof_obj_2D::wgcsl)
+    void gcsl_start4_box(lexer*,slice&,int,int,int,int,int);
 
     void gcsl_start1int(lexer*,sliceint&, int);
     void gcsl_start2int(lexer*,sliceint&, int);

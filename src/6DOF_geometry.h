@@ -24,6 +24,7 @@ Authors: Hans Bihs, Tobias Martin
 #define SIXDOF_GEOMETRY_H_
 
 #include"increment.h"
+#include<functional>
 #include<vector>
 #include<Eigen/Dense>
 
@@ -68,6 +69,13 @@ public:
     void store_body_frame(const Eigen::Vector3d&);                  // tri0 = tri - c
     void rotate(double, double, double, const Eigen::Vector3d&);    // rotate tri about c (Euler angles)
     void transform(const Eigen::Matrix3d&, const Eigen::Vector3d&); // tri = R (tri0 + d) + c
+    // ... a rigid body (no deform), with the extent of the triangles and the ones across the level band [wl, wu] (lw) and
+    // not above wu (lz), in the order of the triangles; on threads threads (the ray casting of the window of SFLOW on a
+    // device, sixdof_obj_2D::update_trimesh_2D)
+    void transform_window(const Eigen::Matrix3d&, const Eigen::Vector3d&, double wl, double wu, int threads,
+                          double &xs, double &xe, double &ys, double &ye, std::vector<int> &lw, std::vector<int> &lz);
+    // job(k) for k = 0..n-1 on the threads of transform_window (0 on the calling thread; from one thread at a time)
+    static void parallel(int n, const std::function<void(int)> &job);
     
     // prescribed deformation of the body frame hull (X 195, owned by sixdof_obj; nullptr: rigid)
     const sixdof_deform *deform = nullptr;

@@ -111,7 +111,7 @@ void sixdof_obj_2D::updateForcing_stl(lexer *p, ghostcell *pgc, slice &press, sl
         press(i,j) = -H*fabs(p->W22)*p->W1*(draft(i,j)+etaval)*ramp_draft(p);
     }
     
-    pgc->gcsl_start4(p,press,50);
+    wgcsl(p,pgc,press);
 }
 
 void sixdof_obj_2D::updateForcing_oned(lexer *p, ghostcell *pgc, slice &press)

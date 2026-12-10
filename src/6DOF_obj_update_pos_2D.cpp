@@ -49,7 +49,7 @@ void sixdof_obj_2D::update_position_2D(lexer *p, ghostcell *pgc, slice &fsglobal
     WSLICELOOP4
     fsglobal(i,j) = fs(i,j);
     
-    pgc->gcsl_start4(p,fsglobal,50);
+    wgcsl(p,pgc,fsglobal);
     
     // the pose and velocity: in the 6DOF log files (REEF3D_*_6DOF), no longer on the terminal
 }
@@ -57,15 +57,35 @@ void sixdof_obj_2D::update_position_2D(lexer *p, ghostcell *pgc, slice &fsglobal
 void sixdof_obj_2D::update_trimesh_2D(lexer *p, ghostcell *pgc)
 {
 	// Update position of triangles 
+    // the window of SFLOW on a device: with the extent of the hull and the triangles the rays can hit (ray_cast_2D), on
+    // threads (REEF3D_SFLOW_SHIP_THREADS)
+    rbb = false;
+    if(wwin && p->geo_curv!=1 && geom.deform==nullptr)
+    {
+    const double psi = 1.0e-8*p->DXM;
+    geom.transform_window(R_,c_,p->wd-psi,p->wd+psi,ship_threads(),rbx0,rbx1,rby0,rby1,rlw,rlz);
+    rbb = true;
+    }
+
+    else
     geom.transform(R_,c_);
 
     // Update floating level set function
 	ray_cast_2D(p,pgc);
 	reini_2D(p,pgc,fs);
 
-    pgc->gcsl_start4(p,fs,50);  
+    wgcsl(p,pgc,fs);
 }
 
+
+void sixdof_obj_2D::wgcsl(lexer *p, ghostcell *pgc, slice &f)
+{
+    if(wwin && !wgfull && p->geo_curv!=1)
+    pgc->gcsl_start4_box(p,f,50,wg0,wg1,wg2,wg3);
+
+    else
+    pgc->gcsl_start4(p,f,50);
+}
 
 void sixdof_obj_2D::ship_window(lexer *p)
 {
@@ -76,6 +96,7 @@ void sixdof_obj_2D::ship_window(lexer *p)
     wi1 = p->knox;
     wj0 = 0;
     wj1 = p->knoy;
+    wgfull = true;
     return;
     }
 
@@ -84,6 +105,16 @@ void sixdof_obj_2D::ship_window(lexer *p)
     // the margin the pressure is zero (fs > X 41 dx), so the window gives the pressure of the whole grid
     double xs=1.0e20, xe=-1.0e20, ys=1.0e20, ye=-1.0e20;
 
+    // the extent from the transformation of the triangles (update_trimesh_2D: sixdof_geometry::transform_window)
+    if(rbb)
+    {
+    xs = rbx0;
+    xe = rbx1;
+    ys = rby0;
+    ye = rby1;
+    }
+
+    else
     for(int n=0; n<tricount; ++n)
     for(int q=0; q<3; ++q)
     {
@@ -97,6 +128,8 @@ void sixdof_obj_2D::ship_window(lexer *p)
 
     // switched on: every cell far from the hull (the level set at its cut-off of 10 cells, no draft), the window then
     // computes the cells around it (also the first reinitialisation, 2 x length / dx iterations, at the start)
+    wgfull = wfirst;
+
     if(wfirst)
     {
         SLICELOOP4
@@ -126,6 +159,17 @@ void sixdof_obj_2D::ship_window(lexer *p)
 
     if(tricount==0 || wi1<=wi0 || wj1<=wj0)
     wi0 = wi1 = wj0 = wj1 = 0;
+
+    // wgcsl: the cells of the old and the new window and 5 more (the boundary values reach 3 cells in)
+    const int g = 5;
+    const bool on = o1>o0 && o3>o2, nn = wi1>wi0 && wj1>wj0;
+    wg0 = (on && nn ? MIN(o0,wi0) : on ? o0 : wi0) - g;
+    wg1 = (on && nn ? MAX(o1,wi1) : on ? o1 : wi1) + g;
+    wg2 = (on && nn ? MIN(o2,wj0) : on ? o2 : wj0) - g;
+    wg3 = (on && nn ? MAX(o3,wj1) : on ? o3 : wj1) + g;
+
+    if(!on && !nn)
+    wg0 = wg1 = wg2 = wg3 = 0;
 
     // the cells the window leaves: far from the hull again (as the whole grid computes them; e.g. the first ray
     // casting of the set-up with the body before its initial position)

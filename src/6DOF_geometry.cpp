@@ -26,6 +26,12 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"geo_primitive.h"
 #include<math.h>
+#include<algorithm>
+#include<condition_variable>
+#include<functional>
+#include<mutex>
+#include<thread>
+#include<vector>
 
 sixdof_geometry::sixdof_geometry(int number) : id(number), tri_x(nullptr), tri_y(nullptr), tri_z(nullptr),
                                                tri_x0(nullptr), tri_y0(nullptr), tri_z0(nullptr),
@@ -282,6 +288,174 @@ void sixdof_geometry::transform(const Eigen::Matrix3d &R, const Eigen::Vector3d 
             tri_z[n][q] = point(2) + c(2);
         }
 	}
+}
+
+namespace
+{
+    //  threads that stay for the run: job(k) on k = 0..n-1, 0 on the calling thread
+    class geometry_pool
+    {
+    public:
+        ~geometry_pool()
+        {
+            {
+                std::lock_guard<std::mutex> g(m);
+                stop=true;
+            }
+            cv.notify_all();
+            for(std::thread &t : th) t.join();
+        }
+
+        void run(int n, const std::function<void(int)> &job)
+        {
+            if(n<=1)
+            {
+                job(0);
+                return;
+            }
+
+            while((int)th.size()<n-1)
+            {
+                const int k=(int)th.size()+1;
+                th.emplace_back([this,k](){work(k);});
+            }
+
+            {
+                std::lock_guard<std::mutex> g(m);
+                fn=&job;
+                active=n;
+                left=n-1;
+                ++gen;
+            }
+            cv.notify_all();
+
+            job(0);
+
+            std::unique_lock<std::mutex> g(m);
+            cvd.wait(g,[this](){return left==0;});
+            fn=nullptr;
+        }
+
+    private:
+        void work(int k)
+        {
+            int seen=0;
+
+            for(;;)
+            {
+                const std::function<void(int)> *f=nullptr;
+                {
+                    std::unique_lock<std::mutex> g(m);
+                    cv.wait(g,[&](){return stop || gen!=seen;});
+                    if(stop)
+                    return;
+                    seen=gen;
+                    if(k<active)
+                    f=fn;
+                }
+
+                if(f!=nullptr)
+                {
+                    (*f)(k);
+                    std::lock_guard<std::mutex> g(m);
+                    if(--left==0)
+                    cvd.notify_all();
+                }
+            }
+        }
+
+        std::vector<std::thread> th;
+        std::mutex m;
+        std::condition_variable cv, cvd;
+        const std::function<void(int)> *fn=nullptr;
+        int gen=0, active=0, left=0;
+        bool stop=false;
+    };
+
+    geometry_pool &pool()
+    {
+        static geometry_pool p;
+        return p;
+    }
+}
+
+void sixdof_geometry::parallel(int n, const std::function<void(int)> &job)
+{
+    pool().run(n,job);
+}
+
+void sixdof_geometry::transform_window(const Eigen::Matrix3d &R, const Eigen::Vector3d &c, double wl, double wu, int threads,
+                                       double &xs, double &xe, double &ys, double &ye, std::vector<int> &lw, std::vector<int> &lz)
+{
+    const int T=std::max(1,std::min(threads,tricount/1000+1));
+    const bool id=(R==Eigen::Matrix3d::Identity());
+    std::vector<double> bb(4*T);
+    std::vector<std::vector<int>> pw(T), pz(T);
+
+    pool().run(T,[&](int t)
+    {
+        const int n0=int((long)tricount*t/T), n1=int((long)tricount*(t+1)/T);
+        double x0=1.0e20, x1=-1.0e20, y0=1.0e20, y1=-1.0e20;
+        std::vector<int> &w=pw[t], &z=pz[t];
+        w.clear();
+        z.clear();
+
+        for(int n=n0; n<n1; ++n)
+        {
+            for(int q=0; q<3; ++q)
+            {
+                if(id)
+                {
+                    tri_x[n][q] = tri_x0[n][q] + c(0);
+                    tri_y[n][q] = tri_y0[n][q] + c(1);
+                    tri_z[n][q] = tri_z0[n][q] + c(2);
+                }
+                else
+                {
+                    Eigen::Vector3d point(tri_x0[n][q], tri_y0[n][q], tri_z0[n][q]);
+                    point = R*point;
+                    tri_x[n][q] = point(0) + c(0);
+                    tri_y[n][q] = point(1) + c(1);
+                    tri_z[n][q] = point(2) + c(2);
+                }
+
+                x0 = std::min(x0,tri_x[n][q]);
+                x1 = std::max(x1,tri_x[n][q]);
+                y0 = std::min(y0,tri_y[n][q]);
+                y1 = std::max(y1,tri_y[n][q]);
+            }
+
+            const double Az = tri_z[n][0], Bz = tri_z[n][1], Cz = tri_z[n][2];
+
+            if(!(Az>wl && Bz>wl && Cz>wl) && !(Az<wu && Bz<wu && Cz<wu))
+            w.push_back(n);
+
+            if(!(Az>wu && Bz>wu && Cz>wu))
+            z.push_back(n);
+        }
+
+        bb[4*t]=x0;
+        bb[4*t+1]=x1;
+        bb[4*t+2]=y0;
+        bb[4*t+3]=y1;
+    });
+
+    xs=1.0e20;
+    xe=-1.0e20;
+    ys=1.0e20;
+    ye=-1.0e20;
+    lw.clear();
+    lz.clear();
+
+    for(int t=0; t<T; ++t)
+    {
+        xs=std::min(xs,bb[4*t]);
+        xe=std::max(xe,bb[4*t+1]);
+        ys=std::min(ys,bb[4*t+2]);
+        ye=std::max(ye,bb[4*t+3]);
+        lw.insert(lw.end(),pw[t].begin(),pw[t].end());
+        lz.insert(lz.end(),pz[t].begin(),pz[t].end());
+    }
 }
 
 void sixdof_geometry::rotation_tri(double phi_, double theta_, double psi_, 

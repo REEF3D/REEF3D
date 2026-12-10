@@ -79,6 +79,11 @@ void sixdof_obj::maxvel(lexer *p, ghostcell *pgc)
     p->wfbmax = fabs(p->wfbi);
     
     double uvel,vvel,wvel,rx,ry,rz;
+
+    // no rotation and no deformation: every vertex moves with the body, the values above (the loop gives the same
+    // numbers; it cost 0.5 ms per step for the 57438 triangles of a ship hull)
+    if(p->pfbi==0.0 && p->qfbi==0.0 && p->rfbi==0.0 && fish_==nullptr)
+    return;
     
 	for(int n=0; n<tricount; ++n)
     for(int q=0; q<3; ++q)

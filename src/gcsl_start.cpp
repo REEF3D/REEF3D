@@ -241,6 +241,51 @@ void ghostcell::gcsl_start4(lexer *p, slice &f, int gcv)
 
 }
 
+void ghostcell::gcsl_start4_box(lexer *p, slice &f, int gcv, int i0, int i1, int j0, int j1)
+{
+    const int m0 = margin;
+    starttime=timer();
+    gcsl_labels L;
+    const bool ysk = gcsl_yskip(p) && (p->A10!=5 || p->count>0);
+    // (the boundary cells outside the box: their values and the ones next to them unchanged since their last set)
+    QQGCSL4LOOP
+    {
+    const int ii = p->gcbsl4[qq][0], jj = p->gcbsl4[qq][1], bc = p->gcbsl4[qq][4], cs = p->gcbsl4[qq][3];
+    if(ii<i0 || ii>=i1 || jj<j0 || jj>=j1)
+    continue;
+    if(ysk && (cs==2 || cs==3))
+    continue;
+    const int mg = gcsl_depth(p,p->gcbsl4[qq][2],m0,cs);
+    const int lab = L.get(bc,cs,[&]{ return gcsleval4(p,gcv,bc,cs); });
+    if(lab==4 || (lab==14 && (cs==1 || cs==4)))
+    gcsl_neumann_at(&f(ii,jj),p->jmax,cs,mg);
+    else if(lab==5)
+    gcsl_zero_at(&f(ii,jj),p->jmax,cs,mg);
+    else if(lab==7 || lab==8)
+    {
+    margin = mg;
+    gcsldistro4(p,f,ii,jj,p->gcbsl4[qq][5],gcv,bc,cs);
+    margin = m0;
+    }
+    }
+    endtime=timer();
+    p->gctime+=endtime-starttime;
+
+    solid_forcing_bed(p,f);
+
+    if(do_comms)
+    {
+        starttime=timer();
+        gcslparax(p,f,4);
+        gcslparacox(p,f,gcv);
+        endtime=timer();
+        p->xtime+=endtime-starttime;
+    }
+
+    if(p->Y40==1  || p->Y40==3)
+    dgcslpol4(p,f);
+}
+
 void ghostcell::gcsl_start1int(lexer *p, sliceint &f, int gcv)
 {
     const int m0 = margin;

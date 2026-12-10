@@ -51,7 +51,7 @@ void sixdof_obj_2D::reini_2D(lexer *p, ghostcell *pgc, slice &f)
 	WSLICELOOP4
 	lrk1(i,j) = f(i,j) + dts(i,j)*K(i,j);
 
-	pgc->gcsl_start4(p,lrk1,50);
+	wgcsl(p,pgc,lrk1);
     
 
     // Step 2
@@ -60,7 +60,7 @@ void sixdof_obj_2D::reini_2D(lexer *p, ghostcell *pgc, slice &f)
 	WSLICELOOP4
 	lrk2(i,j)=  0.75*f(i,j) + 0.25*lrk1(i,j) + 0.25*dts(i,j)*K(i,j);
 
-	pgc->gcsl_start4(p,lrk2,50);
+	wgcsl(p,pgc,lrk2);
 
 
     // Step 3
@@ -69,10 +69,10 @@ void sixdof_obj_2D::reini_2D(lexer *p, ghostcell *pgc, slice &f)
 	WSLICELOOP4
 	f(i,j) = (1.0/3.0)*f(i,j) + (2.0/3.0)*lrk2(i,j) + (2.0/3.0)*dts(i,j)*K(i,j);
 
-	pgc->gcsl_start4(p,f,50);
+	wgcsl(p,pgc,f);
 	}
     
-    pgc->gcsl_start4(p,f,50);
+    wgcsl(p,pgc,f);
 }
 
 
