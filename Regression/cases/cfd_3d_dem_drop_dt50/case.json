@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 12,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Dry sphere (r 10 mm, e 0.5) dropped by 0.2 m on a wall plane with fluid steps of 50 ms: free flight limits the DEM step to a dt^2/2 <= E 37 r (E 37 0.01: 4.5 ms), so the parabola of the first-order position update is close to the exact one; apex of the centre after the first bounce 0.0600 m (before: 0.0855 m in the check case). Check cases: Dropbox/Claude/dem_review/validation/04_large_steps.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem"
+ ],
+ "covers": [
+  "dem_f::substeps / global_stats: free-flight step limit (E 37)"
+ ]
+}

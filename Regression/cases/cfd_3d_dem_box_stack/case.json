@@ -1,0 +1,18 @@
+{
+ "np": 1,
+ "steps": 60,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Dry stack of 20 boxes (0.04 x 0.04 x 0.02 m, density 2500, mu 0.5, e 0) on a wall plane, E 11 0, fixed step 1 ms (N 48 0, N 49 0.001). The resting contacts of a face (gaps of +-1e-8 m) are active with the target 0, the clipped box polygon keeps its corner numbers for the warm start, the sticking contacts are solved exactly (dem_core::polish): before, at the iteration limit (E 13 1000) in every step and drifting (0.3 mm sideways with 40 boxes in 0.2 s). DEM state file and DEM log line (P 12) as text. Check cases: Dropbox/Claude/dem_review/validation/03_resting_stacks.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem"
+ ],
+ "covers": [
+  "dem_core::prepare: touching contacts (gap <= slop) active with target 0",
+  "dem_core::narrow: box face clipping with tolerance (stable feature numbers)",
+  "dem_core::polish: conjugate gradients on the sticking contacts"
+ ]
+}

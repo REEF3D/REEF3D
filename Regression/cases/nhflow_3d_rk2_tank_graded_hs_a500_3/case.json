@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_rk2_tank_graded_hs",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_3d_rk2_tank_graded_hs",
+ "same_as_rtol": 1e-10,
+ "description": "nhflow_3d_rk2_tank_graded_hs on the reference device in double (A 500 3): the limited vertical slopes of the momenta on graded layers (DZN, DZP), within 1e-10 of the CPU run.",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "hydrostatic",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): graded sigma layers"
+ ],
+ "architect": "Hans Bihs"
+}

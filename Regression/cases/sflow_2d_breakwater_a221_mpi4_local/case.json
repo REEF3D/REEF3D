@@ -1,0 +1,9 @@
+{
+ "base": "sflow_2d_breakwater_a221_mpi4",
+ "env": {"REEF3D_WAVEGEN_LOCAL": "1"},
+ "same_as": "sflow_2d_breakwater_a221_mpi4",
+ "description": "sflow_2d_breakwater_a221_mpi4 with REEF3D_WAVEGEN_LOCAL=1: each rank evaluates its own generation-zone columns; ranks: bitwise the run with the wave theory spread over the ranks (NHFLOW Wave Generation Spread patch 0007)",
+ "tags": ["2d", "sflow", "waves", "iowave", "wetdry", "nonhydrostatic", "mpi"],
+ "covers": ["REEF3D_WAVEGEN_LOCAL in SFLOW: the local evaluation, the reference of the spread"],
+ "architect": "Hans Bihs"
+}

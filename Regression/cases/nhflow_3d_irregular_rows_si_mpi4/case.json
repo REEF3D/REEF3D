@@ -1,0 +1,26 @@
+{
+ "base": "nhflow_3d_irregular_rows_mpi4",
+ "ctrl_add": [
+  "A 510 11",
+  "A 535 0.5",
+  "A 536 0.05",
+  "B 95 0.05"
+ ],
+ "description": "nhflow_3d_irregular_rows_mpi4 with the semi-implicit step (A 510 11, theta 0.5, dt 0.05 s, B 95 0.05): the relaxation targets at t^{n+1} from wavegen_stage_nhflow through the spread, the main loop's precalc left out (si_stage). ranks: bitwise nhflow_3d_irregular_rows_si_mpi4_local; REEF3D_WAVEGEN_SPREAD=1: spread without the measurement of patch 0005, which keeps a zone this small on its ranks (NHFLOW Wave Generation Spread patches 0002-0005)",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "iowave",
+  "irregular",
+  "semi_implicit",
+  "mpi"
+ ],
+ "covers": [
+  "iowave::wavegen_stage_nhflow with the spread"
+ ],
+ "architect": "Hans Bihs",
+ "env": {
+  "REEF3D_WAVEGEN_SPREAD": "1"
+ }
+}

@@ -1180,12 +1180,77 @@ static void test_broad_phase()
     check(nbad==0, "20 clouds with four sizes ("+str(nlarge)+" large particles): the contacts of the broad phase are those of all pairs ("+str(ntot)+")");
 }
 
+
+// tall stacks at rest: the touching contacts of a face (gaps of +-1e-8 m) are active with the target 0,
+// the box polygon keeps its corner numbers (warm start), the sticking contacts are solved exactly
+// (dem_core::polish). Before: 20 boxes at the iteration limit in every step, 40 boxes drifting 0.3 mm
+// sideways in 0.2 s; 20 cubes of 0.1 m at dt = 10 ms drifting 3 mm in 5 s
+static void test_tall_stacks()
+{
+    struct spec {int n; double l, h, rho, dt, t;};
+    for(const spec &sp : {spec{20,0.04,0.02,2500.0,1.0e-3,0.2}, spec{40,0.04,0.02,2500.0,1.0e-3,0.2}, spec{20,0.1,0.1,2650.0,1.0e-2,5.0}})
+    {
+        std::cout<<"stack of "<<sp.n<<" boxes "<<sp.l<<" x "<<sp.l<<" x "<<sp.h<<" m, mu = 0.5, dt = "<<sp.dt*1000.0<<" ms, "<<sp.t<<" s"<<std::endl;
+        dem_core c;
+        material(c,sp.rho,0.5,0.0);
+        floor_plane(c);
+        int s=box(c,sp.l,sp.l,sp.h);
+        for(int n=0; n<sp.n; ++n) add(c,s,dem_vec(0.0,0.0,0.5*sp.h+sp.h*n));
+        c.initialize();
+        int nsteps = int(sp.t/sp.dt+0.5), ncap=0;
+        double itsum=0.0;
+        for(int n=0; n<nsteps; ++n)
+        {
+            c.step(sp.dt,nullptr);
+            itsum += c.iterations;
+            if(c.iterations>=c.maxiter) ++ncap;
+        }
+        const dem_body &T = c.bodies.back();
+        double side=0.0;
+        for(auto &B : c.bodies) side = std::max(side,B.x.head<2>().norm());
+        double dz = T.x(2) - (0.5*sp.h+sp.h*(sp.n-1));
+        check(ncap<=nsteps/10 && itsum/nsteps<100.0, "iterations: mean "+str(itsum/nsteps,3)+" (100), steps at the limit "+str(ncap)+" of "+str(nsteps)+" (10 %)");
+        check(std::fabs(dz)<1.0e-5 && side<1.0e-5, "top box moved "+str(dz*1000.0,3)+" mm in z, largest sideways motion "+str(side*1000.0,3)+" mm (0.01 mm)");
+    }
+}
+
+// a box resting on its face with a step larger than the box: the manifold reduction takes the points
+// that touch first (the gravity of a step of 50 ms closes 21 mm, the nodes on the sides took the places
+// of two corners and the box tipped over: +45 % velocity)
+static void test_large_steps()
+{
+    std::cout<<"box 0.04 x 0.04 x 0.02 m on a 28 deg incline, mu = 0.5, large steps"<<std::endl;
+    const double th = 28.0*PI/180.0;
+    for(double dt : {1.0e-2,5.0e-2,1.0e-1})
+    {
+        dem_core c;
+        material(c,2500.0,0.5,0.0);
+        floor_plane(c);
+        incline(c,th);
+        add(c,box(c,0.04,0.04,0.02),dem_vec(0.0,0.0,0.01));
+        c.initialize();
+        int nsteps = int(0.5/dt+0.5);
+        double qmax=0.0;
+        for(int n=0; n<nsteps; ++n)
+        {
+            c.step(dt,nullptr);
+            qmax = std::max(qmax,std::fabs(c.bodies[0].q.y()));
+        }
+        double a = c.bodies[0].v(0)/(nsteps*dt);
+        double exact = 9.81*(sin(th)-0.5*cos(th));
+        check(std::fabs(a/exact-1.0)<1.0e-3 && qmax<1.0e-5 && std::fabs(c.bodies[0].x(2)-0.01)<1.0e-5,
+              "dt = "+str(dt*1000.0)+" ms: a = "+str(a)+" m/s2 ("+str(exact)+"), largest |q_y| "+str(qmax,2)+", z = "+str(c.bodies[0].x(2),6)+" m");
+    }
+}
+
 int main()
 {
     test_bounce();
     test_incline();
     test_collisions();
     test_stack();
+    test_tall_stacks();
+    test_large_steps();
     test_tunnelling();
     test_overlap();
     test_shapes();
