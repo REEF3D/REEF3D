@@ -40,11 +40,13 @@ namespace nhflow_rankprof
         precalc_wait,   // the gcsync at the end of wavegen_precalc_nhflow: the wait for the other ranks
         stage,          // wavegen_stage_nhflow (SI with B 95), own work
         relax,          // WL/U/V/W/P/turbulence relaxation
+        exchange,       // the wave generation spread over the ranks: packing, the exchanges, filling the values
         N
     };
 
     extern double t[N];
     extern long cols, cells;    // active zone columns and cells of the rank (last call of nhflow_precalc_relax)
+    extern long ev_cells;       // cells whose u, v, w the rank evaluated (last call; spread: for other ranks too)
 
     void reset();
     void step_end(double steptime, double wavecalc);

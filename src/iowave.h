@@ -327,6 +327,7 @@ private:
     // data of the rank: B 92 61 HDC, B 92 62 coupled FNPF, B 530 waves on the background)
     void gdist_build(lexer*,ghostcell*,const std::vector<double>&);
     void fnpf_precalc_relax_dist(lexer*,ghostcell*);
+    void nhflow_precalc_relax_dist(lexer*,fdm_nhf*,ghostcell*);
     int gdist=0;
     wavegen_spread gsp;
     std::vector<const std::vector<int>*> gd_src;      // sources (B 524) of the columns I evaluate

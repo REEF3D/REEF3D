@@ -32,7 +32,7 @@ Architect: Hans Bihs
 namespace nhflow_rankprof
 {
     double t[N] = {0.0};
-    long cols = 0, cells = 0;
+    long cols = 0, cells = 0, ev_cells = -1;
 
     namespace
     {
@@ -60,13 +60,14 @@ namespace nhflow_rankprof
     void report(lexer *p, ghostcell *pgc)
     {
         // columns of the gathered row
-        enum {c_cols=N, c_cells, c_wave, c_step, NA};
+        enum {c_cols=N, c_cells, c_evc, c_wave, c_step, NA};
 
         double v[NA];
         for(int k=0; k<N; ++k)
         v[k] = t[k];
         v[c_cols] = double(cols);
         v[c_cells] = double(cells);
+        v[c_evc] = double(ev_cells<0 ? cells : ev_cells);
         v[c_wave] = twave;
         v[c_step] = tstep;
 
@@ -87,8 +88,8 @@ namespace nhflow_rankprof
         auto at = [&](int r, int k) {return all[size_t(r)*NA+size_t(k)];};
 
         std::cout<<std::endl<<"NHFLOW wave generation by rank [ms/step, own work; "<<steps<<" steps]"<<std::endl;
-        std::cout<<"rank"<<std::setw(9)<<"cols"<<std::setw(10)<<"cells"<<std::setw(9)<<"eta"<<std::setw(9)<<"uvw"
-                 <<std::setw(9)<<"theory"<<std::setw(9)<<"ns/cell"<<std::setw(9)<<"precalc"<<std::setw(9)<<"pc_wait"
+        std::cout<<"rank"<<std::setw(9)<<"cols"<<std::setw(10)<<"cells"<<std::setw(10)<<"ev_cells"<<std::setw(9)<<"eta"<<std::setw(9)<<"uvw"
+                 <<std::setw(9)<<"theory"<<std::setw(9)<<"ns/cell"<<std::setw(9)<<"xchg"<<std::setw(9)<<"precalc"<<std::setw(9)<<"pc_wait"
                  <<std::setw(9)<<"stage"<<std::setw(9)<<"relax"<<std::setw(9)<<"wavegen"<<std::setw(9)<<"step"<<std::endl;
 
         double th_max=0.0, th_sum=0.0, wg_max=0.0, st_sum=0.0;
@@ -99,11 +100,13 @@ namespace nhflow_rankprof
         {
             const double th = at(r,theory_eta) + at(r,theory_uvw);
             const double ce = at(r,c_cells);
+            const double ev = at(r,c_evc);
 
-            std::cout<<std::setw(4)<<r<<std::setw(9)<<long(at(r,c_cols))<<std::setw(10)<<long(ce)<<std::fixed<<std::setprecision(2)
+            std::cout<<std::setw(4)<<r<<std::setw(9)<<long(at(r,c_cols))<<std::setw(10)<<long(ce)<<std::setw(10)<<long(ev)
+                     <<std::fixed<<std::setprecision(2)
                      <<std::setw(9)<<ms*at(r,theory_eta)<<std::setw(9)<<ms*at(r,theory_uvw)<<std::setw(9)<<ms*th
-                     <<std::setprecision(0)<<std::setw(9)<<(ce>0.0 ? 1.0e9*at(r,theory_uvw)/(ce*double(steps)) : 0.0)
-                     <<std::setprecision(2)
+                     <<std::setprecision(0)<<std::setw(9)<<(ev>0.0 ? 1.0e9*at(r,theory_uvw)/(ev*double(steps)) : 0.0)
+                     <<std::setprecision(2)<<std::setw(9)<<ms*at(r,exchange)
                      <<std::setw(9)<<ms*at(r,precalc)<<std::setw(9)<<ms*at(r,precalc_wait)<<std::setw(9)<<ms*at(r,stage)
                      <<std::setw(9)<<ms*at(r,relax)<<std::setw(9)<<ms*at(r,c_wave)<<std::setw(9)<<ms*at(r,c_step)<<std::endl;
 
