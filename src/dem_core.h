@@ -362,6 +362,8 @@ public:
     double sor = 1.0;           // relaxation factor of the Gauss-Seidel updates
     int inner = 2;              // passes over the contacts of one body pair within a sweep
     int idleskip = 8;           // contacts without impulse are visited in every n-th sweep only (0: in all)
+    int polishstart = 20;       // resting contacts: sweeps before the first exact solve of the sticking contacts (polish)
+    int polishevery = 40;       // sweeps to the next attempt, doubled after each (0: no polish)
 
     // statistics of the last step
     // restitution in water (E 35): e = e_dry exp(-35/St), St = m* u_n/(6 pi mu r*^2) with the reduced
@@ -374,6 +376,7 @@ public:
     int broadphase = 1;            // 0: all pairs are tested (reference for the test of the broad phase)
     int ncontacts = 0;
     int iterations = 0;
+    int polished = 0;           // accepted polish attempts
     double residual = 0.0;
     double maxpen = 0.0;
 
@@ -426,6 +429,7 @@ private:
     void apply_pseudo(int c, double Pn);
     double sweep(const vector<int> &idx, bool reverse, bool full=true);
     double sweep_pseudo(const vector<int> &idx, bool reverse);
+    bool polish(const vector<int> &idx, double vtol);
     inline dem_vec relvel(const dem_contact &C) const
     {
         const dem_body &A = bodies[C.a];

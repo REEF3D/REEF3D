@@ -297,11 +297,16 @@ void dem_core::prepare(double dt)
 
         double pred = C.gap + theta*dt*C.un0;
 
-        if(C.gap<=0.0 || pred<=0.0)
+        // a contact that touches within the allowed penetration (gap up to slop) is active with the
+        // target 0 (no restitution). The resting contacts of a stack or a pile have gaps of +-1e-8 m;
+        // as speculative contacts their target -gap/dt differed from the target 0 of their
+        // neighbours on the same face, which no rigid motion of the two bodies meets, and the sweeps
+        // stalled (40 boxes: at the iteration limit in every step; tutorial 6: 62 iterations a step)
+        if(C.gap<=slop || pred<=0.0)
         {
             // active: Newton impact law plus penetration stabilisation
             C.speculative = false;
-            C.target = (C.e>0.0 && uimp<-vrest) ? -C.e*uimp : -std::max(C.gap,0.0)/dt;
+            C.target = (C.e>0.0 && uimp<-vrest) ? -C.e*uimp : (C.gap<=slop ? 0.0 : -C.gap/dt);
             if(wetrest && C.e>0.0 && uimp<-vrest)
             C.target = -C.e*wet_restitution(C,-uimp)*uimp;
 
@@ -626,6 +631,8 @@ void dem_core::solve(double dt)
     hk->sync(*this,0,0.0,false);
 
     bool confirm = false;
+    polished = 0;
+    int nextpolish = polishstart, npolish = 0;
     for(int it=0; it<maxiter; ++it)
     {
         bool rev = (it%2==1);   // symmetric Gauss-Seidel: alternate the order
@@ -643,6 +650,20 @@ void dem_core::solve(double dt)
             if(residual<tol && full)
             break;
             confirm = residual<tol;
+
+            // resting contacts: the exact solution of the sticking contacts (polish), confirmed by the
+            // next sweep, which goes over all contacts. Attempts after polishstart sweeps, then after
+            // polishevery, 2 polishevery, 4 polishevery, ... more
+            if(!confirm && polishevery>0 && it+1==nextpolish && it<maxiter-3)
+            {
+                nextpolish += polishevery*(1<<std::min(npolish,10));
+                ++npolish;
+                if(polish(freec,tol*vref))
+                {
+                    ++polished;
+                    confirm = true;
+                }
+            }
             continue;
         }
 
@@ -718,6 +739,206 @@ void dem_core::solve(double dt)
 
     if(decoupled)
     hk->sync(*this,1,0.0,false);
+}
+
+// ---------------------------------------------------------------------------------------------
+// resting contacts (polish): projected Gauss-Seidel converges slowly where many contacts share a load
+// (stacks and piles: long load paths, statically indeterminate supports). If every loaded contact sticks,
+// the solution for this set of contacts is that of a linear system: the relative velocity at the loaded
+// contacts is the target along the normal and zero in the tangent plane. It is solved with conjugate
+// gradients, preconditioned with the diagonal of the Delassus operator W = J M^-1 J^T (symmetric and
+// positive semi-definite; the iteration stays in the range of W, so an indeterminate support keeps the
+// load distribution of the Gauss-Seidel iterate in its null space). A contact whose normal impulse turns
+// negative leaves the set (impulse zero) and the system is solved again (up to four passes). The result
+// is accepted if the impulses are in their friction cones and no contact without impulse approaches
+// faster than its target; otherwise the state before the attempt is restored. Not tried if a loaded
+// contact slides (impulse on the cone and a slip velocity above 1000 times the tolerance) or has rolling
+// or twisting friction. The sweeps continue in both cases; the next sweep confirms an accepted result.
+// ---------------------------------------------------------------------------------------------
+
+bool dem_core::polish(const vector<int> &idx, double vtol)
+{
+    // loaded contacts; rolling and twisting friction are not part of the linear system
+    vector<int> S;
+    for(int c : idx)
+    {
+        const dem_contact &C = contacts[c];
+        if(C.rr>0.0 || C.rt>0.0)
+        return false;
+        if(C.P(0)<=0.0)
+        continue;
+        // a sliding contact (impulse on the cone, slipping): not a resting set
+        if(sqrt(C.P(1)*C.P(1) + C.P(2)*C.P(2))>=(1.0-1.0e-6)*C.mu*C.P(0))
+        {
+            dem_vec u = relvel(C);
+            u -= C.n.dot(u)*C.n;
+            if(u.norm()>1000.0*vtol)
+            return false;
+        }
+        S.push_back(c);
+    }
+    if(S.size()<2)
+    return false;
+
+    // the state before the attempt
+    vector<dem_vec> vsave(bodies.size()), wsave(bodies.size()), Psave(idx.size());
+    for(size_t n=0; n<bodies.size(); ++n)
+    {
+        vsave[n] = bodies[n].v;
+        wsave[n] = bodies[n].w;
+    }
+    for(size_t k=0; k<idx.size(); ++k)
+    Psave[k] = contacts[idx[k]].P;
+
+    auto restore = [&]()
+    {
+        for(size_t n=0; n<bodies.size(); ++n)
+        {
+            bodies[n].v = vsave[n];
+            bodies[n].w = wsave[n];
+        }
+        for(size_t k=0; k<idx.size(); ++k)
+        contacts[idx[k]].P = Psave[k];
+        return false;
+    };
+
+    vector<dem_vec> dv(bodies.size(),dem_vec::Zero()), dw(bodies.size(),dem_vec::Zero());
+    vector<dem_vec> x, r, z, p, q, dinv;
+
+    // equality solve on S; contacts whose normal impulse turns negative leave S (impulse zero) and the
+    // system is solved again (a few passes)
+    for(int pass=0; pass<4; ++pass)
+    {
+        int ns = S.size();
+        if(ns==0)
+        break;
+
+        // W y for the impulses y (local frames) of S: body velocity changes, then the contacts
+        auto Wx = [&](const vector<dem_vec> &y, vector<dem_vec> &out)
+        {
+            for(int k=0; k<ns; ++k)
+            {
+                const dem_contact &C = contacts[S[k]];
+                dv[C.a].setZero();
+                dw[C.a].setZero();
+                if(C.b>=0)
+                {
+                    dv[C.b].setZero();
+                    dw[C.b].setZero();
+                }
+            }
+            for(int k=0; k<ns; ++k)
+            {
+                const dem_contact &C = contacts[S[k]];
+                dem_vec Pw = C.n*y[k](0) + C.t1*y[k](1) + C.t2*y[k](2);
+                const dem_body &A = bodies[C.a];
+                dv[C.a] += A.invm.cwiseProduct(Pw);
+                dw[C.a] += A.invI*(C.ra.cross(Pw));
+                if(C.b>=0)
+                {
+                    const dem_body &B = bodies[C.b];
+                    dv[C.b] -= B.invm.cwiseProduct(Pw);
+                    dw[C.b] -= B.invI*(C.rb.cross(Pw));
+                }
+            }
+            for(int k=0; k<ns; ++k)
+            {
+                const dem_contact &C = contacts[S[k]];
+                dem_vec u = dv[C.a] + dw[C.a].cross(C.ra);
+                if(C.b>=0)
+                u -= dv[C.b] + dw[C.b].cross(C.rb);
+                out[k] = dem_vec(C.n.dot(u),C.t1.dot(u),C.t2.dot(u));
+            }
+        };
+
+        x.assign(ns,dem_vec::Zero());
+        r.resize(ns); z.resize(ns); p.resize(ns); q.resize(ns); dinv.resize(ns);
+        double rz = 0.0, rmax = 0.0;
+        for(int k=0; k<ns; ++k)
+        {
+            const dem_contact &C = contacts[S[k]];
+            dem_vec u = relvel(C);
+            r[k] = -dem_vec(C.n.dot(u) - C.target, C.t1.dot(u), C.t2.dot(u));
+            for(int m=0; m<3; ++m)
+            dinv[k](m) = C.Wl(m,m)>1.0e-20 ? 1.0/C.Wl(m,m) : 0.0;
+            z[k] = dinv[k].cwiseProduct(r[k]);
+            p[k] = z[k];
+            rz += r[k].dot(z[k]);
+            rmax = std::max(rmax,r[k].cwiseAbs().maxCoeff());
+        }
+
+        int kmax = std::min(3*ns+10,500);
+        for(int it=0; it<kmax && rmax>=0.1*vtol; ++it)
+        {
+            Wx(p,q);
+            double pq = 0.0;
+            for(int k=0; k<ns; ++k)
+            pq += p[k].dot(q[k]);
+            if(pq<=1.0e-300)
+            break;
+            double alpha = rz/pq;
+            rmax = 0.0;
+            for(int k=0; k<ns; ++k)
+            {
+                x[k] += alpha*p[k];
+                r[k] -= alpha*q[k];
+                rmax = std::max(rmax,r[k].cwiseAbs().maxCoeff());
+            }
+            double rznew = 0.0;
+            for(int k=0; k<ns; ++k)
+            {
+                z[k] = dinv[k].cwiseProduct(r[k]);
+                rznew += r[k].dot(z[k]);
+            }
+            double beta = rznew/rz;
+            rz = rznew;
+            for(int k=0; k<ns; ++k)
+            p[k] = z[k] + beta*p[k];
+        }
+        if(rmax>=vtol)
+        return restore();
+
+        for(int k=0; k<ns; ++k)
+        {
+            dem_contact &C = contacts[S[k]];
+            C.P += x[k];
+            apply(S[k],C.n*x[k](0) + C.t1*x[k](1) + C.t2*x[k](2));
+        }
+
+        // contacts that would pull: no impulse, out of the set
+        vector<int> keep;
+        for(int c : S)
+        {
+            dem_contact &C = contacts[c];
+            if(C.P(0)>=0.0)
+            {
+                keep.push_back(c);
+                continue;
+            }
+            apply(c,-(C.n*C.P(0) + C.t1*C.P(1) + C.t2*C.P(2)));
+            C.P.setZero();
+        }
+        if(keep.size()==S.size())
+        break;
+        S.swap(keep);
+        if(pass==3)
+        return restore();
+    }
+
+    // accepted if the impulses are in their cones and no contact without impulse approaches faster than
+    // its target
+    for(int c : idx)
+    {
+        const dem_contact &C = contacts[c];
+        if(C.P(0)>0.0)
+        {
+            if(sqrt(C.P(1)*C.P(1) + C.P(2)*C.P(2))>C.mu*C.P(0))
+            return restore();
+        }
+        else if(C.n.dot(relvel(C)) < C.target - vtol)
+        return restore();
+    }
+    return true;
 }
 
 void dem_core::apply_pseudo(int c, double Pn)
