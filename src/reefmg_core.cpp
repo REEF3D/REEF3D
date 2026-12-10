@@ -76,6 +76,15 @@ namespace
         for(;k<nz;++k) s0+=a[k]*b[k];
     }
 
+    //  wall time of a block added to an accumulator (krylov_times(), precondition_time())
+    struct acc_timer
+    {
+        double &acc;
+        const std::chrono::steady_clock::time_point t0;
+        explicit acc_timer(double &a) : acc(a), t0(std::chrono::steady_clock::now()) {}
+        ~acc_timer(){acc+=std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();}
+    };
+
     //  writable counterpart, for building coarse levels and factorisations
     template<class C> struct sc_mview
     {
@@ -138,6 +147,7 @@ reefmg_core::reefmg_core()
     pctime=0.0;
     pccount=0;
     for(int m=0;m<4;++m) devt[m]=0.0;
+    for(int m=0;m<4;++m) ktime[m]=0.0;
     errmsg[0]='\0';
 }
 
@@ -998,8 +1008,14 @@ void reefmg_core::residual(sc_level &L)
 {
     if(pcbits==32 || (fexact && fineop))
     {
+        {
+        acc_timer tm(ktime[1]);
         halo(L);
+        }
+        {
+        acc_timer tm(ktime[0]);
         fineop->fine_apply(L,&L.u[0],&L.r[0]);
+        }
 
         for(const long col : L.aoff)
         {
@@ -1010,6 +1026,7 @@ void reefmg_core::residual(sc_level &L)
         return;
     }
 
+    acc_timer tm(ktime[0]);   // with its halo exchange
     residual_t<double>(L);
 }
 
@@ -1245,8 +1262,15 @@ double reefmg_core::dot(const sc_level &L,const std::vector<double> &a,
     acc4(&a[col],&b[col],nz,s0,s1,s2,s3);
 
     double s=(s0+s1)+(s2+s3), g=0.0;
-    MPI_Allreduce(&s,&g,1,MPI_DOUBLE,MPI_SUM,comm);
+    kreduce(&s,&g,1);
     return g;
+}
+
+//  MPI_Allreduce (sum) of the outer iteration, timed (krylov_times())
+void reefmg_core::kreduce(double *loc,double *g,int n) const
+{
+    acc_timer tm(ktime[2]);
+    MPI_Allreduce(loc,g,n,MPI_DOUBLE,MPI_SUM,comm);
 }
 
 //  x is exchanged in place.  The previous version swapped L.u out and
@@ -1256,7 +1280,12 @@ double reefmg_core::dot(const sc_level &L,const std::vector<double> &a,
 void reefmg_core::apply(sc_level &L,int l,std::vector<double> &x,
                              std::vector<double> &y)
 {
+    {
+    acc_timer tm(ktime[1]);
     halo_vec(L,x);
+    }
+
+    acc_timer tm(ktime[0]);
 
     if(pcbits==32 || (fexact && fineop))
     {
@@ -1278,13 +1307,7 @@ void reefmg_core::precondition(std::vector<double> &rhs,
                                     std::vector<double> &x,int pre,int post)
 {
     //  wall time of the preconditioner (precondition_time())
-    struct pc_timer
-    {
-        double &acc;
-        const std::chrono::steady_clock::time_point t0;
-        explicit pc_timer(double &a) : acc(a), t0(std::chrono::steady_clock::now()) {}
-        ~pc_timer(){acc+=std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();}
-    } timer(pctime);
+    acc_timer timer(pctime);
     ++pccount;
 
     if(devmode)
@@ -1315,6 +1338,7 @@ void reefmg_core::cycle_step(int pre,int post)
 
     if(pcbits==64 && !(fexact && fineop) && !devmode)
     {
+        acc_timer tm(ktime[3]);
         vcycle(0,pre,post);
         return;
     }
@@ -1433,7 +1457,7 @@ int reefmg_core::solve(double tol,int maxiter,double &relres,int pre,int post)
                 acc4(sc,sc,nz,s0,s1,s2,s3);
             }
             double loc=(s0+s1)+(s2+s3), g=0.0;
-            MPI_Allreduce(&loc,&g,1,MPI_DOUBLE,MPI_SUM,comm);
+            kreduce(&loc,&g,1);
             sn=sqrt(g);
         }
 
@@ -1465,7 +1489,7 @@ int reefmg_core::solve(double tol,int maxiter,double &relres,int pre,int post)
                 acc4(tc,sc,nz,b0,b1,b2,b3);
             }
             double loc[2]={(a0+a1)+(a2+a3),(b0+b1)+(b2+b3)}, g[2]={0.0,0.0};
-            MPI_Allreduce(loc,g,2,MPI_DOUBLE,MPI_SUM,comm);
+            kreduce(loc,g,2);
             omega=(g[0]>0.0)? g[1]/g[0] : 0.0;
         }
 
@@ -1487,7 +1511,7 @@ int reefmg_core::solve(double tol,int maxiter,double &relres,int pre,int post)
                 acc4(hc,rc,nz,b0,b1,b2,b3);
             }
             double loc[2]={(a0+a1)+(a2+a3),(b0+b1)+(b2+b3)}, g[2]={0.0,0.0};
-            MPI_Allreduce(loc,g,2,MPI_DOUBLE,MPI_SUM,comm);
+            kreduce(loc,g,2);
             rn  =sqrt(g[0]);
             rho1=g[1];
         }
@@ -1609,7 +1633,7 @@ int reefmg_core::solve_gcr(double tol,int maxiter,double &relres)
                     loc[m]+=a;
                 }
             }
-            MPI_Allreduce(loc,g,k,MPI_DOUBLE,MPI_SUM,comm);
+            kreduce(loc,g,k);
             double beta[M]={0.0,0.0,0.0};
             for(int m=0;m<k;++m) beta[m]=(cc[m]>0.0)? g[m]/cc[m] : 0.0;
 
@@ -1635,7 +1659,7 @@ int reefmg_core::solve_gcr(double tol,int maxiter,double &relres)
                 acc4(&kr[col],&c[col],nz,b0,b1,b2,b3);
             }
             double loc[2]={(a0+a1)+(a2+a3),(b0+b1)+(b2+b3)};
-            MPI_Allreduce(loc,g2,2,MPI_DOUBLE,MPI_SUM,comm);
+            kreduce(loc,g2,2);
         }
         if(!(g2[0]>0.0)) break;
         cc[k]=g2[0];
@@ -1656,7 +1680,7 @@ int reefmg_core::solve_gcr(double tol,int maxiter,double &relres)
                 acc4(rc,rc,nz,a0,a1,a2,a3);
             }
             double loc=(a0+a1)+(a2+a3), g=0.0;
-            MPI_Allreduce(&loc,&g,1,MPI_DOUBLE,MPI_SUM,comm);
+            kreduce(&loc,&g,1);
             rn=sqrt(g);
         }
 

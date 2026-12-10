@@ -332,6 +332,15 @@ public:
     long precondition_calls() const {return pccount;}
     void reset_timers();
 
+    //  the outer iteration on this rank since construction (never reset: read differences),
+    //  in seconds: t[0] products with the fine operator (apply, residual), t[1] their halo
+    //  exchanges, t[2] its reductions (MPI_Allreduce, the wait for the slowest rank included),
+    //  t[3] V-cycles of the stationary iteration called directly (cycle_step in double; all
+    //  others are in precondition_time())
+    void krylov_times(double t[4]) const {for(int m=0;m<4;++m) t[m]=ktime[m];}
+    //  device_timing() as numbers: upload, transfers, barriers, device (since reset_timers())
+    void device_times(double t[4]) const {for(int m=0;m<4;++m) t[m]=devt[m];}
+
     //  device path: where the time went since the last reset_timers(), on
     //  this rank - writing the coefficients (upload), writing right-hand
     //  sides and reading corrections (transfers), waiting for the other
@@ -405,6 +414,8 @@ private:
     double pctime;           // see precondition_time()
     long pccount;
     double devt[4];          // see device_timing()
+    mutable double ktime[4]; // see krylov_times()
+    void kreduce(double *loc,double *g,int n) const;   // the timed MPI_Allreduce (sum)
 
     std::vector<sc_level> lev;
 

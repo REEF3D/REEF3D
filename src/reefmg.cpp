@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include "vec.h"
 #include "matrix_diag.h"
 #include "solver_print.h"
+#include "fnpf_prof.h"
 #include "matrix_diag_hash.h"
 #ifdef REEF3D_USE_HYPRE
 #include "hypre_struct.h"
@@ -530,9 +531,18 @@ void reefmg::start_solver8(lexer *p, ghostcell *pgc, double *f, vec &rhs,
 {
     p->solveriter=0;
 
+    //  FNPF step profile (fnpf_prof, inside the Laplace scope only): the parts of this solve
+    const bool prof=fnpf_prof::in_laplace();
+    const double tprof0=pgc->timer();
+    double k0[4],d0[4];
+    mg.krylov_times(k0);
+    mg.device_times(d0);
+    const double pc0=mg.precondition_time();
+
     starttime=pgc->timer();
     fill_matrix8(p,f,rhs,M);
-    p->matrixtime+=pgc->timer()-starttime;
+    const double filltime=pgc->timer()-starttime;
+    p->matrixtime+=filltime;
 
     //  A 328 1: BiCGStab with the full sigma operator (fine_apply), the
     //  V-cycle on its 7-point part as preconditioner.
@@ -591,6 +601,28 @@ void reefmg::start_solver8(lexer *p, ghostcell *pgc, double *f, vec &rhs,
     p->final_res=relres;
 
     fillbackvec8(p,f);
+
+    //  FNPF step profile: the parts of this solve on this rank (the times of the core are cumulative)
+    if(prof)
+    {
+        double k1[4],d1[4];
+        mg.krylov_times(k1);
+        mg.device_times(d1);
+        const double pc1=mg.precondition_time();
+
+        fnpf_prof::sub(fnpf_prof::mg_total,pgc->timer()-tprof0);
+        fnpf_prof::sub(fnpf_prof::mg_fill,filltime);
+        fnpf_prof::sub(fnpf_prof::mg_coarsen,coarsentime);
+        fnpf_prof::sub(fnpf_prof::mg_upload,d1[0]-d0[0]);
+        fnpf_prof::sub(fnpf_prof::mg_solve,solvetime);
+        fnpf_prof::sub(fnpf_prof::kr_precond,(pc1-pc0)+(k1[3]-k0[3]));
+        fnpf_prof::sub(fnpf_prof::kr_operator,k1[0]-k0[0]);
+        fnpf_prof::sub(fnpf_prof::kr_halo,k1[1]-k0[1]);
+        fnpf_prof::sub(fnpf_prof::kr_reduce,k1[2]-k0[2]);
+        fnpf_prof::sub(fnpf_prof::dev_transfers,d1[1]-d0[1]);
+        fnpf_prof::sub(fnpf_prof::dev_barriers,d1[2]-d0[2]);
+        fnpf_prof::sub(fnpf_prof::dev_wait,d1[3]-d0[3]);
+    }
 
     if(p->mpirank==0 && p->count%p->P12==0 && !solver_print_quiet())
     cout<<"REEFMG cycles "<<p->solveriter

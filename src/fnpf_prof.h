@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #ifndef FNPF_PROF_H_
@@ -31,7 +31,10 @@ class ghostcell;
 // FNPF time step profile: wall time of the parts of a step, summed over the steps.
 // The parts of fnpf_RK3::start / fnpf_RK4::start are timed at the top level (no nesting); what is not timed
 // there (the RK combinations, the copies of K) is rk_rest. report() prints the mean over
-// the ranks and the slowest rank per step, every 100 steps and at the end of the run.
+// the ranks and the slowest rank per step, every 100 steps and at the end of the run; step_line() the
+// split of the last step, at the steps of P 12, after the line of laplacetime.
+// Inside the Laplace scope, REEFMG (reefmg::start_solver8) adds its own split with sub(): only the solves
+// of that scope are counted (not the psi solves of the floating bodies, which are in body).
 namespace fnpf_prof
 {
     enum id
@@ -41,22 +44,36 @@ namespace fnpf_prof
         // fnpf_RK3::start / fnpf_RK4::start
         fsfbc, fsfdisc, sigma, bc3d, gc3d, laplace, fsfwvel, velcalc,
         relax, damping, wetdry, coastline, breaking, inflow, gc2d, body,
+        // nested in laplace: REEFMG (startF, var 8) and its parts
+        mg_total, mg_fill, mg_coarsen, mg_upload, mg_solve,
+        kr_precond, kr_operator, kr_halo, kr_reduce,
+        dev_wait, dev_transfers, dev_barriers,
         N
     };
+    
+    // the top-level parts of the RK stages: fsfbc .. body
+    const int rk_end = mg_total;
     
     extern double t[N];
     extern double tstep;
     extern int steps;
+    extern int active;
     
     struct scope
     {
         id k;
+        int prev;
         double t0;
-        explicit scope(id kk) : k(kk), t0(MPI_Wtime()) {}
-        ~scope() {t[k] += MPI_Wtime() - t0;}
+        explicit scope(id kk) : k(kk), prev(active), t0(MPI_Wtime()) {active=kk;}
+        ~scope() {t[k] += MPI_Wtime() - t0; active=prev;}
     };
     
+    // a part nested in the Laplace scope (no effect outside it)
+    inline void sub(id k, double v) {if(active==laplace) t[k] += v;}
+    inline bool in_laplace() {return active==laplace;}
+    
     void step_end(double steptime);
+    void step_line(lexer*, ghostcell*);
     void report(lexer*, ghostcell*, bool final);
 }
 
