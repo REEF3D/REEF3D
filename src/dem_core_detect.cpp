@@ -1114,18 +1114,38 @@ void dem_core::reduce()
             // those within a third of the contact margin, which the impulses of the step can still
             // close. A corner next to a face must not lose its place to points that are farther out
             // but several millimetres away. A patch at rest has all its points in this set.
-            vector<size_t> near;
-            for(size_t c : mem)
+            // Before them the points that touch: those within a small band above the smallest gap,
+            // now or at the end of the step with the velocities before the contacts. With a large
+            // step the margin and the closing distance (gravity) reach beyond the particle, and the
+            // nodes on the sides of a box resting on its face took the places of the corners of that
+            // face (a box on an incline tipped over with steps of 50 ms)
+            vector<size_t> near, touch;
+            vector<double> pgap(mem.size());
+            double gmin = 1.0e30, pmin = 1.0e30;
+            for(size_t m=0; m<mem.size(); ++m)
             {
-                const dem_contact &C = contacts[c];
+                const dem_contact &C = contacts[mem[m]];
                 const dem_body &A = bodies[C.a];
                 dem_vec u = A.v + A.w.cross(C.x - A.x);
                 if(C.b>=0)
                 u -= bodies[C.b].v + bodies[C.b].w.cross(C.x - bodies[C.b].x);
                 else
                 u -= C.vwall;
-                if(C.gap + dtstep*C.n.dot(u) <= 0.0 || C.gap <= marginstep/3.0)
-                near.push_back(c);
+                pgap[m] = C.gap + dtstep*C.n.dot(u);
+                gmin = std::min(gmin,C.gap);
+                pmin = std::min(pmin,pgap[m]);
+            }
+            double rb = shapes[bodies[contacts[mem[0]].a].shape].rbound;
+            if(contacts[mem[0]].b>=0)
+            rb = std::min(rb,shapes[bodies[contacts[mem[0]].b].shape].rbound);
+            double band = std::max(2.0*slop,1.0e-3*rb);
+            for(size_t m=0; m<mem.size(); ++m)
+            {
+                const dem_contact &C = contacts[mem[m]];
+                if(pgap[m] <= 0.0 || C.gap <= marginstep/3.0)
+                near.push_back(mem[m]);
+                if(C.gap <= gmin + band || pgap[m] <= pmin + band)
+                touch.push_back(mem[m]);
             }
 
             // farthest point sampling started from the point farthest from the centroid of the set
@@ -1197,17 +1217,22 @@ void dem_core::reduce()
 
             for(int side=0; side<2; ++side)
             {
-                vector<size_t> smem, snear;
+                vector<size_t> smem, snear, stouch;
                 for(size_t c : mem)
                 if((contacts[c].a==lo(contacts[c])) == (side==0))
                 smem.push_back(c);
                 for(size_t c : near)
                 if((contacts[c].a==lo(contacts[c])) == (side==0))
                 snear.push_back(c);
+                for(size_t c : touch)
+                if((contacts[c].a==lo(contacts[c])) == (side==0))
+                stouch.push_back(c);
                 if(smem.empty())
                 continue;
 
                 sel.clear();
+                if(stouch.size()<snear.size())
+                sample(stouch);
                 if(snear.size()<smem.size())
                 sample(snear);
                 sample(smem);
