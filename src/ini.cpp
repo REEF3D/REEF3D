@@ -752,7 +752,7 @@ void control::ini_default()
 	C3=10.0;		// double density concentration in air
 	C4=0.0;			// double viscosity air + concentration
 	C10=0;          // int concentration transfer on/off
-	C15=0;          // int concentration convection
+	C15=5;          // int concentration convection: WENO5 in the non-conservative form, which keeps a uniform concentration uniform (the flux form C 15 4 does not where the discrete velocity has a divergence: at in- and outflow, where the cells grow); the refinement (G 1) takes 0, 1 or 4
 	C20=0;          // int concentration diffusion
 	C30=0.0;        // double the concentration at saturation [kg/m3]: the sink of fish_oxygen.dat on, the concentration over it
 	C50_1=1.0; 		// double fill ration concentration area 1
