@@ -14,6 +14,7 @@
 // Run:
 //   ./reefmg_device_test                 checks (exit code 1 on a failure)
 //   ./reefmg_device_test bench NX NY NZ  timing of the solvers on one problem
+//   ./reefmg_device_test bench NX NY NZ mf   the N 27 / N 28 section only
 //
 // Test problem: the 7-point Poisson operator of a sigma-like grid, stretched
 // in x and z, Neumann at the sides and the bottom, Dirichlet at the top (the
@@ -43,6 +44,12 @@
 //      side, dry-block and bed rows that are not regular; one V-cycle with the
 //      columns = without them to 1e-5, the same BiCGStab and device-Krylov
 //      iterations (+-1), the solutions to 1e-8; Metal = the reference device
+//   8. N 28, the outer BiCGStab on the device in double-float: with the stored
+//      rows and with the columns of check 7, the iterations of the CPU outer
+//      iteration (+-1), the true residual |b - A x| / |b| (in double, from the
+//      rows) within twice the tolerance, the solution = CPU fp64 to 1e-8; from
+//      the solution as start value: no iteration, x unchanged to 1e-13;
+//      Metal the same
 
 #include "reefmg_core.h"
 #include "reefmg_device.h"
@@ -75,6 +82,8 @@ struct config
     int hostcycles=0;    // >0: instead of a solve, that many vcycle(0) calls from u = 0, as the
                          // REEFAMR level-0 multigrids and reefmg2D drive it
     const struct mfdata *mf=nullptr;   // N 27: the columns of level 0 (check 7)
+    bool outer=false;                  // N 28: the outer iteration on the device (check 8)
+    const std::vector<double> *u0=nullptr;   // start value (default 0)
 };
 
 // N 27: per-column data of level 0, the layout of matrix_diag::fnpf_columns
@@ -93,6 +102,7 @@ struct result
     long pccalls=0;
     std::string timing, profile;
     bool on_device=false;
+    bool outer=false;        // N 28 in use
     std::string status;
 };
 
@@ -110,6 +120,7 @@ static result run(const problem &pr,const config &c,int repeat=1)
     mg.set_device_cycle(c.dcycles,c.dsweeps);
     mg.set_device_precision(c.dprec);
     if(c.mf) mg.set_device_columns(true);
+    mg.set_device_outer(c.outer);
     if(c.tail==-2) unsetenv("REEFMG_DEVICE_TAIL");
     else setenv("REEFMG_DEVICE_TAIL",std::to_string(c.tail).c_str(),1);
 
@@ -145,7 +156,7 @@ static result run(const problem &pr,const config &c,int repeat=1)
     double best=1.0e30;
     for(int r=0;r<repeat;++r)
     {
-        for(long q=0;q<Nc;++q){L.f[q]=pr.F[q]; L.u[q]=0.0;}
+        for(long q=0;q<Nc;++q){L.f[q]=pr.F[q]; L.u[q]=c.u0? (*c.u0)[q] : 0.0;}
         mg.reset_timers();
         const auto t0=std::chrono::steady_clock::now();
         if(c.hostcycles>0)
@@ -161,6 +172,7 @@ static result run(const problem &pr,const config &c,int repeat=1)
             res.pccalls=mg.precondition_calls();
             res.timing=mg.device_timing();
         }
+        res.outer=mg.device_outer();
     }
     res.seconds=best;
     res.profile=mg.device_profile();
@@ -329,7 +341,7 @@ static void suite(const char *name,const problem &pr,int bits,int levels,bool me
 
 static problem make_problem_mf(int nx,int ny,int nz,mfdata &md);
 
-static void bench(int nx,int ny,int nz)
+static void bench(int nx,int ny,int nz,bool mfonly)
 {
     const problem pr=make_problem(nx,ny,nz,false,true);
     std::printf("benchmark %d x %d x %d = %.2f M cells, BiCGStab to 1e-8, best of 3\n",nx,ny,nz,1.0e-6*nx*ny*nz);
@@ -354,6 +366,7 @@ static void bench(int nx,int ny,int nz)
     if(nx*ny*nz<=4000000)
     {config c; c.tol=1e-8; c.device=4; rows.push_back({"reference device, Krylov (N 16 4)",c});}
 
+    if(mfonly) rows.clear();
     for(size_t r=0;r<rows.size();++r)
     {
         const result res=run(pr,rows[r].c,3);
@@ -382,11 +395,14 @@ static void bench(int nx,int ny,int nz)
         {config c; c.tol=1e-8; c.device=1; c.mf=&md; r2.push_back({"Metal (N 16 1), columns (N 27)",c});}
         {config c; c.tol=1e-8; c.device=2; r2.push_back({"Metal Krylov (N 16 2), stored rows",c});}
         {config c; c.tol=1e-8; c.device=2; c.mf=&md; r2.push_back({"Metal Krylov, columns (N 27)",c});}
+        {config c; c.tol=1e-8; c.device=1; c.mf=&md; c.outer=true; r2.push_back({"Metal, columns, outer on the GPU (N 28)",c});}
+        {config c; c.tol=1e-8; c.device=1; c.outer=true; r2.push_back({"Metal, stored rows, outer on the GPU",c});}
 #endif
         if(nx*ny*nz<=4000000)
         {
             {config c; c.tol=1e-8; c.device=3; r2.push_back({"reference device, stored rows",c});}
             {config c; c.tol=1e-8; c.device=3; c.mf=&md; r2.push_back({"reference device, columns (N 27)",c});}
+            {config c; c.tol=1e-8; c.device=3; c.mf=&md; c.outer=true; r2.push_back({"reference device, columns, N 28",c});}
         }
         for(size_t r=0;r<r2.size();++r)
         {
@@ -531,11 +547,82 @@ static void suite_mf(bool metal)
     }
 }
 
+// ------------------------------------- 8. N 28 (the outer iteration in double-float)
+// |b - A x| / |b| in double with the problem's rows, over the active cells
+static double true_residual(const problem &pr,const std::vector<double> &u)
+{
+    const long sx=(long)(pr.ny+2)*pr.nz, sy=pr.nz;
+    double rr=0.0, bb=0.0;
+    for(int i=0;i<pr.nx;++i)
+    for(int j=0;j<pr.ny;++j)
+    for(int k=0;k<pr.nz;++k)
+    {
+        const long q=pr.idx(i,j,k);
+        if(!pr.act[q]) continue;
+        double v=pr.P[q]*u[q]+pr.N[q]*u[q+sx]+pr.S[q]*u[q-sx]+pr.W[q]*u[q+sy]+pr.E[q]*u[q-sy];
+        if(k<pr.nz-1) v+=pr.T[q]*u[q+1];
+        if(k>0)       v+=pr.B[q]*u[q-1];
+        const double r=pr.F[q]-v;
+        rr+=r*r;
+        bb+=pr.F[q]*pr.F[q];
+    }
+    return bb>0.0? std::sqrt(rr/bb) : std::sqrt(rr);
+}
+
+static void suite_df_one(const char *name,const problem &pr,const mfdata *md,bool metal)
+{
+    std::printf("\nN 28, the outer iteration on the device in double-float: %s, %d x %d x %d\n",name,pr.nx,pr.ny,pr.nz);
+    config ref; ref.bits=64;
+    config dev; dev.device=3; dev.mf=md;
+    config dfo=dev; dfo.outer=true;
+    const result r0=run(pr,ref), rd=run(pr,dev), ro=run(pr,dfo);
+    check(ro.on_device && ro.outer,"reference device with the outer iteration on it ("+ro.status+")");
+    check(std::abs(ro.it-rd.it)<=1,fmt("BiCGStab on the device: %g iterations (on the CPU ranks %g)",ro.it,rd.it));
+    const double tr=true_residual(pr,ro.u), td=true_residual(pr,rd.u);
+    check(ro.relres<=1.0e-10 && tr<=2.0e-10,fmt("true residual %.2e (recurrence %.2e; CPU outer iteration %.2e)",tr,ro.relres,td));
+    const double e=maxdiff(pr,r0.u,ro.u);
+    check(e<1.0e-8,fmt("solution = CPU fp64 to %.1e",e));
+
+    // from the solution: no iteration, x as given (double-float holds it to about 2^-48)
+    {
+        config w=dfo; w.u0=&r0.u;
+        const result rw=run(pr,w);
+        const double ew=maxdiff(pr,r0.u,rw.u);
+        check(rw.it==0 && ew<1.0e-13,fmt("start value = the solution: %g iterations, x unchanged to %.1e",rw.it,ew));
+    }
+    if(metal)
+    {
+        config g=dfo; g.device=1;
+        const result rg=run(pr,g);
+        const double tg=true_residual(pr,rg.u), eg=maxdiff(pr,r0.u,rg.u);
+        check(rg.on_device && rg.outer && std::abs(rg.it-ro.it)<=1 && tg<=2.0e-10 && eg<1.0e-8,
+              fmt("Metal: %g iterations, true residual %.2e, solution = CPU fp64 to %.1e",rg.it,tg,eg));
+        config gw=g; gw.u0=&r0.u;
+        const result rgw=run(pr,gw);
+        const double egw=maxdiff(pr,r0.u,rgw.u);
+        check(rgw.it==0 && egw<1.0e-13,fmt("Metal, start value = the solution: %g iterations, x unchanged to %.1e",rgw.it,egw));
+    }
+}
+
+static void suite_df(bool metal)
+{
+    suite_df_one("stored rows",make_problem(48,40,12,false,true),nullptr,metal);
+    mfdata md;
+    const problem pm=make_problem_mf(48,40,12,md);
+    suite_df_one("with the columns of N 27",pm,&md,metal);
+    // the Krylov devices (N 16 4) keep their own solve: N 28 is not taken
+    {
+        config k; k.device=4; k.outer=true;
+        const result rk=run(make_problem(16,16,4,false,false),k);
+        check(rk.on_device && !rk.outer && rk.relres<=1.0e-10,"N 16 4 with N 28: the device's Krylov solve, not the outer iteration");
+    }
+}
+
 int main(int argc,char **argv)
 {
     if(argc>=5 && std::string(argv[1])=="bench")
     {
-        bench(std::atoi(argv[2]),std::atoi(argv[3]),std::atoi(argv[4]));
+        bench(std::atoi(argv[2]),std::atoi(argv[3]),std::atoi(argv[4]),argc>=6 && std::string(argv[5])=="mf");
         return 0;
     }
 
@@ -561,6 +648,7 @@ int main(int argc,char **argv)
     suite("single layer (depth-averaged)",make_problem(96,80,1,false,true),32,0,metal);
     suite("flume, 1 cell wide",make_problem(200,1,10,false,false),32,0,metal);
     suite_mf(metal);
+    suite_df(metal);
 
     // a device that cannot be created leaves the CPU path in place
     {

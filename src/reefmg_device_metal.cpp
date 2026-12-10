@@ -69,6 +69,79 @@ typedef half rmg_h;
 inline float rmg_hf(rmg_h x){return float(x);}
 inline rmg_h rmg_toh(float x){return rmg_h(x);}
 inline void rmg_barrier(){threadgroup_barrier(mem_flags::mem_device);}
+inline float rmg_fma(float a, float b, float c){return fma(a,b,c);}
+
+)MSL";
+
+    //  N 28: the outer iteration in double-float, a library of its own compiled with fast math
+    //  off (rmg_two_sum's error terms must not be reassociated away)
+    const char *rmg_metal_df_entries = R"MSL(
+
+kernel void k_df_resid(constant rmg_dfp &P [[buffer(0)]],
+                       const device rmg_df *b [[buffer(1)]], const device rmg_df *x [[buffer(2)]],
+                       device rmg_df *r [[buffer(3)]], device float *h [[buffer(4)]], device float *p [[buffer(5)]],
+                       const device unsigned char *act [[buffer(6)]],
+                       const device float *cp [[buffer(7)]], const device float *cn [[buffer(8)]],
+                       const device float *cs [[buffer(9)]], const device float *cw [[buffer(10)]],
+                       const device float *ce [[buffer(11)]], const device float *ct [[buffer(12)]],
+                       const device float *cb [[buffer(13)]],
+                       const device float *lp [[buffer(14)]], const device float *ln [[buffer(15)]],
+                       const device float *ls [[buffer(16)]], const device float *lw [[buffer(17)]],
+                       const device float *le [[buffer(18)]], const device float *lt [[buffer(19)]],
+                       const device float *lb [[buffer(20)]],
+                       const device float *mc [[buffer(21)]], const device float *mcl [[buffer(22)]],
+                       const device float *ml [[buffer(23)]], const device float *mll [[buffer(24)]],
+                       device rmg_df *part [[buffer(25)]],
+                       uint t [[thread_position_in_grid]])
+{
+    rmg_df_resid(P,t,b,x,r,h,p,act,cp,cn,cs,cw,ce,ct,cb,lp,ln,ls,lw,le,lt,lb,mc,mcl,ml,mll,part);
+}
+
+kernel void k_df_apply(constant rmg_dfp &P [[buffer(0)]],
+                       const device float *u [[buffer(1)]], device rmg_df *y [[buffer(2)]],
+                       const device float *h [[buffer(3)]], const device rmg_df *s [[buffer(4)]],
+                       const device unsigned char *act [[buffer(5)]],
+                       const device float *cp [[buffer(6)]], const device float *cn [[buffer(7)]],
+                       const device float *cs [[buffer(8)]], const device float *cw [[buffer(9)]],
+                       const device float *ce [[buffer(10)]], const device float *ct [[buffer(11)]],
+                       const device float *cb [[buffer(12)]],
+                       const device float *lp [[buffer(13)]], const device float *ln [[buffer(14)]],
+                       const device float *ls [[buffer(15)]], const device float *lw [[buffer(16)]],
+                       const device float *le [[buffer(17)]], const device float *lt [[buffer(18)]],
+                       const device float *lb [[buffer(19)]],
+                       const device float *mc [[buffer(20)]], const device float *mcl [[buffer(21)]],
+                       const device float *ml [[buffer(22)]], const device float *mll [[buffer(23)]],
+                       device rmg_df *part [[buffer(24)]],
+                       uint t [[thread_position_in_grid]])
+{
+    rmg_df_apply(P,t,u,y,h,s,act,cp,cn,cs,cw,ce,ct,cb,lp,ln,ls,lw,le,lt,lb,mc,mcl,ml,mll,part);
+}
+
+kernel void k_df_supd(constant rmg_dfp &P [[buffer(0)]],
+                      device rmg_df *r [[buffer(1)]], const device rmg_df *v [[buffer(2)]],
+                      device float *s1 [[buffer(3)]], device rmg_df *part [[buffer(4)]],
+                      uint t [[thread_position_in_grid]])
+{
+    rmg_df_supd(P,t,r,v,s1,part);
+}
+
+kernel void k_df_xr(constant rmg_dfp &P [[buffer(0)]],
+                    device rmg_df *x [[buffer(1)]], const device float *y [[buffer(2)]],
+                    const device float *z [[buffer(3)]], device rmg_df *r [[buffer(4)]],
+                    const device rmg_df *tv [[buffer(5)]], const device float *h [[buffer(6)]],
+                    device rmg_df *part [[buffer(7)]],
+                    uint t [[thread_position_in_grid]])
+{
+    rmg_df_xr(P,t,x,y,z,r,tv,h,part);
+}
+
+kernel void k_df_p(constant rmg_dfp &P [[buffer(0)]],
+                   device float *p [[buffer(1)]], const device rmg_df *r [[buffer(2)]],
+                   const device rmg_df *v [[buffer(3)]],
+                   uint t [[thread_position_in_grid]])
+{
+    rmg_df_p(P,t,p,r,v);
+}
 
 )MSL";
 
@@ -267,11 +340,14 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
 
     enum {PS_SMOOTH=0, PS_SMOOTH_H, PS_TAIL, PS_RESTRICT, PS_PROLONG, PS_COARSEN, PS_FACTOR, PS_FACTOR_H,
           PS_WRAP, PS_ZERO, PS_APPLY, PS_AXPY3, PS_DOT2, PS_AXPY3_DOT,
-          PS_SMOOTH_MF, PS_RESTRICT_MF, PS_APPLY_MF, PS_RESTRICT_MFC, PS_N};
+          PS_SMOOTH_MF, PS_RESTRICT_MF, PS_APPLY_MF, PS_RESTRICT_MFC,
+          PS_N1,                                        // the kernels of the first library
+          PS_DF_RESID=PS_N1, PS_DF_APPLY, PS_DF_SUPD, PS_DF_XR, PS_DF_P, PS_N};
     const char *ps_names[PS_N]={"k_smooth","k_smooth_h","k_tail","k_restrict","k_prolong",
                                 "k_coarsen","k_factor","k_factor_h","k_wrap","k_zero",
                                 "k_apply","k_axpy3","k_dot2","k_axpy3_dot",
-                                "k_smooth_mf","k_restrict_mf","k_apply_mf","k_restrict_mfc"};
+                                "k_smooth_mf","k_restrict_mf","k_apply_mf","k_restrict_mfc",
+                                "k_df_resid","k_df_apply","k_df_supd","k_df_xr","k_df_p"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
     typedef void* obj;                 // id
@@ -369,7 +445,12 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
         obj ps[PS_N]={};
         std::string err;
         bool ok=false;
+        int dfstate=0;          // the library of the double-float kernels: 0 not built, 1 built, -1 failed
+        std::string dferr;
     };
+
+    //  the pipelines k0 .. k1-1 from the library of src, with fast math on or off
+    bool make_pipelines(metal_ctx &c,const std::string &src,bool fast,int k0,int k1,std::string &err);
 
     //  device, queue and kernels: once per process
     metal_ctx& context()
@@ -402,24 +483,39 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
         src+="\n";
         src+=rmg_metal_entries;
 
+        c.ok=make_pipelines(c,src,true,0,PS_N1,c.err);
+        return c;
+    }
+
+    bool make_pipelines(metal_ctx &c,const std::string &src,bool fast,int k0,int k1,std::string &err)
+    {
+        objc_rt &r=rt();
+        pool p;
         obj opts=msg<obj>(msg<obj>(r.get_class("MTLCompileOptions"),RMG_SEL("alloc")),RMG_SEL("init"));
+        if(!fast)
+        {
+            msg<void>(opts,RMG_SEL("setFastMathEnabled:"),false);
+            //  macOS 15: MTLMathModeSafe (0) as well, where the option exists
+            if(msg<bool>(opts,RMG_SEL("respondsToSelector:"),RMG_SEL("setMathMode:")))
+            msg<void>(opts,RMG_SEL("setMathMode:"),(long)0);
+        }
         obj e=nullptr;
         obj lib=msg<obj>(c.device,RMG_SEL("newLibraryWithSource:options:error:"),nsstring(src.c_str()),opts,&e);
         release(opts);
         if(!lib)
         {
-            c.err="Metal kernel compilation failed: "+describe(e);
-            return c;
+            err="Metal kernel compilation failed: "+describe(e);
+            return false;
         }
 
-        c.ok=true;
-        for(int k=0;k<PS_N && c.ok;++k)
+        bool ok=true;
+        for(int k=k0;k<k1 && ok;++k)
         {
             obj fn=msg<obj>(lib,RMG_SEL("newFunctionWithName:"),nsstring(ps_names[k]));
             if(!fn)
             {
-                c.err=std::string("Metal kernel ")+ps_names[k]+" not found";
-                c.ok=false;
+                err=std::string("Metal kernel ")+ps_names[k]+" not found";
+                ok=false;
                 break;
             }
             obj pe=nullptr;
@@ -427,12 +523,29 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
             release(fn);
             if(!c.ps[k])
             {
-                c.err=std::string("Metal pipeline ")+ps_names[k]+": "+describe(pe);
-                c.ok=false;
+                err=std::string("Metal pipeline ")+ps_names[k]+": "+describe(pe);
+                ok=false;
             }
         }
         release(lib);
-        return c;
+        return ok;
+    }
+
+    //  N 28: the double-float kernels, once per process when a hierarchy first needs them
+    bool df_pipelines(metal_ctx &c,std::string &err)
+    {
+        if(c.dfstate==0)
+        {
+            std::string src="#include <metal_stdlib>\nusing namespace metal;\n";
+            src+=rmg_metal_prelude;
+            src+="\n";
+            src+=rmg_kernel_source;
+            src+="\n";
+            src+=rmg_metal_df_entries;
+            c.dfstate=make_pipelines(c,src,false,PS_N1,PS_N,c.dferr)? 1 : -1;
+        }
+        if(c.dfstate<0) err=c.dferr;
+        return c.dfstate>0;
     }
 
     nsuint max_threads(obj pipeline)
@@ -468,6 +581,8 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
         bool build(const std::vector<rmg_level_desc> &lv,int px,int py,bool half16,void *ext0,std::string &err) override
         {
             free_buffers();
+            if(!lv.empty() && lv[0].df && !df_pipelines(ctx,err))
+            return false;
             const long nb=plan_levels(lv,px,py,half16);
             bytes=0;
             for(size_t l=0;l<lv.size();++l)
@@ -580,6 +695,13 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
                 bpc[PS_APPLY_MF]=4+4+4+mcb;             // f, u, y, the column data
                 bpc[PS_DOT2]=4*4;
                 bpc[PS_ZERO]=4;
+                //  N 28 (double-float vectors 8 bytes): the operator's act, and the column data of
+                //  a regular column in double-float; the stored rows of the others not counted
+                bpc[PS_DF_RESID]=8+8+8+4+4+1+2*mcb;     // b, x, r written, h, p, act, column data
+                bpc[PS_DF_APPLY]=4+8+8+1+2*mcb;         // u, y written, s (mode 1; h mode 0: 4), act
+                bpc[PS_DF_SUPD]=8+8+8+4;                // r read and written, v, s single
+                bpc[PS_DF_XR]=8+8+4+4+8+8+8+4;          // x, y, z, r, t, h
+                bpc[PS_DF_P]=4+4+8+8;                   // p read and written, r, v
                 bool head=false;
                 for(int k=0;k<PS_N;++k)
                 if(prof0n[k]>0)
@@ -794,6 +916,73 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
             const int a[]={v};
             bind(e,l,a,1,2);
             dispatch1(e,PS_ZERO,lay[l].sk*desc[l].nz);
+        }
+
+        //  the outer iteration in double-float (N 28), level 0, RMG_DOTG work items each
+        void bind_operator(obj e,int first)
+        {
+            const int c[]={RMG_ACT,RMG_P,RMG_N,RMG_S,RMG_W,RMG_E,RMG_T,RMG_B,
+                           RMG_PL,RMG_NL,RMG_SL,RMG_WL,RMG_EL,RMG_TL,RMG_BL};
+            const bool mf=desc[0].mf!=0;
+            const int m[]={mf? RMG_MC : RMG_P,mf? RMG_MCL : RMG_P,mf? RMG_ML : RMG_P,mf? RMG_MLL : RMG_P};
+            bind(e,0,c,15,first);
+            bind(e,0,m,4,first+15);
+        }
+
+        void k_df_resid() override
+        {
+            const rmg_kern::rmg_dfp P=dfp(0,0.0,0.0);
+            obj e=begin(PS_DF_RESID,0);
+            bytes_at(e,&P,sizeof(P),0);
+            const int v[]={RMG_DB,RMG_DX,RMG_DR,RMG_DH,RMG_DP};
+            bind(e,0,v,5,1);
+            bind_operator(e,6);
+            const int d[]={RMG_DD};
+            bind(e,0,d,1,25);
+            dispatch1(e,PS_DF_RESID,P.g);
+        }
+
+        void k_df_apply(int u,int y,int mode) override
+        {
+            const rmg_kern::rmg_dfp P=dfp(mode,0.0,0.0);
+            obj e=begin(PS_DF_APPLY,0);
+            bytes_at(e,&P,sizeof(P),0);
+            const int v[]={u,y,RMG_DH,RMG_DR};
+            bind(e,0,v,4,1);
+            bind_operator(e,5);
+            const int d[]={RMG_DD};
+            bind(e,0,d,1,24);
+            dispatch1(e,PS_DF_APPLY,P.g);
+        }
+
+        void k_df_supd(double alpha) override
+        {
+            const rmg_kern::rmg_dfp P=dfp(0,alpha,0.0);
+            obj e=begin(PS_DF_SUPD,0);
+            bytes_at(e,&P,sizeof(P),0);
+            const int v[]={RMG_DR,RMG_DV,RMG_DS,RMG_DD};
+            bind(e,0,v,4,1);
+            dispatch1(e,PS_DF_SUPD,P.g);
+        }
+
+        void k_df_xr(double alpha,double omega,int mode) override
+        {
+            const rmg_kern::rmg_dfp P=dfp(mode,alpha,omega);
+            obj e=begin(PS_DF_XR,0);
+            bytes_at(e,&P,sizeof(P),0);
+            const int v[]={RMG_DX,RMG_DY,RMG_DZ,RMG_DR,RMG_DT,RMG_DH,RMG_DD};
+            bind(e,0,v,7,1);
+            dispatch1(e,PS_DF_XR,P.g);
+        }
+
+        void k_df_p(double beta,double omega) override
+        {
+            const rmg_kern::rmg_dfp P=dfp(0,beta,omega);
+            obj e=begin(PS_DF_P,0);
+            bytes_at(e,&P,sizeof(P),0);
+            const int v[]={RMG_DP,RMG_DR,RMG_DV};
+            bind(e,0,v,3,1);
+            dispatch1(e,PS_DF_P,P.g);
         }
 
     private:

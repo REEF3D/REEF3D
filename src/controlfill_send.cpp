@@ -2125,6 +2125,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = N27;
     ii++;
+    ictrl[ii] = N28;
+    ii++;
     ictrl[ii] = N18;
     ii++;
     ictrl[ii] = N20;

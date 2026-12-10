@@ -69,6 +69,7 @@ public:
 
     //  exact fine operator for the Krylov iteration in fp32 mode (sc_operator)
     void fine_apply(const sc_level &L,const double *x,double *y) override;
+    bool fine_column(const sc_level &L,int i,int j,double *const c[7]) const override;
 
 private:
     bool topo = false;      // topology() (the levels) done: with the first solve

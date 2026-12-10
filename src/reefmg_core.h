@@ -89,6 +89,17 @@ public:
 
     //  y = A x on the interior of the fine level; x already has a valid halo
     virtual void fine_apply(const sc_level &L,const double *x,double *y)=0;
+
+    //  N 28 (the outer iteration on the device in double-float): the double
+    //  rows p, n, s, w, e, t, b of the fine column (i,j) - the 7-point
+    //  operator fine_apply multiplies with - into c[m][k], k < nz; rows that
+    //  fine_apply does not take from such a row (an inactive cell) may be
+    //  anything.  false: not available (the outer iteration stays on the CPU)
+    virtual bool fine_column(const sc_level &L,int i,int j,double *const c[7]) const
+    {
+        (void)L; (void)i; (void)j; (void)c;
+        return false;
+    }
 };
 
 class reefmg_core
@@ -330,6 +341,13 @@ public:
     //  matrix_diag::fnpf_columns), reg 1 for a regular column, lay the four per-layer
     //  arrays of nz; read once, nullptr: no regular column in this solve.
     void set_device_columns(bool on){devmf=on;}
+    //  N 28: the outer BiCGStab of solve() on the device as well (reefmg_device::outer_df), in
+    //  double-float with the exact operator - the stored rows (sc_operator::fine_column) and, with
+    //  set_device_columns, the column data of the regular columns.  For the V-cycle devices (N 16
+    //  1, 3, 5) and a 7-point host operator (not with set_fine_exact); otherwise solve() stays on
+    //  the CPU ranks.  Must be called before setup().
+    void set_device_outer(bool on){devouter=on;}
+    bool device_outer() const {return devmode && devdf();}
     void set_fine_columns(const double *col,const char *reg,const double *lay){mfcol=col; mfreg=reg; mflay=lay;}
     bool device_columns() const {return devmf && devmode;}
     //  1: the regular columns are smoothed from their data, their rows still uploaded; 2 (the default):
@@ -407,6 +425,7 @@ private:
     int  device_levels() const;
     float* window_array(int a) const;
     int solve_gcr(double tol,int maxiter,double &relres);
+    int device_solve(double tol,int maxiter,double &relres,int pre,int post);   // N 28
 
     int devn;                // N 16 as given
     int devkind;             // requested device, 0 none (reefmg_device_create: 1 Metal, 2 reference)
@@ -429,6 +448,11 @@ private:
     int devcycles,devsweeps; // see set_device_cycle()
     int devprec;             // see set_device_precision()
     bool devmf;              // see set_device_columns()
+    bool devouter=false;     // see set_device_outer()
+    bool devdf() const {return devouter && !devkry;}
+    bool devnorows=false;    // device_upload: the rows of the regular columns were not written (no low parts either)
+    long devoit=0;           // outer iterations on the device since reset_timers()
+    bool dfbad=false;        // N 28: the host operator gave no rows (sc_operator::fine_column)
     const double *mfcol=nullptr;   // set_fine_columns(), for the next device_upload
     const char *mfreg=nullptr;
     const double *mflay=nullptr;

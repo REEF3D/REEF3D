@@ -133,6 +133,19 @@ reefmg::reefmg(lexer *p, ghostcell *pgc, int solve_input, int precon_input)
     static_assert(matrix_diag::fnpf_columns::NC==RMG_MCN,"fnpf_columns and RMG_MC differ");
     mg.set_device_columns(p->N27>=1 && p->A10==3 && reefmg_device_key(p)>0);
 
+    //  N 28 (FNPF) with a V-cycle device: the outer BiCGStab on the device as well, in
+    //  double-float with the exact operator - the rows from fine_column(), the regular columns
+    //  (N 27) from their data; solves with cross-couplings (A 328 1, A 310 5) stay on the CPU
+    {
+        const int dk=reefmg_device_key(p);
+        const bool on=(p->N28==1 && p->A10==3 && (dk==1 || dk==3 || dk==5));
+        mg.set_device_outer(on);
+        if(p->N28==1 && !on && p->mpirank==0)
+        cout<<"N 28 1: the outer iteration stays on the CPU ranks ("
+            <<(p->A10!=3 ? "FNPF only" : (dk==0 ? "no device: N 16 0, or N 16 1 below the size limit" : "N 16 2 and 4 have the device's own Krylov solve"))
+            <<")"<<endl;
+    }
+
 
     //  In fp32 mode reefmg stores no double coefficients; BiCGStab takes the
     //  exact operator from REEF3D's own matrix through fine_apply().
@@ -1019,6 +1032,28 @@ void reefmg::fine_apply(const sc_level &L,const double *x,double *y)
     if(colx)
     for(const matrix_diag::colcoupling &X : M.xcol)
     y[L.idx(X.i,X.j,X.k)]+=X.v*x[L.idx(X.i,X.j,X.kc)];
+}
+
+//  N 28: the double rows of column (i,j), as fine_apply's general path reads them (rowmap);
+//  an inactive cell (no row) gets zeros
+bool reefmg::fine_column(const sc_level &L,int i,int j,double *const c[7]) const
+{
+    if(!Mcur || rowmap.empty())
+    return false;
+    const matrix_diag &M=*Mcur;
+    const long col=L.idx(i,j,0);
+    for(int kk=0;kk<L.nz;++kk)
+    {
+        const int r=rowmap[col+kk];
+        if(r<0)
+        {
+            for(int m=0;m<7;++m) c[m][kk]=0.0;
+            continue;
+        }
+        c[0][kk]=M.p[r]; c[1][kk]=M.n[r]; c[2][kk]=M.s[r]; c[3][kk]=M.w[r];
+        c[4][kk]=M.e[r]; c[5][kk]=M.t[r]; c[6][kk]=M.b[r];
+    }
+    return true;
 }
 
 //  N 27 2: y = A x for a random x, matrix-free in the regular columns and from the stored rows; the largest

@@ -21,6 +21,8 @@
 //   - two vcycle(0) called by the host (REEFAMR level 0) on np ranks = on one rank, bitwise
 // The same with the Krylov solve on the device (N 16 4, Metal N 16 2): GCR on the ranks, one
 // iteration on np ranks = on one rank to round-off (its scalars are sums over the ranks).
+// With the outer BiCGStab on the device too (N 28, double-float): the whole solve is the device's,
+// so np ranks = one rank bitwise, iterations included; periodic sides keep it on the CPU ranks.
 
 #include "reefmg_test_problem.h"
 #include "reefmg_device.h"
@@ -89,7 +91,7 @@ namespace
 
     // solve the global problem g on an npx x npy decomposition; blocks as
     // DIVEMesh cuts them: the first (n % np) blocks one cell wider
-    block_result solve(const problem &g,int npx,int npy,int device,int mode,int maxiter,double tol)
+    block_result solve(const problem &g,int npx,int npy,int device,int mode,int maxiter,double tol,bool outer=false)
     {
         std::vector<int> bx(npx),by(npy),ox(npx+1,0),oy(npy+1,0);
         for(int c=0;c<npx;++c){bx[c]=g.nx/npx+(c<g.nx%npx?1:0); ox[c+1]=ox[c]+bx[c];}
@@ -110,6 +112,7 @@ namespace
             mg.set_precision(32);
             mg.set_fine_operator(&op);
             mg.set_device(device);
+            mg.set_device_outer(outer);
             if(!mg.setup(MPI_COMM_WORLD,p.nx,p.ny,p.nz,g.nx,g.ny,0,p.dxn.data(),p.dyn.data(),g.perx? 1 : 0,0))
             {
                 std::printf("setup failed: %s\n",mg.err());
@@ -137,7 +140,7 @@ namespace
             for(int k=0;k<p.nz;++k)
             out.u[gidx(g,ox[cx]+i,oy[cy]+j,k)]=L.u[L.idx(i,j,k)];
             out.it=it; out.relres=rr;
-            all_dev=all_dev && mg.on_device();
+            all_dev=all_dev && mg.on_device() && (!outer || mg.device_outer());
             if(rank==0) out.status=mg.device_status();
         });
         out.on_device=all_dev;
@@ -214,6 +217,32 @@ int main()
                       sfmt("%s: %s %d iterations, relres %.1e, = CPU solution to %.1e",nm,kry? "GCR" : "BiCGStab",
                            s.it,s.relres,es));
                 check(std::abs(s.it-one_bicg.it)<=1,sfmt("%s: iterations %d, on one rank %d",nm,s.it,one_bicg.it));
+            }
+        }
+
+        //  N 28: the outer iteration on the device (the V-cycle devices)
+        for(int device: devices)
+        {
+            if(device==2 || device==4) continue;
+            const char *dn=(device==1)? "Metal" : "reference";
+            if(per)
+            {
+                const block_result s=solve(g,2,2,device,1,200,1.0e-10,true);
+                check(!s.on_device && s.relres<=1.0e-10 && s.status.find("not with periodic")!=std::string::npos,
+                      sfmt("%s N 28, periodic: the outer iteration stays on the CPU ranks",dn));
+                continue;
+            }
+            const block_result one=solve(g,1,1,device,1,200,1.0e-10,true);
+            check(one.on_device && one.relres<=1.0e-10 && maxrel(g,ref.u,one.u)<1.0e-8,
+                  sfmt("%s N 28 1 x 1: BiCGStab on the device %d iterations, relres %.1e, = CPU solution to %.1e",
+                       dn,one.it,one.relres,maxrel(g,ref.u,one.u)));
+            for(const dec &d: decs)
+            {
+                const block_result s=solve(g,d.npx,d.npy,device,1,200,1.0e-10,true);
+                const double e=maxrel(g,one.u,s.u);
+                check(s.on_device && s.it==one.it && e==0.0,
+                      sfmt("%s N 28 %d x %d: %d iterations = one rank, solution = one rank bitwise (difference %.1e)",
+                           dn,d.npx,d.npy,s.it,e));
             }
         }
     }

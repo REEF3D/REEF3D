@@ -26,7 +26,7 @@ Architect: Hans Bihs
 #include <string>
 #include <vector>
 
-namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail;}
+namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail; struct rmg_dfp;}
 
 //  The REEFMG preconditioner on a device (N 16).
 //
@@ -44,6 +44,9 @@ namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail;}
 //  Work is queued in order and completed at sync(); the arrays returned by
 //  arr() are host-visible (unified memory on Apple Silicon) and may be used
 //  by the host only between sync() and the next queued kernel.
+//
+//  With N 28 the outer BiCGStab runs on the device as well, in double-float
+//  (outer_df()): the ranks write b and x once per solve and read x back.
 //
 //  Devices (reefmg_device_create; N 16 1 and 2 the first, 3 and 4 the
 //  second - 2 and 4 with the Krylov solve on the device, krylov()):
@@ -63,7 +66,10 @@ namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail;}
 enum rmg_array {RMG_P=0, RMG_N, RMG_S, RMG_W, RMG_E, RMG_T, RMG_B, RMG_TC, RMG_TI,
                 RMG_U, RMG_F, RMG_R, RMG_ACT, RMG_HX, RMG_HY,
                 RMG_HN, RMG_HS, RMG_HW, RMG_HE, RMG_HB, RMG_HC,
-                RMG_KR, RMG_KP, RMG_KV, RMG_KY, RMG_KZ, RMG_KT, RMG_KD, RMG_MC, RMG_ML, RMG_NARRAY};
+                RMG_KR, RMG_KP, RMG_KV, RMG_KY, RMG_KZ, RMG_KT, RMG_KD, RMG_MC, RMG_ML,
+                RMG_PL, RMG_NL, RMG_SL, RMG_WL, RMG_EL, RMG_TL, RMG_BL, RMG_MCL, RMG_MLL,
+                RMG_DX, RMG_DB, RMG_DR, RMG_DV, RMG_DT,
+                RMG_DP, RMG_DH, RMG_DS, RMG_DY, RMG_DZ, RMG_DD, RMG_NARRAY};
 
 //  RMG_MC, RMG_ML: level 0 without its stored rows (N 27, FNPF): RMG_MCN planes of one
 //  layer of per-column data, and the per-layer factors (4 nz floats), see rmg_mf_row in
@@ -76,8 +82,18 @@ const int RMG_MCN=16;
 //  (rmg_restrict_residual_mfc, one thread per coarse column), the coarsening and the Krylov products
 //  (rmg_apply_mf) take their couplings from the column data too. A regular column has act 2.
 
+//  The outer iteration on the device in double-float (N 28, outer_df()), level 0 only:
+//  RMG_PL..RMG_BL the low parts of the stored rows (row = RMG_P.. + RMG_PL.., float(d) and
+//  float(d - float(d)) of the double row), RMG_MCL, RMG_MLL those of RMG_MC, RMG_ML; the
+//  double-float vectors (two floats per entry, rmg_kern::rmg_df) x, b, r (and s), A y, A z:
+//  RMG_DX, RMG_DB, RMG_DR, RMG_DV, RMG_DT; the single ones p, the shadow residual, s, y = V p,
+//  z = V s: RMG_DP, RMG_DH, RMG_DS, RMG_DY, RMG_DZ; RMG_DD the partial sums (2 RMG_DOTG pairs)
+
 //  work items of a dot product, each summing every RMG_DOTG-th entry
 const int RMG_DOTG=16384;
+//  work items of the outer_df kernels: RMG_DOTG unless REEFMG_DF_ITEMS (environment) sets
+//  another number, up to RMG_DFGMAX (the size of RMG_DD)
+const int RMG_DFGMAX=65536;
 
 //  Byte offsets of the arrays of one level in a single block of memory, each
 //  aligned to 256 bytes; floats, except RMG_ACT (one byte per cell) and the
@@ -95,7 +111,7 @@ struct rmg_layout
     int hh,si;   // entries per colour of a row, row length (see reefmg_device_kernels.h)
     long sk;     // plane
 
-    rmg_layout(int nx,int ny,int nz,bool h16,bool kry=false,bool mf=false)
+    rmg_layout(int nx,int ny,int nz,bool h16,bool kry=false,bool mf=false,bool df=false)
     {
         hh=(ny+3)/2;
         si=2*hh;
@@ -116,6 +132,12 @@ struct rmg_layout
             if(a==RMG_KD) n=kry? 2L*RMG_DOTG*4 : 0;
             if(a==RMG_MC) n=mf? (long)RMG_MCN*sk*4 : 0;
             if(a==RMG_ML) n=mf? 4L*nz*4 : 0;
+            if(a>=RMG_PL && a<=RMG_BL) n=df? N*4 : 0;
+            if(a==RMG_MCL) n=(df && mf)? (long)RMG_MCN*sk*4 : 0;
+            if(a==RMG_MLL) n=(df && mf)? 4L*nz*4 : 0;
+            if(a>=RMG_DX && a<=RMG_DT) n=df? N*8 : 0;
+            if(a>=RMG_DP && a<=RMG_DZ) n=df? N*4 : 0;
+            if(a==RMG_DD) n=df? 2L*RMG_DFGMAX*8 : 0;
             o+=(n+255)/256*256;
         }
         bytes=o;
@@ -128,6 +150,7 @@ struct rmg_level_desc
     int rx,ry;      // coarsening ratio from the level above (1 or 2), ignored for level 0
     int kry;        // level 0: the vectors of the Krylov solve (krylov()), 0 or 1
     int mf=0;       // level 0: the per-column data of N 27 (RMG_MC, RMG_ML): 0, 1 or 2, see RMG_MCN
+    int df=0;       // level 0: the arrays of the outer iteration in double-float (N 28, outer_df())
 };
 
 class reefmg_device
@@ -173,6 +196,20 @@ public:
     int krylov(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
                double tol,int maxit,double &relres);
 
+    //  N 28, the outer iteration on the device: x = A^-1 b with the exact operator (the stored
+    //  rows and the column data of level 0 in double-float, see RMG_PL), by BiCGStab of
+    //  reefmg_core::solve, right-preconditioned by ncycle V-cycles (as vcycle), from x in RMG_DX,
+    //  b in RMG_DB, until |r| <= tol |b| (tol < 0: |r| <= -tol |r0|) or maxit iterations; x
+    //  (RMG_DX) holds the solution.  The scalars are summed and kept in double on the host,
+    //  which waits for the device at every dot product.  Returns the iterations, relres the
+    //  residual reduction |r| / |b| of the recurrence, bn |b| (0: b = 0, x is not changed);
+    //  -1 if the device failed (the caller's sync reports it).  Needs rmg_level_desc::df.
+    int outer_df(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
+                 double tol,int maxit,double &relres,double &bn);
+    int df_items() const {return dfg;}
+    //  outer_df's iterations since the last reset_vcycles()
+    long outer_iterations() const {return nouter;}
+
     //  wait for everything queued; false with a message if the device failed
     virtual bool sync(std::string &err)=0;
 
@@ -191,7 +228,7 @@ public:
 
     //  V-cycles run since the last reset (vcycle and krylov)
     long vcycles() const {return nvc;}
-    void reset_vcycles(){nvc=0;}
+    void reset_vcycles(){nvc=0; nouter=0;}
 
     int levels() const {return (int)desc.size();}
     const rmg_level_desc& level(int l) const {return desc[l];}
@@ -230,6 +267,21 @@ protected:
     virtual void k_dot2(int l,int a,int b,int c,int d)=0;
     //  k_axpy3, and the partial sums of (w,w) and (w,h) of the new w into RMG_KD
     virtual void k_axpy3_dot(int l,int w,float c0,int a,float c1,int b,float c2,int h)=0;
+    //  outer_df() on level 0 (rmg_kern::rmg_df_resid ..): r = b - A x (x, b, r of RMG_DX, RMG_DB,
+    //  RMG_DR; RMG_DH, RMG_DP = r single); y = A u of a single u into the double-float y, with the
+    //  partial sums of (y,h) (mode 0, h = RMG_DH) or (y,y) and (y,s) (mode 1, s = RMG_DR); s = r -
+    //  alpha v (RMG_DR, RMG_DV), its single copy RMG_DS; x += alpha y + omega z, r -= omega t
+    //  (mode 1; mode 0 x += alpha y); p = r + beta (p - omega v)
+    virtual void k_df_resid()=0;
+    virtual void k_df_apply(int u,int y,int mode)=0;
+    virtual void k_df_supd(double alpha)=0;
+    virtual void k_df_xr(double alpha,double omega,int mode)=0;
+    virtual void k_df_p(double beta,double omega)=0;
+    //  the scalars of an outer_df kernel: alpha, omega (or beta, omega) in double-float
+    rmg_kern::rmg_dfp dfp(int mode,double a,double b) const;
+    //  sync, then the partial sums of RMG_DD in double
+    bool dfdots(double &d1,double &d2);
+
     //  the V-cycle of levels lt .. nuse-1 (lt >= 1) as one unit of work,
     //  from the parameters of tail_params; by default step by step
     virtual void k_tail(int lt,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps);
@@ -269,6 +321,8 @@ protected:
     long tailcols=2048;
     int tail0=-1;               // tail of the V-cycle being queued
     long nvc=0;                 // see vcycles()
+    long nouter=0;              // see outer_iterations()
+    int dfg=RMG_DOTG;           // work items of the outer_df kernels (REEFMG_DF_ITEMS)
 };
 
 //  kind 1 Metal, 2 reference.  Returns 0 with a message in err if the kind

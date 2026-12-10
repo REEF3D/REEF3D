@@ -130,6 +130,17 @@ struct test_op : public sc_operator
             y[q]=v;
         }
     }
+    bool fine_column(const sc_level &L,int i,int j,double *const c[7]) const override
+    {
+        const problem &p=*pr;
+        for(int k=0;k<L.nz;++k)
+        {
+            const long q=L.idx(i,j,k);
+            c[0][k]=p.P[q]; c[1][k]=p.N[q]; c[2][k]=p.S[q]; c[3][k]=p.W[q];
+            c[4][k]=p.E[q]; c[5][k]=p.T[q]; c[6][k]=p.B[q];
+        }
+        return true;
+    }
 };
 
 #endif
