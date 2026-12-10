@@ -354,6 +354,7 @@ void control::ini_default()
     A579=0.0;    // double NHFLOW breaking A 550 3/4/5: breaking viscosity at most A 579 h sqrt(g h) (the scale of the surf-zone turbulence, 0.01-0.03), 0 off
     A582=0;      // int NHFLOW breaking A 550 3/4/5: no breaking viscosity on the rising faces (deta/dt > 0) steeper than A 582 deg (45: the steep bore front free, the undulations behind it damped; 1: all rising faces), 0 off; with A 577 > 0 only in plunging events
     A595=2.0;    // double NHFLOW breaking A 577: latest start of the breaking viscosity after the onset of the crest tracking, in sqrt(L_k/g)
+    A597=0.0;    // double NHFLOW breaking A 550: no breaking viscosity on the swash (still-water depth WL - eta <= 0, the bed above the still water level), linear to the full value at the still-water depth A 597 [m]; the flags are kept; 0: off
     A596=0.3;    // double NHFLOW breaking A 577: plunging events, Iribarren number tan(beta)/sqrt(H_b/L_0) at the onset >= A 596; the others keep A 550 4
     A580=0;      // int DIVEMesh solids (S): 0 bed level, 1 immersed solids (direct forcing)
     

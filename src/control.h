@@ -118,7 +118,7 @@ public:
     double A562_cs,A562_nub,A563;
     int A559;
     int A570,A573,A574,A578,A580,A582;
-    double A568,A571_u,A571_dir,A575,A576_s,A576_sc,A576_c,A577,A579,A595,A596;
+    double A568,A571_u,A571_dir,A575,A576_s,A576_sc,A576_c,A577,A579,A595,A596,A597;
     int A572;
     double A572_xs,A572_xe,A572_ys,A572_ye;
     int A581;

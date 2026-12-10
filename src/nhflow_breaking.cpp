@@ -821,8 +821,20 @@ void nhflow_breaking::vb_limit(lexer *p, fdm_nhf *d, slice &WL)
 // sediment). The swash and the run-up tongue have a rising level (deta/dt > 0) and a threshold that goes to zero
 // with the depth (A 554 sqrt(g h)), so every wetting front counts as breaking; A 550 1 then puts the full A 557
 // into a layer of a few mm. The flags (output, breaking count) are kept.
+// A 597: no breaking viscosity on the swash, the bed above the still water level (still-water depth WL - eta <= 0),
+// linear to the full value at the still-water depth A 597. The bore collapses at the shoreline; the run-up lens
+// behind the swash front is several cm thick, so A 553 (local depth) leaves the viscosity on it, and the event of
+// the bore went on up the slope (deta/dt of the wetting front above the threshold). Sumer et al. (2011), plunging
+// solitary wave on 1:14 (A 550 4): the viscosity on the uprush stopped the lens below the run-up and piled it up to
+// 7.9 cm at section 8 (5.0 cm without breaking model, measured 3.5 cm); with A 597 0.005 4.9 cm, the bore at the
+// still-water shoreline kept the reduction of the breaking model (section 5: 7.2 cm, 8.7 cm without, measured 6.2).
+// The still water level is that of the start (eta = 0).
 void nhflow_breaking::swash_taper(lexer *p, fdm_nhf *d, slice &WL)
 {
+    if(p->A597>0.0)
+    SLICELOOP4
+    d->vb(i,j) *= MAX(0.0, MIN(1.0, (WL(i,j) - d->eta(i,j))/p->A597));
+    
     if(p->A553<=0.0)
     return;
     
