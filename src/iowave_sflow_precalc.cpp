@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
+#include"nhflow_rankprof.h"
 
 void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
 {
@@ -67,7 +68,10 @@ void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
     }
     
     const bool zsel = zones.has_sources();
-    
+
+    double tp0 = pgc->timer();
+    long ncol = 0;
+
     if(p->B98==2 && h_switch==1)
     for(size_t q=0; q<gen_i.size(); ++q)
     {
@@ -78,13 +82,22 @@ void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
         select_sources(gen_src[q]);
         
         PSLICECHECK4
+        {
         eta(i,j) = wave_eta_c(p,pgc,int(q));
+        ++ncol;
+        }
     }
-    
+
     if(zsel)
     select_sources(nullptr);
-    
+
+    double tp1 = pgc->timer();
+    nhflow_rankprof::t[nhflow_rankprof::theory_eta] += tp1-tp0;
+
     pgc->gcsl_start4(p,eta,50);
+
+    tp0 = pgc->timer();
+    nhflow_rankprof::t[nhflow_rankprof::precalc_wait] += tp0-tp1;
     
     // depth-averaged wave velocities at the cell centres (cell-centred HLL SFLOW), the count
     // sequence of the relaxation functions (SLICELOOP4 order, zone columns)
@@ -155,12 +168,18 @@ void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
     
     if(zsel)
     select_sources(nullptr);
-    
+
+    tp1 = pgc->timer();
+    nhflow_rankprof::t[nhflow_rankprof::theory_uvw] += tp1-tp0;
+    nhflow_rankprof::cols = ncol;
+    nhflow_rankprof::cells = long(cuv>cw ? cuv : cw)*long(p->B160 + 1 + (p->A220==4 ? 1 : 0));
+
     pc2D_p = p;
     pc2D_time = p->simtime;
     pc2D_bed.resize(gen_i.size());
     for(size_t q=0; q<gen_i.size(); ++q)
     pc2D_bed[q] = b->bed(gen_i[q],gen_j[q]);
-    
+
     p->wavecalctime+=pgc->timer()-starttime;
+    nhflow_rankprof::t[nhflow_rankprof::precalc] += pgc->timer()-starttime;
 }

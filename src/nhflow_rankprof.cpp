@@ -57,7 +57,7 @@ namespace nhflow_rankprof
     }
 
     // at the end of the run (all ranks): every rank's sums to rank 0, a table by rank in ms per step
-    void report(lexer *p, ghostcell *pgc)
+    void report(lexer *p, ghostcell *pgc, const char *model)
     {
         // columns of the gathered row
         enum {c_cols=N, c_cells, c_evc, c_wave, c_step, NA};
@@ -87,7 +87,7 @@ namespace nhflow_rankprof
         const double ms = 1000.0/double(steps);
         auto at = [&](int r, int k) {return all[size_t(r)*NA+size_t(k)];};
 
-        std::cout<<std::endl<<"NHFLOW wave generation by rank [ms/step, own work; "<<steps<<" steps]"<<std::endl;
+        std::cout<<std::endl<<model<<" wave generation by rank [ms/step, own work; "<<steps<<" steps]"<<std::endl;
         std::cout<<"rank"<<std::setw(9)<<"cols"<<std::setw(10)<<"cells"<<std::setw(10)<<"ev_cells"<<std::setw(9)<<"eta"<<std::setw(9)<<"uvw"
                  <<std::setw(9)<<"theory"<<std::setw(9)<<"ns/cell"<<std::setw(9)<<"xchg"<<std::setw(9)<<"precalc"<<std::setw(9)<<"pc_wait"
                  <<std::setw(9)<<"stage"<<std::setw(9)<<"relax"<<std::setw(9)<<"wavegen"<<std::setw(9)<<"step"<<std::endl;

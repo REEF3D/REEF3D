@@ -26,7 +26,7 @@ Architect: Hans Bihs
 class lexer;
 class ghostcell;
 
-// NHFLOW wave generation by rank: the own work of every rank in the parts of the wave generation, summed over
+// NHFLOW (and SFLOW) wave generation by rank: the own work of every rank in the parts of the wave generation, summed over
 // the steps of the main loop, and the number of generation-zone columns and cells of the rank. report() prints a
 // table by rank at the end of the run (MPI_Gather to rank 0): where the zone lies in a few subdomains, those
 // ranks evaluate the wave theory while the others wait, and the global maximum (wavegentime) does not say which.
@@ -37,7 +37,8 @@ namespace nhflow_rankprof
         theory_eta,     // nhflow_precalc_relax: eta at the active zone columns
         theory_uvw,     // nhflow_precalc_relax: u, v, w at the active zone cells
         precalc,        // wavegen_precalc_nhflow, own work (before its gcsync)
-        precalc_wait,   // the gcsync at the end of wavegen_precalc_nhflow: the wait for the other ranks
+        precalc_wait,   // the wait for the other ranks: NHFLOW the gcsync at the end of wavegen_precalc_nhflow,
+                        // SFLOW the halo exchange of eta in wavegen_2D_precalc
         stage,          // wavegen_stage_nhflow (SI with B 95), own work
         relax,          // WL/U/V/W/P/turbulence relaxation
         exchange,       // the wave generation spread over the ranks: packing, the exchanges, filling the values
@@ -50,7 +51,7 @@ namespace nhflow_rankprof
 
     void reset();
     void step_end(double steptime, double wavecalc);
-    void report(lexer*, ghostcell*);
+    void report(lexer*, ghostcell*, const char *model="NHFLOW");
 }
 
 #endif

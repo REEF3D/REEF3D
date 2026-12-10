@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"iowave.h"
 #include"lexer.h"
 #include"ghostcell.h"
+#include"nhflow_rankprof.h"
 #include"fnpf_couple_send.h"
 #include"slice.h"
 #include"met_provider.h"
@@ -103,7 +104,9 @@ void iowave::eta_relax(lexer *p, ghostcell *pgc, slice &f)
     if(p->A10==3)
     fnpf_couple_send::relax_eta(p,f);
     
-    p->wavecalctime+=pgc->timer()-starttime;
+    const double tw = pgc->timer()-starttime;
+    p->wavecalctime+=tw;
+    nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
 }
 
 // SFLOW (cell-centred HLL): um/vm/wm_relax(U,UH,WL) relax the depth-averaged velocity
@@ -178,7 +181,9 @@ void iowave::um_relax(lexer *p, ghostcell *pgc, slice &U, slice &UH, slice &WL)
         }
     }
     
-    p->wavecalctime+=pgc->timer()-starttime;
+    const double tw = pgc->timer()-starttime;
+    p->wavecalctime+=tw;
+    nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
 }
 
 void iowave::vm_relax(lexer *p, ghostcell *pgc, slice &V, slice &VH, slice &WL)
@@ -252,7 +257,9 @@ void iowave::vm_relax(lexer *p, ghostcell *pgc, slice &V, slice &VH, slice &WL)
     }
     }
     
-    p->wavecalctime+=pgc->timer()-starttime;
+    const double tw = pgc->timer()-starttime;
+    p->wavecalctime+=tw;
+    nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
 }
 
 void iowave::wm_relax(lexer *p, ghostcell *pgc, slice &W, slice &WH, slice &WL)
@@ -307,7 +314,9 @@ void iowave::wm_relax(lexer *p, ghostcell *pgc, slice &W, slice &WH, slice &WL)
         }
     }
     
-    p->wavecalctime+=pgc->timer()-starttime;
+    const double tw = pgc->timer()-starttime;
+    p->wavecalctime+=tw;
+    nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
 }
 
 void iowave::pm_relax(lexer *p, ghostcell *pgc, slice &f)
@@ -342,5 +351,7 @@ void iowave::pm_relax(lexer *p, ghostcell *pgc, slice &f)
         }
     }
     
-    p->wavecalctime+=pgc->timer()-starttime;
+    const double tw = pgc->timer()-starttime;
+    p->wavecalctime+=tw;
+    nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
 }

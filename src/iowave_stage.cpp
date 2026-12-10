@@ -125,7 +125,9 @@ void iowave::wavegen_2D_stage(lexer *p, fdm2D *b, ghostcell *pgc, double t)
 
     const double ts = p->simtime;
     p->simtime = t;
+    const double ts0 = pgc->timer();
     wavegen_2D_precalc(p,b,pgc);
+    nhflow_rankprof::t[nhflow_rankprof::stage] += pgc->timer()-ts0;
     p->wavetime = t;
     p->simtime = ts;
 }
