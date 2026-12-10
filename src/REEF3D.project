@@ -1034,6 +1034,7 @@
       </VirtualDirectory>
       <VirtualDirectory Name="CPM">
         <File Name="CPM.h"/>
+        <File Name="CPM_wallcell.h"/>
         <File Name="part.h"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Wind">
@@ -3094,6 +3095,8 @@
           <File Name="sediment_ini.cpp"/>
           <File Name="sediment_filter.cpp"/>
           <File Name="sediment_io.cpp"/>
+          <File Name="sediment_seepage.cpp"/>
+          <File Name="sediment_porepressure.cpp"/>
         </VirtualDirectory>
       </VirtualDirectory>
       <VirtualDirectory Name="Heat Transfer">
