@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 60,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Resolved sphere (E 11 2, d 15 mm, density 1120) settling in a fluid of 965 kg/m3 and 2.1969e-4 m2/s (ten Cate et al. 2002, case 2, Re 4.2) at d/dx = 4.8 with the default Heaviside half width (E 18 -1: 0.75 cells in CFD). The full run settles at 0.0599 m/s (experiment 0.060); with the former default 1.5 cells it was 0.0502. 60 steps of the 1.3 s run. Check cases: Dropbox/Claude/dem_review/validation/02_resolved_hybrid.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem"
+ ],
+ "covers": [
+  "dem_f::forcing_cfd, dem_f::internal_cfd: resolved direct forcing",
+  "dem_f::ini: the E 18 default per flow solver"
+ ]
+}
