@@ -498,7 +498,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
                 if(a==SIA_DPY) n=nj*w;
                 if(a==SIA_PART1 || a==SIA_PART2) n=(long)nx*snb*w;
                 if(a==SIA_ROW1 || a==SIA_ROW2) n=(nx+64)*w;
-                if(a==SIA_SC) n=16*w;
+                if(a==SIA_SC) n=32*w;
                 if(a==XNA_RD) n=(long)nx*nb*w;
                 if(a==XNA_ACT || a==XNA_XW) n=N;
                 if(a>=NHA_N)
@@ -1000,8 +1000,17 @@ void sflow_device::stage(int in,int out,double a)
 
 void sflow_device::step(lexer *p)
 {
+    step(p,nullptr);
+}
+
+//  ... mid: host work of the step (the ship of X 10 3) while the device runs it: at the first wait of the step (the
+//  pressure solve of the first stage when it waits), else after the step is queued
+void sflow_device::step(lexer *p,const std::function<void()> &mid)
+{
     P.dt=p->dt;
     lxp=p;
+    xmid=mid;
+    xns=0;
 
     //  the ghost cells of the open edges of this step (edge_set)
     if(anyopen)
@@ -1048,6 +1057,13 @@ void sflow_device::step(lexer *p)
     }
 
     solid_ghosts_e(0);
+
+    if(xmid)
+    {
+        be->flush();
+        xmid();
+        xmid=nullptr;
+    }
 }
 
 //  the explicit step: the ghost cells of the solids inside the grid of the state lv (sfl_solid_ghost_e)
@@ -1093,6 +1109,13 @@ bool sflow_device::timestep(lexer *p,ghostcell *pgc)
     p->umax=um;
     p->vmax=vm;
     p->viscmax=0.0;
+
+    //  the pressure solves of the step without waits (sflow_device_ex.cpp: ex_cg)
+    if(xnh && !xsync && !ex_check())
+    {
+        p->umax=p->vmax=NAN;
+        return false;
+    }
 
     if(!good || bad>0.0 || !(sg==sg))
     {

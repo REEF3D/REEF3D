@@ -397,8 +397,6 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         pdev->set_outlevel(wsfout - p->wd);
     }
 
-    pdev->step(p);
-
     // the ship pressure (X 10 3): the body moves at the end of the step, its pressure acts in the next one
     // (sixdof_sflow::start_shipwave in the last stage, sflow_forcing); on the host while the device runs the step, to
     // the device once it has finished it
@@ -407,10 +405,14 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     bool ship=false;
 
     if(p->X10==3)
+    pdev->step(p,[&]()
     {
     p6dof->start_sflow(p,b,pgc,p->count,b->fs,b->U,b->V,b->W,b->fx,b->fy,b->eta,true);
     ship = p6dof->sflow_press_window(p,si0,si1,sj0,sj1,sv);
-    }
+    });
+
+    else
+    pdev->step(p);
 
     p->simtime+=p->dt;
 
@@ -514,6 +516,9 @@ void sflow_f::device_end(lexer *p)
     const double st = double(std::max(p->count,1));
     cout<<"SFLOW device: "<<pdev->launches()<<" launches ("<<setprecision(4)<<double(pdev->launches())/st<<" per step), queued in "
         <<pdev->launch_time()<<" s on the host; "<<pdev->syncs()<<" waits ("<<double(pdev->syncs())/st<<" per step)"<<endl;
+
+    if(pdev->explicit_nh() && pdev->ex_misses()>0)
+    cout<<"SFLOW device: "<<pdev->ex_misses()<<" pressure solves of the explicit step ended above the tolerance (without waits), the largest relative residual "<<setprecision(3)<<pdev->ex_maxrel()<<endl;
 
     cout<<pdev->profile(p->count);
 }

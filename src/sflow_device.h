@@ -144,7 +144,7 @@ struct sfl_host_par
     double g, dt, a, a244, a531, psi, wdc, eps;
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
     int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0, ndg=0, xbeach=0, xps=0, xfd=0;
-    double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0, lvo=0.0, lvl=0.0;
+    double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0, lvo=0.0, lvl=0.0, ctol=0.0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -163,7 +163,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.th=REAL(H.th); Q.r=REAL(H.r); Q.a232=REAL(H.a232);
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
     Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg; Q.xbeach=H.xbeach; Q.xps=H.xps; Q.xfd=H.xfd; Q.xpad2=0;
-    Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu); Q.lvo=REAL(H.lvo); Q.lvl=REAL(H.lvl);
+    Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu); Q.lvo=REAL(H.lvo); Q.lvl=REAL(H.lvl); Q.ctol=REAL(H.ctol); Q.cpad=REAL(0.0);
 }
 
 class sflow_device_backend
@@ -219,8 +219,9 @@ public:
     //  the state of fdm2D to the device (start of the run)
     void push(lexer*,fdm2D*);
 
-    //  one time step p->dt (queued)
+    //  one time step p->dt (queued); mid: host work while the device runs it
     void step(lexer*);
+    void step(lexer*,const std::function<void()> &mid);
 
     //  Open edges (B 520 methods 3-6), side 1: x-, 2: x+, 3: y-, 4: y+.  Before a step, with the device waited
     //  for: the cells along an edge (edge_get: level, depth, velocities, wet flag of cell n), from which the
@@ -411,6 +412,18 @@ private:
     lexer *lxp=nullptr;      // the lexer of the step (the sweeps of the diffusion of a stage)
     double xtol=1.0e-12;     // relative tolerance of its pressure (REEF3D_SFLOW_DEVICE_XTOL)
     int xit=0;               // iterations of the last solve
+    bool xsync=false;        // its convergence checked at the wait of the time step; true: read by the host after a
+                             // predicted number of iterations, one wait per solve (REEF3D_SFLOW_DEVICE_XSYNC 1)
+    int xpred=6;             // the predicted number of iterations: the most of the last solves, plus one
+    int xns=0;               // the solves of the step
+    std::vector<int> xhist;  // the iterations of the last solves
+    long xmiss=0, xsolves=0; // solves that ended above the tolerance (without waits), all solves
+    double xmaxrel=0.0;      // ... the largest relative residual of those
+    std::function<void()> xmid;
+    bool ex_cg();
+    bool ex_check();
+    void ex_iter(int &cur);
+    void ex_count(int it);
     int ex_wh(int lv) const {return lv==0 ? NHA_WH : (lv==1 ? XNA_WH1 : XNA_WH2);}
     void ex_ini(lexer*,fdm2D*);
     void ex_push(lexer*,fdm2D*);
@@ -423,6 +436,8 @@ private:
   public:
     bool explicit_nh() const {return xnh;}
     int ex_iterations() const {return xit;}
+    long ex_misses() const {return xmiss;}
+    double ex_maxrel() const {return xmaxrel;}
     //  the explicit step with the ship pressure of X 402 1: its level sps (= -pbh); otherwise an array the kernels do not read
     int shp() const {return P.xps!=0 ? SIA_SPS : SFA_DEP;}
   private:

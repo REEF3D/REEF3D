@@ -154,6 +154,8 @@ struct sfl_par
     sfr bdisp, c;        // ... (alpha - 1)/3; factor of nhs_add
     sfr kw, nu;          // ... 2 pi/10: wave number of a wave of 10 cells times dx (its limit of the time step); A 212 2: W 2
     sfr lvo, lvl;        // the explicit step: the level of the outflow sides (F 50 2/3) in two numbers
+    sfr ctol, cpad;      // the conjugate gradients of the explicit step: the square of their relative tolerance, 0 off (the
+                         // iterations after convergence leave x and r as they are, sil_xr)
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)

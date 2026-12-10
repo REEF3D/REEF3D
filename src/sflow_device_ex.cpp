@@ -27,6 +27,9 @@ Architect: Hans Bihs
 #include<cmath>
 #include<cstdlib>
 #include<vector>
+#include<algorithm>
+#include<functional>
+#include<chrono>
 
 //  The explicit step (A 210 2/3) with the non-hydrostatic pressure A 220 2/3 on the device: the projection of
 //  sflow_pjm_quad after each stage (Uest, the bed acceleration phi, the pressure P = p/W 1 of the rows divided by the
@@ -120,6 +123,8 @@ void sflow_device::ex_ini(lexer *p,fdm2D *b)
 
     //  the relative tolerance of the pressure, as the semi-implicit step (sflow_device_si.cpp)
     xtol=(bits==32) ? 1.0e-5 : 1.0e-12;
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_XSYNC"))
+    xsync=atoi(e)!=0;
     if(const char *e=getenv("REEF3D_SFLOW_DEVICE_XTOL"))
     xtol=atof(e);
 }
@@ -233,17 +238,8 @@ void sflow_device::ex_post(int in,int out)
     {const int a[8]={NHA_P,XNA_RB,SIA_AXS,SIA_AYS,SIA_DG,SIA_R,SIA_D,SFA_FL}; launch(XK_RES,a,8,ny,nx);}
 
     //  the conjugate gradients of the semi-implicit step, with the tolerance of the projection
-    {
-        const double s=stol;
-        stol=xtol;
-        double rr0=-1.0;
-        const int i0=siter;
-        if(!si_cg(rr0) && fail.empty())
-        fail="the pressure of the explicit step did not converge";
-        xit=siter-i0;
-        siter=i0;
-        stol=s;
-    }
+    if(!ex_cg() && fail.empty())
+    fail="the pressure of the explicit step did not converge";
 
     {const int a[5]={SIA_D,XNA_ACT,SFA_FL,SIA_NB,NHA_P}; launch(XK_PUPD,a,5,ny,nx);}
     ex_neu(NHA_P);
@@ -277,4 +273,137 @@ double sflow_device::ex_dtd()
     m=std::max(m,get(XNA_RD,r));
 
     return m>0.0 ? 1.2/m : 1.0e20;
+}
+
+//  The conjugate gradients of the projection (si_cg with its multigrid) without waiting for the device between
+//  iterations: the device stops changing x and r once r.r <= tol^2 r0.r0 (sil_xr with P.ctol), so a predicted number of
+//  iterations is queued at once (the most of the last solves plus one), without a wait in the step: r.r, r0.r0 and the
+//  iterations of each solve are read at the wait of the time step (ex_check), a solve above the tolerance raises the
+//  prediction and is counted. xsync (and the first solve of a run): one wait after the predicted iterations, then
+//  iterations two by two until converged (as si_cg). Mac, ship case at dx 0.075 m: 13.8 ms per step before, 10.6 with
+//  xsync, 7.4 without.
+namespace
+{
+    double ex_now()
+    {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+}
+
+void sflow_device::ex_iter(int &cur)
+{
+    si_level(0);
+    {const int a[5]={SIA_PP,SIA_AXS,SIA_AYS,SIA_DG,SIA_AP}; launch(SIK_AP,a,5,ny,nx);}
+    {const int a[3]={SIA_PP,SIA_AP,SIA_PART1}; launch(SIK_DOT,a,3,snb,nx);}
+    si_sums(SIA_PART1,SIA_ROW1,0);
+    {si_level(0); P.slot=cur; const int a[5]={SIA_SC,SIA_PP,SIA_AP,SIA_D,SIA_R}; launch(SIK_XR,a,5,ny,nx);}
+    si_vcycle();
+    si_dots(SIA_R,SIA_Z,5-cur);
+    {si_level(0); P.col=0; P.slot=cur; const int a[3]={SIA_SC,SIA_Z,SIA_PP}; launch(SIK_PUPD,a,3,ny,nx);}
+    cur=5-cur;
+}
+
+//  the iterations of a solve into the prediction of the next ones
+void sflow_device::ex_count(int it)
+{
+    xit=it;
+    xhist.push_back(it);
+    if(xhist.size()>20)
+    xhist.erase(xhist.begin());
+    xpred=1 + *std::max_element(xhist.begin(),xhist.end());
+    ++xsolves;
+}
+
+bool sflow_device::ex_cg()
+{
+    const int maxit=200;
+    int cur=2, it=0;
+
+    si_vcycle();
+    si_dots(SIA_R,SIA_Z,cur);
+    {si_level(0); P.col=1; P.slot=cur; const int a[3]={SIA_SC,SIA_Z,SIA_PP}; launch(SIK_PUPD,a,3,ny,nx);}
+    {const int a[1]={SIA_SC}; launch(XK_CGINI,a,1,1,1);}
+
+    P.ctol=xtol*xtol;
+
+    for(int k=0;k<xpred;++k,++it)
+    ex_iter(cur);
+
+    bool good=true;
+
+    //  without waits only once the prediction has iterations of solves behind it
+    if(xsync || xhist.empty())
+    {
+        //  the host work of the step while the device runs the first solve
+        if(xmid)
+        {
+            be->flush();
+            xmid();
+            xmid=nullptr;
+        }
+
+        for(;;)
+        {
+            const double t0=ex_now();
+            good=be->sync(fail);
+            twait+=ex_now()-t0;
+            ++nsync;
+
+            const double rr=get(SIA_SC,1), r0=get(SIA_SC,6);
+            const bool conv=!(rr>xtol*xtol*r0);
+
+            if(!good || conv || it>=maxit || !std::isfinite(rr))
+            {
+                ex_count(int(get(SIA_SC,8)));
+                good=good && std::isfinite(rr) && !(it>=maxit && rr>1.0e6*xtol*xtol*r0);
+                break;
+            }
+
+            ex_iter(cur);
+            ex_iter(cur);
+            it+=2;
+        }
+    }
+    else
+    {
+        P.slot=xns;
+        {const int a[1]={SIA_SC}; launch(XK_CGSAVE,a,1,1,1);}
+        ++xns;
+    }
+
+    P.ctol=0.0;
+    return good;
+}
+
+//  the solves of the step without waits, after the wait of the time step
+bool sflow_device::ex_check()
+{
+    bool good=true;
+
+    for(int k=0;k<xns;++k)
+    {
+        const double rr=get(SIA_SC,9+3*k), r0=get(SIA_SC,10+3*k);
+        const int it=int(get(SIA_SC,11+3*k));
+        ex_count(it);
+
+        if(!std::isfinite(rr))
+        good=false;
+
+        if(rr>xtol*xtol*r0)
+        {
+            const double rel=sqrt(rr/r0);
+            ++xmiss;
+            xmaxrel=std::max(xmaxrel,rel);
+            xpred=std::max(xpred,it+3);
+
+            if(rel>1.0e3*xtol)
+            good=false;
+        }
+    }
+
+    if(!good && fail.empty())
+    fail="the pressure of the explicit step did not converge";
+
+    xns=0;
+    return good;
 }

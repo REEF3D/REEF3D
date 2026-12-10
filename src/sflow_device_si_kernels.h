@@ -733,6 +733,29 @@ SFL_INL void sfx_disp(const sfl_par P, int j, int i, const device sfr *ld, const
     fdy[q] = a==1 ? P.bdisp*P.g*(ln - ls)/(dpy[j+3] + dpy[j+2]) : 0.0f;
 }
 
+//  the conjugate gradients of the explicit step without waits: the residual of the start r0.r0 (sc 6), the counter of the
+//  iterations (sc 8); one work item
+SFL_INL void sfx_cgini(const sfl_par P, int j, int i, device sfr *sc)
+{
+    if(i!=0 || j!=0)
+    return;
+
+    sc[6] = sc[1];
+    sc[8] = 0.0f;
+}
+
+//  ... at the end of the solve of stage P.slot: r.r, r0.r0 and the iterations into sc 9 + 3 P.slot (read by the host at
+//  the wait of the time step)
+SFL_INL void sfx_cgsave(const sfl_par P, int j, int i, device sfr *sc)
+{
+    if(i!=0 || j!=0)
+    return;
+
+    sc[9+3*P.slot] = sc[1];
+    sc[10+3*P.slot] = sc[6];
+    sc[11+3*P.slot] = sc[8];
+}
+
 //  A 212 2 with the explicit step: the increments of the momenta of the stage by the implicit diffusion, per time, to the
 //  terms of the stage (after the dispersion term of A 220 3); a dry cell none (UHdiff = UH)
 SFL_INL void sfx_dadd(const sfl_par P, int j, int i, const device sfr *uhd, const device sfr *vhd, const device sfr *uhs,
@@ -2457,12 +2480,19 @@ SFL_INL void sil_sum2(const sfl_par P, const device sfr *row, device sfr *sc)
     sc[P.slot] = s;
 }
 
-SFL_INL void sil_xr(const sfl_par P, int j, int i, const device sfr *sc,
+SFL_INL void sil_xr(const sfl_par P, int j, int i, device sfr *sc,
                     const device sfr *p, const device sfr *ap, device sfr *x, device sfr *r)
 {
     const int q = sil_q(i,j,P.lj,P.lg);
     const sfr pap = sc[0];
-    const sfr al = pap>0.0f ? sc[P.slot]/pap : 0.0f;
+
+    //  the explicit step (P.ctol > 0): converged when r.r <= tol^2 r0.r0 (sc 1, sc 6); then x and r stay, the work
+    //  item (0,0) counts the iterations that changed them (sc 8)
+    const int done = (P.ctol>0.0f && sc[1]<=P.ctol*sc[6]) ? 1 : 0;
+    const sfr al = (pap>0.0f && done==0) ? sc[P.slot]/pap : 0.0f;
+
+    if(P.ctol>0.0f && done==0 && i==0 && j==0)
+    sc[8] += 1.0f;
 
     x[q] += al*p[q];
     r[q] -= al*ap[q];
@@ -3216,7 +3246,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
                     SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, NHK_PACK, NHK_SMOOTH_P, SFK_SGHOST_E, SFK_SGHOST_EP, SFK_OUTLV, SFK_RLXE, SFK_RLXM,
-                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, SIK_N};
+                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -3335,6 +3365,8 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(XK_DTD,sfx_dtd(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6])) \
     SFL_SI_LOOP(XK_PRELAX,sfx_prelax(P,x,y,b[0],f[1],f[2])) \
     SFL_SI_LOOP(XK_DADD,sfx_dadd(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
+    SFL_SI_LOOP(XK_CGINI,sfx_cgini(P,x,y,f[0])) \
+    SFL_SI_LOOP(XK_CGSAVE,sfx_cgsave(P,x,y,f[0])) \
     SFL_SI_LOOP(SFK_OUTLV,sfl_outlevel(P,x,y,f[0],f[1],f[2],b[3],f[4])) \
 }
 
@@ -3354,6 +3386,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
                                                    "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb","k_nhs_pack","k_nhs_smooth_p","k_sfl_solid_ghost_e","k_sfl_solid_ghost_ep","k_sfl_outlevel","k_sfl_relax_eta","k_sfl_relax_mom",
-                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd"};
+                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave"};
 
 #endif

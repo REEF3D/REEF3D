@@ -895,8 +895,22 @@ kernel void k_sfx_dadd(constant sfl_par &P [[buffer(0)]],
     sfx_dadd(P,int(g.x),int(g.y),uhd,vhd,uhs,vhs,fdx,fdy);
 }
 
+kernel void k_sfx_cgini(constant sfl_par &P [[buffer(0)]],
+                  device float *sc [[buffer(1)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfx_cgini(P,int(g.x),int(g.y),sc);
+}
+
+kernel void k_sfx_cgsave(constant sfl_par &P [[buffer(0)]],
+                  device float *sc [[buffer(1)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfx_cgsave(P,int(g.x),int(g.y),sc);
+}
+
 kernel void k_sil_xr(constant sfl_par &P [[buffer(0)]],
-                  const device float *sc [[buffer(1)]], const device float *p [[buffer(2)]],
+                  device float *sc [[buffer(1)]], const device float *p [[buffer(2)]],
                   const device float *ap [[buffer(3)]], device float *x [[buffer(4)]],
                   device float *r [[buffer(5)]],
                   uint2 g [[thread_position_in_grid]])
