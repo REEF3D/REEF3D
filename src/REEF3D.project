@@ -697,6 +697,11 @@
             <File Name="nhflow_timestep.h"/>
             <File Name="nhflow_timestep_SI.h"/>
           </VirtualDirectory>
+          <VirtualDirectory Name="Device">
+            <File Name="nhflow_device.h"/>
+            <File Name="nhflow_device_kernels.h"/>
+            <File Name="nhflow_device_runner.h"/>
+          </VirtualDirectory>
           <File Name="fdm_nhf.h"/>
         </VirtualDirectory>
         <File Name="nhflow_f.h"/>
@@ -2411,6 +2416,11 @@
           <VirtualDirectory Name="Timestep">
             <File Name="nhflow_timestep.cpp"/>
             <File Name="nhflow_timestep_SI.cpp"/>
+          </VirtualDirectory>
+          <VirtualDirectory Name="Device">
+            <File Name="nhflow_device.cpp"/>
+            <File Name="nhflow_device_runner.cpp"/>
+            <File Name="nhflow_device_metal.cpp"/>
           </VirtualDirectory>
           <File Name="fdm_nhf.cpp"/>
         </VirtualDirectory>

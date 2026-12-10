@@ -1,0 +1,209 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#ifndef NHFLOW_DEVICE_H_
+#define NHFLOW_DEVICE_H_
+
+#include <string>
+#include <vector>
+
+class lexer;
+class fdm_nhf;
+class ghostcell;
+class ioflow;
+struct nhf_host_par;
+
+//  NHFLOW on a device (A 500): the explicit hydrostatic step (A 510 2/3,
+//  A 520 0) on one rank, in single precision on the GPU.
+//
+//  The device holds the state - level, momenta, velocities, omega - in its
+//  own arrays, with the layout of the CPU arrays of the rank, and runs every
+//  stage of the step on them with the kernels of nhflow_device_kernels.h.
+//  Between two outputs nothing comes back to the host but the maxima of the
+//  time step and the level (wave gauges): the fields of fdm_nhf are filled
+//  by pull() when an output is due (nhflow_device_runner.cpp).
+//
+//    A 500 1  Metal - the GPU of an Apple Silicon Mac (nhflow_device_metal.cpp,
+//             in every macOS build)
+//    A 500 2  reference - the same kernels in loops on the CPU, single
+//             precision; for testing the device path on any machine
+//    A 500 3  reference in double - the CPU step to round-off; tells a
+//             difference of the scheme from one of the precision
+//
+//  The ghost cells: the device does not know the boundary conditions.  At
+//  the start it calls the ghost cell routines of the CPU (ghostcell::start4V,
+//  start1V/2V/3V, start7S, gcsl_start4 with the values of gcval the CPU step
+//  uses) on probe fields and takes from the result, for every ghost cell
+//  they write, the cell it is copied from and the sign (and a constant):
+//  a gather list the device applies where the CPU calls the routine.  The
+//  walls, the bed and the top of the CPU, whatever they are, are so the
+//  device's.  A routine that is not such a copy (an extrapolation, a value
+//  that depends on the state) is refused.
+
+//  arrays of the device in the block of numbers
+enum nhf_array {NA_U=0, NA_V, NA_W,
+                NA_UH0, NA_VH0, NA_WH0,         // momenta of the state at the start of the step ...
+                NA_UH1, NA_VH1, NA_WH1,         // ... of the output of stage 1 ...
+                NA_UH2, NA_VH2, NA_WH2,         // ... of stage 2 (RK3)
+                NA_FXE, NA_FXU, NA_FXV, NA_FXW, // fluxes of the x-faces: continuity, U, V, W equation
+                NA_FYE, NA_FYU, NA_FYV, NA_FYW, // ... of the y-faces
+                NA_FZU, NA_FZV, NA_FZW,         // vertical fluxes of the three momenta
+                NA_SXL, NA_SXR, NA_SYL, NA_SYR, // signal speeds (only with REEF3D_NHFLOW_DEVICE_CHECK)
+                NA_OMF,                         // omega (faces in sigma, FIJK)
+                NA_E0, NA_E1, NA_E2,            // eta of the three states
+                NA_WL, NA_DET, NA_DEP,          // water depth of the current state, deta/dt of the stage, still water depth
+                NA_DFX, NA_DFY,                 // still water depth of the faces (reconstruct_2D_WL)
+                NA_ETS, NA_ETN, NA_ETE, NA_ETW, NA_DS, NA_DN, NA_DE, NA_DW,
+                NA_CX, NA_CY,                   // WENO coefficients of the faces, 36 numbers per index
+                NA_DXN, NA_DXP, NA_DYN, NA_DYP, NA_DZN, NA_DZP,
+                NA_RED,                         // results of nhk_reduce
+                NA_GC,                          // constants of the ghost cell lists
+                NA_GT,                          // values of a list where a source is also a target
+                NA_N};
+
+//  arrays of bytes
+enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
+               NB_WET, NB_DEEP, NB_FS1, NB_FS2, NB_FS4, NB_DRY, NB_N};
+
+//  arrays of integers
+enum nhf_int {NI_TOPK=0, NI_BEDK, NI_GL, NI_GW, NI_N};
+
+//  the ghost cell lists: the routine of the CPU and its gcval
+enum nhf_ghost {NG_U=0, NG_V, NG_W, NG_UH, NG_VH, NG_WH,
+                NG_FXE, NG_FXU, NG_FXV, NG_FXW,
+                NG_FYE, NG_FYU, NG_FYV, NG_FYW,
+                NG_FZU, NG_FZV, NG_FZW,
+                NG_ETA, NG_DET, NG_OMF, NG_N};
+
+class nhflow_device_backend
+{
+public:
+    virtual ~nhflow_device_backend(){}
+
+    //  "Metal GPU Apple M3 Max", "reference (CPU, single precision)"
+    virtual std::string name() const=0;
+
+    //  32 or 64: the size of a number in the arrays
+    virtual int bits() const=0;
+
+    //  the three blocks of zeroed memory: numbers (bits()), bytes, integers; false with a message
+    virtual bool alloc(long nf,long nb,long ni,void *&F,unsigned char *&B,int *&I,std::string &err)=0;
+
+    //  queue a kernel
+    virtual void launch(int kernel,const nhf_host_par &P)=0;
+
+    //  wait for everything queued; false with a message if the device failed
+    virtual bool sync(std::string &err)=0;
+    //  the launches so far start on the device, without waiting for them
+    virtual void flush() {}
+
+    //  seconds the device was busy; 0 where not measured
+    virtual double busy() const {return 0.0;}
+};
+
+#if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
+#define REEF3D_NHFLOW_METAL 1
+nhflow_device_backend* nhflow_device_metal_create(std::string &err);
+#else
+#define REEF3D_NHFLOW_METAL 0
+#endif
+
+class nhflow_device
+{
+public:
+    //  why A 500 cannot run this case; empty if it can.  After the initialisation of NHFLOW
+    static std::string unsupported(lexer*,fdm_nhf*,ioflow*);
+
+    //  the backend of A 500, the arrays, the static fields and the ghost cell lists; err if not available
+    nhflow_device(lexer*,fdm_nhf*,ghostcell*,std::string &err);
+    ~nhflow_device();
+
+    bool ok() const {return be!=nullptr;}
+    std::string name() const;
+
+    //  the state of fdm_nhf to the device: eta, WL, UH, VH, WH, U, V, W, omega
+    void push(lexer*,fdm_nhf*);
+
+    //  one time step p->dt (queued): stages() stages of SSP-RK2/RK3
+    void step(lexer*);
+
+    //  waits for the device; the maxima of the state (0 |U|, 1 |V|, 2 |W|, 3 WL, 4 |omega|), dry: a cell fell below
+    //  A 544 in the step.  False if the device failed or the state is not finite
+    bool reduce(double *mx,bool &dry,double &wlmin);
+
+    //  the state of the device to fdm_nhf: all: eta, WL, detadt, UH, VH, WH, U, V, W, omegaF; otherwise the slices
+    //  (eta, WL, detadt) only
+    void pull(lexer*,fdm_nhf*,bool all);
+
+    //  REEF3D_NHFLOW_DEVICE_CHECK: the arrays of the device against the CPU step (the stage 1 output, the fluxes of the
+    //  last stage), the largest difference of each
+    void check(lexer*,fdm_nhf*,double *UH1,double *VH1,double *WH1,double *WL1,std::vector<std::pair<std::string,double>>&);
+
+    double busy_time() const;
+    double wait_time() const {return twait;}
+    long launches() const {return nlaunch;}
+    long syncs() const {return nsync;}
+    long memory_bytes() const {return bytes;}
+    int ghost_entries() const;
+    const std::string& failure() const {return fail;}
+    double dxmin() const {return dxm;}
+
+private:
+    void stage(lexer*,int s);
+    void ghost(int g,int a);
+    void wallp(int f,int e,int dd,int first,int n);
+    void run(int kernel,nhf_host_par &H);
+    void cells(nhf_host_par &H,int i0,int i1,int j0,int j1,int k0,int k1);
+    void columns(nhf_host_par &H);
+    template<class R> void put(int a,const double *v,long n);
+    template<class R> void get(int a,double *v,long n) const;
+    template<class R> void put_all(lexer*,fdm_nhf*);
+    template<class R> void get_all(lexer*,fdm_nhf*,bool all);
+    bool probe(lexer*,ghostcell*,int g,std::string &err);
+    fdm_nhf *pd=nullptr;          // (the probes: the state of the pressure of the walls)
+
+    nhflow_device_backend *be=nullptr;
+    void *F=nullptr;
+    unsigned char *B=nullptr;
+    int *I=nullptr;
+    long offF[NA_N+1], offB[NB_N+1], offI[NI_N+1];
+    long bytes=0;
+    int bits=32;
+    long N=0, NF=0, NS=0;         // cell arrays, sigma face arrays, slices
+    int rk=2;                     // stages
+    nhf_host_par *H0=nullptr;     // the grid part of the parameters
+    std::vector<long> gn, gl, gc; // the ghost lists: entries, first entry in I, first constant in F (2 per entry)
+    std::vector<int> gtwo;        // ... a list where a source is also a target: two passes
+    //  the walls of the x- and y-faces in the fluxes of U (start1V 10) and V (start2V 11): the hydrostatic pressure of a
+    //  ghost cell, 0.5 g eta^2 + g eta d (ghostcell::start1V/2V), three numbers each: face, eta cell, depth face
+    std::vector<int> gwx, gwy;
+    long gtmax=0;
+    double dxm=0.0;
+    double twait=0.0;
+    long nlaunch=0, nsync=0;
+    std::string fail;
+    bool keep_speeds=false;       // REEF3D_NHFLOW_DEVICE_CHECK: the signal speeds are kept (NA_SXL ...)
+    std::vector<std::vector<int>> probe_l;      // the lists of the probes until the arrays exist
+    std::vector<std::vector<double>> probe_c;
+};
+
+#endif

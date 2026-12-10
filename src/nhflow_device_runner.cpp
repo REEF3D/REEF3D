@@ -1,0 +1,326 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"nhflow_device_runner.h"
+#include"nhflow_device.h"
+#include"lexer.h"
+#include"fdm_nhf.h"
+#include"ghostcell.h"
+#include"ioflow.h"
+#include"regression_dump.h"
+#include<iostream>
+#include<iomanip>
+#include<cstdlib>
+#include<cmath>
+
+// A 500 > 0
+bool nhflow_device_runner::wanted(lexer *p)
+{
+    return p->A500>0;
+}
+
+nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pmom,
+                                                   nhflow_timestep *pstep, ioflow *pflow, regression_dump *preg)
+{
+    nhflow_momentum_func *mf = dynamic_cast<nhflow_momentum_func*>(pmom);
+
+    std::string why = nhflow_device::unsupported(p,d,pflow);
+
+    if(mf==nullptr && why.empty())
+    why = "this momentum scheme";
+
+    if(!why.empty())
+    {
+        if(p->mpirank==0)
+        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): not available with "<<why<<"; the CPU step !!!"<<endl;
+        return nullptr;
+    }
+
+    std::string err;
+    nhflow_device *dev = new nhflow_device(p,d,pgc,err);
+
+    if(!dev->ok())
+    {
+        if(p->mpirank==0)
+        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): "<<err<<"; the CPU step !!!"<<endl;
+        delete dev;
+        return nullptr;
+    }
+
+    nhflow_device_runner *r = new nhflow_device_runner;
+    r->dev = dev;
+    r->pmom = mf;
+    r->preg = preg;
+
+    const char *c = getenv("REEF3D_NHFLOW_DEVICE_CHECK");
+    r->check = (c!=nullptr && atoi(c)>0) ? 1 : 0;
+
+    mf->attach_runner(r);
+
+    if(r->check==0)
+    pstep->pdev = r;
+
+    dev->push(p,d);
+    r->tstart = pgc->timer();
+
+    if(p->mpirank==0)
+    {
+    cout<<"NHFLOW device: "<<dev->name()<<", "<<p->knox<<" x "<<p->knoy<<" x "<<p->knoz<<" cells, SSP-RK"<<(p->A510==3?3:2)
+        <<", "<<setprecision(4)<<double(dev->memory_bytes())/1048576.0<<" MB, "<<dev->ghost_entries()<<" ghost cells from the CPU's boundary routines"<<endl;
+
+    if(r->check==1)
+    cout<<"NHFLOW device: REEF3D_NHFLOW_DEVICE_CHECK, every step the device against the CPU step from the CPU's state"<<endl;
+    }
+
+    return r;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func *mf, nhflow_stage_obj &S)
+{
+    if(check==1)
+    {
+    check_step(p,d,pgc,mf,S);
+    return;
+    }
+
+    const double t0 = pgc->timer();
+
+    dev->step(p);
+    ++steps;
+
+    // the timers of the terminal output (nhflow_timestep::start): the device does not split them
+    p->utime = p->vtime = p->wtime = 0.0;
+
+    tstep += pgc->timer()-t0;
+}
+
+void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func *mf, nhflow_stage_obj &S)
+{
+    // the device from the state of the CPU
+    dev->push(p,d);
+    dev->step(p);
+
+    // the CPU step (nhflow_momentum_RK2/RK3::start without the runner)
+    mf->step_begin(p,d,pgc,S);
+
+    for(int s=0; s<mf->stages(); ++s)
+    {
+    mf->phase_F(p,d,pgc,S,s);
+    mf->phase_M(p,d,pgc,S,s);
+    mf->phase_P(p,d,pgc,S,s);
+    mf->phase_E(p,d,pgc,S,s);
+    }
+
+    double mx[5];
+    bool dry;
+    double wlmin;
+    dev->reduce(mx,dry,wlmin);
+
+    std::vector<std::pair<std::string,double>> res;
+    dev->check(p,d,mf->stage_UH(d,0,0),mf->stage_UH(d,0,1),mf->stage_UH(d,0,2),mf->stage_WL(d,0).V,res);
+
+    if(p->mpirank==0)
+    {
+    cout<<"NHFLOW device check "<<p->count<<":";
+    for(auto &x : res)
+    cout<<"  "<<x.first<<" "<<setprecision(3)<<x.second;
+    cout<<endl;
+    }
+
+    ++steps;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+// the host reads all fields in this step: the field outputs of printer_nhflow::start (the same conditions), the
+// regression dump, the end of the run
+bool nhflow_device_runner::fields_due(lexer *p) const
+{
+    if(preg!=nullptr && preg->active())
+    return true;
+
+    if(p->count>=p->N45 || p->simtime>=p->N41)
+    return true;
+
+    if(p->count%p->P20==0 && p->P30<0.0 && p->P34<0.0 && p->P20>0)
+    return true;
+
+    if(p->simtime>p->printtime && p->P30>0.0 && p->P34<0.0)
+    return true;
+
+    // the windows of P 35 and P 185, the intervals of P 184: every step inside them
+    for(int qn=0; qn<p->P35; ++qn)
+    if(p->simtime>=p->P35_ts[qn] && p->simtime<=(p->P35_te[qn]+0.5*p->P35_dt[qn]))
+    return true;
+
+    if(p->P180==1)
+    {
+        if(p->count%p->P181==0 && p->P182<0.0 && p->P183<0.0 && p->P181>0)
+        return true;
+
+        if(p->simtime>p->fsfprinttime && p->P182>0.0 && p->P183<0.0)
+        return true;
+
+        for(int qn=0; qn<p->P184; ++qn)
+        if(p->count%p->P184_dit[qn]==0 && p->count>=p->P184_its[qn] && p->count<=(p->P184_ite[qn]))
+        return true;
+
+        for(int qn=0; qn<p->P185; ++qn)
+        if(p->simtime>=p->P185_ts[qn] && p->simtime<=(p->P185_te[qn]+0.5*p->P185_dt[qn]))
+        return true;
+    }
+
+    return false;
+}
+
+// the time step of nhflow_timestep::start from the maxima of the device; the fields of the outputs of this step
+void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    const double t0 = pgc->timer();
+
+    double mx[5];
+    bool dry;
+    double wlmin;
+
+    const bool finite = dev->reduce(mx,dry,wlmin);
+
+    // a cell that dries first: its level below 0 makes the state of the step not finite (the CPU dries it in the stage)
+    if(!finite && !dry)
+    {
+        if(p->mpirank==0)
+        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): "<<dev->failure()<<" (step "<<p->count<<") !!!"<<endl;
+        dev->pull(p,d,true);
+        pgc->final(true);
+    }
+
+    if(dry)
+    {
+        if(p->mpirank==0)
+        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): a cell dries in step "<<p->count<<" (water depth "<<wlmin
+            <<" m, A 544 "<<p->A544<<" m); wetting and drying is a later stage of the device !!!"<<endl;
+        dev->pull(p,d,true);
+        pgc->final(true);
+    }
+
+    twait += pgc->timer()-t0;
+
+    const double depthmax = mx[3];
+
+    p->dt_old = p->dt;
+    p->umax = mx[0];
+    p->vmax = mx[1];
+    p->wmax = mx[2];
+    p->omegamax = mx[4];
+    p->viscmax = 0.0;
+
+    if(p->mpirank==0 && (p->count%p->P12==0))
+    {
+	cout<<"umax: "<<setprecision(5)<<p->umax<<" \t utime: "<<p->utime<<endl;
+	cout<<"vmax: "<<setprecision(5)<<p->vmax<<" \t vtime: "<<p->vtime<<endl;
+	cout<<"wmax: "<<setprecision(5)<<p->wmax<<" \t wtime: "<<p->wtime<<endl;
+    cout<<"omegamax: "<<setprecision(5)<<p->omegamax<<endl;
+    cout<<"recontime: "<<p->recontime<<endl;
+    cout<<"forcingtime: "<<p->dftime<<endl;
+    cout<<"fsftime: "<<p->fsftime<<endl;
+    }
+
+	p->umax=MAX(p->umax,p->ufbmax);
+	p->vmax=MAX(p->vmax,p->vfbmax);
+	p->wmax=MAX(p->wmax,p->wfbmax);
+
+    // nhflow_timestep::start: the smallest cell over the same speeds is the smallest step (the division is monotone)
+    double cu=1.0e10, cv=1.0e10, cw=1.0e10;
+    const double dx = dev->dxmin();
+
+    if(dx<1.0e19)
+    {
+    cu = MIN(cu, dx/(p->umax + sqrt(9.81*depthmax)));
+
+    if(p->j_dir==1)
+    cv = MIN(cv, dx/(p->vmax + sqrt(9.81*depthmax)));
+
+    cw = MIN(cw, dx/(p->wmax));
+    }
+
+    cu = pgc->globalmin(cu);
+    cw = pgc->globalmin(cw);
+
+    if(p->j_dir==1)
+    {
+    cv = pgc->globalmin(cv);
+    cu = MIN(cu,cv);
+    }
+
+    cu = MIN(cu,cw);
+
+   	p->dt=p->N47*cu;
+	p->dt=pgc->timesync(p->dt);
+
+    if(p->N48==0)
+    p->dt=p->N49;
+
+    else
+	p->dt=MIN(p->dt,p->N49);
+
+    p->recontime=0.0;
+    p->fsftime=0.0;
+    p->dftime=0.0;
+
+    d->maxF=0.0;
+	d->maxG=0.0;
+	d->maxH=0.0;
+
+    // the fields of this step's outputs: the level always (gauges, lines, Hs), all fields when an output is due
+    const double t1 = pgc->timer();
+    const bool all = fields_due(p);
+
+    dev->pull(p,d,all);
+
+    if(all)
+    {
+    // the derived fields of the outputs: sigma coordinates, ZSN, ZSP of the pulled level
+    pmom->sigma_update(p,d,pgc,d->WL);
+    ++fulls;
+    }
+
+    tpull += pgc->timer()-t1;
+
+    if(p->count>=p->N45 || p->simtime>=p->N41)
+    summary(p);
+}
+
+void nhflow_device_runner::summary(lexer *p)
+{
+    if(done || p->mpirank!=0)
+    return;
+
+    done = true;
+
+    const double n = double(MAX(steps,1L));
+
+    cout<<"NHFLOW device: "<<steps<<" steps on "<<dev->name()<<", "<<setprecision(4)<<double(dev->launches())/n<<" launches per step, "
+        <<double(dev->syncs())/n<<" waits per step, the host "<<1000.0*tstep/n<<" ms queuing and "<<1000.0*twait/n
+        <<" ms waiting per step, "<<1000.0*tpull/n<<" ms for the fields ("<<fulls<<" times all), device busy "
+        <<dev->busy_time()<<" s"<<endl;
+}

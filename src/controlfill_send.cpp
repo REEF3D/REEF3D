@@ -105,6 +105,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = A270;
     ii++;
+    ictrl[ii] = A500;
+    ii++;
     ictrl[ii] = A251;
     ii++;
     dctrl[dd] = A251_val;

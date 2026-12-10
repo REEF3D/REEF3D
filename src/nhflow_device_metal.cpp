@@ -1,0 +1,395 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+//  NHFLOW device for the Apple Silicon GPU (A 500 1), in plain C++.
+//
+//  Compiled into every build; active on macOS (nhflow_device.h: REEF3D_NHFLOW_METAL, off with -DREEF3D_NO_METAL),
+//  elsewhere this file is empty.  The way of sflow_device_metal.cpp: the Objective-C runtime and the Metal framework
+//  are opened with dlopen() when A 500 1 asks for the GPU, Metal is driven through objc_msgSend, and the kernels are
+//  the text of nhflow_device_kernels.h plus the entry points made here from the list of the kernels, compiled at run
+//  time.
+//
+//  - The three blocks (numbers, bytes, integers) are MTLBuffers in shared storage: the host reads and writes them
+//    without a copy between sync() and the next launch.
+//  - Every kernel has the same entry: the parameters (setBytes), the three blocks, the index of the work item; the
+//    arrays of a launch are offsets in the parameters.  Launches are queued into one compute encoder of serial
+//    dispatch type; flush() commits it without waiting, sync() waits.
+//  - sync() polls the status of the last command buffer before it waits (REEF3D_NHFLOW_DEVICE_SPIN=0: it sleeps in
+//    waitUntilCompleted at once): an idle host woke late (SFLOW, patch 0034).
+//  - Fast math is off (REEF3D_NHFLOW_DEVICE_FASTMATH=1: on, for timing only).
+
+#include "nhflow_device.h"
+
+#if REEF3D_NHFLOW_METAL
+
+#include "nhflow_device_kernels.h"
+
+#include <dlfcn.h>
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+#include <chrono>
+
+namespace
+{
+    //  the names nhflow_device_kernels.h leaves to the MSL side
+    const char *nhf_metal_prelude = R"MSL(
+#define NHF_INL inline
+#define NHF_RED 8
+typedef float sfr;
+typedef uchar nhf_u8;
+inline float nhf_sqrt(float x){return sqrt(x);}
+)MSL";
+
+    //  the entry of a kernel: the work item g of the launch
+    std::string nhf_metal_entry(const char *name)
+    {
+        std::string s = "kernel void k_";
+        s += name;
+        s += "(constant nhf_par &P [[buffer(0)]], device float *F [[buffer(1)]], device uchar *B [[buffer(2)]],\n"
+             "      device int *I [[buffer(3)]], uint g [[thread_position_in_grid]])\n{\n    nhk_";
+        s += name;
+        s += "(P,int(g),F,B,I);\n}\n";
+        return s;
+    }
+
+    const char *nhf_kernel_names[NHK_N] = {
+#define NHF_NAME(name,kind) #name,
+NHF_KERNELS(NHF_NAME)
+#undef NHF_NAME
+    };
+
+    //  ------------------------------------------- Objective-C runtime, by hand
+    typedef void* obj;                 // id
+    typedef void* sel;                 // SEL
+    typedef unsigned long nsuint;      // NSUInteger
+    struct mtl_size {nsuint w, h, d;}; // MTLSize
+
+    const nsuint MTL_STORAGE_SHARED=0;     // MTLResourceStorageModeShared
+    const long   MTL_CB_STATUS_COMPLETED=4;// MTLCommandBufferStatusCompleted
+    const long   MTL_CB_STATUS_ERROR=5;    // MTLCommandBufferStatusError
+
+    struct objc_rt
+    {
+        bool ok=false;
+        std::string err;
+        obj (*get_class)(const char*)=nullptr;
+        sel (*sel_reg)(const char*)=nullptr;
+        void (*msg_send)()=nullptr;
+        void* (*pool_push)()=nullptr;
+        void (*pool_pop)(void*)=nullptr;
+        obj (*create_device)()=nullptr;
+    };
+
+    objc_rt& rt()
+    {
+        static objc_rt r;
+        static bool init=false;
+        if(init) return r;
+        init=true;
+
+        void *ho=dlopen("/usr/lib/libobjc.A.dylib",RTLD_NOW|RTLD_GLOBAL);
+        void *hf=dlopen("/System/Library/Frameworks/Foundation.framework/Foundation",RTLD_NOW|RTLD_GLOBAL);
+        void *hm=dlopen("/System/Library/Frameworks/Metal.framework/Metal",RTLD_NOW|RTLD_GLOBAL);
+        if(!ho || !hf || !hm)
+        {
+            r.err=std::string("cannot load ")+(!ho? "libobjc" : (!hf? "Foundation" : "Metal"))+": "+(dlerror()? dlerror() : "");
+            return r;
+        }
+        r.get_class=(obj(*)(const char*))dlsym(ho,"objc_getClass");
+        r.sel_reg=(sel(*)(const char*))dlsym(ho,"sel_registerName");
+        r.msg_send=(void(*)())dlsym(ho,"objc_msgSend");
+        r.pool_push=(void*(*)())dlsym(ho,"objc_autoreleasePoolPush");
+        r.pool_pop=(void(*)(void*))dlsym(ho,"objc_autoreleasePoolPop");
+        r.create_device=(obj(*)())dlsym(hm,"MTLCreateSystemDefaultDevice");
+        r.ok=(r.get_class && r.sel_reg && r.msg_send && r.pool_push && r.pool_pop && r.create_device);
+        if(!r.ok) r.err="Objective-C runtime or Metal entry points not found";
+        return r;
+    }
+
+    //  [o name:args...] - objc_msgSend called through a pointer of the exact type of the method, as the arm64 calling
+    //  convention requires
+    template<class R,class... A>
+    R msg(obj o,sel s,A... a)
+    {
+        typedef R (*fn)(obj,sel,A...);
+        return ((fn)rt().msg_send)(o,s,a...);
+    }
+
+    #define NHF_SEL(name) ([]{ static sel s_=rt().sel_reg(name); return s_; }())
+
+    void release(obj o){if(o) msg<void>(o,NHF_SEL("release"));}
+    obj  retain(obj o){return o? msg<obj>(o,NHF_SEL("retain")) : o;}
+
+    obj nsstring(const char *s)
+    {
+        return msg<obj>(rt().get_class("NSString"),NHF_SEL("stringWithUTF8String:"),s);
+    }
+
+    std::string cstr(obj nsstr)
+    {
+        if(!nsstr) return std::string();
+        const char *c=msg<const char*>(nsstr,NHF_SEL("UTF8String"));
+        return c? std::string(c) : std::string();
+    }
+
+    std::string describe(obj nserror)
+    {
+        return nserror? cstr(msg<obj>(nserror,NHF_SEL("localizedDescription"))) : std::string("unknown error");
+    }
+
+    struct pool
+    {
+        void *p;
+        pool() : p(rt().pool_push()) {}
+        ~pool(){rt().pool_pop(p);}
+    };
+
+    //  ------------------------------------------------------------ backend
+    class nhflow_device_metal final : public nhflow_device_backend
+    {
+    public:
+
+        //  ok() false with error() if there is no GPU or the kernels do not compile
+        nhflow_device_metal()
+        {
+            objc_rt &r=rt();
+            if(!r.ok)
+            {
+                err=r.err;
+                return;
+            }
+
+            pool p;
+            dev=r.create_device();
+            if(!dev)
+            {
+                err="no Metal GPU found";
+                return;
+            }
+            queue=msg<obj>(dev,NHF_SEL("newCommandQueue"));
+
+            std::string src="#include <metal_stdlib>\nusing namespace metal;\n";
+            src+=nhf_metal_prelude;
+            src+="\n";
+            src+=nhf_kernel_source;
+            src+="\n";
+
+            for(int k=0;k<NHK_N;++k)
+            src+=nhf_metal_entry(nhf_kernel_names[k]);
+
+            obj opts=msg<obj>(msg<obj>(r.get_class("MTLCompileOptions"),NHF_SEL("alloc")),NHF_SEL("init"));
+            const char *fm=getenv("REEF3D_NHFLOW_DEVICE_FASTMATH");
+            fast=(fm && fm[0]=='1');
+            msg<void>(opts,NHF_SEL("setFastMathEnabled:"),(bool)fast);
+            obj e=nullptr;
+            obj lib=msg<obj>(dev,NHF_SEL("newLibraryWithSource:options:error:"),nsstring(src.c_str()),opts,&e);
+            release(opts);
+            if(!lib)
+            {
+                err="Metal kernel compilation failed: "+describe(e);
+                return;
+            }
+
+            good=true;
+            for(int k=0;k<NHK_N && good;++k)
+            {
+                const std::string fname=std::string("k_")+nhf_kernel_names[k];
+                obj fn=msg<obj>(lib,NHF_SEL("newFunctionWithName:"),nsstring(fname.c_str()));
+                if(!fn)
+                {
+                    err="Metal kernel "+fname+" not found";
+                    good=false;
+                    break;
+                }
+                obj pe=nullptr;
+                ps[k]=msg<obj>(dev,NHF_SEL("newComputePipelineStateWithFunction:error:"),fn,&pe);
+                release(fn);
+                if(!ps[k])
+                {
+                    err="Metal pipeline "+fname+": "+describe(pe);
+                    good=false;
+                }
+            }
+            release(lib);
+
+            const char *sp=getenv("REEF3D_NHFLOW_DEVICE_SPIN");
+            spin=!(sp && sp[0]=='0');
+        }
+
+        ~nhflow_device_metal() override
+        {
+            std::string e;
+            if(good) sync(e);
+            release(bf);
+            release(bb);
+            release(bi);
+        }
+
+        bool ok() const {return good;}
+        const std::string& error() const {return err;}
+
+        std::string name() const override
+        {
+            pool p;
+            return "Metal GPU "+cstr(msg<obj>(dev,NHF_SEL("name")))+(fast? " (fast math)" : "");
+        }
+
+        int bits() const override {return 32;}
+
+        bool alloc(long nf,long nb,long ni,void *&F,unsigned char *&B,int *&I,std::string &e) override
+        {
+            sync(e);
+
+            auto one=[&](long bytes,obj &buf)->void*
+            {
+                release(buf);
+                buf=msg<obj>(dev,NHF_SEL("newBufferWithLength:options:"),(nsuint)(bytes>0?bytes:16),MTL_STORAGE_SHARED);
+                if(!buf)
+                return nullptr;
+                void *c=msg<void*>(buf,NHF_SEL("contents"));
+                std::memset(c,0,(size_t)(bytes>0?bytes:16));
+                return c;
+            };
+
+            F=one(4*nf,bf);
+            B=(unsigned char*)one(nb,bb);
+            I=(int*)one(4*ni,bi);
+
+            if(!F || !B || !I)
+            {
+                e="Metal buffer allocation of "+std::to_string(4*nf+nb+4*ni)+" bytes failed";
+                return false;
+            }
+            return true;
+        }
+
+        void launch(int kernel,const nhf_host_par &H) override
+        {
+            nhk32::nhf_par Q;
+            nhf_par_from<nhk32::nhf_par,float>(Q,H);
+
+            if(!enc)
+            {
+                pool p;
+                cb=retain(msg<obj>(queue,NHF_SEL("commandBuffer")));
+                enc=retain(msg<obj>(cb,NHF_SEL("computeCommandEncoder")));
+                msg<void>(enc,NHF_SEL("setBuffer:offset:atIndex:"),bf,(nsuint)0,(nsuint)1);
+                msg<void>(enc,NHF_SEL("setBuffer:offset:atIndex:"),bb,(nsuint)0,(nsuint)2);
+                msg<void>(enc,NHF_SEL("setBuffer:offset:atIndex:"),bi,(nsuint)0,(nsuint)3);
+            }
+            msg<void>(enc,NHF_SEL("setComputePipelineState:"),ps[kernel]);
+            msg<void>(enc,NHF_SEL("setBytes:length:atIndex:"),(const void*)&Q,(nsuint)sizeof(Q),(nsuint)0);
+
+            const long n=nhf_items(kernel,H);
+            nsuint w=msg<nsuint>(ps[kernel],NHF_SEL("maxTotalThreadsPerThreadgroup"));
+            if(w>256) w=256;
+            if((long)w>n) w=(nsuint)n;
+            const mtl_size grid={(nsuint)n,1,1}, group={w,1,1};
+            msg<void>(enc,NHF_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+        }
+
+        //  the command buffer so far is committed without waiting; the next launch starts a new one (the queue runs
+        //  them in order)
+        void flush() override
+        {
+            if(enc)
+            {
+                pool p;
+                msg<void>(enc,NHF_SEL("endEncoding"));
+                msg<void>(cb,NHF_SEL("commit"));
+                release(enc);
+                done.push_back(cb);
+                enc=nullptr;
+                cb=nullptr;
+            }
+        }
+
+        bool sync(std::string &e) override
+        {
+            flush();
+
+            if(!done.empty())
+            {
+                pool p;
+
+                //  poll the last command buffer for up to 0.2 s before sleeping in waitUntilCompleted
+                if(spin)
+                {
+                    const auto t0=std::chrono::steady_clock::now();
+                    while(msg<long>(done.back(),NHF_SEL("status"))<MTL_CB_STATUS_COMPLETED)
+                    if(std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count()>0.2)
+                    break;
+                }
+
+                for(obj c : done)
+                {
+                    msg<void>(c,NHF_SEL("waitUntilCompleted"));
+                    gpu+=msg<double>(c,NHF_SEL("GPUEndTime"))-msg<double>(c,NHF_SEL("GPUStartTime"));
+                    if(msg<long>(c,NHF_SEL("status"))==MTL_CB_STATUS_ERROR && !failed)
+                    {
+                        fail="command buffer failed: "+describe(msg<obj>(c,NHF_SEL("error")));
+                        failed=true;
+                    }
+                    release(c);
+                }
+
+                done.clear();
+            }
+            if(failed)
+            {
+                e=fail;
+                return false;
+            }
+            return true;
+        }
+
+        double busy() const override {return gpu;}
+
+    private:
+        obj dev=nullptr, queue=nullptr, bf=nullptr, bb=nullptr, bi=nullptr, cb=nullptr, enc=nullptr;
+        std::vector<obj> done;      //  committed command buffers not waited for yet (flush)
+        obj ps[NHK_N]={};
+        bool good=false, fast=false, failed=false, spin=true;
+        std::string err, fail;
+        double gpu=0.0;
+    };
+
+    #undef NHF_SEL
+}
+
+nhflow_device_backend* nhflow_device_metal_create(std::string &err)
+{
+    nhflow_device_metal *d=new nhflow_device_metal();
+    if(!d->ok())
+    {
+        err=d->error();
+        delete d;
+        return nullptr;
+    }
+    return d;
+}
+
+#endif

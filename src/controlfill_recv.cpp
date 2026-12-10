@@ -101,6 +101,8 @@ void control::ctrlrecv()
     ii++;
     A270 = ictrl[ii];
     ii++;
+    A500 = ictrl[ii];
+    ii++;
     A251 = ictrl[ii];
     ii++;
     A251_val = dctrl[dd];

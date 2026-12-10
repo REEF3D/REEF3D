@@ -45,6 +45,14 @@ public:
     virtual void dt_si_cmin(double cfl, double &cmin, double &hmax) {}
 };
 
+// NHFLOW on a device (A 500, nhflow_device_runner.cpp): the time step from the state of the device instead of the
+// fields of fdm_nhf, which hold the state of the last output
+class nhflow_timestep_device
+{
+public:
+    virtual void dt_device(lexer*,fdm_nhf*,ghostcell*)=0;
+};
+
 class nhflow_timestep : public increment
 {
 public:
@@ -56,6 +64,7 @@ public:
 	virtual void ini_end(lexer*,fdm_nhf*,ghostcell*) {}
     
     nhflow_timestep_hook *phook = nullptr;
+    nhflow_timestep_device *pdev = nullptr;
 
 
 private:

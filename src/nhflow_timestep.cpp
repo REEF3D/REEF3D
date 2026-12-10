@@ -41,6 +41,12 @@ nhflow_timestep::~nhflow_timestep()
 
 void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
+    if(pdev!=nullptr)
+    {
+    pdev->dt_device(p,d,pgc);
+    return;
+    }
+    
     double depthmax=0.0;
 
     p->umax=p->vmax=p->wmax=p->viscmax=irsm=jrsm=krsm=p->omegamax=0.0;

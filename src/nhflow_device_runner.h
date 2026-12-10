@@ -1,0 +1,72 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#ifndef NHFLOW_DEVICE_RUNNER_H_
+#define NHFLOW_DEVICE_RUNNER_H_
+
+#include"nhflow_momentum_func.h"
+#include"nhflow_timestep.h"
+
+class nhflow_device;
+class regression_dump;
+
+//  NHFLOW on a device (A 500, nhflow_device.h) in the time loop of NHFLOW: the device takes the time step of the
+//  momentum object (nhflow_stage_runner, as the mesh refinement does) and the time step control
+//  (nhflow_timestep_device).  The CPU step is not touched; without A 500 nothing of this exists.
+//
+//  After a step the host waits for the maxima of the state (the time step) and takes the level of the cells (wave
+//  gauges, the free surface lines); the other fields come from the device when an output of the fields is due
+//  (fields_due), at the end of the run and every step of a regression dump.
+//
+//  REEF3D_NHFLOW_DEVICE_CHECK=1: every step the device and the CPU step start from the same state (the CPU's), the
+//  largest differences of the fields are printed and the run goes on with the CPU state.
+
+class nhflow_device_runner : public nhflow_stage_runner, public nhflow_timestep_device
+{
+public:
+    //  the runner of A 500, attached to the momentum object and the time step control; nullptr (the CPU step) if the
+    //  case is not supported or the device is not available, with a message
+    static bool wanted(lexer*);
+    static nhflow_device_runner* create(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum*,nhflow_timestep*,ioflow*,regression_dump*);
+
+    void step(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_func*,nhflow_stage_obj&) override;
+    void dt_device(lexer*,fdm_nhf*,ghostcell*) override;
+
+private:
+    nhflow_device_runner() = default;
+
+    bool fields_due(lexer*) const;
+    void check_step(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_func*,nhflow_stage_obj&);
+    void summary(lexer*);
+
+    nhflow_device *dev = nullptr;
+    nhflow_momentum_func *pmom = nullptr;
+    regression_dump *preg = nullptr;
+    int check = 0;
+    long steps = 0;
+    long fulls = 0;
+    double tstep = 0.0, twait = 0.0, tpull = 0.0;
+    double tstart = 0.0;
+    bool done = false;
+};
+
+#endif

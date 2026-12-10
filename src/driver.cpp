@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"driver.h"
 #include"nhflow_memory.h"
+#include"nhflow_device_runner.h"
 #include"regression_dump.h"
 #include"ghostcell.h"
 #include"fdm.h"
@@ -281,6 +282,11 @@ void driver::nhflow_driver()
     preg->nhflow_ini(p,d,pgc);
 
     coral_ini();
+
+    // NHFLOW on a device (A 500): the device takes the momentum step and the time step control (nhflow_device_runner.h);
+    // a case it cannot run stays on the CPU step
+    if(nhflow_device_runner::wanted(p))
+    nhflow_device_runner::create(p,d,pgc,pnhfmom,pnhfstep,pflow,preg);
 
     // the semi-implicit NHFLOW (A 510 11-13) after the initialisation: with the one-step predictor (A 510 11) on one
     // Cartesian grid, without mesh refinement, CORAL, floating bodies, sediment and DEM, the 3D flags only the grid
