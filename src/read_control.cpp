@@ -4256,6 +4256,18 @@ void control::read_control(lexer* p)
                 case 155: control>>S155;
                          clear(c,numint);
                          break;
+                case 156: control>>S156;
+                         clear(c,numint);
+                         break;
+                case 157: control>>S157;
+                         clear(c,numint);
+                         break;
+                case 158: control>>S158;
+                         clear(c,numint);
+                         break;
+                case 159: control>>S159;
+                         clear(c,numint);
+                         break;
                 case 200: control>>S200;
                          clear(c,numint);
                          break;

@@ -281,6 +281,14 @@ public:
     double gw_t0 = -1.0, gw_tprint = -1.0e20, gw_zA = 0.0;
     int gw_first = 1;
     
+    // NHFLOW, S 156: transient pore pressure in the bed (sediment_porepressure.cpp), the upward pressure gradient
+    // of the rundown as a fraction f of the submerged weight, theta' = theta/(1 - f)
+    void porepressure_nhflow(lexer*,fdm_nhf*,ghostcell*);
+    std::vector<double> pp_u, pp_cv;
+    slice4 *pp_f = nullptr, *pp_fmax = nullptr, *pp_fmin = nullptr;
+    double pp_t0 = -1.0, pp_tprint = -1.0e20;
+    int pp_first = 1;
+    
     double starttime;
     
     int volume_token,sedcalc;

@@ -91,6 +91,10 @@ void sediment_f::sediment_algorithm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc,
     if(p->S150>0 && p->geo_curv==0)
     seepage_nhflow(p,d,pgc);
     
+    // transient pore pressure, the upward gradient of the rundown (S 156)
+    if(p->S156>0.0 && p->geo_curv==0)
+    porepressure_nhflow(p,d,pgc);
+    
     pbedshear->taucritbed(p,d,pgc,s);
     
     // wave formulas (S 11 6-9): the depth-averaged current of the log profile through the bottom layer
