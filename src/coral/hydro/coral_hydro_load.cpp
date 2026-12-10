@@ -289,6 +289,17 @@ VecX hydro_load::drift_force(double t) const
 {
     const int nd = db_->ndof();
     VecX F = VecX::Zero(nd);
+    if(fe_)
+    {
+        if(!fe_->has_drift())
+            return F;
+        if(t != drift_t_)
+        {
+            drift_f_ = fe_->drift(*kin_, this, t);
+            drift_t_ = t;
+        }
+        return drift_f_;
+    }
     if((!set_.drift && !set_.sum_frequency) || !waves_)
         return F;
     if(t == drift_t_)
@@ -440,8 +451,14 @@ void hydro_load::use_fluid_excitation(std::shared_ptr<const wave_kinematics> kin
 {
     if(!kin)
         throw std::runtime_error("coral::hydro_load: excitation fluid needs a wave field or the sampled fluid");
+    if(set_.sum_frequency || set_.drift_damping || (set_.drift && set_.drift != 2))
+        throw std::runtime_error("coral::hydro_load: with excitation fluid only the slow drift by Newman's approximation (slow_drift newman); "
+                                 "mean, qtf, qtf_mean, sum_frequency and drift_damping need the wave components");
     kin_ = std::move(kin);
-    fe_ = std::make_unique<fluid_excitation>(*db_, s);
+    fluid_excitation_settings fs = s;
+    fs.drift = set_.drift == 2;
+    fe_ = std::make_unique<fluid_excitation>(*db_, fs);
+    drift_t_ = -1.0e300;
     exc_t_ = -1.0e300;
 }
 

@@ -34,6 +34,8 @@ reefmg_device::reefmg_device()
 {
     const char *e=std::getenv("REEFMG_DEVICE_TAIL");
     if(e && e[0]) tailcols=std::atol(e);
+    const char *g=std::getenv("REEFMG_DF_ITEMS");
+    if(g && g[0]) dfg=std::max(256,std::min(RMG_DFGMAX,std::atoi(g)));
 }
 
 long reefmg_device::plan_levels(const std::vector<rmg_level_desc> &lv,int px,int py,bool half16)
@@ -44,7 +46,8 @@ long reefmg_device::plan_levels(const std::vector<rmg_level_desc> &lv,int px,int
     long o=0;
     for(size_t l=0;l<lv.size();++l)
     {
-        lay.push_back(rmg_layout(lv[l].nx,lv[l].ny,lv[l].nz,h16,l==0 && lv[l].kry!=0));
+        lay.push_back(rmg_layout(lv[l].nx,lv[l].ny,lv[l].nz,h16,l==0 && lv[l].kry!=0,l==0 && lv[l].mf!=0,
+                                 l==0 && lv[l].df!=0));
         if(l>0)
         {
             lbase[l]=o;
@@ -306,6 +309,126 @@ int reefmg_device::krylov(int nuse,int pre,int post,int sweepstyle,int coarse_sw
     return it;
 }
 
+//  ------------------------------- the outer iteration in double-float (N 28)
+
+rmg_kern::rmg_dfp reefmg_device::dfp(int mode,double a,double b) const
+{
+    rmg_kern::rmg_dfp P;
+    P.nx=desc[0].nx; P.ny=desc[0].ny; P.nz=desc[0].nz;
+    P.hh=lay[0].hh; P.si=lay[0].si; P.sk=(int)lay[0].sk;
+    P.n=(int)(lay[0].sk*desc[0].nz);
+    P.g=dfg;
+    P.mode=mode;
+    P.ah=(float)a; P.al=(float)(a-(double)P.ah);
+    P.bh=(float)b; P.bl=(float)(b-(double)P.bh);
+    return P;
+}
+
+bool reefmg_device::dfdots(double &d1,double &d2)
+{
+    std::string err;
+    d1=d2=0.0;
+    if(!sync(err))
+    return false;
+    const float *p=(const float*)arr(0,RMG_DD);
+    //  part[t] and part[g+t], g = dfg work items (rmg_kern::rmg_df_resid ..)
+    const float *q=p+2*(long)dfg;
+    double a0=0.0,a1=0.0,b0=0.0,b1=0.0;
+    int t=0;
+    for(;t+1<dfg;t+=2)
+    {
+        a0+=(double)p[2*t]+(double)p[2*t+1];
+        a1+=(double)p[2*t+2]+(double)p[2*t+3];
+        b0+=(double)q[2*t]+(double)q[2*t+1];
+        b1+=(double)q[2*t+2]+(double)q[2*t+3];
+    }
+    for(;t<dfg;++t)
+    {
+        a0+=(double)p[2*t]+(double)p[2*t+1];
+        b0+=(double)q[2*t]+(double)q[2*t+1];
+    }
+    d1=a0+a1;
+    d2=b0+b1;
+    return true;
+}
+
+//  BiCGStab of reefmg_core::solve, the same steps and scalars, on the device: y = V p and
+//  z = V s by the V-cycle on the single-precision p and s (RMG_DP, RMG_DS into RMG_DY,
+//  RMG_DZ), the products A y, A z and the updates of x and r in double-float.  The shadow
+//  residual is r0 rounded to single (its accuracy only steers the iteration).
+int reefmg_device::outer_df(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
+                            double tol,int maxit,double &relres,double &bn)
+{
+    relres=1.0;
+    bn=0.0;
+
+    k_df_resid();
+    double bb,rr;
+    if(!dfdots(bb,rr)) return -1;
+    if(!(bb>0.0))
+    {
+        relres=0.0;
+        return 0;
+    }
+    bn=std::sqrt(bb);
+
+    double rn=std::sqrt(std::max(rr,0.0));
+    if(tol<0.0) tol=-tol*rn/bn;
+
+    double rho=1.0,alpha=1.0,omega=1.0,rho1=rr;
+    int it=0;
+
+    while(rn/bn>tol && it<maxit)
+    {
+        if(std::fabs(rho1)<1.0e-300) break;
+
+        //  p = r at the start (k_df_resid wrote it)
+        if(it>0)
+        k_df_p((rho1/rho)*(alpha/omega),omega);
+        rho=rho1;
+
+        kprecond(RMG_DP,RMG_DY,nuse,pre,post,sweepstyle,coarse_sweeps,ncycle);
+        k_df_apply(RMG_DY,RMG_DV,0);
+        double den,dum;
+        if(!dfdots(den,dum)) return -1;
+        if(std::fabs(den)<1.0e-300) break;
+        alpha=rho/den;
+
+        //  s = r - alpha v, |s|^2
+        k_df_supd(alpha);
+        double ss;
+        if(!dfdots(ss,dum)) return -1;
+        const double sn=std::sqrt(std::max(ss,0.0));
+        if(sn/bn<=tol)
+        {
+            k_df_xr(alpha,0.0,0);
+            rn=sn;
+            ++it;
+            break;
+        }
+
+        kprecond(RMG_DS,RMG_DZ,nuse,pre,post,sweepstyle,coarse_sweeps,ncycle);
+        k_df_apply(RMG_DZ,RMG_DT,1);
+        double tt,ts;
+        if(!dfdots(tt,ts)) return -1;
+        omega=(tt>0.0)? ts/tt : 0.0;
+
+        //  x += alpha y + omega z;  r = s - omega t, |r|^2 and (rhat,r)
+        k_df_xr(alpha,omega,1);
+        double r2;
+        if(!dfdots(r2,rho1)) return -1;
+        rn=std::sqrt(std::max(r2,0.0));
+        ++it;
+
+        if(std::fabs(omega)<1.0e-300) break;
+    }
+
+    //  the last x update queued (the half-step exit) is completed by the caller's sync
+    nouter+=it;
+    relres=rn/bn;
+    return it;
+}
+
 //  ------------------------------------------------------ reference device
 //  The kernels of reefmg_device_kernels.h in plain loops, one work item
 //  after the other: exactly the code the GPU executes, in single precision,
@@ -374,6 +497,16 @@ namespace
         void k_smooth(int l,int colour,int zero) override
         {
             const rmg_kern::rmg_lp P=lp(l);
+            if(l==0 && desc[0].mf)
+            {
+                for(int i=0;i<P.nx;++i)
+                for(int m=0;m<P.hh;++m)
+                rmg_kern::rmg_smooth_mf(P,colour,m,i,zero,F(l,RMG_F),F(l,RMG_U),H(l,RMG_HN),H(l,RMG_HS),
+                                        H(l,RMG_HW),H(l,RMG_HE),H(l,RMG_HB),H(l,RMG_HC),F(l,RMG_TI),A(l),
+                                        F(l,RMG_N),F(l,RMG_S),F(l,RMG_W),F(l,RMG_E),F(l,RMG_B),F(l,RMG_TC),
+                                        F(l,RMG_MC),F(l,RMG_ML));
+                return;
+            }
             for(int i=0;i<P.nx;++i)
             for(int m=0;m<P.hh;++m)
             if(h16)
@@ -399,6 +532,11 @@ namespace
             for(int k=0;k<T.nz;++k)
             for(int r=0;r<2*T.cnx;++r)
             for(int m=0;m<T.chh;++m)
+            if(l==0 && desc[0].mf==2)
+            rmg_kern::rmg_restrict_residual_mf(T,P,m,r,k,F(l,RMG_F),F(l,RMG_U),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
+                                               F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),F(l+1,RMG_F),F(l+1,RMG_U),
+                                               F(l,RMG_MC),F(l,RMG_ML));
+            else
             rmg_kern::rmg_restrict_residual(T,P,m,r,k,F(l,RMG_F),F(l,RMG_U),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
                                             F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),F(l+1,RMG_F),F(l+1,RMG_U));
         }
@@ -422,7 +560,8 @@ namespace
                                   F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),
                                   A(l),F(l,RMG_HX),F(l,RMG_HY),
                                   F(l+1,RMG_P),F(l+1,RMG_N),F(l+1,RMG_S),F(l+1,RMG_W),F(l+1,RMG_E),
-                                  F(l+1,RMG_T),F(l+1,RMG_B),A(l+1),F(l+1,RMG_HX),F(l+1,RMG_HY));
+                                  F(l+1,RMG_T),F(l+1,RMG_B),A(l+1),F(l+1,RMG_HX),F(l+1,RMG_HY),
+                                  F(0,l==0 && desc[0].mf? RMG_MC : RMG_P),F(0,l==0 && desc[0].mf? RMG_ML : RMG_P));
         }
 
         void k_factor(int l) override
@@ -454,6 +593,10 @@ namespace
             for(int k=0;k<P.nz;++k)
             for(int r=0;r<2*P.nx;++r)
             for(int m=0;m<P.hh;++m)
+            if(l==0 && desc[0].mf==2)
+            rmg_kern::rmg_apply_mf(P,m,r,k,mode,ff,F(l,u),F(l,y),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
+                                   F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),F(l,RMG_MC),F(l,RMG_ML));
+            else
             rmg_kern::rmg_apply(P,m,r,k,mode,ff,F(l,u),F(l,y),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
                                 F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B));
         }
@@ -492,6 +635,51 @@ namespace
             float *p=F(l,a);
             for(int t=0;t<n;++t)
             rmg_kern::rmg_zero((unsigned)t,p);
+        }
+
+        //  the outer iteration in double-float (N 28), level 0
+        rmg_kern::rmg_df* D(int a){return (rmg_kern::rmg_df*)arr(0,a);}
+        float* M0(int a){return (float*)arr(0,desc[0].mf? a : RMG_P);}
+
+        void k_df_resid() override
+        {
+            const rmg_kern::rmg_dfp P=dfp(0,0.0,0.0);
+            for(int t=0;t<P.g;++t)
+            rmg_kern::rmg_df_resid(P,(unsigned)t,D(RMG_DB),D(RMG_DX),D(RMG_DR),F(0,RMG_DH),F(0,RMG_DP),A(0),
+                                   F(0,RMG_P),F(0,RMG_N),F(0,RMG_S),F(0,RMG_W),F(0,RMG_E),F(0,RMG_T),F(0,RMG_B),
+                                   F(0,RMG_PL),F(0,RMG_NL),F(0,RMG_SL),F(0,RMG_WL),F(0,RMG_EL),F(0,RMG_TL),F(0,RMG_BL),
+                                   M0(RMG_MC),M0(RMG_MCL),M0(RMG_ML),M0(RMG_MLL),D(RMG_DD));
+        }
+
+        void k_df_apply(int u,int y,int mode) override
+        {
+            const rmg_kern::rmg_dfp P=dfp(mode,0.0,0.0);
+            for(int t=0;t<P.g;++t)
+            rmg_kern::rmg_df_apply(P,(unsigned)t,F(0,u),D(y),F(0,RMG_DH),D(RMG_DR),A(0),
+                                   F(0,RMG_P),F(0,RMG_N),F(0,RMG_S),F(0,RMG_W),F(0,RMG_E),F(0,RMG_T),F(0,RMG_B),
+                                   F(0,RMG_PL),F(0,RMG_NL),F(0,RMG_SL),F(0,RMG_WL),F(0,RMG_EL),F(0,RMG_TL),F(0,RMG_BL),
+                                   M0(RMG_MC),M0(RMG_MCL),M0(RMG_ML),M0(RMG_MLL),D(RMG_DD));
+        }
+
+        void k_df_supd(double alpha) override
+        {
+            const rmg_kern::rmg_dfp P=dfp(0,alpha,0.0);
+            for(int t=0;t<P.g;++t)
+            rmg_kern::rmg_df_supd(P,(unsigned)t,D(RMG_DR),D(RMG_DV),F(0,RMG_DS),D(RMG_DD));
+        }
+
+        void k_df_xr(double alpha,double omega,int mode) override
+        {
+            const rmg_kern::rmg_dfp P=dfp(mode,alpha,omega);
+            for(int t=0;t<P.g;++t)
+            rmg_kern::rmg_df_xr(P,(unsigned)t,D(RMG_DX),F(0,RMG_DY),F(0,RMG_DZ),D(RMG_DR),D(RMG_DT),F(0,RMG_DH),D(RMG_DD));
+        }
+
+        void k_df_p(double beta,double omega) override
+        {
+            const rmg_kern::rmg_dfp P=dfp(0,beta,omega);
+            for(int t=0;t<P.g;++t)
+            rmg_kern::rmg_df_p(P,(unsigned)t,F(0,RMG_DP),D(RMG_DR),D(RMG_DV));
         }
 
     private:

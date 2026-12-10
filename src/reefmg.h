@@ -69,6 +69,9 @@ public:
 
     //  exact fine operator for the Krylov iteration in fp32 mode (sc_operator)
     void fine_apply(const sc_level &L,const double *x,double *y) override;
+    bool fine_column(const sc_level &L,int i,int j,double *const c[7]) const override;
+    void fine_vectors(const sc_level &L,int i,int j,double *u,double *b) const override;
+    void fine_solution(const sc_level &L,int i,int j,const double *u) override;
 
 private:
     bool topo = false;      // topology() (the levels) done: with the first solve
@@ -102,6 +105,14 @@ private:
                                 // also in fp64 mode
     bool cross=false;           // the FNPF sigma cross-couplings nt..eb (A 328 1)
     bool colx=false;            // in-column couplings xcol (FNPF theta-Robin, A 310 5)
+    bool mfuse=false;           // N 27: fine_apply() computes the regular columns of Mcur->mf
+    bool direct=false;          // N 28: this solve without the copies of u, f (fine_vectors, fine_solution)
+    lexer *pcur=nullptr;        // the solve's lexer, f and right-hand side (fill_matrix8; for direct)
+    double *fcur=nullptr;
+    const double *rcur=nullptr;
+    mutable bool vecnan=false;  // fine_vectors met a NaN
+    void mf_check(lexer*,ghostcell*);   // N 27 2: the matrix-free product against the rows
+    unsigned long long mfcheck_n=0;
     std::vector<int> rowmap;    // reefmg fine cell -> matrix_diag row, -1 inactive
     std::vector<int> colrow0;   // first row of a fully active column with
                                 // consecutive rows, -1 otherwise

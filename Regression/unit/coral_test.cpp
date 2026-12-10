@@ -22,6 +22,7 @@
 #include"coral/core/coral_force.h"
 #include"coral/structure/coral_linear6.h"
 #include<iostream>
+#include<sstream>
 #include<string>
 #include<cstring>
 #include<cstdio>
@@ -514,6 +515,8 @@ static void test_rope_break()
         spring_damper &sp = static_cast<spring_damper&>(m.add_load(std::make_unique<spring_damper>(m, -1, Vec3::Zero(), 0, Vec3(0,0,-0.7), k, 0.0, L0, 0.0, true)));
         sp.set_break_tension(Tb);
         m.add_constraint(std::make_unique<joint>(m, joint_type::prismatic, -1, 0, Vec3(0,0,-0.7), Vec3::UnitZ()));
+        std::ostringstream msg;     // the message of the break goes to the model's stream (REEF3D: rank 0's only)
+        m.msg = &msg;
         timeint ti;
         double Tmax = 0.0, t_first = -1.0, vz_b = 0.0;
         int breaks = 0;
@@ -529,9 +532,11 @@ static void test_rope_break()
         size_t kk = 0;
         const bool ok = sp2.load_state(st, kk) && sp2.broken() && sp2.time_broken() == sp.time_broken();
         std::vector<std::string> cn; sp.channel_names(cn);
+        const std::string ms = msg.str();
+        const bool one_msg = ms.find("spring spring broke at") != std::string::npos && ms.find("broke") == ms.rfind("broke");
         check(breaks == 1 && Tmax < Tb + 2.0 && sp.tension(m) == 0.0 && std::fabs(m.bodies[0].v(2) - vex) < 5e-3 && ok && cn.back() == "spring_broken",
               fmt("a rope with break tension %.0f N lets go once at t %.4f s (largest tension %.1f N), then the body falls freely", Tb, t_first, Tmax)
-              + fmt(" (v %.4f m/s, %.4f expected); the break kept through a checkpoint", m.bodies[0].v(2), vex));
+              + fmt(" (v %.4f m/s, %.4f expected); the break kept through a checkpoint; one message, on the model's stream", m.bodies[0].v(2), vex));
     }
 }
 

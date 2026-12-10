@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"fnpf_laplace_cds2.h"
+#include<mpi.h>
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
@@ -157,6 +158,12 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
     const int nouter = 1 + MAX(p->A324,0);
     double dfirst=0.0;
     
+    // N 27: the operator of the regular columns for REEFMG's products with the exact operator, without
+    // their stored rows (matrix_diag.h, fnpf_columns). The rows are assembled as before.
+    matrix_diag::fnpf_columns &mf = c->M.mf;
+    mf.on = false;
+    const bool mfon = mf_setup(p,c,mix);
+    
     if(nouter>1 && int(fold.size())!=p->imax*p->jmax*(p->kmax+2))
     fold.resize(p->imax*p->jmax*(p->kmax+2));
     
@@ -232,13 +239,94 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
         // the sigma metrics of the column (without the 3D arrays, fnpf_sigma_col.h)
         fnpf_sigma_col col;
         
-        if(sigx==nullptr)
+        if(sigx==nullptr || mfon)
         col.set(p,c,i,j);
+        
+        // N 27: a regular column (matrix_diag.h): wet with wet neighbours, every row k >= 1 the interior formula
+        bool reg = mfon && wP==1 && wS==1 && wN==1 && wE==1 && wW==1;
+        int nreg = 0;
+        double bed[6] = {0.0,0.0,0.0,0.0,0.0,0.0};   // the row k = 0: mp, mn, ms, mw, me, mt
+        
+        // the solver read no stored row of a regular column in the last solve (matrix_diag.h, norows): a
+        // regular column gets its right-hand side and its column data (the bed row k = 0 in full), not
+        // its rows. Whether the column is regular is known only after its rows; the same test on the
+        // flags first (the rows' test below must agree: the row k = 0 checks it, rows k >= 1 of such a
+        // column are the interior formula by the flags' test)
+        bool norow = false;
+        
+        if(reg && mf.norows && mf.check==0)
+        {
+        norow = true;
+        
+        for(int kk=0; kk<p->knoz && norow; ++kk)
+        {
+            k = kk;
+            const int q = c0 + kk;
+            
+            if(p->flag4[IJK]<=0 || flag7[q]<=0 || body.body(q))
+            norow = false;
+            
+            else
+            if(kk>0)
+            {
+            const bool sdry = (flag7[q-sI]<0 || wS==0);
+            const bool ndry = (flag7[q+sI]<0 || wN==0);
+            const bool top = (kk==p->knoz-1);
+            const bool fs = (flag7[q+2]<0 && flag7[q+1]>0);
+            
+            if(flag7[q-1]<0 || sdry || ndry || flag7[q-sJ]<0 || flag7[q+sJ]<0 || fs!=top)
+            norow = false;
+            }
+        }
+        }
         
         KLOOP
         if(p->flag4[IJK]>0)
         {
             const int q = c0 + k;
+            
+            // a regular column without its rows (norow), k >= 1: the right-hand side only, by the same
+            // expressions as the full row below - such a row has no wall, bed, inflow or body term, its
+            // neighbours are wet (oN = sI, ...), the free surface is above its top row and only there
+            if(norow && k>0)
+            {
+            double sx,sy;
+            
+            if(sigx!=nullptr)
+            {
+            sx  = sigx[q];
+            sy  = sigy[q];
+            }
+            else
+            {
+            const double s = p->ZN[KP];
+            sx  = col.sx(s);
+            sy  = col.sy(s);
+            }
+            const double dzc = p->DZN[KP]+p->DZN[KM1];
+            
+            double rv = 2.0*sx*(f[q+sI+1] - f[q-sI+1] - f[q+sI-1] + f[q-sI-1])/(dxc*dzc)
+                      + 2.0*sy*(f[q+sJ+1] - f[q-sJ+1] - f[q+sJ-1] + f[q-sJ-1])/(dyc*dzc)*ydir;
+            double sbm_row = 0.0;
+            
+            // FSFBC
+            if(k==p->knoz-1)
+            {
+            const double sxx = (sigx!=nullptr) ? sigxx[q] : col.sxx(p->ZN[KP],sx,sy);
+            const double s2  = sx*sx + sy*sy + sz*sz;
+            const double mt = -(s2/(p->DZP[KM1]*p->DZN[KP])  + sxx/dzc);
+            rv -= mt*f[q+2];
+            sbm_row = mt*fm;
+            }
+            
+            sb  += rv*rv;
+            sbm += (rv+sbm_row)*(rv+sbm_row);
+            
+            ++nreg;
+            rhs[n] = rv;
+            ++n;
+            continue;
+            }
             
             if(wP==1 && flag7[q]>0 && !body.body(q))
             {
@@ -458,6 +546,22 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
             sb  += rv*rv;
             sbm += (rv+sbm_row)*(rv+sbm_row);
             
+            // N 27: the row is the interior formula (k >= 1): no bed, no wall, inflow or dry neighbour,
+            // the free surface above the top row and only there
+            if(reg)
+            {
+            ++nreg;
+            
+            const bool top = (k==p->knoz-1);
+            const bool fs = (flag7[q+2]<0 && flag7[q+1]>0);
+            
+            if(k>0)
+            if(flag7[q-1]<0 || sdry || ndry || flag7[q-sJ]<0 || flag7[q+sJ]<0 || fs!=top)
+            reg = false;
+            }
+            
+            if(!norow)
+            {
             Mp[n] = mp;
             Mn[n] = mn;
             Ms[n] = ms;
@@ -465,7 +569,13 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
             Me[n] = me;
             Mt[n] = mt;
             Mb[n] = mb;
+            }
             rhs[n] = rv;
+            
+            if(reg && k==0)
+            {
+            bed[0]=mp; bed[1]=mn; bed[2]=ms; bed[3]=mw; bed[4]=me; bed[5]=mt;
+            }
             
             if(mix)
             {
@@ -477,6 +587,8 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
             else
             if(wP==1 && flag7[q]>0)   // resolved-body node: keep its value
             {
+            reg = false;
+            
             Mp[n] = 1.0;
             Mn[n] = Ms[n] = Mw[n] = Me[n] = Mt[n] = Mb[n] = 0.0;
             rhs[n] = f[q];
@@ -493,6 +605,7 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
             else
             if(wP==0 || flag7[q]<0)
             {
+            reg = false;
             Mp[n] = 1.0;
             Mn[n] = 0.0;
             Ms[n] = 0.0;
@@ -517,7 +630,54 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
             
         ++n;
         }
+        
+        // N 27: the column's operator (matrix_diag.h, fnpf_columns)
+        if(mfon)
+        {
+        const size_t ic = size_t(i)*size_t(p->knoy) + size_t(j);
+        
+        reg = reg && nreg==p->knoz;
+        mf.reg[ic] = reg ? 1 : 0;
+        
+        // the flags' test and the rows' test must agree (no row of a column left out that the solver reads)
+        if(norow && !reg)
+        {
+        cout<<"fnpf_laplace_cds2 (N 27): column "<<i<<" "<<j<<" regular by its flags, not by its rows"<<endl;
+        MPI_Abort(MPI_COMM_WORLD,1);
+        }
+        
+        if(reg)
+        {
+        typedef matrix_diag::fnpf_columns F;
+        double *cc = &mf.col[ic*F::NC];
+        
+        // s2 = sx^2 + sy^2 + sz^2 and sxx (fnpf_sigma_col) as polynomials in s: sx = bxW - s ux
+        const double ux = col.bxW + col.exW;
+        const double uy = col.byW + col.eyW;
+        const double W = col.W, W2 = col.W2;
+        
+        cc[F::mn]  = -dxn;
+        cc[F::ms]  = -dxs;
+        cc[F::mw]  = -dyw;
+        cc[F::me]  = -dye;
+        cc[F::hxy] = hxy;
+        cc[F::g]   = col.bxW*col.bxW + col.byW*col.byW + sz*sz;
+        cc[F::d]   = -2.0*(col.bxW*ux + col.byW*uy);
+        cc[F::e]   = ux*ux + uy*uy;
+        cc[F::a]   = (col.tbx + col.tby)/W - (col.bxW*col.sbex + col.byW*col.sbey)/W - (col.bex + col.bey)/W2;
+        cc[F::b]   = -(col.tbx + col.tby + col.tex + col.tey)/W + (ux*col.sbex + uy*col.sbey)/W + 2.0*(col.bex + col.bey)/W2;
+        cc[F::p0]  = bed[0];
+        cc[F::n0]  = bed[1];
+        cc[F::s0]  = bed[2];
+        cc[F::w0]  = bed[3];
+        cc[F::e0]  = bed[4];
+        cc[F::t0]  = bed[5];
+        }
+        }
     }
+    
+    if(mfon)
+    mf.on = true;
     
     // mesh refinement: the rows are solved together with those of the patches (fnpf_amr)
     if(assemble_only)
@@ -605,3 +765,65 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
     }
 }
 
+
+// N 27: whether the regular columns get their operator (matrix_diag.h, fnpf_columns) in this assembly, and the
+// per-row factors. The first version: the 7-point operator of a plain 3D basin; anything else keeps the stored
+// rows (one line in the log).
+bool fnpf_laplace_cds2::mf_setup(lexer *p, fdm_fnpf *c, bool mix)
+{
+    if(p->N27<1)
+    return false;
+    
+    const char *why = nullptr;
+    
+    if(p->N10!=1)                                   why = "REEFMG only (N 10 1)";
+    else if(p->N14!=32)                             why = "the V-cycle in single precision only (N 14 32)";
+    else if(mix)                                    why = "the 7-point operator only (A 328 0)";
+    else if(assemble_only)                          why = "no mesh refinement (G 1)";
+    else if(p->j_dir==0)                            why = "3D only";
+    else if(p->X10>0 && c->FBF!=nullptr)            why = "no resolved bodies (X 10)";
+    else if(mtsurf!=nullptr || p->A310==5)          why = "no theta-Robin (A 310 5)";
+    else if(p->A324>0)                              why = "no Picard passes (A 324)";
+    else if(p->periodic1>0 || p->periodic2>0 || p->periodic3>0)  why = "no periodic sides";
+    
+    if(why!=nullptr)
+    {
+    if(!mf_told && p->mpirank==0)
+    cout<<"N 27 "<<p->N27<<": the stored rows are used: "<<why<<endl;
+    
+    mf_told = true;
+    return false;
+    }
+    
+    matrix_diag::fnpf_columns &mf = c->M.mf;
+    const int nz = p->knoz;
+    const size_t ncol = size_t(p->knox)*size_t(p->knoy);
+    
+    mf.nz = nz;
+    mf.ny = p->knoy;
+    mf.check = (p->N27==2) ? 1 : 0;
+    
+    if(mf.col.size()!=ncol*matrix_diag::fnpf_columns::NC)
+    {
+    mf.col.assign(ncol*matrix_diag::fnpf_columns::NC,0.0);
+    mf.reg.assign(ncol,0);
+    }
+    
+    // per row k: s, A_k, B_k, C_k, each nz long
+    mf.lay.assign(4*size_t(nz),0.0);
+    
+    for(k=0; k<nz; ++k)
+    {
+    mf.lay[k]        = p->ZN[KP];
+    mf.lay[nz+k]     = 1.0/(p->DZP[KM1]*p->DZN[KP]);
+    mf.lay[2*nz+k]   = 1.0/(p->DZP[KM1]*p->DZN[KM1]);
+    mf.lay[3*nz+k]   = 1.0/(p->DZN[KP]+p->DZN[KM1]);
+    }
+    
+    if(!mf_told && p->mpirank==0)
+    cout<<"N 27 "<<p->N27<<": REEFMG's products with the exact operator matrix-free in the regular columns"
+        <<(p->N27==2 ? ", compared with the stored rows in every solve" : "")<<endl;
+    
+    mf_told = true;
+    return true;
+}

@@ -77,7 +77,10 @@ coral_reef3d::coral_reef3d(lexer *p, ghostcell *pgc) : p_(p), pgc_(pgc)
 
     case_ = std::make_unique<coral::coral_case>();
     if(p->mpirank!=0)
+    {
         case_->msg_out = &nullout;
+        case_->m.msg = &nullout;
+    }
     try
     {
         case_->read_string(text, ".");

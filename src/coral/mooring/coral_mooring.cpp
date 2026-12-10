@@ -629,8 +629,10 @@ void mooring_system::integrate(state &s, const std::vector<end_motion> &em, doub
     vc_ = nullptr;
 }
 
-void mooring_system::static_mode(const model&, double, bool on)
+void mooring_system::static_mode(const model &m, double t, bool on)
 {
+    if(on)
+        pretension(m, t);
     static_ = on;
     cvalid_ = false;
 }

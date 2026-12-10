@@ -52,6 +52,11 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
         throw std::runtime_error("coral::fluid_excitation: the sampling depth must be above the bed");
     nch_ = s_.harmonics == 2 ? 5 : (s_.harmonics == 1 ? 3 : 1);
     npt_ = s_.harmonics == 2 ? 5 : 1;
+    if(s_.drift && !db.has_drift)
+        throw std::runtime_error("coral::fluid_excitation: the slow drift needs the database's mean drift forces");
+    // rows per body: the excitation (6); with drift per DOF z-, H[z-], z+, H[z+] (6 each): the channels other than eta
+    // carry only the first 18 (z+ needs eta alone)
+    nrow_ = s_.drift ? 30 : 6;
     if(s_.harmonics > 0)
     {
         const int need = 2*s_.harmonics + 1;
@@ -75,7 +80,7 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
         Fz[k] = (h <= 0.0 || kw[k]*h > 20.0) ? std::exp(kw[k]*s_.z_sample)
                                              : std::cosh(kw[k]*(s_.z_sample + h))/std::sinh(kw[k]*h);
     }
-    std::vector<std::vector<Eigen::MatrixXcd>> H(N_, std::vector<Eigen::MatrixXcd>(nch_, Eigen::MatrixXcd::Zero(6, n)));
+    std::vector<std::vector<Eigen::MatrixXcd>> H(N_, std::vector<Eigen::MatrixXcd>(nch_, Eigen::MatrixXcd::Zero(nrow_, n)));
     captured_.assign(N_, Vec6::Ones());
     for(int b=0; b<N_; ++b)
     {
@@ -126,6 +131,67 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
             }
         }
     }
+    // the drift: z+ with r_d(w) = sqrt(max_beta |D_d|) on eta (rows 18 + d), z- with D_d/r_d in the heading harmonics
+    // (rows 6 + d); the Hilbert rows (12 + d, 24 + d) are the imaginary part of the same kernel sums (transfer -i H)
+    if(s_.drift)
+    {
+        dcaptured_.assign(N_, Vec6::Ones());
+        for(int b=0; b<N_; ++b)
+        {
+            Vec6 peak = Vec6::Zero();
+            for(int k=0; k<n; ++k)
+            {
+                const double om = db.w[k];
+                Vec6 r = Vec6::Zero();
+                for(int j=0; j<m; ++j) r = r.cwiseMax(db.D[k][j].segment<6>(6*b).cwiseAbs());
+                r = r.cwiseSqrt();
+                auto g = [&](const Vec6 &D)
+                {
+                    Eigen::VectorXcd v = Eigen::VectorXcd::Zero(6);
+                    for(int d=0; d<6; ++d) if(r(d) > 0.0) v(d) = D(d)/r(d);
+                    return v;
+                };
+                for(int d=0; d<6; ++d) H[b][0](18 + d, k) = r(d);
+                if(s_.harmonics == 0)
+                {
+                    H[b][0].block(6, k, 6, 1) = g(db.drift(om, s_.heading).segment<6>(6*b));
+                    continue;
+                }
+                std::vector<Eigen::VectorXcd> xt(m);
+                for(int j=0; j<m; ++j) xt[j] = g(db.D[k][j].segment<6>(6*b));
+                auto cn = [&](int q)
+                {
+                    Eigen::VectorXcd c = Eigen::VectorXcd::Zero(6);
+                    for(int j=0; j<m; ++j) c += xt[j]*std::exp(-I*(double)q*db.beta[j]);
+                    return Eigen::VectorXcd(c/(double)m);
+                };
+                const Eigen::VectorXcd c0 = cn(0), c1 = cn(1), cm1 = cn(-1);
+                const double wF = om*Fz[k];
+                H[b][0].block(6, k, 6, 1) = c0;
+                H[b][1].block(6, k, 6, 1) = (c1 + cm1)/wF;
+                H[b][2].block(6, k, 6, 1) = I*(c1 - cm1)/wF;
+                Eigen::VectorXcd c2 = Eigen::VectorXcd::Zero(6), cm2 = c2;
+                if(s_.harmonics == 2)
+                {
+                    c2 = cn(2); cm2 = cn(-2);
+                    H[b][3].block(6, k, 6, 1) = (c2 + cm2)*I/(kw[k]*wF);
+                    H[b][4].block(6, k, 6, 1) = -(c2 - cm2)/(kw[k]*wF);
+                }
+                for(int d=0; d<6; ++d)
+                {
+                    double tot = 0.0;
+                    for(int j=0; j<m; ++j) tot += std::norm(xt[j](d));
+                    if(tot > peak(d))
+                    {
+                        peak(d) = tot;
+                        double cap = std::norm(c0(d)) + std::norm(c1(d)) + std::norm(cm1(d));
+                        if(s_.harmonics == 2) cap += std::norm(c2(d)) + std::norm(cm2(d));
+                        dcaptured_[b](d) = cap*m/tot;
+                    }
+                }
+            }
+        }
+    }
     // the kernels on |tau| <= t_max: H linear between the database's frequencies, below the lowest linearly to its
     // limit at w = 0 (the eta channel's heave, roll, pitch: their real part; zero otherwise), tapered to zero above
     // (fine grid dw)
@@ -134,28 +200,38 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
     const double dwf = std::min(0.01, 0.5*(db.w[1] - db.w[0]));
     const int nf = (int)std::ceil(wmax/dwf) + 1;
     const int nt = (int)std::floor(s_.t_max/s_.dt);
-    std::vector<std::vector<MatX>> Kf(N_, std::vector<MatX>(nch_, MatX::Zero(6, 2*nt + 1)));
+    std::vector<std::vector<MatX>> Kf(N_, std::vector<MatX>(nch_, MatX::Zero(nrow_, 2*nt + 1)));
+    // the rows with a transfer of their own (the Hilbert rows come with them) and the rows a channel carries
+    std::vector<int> own;
+    for(int d=0; d<6; ++d) own.push_back(d);
+    if(s_.drift) for(int d=0; d<6; ++d) {own.push_back(6 + d); own.push_back(18 + d);}
     for(int b=0; b<N_; ++b)
         for(int ch=0; ch<nch_; ++ch)
         {
+            std::vector<int> rows;
+            for(int d : own) if(d < nrows(ch)) rows.push_back(d);
+            const int nr = (int)rows.size();
             // H on the fine grid with its trapezoidal weight and the taper
-            Eigen::MatrixXcd Hf(6, nf);
+            Eigen::MatrixXcd Hf(nr, nf);
             for(int q=0; q<nf; ++q)
             {
                 const double om = std::min(q*dwf, wmax);
-                Eigen::VectorXcd v;
+                Eigen::VectorXcd v(nr);
                 if(om <= w0)
                 {
-                    Eigen::VectorXcd h0 = Eigen::VectorXcd::Zero(6);
-                    if(ch == 0) for(int d : {2, 3, 4}) h0(d) = H[b][ch](d, 0).real();
-                    v = h0 + (H[b][ch].col(0) - h0)*(om/w0);
+                    for(int i=0; i<nr; ++i)
+                    {
+                        const int d = rows[i];
+                        const cplx h0 = (ch == 0 && d >= 2 && d <= 4) ? cplx(H[b][ch](d, 0).real()) : cplx(0.0);
+                        v(i) = h0 + (H[b][ch](d, 0) - h0)*(om/w0);
+                    }
                 }
                 else
                 {
                     int k = (int)(std::upper_bound(db.w.begin(), db.w.end(), om) - db.w.begin()) - 1;
                     k = std::min(k, n - 2);
                     const double f = (om - db.w[k])/(db.w[k+1] - db.w[k]);
-                    v = (1.0 - f)*H[b][ch].col(k) + f*H[b][ch].col(k+1);
+                    for(int i=0; i<nr; ++i) v(i) = (1.0 - f)*H[b][ch](rows[i], k) + f*H[b][ch](rows[i], k+1);
                 }
                 double wt = (q == 0 || q == nf - 1) ? 0.5*dwf : dwf;
                 const double x = (om - wtap)/(wmax - wtap);
@@ -167,11 +243,19 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
                 const double tau = i*s_.dt;
                 const cplx z = std::exp(I*dwf*tau);
                 cplx e = 1.0;
-                Eigen::VectorXcd acc = Eigen::VectorXcd::Zero(6);
+                Eigen::VectorXcd acc = Eigen::VectorXcd::Zero(nr);
                 for(int q=0; q<nf; ++q) {acc += Hf.col(q)*e; e *= z;}
-                Kf[b][ch].col(i + nt) = acc.real();
+                for(int r=0; r<nr; ++r)
+                {
+                    Kf[b][ch](rows[r], i + nt) = acc(r).real();
+                    if(rows[r] >= 6) Kf[b][ch](rows[r] + 6, i + nt) = acc(r).imag();     // H[z]: transfer -i H
+                }
             }
         }
+    // the drift kernels cut at drift_tau (steps)
+    const int ndr = s_.drift && s_.drift_tau > 0.0 ? std::max(1, (int)std::lround(s_.drift_tau/s_.dt)) : 0;
+    if(ndr > nt)
+        throw std::runtime_error("coral::fluid_excitation: drift_tau beyond the kernels' range of " + std::to_string(s_.t_max) + " s");
     // tau_c: for each body and DOF, the |tau| beyond which int |K| (the channels scaled to a wave at the DOF's largest
     // excitation) is below tol of the whole
     int nc = 0;
@@ -180,10 +264,22 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
         double xmax = 0.0;
         for(int d=0; d<6; ++d)
             for(int k=0; k<n; ++k) xmax = std::max(xmax, H[b][0](d, k) == cplx(0.0) ? 0.0 : std::abs(H[b][0](d, k)));
-        for(int d=0; d<6; ++d)
+        for(int d=0; d<nrow_; ++d)
         {
+            // the peak of the transfer: the eta channel's for the excitation; for the drift rows that of all channels
+            // scaled to a wave (D_d/r_d of sway or yaw has no part in eta)
+            const int dh = d < 6 ? d : (d < 18 ? 6 + (d - 6)%6 : 18 + (d - 18)%6);
             int kp = 0; double hp = 0.0;
-            for(int k=0; k<n; ++k) if(std::abs(H[b][0](d, k)) > hp) {hp = std::abs(H[b][0](d, k)); kp = k;}
+            for(int k=0; k<n; ++k)
+            {
+                double a = std::abs(H[b][0](dh, k));
+                if(d >= 6)
+                {
+                    const double wF = db.w[k]*Fz[k], sc[5] = {1.0, wF, wF, kw[k]*wF, kw[k]*wF};
+                    for(int ch=1; ch<nch_; ++ch) a = std::max(a, sc[ch]*std::abs(H[b][ch](dh, k)));
+                }
+                if(a > hp) {hp = a; kp = k;}
+            }
             const double wF = db.w[kp]*Fz[kp], scale[5] = {1.0, wF, wF, kw[kp]*wF, kw[kp]*wF};
             std::vector<double> S(2*nt + 1, 0.0);
             double tot = 0.0;
@@ -200,13 +296,14 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
                 tail += S[nt + q] + (q > 0 ? S[nt - q] : 0.0);
                 if(tail > s_.tol*tot) {c = q; break;}
             }
+            if(d >= 6 && ndr > 0) c = std::min(c, ndr);
             nc = std::max(nc, c);
         }
     }
     nc = std::max(nc, 1);
     tauc_ = nc*s_.dt;
     nk_ = 2*nc + 1;
-    K_.assign(N_, std::vector<MatX>(nch_, MatX::Zero(6, nk_)));
+    K_.assign(N_, std::vector<MatX>(nch_, MatX::Zero(nrow_, nk_)));
     for(int b=0; b<N_; ++b)
         for(int ch=0; ch<nch_; ++ch)
             for(int i=-nc; i<=nc; ++i)
@@ -214,7 +311,17 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
                 const double x = (std::fabs((double)i)/nc - 0.8)/0.2;
                 const double wt = x > 0.0 ? 0.5*(1.0 + std::cos(M_PI*std::min(1.0, x))) : 1.0;
                 K_[b][ch].col(i + nc) = Kf[b][ch].col(i + nt)*wt*s_.dt;
+                if(ndr > 0 && nrow_ > 6)
+                {
+                    // the drift rows: their own taper over the last fifth of drift_tau, zero beyond
+                    const double xd = (std::fabs((double)i)/ndr - 0.8)/0.2;
+                    const double wd = xd >= 1.0 ? 0.0 : (xd > 0.0 ? 0.5*(1.0 + std::cos(M_PI*xd)) : 1.0);
+                    K_[b][ch].col(i + nc).tail(nrow_ - 6) *= wd;
+                }
             }
+    for(int b=0; b<N_; ++b)
+        for(int ch=0; ch<nch_; ++ch)
+            K_[b][ch].conservativeResize(nrows(ch), Eigen::NoChange);     // the rows the channel carries
     if(s_.lag < 0.0)
         lag_ = tauc_ + s_.dt;
     else
@@ -240,6 +347,19 @@ std::string fluid_excitation::summary() const
         double lo = 1.0;
         for(const Vec6 &c : captured_) lo = std::min(lo, c.minCoeff());
         o << ", share of X captured at its peak >= " << lo;
+    }
+    if(s_.drift)
+    {
+        o << ", slow drift (Newman";
+        if(s_.drift_tau > 0.0) o << ", kernels cut at " << s_.drift_tau << " s";
+        o << ")";
+        if(s_.harmonics > 0)
+        {
+            // the horizontal modes: heave, roll and pitch drift are small and often noise in the database
+            double lo = 1.0;
+            for(const Vec6 &c : dcaptured_) for(int d : {0, 1, 5}) lo = std::min(lo, c(d));
+            o << ", share of D captured (surge, sway, yaw) >= " << lo;
+        }
     }
     return o.str();
 }
@@ -320,18 +440,18 @@ const VecX &fluid_excitation::f_grid(const wave_kinematics &kin, const void *own
     {
         const int nc = (nk_ - 1)/2;
         sample_to(kin, owner, j + nc);
-        VecX F = VecX::Zero(6*N_);
+        VecX F = VecX::Zero(nrow_*N_);
         for(int b=0; b<N_; ++b)
             for(int ch=0; ch<nch_; ++ch)
             {
                 const MatX &K = K_[b][ch];
-                Vec6 acc = Vec6::Zero();
+                VecX acc = VecX::Zero(K.rows());
                 for(int i=0; i<nk_; ++i)
                 {
                     const double c = channel(j - (i - nc), b, ch);
                     if(c != 0.0) acc += K.col(i)*c;
                 }
-                F.segment<6>(6*b) += acc;
+                F.segment(nrow_*b, K.rows()) += acc;
             }
         fg_[q] = F;
         fok_[q] = true;
@@ -339,7 +459,7 @@ const VecX &fluid_excitation::f_grid(const wave_kinematics &kin, const void *own
     return fg_[q];
 }
 
-VecX fluid_excitation::force(const wave_kinematics &kin, const void *owner, double t) const
+VecX fluid_excitation::rows_at(const wave_kinematics &kin, const void *owner, double t) const
 {
     // every sample up to the current time now, while the source has it: the sampled fluid keeps only its last time
     // levels, and with a lag longer than tau_c + dt (a common lag) the kernels reach no further than lag - tau_c back
@@ -348,10 +468,36 @@ VecX fluid_excitation::force(const wave_kinematics &kin, const void *owner, doub
     const long j = (long)std::floor(s);
     const double f = s - j;
     const int nc = (nk_ - 1)/2;
-    if(j + 1 < -nc) return VecX::Zero(6*N_);
+    if(j + 1 < -nc) return VecX();
     const VecX F0 = f_grid(kin, owner, j);
     if(f <= 0.0) return F0;
     return (1.0 - f)*F0 + f*f_grid(kin, owner, j + 1);
+}
+
+VecX fluid_excitation::force(const wave_kinematics &kin, const void *owner, double t) const
+{
+    const VecX R = rows_at(kin, owner, t);
+    if(R.size() == 0) return VecX::Zero(6*N_);
+    if(nrow_ == 6) return R;
+    VecX F(6*N_);
+    for(int b=0; b<N_; ++b) F.segment<6>(6*b) = R.segment<6>(nrow_*b);
+    return F;
+}
+
+VecX fluid_excitation::drift(const wave_kinematics &kin, const void *owner, double t) const
+{
+    VecX F = VecX::Zero(6*N_);
+    if(!s_.drift) return F;
+    const VecX R = rows_at(kin, owner, t);
+    if(R.size() == 0) return F;
+    // Re(Z+ conj Z-), Z = z + i H[z]
+    for(int b=0; b<N_; ++b)
+        for(int d=0; d<6; ++d)
+        {
+            const int o = nrow_*b;
+            F(6*b + d) = R(o + 18 + d)*R(o + 6 + d) + R(o + 24 + d)*R(o + 12 + d);
+        }
+    return F;
 }
 
 double fluid_excitation::eta(const wave_kinematics &kin, const void *owner, int b, double t) const

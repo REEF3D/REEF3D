@@ -805,6 +805,190 @@ static void test_fluid_excitation()
 
 // the buoyancy at the centre of buoyancy: a hull with its CoG above the CoB but the reference point elsewhere floats
 // level (gravity and buoyancy balance at rest); without a known CoB (WAMIT) the buoyancy stays at the reference point
+// the slow drift from the waves at points (fluid_excitation drift, Newman's approximation): a database with a mean drift
+// D(w, beta) that holds the heading harmonics |n| <= 2 (surge ~ cos, sway ~ sin, yaw ~ sin 2 beta); a regular wave gives
+// a^2 D, constant; two waves the mean of both and the difference-frequency term a1 a2 (r1 D2/r2 + r2 D1/r1); a JONSWAP
+// sea the same mean and slow variation as Newman's approximation of CORAL's own wave components (low-passed: it also has
+// the sum-frequency terms); only slow_drift newman is accepted with excitation fluid
+static void test_fluid_drift()
+{
+    std::cout<<"slow drift from the waves at points (fluid_excitation drift)"<<std::endl;
+    const double h = 5.0, xb = 12.0, yb = -7.0;
+    const int n = 75, m = 24;
+    auto Amp = [](double w) {return 2.0e3*w*w*std::exp(-std::pow((w - 1.4)/0.7, 2));};
+    auto Dan = [&](double w, double be)
+    {
+        Vec6 D = Vec6::Zero();
+        D(0) = -Amp(w)*(0.1 + 0.6*std::cos(be) + 0.2*std::cos(2.0*be));
+        D(1) = -Amp(w)*(0.7*std::sin(be) + 0.15*std::sin(2.0*be));
+        D(2) = 0.05*Amp(w);
+        D(5) = -5.0*Amp(w)*(std::sin(2.0*be) + 0.2*std::sin(be));
+        return D;
+    };
+    auto db = std::make_shared<hydro_db>();
+    db->resize(1, n, m); db->rho = rho; db->g = grav; db->depth = h;
+    db->body[0].ref = Vec3(xb, yb, 0.0);
+    for(int j = 0; j < m; ++j) db->beta[j] = j*2.0*M_PI/m;
+    for(int k = 0; k < n; ++k)
+    {
+        const double w = 0.2 + 0.05*k, g = std::exp(-std::pow((w - 1.4)/0.6, 2));
+        db->w[k] = w;
+        const double kw = wave_field::wavenumber(w, h, grav);
+        for(int j = 0; j < m; ++j)
+        {
+            const double be = db->beta[j];
+            for(int d = 0; d < 6; ++d)
+                db->X[k][j](d) = 1e4*g*(1.0 + 0.3*d)*std::exp(cplx(0.0, 0.2*d - 0.5*w + be))
+                                 *std::exp(cplx(0.0, -kw*(xb*std::cos(be) + yb*std::sin(be))));
+            db->D[k][j] = Dan(w, be);
+        }
+    }
+    db->has_drift = true;
+    // r_d(w) as the fluid_excitation takes it: sqrt(max over the database's headings |D_d|)
+    auto rd = [&](double w)
+    {
+        Vec6 r = Vec6::Zero();
+        for(int j = 0; j < m; ++j) r = r.cwiseMax(Dan(w, db->beta[j]).cwiseAbs());
+        return Vec6(r.cwiseSqrt());
+    };
+    hydro_settings hs; hs.radiation = false; hs.hydrostatics = false; hs.buoyancy = false; hs.drift = 2;
+    model mo;
+    rigid_body b; b.mass = 1000.0; b.inertia = Vec3(1,1,1).asDiagonal(); b.x = Vec3(xb, yb, 0.0);
+    mo.add_body(b);
+    const int dofs[4] = {0, 1, 2, 5};
+    // the drift of the sampled waves over [t1, t2] (CORAL's time), every dt
+    auto series = [&](std::shared_ptr<wave_field> wf, double t1, double t2, double dt, std::vector<double> &tt, std::vector<Vec6> &F, double &lag, std::string &sum,
+                      double drift_tau = 0.0)
+    {
+        hydro_load f(mo, db, {0}, wf, hs);
+        fluid_excitation_settings fs; fs.w_max = 3.5; fs.drift_tau = drift_tau;
+        f.use_fluid_excitation(wf, fs);
+        f.initialize(mo, 0.0);
+        lag = f.fluid()->lag(); sum = f.fluid()->summary();
+        for(double t = 0.0; t <= t2 + 1e-9; t += dt)
+        {
+            if(t >= t1) {tt.push_back(t - lag); F.push_back(f.drift_force(t).segment<6>(0));}
+            f.commit(mo, t, dt);
+        }
+    };
+    // a regular wave: a^2 D(w, beta), constant
+    {
+        const double H = 0.6, w = 1.4, be = 40.0*M_PI/180.0, a = 0.5*H;
+        auto reg = std::make_shared<wave_field>(h, grav); reg->add_regular(H, 2.0*M_PI/w, be, 0.3);
+        std::vector<double> tt; std::vector<Vec6> F; double lag; std::string sum;
+        series(reg, 40.0, 100.0, 0.05, tt, F, lag, sum);
+        const Vec6 Dx = a*a*Dan(w, be);
+        double em = 0.0, ev = 0.0;
+        for(int d : dofs)
+        {
+            double mean = 0.0, dev = 0.0;
+            for(const Vec6 &f : F) mean += f(d)/F.size();
+            for(const Vec6 &f : F) dev = std::max(dev, std::fabs(f(d) - mean));
+            em = std::max(em, std::fabs(mean - Dx(d))/std::fabs(Dx(d)));
+            ev = std::max(ev, dev/std::fabs(Dx(d)));
+        }
+        std::cout<<"  "<<sum<<std::endl;
+        check(em < 0.01 && ev < 0.01, fmt("a regular wave 0.6 m, 4.5 s from 40 deg (lag %.2f s): the drift a^2 D within %.4f", lag, em)
+              + fmt(" (surge, sway, heave, yaw), constant to %.4f", ev));
+        // the drift kernels cut at 6 s: the lag that of the excitation, D smoothed a little
+        std::vector<double> t6; std::vector<Vec6> F6; double lag6;
+        series(reg, 40.0, 100.0, 0.05, t6, F6, lag6, sum, 6.0);
+        hydro_load x(mo, db, {0}, reg, hs);
+        fluid_excitation_settings fx; fx.w_max = 3.5; x.use_fluid_excitation(reg, fx);
+        double e6 = 0.0;
+        for(int d : dofs)
+        {
+            double mean = 0.0;
+            for(const Vec6 &f : F6) mean += f(d)/F6.size();
+            e6 = std::max(e6, std::fabs(mean - Dx(d))/std::fabs(Dx(d)));
+        }
+        hs.drift = 0;
+        hydro_load x0(mo, db, {0}, reg, hs);
+        x0.use_fluid_excitation(reg, fx);
+        hs.drift = 2;
+        const double lx = x0.fluid()->lag();
+        check(lag6 < lag && std::fabs(lag6 - std::max(lx, 6.0 + 0.05)) < 0.06 && e6 < 0.03,
+              fmt("drift_tau 6 s: lag %.2f s (the excitation's alone %.2f s), the drift a^2 D within %.4f", lag6, lx, e6));
+    }
+    // two waves of one direction: the mean and the difference-frequency term
+    {
+        const double w1 = 1.2, w2 = 1.5, a1 = 0.25, a2 = 0.3, be = 40.0*M_PI/180.0, dw = w2 - w1;
+        auto bi = std::make_shared<wave_field>(h, grav);
+        bi->add_regular(2.0*a1, 2.0*M_PI/w1, be, 0.4); bi->add_regular(2.0*a2, 2.0*M_PI/w2, be, 1.9);
+        std::vector<double> tt; std::vector<Vec6> F; double lag; std::string sum;
+        // a whole number of beat periods
+        const double Tb = 2.0*M_PI/dw, t1 = 40.0, t2 = t1 + 5.0*Tb;
+        series(bi, t1, t2, 0.02, tt, F, lag, sum);
+        const Vec6 D1 = Dan(w1, be), D2 = Dan(w2, be), r1 = rd(w1), r2 = rd(w2);
+        double em = 0.0, ea = 0.0, er = 0.0;
+        for(int d : dofs)
+        {
+            // least squares c0 + c1 cos dw t + c2 sin dw t (trapezoid over whole periods: the plain sums)
+            double c0 = 0.0, c1 = 0.0, c2 = 0.0;
+            const int np = (int)F.size() - 1;
+            for(int i = 0; i < np; ++i) {c0 += F[i](d)/np; c1 += 2.0*F[i](d)*std::cos(dw*tt[i])/np; c2 += 2.0*F[i](d)*std::sin(dw*tt[i])/np;}
+            double res = 0.0;
+            for(int i = 0; i < np; ++i) res = std::max(res, std::fabs(F[i](d) - c0 - c1*std::cos(dw*tt[i]) - c2*std::sin(dw*tt[i])));
+            const double mean = a1*a1*D1(d) + a2*a2*D2(d), amp = a1*a2*(r1(d)*D2(d)/r2(d) + r2(d)*D1(d)/r1(d));
+            em = std::max(em, std::fabs(c0 - mean)/std::fabs(mean));
+            ea = std::max(ea, std::fabs(std::hypot(c1, c2) - std::fabs(amp))/std::fabs(amp));
+            er = std::max(er, res/std::fabs(amp));
+        }
+        check(em < 0.01 && ea < 0.01 && er < 0.02, fmt("two waves 1.2 and 1.5 rad/s: the mean within %.4f, the difference-frequency term %.4f", em, ea)
+              + fmt(", nothing else (%.4f)", er));
+    }
+    // a JONSWAP sea against Newman's approximation of CORAL's wave components (both low-passed over 2 s)
+    {
+        auto sea = std::make_shared<wave_field>(h, grav);
+        sea->add_spectrum(wave_spectrum::jonswap, 0.8, 4.5, 3.3, 40.0*M_PI/180.0, 0.7, 2.6, 200, 5u, 0.0);
+        std::vector<double> tt; std::vector<Vec6> F; double lag; std::string sum;
+        const double dt = 0.05, t1 = 40.0, t2 = 1240.0;
+        series(sea, t1, t2, dt, tt, F, lag, sum);
+        hydro_load a(mo, db, {0}, sea, hs);
+        a.initialize(mo, 0.0);
+        std::vector<Vec6> G;
+        for(double t : tt) G.push_back(a.drift_force(t).segment<6>(0));
+        const int nw = (int)std::lround(2.0/dt);
+        auto lp = [&](const std::vector<Vec6> &x)
+        {
+            std::vector<Vec6> y;
+            Vec6 acc = Vec6::Zero();
+            for(int i = 0; i < (int)x.size(); ++i)
+            {
+                acc += x[i];
+                if(i >= nw) acc -= x[i - nw];
+                if(i >= nw - 1) y.push_back(acc/nw);
+            }
+            return y;
+        };
+        const std::vector<Vec6> Fl = lp(F), Gl = lp(G);
+        double em = 0.0, es = 0.0;
+        for(int d : dofs)
+        {
+            double mf = 0.0, mg = 0.0, sf = 0.0, sg = 0.0;
+            for(size_t i = 0; i < Fl.size(); ++i) {mf += Fl[i](d)/Fl.size(); mg += Gl[i](d)/Gl.size();}
+            for(size_t i = 0; i < Fl.size(); ++i) {sf += std::pow(Fl[i](d) - mf, 2)/Fl.size(); sg += std::pow(Gl[i](d) - mg, 2)/Gl.size();}
+            em = std::max(em, std::fabs(mf - mg)/std::fabs(mg));
+            es = std::max(es, std::fabs(std::sqrt(sf/sg) - 1.0));
+        }
+        check(em < 0.03 && es < 0.10, fmt("JONSWAP 0.8 m, 4.5 s, 20 min, against Newman of the wave components: mean %.3f, std of the slow drift %.3f", em, es));
+    }
+    // the input: slow_drift newman with excitation fluid, the other drift forces refused naming the line
+    {
+        db->body[0].name = "hull";
+        db->write("/tmp/coral_fluid_drift.chd");
+        const std::string base = "rho 1025\ngravity 0 0 -9.81\nwaves depth 5\nwaves regular H 0.4 T 4 direction 40\ntime dt 0.05 end 1\n"
+                                 "body a mass 1000 cog 12 -7 0\n"
+                                 "hydro ha file /tmp/coral_fluid_drift.chd bodies a no_radiation excitation fluid kernel_wmax 3.5 slow_drift ";
+        bool ok = true, refused = false, line = false;
+        try {coral_case c; c.read_string(base + "newman\n", "."); ok = false; for(const auto &l : c.m.load_list) if(auto *q = dynamic_cast<const hydro_load*>(l.get())) ok = q->fluid() && q->fluid()->has_drift();}
+        catch(const std::exception &e) {ok = false; std::cout<<"  "<<e.what()<<std::endl;}
+        try {coral_case c; c.read_string(base + "mean\n", ".");}
+        catch(const std::exception &e) {refused = true; line = std::string(e.what()).find("line 7") != std::string::npos;}
+        check(ok && refused && line, "slow_drift newman with excitation fluid accepted, slow_drift mean refused (line 7)");
+    }
+}
+
 static void test_buoyancy_cob()
 {
     std::cout<<"buoyancy at the centre of buoyancy"<<std::endl;
@@ -981,6 +1165,7 @@ int main()
     test_db_files();
     test_db_phase();
     test_fluid_excitation();
+    test_fluid_drift();
     test_buoyancy_cob();
     test_float_point();
     test_recent_source();

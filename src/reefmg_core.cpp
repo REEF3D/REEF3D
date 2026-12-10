@@ -76,6 +76,15 @@ namespace
         for(;k<nz;++k) s0+=a[k]*b[k];
     }
 
+    //  wall time of a block added to an accumulator (krylov_times(), precondition_time())
+    struct acc_timer
+    {
+        double &acc;
+        const std::chrono::steady_clock::time_point t0;
+        explicit acc_timer(double &a) : acc(a), t0(std::chrono::steady_clock::now()) {}
+        ~acc_timer(){acc+=std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();}
+    };
+
     //  writable counterpart, for building coarse levels and factorisations
     template<class C> struct sc_mview
     {
@@ -135,9 +144,11 @@ reefmg_core::reefmg_core()
     devgx=devgy=devox=devoy=devnlev=0;
     devcycles=devsweeps=0;
     devprec=0;
+    devmf=false;
     pctime=0.0;
     pccount=0;
     for(int m=0;m<4;++m) devt[m]=0.0;
+    for(int m=0;m<4;++m) ktime[m]=0.0;
     errmsg[0]='\0';
 }
 
@@ -998,8 +1009,14 @@ void reefmg_core::residual(sc_level &L)
 {
     if(pcbits==32 || (fexact && fineop))
     {
+        {
+        acc_timer tm(ktime[1]);
         halo(L);
+        }
+        {
+        acc_timer tm(ktime[0]);
         fineop->fine_apply(L,&L.u[0],&L.r[0]);
+        }
 
         for(const long col : L.aoff)
         {
@@ -1010,6 +1027,7 @@ void reefmg_core::residual(sc_level &L)
         return;
     }
 
+    acc_timer tm(ktime[0]);   // with its halo exchange
     residual_t<double>(L);
 }
 
@@ -1245,8 +1263,15 @@ double reefmg_core::dot(const sc_level &L,const std::vector<double> &a,
     acc4(&a[col],&b[col],nz,s0,s1,s2,s3);
 
     double s=(s0+s1)+(s2+s3), g=0.0;
-    MPI_Allreduce(&s,&g,1,MPI_DOUBLE,MPI_SUM,comm);
+    kreduce(&s,&g,1);
     return g;
+}
+
+//  MPI_Allreduce (sum) of the outer iteration, timed (krylov_times())
+void reefmg_core::kreduce(double *loc,double *g,int n) const
+{
+    acc_timer tm(ktime[2]);
+    MPI_Allreduce(loc,g,n,MPI_DOUBLE,MPI_SUM,comm);
 }
 
 //  x is exchanged in place.  The previous version swapped L.u out and
@@ -1256,7 +1281,12 @@ double reefmg_core::dot(const sc_level &L,const std::vector<double> &a,
 void reefmg_core::apply(sc_level &L,int l,std::vector<double> &x,
                              std::vector<double> &y)
 {
+    {
+    acc_timer tm(ktime[1]);
     halo_vec(L,x);
+    }
+
+    acc_timer tm(ktime[0]);
 
     if(pcbits==32 || (fexact && fineop))
     {
@@ -1278,13 +1308,7 @@ void reefmg_core::precondition(std::vector<double> &rhs,
                                     std::vector<double> &x,int pre,int post)
 {
     //  wall time of the preconditioner (precondition_time())
-    struct pc_timer
-    {
-        double &acc;
-        const std::chrono::steady_clock::time_point t0;
-        explicit pc_timer(double &a) : acc(a), t0(std::chrono::steady_clock::now()) {}
-        ~pc_timer(){acc+=std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();}
-    } timer(pctime);
+    acc_timer timer(pctime);
     ++pccount;
 
     if(devmode)
@@ -1315,6 +1339,7 @@ void reefmg_core::cycle_step(int pre,int post)
 
     if(pcbits==64 && !(fexact && fineop) && !devmode)
     {
+        acc_timer tm(ktime[3]);
         vcycle(0,pre,post);
         return;
     }
@@ -1368,6 +1393,10 @@ int reefmg_core::solve_vcycle(double tol,int maxiter,double &relres,int pre,int 
 //  vectors' halo entries are never read.
 int reefmg_core::solve(double tol,int maxiter,double &relres,int pre,int post)
 {
+    //  N 28: the whole iteration on the device, for a 7-point host operator
+    if(devmode && devdf() && !dfbad && pcbits==32 && fineop && !fexact)
+    return device_solve(tol,maxiter,relres,pre,post);
+
     sc_level &F=lev[0];
     const long N=F.size();
     const int nz=F.nz;
@@ -1433,7 +1462,7 @@ int reefmg_core::solve(double tol,int maxiter,double &relres,int pre,int post)
                 acc4(sc,sc,nz,s0,s1,s2,s3);
             }
             double loc=(s0+s1)+(s2+s3), g=0.0;
-            MPI_Allreduce(&loc,&g,1,MPI_DOUBLE,MPI_SUM,comm);
+            kreduce(&loc,&g,1);
             sn=sqrt(g);
         }
 
@@ -1465,7 +1494,7 @@ int reefmg_core::solve(double tol,int maxiter,double &relres,int pre,int post)
                 acc4(tc,sc,nz,b0,b1,b2,b3);
             }
             double loc[2]={(a0+a1)+(a2+a3),(b0+b1)+(b2+b3)}, g[2]={0.0,0.0};
-            MPI_Allreduce(loc,g,2,MPI_DOUBLE,MPI_SUM,comm);
+            kreduce(loc,g,2);
             omega=(g[0]>0.0)? g[1]/g[0] : 0.0;
         }
 
@@ -1487,7 +1516,7 @@ int reefmg_core::solve(double tol,int maxiter,double &relres,int pre,int post)
                 acc4(hc,rc,nz,b0,b1,b2,b3);
             }
             double loc[2]={(a0+a1)+(a2+a3),(b0+b1)+(b2+b3)}, g[2]={0.0,0.0};
-            MPI_Allreduce(loc,g,2,MPI_DOUBLE,MPI_SUM,comm);
+            kreduce(loc,g,2);
             rn  =sqrt(g[0]);
             rho1=g[1];
         }
@@ -1609,7 +1638,7 @@ int reefmg_core::solve_gcr(double tol,int maxiter,double &relres)
                     loc[m]+=a;
                 }
             }
-            MPI_Allreduce(loc,g,k,MPI_DOUBLE,MPI_SUM,comm);
+            kreduce(loc,g,k);
             double beta[M]={0.0,0.0,0.0};
             for(int m=0;m<k;++m) beta[m]=(cc[m]>0.0)? g[m]/cc[m] : 0.0;
 
@@ -1635,7 +1664,7 @@ int reefmg_core::solve_gcr(double tol,int maxiter,double &relres)
                 acc4(&kr[col],&c[col],nz,b0,b1,b2,b3);
             }
             double loc[2]={(a0+a1)+(a2+a3),(b0+b1)+(b2+b3)};
-            MPI_Allreduce(loc,g2,2,MPI_DOUBLE,MPI_SUM,comm);
+            kreduce(loc,g2,2);
         }
         if(!(g2[0]>0.0)) break;
         cc[k]=g2[0];
@@ -1656,7 +1685,7 @@ int reefmg_core::solve_gcr(double tol,int maxiter,double &relres)
                 acc4(rc,rc,nz,a0,a1,a2,a3);
             }
             double loc=(a0+a1)+(a2+a3), g=0.0;
-            MPI_Allreduce(&loc,&g,1,MPI_DOUBLE,MPI_SUM,comm);
+            kreduce(&loc,&g,1);
             rn=sqrt(g);
         }
 
@@ -1688,7 +1717,7 @@ long reefmg_core::memory_bytes() const
     s+=long(agg_send.capacity()+agg_recv.capacity())*sizeof(double);
     if(agg) s+=agg->memory_bytes();
     if(dev) s+=dev->memory_bytes();
-    if(devmode && myrank==0) s+=rmg_layout(devgx,devgy,lev[0].nz,devhalf(),devkry).bytes;   // the shared fine level
+    if(devmode && myrank==0) s+=rmg_layout(devgx,devgy,lev[0].nz,devhalf(),devkry,devmf,devdf()).bytes;   // the shared fine level
     s+=long(kd.capacity())*sizeof(double);
     return s;
 }
@@ -2171,7 +2200,7 @@ int reefmg_core::device_levels() const
 
 float* reefmg_core::window_array(int a) const
 {
-    const rmg_layout lay(devgx,devgy,lev[0].nz,devhalf(),devkry);
+    const rmg_layout lay(devgx,devgy,lev[0].nz,devhalf(),devkry,devmf,devdf());
     return (float*)(dev0+lay.off[a]);
 }
 
@@ -2190,6 +2219,14 @@ void reefmg_core::device_setup(int maxlevel,int perx,int pery)
 {
     device_release();
     dev0copy=false;
+
+    //  N 28: the double-float operator has no periodic halo (the V-cycle wraps its own)
+    bool dfper=false;
+    if(devouter && (perx || pery))
+    {
+        devouter=false;
+        dfper=true;
+    }
 
     const sc_level &F=lev[0];
     const int nz=F.nz;
@@ -2281,6 +2318,8 @@ void reefmg_core::device_setup(int maxlevel,int perx,int pery)
         Hx/=std::max(devgx,1); Hy/=std::max(devgy,1);
 
         rmg_level_desc d0={devgx,devgy,nz,1,1,devkry? 1 : 0};
+        d0.mf=devmf? devmfmode() : 0;
+        d0.df=devdf()? 1 : 0;
         desc.push_back(d0);
         hxs.push_back(gx); hys.push_back(gy);
 
@@ -2344,7 +2383,7 @@ void reefmg_core::device_setup(int maxlevel,int perx,int pery)
 
     //  the shared fine level, page aligned on every rank: the mapping starts
     //  on a page boundary in every process, so one offset fits all
-    const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry);
+    const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry,devmf,devdf());
     const long page=page_size();
     {
         char *mine=0;
@@ -2419,6 +2458,10 @@ void reefmg_core::device_setup(int maxlevel,int perx,int pery)
                  devktol,devkmax);
         devmsg+=msg;
     }
+    if(devdf())
+    devmsg+="; the outer BiCGStab on the device too, in double-float (N 28)";
+    if(dfper)
+    devmsg+="; N 28: not with periodic sides, the outer BiCGStab stays on the CPU ranks";
 }
 
 //  The transfers between a rank's block (k contiguous) and the shared fine
@@ -2455,13 +2498,29 @@ void reefmg_core::device_upload()
     const double t0=wtime();
     const sc_level &L=lev[0];
     const int nz=L.nz;
-    const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry);
+    const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry,devmf,devdf());
     const long si=lay.si, sk=lay.sk;
     int off[JB];
 
     float *g[7];
     for(int m=0;m<7;++m) g[m]=window_array(RMG_P+m);
     unsigned char *ga=(unsigned char*)window_array(RMG_ACT);
+
+    //  N 27: a regular column gets act 2 (no factors), and in mode 2 no rows (see RMG_MCN)
+    const bool mfc=devmf && mfcol!=nullptr;
+    const bool norows=mfc && devmfmode()==2 && pcbits==32;
+    char reg[JB];
+
+    //  N 28: the low parts of the rows (RMG_PL..), from the host operator's double rows
+    const bool dfrows=devdf() && pcbits==32 && fineop!=nullptr;
+    int dfok=1;
+    float *gl[7]={};
+    std::vector<std::vector<double> > dcol;
+    if(dfrows)
+    {
+        for(int m=0;m<7;++m) gl[m]=window_array(RMG_PL+m);
+        dcol.assign(JB,std::vector<double>(7*(size_t)nz,0.0));
+    }
 
     const float *hf[7]={L.pf.data(),L.nf.data(),L.sf.data(),L.wf.data(),L.ef.data(),L.tf.data(),L.bf.data()};
     const double *hd[7]={L.p.data(),L.n.data(),L.s.data(),L.w.data(),L.e.data(),L.t.data(),L.b.data()};
@@ -2472,19 +2531,95 @@ void reefmg_core::device_upload()
         const int j1=std::min(L.ny,j0+JB);
         const long c0=L.idx(i,0,0);
         row_offsets(devox+i,devoy,j0,j1,lay.hh,off);
+        for(int j=j0;j<j1;++j) reg[j-j0]=mfc? mfreg[(long)i*L.ny+j] : 0;
+        //  N 28: the double rows of the strip's columns that are not regular
+        if(dfrows)
+        for(int j=j0;j<j1;++j)
+        if(!reg[j-j0])
+        {
+            double *c[7];
+            for(int m=0;m<7;++m) c[m]=&dcol[j-j0][m*nz];
+            if(!fineop->fine_column(L,i,j,c)) dfok=0;
+        }
         for(int k=0;k<nz;++k)
         {
             const long qr=k*sk+(devox+i+1)*si;
             for(int m=0;m<7;++m)
             {
                 float *gm=g[m]+qr;
+                if(norows)
+                {
+                    const float *h=hf[m]+c0+k;
+                    for(int j=j0;j<j1;++j) if(!reg[j-j0]) gm[off[j-j0]]=h[(long)j*nz];
+                }
+                else
                 if(pcbits==32){const float  *h=hf[m]+c0+k; for(int j=j0;j<j1;++j) gm[off[j-j0]]=h[(long)j*nz];}
                 else          {const double *h=hd[m]+c0+k; for(int j=j0;j<j1;++j) gm[off[j-j0]]=float(h[(long)j*nz]);}
             }
+            //  N 28: the low parts of the rows the device multiplies with (act 1)
+            if(dfrows)
+            {
+                const int kk=k;
+                for(int j=j0;j<j1;++j)
+                if(!reg[j-j0] && L.act[c0+(long)j*nz+kk])
+                {
+                    const long qo=qr+off[j-j0];
+                    for(int m=0;m<7;++m)
+                    {
+                        const double d=dcol[j-j0][m*nz+kk];
+                        gl[m][qo]=float(d-(double)float(d));
+                    }
+                }
+            }
             const char *a=&L.act[c0+k];
             unsigned char *gam=ga+qr;
+            if(mfc)
+            for(int j=j0;j<j1;++j) gam[off[j-j0]]=(a[(long)j*nz]!=0)? (reg[j-j0]? 2 : 1) : 0;
+            else
             for(int j=j0;j<j1;++j) gam[off[j-j0]]=(a[(long)j*nz]!=0);
         }
+    }
+
+    //  N 27: the columns of set_fine_columns() into RMG_MC (plane c at c*sk, the place of layer 0);
+    //  a column that is not regular, or no columns this time: plane 4 (hxy) = 0, the stored rows
+    if(devmf)
+    {
+        float *mc=window_array(RMG_MC);
+        float *mcl=devdf()? window_array(RMG_MCL) : nullptr;
+        for(int i=0;i<L.nx;++i)
+        for(int j0=0;j0<L.ny;j0+=JB)
+        {
+            const int j1=std::min(L.ny,j0+JB);
+            row_offsets(devox+i,devoy,j0,j1,lay.hh,off);
+            const long qr=(devox+i+1)*si;
+            for(int j=j0;j<j1;++j)
+            {
+                const long qc=qr+off[j-j0];
+                const long ic=(long)i*L.ny+j;
+                if(mfcol && mfreg[ic])
+                {
+                    const double *cc=mfcol+ic*RMG_MCN;
+                    for(int c=0;c<RMG_MCN;++c) mc[c*sk+qc]=float(cc[c]);
+                    if(mcl)
+                    for(int c=0;c<RMG_MCN;++c) mcl[c*sk+qc]=float(cc[c]-(double)float(cc[c]));
+                }
+                else
+                mc[4*sk+qc]=0.0f;
+            }
+        }
+        if(myrank==0 && mfcol)
+        {
+            float *ml=window_array(RMG_ML);
+            for(int a=0;a<4*nz;++a) ml[a]=float(mflay[a]);
+            if(devdf())
+            {
+                float *mll=window_array(RMG_MLL);
+                for(int a=0;a<4*nz;++a) mll[a]=float(mflay[a]-(double)float(mflay[a]));
+            }
+        }
+        mfcol=nullptr;
+        mfreg=nullptr;
+        mflay=nullptr;
     }
     const double t1=wtime();
 
@@ -2493,8 +2628,11 @@ void reefmg_core::device_upload()
     //  value there, which the residual of the restriction would read as that of an identity row
     int clear=0;
     {
-        int mine=devclear? 1 : 0;
-        MPI_Allreduce(&mine,&clear,1,MPI_INT,MPI_MAX,comm);
+        int mine[2]={devclear? 1 : 0, dfok? 0 : 1}, all[2]={0,0};
+        MPI_Allreduce(mine,all,2,MPI_INT,MPI_MAX,comm);
+        clear=all[0];
+        //  N 28: a host operator without its rows (sc_operator::fine_column) keeps the outer iteration on the CPU
+        if(dfrows && all[1]) dfbad=true;
     }
     devclear=false;
     const double t2=wtime();
@@ -2506,12 +2644,29 @@ void reefmg_core::device_upload()
         {
             for(int m=0;m<7;++m) std::memcpy(dev->arr(0,RMG_P+m),window_array(RMG_P+m),N*sizeof(float));
             std::memcpy(dev->arr(0,RMG_ACT),window_array(RMG_ACT),N);
+            if(devmf)
+            {
+                std::memcpy(dev->arr(0,RMG_MC),window_array(RMG_MC),(size_t)RMG_MCN*lay.sk*sizeof(float));
+                std::memcpy(dev->arr(0,RMG_ML),window_array(RMG_ML),4*(size_t)nz*sizeof(float));
+            }
+            if(devdf())
+            {
+                for(int m=0;m<7;++m) std::memcpy(dev->arr(0,RMG_PL+m),window_array(RMG_PL+m),N*sizeof(float));
+                if(devmf)
+                {
+                    std::memcpy(dev->arr(0,RMG_MCL),window_array(RMG_MCL),(size_t)RMG_MCN*lay.sk*sizeof(float));
+                    std::memcpy(dev->arr(0,RMG_MLL),window_array(RMG_MLL),4*(size_t)nz*sizeof(float));
+                }
+            }
         }
         if(clear)
         {
             std::vector<int> za={RMG_U};     // (RMG_R is not stored)
             if(devkry)
             for(int a=RMG_KR;a<=RMG_KT;++a) za.push_back(a);
+            //  N 28: the V-cycle's results y, z of the outer iteration (the vectors of the
+            //  recurrence are written whole by every solve)
+            if(devdf()){za.push_back(RMG_DY); za.push_back(RMG_DZ);}
             for(int a : za) std::memset(dev->arr(0,a),0,N*sizeof(float));
             if(dev0copy) std::memset(window_array(RMG_U),0,N*sizeof(float));
         }
@@ -2543,7 +2698,7 @@ void reefmg_core::device_precondition(std::vector<double> &rhs,std::vector<doubl
     fine_activity();
     const sc_level &L=lev[0];
     const int nz=L.nz;
-    const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry);
+    const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry,devmf,devdf());
     const long si=lay.si, sk=lay.sk;
     const long N=lay.sk*nz;
     int off[JB];
@@ -2636,6 +2791,144 @@ void reefmg_core::device_precondition(std::vector<double> &rhs,std::vector<doubl
     devt[3]+=t3-t2;
 }
 
+//  N 28: solve() on the device (reefmg_device::outer_df).  Every rank writes its block of the
+//  right-hand side and of the initial x into the shared fine level in double-float (the whole
+//  block: the inactive cells as zero), rank 0 runs the BiCGStab on the device, every rank reads
+//  its block of x back.  The iterations and the residual reduction go to every rank.
+int reefmg_core::device_solve(double tol,int maxiter,double &relres,int pre,int post)
+{
+    (void)pre; (void)post;
+    acc_timer timer(pctime);
+    const double t0=wtime();
+
+    sc_level &F=lev[0];
+    if(F.colact.size()!=(size_t)F.nx*F.ny)
+    fine_activity();
+    const long N=F.size();
+    const int nz=F.nz;
+    //  direct (set_device_direct): u and f come from the caller per column (fine_vectors), the
+    //  solution goes back the same way (fine_solution); the fine level's u and f are not used
+    const bool direct=devdirect;
+    if(!direct)
+    for(long q=0;q<N;++q) if(F.act[q]==0){F.u[q]=0.0; F.f[q]=0.0;}
+
+    const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry,devmf,devdf());
+    const long si=lay.si, sk=lay.sk;
+    int off[JB];
+    std::vector<double> cu, cb;     // direct: the u and b of a strip of columns, JB x nz
+    if(direct){cu.resize((size_t)JB*nz); cb.resize((size_t)JB*nz);}
+
+    float *gx=window_array(RMG_DX), *gb=window_array(RMG_DB);
+    for(int i=0;i<F.nx;++i)
+    for(int j0=0;j0<F.ny;j0+=JB)
+    {
+        const int j1=std::min(F.ny,j0+JB);
+        const long c0=F.idx(i,0,0);
+        row_offsets(devox+i,devoy,j0,j1,lay.hh,off);
+        //  the strip's columns: from the caller, or from the fine level (consecutive in k)
+        //  (column j at (j-j0) nz in both)
+        const double *su=&F.u[c0+(long)j0*nz], *sb=&F.f[c0+(long)j0*nz];
+        if(direct)
+        {
+            for(int j=j0;j<j1;++j)
+            fineop->fine_vectors(F,i,j,&cu[(size_t)(j-j0)*nz],&cb[(size_t)(j-j0)*nz]);
+            su=cu.data(); sb=cb.data();
+        }
+        for(int k=0;k<nz;++k)
+        {
+            const long qr=k*sk+(devox+i+1)*si;
+            for(int j=j0;j<j1;++j)
+            {
+                const long q=2*(qr+off[j-j0]);
+                const double u=su[(long)(j-j0)*nz+k], f=sb[(long)(j-j0)*nz+k];
+                const float uh=float(u), fh=float(f);
+                gx[q]=uh; gx[q+1]=float(u-(double)uh);
+                gb[q]=fh; gb[q+1]=float(f-(double)fh);
+            }
+        }
+    }
+    const double t1=wtime();
+
+    MPI_Barrier(comm);
+    const double t2=wtime();
+
+    double res[3]={0.0,1.0,0.0};    // iterations, relres, |b|
+    if(myrank==0)
+    {
+        const long n=lay.sk*nz;
+        if(dev0copy)
+        {
+            std::memcpy(dev->arr(0,RMG_DX),gx,2*n*sizeof(float));
+            std::memcpy(dev->arr(0,RMG_DB),gb,2*n*sizeof(float));
+        }
+        const int sw=(devsweeps>0)? devsweeps : 2;
+        double rel=1.0,bn=0.0;
+        const int it=dev->outer_df(device_levels(),sw,sw,sweepstyle,coarse_sweeps,(devcycles>0)? devcycles : 2,
+                                   tol,maxiter,rel,bn);
+        device_sync();
+        if(it<0)
+        {
+            fprintf(stderr,"REEFMG device (N 28): the outer iteration failed\n");
+            MPI_Abort(MPI_COMM_WORLD,-2771);
+        }
+        if(dev0copy) std::memcpy(gx,dev->arr(0,RMG_DX),2*n*sizeof(float));
+        res[0]=it; res[1]=rel; res[2]=bn;
+    }
+    const double t3=wtime();
+
+    MPI_Bcast(res,3,MPI_DOUBLE,0,comm);
+    const double t4=wtime();
+
+    const int it=(int)res[0];
+    relres=res[1];
+
+    //  b = 0: x = 0, as solve()
+    if(res[2]==0.0)
+    {
+        if(direct)
+        {
+            std::fill(cu.begin(),cu.end(),0.0);
+            for(int i=0;i<F.nx;++i)
+            for(int j=0;j<F.ny;++j)
+            if(F.colact[(long)i*F.ny+j]) fineop->fine_solution(F,i,j,cu.data());
+        }
+        else
+        std::fill(F.u.begin(),F.u.end(),0.0);
+    }
+    else
+    for(int i=0;i<F.nx;++i)
+    for(int j0=0;j0<F.ny;j0+=JB)
+    {
+        const int j1=std::min(F.ny,j0+JB);
+        int na=0;
+        for(int j=j0;j<j1;++j) na+=F.colact[(long)i*F.ny+j];
+        if(na==0) continue;
+        const long c0=F.idx(i,0,0);
+        row_offsets(devox+i,devoy,j0,j1,lay.hh,off);
+        double *du=direct? cu.data() : &F.u[c0+(long)j0*nz];
+        for(int k=0;k<nz;++k)
+        {
+            const long qr=k*sk+(devox+i+1)*si;
+            for(int j=j0;j<j1;++j)
+            {
+                const long q=2*(qr+off[j-j0]);
+                du[(long)(j-j0)*nz+k]=(double)gx[q]+(double)gx[q+1];
+            }
+        }
+        if(direct)
+        for(int j=j0;j<j1;++j)
+        if(F.colact[(long)i*F.ny+j]) fineop->fine_solution(F,i,j,&cu[(size_t)(j-j0)*nz]);
+    }
+    const double t5=wtime();
+
+    pccount+=std::max(1,2*it);     // the preconditioner applications, about (bench: ms per V-cycle application)
+    devoit+=it;
+    devt[1]+=(t1-t0)+(t5-t4);
+    devt[2]+=(t2-t1)+(t4-t3);
+    devt[3]+=t3-t2;
+    return it;
+}
+
 std::string reefmg_core::device_timing() const
 {
     char s[256];
@@ -2651,6 +2944,11 @@ std::string reefmg_core::device_timing() const
     if(devkry && devksolves>0)
     {
         snprintf(s,sizeof(s),"  device solves %ld, BiCGStab iterations %ld",devksolves,devkit);
+        r+=s;
+    }
+    if(devoit>0)
+    {
+        snprintf(s,sizeof(s),"  outer BiCGStab on the device (N 28): %ld iterations",devoit);
         r+=s;
     }
     return r;
@@ -2677,6 +2975,7 @@ void reefmg_core::reset_timers()
     pccount=0;
     for(int m=0;m<4;++m) devt[m]=0.0;
     devkit=devksolves=0;
+    devoit=0;
     if(dev){dev->reset_gpu_time(); dev->reset_vcycles();}
 }
 

@@ -28,6 +28,8 @@ Architect: Hans Bihs
 #include "vec.h"
 #include "matrix_diag.h"
 #include "solver_print.h"
+#include "fnpf_prof.h"
+#include "reefmg_device.h"
 #include "matrix_diag_hash.h"
 #ifdef REEF3D_USE_HYPRE
 #include "hypre_struct.h"
@@ -124,6 +126,25 @@ reefmg::reefmg(lexer *p, ghostcell *pgc, int solve_input, int precon_input)
     //  N 21: the device smoother's coefficients in half precision (16, the
     //  default) or single (32)
     mg.set_device_precision(p->N21);
+
+    //  N 27 (FNPF) with the device: level 0 carries the regular columns' data
+    //  (matrix_diag::fnpf_columns) and the device smooths them and forms their
+    //  residuals from it, without their stored rows (rmg_smooth_mf)
+    static_assert(matrix_diag::fnpf_columns::NC==RMG_MCN,"fnpf_columns and RMG_MC differ");
+    mg.set_device_columns(p->N27>=1 && p->A10==3 && reefmg_device_key(p)>0);
+
+    //  N 28 (FNPF) with a V-cycle device: the outer BiCGStab on the device as well, in
+    //  double-float with the exact operator - the rows from fine_column(), the regular columns
+    //  (N 27) from their data; solves with cross-couplings (A 328 1, A 310 5) stay on the CPU
+    {
+        const int dk=reefmg_device_key(p);
+        const bool on=(p->N28==1 && p->A10==3 && (dk==1 || dk==3 || dk==5));
+        mg.set_device_outer(on);
+        if(p->N28==1 && !on && p->mpirank==0)
+        cout<<"N 28 1: the outer iteration stays on the CPU ranks ("
+            <<(p->A10!=3 ? "FNPF only" : (dk==0 ? "no device: N 16 0, or N 16 1 below the size limit" : "N 16 2 and 4 have the device's own Krylov solve"))
+            <<")"<<endl;
+    }
 
 
     //  In fp32 mode reefmg stores no double coefficients; BiCGStab takes the
@@ -530,9 +551,18 @@ void reefmg::start_solver8(lexer *p, ghostcell *pgc, double *f, vec &rhs,
 {
     p->solveriter=0;
 
+    //  FNPF step profile (fnpf_prof, inside the Laplace scope only): the parts of this solve
+    const bool prof=fnpf_prof::in_laplace();
+    const double tprof0=pgc->timer();
+    double k0[4],d0[4];
+    mg.krylov_times(k0);
+    mg.device_times(d0);
+    const double pc0=mg.precondition_time();
+
     starttime=pgc->timer();
     fill_matrix8(p,f,rhs,M);
-    p->matrixtime+=pgc->timer()-starttime;
+    const double filltime=pgc->timer()-starttime;
+    p->matrixtime+=filltime;
 
     //  A 328 1: BiCGStab with the full sigma operator (fine_apply), the
     //  V-cycle on its 7-point part as preconditioner.
@@ -583,6 +613,10 @@ void reefmg::start_solver8(lexer *p, ghostcell *pgc, double *f, vec &rhs,
     keep_coarse=false;
     const double coarsentime=pgc->timer()-starttime;
 
+    //  N 27 2: the matrix-free products against the stored rows
+    if(mfuse && M.mf.check)
+    mf_check(p,pgc);
+
     starttime=pgc->timer();
     double relres=1.0;
     p->solveriter = mg.solve_auto(p->N44,p->N46,relres,presweep,postsweep,solve_mode);
@@ -590,7 +624,42 @@ void reefmg::start_solver8(lexer *p, ghostcell *pgc, double *f, vec &rhs,
 
     p->final_res=relres;
 
+    //  N 28 direct: the solution is in f already (fine_solution)
+    if(direct)
+    {
+        if(vecnan) p->solver_error=1;
+        vecnan=false;
+        direct=false;
+        mg.set_device_direct(false);
+    }
+    else
     fillbackvec8(p,f);
+
+    //  N 27: the columns are those of this assembly only
+    M.mf.on=false;
+    mfuse=false;
+
+    //  FNPF step profile: the parts of this solve on this rank (the times of the core are cumulative)
+    if(prof)
+    {
+        double k1[4],d1[4];
+        mg.krylov_times(k1);
+        mg.device_times(d1);
+        const double pc1=mg.precondition_time();
+
+        fnpf_prof::sub(fnpf_prof::mg_total,pgc->timer()-tprof0);
+        fnpf_prof::sub(fnpf_prof::mg_fill,filltime);
+        fnpf_prof::sub(fnpf_prof::mg_coarsen,coarsentime);
+        fnpf_prof::sub(fnpf_prof::mg_upload,d1[0]-d0[0]);
+        fnpf_prof::sub(fnpf_prof::mg_solve,solvetime);
+        fnpf_prof::sub(fnpf_prof::kr_precond,(pc1-pc0)+(k1[3]-k0[3]));
+        fnpf_prof::sub(fnpf_prof::kr_operator,k1[0]-k0[0]);
+        fnpf_prof::sub(fnpf_prof::kr_halo,k1[1]-k0[1]);
+        fnpf_prof::sub(fnpf_prof::kr_reduce,k1[2]-k0[2]);
+        fnpf_prof::sub(fnpf_prof::dev_transfers,d1[1]-d0[1]);
+        fnpf_prof::sub(fnpf_prof::dev_barriers,d1[2]-d0[2]);
+        fnpf_prof::sub(fnpf_prof::dev_wait,d1[3]-d0[3]);
+    }
 
     if(p->mpirank==0 && p->count%p->P12==0 && !solver_print_quiet())
     cout<<"REEFMG cycles "<<p->solveriter
@@ -627,6 +696,22 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
     mixed = cross || colx;
     const bool rmap = fp32 || mixed;
 
+    //  N 27: the regular columns of the 7-point operator without their stored rows (matrix_diag.h)
+    mfuse = M.mf.on && fp32 && !mixed && M.mf.nz==nzl && M.mf.ny==L.ny
+         && M.mf.col.size()==size_t(L.nx)*size_t(L.ny)*matrix_diag::fnpf_columns::NC;
+
+    //  N 27 on the device: the columns go with the next upload (reefmg_core::device_upload)
+    if(mfuse && mg.device_columns())
+    mg.set_fine_columns(M.mf.col.data(),M.mf.reg.data(),M.mf.lay.data());
+
+    //  N 28: the device solve takes u and f straight from f and the right-hand side (fine_vectors) and
+    //  gives the solution back into f (fine_solution): the fine level's u and f are not filled
+    pcur=p;
+    fcur=f;
+    rcur=rhs.V.data();
+    direct = fp32 && !mixed && mg.device_solve_ready();
+    mg.set_device_direct(direct);
+
     //  First call: zero everything once (this also leaves the halo of the
     //  coefficients, f and act at zero for good - nothing else writes it) and
     //  number the rows. CVAL4 depends on flag4 only, which is fixed.
@@ -662,6 +747,7 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
         fill_ini=true;
     }
     else
+    if(!direct)
     {
         //  the solve leaves neighbour values in the halo of u; the original
         //  per-solve fill reset it to zero, so do the same for the halo only
@@ -710,6 +796,9 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
     const int *const flag7=p->flag7;
     int err=0;
 
+    //  N 27 with the device in mode 2: the rows of a regular column are needed nowhere on level 0
+    const bool mfskip=mfuse && fp32 && mg.device_columns_norows();
+
     ILOOP
     JLOOP
     {
@@ -718,6 +807,7 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
         const int cc=IJK;              // CVAL4 index of k=0
         const int w=p->wet[IJ];
         const long q0=L.idx(i,j,0);
+        const bool skiprow=mfskip && M.mf.reg[(size_t)i*L.ny+j];
 
         for(int kk=0;kk<nzl;++kk)
         {
@@ -729,6 +819,8 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
 
                 if(fp32)
                 {
+                    if(!skiprow)
+                    {
                     L.pf[q]=(float)Mp[r];
                     L.nf[q]=(float)Mn[r];   // i+1
                     L.sf[q]=(float)Ms[r];   // i-1
@@ -736,6 +828,7 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
                     L.ef[q]=(float)Me[r];   // j-1
                     L.tf[q]=(float)Mt[r];   // k+1
                     L.bf[q]=(float)Mb[r];   // k-1
+                    }
                     if(rtopo) rowmap[q]=r;
                 }
                 else
@@ -750,13 +843,17 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
                     if(rtopo) rowmap[q]=r;
                 }
 
+                L.act[q]=1;
+
+                if(!direct)
+                {
                 const double fv=R[r], uv=f[fc+kk];
                 L.f[q]=fv;
                 L.u[q]=uv;
-                L.act[q]=1;
 
                 if(uv!=uv || fv!=fv)
                 err=1;
+                }
             }
             else
             {
@@ -775,8 +872,11 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
                     L.n[q]=L.s[q]=L.w[q]=L.e[q]=L.t[q]=L.b[q]=0.0;
                 }
 
+                if(!direct)
+                {
                 L.f[q]=0.0;
                 L.u[q]=0.0;
+                }
                 L.act[q]=0;
             }
         }
@@ -784,6 +884,9 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
 
     if(err)
     p->solver_error=1;
+
+    //  the next assembly may leave out the rows of the regular columns (fnpf_laplace_cds2, matrix_diag.h)
+    M.mf.norows = mfskip && M.mf.check==0;
 
     //  A 310 5: the in-column couplings xcol (row k to k-3, k-4, ... of the higher-order free-surface stencils)
     //  lumped into the k-1 coupling of the V-cycle operator: the line solve stays tridiagonal, and the row sums
@@ -827,6 +930,51 @@ void reefmg::build_colrow0(const sc_level &L)
     }
 }
 
+//  N 27: y = A x in one regular column (matrix_diag.h, fnpf_columns): the bed row k = 0 and the
+//  polynomials of the column from cc, the layer factors s_k, A_k, B_k, C_k from ls (4 arrays of nz).
+//  The rows as sums of independent terms, for SIMD over k (the number of rows as a run-time value
+//  measured faster than fixed at compile time: apply_bench, M3 Max); the top row has no coupling to
+//  the free-surface node above it:
+//      y_k = hxy x_k + (mn x_n + ms x_s) + (mw x_w + me x_e)
+//            + s2 (A_k (x_k - x_k+1) + B_k (x_k - x_k-1)) - sxx C_k (x_k+1 - x_k-1)
+//  which is mp x_k + mt x_k+1 + mb x_k-1 + ... of the rows (matrix_diag.h) to round-off.
+static inline void mf_column(const double *__restrict cc, const double *__restrict ls,
+                             const double *__restrict xc, const double *__restrict xn, const double *__restrict xs,
+                             const double *__restrict xw, const double *__restrict xe, double *__restrict yc, int nz)
+{
+    typedef matrix_diag::fnpf_columns F;
+    const double *__restrict lA=ls+nz, *__restrict lB=lA+nz, *__restrict lC=lB+nz;
+    const double mn=cc[F::mn], ms=cc[F::ms], mw=cc[F::mw], me=cc[F::me], hxy=cc[F::hxy];
+    const double cg=cc[F::g], cd=cc[F::d], ce=cc[F::e], ca=cc[F::a], cb=cc[F::b];
+
+    //  k = 0: the bed row
+    double v0=cc[F::p0]*xc[0]+cc[F::n0]*xn[0]+cc[F::s0]*xs[0]+cc[F::w0]*xw[0]+cc[F::e0]*xe[0];
+    if(nz>1) v0+=cc[F::t0]*xc[1];
+    yc[0]=v0;
+
+    if(nz<2) return;
+
+    for(int k=1;k<nz-1;++k)
+    {
+        const double s=ls[k];
+        const double s2=cg+s*(cd+s*ce);
+        const double sxx=ca+s*cb;
+        const double x0=xc[k], xp=xc[k+1], xm=xc[k-1];
+        const double hz=(mn*xn[k]+ms*xs[k])+(mw*xw[k]+me*xe[k]);
+        const double vz=s2*(lA[k]*(x0-xp)+lB[k]*(x0-xm))-(sxx*lC[k])*(xp-xm);
+        yc[k]=(hxy*x0+hz)+vz;
+    }
+
+    const int k=nz-1;
+    const double s=ls[k];
+    const double s2=cg+s*(cd+s*ce);
+    const double sxx=ca+s*cb;
+    const double x0=xc[k], xm=xc[k-1];
+    const double hz=(mn*xn[k]+ms*xs[k])+(mw*xw[k]+me*xe[k]);
+    const double vz=s2*(lA[k]*x0+lB[k]*(x0-xm))+(sxx*lC[k])*xm;
+    yc[k]=(hxy*x0+hz)+vz;
+}
+
 //  y = A x with the exact double operator, read from REEF3D's matrix_diag.
 //  Used by the Krylov iteration in fp32 mode, where reefmg keeps no double
 //  coefficients.  CVAL4 numbers rows in LOOP order - i, then j, then k
@@ -859,6 +1007,15 @@ void reefmg::fine_apply(const sc_level &L,const double *x,double *y)
             const double *T=M.t.data()+r0, *B=M.b.data()+r0;
             const double *xc=x+col, *xn=xc+sx, *xs=xc-sx, *xw=xc+sy, *xe=xc-sy;
             double *yc=y+col;
+
+            //  N 27: a regular column without its stored rows (matrix_diag.h, fnpf_columns)
+            if(mfuse && M.mf.reg[L.acol[a]])
+            {
+                const double *cc=M.mf.col.data()+(long)L.acol[a]*matrix_diag::fnpf_columns::NC;
+                const double *ls=M.mf.lay.data();
+                mf_column(cc,ls,xc,xn,xs,xw,xe,yc,nzl);
+                continue;
+            }
 
             for(int kk=0;kk<nzl;++kk)
             yc[kk]=P[kk]*xc[kk]+Nn[kk]*xn[kk]+S[kk]*xs[kk]+W[kk]*xw[kk]+E[kk]*xe[kk];
@@ -903,6 +1060,119 @@ void reefmg::fine_apply(const sc_level &L,const double *x,double *y)
     if(colx)
     for(const matrix_diag::colcoupling &X : M.xcol)
     y[L.idx(X.i,X.j,X.k)]+=X.v*x[L.idx(X.i,X.j,X.kc)];
+}
+
+//  N 28: the double rows of column (i,j), as fine_apply's general path reads them (rowmap);
+//  an inactive cell (no row) gets zeros
+bool reefmg::fine_column(const sc_level &L,int i,int j,double *const c[7]) const
+{
+    if(!Mcur || rowmap.empty())
+    return false;
+    const matrix_diag &M=*Mcur;
+    const long col=L.idx(i,j,0);
+    for(int kk=0;kk<L.nz;++kk)
+    {
+        const int r=rowmap[col+kk];
+        if(r<0)
+        {
+            for(int m=0;m<7;++m) c[m][kk]=0.0;
+            continue;
+        }
+        c[0][kk]=M.p[r]; c[1][kk]=M.n[r]; c[2][kk]=M.s[r]; c[3][kk]=M.w[r];
+        c[4][kk]=M.e[r]; c[5][kk]=M.t[r]; c[6][kk]=M.b[r];
+    }
+    return true;
+}
+
+//  N 28 direct (fill_matrix8): u and b of column (i,j) straight from f and the right-hand side, as
+//  fill_matrix8 would copy them (zero where the cell is not a row); a NaN sets solver_error after the solve
+void reefmg::fine_vectors(const sc_level &L,int i,int j,double *u,double *b) const
+{
+    const lexer *p=pcur;
+    //  FIJK, IJK, IJ at k = 0 (i, j: the local indices of ILOOP, JLOOP and of the fine level)
+    const long fc=(long)(i-p->imin)*p->jmax*p->kmaxF + (long)(j-p->jmin)*p->kmaxF - p->kmin;
+    const long cc=(long)(i-p->imin)*p->jmax*p->kmax + (long)(j-p->jmin)*p->kmax - p->kmin;
+    const int w=p->wet[(i-p->imin)*p->jmax + (j-p->jmin)];
+    const int *const flag7=p->flag7;
+    bool nan=false;
+    for(int kk=0;kk<L.nz;++kk)
+    {
+        if(flag7[fc+kk]>0 && w>0)
+        {
+            const double uv=fcur[fc+kk], fv=rcur[CVAL4[cc+kk]];
+            u[kk]=uv;
+            b[kk]=fv;
+            if(uv!=uv || fv!=fv) nan=true;
+        }
+        else
+        u[kk]=b[kk]=0.0;
+    }
+    if(nan) vecnan=true;
+}
+
+void reefmg::fine_solution(const sc_level &L,int i,int j,const double *u)
+{
+    const lexer *p=pcur;
+    const long fc=(long)(i-p->imin)*p->jmax*p->kmaxF + (long)(j-p->jmin)*p->kmaxF - p->kmin;
+    const int w=p->wet[(i-p->imin)*p->jmax + (j-p->jmin)];
+    const int *const flag7=p->flag7;
+    for(int kk=0;kk<L.nz;++kk)
+    if(flag7[fc+kk]>0 && w>0)
+    fcur[fc+kk]=u[kk];
+}
+
+//  N 27 2: y = A x for a random x, matrix-free in the regular columns and from the stored rows; the largest
+//  difference of a row relative to the sum of |a_ij x_j| of its stored couplings (round-off: a few 1e-16), and
+//  the share of the active columns that are regular
+void reefmg::mf_check(lexer *p, ghostcell *pgc)
+{
+    sc_level &L=mg.fine();
+    const long N=L.size();
+    std::vector<double> xv(N,0.0), y1(N,0.0), y2(N,0.0);
+
+    //  a fixed pseudo-random sequence (the same on every run), different on every rank and solve
+    unsigned long long st=0x9E3779B97F4A7C15ULL*(unsigned long long)(p->mpirank+1)+(unsigned long long)(++mfcheck_n);
+    for(long q=0;q<N;++q)
+    if(L.act[q])
+    {
+        st=st*6364136223846793005ULL+1442695040888963407ULL;
+        xv[q]=double(st>>11)*(1.0/9007199254740992.0)-0.5;
+    }
+    mg.halo_vec(L,xv);
+
+    fine_apply(L,xv.data(),y1.data());
+    mfuse=false;
+    fine_apply(L,xv.data(),y2.data());
+    mfuse=true;
+
+    //  per row: |difference| / sum |a_ij x_j| of the stored row
+    const matrix_diag &M=*Mcur;
+    const long sx=(long)(L.ny+2)*L.nz, sy=L.nz;
+    double dmax=0.0, nreg=0.0, nact=0.0;
+    for(long q=0;q<N;++q)
+    if(L.act[q] && rowmap[q]>=0)
+    {
+        const int r=rowmap[q];
+        const int kk=int(q%L.nz);
+        double sc=fabs(M.p[r]*xv[q])+fabs(M.n[r]*xv[q+sx])+fabs(M.s[r]*xv[q-sx])+fabs(M.w[r]*xv[q+sy])+fabs(M.e[r]*xv[q-sy]);
+        if(kk<L.nz-1) sc+=fabs(M.t[r]*xv[q+1]);
+        if(kk>0)      sc+=fabs(M.b[r]*xv[q-1]);
+        const double d=sc>0.0 ? fabs(y1[q]-y2[q])/sc : fabs(y1[q]-y2[q]);
+        dmax=std::max(dmax,d);
+    }
+    for(const int ac : L.acol)
+    {
+        nact+=1.0;
+        if(colrow0[ac]>=0 && Mcur->mf.reg[ac]) nreg+=1.0;
+    }
+
+    dmax=pgc->globalmax(dmax);
+    nreg=pgc->globalsum(nreg);
+    nact=pgc->globalsum(nact);
+
+    if(p->mpirank==0)
+    cout<<"N 27 2: matrix-free A x against the rows: max over the rows of |difference| / sum |a_ij x_j| "<<setprecision(3)
+        <<dmax<<", regular columns "<<(nact>0.0 ? 100.0*nreg/nact : 0.0)<<" %"<<endl;
 }
 
 void reefmg::fillbackvec8(lexer *p, double *f)

@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include <mpi.h>
 #include <vector>
 #include <string>
+#include <cstdlib>
 
 class reefmg_device;
 
@@ -88,6 +89,29 @@ public:
 
     //  y = A x on the interior of the fine level; x already has a valid halo
     virtual void fine_apply(const sc_level &L,const double *x,double *y)=0;
+
+    //  N 28 (the outer iteration on the device in double-float): the double
+    //  rows p, n, s, w, e, t, b of the fine column (i,j) - the 7-point
+    //  operator fine_apply multiplies with - into c[m][k], k < nz; rows that
+    //  fine_apply does not take from such a row (an inactive cell) may be
+    //  anything.  false: not available (the outer iteration stays on the CPU)
+    virtual bool fine_column(const sc_level &L,int i,int j,double *const c[7]) const
+    {
+        (void)L; (void)i; (void)j; (void)c;
+        return false;
+    }
+
+    //  N 28 without the copies of the fine level (reefmg_core::set_device_direct): the start value
+    //  u and the right-hand side b of the fine column (i,j), k < nz, straight from the caller's
+    //  arrays (zero at the inactive cells), and the solution u back into them (the active cells)
+    virtual void fine_vectors(const sc_level &L,int i,int j,double *u,double *b) const
+    {
+        (void)L; (void)i; (void)j; (void)u; (void)b;
+    }
+    virtual void fine_solution(const sc_level &L,int i,int j,const double *u)
+    {
+        (void)L; (void)i; (void)j; (void)u;
+    }
 };
 
 class reefmg_core
@@ -322,6 +346,39 @@ public:
     //  bytes of coefficients per cell; the coarse operators, the residual
     //  and everything else stay in single precision.
     void set_device_precision(int bits){devprec=bits;}
+    //  N 27 (FNPF) on the device: level 0 holds per-column data (RMG_MC, RMG_ML) and the
+    //  regular columns are smoothed and their residuals formed from it (rmg_smooth_mf);
+    //  must be called before setup().  set_fine_columns(): the columns of the next
+    //  device_upload - RMG_MCN values per local column (i*ny + j, the order of
+    //  matrix_diag::fnpf_columns), reg 1 for a regular column, lay the four per-layer
+    //  arrays of nz; read once, nullptr: no regular column in this solve.
+    void set_device_columns(bool on){devmf=on;}
+    //  N 28: the outer BiCGStab of solve() on the device as well (reefmg_device::outer_df), in
+    //  double-float with the exact operator - the stored rows (sc_operator::fine_column) and, with
+    //  set_device_columns, the column data of the regular columns.  For the V-cycle devices (N 16
+    //  1, 3, 5) and a 7-point host operator (not with set_fine_exact); otherwise solve() stays on
+    //  the CPU ranks.  Must be called before setup().
+    void set_device_outer(bool on){devouter=on;}
+    bool device_outer() const {return devmode && devdf();}
+    //  N 28: the caller has not filled the fine level's u and f for this solve; device_solve() takes the
+    //  start value and the right-hand side from sc_operator::fine_vectors and gives the solution back by
+    //  fine_solution (the fine level's u is then not the solution).  For one solve; only where
+    //  device_outer() holds and the host operator is 7-point.
+    void set_device_direct(bool on){devdirect=on;}
+    //  solve() would run on the device (N 28) for a 7-point host operator: for the caller's choice of
+    //  set_device_direct before the solve
+    bool device_solve_ready() const {return devmode && devdf() && !dfbad && pcbits==32 && fineop!=nullptr;}
+    void set_fine_columns(const double *col,const char *reg,const double *lay){mfcol=col; mfreg=reg; mflay=lay;}
+    bool device_columns() const {return devmf && devmode;}
+    //  1: the regular columns are smoothed from their data, their rows still uploaded; 2 (the default):
+    //  their rows are not uploaded at all (REEFMG_MF_ROWS=1 in the environment: 1)
+    static int devmfmode()
+    {
+        static const int m=(getenv("REEFMG_MF_ROWS")!=nullptr && atoi(getenv("REEFMG_MF_ROWS"))==1)? 1 : 2;
+        return m;
+    }
+    //  the rows of the regular columns are not needed on the host level 0 either (fill_matrix8)
+    bool device_columns_norows() const {return device_columns() && devmfmode()==2;}
     bool on_device() const {return devmode;}
     const std::string& device_status() const {return devmsg;}
 
@@ -331,6 +388,15 @@ public:
     double precondition_time() const {return pctime;}
     long precondition_calls() const {return pccount;}
     void reset_timers();
+
+    //  the outer iteration on this rank since construction (never reset: read differences),
+    //  in seconds: t[0] products with the fine operator (apply, residual), t[1] their halo
+    //  exchanges, t[2] its reductions (MPI_Allreduce, the wait for the slowest rank included),
+    //  t[3] V-cycles of the stationary iteration called directly (cycle_step in double; all
+    //  others are in precondition_time())
+    void krylov_times(double t[4]) const {for(int m=0;m<4;++m) t[m]=ktime[m];}
+    //  device_timing() as numbers: upload, transfers, barriers, device (since reset_timers())
+    void device_times(double t[4]) const {for(int m=0;m<4;++m) t[m]=devt[m];}
 
     //  device path: where the time went since the last reset_timers(), on
     //  this rank - writing the coefficients (upload), writing right-hand
@@ -379,6 +445,7 @@ private:
     int  device_levels() const;
     float* window_array(int a) const;
     int solve_gcr(double tol,int maxiter,double &relres);
+    int device_solve(double tol,int maxiter,double &relres,int pre,int post);   // N 28
 
     int devn;                // N 16 as given
     int devkind;             // requested device, 0 none (reefmg_device_create: 1 Metal, 2 reference)
@@ -400,11 +467,23 @@ private:
     int devnlev;             // levels of the device hierarchy
     int devcycles,devsweeps; // see set_device_cycle()
     int devprec;             // see set_device_precision()
+    bool devmf;              // see set_device_columns()
+    bool devouter=false;     // see set_device_outer()
+    bool devdirect=false;    // see set_device_direct()
+    bool devdf() const {return devouter && !devkry;}
+    bool devnorows=false;    // device_upload: the rows of the regular columns were not written (no low parts either)
+    long devoit=0;           // outer iterations on the device since reset_timers()
+    bool dfbad=false;        // N 28: the host operator gave no rows (sc_operator::fine_column)
+    const double *mfcol=nullptr;   // set_fine_columns(), for the next device_upload
+    const char *mfreg=nullptr;
+    const double *mflay=nullptr;
     bool devhalf() const {return devprec!=32;}
     std::vector<double> kd;  // device_vcycle0
     double pctime;           // see precondition_time()
     long pccount;
     double devt[4];          // see device_timing()
+    mutable double ktime[4]; // see krylov_times()
+    void kreduce(double *loc,double *g,int n) const;   // the timed MPI_Allreduce (sum)
 
     std::vector<sc_level> lev;
 

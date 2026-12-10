@@ -23,6 +23,8 @@ Architect: Hans Bihs
 #ifndef REEFMG_DEVICE_KERNELS_H_
 #define REEFMG_DEVICE_KERNELS_H_
 
+#include <cmath>
+
 //  The kernels of the REEFMG device path (N 16), written once and compiled
 //  twice:
 //
@@ -82,10 +84,17 @@ Architect: Hans Bihs
 //    rmg_wrap      one halo cell of a periodic direction
 //    rmg_zero      one entry of an array
 //    rmg_apply     one cell: y = A u or f - A u (the Krylov solve, N 16 2, 4)
+//    rmg_smooth_mf, rmg_restrict_residual_mf, rmg_apply_mf
+//                  the same on level 0 with N 27: a regular FNPF column takes
+//                  its couplings from its column data (no stored rows read)
 //    rmg_axpy3     one entry: w = c0 w + c1 a + c2 b
 //    rmg_dot2      one partial sum each of two dot products
 //    rmg_axpy3_dot rmg_axpy3 on the entries of one partial sum, and the
 //                  partial sums of (w,w) and (w,h)
+//    rmg_df_resid, rmg_df_apply, rmg_df_supd, rmg_df_xr, rmg_df_p
+//                  the outer BiCGStab on the device in double-float (N 28):
+//                  the entries (resid, apply: the columns) of one partial sum
+//                  each, see the block below
 //
 //  And one threadgroup:
 //    rmg_tail_run  the whole V-cycle of the small coarse levels at the bottom
@@ -93,9 +102,12 @@ Architect: Hans Bihs
 //                  prolongation, the coarsest level - with barriers instead
 //                  of one dispatch per step (reefmg_device::cycle)
 
-//  C++ side of the four names
+//  C++ side of the four names (and rmg_fma, a*b+c rounded once, for the
+//  double-float arithmetic of N 28)
 namespace rmg_kern
 {
+    inline float rmg_fma(float a, float b, float c){return std::fma(a,b,c);}
+
     typedef unsigned short rmg_h;
 
     inline float rmg_hf(rmg_h h)
@@ -450,6 +462,44 @@ inline void rmg_prolong(const rmg_tp T, int m, int r, int k,
     fu[q] += w00*c00 + w10*c10 + w01*c01 + w11*c11;
 }
 
+//  N 27: the couplings of row k of a regular FNPF column from its column data
+//  (see the level-0 block below: mc, ml)
+struct rmg_c7
+{
+    float p, n, s, w, e, t, b;
+};
+
+inline rmg_c7 rmg_mf_row(const device float *mc, const device float *ml, int qc, int sk, int k, int nz)
+{
+    rmg_c7 c;
+    if(k==0)
+    {
+        c.p = mc[10*sk+qc];
+        c.n = mc[11*sk+qc];
+        c.s = mc[12*sk+qc];
+        c.w = mc[13*sk+qc];
+        c.e = mc[14*sk+qc];
+        c.t = (nz>1) ? mc[15*sk+qc] : 0.0f;
+        c.b = 0.0f;
+        return c;
+    }
+    const float s = ml[k];
+    const float s2 = mc[5*sk+qc] + s*(mc[6*sk+qc] + s*mc[7*sk+qc]);
+    const float sxx = mc[8*sk+qc] + s*mc[9*sk+qc];
+    const float t1 = s2*ml[nz+k];
+    const float t2 = s2*ml[2*nz+k];
+    const float t3 = sxx*ml[3*nz+k];
+    c.p = mc[4*sk+qc] + t1 + t2;
+    c.n = mc[qc];
+    c.s = mc[sk+qc];
+    c.w = mc[2*sk+qc];
+    c.e = mc[3*sk+qc];
+    c.t = (k<nz-1) ? -(t1 + t3) : 0.0f;
+    c.b = -(t2 - t3);
+    return c;
+}
+
+
 //  Coarse operator of one coarse cell, reefmg_core::coarsen_t in single
 //  precision: the face coefficients recovered from the fine rows,
 //  averaged over the fine faces of the coarse face and rebuilt with the
@@ -463,7 +513,8 @@ inline void rmg_coarsen(const rmg_tp T, int M, int R, int K,
                         device float *cp, device float *cn, device float *cs,
                         device float *cw, device float *ce, device float *ct,
                         device float *cb, device unsigned char *cact,
-                        const device float *chx, const device float *chy)
+                        const device float *chx, const device float *chy,
+                        const device float *mc, const device float *ml)
 {
     if(M>=T.chh)
     return;
@@ -490,8 +541,19 @@ inline void rmg_coarsen(const rmg_tp T, int M, int R, int K,
         continue;
         ++na;
 
-        const float vp = fp[qf], vn = fn[qf], vs = fs[qf], vw = fw[qf];
-        const float ve = fe[qf], vt = ft[qf], vb = fb[qf];
+        //  N 27: a regular FNPF column (act 2) of level 0 has no stored rows:
+        //  its couplings from its column data (rmg_mf_row)
+        float vp, vn, vs, vw, ve, vt, vb;
+        if(fact[qf]==2)
+        {
+            const rmg_c7 c = rmg_mf_row(mc,ml,rmg_q(i,j,0,T.fhh,T.fsi,T.fsk),T.fsk,k,T.nz);
+            vp = c.p; vn = c.n; vs = c.s; vw = c.w; ve = c.e; vt = c.t; vb = c.b;
+        }
+        else
+        {
+            vp = fp[qf]; vn = fn[qf]; vs = fs[qf]; vw = fw[qf];
+            ve = fe[qf]; vt = ft[qf]; vb = fb[qf];
+        }
         const float hxf = fhx[i+1], hyf = fhy[j+1];
         const float vol = hxf*hyf;
 
@@ -589,6 +651,11 @@ inline void rmg_factor(const rmg_lp P, int m, int r,
     const int sk = P.sk;
     const int q0 = rmg_q(x.i,x.j,0,P.hh,P.si,sk);
 
+    //  N 27: a regular FNPF column (act 2 at its bed, level 0) is smoothed
+    //  from its column data and needs no factors
+    if(act[q0]==2)
+    return;
+
     bool any = false;
     for(int k=0; k<P.nz; ++k)
     if(act[q0+k*sk]!=0)
@@ -630,6 +697,11 @@ inline void rmg_factor_h(const rmg_lp P, int m, int r,
     return;
     const int sk = P.sk;
     const int q0 = rmg_q(x.i,x.j,0,P.hh,P.si,sk);
+
+    //  N 27: a regular FNPF column (act 2 at its bed, level 0) is smoothed
+    //  from its column data and needs no factors
+    if(act[q0]==2)
+    return;
 
     bool any = false;
     for(int k=0; k<P.nz; ++k)
@@ -731,6 +803,207 @@ inline void rmg_apply(const rmg_lp P, int m, int r, int k, int mode,
     y[q] = (mode!=0) ? f[q] - a : a;
 }
 
+//  ------------------------------------ level 0 without its stored rows (N 27)
+//  FNPF (matrix_diag::fnpf_columns, written by reefmg_core::device_upload):
+//  mc holds 16 planes of one layer each, plane c at c*sk, the column (i,j) at
+//  its place rmg_q(i,j,0): 0-3 the horizontal couplings n s w e of the rows
+//  k >= 1, 4 their sum hxy (0: not a regular column, the stored rows are
+//  used), 5-7 g d e (s2 = g + s (d + s e)), 8-9 a b (sxx = a + s b), 10-15
+//  the bed row k = 0: p n s w e t.  ml: s_k, A_k, B_k, C_k, four arrays of nz.
+//  The couplings of row k, as the assembly (fnpf_laplace_cds2) builds them, in
+//  single precision; the top row has no t.
+//  rmg_smooth on level 0: a regular column takes its couplings from mc and
+//  eliminates its tridiagonal on the fly (the LU of rmg_factor, the
+//  substitution of rmg_smooth; up to 64 layers), reading no stored rows and
+//  no factors; the other columns rmg_smooth_h or rmg_smooth as before
+inline void rmg_smooth_mf(const rmg_lp P, int colour, int m, int i, int zero,
+                          const device float *f, device float *u,
+                          const device rmg_h *an, const device rmg_h *as,
+                          const device rmg_h *aw, const device rmg_h *ae,
+                          const device rmg_h *ab, const device rmg_h *hc,
+                          const device float *cti, const device unsigned char *act,
+                          const device float *cn, const device float *cs,
+                          const device float *cw, const device float *ce,
+                          const device float *cb, const device float *ctc,
+                          const device float *mc, const device float *ml)
+{
+    if(i>=P.nx || m>=P.hh)
+    return;
+    const int b = (colour+i+1)&1;
+    const int j = 2*m + b - 1;
+    const int si = P.si, sk = P.sk, nz = P.nz;
+    const int q0 = (i+1)*si + colour*P.hh + m;
+
+    if(j>=0 && j<P.ny && nz<=64 && mc[4*sk+q0]>0.0f)
+    {
+        const int o  = (1-2*colour)*P.hh;
+        const int dw = o + b;
+        const int de = o + b - 1;
+
+        if(zero!=0)
+        for(int k=0; k<nz; ++k)
+        u[q0+o+k*sk] = 0.0f;
+
+        float tc[64];
+        float tcp = 0.0f, prev = 0.0f;
+        for(int k=0; k<nz; ++k)
+        {
+            const int q = q0 + k*sk;
+            const rmg_c7 c = rmg_mf_row(mc,ml,q0,sk,k,nz);
+            const float inv = (k==0) ? 1.0f/c.p : 1.0f/(c.p - c.b*tcp);
+            tcp = c.t*inv;
+            tc[k] = tcp;
+            float r = f[q];
+            if(zero==0)
+            r -= c.n*u[q+si+o] + c.s*u[q-si+o] + c.w*u[q+dw] + c.e*u[q+de];
+            if(k>0)
+            r -= c.b*prev;
+            r *= inv;
+            u[q] = r;
+            prev = r;
+        }
+
+        for(int k=nz-2; k>=0; --k)
+        {
+            const int q = q0 + k*sk;
+            u[q] -= tc[k]*u[q+sk];
+        }
+        return;
+    }
+
+    if(P.h16!=0)
+    rmg_smooth_h(P,colour,m,i,zero,f,u,an,as,aw,ae,ab,hc,cti,act);
+    else
+    rmg_smooth(P,colour,m,i,zero,f,u,cn,cs,cw,ce,cb,ctc,cti,act);
+}
+
+//  rmg_resid_at with the couplings of a regular column from mc
+inline float rmg_resid_at_mf(const rmg_lp P, const rmg_ijk x,
+                             const device float *f, const device float *u,
+                             const device float *cp, const device float *cn,
+                             const device float *cs, const device float *cw,
+                             const device float *ce, const device float *ct,
+                             const device float *cb,
+                             const device float *mc, const device float *ml)
+{
+    const int qc = rmg_q(x.i,x.j,0,P.hh,P.si,P.sk);
+    if(mc[4*P.sk+qc]<=0.0f)
+    return rmg_resid_at(P,x,f,u,cp,cn,cs,cw,ce,ct,cb);
+
+    const int q = qc + x.k*P.sk;
+    const int o = (1-2*x.c)*P.hh;
+    const rmg_c7 c = rmg_mf_row(mc,ml,qc,P.sk,x.k,P.nz);
+    float y = c.p*u[q] + c.n*u[q+P.si+o] + c.s*u[q-P.si+o]
+                       + c.w*u[q+o+x.b] + c.e*u[q+o+x.b-1];
+    if(x.k<P.nz-1)
+    y += c.t*u[q+P.sk];
+    if(x.k>0)
+    y += c.b*u[q-P.sk];
+    return f[q] - y;
+}
+
+//  rmg_restrict_residual from level 0 with rmg_resid_at_mf
+inline void rmg_restrict_residual_mf(const rmg_tp T, const rmg_lp F, int M, int R, int K,
+                                     const device float *f, const device float *u,
+                                     const device float *cp, const device float *cn,
+                                     const device float *cs, const device float *cw,
+                                     const device float *ce, const device float *ct,
+                                     const device float *cb,
+                                     device float *cf, device float *cu,
+                                     const device float *mc, const device float *ml)
+{
+    if(M>=T.chh)
+    return;
+    const rmg_ijk X = rmg_cell(M,R,K,T.cny);
+    if(!X.ok || X.i>=T.cnx)
+    return;
+    const int I = X.i, J = X.j, k = K;
+
+    const int i0 = T.rx*I, j0 = T.ry*J;
+    const int i1 = (T.rx==2 && i0+1<T.fnx) ? i0+1 : -1;
+    const int j1 = (T.ry==2 && j0+1<T.fny) ? j0+1 : -1;
+
+    rmg_ijk y;
+    y.k = k; y.ok = true;
+
+    y.i = i0; y.j = j0; y.c = (i0+j0)&1; y.b = (j0+1)&1;
+    const float r00 = rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+    float s = r00;
+
+    if(i1>=0 && j1>=0)
+    {
+        y.i = i0; y.j = j1; y.c = (i0+j1)&1; y.b = (j1+1)&1;
+        const float r01 = rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+        y.i = i1; y.j = j0; y.c = (i1+j0)&1; y.b = (j0+1)&1;
+        const float r10 = rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+        y.i = i1; y.j = j1; y.c = (i1+j1)&1; y.b = (j1+1)&1;
+        const float r11 = rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+        s = (((r00 + r01) + r10) + r11)*0.25f;
+    }
+    else if(i1>=0)
+    {
+        y.i = i1; y.j = j0; y.c = (i1+j0)&1; y.b = (j0+1)&1;
+        s = (r00 + rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml))*0.5f;
+    }
+    else if(j1>=0)
+    {
+        y.i = i0; y.j = j1; y.c = (i0+j1)&1; y.b = (j1+1)&1;
+        s = (r00 + rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml))*0.5f;
+    }
+
+    const int qc = rmg_q(I,J,k,T.chh,T.csi,T.csk);
+    cf[qc] = s;
+    cu[qc] = 0.0f;
+}
+
+//  rmg_restrict_residual_mf for one coarse column, all its layers in one thread
+//  (the column data of its fine columns read once per layer from the cache, not
+//  by one thread per layer)
+inline void rmg_restrict_residual_mfc(const rmg_tp T, const rmg_lp F, int M, int R,
+                                      const device float *f, const device float *u,
+                                      const device float *cp, const device float *cn,
+                                      const device float *cs, const device float *cw,
+                                      const device float *ce, const device float *ct,
+                                      const device float *cb,
+                                      device float *cf, device float *cu,
+                                      const device float *mc, const device float *ml)
+{
+    for(int k=0; k<T.nz; ++k)
+    rmg_restrict_residual_mf(T,F,M,R,k,f,u,cp,cn,cs,cw,ce,ct,cb,cf,cu,mc,ml);
+}
+
+//  rmg_apply on level 0 with rmg_resid_at_mf's couplings
+inline void rmg_apply_mf(const rmg_lp P, int m, int r, int k, int mode,
+                         const device float *f, const device float *u, device float *y,
+                         const device float *cp, const device float *cn,
+                         const device float *cs, const device float *cw,
+                         const device float *ce, const device float *ct,
+                         const device float *cb,
+                         const device float *mc, const device float *ml)
+{
+    if(m>=P.hh)
+    return;
+    const rmg_ijk x = rmg_cell(m,r,k,P.ny);
+    if(!x.ok || x.i>=P.nx)
+    return;
+    const int qc = rmg_q(x.i,x.j,0,P.hh,P.si,P.sk);
+    if(mc[4*P.sk+qc]<=0.0f)
+    {
+        rmg_apply(P,m,r,k,mode,f,u,y,cp,cn,cs,cw,ce,ct,cb);
+        return;
+    }
+    const int q = qc + x.k*P.sk;
+    const int o = (1-2*x.c)*P.hh;
+    const rmg_c7 c = rmg_mf_row(mc,ml,qc,P.sk,x.k,P.nz);
+    float a = c.p*u[q] + c.n*u[q+P.si+o] + c.s*u[q-P.si+o]
+                       + c.w*u[q+o+x.b] + c.e*u[q+o+x.b-1];
+    if(x.k<P.nz-1)
+    a += c.t*u[q+P.sk];
+    if(x.k>0)
+    a += c.b*u[q-P.sk];
+    y[q] = (mode!=0) ? f[q] - a : a;
+}
+
 //  w = c0 w + c1 a + c2 b at entry t; w is not read if c0 = 0
 inline void rmg_axpy3(const rmg_vp V, unsigned t, device float *w,
                       const device float *a, const device float *b)
@@ -781,6 +1054,493 @@ inline void rmg_dot2(const rmg_vp V, unsigned t,
     }
     part[t] = s1;
     part[g+int(t)] = s2;
+}
+
+
+//  ------------------------ the outer iteration in double-float (N 28)
+//  BiCGStab of reefmg_core::solve on level 0, with the exact operator: a value
+//  is a pair of floats h + l, |l| <= ulp(h)/2 (about 48 bits; Dekker, Knuth).
+//  The products with the operator, x, the residual and A of the preconditioned
+//  directions are double-float; the directions themselves and everything the
+//  V-cycle reads or writes are single, as the CPU path rounds them (the
+//  V-cycle is single precision anyway); the dot products are double-float
+//  sums of the single-precision products of the leading parts - enough for
+//  the scalars and the convergence test, which need a few digits, not 48 bits.
+//  The operator, as reefmg::fine_apply: act 1 the stored rows (rmg_array
+//  RMG_P..RMG_B, their low parts RMG_PL..RMG_BL), act 2 a regular FNPF column
+//  from its column data (mc, ml and their low parts mcl, mll; the formula of
+//  reefmg.cpp mf_column), act 0 zero.
+//  These must be compiled without fast math: the error terms of rmg_two_sum
+//  are zero for any reassociating compiler (reefmg_device_metal.cpp builds
+//  them into a library of their own, with fast math off).
+//  Every kernel is one work item of g (RMG_DOTG), at the entries t, t+g, ...
+//  of the level (halo and padding included, zero in every vector), as
+//  rmg_dot2; the partial sums go to part[t] and part[g+t], double-float.
+struct rmg_df
+{
+    float h, l;
+};
+
+struct rmg_dfp
+{
+    int nx, ny, nz, hh, si, sk;
+    int n;            // entries of the level
+    int g;            // work items (RMG_DOTG)
+    int mode;
+    float ah, al;     // the scalars of the update: alpha (or beta) ...
+    float bh, bl;     // ... and omega, in double-float
+};
+
+inline rmg_df rmg_dfv(float h, float l)
+{
+    rmg_df r;
+    r.h = h;
+    r.l = l;
+    return r;
+}
+
+//  s + e = a + b exactly
+inline rmg_df rmg_two_sum(float a, float b)
+{
+    const float s = a + b;
+    const float bb = s - a;
+    const float e = (a - (s - bb)) + (b - bb);
+    return rmg_dfv(s,e);
+}
+
+//  the same for |a| >= |b|
+inline rmg_df rmg_quick_two_sum(float a, float b)
+{
+    const float s = a + b;
+    const float e = b - (s - a);
+    return rmg_dfv(s,e);
+}
+
+//  p + e = a b exactly
+inline rmg_df rmg_two_prod(float a, float b)
+{
+    const float p = a*b;
+    const float e = rmg_fma(a,b,-p);
+    return rmg_dfv(p,e);
+}
+
+inline rmg_df rmg_df_add(const rmg_df a, const rmg_df b)
+{
+    rmg_df s = rmg_two_sum(a.h,b.h);
+    const rmg_df t = rmg_two_sum(a.l,b.l);
+    s.l += t.h;
+    s = rmg_quick_two_sum(s.h,s.l);
+    s.l += t.l;
+    return rmg_quick_two_sum(s.h,s.l);
+}
+
+inline rmg_df rmg_df_sub(const rmg_df a, const rmg_df b)
+{
+    return rmg_df_add(a,rmg_dfv(-b.h,-b.l));
+}
+
+inline rmg_df rmg_df_mul(const rmg_df a, const rmg_df b)
+{
+    rmg_df p = rmg_two_prod(a.h,b.h);
+    p.l += a.h*b.l + a.l*b.h;
+    return rmg_quick_two_sum(p.h,p.l);
+}
+
+inline rmg_df rmg_df_mulf(const rmg_df a, float b)
+{
+    rmg_df p = rmg_two_prod(a.h,b);
+    p.l += a.l*b;
+    return rmg_quick_two_sum(p.h,p.l);
+}
+
+//  s += a b: the product exact, its leading part added by two_sum, the error terms
+//  collected in s.l without renormalising (a partial sum; the host adds h + l in double)
+inline rmg_df rmg_df_acc(const rmg_df s, float a, float b)
+{
+    const rmg_df p = rmg_two_prod(a,b);
+    const rmg_df t = rmg_two_sum(s.h,p.h);
+    return rmg_dfv(t.h,s.l + (t.l + p.l));
+}
+
+//  the same cheap arithmetic for the rows of rmg_df_cellrow: a + b and a b with one
+//  quick_two_sum each (error relative to |a| + |b|, |a b|: about 2^-46)
+inline rmg_df rmg_df_adds(const rmg_df a, const rmg_df b)
+{
+    const rmg_df t = rmg_two_sum(a.h,b.h);
+    return rmg_quick_two_sum(t.h,t.l + (a.l + b.l));
+}
+
+inline rmg_df rmg_df_muls(const rmg_df a, const rmg_df b)
+{
+    const float p = a.h*b.h;
+    float e = rmg_fma(a.h,b.h,-p);
+    e = rmg_fma(a.h,b.l,e);
+    e = rmg_fma(a.l,b.h,e);
+    return rmg_quick_two_sum(p,e);
+}
+
+//  a row as a sum of terms: the leading parts summed by two_sum into S.h, every error
+//  term into S.l, one renormalisation at the end (rmg_df_end)
+//  S += c x, c and x double-float (x.l may be unnormalised)
+inline rmg_df rmg_df_term(const rmg_df S, const rmg_df c, const rmg_df x)
+{
+    const float p = c.h*x.h;
+    float e = rmg_fma(c.h,x.h,-p);
+    e = rmg_fma(c.h,x.l,e);
+    e = rmg_fma(c.l,x.h,e);
+    const rmg_df t = rmg_two_sum(S.h,p);
+    return rmg_dfv(t.h,S.l + (t.l + e));
+}
+
+inline rmg_df rmg_df_end(const rmg_df S)
+{
+    return rmg_quick_two_sum(S.h,S.l);
+}
+
+//  a - b of two double-float values, exact leading part, not renormalised
+inline rmg_df rmg_df_diff(const rmg_df a, const rmg_df b)
+{
+    const rmg_df t = rmg_two_sum(a.h,-b.h);
+    return rmg_dfv(t.h,t.l + (a.l - b.l));
+}
+
+//  the entries t, t+g, t+2g, ... of a work item without a division per entry: q = k sk +
+//  i1 si + w, advanced by g = gi si + gw (sk = (nx+2) si, rmg_layout)
+struct rmg_dfit
+{
+    int q, k, i1, w, gi, gw;
+};
+
+inline rmg_dfit rmg_dfit_start(const rmg_dfp P, int t)
+{
+    rmg_dfit it;
+    it.q = t;
+    it.k = t / P.sk;
+    const int r = t - it.k*P.sk;
+    it.i1 = r / P.si;
+    it.w = r - it.i1*P.si;
+    it.gi = P.g / P.si;
+    it.gw = P.g - it.gi*P.si;
+    return it;
+}
+
+inline rmg_dfit rmg_dfit_next(const rmg_dfp P, rmg_dfit it)
+{
+    it.q += P.g;
+    it.w += it.gw;
+    it.i1 += it.gi;
+    if(it.w>=P.si)
+    {
+        it.w -= P.si;
+        ++it.i1;
+    }
+    while(it.i1>=P.nx+2)
+    {
+        it.i1 -= P.nx+2;
+        ++it.k;
+    }
+    return it;
+}
+
+//  the cell of the entry; ok false for the halo and the padding
+inline rmg_ijk rmg_dfit_cell(const rmg_dfp P, const rmg_dfit it)
+{
+    rmg_ijk x;
+    x.k = it.k;
+    x.c = (it.w>=P.hh) ? 1 : 0;
+    const int m = it.w - x.c*P.hh;
+    x.i = it.i1 - 1;
+    x.b = (x.c + x.i + 1) & 1;
+    x.j = 2*m + x.b - 1;
+    x.ok = (x.i>=0 && x.i<P.nx && x.j>=0 && x.j<P.ny && x.k<P.nz);
+    return x;
+}
+
+//  plane c of the column data at the column's place qc
+inline rmg_df rmg_dfc(const device float *mc, const device float *mcl, int c, int sk, int qc)
+{
+    return rmg_dfv(mc[c*sk+qc],mcl[c*sk+qc]);
+}
+
+//  The operator kernels walk whole columns: work item t takes the columns t, t+g, ... of
+//  the plane (rmg_dfit over the first sk entries) and goes up each column, x0, xp, xm in
+//  registers and a regular column's data (RMG_MC, RMG_MCL) read once for all its layers - not
+//  once per layer, which costs about 80 bytes per cell (the 20 planes of a regular column
+//  do not stay in the cache between the layers when the grid is walked plane by plane).
+
+//  the per-column data of a regular column (act 2) for the layers k >= 1, double-float
+struct rmg_dfcol
+{
+    rmg_df mn, ms, mw, me, hxy, g, d, e, a, b;
+};
+
+inline rmg_dfcol rmg_dfcol_load(const device float *mc, const device float *mcl, int sk, int qc)
+{
+    rmg_dfcol C;
+    C.mn = rmg_dfc(mc,mcl,0,sk,qc);
+    C.ms = rmg_dfc(mc,mcl,1,sk,qc);
+    C.mw = rmg_dfc(mc,mcl,2,sk,qc);
+    C.me = rmg_dfc(mc,mcl,3,sk,qc);
+    C.hxy = rmg_dfc(mc,mcl,4,sk,qc);
+    C.g = rmg_dfc(mc,mcl,5,sk,qc);
+    C.d = rmg_dfc(mc,mcl,6,sk,qc);
+    C.e = rmg_dfc(mc,mcl,7,sk,qc);
+    C.a = rmg_dfc(mc,mcl,8,sk,qc);
+    C.b = rmg_dfc(mc,mcl,9,sk,qc);
+    return C;
+}
+
+inline rmg_dfcol rmg_dfcol_zero()
+{
+    rmg_dfcol C;
+    const rmg_df z = rmg_dfv(0.0f,0.0f);
+    C.mn = z; C.ms = z; C.mw = z; C.me = z; C.hxy = z;
+    C.g = z; C.d = z; C.e = z; C.a = z; C.b = z;
+    return C;
+}
+
+//  (A x) of the active cell q (layer k, column place qc) from its operand values, double-float:
+//  a sum of exact products (rmg_df_term) renormalised once; act 1 the stored rows and their
+//  low parts, act 2 a regular column in the difference form of mf_column (its coefficients
+//  s2, sxx, s2 A, s2 B, sxx C with rmg_df_adds, rmg_df_muls), the bed layer from planes 10..15
+inline rmg_df rmg_df_cellrow(const rmg_dfp P, int a, int k, int q, int qc,
+                             const rmg_df x0, const rmg_df xn, const rmg_df xs,
+                             const rmg_df xw, const rmg_df xe, const rmg_df xp, const rmg_df xm,
+                             const device float *cp, const device float *cn,
+                             const device float *cs, const device float *cw,
+                             const device float *ce, const device float *ct,
+                             const device float *cb,
+                             const device float *lp, const device float *ln,
+                             const device float *ls, const device float *lw,
+                             const device float *le, const device float *lt,
+                             const device float *lb,
+                             const rmg_dfcol C,
+                             const device float *mc, const device float *mcl,
+                             const device float *ml, const device float *mll)
+{
+    rmg_df S = rmg_dfv(0.0f,0.0f);
+    const bool top = (k==P.nz-1), bed = (k==0);
+    if(a==1)
+    {
+        S = rmg_df_term(S,rmg_dfv(cp[q],lp[q]),x0);
+        S = rmg_df_term(S,rmg_dfv(cn[q],ln[q]),xn);
+        S = rmg_df_term(S,rmg_dfv(cs[q],ls[q]),xs);
+        S = rmg_df_term(S,rmg_dfv(cw[q],lw[q]),xw);
+        S = rmg_df_term(S,rmg_dfv(ce[q],le[q]),xe);
+        if(!top)
+        S = rmg_df_term(S,rmg_dfv(ct[q],lt[q]),xp);
+        if(!bed)
+        S = rmg_df_term(S,rmg_dfv(cb[q],lb[q]),xm);
+        return rmg_df_end(S);
+    }
+    const int sk = P.sk;
+    if(bed)
+    {
+        S = rmg_df_term(S,rmg_dfc(mc,mcl,10,sk,qc),x0);
+        S = rmg_df_term(S,rmg_dfc(mc,mcl,11,sk,qc),xn);
+        S = rmg_df_term(S,rmg_dfc(mc,mcl,12,sk,qc),xs);
+        S = rmg_df_term(S,rmg_dfc(mc,mcl,13,sk,qc),xw);
+        S = rmg_df_term(S,rmg_dfc(mc,mcl,14,sk,qc),xe);
+        if(!top)
+        S = rmg_df_term(S,rmg_dfc(mc,mcl,15,sk,qc),xp);
+        return rmg_df_end(S);
+    }
+    const int nz = P.nz;
+    const rmg_df s = rmg_dfv(ml[k],mll[k]);
+    const rmg_df s2 = rmg_df_adds(C.g,rmg_df_muls(s,rmg_df_adds(C.d,rmg_df_muls(s,C.e))));
+    const rmg_df sxx = rmg_df_adds(C.a,rmg_df_muls(s,C.b));
+    const rmg_df s2A = rmg_df_muls(s2,rmg_dfv(ml[nz+k],mll[nz+k]));
+    const rmg_df s2B = rmg_df_muls(s2,rmg_dfv(ml[2*nz+k],mll[2*nz+k]));
+    const rmg_df sC = rmg_df_muls(sxx,rmg_dfv(ml[3*nz+k],mll[3*nz+k]));
+
+    //  hxy x0 + mn xn + ms xs + mw xw + me xe
+    S = rmg_df_term(S,C.hxy,x0);
+    S = rmg_df_term(S,C.mn,xn);
+    S = rmg_df_term(S,C.ms,xs);
+    S = rmg_df_term(S,C.mw,xw);
+    S = rmg_df_term(S,C.me,xe);
+    //  + s2 (A (x0 - xp) + B (x0 - xm)) - sxx C (xp - xm); at the top xp = 0
+    S = rmg_df_term(S,s2A,rmg_df_diff(x0,xp));
+    S = rmg_df_term(S,s2B,rmg_df_diff(x0,xm));
+    S = rmg_df_term(S,rmg_dfv(-sC.h,-sC.l),rmg_df_diff(xp,xm));
+    return rmg_df_end(S);
+}
+
+//  r = b - A x, h = p = r in single precision; partial sums of (b,b) and (r,r)
+inline void rmg_df_resid(const rmg_dfp P, unsigned t,
+                         const device rmg_df *b, const device rmg_df *x, device rmg_df *r,
+                         device float *h, device float *p, const device unsigned char *act,
+                         const device float *cp, const device float *cn,
+                         const device float *cs, const device float *cw,
+                         const device float *ce, const device float *ct,
+                         const device float *cb,
+                         const device float *lp, const device float *ln,
+                         const device float *ls, const device float *lw,
+                         const device float *le, const device float *lt,
+                         const device float *lb,
+                         const device float *mc, const device float *mcl,
+                         const device float *ml, const device float *mll,
+                         device rmg_df *part)
+{
+    const rmg_df z = rmg_dfv(0.0f,0.0f);
+    rmg_df s1 = z, s2 = z;
+    for(rmg_dfit it=rmg_dfit_start(P,int(t)); it.q<P.sk; it=rmg_dfit_next(P,it))
+    {
+        const rmg_ijk c = rmg_dfit_cell(P,it);
+        if(!c.ok)
+        continue;
+        const int qc = it.q;
+        const int o = (1-2*c.c)*P.hh;
+        const int dn = P.si+o, ds = o-P.si, dw = o+c.b, de = o+c.b-1;
+        rmg_dfcol C = rmg_dfcol_zero();
+        bool have = false;
+        rmg_df xm = z, x0 = x[qc];
+        for(int k=0; k<P.nz; ++k)
+        {
+            const int q = qc + k*P.sk;
+            const rmg_df xp = (k<P.nz-1) ? x[q+P.sk] : z;
+            const int a = act[q];
+            rmg_df y = z;
+            if(a!=0)
+            {
+                if(a==2 && !have)
+                {
+                    C = rmg_dfcol_load(mc,mcl,P.sk,qc);
+                    have = true;
+                }
+                y = rmg_df_cellrow(P,a,k,q,qc,x0,x[q+dn],x[q+ds],x[q+dw],x[q+de],xp,xm,
+                                   cp,cn,cs,cw,ce,ct,cb,lp,ln,ls,lw,le,lt,lb,C,mc,mcl,ml,mll);
+            }
+            const rmg_df bq = b[q];
+            const rmg_df rq = rmg_df_sub(bq,y);
+            r[q] = rq;
+            h[q] = rq.h;
+            p[q] = rq.h;
+            s1 = rmg_df_acc(s1,bq.h,bq.h);
+            s2 = rmg_df_acc(s2,rq.h,rq.h);
+            xm = x0;
+            x0 = xp;
+        }
+    }
+    part[t] = s1;
+    part[P.g+int(t)] = s2;
+}
+
+//  y = A u for a single-precision u; partial sums of (y,h) (mode 0) or of
+//  (y,y) and (y,s) (mode 1, s double-float)
+inline void rmg_df_apply(const rmg_dfp P, unsigned t,
+                         const device float *u, device rmg_df *y,
+                         const device float *h, const device rmg_df *s,
+                         const device unsigned char *act,
+                         const device float *cp, const device float *cn,
+                         const device float *cs, const device float *cw,
+                         const device float *ce, const device float *ct,
+                         const device float *cb,
+                         const device float *lp, const device float *ln,
+                         const device float *ls, const device float *lw,
+                         const device float *le, const device float *lt,
+                         const device float *lb,
+                         const device float *mc, const device float *mcl,
+                         const device float *ml, const device float *mll,
+                         device rmg_df *part)
+{
+    const rmg_df z = rmg_dfv(0.0f,0.0f);
+    rmg_df s1 = z, s2 = z;
+    for(rmg_dfit it=rmg_dfit_start(P,int(t)); it.q<P.sk; it=rmg_dfit_next(P,it))
+    {
+        const rmg_ijk c = rmg_dfit_cell(P,it);
+        if(!c.ok)
+        continue;
+        const int qc = it.q;
+        const int o = (1-2*c.c)*P.hh;
+        const int dn = P.si+o, ds = o-P.si, dw = o+c.b, de = o+c.b-1;
+        rmg_dfcol C = rmg_dfcol_zero();
+        bool have = false;
+        float xm = 0.0f, x0 = u[qc];
+        for(int k=0; k<P.nz; ++k)
+        {
+            const int q = qc + k*P.sk;
+            const float xp = (k<P.nz-1) ? u[q+P.sk] : 0.0f;
+            const int a = act[q];
+            rmg_df v = z;
+            if(a!=0)
+            {
+                if(a==2 && !have)
+                {
+                    C = rmg_dfcol_load(mc,mcl,P.sk,qc);
+                    have = true;
+                }
+                v = rmg_df_cellrow(P,a,k,q,qc,rmg_dfv(x0,0.0f),rmg_dfv(u[q+dn],0.0f),rmg_dfv(u[q+ds],0.0f),
+                                   rmg_dfv(u[q+dw],0.0f),rmg_dfv(u[q+de],0.0f),rmg_dfv(xp,0.0f),rmg_dfv(xm,0.0f),
+                                   cp,cn,cs,cw,ce,ct,cb,lp,ln,ls,lw,le,lt,lb,C,mc,mcl,ml,mll);
+            }
+            y[q] = v;
+            if(P.mode==0)
+            s1 = rmg_df_acc(s1,v.h,h[q]);
+            else
+            {
+                s1 = rmg_df_acc(s1,v.h,v.h);
+                s2 = rmg_df_acc(s2,v.h,s[q].h);
+            }
+            xm = x0;
+            x0 = xp;
+        }
+    }
+    part[t] = s1;
+    part[P.g+int(t)] = s2;
+}
+
+//  s = r - alpha v in place of r, its single-precision copy s1; partial sum of (s,s)
+inline void rmg_df_supd(const rmg_dfp P, unsigned t,
+                        device rmg_df *r, const device rmg_df *v, device float *s1,
+                        device rmg_df *part)
+{
+    const rmg_df al = rmg_dfv(P.ah,P.al);
+    rmg_df a1 = rmg_dfv(0.0f,0.0f);
+    for(int q=int(t); q<P.n; q+=P.g)
+    {
+        const rmg_df sq = rmg_df_sub(r[q],rmg_df_mul(al,v[q]));
+        r[q] = sq;
+        s1[q] = sq.h;
+        a1 = rmg_df_acc(a1,sq.h,sq.h);
+    }
+    part[t] = a1;
+    part[P.g+int(t)] = rmg_dfv(0.0f,0.0f);
+}
+
+//  mode 1: x += alpha y + omega z, r = s - omega t (s in r), partial sums of
+//  (r,r) and (h,r); mode 0: x += alpha y only
+inline void rmg_df_xr(const rmg_dfp P, unsigned t,
+                      device rmg_df *x, const device float *y, const device float *z,
+                      device rmg_df *r, const device rmg_df *tv, const device float *h,
+                      device rmg_df *part)
+{
+    const rmg_df al = rmg_dfv(P.ah,P.al), om = rmg_dfv(P.bh,P.bl);
+    rmg_df a1 = rmg_dfv(0.0f,0.0f), a2 = rmg_dfv(0.0f,0.0f);
+    for(int q=int(t); q<P.n; q+=P.g)
+    {
+        rmg_df xq = rmg_df_add(x[q],rmg_df_mulf(al,y[q]));
+        if(P.mode!=0)
+        {
+            xq = rmg_df_add(xq,rmg_df_mulf(om,z[q]));
+            const rmg_df rq = rmg_df_sub(r[q],rmg_df_mul(om,tv[q]));
+            r[q] = rq;
+            a1 = rmg_df_acc(a1,rq.h,rq.h);
+            a2 = rmg_df_acc(a2,h[q],rq.h);
+        }
+        x[q] = xq;
+    }
+    part[t] = a1;
+    part[P.g+int(t)] = a2;
+}
+
+//  p = r + beta (p - omega v), single precision from the leading parts
+//  (beta in ah, omega in bh)
+inline void rmg_df_p(const rmg_dfp P, unsigned t,
+                     device float *p, const device rmg_df *r, const device rmg_df *v)
+{
+    for(int q=int(t); q<P.n; q+=P.g)
+    p[q] = r[q].h + P.ah*(p[q] - P.bh*v[q].h);
 }
 
 //  ------------------------------------------------------------ the tail

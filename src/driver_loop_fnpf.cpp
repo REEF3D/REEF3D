@@ -176,6 +176,11 @@ void driver::loop_fnpf()
         }
     
         }
+    
+    // the split of this step (collective: every rank has the same count)
+    if(p->count%p->P12==0)
+    fnpf_prof::step_line(p,pgc);
+    
     p->gctime=0.0;
     p->xtime=0.0;
 	p->reinitime=0.0;

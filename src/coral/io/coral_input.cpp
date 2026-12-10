@@ -869,8 +869,35 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     {
         const bool typed = it.has("type");
         mooring_props p = read_props(it, typed ? line_type(it, it.word("type")) : mooring_props(), !typed);
-        p.L = it.need("L");
+        // with a pretension the length is solved (L: its start value, default the estimate of pretension_length)
+        p.L = it.has("pretension") ? it.get("L", 0.0) : it.need("L");
         return p;
+    };
+    // pretension <T> [pretension_end a|b]: the tension of the end segment at that end (default: the end on a body,
+    // b if both or neither are) in the static equilibrium at the start positions; returns the end (-1: none)
+    auto pretension_end = [&](const item &it, const mooring_end &ea, const mooring_end &eb)
+    {
+        if(!it.has("pretension"))
+            return -1;
+        if(!(it.need("pretension") > 0.0)) it.fail("pretension must be > 0");
+        if(sections_of(it).size() > 1) it.fail("pretension: a line of one section");
+        if(it.has("pretension_end"))
+        {
+            const std::string e = it.word("pretension_end");
+            if(e=="a") return 0;
+            if(e=="b") return 1;
+            it.fail("pretension_end must be a or b");
+        }
+        const bool ba = ea.point < 0 && ea.body >= 0, bb = eb.point < 0 && eb.body >= 0;
+        return (ba && !bb) ? 0 : 1;
+    };
+    // the start value of the length of a line with a pretension (L <= 0: the estimate)
+    auto pretension_length = [&](const item &it, mooring_props &p, const Vec3 &pa, const Vec3 &pb, int e, double zbed)
+    {
+        if(e < 0 || p.L > 0.0)
+            return;
+        p.L = mooring_pretension_length(pa, pb, p, it.need("pretension"), e, zbed, m.gravity.norm());
+        if(!(p.L > 0.0)) it.fail("pretension: no start length");
     };
     // an end 'a <body> <x y z>' or 'a <point>' (point: index in the group's points, else -1)
     auto line_end = [&](const item &it, const char *key, const std::map<std::string, int> &pidx)
@@ -1006,6 +1033,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             const std::vector<line_section> sec = sections_of(it);
             if(sec.size() > 1)
             {
+                if(it.has("pretension")) it.fail("pretension: a line of one section");
                 // junction points between the sections (no mass, volume or drag of their own), the sections
                 // as lines '<name>.1' .. '<name>.n', the junctions '<name>.p1' ..
                 auto pos = [&](const mooring_end &e) {return e.point >= 0 ? sys->point_position(e.point) : e.p;};
@@ -1043,8 +1071,17 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             else
             {
-                const int q = sys->add_line(m, it.word(1), ea, eb, sec.size()==1 ? sec[0].p : line_props(it),
-                                            sec.size()==1 ? sec[0].nseg : (int)it.get("nseg", 20), zbed);
+                mooring_props p = sec.size()==1 ? sec[0].p : line_props(it);
+                const int pe = pretension_end(it, ea, eb);
+                auto pos = [&](const mooring_end &e) {return e.point >= 0 ? sys->point_position(e.point) : e.p;};
+                pretension_length(it, p, pos(ea), pos(eb), pe, zbed);
+                const int q = sys->add_line(m, it.word(1), ea, eb, p, sec.size()==1 ? sec[0].nseg : (int)it.get("nseg", 20), zbed);
+                if(pe >= 0)
+                {
+                    if(it.has("no_static")) it.fail("pretension needs the static start (no no_static)");
+                    sys->set_pretension(q, it.need("pretension"), pe);
+                    sys->set_messages(msg_out);
+                }
                 if(it.has("seabed")) sys->set_line_flat(q);
                 clamps(it, *sys, q, q);
                 line_outputs(it, *sys, q, q);
@@ -1315,8 +1352,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             fluid_excitation_settings fes;
             if(fluid_exc)
             {
-                if(s.drift || s.sum_frequency || s.drift_damping)
-                    it.fail("excitation fluid: the drift forces (slow_drift, sum_frequency, drift_damping) need CORAL's own waves; not with excitation fluid");
+                if(s.sum_frequency || s.drift_damping || (s.drift && s.drift != 2))
+                    it.fail("excitation fluid: of the drift forces only slow_drift newman (from the sampled waves); slow_drift mean, qtf, "
+                            "qtf_mean, sum_frequency and drift_damping need CORAL's own wave components");
                 if(!fluid_kin && !waves) it.fail("excitation fluid needs fluid_kinematics (the resolved fluid) or waves");
                 if(it.has("heading")) {fes.harmonics = 0; fes.heading = it.need("heading")*M_PI/180.0;}
                 if(it.has("harmonics"))
@@ -1331,6 +1369,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 fes.dt = it.get("kernel_dt", fes.dt);
                 fes.tol = it.get("kernel_tol", fes.tol);
                 fes.w_max = it.get("kernel_wmax", 0.0);
+                fes.drift_tau = it.get("drift_tau", 0.0);
+                if(fes.drift_tau < 0.0) it.fail("drift_tau >= 0");
             }
             hydro_load &hl = static_cast<hydro_load&>(m.add_load(std::make_unique<hydro_load>(m, db, map, waves, s, name)));
             if(fluid_exc)
@@ -1775,15 +1815,34 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             eb.body = body_of(it, it.word(ib+1)); eb.p = it.vec(ib+2);
             const std::vector<line_section> sec = sections_of(it);
             if(sec.size() > 1) it.fail("a quasi-static line has one section (several: a dynamic line)");
-            const mooring_props p = sec.size()==1 ? sec[0].p : line_props(it);
+            mooring_props p = sec.size()==1 ? sec[0].p : line_props(it);
             // the seabed: at the ground end (the lower of two), none between two bodies (shared lines)
             const double zbed = it.has("no_seabed") ? -1.0e30 : it.get("seabed", default_seabed(ea, eb));
+            // pretension: the start value of the length (the quasi-static line: its length, of the elastic catenary)
+            const int pe = pretension_end(it, ea, eb);
+            if(type=="quasi_static" && pe >= 0) p.L = 0.0;
+            pretension_length(it, p, ea.p, eb.p, pe, zbed);
             if(type=="quasi_static")
+            {
+                if(pe >= 0)
+                {
+                    const std::streamsize pr = msg_out->precision(10);
+                    (*msg_out)<<"CORAL: mooring line "<<name<<": pretension "<<it.need("pretension")<<" N at end "<<(pe==0 ? "a" : "b")
+                              <<", unstretched length "<<p.L<<" m (elastic catenary)"<<std::endl;
+                    msg_out->precision(pr);
+                }
                 m.add_load(std::make_unique<mooring_qs>(m, ea, eb, p, name, zbed));
+            }
             else if(type=="dynamic")
             {
                 auto l = std::make_unique<mooring_line>(m, ea, eb, p, sec.size()==1 ? sec[0].nseg : (int)it.get("nseg", 20), kin, it.vec("current", Vec3::Zero()),
                                                         zbed, it.get("dt_line", 0.0), name);
+                if(pe >= 0)
+                {
+                    if(it.has("no_static")) it.fail("pretension needs the static start (no no_static)");
+                    l->set_pretension(0, it.need("pretension"), pe);
+                    l->set_messages(msg_out);
+                }
                 l->set_exact_kinematics(it.has("exact_kinematics"));
                 l->set_static_start(!it.has("no_static"));
                 current_profile(it, *l);

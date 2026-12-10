@@ -65,7 +65,7 @@ Architect: Hans Bihs
 //        [damping <mode> <value>] [drag <mode> <value>] [volume <i> <V>] [ref <i> <x y z>]
 //        (modes 1..6N of the database; damping linear, drag quadratic, diagonal entries)
 //        [excitation fluid [harmonics <1|2> | heading <deg>] [lag <s>] [sample_depth <z>] [stencil <d>]
-//          [kernel_dt <s>] [kernel_tol <x>] [kernel_wmax <w>]]
+//          [kernel_dt <s>] [kernel_tol <x>] [kernel_wmax <w>] [drift_tau <s>]]
 //        excitation fluid: the excitation from the waves at the bodies: the sampled fluid (fluid_kinematics), or CORAL's
 //          waves at points, one-way (coral/hydro/coral_fluid_excitation.h): the elevation, the horizontal velocity at
 //          sample_depth (-1 m) and its gradients (stencil +-d, 1 m) at each body's reference point drive X expanded in
@@ -73,8 +73,11 @@ Architect: Hans Bihs
 //          elevation alone with X at that heading); kernels every kernel_dt (0.05 s), not causal (tau_c, where their
 //          tail is below kernel_tol, 0.01), tapered to zero up to kernel_wmax (the database's highest frequency): the
 //          force follows the waves by lag (tau_c + kernel_dt; several hydro lines without lag: all the largest of
-//          theirs, so that all bodies move with the waves of the same time); not with slow_drift, sum_frequency or
-//          drift_damping;
+//          theirs, so that all bodies move with the waves of the same time); slow_drift newman: the slowly varying drift
+//          from the same channels (Newman's approximation with the database's D(w, beta), no sum-frequency part; the
+//          drift kernels count in the lag; drift_tau cuts them at |tau| <= s, D smoothed over about 2 pi/s in w: a D with
+//          narrow resonance peaks otherwise lengthens the lag); not with slow_drift mean|qtf|qtf_mean, sum_frequency or
+//          drift_damping (they need CORAL's wave components);
 //          channel <name>_<body>_eta (the elevation at t - lag)
 //        file and wamit: [at <x y z>] [rotz <deg>] places the database (its frame turned by rotz about z, then moved by
 //          at, z = 0): one hull's database for many bodies (boats in their berths); reference points moved, A, B, C and
@@ -209,7 +212,15 @@ Architect: Hans Bihs
 //        [viv_tau <t>] (over those of the type)
 //        [nseg <n>] [seabed <z> | no_seabed] [dt_line <dt>] [settle <T>] [current <ux uy uz>] [exact_kinematics]
 //        [no_static] [break_time <t>] [break_tension <T>] [break_end <a|b>] [EI <EI>] [clamp_a [<dx dy dz>]] [clamp_b [...]]
-//        [EA_curve <file>] [current_profile <file>] [outputs <p|t|pt>]
+//        [EA_curve <file>] [current_profile <file>] [outputs <p|t|pt>] [pretension <T> [pretension_end <a|b>]]
+//        (pretension: the unstretched length L is solved so that the line carries the tension T at its end
+//        (pretension_end; default the end on a body, b if both ends or neither are on one) in the static
+//        equilibrium at the start positions of its ends, in the water at rest; L is then optional, the start value
+//        (default: the elastic catenary with T at that end, or the straight elastic line for a vertical one); the
+//        dynamic line solves its discretized static equilibrium (the lengths of all such lines of a mooring system
+//        together, before the static start; needs the static start), the quasi-static line the elastic catenary;
+//        the solved length is printed. A line of one section; T above the weight of the line hanging from that end
+//        onto its seabed; MoorDyn has no pretension: there the length is set by hand)
 //        (current_profile: a file of 'z ux uy uz' per line, z increasing, linear in z, the end values outside, added to
 //        'current' (MoorDyn's steady current profile); the lines of a mooring system take that of its first line;
 //        outputs: channels of the dynamic line at its nodes, p the node positions <name>_n<i>_x .. _z (i = 0 .. nseg,
