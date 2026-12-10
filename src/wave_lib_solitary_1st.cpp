@@ -61,6 +61,12 @@ double wave_lib_solitary_1st::wave_v(lexer *p, double x, double y, double z)
     return singamma*vel;
 }
 
+// B 137: a train of solitary waves, one every B 137 seconds (the wave time of each wave starts again at zero)
+static double soltime(lexer *p)
+{
+    return p->B137>0.0 ? fmod(p->wavetime, p->B137) : p->wavetime;
+}
+
 double wave_lib_solitary_1st::wave_horzvel(lexer *p, double x, double y, double z)
 {
     double vel,eta;
@@ -79,7 +85,7 @@ double wave_lib_solitary_1st::wave_w(lexer *p, double x, double y, double z)
 
 	eta = wave_eta(p,x,y);
 	
-	teta = -(wC*(p->wavetime) - (x - X0));
+	teta = -(wC*(soltime(p)) - (x - X0));
 	
 	vel = wC * sqrt((3.0*wH)/wdt)*((wdt+z)/wdt)*(eta/wdt) * tanh(sqrt(0.75*(wH/pow(wdt,3.0)))*teta)
 		* (1.0 + (wH/(2.0*wdt))*(1.0 - 7.0*(eta/wdt) - pow((wdt+z)/wdt,2.0)*(1.0-(3.0*eta)/wH)));
@@ -91,7 +97,7 @@ double wave_lib_solitary_1st::wave_eta(lexer *p, double x, double y)
 {
     double eta;
 	
-	teta = -(wC*(p->wavetime) - (x - X0));
+	teta = -(wC*(soltime(p)) - (x - X0));
 	
 	eta =  wH/pow(cosh(sqrt(0.75*wH/pow(wdt,3.0)) * teta),2.0);
 	

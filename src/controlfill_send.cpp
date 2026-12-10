@@ -1387,6 +1387,8 @@ void control::ctrlsend()
     dd++;
     ictrl[ii] = B136;
     ii++;
+    dctrl[dd] = B137;
+    dd++;
     ictrl[ii] = B138;
     ii++;
     ictrl[ii] = B138_1;

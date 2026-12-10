@@ -637,6 +637,7 @@ void control::ini_default()
     B134=-1.0;      // double shape parameter for spreading function
     B135=10.0;       // double peak value
     B136=1;         // int double summation method frequency vector
+    B137=0.0;       // double solitary waves (B 92 9, 10): a train of solitary waves, one every B 137 seconds of wave time; 0: a single wave
     B138=0;         // int seed number multidir waves
     B138_1=B138_2=0;  // int seeds (B 138)
     B139=0;         // int seed number wave spectrum

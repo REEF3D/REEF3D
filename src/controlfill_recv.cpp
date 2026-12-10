@@ -1383,6 +1383,8 @@ void control::ctrlrecv()
     dd++;
     B136 = ictrl[ii];
     ii++;
+    B137 = dctrl[dd];
+    dd++;
     B138 = ictrl[ii];
     ii++;
     B138_1 = ictrl[ii];
