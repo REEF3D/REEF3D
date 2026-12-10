@@ -53,7 +53,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
 
     hybrid_ratio = p->E12;
     Ca = p->E17;
-    hs_factor = std::max(p->E18,0.1);
+    hs_factor = p->E18>0.0 ? std::max(p->E18,0.1) : -1.0;   // E 18 -1: set by the flow solver at start
     travel = std::max(p->E20,0.01);
     flight = std::max(p->E37,0.0);
     fluidacc = p->E22;
@@ -432,6 +432,12 @@ void dem_f::contact_loads()
 
 void dem_f::ini(lexer *p, ghostcell *pgc)
 {
+    // E 18 -1: Heaviside half width of the resolved forcing. CFD 0.75 cells: resolved settling at
+    // d/dx 4.8 within 2 % of experiment at Re 4, 1.5 cells is 16 % slow (docs/DEM.md). NHFLOW keeps 1.5
+    // (floating bodies on sigma layers, not re-validated)
+    if(hs_factor<0.0)
+    hs_factor = solver==6 ? 0.75 : 1.5;
+
     // grid length scale: CFD mean cell size; NHFLOW horizontal cell size only
     if(solver==6)
     dxs = p->DXM;

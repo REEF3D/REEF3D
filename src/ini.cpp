@@ -1264,7 +1264,7 @@ void control::ini_default()
     E15=0.1;            // double print interval [s] for VTP and state file, 0 off
     E16=1;              // int min DEM substeps per fluid time step
     E17=0.5;            // double added mass coefficient (unresolved)
-    E18=1.5;            // double resolved: Heaviside half width in cells
+    E18=-1.0;           // double resolved: Heaviside half width in cells; -1 default: 0.75 in CFD, 1.5 in NHFLOW
     E19=0.2;            // double penetration stabilisation factor
     E20=0.25;           // double max particle travel per DEM step, fraction of the smallest bounding radius
     E21=6;              // int contact manifold reduction: max points per pair and normal cluster, 0 off
