@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_tracer_SI.h"
@@ -224,7 +224,8 @@ void nhflow_tracer_SI::initial(lexer *p, fdm_nhf *d)
         }
 
         // A 611 / A 612: a function of z, linear between the points (sorted by z), constant beyond them; at the
-        // layer centres bed + sigma WL
+        // layer centres bed + sigma WL. A 614: the profile displaced vertically by eta_i(x) (the x of the cell centre,
+        // physical on curvilinear grids): the value at z is the profile's at z - eta_i(x)
         const int np = n==0 ? p->A611 : p->A612;
 
         if(np>0)
@@ -238,7 +239,7 @@ void nhflow_tracer_SI::initial(lexer *p, fdm_nhf *d)
             for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
             for(int kk=0; kk<K; ++kk)
             {
-                const double z = d->bed(ii,jj) + p->ZP[kk+mg]*d->WL(ii,jj);
+                const double z = d->bed(ii,jj) + p->ZP[kk+mg]*d->WL(ii,jj) - displacement(p,ii,jj);
                 double v = pt[0].second;
 
                 if(z>=pt[np-1].first)
@@ -265,6 +266,22 @@ void nhflow_tracer_SI::initial(lexer *p, fdm_nhf *d)
     trini(ii,jj) = 1.0;
 
     ini = true;
+}
+
+// A 614 m a l x0: the vertical displacement of the A 611/A 612 profiles at column (ii,jj); 1 a cos(pi (x - x0)/l), 2 a/2
+// (1 - tanh((x - x0)/l))
+double nhflow_tracer_SI::displacement(lexer *p, int ii, int jj) const
+{
+    if(p->A614==0)
+    return 0.0;
+
+    const int mg = increment::marge;
+    const double x = p->geo_curv==1 ? p->XC2D[sidx(p,ii,jj)] : p->XP[ii+mg];
+
+    if(p->A614==1)
+    return p->A614_a*cos(M_PI*(x - p->A614_x0)/p->A614_l);
+
+    return 0.5*p->A614_a*(1.0 - tanh((x - p->A614_x0)/p->A614_l));
 }
 
 // boundary value of tracer mm at an inflow face: discharge boundaries (rivers) A 606; water level and

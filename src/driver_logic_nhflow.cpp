@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_curv.h"
@@ -142,6 +142,14 @@ void driver::logic_nhflow()
     {
         if(p->mpirank==0)
         cout<<"!!! NHFLOW density (A 620) needs the tracers (A 600 1/2) !!!"<<endl;
+        exit(1);
+    }
+
+    // displaced initial profiles (A 614): need A 611 or A 612
+    if(p->A614!=0 && (p->A614<0 || p->A614>2 || p->A614_l<=0.0 || (p->A611==0 && p->A612==0)))
+    {
+        if(p->mpirank==0)
+        cout<<"!!! NHFLOW A 614 m a l x0: m 1 (cosine) or 2 (step), l > 0, with the profiles A 611 or A 612 !!!"<<endl;
         exit(1);
     }
 

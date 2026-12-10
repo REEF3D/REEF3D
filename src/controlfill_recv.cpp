@@ -616,6 +616,8 @@ void control::ctrlrecv()
     ii++;
     A613 = ictrl[ii];
     ii++;
+    A614 = ictrl[ii];
+    ii++;
     A623 = ictrl[ii];
     ii++;
     A549 = ictrl[ii];
@@ -649,6 +651,12 @@ void control::ctrlrecv()
     A621_alpha = dctrl[dd];
     dd++;
     A621_beta = dctrl[dd];
+    dd++;
+    A614_a = dctrl[dd];
+    dd++;
+    A614_l = dctrl[dd];
+    dd++;
+    A614_x0 = dctrl[dd];
     dd++;
     A601_s = dctrl[dd];
     dd++;

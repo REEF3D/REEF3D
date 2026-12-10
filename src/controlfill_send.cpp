@@ -620,6 +620,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = A613;
     ii++;
+    ictrl[ii] = A614;
+    ii++;
     ictrl[ii] = A623;
     ii++;
     ictrl[ii] = A549;
@@ -653,6 +655,12 @@ void control::ctrlsend()
     dctrl[dd] = A621_alpha;
     dd++;
     dctrl[dd] = A621_beta;
+    dd++;
+    dctrl[dd] = A614_a;
+    dd++;
+    dctrl[dd] = A614_l;
+    dd++;
+    dctrl[dd] = A614_x0;
     dd++;
     dctrl[dd] = A601_s;
     dd++;
