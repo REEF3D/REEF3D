@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include<iostream>
 #include<iomanip>
 #include<cstdio>
+#include<vector>
 
 namespace fnpf_prof
 {
@@ -200,6 +201,16 @@ namespace fnpf_prof
         rows(t,tstep,v);
         reduce(p,pgc,v,avg,mx);
         
+        // at the end of the run every rank's rows to rank 0, for the table by rank below (where a rank
+        // works longer than the others, the others wait at the next collective: the mean hides it)
+        std::vector<double> all;
+        if(final)
+        {
+            if(p->mpirank==0)
+            all.resize(size_t(NA)*size_t(p->mpi_size));
+            MPI_Gather(v,NA,MPI_DOUBLE,p->mpirank==0 ? all.data() : nullptr,NA,MPI_DOUBLE,0,pgc->mpi_comm);
+        }
+        
         if(p->mpirank!=0)
         return;
         
@@ -242,6 +253,33 @@ namespace fnpf_prof
         row("rest of the step",avg[N+NN+1],mx[N+NN+1],0);
         row("step",avg_step,mx[N+NN+2],0);
         std::cout<<std::endl;
+        
+        // by rank [ms/step]: the parts outside the Laplace scope, the CPU parts of the Laplace solve and the
+        // waiting in it (barriers: the ranks' wait for the device and for each other)
+        if(final && !all.empty())
+        {
+            struct col {const char *name; int k;};
+            const col cols[] =
+            {
+                {"wavegen",wavegen}, {"fsfbc",fsfbc}, {"fsfdisc",fsfdisc}, {"bc_sig",bc3d}, {"Fi_halo",gc3d},
+                {"fsfwvel",fsfwvel}, {"velcalc",velcalc}, {"relax",relax}, {"damping",damping}, {"wetdry",wetdry},
+                {"breaking",breaking}, {"gcsl",gc2d}, {"assembly",N+n_assembly}, {"fill",N+n_fill},
+                {"coarsen",N+n_coarsen}, {"transfer",N+n_dtrans}, {"barriers",N+n_dbar}, {"dev_wait",N+n_dwait},
+                {"RK_rest",N+NN}, {"step",N+NN+2}
+            };
+            std::cout<<"FNPF step profile by rank [ms/step]"<<std::endl<<"rank";
+            for(const col &c : cols)
+            std::cout<<std::setw(9)<<c.name;
+            std::cout<<std::endl;
+            for(int r=0; r<p->mpi_size; ++r)
+            {
+                std::cout<<std::setw(4)<<r;
+                for(const col &c : cols)
+                std::cout<<std::fixed<<std::setprecision(1)<<std::setw(9)<<1000.0*all[size_t(r)*NA+c.k]/ns;
+                std::cout<<std::endl;
+            }
+            std::cout<<std::endl;
+        }
         
         std::cout.precision(pr);
         std::cout.flags(fl);
