@@ -258,6 +258,19 @@ private:
     double liftcoef;
     dem_vec upvec;
 
+    // unresolved particles (CFD, E 36): the particle's own disturbance removed from the fluid velocity
+    // sampled at the centroid
+    dem_vec undisturbed(int, const dem_vec&);
+    bool selfcorrected(const dem_body&) const;
+    dem_vec quasi_reaction(const dem_body&) const;
+    const dem_vec& ufluid(int n) const {return selfcorrected(core.bodies[n]) ? core.bodies[n].cpl.uund : core.bodies[n].cpl.ufl;}
+    dem_vec self_convective(int, const dem_vec&);
+    double selfwidth(int);              // of a shape
+    static double oseen_factor(double);
+    void self_tables();
+    int selfcorr;
+    vector<vector<double>> selftab;     // per shape: Re_s I_h and Re_s J_h at log-spaced Re_s (self_tables)
+
     // parameters
     double hybrid_ratio, Ca, hs_factor, travel, kernel_cells, void_factor;
     int fluidacc;

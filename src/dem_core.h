@@ -201,6 +201,10 @@ struct dem_cpl
     // fluid acceleration (E 22): (u - v).grad u at the centroid, the part of Du/Dt that the change of the
     // fluid velocity along the particle path does not contain
     dem_vec aconv = dem_vec::Zero();
+    // CFD unresolved (E 36): the fluid velocity at the particle without its own disturbance, made from
+    // ufl (the sampled velocity) at the start of each fluid step, used by the drag and the lift of that
+    // step (not sent with the particle: set again before it is used)
+    dem_vec uund = dem_vec::Zero();
 };
 
 struct dem_body

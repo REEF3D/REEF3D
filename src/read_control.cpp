@@ -2150,6 +2150,9 @@ void control::read_control(lexer* p)
                 case 35: control>>E35;
                          clear(c,numint);
                          break;
+                case 36: control>>E36;
+                         clear(c,numint);
+                         break;
                 }
                 break;
 
