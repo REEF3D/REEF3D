@@ -44,7 +44,7 @@ long reefmg_device::plan_levels(const std::vector<rmg_level_desc> &lv,int px,int
     long o=0;
     for(size_t l=0;l<lv.size();++l)
     {
-        lay.push_back(rmg_layout(lv[l].nx,lv[l].ny,lv[l].nz,h16,l==0 && lv[l].kry!=0));
+        lay.push_back(rmg_layout(lv[l].nx,lv[l].ny,lv[l].nz,h16,l==0 && lv[l].kry!=0,l==0 && lv[l].mf!=0));
         if(l>0)
         {
             lbase[l]=o;
@@ -374,6 +374,16 @@ namespace
         void k_smooth(int l,int colour,int zero) override
         {
             const rmg_kern::rmg_lp P=lp(l);
+            if(l==0 && desc[0].mf)
+            {
+                for(int i=0;i<P.nx;++i)
+                for(int m=0;m<P.hh;++m)
+                rmg_kern::rmg_smooth_mf(P,colour,m,i,zero,F(l,RMG_F),F(l,RMG_U),H(l,RMG_HN),H(l,RMG_HS),
+                                        H(l,RMG_HW),H(l,RMG_HE),H(l,RMG_HB),H(l,RMG_HC),F(l,RMG_TI),A(l),
+                                        F(l,RMG_N),F(l,RMG_S),F(l,RMG_W),F(l,RMG_E),F(l,RMG_B),F(l,RMG_TC),
+                                        F(l,RMG_MC),F(l,RMG_ML));
+                return;
+            }
             for(int i=0;i<P.nx;++i)
             for(int m=0;m<P.hh;++m)
             if(h16)
@@ -399,6 +409,11 @@ namespace
             for(int k=0;k<T.nz;++k)
             for(int r=0;r<2*T.cnx;++r)
             for(int m=0;m<T.chh;++m)
+            if(l==0 && desc[0].mf)
+            rmg_kern::rmg_restrict_residual_mf(T,P,m,r,k,F(l,RMG_F),F(l,RMG_U),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
+                                               F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),F(l+1,RMG_F),F(l+1,RMG_U),
+                                               F(l,RMG_MC),F(l,RMG_ML));
+            else
             rmg_kern::rmg_restrict_residual(T,P,m,r,k,F(l,RMG_F),F(l,RMG_U),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
                                             F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),F(l+1,RMG_F),F(l+1,RMG_U));
         }
@@ -454,6 +469,10 @@ namespace
             for(int k=0;k<P.nz;++k)
             for(int r=0;r<2*P.nx;++r)
             for(int m=0;m<P.hh;++m)
+            if(l==0 && desc[0].mf)
+            rmg_kern::rmg_apply_mf(P,m,r,k,mode,ff,F(l,u),F(l,y),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
+                                   F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),F(l,RMG_MC),F(l,RMG_ML));
+            else
             rmg_kern::rmg_apply(P,m,r,k,mode,ff,F(l,u),F(l,y),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
                                 F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B));
         }

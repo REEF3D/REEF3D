@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include "matrix_diag.h"
 #include "solver_print.h"
 #include "fnpf_prof.h"
+#include "reefmg_device.h"
 #include "matrix_diag_hash.h"
 #ifdef REEF3D_USE_HYPRE
 #include "hypre_struct.h"
@@ -125,6 +126,12 @@ reefmg::reefmg(lexer *p, ghostcell *pgc, int solve_input, int precon_input)
     //  N 21: the device smoother's coefficients in half precision (16, the
     //  default) or single (32)
     mg.set_device_precision(p->N21);
+
+    //  N 27 (FNPF) with the device: level 0 carries the regular columns' data
+    //  (matrix_diag::fnpf_columns) and the device smooths them and forms their
+    //  residuals from it, without their stored rows (rmg_smooth_mf)
+    static_assert(matrix_diag::fnpf_columns::NC==RMG_MCN,"fnpf_columns and RMG_MC differ");
+    mg.set_device_columns(p->N27>=1 && p->A10==3 && reefmg_device_key(p)>0);
 
 
     //  In fp32 mode reefmg stores no double coefficients; BiCGStab takes the
@@ -670,6 +677,10 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
     //  N 27: the regular columns of the 7-point operator without their stored rows (matrix_diag.h)
     mfuse = M.mf.on && fp32 && !mixed && M.mf.nz==nzl && M.mf.ny==L.ny
          && M.mf.col.size()==size_t(L.nx)*size_t(L.ny)*matrix_diag::fnpf_columns::NC;
+
+    //  N 27 on the device: the columns go with the next upload (reefmg_core::device_upload)
+    if(mfuse && mg.device_columns())
+    mg.set_fine_columns(M.mf.col.data(),M.mf.reg.data(),M.mf.lay.data());
 
     //  First call: zero everything once (this also leaves the halo of the
     //  coefficients, f and act at zero for good - nothing else writes it) and

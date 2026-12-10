@@ -322,6 +322,15 @@ public:
     //  bytes of coefficients per cell; the coarse operators, the residual
     //  and everything else stay in single precision.
     void set_device_precision(int bits){devprec=bits;}
+    //  N 27 (FNPF) on the device: level 0 holds per-column data (RMG_MC, RMG_ML) and the
+    //  regular columns are smoothed and their residuals formed from it (rmg_smooth_mf);
+    //  must be called before setup().  set_fine_columns(): the columns of the next
+    //  device_upload - RMG_MCN values per local column (i*ny + j, the order of
+    //  matrix_diag::fnpf_columns), reg 1 for a regular column, lay the four per-layer
+    //  arrays of nz; read once, nullptr: no regular column in this solve.
+    void set_device_columns(bool on){devmf=on;}
+    void set_fine_columns(const double *col,const char *reg,const double *lay){mfcol=col; mfreg=reg; mflay=lay;}
+    bool device_columns() const {return devmf && devmode;}
     bool on_device() const {return devmode;}
     const std::string& device_status() const {return devmsg;}
 
@@ -409,6 +418,10 @@ private:
     int devnlev;             // levels of the device hierarchy
     int devcycles,devsweeps; // see set_device_cycle()
     int devprec;             // see set_device_precision()
+    bool devmf;              // see set_device_columns()
+    const double *mfcol=nullptr;   // set_fine_columns(), for the next device_upload
+    const char *mfreg=nullptr;
+    const double *mflay=nullptr;
     bool devhalf() const {return devprec!=32;}
     std::vector<double> kd;  // device_vcycle0
     double pctime;           // see precondition_time()

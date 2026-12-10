@@ -63,7 +63,12 @@ namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail;}
 enum rmg_array {RMG_P=0, RMG_N, RMG_S, RMG_W, RMG_E, RMG_T, RMG_B, RMG_TC, RMG_TI,
                 RMG_U, RMG_F, RMG_R, RMG_ACT, RMG_HX, RMG_HY,
                 RMG_HN, RMG_HS, RMG_HW, RMG_HE, RMG_HB, RMG_HC,
-                RMG_KR, RMG_KP, RMG_KV, RMG_KY, RMG_KZ, RMG_KT, RMG_KD, RMG_NARRAY};
+                RMG_KR, RMG_KP, RMG_KV, RMG_KY, RMG_KZ, RMG_KT, RMG_KD, RMG_MC, RMG_ML, RMG_NARRAY};
+
+//  RMG_MC, RMG_ML: level 0 without its stored rows (N 27, FNPF): RMG_MCN planes of one
+//  layer of per-column data, and the per-layer factors (4 nz floats), see rmg_mf_row in
+//  reefmg_device_kernels.h
+const int RMG_MCN=16;
 
 //  work items of a dot product, each summing every RMG_DOTG-th entry
 const int RMG_DOTG=16384;
@@ -84,7 +89,7 @@ struct rmg_layout
     int hh,si;   // entries per colour of a row, row length (see reefmg_device_kernels.h)
     long sk;     // plane
 
-    rmg_layout(int nx,int ny,int nz,bool h16,bool kry=false)
+    rmg_layout(int nx,int ny,int nz,bool h16,bool kry=false,bool mf=false)
     {
         hh=(ny+3)/2;
         si=2*hh;
@@ -103,6 +108,8 @@ struct rmg_layout
             if(a>=RMG_HN && a<=RMG_HC) n=h16? N*2 : 0;
             if(a>=RMG_KR && a<=RMG_KT) n=kry? N*4 : 0;
             if(a==RMG_KD) n=kry? 2L*RMG_DOTG*4 : 0;
+            if(a==RMG_MC) n=mf? (long)RMG_MCN*sk*4 : 0;
+            if(a==RMG_ML) n=mf? 4L*nz*4 : 0;
             o+=(n+255)/256*256;
         }
         bytes=o;
@@ -114,6 +121,7 @@ struct rmg_level_desc
     int nx,ny,nz;   // extent
     int rx,ry;      // coarsening ratio from the level above (1 or 2), ignored for level 0
     int kry;        // level 0: the vectors of the Krylov solve (krylov()), 0 or 1
+    int mf=0;       // level 0: the per-column data of N 27 (RMG_MC, RMG_ML), 0 or 1
 };
 
 class reefmg_device

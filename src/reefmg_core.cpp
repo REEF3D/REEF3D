@@ -144,6 +144,7 @@ reefmg_core::reefmg_core()
     devgx=devgy=devox=devoy=devnlev=0;
     devcycles=devsweeps=0;
     devprec=0;
+    devmf=false;
     pctime=0.0;
     pccount=0;
     for(int m=0;m<4;++m) devt[m]=0.0;
@@ -1712,7 +1713,7 @@ long reefmg_core::memory_bytes() const
     s+=long(agg_send.capacity()+agg_recv.capacity())*sizeof(double);
     if(agg) s+=agg->memory_bytes();
     if(dev) s+=dev->memory_bytes();
-    if(devmode && myrank==0) s+=rmg_layout(devgx,devgy,lev[0].nz,devhalf(),devkry).bytes;   // the shared fine level
+    if(devmode && myrank==0) s+=rmg_layout(devgx,devgy,lev[0].nz,devhalf(),devkry,devmf).bytes;   // the shared fine level
     s+=long(kd.capacity())*sizeof(double);
     return s;
 }
@@ -2195,7 +2196,7 @@ int reefmg_core::device_levels() const
 
 float* reefmg_core::window_array(int a) const
 {
-    const rmg_layout lay(devgx,devgy,lev[0].nz,devhalf(),devkry);
+    const rmg_layout lay(devgx,devgy,lev[0].nz,devhalf(),devkry,devmf);
     return (float*)(dev0+lay.off[a]);
 }
 
@@ -2305,6 +2306,7 @@ void reefmg_core::device_setup(int maxlevel,int perx,int pery)
         Hx/=std::max(devgx,1); Hy/=std::max(devgy,1);
 
         rmg_level_desc d0={devgx,devgy,nz,1,1,devkry? 1 : 0};
+        d0.mf=devmf? 1 : 0;
         desc.push_back(d0);
         hxs.push_back(gx); hys.push_back(gy);
 
@@ -2368,7 +2370,7 @@ void reefmg_core::device_setup(int maxlevel,int perx,int pery)
 
     //  the shared fine level, page aligned on every rank: the mapping starts
     //  on a page boundary in every process, so one offset fits all
-    const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry);
+    const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry,devmf);
     const long page=page_size();
     {
         char *mine=0;
@@ -2479,7 +2481,7 @@ void reefmg_core::device_upload()
     const double t0=wtime();
     const sc_level &L=lev[0];
     const int nz=L.nz;
-    const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry);
+    const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry,devmf);
     const long si=lay.si, sk=lay.sk;
     int off[JB];
 
@@ -2510,6 +2512,40 @@ void reefmg_core::device_upload()
             for(int j=j0;j<j1;++j) gam[off[j-j0]]=(a[(long)j*nz]!=0);
         }
     }
+
+    //  N 27: the columns of set_fine_columns() into RMG_MC (plane c at c*sk, the place of layer 0);
+    //  a column that is not regular, or no columns this time: plane 4 (hxy) = 0, the stored rows
+    if(devmf)
+    {
+        float *mc=window_array(RMG_MC);
+        for(int i=0;i<L.nx;++i)
+        for(int j0=0;j0<L.ny;j0+=JB)
+        {
+            const int j1=std::min(L.ny,j0+JB);
+            row_offsets(devox+i,devoy,j0,j1,lay.hh,off);
+            const long qr=(devox+i+1)*si;
+            for(int j=j0;j<j1;++j)
+            {
+                const long qc=qr+off[j-j0];
+                const long ic=(long)i*L.ny+j;
+                if(mfcol && mfreg[ic])
+                {
+                    const double *cc=mfcol+ic*RMG_MCN;
+                    for(int c=0;c<RMG_MCN;++c) mc[c*sk+qc]=float(cc[c]);
+                }
+                else
+                mc[4*sk+qc]=0.0f;
+            }
+        }
+        if(myrank==0 && mfcol)
+        {
+            float *ml=window_array(RMG_ML);
+            for(int a=0;a<4*nz;++a) ml[a]=float(mflay[a]);
+        }
+        mfcol=nullptr;
+        mfreg=nullptr;
+        mflay=nullptr;
+    }
     const double t1=wtime();
 
     //  (the barrier) the active columns changed on a rank: the fine level's solution and the Krylov
@@ -2530,6 +2566,11 @@ void reefmg_core::device_upload()
         {
             for(int m=0;m<7;++m) std::memcpy(dev->arr(0,RMG_P+m),window_array(RMG_P+m),N*sizeof(float));
             std::memcpy(dev->arr(0,RMG_ACT),window_array(RMG_ACT),N);
+            if(devmf)
+            {
+                std::memcpy(dev->arr(0,RMG_MC),window_array(RMG_MC),(size_t)RMG_MCN*lay.sk*sizeof(float));
+                std::memcpy(dev->arr(0,RMG_ML),window_array(RMG_ML),4*(size_t)nz*sizeof(float));
+            }
         }
         if(clear)
         {
@@ -2567,7 +2608,7 @@ void reefmg_core::device_precondition(std::vector<double> &rhs,std::vector<doubl
     fine_activity();
     const sc_level &L=lev[0];
     const int nz=L.nz;
-    const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry);
+    const rmg_layout lay(devgx,devgy,nz,devhalf(),devkry,devmf);
     const long si=lay.si, sk=lay.sk;
     const long N=lay.sk*nz;
     int off[JB];

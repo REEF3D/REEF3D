@@ -38,6 +38,11 @@
 //   6. the key (reefmg_core::device_key): N 16 1, the default, is the Metal
 //      GPU only on an Apple Silicon Mac from the size limit of the default;
 //      N 16 5 creates the Metal device whatever the size
+//   7. N 27, level 0 without its stored rows (rmg_smooth_mf): an FNPF-like
+//      operator built from per-column data (matrix_diag::fnpf_columns), with
+//      side, dry-block and bed rows that are not regular; one V-cycle with the
+//      columns = without them to 1e-5, the same BiCGStab and device-Krylov
+//      iterations (+-1), the solutions to 1e-8; Metal = the reference device
 
 #include "reefmg_core.h"
 #include "reefmg_device.h"
@@ -69,6 +74,14 @@ struct config
     long tail=-2;        // REEFMG_DEVICE_TAIL: -2 not set (the default), -1 no tail, else columns
     int hostcycles=0;    // >0: instead of a solve, that many vcycle(0) calls from u = 0, as the
                          // REEFAMR level-0 multigrids and reefmg2D drive it
+    const struct mfdata *mf=nullptr;   // N 27: the columns of level 0 (check 7)
+};
+
+// N 27: per-column data of level 0, the layout of matrix_diag::fnpf_columns
+struct mfdata
+{
+    std::vector<double> col, lay;   // RMG_MCN per column (i*ny + j), 4 nz
+    std::vector<char> reg;
 };
 
 struct result
@@ -96,6 +109,7 @@ static result run(const problem &pr,const config &c,int repeat=1)
     mg.set_device(c.device);
     mg.set_device_cycle(c.dcycles,c.dsweeps);
     mg.set_device_precision(c.dprec);
+    if(c.mf) mg.set_device_columns(true);
     if(c.tail==-2) unsetenv("REEFMG_DEVICE_TAIL");
     else setenv("REEFMG_DEVICE_TAIL",std::to_string(c.tail).c_str(),1);
 
@@ -125,6 +139,7 @@ static result run(const problem &pr,const config &c,int repeat=1)
         L.act[q]=pr.act[q];
     }
 
+    if(c.mf) mg.set_fine_columns(c.mf->col.data(),c.mf->reg.data(),c.mf->lay.data());
     mg.coarsen();
 
     double best=1.0e30;
@@ -312,6 +327,8 @@ static void suite(const char *name,const problem &pr,int bits,int levels,bool me
     }
 }
 
+static problem make_problem_mf(int nx,int ny,int nz,mfdata &md);
+
 static void bench(int nx,int ny,int nz)
 {
     const problem pr=make_problem(nx,ny,nz,false,true);
@@ -351,6 +368,167 @@ static void bench(int nx,int ny,int nz)
             if(!res.profile.empty()) std::printf("%s",res.profile.c_str());
         }
     }
+
+    //  N 27: the FNPF-like operator from per-column data, level 0 with and without its stored rows
+    {
+        mfdata md;
+        const problem p2=make_problem_mf(nx,ny,nz,md);
+        long nr=0; for(char r : md.reg) nr+=r;
+        std::printf("benchmark N 27 %d x %d x %d, %.1f %% of the columns regular, BiCGStab to 1e-8, best of 3\n",
+                    nx,ny,nz,100.0*nr/std::max<size_t>(md.reg.size(),1));
+        std::vector<row> r2;
+#if REEF3D_METAL
+        {config c; c.tol=1e-8; c.device=1; r2.push_back({"Metal (N 16 1), stored rows",c});}
+        {config c; c.tol=1e-8; c.device=1; c.mf=&md; r2.push_back({"Metal (N 16 1), columns (N 27)",c});}
+        {config c; c.tol=1e-8; c.device=2; r2.push_back({"Metal Krylov (N 16 2), stored rows",c});}
+        {config c; c.tol=1e-8; c.device=2; c.mf=&md; r2.push_back({"Metal Krylov, columns (N 27)",c});}
+#endif
+        if(nx*ny*nz<=4000000)
+        {
+            {config c; c.tol=1e-8; c.device=3; r2.push_back({"reference device, stored rows",c});}
+            {config c; c.tol=1e-8; c.device=3; c.mf=&md; r2.push_back({"reference device, columns (N 27)",c});}
+        }
+        for(size_t r=0;r<r2.size();++r)
+        {
+            const result res=run(p2,r2[r].c,3);
+            std::printf("  %-34s %3d it  %9.4f s  %8.3f ms/it  %7.3f ms/V-cycle (%2.0f %% of the solve)  relres %.1e%s\n",
+                        r2[r].name,res.it,res.seconds,1.0e3*res.seconds/std::max(res.it,1),
+                        1.0e3*res.pcseconds/std::max(res.pccalls,1L),100.0*res.pcseconds/std::max(res.seconds,1e-30),res.relres,
+                        !res.on_device? "  (not on the device!)" : "");
+            std::printf("  %-34s %s\n","",res.timing.c_str());
+            if(!res.profile.empty()) std::printf("%s",res.profile.c_str());
+        }
+    }
+}
+
+
+// ------------------------------------------------- 7. N 27 (FNPF columns)
+// An FNPF-like operator from per-column data: the rows k >= 1 of a regular
+// column by the formula of matrix_diag::fnpf_columns, the bed row k = 0 its own;
+// the side columns get Neumann (the outer coupling on the diagonal), a block
+// of dry columns identity rows and its wet neighbours Neumann towards it: all
+// those are not regular and keep their stored rows only.
+static problem make_problem_mf(int nx,int ny,int nz,mfdata &md)
+{
+    problem pr=make_problem(nx,ny,nz,false,false);
+    rng_state=777u;
+    const long N=pr.size();
+    for(auto *v : {&pr.P,&pr.N,&pr.S,&pr.W,&pr.E,&pr.T,&pr.B}) v->assign(N,0.0);
+    pr.act.assign(N,0);
+
+    //  sigma layers, as REEF3D's ZN, DZN, DZP
+    std::vector<double> zn(nz+3);
+    for(int k=1;k<nz+3;++k) zn[k]=std::pow((k-0.5)/nz,1.3);
+    zn[0]=-zn[1];                                                       // the ghost below the bed
+    auto DZN=[&](int K){return zn[K+1]-zn[K-1];};
+    auto DZP=[&](int K){return zn[K+1]-zn[K];};
+    md.lay.assign(4*(size_t)nz,0.0);
+    for(int k=0;k<nz;++k)
+    {
+        const int K=k+1;
+        md.lay[k]=zn[K];
+        md.lay[nz+k]=1.0/(DZP(K-1)*DZN(K));
+        md.lay[2*nz+k]=1.0/(DZP(K-1)*DZN(K-1));
+        md.lay[3*nz+k]=1.0/(DZN(K)+DZN(K-1));
+    }
+    md.col.assign((size_t)nx*ny*RMG_MCN,0.0);
+    md.reg.assign((size_t)nx*ny,0);
+
+    auto dry=[&](int i,int j){return i>=nx/3 && i<nx/3+4 && j>=ny/2 && j<ny/2+5;};
+    for(int i=0;i<nx;++i)
+    for(int j=0;j<ny;++j)
+    {
+        const long ic=(long)i*ny+j;
+        double *cc=&md.col[ic*RMG_MCN];
+        if(dry(i,j))
+        {
+            for(int k=0;k<nz;++k) pr.P[pr.idx(i,j,k)]=1.0;
+            continue;
+        }
+        const double dxp=pr.dxn[i+1]*(pr.dxn[i+1]+pr.dxn[i+2])*0.5, dxm=pr.dxn[i+1]*(pr.dxn[i+1]+pr.dxn[i])*0.5;
+        const double dyp=0.9, dym=1.1;
+        double mn=-1.0/dxp, ms=-1.0/dxm, mw=-1.0/dyp, me=-1.0/dym;
+        const double hxy=-(mn+ms+mw+me);
+        const double W=20.0+2.0*rnd(), bxW=0.02*rnd()/W, exW=0.08*rnd()/W, byW=0.02*rnd()/W, eyW=0.08*rnd()/W;
+        const double ux=bxW+exW, uy=byW+eyW, sz=1.0/W;
+        const double g=bxW*bxW+byW*byW+sz*sz, d=-2.0*(bxW*ux+byW*uy), e=ux*ux+uy*uy;
+        const double a=2e-4*rnd(), b=2e-4*rnd();
+
+        //  Neumann at the sides and towards the dry block: not regular
+        const bool nN=(i==nx-1 || dry(i+1,j)), nS=(i==0 || dry(i-1,j)), nW=(j==ny-1 || dry(i,j+1)), nE=(j==0 || dry(i,j-1));
+        const bool reg=!(nN || nS || nW || nE);
+
+        for(int k=0;k<nz;++k)
+        {
+            const long q=pr.idx(i,j,k);
+            pr.act[q]=1;
+            const double s=md.lay[k], s2=g+s*(d+s*e), sxx=a+s*b;
+            const double t1=s2*md.lay[nz+k], t2=s2*md.lay[2*nz+k], t3=sxx*md.lay[3*nz+k];
+            double p=hxy+t1+t2, n=mn, so=ms, w=mw, ea=me, t=(k<nz-1)? -(t1+t3) : 0.0, bb=-(t2-t3);
+            if(k==0){p=hxy+0.5*t1+t1; t=-(t1+t3); bb=0.0;}                 // the bed row
+            if(nN){p+=n; n=0.0;} if(nS){p+=so; so=0.0;} if(nW){p+=w; w=0.0;} if(nE){p+=ea; ea=0.0;}
+            pr.P[q]=p; pr.N[q]=n; pr.S[q]=so; pr.W[q]=w; pr.E[q]=ea; pr.T[q]=t; pr.B[q]=bb;
+            if(k==0){cc[10]=p; cc[11]=n; cc[12]=so; cc[13]=w; cc[14]=ea; cc[15]=t;}
+        }
+        md.reg[ic]=reg? 1 : 0;
+        cc[0]=mn; cc[1]=ms; cc[2]=mw; cc[3]=me; cc[4]=hxy;
+        cc[5]=g; cc[6]=d; cc[7]=e; cc[8]=a; cc[9]=b;
+    }
+    //  the Dirichlet free surface above the top row: a right-hand side
+    for(long q=0;q<N;++q) if(!pr.act[q]) pr.F[q]=0.0;
+    return pr;
+}
+
+static void suite_mf(bool metal)
+{
+    mfdata md;
+    const problem pr=make_problem_mf(48,40,12,md);
+    long nr=0; for(char r : md.reg) nr+=r;
+    std::printf("\nN 27, level 0 from per-column data: %d x %d x %d, %ld of %ld columns regular\n",
+                pr.nx,pr.ny,pr.nz,nr,(long)md.reg.size());
+
+    config dev; dev.device=3;
+    config dmf=dev; dmf.mf=&md;
+
+    // one V-cycle (one iteration of mode 0), the single-precision smoother of the stored rows
+    {
+        config d1=dev; d1.mode=0; d1.maxiter=1; d1.tol=0.0; d1.dcycles=1; d1.dsweeps=1; d1.dprec=32;
+        config m1=d1; m1.mf=&md;
+        const result rd=run(pr,d1), rm=run(pr,m1);
+        check(rm.on_device,"reference device with the columns in use ("+rm.status+")");
+        const double e=maxdiff(pr,rd.u,rm.u);
+        check(e<1.0e-5,fmt("one V-cycle with the columns = with the stored rows to %.1e",e));
+        if(metal)
+        {
+            config g1=m1; g1.device=1;
+            const result rg=run(pr,g1);
+            const double eg=maxdiff(pr,rm.u,rg.u);
+            check(rg.on_device && eg<1.0e-5,fmt("Metal, one V-cycle with the columns = the reference device to %.1e",eg));
+        }
+    }
+    // BiCGStab and the device Krylov solve, against the stored rows and the CPU fp64 solution
+    {
+        config ref; ref.bits=64;
+        const result r0=run(pr,ref), rd=run(pr,dev), rm=run(pr,dmf);
+        check(std::abs(rm.it-rd.it)<=1,fmt("BiCGStab with the columns: %g iterations (stored rows %g)",rm.it,rd.it));
+        const double e=maxdiff(pr,r0.u,rm.u);
+        check(e<1.0e-8,fmt("BiCGStab with the columns: solution = CPU fp64 to %.1e",e));
+
+        config dk=dev; dk.device=4; config mk=dk; mk.mf=&md;
+        const result rk=run(pr,dk), rkm=run(pr,mk);
+        check(std::abs(rkm.it-rk.it)<=1,fmt("device Krylov (N 16 4) with the columns: GCR %g iterations (stored rows %g)",rkm.it,rk.it));
+        const double ek=maxdiff(pr,r0.u,rkm.u);
+        check(ek<1.0e-8,fmt("device Krylov with the columns: solution = CPU fp64 to %.1e",ek));
+        if(metal)
+        {
+            config g=dmf; g.device=1; config gk=dmf; gk.device=2;
+            const result rg=run(pr,g), rgk=run(pr,gk);
+            check(std::abs(rg.it-rm.it)<=1 && maxdiff(pr,r0.u,rg.u)<1.0e-8,
+                  fmt("Metal with the columns: BiCGStab %g iterations, solution = CPU fp64",rg.it));
+            check(std::abs(rgk.it-rkm.it)<=1 && maxdiff(pr,r0.u,rgk.u)<1.0e-8,
+                  fmt("Metal Krylov (N 16 2) with the columns: GCR %g iterations, solution = CPU fp64",rgk.it));
+        }
+    }
 }
 
 int main(int argc,char **argv)
@@ -382,6 +560,7 @@ int main(int argc,char **argv)
     suite("periodic in x",make_problem(64,24,8,true,false),32,0,metal);
     suite("single layer (depth-averaged)",make_problem(96,80,1,false,true),32,0,metal);
     suite("flume, 1 cell wide",make_problem(200,1,10,false,false),32,0,metal);
+    suite_mf(metal);
 
     // a device that cannot be created leaves the CPU path in place
     {

@@ -184,6 +184,47 @@ kernel void k_apply(constant rmg_lp &P [[buffer(0)]], constant int &mode [[buffe
     rmg_apply(P,int(g.x),int(g.y),int(g.z),mode,f,u,y,cp,cn,cs,cw,ce,ct,cb);
 }
 
+kernel void k_smooth_mf(constant rmg_lp &P [[buffer(0)]], constant int2 &cz [[buffer(1)]],
+                        const device float *f [[buffer(2)]], device float *u [[buffer(3)]],
+                        const device half *an [[buffer(4)]], const device half *as [[buffer(5)]],
+                        const device half *aw [[buffer(6)]], const device half *ae [[buffer(7)]],
+                        const device half *ab [[buffer(8)]], const device half *hc [[buffer(9)]],
+                        const device float *cti [[buffer(10)]], const device unsigned char *act [[buffer(11)]],
+                        const device float *cn [[buffer(12)]], const device float *cs [[buffer(13)]],
+                        const device float *cw [[buffer(14)]], const device float *ce [[buffer(15)]],
+                        const device float *cb [[buffer(16)]], const device float *ctc [[buffer(17)]],
+                        const device float *mc [[buffer(18)]], const device float *ml [[buffer(19)]],
+                        uint2 g [[thread_position_in_grid]])
+{
+    rmg_smooth_mf(P,cz.x,int(g.x),int(g.y),cz.y,f,u,an,as,aw,ae,ab,hc,cti,act,cn,cs,cw,ce,cb,ctc,mc,ml);
+}
+
+kernel void k_restrict_mf(constant rmg_tp &T [[buffer(0)]], constant rmg_lp &F [[buffer(1)]],
+                          const device float *f [[buffer(2)]], const device float *u [[buffer(3)]],
+                          const device float *cp [[buffer(4)]], const device float *cn [[buffer(5)]],
+                          const device float *cs [[buffer(6)]], const device float *cw [[buffer(7)]],
+                          const device float *ce [[buffer(8)]], const device float *ct [[buffer(9)]],
+                          const device float *cb [[buffer(10)]],
+                          device float *cf [[buffer(11)]], device float *cu [[buffer(12)]],
+                          const device float *mc [[buffer(13)]], const device float *ml [[buffer(14)]],
+                          uint3 g [[thread_position_in_grid]])
+{
+    rmg_restrict_residual_mf(T,F,int(g.x),int(g.y),int(g.z),f,u,cp,cn,cs,cw,ce,ct,cb,cf,cu,mc,ml);
+}
+
+kernel void k_apply_mf(constant rmg_lp &P [[buffer(0)]], constant int &mode [[buffer(1)]],
+                       const device float *f [[buffer(2)]], const device float *u [[buffer(3)]],
+                       device float *y [[buffer(4)]],
+                       const device float *cp [[buffer(5)]], const device float *cn [[buffer(6)]],
+                       const device float *cs [[buffer(7)]], const device float *cw [[buffer(8)]],
+                       const device float *ce [[buffer(9)]], const device float *ct [[buffer(10)]],
+                       const device float *cb [[buffer(11)]],
+                       const device float *mc [[buffer(12)]], const device float *ml [[buffer(13)]],
+                       uint3 g [[thread_position_in_grid]])
+{
+    rmg_apply_mf(P,int(g.x),int(g.y),int(g.z),mode,f,u,y,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+}
+
 kernel void k_axpy3(constant rmg_vp &V [[buffer(0)]], device float *w [[buffer(2)]],
                     const device float *a [[buffer(3)]], const device float *b [[buffer(4)]],
                     uint t [[thread_position_in_grid]])
@@ -211,10 +252,12 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
 )MSL";
 
     enum {PS_SMOOTH=0, PS_SMOOTH_H, PS_TAIL, PS_RESTRICT, PS_PROLONG, PS_COARSEN, PS_FACTOR, PS_FACTOR_H,
-          PS_WRAP, PS_ZERO, PS_APPLY, PS_AXPY3, PS_DOT2, PS_AXPY3_DOT, PS_N};
+          PS_WRAP, PS_ZERO, PS_APPLY, PS_AXPY3, PS_DOT2, PS_AXPY3_DOT,
+          PS_SMOOTH_MF, PS_RESTRICT_MF, PS_APPLY_MF, PS_N};
     const char *ps_names[PS_N]={"k_smooth","k_smooth_h","k_tail","k_restrict","k_prolong",
                                 "k_coarsen","k_factor","k_factor_h","k_wrap","k_zero",
-                                "k_apply","k_axpy3","k_dot2","k_axpy3_dot"};
+                                "k_apply","k_axpy3","k_dot2","k_axpy3_dot",
+                                "k_smooth_mf","k_restrict_mf","k_apply_mf"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
     typedef void* obj;                 // id
@@ -515,6 +558,11 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
                 bpc[PS_APPLY]=7*4+4+4+4;                // the coefficients, u, f, y
                 bpc[PS_AXPY3]=4*4;                      // w read and written, a, b
                 bpc[PS_AXPY3_DOT]=5*4;                  // and h
+                //  N 27, regular columns: f, u written, u of the other colour, the column data (RMG_MCN floats)
+                const double mcb=4.0*RMG_MCN/(desc[0].nz>0? desc[0].nz : 1);
+                bpc[PS_SMOOTH_MF]=0.5*(4+4+4+mcb);
+                bpc[PS_RESTRICT_MF]=4+4+mcb;            // f, u, the column data
+                bpc[PS_APPLY_MF]=4+4+4+mcb;             // f, u, y, the column data
                 bpc[PS_DOT2]=4*4;
                 bpc[PS_ZERO]=4;
                 bool head=false;
@@ -553,6 +601,19 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
         void k_smooth(int l,int colour,int zero) override
         {
             const rmg_kern::rmg_lp P=lp(l);
+            if(l==0 && desc[0].mf)
+            {
+                obj e=begin(PS_SMOOTH_MF,l);
+                const int cz[2]={colour,zero};
+                bytes_at(e,&P,sizeof(P),0);
+                bytes_at(e,cz,sizeof(cz),1);
+                const int a1[]={RMG_F,RMG_U,RMG_HN,RMG_HS,RMG_HW,RMG_HE,RMG_HB,RMG_HC,RMG_TI,RMG_ACT};
+                const int a2[]={RMG_N,RMG_S,RMG_W,RMG_E,RMG_B,RMG_TC,RMG_MC,RMG_ML};
+                bind(e,l,a1,10,2);
+                bind(e,l,a2,8,12);
+                dispatch3(e,PS_SMOOTH_MF,P.hh,P.nx,1);
+                return;
+            }
             const int ps=h16? PS_SMOOTH_H : PS_SMOOTH;
             obj e=begin(ps,l);
             const int cz[2]={colour,zero};
@@ -585,14 +646,18 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
         {
             const rmg_kern::rmg_tp T=tp(l);
             const rmg_kern::rmg_lp F=lp(l);
-            obj e=begin(PS_RESTRICT,l);
+            const bool mf=(l==0 && desc[0].mf);
+            const int ps=mf? PS_RESTRICT_MF : PS_RESTRICT;
+            obj e=begin(ps,l);
             bytes_at(e,&T,sizeof(T),0);
             bytes_at(e,&F,sizeof(F),1);
             const int af[]={RMG_F,RMG_U,RMG_P,RMG_N,RMG_S,RMG_W,RMG_E,RMG_T,RMG_B};
             const int ac[]={RMG_F,RMG_U};
+            const int am[]={RMG_MC,RMG_ML};
             bind(e,l,af,9,2);
             bind(e,l+1,ac,2,11);
-            dispatch3(e,PS_RESTRICT,T.chh,2*T.cnx,T.nz);
+            if(mf) bind(e,l,am,2,13);
+            dispatch3(e,ps,T.chh,2*T.cnx,T.nz);
         }
 
         void k_prolong(int l) override
@@ -653,14 +718,18 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
         {
             const rmg_kern::rmg_lp P=lp(l);
             const int mode=(f>=0)? 1 : 0;
-            obj e=begin(PS_APPLY,l);
+            const bool mf=(l==0 && desc[0].mf);
+            const int ps=mf? PS_APPLY_MF : PS_APPLY;
+            obj e=begin(ps,l);
             bytes_at(e,&P,sizeof(P),0);
             bytes_at(e,&mode,sizeof(mode),1);
             const int v[]={(f>=0)? f : u,u,y};
             const int c[]={RMG_P,RMG_N,RMG_S,RMG_W,RMG_E,RMG_T,RMG_B};
+            const int am[]={RMG_MC,RMG_ML};
             bind(e,l,v,3,2);
             bind(e,l,c,7,5);
-            dispatch3(e,PS_APPLY,P.hh,2*P.nx,P.nz);
+            if(mf) bind(e,l,am,2,12);
+            dispatch3(e,ps,P.hh,2*P.nx,P.nz);
         }
 
         void k_axpy3(int l,int w,float c0,int a,float c1,int b,float c2) override
