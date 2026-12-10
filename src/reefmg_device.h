@@ -70,6 +70,12 @@ enum rmg_array {RMG_P=0, RMG_N, RMG_S, RMG_W, RMG_E, RMG_T, RMG_B, RMG_TC, RMG_T
 //  reefmg_device_kernels.h
 const int RMG_MCN=16;
 
+//  N 27: the residual of the restriction and the Krylov products of level 0 from the column data too
+//  (rmg_restrict_residual_mf, rmg_apply_mf). Off: on the M3 Max they ran at 85-137 GB/s against
+//  about 300 with the stored rows, which are uploaded anyway in this version; only the smoother
+//  (rmg_smooth_mf) gains (0.65 against 0.89 ms per half-sweep at 1200 x 1200 x 12).
+const bool RMG_MF_RESID=false;
+
 //  work items of a dot product, each summing every RMG_DOTG-th entry
 const int RMG_DOTG=16384;
 

@@ -646,7 +646,7 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
         {
             const rmg_kern::rmg_tp T=tp(l);
             const rmg_kern::rmg_lp F=lp(l);
-            const bool mf=(l==0 && desc[0].mf);
+            const bool mf=(l==0 && desc[0].mf && RMG_MF_RESID);
             const int ps=mf? PS_RESTRICT_MF : PS_RESTRICT;
             obj e=begin(ps,l);
             bytes_at(e,&T,sizeof(T),0);
@@ -718,7 +718,7 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
         {
             const rmg_kern::rmg_lp P=lp(l);
             const int mode=(f>=0)? 1 : 0;
-            const bool mf=(l==0 && desc[0].mf);
+            const bool mf=(l==0 && desc[0].mf && RMG_MF_RESID);
             const int ps=mf? PS_APPLY_MF : PS_APPLY;
             obj e=begin(ps,l);
             bytes_at(e,&P,sizeof(P),0);
