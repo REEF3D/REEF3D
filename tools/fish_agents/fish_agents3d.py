@@ -81,7 +81,10 @@
 #    "flow": {"type": "npz", "file": "<mean field>.npz"}: the mean field of a REEF3D run (xs, ys, zs, U[z, y, x, 3] and,
 #         optional, C[z, y, x], the oxygen over its saturation; validation 37, o2_flow.py), steady, or a series of
 #         outputs (t[n], U[n, ...], C[n, ...]; tide_fields.py) linear in time, "t0" its time at the agents' t = 0;
-#         "scale": f multiplies the velocity (with "ramp", a current event in a field computed at one speed)
+#         "scale": f multiplies the velocity (with "ramp", a current event in a field computed at one speed);
+#         "live": {"poll": 2, "stop": "<file>", "timeout": s}: a series a coupled run extends while the fish swim
+#         (coupled_tide.py): past its last output the fish wait until the file (replaced whole) reaches their time
+#    "tracks_live": "<file>" (optional): the tracks also written as they are made (for a coupled run)
 #    "hypoxia": {"avoid": 2.0}   (with "physiology" and the oxygen C of an npz flow): each fish reads the oxygen at
 #         its position; its physiology loses scope below o2_lim (physiology.py, o2_cap: what it can take, and so its
 #         MO2 and its fatigue); a school's fish steer their intention across their path up the gradient of the
@@ -180,16 +183,22 @@ class NpzFlow3(Reef3dFlow3):
     (t[n], U[n, z, y, x, 3], optional C[n, z, y, x]), linear in time between them and held beyond them; t0: the
     time of the series at the agents' t = 0"""
 
-    def __init__(self, path, scale=1.0, t0=0.0):
-        d = np.load(path)
+    def __init__(self, path, scale=1.0, t0=0.0, live=None):
+        self.path, self.t0_series, self.live = path, float(t0), live
         self.scale = float(scale)                            # the field times scale
+        self._load()
+        self.t_now = 0.0
+
+    def _load(self):
+        path, t0 = self.path, self.t0_series
+        self.mtime = os.path.getmtime(path)
+        d = np.load(path)
         self.xs, self.ys, self.zs = d["xs"], d["ys"], d["zs"]
         U = d["U"].astype(np.float32)
         series = U.ndim == 5
         self.t = (np.asarray(d["t"], float) - float(t0)) if series else np.array([0.0])
         self.V = list(U) if series else [U]
         self.period = 1.0
-        self.t_now = 0.0
         self.O = None
         if "C" in d.files:                                   # the vertices on the domain's faces carry half the value
             C = d["C"].astype(np.float32)                    # (the ghost cells of the VTU output): take their neighbours
@@ -210,6 +219,24 @@ class NpzFlow3(Reef3dFlow3):
 
     def set_time(self, t):
         self.t_now = t
+        if self.live is not None and t > self.t[-1] + 1e-9:
+            self._wait(t)
+
+    def _wait(self, t):
+        """"live": a series that a coupled run extends while the fish swim (coupled_tide.py): past its last output,
+        wait until the file holds the time t (it is replaced whole, os.replace), or until the stop file exists"""
+        import time as _time
+        poll = float(self.live.get("poll", 2.0)); stop = self.live.get("stop")
+        t_wait = _time.time()
+        while t > self.t[-1] + 1e-9:
+            if os.path.getmtime(self.path) != self.mtime:
+                self._load()
+                continue
+            if stop and os.path.exists(stop):
+                raise SystemExit("live flow: stopped at t %.2f s (the series ends at %.2f s)" % (t, self.t[-1]))
+            if _time.time() - t_wait > float(self.live.get("timeout", 86400.0)):
+                raise SystemExit("live flow: no field for t %.2f s after %.0f s" % (t, _time.time() - t_wait))
+            _time.sleep(poll)
 
     def __call__(self, t, x, y, z):
         k0, k1, w = self._bracket(t)
@@ -604,7 +631,7 @@ def run(case):
     nets = [list(c) for c in case.get("nets", [])]
     fl = case.get("flow", {"type": "uniform", "u": [0.0, 0.0, 0.0]})
     if fl["type"] == "npz":
-        flow = NpzFlow3(fl["file"], fl.get("scale", 1.0), fl.get("t0", 0.0))
+        flow = NpzFlow3(fl["file"], fl.get("scale", 1.0), fl.get("t0", 0.0), fl.get("live"))
     else:
         flow = UniformFlow3(fl["u"]) if fl["type"] == "uniform" else Reef3dFlow3(fl["run"], fl.get("t0"), fl.get("t1"))
     ramp = np.array(fl["ramp"], float) if "ramp" in fl else None
@@ -682,6 +709,7 @@ def run(case):
         oblk = {} if fc.get("oxygen_every") else None       # per window of "oxygen_every": (the points, the samples)
         for f in fish:
             f.Uw_prev = 0.0
+    live = open(case["tracks_live"], "w") if case.get("tracks_live") else None   # the tracks as they are made
     step = 0
     while t < T - 1e-9:
         if isinstance(flow, NpzFlow3):
@@ -837,12 +865,29 @@ def run(case):
                     if hyp is not None:
                         r += (float(O2[k]),)
                 rows.append(r)
+                if live is not None:
+                    if len(rows) == 1:
+                        live.write(track_header(r))
+                    live.write(track_line(r))
+            if live is not None:
+                live.flush()
             t_out += out_dt
+    if live is not None:
+        live.close()
     if fc is not None and fn > 0:
         write_forces(fc, facc, fsum, fn)
         if fc.get("oxygen"):
             write_oxygen(fc, oacc, fn, oblk, float(case.get("flow", {}).get("t0", 0.0)))
     return fish, rows
+
+
+def track_header(r):
+    return "t id x y z heading U f a b mode" + (" stage F MO2 U_crit u_cur" if len(r) > 11 else "") + (" O2" if len(r) > 16 else "") + "\n"
+
+
+def track_line(r):
+    return ("%.3f %d %.4f %.4f %.4f %.3f %.5f %.4f %.4f %.4f %d" % r[:11] + (" %d %.4f %.1f %.4f %.4f" % r[11:16] if len(r) > 11 else "")
+            + (" %.4f" % r[16] if len(r) > 16 else "") + "\n")
 
 
 def summarise(fish, rows, t0):
@@ -867,12 +912,9 @@ def main():
     case = json.load(open(a.case))
     fish, rows = run(case)
     with open(a.out, "w") as fo:
-        ext = len(rows[0]) > 11
-        oxy = len(rows[0]) > 16
-        fo.write("t id x y z heading U f a b mode" + (" stage F MO2 U_crit u_cur" if ext else "") + (" O2" if oxy else "") + "\n")
+        fo.write(track_header(rows[0]))
         for r in rows:
-            fo.write("%.3f %d %.4f %.4f %.4f %.3f %.5f %.4f %.4f %.4f %d" % r[:11] + (" %d %.4f %.1f %.4f %.4f" % r[11:16] if ext else "")
-                     + (" %.4f" % r[16] if oxy else "") + "\n")
+            fo.write(track_line(r))
     spec = case["fish"]
     if isinstance(spec, dict) and "school" in spec:
         net = case["nets"][0] if case.get("nets") else None

@@ -28,6 +28,10 @@ Author: Hans Bihs
 
 concentration_io::concentration_io(lexer *p, fdm *a) : C(p), S(p), S_on(0), S_crit(0.0)
 {
+    // the oxygen of the fish (C 30) is read from fish_oxygen.dat at every start: not in the checkpoints, so a
+    // restart takes the file as it is then (a coupled run writes a new one for each segment), and its number of
+    // time blocks may change
+    S.ckpt_skip();
 }
 
 concentration_io::~concentration_io()
@@ -160,6 +164,7 @@ void concentration_io::source_ini(lexer *p, ghostcell *pgc)
             {
                 Sb_t.push_back(t);
                 Sb.push_back(new field4(p));
+                Sb.back()->ckpt_skip();
                 target = Sb.back();
                 btot.push_back(0.0);
                 
