@@ -318,6 +318,19 @@ private:
     void zones_check(lexer*);
     std::vector<int> gen_idx;
     bool gen_built=false;
+
+    // FNPF relaxation precalc spread over the ranks (fnpf_precalc_relax): the wave theory at the active
+    // generation-zone columns of all ranks, evaluated in equal shares by every rank and sent back to the
+    // rank of the column. The evaluation is a function of the column's position, the time and the zone's
+    // sources only (not with B 92 62, whose data are those of the rank). gdist: 0 not decided, 1 on, -1 off
+    void gdist_build(lexer*,ghostcell*);
+    void fnpf_precalc_relax_dist(lexer*,ghostcell*);
+    int gdist=0;
+    std::vector<int> gd_own;                          // my active zone columns (index into gen_i), in order
+    std::vector<int> gd_cnt_own, gd_dsp_own;          // per rank: my columns that rank evaluates
+    std::vector<int> gd_cnt_ev, gd_dsp_ev;            // per rank: that rank's columns I evaluate
+    std::vector<const std::vector<int>*> gd_src;      // sources of the columns I evaluate (B 524)
+    std::vector<double> gd_val, gd_back;              // eta and Fifsf: evaluated here, received back
     bool nhf_stage_done=false;     // wavegen_stage_nhflow has given the relaxation targets of a step (NHFLOW SI)
     // wavegen_2D_precalc: the values of the last evaluation (time, grid, bed of the zone columns); the SI step
     // (A 210 12/13, B 95) evaluates t^{n+1} in its relaxation, the main loop of the next step the same time again
