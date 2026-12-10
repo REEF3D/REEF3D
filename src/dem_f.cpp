@@ -806,11 +806,16 @@ void dem_f::drag(lexer *p, int n, double rho, double nu, double eps)
 // s = 96 R/(105 sqrt(2 pi)) = 0.365 R at its centre in Stokes flow, and with s = 0.378 R for Re_s >> 1
 // (the same integral of the force along the stream line). In the computed flow the disturbance at the
 // particle is larger (the numerical diffusion of the grid keeps it there longer than the Oseen flow
-// does), and on coarse grids the interpolation smooths it: s^2 = (0.30 R)^2 + 0.25 dx^2, fitted to the
-// settling sphere at d/dx 0.6 to 4.8 (validation in dem_review/validation/01_settling_self_disturbance).
+// does), and on coarse grids the interpolation smooths it: s^2 = (0.30 R)^2 + 0.25 dx^2 in CFD, fitted to
+// the settling sphere at d/dx 0.6 to 4.8 and Re 1.6 to 32 (ten Cate et al. 2002, cases 1 to 4), and
+// s^2 = (0.21 R)^2 + 1.43 dx^2 in NHFLOW (exchange at the centroid, E 26 0), fitted at d/dx 1.2 to 3.75
+// (validation in dem_review/validation/01_settling_self_disturbance).
 // The undisturbed velocity (cpl.uund) is the sampled one (cpl.ufl) minus u_s, with the quasi-steady part
-// of F' of the last fluid step (drag and lift, quasi_reaction; zero at the first step) and Re_s from the
-// corrected slip (fixed point, a few iterations). It is used by the drag and the lift. The fluid
+// of F' of the last fluid step (drag and lift, quasi_reaction; zero at the first step), Re_s from the
+// corrected slip (fixed point, a few iterations) and the gain limit of selflimit. It is used by the
+// drag and the lift. (The same fixed point solved implicitly with the drag coefficient, slip/(1 - g),
+// amplifies every error of the model where g is near 1: +51 % at Re 4, d/dx 2.4; the reaction, which
+// balances the weight, keeps the error of u_s an absolute one.) The fluid
 // acceleration of E 22 keeps the change of the sampled velocity along the path: u_s is a steady
 // estimate and jumps where the reaction does (a sphere landing on the floor was thrown up again and
 // again); its convective part is corrected (self_convective).
@@ -847,13 +852,23 @@ dem_vec dem_f::quasi_reaction(const dem_body &B) const
 
 bool dem_f::selfcorrected(const dem_body &B) const
 {
-    return selfcorr==1 && solver==6 && (coupling==1 || coupling==3) && B.mode==0 && B.active && !B.fixed;
+    // CFD; NHFLOW with the exchange at the centroid (E 26 0: the same kernel; at the quadrature points
+    // the reaction is spread with the Peskin kernel instead), two-way coupled particles only
+    if(selfcorr!=1 || (coupling!=1 && coupling!=3) || B.mode!=0 || !B.active || B.fixed)
+    return false;
+    if(solver==6)
+    return true;
+    return solver==5 && multipoint==0 && fluidcoupled(B);
 }
 
-// width s of the Gaussian for the disturbance of a particle of the shape sh: s^2 = (0.30 R)^2 + 0.25 dx^2
+// width s of the Gaussian for the disturbance of a particle of the shape sh: s^2 = (a R)^2 + b dx^2,
+// fitted per flow solver (validation/01): CFD a = 0.30, b = 0.25; NHFLOW a = 0.21, b = 1.43 (the
+// disturbance on the sigma grid is smoothed more on coarse grids, less on fine ones)
 double dem_f::selfwidth(int sh)
 {
     double R = std::max(core.shapes[sh].deq,kernel_cells*dxs);    // kradius
+    if(solver==5)
+    return sqrt(0.0441*R*R + 1.43*dxs*dxs);
     return sqrt(0.09*R*R + 0.25*dxs*dxs);
 }
 
@@ -875,9 +890,23 @@ dem_vec dem_f::undisturbed(int n, const dem_vec &u)
 
     dem_vec uc = u;
     for(int it=0; it<4; ++it)
-    uc = u - oseen_factor(s*(uc/eps - B.v).norm()/nu)*us;
+    uc = u - selflimit(B,s*(uc/eps - B.v).norm()/nu,s,mu,eps)*us;
 
     return uc;
+}
+
+// Oseen factor, limited by the gain of the feedback. The disturbance comes from the reaction of the
+// last step, F' = -K (u/eps - v) for the drag, so the corrected slip of the next step is the sampled one
+// plus g times the last corrected one, g = Psi sqrt(2/pi)/(6 pi mu s) K/eps. The sampled slip is (1 - g)
+// times the true one, so g < 1 in the computed flow (about 0.9 at Re 1.6, d/dx 2.4); where the model
+// gives g >= 1 (Stokes flow, s small against d: 1.5 at Re 1.6, d/dx 3.75) there is no fixed point and the
+// settling velocity swung between 0.024 and 0.053 m/s. g is limited to 0.9.
+double dem_f::selflimit(const dem_body &B, double re, double s, double mu, double eps) const
+{
+    const double pi = 3.14159265358979323846;
+    double psi = oseen_factor(re);
+    double g = psi*sqrt(2.0/pi)/(6.0*pi*mu*s)*B.K/eps;
+    return g>0.9 ? psi*0.9/g : psi;
 }
 
 // The convective part of the fluid acceleration (E 22), (u - v).grad u, is sampled with central

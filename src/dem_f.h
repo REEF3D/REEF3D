@@ -266,6 +266,7 @@ private:
     dem_vec undisturbed(int, const dem_vec&);
     bool selfcorrected(const dem_body&) const;
     dem_vec quasi_reaction(const dem_body&) const;
+    double selflimit(const dem_body&, double, double, double, double) const;
     const dem_vec& ufluid(int n) const {return selfcorrected(core.bodies[n]) ? core.bodies[n].cpl.uund : core.bodies[n].cpl.ufl;}
     dem_vec self_convective(int, const dem_vec&);
     double selfwidth(int);              // of a shape

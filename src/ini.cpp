@@ -1282,7 +1282,7 @@ void control::ini_default()
     E35=0;              // int restitution in water: 0 off (dry value), 1 e = e_dry exp(-35/St) with the Stokes number of the impact (Legendre et al. 2005)
     E34=0.2;            // double unresolved: lift coefficient of the bed-grain lift (E 32 2)
     E37=0.01;           // double max displacement by the acceleration of a particle without contact per DEM step (a dt^2/2), fraction of its bounding radius; 0 off
-    E36=1;              // int CFD unresolved: the particle's own disturbance removed from the fluid velocity at the particle (Balachandar et al. 2019), 0 off 1 on
+    E36=1;              // int unresolved (CFD, NHFLOW with E 26 0): the particle's own disturbance removed from the fluid velocity at the particle (Balachandar et al. 2019), 0 off 1 on
 
     // Particles
     R10=0;              // int HYDRO rain: 0 off, 1 constant R 11, 2 time series rain.dat, 3 raster series rain_series.dat

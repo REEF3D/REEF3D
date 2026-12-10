@@ -216,7 +216,7 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             lift_sample(n,uat,etac,&b[24]);
 
             if(fluidacc==1 && !B.fixed && B.mode==0 && core.bodies[n].cpl.fluidcount>0)
-            acc_sample(n,uat,core.bodies[n].cpl.ufl,etac,&b[24+nlift]);
+            acc_sample(n,uat,selfcorrected(B) ? undisturbed(n,B.cpl.ufl) : B.cpl.ufl,etac,&b[24+nlift]);
         }
 
         // resolved particles (large and fully submerged) force the fluid in their footprint: ambient
@@ -299,6 +299,15 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         lift_store(n,&b[24],cnt);
 
         core.bodies[n].cpl.aconv = cnt>0 ? dem_vec(dem_vec(b[24+nlift],b[25+nlift],b[26+nlift])/double(cnt)) : dem_vec(dem_vec::Zero());
+
+        // E 36: the fluid velocity and the convective acceleration without the particle's own
+        // disturbance (as in fluid_cfd; centroid exchange only, see selfcorrected)
+        if(cnt>0 && selfcorrected(core.bodies[n]))
+        {
+            core.bodies[n].cpl.uund = undisturbed(n,core.bodies[n].cpl.ufl);
+            if(fluidacc==1)
+            core.bodies[n].cpl.aconv -= self_convective(n,core.bodies[n].cpl.uund - core.bodies[n].v);
+        }
 
         // E 26: volume-averaged fluid velocity over the submerged part, and the moment of the
         // velocity variation over the particle (gives the drag torque of a non-uniform flow)
