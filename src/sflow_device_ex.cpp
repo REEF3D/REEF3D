@@ -322,7 +322,9 @@ bool sflow_device::ex_cg()
     si_vcycle();
     si_dots(SIA_R,SIA_Z,cur);
     {si_level(0); P.col=1; P.slot=cur; const int a[3]={SIA_SC,SIA_Z,SIA_PP}; launch(SIK_PUPD,a,3,ny,nx);}
+    P.c=-1.0;
     {const int a[1]={SIA_SC}; launch(XK_CGINI,a,1,1,1);}
+    P.c=0.0;
 
     P.ctol=xtol*xtol;
 
@@ -331,8 +333,8 @@ bool sflow_device::ex_cg()
 
     bool good=true;
 
-    //  without waits only once the prediction has iterations of solves behind it
-    if(xsync || xhist.empty())
+    //  without waits only once the prediction has iterations of solves behind it, and not when the step runs again
+    if(xsync || !xsaved || xredo)
     {
         //  the host work of the step while the device runs the first solve
         if(xmid)
@@ -375,10 +377,11 @@ bool sflow_device::ex_cg()
     return good;
 }
 
-//  the solves of the step without waits, after the wait of the time step
-bool sflow_device::ex_check()
+//  the solves of the step without waits, after the wait of the time step: 0 all converged, 1 one above the tolerance
+//  (the step runs again from its start with waits, ex_save), 2 one not finite
+int sflow_device::ex_check()
 {
-    bool good=true;
+    int res=0;
 
     for(int k=0;k<xns;++k)
     {
@@ -387,23 +390,38 @@ bool sflow_device::ex_check()
         ex_count(it);
 
         if(!std::isfinite(rr))
-        good=false;
+        res=2;
 
-        if(rr>xtol*xtol*r0)
+        if(res==0 && rr>xtol*xtol*r0)
         {
             const double rel=sqrt(rr/r0);
             ++xmiss;
             xmaxrel=std::max(xmaxrel,rel);
             xpred=std::max(xpred,it+3);
-
-            if(rel>1.0e3*xtol)
-            good=false;
+            res=1;
         }
     }
 
-    if(!good && fail.empty())
+    if(res==2 && fail.empty())
     fail="the pressure of the explicit step did not converge";
 
     xns=0;
-    return good;
+    return res;
+}
+
+//  the state of the start of a step (back false) or back to it (true): level, momenta, velocities, WH, W, P, wet flags
+void sflow_device::ex_save(bool back)
+{
+    const int f[9]={SFA_ETA0,SFA_EL0,SFA_UH0,SFA_VH0,SFA_U,SFA_V,NHA_WH,XNA_W,NHA_P};
+
+    for(int k=0;k<9;++k)
+    {const int a[2]={back ? XNA_S0+k : f[k],back ? f[k] : XNA_S0+k}; launch(XK_COPY,a,2,nj,ni);}
+
+    for(int k=0;k<2;++k)
+    {const int a[2]={back ? XNA_SW0+k : SFA_WET0+k,back ? SFA_WET0+k : XNA_SW0+k}; launch(XK_COPYB,a,2,nj,ni);}
+
+    if(back)
+    wc=xwc;
+    else
+    xwc=wc;
 }

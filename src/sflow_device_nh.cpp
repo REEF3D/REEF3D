@@ -286,6 +286,10 @@ void sflow_device::nh_solve(int E,int L)
         double bn=-1.0, rel=1.0;
         int it=0;
 
+        if(nhgs)
+        nh_gmres(it,rel,bn,maxit);
+
+        else
         while(it<maxit)
         {
             nh_apply(SIA_D,NHA_P,NHA_YE,NHA_YP);
@@ -419,4 +423,100 @@ void sflow_device::nh_solve(int E,int L)
     {const int a[3]={SIA_D,NHA_CC,NHA_LP}; launch(NHK_LAP,a,3,ny,nx);}
     {const int a[5]={NHA_P,NHA_LP,NHA_CX,NHA_K1X,NHA_QNX}; launch(NHK_XQN,a,5,ny,nx+1);}
     {const int a[5]={NHA_P,NHA_LP,NHA_CY,NHA_K1Y,NHA_QNY}; launch(NHK_YQN,a,5,ny+1,nx);}
+}
+
+//  FGMRES(m) of nh_solve with its scalars on the device (nhs_gini, nhs_givens, nhs_ysolve, nhs_adds): the steps of a
+//  cycle are queued as far as the prediction (the steps of the last solve) without a wait, then one wait; if not converged
+//  then, one step and one wait at a time as before. The same arithmetic as nh_solve, in the precision of the device.
+void sflow_device::nh_step(int jj)
+{
+    const int vj=nh_v(2*jj), vn=nh_v(2*(jj+1)), zj=nh_z(2*jj);
+
+    nh_precond(vj,vj+1,zj,zj+1);
+    nh_apply(zj,zj+1,vn,vn+1);
+
+    for(int l=0;l<=jj;++l)
+    {
+        const int vl=nh_v(2*l);
+        nh_dot(vn,vn+1,vl,vl+1,1+l);
+        P.slot=1+l;
+        {const int a[5]={NHA_SC,vl,vl+1,vn,vn+1}; launch(NHK_AXPY,a,5,ny,nx);}
+    }
+
+    nh_dot(vn,vn+1,vn,vn+1,2+jj);
+    P.slot=2+jj;
+    {const int a[3]={NHA_SC,vn,vn+1}; launch(NHK_SCALE,a,3,ny,nx);}
+
+    P.slot=jj;
+    {const int a[1]={NHA_SC}; launch(NHK_GIVENS,a,1,1,1);}
+}
+
+void sflow_device::nh_gmres(int &it,double &rel,double &bn,int maxit)
+{
+    const int m=nhm, g0=m+16;
+
+    while(it<maxit)
+    {
+        nh_apply(SIA_D,NHA_P,NHA_YE,NHA_YP);
+        {const int a[6]={NHA_BE,NHA_BP,NHA_YE,NHA_YP,nh_v(0),nh_v(1)}; launch(NHK_RES,a,6,ny,nx);}
+        nh_dot(nh_v(0),nh_v(1),nh_v(0),nh_v(1),0);
+
+        si_level(0);
+        P.col=(bn<0.0) ? 1 : 0;
+        P.c=nhtol;
+        {const int a[1]={NHA_SC}; launch(NHK_GINI,a,1,1,1);}
+        P.col=0;
+        P.c=0.0;
+
+        P.slot=0;
+        {const int a[3]={NHA_SC,nh_v(0),nh_v(1)}; launch(NHK_SCALE,a,3,ny,nx);}
+
+        const int K=std::max(1,std::min(std::min(nhpred,m),maxit-it));
+        int jj=0;
+
+        for(;jj<K;++jj)
+        nh_step(jj);
+
+        double sc[8];
+        if(!nh_wait(sc,8,g0))
+        return;
+
+        bn=sc[0];
+        const double beta=sc[1];
+        rel=sc[2];
+
+        //  converged at the start of the cycle: no update (as nh_solve)
+        if(!(beta>nhtol*bn))
+        {
+            rel=beta/bn;
+            break;
+        }
+
+        while(sc[3]==0.0 && jj<m && it+jj<maxit)
+        {
+            nh_step(jj);
+            ++jj;
+            if(!nh_wait(sc,8,g0))
+            return;
+            ++nhmore;
+        }
+
+        rel=sc[2];
+        const int k=(sc[3]!=0.0) ? int(sc[4]+0.5) : jj;
+
+        P.slot=k;
+        {const int a[1]={NHA_SC}; launch(NHK_YSOLVE,a,1,1,1);}
+        for(int l=0;l<k;++l)
+        {
+            P.slot=l;
+            const int a[5]={NHA_SC,nh_z(2*l),nh_z(2*l)+1,SIA_D,NHA_P};
+            launch(NHK_ADDS,a,5,ny,nx);
+        }
+
+        it+=k;
+        nhpred=k + nhpad;
+
+        if(sc[3]!=0.0)
+        break;
+    }
 }

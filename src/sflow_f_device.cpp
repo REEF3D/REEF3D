@@ -518,7 +518,7 @@ void sflow_f::device_end(lexer *p)
         <<pdev->launch_time()<<" s on the host; "<<pdev->syncs()<<" waits ("<<double(pdev->syncs())/st<<" per step)"<<endl;
 
     if(pdev->explicit_nh() && pdev->ex_misses()>0)
-    cout<<"SFLOW device: "<<pdev->ex_misses()<<" pressure solves of the explicit step ended above the tolerance (without waits), the largest relative residual "<<setprecision(3)<<pdev->ex_maxrel()<<endl;
+    cout<<"SFLOW device: "<<pdev->ex_misses()<<" pressure solves of the explicit step ended above the tolerance without waits (the largest relative residual "<<setprecision(3)<<pdev->ex_maxrel()<<"), "<<pdev->ex_redos()<<" steps run again with waits"<<endl;
 
     cout<<pdev->profile(p->count);
 }

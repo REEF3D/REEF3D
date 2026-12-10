@@ -307,6 +307,65 @@ bool sflow_device::si_cg(double &rr0)
     si_dots(SIA_R,SIA_Z,cur);
     {si_level(0); P.col=1; P.slot=cur; const int a[3]={SIA_SC,SIA_Z,SIA_PP}; launch(SIK_PUPD,a,3,ny,nx);}
 
+    //  the device stops changing x and r once converged (sil_xr with P.ctol): the iterations of the last solve queued at
+    //  once, one wait, then two by two as below (REEF3D_SFLOW_DEVICE_NHSYNC 1: a wait at the start and every second one)
+    if(nhgs)
+    {
+        P.c=rr0>=0.0 ? rr0 : -1.0;
+        {const int a[1]={SIA_SC}; launch(XK_CGINI,a,1,1,1);}
+        P.c=0.0;
+        P.ctol=stol*stol;
+
+        auto iter=[&]()
+        {
+            si_level(0);
+            {const int a[5]={SIA_PP,SIA_AXS,SIA_AYS,SIA_DG,SIA_AP}; launch(SIK_AP,a,5,ny,nx);}
+            {const int a[3]={SIA_PP,SIA_AP,SIA_PART1}; launch(SIK_DOT,a,3,snb,nx);}
+            si_sums(SIA_PART1,SIA_ROW1,0);
+            {si_level(0); P.slot=cur; const int a[5]={SIA_SC,SIA_PP,SIA_AP,SIA_D,SIA_R}; launch(SIK_XR,a,5,ny,nx);}
+            si_vcycle();
+            si_dots(SIA_R,SIA_Z,5-cur);
+            {si_level(0); P.col=0; P.slot=cur; const int a[3]={SIA_SC,SIA_Z,SIA_PP}; launch(SIK_PUPD,a,3,ny,nx);}
+            cur=5-cur;
+            ++it;
+        };
+
+        for(int k=0;k<spred;++k)
+        iter();
+
+        bool good=true;
+        double rr=0.0, r0=0.0;
+
+        for(;;)
+        {
+            const double t0=si_now();
+            good=be->sync(fail);
+            twait+=si_now()-t0;
+            ++nsync;
+
+            rr=get(SIA_SC,1);
+            r0=get(SIA_SC,6);
+
+            if(!good || !(rr>stol*stol*r0) || it>=maxit || !std::isfinite(rr))
+            break;
+
+            iter();
+            iter();
+        }
+
+        P.ctol=0.0;
+
+        if(rr0<0.0)
+        rr0=r0;
+
+        rel=r0>0.0 ? sqrt(rr/r0) : 0.0;
+        const int used=int(get(SIA_SC,8)+0.5);
+        siter+=used;
+        spred=std::max(used,1) + nhpad;
+
+        return good && std::isfinite(rel) && !(it>=maxit && rel>1.0e3*stol);
+    }
+
     double t0=si_now();
     bool good=be->sync(fail);
     twait+=si_now()-t0;

@@ -134,6 +134,9 @@ enum sfl_nh_array {NHA_WH=SIA_N, NHA_AWO, NHA_WHP,      // W H, the divergence o
                    //  flag from, the time step of the dispersion term per row block, the non-hydrostatic cells, the walls
                    XNA_WH1, XNA_WH2, XNA_W, XNA_FWX, XNA_FWY, XNA_UN, XNA_VN, XNA_UE, XNA_VE, XNA_GX, XNA_GY, XNA_LD,
                    XNA_FDX, XNA_FDY, XNA_RB, XNA_GS, XNA_RD, XNA_ACT, XNA_XW,
+                   //  ... the state at the start of a step without waits, to run it again (ex_save): eta, el, UH, VH, U, V,
+                   //  WH, W, P; the two wet flags
+                   XNA_S0, XNA_S1, XNA_S2, XNA_S3, XNA_S4, XNA_S5, XNA_S6, XNA_S7, XNA_S8, XNA_SW0, XNA_SW1,
                    NHA_N};
 
 //  parameters of a launch, in double; a backend converts them to its precision
@@ -143,7 +146,7 @@ struct sfl_host_par
     int nofilm=0, first=0, hox=0, hoy=0, lx=0, ly=0, lj=0, lg=0, j2=0, g2=0, col=0, slot=0, nb=0;
     double g, dt, a, a244, a531, psi, wdc, eps;
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
-    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0, ndg=0, xbeach=0, xps=0, xfd=0;
+    int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0, ndg=0, xbeach=0, xps=0, xfd=0, nhm=0;
     double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0, lvo=0.0, lvl=0.0, ctol=0.0;
 };
 
@@ -162,7 +165,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.psi=REAL(H.psi); Q.wdc=REAL(H.wdc); Q.eps=REAL(H.eps);
     Q.th=REAL(H.th); Q.r=REAL(H.r); Q.a232=REAL(H.a232);
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
-    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg; Q.xbeach=H.xbeach; Q.xps=H.xps; Q.xfd=H.xfd; Q.xpad2=0;
+    Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg; Q.xbeach=H.xbeach; Q.xps=H.xps; Q.xfd=H.xfd; Q.nhm=H.nhm;
     Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu); Q.lvo=REAL(H.lvo); Q.lvl=REAL(H.lvl); Q.ctol=REAL(H.ctol); Q.cpad=REAL(0.0);
 }
 
@@ -361,6 +364,11 @@ private:
     int dsweeps(lexer*,double);   // ... the Jacobi sweeps of a stage with the weight 1 - a of the stage
     void diffusion(lexer*,int,int,int,int,int,int c0=1,int c1=2,int wv=-1);   // ... of the stage momenta UHs, VHs into SIA_UHD, SIA_VHD (eta, el, wet of t^n)
     int nhm=20;              // FGMRES(m)
+    bool nhgs=true;          // its scalars on the device, one wait per cycle (REEF3D_SFLOW_DEVICE_NHSYNC 1: a wait per step)
+    int nhpred=4, nhpad=0, spred=4;   // ... the steps queued without a wait: the ones of the last solve plus nhpad (REEF3D_SFLOW_DEVICE_NHPAD)
+    long nhmore=0;           // ... steps after the wait of a cycle (the prediction too low)
+    void nh_step(int jj);
+    void nh_gmres(int &it,double &rel,double &bn,int maxit);
     int nhl=4, nhnu=2, nhnc=2, nhh2=3;    // multigrid of the matrix of psi: levels, sweeps (two before and after: about a fifth
                                           // fewer iterations than one; REEF3D_SFLOW_DEVICE_NHNU); sweeps of the A 220 3 matrix
     //  solids inside the grid: the ghost cells the CPU fills from the boundary list (sflow_momentum_func::vel_bc),
@@ -420,8 +428,13 @@ private:
     long xmiss=0, xsolves=0; // solves that ended above the tolerance (without waits), all solves
     double xmaxrel=0.0;      // ... the largest relative residual of those
     std::function<void()> xmid;
+    bool xredo=false;        // the step runs again with waits (a solve of it ended above the tolerance)
+    int xwc=0;               // the wet flag array of the start of the step
+    long xredos=0;           // steps run again
+    bool xsaved=false;       // the state of the start of the step is saved (the solves of the step may go without waits)
     bool ex_cg();
-    bool ex_check();
+    int ex_check();
+    void ex_save(bool back);
     void ex_iter(int &cur);
     void ex_count(int it);
     int ex_wh(int lv) const {return lv==0 ? NHA_WH : (lv==1 ? XNA_WH1 : XNA_WH2);}
@@ -437,6 +450,7 @@ private:
     bool explicit_nh() const {return xnh;}
     int ex_iterations() const {return xit;}
     long ex_misses() const {return xmiss;}
+    long ex_redos() const {return xredos;}
     double ex_maxrel() const {return xmaxrel;}
     //  the explicit step with the ship pressure of X 402 1: its level sps (= -pbh); otherwise an array the kernels do not read
     int shp() const {return P.xps!=0 ? SIA_SPS : SFA_DEP;}

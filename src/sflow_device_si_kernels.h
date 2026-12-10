@@ -733,14 +733,14 @@ SFL_INL void sfx_disp(const sfl_par P, int j, int i, const device sfr *ld, const
     fdy[q] = a==1 ? P.bdisp*P.g*(ln - ls)/(dpy[j+3] + dpy[j+2]) : 0.0f;
 }
 
-//  the conjugate gradients of the explicit step without waits: the residual of the start r0.r0 (sc 6), the counter of the
-//  iterations (sc 8); one work item
+//  the conjugate gradients without waits: the residual of the start r0.r0 (sc 6: P.c, or the one of now if P.c < 0), the
+//  counter of the iterations (sc 8); one work item
 SFL_INL void sfx_cgini(const sfl_par P, int j, int i, device sfr *sc)
 {
     if(i!=0 || j!=0)
     return;
 
-    sc[6] = sc[1];
+    sc[6] = P.c<0.0f ? sc[1] : P.c;
     sc[8] = 0.0f;
 }
 
@@ -3194,6 +3194,136 @@ SFL_INL void nhs_add(const sfl_par P, int j, int i, const device sfr *ze, const 
     xp[q] += P.c*zp[q];
 }
 
+//  copies of whole arrays (the halo with them), work item (j, i) of the padded grid: the state of a step to run it again
+SFL_INL void sfx_copy(const sfl_par P, int j, int i, const device sfr *a, device sfr *b)
+{
+    const int q = i*P.nj + j;
+    b[q] = a[q];
+}
+
+SFL_INL void sfx_copyb(const sfl_par P, int j, int i, const device sfl_u8 *a, device sfl_u8 *b)
+{
+    const int q = i*P.nj + j;
+    b[q] = a[q];
+}
+
+//  FGMRES(m) of the coupled solve with its scalars on the device (nh_solve): the state after the m+16 scalars of sc,
+//  g0 = m+16: bn, beta, rel, done, the steps to convergence, the steps, the tolerance; the Hessenberg matrix (m+1 rows
+//  of m) from g0+16, then cs, sn, g (m+1), y. One work item each.
+SFL_INL int nhs_g0(const sfl_par P) {return P.nhm + 16;}
+
+//  the start of a cycle: beta = |v0| (sc 0); with P.col 1 the norm of the right-hand side bn first (sc m+4..m+6, as
+//  nh_solve); P.c the tolerance
+SFL_INL void nhs_gini(const sfl_par P, int j, int i, device sfr *sc)
+{
+    if(i!=0 || j!=0)
+    return;
+
+    const int m = P.nhm, g0 = nhs_g0(P);
+    const int ig = g0 + 16 + (m+1)*m + 2*m;
+
+    if(P.col==1)
+    {
+        const sfr b = sc[m+4] + 2.0f*sc[m+5] + sc[m+6];
+        sc[g0] = sfl_max(sfl_sqrt(sfl_max(b,0.0f)),1.0e-30f);
+        sc[g0+6] = P.c;
+    }
+
+    const sfr beta = sfl_sqrt(sfl_max(sc[0],0.0f));
+    sc[g0+1] = beta;
+    sc[g0+2] = beta/sc[g0];
+    sc[g0+3] = (beta>sc[g0+6]*sc[g0]) ? 0.0f : 1.0f;
+    sc[g0+4] = 0.0f;
+    sc[g0+5] = 0.0f;
+
+    for(int l=0; l<=m; ++l)
+    sc[ig+l] = 0.0f;
+
+    sc[ig] = beta;
+}
+
+//  the column P.slot of the Hessenberg matrix from the dots of the step (sc 1..P.slot+1, the norm sc P.slot+2), the Givens
+//  rotations, the residual; nothing once converged
+SFL_INL void nhs_givens(const sfl_par P, int j, int i, device sfr *sc)
+{
+    if(i!=0 || j!=0)
+    return;
+
+    const int m = P.nhm, g0 = nhs_g0(P), jj = P.slot;
+    const int ih = g0 + 16, ic = ih + (m+1)*m, is = ic + m, ig = is + m;
+
+    if(sc[g0+3]!=0.0f)
+    return;
+
+    for(int l=0; l<=jj; ++l)
+    sc[ih + l*m + jj] = sc[1+l];
+
+    sc[ih + (jj+1)*m + jj] = sfl_sqrt(sfl_max(sc[2+jj],0.0f));
+
+    for(int l=0; l<jj; ++l)
+    {
+        const sfr a = sc[ih + l*m + jj], b = sc[ih + (l+1)*m + jj];
+        sc[ih + l*m + jj] = sc[ic+l]*a + sc[is+l]*b;
+        sc[ih + (l+1)*m + jj] = -sc[is+l]*a + sc[ic+l]*b;
+    }
+
+    const sfr a0 = sc[ih + jj*m + jj], a1 = sc[ih + (jj+1)*m + jj];
+    const sfr rr = sfl_sqrt(a0*a0 + a1*a1);
+    const sfr c = rr>0.0f ? a0/rr : 1.0f, s = rr>0.0f ? a1/rr : 0.0f;
+    sc[ic+jj] = c;
+    sc[is+jj] = s;
+    sc[ih + jj*m + jj] = rr;
+    sc[ih + (jj+1)*m + jj] = 0.0f;
+    sc[ig+jj+1] = -s*sc[ig+jj];
+    sc[ig+jj] = c*sc[ig+jj];
+
+    const sfr rel = sfl_abs(sc[ig+jj+1])/sc[g0];
+    sc[g0+2] = rel;
+    sc[g0+5] = sfr(jj+1);
+
+    if(!(rel>sc[g0+6]))
+    {
+        sc[g0+3] = 1.0f;
+        sc[g0+4] = sfr(jj+1);
+    }
+}
+
+//  y of the first P.slot steps (back substitution), 0 beyond
+SFL_INL void nhs_ysolve(const sfl_par P, int j, int i, device sfr *sc)
+{
+    if(i!=0 || j!=0)
+    return;
+
+    const int m = P.nhm, g0 = nhs_g0(P), k = P.slot;
+    const int ih = g0 + 16, ig = ih + (m+1)*m + 2*m, iy = ig + m + 1;
+
+    for(int l=m-1; l>=0; --l)
+    {
+        sfr s = 0.0f;
+
+        if(l<k)
+        {
+            s = sc[ig+l];
+            for(int q=l+1; q<k; ++q) s -= sc[ih + l*m + q]*sc[iy+q];
+            s = sc[ih + l*m + l]!=0.0f ? s/sc[ih + l*m + l] : 0.0f;
+        }
+
+        sc[iy+l] = s;
+    }
+}
+
+//  x += y_l z_l, l = P.slot
+SFL_INL void nhs_adds(const sfl_par P, int j, int i, const device sfr *sc, const device sfr *ze, const device sfr *zp,
+                      device sfr *xe, device sfr *xp)
+{
+    const int q = sfl_q(i,j,P.nj);
+    const int m = P.nhm;
+    const sfr y = sc[nhs_g0(P) + 16 + (m+1)*m + 3*m + 1 + P.slot];
+
+    xe[q] += y*ze[q];
+    xp[q] += y*zp[q];
+}
+
 //  the non-hydrostatic part of the discharge of a face (lp: the A 220 3 term of the increment)
 SFL_INL void nhs_xqn(const sfl_par P, int j, int gi, const device sfr *p, const device sfr *lp, const device sfr *cx,
                      const device sfr *k1, device sfr *qn)
@@ -3246,7 +3376,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
                     SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, NHK_PACK, NHK_SMOOTH_P, SFK_SGHOST_E, SFK_SGHOST_EP, SFK_OUTLV, SFK_RLXE, SFK_RLXM,
-                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, SIK_N};
+                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -3367,6 +3497,12 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(XK_DADD,sfx_dadd(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(XK_CGINI,sfx_cgini(P,x,y,f[0])) \
     SFL_SI_LOOP(XK_CGSAVE,sfx_cgsave(P,x,y,f[0])) \
+    SFL_SI_LOOP(NHK_GINI,nhs_gini(P,x,y,f[0])) \
+    SFL_SI_LOOP(NHK_GIVENS,nhs_givens(P,x,y,f[0])) \
+    SFL_SI_LOOP(NHK_YSOLVE,nhs_ysolve(P,x,y,f[0])) \
+    SFL_SI_LOOP(NHK_ADDS,nhs_adds(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
+    SFL_SI_LOOP(XK_COPY,sfx_copy(P,x,y,f[0],f[1])) \
+    SFL_SI_LOOP(XK_COPYB,sfx_copyb(P,x,y,b[0],b[1])) \
     SFL_SI_LOOP(SFK_OUTLV,sfl_outlevel(P,x,y,f[0],f[1],f[2],b[3],f[4])) \
 }
 
@@ -3386,6 +3522,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
                                                    "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb","k_nhs_pack","k_nhs_smooth_p","k_sfl_solid_ghost_e","k_sfl_solid_ghost_ep","k_sfl_outlevel","k_sfl_relax_eta","k_sfl_relax_mom",
-                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave"};
+                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb"};
 
 #endif

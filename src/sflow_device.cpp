@@ -407,6 +407,11 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     kcnt.assign(SIK_N,0);
     if(const char *e=getenv("REEF3D_SFLOW_DEVICE_NHM"))
     nhm=std::max(atoi(e),2);
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_NHSYNC"))
+    nhgs=atoi(e)==0;
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_NHPAD"))
+    nhpad=std::max(atoi(e),0);
+    P.nhm=nhm;
 
     const long w=bits/8;
     long o=0;
@@ -493,14 +498,14 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(xnh)
             {
                 if(a==SIA_AXS || a==SIA_AYS || a==SIA_RR || a==SIA_DG || a==SIA_Z || a==SIA_R || a==SIA_D || a==SIA_PP
-                   || a==SIA_AP || a==NHA_WH || a==NHA_P || a==NHA_PHI || (a>=XNA_WH1 && a<=XNA_GS)) n=N*w;
+                   || a==SIA_AP || a==NHA_WH || a==NHA_P || a==NHA_PHI || (a>=XNA_WH1 && a<=XNA_GS) || (a>=XNA_S0 && a<=XNA_S8)) n=N*w;
                 if(a==SIA_DPX) n=ni*w;
                 if(a==SIA_DPY) n=nj*w;
                 if(a==SIA_PART1 || a==SIA_PART2) n=(long)nx*snb*w;
                 if(a==SIA_ROW1 || a==SIA_ROW2) n=(nx+64)*w;
                 if(a==SIA_SC) n=32*w;
                 if(a==XNA_RD) n=(long)nx*nb*w;
-                if(a==XNA_ACT || a==XNA_XW) n=N;
+                if(a==XNA_ACT || a==XNA_XW || a==XNA_SW0 || a==XNA_SW1) n=N;
                 if(a>=NHA_N)
                 {
                     const int l=1 + (a-NHA_N)/6;
@@ -561,10 +566,10 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a>=SIA_DCE && a<=SIA_VHD) n=idiff ? N*w : 0;
             if(a>=SIA_N && a<NHA_N)
             {
-                n=(nh && !(a>=XNA_WH1 && a<=XNA_XW)) ? N*w : 0;
+                n=(nh && !(a>=XNA_WH1 && a<=XNA_SW1)) ? N*w : 0;
                 if(a==NHA_CC) n*=18;
                 if(a==NHA_CX || a==NHA_CY || a==NHA_M5 || a==NHA_M2) n*=5;
-                if(a==NHA_SC) n=nh ? (nhm+16)*w : 0;
+                if(a==NHA_SC) n=nh ? (nhm+16 + 16 + (nhm+1)*nhm + 4*nhm + 2)*w : 0;
             }
             if(a>=NHA_N && a<nhc0)
             {
@@ -1012,6 +1017,15 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
     xmid=mid;
     xns=0;
 
+    //  the pressure solves without waits: the state of the start, to run the step again if one of them ended above the
+    //  tolerance
+    xsaved=false;
+    if(xnh && !xsync && !xredo && !xhist.empty())
+    {
+        ex_save(false);
+        xsaved=true;
+    }
+
     //  the ghost cells of the open edges of this step (edge_set)
     if(anyopen)
     edges(0,0);
@@ -1110,11 +1124,27 @@ bool sflow_device::timestep(lexer *p,ghostcell *pgc)
     p->vmax=vm;
     p->viscmax=0.0;
 
-    //  the pressure solves of the step without waits (sflow_device_ex.cpp: ex_cg)
-    if(xnh && !xsync && !ex_check())
+    //  the pressure solves of the step without waits (sflow_device_ex.cpp: ex_cg): one above the tolerance, the step
+    //  again from its start with waits
+    if(xnh && !xsync && xns>0)
     {
-        p->umax=p->vmax=NAN;
-        return false;
+        const int c=ex_check();
+
+        if(c==2)
+        {
+            p->umax=p->vmax=NAN;
+            return false;
+        }
+
+        if(c==1)
+        {
+            ex_save(true);
+            xredo=true;
+            step(p,nullptr);
+            xredo=false;
+            ++xredos;
+            return timestep(p,pgc);
+        }
     }
 
     if(!good || bad>0.0 || !(sg==sg))

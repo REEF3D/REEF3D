@@ -148,8 +148,9 @@ struct sfl_par
                          // the corner copies after the ghost list (sfl_solid_ghost_e)
     int xbeach, xps;     // the explicit step with the non-hydrostatic pressure: a numerical beach; the explicit step with the
                          // ship pressure of X 402 1 (sps = -pbh in the pre-balanced HLL fluxes, sflow_momentum_func::reconstruct)
-    int xfd, xpad2;      // the explicit step with the implicit diffusion A 212 2: its increments of the momenta in fdx, fdy
-                         // (and the stage vertical momentum after it in the non-hydrostatic step)
+    int xfd, nhm;        // the explicit step with the implicit diffusion A 212 2: its increments of the momenta in fdx, fdy
+                         // (and the stage vertical momentum after it in the non-hydrostatic step); FGMRES(m) of the
+                         // coupled solve: m (its state on the device after the m+16 scalars of NHA_SC, nhs_gini)
     sfr cwn, adisp;      // ... 1.5/alpha, alpha (A 224)
     sfr bdisp, c;        // ... (alpha - 1)/3; factor of nhs_add
     sfr kw, nu;          // ... 2 pi/10: wave number of a wave of 10 cells times dx (its limit of the time step); A 212 2: W 2

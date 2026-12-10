@@ -909,6 +909,50 @@ kernel void k_sfx_cgsave(constant sfl_par &P [[buffer(0)]],
     sfx_cgsave(P,int(g.x),int(g.y),sc);
 }
 
+kernel void k_nhs_gini(constant sfl_par &P [[buffer(0)]],
+                  device float *sc [[buffer(1)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    nhs_gini(P,int(g.x),int(g.y),sc);
+}
+
+kernel void k_nhs_givens(constant sfl_par &P [[buffer(0)]],
+                  device float *sc [[buffer(1)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    nhs_givens(P,int(g.x),int(g.y),sc);
+}
+
+kernel void k_nhs_ysolve(constant sfl_par &P [[buffer(0)]],
+                  device float *sc [[buffer(1)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    nhs_ysolve(P,int(g.x),int(g.y),sc);
+}
+
+kernel void k_nhs_adds(constant sfl_par &P [[buffer(0)]],
+                  const device float *sc [[buffer(1)]], const device float *ze [[buffer(2)]],
+                  const device float *zp [[buffer(3)]], device float *xe [[buffer(4)]],
+                  device float *xp [[buffer(5)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    nhs_adds(P,int(g.x),int(g.y),sc,ze,zp,xe,xp);
+}
+
+kernel void k_sfx_copy(constant sfl_par &P [[buffer(0)]],
+                  const device float *a [[buffer(1)]], device float *b [[buffer(2)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfx_copy(P,int(g.x),int(g.y),a,b);
+}
+
+kernel void k_sfx_copyb(constant sfl_par &P [[buffer(0)]],
+                  const device uchar *a [[buffer(1)]], device uchar *b [[buffer(2)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfx_copyb(P,int(g.x),int(g.y),a,b);
+}
+
 kernel void k_sil_xr(constant sfl_par &P [[buffer(0)]],
                   device float *sc [[buffer(1)]], const device float *p [[buffer(2)]],
                   const device float *ap [[buffer(3)]], device float *x [[buffer(4)]],
