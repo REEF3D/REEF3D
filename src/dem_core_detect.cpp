@@ -383,11 +383,17 @@ void dem_core::narrow(int a, int b, double margin)
             for(int v=0; v<4; ++v)
             poly.push_back({dem_vec(Ob.x + so*SO.dim(ko)*Ob.R.col(ko) + sp[v]*SO.dim(po)*Ob.R.col(po) + sq[v]*SO.dim(qo)*Ob.R.col(qo)),v});
 
+            // the sides of the reference face are moved out by a thousandth of its half widths: the
+            // corners of an incident face of the same size (stacked boxes) lie on them, and a drift of
+            // 1e-9 m to either side swapped a corner for two clipped points with other feature numbers
+            // in every other step, so that the warm start missed half of the contacts (a stack of 40
+            // boxes drifted 0.3 mm sideways in 0.2 s)
             int ax[2] = {(kr+1)%3,(kr+2)%3};
+            double cliptol = 1.0e-3*std::min(SR.dim(ax[0]),SR.dim(ax[1]));
             for(int pl=0; pl<4 && !poly.empty(); ++pl)
             {
                 dem_vec np = (pl%2==0 ? 1.0 : -1.0)*Rb.R.col(ax[pl/2]);
-                double hp = SR.dim(ax[pl/2]);
+                double hp = SR.dim(ax[pl/2]) + cliptol;
                 tmp.clear();
                 int nv = poly.size();
                 for(int v=0; v<nv; ++v)
