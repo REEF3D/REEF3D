@@ -46,12 +46,56 @@ void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
     
     // generation-zone columns, registered for the cached evaluation (iowave_dist.cpp); only these
     // are evaluated. Zone sources (B 524) per column.
-    if(!gen_built) genzone4_build(p,pgc);
-    
+    if(!gen_built)
+    {
+    genzone4_build(p,pgc);
+    gdist = 0;
+    }
+
+    // the evaluation spread over the ranks (iowave_gendist.cpp); the cost of a column: eta and the
+    // velocities at B 160 + 1 levels (+1 with A 220 4)
+    if(gdist==0)
+    {
+        const bool uvw = u_switch==1 || v_switch==1 || w_switch==1;
+        const double nl = uvw ? double(p->B160 + 1 + (p->A220==4 ? 1 : 0)) : 0.0;
+
+        // the probe: as below for column q (on the levels of the present eta)
+        const bool zs = zones.has_sources();
+        gdist_build(p,pgc,std::vector<double>(gen_i.size(),1.0+nl),[&](int q)
+        {
+            i = gen_i[q];
+            j = gen_j[q];
+
+            if(zs)
+            select_sources(gen_src[q]);
+
+            PSLICECHECK4
+            {
+            if(h_switch==1)
+            wave_eta_c(p,pgc,q);
+
+                if(uvw)
+                {
+                const double dz = (eta(i,j) + p->wd - b->bed(i,j))/(double(p->B160));
+                double zq = -p->wd;
+                for(int qn=0;qn<=p->B160;++qn)
+                {
+                double uw, vw, wq;
+                wave_uvw_c(p,pgc,q,zq,uw,vw,wq);
+                zq+=dz;
+                }
+                }
+            }
+
+            if(zs)
+            select_sources(nullptr);
+        });
+    }
+
     // the same time on the same grid and bed as the last evaluation: the values are still those
     {
     bool same = (pc2D_p==p && pc2D_time==p->simtime && pc2D_bed.size()==gen_i.size());
-    
+
         if(same)
         for(size_t q=0; q<gen_i.size(); ++q)
         if(pc2D_bed[q]!=b->bed(gen_i[q],gen_j[q]))
@@ -59,7 +103,18 @@ void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
         same=false;
         break;
         }
-        
+
+        // spread: collective; the ranks whose values are still those ask for nothing
+        if(gdist==1)
+        {
+            if(pgc->globalimax(same ? 0 : 1)>0)
+            sflow_precalc_relax_dist(p,b,pgc,!same);
+
+            p->wavecalctime+=pgc->timer()-starttime;
+            nhflow_rankprof::t[nhflow_rankprof::precalc] += pgc->timer()-starttime;
+            return;
+        }
+
         if(same)
         {
         p->wavecalctime+=pgc->timer()-starttime;
@@ -182,4 +237,193 @@ void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
 
     p->wavecalctime+=pgc->timer()-starttime;
     nhflow_rankprof::t[nhflow_rankprof::precalc] += pgc->timer()-starttime;
+}
+
+// the evaluation spread over the ranks. Per generation-zone column the rank sends whether it needs it (the
+// active columns, PSLICECHECK4, of a rank whose values are not still those of the last call), the level of the
+// background (B 523) and the bed at the column, and its present eta (the levels when h_switch is 0). The
+// evaluators compute, as wavegen_2D_precalc does, first eta of all their columns, then the depth-averaged
+// u, v, w at the B 160 + 1 levels (from that eta, the background and the bed, in the same arithmetic; with
+// A 220 4 the velocity at the reference level), each rank's columns in its order, and send eta, u, v, w back.
+// eta of an interior column is not changed by the halo exchange that follows it in wavegen_2D_precalc, so
+// the levels are those of the local evaluation: bit for bit.
+void iowave::sflow_precalc_relax_dist(lexer *p, fdm2D *b, ghostcell *pgc, bool need)
+{
+    const int P = p->mpi_size;
+    const bool zsel = zones.has_sources();
+    const bool uv = u_switch==1 || v_switch==1;
+    const bool ww = w_switch==1;
+
+    double tx0 = pgc->timer();
+
+    // to the evaluators: per column [needed, background level, bed, eta]
+    gd_sbuf.clear();
+    gd_scnt.assign(P,0);
+    size_t m=0;
+    long ncol=0;
+    for(int e=0; e<P; ++e)
+    for(int c=0; c<gsp.send_cnt[e]; ++c, ++m)
+    {
+        const int q = gsp.send[m];
+        i = gen_i[q];
+        j = gen_j[q];
+
+        const bool act = need && p->flagslice4[IJ]>0;
+
+        double ebg = 0.0;
+        if(act && bg_on)
+        {
+        const int bgi = gen_bg(p);
+        ebg = bgi>=0 ? bgs.eta(bgi,p->XP[IP],p->YP[JP]) : 0.0;
+        }
+
+        gd_sbuf.push_back(act ? 1.0 : 0.0);
+        gd_sbuf.push_back(ebg);
+        gd_sbuf.push_back(b->bed(i,j));
+        gd_sbuf.push_back(eta(i,j));
+        gd_scnt[e] += 4;
+        ncol += act ? 1 : 0;
+    }
+
+    gsp.exchange(gd_sbuf,gd_scnt,gd_rbuf,gd_rcnt);
+
+    double tx1 = pgc->timer();
+    nhflow_rankprof::t[nhflow_rankprof::exchange] += tx1-tx0;
+
+    // my share: eta of all my columns, then the velocities
+    const int nev = int(gd_src.size());
+    std::vector<double> val(4*size_t(nev),0.0);
+
+    for(int k=0; k<nev; ++k)
+    {
+        const double *r = &gd_rbuf[4*size_t(k)];
+
+        if(zsel)
+        select_sources(gd_src[k]);
+
+        if(r[0]>0.5 && h_switch==1)
+        val[4*size_t(k)] = wave_eta_c(p,pgc,k);
+        else
+        val[4*size_t(k)] = r[3];
+    }
+
+    if(zsel)
+    select_sources(nullptr);
+
+    double tp1 = pgc->timer();
+    nhflow_rankprof::t[nhflow_rankprof::theory_eta] += tp1-tx1;
+
+    long evc=0;
+    if(uv || ww)
+    for(int k=0; k<nev; ++k)
+    {
+        const double *r = &gd_rbuf[4*size_t(k)];
+
+        if(r[0]<0.5)
+        continue;
+
+        if(zsel)
+        select_sources(gd_src[k]);
+
+        const double ebg = r[1];
+        const double bed = r[2];
+        const double et = val[4*size_t(k)];
+
+        const double deltaz = (ebg + et + p->wd - bed)/(double(p->B160));
+        double u_val=0.0;
+        double v_val=0.0;
+        double w_val=0.0;
+        double zq=-p->wd;
+
+        for(int qn=0;qn<=p->B160;++qn)
+        {
+        double uw, vw, wq;
+        wave_uvw_c(p,pgc,k,zq,uw,vw,wq);
+        u_val += uw;
+        if(p->j_dir==1)
+        v_val += vw;
+        w_val += wq;
+        zq+=deltaz;
+        }
+
+        u_val/=double(p->B160+1);
+        v_val/=double(p->B160+1);
+        w_val/=double(p->B160+1);
+        evc += p->B160+1;
+
+        // Boussinesq (A 220 4): velocity at the reference level z_a
+        if(p->A220==4)
+        {
+        double uw, vw, wq;
+        zq = -0.53*(p->wd - bed) + 0.47*et;
+        wave_uvw_c(p,pgc,k,zq,uw,vw,wq);
+        u_val = uw;
+        v_val = (p->j_dir==1)?vw:0.0;
+        ++evc;
+        }
+
+        val[4*size_t(k)+1] = u_val;
+        val[4*size_t(k)+2] = v_val;
+        val[4*size_t(k)+3] = w_val;
+    }
+
+    if(zsel)
+    select_sources(nullptr);
+
+    double tp2 = pgc->timer();
+    nhflow_rankprof::t[nhflow_rankprof::theory_uvw] += tp2-tp1;
+    nhflow_rankprof::ev_cells = evc;
+
+    // back: four values per column
+    gsp.exchange(val,gd_rcnt,gd_rbuf,gd_scnt);
+
+    // eta, the halo exchange (every rank: a rank called here when any needed it), the velocities in the
+    // count sequence of the relaxation functions
+    if(need && h_switch==1)
+    for(size_t q=0; q<gen_i.size(); ++q)
+    {
+        i = gen_i[q];
+        j = gen_j[q];
+
+        PSLICECHECK4
+        eta(i,j) = gd_rbuf[4*size_t(gsp.pos[q])];
+    }
+
+    pgc->gcsl_start4(p,eta,50);
+
+    int cuv=0, cw=0;
+    if(need && (uv || ww))
+    for(size_t q=0; q<gen_i.size(); ++q)
+    {
+        i = gen_i[q];
+        j = gen_j[q];
+
+        PSLICECHECK4
+        {
+        const double *r = &gd_rbuf[4*size_t(gsp.pos[q])];
+
+            if(uv)
+            {
+            uval[cuv] = r[1];
+            vval[cuv] = r[2];
+            ++cuv;
+            }
+
+            if(ww)
+            {
+            wval[cw] = r[3];
+            ++cw;
+            }
+        }
+    }
+
+    pc2D_p = p;
+    pc2D_time = p->simtime;
+    pc2D_bed.resize(gen_i.size());
+    for(size_t q=0; q<gen_i.size(); ++q)
+    pc2D_bed[q] = b->bed(gen_i[q],gen_j[q]);
+
+    nhflow_rankprof::t[nhflow_rankprof::exchange] += pgc->timer()-tp2;
+    nhflow_rankprof::cols = ncol;
+    nhflow_rankprof::cells = long(cuv>cw ? cuv : cw)*long(p->B160 + 1 + (p->A220==4 ? 1 : 0));
 }

@@ -330,6 +330,7 @@ private:
     bool gdist_worth(lexer*,ghostcell*,const std::vector<double>&,const std::function<void(int)>&);
     void fnpf_precalc_relax_dist(lexer*,ghostcell*);
     void nhflow_precalc_relax_dist(lexer*,fdm_nhf*,ghostcell*);
+    void sflow_precalc_relax_dist(lexer*,fdm2D*,ghostcell*,bool);
     int gdist=0;
     wavegen_spread gsp;
     std::vector<const std::vector<int>*> gd_src;      // sources (B 524) of the columns I evaluate
