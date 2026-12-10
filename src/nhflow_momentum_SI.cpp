@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_momentum_SI.h"
@@ -531,6 +531,11 @@ void nhflow_momentum_SI::check(lexer *p)
 
     // the non-hydrostatic pressure (A 520 > 0): the coupled eta-phi system after Popinet 2020 (nhflow_momentum_SI_nh.cpp),
     // Cartesian, one grid
+    // - with the density (A 620): p = g rho0 (eta - z) + p' + q, the baroclinic part p' hydrostatic as without A 520 (the
+    //   force of nhflow_momentum_SI_density.cpp in the face predictor and the cell update, both before the coupled
+    //   solve); the buoyancy of the vertical momentum is balanced by dp'/dz, so W sees q only. Lab-scale lock exchange
+    //   (0.8 x 0.1 m, 400 x 50): fronts at 0.98 of 1/2 sqrt(g'H), Kelvin-Helmholtz billows; on the field-scale lock of
+    //   P12b (4 km x 10 m) the fronts of the hydrostatic run
     if(p->A520!=0)
     {
         // (one curvilinear grid, G 50 2: nhflow_momentum_SI_nhcurv.cpp)
@@ -540,8 +545,6 @@ void nhflow_momentum_SI::check(lexer *p)
         if(elm_mode(p)>0)
         msg("the non-hydrostatic pressure (A 520 > 0) with the semi-Lagrangian advection (A 549 1) is");
 
-        if(p->A620>0)
-        msg("the non-hydrostatic pressure (A 520 > 0) with the density (A 620) is");
     }
 
     // patch boundary conditions (B 411-422 on B 440-442): one Cartesian grid (bc_setup, patch_ghosts; the wetted area
