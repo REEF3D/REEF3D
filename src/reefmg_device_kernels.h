@@ -453,6 +453,44 @@ inline void rmg_prolong(const rmg_tp T, int m, int r, int k,
     fu[q] += w00*c00 + w10*c10 + w01*c01 + w11*c11;
 }
 
+//  N 27: the couplings of row k of a regular FNPF column from its column data
+//  (see the level-0 block below: mc, ml)
+struct rmg_c7
+{
+    float p, n, s, w, e, t, b;
+};
+
+inline rmg_c7 rmg_mf_row(const device float *mc, const device float *ml, int qc, int sk, int k, int nz)
+{
+    rmg_c7 c;
+    if(k==0)
+    {
+        c.p = mc[10*sk+qc];
+        c.n = mc[11*sk+qc];
+        c.s = mc[12*sk+qc];
+        c.w = mc[13*sk+qc];
+        c.e = mc[14*sk+qc];
+        c.t = (nz>1) ? mc[15*sk+qc] : 0.0f;
+        c.b = 0.0f;
+        return c;
+    }
+    const float s = ml[k];
+    const float s2 = mc[5*sk+qc] + s*(mc[6*sk+qc] + s*mc[7*sk+qc]);
+    const float sxx = mc[8*sk+qc] + s*mc[9*sk+qc];
+    const float t1 = s2*ml[nz+k];
+    const float t2 = s2*ml[2*nz+k];
+    const float t3 = sxx*ml[3*nz+k];
+    c.p = mc[4*sk+qc] + t1 + t2;
+    c.n = mc[qc];
+    c.s = mc[sk+qc];
+    c.w = mc[2*sk+qc];
+    c.e = mc[3*sk+qc];
+    c.t = (k<nz-1) ? -(t1 + t3) : 0.0f;
+    c.b = -(t2 - t3);
+    return c;
+}
+
+
 //  Coarse operator of one coarse cell, reefmg_core::coarsen_t in single
 //  precision: the face coefficients recovered from the fine rows,
 //  averaged over the fine faces of the coarse face and rebuilt with the
@@ -466,7 +504,8 @@ inline void rmg_coarsen(const rmg_tp T, int M, int R, int K,
                         device float *cp, device float *cn, device float *cs,
                         device float *cw, device float *ce, device float *ct,
                         device float *cb, device unsigned char *cact,
-                        const device float *chx, const device float *chy)
+                        const device float *chx, const device float *chy,
+                        const device float *mc, const device float *ml)
 {
     if(M>=T.chh)
     return;
@@ -493,8 +532,19 @@ inline void rmg_coarsen(const rmg_tp T, int M, int R, int K,
         continue;
         ++na;
 
-        const float vp = fp[qf], vn = fn[qf], vs = fs[qf], vw = fw[qf];
-        const float ve = fe[qf], vt = ft[qf], vb = fb[qf];
+        //  N 27: a regular FNPF column (act 2) of level 0 has no stored rows:
+        //  its couplings from its column data (rmg_mf_row)
+        float vp, vn, vs, vw, ve, vt, vb;
+        if(fact[qf]==2)
+        {
+            const rmg_c7 c = rmg_mf_row(mc,ml,rmg_q(i,j,0,T.fhh,T.fsi,T.fsk),T.fsk,k,T.nz);
+            vp = c.p; vn = c.n; vs = c.s; vw = c.w; ve = c.e; vt = c.t; vb = c.b;
+        }
+        else
+        {
+            vp = fp[qf]; vn = fn[qf]; vs = fs[qf]; vw = fw[qf];
+            ve = fe[qf]; vt = ft[qf]; vb = fb[qf];
+        }
         const float hxf = fhx[i+1], hyf = fhy[j+1];
         const float vol = hxf*hyf;
 
@@ -592,6 +642,11 @@ inline void rmg_factor(const rmg_lp P, int m, int r,
     const int sk = P.sk;
     const int q0 = rmg_q(x.i,x.j,0,P.hh,P.si,sk);
 
+    //  N 27: a regular FNPF column (act 2 at its bed, level 0) is smoothed
+    //  from its column data and needs no factors
+    if(act[q0]==2)
+    return;
+
     bool any = false;
     for(int k=0; k<P.nz; ++k)
     if(act[q0+k*sk]!=0)
@@ -633,6 +688,11 @@ inline void rmg_factor_h(const rmg_lp P, int m, int r,
     return;
     const int sk = P.sk;
     const int q0 = rmg_q(x.i,x.j,0,P.hh,P.si,sk);
+
+    //  N 27: a regular FNPF column (act 2 at its bed, level 0) is smoothed
+    //  from its column data and needs no factors
+    if(act[q0]==2)
+    return;
 
     bool any = false;
     for(int k=0; k<P.nz; ++k)
@@ -743,41 +803,6 @@ inline void rmg_apply(const rmg_lp P, int m, int r, int k, int mode,
 //  the bed row k = 0: p n s w e t.  ml: s_k, A_k, B_k, C_k, four arrays of nz.
 //  The couplings of row k, as the assembly (fnpf_laplace_cds2) builds them, in
 //  single precision; the top row has no t.
-struct rmg_c7
-{
-    float p, n, s, w, e, t, b;
-};
-
-inline rmg_c7 rmg_mf_row(const device float *mc, const device float *ml, int qc, int sk, int k, int nz)
-{
-    rmg_c7 c;
-    if(k==0)
-    {
-        c.p = mc[10*sk+qc];
-        c.n = mc[11*sk+qc];
-        c.s = mc[12*sk+qc];
-        c.w = mc[13*sk+qc];
-        c.e = mc[14*sk+qc];
-        c.t = (nz>1) ? mc[15*sk+qc] : 0.0f;
-        c.b = 0.0f;
-        return c;
-    }
-    const float s = ml[k];
-    const float s2 = mc[5*sk+qc] + s*(mc[6*sk+qc] + s*mc[7*sk+qc]);
-    const float sxx = mc[8*sk+qc] + s*mc[9*sk+qc];
-    const float t1 = s2*ml[nz+k];
-    const float t2 = s2*ml[2*nz+k];
-    const float t3 = sxx*ml[3*nz+k];
-    c.p = mc[4*sk+qc] + t1 + t2;
-    c.n = mc[qc];
-    c.s = mc[sk+qc];
-    c.w = mc[2*sk+qc];
-    c.e = mc[3*sk+qc];
-    c.t = (k<nz-1) ? -(t1 + t3) : 0.0f;
-    c.b = -(t2 - t3);
-    return c;
-}
-
 //  rmg_smooth on level 0: a regular column takes its couplings from mc and
 //  eliminates its tridiagonal on the fly (the LU of rmg_factor, the
 //  substitution of rmg_smooth; up to 64 layers), reading no stored rows and
@@ -920,6 +945,22 @@ inline void rmg_restrict_residual_mf(const rmg_tp T, const rmg_lp F, int M, int 
     const int qc = rmg_q(I,J,k,T.chh,T.csi,T.csk);
     cf[qc] = s;
     cu[qc] = 0.0f;
+}
+
+//  rmg_restrict_residual_mf for one coarse column, all its layers in one thread
+//  (the column data of its fine columns read once per layer from the cache, not
+//  by one thread per layer)
+inline void rmg_restrict_residual_mfc(const rmg_tp T, const rmg_lp F, int M, int R,
+                                      const device float *f, const device float *u,
+                                      const device float *cp, const device float *cn,
+                                      const device float *cs, const device float *cw,
+                                      const device float *ce, const device float *ct,
+                                      const device float *cb,
+                                      device float *cf, device float *cu,
+                                      const device float *mc, const device float *ml)
+{
+    for(int k=0; k<T.nz; ++k)
+    rmg_restrict_residual_mf(T,F,M,R,k,f,u,cp,cn,cs,cw,ce,ct,cb,cf,cu,mc,ml);
 }
 
 //  rmg_apply on level 0 with rmg_resid_at_mf's couplings

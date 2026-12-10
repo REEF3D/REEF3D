@@ -409,7 +409,7 @@ namespace
             for(int k=0;k<T.nz;++k)
             for(int r=0;r<2*T.cnx;++r)
             for(int m=0;m<T.chh;++m)
-            if(l==0 && desc[0].mf && RMG_MF_RESID)
+            if(l==0 && desc[0].mf==2)
             rmg_kern::rmg_restrict_residual_mf(T,P,m,r,k,F(l,RMG_F),F(l,RMG_U),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
                                                F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),F(l+1,RMG_F),F(l+1,RMG_U),
                                                F(l,RMG_MC),F(l,RMG_ML));
@@ -437,7 +437,8 @@ namespace
                                   F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),
                                   A(l),F(l,RMG_HX),F(l,RMG_HY),
                                   F(l+1,RMG_P),F(l+1,RMG_N),F(l+1,RMG_S),F(l+1,RMG_W),F(l+1,RMG_E),
-                                  F(l+1,RMG_T),F(l+1,RMG_B),A(l+1),F(l+1,RMG_HX),F(l+1,RMG_HY));
+                                  F(l+1,RMG_T),F(l+1,RMG_B),A(l+1),F(l+1,RMG_HX),F(l+1,RMG_HY),
+                                  F(0,l==0 && desc[0].mf? RMG_MC : RMG_P),F(0,l==0 && desc[0].mf? RMG_ML : RMG_P));
         }
 
         void k_factor(int l) override
@@ -469,7 +470,7 @@ namespace
             for(int k=0;k<P.nz;++k)
             for(int r=0;r<2*P.nx;++r)
             for(int m=0;m<P.hh;++m)
-            if(l==0 && desc[0].mf && RMG_MF_RESID)
+            if(l==0 && desc[0].mf==2)
             rmg_kern::rmg_apply_mf(P,m,r,k,mode,ff,F(l,u),F(l,y),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
                                    F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),F(l,RMG_MC),F(l,RMG_ML));
             else

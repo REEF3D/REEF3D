@@ -133,9 +133,10 @@ kernel void k_coarsen(constant rmg_tp &T [[buffer(0)]],
                       device float *ce [[buffer(16)]], device float *ct [[buffer(17)]],
                       device float *cb [[buffer(18)]], device unsigned char *cact [[buffer(19)]],
                       const device float *chx [[buffer(20)]], const device float *chy [[buffer(21)]],
+                      const device float *mc [[buffer(22)]], const device float *ml [[buffer(23)]],
                       uint3 g [[thread_position_in_grid]])
 {
-    rmg_coarsen(T,int(g.x),int(g.y),int(g.z),fp,fn,fs,fw,fe,ft,fb,fact,fhx,fhy,cp,cn,cs,cw,ce,ct,cb,cact,chx,chy);
+    rmg_coarsen(T,int(g.x),int(g.y),int(g.z),fp,fn,fs,fw,fe,ft,fb,fact,fhx,fhy,cp,cn,cs,cw,ce,ct,cb,cact,chx,chy,mc,ml);
 }
 
 kernel void k_factor(constant rmg_lp &P [[buffer(0)]],
@@ -199,6 +200,19 @@ kernel void k_smooth_mf(constant rmg_lp &P [[buffer(0)]], constant int2 &cz [[bu
     rmg_smooth_mf(P,cz.x,int(g.x),int(g.y),cz.y,f,u,an,as,aw,ae,ab,hc,cti,act,cn,cs,cw,ce,cb,ctc,mc,ml);
 }
 
+kernel void k_restrict_mfc(constant rmg_tp &T [[buffer(0)]], constant rmg_lp &F [[buffer(1)]],
+                           const device float *f [[buffer(2)]], const device float *u [[buffer(3)]],
+                           const device float *cp [[buffer(4)]], const device float *cn [[buffer(5)]],
+                           const device float *cs [[buffer(6)]], const device float *cw [[buffer(7)]],
+                           const device float *ce [[buffer(8)]], const device float *ct [[buffer(9)]],
+                           const device float *cb [[buffer(10)]],
+                           device float *cf [[buffer(11)]], device float *cu [[buffer(12)]],
+                           const device float *mc [[buffer(13)]], const device float *ml [[buffer(14)]],
+                           uint2 g [[thread_position_in_grid]])
+{
+    rmg_restrict_residual_mfc(T,F,int(g.x),int(g.y),f,u,cp,cn,cs,cw,ce,ct,cb,cf,cu,mc,ml);
+}
+
 kernel void k_restrict_mf(constant rmg_tp &T [[buffer(0)]], constant rmg_lp &F [[buffer(1)]],
                           const device float *f [[buffer(2)]], const device float *u [[buffer(3)]],
                           const device float *cp [[buffer(4)]], const device float *cn [[buffer(5)]],
@@ -253,11 +267,11 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
 
     enum {PS_SMOOTH=0, PS_SMOOTH_H, PS_TAIL, PS_RESTRICT, PS_PROLONG, PS_COARSEN, PS_FACTOR, PS_FACTOR_H,
           PS_WRAP, PS_ZERO, PS_APPLY, PS_AXPY3, PS_DOT2, PS_AXPY3_DOT,
-          PS_SMOOTH_MF, PS_RESTRICT_MF, PS_APPLY_MF, PS_N};
+          PS_SMOOTH_MF, PS_RESTRICT_MF, PS_APPLY_MF, PS_RESTRICT_MFC, PS_N};
     const char *ps_names[PS_N]={"k_smooth","k_smooth_h","k_tail","k_restrict","k_prolong",
                                 "k_coarsen","k_factor","k_factor_h","k_wrap","k_zero",
                                 "k_apply","k_axpy3","k_dot2","k_axpy3_dot",
-                                "k_smooth_mf","k_restrict_mf","k_apply_mf"};
+                                "k_smooth_mf","k_restrict_mf","k_apply_mf","k_restrict_mfc"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
     typedef void* obj;                 // id
@@ -562,6 +576,7 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
                 const double mcb=4.0*RMG_MCN/(desc[0].nz>0? desc[0].nz : 1);
                 bpc[PS_SMOOTH_MF]=0.5*(4+4+4+mcb);
                 bpc[PS_RESTRICT_MF]=4+4+mcb;            // f, u, the column data
+                bpc[PS_RESTRICT_MFC]=4+4+mcb;
                 bpc[PS_APPLY_MF]=4+4+4+mcb;             // f, u, y, the column data
                 bpc[PS_DOT2]=4*4;
                 bpc[PS_ZERO]=4;
@@ -646,8 +661,11 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
         {
             const rmg_kern::rmg_tp T=tp(l);
             const rmg_kern::rmg_lp F=lp(l);
-            const bool mf=(l==0 && desc[0].mf && RMG_MF_RESID);
-            const int ps=mf? PS_RESTRICT_MF : PS_RESTRICT;
+            //  N 27 without the rows of the regular columns: one thread per coarse column (REEFMG_MF_RESTRICT=1:
+            //  one per coarse cell, rmg_restrict_residual_mf)
+            const bool mf=(l==0 && desc[0].mf==2);
+            static const bool percell=(getenv("REEFMG_MF_RESTRICT")!=nullptr && atoi(getenv("REEFMG_MF_RESTRICT"))==1);
+            const int ps=mf? (percell? PS_RESTRICT_MF : PS_RESTRICT_MFC) : PS_RESTRICT;
             obj e=begin(ps,l);
             bytes_at(e,&T,sizeof(T),0);
             bytes_at(e,&F,sizeof(F),1);
@@ -657,7 +675,8 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
             bind(e,l,af,9,2);
             bind(e,l+1,ac,2,11);
             if(mf) bind(e,l,am,2,13);
-            dispatch3(e,ps,T.chh,2*T.cnx,T.nz);
+            if(ps==PS_RESTRICT_MFC) dispatch3(e,ps,T.chh,2*T.cnx,1);
+            else                    dispatch3(e,ps,T.chh,2*T.cnx,T.nz);
         }
 
         void k_prolong(int l) override
@@ -680,6 +699,10 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
             const int af[]={RMG_P,RMG_N,RMG_S,RMG_W,RMG_E,RMG_T,RMG_B,RMG_ACT,RMG_HX,RMG_HY};
             bind(e,l,af,10,2);
             bind(e,l+1,af,10,12);
+            //  N 27: the column data of level 0 (any array elsewhere: not read, no act 2 there)
+            const bool mf=(l==0 && desc[0].mf);
+            const int am[]={mf? RMG_MC : RMG_P,mf? RMG_ML : RMG_P};
+            bind(e,l,am,2,22);
             dispatch3(e,PS_COARSEN,T.chh,2*T.cnx,T.nz);
         }
 
@@ -718,7 +741,7 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
         {
             const rmg_kern::rmg_lp P=lp(l);
             const int mode=(f>=0)? 1 : 0;
-            const bool mf=(l==0 && desc[0].mf && RMG_MF_RESID);
+            const bool mf=(l==0 && desc[0].mf==2);
             const int ps=mf? PS_APPLY_MF : PS_APPLY;
             obj e=begin(ps,l);
             bytes_at(e,&P,sizeof(P),0);

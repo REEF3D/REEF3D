@@ -70,11 +70,11 @@ enum rmg_array {RMG_P=0, RMG_N, RMG_S, RMG_W, RMG_E, RMG_T, RMG_B, RMG_TC, RMG_T
 //  reefmg_device_kernels.h
 const int RMG_MCN=16;
 
-//  N 27: the residual of the restriction and the Krylov products of level 0 from the column data too
-//  (rmg_restrict_residual_mf, rmg_apply_mf). Off: on the M3 Max they ran at 85-137 GB/s against
-//  about 300 with the stored rows, which are uploaded anyway in this version; only the smoother
-//  (rmg_smooth_mf) gains (0.65 against 0.89 ms per half-sweep at 1200 x 1200 x 12).
-const bool RMG_MF_RESID=false;
+//  N 27 on level 0 (rmg_level_desc::mf): 1 the regular columns are smoothed from their column data
+//  (rmg_smooth_mf) and not factored, their rows are still uploaded and read by the restriction, the
+//  coarsening and the Krylov products; 2 their rows are not uploaded at all: the restriction
+//  (rmg_restrict_residual_mfc, one thread per coarse column), the coarsening and the Krylov products
+//  (rmg_apply_mf) take their couplings from the column data too. A regular column has act 2.
 
 //  work items of a dot product, each summing every RMG_DOTG-th entry
 const int RMG_DOTG=16384;
@@ -127,7 +127,7 @@ struct rmg_level_desc
     int nx,ny,nz;   // extent
     int rx,ry;      // coarsening ratio from the level above (1 or 2), ignored for level 0
     int kry;        // level 0: the vectors of the Krylov solve (krylov()), 0 or 1
-    int mf=0;       // level 0: the per-column data of N 27 (RMG_MC, RMG_ML), 0 or 1
+    int mf=0;       // level 0: the per-column data of N 27 (RMG_MC, RMG_ML): 0, 1 or 2, see RMG_MCN
 };
 
 class reefmg_device

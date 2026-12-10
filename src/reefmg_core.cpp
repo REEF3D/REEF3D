@@ -2306,7 +2306,7 @@ void reefmg_core::device_setup(int maxlevel,int perx,int pery)
         Hx/=std::max(devgx,1); Hy/=std::max(devgy,1);
 
         rmg_level_desc d0={devgx,devgy,nz,1,1,devkry? 1 : 0};
-        d0.mf=devmf? 1 : 0;
+        d0.mf=devmf? devmfmode() : 0;
         desc.push_back(d0);
         hxs.push_back(gx); hys.push_back(gy);
 
@@ -2489,6 +2489,11 @@ void reefmg_core::device_upload()
     for(int m=0;m<7;++m) g[m]=window_array(RMG_P+m);
     unsigned char *ga=(unsigned char*)window_array(RMG_ACT);
 
+    //  N 27: a regular column gets act 2 (no factors), and in mode 2 no rows (see RMG_MCN)
+    const bool mfc=devmf && mfcol!=nullptr;
+    const bool norows=mfc && devmfmode()==2 && pcbits==32;
+    char reg[JB];
+
     const float *hf[7]={L.pf.data(),L.nf.data(),L.sf.data(),L.wf.data(),L.ef.data(),L.tf.data(),L.bf.data()};
     const double *hd[7]={L.p.data(),L.n.data(),L.s.data(),L.w.data(),L.e.data(),L.t.data(),L.b.data()};
 
@@ -2498,17 +2503,27 @@ void reefmg_core::device_upload()
         const int j1=std::min(L.ny,j0+JB);
         const long c0=L.idx(i,0,0);
         row_offsets(devox+i,devoy,j0,j1,lay.hh,off);
+        for(int j=j0;j<j1;++j) reg[j-j0]=mfc? mfreg[(long)i*L.ny+j] : 0;
         for(int k=0;k<nz;++k)
         {
             const long qr=k*sk+(devox+i+1)*si;
             for(int m=0;m<7;++m)
             {
                 float *gm=g[m]+qr;
+                if(norows)
+                {
+                    const float *h=hf[m]+c0+k;
+                    for(int j=j0;j<j1;++j) if(!reg[j-j0]) gm[off[j-j0]]=h[(long)j*nz];
+                }
+                else
                 if(pcbits==32){const float  *h=hf[m]+c0+k; for(int j=j0;j<j1;++j) gm[off[j-j0]]=h[(long)j*nz];}
                 else          {const double *h=hd[m]+c0+k; for(int j=j0;j<j1;++j) gm[off[j-j0]]=float(h[(long)j*nz]);}
             }
             const char *a=&L.act[c0+k];
             unsigned char *gam=ga+qr;
+            if(mfc)
+            for(int j=j0;j<j1;++j) gam[off[j-j0]]=(a[(long)j*nz]!=0)? (reg[j-j0]? 2 : 1) : 0;
+            else
             for(int j=j0;j<j1;++j) gam[off[j-j0]]=(a[(long)j*nz]!=0);
         }
     }

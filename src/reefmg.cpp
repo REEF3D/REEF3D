@@ -765,6 +765,9 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
     const int *const flag7=p->flag7;
     int err=0;
 
+    //  N 27 with the device in mode 2: the rows of a regular column are needed nowhere on level 0
+    const bool mfskip=mfuse && fp32 && mg.device_columns_norows();
+
     ILOOP
     JLOOP
     {
@@ -773,6 +776,7 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
         const int cc=IJK;              // CVAL4 index of k=0
         const int w=p->wet[IJ];
         const long q0=L.idx(i,j,0);
+        const bool skiprow=mfskip && M.mf.reg[(size_t)i*L.ny+j];
 
         for(int kk=0;kk<nzl;++kk)
         {
@@ -784,6 +788,8 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
 
                 if(fp32)
                 {
+                    if(!skiprow)
+                    {
                     L.pf[q]=(float)Mp[r];
                     L.nf[q]=(float)Mn[r];   // i+1
                     L.sf[q]=(float)Ms[r];   // i-1
@@ -791,6 +797,7 @@ void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
                     L.ef[q]=(float)Me[r];   // j-1
                     L.tf[q]=(float)Mt[r];   // k+1
                     L.bf[q]=(float)Mb[r];   // k-1
+                    }
                     if(rtopo) rowmap[q]=r;
                 }
                 else

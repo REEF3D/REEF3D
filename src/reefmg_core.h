@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include <mpi.h>
 #include <vector>
 #include <string>
+#include <cstdlib>
 
 class reefmg_device;
 
@@ -331,6 +332,15 @@ public:
     void set_device_columns(bool on){devmf=on;}
     void set_fine_columns(const double *col,const char *reg,const double *lay){mfcol=col; mfreg=reg; mflay=lay;}
     bool device_columns() const {return devmf && devmode;}
+    //  1: the regular columns are smoothed from their data, their rows still uploaded; 2 (the default):
+    //  their rows are not uploaded at all (REEFMG_MF_ROWS=1 in the environment: 1)
+    static int devmfmode()
+    {
+        static const int m=(getenv("REEFMG_MF_ROWS")!=nullptr && atoi(getenv("REEFMG_MF_ROWS"))==1)? 1 : 2;
+        return m;
+    }
+    //  the rows of the regular columns are not needed on the host level 0 either (fill_matrix8)
+    bool device_columns_norows() const {return device_columns() && devmfmode()==2;}
     bool on_device() const {return devmode;}
     const std::string& device_status() const {return devmsg;}
 
