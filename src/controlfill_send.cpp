@@ -3078,6 +3078,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = S68;
     ii++;
+    ictrl[ii] = S69;
+    ii++;
 
     ictrl[ii] = T10;
     ii++;

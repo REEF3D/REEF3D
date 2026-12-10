@@ -62,6 +62,22 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         // the first-cell velocity unless an option below sets another one
         double dir_x = d->U[IJK];
         double dir_y = p->j_dir==1 ? d->V[IJK] : 0.0;
+        
+        // speed of the log laws: |u| of the first cell, S 69 1 only its bed-parallel part (the component
+        // normal to the bed, n = (-dzb/dx, -dzb/dy, 1)/|.|, does not shear the bed)
+        auto speed = [&](double Uc, double Vc, double Wc)
+        {
+            const double u2 = Uc*Uc + Vc*Vc + Wc*Wc;
+            
+            if(p->S69!=1)
+            return sqrt(u2);
+            
+            const double sx = (s->bedzh(i+1,j) - s->bedzh(i-1,j))/(p->DXP[IP] + p->DXP[IM1]);
+            const double sy = p->j_dir==1 ? (s->bedzh(i,j+1) - s->bedzh(i,j-1))/(p->DYP[JP] + p->DYP[JM1]) : 0.0;
+            const double un = (-sx*Uc - sy*Vc + Wc)/sqrt(1.0 + sx*sx + sy*sy);
+            
+            return sqrt(MAX(0.0, u2 - un*un));
+        };
 
         if(p->S16==1 && p->B22==1)
         {
@@ -79,7 +95,7 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         
         dist = 0.5*p->DZN[KP]*d->WL(i,j);
         
-        uabs = sqrt(U*U + V*V + W*W);
+        uabs = speed(U,V,W);
         
         u_plus = uplus(dist,s->ks_eff(i,j));
 
@@ -114,7 +130,7 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         
         dist = 0.5*p->DZN[KP]*d->WL(i,j);
         
-        uabs = sqrt(U*U + V*V + W*W);
+        uabs = speed(U,V,W);
         
         u_plus = uplus(dist,s->ks_eff(i,j));
 
@@ -153,7 +169,7 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         
         dist = 0.5*p->DZN[KP]*d->WL(i,j);
         
-        uabs = sqrt(U*U + V*V + W*W);
+        uabs = speed(U,V,W);
         
         u_plus = uplus(dist,s->ks_eff(i,j));
 
@@ -187,7 +203,7 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         
         dist = 0.5*p->DZN[KP]*d->WL(i,j);
         
-        uabs = sqrt(U*U + V*V + W*W);
+        uabs = speed(U,V,W);
     
         tau_eff = density*(v_d + v_t)*(uabs/dist);
         }
@@ -232,7 +248,7 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         
         dist = 0.5*p->DZN[KP]*d->WL(i,j);
         
-        uabs = sqrt(U*U + V*V + W*W);
+        uabs = speed(U,V,W);
         
         u_plus = uplus(dist,s->ks(i,j));
 

@@ -4012,6 +4012,9 @@ void control::read_control(lexer* p)
                 case 66: retired_key(control,p,c,numint);
                          clear(c,numint);
                          break;
+                case 69: control>>S69;
+                         clear(c,numint);
+                         break;
                 case 68: control>>S68;
                          clear(c,numint);
                          break;
