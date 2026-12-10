@@ -563,7 +563,7 @@ void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
         if(ckpt_pending)
         ckpt_apply(p,pgc);
         else
-        print(p,pgc);
+        print(p,pgc,false);
     }
 
     double starttime = pgc->timer();
@@ -590,7 +590,7 @@ void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
     dt_old = p->dt;
 
     steptime = pgc->timer()-starttime;
-    print(p,pgc);
+    print(p,pgc,true);
 }
 
 void dem_f::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -605,7 +605,7 @@ void dem_f::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(ckpt_pending)
         ckpt_apply(p,pgc);
         else
-        print(p,pgc);
+        print(p,pgc,false);
     }
 
     double starttime = pgc->timer();
@@ -632,7 +632,7 @@ void dem_f::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     dt_old = p->dt;
 
     steptime = pgc->timer()-starttime;
-    print(p,pgc);
+    print(p,pgc,true);
 }
 
 // ---------------------------------------------------------------------------------------------

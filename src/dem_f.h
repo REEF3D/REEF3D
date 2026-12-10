@@ -188,7 +188,10 @@ private:
     void cellrange(lexer*, int, double, int&, int&, int&, int&, int&, int&);
 
     // output
-    void print(lexer*, ghostcell*);
+    void print(lexer*, ghostcell*, bool);
+    // time of the particle state: the DEM step of a fluid step is taken before the fluid time
+    // advances, so after it the state is that of simtime + dt
+    double tstate = 0.0;
     void print_vtp(lexer*, const vector<dem_body>&);
     void print_state(lexer*, const vector<dem_body>&);
     void print_contact(lexer*, ghostcell*);
