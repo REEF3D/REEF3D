@@ -65,7 +65,7 @@ Architect: Hans Bihs
 //        [damping <mode> <value>] [drag <mode> <value>] [volume <i> <V>] [ref <i> <x y z>]
 //        (modes 1..6N of the database; damping linear, drag quadratic, diagonal entries)
 //        [excitation fluid [harmonics <1|2> | heading <deg>] [lag <s>] [sample_depth <z>] [stencil <d>]
-//          [kernel_dt <s>] [kernel_tol <x>] [kernel_wmax <w>] [drift_tau <s>] [course <deg>]]
+//          [kernel_dt <s>] [kernel_tol <x>] [kernel_modes <1-6> ...] [kernel_wmax <w>] [drift_tau <s>] [course <deg>]]
 //        a forward-speed database (seakeeping ... database): the elevation sampled at the reference point moving with
 //          the ship at its speed along course (the direction of advance in the fluid's frame, 0: +x; 180: -x, head seas
 //          of waves made along +x), so at the encounter frequency; X at the database's heading (or heading - course);
@@ -75,7 +75,8 @@ Architect: Hans Bihs
 //          sample_depth (-1 m) and its gradients (stencil +-d, 1 m) at each body's reference point drive X expanded in
 //          the heading harmonics |n| <= 2 (no wave direction needed; harmonics 1: elevation and velocity; heading: the
 //          elevation alone with X at that heading); kernels every kernel_dt (0.05 s), not causal (tau_c, where their
-//          tail is below kernel_tol, 0.01), tapered to zero up to kernel_wmax (the database's highest frequency): the
+//          tail is below kernel_tol, 0.01, over the modes of kernel_modes: all with an excitation by default; the modes
+//          the joints hold need not lengthen it), tapered to zero up to kernel_wmax (the database's highest frequency): the
 //          force follows the waves by lag (tau_c + kernel_dt; several hydro lines without lag: all the largest of
 //          theirs, so that all bodies move with the waves of the same time); slow_drift newman: the slowly varying drift
 //          from the same channels (Newman's approximation with the database's D(w, beta), no sum-frequency part; the

@@ -290,8 +290,21 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
         double xmax = 0.0;
         for(int d=0; d<6; ++d)
             for(int k=0; k<n; ++k) xmax = std::max(xmax, H[b][0](d, k) == cplx(0.0) ? 0.0 : std::abs(H[b][0](d, k)));
+        // the largest force and moment transfer (all channels scaled to a wave): rows far below carry rounding only
+        double fmax = 0.0, mmax = 0.0;
+        std::vector<double> rmax(6, 0.0);
+        for(int d=0; d<6; ++d)
+        {
+            for(int k=0; k<n; ++k)
+            {
+                const double sc[5] = {1.0, wF[k], wF[k], kw[k]*wF[k], kw[k]*wF[k]};
+                for(int ch=0; ch<nch_; ++ch) rmax[d] = std::max(rmax[d], sc[ch]*std::abs(H[b][ch](d, k)));
+            }
+            (d < 3 ? fmax : mmax) = std::max(d < 3 ? fmax : mmax, rmax[d]);
+        }
         for(int d=0; d<nrow_; ++d)
         {
+            if(d < 6 && (!s_.tauc_modes[d] || !(rmax[d] > 1e-9*(d < 3 ? fmax : mmax)))) continue;
             // the peak of the transfer: the eta channel's for the excitation; for the drift rows that of all channels
             // scaled to a wave (D_d/r_d of sway or yaw has no part in eta)
             const int dh = d < 6 ? d : (d < 18 ? 6 + (d - 6)%6 : 18 + (d - 18)%6);
@@ -323,6 +336,7 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
                 if(tail > s_.tol*tot) {c = q; break;}
             }
             if(d >= 6 && ndr > 0) c = std::min(c, ndr);
+            if(d < 6) tauc_dof_(d) = std::max(tauc_dof_(d), c*s_.dt);
             nc = std::max(nc, c);
         }
     }
@@ -406,12 +420,19 @@ std::string fluid_excitation::summary() const
 {
     std::ostringstream o;
     o << (s_.harmonics == 0 ? "one heading" : (s_.harmonics == 1 ? "harmonics 1 (eta, u, v)" : "harmonics 2 (eta, u, v, u_x - v_y, u_y + v_x)"))
-      << ", tau_c " << tauc_ << " s, lag " << lag_ << " s";
+      << ", tau_c " << tauc_ << " s (surge to yaw alone: " << tauc_dof_(0) << " " << tauc_dof_(1) << " " << tauc_dof_(2) << " "
+      << tauc_dof_(3) << " " << tauc_dof_(4) << " " << tauc_dof_(5) << "), lag " << lag_ << " s";
     if(s_.harmonics > 0)
     {
         double lo = 1.0;
         for(const Vec6 &c : captured_) lo = std::min(lo, c.minCoeff());
         o << ", share of X captured at its peak >= " << lo;
+        if(captured_.size() == 1)
+        {
+            o << " (surge to yaw:";
+            for(int d=0; d<6; ++d) o << " " << captured_[0](d);
+            o << ")";
+        }
     }
     if(s_.drift)
     {

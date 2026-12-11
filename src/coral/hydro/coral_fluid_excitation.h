@@ -88,6 +88,9 @@ namespace coral
         double dt = 0.05;           // step of the kernels and of the sampled channels [s]
         double lag = -1.0;          // < 0: tau_c + dt
         double tol = 0.01;          // tau_c: the share of int |K| beyond it
+        bool tauc_modes[6] = {true, true, true, true, true, true};   // the excitation rows (surge to yaw) that set tau_c; the
+                                    // kernels of the others are cut (tapered) at it. Rows without excitation (below
+                                    // 1e-9 of the largest force or moment: sway, roll, yaw in head waves) never set it
         double t_max = 30.0;        // the kernels are computed over |tau| <= t_max
         double w_max = 0.0;         // > 0: the kernels tapered to zero over [0.7 w_max, w_max] (the band the fluid
                                     // resolves and the database is good for; 0: the database's highest frequency, taper
@@ -160,6 +163,7 @@ namespace coral
         std::vector<std::vector<MatX>> K_;          // [body][channel] nrow_ x nk
         int nk_ = 0;
         double tauc_ = 0.0, lag_ = 0.0;
+        Vec6 tauc_dof_ = Vec6::Zero();     // tau_c of each excitation row alone (the largest over the bodies) [s]
         std::vector<Vec6> captured_, dcaptured_;
         // the channels every dt from t0: sample n at t0 + n dt, kept from n0_ on; the force on the same grid
         double t0_ = 0.0;

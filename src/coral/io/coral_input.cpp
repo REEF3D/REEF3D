@@ -1381,6 +1381,24 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 fes.spacing = it.get("stencil", fes.spacing);
                 fes.dt = it.get("kernel_dt", fes.dt);
                 fes.tol = it.get("kernel_tol", fes.tol);
+                {
+                    // kernel_modes <list of 1 - 6>: the modes whose kernels set tau_c (and with it the lag); those the
+                    // joints hold (roll of a ship free in heave and pitch) need not lengthen it
+                    const int ikm = it.find("kernel_modes");
+                    if(ikm >= 0)
+                    {
+                        for(int d=0; d<6; ++d) fes.tauc_modes[d] = false;
+                        int nm = 0;
+                        auto isn = [&it](int j){if(j >= (int)it.t.size()) return false; char *e; std::strtod(it.t[j].c_str(), &e); return *e == 0;};
+                        for(int q=ikm+1; isn(q); ++q)
+                        {
+                            const int d = (int)it.num(q);
+                            if(d < 1 || d > 6) it.fail("kernel_modes: modes 1 - 6");
+                            fes.tauc_modes[d-1] = true; ++nm;
+                        }
+                        if(nm == 0) it.fail("kernel_modes <list of modes 1 - 6>");
+                    }
+                }
                 fes.w_max = it.get("kernel_wmax", 0.0);
                 fes.drift_tau = it.get("drift_tau", 0.0);
                 fes.course = it.get("course", 0.0)*M_PI/180.0;
