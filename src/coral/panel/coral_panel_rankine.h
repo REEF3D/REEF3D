@@ -104,6 +104,16 @@ namespace coral
                                            // counter meeting z = 0 at under 30 degrees) left out of the waterline strip (0: all kept)
         bool direct_pressure = true;       // the radiation and diffraction forces from p1 = -rho (-i w + W . grad) phi on the hull
                                            // (false: Tuck's theorem, int n_j W . grad phi = -int m_j phi)
+        // the linear system per frequency and parity: 0 dense LU (N^3), 1 iterative: the influence of the hull and
+        // free-surface sources as hierarchical matrices (ACA, coral_panel_hmatrix.h) and GMRES, preconditioned by the sparse
+        // LU of the near field (the dense blocks with the free-surface operator); about N log N
+        int solver = 0;
+        double aca_eps = 1.0e-6;           // iterative: relative accuracy of the low-rank blocks
+        double aca_eta = 3.0;              // admissibility of a block: max(diam) <= eta dist
+        int aca_leaf = 64;                 // the largest cluster not split
+        double gmres_tol = 1.0e-8;         // relative residual
+        int gmres_restart = 100;
+        int gmres_maxit = 3000;
         bool verbose = true;
     };
 
@@ -113,6 +123,12 @@ namespace coral
         rankine_seakeeping(const panel_mesh &mesh, const rankine_options &opt);
         // the wave frequencies, heading, free modes, mass and inertia of so; the speed so.U > 0
         std::vector<seakeeping_result> solve(const seakeeping_options &so);
+        // several headings on one grid of encounter frequencies: w0[j][i] the wave frequency of heading beta[j] that meets
+        // the ship at the i-th encounter frequency (the same i for every j). Per encounter frequency one system for all
+        // headings (the free-surface grid, the matrix and the modes' right-hand sides depend on w_e alone), the diffraction
+        // of every heading a column of it; result[j][i]
+        std::vector<std::vector<seakeeping_result>> solve_headings(const seakeeping_options &so, const std::vector<double> &beta,
+                                                                   const std::vector<std::vector<double>> &w0);
 
         // the limit of large encounter frequency at speed U (phi = 0 on z = 0): T(w) -> w^2 A + i w B - C, the radiation
         // force T xi with A_ij = -rho int psi_j n_i, B_ij = -rho int (chi_j + W . grad psi_j) n_i,
@@ -136,6 +152,8 @@ namespace coral
         int n_fs() const {return nF;}
 
     private:
+        // one encounter frequency: so.w0[j] the wave frequency of heading beta[j] (one result per heading)
+        std::vector<seakeeping_result> solve_we(const seakeeping_options &so, const std::vector<double> &beta);
         rankine_options o;
         panel_mesh mesh;
         hull_waterline wl;

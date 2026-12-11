@@ -168,6 +168,10 @@ namespace coral
     // sources' kind (H = int sigma exp(kappa z - i m x - i n y) dS, CORAL's sigma); the open ranges to m_range max(g/U^2, k0)
     double maruo_integral(double U, double we, double k0, double cos_beta, double g, double rho, double Lx, double m_range,
                           int order, const std::function<double(double, double, double)> &h2);
+    // nout integrals on the same points of m at once: h2v(m, kappa, n, v) writes the nout integrands (each a sum of |H|^2)
+    std::vector<double> maruo_integral(double U, double we, double k0, double cos_beta, double g, double rho, double Lx,
+                                       double m_range, int order, int nout,
+                                       const std::function<void(double, double, double, double *)> &h2v);
 
     class panel_solver
     {

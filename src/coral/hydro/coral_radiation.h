@@ -61,6 +61,9 @@ namespace coral
 
     // infinite-frequency added mass from A(w) and K(t) (Ogilvie)
     MatX ogilvie_ainf(const hydro_db&, const retardation&);
+    // forward speed: A_inf and C_speed together by least squares from A(w) + (1/w) int K sin = A_inf - C_speed/w^2 over
+    // the frequencies with tau = U w/g > tau_min (the linear problem is singular at tau = 1/4)
+    void ogilvie_fit(const hydro_db&, const retardation&, double tau_min, MatX &Ainf, MatX &Cspeed);
 
     class radiation_ss
     {

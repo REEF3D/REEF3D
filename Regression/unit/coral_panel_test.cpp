@@ -31,6 +31,7 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_resistance.h"
 #include"coral/panel/coral_panel_rankine.h"
+#include"coral/panel/coral_panel_hmatrix.h"
 #include"coral/io/coral_input.h"
 #include"coral/hydro/coral_hydro_load.h"
 #include"coral/hydro/coral_waves.h"
@@ -1262,6 +1263,124 @@ static void test_rankine_seakeeping()
           fmt("Rankine database: the near field as drift (%.4g, far %.4g); one value short refused", dbn.D[0][0](0), db.D[0][0](0)));
 }
 
+// hierarchical matrices (coral_panel_hmatrix): the 1/r kernel and its gradient between two plates of points, with the image
+// about y = 0, against the dense product; GMRES on a small non-symmetric complex system; the Rankine method with the
+// iterative solver against the dense LU (head and oblique waves, upwind and damping zones)
+static void test_rankine_iterative()
+{
+    // two plates: z = 0 (60 x 20) and z = -0.3 (40 x 10), y > 0
+    std::vector<Vec3> x;
+    std::vector<double> r;
+    for(int j = 0; j < 20; ++j) for(int i = 0; i < 60; ++i) {x.push_back(Vec3(0.05*i, 0.05*(j + 0.5), 0.0)); r.push_back(0.035);}
+    for(int j = 0; j < 10; ++j) for(int i = 0; i < 40; ++i) {x.push_back(Vec3(0.75*0.05*i + 0.5, 0.07*(j + 0.5), -0.3)); r.push_back(0.04);}
+    const int n = (int)x.size();
+    auto ker = [&](int i, int j, double *k)
+    {
+        k[0] = k[1] = 0.0;
+        for(int m = 0; m < 2; ++m)
+        {
+            const Vec3 s = m == 0 ? x[j] : Vec3(x[j](0), -x[j](1), x[j](2));
+            const Vec3 d = x[i] - s;
+            const double dd = std::max(d.norm(), 0.5*r[j]);
+            k[0] += 1.0/dd;
+            k[1] += -d(2)/(dd*dd*dd);
+        }
+    };
+    hmatrix_options ho;
+    ho.eps = 1e-7; ho.leaf = 16; ho.mirror_y = true;
+    const hmatrix H(x, x, r, 2, ker, ho);
+    Eigen::MatrixXd X = Eigen::MatrixXd::Random(n, 2), D0(n, n), D1(n, n);
+    for(int i = 0; i < n; ++i)
+        for(int j = 0; j < n; ++j) {double k[2]; ker(i, j, k); D0(i, j) = k[0]; D1(i, j) = k[1];}
+    std::vector<Eigen::MatrixXd> Y;
+    H.apply({0, 1}, X, Y);
+    const double e0 = (Y[0] - D0*X).norm()/(D0*X).norm(), e1 = (Y[1] - D1*X).norm()/(D1*X).norm();
+    check(e0 < 1e-6 && e1 < 1e-5 && H.ratio() < 0.6 && std::fabs(H.entry(0, 7, 1203) - D0(7, 1203)) < 1e-6*D0.cwiseAbs().maxCoeff(),
+          fmt("hmatrix: 1/r and its z-derivative with the image about y = 0, %.0f points: product within %.1e and %.1e, stored %.3f of dense",
+              n, e0, e1, H.ratio()));
+    // GMRES: A = I + 0.5 random/sqrt(m) (complex), restarted and right-preconditioned by the diagonal
+    const int m = 120;
+    Eigen::MatrixXcd A = Eigen::MatrixXcd::Identity(m, m) + 0.5/std::sqrt((double)m)*Eigen::MatrixXcd::Random(m, m);
+    const Eigen::VectorXcd b = Eigen::VectorXcd::Random(m);
+    Eigen::VectorXcd xs;
+    const Eigen::VectorXcd dg = A.diagonal();
+    const gmres_result gr = gmres([&](const Eigen::VectorXcd &v, Eigen::VectorXcd &w) {w = A*v;},
+                                  [&](const Eigen::VectorXcd &v, Eigen::VectorXcd &w) {w = v.cwiseQuotient(dg);}, b, xs, 1e-10, 15, 500);
+    const double eg = (A*xs - b).norm()/b.norm();
+    check(gr.converged && eg < 1e-9, fmt("gmres: restarted (15), converged in %.0f iterations, residual %.1e", gr.iterations, eg));
+
+    // Rankine: Wigley III at Fn 0.3, dense LU and iterative
+    const double L = 3.0, g = 9.81, rho = 999.1;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false;
+    seakeeping_options so;
+    so.U = 0.3*std::sqrt(g*L);
+    so.cog = Vec3(0.0, 0.0, -0.0175);
+    so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+    so.free = {2, 4};
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    auto relm = [](const Eigen::MatrixXcd &a, const Eigen::MatrixXcd &b) {return (a - b).norm()/std::max(b.norm(), 1e-300);};
+    for(int cs = 0; cs < 3; ++cs)
+    {
+        rankine_options rd = ro;
+        seakeeping_options sc = so;
+        if(cs == 1) {sc.beta = 150.0*M_PI/180.0; sc.free = {1, 2, 3, 4, 5};}       // oblique: both parities
+        if(cs == 2) rd.radiation = 2;                                             // damping zones
+        rankine_options ri = rd;
+        ri.solver = 1;
+        ri.aca_leaf = 16;
+        const seakeeping_result a = rankine_seakeeping(pm, rd).solve(sc)[0], b = rankine_seakeeping(pm, ri).solve(sc)[0];
+        const double eA = relm(b.A.cast<std::complex<double>>(), a.A.cast<std::complex<double>>()), eB = relm(b.B.cast<std::complex<double>>(), a.B.cast<std::complex<double>>());
+        const double eX = relm(b.X, a.X), ex = relm(b.xi, a.xi);
+        const double er = std::fabs(b.raw - a.raw)/std::fabs(a.raw), en = std::fabs(b.raw_near - a.raw_near)/std::fabs(a.raw_near);
+        const char *name = cs == 0 ? "head waves" : (cs == 1 ? "150 deg, five modes" : "damping zones");
+        char msg[320];
+        std::snprintf(msg, sizeof(msg), "Rankine iterative (H-matrix, GMRES) = dense LU, %s: A, B within %.1e, %.1e; X, xi %.1e, %.1e; "
+                      "raw far %.1e near %.1e", name, eA, eB, eX, ex, er, en);
+        check(std::max({eA, eB, eX, ex}) < 1e-5 && er < 1e-4 && en < 1e-4, msg);
+    }
+    // several headings at one encounter frequency solved together (one system, a diffraction column per heading) = each
+    // alone: 120, 150 and 180 deg (oblique: both parities), the wave frequency of each from w_e; dense and iterative
+    {
+        const double we = 3.2;
+        const std::vector<double> bh = {120.0*M_PI/180.0, 150.0*M_PI/180.0, M_PI};
+        std::vector<std::vector<double>> w0;
+        for(double b : bh)
+        {
+            const double c = -so.U*std::cos(b)/g;
+            w0.push_back({2.0*we/(1.0 + std::sqrt(1.0 + 4.0*c*we))});
+        }
+        double e = 0.0;
+        for(int sv = 0; sv < 2; ++sv)
+        {
+            rankine_options rd = ro;
+            rd.solver = sv;
+            rd.aca_leaf = 16;
+            seakeeping_options sc = so;
+            sc.free = {1, 2, 3, 4, 5};
+            rankine_seakeeping rs(pm, rd);
+            const auto all = rs.solve_headings(sc, bh, w0);
+            for(size_t j = 0; j < bh.size(); ++j)
+            {
+                seakeeping_options s1 = sc;
+                s1.beta = bh[j];
+                s1.w0 = w0[j];
+                const seakeeping_result a = rs.solve(s1)[0], &b = all[j][0];
+                // head waves alone: the antisymmetric modes not solved (their A zero), together they are: the symmetric block
+                MatX Aa = a.A, Ab = b.A;
+                if(std::fabs(std::sin(bh[j])) < 1e-9)
+                    for(int r1 = 0; r1 < 6; ++r1) for(int c1 = 0; c1 < 6; ++c1) if(r1 % 2 || c1 % 2) Aa(r1, c1) = Ab(r1, c1) = 0.0;
+                e = std::max({e, relm(Ab.cast<std::complex<double>>(), Aa.cast<std::complex<double>>()), relm(b.X, a.X), relm(b.xi, a.xi),
+                              std::fabs(b.raw - a.raw)/std::fabs(a.raw), std::fabs(b.raw_near - a.raw_near)/std::fabs(a.raw_near),
+                              std::fabs(b.we - we)/we});
+            }
+        }
+        check(e < 1e-8, fmt("Rankine: three headings at one encounter frequency solved together = each alone, dense and iterative (%.1e)", e));
+    }
+}
+
 static void test_resistance()
 {
     const double L = 1.0, B = 0.1, T = 0.0625, g = 9.81, rho = 1000.0;
@@ -1382,6 +1501,7 @@ int main()
     test_resistance();
     test_seakeeping();
     test_rankine_seakeeping();
+    test_rankine_iterative();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

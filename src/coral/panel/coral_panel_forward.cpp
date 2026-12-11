@@ -56,14 +56,21 @@ namespace
     }
 }
 
-double maruo_integral(double U, double we, double k0, double cb, double g, double rho, double Lx, double m_range, int order,
-                      const std::function<double(double, double, double)> &h2)
+std::vector<double> maruo_integral(double U, double we, double k0, double cb, double g, double rho, double Lx, double m_range,
+                                   int order, int nout, const std::function<void(double, double, double, double *)> &h2v)
 {
+    // the integrands of all nout integrals at one m at once, added with the weight w times the common factor
+    std::vector<double> R(nout, 0.0), hv(nout);
+    auto add = [&](std::vector<double> &acc, double w, double mm, double kap, double nn)
+    {
+        h2v(mm, kap, nn, hv.data());
+        for(int k = 0; k < nout; ++k) acc[k] += w*hv[k];
+    };
+    auto scaled = [&](std::vector<double> v) {for(double &x : v) x *= rho/(8.0*M_PI); return v;};
     std::vector<double> gx, gw;
     gauss_legendre(order, gx, gw);
     auto kappa = [&](double mm) {const double v = we + mm*U; return v*v/g;};
     auto nof = [](double mm, double kap) {return std::sqrt(std::max(0.0, kap*kap - mm*mm));};
-    double R = 0.0;
     if(U <= 0.0)
     {
         // [-K, K], m = -K cos psi: dm/n = d psi
@@ -74,9 +81,9 @@ double maruo_integral(double U, double we, double k0, double cb, double g, doubl
             {
                 const double psi = M_PI*(s + 0.5*(gx[q] + 1.0))/ns, wq = 0.5*gw[q]*M_PI/ns;
                 const double mm = -K*std::cos(psi);
-                R += wq*h2(mm, K, nof(mm, K))*K*(mm - k0*cb);
+                add(R, wq*K*(mm - k0*cb), mm, K, nof(mm, K));
             }
-        return rho/(8.0*M_PI)*R;
+        return scaled(R);
     }
     const double K0 = g/(U*U), tau = U*we/g, c2 = U*U/g;
     const double s1 = std::sqrt(1.0 + 4.0*tau);
@@ -91,7 +98,7 @@ double maruo_integral(double U, double we, double k0, double cb, double g, doubl
     {
         const double tmax = std::sqrt(span);
         const int ns = (int)std::ceil(2.0*span*Lx/M_PI) + 8;
-        double acc = 0.0;
+        std::vector<double> acc(nout, 0.0);
         for(int s = 0; s < ns; ++s)
             for(int q = 0; q < order; ++q)
             {
@@ -99,12 +106,13 @@ double maruo_integral(double U, double we, double k0, double cb, double g, doubl
                 const double mm = e + dir*t*t, kap = kappa(mm);
                 const double rest = c2*std::fabs(mm - other)*(plus ? kap + mm : kap - mm);
                 if(rest <= 0.0) continue;
-                acc += wq*2.0/std::sqrt(rest)*h2(mm, kap, nof(mm, kap))*kap*(mm - k0*cb);
+                add(acc, wq*2.0/std::sqrt(rest)*kap*(mm - k0*cb), mm, kap, nof(mm, kap));
             }
         return acc;
     };
     // (-inf, k1]: kappa + m = c2 (m - k1)(m - k2)
-    R -= open(k1, -1, k2, false);
+    auto plus = [&](const std::vector<double> &v, double f) {for(int k = 0; k < nout; ++k) R[k] += f*v[k];};
+    plus(open(k1, -1, k2, false), -1.0);
     if(low)
     {
         // [k2, k3], m = c - h cos psi: dm/n = d psi/(c2 sqrt((m - k1)(k4 - m)))
@@ -115,14 +123,21 @@ double maruo_integral(double U, double we, double k0, double cb, double g, doubl
             {
                 const double psi = M_PI*(s + 0.5*(gx[q] + 1.0))/ns, wq = 0.5*gw[q]*M_PI/ns;
                 const double mm = c - h*std::cos(psi), kap = kappa(mm);
-                R += wq/(c2*std::sqrt((mm - k1)*(k4 - mm)))*h2(mm, kap, nof(mm, kap))*kap*(mm - k0*cb);
+                add(R, wq/(c2*std::sqrt((mm - k1)*(k4 - mm)))*kap*(mm - k0*cb), mm, kap, nof(mm, kap));
             }
         // [k4, inf): kappa - m = c2 (m - k3)(m - k4)
-        R += open(k4, 1, k3, true);
+        plus(open(k4, 1, k3, true), 1.0);
     }
     else
-        R += open(k2, 1, k1, false);   // [k2, inf): kappa + m = c2 (m - k1)(m - k2)
-    return rho/(8.0*M_PI)*R;
+        plus(open(k2, 1, k1, false), 1.0);   // [k2, inf): kappa + m = c2 (m - k1)(m - k2)
+    return scaled(R);
+}
+
+double maruo_integral(double U, double we, double k0, double cb, double g, double rho, double Lx, double m_range, int order,
+                      const std::function<double(double, double, double)> &h2)
+{
+    return maruo_integral(U, we, k0, cb, g, rho, Lx, m_range, order, 1,
+                          [&h2](double mm, double kap, double nn, double *v) {v[0] = h2(mm, kap, nn);})[0];
 }
 
 std::vector<seakeeping_result> panel_solver::seakeeping(const seakeeping_options &so)

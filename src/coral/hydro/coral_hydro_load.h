@@ -57,6 +57,7 @@ namespace coral
         bool state_space = false;     // radiation memory as states (default: convolution)
         double t_memory = 20.0;       // length of the radiation memory [s]
         double dt_memory = 0.01;      // sampling of K(t) [s]
+        double fit_restoring = 0.0;   // forward speed: > 0 fits C_speed with A_inf to the database over tau > this (0: the database's C_speed)
         double ss_tol = 1.0e-4;       // state-space: discarded Hankel singular values
         int ss_order = 12;            // state-space: max order per DOF pair
         MatX linear_damping;          // 6N x 6N (empty: none)
@@ -145,6 +146,7 @@ namespace coral
         std::vector<double> buoy_;
         std::vector<Vec3> buoy_m_;          // the moment of the buoyancy at the centre of buoyancy about the reference point
         MatX Ainf_;
+        MatX Cspeed_;                 // forward speed: the database's or the fitted one
         retardation K_;
         radiation_ss ss_;
         std::vector<VecXc> Xc_;           // excitation of the wave components, a X exp(i phase)

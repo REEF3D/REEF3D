@@ -1334,6 +1334,15 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(s.drift_damping && !db->has_drift) it.fail("drift_damping: the database has no drift forces");
             const int im = it.find("memory");
             if(im >= 0) {s.t_memory = it.num(im+1); s.dt_memory = it.num(im+2);}
+            {
+                const int ifr = it.find("fit_restoring");
+                if(ifr >= 0)
+                {
+                    if(!db->has_speed()) it.fail("fit_restoring: for a database at forward speed");
+                    s.fit_restoring = it.num(ifr+1);
+                    if(!(s.fit_restoring > 0.25)) it.fail("fit_restoring <tau_min>: tau_min above 1/4");
+                }
+            }
             const int nd = db->ndof();
             for(int i=it.find("damping"); i>=0; i=it.find("damping", i+1))
             {
@@ -2576,6 +2585,23 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(!(rk.damping_tau >= 0.25)) it.fail("damping_tau: at least 1/4 (the upwind scheme needs tau > 1/4)");
                 rk.beach_width = it.get("beach_width", rk.beach_width);
                 rk.beach_strength = it.get("beach_strength", rk.beach_strength);
+                // the linear system: dense LU or iterative (hierarchical matrices with ACA, GMRES)
+                if(it.has("solver"))
+                {
+                    const std::string sw = it.word("solver");
+                    if(sw=="dense") rk.solver = 0;
+                    else if(sw=="iterative") rk.solver = 1;
+                    else it.fail("solver: dense or iterative");
+                }
+                rk.aca_eps = it.get("aca_eps", rk.aca_eps);
+                rk.aca_eta = it.get("aca_eta", rk.aca_eta);
+                rk.aca_leaf = (int)it.get("aca_leaf", rk.aca_leaf);
+                rk.gmres_tol = it.get("gmres_tol", rk.gmres_tol);
+                rk.gmres_restart = (int)it.get("gmres_restart", rk.gmres_restart);
+                rk.gmres_maxit = (int)it.get("gmres_maxit", rk.gmres_maxit);
+                if(!(rk.aca_eps > 0.0) || !(rk.aca_eta > 0.0) || rk.aca_leaf < 1 || !(rk.gmres_tol > 0.0) || rk.gmres_restart < 1
+                   || rk.gmres_maxit < 1)
+                    it.fail("aca_eps, aca_eta, gmres_tol: positive; aca_leaf, gmres_restart, gmres_maxit: at least 1");
                 try
                 {
                     panel_solver ps(pm, po);
@@ -2628,34 +2654,52 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             std::vector<std::vector<seakeeping_result>> rh(hb.size());
                             std::vector<std::vector<double>> rd(hb.size());
                             std::vector<int> solved(hb.size(), -1);
+                            // the headings to solve (the rest mirror images 2 pi - beta of one of them), each at w0(we)
+                            std::vector<size_t> js;
+                            std::vector<double> bs;
+                            std::vector<std::vector<double>> ws;
                             for(size_t j=0; j<hb.size(); ++j)
                             {
-                                // its mirror 2 pi - beta solved already
                                 for(size_t q=0; q<j; ++q)
                                     if(solved[q] == (int)q && std::fabs(std::fmod(hb[q] + hb[j], 2.0*M_PI)) < 1e-9) {solved[j] = (int)q; break;}
-                                if(solved[j] >= 0)
-                                {
-                                    rh[j] = rh[solved[j]];
-                                    rd[j] = rd[solved[j]];         // the added resistance of the mirror image the same
-                                    for(seakeeping_result &x : rh[j])
-                                        for(int d : {1, 3, 5}) {x.X(d) = -x.X(d); x.xi(d) = -x.xi(d);}
-                                    continue;
-                                }
+                                if(solved[j] >= 0) continue;
                                 solved[j] = (int)j;
-                                seakeeping_options sj = so;
-                                sj.beta = hb[j];
-                                sj.w0.clear();
                                 const double c = -U*std::cos(hb[j])/ro.g;
+                                std::vector<double> wj;
                                 for(double we : w0)
                                 {
                                     const double disc = 1.0 + 4.0*c*we;
                                     if(disc < 0.0)
                                         it.fail("encounter: no wave of heading " + std::to_string(hb[j]*180.0/M_PI) + " deg meets the ship at we "
                                                 + std::to_string(we) + " (following seas beyond tau = 1/4)");
-                                    sj.w0.push_back(2.0*we/(1.0 + std::sqrt(disc)));
+                                    wj.push_back(2.0*we/(1.0 + std::sqrt(disc)));
                                 }
-                                rh[j] = rs->solve(sj);
-                                rd[j] = db_raw(rh[j], sj);
+                                js.push_back(j);
+                                bs.push_back(hb[j]);
+                                ws.push_back(wj);
+                            }
+                            // all of them together: per encounter frequency one system (coral_panel_rankine.h)
+                            {
+                                const auto r = rs->solve_headings(so, bs, ws);
+                                const auto u = drift=="uniform" && ru ? ru->solve_headings(so, bs, ws) : r;
+                                for(size_t a=0; a<js.size(); ++a)
+                                {
+                                    rh[js[a]] = r[a];
+                                    if(drift=="far") continue;
+                                    for(size_t i=0; i<r[a].size(); ++i)
+                                    {
+                                        if(std::fabs(u[a][i].we - r[a][i].we) > 1e-9*r[a][i].we) it.fail("drift uniform: the encounter frequencies differ");
+                                        rd[js[a]].push_back(u[a][i].raw_near);
+                                    }
+                                }
+                            }
+                            for(size_t j=0; j<hb.size(); ++j)
+                            {
+                                if(solved[j] == (int)j) continue;
+                                rh[j] = rh[solved[j]];
+                                rd[j] = rd[solved[j]];         // the added resistance of the mirror image the same
+                                for(seakeeping_result &x : rh[j])
+                                    for(int d : {1, 3, 5}) {x.X(d) = -x.X(d); x.xi(d) = -x.xi(d);}
                             }
                             std::string dbf = it.word("database");
                             if(ro.U.size() > 1)

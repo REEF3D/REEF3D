@@ -64,6 +64,11 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
         // Wigley hull at Fn 0.3 within 5 - 6 % of the frequency domain at the encounter frequencies of the waves, the exact
         // limit 8 - 22 %)
         Ainf_ = db_->has_ainf && !db_->has_speed() ? db_->Ainf : ogilvie_ainf(*db_, K_);
+        if(db_->has_speed())
+        {
+            Cspeed_ = db_->Cspeed;
+            if(set_.fit_restoring > 0.0) ogilvie_fit(*db_, K_, set_.fit_restoring, Ainf_, Cspeed_);
+        }
         if(set_.state_space)
             ss_.identify(K_, set_.ss_tol, set_.ss_order);
     }
@@ -413,7 +418,7 @@ VecX hydro_load::radiation_force(const model &m, double t) const
     if(!set_.radiation)
         return VecX::Zero(nd);
     VecX F = -Ainf_*acceleration(m) - memory_force(velocity(m), t);
-    if(db_->has_speed()) F -= db_->Binf*velocity(m) + db_->Cspeed*displacement(m);
+    if(db_->has_speed()) F -= db_->Binf*velocity(m) + Cspeed_*displacement(m);
     return F;
 }
 

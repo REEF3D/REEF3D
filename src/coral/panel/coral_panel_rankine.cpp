@@ -22,11 +22,14 @@ Architect: Hans Bihs
 
 #include"coral/panel/coral_panel_rankine.h"
 #include"coral/panel/coral_panel_green.h"
+#include"coral/panel/coral_panel_hmatrix.h"
+#include<Eigen/Sparse>
 #include<algorithm>
 #include<chrono>
 #include<cmath>
 #include<complex>
 #include<cstdio>
+#include<memory>
 #include<stdexcept>
 
 namespace coral
@@ -460,27 +463,54 @@ hydro_db rankine_seakeeping::database(const std::vector<std::vector<seakeeping_r
 std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_options &so)
 {
     // one frequency at a time: the free-surface grid follows the shortest wave of each (the influence is cheap)
-    if(so.w0.size() > 1)
+    std::vector<seakeeping_result> all;
+    for(double w : so.w0)
     {
-        std::vector<seakeeping_result> all;
-        for(double w : so.w0)
-        {
-            seakeeping_options one = so;
-            one.w0 = {w};
-            const auto r = solve(one);
-            all.push_back(r[0]);
-        }
-        return all;
+        seakeeping_options one = so;
+        one.w0 = {w};
+        all.push_back(solve_we(one, {so.beta})[0]);
     }
+    return all;
+}
+
+std::vector<std::vector<seakeeping_result>> rankine_seakeeping::solve_headings(const seakeeping_options &so,
+                                                                               const std::vector<double> &beta,
+                                                                               const std::vector<std::vector<double>> &w0)
+{
+    if(beta.empty() || w0.size() != beta.size()) throw std::runtime_error("seakeeping (Rankine): one list of w0 per heading");
+    for(const auto &v : w0)
+        if(v.size() != w0[0].size()) throw std::runtime_error("seakeeping (Rankine): the headings need the same encounter frequencies");
+    std::vector<std::vector<seakeeping_result>> r(beta.size());
+    for(size_t i = 0; i < w0[0].size(); ++i)
+    {
+        seakeeping_options one = so;
+        one.w0.clear();
+        for(size_t j = 0; j < beta.size(); ++j) one.w0.push_back(w0[j][i]);
+        one.beta = beta[0];
+        const auto ri = solve_we(one, beta);
+        for(size_t j = 0; j < beta.size(); ++j) r[j].push_back(ri[j]);
+    }
+    return r;
+}
+
+std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_options &so, const std::vector<double> &beta)
+{
+    if(beta.size() != so.w0.size()) throw std::runtime_error("seakeeping (Rankine): one wave frequency per heading");
     using clk = std::chrono::steady_clock;
     const auto t0 = clk::now();
     auto secs = [&t0](){return std::chrono::duration<double>(clk::now() - t0).count();};
     const double g = o.g, rho = o.rho, U = so.U;
-    const double cb = std::cos(so.beta), sb = std::sin(so.beta);
+    // the heading being worked on (cb, sb: its cosine and sine, set per heading below); the first sets the grid
+    std::vector<double> cbv, sbv;
+    for(double b : beta) {cbv.push_back(std::cos(b)); sbv.push_back(std::sin(b));}
+    double cb = cbv[0], sb = sbv[0];
     const cplx I(0.0, 1.0);
     if(!(U >= 0.0)) throw std::runtime_error("seakeeping (Rankine): the speed must not be negative");
     // the radiation condition: the upwind difference (no waves ahead, tau > 1/4) or damping zones about the grid
     const double we1 = so.w0[0] - so.w0[0]*so.w0[0]/g*U*cb, tau1 = U*we1/g;
+    for(size_t j = 1; j < beta.size(); ++j)
+        if(std::fabs(so.w0[j] - so.w0[j]*so.w0[j]/g*U*cbv[j] - we1) > 1e-9*std::fabs(we1))
+            throw std::runtime_error("seakeeping (Rankine): the headings solved together need the same encounter frequency");
     if(!(we1 > 0.0)) throw std::runtime_error("seakeeping (Rankine): the encounter frequency is not positive (following waves)");
     const bool beach = o.radiation == 2 || (o.radiation == 0 && !(tau1 > std::max(0.25, o.damping_tau)));
     if(!beach && !(tau1 > 0.25))
@@ -669,7 +699,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
     std::vector<seakeeping_result> res(nw);
     std::vector<Eigen::MatrixXcd> Tw(nw, Eigen::MatrixXcd::Zero(6, 6));
     std::vector<Eigen::VectorXcd> Xd(nw, Eigen::VectorXcd::Zero(6));
-    const bool anti = std::fabs(sb) > 1.0e-9;
+    bool anti = false;          // a heading off the x axis: the antisymmetric part too
+    for(double v : sbv) anti = anti || std::fabs(v) > 1.0e-9;
 
     auto phiI = [&](double w0, const Vec3 &x) {const double k0 = w0*w0/g; return -I*g/w0*std::exp(k0*x(2))*std::exp(I*k0*(x(0)*cb + x(1)*sb));};
 
@@ -685,10 +716,38 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
     {
         // the system for the one frequency (solve() recurses per frequency): the influence of the sources (hull, then free
         // surface) at the hull and free-surface points with the image of parity p, assembled into the complex matrix at once
-        const double weq = so.w0[0] - so.w0[0]*so.w0[0]/g*U*cb;
-        Eigen::MatrixXcd M(N, N);
-        Eigen::MatrixXd Sh(nH, N), Tl(nF, N), Gx(nF, N), Gy(nF, N), Wx(nW, N);
+        const double weq = so.w0[0] - so.w0[0]*so.w0[0]/g*U*cbv[0];
+        const bool iter = o.solver == 1;
+        Eigen::MatrixXcd M;
+        Eigen::MatrixXd Sh, Tl, Gx, Gy, Wx(nW, N);
         Eigen::MatrixXd Gh[3];
+        // iterative: the influence as hierarchical matrices, components f4 S, f4 grad S (x, y, z) at the hull and at the
+        // free-surface points
+        std::unique_ptr<hmatrix> HH, HF;
+        if(iter)
+        {
+            std::vector<Vec3> tH(nH), tF(nF), sc(N);
+            std::vector<double> ssz(N);
+            for(int i = 0; i < nH; ++i) {tH[i] = hull[i].c; sc[i] = hull[i].c; ssz[i] = hull[i].size;}
+            for(int k = 0; k < nF; ++k) {tF[k] = fs[k].c; sc[nH + k] = fs[k].c; ssz[nH + k] = fs[k].size;}
+            hmatrix_options ho;
+            ho.eps = o.aca_eps;
+            ho.eta = o.aca_eta;
+            ho.leaf = o.aca_leaf;
+            ho.mirror_y = true;
+            auto kern = [&](const Vec3 &x, int j, bool self, double *k)
+            {
+                double s;
+                const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, self, p, 0, s);
+                k[0] = f4*s; k[1] = gv(0); k[2] = gv(1); k[3] = gv(2);
+            };
+            HH = std::make_unique<hmatrix>(tH, sc, ssz, 4, [&](int i, int j, double *k) {kern(hull[i].c, j, i == j, k);}, ho);
+            HF = std::make_unique<hmatrix>(tF, sc, ssz, 4, [&](int i, int j, double *k) {kern(fs[i].c, j, nH + i == j, k);}, ho);
+        }
+        else
+        {
+        M.resize(N, N);
+        Sh.resize(nH, N); Tl.resize(nF, N); Gx.resize(nF, N); Gy.resize(nF, N);
         if(near || direct) for(int d = 0; d < 3; ++d) Gh[d].resize(nH, N);
         for(int a = 0; a < N; ++a)
         {
@@ -721,6 +780,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
             for(const auto &e : fdw[k]) M.row(nH + k) += (Pl[k]*e.second*Pl[e.first])*Tl.row(e.first).cast<cplx>();
         }
         Tl.resize(0, 0);
+        }
         for(int e = 0; e < nW; ++e)
             for(int j = 0; j < N; ++j)
             {
@@ -730,15 +790,98 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
         if(o.verbose)
             std::printf("seakeeping (Rankine): U %.4g m/s, parity %+d: %d hull + %d free-surface panels (half; %d x %d, dx %.3g m), "
                         "influence %.1f s\n", U, p, nH, nF, nx, ny, dx, secs());
+
+        // iterative: the operator of the system and the preconditioner. Rows: hull n . grad G sigma; free surface
+        // (D + nu)^2 G sigma + g G_z sigma + B T sigma with T = (W . grad G)/P_l and the sparse B = 2 (-i w + nu) P_l
+        // + P_l d/dl P_l (the line's difference weights), as the dense assembly above
+        Eigen::SparseMatrix<cplx> Bfs;
+        Eigen::VectorXd tlx, tly;
+        Eigen::VectorXcd d2;
+        Eigen::SparseLU<Eigen::SparseMatrix<cplx>, Eigen::COLAMDOrdering<int>> plu;
+        cplx_block_operator Aop, Pop;
+        if(iter)
+        {
+            std::vector<Eigen::Triplet<cplx>> bt;
+            tlx.resize(nF); tly.resize(nF); d2.resize(nF);
+            for(int k = 0; k < nF; ++k)
+            {
+                bt.push_back({k, k, 2.0*(-I*weq + nu[k])*Pl[k]});
+                for(const auto &e : fdw[k]) bt.push_back({k, e.first, cplx(Pl[k]*e.second*Pl[e.first])});
+                tlx(k) = Pl[k] > 0.0 ? Wf[k](0)/Pl[k] : 0.0;
+                tly(k) = Pl[k] > 0.0 ? Wf[k](1)/Pl[k] : 0.0;
+                const cplx dk = -I*weq + nu[k];
+                d2(k) = dk*dk;
+            }
+            Bfs.resize(nF, nF);
+            Bfs.setFromTriplets(bt.begin(), bt.end());
+            Aop = [&](const Eigen::MatrixXcd &X, Eigen::MatrixXcd &Y)
+            {
+                const auto h = HH->apply(std::vector<int>{1, 2, 3}, X);
+                const auto f = HF->apply(std::vector<int>{0, 1, 2, 3}, X);
+                Y.resize(N, X.cols());
+                for(int i = 0; i < nH; ++i) Y.row(i) = hull[i].n(0)*h[0].row(i) + hull[i].n(1)*h[1].row(i) + hull[i].n(2)*h[2].row(i);
+                const Eigen::MatrixXcd tl = tlx.cast<cplx>().asDiagonal()*f[1] + tly.cast<cplx>().asDiagonal()*f[2];
+                Y.bottomRows(nF) = d2.asDiagonal()*f[0] + g*f[3] + Bfs*tl;
+            };
+            // the near field (the dense blocks) of the same operator, factorised
+            const double tp = secs();
+            std::vector<Eigen::Triplet<cplx>> mt, ft;
+            std::vector<Eigen::Triplet<double>> tt;
+            HH->near_field([&](int i, int j, const double *k)
+                           {mt.push_back({i, j, cplx(hull[i].n(0)*k[1] + hull[i].n(1)*k[2] + hull[i].n(2)*k[3])});});
+            HF->near_field([&](int i, int j, const double *k)
+                           {ft.push_back({i, j, d2(i)*k[0] + g*k[3]}); tt.push_back({i, j, tlx(i)*k[1] + tly(i)*k[2]});});
+            Eigen::SparseMatrix<cplx> MF(nF, N);
+            MF.setFromTriplets(ft.begin(), ft.end());
+            Eigen::SparseMatrix<double> TL(nF, N);
+            TL.setFromTriplets(tt.begin(), tt.end());
+            ft.clear(); tt.clear();
+            MF += Bfs*TL.cast<cplx>();
+            for(int k = 0; k < MF.outerSize(); ++k)
+                for(Eigen::SparseMatrix<cplx>::InnerIterator itr(MF, k); itr; ++itr)
+                    mt.push_back({nH + (int)itr.row(), (int)itr.col(), itr.value()});
+            Eigen::SparseMatrix<cplx> Mn(N, N);
+            Mn.setFromTriplets(mt.begin(), mt.end());
+            mt.clear();
+            plu.analyzePattern(Mn);
+            plu.factorize(Mn);
+            if(plu.info() != Eigen::Success) throw std::runtime_error("seakeeping (Rankine): the near-field preconditioner is singular");
+            Pop = [&](const Eigen::MatrixXcd &X, Eigen::MatrixXcd &Y) {Y = plu.solve(X);};
+            if(o.verbose)
+                std::printf("seakeeping (Rankine): H-matrix stored %.3f (hull rows) %.3f (free surface) of dense, max rank %d; "
+                            "preconditioner %ld near entries, %.1f s\n",
+                            HH->ratio(), HF->ratio(), std::max(HH->max_rank(), HF->max_rank()), (long)Mn.nonZeros(), secs() - tp);
+        }
+        // the products of the influence with the sources: phi (f4 S), grad phi at the hull; grad phi (x, y) on the free surface
+        auto mul_S = [&](const Eigen::MatrixXcd &s) -> Eigen::MatrixXcd {return iter ? HH->apply(0, s) : Eigen::MatrixXcd(Sh.cast<cplx>()*s);};
+        auto mul_Gh = [&](const Eigen::MatrixXcd &s)
+        {
+            if(iter) return HH->apply(std::vector<int>{1, 2, 3}, s);
+            std::vector<Eigen::MatrixXcd> r;
+            for(int d = 0; d < 3; ++d) r.push_back(Gh[d].cast<cplx>()*s);
+            return r;
+        };
+        auto mul_Gf = [&](const Eigen::MatrixXcd &s)
+        {
+            if(iter) return HF->apply(std::vector<int>{1, 2}, s);
+            return std::vector<Eigen::MatrixXcd>{Gx.cast<cplx>()*s, Gy.cast<cplx>()*s};
+        };
         std::vector<int> modes;
         for(int j = 0; j < 6; ++j) if(sgn[j] == p) modes.push_back(j);
+        const int nr = (int)modes.size();
+        // the right-hand sides: the modes' (one encounter frequency: the same for every heading), then the diffraction of
+        // each heading, solved together
+        Eigen::MatrixXcd rhsA = Eigen::MatrixXcd::Zero(N, nr + nw);
+        {
+            const double we0 = so.w0[0] - so.w0[0]*so.w0[0]/g*U*cbv[0];
+            for(int i = 0; i < nH; ++i)
+                for(int c = 0; c < nr; ++c) rhsA(i, c) = -I*we0*nj[i](modes[c]) + mj[i](modes[c]);
+        }
         for(int iw = 0; iw < nw; ++iw)
         {
+            cb = cbv[iw]; sb = sbv[iw];
             const double w0 = so.w0[iw], k0 = w0*w0/g, we = w0 - k0*U*cb;
-            const int nr = (int)modes.size();
-            Eigen::MatrixXcd rhs = Eigen::MatrixXcd::Zero(N, nr + 1);
-            for(int i = 0; i < nH; ++i)
-                for(int c = 0; c < nr; ++c) rhs(i, c) = -I*we*nj[i](modes[c]) + mj[i](modes[c]);
+            const int cd = nr + iw;
             // diffraction: the part of parity p
             const Eigen::Vector3cd ak(I*k0*cb, I*k0*sb, k0);
             const Vec3 U0(-U, 0.0, 0.0);
@@ -748,7 +891,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
                 const Vec3 cm(c(0), -c(1), c(2)), nm(n(0), -n(1), n(2));
                 const cplx r1 = -(ak(0)*n(0) + ak(1)*n(1) + ak(2)*n(2))*phiI(w0, c);
                 const cplx r2 = -(ak(0)*nm(0) + ak(1)*nm(1) + ak(2)*nm(2))*phiI(w0, cm);
-                rhs(i, nr) = 0.5*(r1 + double(p)*r2);
+                rhsA(i, cd) = 0.5*(r1 + double(p)*r2);
             }
             if(o.double_body)
                 for(int k = 0; k < nF; ++k)
@@ -762,10 +905,72 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
                     const Vec3 &x = fs[k].c;
                     const cplx F = forcing(x, Wf[k], WgW[k]);
                     const cplx Fm = forcing(Vec3(x(0), -x(1), x(2)), Vec3(Wf[k](0), -Wf[k](1), 0.0), Vec3(WgW[k](0), -WgW[k](1), 0.0));
-                    rhs(nH + k, nr) = -0.5*(F + double(p)*Fm);
+                    rhsA(nH + k, cd) = -0.5*(F + double(p)*Fm);
                 }
-            const Eigen::MatrixXcd sig = Eigen::PartialPivLU<Eigen::MatrixXcd>(M).solve(rhs);
-            const Eigen::MatrixXcd ph = Sh.cast<cplx>()*sig;
+        }
+        Eigen::MatrixXcd sigA;
+        if(iter)
+        {
+            int its = 0;
+            const double tg = secs();
+            const auto gr = gmres(Aop, Pop, rhsA, sigA, o.gmres_tol, o.gmres_restart, o.gmres_maxit);
+            for(const gmres_result &r1 : gr)
+            {
+                if(!r1.converged)
+                    throw std::runtime_error("seakeeping (Rankine): GMRES did not converge (residual " + std::to_string(r1.residual)
+                                             + " after " + std::to_string(r1.iterations) + " iterations)");
+                its = std::max(its, r1.iterations);
+            }
+            if(o.verbose) std::printf("seakeeping (Rankine): GMRES at most %d iterations per column, %.1f s\n", its, secs() - tg);
+        }
+        else sigA = Eigen::PartialPivLU<Eigen::MatrixXcd>(M).solve(rhsA);
+        // the fields of every column at once: phi, grad phi at the hull, grad phi (x, y) on the free surface, phi_x at the
+        // waterline; for the near field grad phi at c + h n and c + 2 h n (h a quarter of the panel's size)
+        const Eigen::MatrixXcd phA = mul_S(sigA), pwxA = Wx.cast<cplx>()*sigA;
+        const std::vector<Eigen::MatrixXcd> gfA = mul_Gf(sigA);
+        std::vector<Eigen::MatrixXcd> ghA;
+        if(direct || near) ghA = mul_Gh(sigA);
+        std::vector<Eigen::Matrix<cplx, 3, Eigen::Dynamic>> goff[2];
+        if(near)
+            for(int lv = 1; lv <= 2; ++lv)
+            {
+                goff[lv - 1].resize(nH);
+                for(int i = 0; i < nH; ++i)
+                {
+                    const panel &h = hull[i];
+                    const double hh = 0.25*h.size;
+                    const Vec3 x = h.c + (lv*hh)*h.n;
+                    Eigen::Matrix<cplx, 3, Eigen::Dynamic> gsum = Eigen::Matrix<cplx, 3, Eigen::Dynamic>::Zero(3, nr + nw);
+                    for(int j = 0; j < N; ++j)
+                    {
+                        double sv;
+                        const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, false, p, 0, sv);
+                        for(int c = 0; c < nr + nw; ++c) gsum.col(c) += gv.cast<cplx>()*sigA(j, c);
+                    }
+                    goff[lv - 1][i] = gsum;
+                }
+            }
+        // a heading's columns: the modes' and its diffraction
+        auto sel = [&](const Eigen::MatrixXcd &A, int iw)
+        {
+            Eigen::MatrixXcd B(A.rows(), nr + 1);
+            B.leftCols(nr) = A.leftCols(nr);
+            B.col(nr) = A.col(nr + iw);
+            return B;
+        };
+        auto selv = [&](const std::vector<Eigen::MatrixXcd> &A, int iw)
+        {
+            std::vector<Eigen::MatrixXcd> B;
+            for(const Eigen::MatrixXcd &a : A) B.push_back(sel(a, iw));
+            return B;
+        };
+        for(int iw = 0; iw < nw; ++iw)
+        {
+            cb = cbv[iw]; sb = sbv[iw];
+            const double w0 = so.w0[iw], k0 = w0*w0/g, we = w0 - k0*U*cb;
+            const Eigen::Vector3cd ak(I*k0*cb, I*k0*sb, k0);
+            const Vec3 U0(-U, 0.0, 0.0);
+            const Eigen::MatrixXcd rhs = sel(rhsA, iw), ph = sel(phA, iw);
             // forces on both halves: modes of parity p only. Direct: W . grad phi with grad phi on the hull (the influence's
             // tangential part, the normal one of the body condition). Tuck's theorem, exact for a closed smooth hull with
             // W . n = 0, needs the m-terms' second derivatives of the steady flow, which on a full hull (KCS's aft run and
@@ -773,7 +978,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
             Eigen::MatrixXcd qw;
             if(direct)
             {
-                const Eigen::MatrixXcd vx = Gh[0].cast<cplx>()*sig, vy = Gh[1].cast<cplx>()*sig, vz = Gh[2].cast<cplx>()*sig;
+                const auto gh = selv(ghA, iw);
+                const Eigen::MatrixXcd &vx = gh[0], &vy = gh[1], &vz = gh[2];
                 qw.resize(nH, nr + 1);
                 for(int i = 0; i < nH; ++i)
                 {
@@ -807,7 +1013,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
                 d.col.push_back(-1);
                 d.ph = ph;
                 d.pn = rhs.topRows(nH);
-                const Eigen::MatrixXcd gx = Gx.cast<cplx>()*sig, gy = Gy.cast<cplx>()*sig;
+                const auto gf = selv(gfA, iw);
+                const Eigen::MatrixXcd &gx = gf[0], &gy = gf[1];
                 d.q = Eigen::MatrixXcd::Zero(nF, nr + 1);
                 if(o.double_body)
                     for(int c = 0; c <= nr; ++c)
@@ -840,7 +1047,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
                         }
                     }
                 d.pw.resize(nW, nr + 1);
-                d.pwx = Wx.cast<cplx>()*sig;
+                d.pwx = sel(pwxA, iw);
                 for(int e = 0; e < nW; ++e) d.pw.row(e) = ph.row(wl_p[e]);
                 kd[iw].push_back(d);
             }
@@ -851,7 +1058,10 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
                 for(int c = 0; c < nr; ++c) d.col.push_back(modes[c]);
                 d.col.push_back(-1);
                 d.phi = ph;
-                for(int k = 0; k < 3; ++k) d.v[k] = Gh[k].cast<cplx>()*sig;
+                {
+                    const auto gh = selv(ghA, iw);
+                    for(int k = 0; k < 3; ++k) d.v[k] = gh[k];
+                }
                 // the incident wave's part of parity p (diffraction column), at a point: phi and grad phi
                 auto inc = [&](const Vec3 &x, cplx &f, Eigen::Vector3cd &gf)
                 {
@@ -882,13 +1092,9 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
                     for(int lv = 1; lv <= 2; ++lv)
                     {
                         const Vec3 x = h.c + (lv*hh)*h.n;
-                        Eigen::Matrix<cplx, 3, Eigen::Dynamic> gsum = Eigen::Matrix<cplx, 3, Eigen::Dynamic>::Zero(3, nc);
-                        for(int j = 0; j < N; ++j)
-                        {
-                            double sv;
-                            const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, false, p, 0, sv);
-                            for(int c = 0; c < nc; ++c) gsum.col(c) += gv.cast<cplx>()*sig(j, c);
-                        }
+                        Eigen::Matrix<cplx, 3, Eigen::Dynamic> gsum(3, nc);
+                        gsum.leftCols(nr) = goff[lv - 1][i].leftCols(nr);
+                        gsum.col(nr) = goff[lv - 1][i].col(nr + iw);
                         inc(x, fI, gI);
                         gsum.col(nr) += gI;
                         const Vec3 &Wl = lv == 1 ? Wh1[i] : Wh2[i];
@@ -918,6 +1124,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
     for(int iw = 0; iw < nw; ++iw)
     {
         seakeeping_result &r = res[iw];
+        cb = cbv[iw]; sb = sbv[iw];
         const double w0 = so.w0[iw], k0 = w0*w0/g, we = w0 - k0*U*cb;
         r.w0 = w0; r.we = we; r.k0 = k0;
         const Eigen::MatrixXcd &T = Tw[iw];
@@ -947,62 +1154,86 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
         // E n_x/|n_h| dl - 1/g int_SF q E dS (Green's identity with the Neumann-Kelvin condition), E = exp(kappa z - i m x - i n y)
         double lx0 = 1e300, lx1 = -1e300;
         for(const panel &h : hull) for(int k = 0; k < h.nv; ++k) {lx0 = std::min(lx0, h.v[k](0)); lx1 = std::max(lx1, h.v[k](0));}
-        for(int fixed = 1; fixed >= 0; --fixed)
+        // both passes (held fixed: diffraction only; free: with the motions) and every parity on the same points of m: the
+        // exponential integrals of the panels and their mirror images once per m and sign of n (the mirrored panel's own
+        // integral, not the panel's at -n: a warped panel's fan of triangles starts at another vertex)
         {
             struct comb {int p; Eigen::VectorXcd ph, pn, q, pw, pwx;};
-            std::vector<comb> cs;
-            for(size_t a = 0; a < kd[iw].size(); ++a)
-            {
-                const kdata &d = kd[iw][a];
-                Eigen::VectorXcd cv = Eigen::VectorXcd::Zero((int)d.col.size());
-                for(size_t c = 0; c < d.col.size(); ++c) cv(c) = d.col[c] < 0 ? cplx(1.0) : (fixed ? cplx(0.0) : r.xi(d.col[c]));
-                const int pp = a == 0 ? 1 : -1;
-                cs.push_back({pp, d.ph*cv, d.pn*cv, d.q*cv, d.pw*cv, d.pwx*cv});
-            }
-            double qmax = 0.0;
-            for(const comb &c : cs) qmax = std::max(qmax, c.q.cwiseAbs().maxCoeff());
-            auto h2 = [&](double mm, double kap, double nn)
-            {
-                double sum = 0.0;
-                for(int sg = -1; sg <= 1; sg += 2)
+            std::vector<comb> cs[2];
+            double qmax[2] = {0.0, 0.0};      // per pass, as each pass had its own
+            for(int fixed = 1; fixed >= 0; --fixed)
+                for(size_t a = 0; a < kd[iw].size(); ++a)
                 {
-                    const Eigen::Vector3cd a(-I*mm, -I*(sg*nn), cplx(kap));
-                    cplx H = 0.0;
-                    for(const comb &c : cs)
-                    {
-                        const double pp = c.p;
-                        for(int i = 0; i < nH; ++i)
-                        {
-                            const Vec3 &n = hull[i].n;
-                            const cplx an = a(0)*n(0) + a(1)*n(1) + a(2)*n(2), anm = a(0)*n(0) - a(1)*n(1) + a(2)*n(2);
-                            H += (c.pn(i) - c.ph(i)*an)*panel_exp_integral(hull[i], a)
-                                 + pp*(c.pn(i) - c.ph(i)*anm)*panel_exp_integral(hullm[i], a);
-                        }
-                        cplx Hf = 0.0;
-                        for(int k = 0; k < nF; ++k)
-                            if(std::abs(c.q(k)) > 1e-8*qmax)
-                                Hf += c.q(k)*(panel_exp_integral(fs[k], a) + pp*panel_exp_integral(fsm[k], a));
-                        cplx Hw = 0.0;
-                        for(int e = 0; e < nW; ++e)
-                        {
-                            // the mean of E along the edge, exactly
-                            auto edge = [&](double ys)
-                            {
-                                const Vec3 &x = wl_a[e], d = wl_b[e] - wl_a[e];
-                                const cplx z = -I*mm*d(0) - I*(ys*nn)*d(1), e0 = std::exp(-I*mm*x(0) - I*(ys*nn)*x(1));
-                                return std::abs(z) < 1e-4 ? e0*(1.0 + 0.5*z) : e0*(std::exp(z) - 1.0)/z;
-                            };
-                            const cplx E = edge(sg), Em = edge(-sg);
-                            Hw += (2.0*I*we*U*c.pw(e) + I*mm*U*U*c.pw(e) + U*U*c.pwx(e))*wl_w[e]*(E + pp*Em);
-                        }
-                        H -= (Hf + Hw)/g;
-                    }
-                    sum += std::norm(H);
+                    const kdata &d = kd[iw][a];
+                    Eigen::VectorXcd cv = Eigen::VectorXcd::Zero((int)d.col.size());
+                    for(size_t c = 0; c < d.col.size(); ++c) cv(c) = d.col[c] < 0 ? cplx(1.0) : (fixed ? cplx(0.0) : r.xi(d.col[c]));
+                    const int pp = a == 0 ? 1 : -1;
+                    cs[fixed].push_back({pp, d.ph*cv, d.pn*cv, d.q*cv, d.pw*cv, d.pwx*cv});
+                    qmax[fixed] = std::max(qmax[fixed], cs[fixed].back().q.cwiseAbs().maxCoeff());
                 }
-                return sum;
+            // the free-surface panels whose source term counts in some combination (1e-8 of the pass's largest)
+            std::vector<int> fuse;
+            for(int k = 0; k < nF; ++k)
+            {
+                bool u = false;
+                for(int fixed = 0; fixed < 2 && !u; ++fixed)
+                    for(const comb &c : cs[fixed]) if(std::abs(c.q(k)) > 1e-8*qmax[fixed]) {u = true; break;}
+                if(u) fuse.push_back(k);
+            }
+            std::vector<cplx> Eh[2], Ehx[2], Ef[2], Efx[2];      // [0] at -n, [1] at +n
+            for(int t = 0; t < 2; ++t) {Eh[t].resize(nH); Ehx[t].resize(nH); Ef[t].resize(nF); Efx[t].resize(nF);}
+            auto h2v = [&](double mm, double kap, double nn, double *out)
+            {
+                const Eigen::Vector3cd ap(-I*mm, -I*nn, cplx(kap)), am(-I*mm, I*nn, cplx(kap));
+                for(int t = 0; t < 2; ++t)
+                {
+                    const Eigen::Vector3cd &a = t ? ap : am;
+                    for(int i = 0; i < nH; ++i) {Eh[t][i] = panel_exp_integral(hull[i], a); Ehx[t][i] = panel_exp_integral(hullm[i], a);}
+                    for(int k : fuse) {Ef[t][k] = panel_exp_integral(fs[k], a); Efx[t][k] = panel_exp_integral(fsm[k], a);}
+                }
+                for(int fixed = 1; fixed >= 0; --fixed)
+                {
+                    double sum = 0.0;
+                    for(int sg = -1; sg <= 1; sg += 2)
+                    {
+                        const Eigen::Vector3cd &a = sg > 0 ? ap : am;
+                        const int t = sg > 0;
+                        cplx H = 0.0;
+                        for(const comb &c : cs[fixed])
+                        {
+                            const double pp = c.p;
+                            for(int i = 0; i < nH; ++i)
+                            {
+                                const Vec3 &n = hull[i].n;
+                                const cplx an = a(0)*n(0) + a(1)*n(1) + a(2)*n(2), anm = a(0)*n(0) - a(1)*n(1) + a(2)*n(2);
+                                H += (c.pn(i) - c.ph(i)*an)*Eh[t][i] + pp*(c.pn(i) - c.ph(i)*anm)*Ehx[t][i];
+                            }
+                            cplx Hf = 0.0;
+                            for(int k : fuse)
+                                if(std::abs(c.q(k)) > 1e-8*qmax[fixed]) Hf += c.q(k)*(Ef[t][k] + pp*Efx[t][k]);
+                            cplx Hw = 0.0;
+                            for(int e = 0; e < nW; ++e)
+                            {
+                                // the mean of E along the edge, exactly
+                                auto edge = [&](double ys)
+                                {
+                                    const Vec3 &x = wl_a[e], d = wl_b[e] - wl_a[e];
+                                    const cplx z = -I*mm*d(0) - I*(ys*nn)*d(1), e0 = std::exp(-I*mm*x(0) - I*(ys*nn)*x(1));
+                                    return std::abs(z) < 1e-4 ? e0*(1.0 + 0.5*z) : e0*(std::exp(z) - 1.0)/z;
+                                };
+                                const cplx E = edge(sg), Em = edge(-sg);
+                                Hw += (2.0*I*we*U*c.pw(e) + I*mm*U*U*c.pw(e) + U*U*c.pwx(e))*wl_w[e]*(E + pp*Em);
+                            }
+                            H -= (Hf + Hw)/g;
+                        }
+                        sum += std::norm(H);
+                    }
+                    out[fixed] = sum;            // out[0] free, out[1] fixed
+                }
             };
-            const double R = maruo_integral(U, we, k0, cb, g, rho, lx1 - lx0, so.m_range, so.m_order, h2);
-            if(fixed) r.raw_fixed = R; else r.raw = R;
+            const std::vector<double> R = maruo_integral(U, we, k0, cb, g, rho, lx1 - lx0, so.m_range, so.m_order, 2, h2v);
+            r.raw = R[0];
+            r.raw_fixed = R[1];
         }
         // the near field (pressure integration, coral_panel_rankine.h)
         if(near)

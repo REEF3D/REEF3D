@@ -7,6 +7,7 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 
 | file | content |
 |---|---|
+| `coral_panel_hmatrix` | hierarchical matrices for the influence of source panels at points: cluster trees (bisection of the bounding box), admissible blocks (max(diam) <= eta dist, with the image about y = 0) by adaptive cross approximation with partial pivoting and a stratified check of rows and columns (blocks such as [0 A; B 0] that partial pivoting alone misses), several kernels on one block structure; restarted GMRES with a right preconditioner, several right-hand sides stepped together |
 | `coral_panel_mesh` | panels (triangles and quadrilaterals, normals into the fluid) from WAMIT `.gdf` (ISX/ISY mirrored), NEMOH/Capytaine `.dat`, STL (cut at z = 0) and the shapes sphere, cylinder and box; lids against irregular frequencies; hydrostatics of each body; VTK output |
 | `coral_panel_farm` | the interaction of identical bodies (`interaction`, Kagemoto & Yue): the isolated body's diffraction transfer matrix, radiation characteristics and partial-wave forces, the bodies coupled by Graf's addition theorem (propagating partial waves); A, B, X of all bodies, the near-field drift and QTF per body |
 | `coral_panel_green` | Bessel, Struve and modified Bessel functions; the Rankine panel integral (exact for flat panels, Newman 1986); the infinite-depth free-surface Green function and its gradient (Newman 1985, about 1e-12; tabulated with cubic interpolation and Gauss-Laguerre far below the surface, about 1e-6); the finite-depth Green function (wave-number integral with the closed-form images, or John's series; the remainder tabulated per frequency) |
@@ -126,6 +127,8 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
   rankine: [neumann_kelvin] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>]
+           [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
+           [gmres_maxit <n>]
 ```
 
 `panel_solver::seakeeping` (coral_panel_forward.cpp), one body, deep water, the ship advancing along +x. The radiation
@@ -195,6 +198,22 @@ motions are better with the double-body flow (Wigley III heave at Fn 0.3 and 0.4
 the peaks), so for a full hull with a bulb and a stern counter: motions with the double-body flow, the added resistance
 with the uniform stream.
 
+The linear system of the Rankine method (`solver`): `dense` (default) assembles the complex N x N matrix of the hull and
+free-surface sources and solves it by LU (N^3 work, 16 N^2 bytes); `iterative` keeps the real influence of the sources
+(S, grad S at the hull and at the free-surface points, frequency-independent kernels) as hierarchical matrices
+(coral_panel_hmatrix, ACA to `aca_eps` 1e-6, `aca_eta` 3, `aca_leaf` 64), applies the frequency-dependent parts (the
+free-surface operator (D + nu)^2 + g d/dz with the difference weights along the grid lines) as sparse and diagonal factors,
+and solves by GMRES (`gmres_tol` 1e-8, restart 100) with all right-hand sides together, preconditioned by the sparse LU
+of the near field (the dense blocks with the same operator). Unit test: Wigley III (head waves, 150 degrees with five modes,
+damping zones) A, B, X, xi and both added resistances within 1e-6 of the dense LU. KCS 100 x 16 at Fn 0.26 (1884 + 5874
+half panels, N = 7758, one thread): the H-matrices 17 % of the dense storage (largest rank 32), built in 1.0 s, the
+preconditioner 2.1 s, GMRES 53 iterations in 4.4 s: 8.3 s per parity instead of 23.5 s, 1.8 GB instead of 3.9 GB,
+heave, pitch and both added resistances the same to the digits printed. Maruo's far-field integral evaluates the exponential
+integral of each panel and its mirror image once per m and sign of n for both passes (held fixed, free) and every parity
+together (before: once per combination, pass and sign, 8 times as often): KCS 100 x 16, two frequencies, 59.8 s in all
+before, 28.3 s now, the results the same to the last digit. Without OpenMP (Apple clang
+without libomp) everything runs on one thread; the H-matrix construction and products are parallel with it.
+
 Radiation condition for tau < 1/4 (`radiation damping`, or `auto`: the default below tau 1/4): damping zones about the
 grid (upstream, downstream and the outer side, each the longest wave wide, k2 or k3) where the condition becomes
 (D + nu)^2 phi + g phi_z = 0, D = -i w + W.grad, nu = s w_e r^2 rising across the zone; the derivatives along the grid
@@ -223,7 +242,11 @@ field with the uniform stream, for a run about the double-body flow a second sol
 where the double-body far field is 35 - 80 sigma on 60 x 12 panels and 2000 - 3600 on 100 x 16 against 2 - 11 measured). Several headings (`encounter <we_min> <we_max> <n> headings <deg> ...`): one grid of
 encounter frequencies for all, each heading solved at w0(we) = 2 we/(1 + sqrt(1 - 4 U cos(beta) we/g)) (deep water; a
 following heading only where tau < 1/4 has its root), a heading and its mirror 360 - heading solved once (sway, roll
-and yaw change sign), the radiation of the first heading (it depends on we only); `hydro ... excitation fluid
+and yaw change sign), the radiation of the first heading (it depends on we only). The headings are solved together
+(`solve_headings`): per encounter frequency one free-surface grid and one system (the grid, the matrix and the modes'
+right-hand sides depend on we alone), the diffraction of every heading one more column, one LU (or one H-matrix,
+preconditioner and block GMRES) for all; the same results as each heading alone (unit test, 1e-13), except that head
+or following seas among oblique headings get the antisymmetric modes' radiation too; `hydro ... excitation fluid
 harmonics 2` then fits the channels over them (short-crested seas at speed, validation 12).
 
 ## Accuracy and cost
