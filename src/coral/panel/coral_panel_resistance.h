@@ -89,6 +89,10 @@ namespace coral
         double dawson_plin = 0.0;          //   the pressure integral with p linearised about the double-body flow [N]
         double dawson_db = 0.0;            //   the pressure integral of the double-body flow alone (numerical error) [N]
         double dawson_fz = 0.0;            //   vertical force of the wave part (> 0 up) [N]
+        double dawson_fzt = 0.0;           //   vertical force of the whole dynamic pressure rho/2 (U^2 - |grad Phi|^2) [N]
+        double dawson_my = 0.0;            //   its moment about the y axis through the origin (> 0 bow down) [N m]
+        double sinkage = 0.0;              //   from them and the waterplane (linear hydrostatics): the rise of the origin
+        double trim = 0.0;                 //   [m] (< 0: the hull sinks) and the trim [deg] (> 0 bow up)
         int n_hull = 0, n_fs = 0;          //   panels (half the hull, half the free surface)
         double cw(double R, double rho) const {return R/(0.5*rho*U*U*S);}
     };

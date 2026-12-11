@@ -430,7 +430,7 @@ void dawson_solver::solve(double U, resistance_result &r)
     }
     // hull pressure (both sides: twice the half)
     const Eigen::VectorXd sH = sol.head(nH), sF = sol.tail(nF);
-    double Rp = 0.0, Rdb = 0.0, Fz = 0.0, Rlin = 0.0;
+    double Rp = 0.0, Rdb = 0.0, Fz = 0.0, Rlin = 0.0, Fzt = 0.0, My = 0.0, Aw = 0.0, Sx = 0.0, Ixx = 0.0;
     for(int i=0; i<nH; ++i)
     {
         const Vec3 vdb = U*db_v[i];
@@ -442,6 +442,13 @@ void dawson_solver::solve(double U, resistance_result &r)
         Rlin += 2.0*(-o.rho*vdb.dot(v - vdb))*h.n(0)*h.area;     // p - p_db linearised: -rho grad Phi . grad phi
         Rdb += 2.0*pdb*h.n(0)*h.area;
         Fz -= 2.0*(p - pdb)*h.n(2)*h.area;
+        // the whole dynamic force -p n dS and its moment about y; the waterplane from the hull's n_z (area, first and
+        // second moment in x)
+        Fzt -= 2.0*p*h.n(2)*h.area;
+        My -= 2.0*p*(h.c(2)*h.n(0) - h.c(0)*h.n(2))*h.area;
+        Aw -= 2.0*h.n(2)*h.area;
+        Sx -= 2.0*h.c(0)*h.n(2)*h.area;
+        Ixx -= 2.0*h.c(0)*h.c(0)*h.n(2)*h.area;
     }
     // the waterline term: zeta along the first row of the grid (j = 0), interpolated in x
     double Rwl = 0.0;
@@ -467,9 +474,23 @@ void dawson_solver::solve(double U, resistance_result &r)
     r.dawson_plin = Rlin;
     r.dawson_wl = Rwl;
     r.dawson_fz = Fz;
+    // sinkage s (the origin's rise) and trim theta (about y, > 0 bow down) from rho g [Aw, -Sx; -Sx, Ixx] (s, theta)
+    // = (Fz, My): the dynamic pressure of the hull at its fixed position against the change of buoyancy (the hull's
+    // own change of the flow with s and theta, and the small rho g V (z_B - z_G) theta, left out)
+    r.dawson_fzt = Fzt;
+    r.dawson_my = My;
+    {
+        const double det = Aw*Ixx - Sx*Sx;
+        if(det > 0.0)
+        {
+            r.sinkage = (Ixx*Fzt + Sx*My)/(o.rho*g*det);
+            r.trim = -(Sx*Fzt + Aw*My)/(o.rho*g*det)*180.0/M_PI;
+        }
+    }
     if(o.verbose)
         std::printf("resistance (Dawson): U %.4g m/s, %d hull + %d free-surface panels (half; %d x %d, dx %.3g m), "
-                    "assembly %.1f s, solve %.1f s\n", U, nH, nF, nx, ny, dx, tas, tsol);
+                    "assembly %.1f s, solve %.1f s; sinkage %.4g m, trim %.4g deg (bow up +)\n", U, nH, nF, nx, ny, dx, tas, tsol,
+                    r.sinkage, r.trim);
 }
 
 std::vector<resistance_result> ship_resistance(const panel_mesh &m, const resistance_options &o)
@@ -518,13 +539,15 @@ void write_resistance(const std::string &file, const std::vector<resistance_resu
            <<" kg/m^3; Cw = R/(rho/2 U^2 S)\n";
     out<<"# U [m/s], Fr, R_Michell [N], Cw_Michell, R_Dawson [N] (hull pressure up to z = 0, the double-body part "
          "subtracted), Cw_Dawson, R_waterline [N] (rho g/2 oint zeta^2 n_x dl, not in R_Dawson), Cw_waterline, "
-         "R_Dawson linearised pressure [N], R_double_body [N] (numerical), Fz_wave [N]\n";
+         "R_Dawson linearised pressure [N], R_double_body [N] (numerical), Fz_wave [N], Fz [N] (the whole dynamic pressure, > 0 up), "
+         "My [N m] (about y through the origin, > 0 bow down), sinkage [m] (< 0 sinks), trim [deg] (> 0 bow up): linear "
+         "hydrostatics at the fixed position\n";
     for(const resistance_result &q : r)
     {
         char b[512];
-        std::snprintf(b, sizeof(b), "%.6g %.6g %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e\n", q.U, q.Fr, q.michell,
+        std::snprintf(b, sizeof(b), "%.6g %.6g %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e\n", q.U, q.Fr, q.michell,
                       q.cw(q.michell, o.rho), q.dawson_p, q.cw(q.dawson_p, o.rho), q.dawson_wl, q.cw(q.dawson_wl, o.rho),
-                      q.dawson_plin, q.dawson_db, q.dawson_fz);
+                      q.dawson_plin, q.dawson_db, q.dawson_fz, q.dawson_fzt, q.dawson_my, q.sinkage, q.trim);
         out<<b;
     }
 }
