@@ -349,7 +349,7 @@ void driver::coral_ini()
         
         // the fluid at points for CORAL's sampled wave kinematics (fluid_kinematics)
         if(p->A10==3)
-        pcoral->set_sampler(new coral_sampler_fnpf(p,c));
+        pcoral->set_sampler(new coral_sampler_fnpf(p,c,pgc));
         
         if(p->A10==5)
         pcoral->set_sampler(new coral_sampler_nhflow(p,d));

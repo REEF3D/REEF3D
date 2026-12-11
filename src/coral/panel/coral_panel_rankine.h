@@ -1,0 +1,163 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#ifndef CORAL_PANEL_RANKINE_H_
+#define CORAL_PANEL_RANKINE_H_
+
+// A ship advancing at the speed U in regular deep-water waves by a Rankine panel method in the frequency domain:
+// Rankine sources on the hull and on a free-surface grid (Dawson's, coral_panel_resistance.h), the unsteady potential
+// linearised about the double-body flow W = grad Phi:
+//   free surface z = 0:  -w^2 phi - 2 i w W . grad phi + W . grad (W . grad phi) + g phi_z = forcing (exp(-i w t), w the
+//                        encounter frequency), W . grad along the grid lines with Dawson's upwind 4-point difference (the
+//                        radiation condition for tau = U w/g > 1/4: no waves ahead of the ship), or for any tau
+//                        damping zones about the grid ((D + nu)^2 phi + g phi_z, D = -i w + W . grad) with a central
+//                        difference; U = 0 allowed there
+//   hull:                dphi_j/dn = -i w n_j + m_j, the m-terms of the double-body flow m_(1..3) = -(n . grad) W,
+//                        m_(4..6) = -(n . grad)(r x W), dW/dn = -(div_S W) n - sum_a (W . dn/dt_a) t_a from the surface
+//                        derivatives (W . n = 0, curl W = 0) by least squares over the neighbouring panels
+//   incident wave:       phi_I satisfies the condition about the uniform stream; the difference of the conditions about W
+//                        and about -U e_x applied to phi_I forces the diffraction potential on the free surface
+//   forces:              p = -rho (-i w + W . grad) phi integrated on the hull, grad phi from the sources (tangential) and
+//                        the body condition (normal); or by the theorem of Ogilvie and Tuck (W . n = 0 on the hull):
+//                        F_i = rho [-i w int phi n_i dS - int m_i phi dS] (direct_pressure false), exact for a closed
+//                        smooth hull but sensitive to the m-terms' second derivatives of the steady flow (KCS: B55 30 % low)
+// The ship moves along +x (the steady flow -U e_x far away); symmetric about y = 0 (the half y > 0 solved, the parts
+// symmetric and antisymmetric about y = 0 apart). One body; the waterline integrals and the steady wave neglected.
+//
+// Added resistance two ways (seakeeping_result):
+//   raw       Maruo's far-field formula with the Kochin function by Green's identity (hull, the Neumann-Kelvin source
+//             term on the free-surface grid, the waterline line integral). It does not converge in m for hulls whose
+//             waterline ends with n_z != 0 (flare, a stern counter: KCS); fine for wall-sided hulls (Wigley).
+//   raw_near  pressure integration on the mean hull (near field; complex amplitudes, the mean of a b = Re(a conj b)/2):
+//             F = -rho g/4 oint |zeta_r|^2 n_x/|n_h| dl                  (the waterline strip)
+//                 + rho/4 int |grad phi|^2 n_x dS                        (the quadratic pressure)
+//                 - int Re(delta . conj grad p1)/2 n_x dS                (the motion through the first-order pressure)
+//                 + mean (alpha x m a_G)_x                               (the rotation of the first-order force)
+//             R = -F; p1 = -rho (-i w + W . grad) phi, zeta_r = p1/(rho g) - delta_z at the waterline (extrapolated
+//             from the centroid with grad p1), delta = xi + alpha x x, phi the total (incident, diffraction, radiation),
+//             F1p = X + T xi - C xi - alpha x (0, 0, rho g V) the first-order pressure force (with the restraints'
+//             reaction on held modes). grad phi on the hull: the influence's tangential part, the normal one of the body
+//             condition. grad (W . grad phi): tangential by least squares over the neighbouring panels (across y = 0 by
+//             parity), normal by the one-sided difference from the points c + h n, c + 2 h n (h = size/4, as the
+//             m-terms). Left out: the steady flow's part of the relative elevation (-delta . grad |W|^2/(2 g): it grows
+//             without bound at the stagnation points as the mesh is refined), the steady flow's second-order terms
+//             (delta2 . grad pbar, delta delta : grad grad pbar/2, pbar on the second-order normal; their hydrostatic
+//             parts give no force along x), the steady wave and the steady second-order potential.
+//             At speed the waterline edges of panels with |n_h| < wl_min_nh (0.5: a stern counter meeting z = 0 at under
+//             30 degrees) are left out of the strip: there U phi_x on the near knife edge between the counter and the
+//             free surface is not resolved (KCS: the counter's strip -2 to -16 in sigma with the free-surface grid, the
+//             rest within 5 %); at U = 0 all edges count (near = far needs them).
+//             At U = 0 it equals the far field (Wigley III within 3 %; KCS within 15-30 % on 60 x 12 panels, the
+//             waterline at the flared bow converges slowly). With speed: Wigley III within 10 % of the far field at
+//             Fn 0.2, 10-30 % above it at the peak at Fn 0.3 and 0.4. KCS (Fn 0.26): with the double-body flow negative
+//             and growing with the mesh (the terms of the steady flow's second derivatives left out above do not
+//             balance at the bulb's stagnation point and the stern counter); with the uniform stream (double_body false)
+//             converged on 100 x 16 panels (140 x 20 within 5 %, the free-surface grid within 5 %) and 5-25 % below the
+//             experiment (validation/13_kcs/README.md).
+
+#include"coral/panel/coral_panel_solver.h"
+#include"coral/panel/coral_panel_resistance.h"
+#include<vector>
+
+namespace coral
+{
+    struct rankine_options
+    {
+        double rho = 1025.0;
+        double g = 9.81;
+        Vec3 ref = Vec3::Zero();           // the reference point of the modes
+        double fs_up = 0.3;                // free-surface grid ahead of the bow [L]
+        double fs_down = 1.0;              // behind the stern [L]
+        double fs_width = 0.6;             // from the centre plane [L]
+        double fs_per_wave = 10.0;         // panels per the shortest wave (the k1-wave of Kashiwagi, behind the ship)
+        double fs_dx_max = 0.03;           // [L]
+        double fs_growth = 1.05;           // lateral growth of the panels
+        bool double_body = true;           // false: the uniform stream (Neumann-Kelvin) in the m-terms and the free surface
+        bool m_surface = true;             // the m-terms' dW/dn from surface derivatives (false: the one-sided difference off the hull)
+        int radiation = 0;                 // 0 auto (upwind for tau > damping_tau, else damping zones), 1 upwind, 2 damping zones
+        double damping_tau = 0.25;         // auto: damping zones up to this tau (>= 1/4; the upwind A and B jump near tau = 1/4 and
+                                           // settle from about 0.6, panel/README.md)
+        double beach_width = 1.0;          // damping zones: width in the longest wave lengths (added around the grid)
+        double beach_strength = 1.0;       // their damping at the outer edge in w_e (nu = strength w_e r^2)
+        double beach_kd = 4.0;             // with the damping zones, waves with k draft > beach_kd not resolved
+        bool near_field = true;            // the near-field added resistance (raw_near)
+        double wl_min_nh = 0.5;            // near field at speed: the waterline edges of panels with |n_h| below this (a stern
+                                           // counter meeting z = 0 at under 30 degrees) left out of the waterline strip (0: all kept)
+        bool direct_pressure = true;       // the radiation and diffraction forces from p1 = -rho (-i w + W . grad) phi on the hull
+                                           // (false: Tuck's theorem, int n_j W . grad phi = -int m_j phi)
+        bool verbose = true;
+    };
+
+    class rankine_seakeeping
+    {
+    public:
+        rankine_seakeeping(const panel_mesh &mesh, const rankine_options &opt);
+        // the wave frequencies, heading, free modes, mass and inertia of so; the speed so.U > 0
+        std::vector<seakeeping_result> solve(const seakeeping_options &so);
+
+        // the limit of large encounter frequency at speed U (phi = 0 on z = 0): T(w) -> w^2 A + i w B - C, the radiation
+        // force T xi with A_ij = -rho int psi_j n_i, B_ij = -rho int (chi_j + W . grad psi_j) n_i,
+        // C_ij = -rho int (W . grad chi_j) n_i (dpsi_j/dn = n_j, dchi_j/dn = m_j); with Tuck's theorem (direct_pressure
+        // false) B_ij = rho int (m_i psi_j - chi_j n_i), C_ij = rho int m_i chi_j
+        struct infinite_limit {MatX A, B, C;};
+        infinite_limit infinite_frequency(double U) const;
+        // the time-domain database (hydro_db, coral_hydro_load): the results of solve() at the encounter frequencies
+        // (ascending), one heading, the hydrostatics about the reference point, A_inf, B_inf, C_speed of
+        // infinite_frequency, the added resistance as the mean drift in surge (-Raw): raw[i] for r[i] if given (the near
+        // field, or that of another linearisation at the same frequencies), else the far field r[i].raw
+        hydro_db database(const std::vector<seakeeping_result> &r, const seakeeping_options &so,
+                          const std::vector<double> &raw = {}) const;
+        // several headings beta [rad, ascending] (r[j]: the results of heading j), all at the same encounter frequencies:
+        // the radiation of the first heading (it depends on we only), X and the added resistance per heading (raw[j][i]
+        // for r[j][i] if given)
+        hydro_db database(const std::vector<std::vector<seakeeping_result>> &r, const std::vector<double> &beta,
+                          const seakeeping_options &so, const std::vector<std::vector<double>> &raw = {}) const;
+
+        int n_hull() const {return nH;}
+        int n_fs() const {return nF;}
+
+    private:
+        rankine_options o;
+        panel_mesh mesh;
+        hull_waterline wl;
+        std::vector<panel> hull;           // y > 0
+        int nH = 0, nF = 0;
+        double L = 0.0;
+        Eigen::VectorXd sdb;               // double-body sources per U = 1 (with images about y = 0 and z = 0)
+        std::vector<Vec3> db_v;            // the double-body velocity at the hull centroids per U = 1
+        std::vector<Vec3> db_v1, db_v2;    // and at c + h n, c + 2 h n (h = size/4)
+        // the tangential gradient on the hull by least squares: per panel the neighbours (index, mirrored about y = 0)
+        // and the weights of f_j - f_i for the components along t1, t2
+        // (nbs: only those whose normal is within 45 degrees, not across a sharp edge such as the stem or the keel)
+        struct nbr {int j; bool mirror; double a1, a2;};
+        std::vector<std::vector<nbr>> nb, nbs;
+        std::vector<Vec3> t1, t2;
+        // grad f at the hull centroids of a field f of parity p about y = 0: f at the centroids, at c + h n and c + 2 h n
+        template<class V> std::vector<Eigen::Matrix<typename V::Scalar, 3, 1>> hull_gradient(const V &f, const V &f1,
+                                                                                             const V &f2, int p, bool smooth = false) const;
+        Vec3 db_velocity(const Vec3 &x, int self) const;
+        // generalised normals and the m-terms (double-body or uniform stream) at the half hull's centroids, speed U
+        void hull_modes(double U, std::vector<Eigen::Matrix<double, 6, 1>> &nj, std::vector<Eigen::Matrix<double, 6, 1>> &mj) const;
+    };
+}
+
+#endif

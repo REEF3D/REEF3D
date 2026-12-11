@@ -608,12 +608,12 @@ void coupling::state(int n, double t, Vec3 &c, Mat3 &R, Vec3 &v, Vec3 &w) const
 
 // ---- sampled kinematics
 
-void coupling::kinematics_points(std::vector<Vec3> &pts) const
+void coupling::kinematics_points(std::vector<Vec3> &pts, double t) const
 {
     pts.clear();
     if(!c_.fluid_kin)
         return;
-    c_.fluid_kin->collect(c_.m, pts);
+    c_.fluid_kin->collect(c_.m, pts, t);
     for(auto &p : pts)
         p += c_.fluid_origin;
 }
@@ -688,7 +688,7 @@ long coupling::replay(coral_case &c, const std::string &journal, const std::stri
             std::vector<Vec3> pts, u(np);
             std::vector<double> eta(np), bed, phi;
             std::vector<int> ins(np);
-            cp.kinematics_points(pts);
+            cp.kinematics_points(pts, v[0]);
             for(int q=0; q<np; ++q)
             {
                 u[q] = Vec3(v.at(2+w*q), v.at(3+w*q), v.at(4+w*q));

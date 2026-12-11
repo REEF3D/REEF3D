@@ -1,0 +1,1084 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"coral/panel/coral_panel_rankine.h"
+#include"coral/panel/coral_panel_green.h"
+#include<algorithm>
+#include<chrono>
+#include<cmath>
+#include<complex>
+#include<cstdio>
+#include<stdexcept>
+
+namespace coral
+{
+namespace
+{
+    using cplx = std::complex<double>;
+    const double f4 = -1.0/(4.0*M_PI);
+
+    // int dS/r of panel q and its gradient at x with the image about y = 0 of parity py (and about z = 0 of parity pz,
+    // 0: none): the image's field at x is the panel's at the mirrored point with the mirrored gradient
+    Vec3 images(const panel &q, const Vec3 &x, bool self, int py, int pz, double &s)
+    {
+        double a;
+        Vec3 g, t;
+        rankine_panel(q, x, self, s, t);
+        rankine_panel(q, Vec3(x(0), -x(1), x(2)), false, a, g);
+        s += py*a; t += py*Vec3(g(0), -g(1), g(2));
+        if(pz)
+        {
+            rankine_panel(q, Vec3(x(0), x(1), -x(2)), false, a, g);
+            s += pz*a; t += pz*Vec3(g(0), g(1), -g(2));
+            rankine_panel(q, Vec3(x(0), -x(1), -x(2)), false, a, g);
+            s += py*pz*a; t += py*pz*Vec3(g(0), -g(1), -g(2));
+        }
+        return t;
+    }
+
+    // weights of the derivative at t[0] of the Lagrange polynomial through t[0..n-1]
+    void fd_weights(const double *t, int n, double *w)
+    {
+        for(int m = 0; m < n; ++m)
+        {
+            if(m == 0)
+            {
+                double s = 0.0;
+                for(int l = 1; l < n; ++l) s += 1.0/(t[0] - t[l]);
+                w[0] = s;
+                continue;
+            }
+            double num = 1.0, den = 1.0;
+            for(int l = 0; l < n; ++l)
+            {
+                if(l != m && l != 0) num *= t[0] - t[l];
+                if(l != m) den *= t[m] - t[l];
+            }
+            w[m] = num/den;
+        }
+    }
+
+    panel mirrored(const panel &q)
+    {
+        panel r = q;
+        for(int k = 0; k < q.nv; ++k) r.v[k] = Vec3(q.v[q.nv - 1 - k](0), -q.v[q.nv - 1 - k](1), q.v[q.nv - 1 - k](2));
+        r.c(1) = -q.c(1);
+        r.n(1) = -q.n(1);
+        return r;
+    }
+
+    // the cross product of complex vectors without conjugation (Eigen's cross conjugates complex results)
+    Eigen::Vector3cd ccross(const Eigen::Vector3cd &a, const Eigen::Vector3cd &b)
+    {
+        return Eigen::Vector3cd(a(1)*b(2) - a(2)*b(1), a(2)*b(0) - a(0)*b(2), a(0)*b(1) - a(1)*b(0));
+    }
+
+    Eigen::Matrix<double, 6, 1> gen_normal(const Vec3 &c, const Vec3 &n, const Vec3 &ref)
+    {
+        Eigen::Matrix<double, 6, 1> r;
+        r.head<3>() = n;
+        r.tail<3>() = (c - ref).cross(n);
+        return r;
+    }
+}
+
+rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_options &opt) : o(opt), mesh(m)
+{
+    if(m.nbody() != 1) throw std::runtime_error("seakeeping (Rankine): one body only");
+    wl = waterline(m);
+    L = wl.xb - wl.xs;
+    double ext = 0.0;
+    for(const panel &q : m.p)
+        for(int k = 0; k < q.nv; ++k) ext = std::max(ext, q.v[k].cwiseAbs().maxCoeff());
+    const double tol = 1.0e-6*std::max(ext, 1.0e-12);
+    int nneg = 0;
+    for(const panel &q : m.p)
+    {
+        if(q.lid) continue;
+        const double e = std::max(1.0e-9*q.size, tol);
+        if(q.c(1) > e) hull.push_back(q);
+        else if(q.c(1) < -e) ++nneg;
+        else throw std::runtime_error("seakeeping (Rankine): a hull panel lies on y = 0; split the mesh there");
+    }
+    nH = (int)hull.size();
+    if(nH == 0 || nneg != nH)
+        throw std::runtime_error("seakeeping (Rankine): the hull must be symmetric about y = 0 (both sides meshed)");
+    // the double-body flow per U = 1: dphi/dn = n_x
+    Eigen::MatrixXd A(nH, nH);
+    Eigen::VectorXd b(nH);
+    for(int i = 0; i < nH; ++i)
+    {
+        b(i) = hull[i].n(0);
+        for(int j = 0; j < nH; ++j)
+        {
+            double s;
+            A(i, j) = f4*hull[i].n.dot(images(hull[j], hull[i].c, i == j, 1, 1, s));
+        }
+    }
+    sdb = A.partialPivLu().solve(b);
+    db_v.resize(nH);
+    db_v1.resize(nH);
+    db_v2.resize(nH);
+    for(int i = 0; i < nH; ++i)
+    {
+        const double hh = 0.25*hull[i].size;
+        db_v[i] = db_velocity(hull[i].c, i);
+        db_v1[i] = db_velocity(hull[i].c + hh*hull[i].n, -1);
+        db_v2[i] = db_velocity(hull[i].c + 2.0*hh*hull[i].n, -1);
+    }
+    // neighbours: panels sharing a vertex; across y = 0 the mirrored panels sharing a vertex on the centre plane. The
+    // vertices are matched within a fraction of the panel size: setup moves the vertices of a warped quadrilateral onto
+    // its mean plane, so neighbours do not share them exactly
+    {
+        nb.assign(nH, {});
+        nbs.assign(nH, {});
+        t1.resize(nH);
+        t2.resize(nH);
+        for(int i = 0; i < nH; ++i)
+        {
+            const panel &h = hull[i];
+            Vec3 e = Vec3(1.0, 0.0, 0.0) - h.n(0)*h.n;
+            if(e.norm() < 0.3) e = Vec3(0.0, 0.0, 1.0) - h.n(2)*h.n;
+            t1[i] = e.normalized();
+            t2[i] = h.n.cross(t1[i]);
+            std::vector<std::pair<int, bool>> js;
+            for(int j = 0; j < nH; ++j)
+            {
+                const panel &q = hull[j];
+                const double tv = 0.1*std::min(h.size, q.size);
+                for(int mi = 0; mi < 2; ++mi)
+                {
+                    if(mi == 0 && j == i) continue;
+                    const Vec3 cq = mi == 0 ? q.c : Vec3(q.c(0), -q.c(1), q.c(2));
+                    if((cq - h.c).norm() > h.size + q.size + tv) continue;
+                    bool share = false;
+                    for(int a = 0; a < h.nv && !share; ++a)
+                        for(int b = 0; b < q.nv && !share; ++b)
+                        {
+                            const Vec3 vb = mi == 0 ? q.v[b] : Vec3(q.v[b](0), -q.v[b](1), q.v[b](2));
+                            share = (h.v[a] - vb).norm() < tv;
+                        }
+                    if(share) js.push_back({j, mi == 1});
+                }
+            }
+            std::sort(js.begin(), js.end());
+            js.erase(std::unique(js.begin(), js.end()), js.end());
+            // weighted least squares f_j - f_i = g1 u_j + g2 v_j, weights 1/|d|^2; for all neighbours and for those whose
+            // normal is within 45 degrees (all if too few); none for a panel without a well-conditioned set (the gradient
+            // there is zero, the m-terms by the one-sided difference)
+            auto fit = [&](const std::vector<std::pair<int, bool>> &ks, std::vector<nbr> &out)
+            {
+                double s11 = 0.0, s12 = 0.0, s22 = 0.0;
+                std::vector<double> uu, vv, ww;
+                for(const auto &jm : ks)
+                {
+                    const Vec3 &cj = hull[jm.first].c;
+                    const Vec3 d = (jm.second ? Vec3(cj(0), -cj(1), cj(2)) : cj) - h.c;
+                    const double w = 1.0/std::max(d.squaredNorm(), 1e-30), u = d.dot(t1[i]), v = d.dot(t2[i]);
+                    uu.push_back(u); vv.push_back(v); ww.push_back(w);
+                    s11 += w*u*u; s12 += w*u*v; s22 += w*v*v;
+                }
+                // at least 3 neighbours, not nearly in a line (the smaller eigenvalue of the normal matrix above 2 % of
+                // the larger: two neighbours at a bulb's tip gave |dW/dn| = 3e4 U)
+                const double det = s11*s22 - s12*s12, tr = s11 + s22;
+                if(ks.size() < 3 || !(det > 0.02*tr*tr)) return false;
+                out.clear();
+                for(size_t m = 0; m < ks.size(); ++m)
+                    out.push_back({ks[m].first, ks[m].second, ww[m]*(s22*uu[m] - s12*vv[m])/det, ww[m]*(s11*vv[m] - s12*uu[m])/det});
+                return true;
+            };
+            if(!fit(js, nb[i])) continue;
+            std::vector<std::pair<int, bool>> ss;
+            for(const auto &jm : js)
+            {
+                const Vec3 &nq = hull[jm.first].n;
+                if((jm.second ? Vec3(nq(0), -nq(1), nq(2)) : nq).dot(h.n) > std::sqrt(0.5)) ss.push_back(jm);
+            }
+            if(!fit(ss, nbs[i])) nbs[i] = nb[i];
+        }
+    }
+}
+
+template<class V>
+std::vector<Eigen::Matrix<typename V::Scalar, 3, 1>> rankine_seakeeping::hull_gradient(const V &f, const V &f1, const V &f2, int p,
+                                                                                         bool smooth) const
+{
+    using T = typename V::Scalar;
+    std::vector<Eigen::Matrix<T, 3, 1>> g(nH);
+    for(int i = 0; i < nH; ++i)
+    {
+        T g1 = 0.0, g2 = 0.0;
+        for(const nbr &b : (smooth ? nbs : nb)[i])
+        {
+            const T d = (b.mirror ? T(double(p))*f(b.j) : f(b.j)) - f(i);
+            g1 += b.a1*d;
+            g2 += b.a2*d;
+        }
+        const double hh = 0.25*hull[i].size;
+        const T dn = (-3.0*f(i) + 4.0*f1(i) - f2(i))/(2.0*hh);
+        g[i] = t1[i].cast<T>()*g1 + t2[i].cast<T>()*g2 + hull[i].n.cast<T>()*dn;
+    }
+    return g;
+}
+
+Vec3 rankine_seakeeping::db_velocity(const Vec3 &x, int self) const
+{
+    Vec3 v(-1.0, 0.0, 0.0);
+    double s;
+    for(int j = 0; j < nH; ++j) v += f4*sdb(j)*images(hull[j], x, j == self, 1, 1, s);
+    return v;
+}
+
+void rankine_seakeeping::hull_modes(double U, std::vector<Eigen::Matrix<double, 6, 1>> &nj,
+                                    std::vector<Eigen::Matrix<double, 6, 1>> &mj) const
+{
+    nj.resize(nH);
+    mj.resize(nH);
+    // dW/dn of the double-body flow from surface derivatives (W . n = 0 and curl W = 0 on the hull):
+    // dW/dn = -(div_S W) n - sum_a (W . dn/dt_a) t_a, with the tangential derivatives of W and n by least squares over the
+    // neighbouring panels. It converges with the mesh; the one-sided difference from points at a fixed fraction of the
+    // panel size off the hull does not (on a sphere 47 % rms error on any mesh, against 7, 2.3, 1.4 % here)
+    std::vector<Vec3> gW[3], gn[3];
+    if(o.double_body && o.m_surface)
+        for(int c = 0; c < 3; ++c)
+        {
+            Eigen::VectorXd fw(nH), fn(nH);
+            for(int i = 0; i < nH; ++i) {fw(i) = db_v[i](c); fn(i) = hull[i].n(c);}
+            gW[c] = hull_gradient(fw, fw, fw, c == 1 ? -1 : 1);    // the normal parts (f1 = f2 = f) are zero
+            gn[c] = hull_gradient(fn, fn, fn, c == 1 ? -1 : 1, true);   // the curvature, not across sharp edges
+        }
+    for(int i = 0; i < nH; ++i)
+    {
+        const panel &h = hull[i];
+        nj[i] = gen_normal(h.c, h.n, o.ref);
+        Vec3 W0(-U, 0.0, 0.0), dW = Vec3::Zero();
+        if(o.double_body)
+        {
+            W0 = U*db_v[i];
+            if(o.m_surface && nb[i].size() >= 3)
+            {
+                Vec3 dv[2], dn[2];
+                const Vec3 *tt[2] = {&t1[i], &t2[i]};
+                for(int a = 0; a < 2; ++a)
+                {
+                    dv[a] = Vec3(gW[0][i].dot(*tt[a]), gW[1][i].dot(*tt[a]), gW[2][i].dot(*tt[a]));
+                    dn[a] = Vec3(gn[0][i].dot(*tt[a]), gn[1][i].dot(*tt[a]), gn[2][i].dot(*tt[a]));
+                }
+                dW = U*(-(t1[i].dot(dv[0]) + t2[i].dot(dv[1]))*h.n - db_v[i].dot(dn[0])*t1[i] - db_v[i].dot(dn[1])*t2[i]);
+            }
+            else
+            {
+                const double hh = 0.25*h.size;
+                dW = U*(-3.0*db_v[i] + 4.0*db_v1[i] - db_v2[i])/(2.0*hh);
+            }
+        }
+        mj[i].head<3>() = -dW;
+        mj[i].tail<3>() = -h.n.cross(W0) - (h.c - o.ref).cross(dW);
+    }
+}
+
+rankine_seakeeping::infinite_limit rankine_seakeeping::infinite_frequency(double U) const
+{
+    std::vector<Eigen::Matrix<double, 6, 1>> nj, mj;
+    hull_modes(U, nj, mj);
+    const int sgn[6] = {1, -1, 1, -1, 1, -1};
+    infinite_limit r{MatX::Zero(6, 6), MatX::Zero(6, 6), MatX::Zero(6, 6)};
+    const double rho = o.rho;
+    for(int p = 1; p >= -1; p -= 2)
+    {
+        std::vector<int> modes;
+        for(int d = 0; d < 6; ++d) if(sgn[d] == p) modes.push_back(d);
+        const int nr = (int)modes.size();
+        // the images: parity p about y = 0, odd about z = 0 (phi = 0 on the free surface)
+        Eigen::MatrixXd M(nH, nH), S(nH, nH), rhs(nH, 2*nr), G[3];
+        if(o.direct_pressure) for(int k = 0; k < 3; ++k) G[k].resize(nH, nH);
+        for(int i = 0; i < nH; ++i)
+        {
+            for(int j = 0; j < nH; ++j)
+            {
+                double sv;
+                const Vec3 gv = f4*images(hull[j], hull[i].c, i == j, p, -1, sv);
+                M(i, j) = hull[i].n.dot(gv);
+                S(i, j) = f4*sv;
+                if(o.direct_pressure) for(int k = 0; k < 3; ++k) G[k](i, j) = gv(k);
+            }
+            for(int c = 0; c < nr; ++c) {rhs(i, c) = nj[i](modes[c]); rhs(i, nr + c) = mj[i](modes[c]);}
+        }
+        const Eigen::MatrixXd sig = M.partialPivLu().solve(rhs);
+        const Eigen::MatrixXd ph = S*sig;    // psi, chi on the hull
+        // direct: W . grad psi, W . grad chi on the hull (the normal part of the body condition)
+        Eigen::MatrixXd wg;
+        if(o.direct_pressure)
+        {
+            const Eigen::MatrixXd gx = G[0]*sig, gy = G[1]*sig, gz = G[2]*sig;
+            wg.resize(nH, 2*nr);
+            for(int i = 0; i < nH; ++i)
+            {
+                const Vec3 &n = hull[i].n, W = o.double_body ? Vec3(U*db_v[i]) : Vec3(-U, 0.0, 0.0);
+                for(int c = 0; c < 2*nr; ++c)
+                {
+                    const double vn = n(0)*gx(i, c) + n(1)*gy(i, c) + n(2)*gz(i, c);
+                    wg(i, c) = W(0)*gx(i, c) + W(1)*gy(i, c) + W(2)*gz(i, c) + (rhs(i, c) - vn)*W.dot(n);
+                }
+            }
+        }
+        for(int c = 0; c < nr; ++c)
+            for(int d : modes)
+            {
+                double a = 0.0, b = 0.0, cc = 0.0;
+                for(int i = 0; i < nH; ++i)
+                {
+                    const double w = 2.0*hull[i].area;      // both halves
+                    a += -w*ph(i, c)*nj[i](d);
+                    if(o.direct_pressure)
+                    {
+                        b += -w*(ph(i, nr + c) + wg(i, c))*nj[i](d);
+                        cc += -w*wg(i, nr + c)*nj[i](d);
+                    }
+                    else
+                    {
+                        b += w*(mj[i](d)*ph(i, c) - ph(i, nr + c)*nj[i](d));
+                        cc += w*mj[i](d)*ph(i, nr + c);
+                    }
+                }
+                r.A(d, modes[c]) = rho*a;
+                r.B(d, modes[c]) = rho*b;
+                r.C(d, modes[c]) = rho*cc;
+            }
+    }
+    return r;
+}
+
+hydro_db rankine_seakeeping::database(const std::vector<seakeeping_result> &r, const seakeeping_options &so,
+                                      const std::vector<double> &raw) const
+{
+    return database(std::vector<std::vector<seakeeping_result>>{r}, std::vector<double>{so.beta}, so,
+                    raw.empty() ? std::vector<std::vector<double>>{} : std::vector<std::vector<double>>{raw});
+}
+
+hydro_db rankine_seakeeping::database(const std::vector<std::vector<seakeeping_result>> &rh, const std::vector<double> &beta,
+                                      const seakeeping_options &so, const std::vector<std::vector<double>> &raw) const
+{
+    if(rh.empty() || rh.size() != beta.size() || rh[0].empty()) throw std::runtime_error("seakeeping (Rankine): no results for the database");
+    const int nh = (int)beta.size();
+    for(int j=1; j<nh; ++j)
+    {
+        if(!(beta[j] > beta[j-1])) throw std::runtime_error("seakeeping (Rankine): database headings must ascend");
+        if(rh[j].size() != rh[0].size()) throw std::runtime_error("seakeeping (Rankine): the headings need the same encounter frequencies");
+    }
+    if(!raw.empty())
+    {
+        if((int)raw.size() != nh) throw std::runtime_error("seakeeping (Rankine): the database's added resistance per heading");
+        for(int j=0; j<nh; ++j)
+            if(raw[j].size() != rh[j].size()) throw std::runtime_error("seakeeping (Rankine): the database's added resistance per result");
+    }
+    const std::vector<seakeeping_result> &r = rh[0];
+    std::vector<std::vector<int>> ordh(nh);
+    for(int j=0; j<nh; ++j)
+    {
+        std::vector<int> &ord = ordh[j];
+        ord.resize(rh[j].size());
+        for(size_t k = 0; k < rh[j].size(); ++k) ord[k] = (int)k;
+        std::sort(ord.begin(), ord.end(), [&](int a, int b) {return rh[j][a].we < rh[j][b].we;});
+    }
+    const std::vector<int> &ord = ordh[0];
+    hydro_db db;
+    db.resize(1, (int)r.size(), nh);
+    db.rho = o.rho;
+    db.g = o.g;
+    db.depth = -1.0;
+    for(int j=0; j<nh; ++j) db.beta[j] = beta[j];
+    const panel_hydrostatics hs = mesh.hydrostatics(0);
+    const Vec3 &ref = o.ref;
+    db.body[0].name = "ship";
+    db.body[0].ref = ref;
+    db.body[0].volume = hs.volume;
+    db.body[0].cob = hs.cob;
+    db.body[0].has_cob = true;
+    {
+        const double rg = o.rho*o.g, A = hs.awp, V = hs.volume;
+        const double sx = hs.sx - ref(0)*A, sy = hs.sy - ref(1)*A;
+        const double sxx = hs.sxx - 2.0*ref(0)*hs.sx + ref(0)*ref(0)*A, syy = hs.syy - 2.0*ref(1)*hs.sy + ref(1)*ref(1)*A;
+        const double sxy = hs.sxy - ref(0)*hs.sy - ref(1)*hs.sx + ref(0)*ref(1)*A;
+        MatX &C = db.C;
+        C(2,2) = rg*A;
+        C(2,3) = C(3,2) = rg*sy;
+        C(2,4) = C(4,2) = -rg*sx;
+        C(3,3) = rg*(syy + V*(hs.cob(2) - ref(2)));
+        C(4,4) = rg*(sxx + V*(hs.cob(2) - ref(2)));
+        C(3,4) = C(4,3) = -rg*sxy;
+        C(3,5) = -rg*V*(hs.cob(0) - ref(0));
+        C(4,5) = -rg*V*(hs.cob(1) - ref(1));
+    }
+    for(size_t k = 0; k < r.size(); ++k)
+    {
+        const seakeeping_result &x = r[ord[k]];
+        if(k > 0 && !(x.we > db.w[k - 1])) throw std::runtime_error("seakeeping (Rankine): two results at one encounter frequency");
+        db.w[k] = x.we;
+        db.A[k] = x.A;
+        db.B[k] = x.B;
+        for(int j=0; j<nh; ++j)
+        {
+            const seakeeping_result &y = rh[j][ordh[j][k]];
+            if(std::fabs(y.we - x.we) > 1e-6*x.we)
+                throw std::runtime_error("seakeeping (Rankine): the headings need the same encounter frequencies");
+            db.X[k][j] = y.X.conjugate();      // exp(i w t)
+            db.D[k][j] = VecX::Zero(6);
+            db.D[k][j](0) = -(raw.empty() ? y.raw : raw[j][ordh[j][k]]);     // the added resistance against the motion along +x
+        }
+    }
+    db.has_drift = true;
+    const infinite_limit inf = infinite_frequency(so.U);
+    db.Ainf = inf.A;
+    db.has_ainf = true;
+    db.speed = so.U;
+    db.Binf = inf.B;
+    db.Cspeed = inf.C;
+    db.check();
+    return db;
+}
+
+std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_options &so)
+{
+    // one frequency at a time: the free-surface grid follows the shortest wave of each (the influence is cheap)
+    if(so.w0.size() > 1)
+    {
+        std::vector<seakeeping_result> all;
+        for(double w : so.w0)
+        {
+            seakeeping_options one = so;
+            one.w0 = {w};
+            const auto r = solve(one);
+            all.push_back(r[0]);
+        }
+        return all;
+    }
+    using clk = std::chrono::steady_clock;
+    const auto t0 = clk::now();
+    auto secs = [&t0](){return std::chrono::duration<double>(clk::now() - t0).count();};
+    const double g = o.g, rho = o.rho, U = so.U;
+    const double cb = std::cos(so.beta), sb = std::sin(so.beta);
+    const cplx I(0.0, 1.0);
+    if(!(U >= 0.0)) throw std::runtime_error("seakeeping (Rankine): the speed must not be negative");
+    // the radiation condition: the upwind difference (no waves ahead, tau > 1/4) or damping zones about the grid
+    const double we1 = so.w0[0] - so.w0[0]*so.w0[0]/g*U*cb, tau1 = U*we1/g;
+    if(!(we1 > 0.0)) throw std::runtime_error("seakeeping (Rankine): the encounter frequency is not positive (following waves)");
+    const bool beach = o.radiation == 2 || (o.radiation == 0 && !(tau1 > std::max(0.25, o.damping_tau)));
+    if(!beach && !(tau1 > 0.25))
+        throw std::runtime_error("seakeeping (Rankine): the upwind radiation condition needs tau = U w_e/g > 1/4 (no waves ahead "
+                                 "of the ship); w0 = " + std::to_string(so.w0[0]) + " (radiation damping or auto)");
+    // the shortest wave to resolve (the k1-wave behind, k4 for tau < 1/4; those decaying within the draft left out with the
+    // damping zones) and the longest (the zone's width)
+    double tdraft = 0.0;
+    for(const panel &h : hull) for(int k = 0; k < h.nv; ++k) tdraft = std::max(tdraft, -h.v[k](2));
+    const double K = we1*we1/g;
+    double kmax = K, kmin = K;
+    if(U > 0.0)
+    {
+        const double K0 = g/(U*U), s1 = std::sqrt(1.0 + 4.0*tau1);
+        const double k1 = 0.5*K0*(1.0 + 2.0*tau1 + s1), k2 = 0.5*K0*(1.0 + 2.0*tau1 - s1);
+        kmax = std::max(kmax, k1);
+        kmin = std::min(kmin, k2);
+        if(tau1 < 0.25) kmin = std::min(kmin, 0.5*K0*(1.0 - 2.0*tau1 - std::sqrt(1.0 - 4.0*tau1)));
+        if(beach) kmax = std::max(K, std::min(kmax, o.beach_kd/std::max(tdraft, 1e-9)));
+    }
+    const double bw = beach ? o.beach_width*2.0*M_PI/kmin : 0.0;   // width of the damping zones
+
+    // --- the free-surface grid (Dawson's): k = j nx + i, i = 0 upstream; normals -e_z
+    // grid nodes at the stem and the stern (the hull's length a whole number of cells): otherwise the panel across the
+    // stem changes shape from one frequency to the next, and with it the bow's share of the added resistance (KCS: the
+    // near field jumped by 50 % between lambda/L 1.32 and 1.33 as one cell came or went)
+    const double dxt = std::min(2.0*M_PI/kmax/o.fs_per_wave, o.fs_dx_max*L);
+    const int nhl = std::max(4, (int)std::ceil((wl.xb - wl.xs)/dxt));
+    const double dx = (wl.xb - wl.xs)/nhl;
+    const int nup = std::max(1, (int)std::ceil(((beach ? std::max(o.fs_up, o.fs_down) : o.fs_up)*L + bw)/dx - 1e-9));
+    const int ndn = std::max(1, (int)std::ceil((o.fs_down*L + bw)/dx - 1e-9));
+    const double x0 = wl.xb + nup*dx, x1 = wl.xs - ndn*dx;
+    const int nx = nup + nhl + ndn;
+    const double Wd = o.fs_width*L + bw, q = std::max(o.fs_growth, 1.0);
+    const int ny = q > 1.0 + 1e-12 ? std::max(2, (int)std::ceil(std::log(1.0 + (q - 1.0)*Wd/dx)/std::log(q)))
+                                   : std::max(2, (int)std::ceil(Wd/dx));
+    std::vector<double> eta(ny + 1);
+    for(int j = 0; j <= ny; ++j)
+        eta[j] = q > 1.0 + 1e-12 ? (std::pow(q, j) - 1.0)/(std::pow(q, ny) - 1.0) : (double)j/ny;
+    std::vector<panel> fs;
+    {
+        panel_mesh pm;
+        auto node = [&](int i, int j)
+        {
+            const double x = x0 - i*dx, yw = wl.half_breadth(x);
+            return Vec3(x, yw + (Wd - yw)*eta[j], 0.0);
+        };
+        for(int j = 0; j < ny; ++j)
+            for(int i = 0; i < nx; ++i)
+            {
+                std::vector<Vec3> v = {node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)};
+                const size_t before = pm.p.size();
+                pm.add(v, 0);
+                if(pm.p.size() != before + 1) throw std::runtime_error("seakeeping (Rankine): degenerate free-surface panel");
+                if(pm.p.back().n(2) > 0.0)
+                {
+                    pm.p.pop_back();
+                    std::reverse(v.begin(), v.end());
+                    pm.add(v, 0);
+                }
+            }
+        fs = pm.p;
+    }
+    nF = (int)fs.size();
+    const int N = nH + nF;
+
+    // the steady flow at the free-surface points: W, |W|, its direction; W . grad W along the grid lines
+    std::vector<Vec3> Wf(nF), WgW(nF, Vec3::Zero());
+    std::vector<double> Pl(nF);
+    for(int k = 0; k < nF; ++k)
+    {
+        Vec3 v = o.double_body ? Vec3(U*db_velocity(fs[k].c, -1)) : Vec3(-U, 0.0, 0.0);
+        v(2) = 0.0;
+        Wf[k] = v;
+        Pl[k] = v.norm();
+        if(!beach && Pl[k] < 1.0e-6*U) throw std::runtime_error("seakeeping (Rankine): stagnation point on the free-surface grid");
+    }
+    // the damping nu = strength w_e r^2, r from 0 to 1 across the zones (upstream, downstream, outer side)
+    std::vector<double> nu(nF, 0.0);
+    if(beach)
+        for(int k = 0; k < nF; ++k)
+        {
+            const Vec3 &c = fs[k].c;
+            const double r = std::max({(c(0) - (x0 - bw))/bw, ((x1 + bw) - c(0))/bw, (c(1) - (Wd - bw))/bw, 0.0});
+            nu[k] = o.beach_strength*we1*std::min(r, 1.0)*std::min(r, 1.0);
+        }
+    // grid lines: arc length, the weights of d/dl: upwind 4-point (ghost points upstream: no disturbance) or, with the
+    // damping zones, central 3-point (one-sided at the ends)
+    std::vector<std::vector<std::pair<int, double>>> fdw(nF);
+    for(int j = 0; j < ny; ++j)
+    {
+        std::vector<double> s(nx, 0.0);
+        for(int i = 1; i < nx; ++i) s[i] = s[i-1] + (fs[j*nx + i].c - fs[j*nx + i - 1].c).norm();
+        const double ds0 = s[1] - s[0];
+        for(int i = 0; i < nx; ++i)
+        {
+            const int k = j*nx + i;
+            if(beach)
+            {
+                const int ia = i == 0 ? 1 : (i == nx - 1 ? i - 1 : i - 1), ib = i == 0 ? 2 : (i == nx - 1 ? i - 2 : i + 1);
+                double t[3] = {s[i], s[ia], s[ib]}, w[3];
+                fd_weights(t, 3, w);
+                fdw[k] = {{k, w[0]}, {j*nx + ia, w[1]}, {j*nx + ib, w[2]}};
+            }
+            else
+            {
+                double t[4], w[4];
+                for(int m = 0; m < 4; ++m) t[m] = i - m >= 0 ? s[i - m] : (i - m)*ds0;
+                fd_weights(t, 4, w);
+                for(int m = 0; m < 4; ++m)
+                    if(i - m >= 0) fdw[k].push_back({k - m, w[m]});
+            }
+            // W . grad W by the central difference along the line (one-sided at the ends)
+            const int a = std::max(0, i - 1), c = std::min(nx - 1, i + 1);
+            if(o.double_body && c > a) WgW[k] = Pl[k]*(Wf[j*nx + c] - Wf[j*nx + a])/(s[c] - s[a]);
+        }
+    }
+
+    // --- the hull: generalised normals, m-terms (full, both mirror halves have the mirrored values)
+    std::vector<Eigen::Matrix<double, 6, 1>> nj, mj;
+    hull_modes(U, nj, mj);
+    const int sgn[6] = {1, -1, 1, -1, 1, -1};      // the parity of each mode about y = 0
+    // waterline edges of the half hull (the line integral of the Kochin function), mirrored panels
+    std::vector<int> wl_p;
+    std::vector<Vec3> wl_a, wl_b;          // the edge's ends (z = 0)
+    std::vector<double> wl_w;              // n_x/|n_h| dl
+    for(int i = 0; i < nH; ++i)
+    {
+        const panel &h = hull[i];
+        for(int k = 0; k < h.nv; ++k)
+        {
+            const Vec3 &a = h.v[k], &c = h.v[(k + 1)%h.nv];
+            const double tz = 1.0e-3*h.size;
+            const double nh = std::hypot(h.n(0), h.n(1));
+            if(std::fabs(a(2)) < tz && std::fabs(c(2)) < tz && nh > 0.0)
+            {
+                wl_p.push_back(i);
+                wl_a.push_back(Vec3(a(0), a(1), 0.0));
+                wl_b.push_back(Vec3(c(0), c(1), 0.0));
+                wl_w.push_back(h.n(0)/nh*(c - a).norm());
+            }
+        }
+    }
+    const int nW = (int)wl_p.size();
+    std::vector<panel> hullm(nH), fsm(nF);
+    for(int i = 0; i < nH; ++i) hullm[i] = mirrored(hull[i]);
+    for(int k = 0; k < nF; ++k) fsm[k] = mirrored(fs[k]);
+    // per frequency and parity: the columns (modes, -1 diffraction) and phi, dphi/dn on the hull, the forcing q of the
+    // Neumann-Kelvin condition on the free surface, phi and phi_x at the waterline
+    struct kdata {std::vector<int> col; Eigen::MatrixXcd ph, pn, q, pw, pwx;};
+    std::vector<std::vector<kdata>> kd(so.w0.size());
+
+    // restoring, mass
+    MatX C = MatX::Zero(6, 6), Mm = MatX::Zero(6, 6);
+    double mass = so.mass, Vol = 0.0;
+    {
+        const panel_hydrostatics hs = mesh.hydrostatics(0);
+        const Vec3 &r = o.ref;
+        const double rg = rho*g, A = hs.awp, V = hs.volume;
+        const double sx = hs.sx - r(0)*A, sy = hs.sy - r(1)*A;
+        const double sxx = hs.sxx - 2.0*r(0)*hs.sx + r(0)*r(0)*A, syy = hs.syy - 2.0*r(1)*hs.sy + r(1)*r(1)*A;
+        const double sxy = hs.sxy - r(0)*hs.sy - r(1)*hs.sx + r(0)*r(1)*A;
+        C(2,2) = rg*A;
+        C(2,3) = C(3,2) = rg*sy;
+        C(2,4) = C(4,2) = -rg*sx;
+        C(3,3) = rg*(syy + V*(hs.cob(2) - r(2)));
+        C(4,4) = rg*(sxx + V*(hs.cob(2) - r(2)));
+        C(3,4) = C(4,3) = -rg*sxy;
+        C(3,5) = -rg*V*(hs.cob(0) - r(0));
+        C(4,5) = -rg*V*(hs.cob(1) - r(1));
+        if(!(mass > 0.0)) mass = rho*V;
+        Vol = V;
+        const Vec3 rc = so.cog - r;
+        Mat3 rx; rx << 0, -rc(2), rc(1), rc(2), 0, -rc(0), -rc(1), rc(0), 0;
+        Mm.block<3,3>(0, 0) = mass*Mat3::Identity();
+        Mm.block<3,3>(0, 3) = -mass*rx;
+        Mm.block<3,3>(3, 0) = mass*rx;
+        Mm.block<3,3>(3, 3) = so.inertia - mass*rx*rx;
+        C(3, 3) += -mass*g*rc(2); C(4, 4) += -mass*g*rc(2);
+        C(3, 5) += mass*g*rc(0); C(4, 5) += mass*g*rc(1);
+    }
+    std::vector<int> fr = so.free;
+    if(fr.empty()) fr = {0, 1, 2, 3, 4, 5};
+
+    const int nw = (int)so.w0.size();
+    std::vector<seakeeping_result> res(nw);
+    std::vector<Eigen::MatrixXcd> Tw(nw, Eigen::MatrixXcd::Zero(6, 6));
+    std::vector<Eigen::VectorXcd> Xd(nw, Eigen::VectorXcd::Zero(6));
+    const bool anti = std::fabs(sb) > 1.0e-9;
+
+    auto phiI = [&](double w0, const Vec3 &x) {const double k0 = w0*w0/g; return -I*g/w0*std::exp(k0*x(2))*std::exp(I*k0*(x(0)*cb + x(1)*sb));};
+
+    // near field: the steady flow at the hull centroids and at c + h n, c + 2 h n
+    const bool near = o.near_field, direct = o.direct_pressure;
+    std::vector<Vec3> Wh(nH, Vec3(-U, 0.0, 0.0)), Wh1 = Wh, Wh2 = Wh;
+    if((near || direct) && o.double_body)
+        for(int i = 0; i < nH; ++i) {Wh[i] = U*db_v[i]; Wh1[i] = U*db_v1[i]; Wh2[i] = U*db_v2[i];}
+    // per frequency and parity: phi, W . grad phi, grad phi and grad p1 at the hull centroids per column
+    struct ndata {std::vector<int> col; Eigen::MatrixXcd phi, q, v[3], gp[3];};
+    std::vector<std::vector<ndata>> nd(so.w0.size());
+    for(int p = 1; p >= (anti ? -1 : 1); p -= 2)
+    {
+        // the system for the one frequency (solve() recurses per frequency): the influence of the sources (hull, then free
+        // surface) at the hull and free-surface points with the image of parity p, assembled into the complex matrix at once
+        const double weq = so.w0[0] - so.w0[0]*so.w0[0]/g*U*cb;
+        Eigen::MatrixXcd M(N, N);
+        Eigen::MatrixXd Sh(nH, N), Tl(nF, N), Gx(nF, N), Gy(nF, N), Wx(nW, N);
+        Eigen::MatrixXd Gh[3];
+        if(near || direct) for(int d = 0; d < 3; ++d) Gh[d].resize(nH, N);
+        for(int a = 0; a < N; ++a)
+        {
+            const Vec3 x = a < nH ? hull[a].c : fs[a - nH].c;
+            for(int j = 0; j < N; ++j)
+            {
+                double s;
+                const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, a == j, p, 0, s);
+                if(a < nH)
+                {
+                    Sh(a, j) = f4*s;
+                    M(a, j) = hull[a].n.dot(gv);
+                    if(near || direct) for(int d = 0; d < 3; ++d) Gh[d](a, j) = gv(d);
+                }
+                else
+                {
+                    const int k = a - nH;
+                    Tl(k, j) = Pl[k] > 0.0 ? (Wf[k](0)*gv(0) + Wf[k](1)*gv(1))/Pl[k] : 0.0;
+                    Gx(k, j) = gv(0);
+                    Gy(k, j) = gv(1);
+                    const cplx d = -I*weq + nu[k];
+                    M(a, j) = d*d*f4*s + g*gv(2);
+                }
+            }
+        }
+        // the free surface: (D + nu)^2 phi + g phi_z, D = -i w + W . grad: 2 (-i w + nu) P_l T + P_l d/dl (P_l T)
+        for(int k = 0; k < nF; ++k)
+        {
+            M.row(nH + k) += (2.0*(-I*weq + nu[k])*Pl[k])*Tl.row(k).cast<cplx>();
+            for(const auto &e : fdw[k]) M.row(nH + k) += (Pl[k]*e.second*Pl[e.first])*Tl.row(e.first).cast<cplx>();
+        }
+        Tl.resize(0, 0);
+        for(int e = 0; e < nW; ++e)
+            for(int j = 0; j < N; ++j)
+            {
+                double s;
+                Wx(e, j) = f4*images(j < nH ? hull[j] : fs[j - nH], hull[wl_p[e]].c, wl_p[e] == j, p, 0, s)(0);
+            }
+        if(o.verbose)
+            std::printf("seakeeping (Rankine): U %.4g m/s, parity %+d: %d hull + %d free-surface panels (half; %d x %d, dx %.3g m), "
+                        "influence %.1f s\n", U, p, nH, nF, nx, ny, dx, secs());
+        std::vector<int> modes;
+        for(int j = 0; j < 6; ++j) if(sgn[j] == p) modes.push_back(j);
+        for(int iw = 0; iw < nw; ++iw)
+        {
+            const double w0 = so.w0[iw], k0 = w0*w0/g, we = w0 - k0*U*cb;
+            const int nr = (int)modes.size();
+            Eigen::MatrixXcd rhs = Eigen::MatrixXcd::Zero(N, nr + 1);
+            for(int i = 0; i < nH; ++i)
+                for(int c = 0; c < nr; ++c) rhs(i, c) = -I*we*nj[i](modes[c]) + mj[i](modes[c]);
+            // diffraction: the part of parity p
+            const Eigen::Vector3cd ak(I*k0*cb, I*k0*sb, k0);
+            const Vec3 U0(-U, 0.0, 0.0);
+            for(int i = 0; i < nH; ++i)
+            {
+                const Vec3 &c = hull[i].c, &n = hull[i].n;
+                const Vec3 cm(c(0), -c(1), c(2)), nm(n(0), -n(1), n(2));
+                const cplx r1 = -(ak(0)*n(0) + ak(1)*n(1) + ak(2)*n(2))*phiI(w0, c);
+                const cplx r2 = -(ak(0)*nm(0) + ak(1)*nm(1) + ak(2)*nm(2))*phiI(w0, cm);
+                rhs(i, nr) = 0.5*(r1 + double(p)*r2);
+            }
+            if(o.double_body)
+                for(int k = 0; k < nF; ++k)
+                {
+                    auto forcing = [&](const Vec3 &x, const Vec3 &W, const Vec3 &G)
+                    {
+                        const cplx aW = ak(0)*W(0) + ak(1)*W(1), aU = ak(0)*U0(0);
+                        const cplx aG = ak(0)*G(0) + ak(1)*G(1);
+                        return phiI(w0, x)*(-2.0*I*we*(aW - aU) + aW*aW - aU*aU + aG);
+                    };
+                    const Vec3 &x = fs[k].c;
+                    const cplx F = forcing(x, Wf[k], WgW[k]);
+                    const cplx Fm = forcing(Vec3(x(0), -x(1), x(2)), Vec3(Wf[k](0), -Wf[k](1), 0.0), Vec3(WgW[k](0), -WgW[k](1), 0.0));
+                    rhs(nH + k, nr) = -0.5*(F + double(p)*Fm);
+                }
+            const Eigen::MatrixXcd sig = Eigen::PartialPivLU<Eigen::MatrixXcd>(M).solve(rhs);
+            const Eigen::MatrixXcd ph = Sh.cast<cplx>()*sig;
+            // forces on both halves: modes of parity p only. Direct: W . grad phi with grad phi on the hull (the influence's
+            // tangential part, the normal one of the body condition). Tuck's theorem, exact for a closed smooth hull with
+            // W . n = 0, needs the m-terms' second derivatives of the steady flow, which on a full hull (KCS's aft run and
+            // stern counter) are not resolved: B55 30 % low on any mesh
+            Eigen::MatrixXcd qw;
+            if(direct)
+            {
+                const Eigen::MatrixXcd vx = Gh[0].cast<cplx>()*sig, vy = Gh[1].cast<cplx>()*sig, vz = Gh[2].cast<cplx>()*sig;
+                qw.resize(nH, nr + 1);
+                for(int i = 0; i < nH; ++i)
+                {
+                    const Vec3 &n = hull[i].n, &W = Wh[i];
+                    for(int c = 0; c <= nr; ++c)
+                    {
+                        const cplx vn = n(0)*vx(i, c) + n(1)*vy(i, c) + n(2)*vz(i, c);
+                        qw(i, c) = W(0)*vx(i, c) + W(1)*vy(i, c) + W(2)*vz(i, c) + (rhs(i, c) - vn)*W.dot(n);
+                    }
+                }
+            }
+            for(int c = 0; c <= nr; ++c)
+            {
+                Eigen::VectorXcd F = Eigen::VectorXcd::Zero(6);
+                for(int i = 0; i < nH; ++i)
+                {
+                    const double A = hull[i].area;
+                    for(int d = 0; d < 6; ++d)
+                        if(sgn[d] == p)
+                            F(d) += direct ? 2.0*A*rho*(-I*we*ph(i, c) + qw(i, c))*nj[i](d)
+                                           : 2.0*A*rho*(-I*we*ph(i, c)*nj[i](d) - mj[i](d)*ph(i, c));
+                }
+                if(c < nr) Tw[iw].col(modes[c]) = F;
+                else Xd[iw] += F;
+            }
+            // the Kochin function's data; q = (L_U - L_db)[phi (+ phi_I)] = -2 i w (U0 - W) . grad phi + (U^2 - P_l^2) phi_ll
+            // - (W . grad W) . grad phi, phi_ll by the central difference along the grid lines
+            {
+                kdata d;
+                for(int c = 0; c < nr; ++c) d.col.push_back(modes[c]);
+                d.col.push_back(-1);
+                d.ph = ph;
+                d.pn = rhs.topRows(nH);
+                const Eigen::MatrixXcd gx = Gx.cast<cplx>()*sig, gy = Gy.cast<cplx>()*sig;
+                d.q = Eigen::MatrixXcd::Zero(nF, nr + 1);
+                if(o.double_body)
+                    for(int c = 0; c <= nr; ++c)
+                    {
+                        // the diffraction column with the incident wave (its part of parity p)
+                        std::vector<cplx> px(nF), py(nF), pl(nF), pll(nF, 0.0);
+                        for(int k = 0; k < nF; ++k)
+                        {
+                            px[k] = gx(k, c); py[k] = gy(k, c);
+                            if(c == nr)
+                            {
+                                const Vec3 &x = fs[k].c;
+                                const cplx a1 = phiI(w0, x), a2 = phiI(w0, Vec3(x(0), -x(1), x(2)));
+                                px[k] += 0.5*(ak(0)*a1 + double(p)*ak(0)*a2);
+                                py[k] += 0.5*(ak(1)*a1 - double(p)*ak(1)*a2);
+                            }
+                            pl[k] = Pl[k] > 0.0 ? (Wf[k](0)*px[k] + Wf[k](1)*py[k])/Pl[k] : cplx(0.0);
+                        }
+                        for(int j = 0; j < ny; ++j)
+                            for(int i = 0; i < nx; ++i)
+                            {
+                                const int k = j*nx + i, a = j*nx + std::max(0, i - 1), b = j*nx + std::min(nx - 1, i + 1);
+                                pll[k] = (pl[b] - pl[a])/(fs[a].c - fs[b].c).norm();
+                            }
+                        for(int k = 0; k < nF; ++k)
+                        {
+                            const Vec3 dW = U0 - Wf[k];
+                            d.q(k, c) = -2.0*I*we*(dW(0)*px[k] + dW(1)*py[k]) + (U*U - Pl[k]*Pl[k])*pll[k]
+                                        - (WgW[k](0)*px[k] + WgW[k](1)*py[k]);
+                        }
+                    }
+                d.pw.resize(nW, nr + 1);
+                d.pwx = Wx.cast<cplx>()*sig;
+                for(int e = 0; e < nW; ++e) d.pw.row(e) = ph.row(wl_p[e]);
+                kd[iw].push_back(d);
+            }
+            if(near)
+            {
+                const int nc = nr + 1;
+                ndata d;
+                for(int c = 0; c < nr; ++c) d.col.push_back(modes[c]);
+                d.col.push_back(-1);
+                d.phi = ph;
+                for(int k = 0; k < 3; ++k) d.v[k] = Gh[k].cast<cplx>()*sig;
+                // the incident wave's part of parity p (diffraction column), at a point: phi and grad phi
+                auto inc = [&](const Vec3 &x, cplx &f, Eigen::Vector3cd &gf)
+                {
+                    const Vec3 xm(x(0), -x(1), x(2));
+                    const cplx a1 = phiI(w0, x), a2 = phiI(w0, xm);
+                    f = 0.5*(a1 + double(p)*a2);
+                    gf = 0.5*(ak*a1 + double(p)*Eigen::Vector3cd(ak(0)*a2, -ak(1)*a2, ak(2)*a2));
+                };
+                Eigen::MatrixXcd q0(nH, nc), q1(nH, nc), q2(nH, nc);
+                for(int i = 0; i < nH; ++i)
+                {
+                    const panel &h = hull[i];
+                    cplx fI; Eigen::Vector3cd gI;
+                    inc(h.c, fI, gI);
+                    d.phi(i, nr) += fI;
+                    for(int k = 0; k < 3; ++k) d.v[k](i, nr) += gI(k);
+                    // the normal component from the body condition (the total: rhs for the modes, 0 with the incident wave)
+                    for(int c = 0; c < nc; ++c)
+                    {
+                        Eigen::Vector3cd v(d.v[0](i, c), d.v[1](i, c), d.v[2](i, c));
+                        const cplx vn = h.n(0)*v(0) + h.n(1)*v(1) + h.n(2)*v(2), tgt = c < nr ? rhs(i, c) : cplx(0.0);
+                        v += (tgt - vn)*h.n.cast<cplx>();
+                        for(int k = 0; k < 3; ++k) d.v[k](i, c) = v(k);
+                        q0(i, c) = Wh[i](0)*v(0) + Wh[i](1)*v(1) + Wh[i](2)*v(2);
+                    }
+                    // W . grad phi at c + h n and c + 2 h n
+                    const double hh = 0.25*h.size;
+                    for(int lv = 1; lv <= 2; ++lv)
+                    {
+                        const Vec3 x = h.c + (lv*hh)*h.n;
+                        Eigen::Matrix<cplx, 3, Eigen::Dynamic> gsum = Eigen::Matrix<cplx, 3, Eigen::Dynamic>::Zero(3, nc);
+                        for(int j = 0; j < N; ++j)
+                        {
+                            double sv;
+                            const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, false, p, 0, sv);
+                            for(int c = 0; c < nc; ++c) gsum.col(c) += gv.cast<cplx>()*sig(j, c);
+                        }
+                        inc(x, fI, gI);
+                        gsum.col(nr) += gI;
+                        const Vec3 &Wl = lv == 1 ? Wh1[i] : Wh2[i];
+                        for(int c = 0; c < nc; ++c)
+                        {
+                            const cplx qv = Wl(0)*gsum(0, c) + Wl(1)*gsum(1, c) + Wl(2)*gsum(2, c);
+                            if(lv == 1) q1(i, c) = qv; else q2(i, c) = qv;
+                        }
+                    }
+                }
+                d.q = q0;
+                for(int k = 0; k < 3; ++k) d.gp[k].resize(nH, nc);
+                for(int c = 0; c < nc; ++c)
+                {
+                    const Eigen::VectorXcd a0 = q0.col(c), a1 = q1.col(c), a2 = q2.col(c);
+                    const auto gq = hull_gradient(a0, a1, a2, p);
+                    for(int i = 0; i < nH; ++i)
+                        for(int k = 0; k < 3; ++k) d.gp[k](i, c) = -rho*(-I*we*d.v[k](i, c) + gq[i](k));
+                }
+                nd[iw].push_back(d);
+            }
+            if(o.verbose)
+                std::printf("seakeeping (Rankine): parity %+d, w0 %.4g we %.4g (%d/%d) %.1f s\n", p, w0, we, iw + 1, nw, secs());
+        }
+    }
+
+    for(int iw = 0; iw < nw; ++iw)
+    {
+        seakeeping_result &r = res[iw];
+        const double w0 = so.w0[iw], k0 = w0*w0/g, we = w0 - k0*U*cb;
+        r.w0 = w0; r.we = we; r.k0 = k0;
+        const Eigen::MatrixXcd &T = Tw[iw];
+        r.A = T.real()/(we*we);
+        r.B = T.imag()/we;
+        // Froude-Krylov: p_I = i rho w0 phi_I on both halves
+        Eigen::VectorXcd fk = Eigen::VectorXcd::Zero(6);
+        for(int i = 0; i < nH; ++i)
+        {
+            const Vec3 &c = hull[i].c;
+            const cplx a = phiI(w0, c), b = phiI(w0, Vec3(c(0), -c(1), c(2)));
+            for(int d = 0; d < 6; ++d) fk(d) += hull[i].area*nj[i](d)*(a + double(sgn[d])*b);
+        }
+        r.X = -I*rho*w0*fk + Xd[iw];
+        r.xi = Eigen::VectorXcd::Zero(6);
+        const int nf = (int)fr.size();
+        Eigen::MatrixXcd Z(nf, nf);
+        Eigen::VectorXcd b(nf);
+        for(int a = 0; a < nf; ++a)
+        {
+            for(int c = 0; c < nf; ++c) Z(a, c) = C(fr[a], fr[c]) - we*we*Mm(fr[a], fr[c]) - T(fr[a], fr[c]);
+            b(a) = r.X(fr[a]);
+        }
+        const Eigen::VectorXcd s = Eigen::PartialPivLU<Eigen::MatrixXcd>(Z).solve(b);
+        for(int a = 0; a < nf; ++a) r.xi(fr[a]) = s(a);
+        // added resistance: Maruo with H = int_SH (dphi/dn - phi d/dn) E dS - 1/g oint [2 i w U phi + i m U^2 phi + U^2 phi_x]
+        // E n_x/|n_h| dl - 1/g int_SF q E dS (Green's identity with the Neumann-Kelvin condition), E = exp(kappa z - i m x - i n y)
+        double lx0 = 1e300, lx1 = -1e300;
+        for(const panel &h : hull) for(int k = 0; k < h.nv; ++k) {lx0 = std::min(lx0, h.v[k](0)); lx1 = std::max(lx1, h.v[k](0));}
+        for(int fixed = 1; fixed >= 0; --fixed)
+        {
+            struct comb {int p; Eigen::VectorXcd ph, pn, q, pw, pwx;};
+            std::vector<comb> cs;
+            for(size_t a = 0; a < kd[iw].size(); ++a)
+            {
+                const kdata &d = kd[iw][a];
+                Eigen::VectorXcd cv = Eigen::VectorXcd::Zero((int)d.col.size());
+                for(size_t c = 0; c < d.col.size(); ++c) cv(c) = d.col[c] < 0 ? cplx(1.0) : (fixed ? cplx(0.0) : r.xi(d.col[c]));
+                const int pp = a == 0 ? 1 : -1;
+                cs.push_back({pp, d.ph*cv, d.pn*cv, d.q*cv, d.pw*cv, d.pwx*cv});
+            }
+            double qmax = 0.0;
+            for(const comb &c : cs) qmax = std::max(qmax, c.q.cwiseAbs().maxCoeff());
+            auto h2 = [&](double mm, double kap, double nn)
+            {
+                double sum = 0.0;
+                for(int sg = -1; sg <= 1; sg += 2)
+                {
+                    const Eigen::Vector3cd a(-I*mm, -I*(sg*nn), cplx(kap));
+                    cplx H = 0.0;
+                    for(const comb &c : cs)
+                    {
+                        const double pp = c.p;
+                        for(int i = 0; i < nH; ++i)
+                        {
+                            const Vec3 &n = hull[i].n;
+                            const cplx an = a(0)*n(0) + a(1)*n(1) + a(2)*n(2), anm = a(0)*n(0) - a(1)*n(1) + a(2)*n(2);
+                            H += (c.pn(i) - c.ph(i)*an)*panel_exp_integral(hull[i], a)
+                                 + pp*(c.pn(i) - c.ph(i)*anm)*panel_exp_integral(hullm[i], a);
+                        }
+                        cplx Hf = 0.0;
+                        for(int k = 0; k < nF; ++k)
+                            if(std::abs(c.q(k)) > 1e-8*qmax)
+                                Hf += c.q(k)*(panel_exp_integral(fs[k], a) + pp*panel_exp_integral(fsm[k], a));
+                        cplx Hw = 0.0;
+                        for(int e = 0; e < nW; ++e)
+                        {
+                            // the mean of E along the edge, exactly
+                            auto edge = [&](double ys)
+                            {
+                                const Vec3 &x = wl_a[e], d = wl_b[e] - wl_a[e];
+                                const cplx z = -I*mm*d(0) - I*(ys*nn)*d(1), e0 = std::exp(-I*mm*x(0) - I*(ys*nn)*x(1));
+                                return std::abs(z) < 1e-4 ? e0*(1.0 + 0.5*z) : e0*(std::exp(z) - 1.0)/z;
+                            };
+                            const cplx E = edge(sg), Em = edge(-sg);
+                            Hw += (2.0*I*we*U*c.pw(e) + I*mm*U*U*c.pw(e) + U*U*c.pwx(e))*wl_w[e]*(E + pp*Em);
+                        }
+                        H -= (Hf + Hw)/g;
+                    }
+                    sum += std::norm(H);
+                }
+                return sum;
+            };
+            const double R = maruo_integral(U, we, k0, cb, g, rho, lx1 - lx0, so.m_range, so.m_order, h2);
+            if(fixed) r.raw_fixed = R; else r.raw = R;
+        }
+        // the near field (pressure integration, coral_panel_rankine.h)
+        if(near)
+            for(int fixed = 1; fixed >= 0; --fixed)
+            {
+                struct comb {int p; Eigen::VectorXcd phi, q, v[3], gp[3];};
+                std::vector<comb> cs;
+                for(size_t a = 0; a < nd[iw].size(); ++a)
+                {
+                    const ndata &d = nd[iw][a];
+                    Eigen::VectorXcd cv = Eigen::VectorXcd::Zero((int)d.col.size());
+                    for(size_t c = 0; c < d.col.size(); ++c) cv(c) = d.col[c] < 0 ? cplx(1.0) : (fixed ? cplx(0.0) : r.xi(d.col[c]));
+                    comb x;
+                    x.p = a == 0 ? 1 : -1;
+                    x.phi = d.phi*cv; x.q = d.q*cv;
+                    for(int k = 0; k < 3; ++k) {x.v[k] = d.v[k]*cv; x.gp[k] = d.gp[k]*cv;}
+                    cs.push_back(x);
+                }
+                const Eigen::Vector3cd xt = fixed ? Eigen::Vector3cd::Zero() : Eigen::Vector3cd(r.xi.head<3>());
+                const Eigen::Vector3cd al = fixed ? Eigen::Vector3cd::Zero() : Eigen::Vector3cd(r.xi.tail<3>());
+                auto delta = [&](const Vec3 &x) {const Eigen::Vector3cd dx = (x - o.ref).cast<cplx>(); return Eigen::Vector3cd(xt + ccross(al, dx));};
+                // the fields of both halves (s = -1: the mirror image, a field of parity p takes p, vectors their y flipped)
+                auto field = [&](int i, int sh, cplx &phi, cplx &q, Eigen::Vector3cd &v, Eigen::Vector3cd &gp)
+                {
+                    phi = 0.0; q = 0.0; v.setZero(); gp.setZero();
+                    for(const comb &c : cs)
+                    {
+                        const double f = sh > 0 ? 1.0 : double(c.p);
+                        phi += f*c.phi(i); q += f*c.q(i);
+                        for(int k = 0; k < 3; ++k) {v(k) += f*c.v[k](i); gp(k) += f*c.gp[k](i);}
+                    }
+                    if(sh < 0) {v(1) = -v(1); gp(1) = -gp(1);}
+                };
+                double Fwl = 0.0, Fv2 = 0.0, Fdp = 0.0, Frot = 0.0;
+                for(int sh = 1; sh >= -1; sh -= 2)
+                {
+                    auto mir = [&](const Vec3 &x) {return sh > 0 ? x : Vec3(x(0), -x(1), x(2));};
+                    for(int i = 0; i < nH; ++i)
+                    {
+                        cplx phi, q; Eigen::Vector3cd v, gp;
+                        field(i, sh, phi, q, v, gp);
+                        const panel &h = hull[i];
+                        const Eigen::Vector3cd dl = delta(mir(h.c));
+                        Fv2 += 0.25*rho*v.squaredNorm()*h.n(0)*h.area;
+                        Fdp += -0.5*std::real(dl.dot(gp))*h.n(0)*h.area;     // dot: conj of the first
+                    }
+                    for(int e = 0; e < nW; ++e)
+                    {
+                        const int i = wl_p[e];
+                        cplx phi, q; Eigen::Vector3cd v, gp;
+                        field(i, sh, phi, q, v, gp);
+                        const Vec3 c = mir(hull[i].c), xm = mir(Vec3(0.5*(wl_a[e] + wl_b[e])));
+                        // the relative elevation: the hydrostatic part of delta . grad pbar only (with the double-body
+                        // part, -rho delta . grad |W|^2/2, it grows without bound near the stagnation points as the mesh is
+                        // refined; the steady wave is neglected as well)
+                        const cplx p1 = -rho*(-I*we*phi + q);
+                        const cplx P = p1 + (xm - c).cast<cplx>().dot(gp) - rho*g*delta(xm)(2);     // dot conjugates its first (real)
+                        if(!(U > 0.0 && std::hypot(hull[i].n(0), hull[i].n(1)) < o.wl_min_nh)) Fwl += -0.25*rho*g*std::norm(P/(rho*g))*wl_w[e];
+                    }
+                }
+                if(!fixed)
+                {
+                    // the first-order fluid force (pressure and buoyancy; the restraints' reaction on held modes) less the
+                    // rotated buoyancy: F1p = X + T xi - C xi - alpha x (0, 0, rho g V)
+                    const Eigen::VectorXcd Fh = r.X + T*r.xi - C.cast<cplx>()*r.xi;
+                    const Eigen::Vector3cd F1p = Fh.head<3>() - ccross(al, Eigen::Vector3cd(0.0, 0.0, rho*g*Vol));
+                    Frot = 0.5*std::real(al(1)*std::conj(F1p(2)) - al(2)*std::conj(F1p(1)));
+                }
+                const double Rn = -(Fwl + Fv2 + Fdp + Frot);
+                if(fixed) r.raw_near_fixed = Rn;
+                else {r.raw_near = Rn; r.raw_near_parts = Eigen::Vector4d(-Fwl, -Fv2, -Fdp, -Frot);}
+            }
+        if(o.verbose)
+            std::printf("seakeeping (Rankine): w0 %.4g we %.4g heave %.4g pitch %.4g Raw %.4g (fixed %.4g) near %.4g (fixed %.4g)\n", w0, we,
+                        std::abs(r.xi(2)), std::abs(r.xi(4)), r.raw, r.raw_fixed, r.raw_near, r.raw_near_fixed);
+    }
+    return res;
+}
+}

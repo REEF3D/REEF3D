@@ -82,6 +82,7 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_green.h"
+#include<functional>
 #include<string>
 #include<vector>
 
@@ -131,6 +132,43 @@ namespace coral
         MatX c_ext, b_ext;                 // 6 nbody x 6 nbody additional stiffness and damping (empty: none)
     };
 
+    // a ship advancing at the speed U in regular waves of the frequency w0 (deep water): the radiation and diffraction at
+    // the encounter frequency we = w0 - k0 U cos(beta) with the zero-speed Green function, the incident wave of the wave
+    // number k0 = w0^2/g, the body conditions with the m-terms of the uniform stream (m5 = U n_z, m6 = -U n_y; the ship moves
+    // in +x, beta = 180 deg head waves) and the forces by Tuck's theorem (Salvesen-Tuck-Faltinsen's speed terms), the motions
+    // and the added resistance by Maruo's far-field formula with the Kochin function of the forward-speed waves
+    // (Kashiwagi's form: kappa(m) = (we + m U)^2/g, -int_-inf^k1 + int_k2^k3 + int_k4^inf). One body.
+    struct seakeeping_options
+    {
+        double U = 0.0;                    // [m/s]
+        double beta = 3.141592653589793;   // wave heading [rad] (pi: head waves)
+        std::vector<double> w0;            // wave frequencies [rad/s]
+        std::vector<int> free;             // the free modes 0..5 (empty: all six); the others held
+        double mass = 0.0;                 // <= 0: rho times the displaced volume
+        Vec3 cog = Vec3::Zero();
+        Mat3 inertia = Mat3::Zero();       // about the cog, global axes
+        double m_range = 10.0;             // Maruo: the open ranges of m out to this times max(g/U^2, k0)
+        int m_order = 8;                   // Gauss points per segment
+    };
+
+    struct seakeeping_result
+    {
+        double w0 = 0.0, we = 0.0, k0 = 0.0;
+        MatX A, B;                         // 6 x 6 at we with the speed terms
+        Eigen::VectorXcd X, xi;            // per unit wave amplitude, exp(-i we t), phase against the wave at the origin
+        double raw = 0.0;                  // added resistance per unit wave amplitude squared [N/m^2], free (moving) ship
+        double raw_fixed = 0.0;            // the same held fixed (diffraction only)
+        // Rankine only: the added resistance by pressure integration on the hull (near field, coral_panel_rankine.h), free
+        // and fixed, and its parts for the free ship: waterline, |grad phi|^2, motion through the pressure gradient, rotation
+        double raw_near = 0.0, raw_near_fixed = 0.0;
+        Eigen::Vector4d raw_near_parts = Eigen::Vector4d::Zero();
+    };
+
+    // Maruo's added resistance (Kashiwagi's form) from h2(m, kappa, n) = |H(m, n)|^2 + |H(m, -n)|^2, the Kochin function of the
+    // sources' kind (H = int sigma exp(kappa z - i m x - i n y) dS, CORAL's sigma); the open ranges to m_range max(g/U^2, k0)
+    double maruo_integral(double U, double we, double k0, double cos_beta, double g, double rho, double Lx, double m_range,
+                          int order, const std::function<double(double, double, double)> &h2);
+
     class panel_solver
     {
     public:
@@ -138,6 +176,7 @@ namespace coral
 
         // all frequencies and headings
         hydro_db solve();
+        std::vector<seakeeping_result> seakeeping(const seakeeping_options &so);
 
         // the radiation potentials (6 nbody columns) and the diffraction potentials (one per heading) on the panels at
         // the last frequency solved, exp(-i w t)

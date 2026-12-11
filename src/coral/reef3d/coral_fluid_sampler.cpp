@@ -22,22 +22,28 @@ Architect: Hans Bihs
 
 #include"coral/reef3d/coral_fluid_sampler.h"
 #include"lexer.h"
+#include"increment.h"
+#include"ghostcell.h"
 #include"fdm_fnpf.h"
 #include"fdm_nhf.h"
 #include<algorithm>
 
 namespace
 {
-    // the column of (x, y) lies in this rank's cells
+    // the rank that samples (x, y): the one whose cell centres enclose it (the interpolation of ccipol4V/7V spans the
+    // cell centres, with the ghost centre beyond the last one), at the outer walls out to the wall. Owned by the cells
+    // (posc), a point in the half cell above a rank's lower edge fell below its first centre: the interpolation gave
+    // nothing there (zero velocity within half a cell of the lower edge of every rank, x and y)
     bool own(lexer *p, double x, double y)
     {
-        const int i = p->posc_i(x);
-        if(i < 0 || i >= p->knox)
+        const int m = increment::marge;
+        const double xlo = p->nb1 < 0 ? p->XN[m] : p->XP[m], xhi = p->nb4 < 0 ? p->XN[p->knox + m] : p->XP[p->knox + m];
+        if(x < xlo || x > xhi || (x == xhi && p->nb4 >= 0))
             return false;
         if(p->j_dir == 0)
             return true;
-        const int j = p->posc_j(y);
-        return j >= 0 && j < p->knoy;
+        const double ylo = p->nb3 < 0 ? p->YN[m] : p->YP[m], yhi = p->nb2 < 0 ? p->YN[p->knoy + m] : p->YP[p->knoy + m];
+        return !(y < ylo || y > yhi || (y == yhi && p->nb2 >= 0));
     }
 
     // pot(x, y, z, phi): the potential at the point, false for a fluid without one
@@ -88,6 +94,9 @@ void coral_sampler_fnpf::sample(const std::vector<double> &xyz, std::vector<doub
 {
     lexer *p = p_;
     fdm_fnpf *c = c_;
+    // the sigma heights of the ghost columns at the present free surface (as fnpf_6DOF for the hull loads)
+    if(p->ZSN != nullptr)
+        pgc_->gcparax7(p, p->ZSN, 7);
     sample_points(p, c->WL, c->bed, xyz, out, [&](double x, double y, double z, double &u, double &v, double &w)
     {
         u = p->ccipol7V(c->U, c->WL, c->bed, x, y, z);

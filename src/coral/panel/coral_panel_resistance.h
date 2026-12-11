@@ -1,0 +1,140 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+// REEF3D::CORAL panel solver: the steady wave resistance of a ship in calm water (deep water, fixed sinkage and trim).
+//
+// The ship advances at U along +x (bow at the largest x); in the ship's frame the flow is -U e_x. The hull mesh is the
+// wetted surface below z = 0 (panel_mesh, normals into the fluid), symmetric about y = 0. k0 = g/U^2, Fr = U/(g L)^(1/2).
+//
+// Michell's thin-ship integral (Michell 1898; Newman, Marine Hydrodynamics), the hull y = +-f(x, z):
+//   R = 4 rho g^2/(pi U^2) int_1^inf |P(l)|^2 l^2/(l^2 - 1)^(1/2) dl,  P = int int f_x exp(k0 l^2 z + i k0 l x) dx dz.
+//   On the panel mesh of both sides n_x dS = -f_x dx dz, so P = -1/2 int_S n_x exp(a . x) dS with a = (i k0 l, 0, k0 l^2),
+//   integrated exactly over each flat panel (in the panel's plane exp(a . x) = div_t(a_t exp(a . x))/(a_t . a_t), the
+//   edges by exp(a . v)(exp(a . d) - 1)/(a . d)); small panels (|a| size < 0.5) and a_t . a_t near 0 by Gauss points.
+//   l = cosh t removes the root singularity at l = 1; Gauss-Legendre in t on pieces short against the oscillation
+//   2 pi/(k0 L) in l, up to lambda_max.
+//
+// Dawson's method (Dawson 1977; Raven 1996): Rankine sources on the hull and its image about z = 0 and on a panelled
+// part of the still water plane, with the images about y = 0 (half the unknowns).
+//   1. the double-body flow Phi = -U x + phi_db: hull sources with their images, dPhi/dn = 0 on the hull;
+//   2. the wave perturbation phi (hull sources with images, free-surface sources without): dphi/dn = 0 on the hull and on
+//      z = 0 the free-surface condition linearised about the double-body flow, l along its streamlines (Phi_z = 0 there),
+//        d/dl (Phi_l^2 phi_l) + g phi_z = -Phi_l^2 Phi_ll = -1/3 d/dl (Phi_l^3),
+//      d/dl by the upwind 4-point finite difference along the grid lines of the free-surface grid (Lagrange, the arc
+//      length between the collocation points; no perturbation upstream of the grid), which carries the radiation
+//      condition (no waves ahead of the ship).
+//   The elevation zeta = (U^2 - Phi_l^2 - 2 Phi_l phi_l)/(2 g), the hull pressure p = rho/2 (U^2 - |grad (Phi + phi)|^2).
+//   Resistance by pressure integration up to z = 0, minus that of the double-body flow alone (zero in exact arithmetic,
+//   d'Alembert), and the waterline term rho g/2 oint zeta^2 n_x dl of the hull between z = 0 and zeta (n_x of the
+//   horizontal normal; zeta from the first row of the free-surface grid).
+//   The free-surface grid: x uniform from fs_up L ahead of the bow to fs_down L behind the stern, dx the smaller of
+//   2 pi U^2/(g fs_per_wave) and fs_dx_max L; y from the waterline (y_w(x) of the mesh, 0 outside the hull) to
+//   fs_width L, the spacing growing by fs_growth from dx at the hull. Slender hulls whose waterline closes at bow and
+//   stern (no transom).
+
+#ifndef CORAL_PANEL_RESISTANCE_H_
+#define CORAL_PANEL_RESISTANCE_H_
+
+#include"coral/panel/coral_panel_mesh.h"
+#include<string>
+#include<complex>
+#include<vector>
+
+namespace coral
+{
+    struct resistance_options
+    {
+        double rho = 1025.0;
+        double g = 9.81;
+        double L = 0.0;                    // reference length (<= 0: the waterline length of the mesh)
+        std::vector<double> U;             // speeds [m/s]
+        bool michell = true;
+        bool dawson = true;
+        double lambda_max = 60.0;          // Michell: the upper limit of the integral in l
+        double fs_up = 0.75;               // Dawson: free-surface grid ahead of the bow, behind the stern, its half width
+        double fs_down = 1.5;              //   [L]
+        double fs_width = 0.6;
+        double fs_per_wave = 24.0;         //   panels per transverse wave length 2 pi U^2/g along x
+        double fs_dx_max = 0.025;          //   [L]
+        double fs_growth = 1.02;           //   growth of the spacing in y
+        std::string fs_out;                //   non-empty: the elevation (x y zeta) per speed to <fs_out>_<i>.dat
+        bool verbose = true;
+    };
+
+    struct resistance_result
+    {
+        double U = 0.0, Fr = 0.0;
+        double L = 0.0, S = 0.0;           // reference length, wetted surface
+        double michell = 0.0;              // Michell's wave resistance [N]
+        double dawson_p = 0.0;             // Dawson: pressure integral up to z = 0, the double-body part subtracted [N]
+        double dawson_wl = 0.0;            //   the waterline term [N]
+        double dawson_plin = 0.0;          //   the pressure integral with p linearised about the double-body flow [N]
+        double dawson_db = 0.0;            //   the pressure integral of the double-body flow alone (numerical error) [N]
+        double dawson_fz = 0.0;            //   vertical force of the wave part (> 0 up) [N]
+        int n_hull = 0, n_fs = 0;          //   panels (half the hull, half the free surface)
+        double cw(double R, double rho) const {return R/(0.5*rho*U*U*S);}
+    };
+
+    // the hull's waterline: wetted length, half breadth y_w(x) (points sorted in x), wetted surface
+    struct hull_waterline
+    {
+        std::vector<double> x, y;
+        double xs = 0.0, xb = 0.0;         // stern, bow
+        double S = 0.0;
+        double half_breadth(double x) const;
+    };
+    // int exp(a . x) dS over the flat panel q, exactly (edge formula; Gauss quadrature where a is small on the panel)
+    std::complex<double> panel_exp_integral(const panel &q, const Eigen::Vector3cd &a);
+
+    hull_waterline waterline(const panel_mesh &m);
+
+    // Michell's wave resistance [N] of the hull at speed U
+    double michell_resistance(const panel_mesh &m, double U, const resistance_options &o);
+
+    class dawson_solver
+    {
+    public:
+        dawson_solver(const panel_mesh &m, const resistance_options &o);
+        // the wave resistance at speed U (fills the Dawson fields of r)
+        void solve(double U, resistance_result &r);
+        // the free surface of the last solve: collocation points and elevation (half, y >= 0)
+        std::vector<Vec3> fs_c;
+        std::vector<double> fs_zeta;
+        // the double-body flow at the hull centroids (per U = 1): the velocity, the source strengths
+        std::vector<Vec3> db_v;
+    private:
+        const resistance_options &o;
+        hull_waterline wl;
+        std::vector<panel> hull;           // the half y > 0
+        int nH = 0;
+        Eigen::MatrixXd Hx, Hy, Hz;        // velocity at the hull centroids of the unit sources (-1/(4 pi) grad S, images)
+        Eigen::VectorXd sdb;               // double-body sources per U = 1
+        std::vector<int> wl_p;             // hull panels with a waterline edge, its midpoint and length
+        std::vector<Vec3> wl_mid;
+        std::vector<double> wl_len;
+    };
+
+    // Michell and / or Dawson at the speeds of o
+    std::vector<resistance_result> ship_resistance(const panel_mesh &m, const resistance_options &o);
+    void write_resistance(const std::string &file, const std::vector<resistance_result> &r, const resistance_options &o);
+}
+
+#endif

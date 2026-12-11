@@ -65,7 +65,11 @@ Architect: Hans Bihs
 //        [damping <mode> <value>] [drag <mode> <value>] [volume <i> <V>] [ref <i> <x y z>]
 //        (modes 1..6N of the database; damping linear, drag quadratic, diagonal entries)
 //        [excitation fluid [harmonics <1|2> | heading <deg>] [lag <s>] [sample_depth <z>] [stencil <d>]
-//          [kernel_dt <s>] [kernel_tol <x>] [kernel_wmax <w>] [drift_tau <s>]]
+//          [kernel_dt <s>] [kernel_tol <x>] [kernel_wmax <w>] [drift_tau <s>] [course <deg>]]
+//        a forward-speed database (seakeeping ... database): the elevation sampled at the reference point moving with
+//          the ship at its speed along course (the direction of advance in the fluid's frame, 0: +x; 180: -x, head seas
+//          of waves made along +x), so at the encounter frequency; X at the database's heading (or heading - course);
+//          forces and motions in the ship's frame (CORAL's model), which moves with it
 //        excitation fluid: the excitation from the waves at the bodies: the sampled fluid (fluid_kinematics), or CORAL's
 //          waves at points, one-way (coral/hydro/coral_fluid_excitation.h): the elevation, the horizontal velocity at
 //          sample_depth (-1 m) and its gradients (stencil +-d, 1 m) at each body's reference point drive X expanded in
@@ -85,7 +89,7 @@ Architect: Hans Bihs
 //          database file is read once
 //        panel: the database from CORAL's panel solver (coral/panel/coral_panel_solver.h), one 'panel' per body:
 //          panel <mesh.gdf | mesh.dat | mesh.stl | sphere <R> <n> <m> | cylinder <R> <draft> <n> <m> <nr>
-//                | box <Lx> <Ly> <draft> <nx> <ny> <nz>> [scale <s>] [rotz <deg>] [at <x y z>]
+//                | box <Lx> <Ly> <draft> <nx> <ny> <nz> | wigley <L> <B> <T> <nx> <nz>> [scale <s>] [rotz <deg>] [at <x y z>]
 //          frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [save <db>] [vtk <file>]
 //          [drift <fixed|free> [drift_method <far|near|both|control|all>] [drift_control <factor>]
 //                 [drift_stiffness <mode> <k>] [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>] [qtf | qtf_potential
@@ -118,6 +122,50 @@ Architect: Hans Bihs
 //        velocities relative to the current (current: U [m/s] towards dir; it implies drift_damping, and the drift
 //        then includes Aranha's change of the mean drift in the current); sum_frequency: the sum-frequency force of
 //        the database's QTF)
+//   resistance <name> panel <mesh.gdf | mesh.dat | mesh.stl | wigley <L> <B> <T> <nx> <nz> [a2 <a>] | box ...> [scale <s>] [rotz <deg>]
+//          [at <x y z>] (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both>] [lambda_max <l>]
+//          [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>]
+//          [free_surface <prefix>] [save <file>] [vtk <file>]
+//        the steady wave resistance in calm water of a hull advancing along +x (bow at the largest x), deep water, fixed
+//        sinkage and trim, computed while the input is read and written to save (<name>_resistance.dat): Michell's
+//        thin-ship integral and Dawson's double-body linearised Rankine panel method (coral/panel/coral_panel_resistance.h).
+//        The mesh is the wetted hull below z = 0, symmetric about y = 0; length: the reference length of Fr (default the
+//        waterline length). fs_*: Dawson's free-surface grid (in L: 0.75 ahead, 1.5 behind, 0.6 wide; 24 panels per
+//        transverse wave, at most 0.025 L, lateral growth 1.02); free_surface writes the elevation per speed.
+//        Nothing else needed in the file ('time dt 1 end 0' skips the time integration).
+//   seakeeping <name> panel <mesh | wigley ... | box ...> [scale] [rotz] [at] (froude <Fr> ... | speeds <U> ...) [length <L>]
+//          (wavelengths <lambda_min/L> <lambda_max/L> <n> | frequencies <w0_min> <w0_max> <n> | encounter <we_min> <we_max> <n>)
+//          [heading <deg> | headings <deg> ...] [mass <m>]
+//          [cog <x y z>] (gyration <kxx> <kyy> <kzz> | inertia <Ixx> <Iyy> <Izz>) [free <modes 1..6>] [m_range <r>] [lid]
+//          [method <encounter | rankine>] [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>]
+//          [fs_growth <q>] [neumann_kelvin] [radiation <auto | upwind | damping>] [damping_tau <t>] [beach_width <b>] [beach_strength <s>]
+//          [save <file>] [database <file>] [quiet]
+//        motions and added resistance of a ship advancing along +x in regular deep-water waves (heading 180: head waves,
+//        the default), computed while the input is read and written to save (<name>_seakeeping.dat), per speed and wave
+//        frequency w0: radiation and diffraction at the encounter frequency with the zero-speed Green function, the
+//        m-terms of the uniform stream and the forces by Tuck's theorem (the speed terms of Salvesen-Tuck-Faltinsen), the
+//        motions of the free modes (default all; free 3 5: heave and pitch), the added resistance by Maruo's far-field
+//        formula with the forward-speed Kochin function of the sources (free and held fixed) (panel_solver::seakeeping).
+//        mass default rho times the volume; the gyration radii about the cog; lid: the waterplane lid against the
+//        irregular frequencies (recommended); m_range: Maruo's open ranges of m to this times max(g/U^2, k0) (10).
+//        method rankine (coral/panel/coral_panel_rankine.h): Rankine sources on the hull and on a free-surface grid per
+//        frequency, the unsteady potential linearised about the double-body flow (its m-terms, the free-surface condition
+//        along the grid lines by Dawson's upwind difference; tau = U w_e/g > 1/4 only), Maruo with the Kochin function by
+//        Green's identity (hull, waterline, the free-surface forcing of the Neumann-Kelvin condition); fs_*: the grid in L
+//        (0.3 ahead, 1.0 behind, 0.6 wide, 10 panels per the shortest wave, at most 0.03 L, lateral growth 1.05);
+//        neumann_kelvin: the uniform stream instead of the double-body flow. radiation: upwind (tau = U w_e/g > 1/4),
+//        damping (zones b longest waves wide about the grid, nu = s w_e r^2, a central difference; any tau, U = 0 too),
+//        auto (default: upwind above tau damping_tau, else damping; damping_tau default 1/4; the upwind A and B settle only
+//        from tau of about 0.6, panel/README.md). The symmetric hull, one body. database (rankine): the
+//        hydrodynamic database for the time domain (hydro ... file), one per speed (several speeds: _1, _2 before the
+//        extension): encounter frequencies, A, B, X, the added resistance as mean drift, A_inf, B_inf, C_speed; hydro
+//        then runs in the frame moving with the ship (the waves arrive at w - k U cos beta), radiation
+//        -A_inf xi'' - B_inf xi' - C_speed xi - int K xi' (K from B - B_inf, A_inf fitted to the database);
+//        slow_drift mean or newman (the added resistance); excitation fluid with the sampling points moving with the ship
+//        (course). encounter (database only): the encounter frequencies of the database, w0 = w0(we) per heading;
+//        headings (with encounter): several headings in one database (a heading and its mirror 360 - heading solved once),
+//        any between head and beam seas on both sides (following seas only where w0(we) exists): excitation fluid fits
+//        the channels over them (harmonics 1 or 2: short-crested seas, coral/hydro/coral_fluid_excitation.h)
 //   pto <name> (joint <joint> [rotational] | a <body> <x y z> b <body> <x y z>) [k <k>] [c <c>] [q0 <q>] [F0 <F>]
 //        [coulomb <Fc>] [v_eps <v>] [c_loss <c>] [coulomb_loss <Fc>] [F_max <F>] [P_max <P>]
 //        [stops <qmin> <qmax> <k_stop> [<c_stop>]] [latching <t_hold> <c_latch> [<k_latch>]] [declutching <t_hold>]

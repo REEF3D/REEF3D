@@ -805,6 +805,84 @@ static void test_fluid_excitation()
 
 // the buoyancy at the centre of buoyancy: a hull with its CoG above the CoB but the reference point elsewhere floats
 // level (gravity and buoyancy balance at rest); without a known CoB (WAMIT) the buoyancy stays at the reference point
+// forward speed: a database at encounter frequencies over the headings 90 - 270 deg whose X(we, beta) is exactly the five
+// channels' transfers at the wave's own frequency w0(we, beta); the ship (reference point at the origin) advances at U
+// along its course, the channels sampled at points moving with it (wave field in the fluid's frame, the directions
+// turned by the course) against the components' excitation at the encounter frequencies (relative headings): a regular
+// wave from 150 deg and a short-crested sea about head seas (cos^2), courses 0 and 135 deg; the elevation alone (head
+// seas' X) misses the short-crested sea
+static void test_fluid_excitation_speed()
+{
+    std::cout<<"excitation at forward speed from the waves at moving points (fluid_excitation)"<<std::endl;
+    const double U = 1.5, zs = -1.0;
+    const int n = 116, m = 13;
+    auto db = std::make_shared<hydro_db>();
+    db->resize(1, n, m); db->rho = rho; db->g = grav; db->depth = -1.0;
+    for(int j = 0; j < m; ++j) db->beta[j] = (90.0 + 15.0*j)*M_PI/180.0;
+    db->speed = U; db->Ainf = MatX::Identity(6, 6); db->has_ainf = true; db->Binf = MatX::Zero(6, 6); db->Cspeed = MatX::Zero(6, 6);
+    for(int k = 0; k < n; ++k)
+    {
+        const double we = 0.25 + 0.05*k, g = std::exp(-std::pow((we - 1.8)/0.8, 2));
+        db->w[k] = we;
+        for(int j = 0; j < m; ++j)
+        {
+            const double be = db->beta[j], w0 = db->omega0(we, be), kk = w0*w0/grav, wf = w0*std::exp(kk*zs);
+            const cplx T[5] = {1.0, wf*std::cos(be), wf*std::sin(be), cplx(0.0, -kk*wf*std::cos(2.0*be)), cplx(0.0, -kk*wf*std::sin(2.0*be))};
+            for(int d = 0; d < 6; ++d)
+            {
+                cplx x = 0.0;
+                for(int q = 0; q < 5; ++q)
+                    x += (1.0 + 0.3*d - 0.1*q)*1e4*g*std::exp(cplx(0.0, 0.4*q + 0.2*d - 0.3*we))*T[q]/(q == 0 ? 1.0 : (q < 3 ? 1.5 : 2.0));
+                db->X[k][j](d) = x;
+            }
+        }
+    }
+    hydro_settings hs; hs.radiation = false; hs.hydrostatics = false; hs.buoyancy = false;
+    model mo;
+    rigid_body b; b.mass = 1000.0; b.inertia = Vec3(1,1,1).asDiagonal();
+    mo.add_body(b);
+    // rel: the waves in the ship's frame (headings relative to the ship), glob: the same turned by the course
+    auto run = [&](std::shared_ptr<wave_field> rel, std::shared_ptr<wave_field> glob, double course, int harmonics, double &lag)
+    {
+        hydro_load a(mo, db, {0}, rel, hs), f(mo, db, {0}, glob, hs);
+        fluid_excitation_settings fs; fs.harmonics = harmonics; fs.heading = M_PI + course; fs.course = course; fs.w_max = 5.5;
+        f.use_fluid_excitation(glob, fs);
+        a.initialize(mo, 0.0); f.initialize(mo, 0.0);
+        lag = f.fluid()->lag();
+        Vec6 e = Vec6::Zero(), nrm = Vec6::Zero();
+        for(double t = 25.0; t <= 70.0; t += 0.037)
+        {
+            const VecX fa = a.excitation_force(t - lag), ff = f.excitation_force(t);
+            e += (ff - fa).cwiseAbs2(); nrm += fa.cwiseAbs2();
+            f.commit(mo, t, 0.037);
+        }
+        return std::sqrt((e.array()/nrm.array()).maxCoeff());
+    };
+    auto pair = [&](bool sea, double course)
+    {
+        std::array<std::shared_ptr<wave_field>, 2> w;
+        for(int i = 0; i < 2; ++i)
+        {
+            const double c = i == 0 ? 0.0 : course;
+            w[i] = std::make_shared<wave_field>(-1.0, grav);
+            if(sea) w[i]->add_spectrum(wave_spectrum::jonswap, 0.8, 4.5, 3.3, M_PI + c, 0.8, 2.6, 200, 5u, 2.0);
+            else w[i]->add_regular(0.4, 2.0*M_PI/1.3, 150.0*M_PI/180.0 + c, 0.3);
+        }
+        return w;
+    };
+    double lag, lag0;
+    const auto r0 = pair(false, 0.0), s0 = pair(true, 0.0), r1 = pair(false, 0.75*M_PI), s1 = pair(true, 0.75*M_PI);
+    const double er0 = run(r0[0], r0[1], 0.0, 2, lag), es0 = run(s0[0], s0[1], 0.0, 2, lag);
+    const double er1 = run(r1[0], r1[1], 0.75*M_PI, 2, lag), es1 = run(s1[0], s1[1], 0.75*M_PI, 2, lag);
+    const double eh = run(s0[0], s0[1], 0.0, 0, lag0);
+    check(er0 < 0.02 && es0 < 0.03 && er1 < 0.02 && es1 < 0.03 && eh > 0.1,
+          fmt("U %.2g m/s, five channels fitted over 90 - 270 deg (lag %.2f s): regular wave from 150 deg %.3f, cos^2 sea %.3f;", U, lag, er0, es0)
+          + fmt(" course 135 deg %.3f, %.3f; elevation alone at head seas: sea %.2f (largest rms error / rms)", er1, es1, eh));
+    // the database's sector: a heading's encounter frequency of a following wave beyond tau = 1/4 has no w0
+    check(std::isnan(db->omega0(10.0, 0.0)) && std::fabs(db->omega0(2.0, M_PI) + db->omega0(2.0, M_PI)*db->omega0(2.0, M_PI)/grav*U - 2.0) < 1e-12,
+          "w0(we, beta): head seas we = w0 + k U, none for following seas beyond tau = 1/4");
+}
+
 // the slow drift from the waves at points (fluid_excitation drift, Newman's approximation): a database with a mean drift
 // D(w, beta) that holds the heading harmonics |n| <= 2 (surge ~ cos, sway ~ sin, yaw ~ sin 2 beta); a regular wave gives
 // a^2 D, constant; two waves the mean of both and the difference-frequency term a1 a2 (r1 D2/r2 + r2 D1/r1); a JONSWAP
@@ -1165,6 +1243,7 @@ int main()
     test_db_files();
     test_db_phase();
     test_fluid_excitation();
+    test_fluid_excitation_speed();
     test_fluid_drift();
     test_buoyancy_cob();
     test_float_point();

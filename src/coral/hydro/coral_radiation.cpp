@@ -45,7 +45,8 @@ void retardation::compute(const hydro_db &db, double tmax, double dt)
     {
         if(db.w[k] <= 0.0) continue;
         ws.push_back(db.w[k]);
-        Bs.push_back(db.B[k]);
+        // forward speed: the memory of B - B_inf (B -> B_inf at w = 0 as at zero speed B -> 0)
+        Bs.push_back(db.has_speed() ? MatX(db.B[k] - db.Binf) : db.B[k]);
     }
     for(int s=0; s<ns; ++s)
     {
@@ -99,6 +100,7 @@ MatX ogilvie_ainf(const hydro_db &db, const retardation &rk)
             I += 0.5*rk.dt()*(rk.sample(s-1)*std::sin(w*t0) + rk.sample(s)*std::sin(w*t1));
         }
         sum += db.A[k];
+        if(db.has_speed()) sum += db.Cspeed/(w*w);     // A(w) = A_inf - C_speed/w^2 - (1/w) int K sin
         sum += I/w;
         ++cnt;
     }

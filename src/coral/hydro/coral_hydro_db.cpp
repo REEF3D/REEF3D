@@ -45,6 +45,9 @@ void hydro_db::resize(int N, int n, int m)
     B.assign(n, MatX::Zero(nd, nd));
     Ainf = MatX::Zero(nd, nd);
     has_ainf = false;
+    speed = 0.0;
+    Binf.resize(0, 0);
+    Cspeed.resize(0, 0);
     X.assign(n, std::vector<VecXc>(m, VecXc::Zero(nd)));
     D.assign(n, std::vector<VecX>(m, VecX::Zero(nd)));
     has_drift = false;
@@ -93,6 +96,8 @@ void hydro_db::check() const
         if(has_drift && ((int)D.size()!=n || (int)D[k].size()!=m))
             throw std::runtime_error("coral::hydro_db: drift forces have the wrong size");
     }
+    if(has_speed() && (Binf.rows() != nd || Binf.cols() != nd || Cspeed.rows() != nd || Cspeed.cols() != nd || !has_ainf))
+        throw std::runtime_error("coral::hydro_db: a forward-speed database needs added_mass_inf, damping_inf and restoring_speed");
     if(has_qtf_sum && (Qs.n != n || Qs.m != m || Qs.zero.size() != nd))
         throw std::runtime_error("coral::hydro_db: the sum-frequency QTF has the wrong size");
     if(has_qtf && (Q.n != n || Q.m != m || Q.zero.size() != nd))
@@ -130,6 +135,13 @@ static void heading_bracket(const std::vector<double> &beta, double hd, int &j, 
         j2 = j+1; fb = (h - beta[j])/(beta[j+1] - beta[j]);
         return;
     }
+    // a sector of headings: the heading taken into [front, front + 360 deg) first (with the far end nearer to the back)
+    {
+        double h = std::fmod(hd - beta.front(), 2.0*M_PI);
+        if(h < 0.0) h += 2.0*M_PI;
+        if(h - (beta.back() - beta.front()) > 2.0*M_PI - h) h -= 2.0*M_PI;
+        hd = beta.front() + h;
+    }
     if(hd <= beta.front()) {j = j2 = 0; return;}
     if(hd >= beta.back()) {j = j2 = m-1; return;}
     j = (int)(std::upper_bound(beta.begin(), beta.end(), hd) - beta.begin()) - 1;
@@ -159,8 +171,17 @@ std::complex<double> hydro_db::ref_phase(int b, double om, double hd) const
     const Vec3 &r = body[b].ref;
     if(r(0) == 0.0 && r(1) == 0.0)
         return 1.0;
-    const double k = wave_field::wavenumber(om, depth, g);
+    const double k = wave_field::wavenumber(has_speed() ? omega0(om, hd) : om, depth, g);
     return std::exp(std::complex<double>(0.0, -k*(r(0)*std::cos(hd) + r(1)*std::sin(hd))));
+}
+
+double hydro_db::omega0(double we, double hd) const
+{
+    if(!has_speed()) return we;
+    // c w0^2 + w0 - we = 0, c = -U cos(heading)/g; the root continuous at c = 0
+    const double c = -speed*std::cos(hd)/g, disc = 1.0 + 4.0*c*we;
+    if(disc < 0.0) return std::nan("");
+    return 2.0*we/(1.0 + std::sqrt(disc));
 }
 
 VecXc hydro_db::excitation(double om, double hd) const
@@ -291,6 +312,8 @@ hydro_db hydro_db::placed(const Vec3 &at, double psi) const
     if(C.rows() == nd) r.C = T*C*T.transpose();
     for(int k=0; k<n; ++k) {r.A[k] = T*A[k]*T.transpose(); r.B[k] = T*B[k]*T.transpose();}
     if(has_ainf) r.Ainf = T*Ainf*T.transpose();
+    if(has_speed() && std::fabs(psi) > 1.0e-12)
+        throw std::runtime_error("coral::hydro_db: a forward-speed database (a ship advancing along x) cannot be turned");
     // the headings shifted by psi, in [-pi, pi), sorted: new heading i is old heading perm[i]
     std::vector<double> nb(m);
     for(int j=0; j<m; ++j)
@@ -405,16 +428,20 @@ void hydro_db::read(const std::string &file)
         else if(key=="frequencies") {nf = (int)num(); wl.resize(nf); for(auto &x : wl) x = num();}
         else if(key=="headings") {nh = (int)num(); bl.resize(nh); for(auto &x : bl) x = num()*M_PI/180.0;}
         else if(key=="added_mass_inf") {mat(Ainf); has_ainf = true;}
+        else if(key=="speed") speed = num();
+        else if(key=="damping_inf") mat(Binf);
+        else if(key=="restoring_speed") mat(Cspeed);
         else if(key=="frequency")
         {
             if(nf < 0 || nh < 0 || N < 1)
                 throw std::runtime_error("coral::hydro_db: bodies, frequencies and headings before the first frequency");
             if(A.size() != (size_t)nf)
             {
-                const MatX Cs = C, Ai = Ainf;
+                const MatX Cs = C, Ai = Ainf, Bi = Binf, Cv = Cspeed;
                 const bool ha = has_ainf;
+                const double sp = speed;
                 resize(N, nf, nh);
-                C = Cs; Ainf = Ai; has_ainf = ha;
+                C = Cs; Ainf = Ai; has_ainf = ha; Binf = Bi; Cspeed = Cv; speed = sp;
                 w = wl; beta = bl;
             }
             k = (int)num() - 1;
@@ -485,11 +512,12 @@ void hydro_db::read(const std::string &file)
     body = bi;
     if(A.size() != (size_t)std::max(nf, 0))
     {
-        const MatX Cs = C, Ai = Ainf;
+        const MatX Cs = C, Ai = Ainf, Bi = Binf, Cv = Cspeed;
         const bool ha = has_ainf;
+        const double sp = speed;
         // (no frequency blocks: no drift either)
         resize(N, std::max(nf, 0), std::max(nh, 0));
-        C = Cs; Ainf = Ai; has_ainf = ha;
+        C = Cs; Ainf = Ai; has_ainf = ha; Binf = Bi; Cspeed = Cv; speed = sp;
         w = wl; beta = bl;
         body = bi;
     }
@@ -525,6 +553,12 @@ void hydro_db::write(const std::string &file) const
     for(int j=0; j<nheading(); ++j) out<<(j?" ":"")<<beta[j]*180.0/M_PI;
     out<<"\n";
     if(has_ainf) {out<<"added_mass_inf\n"; mat(Ainf);}
+    if(has_speed())
+    {
+        out<<"speed "<<speed<<"   # forward speed along x: the frequencies are encounter frequencies\n";
+        out<<"damping_inf\n"; mat(Binf);
+        out<<"restoring_speed\n"; mat(Cspeed);
+    }
     for(int k=0; k<nfreq(); ++k)
     {
         out<<"frequency "<<k+1<<"   # w = "<<w[k]<<" rad/s\nadded_mass\n"; mat(A[k]);

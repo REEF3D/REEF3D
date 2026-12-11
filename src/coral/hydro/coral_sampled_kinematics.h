@@ -63,7 +63,10 @@ namespace coral
 
         // the points of all loads that take their kinematics from here, at their current positions (in
         // sampling order); a change in the number of points drops the earlier samples
-        void collect(const model&, std::vector<Vec3> &points);
+        // t: the time of the sample the points are for (points moving with time, e.g. the excitation of a ship advancing
+        // at its speed, read it back with collect_time())
+        void collect(const model&, std::vector<Vec3> &points, double t=0.0);
+        double collect_time() const {return t_collect_;}
         // the fluid at time t at the points of the last collect: velocity, surface elevation, inside (0: outside the
         // fluid domain, 1: inside, 2: inside and the fluid flags breaking there)
         // phi: the velocity potential at the points (empty: none). With it the dynamic pressure is that of the
@@ -87,12 +90,13 @@ namespace coral
         // index of (owner, index) in the samples, -1: none
         int find(const void *owner, int index) const;
         // Lagrange weights of the last levels at t and of their time derivative
-        int weights(double t, double *w, double *dw) const;
+        int weights(double t, double *w, double *dw, int q=-1) const;   // q >= 0: the levels with point q inside
 
         std::shared_ptr<const wave_field> bg_;
         std::unordered_map<const void*, std::pair<int,int>> owners_;   // owner -> first point, count
         std::deque<level> lev_;
         int n_ = 0;
+        double t_collect_ = 0.0;
     };
 }
 

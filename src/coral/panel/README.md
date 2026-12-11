@@ -11,6 +11,9 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 | `coral_panel_farm` | the interaction of identical bodies (`interaction`, Kagemoto & Yue): the isolated body's diffraction transfer matrix, radiation characteristics and partial-wave forces, the bodies coupled by Graf's addition theorem (propagating partial waves); A, B, X of all bodies, the near-field drift and QTF per body |
 | `coral_panel_green` | Bessel, Struve and modified Bessel functions; the Rankine panel integral (exact for flat panels, Newman 1986); the infinite-depth free-surface Green function and its gradient (Newman 1985, about 1e-12; tabulated with cubic interpolation and Gauss-Laguerre far below the surface, about 1e-6); the finite-depth Green function (wave-number integral with the closed-form images, or John's series; the remainder tabulated per frequency) |
 | `coral_panel_second` | the second-order potential's part of the difference-frequency QTF (indirect method): radiation potentials at the difference frequencies, the second-order incident potential, the body condition of moving bodies, the free-surface integral (window-summed) |
+| `coral_panel_forward` | `panel_solver::seakeeping`: a ship advancing in regular waves, radiation and diffraction at the encounter frequency with the m-terms of the uniform stream, motions, Maruo's added resistance with the forward-speed Kochin function |
+| `coral_panel_rankine` | `rankine_seakeeping`: a ship advancing in regular waves by a Rankine panel method (hull and free-surface sources, double-body or uniform-stream linearisation, Dawson's grid and upwind difference), motions, Maruo's added resistance with the Kochin function by Green's identity, the near-field added resistance by pressure integration |
+| `coral_panel_resistance` | the steady wave resistance of a ship in calm deep water (fixed sinkage and trim): Michell's thin-ship integral on the panel mesh (each panel integrated exactly) and Dawson's method (double-body flow, Rankine sources on the hull, its images and the still water plane, the free-surface condition linearised about the double-body flow with an upwind 4-point difference along the grid lines); pressure integral, waterline term, elevation |
 | `coral_panel_solver` | the influence matrices, radiation and diffraction at each frequency (OpenMP), A_inf, the buoyancy part of the restoring matrix, the volume and centre of buoyancy; infinite and finite depth; mean drift forces and moments (far field by momentum in surge and sway, control surface in surge, sway and yaw, near field by pressure in all six modes), the body fixed or free; the difference-frequency QTF; the symmetry about y = 0 |
 
 ## Use
@@ -85,6 +88,143 @@ hull within 0.1 %).
 varying drift by Newman's approximation, `slow_drift qtf` by the full QTF, `slow_drift qtf_mean` by the QTF with its
 diagonal shifted to the stored mean drift (far field or control surface). `drift_damping`: wave drift damping by
 Aranha's formula from D(w, beta).
+
+## Wave resistance
+
+```
+resistance <name> panel <mesh | wigley <L> <B> <T> <nx> <nz> | box ... | sphere <R> <n> <m>> [scale <s>] [rotz <deg>] [at <x y z>]
+           (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both>] [lambda_max <l>]
+           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>]
+           [free_surface <prefix>] [save <file>] [vtk <file>]
+```
+
+The hull advances along +x (bow at the largest x), the mesh is its wetted surface below z = 0, symmetric about y = 0
+(Dawson solves the half y > 0 with the images). The table (`save`, default `<name>_resistance.dat`) has per speed
+R and Cw = R/(rho/2 U^2 S) of Michell and of Dawson (pressure integral up to z = 0 minus that of the double-body flow),
+the waterline term rho g/2 oint zeta^2 n_x dl apart (not added: it puts Dawson above every reference for the Wigley hull),
+the pressure integral with p linearised, and the vertical force of the wave part (sinkage); `free_surface`
+writes the elevation of Dawson's grid. 'time dt 1 end 0' in the same file skips the time integration.
+
+Wigley hull (B/L 0.1, T/L 0.0625; unit test and fnpf-coral validation 08): Michell on 80 x 16 panels within 0.3 % of the
+separable integral of the analytic hull and equal to the published Michell values to three digits; Dawson: no waves
+ahead of the bow, sinkage force down; Cw inside the band of the published inviscid methods (linear and nonlinear panel,
+Euler) at the six Fn of the ITTC tests (Kajitani 1983), 5 - 25 % above the hull pressure integral measured on the fixed
+model, above the measured wave resistance at Fn 0.25 - 0.29 (viscous stern) and within 10 % above Fn 0.35; the total
+resistance of Journee's Wigley III with (1 + k) C_F within -7 .. +15 % (k = 0.095). With the default grid (24 panels per transverse wave) the upwind
+difference makes the waves about 5 - 9 % short and damps them downstream; Cw at Fr 0.3 changes by about 5 % from 24 to
+32 panels per wave (ahead 0.5 -> 1.0 L: 2 %; width, length behind: 1 %). The cost is a dense LU of the hull and
+free-surface panels (half): Fr 0.3, 1280 + 2900 panels, 1.5 s; Fr 0.2, 1280 + 12100 panels, 35 s (no OpenMP).
+
+Not yet: free sinkage and trim, transom sterns (the free-surface grid assumes a waterline closing at bow and stern),
+finite depth, the wave-cut analysis.
+
+## Forward speed in waves: motions and added resistance
+
+```
+seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
+           [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
+           [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
+  rankine: [neumann_kelvin] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>]
+```
+
+`panel_solver::seakeeping` (coral_panel_forward.cpp), one body, deep water, the ship advancing along +x. The radiation
+and diffraction problems are solved at the encounter frequency w_e = w0 - k0 U cos(beta) with the zero-speed Green
+function (the encounter-frequency approximation); the incident wave has the wave number k0 = w0^2/g; the body condition
+of the motions carries the m-terms of the uniform stream (m5 = U n_z, m6 = -U n_y, so phi_m5 = U phi_3, phi_m6 = -U phi_2,
+no extra solve); the pressure -rho (d/dt - U d/dx) phi is integrated with Tuck's theorem, which gives exactly the
+Salvesen-Tuck-Faltinsen speed terms (unit test). The added resistance follows Maruo's far-field formula in Kashiwagi's
+form (JSR 57(4), 2013, eq. 16): R = rho/(8 pi) [-int_-inf^k1 + int_k2^k3 + int_k4^inf] sum_(+-) |H(m)|^2 kappa (m - k0 cos beta)
+/sqrt(kappa^2 - m^2) dm, kappa = (w_e + m U)^2/g, with H the integral of the source strength times exp(kappa z - i m x -+ i n y),
+each panel integrated exactly; the end-point singularities removed by substitution, the open ranges to m_range times
+max(g/U^2, k0). At zero speed it is the far-field drift of the zero-speed solver (unit test, 1e-3). Green's identity form of
+H does not converge in m without the waterline integral of the forward-speed Kochin function; the sources' does.
+
+Wigley III (Journee 1992; fnpf-coral validation 09, 90 x 18 panels with lid, heave and pitch free): restrained heave force
+and pitch moment within 0 - 10 % for lambda/L >= 1 (pitch up to 25 % high at Fn 0.4); motions at the right level away from
+resonance, the peaks 20 - 30 % high and at shorter waves (heave Fn 0.3: 1.68 at lambda/L 1.1 against 1.35 - 1.38 at
+1.1 - 1.25); the speed coupling (A35, B35, A53, B53) and B55's growth with speed are 2 - 3 times the forced oscillation's
+(the uniform-stream m-terms); Raw'' peak 11 / 17 / 22 at Fn 0.2 / 0.3 / 0.4 against 19 - 22 / 18 - 23 / 15 - 22 measured,
+shifted to shorter waves with the motion peaks. 16 wave lengths, 3 speeds, 2 x 1700 panels: 3 min.
+
+Not yet: following waves (w_e <= 0), finite depth, several bodies; the time-domain use of the forward-speed
+coefficients. The Rankine method below has the double-body m-terms and the forward-speed free-surface condition.
+
+### Rankine panel method (`method rankine`)
+
+`rankine_seakeeping` (coral_panel_rankine.cpp): Rankine sources on the half hull (y > 0) and on Dawson's free-surface
+grid with the images about y = 0 of parity +1 (modes 1, 3, 5) and -1 (2, 4, 6; oblique waves only), the grid made per
+frequency (its panels from the shortest wave, Kashiwagi's k1-wave behind the ship). The unsteady potential is linearised
+about the double-body flow W: on z = 0, -w^2 phi - 2 i w W.grad phi + W.grad(W.grad phi) + g phi_z = 0 with the outer
+derivative by Dawson's upwind 4-point difference along the grid lines (the radiation condition; tau = U w_e/g > 1/4, no
+waves ahead), the incident wave forcing it by the difference of the conditions about W and about -U e_x; the body
+condition with the m-terms of W, dW/dn from surface derivatives (W.n = 0 and curl W = 0 on the hull give
+dW/dn = -(div_S W) n - sum_a (W.dn/dt_a) t_a, the tangential derivatives by least squares over the neighbouring panels,
+the curvature not across sharp edges); the forces by integrating p1 = -rho (-i w + W.grad) phi with grad phi on the hull
+(`direct_pressure`; Ogilvie and Tuck's theorem as the alternative). Both choices matter for full hulls: the one-sided
+difference of W off the hull (at c + n size/4, as before) has a 47 % rms error of dW/dn on a sphere on any mesh (the
+surface derivatives 7, 2.3, 1.4 % on 16, 32, 48 panels around) and gives a hemisphere pitching about its centre, which
+does not disturb the flow, B_inf35 = -B_inf53 = 0.33 U A33/R instead of 0; Tuck's theorem needs those second
+derivatives to be resolved, which on KCS (aft run, stern counter) they are not: B55 30 % low on 60 x 12 and 100 x 16
+panels alike, the pitch RAO 19 - 28 % above the experiment (5 - 14 % with both changes, validation 13). On the smooth
+Wigley III the direct pressure approaches Tuck's theorem slowly with the mesh (B_inf35 74, 78, 80 on 30 x 6, 60 x 12,
+120 x 24 panels against 85) and the motions are the same within a few per cent. Maruo as above, the Kochin function by Green's identity with the Neumann-Kelvin
+condition: H = int_SH (phi_n - phi d/dn) E dS - 1/g oint [2 i w U phi + i m U^2 phi + U^2 phi_x] E n_x/|n_h| dl
+- 1/g int_SF q E dS, q = (L_U - L_W)[phi] the difference of the free-surface operators (nonzero near the hull only); the
+waterline term integrated exactly along each edge (point values alias at large m and diverge). Not included: the steady
+wave, the waterline integrals of the forces (Tuck's theorem only), the m-terms in the restoring, the double-body second derivatives in the
+free-surface condition (only along the grid lines), transom sterns.
+
+Wigley III (validation 09): see its README for the tables; at Fn 0.3 the motions at lambda/L 1 and 1.5 within 5 % of the
+experiment and Raw'' 21 at the peak (21.7 measured), where the encounter-frequency method misses the peak; about 4 s per
+frequency on 60 x 12 hull panels (one parity).
+
+Near-field added resistance (`raw_near`, columns 25-30 of the .dat): the pressure integrated on the mean hull, the
+waterline strip with the relative elevation, |grad phi|^2, the motion through grad p1 and the rotation of the first-order
+force (coral_panel_rankine.h has the formula). The free-surface grid has nodes at the stem and the stern (the hull's
+length a whole number of cells), else the panel across the stem changes from one frequency to the next and the near
+field with it (KCS: 50 % between lambda/L 1.32 and 1.33). At speed the waterline edges of panels with |n_h| < `wl_min_nh`
+(default 0.5: a stern counter meeting z = 0 at under 30 degrees) are left out of the strip: KCS's counter meets z = 0 at
+about 8 degrees, and its strip went -2, -3.5, -16, -10 in sigma with 8, 12, 16, 24 free-surface panels per wave while
+the rest stayed within 5 %. At zero speed all edges count (the near field equals the far field only with them).
+On KCS (Fn 0.26, validation 13) only the uniform stream (`neumann_kelvin`) gives a usable near field: converged on
+100 x 16 panels (140 x 20 within 5 % at the peak) and 5 - 25 % below the experiment (sigma 8.7, 7.9, 4.4 against 11.1, 8.6,
+5.7 at lambda/L 1.15, 1.33, 1.5); with the double-body flow it is negative and grows with the mesh (the steady flow's
+second-derivative terms that are left out do not balance at the bulb's stagnation point and the stern counter). The
+motions are better with the double-body flow (Wigley III heave at Fn 0.3 and 0.4: the uniform stream 25 - 45 % high at
+the peaks), so for a full hull with a bulb and a stern counter: motions with the double-body flow, the added resistance
+with the uniform stream.
+
+Radiation condition for tau < 1/4 (`radiation damping`, or `auto`: the default below tau 1/4): damping zones about the
+grid (upstream, downstream and the outer side, each the longest wave wide, k2 or k3) where the condition becomes
+(D + nu)^2 phi + g phi_z = 0, D = -i w + W.grad, nu = s w_e r^2 rising across the zone; the derivatives along the grid
+lines central, waves with k T > 4 (T the draft) left unresolved. At zero speed it gives the exact Green function's A, B,
+X within 7 %; at Fn 0.3 the upwind results within 2 %. Near tau = 1/4 linear theory is singular (the k2 and k3 waves
+merge): A and B there are not usable with the upwind scheme. Across tau = 1/4 (Wigley III, Fn 0.2, lambda/L 3 - 8,
+tau 0.37 - 0.21): upwind above 1/4 gives A and B that jump wildly within tau < 0.3 (B33 -65 at tau 0.274, -203 at
+0.259), the damping zones at every frequency give smooth A and B on both sides with a step of 20 - 40 % in B at the
+crossing (B33 301 -> 247); the motions are smooth with either (heave 0.94 - 1.01). For databases that span tau 1/4 use
+the damping zones up to a tau `damping_tau` (`radiation auto damping_tau <t>`, upwind above it, per frequency). At
+Fn 0.3 (Wigley III, head seas) the upwind A and B settle only from tau of about 0.6 (A33 -334, 4, 62, 78 at tau 0.33,
+0.40, 0.46, 0.53); there the damping zones agree with them (tau 0.66: B33 268 vs 266, B55, X3, X5 within 3 %, the
+motions within 1 %, A33 59 vs 72), so `damping_tau 0.6`. Near tau 1/4 the longest wave (k2) is many ship lengths long
+(36 m, 12 L at tau 0.265) and the zones one wave wide do not fit in memory (57 000 grid panels, a 54 GB dense
+matrix): `beach_width 0.25` (a quarter wave) agrees with 0.5 within 10 % in A and B and 1 % in X and the motions at tau
+0.33 - 0.40; at tau 0.265 the A and B of the two differ by 30 - 75 % (the singular neighbourhood), the motions by 2 - 7 %.
+
+Time domain (`database <file>`): `database()` writes a hydro_db at the encounter frequencies with the speed: A, B, X,
+the added resistance as the mean drift (-Raw in surge), and the limit of large frequency from `infinite_frequency()`
+(phi = 0 on z = 0): T(w) -> w^2 A_inf + i w B_inf - C_speed, A_inf = -rho int psi n, B_inf = -rho int (chi + W.grad psi) n,
+C_speed = -rho int (W.grad chi) n (Tuck's theorem: B_inf = rho int (m psi - chi n), C_speed = rho int m chi). hydro_load
+(coral/hydro) uses K(t) of B - B_inf, -B_inf xi' - C_speed xi and an A_inf fitted to the database (validation 10).
+`drift` chooses the added resistance: `far` (default) Maruo's, `near` the near field of the run, `uniform` the near
+field with the uniform stream, for a run about the double-body flow a second solve at the same frequencies and headings
+(the motions' A, B, X about the double-body flow, the added resistance about the uniform stream: KCS, validation 13,
+where the double-body far field is 35 - 80 sigma on 60 x 12 panels and 2000 - 3600 on 100 x 16 against 2 - 11 measured). Several headings (`encounter <we_min> <we_max> <n> headings <deg> ...`): one grid of
+encounter frequencies for all, each heading solved at w0(we) = 2 we/(1 + sqrt(1 - 4 U cos(beta) we/g)) (deep water; a
+following heading only where tau < 1/4 has its root), a heading and its mirror 360 - heading solved once (sway, roll
+and yaw change sign), the radiation of the first heading (it depends on we only); `hydro ... excitation fluid
+harmonics 2` then fits the channels over them (short-crested seas at speed, validation 12).
 
 ## Accuracy and cost
 

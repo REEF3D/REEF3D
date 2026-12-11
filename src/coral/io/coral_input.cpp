@@ -35,6 +35,8 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_float_point.h"
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_solver.h"
+#include"coral/panel/coral_panel_resistance.h"
+#include"coral/panel/coral_panel_rankine.h"
 #include"coral/hydro/coral_morison.h"
 #include"coral/hydro/coral_strip_hydro.h"
 #include"coral/hydro/coral_member_morison.h"
@@ -184,7 +186,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
     static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "linear6", "force", "drag",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
-        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "slam"};
+        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "slam", "resistance", "seakeeping"};
     for(const auto &l : lines)
     {
         items.push_back(item{l.first, l.second});
@@ -1155,6 +1157,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     if(sh=="sphere") {one = panel_mesh::sphere(it.num(j), 0.0, (int)it.num(j+1), (int)it.num(j+2)); j += 3;}
                     else if(sh=="cylinder") {one = panel_mesh::cylinder(it.num(j), it.num(j+1), (int)it.num(j+2), (int)it.num(j+3), (int)it.num(j+4)); j += 5;}
                     else if(sh=="box") {one = panel_mesh::box(it.num(j), it.num(j+1), it.num(j+2), (int)it.num(j+3), (int)it.num(j+4), (int)it.num(j+5)); j += 6;}
+                    else if(sh=="wigley") {one = panel_mesh::wigley(it.num(j), it.num(j+1), it.num(j+2), (int)it.num(j+3), (int)it.num(j+4)); j += 5;}
                     else
                     {
                         try {one = panel_mesh::read(path(sh));}
@@ -1370,6 +1373,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 fes.tol = it.get("kernel_tol", fes.tol);
                 fes.w_max = it.get("kernel_wmax", 0.0);
                 fes.drift_tau = it.get("drift_tau", 0.0);
+                fes.course = it.get("course", 0.0)*M_PI/180.0;
+                if(it.has("course") && !db->has_speed()) it.fail("course: a forward-speed database (seakeeping ... database)");
                 if(fes.drift_tau < 0.0) it.fail("drift_tau >= 0");
             }
             hydro_load &hl = static_cast<hydro_load&>(m.add_load(std::make_unique<hydro_load>(m, db, map, waves, s, name)));
@@ -2388,6 +2393,330 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(!wind) it.fail("wind_probe needs a wind inflow (wind ...)");
             const int b = it.has("body") ? body_of(it, it.word("body")) : -1;
             m.add_load(std::make_unique<wind_probe>(m, wakes ? wakes->inflow(-1) : wind, b, it.vec(2), it.word(1)));
+        }
+        else if(k=="resistance" || k=="seakeeping")
+        {
+            // the steady wave resistance of a hull in calm water (Michell, Dawson; coral_panel_resistance.h), written at once
+            const std::string name = it.word(1);
+            const int ip = it.find("panel");
+            if(ip < 0) it.fail("'panel <mesh>' is required");
+            const std::string sh = it.word(ip+1);
+            int j = ip+2;
+            panel_mesh one;
+            if(sh=="wigley")
+            {
+                const int j0 = j;
+                j += 5;
+                double a2 = 0.0;
+                if(j < (int)it.t.size() && it.t[j]=="a2") {a2 = it.num(j+1); j += 2;}
+                one = panel_mesh::wigley(it.num(j0), it.num(j0+1), it.num(j0+2), (int)it.num(j0+3), (int)it.num(j0+4), a2);
+            }
+            else if(sh=="box") {one = panel_mesh::box(it.num(j), it.num(j+1), it.num(j+2), (int)it.num(j+3), (int)it.num(j+4), (int)it.num(j+5)); j += 6;}
+            else if(sh=="sphere") {one = panel_mesh::sphere(it.num(j), 0.0, (int)it.num(j+1), (int)it.num(j+2)); j += 3;}
+            else
+            {
+                try {one = panel_mesh::read(path(sh));}
+                catch(const std::exception &e) {it.fail(e.what());}
+            }
+            double sc = 1.0, rz = 0.0;
+            Vec3 at = Vec3::Zero();
+            for(bool more = true; more && j < (int)it.t.size(); )
+            {
+                if(it.t[j]=="at") {at = it.vec(j+1); j += 4;}
+                else if(it.t[j]=="rotz") {rz = it.num(j+1)*M_PI/180.0; j += 2;}
+                else if(it.t[j]=="scale") {sc = it.num(j+1); j += 2;}
+                else more = false;
+            }
+            panel_mesh pm;
+            pm.append(one, 0, sc, rz, at);
+            if(it.has("lid")) pm.add_lid();
+            resistance_options ro;
+            ro.rho = rho;
+            ro.g = std::fabs(m.gravity(2));
+            ro.L = it.get("length", 0.0);
+            auto isnum = [&it](int i){if(i >= (int)it.t.size()) return false; char *e; std::strtod(it.t[i].c_str(), &e); return *e == 0;};
+            const bool fr = it.has("froude");
+            const int iu = fr ? it.find("froude") : it.find("speeds");
+            if(iu < 0) it.fail("'froude <Fr ...>' or 'speeds <U ...>' is required");
+            std::vector<double> v;
+            for(int i=iu+1; isnum(i); ++i) v.push_back(it.num(i));
+            if(v.empty()) it.fail("no value after 'froude' / 'speeds'");
+            hull_waterline hw;
+            try {hw = waterline(pm);}
+            catch(const std::exception &e) {it.fail(e.what());}
+            const double L = ro.L > 0.0 ? ro.L : hw.xb - hw.xs;
+            for(double x : v)
+            {
+                if(x < 0.0 || (x == 0.0 && k=="resistance")) it.fail("speeds and Froude numbers must be positive");
+                ro.U.push_back(fr ? x*std::sqrt(ro.g*L) : x);
+            }
+            if(it.has("method") && k=="resistance")
+            {
+                const std::string me = it.word("method");
+                if(me=="michell") ro.dawson = false;
+                else if(me=="dawson") ro.michell = false;
+                else if(me!="both") it.fail("method: michell, dawson or both");
+            }
+            ro.lambda_max = it.get("lambda_max", ro.lambda_max);
+            ro.fs_up = it.get("fs_up", ro.fs_up);
+            ro.fs_down = it.get("fs_down", ro.fs_down);
+            ro.fs_width = it.get("fs_width", ro.fs_width);
+            ro.fs_per_wave = it.get("fs_per_wave", ro.fs_per_wave);
+            ro.fs_dx_max = it.get("fs_dx_max", ro.fs_dx_max);
+            ro.fs_growth = it.get("fs_growth", ro.fs_growth);
+            if(it.has("free_surface")) ro.fs_out = path(it.word("free_surface"));
+            if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
+            if(k=="seakeeping")
+            {
+                // motions and added resistance in regular waves at forward speed (panel_solver::seakeeping)
+                panel_options po;
+                po.rho = ro.rho;
+                po.g = ro.g;
+                po.verbose = !it.has("quiet");
+                seakeeping_options so;
+                so.beta = it.get("heading", 180.0)*M_PI/180.0;
+                std::vector<double> w0;
+                if(it.has("wavelengths"))
+                {
+                    const int iw = it.find("wavelengths");
+                    const double l0 = it.num(iw+1), l1 = it.num(iw+2);
+                    const int n = (int)it.num(iw+3);
+                    if(!(l0 > 0.0) || l1 < l0 || n < 1) it.fail("wavelengths: 0 < lambda_min/L <= lambda_max/L, n >= 1");
+                    for(int i=0; i<n; ++i)
+                    {
+                        const double lam = (n == 1 ? l0 : l0 + (l1 - l0)*i/(n - 1))*L;
+                        w0.push_back(std::sqrt(ro.g*2.0*M_PI/lam));
+                    }
+                }
+                else if(it.has("frequencies"))
+                {
+                    const int iw = it.find("frequencies");
+                    const double a = it.num(iw+1), b = it.num(iw+2);
+                    const int n = (int)it.num(iw+3);
+                    if(!(a > 0.0) || b < a || n < 1) it.fail("frequencies: 0 < w_min <= w_max, n >= 1");
+                    for(int i=0; i<n; ++i) w0.push_back(n == 1 ? a : a + (b - a)*i/(n - 1));
+                }
+                else if(it.has("encounter"))
+                {
+                    // encounter frequencies (several headings: the database on one grid of we; w0 per heading below)
+                    const int iw = it.find("encounter");
+                    const double a = it.num(iw+1), b = it.num(iw+2);
+                    const int n = (int)it.num(iw+3);
+                    if(!(a > 0.0) || b < a || n < 1) it.fail("encounter: 0 < we_min <= we_max, n >= 1");
+                    for(int i=0; i<n; ++i) w0.push_back(n == 1 ? a : a + (b - a)*i/(n - 1));
+                }
+                else it.fail("'wavelengths <min> <max> <n>' (lambda/L), 'frequencies <w_min> <w_max> <n>' or 'encounter <we_min> <we_max> <n>' is required");
+                std::sort(w0.begin(), w0.end());
+                const bool encounter = !it.has("wavelengths") && !it.has("frequencies");
+                // several headings [deg] (the database: rankine, encounter frequencies); a heading and its mirror image
+                // about the ship's centre plane (360 - heading) are solved once (the hull symmetric about y = 0)
+                std::vector<double> hdeg;
+                {
+                    const int ih = it.find("headings");
+                    if(ih >= 0)
+                        for(int i=ih+1; isnum(i); ++i) hdeg.push_back(it.num(i));
+                    if(ih >= 0 && hdeg.empty()) it.fail("headings: one or more headings [deg]");
+                }
+                if(!hdeg.empty() && (!encounter || !it.has("database")))
+                    it.fail("headings: a database (database <file>, method rankine) on encounter frequencies (encounter <we_min> <we_max> <n>)");
+                if(encounter && hdeg.empty() && !it.has("database"))
+                    it.fail("encounter: with a database");
+                so.w0 = w0;
+                po.w = w0;
+                po.beta = {so.beta};
+                so.mass = it.get("mass", 0.0);
+                if(it.has("cog")) so.cog = it.need_vec("cog");
+                const double mass = so.mass > 0.0 ? so.mass : ro.rho*pm.hydrostatics(0).volume;
+                if(it.has("gyration"))
+                {
+                    const Vec3 kg = it.need_vec("gyration");
+                    so.inertia = (mass*kg.cwiseProduct(kg)).asDiagonal();
+                }
+                else if(it.has("inertia")) so.inertia = it.need_vec("inertia").asDiagonal();
+                else it.fail("'gyration <kxx> <kyy> <kzz>' or 'inertia <Ixx> <Iyy> <Izz>' is required");
+                const int ifr = it.find("free");
+                if(ifr >= 0)
+                    for(int i=ifr+1; isnum(i); ++i)
+                    {
+                        const int d = (int)it.num(i) - 1;
+                        if(d < 0 || d > 5) it.fail("free: modes 1..6");
+                        so.free.push_back(d);
+                    }
+                so.m_range = it.get("m_range", so.m_range);
+                const std::string fn = path(it.has("save") ? it.word("save") : name + "_seakeeping.dat");
+                const bool rankine = it.has("method") && it.word("method")=="rankine";
+                if(it.has("method") && !rankine && it.word("method")!="encounter") it.fail("method: encounter or rankine");
+                rankine_options rk;
+                rk.rho = ro.rho;
+                rk.g = ro.g;
+                rk.verbose = po.verbose;
+                rk.fs_up = it.get("fs_up", rk.fs_up);
+                rk.fs_down = it.get("fs_down", rk.fs_down);
+                rk.fs_width = it.get("fs_width", rk.fs_width);
+                rk.fs_per_wave = it.get("fs_per_wave", rk.fs_per_wave);
+                rk.fs_dx_max = it.get("fs_dx_max", rk.fs_dx_max);
+                rk.fs_growth = it.get("fs_growth", rk.fs_growth);
+                rk.double_body = !it.has("neumann_kelvin");
+                rk.wl_min_nh = it.get("wl_min_nh", rk.wl_min_nh);
+                // the added resistance in the database: far (Maruo), near (pressure integration) or uniform (the near field
+                // with the uniform stream: for a run about the double-body flow a second solve at the same frequencies;
+                // KCS needs it, validation 13)
+                const std::string drift = it.has("drift") ? it.word("drift") : "far";
+                if(drift!="far" && drift!="near" && drift!="uniform") it.fail("drift: far, near or uniform");
+                if(it.has("drift") && !it.has("database")) it.fail("drift: the added resistance of a database (database <file>)");
+                if(it.has("radiation"))
+                {
+                    const std::string rw = it.word("radiation");
+                    if(rw=="auto") rk.radiation = 0;
+                    else if(rw=="upwind") rk.radiation = 1;
+                    else if(rw=="damping") rk.radiation = 2;
+                    else it.fail("radiation: auto, upwind or damping");
+                }
+                rk.damping_tau = it.get("damping_tau", rk.damping_tau);
+                if(!(rk.damping_tau >= 0.25)) it.fail("damping_tau: at least 1/4 (the upwind scheme needs tau > 1/4)");
+                rk.beach_width = it.get("beach_width", rk.beach_width);
+                rk.beach_strength = it.get("beach_strength", rk.beach_strength);
+                try
+                {
+                    panel_solver ps(pm, po);
+                    std::unique_ptr<rankine_seakeeping> rs, ru;
+                    if(rankine) rs = std::make_unique<rankine_seakeeping>(pm, rk);
+                    if(rankine && drift=="uniform" && rk.double_body)
+                    {
+                        rankine_options rn = rk;
+                        rn.double_body = false;
+                        ru = std::make_unique<rankine_seakeeping>(pm, rn);
+                    }
+                    // the database's added resistance per result (empty: the far field)
+                    auto db_raw = [&](const std::vector<seakeeping_result> &res, const seakeeping_options &sx)
+                    {
+                        std::vector<double> v;
+                        if(drift=="far") return v;
+                        const std::vector<seakeeping_result> u = ru ? ru->solve(sx) : res;
+                        for(size_t i=0; i<res.size(); ++i)
+                        {
+                            if(std::fabs(u[i].we - res[i].we) > 1e-9*res[i].we) it.fail("drift uniform: the encounter frequencies differ");
+                            v.push_back(u[i].raw_near);
+                        }
+                        return v;
+                    };
+                    FILE *f = std::fopen(fn.c_str(), "w");
+                    if(!f) it.fail("cannot write " + fn);
+                    std::fprintf(f, "# CORAL seakeeping: L %.6g m, heading %.6g deg, rho %.6g; per unit wave amplitude, exp(-i we t), phase "
+                                 "against the wave at the origin [deg]\n# Fr lambda/L w0 we |xi1| |xi2| |xi3| |xi4| |xi5| |xi6| arg_xi3 arg_xi5 "
+                                 "Raw[N/m2] Raw_fixed[N/m2] A33 B33 A55 B55 A35 B35 A53 B53 |X3| |X5| Raw_near Raw_near_fixed (Rankine: pressure integration) "
+                                 "Raw_near parts: waterline grad-phi^2 motion-through-grad-p1 rotation\n", L, so.beta*180.0/M_PI, ro.rho);
+                    if(it.has("database") && !rankine) it.fail("database: method rankine");
+                    for(size_t iu = 0; iu < ro.U.size(); ++iu)
+                    {
+                        const double U = ro.U[iu];
+                        so.U = U;
+                        if(encounter)
+                        {
+                            if(!rankine) it.fail("encounter: method rankine");
+                            if(!(U > 0.0)) it.fail("database: the speed must be positive (the zero-speed database: panel)");
+                            // the headings in [0, 360), ascending; each solved at w0(we) or as the mirror image of one solved
+                            std::vector<double> hb;
+                            for(double d : (hdeg.empty() ? std::vector<double>{so.beta*180.0/M_PI} : hdeg))
+                            {
+                                double b = std::fmod(d*M_PI/180.0, 2.0*M_PI);
+                                if(b < 0.0) b += 2.0*M_PI;
+                                hb.push_back(b);
+                            }
+                            std::sort(hb.begin(), hb.end());
+                            for(size_t j=1; j<hb.size(); ++j) if(hb[j] - hb[j-1] < 1e-9) it.fail("headings: a heading twice");
+                            std::vector<std::vector<seakeeping_result>> rh(hb.size());
+                            std::vector<std::vector<double>> rd(hb.size());
+                            std::vector<int> solved(hb.size(), -1);
+                            for(size_t j=0; j<hb.size(); ++j)
+                            {
+                                // its mirror 2 pi - beta solved already
+                                for(size_t q=0; q<j; ++q)
+                                    if(solved[q] == (int)q && std::fabs(std::fmod(hb[q] + hb[j], 2.0*M_PI)) < 1e-9) {solved[j] = (int)q; break;}
+                                if(solved[j] >= 0)
+                                {
+                                    rh[j] = rh[solved[j]];
+                                    rd[j] = rd[solved[j]];         // the added resistance of the mirror image the same
+                                    for(seakeeping_result &x : rh[j])
+                                        for(int d : {1, 3, 5}) {x.X(d) = -x.X(d); x.xi(d) = -x.xi(d);}
+                                    continue;
+                                }
+                                solved[j] = (int)j;
+                                seakeeping_options sj = so;
+                                sj.beta = hb[j];
+                                sj.w0.clear();
+                                const double c = -U*std::cos(hb[j])/ro.g;
+                                for(double we : w0)
+                                {
+                                    const double disc = 1.0 + 4.0*c*we;
+                                    if(disc < 0.0)
+                                        it.fail("encounter: no wave of heading " + std::to_string(hb[j]*180.0/M_PI) + " deg meets the ship at we "
+                                                + std::to_string(we) + " (following seas beyond tau = 1/4)");
+                                    sj.w0.push_back(2.0*we/(1.0 + std::sqrt(disc)));
+                                }
+                                rh[j] = rs->solve(sj);
+                                rd[j] = db_raw(rh[j], sj);
+                            }
+                            std::string dbf = it.word("database");
+                            if(ro.U.size() > 1)
+                            {
+                                const size_t dot = dbf.find_last_of('.');
+                                const std::string sfx = "_" + std::to_string(iu + 1);
+                                dbf = dot == std::string::npos ? dbf + sfx : dbf.substr(0, dot) + sfx + dbf.substr(dot);
+                            }
+                            rs->database(rh, hb, so, drift=="far" ? std::vector<std::vector<double>>{} : rd).write(path(dbf));
+                            for(size_t j=0; j<hb.size(); ++j)
+                            {
+                                std::fprintf(f, "# heading %.6g deg\n", hb[j]*180.0/M_PI);
+                                for(const auto &r : rh[j])
+                                {
+                                    std::fprintf(f, "%.6g %.6g %.6g %.6g", U/std::sqrt(ro.g*L), 2.0*M_PI/r.k0/L, r.w0, r.we);
+                                    for(int d=0; d<6; ++d) std::fprintf(f, " %.6e", std::abs(r.xi(d)));
+                                    std::fprintf(f, " %.4f %.4f %.6e %.6e", std::arg(r.xi(2))*180.0/M_PI, std::arg(r.xi(4))*180.0/M_PI, r.raw, r.raw_fixed);
+                                    std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e", r.A(2,2), r.B(2,2), r.A(4,4), r.B(4,4),
+                                                 r.A(2,4), r.B(2,4), r.A(4,2), r.B(4,2), std::abs(r.X(2)), std::abs(r.X(4)));
+                            std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e\n", r.raw_near, r.raw_near_fixed, r.raw_near_parts(0),
+                                         r.raw_near_parts(1), r.raw_near_parts(2), r.raw_near_parts(3));
+                                }
+                            }
+                            continue;
+                        }
+                        const auto res = rankine ? rs->solve(so) : ps.seakeeping(so);
+                        if(it.has("database"))
+                        {
+                            // the time-domain database (hydro ... file), one per speed (several: _1, _2, .. before the extension)
+                            std::string dbf = it.word("database");
+                            if(ro.U.size() > 1)
+                            {
+                                const size_t dot = dbf.find_last_of('.');
+                                const std::string sfx = "_" + std::to_string(iu + 1);
+                                dbf = dot == std::string::npos ? dbf + sfx : dbf.substr(0, dot) + sfx + dbf.substr(dot);
+                            }
+                            if(!(U > 0.0)) it.fail("database: the speed must be positive (the zero-speed database: panel)");
+                            rs->database(res, so, db_raw(res, so)).write(path(dbf));
+                        }
+                        for(const auto &r : res)
+                        {
+                            std::fprintf(f, "%.6g %.6g %.6g %.6g", U/std::sqrt(ro.g*L), 2.0*M_PI/r.k0/L, r.w0, r.we);
+                            for(int d=0; d<6; ++d) std::fprintf(f, " %.6e", std::abs(r.xi(d)));
+                            std::fprintf(f, " %.4f %.4f %.6e %.6e", std::arg(r.xi(2))*180.0/M_PI, std::arg(r.xi(4))*180.0/M_PI, r.raw, r.raw_fixed);
+                            std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e", r.A(2,2), r.B(2,2), r.A(4,4), r.B(4,4),
+                                         r.A(2,4), r.B(2,4), r.A(4,2), r.B(4,2), std::abs(r.X(2)), std::abs(r.X(4)));
+                            std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e\n", r.raw_near, r.raw_near_fixed, r.raw_near_parts(0),
+                                         r.raw_near_parts(1), r.raw_near_parts(2), r.raw_near_parts(3));
+                        }
+                    }
+                    std::fclose(f);
+                }
+                catch(const std::exception &e) {it.fail(e.what());}
+                continue;
+            }
+            try
+            {
+                const auto res = ship_resistance(pm, ro);
+                write_resistance(path(it.has("save") ? it.word("save") : name + "_resistance.dat"), res, ro);
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
         }
         else if(k=="fluid_coupling")
         {

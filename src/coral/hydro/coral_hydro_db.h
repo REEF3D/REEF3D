@@ -80,9 +80,14 @@ namespace coral
         // taken out (ref_phase) and put back at (omega, heading): a body away from the origin (a farm) keeps its phase
         VecXc excitation(double omega, double heading) const;
         // the incident wave's phase at body b's reference point, exp(-i k (x cos heading + y sin heading)) (exp(i w t),
-        // k from the database's depth and g): the excitation of the body turns with it, the QTF with ref_phase(w1, b1)
-        // conj ref_phase(w2, b2) (difference) or ref_phase(w1, b1) ref_phase(w2, b2) (sum)
+        // k from the database's depth and g; forward speed: k of the wave's own frequency omega0(omega, heading)): the
+        // excitation of the body turns with it, the QTF with ref_phase(w1, b1) conj ref_phase(w2, b2) (difference) or
+        // ref_phase(w1, b1) ref_phase(w2, b2) (sum)
         std::complex<double> ref_phase(int b, double omega, double heading) const;
+        // the wave's own frequency of the encounter frequency we at heading [rad] (we itself without speed): we = w0 - k(w0)
+        // U cos(heading), deep water; for cos(heading) > 0 the root below the critical w0 = g/(2 U cos) (tau < 1/4), NaN
+        // above its encounter frequency g/(4 U cos)
+        double omega0(double we, double heading) const;
         VecX drift(double omega, double heading) const;         // zero without drift coefficients
         // the difference-frequency QTF at (w1, w2), heading [rad]: F(t) = Re sum_ij A_i conj(A_j) T(w_i, w_j)
         // exp(i (w_i - w_j) t) (WAMIT's convention, A_i = a_i exp(i phase_i)); bilinear on the frequency grid, zero outside,
@@ -136,6 +141,12 @@ namespace coral
         std::vector<MatX> A, B;          // per frequency
         MatX Ainf;
         bool has_ainf = false;
+        // forward speed (a ship's seakeeping database, coral_panel_rankine): the frequencies are encounter frequencies of a
+        // body advancing at speed along +x through waves of the headings (180 deg: head waves); the radiation force
+        // -A_inf xi'' - B_inf xi' - C_speed xi - int K (B - B_inf) xi', T(w) -> w^2 A_inf + i w B_inf - C_speed for large w
+        double speed = 0.0;
+        MatX Binf, Cspeed;               // empty without forward speed
+        bool has_speed() const {return speed > 0.0;}
         std::vector<std::vector<VecXc>> X;    // [frequency][heading]
         // mean drift forces per unit wave amplitude squared [frequency][heading] (the diagonal of the difference-frequency
         // QTF), global frame at the reference points

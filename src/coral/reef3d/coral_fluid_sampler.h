@@ -35,6 +35,7 @@ Architect: Hans Bihs
 class lexer;
 class fdm_fnpf;
 class fdm_nhf;
+class ghostcell;
 
 class coral_fluid_sampler
 {
@@ -48,15 +49,19 @@ public:
 };
 
 // FNPF: velocities of the sigma grid (U, V, W of the last velcalc), free surface WL + bed, breaking flag, potential Fi
+// (sample() is collective: it first exchanges the heights of the sigma nodes ZSN, which fnpf_sigma_update sets in the
+// interior columns only, so that the interpolation next to a subdomain boundary reads the ghost columns at the present
+// free surface, not at the still water level)
 class coral_sampler_fnpf : public coral_fluid_sampler
 {
 public:
-    coral_sampler_fnpf(lexer *p, fdm_fnpf *c) : p_(p), c_(c) {}
+    coral_sampler_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc) : p_(p), c_(c), pgc_(pgc) {}
     void sample(const std::vector<double>&, std::vector<double>&) override;
     const char* name() const override {return "FNPF";}
 private:
     lexer *p_;
     fdm_fnpf *c_;
+    ghostcell *pgc_;
 };
 
 // NHFLOW: cell-centred velocities of the sigma grid, free surface WL + bed

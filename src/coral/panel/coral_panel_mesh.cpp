@@ -368,6 +368,24 @@ panel_mesh panel_mesh::box(double Lx, double Ly, double draft, int nx, int ny, i
     return s;
 }
 
+panel_mesh panel_mesh::wigley(double L, double B, double T, int nx, int nz, double a2)
+{
+    // y = +-B/2 (1 - xi^2)(1 + a2 xi^2)(1 - (z/T)^2), xi = 2x/L: x uniform (bow at x = L/2), z uniform; the panels at the
+    // stem, stern and keel, where the two sides meet, are triangles (a repeated vertex)
+    panel_mesh s;
+    auto f = [&](double x, double z){const double q = 4.0*x*x/(L*L); return 0.5*B*(1.0 - q)*(1.0 + a2*q)*(1.0 - z*z/(T*T));};
+    for(int sg : {-1, 1})
+        for(int i=0; i<nx; ++i)
+            for(int k=0; k<nz; ++k)
+            {
+                const double xa = -0.5*L + L*i/nx, xb = -0.5*L + L*(i + 1)/nx, za = -T*k/nz, zb = -T*(k + 1)/nz;
+                const double ym = sg*f(0.5*(xa + xb), 0.5*(za + zb));
+                add_oriented(s, {Vec3(xa, sg*f(xa, za), za), Vec3(xb, sg*f(xb, za), za), Vec3(xb, sg*f(xb, zb), zb),
+                                 Vec3(xa, sg*f(xa, zb), zb)}, Vec3(0.0, ym == 0.0 ? sg : ym, 0.0));
+            }
+    return s;
+}
+
 panel_hydrostatics panel_mesh::hydrostatics(int body) const
 {
     // the wetted surface closed by the waterplane z = 0: int over the waterplane of f(x, y) = -int_S f n_z dS, volume
