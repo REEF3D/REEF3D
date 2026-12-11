@@ -172,6 +172,17 @@ void mooring_barQuasiStatic::start(lexer *p, ghostcell *pgc)
 	Xme_ = -fabs(A[sigma-1][sigma])*f[sigma][0];
 	Yme_ = -fabs(A[sigma-1][sigma])*f[sigma][1];
 	Zme_ = -fabs(A[sigma-1][sigma])*f[sigma][2];
+
+	// the shape; where the free bar line would hang below the anchor, the line lies on the bed:
+	// the elastic catenary with the bed at the anchor level gives the shape, the tensions and,
+	// so that the body feels the line that is printed, also the force at the fairlead
+	if(broken==false)
+	{
+	shape(p,pgc);
+
+	if(seabed)
+	pcatenary->shapeForces(Xme_,Yme_,Zme_);
+	}
 		
 	// Plotting mooring line	
 	print(p,pgc);	

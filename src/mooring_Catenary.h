@@ -52,6 +52,8 @@ public:
 	void mooringForces(double&, double&, double&) override final;
 	
 	void getShape(lexer*, ghostcell*, double*&, double*&, double*&, double*&);
+	// the fairlead reaction of the last calcForce (getShape): the force of the line on the body
+	void shapeForces(double &X, double &Y, double &Z) const { X = Xme_; Y = Yme_; Z = Zme_; }
 	void iniShape(lexer*, ghostcell*, Eigen::VectorXd&, Eigen::VectorXd&, Eigen::VectorXd&);
 	
 private:	
@@ -72,11 +74,12 @@ private:
 	
 	// Mesh
 	int H;
-	double *x, *y, *z, *B, *F, **A;
+	double *x=nullptr, *y=nullptr, *z=nullptr, *B=nullptr, *F=nullptr, **A=nullptr;
+	int shapeH=0;   // getShape: size of x, y, z, T (allocated once)
 	double xs, ys, zs, dx, dy, dz, dxy_aim;
 	
 	// Forces
-	double *T;	
+	double *T=nullptr;
 	double FH, FV, FH_0, FV_0, f_Fh, ddf_Fh;
 	double Xme_, Yme_, Zme_;
 	

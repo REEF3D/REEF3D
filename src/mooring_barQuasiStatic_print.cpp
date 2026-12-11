@@ -43,19 +43,14 @@ void mooring_barQuasiStatic::print(lexer *p, ghostcell *pgc)
 	if(num<0)
 	num=0;
 	
-    // Check bottom and switch to catenary if necessary
-    buildLine(p,pgc);
-    checkBottom(p,pgc);
-   
-
-    // Print tension forces
+    // Print tension forces: at the fairlead (T) and at the anchor (T_anchor; on the bed: the horizontal force)
     if (p->mpirank==0)
     {
         if(broken==true)
-		eTout<<p->simtime<<" \t "<<0.0<<endl;
+		eTout<<p->simtime<<" \t "<<0.0<<" \t "<<0.0<<endl;
         
         if(broken==false)
-		eTout<<p->simtime<<" \t "<<T[sigma+1]<<endl;
+		eTout<<p->simtime<<" \t "<<T[sigma+1]<<" \t "<<T[0]<<endl;
     }
     
     // Print line
@@ -149,15 +144,28 @@ void mooring_barQuasiStatic::buildLine(lexer *p, ghostcell *pgc)
 }
 
 
+void mooring_barQuasiStatic::shape(lexer *p, ghostcell *pgc)
+{
+    buildLine(p,pgc);
+    checkBottom(p,pgc);
+}
+
+
 void mooring_barQuasiStatic::checkBottom(lexer *p, ghostcell *pgc)
 {
-    for(int n=0; n<sigma+2; ++n)
-    {
-        if (z[n] < -0.01)
-        {
-            if (p->mpirank==0 && broken==false) cout<<"Catenary solution"<<endl;
-            pcatenary->getShape(p,pgc,x,y,z,T);
-            break;
-        }
-    }
+    // the free line leaves the anchor downwards: its lowest point is below the anchor, i.e. in the bed.
+    // The catenary of mooring_Catenary has the bed at the anchor level; at f[0][2] = 0 it is the free
+    // line, so the switch is continuous.
+    const bool below = f[0][2] < 0.0;
+
+    if(below && !seabed && p->mpirank==0)
+    cout<<"Mooring line "<<line<<": catenary on the bed"<<endl;
+
+    if(!below && seabed && p->mpirank==0)
+    cout<<"Mooring line "<<line<<": free bar line"<<endl;
+
+    seabed = below;
+
+    if(seabed)
+    pcatenary->getShape(p,pgc,x,y,z,T);
 }

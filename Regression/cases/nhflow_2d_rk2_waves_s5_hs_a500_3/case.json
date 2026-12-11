@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_2d_rk2_waves_s5_hs",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_2d_rk2_waves_s5_hs",
+ "same_as_rtol": 1e-10,
+ "description": "nhflow_2d_rk2_waves_s5_hs on the reference device in double (A 500 3): the 5th-order Stokes waves of the generation zone and the beach on the device (the targets of the generation zone in nhk_wtarget, the relaxation of the level in nhk_level and of the velocities in nhk_wrelax), within 1e-10 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "hydrostatic",
+  "waves",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the relaxation zones of the waves, SSP-RK2, 5th-order Stokes waves, the ramp (B 101 1)"
+ ],
+ "architect": "Hans Bihs"
+}

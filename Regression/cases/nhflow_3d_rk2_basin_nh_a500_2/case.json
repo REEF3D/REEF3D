@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_rk2_basin_nh",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "same_as": "nhflow_3d_rk2_basin_nh",
+ "same_as_rtol": 0.0001,
+ "description": "nhflow_3d_rk2_basin_nh on the reference device in single precision (A 500 2): the projection with the solve on the device (the REEFMG device hierarchy, BiCGStab in single precision to 1e-4), within 1e-4 of the CPU run.",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "nonhydrostatic",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the projection A 520 2, the solve on the device in single precision"
+ ],
+ "architect": "Hans Bihs"
+}

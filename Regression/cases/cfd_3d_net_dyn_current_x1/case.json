@@ -1,0 +1,17 @@
+{
+ "base": "cfd_3d_net_dyn_current",
+ "np": 2,
+ "steps": 12,
+ "ctrl_set": {
+  "X 326": "1"
+ },
+ "description": "cfd_3d_net_dyn_current with X 326 1: the drag on the knots explicit, the sub-step below its limit 0.5/k, the dense LU for the tensions (the default before Fish Swimming patch 0056, which made X 326 2 with the drag implicit the default); bitwise its results with 0055.",
+ "tags": [
+  "3d",
+  "net",
+  "mpi"
+ ],
+ "covers": [
+  "net_barDyn::advanceNet (the drag limit of the sub-step), startLoop (dense LU)"
+ ]
+}

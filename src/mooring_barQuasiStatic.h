@@ -59,6 +59,7 @@ private:
     void print(lexer*,ghostcell*);
     void buildLine(lexer*,ghostcell*);
     void checkBottom(lexer*,ghostcell*);
+    void shape(lexer*,ghostcell*);
 	
 	// ------ 
 	
@@ -81,6 +82,7 @@ private:
 	double *T, *Fb;
 	vector< vector<double> > e, c_coeff, e_q, e_d, e_l;
 	double Xme_, Yme_, Zme_;
+	bool seabed=false;   // the line lies on the bed (anchor level): shape and forces of the catenary
 	
 	// Print
 	char name[100];

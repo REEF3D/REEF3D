@@ -58,7 +58,7 @@ void mooring_Catenary::initialize(lexer *p, ghostcell *pgc)
         sprintf(str,"%s/REEF3D_6DOF_mooring_force_%i.dat",sixdof_output_dir(p),line);
         output_folder_of(str);
         if(reefckpt_open(eTout,str,p->I45))
-        eTout<<"time \t T"<<endl;
+        eTout<<"time \t T \t T_anchor"<<endl;
     }
     printtime = 0.0;
 

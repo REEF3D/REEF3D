@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_rk3_waves_oblique_nh",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_3d_rk3_waves_oblique_nh",
+ "same_as_rtol": 1e-10,
+ "description": "nhflow_3d_rk3_waves_oblique_nh on the reference device in double (A 500 3): the projection on the device (the sigma metrics, the right-hand side, the matrix with its boundary rows, P += PCORR, the corrections of the momenta) with the solve of the CPU on the host, within 1e-10 of the CPU run (SSP-RK3, oblique linear waves, V).",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "nonhydrostatic",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the projection A 520 2, the solve on the host"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_rk3_waves_oblique_hs",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "same_as": "nhflow_3d_rk3_waves_oblique_hs",
+ "same_as_rtol": 0.002,
+ "description": "nhflow_3d_rk3_waves_oblique_hs on the reference device in single precision (A 500 2), the arithmetic of the Metal GPU: within 0.002 of the CPU run (the largest difference of a field relative to its largest value; the gauges agree to 3e-8 m).",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "hydrostatic",
+  "waves",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the relaxation zones of the waves, SSP-RK3, oblique linear waves (B 105), V, single precision"
+ ],
+ "architect": "Hans Bihs"
+}
