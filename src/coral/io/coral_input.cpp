@@ -1188,6 +1188,23 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 for(int k=0; k<nw; ++k) po.w.push_back(nw == 1 ? w0 : w0 + (w1 - w0)*k/(nw - 1));
                 const int ih = it.find("headings");
                 if(ih >= 0) for(int k=ih+1; isnum(k); ++k) po.beta.push_back(it.num(k)*M_PI/180.0);
+                // the linear systems: dense LU or iterative (hierarchical matrices with ACA, GMRES)
+                if(it.has("solver"))
+                {
+                    const std::string sw = it.word("solver");
+                    if(sw=="dense") po.solver = 0;
+                    else if(sw=="iterative") po.solver = 1;
+                    else it.fail("solver: dense or iterative");
+                }
+                po.aca_eps = it.get("aca_eps", po.aca_eps);
+                po.aca_eta = it.get("aca_eta", po.aca_eta);
+                po.aca_leaf = (int)it.get("aca_leaf", po.aca_leaf);
+                po.gmres_tol = it.get("gmres_tol", po.gmres_tol);
+                po.gmres_restart = (int)it.get("gmres_restart", po.gmres_restart);
+                po.gmres_maxit = (int)it.get("gmres_maxit", po.gmres_maxit);
+                if(!(po.aca_eps > 0.0) || !(po.aca_eta > 0.0) || po.aca_leaf < 1 || !(po.gmres_tol > 0.0) || po.gmres_restart < 1
+                   || po.gmres_maxit < 1)
+                    it.fail("aca_eps, aca_eta, gmres_tol: positive; aca_leaf, gmres_restart, gmres_maxit: at least 1");
                 for(int i=0; i<(int)map.size(); ++i)
                 {
                     po.name.push_back(m.body(map[i]).name);
@@ -2503,6 +2520,26 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             ro.fs_dx_max = it.get("fs_dx_max", ro.fs_dx_max);
             ro.fs_growth = it.get("fs_growth", ro.fs_growth);
             if(it.has("free_surface")) ro.fs_out = path(it.word("free_surface"));
+            // Dawson's linear systems: dense LU or iterative (hierarchical matrices with ACA, GMRES)
+            if(k=="resistance")
+            {
+                if(it.has("solver"))
+                {
+                    const std::string sw = it.word("solver");
+                    if(sw=="dense") ro.solver = 0;
+                    else if(sw=="iterative") ro.solver = 1;
+                    else it.fail("solver: dense or iterative");
+                }
+                ro.aca_eps = it.get("aca_eps", ro.aca_eps);
+                ro.aca_eta = it.get("aca_eta", ro.aca_eta);
+                ro.aca_leaf = (int)it.get("aca_leaf", ro.aca_leaf);
+                ro.gmres_tol = it.get("gmres_tol", ro.gmres_tol);
+                ro.gmres_restart = (int)it.get("gmres_restart", ro.gmres_restart);
+                ro.gmres_maxit = (int)it.get("gmres_maxit", ro.gmres_maxit);
+                if(!(ro.aca_eps > 0.0) || !(ro.aca_eta > 0.0) || ro.aca_leaf < 1 || !(ro.gmres_tol > 0.0) || ro.gmres_restart < 1
+                   || ro.gmres_maxit < 1)
+                    it.fail("aca_eps, aca_eta, gmres_tol: positive; aca_leaf, gmres_restart, gmres_maxit: at least 1");
+            }
             if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
             if(k=="seakeeping")
             {

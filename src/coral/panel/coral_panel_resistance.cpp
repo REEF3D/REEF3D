@@ -22,6 +22,8 @@ Architect: Hans Bihs
 
 #include"coral/panel/coral_panel_resistance.h"
 #include"coral/panel/coral_panel_green.h"
+#include"coral/panel/coral_panel_hmatrix.h"
+#include<Eigen/Sparse>
 #include<algorithm>
 #include<chrono>
 #include<cmath>
@@ -158,6 +160,42 @@ namespace
             for(int k=0; k<q.nv; ++k) e = std::max(e, q.v[k].cwiseAbs().maxCoeff());
         return e;
     }
+
+    hmatrix_options hm_options(const resistance_options &o)
+    {
+        hmatrix_options ho;
+        ho.eps = o.aca_eps;
+        ho.eta = o.aca_eta;
+        ho.leaf = o.aca_leaf;
+        ho.mirror_y = true;
+        return ho;
+    }
+
+    // A x = b by GMRES with the sparse LU of Mn (the near field of A) as the right preconditioner. The system is real, and
+    // so are then the Krylov vectors of the complex GMRES: A and the preconditioner act on the real parts only
+    Eigen::VectorXd gmres_real(const std::function<Eigen::VectorXd(const Eigen::VectorXd&)> &A, const Eigen::SparseMatrix<double> &Mn,
+                               const Eigen::VectorXd &b, const resistance_options &o, const char *what, int &its)
+    {
+        Eigen::SparseLU<Eigen::SparseMatrix<double>, Eigen::COLAMDOrdering<int>> lu;
+        lu.analyzePattern(Mn);
+        lu.factorize(Mn);
+        if(lu.info() != Eigen::Success)
+            throw std::runtime_error(std::string("resistance (Dawson): the near-field preconditioner is singular (") + what + ")");
+        const cplx_operator Aop = [&](const Eigen::VectorXcd &x, Eigen::VectorXcd &y) {y = A(x.real()).cast<cplx>();};
+        const cplx_operator Pop = [&](const Eigen::VectorXcd &x, Eigen::VectorXcd &y)
+        {
+            const Eigen::VectorXd xr = x.real();
+            const Eigen::VectorXd yr = lu.solve(xr);
+            y = yr.cast<cplx>();
+        };
+        Eigen::VectorXcd x;
+        const gmres_result r = gmres(Aop, Pop, b.cast<cplx>(), x, o.gmres_tol, o.gmres_restart, o.gmres_maxit);
+        if(!r.converged)
+            throw std::runtime_error(std::string("resistance (Dawson): GMRES did not converge (") + what + ", residual "
+                                     + std::to_string(r.residual) + " after " + std::to_string(r.iterations) + " iterations)");
+        its = r.iterations;
+        return x.real();
+    }
 }
 
 double hull_waterline::half_breadth(double xq) const
@@ -268,6 +306,45 @@ dawson_solver::dawson_solver(const panel_mesh &m, const resistance_options &opt)
     if(nH == 0 || nneg != nH)
         throw std::runtime_error("resistance (Dawson): the hull must be symmetric about y = 0 (both sides meshed)");
     const double f = -1.0/(4.0*M_PI);
+    db_v.resize(nH);
+    if(o.solver == 1)
+    {
+        // iterative: the velocity at the hull centroids of the hull's unit sources as a hierarchical matrix (x, y, z), the
+        // double-body flow by GMRES
+        const auto t0 = std::chrono::steady_clock::now();
+        std::vector<Vec3> c(nH);
+        std::vector<double> sz(nH);
+        for(int i=0; i<nH; ++i) {c[i] = hull[i].c; sz[i] = hull[i].size;}
+        hh = std::make_shared<hmatrix>(c, c, sz, 3, [&](int i, int j, double *k)
+        {
+            const Vec3 g = f*grad_images(hull[j], hull[i].c, i == j, true);
+            k[0] = g(0); k[1] = g(1); k[2] = g(2);
+        }, hm_options(o));
+        std::vector<Eigen::Triplet<double>> mt;
+        hh->near_field([&](int i, int j, const double *k) {mt.push_back({i, j, hull[i].n(0)*k[0] + hull[i].n(1)*k[1] + hull[i].n(2)*k[2]});});
+        Eigen::SparseMatrix<double> Mn(nH, nH);
+        Mn.setFromTriplets(mt.begin(), mt.end());
+        Eigen::VectorXd b(nH);
+        for(int i=0; i<nH; ++i) b(i) = hull[i].n(0);
+        int its = 0;
+        sdb = gmres_real([&](const Eigen::VectorXd &x)
+        {
+            std::vector<Eigen::MatrixXd> v;
+            hh->apply(std::vector<int>{0, 1, 2}, x, v);
+            Eigen::VectorXd y(nH);
+            for(int i=0; i<nH; ++i) y(i) = hull[i].n(0)*v[0](i) + hull[i].n(1)*v[1](i) + hull[i].n(2)*v[2](i);
+            return y;
+        }, Mn, b, o, "double body", its);
+        std::vector<Eigen::MatrixXd> v;
+        hh->apply(std::vector<int>{0, 1, 2}, sdb, v);
+        for(int i=0; i<nH; ++i) db_v[i] = Vec3(-1.0 + v[0](i), v[1](i), v[2](i));
+        if(o.verbose)
+            std::printf("resistance (Dawson): double body, %d hull panels (half): H-matrix stored %.3f of dense, max rank %d, "
+                        "preconditioner %ld near entries, GMRES %d iterations, %.1f s\n", nH, hh->ratio(), hh->max_rank(),
+                        (long)Mn.nonZeros(), its, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    }
+    else
+    {
     Hx.resize(nH, nH); Hy.resize(nH, nH); Hz.resize(nH, nH);
 #pragma omp parallel for schedule(dynamic, 8)
     for(int i=0; i<nH; ++i)
@@ -286,9 +363,9 @@ dawson_solver::dawson_solver(const panel_mesh &m, const resistance_options &opt)
         b(i) = n(0);
     }
     sdb = A.partialPivLu().solve(b);
-    db_v.resize(nH);
     for(int i=0; i<nH; ++i)
         db_v[i] = Vec3(-1.0 + Hx.row(i).dot(sdb), Hy.row(i).dot(sdb), Hz.row(i).dot(sdb));
+    }
     // waterline edges of the half hull
     for(int i=0; i<nH; ++i)
     {
@@ -352,6 +429,116 @@ void dawson_solver::solve(double U, resistance_result &r)
     r.n_hull = nH;
     r.n_fs = nF;
     const double f = -1.0/(4.0*M_PI);
+    // of both solvers: the double-body speed at the free-surface points, the solution, phi_l = t . grad phi there and the
+    // velocity of the solution's sources at the hull centroids
+    std::vector<double> Pl(nF);
+    Eigen::VectorXd sol, tlv(nF);
+    Eigen::MatrixXd vh(nH, 3);
+    double tas = 0.0, tsol = 0.0;
+    if(o.solver == 1)
+    {
+        // iterative: the velocity of the unit sources as hierarchical matrices: of the free-surface sources at the hull
+        // (the hull's own: hh), and of all sources (hull, then free surface) at the free-surface points
+        std::vector<Vec3> cH(nH), cF(nF), cA(N);
+        std::vector<double> zF(nF), zA(N);
+        for(int i=0; i<nH; ++i) {cH[i] = hull[i].c; cA[i] = hull[i].c; zA[i] = hull[i].size;}
+        for(int k=0; k<nF; ++k) {cF[k] = fs[k].c; zF[k] = fs[k].size; cA[nH + k] = fs[k].c; zA[nH + k] = fs[k].size;}
+        const hmatrix HHF(cH, cF, zF, 3, [&](int i, int j, double *k)
+        {
+            const Vec3 v = f*grad_images(fs[j], hull[i].c, false, false);
+            k[0] = v(0); k[1] = v(1); k[2] = v(2);
+        }, hm_options(o));
+        const hmatrix HF(cF, cA, zA, 3, [&](int i, int j, double *k)
+        {
+            const Vec3 v = j < nH ? Vec3(f*grad_images(hull[j], fs[i].c, false, true)) : Vec3(f*grad_images(fs[j - nH], fs[i].c, j - nH == i, false));
+            k[0] = v(0); k[1] = v(1); k[2] = v(2);
+        }, hm_options(o));
+        const std::vector<int> c01 = {0, 1}, c012 = {0, 1, 2};
+        std::vector<Eigen::MatrixXd> w;
+        Eigen::VectorXd tx(nF), ty(nF);
+        {
+            Eigen::VectorXd s0 = Eigen::VectorXd::Zero(N);
+            s0.head(nH) = sdb;
+            HF.apply(c01, s0, w);
+            for(int k=0; k<nF; ++k)
+            {
+                const double vx = U*(-1.0 + w[0](k)), vy = U*w[1](k);
+                const double vl = std::sqrt(vx*vx + vy*vy);
+                if(vl < 1.0e-6*U) throw std::runtime_error("resistance (Dawson): stagnation point on the free-surface grid");
+                Pl[k] = vl;
+                tx(k) = vx/vl; ty(k) = vy/vl;
+            }
+        }
+        // the rows of the free surface: g phi_z + B T with T = t . grad of the unknowns and the sparse B of the upwind
+        // difference d/dl (Phi_l^2 .), as the dense assembly below
+        std::vector<Eigen::Triplet<double>> bt;
+        Eigen::VectorXd b = Eigen::VectorXd::Zero(N);
+        for(int j=0; j<ny; ++j)
+        {
+            std::vector<double> s(nx, 0.0);
+            for(int i=1; i<nx; ++i) s[i] = s[i-1] + (fs[j*nx + i].c - fs[j*nx + i - 1].c).norm();
+            const double ds0 = s[1] - s[0];
+            for(int i=0; i<nx; ++i)
+            {
+                double t[4], wt[4];
+                for(int m=0; m<4; ++m) t[m] = i - m >= 0 ? s[i - m] : (i - m)*ds0;
+                fd_weights(t, 4, wt);
+                const int k = j*nx + i;
+                double rhs = 0.0;
+                for(int m=0; m<4; ++m)
+                {
+                    const int km = i - m >= 0 ? k - m : j*nx;
+                    rhs += wt[m]*std::pow(Pl[km], 3);
+                    if(i - m >= 0) bt.push_back({k, k - m, wt[m]*Pl[k - m]*Pl[k - m]});
+                }
+                b(nH + k) = -rhs/3.0;
+            }
+        }
+        Eigen::SparseMatrix<double> Bfs(nF, nF);
+        Bfs.setFromTriplets(bt.begin(), bt.end());
+        // the near field (the dense blocks) of the same operator for the preconditioner
+        std::vector<Eigen::Triplet<double>> mt, tt;
+        hh->near_field([&](int i, int j, const double *k) {mt.push_back({i, j, hull[i].n(0)*k[0] + hull[i].n(1)*k[1] + hull[i].n(2)*k[2]});});
+        HHF.near_field([&](int i, int j, const double *k) {mt.push_back({i, nH + j, hull[i].n(0)*k[0] + hull[i].n(1)*k[1] + hull[i].n(2)*k[2]});});
+        HF.near_field([&](int i, int j, const double *k) {mt.push_back({nH + i, j, g*k[2]}); tt.push_back({i, j, tx(i)*k[0] + ty(i)*k[1]});});
+        Eigen::SparseMatrix<double> TL(nF, N), Mn(N, N);
+        TL.setFromTriplets(tt.begin(), tt.end());
+        tt.clear();
+        const Eigen::SparseMatrix<double> BT = Bfs*TL;
+        for(int c=0; c<BT.outerSize(); ++c)
+            for(Eigen::SparseMatrix<double>::InnerIterator itr(BT, c); itr; ++itr)
+                mt.push_back({nH + (int)itr.row(), (int)itr.col(), itr.value()});
+        Mn.setFromTriplets(mt.begin(), mt.end());
+        mt.clear();
+        tas = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        int its = 0;
+        sol = gmres_real([&](const Eigen::VectorXd &x)
+        {
+            std::vector<Eigen::MatrixXd> a, c, e;
+            hh->apply(c012, Eigen::VectorXd(x.head(nH)), a);
+            HHF.apply(c012, Eigen::VectorXd(x.tail(nF)), c);
+            HF.apply(c012, x, e);
+            Eigen::VectorXd y(N);
+            for(int i=0; i<nH; ++i)
+                y(i) = hull[i].n(0)*(a[0](i) + c[0](i)) + hull[i].n(1)*(a[1](i) + c[1](i)) + hull[i].n(2)*(a[2](i) + c[2](i));
+            const Eigen::VectorXd tl = tx.cwiseProduct(e[0].col(0)) + ty.cwiseProduct(e[1].col(0));
+            y.tail(nF) = g*e[2].col(0) + Bfs*tl;
+            return y;
+        }, Mn, b, o, "free surface", its);
+        tsol = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() - tas;
+        HF.apply(c01, sol, w);
+        tlv = tx.cwiseProduct(w[0].col(0)) + ty.cwiseProduct(w[1].col(0));
+        std::vector<Eigen::MatrixXd> a, c;
+        hh->apply(c012, Eigen::VectorXd(sol.head(nH)), a);
+        HHF.apply(c012, Eigen::VectorXd(sol.tail(nF)), c);
+        for(int d=0; d<3; ++d) vh.col(d) = a[d].col(0) + c[d].col(0);
+        if(o.verbose)
+            std::printf("resistance (Dawson): H-matrix stored %.3f (hull rows) %.3f (free surface) of dense, max rank %d; "
+                        "preconditioner %ld near entries, GMRES %d iterations\n", HHF.ratio(), HF.ratio(),
+                        std::max(HHF.max_rank(), HF.max_rank()), (long)Mn.nonZeros(), its);
+    }
+    else
+    {
     Eigen::MatrixXd A = Eigen::MatrixXd::Zero(N, N);
     Eigen::VectorXd b = Eigen::VectorXd::Zero(N);
     // hull rows: dphi/dn = 0; the velocity of the free-surface sources at the hull kept for the pressure
@@ -370,7 +557,6 @@ void dawson_solver::solve(double U, resistance_result &r)
     }
     // free-surface points: the double-body velocity Phi_l, its direction t, the row t . grad of the unknowns (T), and g phi_z
     Eigen::MatrixXd T(nF, N);
-    std::vector<double> Pl(nF);
 #pragma omp parallel for schedule(dynamic, 4)
     for(int k=0; k<nF; ++k)
     {
@@ -416,26 +602,29 @@ void dawson_solver::solve(double U, resistance_result &r)
             b(nH + k) = -rhs/3.0;
         }
     }
-    const double tas = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    const Eigen::VectorXd sol = A.partialPivLu().solve(b);
-    const double tsol = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() - tas;
+    tas = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    sol = A.partialPivLu().solve(b);
+    tsol = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() - tas;
+    tlv = T*sol;
+    vh.col(0) = Hx*sol.head(nH) + HFx*sol.tail(nF);
+    vh.col(1) = Hy*sol.head(nH) + HFy*sol.tail(nF);
+    vh.col(2) = Hz*sol.head(nH) + HFz*sol.tail(nF);
+    }
     // the elevation on the free-surface grid
     fs_c.resize(nF);
     fs_zeta.resize(nF);
     for(int k=0; k<nF; ++k)
     {
-        const double pl = T.row(k).dot(sol);
+        const double pl = tlv(k);
         fs_c[k] = fs[k].c;
         fs_zeta[k] = (U*U - Pl[k]*Pl[k] - 2.0*Pl[k]*pl)/(2.0*g);
     }
     // hull pressure (both sides: twice the half)
-    const Eigen::VectorXd sH = sol.head(nH), sF = sol.tail(nF);
     double Rp = 0.0, Rdb = 0.0, Fz = 0.0, Rlin = 0.0, Fzt = 0.0, My = 0.0, Aw = 0.0, Sx = 0.0, Ixx = 0.0;
     for(int i=0; i<nH; ++i)
     {
         const Vec3 vdb = U*db_v[i];
-        const Vec3 v = vdb + Vec3(Hx.row(i).dot(sH) + HFx.row(i).dot(sF), Hy.row(i).dot(sH) + HFy.row(i).dot(sF),
-                                  Hz.row(i).dot(sH) + HFz.row(i).dot(sF));
+        const Vec3 v = vdb + Vec3(vh(i, 0), vh(i, 1), vh(i, 2));
         const double p = 0.5*o.rho*(U*U - v.squaredNorm()), pdb = 0.5*o.rho*(U*U - vdb.squaredNorm());
         const panel &h = hull[i];
         Rp += 2.0*p*h.n(0)*h.area;

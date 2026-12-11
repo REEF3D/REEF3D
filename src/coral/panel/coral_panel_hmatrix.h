@@ -23,7 +23,8 @@ Architect: Hans Bihs
 #ifndef CORAL_PANEL_HMATRIX_H_
 #define CORAL_PANEL_HMATRIX_H_
 
-// Hierarchical matrices for the influence of source panels at points (the Rankine method, coral_panel_rankine), and
+// Hierarchical matrices for the influence of source panels at points (solver iterative of the Rankine method,
+// coral_panel_rankine, of Dawson's method, coral_panel_resistance, and of the zero-speed solver, coral_panel_solver), and
 // restarted GMRES.
 //
 // hmatrix: a cluster tree on the targets and one on the sources (bisection of the bounding box along its longest side;

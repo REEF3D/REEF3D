@@ -7,7 +7,7 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 
 | file | content |
 |---|---|
-| `coral_panel_hmatrix` | hierarchical matrices for the influence of source panels at points: cluster trees (bisection of the bounding box), admissible blocks (max(diam) <= eta dist, with the image about y = 0) by adaptive cross approximation with partial pivoting and a stratified check of rows and columns (blocks such as [0 A; B 0] that partial pivoting alone misses), several kernels on one block structure; restarted GMRES with a right preconditioner, several right-hand sides stepped together |
+| `coral_panel_hmatrix` | hierarchical matrices for the influence of source panels at points: cluster trees (bisection of the bounding box), admissible blocks (max(diam) <= eta dist, with the image about y = 0) by adaptive cross approximation with partial pivoting and a stratified check of rows and columns (blocks such as [0 A; B 0] that partial pivoting alone misses), several kernels on one block structure; restarted GMRES with a right preconditioner, several right-hand sides stepped together; used by `solver iterative` of the Rankine method, of Dawson's method and of the zero-speed solver |
 | `coral_panel_mesh` | panels (triangles and quadrilaterals, normals into the fluid) from WAMIT `.gdf` (ISX/ISY mirrored), NEMOH/Capytaine `.dat`, STL (cut at z = 0) and the shapes sphere, cylinder and box; lids against irregular frequencies; hydrostatics of each body; VTK output |
 | `coral_panel_farm` | the interaction of identical bodies (`interaction`, Kagemoto & Yue): the isolated body's diffraction transfer matrix, radiation characteristics and partial-wave forces, the bodies coupled by Graf's addition theorem (propagating partial waves); A, B, X of all bodies, the near-field drift and QTF per body |
 | `coral_panel_green` | Bessel, Struve and modified Bessel functions; the Rankine panel integral (exact for flat panels, Newman 1986); the infinite-depth free-surface Green function and its gradient (Newman 1985, about 1e-12; tabulated with cubic interpolation and Gauss-Laguerre far below the surface, about 1e-6); the finite-depth Green function (wave-number integral with the closed-form images, or John's series; the remainder tabulated per frequency) |
@@ -24,6 +24,8 @@ hydro <name> panel <mesh> [scale <s>] [rotz <deg>] [at <x y z>] [panel <mesh of 
       frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [save <db>] [vtk <file>]
       [drift <fixed|free> [drift_method <far|near|both|control|all>] [drift_control <factor>] [drift_stiffness <mode> <k>]
              [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>] [qtf]]
+      [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
+      [gmres_maxit <n>]
       [slow_drift <mean|newman|qtf|qtf_mean>] [drift_damping] [the hydro options]
 ```
 
@@ -97,6 +99,8 @@ resistance <name> panel <mesh | wigley <L> <B> <T> <nx> <nz> | box ... | sphere 
            (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both>] [lambda_max <l>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>]
            [running_trim [iterations <n>] [tolerance <t>] [mass <m>] [cog <x y z>]]
+           [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
+           [gmres_maxit <n>]
            [free_surface <prefix>] [save <file>] [vtk <file>]
 ```
 
@@ -140,6 +144,30 @@ waterline term at the fixed position, the wetted surface at the running position
 - The cut hull against a mesh made anew at the same position (KCS, 160 x 20): Fz within 0.8 %, My 2 - 8 % lower,
   R +8 / +5 / +5 / -0.4 %. The pressure-integrated R of this hull depends on the panelling of the stern counter at that
   level (two ways of placing the stations change Cw at rest by 15 %), which is as large as the effect of the trim.
+
+**The linear systems of Dawson's method (`solver`).** `dense` (default): the matrix of the hull and free-surface
+sources (half) and its LU, N^3 work and about 3 x 8 N^2 bytes (the matrix, the rows t . grad on the free surface, the
+velocities at the hull). `iterative`: the velocity of the unit sources as hierarchical matrices (coral_panel_hmatrix; hull
+at hull once per hull, the free-surface sources at the hull and all sources at the free-surface points per speed; ACA to
+`aca_eps` 1e-8, `aca_eta` 3, `aca_leaf` 64), the upwind difference d/dl (Phi_l^2 .) as a sparse factor, and GMRES
+(`gmres_tol` 1e-10, restart 100) with the sparse LU of the near field (the dense blocks) as the preconditioner; the
+double-body flow the same way. The tolerances are tighter than the Rankine method's defaults: with 1e-6 / 1e-8 the
+resistance of the Wigley hull differs from the dense LU by 1.3e-6, with 1e-8 / 1e-10 by 1e-8.
+- Unit test (Wigley 30 x 6, Fr 0.3, clusters of 16): resistance, waterline term, vertical force, trim moment, sinkage
+  and trim within 4.5e-9 of the dense LU; the keyword's table the same to its six digits.
+- KCS, 8 threads (M-series Mac; fnpf-coral validation/13_kcs even-keel meshes; wall time and peak memory of the whole
+  run, one speed; the largest difference of R, the waterline term, Fz, My, sinkage, trim from the dense LU):
+
+  | hull x free surface (half) | N | dense LU | iterative | storage of dense | GMRES | difference |
+  |---|---|---|---|---|---|---|
+  | 160 x 20, Fn 0.26: 3785 + 4995 | 8780 | 2.8 s, 2.7 GB | 1.1 s, 0.97 GB | 0.11 / 0.15 | 21 | 3e-9 |
+  | 220 x 24, Fn 0.26: 5988 + 4995 | 10983 | 5.2 s, 4.2 GB | 1.5 s, 1.3 GB | 0.10 / 0.13 | 22 | 1e-8 |
+  | 220 x 24, Fn 0.195: 5988 + 13160 | 19148 | 18.5 s, 11.4 GB | 4.2 s, 2.5 GB | 0.07 / 0.09 | 25 | 1e-8 |
+  | 220 x 24, Fn 0.26, 44 per wave: 5988 + 13899 | 19887 | 21.4 s, 12.2 GB | 4.1 s, 2.6 GB | 0.07 / 0.08 | 25 | 1e-8 |
+
+  (storage: hull rows / free-surface rows; largest rank 42 - 52). One thread: 160 x 20 12.2 s against 2.2 s, 220 x 24
+  24.9 s against 3.0 s. The gain grows with N: 2.6 times faster and 2.8 times less memory at N = 8780, 4.4 - 5.2 times
+  and 4.6 times at N = 19000 - 20000.
 
 Not yet: transom sterns (the free-surface grid assumes a waterline closing at bow and stern), finite depth, the
 wave-cut analysis.
@@ -288,6 +316,32 @@ harmonics 2` then fits the channels over them (short-crested seas at speed, vali
   Green function comes from tables (infinite depth: about 0.2 us, 1e-6; finite depth: the remainder of the
   wave-number integral tabulated per frequency for N > 300, 1e-9). A mesh symmetric about y = 0 (detected) is solved as
   two half systems, about 4 times faster; symmetric about x = 0 as well, as four quarter systems.
+- `solver iterative` (hydro keyword; `panel_options::solver`) of the zero-speed solver, for each frequency and A_inf:
+  the influence as hierarchical matrices (coral_panel_hmatrix; ACA to `aca_eps` 1e-8, `aca_eta` 3, `aca_leaf` 64), the
+  Rankine parts (1/r, 1/r1, in finite depth 1/r2) once and the wave part per frequency; with the symmetry about y = 0
+  one component per parity (the sum and the difference of a panel and its image), so that each half system needs one
+  Rankine and one complex wave component; GMRES (`gmres_tol` 1e-10, restart 100) for the six modes and all headings
+  together, preconditioned by the sparse LU of the near field. Lids, finite depth (A_inf with its far images) and the
+  mean drift and quadratic QTF (they follow from the sources) as with the dense LU. Not used: the symmetry about x = 0
+  (the half is solved); refused: `interaction`, `qtf_potential` and `seakeeping()` (dense only).
+  - Unit test (clusters of 16): A, B, X, A_inf and the drift of a hemisphere (half) within 4e-12 of the dense LU, a
+    hemisphere in 4 m depth without the symmetry 3e-10, a cylinder with a lid 7e-11; the hydro keyword's database 2e-12.
+  - 8 threads, three frequencies (2, 4, 6 rad/s), two headings and A_inf; wall time and peak memory of the whole run,
+    the largest relative difference of A, B, X, A_inf from the dense LU:
+
+    | mesh | panels (solved) | dense LU | iterative | storage of dense: Rankine, wave | GMRES | difference |
+    |---|---|---|---|---|---|---|
+    | KCS model 160 x 20 (L 7.28 m; its symmetry not detected) | 7570 (7570) | 17.4 s, 6.2 GB | 14.0 s, 2.4 GB | 0.20, 0.23 - 0.39 | 12 - 29 | 2e-9 |
+    | KCS model 220 x 24 | 11976 (11976) | 59.3 s, 11.8 GB | 36.3 s, 4.6 GB | 0.15, 0.19 - 0.32 | 14 - 30 | 3e-9 |
+    | cylinder R 10 m, draft 20 m | 12800 (iterative 6400, dense 3200) | 30.7 s, 4.2 GB | 15.9 s, 1.9 GB | 0.27, 0.16 - 0.13 | 15 - 41 | 6e-7 |
+
+    The wave part compresses less than the Rankine part and less as the frequency rises on the ship (the largest
+    ranks 400 - 900: the oscillating kernel near the free surface over the hull's length, k L = 3 - 27), and building
+    it by ACA takes most of the time (KCS 220 x 24: 5.5 - 12.5 s of 8 - 16 s per frequency; each component evaluates
+    the Green function anew). So the gain here is the memory (2.2 - 2.6 times less) more than the time (1.2 - 1.9
+    times); the dense LU stays the default.
+  - The KCS meshes are not seen as symmetric (160 x 20: 27 panels at the keel and the ends have their centroid within
+    1e-4 of the extent of the centre plane, which the symmetry check refuses), so both solvers took the whole hull there.
 
 ## Not yet
 

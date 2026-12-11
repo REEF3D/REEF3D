@@ -144,6 +144,7 @@ std::vector<seakeeping_result> panel_solver::seakeeping(const seakeeping_options
 {
     if(nb != 1) throw std::runtime_error("coral::panel_solver::seakeeping: one body only");
     if(fd) throw std::runtime_error("coral::panel_solver::seakeeping: deep water only");
+    if(o.solver == 1) throw std::runtime_error("coral::panel_solver::seakeeping: solver iterative is of solve() only (dense here)");
     const double g = o.g, rho = o.rho, U = so.U;
     const double cb = std::cos(so.beta), sb = std::sin(so.beta);
     const cplx I(0.0, 1.0);

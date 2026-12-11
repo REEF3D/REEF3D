@@ -75,6 +75,12 @@ Architect: Hans Bihs
 // Finite depth (depth > 0): G with the sea-bed image 1/r2 (exact over the panels) and the finite-depth wave part
 // (fd_green), the incident potential with cosh k0(z + h)/cosh k0 h, A_inf from the images of phi = 0 at z = 0 and
 // dphi/dz = 0 at z = -h.
+//
+// The linear systems (solver): 0 dense LU; 1 iterative (solve(): each frequency and A_inf): the influence of the sources
+// as hierarchical matrices (coral_panel_hmatrix.h), the Rankine parts once and the wave part per frequency, with the
+// symmetry about y = 0 one component per parity (the sum and the difference of a panel and its image), GMRES for all
+// right-hand sides together with the sparse LU of the near field as the preconditioner. The same results to the
+// tolerances (aca_eps, gmres_tol); the mean drift and the QTF's quadratic part follow from the sources as before.
 
 #ifndef CORAL_PANEL_SOLVER_H_
 #define CORAL_PANEL_SOLVER_H_
@@ -83,11 +89,14 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_green.h"
 #include<functional>
+#include<memory>
 #include<string>
 #include<vector>
 
 namespace coral
 {
+    class hmatrix;
+
     struct panel_options
     {
         double rho = 1025.0;
@@ -126,6 +135,17 @@ namespace coral
         double interaction_dw = 0.0;       // > 0: the isolated body on a grid of this step [rad/s], interpolated (cubic) to
                                            // the frequencies, the interaction at every frequency (fine frequency steps for
                                            // farms at the cost of a coarse one)
+        // the linear systems of solve() (each frequency, A_inf): 0 dense LU (N^3 time, N^2 memory), 1 iterative: the
+        // influence as hierarchical matrices (ACA, coral_panel_hmatrix.h; the Rankine parts once, the wave part per
+        // frequency) and GMRES preconditioned by the sparse LU of the near field (the dense blocks). With the symmetry
+        // about y = 0 only (that about x = 0 is not used); not with interaction, qtf_potential or seakeeping()
+        int solver = 0;
+        double aca_eps = 1.0e-8;           //   iterative: relative accuracy of the low-rank blocks
+        double aca_eta = 3.0;              //   admissibility of a block: max(diam) <= eta dist
+        int aca_leaf = 64;                 //   the largest cluster not split
+        double gmres_tol = 1.0e-10;        //   relative residual
+        int gmres_restart = 100;
+        int gmres_maxit = 3000;
         std::vector<double> mass;          // per body [kg]
         std::vector<Vec3> cog;             // per body, global
         std::vector<Mat3> inertia;         // per body, about the cog, global axes
@@ -251,6 +271,14 @@ namespace coral
         void second_order(hydro_db &db, bool sum);
 
         void rankine();
+        // solver 1: the Rankine parts of the rows as a hierarchical matrix, components 4 q + t: the parity q about y = 0
+        // (0 the sum of a panel and its image, 1 the difference; without the symmetry q = 0, the panel alone) and t = 0, 1
+        // S and D with 1/r + 1/r1, t = 2, 3 with 1/r - 1/r1 (A_inf); in finite depth both with 1/r2
+        std::shared_ptr<hmatrix> hr_;
+        void rankine_h();
+        // D sigma = rhs, phi = S sigma at the frequency omega (ainf: w -> infinity) by GMRES
+        void solve_h(double omega, const fd_green *fg, bool ainf, const Eigen::MatrixXcd &rhs, Eigen::MatrixXcd &sigma,
+                     Eigen::MatrixXcd &phi);
         template<class Mat> void solve_system(const Mat &S, const Mat &D, const Mat &rhs, Mat &sigma, Mat &phi) const;
         void solve_frequency(double omega, hydro_db &db, int k);
         void solve_interaction(hydro_db &db);

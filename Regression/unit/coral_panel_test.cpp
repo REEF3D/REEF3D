@@ -1564,6 +1564,106 @@ static void test_resistance()
     }
 }
 
+// solver iterative of the zero-speed solver and of Dawson's method (hierarchical matrices, GMRES; coral_panel_hmatrix): the
+// same results as the dense LU. Clusters of 16 panels, so that the small meshes have low-rank blocks
+static void test_solver_iterative()
+{
+    auto dif = [](const hydro_db &a, const hydro_db &b, bool drift)
+    {
+        double e = 0.0;
+        for(size_t k = 0; k < a.A.size(); ++k)
+        {
+            e = std::max({e, (a.A[k] - b.A[k]).norm()/b.A[k].norm(), (a.B[k] - b.B[k]).norm()/b.B[k].norm()});
+            for(size_t h = 0; h < a.X[k].size(); ++h)
+            {
+                e = std::max(e, (a.X[k][h] - b.X[k][h]).norm()/b.X[k][h].norm());
+                if(drift) e = std::max(e, (a.D[k][h] - b.D[k][h]).norm()/b.D[k][h].norm());
+            }
+        }
+        return std::max(e, (a.Ainf - b.Ainf).norm()/b.Ainf.norm());
+    };
+    // a hemisphere with the symmetry about y = 0 and the mean drift; without the symmetry in finite depth; a cylinder
+    // with a lid
+    double e[3];
+    for(int cs = 0; cs < 3; ++cs)
+    {
+        panel_mesh m = cs == 2 ? panel_mesh::cylinder(1.0, 1.0, 24, 8, 4) : panel_mesh::sphere(1.0, 0.0, 32, 10);
+        if(cs == 2) m.add_lid();
+        panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false;
+        o.w = {1.0, 3.0}; o.beta = {M_PI/6.0};
+        if(cs == 0) {o.drift = 1; o.drift_method = 2;}
+        if(cs == 1) {o.depth = 4.0; o.symmetry = false;}
+        const hydro_db d0 = panel_solver(m, o).solve();
+        o.solver = 1; o.aca_leaf = 16;
+        const hydro_db d1 = panel_solver(m, o).solve();
+        e[cs] = dif(d1, d0, cs == 0);
+    }
+    check(e[0] < 1e-6 && e[1] < 1e-6 && e[2] < 1e-6,
+          fmt("panel solver iterative = dense LU (A, B, X, A_inf): hemisphere, half, with the drift %.1e; finite depth, no symmetry %.1e; "
+              "cylinder with a lid %.1e", e[0], e[1], e[2]));
+    // what the iterative solver does not do is refused; the keyword
+    {
+        const panel_mesh m = panel_mesh::sphere(1.0, 0.0, 8, 4);
+        panel_options o; o.verbose = false; o.w = {1.0}; o.beta = {0.0}; o.solver = 1; o.interaction = true;
+        bool r1 = false, r2 = false;
+        try {panel_solver s(m, o);} catch(const std::exception &) {r1 = true;}
+        o.interaction = false;
+        try {panel_solver s(m, o); seakeeping_options so; so.U = 1.0; so.w0 = {2.0}; s.seakeeping(so);} catch(const std::exception &) {r2 = true;}
+        hydro_db d[2];
+        for(int i = 0; i < 2; ++i)
+        {
+            coral_case c;
+            c.read_string(std::string("gravity 0 0 -9.81\nrho 1000\ntime dt 0.01 end 0.1\nbody buoy mass 2146.8 inertia 500 500 500 cog 0 0 0\n"
+                          "hydro bem panel sphere 1.0 24 8 bodies buoy frequencies 1.0 3.0 2 headings 0 90 ")
+                          + (i ? "solver iterative aca_leaf 16 " : "") + "save coral_panel_iter_test.db\n");
+            d[i].read("coral_panel_iter_test.db");
+            std::remove("coral_panel_iter_test.db");
+        }
+        const double ek = dif(d[1], d[0], false);
+        check(r1 && r2 && ek < 1e-6, fmt("solver iterative: refused with interaction and for seakeeping(); the hydro keyword's database within %.1e", ek));
+    }
+    // Dawson: the double-body flow and the free surface
+    {
+        const panel_mesh m = panel_mesh::wigley(1.0, 0.1, 0.0625, 30, 6);
+        resistance_options o; o.rho = 1000.0; o.michell = false; o.verbose = false; o.fs_per_wave = 16.0;
+        o.U = {0.3*std::sqrt(9.81)};
+        const resistance_result a = ship_resistance(m, o)[0];
+        o.solver = 1; o.aca_leaf = 16;
+        const resistance_result b = ship_resistance(m, o)[0];
+        const double ed = std::max({std::fabs(b.dawson_p/a.dawson_p - 1.0), std::fabs(b.dawson_wl/a.dawson_wl - 1.0), std::fabs(b.dawson_plin/a.dawson_plin - 1.0),
+                                    std::fabs(b.dawson_fzt/a.dawson_fzt - 1.0), std::fabs(b.dawson_my/a.dawson_my - 1.0),
+                                    std::fabs(b.sinkage/a.sinkage - 1.0), std::fabs(b.trim/a.trim - 1.0)});
+        // the keyword
+        double R[2] = {0.0, 0.0};
+        bool ok = true;
+        for(int i = 0; i < 2; ++i)
+        {
+            coral_case c;
+            try
+            {
+                c.read_string(std::string("rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\n"
+                              "resistance w panel wigley 1 0.1 0.0625 30 6 froude 0.3 method dawson fs_per_wave 16 ")
+                              + (i ? "solver iterative aca_leaf 16 " : "") + "save coral_dawson_iter_test.dat\n", ".");
+            }
+            catch(const std::exception &ex) {ok = false; std::cout<<ex.what()<<std::endl;}
+            std::ifstream f("coral_dawson_iter_test.dat");
+            std::string l;
+            while(std::getline(f, l))
+                if(!l.empty() && l[0] != '#')
+                {
+                    std::istringstream is(l);
+                    double v;
+                    for(int cc = 0; cc < 5 && (is >> v); ++cc) if(cc == 4) R[i] = v;
+                }
+            std::remove("coral_dawson_iter_test.dat");
+        }
+        check(ed < 1e-6 && ok && R[0] != 0.0 && std::fabs(R[1]/R[0] - 1.0) < 1e-5,        // the table has six digits
+              fmt("Dawson iterative = dense LU, Wigley Fr 0.3 (%.0f + %.0f panels): resistance, waterline term, vertical force, trim "
+                  "moment, sinkage, trim within %.1e; the keyword's table within %.1e", (double)a.n_hull, (double)a.n_fs, ed,
+                  R[0] != 0.0 ? std::fabs(R[1]/R[0] - 1.0) : 1.0));
+    }
+}
+
 int main()
 {
     test_special();
@@ -1595,6 +1695,7 @@ int main()
     test_seakeeping();
     test_rankine_seakeeping();
     test_rankine_iterative();
+    test_solver_iterative();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

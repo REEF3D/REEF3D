@@ -56,6 +56,10 @@ Architect: Hans Bihs
 //   with its freeboard; the hull is rotated about y through the origin and raised (panel_mesh::below_water), and the
 //   residual (Fz + rho g V - m g, My - rho g V x_B + m g x_G) with V, x_B, Aw, Sx, Ixx of the hull as it floats there is
 //   driven to zero by the same matrix (Newton with the hydrostatic stiffness; each step one Dawson solution).
+//   The linear systems (solver): 0 the dense LU of the hull and free-surface sources; 1 iterative: the velocity of the
+//   unit sources as hierarchical matrices (coral_panel_hmatrix.h; hull at hull once, free surface at hull and all
+//   sources at the free-surface points per speed), the upwind difference as a sparse factor, GMRES with the sparse LU
+//   of the near field as the preconditioner. The same results to the tolerances (aca_eps, gmres_tol).
 
 #ifndef CORAL_PANEL_RESISTANCE_H_
 #define CORAL_PANEL_RESISTANCE_H_
@@ -63,10 +67,13 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_mesh.h"
 #include<string>
 #include<complex>
+#include<memory>
 #include<vector>
 
 namespace coral
 {
+    class hmatrix;
+
     struct resistance_options
     {
         double rho = 1025.0;
@@ -92,6 +99,16 @@ namespace coral
         Vec3 cog = Vec3::Zero();
         int trim_iter = 20;                //   the most solutions per speed
         double trim_tol = 1.0e-5;          //   [L]: the change of the sinkage and of the trim's rise at L/2
+        // Dawson's linear systems (the double-body flow, the free surface): 0 dense LU (N^3 time, N^2 memory), 1 iterative:
+        // the influence as hierarchical matrices (ACA, coral_panel_hmatrix.h) and GMRES preconditioned by the sparse LU of
+        // the near field (the dense blocks), as the Rankine method's (coral_panel_rankine.h)
+        int solver = 0;
+        double aca_eps = 1.0e-8;           //   iterative: relative accuracy of the low-rank blocks
+        double aca_eta = 3.0;              //   admissibility of a block: max(diam) <= eta dist
+        int aca_leaf = 64;                 //   the largest cluster not split
+        double gmres_tol = 1.0e-10;        //   relative residual
+        int gmres_restart = 100;
+        int gmres_maxit = 3000;
         bool verbose = true;
     };
 
@@ -155,6 +172,7 @@ namespace coral
         std::vector<panel> hull;           // the half y > 0
         int nH = 0;
         Eigen::MatrixXd Hx, Hy, Hz;        // velocity at the hull centroids of the unit sources (-1/(4 pi) grad S, images)
+        std::shared_ptr<hmatrix> hh;       // the same as a hierarchical matrix (solver 1; components x, y, z)
         Eigen::VectorXd sdb;               // double-body sources per U = 1
         std::vector<int> wl_p;             // hull panels with a waterline edge, its midpoint and length
         std::vector<Vec3> wl_mid;
