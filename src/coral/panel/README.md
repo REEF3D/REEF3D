@@ -178,7 +178,7 @@ wave-cut analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
-  rankine: [neumann_kelvin] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -250,6 +250,35 @@ second-derivative terms that are left out do not balance at the bulb's stagnatio
 motions are better with the double-body flow (Wigley III heave at Fn 0.3 and 0.4: the uniform stream 25 - 45 % high at
 the peaks), so for a full hull with a bulb and a stern counter: motions with the double-body flow, the added resistance
 with the uniform stream.
+
+**The double-body flow faded to the uniform stream at the ends (`uniform_fade <x0> <x1>`, may repeat).** The steady flow
+becomes W = -U e_x + s(x) (W_db + U e_x), s a smooth step from 0 at x0 to 1 at x1 (x0 < x1 fades toward the stern,
+x0 > x1 toward the bow; several steps multiply), the same W in the m-terms (s m_db; the gradient of s left out), the
+hull pressure, the free-surface condition and the near field. An empirical regularisation, not a consistent base flow:
+W is neither tangent to the hull nor irrotational where 0 < s < 1. Unit test (Wigley III, Fn 0.3): steps beyond both
+ends give the double body and a step ahead of the bow the uniform stream, both to round-off; over the stern quarter
+A, B, X, xi and the near field lie between the two.
+KCS, Fn 0.26, 220 x 24, width 1 L (fnpf-coral validation/13_kcs, "part 4"), the uniform stream aft of -3.4 m and ahead of
+3.4 m, the double body between -2.8 and 2.8 m (L 7.28 m; `uniform_fade -3.4 -2.8 uniform_fade 3.4 2.8`), against the
+experiment at lambda/L 1.15 / 1.33 / 1.5 / 2.0 (mean of 8 and 12 panels per wave):
+
+| | heave | pitch | sigma_aw (near field) |
+|---|---|---|---|
+| experiment | 0.950 / 1.107 / 1.00 / 0.94 | 0.693 / 0.971 / 1.05 / 1.05 | 11.05 / 8.62 / 5.70 / 1.90 |
+| double body | 1.064 / 1.329 / 1.244 / 1.054 | 0.808 / 1.161 / 1.344 / 1.367 | -105 / -154 / -184 / -142 |
+| uniform stream | 1.207 / 1.398 / 1.228 / 1.015 | 0.783 / 1.100 / 1.174 / 1.104 | 9.3 / 7.8 / 4.5 / 1.6 |
+| faded at both ends | 1.015 / 1.174 / 1.106 / 1.004 | 0.701 / 0.933 / 1.016 / 1.016 | 10.3 / 8.8 / 6.2 / 2.3 |
+
+So one run gives motions and added resistance: heave +6 .. +11 % (double body +12 .. +24, uniform +8 .. +27), pitch
+-4 .. +1 % (+17 .. +30, +5 .. +13), sigma -7 .. +22 % (the uniform stream -10 .. -19 %). Over 8 - 24 panels per wave the
+pitch varies by +-3.4 % at lambda/L 1.2 and +-1.1 % at 1.5 (double body +-4.5, +-7.1; uniform +-1.6, +-0.5), sigma by
++-6 and +-12 %. The 160 x 20 hull: heave and pitch within 2 %, sigma 7 - 10 % lower. The steps 0.2 m further in or out:
+heave +-3 %, pitch +-2 - 5 %, sigma +-10 %. One end alone does not do it: faded at the stern only, the pitch is right
+(1.04 at lambda/L 1.5) and the near field turns positive but stays at half (5.8 at 1.2, 0.3 at 1.5) and the pitch
+varies by +-8 %; faded at the bow only, the near field stays at -122 and the pitch at the double body's. So the negative
+near field of the double body comes from the stern counter, not from the bulb as written above; the bulb and stem
+account for the heave and the rest of the scatter. Checked on KCS at Fn 0.26 only; Wigley III (where the double body
+alone is good) and other speeds not yet.
 
 The linear system of the Rankine method (`solver`): `dense` (default) assembles the complex N x N matrix of the hull and
 free-surface sources and solves it by LU (N^3 work, 16 N^2 bytes); `iterative` keeps the real influence of the sources

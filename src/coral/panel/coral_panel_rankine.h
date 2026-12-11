@@ -92,6 +92,12 @@ namespace coral
         double fs_dx_max = 0.03;           // [L]
         double fs_growth = 1.05;           // lateral growth of the panels
         bool double_body = true;           // false: the uniform stream (Neumann-Kelvin) in the m-terms and the free surface
+        // the double-body flow faded to the uniform stream along x: W = -U e_x + s(x) (W_db + U e_x); per entry (x0, x1) of
+        // fade a smooth step from 0 at x0 to 1 at x1 (x0 < x1 fades toward the stern, x0 > x1 toward the bow), s their
+        // product; the same W in the m-terms (s m_db, the gradient of s left out), the hull pressure and the free-surface
+        // condition. For hulls where the double-body flow at an end spoils the result (KCS's stern counter,
+        // validation/13_kcs)
+        std::vector<std::pair<double, double>> fade;
         bool m_surface = true;             // the m-terms' dW/dn from surface derivatives (false: the one-sided difference off the hull)
         int radiation = 0;                 // 0 auto (upwind for tau > damping_tau, else damping zones), 1 upwind, 2 damping zones
         double damping_tau = 0.25;         // auto: damping zones up to this tau (>= 1/4; the upwind A and B jump near tau = 1/4 and
@@ -173,6 +179,9 @@ namespace coral
         template<class V> std::vector<Eigen::Matrix<typename V::Scalar, 3, 1>> hull_gradient(const V &f, const V &f1,
                                                                                              const V &f2, int p, bool smooth = false) const;
         Vec3 db_velocity(const Vec3 &x, int self) const;
+        double db_share(double x) const;   // s(x) of fade (1 without)
+        // the steady flow per U = 1 at x from the double-body velocity v there
+        Vec3 base_flow(const Vec3 &v, double x) const {return Vec3(-1.0, 0.0, 0.0) + db_share(x)*(v + Vec3(1.0, 0.0, 0.0));}
         // generalised normals and the m-terms (double-body or uniform stream) at the half hull's centroids, speed U
         void hull_modes(double U, std::vector<Eigen::Matrix<double, 6, 1>> &nj, std::vector<Eigen::Matrix<double, 6, 1>> &mj) const;
     };

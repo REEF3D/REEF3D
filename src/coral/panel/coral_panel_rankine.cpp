@@ -251,6 +251,17 @@ Vec3 rankine_seakeeping::db_velocity(const Vec3 &x, int self) const
     return v;
 }
 
+double rankine_seakeeping::db_share(double x) const
+{
+    double s = 1.0;
+    for(const auto &f : o.fade)
+    {
+        const double t = std::min(1.0, std::max(0.0, (x - f.first)/(f.second - f.first)));
+        s *= t*t*(3.0 - 2.0*t);
+    }
+    return s;
+}
+
 void rankine_seakeeping::hull_modes(double U, std::vector<Eigen::Matrix<double, 6, 1>> &nj,
                                     std::vector<Eigen::Matrix<double, 6, 1>> &mj) const
 {
@@ -276,7 +287,7 @@ void rankine_seakeeping::hull_modes(double U, std::vector<Eigen::Matrix<double, 
         Vec3 W0(-U, 0.0, 0.0), dW = Vec3::Zero();
         if(o.double_body)
         {
-            W0 = U*db_v[i];
+            W0 = U*base_flow(db_v[i], h.c(0));
             if(o.m_surface && nb[i].size() >= 3)
             {
                 Vec3 dv[2], dn[2];
@@ -293,6 +304,7 @@ void rankine_seakeeping::hull_modes(double U, std::vector<Eigen::Matrix<double, 
                 const double hh = 0.25*h.size;
                 dW = U*(-3.0*db_v[i] + 4.0*db_v1[i] - db_v2[i])/(2.0*hh);
             }
+            dW *= db_share(h.c(0));
         }
         mj[i].head<3>() = -dW;
         mj[i].tail<3>() = -h.n.cross(W0) - (h.c - o.ref).cross(dW);
@@ -336,7 +348,7 @@ rankine_seakeeping::infinite_limit rankine_seakeeping::infinite_frequency(double
             wg.resize(nH, 2*nr);
             for(int i = 0; i < nH; ++i)
             {
-                const Vec3 &n = hull[i].n, W = o.double_body ? Vec3(U*db_v[i]) : Vec3(-U, 0.0, 0.0);
+                const Vec3 &n = hull[i].n, W = o.double_body ? Vec3(U*base_flow(db_v[i], hull[i].c(0))) : Vec3(-U, 0.0, 0.0);
                 for(int c = 0; c < 2*nr; ++c)
                 {
                     const double vn = n(0)*gx(i, c) + n(1)*gy(i, c) + n(2)*gz(i, c);
@@ -582,7 +594,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     std::vector<double> Pl(nF);
     for(int k = 0; k < nF; ++k)
     {
-        Vec3 v = o.double_body ? Vec3(U*db_velocity(fs[k].c, -1)) : Vec3(-U, 0.0, 0.0);
+        Vec3 v = o.double_body ? Vec3(U*base_flow(db_velocity(fs[k].c, -1), fs[k].c(0))) : Vec3(-U, 0.0, 0.0);
         v(2) = 0.0;
         Wf[k] = v;
         Pl[k] = v.norm();
@@ -708,7 +720,11 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     const bool near = o.near_field, direct = o.direct_pressure;
     std::vector<Vec3> Wh(nH, Vec3(-U, 0.0, 0.0)), Wh1 = Wh, Wh2 = Wh;
     if((near || direct) && o.double_body)
-        for(int i = 0; i < nH; ++i) {Wh[i] = U*db_v[i]; Wh1[i] = U*db_v1[i]; Wh2[i] = U*db_v2[i];}
+        for(int i = 0; i < nH; ++i)
+        {
+            const double x = hull[i].c(0);
+            Wh[i] = U*base_flow(db_v[i], x); Wh1[i] = U*base_flow(db_v1[i], x); Wh2[i] = U*base_flow(db_v2[i], x);
+        }
     // per frequency and parity: phi, W . grad phi, grad phi and grad p1 at the hull centroids per column
     struct ndata {std::vector<int> col; Eigen::MatrixXcd phi, q, v[3], gp[3];};
     std::vector<std::vector<ndata>> nd(so.w0.size());

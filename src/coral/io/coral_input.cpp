@@ -2632,6 +2632,13 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.fs_dx_max = it.get("fs_dx_max", rk.fs_dx_max);
                 rk.fs_growth = it.get("fs_growth", rk.fs_growth);
                 rk.double_body = !it.has("neumann_kelvin");
+                // the double-body flow faded to the uniform stream from x1 to x0 (e.g. over the stern counter); may repeat
+                for(int i=it.find("uniform_fade"); i>=0; i=it.find("uniform_fade", i+1))
+                {
+                    const double fx0 = it.num(i+1), fx1 = it.num(i+2);
+                    if(fx0 == fx1) it.fail("uniform_fade <x0> <x1>: two different x (uniform stream at x0, double body at x1)");
+                    rk.fade.push_back({fx0, fx1});
+                }
                 rk.wl_min_nh = it.get("wl_min_nh", rk.wl_min_nh);
                 // the added resistance in the database: far (Maruo), near (pressure integration) or uniform (the near field
                 // with the uniform stream: for a run about the double-body flow a second solve at the same frequencies;

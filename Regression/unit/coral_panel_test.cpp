@@ -1664,6 +1664,78 @@ static void test_solver_iterative()
     }
 }
 
+// uniform_fade of the Rankine method: the double-body flow faded to the uniform stream along x. With the step behind the
+// stern it is the double body, ahead of the bow the uniform stream (neumann_kelvin), to round-off; across the stern
+// quarter something between; the keyword
+static void test_rankine_fade()
+{
+    const double L = 3.0, g = 9.81, rho = 999.1;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false; ro.solver = 1;
+    seakeeping_options so;
+    so.U = 0.3*std::sqrt(g*L);
+    so.cog = Vec3(0.0, 0.0, -0.0175);
+    so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+    so.free = {2, 4};
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    auto run = [&](int kind)
+    {
+        rankine_options r = ro;
+        if(kind == 1) r.double_body = false;
+        if(kind == 2) r.fade = {{-3.0*L, -2.0*L}, {3.0*L, 2.0*L}};            // the steps beyond both ends: s = 1
+        if(kind == 3) r.fade = {{2.0*L, 3.0*L}};        // ahead of the bow: s = 0
+        if(kind == 4) r.fade = {{-0.5*L, -0.25*L}};     // the stern quarter
+        return rankine_seakeeping(pm, r).solve(so)[0];
+    };
+    const seakeeping_result db = run(0), nk = run(1), f1 = run(2), f0 = run(3), fq = run(4);
+    auto dif = [](const seakeeping_result &a, const seakeeping_result &b)
+    {
+        return std::max({(a.A - b.A).norm()/b.A.norm(), (a.B - b.B).norm()/b.B.norm(), (a.X - b.X).norm()/b.X.norm(),
+                         (a.xi - b.xi).norm()/b.xi.norm(), std::fabs(a.raw_near - b.raw_near)/std::fabs(b.raw_near)});
+    };
+    const double e1 = dif(f1, db), e0 = dif(f0, nk), dq = dif(fq, db), dn = dif(fq, nk), dd = dif(nk, db);
+    char msg[320];
+    std::snprintf(msg, sizeof(msg), "Rankine uniform_fade (A, B, X, xi, near-field R_aw): behind the stern = double body %.1e, ahead of "
+                  "the bow = uniform stream %.1e; over the stern quarter %.3f from the double body, %.3f from the uniform stream "
+                  "(these two %.3f apart)", e1, e0, dq, dn, dd);
+    check(e1 < 1e-12 && e0 < 1e-9 && dq > 1e-4 && dq < dd && dn < dd, msg);
+    // the keyword
+    {
+        double t[2] = {0.0, 0.0};
+        bool ok = true;
+        for(int i = 0; i < 2; ++i)
+        {
+            coral_case c;
+            try
+            {
+                c.read_string(std::string("rho 999.1\ngravity 0 0 -9.81\ntime dt 1 end 0\n"
+                              "seakeeping w panel wigley 3 0.3 0.1875 30 6 froude 0.3 heading 180 wavelengths 1.5 1.5 1 "
+                              "cog 0 0 -0.0175 gyration 0.3 0.75 0.75 free 3 5 method rankine fs_per_wave 8 solver iterative ") + (i ? "uniform_fade -1.5 -0.75 " : "")
+                              + "save coral_rankine_fade_test.dat\n", ".");
+            }
+            catch(const std::exception &ex) {ok = false; std::cout<<ex.what()<<std::endl;}
+            std::ifstream f("coral_rankine_fade_test.dat");
+            std::string l;
+            while(std::getline(f, l))
+                if(!l.empty() && l[0] != '#')
+                {
+                    std::istringstream is(l);
+                    double v;
+                    for(int cc = 0; cc < 9 && (is >> v); ++cc) if(cc == 8) t[i] = v;
+                }
+            std::remove("coral_rankine_fade_test.dat");
+        }
+        bool bad = false;
+        try {coral_case c; c.read_string("rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\nseakeeping w panel wigley 3 0.3 0.1875 30 6 froude 0.3 "
+                                         "wavelengths 1.5 1.5 1 method rankine uniform_fade 1 1 save coral_rankine_fade_test.dat\n", ".");}
+        catch(const std::exception &) {bad = true;}
+        check(ok && bad && t[0] > 0.0 && t[1] > 0.0 && std::fabs(t[1]/t[0] - 1.0) > 1e-4,
+              fmt("uniform_fade keyword: the pitch changes (%.4f against %.4f rad/m), equal x refused", t[1], t[0]));
+    }
+}
+
 int main()
 {
     test_special();
@@ -1696,6 +1768,7 @@ int main()
     test_rankine_seakeeping();
     test_rankine_iterative();
     test_solver_iterative();
+    test_rankine_fade();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
