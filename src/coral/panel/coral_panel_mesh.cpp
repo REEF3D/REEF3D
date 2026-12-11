@@ -386,6 +386,47 @@ panel_mesh panel_mesh::wigley(double L, double B, double T, int nx, int nz, doub
     return s;
 }
 
+panel_mesh panel_mesh::below_water(double rise, double pitch) const
+{
+    panel_mesh m;
+    double ext = 0.0;
+    for(const panel &q : p) for(int i=0; i<q.nv; ++i) ext = std::max(ext, q.v[i].norm());
+    const double snap = 2.0e-5*ext, cs = std::cos(pitch), sn = std::sin(pitch);
+    for(const panel &q : p)
+    {
+        Vec3 v[4];
+        bool wet = false, dry = false;
+        for(int i=0; i<q.nv; ++i)
+        {
+            const Vec3 &x = q.v[i];
+            v[i] = Vec3(x(0)*cs + x(2)*sn, x(1), -x(0)*sn + x(2)*cs + rise);
+            if(std::fabs(v[i](2)) < snap) v[i](2) = 0.0;
+            if(v[i](2) < 0.0) wet = true;
+            if(v[i](2) > 0.0) dry = true;
+        }
+        if(!wet) continue;                // above the water or in the waterplane
+        std::vector<Vec3> out;
+        for(int i=0; i<q.nv; ++i)
+        {
+            const Vec3 &a = v[i], &b = v[(i+1)%q.nv];
+            if(a(2) <= 0.0) out.push_back(a);
+            if((a(2) < 0.0 && b(2) > 0.0) || (a(2) > 0.0 && b(2) < 0.0))
+            {
+                Vec3 x = a + a(2)/(a(2) - b(2))*(b - a);
+                x(2) = 0.0;
+                out.push_back(x);
+            }
+        }
+        if(!dry || out.size() <= 4) m.add(out, q.body, q.lid);
+        else
+        {
+            m.add({out[0], out[1], out[2], out[3]}, q.body, q.lid);
+            for(size_t i=3; i+1<out.size(); ++i) m.add({out[0], out[i], out[i+1]}, q.body, q.lid);
+        }
+    }
+    return m;
+}
+
 panel_hydrostatics panel_mesh::hydrostatics(int body) const
 {
     // the wetted surface closed by the waterplane z = 0: int over the waterplane of f(x, y) = -int_S f n_z dS, volume

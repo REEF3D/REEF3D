@@ -495,10 +495,24 @@ void dawson_solver::solve(double U, resistance_result &r)
 
 std::vector<resistance_result> ship_resistance(const panel_mesh &m, const resistance_options &o)
 {
-    const hull_waterline w = waterline(m);
+    // running_trim: m with its freeboard; at rest the part below z = 0
+    const bool run = o.running_trim && o.dawson;
+    if(run)
+    {
+        double zmax = -1e300;
+        for(const panel &q : m.p) for(int k=0; k<q.nv; ++k) zmax = std::max(zmax, q.v[k](2));
+        if(!(zmax > 1.0e-6*extent(m)))
+            throw std::runtime_error("resistance: running_trim needs the hull above the still water level too (its freeboard)");
+    }
+    const panel_mesh rest = run ? m.below_water() : panel_mesh();
+    const panel_mesh &m0 = run ? rest : m;
+    const hull_waterline w = waterline(m0);
     const double L = o.L > 0.0 ? o.L : w.xb - w.xs;
     std::unique_ptr<dawson_solver> ds;
-    if(o.dawson) ds = std::make_unique<dawson_solver>(m, o);
+    if(o.dawson && !run) ds = std::make_unique<dawson_solver>(m0, o);
+    const panel_hydrostatics h0 = run ? m0.hydrostatics(0) : panel_hydrostatics();
+    const double W = o.g*(o.mass > 0.0 ? o.mass : o.rho*h0.volume);
+    const double xg = o.has_cog ? o.cog(0) : h0.cob(0), zg = o.has_cog ? o.cog(2) : 0.0;
     std::vector<resistance_result> res;
     for(size_t i=0; i<o.U.size(); ++i)
     {
@@ -507,19 +521,68 @@ std::vector<resistance_result> ship_resistance(const panel_mesh &m, const resist
         r.L = L;
         r.S = w.S;
         r.Fr = r.U/std::sqrt(o.g*L);
-        if(o.michell) r.michell = michell_resistance(m, r.U, o);
-        if(ds)
+        if(o.michell) r.michell = michell_resistance(m0, r.U, o);
+        if(run)
+        {
+            // s the rise of the origin, th the rotation about y (bow down): one Dawson solution per position
+            double s = 0.0, th = 0.0;
+            for(int it=0; it<std::max(o.trim_iter, 1); ++it)
+            {
+                panel_mesh cur = m.below_water(s, th);
+                {
+                    // what the cut leaves of a panel in the centre plane (a stem, a skeg edge) carries no force
+                    const double e = 1.0e-6*std::max(extent(cur), 1.0e-12);
+                    cur.p.erase(std::remove_if(cur.p.begin(), cur.p.end(), [&](const panel &q)
+                                {return !q.lid && std::fabs(q.c(1)) <= std::max(1.0e-9*q.size, e);}), cur.p.end());
+                }
+                ds = std::make_unique<dawson_solver>(cur, o);
+                ds->solve(r.U, r);
+                const panel_hydrostatics h = cur.hydrostatics(0);
+                const double B = o.rho*o.g*h.volume, det = h.awp*h.sxx - h.sx*h.sx;
+                if(!(det > 0.0)) throw std::runtime_error("resistance: running_trim, the hull has no waterplane");
+                r.res_fz = r.dawson_fzt + B - W;
+                r.res_my = r.dawson_my - B*h.cob(0) + W*(xg*std::cos(th) + zg*std::sin(th));
+                const double dsk = (h.sxx*r.res_fz + h.sx*r.res_my)/(o.rho*o.g*det);
+                const double dth = (h.sx*r.res_fz + h.awp*r.res_my)/(o.rho*o.g*det);
+                r.iterations = it + 1;
+                r.S_run = 0.0;
+                for(const panel &q : cur.p) if(!q.lid) r.S_run += q.area;
+                if(it == 0)
+                {
+                    r.sinkage_fixed = dsk;
+                    r.trim_fixed = -dth*180.0/M_PI;
+                    r.dawson_p_fixed = r.dawson_p;
+                    r.dawson_wl_fixed = r.dawson_wl;
+                }
+                if(o.verbose)
+                    std::printf("resistance: running trim, step %d: sinkage %.5g m, trim %.5g deg, Cw %.4e, left %.3g N, %.3g N m\n",
+                                it + 1, s, -th*180.0/M_PI, r.cw(r.dawson_p, o.rho), r.res_fz, r.res_my);
+                r.converged = std::fabs(dsk) < o.trim_tol*L && std::fabs(dth)*0.5*L < o.trim_tol*L;
+                if(r.converged) break;
+                if(it + 1 < std::max(o.trim_iter, 1)) {s += dsk; th += dth;}
+            }
+            r.sinkage = s;
+            r.trim = -th*180.0/M_PI;
+            if(!r.converged && o.verbose)
+                std::printf("resistance: WARNING: running trim not converged in %d solutions at Fr %.3f\n", r.iterations, r.Fr);
+        }
+        else if(ds)
         {
             ds->solve(r.U, r);
-            if(!o.fs_out.empty())
-            {
-                char b[16];
-                std::snprintf(b, sizeof(b), "_%02d.dat", (int)i);
-                std::ofstream out(o.fs_out + b);
-                out<<"# Dawson free surface (half, y >= 0), U = "<<r.U<<" m/s, Fr = "<<r.Fr<<"\n# x y zeta [m]\n";
-                for(size_t k=0; k<ds->fs_c.size(); ++k)
-                    out<<ds->fs_c[k](0)<<" "<<ds->fs_c[k](1)<<" "<<ds->fs_zeta[k]<<"\n";
-            }
+            r.sinkage_fixed = r.sinkage;
+            r.trim_fixed = r.trim;
+            r.dawson_p_fixed = r.dawson_p;
+            r.dawson_wl_fixed = r.dawson_wl;
+            r.S_run = r.S;
+        }
+        if(ds && !o.fs_out.empty())
+        {
+            char b[16];
+            std::snprintf(b, sizeof(b), "_%02d.dat", (int)i);
+            std::ofstream out(o.fs_out + b);
+            out<<"# Dawson free surface (half, y >= 0), U = "<<r.U<<" m/s, Fr = "<<r.Fr<<"\n# x y zeta [m]\n";
+            for(size_t k=0; k<ds->fs_c.size(); ++k)
+                out<<ds->fs_c[k](0)<<" "<<ds->fs_c[k](1)<<" "<<ds->fs_zeta[k]<<"\n";
         }
         if(o.verbose)
             std::printf("resistance: Fr %.3f  Cw Michell %.4e  Dawson %.4e (+ waterline term %.4e)\n", r.Fr,
@@ -541,13 +604,18 @@ void write_resistance(const std::string &file, const std::vector<resistance_resu
          "subtracted), Cw_Dawson, R_waterline [N] (rho g/2 oint zeta^2 n_x dl, not in R_Dawson), Cw_waterline, "
          "R_Dawson linearised pressure [N], R_double_body [N] (numerical), Fz_wave [N], Fz [N] (the whole dynamic pressure, > 0 up), "
          "My [N m] (about y through the origin, > 0 bow down), sinkage [m] (< 0 sinks), trim [deg] (> 0 bow up): linear "
-         "hydrostatics at the fixed position\n";
+         "hydrostatics at the fixed position, or (running_trim) those of the balance with columns 5 - 13 at that position; "
+         "solutions of the running trim (0: fixed position), converged (1 / 0), sinkage [m] and trim [deg] estimated at the "
+         "fixed position, R_Dawson [N] and R_waterline [N] at the fixed position, wetted surface at the running position [m^2]\n";
     for(const resistance_result &q : r)
     {
         char b[512];
-        std::snprintf(b, sizeof(b), "%.6g %.6g %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e\n", q.U, q.Fr, q.michell,
+        std::snprintf(b, sizeof(b), "%.6g %.6g %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %d %d %.8e %.8e %.8e %.8e %.8e\n",
+                      q.U, q.Fr, q.michell,
                       q.cw(q.michell, o.rho), q.dawson_p, q.cw(q.dawson_p, o.rho), q.dawson_wl, q.cw(q.dawson_wl, o.rho),
-                      q.dawson_plin, q.dawson_db, q.dawson_fz, q.dawson_fzt, q.dawson_my, q.sinkage, q.trim);
+                      q.dawson_plin, q.dawson_db, q.dawson_fz, q.dawson_fzt, q.dawson_my, q.sinkage, q.trim,
+                      o.running_trim ? q.iterations : 0, q.converged ? 1 : 0, q.sinkage_fixed, q.trim_fixed, q.dawson_p_fixed,
+                      q.dawson_wl_fixed, q.S_run);
         out<<b;
     }
 }

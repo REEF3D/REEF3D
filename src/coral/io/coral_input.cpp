@@ -2469,8 +2469,18 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             std::vector<double> v;
             for(int i=iu+1; isnum(i); ++i) v.push_back(it.num(i));
             if(v.empty()) it.fail("no value after 'froude' / 'speeds'");
+            // running_trim [iterations <n>] [tolerance <x>] with mass and cog as of seakeeping: the hull with its freeboard
+            if(k=="resistance" && it.has("running_trim"))
+            {
+                ro.running_trim = true;
+                ro.trim_iter = (int)it.get("iterations", (double)ro.trim_iter);
+                ro.trim_tol = it.get("tolerance", ro.trim_tol);
+                ro.mass = it.get("mass", 0.0);
+                if(it.has("cog")) {ro.has_cog = true; ro.cog = it.vec(it.find("cog")+1);}
+                if(ro.trim_iter < 1 || !(ro.trim_tol > 0.0)) it.fail("running_trim: iterations >= 1, tolerance > 0");
+            }
             hull_waterline hw;
-            try {hw = waterline(pm);}
+            try {hw = waterline(ro.running_trim ? pm.below_water() : pm);}
             catch(const std::exception &e) {it.fail(e.what());}
             const double L = ro.L > 0.0 ? ro.L : hw.xb - hw.xs;
             for(double x : v)

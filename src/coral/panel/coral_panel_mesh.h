@@ -90,6 +90,12 @@ namespace coral
         // the parabolic hull of the ITTC cooperative tests; 0.2: the Delft models of Journee 1992)
         static panel_mesh wigley(double L, double B, double T, int nx, int nz, double a2=0.0);
 
+        // the mesh of a hull given with its freeboard at another floating position: rotated about the y axis through the
+        // origin by pitch [rad] (> 0: the +x end down) and raised by rise [m], the part below z = 0 kept (panels cut at
+        // the still water level, a pentagon as a quadrilateral and a triangle). Vertices closer to z = 0 than 2e-5 of
+        // the mesh's extent are put on it (no slivers thinner than that)
+        panel_mesh below_water(double rise=0.0, double pitch=0.0) const;
+
         int size() const {return (int)p.size();}
         int nbody() const;
         panel_hydrostatics hydrostatics(int body) const;   // body panels only (lids left out)

@@ -19,7 +19,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
-// REEF3D::CORAL panel solver: the steady wave resistance of a ship in calm water (deep water, fixed sinkage and trim).
+// REEF3D::CORAL panel solver: the steady wave resistance of a ship in calm water (deep water; sinkage and trim fixed, or
+// those of the running position: running_trim).
 //
 // The ship advances at U along +x (bow at the largest x); in the ship's frame the flow is -U e_x. The hull mesh is the
 // wetted surface below z = 0 (panel_mesh, normals into the fluid), symmetric about y = 0. k0 = g/U^2, Fr = U/(g L)^(1/2).
@@ -49,6 +50,12 @@ Architect: Hans Bihs
 //   2 pi U^2/(g fs_per_wave) and fs_dx_max L; y from the waterline (y_w(x) of the mesh, 0 outside the hull) to
 //   fs_width L, the spacing growing by fs_growth from dx at the hull. Slender hulls whose waterline closes at bow and
 //   stern (no transom).
+//   Sinkage and trim: the vertical force Fz and the moment My (about y through the origin, > 0 bow down) of the dynamic
+//   pressure against the waterplane, rho g [Aw, -Sx; -Sx, Ixx] (s, theta) = (Fz, My) (s the rise, theta bow down). At the
+//   fixed position that is an estimate (the hull's own change of the flow left out). running_trim: the mesh holds the hull
+//   with its freeboard; the hull is rotated about y through the origin and raised (panel_mesh::below_water), and the
+//   residual (Fz + rho g V - m g, My - rho g V x_B + m g x_G) with V, x_B, Aw, Sx, Ixx of the hull as it floats there is
+//   driven to zero by the same matrix (Newton with the hydrostatic stiffness; each step one Dawson solution).
 
 #ifndef CORAL_PANEL_RESISTANCE_H_
 #define CORAL_PANEL_RESISTANCE_H_
@@ -76,6 +83,15 @@ namespace coral
         double fs_dx_max = 0.025;          //   [L]
         double fs_growth = 1.02;           //   growth of the spacing in y
         std::string fs_out;                //   non-empty: the elevation (x y zeta) per speed to <fs_out>_<i>.dat
+        bool running_trim = false;         // Dawson at the running position: the mesh is the hull with its freeboard (at rest
+                                           //   at the position given); per speed the hull is moved to the sinkage and trim
+                                           //   where weight, buoyancy (of that position) and the dynamic force and moment
+                                           //   balance, and solved again, until both change by less than trim_tol
+        double mass = 0.0;                 //   [kg] (<= 0: rho V of the position given)
+        bool has_cog = false;              //   the centre of gravity (x, z; without: above the centre of buoyancy, at z = 0)
+        Vec3 cog = Vec3::Zero();
+        int trim_iter = 20;                //   the most solutions per speed
+        double trim_tol = 1.0e-5;          //   [L]: the change of the sinkage and of the trim's rise at L/2
         bool verbose = true;
     };
 
@@ -93,6 +109,15 @@ namespace coral
         double dawson_my = 0.0;            //   its moment about the y axis through the origin (> 0 bow down) [N m]
         double sinkage = 0.0;              //   from them and the waterplane (linear hydrostatics): the rise of the origin
         double trim = 0.0;                 //   [m] (< 0: the hull sinks) and the trim [deg] (> 0 bow up)
+        // running_trim: sinkage and trim above are those of the balance, the Dawson fields those at that position, and
+        int iterations = 0;                //   the solutions it took (0: fixed position), converged or not
+        bool converged = false;
+        double sinkage_fixed = 0.0;        //   the estimate, the resistance and the waterline term at the position given (the
+        double trim_fixed = 0.0;           //   first solution)
+        double dawson_p_fixed = 0.0;
+        double dawson_wl_fixed = 0.0;
+        double S_run = 0.0;                //   the wetted surface at the running position (cw is per S, at rest)
+        double res_fz = 0.0, res_my = 0.0; //   what is left of the balance [N, N m]
         int n_hull = 0, n_fs = 0;          //   panels (half the hull, half the free surface)
         double cw(double R, double rho) const {return R/(0.5*rho*U*U*S);}
     };

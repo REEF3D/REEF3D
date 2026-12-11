@@ -14,7 +14,7 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 | `coral_panel_second` | the second-order potential's part of the difference-frequency QTF (indirect method): radiation potentials at the difference frequencies, the second-order incident potential, the body condition of moving bodies, the free-surface integral (window-summed) |
 | `coral_panel_forward` | `panel_solver::seakeeping`: a ship advancing in regular waves, radiation and diffraction at the encounter frequency with the m-terms of the uniform stream, motions, Maruo's added resistance with the forward-speed Kochin function |
 | `coral_panel_rankine` | `rankine_seakeeping`: a ship advancing in regular waves by a Rankine panel method (hull and free-surface sources, double-body or uniform-stream linearisation, Dawson's grid and upwind difference), motions, Maruo's added resistance with the Kochin function by Green's identity, the near-field added resistance by pressure integration |
-| `coral_panel_resistance` | the steady wave resistance of a ship in calm deep water at a fixed position; Dawson's solution also gives the dynamic vertical force and trim moment and from them the sinkage and trim by linear hydrostatics (KCS, Fn 0.227 - 0.282: sinkage within 7 %, trim within 15 % of the measured, validation/13_kcs): Michell's thin-ship integral on the panel mesh (each panel integrated exactly) and Dawson's method (double-body flow, Rankine sources on the hull, its images and the still water plane, the free-surface condition linearised about the double-body flow with an upwind 4-point difference along the grid lines); pressure integral, waterline term, elevation |
+| `coral_panel_resistance` | the steady wave resistance of a ship in calm deep water at a fixed position or at its running sinkage and trim (`running_trim`: the hull moved and cut at the water level, solved again until weight, buoyancy and the dynamic force balance); Dawson's solution also gives the dynamic vertical force and trim moment and from them the sinkage and trim by linear hydrostatics (KCS, Fn 0.227 - 0.282: sinkage within 7 %, trim within 15 % of the measured, validation/13_kcs): Michell's thin-ship integral on the panel mesh (each panel integrated exactly) and Dawson's method (double-body flow, Rankine sources on the hull, its images and the still water plane, the free-surface condition linearised about the double-body flow with an upwind 4-point difference along the grid lines); pressure integral, waterline term, elevation |
 | `coral_panel_solver` | the influence matrices, radiation and diffraction at each frequency (OpenMP), A_inf, the buoyancy part of the restoring matrix, the volume and centre of buoyancy; infinite and finite depth; mean drift forces and moments (far field by momentum in surge and sway, control surface in surge, sway and yaw, near field by pressure in all six modes), the body fixed or free; the difference-frequency QTF; the symmetry about y = 0 |
 
 ## Use
@@ -96,6 +96,7 @@ Aranha's formula from D(w, beta).
 resistance <name> panel <mesh | wigley <L> <B> <T> <nx> <nz> | box ... | sphere <R> <n> <m>> [scale <s>] [rotz <deg>] [at <x y z>]
            (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both>] [lambda_max <l>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>]
+           [running_trim [iterations <n>] [tolerance <t>] [mass <m>] [cog <x y z>]]
            [free_surface <prefix>] [save <file>] [vtk <file>]
 ```
 
@@ -116,8 +117,32 @@ difference makes the waves about 5 - 9 % short and damps them downstream; Cw at 
 32 panels per wave (ahead 0.5 -> 1.0 L: 2 %; width, length behind: 1 %). The cost is a dense LU of the hull and
 free-surface panels (half): Fr 0.3, 1280 + 2900 panels, 1.5 s; Fr 0.2, 1280 + 12100 panels, 35 s (no OpenMP).
 
-Not yet: free sinkage and trim, transom sterns (the free-surface grid assumes a waterline closing at bow and stern),
-finite depth, the wave-cut analysis.
+**Sinkage and trim.** At the fixed position Dawson's vertical force Fz and trim moment My against the waterplane,
+rho g [Aw, -Sx; -Sx, Ixx] (s, theta) = (Fz, My), give an estimate (columns 14, 15). With `running_trim` the mesh is the
+hull *with its freeboard* (panels above z = 0, at rest at the position given); per speed the hull is rotated about y
+through the origin, raised and cut at z = 0 (`panel_mesh::below_water`: vertices within 2e-5 of the extent put on
+z = 0, a cut pentagon as a quadrilateral and a triangle, what is left in the centre plane dropped) and Dawson is solved
+again, until the residual (Fz + rho g V - m g, My - rho g V x_B + m g x_G), with V, x_B and the waterplane of the hull as
+it floats there, moves sinkage and trim by less than `tolerance` (1e-5 L; at most `iterations`, 20). `mass` (default
+rho V at rest) and `cog` (default above the centre of buoyancy) as in `seakeeping`. Columns 5 - 15 are then at the
+running position, 16 - 22: the solutions taken, converged, the fixed-position estimate of sinkage and trim, R and the
+waterline term at the fixed position, the wetted surface at the running position (Cw stays per S at rest).
+- Wigley with wall sides above the water (unit test; 40 x 8, Fr 0.3): 4 solutions; sinkage -2.09e-3 L estimated,
+  -2.17e-3 L in balance; trim 0.060 -> 0.070 deg bow up; Cw 1.600e-3 -> 1.748e-3 (+9 %); the balance left 2e-5 of Fz.
+- KCS (fnpf-coral validation/13_kcs, "Running trim"; 160 x 20 + 3 freeboard rows, Fn 0.195 / 0.227 / 0.260 / 0.282):
+  3 solutions per speed, 4 speeds in 5 min 51 s. Sinkage -7.33 / -10.31 / -14.02 / -16.91 mm (measured -5.99 / -9.44 /
+  -13.94 / -17.02; the fixed-position estimate -7.21 / -10.11 / -13.66 / -16.54); trim -0.103 / -0.140 / -0.186 /
+  -0.206 deg (measured -0.097 / -0.127 / -0.169 / -0.159; estimate -0.097 / -0.129 / -0.170 / -0.177). So the balance
+  improves the sinkage at Fn 0.26 - 0.28 (within 1 %) and makes the trim worse (6 - 29 % too much bow down against
+  0 - 11 %): the counter immerses as the hull sinks, and Dawson's closed waterline has no dry transom.
+  Cw x 1e3: 0.106 / 0.145 / 0.220 / 0.619 fixed, 0.080 / 0.110 / 0.214 / 0.625 at the running position (C_R measured
+  0.142 / 0.221 / 0.539 / 1.373).
+- The cut hull against a mesh made anew at the same position (KCS, 160 x 20): Fz within 0.8 %, My 2 - 8 % lower,
+  R +8 / +5 / +5 / -0.4 %. The pressure-integrated R of this hull depends on the panelling of the stern counter at that
+  level (two ways of placing the stations change Cw at rest by 15 %), which is as large as the effect of the trim.
+
+Not yet: transom sterns (the free-surface grid assumes a waterline closing at bow and stern), finite depth, the
+wave-cut analysis.
 
 ## Forward speed in waves: motions and added resistance
 

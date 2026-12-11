@@ -30,6 +30,7 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_resistance.h"
+#include<sstream>
 #include"coral/panel/coral_panel_rankine.h"
 #include"coral/panel/coral_panel_hmatrix.h"
 #include"coral/io/coral_input.h"
@@ -1472,6 +1473,94 @@ static void test_resistance()
         std::remove("coral_resistance_test.dat");
         check(ok && n == 1 && std::fabs(Fr - 0.5) < 1e-12 && std::fabs(U/(0.5*std::sqrt(9.81)) - 1.0) < 1e-5,
               "resistance keyword: one row per speed, U from the Froude number and the waterline length");
+    }
+    // running_trim: a Wigley hull with wall sides above the water (freeboard 0.3 T), both sides
+    {
+        const int nx = 40, nz = 8, nf = 3;
+        panel_mesh full;
+        auto hy = [&](double x, double z) {const double xi = 2.0*x/L; return 0.5*B*(1.0 - xi*xi)*(z < 0.0 ? 1.0 - z*z/(T*T) : 1.0);};
+        for(int i=0; i<nx; ++i)
+            for(int k=0; k<nz+nf; ++k)
+            {
+                const double x0 = -0.5*L + L*i/nx, x1 = -0.5*L + L*(i + 1)/nx;
+                auto zk = [&](int q) {return q <= nz ? -T + T*q/nz : 0.3*T*(q - nz)/nf;};
+                const double z0 = zk(k), z1 = zk(k + 1);
+                const Vec3 a(x0, hy(x0, z0), z0), b(x1, hy(x1, z0), z0), c(x1, hy(x1, z1), z1), d(x0, hy(x0, z1), z1);
+                auto mir = [](const Vec3 &v) {return Vec3(v(0), -v(1), v(2));};
+                full.add({a, d, c, b}, 0);
+                full.add({mir(a), mir(b), mir(c), mir(d)}, 0);
+            }
+        // the cut: at rest the part below z = 0 with outward normals; sunk by d the volume grows by Aw d (wall sides),
+        // pitched by a small angle by Sx theta
+        const panel_mesh rest = full.below_water();
+        const panel_hydrostatics h0 = rest.hydrostatics(0);
+        bool out = true;
+        for(const panel &q : rest.p) if(q.n(1)*q.c(1) < 0.0 || q.c(2) > 0.0) out = false;
+        const double dz = 0.1*T, th = 0.01;
+        const panel_hydrostatics h1 = full.below_water(-dz).hydrostatics(0), h2 = full.below_water(0.0, th).hydrostatics(0),
+                                 h3 = full.below_water(0.0, -th).hydrostatics(0);
+        check(out && rest.size() == 2*nx*nz && std::fabs(h0.volume/(4.0/9.0*L*B*T) - 1.0) < 2e-2
+              && std::fabs((h1.volume - h0.volume)/(h0.awp*dz) - 1.0) < 1e-9 && std::fabs(h1.awp/h0.awp - 1.0) < 1e-12,
+              fmt("below_water: the hull at rest (V %.5f of the Wigley hull's), sunk by 0.1 T: dV/(Aw dz) - 1 = %.1e",
+                  h0.volume/(4.0/9.0*L*B*T), (h1.volume - h0.volume)/(h0.awp*dz) - 1.0));
+        // fore-aft symmetric: the same volume bow down and bow up, the centre of buoyancy moves by (Ixx/V + z_B) theta
+        check(std::fabs(h2.volume/h3.volume - 1.0) < 1e-9 && std::fabs(h2.cob(0) + h3.cob(0)) < 1e-9
+              && std::fabs(h2.cob(0)*h2.volume/((h0.sxx + h0.volume*h0.cob(2))*th) - 1.0) < 5e-3,
+              fmt("below_water: pitched by 0.01 rad, V x_B/((Ixx + V z_B) theta) = %.4f, the same volume bow up and bow down (%.1e)",
+                  h2.cob(0)*h2.volume/((h0.sxx + h0.volume*h0.cob(2))*th), h2.volume/h3.volume - 1.0));
+        // the balance at Fr 0.3: converged, weight = buoyancy + dynamic lift at the position returned, the first
+        // solution's estimate close to it, a heavier ship deeper by dm/(rho Aw)
+        resistance_options ot = o;
+        ot.michell = false; ot.running_trim = true;
+        ot.U = {0.3*std::sqrt(g*L)};
+        const resistance_result r = ship_resistance(full, ot)[0];
+        const panel_hydrostatics hr = full.below_water(r.sinkage, -r.trim*M_PI/180.0).hydrostatics(0);
+        const double bal = (r.dawson_fzt + rho*g*(hr.volume - h0.volume))/std::fabs(r.dawson_fzt);
+        const double mom = (r.dawson_my - rho*g*(hr.volume*hr.cob(0) - h0.volume*h0.cob(0)))/(std::fabs(r.dawson_fzt)*L);
+        char bf[256];
+        std::snprintf(bf, sizeof(bf), "running trim, Wigley Fr 0.3: %d solutions, sinkage %.3e L (first estimate %.3e), trim %.4f deg (%.4f), "
+                      "the balance left %.1e, %.1e", r.iterations, r.sinkage/L, r.sinkage_fixed/L, r.trim, r.trim_fixed, bal, mom);
+        check(r.converged && r.iterations >= 2 && r.iterations <= 6 && r.sinkage < 0.0 && std::fabs(bal) < 2e-2 && std::fabs(mom) < 2e-2
+              && std::fabs(r.sinkage/r.sinkage_fixed - 1.0) < 0.2 && r.dawson_p > 0.0 && r.dawson_p_fixed > 0.0, bf);
+        resistance_options om = ot;
+        om.mass = 1.02*rho*h0.volume;
+        const resistance_result rm = ship_resistance(full, om)[0];
+        check(rm.converged && std::fabs((rm.sinkage - r.sinkage)/(-0.02*h0.volume/h0.awp) - 1.0) < 0.05,
+              fmt("running trim: 2 %% more mass, the hull %.4f of dm/(rho Aw) deeper", (rm.sinkage - r.sinkage)/(-0.02*h0.volume/h0.awp)));
+        // a hull without freeboard is refused; the keyword
+        bool refused = false;
+        try {ship_resistance(rest, ot);}
+        catch(const std::exception&) {refused = true;}
+        {
+            std::ofstream f("coral_running_trim_test.gdf");
+            f<<"test hull with freeboard\n1.0 9.81\n0 0\n"<<full.size()<<"\n";
+            f.precision(12);
+            for(const panel &q : full.p) for(int k=0; k<4; ++k) f<<q.v[k](0)<<" "<<q.v[k](1)<<" "<<q.v[k](2)<<"\n";
+        }
+        coral_case c;
+        bool ok = true;
+        try
+        {
+            c.read_string("rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\n"
+                          "resistance w panel coral_running_trim_test.gdf froude 0.3 method dawson running_trim iterations 8 tolerance 1e-5 "
+                          "save coral_running_trim_test.dat\n", ".");
+        }
+        catch(const std::exception &ex) {ok = false; std::cout<<ex.what()<<std::endl;}
+        std::ifstream f("coral_running_trim_test.dat");
+        std::string l;
+        double v[22] = {0.0};
+        int n = 0;
+        while(std::getline(f, l))
+            if(!l.empty() && l[0] != '#')
+            {
+                std::istringstream is(l);
+                while(n < 22 && is>>v[n]) ++n;
+            }
+        std::remove("coral_running_trim_test.gdf");
+        std::remove("coral_running_trim_test.dat");
+        check(refused && ok && n == 22 && (int)v[15] == r.iterations && v[16] == 1.0 && std::fabs(v[13]/r.sinkage - 1.0) < 1e-4
+              && std::fabs(v[14]/r.trim - 1.0) < 1e-3 && std::fabs(v[17]/r.sinkage_fixed - 1.0) < 1e-4,
+              "running trim: a hull without freeboard refused; the keyword writes the balance, the solutions and the fixed-position estimate");
     }
 }
 
