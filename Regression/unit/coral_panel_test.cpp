@@ -423,11 +423,13 @@ static void test_drift_fixed()
     const double ex[3] = {47.749, 389.088, 3153.56}, w[3] = {0.5, 1.0, 2.0};
     double ef = 0.0, en = 0.0, eb = 0.0, ed = 0.0;
     hydro_db last;
+    double far0 = 0.0, far1 = 0.0, near2 = 0.0;
     for(int k = 0; k < 3; ++k)
     {
         o.w = {w[k]};
         panel_solver s(m, o);
         last = s.solve();
+        far0 = s.drift_far(0,0); far1 = s.drift_far(1,0); near2 = s.drift_near(2,0);
         ef = std::max(ef, std::fabs(s.drift_far(0,0) - ex[k])/ex[k]);
         en = std::max(en, std::fabs(s.drift_near(0,0) - ex[k])/ex[k]);
         eb = std::max(eb, std::fabs(s.energy_balance[0]));
@@ -437,7 +439,9 @@ static void test_drift_fixed()
     check(ef < 0.08 && en < 0.08, fmt("drift, bottom-mounted cylinder in finite depth, 24 sides: far field %.3f, near field %.3f from the exact solution", ef, en));
     check(eb < 2e-2, fmt("far field: the interaction term balances the scattered energy (%.1e)", eb));
     check(ed < 1e-3, fmt("drift along the heading for an axisymmetric body (%.1e)", ed));
-    check(last.has_drift && std::fabs(last.D[0][0](0) - last.D[0][0](0)) == 0.0 && last.D[0][0](2) == 0.0, "the far field stored in surge and sway");
+    // stored (since coral 99): surge and sway from the far field, heave, roll and pitch from the near field
+    check(last.has_drift && last.D[0][0](0) == far0 && last.D[0][0](1) == far1 && last.D[0][0](2) == near2,
+          fmt("the far field stored in surge and sway, the near field in heave (surge %.1f, heave %.1f)", last.D[0][0](0), last.D[0][0](2)));
     // round trip through the file
     const std::string f = "coral_panel_test_drift.db";
     last.write(f);

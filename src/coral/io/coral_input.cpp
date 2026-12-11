@@ -1340,7 +1340,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 {
                     if(!db->has_speed()) it.fail("fit_restoring: for a database at forward speed");
                     s.fit_restoring = it.num(ifr+1);
-                    if(!(s.fit_restoring > 0.25)) it.fail("fit_restoring <tau_min>: tau_min above 1/4");
+                    if(s.fit_restoring != 0.0 && !(s.fit_restoring > 0.25)) it.fail("fit_restoring <tau_min>: tau_min above 1/4, or 0 for the database's C_speed");
+                    s.fit_restoring_required = s.fit_restoring > 0.0;
                 }
             }
             const int nd = db->ndof();

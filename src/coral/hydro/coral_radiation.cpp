@@ -108,7 +108,7 @@ MatX ogilvie_ainf(const hydro_db &db, const retardation &rk)
     return cnt ? MatX(sum/cnt) : MatX::Zero(nd, nd);
 }
 
-void ogilvie_fit(const hydro_db &db, const retardation &rk, double tau_min, MatX &Ainf, MatX &Cspeed)
+bool ogilvie_fit(const hydro_db &db, const retardation &rk, double tau_min, MatX &Ainf, MatX &Cspeed)
 {
     const int nd = db.ndof(), n = db.nfreq();
     // normal equations of y_k = a - c x_k, x_k = 1/w_k^2, per entry
@@ -130,9 +130,10 @@ void ogilvie_fit(const hydro_db &db, const retardation &rk, double tau_min, MatX
         sy += y; sxy += x*y;
     }
     const double det = s1*sxx - sx*sx;
-    if(s1 < 3.0 || !(det > 0.0)) throw std::runtime_error("hydro: fit_restoring needs at least three frequencies above tau_min");
+    if(s1 < 3.0 || !(det > 0.0)) return false;
     Ainf = (sxx*sy - sx*sxy)/det;
     Cspeed = (sx*sy - s1*sxy)/det;
+    return true;
 }
 
 // ---------------------------------------------------------------- state space

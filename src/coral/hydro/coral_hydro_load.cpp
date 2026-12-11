@@ -67,7 +67,10 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
         if(db_->has_speed())
         {
             Cspeed_ = db_->Cspeed;
-            if(set_.fit_restoring > 0.0) ogilvie_fit(*db_, K_, set_.fit_restoring, Ainf_, Cspeed_);
+            // C_speed fitted with A_inf (the default; validation/14_kcs_time_domain); a database with fewer than three
+            // frequencies above tau_min keeps its own C_speed unless the input asked for the fit
+            if(set_.fit_restoring > 0.0 && !ogilvie_fit(*db_, K_, set_.fit_restoring, Ainf_, Cspeed_) && set_.fit_restoring_required)
+                throw std::runtime_error("hydro: fit_restoring needs at least three frequencies above tau_min");
         }
         if(set_.state_space)
             ss_.identify(K_, set_.ss_tol, set_.ss_order);
