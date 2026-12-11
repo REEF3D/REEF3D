@@ -790,6 +790,18 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         if(o.verbose)
             std::printf("seakeeping (Rankine): U %.4g m/s, parity %+d: %d hull + %d free-surface panels (half; %d x %d, dx %.3g m), "
                         "influence %.1f s\n", U, p, nH, nF, nx, ny, dx, secs());
+        // a free-surface grid finer than the hull's panels along the waterline: single grids then give the radiation of
+        // pitch far off. KCS at Fn 0.26 (validation/13_kcs, 15_kcs_shortcrested), dx against the longest waterline panel:
+        // 60 x 12 (0.19 m) off from dx 0.124 m; 100 x 16 (0.114 m) fine at 0.101, off at 0.075; 160 x 20 (0.071 m) fine
+        // at 0.076, off at 0.050; 220 x 24 (0.052 m) fine down to 0.038. So the limit is about 0.7 of that panel.
+        if(o.verbose && p == 1 && nW > 0)
+        {
+            double lmax = 0.0;
+            for(int e = 0; e < nW; ++e) lmax = std::max(lmax, std::fabs(wl_b[e](0) - wl_a[e](0)));
+            if(dx < 0.7*lmax)
+                std::printf("seakeeping (Rankine): warning: the free-surface grid (dx %.3g m) is finer than 0.7 of the hull's longest "
+                            "waterline panel (%.3g m): a finer hull mesh, or fewer fs_per_wave\n", dx, lmax);
+        }
 
         // iterative: the operator of the system and the preconditioner. Rows: hull n . grad G sigma; free surface
         // (D + nu)^2 G sigma + g G_z sigma + B T sigma with T = (W . grad G)/P_l and the sparse B = 2 (-i w + nu) P_l
