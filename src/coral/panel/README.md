@@ -448,6 +448,16 @@ and 2.44 Hz against the measured 1.24 and 2.40 Hz with the dry frequencies of th
 second-order displacement of the sections (`mode_weight`) is -691 N/m there (-4.3 % in frequency): with it 1.286 and
 2.438 Hz (+3.7 %, +1.6 %). The radiation damping, 2.3 % and 0.5 %, is well below the measured 7.3 % and 6.2 %
 (gap flow between the pontoons).
+With the particulars of Senjanović et al. (2007; rod of EI 175 N m², 171.77 kg) against the RAOs of the tests in
+waves 60 deg off the bow (points read from the paper's figures): the vertical bending peaks at 0.88 s against the
+measured 0.91 - 0.95 s (0.82 s without `mode_weight`) with 0.316 deg/mm against 0.285 - 0.314 when the modes have 5 %
+structural damping (0.47 without); heave and pitch are 20 - 50 % too large about the heave resonance at 1.0 - 1.4 s
+(rms difference 0.17 on 0.56 in heave), where the tests have damping that the monohull's potential flow has not.
+With the dry modes of the rod and the pontoons' masses from a frame model (four vertical bending, five coupled horizontal
+bending and torsion modes as `mode shapes`) and 5 % structural damping: torsion peak 0.209 deg/mm at 0.805 s against the
+measured 0.224 at 0.82 s, vertical bending 0.303 at 0.92 s against 0.285 - 0.314 at 0.91 - 0.95 s, horizontal bending
+0.673 at 1.335 s against 0.407 at 1.32 s (it sits at the roll resonance, which has almost no damping in potential
+flow: roll 0.6 against 0.214 deg/mm, 0.232 with 5 % of critical added).
 
 ### At forward speed (`seakeeping ... method rankine`)
 
