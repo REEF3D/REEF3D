@@ -2932,6 +2932,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             ro.fs_per_wave = it.get("fs_per_wave", ro.fs_per_wave);
             ro.fs_dx_max = it.get("fs_dx_max", ro.fs_dx_max);
             ro.fs_growth = it.get("fs_growth", ro.fs_growth);
+            ro.fs_points = (int)it.get("fs_points", (double)ro.fs_points);
+            if(ro.fs_points < 2 || ro.fs_points > 8) it.fail("fs_points <n>: 2 to 8 points of the upwind difference (Dawson: 4)");
             if(it.has("free_surface")) ro.fs_out = path(it.word("free_surface"));
             // Dawson's linear systems: dense LU or iterative (hierarchical matrices with ACA, GMRES)
             if(k=="resistance")

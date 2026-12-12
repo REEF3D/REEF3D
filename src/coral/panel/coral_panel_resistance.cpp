@@ -389,6 +389,7 @@ void dawson_solver::solve(double U, resistance_result &r)
     const auto t0 = std::chrono::steady_clock::now();
     const double g = o.g, L = r.L;
     const double lam0 = 2.0*M_PI*U*U/g;
+    const int np = std::min(8, std::max(2, o.fs_points));   // points of the upwind difference along the grid lines
     double dx = std::min(lam0/o.fs_per_wave, o.fs_dx_max*L);
     const double x0 = wl.xb + o.fs_up*L, x1 = wl.xs - o.fs_down*L;
     const int nx = std::max(4, (int)std::ceil((x0 - x1)/dx));
@@ -480,12 +481,12 @@ void dawson_solver::solve(double U, resistance_result &r)
             const double ds0 = s[1] - s[0];
             for(int i=0; i<nx; ++i)
             {
-                double t[4], wt[4];
-                for(int m=0; m<4; ++m) t[m] = i - m >= 0 ? s[i - m] : (i - m)*ds0;
-                fd_weights(t, 4, wt);
+                double t[8], wt[8];
+                for(int m=0; m<np; ++m) t[m] = i - m >= 0 ? s[i - m] : (i - m)*ds0;
+                fd_weights(t, np, wt);
                 const int k = j*nx + i;
                 double rhs = 0.0;
-                for(int m=0; m<4; ++m)
+                for(int m=0; m<np; ++m)
                 {
                     const int km = i - m >= 0 ? k - m : j*nx;
                     rhs += wt[m]*std::pow(Pl[km], 3);
@@ -588,12 +589,12 @@ void dawson_solver::solve(double U, resistance_result &r)
         const double ds0 = s[1] - s[0];
         for(int i=0; i<nx; ++i)
         {
-            double t[4], w[4];
-            for(int m=0; m<4; ++m) t[m] = i - m >= 0 ? s[i - m] : (i - m)*ds0;
-            fd_weights(t, 4, w);
+            double t[8], w[8];
+            for(int m=0; m<np; ++m) t[m] = i - m >= 0 ? s[i - m] : (i - m)*ds0;
+            fd_weights(t, np, w);
             const int k = j*nx + i;
             double rhs = 0.0;
-            for(int m=0; m<4; ++m)
+            for(int m=0; m<np; ++m)
             {
                 const int km = i - m >= 0 ? k - m : j*nx;
                 rhs += w[m]*std::pow(Pl[km], 3);

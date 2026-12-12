@@ -98,7 +98,7 @@ Aranha's formula from D(w, beta).
 ```
 resistance <name> panel <mesh | wigley <L> <B> <T> <nx> <nz> | box ... | sphere <R> <n> <m>> [scale <s>] [rotz <deg>] [at <x y z>]
            (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both>] [lambda_max <l>]
-           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>]
+           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>]
            [running_trim [iterations <n>] [tolerance <t>] [mass <m>] [cog <x y z>]]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -121,6 +121,23 @@ resistance of Journee's Wigley III with (1 + k) C_F within -7 .. +15 % (k = 0.09
 difference makes the waves about 5 - 9 % short and damps them downstream; Cw at Fr 0.3 changes by about 5 % from 24 to
 32 panels per wave (ahead 0.5 -> 1.0 L: 2 %; width, length behind: 1 %). The cost is a dense LU of the hull and
 free-surface panels (half): Fr 0.3, 1280 + 2900 panels, 1.5 s; Fr 0.2, 1280 + 12100 panels, 35 s (no OpenMP).
+
+**The upwind difference (`fs_points <n>`, 2 - 8, default 4).** d/dl (Phi_l^2 phi_l) along the grid lines takes n points
+upstream; 4 is Dawson's. Measured (fnpf-coral validation/13_kcs, "Calm water with the new meshes"):
+- More points do not work: with 5 and with 6 the free-surface system has no solution GMRES finds (KCS, 6200 hull
+  panels, residual 2.5 and 0.67 after 400 iterations). A higher order of this one-sided difference is unstable.
+- 4 points leave short waves that grow downstream once the grid is fine. Wigley, Fr 0.3, the row next to the centre
+  plane behind the stern: at 32 panels per wave the largest elevation there is 0.0196 L against 0.0072 L with 3 points,
+  and the half waves are no longer regular (at 24 per wave the first three are 0.90, 0.97, 1.03 of 2 pi U^2/g, then
+  irregular); with 3 points they are 0.94 - 0.98 at 24 and 0.95 - 0.99 at 32 per wave (1 - 6 % short).
+- Cw of the parabolic Wigley hull (120 x 24) over 16 / 24 / 32 / 44 panels per wave moves by 1 - 7 % with 3 points
+  (Fn 0.250: 1.130 / 1.143 / 1.144 / 1.140 x 1e-3; Fn 0.289: 1.263 / 1.315 / 1.327 / 1.355) and by 1 - 17 % with 4
+  (1.273 / 1.215 / 1.175 / 1.335; 1.144 / 1.227 / 1.279 / 1.354). Both go to the same values.
+- KCS at a fixed position (6200 hull panels), 24 / 32 / 44 per wave, Cw x 1e3: 4 points 0.094 / 0.210 / 4.70 at Fn
+  0.195 and 0.643 / 0.744 / 0.836 at Fn 0.282; 3 points 0.108 / 0.104 / 0.106 and 0.818 / 0.843 / 0.883. With 3 points
+  the hull mesh (6200 -> 12000 panels) changes Cw by less than 3 % at Fn 0.227 - 0.282.
+So on a hull with a fine mesh use `fs_points 3`; the default stays 4 (Dawson's, and the numbers above for the Wigley
+hull). The free-surface grid finer than the hull's waterline panels breaks the 4-point solution, not the 3-point one.
 
 **Sinkage and trim.** At the fixed position Dawson's vertical force Fz and trim moment My against the waterplane,
 rho g [Aw, -Sx; -Sx, Ixx] (s, theta) = (Fz, My), give an estimate (columns 14, 15). With `running_trim` the mesh is the
@@ -145,6 +162,23 @@ waterline term at the fixed position, the wetted surface at the running position
 - The cut hull against a mesh made anew at the same position (KCS, 160 x 20): Fz within 0.8 %, My 2 - 8 % lower,
   R +8 / +5 / +5 / -0.4 %. The pressure-integrated R of this hull depends on the panelling of the stern counter at that
   level (two ways of placing the stations change Cw at rest by 15 %), which is as large as the effect of the trim.
+- The same with the hull mesh of `kcs_mesh2.py` (the counter as its own patch, a thin top row, 6 freeboard rows;
+  2026-12-12, `solver iterative`, 4 speeds in 31 s): the trim is -0.095 / -0.130 / -0.173 / -0.191 deg (measured
+  -0.097 / -0.127 / -0.169 / -0.159), within 2 % at three speeds, and with `fs_points 3` -0.093 / -0.127 / -0.173 /
+  -0.176 on 220 stations (+11 % at Fn 0.282); sinkage -7.51 / -10.50 / -14.18 / -17.33 mm (+25 / +11 / +2 / +2 %).
+  The double-body pressure integral, which must vanish, is -0.01 .. -0.16 N on these meshes and -3.5 .. -7.3 N on the
+  old one: at three speeds the trim error above was the old mesh at the counter, not the missing transom. At the running position
+  the transom's lower edge is 3 - 6 mm under still water: a dry transom at rest would take rho g/2 int z_T^2 dy of
+  about 0.06 N from 5 - 20 N. A counter wetted by Dawson's own stern wave (the free-surface points under the hull
+  above z = 0 given the hull's condition where the elevation exceeds its height, p = rho g (zeta - h) on it) was tried
+  and not kept: the wet set flips between solutions (14 / 15 points for ever), the balance does not converge at Fn
+  0.26 and 0.282, and where it does the trim is worse (-0.140 deg at Fn 0.227).
+- Total resistance, Cw at the running position + 1.1 C_F (ITTC 1957), against the measured C_T (x 1e3; 220 stations,
+  `fs_points 3`, 32 per wave): 3.408 / 3.371 / 3.407 / 3.963 against 3.475 / 3.467 / 3.711 / 4.501, that is -1.9 /
+  -2.8 / -8.2 / -12.0 %. Cw is 0.075 / 0.124 / 0.236 / 0.835 against C_R 0.142 / 0.221 / 0.539 / 1.373: 0.44 - 0.61 of
+  the measured residuary resistance. The grids move Cw by a few percent (at Fn 0.282 by 8 % from 24 to 44 per wave,
+  still rising), not by the factor missing. Of the measured C_T only 3.467 is read from the case file; the others are
+  C_R + 1.1 C_F with C_R as listed in validation/13_kcs.
 
 **The linear systems of Dawson's method (`solver`).** `dense` (default): the matrix of the hull and free-surface
 sources (half) and its LU, N^3 work and about 3 x 8 N^2 bytes (the matrix, the rows t . grad on the free surface, the

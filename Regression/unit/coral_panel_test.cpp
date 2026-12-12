@@ -1455,6 +1455,38 @@ static void test_resistance()
         const double cw = r.cw(r.dawson_p, rho), cm = r.cw(michell_resistance(wc, r.U, o), rho);
         check(r.dawson_fz < 0.0 && cw > 0.6*cm && cw < 1.1*cm && std::fabs(r.dawson_db) < 1e-10*std::fabs(r.dawson_p),
               fmt("Dawson, Wigley Fr 0.3: Cw %.3e (Michell %.3e), sinkage force down, no double-body drag (fore-aft symmetric)", cw, cm));
+        // fs_points 3: the three-point upwind difference gives the same waves and resistance without the short waves
+        // the four-point one leaves far behind the stern (the roughness of the last third of the centre row)
+        {
+            resistance_options o3 = od;
+            o3.fs_points = 3;
+            dawson_solver d3(wc, o3);
+            resistance_result r3;
+            r3.L = L; r3.S = r.S; r3.U = r.U;
+            d3.solve(r3.U, r3);
+            std::vector<std::pair<double, double>> c3;
+            for(size_t k=0; k<d3.fs_c.size(); ++k)
+                if(d3.fs_c[k](0) < -0.6*L && std::fabs(d3.fs_c[k](1) - ymin) < 1e-9) c3.push_back({d3.fs_c[k](0), d3.fs_zeta[k]});
+            double k3 = 0.0, a3 = 0.0;
+            for(double kk = 0.5*k0; kk <= 1.5*k0; kk += 0.005*k0)
+            {
+                std::complex<double> a = 0.0;
+                for(const auto &c : c3) a += c.second*std::exp(std::complex<double>(0.0, kk*c.first));
+                if(std::abs(a) > a3) {a3 = std::abs(a); k3 = kk;}
+            }
+            const double cw3 = r3.cw(r3.dawson_p, rho);
+            check(c3.size() == cl.size() && std::fabs(k3/k0 - 1.0) < 0.1 && std::fabs(cw3/cw - 1.0) < 0.1,
+                  fmt("Dawson, fs_points 3: transverse waves at %.3f g/U^2, Cw %.3f of the four-point one", k3/k0, cw3/cw));
+            coral_case c;
+            bool bad = false;
+            try
+            {
+                c.read_string("rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\n"
+                              "resistance w panel wigley 1 0.1 0.0625 40 8 froude 0.3 method dawson fs_points 9\n", ".");
+            }
+            catch(const std::exception &) {bad = true;}
+            check(bad, "resistance keyword: fs_points outside 2 - 8 fails");
+        }
     }
     // the keyword writes the table
     {

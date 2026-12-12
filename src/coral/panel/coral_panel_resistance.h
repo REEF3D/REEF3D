@@ -89,6 +89,7 @@ namespace coral
         double fs_per_wave = 24.0;         //   panels per transverse wave length 2 pi U^2/g along x
         double fs_dx_max = 0.025;          //   [L]
         double fs_growth = 1.02;           //   growth of the spacing in y
+        int fs_points = 4;                 // points of the upwind difference d/dl along the grid lines (Dawson: 4; 2 - 8)
         std::string fs_out;                //   non-empty: the elevation (x y zeta) per speed to <fs_out>_<i>.dat
         bool running_trim = false;         // Dawson at the running position: the mesh is the hull with its freeboard (at rest
                                            //   at the position given); per speed the hull is moved to the sinkage and trim
