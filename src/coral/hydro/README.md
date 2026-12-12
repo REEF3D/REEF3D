@@ -43,7 +43,9 @@ makes them (`panel/README.md`, "Generalized modes"). `hydro_load` takes the disp
 these modes from the model's generalized coordinates (`hydro ... modal <name>`: the coordinates of a `modal` structure,
 `structure/coral_modal.h`) and puts their forces there: the Cummins equation of 6N + M coupled degrees of freedom
 (A_inf, the memory kernels and C couple the modes with the bodies). Channels `<name>_<mode>_exc`, `_rad`, `_hs`. Not
-with drift forces, QTFs, `excitation fluid` or (yet) forward speed. Numbers: fnpf-coral validation/18_flexible_barge
+with drift forces at zero speed, QTFs or `excitation fluid`; at forward speed from the Rankine solver's database (with
+B_inf, C_speed and the added resistance as the mean drift; validation/19_flexible_wigley_speed: time domain within 1.7 %
+of the frequency domain). Numbers: fnpf-coral validation/18_flexible_barge
 (time domain within 0.3 % of the frequency domain at 16 frequencies, through the wet resonance of the two-node mode).
 
 ## Roll damping (`roll_damping`, Ikeda's method)

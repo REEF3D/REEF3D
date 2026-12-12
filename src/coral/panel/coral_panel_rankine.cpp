@@ -107,6 +107,9 @@ namespace
 rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_options &opt) : o(opt), mesh(m)
 {
     if(m.nbody() != 1) throw std::runtime_error("seakeeping (Rankine): one body only");
+    ND = 6 + (int)o.modes.size();
+    par = {1, -1, 1, -1, 1, -1};
+    for(const flex_mode &q : o.modes) par.push_back(q.parity());
     wl = waterline(m);
     L = wl.xb - wl.xs;
     double ext = 0.0;
@@ -262,11 +265,10 @@ double rankine_seakeeping::db_share(double x) const
     return s;
 }
 
-void rankine_seakeeping::hull_modes(double U, std::vector<Eigen::Matrix<double, 6, 1>> &nj,
-                                    std::vector<Eigen::Matrix<double, 6, 1>> &mj) const
+void rankine_seakeeping::hull_modes(double U, std::vector<VecX> &nj, std::vector<VecX> &mj) const
 {
-    nj.resize(nH);
-    mj.resize(nH);
+    nj.assign(nH, VecX::Zero(ND));
+    mj.assign(nH, VecX::Zero(ND));
     // dW/dn of the double-body flow from surface derivatives (W . n = 0 and curl W = 0 on the hull):
     // dW/dn = -(div_S W) n - sum_a (W . dn/dt_a) t_a, with the tangential derivatives of W and n by least squares over the
     // neighbouring panels. It converges with the mesh; the one-sided difference from points at a fixed fraction of the
@@ -283,7 +285,7 @@ void rankine_seakeeping::hull_modes(double U, std::vector<Eigen::Matrix<double, 
     for(int i = 0; i < nH; ++i)
     {
         const panel &h = hull[i];
-        nj[i] = gen_normal(h.c, h.n, o.ref);
+        nj[i].head<6>() = gen_normal(h.c, h.n, o.ref);
         Vec3 W0(-U, 0.0, 0.0), dW = Vec3::Zero();
         if(o.double_body)
         {
@@ -307,21 +309,36 @@ void rankine_seakeeping::hull_modes(double U, std::vector<Eigen::Matrix<double, 
             dW *= db_share(h.c(0));
         }
         mj[i].head<3>() = -dW;
-        mj[i].tail<3>() = -h.n.cross(W0) - (h.c - o.ref).cross(dW);
+        mj[i].segment<3>(3) = -h.n.cross(W0) - (h.c - o.ref).cross(dW);
+        // generalized modes: n . [(W . grad) u - (u . grad) W], grad W symmetric (dW = (n . grad) W)
+        for(int q = 0; q < ND - 6; ++q)
+        {
+            Vec3 u; Mat3 G;
+            o.modes[q].displacement(h.c, u, G);
+            nj[i](6 + q) = u.dot(h.n);
+            mj[i](6 + q) = h.n.dot(G*W0) - u.dot(dW);
+        }
     }
+}
+
+MatX rankine_seakeeping::restoring() const
+{
+    std::vector<const flex_mode*> fm;
+    for(const flex_mode &q : o.modes) fm.push_back(&q);
+    return flex_restoring(mesh, 0, o.ref, fm, o.rho*o.g);
 }
 
 rankine_seakeeping::infinite_limit rankine_seakeeping::infinite_frequency(double U) const
 {
-    std::vector<Eigen::Matrix<double, 6, 1>> nj, mj;
+    std::vector<VecX> nj, mj;
     hull_modes(U, nj, mj);
-    const int sgn[6] = {1, -1, 1, -1, 1, -1};
-    infinite_limit r{MatX::Zero(6, 6), MatX::Zero(6, 6), MatX::Zero(6, 6)};
+    const std::vector<int> &sgn = par;
+    infinite_limit r{MatX::Zero(ND, ND), MatX::Zero(ND, ND), MatX::Zero(ND, ND)};
     const double rho = o.rho;
     for(int p = 1; p >= -1; p -= 2)
     {
         std::vector<int> modes;
-        for(int d = 0; d < 6; ++d) if(sgn[d] == p) modes.push_back(d);
+        for(int d = 0; d < ND; ++d) if(sgn[d] == p) modes.push_back(d);
         const int nr = (int)modes.size();
         // the images: parity p about y = 0, odd about z = 0 (phi = 0 on the free surface)
         Eigen::MatrixXd M(nH, nH), S(nH, nH), rhs(nH, 2*nr), G[3];
@@ -417,7 +434,7 @@ hydro_db rankine_seakeeping::database(const std::vector<std::vector<seakeeping_r
     }
     const std::vector<int> &ord = ordh[0];
     hydro_db db;
-    db.resize(1, (int)r.size(), nh);
+    db.resize(1, (int)r.size(), nh, ND - 6);
     db.rho = o.rho;
     db.g = o.g;
     db.depth = -1.0;
@@ -443,6 +460,14 @@ hydro_db rankine_seakeeping::database(const std::vector<std::vector<seakeeping_r
         C(3,4) = C(4,3) = -rg*sxy;
         C(3,5) = -rg*V*(hs.cob(0) - ref(0));
         C(4,5) = -rg*V*(hs.cob(1) - ref(1));
+        C += restoring();
+    }
+    for(int q = 0; q < ND - 6; ++q)
+    {
+        db.mode[q].name = o.modes[q].name.empty() ? "mode" + std::to_string(q + 1) : o.modes[q].name;
+        db.mode[q].body = 0;
+        db.mode[q].frequency = o.modes[q].frequency;
+        db.mode[q].mass = o.modes[q].mass;
     }
     for(size_t k = 0; k < r.size(); ++k)
     {
@@ -457,7 +482,7 @@ hydro_db rankine_seakeeping::database(const std::vector<std::vector<seakeeping_r
             if(std::fabs(y.we - x.we) > 1e-6*x.we)
                 throw std::runtime_error("seakeeping (Rankine): the headings need the same encounter frequencies");
             db.X[k][j] = y.X.conjugate();      // exp(i w t)
-            db.D[k][j] = VecX::Zero(6);
+            db.D[k][j] = VecX::Zero(ND);
             db.D[k][j](0) = -(raw.empty() ? y.raw : raw[j][ordh[j][k]]);     // the added resistance against the motion along +x
         }
     }
@@ -642,9 +667,9 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     }
 
     // --- the hull: generalised normals, m-terms (full, both mirror halves have the mirrored values)
-    std::vector<Eigen::Matrix<double, 6, 1>> nj, mj;
+    std::vector<VecX> nj, mj;
     hull_modes(U, nj, mj);
-    const int sgn[6] = {1, -1, 1, -1, 1, -1};      // the parity of each mode about y = 0
+    const std::vector<int> &sgn = par;             // the parity of each mode about y = 0
     // waterline edges of the half hull (the line integral of the Kochin function), mirrored panels
     std::vector<int> wl_p;
     std::vector<Vec3> wl_a, wl_b;          // the edge's ends (z = 0)
@@ -676,7 +701,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     std::vector<std::vector<kdata>> kd(so.w0.size());
 
     // restoring, mass
-    MatX C = MatX::Zero(6, 6), Mm = MatX::Zero(6, 6);
+    // (generalized modes: the structure's modal mass, stiffness Ks and damping Bs)
+    MatX C = MatX::Zero(ND, ND), Mm = MatX::Zero(ND, ND), Ks = MatX::Zero(ND, ND), Bs = MatX::Zero(ND, ND);
     double mass = so.mass, Vol = 0.0;
     {
         const panel_hydrostatics hs = mesh.hydrostatics(0);
@@ -703,14 +729,25 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         Mm.block<3,3>(3, 3) = so.inertia - mass*rx*rx;
         C(3, 3) += -mass*g*rc(2); C(4, 4) += -mass*g*rc(2);
         C(3, 5) += mass*g*rc(0); C(4, 5) += mass*g*rc(1);
+        C += restoring();
     }
     std::vector<int> fr = so.free;
-    if(fr.empty()) fr = {0, 1, 2, 3, 4, 5};
+    if(fr.empty()) for(int d = 0; d < ND; ++d) fr.push_back(d);
+    for(int d : fr) if(d < 0 || d >= ND) throw std::runtime_error("seakeeping (Rankine): a free mode that is not there");
+    for(int q = 0; q < ND - 6; ++q)
+    {
+        const double two_pi_f = 2.0*3.141592653589793*o.modes[q].frequency;
+        Mm(6 + q, 6 + q) = q < (int)so.mode_mass.size() ? so.mode_mass[q] : o.modes[q].mass;
+        Ks(6 + q, 6 + q) = q < (int)so.mode_stiffness.size() ? so.mode_stiffness[q] : Mm(6 + q, 6 + q)*two_pi_f*two_pi_f;
+        Bs(6 + q, 6 + q) = q < (int)so.mode_damping.size() ? so.mode_damping[q] : 0.0;
+        if(std::find(fr.begin(), fr.end(), 6 + q) != fr.end() && !(Mm(6 + q, 6 + q) > 0.0))
+            throw std::runtime_error("seakeeping (Rankine): a free generalized mode needs its modal mass");
+    }
 
     const int nw = (int)so.w0.size();
     std::vector<seakeeping_result> res(nw);
-    std::vector<Eigen::MatrixXcd> Tw(nw, Eigen::MatrixXcd::Zero(6, 6));
-    std::vector<Eigen::VectorXcd> Xd(nw, Eigen::VectorXcd::Zero(6));
+    std::vector<Eigen::MatrixXcd> Tw(nw, Eigen::MatrixXcd::Zero(ND, ND));
+    std::vector<Eigen::VectorXcd> Xd(nw, Eigen::VectorXcd::Zero(ND));
     bool anti = false;          // a heading off the x axis: the antisymmetric part too
     for(double v : sbv) anti = anti || std::fabs(v) > 1.0e-9;
 
@@ -895,7 +932,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             return std::vector<Eigen::MatrixXcd>{Gx.cast<cplx>()*s, Gy.cast<cplx>()*s};
         };
         std::vector<int> modes;
-        for(int j = 0; j < 6; ++j) if(sgn[j] == p) modes.push_back(j);
+        for(int j = 0; j < ND; ++j) if(sgn[j] == p) modes.push_back(j);
         const int nr = (int)modes.size();
         // the right-hand sides: the modes' (one encounter frequency: the same for every heading), then the diffraction of
         // each heading, solved together
@@ -1021,11 +1058,11 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             }
             for(int c = 0; c <= nr; ++c)
             {
-                Eigen::VectorXcd F = Eigen::VectorXcd::Zero(6);
+                Eigen::VectorXcd F = Eigen::VectorXcd::Zero(ND);
                 for(int i = 0; i < nH; ++i)
                 {
                     const double A = hull[i].area;
-                    for(int d = 0; d < 6; ++d)
+                    for(int d = 0; d < ND; ++d)
                         if(sgn[d] == p)
                             F(d) += direct ? 2.0*A*rho*(-I*we*ph(i, c) + qw(i, c))*nj[i](d)
                                            : 2.0*A*rho*(-I*we*ph(i, c)*nj[i](d) - mj[i](d)*ph(i, c));
@@ -1159,21 +1196,22 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         r.A = T.real()/(we*we);
         r.B = T.imag()/we;
         // Froude-Krylov: p_I = i rho w0 phi_I on both halves
-        Eigen::VectorXcd fk = Eigen::VectorXcd::Zero(6);
+        Eigen::VectorXcd fk = Eigen::VectorXcd::Zero(ND);
         for(int i = 0; i < nH; ++i)
         {
             const Vec3 &c = hull[i].c;
             const cplx a = phiI(w0, c), b = phiI(w0, Vec3(c(0), -c(1), c(2)));
-            for(int d = 0; d < 6; ++d) fk(d) += hull[i].area*nj[i](d)*(a + double(sgn[d])*b);
+            for(int d = 0; d < ND; ++d) fk(d) += hull[i].area*nj[i](d)*(a + double(sgn[d])*b);
         }
         r.X = -I*rho*w0*fk + Xd[iw];
-        r.xi = Eigen::VectorXcd::Zero(6);
+        r.xi = Eigen::VectorXcd::Zero(ND);
         const int nf = (int)fr.size();
         Eigen::MatrixXcd Z(nf, nf);
         Eigen::VectorXcd b(nf);
         for(int a = 0; a < nf; ++a)
         {
-            for(int c = 0; c < nf; ++c) Z(a, c) = C(fr[a], fr[c]) - we*we*Mm(fr[a], fr[c]) - T(fr[a], fr[c]);
+            for(int c = 0; c < nf; ++c)
+                Z(a, c) = C(fr[a], fr[c]) + Ks(fr[a], fr[c]) - I*we*Bs(fr[a], fr[c]) - we*we*Mm(fr[a], fr[c]) - T(fr[a], fr[c]);
             b(a) = r.X(fr[a]);
         }
         const Eigen::VectorXcd s = Eigen::PartialPivLU<Eigen::MatrixXcd>(Z).solve(b);
@@ -1281,8 +1319,26 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     cs.push_back(x);
                 }
                 const Eigen::Vector3cd xt = fixed ? Eigen::Vector3cd::Zero() : Eigen::Vector3cd(r.xi.head<3>());
-                const Eigen::Vector3cd al = fixed ? Eigen::Vector3cd::Zero() : Eigen::Vector3cd(r.xi.tail<3>());
-                auto delta = [&](const Vec3 &x) {const Eigen::Vector3cd dx = (x - o.ref).cast<cplx>(); return Eigen::Vector3cd(xt + ccross(al, dx));};
+                const Eigen::Vector3cd al = fixed ? Eigen::Vector3cd::Zero() : Eigen::Vector3cd(r.xi.segment<3>(3));
+                const bool flex = !fixed && ND > 6 && r.xi.tail(ND - 6).cwiseAbs().maxCoeff() > 0.0;
+                // the displacement of a hull point; with generalized modes dN: the change of n dS per dS, (div delta) n -
+                // (grad delta)^T n of the modes' part, for the normal n there
+                auto delta_n = [&](const Vec3 &x, const Vec3 &n, Eigen::Vector3cd *dN)
+                {
+                    const Eigen::Vector3cd dx = (x - o.ref).cast<cplx>();
+                    Eigen::Vector3cd d = xt + ccross(al, dx);
+                    if(dN) dN->setZero();
+                    if(flex)
+                        for(int q = 0; q < ND - 6; ++q)
+                        {
+                            Vec3 u; Mat3 G;
+                            o.modes[q].displacement(x, u, G);
+                            d += r.xi(6 + q)*u.cast<cplx>();
+                            if(dN) *dN += r.xi(6 + q)*Vec3(G.trace()*n - G.transpose()*n).cast<cplx>();
+                        }
+                    return d;
+                };
+                auto delta = [&](const Vec3 &x) {return delta_n(x, Vec3::Zero(), nullptr);};
                 // the fields of both halves (s = -1: the mirror image, a field of parity p takes p, vectors their y flipped)
                 auto field = [&](int i, int sh, cplx &phi, cplx &q, Eigen::Vector3cd &v, Eigen::Vector3cd &gp)
                 {
@@ -1304,9 +1360,12 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                         cplx phi, q; Eigen::Vector3cd v, gp;
                         field(i, sh, phi, q, v, gp);
                         const panel &h = hull[i];
-                        const Eigen::Vector3cd dl = delta(mir(h.c));
+                        Eigen::Vector3cd dN;
+                        const Eigen::Vector3cd dl = delta_n(mir(h.c), mir(h.n), &dN);
                         Fv2 += 0.25*rho*v.squaredNorm()*h.n(0)*h.area;
                         Fdp += -0.5*std::real(dl.dot(gp))*h.n(0)*h.area;     // dot: conj of the first
+                        // the modes' turning of the normal with the first-order pressure (the rigid rotation's below)
+                        if(flex) Frot += -0.5*std::real((-rho*(-I*we*phi + q) - rho*g*dl(2))*std::conj(dN(0)))*h.area;
                     }
                     for(int e = 0; e < nW; ++e)
                     {
@@ -1328,7 +1387,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     // rotated buoyancy: F1p = X + T xi - C xi - alpha x (0, 0, rho g V)
                     const Eigen::VectorXcd Fh = r.X + T*r.xi - C.cast<cplx>()*r.xi;
                     const Eigen::Vector3cd F1p = Fh.head<3>() - ccross(al, Eigen::Vector3cd(0.0, 0.0, rho*g*Vol));
-                    Frot = 0.5*std::real(al(1)*std::conj(F1p(2)) - al(2)*std::conj(F1p(1)));
+                    Frot += 0.5*std::real(al(1)*std::conj(F1p(2)) - al(2)*std::conj(F1p(1)));
                 }
                 const double Rn = -(Fwl + Fv2 + Fdp + Frot);
                 if(fixed) r.raw_near_fixed = Rn;

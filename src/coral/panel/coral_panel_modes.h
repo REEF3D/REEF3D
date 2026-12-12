@@ -68,7 +68,21 @@ namespace coral
         static double free_free_beta(int n);
         // a rigid mode as a shape (tests): dof 0..5 about ref, stations from x0 to x1
         static flex_mode rigid(int dof, const Vec3 &ref, double x0, double x1, int ns=3);
+        // the parity about the plane y = 0 (the beam axis in it): +1 for u_x, u_z, theta_y (vertical bending, axial), -1
+        // for u_y, theta_x, theta_z (horizontal bending, torsion); throws for a mode with both
+        int parity() const;
     };
+
+    class panel_mesh;
+    // the hydrostatic restoring of the generalized modes on body b of the mesh (reference point ref of its rigid modes):
+    // the change of the generalized pressure force -int p (u_i . n) dS of mode i with the surface displaced by mode j, the
+    // shapes moving with the body's material (p = -rho g z; n dS of the displaced surface by Nanson's formula):
+    //   C_ij = -rho g int [w_j n_i + z (div u_j n_i - n . (u_i . grad) u_j)] dS,
+    // for a rigid rotation i (about e_i, the lever taken to the displaced point) also - rho g int z (e_i x u_j) . n dS, and
+    // for a generalized mode i with a rigid rotation j (the shape turns with the body) - rho g int z (e_j x u_i) . n dS;
+    // the rigid modes as the fields e_i and e_i x (x - ref). (6 + k) square for the k modes, the six rigid ones first;
+    // the pairs of two rigid modes left zero. The pressure being a conservative load, symmetric (to the quadrature)
+    MatX flex_restoring(const panel_mesh &m, int b, const Vec3 &ref, const std::vector<const flex_mode*> &modes, double rho_g);
 }
 
 #endif

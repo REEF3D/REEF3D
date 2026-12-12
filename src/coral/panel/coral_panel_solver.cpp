@@ -514,14 +514,8 @@ void panel_solver::hydrostatics(hydro_db &db) const
         C(3,5) = -rg*V*(h.cob(0) - r(0));
         C(4,5) = -rg*V*(h.cob(1) - r(1));
     }
-    // generalized modes: the change of the generalized pressure force -int p (u_i . n) dS of mode i with the surface
-    // displaced by mode j, the shapes moving with the body's material (p = -rho g z; n dS of the displaced surface by
-    // Nanson's formula):
-    //   C_ij = -rho g int [w_j n_i + z (div u_j n_i - n . (u_i . grad) u_j)] dS,
-    // for a rigid rotation i (about e_i, the lever taken to the displaced point) also - rho g int z (e_i x u_j) . n dS, and
-    // for a generalized mode i with a rigid rotation j (the shape turns with the body) - rho g int z (e_j x u_i) . n dS;
-    // for the pairs with a generalized mode, the rigid modes as the fields e_i and e_i x (x - ref). The pressure being a
-    // conservative load, the matrix is symmetric (to the quadrature)
+    // generalized modes: the pressure's restoring with the shapes moving with the body's material (flex_restoring,
+    // coral_panel_modes.h), for the pairs with a generalized mode
     const int nm = (int)o.modes.size(), n6 = 6*nb;
     if(nm == 0) return;
     for(int q = 0; q < nm; ++q)
@@ -531,52 +525,17 @@ void panel_solver::hydrostatics(hydro_db &db) const
         db.mode[q].frequency = o.modes[q].frequency;
         db.mode[q].mass = o.modes[q].mass;
     }
-    for(const panel &p : m.p)
+    for(int b = 0; b < nb; ++b)
     {
-        if(p.lid) continue;
-        const int b = p.body;
         std::vector<int> md;                     // the modes on this body: its six, then its generalized ones
+        std::vector<const flex_mode*> fm;
         for(int d = 0; d < 6; ++d) md.push_back(6*b + d);
-        for(int q = 0; q < nm; ++q) if(o.modes[q].body == b) md.push_back(n6 + q);
-        if((int)md.size() == 6) continue;
-        const int k = (int)md.size();
-        for(int t = 1; t + 1 < p.nv; ++t)
-        {
-            const Vec3 &A = p.v[0], &B = p.v[t], &Cc = p.v[t + 1];
-            const double ar = 0.5*(B - A).cross(Cc - A).norm();
-            for(const Vec3 &x : {Vec3(0.5*(A + B)), Vec3(0.5*(B + Cc)), Vec3(0.5*(Cc + A))})
-            {
-                std::vector<Vec3> u(k, Vec3::Zero());
-                std::vector<Mat3> G(k, Mat3::Zero());
-                for(int a = 0; a < k; ++a)
-                {
-                    if(md[a] < n6)
-                    {
-                        const int d = md[a] - 6*b;
-                        if(d < 3) u[a](d) = 1.0;
-                        else
-                        {
-                            Vec3 e = Vec3::Zero(); e(d - 3) = 1.0;
-                            u[a] = e.cross(x - o.ref[b]);
-                            for(int c = 0; c < 3; ++c) G[a].col(c) = e.cross(Vec3::Unit(c));
-                        }
-                    }
-                    else
-                        o.modes[md[a] - n6].displacement(x, u[a], G[a]);
-                }
-                for(int a = 0; a < k; ++a)          // i: the force
-                    for(int c = 0; c < k; ++c)      // j: the displacement
-                    {
-                        if(md[a] < n6 && md[c] < n6) continue;
-                        double v = u[c](2)*u[a].dot(p.n) + x(2)*(G[c].trace()*u[a].dot(p.n) - p.n.dot(G[c]*u[a]));
-                        if(md[a] < n6 && md[a] - 6*b >= 3)
-                            v += x(2)*Vec3::Unit(md[a] - 6*b - 3).cross(u[c]).dot(p.n);
-                        if(md[c] < n6 && md[c] - 6*b >= 3 && md[a] >= n6)
-                            v += x(2)*Vec3::Unit(md[c] - 6*b - 3).cross(u[a]).dot(p.n);
-                        db.C(md[a], md[c]) -= rg*ar/3.0*v;
-                    }
-            }
-        }
+        for(int q = 0; q < nm; ++q) if(o.modes[q].body == b) {md.push_back(n6 + q); fm.push_back(&o.modes[q]);}
+        if(fm.empty()) continue;
+        const MatX Cf = flex_restoring(m, b, o.ref[b], fm, rg);
+        for(size_t a = 0; a < md.size(); ++a)
+            for(size_t c = 0; c < md.size(); ++c)
+                if(a >= 6 || c >= 6) db.C(md[a], md[c]) += Cf(a, c);
     }
 }
 

@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 #include"coral/panel/coral_panel_modes.h"
+#include"coral/panel/coral_panel_mesh.h"
 #include<algorithm>
 #include<cmath>
 #include<fstream>
@@ -180,6 +181,72 @@ flex_mode flex_mode::rigid(int dof, const Vec3 &ref, double x0, double x1, int n
         m.a.push_back(p); m.u.push_back(uu); m.th.push_back(t);
     }
     return m;
+}
+
+int flex_mode::parity() const
+{
+    double sy = 0.0, an = 0.0, off = 0.0, len = 0.0;
+    for(size_t i=0; i<a.size(); ++i)
+    {
+        sy += u[i](0)*u[i](0) + u[i](2)*u[i](2);
+        an += u[i](1)*u[i](1);
+        off = std::max(off, std::fabs(a[i](1)));
+    }
+    if(a.size() > 1) len = std::fabs(a.back()(0) - a.front()(0));
+    // the rotations as the deflection they give over the length
+    for(size_t i=0; i<a.size(); ++i)
+    {
+        sy += len*len*th[i](1)*th[i](1);
+        an += len*len*(th[i](0)*th[i](0) + th[i](2)*th[i](2));
+    }
+    if(off > 1.0e-6*std::max(len, 1.0))
+        throw std::runtime_error("coral::flex_mode: " + name + ": the beam axis must lie in the plane y = 0");
+    if(an <= 1.0e-12*sy) return 1;
+    if(sy <= 1.0e-12*an) return -1;
+    throw std::runtime_error("coral::flex_mode: " + name + ": neither symmetric nor antisymmetric about y = 0");
+}
+
+MatX flex_restoring(const panel_mesh &m, int b, const Vec3 &ref, const std::vector<const flex_mode*> &modes, double rho_g)
+{
+    const int k = 6 + (int)modes.size();
+    MatX C = MatX::Zero(k, k);
+    if(k == 6) return C;
+    for(const panel &p : m.p)
+    {
+        if(p.lid || p.body != b) continue;
+        for(int t = 1; t + 1 < p.nv; ++t)
+        {
+            const Vec3 &A = p.v[0], &B = p.v[t], &Cc = p.v[t + 1];
+            const double ar = 0.5*(B - A).cross(Cc - A).norm();
+            for(const Vec3 &x : {Vec3(0.5*(A + B)), Vec3(0.5*(B + Cc)), Vec3(0.5*(Cc + A))})
+            {
+                std::vector<Vec3> u(k, Vec3::Zero());
+                std::vector<Mat3> G(k, Mat3::Zero());
+                for(int a = 0; a < k; ++a)
+                {
+                    if(a < 3) u[a](a) = 1.0;
+                    else if(a < 6)
+                    {
+                        Vec3 e = Vec3::Zero(); e(a - 3) = 1.0;
+                        u[a] = e.cross(x - ref);
+                        for(int c = 0; c < 3; ++c) G[a].col(c) = e.cross(Vec3::Unit(c));
+                    }
+                    else
+                        modes[a - 6]->displacement(x, u[a], G[a]);
+                }
+                for(int a = 0; a < k; ++a)          // i: the force
+                    for(int c = 0; c < k; ++c)      // j: the displacement
+                    {
+                        if(a < 6 && c < 6) continue;
+                        double v = u[c](2)*u[a].dot(p.n) + x(2)*(G[c].trace()*u[a].dot(p.n) - p.n.dot(G[c]*u[a]));
+                        if(a >= 3 && a < 6) v += x(2)*Vec3::Unit(a - 3).cross(u[c]).dot(p.n);
+                        if(c >= 3 && c < 6 && a >= 6) v += x(2)*Vec3::Unit(c - 3).cross(u[a]).dot(p.n);
+                        C(a, c) -= rho_g*ar/3.0*v;
+                    }
+            }
+        }
+    }
+    return C;
 }
 
 }

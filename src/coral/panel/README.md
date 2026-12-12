@@ -393,8 +393,8 @@ translation and rotation of the section, a hull point moving with its section (`
 the linear analysis of the hull girder (a free-free `member`, input `modes <n>`: `mode_shapes.dat`; `nodes`: the
 bodies whose name starts so, a member's nodes `<member>:`), or the bending mode n of a uniform free-free beam. In the
 time domain the modes are the coordinates of a `modal` structure (`structure/coral_modal.h`) with the dry modes'
-frequency and modal mass. `solve()` only (dense or iterative, with the symmetries); not with `drift`, `qtf`,
-`interaction`, nor at forward speed (`seakeeping`: not yet).
+frequency and modal mass. `solve()` (dense or iterative, with the symmetries); not with `drift`, `qtf`,
+`interaction`. At forward speed: the Rankine solver, below.
 
 Hydrostatic restoring: the pressure's part with the shapes moving with the body's material and turning with the body,
 
@@ -426,9 +426,47 @@ girder a free-free member of 40 elements with the two-node mode at 0.249 Hz):
 Cost: the modes are right-hand sides more (2500 panels, 80 frequencies, 8 modes: 8 s). No comparison with a published
 flexible-barge result yet.
 
+### At forward speed (`seakeeping ... method rankine`)
+
+```
+modal <name> ...
+seakeeping <name> panel <mesh> ... method rankine mode shapes <mode_shapes.dat> <q> [nodes <prefix>] [mode ...]
+           [modal <name>] free 3 5 7 ... [database <db>]
+                                      mode bending <n> <x0> <x1> [axis <z>]
+```
+
+The modes follow the six rigid ones in A, B, X, the motions (`free 7 ..`; their amplitude and phase after the last
+column of `save`) and the database (`hydro ... file <db> ... modal <name>`, with A_inf, B_inf, C_speed of the modes and
+the added resistance as the mean drift). Each mode symmetric or antisymmetric about y = 0 (`flex_mode::parity`). For a
+displacement field delta of the hull the linearised body condition on the mean surface is
+
+    dphi/dn = n . [d(delta)/dt + (W . grad) delta - (delta . grad) W],
+
+so n_j = u_j . n and m_j = n . [(W . grad) u_j - (u_j . grad) W] (the rigid m-terms for u = e_j, e_j x r), with grad u_j
+of the beam shape and (n . grad) W as for the rigid modes. Forces: int p (u_i . n) dS; Tuck's theorem holds for the
+modes as well. Restoring: the hydrostatic matrix above, no speed terms of the steady pressure (as for the rigid modes).
+The structure of the modes for the motions: `modal <name>`, else the frequency and modal mass of the shapes' file. The
+far-field added resistance takes the modes' radiation; the near field their displacement in the relative elevation and
+the pressure gradient, and the turning of the normal as -mean of p1 d(n dS)_x, d(n dS) = (div delta n - (grad delta)^T n) dS.
+
+Measured (unit test `test_rankine_flex`, Wigley III 30 x 6 panels, Fn 0.3; fnpf-coral validation/19_flexible_wigley_speed):
+
+| check | result |
+|---|---|
+| sway, heave, pitch given as shapes, 150 deg: A, B (shape-shape, rigid-shape, shape-rigid), X, motions | 8e-17, 0, 1e-15 of the rigid modes' |
+| their added resistance: far field; near field with the uniform stream, its turning of the normal | 919.3 = 919.3; 385.61 = 385.61, -777.89 = -777.89 N/m2 |
+| near field about the double-body flow | 501.4 against 528.7: the rigid rotation's term takes the force with the Froude-Krylov part about the uniform stream, the shapes' the local pressure about the double-body flow |
+| two-node bending mode, zero speed (damping zones), against the exact Green function: A77, B77, X7, A37 | -1.0 %, -1.6 %, +0.1 %, +0.5 % |
+| limit of large frequency: heave-bending A_inf symmetric; B_inf pitch-bending antisymmetric (Tuck; direct pressure) | 9e-5; 66.95, -66.78 (60.75, -63.51) |
+| flexible Wigley III (60 x 12, two-node mode dry at 12.0 rad/s), 8 frequencies: time domain against the frequency domain | heave, pitch, mode within 1.7 % (7 % at a heave of 0.04) |
+| its effect at Fn 0.3: wet resonance of the mode at w_e 12.3 (mode 1.18 per metre of wave; added resistance 378 against 133 N/m2 rigid) | fd_compare.txt |
+
+Cost as without modes (35 frequencies, 720 + 2360 panels: 82 s against 79 s). No comparison with an experiment or
+another code at forward speed (springing of a flexible ship model) yet.
+
 ## Not yet
 
-- generalized modes at forward speed (the Rankine solver: the m-terms of a deforming hull), with the drift and the QTF;
+- generalized modes with the zero-speed drift forces and the QTF; the encounter-frequency method (`method encounter`) with modes;
 - the yaw moment in the far field; the sum-frequency QTF;
 - bodies standing on the sea bed (their bottom open).
 

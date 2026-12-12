@@ -140,6 +140,7 @@ Architect: Hans Bihs
 //          [cog <x y z>] (gyration <kxx> <kyy> <kzz> | inertia <Ixx> <Iyy> <Izz>) [free <modes 1..6>] [m_range <r>] [lid]
 //          [method <encounter | rankine>] [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>]
 //          [fs_growth <q>] [neumann_kelvin] [radiation <auto | upwind | damping>] [damping_tau <t>] [beach_width <b>] [beach_strength <s>]
+//          [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending <n> <x0> <x1> [axis <z>]] ... [modal <name>]
 //          [save <file>] [database <file>] [quiet]
 //        motions and added resistance of a ship advancing along +x in regular deep-water waves (heading 180: head waves,
 //        the default), computed while the input is read and written to save (<name>_seakeeping.dat), per speed and wave
@@ -156,6 +157,11 @@ Architect: Hans Bihs
 //        (0.3 ahead, 1.0 behind, 0.6 wide, 10 panels per the shortest wave, at most 0.03 L, lateral growth 1.05);
 //        neumann_kelvin: the uniform stream instead of the double-body flow. radiation: upwind (tau = U w_e/g > 1/4),
 //        damping (zones b longest waves wide about the grid, nu = s w_e r^2, a central difference; any tau, U = 0 too),
+//        mode (rankine; may repeat): a generalized mode after the six rigid ones, the mode q of a linear analysis' file or
+//        the bending mode n of a uniform free-free beam (coral_panel_modes.h), symmetric or antisymmetric about y = 0;
+//        free 7 ..: these modes; their modal mass, stiffness and damping from 'modal <name>' (defined before), else the
+//        mass and frequency of the file; their amplitudes and phases after the last column of save; the database holds
+//        them ('hydro ... file <db> ... modal <name>').
 //        auto (default: upwind above tau damping_tau, else damping; damping_tau default 1/4; the upwind A and B settle only
 //        from tau of about 0.6, panel/README.md). The symmetric hull, one body. database (rankine): the
 //        hydrodynamic database for the time domain (hydro ... file), one per speed (several speeds: _1, _2 before the

@@ -87,7 +87,8 @@ void hydro_db::check() const
     for(const mode_info &q : mode)
         if(q.body < 0 || q.body >= nbody())
             throw std::runtime_error("coral::hydro_db: a generalized mode on a body that is not there");
-    if((has_drift || has_qtf || has_qtf_sum) && nmode() > 0)
+    // (the mean drift of a forward-speed database, the added resistance, may stand beside generalized modes)
+    if(((has_drift && !has_speed()) || has_qtf || has_qtf_sum) && nmode() > 0)
         throw std::runtime_error("coral::hydro_db: drift forces and QTFs with generalized modes are not supported");
     if(C.rows()!=nd || C.cols()!=nd)
         throw std::runtime_error("coral::hydro_db: hydrostatics has the wrong size");

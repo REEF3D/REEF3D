@@ -177,18 +177,22 @@ namespace coral
         double U = 0.0;                    // [m/s]
         double beta = 3.141592653589793;   // wave heading [rad] (pi: head waves)
         std::vector<double> w0;            // wave frequencies [rad/s]
-        std::vector<int> free;             // the free modes 0..5 (empty: all six); the others held
+        std::vector<int> free;             // the free modes 0..5 (empty: all); the others held. Rankine with generalized
+                                           // modes (rankine_options::modes): 6.. are these
         double mass = 0.0;                 // <= 0: rho times the displaced volume
         Vec3 cog = Vec3::Zero();
         Mat3 inertia = Mat3::Zero();       // about the cog, global axes
         double m_range = 10.0;             // Maruo: the open ranges of m out to this times max(g/U^2, k0)
         int m_order = 8;                   // Gauss points per segment
+        // the structure of the generalized modes (Rankine): modal mass, stiffness and damping per mode; empty: the mass
+        // and m (2 pi f)^2 of the mode (flex_mode::mass, frequency), no damping
+        std::vector<double> mode_mass, mode_stiffness, mode_damping;
     };
 
     struct seakeeping_result
     {
         double w0 = 0.0, we = 0.0, k0 = 0.0;
-        MatX A, B;                         // 6 x 6 at we with the speed terms
+        MatX A, B;                         // 6 x 6 (Rankine with generalized modes: 6 + M) at we with the speed terms
         Eigen::VectorXcd X, xi;            // per unit wave amplitude, exp(-i we t), phase against the wave at the origin
         double raw = 0.0;                  // added resistance per unit wave amplitude squared [N/m^2], free (moving) ship
         double raw_fixed = 0.0;            // the same held fixed (diffraction only)

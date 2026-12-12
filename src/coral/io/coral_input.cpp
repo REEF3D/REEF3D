@@ -2886,7 +2886,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     for(int i=ifr+1; isnum(i); ++i)
                     {
                         const int d = (int)it.num(i) - 1;
-                        if(d < 0 || d > 5) it.fail("free: modes 1..6");
+                        if(d < 0) it.fail("free: modes 1..6 (7..: the generalized modes)");
                         so.free.push_back(d);
                     }
                 so.m_range = it.get("m_range", so.m_range);
@@ -2912,6 +2912,46 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     rk.fade.push_back({fx0, fx1});
                 }
                 rk.wl_min_nh = it.get("wl_min_nh", rk.wl_min_nh);
+                // generalized modes (coral_panel_modes.h): 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or
+                // 'mode bending <n> <x0> <x1> [axis <z>]'; their structure (modal mass, stiffness, damping) from
+                // 'modal <name>', a modal structure defined before, else the mass and frequency of the shapes' file
+                for(int i=it.find("mode"); i>=0; i=it.find("mode", i+1))
+                {
+                    const std::string kind = it.word(i+1);
+                    flex_mode fm;
+                    try
+                    {
+                        if(kind=="shapes")
+                        {
+                            const bool pre = i+5 < (int)it.t.size() && it.t[i+4]=="nodes";
+                            fm = flex_mode::read(path(it.word(i+2)), (int)it.num(i+3), pre ? it.t[i+5] : std::string());
+                        }
+                        else if(kind=="bending")
+                        {
+                            const bool ax = i+6 < (int)it.t.size() && it.t[i+5]=="axis";
+                            fm = flex_mode::bending((int)it.num(i+2), it.num(i+3), it.num(i+4), ax ? it.num(i+6) : 0.0);
+                        }
+                        else it.fail("mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | bending <n> <x0> <x1> [axis <z>]");
+                    }
+                    catch(const std::exception &e) {it.fail(e.what());}
+                    fm.name = "mode" + std::to_string(rk.modes.size() + 1);
+                    rk.modes.push_back(fm);
+                }
+                if(!rk.modes.empty() && !rankine) it.fail("mode: method rankine (at zero speed: hydro ... panel ... mode)");
+                if(it.has("modal"))
+                {
+                    const auto mo = modals.find(it.word("modal"));
+                    if(mo == modals.end()) it.fail("modal '" + it.word("modal") + "' is not defined before this line");
+                    if(mo->second->nmode() != (int)rk.modes.size())
+                        it.fail("modal '" + it.word("modal") + "' has " + std::to_string(mo->second->nmode()) + " modes, the line " + std::to_string(rk.modes.size()));
+                    for(int q=0; q<mo->second->nmode(); ++q)
+                    {
+                        so.mode_mass.push_back(mo->second->mass()(q));
+                        so.mode_stiffness.push_back(mo->second->stiffness()(q));
+                        so.mode_damping.push_back(mo->second->damping()(q));
+                    }
+                }
+                for(int d : so.free) if(d >= 6 + (int)rk.modes.size()) it.fail("free: a mode that is not there");
                 // the added resistance in the database: far (Maruo), near (pressure integration) or uniform (the near field
                 // with the uniform stream: for a run about the double-body flow a second solve at the same frequencies;
                 // KCS needs it, validation 13)
@@ -2976,7 +3016,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     std::fprintf(f, "# CORAL seakeeping: L %.6g m, heading %.6g deg, rho %.6g; per unit wave amplitude, exp(-i we t), phase "
                                  "against the wave at the origin [deg]\n# Fr lambda/L w0 we |xi1| |xi2| |xi3| |xi4| |xi5| |xi6| arg_xi3 arg_xi5 "
                                  "Raw[N/m2] Raw_fixed[N/m2] A33 B33 A55 B55 A35 B35 A53 B53 |X3| |X5| Raw_near Raw_near_fixed (Rankine: pressure integration) "
-                                 "Raw_near parts: waterline grad-phi^2 motion-through-grad-p1 rotation\n", L, so.beta*180.0/M_PI, ro.rho);
+                                 "Raw_near parts: waterline grad-phi^2 motion-through-grad-p1 rotation%s\n", L, so.beta*180.0/M_PI, ro.rho,
+                                 rk.modes.empty() ? "" : " |q1| arg_q1 .. (generalized modes)");
                     if(it.has("database") && !rankine) it.fail("database: method rankine");
                     for(size_t iu = 0; iu < ro.U.size(); ++iu)
                     {
@@ -3044,7 +3085,11 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                                 rh[j] = rh[solved[j]];
                                 rd[j] = rd[solved[j]];         // the added resistance of the mirror image the same
                                 for(seakeeping_result &x : rh[j])
+                                {
                                     for(int d : {1, 3, 5}) {x.X(d) = -x.X(d); x.xi(d) = -x.xi(d);}
+                                    for(size_t q=0; q<rk.modes.size(); ++q)
+                                        if(rk.modes[q].parity() < 0) {x.X(6 + q) = -x.X(6 + q); x.xi(6 + q) = -x.xi(6 + q);}
+                                }
                             }
                             std::string dbf = it.word("database");
                             if(ro.U.size() > 1)
@@ -3064,8 +3109,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                                     std::fprintf(f, " %.4f %.4f %.6e %.6e", std::arg(r.xi(2))*180.0/M_PI, std::arg(r.xi(4))*180.0/M_PI, r.raw, r.raw_fixed);
                                     std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e", r.A(2,2), r.B(2,2), r.A(4,4), r.B(4,4),
                                                  r.A(2,4), r.B(2,4), r.A(4,2), r.B(4,2), std::abs(r.X(2)), std::abs(r.X(4)));
-                            std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e\n", r.raw_near, r.raw_near_fixed, r.raw_near_parts(0),
+                            std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e", r.raw_near, r.raw_near_fixed, r.raw_near_parts(0),
                                          r.raw_near_parts(1), r.raw_near_parts(2), r.raw_near_parts(3));
+                            for(int q=6; q<(int)r.xi.size(); ++q) std::fprintf(f, " %.6e %.4f", std::abs(r.xi(q)), std::arg(r.xi(q))*180.0/M_PI);
+                            std::fprintf(f, "\n");
                                 }
                             }
                             continue;
@@ -3091,8 +3138,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             std::fprintf(f, " %.4f %.4f %.6e %.6e", std::arg(r.xi(2))*180.0/M_PI, std::arg(r.xi(4))*180.0/M_PI, r.raw, r.raw_fixed);
                             std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e", r.A(2,2), r.B(2,2), r.A(4,4), r.B(4,4),
                                          r.A(2,4), r.B(2,4), r.A(4,2), r.B(4,2), std::abs(r.X(2)), std::abs(r.X(4)));
-                            std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e\n", r.raw_near, r.raw_near_fixed, r.raw_near_parts(0),
+                            std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e", r.raw_near, r.raw_near_fixed, r.raw_near_parts(0),
                                          r.raw_near_parts(1), r.raw_near_parts(2), r.raw_near_parts(3));
+                            for(int q=6; q<(int)r.xi.size(); ++q) std::fprintf(f, " %.6e %.4f", std::abs(r.xi(q)), std::arg(r.xi(q))*180.0/M_PI);
+                            std::fprintf(f, "\n");
                         }
                     }
                     std::fclose(f);

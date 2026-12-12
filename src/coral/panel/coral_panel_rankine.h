@@ -43,6 +43,15 @@ Architect: Hans Bihs
 // The ship moves along +x (the steady flow -U e_x far away); symmetric about y = 0 (the half y > 0 solved, the parts
 // symmetric and antisymmetric about y = 0 apart). One body; the waterline integrals and the steady wave neglected.
 //
+// Generalized (flexible) modes (rankine_options::modes): for a displacement field u_j of the hull the linearised body
+// condition on the mean surface is dphi/dn = n . [d(delta)/dt + (W . grad) delta - (delta . grad) W] (the point moved to
+// x + delta, the normal turned by -(grad delta)^T n; W . n = 0), so n_j = u_j . n and
+//   m_j = n . [(W . grad) u_j - (u_j . grad) W]         (the rigid modes' m-terms for u = e_j, e_j x r).
+// The generalized force is int p (u_i . n) dS as for the rigid modes; Tuck's theorem holds for them as well
+// (int n_i W . grad phi dS = -int m_i phi dS, from Stokes' theorem on phi u_i x W). The hydrostatic restoring is
+// flex_restoring (coral_panel_modes.h); the near field takes delta with the modes and, for the turning of the normal,
+// -mean of p1 d(n dS)_x with d(n dS) = (div delta n - (grad delta)^T n) dS and p1 with -rho g delta_z.
+//
 // Added resistance two ways (seakeeping_result):
 //   raw       Maruo's far-field formula with the Kochin function by Green's identity (hull, the Neumann-Kelvin source
 //             term on the free-surface grid, the waterline line integral). It does not converge in m for hulls whose
@@ -120,6 +129,9 @@ namespace coral
         double gmres_tol = 1.0e-8;         // relative residual
         int gmres_restart = 100;
         int gmres_maxit = 3000;
+        // generalized modes (coral_panel_modes.h) after the six rigid ones, each symmetric or antisymmetric about y = 0
+        // (flex_mode::parity; body ignored): n_j = u_j . n and m_j = n . [(W . grad) u_j - (u_j . grad) W] at the centroids
+        std::vector<flex_mode> modes;
         bool verbose = true;
     };
 
@@ -156,6 +168,7 @@ namespace coral
 
         int n_hull() const {return nH;}
         int n_fs() const {return nF;}
+        int n_dof() const {return ND;}     // 6 + the generalized modes
 
     private:
         // one encounter frequency: so.w0[j] the wave frequency of heading beta[j] (one result per heading)
@@ -183,7 +196,12 @@ namespace coral
         // the steady flow per U = 1 at x from the double-body velocity v there
         Vec3 base_flow(const Vec3 &v, double x) const {return Vec3(-1.0, 0.0, 0.0) + db_share(x)*(v + Vec3(1.0, 0.0, 0.0));}
         // generalised normals and the m-terms (double-body or uniform stream) at the half hull's centroids, speed U
-        void hull_modes(double U, std::vector<Eigen::Matrix<double, 6, 1>> &nj, std::vector<Eigen::Matrix<double, 6, 1>> &mj) const;
+        // (then the generalized modes')
+        void hull_modes(double U, std::vector<VecX> &nj, std::vector<VecX> &mj) const;
+        int ND = 6;                        // 6 + the generalized modes
+        std::vector<int> par;              // the parity of each mode about y = 0
+        // the hydrostatic restoring (6 + M square) about the reference point, without the weight
+        MatX restoring() const;
     };
 }
 

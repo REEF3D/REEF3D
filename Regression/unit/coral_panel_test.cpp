@@ -1760,6 +1760,121 @@ static void test_sections()
           fmt("box: breadth, draught, area exact (%.0e); Wigley 60 x 12, 20 stations: within %.2f %% of B T, the sum of the areas %.2f %% from the volume", eb, 100.0*ew, 100.0*(vol/V - 1.0)));
 }
 
+// generalized modes at forward speed (rankine_seakeeping): rigid sway, heave and pitch given as shapes repeat the rigid
+// modes (the m-terms n . [(W . grad) u - (u . grad) W], the forces, the motions, both added resistances: the near field
+// with the modes' displacement and their turning of the normal); a bending mode: the limit of large frequency, the database
+static void test_rankine_flex()
+{
+    const double L = 3.0, g = 9.81, rho = 999.1;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    const panel_hydrostatics hs = pm.hydrostatics(0);
+    const double mass = rho*hs.volume, Iyy = mass*0.75*0.75;
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false;
+    seakeeping_options so;
+    so.U = 0.3*std::sqrt(g*L);
+    so.inertia = Iyy*Mat3::Identity();
+    so.beta = 150.0*M_PI/180.0;
+    so.free = {1, 2, 4};
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    so.m_range = 5.0;
+    const seakeeping_result a = rankine_seakeeping(pm, ro).solve(so)[0];
+    rankine_options rf = ro;
+    rf.modes = {flex_mode::rigid(2, Vec3::Zero(), -0.5*L, 0.5*L), flex_mode::rigid(4, Vec3::Zero(), -0.5*L, 0.5*L),
+                flex_mode::rigid(1, Vec3::Zero(), -0.5*L, 0.5*L), flex_mode::bending(1, -0.5*L, 0.5*L)};
+    const MatX Cf = flex_restoring(pm, 0, Vec3::Zero(), {&rf.modes[0], &rf.modes[1], &rf.modes[2], &rf.modes[3]}, rho*g);
+    seakeeping_options sf = so;
+    sf.free = {8, 6, 7};
+    sf.mode_mass = {mass, Iyy, mass, 0.25*mass};
+    // the restoring of the shapes made the rigid modes' (a rotation as a linear field has another: coral_panel_modes.h)
+    sf.mode_stiffness = {rho*g*hs.awp - Cf(6,6), rho*g*(hs.sxx + hs.volume*hs.cob(2)) - Cf(7,7), -Cf(8,8), 0.0};
+    rankine_seakeeping rsf(pm, rf);
+    const seakeeping_result b = rsf.solve(sf)[0];
+    const int ia[3] = {1, 2, 4}, ib[3] = {8, 6, 7};
+    double dT = 0.0, dX = 0.0, dxi = 0.0, sc = 0.0;
+    for(int i = 0; i < 3; ++i)
+    {
+        for(int j = 0; j < 3; ++j)
+        {
+            sc = std::max(sc, std::fabs(a.A(ia[i], ia[j])) + std::fabs(a.B(ia[i], ia[j])));
+            // shape with shape, rigid with shape, shape with rigid
+            for(int k = 0; k < 3; ++k)
+            {
+                const int r = k == 1 ? ia[i] : ib[i], c = k == 2 ? ia[j] : ib[j];
+                dT = std::max(dT, std::fabs(b.A(r, c) - a.A(ia[i], ia[j])) + std::fabs(b.B(r, c) - a.B(ia[i], ia[j])));
+            }
+        }
+        dX = std::max(dX, std::abs(b.X(ib[i]) - a.X(ia[i]))/std::abs(a.X(ia[i])));
+        dxi = std::max(dxi, std::abs(b.xi(ib[i]) - a.xi(ia[i]))/std::abs(a.xi(ia[i])));
+    }
+    check(rsf.n_dof() == 10 && dT < 1e-9*sc && dX < 1e-9 && dxi < 1e-6,
+          fmt("Rankine, sway, heave and pitch as shapes at Fn 0.3, 150 deg: A, B %.1e, X %.1e, motions %.1e of the rigid modes'",
+              dT/sc, dX, dxi));
+    rankine_options rn = ro, rnf = rf;
+    rn.double_body = false; rnf.double_body = false;
+    const seakeeping_result an = rankine_seakeeping(pm, rn).solve(so)[0], bn = rankine_seakeeping(pm, rnf).solve(sf)[0];
+    // with the uniform stream the same to rounding; about the double-body flow the rigid rotation's term takes the
+    // first-order force with the Froude-Krylov part about the uniform stream (X), the shapes' the local pressure with the
+    // incident wave about the double-body flow: the two differ there
+    check(std::fabs(b.raw/a.raw - 1.0) < 1e-6 && std::fabs(bn.raw_near/an.raw_near - 1.0) < 1e-6
+          && std::fabs(bn.raw_near_parts(3)/an.raw_near_parts(3) - 1.0) < 1e-6 && std::fabs(b.raw_near/a.raw_near - 1.0) < 0.1,
+          fmt("Rankine, the shapes' added resistance: far field %.4g (rigid %.4g); near field, uniform stream %.5g (%.5g)", b.raw, a.raw,
+              bn.raw_near, an.raw_near)
+          + fmt(", its turning of the normal %.5g (%.5g); double-body flow %.4g (%.4g)", bn.raw_near_parts(3), an.raw_near_parts(3),
+                b.raw_near, a.raw_near));
+    // the bending mode: its damping from the forced motion positive, the added mass close to the limit's; the limit of
+    // large frequency: A symmetric, B_inf antisymmetric with Tuck's theorem (reciprocity) for heave and bending
+    const auto iu = rsf.infinite_frequency(so.U);
+    rankine_options rt = rf;
+    rt.direct_pressure = false;
+    const auto it = rankine_seakeeping(pm, rt).infinite_frequency(so.U);
+    const double as = std::fabs(iu.A(2,9) - iu.A(9,2))/std::sqrt(iu.A(2,2)*iu.A(9,9));
+    const double bt = std::fabs(it.B(4,9) + it.B(9,4))/std::max(std::fabs(it.B(4,9)), 1e-300);
+    const double bh = std::fabs(it.B(6,7) - it.B(2,4))/std::fabs(it.B(2,4));
+    check(b.B(9,9) > 0.0 && b.A(9,9) > 0.0 && iu.A(9,9) > 0.0 && as < 1e-3 && bt < 0.05 && bh < 1e-9 && std::fabs(it.B(9,9)) < 0.05*std::fabs(it.B(4,9)),
+          fmt("Rankine, two-node bending mode: A, B at we %.4g, %.4g; A_inf %.4g, heave-bending asymmetry %.1e", b.A(9,9), b.B(9,9),
+              iu.A(9,9), as)
+          + fmt("; B_inf (Tuck) pitch-bending %.4g, %.4g; direct %.4g, %.4g", it.B(4,9), it.B(9,4), iu.B(4,9), iu.B(9,4)));
+    // zero speed (damping zones): the bending mode's added mass, damping and excitation against the panel solver with the
+    // exact Green function (the rigid modes: within 0.08 on this mesh, test_rankine_seakeeping)
+    {
+        rankine_options rz = ro;
+        rz.modes = {flex_mode::bending(1, -0.5*L, 0.5*L)};
+        seakeeping_options s0 = so;
+        s0.U = 0.0; s0.beta = M_PI; s0.free = {2, 4};
+        const seakeeping_result z = rankine_seakeeping(pm, rz).solve(s0)[0];
+        panel_mesh pl = pm;
+        pl.add_lid();
+        panel_options po;
+        po.rho = rho; po.g = g; po.w = s0.w0; po.beta = {M_PI}; po.verbose = false;
+        po.modes = rz.modes;
+        const hydro_db e = panel_solver(pl, po).solve();
+        const double da = z.A(6,6)/e.A[0](6,6) - 1.0, dbb = z.B(6,6)/e.B[0](6,6) - 1.0, dx = std::abs(z.X(6))/std::abs(e.X[0][0](6)) - 1.0;
+        const double dc = z.A(2,6)/e.A[0](2,6) - 1.0;
+        check(std::fabs(da) < 0.08 && std::fabs(dbb) < 0.08 && std::fabs(dx) < 0.08 && std::fabs(dc) < 0.08,
+              fmt("Rankine at zero speed, bending mode against the exact Green function: A77 %+.3f, B77 %+.3f, |X7| %+.3f, A37 %+.3f", da, dbb,
+                  dx, dc));
+    }
+    // a mode neither symmetric nor antisymmetric is refused; the database with the modes written and read
+    rankine_options rb = ro;
+    rb.modes = {flex_mode::rigid(2, Vec3::Zero(), -0.5*L, 0.5*L)};
+    for(Vec3 &u : rb.modes[0].u) u(1) = 0.5;
+    bool refused = false;
+    try {rankine_seakeeping x(pm, rb);} catch(const std::exception &) {refused = true;}
+    seakeeping_options sh = sf;
+    sh.beta = M_PI;
+    const hydro_db db = rsf.database(rsf.solve(sh), sh);
+    db.write("coral_panel_test_speed_flex.db");
+    hydro_db rd;
+    rd.read("coral_panel_test_speed_flex.db");
+    std::remove("coral_panel_test_speed_flex.db");
+    check(refused && rd.nmode() == 4 && rd.ndof() == 10 && rd.has_speed() && rd.has_drift && std::fabs(rd.C(9,9)/Cf(9,9) - 1.0) < 1e-5
+          && std::fabs(rd.C(6,6)/(rho*g*hs.awp) - 1.0) < 1e-2 && rd.Binf.rows() == 10 && rd.D[0][0](0) < 0.0,
+          fmt("Rankine database with 4 modes: C of the bending mode %.4g, of the heave shape %.4g (rho g Awp %.4g), added resistance %.4g",
+              rd.C(9,9), rd.C(6,6), rho*g*hs.awp, -rd.D[0][0](0)));
+}
+
 // generalized (flexible) modes: rigid heave and pitch given as shapes repeat the rigid modes, the hydrostatic restoring of
 // a bending mode of a box against its closed form, the damping against the excitation (Haskind), the database's file
 static void test_flex_modes()
@@ -1913,6 +2028,7 @@ int main()
     test_rankine_fade();
     test_sections();
     test_flex_modes();
+    test_rankine_flex();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
