@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_box_channel_fr077_si12",
+ "ctrl_add": [
+  "A 270 2"
+ ],
+ "same_as": "sflow_2d_box_channel_fr077_si12",
+ "same_as_rtol": 0.001,
+ "same_as_atol": 0.001,
+ "description": "sflow_2d_box_channel_fr077_si12 on the reference device in single precision (A 270 2): in- and outflow (B 60) on the device (the inflow sides as open edges whose ghost cells the host sets each step with ioflow_f::discharge2D and inflow2D, the outflow side with velocities of zero gradient not into the grid and the level of F 50 2 in every stage), within 0.001 of the CPU run (atol 0.001 for the cross-flow Q, round-off of the flow of 2.6 m/s in single precision: 8.9e-5 on the reference device, 1.1e-4 on the Metal GPU of an M3 Max) (needs patch Metal GPU/SFLOW/0036).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "inflow",
+  "outflow",
+  "device",
+  "semi_implicit"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): in- and outflow (B 60)"
+ ],
+ "architect": "Hans Bihs"
+}

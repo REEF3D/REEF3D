@@ -1,0 +1,30 @@
+{
+ "base": "sflow_2d_stokes2_wide_hs_a270_3_ckpt",
+ "same_as": "sflow_2d_stokes2_wide_hs_a270_3_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_stokes2_wide_hs_a270_3_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_WSF",
+    "REEF3D_SFLOW_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "100"
+ },
+ "description": "the restart of sflow_2d_stokes2_wide_hs_a270_3_ckpt from step 100 (I 45 100) on the device: regression.py ranks: the final state bitwise that of the uninterrupted run (sflow_device::restore: the arrays, the parameters of the step and the flags of the device as they were) (needs patch Metal GPU/SFLOW/0037).",
+ "tags": [
+  "2d",
+  "sflow",
+  "waves",
+  "relaxation",
+  "device",
+  "checkpoint"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): the restart from a checkpoint of the explicit step with the relaxation wave generation (sflow_device::restore)"
+ ],
+ "architect": "Hans Bihs"
+}

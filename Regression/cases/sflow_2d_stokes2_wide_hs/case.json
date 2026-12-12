@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_stokes2",
+ "control_set": {
+  "B 10": "0.0 28.0 0.0 0.1 0.0 1.0"
+ },
+ "steps": 1000,
+ "ctrl_set": {
+  "A 220": "0"
+ },
+ "description": "sflow_2d_stokes2 five cells wide (B 10, dy 0.02 m), 1000 steps, explicit SSP-RK3, hydrostatic (A 220 0): the relaxation wave generation (B 98 2) and the beach (B 99 1); the CPU run of the device cases sflow_2d_stokes2_wide_hs_a270_*",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "waves",
+  "iowave",
+  "relaxation"
+ ],
+ "covers": [
+  "iowave_sflow_relax (B 98 2) with explicit SSP-RK3, hydrostatic (A 220 0)"
+ ],
+ "architect": "Hans Bihs"
+}

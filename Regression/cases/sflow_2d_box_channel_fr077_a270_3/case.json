@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_box_channel_fr077",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_box_channel_fr077",
+ "same_as_rtol": 1e-10,
+ "same_as_atol": 1e-12,
+ "description": "sflow_2d_box_channel_fr077 on the reference device in double (A 270 3): in- and outflow (B 60) on the device (the inflow sides as open edges whose ghost cells the host sets each step with ioflow_f::discharge2D and inflow2D, the outflow side with velocities of zero gradient not into the grid and the level of F 50 2 in every stage), within 1e-10 of the CPU run (atol 1e-12 for the round-off cross-flow Q) (needs patch Metal GPU/SFLOW/0036).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "inflow",
+  "outflow",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): in- and outflow (B 60)"
+ ],
+ "architect": "Hans Bihs"
+}
