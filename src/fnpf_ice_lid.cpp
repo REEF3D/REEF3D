@@ -286,6 +286,7 @@ void fnpf_ice::footprint(lexer *p, fdm_fnpf *c)
         const double wr  = sqrt(Kxx/MAX(fl.Ib[0][0],1.0e-20));
         const double wp  = sqrt(Kyy/MAX(fl.Ib[1][1],1.0e-20));
         fl.omega = MAX(sqrt(Kz/MAX(fl.mass,1.0e-20)), is2D ? wp : MAX(wr,wp));
+        fl.Afp = scale[f]*S0;
     }
     
     for(auto &e : cell)
@@ -373,8 +374,16 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         // where the surface stands above the floe top (a pitching edge under a crest), the stiff lid
         // spring would otherwise press the surface down by k*(eta - z_b) >> rho_w*g*h and squeeze out a
         // spike in front of the edge; on fine grids this lifted the floe off (A 416, 0: no cap).
+        // The cap is the buoyancy of the whole floe spread over its loaded footprint: per projected area
+        // h/cos(tilt), and the full floe area over the part of the footprint inside the domain. Without
+        // the two factors a strongly tilted floe, or one cut by the domain side wall, could not carry its
+        // weight under the cap and sank (MIZ strip, floes drifted against the side walls).
         if(pcap>0.0)
-        arg = MIN(arg, pcap*rhow*g*(fl.h + ho));
+        {
+        const double cz   = MAX(fabs(fl.nb[2]), 0.3);
+        const double acut = (fl.Afp>0.0) ? MAX(1.0, fl.area/fl.Afp) : 1.0;
+        arg = MIN(arg, pcap*rhow*g*(fl.h/cz + ho)*acut);
+        }
         
         e.pl = MAX(arg,0.0);
         if(stage==1)

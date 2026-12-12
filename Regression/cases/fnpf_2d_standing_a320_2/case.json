@@ -1,0 +1,17 @@
+{
+ "base": "fnpf_2d_standing_a301",
+ "ctrl_set": {
+  "A 320": "2"
+ },
+ "description": "FNPF 2D linear standing wave of fnpf_2d_standing_a301 (closed tank, one wave length, 32 cells) with the horizontal derivatives of the Laplace equation of fourth order (A 320 2): the stencils at the two walls take the mirror image of the solution. Phase speed error of this wave with 16 cells per wave length: -0.44 % with cds2, +0.05 % with A 320 2 (FNPF_check/validation/02).",
+ "tags": [
+  "quick",
+  "2d",
+  "fnpf",
+  "solver"
+ ],
+ "covers": [
+  "fnpf_laplace_cds2::o4_rhs",
+  "A 320 2 at walls (mirror image)"
+ ]
+}

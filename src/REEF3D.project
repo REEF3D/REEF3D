@@ -2589,6 +2589,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Laplace">
           <File Name="fnpf_laplace_cds2.cpp"/>
+          <File Name="fnpf_laplace_cds2_o4.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Initialize">
           <File Name="fnpf_ini_restart_read.cpp"/>

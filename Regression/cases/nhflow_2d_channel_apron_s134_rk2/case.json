@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_2d_channel_apron_s134",
+ "ctrl_set": {
+  "S 10": "12"
+ },
+ "np": 1,
+ "steps": 1500,
+ "description": "nhflow_2d_channel_apron_s134 with the RK2 sediment step (S 10 12): the apron of S 134 1 keeps its top at 0.0100 m as with S 10 1 (sediment_RK2 did not call no_pickup: the apron was eroded by the pick-up of suspended load, to 0.0076 m).",
+ "tags": [
+  "2d",
+  "nhflow",
+  "sediment",
+  "suspended"
+ ],
+ "covers": [
+  "sediment_RK2::RK2_step1_nhflow: no_pickup (S 134 1 with S 10 12)"
+ ]
+}

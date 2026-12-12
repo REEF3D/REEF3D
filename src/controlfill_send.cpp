@@ -804,6 +804,8 @@ void control::ctrlsend()
     dd++;
     dctrl[dd] = A597;
     dd++;
+    dctrl[dd] = A598;
+    dd++;
     ictrl[ii] = A580;
     ii++;
     ictrl[ii] = A581;

@@ -199,6 +199,29 @@ bedshear::~bedshear()
 {
 }
 
+// local water depth above the bed of column (i,j): the zero of the level set above bedzh (CFD)
+double bedshear::waterdepth(lexer *p, fdm *a, sediment_fdm *s)
+{
+    const int kb = s->bedk(i,j);
+    double zfs = s->bedzh(i,j);
+    
+    if(a->phi(i,j,kb)<0.0)
+    return 0.0;
+    
+    for(int q=kb+1; q<p->knoz; ++q)
+    {
+        if(a->phi(i,j,q)<0.0)
+        {
+        const double p0 = a->phi(i,j,q-1);
+        const double p1 = a->phi(i,j,q);
+        zfs = p->ZP[q-1+marge] + p0/(p0-p1)*(p->ZP[q+marge] - p->ZP[q-1+marge]);
+        return MAX(0.0, zfs - s->bedzh(i,j));
+        }
+    }
+    
+    return p->ZP[p->knoz-1+marge] - s->bedzh(i,j);
+}
+
 // CFD
 void bedshear::taubed(lexer *p, fdm * a, ghostcell *pgc, sediment_fdm *s)
 {
@@ -225,7 +248,17 @@ void bedshear::taubed(lexer *p, fdm * a, ghostcell *pgc, sediment_fdm *s)
     {
     dist = p->DZN[KP];
     
-    zval = s->bedzh(i,j) + 1.6*dist;
+    // sample height: 1.6 DZN above the bed; S 69 1: at most half the local water depth (thin swash films:
+    // 1.6 DZN lies in the air above them), at least half a cell
+    double zs = 1.6*dist;
+    
+    if(p->S69==1)
+    {
+    const double h = waterdepth(p,a,s);
+    zs = MAX(0.5*dist, MIN(1.6*dist, 0.5*h));
+    }
+    
+    zval = s->bedzh(i,j) + zs;
     
 
     uvel=p->ccipol1(a->u,xip,yip,zval);
@@ -233,9 +266,23 @@ void bedshear::taubed(lexer *p, fdm * a, ghostcell *pgc, sediment_fdm *s)
     wvel=p->ccipol3(a->w,xip,yip,zval);
 
     u_abs = sqrt(uvel*uvel + vvel*vvel  + wvel*wvel);
+    
+    // S 69 1: only the bed-parallel part of the sample velocity shears the bed
+    if(p->S69==1)
+    {
+    const double sx = (s->bedzh(i+1,j) - s->bedzh(i-1,j))/(p->DXP[IP] + p->DXP[IM1]);
+    const double sy = p->j_dir==1 ? (s->bedzh(i,j+1) - s->bedzh(i,j-1))/(p->DYP[JP] + p->DYP[JM1]) : 0.0;
+    const double un = (-sx*uvel - sy*vvel + wvel)/sqrt(1.0 + sx*sx + sy*sy);
+    
+    u_abs = sqrt(MAX(0.0, u_abs*u_abs - un*un));
+    
+        // dry bed: no shear
+        if(waterdepth(p,a,s)<1.0e-4)
+        u_abs = 0.0;
+    }
 
     // log law at the height of the velocity sample
-    u_plus = uplus(1.6*dist,s->ks_eff(i,j));
+    u_plus = uplus(zs,s->ks_eff(i,j));
 
     tau_eff = density*(u_abs*u_abs)/(u_plus*u_plus);
     
@@ -249,7 +296,7 @@ void bedshear::taubed(lexer *p, fdm * a, ghostcell *pgc, sediment_fdm *s)
     // S 59 1: max(tau_log, Soulsby DATA13), S 59 2: Soulsby DATA13
     if(p->S16==9 && p->S59>=1)
     {
-    double tau_wc = tau_wave_current(p,uvel,vvel,s->ks_eff(i,j),density,1.6*dist);
+    double tau_wc = tau_wave_current(p,uvel,vvel,s->ks_eff(i,j),density,zs);
     tau_eff = p->S59==1 ? MAX(tau_eff, tau_wc) : tau_wc;
     }
     }

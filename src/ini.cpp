@@ -94,7 +94,7 @@ void control::ini_default()
     A316=-1;     // int wet-dry WENO5 near the shoreline: 0 legacy (zero gradient), 1 first-order fallback from wet neighbours; -1 (not given): 1 with dynamic wetting-drying (A 343 2/3), 0 with the static coastline (A 343 0/1)
     A318=0;      // int WENO5 nonlinear weights for FNPF free-surface gradients: 0 WENO-JS, 1 WENO-Z, 2 TENO5
     A319=1.0e-5; // double TENO5 cutoff C_T for FNPF (A318 2)
-    A320=1;		  // int order of Laplace equation
+    A320=1;      // int FNPF Laplace equation: 1 second order (cds2); 2 the horizontal derivatives (d2/dx2, d2/dy2 and the x, y differences of the sigma cross terms) of fourth order in the RK3 / RK4 stage solves, as a correction of the right-hand side from the start value of the solve (A 321 >= 1; exact with the Picard passes A 324); mirror image at walls; second order within two cells of dry columns, the wave maker B 98 3/4 and the active beach B 99 3/4, with mesh refinement (G 1), resolved bodies (X 10) and theta-Robin (A 310 5)
     A430=0.0;    // double FNPF Laplace, RK3/RK4 stage solves (REEFMG): residual tolerance relative to the right-hand side of the potential without its mean surface value (0: N 44, relative to the full right-hand side)
     A321=2;      // int FNPF Laplace, RK3/RK4 stage solves: 1 start value extrapolated in time from the solution of the last step (one 3D array), 2 (default) as 1 and the coarse levels of REEFMG of the first stage solve kept for the other stages of the step; 0 start value and coarse levels as before 11 November 2026
     A324=0;      // int FNPF Laplace: max Picard iterations for the explicit sigma cross-derivative terms (0 = lagged by one RK stage, legacy)
@@ -358,6 +358,7 @@ void control::ini_default()
     A582=0;      // int NHFLOW breaking A 550 3/4/5: no breaking viscosity on the rising faces (deta/dt > 0) steeper than A 582 deg (45: the steep bore front free, the undulations behind it damped; 1: all rising faces), 0 off; with A 577 > 0 only in plunging events
     A595=2.0;    // double NHFLOW breaking A 577: latest start of the breaking viscosity after the onset of the crest tracking, in sqrt(L_k/g)
     A597=0.0;    // double NHFLOW breaking A 550: no breaking viscosity on the swash (still-water depth WL - eta <= 0, the bed above the still water level), linear to the full value at the still-water depth A 597 [m]; the flags are kept; 0: off
+    A598=0.0;    // double NHFLOW breaking A 597: height above the still water level [m] up to which the breaking viscosity stays on (the lower swash; the taper runs from bed level A 598 above the still water level to A 597 - A 598 below it), 0: as A 597
     A596=0.3;    // double NHFLOW breaking A 577: plunging events, Iribarren number tan(beta)/sqrt(H_b/L_0) at the onset >= A 596; the others keep A 550 4
     A580=0;      // int DIVEMesh solids (S): 0 bed level, 1 immersed solids (direct forcing)
     
@@ -1463,7 +1464,7 @@ void control::ini_default()
     S96=1.0;                // double spiral-flow intensity factor E_spir of alpha_I = E_spir 2/kappa^2 (1 - sqrt(g)/(kappa C))
     S98=0.0;                // double S 95 with SFLOW: beta_c of the dispersion of the main-flow momentum by the spiral flow (0 off; Delft3D-FLOW secondary flow, 0.5 typical)
     S97=1.0;                // double S 95 2: factor of the adaptation length of the spiral flow L_a = S97 (m-1) h/(2 kappa^2), m = kappa C/sqrt(g)
-    S69=0;                  // int log-law bed shear (S 16 1, 2, 9; NHFLOW): 0 |u| of the first cell, 1 its bed-parallel part (without the component normal to the bed)
+    S69=0;                  // int log-law bed shear: 0 |u| of the velocity sample, 1 its bed-parallel part (without the component normal to the bed); NHFLOW S 16 1, 2, 3, 9; CFD S 16 1, 9: 1 also samples at most half the local water depth above the bed (not 1.6 DZN, in the air above thin swash films) and gives no shear on a dry bed
     S67=0.0;                // double SFLOW: bed load in shallow water, none below S 67 d50 of water, full from 2 S 67 d50 (0: off)
     S64=0.0;                // double SFLOW: suspended part f_s of the transport formula, relaxed over L_s = h|U|/(S65 ws) (0: off)
     S65=1.0;                // double S 64: ratio of the near-bed to the depth-averaged concentration in L_s

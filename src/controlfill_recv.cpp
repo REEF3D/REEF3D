@@ -800,6 +800,8 @@ void control::ctrlrecv()
     dd++;
     A597 = dctrl[dd];
     dd++;
+    A598 = dctrl[dd];
+    dd++;
     A580 = ictrl[ii];
     ii++;
     A581 = ictrl[ii];
