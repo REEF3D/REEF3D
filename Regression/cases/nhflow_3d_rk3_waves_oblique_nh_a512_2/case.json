@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_rk3_waves_oblique_nh",
+ "ctrl_add": [
+  "A 512 2",
+  "W 2 0.01",
+  "A 519 1",
+  "B 50 0.05",
+  "N 43 1.0e-12"
+ ],
+ "description": "nhflow_3d_rk3_waves_oblique_nh with the implicit momentum diffusion (A 512 2, a viscosity of 0.01 m2/s so that it shows) and the bed friction of the wall-function bed in its systems (A 519 1, ks 0.05 m; nhflow_bcmom::bed_implicit) (the systems solved to N 43 1e-12: with the default 1e-5 of the residual per cell the solution of the CPU differs from the exact one by 3e-6 in UH); the CPU run of the device cases `_a500_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "nonhydrostatic",
+  "waves"
+ ],
+ "covers": [
+  "NHFLOW implicit momentum diffusion with the bed friction in the system"
+ ],
+ "architect": "Hans Bihs"
+}

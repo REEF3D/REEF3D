@@ -75,6 +75,14 @@ private:
     
     std::vector<double> fold;
     
+    // A 320 2: the horizontal derivatives of the Laplace equation of fourth order, as a correction of the
+    // right-hand side (fnpf_laplace_cds2_o4.cpp)
+    void o4_rhs(lexer*, fdm_fnpf*, const double *f, double *rhs);
+    void o4_weights(lexer*);
+    std::vector<double> o4_xx,o4_x,o4_yy,o4_y;   // 5 weights per i (j): second and first derivative at XP (YP)
+    std::vector<double> o4_hx,o4_hy,o4_dx,o4_dy; // column work space
+    std::vector<double> o4_f;                    // the start value of the solve with its halo columns
+    
     // A 321
     std::vector<double> fn;      // the solution at t^n (t^n-1 until the first solve of the step)
     double sv_a = 1.0, sv_b = 0.0, sv_dt = 0.0;
