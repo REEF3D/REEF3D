@@ -45,6 +45,10 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   the rigid pile's Morison force to the uniform 0.05 m grid over 5-15 s is 0.39 % reading level 0
   and 0.29 % reading the patch; the placed run gives the loads of the 1-rank run to 2e-7 N. A point
   within two cells of a patch edge (at x = 20 m the placed patches end at the rank cut) reads level 0.
+  Moored box with dynamic lines and Morison members (Wu et al. 2019, wave 1, one level 0.04 → 0.02 m,
+  2 ranks, 30 s), first harmonic over 10-30 s against the uniform 0.02 m grid, level-0 → patch
+  sampling: pitch +8.3 → −0.1 %, face member Fx −25.0 → −1.1 %, bottom members Fz +157/+166 →
+  +0.4/+1.5 %, pressure moment My −30.8 → +0.3 %, line tensions +2.1/+2.7 → 0.0/−0.2 %.
   NHFLOW still reads level 0.
 * record and replay: `fluid_coupling record <file>` writes every fluid input into
   `REEF3D_CORAL/<file>`; the standalone `CORAL` replays it without the fluid (a changed structure
