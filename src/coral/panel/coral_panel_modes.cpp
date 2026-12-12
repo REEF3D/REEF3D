@@ -77,6 +77,19 @@ void flex_mode::displacement(const Vec3 &p, Vec3 &up, Mat3 &G) const
     G.col(0) = (u[k+1] - u[k])/h + ((th[k+1] - th[k])/h).cross(r) - ts.cross(da);
 }
 
+void flex_mode::section(double x, Vec3 &ax, Vec3 &ts) const
+{
+    const int n = (int)a.size();
+    if(n == 0) {ax.setZero(); ts.setZero(); return;}
+    if(n == 1 || x <= a.front()(0)) {ax = a.front(); ts = th.front(); ax(0) = x; return;}
+    if(x >= a.back()(0)) {ax = a.back(); ts = th.back(); ax(0) = x; return;}
+    int k = (int)(std::upper_bound(a.begin(), a.end(), x, [](double xx, const Vec3 &s){return xx < s(0);}) - a.begin()) - 1;
+    k = std::max(0, std::min(k, n - 2));
+    const double f = (x - a[k](0))/(a[k+1](0) - a[k](0));
+    ax = (1.0 - f)*a[k] + f*a[k+1];
+    ts = (1.0 - f)*th[k] + f*th[k+1];
+}
+
 double flex_mode::curvature(double x) const
 {
     const int n = (int)a.size();
@@ -246,6 +259,70 @@ MatX flex_restoring(const panel_mesh &m, int b, const Vec3 &ref, const std::vect
             }
         }
     }
+    return C;
+}
+
+MatX flex_geometric(const panel_mesh &m, int b, const std::vector<const flex_mode*> &modes, double rho_g, double g, double mass,
+                    double zg)
+{
+    const int k = (int)modes.size();
+    MatX C = MatX::Zero(k, k);
+    if(k == 0) return C;
+    double x0 = 1.0e300, x1 = -1.0e300;
+    for(const panel &p : m.p)
+        if(!p.lid && p.body == b)
+            for(int v = 0; v < p.nv; ++v) {x0 = std::min(x0, p.v[v](0)); x1 = std::max(x1, p.v[v](0));}
+    if(!(x1 > x0)) return C;
+    // the shortening int_x0^x (theta_yi theta_yj + theta_zi theta_zj) dx' on a grid along the hull
+    const int ng = 2000;
+    const double dx = (x1 - x0)/ng;
+    std::vector<std::vector<double>> S(k*k, std::vector<double>(ng + 1, 0.0));
+    std::vector<std::vector<Vec3>> ag(k, std::vector<Vec3>(ng + 1)), tg(k, std::vector<Vec3>(ng + 1));
+    for(int i = 0; i < k; ++i)
+        for(int q = 0; q <= ng; ++q) modes[i]->section(x0 + q*dx, ag[i][q], tg[i][q]);
+    for(int i = 0; i < k; ++i)
+        for(int j = 0; j < k; ++j)
+            for(int q = 1; q <= ng; ++q)
+            {
+                auto f = [&](int s) {return tg[i][s](1)*tg[j][s](1) + tg[i][s](2)*tg[j][s](2);};
+                S[i*k + j][q] = S[i*k + j][q-1] + 0.5*dx*(f(q-1) + f(q));
+            }
+    // D_ij at the point p
+    auto D = [&](int i, int j, const Vec3 &p)
+    {
+        Vec3 ai, ti, aj, tj;
+        modes[i]->section(p(0), ai, ti);
+        modes[j]->section(p(0), aj, tj);
+        Vec3 ri = p - ai, rj = p - aj;
+        ri(0) = 0.0; rj(0) = 0.0;
+        Vec3 d = 0.5*(ti.cross(tj.cross(rj)) + tj.cross(ti.cross(ri)));
+        const double s = std::max(0.0, std::min((p(0) - x0)/dx, (double)ng));
+        const int q = std::min((int)s, ng - 1);
+        d(0) -= S[i*k + j][q] + (s - q)*(S[i*k + j][q+1] - S[i*k + j][q]);
+        return d;
+    };
+    for(const panel &p : m.p)
+    {
+        if(p.lid || p.body != b) continue;
+        for(int t = 1; t + 1 < p.nv; ++t)
+        {
+            const Vec3 &A = p.v[0], &B = p.v[t], &Cc = p.v[t + 1];
+            const double ar = 0.5*(B - A).cross(Cc - A).norm();
+            for(const Vec3 &x : {Vec3(0.5*(A + B)), Vec3(0.5*(B + Cc)), Vec3(0.5*(Cc + A))})
+                for(int i = 0; i < k; ++i)
+                    for(int j = i; j < k; ++j)
+                        C(i, j) -= rho_g*ar/3.0*x(2)*p.n.dot(D(i, j, x));
+        }
+    }
+    // the weight, uniform along the hull
+    const double mp = mass/(x1 - x0);
+    for(int i = 0; i < k; ++i)
+        for(int j = i; j < k; ++j)
+        {
+            for(int q = 0; q <= ng; ++q)
+                C(i, j) += g*mp*dx*(q == 0 || q == ng ? 0.5 : 1.0)*D(i, j, Vec3(x0 + q*dx, 0.0, zg))(2);
+            C(j, i) = C(i, j);
+        }
     return C;
 }
 

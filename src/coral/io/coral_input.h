@@ -284,6 +284,8 @@ Architect: Hans Bihs
 //        modes of a uniform free-free beam (largest deflection 1), or given; channels <name>_q<j>, <name>_<s> = sum of
 //        the factors times the coordinates; moment (modes of a file; of a beam: x from its middle): the vertical bending
 //        moment at x, EI d theta_y/dx.
+//        'mode_weight <mass> <zg>' beside the modes of 'hydro ... panel' and 'seakeeping': the weight of the flexible
+//        body, uniform along it, for the stiffness of the still-water loads on the modes (flex_geometric).
 //        Before the 'hydro' that names it: 'hydro ... modal <name>' gives the database's generalized modes these
 //        coordinates; in 'hydro ... panel': 'mode <body> shapes <mode_shapes.dat> <q> [nodes <prefix>]' or
 //        'mode <body> bending <n> <x0> <x1> [axis <z>]' adds a generalized mode (coral_panel_modes.h))

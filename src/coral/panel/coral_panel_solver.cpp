@@ -532,7 +532,8 @@ void panel_solver::hydrostatics(hydro_db &db) const
         for(int d = 0; d < 6; ++d) md.push_back(6*b + d);
         for(int q = 0; q < nm; ++q) if(o.modes[q].body == b) {md.push_back(n6 + q); fm.push_back(&o.modes[q]);}
         if(fm.empty()) continue;
-        const MatX Cf = flex_restoring(m, b, o.ref[b], fm, rg);
+        MatX Cf = flex_restoring(m, b, o.ref[b], fm, rg);
+        if(o.mode_mass > 0.0) Cf.bottomRightCorner(fm.size(), fm.size()) += flex_geometric(m, b, fm, rg, o.g, o.mode_mass, o.mode_zg);
         for(size_t a = 0; a < md.size(); ++a)
             for(size_t c = 0; c < md.size(); ++c)
                 if(a >= 6 || c >= 6) db.C(md[a], md[c]) += Cf(a, c);

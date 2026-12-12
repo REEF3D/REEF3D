@@ -1326,6 +1326,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     fm.name = "mode" + std::to_string(po.modes.size() + 1);
                     po.modes.push_back(fm);
                 }
+                // 'mode_weight <mass> <zg>': the weight of the flexible body, uniform along it: the stiffness of the still-water
+                // loads on the modes (flex_geometric)
+                if(it.has("mode_weight"))
+                {
+                    const int i = it.find("mode_weight");
+                    po.mode_mass = it.num(i+1); po.mode_zg = it.num(i+2);
+                    if(!(po.mode_mass > 0.0) || po.modes.empty()) it.fail("mode_weight <mass> <zg>: a positive mass, with modes");
+                }
                 if(it.has("lid")) pm.add_lid();
                 if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
                 try {*db = panel_solver(pm, po).solve();}
@@ -3021,6 +3029,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     rk.modes.push_back(fm);
                 }
                 if(!rk.modes.empty() && !rankine) it.fail("mode: method rankine (at zero speed: hydro ... panel ... mode)");
+                if(it.has("mode_weight"))
+                {
+                    const int i = it.find("mode_weight");
+                    rk.mode_mass = it.num(i+1); rk.mode_zg = it.num(i+2);
+                    if(!(rk.mode_mass > 0.0) || rk.modes.empty()) it.fail("mode_weight <mass> <zg>: a positive mass, with modes");
+                }
                 if(it.has("modal"))
                 {
                     const auto mo = modals.find(it.word("modal"));

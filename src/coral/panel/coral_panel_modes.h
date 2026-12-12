@@ -53,6 +53,8 @@ namespace coral
 
         // the displacement of the point p and its gradient G(a, b) = d u_a/d x_b
         void displacement(const Vec3 &p, Vec3 &up, Mat3 &G) const;
+        // the axis point and the rotation of the section at x (the end sections beyond the ends)
+        void section(double x, Vec3 &ax, Vec3 &ts) const;
         // the curvature of the vertical bending d theta_y/dx at x (per unit amplitude; the bending moment is EI times it)
         double curvature(double x) const;
         // stations sorted along x (after filling a, u, th)
@@ -83,6 +85,20 @@ namespace coral
     // the rigid modes as the fields e_i and e_i x (x - ref). (6 + k) square for the k modes, the six rigid ones first;
     // the pairs of two rigid modes left zero. The pressure being a conservative load, symmetric (to the quadrature)
     MatX flex_restoring(const panel_mesh &m, int b, const Vec3 &ref, const std::vector<const flex_mode*> &modes, double rho_g);
+    // the stiffness of the still-water loads (the hydrostatic pressure on the hull and the weight) through the
+    // second-order displacement of the sections, which flex_restoring (the change of the pressure load with the
+    // first-order displacement) leaves out. The sections turn as rigid bodies and the axis keeps its length: with the
+    // amplitudes q a point at r from the axis moves by sum_ij q_i q_j D_ij/2,
+    //   D_ij = [theta_i x (theta_j x r) + theta_j x (theta_i x r)]/2 - e_x int^x (theta_yi theta_yj + theta_zi theta_zj) dx',
+    // and a load F0 there gives the stiffness -F0 . D_ij:
+    //   Cg_ij = -rho g int z n . D_ij dS + g int m' D_ij,z(x, 0, zg) dx,
+    // the weight uniform along the hull of body b (mass, at the height zg). k square for the k modes. With it a rigid
+    // rotation given as a shape about an axis through the reference point has the rigid mode's restoring
+    // rho g (S + V z_b) - m g z_g; a box of draught T in bending: Cg_ij = -rho g B T (3 T/2 + zg) int w_i' w_j' dx
+    // (the bottom, the thrust on the ends through the shortening, the weight). Only meaningful with the weight: the
+    // modal structure does not hold it, and for dry free-free modes its first-order parts vanish
+    MatX flex_geometric(const panel_mesh &m, int b, const std::vector<const flex_mode*> &modes, double rho_g, double g, double mass,
+                        double zg);
 }
 
 #endif

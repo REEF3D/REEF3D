@@ -403,8 +403,21 @@ Hydrostatic restoring: the pressure's part with the shapes moving with the body'
 symmetric, rho g int w_i w_j dA over the waterplane for vertical shapes of a wall-sided hull, and without any
 generalized force from a surge or sway of the body. Newman's C_ij = rho g int n_j (w_i + z div u_i) dS (WAMIT) takes
 the shapes fixed in space and leaves the difference to the weight's part, which a time-domain model without that part
-would see as a force growing with the drift of the body. Not included: the weight and the stiffness of the structure
-under its still-water loads (of the order of (draught x slope of the shape)^2 of the leading term).
+would see as a force growing with the drift of the body.
+
+The stiffness of the still-water loads (`mode_weight <mass> <zg>` in `hydro ... panel` and `seakeeping ... method
+rankine`; `flex_geometric`): the hydrostatic pressure and the weight (uniform along the hull, at the height zg) act
+through the second-order displacement of the sections, which turn as rigid bodies while the axis keeps its length,
+
+    Cg_ij = -rho g int z n . D_ij dS + g int m' D_ij,z dx,
+    D_ij = sym[theta_i x (theta_j x r)] - e_x int^x (theta_yi theta_yj + theta_zi theta_zj) dx'.
+
+A box of draught T in bending: Cg_ij = -rho g B T (3 T/2 + zg) int w_i' w_j' dx (the bottom, the thrust on the ends
+through the shortening, the weight). Left out without `mode_weight` (the pressure's part alone, without the weight,
+would be wrong); of the order of (draught x slope of the shape)^2 of the leading term: 15 % of C77 on the short,
+deep-draught model barge of validation 20, 26 % on the box of the unit test. Not applied by `fk` with modes beside
+`no_hydrostatics` (there the pressure's first-order part comes from the deformed surface; the still-water loads'
+stiffness is then missing).
 
 Measured (unit test `test_flex_modes`; fnpf-coral validation/18_flexible_barge: a box barge 80 x 10 x 5 m, 4100 t, its
 girder a free-free member of 40 elements with the two-node mode at 0.249 Hz):
@@ -415,6 +428,8 @@ girder a free-free member of 40 elements with the two-node mode at 0.249 Hz):
 | heave as a shape in C against the rigid heave; the field e_y x r against rho g (S_xx - 2 V z_b) | 1e-14, 1e-10 |
 | C77 of the two-node mode on a box 8 x 1 x 0.5 m against rho g B [int (w^2 + 2 T^2 w'^2) - T^2 [w w']] | 24353.8 against 24358.2 N/m (the waterplane term alone 19623.0) |
 | C symmetric with two bending modes (pitch and the three-node mode couple) | 5e-4 of C77 |
+| `flex_geometric`: pitch and roll given as shapes on a box and a Wigley hull, with it, against rho g (S + V z_b) - m g z_g | 4e-5 (box: 416 435 N m; the first-order part alone 449 135) |
+| `flex_geometric`: box 8 x 1 x 0.5 m in bending against -rho g B T (3 T/2 + zg) int w'^2 | -6607.70, -14544.36 against -6607.98, -14546.48 N/m |
 | damping from the excitation over 36 headings (Haskind), w = 2 rad/s | bending 1.003, heave 1.005 of B |
 | heave-bending added mass and damping symmetric | 5e-4, 1.2 % of (B33 B77)^(1/2) |
 | barge: shapes of the beam model against the analytic ones (A77, B77, X7 at w 0.8) | 0.1 %, 0.1 %, 0.05 % |
@@ -423,8 +438,16 @@ girder a free-free member of 40 elements with the two-node mode at 0.249 Hz):
 | barge, hull 1000 times stiffer: midship bending moment in long waves against rho g B a k^2 L^4/384 | lambda/L 19: 1.000 (1.021 against the limit times exp(-kT)); 8.6: 0.964 (1.010) |
 | barge in head waves, 16 frequencies 0.4 - 2.0 rad/s: time domain against the frequency domain (heave, pitch, both modes, midship moment) | within 0.3 % where the response is above 2 % of its peak, through the wet resonance at 1.66 rad/s |
 
-Cost: the modes are right-hand sides more (2500 panels, 80 frequencies, 8 modes: 8 s). No comparison with a published
-flexible-barge result yet.
+Cost: the modes are right-hand sides more (2500 panels, 80 frequencies, 8 modes: 8 s).
+
+Against an experiment (fnpf-coral validation/20_malenica_barge: the segmented barge of Malenica et al. 2003 as a
+monohull, numbers from Bašić, Degiuli and Malenica 2023): wet natural frequencies of the first two bending modes 1.29
+and 2.44 Hz against the measured 1.24 and 2.40 Hz with the dry frequencies of that paper's FEM model;
+1.34 and 2.77 Hz with a uniform beam of the plates' EI. The hydrostatic stiffness of the modes carries the first mode
+(4364 N/m against the structure's 2717 N/m; without it 0.77 Hz). The stiffness of the still-water loads on the
+second-order displacement of the sections (`mode_weight`) is -691 N/m there (-4.3 % in frequency): with it 1.286 and
+2.438 Hz (+3.7 %, +1.6 %). The radiation damping, 2.3 % and 0.5 %, is well below the measured 7.3 % and 6.2 %
+(gap flow between the pontoons).
 
 ### At forward speed (`seakeeping ... method rankine`)
 

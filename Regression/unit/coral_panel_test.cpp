@@ -1760,6 +1760,69 @@ static void test_sections()
           fmt("box: breadth, draught, area exact (%.0e); Wigley 60 x 12, 20 stations: within %.2f %% of B T, the sum of the areas %.2f %% from the volume", eb, 100.0*ew, 100.0*(vol/V - 1.0)));
 }
 
+// the stiffness of the still-water loads on generalized modes (flex_geometric): with it a rigid rotation given as a
+// shape has the rigid mode's restoring rho g (S + V z_b) - m g z_g (flex_restoring alone: rho g (S - 2 V z_b)); a box in
+// bending against -rho g B T (3 T/2 + zg) int w_i' w_j' dx
+static void test_flex_geometric()
+{
+    const double rho = 1025.0, g = 9.81, rg = rho*g;
+    // pitch and roll as shapes about the origin: a box and a Wigley hull
+    double er = 0.0, c55 = 0.0, c55p = 0.0;
+    for(int hull = 0; hull < 2; ++hull)
+    {
+        panel_mesh pm;
+        if(hull == 0) pm.append(panel_mesh::box(8.0, 1.0, 0.5, 80, 10, 5), 0);
+        else pm.append(panel_mesh::wigley(3.0, 0.3, 0.1875, 60, 12, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+        const panel_hydrostatics hs = pm.hydrostatics(0);
+        const double x0 = hull == 0 ? -4.0 : -1.5, mass = 0.9*rho*hs.volume, zg = 0.07;
+        const flex_mode pitch = flex_mode::rigid(4, Vec3::Zero(), x0, -x0), roll = flex_mode::rigid(3, Vec3::Zero(), x0, -x0);
+        const MatX Cp = flex_restoring(pm, 0, Vec3::Zero(), {&pitch, &roll}, rg);
+        const MatX Cg = flex_geometric(pm, 0, {&pitch, &roll}, rg, g, mass, zg);
+        const double r5 = rg*(hs.sxx + hs.volume*hs.cob(2)) - mass*g*zg, r4 = rg*(hs.syy + hs.volume*hs.cob(2)) - mass*g*zg;
+        er = std::max({er, std::fabs((Cp(6,6) + Cg(0,0))/r5 - 1.0), std::fabs(Cp(7,7) + Cg(1,1) - r4)/r5, std::fabs(Cg(0,1))/r5});
+        if(hull == 0) {c55 = r5; c55p = Cp(6,6);}
+    }
+    check(er < 2e-3, fmt("flex_geometric, pitch and roll given as shapes (box, Wigley): the rigid modes' rho g (S + V z_b) - m g z_g within %.1e "
+                         "(box: C55 %.1f; the pressure's first-order part alone %.1f)", er, c55, c55p));
+    // bending of a box
+    {
+        const double L = 8.0, B = 1.0, T = 0.5, zg = 0.1, mass = rho*L*B*T;
+        panel_mesh pm;
+        pm.append(panel_mesh::box(L, B, T, 160, 10, 5), 0);
+        const flex_mode m1 = flex_mode::bending(1, -0.5*L, 0.5*L, 0.2), m2 = flex_mode::bending(2, -0.5*L, 0.5*L, 0.2);
+        const MatX Cg = flex_geometric(pm, 0, {&m1, &m2}, rg, g, mass, zg);
+        auto iw = [&](const flex_mode &a, const flex_mode &b)
+        {
+            double s = 0.0;
+            for(size_t i = 0; i + 1 < a.a.size(); ++i) s += 0.5*(a.th[i](1)*b.th[i](1) + a.th[i+1](1)*b.th[i+1](1))*(a.a[i+1](0) - a.a[i](0));
+            return s;
+        };
+        const double f = -rg*B*T*(1.5*T + zg), r11 = f*iw(m1, m1), r22 = f*iw(m2, m2);
+        check(std::fabs(Cg(0,0)/r11 - 1.0) < 2e-3 && std::fabs(Cg(1,1)/r22 - 1.0) < 2e-3 && std::fabs(Cg(0,1)) < 2e-3*std::fabs(r11) && Cg(0,1) == Cg(1,0),
+              fmt("flex_geometric, box in bending: %.2f, %.2f N/m against -rho g B T (3 T/2 + zg) int w'^2: %.2f, %.2f", Cg(0,0), Cg(1,1), r11, r22));
+        // in the database with the weight given (panel_options::mode_mass, the keyword mode_weight)
+        panel_mesh ps;
+        ps.append(panel_mesh::box(L, B, T, 16, 2, 2), 0);
+        panel_options po;
+        po.rho = rho; po.g = g; po.w = {1.0}; po.beta = {0.0}; po.verbose = false;
+        po.modes = {m1, m2};
+        const hydro_db d0 = panel_solver(ps, po).solve();
+        po.mode_mass = mass; po.mode_zg = zg;
+        const hydro_db d1 = panel_solver(ps, po).solve();
+        const MatX Gs = flex_geometric(ps, 0, {&m1, &m2}, rg, g, mass, zg);
+        coral_case c;
+        c.read_string("rho 1025\ngravity 0 0 -9.81\ntime dt 0.1 end 0.1\nbody b mass 4100 inertia 1 1 1 cog 0 0 0\nmodal hull beam 4100 1e6 8 modes 1\n"
+                      "hydro h panel box 8 1 0.5 16 2 2 frequencies 1 2 2 mode 1 bending 1 -4 4 axis 0.2 mode_weight 4100 0.1 bodies b modal hull save "
+                      "coral_panel_test_geo.db\n", ".");
+        hydro_db dk;
+        dk.read("coral_panel_test_geo.db");
+        std::remove("coral_panel_test_geo.db");
+        check((d1.C - d0.C).bottomRightCorner(2, 2).isApprox(Gs, 1e-12) && (d1.C - d0.C).topRows(6).norm() < 1e-9*d0.C.norm()
+              && std::fabs(dk.C(6,6)/d1.C(6,6) - 1.0) < 1e-5,
+              fmt("the database with the weight of the flexible body: C77 %.1f (without %.1f), the keyword mode_weight the same", d1.C(6,6), d0.C(6,6)));
+    }
+}
+
 // generalized modes at forward speed (rankine_seakeeping): rigid sway, heave and pitch given as shapes repeat the rigid
 // modes (the m-terms n . [(W . grad) u - (u . grad) W], the forces, the motions, both added resistances: the near field
 // with the modes' displacement and their turning of the normal); a bending mode: the limit of large frequency, the database
@@ -2028,6 +2091,7 @@ int main()
     test_rankine_fade();
     test_sections();
     test_flex_modes();
+    test_flex_geometric();
     test_rankine_flex();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;

@@ -325,7 +325,9 @@ MatX rankine_seakeeping::restoring() const
 {
     std::vector<const flex_mode*> fm;
     for(const flex_mode &q : o.modes) fm.push_back(&q);
-    return flex_restoring(mesh, 0, o.ref, fm, o.rho*o.g);
+    MatX C = flex_restoring(mesh, 0, o.ref, fm, o.rho*o.g);
+    if(o.mode_mass > 0.0 && !fm.empty()) C.bottomRightCorner(fm.size(), fm.size()) += flex_geometric(mesh, 0, fm, o.rho*o.g, o.g, o.mode_mass, o.mode_zg);
+    return C;
 }
 
 rankine_seakeeping::infinite_limit rankine_seakeeping::infinite_frequency(double U) const

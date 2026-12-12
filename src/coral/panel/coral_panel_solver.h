@@ -164,6 +164,9 @@ namespace coral
         // generalized modes (coral_panel_modes.h): radiation, excitation and hydrostatic restoring of 6 nbody + M modes
         // (solve() only; not with drift, qtf or interaction)
         std::vector<flex_mode> modes;
+        // the weight of the flexible body, uniform along it (mass, at the height zg): with it the stiffness of the still-water
+        // loads on the modes (flex_geometric, coral_panel_modes.h) is added to their restoring; mass <= 0: left out
+        double mode_mass = 0.0, mode_zg = 0.0;
     };
 
     // a ship advancing at the speed U in regular waves of the frequency w0 (deep water): the radiation and diffraction at

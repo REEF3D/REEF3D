@@ -132,6 +132,8 @@ namespace coral
         // generalized modes (coral_panel_modes.h) after the six rigid ones, each symmetric or antisymmetric about y = 0
         // (flex_mode::parity; body ignored): n_j = u_j . n and m_j = n . [(W . grad) u_j - (u_j . grad) W] at the centroids
         std::vector<flex_mode> modes;
+        // the weight for the stiffness of the still-water loads on the modes (flex_geometric), as panel_options
+        double mode_mass = 0.0, mode_zg = 0.0;
         bool verbose = true;
     };
 
