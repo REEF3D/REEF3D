@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_bank_idiff",
+ "steps": 100,
+ "ctrl_set": {
+  "A 210": "13"
+ },
+ "ctrl_add": [
+  "A 220 0",
+  "N 44 1.0e-14",
+  "N 46 5000"
+ ],
+ "description": "sflow_2d_bank_idiff with SSP-RK3 (A 210 13, hydrostatic): the bank cells of the outflow side lie at the outflow level (bed 1.5 m, F 62 1.5), the outflow side flows back at the start. Device runs agree with the CPU to round-off at first; the thin water on the banks amplifies it (1e-9 after 100 steps in double precision).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "river",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_momentum_SI: outflow side with bank cells at the outflow level"
+ ],
+ "architect": "Hans Bihs"
+}

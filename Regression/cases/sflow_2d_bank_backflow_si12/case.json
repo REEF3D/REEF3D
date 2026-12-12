@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_bank_idiff",
+ "steps": 60,
+ "ctrl_set": {
+  "A 210": "12",
+  "F 60": "1.4",
+  "F 62": "1.45"
+ },
+ "ctrl_add": [
+  "A 220 0",
+  "N 44 1.0e-14",
+  "N 46 5000"
+ ],
+ "description": "sflow_2d_bank_idiff with SSP-RK2 (A 210 12, hydrostatic) and the outflow level 5 cm above the initial level (F 60 1.4, F 62 1.45): from step 3 the outflow side flows back into the channel, the momentum flux of the outflow faces takes the velocity of the ghost cells of each stage (vel_bc in stage_vel: zero gradient, the inflow clipped). The eta solve to N 44 1e-14 for the device cases sflow_2d_bank_backflow_si12_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "river"
+ ],
+ "covers": [
+  "sflow_momentum_SI::advection: the open faces of a backflowing outflow side in the later stages"
+ ],
+ "architect": "Hans Bihs"
+}

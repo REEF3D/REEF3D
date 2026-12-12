@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_bank_backflow_si12",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_bank_backflow_si12",
+ "same_as_rtol": 1e-09,
+ "same_as_atol": 1e-11,
+ "description": "sflow_2d_bank_backflow_si12 on the reference device in double (A 270 3): the semi-implicit step with in- and outflow (B 60) and a backflowing outflow side, the momentum flux of its faces with the ghost velocities of the stage, within 1e-09 of the CPU run (atol 1e-11) (needs patch Metal GPU/SFLOW/0041).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): B 60 with the SSP-RK predictors, a backflowing outflow side"
+ ],
+ "architect": "Hans Bihs"
+}

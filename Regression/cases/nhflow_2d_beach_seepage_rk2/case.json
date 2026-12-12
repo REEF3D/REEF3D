@@ -1,0 +1,25 @@
+{
+ "base": "nhflow_2d_beach_suspended_mpi2",
+ "ctrl_add": [
+  "S 150 1",
+  "S 156 1"
+ ],
+ "ctrl_set": {
+  "S 10": "12"
+ },
+ "np": 2,
+ "steps": 1200,
+ "description": "nhflow_2d_beach_suspended_mpi2 with the RK2 sediment step (S 10 12), the seepage through the beach with mass exchange (S 150 1) and the transient pore pressure (S 156 1): stage 1 with the factors of the last flow step, stage 2 advances the water table and the pore head with the water level of the new time (sediment_RK2 did not call them: no effect).",
+ "tags": [
+  "2d",
+  "nhflow",
+  "sediment",
+  "suspended",
+  "waves",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "sediment_RK2: seepage_nhflow, porepressure_nhflow with advance 0 (stage 1) and 1 (stage 2)"
+ ]
+}
