@@ -244,7 +244,11 @@ std::vector<std::array<Vec3,3>> panel_mesh::stl_triangles(const std::string &fil
 
 panel_mesh panel_mesh::read_stl(const std::string &file)
 {
-    const std::vector<std::array<Vec3,3>> tri = stl_triangles(file);
+    return below_water(stl_triangles(file));
+}
+
+panel_mesh panel_mesh::below_water(const std::vector<std::array<Vec3,3>> &tri)
+{
     // the part below z = 0 (Sutherland-Hodgman against z <= 0); triangles lying in the waterplane are dropped
     panel_mesh m;
     double ext = 0.0;

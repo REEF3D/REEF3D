@@ -2208,7 +2208,19 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 }
                 try {fk->set_modes(m, mu, mc0);}
                 catch(const std::exception &e) {it.fail(e.what());}
+                // 'mode_weight <mass> <zg>': the stiffness of the still-water loads on the modes (flex_geometric), as in the
+                // database; the hull at rest below z = 0
+                if(it.has("mode_weight"))
+                {
+                    const int i = it.find("mode_weight");
+                    const double mw = it.num(i+1), zg = it.num(i+2);
+                    if(!(mw > 0.0) || !fs.hydrostatic) it.fail("mode_weight <mass> <zg>: a positive mass, with the hydrostatic pressure (no no_hydrostatics)");
+                    std::vector<const flex_mode*> fp;
+                    for(const flex_mode &fm : fms) fp.push_back(&fm);
+                    fk->set_mode_stiffness(flex_geometric(panel_mesh::below_water(tri), 0, fp, fs.rho*fs.g, fs.g, mw, zg));
+                }
             }
+            else if(it.has("mode_weight")) it.fail("mode_weight: with modes");
             m.add_load(std::move(fk));
         }
         else if(k=="mooring")

@@ -82,6 +82,8 @@ namespace coral
         // all triangles of an STL file (ASCII or binary), as they are (read_stl keeps the part below z = 0)
         static std::vector<std::array<Vec3,3>> stl_triangles(const std::string &file);
         static panel_mesh read(const std::string &file);           // by extension: .gdf, .dat / .nemoh, .stl
+        // the part below z = 0 of triangles (cut at the still water level; triangles in the waterplane dropped)
+        static panel_mesh below_water(const std::vector<std::array<Vec3,3>> &tri);
         // shapes: n around, m along (meridian, height), panels sized evenly
         static panel_mesh sphere(double R, double zc, int n, int m);           // the part below z = 0
         static panel_mesh cylinder(double R, double draft, int n, int m, int nr, bool bottom=true);

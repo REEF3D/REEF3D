@@ -1788,6 +1788,55 @@ static void test_fk_modes()
                   "(two modes, with heave and pitch; pitch - three-node mode %.1f)", Q0.norm()/cmax, e/cmax, C(6,6), K(3,1))
               + fmt(", C %.1f %.1f", C(4,7), C(7,4)));
     }
+    // the stiffness of the still-water loads (set_mode_stiffness, the keyword mode_weight): -dQ/dq is then flex_restoring +
+    // flex_geometric, the restoring of the database with mode_weight
+    {
+        const double mass = rho*L*B*T, zg = 0.1, d = 1.0e-4;
+        const MatX Cg = flex_geometric(pm, 0, {&fm[0], &fm[1]}, rho*g, g, mass, zg);
+        model m;
+        auto fk = build(m, nullptr, fs);
+        fk->set_mode_stiffness(Cg);
+        MatX K(2, 2);
+        for(int a = 0; a < 2; ++a)
+        {
+            m.cq.setZero(); m.cq(a) = d;
+            const VecX Fp = fk->mode_force(m, 0.0);
+            m.cq(a) = -d;
+            K.col(a) = -(Fp - fk->mode_force(m, 0.0))/(2.0*d);
+        }
+        m.cq.setZero();
+        const MatX Ct = C.bottomRightCorner(2, 2) + Cg;
+        // the keyword: the same stiffness from the load's own triangles
+        {
+            std::ofstream f("fk_geo_test.stl");
+            f<<std::setprecision(12)<<"solid box\n";
+            for(const auto &q : tri)
+            {
+                f<<"facet normal 0 0 0\nouter loop\n";
+                for(const Vec3 &v : q) f<<"vertex "<<v(0)<<" "<<v(1)<<" "<<v(2)<<"\n";
+                f<<"endloop\nendfacet\n";
+            }
+            f<<"endsolid box\n";
+        }
+        coral_case c;
+        c.read_string("rho 1025\ngravity 0 0 -9.81\ntime dt 0.1 end 0.1\nbody b mass 4100 inertia 1 1 1 cog 0 0 0\nmodal hull beam 4100 1e6 8 modes 2\n"
+                      "fk f body b mesh fk_geo_test.stl mode bending 1 -4 4 mode bending 2 -4 4 modal hull mode_weight 4100 0.1\n", ".");
+        double qk = 0.0, qd = 0.0;
+        {
+            model &mk = c.m;
+            mk.cq.setZero(); mk.cq(0) = 1.0e-3;
+            VecX f = VecX::Zero(mk.ndof());
+            for(const auto &l : mk.load_list) if(dynamic_cast<const fk_load*>(l.get())) l->eval(mk, 0.0, f);
+            qk = -f(mk.coord_dof(0))/1.0e-3;
+            m.cq(0) = 1.0e-3;
+            qd = -fk->mode_force(m, 0.0)(0)/1.0e-3;
+            m.cq.setZero();
+        }
+        std::remove("fk_geo_test.stl");
+        check((K - Ct).norm() < 3e-3*C(6,6) && Ct(0,0) < 0.8*C(6,6) && std::fabs(qk/qd - 1.0) < 5e-2,
+              fmt("fk with the stiffness of the still-water loads: -dQ1/dq1 %.1f against flex_restoring + flex_geometric %.1f (without %.1f); "
+                  "the keyword mode_weight %.1f", K(0,0), Ct(0,0), C(6,6), qk));
+    }
     // waves: the modes' force with linear_fk is of second order in the wave amplitude; without, linear in it
     {
         auto run = [&](double a, bool lin)

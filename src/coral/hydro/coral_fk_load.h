@@ -84,6 +84,10 @@ namespace coral
         // body's position at construction; flex_mode::displacement) and the first of the modes' generalized coordinates
         void set_modes(const model&, const std::vector<std::vector<std::array<Vec3,3>>> &u, int coord0);
         int nmode() const {return nm_;}
+        // a stiffness on the modes, Q -= K q: the stiffness of the still-water loads through the second-order
+        // displacement of the sections (flex_geometric, coral_panel_modes.h; the input's 'mode_weight'), which the
+        // pressure on the deformed surface with shapes linear in q does not have
+        void set_mode_stiffness(const MatX &K);
         // the generalized forces on the modes: of the load (as eval; still water at rest and linear_fk taken off)
         VecX mode_force(const model&, double t) const;
         void eval(const model&, double t, VecX &f) const override;
@@ -115,6 +119,7 @@ namespace coral
         Mat3 R0_ = Mat3::Identity();
         int nm_ = 0, c0_ = -1;
         std::vector<std::array<Eigen::Matrix<double,3,Eigen::Dynamic>,3>> mu_;    // per triangle and vertex: u_j, body axes
+        MatX Kg_;                                  // set_mode_stiffness (empty: none)
         VecX Q0_;                                  // the modes' generalized force of the still water at rest
         std::shared_ptr<const wave_kinematics> w_;
         fk_settings s_;

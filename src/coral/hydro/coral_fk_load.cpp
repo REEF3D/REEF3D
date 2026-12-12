@@ -149,6 +149,12 @@ VecX fk_load::integrate(const std::vector<std::array<Vec3,3>> &tri, const Mat3 *
     return F;
 }
 
+void fk_load::set_mode_stiffness(const MatX &K)
+{
+    if(K.rows() != nm_ || K.cols() != nm_) throw std::runtime_error("coral::fk_load: the modes' stiffness is not nmode x nmode");
+    Kg_ = K;
+}
+
 VecX fk_load::all(const model &m, double t, double *wet) const
 {
     const rigid_body &b = m.body(b_);
@@ -160,6 +166,7 @@ VecX fk_load::all(const model &m, double t, double *wet) const
     }
     VecX F = integrate(tri_, &b.R, b.x, b.x, t, false, wet, nm_ > 0 ? &q : nullptr);
     if(nm_ > 0) F.tail(nm_) -= Q0_;
+    if(nm_ > 0 && Kg_.rows() == nm_) F.tail(nm_) -= Kg_*q;
     if(s_.linear_fk) F -= integrate(mean_, nullptr, x0_, x0_, t, true, nullptr);
     return F;
 }

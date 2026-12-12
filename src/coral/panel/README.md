@@ -415,9 +415,9 @@ through the second-order displacement of the sections, which turn as rigid bodie
 A box of draught T in bending: Cg_ij = -rho g B T (3 T/2 + zg) int w_i' w_j' dx (the bottom, the thrust on the ends
 through the shortening, the weight). Left out without `mode_weight` (the pressure's part alone, without the weight,
 would be wrong); of the order of (draught x slope of the shape)^2 of the leading term: 15 % of C77 on the short,
-deep-draught model barge of validation 20, 26 % on the box of the unit test. Not applied by `fk` with modes beside
-`no_hydrostatics` (there the pressure's first-order part comes from the deformed surface; the still-water loads'
-stiffness is then missing).
+deep-draught model barge of validation 20, 26 % on the box of the unit test. `fk` with modes takes the same keyword
+(hydro/README.md): the database beside it has `no_hydrostatics`, and the pressure on the deformed surface gives the
+first-order part alone.
 
 Measured (unit test `test_flex_modes`; fnpf-coral validation/18_flexible_barge: a box barge 80 x 10 x 5 m, 4100 t, its
 girder a free-free member of 40 elements with the two-node mode at 0.249 Hz):

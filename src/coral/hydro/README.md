@@ -114,6 +114,12 @@ its derivative is the hydrostatic restoring of the modes (`flex_restoring`), so 
 for the modes too. The still water's generalized force at rest is taken off (the buoyancy's part of the still-water
 bending, balanced by the weight distribution that the modal structure does not hold): the coordinates are deflections
 from the still-water state. `linear_fk` takes off the linear Froude-Krylov force on the modes as well.
+`mode_weight <mass> <zg>` on the `fk` line adds the stiffness of the still-water loads through the second-order
+displacement of the sections (`flex_geometric`, panel/README.md; from the load's own triangles below z = 0), Q -= Cg q,
+as the same keyword does in the database: box 8 x 1 x 0.5 m, -dQ1/dq1 18 346.8 against `flex_restoring` +
+`flex_geometric` 18 354.9 N/m (without 24 962.6). In the time domain (fnpf-coral validation/20_malenica_barge, regular
+waves of 1 mm) `fk` with it repeats the database with it within 0.07 % (heave, pitch, two modes); the first mode's
+response is 31 % larger than without.
 
 `hull_slam` (`coral_hull_slam.h`): per section of the hull (cut from the mesh: `stations` along x, `levels` heights) the
 rate of change of the added mass as it enters the water,
