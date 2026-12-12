@@ -22,6 +22,8 @@ Architect: Hans Bihs
 
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_green.h"
+#include"coral/panel/coral_panel_hmatrix.h"
+#include<Eigen/Sparse>
 #include<algorithm>
 #include<chrono>
 #include<cmath>
@@ -49,6 +51,12 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
     if(N < 1)
         throw std::runtime_error("coral::panel_solver: no panels");
     fd = o.depth > 0.0;
+    if(o.solver == 1)
+    {
+        if(o.interaction || o.qtf_potential)
+            throw std::runtime_error("coral::panel_solver: solver iterative not with interaction or qtf_potential (dense only)");
+        o.symmetry_x = false;
+    }
     if(fd)
         for(const panel &q : m.p)
             for(int k = 0; k < q.nv; ++k)
@@ -123,7 +131,13 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
     if(!sym)
         for(int i = 0; i < N; ++i) rows.push_back(i);
 
-    nj = Eigen::MatrixXd::Zero(N, 6*nb);
+    const int nm = (int)o.modes.size();
+    if(nm > 0 && (o.drift > 0 || o.qtf || o.interaction))
+        throw std::runtime_error("coral::panel_solver: generalized modes not with drift, qtf or interaction");
+    for(const flex_mode &q : o.modes)
+        if(q.body < 0 || q.body >= nb || q.a.empty())
+            throw std::runtime_error("coral::panel_solver: a generalized mode needs a body of the mesh and stations");
+    nj = Eigen::MatrixXd::Zero(N, 6*nb + nm);
     for(int i = 0; i < N; ++i)
     {
         const panel &p = m.p[i];
@@ -131,6 +145,25 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
         if(p.lid) continue;
         nj.block<1,3>(i, 6*b) = p.n.transpose();
         nj.block<1,3>(i, 6*b + 3) = (p.c - o.ref[b]).cross(p.n).transpose();
+        // generalized modes: the mean of u . n over the panel (the triangles of the fan, edge midpoints)
+        for(int q = 0; q < nm; ++q)
+        {
+            if(o.modes[q].body != b) continue;
+            double s = 0.0, at = 0.0;
+            for(int t = 1; t + 1 < p.nv; ++t)
+            {
+                const Vec3 &A = p.v[0], &B = p.v[t], &C = p.v[t + 1];
+                const double ar = 0.5*(B - A).cross(C - A).norm();
+                for(const Vec3 &x : {Vec3(0.5*(A + B)), Vec3(0.5*(B + C)), Vec3(0.5*(C + A))})
+                {
+                    Vec3 u; Mat3 G;
+                    o.modes[q].displacement(x, u, G);
+                    s += ar/3.0*u.dot(p.n);
+                }
+                at += ar;
+            }
+            nj(i, 6*nb + q) = at > 0.0 ? s/at : 0.0;
+        }
     }
 }
 
@@ -249,6 +282,208 @@ void panel_solver::rankine()
     }
 }
 
+// the Rankine parts of the rows as a hierarchical matrix (solver 1), the entries as rankine()'s
+void panel_solver::rankine_h()
+{
+    const int M = (int)rows.size();
+    const double h = o.depth;
+    // S and D of panel j at panel i: v[0], v[1] with 1/r + 1/r1, v[2], v[3] with 1/r - 1/r1 (both with 1/r2)
+    auto one = [&](int i, int j, double *v)
+    {
+        const Vec3 &x = m.p[i].c, &ni = m.p[i].n;
+        double s; Vec3 g;
+        rankine_panel(m.p[j], x, i == j, s, g);
+        double sr = s, dr = ni.dot(g);
+        // lid: the condition taken on the side opposite to n (below the lid, inside the body)
+        if(i == j && m.p[i].lid) dr = -dr;
+        rankine_panel(m.p[j], Vec3(x(0), x(1), -x(2)), false, s, g);
+        const double si = s, di = ni(0)*g(0) + ni(1)*g(1) - ni(2)*g(2);
+        if(fd)
+        {
+            rankine_panel(m.p[j], Vec3(x(0), x(1), -2.0*h - x(2)), false, s, g);
+            sr += s;
+            dr += ni(0)*g(0) + ni(1)*g(1) - ni(2)*g(2);
+        }
+        v[0] = sr + si; v[1] = dr + di; v[2] = sr - si; v[3] = dr - di;
+    };
+    std::vector<Vec3> c(M);
+    std::vector<double> sz(M);
+    for(int a = 0; a < M; ++a) {c[a] = m.p[rows[a]].c; sz[a] = m.p[rows[a]].size;}
+    hmatrix_options ho;
+    ho.eps = o.aca_eps;
+    ho.eta = o.aca_eta;
+    ho.leaf = o.aca_leaf;
+    ho.mirror_y = sym;
+    hr_ = std::make_shared<hmatrix>(c, c, sz, sym ? 8 : 4, [&](int a, int b, double *k)
+    {
+        const int i = rows[a], j = rows[b];
+        if(!sym) {one(i, j, k); return;}
+        double v[4], u[4];
+        one(i, j, v);
+        one(i, mir[j], u);
+        for(int t = 0; t < 4; ++t) {k[t] = v[t] + u[t]; k[4 + t] = v[t] - u[t];}
+    }, ho);
+}
+
+// D sigma = rhs, phi = S sigma as solve_system, by GMRES with the influence as hierarchical matrices: the Rankine parts
+// (hr_), the wave part of this frequency (components 4 q + t: the parity q, t = 0 .. 3 Re S, Im S, Re D, Im D) or, for
+// A_inf in finite depth, the far images from the centroids (2 q + t: S, D). The preconditioner of each parity: the sparse
+// LU of the dense blocks (all matrices have the same blocks: the same points and options)
+void panel_solver::solve_h(double omega, const fd_green *fg, bool ainf, const Eigen::MatrixXcd &rhs, Eigen::MatrixXcd &sigma,
+                           Eigen::MatrixXcd &phi)
+{
+    using clk = std::chrono::steady_clock;
+    const auto t0 = clk::now();
+    auto secs = [&t0](){return std::chrono::duration<double>(clk::now() - t0).count();};
+    const double K = omega*omega/o.g, h = o.depth;
+    const double c4 = -1.0/(4.0*pi);
+    const cplx I(0.0, 1.0);
+    const int M = (int)rows.size(), nc = (int)rhs.cols(), np = sym ? 2 : 1;
+    if(!hr_) rankine_h();
+    std::vector<Vec3> c(M);
+    std::vector<double> sz(M);
+    for(int a = 0; a < M; ++a) {c[a] = m.p[rows[a]].c; sz[a] = m.p[rows[a]].size;}
+    hmatrix_options ho;
+    ho.eps = o.aca_eps;
+    ho.eta = o.aca_eta;
+    ho.leaf = o.aca_leaf;
+    ho.mirror_y = sym;
+    std::unique_ptr<hmatrix> hw, hx;
+    if(!ainf)
+    {
+        // the wave part from the centroids
+        auto one = [&](int i, int j, double *v)
+        {
+            cplx G; Eigen::Vector3cd gG;
+            if(fd) fg->eval(m.p[i].c, m.p[j].c, G, gG);
+            else wave_inf(K, m.p[i].c, m.p[j].c, G, gG);
+            const cplx s = m.p[j].area*G, d = m.p[j].area*m.p[i].n.cast<cplx>().dot(gG);
+            v[0] = s.real(); v[1] = s.imag(); v[2] = d.real(); v[3] = d.imag();
+        };
+        hw = std::make_unique<hmatrix>(c, c, sz, 4*np, [&](int a, int b, double *k)
+        {
+            const int i = rows[a], j = rows[b];
+            if(!sym) {one(i, j, k); return;}
+            double v[4], u[4];
+            one(i, j, v);
+            one(i, mir[j], u);
+            for(int t = 0; t < 4; ++t) {k[t] = v[t] + u[t]; k[4 + t] = v[t] - u[t];}
+        }, ho);
+    }
+    else if(fd)
+    {
+        // w -> infinity in depth h: the images beyond the three nearest, from the centroids (see solve_ainf)
+        auto one = [&](int i, int j, double *v)
+        {
+            const Vec3 &x = m.p[i].c, &ni = m.p[i].n;
+            const double zt = m.p[j].c(2);
+            const double dx = x(0) - m.p[j].c(0), dy = x(1) - m.p[j].c(1), R2 = dx*dx + dy*dy;
+            double s = 0.0; Vec3 g = Vec3::Zero();
+            for(int n = -40; n <= 40; ++n)
+            {
+                const double zc[4] = {zt + 4*h*n, -zt + 4*h*n, -zt - 2*h + 4*h*n, zt + 2*h + 4*h*n};
+                const double sg[4] = {1.0, -1.0, 1.0, -1.0};
+                for(int t = 0; t < 4; ++t)
+                {
+                    if(n == 0 && t < 3) continue;
+                    const double dz = x(2) - zc[t], r = std::sqrt(R2 + dz*dz), r3 = r*r*r;
+                    s += sg[t]/r;
+                    g -= sg[t]*Vec3(dx, dy, dz)/r3;
+                }
+            }
+            v[0] = m.p[j].area*s; v[1] = m.p[j].area*ni.dot(g);
+        };
+        hx = std::make_unique<hmatrix>(c, c, sz, 2*np, [&](int a, int b, double *k)
+        {
+            const int i = rows[a], j = rows[b];
+            if(!sym) {one(i, j, k); return;}
+            double v[2], u[2];
+            one(i, j, v);
+            one(i, mir[j], u);
+            for(int t = 0; t < 2; ++t) {k[t] = v[t] + u[t]; k[2 + t] = v[t] - u[t];}
+        }, ho);
+    }
+    const double tb = secs();
+    sigma = Eigen::MatrixXcd::Zero(N, nc);
+    phi = Eigen::MatrixXcd::Zero(N, nc);
+    int its = 0;
+    long nnz = 0;
+    for(int q = 0; q < np; ++q)
+    {
+        const double py = q == 0 ? 1.0 : -1.0;
+        // the part of this parity of the right-hand sides; the columns without one are left out
+        Eigen::MatrixXcd rp(M, nc);
+        for(int a = 0; a < M; ++a)
+        {
+            const int i = rows[a];
+            if(sym) rp.row(a) = 0.5*(rhs.row(i) + py*rhs.row(mir[i]));
+            else rp.row(a) = rhs.row(i);
+        }
+        std::vector<int> cols;
+        for(int k = 0; k < nc; ++k)
+            if(rp.col(k).norm() > 1.0e-12*std::max(rhs.col(k).norm(), 1.0e-300)) cols.push_back(k);
+        if(cols.empty()) continue;
+        Eigen::MatrixXcd rq(M, cols.size());
+        for(std::size_t k = 0; k < cols.size(); ++k) rq.col(k) = rp.col(cols[k]);
+        const int cS = 4*q + (ainf ? 2 : 0), cD = cS + 1;
+        // S or D (t = 0, 1) of this parity times X
+        auto mul = [&](int t, const Eigen::MatrixXcd &X)
+        {
+            Eigen::MatrixXcd Y = c4*hr_->apply(cS + t, X);
+            if(hw)
+            {
+                const auto w = hw->apply(std::vector<int>{4*q + 2*t, 4*q + 2*t + 1}, X);
+                Y += c4*(w[0] + I*w[1]);
+            }
+            if(hx) Y += c4*hx->apply(2*q + t, X);
+            return Y;
+        };
+        const cplx_block_operator Aop = [&](const Eigen::MatrixXcd &X, Eigen::MatrixXcd &Y) {Y = mul(1, X);};
+        std::vector<Eigen::Triplet<cplx>> mt;
+        hr_->near_field([&](int i, int j, const double *k) {mt.push_back({i, j, cplx(c4*k[cD])});});
+        if(hw) hw->near_field([&](int i, int j, const double *k) {mt.push_back({i, j, c4*cplx(k[4*q + 2], k[4*q + 3])});});
+        if(hx) hx->near_field([&](int i, int j, const double *k) {mt.push_back({i, j, cplx(c4*k[2*q + 1])});});
+        Eigen::SparseMatrix<cplx> Mn(M, M);
+        Mn.setFromTriplets(mt.begin(), mt.end());
+        mt.clear();
+        nnz = std::max(nnz, (long)Mn.nonZeros());
+        Eigen::SparseLU<Eigen::SparseMatrix<cplx>, Eigen::COLAMDOrdering<int>> plu;
+        plu.analyzePattern(Mn);
+        plu.factorize(Mn);
+        if(plu.info() != Eigen::Success) throw std::runtime_error("coral::panel_solver: the near-field preconditioner is singular");
+        const cplx_block_operator Pop = [&](const Eigen::MatrixXcd &X, Eigen::MatrixXcd &Y) {Y = plu.solve(X);};
+        Eigen::MatrixXcd sp;
+        const auto gr = gmres(Aop, Pop, rq, sp, o.gmres_tol, o.gmres_restart, o.gmres_maxit);
+        for(const gmres_result &r1 : gr)
+        {
+            if(!r1.converged)
+                throw std::runtime_error("coral::panel_solver: GMRES did not converge (residual " + std::to_string(r1.residual)
+                                         + " after " + std::to_string(r1.iterations) + " iterations)");
+            its = std::max(its, r1.iterations);
+        }
+        const Eigen::MatrixXcd pp = mul(0, sp);
+        for(int a = 0; a < M; ++a)
+        {
+            const int i = rows[a];
+            for(std::size_t k = 0; k < cols.size(); ++k)
+            {
+                sigma(i, cols[k]) += sp(a, k);
+                phi(i, cols[k]) += pp(a, k);
+                if(sym) {sigma(mir[i], cols[k]) += py*sp(a, k); phi(mir[i], cols[k]) += py*pp(a, k);}
+            }
+        }
+    }
+    if(o.verbose)
+    {
+        const hmatrix *hv = hw ? hw.get() : hx.get();
+        std::cout << "CORAL panel: iterative" << (ainf ? " (A_inf)" : "") << ": H-matrix stored " << hr_->ratio() << " (Rankine)";
+        if(hv) std::cout << " " << hv->ratio() << (hw ? " (wave)" : " (images)");
+        std::cout << " of dense, max rank " << std::max(hr_->max_rank(), hv ? hv->max_rank() : 0) << "; preconditioner " << nnz
+                  << " near entries, GMRES at most " << its << " iterations; influence " << tb << " s, solve " << secs() - tb
+                  << " s" << std::endl;
+    }
+}
+
 void panel_solver::hydrostatics(hydro_db &db) const
 {
     const double rg = o.rho*o.g;
@@ -278,6 +513,30 @@ void panel_solver::hydrostatics(hydro_db &db) const
         C(3,4) = C(4,3) = -rg*sxy;
         C(3,5) = -rg*V*(h.cob(0) - r(0));
         C(4,5) = -rg*V*(h.cob(1) - r(1));
+    }
+    // generalized modes: the pressure's restoring with the shapes moving with the body's material (flex_restoring,
+    // coral_panel_modes.h), for the pairs with a generalized mode
+    const int nm = (int)o.modes.size(), n6 = 6*nb;
+    if(nm == 0) return;
+    for(int q = 0; q < nm; ++q)
+    {
+        db.mode[q].name = o.modes[q].name.empty() ? "mode" + std::to_string(q + 1) : o.modes[q].name;
+        db.mode[q].body = o.modes[q].body;
+        db.mode[q].frequency = o.modes[q].frequency;
+        db.mode[q].mass = o.modes[q].mass;
+    }
+    for(int b = 0; b < nb; ++b)
+    {
+        std::vector<int> md;                     // the modes on this body: its six, then its generalized ones
+        std::vector<const flex_mode*> fm;
+        for(int d = 0; d < 6; ++d) md.push_back(6*b + d);
+        for(int q = 0; q < nm; ++q) if(o.modes[q].body == b) {md.push_back(n6 + q); fm.push_back(&o.modes[q]);}
+        if(fm.empty()) continue;
+        MatX Cf = flex_restoring(m, b, o.ref[b], fm, rg);
+        if(o.mode_mass > 0.0) Cf.bottomRightCorner(fm.size(), fm.size()) += flex_geometric(m, b, fm, rg, o.g, o.mode_mass, o.mode_zg);
+        for(size_t a = 0; a < md.size(); ++a)
+            for(size_t c = 0; c < md.size(); ++c)
+                if(a >= 6 || c >= 6) db.C(md[a], md[c]) += Cf(a, c);
     }
 }
 
@@ -379,7 +638,7 @@ void panel_solver::influence(double omega, const fd_green *fg, Eigen::MatrixXcd 
 void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
 {
     const double K = omega*omega/o.g;
-    const int nr = 6*nb, nh = (int)o.beta.size();
+    const int nr = (int)nj.cols(), nh = (int)o.beta.size();
     Eigen::MatrixXcd S, D;
     const double c4 = -1.0/(4.0*pi);
     std::unique_ptr<fd_green> fg;
@@ -395,7 +654,7 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
         else if(N > 300) fg->tabulate();
     }
     const double kw = fd ? fg->k0 : K;      // wave number
-    influence(omega, fg.get(), S, D);
+    if(o.solver != 1) influence(omega, fg.get(), S, D);
 
     // right-hand sides: radiation n_j, diffraction -dphi_I/dn
     Eigen::MatrixXcd rhs(N, nr + nh), phiI(N, nh);
@@ -428,7 +687,8 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
     }
 
     Eigen::MatrixXcd sigma, phi;
-    solve_system(S, D, rhs, sigma, phi);
+    if(o.solver == 1) solve_h(omega, fg.get(), false, rhs, sigma, phi);
+    else solve_system(S, D, rhs, sigma, phi);
 
     // integrals int phi n_i dS
     Eigen::MatrixXd nA = nj;
@@ -876,6 +1136,17 @@ void panel_solver::solve_ainf(hydro_db &db)
 {
     const int nr = 6*nb;
     const double c4 = -1.0/(4.0*pi);
+    if(o.solver == 1)
+    {
+        Eigen::MatrixXcd sg, ph;
+        solve_h(0.0, nullptr, true, nj.cast<cplx>(), sg, ph);
+        Eigen::MatrixXd nA = nj;
+        for(int i = 0; i < N; ++i)
+            nA.row(i) *= m.p[i].area;
+        db.Ainf = -o.rho*(nA.transpose()*ph.real());
+        db.has_ainf = true;
+        return;
+    }
     Eigen::MatrixXd S = c4*(Sr - Si), D = c4*(Dr - Di);
     if(fd)
     {
@@ -931,7 +1202,7 @@ hydro_db panel_solver::solve()
     hydro_db db;
     std::vector<double> w = o.w;
     std::sort(w.begin(), w.end());
-    db.resize(nb, (int)w.size(), (int)o.beta.size());
+    db.resize(nb, (int)w.size(), (int)o.beta.size(), (int)o.modes.size());
     db.rho = o.rho;
     db.g = o.g;
     db.depth = o.depth;
@@ -949,7 +1220,8 @@ hydro_db panel_solver::solve()
         solve_interaction(db);
     else
     {
-    rankine();
+    if(o.solver == 1) rankine_h();
+    else rankine();
     if(o.verbose)
         std::cout << "CORAL panel: Rankine influence " << secs() << " s" << std::endl;
     if(o.ainf)

@@ -22,15 +22,24 @@ Architect: Hans Bihs
 // REEF3D::CORAL panel solver (src/coral/panel): special functions, Green functions, panel integrals, meshes, the
 // radiation and diffraction solution against Capytaine 3.0 on the same mesh, irregular frequencies with the lid,
 // finite depth, the hydro keyword; mean drift forces (far and near field against the exact solution of a bottom-mounted
-// cylinder, the energy balance of a free body), the drift coefficients in the database and in the time domain.
+// cylinder, the energy balance of a free body), the drift coefficients in the database and in the time domain; the
+// steady wave resistance (Michell against a separate evaluation of the Wigley hull, Dawson's double-body flow and wave
+// pattern, the resistance keyword).
 
 #include"coral/panel/coral_panel_green.h"
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_solver.h"
+#include"coral/panel/coral_panel_modes.h"
+#include"coral/panel/coral_panel_resistance.h"
+#include<sstream>
+#include"coral/panel/coral_panel_rankine.h"
+#include"coral/panel/coral_panel_hmatrix.h"
 #include"coral/io/coral_input.h"
 #include"coral/hydro/coral_hydro_load.h"
 #include"coral/hydro/coral_waves.h"
 #include<cmath>
+#include<complex>
+#include<algorithm>
 #include<cstdio>
 #include<fstream>
 #include<iostream>
@@ -416,11 +425,13 @@ static void test_drift_fixed()
     const double ex[3] = {47.749, 389.088, 3153.56}, w[3] = {0.5, 1.0, 2.0};
     double ef = 0.0, en = 0.0, eb = 0.0, ed = 0.0;
     hydro_db last;
+    double far0 = 0.0, far1 = 0.0, near2 = 0.0;
     for(int k = 0; k < 3; ++k)
     {
         o.w = {w[k]};
         panel_solver s(m, o);
         last = s.solve();
+        far0 = s.drift_far(0,0); far1 = s.drift_far(1,0); near2 = s.drift_near(2,0);
         ef = std::max(ef, std::fabs(s.drift_far(0,0) - ex[k])/ex[k]);
         en = std::max(en, std::fabs(s.drift_near(0,0) - ex[k])/ex[k]);
         eb = std::max(eb, std::fabs(s.energy_balance[0]));
@@ -430,7 +441,9 @@ static void test_drift_fixed()
     check(ef < 0.08 && en < 0.08, fmt("drift, bottom-mounted cylinder in finite depth, 24 sides: far field %.3f, near field %.3f from the exact solution", ef, en));
     check(eb < 2e-2, fmt("far field: the interaction term balances the scattered energy (%.1e)", eb));
     check(ed < 1e-3, fmt("drift along the heading for an axisymmetric body (%.1e)", ed));
-    check(last.has_drift && std::fabs(last.D[0][0](0) - last.D[0][0](0)) == 0.0 && last.D[0][0](2) == 0.0, "the far field stored in surge and sway");
+    // stored (since coral 99): surge and sway from the far field, heave, roll and pitch from the near field
+    check(last.has_drift && last.D[0][0](0) == far0 && last.D[0][0](1) == far1 && last.D[0][0](2) == near2,
+          fmt("the far field stored in surge and sway, the near field in heave (surge %.1f, heave %.1f)", last.D[0][0](0), last.D[0][0](2)));
     // round trip through the file
     const std::string f = "coral_panel_test_drift.db";
     last.write(f);
@@ -1081,6 +1094,968 @@ static void test_wamit_12d()
     check(d.has_drift && d.nfreq() == 3 && e < 1e-5, fmt("WAMIT .12d: the QTF diagonal as the mean drift, interpolated (%.1e)", e));
 }
 
+// steady wave resistance (coral_panel_resistance): Michell's integral on the Wigley mesh against the separable integral
+// of the analytic hull (f_x = -4 B x/L^2 (1 - z^2/T^2), Gauss-Legendre in x and z, a separate Python evaluation:
+// R/(rho/2 U^2) = 3.186599e-4 at Fr 0.3, 6.721241e-4 at Fr 0.5); the double-body flow about a hemisphere (its image a
+// sphere: 3/2 U at the equator); Dawson for the Wigley hull: no waves ahead, the transverse wave length, sinkage force
+// down, the resistance close to Michell's above the last hump; the keyword
+// forward speed in waves (panel_solver::seakeeping): at zero speed Maruo's integral is the far-field drift and the
+// excitation the zero-speed one; with speed the coefficients carry the speed terms of Salvesen-Tuck-Faltinsen exactly
+static void test_seakeeping()
+{
+    const double L = 3.0, g = 9.81, rho = 1000.0;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    const double w = std::sqrt(g*2.0*M_PI/(1.25*L));
+    panel_options po;
+    po.rho = rho; po.g = g; po.w = {w}; po.beta = {M_PI}; po.drift = 1; po.drift_method = 0; po.verbose = false;
+    const hydro_db db = panel_solver(pm, po).solve();
+    seakeeping_options so;
+    so.w0 = {w}; so.inertia = Mat3::Identity(); so.free = {2, 4};
+    panel_solver ps(pm, po);
+    const seakeeping_result r0 = ps.seakeeping(so)[0];
+    check(std::fabs(r0.raw_fixed + db.D[0][0](0)) < 2e-3*std::fabs(db.D[0][0](0)),
+          fmt("seakeeping at zero speed: Maruo %.6g = minus the far-field drift %.6g", r0.raw_fixed, -db.D[0][0](0)));
+    check(std::fabs(std::abs(r0.X(2)) - std::abs(db.X[0][0](2))) < 1e-6*std::abs(db.X[0][0](2))
+          && std::fabs(std::abs(r0.X(4)) - std::abs(db.X[0][0](4))) < 1e-6*std::abs(db.X[0][0](4)),
+          "seakeeping at zero speed: the heave force and pitch moment of the zero-speed solver");
+    check(std::fabs(r0.A(2,2) - db.A[0](2,2)) < 1e-6*db.A[0](2,2) && std::fabs(r0.B(4,4) - db.B[0](4,4)) < 1e-6*db.B[0](4,4),
+          "seakeeping at zero speed: A33, B55 of the zero-speed solver");
+    // the speed terms at the same encounter frequency: the zero-speed problem at we
+    const double U = 0.3*std::sqrt(g*L);
+    seakeeping_options s1 = so;
+    s1.U = U;
+    const seakeeping_result r1 = ps.seakeeping(s1)[0];
+    seakeeping_options s0 = so;
+    s0.w0 = {r1.we};
+    const seakeeping_result z = ps.seakeeping(s0)[0];
+    const double we = r1.we;
+    double e = 0.0;
+    e = std::max(e, std::fabs(r1.A(2,4) - (z.A(2,4) - U/(we*we)*z.B(2,2)))/z.A(2,2));
+    e = std::max(e, std::fabs(r1.B(2,4) - (z.B(2,4) + U*z.A(2,2)))/(we*z.A(2,2)));
+    e = std::max(e, std::fabs(r1.A(4,2) - (z.A(4,2) + U/(we*we)*z.B(2,2)))/z.A(2,2));
+    e = std::max(e, std::fabs(r1.B(4,2) - (z.B(4,2) - U*z.A(2,2)))/(we*z.A(2,2)));
+    e = std::max(e, std::fabs(r1.A(4,4) - (z.A(4,4) + U*U/(we*we)*z.A(2,2)))/z.A(4,4));
+    e = std::max(e, std::fabs(r1.B(4,4) - (z.B(4,4) + U*U/(we*we)*z.B(2,2)))/z.B(4,4));
+    e = std::max(e, std::fabs(r1.A(2,2) - z.A(2,2))/z.A(2,2));
+    check(e < 1e-6, fmt("seakeeping: the speed terms of Salvesen-Tuck-Faltinsen (A35, B35, A53, B53, A55, B55): %.1e", e));
+    check(std::fabs(r1.we - (w + w*w/g*U)) < 1e-12*w, "seakeeping: encounter frequency in head waves w0 + k0 U");
+    // Maruo's integral converged in the range of m; the added resistance positive near the pitch resonance
+    seakeeping_options s2 = s1;
+    s2.m_range = 2.0*s1.m_range;
+    const seakeeping_result r2 = ps.seakeeping(s2)[0];
+    check(r1.raw > 0.0 && std::fabs(r2.raw - r1.raw) < 0.05*r1.raw,
+          fmt("seakeeping: Maruo at Fn 0.3 converged in the range of m (%.4g, %.4g at twice the range)", r1.raw, r2.raw));
+}
+
+// forward speed by the Rankine panel method (rankine_seakeeping): Wigley III (Journee 1992) at Fn 0.3 in head waves of
+// lambda/L 1.5, heave and pitch free: the motions of the experiment; Maruo's integral converged in m; tau < 1/4 refused;
+// the m-terms on a hemisphere
+static void test_rankine_seakeeping()
+{
+    const double L = 3.0, g = 9.81, rho = 999.1;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false;
+    rankine_seakeeping rs(pm, ro);
+    seakeeping_options so;
+    so.U = 0.3*std::sqrt(g*L);
+    so.cog = Vec3(0.0, 0.0, -0.0175);
+    so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+    so.free = {2, 4};
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    so.m_range = 5.0;
+    const seakeeping_result r = rs.solve(so)[0];
+    const double za = std::abs(r.xi(2)), th = std::abs(r.xi(4))*L/(2.0*M_PI);
+    check(std::fabs(za - 1.04) < 0.1 && std::fabs(th - 1.21) < 0.12,
+          fmt("Rankine seakeeping, Wigley III Fn 0.3 lambda/L 1.5: heave %.3f (exp. 1.01 - 1.05), pitch %.3f (exp. 1.19 - 1.23)", za, th));
+    so.m_range = 10.0;
+    const seakeeping_result r2 = rs.solve(so)[0];
+    check(r.raw > 0.0 && r.raw_fixed > 0.0 && std::fabs(r2.raw - r.raw) < 0.05*r.raw,
+          fmt("Rankine seakeeping: Maruo converged in m (%.4g, %.4g at twice the range), fixed %.4g > 0", r.raw, r2.raw, r.raw_fixed));
+    // the near field's waterline strip at speed: wl_min_nh above 1 leaves every edge out (a stern counter's edges, |n_h| small,
+    // by the default 0.5), the other parts unchanged
+    rankine_options rw = ro;
+    rw.wl_min_nh = 1.01;
+    const seakeeping_result rn = rankine_seakeeping(pm, rw).solve(so)[0];
+    const double dn = std::fabs(rn.raw_near - (r.raw_near - r.raw_near_parts(0)));
+    check(rn.raw_near_parts(0) == 0.0 && r.raw_near_parts(0) != 0.0 && dn < 1e-6*std::fabs(r.raw_near),
+          fmt("Rankine near field: the waterline strip %.4g of %.4g, none with wl_min_nh > 1 (the rest within %.1e)",
+              r.raw_near_parts(0), r.raw_near, dn));
+    bool thrown = false;
+    rankine_options ru = ro;
+    ru.radiation = 1;
+    seakeeping_options sl = so;
+    sl.U = 0.1;
+    sl.w0 = {1.0};
+    try {rankine_seakeeping(pm, ru).solve(sl);} catch(const std::exception &) {thrown = true;}
+    check(thrown, "Rankine seakeeping: the upwind radiation condition refuses tau < 1/4 (waves ahead of the ship)");
+    // damping zones: at zero speed the zero-speed solution (exact Green function, lid against irregular frequencies)
+    seakeeping_options s0 = so;
+    s0.U = 0.0;
+    s0.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    const seakeeping_result z = rs.solve(s0)[0];
+    panel_mesh pl = pm;
+    pl.add_lid();
+    panel_options po;
+    po.rho = rho; po.g = g; po.w = s0.w0; po.beta = {M_PI}; po.verbose = false;
+    const seakeeping_result e = panel_solver(pl, po).seakeeping(s0)[0];
+    double d = 0.0;
+    d = std::max(d, std::fabs(z.A(2,2) - e.A(2,2))/e.A(2,2));
+    d = std::max(d, std::fabs(z.B(2,2) - e.B(2,2))/e.B(2,2));
+    d = std::max(d, std::fabs(z.A(4,4) - e.A(4,4))/e.A(4,4));
+    d = std::max(d, std::fabs(z.B(4,4) - e.B(4,4))/e.B(4,4));
+    d = std::max(d, std::fabs(std::abs(z.X(2)) - std::abs(e.X(2)))/std::abs(e.X(2)));
+    d = std::max(d, std::fabs(std::abs(z.X(4)) - std::abs(e.X(4)))/std::abs(e.X(4)));
+    check(d < 0.08 && std::fabs(z.raw_fixed - e.raw_fixed) < 0.1*e.raw_fixed,
+          fmt("Rankine seakeeping with damping zones at zero speed: A33, B33, A55, B55, X3, X5 of the exact Green function within %.3f, "
+              "Raw fixed %.4g vs %.4g", d, z.raw_fixed, e.raw_fixed));
+    // the limit of large frequency: at zero speed A_inf of the panel solver, no B_inf, C_speed; at speed B_inf35 = -B_inf53
+    // (exact with Tuck's theorem, by reciprocity; the direct pressure approaches it slowly with the mesh: 15 % here, 8 % on
+    // 120 x 24 panels)
+    const auto i0 = rs.infinite_frequency(0.0);
+    panel_options pa;
+    pa.rho = rho; pa.g = g; pa.w = {2.0}; pa.beta = {M_PI}; pa.verbose = false;
+    const hydro_db da = panel_solver(pm, pa).solve();
+    const double ea = std::max(std::fabs(i0.A(2,2)/da.Ainf(2,2) - 1.0), std::fabs(i0.A(4,4)/da.Ainf(4,4) - 1.0));
+    const auto iu = rs.infinite_frequency(so.U);
+    rankine_options rt = ro;
+    rt.direct_pressure = false;
+    const auto it = rankine_seakeeping(pm, rt).infinite_frequency(so.U);
+    check(ea < 0.02 && i0.B.norm() < 1e-9*i0.A.norm() && i0.C.norm() < 1e-9*i0.A.norm()
+          && std::fabs(it.B(2,4) + it.B(4,2)) < 0.05*std::fabs(it.B(2,4)) && it.B(2,4) > 0.0
+          && std::fabs(iu.B(2,4) + iu.B(4,2)) < 0.2*std::fabs(iu.B(2,4)) && std::fabs(iu.B(2,4)/it.B(2,4) - 1.0) < 0.2,
+          fmt("Rankine infinite frequency: A33, A55 of the panel solver's A_inf within %.4f at zero speed; B_inf35, B_inf53 %.4g %.4g "
+              "(direct pressure), B_inf35 %.4g (Tuck's theorem)", ea, iu.B(2,4), iu.B(4,2), it.B(2,4)));
+    // the m-terms from surface derivatives: a hemisphere pitching about its centre does not move its surface (n5 = 0) and,
+    // in the double-body flow, m5 = 0 as well, so B_inf35 = B_inf53 = C_inf55 = 0 (the one-sided difference off the hull
+    // gives |B_inf35| = 0.33 U A_inf33/R on any mesh); Tuck's theorem and the direct pressure agree (C_inf33)
+    {
+        panel_mesh hs;
+        hs.append(panel_mesh::sphere(1.0, 0.0, 32, 12), 0);
+        rankine_options rh;
+        rh.verbose = false;
+        const auto hd = rankine_seakeeping(hs, rh).infinite_frequency(1.0);
+        rh.direct_pressure = false;
+        const auto ht = rankine_seakeeping(hs, rh).infinite_frequency(1.0);
+        const double a33 = hd.A(2,2);
+        const double es = std::max({std::fabs(hd.B(2,4)), std::fabs(hd.B(4,2)), std::fabs(ht.B(2,4)), std::fabs(ht.B(4,2)),
+                                    std::fabs(hd.C(4,4)), std::fabs(ht.C(4,4))})/a33;
+        const double ec = std::fabs(hd.C(2,2)/ht.C(2,2) - 1.0);
+        check(es < 0.01 && ec < 0.08, fmt("Rankine m-terms, hemisphere at speed: B_inf35, B_inf53, C_inf55 %.1e of U A_inf33/R; C_inf33 "
+                                          "direct and by Tuck's theorem within %.3f", es, ec));
+    }
+    // the time-domain database: written and read back with the speed terms
+    seakeeping_options sd = so;
+    sd.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L)), std::sqrt(g*2.0*M_PI/(1.0*L))};
+    const std::vector<seakeeping_result> rsd = rs.solve(sd);
+    const hydro_db db = rs.database(rsd, sd);
+    db.write("coral_panel_test_speed.db");
+    hydro_db rd;
+    rd.read("coral_panel_test_speed.db");
+    std::remove("coral_panel_test_speed.db");
+    check(rd.has_speed() && std::fabs(rd.speed - so.U) < 1e-12 && (rd.Binf - db.Binf).norm() < 1e-9*db.Binf.norm()
+          && (rd.Cspeed - db.Cspeed).norm() < 1e-9*db.Cspeed.norm() && rd.w[0] < rd.w[1] && rd.D[0][0](0) < 0.0,
+          fmt("Rankine database: speed %.4g, B_inf, C_speed, encounter frequencies %.4g %.4g, the added resistance as drift %.4g read back",
+              rd.speed, rd.w[0], rd.w[1], rd.D[0][0](0)));
+    // the added resistance given per result (the near field; `drift near|uniform`), sorted with the encounter frequencies
+    const hydro_db dbn = rs.database(rsd, sd, {rsd[0].raw_near, rsd[1].raw_near});
+    const int lo = rsd[0].we < rsd[1].we ? 0 : 1;
+    bool short_refused = false;
+    try {rs.database(rsd, sd, {rsd[0].raw_near});} catch(const std::exception &) {short_refused = true;}
+    check(dbn.D[0][0](0) == -rsd[lo].raw_near && dbn.D[1][0](0) == -rsd[1 - lo].raw_near && db.D[0][0](0) == -rsd[lo].raw
+          && rsd[0].raw_near != rsd[0].raw && short_refused,
+          fmt("Rankine database: the near field as drift (%.4g, far %.4g); one value short refused", dbn.D[0][0](0), db.D[0][0](0)));
+}
+
+// hierarchical matrices (coral_panel_hmatrix): the 1/r kernel and its gradient between two plates of points, with the image
+// about y = 0, against the dense product; GMRES on a small non-symmetric complex system; the Rankine method with the
+// iterative solver against the dense LU (head and oblique waves, upwind and damping zones)
+static void test_rankine_iterative()
+{
+    // two plates: z = 0 (60 x 20) and z = -0.3 (40 x 10), y > 0
+    std::vector<Vec3> x;
+    std::vector<double> r;
+    for(int j = 0; j < 20; ++j) for(int i = 0; i < 60; ++i) {x.push_back(Vec3(0.05*i, 0.05*(j + 0.5), 0.0)); r.push_back(0.035);}
+    for(int j = 0; j < 10; ++j) for(int i = 0; i < 40; ++i) {x.push_back(Vec3(0.75*0.05*i + 0.5, 0.07*(j + 0.5), -0.3)); r.push_back(0.04);}
+    const int n = (int)x.size();
+    auto ker = [&](int i, int j, double *k)
+    {
+        k[0] = k[1] = 0.0;
+        for(int m = 0; m < 2; ++m)
+        {
+            const Vec3 s = m == 0 ? x[j] : Vec3(x[j](0), -x[j](1), x[j](2));
+            const Vec3 d = x[i] - s;
+            const double dd = std::max(d.norm(), 0.5*r[j]);
+            k[0] += 1.0/dd;
+            k[1] += -d(2)/(dd*dd*dd);
+        }
+    };
+    hmatrix_options ho;
+    ho.eps = 1e-7; ho.leaf = 16; ho.mirror_y = true;
+    const hmatrix H(x, x, r, 2, ker, ho);
+    Eigen::MatrixXd X = Eigen::MatrixXd::Random(n, 2), D0(n, n), D1(n, n);
+    for(int i = 0; i < n; ++i)
+        for(int j = 0; j < n; ++j) {double k[2]; ker(i, j, k); D0(i, j) = k[0]; D1(i, j) = k[1];}
+    std::vector<Eigen::MatrixXd> Y;
+    H.apply({0, 1}, X, Y);
+    const double e0 = (Y[0] - D0*X).norm()/(D0*X).norm(), e1 = (Y[1] - D1*X).norm()/(D1*X).norm();
+    check(e0 < 1e-6 && e1 < 1e-5 && H.ratio() < 0.6 && std::fabs(H.entry(0, 7, 1203) - D0(7, 1203)) < 1e-6*D0.cwiseAbs().maxCoeff(),
+          fmt("hmatrix: 1/r and its z-derivative with the image about y = 0, %.0f points: product within %.1e and %.1e, stored %.3f of dense",
+              n, e0, e1, H.ratio()));
+    // GMRES: A = I + 0.5 random/sqrt(m) (complex), restarted and right-preconditioned by the diagonal
+    const int m = 120;
+    Eigen::MatrixXcd A = Eigen::MatrixXcd::Identity(m, m) + 0.5/std::sqrt((double)m)*Eigen::MatrixXcd::Random(m, m);
+    const Eigen::VectorXcd b = Eigen::VectorXcd::Random(m);
+    Eigen::VectorXcd xs;
+    const Eigen::VectorXcd dg = A.diagonal();
+    const gmres_result gr = gmres([&](const Eigen::VectorXcd &v, Eigen::VectorXcd &w) {w = A*v;},
+                                  [&](const Eigen::VectorXcd &v, Eigen::VectorXcd &w) {w = v.cwiseQuotient(dg);}, b, xs, 1e-10, 15, 500);
+    const double eg = (A*xs - b).norm()/b.norm();
+    check(gr.converged && eg < 1e-9, fmt("gmres: restarted (15), converged in %.0f iterations, residual %.1e", gr.iterations, eg));
+
+    // Rankine: Wigley III at Fn 0.3, dense LU and iterative
+    const double L = 3.0, g = 9.81, rho = 999.1;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false;
+    seakeeping_options so;
+    so.U = 0.3*std::sqrt(g*L);
+    so.cog = Vec3(0.0, 0.0, -0.0175);
+    so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+    so.free = {2, 4};
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    auto relm = [](const Eigen::MatrixXcd &a, const Eigen::MatrixXcd &b) {return (a - b).norm()/std::max(b.norm(), 1e-300);};
+    for(int cs = 0; cs < 3; ++cs)
+    {
+        rankine_options rd = ro;
+        seakeeping_options sc = so;
+        if(cs == 1) {sc.beta = 150.0*M_PI/180.0; sc.free = {1, 2, 3, 4, 5};}       // oblique: both parities
+        if(cs == 2) rd.radiation = 2;                                             // damping zones
+        rankine_options ri = rd;
+        ri.solver = 1;
+        ri.aca_leaf = 16;
+        const seakeeping_result a = rankine_seakeeping(pm, rd).solve(sc)[0], b = rankine_seakeeping(pm, ri).solve(sc)[0];
+        const double eA = relm(b.A.cast<std::complex<double>>(), a.A.cast<std::complex<double>>()), eB = relm(b.B.cast<std::complex<double>>(), a.B.cast<std::complex<double>>());
+        const double eX = relm(b.X, a.X), ex = relm(b.xi, a.xi);
+        const double er = std::fabs(b.raw - a.raw)/std::fabs(a.raw), en = std::fabs(b.raw_near - a.raw_near)/std::fabs(a.raw_near);
+        const char *name = cs == 0 ? "head waves" : (cs == 1 ? "150 deg, five modes" : "damping zones");
+        char msg[320];
+        std::snprintf(msg, sizeof(msg), "Rankine iterative (H-matrix, GMRES) = dense LU, %s: A, B within %.1e, %.1e; X, xi %.1e, %.1e; "
+                      "raw far %.1e near %.1e", name, eA, eB, eX, ex, er, en);
+        check(std::max({eA, eB, eX, ex}) < 1e-5 && er < 1e-4 && en < 1e-4, msg);
+    }
+    // several headings at one encounter frequency solved together (one system, a diffraction column per heading) = each
+    // alone: 120, 150 and 180 deg (oblique: both parities), the wave frequency of each from w_e; dense and iterative
+    {
+        const double we = 3.2;
+        const std::vector<double> bh = {120.0*M_PI/180.0, 150.0*M_PI/180.0, M_PI};
+        std::vector<std::vector<double>> w0;
+        for(double b : bh)
+        {
+            const double c = -so.U*std::cos(b)/g;
+            w0.push_back({2.0*we/(1.0 + std::sqrt(1.0 + 4.0*c*we))});
+        }
+        double e = 0.0;
+        for(int sv = 0; sv < 2; ++sv)
+        {
+            rankine_options rd = ro;
+            rd.solver = sv;
+            rd.aca_leaf = 16;
+            seakeeping_options sc = so;
+            sc.free = {1, 2, 3, 4, 5};
+            rankine_seakeeping rs(pm, rd);
+            const auto all = rs.solve_headings(sc, bh, w0);
+            for(size_t j = 0; j < bh.size(); ++j)
+            {
+                seakeeping_options s1 = sc;
+                s1.beta = bh[j];
+                s1.w0 = w0[j];
+                const seakeeping_result a = rs.solve(s1)[0], &b = all[j][0];
+                // head waves alone: the antisymmetric modes not solved (their A zero), together they are: the symmetric block
+                MatX Aa = a.A, Ab = b.A;
+                if(std::fabs(std::sin(bh[j])) < 1e-9)
+                    for(int r1 = 0; r1 < 6; ++r1) for(int c1 = 0; c1 < 6; ++c1) if(r1 % 2 || c1 % 2) Aa(r1, c1) = Ab(r1, c1) = 0.0;
+                e = std::max({e, relm(Ab.cast<std::complex<double>>(), Aa.cast<std::complex<double>>()), relm(b.X, a.X), relm(b.xi, a.xi),
+                              std::fabs(b.raw - a.raw)/std::fabs(a.raw), std::fabs(b.raw_near - a.raw_near)/std::fabs(a.raw_near),
+                              std::fabs(b.we - we)/we});
+            }
+        }
+        check(e < 1e-8, fmt("Rankine: three headings at one encounter frequency solved together = each alone, dense and iterative (%.1e)", e));
+    }
+}
+
+static void test_resistance()
+{
+    const double L = 1.0, B = 0.1, T = 0.0625, g = 9.81, rho = 1000.0;
+    const panel_mesh w = panel_mesh::wigley(L, B, T, 80, 16);
+    resistance_options o;
+    o.rho = rho; o.g = g; o.verbose = false;
+    const double ref[2][2] = {{0.3, 3.186599e-4}, {0.5, 6.721241e-4}};
+    double e = 0.0;
+    for(const auto &r : ref)
+    {
+        const double U = r[0]*std::sqrt(g*L);
+        e = std::max(e, std::fabs(michell_resistance(w, U, o)/(0.5*rho*U*U) - r[1])/r[1]);
+    }
+    check(e < 5e-3, fmt("Michell, Wigley hull 80 x 16 panels against the analytic hull (Fr 0.3, 0.5): %.1e", e));
+    const hull_waterline wl = waterline(w);
+    check(std::fabs(wl.xb - wl.xs - L) < 1e-5 && std::fabs(wl.half_breadth(0.0) - 0.5*B) < 1e-5,
+          "waterline of the Wigley mesh: length L, half breadth B/2 amidships");
+    // hemisphere: the double-body flow is the sphere's, |v| = 3/2 U sin(angle from the x axis)
+    {
+        const panel_mesh hs = panel_mesh::sphere(1.0, 0.0, 48, 24);
+        resistance_options oh = o;
+        dawson_solver d(hs, oh);
+        double em = 0.0;
+        // compare at the panel centroids (unit radius projection)
+        panel_mesh half;
+        for(const panel &q : hs.p) if(q.c(1) > 0.0) half.p.push_back(q);
+        for(size_t i=0; i<half.p.size() && i<d.db_v.size(); ++i)
+        {
+            const Vec3 r = half.p[i].c.normalized();
+            const double ex = 1.5*std::sqrt(std::max(0.0, 1.0 - r(0)*r(0)));
+            em = std::max(em, std::fabs(d.db_v[i].norm() - ex));
+        }
+        check(em < 2e-2, fmt("double-body flow about a hemisphere (48 x 24): |v|/U against 3/2 sin: %.1e", em));
+    }
+    // Dawson at Fr 0.3, a coarse hull
+    {
+        resistance_options od = o;
+        const panel_mesh wc = panel_mesh::wigley(L, B, T, 40, 8);   // the default free-surface grid (24 per wave)
+        dawson_solver d(wc, od);
+        resistance_result r;
+        r.L = L; r.S = waterline(wc).S; r.U = 0.3*std::sqrt(g*L);
+        d.solve(r.U, r);
+        double up = 0.0, mx = 0.0;
+        for(size_t k=0; k<d.fs_c.size(); ++k)
+        {
+            mx = std::max(mx, std::fabs(d.fs_zeta[k]));
+            if(d.fs_c[k](0) > 0.5*L + 0.1*L) up = std::max(up, std::fabs(d.fs_zeta[k]));
+        }
+        check(up < 0.05*mx, fmt("Dawson, Wigley Fr 0.3: the elevation ahead of the bow (> 0.1 L) is %.3f of the largest", up/mx));
+        // the transverse waves behind the stern: the wave number of the largest Fourier amplitude of the elevation along
+        // the grid row next to the centre plane
+        double ymin = 1e300;
+        for(const Vec3 &c : d.fs_c) if(c(0) < -0.6*L) ymin = std::min(ymin, c(1));
+        std::vector<std::pair<double, double>> cl;
+        for(size_t k=0; k<d.fs_c.size(); ++k)
+            if(d.fs_c[k](0) < -0.6*L && std::fabs(d.fs_c[k](1) - ymin) < 1e-9) cl.push_back({d.fs_c[k](0), d.fs_zeta[k]});
+        const double k0 = g/(r.U*r.U);
+        double kbest = 0.0, abest = 0.0;
+        for(double kk = 0.5*k0; kk <= 1.5*k0; kk += 0.005*k0)
+        {
+            std::complex<double> a = 0.0;
+            for(const auto &c : cl) a += c.second*std::exp(std::complex<double>(0.0, kk*c.first));
+            if(std::abs(a) > abest) {abest = std::abs(a); kbest = kk;}
+        }
+        check(std::fabs(kbest/k0 - 1.0) < 0.1, fmt("Dawson: transverse waves behind the stern at %.3f g/U^2", kbest/k0));
+        const double cw = r.cw(r.dawson_p, rho), cm = r.cw(michell_resistance(wc, r.U, o), rho);
+        check(r.dawson_fz < 0.0 && cw > 0.6*cm && cw < 1.1*cm && std::fabs(r.dawson_db) < 1e-10*std::fabs(r.dawson_p),
+              fmt("Dawson, Wigley Fr 0.3: Cw %.3e (Michell %.3e), sinkage force down, no double-body drag (fore-aft symmetric)", cw, cm));
+    }
+    // the keyword writes the table
+    {
+        coral_case c;
+        bool ok = true;
+        try
+        {
+            c.read_string("rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\n"
+                          "resistance w panel wigley 1 0.1 0.0625 40 8 froude 0.5 method michell save coral_resistance_test.dat\n", ".");
+        }
+        catch(const std::exception &ex) {ok = false; std::cout<<ex.what()<<std::endl;}
+        std::ifstream f("coral_resistance_test.dat");
+        std::string l;
+        int n = 0;
+        double U = 0.0, Fr = 0.0;
+        while(std::getline(f, l)) if(!l.empty() && l[0] != '#') {std::sscanf(l.c_str(), "%lf %lf", &U, &Fr); ++n;}
+        std::remove("coral_resistance_test.dat");
+        check(ok && n == 1 && std::fabs(Fr - 0.5) < 1e-12 && std::fabs(U/(0.5*std::sqrt(9.81)) - 1.0) < 1e-5,
+              "resistance keyword: one row per speed, U from the Froude number and the waterline length");
+    }
+    // running_trim: a Wigley hull with wall sides above the water (freeboard 0.3 T), both sides
+    {
+        const int nx = 40, nz = 8, nf = 3;
+        panel_mesh full;
+        auto hy = [&](double x, double z) {const double xi = 2.0*x/L; return 0.5*B*(1.0 - xi*xi)*(z < 0.0 ? 1.0 - z*z/(T*T) : 1.0);};
+        for(int i=0; i<nx; ++i)
+            for(int k=0; k<nz+nf; ++k)
+            {
+                const double x0 = -0.5*L + L*i/nx, x1 = -0.5*L + L*(i + 1)/nx;
+                auto zk = [&](int q) {return q <= nz ? -T + T*q/nz : 0.3*T*(q - nz)/nf;};
+                const double z0 = zk(k), z1 = zk(k + 1);
+                const Vec3 a(x0, hy(x0, z0), z0), b(x1, hy(x1, z0), z0), c(x1, hy(x1, z1), z1), d(x0, hy(x0, z1), z1);
+                auto mir = [](const Vec3 &v) {return Vec3(v(0), -v(1), v(2));};
+                full.add({a, d, c, b}, 0);
+                full.add({mir(a), mir(b), mir(c), mir(d)}, 0);
+            }
+        // the cut: at rest the part below z = 0 with outward normals; sunk by d the volume grows by Aw d (wall sides),
+        // pitched by a small angle by Sx theta
+        const panel_mesh rest = full.below_water();
+        const panel_hydrostatics h0 = rest.hydrostatics(0);
+        bool out = true;
+        for(const panel &q : rest.p) if(q.n(1)*q.c(1) < 0.0 || q.c(2) > 0.0) out = false;
+        const double dz = 0.1*T, th = 0.01;
+        const panel_hydrostatics h1 = full.below_water(-dz).hydrostatics(0), h2 = full.below_water(0.0, th).hydrostatics(0),
+                                 h3 = full.below_water(0.0, -th).hydrostatics(0);
+        check(out && rest.size() == 2*nx*nz && std::fabs(h0.volume/(4.0/9.0*L*B*T) - 1.0) < 2e-2
+              && std::fabs((h1.volume - h0.volume)/(h0.awp*dz) - 1.0) < 1e-9 && std::fabs(h1.awp/h0.awp - 1.0) < 1e-12,
+              fmt("below_water: the hull at rest (V %.5f of the Wigley hull's), sunk by 0.1 T: dV/(Aw dz) - 1 = %.1e",
+                  h0.volume/(4.0/9.0*L*B*T), (h1.volume - h0.volume)/(h0.awp*dz) - 1.0));
+        // fore-aft symmetric: the same volume bow down and bow up, the centre of buoyancy moves by (Ixx/V + z_B) theta
+        check(std::fabs(h2.volume/h3.volume - 1.0) < 1e-9 && std::fabs(h2.cob(0) + h3.cob(0)) < 1e-9
+              && std::fabs(h2.cob(0)*h2.volume/((h0.sxx + h0.volume*h0.cob(2))*th) - 1.0) < 5e-3,
+              fmt("below_water: pitched by 0.01 rad, V x_B/((Ixx + V z_B) theta) = %.4f, the same volume bow up and bow down (%.1e)",
+                  h2.cob(0)*h2.volume/((h0.sxx + h0.volume*h0.cob(2))*th), h2.volume/h3.volume - 1.0));
+        // the balance at Fr 0.3: converged, weight = buoyancy + dynamic lift at the position returned, the first
+        // solution's estimate close to it, a heavier ship deeper by dm/(rho Aw)
+        resistance_options ot = o;
+        ot.michell = false; ot.running_trim = true;
+        ot.U = {0.3*std::sqrt(g*L)};
+        const resistance_result r = ship_resistance(full, ot)[0];
+        const panel_hydrostatics hr = full.below_water(r.sinkage, -r.trim*M_PI/180.0).hydrostatics(0);
+        const double bal = (r.dawson_fzt + rho*g*(hr.volume - h0.volume))/std::fabs(r.dawson_fzt);
+        const double mom = (r.dawson_my - rho*g*(hr.volume*hr.cob(0) - h0.volume*h0.cob(0)))/(std::fabs(r.dawson_fzt)*L);
+        char bf[256];
+        std::snprintf(bf, sizeof(bf), "running trim, Wigley Fr 0.3: %d solutions, sinkage %.3e L (first estimate %.3e), trim %.4f deg (%.4f), "
+                      "the balance left %.1e, %.1e", r.iterations, r.sinkage/L, r.sinkage_fixed/L, r.trim, r.trim_fixed, bal, mom);
+        check(r.converged && r.iterations >= 2 && r.iterations <= 6 && r.sinkage < 0.0 && std::fabs(bal) < 2e-2 && std::fabs(mom) < 2e-2
+              && std::fabs(r.sinkage/r.sinkage_fixed - 1.0) < 0.2 && r.dawson_p > 0.0 && r.dawson_p_fixed > 0.0, bf);
+        resistance_options om = ot;
+        om.mass = 1.02*rho*h0.volume;
+        const resistance_result rm = ship_resistance(full, om)[0];
+        check(rm.converged && std::fabs((rm.sinkage - r.sinkage)/(-0.02*h0.volume/h0.awp) - 1.0) < 0.05,
+              fmt("running trim: 2 %% more mass, the hull %.4f of dm/(rho Aw) deeper", (rm.sinkage - r.sinkage)/(-0.02*h0.volume/h0.awp)));
+        // a hull without freeboard is refused; the keyword
+        bool refused = false;
+        try {ship_resistance(rest, ot);}
+        catch(const std::exception&) {refused = true;}
+        {
+            std::ofstream f("coral_running_trim_test.gdf");
+            f<<"test hull with freeboard\n1.0 9.81\n0 0\n"<<full.size()<<"\n";
+            f.precision(12);
+            for(const panel &q : full.p) for(int k=0; k<4; ++k) f<<q.v[k](0)<<" "<<q.v[k](1)<<" "<<q.v[k](2)<<"\n";
+        }
+        coral_case c;
+        bool ok = true;
+        try
+        {
+            c.read_string("rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\n"
+                          "resistance w panel coral_running_trim_test.gdf froude 0.3 method dawson running_trim iterations 8 tolerance 1e-5 "
+                          "save coral_running_trim_test.dat\n", ".");
+        }
+        catch(const std::exception &ex) {ok = false; std::cout<<ex.what()<<std::endl;}
+        std::ifstream f("coral_running_trim_test.dat");
+        std::string l;
+        double v[22] = {0.0};
+        int n = 0;
+        while(std::getline(f, l))
+            if(!l.empty() && l[0] != '#')
+            {
+                std::istringstream is(l);
+                while(n < 22 && is>>v[n]) ++n;
+            }
+        std::remove("coral_running_trim_test.gdf");
+        std::remove("coral_running_trim_test.dat");
+        check(refused && ok && n == 22 && (int)v[15] == r.iterations && v[16] == 1.0 && std::fabs(v[13]/r.sinkage - 1.0) < 1e-4
+              && std::fabs(v[14]/r.trim - 1.0) < 1e-3 && std::fabs(v[17]/r.sinkage_fixed - 1.0) < 1e-4,
+              "running trim: a hull without freeboard refused; the keyword writes the balance, the solutions and the fixed-position estimate");
+    }
+}
+
+// solver iterative of the zero-speed solver and of Dawson's method (hierarchical matrices, GMRES; coral_panel_hmatrix): the
+// same results as the dense LU. Clusters of 16 panels, so that the small meshes have low-rank blocks
+static void test_solver_iterative()
+{
+    auto dif = [](const hydro_db &a, const hydro_db &b, bool drift)
+    {
+        double e = 0.0;
+        for(size_t k = 0; k < a.A.size(); ++k)
+        {
+            e = std::max({e, (a.A[k] - b.A[k]).norm()/b.A[k].norm(), (a.B[k] - b.B[k]).norm()/b.B[k].norm()});
+            for(size_t h = 0; h < a.X[k].size(); ++h)
+            {
+                e = std::max(e, (a.X[k][h] - b.X[k][h]).norm()/b.X[k][h].norm());
+                if(drift) e = std::max(e, (a.D[k][h] - b.D[k][h]).norm()/b.D[k][h].norm());
+            }
+        }
+        return std::max(e, (a.Ainf - b.Ainf).norm()/b.Ainf.norm());
+    };
+    // a hemisphere with the symmetry about y = 0 and the mean drift; without the symmetry in finite depth; a cylinder
+    // with a lid
+    double e[3];
+    for(int cs = 0; cs < 3; ++cs)
+    {
+        panel_mesh m = cs == 2 ? panel_mesh::cylinder(1.0, 1.0, 24, 8, 4) : panel_mesh::sphere(1.0, 0.0, 32, 10);
+        if(cs == 2) m.add_lid();
+        panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false;
+        o.w = {1.0, 3.0}; o.beta = {M_PI/6.0};
+        if(cs == 0) {o.drift = 1; o.drift_method = 2;}
+        if(cs == 1) {o.depth = 4.0; o.symmetry = false;}
+        const hydro_db d0 = panel_solver(m, o).solve();
+        o.solver = 1; o.aca_leaf = 16;
+        const hydro_db d1 = panel_solver(m, o).solve();
+        e[cs] = dif(d1, d0, cs == 0);
+    }
+    check(e[0] < 1e-6 && e[1] < 1e-6 && e[2] < 1e-6,
+          fmt("panel solver iterative = dense LU (A, B, X, A_inf): hemisphere, half, with the drift %.1e; finite depth, no symmetry %.1e; "
+              "cylinder with a lid %.1e", e[0], e[1], e[2]));
+    // what the iterative solver does not do is refused; the keyword
+    {
+        const panel_mesh m = panel_mesh::sphere(1.0, 0.0, 8, 4);
+        panel_options o; o.verbose = false; o.w = {1.0}; o.beta = {0.0}; o.solver = 1; o.interaction = true;
+        bool r1 = false, r2 = false;
+        try {panel_solver s(m, o);} catch(const std::exception &) {r1 = true;}
+        o.interaction = false;
+        try {panel_solver s(m, o); seakeeping_options so; so.U = 1.0; so.w0 = {2.0}; s.seakeeping(so);} catch(const std::exception &) {r2 = true;}
+        hydro_db d[2];
+        for(int i = 0; i < 2; ++i)
+        {
+            coral_case c;
+            c.read_string(std::string("gravity 0 0 -9.81\nrho 1000\ntime dt 0.01 end 0.1\nbody buoy mass 2146.8 inertia 500 500 500 cog 0 0 0\n"
+                          "hydro bem panel sphere 1.0 24 8 bodies buoy frequencies 1.0 3.0 2 headings 0 90 ")
+                          + (i ? "solver iterative aca_leaf 16 " : "") + "save coral_panel_iter_test.db\n");
+            d[i].read("coral_panel_iter_test.db");
+            std::remove("coral_panel_iter_test.db");
+        }
+        const double ek = dif(d[1], d[0], false);
+        check(r1 && r2 && ek < 1e-6, fmt("solver iterative: refused with interaction and for seakeeping(); the hydro keyword's database within %.1e", ek));
+    }
+    // Dawson: the double-body flow and the free surface
+    {
+        const panel_mesh m = panel_mesh::wigley(1.0, 0.1, 0.0625, 30, 6);
+        resistance_options o; o.rho = 1000.0; o.michell = false; o.verbose = false; o.fs_per_wave = 16.0;
+        o.U = {0.3*std::sqrt(9.81)};
+        const resistance_result a = ship_resistance(m, o)[0];
+        o.solver = 1; o.aca_leaf = 16;
+        const resistance_result b = ship_resistance(m, o)[0];
+        const double ed = std::max({std::fabs(b.dawson_p/a.dawson_p - 1.0), std::fabs(b.dawson_wl/a.dawson_wl - 1.0), std::fabs(b.dawson_plin/a.dawson_plin - 1.0),
+                                    std::fabs(b.dawson_fzt/a.dawson_fzt - 1.0), std::fabs(b.dawson_my/a.dawson_my - 1.0),
+                                    std::fabs(b.sinkage/a.sinkage - 1.0), std::fabs(b.trim/a.trim - 1.0)});
+        // the keyword
+        double R[2] = {0.0, 0.0};
+        bool ok = true;
+        for(int i = 0; i < 2; ++i)
+        {
+            coral_case c;
+            try
+            {
+                c.read_string(std::string("rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\n"
+                              "resistance w panel wigley 1 0.1 0.0625 30 6 froude 0.3 method dawson fs_per_wave 16 ")
+                              + (i ? "solver iterative aca_leaf 16 " : "") + "save coral_dawson_iter_test.dat\n", ".");
+            }
+            catch(const std::exception &ex) {ok = false; std::cout<<ex.what()<<std::endl;}
+            std::ifstream f("coral_dawson_iter_test.dat");
+            std::string l;
+            while(std::getline(f, l))
+                if(!l.empty() && l[0] != '#')
+                {
+                    std::istringstream is(l);
+                    double v;
+                    for(int cc = 0; cc < 5 && (is >> v); ++cc) if(cc == 4) R[i] = v;
+                }
+            std::remove("coral_dawson_iter_test.dat");
+        }
+        check(ed < 1e-6 && ok && R[0] != 0.0 && std::fabs(R[1]/R[0] - 1.0) < 1e-5,        // the table has six digits
+              fmt("Dawson iterative = dense LU, Wigley Fr 0.3 (%.0f + %.0f panels): resistance, waterline term, vertical force, trim "
+                  "moment, sinkage, trim within %.1e; the keyword's table within %.1e", (double)a.n_hull, (double)a.n_fs, ed,
+                  R[0] != 0.0 ? std::fabs(R[1]/R[0] - 1.0) : 1.0));
+    }
+}
+
+// uniform_fade of the Rankine method: the double-body flow faded to the uniform stream along x. With the step behind the
+// stern it is the double body, ahead of the bow the uniform stream (neumann_kelvin), to round-off; across the stern
+// quarter something between; the keyword
+static void test_rankine_fade()
+{
+    const double L = 3.0, g = 9.81, rho = 999.1;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false; ro.solver = 1;
+    seakeeping_options so;
+    so.U = 0.3*std::sqrt(g*L);
+    so.cog = Vec3(0.0, 0.0, -0.0175);
+    so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+    so.free = {2, 4};
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    auto run = [&](int kind)
+    {
+        rankine_options r = ro;
+        if(kind == 1) r.double_body = false;
+        if(kind == 2) r.fade = {{-3.0*L, -2.0*L}, {3.0*L, 2.0*L}};            // the steps beyond both ends: s = 1
+        if(kind == 3) r.fade = {{2.0*L, 3.0*L}};        // ahead of the bow: s = 0
+        if(kind == 4) r.fade = {{-0.5*L, -0.25*L}};     // the stern quarter
+        return rankine_seakeeping(pm, r).solve(so)[0];
+    };
+    const seakeeping_result db = run(0), nk = run(1), f1 = run(2), f0 = run(3), fq = run(4);
+    auto dif = [](const seakeeping_result &a, const seakeeping_result &b)
+    {
+        return std::max({(a.A - b.A).norm()/b.A.norm(), (a.B - b.B).norm()/b.B.norm(), (a.X - b.X).norm()/b.X.norm(),
+                         (a.xi - b.xi).norm()/b.xi.norm(), std::fabs(a.raw_near - b.raw_near)/std::fabs(b.raw_near)});
+    };
+    const double e1 = dif(f1, db), e0 = dif(f0, nk), dq = dif(fq, db), dn = dif(fq, nk), dd = dif(nk, db);
+    char msg[320];
+    std::snprintf(msg, sizeof(msg), "Rankine uniform_fade (A, B, X, xi, near-field R_aw): behind the stern = double body %.1e, ahead of "
+                  "the bow = uniform stream %.1e; over the stern quarter %.3f from the double body, %.3f from the uniform stream "
+                  "(these two %.3f apart)", e1, e0, dq, dn, dd);
+    check(e1 < 1e-12 && e0 < 1e-9 && dq > 1e-4 && dq < dd && dn < dd, msg);
+    // the keyword
+    {
+        double t[2] = {0.0, 0.0};
+        bool ok = true;
+        for(int i = 0; i < 2; ++i)
+        {
+            coral_case c;
+            try
+            {
+                c.read_string(std::string("rho 999.1\ngravity 0 0 -9.81\ntime dt 1 end 0\n"
+                              "seakeeping w panel wigley 3 0.3 0.1875 30 6 froude 0.3 heading 180 wavelengths 1.5 1.5 1 "
+                              "cog 0 0 -0.0175 gyration 0.3 0.75 0.75 free 3 5 method rankine fs_per_wave 8 solver iterative ") + (i ? "uniform_fade -1.5 -0.75 " : "")
+                              + "save coral_rankine_fade_test.dat\n", ".");
+            }
+            catch(const std::exception &ex) {ok = false; std::cout<<ex.what()<<std::endl;}
+            std::ifstream f("coral_rankine_fade_test.dat");
+            std::string l;
+            while(std::getline(f, l))
+                if(!l.empty() && l[0] != '#')
+                {
+                    std::istringstream is(l);
+                    double v;
+                    for(int cc = 0; cc < 9 && (is >> v); ++cc) if(cc == 8) t[i] = v;
+                }
+            std::remove("coral_rankine_fade_test.dat");
+        }
+        bool bad = false;
+        try {coral_case c; c.read_string("rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\nseakeeping w panel wigley 3 0.3 0.1875 30 6 froude 0.3 "
+                                         "wavelengths 1.5 1.5 1 method rankine uniform_fade 1 1 save coral_rankine_fade_test.dat\n", ".");}
+        catch(const std::exception &) {bad = true;}
+        check(ok && bad && t[0] > 0.0 && t[1] > 0.0 && std::fabs(t[1]/t[0] - 1.0) > 1e-4,
+              fmt("uniform_fade keyword: the pitch changes (%.4f against %.4f rad/m), equal x refused", t[1], t[0]));
+    }
+}
+
+// transverse sections cut from a mesh (for Ikeda's roll damping): a box exactly, the Wigley hull against its formula
+static void test_sections()
+{
+    std::cout<<"sections of a mesh"<<std::endl;
+    const panel_mesh bx = panel_mesh::box(4.0, 1.2, 0.5, 8, 4, 3);
+    double eb = 0.0;
+    for(const auto &q : bx.sections(0, 5))
+        eb = std::max(eb, std::max(std::fabs(q[1] - 1.2), std::max(std::fabs(q[2] - 0.5), std::fabs(q[3] - 0.6))));
+    const double L = 3.0, B = 0.3, T = 0.1875;
+    const panel_mesh wg = panel_mesh::wigley(L, B, T, 60, 12);
+    const auto sc = wg.sections(0, 20);
+    double ew = 0.0, vol = 0.0;
+    for(const auto &q : sc)
+    {
+        const double xi = 2.0*q[0]/L, A = 2.0/3.0*B*T*(1.0 - xi*xi);
+        ew = std::max(ew, std::max(std::fabs(q[3] - A)/(B*T), std::max(std::fabs(q[1] - B*(1.0 - xi*xi))/B, std::fabs(q[2] - T)/T)));
+        vol += q[3]*L/20.0;
+    }
+    const double V = wg.hydrostatics(0).volume;
+    check(eb < 1.0e-12 && sc.size() == 20 && ew < 0.01 && std::fabs(vol/V - 1.0) < 0.01,
+          fmt("box: breadth, draught, area exact (%.0e); Wigley 60 x 12, 20 stations: within %.2f %% of B T, the sum of the areas %.2f %% from the volume", eb, 100.0*ew, 100.0*(vol/V - 1.0)));
+}
+
+// the stiffness of the still-water loads on generalized modes (flex_geometric): with it a rigid rotation given as a
+// shape has the rigid mode's restoring rho g (S + V z_b) - m g z_g (flex_restoring alone: rho g (S - 2 V z_b)); a box in
+// bending against -rho g B T (3 T/2 + zg) int w_i' w_j' dx
+static void test_flex_geometric()
+{
+    const double rho = 1025.0, g = 9.81, rg = rho*g;
+    // pitch and roll as shapes about the origin: a box and a Wigley hull
+    double er = 0.0, c55 = 0.0, c55p = 0.0;
+    for(int hull = 0; hull < 2; ++hull)
+    {
+        panel_mesh pm;
+        if(hull == 0) pm.append(panel_mesh::box(8.0, 1.0, 0.5, 80, 10, 5), 0);
+        else pm.append(panel_mesh::wigley(3.0, 0.3, 0.1875, 60, 12, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+        const panel_hydrostatics hs = pm.hydrostatics(0);
+        const double x0 = hull == 0 ? -4.0 : -1.5, mass = 0.9*rho*hs.volume, zg = 0.07;
+        const flex_mode pitch = flex_mode::rigid(4, Vec3::Zero(), x0, -x0), roll = flex_mode::rigid(3, Vec3::Zero(), x0, -x0);
+        const MatX Cp = flex_restoring(pm, 0, Vec3::Zero(), {&pitch, &roll}, rg);
+        const MatX Cg = flex_geometric(pm, 0, {&pitch, &roll}, rg, g, mass, zg);
+        const double r5 = rg*(hs.sxx + hs.volume*hs.cob(2)) - mass*g*zg, r4 = rg*(hs.syy + hs.volume*hs.cob(2)) - mass*g*zg;
+        er = std::max({er, std::fabs((Cp(6,6) + Cg(0,0))/r5 - 1.0), std::fabs(Cp(7,7) + Cg(1,1) - r4)/r5, std::fabs(Cg(0,1))/r5});
+        if(hull == 0) {c55 = r5; c55p = Cp(6,6);}
+    }
+    check(er < 2e-3, fmt("flex_geometric, pitch and roll given as shapes (box, Wigley): the rigid modes' rho g (S + V z_b) - m g z_g within %.1e "
+                         "(box: C55 %.1f; the pressure's first-order part alone %.1f)", er, c55, c55p));
+    // bending of a box
+    {
+        const double L = 8.0, B = 1.0, T = 0.5, zg = 0.1, mass = rho*L*B*T;
+        panel_mesh pm;
+        pm.append(panel_mesh::box(L, B, T, 160, 10, 5), 0);
+        const flex_mode m1 = flex_mode::bending(1, -0.5*L, 0.5*L, 0.2), m2 = flex_mode::bending(2, -0.5*L, 0.5*L, 0.2);
+        const MatX Cg = flex_geometric(pm, 0, {&m1, &m2}, rg, g, mass, zg);
+        auto iw = [&](const flex_mode &a, const flex_mode &b)
+        {
+            double s = 0.0;
+            for(size_t i = 0; i + 1 < a.a.size(); ++i) s += 0.5*(a.th[i](1)*b.th[i](1) + a.th[i+1](1)*b.th[i+1](1))*(a.a[i+1](0) - a.a[i](0));
+            return s;
+        };
+        const double f = -rg*B*T*(1.5*T + zg), r11 = f*iw(m1, m1), r22 = f*iw(m2, m2);
+        check(std::fabs(Cg(0,0)/r11 - 1.0) < 2e-3 && std::fabs(Cg(1,1)/r22 - 1.0) < 2e-3 && std::fabs(Cg(0,1)) < 2e-3*std::fabs(r11) && Cg(0,1) == Cg(1,0),
+              fmt("flex_geometric, box in bending: %.2f, %.2f N/m against -rho g B T (3 T/2 + zg) int w'^2: %.2f, %.2f", Cg(0,0), Cg(1,1), r11, r22));
+        // in the database with the weight given (panel_options::mode_mass, the keyword mode_weight)
+        panel_mesh ps;
+        ps.append(panel_mesh::box(L, B, T, 16, 2, 2), 0);
+        panel_options po;
+        po.rho = rho; po.g = g; po.w = {1.0}; po.beta = {0.0}; po.verbose = false;
+        po.modes = {m1, m2};
+        const hydro_db d0 = panel_solver(ps, po).solve();
+        po.mode_mass = mass; po.mode_zg = zg;
+        const hydro_db d1 = panel_solver(ps, po).solve();
+        const MatX Gs = flex_geometric(ps, 0, {&m1, &m2}, rg, g, mass, zg);
+        coral_case c;
+        c.read_string("rho 1025\ngravity 0 0 -9.81\ntime dt 0.1 end 0.1\nbody b mass 4100 inertia 1 1 1 cog 0 0 0\nmodal hull beam 4100 1e6 8 modes 1\n"
+                      "hydro h panel box 8 1 0.5 16 2 2 frequencies 1 2 2 mode 1 bending 1 -4 4 axis 0.2 mode_weight 4100 0.1 bodies b modal hull save "
+                      "coral_panel_test_geo.db\n", ".");
+        hydro_db dk;
+        dk.read("coral_panel_test_geo.db");
+        std::remove("coral_panel_test_geo.db");
+        check((d1.C - d0.C).bottomRightCorner(2, 2).isApprox(Gs, 1e-12) && (d1.C - d0.C).topRows(6).norm() < 1e-9*d0.C.norm()
+              && std::fabs(dk.C(6,6)/d1.C(6,6) - 1.0) < 1e-5,
+              fmt("the database with the weight of the flexible body: C77 %.1f (without %.1f), the keyword mode_weight the same", d1.C(6,6), d0.C(6,6)));
+    }
+}
+
+// generalized modes at forward speed (rankine_seakeeping): rigid sway, heave and pitch given as shapes repeat the rigid
+// modes (the m-terms n . [(W . grad) u - (u . grad) W], the forces, the motions, both added resistances: the near field
+// with the modes' displacement and their turning of the normal); a bending mode: the limit of large frequency, the database
+static void test_rankine_flex()
+{
+    const double L = 3.0, g = 9.81, rho = 999.1;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    const panel_hydrostatics hs = pm.hydrostatics(0);
+    const double mass = rho*hs.volume, Iyy = mass*0.75*0.75;
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false;
+    seakeeping_options so;
+    so.U = 0.3*std::sqrt(g*L);
+    so.inertia = Iyy*Mat3::Identity();
+    so.beta = 150.0*M_PI/180.0;
+    so.free = {1, 2, 4};
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    so.m_range = 5.0;
+    const seakeeping_result a = rankine_seakeeping(pm, ro).solve(so)[0];
+    rankine_options rf = ro;
+    rf.modes = {flex_mode::rigid(2, Vec3::Zero(), -0.5*L, 0.5*L), flex_mode::rigid(4, Vec3::Zero(), -0.5*L, 0.5*L),
+                flex_mode::rigid(1, Vec3::Zero(), -0.5*L, 0.5*L), flex_mode::bending(1, -0.5*L, 0.5*L)};
+    const MatX Cf = flex_restoring(pm, 0, Vec3::Zero(), {&rf.modes[0], &rf.modes[1], &rf.modes[2], &rf.modes[3]}, rho*g);
+    seakeeping_options sf = so;
+    sf.free = {8, 6, 7};
+    sf.mode_mass = {mass, Iyy, mass, 0.25*mass};
+    // the restoring of the shapes made the rigid modes' (a rotation as a linear field has another: coral_panel_modes.h)
+    sf.mode_stiffness = {rho*g*hs.awp - Cf(6,6), rho*g*(hs.sxx + hs.volume*hs.cob(2)) - Cf(7,7), -Cf(8,8), 0.0};
+    rankine_seakeeping rsf(pm, rf);
+    const seakeeping_result b = rsf.solve(sf)[0];
+    const int ia[3] = {1, 2, 4}, ib[3] = {8, 6, 7};
+    double dT = 0.0, dX = 0.0, dxi = 0.0, sc = 0.0;
+    for(int i = 0; i < 3; ++i)
+    {
+        for(int j = 0; j < 3; ++j)
+        {
+            sc = std::max(sc, std::fabs(a.A(ia[i], ia[j])) + std::fabs(a.B(ia[i], ia[j])));
+            // shape with shape, rigid with shape, shape with rigid
+            for(int k = 0; k < 3; ++k)
+            {
+                const int r = k == 1 ? ia[i] : ib[i], c = k == 2 ? ia[j] : ib[j];
+                dT = std::max(dT, std::fabs(b.A(r, c) - a.A(ia[i], ia[j])) + std::fabs(b.B(r, c) - a.B(ia[i], ia[j])));
+            }
+        }
+        dX = std::max(dX, std::abs(b.X(ib[i]) - a.X(ia[i]))/std::abs(a.X(ia[i])));
+        dxi = std::max(dxi, std::abs(b.xi(ib[i]) - a.xi(ia[i]))/std::abs(a.xi(ia[i])));
+    }
+    check(rsf.n_dof() == 10 && dT < 1e-9*sc && dX < 1e-9 && dxi < 1e-6,
+          fmt("Rankine, sway, heave and pitch as shapes at Fn 0.3, 150 deg: A, B %.1e, X %.1e, motions %.1e of the rigid modes'",
+              dT/sc, dX, dxi));
+    rankine_options rn = ro, rnf = rf;
+    rn.double_body = false; rnf.double_body = false;
+    const seakeeping_result an = rankine_seakeeping(pm, rn).solve(so)[0], bn = rankine_seakeeping(pm, rnf).solve(sf)[0];
+    // with the uniform stream the same to rounding; about the double-body flow the rigid rotation's term takes the
+    // first-order force with the Froude-Krylov part about the uniform stream (X), the shapes' the local pressure with the
+    // incident wave about the double-body flow: the two differ there
+    check(std::fabs(b.raw/a.raw - 1.0) < 1e-6 && std::fabs(bn.raw_near/an.raw_near - 1.0) < 1e-6
+          && std::fabs(bn.raw_near_parts(3)/an.raw_near_parts(3) - 1.0) < 1e-6 && std::fabs(b.raw_near/a.raw_near - 1.0) < 0.1,
+          fmt("Rankine, the shapes' added resistance: far field %.4g (rigid %.4g); near field, uniform stream %.5g (%.5g)", b.raw, a.raw,
+              bn.raw_near, an.raw_near)
+          + fmt(", its turning of the normal %.5g (%.5g); double-body flow %.4g (%.4g)", bn.raw_near_parts(3), an.raw_near_parts(3),
+                b.raw_near, a.raw_near));
+    // the bending mode: its damping from the forced motion positive, the added mass close to the limit's; the limit of
+    // large frequency: A symmetric, B_inf antisymmetric with Tuck's theorem (reciprocity) for heave and bending
+    const auto iu = rsf.infinite_frequency(so.U);
+    rankine_options rt = rf;
+    rt.direct_pressure = false;
+    const auto it = rankine_seakeeping(pm, rt).infinite_frequency(so.U);
+    const double as = std::fabs(iu.A(2,9) - iu.A(9,2))/std::sqrt(iu.A(2,2)*iu.A(9,9));
+    const double bt = std::fabs(it.B(4,9) + it.B(9,4))/std::max(std::fabs(it.B(4,9)), 1e-300);
+    const double bh = std::fabs(it.B(6,7) - it.B(2,4))/std::fabs(it.B(2,4));
+    check(b.B(9,9) > 0.0 && b.A(9,9) > 0.0 && iu.A(9,9) > 0.0 && as < 1e-3 && bt < 0.05 && bh < 1e-9 && std::fabs(it.B(9,9)) < 0.05*std::fabs(it.B(4,9)),
+          fmt("Rankine, two-node bending mode: A, B at we %.4g, %.4g; A_inf %.4g, heave-bending asymmetry %.1e", b.A(9,9), b.B(9,9),
+              iu.A(9,9), as)
+          + fmt("; B_inf (Tuck) pitch-bending %.4g, %.4g; direct %.4g, %.4g", it.B(4,9), it.B(9,4), iu.B(4,9), iu.B(9,4)));
+    // zero speed (damping zones): the bending mode's added mass, damping and excitation against the panel solver with the
+    // exact Green function (the rigid modes: within 0.08 on this mesh, test_rankine_seakeeping)
+    {
+        rankine_options rz = ro;
+        rz.modes = {flex_mode::bending(1, -0.5*L, 0.5*L)};
+        seakeeping_options s0 = so;
+        s0.U = 0.0; s0.beta = M_PI; s0.free = {2, 4};
+        const seakeeping_result z = rankine_seakeeping(pm, rz).solve(s0)[0];
+        panel_mesh pl = pm;
+        pl.add_lid();
+        panel_options po;
+        po.rho = rho; po.g = g; po.w = s0.w0; po.beta = {M_PI}; po.verbose = false;
+        po.modes = rz.modes;
+        const hydro_db e = panel_solver(pl, po).solve();
+        const double da = z.A(6,6)/e.A[0](6,6) - 1.0, dbb = z.B(6,6)/e.B[0](6,6) - 1.0, dx = std::abs(z.X(6))/std::abs(e.X[0][0](6)) - 1.0;
+        const double dc = z.A(2,6)/e.A[0](2,6) - 1.0;
+        check(std::fabs(da) < 0.08 && std::fabs(dbb) < 0.08 && std::fabs(dx) < 0.08 && std::fabs(dc) < 0.08,
+              fmt("Rankine at zero speed, bending mode against the exact Green function: A77 %+.3f, B77 %+.3f, |X7| %+.3f, A37 %+.3f", da, dbb,
+                  dx, dc));
+    }
+    // a mode neither symmetric nor antisymmetric is refused; the database with the modes written and read
+    rankine_options rb = ro;
+    rb.modes = {flex_mode::rigid(2, Vec3::Zero(), -0.5*L, 0.5*L)};
+    for(Vec3 &u : rb.modes[0].u) u(1) = 0.5;
+    bool refused = false;
+    try {rankine_seakeeping x(pm, rb);} catch(const std::exception &) {refused = true;}
+    seakeeping_options sh = sf;
+    sh.beta = M_PI;
+    const hydro_db db = rsf.database(rsf.solve(sh), sh);
+    db.write("coral_panel_test_speed_flex.db");
+    hydro_db rd;
+    rd.read("coral_panel_test_speed_flex.db");
+    std::remove("coral_panel_test_speed_flex.db");
+    check(refused && rd.nmode() == 4 && rd.ndof() == 10 && rd.has_speed() && rd.has_drift && std::fabs(rd.C(9,9)/Cf(9,9) - 1.0) < 1e-5
+          && std::fabs(rd.C(6,6)/(rho*g*hs.awp) - 1.0) < 1e-2 && rd.Binf.rows() == 10 && rd.D[0][0](0) < 0.0,
+          fmt("Rankine database with 4 modes: C of the bending mode %.4g, of the heave shape %.4g (rho g Awp %.4g), added resistance %.4g",
+              rd.C(9,9), rd.C(6,6), rho*g*hs.awp, -rd.D[0][0](0)));
+}
+
+// generalized (flexible) modes: rigid heave and pitch given as shapes repeat the rigid modes, the hydrostatic restoring of
+// a bending mode of a box against its closed form, the damping against the excitation (Haskind), the database's file
+static void test_flex_modes()
+{
+    std::cout<<"generalized (flexible) modes"<<std::endl;
+    const double L = 8.0, B = 1.0, T = 0.5, rho = 1000.0, g = 9.81;
+    const panel_mesh m = panel_mesh::box(L, B, T, 32, 4, 3);
+    // 1. heave and pitch about the reference point as modes 7 and 8
+    {
+        panel_options o; o.rho = rho; o.g = g; o.verbose = false;
+        o.w = {1.5, 3.0};
+        o.beta = {0.0, M_PI/3.0};
+        o.ref = {Vec3(0.3, 0.0, -0.1)};
+        o.modes = {flex_mode::rigid(2, o.ref[0], -0.5*L, 0.5*L), flex_mode::rigid(4, o.ref[0], -0.5*L, 0.5*L)};
+        const hydro_db db = panel_solver(m, o).solve();
+        const int id[2] = {2, 4};
+        auto col = [&](int j) {return j < 6 ? j : id[j - 6];};
+        auto diff = [&](const MatX &M)
+        {
+            double e = 0.0;
+            for(int a = 0; a < 8; ++a)
+                for(int b = 0; b < 8; ++b)
+                    e = std::max(e, std::fabs(M(a, b) - M(col(a), col(b))));
+            return e/M.cwiseAbs().maxCoeff();
+        };
+        double eA = diff(db.Ainf), eX = 0.0;
+        for(int k = 0; k < 2; ++k)
+        {
+            eA = std::max({eA, diff(db.A[k]), diff(db.B[k])});
+            for(int h = 0; h < 2; ++h)
+                for(int a = 0; a < 2; ++a)
+                    eX = std::max(eX, std::abs(db.X[k][h](6 + a) - db.X[k][h](id[a]))/db.X[k][h].cwiseAbs().maxCoeff());
+        }
+        check(db.ndof() == 8 && db.nmode() == 2 && eA < 1e-10 && eX < 1e-10,
+              fmt("heave and pitch as generalized modes: A, B, A_inf rows and columns %.1e, excitation %.1e of the rigid ones", eA, eX));
+        // heave as a shape repeats the rigid heave in C; pitch as a shape is the field e_y x r moving with the material,
+        // not a rotation: rho g (S_xx - 2 V z_b) about the reference point instead of rho g (S_xx + V (z_b - z_ref))
+        double eC = 0.0;
+        for(int j = 0; j < 6; ++j)
+            eC = std::max({eC, std::fabs(db.C(6, j) - db.C(2, j)), std::fabs(db.C(j, 6) - db.C(j, 2))});
+        eC = std::max(eC, std::fabs(db.C(6, 6) - db.C(2, 2)))/db.C(2, 2);
+        const double c88 = rho*g*(B*L*L*L/12.0 + B*L*0.3*0.3 + L*B*T*T);
+        check(eC < 1e-10 && std::fabs(db.C(7, 7)/c88 - 1.0) < 1e-10 && std::fabs(db.C(7, 0)) + std::fabs(db.C(7, 1)) + std::fabs(db.C(6, 0)) < 1e-10*db.C(2, 2),
+              fmt("hydrostatic restoring: heave as a shape %.1e of the rigid heave, the field e_y x r %.1f against %.1f, none from surge", eC, db.C(7, 7), c88));
+    }
+    // 2. the two-node bending mode of a uniform free-free beam on the box
+    {
+        check(std::fabs(flex_mode::free_free_beta(1) - 4.730040744862704) < 1e-12 && std::fabs(flex_mode::free_free_beta(3) - 10.995607838001671) < 1e-12,
+              "free-free beam: beta_1 = 4.7300, beta_3 = 10.9956");
+        const flex_mode fm = flex_mode::bending(1, -0.5*L, 0.5*L);
+        // int w^2, int w, int w'^2 over the stations (trapezoid), w' = -theta_y
+        double w2 = 0.0, w1 = 0.0, d2 = 0.0;
+        const int ns = (int)fm.a.size();
+        for(int i = 0; i + 1 < ns; ++i)
+        {
+            const double h = fm.a[i+1](0) - fm.a[i](0);
+            w2 += 0.5*h*(fm.u[i](2)*fm.u[i](2) + fm.u[i+1](2)*fm.u[i+1](2));
+            w1 += 0.5*h*(fm.u[i](2) + fm.u[i+1](2));
+            d2 += 0.5*h*(fm.th[i](1)*fm.th[i](1) + fm.th[i+1](1)*fm.th[i+1](1));
+        }
+        check(std::fabs(w2/(0.25*L) - 1.0) < 5e-4 && std::fabs(w1) < 1e-4*L && std::fabs(fm.u[0](2) - 1.0) < 1e-12 && std::fabs(fm.u[ns-1](2) - 1.0) < 1e-12,
+              fmt("its shape: int w^2 = L/4 (%.6f), int w = 0 (%.1e), the ends at 1", w2/(0.25*L), w1/L));
+        panel_options o; o.rho = rho; o.g = g; o.verbose = false;
+        o.w = {2.0};
+        for(int h = 0; h < 36; ++h) o.beta.push_back(h*M_PI/18.0);
+        o.modes = {fm};
+        const hydro_db db = panel_solver(m, o).solve();
+        // the axis at z = 0; the bottom: rho g B [int (w^2 + 2 T^2 w'^2) - T^2 [w w']], nothing from the end faces
+        const double ww = fm.u[ns-1](2)*(-fm.th[ns-1](1)) - fm.u[0](2)*(-fm.th[0](1));
+        const double c77 = rho*g*B*(w2 + 2.0*T*T*d2 - T*T*ww);
+        // symmetric with the rigid modes too (pitch and the three-node mode: the shape turns with the body)
+        panel_options o3 = o;
+        o3.beta = {0.0};
+        o3.modes = {fm, flex_mode::bending(2, -0.5*L, 0.5*L)};
+        const hydro_db d3 = panel_solver(m, o3).solve();
+        const double asym = (d3.C - d3.C.transpose()).cwiseAbs().maxCoeff()/d3.C(6, 6);
+        check(asym < 2e-3 && std::fabs(d3.C(4, 7)) > 0.1*d3.C(6, 6), fmt("C symmetric with two bending modes: %.1e of C77 (pitch and the three-node mode: C58/C77 = %.3f)", asym, d3.C(4, 7)/d3.C(6, 6)));
+        check(std::fabs(db.C(6, 6)/c77 - 1.0) < 2e-3 && std::fabs(db.C(6, 0)) < 1e-9*c77 && std::fabs(db.C(6, 2) - db.C(2, 6)) < 2e-3*std::fabs(db.C(2, 6)), fmt("bending mode on a box: C77 %.1f against %.1f N/m (rho g B int w^2 = %.1f)", db.C(6, 6), c77, rho*g*B*w2));
+        // Haskind: B_jj = w^3/(4 pi rho g^3) int |X_j|^2 dbeta (deep water)
+        double i7 = 0.0, i3 = 0.0;
+        for(int h = 0; h < 36; ++h) {i7 += std::norm(db.X[0][h](6))*M_PI/18.0; i3 += std::norm(db.X[0][h](2))*M_PI/18.0;}
+        const double f = std::pow(o.w[0], 3)/(4.0*M_PI*rho*g*g*g);
+        check(std::fabs(f*i7/db.B[0](6, 6) - 1.0) < 0.02 && std::fabs(f*i3/db.B[0](2, 2) - 1.0) < 0.02,
+              fmt("damping from the excitation (Haskind) at w = 2: bending %.4f, heave %.4f of B", f*i7/db.B[0](6, 6), f*i3/db.B[0](2, 2)));
+        const double sy = std::fabs(db.A[0](2, 6) - db.A[0](6, 2))/std::sqrt(db.A[0](2, 2)*db.A[0](6, 6));
+        const double sb = std::fabs(db.B[0](2, 6) - db.B[0](6, 2))/std::sqrt(db.B[0](2, 2)*db.B[0](6, 6));
+        check(sy < 5e-3 && sb < 2e-2, fmt("heave-bending coupling symmetric: A %.1e, B %.1e (A37/sqrt(A33 A77) = %.3f)", sy, sb, db.A[0](2, 6)/std::sqrt(db.A[0](2, 2)*db.A[0](6, 6))));
+        // the file
+        db.write("/tmp/coral_panel_test_flex.db");
+        hydro_db r;
+        r.read("/tmp/coral_panel_test_flex.db");
+        check(r.nmode() == 1 && r.ndof() == 7 && r.mode[0].name == "bending1" && r.mode[0].body == 0 && (r.C - db.C).norm() < 1e-9*db.C.norm()
+              && (r.A[0] - db.A[0]).norm() < 1e-12*db.A[0].norm() && std::abs(r.X[0][5](6) - db.X[0][5](6)) < 1e-9*std::abs(db.X[0][5](6))
+              && std::abs(r.excitation(2.0, 0.3)(6) - db.excitation(2.0, 0.3)(6)) < 1e-9*std::abs(db.X[0][5](6)),
+              "the database with a generalized mode written and read");
+        // refused with the drift
+        o.drift = 1;
+        bool thrown = false;
+        try {panel_solver ps(m, o);} catch(const std::exception&) {thrown = true;}
+        check(thrown, "generalized modes with drift are refused");
+    }
+    // 3. a mode of mode_shapes.dat: the stations of one member, sorted, with frequency and modal mass
+    {
+        std::ofstream f("/tmp/coral_panel_test_shapes.dat");
+        f<<"# header\n# mode 1 0 Hz modal_mass 10\nh:0 0 0 0 0 0 1 0 0 0\nh:1 1 0 0 0 0 1 0 0 0\n\n\n"
+           "# mode 2 2.5 Hz modal_mass 123.5\nh:1 1 0 0.5 0 0 -0.5 0 0.3 0\nother 9 9 9 1 1 1 1 1 1\nh:0 0 0 0.5 0 0 1 0 -0.2 0\nh:2 2 0 0.5 0 0 1 0 0.4 0\n";
+        f.close();
+        const flex_mode q = flex_mode::read("/tmp/coral_panel_test_shapes.dat", 2, "h:");
+        Vec3 u; Mat3 Gq;
+        q.displacement(Vec3(0.5, 0.2, -0.5), u, Gq);
+        const double dv = Gq.trace();
+        // at x = 0.5: u_z = 0.25, theta_y = 0.05, r_z = -1: u_x = theta_y r_z = -0.05; div = theta_y' r_z = 0.5 (-1)
+        check(q.a.size() == 3 && q.frequency == 2.5 && q.mass == 123.5 && q.a[0](0) == 0.0 && std::fabs(u(2) - 0.25) < 1e-14
+              && std::fabs(u(0) + 0.05) < 1e-14 && std::fabs(dv + 0.5) < 1e-14 && std::fabs(q.curvature(1.0) - 0.3) < 1e-14,
+              fmt("a mode of mode_shapes.dat: displacement (%.3f, %.3f) and divergence %.2f at a point, curvature %.2f", u(0), u(2), dv, q.curvature(1.0)));
+    }
+}
+
 int main()
 {
     test_special();
@@ -1108,6 +2083,16 @@ int main()
     test_qtf_band();
     test_interaction_dw();
     test_db_placed();
+    test_resistance();
+    test_seakeeping();
+    test_rankine_seakeeping();
+    test_rankine_iterative();
+    test_solver_iterative();
+    test_rankine_fade();
+    test_sections();
+    test_flex_modes();
+    test_flex_geometric();
+    test_rankine_flex();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

@@ -244,7 +244,11 @@ std::vector<std::array<Vec3,3>> panel_mesh::stl_triangles(const std::string &fil
 
 panel_mesh panel_mesh::read_stl(const std::string &file)
 {
-    const std::vector<std::array<Vec3,3>> tri = stl_triangles(file);
+    return below_water(stl_triangles(file));
+}
+
+panel_mesh panel_mesh::below_water(const std::vector<std::array<Vec3,3>> &tri)
+{
     // the part below z = 0 (Sutherland-Hodgman against z <= 0); triangles lying in the waterplane are dropped
     panel_mesh m;
     double ext = 0.0;
@@ -366,6 +370,115 @@ panel_mesh panel_mesh::box(double Lx, double Ly, double draft, int nx, int ny, i
             add_oriented(s, {Vec3(xa, ya, -draft), Vec3(xb, ya, -draft), Vec3(xb, yb, -draft), Vec3(xa, yb, -draft)}, -Vec3::UnitZ());
         }
     return s;
+}
+
+panel_mesh panel_mesh::wigley(double L, double B, double T, int nx, int nz, double a2)
+{
+    // y = +-B/2 (1 - xi^2)(1 + a2 xi^2)(1 - (z/T)^2), xi = 2x/L: x uniform (bow at x = L/2), z uniform; the panels at the
+    // stem, stern and keel, where the two sides meet, are triangles (a repeated vertex)
+    panel_mesh s;
+    auto f = [&](double x, double z){const double q = 4.0*x*x/(L*L); return 0.5*B*(1.0 - q)*(1.0 + a2*q)*(1.0 - z*z/(T*T));};
+    for(int sg : {-1, 1})
+        for(int i=0; i<nx; ++i)
+            for(int k=0; k<nz; ++k)
+            {
+                const double xa = -0.5*L + L*i/nx, xb = -0.5*L + L*(i + 1)/nx, za = -T*k/nz, zb = -T*(k + 1)/nz;
+                const double ym = sg*f(0.5*(xa + xb), 0.5*(za + zb));
+                add_oriented(s, {Vec3(xa, sg*f(xa, za), za), Vec3(xb, sg*f(xb, za), za), Vec3(xb, sg*f(xb, zb), zb),
+                                 Vec3(xa, sg*f(xa, zb), zb)}, Vec3(0.0, ym == 0.0 ? sg : ym, 0.0));
+            }
+    return s;
+}
+
+panel_mesh panel_mesh::below_water(double rise, double pitch) const
+{
+    panel_mesh m;
+    double ext = 0.0;
+    for(const panel &q : p) for(int i=0; i<q.nv; ++i) ext = std::max(ext, q.v[i].norm());
+    const double snap = 2.0e-5*ext, cs = std::cos(pitch), sn = std::sin(pitch);
+    for(const panel &q : p)
+    {
+        Vec3 v[4];
+        bool wet = false, dry = false;
+        for(int i=0; i<q.nv; ++i)
+        {
+            const Vec3 &x = q.v[i];
+            v[i] = Vec3(x(0)*cs + x(2)*sn, x(1), -x(0)*sn + x(2)*cs + rise);
+            if(std::fabs(v[i](2)) < snap) v[i](2) = 0.0;
+            if(v[i](2) < 0.0) wet = true;
+            if(v[i](2) > 0.0) dry = true;
+        }
+        if(!wet) continue;                // above the water or in the waterplane
+        std::vector<Vec3> out;
+        for(int i=0; i<q.nv; ++i)
+        {
+            const Vec3 &a = v[i], &b = v[(i+1)%q.nv];
+            if(a(2) <= 0.0) out.push_back(a);
+            if((a(2) < 0.0 && b(2) > 0.0) || (a(2) > 0.0 && b(2) < 0.0))
+            {
+                Vec3 x = a + a(2)/(a(2) - b(2))*(b - a);
+                x(2) = 0.0;
+                out.push_back(x);
+            }
+        }
+        if(!dry || out.size() <= 4) m.add(out, q.body, q.lid);
+        else
+        {
+            m.add({out[0], out[1], out[2], out[3]}, q.body, q.lid);
+            for(size_t i=3; i+1<out.size(); ++i) m.add({out[0], out[i], out[i+1]}, q.body, q.lid);
+        }
+    }
+    return m;
+}
+
+std::vector<std::array<double,4>> panel_mesh::sections(int body, int n) const
+{
+    // the cut of each triangle by the plane x = xs is a segment along t = n x e_x; the area is the sum of y dz along
+    // the cuts (closed by the centre plane, where y = 0, and the waterplane, where dz = 0)
+    double x0 = 1.0e300, x1 = -1.0e300, ymin = 0.0, ymax = 0.0;
+    for(const panel &q : p)
+    {
+        if(q.body != body || q.lid) continue;
+        for(int i=0; i<q.nv; ++i)
+        {
+            x0 = std::min(x0, q.v[i](0)); x1 = std::max(x1, q.v[i](0));
+            ymin = std::min(ymin, q.v[i](1)); ymax = std::max(ymax, q.v[i](1));
+        }
+    }
+    const bool half = ymin > -1.0e-6*(ymax - ymin) || ymax < 1.0e-6*(ymax - ymin);
+    std::vector<std::array<double,4>> out;
+    for(int k=0; k<n; ++k)
+    {
+        const double xs = x0 + (k + 0.5)*(x1 - x0)/n;
+        double A = 0.0, yb = 0.0, zb = 0.0;
+        for(const panel &q : p)
+        {
+            if(q.body != body || q.lid) continue;
+            for(int i=1; i+1<q.nv; ++i)
+            {
+                const Vec3 tri[3] = {q.v[0], q.v[i], q.v[i+1]};
+                Vec3 c[2];
+                int nc = 0;
+                for(int e=0; e<3 && nc<2; ++e)
+                {
+                    const Vec3 &a = tri[e], &b = tri[(e+1)%3];
+                    if((a(0) >= xs) != (b(0) >= xs))               // a vertex in the plane counts to the side x > xs
+                        c[nc++] = a + (xs - a(0))/(b(0) - a(0))*(b - a);
+                }
+                if(nc < 2) continue;
+                const Vec3 t = q.n.cross(Vec3::UnitX());
+                if((c[1] - c[0]).dot(t) < 0.0) std::swap(c[0], c[1]);
+                A += 0.5*(c[0](1) + c[1](1))*(c[1](2) - c[0](2));
+                for(const Vec3 &v : c)
+                {
+                    yb = std::max(yb, std::fabs(v(1)));
+                    zb = std::min(zb, v(2));
+                }
+            }
+        }
+        out.push_back({xs, 2.0*yb, -zb, std::fabs(A)*(half ? 2.0 : 1.0)});
+    }
+    return out;
 }
 
 panel_hydrostatics panel_mesh::hydrostatics(int body) const

@@ -46,8 +46,9 @@ void sampled_kinematics::kinematics(const Vec3 &p, double t, Vec3 &u, Vec3 &du, 
     }
 }
 
-void sampled_kinematics::collect(const model &m, std::vector<Vec3> &points)
+void sampled_kinematics::collect(const model &m, std::vector<Vec3> &points, double t)
 {
+    t_collect_ = t;
     points.clear();
     owners_.clear();
     for(const auto &l : m.load_list)
@@ -86,10 +87,18 @@ int sampled_kinematics::find(const void *owner, int index) const
     return lev_.back().in[k] ? k : -1;
 }
 
-int sampled_kinematics::weights(double t, double *w, double *dw) const
+int sampled_kinematics::weights(double t, double *w, double *dw, int q) const
 {
     const int ns = (int)lev_.size();
-    const int k = std::min(ns, std::max(0, order) + 1);
+    int k = std::min(ns, std::max(0, order) + 1);
+    // only the last levels with point q inside the fluid (a point that has just entered the domain, a ship advancing
+    // into it: its earlier levels hold no fluid)
+    if(q >= 0)
+    {
+        int m = 0;
+        while(m < k && lev_[ns - 1 - m].in[q]) ++m;
+        k = std::max(1, m);
+    }
     const int i0 = ns - k;
     for(int i=0; i<k; ++i)
     {
@@ -116,7 +125,7 @@ double sampled_kinematics::elevation_at(const void *owner, int index, const Vec3
     if(q < 0)
         return elevation(p(0), p(1), t);
     double w[3], dw[3];
-    const int k = weights(t, w, dw);
+    const int k = weights(t, w, dw, q);
     const int i0 = (int)lev_.size() - k;
     double e = 0.0;
     for(int i=0; i<k; ++i)
@@ -133,7 +142,7 @@ void sampled_kinematics::kinematics_at(const void *owner, int index, const Vec3 
         return;
     }
     double w[3], dw[3];
-    const int k = weights(t, w, dw);
+    const int k = weights(t, w, dw, q);
     const int i0 = (int)lev_.size() - k;
     u.setZero();
     du.setZero();

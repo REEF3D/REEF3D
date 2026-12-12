@@ -35,6 +35,7 @@ Architect: Hans Bihs
 class lexer;
 class fdm_fnpf;
 class fdm_nhf;
+class ghostcell;
 
 class coral_fluid_sampler
 {
@@ -48,15 +49,27 @@ public:
 };
 
 // FNPF: velocities of the sigma grid (U, V, W of the last velcalc), free surface WL + bed, breaking flag, potential Fi
+// (sample() is collective: it first exchanges the heights of the sigma nodes ZSN, which fnpf_sigma_update sets in the
+// interior columns only, so that the interpolation next to a subdomain boundary reads the ghost columns at the present
+// free surface, not at the still water level).  With mesh refinement (G 1; amr: the fnpf_amr of the run) a point reads
+// the finest patch that holds it two cells inside its interior, on the rank of that patch, else level 0 (amr_points,
+// as the probes P 65); the patches have their own U, V, W, WL, bed and Fi from the end of the step (fnpf_amr::step_end).
+// Before, the points inside a refined zone read level 0 (moored box, 0.04 m base + 1 level against the uniform 0.02 m
+// grid: the drag of the Morison members on the box -23 % and +170 %, pitch +9 %).
+class amr_column_lookup;
+
 class coral_sampler_fnpf : public coral_fluid_sampler
 {
 public:
-    coral_sampler_fnpf(lexer *p, fdm_fnpf *c) : p_(p), c_(c) {}
+    coral_sampler_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, const amr_column_lookup *amr = nullptr)
+        : p_(p), c_(c), pgc_(pgc), amr_(amr) {}
     void sample(const std::vector<double>&, std::vector<double>&) override;
     const char* name() const override {return "FNPF";}
 private:
     lexer *p_;
     fdm_fnpf *c_;
+    ghostcell *pgc_;
+    const amr_column_lookup *amr_;
 };
 
 // NHFLOW: cell-centred velocities of the sigma grid, free surface WL + bed
