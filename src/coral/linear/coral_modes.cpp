@@ -206,6 +206,7 @@ mode_result modes(model &m, double t, int nmode, bool damped)
     res.frequency.resize(nmode);
     res.damping.resize(nmode);
     res.shape.resize(L.N.rows(), nmode);
+    res.mass.resize(nmode);
     // shapes in the full coordinates; in a cluster of equal frequencies (symmetric structures) the
     // basis is turned so that the modes separate by global direction: generalized eigenvectors of the
     // x-translation kinetic energy against the mass in the cluster's subspace (x first, then the rest)
@@ -244,6 +245,7 @@ mode_result modes(model &m, double t, int nmode, bool damped)
         const VecX s = S.col(q);
         const double mx = s.cwiseAbs().maxCoeff();
         res.shape.col(q) = mx > 0.0 ? VecX(s/mx) : s;
+        res.mass(q) = res.shape.col(q).dot(L.M*res.shape.col(q));
     }
     res.ok = true;
     return res;

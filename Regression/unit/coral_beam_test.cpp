@@ -19,6 +19,9 @@
 #include"coral/structure/coral_beam.h"
 #include"coral/core/coral_gravity.h"
 #include"coral/structure/coral_frame.h"
+#include"coral/linear/coral_modes.h"
+#include"coral/io/coral_modes_out.h"
+#include"coral/panel/coral_panel_modes.h"
 #include<chrono>
 #include<cstdlib>
 #include<cmath>
@@ -463,6 +466,51 @@ static void test_sparse()
           fmt("%.0f DOF: static and 20 steps the same (%.1e m); sparse %.2f s, dense %.2f s", ndof, (xd[0] - xd[1]).norm(), ts[0], ts[1]));
 }
 
+// a uniform free-free beam: the two-node bending mode of the linear analysis against Euler-Bernoulli, its modal mass a
+// quarter of the beam's, and the mode read back from mode_shapes.dat as a generalized mode of the panel solver
+static void test_free_free()
+{
+    std::cout<<"free-free beam: bending mode, modal mass, mode_shapes.dat"<<std::endl;
+    const double L = 20.0;
+    beam_section s = beam_section::tube(0.5, 0.02, E, G, rho);
+    s.EIz *= 4.0;                    // the two bending planes apart
+    model m;
+    m.gravity = Vec3::Zero();
+    frame_builder fb(m);
+    member_spec ms;
+    ms.name = "h";
+    ms.p1 = Vec3(-0.5*L, 0.0, 0.0);
+    ms.p2 = Vec3(0.5*L, 0.0, 0.0);
+    ms.n = 40;
+    ms.s1 = s;
+    ms.orient = Vec3::UnitY();       // EIy: the bending in the vertical plane
+    fb.add_member(ms);
+    fb.finish();
+    const mode_result r = modes(m, 0.0, 9, false);
+    // six rigid modes at zero, then the bending in the softer plane
+    int q = -1;
+    for(int i=0; i<r.frequency.size() && q<0; ++i) if(r.frequency(i) > 1.0e-3) q = i;
+    const double b1 = flex_mode::free_free_beta(1), f1 = b1*b1/(L*L)*std::sqrt(s.EIy/s.m)/(2.0*M_PI);
+    const bool okm = r.ok && q == 6;
+    check(okm && std::fabs(r.frequency(q)/f1 - 1.0) < 0.01 && std::fabs(r.mass(q)/(0.25*s.m*L) - 1.0) < 0.02,
+          fmt("mode %.0f: %.4f Hz against Euler-Bernoulli %.4f Hz, modal mass %.4f of the beam's (1/4)", q + 1.0, okm ? r.frequency(q) : 0.0, f1, okm ? r.mass(q)/(s.m*L) : 0.0));
+    if(!okm) return;
+    write_modes("/tmp/coral_beam_test_", m, r);
+    const flex_mode fm = flex_mode::read("/tmp/coral_beam_test_mode_shapes.dat", q + 1, "h:");
+    const flex_mode ex = flex_mode::bending(1, -0.5*L, 0.5*L);
+    // the shape against the analytic one (its sign free), at the nodes
+    double e = 0.0;
+    const double sg = fm.u[0](2) > 0.0 ? 1.0 : -1.0;
+    for(size_t i=0; i<fm.a.size(); ++i)
+    {
+        Vec3 u; Mat3 Gq;
+        ex.displacement(fm.a[i], u, Gq);
+        e = std::max(e, std::fabs(sg*fm.u[i](2) - u(2)));
+    }
+    check(fm.a.size() == 41 && std::fabs(fm.frequency/r.frequency(q) - 1.0) < 1e-8 && std::fabs(fm.mass/r.mass(q) - 1.0) < 1e-8 && e < 5e-3,
+          fmt("read back: 41 stations, frequency and modal mass, the shape within %.1e of cosh + cos - sigma (sinh + sin)", e));
+}
+
 int main()
 {
     test_cantilever();
@@ -473,6 +521,7 @@ int main()
     test_body_end();
     test_strain_matrix();
     test_sparse();
+    test_free_free();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

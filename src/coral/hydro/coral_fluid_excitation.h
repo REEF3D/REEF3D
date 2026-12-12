@@ -34,6 +34,13 @@ Architect: Hans Bihs
 // as X is captured by the harmonics |n| <= 2 (the share is reported). The five channels come from five points: the
 // centre c at z_s (eta, u, v) and c +- d e_x, c +- d e_y (central differences of u and v).
 // harmonics 1: the first three channels only; heading <b0>: eta alone with X(w, b0) (one wave direction).
+// Forward speed (a ship's database at encounter frequencies we, the sampling points moving with the ship): a wave of
+// frequency w0 from beta arrives at we = w0 - k U cos beta, its velocity channels carry w0 F(k) at k = k(w0): the channel
+// coefficients c(we) are fitted in least squares over the database's headings, X(we, beta) = sum_ch c_ch(we) T_ch(we,
+// beta) with T = 1, w0 F cos b, w0 F sin b, -i k w0 F cos 2b, -i k w0 F sin 2b at w0 = w0(we, beta) (the Fourier series
+// above is this fit at w0 = we, equally spaced headings around the circle). Any sector of headings (head to beam seas,
+// both sides) where w0(we) is unique (no following seas beyond tau = 1/4); the channels are turned into the ship's frame
+// by its course (velocity rotated by -course, the gradients by -2 course); the share of X held is reported.
 // Each channel's transfer function H(w) gives the kernel K(tau) = 1/pi int_0^inf Re[H(w) e^{i w tau}] dw, and
 // F(t) = sum_channels int K(tau) ch(t - tau) dtau. Below the database's lowest frequency w0, H goes linearly to its
 // limit at w = 0: the real part of the eta channel's heave, roll and pitch (the hydrostatic force of a long wave), zero
@@ -81,11 +88,18 @@ namespace coral
         double dt = 0.05;           // step of the kernels and of the sampled channels [s]
         double lag = -1.0;          // < 0: tau_c + dt
         double tol = 0.01;          // tau_c: the share of int |K| beyond it
+        bool tauc_modes[6] = {true, true, true, true, true, true};   // the excitation rows (surge to yaw) that set tau_c; the
+                                    // kernels of the others are cut (tapered) at it. Rows without excitation (below
+                                    // 1e-9 of the largest force or moment: sway, roll, yaw in head waves) never set it
         double t_max = 30.0;        // the kernels are computed over |tau| <= t_max
         double w_max = 0.0;         // > 0: the kernels tapered to zero over [0.7 w_max, w_max] (the band the fluid
                                     // resolves and the database is good for; 0: the database's highest frequency, taper
                                     // over its top tenth)
         bool drift = false;         // also the slowly varying drift (Newman, from the database's mean drift)
+        double course = 0.0;            // a forward-speed database: the ship's course in the fluid's frame [rad] (0: along +x;
+                                        // pi: along -x, head seas of waves made along +x); the forces stay in the ship's frame
+        Vec3 velocity = Vec3::Zero();   // the sampling points move with it (a ship's frame advancing at its speed, the
+                                        // database at encounter frequencies): at time t at c + velocity t
         double drift_tau = 0.0;     // > 0: the drift kernels cut to |tau| <= drift_tau (cosine taper over its last fifth),
                                     // so that they do not lengthen the lag: D(w) smoothed over about 2 pi/drift_tau
     };
@@ -107,7 +121,7 @@ namespace coral
         bool has_drift() const {return s_.drift;}
         const std::vector<Vec6> &drift_captured() const {return dcaptured_;}
         // the sampling points of all bodies (global, at the reference points at rest), npoints_per_body() each
-        void points(std::vector<Vec3> &pts) const;
+        void points(std::vector<Vec3> &pts, double t=0.0) const;      // at time t (settings' velocity)
         // start: no samples, the channels zero before t0
         void reset(double t0);
         // the excitation (6N, global, at the reference points) at time t: that of the waves at t - lag. The channels
@@ -130,6 +144,11 @@ namespace coral
         std::string summary() const;
 
     private:
+        // forward speed: the channel coefficients (nch x 6) at encounter frequency we that fit xt (per heading of the
+        // database) best in least squares, with each channel's transfer at the wave's own frequency omega0(we, beta);
+        // captured, peak, kpk: the share of sum_beta |xt|^2 the fit holds, kept at each DOF's largest sum (frequency k)
+        Eigen::MatrixXcd fit_headings(const hydro_db &db, double we, const std::vector<Eigen::VectorXcd> &xt, Vec6 &captured,
+                                      Vec6 &peak, std::vector<int> &kpk, int k) const;
         void sample_to(const wave_kinematics &kin, const void *owner, long n) const;
         const VecX &f_grid(const wave_kinematics &kin, const void *owner, long j) const;
         // all rows (nrow_ per body) at t, of the waves at t - lag; empty before the kernels reach the start
@@ -144,6 +163,7 @@ namespace coral
         std::vector<std::vector<MatX>> K_;          // [body][channel] nrow_ x nk
         int nk_ = 0;
         double tauc_ = 0.0, lag_ = 0.0;
+        Vec6 tauc_dof_ = Vec6::Zero();     // tau_c of each excitation row alone (the largest over the bodies) [s]
         std::vector<Vec6> captured_, dcaptured_;
         // the channels every dt from t0: sample n at t0 + n dt, kept from n0_ on; the force on the same grid
         double t0_ = 0.0;

@@ -31,7 +31,7 @@ Architect: Hans Bihs
 //                   "<n1> <n2> <n3> <n4>" ended by a line of zeros (Capytaine writes the same format)
 //   STL             ASCII or binary triangles with the outward normal; the part below z = 0 is kept (triangles cut at the
 //                   still water level), triangles in the waterplane dropped
-//   shapes          sphere, vertical cylinder (open or with its bottom), box, from their parameters
+//   shapes          sphere, vertical cylinder (open or with its bottom), box, Wigley hull, from their parameters
 // Every source can be scaled, moved and rotated about z before use (append). Hydrostatics of each body from its wetted
 // surface alone, closed by the waterplane (divergence theorem, exact for flat panels): volume, centre of buoyancy, the
 // waterplane area and its moments.
@@ -82,14 +82,28 @@ namespace coral
         // all triangles of an STL file (ASCII or binary), as they are (read_stl keeps the part below z = 0)
         static std::vector<std::array<Vec3,3>> stl_triangles(const std::string &file);
         static panel_mesh read(const std::string &file);           // by extension: .gdf, .dat / .nemoh, .stl
+        // the part below z = 0 of triangles (cut at the still water level; triangles in the waterplane dropped)
+        static panel_mesh below_water(const std::vector<std::array<Vec3,3>> &tri);
         // shapes: n around, m along (meridian, height), panels sized evenly
         static panel_mesh sphere(double R, double zc, int n, int m);           // the part below z = 0
         static panel_mesh cylinder(double R, double draft, int n, int m, int nr, bool bottom=true);
         static panel_mesh box(double Lx, double Ly, double draft, int nx, int ny, int nz);
+        // the Wigley hull y = +-B/2 (1 - xi^2)(1 + a2 xi^2)(1 - (z/T)^2), xi = 2x/L, both sides, bow at x = L/2 (a2 = 0:
+        // the parabolic hull of the ITTC cooperative tests; 0.2: the Delft models of Journee 1992)
+        static panel_mesh wigley(double L, double B, double T, int nx, int nz, double a2=0.0);
+
+        // the mesh of a hull given with its freeboard at another floating position: rotated about the y axis through the
+        // origin by pitch [rad] (> 0: the +x end down) and raised by rise [m], the part below z = 0 kept (panels cut at
+        // the still water level, a pentagon as a quadrilateral and a triangle). Vertices closer to z = 0 than 2e-5 of
+        // the mesh's extent are put on it (no slivers thinner than that)
+        panel_mesh below_water(double rise=0.0, double pitch=0.0) const;
 
         int size() const {return (int)p.size();}
         int nbody() const;
         panel_hydrostatics hydrostatics(int body) const;   // body panels only (lids left out)
+        // transverse sections of a body at n stations (the midpoints of n equal intervals of its length): x, breadth
+        // (twice the largest |y|), draught, area below z = 0; a mesh of the half y >= 0 counts twice
+        std::vector<std::array<double,4>> sections(int body, int n) const;
         // lids for all bodies inside their waterlines (edges at z = 0): a grid of cell size h (<= 0: the mean waterline
         // edge), cells with their centre inside, corners pulled inside; at z (>= 0: 0.1 h below the still water level);
         // returns the number of lid panels

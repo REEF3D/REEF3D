@@ -1,0 +1,9 @@
+{
+ "description": "fnpf_2d_coral_kinematics with mesh refinement: one static patch over 12-28 m (G 1 1, G 10, as fnpf_2d_amr_regular) holds the piles at x = 21 m, so CORAL's sampled kinematics read the patch (0.05 m), not level 0 (0.1 m). 15 s; the Morison loads of REEF3D_CORAL/piles.dat agree with the uniform 0.05 m grid (fnpf_2d_coral_kinematics_fine).",
+ "base": "fnpf_2d_regular",
+ "time": 15,
+ "ctrl_add": ["Z 40 1", "G 1 1", "G 10 12.0 28.0 -1.0 1.0"],
+ "files": ["coral.txt"],
+ "tags": ["2d", "fnpf", "coral", "amr"],
+ "covers": ["coral_sampler_fnpf on the patches (amr_points)"]
+}

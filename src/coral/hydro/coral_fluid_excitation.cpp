@@ -57,7 +57,13 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
     // rows per body: the excitation (6); with drift per DOF z-, H[z-], z+, H[z+] (6 each): the channels other than eta
     // carry only the first 18 (z+ needs eta alone)
     nrow_ = s_.drift ? 30 : 6;
-    if(s_.harmonics > 0)
+    // forward speed (the database at encounter frequencies) with harmonics: a fit over the database's headings (any
+    // sector) instead of the Fourier series, see the header
+    const bool fit = db.has_speed() && s_.harmonics > 0;
+    if(fit && m < 2*s_.harmonics + 1)
+        throw std::runtime_error("coral::fluid_excitation: harmonics " + std::to_string(s_.harmonics) + " with a forward-speed database need at least "
+                                 + std::to_string(2*s_.harmonics + 1) + " headings (the database has " + std::to_string(m) + ")");
+    if(s_.harmonics > 0 && !fit)
     {
         const int need = 2*s_.harmonics + 1;
         bool ok = m >= need;
@@ -73,12 +79,19 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
     }
     for(int b=0; b<N_; ++b) c_.push_back(db.body[b].ref);
     // the transfer functions per body and channel on the database's frequencies (6 x n each)
-    std::vector<double> kw(n), Fz(n);
+    // the wave's own frequency, wave number and depth factor; forward speed: of the heading nearest to head waves (the
+    // scales of the channels for tau_c)
+    auto Fdepth = [&](double k) {return (h <= 0.0 || k*h > 20.0) ? std::exp(k*s_.z_sample) : std::cosh(k*(s_.z_sample + h))/std::sinh(k*h);};
+    int jh = 0;
+    for(int j=1; j<m; ++j) if(std::cos(db.beta[j]) < std::cos(db.beta[jh])) jh = j;
+    std::vector<double> kw(n), Fz(n), wF(n);
     for(int k=0; k<n; ++k)
     {
-        kw[k] = wave_field::wavenumber(db.w[k], h, g);
-        Fz[k] = (h <= 0.0 || kw[k]*h > 20.0) ? std::exp(kw[k]*s_.z_sample)
-                                             : std::cosh(kw[k]*(s_.z_sample + h))/std::sinh(kw[k]*h);
+        double w0 = db.has_speed() ? db.omega0(db.w[k], fit ? db.beta[jh] : s_.heading) : db.w[k];
+        if(!(w0 > 0.0)) w0 = db.w[k];
+        kw[k] = wave_field::wavenumber(w0, h, g);
+        Fz[k] = Fdepth(kw[k]);
+        wF[k] = w0*Fz[k];
     }
     std::vector<std::vector<Eigen::MatrixXcd>> H(N_, std::vector<Eigen::MatrixXcd>(nch_, Eigen::MatrixXcd::Zero(nrow_, n)));
     captured_.assign(N_, Vec6::Ones());
@@ -94,6 +107,14 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
                 H[b][0].col(k) = db.excitation(om, s_.heading).segment(6*b, 6)*std::conj(db.ref_phase(b, om, s_.heading));
                 continue;
             }
+            if(fit)
+            {
+                std::vector<Eigen::VectorXcd> xt(m);
+                for(int j=0; j<m; ++j) xt[j] = db.X[k][j].segment(6*b, 6)*std::conj(db.ref_phase(b, om, db.beta[j]));
+                const Eigen::MatrixXcd C = fit_headings(db, om, xt, captured_[b], peak, kpk, k);
+                for(int ch=0; ch<nch_; ++ch) H[b][ch].col(k) = C.row(ch).transpose();
+                continue;
+            }
             // the harmonics c_n, |n| <= m/2, of X without the phase at the reference point
             std::vector<Eigen::VectorXcd> xt(m);
             for(int j=0; j<m; ++j) xt[j] = db.X[k][j].segment(6*b, 6)*std::conj(db.ref_phase(b, om, db.beta[j]));
@@ -104,16 +125,15 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
                 return Eigen::VectorXcd(c/(double)m);
             };
             const Eigen::VectorXcd c0 = cn(0), c1 = cn(1), cm1 = cn(-1);
-            const double wF = om*Fz[k];
             H[b][0].col(k) = c0;
-            H[b][1].col(k) = (c1 + cm1)/wF;
-            H[b][2].col(k) = I*(c1 - cm1)/wF;
+            H[b][1].col(k) = (c1 + cm1)/wF[k];
+            H[b][2].col(k) = I*(c1 - cm1)/wF[k];
             Eigen::VectorXcd c2 = Eigen::VectorXcd::Zero(6), cm2 = c2;
             if(s_.harmonics == 2)
             {
                 c2 = cn(2); cm2 = cn(-2);
-                H[b][3].col(k) = (c2 + cm2)*I/(kw[k]*wF);
-                H[b][4].col(k) = -(c2 - cm2)/(kw[k]*wF);
+                H[b][3].col(k) = (c2 + cm2)*I/(kw[k]*wF[k]);
+                H[b][4].col(k) = -(c2 - cm2)/(kw[k]*wF[k]);
             }
             // the share captured, at each DOF's largest |X|
             for(int d=0; d<6; ++d)
@@ -159,6 +179,13 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
                 }
                 std::vector<Eigen::VectorXcd> xt(m);
                 for(int j=0; j<m; ++j) xt[j] = g(db.D[k][j].segment<6>(6*b));
+                if(fit)
+                {
+                    std::vector<int> kd(6, 0);
+                    const Eigen::MatrixXcd C = fit_headings(db, om, xt, dcaptured_[b], peak, kd, k);
+                    for(int ch=0; ch<nch_; ++ch) H[b][ch].block(6, k, 6, 1) = C.row(ch).transpose();
+                    continue;
+                }
                 auto cn = [&](int q)
                 {
                     Eigen::VectorXcd c = Eigen::VectorXcd::Zero(6);
@@ -166,16 +193,15 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
                     return Eigen::VectorXcd(c/(double)m);
                 };
                 const Eigen::VectorXcd c0 = cn(0), c1 = cn(1), cm1 = cn(-1);
-                const double wF = om*Fz[k];
                 H[b][0].block(6, k, 6, 1) = c0;
-                H[b][1].block(6, k, 6, 1) = (c1 + cm1)/wF;
-                H[b][2].block(6, k, 6, 1) = I*(c1 - cm1)/wF;
+                H[b][1].block(6, k, 6, 1) = (c1 + cm1)/wF[k];
+                H[b][2].block(6, k, 6, 1) = I*(c1 - cm1)/wF[k];
                 Eigen::VectorXcd c2 = Eigen::VectorXcd::Zero(6), cm2 = c2;
                 if(s_.harmonics == 2)
                 {
                     c2 = cn(2); cm2 = cn(-2);
-                    H[b][3].block(6, k, 6, 1) = (c2 + cm2)*I/(kw[k]*wF);
-                    H[b][4].block(6, k, 6, 1) = -(c2 - cm2)/(kw[k]*wF);
+                    H[b][3].block(6, k, 6, 1) = (c2 + cm2)*I/(kw[k]*wF[k]);
+                    H[b][4].block(6, k, 6, 1) = -(c2 - cm2)/(kw[k]*wF[k]);
                 }
                 for(int d=0; d<6; ++d)
                 {
@@ -264,8 +290,21 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
         double xmax = 0.0;
         for(int d=0; d<6; ++d)
             for(int k=0; k<n; ++k) xmax = std::max(xmax, H[b][0](d, k) == cplx(0.0) ? 0.0 : std::abs(H[b][0](d, k)));
+        // the largest force and moment transfer (all channels scaled to a wave): rows far below carry rounding only
+        double fmax = 0.0, mmax = 0.0;
+        std::vector<double> rmax(6, 0.0);
+        for(int d=0; d<6; ++d)
+        {
+            for(int k=0; k<n; ++k)
+            {
+                const double sc[5] = {1.0, wF[k], wF[k], kw[k]*wF[k], kw[k]*wF[k]};
+                for(int ch=0; ch<nch_; ++ch) rmax[d] = std::max(rmax[d], sc[ch]*std::abs(H[b][ch](d, k)));
+            }
+            (d < 3 ? fmax : mmax) = std::max(d < 3 ? fmax : mmax, rmax[d]);
+        }
         for(int d=0; d<nrow_; ++d)
         {
+            if(d < 6 && (!s_.tauc_modes[d] || !(rmax[d] > 1e-9*(d < 3 ? fmax : mmax)))) continue;
             // the peak of the transfer: the eta channel's for the excitation; for the drift rows that of all channels
             // scaled to a wave (D_d/r_d of sway or yaw has no part in eta)
             const int dh = d < 6 ? d : (d < 18 ? 6 + (d - 6)%6 : 18 + (d - 18)%6);
@@ -275,12 +314,12 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
                 double a = std::abs(H[b][0](dh, k));
                 if(d >= 6)
                 {
-                    const double wF = db.w[k]*Fz[k], sc[5] = {1.0, wF, wF, kw[k]*wF, kw[k]*wF};
+                    const double sc[5] = {1.0, wF[k], wF[k], kw[k]*wF[k], kw[k]*wF[k]};
                     for(int ch=1; ch<nch_; ++ch) a = std::max(a, sc[ch]*std::abs(H[b][ch](dh, k)));
                 }
                 if(a > hp) {hp = a; kp = k;}
             }
-            const double wF = db.w[kp]*Fz[kp], scale[5] = {1.0, wF, wF, kw[kp]*wF, kw[kp]*wF};
+            const double scale[5] = {1.0, wF[kp], wF[kp], kw[kp]*wF[kp], kw[kp]*wF[kp]};
             std::vector<double> S(2*nt + 1, 0.0);
             double tot = 0.0;
             for(int i=0; i<=2*nt; ++i)
@@ -297,6 +336,7 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
                 if(tail > s_.tol*tot) {c = q; break;}
             }
             if(d >= 6 && ndr > 0) c = std::min(c, ndr);
+            if(d < 6) tauc_dof_(d) = std::max(tauc_dof_(d), c*s_.dt);
             nc = std::max(nc, c);
         }
     }
@@ -337,16 +377,62 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
     reset(0.0);
 }
 
+Eigen::MatrixXcd fluid_excitation::fit_headings(const hydro_db &db, double we, const std::vector<Eigen::VectorXcd> &xt, Vec6 &captured,
+                                                Vec6 &peak, std::vector<int> &kpk, int k) const
+{
+    const int m = (int)xt.size();
+    const double h = db.depth, g = db.g;
+    Eigen::MatrixXcd T = Eigen::MatrixXcd::Zero(m, nch_), Xm(m, 6);
+    for(int j=0; j<m; ++j)
+    {
+        Xm.row(j) = xt[j].transpose();
+        const double b = db.beta[j], w0 = db.omega0(we, b);
+        if(!(w0 > 0.0)) {Xm.row(j).setZero(); continue;}    // no wave of this heading at we: left out
+        const double kk = wave_field::wavenumber(w0, h, g);
+        const double F = (h <= 0.0 || kk*h > 20.0) ? std::exp(kk*s_.z_sample) : std::cosh(kk*(s_.z_sample + h))/std::sinh(kk*h);
+        const double wf = w0*F;
+        T(j, 0) = 1.0;
+        if(nch_ >= 3) {T(j, 1) = wf*std::cos(b); T(j, 2) = wf*std::sin(b);}
+        if(nch_ == 5) {T(j, 3) = -I*kk*wf*std::cos(2.0*b); T(j, 4) = -I*kk*wf*std::sin(2.0*b);}
+    }
+    // the columns scaled to unit norm (the gradients are k times the velocities), solved by SVD
+    Eigen::VectorXd sc(nch_);
+    for(int ch=0; ch<nch_; ++ch) {sc(ch) = T.col(ch).norm(); if(sc(ch) > 0.0) T.col(ch) /= sc(ch); else sc(ch) = 1.0;}
+    Eigen::JacobiSVD<Eigen::MatrixXcd> svd(T, Eigen::ComputeThinU | Eigen::ComputeThinV);
+    svd.setThreshold(1e-8);
+    Eigen::MatrixXcd C = svd.solve(Xm);
+    const Eigen::MatrixXcd R = T*C - Xm;
+    for(int ch=0; ch<nch_; ++ch) C.row(ch) /= sc(ch);
+    for(int d=0; d<6; ++d)
+    {
+        const double tot = Xm.col(d).squaredNorm();
+        if(tot > peak(d))
+        {
+            peak(d) = tot;
+            kpk[d] = k;
+            captured(d) = 1.0 - R.col(d).squaredNorm()/tot;
+        }
+    }
+    return C;
+}
+
 std::string fluid_excitation::summary() const
 {
     std::ostringstream o;
     o << (s_.harmonics == 0 ? "one heading" : (s_.harmonics == 1 ? "harmonics 1 (eta, u, v)" : "harmonics 2 (eta, u, v, u_x - v_y, u_y + v_x)"))
-      << ", tau_c " << tauc_ << " s, lag " << lag_ << " s";
+      << ", tau_c " << tauc_ << " s (surge to yaw alone: " << tauc_dof_(0) << " " << tauc_dof_(1) << " " << tauc_dof_(2) << " "
+      << tauc_dof_(3) << " " << tauc_dof_(4) << " " << tauc_dof_(5) << "), lag " << lag_ << " s";
     if(s_.harmonics > 0)
     {
         double lo = 1.0;
         for(const Vec6 &c : captured_) lo = std::min(lo, c.minCoeff());
         o << ", share of X captured at its peak >= " << lo;
+        if(captured_.size() == 1)
+        {
+            o << " (surge to yaw:";
+            for(int d=0; d<6; ++d) o << " " << captured_[0](d);
+            o << ")";
+        }
     }
     if(s_.drift)
     {
@@ -375,12 +461,12 @@ void fluid_excitation::set_lag(double lag)
     lag_ = lag;
 }
 
-void fluid_excitation::points(std::vector<Vec3> &pts) const
+void fluid_excitation::points(std::vector<Vec3> &pts, double t) const
 {
     const double d = s_.spacing;
     for(const Vec3 &c : c_)
     {
-        const Vec3 p(c(0), c(1), s_.z_sample);
+        const Vec3 p = Vec3(c(0), c(1), s_.z_sample) + t*s_.velocity;
         pts.push_back(p);
         if(npt_ == 5)
             for(const Vec3 &e : {Vec3(d, 0, 0), Vec3(-d, 0, 0), Vec3(0, d, 0), Vec3(0, -d, 0)}) pts.push_back(p + e);
@@ -400,11 +486,14 @@ void fluid_excitation::reset(double t0)
 void fluid_excitation::sample_to(const wave_kinematics &kin, const void *owner, long n) const
 {
     std::vector<Vec3> pts;
-    points(pts);
     const double d2 = 2.0*s_.spacing;
+    // the channels in the ship's frame (a forward-speed database: course; 0 otherwise)
+    const double cc = std::cos(s_.course), sc = std::sin(s_.course), c2 = std::cos(2.0*s_.course), s2 = std::sin(2.0*s_.course);
     for(long q = n0_ + (long)ch_.size(); q <= n; ++q)
     {
         const double t = t0_ + q*s_.dt;
+        pts.clear();
+        points(pts, t);
         VecX v(nch_*N_);
         for(int b=0; b<N_; ++b)
         {
@@ -412,12 +501,14 @@ void fluid_excitation::sample_to(const wave_kinematics &kin, const void *owner, 
             Vec3 u[5], du; double pr;
             for(int p=0; p<npt_; ++p) kin.kinematics_at(owner, i0 + p, pts[i0 + p], t, u[p], du, pr);
             v(nch_*b) = kin.elevation_at(owner, i0, pts[i0], t);
-            if(nch_ >= 3) {v(nch_*b + 1) = u[0](0); v(nch_*b + 2) = u[0](1);}
+            if(nch_ >= 3) {v(nch_*b + 1) = cc*u[0](0) + sc*u[0](1); v(nch_*b + 2) = -sc*u[0](0) + cc*u[0](1);}
             if(nch_ == 5)
             {
-                // points: centre, +x, -x, +y, -y
-                v(nch_*b + 3) = (u[1](0) - u[2](0))/d2 - (u[3](1) - u[4](1))/d2;
-                v(nch_*b + 4) = (u[3](0) - u[4](0))/d2 + (u[1](1) - u[2](1))/d2;
+                // points: centre, +x, -x, +y, -y; into the ship's frame (course: by -2 course)
+                const double g1 = (u[1](0) - u[2](0))/d2 - (u[3](1) - u[4](1))/d2;
+                const double g2 = (u[3](0) - u[4](0))/d2 + (u[1](1) - u[2](1))/d2;
+                v(nch_*b + 3) = c2*g1 + s2*g2;
+                v(nch_*b + 4) = -s2*g1 + c2*g2;
             }
         }
         ch_.push_back(v);

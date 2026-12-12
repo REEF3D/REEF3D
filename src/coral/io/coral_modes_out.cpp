@@ -86,7 +86,8 @@ namespace coral
         sf<<"# "<<banner()<<"\n# per mode: body x y z ux uy uz rx ry rz (translation and rotation global, largest entry 1)\n";
         for(int q=0; q<r.frequency.size(); ++q)
         {
-            std::snprintf(line, sizeof(line), "# mode %d %.9g Hz\n", q+1, r.frequency(q));
+            std::snprintf(line, sizeof(line), "# mode %d %.9g Hz modal_mass %.9g\n", q+1, r.frequency(q),
+                          r.mass.size() > q ? r.mass(q) : 0.0);
             sf<<line;
             for(int b=0; b<m.nbody(); ++b)
             {

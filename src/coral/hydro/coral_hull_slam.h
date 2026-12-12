@@ -1,0 +1,102 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+// REEF3D::CORAL: slamming of a ship's hull by the momentum theory of the sections (von Karman 1929; with a pile-up
+// factor Wagner's): the part of the vertical force on a section that entering water gives beyond the linear radiation
+// and the Froude-Krylov pressure, the rate of change of its added mass,
+//   f(x, t) = d a33/dh V^2      for V > 0 (entering), per length,     a33(h) = rho pi/2 c(p h)^2,
+// h the submergence of the section's keel below the incident wave elevation, V = D eta/Dt - w the relative velocity
+// (the elevation's rate following the ship at speed U, the section's vertical velocity), c(z) the half breadth of the
+// section at the height z above its keel (the widest so far: a bulb counts with its breadth), p the pile-up factor
+// (1: von Karman, the undisturbed waterline; pi/2: Wagner's for a wedge). For a wedge of deadrise beta,
+// f = rho pi p^2 h V^2/tan^2 beta. The term a33 dV/dt is the added mass of the database; on wall-sided sections at their
+// draught the force vanishes (dc/dz = 0), on a flared bow it is the flare slamming force. A flat bottom (c jumping to
+// its breadth at the keel) gives an impulse in this theory, which is not modelled: no force from it.
+// The force acts upward at the keel point of each section on the body; with generalized modes (set_modes) also on the
+// modal coordinates, Q_j = sum f dx u_jz(x): the excitation of whipping; the sections' height and velocity then include
+// the modes' deflection.
+
+#ifndef CORAL_HULL_SLAM_H_
+#define CORAL_HULL_SLAM_H_
+
+#include"coral/core/coral_load.h"
+#include"coral/core/coral_types.h"
+#include"coral/hydro/coral_waves.h"
+#include<array>
+#include<memory>
+#include<string>
+#include<vector>
+
+namespace coral
+{
+    struct hull_slam_settings
+    {
+        double rho = 1000.0;
+        double speed = 0.0;           // the frame moves with the ship at U along +x
+        double pileup = 1.0;          // 1: von Karman, pi/2: Wagner (wedge)
+        double dt = 1.0e-3;           // the step of the central difference for D eta/Dt [s]
+    };
+
+    struct slam_section
+    {
+        double x = 0.0, y = 0.0, zk = 0.0;     // the keel point (global, the hull at the body's position at construction)
+        double dx = 0.0;                       // the length of hull the section stands for
+        std::vector<double> z, c;              // heights above the keel (ascending from 0) and half breadths
+        // the half breadth and its slope at the height h above the keel (constant above the last height)
+        void breadth(double h, double &cc, double &dc) const;
+    };
+
+    class hull_slam : public load
+    {
+    public:
+        hull_slam(const model&, int body, const std::vector<slam_section>&, std::shared_ptr<const wave_kinematics>,
+                  const hull_slam_settings&, const std::string &name="slam");
+        // nx sections of the hull's triangles (all of the hull with its freeboard) between its ends, nz heights each
+        static std::vector<slam_section> sections(const std::vector<std::array<Vec3,3>> &tri, int nx, int nz);
+
+        std::string name() const override {return name_;}
+        coupling_kind coupling() const override {return coupling_kind::local;}
+        void coupled_bodies(std::vector<int> &b) const override {b.push_back(b_);}
+        void coupled_coordinates(std::vector<int> &c) const override {for(int q=0; q<nm_; ++q) c.push_back(c0_ + q);}
+        // the hull flexible: uz[j][k] the vertical displacement of mode j at section k, the first of the modes' coordinates
+        void set_modes(const model&, const std::vector<std::vector<double>> &uz, int coord0);
+        void eval(const model&, double t, VecX &f) const override;
+
+        // the force per length on each section [N/m] (h, V: the submergence and the relative velocity, if given)
+        std::vector<double> line_force(const model&, double t, std::vector<double> *h=nullptr, std::vector<double> *V=nullptr) const;
+        const std::vector<slam_section> &sec() const {return sec_;}
+
+        void channel_names(std::vector<std::string> &c) const override;
+        void channel_values(const model&, double t, std::vector<double> &v) const override;
+
+    private:
+        std::string name_;
+        int b_;
+        std::vector<slam_section> sec_;
+        std::vector<Vec3> s_;                  // the keel points, body frame
+        std::shared_ptr<const wave_kinematics> w_;
+        hull_slam_settings set_;
+        int nm_ = 0, c0_ = -1;
+        std::vector<std::vector<double>> uz_;
+    };
+}
+
+#endif

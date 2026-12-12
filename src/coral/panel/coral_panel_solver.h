@@ -37,6 +37,16 @@ Architect: Hans Bihs
 // the restoring matrix about the reference point (C33, C34, C35, C44, C45, C46, C55, C56; WAMIT's convention without the
 // body's weight), with the volume and centre of buoyancy in the body data.
 //
+// Generalized modes (panel_options::modes, Newman 1994): M displacement fields u_j of the body surface after the 6 nbody
+// rigid modes, n_j = u_j . n (the mean over the panel) in the same radiation problems and force integrals. Their
+// hydrostatic restoring is the pressure's part with the shapes moving with the body (a surge of the body changes no
+// generalized force):
+//   C_ij = -rho g int [w_j n_i + z (div u_j n_i - n . (u_i . grad) u_j)] dS       (w the vertical displacement),
+// for every pair with a generalized mode, with the terms of a rigid rotation turning the lever and the shape
+// (panel_solver::hydrostatics); symmetric; rho g int_waterplane w_i w_j dA for vertical shapes of wall-sided bodies. Newman's C_ij = rho g int n_j (w_i + z div u_i) dS (WAMIT) takes the shapes fixed in
+// space and leaves the difference to the weight's part; neither holds the weight or the stiffness of the structure under
+// its still-water loads (terms of the order of the draught times the slope of the shape, squared).
+//
 // Irregular frequencies: lid panels (panel::lid, panel_mesh::add_lid) inside the waterline just below z = 0 carry sources
 // too, with dphi/dn = 0 taken below the lid (the extended boundary condition; the interior problem then has no
 // eigenvalues). Lid panels have no generalised normal and enter no force integral.
@@ -75,6 +85,12 @@ Architect: Hans Bihs
 // Finite depth (depth > 0): G with the sea-bed image 1/r2 (exact over the panels) and the finite-depth wave part
 // (fd_green), the incident potential with cosh k0(z + h)/cosh k0 h, A_inf from the images of phi = 0 at z = 0 and
 // dphi/dz = 0 at z = -h.
+//
+// The linear systems (solver): 0 dense LU; 1 iterative (solve(): each frequency and A_inf): the influence of the sources
+// as hierarchical matrices (coral_panel_hmatrix.h), the Rankine parts once and the wave part per frequency, with the
+// symmetry about y = 0 one component per parity (the sum and the difference of a panel and its image), GMRES for all
+// right-hand sides together with the sparse LU of the near field as the preconditioner. The same results to the
+// tolerances (aca_eps, gmres_tol); the mean drift and the QTF's quadratic part follow from the sources as before.
 
 #ifndef CORAL_PANEL_SOLVER_H_
 #define CORAL_PANEL_SOLVER_H_
@@ -82,11 +98,16 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_green.h"
+#include"coral/panel/coral_panel_modes.h"
+#include<functional>
+#include<memory>
 #include<string>
 #include<vector>
 
 namespace coral
 {
+    class hmatrix;
+
     struct panel_options
     {
         double rho = 1025.0;
@@ -125,11 +146,73 @@ namespace coral
         double interaction_dw = 0.0;       // > 0: the isolated body on a grid of this step [rad/s], interpolated (cubic) to
                                            // the frequencies, the interaction at every frequency (fine frequency steps for
                                            // farms at the cost of a coarse one)
+        // the linear systems of solve() (each frequency, A_inf): 0 dense LU (N^3 time, N^2 memory), 1 iterative: the
+        // influence as hierarchical matrices (ACA, coral_panel_hmatrix.h; the Rankine parts once, the wave part per
+        // frequency) and GMRES preconditioned by the sparse LU of the near field (the dense blocks). With the symmetry
+        // about y = 0 only (that about x = 0 is not used); not with interaction, qtf_potential or seakeeping()
+        int solver = 0;
+        double aca_eps = 1.0e-8;           //   iterative: relative accuracy of the low-rank blocks
+        double aca_eta = 3.0;              //   admissibility of a block: max(diam) <= eta dist
+        int aca_leaf = 64;                 //   the largest cluster not split
+        double gmres_tol = 1.0e-10;        //   relative residual
+        int gmres_restart = 100;
+        int gmres_maxit = 3000;
         std::vector<double> mass;          // per body [kg]
         std::vector<Vec3> cog;             // per body, global
         std::vector<Mat3> inertia;         // per body, about the cog, global axes
         MatX c_ext, b_ext;                 // 6 nbody x 6 nbody additional stiffness and damping (empty: none)
+        // generalized modes (coral_panel_modes.h): radiation, excitation and hydrostatic restoring of 6 nbody + M modes
+        // (solve() only; not with drift, qtf or interaction)
+        std::vector<flex_mode> modes;
+        // the weight of the flexible body, uniform along it (mass, at the height zg): with it the stiffness of the still-water
+        // loads on the modes (flex_geometric, coral_panel_modes.h) is added to their restoring; mass <= 0: left out
+        double mode_mass = 0.0, mode_zg = 0.0;
     };
+
+    // a ship advancing at the speed U in regular waves of the frequency w0 (deep water): the radiation and diffraction at
+    // the encounter frequency we = w0 - k0 U cos(beta) with the zero-speed Green function, the incident wave of the wave
+    // number k0 = w0^2/g, the body conditions with the m-terms of the uniform stream (m5 = U n_z, m6 = -U n_y; the ship moves
+    // in +x, beta = 180 deg head waves) and the forces by Tuck's theorem (Salvesen-Tuck-Faltinsen's speed terms), the motions
+    // and the added resistance by Maruo's far-field formula with the Kochin function of the forward-speed waves
+    // (Kashiwagi's form: kappa(m) = (we + m U)^2/g, -int_-inf^k1 + int_k2^k3 + int_k4^inf). One body.
+    struct seakeeping_options
+    {
+        double U = 0.0;                    // [m/s]
+        double beta = 3.141592653589793;   // wave heading [rad] (pi: head waves)
+        std::vector<double> w0;            // wave frequencies [rad/s]
+        std::vector<int> free;             // the free modes 0..5 (empty: all); the others held. Rankine with generalized
+                                           // modes (rankine_options::modes): 6.. are these
+        double mass = 0.0;                 // <= 0: rho times the displaced volume
+        Vec3 cog = Vec3::Zero();
+        Mat3 inertia = Mat3::Zero();       // about the cog, global axes
+        double m_range = 10.0;             // Maruo: the open ranges of m out to this times max(g/U^2, k0)
+        int m_order = 8;                   // Gauss points per segment
+        // the structure of the generalized modes (Rankine): modal mass, stiffness and damping per mode; empty: the mass
+        // and m (2 pi f)^2 of the mode (flex_mode::mass, frequency), no damping
+        std::vector<double> mode_mass, mode_stiffness, mode_damping;
+    };
+
+    struct seakeeping_result
+    {
+        double w0 = 0.0, we = 0.0, k0 = 0.0;
+        MatX A, B;                         // 6 x 6 (Rankine with generalized modes: 6 + M) at we with the speed terms
+        Eigen::VectorXcd X, xi;            // per unit wave amplitude, exp(-i we t), phase against the wave at the origin
+        double raw = 0.0;                  // added resistance per unit wave amplitude squared [N/m^2], free (moving) ship
+        double raw_fixed = 0.0;            // the same held fixed (diffraction only)
+        // Rankine only: the added resistance by pressure integration on the hull (near field, coral_panel_rankine.h), free
+        // and fixed, and its parts for the free ship: waterline, |grad phi|^2, motion through the pressure gradient, rotation
+        double raw_near = 0.0, raw_near_fixed = 0.0;
+        Eigen::Vector4d raw_near_parts = Eigen::Vector4d::Zero();
+    };
+
+    // Maruo's added resistance (Kashiwagi's form) from h2(m, kappa, n) = |H(m, n)|^2 + |H(m, -n)|^2, the Kochin function of the
+    // sources' kind (H = int sigma exp(kappa z - i m x - i n y) dS, CORAL's sigma); the open ranges to m_range max(g/U^2, k0)
+    double maruo_integral(double U, double we, double k0, double cos_beta, double g, double rho, double Lx, double m_range,
+                          int order, const std::function<double(double, double, double)> &h2);
+    // nout integrals on the same points of m at once: h2v(m, kappa, n, v) writes the nout integrands (each a sum of |H|^2)
+    std::vector<double> maruo_integral(double U, double we, double k0, double cos_beta, double g, double rho, double Lx,
+                                       double m_range, int order, int nout,
+                                       const std::function<void(double, double, double, double *)> &h2v);
 
     class panel_solver
     {
@@ -138,6 +221,7 @@ namespace coral
 
         // all frequencies and headings
         hydro_db solve();
+        std::vector<seakeeping_result> seakeeping(const seakeeping_options &so);
 
         // the radiation potentials (6 nbody columns) and the diffraction potentials (one per heading) on the panels at
         // the last frequency solved, exp(-i w t)
@@ -162,7 +246,7 @@ namespace coral
         std::vector<int> mirx;             // and about x = 0
         Eigen::MatrixXd Sr, Si, Dr, Di;    // Rankine 1/r and 1/r1 parts: int G dS and n_i . grad int G dS
         Eigen::MatrixXd Sb, Db;            // finite depth: 1/r2 (image about the sea bed)
-        Eigen::MatrixXd nj;                // N x 6 nbody generalised normals
+        Eigen::MatrixXd nj;                // N x (6 nbody + M) generalised normals (M generalized modes: u_j . n)
 
         // the near field: per frequency the first-order quantities, [a nh + j] on the body panels bp, (nw x nh) at the
         // waterline points, (3 nb x nh) per body: translation, rotation, first-order pressure force and moment on the mean
@@ -208,6 +292,14 @@ namespace coral
         void second_order(hydro_db &db, bool sum);
 
         void rankine();
+        // solver 1: the Rankine parts of the rows as a hierarchical matrix, components 4 q + t: the parity q about y = 0
+        // (0 the sum of a panel and its image, 1 the difference; without the symmetry q = 0, the panel alone) and t = 0, 1
+        // S and D with 1/r + 1/r1, t = 2, 3 with 1/r - 1/r1 (A_inf); in finite depth both with 1/r2
+        std::shared_ptr<hmatrix> hr_;
+        void rankine_h();
+        // D sigma = rhs, phi = S sigma at the frequency omega (ainf: w -> infinity) by GMRES
+        void solve_h(double omega, const fd_green *fg, bool ainf, const Eigen::MatrixXcd &rhs, Eigen::MatrixXcd &sigma,
+                     Eigen::MatrixXcd &phi);
         template<class Mat> void solve_system(const Mat &S, const Mat &D, const Mat &rhs, Mat &sigma, Mat &phi) const;
         void solve_frequency(double omega, hydro_db &db, int k);
         void solve_interaction(hydro_db &db);

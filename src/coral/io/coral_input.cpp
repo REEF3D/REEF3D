@@ -29,12 +29,15 @@ Architect: Hans Bihs
 #include"coral/structure/coral_linear6.h"
 #include"coral/structure/coral_frame.h"
 #include"coral/structure/coral_superelement.h"
+#include"coral/structure/coral_modal.h"
 #include"coral/soil/coral_soil.h"
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_hydro_load.h"
 #include"coral/hydro/coral_float_point.h"
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_solver.h"
+#include"coral/panel/coral_panel_resistance.h"
+#include"coral/panel/coral_panel_rankine.h"
 #include"coral/hydro/coral_morison.h"
 #include"coral/hydro/coral_strip_hydro.h"
 #include"coral/hydro/coral_member_morison.h"
@@ -49,6 +52,9 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_fluid_load.h"
 #include"coral/hydro/coral_body_drag.h"
+#include"coral/hydro/coral_roll_damping.h"
+#include"coral/hydro/coral_fk_load.h"
+#include"coral/hydro/coral_hull_slam.h"
 #include"coral/hydro/coral_sampled_kinematics.h"
 #include"coral/hydro/coral_member_fluid_load.h"
 #include"coral/mooring/coral_mooring.h"
@@ -182,9 +188,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
 {
     std::vector<item> items;
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
-    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "linear6", "force", "drag",
+    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "linear6", "force", "drag", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
-        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "slam"};
+        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "slam", "resistance", "seakeeping", "hull_slam"};
     for(const auto &l : lines)
     {
         items.push_back(item{l.first, l.second});
@@ -1107,6 +1113,41 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     // pass 3: loads in file order
     std::map<std::string, const hydro_load*> hydros;
     std::map<std::string, std::shared_ptr<const hydro_db>> db_files;   // each database file read once (many boats, one hull)
+    std::map<std::string, const modal_structure*> modals;               // the modal structures by name
+    // the generalized modes of a line: 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or 'mode bending <n> <x0> <x1>
+    // [axis <z>]' (coral_panel_modes.h; as in the database), the coordinates of 'modal <name>': returns the first
+    // coordinate (-1 without modes)
+    auto line_modes = [&](const item &it, const std::string &k, std::vector<flex_mode> &fms) -> int
+    {
+        for(int i=it.find("mode"); i>=0; i=it.find("mode", i+1))
+        {
+            const std::string kind = it.word(i+1);
+            flex_mode fm;
+            try
+            {
+                if(kind=="shapes")
+                {
+                    const bool pre = i+5 < (int)it.t.size() && it.t[i+4]=="nodes";
+                    fm = flex_mode::read(path(it.word(i+2)), (int)it.num(i+3), pre ? it.t[i+5] : std::string());
+                }
+                else if(kind=="bending")
+                {
+                    const bool ax = i+6 < (int)it.t.size() && it.t[i+5]=="axis";
+                    fm = flex_mode::bending((int)it.num(i+2), it.num(i+3), it.num(i+4), ax ? it.num(i+6) : 0.0);
+                }
+                else it.fail("mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | bending <n> <x0> <x1> [axis <z>]");
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
+            fms.push_back(fm);
+        }
+        if(fms.empty()) return -1;
+        if(!it.has("modal")) it.fail(k + " mode: 'modal <name>' (the modal structure of these modes) is required");
+        const auto mo = modals.find(it.word("modal"));
+        if(mo == modals.end()) it.fail("modal '" + it.word("modal") + "' is not defined before this line");
+        if(mo->second->nmode() != (int)fms.size())
+            it.fail("modal '" + it.word("modal") + "' has " + std::to_string(mo->second->nmode()) + " modes, the line " + std::to_string(fms.size()));
+        return mo->second->coord0();
+    };
     std::vector<hydro_load*> fluid_exc_auto;                           // excitation fluid without lag: one common lag
     std::vector<float_point*> floats;                                  // spring ends on floating pontoons
     std::map<std::string, std::vector<std::array<Vec3,3>>> stl_cache;  // shape: each STL file read once
@@ -1155,6 +1196,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     if(sh=="sphere") {one = panel_mesh::sphere(it.num(j), 0.0, (int)it.num(j+1), (int)it.num(j+2)); j += 3;}
                     else if(sh=="cylinder") {one = panel_mesh::cylinder(it.num(j), it.num(j+1), (int)it.num(j+2), (int)it.num(j+3), (int)it.num(j+4)); j += 5;}
                     else if(sh=="box") {one = panel_mesh::box(it.num(j), it.num(j+1), it.num(j+2), (int)it.num(j+3), (int)it.num(j+4), (int)it.num(j+5)); j += 6;}
+                    else if(sh=="wigley") {one = panel_mesh::wigley(it.num(j), it.num(j+1), it.num(j+2), (int)it.num(j+3), (int)it.num(j+4)); j += 5;}
                     else
                     {
                         try {one = panel_mesh::read(path(sh));}
@@ -1185,6 +1227,23 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 for(int k=0; k<nw; ++k) po.w.push_back(nw == 1 ? w0 : w0 + (w1 - w0)*k/(nw - 1));
                 const int ih = it.find("headings");
                 if(ih >= 0) for(int k=ih+1; isnum(k); ++k) po.beta.push_back(it.num(k)*M_PI/180.0);
+                // the linear systems: dense LU or iterative (hierarchical matrices with ACA, GMRES)
+                if(it.has("solver"))
+                {
+                    const std::string sw = it.word("solver");
+                    if(sw=="dense") po.solver = 0;
+                    else if(sw=="iterative") po.solver = 1;
+                    else it.fail("solver: dense or iterative");
+                }
+                po.aca_eps = it.get("aca_eps", po.aca_eps);
+                po.aca_eta = it.get("aca_eta", po.aca_eta);
+                po.aca_leaf = (int)it.get("aca_leaf", po.aca_leaf);
+                po.gmres_tol = it.get("gmres_tol", po.gmres_tol);
+                po.gmres_restart = (int)it.get("gmres_restart", po.gmres_restart);
+                po.gmres_maxit = (int)it.get("gmres_maxit", po.gmres_maxit);
+                if(!(po.aca_eps > 0.0) || !(po.aca_eta > 0.0) || po.aca_leaf < 1 || !(po.gmres_tol > 0.0) || po.gmres_restart < 1
+                   || po.gmres_maxit < 1)
+                    it.fail("aca_eps, aca_eta, gmres_tol: positive; aca_leaf, gmres_restart, gmres_maxit: at least 1");
                 for(int i=0; i<(int)map.size(); ++i)
                 {
                     po.name.push_back(m.body(map[i]).name);
@@ -1274,6 +1333,41 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                         po.b_ext(d,d) = it.num(i+2);
                     }
                 }
+                // generalized modes (coral_panel_modes.h): 'mode <body> shapes <mode_shapes.dat> <q> [nodes <prefix>]', the mode q
+                // of a linear analysis, or 'mode <body> bending <n> <x0> <x1> [axis <z>]', a uniform free-free beam's
+                for(int i=it.find("mode"); i>=0; i=it.find("mode", i+1))
+                {
+                    const int b = (int)it.num(i+1) - 1;
+                    if(b < 0 || b >= (int)map.size()) it.fail("mode: body index out of range");
+                    const std::string kind = it.word(i+2);
+                    flex_mode fm;
+                    try
+                    {
+                        if(kind=="shapes")
+                        {
+                            const bool pre = i+6 < (int)it.t.size() && it.t[i+5]=="nodes";
+                            fm = flex_mode::read(path(it.word(i+3)), (int)it.num(i+4), pre ? it.t[i+6] : std::string());
+                        }
+                        else if(kind=="bending")
+                        {
+                            const bool ax = i+7 < (int)it.t.size() && it.t[i+6]=="axis";
+                            fm = flex_mode::bending((int)it.num(i+3), it.num(i+4), it.num(i+5), ax ? it.num(i+7) : 0.0);
+                        }
+                        else it.fail("mode <body> shapes <mode_shapes.dat> <q> [nodes <prefix>] | bending <n> <x0> <x1> [axis <z>]");
+                    }
+                    catch(const std::exception &e) {it.fail(e.what());}
+                    fm.body = b;
+                    fm.name = "mode" + std::to_string(po.modes.size() + 1);
+                    po.modes.push_back(fm);
+                }
+                // 'mode_weight <mass> <zg>': the weight of the flexible body, uniform along it: the stiffness of the still-water
+                // loads on the modes (flex_geometric)
+                if(it.has("mode_weight"))
+                {
+                    const int i = it.find("mode_weight");
+                    po.mode_mass = it.num(i+1); po.mode_zg = it.num(i+2);
+                    if(!(po.mode_mass > 0.0) || po.modes.empty()) it.fail("mode_weight <mass> <zg>: a positive mass, with modes");
+                }
                 if(it.has("lid")) pm.add_lid();
                 if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
                 try {*db = panel_solver(pm, po).solve();}
@@ -1331,6 +1425,16 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(s.drift_damping && !db->has_drift) it.fail("drift_damping: the database has no drift forces");
             const int im = it.find("memory");
             if(im >= 0) {s.t_memory = it.num(im+1); s.dt_memory = it.num(im+2);}
+            {
+                const int ifr = it.find("fit_restoring");
+                if(ifr >= 0)
+                {
+                    if(!db->has_speed()) it.fail("fit_restoring: for a database at forward speed");
+                    s.fit_restoring = it.num(ifr+1);
+                    if(s.fit_restoring != 0.0 && !(s.fit_restoring > 0.25)) it.fail("fit_restoring <tau_min>: tau_min above 1/4, or 0 for the database's C_speed");
+                    s.fit_restoring_required = s.fit_restoring > 0.0;
+                }
+            }
             const int nd = db->ndof();
             for(int i=it.find("damping"); i>=0; i=it.find("damping", i+1))
             {
@@ -1368,11 +1472,43 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 fes.spacing = it.get("stencil", fes.spacing);
                 fes.dt = it.get("kernel_dt", fes.dt);
                 fes.tol = it.get("kernel_tol", fes.tol);
+                {
+                    // kernel_modes <list of 1 - 6>: the modes whose kernels set tau_c (and with it the lag); those the
+                    // joints hold (roll of a ship free in heave and pitch) need not lengthen it
+                    const int ikm = it.find("kernel_modes");
+                    if(ikm >= 0)
+                    {
+                        for(int d=0; d<6; ++d) fes.tauc_modes[d] = false;
+                        int nm = 0;
+                        auto isn = [&it](int j){if(j >= (int)it.t.size()) return false; char *e; std::strtod(it.t[j].c_str(), &e); return *e == 0;};
+                        for(int q=ikm+1; isn(q); ++q)
+                        {
+                            const int d = (int)it.num(q);
+                            if(d < 1 || d > 6) it.fail("kernel_modes: modes 1 - 6");
+                            fes.tauc_modes[d-1] = true; ++nm;
+                        }
+                        if(nm == 0) it.fail("kernel_modes <list of modes 1 - 6>");
+                    }
+                }
                 fes.w_max = it.get("kernel_wmax", 0.0);
                 fes.drift_tau = it.get("drift_tau", 0.0);
+                fes.course = it.get("course", 0.0)*M_PI/180.0;
+                if(it.has("course") && !db->has_speed()) it.fail("course: a forward-speed database (seakeeping ... database)");
                 if(fes.drift_tau < 0.0) it.fail("drift_tau >= 0");
             }
-            hydro_load &hl = static_cast<hydro_load&>(m.add_load(std::make_unique<hydro_load>(m, db, map, waves, s, name)));
+            // generalized modes of the database: the coordinates of a modal structure ('modal <name>', defined before)
+            int coord0 = -1;
+            if(db->nmode() > 0)
+            {
+                if(!it.has("modal")) it.fail("the database has " + std::to_string(db->nmode()) + " generalized modes: 'modal <name>' (a modal structure) is required");
+                const auto mo = modals.find(it.word("modal"));
+                if(mo == modals.end()) it.fail("modal '" + it.word("modal") + "' is not defined before this line");
+                if(mo->second->nmode() != db->nmode())
+                    it.fail("modal '" + it.word("modal") + "' has " + std::to_string(mo->second->nmode()) + " modes, the database " + std::to_string(db->nmode()));
+                coord0 = mo->second->coord0();
+            }
+            else if(it.has("modal")) it.fail("modal: the database has no generalized modes");
+            hydro_load &hl = static_cast<hydro_load&>(m.add_load(std::make_unique<hydro_load>(m, db, map, waves, s, name, coord0)));
             if(fluid_exc)
             {
                 try {hl.use_fluid_excitation(fluid_kin ? std::shared_ptr<const wave_kinematics>(fluid_kin) : std::shared_ptr<const wave_kinematics>(waves), fes);}
@@ -1797,6 +1933,333 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(e.norm() <= 0.0) it.fail("axis must not be zero");
                 m.add_load(std::make_unique<body_drag>(m, b, P, e, 0.5*r*it.need("Cd")*it.need("area"), it.word(1)));
             }
+        }
+        else if(k=="modal")
+        {
+            // structural modes as generalized coordinates (coral_modal.h): from a linear analysis' mode_shapes.dat (frequency
+            // and modal mass in its comment lines), of a uniform free-free beam, or given
+            const std::string name = it.word(1);
+            if(modals.count(name)) it.fail("modal '" + name + "' defined twice");
+            auto list = [&it](const std::string &key)
+            {
+                std::vector<double> v;
+                const int i = it.find(key);
+                if(i < 0) return v;
+                for(int j=i+1; j<(int)it.t.size(); ++j)
+                {
+                    char *e; const double x = std::strtod(it.t[j].c_str(), &e);
+                    if(*e != 0 || e == it.t[j].c_str()) break;
+                    v.push_back(x);
+                }
+                return v;
+            };
+            std::vector<double> ms, om;
+            std::vector<flex_mode> shapes;
+            if(it.has("file"))
+            {
+                const std::vector<double> qs = list("modes");
+                if(qs.empty()) it.fail("modal ... file <mode_shapes.dat> modes <q1 q2 ...>");
+                for(double q : qs)
+                {
+                    flex_mode fm;
+                    try {fm = flex_mode::read(path(it.word("file")), (int)q);}
+                    catch(const std::exception &e) {it.fail(e.what());}
+                    if(!(fm.mass > 0.0)) it.fail("mode " + std::to_string((int)q) + " of " + it.word("file") + " has no modal mass (a mode_shapes.dat of this version)");
+                    ms.push_back(fm.mass);
+                    om.push_back(2.0*M_PI*fm.frequency);
+                    shapes.push_back(fm);
+                }
+            }
+            else if(it.has("beam"))
+            {
+                // 'beam <mass> <EI> <length> modes <n>': the first n vertical bending modes of a uniform free-free beam, the
+                // largest deflection 1 (flex_mode::bending)
+                const int i = it.find("beam");
+                const double mass = it.num(i+1), EI = it.num(i+2), L = it.num(i+3);
+                const int n = (int)it.need("modes");
+                if(!(mass > 0.0) || !(EI > 0.0) || !(L > 0.0) || n < 1) it.fail("modal ... beam <mass> <EI> <length> modes <n>");
+                for(int q=1; q<=n; ++q)
+                {
+                    const double b = flex_mode::free_free_beta(q);
+                    ms.push_back(0.25*mass);
+                    om.push_back(b*b/(L*L)*std::sqrt(EI*L/mass));
+                    shapes.push_back(flex_mode::bending(q, -0.5*L, 0.5*L));      // for 'moment': x from the middle of the beam
+                }
+            }
+            else
+            {
+                ms = list("mass");
+                for(double f : list("frequency")) om.push_back(2.0*M_PI*f);
+                if(ms.empty() || ms.size() != om.size()) it.fail("modal: file <mode_shapes.dat> modes <q ...> | beam <mass> <EI> <length> modes <n> | mass <m ...> frequency <f ... Hz>");
+            }
+            std::vector<double> ze = list("zeta");
+            if(ze.size() == 1) {const double z0 = ze[0]; ze.assign(ms.size(), z0);}
+            if(ze.empty()) ze.assign(ms.size(), 0.0);
+            if(ze.size() != ms.size()) it.fail("zeta: one value, or one per mode");
+            const int n = (int)ms.size();
+            modal_structure *mo = nullptr;
+            try
+            {
+                mo = static_cast<modal_structure*>(&m.add_load(std::make_unique<modal_structure>(m, Eigen::Map<VecX>(ms.data(), n),
+                                                   Eigen::Map<VecX>(om.data(), n), Eigen::Map<VecX>(ze.data(), n), name)));
+                // 'sensor <name> <factor per mode>': the channel <modal>_<name> = sum factor_j q_j
+                for(int i=it.find("sensor"); i>=0; i=it.find("sensor", i+1))
+                {
+                    VecX f(n);
+                    for(int j=0; j<n; ++j) f(j) = it.num(i+2+j);
+                    mo->sensor(it.word(i+1), f);
+                }
+                // 'moment <name> <x> <EI>' (modes of a file; of a beam: x from its middle): the vertical bending moment at x,
+                // EI d theta_y/dx summed over the modes (hogging positive)
+                for(int i=it.find("moment"); i>=0; i=it.find("moment", i+1))
+                {
+                    if(shapes.empty()) it.fail("moment: with the modes of a file or of a beam");
+                    VecX f(n);
+                    for(int j=0; j<n; ++j) f(j) = it.num(i+3)*shapes[j].curvature(it.num(i+2));
+                    mo->sensor(it.word(i+1), f);
+                }
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
+            modals[name] = mo;
+            std::cout<<"modal "<<name<<":";
+            for(int j=0; j<n; ++j) std::cout<<" mode "<<j+1<<" "<<om[j]/(2.0*M_PI)<<" Hz mass "<<ms[j];
+            std::cout<<std::endl;
+        }
+        else if(k=="roll_damping")
+        {
+            // viscous roll damping of a ship (coral_roll_damping.h): linear and quadratic coefficients, or Ikeda's method
+            const int b = body_of(it, it.word("body"));
+            if(b < 0) it.fail("the ground has no roll damping");
+            double B1 = it.get("linear", 0.0), B2 = it.get("quadratic", 0.0);
+            ikeda_hull hs;                         // the hull of Ikeda's method (for the strips)
+            if(it.has("ikeda"))
+            {
+                if(it.has("linear") || it.has("quadratic")) it.fail("roll_damping: ikeda, or linear and quadratic");
+                const double gr = std::fabs(m.gravity(2)), r = it.get("rho", rho);
+                ikeda_hull h;
+                double vol = 0.0, amax = 0.0, xa = 1.0e300, xb = -1.0e300;
+                auto add = [&](double x, double B, double d, double A)
+                {
+                    ikeda_section q;
+                    q.x = x; q.B = B; q.d = d; q.sigma = B*d > 0.0 ? std::min(1.0, A/(B*d)) : 1.0;
+                    h.sec.push_back(q);
+                    h.B = std::max(h.B, B); h.d = std::max(h.d, d);
+                    if(A > amax) {amax = A; h.Cm = q.sigma;}
+                };
+                if(it.has("mesh"))
+                {
+                    panel_mesh pm;
+                    try {pm.append(panel_mesh::read(path(it.word("mesh"))), 0, it.get("scale", 1.0));}
+                    catch(const std::exception &e) {it.fail(e.what());}
+                    const int n = (int)it.get("stations", 40);
+                    if(n < 3) it.fail("stations: at least 3");
+                    const auto sc = pm.sections(0, n);
+                    const double dx = sc[1][0] - sc[0][0];
+                    xa = sc.front()[0] - 0.5*dx; xb = sc.back()[0] + 0.5*dx;
+                    add(xa, 0.0, 0.0, 0.0);
+                    for(const auto &q : sc) {add(q[0], q[1], q[2], q[3]); vol += q[3]*dx;}
+                    add(xb, 0.0, 0.0, 0.0);
+                }
+                for(int i=it.find("section"); i>=0; i=it.find("section", i+1))
+                {
+                    if(it.has("mesh")) it.fail("roll_damping: mesh, or section entries");
+                    add(it.num(i+1), it.num(i+2), it.num(i+3), it.num(i+2)*it.num(i+3)*it.num(i+4));
+                    if(it.num(i+2) <= 0.0 || it.num(i+3) <= 0.0 || it.num(i+4) <= 0.0) it.fail("section <x> <breadth> <draught> <sigma>: positive");
+                }
+                if(!it.has("mesh"))
+                {
+                    std::sort(h.sec.begin(), h.sec.end(), [](const ikeda_section &p, const ikeda_section &q) {return p.x < q.x;});
+                    for(size_t i=0; i+1<h.sec.size(); ++i)
+                        vol += 0.5*(h.sec[i].sigma*h.sec[i].B*h.sec[i].d + h.sec[i+1].sigma*h.sec[i+1].B*h.sec[i+1].d)*(h.sec[i+1].x - h.sec[i].x);
+                    if(h.sec.size() > 1) {xa = h.sec.front().x; xb = h.sec.back().x;}
+                }
+                const bool simple = it.has("simple");
+                if(h.sec.size() < 2 && !simple) it.fail("roll_damping ikeda: mesh <file>, or two or more section entries, or simple");
+                h.L = it.has("length") ? it.need("length") : xb - xa;
+                h.B = it.get("beam", h.B); h.d = it.get("draft", h.d);
+                if(!(h.L > 0.0 && h.B > 0.0 && h.d > 0.0)) it.fail("roll_damping ikeda: length, beam and draft (or the sections that give them)");
+                h.Cb = it.has("cb") ? it.need("cb") : vol/(h.L*h.B*h.d);
+                h.Cm = it.get("cm", h.Cm);
+                if(!(h.Cb > 0.0 && h.Cm > 0.0)) it.fail("roll_damping ikeda: cb and cm (or the sections that give them)");
+                h.OG = it.get("og", -m.body(b).x(2));                  // the centre of gravity below the still water level z = 0
+                h.nu = it.get("nu", h.nu);
+                const int ik = it.find("bilge_keel");
+                if(ik >= 0)
+                {
+                    h.bk_b = it.num(ik+1); h.bk_x0 = std::min(it.num(ik+2), it.num(ik+3)); h.bk_x1 = std::max(it.num(ik+2), it.num(ik+3));
+                    if(h.bk_b <= 0.0 || h.bk_x1 <= h.bk_x0) it.fail("bilge_keel <breadth> <x0> <x1>");
+                }
+                const double U = it.get("speed", 0.0), w = 2.0*M_PI/it.need("period"), phi = it.need("amplitude")*M_PI/180.0;
+                if(!(w > 0.0 && phi > 0.0)) it.fail("roll_damping ikeda: period and amplitude [deg] positive");
+                ikeda_components c, ch;
+                try
+                {
+                    if(simple)
+                    {
+                        if(U != 0.0) it.fail("roll_damping ikeda simple: zero speed only");
+                        bool in = true;
+                        c = ikeda_simple(h.L, h.B, h.d, h.Cb, h.Cm, h.OG, h.bk_b, h.bk_x1 - h.bk_x0, h.nu, r, gr, phi, w, &in);
+                        ch = ikeda_simple(h.L, h.B, h.d, h.Cb, h.Cm, h.OG, h.bk_b, h.bk_x1 - h.bk_x0, h.nu, r, gr, 0.5*phi, w);
+                        if(!in) std::cout<<"roll_damping "<<it.word(1)<<": warning: the hull is outside the limits of the simple formula"<<std::endl;
+                        B2 = (c.total() - ch.total())/(8.0/(3.0*M_PI)*w*0.5*phi);
+                        B1 = c.total() - 8.0/(3.0*M_PI)*w*phi*B2;
+                    }
+                    else
+                    {
+                        c = ikeda_damping(h, r, phi, w, U);
+                        ikeda_fit(h, r, phi, w, U, B1, B2);
+                    }
+                }
+                catch(const std::exception &e) {it.fail(e.what());}
+                char line[512];
+                std::snprintf(line, sizeof(line), "roll_damping %s (Ikeda%s): L %.4g B %.4g d %.4g Cb %.3f Cm %.3f OG %.4g, B44 at %.3g deg, %.4g rad/s, %.4g m/s: "
+                              "friction %.4g eddy %.4g lift %.4g bilge keels %.4g + %.4g, total %.4g N m s; B1 %.4g N m s, B2 %.4g N m s^2",
+                              it.word(1).c_str(), simple ? ", simple formula" : "", h.L, h.B, h.d, h.Cb, h.Cm, h.OG, phi*180.0/M_PI, w, U,
+                              c.friction, c.eddy, c.lift, c.bk_normal, c.bk_hull, c.total(), B1, B2);
+                std::cout<<line<<std::endl;
+                hs = h;
+            }
+            else if(!it.has("linear") && !it.has("quadratic")) it.fail("roll_damping: linear <B1> and quadratic <B2>, or ikeda");
+            auto rd = std::make_unique<roll_damping>(m, b, B1, B2, it.word(1));
+            // the hull in strips, flexible: 'strips <n>' and the modes of the line (line_modes); the strips' coefficients
+            // from Ikeda's method with sections (hs), or shares of B1, B2 by length over 'span <x0> <x1>'
+            std::vector<flex_mode> fms;
+            const int mc0 = line_modes(it, k, fms);
+            if(it.has("strips") || !fms.empty())
+            {
+                const int ns = (int)it.get("strips", 20);
+                if(ns < 1) it.fail("strips: one or more");
+                std::vector<double> xs, b1, b2;
+                if(hs.sec.size() >= 2 && !it.has("simple") && !it.has("span"))
+                {
+                    try {ikeda_strips(hs, it.get("rho", rho), it.need("amplitude")*M_PI/180.0, 2.0*M_PI/it.need("period"), it.get("speed", 0.0), ns, xs, b1, b2);}
+                    catch(const std::exception &e) {it.fail(e.what());}
+                }
+                else
+                {
+                    if(!it.has("span")) it.fail("roll_damping strips: Ikeda's method with sections, or 'span <x0> <x1>' (shares of B1, B2 by length)");
+                    const int i = it.find("span");
+                    const double x0 = it.num(i+1), x1 = it.num(i+2);
+                    if(!(x1 > x0)) it.fail("span <x0> <x1>: x1 > x0");
+                    for(int q=0; q<ns; ++q) {xs.push_back(x0 + (q + 0.5)*(x1 - x0)/ns); b1.push_back(B1/ns); b2.push_back(B2/ns);}
+                }
+                std::vector<std::vector<double>> thx;
+                for(const flex_mode &fm : fms)
+                {
+                    std::vector<double> t;
+                    for(double x : xs) {Vec3 ax, ts; fm.section(x, ax, ts); t.push_back(ts(0));}
+                    thx.push_back(t);
+                }
+                try {rd->set_strips(m, b1, b2, thx, mc0);}
+                catch(const std::exception &e) {it.fail(e.what());}
+            }
+            m.add_load(std::move(rd));
+        }
+        else if(k=="fk" || k=="hull_slam")
+        {
+            // body-nonlinear Froude-Krylov and hydrostatic loads on the instantaneous wetted surface (coral_fk_load.h);
+            // slamming of the hull's sections by the momentum theory (coral_hull_slam.h)
+            const int b = body_of(it, it.word("body"));
+            if(b < 0) it.fail("the ground has no " + k + " load");
+            const std::string file = it.word("mesh");
+            const double sc = it.get("scale", 1.0);
+            const Vec3 at = it.vec("at", Vec3::Zero());
+            std::vector<std::array<Vec3,3>> tri;
+            try
+            {
+                const std::string ext = file.size() > 4 ? file.substr(file.size() - 4) : "";
+                if(ext == ".stl" || ext == ".STL")
+                    tri = panel_mesh::stl_triangles(path(file));             // all of the hull, not only below z = 0
+                else
+                {
+                    const panel_mesh pm = panel_mesh::read(path(file));
+                    for(const panel &q : pm.p)
+                    {
+                        if(q.lid) continue;
+                        for(int i=1; i+1<q.nv; ++i)
+                        {
+                            std::array<Vec3,3> a = {q.v[0], q.v[i], q.v[i+1]};
+                            if((a[1] - a[0]).cross(a[2] - a[0]).dot(q.n) < 0.0) std::swap(a[1], a[2]);
+                            tri.push_back(a);
+                        }
+                    }
+                }
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
+            if(tri.empty()) it.fail(k + ": no triangles in the mesh");
+            for(auto &a : tri)
+                for(Vec3 &v : a) v = sc*v + at;
+            // the hull flexible (line_modes)
+            std::vector<flex_mode> fms;
+            const int mc0 = line_modes(it, k, fms);
+            if(k=="hull_slam")
+            {
+                hull_slam_settings hs;
+                hs.rho = it.get("rho", rho);
+                hs.speed = it.get("speed", 0.0);
+                hs.pileup = it.has("wagner") ? 0.5*M_PI : it.get("pileup", 1.0);
+                const int nx = (int)it.get("stations", 40), nz = (int)it.get("levels", 40);
+                try
+                {
+                    auto sl = std::make_unique<hull_slam>(m, b, hull_slam::sections(tri, nx, nz), kin, hs, it.word(1));
+                    std::vector<std::vector<double>> uz;
+                    for(const flex_mode &fm : fms)
+                    {
+                        std::vector<double> u;
+                        for(const slam_section &q : sl->sec())
+                        {
+                            Vec3 d; Mat3 G;
+                            fm.displacement(Vec3(q.x, q.y, q.zk), d, G);
+                            u.push_back(d(2));
+                        }
+                        uz.push_back(u);
+                    }
+                    if(!uz.empty()) sl->set_modes(m, uz, mc0);
+                    m.add_load(std::move(sl));
+                }
+                catch(const std::exception &e) {it.fail(e.what());}
+                continue;
+            }
+            fk_settings fs;
+            fs.rho = it.get("rho", rho); fs.g = std::fabs(m.gravity(2));
+            fs.depth = it.get("depth", waves ? waves->depth() : -1.0);
+            fs.speed = it.get("speed", 0.0);
+            fs.wheeler = !it.has("no_stretching");
+            fs.hydrostatic = !it.has("no_hydrostatics");
+            fs.dynamic = !it.has("no_waves");
+            fs.linear_fk = it.has("linear_fk");
+            if(fs.linear_fk && !kin) it.fail("fk linear_fk: no waves");
+            auto fk = std::make_unique<fk_load>(m, b, tri, kin, fs, it.word(1));
+            if(!fms.empty())
+            {
+                std::vector<std::vector<std::array<Vec3,3>>> mu;
+                for(const flex_mode &fm : fms)
+                {
+                    std::vector<std::array<Vec3,3>> u(tri.size());
+                    for(size_t q=0; q<tri.size(); ++q)
+                        for(int v=0; v<3; ++v)
+                        {
+                            Mat3 G;
+                            fm.displacement(tri[q][v], u[q][v], G);
+                        }
+                    mu.push_back(u);
+                }
+                try {fk->set_modes(m, mu, mc0);}
+                catch(const std::exception &e) {it.fail(e.what());}
+                // 'mode_weight <mass> <zg>': the stiffness of the still-water loads on the modes (flex_geometric), as in the
+                // database; the hull at rest below z = 0
+                if(it.has("mode_weight"))
+                {
+                    const int i = it.find("mode_weight");
+                    const double mw = it.num(i+1), zg = it.num(i+2);
+                    if(!(mw > 0.0) || !fs.hydrostatic) it.fail("mode_weight <mass> <zg>: a positive mass, with the hydrostatic pressure (no no_hydrostatics)");
+                    std::vector<const flex_mode*> fp;
+                    for(const flex_mode &fm : fms) fp.push_back(&fm);
+                    fk->set_mode_stiffness(flex_geometric(panel_mesh::below_water(tri), 0, fp, fs.rho*fs.g, fs.g, mw, zg));
+                }
+            }
+            else if(it.has("mode_weight")) it.fail("mode_weight: with modes");
+            m.add_load(std::move(fk));
         }
         else if(k=="mooring")
         {
@@ -2388,6 +2851,457 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(!wind) it.fail("wind_probe needs a wind inflow (wind ...)");
             const int b = it.has("body") ? body_of(it, it.word("body")) : -1;
             m.add_load(std::make_unique<wind_probe>(m, wakes ? wakes->inflow(-1) : wind, b, it.vec(2), it.word(1)));
+        }
+        else if(k=="resistance" || k=="seakeeping")
+        {
+            // the steady wave resistance of a hull in calm water (Michell, Dawson; coral_panel_resistance.h), written at once
+            const std::string name = it.word(1);
+            const int ip = it.find("panel");
+            if(ip < 0) it.fail("'panel <mesh>' is required");
+            const std::string sh = it.word(ip+1);
+            int j = ip+2;
+            panel_mesh one;
+            if(sh=="wigley")
+            {
+                const int j0 = j;
+                j += 5;
+                double a2 = 0.0;
+                if(j < (int)it.t.size() && it.t[j]=="a2") {a2 = it.num(j+1); j += 2;}
+                one = panel_mesh::wigley(it.num(j0), it.num(j0+1), it.num(j0+2), (int)it.num(j0+3), (int)it.num(j0+4), a2);
+            }
+            else if(sh=="box") {one = panel_mesh::box(it.num(j), it.num(j+1), it.num(j+2), (int)it.num(j+3), (int)it.num(j+4), (int)it.num(j+5)); j += 6;}
+            else if(sh=="sphere") {one = panel_mesh::sphere(it.num(j), 0.0, (int)it.num(j+1), (int)it.num(j+2)); j += 3;}
+            else
+            {
+                try {one = panel_mesh::read(path(sh));}
+                catch(const std::exception &e) {it.fail(e.what());}
+            }
+            double sc = 1.0, rz = 0.0;
+            Vec3 at = Vec3::Zero();
+            for(bool more = true; more && j < (int)it.t.size(); )
+            {
+                if(it.t[j]=="at") {at = it.vec(j+1); j += 4;}
+                else if(it.t[j]=="rotz") {rz = it.num(j+1)*M_PI/180.0; j += 2;}
+                else if(it.t[j]=="scale") {sc = it.num(j+1); j += 2;}
+                else more = false;
+            }
+            panel_mesh pm;
+            pm.append(one, 0, sc, rz, at);
+            if(it.has("lid")) pm.add_lid();
+            resistance_options ro;
+            ro.rho = rho;
+            ro.g = std::fabs(m.gravity(2));
+            ro.L = it.get("length", 0.0);
+            auto isnum = [&it](int i){if(i >= (int)it.t.size()) return false; char *e; std::strtod(it.t[i].c_str(), &e); return *e == 0;};
+            const bool fr = it.has("froude");
+            const int iu = fr ? it.find("froude") : it.find("speeds");
+            if(iu < 0) it.fail("'froude <Fr ...>' or 'speeds <U ...>' is required");
+            std::vector<double> v;
+            for(int i=iu+1; isnum(i); ++i) v.push_back(it.num(i));
+            if(v.empty()) it.fail("no value after 'froude' / 'speeds'");
+            // running_trim [iterations <n>] [tolerance <x>] with mass and cog as of seakeeping: the hull with its freeboard
+            if(k=="resistance" && it.has("running_trim"))
+            {
+                ro.running_trim = true;
+                ro.trim_iter = (int)it.get("iterations", (double)ro.trim_iter);
+                ro.trim_tol = it.get("tolerance", ro.trim_tol);
+                ro.mass = it.get("mass", 0.0);
+                if(it.has("cog")) {ro.has_cog = true; ro.cog = it.vec(it.find("cog")+1);}
+                if(ro.trim_iter < 1 || !(ro.trim_tol > 0.0)) it.fail("running_trim: iterations >= 1, tolerance > 0");
+            }
+            hull_waterline hw;
+            try {hw = waterline(ro.running_trim ? pm.below_water() : pm);}
+            catch(const std::exception &e) {it.fail(e.what());}
+            const double L = ro.L > 0.0 ? ro.L : hw.xb - hw.xs;
+            for(double x : v)
+            {
+                if(x < 0.0 || (x == 0.0 && k=="resistance")) it.fail("speeds and Froude numbers must be positive");
+                ro.U.push_back(fr ? x*std::sqrt(ro.g*L) : x);
+            }
+            if(it.has("method") && k=="resistance")
+            {
+                const std::string me = it.word("method");
+                if(me=="michell") ro.dawson = false;
+                else if(me=="dawson") ro.michell = false;
+                else if(me!="both") it.fail("method: michell, dawson or both");
+            }
+            ro.lambda_max = it.get("lambda_max", ro.lambda_max);
+            ro.fs_up = it.get("fs_up", ro.fs_up);
+            ro.fs_down = it.get("fs_down", ro.fs_down);
+            ro.fs_width = it.get("fs_width", ro.fs_width);
+            ro.fs_per_wave = it.get("fs_per_wave", ro.fs_per_wave);
+            ro.fs_dx_max = it.get("fs_dx_max", ro.fs_dx_max);
+            ro.fs_growth = it.get("fs_growth", ro.fs_growth);
+            if(it.has("free_surface")) ro.fs_out = path(it.word("free_surface"));
+            // Dawson's linear systems: dense LU or iterative (hierarchical matrices with ACA, GMRES)
+            if(k=="resistance")
+            {
+                if(it.has("solver"))
+                {
+                    const std::string sw = it.word("solver");
+                    if(sw=="dense") ro.solver = 0;
+                    else if(sw=="iterative") ro.solver = 1;
+                    else it.fail("solver: dense or iterative");
+                }
+                ro.aca_eps = it.get("aca_eps", ro.aca_eps);
+                ro.aca_eta = it.get("aca_eta", ro.aca_eta);
+                ro.aca_leaf = (int)it.get("aca_leaf", ro.aca_leaf);
+                ro.gmres_tol = it.get("gmres_tol", ro.gmres_tol);
+                ro.gmres_restart = (int)it.get("gmres_restart", ro.gmres_restart);
+                ro.gmres_maxit = (int)it.get("gmres_maxit", ro.gmres_maxit);
+                if(!(ro.aca_eps > 0.0) || !(ro.aca_eta > 0.0) || ro.aca_leaf < 1 || !(ro.gmres_tol > 0.0) || ro.gmres_restart < 1
+                   || ro.gmres_maxit < 1)
+                    it.fail("aca_eps, aca_eta, gmres_tol: positive; aca_leaf, gmres_restart, gmres_maxit: at least 1");
+            }
+            if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
+            if(k=="seakeeping")
+            {
+                // motions and added resistance in regular waves at forward speed (panel_solver::seakeeping)
+                panel_options po;
+                po.rho = ro.rho;
+                po.g = ro.g;
+                po.verbose = !it.has("quiet");
+                seakeeping_options so;
+                so.beta = it.get("heading", 180.0)*M_PI/180.0;
+                std::vector<double> w0;
+                if(it.has("wavelengths"))
+                {
+                    const int iw = it.find("wavelengths");
+                    const double l0 = it.num(iw+1), l1 = it.num(iw+2);
+                    const int n = (int)it.num(iw+3);
+                    if(!(l0 > 0.0) || l1 < l0 || n < 1) it.fail("wavelengths: 0 < lambda_min/L <= lambda_max/L, n >= 1");
+                    for(int i=0; i<n; ++i)
+                    {
+                        const double lam = (n == 1 ? l0 : l0 + (l1 - l0)*i/(n - 1))*L;
+                        w0.push_back(std::sqrt(ro.g*2.0*M_PI/lam));
+                    }
+                }
+                else if(it.has("frequencies"))
+                {
+                    const int iw = it.find("frequencies");
+                    const double a = it.num(iw+1), b = it.num(iw+2);
+                    const int n = (int)it.num(iw+3);
+                    if(!(a > 0.0) || b < a || n < 1) it.fail("frequencies: 0 < w_min <= w_max, n >= 1");
+                    for(int i=0; i<n; ++i) w0.push_back(n == 1 ? a : a + (b - a)*i/(n - 1));
+                }
+                else if(it.has("encounter"))
+                {
+                    // encounter frequencies (several headings: the database on one grid of we; w0 per heading below)
+                    const int iw = it.find("encounter");
+                    const double a = it.num(iw+1), b = it.num(iw+2);
+                    const int n = (int)it.num(iw+3);
+                    if(!(a > 0.0) || b < a || n < 1) it.fail("encounter: 0 < we_min <= we_max, n >= 1");
+                    for(int i=0; i<n; ++i) w0.push_back(n == 1 ? a : a + (b - a)*i/(n - 1));
+                }
+                else it.fail("'wavelengths <min> <max> <n>' (lambda/L), 'frequencies <w_min> <w_max> <n>' or 'encounter <we_min> <we_max> <n>' is required");
+                std::sort(w0.begin(), w0.end());
+                const bool encounter = !it.has("wavelengths") && !it.has("frequencies");
+                // several headings [deg] (the database: rankine, encounter frequencies); a heading and its mirror image
+                // about the ship's centre plane (360 - heading) are solved once (the hull symmetric about y = 0)
+                std::vector<double> hdeg;
+                {
+                    const int ih = it.find("headings");
+                    if(ih >= 0)
+                        for(int i=ih+1; isnum(i); ++i) hdeg.push_back(it.num(i));
+                    if(ih >= 0 && hdeg.empty()) it.fail("headings: one or more headings [deg]");
+                }
+                if(!hdeg.empty() && (!encounter || !it.has("database")))
+                    it.fail("headings: a database (database <file>, method rankine) on encounter frequencies (encounter <we_min> <we_max> <n>)");
+                if(encounter && hdeg.empty() && !it.has("database"))
+                    it.fail("encounter: with a database");
+                so.w0 = w0;
+                po.w = w0;
+                po.beta = {so.beta};
+                so.mass = it.get("mass", 0.0);
+                if(it.has("cog")) so.cog = it.need_vec("cog");
+                const double mass = so.mass > 0.0 ? so.mass : ro.rho*pm.hydrostatics(0).volume;
+                if(it.has("gyration"))
+                {
+                    const Vec3 kg = it.need_vec("gyration");
+                    so.inertia = (mass*kg.cwiseProduct(kg)).asDiagonal();
+                }
+                else if(it.has("inertia")) so.inertia = it.need_vec("inertia").asDiagonal();
+                else it.fail("'gyration <kxx> <kyy> <kzz>' or 'inertia <Ixx> <Iyy> <Izz>' is required");
+                const int ifr = it.find("free");
+                if(ifr >= 0)
+                    for(int i=ifr+1; isnum(i); ++i)
+                    {
+                        const int d = (int)it.num(i) - 1;
+                        if(d < 0) it.fail("free: modes 1..6 (7..: the generalized modes)");
+                        so.free.push_back(d);
+                    }
+                so.m_range = it.get("m_range", so.m_range);
+                const std::string fn = path(it.has("save") ? it.word("save") : name + "_seakeeping.dat");
+                const bool rankine = it.has("method") && it.word("method")=="rankine";
+                if(it.has("method") && !rankine && it.word("method")!="encounter") it.fail("method: encounter or rankine");
+                rankine_options rk;
+                rk.rho = ro.rho;
+                rk.g = ro.g;
+                rk.verbose = po.verbose;
+                rk.fs_up = it.get("fs_up", rk.fs_up);
+                rk.fs_down = it.get("fs_down", rk.fs_down);
+                rk.fs_width = it.get("fs_width", rk.fs_width);
+                rk.fs_per_wave = it.get("fs_per_wave", rk.fs_per_wave);
+                rk.fs_dx_max = it.get("fs_dx_max", rk.fs_dx_max);
+                rk.fs_growth = it.get("fs_growth", rk.fs_growth);
+                rk.double_body = !it.has("neumann_kelvin");
+                // the double-body flow faded to the uniform stream from x1 to x0 (e.g. over the stern counter); may repeat
+                for(int i=it.find("uniform_fade"); i>=0; i=it.find("uniform_fade", i+1))
+                {
+                    const double fx0 = it.num(i+1), fx1 = it.num(i+2);
+                    if(fx0 == fx1) it.fail("uniform_fade <x0> <x1>: two different x (uniform stream at x0, double body at x1)");
+                    rk.fade.push_back({fx0, fx1});
+                }
+                rk.wl_min_nh = it.get("wl_min_nh", rk.wl_min_nh);
+                // generalized modes (coral_panel_modes.h): 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or
+                // 'mode bending <n> <x0> <x1> [axis <z>]'; their structure (modal mass, stiffness, damping) from
+                // 'modal <name>', a modal structure defined before, else the mass and frequency of the shapes' file
+                for(int i=it.find("mode"); i>=0; i=it.find("mode", i+1))
+                {
+                    const std::string kind = it.word(i+1);
+                    flex_mode fm;
+                    try
+                    {
+                        if(kind=="shapes")
+                        {
+                            const bool pre = i+5 < (int)it.t.size() && it.t[i+4]=="nodes";
+                            fm = flex_mode::read(path(it.word(i+2)), (int)it.num(i+3), pre ? it.t[i+5] : std::string());
+                        }
+                        else if(kind=="bending")
+                        {
+                            const bool ax = i+6 < (int)it.t.size() && it.t[i+5]=="axis";
+                            fm = flex_mode::bending((int)it.num(i+2), it.num(i+3), it.num(i+4), ax ? it.num(i+6) : 0.0);
+                        }
+                        else it.fail("mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | bending <n> <x0> <x1> [axis <z>]");
+                    }
+                    catch(const std::exception &e) {it.fail(e.what());}
+                    fm.name = "mode" + std::to_string(rk.modes.size() + 1);
+                    rk.modes.push_back(fm);
+                }
+                if(!rk.modes.empty() && !rankine) it.fail("mode: method rankine (at zero speed: hydro ... panel ... mode)");
+                if(it.has("mode_weight"))
+                {
+                    const int i = it.find("mode_weight");
+                    rk.mode_mass = it.num(i+1); rk.mode_zg = it.num(i+2);
+                    if(!(rk.mode_mass > 0.0) || rk.modes.empty()) it.fail("mode_weight <mass> <zg>: a positive mass, with modes");
+                }
+                if(it.has("modal"))
+                {
+                    const auto mo = modals.find(it.word("modal"));
+                    if(mo == modals.end()) it.fail("modal '" + it.word("modal") + "' is not defined before this line");
+                    if(mo->second->nmode() != (int)rk.modes.size())
+                        it.fail("modal '" + it.word("modal") + "' has " + std::to_string(mo->second->nmode()) + " modes, the line " + std::to_string(rk.modes.size()));
+                    for(int q=0; q<mo->second->nmode(); ++q)
+                    {
+                        so.mode_mass.push_back(mo->second->mass()(q));
+                        so.mode_stiffness.push_back(mo->second->stiffness()(q));
+                        so.mode_damping.push_back(mo->second->damping()(q));
+                    }
+                }
+                for(int d : so.free) if(d >= 6 + (int)rk.modes.size()) it.fail("free: a mode that is not there");
+                // the added resistance in the database: far (Maruo), near (pressure integration) or uniform (the near field
+                // with the uniform stream: for a run about the double-body flow a second solve at the same frequencies;
+                // KCS needs it, validation 13)
+                const std::string drift = it.has("drift") ? it.word("drift") : "far";
+                if(drift!="far" && drift!="near" && drift!="uniform") it.fail("drift: far, near or uniform");
+                if(it.has("drift") && !it.has("database")) it.fail("drift: the added resistance of a database (database <file>)");
+                if(it.has("radiation"))
+                {
+                    const std::string rw = it.word("radiation");
+                    if(rw=="auto") rk.radiation = 0;
+                    else if(rw=="upwind") rk.radiation = 1;
+                    else if(rw=="damping") rk.radiation = 2;
+                    else it.fail("radiation: auto, upwind or damping");
+                }
+                rk.damping_tau = it.get("damping_tau", rk.damping_tau);
+                if(!(rk.damping_tau >= 0.25)) it.fail("damping_tau: at least 1/4 (the upwind scheme needs tau > 1/4)");
+                rk.beach_width = it.get("beach_width", rk.beach_width);
+                rk.beach_strength = it.get("beach_strength", rk.beach_strength);
+                // the linear system: dense LU or iterative (hierarchical matrices with ACA, GMRES)
+                if(it.has("solver"))
+                {
+                    const std::string sw = it.word("solver");
+                    if(sw=="dense") rk.solver = 0;
+                    else if(sw=="iterative") rk.solver = 1;
+                    else it.fail("solver: dense or iterative");
+                }
+                rk.aca_eps = it.get("aca_eps", rk.aca_eps);
+                rk.aca_eta = it.get("aca_eta", rk.aca_eta);
+                rk.aca_leaf = (int)it.get("aca_leaf", rk.aca_leaf);
+                rk.gmres_tol = it.get("gmres_tol", rk.gmres_tol);
+                rk.gmres_restart = (int)it.get("gmres_restart", rk.gmres_restart);
+                rk.gmres_maxit = (int)it.get("gmres_maxit", rk.gmres_maxit);
+                if(!(rk.aca_eps > 0.0) || !(rk.aca_eta > 0.0) || rk.aca_leaf < 1 || !(rk.gmres_tol > 0.0) || rk.gmres_restart < 1
+                   || rk.gmres_maxit < 1)
+                    it.fail("aca_eps, aca_eta, gmres_tol: positive; aca_leaf, gmres_restart, gmres_maxit: at least 1");
+                try
+                {
+                    panel_solver ps(pm, po);
+                    std::unique_ptr<rankine_seakeeping> rs, ru;
+                    if(rankine) rs = std::make_unique<rankine_seakeeping>(pm, rk);
+                    if(rankine && drift=="uniform" && rk.double_body)
+                    {
+                        rankine_options rn = rk;
+                        rn.double_body = false;
+                        ru = std::make_unique<rankine_seakeeping>(pm, rn);
+                    }
+                    // the database's added resistance per result (empty: the far field)
+                    auto db_raw = [&](const std::vector<seakeeping_result> &res, const seakeeping_options &sx)
+                    {
+                        std::vector<double> v;
+                        if(drift=="far") return v;
+                        const std::vector<seakeeping_result> u = ru ? ru->solve(sx) : res;
+                        for(size_t i=0; i<res.size(); ++i)
+                        {
+                            if(std::fabs(u[i].we - res[i].we) > 1e-9*res[i].we) it.fail("drift uniform: the encounter frequencies differ");
+                            v.push_back(u[i].raw_near);
+                        }
+                        return v;
+                    };
+                    FILE *f = std::fopen(fn.c_str(), "w");
+                    if(!f) it.fail("cannot write " + fn);
+                    std::fprintf(f, "# CORAL seakeeping: L %.6g m, heading %.6g deg, rho %.6g; per unit wave amplitude, exp(-i we t), phase "
+                                 "against the wave at the origin [deg]\n# Fr lambda/L w0 we |xi1| |xi2| |xi3| |xi4| |xi5| |xi6| arg_xi3 arg_xi5 "
+                                 "Raw[N/m2] Raw_fixed[N/m2] A33 B33 A55 B55 A35 B35 A53 B53 |X3| |X5| Raw_near Raw_near_fixed (Rankine: pressure integration) "
+                                 "Raw_near parts: waterline grad-phi^2 motion-through-grad-p1 rotation%s\n", L, so.beta*180.0/M_PI, ro.rho,
+                                 rk.modes.empty() ? "" : " |q1| arg_q1 .. (generalized modes)");
+                    if(it.has("database") && !rankine) it.fail("database: method rankine");
+                    for(size_t iu = 0; iu < ro.U.size(); ++iu)
+                    {
+                        const double U = ro.U[iu];
+                        so.U = U;
+                        if(encounter)
+                        {
+                            if(!rankine) it.fail("encounter: method rankine");
+                            if(!(U > 0.0)) it.fail("database: the speed must be positive (the zero-speed database: panel)");
+                            // the headings in [0, 360), ascending; each solved at w0(we) or as the mirror image of one solved
+                            std::vector<double> hb;
+                            for(double d : (hdeg.empty() ? std::vector<double>{so.beta*180.0/M_PI} : hdeg))
+                            {
+                                double b = std::fmod(d*M_PI/180.0, 2.0*M_PI);
+                                if(b < 0.0) b += 2.0*M_PI;
+                                hb.push_back(b);
+                            }
+                            std::sort(hb.begin(), hb.end());
+                            for(size_t j=1; j<hb.size(); ++j) if(hb[j] - hb[j-1] < 1e-9) it.fail("headings: a heading twice");
+                            std::vector<std::vector<seakeeping_result>> rh(hb.size());
+                            std::vector<std::vector<double>> rd(hb.size());
+                            std::vector<int> solved(hb.size(), -1);
+                            // the headings to solve (the rest mirror images 2 pi - beta of one of them), each at w0(we)
+                            std::vector<size_t> js;
+                            std::vector<double> bs;
+                            std::vector<std::vector<double>> ws;
+                            for(size_t j=0; j<hb.size(); ++j)
+                            {
+                                for(size_t q=0; q<j; ++q)
+                                    if(solved[q] == (int)q && std::fabs(std::fmod(hb[q] + hb[j], 2.0*M_PI)) < 1e-9) {solved[j] = (int)q; break;}
+                                if(solved[j] >= 0) continue;
+                                solved[j] = (int)j;
+                                const double c = -U*std::cos(hb[j])/ro.g;
+                                std::vector<double> wj;
+                                for(double we : w0)
+                                {
+                                    const double disc = 1.0 + 4.0*c*we;
+                                    if(disc < 0.0)
+                                        it.fail("encounter: no wave of heading " + std::to_string(hb[j]*180.0/M_PI) + " deg meets the ship at we "
+                                                + std::to_string(we) + " (following seas beyond tau = 1/4)");
+                                    wj.push_back(2.0*we/(1.0 + std::sqrt(disc)));
+                                }
+                                js.push_back(j);
+                                bs.push_back(hb[j]);
+                                ws.push_back(wj);
+                            }
+                            // all of them together: per encounter frequency one system (coral_panel_rankine.h)
+                            {
+                                const auto r = rs->solve_headings(so, bs, ws);
+                                const auto u = drift=="uniform" && ru ? ru->solve_headings(so, bs, ws) : r;
+                                for(size_t a=0; a<js.size(); ++a)
+                                {
+                                    rh[js[a]] = r[a];
+                                    if(drift=="far") continue;
+                                    for(size_t i=0; i<r[a].size(); ++i)
+                                    {
+                                        if(std::fabs(u[a][i].we - r[a][i].we) > 1e-9*r[a][i].we) it.fail("drift uniform: the encounter frequencies differ");
+                                        rd[js[a]].push_back(u[a][i].raw_near);
+                                    }
+                                }
+                            }
+                            for(size_t j=0; j<hb.size(); ++j)
+                            {
+                                if(solved[j] == (int)j) continue;
+                                rh[j] = rh[solved[j]];
+                                rd[j] = rd[solved[j]];         // the added resistance of the mirror image the same
+                                for(seakeeping_result &x : rh[j])
+                                {
+                                    for(int d : {1, 3, 5}) {x.X(d) = -x.X(d); x.xi(d) = -x.xi(d);}
+                                    for(size_t q=0; q<rk.modes.size(); ++q)
+                                        if(rk.modes[q].parity() < 0) {x.X(6 + q) = -x.X(6 + q); x.xi(6 + q) = -x.xi(6 + q);}
+                                }
+                            }
+                            std::string dbf = it.word("database");
+                            if(ro.U.size() > 1)
+                            {
+                                const size_t dot = dbf.find_last_of('.');
+                                const std::string sfx = "_" + std::to_string(iu + 1);
+                                dbf = dot == std::string::npos ? dbf + sfx : dbf.substr(0, dot) + sfx + dbf.substr(dot);
+                            }
+                            rs->database(rh, hb, so, drift=="far" ? std::vector<std::vector<double>>{} : rd).write(path(dbf));
+                            for(size_t j=0; j<hb.size(); ++j)
+                            {
+                                std::fprintf(f, "# heading %.6g deg\n", hb[j]*180.0/M_PI);
+                                for(const auto &r : rh[j])
+                                {
+                                    std::fprintf(f, "%.6g %.6g %.6g %.6g", U/std::sqrt(ro.g*L), 2.0*M_PI/r.k0/L, r.w0, r.we);
+                                    for(int d=0; d<6; ++d) std::fprintf(f, " %.6e", std::abs(r.xi(d)));
+                                    std::fprintf(f, " %.4f %.4f %.6e %.6e", std::arg(r.xi(2))*180.0/M_PI, std::arg(r.xi(4))*180.0/M_PI, r.raw, r.raw_fixed);
+                                    std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e", r.A(2,2), r.B(2,2), r.A(4,4), r.B(4,4),
+                                                 r.A(2,4), r.B(2,4), r.A(4,2), r.B(4,2), std::abs(r.X(2)), std::abs(r.X(4)));
+                            std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e", r.raw_near, r.raw_near_fixed, r.raw_near_parts(0),
+                                         r.raw_near_parts(1), r.raw_near_parts(2), r.raw_near_parts(3));
+                            for(int q=6; q<(int)r.xi.size(); ++q) std::fprintf(f, " %.6e %.4f", std::abs(r.xi(q)), std::arg(r.xi(q))*180.0/M_PI);
+                            std::fprintf(f, "\n");
+                                }
+                            }
+                            continue;
+                        }
+                        const auto res = rankine ? rs->solve(so) : ps.seakeeping(so);
+                        if(it.has("database"))
+                        {
+                            // the time-domain database (hydro ... file), one per speed (several: _1, _2, .. before the extension)
+                            std::string dbf = it.word("database");
+                            if(ro.U.size() > 1)
+                            {
+                                const size_t dot = dbf.find_last_of('.');
+                                const std::string sfx = "_" + std::to_string(iu + 1);
+                                dbf = dot == std::string::npos ? dbf + sfx : dbf.substr(0, dot) + sfx + dbf.substr(dot);
+                            }
+                            if(!(U > 0.0)) it.fail("database: the speed must be positive (the zero-speed database: panel)");
+                            rs->database(res, so, db_raw(res, so)).write(path(dbf));
+                        }
+                        for(const auto &r : res)
+                        {
+                            std::fprintf(f, "%.6g %.6g %.6g %.6g", U/std::sqrt(ro.g*L), 2.0*M_PI/r.k0/L, r.w0, r.we);
+                            for(int d=0; d<6; ++d) std::fprintf(f, " %.6e", std::abs(r.xi(d)));
+                            std::fprintf(f, " %.4f %.4f %.6e %.6e", std::arg(r.xi(2))*180.0/M_PI, std::arg(r.xi(4))*180.0/M_PI, r.raw, r.raw_fixed);
+                            std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e", r.A(2,2), r.B(2,2), r.A(4,4), r.B(4,4),
+                                         r.A(2,4), r.B(2,4), r.A(4,2), r.B(4,2), std::abs(r.X(2)), std::abs(r.X(4)));
+                            std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e", r.raw_near, r.raw_near_fixed, r.raw_near_parts(0),
+                                         r.raw_near_parts(1), r.raw_near_parts(2), r.raw_near_parts(3));
+                            for(int q=6; q<(int)r.xi.size(); ++q) std::fprintf(f, " %.6e %.4f", std::abs(r.xi(q)), std::arg(r.xi(q))*180.0/M_PI);
+                            std::fprintf(f, "\n");
+                        }
+                    }
+                    std::fclose(f);
+                }
+                catch(const std::exception &e) {it.fail(e.what());}
+                continue;
+            }
+            try
+            {
+                const auto res = ship_resistance(pm, ro);
+                write_resistance(path(it.has("save") ? it.word("save") : name + "_resistance.dat"), res, ro);
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
         }
         else if(k=="fluid_coupling")
         {

@@ -157,7 +157,7 @@ void coral_reef3d::sample_kinematics(double t)
         return;
     }
     std::vector<coral::Vec3> pts;
-    cp_->kinematics_points(pts);
+    cp_->kinematics_points(pts, t);
     const int n = (int)pts.size();
     if(n == 0)
         return;

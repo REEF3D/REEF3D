@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_hydro_load.h"
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_rotation.h"
+#include"coral/hydro/coral_sampled_kinematics.h"
 #include<cmath>
 #include<complex>
 #include<stdexcept>
@@ -31,11 +32,14 @@ namespace coral
 {
 
 hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const std::vector<int> &bodies,
-                       std::shared_ptr<const wave_field> waves, const hydro_settings &s, const std::string &name)
-    : name_(name), db_(std::move(db)), waves_(std::move(waves)), set_(s), map_(bodies)
+                       std::shared_ptr<const wave_field> waves, const hydro_settings &s, const std::string &name, int coord0)
+    : name_(name), db_(std::move(db)), waves_(std::move(waves)), set_(s), map_(bodies), c0_(coord0)
 {
     db_->check();
     const int N = db_->nbody();
+    if(db_->nmode() > 0 && (c0_ < 0 || c0_ + db_->nmode() > m.ncoord()))
+        throw std::runtime_error("coral::hydro_load: the database has " + std::to_string(db_->nmode()) + " generalized modes: they need "
+                                 "as many generalized coordinates of the model (a modal structure)");
     if((int)map_.size() != N)
         throw std::runtime_error("coral::hydro_load: the database has " + std::to_string(N) + " bodies");
     s_.resize(N);
@@ -58,19 +62,33 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
     if(set_.radiation)
     {
         K_.compute(*db_, set_.t_memory, set_.dt_memory);
-        Ainf_ = db_->has_ainf ? db_->Ainf : ogilvie_ainf(*db_, K_);
+        // forward speed: A_inf fitted to the database (Ogilvie, with the C_speed/w^2 part) rather than the exact limit: K from
+        // B on the finite range of frequencies then gives the database's A(w) where the waves are (heave and pitch of a
+        // Wigley hull at Fn 0.3 within 5 - 6 % of the frequency domain at the encounter frequencies of the waves, the exact
+        // limit 8 - 22 %)
+        Ainf_ = db_->has_ainf && !db_->has_speed() ? db_->Ainf : ogilvie_ainf(*db_, K_);
+        if(db_->has_speed())
+        {
+            Cspeed_ = db_->Cspeed;
+            // C_speed fitted with A_inf (the default; validation/14_kcs_time_domain); a database with fewer than three
+            // frequencies above tau_min keeps its own C_speed unless the input asked for the fit
+            if(set_.fit_restoring > 0.0 && !ogilvie_fit(*db_, K_, set_.fit_restoring, Ainf_, Cspeed_) && set_.fit_restoring_required)
+                throw std::runtime_error("hydro: fit_restoring needs at least three frequencies above tau_min");
+        }
         if(set_.state_space)
             ss_.identify(K_, set_.ss_tol, set_.ss_order);
     }
     else
-        Ainf_ = MatX::Zero(6*N, 6*N);
+        Ainf_ = MatX::Zero(db_->ndof(), db_->ndof());
     // the frequency of each wave component at the bodies: with a current U the components (intrinsic frequency w, wave
     // number k) arrive Doppler-shifted, w_e = w + k . U
     if(waves_)
         for(const auto &c : waves_->components())
         {
             const double k = c.k > 0.0 ? c.k : wave_field::wavenumber(c.w, waves_->depth(), waves_->g());
-            we_.push_back(c.w + k*(std::cos(c.beta)*set_.current(0) + std::sin(c.beta)*set_.current(1)));
+            // forward speed of the database: the bodies advance at U along +x (the frame moves with them), as a current -U
+            const double ux = set_.current(0) - db_->speed;
+            we_.push_back(c.w + k*(std::cos(c.beta)*ux + std::sin(c.beta)*set_.current(1)));
         }
     // excitation per wave component (at the encounter frequency)
     if(set_.excitation && waves_)
@@ -81,9 +99,19 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
     }
     if(set_.drift && !db_->has_drift)
         throw std::runtime_error("coral::hydro_load: drift forces asked for, the database has none");
+    if(db_->has_speed() && (set_.drift >= 3 || set_.sum_frequency || set_.drift_damping))
+        throw std::runtime_error("coral::hydro_load: a forward-speed database has the mean drift (added resistance) and Newman's "
+                                 "slowly varying drift only");
     if(set_.drift && waves_)
+    {
+        size_t i = 0;
         for(const auto &c : waves_->components())
-            Dc_.push_back(db_->drift(c.w, c.beta));
+        {
+            // a forward-speed database is tabulated at the encounter frequency
+            Dc_.push_back(db_->drift(db_->has_speed() ? we_[i] : c.w, c.beta));
+            ++i;
+        }
+    }
     const int nd = db_->ndof();
     if(set_.drift >= 3)
     {
@@ -211,7 +239,8 @@ VecX hydro_load::sum_frequency_force(double t) const
 VecX hydro_load::displacement(const model &m) const
 {
     const int N = db_->nbody();
-    VecX xi(6*N);
+    VecX xi(db_->ndof());
+    for(int q=0; q<db_->nmode(); ++q) xi(6*N + q) = m.cq(c0_ + q);
     for(int i=0; i<N; ++i)
     {
         const rigid_body &b = m.body(map_[i]);
@@ -224,7 +253,8 @@ VecX hydro_load::displacement(const model &m) const
 VecX hydro_load::velocity(const model &m) const
 {
     const int N = db_->nbody();
-    VecX v(6*N);
+    VecX v(db_->ndof());
+    for(int q=0; q<db_->nmode(); ++q) v(6*N + q) = m.cv(c0_ + q);
     for(int i=0; i<N; ++i)
     {
         const rigid_body &b = m.body(map_[i]);
@@ -237,7 +267,8 @@ VecX hydro_load::velocity(const model &m) const
 VecX hydro_load::acceleration(const model &m) const
 {
     const int N = db_->nbody();
-    VecX a(6*N);
+    VecX a(db_->ndof());
+    for(int q=0; q<db_->nmode(); ++q) a(6*N + q) = m.ca(c0_ + q);
     for(int i=0; i<N; ++i)
     {
         const rigid_body &b = m.body(map_[i]);
@@ -250,7 +281,7 @@ VecX hydro_load::acceleration(const model &m) const
 VecX hydro_load::hydrostatic_force(const model &m) const
 {
     const int N = db_->nbody();
-    VecX F = VecX::Zero(6*N);
+    VecX F = VecX::Zero(db_->ndof());
     if(set_.hydrostatics)
         F -= db_->C*displacement(m);
     if(set_.buoyancy)
@@ -395,7 +426,9 @@ VecX hydro_load::radiation_force(const model &m, double t) const
     const int nd = db_->ndof();
     if(!set_.radiation)
         return VecX::Zero(nd);
-    return -Ainf_*acceleration(m) - memory_force(velocity(m), t);
+    VecX F = -Ainf_*acceleration(m) - memory_force(velocity(m), t);
+    if(db_->has_speed()) F -= db_->Binf*velocity(m) + Cspeed_*displacement(m);
+    return F;
 }
 
 VecX hydro_load::drag_force(const model &m) const
@@ -423,6 +456,8 @@ void hydro_load::eval(const model &m, double t, VecX &f) const
         m.add_force(f, map_[i], b.point(s_[i]), F.segment<3>(6*i));
         m.add_moment(f, map_[i], F.segment<3>(6*i+3));
     }
+    for(int q=0; q<db_->nmode(); ++q)
+        f(m.coord_dof(c0_ + q)) += F(6*db_->nbody() + q);
 }
 
 void hydro_load::initialize(const model &m, double t0)
@@ -449,13 +484,31 @@ void hydro_load::initialize(const model &m, double t0)
 
 void hydro_load::use_fluid_excitation(std::shared_ptr<const wave_kinematics> kin, const fluid_excitation_settings &s)
 {
+    fluid_excitation_settings fs = s;
+    if(db_->has_speed())
+    {
+        // the ship advances at U along +x through the fluid: the waves sampled at its reference point moving with it arrive
+        // at the encounter frequency of the database. One heading in the database: the elevation alone with X at it;
+        // several: the channels fitted over the headings (fluid_excitation, any directions in the sector the database
+        // covers), or the elevation alone at 'heading' (the waves' direction in the fluid's frame; relative to the
+        // ship: heading - course)
+        if(s.harmonics != 0 && db_->nheading() == 1)
+        {
+            fs.heading = db_->beta[0];
+            fs.harmonics = 0;
+        }
+        else if(s.harmonics == 0)
+            fs.heading = s.heading - s.course;
+        fs.velocity = db_->speed*Vec3(std::cos(s.course), std::sin(s.course), 0.0);
+    }
     if(!kin)
         throw std::runtime_error("coral::hydro_load: excitation fluid needs a wave field or the sampled fluid");
+    if(db_->nmode() > 0)
+        throw std::runtime_error("coral::hydro_load: excitation fluid not with generalized modes");
     if(set_.sum_frequency || set_.drift_damping || (set_.drift && set_.drift != 2))
         throw std::runtime_error("coral::hydro_load: with excitation fluid only the slow drift by Newman's approximation (slow_drift newman); "
                                  "mean, qtf, qtf_mean, sum_frequency and drift_damping need the wave components");
     kin_ = std::move(kin);
-    fluid_excitation_settings fs = s;
     fs.drift = set_.drift == 2;
     fe_ = std::make_unique<fluid_excitation>(*db_, fs);
     drift_t_ = -1.0e300;
@@ -473,7 +526,11 @@ void hydro_load::set_fluid_lag(double lag)
 void hydro_load::kinematics_points(const model&, const void *source, std::vector<Vec3> &pts) const
 {
     if(fe_ && kin_.get() == source)
-        fe_->points(pts);
+    {
+        // moving points (forward speed): where they are at the time of the sample the fluid takes
+        const auto *sk = dynamic_cast<const sampled_kinematics*>(kin_.get());
+        fe_->points(pts, sk ? sk->collect_time() : 0.0);
+    }
 }
 
 void hydro_load::commit(const model &m, double t, double)
@@ -519,6 +576,9 @@ void hydro_load::channel_names(std::vector<std::string> &c) const
         if(fe_)
             c.push_back(b + "_eta");
     }
+    for(int q=0; q<db_->nmode(); ++q)
+        for(const char *part : {"exc", "rad", "hs"})
+            c.push_back(name_ + "_" + db_->mode[q].name + "_" + part);
 }
 
 void hydro_load::channel_values(const model &m, double t, std::vector<double> &v) const
@@ -537,6 +597,9 @@ void hydro_load::channel_values(const model &m, double t, std::vector<double> &v
         if(fe_)
             v.push_back(fe_->eta(*kin_, this, i, t));     // at t - lag, the waves of the excitation
     }
+    for(int q=0; q<db_->nmode(); ++q)
+        for(const VecX *F : {&fe, &fr, &fh})
+            v.push_back((*F)(6*db_->nbody() + q));
 }
 
 // restart from a checkpoint: the radiation memory (velocity history or the states of the state-space
