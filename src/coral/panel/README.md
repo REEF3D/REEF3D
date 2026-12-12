@@ -179,7 +179,7 @@ wave-cut analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
-  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -285,6 +285,38 @@ per wave; the pitch within +-1 % over the grids at Fn 0.20 and at 150 degrees (a
 stay the double body's (rms from the experiment: heave 6 % against 7 %, pitch 21 % against 19 %; the uniform stream 21
 and 18 %), the near field within 12 % of it; the far field (Maruo) falls 15 - 25 % at the peaks, so with `uniform_fade`
 take the near field (`drift near` for a database).
+
+**The fade as a potential flow (`fade_potential`, with `uniform_fade`; 2026-12-12).** The same s(x), now in the hull
+condition of the steady flow: W = -U e_x + U grad Phi with dPhi/dn = s n_x. W is then one potential flow (irrotational)
+for the m-terms, the hull pressure, the free surface and the near field, tangent to the hull where s = 1, with
+W . n = -(1 - s) U n_x elsewhere (the uniform stream's condition at s = 0); in the m-terms t . dW/dn = d(W . n)/dt -
+W . dn/dt, grad (W . n) = n_x s' e_x - (1 - s) grad n_x. Unit test (Wigley III, Fn 0.3, 30 x 6): steps beyond both ends
+= double body 5e-15, ahead of the bow = uniform stream 1e-14, W . n + (1 - s) n_x on the hull 3e-16 (largest W . n
+0.22 U), the result 1.7 % from `uniform_fade` alone over the stern quarter.
+KCS on the mesh of `kcs_mesh2.py` (validation/13_kcs, part 5; Fn 0.26, 220 x 30, mean of 8, 12, 16 per wave; lambda/L
+1.15 / 1.33 / 1.5 / 2.0; deviation from the experiment, half the range over the grids):
+
+| | heave | pitch | sigma_aw (near field) |
+|---|---|---|---|
+| double body | +14 / +21 / +25 / +13 % (±1 - 2) | +12 / +18 / +23 / +26 % (±4 - 9) | +12 / +65 / +68 / +77 % (±4 - 27) |
+| uniform stream | +29 / +26 / +23 / +8 % (±0.2 - 0.8) | +13 / +13 / +11 / +5 % (±1 - 2) | -18 / -19 / -32 / -45 % (±2 - 10) |
+| `uniform_fade` | +8 / +6 / +10 / +6 % (±0.1 - 1) | +3 / -4 / -4 / -4 % (±1 - 4) | -8 / -5 / -7 / -7 % (±4 - 10) |
+| with `fade_potential` | +9 / +7 / +11 / +7 % (±0 - 1) | +3 / -6 / -7 / -4 % (±0.2 - 4) | -8 / -5 / -5 / 0 % (±3 - 7) |
+
+The motions are the same within 1 - 3 %, so the result of the fade does not rest on its W being rotational. The near
+field of `fade_potential` depends more on the hull mesh: on 160 x 24 it is 9.0 / 6.9 / 4.5 / 1.4 (-19 … -24 %) against
+10.1 / 8.2 / 5.4 / 1.9 on 220 x 30, `uniform_fade` alone 9.7 / 7.7 / 5.3 / 1.8 against 10.1 / 8.2 / 5.3 / 1.8. Wigley
+III (validation 09, `fade/w3_p2`): within 1 % of `uniform_fade` in heave, pitch, near and far field; the far field's
+fall (20.8 against 24.1 at the Fn 0.3 peak) stays. Neither removes the choice of the steps: the double body without a
+fade stays unusable on KCS on the clean mesh too (near field 12.4 on 220 x 30, 22.5 on 160 x 24).
+
+**The hull mesh at the water line and at a shallow stern (2026-12-12, validation/13_kcs part 5).** (1) The top row of
+hull panels must be thin: KCS 220 x 24 with uniform instead of cosine levels in z (14 mm instead of 1.5 mm at
+midship), uniform stream, lambda/L 1.2: pitch 0.862, 0.423 with 12, 16 free-surface panels per wave instead of 0.897,
+0.904. (2) On KCS's counter (0.3 m wide, 0 - 50 mm deep) one set of levels per station from the lowest point to z = 0
+gives twisted panels where the propeller boss ends and normals that change sign along the plate; the m-terms of the
+double body there reach 1356 U/m, and the -100 … -380 in sigma of the near field and 12 % of the pitch came from them
+(with the counter as a patch of its own: near field +12, largest m-term 131 U/m on the aft counter).
 
 The linear system of the Rankine method (`solver`): `dense` (default) assembles the complex N x N matrix of the hull and
 free-surface sources and solves it by LU (N^3 work, 16 N^2 bytes); `iterative` keeps the real influence of the sources

@@ -1687,7 +1687,10 @@ static void test_rankine_fade()
         if(kind == 1) r.double_body = false;
         if(kind == 2) r.fade = {{-3.0*L, -2.0*L}, {3.0*L, 2.0*L}};            // the steps beyond both ends: s = 1
         if(kind == 3) r.fade = {{2.0*L, 3.0*L}};        // ahead of the bow: s = 0
-        if(kind == 4) r.fade = {{-0.5*L, -0.25*L}};     // the stern quarter
+        if(kind == 4 || kind == 7) r.fade = {{-0.5*L, -0.25*L}};     // the stern quarter
+        if(kind == 5) r.fade = {{-3.0*L, -2.0*L}, {3.0*L, 2.0*L}};
+        if(kind == 6) r.fade = {{2.0*L, 3.0*L}};
+        r.fade_potential = kind >= 5;
         return rankine_seakeeping(pm, r).solve(so)[0];
     };
     const seakeeping_result db = run(0), nk = run(1), f1 = run(2), f0 = run(3), fq = run(4);
@@ -1702,6 +1705,25 @@ static void test_rankine_fade()
                   "the bow = uniform stream %.1e; over the stern quarter %.3f from the double body, %.3f from the uniform stream "
                   "(these two %.3f apart)", e1, e0, dq, dn, dd);
     check(e1 < 1e-12 && e0 < 1e-9 && dq > 1e-4 && dq < dd && dn < dd, msg);
+    // fade_potential: the fade in the hull condition of the steady flow (W a potential flow). The same limits; over the
+    // stern quarter W . n = -(1 - s) n_x on the hull, and the result close to the faded one
+    {
+        const seakeeping_result p1 = run(5), p0 = run(6), pq = run(7);
+        rankine_options r = ro;
+        r.fade = {{-0.5*L, -0.25*L}}; r.fade_potential = true;
+        std::vector<double> x, nx, wn;
+        rankine_seakeeping(pm, r).base_flow_normal(x, nx, wn);
+        double en = 0.0, wmax = 0.0;
+        for(size_t i = 0; i < x.size(); ++i)
+        {
+            const double tt = std::min(1.0, std::max(0.0, (x[i] + 0.5*L)/(0.25*L))), s = tt*tt*(3.0 - 2.0*tt);
+            en = std::max(en, std::fabs(wn[i] + (1.0 - s)*nx[i])); wmax = std::max(wmax, std::fabs(wn[i]));
+        }
+        const double g1 = dif(p1, db), g0 = dif(p0, nk), gq = dif(pq, fq);
+        std::snprintf(msg, sizeof(msg), "Rankine fade_potential: behind the stern = double body %.1e, ahead of the bow = uniform stream "
+                      "%.1e; stern quarter: W.n + (1 - s) n_x %.1e (largest W.n %.3f), %.4f from uniform_fade alone", g1, g0, en, wmax, gq);
+        check(g1 < 1e-12 && g0 < 1e-6 && en < 1e-10 && wmax > 0.01 && gq > 1e-6 && gq < 0.5*dq, msg);
+    }
     // the keyword
     {
         double t[2] = {0.0, 0.0};

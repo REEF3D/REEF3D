@@ -128,12 +128,12 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
     nH = (int)hull.size();
     if(nH == 0 || nneg != nH)
         throw std::runtime_error("seakeeping (Rankine): the hull must be symmetric about y = 0 (both sides meshed)");
-    // the double-body flow per U = 1: dphi/dn = n_x
+    // the double-body flow per U = 1: dphi/dn = n_x (fade_potential: s(x) n_x)
     Eigen::MatrixXd A(nH, nH);
     Eigen::VectorXd b(nH);
     for(int i = 0; i < nH; ++i)
     {
-        b(i) = hull[i].n(0);
+        b(i) = (o.fade_potential ? db_share(hull[i].c(0)) : 1.0)*hull[i].n(0);
         for(int j = 0; j < nH; ++j)
         {
             double s;
@@ -282,6 +282,20 @@ void rankine_seakeeping::hull_modes(double U, std::vector<VecX> &nj, std::vector
             gW[c] = hull_gradient(fw, fw, fw, c == 1 ? -1 : 1);    // the normal parts (f1 = f2 = f) are zero
             gn[c] = hull_gradient(fn, fn, fn, c == 1 ? -1 : 1, true);   // the curvature, not across sharp edges
         }
+    // fade_potential: W . n = -(1 - s) n_x is not zero; with curl W = 0, t . dW/dn = n . dW/dt = d(W . n)/dt - W . dn/dt,
+    // grad (W . n) = n_x s' e_x - (1 - s) grad n_x with the same grad n_x as in the curvature term (at s = 0 the two
+    // cancel: the uniform stream has no dW/dn)
+    std::vector<Vec3> gq;
+    if(o.double_body && o.m_surface && o.fade_potential)
+    {
+        gq.resize(nH);
+        const double hx = 1.0e-6*std::max(1.0, std::fabs(hull[0].c(0)));
+        for(int i = 0; i < nH; ++i)
+        {
+            const double x = hull[i].c(0);
+            gq[i] = hull[i].n(0)*(db_share(x + hx) - db_share(x - hx))/(2.0*hx)*Vec3(1.0, 0.0, 0.0) - (1.0 - db_share(x))*gn[0][i];
+        }
+    }
     for(int i = 0; i < nH; ++i)
     {
         const panel &h = hull[i];
@@ -300,13 +314,14 @@ void rankine_seakeeping::hull_modes(double U, std::vector<VecX> &nj, std::vector
                     dn[a] = Vec3(gn[0][i].dot(*tt[a]), gn[1][i].dot(*tt[a]), gn[2][i].dot(*tt[a]));
                 }
                 dW = U*(-(t1[i].dot(dv[0]) + t2[i].dot(dv[1]))*h.n - db_v[i].dot(dn[0])*t1[i] - db_v[i].dot(dn[1])*t2[i]);
+                if(o.fade_potential) dW += U*(gq[i].dot(t1[i])*t1[i] + gq[i].dot(t2[i])*t2[i]);
             }
             else
             {
                 const double hh = 0.25*h.size;
                 dW = U*(-3.0*db_v[i] + 4.0*db_v1[i] - db_v2[i])/(2.0*hh);
             }
-            dW *= db_share(h.c(0));
+            if(!o.fade_potential) dW *= db_share(h.c(0));
         }
         mj[i].head<3>() = -dW;
         mj[i].segment<3>(3) = -h.n.cross(W0) - (h.c - o.ref).cross(dW);

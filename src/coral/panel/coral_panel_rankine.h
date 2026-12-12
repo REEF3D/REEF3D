@@ -107,6 +107,11 @@ namespace coral
         // condition. For hulls where the double-body flow at an end spoils the result (KCS's stern counter,
         // validation/13_kcs)
         std::vector<std::pair<double, double>> fade;
+        // fade_potential: the fade in the hull condition of the steady flow instead, W = -U e_x + U grad Phi with
+        // dPhi/dn = s(x) n_x on the hull: W stays a potential flow (irrotational, one field for the hull, the m-terms and
+        // the free surface), tangent to the hull where s = 1 and with W . n = -(1 - s) U n_x elsewhere (the uniform
+        // stream's condition at s = 0); the m-terms' dW/dn with the tangential gradient of W . n
+        bool fade_potential = false;
         bool m_surface = true;             // the m-terms' dW/dn from surface derivatives (false: the one-sided difference off the hull)
         int radiation = 0;                 // 0 auto (upwind for tau > damping_tau, else damping zones), 1 upwind, 2 damping zones
         double damping_tau = 0.25;         // auto: damping zones up to this tau (>= 1/4; the upwind A and B jump near tau = 1/4 and
@@ -172,6 +177,13 @@ namespace coral
         int n_fs() const {return nF;}
         int n_dof() const {return ND;}     // 6 + the generalized modes
 
+        // the steady flow on the hull (half y > 0) per U = 1: the centroid's x, n_x and W . n (0 for the double body;
+        // -(1 - s) n_x with fade_potential)
+        void base_flow_normal(std::vector<double> &x, std::vector<double> &nx, std::vector<double> &wn) const
+        {
+            x.clear(); nx.clear(); wn.clear();
+            for(int i = 0; i < nH; ++i) {x.push_back(hull[i].c(0)); nx.push_back(hull[i].n(0)); wn.push_back(db_v[i].dot(hull[i].n));}
+        }
     private:
         // one encounter frequency: so.w0[j] the wave frequency of heading beta[j] (one result per heading)
         std::vector<seakeeping_result> solve_we(const seakeeping_options &so, const std::vector<double> &beta);
@@ -196,7 +208,7 @@ namespace coral
         Vec3 db_velocity(const Vec3 &x, int self) const;
         double db_share(double x) const;   // s(x) of fade (1 without)
         // the steady flow per U = 1 at x from the double-body velocity v there
-        Vec3 base_flow(const Vec3 &v, double x) const {return Vec3(-1.0, 0.0, 0.0) + db_share(x)*(v + Vec3(1.0, 0.0, 0.0));}
+        Vec3 base_flow(const Vec3 &v, double x) const {return o.fade_potential ? v : Vec3(Vec3(-1.0, 0.0, 0.0) + db_share(x)*(v + Vec3(1.0, 0.0, 0.0)));}
         // generalised normals and the m-terms (double-body or uniform stream) at the half hull's centroids, speed U
         // (then the generalized modes')
         void hull_modes(double U, std::vector<VecX> &nj, std::vector<VecX> &mj) const;
