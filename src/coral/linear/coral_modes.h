@@ -49,6 +49,7 @@ namespace coral
         VecX frequency;    // [Hz], ascending
         VecX damping;      // damping ratio (damped modes), 0 for undamped
         MatX shape;        // columns: modes in the full coordinates (6 per body), largest entry 1
+        VecX mass;         // modal mass shape^T M shape of each mode (for the shape as normalised here)
         bool ok = false;
     };
 

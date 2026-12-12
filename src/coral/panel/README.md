@@ -15,6 +15,7 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 | `coral_panel_forward` | `panel_solver::seakeeping`: a ship advancing in regular waves, radiation and diffraction at the encounter frequency with the m-terms of the uniform stream, motions, Maruo's added resistance with the forward-speed Kochin function |
 | `coral_panel_rankine` | `rankine_seakeeping`: a ship advancing in regular waves by a Rankine panel method (hull and free-surface sources, double-body or uniform-stream linearisation, Dawson's grid and upwind difference), motions, Maruo's added resistance with the Kochin function by Green's identity, the near-field added resistance by pressure integration |
 | `coral_panel_resistance` | the steady wave resistance of a ship in calm deep water at a fixed position or at its running sinkage and trim (`running_trim`: the hull moved and cut at the water level, solved again until weight, buoyancy and the dynamic force balance); Dawson's solution also gives the dynamic vertical force and trim moment and from them the sinkage and trim by linear hydrostatics (KCS, Fn 0.227 - 0.282: sinkage within 7 %, trim within 15 % of the measured, validation/13_kcs): Michell's thin-ship integral on the panel mesh (each panel integrated exactly) and Dawson's method (double-body flow, Rankine sources on the hull, its images and the still water plane, the free-surface condition linearised about the double-body flow with an upwind 4-point difference along the grid lines); pressure integral, waterline term, elevation |
+| `coral_panel_modes` | generalized modes (`flex_mode`): beam shapes (stations along x with the translation and rotation of the section) from a linear analysis' `mode_shapes.dat`, of a uniform free-free beam, or given; the displacement of a hull point and its gradient |
 | `coral_panel_solver` | the influence matrices, radiation and diffraction at each frequency (OpenMP), A_inf, the buoyancy part of the restoring matrix, the volume and centre of buoyancy; infinite and finite depth; mean drift forces and moments (far field by momentum in surge and sway, control surface in surge, sway and yaw, near field by pressure in all six modes), the body fixed or free; the difference-frequency QTF; the symmetry about y = 0 |
 
 ## Use
@@ -377,8 +378,57 @@ harmonics 2` then fits the channels over them (short-crested seas at speed, vali
   - The KCS meshes are not seen as symmetric (160 x 20: 27 panels at the keel and the ends have their centroid within
     1e-4 of the extent of the centre plane, which the symmetry check refuses), so both solvers took the whole hull there.
 
+## Generalized (flexible) modes
+
+```
+modal <name> file <mode_shapes.dat> modes <q1> [<q2> ...] [zeta <z>] [moment <s> <x> <EI>]
+hydro <name> panel <mesh> ... mode <body> shapes <mode_shapes.dat> <q> [nodes <prefix>] [mode ...] bodies <b> modal <name>
+                              mode <body> bending <n> <x0> <x1> [axis <z>]
+```
+
+Newman's (1994) generalized modes: M displacement fields u_j of a body's surface after the 6 nbody rigid modes, with
+n_j = u_j . n (the mean over each panel) as the body condition of their radiation problems and in all force integrals;
+the database then has 6 nbody + M modes (`hydro/README.md`). A shape is a beam's: stations along x with the
+translation and rotation of the section, a hull point moving with its section (`coral_panel_modes.h`): the mode `q` of
+the linear analysis of the hull girder (a free-free `member`, input `modes <n>`: `mode_shapes.dat`; `nodes`: the
+bodies whose name starts so, a member's nodes `<member>:`), or the bending mode n of a uniform free-free beam. In the
+time domain the modes are the coordinates of a `modal` structure (`structure/coral_modal.h`) with the dry modes'
+frequency and modal mass. `solve()` only (dense or iterative, with the symmetries); not with `drift`, `qtf`,
+`interaction`, nor at forward speed (`seakeeping`: not yet).
+
+Hydrostatic restoring: the pressure's part with the shapes moving with the body's material and turning with the body,
+
+    C_ij = -rho g int [w_j n_i + z (div u_j n_i - n . (u_i . grad) u_j)] dS    (+ the terms of a rigid rotation),
+
+symmetric, rho g int w_i w_j dA over the waterplane for vertical shapes of a wall-sided hull, and without any
+generalized force from a surge or sway of the body. Newman's C_ij = rho g int n_j (w_i + z div u_i) dS (WAMIT) takes
+the shapes fixed in space and leaves the difference to the weight's part, which a time-domain model without that part
+would see as a force growing with the drift of the body. Not included: the weight and the stiffness of the structure
+under its still-water loads (of the order of (draught x slope of the shape)^2 of the leading term).
+
+Measured (unit test `test_flex_modes`; fnpf-coral validation/18_flexible_barge: a box barge 80 x 10 x 5 m, 4100 t, its
+girder a free-free member of 40 elements with the two-node mode at 0.249 Hz):
+
+| check | result |
+|---|---|
+| heave and pitch given as shapes against the rigid modes: A, B, A_inf, X | 4e-16 |
+| heave as a shape in C against the rigid heave; the field e_y x r against rho g (S_xx - 2 V z_b) | 1e-14, 1e-10 |
+| C77 of the two-node mode on a box 8 x 1 x 0.5 m against rho g B [int (w^2 + 2 T^2 w'^2) - T^2 [w w']] | 24353.8 against 24358.2 N/m (the waterplane term alone 19623.0) |
+| C symmetric with two bending modes (pitch and the three-node mode couple) | 5e-4 of C77 |
+| damping from the excitation over 36 headings (Haskind), w = 2 rad/s | bending 1.003, heave 1.005 of B |
+| heave-bending added mass and damping symmetric | 5e-4, 1.2 % of (B33 B77)^(1/2) |
+| barge: shapes of the beam model against the analytic ones (A77, B77, X7 at w 0.8) | 0.1 %, 0.1 %, 0.05 % |
+| barge: 710, 2500, 5880 panels: A77 | 1.068, 1.062, 1.056 e6 kg (-0.6 % per step) |
+| B77; X7; the wet frequency of the two-node mode | 0.03 %; 0.3 %; 1.6577, 1.6622, 1.6646 rad/s (dry 1.5662) |
+| barge, hull 1000 times stiffer: midship bending moment in long waves against rho g B a k^2 L^4/384 | lambda/L 19: 1.000 (1.021 against the limit times exp(-kT)); 8.6: 0.964 (1.010) |
+| barge in head waves, 16 frequencies 0.4 - 2.0 rad/s: time domain against the frequency domain (heave, pitch, both modes, midship moment) | within 0.3 % where the response is above 2 % of its peak, through the wet resonance at 1.66 rad/s |
+
+Cost: the modes are right-hand sides more (2500 panels, 80 frequencies, 8 modes: 8 s). No comparison with a published
+flexible-barge result yet.
+
 ## Not yet
 
+- generalized modes at forward speed (the Rankine solver: the m-terms of a deforming hull), with the drift and the QTF;
 - the yaw moment in the far field; the sum-frequency QTF;
 - bodies standing on the sea bed (their bottom open).
 

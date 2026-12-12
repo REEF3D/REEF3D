@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"coral/structure/coral_linear6.h"
 #include"coral/structure/coral_frame.h"
 #include"coral/structure/coral_superelement.h"
+#include"coral/structure/coral_modal.h"
 #include"coral/soil/coral_soil.h"
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_hydro_load.h"
@@ -186,7 +187,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
 {
     std::vector<item> items;
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
-    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "linear6", "force", "drag", "roll_damping", "fk",
+    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "linear6", "force", "drag", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
         "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "slam", "resistance", "seakeeping"};
     for(const auto &l : lines)
@@ -1111,6 +1112,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     // pass 3: loads in file order
     std::map<std::string, const hydro_load*> hydros;
     std::map<std::string, std::shared_ptr<const hydro_db>> db_files;   // each database file read once (many boats, one hull)
+    std::map<std::string, const modal_structure*> modals;               // the modal structures by name
     std::vector<hydro_load*> fluid_exc_auto;                           // excitation fluid without lag: one common lag
     std::vector<float_point*> floats;                                  // spring ends on floating pontoons
     std::map<std::string, std::vector<std::array<Vec3,3>>> stl_cache;  // shape: each STL file read once
@@ -1296,6 +1298,33 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                         po.b_ext(d,d) = it.num(i+2);
                     }
                 }
+                // generalized modes (coral_panel_modes.h): 'mode <body> shapes <mode_shapes.dat> <q> [nodes <prefix>]', the mode q
+                // of a linear analysis, or 'mode <body> bending <n> <x0> <x1> [axis <z>]', a uniform free-free beam's
+                for(int i=it.find("mode"); i>=0; i=it.find("mode", i+1))
+                {
+                    const int b = (int)it.num(i+1) - 1;
+                    if(b < 0 || b >= (int)map.size()) it.fail("mode: body index out of range");
+                    const std::string kind = it.word(i+2);
+                    flex_mode fm;
+                    try
+                    {
+                        if(kind=="shapes")
+                        {
+                            const bool pre = i+6 < (int)it.t.size() && it.t[i+5]=="nodes";
+                            fm = flex_mode::read(path(it.word(i+3)), (int)it.num(i+4), pre ? it.t[i+6] : std::string());
+                        }
+                        else if(kind=="bending")
+                        {
+                            const bool ax = i+7 < (int)it.t.size() && it.t[i+6]=="axis";
+                            fm = flex_mode::bending((int)it.num(i+3), it.num(i+4), it.num(i+5), ax ? it.num(i+7) : 0.0);
+                        }
+                        else it.fail("mode <body> shapes <mode_shapes.dat> <q> [nodes <prefix>] | bending <n> <x0> <x1> [axis <z>]");
+                    }
+                    catch(const std::exception &e) {it.fail(e.what());}
+                    fm.body = b;
+                    fm.name = "mode" + std::to_string(po.modes.size() + 1);
+                    po.modes.push_back(fm);
+                }
                 if(it.has("lid")) pm.add_lid();
                 if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
                 try {*db = panel_solver(pm, po).solve();}
@@ -1424,7 +1453,19 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(it.has("course") && !db->has_speed()) it.fail("course: a forward-speed database (seakeeping ... database)");
                 if(fes.drift_tau < 0.0) it.fail("drift_tau >= 0");
             }
-            hydro_load &hl = static_cast<hydro_load&>(m.add_load(std::make_unique<hydro_load>(m, db, map, waves, s, name)));
+            // generalized modes of the database: the coordinates of a modal structure ('modal <name>', defined before)
+            int coord0 = -1;
+            if(db->nmode() > 0)
+            {
+                if(!it.has("modal")) it.fail("the database has " + std::to_string(db->nmode()) + " generalized modes: 'modal <name>' (a modal structure) is required");
+                const auto mo = modals.find(it.word("modal"));
+                if(mo == modals.end()) it.fail("modal '" + it.word("modal") + "' is not defined before this line");
+                if(mo->second->nmode() != db->nmode())
+                    it.fail("modal '" + it.word("modal") + "' has " + std::to_string(mo->second->nmode()) + " modes, the database " + std::to_string(db->nmode()));
+                coord0 = mo->second->coord0();
+            }
+            else if(it.has("modal")) it.fail("modal: the database has no generalized modes");
+            hydro_load &hl = static_cast<hydro_load&>(m.add_load(std::make_unique<hydro_load>(m, db, map, waves, s, name, coord0)));
             if(fluid_exc)
             {
                 try {hl.use_fluid_excitation(fluid_kin ? std::shared_ptr<const wave_kinematics>(fluid_kin) : std::shared_ptr<const wave_kinematics>(waves), fes);}
@@ -1849,6 +1890,96 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(e.norm() <= 0.0) it.fail("axis must not be zero");
                 m.add_load(std::make_unique<body_drag>(m, b, P, e, 0.5*r*it.need("Cd")*it.need("area"), it.word(1)));
             }
+        }
+        else if(k=="modal")
+        {
+            // structural modes as generalized coordinates (coral_modal.h): from a linear analysis' mode_shapes.dat (frequency
+            // and modal mass in its comment lines), of a uniform free-free beam, or given
+            const std::string name = it.word(1);
+            if(modals.count(name)) it.fail("modal '" + name + "' defined twice");
+            auto list = [&it](const std::string &key)
+            {
+                std::vector<double> v;
+                const int i = it.find(key);
+                if(i < 0) return v;
+                for(int j=i+1; j<(int)it.t.size(); ++j)
+                {
+                    char *e; const double x = std::strtod(it.t[j].c_str(), &e);
+                    if(*e != 0 || e == it.t[j].c_str()) break;
+                    v.push_back(x);
+                }
+                return v;
+            };
+            std::vector<double> ms, om;
+            std::vector<flex_mode> shapes;
+            if(it.has("file"))
+            {
+                const std::vector<double> qs = list("modes");
+                if(qs.empty()) it.fail("modal ... file <mode_shapes.dat> modes <q1 q2 ...>");
+                for(double q : qs)
+                {
+                    flex_mode fm;
+                    try {fm = flex_mode::read(path(it.word("file")), (int)q);}
+                    catch(const std::exception &e) {it.fail(e.what());}
+                    if(!(fm.mass > 0.0)) it.fail("mode " + std::to_string((int)q) + " of " + it.word("file") + " has no modal mass (a mode_shapes.dat of this version)");
+                    ms.push_back(fm.mass);
+                    om.push_back(2.0*M_PI*fm.frequency);
+                    shapes.push_back(fm);
+                }
+            }
+            else if(it.has("beam"))
+            {
+                // 'beam <mass> <EI> <length> modes <n>': the first n vertical bending modes of a uniform free-free beam, the
+                // largest deflection 1 (flex_mode::bending)
+                const int i = it.find("beam");
+                const double mass = it.num(i+1), EI = it.num(i+2), L = it.num(i+3);
+                const int n = (int)it.need("modes");
+                if(!(mass > 0.0) || !(EI > 0.0) || !(L > 0.0) || n < 1) it.fail("modal ... beam <mass> <EI> <length> modes <n>");
+                for(int q=1; q<=n; ++q)
+                {
+                    const double b = flex_mode::free_free_beta(q);
+                    ms.push_back(0.25*mass);
+                    om.push_back(b*b/(L*L)*std::sqrt(EI*L/mass));
+                }
+            }
+            else
+            {
+                ms = list("mass");
+                for(double f : list("frequency")) om.push_back(2.0*M_PI*f);
+                if(ms.empty() || ms.size() != om.size()) it.fail("modal: file <mode_shapes.dat> modes <q ...> | beam <mass> <EI> <length> modes <n> | mass <m ...> frequency <f ... Hz>");
+            }
+            std::vector<double> ze = list("zeta");
+            if(ze.size() == 1) {const double z0 = ze[0]; ze.assign(ms.size(), z0);}
+            if(ze.empty()) ze.assign(ms.size(), 0.0);
+            if(ze.size() != ms.size()) it.fail("zeta: one value, or one per mode");
+            const int n = (int)ms.size();
+            modal_structure *mo = nullptr;
+            try
+            {
+                mo = static_cast<modal_structure*>(&m.add_load(std::make_unique<modal_structure>(m, Eigen::Map<VecX>(ms.data(), n),
+                                                   Eigen::Map<VecX>(om.data(), n), Eigen::Map<VecX>(ze.data(), n), name)));
+                // 'sensor <name> <factor per mode>': the channel <modal>_<name> = sum factor_j q_j
+                for(int i=it.find("sensor"); i>=0; i=it.find("sensor", i+1))
+                {
+                    VecX f(n);
+                    for(int j=0; j<n; ++j) f(j) = it.num(i+2+j);
+                    mo->sensor(it.word(i+1), f);
+                }
+                // 'moment <name> <x> <EI>' (modes of a file): the vertical bending moment at x, EI d theta_y/dx summed over
+                // the modes (hogging positive)
+                for(int i=it.find("moment"); i>=0; i=it.find("moment", i+1))
+                {
+                    if(shapes.empty()) it.fail("moment: with the modes of a file");
+                    VecX f(n);
+                    for(int j=0; j<n; ++j) f(j) = it.num(i+3)*shapes[j].curvature(it.num(i+2));
+                    mo->sensor(it.word(i+1), f);
+                }
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
+            modals[name] = mo;
+            std::cout<<"modal "<<name<<":";
+            for(int j=0; j<n; ++j) std::cout<<" mode "<<j+1<<" "<<om[j]/(2.0*M_PI)<<" Hz mass "<<ms[j];
+            std::cout<<std::endl;
         }
         else if(k=="roll_damping")
         {

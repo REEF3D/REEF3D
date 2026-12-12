@@ -131,7 +131,13 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
     if(!sym)
         for(int i = 0; i < N; ++i) rows.push_back(i);
 
-    nj = Eigen::MatrixXd::Zero(N, 6*nb);
+    const int nm = (int)o.modes.size();
+    if(nm > 0 && (o.drift > 0 || o.qtf || o.interaction))
+        throw std::runtime_error("coral::panel_solver: generalized modes not with drift, qtf or interaction");
+    for(const flex_mode &q : o.modes)
+        if(q.body < 0 || q.body >= nb || q.a.empty())
+            throw std::runtime_error("coral::panel_solver: a generalized mode needs a body of the mesh and stations");
+    nj = Eigen::MatrixXd::Zero(N, 6*nb + nm);
     for(int i = 0; i < N; ++i)
     {
         const panel &p = m.p[i];
@@ -139,6 +145,25 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
         if(p.lid) continue;
         nj.block<1,3>(i, 6*b) = p.n.transpose();
         nj.block<1,3>(i, 6*b + 3) = (p.c - o.ref[b]).cross(p.n).transpose();
+        // generalized modes: the mean of u . n over the panel (the triangles of the fan, edge midpoints)
+        for(int q = 0; q < nm; ++q)
+        {
+            if(o.modes[q].body != b) continue;
+            double s = 0.0, at = 0.0;
+            for(int t = 1; t + 1 < p.nv; ++t)
+            {
+                const Vec3 &A = p.v[0], &B = p.v[t], &C = p.v[t + 1];
+                const double ar = 0.5*(B - A).cross(C - A).norm();
+                for(const Vec3 &x : {Vec3(0.5*(A + B)), Vec3(0.5*(B + C)), Vec3(0.5*(C + A))})
+                {
+                    Vec3 u; Mat3 G;
+                    o.modes[q].displacement(x, u, G);
+                    s += ar/3.0*u.dot(p.n);
+                }
+                at += ar;
+            }
+            nj(i, 6*nb + q) = at > 0.0 ? s/at : 0.0;
+        }
     }
 }
 
@@ -489,6 +514,70 @@ void panel_solver::hydrostatics(hydro_db &db) const
         C(3,5) = -rg*V*(h.cob(0) - r(0));
         C(4,5) = -rg*V*(h.cob(1) - r(1));
     }
+    // generalized modes: the change of the generalized pressure force -int p (u_i . n) dS of mode i with the surface
+    // displaced by mode j, the shapes moving with the body's material (p = -rho g z; n dS of the displaced surface by
+    // Nanson's formula):
+    //   C_ij = -rho g int [w_j n_i + z (div u_j n_i - n . (u_i . grad) u_j)] dS,
+    // for a rigid rotation i (about e_i, the lever taken to the displaced point) also - rho g int z (e_i x u_j) . n dS, and
+    // for a generalized mode i with a rigid rotation j (the shape turns with the body) - rho g int z (e_j x u_i) . n dS;
+    // for the pairs with a generalized mode, the rigid modes as the fields e_i and e_i x (x - ref). The pressure being a
+    // conservative load, the matrix is symmetric (to the quadrature)
+    const int nm = (int)o.modes.size(), n6 = 6*nb;
+    if(nm == 0) return;
+    for(int q = 0; q < nm; ++q)
+    {
+        db.mode[q].name = o.modes[q].name.empty() ? "mode" + std::to_string(q + 1) : o.modes[q].name;
+        db.mode[q].body = o.modes[q].body;
+        db.mode[q].frequency = o.modes[q].frequency;
+        db.mode[q].mass = o.modes[q].mass;
+    }
+    for(const panel &p : m.p)
+    {
+        if(p.lid) continue;
+        const int b = p.body;
+        std::vector<int> md;                     // the modes on this body: its six, then its generalized ones
+        for(int d = 0; d < 6; ++d) md.push_back(6*b + d);
+        for(int q = 0; q < nm; ++q) if(o.modes[q].body == b) md.push_back(n6 + q);
+        if((int)md.size() == 6) continue;
+        const int k = (int)md.size();
+        for(int t = 1; t + 1 < p.nv; ++t)
+        {
+            const Vec3 &A = p.v[0], &B = p.v[t], &Cc = p.v[t + 1];
+            const double ar = 0.5*(B - A).cross(Cc - A).norm();
+            for(const Vec3 &x : {Vec3(0.5*(A + B)), Vec3(0.5*(B + Cc)), Vec3(0.5*(Cc + A))})
+            {
+                std::vector<Vec3> u(k, Vec3::Zero());
+                std::vector<Mat3> G(k, Mat3::Zero());
+                for(int a = 0; a < k; ++a)
+                {
+                    if(md[a] < n6)
+                    {
+                        const int d = md[a] - 6*b;
+                        if(d < 3) u[a](d) = 1.0;
+                        else
+                        {
+                            Vec3 e = Vec3::Zero(); e(d - 3) = 1.0;
+                            u[a] = e.cross(x - o.ref[b]);
+                            for(int c = 0; c < 3; ++c) G[a].col(c) = e.cross(Vec3::Unit(c));
+                        }
+                    }
+                    else
+                        o.modes[md[a] - n6].displacement(x, u[a], G[a]);
+                }
+                for(int a = 0; a < k; ++a)          // i: the force
+                    for(int c = 0; c < k; ++c)      // j: the displacement
+                    {
+                        if(md[a] < n6 && md[c] < n6) continue;
+                        double v = u[c](2)*u[a].dot(p.n) + x(2)*(G[c].trace()*u[a].dot(p.n) - p.n.dot(G[c]*u[a]));
+                        if(md[a] < n6 && md[a] - 6*b >= 3)
+                            v += x(2)*Vec3::Unit(md[a] - 6*b - 3).cross(u[c]).dot(p.n);
+                        if(md[c] < n6 && md[c] - 6*b >= 3 && md[a] >= n6)
+                            v += x(2)*Vec3::Unit(md[c] - 6*b - 3).cross(u[a]).dot(p.n);
+                        db.C(md[a], md[c]) -= rg*ar/3.0*v;
+                    }
+            }
+        }
+    }
 }
 
 // the influence matrices of the rows (Rankine parts precomputed, the wave part at this frequency)
@@ -589,7 +678,7 @@ void panel_solver::influence(double omega, const fd_green *fg, Eigen::MatrixXcd 
 void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
 {
     const double K = omega*omega/o.g;
-    const int nr = 6*nb, nh = (int)o.beta.size();
+    const int nr = (int)nj.cols(), nh = (int)o.beta.size();
     Eigen::MatrixXcd S, D;
     const double c4 = -1.0/(4.0*pi);
     std::unique_ptr<fd_green> fg;
@@ -1153,7 +1242,7 @@ hydro_db panel_solver::solve()
     hydro_db db;
     std::vector<double> w = o.w;
     std::sort(w.begin(), w.end());
-    db.resize(nb, (int)w.size(), (int)o.beta.size());
+    db.resize(nb, (int)w.size(), (int)o.beta.size(), (int)o.modes.size());
     db.rho = o.rho;
     db.g = o.g;
     db.depth = o.depth;

@@ -32,6 +32,8 @@ Architect: Hans Bihs
 // Excitation from the incident waves (wave_field) and X(w, beta) of the database, or from a wave field known at points
 // (the resolved fluid sampled at the bodies: use_fluid_excitation, coral_fluid_excitation.h), the waves lag seconds
 // earlier.
+// Generalized modes of the database (flexible modes, hydro_db::nmode): xi continues with the model's generalized
+// coordinates from coord0, their forces go to these coordinates (A_inf, the memory and C couple them with the bodies).
 
 #ifndef CORAL_HYDRO_LOAD_H_
 #define CORAL_HYDRO_LOAD_H_
@@ -77,13 +79,16 @@ namespace coral
     {
     public:
         // bodies[i]: model body of database body i
+        // coord0: the first of the model's generalized coordinates that are the database's generalized modes (flexible
+        // modes after the 6 per body; a modal_structure owns them), as many as hydro_db::nmode()
         hydro_load(const model&, std::shared_ptr<const hydro_db>, const std::vector<int> &bodies,
                    std::shared_ptr<const wave_field>, const hydro_settings& = hydro_settings(),
-                   const std::string &name="hydro");
+                   const std::string &name="hydro", int coord0=-1);
 
         std::string name() const override {return name_;}
         coupling_kind coupling() const override {return coupling_kind::local;}
         void coupled_bodies(std::vector<int> &b) const override {b.insert(b.end(), map_.begin(), map_.end());}
+        void coupled_coordinates(std::vector<int> &c) const override {for(int q=0; q<db_->nmode(); ++q) c.push_back(c0_ + q);}
         void initialize(const model&, double t0) override;
         void eval(const model&, double t, VecX &f) const override;
         void commit(const model&, double t, double dt) override;
@@ -103,7 +108,7 @@ namespace coral
         // a longer lag of the fluid excitation (set before the run)
         void set_fluid_lag(double lag);
 
-        // 6N vectors of the database bodies in the current state of the model
+        // 6N vectors of the database bodies in the current state of the model (then the generalized modes)
         VecX displacement(const model&) const;
         VecX velocity(const model&) const;
         VecX acceleration(const model&) const;
@@ -142,6 +147,7 @@ namespace coral
         std::shared_ptr<const wave_field> waves_;
         hydro_settings set_;
         std::vector<int> map_;
+        int c0_ = -1;                     // generalized modes: the model's first coordinate
         std::vector<Vec3> s_, p0_;        // reference points (body frame), at equilibrium (global)
         std::vector<Mat3> R0_;
         std::vector<double> buoy_;

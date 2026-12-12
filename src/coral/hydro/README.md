@@ -35,6 +35,17 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 
 `core`
 
+## Generalized (flexible) modes
+
+A database may hold M generalized modes after the 6 per body (`hydro_db::mode`, `nmode()`; `modes <M>` and `mode <j> name
+... body <i> [frequency] [mass]` in the file): C, A, B, A_inf and X are (6N + M) square or long, as the panel solver
+makes them (`panel/README.md`, "Generalized modes"). `hydro_load` takes the displacement, velocity and acceleration of
+these modes from the model's generalized coordinates (`hydro ... modal <name>`: the coordinates of a `modal` structure,
+`structure/coral_modal.h`) and puts their forces there: the Cummins equation of 6N + M coupled degrees of freedom
+(A_inf, the memory kernels and C couple the modes with the bodies). Channels `<name>_<mode>_exc`, `_rad`, `_hs`. Not
+with drift forces, QTFs, `excitation fluid` or (yet) forward speed. Numbers: fnpf-coral validation/18_flexible_barge
+(time domain within 0.3 % of the frequency domain at 16 frequencies, through the wet resonance of the two-node mode).
+
 ## Roll damping (`roll_damping`, Ikeda's method)
 
 ```

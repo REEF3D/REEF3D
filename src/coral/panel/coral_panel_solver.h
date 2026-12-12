@@ -37,6 +37,16 @@ Architect: Hans Bihs
 // the restoring matrix about the reference point (C33, C34, C35, C44, C45, C46, C55, C56; WAMIT's convention without the
 // body's weight), with the volume and centre of buoyancy in the body data.
 //
+// Generalized modes (panel_options::modes, Newman 1994): M displacement fields u_j of the body surface after the 6 nbody
+// rigid modes, n_j = u_j . n (the mean over the panel) in the same radiation problems and force integrals. Their
+// hydrostatic restoring is the pressure's part with the shapes moving with the body (a surge of the body changes no
+// generalized force):
+//   C_ij = -rho g int [w_j n_i + z (div u_j n_i - n . (u_i . grad) u_j)] dS       (w the vertical displacement),
+// for every pair with a generalized mode, with the terms of a rigid rotation turning the lever and the shape
+// (panel_solver::hydrostatics); symmetric; rho g int_waterplane w_i w_j dA for vertical shapes of wall-sided bodies. Newman's C_ij = rho g int n_j (w_i + z div u_i) dS (WAMIT) takes the shapes fixed in
+// space and leaves the difference to the weight's part; neither holds the weight or the stiffness of the structure under
+// its still-water loads (terms of the order of the draught times the slope of the shape, squared).
+//
 // Irregular frequencies: lid panels (panel::lid, panel_mesh::add_lid) inside the waterline just below z = 0 carry sources
 // too, with dphi/dn = 0 taken below the lid (the extended boundary condition; the interior problem then has no
 // eigenvalues). Lid panels have no generalised normal and enter no force integral.
@@ -88,6 +98,7 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_green.h"
+#include"coral/panel/coral_panel_modes.h"
 #include<functional>
 #include<memory>
 #include<string>
@@ -150,6 +161,9 @@ namespace coral
         std::vector<Vec3> cog;             // per body, global
         std::vector<Mat3> inertia;         // per body, about the cog, global axes
         MatX c_ext, b_ext;                 // 6 nbody x 6 nbody additional stiffness and damping (empty: none)
+        // generalized modes (coral_panel_modes.h): radiation, excitation and hydrostatic restoring of 6 nbody + M modes
+        // (solve() only; not with drift, qtf or interaction)
+        std::vector<flex_mode> modes;
     };
 
     // a ship advancing at the speed U in regular waves of the frequency w0 (deep water): the radiation and diffraction at
@@ -225,7 +239,7 @@ namespace coral
         std::vector<int> mirx;             // and about x = 0
         Eigen::MatrixXd Sr, Si, Dr, Di;    // Rankine 1/r and 1/r1 parts: int G dS and n_i . grad int G dS
         Eigen::MatrixXd Sb, Db;            // finite depth: 1/r2 (image about the sea bed)
-        Eigen::MatrixXd nj;                // N x 6 nbody generalised normals
+        Eigen::MatrixXd nj;                // N x (6 nbody + M) generalised normals (M generalized modes: u_j . n)
 
         // the near field: per frequency the first-order quantities, [a nh + j] on the body panels bp, (nw x nh) at the
         // waterline points, (3 nb x nh) per body: translation, rotation, first-order pressure force and moment on the mean

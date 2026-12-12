@@ -32,11 +32,14 @@ namespace coral
 {
 
 hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const std::vector<int> &bodies,
-                       std::shared_ptr<const wave_field> waves, const hydro_settings &s, const std::string &name)
-    : name_(name), db_(std::move(db)), waves_(std::move(waves)), set_(s), map_(bodies)
+                       std::shared_ptr<const wave_field> waves, const hydro_settings &s, const std::string &name, int coord0)
+    : name_(name), db_(std::move(db)), waves_(std::move(waves)), set_(s), map_(bodies), c0_(coord0)
 {
     db_->check();
     const int N = db_->nbody();
+    if(db_->nmode() > 0 && (c0_ < 0 || c0_ + db_->nmode() > m.ncoord()))
+        throw std::runtime_error("coral::hydro_load: the database has " + std::to_string(db_->nmode()) + " generalized modes: they need "
+                                 "as many generalized coordinates of the model (a modal structure)");
     if((int)map_.size() != N)
         throw std::runtime_error("coral::hydro_load: the database has " + std::to_string(N) + " bodies");
     s_.resize(N);
@@ -76,7 +79,7 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
             ss_.identify(K_, set_.ss_tol, set_.ss_order);
     }
     else
-        Ainf_ = MatX::Zero(6*N, 6*N);
+        Ainf_ = MatX::Zero(db_->ndof(), db_->ndof());
     // the frequency of each wave component at the bodies: with a current U the components (intrinsic frequency w, wave
     // number k) arrive Doppler-shifted, w_e = w + k . U
     if(waves_)
@@ -236,7 +239,8 @@ VecX hydro_load::sum_frequency_force(double t) const
 VecX hydro_load::displacement(const model &m) const
 {
     const int N = db_->nbody();
-    VecX xi(6*N);
+    VecX xi(db_->ndof());
+    for(int q=0; q<db_->nmode(); ++q) xi(6*N + q) = m.cq(c0_ + q);
     for(int i=0; i<N; ++i)
     {
         const rigid_body &b = m.body(map_[i]);
@@ -249,7 +253,8 @@ VecX hydro_load::displacement(const model &m) const
 VecX hydro_load::velocity(const model &m) const
 {
     const int N = db_->nbody();
-    VecX v(6*N);
+    VecX v(db_->ndof());
+    for(int q=0; q<db_->nmode(); ++q) v(6*N + q) = m.cv(c0_ + q);
     for(int i=0; i<N; ++i)
     {
         const rigid_body &b = m.body(map_[i]);
@@ -262,7 +267,8 @@ VecX hydro_load::velocity(const model &m) const
 VecX hydro_load::acceleration(const model &m) const
 {
     const int N = db_->nbody();
-    VecX a(6*N);
+    VecX a(db_->ndof());
+    for(int q=0; q<db_->nmode(); ++q) a(6*N + q) = m.ca(c0_ + q);
     for(int i=0; i<N; ++i)
     {
         const rigid_body &b = m.body(map_[i]);
@@ -275,7 +281,7 @@ VecX hydro_load::acceleration(const model &m) const
 VecX hydro_load::hydrostatic_force(const model &m) const
 {
     const int N = db_->nbody();
-    VecX F = VecX::Zero(6*N);
+    VecX F = VecX::Zero(db_->ndof());
     if(set_.hydrostatics)
         F -= db_->C*displacement(m);
     if(set_.buoyancy)
@@ -450,6 +456,8 @@ void hydro_load::eval(const model &m, double t, VecX &f) const
         m.add_force(f, map_[i], b.point(s_[i]), F.segment<3>(6*i));
         m.add_moment(f, map_[i], F.segment<3>(6*i+3));
     }
+    for(int q=0; q<db_->nmode(); ++q)
+        f(m.coord_dof(c0_ + q)) += F(6*db_->nbody() + q);
 }
 
 void hydro_load::initialize(const model &m, double t0)
@@ -495,6 +503,8 @@ void hydro_load::use_fluid_excitation(std::shared_ptr<const wave_kinematics> kin
     }
     if(!kin)
         throw std::runtime_error("coral::hydro_load: excitation fluid needs a wave field or the sampled fluid");
+    if(db_->nmode() > 0)
+        throw std::runtime_error("coral::hydro_load: excitation fluid not with generalized modes");
     if(set_.sum_frequency || set_.drift_damping || (set_.drift && set_.drift != 2))
         throw std::runtime_error("coral::hydro_load: with excitation fluid only the slow drift by Newman's approximation (slow_drift newman); "
                                  "mean, qtf, qtf_mean, sum_frequency and drift_damping need the wave components");
@@ -566,6 +576,9 @@ void hydro_load::channel_names(std::vector<std::string> &c) const
         if(fe_)
             c.push_back(b + "_eta");
     }
+    for(int q=0; q<db_->nmode(); ++q)
+        for(const char *part : {"exc", "rad", "hs"})
+            c.push_back(name_ + "_" + db_->mode[q].name + "_" + part);
 }
 
 void hydro_load::channel_values(const model &m, double t, std::vector<double> &v) const
@@ -584,6 +597,9 @@ void hydro_load::channel_values(const model &m, double t, std::vector<double> &v
         if(fe_)
             v.push_back(fe_->eta(*kin_, this, i, t));     // at t - lag, the waves of the excitation
     }
+    for(int q=0; q<db_->nmode(); ++q)
+        for(const VecX *F : {&fe, &fr, &fh})
+            v.push_back((*F)(6*db_->nbody() + q));
 }
 
 // restart from a checkpoint: the radiation memory (velocity history or the states of the state-space

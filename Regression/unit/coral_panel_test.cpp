@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_green.h"
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_solver.h"
+#include"coral/panel/coral_panel_modes.h"
 #include"coral/panel/coral_panel_resistance.h"
 #include<sstream>
 #include"coral/panel/coral_panel_rankine.h"
@@ -1759,6 +1760,124 @@ static void test_sections()
           fmt("box: breadth, draught, area exact (%.0e); Wigley 60 x 12, 20 stations: within %.2f %% of B T, the sum of the areas %.2f %% from the volume", eb, 100.0*ew, 100.0*(vol/V - 1.0)));
 }
 
+// generalized (flexible) modes: rigid heave and pitch given as shapes repeat the rigid modes, the hydrostatic restoring of
+// a bending mode of a box against its closed form, the damping against the excitation (Haskind), the database's file
+static void test_flex_modes()
+{
+    std::cout<<"generalized (flexible) modes"<<std::endl;
+    const double L = 8.0, B = 1.0, T = 0.5, rho = 1000.0, g = 9.81;
+    const panel_mesh m = panel_mesh::box(L, B, T, 32, 4, 3);
+    // 1. heave and pitch about the reference point as modes 7 and 8
+    {
+        panel_options o; o.rho = rho; o.g = g; o.verbose = false;
+        o.w = {1.5, 3.0};
+        o.beta = {0.0, M_PI/3.0};
+        o.ref = {Vec3(0.3, 0.0, -0.1)};
+        o.modes = {flex_mode::rigid(2, o.ref[0], -0.5*L, 0.5*L), flex_mode::rigid(4, o.ref[0], -0.5*L, 0.5*L)};
+        const hydro_db db = panel_solver(m, o).solve();
+        const int id[2] = {2, 4};
+        auto col = [&](int j) {return j < 6 ? j : id[j - 6];};
+        auto diff = [&](const MatX &M)
+        {
+            double e = 0.0;
+            for(int a = 0; a < 8; ++a)
+                for(int b = 0; b < 8; ++b)
+                    e = std::max(e, std::fabs(M(a, b) - M(col(a), col(b))));
+            return e/M.cwiseAbs().maxCoeff();
+        };
+        double eA = diff(db.Ainf), eX = 0.0;
+        for(int k = 0; k < 2; ++k)
+        {
+            eA = std::max({eA, diff(db.A[k]), diff(db.B[k])});
+            for(int h = 0; h < 2; ++h)
+                for(int a = 0; a < 2; ++a)
+                    eX = std::max(eX, std::abs(db.X[k][h](6 + a) - db.X[k][h](id[a]))/db.X[k][h].cwiseAbs().maxCoeff());
+        }
+        check(db.ndof() == 8 && db.nmode() == 2 && eA < 1e-10 && eX < 1e-10,
+              fmt("heave and pitch as generalized modes: A, B, A_inf rows and columns %.1e, excitation %.1e of the rigid ones", eA, eX));
+        // heave as a shape repeats the rigid heave in C; pitch as a shape is the field e_y x r moving with the material,
+        // not a rotation: rho g (S_xx - 2 V z_b) about the reference point instead of rho g (S_xx + V (z_b - z_ref))
+        double eC = 0.0;
+        for(int j = 0; j < 6; ++j)
+            eC = std::max({eC, std::fabs(db.C(6, j) - db.C(2, j)), std::fabs(db.C(j, 6) - db.C(j, 2))});
+        eC = std::max(eC, std::fabs(db.C(6, 6) - db.C(2, 2)))/db.C(2, 2);
+        const double c88 = rho*g*(B*L*L*L/12.0 + B*L*0.3*0.3 + L*B*T*T);
+        check(eC < 1e-10 && std::fabs(db.C(7, 7)/c88 - 1.0) < 1e-10 && std::fabs(db.C(7, 0)) + std::fabs(db.C(7, 1)) + std::fabs(db.C(6, 0)) < 1e-10*db.C(2, 2),
+              fmt("hydrostatic restoring: heave as a shape %.1e of the rigid heave, the field e_y x r %.1f against %.1f, none from surge", eC, db.C(7, 7), c88));
+    }
+    // 2. the two-node bending mode of a uniform free-free beam on the box
+    {
+        check(std::fabs(flex_mode::free_free_beta(1) - 4.730040744862704) < 1e-12 && std::fabs(flex_mode::free_free_beta(3) - 10.995607838001671) < 1e-12,
+              "free-free beam: beta_1 = 4.7300, beta_3 = 10.9956");
+        const flex_mode fm = flex_mode::bending(1, -0.5*L, 0.5*L);
+        // int w^2, int w, int w'^2 over the stations (trapezoid), w' = -theta_y
+        double w2 = 0.0, w1 = 0.0, d2 = 0.0;
+        const int ns = (int)fm.a.size();
+        for(int i = 0; i + 1 < ns; ++i)
+        {
+            const double h = fm.a[i+1](0) - fm.a[i](0);
+            w2 += 0.5*h*(fm.u[i](2)*fm.u[i](2) + fm.u[i+1](2)*fm.u[i+1](2));
+            w1 += 0.5*h*(fm.u[i](2) + fm.u[i+1](2));
+            d2 += 0.5*h*(fm.th[i](1)*fm.th[i](1) + fm.th[i+1](1)*fm.th[i+1](1));
+        }
+        check(std::fabs(w2/(0.25*L) - 1.0) < 5e-4 && std::fabs(w1) < 1e-4*L && std::fabs(fm.u[0](2) - 1.0) < 1e-12 && std::fabs(fm.u[ns-1](2) - 1.0) < 1e-12,
+              fmt("its shape: int w^2 = L/4 (%.6f), int w = 0 (%.1e), the ends at 1", w2/(0.25*L), w1/L));
+        panel_options o; o.rho = rho; o.g = g; o.verbose = false;
+        o.w = {2.0};
+        for(int h = 0; h < 36; ++h) o.beta.push_back(h*M_PI/18.0);
+        o.modes = {fm};
+        const hydro_db db = panel_solver(m, o).solve();
+        // the axis at z = 0; the bottom: rho g B [int (w^2 + 2 T^2 w'^2) - T^2 [w w']], nothing from the end faces
+        const double ww = fm.u[ns-1](2)*(-fm.th[ns-1](1)) - fm.u[0](2)*(-fm.th[0](1));
+        const double c77 = rho*g*B*(w2 + 2.0*T*T*d2 - T*T*ww);
+        // symmetric with the rigid modes too (pitch and the three-node mode: the shape turns with the body)
+        panel_options o3 = o;
+        o3.beta = {0.0};
+        o3.modes = {fm, flex_mode::bending(2, -0.5*L, 0.5*L)};
+        const hydro_db d3 = panel_solver(m, o3).solve();
+        const double asym = (d3.C - d3.C.transpose()).cwiseAbs().maxCoeff()/d3.C(6, 6);
+        check(asym < 2e-3 && std::fabs(d3.C(4, 7)) > 0.1*d3.C(6, 6), fmt("C symmetric with two bending modes: %.1e of C77 (pitch and the three-node mode: C58/C77 = %.3f)", asym, d3.C(4, 7)/d3.C(6, 6)));
+        check(std::fabs(db.C(6, 6)/c77 - 1.0) < 2e-3 && std::fabs(db.C(6, 0)) < 1e-9*c77 && std::fabs(db.C(6, 2) - db.C(2, 6)) < 2e-3*std::fabs(db.C(2, 6)), fmt("bending mode on a box: C77 %.1f against %.1f N/m (rho g B int w^2 = %.1f)", db.C(6, 6), c77, rho*g*B*w2));
+        // Haskind: B_jj = w^3/(4 pi rho g^3) int |X_j|^2 dbeta (deep water)
+        double i7 = 0.0, i3 = 0.0;
+        for(int h = 0; h < 36; ++h) {i7 += std::norm(db.X[0][h](6))*M_PI/18.0; i3 += std::norm(db.X[0][h](2))*M_PI/18.0;}
+        const double f = std::pow(o.w[0], 3)/(4.0*M_PI*rho*g*g*g);
+        check(std::fabs(f*i7/db.B[0](6, 6) - 1.0) < 0.02 && std::fabs(f*i3/db.B[0](2, 2) - 1.0) < 0.02,
+              fmt("damping from the excitation (Haskind) at w = 2: bending %.4f, heave %.4f of B", f*i7/db.B[0](6, 6), f*i3/db.B[0](2, 2)));
+        const double sy = std::fabs(db.A[0](2, 6) - db.A[0](6, 2))/std::sqrt(db.A[0](2, 2)*db.A[0](6, 6));
+        const double sb = std::fabs(db.B[0](2, 6) - db.B[0](6, 2))/std::sqrt(db.B[0](2, 2)*db.B[0](6, 6));
+        check(sy < 5e-3 && sb < 2e-2, fmt("heave-bending coupling symmetric: A %.1e, B %.1e (A37/sqrt(A33 A77) = %.3f)", sy, sb, db.A[0](2, 6)/std::sqrt(db.A[0](2, 2)*db.A[0](6, 6))));
+        // the file
+        db.write("/tmp/coral_panel_test_flex.db");
+        hydro_db r;
+        r.read("/tmp/coral_panel_test_flex.db");
+        check(r.nmode() == 1 && r.ndof() == 7 && r.mode[0].name == "bending1" && r.mode[0].body == 0 && (r.C - db.C).norm() < 1e-9*db.C.norm()
+              && (r.A[0] - db.A[0]).norm() < 1e-12*db.A[0].norm() && std::abs(r.X[0][5](6) - db.X[0][5](6)) < 1e-9*std::abs(db.X[0][5](6))
+              && std::abs(r.excitation(2.0, 0.3)(6) - db.excitation(2.0, 0.3)(6)) < 1e-9*std::abs(db.X[0][5](6)),
+              "the database with a generalized mode written and read");
+        // refused with the drift
+        o.drift = 1;
+        bool thrown = false;
+        try {panel_solver ps(m, o);} catch(const std::exception&) {thrown = true;}
+        check(thrown, "generalized modes with drift are refused");
+    }
+    // 3. a mode of mode_shapes.dat: the stations of one member, sorted, with frequency and modal mass
+    {
+        std::ofstream f("/tmp/coral_panel_test_shapes.dat");
+        f<<"# header\n# mode 1 0 Hz modal_mass 10\nh:0 0 0 0 0 0 1 0 0 0\nh:1 1 0 0 0 0 1 0 0 0\n\n\n"
+           "# mode 2 2.5 Hz modal_mass 123.5\nh:1 1 0 0.5 0 0 -0.5 0 0.3 0\nother 9 9 9 1 1 1 1 1 1\nh:0 0 0 0.5 0 0 1 0 -0.2 0\nh:2 2 0 0.5 0 0 1 0 0.4 0\n";
+        f.close();
+        const flex_mode q = flex_mode::read("/tmp/coral_panel_test_shapes.dat", 2, "h:");
+        Vec3 u; Mat3 Gq;
+        q.displacement(Vec3(0.5, 0.2, -0.5), u, Gq);
+        const double dv = Gq.trace();
+        // at x = 0.5: u_z = 0.25, theta_y = 0.05, r_z = -1: u_x = theta_y r_z = -0.05; div = theta_y' r_z = 0.5 (-1)
+        check(q.a.size() == 3 && q.frequency == 2.5 && q.mass == 123.5 && q.a[0](0) == 0.0 && std::fabs(u(2) - 0.25) < 1e-14
+              && std::fabs(u(0) + 0.05) < 1e-14 && std::fabs(dv + 0.5) < 1e-14 && std::fabs(q.curvature(1.0) - 0.3) < 1e-14,
+              fmt("a mode of mode_shapes.dat: displacement (%.3f, %.3f) and divergence %.2f at a point, curvature %.2f", u(0), u(2), dv, q.curvature(1.0)));
+    }
+}
+
 int main()
 {
     test_special();
@@ -1793,6 +1912,7 @@ int main()
     test_solver_iterative();
     test_rankine_fade();
     test_sections();
+    test_flex_modes();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

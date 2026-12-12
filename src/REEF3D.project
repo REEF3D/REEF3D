@@ -903,6 +903,7 @@
           <File Name="coral/structure/coral_beam.h"/>
           <File Name="coral/structure/coral_frame.h"/>
           <File Name="coral/structure/coral_linear6.h"/>
+          <File Name="coral/structure/coral_modal.h"/>
           <File Name="coral/structure/coral_spring.h"/>
           <File Name="coral/structure/coral_superelement.h"/>
           <File Name="coral/structure/coral_blade_table.h"/>
@@ -957,6 +958,7 @@
           <File Name="coral/panel/coral_panel_green.h"/>
           <File Name="coral/panel/coral_panel_hmatrix.h"/>
           <File Name="coral/panel/coral_panel_mesh.h"/>
+          <File Name="coral/panel/coral_panel_modes.h"/>
           <File Name="coral/panel/coral_panel_rankine.h"/>
           <File Name="coral/panel/coral_panel_resistance.h"/>
           <File Name="coral/panel/coral_panel_solver.h"/>
@@ -2672,6 +2674,7 @@
           <File Name="coral/structure/coral_beam.cpp"/>
           <File Name="coral/structure/coral_frame.cpp"/>
           <File Name="coral/structure/coral_linear6.cpp"/>
+          <File Name="coral/structure/coral_modal.cpp"/>
           <File Name="coral/structure/coral_spring.cpp"/>
           <File Name="coral/structure/coral_superelement.cpp"/>
           <File Name="coral/structure/coral_blade_table.cpp"/>
@@ -2720,6 +2723,7 @@
           <File Name="coral/panel/coral_panel_green.cpp"/>
           <File Name="coral/panel/coral_panel_hmatrix.cpp"/>
           <File Name="coral/panel/coral_panel_mesh.cpp"/>
+          <File Name="coral/panel/coral_panel_modes.cpp"/>
           <File Name="coral/panel/coral_panel_rankine.cpp"/>
           <File Name="coral/panel/coral_panel_resistance.cpp"/>
           <File Name="coral/panel/coral_panel_farm.cpp"/>

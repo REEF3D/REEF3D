@@ -32,7 +32,9 @@
 #include"coral/hydro/coral_fk_load.h"
 #include"coral/io/coral_input.h"
 #include"coral/structure/coral_linear6.h"
+#include"coral/structure/coral_modal.h"
 #include"coral/core/coral_constraint.h"
+#include<algorithm>
 #include<iostream>
 #include<fstream>
 #include<string>
@@ -1577,6 +1579,105 @@ static void test_fk_load()
     }
 }
 
+// generalized modes of a database on a modal structure: heave of the body and one mode coupled through the added mass
+// and the restoring; released in each eigenvector of the 2 x 2 system they swing with its frequency; the keywords
+static void test_modal()
+{
+    std::cout<<"generalized modes of a database on a modal structure"<<std::endl;
+    auto db = std::make_shared<hydro_db>();
+    db->resize(1, 4, 1, 1);
+    db->rho = rho; db->g = 9.81;
+    db->w = {0.5, 1.0, 2.0, 4.0};
+    db->beta = {0.0};
+    db->body[0].name = "s";
+    db->mode[0].name = "bend";
+    const double a3 = 800.0, a37 = -150.0, a7 = 60.0, c3 = 4000.0, c37 = 300.0, c7 = 900.0, M = 1000.0, mq = 50.0, wq = 2.0*M_PI*1.5;
+    MatX A = MatX::Zero(7, 7);
+    A(2, 2) = a3; A(2, 6) = A(6, 2) = a37; A(6, 6) = a7;
+    for(int k=0; k<4; ++k) db->A[k] = A;
+    db->Ainf = A; db->has_ainf = true;
+    db->C(2, 2) = c3; db->C(2, 6) = db->C(6, 2) = c37; db->C(6, 6) = c7;
+    MatX Mm(2, 2), Kk(2, 2);
+    Mm << M + a3, a37, a37, mq + a7;
+    Kk << c3, c37, c37, mq*wq*wq + c7;
+    const Eigen::GeneralizedSelfAdjointEigenSolver<MatX> es(Kk, Mm);
+    double err = 0.0, per[2] = {0.0, 0.0}, pex[2] = {0.0, 0.0}, erat = 0.0;
+    for(int e=0; e<2; ++e)
+    {
+        model m;
+        m.gravity = Vec3::Zero();
+        rigid_body b;
+        b.name = "s";
+        b.mass = M;
+        b.inertia = Vec3(500.0, 500.0, 500.0).asDiagonal();
+        m.add_body(b);
+        const modal_structure &mo = static_cast<modal_structure&>(m.add_load(std::make_unique<modal_structure>(m, VecX::Constant(1, mq), VecX::Constant(1, wq), VecX::Zero(1), "fm")));
+        hydro_settings hs;
+        hs.buoyancy = false;
+        hs.t_memory = 2.0; hs.dt_memory = 0.05;
+        m.add_load(std::make_unique<hydro_load>(m, db, std::vector<int>{0}, nullptr, hs, "h", mo.coord0()));
+        const Eigen::Vector2d v = es.eigenvectors().col(e)/es.eigenvectors().col(e).cwiseAbs().maxCoeff();
+        m.bodies[0].x(2) = 0.01*v(0);
+        m.cq(mo.coord0()) = 0.01*v(1);
+        timeint_settings ts;
+        ts.rho_inf = 1.0;
+        timeint ti(ts);
+        ti.initialize(m, 0.0);
+        pex[e] = 2.0*M_PI/std::sqrt(es.eigenvalues()(e));
+        const double h = pex[e]/400.0;
+        // the larger of the two coordinates watched
+        const bool wz = std::fabs(v(0)) >= std::fabs(v(1));
+        double xp = wz ? m.bodies[0].x(2) : m.cq(mo.coord0());
+        std::vector<double> zc;
+        for(int i=0; i<2400; ++i)
+        {
+            ti.step(m, i*h, h);
+            const double x = wz ? m.bodies[0].x(2) : m.cq(mo.coord0());
+            if(xp*x < 0.0) zc.push_back(i*h + h*xp/(xp - x));
+            xp = x;
+        }
+        per[e] = zc.size() > 2 ? 2.0*(zc.back() - zc.front())/(zc.size() - 1) : 0.0;
+        err = std::max(err, std::fabs(per[e]/pex[e] - 1.0));
+        // the ratio of the two stays that of the eigenvector (at the end, a multiple of the period)
+        erat = std::max(erat, std::fabs(m.cq(mo.coord0())*v(0) - m.bodies[0].x(2)*v(1))/0.01);
+    }
+    check(err < 1.0e-3 && erat < 2.0e-2, fmt("heave and a mode coupled through A_inf and C: periods %.5f, %.5f s against %.5f, %.5f s of the eigenvalues", per[0], per[1], pex[0], pex[1]));
+    // the keywords: modal before hydro, the damping and a sensor; the database's modes without a modal are refused
+    {
+        db->write("hydro_modal_test.db");
+        const std::string head = "rho 1025\ngravity 0 0 0\ntime dt 0.01 end 1\nbody s mass 1000 inertia 500 500 500 cog 0 0 0\n";
+        coral_case c;
+        c.read_string(head + "modal fm mass 50 frequency 1.5 zeta 0.02 sensor tip 2.0\nhydro h file hydro_modal_test.db bodies s modal fm no_buoyancy\n", ".");
+        const modal_structure *mo = nullptr;
+        std::vector<std::string> ch;
+        for(const auto &l : c.m.load_list)
+        {
+            if(auto q = dynamic_cast<const modal_structure*>(l.get())) mo = q;
+            l->channel_names(ch);
+        }
+        auto has = [&ch](const std::string &n) {return std::find(ch.begin(), ch.end(), n) != ch.end();};
+        int nref = 0;
+        for(const char *bad : {"hydro h file hydro_modal_test.db bodies s no_buoyancy\n",
+                               "modal fm mass 50 60 frequency 1.5 2.5\nhydro h file hydro_modal_test.db bodies s modal fm\n",
+                               "modal fm beam 100 1e6\n"})
+        {
+            coral_case c2;
+            try {c2.read_string(head + bad, ".");}
+            catch(const std::exception&) {++nref;}
+        }
+        coral_case c3;
+        c3.read_string(head + "modal fb beam 1000 2.0e6 10 modes 2 zeta 0.03\n", ".");
+        const modal_structure *mb = nullptr;
+        for(const auto &l : c3.m.load_list) if(auto q = dynamic_cast<const modal_structure*>(l.get())) mb = q;
+        const double k1 = 250.0*std::pow(4.730040744862704/10.0, 4)*2.0e6*10.0/1000.0;
+        check(mo && c.m.ncoord() == 1 && std::fabs(mo->damping()(0) - 2.0*0.02*50.0*wq) < 1e-9 && has("fm_q1") && has("fm_tip") && has("h_bend_exc")
+              && nref == 3 && mb && mb->nmode() == 2 && std::fabs(mb->mass()(0) - 250.0) < 1e-12 && std::fabs(mb->stiffness()(0)/k1 - 1.0) < 1e-9
+              && std::fabs(mb->damping()(0)/(2.0*0.03*std::sqrt(k1*250.0)) - 1.0) < 1e-9 && std::fabs(mb->damping()(1)/(2.0*0.03*250.0*std::sqrt(mb->stiffness()(1)/250.0)) - 1.0) < 1e-9,
+              fmt("keywords modal (mass and frequency, uniform beam: k1 %.1f N/m) and hydro ... modal; %.0f wrong inputs refused", mb ? mb->stiffness()(0) : 0.0, nref));
+        std::remove("hydro_modal_test.db");
+    }
+}
+
 int main()
 {
     test_waves();
@@ -1598,6 +1699,7 @@ int main()
     test_drag();
     test_roll_damping();
     test_fk_load();
+    test_modal();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

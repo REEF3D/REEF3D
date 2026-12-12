@@ -1,0 +1,74 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+// REEF3D::CORAL panel solver: generalized modes (Newman 1994): a displacement field u_j(x) of the body surface beside
+// the six rigid modes, with the generalised normal n_j = u_j . n in the body condition and in the force integrals; the
+// database then holds 6 nbody + M modes (hydro_db::nmode), the flexible ones after all bodies, as the generalized
+// coordinates of the model after its bodies.
+//
+// A mode here is a beam shape: stations along x (the hull girder's nodes) with the translation u and the rotation theta
+// of the section at each; a point p of the hull moves with its section,
+//   u(p) = u(x) + theta(x) x (p - a(x)),      a(x) the beam axis at the station (linear between the stations),
+// ahead of the first and behind the last station with the end section. Its gradient (the rotation of the sections and,
+// where they turn against each other, the strain) enters the hydrostatic restoring.
+//
+// Sources: a mode of CORAL's linear analysis (mode_shapes.dat of a free-free member: the frequency and the modal mass
+// come with it), the bending modes of a uniform free-free Euler-Bernoulli beam, or the stations given directly.
+
+#ifndef CORAL_PANEL_MODES_H_
+#define CORAL_PANEL_MODES_H_
+
+#include"coral/core/coral_types.h"
+#include<string>
+#include<vector>
+
+namespace coral
+{
+    struct flex_mode
+    {
+        std::string name;
+        int body = 0;                  // the body whose surface moves (0-based)
+        std::vector<Vec3> a;           // the stations: points of the beam axis, x ascending
+        std::vector<Vec3> u, th;       // translation and rotation (global axes) per unit modal amplitude
+        double frequency = 0.0;        // [Hz], 0: not known (dry mode of the structure)
+        double mass = 0.0;             // modal mass, 0: not known
+
+        // the displacement of the point p and its gradient G(a, b) = d u_a/d x_b
+        void displacement(const Vec3 &p, Vec3 &up, Mat3 &G) const;
+        // the curvature of the vertical bending d theta_y/dx at x (per unit amplitude; the bending moment is EI times it)
+        double curvature(double x) const;
+        // stations sorted along x (after filling a, u, th)
+        void sort();
+
+        // mode q (1-based) of mode_shapes.dat; the bodies whose name starts with prefix (a member's nodes "<member>:"),
+        // empty: all
+        static flex_mode read(const std::string &file, int q, const std::string &prefix="");
+        // vertical bending mode n (1: two nodes, 2: three nodes, ...) of a uniform free-free beam from x0 to x1 with its
+        // axis at the height za, the largest deflection (at the ends) 1, on ns stations; its modal mass is a quarter of
+        // the beam's mass, its frequency (beta_n/L)^2 (EI/m')^(1/2) [rad/s], beta_n = free_free_beta(n)
+        static flex_mode bending(int n, double x0, double x1, double za=0.0, int ns=201);
+        static double free_free_beta(int n);
+        // a rigid mode as a shape (tests): dof 0..5 about ref, stations from x0 to x1
+        static flex_mode rigid(int dof, const Vec3 &ref, double x0, double x1, int ns=3);
+    };
+}
+
+#endif

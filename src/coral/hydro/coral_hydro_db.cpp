@@ -34,10 +34,11 @@ Architect: Hans Bihs
 namespace coral
 {
 
-void hydro_db::resize(int N, int n, int m)
+void hydro_db::resize(int N, int n, int m, int nm)
 {
-    const int nd = 6*N;
+    const int nd = 6*N + nm;
     body.assign(N, body_info());
+    mode.assign(nm, mode_info());
     C = MatX::Zero(nd, nd);
     w.assign(n, 0.0);
     beta.assign(m, 0.0);
@@ -83,6 +84,11 @@ void hydro_db::check() const
     const int nd = ndof(), n = nfreq(), m = nheading();
     if(nbody() < 1)
         throw std::runtime_error("coral::hydro_db: no bodies");
+    for(const mode_info &q : mode)
+        if(q.body < 0 || q.body >= nbody())
+            throw std::runtime_error("coral::hydro_db: a generalized mode on a body that is not there");
+    if((has_drift || has_qtf || has_qtf_sum) && nmode() > 0)
+        throw std::runtime_error("coral::hydro_db: drift forces and QTFs with generalized modes are not supported");
     if(C.rows()!=nd || C.cols()!=nd)
         throw std::runtime_error("coral::hydro_db: hydrostatics has the wrong size");
     if((int)A.size()!=n || (int)B.size()!=n || (int)X.size()!=n)
@@ -197,6 +203,7 @@ VecXc hydro_db::excitation(double om, double hd) const
     {
         VecXc v = X[kk][jj];
         for(int b=0; b<nbody(); ++b) v.segment(6*b, 6) *= std::conj(ref_phase(b, w[kk], beta[jj]));
+        for(int q=0; q<nmode(); ++q) v(6*nbody() + q) *= std::conj(ref_phase(mode[q].body, w[kk], beta[jj]));
         return v;
     };
     auto at = [&](int kk)
@@ -209,6 +216,7 @@ VecXc hydro_db::excitation(double om, double hd) const
     if(k < 0 || (k >= nfreq()-1 && om > w.back())) return VecXc::Zero(nd);
     VecXc v = (k >= nfreq()-1) ? at(k) : VecXc((1.0 - f)*at(k) + f*at(k+1));
     for(int b=0; b<nbody(); ++b) v.segment(6*b, 6) *= ref_phase(b, om, hd);
+    for(int q=0; q<nmode(); ++q) v(6*nbody() + q) *= ref_phase(mode[q].body, om, hd);
     return v;
 }
 
@@ -303,6 +311,7 @@ hydro_db hydro_db::placed(const Vec3 &at, double psi) const
     Mat3 R; R << c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0;
     MatX T = MatX::Zero(nd, nd);
     for(int b=0; b<N; ++b) {T.block<3,3>(6*b, 6*b) = R; T.block<3,3>(6*b + 3, 6*b + 3) = R;}
+    for(int q=6*N; q<nd; ++q) T(q, q) = 1.0;       // generalized modes: scalars
     hydro_db r = *this;
     for(int b=0; b<N; ++b)
     {
@@ -394,7 +403,8 @@ void hydro_db::read(const std::string &file)
     if(str() != "coral_hydro_db")
         throw std::runtime_error("coral::hydro_db: " + file + " is not a CORAL hydrodynamic database");
     num();    // version
-    int N = -1, nf = -1, nh = -1, qband = -1;
+    int N = -1, nf = -1, nh = -1, qband = -1, nm = 0;
+    std::vector<mode_info> mi;
     std::vector<double> wl, bl;
     std::vector<body_info> bi;
     int k = -1;
@@ -424,6 +434,29 @@ void hydro_db::read(const std::string &file)
                 else break;
             }
         }
+        else if(key=="modes")
+        {
+            if(N < 1) throw std::runtime_error("coral::hydro_db: bodies before modes");
+            nm = (int)num();
+            if(nm < 0) throw std::runtime_error("coral::hydro_db: modes < 0");
+            resize(N, 0, 0, nm);
+            mi.assign(nm, mode_info());
+            for(int q=0; q<nm; ++q) mi[q].name = "mode" + std::to_string(q + 1);
+        }
+        else if(key=="mode")
+        {
+            const int i = (int)num() - 1;
+            if(i < 0 || i >= nm) throw std::runtime_error("coral::hydro_db: mode index out of range");
+            while(p < t.size())
+            {
+                const std::string k2 = t[p];
+                if(k2=="name") {++p; mi[i].name = str();}
+                else if(k2=="body") {++p; mi[i].body = (int)num() - 1;}
+                else if(k2=="frequency") {++p; mi[i].frequency = num();}
+                else if(k2=="mass") {++p; mi[i].mass = num();}
+                else break;
+            }
+        }
         else if(key=="hydrostatics") {if(N<1) throw std::runtime_error("coral::hydro_db: bodies first"); mat(C);}
         else if(key=="frequencies") {nf = (int)num(); wl.resize(nf); for(auto &x : wl) x = num();}
         else if(key=="headings") {nh = (int)num(); bl.resize(nh); for(auto &x : bl) x = num()*M_PI/180.0;}
@@ -440,7 +473,7 @@ void hydro_db::read(const std::string &file)
                 const MatX Cs = C, Ai = Ainf, Bi = Binf, Cv = Cspeed;
                 const bool ha = has_ainf;
                 const double sp = speed;
-                resize(N, nf, nh);
+                resize(N, nf, nh, nm);
                 C = Cs; Ainf = Ai; has_ainf = ha; Binf = Bi; Cspeed = Cv; speed = sp;
                 w = wl; beta = bl;
             }
@@ -510,16 +543,18 @@ void hydro_db::read(const std::string &file)
             throw std::runtime_error("coral::hydro_db: unknown keyword " + key + " in " + file);
     }
     body = bi;
+    mode = mi;
     if(A.size() != (size_t)std::max(nf, 0))
     {
         const MatX Cs = C, Ai = Ainf, Bi = Binf, Cv = Cspeed;
         const bool ha = has_ainf;
         const double sp = speed;
         // (no frequency blocks: no drift either)
-        resize(N, std::max(nf, 0), std::max(nh, 0));
+        resize(N, std::max(nf, 0), std::max(nh, 0), nm);
         C = Cs; Ainf = Ai; has_ainf = ha; Binf = Bi; Cspeed = Cv; speed = sp;
         w = wl; beta = bl;
         body = bi;
+        mode = mi;
     }
     check();
 }
@@ -544,6 +579,14 @@ void hydro_db::write(const std::string &file) const
             out<<" volume "<<b.volume;
         if(b.has_cob)
             out<<" cob "<<b.cob(0)<<" "<<b.cob(1)<<" "<<b.cob(2);
+        out<<"\n";
+    }
+    if(nmode() > 0) out<<"modes "<<nmode()<<"\n";
+    for(int q=0; q<nmode(); ++q)
+    {
+        out<<"mode "<<q+1<<" name "<<(mode[q].name.empty() ? "mode"+std::to_string(q+1) : mode[q].name)<<" body "<<mode[q].body+1;
+        if(mode[q].frequency > 0.0) out<<" frequency "<<mode[q].frequency;
+        if(mode[q].mass > 0.0) out<<" mass "<<mode[q].mass;
         out<<"\n";
     }
     out<<"hydrostatics\n"; mat(C);

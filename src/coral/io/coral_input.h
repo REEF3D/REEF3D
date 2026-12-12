@@ -259,6 +259,16 @@ Architect: Hans Bihs
 //        x + U t (a database at speed); linear_fk: minus the linear Froude-Krylov force on the mean wetted surface,
 //        beside 'hydro ... no_hydrostatics no_buoyancy' with its full excitation (the diffraction remains);
 //        Wheeler's stretching unless no_stretching)
+//   modal <name> (file <mode_shapes.dat> modes <q1> [<q2> ...] | beam <mass> <EI> <length> modes <n> |
+//        mass <m1> [...] frequency <f1 Hz> [...]) [zeta <z> | <z1> <z2> ...] [sensor <s> <factor per mode>]
+//        [moment <s> <x> <EI>]
+//        (structural modes as generalized coordinates (coral_modal.h), the flexible modes of a hull: from the linear
+//        analysis of its beam model ('modes': mode_shapes.dat holds frequency and modal mass), the vertical bending
+//        modes of a uniform free-free beam (largest deflection 1), or given; channels <name>_q<j>, <name>_<s> = sum of
+//        the factors times the coordinates; moment (modes of a file): the vertical bending moment at x, EI d theta_y/dx.
+//        Before the 'hydro' that names it: 'hydro ... modal <name>' gives the database's generalized modes these
+//        coordinates; in 'hydro ... panel': 'mode <body> shapes <mode_shapes.dat> <q> [nodes <prefix>]' or
+//        'mode <body> bending <n> <x0> <x1> [axis <z>]' adds a generalized mode (coral_panel_modes.h))
 //   drag <name> body <b> [point <x y z>] (Q <q1..q6> | Cd <Cd> area <A> [axis <ex ey ez>]) [rho <rho>]
 //        (quadratic damping F_i = -Q_i |u_i| u_i of the point velocity (default point: the CoG) and the
 //        angular velocity, global axes; with Cd and area along the axis (default z) Q = rho Cd A / 2,
