@@ -4,9 +4,9 @@
   "A 270 3"
  ],
  "same_as": "sflow_2d_bank_level_si13",
- "same_as_rtol": 1e-07,
- "same_as_atol": 1e-09,
- "description": "sflow_2d_bank_level_si13 on the reference device in double (A 270 3): the semi-implicit step with in- and outflow (B 60) and a backflowing outflow side, the momentum flux of its faces with the ghost velocities of the stage, within 1e-07 of the CPU run (atol 1e-09) (the thin water on the banks amplifies the round-off) (needs patch Metal GPU/SFLOW/0041).",
+ "same_as_rtol": 1e-09,
+ "same_as_atol": 1e-11,
+ "description": "sflow_2d_bank_level_si13 on the reference device in double (A 270 3): the semi-implicit step with in- and outflow (B 60): the momentum flux of a backflowing outflow face with the ghost velocity of the stage, the time step with the wet cells of the outflow side at the outflow level as the CPU's after sflow_eta::depth_update; the bank cells of the outflow side at the outflow level (the former refusal), within 1e-09 of the CPU run (atol 1e-11) (needs patches Metal GPU/SFLOW/0041, 0042).",
  "tags": [
   "quick",
   "2d",

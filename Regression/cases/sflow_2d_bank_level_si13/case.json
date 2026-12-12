@@ -2,14 +2,15 @@
  "base": "sflow_2d_bank_idiff",
  "steps": 100,
  "ctrl_set": {
-  "A 210": "13"
+  "A 210": "13",
+  "I 11": null
  },
  "ctrl_add": [
   "A 220 0",
   "N 44 1.0e-14",
   "N 46 5000"
  ],
- "description": "sflow_2d_bank_idiff with SSP-RK3 (A 210 13, hydrostatic): the bank cells of the outflow side lie at the outflow level (bed 1.5 m, F 62 1.5), the outflow side flows back at the start. Device runs agree with the CPU to round-off at first; the thin water on the banks amplifies it (1e-9 after 100 steps in double precision).",
+ "description": "sflow_2d_bank_idiff with SSP-RK3 (A 210 13, hydrostatic): the bank cells of the outflow side lie at the outflow level (bed 1.5 m, F 62 1.5), the outflow side flows back at the start. The eta solve to N 44 1e-14 for the device cases sflow_2d_bank_level_si13_a270_*. Without the potential flow initialisation of the base case (I 11 1 needs hypre: without it the solve is skipped and the case starts at rest on one machine and with the potential flow on another).",
  "tags": [
   "quick",
   "2d",
