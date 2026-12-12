@@ -679,6 +679,13 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
     if(mfon)
     mf.on = true;
     
+    // A 320 2: fourth-order horizontal derivatives (RK3 / RK4 stage solves; not with mesh refinement (also not
+    // the level-0 solves of its sub-cycling: the patches are cds2) or bodies)
+    const bool o4 = (p->A320==2 && stage_tol && !assemble_only && p->X10==0 && p->G1==0 && p->amr_patch==0);
+    
+    if(o4)
+    o4_rhs(p,c,f,rhs);
+    
     // mesh refinement: the rows are solved together with those of the patches (fnpf_amr)
     if(assemble_only)
     {
@@ -723,6 +730,29 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
         if(sv_store)
         fr[q] = fq;
         }
+        
+        // A 320 2 reads the ghost node below the bed as well
+        if(sv_store && o4)
+        fr[c0-1] = f[c0-1];
+    }
+    
+    // A 320 2: the halo columns of f at t^n (two on each side), for the fourth-order stencils at the
+    // partition and domain boundaries
+    if(sv_store && o4)
+    {
+    const int jlo = p->j_dir==1 ? -2 : 0;
+    const int jhi = p->j_dir==1 ? p->knoy+2 : p->knoy;
+    
+    for(i=-2; i<p->knox+2; ++i)
+    for(j=jlo; j<jhi; ++j)
+    if(i<0 || i>=p->knox || j<0 || j>=p->knoy)
+    {
+        k=0;
+        const int c0 = FIJK;
+        
+        for(int kk=-1; kk<knoz; ++kk)
+        fr[c0+kk] = f[c0+kk];
+    }
     }
     
     sv_on = false;
