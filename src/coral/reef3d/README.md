@@ -49,6 +49,8 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   2 ranks, 30 s), first harmonic over 10-30 s against the uniform 0.02 m grid, level-0 → patch
   sampling: pitch +8.3 → −0.1 %, face member Fx −25.0 → −1.1 %, bottom members Fz +157/+166 →
   +0.4/+1.5 %, pressure moment My −30.8 → +0.3 %, line tensions +2.1/+2.7 → 0.0/−0.2 %.
+  Wave 2: pitch +7.9 → −0.4 %, face Fx −26.7 → +0.3 %, bottom Fz +134/+133 → +1.1/−1.0 %,
+  My −28.7 → +0.1 %, line tensions +6.0/+8.0 → −0.1/−0.1 %.
   Wave 3: pitch +10.9 → +0.3 %, face Fx −26.9 → −0.7 %, bottom Fz +146/+142 → +0.9/−0.9 %,
   My −41.6 → −2.4 %, line tensions +1.1/+7.9 → −1.1/+0.3 %.
   NHFLOW still reads level 0.
