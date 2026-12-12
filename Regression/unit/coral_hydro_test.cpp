@@ -30,6 +30,9 @@
 #include"coral/hydro/coral_body_drag.h"
 #include"coral/hydro/coral_roll_damping.h"
 #include"coral/hydro/coral_fk_load.h"
+#include"coral/hydro/coral_hull_slam.h"
+#include"coral/panel/coral_panel_mesh.h"
+#include"coral/panel/coral_panel_modes.h"
 #include"coral/io/coral_input.h"
 #include"coral/structure/coral_linear6.h"
 #include"coral/structure/coral_modal.h"
@@ -1578,6 +1581,233 @@ static void test_fk_load()
               fmt("keyword fk: the box from an STL file moved 0.25 m down, buoyancy %.1f N (rho g L B 1.25: %.1f); linear_fk without waves and a missing file refused", Fz, 1025.0*9.81*L*B*1.25));
     }
 }
+// slamming of a hull's sections by the momentum theory (hull_slam): the sections of a V-bottomed prism, the wedge's force
+// rho pi p^2 h V^2/tan^2 beta entering still water (von Karman, Wagner), none leaving or above the chine; the relative
+// velocity in waves at speed; the modes' generalized force; the keywords
+static void test_hull_slam()
+{
+    std::cout<<"hull slamming (momentum theory)"<<std::endl;
+    const double L = 6.0, B = 2.0, T = 0.5, Fb = 0.5, tb = T/(0.5*B);        // tan(beta) = 0.5
+    // the prism: keel at z = -T, chines at z = 0, vertical sides to z = Fb; triangles' normals outward
+    std::vector<std::array<Vec3,3>> tri;
+    auto quad = [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, const Vec3 &d) {tri.push_back({a, b, c}); tri.push_back({a, c, d});};
+    for(int sg = -1; sg <= 1; sg += 2)
+    {
+        const Vec3 k0(-0.5*L, 0, -T), k1(0.5*L, 0, -T), c0(-0.5*L, sg*0.5*B, 0), c1(0.5*L, sg*0.5*B, 0), d0(-0.5*L, sg*0.5*B, Fb), d1(0.5*L, sg*0.5*B, Fb);
+        if(sg > 0) {quad(k0, k1, c1, c0); quad(c0, c1, d1, d0);}
+        else {quad(k0, c0, c1, k1); quad(c0, d0, d1, c1);}
+    }
+    const std::vector<slam_section> sec = hull_slam::sections(tri, 12, 20);
+    double es = 0.0;
+    for(const slam_section &q : sec)
+        for(size_t j = 0; j < q.z.size(); ++j)
+            es = std::max(es, std::fabs(q.c[j] - std::min(q.z[j]/tb, 0.5*B)) + std::fabs(q.zk + T) + std::fabs(q.dx - L/12.0));
+    check(sec.size() == 12 && es < 1e-12, fmt("sections of a V-bottomed prism: 12 stations, keel, length and half breadth z/tan(beta) to the chine within %.1e", es));
+    auto make = [&](model &m, std::shared_ptr<const wave_kinematics> w, double p, double U)
+    {
+        rigid_body b;
+        b.mass = 1000.0;
+        b.inertia = Vec3(1000.0, 1000.0, 1000.0).asDiagonal();
+        m.add_body(b);
+        hull_slam_settings hs;
+        hs.rho = rho; hs.pileup = p; hs.speed = U;
+        return std::make_unique<hull_slam>(m, 0, sec, w, hs, "sl");
+    };
+    {
+        double e = 0.0, f1 = 0.0;
+        for(double p : {1.0, 0.5*M_PI})
+        {
+            model m;
+            const auto sl = make(m, nullptr, p, 0.0);
+            const double V = 2.0, h = 0.2;
+            m.bodies[0].x(2) = T - h;            // the keel h below the still water
+            m.bodies[0].v(2) = -V;
+            VecX f = VecX::Zero(m.ndof());
+            sl->eval(m, 0.0, f);
+            const double ref = L*rho*M_PI*p*p*h*V*V/(tb*tb);
+            e = std::max(e, std::fabs(f(2)/ref - 1.0) + std::fabs(f(4))/(ref*L));
+            if(p == 1.0) f1 = f(2);
+            // leaving the water, and the chine wet: none
+            m.bodies[0].v(2) = V;
+            VecX g1 = VecX::Zero(m.ndof());
+            sl->eval(m, 0.0, g1);
+            m.bodies[0].v(2) = -V; m.bodies[0].x(2) = T - 1.01*T/p;
+            VecX g2 = VecX::Zero(m.ndof());
+            sl->eval(m, 0.0, g2);
+            e = std::max(e, (g1.norm() + g2.norm())/ref);
+        }
+        check(e < 1e-12, fmt("wedge entering still water at 2 m/s, keel 0.2 m deep: %.1f N (rho pi h V^2 L/tan^2 beta), Wagner's (pi/2)^2 times it, "
+                             "within %.1e; none leaving or with the chine wet", f1, e));
+    }
+    // waves at speed: V of the sections is the rate of h following the ship; the force on the sections entering only;
+    // a mode: Q = sum f dx u_z
+    {
+        auto w = std::make_shared<wave_field>(-1.0, grav);
+        w->add_regular(0.4, 2.5, M_PI, 0.0);
+        model m;
+        rigid_body b;
+        m.add_body(b);
+        const int c0 = m.add_coordinates(1, "q");
+        hull_slam_settings hs;
+        hs.rho = rho; hs.speed = 3.0;
+        hull_slam sl(m, 0, sec, w, hs, "sl");
+        std::vector<double> uz;
+        for(const slam_section &q : sec) uz.push_back(q.x*q.x/9.0);
+        sl.set_modes(m, {uz}, c0);
+        m.bodies[0].x(2) = 0.35;
+        const double t = 0.7, d = 1.0e-4;
+        std::vector<double> h, V, hp, hm;
+        const std::vector<double> q = sl.line_force(m, t, &h, &V);
+        sl.line_force(m, t + d, &hp);
+        sl.line_force(m, t - d, &hm);
+        double ev = 0.0, Q = 0.0, ef = 0.0;
+        int nin = 0;
+        for(size_t k = 0; k < sec.size(); ++k)
+        {
+            ev = std::max(ev, std::fabs(V[k] - (hp[k] - hm[k])/(2.0*d)));
+            const bool in = V[k] > 0.0 && h[k] > 0.0 && h[k] < T;
+            if(in) ++nin;
+            ef = std::max(ef, std::fabs(q[k] - (in ? rho*M_PI*h[k]*V[k]*V[k]/(tb*tb) : 0.0)));
+            Q += q[k]*sec[k].dx*uz[k];
+        }
+        VecX f = VecX::Zero(m.ndof());
+        sl.eval(m, t, f);
+        // the deflection of the mode lowers the sections: h grows by q u_z
+        m.cq(c0) = -0.05;
+        std::vector<double> h2;
+        sl.line_force(m, t, &h2);
+        check(ev < 1e-5 && nin > 0 && nin < 12 && ef < 1e-9*std::fabs(Q) && std::fabs(f(m.coord_dof(c0))/Q - 1.0) < 1e-12
+              && std::fabs(h2[0] - h[0] - 0.05*uz[0]) < 1e-12,
+              fmt("head waves at 3 m/s: V = dh/dt following the ship within %.1e m/s; %.0f of 12 sections entering, the wedge's force on them; "
+                  "the mode's force %.1f N = sum f dx u_z", ev, (double)nin, Q));
+    }
+    // the keywords: the prism from an STL file, a bending mode on a modal structure
+    {
+        std::ofstream f("slam_test.stl");
+        f<<"solid prism\n";
+        for(const auto &q : tri)
+        {
+            const Vec3 n = (q[1] - q[0]).cross(q[2] - q[0]).normalized();
+            f<<"facet normal "<<n(0)<<" "<<n(1)<<" "<<n(2)<<"\nouter loop\n";
+            for(const Vec3 &v : q) f<<"vertex "<<v(0)<<" "<<v(1)<<" "<<v(2)<<"\n";
+            f<<"endloop\nendfacet\n";
+        }
+        f<<"endsolid prism\n";
+        f.close();
+        const std::string head = "rho 1025\ngravity 0 0 -9.81\ntime dt 0.01 end 1\nwaves regular H 0.4 T 2.5 direction 180\nbody s mass 3000 inertia 1 1 1 cog 0 0 0\n"
+                                 "modal hull beam 3000 1e6 6 modes 1 moment mid 0 1e6\n";
+        coral_case c;
+        c.read_string(head + "hull_slam sl body s mesh slam_test.stl speed 3 stations 12 levels 20 wagner mode bending 1 -3 3 modal hull\n"
+                             "fk f body s mesh slam_test.stl speed 3 mode bending 1 -3 3 modal hull\n", ".");
+        const hull_slam *sl = nullptr;
+        const fk_load *ff = nullptr;
+        for(const auto &l : c.m.load_list)
+        {
+            if(l->name()=="sl") sl = dynamic_cast<const hull_slam*>(l.get());
+            if(l->name()=="f") ff = dynamic_cast<const fk_load*>(l.get());
+        }
+        std::vector<std::string> ch;
+        if(sl) sl->channel_names(ch);
+        for(const auto &l : c.m.load_list) if(l->name()=="hull") l->channel_names(ch);
+        int nref = 0;
+        try {coral_case cb; cb.read_string(head + "hull_slam sl body s mesh slam_test.stl mode bending 1 -3 3\n", ".");}
+        catch(const std::exception&) {++nref;}
+        try {coral_case cb; cb.read_string(head + "fk f body s mesh slam_test.stl mode bending 1 -3 3 mode bending 2 -3 3 modal hull\n", ".");}
+        catch(const std::exception&) {++nref;}
+        std::remove("slam_test.stl");
+        check(sl && ff && sl->sec().size() == 12 && ff->nmode() == 1 && nref == 2
+              && std::find(ch.begin(), ch.end(), "sl_Q1") != ch.end() && std::find(ch.begin(), ch.end(), "hull_mid") != ch.end(),
+              "keywords hull_slam and fk with a bending mode on a modal structure (moment of a beam's modes); modes without modal and a wrong number refused");
+    }
+}
+
+// the Froude-Krylov and hydrostatic loads on a flexible hull (fk_load::set_modes): the derivative of the generalized forces
+// at rest against the hydrostatic restoring of the modes (flex_restoring), the still-water load taken off, linear_fk
+static void test_fk_modes()
+{
+    std::cout<<"fk on generalized modes"<<std::endl;
+    const double L = 8.0, B = 1.0, T = 0.5, g = 9.81;
+    fk_settings fs;
+    fs.rho = rho; fs.g = g;
+    const std::vector<flex_mode> fm = {flex_mode::bending(1, -0.5*L, 0.5*L), flex_mode::bending(2, -0.5*L, 0.5*L)};
+    const auto tri = box_triangles(L, B, -T, T, 80);
+    std::vector<std::vector<std::array<Vec3,3>>> mu(2, std::vector<std::array<Vec3,3>>(tri.size()));
+    for(int q = 0; q < 2; ++q)
+        for(size_t k = 0; k < tri.size(); ++k)
+            for(int v = 0; v < 3; ++v) {Mat3 G; fm[q].displacement(tri[k][v], mu[q][k][v], G);}
+    auto build = [&](model &m, std::shared_ptr<const wave_kinematics> w, const fk_settings &s)
+    {
+        rigid_body b;
+        b.mass = rho*L*B*T;
+        b.inertia = Vec3(b.mass, b.mass, b.mass).asDiagonal();
+        m.add_body(b);
+        const int c0 = m.add_coordinates(2, "q");
+        auto fk = std::make_unique<fk_load>(m, 0, tri, w, s, "fk");
+        fk->set_modes(m, mu, c0);
+        return fk;
+    };
+    panel_mesh pm;
+    pm.append(panel_mesh::box(L, B, T, 160, 10, 5), 0);
+    const MatX C = flex_restoring(pm, 0, Vec3::Zero(), {&fm[0], &fm[1]}, rho*g);
+    {
+        model m;
+        const auto fk = build(m, nullptr, fs);
+        const VecX Q0 = fk->mode_force(m, 0.0);
+        const double d = 1.0e-4;
+        // the modes' forces and the body's against each coordinate and against heave and pitch (central differences)
+        auto at = [&](int what, double v)
+        {
+            m.cq.setZero(); m.bodies[0].x.setZero(); m.bodies[0].R.setIdentity();
+            if(what < 2) m.cq(what) = v;
+            else if(what == 2) m.bodies[0].x(2) = v;
+            else m.bodies[0].R = exp_so3(Vec3(0.0, v, 0.0));
+            VecX F(8);
+            F.head<6>() = fk->force(m, 0.0);
+            F.tail<2>() = fk->mode_force(m, 0.0);
+            return F;
+        };
+        const int row[4] = {6, 7, 2, 4};       // the rows of F and of C for the two modes, heave, pitch
+        double e = 0.0, cmax = 0.0;
+        MatX K(4, 4);
+        for(int a = 0; a < 4; ++a)
+        {
+            const VecX dF = (at(a, d) - at(a, -d))/(2.0*d);
+            for(int b = 0; b < 4; ++b) K(b, a) = -dF(row[b]);
+        }
+        for(int a = 0; a < 4; ++a)
+            for(int b = 0; b < 4; ++b)
+            {
+                if(a >= 2 && b >= 2) continue;      // the rigid pairs: test_fk_load
+                e = std::max(e, std::fabs(K(b, a) - C(row[b], row[a])));
+                cmax = std::max(cmax, std::fabs(C(row[b], row[a])));
+            }
+        at(0, 0.0);
+        // (the shapes linear over the triangles: second order, 5.8e-3 with 40 triangles along the length, 1.9e-3 with 80)
+        check(Q0.norm() < 1e-9*cmax && e < 3e-3*cmax && K(0,0) > 0.0 && std::fabs(K(3,1)) > 0.05*cmax,
+              fmt("fk, modes of a box at rest: still-water force taken off (%.1e); -dQ/dq against flex_restoring within %.1e of C77 %.1f "
+                  "(two modes, with heave and pitch; pitch - three-node mode %.1f)", Q0.norm()/cmax, e/cmax, C(6,6), K(3,1))
+              + fmt(", C %.1f %.1f", C(4,7), C(7,4)));
+    }
+    // waves: the modes' force with linear_fk is of second order in the wave amplitude; without, linear in it
+    {
+        auto run = [&](double a, bool lin)
+        {
+            auto w = std::make_shared<wave_field>(-1.0, g);
+            w->add_regular(2.0*a, 2.0*M_PI/3.0, 0.0, 0.0);
+            fk_settings s = fs;
+            s.linear_fk = lin;
+            model m;
+            const auto fk = build(m, w, s);
+            double q = 0.0;
+            for(int i = 0; i < 12; ++i) q = std::max(q, std::fabs(fk->mode_force(m, i*2.0*M_PI/3.0/12.0)(0)));
+            return q;
+        };
+        const double f1 = run(0.001, false), f2 = run(0.002, false), n1 = run(0.001, true), n2 = run(0.002, true);
+        check(std::fabs(f2/f1 - 2.0) < 0.01 && n1 < 0.01*f1 && std::fabs(n2/n1 - 4.0) < 0.5,
+              fmt("fk, modes in waves: force %.4g, %.4g at a 1, 2 mm (linear); with linear_fk %.3g, %.3g (second order)", f1, f2, n1, n2));
+    }
+}
+
 
 // generalized modes of a database on a modal structure: heave of the body and one mode coupled through the added mass
 // and the restoring; released in each eigenvector of the 2 x 2 system they swing with its frequency; the keywords
@@ -1699,6 +1929,8 @@ int main()
     test_drag();
     test_roll_damping();
     test_fk_load();
+    test_fk_modes();
+    test_hull_slam();
     test_modal();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;

@@ -258,20 +258,32 @@ Architect: Hans Bihs
 //        damping at the amplitude and at half of it, at the period; simple: the regression of Kawahara et al. (2009)
 //        from L, B, d, Cb, Cm alone, zero speed; the components are printed)
 //   fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk] [no_stretching] [no_hydrostatics]
-//        [no_waves] [depth <d>] [rho <rho>]
+//        [no_waves] [depth <d>] [rho <rho>] [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending <n> <x0> <x1>
+//        [axis <z>]] ... [modal <name>]
 //        (body-nonlinear Froude-Krylov and hydrostatic loads: the waves' and the hydrostatic pressure integrated over
 //        the instantaneous wetted surface of the hull (coral_fk_load.h). mesh: the whole hull with its freeboard at
 //        the body's initial position, water level z = 0 (.gdf, .dat, or .stl: all its triangles); speed: the waves at
 //        x + U t (a database at speed); linear_fk: minus the linear Froude-Krylov force on the mean wetted surface,
 //        beside 'hydro ... no_hydrostatics no_buoyancy' with its full excitation (the diffraction remains);
-//        Wheeler's stretching unless no_stretching)
+//        Wheeler's stretching unless no_stretching; mode ... modal <name>: the hull flexible, the modes of the database
+//        (coral_panel_modes.h) with the coordinates of the modal structure: the surface deformed, the pressure's
+//        generalized force on the modes (the still water's at rest taken off); channels <name>_Fx .. _Mz, _wet, _Q<j>)
+//   hull_slam <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [stations <n>] [levels <n>]
+//        [pileup <p> | wagner] [rho <rho>] [mode ... modal <name>]
+//        (slamming of the hull's sections by the momentum theory, coral_hull_slam.h: per section the force
+//        d a33/dh V^2 for V > 0, a33 = rho pi/2 c(p h)^2 with the half breadth c at the height above the keel, h the
+//        keel's submergence below the incident wave, V its rate following the ship less the section's velocity; p: 1
+//        von Karman (default), wagner: pi/2; stations (40) along the hull of the mesh (as fk), levels (40) per section;
+//        with modes also on the modal coordinates (whipping); channels <name>_Fz, _My (about the cog), _fmax [N/m], _n
+//        (sections with a force), _Q<j>)
 //   modal <name> (file <mode_shapes.dat> modes <q1> [<q2> ...] | beam <mass> <EI> <length> modes <n> |
 //        mass <m1> [...] frequency <f1 Hz> [...]) [zeta <z> | <z1> <z2> ...] [sensor <s> <factor per mode>]
 //        [moment <s> <x> <EI>]
 //        (structural modes as generalized coordinates (coral_modal.h), the flexible modes of a hull: from the linear
 //        analysis of its beam model ('modes': mode_shapes.dat holds frequency and modal mass), the vertical bending
 //        modes of a uniform free-free beam (largest deflection 1), or given; channels <name>_q<j>, <name>_<s> = sum of
-//        the factors times the coordinates; moment (modes of a file): the vertical bending moment at x, EI d theta_y/dx.
+//        the factors times the coordinates; moment (modes of a file; of a beam: x from its middle): the vertical bending
+//        moment at x, EI d theta_y/dx.
 //        Before the 'hydro' that names it: 'hydro ... modal <name>' gives the database's generalized modes these
 //        coordinates; in 'hydro ... panel': 'mode <body> shapes <mode_shapes.dat> <q> [nodes <prefix>]' or
 //        'mode <body> bending <n> <x0> <x1> [axis <z>]' adds a generalized mode (coral_panel_modes.h))

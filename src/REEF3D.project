@@ -941,6 +941,7 @@
           <File Name="coral/hydro/coral_float_point.h"/>
           <File Name="coral/hydro/coral_fluid_load.h"/>
           <File Name="coral/hydro/coral_hydro_db.h"/>
+          <File Name="coral/hydro/coral_hull_slam.h"/>
           <File Name="coral/hydro/coral_hydro_load.h"/>
           <File Name="coral/hydro/coral_member_fluid_load.h"/>
           <File Name="coral/hydro/coral_member_morison.h"/>
@@ -2707,6 +2708,7 @@
           <File Name="coral/hydro/coral_float_point.cpp"/>
           <File Name="coral/hydro/coral_fluid_load.cpp"/>
           <File Name="coral/hydro/coral_hydro_db.cpp"/>
+          <File Name="coral/hydro/coral_hull_slam.cpp"/>
           <File Name="coral/hydro/coral_hydro_load.cpp"/>
           <File Name="coral/hydro/coral_member_fluid_load.cpp"/>
           <File Name="coral/hydro/coral_member_morison.cpp"/>

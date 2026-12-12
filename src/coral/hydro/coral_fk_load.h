@@ -35,6 +35,15 @@ Architect: Hans Bihs
 // the same waves on the mean wetted surface (the triangles at the initial position below z = 0), so that the
 // database's diffraction force remains, and the hydrostatics there are switched off (no_hydrostatics; the buoyancy and
 // the restoring are in the integral here). Gravity is a separate load.
+//
+// Flexible hull (set_modes): generalized modes u_j (panel/coral_panel_modes.h) with the amplitudes of the model's generalized
+// coordinates (a modal structure). The surface is the deformed one, x + R (r + sum_j q_j u_j(r)), and the pressure's
+// generalized force on mode j is Q_j = -int p (u_j . n) dS over its wet part, u_j linear over each triangle: the
+// nonlinear counterpart of the database's excitation and of its hydrostatic restoring of the modes (flex_restoring is
+// the derivative of Q at rest). The generalized force of the still water on the hull at rest (the buoyancy's part of
+// the still-water bending, balanced by the weight distribution, which the modal structure does not hold) is taken off:
+// the coordinates are the deflection from the still-water state. linear_fk takes off the linear Froude-Krylov force on
+// the modes as well.
 
 #ifndef CORAL_FK_LOAD_H_
 #define CORAL_FK_LOAD_H_
@@ -70,6 +79,13 @@ namespace coral
         std::string name() const override {return name_;}
         coupling_kind coupling() const override {return coupling_kind::local;}
         void coupled_bodies(std::vector<int> &b) const override {b.push_back(b_);}
+        void coupled_coordinates(std::vector<int> &c) const override {for(int q=0; q<nm_; ++q) c.push_back(c0_ + q);}
+        // the hull flexible: u[j][k][v] the displacement of mode j at vertex v of triangle k (global axes, the hull at the
+        // body's position at construction; flex_mode::displacement) and the first of the modes' generalized coordinates
+        void set_modes(const model&, const std::vector<std::vector<std::array<Vec3,3>>> &u, int coord0);
+        int nmode() const {return nm_;}
+        // the generalized forces on the modes: of the load (as eval; still water at rest and linear_fk taken off)
+        VecX mode_force(const model&, double t) const;
         void eval(const model&, double t, VecX &f) const override;
 
         // force and moment about the body's centre of gravity (global): the integral over the wetted surface at the
@@ -85,14 +101,21 @@ namespace coral
 
     private:
         // -int p n dS and its moment about x0 over the triangles cut at f = z - eta = 0 (eta: the waves, or 0 with linear)
-        Vec6 integrate(const std::vector<std::array<Vec3,3>> &tri, const Mat3 *R, const Vec3 &x, const Vec3 &x0, double t,
-                       bool linear, double *wet) const;
+        // (then the modes' generalized forces; q: the modes' amplitudes, the surface deformed, or null)
+        VecX integrate(const std::vector<std::array<Vec3,3>> &tri, const Mat3 *R, const Vec3 &x, const Vec3 &x0, double t,
+                       bool linear, double *wet, const VecX *q=nullptr) const;
+        // force and moment, then the modes' generalized forces, of eval
+        VecX all(const model&, double t, double *wet=nullptr) const;
 
         std::string name_;
         int b_;
         std::vector<std::array<Vec3,3>> tri_;      // body frame
         std::vector<std::array<Vec3,3>> mean_;     // global, initial position
         Vec3 x0_;
+        Mat3 R0_ = Mat3::Identity();
+        int nm_ = 0, c0_ = -1;
+        std::vector<std::array<Eigen::Matrix<double,3,Eigen::Dynamic>,3>> mu_;    // per triangle and vertex: u_j, body axes
+        VecX Q0_;                                  // the modes' generalized force of the still water at rest
         std::shared_ptr<const wave_kinematics> w_;
         fk_settings s_;
     };

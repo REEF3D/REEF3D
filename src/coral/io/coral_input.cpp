@@ -54,6 +54,7 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_body_drag.h"
 #include"coral/hydro/coral_roll_damping.h"
 #include"coral/hydro/coral_fk_load.h"
+#include"coral/hydro/coral_hull_slam.h"
 #include"coral/hydro/coral_sampled_kinematics.h"
 #include"coral/hydro/coral_member_fluid_load.h"
 #include"coral/mooring/coral_mooring.h"
@@ -189,7 +190,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
     static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "linear6", "force", "drag", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
-        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "slam", "resistance", "seakeeping"};
+        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "slam", "resistance", "seakeeping", "hull_slam"};
     for(const auto &l : lines)
     {
         items.push_back(item{l.first, l.second});
@@ -1940,6 +1941,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     const double b = flex_mode::free_free_beta(q);
                     ms.push_back(0.25*mass);
                     om.push_back(b*b/(L*L)*std::sqrt(EI*L/mass));
+                    shapes.push_back(flex_mode::bending(q, -0.5*L, 0.5*L));      // for 'moment': x from the middle of the beam
                 }
             }
             else
@@ -1965,11 +1967,11 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     for(int j=0; j<n; ++j) f(j) = it.num(i+2+j);
                     mo->sensor(it.word(i+1), f);
                 }
-                // 'moment <name> <x> <EI>' (modes of a file): the vertical bending moment at x, EI d theta_y/dx summed over
-                // the modes (hogging positive)
+                // 'moment <name> <x> <EI>' (modes of a file; of a beam: x from its middle): the vertical bending moment at x,
+                // EI d theta_y/dx summed over the modes (hogging positive)
                 for(int i=it.find("moment"); i>=0; i=it.find("moment", i+1))
                 {
-                    if(shapes.empty()) it.fail("moment: with the modes of a file");
+                    if(shapes.empty()) it.fail("moment: with the modes of a file or of a beam");
                     VecX f(n);
                     for(int j=0; j<n; ++j) f(j) = it.num(i+3)*shapes[j].curvature(it.num(i+2));
                     mo->sensor(it.word(i+1), f);
@@ -2076,11 +2078,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             else if(!it.has("linear") && !it.has("quadratic")) it.fail("roll_damping: linear <B1> and quadratic <B2>, or ikeda");
             m.add_load(std::make_unique<roll_damping>(m, b, B1, B2, it.word(1)));
         }
-        else if(k=="fk")
+        else if(k=="fk" || k=="hull_slam")
         {
-            // body-nonlinear Froude-Krylov and hydrostatic loads on the instantaneous wetted surface (coral_fk_load.h)
+            // body-nonlinear Froude-Krylov and hydrostatic loads on the instantaneous wetted surface (coral_fk_load.h);
+            // slamming of the hull's sections by the momentum theory (coral_hull_slam.h)
             const int b = body_of(it, it.word("body"));
-            if(b < 0) it.fail("the ground has no fk load");
+            if(b < 0) it.fail("the ground has no " + k + " load");
             const std::string file = it.word("mesh");
             const double sc = it.get("scale", 1.0);
             const Vec3 at = it.vec("at", Vec3::Zero());
@@ -2106,9 +2109,71 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 }
             }
             catch(const std::exception &e) {it.fail(e.what());}
-            if(tri.empty()) it.fail("fk: no triangles in the mesh");
+            if(tri.empty()) it.fail(k + ": no triangles in the mesh");
             for(auto &a : tri)
                 for(Vec3 &v : a) v = sc*v + at;
+            // the hull flexible: 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or 'mode bending <n> <x0> <x1>
+            // [axis <z>]' (coral_panel_modes.h; as in the database), the coordinates of 'modal <name>'
+            std::vector<flex_mode> fms;
+            for(int i=it.find("mode"); i>=0; i=it.find("mode", i+1))
+            {
+                const std::string kind = it.word(i+1);
+                flex_mode fm;
+                try
+                {
+                    if(kind=="shapes")
+                    {
+                        const bool pre = i+5 < (int)it.t.size() && it.t[i+4]=="nodes";
+                        fm = flex_mode::read(path(it.word(i+2)), (int)it.num(i+3), pre ? it.t[i+5] : std::string());
+                    }
+                    else if(kind=="bending")
+                    {
+                        const bool ax = i+6 < (int)it.t.size() && it.t[i+5]=="axis";
+                        fm = flex_mode::bending((int)it.num(i+2), it.num(i+3), it.num(i+4), ax ? it.num(i+6) : 0.0);
+                    }
+                    else it.fail("mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | bending <n> <x0> <x1> [axis <z>]");
+                }
+                catch(const std::exception &e) {it.fail(e.what());}
+                fms.push_back(fm);
+            }
+            int mc0 = -1;
+            if(!fms.empty())
+            {
+                if(!it.has("modal")) it.fail(k + " mode: 'modal <name>' (the modal structure of these modes) is required");
+                const auto mo = modals.find(it.word("modal"));
+                if(mo == modals.end()) it.fail("modal '" + it.word("modal") + "' is not defined before this line");
+                if(mo->second->nmode() != (int)fms.size())
+                    it.fail("modal '" + it.word("modal") + "' has " + std::to_string(mo->second->nmode()) + " modes, the line " + std::to_string(fms.size()));
+                mc0 = mo->second->coord0();
+            }
+            if(k=="hull_slam")
+            {
+                hull_slam_settings hs;
+                hs.rho = it.get("rho", rho);
+                hs.speed = it.get("speed", 0.0);
+                hs.pileup = it.has("wagner") ? 0.5*M_PI : it.get("pileup", 1.0);
+                const int nx = (int)it.get("stations", 40), nz = (int)it.get("levels", 40);
+                try
+                {
+                    auto sl = std::make_unique<hull_slam>(m, b, hull_slam::sections(tri, nx, nz), kin, hs, it.word(1));
+                    std::vector<std::vector<double>> uz;
+                    for(const flex_mode &fm : fms)
+                    {
+                        std::vector<double> u;
+                        for(const slam_section &q : sl->sec())
+                        {
+                            Vec3 d; Mat3 G;
+                            fm.displacement(Vec3(q.x, q.y, q.zk), d, G);
+                            u.push_back(d(2));
+                        }
+                        uz.push_back(u);
+                    }
+                    if(!uz.empty()) sl->set_modes(m, uz, mc0);
+                    m.add_load(std::move(sl));
+                }
+                catch(const std::exception &e) {it.fail(e.what());}
+                continue;
+            }
             fk_settings fs;
             fs.rho = it.get("rho", rho); fs.g = std::fabs(m.gravity(2));
             fs.depth = it.get("depth", waves ? waves->depth() : -1.0);
@@ -2118,7 +2183,25 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             fs.dynamic = !it.has("no_waves");
             fs.linear_fk = it.has("linear_fk");
             if(fs.linear_fk && !kin) it.fail("fk linear_fk: no waves");
-            m.add_load(std::make_unique<fk_load>(m, b, tri, kin, fs, it.word(1)));
+            auto fk = std::make_unique<fk_load>(m, b, tri, kin, fs, it.word(1));
+            if(!fms.empty())
+            {
+                std::vector<std::vector<std::array<Vec3,3>>> mu;
+                for(const flex_mode &fm : fms)
+                {
+                    std::vector<std::array<Vec3,3>> u(tri.size());
+                    for(size_t q=0; q<tri.size(); ++q)
+                        for(int v=0; v<3; ++v)
+                        {
+                            Mat3 G;
+                            fm.displacement(tri[q][v], u[q][v], G);
+                        }
+                    mu.push_back(u);
+                }
+                try {fk->set_modes(m, mu, mc0);}
+                catch(const std::exception &e) {it.fail(e.what());}
+            }
+            m.add_load(std::move(fk));
         }
         else if(k=="mooring")
         {

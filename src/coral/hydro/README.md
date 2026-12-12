@@ -13,6 +13,7 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 * `coral_morison.h/.cpp`: Morison members on rigid bodies (strip theory, relative velocity, current, added mass of the member)
 * `coral_body_drag.h/.cpp`: quadratic (viscous) damping of a body (`drag`): diagonal coefficients, or rho Cd A / 2 along an axis (the drag a potential-flow solver such as FNPF leaves out)
 * `coral_roll_damping.h/.cpp`: viscous roll damping of a ship (`roll_damping`), the part a potential-flow database leaves out: M = -(B1 p + B2 |p| p) about the body's x axis, the coefficients given or from Ikeda's component method (friction, eddy, lift, bilge keels; see "Roll damping" below)
+* `coral_hull_slam.h/.cpp`: slamming of a ship's sections by the momentum theory (`hull_slam`; below)
 * `coral_fk_load.h/.cpp`: body-nonlinear Froude-Krylov and hydrostatic loads (`fk`): the undisturbed waves' and the hydrostatic pressure integrated over the instantaneous wetted surface of a triangulated hull, beside the linear radiation and diffraction of a database (see "Body-nonlinear Froude-Krylov" below)
 * `coral_fluid_load.h/.cpp`: loads of a resolved fluid (REEF3D, `fluid_body`) on rigid bodies: force and moment per body sampled at the fluid time levels, a polynomial in time through the last samples (a provisional sample of the next fluid stage turns the extrapolation into an interpolation, the predictor), the instantaneous added mass implicit on the accelerations of the current state; the artificial added mass with compensation for a fluid without its own (NHFLOW); one-way: the load acts at a point of the body (the REEF3D CoG, `set_attachment`) without added mass
 * `coral_member_morison.h/.cpp`: Morison loads distributed along flexible members (frame nodes or superelement nodes through `point_set`), relative motion, current, buoyancy of the submerged strips, wet part of the strip cut by the surface; the slender-body models for steep waves and ringing (`model`: the particle acceleration, the axial divergence, Rainey's point force at the surface, Kristiansen and Faltinsen's scattering force at z = 0), the gradients of a sampled fluid from a stencil of points around each strip and waterline point
@@ -96,6 +97,52 @@ KCS model (L 7.2786 m, OG/d 0.31, T 6.2 s), B44^ x 1000 at 10 deg: naked hull at
 Fn 0.26 friction 0.232, eddy 0.003, lift 1.937 (at speed the lift is nine tenths of the viscous damping); bilge
 keels 0.02 B x 0.25 L add 1.13 (0.38 normal force, 0.75 hull pressure). Not compared with a roll decay test of KCS
 (no data at hand): the checks above are of the formulas, not of the method's accuracy on this hull.
+
+## Flexible hull: `fk` on the modes and slamming of the sections (`hull_slam`)
+
+```
+modal hull ...
+hydro h file <db with modes> bodies ship modal hull no_hydrostatics no_buoyancy
+fk f body ship mesh <hull> speed <U> linear_fk mode shapes <mode_shapes.dat> <q> | mode bending <n> <x0> <x1> [axis <z>] ... modal hull
+hull_slam s body ship mesh <hull> speed <U> [stations <n>] [levels <n>] [pileup <p> | wagner] mode ... modal hull
+```
+
+`fk` with modes (`fk_load::set_modes`; the shapes as in the database, `panel/coral_panel_modes.h`): the triangles' vertices
+move with the modes, x + R (r + sum q_j u_j), and the pressure on the wet part of this deformed surface gives, beside the
+force and moment on the body, Q_j = -int p (u_j . n) dS on each modal coordinate (u_j linear over a triangle). At rest
+its derivative is the hydrostatic restoring of the modes (`flex_restoring`), so `no_hydrostatics` of the database holds
+for the modes too. The still water's generalized force at rest is taken off (the buoyancy's part of the still-water
+bending, balanced by the weight distribution that the modal structure does not hold): the coordinates are deflections
+from the still-water state. `linear_fk` takes off the linear Froude-Krylov force on the modes as well.
+
+`hull_slam` (`coral_hull_slam.h`): per section of the hull (cut from the mesh: `stations` along x, `levels` heights) the
+rate of change of the added mass as it enters the water,
+
+    f = d a33/dh V^2  for V > 0,   a33 = rho pi/2 c(p h)^2,   h = eta - z_keel,   V = D eta/Dt - w_section,
+
+c the half breadth at the height above the keel (the widest so far), p the pile-up factor (1: von Karman; `wagner`:
+pi/2). A wedge of deadrise beta: f = rho pi p^2 h V^2/tan^2 beta. The term a33 dV/dt is the database's; wall-sided
+sections at their draught get no force; a flat bottom (an impulse in this theory) none either. The force acts upward
+at the keel point of the section, and with modes on the modal coordinates, Q_j = sum f dx u_jz: the excitation of
+whipping. The bending moment: `modal ... moment <name> <x> <EI>` (the modes' EI times curvature).
+
+Measured (unit tests `test_fk_modes`, `test_hull_slam`; fnpf-coral validation/19_flexible_wigley_speed):
+
+| check | result |
+|---|---|
+| box 8 x 1 x 0.5 m, two bending modes: -dQ/dq, -dQ/d(heave, pitch), -dF/dq at rest against `flex_restoring` | 5.8e-3 of C77 with 40 triangles along the length, 1.5e-3 with 80 (second order) |
+| the still water's force on the modes at rest, after it is taken off | 0 |
+| the modes' force in waves of 1 and 2 mm: without `linear_fk`; with it | 16.66, 33.33 N (linear); 0.0035, 0.0142 N (second order) |
+| sections of a V-bottomed prism: keel, half breadth z/tan(beta) | 1e-16 |
+| wedge entering still water at 2 m/s, keel 0.2 m deep, against rho pi p^2 h V^2 L/tan^2 beta (p = 1 and pi/2) | 2e-16; none leaving or with the chine wet |
+| head waves at 3 m/s: V against the rate of h following the ship | 3e-6 m/s |
+| flexible Wigley III, Fn 0.3, w0 4.0: a = 2 mm, `fk` on the mode against the linear run (heave, pitch, mode) | 0.2, 0.1, 0.4 % |
+| a = 0.02 m: sagging moment; second harmonic of the mode (2 w_e near its wet frequency) | 1.56 of the linear one; 39 % of the first |
+| a = 0.04 m (the bow leaves the water): slamming force; the mode's vibration above 3 w_e with and without it | 62 N per impact (weight 763 N); rms 5.1 against 2.3 N m per metre |
+
+Cost: `fk` with modes on 9838 triangles 0.03 s per step (four Newton iterations). No comparison with a measured
+slamming or whipping response yet; the momentum theory is the simplest of the slamming models (no pressure
+distribution, no water exit, no 3-D or forward-speed correction).
 
 ## Body-nonlinear Froude-Krylov (`fk`)
 
