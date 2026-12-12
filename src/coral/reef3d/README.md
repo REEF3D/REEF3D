@@ -35,7 +35,17 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   at the end of the step (`sixdof_nhflow::ext_loads`)
 * resolved kinematics (`fluid_kinematics`, FNPF and NHFLOW): `coral_fluid_sampler.h/.cpp` interpolate
   velocity and free surface of the fluid grid at the CORAL points (FNPF: sigma grid, the top cell
-  sampled just below the surface; NHFLOW: cell centres), once per fluid step, reduced over the ranks
+  sampled just below the surface; NHFLOW: cell centres), once per fluid step, reduced over the ranks.
+  FNPF with mesh refinement (G 1): a point reads the finest patch that holds it two cells inside its
+  interior, on the rank of that patch (`amr_points`, as the probes P 65; with G 40 1 that need not be
+  the rank of its level-0 cell), else level 0; the patches have their own U, V, W, WL, bed and Fi
+  from the end of the step. Before, every point read level 0, also inside a refined zone.
+  Regression cases `fnpf_2d_coral_kinematics_amr` (1 rank), `_amr_place_mpi2` (2 ranks, G 40 1) and
+  `_fine` (uniform 0.05 m, the spacing of the patch), piles at x = 21 m, 15 s: the rms difference of
+  the rigid pile's Morison force to the uniform 0.05 m grid over 5-15 s is 0.39 % reading level 0
+  and 0.29 % reading the patch; the placed run gives the loads of the 1-rank run to 2e-7 N. A point
+  within two cells of a patch edge (at x = 20 m the placed patches end at the rank cut) reads level 0.
+  NHFLOW still reads level 0.
 * record and replay: `fluid_coupling record <file>` writes every fluid input into
   `REEF3D_CORAL/<file>`; the standalone `CORAL` replays it without the fluid (a changed structure
   with the same fluid points and strips: a tower, an RNA, a controller study on the same loads)

@@ -41,6 +41,7 @@ Author: Hans Bihs
 #include"seastate_remote.h"
 #include"coral/reef3d/coral_reef3d.h"
 #include"coral/reef3d/coral_fluid_sampler.h"
+#include"fnpf_amr.h"
 
 driver::driver(int& argc, char **argv)
 {
@@ -349,7 +350,7 @@ void driver::coral_ini()
         
         // the fluid at points for CORAL's sampled wave kinematics (fluid_kinematics)
         if(p->A10==3)
-        pcoral->set_sampler(new coral_sampler_fnpf(p,c,pgc));
+        pcoral->set_sampler(new coral_sampler_fnpf(p,c,pgc,pfamr));
         
         if(p->A10==5)
         pcoral->set_sampler(new coral_sampler_nhflow(p,d));

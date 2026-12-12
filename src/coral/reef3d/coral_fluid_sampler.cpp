@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"fdm_fnpf.h"
 #include"fdm_nhf.h"
+#include"amr_grid_lookup.h"
 #include<algorithm>
 
 namespace
@@ -46,9 +47,11 @@ namespace
         return !(y < ylo || y > yhi || (y == yhi && p->nb2 >= 0));
     }
 
-    // pot(x, y, z, phi): the potential at the point, false for a fluid without one
-    template<class F, class B, class P>
-    void sample_points(lexer *p, slice &WL, slice &bed, const std::vector<double> &xyz, std::vector<double> &out, F vel, B brk, P pot)
+    // grid(q, x, y, g, WL, bed): false if this rank does not sample point q, else the lexer and the surface of the grid
+    // that it reads (and that vel, brk and pot then read); pot(x, y, z, phi): the potential at the point, false for a
+    // fluid without one
+    template<class G, class F, class B, class P>
+    void sample_points(const std::vector<double> &xyz, std::vector<double> &out, G grid, F vel, B brk, P pot)
     {
         const int nv = coral_fluid_sampler::nval;
         const int n = (int)xyz.size()/3;
@@ -56,9 +59,11 @@ namespace
         for(int q=0; q<n; ++q)
         {
             const double x = xyz[3*q], y = xyz[3*q+1], z = xyz[3*q+2];
-            if(!own(p, x, y))
+            lexer *p = nullptr;
+            slice *WL = nullptr, *bed = nullptr;
+            if(!grid(q, x, y, p, WL, bed))
                 continue;
-            const double wl = p->ccslipol4(WL, x, y), zb = p->ccslipol4(bed, x, y);
+            const double wl = p->ccslipol4(*WL, x, y), zb = p->ccslipol4(*bed, x, y);
             const double zs = zb + wl;
             double u = 0.0, v = 0.0, w = 0.0, phi = 0.0;
             bool hp = false;
@@ -92,12 +97,45 @@ namespace
 
 void coral_sampler_fnpf::sample(const std::vector<double> &xyz, std::vector<double> &out)
 {
+    // the sigma heights of the ghost columns at the present free surface (as fnpf_6DOF for the hull loads)
+    if(p_->ZSN != nullptr)
+        pgc_->gcparax7(p_, p_->ZSN, 7);
+
+    // mesh refinement: the grid of each point and the rank that samples it (collective)
+    const int n = (int)xyz.size()/3;
+    amr_points ap;
+    if(amr_ != nullptr)
+    {
+        std::vector<double> xs(n), ys(n);
+        std::vector<int> flag(n);
+        for(int q=0; q<n; ++q)
+        {
+            xs[q] = xyz[3*q];
+            ys[q] = xyz[3*q+1];
+            flag[q] = own(p_, xs[q], ys[q]) ? 1 : 0;
+        }
+        ap.find(amr_, p_, n, xs.data(), ys.data(), flag.data());
+    }
+
     lexer *p = p_;
     fdm_fnpf *c = c_;
-    // the sigma heights of the ghost columns at the present free surface (as fnpf_6DOF for the hull loads)
-    if(p->ZSN != nullptr)
-        pgc_->gcparax7(p, p->ZSN, 7);
-    sample_points(p, c->WL, c->bed, xyz, out, [&](double x, double y, double z, double &u, double &v, double &w)
+    sample_points(xyz, out, [&](int q, double x, double y, lexer *&g, slice *&WL, slice *&bed)
+    {
+        p = p_;
+        c = c_;
+        if(amr_ == nullptr ? !own(p_, x, y) : ap.mine[q] == 0)
+            return false;
+        if(amr_ != nullptr && ap.f[q] != nullptr)
+        {
+            p = ap.q[q];
+            c = static_cast<fdm_fnpf*>(ap.f[q]);
+        }
+        g = p;
+        WL = &c->WL;
+        bed = &c->bed;
+        return true;
+    },
+    [&](double x, double y, double z, double &u, double &v, double &w)
     {
         u = p->ccipol7V(c->U, c->WL, c->bed, x, y, z);
         v = p->ccipol7V(c->V, c->WL, c->bed, x, y, z);
@@ -119,7 +157,14 @@ void coral_sampler_nhflow::sample(const std::vector<double> &xyz, std::vector<do
 {
     lexer *p = p_;
     fdm_nhf *d = d_;
-    sample_points(p, d->WL, d->bed, xyz, out, [&](double x, double y, double z, double &u, double &v, double &w)
+    sample_points(xyz, out, [&](int, double x, double y, lexer *&g, slice *&WL, slice *&bed)
+    {
+        g = p;
+        WL = &d->WL;
+        bed = &d->bed;
+        return own(p, x, y);
+    },
+    [&](double x, double y, double z, double &u, double &v, double &w)
     {
         u = p->ccipol4V(d->U, d->WL, d->bed, x, y, z);
         v = p->ccipol4V(d->V, d->WL, d->bed, x, y, z);
