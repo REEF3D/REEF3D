@@ -352,6 +352,18 @@ gives twisted panels where the propeller boss ends and normals that change sign 
 double body there reach 1356 U/m, and the -100 … -380 in sigma of the near field and 12 % of the pitch came from them
 (with the counter as a patch of its own: near field +12, largest m-term 131 U/m on the aft counter).
 
+**Grid series with `fade_potential` (2026-12-12; fnpf-coral validation/13_kcs and 09_wigley_seakeeping, "task 4").**
+Wigley III (60 x 12, 90 x 18, 120 x 24 with 8, 12, 16 free-surface panels per wave; Fn 0.2, 0.3, 0.4): heave, pitch
+and both added resistances agree within 1 - 3 % over the grids; rms deviation from Journee's measurements: heave 5 / 5
+/ 9 %, pitch 9 / 12 / 35 %, near-field R_aw 37 / 24 / 80 %. KCS, Fn 0.26, head waves, 14 grids (100 - 320 stations, 8 - 20
+per wave): with 220 or 320 stations no grid fails; heave spreads by up to 2 % (7 - 11 % above Simonsen's measurement),
+pitch by 0.4 - 8.5 % (mean within 2 - 6 %), sigma by 15 - 20 % (mean 6 - 12 % low). With 100 and 160 stations single
+grids fail at 14 - 16 per wave (160/16, lambda/L 1.5: pitch 0.556 for 0.98, sigma 40 for 5), and not by the ratio of
+the free-surface dx to the waterline panel: use 220 stations or more on this hull. Between 160 and 220 stations the
+motions agree within 1 - 6 % at Fn 0.20 - 0.40 and headings 180 - 60 deg, sigma only within 10 - 55 %. Following and
+quartering seas (0, 30 deg at Fn 0.26): the free-surface grid grows to 51 000 half panels (9 400 in head waves), 8 - 12
+min and up to 15 GB per wavelength: run them one at a time.
+
 The linear system of the Rankine method (`solver`): `dense` (default) assembles the complex N x N matrix of the hull and
 free-surface sources and solves it by LU (N^3 work, 16 N^2 bytes); `iterative` keeps the real influence of the sources
 (S, grad S at the hull and at the free-surface points, frequency-independent kernels) as hierarchical matrices
