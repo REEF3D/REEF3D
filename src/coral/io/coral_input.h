@@ -247,7 +247,8 @@ Architect: Hans Bihs
 //        [K <36 values>] [C <36 values>]           (full 6x6 matrices, row by row, e.g. coupled springs)
 //   force <name> body <b> [point <x y z>] [F <fx fy fz>] [M <mx my mz>] [ramp <t>] [until <t>]
 //        (constant load; until: released at that time, e.g. a free decay from the equilibrium under the load with static)
-//   roll_damping <name> body <b> (linear <B1> quadratic <B2> | ikeda ...)
+//   roll_damping <name> body <b> (linear <B1> quadratic <B2> | ikeda ...) [strips <n>] [span <x0> <x1>]
+//        [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending ... modal <name>]
 //        (viscous roll damping M = -(B1 p + B2 |p| p) about the body's x axis, p the roll velocity [N m s, N m s^2];
 //        ikeda: Ikeda's component method (friction, eddy, lift, bilge keels; coral_roll_damping.h):
 //          ikeda (mesh <file> [scale <s>] [stations <n>] | section <x> <breadth> <draught> <sigma> ... | simple)
@@ -256,7 +257,11 @@ Architect: Hans Bihs
 //        the sections cut from a panel mesh (40 stations) or given; L, B, d, Cb, Cm from them unless given; og: the
 //        centre of gravity below the water level (default: -z of the body's cog); B1 and B2 fitted to the equivalent
 //        damping at the amplitude and at half of it, at the period; simple: the regression of Kawahara et al. (2009)
-//        from L, B, d, Cb, Cm alone, zero speed; the components are printed)
+//        from L, B, d, Cb, Cm alone, zero speed; the components are printed;
+//        strips <n> (20 with modes): the hull in n strips with their own coefficients (Ikeda's method with sections:
+//        fitted per strip; else shares of B1, B2 by length over 'span <x0> <x1>') and, with 'mode ... modal <name>'
+//        (as fk), their own roll velocity p + sum dq_j/dt theta_xj(x_s): the torsion of a flexible hull is damped as
+//        its roll, the modes get Q_j = sum M_s theta_xj; channels <name>_M, _P, _Q<j>)
 //   fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk] [no_stretching] [no_hydrostatics]
 //        [no_waves] [depth <d>] [rho <rho>] [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending <n> <x0> <x1>
 //        [axis <z>]] ... [modal <name>]

@@ -1407,6 +1407,83 @@ static void test_roll_damping()
         }
         check(nref == 5, fmt("keyword roll_damping: %.0f of 5 incomplete or contradictory entries refused", double(nref)));
     }
+    // the hull in strips, flexible (set_strips, ikeda_strips): a box barge 2.4 x 0.6 x 0.12 m
+    {
+        ikeda_hull h;
+        h.L = 2.4; h.B = 0.6; h.d = 0.12; h.Cb = 1.0; h.Cm = 1.0; h.OG = -0.04;
+        for(int q = 0; q < 2; ++q) {ikeda_section e; e.x = -1.2 + 2.4*q; e.B = 0.6; e.d = 0.12; e.sigma = 1.0; e.R = 0.0; h.sec.push_back(e);}
+        const double w = 4.6, phi = 0.05;
+        double B1, B2;
+        ikeda_fit(h, 1000.0, phi, w, 0.0, B1, B2);
+        std::vector<double> xs, b1, b2;
+        ikeda_strips(h, 1000.0, phi, w, 0.0, 12, xs, b1, b2);
+        double s1 = 0.0, s2 = 0.0, eu = 0.0;
+        for(int q = 0; q < 12; ++q) {s1 += b1[q]; s2 += b2[q]; eu = std::max({eu, std::fabs(b2[q]*12.0/B2 - 1.0), std::fabs(xs[q] - (-1.1 + 0.2*q))});}
+        // the eddy damping of the sharp-cornered barge (Ikeda, Fujiwara, Katayama 1993), for comparison
+        const double H0 = 2.5, og = h.OG/h.d, bb = 2.0/M_PI*1000.0*h.L*std::pow(h.d, 4)*(H0*H0 + 1.0 - og)*(H0*H0 + (1.0 - og)*(1.0 - og))*phi*w;
+        const double be = ikeda_damping(h, 1000.0, phi, w, 0.0).eddy;
+        check(std::fabs(s1 - B1) < 1e-12*(std::fabs(B1) + 1.0) && std::fabs(s2/B2 - 1.0) < 1e-12 && eu < 1e-9 && be > 0.5*bb && be < 2.0*bb,
+              fmt("ikeda_strips, box barge in 12 strips: sums B1 %.4g, B2 %.4g as the hull's, strips equal within %.1e; eddy %.3f N m s",
+                  s1, s2, eu, be) + fmt(" (the 1993 formula of the sharp-cornered barge %.3f)", bb));
+        // without modes the strips give the hull's moment; with a twist theta_x = x/1.2 q the modes' force is
+        // -sum (B1_s + B2_s |dq theta_s|) dq theta_s^2 and the body has no moment
+        model m;
+        rigid_body b;
+        b.mass = 170.0; b.inertia = Vec3(9.0, 80.0, 80.0).asDiagonal();
+        m.add_body(b);
+        const int c0 = m.add_coordinates(1, "q");
+        roll_damping r0(m, 0, B1, B2, "r0"), r1(m, 0, 0.0, 0.0, "r1"), r2(m, 0, 0.0, 0.0, "r2");
+        r1.set_strips(m, b1, b2, {}, -1);
+        std::vector<double> th;
+        for(double x : xs) th.push_back(x/1.2);
+        r2.set_strips(m, b1, b2, {th}, c0);
+        m.bodies[0].w = Vec3(0.3, 0.1, -0.2);
+        const double e0 = std::fabs(r1.moment(m)/r0.moment(m) - 1.0);
+        m.bodies[0].w.setZero(); m.cv(c0) = 0.4;
+        double qe = 0.0;
+        for(int q = 0; q < 12; ++q) qe -= (b1[q] + b2[q]*std::fabs(0.4*th[q]))*0.4*th[q]*th[q];
+        const double Q = r2.mode_force(m)(0), Mb = r2.moment(m);
+        VecX f = VecX::Zero(m.ndof());
+        r2.eval(m, 0.0, f);
+        // roll and twist together: the strips at their own velocities, the power negative
+        m.bodies[0].w = Vec3(0.2, 0.0, 0.0);
+        std::vector<double> v;
+        r2.channel_values(m, 0.0, v);
+        double pw = 0.0;
+        for(int q = 0; q < 12; ++q) {const double ps = 0.2 + 0.4*th[q]; pw -= (b1[q] + b2[q]*std::fabs(ps))*ps*ps;}
+        check(e0 < 1e-13 && std::fabs(Q/qe - 1.0) < 1e-13 && Q < 0.0 && std::fabs(Mb) < 1e-12*std::fabs(Q) && f(m.coord_dof(c0)) == Q
+              && v.size() == 3 && std::fabs(v[1]/pw - 1.0) < 1e-12,
+              fmt("roll_damping in strips: the hull's moment without modes (%.1e); a twist at 0.4 /s: Q %.5f N (sum over the strips %.5f), no moment "
+                  "on the body", e0, Q, qe) + fmt("; roll and twist: power %.5f W (%.5f)", v[1], pw));
+        // the keyword: Ikeda with sections in strips and a mode from a file; coefficients over a span
+        {
+            std::ofstream fmo("roll_strip_modes.dat");
+            fmo<<"# test\n# per mode: body x y z ux uy uz rx ry rz\n# mode 1 1 Hz modal_mass 2\n";
+            for(int q = 0; q <= 24; ++q) {const double x = -1.2 + 0.1*q; fmo<<"h:"<<q<<" "<<x<<" 0 0 0 0 0 "<<x/1.2<<" 0 0\n";}
+        }
+        coral_case c;
+        c.read_string("rho 1000\ngravity 0 0 -9.81\ntime dt 0.1 end 0.1\nbody s mass 170 inertia 9 80 80 cog 0 0 0.04\nmodal hull mass 2 frequency 1\n"
+                      "roll_damping a body s ikeda section -1.2 0.6 0.12 1 section 1.2 0.6 0.12 1 period 1.365914 amplitude 2.864789 strips 12 "
+                      "mode shapes roll_strip_modes.dat 1 nodes h: modal hull\n"
+                      "roll_damping d body s linear 1.2 quadratic 6 strips 4 span -1.2 1.2\n", ".");
+        std::remove("roll_strip_modes.dat");
+        const roll_damping *ka = nullptr, *kd = nullptr;
+        for(const auto &l : c.m.load_list)
+            if(auto *q = dynamic_cast<const roll_damping*>(l.get())) (q->name() == "a" ? ka : kd) = q;
+        bool ok = ka && kd && ka->nstrip() == 12 && ka->nmode() == 1 && kd->nstrip() == 4 && kd->nmode() == 0 && std::fabs(kd->B2() - 6.0) < 1e-12;
+        double qk = 0.0;
+        if(ok)
+        {
+            c.m.bodies[0].w.setZero(); c.m.cv.setZero(); c.m.cv(0) = 0.4;
+            qk = ka->mode_force(c.m)(0);
+        }
+        bool refused = false;
+        try {coral_case e; e.read_string("body s mass 1 inertia 1 1 1\nroll_damping a body s linear 1 quadratic 2 strips 4\n", ".");}
+        catch(const std::exception&) {refused = true;}
+        check(ok && qk < 0.0 && std::fabs(ka->B2()/B2 - 1.0) < 0.3 && refused,
+              fmt("keyword roll_damping strips, mode ... modal: 12 strips and a mode (Q %.5f N at 0.4 /s, B2 %.4g); linear and quadratic over a span; "
+                  "strips without sections or span refused", qk, ka ? ka->B2() : 0.0));
+    }
 }
 
 

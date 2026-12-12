@@ -229,34 +229,125 @@ void ikeda_fit(const ikeda_hull &h, double rho, double phi, double w, double U, 
     B1 = Ba - 8.0/(3.0*M_PI)*w*phi*B2;
 }
 
+void ikeda_strips(const ikeda_hull &h, double rho, double phi, double w, double U, int n, std::vector<double> &x,
+                  std::vector<double> &B1, std::vector<double> &B2)
+{
+    if(n < 1 || h.sec.size() < 2) throw std::runtime_error("coral::ikeda_strips: one or more strips, two or more sections");
+    const double x0 = h.sec.front().x, x1 = h.sec.back().x, dx = (x1 - x0)/n;
+    // the section at x (linear between the sections; the bilge radius from the forms unless both are given)
+    auto at = [&](double xs)
+    {
+        size_t k = 0;
+        while(k + 2 < h.sec.size() && h.sec[k+1].x < xs) ++k;
+        const ikeda_section &a = h.sec[k], &b = h.sec[k+1];
+        const double f = b.x > a.x ? std::min(1.0, std::max(0.0, (xs - a.x)/(b.x - a.x))) : 0.0;
+        ikeda_section q;
+        q.x = xs; q.B = a.B + f*(b.B - a.B); q.d = a.d + f*(b.d - a.d); q.sigma = a.sigma + f*(b.sigma - a.sigma);
+        q.R = a.R >= 0.0 && b.R >= 0.0 ? a.R + f*(b.R - a.R) : -1.0;
+        return q;
+    };
+    x.assign(n, 0.0); B1.assign(n, 0.0); B2.assign(n, 0.0);
+    double s1 = 0.0, s2 = 0.0;
+    for(int k=0; k<n; ++k)
+    {
+        const double a = x0 + k*dx, b = a + dx;
+        ikeda_hull q = h;
+        q.L = h.L*dx/(x1 - x0);
+        q.sec.clear();
+        q.sec.push_back(at(a));
+        for(const ikeda_section &e : h.sec) if(e.x > a + 1e-12*dx && e.x < b - 1e-12*dx) q.sec.push_back(e);
+        q.sec.push_back(at(b));
+        q.bk_x0 = std::max(h.bk_x0, a); q.bk_x1 = std::min(h.bk_x1, b);
+        if(q.bk_x1 <= q.bk_x0) q.bk_b = 0.0;
+        x[k] = 0.5*(a + b);
+        ikeda_fit(q, rho, phi, w, U, B1[k], B2[k]);
+        B1[k] = std::max(B1[k], 0.0); B2[k] = std::max(B2[k], 0.0);
+        s1 += B1[k]; s2 += B2[k];
+    }
+    double t1, t2;
+    ikeda_fit(h, rho, phi, w, U, t1, t2);
+    for(int k=0; k<n; ++k)
+    {
+        B1[k] = s1 > 0.0 ? B1[k]*t1/s1 : t1/n;
+        B2[k] = s2 > 0.0 ? B2[k]*t2/s2 : t2/n;
+    }
+}
+
 roll_damping::roll_damping(const model&, int body, double B1, double B2, const std::string &name)
     : name_(name), b_(body), B1_(B1), B2_(B2)
 {
 }
 
-double roll_damping::moment(const model &m) const
+void roll_damping::set_strips(const model &m, const std::vector<double> &B1, const std::vector<double> &B2,
+                              const std::vector<std::vector<double>> &thx, int coord0)
+{
+    if(B1.empty() || B1.size() != B2.size()) throw std::runtime_error("coral::roll_damping: B1 and B2 of each strip");
+    for(const auto &t : thx) if(t.size() != B1.size()) throw std::runtime_error("coral::roll_damping: a mode's rotation at each strip");
+    if(!thx.empty() && (coord0 < 0 || coord0 + (int)thx.size() > m.ncoord()))
+        throw std::runtime_error("coral::roll_damping: the modes' coordinates are not in the model");
+    B1s_ = B1; B2s_ = B2; thx_ = thx; c0_ = coord0;
+    B1_ = B2_ = 0.0;
+    for(size_t s=0; s<B1.size(); ++s) {B1_ += B1[s]; B2_ += B2[s];}
+}
+
+std::vector<double> roll_damping::strip_moments(const model &m) const
 {
     const double p = m.body(b_).w(0);              // the roll velocity: omega along the body's x axis
-    return -(B1_ + B2_*std::fabs(p))*p;
+    if(B1s_.empty()) return {-(B1_ + B2_*std::fabs(p))*p};
+    std::vector<double> M(B1s_.size());
+    for(size_t s=0; s<B1s_.size(); ++s)
+    {
+        double ps = p;
+        for(size_t q=0; q<thx_.size(); ++q) ps += m.cv(c0_ + (int)q)*thx_[q][s];
+        M[s] = -(B1s_[s] + B2s_[s]*std::fabs(ps))*ps;
+    }
+    return M;
+}
+
+double roll_damping::moment(const model &m) const
+{
+    double M = 0.0;
+    for(double v : strip_moments(m)) M += v;
+    return M;
+}
+
+VecX roll_damping::mode_force(const model &m) const
+{
+    VecX Q = VecX::Zero(thx_.size());
+    const std::vector<double> M = strip_moments(m);
+    for(size_t q=0; q<thx_.size(); ++q)
+        for(size_t s=0; s<M.size(); ++s) Q(q) += M[s]*thx_[q][s];
+    return Q;
 }
 
 void roll_damping::eval(const model &m, double, VecX &f) const
 {
     const rigid_body &b = m.body(b_);
     m.add_moment(f, b_, moment(m)*b.R.col(0));
+    if(!thx_.empty())
+    {
+        const VecX Q = mode_force(m);
+        for(size_t q=0; q<thx_.size(); ++q) f(m.coord_dof(c0_ + (int)q)) += Q(q);
+    }
 }
 
 void roll_damping::channel_names(std::vector<std::string> &c) const
 {
     c.push_back(name_ + "_M");
     c.push_back(name_ + "_P");
+    for(size_t q=0; q<thx_.size(); ++q) c.push_back(name_ + "_Q" + std::to_string(q + 1));
 }
 
 void roll_damping::channel_values(const model &m, double, std::vector<double> &v) const
 {
     const double M = moment(m);
     v.push_back(M);
-    v.push_back(M*m.body(b_).w(0));
+    // the power: of the strips at their own velocities
+    double P = M*m.body(b_).w(0);
+    const VecX Q = mode_force(m);
+    for(size_t q=0; q<thx_.size(); ++q) P += Q(q)*m.cv(c0_ + (int)q);
+    v.push_back(P);
+    for(size_t q=0; q<thx_.size(); ++q) v.push_back(Q(q));
 }
 
 }

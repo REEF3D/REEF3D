@@ -1114,6 +1114,40 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     std::map<std::string, const hydro_load*> hydros;
     std::map<std::string, std::shared_ptr<const hydro_db>> db_files;   // each database file read once (many boats, one hull)
     std::map<std::string, const modal_structure*> modals;               // the modal structures by name
+    // the generalized modes of a line: 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or 'mode bending <n> <x0> <x1>
+    // [axis <z>]' (coral_panel_modes.h; as in the database), the coordinates of 'modal <name>': returns the first
+    // coordinate (-1 without modes)
+    auto line_modes = [&](const item &it, const std::string &k, std::vector<flex_mode> &fms) -> int
+    {
+        for(int i=it.find("mode"); i>=0; i=it.find("mode", i+1))
+        {
+            const std::string kind = it.word(i+1);
+            flex_mode fm;
+            try
+            {
+                if(kind=="shapes")
+                {
+                    const bool pre = i+5 < (int)it.t.size() && it.t[i+4]=="nodes";
+                    fm = flex_mode::read(path(it.word(i+2)), (int)it.num(i+3), pre ? it.t[i+5] : std::string());
+                }
+                else if(kind=="bending")
+                {
+                    const bool ax = i+6 < (int)it.t.size() && it.t[i+5]=="axis";
+                    fm = flex_mode::bending((int)it.num(i+2), it.num(i+3), it.num(i+4), ax ? it.num(i+6) : 0.0);
+                }
+                else it.fail("mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | bending <n> <x0> <x1> [axis <z>]");
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
+            fms.push_back(fm);
+        }
+        if(fms.empty()) return -1;
+        if(!it.has("modal")) it.fail(k + " mode: 'modal <name>' (the modal structure of these modes) is required");
+        const auto mo = modals.find(it.word("modal"));
+        if(mo == modals.end()) it.fail("modal '" + it.word("modal") + "' is not defined before this line");
+        if(mo->second->nmode() != (int)fms.size())
+            it.fail("modal '" + it.word("modal") + "' has " + std::to_string(mo->second->nmode()) + " modes, the line " + std::to_string(fms.size()));
+        return mo->second->coord0();
+    };
     std::vector<hydro_load*> fluid_exc_auto;                           // excitation fluid without lag: one common lag
     std::vector<float_point*> floats;                                  // spring ends on floating pontoons
     std::map<std::string, std::vector<std::array<Vec3,3>>> stl_cache;  // shape: each STL file read once
@@ -1997,6 +2031,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             const int b = body_of(it, it.word("body"));
             if(b < 0) it.fail("the ground has no roll damping");
             double B1 = it.get("linear", 0.0), B2 = it.get("quadratic", 0.0);
+            ikeda_hull hs;                         // the hull of Ikeda's method (for the strips)
             if(it.has("ikeda"))
             {
                 if(it.has("linear") || it.has("quadratic")) it.fail("roll_damping: ikeda, or linear and quadratic");
@@ -2082,9 +2117,43 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                               it.word(1).c_str(), simple ? ", simple formula" : "", h.L, h.B, h.d, h.Cb, h.Cm, h.OG, phi*180.0/M_PI, w, U,
                               c.friction, c.eddy, c.lift, c.bk_normal, c.bk_hull, c.total(), B1, B2);
                 std::cout<<line<<std::endl;
+                hs = h;
             }
             else if(!it.has("linear") && !it.has("quadratic")) it.fail("roll_damping: linear <B1> and quadratic <B2>, or ikeda");
-            m.add_load(std::make_unique<roll_damping>(m, b, B1, B2, it.word(1)));
+            auto rd = std::make_unique<roll_damping>(m, b, B1, B2, it.word(1));
+            // the hull in strips, flexible: 'strips <n>' and the modes of the line (line_modes); the strips' coefficients
+            // from Ikeda's method with sections (hs), or shares of B1, B2 by length over 'span <x0> <x1>'
+            std::vector<flex_mode> fms;
+            const int mc0 = line_modes(it, k, fms);
+            if(it.has("strips") || !fms.empty())
+            {
+                const int ns = (int)it.get("strips", 20);
+                if(ns < 1) it.fail("strips: one or more");
+                std::vector<double> xs, b1, b2;
+                if(hs.sec.size() >= 2 && !it.has("simple") && !it.has("span"))
+                {
+                    try {ikeda_strips(hs, it.get("rho", rho), it.need("amplitude")*M_PI/180.0, 2.0*M_PI/it.need("period"), it.get("speed", 0.0), ns, xs, b1, b2);}
+                    catch(const std::exception &e) {it.fail(e.what());}
+                }
+                else
+                {
+                    if(!it.has("span")) it.fail("roll_damping strips: Ikeda's method with sections, or 'span <x0> <x1>' (shares of B1, B2 by length)");
+                    const int i = it.find("span");
+                    const double x0 = it.num(i+1), x1 = it.num(i+2);
+                    if(!(x1 > x0)) it.fail("span <x0> <x1>: x1 > x0");
+                    for(int q=0; q<ns; ++q) {xs.push_back(x0 + (q + 0.5)*(x1 - x0)/ns); b1.push_back(B1/ns); b2.push_back(B2/ns);}
+                }
+                std::vector<std::vector<double>> thx;
+                for(const flex_mode &fm : fms)
+                {
+                    std::vector<double> t;
+                    for(double x : xs) {Vec3 ax, ts; fm.section(x, ax, ts); t.push_back(ts(0));}
+                    thx.push_back(t);
+                }
+                try {rd->set_strips(m, b1, b2, thx, mc0);}
+                catch(const std::exception &e) {it.fail(e.what());}
+            }
+            m.add_load(std::move(rd));
         }
         else if(k=="fk" || k=="hull_slam")
         {
@@ -2120,40 +2189,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(tri.empty()) it.fail(k + ": no triangles in the mesh");
             for(auto &a : tri)
                 for(Vec3 &v : a) v = sc*v + at;
-            // the hull flexible: 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or 'mode bending <n> <x0> <x1>
-            // [axis <z>]' (coral_panel_modes.h; as in the database), the coordinates of 'modal <name>'
+            // the hull flexible (line_modes)
             std::vector<flex_mode> fms;
-            for(int i=it.find("mode"); i>=0; i=it.find("mode", i+1))
-            {
-                const std::string kind = it.word(i+1);
-                flex_mode fm;
-                try
-                {
-                    if(kind=="shapes")
-                    {
-                        const bool pre = i+5 < (int)it.t.size() && it.t[i+4]=="nodes";
-                        fm = flex_mode::read(path(it.word(i+2)), (int)it.num(i+3), pre ? it.t[i+5] : std::string());
-                    }
-                    else if(kind=="bending")
-                    {
-                        const bool ax = i+6 < (int)it.t.size() && it.t[i+5]=="axis";
-                        fm = flex_mode::bending((int)it.num(i+2), it.num(i+3), it.num(i+4), ax ? it.num(i+6) : 0.0);
-                    }
-                    else it.fail("mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | bending <n> <x0> <x1> [axis <z>]");
-                }
-                catch(const std::exception &e) {it.fail(e.what());}
-                fms.push_back(fm);
-            }
-            int mc0 = -1;
-            if(!fms.empty())
-            {
-                if(!it.has("modal")) it.fail(k + " mode: 'modal <name>' (the modal structure of these modes) is required");
-                const auto mo = modals.find(it.word("modal"));
-                if(mo == modals.end()) it.fail("modal '" + it.word("modal") + "' is not defined before this line");
-                if(mo->second->nmode() != (int)fms.size())
-                    it.fail("modal '" + it.word("modal") + "' has " + std::to_string(mo->second->nmode()) + " modes, the line " + std::to_string(fms.size()));
-                mc0 = mo->second->coord0();
-            }
+            const int mc0 = line_modes(it, k, fms);
             if(k=="hull_slam")
             {
                 hull_slam_settings hs;

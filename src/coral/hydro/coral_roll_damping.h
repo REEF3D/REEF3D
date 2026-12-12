@@ -44,6 +44,12 @@ Architect: Hans Bihs
 // period given: B_e(phi) = B1 + 8/(3 pi) w phi B2 (exact for friction, eddy, lift and the bilge keels' normal force;
 // the hull-pressure part is not of this form).
 //
+// Flexible hull (`set_strips`): the hull in strips along x, each with its own B1, B2 (`ikeda_strips`: fitted to the
+// strip's sections at the amplitude given, scaled so that their sums are the whole hull's) and its own roll velocity
+// p_s = p + sum_j dq_j/dt theta_xj(x_s), theta_xj the rotation about x of the generalized mode j at the strip
+// (panel/coral_panel_modes.h): M_s = -(B1_s p_s + B2_s |p_s| p_s) on the body, Q_j = sum_s M_s theta_xj(x_s) on the
+// modal coordinates. The torsion of the hull is then damped as its roll is, each strip at its own amplitude.
+//
 // `ikeda_simple`: the regression of Kawahara, Maekawa and Ikeda (2009) to the method above for conventional cargo ships
 // at zero speed, from L, B, d, C_B, C_M, OG and the bilge keels' breadth and length alone (0.5 <= C_B <= 0.85,
 // 2.5 <= B/d <= 4.5, -1.5 <= OG/d <= 0.2, 0.9 <= C_M <= 0.99, w sqrt(B/2g) <= 1): a check of the sections' sum, and
@@ -94,6 +100,10 @@ namespace coral
                                   double nu, double rho, double g, double phi_a, double w, bool *in_range=nullptr);
     // B1 [N m s], B2 [N m s^2] of B_e(phi) = B1 + 8/(3 pi) w phi B2 through phi_a and phi_a/2
     void ikeda_fit(const ikeda_hull&, double rho, double phi_a, double w, double U, double &B1, double &B2);
+    // n strips of equal length over the sections' span: their centres x and B1, B2 (ikeda_fit of the strip's part of the
+    // hull, the bilge keels cut to it), scaled so that the sums are ikeda_fit's of the whole hull
+    void ikeda_strips(const ikeda_hull&, double rho, double phi_a, double w, double U, int n, std::vector<double> &x,
+                      std::vector<double> &B1, std::vector<double> &B2);
 
     class roll_damping : public load
     {
@@ -104,7 +114,18 @@ namespace coral
         std::string name() const override {return name_;}
         coupling_kind coupling() const override {return coupling_kind::local;}
         void coupled_bodies(std::vector<int> &b) const override {b.push_back(b_);}
+        void coupled_coordinates(std::vector<int> &c) const override {for(size_t q=0; q<thx_.size(); ++q) c.push_back(c0_ + (int)q);}
         void eval(const model&, double t, VecX &f) const override;
+
+        // strips with their coefficients (sums: B1, B2 of the constructor are replaced) and the rotation about x of
+        // each generalized mode at each strip, thx[mode][strip]; the modes' coordinates from coord0
+        void set_strips(const model&, const std::vector<double> &B1, const std::vector<double> &B2,
+                        const std::vector<std::vector<double>> &thx, int coord0);
+        int nstrip() const {return (int)B1s_.size();}
+        int nmode() const {return (int)thx_.size();}
+        // the strips' moments about x (one entry, the hull's, without strips)
+        std::vector<double> strip_moments(const model&) const;
+        VecX mode_force(const model&) const;
 
         double moment(const model&) const;         // about the body's x axis
         double B1() const {return B1_;}
@@ -117,6 +138,9 @@ namespace coral
         std::string name_;
         int b_;
         double B1_, B2_;
+        std::vector<double> B1s_, B2s_;
+        std::vector<std::vector<double>> thx_;
+        int c0_ = -1;
     };
 }
 

@@ -12,7 +12,7 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 * `coral_hydro_load.h/.cpp`: Cummins equation for the database bodies: buoyancy, hydrostatics, excitation (from the wave components or, `excitation fluid`, from the sampled fluid), radiation (convolution or state-space), linear and quadratic damping, mean and slowly varying drift (`slow_drift`: Newman's approximation, the full QTF, the QTF with the database's mean drift on its diagonal), wave drift damping by Aranha's formula (`drift_damping`); forward speed: the frame moves with the ship (the components arrive at w - k U cos beta), -B_inf xi' - C_speed xi, A_inf fitted to the database, C_speed fitted with it over tau = U w/g > 0.5 (`fit_restoring <tau_min>` changes the limit, `fit_restoring 0` keeps the database's C_speed; the model's A(w) then within 1 - 8 % of the database's instead of 8 - 45 %; KCS and Wigley time-domain motions within 3 % of the frequency domain, validation/14_kcs_time_domain), the added resistance as the mean (or Newman's) drift (`seakeeping ... drift far|near|uniform` chooses which, coral/panel/README.md)
 * `coral_morison.h/.cpp`: Morison members on rigid bodies (strip theory, relative velocity, current, added mass of the member)
 * `coral_body_drag.h/.cpp`: quadratic (viscous) damping of a body (`drag`): diagonal coefficients, or rho Cd A / 2 along an axis (the drag a potential-flow solver such as FNPF leaves out)
-* `coral_roll_damping.h/.cpp`: viscous roll damping of a ship (`roll_damping`), the part a potential-flow database leaves out: M = -(B1 p + B2 |p| p) about the body's x axis, the coefficients given or from Ikeda's component method (friction, eddy, lift, bilge keels; see "Roll damping" below)
+* `coral_roll_damping.h/.cpp`: viscous roll damping of a ship (`roll_damping`), the part a potential-flow database leaves out: M = -(B1 p + B2 |p| p) about the body's x axis, the coefficients given or from Ikeda's component method (friction, eddy, lift, bilge keels; see "Roll damping" below); in strips with their own velocities on a flexible hull (the modes' torsion)
 * `coral_hull_slam.h/.cpp`: slamming of a ship's sections by the momentum theory (`hull_slam`; below)
 * `coral_fk_load.h/.cpp`: body-nonlinear Froude-Krylov and hydrostatic loads (`fk`): the undisturbed waves' and the hydrostatic pressure integrated over the instantaneous wetted surface of a triangulated hull, beside the linear radiation and diffraction of a database (see "Body-nonlinear Froude-Krylov" below)
 * `coral_fluid_load.h/.cpp`: loads of a resolved fluid (REEF3D, `fluid_body`) on rigid bodies: force and moment per body sampled at the fluid time levels, a polynomial in time through the last samples (a provisional sample of the next fluid stage turns the extrapolation into an interpolation, the predictor), the instantaneous added mass implicit on the accelerations of the current state; the artificial added mass with compensation for a fluid without its own (NHFLOW); one-way: the load acts at a point of the body (the REEF3D CoG, `set_attachment`) without added mass
@@ -97,6 +97,19 @@ KCS model (L 7.2786 m, OG/d 0.31, T 6.2 s), B44^ x 1000 at 10 deg: naked hull at
 Fn 0.26 friction 0.232, eddy 0.003, lift 1.937 (at speed the lift is nine tenths of the viscous damping); bilge
 keels 0.02 B x 0.25 L add 1.13 (0.38 normal force, 0.75 hull pressure). Not compared with a roll decay test of KCS
 (no data at hand): the checks above are of the formulas, not of the method's accuracy on this hull.
+
+In strips, on a flexible hull (`strips <n>`, `mode shapes | bending ... modal <name>` as `fk` has them; `set_strips`,
+`ikeda_strips`): the hull in n strips of equal length, each with B1_s, B2_s (Ikeda's method with sections: `ikeda_fit`
+of the strip's sections, scaled so that the sums are the hull's; with given coefficients or the simple formula: shares
+by length over `span <x0> <x1>`) and its own roll velocity p_s = p + sum_j dq_j/dt theta_xj(x_s), theta_xj the rotation
+about x of mode j at the strip. M_s = -(B1_s p_s + B2_s |p_s| p_s) on the body, Q_j = sum_s M_s theta_xj(x_s) on the
+modes: the torsion of the hull is damped as its roll, each strip at its own amplitude. Without modes the strips give
+the hull's moment (4e-16). Channels `<name>_Q<j>` beside `_M`, `_P` (the power of the strips at their own velocities).
+Box barge 2.4 x 0.6 x 0.12 m at 0.05 rad, 4.6 rad/s: eddy 3.13 N m s, twelve equal strips. On the segmented barge of
+fnpf-coral validation/20_malenica_barge (nine modes, waves 60 deg off the bow, no structural damping) the torsion peak
+falls from 1.86 to 0.49, 0.38, 0.29 deg/mm at wave amplitudes of 5, 10, 20 mm (measured 0.224), the roll peak from 2.32
+to 0.46, 0.37, 0.30 (measured 0.214); time domain against the frequency domain with the equivalent linear damping:
+0.380 against 0.370.
 
 ## Flexible hull: `fk` on the modes and slamming of the sections (`hull_slam`)
 
