@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_curv_river_ini_linear",
+ "ctrl_set": {
+  "A 210": "13"
+ },
+ "description": "sflow_2d_curv_river_ini_linear semi-implicit (A 210 13): the river of trapezoidal section with inflow (B 60) and the outflow level (F 50 2, F 62); the dry bank cells of the outflow side wet after the wetting and drying sweep at the end of a step, with the wet cells of the outflow side at the level of the outflow (sflow_eta::depth_update). The eta solve to N 44 1e-14 for the device cases sflow_2d_si_curv_river_ini_linear_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "river"
+ ],
+ "covers": [
+  "sflow_eta::depth_update with the semi-implicit step: the outflow level before the sweep"
+ ],
+ "ctrl_add": [
+  "A 227 0.55",
+  "A 228 0.5",
+  "N 44 1.0e-14",
+  "N 46 5000"
+ ],
+ "architect": "Hans Bihs"
+}

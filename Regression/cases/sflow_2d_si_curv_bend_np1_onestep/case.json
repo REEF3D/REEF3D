@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_si_curv_bend_np1",
+ "description": "sflow_2d_si_curv_bend_np1 with the one-step BCG predictor (A 210 11).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "river"
+ ],
+ "covers": [
+  "sflow_momentum_SI::advection_bcg on a curvilinear grid with in- and outflow"
+ ],
+ "ctrl_set": {
+  "A 210": "11"
+ },
+ "architect": "Hans Bihs"
+}

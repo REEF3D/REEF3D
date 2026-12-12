@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_2d_rk2_waves_s5_nh",
+ "ctrl_add": [
+  "A 512 2",
+  "W 2 0.01",
+  "A 518 2",
+  "A 513 2",
+  "N 43 1.0e-12"
+ ],
+ "description": "nhflow_2d_rk2_waves_s5_nh with the implicit momentum diffusion (A 512 2, 0.01 m2/s), the resolved no-slip bed (A 518 2) and the neighbour values at the walls (A 513 2) (the systems solved to N 43 1e-12: with the default 1e-5 of the residual per cell the solution of the CPU differs from the exact one by 3e-6 in UH); the CPU run of the device cases `_a500_*`.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "nonhydrostatic",
+  "waves"
+ ],
+ "covers": [
+  "NHFLOW implicit momentum diffusion in 2D with the no-slip bed"
+ ],
+ "architect": "Hans Bihs"
+}

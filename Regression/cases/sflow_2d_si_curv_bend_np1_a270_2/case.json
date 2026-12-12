@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si_curv_bend_np1",
+ "ctrl_add": [
+  "A 270 2"
+ ],
+ "same_as": "sflow_2d_si_curv_bend_np1",
+ "same_as_rtol": 0.0001,
+ "same_as_atol": 1e-06,
+ "description": "sflow_2d_si_curv_bend_np1 on the reference device in single precision (A 270 2): the semi-implicit step on a curvilinear grid with in- and outflow (B 60) on the device: the open faces of bc_setup along their normals (the predictor of the level edge along the normal, the face gradient of the cell momentum from the level of the ghost cell), the ghost cells of the edges from the cells along them every step (the velocities of vel_bc, the level of sflow_eta::depth_update), the wetting and drying sweep after the step with the wet cells of the outflow side at the outflow level, within 1e-04 of the CPU run (atol 1e-06) (needs patch Metal GPU/SFLOW/0040).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): curvilinear grids (G 50), the semi-implicit step with in- and outflow (B 60)"
+ ],
+ "architect": "Hans Bihs"
+}
