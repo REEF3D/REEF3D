@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_channel_one_cell",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "same_as": "nhflow_3d_channel_one_cell",
+ "same_as_rtol": 0.0001,
+ "description": "nhflow_3d_channel_one_cell on the reference device in single precision (A 500 2), with wetting and drying (A 540 1): the gap one cell wide between dry land stays wet, within 0.0001 of the CPU run.",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): wetting and drying A 540 1 in single precision"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_irregular_rows",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_3d_irregular_rows",
+ "same_as_rtol": 1e-10,
+ "description": "nhflow_3d_irregular_rows on the reference device in double precision (A 500 3): the first-order irregular waves of the generation zone (B 92 31, 64 components) evaluated on the device from the components (cos and sin of the spatial phases rounded to float as the CPU keeps them, the times from the host each step) on 1 rank (the CPU case on 2: the gauges), within 1e-10 of the CPU run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "iowave",
+  "irregular",
+  "mpi",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): first-order irregular waves in the generation zone (nhk_wtarget)"
+ ],
+ "architect": "Hans Bihs",
+ "np": 1
+}

@@ -1,0 +1,21 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 40,
+ "files": [
+  "../sflow_2d_curv_bend_mpi2/curvgrid.dat"
+ ],
+ "description": "The grid of the river bend sflow_2d_curv_bend_mpi2 closed (no in- or outflow) as a dam break onto the dry bed (2 m of water in the straight reach, F 72), semi-implicit SSP-RK3 (A 210 13): the bore runs dry into the bend on the curvilinear grid at Froude numbers above 1 (the stage state of fast flow, A 236 1) and wets the bed. The eta solve to N 44 1e-14, so that the device cases sflow_2d_si_curv_bend_dambreak_a270_* agree with it to round-off.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_momentum_SI curvilinear: dry-bed bore, fast_discharge and fast_depth on a curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

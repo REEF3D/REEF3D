@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si_curv_lake_island",
+ "steps": 30,
+ "ctrl_add": [
+  "F 72 2.0 10.0 2.0 10.0 1.3",
+  "N 44 1.0e-14",
+  "N 46 5000"
+ ],
+ "description": "sflow_2d_si_curv_lake_island (A 210 13) with a hump of 0.3 m in a corner (F 72): the wave runs over the curvilinear grid and up the island. The eta solve to N 44 1e-14 for the device cases sflow_2d_si_curv_lake_hump_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_momentum_SI curvilinear: a wave over a lake with an island"
+ ],
+ "architect": "Hans Bihs"
+}

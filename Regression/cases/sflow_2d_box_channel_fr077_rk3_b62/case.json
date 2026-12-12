@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_box_channel_fr077",
+ "ctrl_set": {
+  "A 210": "3"
+ },
+ "ctrl_add": [
+  "B 62 1"
+ ],
+ "description": "sflow_2d_box_channel_fr077 with SSP-RK3 (A 210 3) and the inflow by conveyance (B 62 1); the CPU run of the device cases sflow_2d_box_channel_fr077_rk3_b62_a270_*",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "inflow",
+  "outflow"
+ ],
+ "covers": [
+  "ioflow_f::inflow2D with B 62 1, SSP-RK3"
+ ],
+ "architect": "Hans Bihs"
+}

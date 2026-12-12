@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_breakwater_a541_mpi2",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_3d_breakwater_a541_mpi2",
+ "same_as_rtol": 1e-10,
+ "description": "nhflow_3d_breakwater_a541_mpi2 on the reference device in double precision (A 500 3), the breakwater of dry cells in 3D (walls in x and y, the tip), on 1 rank: the dry walls of A 541 on the device (the cliff columns in nhk_wd6, dp/dn = 0 in nhk_pmat and in the pressure gradients of nhk_mom and nhk_pvel, the normal velocity mirrored in nhk_prhs; nhflow_drywall.h), within 1e-10 of the CPU run.",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "waves",
+  "wetdry",
+  "nonhydrostatic",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): dry walls of the projection A 541"
+ ],
+ "architect": "Hans Bihs",
+ "np": 1
+}

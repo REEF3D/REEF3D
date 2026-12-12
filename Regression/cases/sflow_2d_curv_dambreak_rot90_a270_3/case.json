@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_curv_dambreak_rot90",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_curv_dambreak_rot90",
+ "same_as_rtol": 1e-10,
+ "same_as_atol": 1e-12,
+ "description": "sflow_2d_curv_dambreak_rot90 on the reference device in double (A 270 3): the dam break on the turned Cartesian grid on a curvilinear grid on the device (the faces in the frame of their normals, the divergence and the bed slope with the face vectors and the areas, the walls along their normals, the Froude limit on the magnitude), within 1e-10 of the CPU run (atol 1e-12) (needs patch Metal GPU/SFLOW/0038).",
+ "tags": [
+  "2d",
+  "sflow",
+  "curvilinear",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): curvilinear grids (G 50), the explicit hydrostatic step"
+ ],
+ "architect": "Hans Bihs"
+}

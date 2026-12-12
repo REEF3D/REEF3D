@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_wetdry_island",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_3d_wetdry_island",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_3d_wetdry_island on the reference device in double precision (A 500 3), with wetting and drying (A 540 1): nhk_wd1 .. nhk_wd6 (nhflow_fsf_f::wetdry) and the face states of wetdry_fluxes on the device, within 1e-9 of the CPU run (the iterative solve of the projection from right-hand sides that differ by round-off: U 6e-10 of 1.5 m/s, P 2.5e-8 of 97 Pa; the gauges to the 1e-10 m of the file).",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "wetdry",
+  "nonhydrostatic",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): wetting and drying A 540 1 (flags, isolated wet cells, dry columns, the fluxes of the faces at dry columns, deep flags)"
+ ],
+ "architect": "Hans Bihs"
+}

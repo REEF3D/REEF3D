@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_curv_lake_island",
+ "ctrl_add": [
+  "A 270 2"
+ ],
+ "same_as": "sflow_2d_curv_lake_island",
+ "same_as_rtol": 1e-05,
+ "same_as_atol": 1e-09,
+ "description": "sflow_2d_curv_lake_island on the reference device in single precision (A 270 2): the lake with an island (wetting and drying) on a curvilinear grid on the device (the faces in the frame of their normals, the divergence and the bed slope with the face vectors and the areas, the walls along their normals, the Froude limit on the magnitude), within 1e-05 of the CPU run (atol 1e-09) (needs patch Metal GPU/SFLOW/0038).",
+ "tags": [
+  "2d",
+  "sflow",
+  "curvilinear",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): curvilinear grids (G 50), the explicit hydrostatic step"
+ ],
+ "architect": "Hans Bihs"
+}
