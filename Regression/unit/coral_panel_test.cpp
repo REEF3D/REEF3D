@@ -1736,6 +1736,29 @@ static void test_rankine_fade()
     }
 }
 
+// transverse sections cut from a mesh (for Ikeda's roll damping): a box exactly, the Wigley hull against its formula
+static void test_sections()
+{
+    std::cout<<"sections of a mesh"<<std::endl;
+    const panel_mesh bx = panel_mesh::box(4.0, 1.2, 0.5, 8, 4, 3);
+    double eb = 0.0;
+    for(const auto &q : bx.sections(0, 5))
+        eb = std::max(eb, std::max(std::fabs(q[1] - 1.2), std::max(std::fabs(q[2] - 0.5), std::fabs(q[3] - 0.6))));
+    const double L = 3.0, B = 0.3, T = 0.1875;
+    const panel_mesh wg = panel_mesh::wigley(L, B, T, 60, 12);
+    const auto sc = wg.sections(0, 20);
+    double ew = 0.0, vol = 0.0;
+    for(const auto &q : sc)
+    {
+        const double xi = 2.0*q[0]/L, A = 2.0/3.0*B*T*(1.0 - xi*xi);
+        ew = std::max(ew, std::max(std::fabs(q[3] - A)/(B*T), std::max(std::fabs(q[1] - B*(1.0 - xi*xi))/B, std::fabs(q[2] - T)/T)));
+        vol += q[3]*L/20.0;
+    }
+    const double V = wg.hydrostatics(0).volume;
+    check(eb < 1.0e-12 && sc.size() == 20 && ew < 0.01 && std::fabs(vol/V - 1.0) < 0.01,
+          fmt("box: breadth, draught, area exact (%.0e); Wigley 60 x 12, 20 stations: within %.2f %% of B T, the sum of the areas %.2f %% from the volume", eb, 100.0*ew, 100.0*(vol/V - 1.0)));
+}
+
 int main()
 {
     test_special();
@@ -1769,6 +1792,7 @@ int main()
     test_rankine_iterative();
     test_solver_iterative();
     test_rankine_fade();
+    test_sections();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

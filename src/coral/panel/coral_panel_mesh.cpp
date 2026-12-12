@@ -427,6 +427,56 @@ panel_mesh panel_mesh::below_water(double rise, double pitch) const
     return m;
 }
 
+std::vector<std::array<double,4>> panel_mesh::sections(int body, int n) const
+{
+    // the cut of each triangle by the plane x = xs is a segment along t = n x e_x; the area is the sum of y dz along
+    // the cuts (closed by the centre plane, where y = 0, and the waterplane, where dz = 0)
+    double x0 = 1.0e300, x1 = -1.0e300, ymin = 0.0, ymax = 0.0;
+    for(const panel &q : p)
+    {
+        if(q.body != body || q.lid) continue;
+        for(int i=0; i<q.nv; ++i)
+        {
+            x0 = std::min(x0, q.v[i](0)); x1 = std::max(x1, q.v[i](0));
+            ymin = std::min(ymin, q.v[i](1)); ymax = std::max(ymax, q.v[i](1));
+        }
+    }
+    const bool half = ymin > -1.0e-6*(ymax - ymin) || ymax < 1.0e-6*(ymax - ymin);
+    std::vector<std::array<double,4>> out;
+    for(int k=0; k<n; ++k)
+    {
+        const double xs = x0 + (k + 0.5)*(x1 - x0)/n;
+        double A = 0.0, yb = 0.0, zb = 0.0;
+        for(const panel &q : p)
+        {
+            if(q.body != body || q.lid) continue;
+            for(int i=1; i+1<q.nv; ++i)
+            {
+                const Vec3 tri[3] = {q.v[0], q.v[i], q.v[i+1]};
+                Vec3 c[2];
+                int nc = 0;
+                for(int e=0; e<3 && nc<2; ++e)
+                {
+                    const Vec3 &a = tri[e], &b = tri[(e+1)%3];
+                    if((a(0) >= xs) != (b(0) >= xs))               // a vertex in the plane counts to the side x > xs
+                        c[nc++] = a + (xs - a(0))/(b(0) - a(0))*(b - a);
+                }
+                if(nc < 2) continue;
+                const Vec3 t = q.n.cross(Vec3::UnitX());
+                if((c[1] - c[0]).dot(t) < 0.0) std::swap(c[0], c[1]);
+                A += 0.5*(c[0](1) + c[1](1))*(c[1](2) - c[0](2));
+                for(const Vec3 &v : c)
+                {
+                    yb = std::max(yb, std::fabs(v(1)));
+                    zb = std::min(zb, v(2));
+                }
+            }
+        }
+        out.push_back({xs, 2.0*yb, -zb, std::fabs(A)*(half ? 2.0 : 1.0)});
+    }
+    return out;
+}
+
 panel_hydrostatics panel_mesh::hydrostatics(int body) const
 {
     // the wetted surface closed by the waterplane z = 0: int over the waterplane of f(x, y) = -int_S f n_z dS, volume

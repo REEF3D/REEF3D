@@ -51,6 +51,8 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_fluid_load.h"
 #include"coral/hydro/coral_body_drag.h"
+#include"coral/hydro/coral_roll_damping.h"
+#include"coral/hydro/coral_fk_load.h"
 #include"coral/hydro/coral_sampled_kinematics.h"
 #include"coral/hydro/coral_member_fluid_load.h"
 #include"coral/mooring/coral_mooring.h"
@@ -184,7 +186,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
 {
     std::vector<item> items;
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
-    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "linear6", "force", "drag",
+    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "linear6", "force", "drag", "roll_damping", "fk",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
         "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "slam", "resistance", "seakeeping"};
     for(const auto &l : lines)
@@ -1847,6 +1849,145 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(e.norm() <= 0.0) it.fail("axis must not be zero");
                 m.add_load(std::make_unique<body_drag>(m, b, P, e, 0.5*r*it.need("Cd")*it.need("area"), it.word(1)));
             }
+        }
+        else if(k=="roll_damping")
+        {
+            // viscous roll damping of a ship (coral_roll_damping.h): linear and quadratic coefficients, or Ikeda's method
+            const int b = body_of(it, it.word("body"));
+            if(b < 0) it.fail("the ground has no roll damping");
+            double B1 = it.get("linear", 0.0), B2 = it.get("quadratic", 0.0);
+            if(it.has("ikeda"))
+            {
+                if(it.has("linear") || it.has("quadratic")) it.fail("roll_damping: ikeda, or linear and quadratic");
+                const double gr = std::fabs(m.gravity(2)), r = it.get("rho", rho);
+                ikeda_hull h;
+                double vol = 0.0, amax = 0.0, xa = 1.0e300, xb = -1.0e300;
+                auto add = [&](double x, double B, double d, double A)
+                {
+                    ikeda_section q;
+                    q.x = x; q.B = B; q.d = d; q.sigma = B*d > 0.0 ? std::min(1.0, A/(B*d)) : 1.0;
+                    h.sec.push_back(q);
+                    h.B = std::max(h.B, B); h.d = std::max(h.d, d);
+                    if(A > amax) {amax = A; h.Cm = q.sigma;}
+                };
+                if(it.has("mesh"))
+                {
+                    panel_mesh pm;
+                    try {pm.append(panel_mesh::read(path(it.word("mesh"))), 0, it.get("scale", 1.0));}
+                    catch(const std::exception &e) {it.fail(e.what());}
+                    const int n = (int)it.get("stations", 40);
+                    if(n < 3) it.fail("stations: at least 3");
+                    const auto sc = pm.sections(0, n);
+                    const double dx = sc[1][0] - sc[0][0];
+                    xa = sc.front()[0] - 0.5*dx; xb = sc.back()[0] + 0.5*dx;
+                    add(xa, 0.0, 0.0, 0.0);
+                    for(const auto &q : sc) {add(q[0], q[1], q[2], q[3]); vol += q[3]*dx;}
+                    add(xb, 0.0, 0.0, 0.0);
+                }
+                for(int i=it.find("section"); i>=0; i=it.find("section", i+1))
+                {
+                    if(it.has("mesh")) it.fail("roll_damping: mesh, or section entries");
+                    add(it.num(i+1), it.num(i+2), it.num(i+3), it.num(i+2)*it.num(i+3)*it.num(i+4));
+                    if(it.num(i+2) <= 0.0 || it.num(i+3) <= 0.0 || it.num(i+4) <= 0.0) it.fail("section <x> <breadth> <draught> <sigma>: positive");
+                }
+                if(!it.has("mesh"))
+                {
+                    std::sort(h.sec.begin(), h.sec.end(), [](const ikeda_section &p, const ikeda_section &q) {return p.x < q.x;});
+                    for(size_t i=0; i+1<h.sec.size(); ++i)
+                        vol += 0.5*(h.sec[i].sigma*h.sec[i].B*h.sec[i].d + h.sec[i+1].sigma*h.sec[i+1].B*h.sec[i+1].d)*(h.sec[i+1].x - h.sec[i].x);
+                    if(h.sec.size() > 1) {xa = h.sec.front().x; xb = h.sec.back().x;}
+                }
+                const bool simple = it.has("simple");
+                if(h.sec.size() < 2 && !simple) it.fail("roll_damping ikeda: mesh <file>, or two or more section entries, or simple");
+                h.L = it.has("length") ? it.need("length") : xb - xa;
+                h.B = it.get("beam", h.B); h.d = it.get("draft", h.d);
+                if(!(h.L > 0.0 && h.B > 0.0 && h.d > 0.0)) it.fail("roll_damping ikeda: length, beam and draft (or the sections that give them)");
+                h.Cb = it.has("cb") ? it.need("cb") : vol/(h.L*h.B*h.d);
+                h.Cm = it.get("cm", h.Cm);
+                if(!(h.Cb > 0.0 && h.Cm > 0.0)) it.fail("roll_damping ikeda: cb and cm (or the sections that give them)");
+                h.OG = it.get("og", -m.body(b).x(2));                  // the centre of gravity below the still water level z = 0
+                h.nu = it.get("nu", h.nu);
+                const int ik = it.find("bilge_keel");
+                if(ik >= 0)
+                {
+                    h.bk_b = it.num(ik+1); h.bk_x0 = std::min(it.num(ik+2), it.num(ik+3)); h.bk_x1 = std::max(it.num(ik+2), it.num(ik+3));
+                    if(h.bk_b <= 0.0 || h.bk_x1 <= h.bk_x0) it.fail("bilge_keel <breadth> <x0> <x1>");
+                }
+                const double U = it.get("speed", 0.0), w = 2.0*M_PI/it.need("period"), phi = it.need("amplitude")*M_PI/180.0;
+                if(!(w > 0.0 && phi > 0.0)) it.fail("roll_damping ikeda: period and amplitude [deg] positive");
+                ikeda_components c, ch;
+                try
+                {
+                    if(simple)
+                    {
+                        if(U != 0.0) it.fail("roll_damping ikeda simple: zero speed only");
+                        bool in = true;
+                        c = ikeda_simple(h.L, h.B, h.d, h.Cb, h.Cm, h.OG, h.bk_b, h.bk_x1 - h.bk_x0, h.nu, r, gr, phi, w, &in);
+                        ch = ikeda_simple(h.L, h.B, h.d, h.Cb, h.Cm, h.OG, h.bk_b, h.bk_x1 - h.bk_x0, h.nu, r, gr, 0.5*phi, w);
+                        if(!in) std::cout<<"roll_damping "<<it.word(1)<<": warning: the hull is outside the limits of the simple formula"<<std::endl;
+                        B2 = (c.total() - ch.total())/(8.0/(3.0*M_PI)*w*0.5*phi);
+                        B1 = c.total() - 8.0/(3.0*M_PI)*w*phi*B2;
+                    }
+                    else
+                    {
+                        c = ikeda_damping(h, r, phi, w, U);
+                        ikeda_fit(h, r, phi, w, U, B1, B2);
+                    }
+                }
+                catch(const std::exception &e) {it.fail(e.what());}
+                char line[512];
+                std::snprintf(line, sizeof(line), "roll_damping %s (Ikeda%s): L %.4g B %.4g d %.4g Cb %.3f Cm %.3f OG %.4g, B44 at %.3g deg, %.4g rad/s, %.4g m/s: "
+                              "friction %.4g eddy %.4g lift %.4g bilge keels %.4g + %.4g, total %.4g N m s; B1 %.4g N m s, B2 %.4g N m s^2",
+                              it.word(1).c_str(), simple ? ", simple formula" : "", h.L, h.B, h.d, h.Cb, h.Cm, h.OG, phi*180.0/M_PI, w, U,
+                              c.friction, c.eddy, c.lift, c.bk_normal, c.bk_hull, c.total(), B1, B2);
+                std::cout<<line<<std::endl;
+            }
+            else if(!it.has("linear") && !it.has("quadratic")) it.fail("roll_damping: linear <B1> and quadratic <B2>, or ikeda");
+            m.add_load(std::make_unique<roll_damping>(m, b, B1, B2, it.word(1)));
+        }
+        else if(k=="fk")
+        {
+            // body-nonlinear Froude-Krylov and hydrostatic loads on the instantaneous wetted surface (coral_fk_load.h)
+            const int b = body_of(it, it.word("body"));
+            if(b < 0) it.fail("the ground has no fk load");
+            const std::string file = it.word("mesh");
+            const double sc = it.get("scale", 1.0);
+            const Vec3 at = it.vec("at", Vec3::Zero());
+            std::vector<std::array<Vec3,3>> tri;
+            try
+            {
+                const std::string ext = file.size() > 4 ? file.substr(file.size() - 4) : "";
+                if(ext == ".stl" || ext == ".STL")
+                    tri = panel_mesh::stl_triangles(path(file));             // all of the hull, not only below z = 0
+                else
+                {
+                    const panel_mesh pm = panel_mesh::read(path(file));
+                    for(const panel &q : pm.p)
+                    {
+                        if(q.lid) continue;
+                        for(int i=1; i+1<q.nv; ++i)
+                        {
+                            std::array<Vec3,3> a = {q.v[0], q.v[i], q.v[i+1]};
+                            if((a[1] - a[0]).cross(a[2] - a[0]).dot(q.n) < 0.0) std::swap(a[1], a[2]);
+                            tri.push_back(a);
+                        }
+                    }
+                }
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
+            if(tri.empty()) it.fail("fk: no triangles in the mesh");
+            for(auto &a : tri)
+                for(Vec3 &v : a) v = sc*v + at;
+            fk_settings fs;
+            fs.rho = it.get("rho", rho); fs.g = std::fabs(m.gravity(2));
+            fs.depth = it.get("depth", waves ? waves->depth() : -1.0);
+            fs.speed = it.get("speed", 0.0);
+            fs.wheeler = !it.has("no_stretching");
+            fs.hydrostatic = !it.has("no_hydrostatics");
+            fs.dynamic = !it.has("no_waves");
+            fs.linear_fk = it.has("linear_fk");
+            if(fs.linear_fk && !kin) it.fail("fk linear_fk: no waves");
+            m.add_load(std::make_unique<fk_load>(m, b, tri, kin, fs, it.word(1)));
         }
         else if(k=="mooring")
         {

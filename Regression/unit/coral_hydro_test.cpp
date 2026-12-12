@@ -28,6 +28,8 @@
 #include"coral/structure/coral_spring.h"
 #include"coral/hydro/coral_morison.h"
 #include"coral/hydro/coral_body_drag.h"
+#include"coral/hydro/coral_roll_damping.h"
+#include"coral/hydro/coral_fk_load.h"
 #include"coral/io/coral_input.h"
 #include"coral/structure/coral_linear6.h"
 #include"coral/core/coral_constraint.h"
@@ -1236,6 +1238,345 @@ static void test_recent_source()
           + fmt("float end the elevation lag seconds ago (%.0e m)", ez));
 }
 
+
+// Ikeda's roll damping: the eddy coefficient of the 2-D models of Ikeda, Himeno, Tanaka (1977, Table 1 and Fig. 22), the
+// lift slope of their 1978 Table 1, the simple formula against its published value, the scaling of the components, the
+// fit B1, B2, the load in a roll decay and the keyword
+static void test_roll_damping()
+{
+    std::cout<<"roll damping (Ikeda)"<<std::endl;
+    // C_R: B, d, sigma, bilge radius (negative: from the formula), measured (read off Fig. 22; 0: not measured there)
+    // and the value of an independent evaluation of the 1977 formulas
+    struct {const char *n; double B, d, sg, R, meas, ref;} cs[] = {
+        {"A", 0.28, 0.112, 1.0, 0.0, 0.0, 7.111}, {"B", 0.28, 0.112, 0.997, 0.01, 0.0, 2.777}, {"C", 0.28, 0.112, 0.995, 0.02, 0.0, 0.941},
+        {"D", 0.28, 0.112, 0.988, 0.03, 0.0, 0.631}, {"G", 0.185, 0.192, 0.799, -1.0, 0.07, 0.077}, {"H", 0.398, 0.193, 0.893, -1.0, 0.02, 0.017},
+        {"I", 0.237, 0.096, 0.977, -1.0, 0.39, 0.423}, {"J", 0.343, 0.192, 0.593, -1.0, 0.10, 0.141}, {"K", 0.193, 0.125, 0.541, -1.0, 0.30, 0.308},
+        {"L", 0.151, 0.144, 0.430, -1.0, 1.0, 1.106}};
+    double er = 0.0, em = 0.0;
+    for(const auto &q : cs)
+    {
+        ikeda_section e;
+        e.B = q.B; e.d = q.d; e.sigma = q.sg; e.R = q.R;
+        const double cr = ikeda_eddy_cr(e, 0.0);
+        er = std::max(er, std::fabs(cr/q.ref - 1.0));
+        if(q.meas > 0.0) em = std::max(em, std::fabs(cr - q.meas));
+    }
+    check(er < 0.02 && em < 0.12, fmt("eddy C_R of ten 2-D models (1977): within %.1e of the reference evaluation, within %.2f of the six measured (0.02 - 1.0)", er, em));
+    // the bilge radius: a sharper bilge sheds more
+    {
+        ikeda_section e;
+        e.B = 0.28; e.d = 0.112; e.sigma = 0.995;
+        double o[7], c0, c1;
+        e.R = 0.02; c0 = ikeda_eddy_cr(e, 0.0, o);
+        e.R = -1.0; c1 = ikeda_eddy_cr(e, 0.0, o);
+        check(std::fabs(o[6]*e.d - 2.0*e.d*std::sqrt(1.25*0.005/(4.0 - M_PI))) < 1.0e-12 && std::fabs(c0 - c1) < 0.05*c0,
+              fmt("bilge radius from H0 and sigma: %.4f m for the 2 cm model, C_R %.3f against %.3f", o[6]*e.d, c1, c0));
+    }
+    // lift slope k_N l_0/d, printed table of 1978 (the two Series 60 rows with rounded dimensions: 2 %)
+    struct {double L, B, d, Cm, ref;} ls[] = {{2.0, 0.364, 0.119, 0.995, 0.175}, {2.0, 0.333, 0.121, 0.990, 0.171}, {1.75, 0.254, 0.095, 0.970, 0.119},
+        {1.8, 0.237, 0.096, 0.977, 0.148}, {1.8, 0.257, 0.103, 0.986, 0.156}, {1.8, 0.277, 0.111, 0.994, 0.172}, {2.0, 0.319, 0.130, 0.991, 0.178}};
+    double el = 0.0;
+    for(const auto &q : ls) el = std::max(el, std::fabs(0.3*ikeda_lift_slope(q.L, q.B, q.d, q.Cm)/q.ref - 1.0));
+    check(el < 0.021, fmt("lift slope of seven models (1978, Table 1): within %.1f %%", 100.0*el));
+    // the simple formula: L/B 6, B/d 4, Cb 0.65, Cm 0.98, 10 deg, bilge keels 0.025 B x 0.2 L, OG/d -0.2, w^ 0.6
+    const double L = 300.0, B = 50.0, d = 12.5, Cb = 0.65, wh = 0.6, w = wh/std::sqrt(0.5*B/9.81), nd = 1025.0*L*B*d*Cb*B*B/std::sqrt(0.5*B/9.81);
+    bool in = false;
+    const ikeda_components c = ikeda_simple(L, B, d, Cb, 0.98, -0.2*d, 0.025*B, 0.2*L, 1.14e-6, 1025.0, 9.81, 10.0*M_PI/180.0, w, &in);
+    check(std::fabs((c.total() + c.wave)/nd/0.010156148773301035 - 1.0) < 1.0e-9 && in && std::fabs(c.wave/nd - 3.49354e-3) < 1.0e-8
+          && std::fabs(c.eddy/nd - 9.95030e-4) < 1.0e-9 && std::fabs(c.bk_normal/nd - 5.65270e-3) < 1.0e-8,
+          fmt("simple formula (Kawahara 2009): B44^ %.9f against the published 0.010156149 (wave %.3e, eddy %.3e, bilge keels %.3e)",
+              (c.total() + c.wave)/nd, c.wave/nd, c.eddy/nd, c.bk_normal/nd));
+    bool out = true;
+    ikeda_simple(L, B, d, 0.9, 0.98, 0.0, 0.0, 0.0, 1.14e-6, 1025.0, 9.81, 0.1, w, &out);
+    check(!out, "simple formula: Cb 0.9 is reported outside its limits");
+    // the sections' sum on a hull of that form (parabolic waterline, sections of sigma 0.98 amidships falling to the
+    // ends) against the simple formula: the same order (the regression is of real hull forms)
+    ikeda_hull h;
+    h.L = L; h.B = B; h.d = d; h.Cm = 0.98; h.OG = -0.2*d; h.bk_b = 0.025*B; h.bk_x0 = -0.1*L; h.bk_x1 = 0.1*L;
+    double vol = 0.0;
+    for(int i=0; i<=40; ++i)
+    {
+        ikeda_section q;
+        const double xi = -1.0 + 0.05*i, sh = 1.0 - std::pow(std::fabs(xi), 4.0);
+        q.x = 0.5*L*xi; q.B = std::max(1.0e-9, B*sh); q.d = d; q.sigma = 0.55 + 0.43*sh;
+        h.sec.push_back(q);
+        if(i) vol += 0.5*(q.sigma*q.B*q.d + h.sec[i-1].sigma*h.sec[i-1].B*h.sec[i-1].d)*0.025*L;
+    }
+    h.Cb = vol/(L*B*d);
+    const ikeda_components f = ikeda_damping(h, 1025.0, 10.0*M_PI/180.0, w, 0.0);
+    const ikeda_components s = ikeda_simple(L, B, d, h.Cb, 0.98, h.OG, h.bk_b, 0.2*L, 1.14e-6, 1025.0, 9.81, 10.0*M_PI/180.0, w);
+    {
+        char t[320];
+        std::snprintf(t, sizeof(t), "sections' sum against the simple formula (Cb %.3f): friction %.2e / %.2e, eddy %.2e / %.2e, bilge keels %.2e / %.2e (B44^)",
+                      h.Cb, f.friction/nd, s.friction/nd, f.eddy/nd, s.eddy/nd, (f.bk_normal + f.bk_hull)/nd, s.bk_normal/nd);
+        check(std::fabs(f.friction/s.friction - 1.0) < 0.03 && std::fabs(f.eddy/s.eddy - 1.0) < 0.25
+              && std::fabs((f.bk_normal + f.bk_hull)/s.bk_normal - 1.0) < 0.25, t);
+    }
+    // scaling: eddy linear in amplitude and frequency, friction independent of the amplitude, the speed: lift linear,
+    // eddy falling with (0.04 K)^2/(1 + (0.04 K)^2), friction rising with 1 + 4.1 U/(w L)
+    const ikeda_components f2 = ikeda_damping(h, 1025.0, 5.0*M_PI/180.0, w, 0.0), fu = ikeda_damping(h, 1025.0, 10.0*M_PI/180.0, w, 8.0),
+                           fv = ikeda_damping(h, 1025.0, 10.0*M_PI/180.0, w, 16.0);
+    const double K = 0.04*w*L/8.0;
+    check(std::fabs(f.eddy/f2.eddy - 2.0) < 1.0e-12 && std::fabs(f.friction/f2.friction - 1.0) < 1.0e-12 && f.lift == 0.0
+          && std::fabs(fv.lift/fu.lift - 2.0) < 1.0e-12 && std::fabs(fu.eddy/f.eddy - K*K/(1.0 + K*K)) < 1.0e-12
+          && std::fabs(fu.friction/f.friction - (1.0 + 4.1*8.0/(w*L))) < 1.0e-12 && fu.bk_normal == f.bk_normal,
+          fmt("scaling with amplitude and speed: eddy x %.3f at half the amplitude, x %.3f at 8 m/s; lift %.3e N m s at 8 m/s", f2.eddy/f.eddy, fu.eddy/f.eddy, fu.lift));
+    // the fit: B_e = B1 + 8/(3 pi) w phi B2 gives back the total at the amplitude and at half of it, and without
+    // bilge keels (no hull-pressure part) at any amplitude
+    double B1, B2;
+    ikeda_fit(h, 1025.0, 10.0*M_PI/180.0, w, 8.0, B1, B2);
+    const double e1 = std::fabs((B1 + 8.0/(3.0*M_PI)*w*10.0*M_PI/180.0*B2)/fu.total() - 1.0);
+    const double e3 = std::fabs((B1 + 8.0/(3.0*M_PI)*w*3.0*M_PI/180.0*B2)/ikeda_damping(h, 1025.0, 3.0*M_PI/180.0, w, 8.0).total() - 1.0);
+    ikeda_hull hn = h;
+    hn.bk_b = 0.0;
+    double C1, C2;
+    ikeda_fit(hn, 1025.0, 10.0*M_PI/180.0, w, 8.0, C1, C2);
+    const double e4 = std::fabs((C1 + 8.0/(3.0*M_PI)*w*3.0*M_PI/180.0*C2)/ikeda_damping(hn, 1025.0, 3.0*M_PI/180.0, w, 8.0).total() - 1.0);
+    check(e1 < 1.0e-12 && e4 < 1.0e-10 && e3 < 0.1 && B1 > 0.0 && B2 > 0.0,
+          fmt("B1, B2 fitted at 10 deg: the total at 10 deg to %.0e; at 3 deg within %.1e without bilge keels and %.1f %% with them", e1, e4, 100.0*e3));
+
+    // the load: roll decay I p' + B1 p + B2 |p| p + k phi = 0 against RK4
+    {
+        const double I = 40.0, k = 600.0, b1 = 3.0, b2 = 25.0, p0 = 0.3;
+        model m;
+        rigid_body b;
+        b.mass = 100.0;
+        b.inertia = Vec3(I, 50, 50).asDiagonal();
+        m.add_body(b);
+        m.gravity = Vec3::Zero();
+        m.add_constraint(std::make_unique<joint>(m, joint_type::revolute, -1, 0, Vec3::Zero(), Vec3::UnitX()));
+        Mat6 Kk = Mat6::Zero();
+        Kk(3,3) = k;
+        m.add_load(std::make_unique<linear6>(m, 0, Vec3::Zero(), Kk, Mat6::Zero()));
+        m.add_load(std::make_unique<roll_damping>(m, 0, b1, b2, "rd"));
+        m.bodies[0].w(0) = p0;
+        timeint ti;
+        ti.initialize(m, 0.0);
+        auto rhs = [&](double a, double p) {return (-k*a - (b1 + b2*std::fabs(p))*p)/I;};
+        double ar = 0.0, pr = p0, err = 0.0;
+        const double hs = 0.005, hr = hs/100.0;
+        for(int i=0; i<int(6.0/hs); ++i)
+        {
+            ti.step(m, i*hs, hs);
+            for(int j=0; j<100; ++j)
+            {
+                const double k1a = pr, k1p = rhs(ar, pr);
+                const double k2a = pr + 0.5*hr*k1p, k2p = rhs(ar + 0.5*hr*k1a, pr + 0.5*hr*k1p);
+                const double k3a = pr + 0.5*hr*k2p, k3p = rhs(ar + 0.5*hr*k2a, pr + 0.5*hr*k2p);
+                const double k4a = pr + hr*k3p, k4p = rhs(ar + hr*k3a, pr + hr*k3p);
+                ar += hr*(k1a + 2*k2a + 2*k3a + k4a)/6.0;
+                pr += hr*(k1p + 2*k2p + 2*k3p + k4p)/6.0;
+            }
+            err = std::max(err, std::fabs(m.bodies[0].w(0) - pr));
+        }
+        check(err < 2.0e-3*p0, fmt("roll decay against I p' + B1 p + B2 |p| p + k phi = 0: max error %.1e rad/s (start %.1f rad/s, %.3f at the end)", err, p0, pr));
+    }
+    // the keyword: coefficients, Ikeda from sections, the simple formula, and the refusals
+    {
+        coral_case c1;
+        c1.read_string("rho 1025\ntime dt 0.01 end 1\nbody s mass 1 inertia 1 1 1 cog 0 0 2.5\n"
+                       "roll_damping a body s linear 3 quadratic 25\n"
+                       "roll_damping b body s ikeda simple length 300 beam 50 draft 12.5 cb 0.65 cm 0.98 bilge_keel 1.25 -30 30 period 16.7216 amplitude 10\n"
+                       "roll_damping c body s ikeda section -150 1e-9 12.5 0.55 section -75 46.875 12.5 0.953 section 0 50 12.5 0.98 section 75 46.875 12.5 0.953 "
+                       "section 150 1e-9 12.5 0.55 speed 8 period 10 amplitude 5\n", ".");
+        const roll_damping *ra = nullptr, *rb = nullptr, *rc = nullptr;
+        for(const auto &l : c1.m.load_list)
+        {
+            if(l->name()=="a") ra = dynamic_cast<const roll_damping*>(l.get());
+            if(l->name()=="b") rb = dynamic_cast<const roll_damping*>(l.get());
+            if(l->name()=="c") rc = dynamic_cast<const roll_damping*>(l.get());
+        }
+        const double wk = 2.0*M_PI/16.7216, ph = 10.0*M_PI/180.0;
+        const ikeda_components sk = ikeda_simple(300, 50, 12.5, 0.65, 0.98, -2.5, 1.25, 60, 1.14e-6, 1025, 9.81, ph, wk);
+        const bool ok = ra && rb && rc && ra->B1() == 3.0 && ra->B2() == 25.0
+                     && std::fabs((rb->B1() + 8.0/(3.0*M_PI)*wk*ph*rb->B2())/sk.total() - 1.0) < 1.0e-12 && rc->B1() > 0.0 && rc->B2() > 0.0;
+        check(ok, fmt("keyword roll_damping: coefficients; ikeda simple (og from the cog: -2.5 m) total %.4e N m s; ikeda with sections B1 %.3e, B2 %.3e",
+                      sk.total(), rc ? rc->B1() : 0.0, rc ? rc->B2() : 0.0));
+        int nref = 0;
+        for(const char *bad : {"roll_damping a body s\n", "roll_damping a body s ikeda period 5 amplitude 5\n", "roll_damping a body s ikeda simple length 300 beam 50 draft 12.5 cb 0.65 cm 0.98 amplitude 5\n",
+                               "roll_damping a body s ikeda simple length 300 beam 50 draft 12.5 cb 0.65 cm 0.98 speed 3 period 6 amplitude 5\n", "roll_damping a body s linear 1 ikeda simple period 5 amplitude 5\n"})
+        {
+            coral_case cb;
+            try {cb.read_string(std::string("rho 1025\ntime dt 0.01 end 1\nbody s mass 1 inertia 1 1 1 cog 0 0 0\n") + bad, ".");}
+            catch(const std::exception&) {++nref;}
+        }
+        check(nref == 5, fmt("keyword roll_damping: %.0f of 5 incomplete or contradictory entries refused", double(nref)));
+    }
+}
+
+
+// a closed box (x in +-L/2, y in +-B/2, z from z0 to z1) as triangles with the normals outward, n cells per edge
+static std::vector<std::array<Vec3,3>> box_triangles(double L, double B, double z0, double z1, int n)
+{
+    std::vector<std::array<Vec3,3>> t;
+    auto face = [&](const Vec3 &o, const Vec3 &a, const Vec3 &b)        // a x b outward
+    {
+        for(int i=0; i<n; ++i)
+            for(int j=0; j<n; ++j)
+            {
+                const Vec3 p0 = o + a*(double(i)/n) + b*(double(j)/n), p1 = p0 + a/n, p2 = p1 + b/n, p3 = p0 + b/n;
+                t.push_back({p0, p1, p2});
+                t.push_back({p0, p2, p3});
+            }
+    };
+    const Vec3 c(-0.5*L, -0.5*B, z0), ex(L, 0, 0), ey(0, B, 0), ez(0, 0, z1 - z0);
+    face(c, ey, ex);                 // bottom, -z
+    face(c + ez, ex, ey);            // top, +z
+    face(c, ex, ez);                 // y = -B/2, -y
+    face(c + ey, ez, ex);            // y = +B/2, +y
+    face(c, ez, ey);                 // x = -L/2, -x
+    face(c + ex, ey, ez);            // x = +L/2, +x
+    return t;
+}
+
+// body-nonlinear Froude-Krylov and hydrostatics: a box against the wall-sided formulas, the linear Froude-Krylov force
+// against the integral of the Airy pressure, the nonlinear force tending to it, free heave and roll, the keyword
+static void test_fk_load()
+{
+    std::cout<<"body-nonlinear Froude-Krylov and hydrostatics"<<std::endl;
+    const double L = 4.0, B = 2.0, T = 1.0, g = 9.81;
+    fk_settings fs;
+    fs.rho = rho; fs.g = g;
+    auto make = [&](model &m, const std::vector<std::array<Vec3,3>> &tri, std::shared_ptr<const wave_kinematics> w, const fk_settings &s)
+    {
+        rigid_body b;
+        b.mass = rho*L*B*T;
+        b.inertia = Vec3(b.mass*0.6*0.6, b.mass*1.2*1.2, b.mass*1.2*1.2).asDiagonal();
+        m.add_body(b);
+        return std::make_unique<fk_load>(m, 0, tri, w, s, "fk");
+    };
+    // 1. still water: sunk and heeled, the buoyancy rho g V and the wall-sided righting arm sin(phi) (GM + BM tan^2(phi)/2)
+    {
+        model m;
+        const auto fk = make(m, box_triangles(L, B, -T, T, 2), nullptr, fs);
+        m.bodies[0].x(2) = -0.3;
+        const Vec6 F1 = fk->force(m, 0.0);
+        const double e1 = std::fabs(F1(2)/(rho*g*L*B*(T + 0.3)) - 1.0) + (F1.head<2>().norm() + F1.tail<3>().norm())/(rho*g*L*B*T);
+        m.bodies[0].x(2) = 0.0;
+        const double phi = 0.3, BM = B*B/(12.0*T), GM = BM - 0.5*T;
+        m.bodies[0].R = exp_so3(Vec3(phi, 0.0, 0.0));
+        double wet = 0.0;
+        const Vec6 F2 = fk->force(m, 0.0, &wet);
+        const double GZ = std::sin(phi)*(GM + 0.5*BM*std::tan(phi)*std::tan(phi)), V = L*B*T;
+        const double e2 = std::fabs(F2(2)/(rho*g*V) - 1.0) + std::fabs(F2(3) + rho*g*V*GZ)/(rho*g*V*B);
+        // the wetted area of the heeled box: bottom, the two ends (B T each) and the sides T -+ B tan(phi)/2 deep
+        const double e3 = std::fabs(wet - (L*B + 2.0*B*T + 2.0*L*T))/(L*B);
+        // pitch: GZ along the length with BM_L = L^2/(12 T)
+        const double th = 0.2, BML = L*L/(12.0*T), GZL = std::sin(th)*(BML - 0.5*T + 0.5*BML*std::tan(th)*std::tan(th));
+        m.bodies[0].R = exp_so3(Vec3(0.0, th, 0.0));
+        const Vec6 F3 = fk->force(m, 0.0);
+        const double e4 = std::fabs(F3(4) + rho*g*V*GZL)/(rho*g*V*L);
+        check(e1 < 1.0e-12 && e2 < 1.0e-12 && e3 < 1.0e-12 && e4 < 1.0e-12,
+              fmt("box in still water: sunk 0.3 m %.0e, heeled 0.3 rad (righting arm %.4f m) %.0e, wetted area and pitched 0.2 rad %.0e", e1, GZ, e2, e4 > e3 ? e4 : e3));
+    }
+    // 2. the linear Froude-Krylov force of a wave along x: F_z = rho g a exp(-k T) B (2/k) sin(k L/2) cos(w t),
+    //    F_x = -2 rho g a B (1 - exp(-k T))/k sin(k L/2) sin(w t), M_y from the bottom and the ends
+    const double a = 0.05, w = 2.0, k = w*w/g;
+    auto wf = std::make_shared<wave_field>(-1.0, g);
+    wf->add_component(a, w, 0.0, 0.0);
+    {
+        model m;
+        fs.linear_fk = true;
+        const auto fk = make(m, box_triangles(L, B, -T, T, 24), wf, fs);
+        double ez = 0.0, ex = 0.0, em = 0.0;
+        for(double t : {0.0, 0.4, 1.1, 2.3})
+        {
+            const Vec6 F = fk->linear_fk(t);
+            const double Fz = rho*g*a*std::exp(-k*T)*B*2.0/k*std::sin(0.5*k*L)*std::cos(w*t);
+            const double Fx = -2.0*rho*g*a*B*(1.0 - std::exp(-k*T))/k*std::sin(0.5*k*L)*std::sin(w*t);
+            // M_y = int (z F_x' - x F_z'): the bottom int x p dx = -sin(w t) (2 sin(kL/2)/k^2 - L cos(kL/2)/k) ..., the ends
+            // int z exp(k z) dz = (-1 + exp(-k T)(1 + k T))/k^2
+            const double Ib = rho*g*a*std::exp(-k*T)*B*std::sin(w*t)*(2.0*std::sin(0.5*k*L)/(k*k) - L*std::cos(0.5*k*L)/k);
+            const double Ie = -2.0*rho*g*a*B*std::sin(0.5*k*L)*std::sin(w*t)*(-1.0 + std::exp(-k*T)*(1.0 + k*T))/(k*k);
+            const double My = Ie - Ib;
+            ez = std::max(ez, std::fabs(F(2) - Fz)); ex = std::max(ex, std::fabs(F(0) - Fx)); em = std::max(em, std::fabs(F(4) - My));
+        }
+        const double F0 = rho*g*a*B*L;
+        check(ez < 1.0e-4*F0 && ex < 1.0e-4*F0 && em < 1.0e-4*F0*L, fmt("linear Froude-Krylov force on the box (24 cells per edge): F_z %.1e, F_x %.1e, M_y/L %.1e of rho g a B L", ez/F0, ex/F0, em/F0/L));
+        // 3. the nonlinear force on the fixed box minus the still-water buoyancy tends to the linear one: the rest of
+        //    second order in the amplitude
+        double r[2];
+        for(int j=0; j<2; ++j)
+        {
+            const double aj = j ? 0.5*a : a;
+            auto wj = std::make_shared<wave_field>(-1.0, g);
+            wj->add_component(aj, w, 0.0, 0.0);
+            model mj;
+            const auto fj = make(mj, box_triangles(L, B, -T, T, 24), wj, fs);
+            const Vec6 d = fj->force(mj, 0.4) - fj->linear_fk(0.4) - Vec6((Vec6()<<0, 0, rho*g*L*B*T, 0, 0, 0).finished());
+            r[j] = d.head<3>().norm()/(rho*g*aj*B*L);
+        }
+        check(r[0] < 0.05 && std::fabs(r[0]/r[1] - 2.0) < 0.3, fmt("nonlinear minus linear force on the fixed box: %.4f of rho g a B L at a = %.3f m, %.4f at half of it (second order)", r[0], a, r[1]));
+        const Vec6 Ft = fk->total(m, 0.4), Fd = fk->force(m, 0.4) - fk->linear_fk(0.4);
+        check((Ft - Fd).norm() == 0.0, "linear_fk: the load is the integral minus the linear Froude-Krylov force");
+        fs.linear_fk = false;
+    }
+    // 4. free in still water (gravity and this load alone): heave from 0.4 m keeps the period 2 pi sqrt(T/g) of the
+    //    wall-sided box; small roll about G at the water level is unstable for this box (GM < 0), a wider one rolls
+    //    with 2 pi sqrt(I/(rho g V GM))
+    {
+        model m;
+        const auto tri = box_triangles(L, B, -T, T, 2);
+        rigid_body b;
+        b.mass = rho*L*B*T;
+        b.inertia = Vec3(b.mass, b.mass, b.mass).asDiagonal();
+        m.add_body(b);
+        m.gravity = Vec3(0.0, 0.0, -g);
+        m.add_load(std::make_unique<gravity_load>());
+        m.add_load(std::make_unique<fk_load>(m, 0, tri, nullptr, fs, "fk"));
+        m.bodies[0].x(2) = 0.4;
+        timeint ti;
+        ti.initialize(m, 0.0);
+        const double h = 0.002;
+        double tc[2] = {0.0, 0.0}, zp = 0.4, zmin = 0.0;
+        int nc = 0;
+        for(int i=0; i<int(5.0/h) && nc<2; ++i)
+        {
+            ti.step(m, i*h, h);
+            const double z = m.bodies[0].x(2);
+            zmin = std::min(zmin, z);
+            if(zp > 0.0 && z <= 0.0) tc[nc++] = (i + 1)*h - h*z/(z - zp)*(-1.0);
+            zp = z;
+        }
+        const double Tn = 2.0*M_PI*std::sqrt(T/g);
+        check(nc == 2 && std::fabs((tc[1] - tc[0])/Tn - 1.0) < 2.0e-3 && std::fabs(zmin + 0.4) < 2.0e-3,
+              fmt("free heave of the box from 0.4 m: period %.4f s against %.4f s, lowest point %.4f m", tc[1] - tc[0], Tn, zmin));
+    }
+    // 5. the keyword: a box written as STL, the buoyancy of the body sunk by its initial position
+    {
+        const auto tri = box_triangles(L, B, -T, T, 1);
+        std::ofstream f("fk_box_test.stl");
+        f<<"solid box\n";
+        for(const auto &q : tri)
+        {
+            const Vec3 n = (q[1] - q[0]).cross(q[2] - q[0]).normalized();
+            f<<"facet normal "<<n(0)<<" "<<n(1)<<" "<<n(2)<<"\nouter loop\n";
+            for(const Vec3 &v : q) f<<"vertex "<<v(0)<<" "<<v(1)<<" "<<v(2)<<"\n";
+            f<<"endloop\nendfacet\n";
+        }
+        f<<"endsolid box\n";
+        f.close();
+        coral_case c;
+        c.read_string("rho 1025\ngravity 0 0 -9.81\ntime dt 0.01 end 1\nwaves regular H 0.1 T 3 direction 0\nbody s mass 8200 inertia 1 1 1 cog 0 0 0\n"
+                      "fk f body s mesh fk_box_test.stl at 0 0 -0.25 no_waves\nfk l body s mesh fk_box_test.stl linear_fk speed 1.5\n", ".");
+        const fk_load *ff = nullptr, *fl = nullptr;
+        for(const auto &l : c.m.load_list)
+        {
+            if(l->name()=="f") ff = dynamic_cast<const fk_load*>(l.get());
+            if(l->name()=="l") fl = dynamic_cast<const fk_load*>(l.get());
+        }
+        const double Fz = ff ? ff->force(c.m, 0.0)(2) : 0.0;
+        int nref = 0;
+        try {coral_case cb; cb.read_string("rho 1025\ntime dt 0.01 end 1\nbody s mass 1 inertia 1 1 1 cog 0 0 0\nfk l body s mesh fk_box_test.stl linear_fk\n", ".");}
+        catch(const std::exception&) {++nref;}
+        try {coral_case cb; cb.read_string("rho 1025\ntime dt 0.01 end 1\nbody s mass 1 inertia 1 1 1 cog 0 0 0\nfk l body s mesh no_such_file.stl\n", ".");}
+        catch(const std::exception&) {++nref;}
+        std::remove("fk_box_test.stl");
+        check(ff && fl && std::fabs(Fz/(1025.0*9.81*L*B*1.25) - 1.0) < 1.0e-12 && nref == 2,
+              fmt("keyword fk: the box from an STL file moved 0.25 m down, buoyancy %.1f N (rho g L B 1.25: %.1f); linear_fk without waves and a missing file refused", Fz, 1025.0*9.81*L*B*1.25));
+    }
+}
+
 int main()
 {
     test_waves();
@@ -1255,6 +1596,8 @@ int main()
     test_two_bodies();
     test_morison();
     test_drag();
+    test_roll_damping();
+    test_fk_load();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

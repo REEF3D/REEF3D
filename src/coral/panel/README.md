@@ -8,7 +8,7 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 | file | content |
 |---|---|
 | `coral_panel_hmatrix` | hierarchical matrices for the influence of source panels at points: cluster trees (bisection of the bounding box), admissible blocks (max(diam) <= eta dist, with the image about y = 0) by adaptive cross approximation with partial pivoting and a stratified check of rows and columns (blocks such as [0 A; B 0] that partial pivoting alone misses), several kernels on one block structure; restarted GMRES with a right preconditioner, several right-hand sides stepped together; used by `solver iterative` of the Rankine method, of Dawson's method and of the zero-speed solver |
-| `coral_panel_mesh` | panels (triangles and quadrilaterals, normals into the fluid) from WAMIT `.gdf` (ISX/ISY mirrored), NEMOH/Capytaine `.dat`, STL (cut at z = 0) and the shapes sphere, cylinder and box; lids against irregular frequencies; hydrostatics of each body; VTK output |
+| `coral_panel_mesh` | panels (triangles and quadrilaterals, normals into the fluid) from WAMIT `.gdf` (ISX/ISY mirrored), NEMOH/Capytaine `.dat`, STL (cut at z = 0) and the shapes sphere, cylinder and box; lids against irregular frequencies; hydrostatics of each body; VTK output; `sections`: transverse cuts of a body (breadth, draught, area at n stations) for Ikeda's roll damping (hydro/, `roll_damping ... ikeda mesh`): a box exactly, Wigley 60 x 12 within 1 % |
 | `coral_panel_farm` | the interaction of identical bodies (`interaction`, Kagemoto & Yue): the isolated body's diffraction transfer matrix, radiation characteristics and partial-wave forces, the bodies coupled by Graf's addition theorem (propagating partial waves); A, B, X of all bodies, the near-field drift and QTF per body |
 | `coral_panel_green` | Bessel, Struve and modified Bessel functions; the Rankine panel integral (exact for flat panels, Newman 1986); the infinite-depth free-surface Green function and its gradient (Newman 1985, about 1e-12; tabulated with cubic interpolation and Gauss-Laguerre far below the surface, about 1e-6); the finite-depth Green function (wave-number integral with the closed-form images, or John's series; the remainder tabulated per frequency) |
 | `coral_panel_second` | the second-order potential's part of the difference-frequency QTF (indirect method): radiation potentials at the difference frequencies, the second-order incident potential, the body condition of moving bodies, the free-surface integral (window-summed) |
@@ -277,8 +277,13 @@ heave +-3 %, pitch +-2 - 5 %, sigma +-10 %. One end alone does not do it: faded 
 (1.04 at lambda/L 1.5) and the near field turns positive but stays at half (5.8 at 1.2, 0.3 at 1.5) and the pitch
 varies by +-8 %; faded at the bow only, the near field stays at -122 and the pitch at the double body's. So the negative
 near field of the double body comes from the stern counter, not from the bulb as written above; the bulb and stem
-account for the heave and the rest of the scatter. Checked on KCS at Fn 0.26 only; Wigley III (where the double body
-alone is good) and other speeds not yet.
+account for the heave and the rest of the scatter. Other cases (2026-12-12): KCS at Fn 0.20, Fn 0.33 and at 150 degrees (no experiment): the near field positive
+everywhere (double body -40 .. -380), 10 - 45 % above the uniform stream's and within +-2 - 8 % over 8, 12, 16 panels
+per wave; the pitch within +-1 % over the grids at Fn 0.20 and at 150 degrees (at Fn 0.33 all three base flows vary by
++-4 - 9 %). Wigley III, Fn 0.2 - 0.4, the steps at the same share of the length (validation 09, `fade/`): the motions
+stay the double body's (rms from the experiment: heave 6 % against 7 %, pitch 21 % against 19 %; the uniform stream 21
+and 18 %), the near field within 12 % of it; the far field (Maruo) falls 15 - 25 % at the peaks, so with `uniform_fade`
+take the near field (`drift near` for a database).
 
 The linear system of the Rankine method (`solver`): `dense` (default) assembles the complex N x N matrix of the hull and
 free-surface sources and solves it by LU (N^3 work, 16 N^2 bytes); `iterative` keeps the real influence of the sources

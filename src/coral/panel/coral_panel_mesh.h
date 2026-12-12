@@ -99,6 +99,9 @@ namespace coral
         int size() const {return (int)p.size();}
         int nbody() const;
         panel_hydrostatics hydrostatics(int body) const;   // body panels only (lids left out)
+        // transverse sections of a body at n stations (the midpoints of n equal intervals of its length): x, breadth
+        // (twice the largest |y|), draught, area below z = 0; a mesh of the half y >= 0 counts twice
+        std::vector<std::array<double,4>> sections(int body, int n) const;
         // lids for all bodies inside their waterlines (edges at z = 0): a grid of cell size h (<= 0: the mean waterline
         // edge), cells with their centre inside, corners pulled inside; at z (>= 0: 0.1 h below the still water level);
         // returns the number of lid panels

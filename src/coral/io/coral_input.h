@@ -241,6 +241,24 @@ Architect: Hans Bihs
 //        [K <36 values>] [C <36 values>]           (full 6x6 matrices, row by row, e.g. coupled springs)
 //   force <name> body <b> [point <x y z>] [F <fx fy fz>] [M <mx my mz>] [ramp <t>] [until <t>]
 //        (constant load; until: released at that time, e.g. a free decay from the equilibrium under the load with static)
+//   roll_damping <name> body <b> (linear <B1> quadratic <B2> | ikeda ...)
+//        (viscous roll damping M = -(B1 p + B2 |p| p) about the body's x axis, p the roll velocity [N m s, N m s^2];
+//        ikeda: Ikeda's component method (friction, eddy, lift, bilge keels; coral_roll_damping.h):
+//          ikeda (mesh <file> [scale <s>] [stations <n>] | section <x> <breadth> <draught> <sigma> ... | simple)
+//                [length <L>] [beam <B>] [draft <d>] [cb <Cb>] [cm <Cm>] [og <OG>] [bilge_keel <breadth> <x0> <x1>]
+//                [speed <U>] period <T> amplitude <deg> [nu <nu>] [rho <rho>]
+//        the sections cut from a panel mesh (40 stations) or given; L, B, d, Cb, Cm from them unless given; og: the
+//        centre of gravity below the water level (default: -z of the body's cog); B1 and B2 fitted to the equivalent
+//        damping at the amplitude and at half of it, at the period; simple: the regression of Kawahara et al. (2009)
+//        from L, B, d, Cb, Cm alone, zero speed; the components are printed)
+//   fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk] [no_stretching] [no_hydrostatics]
+//        [no_waves] [depth <d>] [rho <rho>]
+//        (body-nonlinear Froude-Krylov and hydrostatic loads: the waves' and the hydrostatic pressure integrated over
+//        the instantaneous wetted surface of the hull (coral_fk_load.h). mesh: the whole hull with its freeboard at
+//        the body's initial position, water level z = 0 (.gdf, .dat, or .stl: all its triangles); speed: the waves at
+//        x + U t (a database at speed); linear_fk: minus the linear Froude-Krylov force on the mean wetted surface,
+//        beside 'hydro ... no_hydrostatics no_buoyancy' with its full excitation (the diffraction remains);
+//        Wheeler's stretching unless no_stretching)
 //   drag <name> body <b> [point <x y z>] (Q <q1..q6> | Cd <Cd> area <A> [axis <ex ey ez>]) [rho <rho>]
 //        (quadratic damping F_i = -Q_i |u_i| u_i of the point velocity (default point: the CoG) and the
 //        angular velocity, global axes; with Cd and area along the axis (default z) Q = rho Cd A / 2,

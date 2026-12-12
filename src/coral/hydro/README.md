@@ -12,6 +12,8 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 * `coral_hydro_load.h/.cpp`: Cummins equation for the database bodies: buoyancy, hydrostatics, excitation (from the wave components or, `excitation fluid`, from the sampled fluid), radiation (convolution or state-space), linear and quadratic damping, mean and slowly varying drift (`slow_drift`: Newman's approximation, the full QTF, the QTF with the database's mean drift on its diagonal), wave drift damping by Aranha's formula (`drift_damping`); forward speed: the frame moves with the ship (the components arrive at w - k U cos beta), -B_inf xi' - C_speed xi, A_inf fitted to the database, C_speed fitted with it over tau = U w/g > 0.5 (`fit_restoring <tau_min>` changes the limit, `fit_restoring 0` keeps the database's C_speed; the model's A(w) then within 1 - 8 % of the database's instead of 8 - 45 %; KCS and Wigley time-domain motions within 3 % of the frequency domain, validation/14_kcs_time_domain), the added resistance as the mean (or Newman's) drift (`seakeeping ... drift far|near|uniform` chooses which, coral/panel/README.md)
 * `coral_morison.h/.cpp`: Morison members on rigid bodies (strip theory, relative velocity, current, added mass of the member)
 * `coral_body_drag.h/.cpp`: quadratic (viscous) damping of a body (`drag`): diagonal coefficients, or rho Cd A / 2 along an axis (the drag a potential-flow solver such as FNPF leaves out)
+* `coral_roll_damping.h/.cpp`: viscous roll damping of a ship (`roll_damping`), the part a potential-flow database leaves out: M = -(B1 p + B2 |p| p) about the body's x axis, the coefficients given or from Ikeda's component method (friction, eddy, lift, bilge keels; see "Roll damping" below)
+* `coral_fk_load.h/.cpp`: body-nonlinear Froude-Krylov and hydrostatic loads (`fk`): the undisturbed waves' and the hydrostatic pressure integrated over the instantaneous wetted surface of a triangulated hull, beside the linear radiation and diffraction of a database (see "Body-nonlinear Froude-Krylov" below)
 * `coral_fluid_load.h/.cpp`: loads of a resolved fluid (REEF3D, `fluid_body`) on rigid bodies: force and moment per body sampled at the fluid time levels, a polynomial in time through the last samples (a provisional sample of the next fluid stage turns the extrapolation into an interpolation, the predictor), the instantaneous added mass implicit on the accelerations of the current state; the artificial added mass with compensation for a fluid without its own (NHFLOW); one-way: the load acts at a point of the body (the REEF3D CoG, `set_attachment`) without added mass
 * `coral_member_morison.h/.cpp`: Morison loads distributed along flexible members (frame nodes or superelement nodes through `point_set`), relative motion, current, buoyancy of the submerged strips, wet part of the strip cut by the surface; the slender-body models for steep waves and ringing (`model`: the particle acceleration, the axial divergence, Rainey's point force at the surface, Kristiansen and Faltinsen's scattering force at z = 0), the gradients of a sampled fluid from a stencil of points around each strip and waterline point
 * `coral_member_slam.h/.cpp`: slamming of breaking waves on a flexible member (`slam`): the line force rho R V^2 Cs(V t/R) over the curling part of the crest (lambda eta_b below the crest eta_b), Cs of Wienke and Oumeraci, Goda / von Karman, Campbell and Weynberg (DNV) or a custom fitted coefficient; one impact per crest, triggered by the resolved fluid's breaking flag at the member, the kinematic criterion |u_h|/c or given times; impact velocity from the crest velocity
@@ -22,14 +24,97 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 ## Planned
 
 * `excitation fluid`: the bodies acting back on the fluid (a surface pressure patch per body, or a porous drag zone); the drift damping and a QTF beyond Newman's approximation from the sampled field
-* hydrostatics on the instantaneous wetted surface
 * full difference- and sum-frequency QTFs (the mean drift and Newman's approximation are in `hydro_db` and `hydro_load`)
 * MacCamy–Fuchs correction, marine growth
 * slamming: pressure-impulse and 3D impact distributions (Ghadirian and Bredmose), a slamming model fitted to the WiFi JIP tests
-* nonlinear Froude–Krylov loads from the incident wave field (REEF3D FNPF/NHFLOW or analytical)
+* nonlinear Froude–Krylov loads from a sampled fluid (REEF3D FNPF/NHFLOW); `fk` takes CORAL's own waves or any `wave_kinematics`, not yet tried with the sampled one
 * incident wave kinematics: REEF3D's wave theories when running without a fluid grid
 * sampled pressure on the wetted surface of CORAL bodies (Froude–Krylov from the resolved field)
 
 ## May include from
 
 `core`
+
+## Roll damping (`roll_damping`, Ikeda's method)
+
+```
+roll_damping <name> body <b> linear <B1> quadratic <B2>
+roll_damping <name> body <b> ikeda (mesh <file> [scale <s>] [stations <n>] | section <x> <breadth> <draught> <sigma> ... | simple)
+             [length <L>] [beam <B>] [draft <d>] [cb <Cb>] [cm <Cm>] [og <OG>] [bilge_keel <breadth> <x0> <x1>]
+             [speed <U>] period <T> amplitude <deg> [nu <nu>] [rho <rho>]
+```
+
+The load is M = -(B1 p + B2 |p| p) about the body's x axis (p the roll velocity; channels `<name>_M`, `<name>_P`).
+With `ikeda` the equivalent linear damping B44 = B_F + B_E + B_L + B_BK at the amplitude, period and speed given is
+computed by Ikeda's component method (Ikeda, Himeno, Tanaka 1977, 1978; ITTC 7.5-02-07-04.5; the formulas are in
+`coral_roll_damping.h`) and printed with its parts; B1 and B2 are fitted to it at the amplitude and at half of it
+(B_e = B1 + 8/(3 pi) w phi B2). The wave part is not added: the hydrodynamic database has it.
+
+- **Sections:** cut from a panel mesh (`mesh`, 40 stations by default: breadth, draught and area of each cut; L, B, d,
+  Cb, Cm from them unless given), or given one by one (`section`), or none with `simple`: the regression of Kawahara,
+  Maekawa and Ikeda (2009) from L, B, d, Cb, Cm alone (zero speed; a warning outside 0.5 <= Cb <= 0.85,
+  2.5 <= B/d <= 4.5, -1.5 <= OG/d <= 0.2, 0.9 <= Cm <= 0.99, w sqrt(B/2g) <= 1).
+- **`og`:** the centre of gravity below the water level, positive downward; by default -z of the body's centre of
+  gravity (water level z = 0).
+- **Where the printed formulas differ**, the 1977/78 papers are followed: the eddy bracket
+  (1 - f1 R/d)(1 - OG/d - f1 R/d) (both ITTC revisions drop the last f1 R/d: C_R of fine sections doubles), OG^2 in
+  the lift bracket and f^2 in the bilge keels' normal force (ITTC 2021), kappa = 0.3 for all C_M > 0.97 (the 1978
+  table uses it for 0.991 - 0.995), and m4^3 in the first term of B0 of the bilge keels' hull pressure (the ITTC prints
+  m2^2, which is not a volume and vanishes for OG = 0; not checked against Himeno 1981, which could not be read).
+- **Limits:** sections with OG/d >= 0.9 (a stern counter above the centre of gravity) give no eddy damping; the bilge
+  keels at zero-speed values at all speeds (as the method); the hull-pressure part of the bilge keels is not of the
+  form B1 + B2: fitted at 10 deg, KCS with bilge keels is 0.7 % low at 5 deg and 7 % low at 20 deg. No skeg, rudder
+  or other appendages; no wave part of the bilge keels.
+
+Measured (unit test `test_roll_damping` in coral_hydro_test; fnpf-coral validation/16_kcs_roll_damping):
+
+| check | result |
+|---|---|
+| eddy C_R of the ten 2-D models of the 1977 paper (Table 1) | within 1.2 % of an independent evaluation of the formulas; the six measured (Fig. 22, read off: 0.07, 0.02, 0.39, 0.10, 0.30, 1.0) against 0.077, 0.017, 0.423, 0.141, 0.308, 1.106 |
+| lift slope k_N l_0/d of seven models (1978, Table 1, printed) | five to three digits, the two Series 60 rows with rounded dimensions within 2 % |
+| Series 60 CB 0.6, 0.175 rad, w^ 0.44 (1978, Fig. 22, read off) | friction B44^ 0.00062 at Fn 0 (0.0006), 0.00091 at Fn 0.2 (0.0009), nu 1.0e-6; lift 0.00385 (0.0039 with the estimated k_N) |
+| simple formula, the published case (B44^ 0.010156149) | to 1e-9 |
+| sections' sum against the simple formula, synthetic hull (Cb 0.745, OG/d -0.2, 10 deg) | friction -1 %, eddy -9 %, bilge keels +5 % |
+| the same on KCS (100 x 16 mesh, 40 stations), OG/d 0 and -0.5 | friction -1 %, eddy -30 % and -18 %, bilge keels -10 % and -8 % |
+| stations 20 / 40 / 80 on KCS (eddy) | 0.166 / 0.172 / 0.170 (B44^ x 1000) |
+| roll decay in the time domain (KCS model, from 20 deg) | the damping from the energy lost per half cycle equals B1 + 8/(3 pi) w phi B2 to 3 digits, naked and with bilge keels |
+
+KCS model (L 7.2786 m, OG/d 0.31, T 6.2 s), B44^ x 1000 at 10 deg: naked hull at rest friction 0.104, eddy 0.173; at
+Fn 0.26 friction 0.232, eddy 0.003, lift 1.937 (at speed the lift is nine tenths of the viscous damping); bilge
+keels 0.02 B x 0.25 L add 1.13 (0.38 normal force, 0.75 hull pressure). Not compared with a roll decay test of KCS
+(no data at hand): the checks above are of the formulas, not of the method's accuracy on this hull.
+
+## Body-nonlinear Froude-Krylov (`fk`)
+
+```
+fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk] [no_stretching] [no_hydrostatics]
+   [no_waves] [depth <d>] [rho <rho>]
+```
+
+F = -int p n dS over the wetted surface at the body's present position, cut at the incident wave elevation;
+p = -rho g z + p_d, the dynamic pressure of the waves with Wheeler's stretching (p = 0 on the surface; `no_stretching`:
+the linear pressure, constant above z = 0). The mesh is the whole hull with its freeboard at the body's initial position
+(`.gdf`, `.dat`, or `.stl`, of which all triangles are taken, not only those below z = 0); the part above the mesh's
+upper edge is not there, so the freeboard must reach above the relative wave. Three points per wet triangle. Channels
+`<name>_Fx ... _Mz` (about the centre of gravity) and `<name>_wet` (wetted area).
+
+Beside a database: `hydro ... no_hydrostatics no_buoyancy` and `fk ... linear_fk`. The Cummins equation keeps its full
+linear excitation and radiation; `fk` adds the integral minus the linear Froude-Krylov force of the same waves on the
+mean wetted surface, so that the database's diffraction remains and buoyancy and restoring come from the integral.
+`speed`: the waves at x + U t, for a database at forward speed (the frame moves with the ship). Gravity is its own
+load, so the mass must be the displacement of the mesh (else the body settles to its own draught and trim).
+
+Measured (unit test `test_fk_load`; fnpf-coral validation/17_kcs_nonlinear_fk):
+
+| check | result |
+|---|---|
+| box in still water: sunk, heeled 0.3 rad, pitched 0.2 rad against rho g V and the wall-sided righting arm; wetted area | 1e-15 |
+| linear Froude-Krylov force on the box against the integral of the Airy pressure (F_x, F_z, M_y) | 4e-9 of rho g a B L |
+| nonlinear minus linear force on the fixed box | 0.0069 of rho g a B L at a 0.05 m, 0.0035 at half of it (second order) |
+| free heave of the box from 0.4 m (gravity and `fk` alone) | period 2.0059 s against 2 pi sqrt(T/g) = 2.0061 s |
+| KCS, Fn 0.26, head waves, H 0.01 m: `fk` beside the database against the database alone | heave within 1.3 %, pitch within 2.4 % (lambda/L 1.0 - 1.9) |
+| the same at the experiment's steepness H = lambda/60 (a up to 0.12 m on a draught of 0.34 m) | heave 3 - 5 % lower than at small amplitude (lambda/L 1.16 - 1.92), pitch 1 - 2 % lower; against the experiment heave +0.3 .. +5 % (linear: +3 .. +9 %), pitch -4 .. +6 % (linear: -2 .. +7 %) |
+
+Cost: 49 536 triangles (the KCS STL), one wave component: 27 ms per step (6000 steps in 165 s); it grows with the number
+of triangles times the number of wave components. Limits: the incident wave only (the diffracted and radiated waves do
+not change the wetted surface); linear waves stretched, not a nonlinear wave theory; no water on deck.
