@@ -1599,7 +1599,8 @@ void nhflow_device::device_solve(lexer *p)
 
     rmg->coarsen(rmglev);
     double rel = 1.0;
-    const int it = rmg->krylov(rmglev,2,2,0,16,1,ptol,pmaxit,rel);
+    const int it = khost ? rmg->krylov(rmglev,2,2,0,16,1,ptol,pmaxit,rel)
+                         : rmg->krylov_gpu(rmglev,2,2,0,16,1,ptol,pmaxit,rel);
 
     if(!rmg->sync(err))
     cout<<"NHFLOW device: the solve failed: "<<err<<endl;
@@ -1624,7 +1625,9 @@ std::string nhflow_device::solve_info() const
     std::ostringstream o;
     o<<"the projection solved on "<<rmg->name()<<": "<<rmglev<<" levels, BiCGStab in single precision to "<<ptol
      <<", "<<setprecision(3)<<(psolves>0 ? double(piters)/double(psolves) : 0.0)<<" iterations per solve, the worst "
-     <<pworst<<", "<<psolves<<" solves, GPU busy "<<rmg->gpu_time()<<" s";
+     <<pworst<<", "<<psolves<<" solves, GPU busy "<<rmg->gpu_time()<<" s, "
+     <<(khost ? std::string("the scalars on the host (REEF3D_NHFLOW_DEVICE_HOSTKRYLOV)")
+              : "the scalars and the stop on the device, "+std::to_string(rmg->krylov_polls())+" waits");
     return o.str();
 }
 

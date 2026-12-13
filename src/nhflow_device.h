@@ -249,6 +249,9 @@ private:
     long rmgaoff[64]={0};
     double ptol=1.0e-4;
     int pmaxit=50;
+    //  the Krylov solve with the scalars on the host and a wait at every dot product (reefmg_device::krylov), not
+    //  on the device (krylov_gpu)
+    bool khost = getenv("REEF3D_NHFLOW_DEVICE_HOSTKRYLOV")!=nullptr;
     bool rmgfuse=false;     // nhk_pmat writes the rows into level 0 of the hierarchy (no nhk_rmgrows)
     long psolves=0, piters=0;
     double pworst=0.0;

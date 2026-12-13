@@ -91,6 +91,8 @@ const int RMG_MCN=16;
 
 //  work items of a dot product, each summing every RMG_DOTG-th entry
 const int RMG_DOTG=16384;
+//  floats after the partial sums in RMG_KD: the scalars of krylov_gpu (rmg_kern::RMG_KS_*) and the sums of k_ksum
+const int RMG_KSN=640;
 //  work items of the outer_df kernels: RMG_DOTG unless REEFMG_DF_ITEMS (environment) sets
 //  another number, up to RMG_DFGMAX (the size of RMG_DD)
 const int RMG_DFGMAX=65536;
@@ -129,7 +131,7 @@ struct rmg_layout
             if(a==RMG_TC && h16) n=0;
             if(a>=RMG_HN && a<=RMG_HC) n=h16? N*2 : 0;
             if(a>=RMG_KR && a<=RMG_KT) n=kry? N*4 : 0;
-            if(a==RMG_KD) n=kry? 2L*RMG_DOTG*4 : 0;
+            if(a==RMG_KD) n=kry? 2L*RMG_DOTG*4 + RMG_KSN*4L : 0;
             if(a==RMG_MC) n=mf? (long)RMG_MCN*sk*4 : 0;
             if(a==RMG_ML) n=mf? 4L*nz*4 : 0;
             if(a>=RMG_PL && a<=RMG_BL) n=df? N*4 : 0;
@@ -196,6 +198,17 @@ public:
     int krylov(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
                double tol,int maxit,double &relres);
 
+    //  krylov() with the scalars and the stop on the device: the sums of the dot products and the scalars of
+    //  BiCGStab are kernels (k_ksum, k_kstep: single precision, in RMG_KD after the partial sums), and every
+    //  kernel of an iteration after the stop does nothing (the gate, kgate). The host queues a batch of
+    //  iterations (as many as the last solve needed, at least 1) and waits once; if the iteration has not
+    //  stopped, one more at a time (polls). The same iteration as krylov() but for the scalars in single
+    //  precision; x starts as 0. Not with the column data of N 27 or periodic levels (krylov() then).
+    int krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
+                   double tol,int maxit,double &relres);
+    //  krylov_gpu's waits for the stop since the last reset_vcycles()
+    long krylov_polls() const {return npoll;}
+
     //  N 28, the outer iteration on the device: x = A^-1 b with the exact operator (the stored
     //  rows and the column data of level 0 in double-float, see RMG_PL), by BiCGStab of
     //  reefmg_core::solve, right-preconditioned by ncycle V-cycles (as vcycle), from x in RMG_DX,
@@ -228,7 +241,7 @@ public:
 
     //  V-cycles run since the last reset (vcycle and krylov)
     long vcycles() const {return nvc;}
-    void reset_vcycles(){nvc=0; nouter=0;}
+    void reset_vcycles(){nvc=0; nouter=0; npoll=0;}
 
     int levels() const {return (int)desc.size();}
     const rmg_level_desc& level(int l) const {return desc[l];}
@@ -267,6 +280,16 @@ protected:
     virtual void k_dot2(int l,int a,int b,int c,int d)=0;
     //  k_axpy3, and the partial sums of (w,w) and (w,h) of the new w into RMG_KD
     virtual void k_axpy3_dot(int l,int w,float c0,int a,float c1,int b,float c2,int h)=0;
+    //  krylov_gpu: the sums of the partial sums of RMG_KD (256 work items), and one step of the scalars
+    //  (rmg_kern::rmg_kstep, one work item); k_axpy3 and k_axpy3_dot with c0, c1, c2 from the scalars at ks
+    virtual void k_ksum()=0;
+    virtual void k_kstep(int op,int first,float tol,float maxit)=0;
+    virtual void k_axpy3k(int l,int w,int a,int b,int ks)=0;
+    virtual void k_axpy3k_dot(int l,int w,int a,int b,int h,int ks)=0;
+    //  the gate of krylov_gpu: kernels queued while kgate >= 0 do nothing where the scalar kgate is 0
+    //  (k_ksum and k_kstep are never gated); true where the reference device skips such a kernel now
+    int kgate=-1;
+    bool gated();
     //  outer_df() on level 0 (rmg_kern::rmg_df_resid ..): r = b - A x (x, b, r of RMG_DX, RMG_DB,
     //  RMG_DR; RMG_DH, RMG_DP = r single); y = A u of a single u into the double-float y, with the
     //  partial sums of (y,h) (mode 0, h = RMG_DH) or (y,y) and (y,s) (mode 1, s = RMG_DR); s = r -
@@ -322,6 +345,8 @@ protected:
     int tail0=-1;               // tail of the V-cycle being queued
     long nvc=0;                 // see vcycles()
     long nouter=0;              // see outer_iterations()
+    long npoll=0;               // see krylov_polls()
+    int kbatch=2;               // krylov_gpu: the iterations queued at first (the last solve's)
     int dfg=RMG_DOTG;           // work items of the outer_df kernels (REEFMG_DF_ITEMS)
 };
 
