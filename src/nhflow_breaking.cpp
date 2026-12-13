@@ -831,9 +831,11 @@ void nhflow_breaking::vb_limit(lexer *p, fdm_nhf *d, slice &WL)
 // The still water level is that of the start (eta = 0).
 void nhflow_breaking::swash_taper(lexer *p, fdm_nhf *d, slice &WL)
 {
+    // A 597: no breaking viscosity on the swash, A 598 keeps it on the lower swash up to the bed level A 598 above
+    // the still water level (the still-water depth WL - eta is negative there)
     if(p->A597>0.0)
     SLICELOOP4
-    d->vb(i,j) *= MAX(0.0, MIN(1.0, (WL(i,j) - d->eta(i,j))/p->A597));
+    d->vb(i,j) *= MAX(0.0, MIN(1.0, (WL(i,j) - d->eta(i,j) + p->A598)/p->A597));
     
     if(p->A553<=0.0)
     return;

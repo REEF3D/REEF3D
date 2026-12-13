@@ -358,6 +358,7 @@ void control::ini_default()
     A582=0;      // int NHFLOW breaking A 550 3/4/5: no breaking viscosity on the rising faces (deta/dt > 0) steeper than A 582 deg (45: the steep bore front free, the undulations behind it damped; 1: all rising faces), 0 off; with A 577 > 0 only in plunging events
     A595=2.0;    // double NHFLOW breaking A 577: latest start of the breaking viscosity after the onset of the crest tracking, in sqrt(L_k/g)
     A597=0.0;    // double NHFLOW breaking A 550: no breaking viscosity on the swash (still-water depth WL - eta <= 0, the bed above the still water level), linear to the full value at the still-water depth A 597 [m]; the flags are kept; 0: off
+    A598=0.0;    // double NHFLOW breaking A 597: height above the still water level [m] up to which the breaking viscosity stays on (the lower swash; the taper runs from bed level A 598 above the still water level to A 597 - A 598 below it), 0: as A 597
     A596=0.3;    // double NHFLOW breaking A 577: plunging events, Iribarren number tan(beta)/sqrt(H_b/L_0) at the onset >= A 596; the others keep A 550 4
     A580=0;      // int DIVEMesh solids (S): 0 bed level, 1 immersed solids (direct forcing)
     
@@ -1463,7 +1464,7 @@ void control::ini_default()
     S96=1.0;                // double spiral-flow intensity factor E_spir of alpha_I = E_spir 2/kappa^2 (1 - sqrt(g)/(kappa C))
     S98=0.0;                // double S 95 with SFLOW: beta_c of the dispersion of the main-flow momentum by the spiral flow (0 off; Delft3D-FLOW secondary flow, 0.5 typical)
     S97=1.0;                // double S 95 2: factor of the adaptation length of the spiral flow L_a = S97 (m-1) h/(2 kappa^2), m = kappa C/sqrt(g)
-    S69=0;                  // int log-law bed shear (S 16 1, 2, 9; NHFLOW): 0 |u| of the first cell, 1 its bed-parallel part (without the component normal to the bed)
+    S69=0;                  // int log-law bed shear: 0 |u| of the velocity sample, 1 its bed-parallel part (without the component normal to the bed); NHFLOW S 16 1, 2, 3, 9; CFD S 16 1, 9: 1 also samples at most half the local water depth above the bed (not 1.6 DZN, in the air above thin swash films) and gives no shear on a dry bed
     S67=0.0;                // double SFLOW: bed load in shallow water, none below S 67 d50 of water, full from 2 S 67 d50 (0: off)
     S64=0.0;                // double SFLOW: suspended part f_s of the transport formula, relaxed over L_s = h|U|/(S65 ws) (0: off)
     S65=1.0;                // double S 64: ratio of the near-bed to the depth-averaged concentration in L_s
