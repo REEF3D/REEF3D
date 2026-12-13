@@ -54,6 +54,15 @@ struct nhflow_device_waves
     double k=0.0, omega=0.0, phase0=0.0, depth=0.0, cosg=1.0, sing=0.0;
     double E[5]={0.0,0.0,0.0,0.0,0.0}, A[5]={0.0,0.0,0.0,0.0,0.0};
     double phimean=0.0, wD=0.0;
+
+    //  or a first-order irregular wave (wave_lib_irregular_1st, irr 1) as its M components: per component k,
+    //  exp(-2 k d), 1/(1 - exp(-2 k d)), A, w A cos(beta), w A sin(beta), w A (as wave_cache_points forms them), w, e;
+    //  per column of the zones and component cos and sin of k (cos(beta) xgen + sin(beta) ygen), rounded to float as
+    //  the CPU keeps them (cS, sS; 0 outside the generation zone); mu, mv: the factors of u and v
+    int irr=0, M=0;
+    double mu=1.0, mv=1.0;
+    std::vector<double> comp;           // 9 per component
+    std::vector<double> cs, ss;         // column z, component m: z M + m
 };
 
 #endif

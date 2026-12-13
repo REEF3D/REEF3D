@@ -31,6 +31,7 @@ class ghostcell;
 class wave_lib;
 class wave_field;
 struct wave_harm;
+struct wave_irr;
 
 using namespace std;
 
@@ -111,6 +112,7 @@ public:
     // the B 92 wave as harmonics (wave_lib::wave_harmonics) and the depth below which the velocities are those
     // of its level (wave_uvw_c: z >= -wD); false if there are other sources or the theory is not of this form
     bool wave_harmonics_c(wave_harm&, double &wdepth) const;
+    bool wave_irregular_c(wave_irr&, double &wdepth) const;
 
     double wave_paddle_Q(lexer*,ghostcell*,double);
     double wave_eta_arc(lexer*,ghostcell*,double);

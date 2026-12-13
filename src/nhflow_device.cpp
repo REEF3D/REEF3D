@@ -313,6 +313,14 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     if(pflow!=nullptr && pflow->nhflow_device_zones(p,&zw).empty())
     nz = long(zw.ci.size());
 
+    irrwe.clear();
+    if(nz>0 && zw.irr)
+    for(int m=0; m<zw.M; ++m)
+    {
+    irrwe.push_back(zw.comp[9*m+7]);
+    irrwe.push_back(zw.comp[9*m+8]);
+    }
+
     // the sizes of the arrays
     const int mg = 5;
     long len[NA_N];
@@ -333,6 +341,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_WVC] = 32;
     len[NA_ZRG] = len[NA_ZRB] = len[NA_ZPH] = len[NA_ZET] = nz;
     len[NA_TU] = len[NA_TV] = len[NA_TW] = nz*p->knoz;
+    len[NA_ICP] = 9L*zw.M;
+    len[NA_ICS] = len[NA_ISS] = nz*zw.M;
+    len[NA_ITM] = 2L*zw.M;
     len[NA_BED] = NS;
     len[NA_KS] = NS;
     len[NA_ZP] = p->knoz+1+4*mg;
@@ -748,7 +759,18 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         c[18+m] = 1.0/(1.0 + exp(-2.0*double(m+1)*zw.k*zw.depth));
         }
         c[23] = zw.depth;
+        c[24] = zw.irr;
+        c[25] = zw.M;
+        c[26] = zw.mu;
+        c[27] = zw.mv;
         put1(NA_WVC,c.data(),32);
+
+        if(zw.irr)
+        {
+        put1(NA_ICP,zw.comp.data(),9L*zw.M);
+        put1(NA_ICS,zw.cs.data(),nz*zw.M);
+        put1(NA_ISS,zw.ss.data(),nz*zw.M);
+        }
 
         put1(NA_ZP,p->ZP,p->knoz+1+4*mg);
 
@@ -1874,6 +1896,20 @@ void nhflow_device::wave_targets(lexer *p)
     H0->wrp = rp;
     H0->wsw = wsw | (on ? 16 : 0);
 
+    // an irregular wave: cos and sin of - w t - e of the components at simtime (wave_lib_irregular_1st::cache_time)
+    if(!irrwe.empty())
+    {
+    const long M = long(irrwe.size()/2);
+    std::vector<double> tm(2*M);
+    for(long m=0; m<M; ++m)
+    {
+    const double b = -irrwe[2*m]*p->simtime - irrwe[2*m+1];
+    tm[2*m] = cos(b);
+    tm[2*m+1] = sin(b);
+    }
+    if(bits==64) put<double>(NA_ITM,tm.data(),2*M); else put<float>(NA_ITM,tm.data(),2*M);
+    }
+
     nhf_host_par K = *H0;
     K.i0 = K.j0 = K.k0 = 0;
     K.ni = int(nz);
@@ -1882,6 +1918,7 @@ void nhflow_device::wave_targets(lexer *p)
     int *a = K.a;
     a[0]=offI[NI_ZCI]; a[1]=offI[NI_ZCJ]; a[2]=offB[NB_ZFL]; a[3]=offF[NA_WVC]; a[4]=offF[NA_ZPH]; a[5]=offF[NA_ZET];
     a[6]=offF[NA_TU]; a[7]=offF[NA_TV]; a[8]=offF[NA_TW]; a[9]=offF[NA_WL]; a[10]=offF[NA_BED]; a[11]=offF[NA_ZP];
+    a[12]=offF[NA_ICP]; a[13]=offF[NA_ICS]; a[14]=offF[NA_ISS]; a[15]=offF[NA_ITM];
     run(NHK_wtarget,K);
 }
 

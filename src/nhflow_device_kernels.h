@@ -668,7 +668,10 @@ NHF_INL void nhk_level(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 //  a: i, j of the zone columns (I), their flags (B), the constants of the wave (WVC), k x of the columns, eta of the
 //  columns (out), u, v, w of the cells (out, z knoz + k), WL, bed, ZP
 //  WVC: 0 k, 1 wD, 2 phimean, 3 cos, 4 sin of the direction, 5 pi, 6 2 pi, 7 harmonics, 8-12 E, 13-17 A,
-//  18-22 1/(1 + exp(-2 n k d)), 23 d (the depth of the theory)
+//  18-22 1/(1 + exp(-2 n k d)), 23 d (the depth of the theory); 24 1: a first-order irregular wave
+//  (wave_lib_irregular_1st) of 25 M components, 26 mu, 27 mv (the factors of u and v);
+//  [12] its 9 constants per component, [13] cos, [14] sin of the spatial phase per zone column and component,
+//  [15] cos, sin of - w t - e per component (the time of the targets)
 NHF_INL void nhk_wtarget(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int k = g%P.nk;
@@ -697,6 +700,58 @@ NHF_INL void nhk_wtarget(const nhf_par P, int g, device sfr *F, device nhf_u8 *B
 
     if(zc<-W[1])
     zc = -W[1];
+
+    // a first-order irregular wave (wave_lib_irregular_1st::eta_c, uvw_c): the sums over the components
+    if(W[24]>0.5f)
+    {
+    const int M = int(W[25]+0.5f);
+    const device sfr *cp = F + P.a[12];
+    const device sfr *cs = F + P.a[13] + z*M;
+    const device sfr *ss = F + P.a[14] + z*M;
+    const device sfr *tm = F + P.a[15];
+    sfr eta = 0.0f, au = 0.0f, av = 0.0f, aw = 0.0f;
+
+    for(int m=0; m<M; ++m)
+    {
+    const device sfr *c = cp + 9*m;
+    const sfr ct = tm[2*m];
+    const sfr st = tm[2*m+1];
+    const sfr pc = cs[m]*ct - ss[m]*st;
+    const sfr ps = ss[m]*ct + cs[m]*st;
+    const sfr e = nhf_exp(c[0]*zc);
+    const sfr r = c[1]/e;
+    const sfr ch = (e + r)*c[2];
+    const sfr sh = (e - r)*c[2];
+
+    eta += c[3]*pc;
+
+    if(P.jdir==1)
+    {
+    const sfr cc = ch*pc;
+    au += c[4]*cc;
+    av += c[5]*cc;
+    }
+    else
+    au += c[4]*ch*pc;
+
+    aw += c[6]*sh*ps;
+    }
+
+    if((P.wsw&16)==0)
+    {
+    eta = 0.0f;
+    au = av = aw = 0.0f;
+    }
+
+    if(k==0)
+    F[P.a[5]+z] = eta;
+
+    const int t = z*P.knoz + k;
+    F[P.a[6]+t] = au*W[26];
+    F[P.a[7]+t] = av*W[27];
+    F[P.a[8]+t] = aw;
+    return;
+    }
 
     const sfr kz = W[0]*zc;
     const sfr kh = W[0]*(W[23]+zc);

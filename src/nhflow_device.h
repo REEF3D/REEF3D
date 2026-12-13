@@ -89,6 +89,7 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_WVC,                         // the relaxation zones: the constants of the wave (nhk_wtarget) ...
                 NA_ZRG, NA_ZRB, NA_ZPH, NA_ZET, // ... per zone column: relax4_wg, relax4_nb, k x, eta of the wave ...
                 NA_TU, NA_TV, NA_TW,            // ... per cell of a zone column: u, v, w of the wave
+                NA_ICP, NA_ICS, NA_ISS, NA_ITM, // ... an irregular wave: its components, the spatial phases, the times
                 NA_BED, NA_ZP,                  // the bed, ZP (the sigma levels of the cells)
                 NA_KS,                          // the roughness of the bed (A 519, nhflow_bcmom)
                 NA_SIG, NA_SGX, NA_SGY, NA_SGXX,// the projection (A 520 2): sig, the metrics sigx, sigy, sigxx (F) ...
@@ -269,6 +270,7 @@ public:
     std::string solve_info() const;
 private:
     long nz=0;                    // the zone columns (0: no relaxation zones)
+    std::vector<double> irrwe;    // an irregular wave of the zones: w, e of the components (the time of the targets)
     int wsw=0;                    // the switches of the zones (nhf_par::wsw without the time window)
 
     nhflow_device_backend *be=nullptr;

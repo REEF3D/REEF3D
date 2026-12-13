@@ -273,6 +273,16 @@ bool wave_interface::wave_harmonics_c(wave_harm &h, double &wdepth) const
     return pwave->wave_harmonics(h);
 }
 
+bool wave_interface::wave_irregular_c(wave_irr &h, double &wdepth) const
+{
+    wdepth = wD;
+
+    if(!legacy_on || pfield->size()>0)
+    return false;
+
+    return pwave->wave_irregular(h);
+}
+
 double wave_interface::wave_fi_c(lexer *p, ghostcell *pgc, int q, double z)
 {
     z = MAX(z,-wD);

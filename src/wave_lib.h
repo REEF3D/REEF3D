@@ -44,6 +44,16 @@ struct wave_harm
     double A[5] = {0.0,0.0,0.0,0.0,0.0};
 };
 
+// a first-order irregular wave as its components (wave_lib_irregular_1st, the NHFLOW device: nhflow_device_waves.h):
+// eta = sum A cos(k (cosb x + sinb y) - w t - e), u, v, w with the cosh and sinh ratios of the depth d; the
+// velocities times mu, mv (cos and sin of the direction B 105 without spreading, B 130 0; else 1)
+struct wave_irr
+{
+    int M = 0;
+    double d = 0.0, mu = 1.0, mv = 1.0;
+    std::vector<double> k, w, e, A, cb, sb;
+};
+
 using namespace std;
 
 class wave_lib
@@ -131,6 +141,9 @@ public:
 
     // the wave as harmonics (wave_harm); false if the library is not of this form
     virtual bool wave_harmonics(wave_harm&) const {return false;}
+
+    // the wave as components of a first-order irregular sea (wave_irr); false if the library is not of this form
+    virtual bool wave_irregular(wave_irr&) const {return false;}
 
     virtual double wave_eta_c(lexer *p, int q) {return wave_eta(p,cache_x[q],cache_y[q]);}
     virtual double wave_fi_c(lexer *p, int q, double z) {return wave_fi(p,cache_x[q],cache_y[q],z);}
