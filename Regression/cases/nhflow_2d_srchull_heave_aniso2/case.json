@@ -1,0 +1,12 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the band width from the grid normal to the hull (NHF_SRC_ANISO=2) instead of NHF_SRC_PSI.",
+ "env": {
+  "NHF_SRC_ANISO": "2",
+  "NHF_SRC_PSI": null
+ },
+ "covers": [
+  "NHF_SRC_ANISO=2"
+ ],
+ "architect": "Ahmet Soydan"
+}

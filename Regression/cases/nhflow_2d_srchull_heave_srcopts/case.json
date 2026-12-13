@@ -1,0 +1,15 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the strength options of the sources: NHF_SRC_K, NHF_SRC_QV, NHF_SRC_WL, NHF_SRC_FBW, NHF_SRC_NOMETRIC.",
+ "env": {
+  "NHF_SRC_K": "0.1",
+  "NHF_SRC_QV": "0.5",
+  "NHF_SRC_WL": "1",
+  "NHF_SRC_FBW": "0.2",
+  "NHF_SRC_NOMETRIC": "1"
+ },
+ "covers": [
+  "NHF_SRC_K, NHF_SRC_QV, NHF_SRC_WL, NHF_SRC_FBW, NHF_SRC_NOMETRIC"
+ ],
+ "architect": "Ahmet Soydan"
+}

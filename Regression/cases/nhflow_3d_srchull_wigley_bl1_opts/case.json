@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_srchull_wigley",
+ "description": "nhflow_3d_srchull_wigley with NHF_BL=1 and the geometry options: NHF_BL_U, _T, _B, _ZW, _YC, sinkage and trim (NHF_BL_SINK, NHF_BL_TRIM), trip (NHF_BL_XTR), no surface wake (NHF_BL_FSW=0), loads on the body (NHF_BL_LOADS=0).",
+ "env": {
+  "NHF_BL_L": "4.0",
+  "NHF_BL_XFP": "4.0",
+  "NHF_BL": "1",
+  "NHF_BL_U": "2.5",
+  "NHF_BL_T": "0.25",
+  "NHF_BL_B": "0.4",
+  "NHF_BL_ZW": "3.9",
+  "NHF_BL_YC": "2.8",
+  "NHF_BL_SINK": "0.01",
+  "NHF_BL_TRIM": "0.2",
+  "NHF_BL_XTR": "0.1",
+  "NHF_BL_FSW": "0",
+  "NHF_BL_LOADS": "0"
+ },
+ "covers": [
+  "NHF_BL_U, _T, _B, _ZW, _YC, _SINK, _TRIM, _XTR, _FSW, NHF_BL_LOADS=0"
+ ],
+ "architect": "Ahmet Soydan"
+}

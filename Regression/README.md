@@ -105,6 +105,9 @@ Each case is a directory in `cases/` with a `case.json` and either its own `cont
  "control_set": {"B 1": "0.025"},      // same for the DIVEMesh control.txt
  "np": 4, "steps": 40, "dump_every": 0,
  "files": ["floating.stl"],            // extra input files copied into the run directory
+ "env": {"NHF_SRC": "1.0"},            // environment of the run (the NHF_* options of the ship branch); merged with the
+                                       // base's, null removes an entry; NHF_* of the calling shell are never passed;
+                                       // written to case_env.sh in the run directory
  "tags": ["quick", "2d"],
  "same_as": "<case>",                  // SEASTATE: bitwise the result of that case (other ranks); checked by `ranks`, not inherited
  "same_as_rtol": 1e-5,                 // with same_as: converged runs whose iterations differ (lagged halos): Hs relative to
@@ -1560,6 +1563,29 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `nhflow_3d_wetdry_island_mpi2` | 2 | the same on 2 ranks, `same_as` the 1-rank run within 1e-8: the bed smoothing A 509 from the old values |
 | `nhflow_3d_si_wetdry_island` | 1 | the same with the semi-implicit step (A 510 11, A 520 2, A 537 1) |
 | `nhflow_3d_channel_one_cell` | 1 | two basins joined by a gap one cell wide in a wall of dry land: the cells of the gap stay wet and the water runs through (needs patch 0003) |
+
+### Ship branch: the NHF_* options (tag `ship_branch`, architect Ahmet Soydan)
+
+The options of the source hull, the hull loads, the control-volume budgets, the tank level hold and the ship boundary layer
+are environment variables (read once by the solver), given by `"env"` in `case.json`. Every option has a case; the base cases
+run the recipe of the Wigley / DTMB 5512 runs, the variants change one group of options (`./regression.py list --tags
+ship_branch` gives the description and what each case covers). Not covered: NHF_SRC_STL / NHF_SRC_TOP (sources from a point
+file of Cases/WIGLEY/srcpts.py).
+
+The references were blessed on Betzy (foss/2023a, GCC 12.3, the suite's `-O2 -ffp-contract=off`) on 13 Dec 2026; two runs of
+every case agree bitwise. On a glibc older than 2.35 (Betzy: 2.34) the build of these flags does not link: libmvec has no
+vector `cosh`, which `wave_lib_irregular_1st.cpp` declares; there a small object defining `_ZGVbN2v_cosh` as two scalar `cosh`
+calls, linked before `-lmvec`, is needed.
+
+| case | np | what it exercises |
+|---|---|---|
+| `nhflow_2d_srchull_heave` | 1 | 2D cylinder in a stream of 1 m/s, heave forced from `6DOF_motion.dat`: the source-hull recipe (NHF_SRC, _FORCE=2, _PSI, _WATER, _VMATCH=3, _VFLUX, _RAMP, _MOVE=2, _WALL=4, _WALLC, _PHELD) and the loads from outside the band (NHF_LOAD_D, _PAR, _PROBE) |
+| `nhflow_2d_srchull_heave_*` (26) | 1 | one option group each: _FORCE=1/3, _VMATCH=1/2 (+ _MDEPTH, _MREL, _PROBE, _VREL), _MOVE=1, no wall, _WALL=1/2/3, the wall options (_WALLN, _WALLD, _WALLR, _WALLH, _TBMIN, _TVMAX), _WALL=5 (+ _WALLP, _WALLU, _WALLS, NHF_LOAD_DN, NHF_LOAD_MASK), the source options (_K, _QV, _WL, _FBW, _NOMETRIC, _FB, _OPT), _ANISO=1/2/3, _LOCAL (+ _LTAU), _THIN, the load hooks (NHF_LOAD_BINS, _FLUX, _STAGE), NHF_LOAD_HYB, NHF_CV / _CV_M, NHF_SIGMA_STAGE, NHF_SRC_GB, NHF_HLLD / NHF_BSPLIT, the dumps (_DUMP, _WALLDUMP, _DIAG) |
+| `nhflow_2d_df_heave_slip1`, `_slip2` | 1 | the cylinder with plain direct forcing (no NHF_SRC) and NHF_SLIP=1 / 2 |
+| `nhflow_2d_srchull_free` (+ `_am`, `_am6`, `_box1`, `_box2`, `_box3`) | 1 | heave free, neutrally buoyant (X 22 = rho V), NHF_HOLD and NHF_TEST_LOAD; NHF_AM (c and a1..a6); the box loads NHF_LOAD_BOX=1/2/3 (+ _T, _S, _TE) |
+| `nhflow_2d_srchull_waves` (+ `_tank`) | 1 | 2D wave tank with a current on a background (B 523) and a B 520 beach, fixed source hull; NHF_BEACH_CONS and NHF_GEN_FLOAT |
+| `nhflow_3d_srchull_wigley` (+ `_free`, `_hyb`) | 2 | Wigley hull (dx L/40) at Fn 0.40, fixed; heave and pitch free; NHF_LOAD_HYB |
+| `nhflow_3d_srchull_wigley_bl1`, `_bl1_opts`, `_bl2`, `_bl3` | 2 | the displacement body of the ship boundary layer: NHF_BL=1/2/3 and every NHF_BL_* option |
 
 Tag `quick` selects a subset that runs in a few minutes. Adding a case: copy a directory, edit,
 run `./regression.py run ... --cases <new>`, check it, then `bless`.

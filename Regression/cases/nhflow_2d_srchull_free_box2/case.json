@@ -1,0 +1,14 @@
+{
+ "base": "nhflow_2d_srchull_free",
+ "description": "nhflow_2d_srchull_free with NHF_LOAD_BOX=2 (box without the source integrals, hydrostatics of the reading).",
+ "env": {
+  "NHF_CV": "3.5,6.5",
+  "NHF_CV_M": "5.0,2.0",
+  "NHF_LOAD_BOX": "2",
+  "NHF_LOAD_BOX_T": "0.02"
+ },
+ "covers": [
+  "NHF_LOAD_BOX=2 (nhflow_cvbox_load_noq)"
+ ],
+ "architect": "Ahmet Soydan"
+}

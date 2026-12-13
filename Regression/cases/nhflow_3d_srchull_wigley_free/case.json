@@ -1,0 +1,14 @@
+{
+ "base": "nhflow_3d_srchull_wigley",
+ "description": "nhflow_3d_srchull_wigley with heave and pitch free (X 11), held for 0.02 s (NHF_HOLD).",
+ "env": {
+  "NHF_HOLD": "0.02"
+ },
+ "ctrl_set": {
+  "X 11": "0 0 1 0 1 0"
+ },
+ "covers": [
+  "moving source hull in 3D (NHF_SRC_MOVE=2, wall cells following the hull)"
+ ],
+ "architect": "Ahmet Soydan"
+}

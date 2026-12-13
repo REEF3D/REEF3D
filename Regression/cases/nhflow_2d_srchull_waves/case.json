@@ -1,0 +1,38 @@
+{
+ "description": "2D wave tank (17 m, waves 40 mm / 0.98 s, current 5 mm/s from B 514 on a background B 523, beach as B 520 method 2) with a fixed source hull (the recipe of nhflow_2d_srchull_heave): the set-up of the Wigley head-wave runs in 2D.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 80,
+ "files": [
+  "floating.stl"
+ ],
+ "env": {
+  "NHF_SRC": "0.005",
+  "NHF_SRC_K": "0.0",
+  "NHF_SRC_FORCE": "2",
+  "NHF_SRC_WATER": "1",
+  "NHF_SRC_VMATCH": "3",
+  "NHF_SRC_VFLUX": "1",
+  "NHF_SRC_PSI": "0.04",
+  "NHF_SRC_RAMP": "0.2",
+  "NHF_SRC_MOVE": "2",
+  "NHF_SRC_WALL": "4",
+  "NHF_SRC_WALLC": "1",
+  "NHF_SRC_PHELD": "1",
+  "NHF_LOAD_D": "0.04",
+  "NHF_LOAD_PAR": "1"
+ },
+ "tags": [
+  "2d",
+  "nhflow",
+  "6dof",
+  "srchull",
+  "waves",
+  "ship_branch"
+ ],
+ "covers": [
+  "source hull in waves with a current",
+  "iowave_nhflow_relax background and B 520 beach with a body"
+ ],
+ "architect": "Ahmet Soydan"
+}

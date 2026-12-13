@@ -1,0 +1,16 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with heave free (X 11 1), neutrally buoyant (X 22 = rho V of the submerged cylinder), held until 0.05 s (NHF_HOLD) and then a vertical test load of 50 N (NHF_TEST_LOAD): the layer of NHF_LOAD_D on both sides of the equation of motion.",
+ "env": {
+  "NHF_HOLD": "0.05",
+  "NHF_TEST_LOAD": "0.0,50.0,0.0"
+ },
+ "ctrl_set": {
+  "X 11": "0 0 1 0 0 0",
+  "X 22": "822.97"
+ },
+ "covers": [
+  "sixdof_obj_nhflow::solve_eqmotion_nhflow NHF_HOLD, NHF_TEST_LOAD, layer of NHF_LOAD_D (Gdf_)"
+ ],
+ "architect": "Ahmet Soydan"
+}

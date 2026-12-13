@@ -1,0 +1,13 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave without the slip wall (NHF_SRC_WALL unset): sources only.",
+ "env": {
+  "NHF_SRC_WALL": null,
+  "NHF_SRC_WALLC": null,
+  "NHF_SRC_PHELD": null
+ },
+ "covers": [
+  "NHF_SRC_MOVE=2 without the wall"
+ ],
+ "architect": "Ahmet Soydan"
+}

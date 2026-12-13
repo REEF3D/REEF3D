@@ -1,0 +1,15 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with NHF_SRC_WALL=5, NHF_SRC_WALLP=291 (projection, level flux, give-back), NHF_SRC_WALLU=3, NHF_SRC_WALLS=1.",
+ "env": {
+  "NHF_SRC_WALL": "5",
+  "NHF_SRC_WALLP": "291",
+  "NHF_SRC_WALLU": "3",
+  "NHF_SRC_WALLS": "1",
+  "NHF_SRC_PHELD": null
+ },
+ "covers": [
+  "NHF_SRC_WALLP=291, NHF_SRC_WALLU=3, NHF_SRC_WALLS=1"
+ ],
+ "architect": "Ahmet Soydan"
+}

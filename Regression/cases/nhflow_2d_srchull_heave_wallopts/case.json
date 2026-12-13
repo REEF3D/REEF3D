@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave (NHF_SRC_WALL=4) with the wall options off their defaults: NHF_SRC_WALLN=1, NHF_SRC_WALLD, NHF_SRC_WALLR, NHF_SRC_WALLH=0, NHF_SRC_TBMIN, NHF_SRC_TVMAX, no NHF_SRC_WALLC, no NHF_SRC_PHELD.",
+ "env": {
+  "NHF_SRC_WALLN": "1",
+  "NHF_SRC_WALLD": "0.03",
+  "NHF_SRC_WALLR": "0.5",
+  "NHF_SRC_WALLH": "0",
+  "NHF_SRC_TBMIN": "0.4",
+  "NHF_SRC_TVMAX": "0.8",
+  "NHF_SRC_WALLC": null,
+  "NHF_SRC_PHELD": null
+ },
+ "covers": [
+  "NHF_SRC_WALLN, _WALLD, _WALLR, _WALLH, _TBMIN, _TVMAX"
+ ],
+ "architect": "Ahmet Soydan"
+}

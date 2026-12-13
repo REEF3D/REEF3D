@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_srchull_wigley",
+ "description": "nhflow_3d_srchull_wigley with the boundary layer from the run (NHF_BL=2): the mean flow of 0.01..0.04 s at NHF_BL_DN from the wall gives the edge velocity, two updates (NHF_BL_NUP=2), sample points kept clear of the body (NHF_BL_CLEAR), the transfer from the wall (NHF_BL_TRANSFER=0), loads on the kept hull before the update (NHF_BL_LOADS=2), dumps.",
+ "steps": 20,
+ "env": {
+  "NHF_BL_L": "4.0",
+  "NHF_BL_XFP": "4.0",
+  "NHF_BL": "2",
+  "NHF_BL_T0": "0.01",
+  "NHF_BL_T1": "0.04",
+  "NHF_BL_NUP": "2",
+  "NHF_BL_DN": "0.15",
+  "NHF_BL_CLEAR": "0.12",
+  "NHF_BL_TRANSFER": "0",
+  "NHF_BL_LOADS": "2",
+  "NHF_BL_DUMP": "1",
+  "NHF_BL_LMAX": "0.1"
+ },
+ "covers": [
+  "nhflow_shipbl_apply NHF_BL=2 (edge velocity from the run, update of the body)",
+  "NHF_BL_T0, _T1, _NUP, _DN, _CLEAR, _TRANSFER=0, _LOADS=2, _LMAX"
+ ],
+ "architect": "Ahmet Soydan"
+}

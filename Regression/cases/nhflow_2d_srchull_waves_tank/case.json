@@ -1,0 +1,12 @@
+{
+ "base": "nhflow_2d_srchull_waves",
+ "description": "nhflow_2d_srchull_waves with the tank level hold: the beach keeps the volume (NHF_BEACH_CONS=1) and the generation zone lets its mean level and current float (NHF_GEN_FLOAT=1).",
+ "env": {
+  "NHF_BEACH_CONS": "1",
+  "NHF_GEN_FLOAT": "1"
+ },
+ "covers": [
+  "iowave_nhflow_relax NHF_BEACH_CONS, NHF_GEN_FLOAT"
+ ],
+ "architect": "Ahmet Soydan"
+}

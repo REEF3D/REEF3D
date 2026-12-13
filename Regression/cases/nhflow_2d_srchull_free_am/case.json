@@ -1,0 +1,11 @@
+{
+ "base": "nhflow_2d_srchull_free",
+ "description": "nhflow_2d_srchull_free with an added mass on both sides (NHF_AM = 0.5 of the body).",
+ "env": {
+  "NHF_AM": "0.5"
+ },
+ "covers": [
+  "NHF_AM = c"
+ ],
+ "architect": "Ahmet Soydan"
+}

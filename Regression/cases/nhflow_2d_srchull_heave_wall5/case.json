@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the wall inside the projection (NHF_SRC_WALL=5, experimental, WALLP=1, WALLU=1, WALLS=0) and the load options NHF_LOAD_DN=2, NHF_LOAD_MASK=1.",
+ "env": {
+  "NHF_SRC_WALL": "5",
+  "NHF_SRC_WALLP": "1",
+  "NHF_SRC_WALLU": "1",
+  "NHF_SRC_WALLS": "0",
+  "NHF_SRC_PHELD": null,
+  "NHF_LOAD_DN": "2",
+  "NHF_LOAD_MASK": "1"
+ },
+ "covers": [
+  "NHF_SRC_WALL=5 (nhflow_srchull::wallp, wallu)",
+  "NHF_LOAD_DN",
+  "NHF_LOAD_MASK"
+ ],
+ "architect": "Ahmet Soydan"
+}

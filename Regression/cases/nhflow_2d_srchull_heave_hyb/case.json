@@ -1,0 +1,11 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the hybrid reading (NHF_LOAD_HYB): the surface reading ahead of x_CoG - 0.2 m, the parabola behind x_CoG - 0.1 m.",
+ "env": {
+  "NHF_LOAD_HYB": "-0.2,-0.1"
+ },
+ "covers": [
+  "NHF_LOAD_HYB"
+ ],
+ "architect": "Ahmet Soydan"
+}

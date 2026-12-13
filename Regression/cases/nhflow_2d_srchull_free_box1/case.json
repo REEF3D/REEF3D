@@ -1,0 +1,15 @@
+{
+ "base": "nhflow_2d_srchull_free",
+ "description": "nhflow_2d_srchull_free with the heave force from the box budget (NHF_LOAD_BOX=1, NHF_LOAD_BOX_T, NHF_LOAD_BOX_S) after NHF_HOLD.",
+ "env": {
+  "NHF_CV": "3.5,6.5",
+  "NHF_CV_M": "5.0,2.0",
+  "NHF_LOAD_BOX": "1",
+  "NHF_LOAD_BOX_T": "0.02",
+  "NHF_LOAD_BOX_S": "1.0"
+ },
+ "covers": [
+  "NHF_LOAD_BOX=1, NHF_LOAD_BOX_T, NHF_LOAD_BOX_S"
+ ],
+ "architect": "Ahmet Soydan"
+}

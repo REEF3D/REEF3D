@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_srchull_wigley",
+ "description": "nhflow_3d_srchull_wigley_free with NHF_BL=3 (start with the body of NHF_BL=1, update from the run), sample points from the wall (NHF_BL_DNBODY=0).",
+ "steps": 20,
+ "env": {
+  "NHF_BL_L": "4.0",
+  "NHF_BL_XFP": "4.0",
+  "NHF_BL": "3",
+  "NHF_BL_T0": "0.01",
+  "NHF_BL_T1": "0.04",
+  "NHF_BL_DNBODY": "0",
+  "NHF_HOLD": "0.02"
+ },
+ "ctrl_set": {
+  "X 11": "0 0 1 0 1 0"
+ },
+ "covers": [
+  "NHF_BL=3 with a free hull (sample points following the 6DOF motion)",
+  "NHF_BL_DNBODY=0"
+ ],
+ "architect": "Ahmet Soydan"
+}

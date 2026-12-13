@@ -1,0 +1,15 @@
+{
+ "base": "nhflow_3d_srchull_wigley",
+ "description": "nhflow_3d_srchull_wigley_free with the hybrid reading over the bow quarter (NHF_LOAD_HYB=-1.025,-0.975).",
+ "env": {
+  "NHF_HOLD": "0.02",
+  "NHF_LOAD_HYB": "-1.025,-0.975"
+ },
+ "ctrl_set": {
+  "X 11": "0 0 1 0 1 0"
+ },
+ "covers": [
+  "NHF_LOAD_HYB on a ship"
+ ],
+ "architect": "Ahmet Soydan"
+}

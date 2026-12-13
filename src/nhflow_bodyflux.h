@@ -333,6 +333,83 @@ namespace nhflow_bodyflux
         }
     }
     
+    // NHF_SRC_GB=1 (10 Dec 2026, experiment): the give-back of NHF_SRC_WALLP bit 256 for the source hull WITHOUT the wall in
+    // the fluxes (NHF_SRC_WALL=4 and below, wallp() = 0): every face between a column with a free surface and a column under
+    // the hull (top cell inside the hull surface, FB < 0, or held, nhflow_srchull::held) keeps its HLL flux, and the column
+    // with the free surface gets back what the jump term c (D_next - D_cell) / 2 of that flux takes from it through such a
+    // face (nhflow_srchull::gb: water level nhflow_fsf_rk2, sigma velocity nhflow_sigma_omega, momentum nhflow_HLL).
+    // Why: with WALL=4 the radiated waves of a heaving section carry 0.54 / 0.73 of the exact damping at 18 / 30 cells per
+    // wave length (2D midship, forcing_tests/RESULTS_2026-12-10_var2d.txt), no forcing variant changes that, only dx does:
+    // the water-line swallowing of 6 Dec, the level of the columns under the hull follows the level outside through the
+    // jump term and takes the water for that from the wave. The water with a free surface is then conserved, the sum of
+    // the levels is not (as with bit 256).
+    inline bool gbw4()
+    {
+        static const int g = getenv("NHF_SRC_GB")!=nullptr ? atoi(getenv("NHF_SRC_GB")) : 0;
+        return g==1;
+    }
+    
+    inline void giveback_w4(lexer *p, fdm_nhf *d, ghostcell *pgc)
+    {
+        int i,j,k;
+        const int marge = increment::marge;
+        const int ktop = p->knoz-1;
+        static std::vector<double> XL, XR, YL, YR;
+        std::vector<double> &gb = nhflow_srchull::gb;
+        const size_t nn3 = size_t(p->imax)*p->jmax*(p->kmax+2);
+        const bool hv = !nhflow_srchull::held.empty();
+        
+        XL.assign(nn3,0.0);
+        XR.assign(nn3,0.0);
+        YL.assign(nn3,0.0);
+        YR.assign(nn3,0.0);
+        gb.assign(nn3,0.0);
+        
+        auto cfx = [&]() {return (d->Ss[IJK]<0.0 && d->Sn[IJK]>0.0) ? d->Sn[IJK]*d->Ss[IJK]/(d->Sn[IJK] - d->Ss[IJK]) : 0.0;};
+        auto cfy = [&]() {return (d->Se[IJK]<0.0 && d->Sw[IJK]>0.0) ? d->Sw[IJK]*d->Se[IJK]/(d->Sw[IJK] - d->Se[IJK]) : 0.0;};
+        
+        // a column with a free surface: its top cell is outside the hull surface and not held
+        auto out = [&](int ii, int jj) {const int i=ii, j=jj, k=ktop; return d->FB[IJK]>=0.0 && !(hv && nhflow_srchull::held[IJK]>0.5);};
+        
+        ULOOP
+        {
+            const bool o0 = out(i,j), o1 = out(i+1,j);
+            
+            if(o0!=o1)
+            {
+            const double g = cfx()*(d->Dn(i,j) - d->Ds(i,j));
+            
+            if(o0)
+            XL[IJK] = g;
+            else
+            XR[IJK] = -g;
+            }
+        }
+        
+        if(p->j_dir==1)
+        VLOOP
+        {
+            const bool o0 = out(i,j), o1 = out(i,j+1);
+            
+            if(o0!=o1)
+            {
+            const double g = cfy()*(d->Dw(i,j) - d->De(i,j));
+            
+            if(o0)
+            YL[IJK] = g;
+            else
+            YR[IJK] = -g;
+            }
+        }
+        
+        pgc->start4V(p,XR.data(),1);
+        pgc->start4V(p,YR.data(),1);
+        
+        LOOP
+        if(p->wet[IJ]==1)
+        gb[IJK] = (XL[IJK] + XR[Im1JK])/p->DXN[IP] + (p->j_dir==1 ? (YL[IJK] + YR[IJm1K])/p->DYN[JP] : 0.0);
+    }
+    
     // NHF_SRC_WALL=5: the pressure nodes inside the hull (no open link; their rows of the Poisson matrix are
     // p = 0, nhflow_membrane_row) take the mean of their neighbours, three node layers deep. The closed
     // links let nothing of it act on the water; the loads of the hull, which take the pressure near the hull surface

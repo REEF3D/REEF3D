@@ -1,0 +1,17 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the mirror hull (NHF_SRC_FORCE=3): no sources, the cells inside are ghost cells of a free-slip wall.",
+ "env": {
+  "NHF_SRC_FORCE": "3",
+  "NHF_SRC_VMATCH": null,
+  "NHF_SRC_VFLUX": null,
+  "NHF_SRC_MOVE": null,
+  "NHF_SRC_WALL": null,
+  "NHF_SRC_WALLC": null,
+  "NHF_SRC_PHELD": null
+ },
+ "covers": [
+  "NHF_SRC_FORCE=3 (nhflow_srchull::mirror)"
+ ],
+ "architect": "Ahmet Soydan"
+}

@@ -1,0 +1,11 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the sigma metrics updated per RK stage (NHF_SIGMA_STAGE=1).",
+ "env": {
+  "NHF_SIGMA_STAGE": "1"
+ },
+ "covers": [
+  "nhflow_momentum_RK2 NHF_SIGMA_STAGE"
+ ],
+ "architect": "Ahmet Soydan"
+}

@@ -1,0 +1,40 @@
+{
+ "description": "2D cylinder (R 0.4 m, dx 0.05 m) in a stream of 1 m/s (NHF_SRC), heave forced from 6DOF_motion.dat (25 mm, T 0.8 s): the source-hull recipe of the ship branch: band of sources (NHF_SRC_FORCE=2, NHF_SRC_PSI), water inside (NHF_SRC_WATER), tangent stream following the level (NHF_SRC_VMATCH=3, NHF_SRC_VFLUX), sources with the hull velocity (NHF_SRC_MOVE=2), slip wall inside the band (NHF_SRC_WALL=4, NHF_SRC_WALLC=1), no pressure source between held cells (NHF_SRC_PHELD), loads from outside the band with the layer (NHF_LOAD_D, NHF_LOAD_PAR) and probe loads.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 60,
+ "files": [
+  "floating.stl",
+  "6DOF_motion.dat"
+ ],
+ "env": {
+  "NHF_SRC": "1.0",
+  "NHF_SRC_K": "0.0",
+  "NHF_SRC_FORCE": "2",
+  "NHF_SRC_WATER": "1",
+  "NHF_SRC_VMATCH": "3",
+  "NHF_SRC_VFLUX": "1",
+  "NHF_SRC_PSI": "0.04",
+  "NHF_SRC_RAMP": "0.2",
+  "NHF_SRC_MOVE": "2",
+  "NHF_SRC_WALL": "4",
+  "NHF_SRC_WALLC": "1",
+  "NHF_SRC_PHELD": "1",
+  "NHF_LOAD_D": "0.04",
+  "NHF_LOAD_PAR": "1",
+  "NHF_LOAD_PROBE": "-0.04,0,0.04,0.08"
+ },
+ "tags": [
+  "2d",
+  "nhflow",
+  "6dof",
+  "srchull",
+  "ship_branch"
+ ],
+ "covers": [
+  "nhflow_srchull (NHF_SRC, _K, _FORCE=2, _PSI, _WATER, _VMATCH=3, _VFLUX, _RAMP, _MOVE=2)",
+  "sixdof_obj_nhflow source band and slip wall (NHF_SRC_WALL=4, _WALLC, _PHELD)",
+  "6DOF_obj_nhflow_forces_stl NHF_LOAD_D, NHF_LOAD_PAR, NHF_LOAD_PROBE (REEF3D_6DOF_probe_0.dat)"
+ ],
+ "architect": "Ahmet Soydan"
+}

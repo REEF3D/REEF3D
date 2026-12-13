@@ -1,0 +1,14 @@
+{
+ "base": "nhflow_2d_srchull_free",
+ "description": "nhflow_2d_srchull_free with NHF_LOAD_BOX=3 (box oscillation and reading mean over NHF_LOAD_BOX_TE).",
+ "env": {
+  "NHF_CV": "3.5,6.5",
+  "NHF_CV_M": "5.0,2.0",
+  "NHF_LOAD_BOX": "3",
+  "NHF_LOAD_BOX_TE": "0.1"
+ },
+ "covers": [
+  "NHF_LOAD_BOX=3, NHF_LOAD_BOX_TE"
+ ],
+ "architect": "Ahmet Soydan"
+}

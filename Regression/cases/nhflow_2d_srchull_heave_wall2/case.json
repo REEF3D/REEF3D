@@ -1,0 +1,11 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with NHF_SRC_WALL=2.",
+ "env": {
+  "NHF_SRC_WALL": "2"
+ },
+ "covers": [
+  "NHF_SRC_WALL=2"
+ ],
+ "architect": "Ahmet Soydan"
+}

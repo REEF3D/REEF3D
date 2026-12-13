@@ -1,0 +1,15 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the local sources of thin rows (NHF_SRC_LOCAL=2, NHF_SRC_LTAU; experiment, rejected 20 Nov 2026) and no wall.",
+ "env": {
+  "NHF_SRC_LOCAL": "2",
+  "NHF_SRC_LTAU": "0.1",
+  "NHF_SRC_WALL": null,
+  "NHF_SRC_WALLC": null,
+  "NHF_SRC_PHELD": null
+ },
+ "covers": [
+  "NHF_SRC_LOCAL, NHF_SRC_LTAU"
+ ],
+ "architect": "Ahmet Soydan"
+}

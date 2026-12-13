@@ -1,0 +1,14 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with NHF_SRC_MOVE=1 (the core moves with the hull) and no wall.",
+ "env": {
+  "NHF_SRC_MOVE": "1",
+  "NHF_SRC_WALL": null,
+  "NHF_SRC_WALLC": null,
+  "NHF_SRC_PHELD": null
+ },
+ "covers": [
+  "NHF_SRC_MOVE=1"
+ ],
+ "architect": "Ahmet Soydan"
+}

@@ -1,0 +1,11 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the give-back at the water line of the wall (NHF_SRC_GB=1).",
+ "env": {
+  "NHF_SRC_GB": "1"
+ },
+ "covers": [
+  "nhflow_bodyflux NHF_SRC_GB"
+ ],
+ "architect": "Ahmet Soydan"
+}

@@ -1,0 +1,12 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the HLL experiments: a factor on the jump term (NHF_HLLD) and the split of the jump into depth mean and layer deviation (NHF_BSPLIT).",
+ "env": {
+  "NHF_HLLD": "0.8",
+  "NHF_BSPLIT": "0.2"
+ },
+ "covers": [
+  "nhflow_HLL NHF_HLLD, NHF_BSPLIT"
+ ],
+ "architect": "Ahmet Soydan"
+}

@@ -1,0 +1,15 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the load test hooks: per-section loads (NHF_LOAD_BINS, with the probe distances), the normal velocity at the probes (NHF_LOAD_FLUX), the loads of every RK stage (NHF_LOAD_STAGE).",
+ "env": {
+  "NHF_LOAD_BINS": "4,4.4,5.6",
+  "NHF_LOAD_FLUX": "1",
+  "NHF_LOAD_STAGE": "1"
+ },
+ "covers": [
+  "NHF_LOAD_BINS (REEF3D_6DOF_bins_0.dat)",
+  "NHF_LOAD_FLUX",
+  "NHF_LOAD_STAGE"
+ ],
+ "architect": "Ahmet Soydan"
+}

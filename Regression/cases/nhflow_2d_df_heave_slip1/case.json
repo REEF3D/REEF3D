@@ -1,0 +1,26 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "the cylinder of nhflow_2d_srchull_heave with plain direct forcing (X 15 2, no NHF_SRC): the cut cells force only the normal velocity (NHF_SLIP=1, experiment).",
+ "env": {
+  "NHF_SRC": null,
+  "NHF_SRC_K": null,
+  "NHF_SRC_FORCE": null,
+  "NHF_SRC_WATER": null,
+  "NHF_SRC_VMATCH": null,
+  "NHF_SRC_VFLUX": null,
+  "NHF_SRC_PSI": null,
+  "NHF_SRC_RAMP": null,
+  "NHF_SRC_MOVE": null,
+  "NHF_SRC_WALL": null,
+  "NHF_SRC_WALLC": null,
+  "NHF_SRC_PHELD": null,
+  "NHF_LOAD_D": null,
+  "NHF_LOAD_PAR": null,
+  "NHF_LOAD_PROBE": null,
+  "NHF_SLIP": "1"
+ },
+ "covers": [
+  "NHF_SLIP=1"
+ ],
+ "architect": "Ahmet Soydan"
+}

@@ -164,9 +164,13 @@ def load_case(name, _seen=None):
         control = list(b["control_lines"])
         ctrl = list(b["ctrl_lines"])
         files = list(b["files_abs"])
+        # "env": the environment of the base with this case's entries on top (null removes an entry)
+        env = dict(b.get("env", {}))
+        env.update(c.get("env", {}))
+        c["env"] = {k: v for k, v in env.items() if v is not None}
         # inherit everything that is not specific to the base case's own files/overrides
         for k, v in b.items():
-            if k not in ("name", "dir", "base", "control_lines", "ctrl_lines", "files_abs", "files",
+            if k not in ("name", "dir", "base", "control_lines", "ctrl_lines", "files_abs", "files", "env",
                          "control_set", "ctrl_set", "control_add", "ctrl_add", "description", "covers", "same_as",
                          "same_as_rtol", "same_as_atol", "same_as_skip", "part_of", "remote", "folders_absent",
                          "folders_present", "files_present", "no_empty_folders"):
@@ -188,6 +192,7 @@ def load_case(name, _seen=None):
     c.setdefault("dump_every", 0)
     c.setdefault("solver", "cfd")
     c.setdefault("tags", [])
+    c["env"] = {k: str(v) for k, v in c.get("env", {}).items() if v is not None}
     return c
 
 
@@ -277,6 +282,10 @@ def write_inputs(c, rundir, steps_override=None):
         f.write("\n".join(ctrl) + "\n")
     for src in c["files_abs"]:
         shutil.copy(src, rundir)
+    # the environment of the case, for a run by hand: . ./case_env.sh
+    if c["env"]:
+        with open(os.path.join(rundir, "case_env.sh"), "w") as f:
+            f.write("".join("export %s=%s\n" % (k, shlex.quote(v)) for k, v in sorted(c["env"].items())))
 
 
 def run_case(c, args, outroot):
@@ -330,7 +339,10 @@ def run_case(c, args, outroot):
             return finish_run(rundir, info, args)
         remote = (rc, os.path.abspath(rdir))
         info["remote_dir"] = os.path.relpath(rdir, rundir)
-    env = dict(os.environ)
+    # the NHF_* test options of the ship branch (environment variables, read once by the solver) come only from the
+    # case's "env", never from the calling shell: a run is the same wherever it is started
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NHF_")}
+    env.update(c["env"])
     env["REEF3D_REGRESSION_DIR"] = DUMP_DIR
     env["REEF3D_REGRESSION_EVERY"] = str(c.get("dump_every", 0))
     env.setdefault("OMP_NUM_THREADS", "1")

@@ -1,0 +1,14 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the thin-row option (NHF_SRC_THIN=1; experiment, rejected 20 Nov 2026) and no wall.",
+ "env": {
+  "NHF_SRC_THIN": "1",
+  "NHF_SRC_WALL": null,
+  "NHF_SRC_WALLC": null,
+  "NHF_SRC_PHELD": null
+ },
+ "covers": [
+  "NHF_SRC_THIN"
+ ],
+ "architect": "Ahmet Soydan"
+}

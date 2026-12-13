@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the tangential extension of the outer flow inside (NHF_SRC_VMATCH=2, NHF_SRC_PROBE, NHF_SRC_VREL), fixed sources.",
+ "env": {
+  "NHF_SRC_VMATCH": "2",
+  "NHF_SRC_PROBE": "2.0",
+  "NHF_SRC_VREL": "0.05",
+  "NHF_SRC_VFLUX": null,
+  "NHF_SRC_MOVE": null,
+  "NHF_SRC_WALL": null,
+  "NHF_SRC_WALLC": null,
+  "NHF_SRC_PHELD": null
+ },
+ "covers": [
+  "NHF_SRC_VMATCH=2, NHF_SRC_PROBE, NHF_SRC_VREL"
+ ],
+ "architect": "Ahmet Soydan"
+}

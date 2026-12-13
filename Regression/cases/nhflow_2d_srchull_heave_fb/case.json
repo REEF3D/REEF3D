@@ -1,0 +1,13 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the source strength from the flow (NHF_SRC_FB=1) and the test switch NHF_SRC_OPT=2 (no sigma velocity term).",
+ "env": {
+  "NHF_SRC_FB": "1",
+  "NHF_SRC_OPT": "2"
+ },
+ "covers": [
+  "NHF_SRC_FB=1 (nhflow_srchull::feedback)",
+  "NHF_SRC_OPT"
+ ],
+ "architect": "Ahmet Soydan"
+}

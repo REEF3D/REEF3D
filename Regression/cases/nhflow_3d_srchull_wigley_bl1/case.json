@@ -1,0 +1,15 @@
+{
+ "base": "nhflow_3d_srchull_wigley",
+ "description": "nhflow_3d_srchull_wigley with the hull replaced by its displacement body from the double-body flow (NHF_BL=1, nhflow_shipbl), the loads on the hull itself (NHF_BL_LOADS default 1), the body written (NHF_BL_DUMP).",
+ "env": {
+  "NHF_BL_L": "4.0",
+  "NHF_BL_XFP": "4.0",
+  "NHF_BL": "1",
+  "NHF_BL_DUMP": "1"
+ },
+ "covers": [
+  "nhflow_shipbl (NHF_BL=1)",
+  "nhflow_shipbl_apply NHF_BL_LOADS=1, NHF_BL_DUMP"
+ ],
+ "architect": "Ahmet Soydan"
+}

@@ -1,0 +1,13 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the diagnostic outputs: sources of the first stage (NHF_SRC_DUMP), wall cells (NHF_SRC_WALLDUMP), the fastest cell (NHF_SRC_DIAG).",
+ "env": {
+  "NHF_SRC_DUMP": "1",
+  "NHF_SRC_WALLDUMP": "0.0,0.05",
+  "NHF_SRC_DIAG": "1"
+ },
+ "covers": [
+  "NHF_SRC_DUMP, NHF_SRC_WALLDUMP, NHF_SRC_DIAG"
+ ],
+ "architect": "Ahmet Soydan"
+}

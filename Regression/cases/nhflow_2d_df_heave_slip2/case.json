@@ -1,0 +1,26 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "as nhflow_2d_df_heave_slip1 with the cut cells not forced (NHF_SLIP=2).",
+ "env": {
+  "NHF_SRC": null,
+  "NHF_SRC_K": null,
+  "NHF_SRC_FORCE": null,
+  "NHF_SRC_WATER": null,
+  "NHF_SRC_VMATCH": null,
+  "NHF_SRC_VFLUX": null,
+  "NHF_SRC_PSI": null,
+  "NHF_SRC_RAMP": null,
+  "NHF_SRC_MOVE": null,
+  "NHF_SRC_WALL": null,
+  "NHF_SRC_WALLC": null,
+  "NHF_SRC_PHELD": null,
+  "NHF_LOAD_D": null,
+  "NHF_LOAD_PAR": null,
+  "NHF_LOAD_PROBE": null,
+  "NHF_SLIP": "2"
+ },
+ "covers": [
+  "NHF_SLIP=2"
+ ],
+ "architect": "Ahmet Soydan"
+}

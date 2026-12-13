@@ -1,0 +1,17 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the transparent interior (NHF_SRC_FORCE=1): the cells of the hull forced to the stream, sources from chi; no tangent stream, wall or moving sources.",
+ "env": {
+  "NHF_SRC_FORCE": "1",
+  "NHF_SRC_VMATCH": null,
+  "NHF_SRC_VFLUX": null,
+  "NHF_SRC_MOVE": null,
+  "NHF_SRC_WALL": null,
+  "NHF_SRC_WALLC": null,
+  "NHF_SRC_PHELD": null
+ },
+ "covers": [
+  "NHF_SRC_FORCE=1"
+ ],
+ "architect": "Ahmet Soydan"
+}

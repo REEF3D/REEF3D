@@ -969,6 +969,10 @@ void nhflow_HLL::aij_E(lexer *&p, fdm_nhf *&d, int ipol)
     if(nhflow_bodyflux::cont(p,d))
     nhflow_bodyflux::continuity_flux(p,d,pgc);
     
+    // NHF_SRC_GB=1: the give-back at the water line for the source hull without the wall in the fluxes (nhflow_bodyflux.h)
+    if(nhflow_srchull::active() && nhflow_srchull::wallp()==0 && nhflow_bodyflux::gbw4() && d->FB!=nullptr)
+    nhflow_bodyflux::giveback_w4(p,d,pgc);
+    
     LOOP
     WETDRY
     {

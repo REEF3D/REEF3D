@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the stream inside matched to the shell (NHF_SRC_VMATCH=1, NHF_SRC_MDEPTH, NHF_SRC_MREL), fixed sources (no NHF_SRC_MOVE, no wall).",
+ "env": {
+  "NHF_SRC_VMATCH": "1",
+  "NHF_SRC_MDEPTH": "2.0",
+  "NHF_SRC_MREL": "0.5",
+  "NHF_SRC_VFLUX": null,
+  "NHF_SRC_MOVE": null,
+  "NHF_SRC_WALL": null,
+  "NHF_SRC_WALLC": null,
+  "NHF_SRC_PHELD": null
+ },
+ "covers": [
+  "NHF_SRC_VMATCH=1, NHF_SRC_MDEPTH, NHF_SRC_MREL"
+ ],
+ "architect": "Ahmet Soydan"
+}

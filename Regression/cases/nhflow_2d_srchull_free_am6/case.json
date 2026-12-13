@@ -1,0 +1,11 @@
+{
+ "base": "nhflow_2d_srchull_free",
+ "description": "nhflow_2d_srchull_free with the diagonal added mass given per degree of freedom (NHF_AM = \"a1,..,a6\").",
+ "env": {
+  "NHF_AM": "0,0,20,0,0,0"
+ },
+ "covers": [
+  "NHF_AM = \"a1,..,a6\""
+ ],
+ "architect": "Ahmet Soydan"
+}

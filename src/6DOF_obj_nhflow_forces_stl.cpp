@@ -22,6 +22,9 @@ Author: Hans Bihs
 
 #include<sstream>
 #include<vector>
+#include<deque>
+#include<algorithm>
+#include<array>
 #include<fstream>
 #include"6DOF_obj_nhflow.h"
 #include"gradient.h"
@@ -31,6 +34,9 @@ Author: Hans Bihs
 #include"nhflow_fsf_hull.h"
 #include"nhflow_hullbody.h"
 #include"nhflow_thinbody.h"
+
+bool nhflow_cvbox_load(double &fx, double &fz, double &my, double &x0, double &z0);   // nhflow_cvbox.cpp (NHF_LOAD_BOX)
+void nhflow_cvbox_load_noq(double &fz, double &my);                                     // the same without rho g int Q dt (=2)
 
 // NHF_BL: the loads on the hull itself while the solver runs with its displacement body (nhflow_shipbl_apply.cpp)
 int nhflow_shipbl_loads(const Eigen::Matrix3d&, const Eigen::Vector3d&, int&);
@@ -117,7 +123,8 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     
     A=0.0;
     Xe=Ye=Ze=Ke=Me=Ne=0.0;
-    
+    double Zh = 0.0, Mh = 0.0;  // hydrostatic part of Ze and Me alone (NHF_LOAD_BOX=2)
+
     // distributed loads (fluid_member): the hull forces binned along the member, this rank's part
     external_strips_zero();
     
@@ -183,6 +190,46 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     static const double ldn = getenv("NHF_LOAD_DN")!=nullptr ? atof(getenv("NHF_LOAD_DN")) : 0.0;
     const bool lsrc = (!frac && ldist>0.0 && load_P==nullptr && !amr_point_grid);
     layer_load_ = lsrc;
+
+    // NHF_LOAD_HYB="a,b" (13 Dec 2026, with NHF_LOAD_D and NHF_LOAD_PAR): the reading at the hull surface (pressure and
+    // water level at the hull, no layer) in the bow region, the parabola of NHF_LOAD_PAR elsewhere. Weight of the surface
+    // reading w = 1 at x - x_CoG = a, 0 at x - x_CoG = b, linear between and held beyond. Why: Wigley III forced at
+    // Fn 0.40 with the box budgets per section (NHF_CV, Betzy job 1891466): 80-100 % of the pitch damping that the
+    // parabola misses is in the forward quarter (x_CoG - 2 to - 1 m), where the damping pressure falls off with the
+    // distance from the hull and the surface pressure matches the box; midship and aft the surface over-reads and the
+    // parabola matches. Offline, surface in the bow quarter and parabola elsewhere: b55 +7/+12/-4/-8 % of Journée
+    // against -20/-20/-31/-37 % (Cases/WIGLEY/RESULTS_2026-12-13_sec40_probes.txt).
+    static double hyba = 0.0, hybb = 0.0;
+    static bool hyb = false, hyb_read = false;
+
+    if(!hyb_read)
+    {
+        hyb_read = true;
+
+        if(getenv("NHF_LOAD_HYB")!=nullptr)
+        {
+            const std::string s(getenv("NHF_LOAD_HYB"));
+            const size_t c = s.find(',');
+
+            if(c!=std::string::npos)
+            {
+                hyba = atof(s.substr(0,c).c_str());
+                hybb = atof(s.substr(c+1).c_str());
+                hyb = fabs(hybb - hyba)>1.0e-12;
+            }
+
+            if(p->mpirank==0)
+            cout<<"NHF_LOAD_HYB: "<<(hyb ? "surface reading at x - x_CoG = " : "IGNORED (needs a,b with a != b) ")<<hyba<<", parabola from "<<hybb<<endl;
+        }
+    }
+
+    auto hyb_w = [&](double x) -> double
+    {
+        if(!(hyb && lsrc && lpar))
+        return 0.0;
+
+        return MAX(0.0, MIN(1.0, (x - c_(0) - hybb)/(hyba - hybb)));
+    };
     
     // NHF_LOAD_PROBE="d1,d2,..." (metres, at most 8; 3 Dec 2026): the loads of the non-hydrostatic pressure taken at these
     // distances from the hull along its normal, beside the loads of the run (X 42), to REEF3D_6DOF_probe_<n>.dat:
@@ -212,6 +259,20 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     
     const int nprobe = (load_P==nullptr && !frac) ? int(probe.size()) : 0;
     double prl[51];
+    
+    // NHF_LOAD_FLUX=1 (10 Dec 2026, test hook, needs NHF_LOAD_PROBE): the normal velocity of the water at the probe
+    // distances, u.n of the cell-centred velocity at the sample point, integrated over the wet hull as int u.n dS,
+    // int u.n n_z dS, int u.n N_5 dS (N_5 = r_z n_x - r_x n_z about the origin of the body), to
+    // REEF3D_6DOF_flux_<n>.dat. The rigid hull has u.n = w_b n_z + q N_5 (heave velocity w_b, pitch rate q about y in tank
+    // axes), so the last two against (G33 w_b + G35 q)/rho and (G35 w_b + G55 q)/rho of the probe file say how much of the
+    // hull motion reaches the water outside the band (Wigley forced pitch: is the damping low because the band passes on
+    // too little of the motion?). No effect on the run.
+    static const bool lflux = getenv("NHF_LOAD_FLUX")!=nullptr && atoi(getenv("NHF_LOAD_FLUX"))==1;
+    const int nflux = lflux ? nprobe : 0;
+    double fxl[24];
+    
+    for(int qa=0; qa<24; ++qa)
+    fxl[qa] = 0.0;
     
     // NHF_LOAD_BINS="n,x0,x1" (test hook, 5 Dec 2026; at most 40 bins): the vertical force of the run's own loads split
     // into n sections of equal length between the tank positions x0 and x1 [m], to REEF3D_6DOF_bins_<n>.dat: per
@@ -249,6 +310,14 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     
     for(int qa=0; qa<80; ++qa)
     binl[qa] = 0.0;
+    
+    // 12 Dec 2026: with NHF_LOAD_PROBE as well, the vertical force of the full pressure (non-hydrostatic + hydrostatic of
+    // the level above the sample) at every probe distance per section, after the columns above (probe by probe, sections
+    // inside): where along the hull the reading at a distance loses the damping the box budgets of NHF_CV sections hold.
+    double binp[320];
+    
+    for(int qa=0; qa<320; ++qa)
+    binp[qa] = 0.0;
     
     // NHF_LOAD_MASK=1 (5 Dec 2026, off by default): the non-hydrostatic pressure of the loads interpolated from the nodes of
     // the water only. With the slip wall inside the projection (NHF_SRC_WALL=5) the cells inside the hull are closed
@@ -433,8 +502,10 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
             {
                 const double off = (ldn>0.0 ? MAX(ldist, ldn*sample_dist_nhflow(pl,*WLl,x,y,z,nx,ny,nz)/(pl->X42>0.0 ? pl->X42 : 1.0)) : ldist) + bloff;
                 const double e1 = pl->ccslipol4(dl->eta,x + nx*off,y + ny*off);
+                const double ep = lpar ? (4.0*e1 - pl->ccslipol4(dl->eta,x + 2.0*nx*off,y + 2.0*ny*off))/3.0 : e1;
+                const double wh = hyb_w(x);
 
-                return lpar ? (4.0*e1 - pl->ccslipol4(dl->eta,x + 2.0*nx*off,y + 2.0*ny*off))/3.0 : e1;
+                return wh>0.0 ? wh*pl->ccslipol4(dl->eta,x + nx*bloff,y + ny*bloff) + (1.0 - wh)*ep : ep;
             }
 
             if(!ws)
@@ -524,7 +595,9 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
                 Ke += ry*fz - rz*fy;
                 Me += rz*fx - rx*fz;
                 Ne += rx*fy - ry*fx;
-                
+                Zh += -pfac*hsp*w*nz;
+                Mh += -pfac*hsp*w*(rz*nx - rx*nz);
+
                 Xe_p += fx;
                 Ye_p += fy;
                 Ze_p += fz;
@@ -567,6 +640,12 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
                 else
                 pval = (4.0*pval - p2)/3.0;
                 }
+
+                // NHF_LOAD_HYB: the surface pressure in the bow region
+                const double whq = lsrc ? hyb_w(mx[q]) : 0.0;
+
+                if(whq>0.0)
+                pval = whq*psample(pl, dl, *WLl, dl->P, mx[q] + nx*bloff, my[q] + ny*bloff, mz[q] + nz*bloff) + (1.0 - whq)*pval;
                 // hydrostatic pressure at the quadrature point
                 const double hsp = load_P!=nullptr ? 0.0 : MAX(0.0, (p->wd + eta_hull(mx[q],my[q],mz[q]) - mz[q])*p->W1*fabs(p->W22));
                 
@@ -589,6 +668,23 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
                         prl[6*m+3] -= hm*wq*nx;
                         prl[6*m+4] -= hm*wq*nz;
                         prl[6*m+5] -= hm*wq*N5;
+                        
+                        if(nb>0)
+                        {
+                            const int ibp = MAX(0,MIN(nb-1,int(double(nb)*(mx[q]-binx0)/(binx1-binx0))));
+                            binp[m*nb + ibp] -= (pm + hm)*wq*nz;
+                        }
+                        
+                        if(nflux>0)
+                        {
+                            const double xs = mx[q] + nx*dm, ys = my[q] + ny*dm, zs = mz[q] + nz*dm;
+                            const double un = nx*pl->ccipol4V(dl->U, *WLl, dl->bed, xs, ys, zs)
+                                            + ny*pl->ccipol4V(dl->V, *WLl, dl->bed, xs, ys, zs)
+                                            + nz*pl->ccipol4V(dl->W, *WLl, dl->bed, xs, ys, zs);
+                            fxl[3*m]   += un*wq;
+                            fxl[3*m+1] += un*wq*nz;
+                            fxl[3*m+2] += un*wq*N5;
+                        }
                     }
                     
                     prl[48] += p->W1*wq*nz*nz;
@@ -600,11 +696,13 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
                 {
                     const double rgx = mx[q] - c_(0), rgy = my[q] - c_(1), rgz = mz[q] - c_(2);
                     const double N[6] = {nx, ny, nz, rgy*nz - rgz*ny, rgz*nx - rgx*nz, rgx*ny - rgy*nx};
-                    const double gl = frac ? (2.0/3.0 - sq + sq*sq/3.0)*doff : (lpar ? 2.0/3.0 : 1.0)*ldq;
+                    const double gl = (1.0 - whq)*(lpar ? 2.0/3.0 : 1.0)*ldq;
 
+                    // X 15 11: the product in the order of hans_dev (bitwise the same loads)
                     for(int qa=0; qa<6; ++qa)
                     for(int qb=0; qb<6; ++qb)
-                    Gl[qa][qb] += p->W1*gl*(A_sub/3.0)*N[qa]*N[qb];
+                    Gl[qa][qb] += frac ? p->W1*(2.0/3.0 - sq + sq*sq/3.0)*doff*(A_sub/3.0)*N[qa]*N[qb]
+                                       : p->W1*gl*(A_sub/3.0)*N[qa]*N[qb];
                 }
                 
                 const double w  = A_sub/3.0;
@@ -631,12 +729,14 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
                 Ke += ry*fz - rz*fy;
                 Me += rz*fx - rx*fz;
                 Ne += rx*fy - ry*fx;
-                
+                Zh += -pfac*hsp*w*nz;
+                Mh += -pfac*hsp*w*(rz*nx - rx*nz);
+
                 Xe_p += fx;
                 Ye_p += fy;
                 Ze_p += fz;
             }
-            
+
             if(external_strips_on())
             {
                 const double ta[3] = {ax,ay,az}, tb[3] = {bx,by,bz}, tc[3] = {cx,cy,cz};
@@ -686,7 +786,9 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
 	Xe_v = pgc->globalsum(Xe_v);
 	Ye_v = pgc->globalsum(Ye_v);
 	Ze_v = pgc->globalsum(Ze_v);
-    
+    Zh = pgc->globalsum(Zh);
+    Mh = pgc->globalsum(Mh);
+
     // X 15 11, NHF_LOAD_D: the layer of water between the hull and the sample points
     if(frac || lsrc)
     {
@@ -754,7 +856,196 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
 	Xe += p->W20*Mass_fb;
 	Ye += p->W21*Mass_fb;
 	Ze += p->W22*Mass_fb;
-    
+
+    // NHF_LOAD_BOX=1 (11 Dec 2026, test): the heave force and the pitch moment from the momentum budget of box 1 of NHF_CV
+    // (with NHF_CV_M; nhflow_cvbox.cpp), after the last time step, instead of the pressure read at the hull: the forced runs
+    // (Cases/WIGLEY op20c, op00c) give the damping of the flow there, which the readings miss. F = F_box + offset; the offset
+    // (buoyancy at rest, which the box does not see, the weight and the mean of the flow) is the mean of (loads - box) over the
+    // NHF_LOAD_BOX_T seconds (default 1) before NHF_HOLD, frozen then; before NHF_HOLD the loads of the reading act. The box
+    // moment is taken to the centre of gravity with its x force.
+    // NHF_LOAD_BOX=2 (11 Dec 2026, evening): the box without the integrated source terms rho g int Qv dt, rho g int Qm dt, plus
+    // the hydrostatic part of the reading (rho g (eta - z) over the wetted hull = buoyancy of the submerged volume). The
+    // integrals drift without end in a stream (Qm = -U V of the source dipole, about -5000 N m/s for Wigley Fn 0.40; Qv after
+    // the release about +100 N/s), which a frozen offset cannot take: the wb138/wb150 runs with =1 blew up 1.4-2.6 s after it.
+    // =2 is stable but changes the physics: the hydrostatic reading is not the buoyancy of the source volume (Wigley Fn 0.40
+    // heave -20 %).
+    // NHF_LOAD_BOX=3 (12 Dec 2026): the full box, but the source integrals take Q - (mean of Q over the last NHF_LOAD_BOX_TE
+    // seconds, the encounter period) instead of Q: the constant source goes, the periodic part stays untouched. Then the
+    // loads are complementary: box - mean_Te(box) + mean_Te(reading), i.e. the oscillation from the box and the slow part
+    // (sinkage, trim) from the reading. No offset. The means are trailing means over exactly NHF_LOAD_BOX_TE (from the
+    // cumulative integrals, linear interpolation at the start of the window), updated once per step (finalize); before one
+    // window of history the reading acts alone.
+    if(getenv("NHF_LOAD_BOX")!=nullptr && atoi(getenv("NHF_LOAD_BOX"))==3)
+    {
+        static const double bte = getenv("NHF_LOAD_BOX_TE")!=nullptr ? atof(getenv("NHF_LOAD_BOX_TE")) : 0.0;
+        static const double bscal = getenv("NHF_LOAD_BOX_S")!=nullptr ? atof(getenv("NHF_LOAD_BOX_S")) : 1.0;
+        // history: t, qz, qm (source integrals), Cbz, Cbm (int of the box loads), Cpz, Cpm (int of the reading)
+        static std::deque<std::array<double,7> > hist;
+        static double dz = 0.0, dm = 0.0;           // integrated trailing mean of the source terms
+        static double cbz = 0.0, cbm = 0.0, cpz = 0.0, cpm = 0.0;
+        static double t0 = -1.0;
+        static bool told = false, tact = false;
+
+        double bfx, bfz, bmy, bx0, bz0, fz0, my0;
+
+        if(bte<=0.0)
+        {
+            if(!told && p->mpirank==0)
+            cout<<"NHF_LOAD_BOX=3: NHF_LOAD_BOX_TE (encounter period) not set, box loads off"<<endl;
+            told = true;
+        }
+        else if(nhflow_cvbox_load(bfx,bfz,bmy,bx0,bz0))
+        {
+            nhflow_cvbox_load_noq(fz0,my0);
+            const double qz = bfz - fz0;    //  rho g int Qv dt
+            const double qm = bmy - my0;    // -rho g int Qm dt
+
+            // value of column k at time tw by linear interpolation in the history (first entry if older)
+            auto at = [&](double tw, int k)
+            {
+                if(hist.empty()) return 0.0;
+                if(tw<=hist.front()[0]) return hist.front()[k];
+                for(size_t i=hist.size()-1; i>0; --i)
+                if(hist[i-1][0]<=tw)
+                {
+                    const double a = (tw - hist[i-1][0])/std::max(hist[i][0]-hist[i-1][0],1.0e-12);
+                    return hist[i-1][k] + a*(hist[i][k] - hist[i-1][k]);
+                }
+                return hist.front()[k];
+            };
+
+            // drift-free box loads with the source integrals of the history so far
+            double z3 = (bfz - dz)*bscal;
+            double m3 = (bmy - dm)*bscal;
+            double fx3 = bfx*bscal;
+            double mc3 = m3 - ((c_(2) - bz0)*fx3 - (c_(0) - bx0)*z3);
+
+            if(finalize)
+            {
+                const double tn = p->simtime + p->dt;
+
+                if(t0<0.0)
+                {
+                    t0 = tn;
+                    hist.push_back({tn,qz,qm,0.0,0.0,0.0,0.0});
+                }
+                else
+                {
+                    const double dtn = tn - hist.back()[0];
+                    const double tw = std::max(tn - bte, t0);
+                    const double w = tn - tw;
+
+                    if(w>0.0)
+                    {
+                        dz += dtn*(qz - at(tw,1))/w;
+                        dm += dtn*(qm - at(tw,2))/w;
+                    }
+
+                    z3 = (bfz - dz)*bscal;
+                    m3 = (bmy - dm)*bscal;
+                    mc3 = m3 - ((c_(2) - bz0)*fx3 - (c_(0) - bx0)*z3);
+
+                    cbz += dtn*z3;  cbm += dtn*mc3;
+                    cpz += dtn*Ze;  cpm += dtn*Me;
+                    hist.push_back({tn,qz,qm,cbz,cbm,cpz,cpm});
+
+                    while(hist.size()>2 && hist[1][0]<=tn-bte-1.0e-9)
+                    hist.pop_front();
+                }
+            }
+
+            const double tl = hist.empty() ? 0.0 : hist.back()[0];
+
+            if(t0>=0.0 && tl-t0>=bte)
+            {
+                const double tw = tl - bte;
+                const double mbz = (cbz - at(tw,3))/bte, mbm = (cbm - at(tw,4))/bte;
+                const double mpz = (cpz - at(tw,5))/bte, mpm = (cpm - at(tw,6))/bte;
+
+                if(!tact && p->mpirank==0)
+                cout<<"NHF_LOAD_BOX=3: from "<<p->simtime<<" s box oscillation + reading mean (T_e "<<bte<<" s); mean box "<<mbz<<" N, "<<mbm<<" N m, mean reading "<<mpz<<" N, "<<mpm<<" N m"<<endl;
+                tact = true;
+
+                Ze = z3 - mbz + mpz;
+                Me = mc3 - mbm + mpm;
+            }
+        }
+        else if(!told && p->mpirank==0)
+        {
+            told = true;
+            cout<<"NHF_LOAD_BOX=3: no box loads yet (NHF_CV and NHF_CV_M needed)"<<endl;
+        }
+    }
+
+    {
+        static const int lboxm = getenv("NHF_LOAD_BOX")!=nullptr ? atoi(getenv("NHF_LOAD_BOX")) : 0;
+        static const bool lbox = lboxm==1 || lboxm==2;
+        static const double thold = getenv("NHF_HOLD")!=nullptr ? atof(getenv("NHF_HOLD")) : 0.0;
+        static const double tavg = getenv("NHF_LOAD_BOX_T")!=nullptr ? atof(getenv("NHF_LOAD_BOX_T")) : 1.0;
+        // NHF_LOAD_BOX_S: factor on the box loads, for 2D (width of the loads of the hull / width of the box slab)
+        static const double bscal = getenv("NHF_LOAD_BOX_S")!=nullptr ? atof(getenv("NHF_LOAD_BOX_S")) : 1.0;
+        static double sz = 0.0, sm = 0.0, sw = 0.0, oz = 0.0, om = 0.0;
+        static bool frozen = false, told = false;
+
+        double bfx, bfz, bmy, bx0, bz0;
+
+        if(lbox && nhflow_cvbox_load(bfx,bfz,bmy,bx0,bz0))
+        {
+            if(lboxm==2)
+            {
+                double fz0, my0;
+                nhflow_cvbox_load_noq(fz0,my0);
+                bfz = fz0;
+                bmy = my0;
+            }
+
+            bfx *= bscal;
+            bfz *= bscal;
+            bmy *= bscal;
+
+            double bmc = bmy - ((c_(2) - bz0)*bfx - (c_(0) - bx0)*bfz);
+            const double tn = p->simtime;
+
+            // =2: buoyancy from the reading (already global sums, about the centre of gravity, full width)
+            if(lboxm==2)
+            {
+                bfz += Zh;
+                bmc += Mh;
+            }
+
+            if(!frozen)
+            {
+                if(finalize && tn>=thold-tavg)
+                {
+                    sz += (Ze - bfz)*p->dt;
+                    sm += (Me - bmc)*p->dt;
+                    sw += p->dt;
+                }
+
+                if(tn>=thold && sw>0.0)
+                {
+                    oz = sz/sw;
+                    om = sm/sw;
+                    frozen = true;
+
+                    if(p->mpirank==0)
+                    cout<<"NHF_LOAD_BOX: from "<<tn<<" s heave force and pitch moment of the box; offsets "<<oz<<" N, "<<om<<" N m (mean over "<<sw<<" s)"<<endl;
+                }
+            }
+
+            if(frozen)
+            {
+                Ze = bfz + oz;
+                Me = bmc + om;
+            }
+        }
+        else if(lbox && !told && p->mpirank==0)
+        {
+            told = true;
+            cout<<"NHF_LOAD_BOX: no box loads yet (NHF_CV and NHF_CV_M needed)"<<endl;
+        }
+    }
+
     
     // NHF_LOAD_PROBE
     if(nprobe>0)
@@ -788,10 +1079,45 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
         }
     }
     
+    // NHF_LOAD_FLUX
+    if(nflux>0)
+    {
+        pgc->globalsum(fxl,24);
+        
+        if(p->mpirank==0 && finalize==1)
+        {
+            static std::vector<std::ofstream*> fout;
+            
+            if(int(fout.size())<=n6DOF)
+            fout.resize(n6DOF+1,nullptr);
+            
+            if(fout[n6DOF]==nullptr)
+            {
+                char name[200];
+                snprintf(name,200,"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_flux_%i.dat",n6DOF);
+                fout[n6DOF] = new std::ofstream(name);
+                fout[n6DOF]->precision(9);
+                
+                *fout[n6DOF]<<"time";
+                for(int m=0; m<nflux; ++m)
+                *fout[n6DOF]<<" \t Q_"<<probe[m]<<" \t Qz_"<<probe[m]<<" \t Q5_"<<probe[m];
+                *fout[n6DOF]<<endl;
+            }
+            
+            *fout[n6DOF]<<curr_time;
+            for(int m=0; m<3*nflux; ++m)
+            *fout[n6DOF]<<" \t "<<fxl[m];
+            *fout[n6DOF]<<endl;
+        }
+    }
+    
     // NHF_LOAD_BINS
     if(nb>0)
     {
         pgc->globalsum(binl,2*nb);
+        
+        if(nprobe>0)
+        pgc->globalsum(binp,nprobe*nb);
         
         if(p->mpirank==0 && finalize==1)
         {
@@ -806,12 +1132,17 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
                 snprintf(name,200,"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_bins_%i.dat",n6DOF);
                 bout[n6DOF] = new std::ofstream(name);
                 bout[n6DOF]->precision(9);
-                *bout[n6DOF]<<"time \t "<<nb<<" sections from x = "<<binx0<<" to "<<binx1<<" m: Fz of the non-hydrostatic pressure, then Fz of the hydrostatic pressure"<<endl;
+                *bout[n6DOF]<<"time \t "<<nb<<" sections from x = "<<binx0<<" to "<<binx1<<" m: Fz of the non-hydrostatic pressure, then Fz of the hydrostatic pressure";
+                for(int m=0; m<nprobe; ++m)
+                *bout[n6DOF]<<", then Fz at the probe distance "<<probe[m];
+                *bout[n6DOF]<<endl;
             }
             
             *bout[n6DOF]<<curr_time;
             for(int m=0; m<2*nb; ++m)
             *bout[n6DOF]<<" \t "<<binl[m];
+            for(int m=0; m<nprobe*nb; ++m)
+            *bout[n6DOF]<<" \t "<<binp[m];
             *bout[n6DOF]<<endl;
         }
     }
