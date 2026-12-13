@@ -594,7 +594,9 @@ void wave_lib_spectrum::spec2d_parameters(lexer *p)
                     const double tot = cum[nf-1];
 
                     std::mt19937_64 gen(p->B139>0 ? (unsigned long long)p->B139 : (unsigned long long)time(0));
-                    std::uniform_real_distribution<double> uni(0.0,1.0);
+                    // uniform in [0, 1) from the top 53 bits: uniform_real_distribution is not the same in libstdc++ and
+                    // libc++ (long double on x86), so the draws would differ between Linux and macOS
+                    auto uni = [](std::mt19937_64 &g) {return double(g() >> 11)*(1.0/9007199254740992.0);};
 
                     std::vector<double> mix(nd), mcum(nd+1);
 
@@ -676,7 +678,17 @@ void wave_lib_spectrum::spec2d_parameters(lexer *p)
                         for(int n=0; n<Nf; ++n)
                         {
                             if(n%Nd==0)
-                            std::shuffle(lvl.begin(),lvl.end(),gen);
+                            {
+                                // Fisher-Yates with the draws written out: std::shuffle is not the same in libstdc++ and libc++, so
+                                // the order would differ between Linux and macOS; j uniform in [0, i] by rejection (2^64 mod (i+1))
+                                for(int i=Nd-1; i>0; --i)
+                                {
+                                    const unsigned long long m = (unsigned long long)(i+1), t = (0ULL - m) % m;
+                                    unsigned long long r;
+                                    do r = gen(); while(r < t);
+                                    std::swap(lvl[i],lvl[int(r % m)]);
+                                }
+                            }
 
                             component(tot*(double(n)+0.5)/double(Nf),(double(lvl[n%Nd])+0.5)/double(Nd),cw[n],cb[n]);
                         }
