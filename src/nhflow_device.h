@@ -247,6 +247,8 @@ private:
     bool dfuse=false;             // ... its rows straight into level 0 of the REEFMG hierarchy (else the solve on the host)
     solver *dsolv=nullptr;        // ... the solver of the CPU (A 500 3, or no REEFMG device)
     long dsolves=0, diters=0;     // ... the device solves and their iterations
+    int dsweeps=2;                // ... the preconditioner: zebra sweeps of vertical lines on the fine level (REEF3D_NHFLOW_DEVICE_DSWEEPS)
+    int dbatch=1, pbatch=2;       // the iterations krylov_gpu queues at first, for the diffusion and the projection
     double dworst=0.0;
     void diffuse(lexer*,const nhf_host_par &H,int UHi,int VHi,int WHi,int UHo,int VHo,int WHo);
     int sgh=1;                    // the half width of the filter of sigma_update (nhflow_filter)

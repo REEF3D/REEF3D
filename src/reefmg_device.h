@@ -25,6 +25,7 @@ Architect: Hans Bihs
 
 #include <string>
 #include <vector>
+#include <algorithm>
 
 namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail; struct rmg_dfp;}
 
@@ -208,6 +209,10 @@ public:
                    double tol,int maxit,double &relres);
     //  krylov_gpu's waits for the stop since the last reset_vcycles()
     long krylov_polls() const {return npoll;}
+    //  the iterations krylov_gpu queues before its first poll (the count of the last solve): a caller with two kinds
+    //  of solve on one device (NHFLOW: the projection and the diffusion) keeps one count for each
+    int batch() const {return kbatch;}
+    void set_batch(int b){kbatch=std::max(b,1);}
 
     //  N 28, the outer iteration on the device: x = A^-1 b with the exact operator (the stored
     //  rows and the column data of level 0 in double-float, see RMG_PL), by BiCGStab of

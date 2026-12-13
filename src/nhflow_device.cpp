@@ -485,6 +485,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         if(rmgaoff[RMG_P+m]-rmgaoff[RMG_P] != m*(rmgaoff[RMG_N]-rmgaoff[RMG_P]) || (rmgaoff[RMG_N]-rmgaoff[RMG_P])%4!=0)
         rmgfuse = dfuse = false;
 
+        const char *es = getenv("REEF3D_NHFLOW_DEVICE_DSWEEPS");
+        if(es!=nullptr && atoi(es)>0)
+        dsweeps = atoi(es);
+
         const char *et = getenv("REEF3D_NHFLOW_DEVICE_PTOL");
         if(et!=nullptr && atof(et)>0.0)
         ptol = atof(et);
@@ -1773,10 +1777,16 @@ void nhflow_device::diffuse(lexer *p, const nhf_host_par &H, int UHi, int VHi, i
     be->sync(err);
     ++nsync;
 
-    rmg->coarsen(rmglev);
+    // the fine level alone (nuse 1): the system is close to the identity (dt nu over the square of the spacing small
+    // but for thin cells, where the vertical coupling dominates), so BiCGStab preconditioned by dsweeps zebra
+    // sweeps of vertical lines (exact in the vertical) converges in one or two iterations, without the hierarchy of
+    // the projection (its coarsening at every solve was most of the cost)
+    rmg->coarsen(1);
+    rmg->set_batch(dbatch);
     double rel = 1.0;
-    const int it = khost ? rmg->krylov(rmglev,2,2,0,16,1,ptol,pmaxit,rel)
-                         : rmg->krylov_gpu(rmglev,2,2,0,16,1,ptol,pmaxit,rel);
+    const int it = khost ? rmg->krylov(1,0,0,0,dsweeps,1,ptol,pmaxit,rel)
+                         : rmg->krylov_gpu(1,0,0,0,dsweeps,1,ptol,pmaxit,rel);
+    dbatch = rmg->batch();
 
     if(!rmg->sync(err))
     cout<<"NHFLOW device: the solve of the diffusion failed: "<<err<<endl;
@@ -1960,9 +1970,11 @@ void nhflow_device::device_solve(lexer *p)
     ++nsync;
 
     rmg->coarsen(rmglev);
+    rmg->set_batch(pbatch);
     double rel = 1.0;
     const int it = khost ? rmg->krylov(rmglev,2,2,0,16,1,ptol,pmaxit,rel)
                          : rmg->krylov_gpu(rmglev,2,2,0,16,1,ptol,pmaxit,rel);
+    pbatch = rmg->batch();
 
     if(!rmg->sync(err))
     cout<<"NHFLOW device: the solve failed: "<<err<<endl;
@@ -1978,8 +1990,20 @@ void nhflow_device::device_solve(lexer *p)
 
 std::string nhflow_device::solve_info() const
 {
+    std::string dline;
+    if(dsolves>0)
+    {
+        std::ostringstream o;
+        o<<"the diffusion solved on "<<rmg->name()<<": the fine level, "<<dsweeps<<" zebra sweeps of vertical lines, BiCGStab in single precision to "
+         <<ptol<<", "<<setprecision(3)<<double(diters)/double(dsolves)<<" iterations per solve, the worst "<<dworst<<", "<<dsolves<<" solves";
+        dline = o.str();
+    }
+
     if(!nh)
-    return "";
+    return dline;
+
+    if(!dline.empty())
+    dline = "\nNHFLOW device: "+dline;
 
     if(rmg==nullptr)
     return rmgmsg.empty() ? "the projection solved on the host (the solver of the CPU)" : rmgmsg;
@@ -1990,7 +2014,7 @@ std::string nhflow_device::solve_info() const
      <<pworst<<", "<<psolves<<" solves, GPU busy "<<rmg->gpu_time()<<" s, "
      <<(khost ? std::string("the scalars on the host (REEF3D_NHFLOW_DEVICE_HOSTKRYLOV)")
               : "the scalars and the stop on the device, "+std::to_string(rmg->krylov_polls())+" waits");
-    return o.str();
+    return o.str()+dline;
 }
 
 // the solve of the pressure correction on the host with the solver of the CPU (psolv->startF as nhflow_pjm_corr): the
