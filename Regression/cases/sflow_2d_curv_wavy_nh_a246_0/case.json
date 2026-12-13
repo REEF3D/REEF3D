@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_curv_wavy_nh",
+ "ctrl_add": [
+  "A 246 0"
+ ],
+ "description": "sflow_2d_curv_wavy_nh (the explicit step with the non-hydrostatic pressure A 220 2 on the wavy, skewed curvilinear grid) without wave breaking (A 246 0): the CPU run of the device cases below (the device has no breaking with the non-hydrostatic pressure; with A 246 1 the run differs).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "curvilinear",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "sflow_pjm_quad curvilinear without breaking"
+ ],
+ "architect": "Hans Bihs"
+}

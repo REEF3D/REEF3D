@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si_curv_lake_hump",
+ "ctrl_add": [
+  "A 220 2",
+  "A 246 0",
+  "A 248 0"
+ ],
+ "description": "sflow_2d_si_curv_lake_hump (A 210 13, the hump of 0.3 m running over the wavy curvilinear grid and up the emerged island) with the coupled non-hydrostatic pressure (A 220 2), wave breaking off: wetting and drying of the non-hydrostatic cells on the curvilinear grid, the cells next to dry ones hydrostatic.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "wetting_drying"
+ ],
+ "covers": [
+  "sflow_momentum_SI_nh curvilinear with wetting and drying (nh_active, the faces of dry neighbours)"
+ ],
+ "architect": "Hans Bihs"
+}

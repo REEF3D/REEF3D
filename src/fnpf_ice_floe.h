@@ -84,6 +84,7 @@ struct fnpf_ice_floe
 
     double Fc[2] = {0.0};           // contact force (obstacles: ice load), world, planar
     double Vo = 0.0;                // overwash water on the top (A 414) [m^3]
+    double hoe = 0.0;               // overwash depth that loads the floe: the part standing above the surrounding sea [m]
     double Afp = 0.0;               // loaded footprint area sum(phi*A) after the rescale (less than area when cut by the domain)
     double qo = 0.0;                // net overwash inflow of the step, RK-weighted [m^3/s]
     int ncontact = 0;
