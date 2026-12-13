@@ -157,6 +157,11 @@ struct sfl_par
     sfr lvo, lvl;        // the explicit step: the level of the outflow sides (F 50 2/3) in two numbers
     sfr ctol, cpad;      // the conjugate gradients of the explicit step: the square of their relative tolerance, 0 off (the
                          // iterations after convergence leave x and r as they are, sil_xr)
+    int ngen, gsw;       // the relaxation wave generation (B 98 2): the cells of its zone; what it relaxes (1 the level,
+                         // 2 u, 4 v, 8 w; sfl_gen_eta, sfl_gen_mom); 16 x-, 32 x+, 64 y-, 128 y+: an inflow side with
+                         // the relaxation zone, its velocities of zero gradient (vel_bc: neumann for B 98 2, not
+                         // mirrored at a wall)
+    sfr gr, gpad;        // ... the ramp of the step (iowave::ramp)
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)
@@ -735,8 +740,10 @@ SFL_INL void sfl_edge_x(const sfl_par P, int j, int s,
             }
 
             const sfr h = sfl_wl(eta[g],el[g],dep[g]);
-            const sfr ug = open!=0 ? ed[o+3*ny] : -U[c];
-            const sfr vg = open!=0 ? ed[o+4*ny] : V[c];
+            //  a wall mirrors, an inflow side of B 98 2 continues the edge cell (P.gsw 16 x-, 32 x+)
+            const int neu = (P.gsw & (side==0 ? 16 : 32))!=0 ? 1 : 0;
+            const sfr ug = open!=0 ? ed[o+3*ny] : (neu==1 ? U[bc] : -U[c]);
+            const sfr vg = open!=0 ? ed[o+4*ny] : (neu==1 ? V[bc] : V[c]);
 
             U[g] = ug;
             V[g] = vg;
@@ -778,8 +785,9 @@ SFL_INL void sfl_edge_y(const sfl_par P, int s, int i,
             }
 
             const sfr h = sfl_wl(eta[g],el[g],dep[g]);
-            const sfr ug = open!=0 ? ed[o+3*nx] : U[c];
-            const sfr vg = open!=0 ? ed[o+4*nx] : -V[c];
+            const int neu = (P.gsw & (side==0 ? 64 : 128))!=0 ? 1 : 0;
+            const sfr ug = open!=0 ? ed[o+3*nx] : (neu==1 ? U[bc] : U[c]);
+            const sfr vg = open!=0 ? ed[o+4*nx] : (neu==1 ? V[bc] : -V[c]);
 
             U[g] = ug;
             V[g] = vg;

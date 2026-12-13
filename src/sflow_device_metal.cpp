@@ -953,6 +953,43 @@ kernel void k_sfx_copyb(constant sfl_par &P [[buffer(0)]],
     sfx_copyb(P,int(g.x),int(g.y),a,b);
 }
 
+kernel void k_sfl_gen_eta(constant sfl_par &P [[buffer(0)]],
+                  const device float *gen [[buffer(1)]], device float *eta [[buffer(2)]],
+                  device float *el [[buffer(3)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfl_gen_eta(P,int(g.x),int(g.y),gen,eta,el);
+}
+kernel void k_sfl_gen_mom(constant sfl_par &P [[buffer(0)]],
+                  const device float *gen [[buffer(1)]], device float *uh [[buffer(2)]],
+                  device float *vh [[buffer(3)]], device float *wh [[buffer(4)]],
+                  device float *U [[buffer(5)]], device float *V [[buffer(6)]],
+                  device float *W [[buffer(7)]], const device float *eta [[buffer(8)]],
+                  const device float *el [[buffer(9)]], const device float *dep [[buffer(10)]],
+                  const device uchar *wet [[buffer(11)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfl_gen_mom(P,int(g.x),int(g.y),gen,uh,vh,wh,U,V,W,eta,el,dep,wet);
+}
+kernel void k_sis_gen_eta(constant sfl_par &P [[buffer(0)]],
+                  const device float *gen [[buffer(1)]], device float *eta [[buffer(2)]],
+                  device float *el [[buffer(3)]], device float *deta [[buffer(4)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_gen_eta(P,int(g.x),int(g.y),gen,eta,el,deta);
+}
+kernel void k_sis_gen_mom(constant sfl_par &P [[buffer(0)]],
+                  const device float *gen [[buffer(1)]], device float *uh [[buffer(2)]],
+                  device float *vh [[buffer(3)]], device float *U [[buffer(4)]],
+                  device float *V [[buffer(5)]], device float *duh [[buffer(6)]],
+                  device float *dvh [[buffer(7)]], device float *wh [[buffer(8)]],
+                  const device float *eta [[buffer(9)]], const device float *el [[buffer(10)]],
+                  const device float *dep [[buffer(11)]], const device uchar *wet [[buffer(12)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_gen_mom(P,int(g.x),int(g.y),gen,uh,vh,U,V,duh,dvh,wh,eta,el,dep,wet);
+}
+
 kernel void k_sil_xr(constant sfl_par &P [[buffer(0)]],
                   device float *sc [[buffer(1)]], const device float *p [[buffer(2)]],
                   const device float *ap [[buffer(3)]], device float *x [[buffer(4)]],

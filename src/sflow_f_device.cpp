@@ -57,8 +57,14 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         pgc->final(true);
     }
 
+    // the relaxation wave generation (B 98 2): the cells of the generation zone, their weights
+    std::vector<int> gi, gj;
+    std::vector<double> gw;
+    int gsw = 0;
+    const bool gen = pflow->device_gen(p,gi,gj,gw,gsw);
+
     string err;
-    pdev = new sflow_device(p,b,err);
+    pdev = new sflow_device(p,b,err,gen ? (int)gi.size() : 0);
 
     if(!pdev->ok())
     {
@@ -75,6 +81,11 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         pgc->final(true);
     }
 
+    // the relaxation wave generation (B 98 2): the cells (the semi-implicit step gets beach weights 1, replaced by those of a
+    // numerical beach below)
+    if(gen)
+    pdev->set_gen(p,gi,gj,gw,gsw);
+
     // the numerical beach (B 99 1/2, the zones of B 107): the weights of the cells, from the relaxation of a unit velocity (iowave::um_relax:
     // U = w U towards still water); 1 outside the zones
     if(pflow->device_beach(p))
@@ -90,6 +101,16 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         std::vector<double> w(size_t(p->imax*p->jmax),1.0);
         SLICELOOP4
         w[size_t(IJ)] = w1(i,j);
+
+        // the cells of the wave generation (B 98 2): um_relax relaxed them towards the waves; the zones do not overlap
+        // (iowave::device_unsupported), there the beach leaves them
+        for(size_t k=0; k<gi.size(); ++k)
+        {
+        i = gi[k];
+        j = gj[k];
+        w[size_t(IJ)] = 1.0;
+        }
+
         pdev->set_beach(p,w);
     }
 
@@ -350,6 +371,16 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     // the step on the device, then the time step of the next one from its state (waits for the device)
     double temptime=pgc->timer();
     bool good;
+
+    // the relaxation wave generation (B 98 2): the targets of the wave theory at the start of the step (as the CPU:
+    // wavegen_2D_precalc before the step), to the device while it is idle
+    if(pdev->generation())
+    {
+        pflow->wavegen_2D_precalc(p,b,pgc);
+        std::vector<double> t;
+        const double r = pflow->device_gen_targets(p,t);
+        pdev->gen_targets(t,r);
+    }
 
     if(pdev->semi_implicit())
     {

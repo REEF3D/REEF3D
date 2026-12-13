@@ -87,6 +87,44 @@ namespace
 }
 
 //  ---------------------------------------------------------- what is in
+//  the sides (1 x-, 2 x+, 4 y-, 8 y+) on which vel_bc gives the velocities of the ghost cells zero gradient: the inflow
+//  sides (boundary condition 1, 6) of the relaxation wave generation (B 98 2) that are no open edge; -1 a side that is
+//  that over part of its length only
+static int sfl_neumann_sides(lexer *p)
+{
+    if(p->B98!=2)
+    return 0;
+
+    int in[5]={0,0,0,0,0}, all[5]={0,0,0,0,0};
+
+    for(int n=0;n<p->gcbsl4_count;++n)
+    {
+        const int cs=p->gcbsl4[n][3], bc=p->gcbsl4[n][4];
+
+        if(cs<1 || cs>4)
+        continue;
+
+        const bool open=(cs==1 && p->open_xm==1) || (cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1);
+
+        ++all[cs];
+        if((bc==1 || bc==6) && !open)
+        ++in[cs];
+    }
+
+    const int bit[5]={0,1,8,4,2};
+    int m=0;
+
+    for(int cs=1;cs<=4;++cs)
+    if(in[cs]>0)
+    {
+        if(in[cs]!=all[cs])
+        return -1;
+        m|=bit[cs];
+    }
+
+    return m;
+}
+
 std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
 {
     if(p->mpi_size>1)
@@ -195,6 +233,9 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "checkpoints and restarts (P 48, I 45)";
     if(p->imin!=-3 || p->jmin!=-3 || p->imax!=p->knox+6 || p->jmax!=p->knoy+6)
     return "this layout of the slices";
+
+    if(sfl_neumann_sides(p)<0)
+    return "the relaxation wave generation (B 98 2) on a side that is an inflow side over part of its length";
 
     //  an open edge (iowave) is open along its whole length
     for(int n=0;n<p->gcbsl4_count;++n)
@@ -347,6 +388,44 @@ void sflow_device::set_beach(lexer *p,const std::vector<double> &w)
     set(SIA_NB,q,q<(long)w.size() ? w[q] : 1.0);
 }
 
+//  the relaxation wave generation (B 98 2): the cells of the generation zone (sflow_f::device_ini, iowave::device_gen).
+//  Without a numerical beach its weights are 1 (the relaxation of the semi-implicit step, sis_relax, then only clamps
+//  the level and clears duh, dvh for the face discharges, as the CPU's relax does every step)
+void sflow_device::set_gen(lexer *p,const std::vector<int> &ci,const std::vector<int> &cj,const std::vector<double> &w,int sw)
+{
+    const int n=std::min((int)ci.size(),ngen);
+
+    if(n<=0 || sw==0)
+    return;
+
+    gen=true;
+    P.ngen=n;
+    P.gsw=(sw & ((xnh || nh) ? 15 : 7)) | (P.gsw & 240);
+
+    for(int k=0;k<n;++k)
+    {
+        set(SIA_GEN,6L*k,(double)((long)(ci[k]+3)*nj + cj[k]+3));
+        set(SIA_GEN,6L*k+1,w[k]);
+        for(int m=2;m<6;++m)
+        set(SIA_GEN,6L*k+m,0.0);
+    }
+
+    if(!beach && si)
+    set_beach(p,std::vector<double>(N,1.0));
+}
+
+void sflow_device::gen_targets(const std::vector<double> &t,double ramp)
+{
+    if(!gen)
+    return;
+
+    P.gr=ramp;
+
+    for(int k=0;k<P.ngen;++k)
+    for(int m=0;m<4;++m)
+    set(SIA_GEN,6L*k+2+m,4L*k+m<(long)t.size() ? t[4L*k+m] : 0.0);
+}
+
 //  X 10 3: the level of the ship pressure of the step in a window of cells (sflow_f::device_ship)
 void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vector<double> &v)
 {
@@ -364,7 +443,7 @@ void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vect
 }
 
 //  ------------------------------------------------------------- set-up
-sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
+sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
 {
     if(p->A270==1)
     {
@@ -385,6 +464,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     return;
 
     bits=be->bits();
+    ngen=std::max(ng,0);
     nx=p->knox;
     ny=p->knoy;
     ni=nx+6;
@@ -486,6 +566,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
             if(a==SIA_NB) n=N*w;
+            if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
             if(a==SIA_SPS && P.xps!=0) n=N*w;
             //  A 212 2: the arrays of the diffusion of the semi-implicit step, its increments in fdx, fdy
             if(xdf)
@@ -562,6 +643,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
             if(a==SIA_GT) n=3L*std::max(ngt,1)*w;
             if(a==SIA_GX || a==SIA_OL || a==SIA_OLV) n=0;
+            if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
             if(a==SIA_HOC || a==SIA_BCA || a==SIA_DWC) n=N;
             if(a>=SIA_DCE && a<=SIA_VHD) n=idiff ? N*w : 0;
             if(a>=SIA_N && a<NHA_N)
@@ -614,6 +696,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     P.cor=(b->met!=nullptr && b->met->coriolis) ? 1 : 0;
     P.oxm=p->open_xm; P.oxp=p->open_xp; P.oym=p->open_ym; P.oyp=p->open_yp;
     P.pass=0;
+    //  the inflow sides with the relaxation wave generation (B 98 2): velocities of zero gradient in their ghost cells
+    //  (sflow_momentum_func::vel_bc)
+    P.gsw=sfl_neumann_sides(p)<<4;
     anyopen=(P.oxm+P.oxp+P.oym+P.oyp)>0;
     P.g=fabs(p->W22);
     P.dt=0.0;
@@ -967,6 +1052,10 @@ void sflow_device::stage(int in,int out,double a)
         launch(SFK_ETA,ae,12);
     }
 
+    //  the relaxation wave generation (B 98 2): the level of the cells of the generation zone (sflow_eta::update: eta_relax)
+    if(gen && (P.gsw&1)!=0)
+    {const int a[3]={SIA_GEN,E+out,L+out}; launch(SFK_GENE,a,3,P.ngen,1);}
+
     //  the numerical beach: the level of the wet cells of the zones (sflow_eta::update: eta_relax)
     if(beach)
     {const int a[4]={SIA_NB,E+out,L+out,W}; launch(SFK_RLXE,a,4,ny,nx);}
@@ -995,6 +1084,10 @@ void sflow_device::stage(int in,int out,double a)
         //  stage_finish: um_relax, vm_relax, then velcalc)
         if(beach)
         {const int a[9]={SIA_NB,UH+out,VH+out,SFA_U,SFA_V,E+out,L+out,SFA_DEP,Wn}; launch(SFK_RLXM,a,9,ny,nx);}
+
+        //  the relaxation wave generation (B 98 2): the momenta and velocities of the wet cells of the generation zone
+        if(gen && (P.gsw&6)!=0)
+        {const int a[11]={SIA_GEN,UH+out,VH+out,UH+out,SFA_U,SFA_V,SFA_U,E+out,L+out,SFA_DEP,Wn}; launch(SFK_GENM,a,11,P.ngen,1);}
 
         solid_ghosts_e(out);
     }

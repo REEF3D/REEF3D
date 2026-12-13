@@ -253,6 +253,10 @@ void sflow_device::ex_post(int in,int out)
         {const int a[3]={SFA_FL,SIA_NB,NHA_P}; launch(XK_PRELAX,a,3,ny,nx);}
     }
 
+    //  the relaxation wave generation (B 98 2): the momenta and velocities of the wet cells of the generation zone, W too
+    if(gen && (P.gsw&14)!=0)
+    {const int a[11]={SIA_GEN,UH,VH,WH,SFA_U,SFA_V,XNA_W,E,L,SFA_DEP,Wn}; launch(SFK_GENM,a,11,P.ngen,1);}
+
     solid_ghosts_e(out);
     ex_wghost(out);
 }

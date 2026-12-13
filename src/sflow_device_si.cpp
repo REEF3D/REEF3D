@@ -807,7 +807,14 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
     //  the numerical beach (B 99 1/2: relax, once per step); the face discharges follow the change of the momenta
     if(beach)
     {
+        //  the relaxation wave generation (B 98 2): the level of its zone before (in the CPU's relax eta_relax both),
+        //  the momenta after the clamp of the level; set_gen sets the weights of the beach to 1 without one
+        if(gen && (P.gsw&1)!=0)
+        {const int a[4]={SIA_GEN,En,Ln,SFA_EL2}; launch(SIK_GENE,a,4,P.ngen,1);}
         {const int a[13]={SIA_NB,En,Ln,SFA_DEP,Wn,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_UH2,SFA_VH2,SFA_FL,SFA_EL2}; launch(SIK_RELAX,a,13,ny,nx);}
+        if(gen && (P.gsw&14)!=0)
+        {const int a[12]={SIA_GEN,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_UH2,SFA_VH2,nh ? NHA_WH : SFA_UH0,En,Ln,SFA_DEP,Wn};
+         launch(SIK_GENM,a,12,P.ngen,1);}
         {const int a[3]={SIA_HX,SFA_UH2,SIA_QX}; launch(SIK_XRELAX,a,3,ny,nx);}
         {const int a[3]={SIA_HY,SFA_VH2,SIA_QY}; launch(SIK_YRELAX,a,3,ny,nx);}
         if(nh)

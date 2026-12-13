@@ -109,6 +109,7 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_OL,                          // the explicit step: the cells of the outflow sides with the level of F 50 2/3
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
+                   SIA_GEN,                         // the relaxation wave generation (B 98 2): 6 numbers per cell of its zone
                    SIA_SPS,                         // X 10 3: the level of the ship pressure of the step, -p/(rho g)
                    SIA_DCE, SIA_DCW, SIA_DCN, SIA_DCS, // A 212 2: the coefficients of the implicit diffusion of a component
                    SIA_DDG, SIA_DRH,                // ... its diagonal and right-hand side
@@ -148,6 +149,8 @@ struct sfl_host_par
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
     int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0, ndg=0, xbeach=0, xps=0, xfd=0, nhm=0;
     double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0, lvo=0.0, lvl=0.0, ctol=0.0;
+    int ngen=0, gsw=0;
+    double gr=0.0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -167,6 +170,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
     Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg; Q.xbeach=H.xbeach; Q.xps=H.xps; Q.xfd=H.xfd; Q.nhm=H.nhm;
     Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu); Q.lvo=REAL(H.lvo); Q.lvl=REAL(H.lvl); Q.ctol=REAL(H.ctol); Q.cpad=REAL(0.0);
+    Q.ngen=H.ngen; Q.gsw=H.gsw; Q.gr=REAL(H.gr); Q.gpad=REAL(0.0);
 }
 
 class sflow_device_backend
@@ -213,7 +217,8 @@ public:
     static std::string unsupported(lexer*,fdm2D*,ioflow*);
 
     //  the backend of A 270; err if it is not available
-    sflow_device(lexer*,fdm2D*,std::string &err);
+    //  ngen: the cells of the generation zone of the relaxation wave generation (B 98 2, set_gen), 0 without it
+    sflow_device(lexer*,fdm2D*,std::string &err,int ngen=0);
     ~sflow_device();
 
     bool ok() const {return be!=nullptr;}
@@ -397,8 +402,18 @@ private:
     //  the numerical beach (B 99 1/2, iowave::eta_relax, um_relax ...): relaxation towards still water at the end of
     //  the step with the weights of the cells (sflow_momentum_SI::relax)
     bool beach=false;
+    //  the relaxation wave generation (B 98 2): the cells of the generation zone, 6 numbers each in SIA_GEN (cell, weight,
+    //  the targets of the step: level, u, v, w), towards the wave theory in the level of a stage (sfl_gen_eta) and the
+    //  momenta of the stage output (sfl_gen_mom); the semi-implicit step once per step (sis_gen_eta, sis_gen_mom)
+    bool gen=false;
+    int ngen=0;
   public:
     void set_beach(lexer*,const std::vector<double>&);
+    //  ... the cells (i, j), their weights and what the generation relaxes (1 level, 2 u, 4 v, 8 w)
+    void set_gen(lexer*,const std::vector<int>&,const std::vector<int>&,const std::vector<double>&,int);
+    //  ... the targets of the step (4 numbers per cell) and the ramp; between steps (the device is idle)
+    void gen_targets(const std::vector<double>&,double);
+    bool generation() const {return gen;}
     //  the still water depth of the faces as the CPU holds it at walls (the edges of the grid, solids inside it): dfx of
     //  face i|i+1 of cell q, dfy of face j|j+1, with the ghost faces filled by gcsl_start1/2 (sflow_reconstruct::
     //  reconstruct_WL), whole grids in the layout of the slices

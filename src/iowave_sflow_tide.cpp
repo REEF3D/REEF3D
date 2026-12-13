@@ -323,8 +323,27 @@ void iowave::sflow_open_edges_eta(lexer *p, fdm2D *b, slice &eta)
 // per step from the cells at the edges (sflow_f::device_edges), the device holds them over the stages.
 std::string iowave::device_unsupported(lexer *p)
 {
-    if(p->B98!=0)
-    return "wave generation (B 98)";
+    //  the relaxation wave generation (B 98 2): the targets of the wave theory come from the host every step
+    if(p->B98!=0 && p->B98!=2)
+    return "wave generation B 98 "+std::to_string(p->B98)+" (B 98 2 only)";
+    if(p->B98==2)
+    {
+        if(bg_on)
+        return "the relaxation wave generation (B 98 2) on a background (B 523)";
+        if(met_provider::ib_on(p))
+        return "the relaxation wave generation (B 98 2) with the inverse barometer (W 210 1)";
+        if(h_switch!=1 && (u_switch==1 || v_switch==1 || w_switch==1))
+        return "the relaxation wave generation (B 98 2) of the velocities without the level";
+        if(p->A220==4)
+        return "the relaxation wave generation (B 98 2) with the Boussinesq terms (A 220 4)";
+
+        if(!rz4_built)
+        relaxzone4_build(p);
+
+        for(size_t rzq=0; rzq<rz4_i.size(); ++rzq)
+        if(rz4_dg[rzq]<1.0e20 && rz4_db[rzq]<1.0e20)
+        return "the relaxation wave generation (B 98 2) with a cell in both the generation and the beach zone";
+    }
     if(p->B99!=0 && p->B99!=1 && p->B99!=2)
     return "numerical beaches other than B 99 1 and 2";
     if(beach_relax==1 && (bg_on || beach_lp))
@@ -340,6 +359,62 @@ std::string iowave::device_unsupported(lexer *p)
     if(p->B95!=0.0)
     return "relaxation targets at the stage time (B 95)";
     return "";
+}
+
+// SFLOW on a device (A 270): the relaxation wave generation (B 98 2), the cells of the generation zone in the order of the
+// relaxation functions (iowave::eta_relax, um_relax: the count of uval, vval, wval), their weights relax4_wg and the
+// switches (1 level, 2 u, 4 v, 8 w); false without generation
+bool iowave::device_gen(lexer *p, std::vector<int> &ci, std::vector<int> &cj, std::vector<double> &w, int &sw)
+{
+    ci.clear();
+    cj.clear();
+    w.clear();
+    sw = 0;
+
+    if(p->B98!=2)
+    return false;
+
+    if(!rz4_built)
+    relaxzone4_build(p);
+
+    for(size_t rzq=0; rzq<rz4_i.size(); ++rzq)
+    if(rz4_dg[rzq]<1.0e20)
+    {
+        i = rz4_i[rzq];
+        j = rz4_j[rzq];
+        ci.push_back(i);
+        cj.push_back(j);
+        w.push_back(relax4_wg(i,j));
+    }
+
+    sw = ((relax_gen && h_switch==1) ? 1 : 0) | (u_switch==1 ? 2 : 0) | ((v_switch==1 && p->j_dir==1) ? 4 : 0) | (w_switch==1 ? 8 : 0);
+
+    return !ci.empty() && sw!=0;
+}
+
+// ... the targets of the step (wavegen_2D_precalc has run): the level and the depth-averaged velocities of the wave
+// theory of each cell (4 numbers each), and the ramp
+double iowave::device_gen_targets(lexer *p, std::vector<double> &t)
+{
+    if(!rz4_built)
+    relaxzone4_build(p);
+
+    t.clear();
+    int k = 0;
+
+    for(size_t rzq=0; rzq<rz4_i.size(); ++rzq)
+    if(rz4_dg[rzq]<1.0e20)
+    {
+        i = rz4_i[rzq];
+        j = rz4_j[rzq];
+        t.push_back(h_switch==1 ? eta(i,j) : 0.0);
+        t.push_back(u_switch==1 ? uval[k] : 0.0);
+        t.push_back((v_switch==1 && p->j_dir==1) ? vval[k] : 0.0);
+        t.push_back(w_switch==1 ? wval[k] : 0.0);
+        ++k;
+    }
+
+    return ramp(p);
 }
 
 // the numerical beach of SFLOW applies (B 99 1/2, the zones of B 107): towards still water, weights of the cells

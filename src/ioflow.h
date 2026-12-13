@@ -102,6 +102,9 @@ public:
     virtual std::string device_unsupported(lexer*) {return "";}
     // the numerical beach of SFLOW applies (sflow_momentum_SI::relax with eta_relax, um_relax ...): the device relaxes
     virtual bool device_beach(lexer*) {return false;}
+    //  SFLOW on a device: the relaxation wave generation (B 98 2), its cells, weights and switches; the targets of a step
+    virtual bool device_gen(lexer*,std::vector<int>&,std::vector<int>&,std::vector<double>&,int&) {return false;}
+    virtual double device_gen_targets(lexer*,std::vector<double>&) {return 0.0;}
     virtual void device_background(lexer*) {}
     virtual bool device_edge_level(lexer*,int,int,int,double&) {return false;}
     // B 95: relaxation targets at the time of the stage output, relaxation factor for the step (iowave only)

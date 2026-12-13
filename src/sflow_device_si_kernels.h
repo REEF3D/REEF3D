@@ -845,7 +845,8 @@ SFL_INL void sfx_whx(const sfl_par P, int j, int s, device sfr *W, device sfr *W
 {
     const int k = s%3;
     const int i = s<3 ? -1-k : P.nx+k;
-    const int im = s<3 ? k : P.nx-1-k;
+    //  an inflow side of B 98 2: zero gradient (P.gsw 16 x-, 32 x+)
+    const int im = (P.gsw & (s<3 ? 16 : 32))!=0 ? (s<3 ? 0 : P.nx-1) : (s<3 ? k : P.nx-1-k);
     const int q = sfl_q(i,j,P.nj);
     W[q] = W[sfl_q(im,j,P.nj)];
     WH[q] = W[q]*sfl_wl(eta[q],el[q],dep[q]);
@@ -856,7 +857,7 @@ SFL_INL void sfx_why(const sfl_par P, int s, int i, device sfr *W, device sfr *W
 {
     const int k = s%3;
     const int j = s<3 ? -1-k : P.ny+k;
-    const int jm = s<3 ? k : P.ny-1-k;
+    const int jm = (P.gsw & (s<3 ? 64 : 128))!=0 ? (s<3 ? 0 : P.ny-1) : (s<3 ? k : P.ny-1-k);
     const int q = sfl_q(i,j,P.nj);
     W[q] = W[sfl_q(i,jm,P.nj)];
     WH[q] = W[q]*sfl_wl(eta[q],el[q],dep[q]);
@@ -1168,6 +1169,108 @@ SFL_INL void sfl_relax_mom(const sfl_par P, int j, int i, const device sfr *nb, 
         U[q] = int(wet[q])==1 ? a/hv : 0.0f;
         V[q] = int(wet[q])==1 ? b/hv : 0.0f;
     }
+}
+
+//  the relaxation wave generation (B 98 2, iowave::eta_relax): the level of the cells of the generation zone towards the
+//  wave theory, eta = (1 - w) ramp e + w eta, in every cell of the zone; work item k per cell of the list gen (6 numbers
+//  each: the cell, its weight w, the targets e, u, v, w of the wave theory of the step), P.gr the ramp of the step
+SFL_INL void sfl_gen_eta(const sfl_par P, int k, int i, const device sfr *gen, device sfr *eta, device sfr *el)
+{
+    const int q = int(gen[6*k]);
+    const sfr w = gen[6*k+1];
+
+    eta[q] = ((1.0f - w)*P.gr)*gen[6*k+2] + w*eta[q];
+    el[q] = w*el[q];
+}
+
+//  ... the momenta of the stage output of its wet cells towards the wave velocities times the depth (um_relax, vm_relax,
+//  wm_relax of P.gsw: 2 u, 4 v, 8 w), then limited (A 531) and the velocities from them (velcalc after the relaxation)
+SFL_INL void sfl_gen_mom(const sfl_par P, int k, int i, const device sfr *gen, device sfr *uh, device sfr *vh,
+                         device sfr *wh, device sfr *U, device sfr *V, device sfr *W, const device sfr *eta,
+                         const device sfr *el, const device sfr *dep, const device sfl_u8 *wet)
+{
+    const int q = int(gen[6*k]);
+
+    if(int(wet[q])==0)
+    return;
+
+    const sfr w = gen[6*k+1];
+    const sfr f = (1.0f - w)*P.gr;
+    const sfr h = sfl_wl(eta[q],el[q],dep[q]);
+    const sfr lim = P.a531*h*sfl_sqrt(P.g*h);
+    const sfr hv = h>P.a244 ? h : 1.0e20f;
+
+    if((P.gsw&2)!=0)
+    {
+        const sfr a = sfl_max(sfl_min((f*gen[6*k+3])*h + w*uh[q],lim),-lim);
+        uh[q] = a;
+        U[q] = a/hv;
+    }
+
+    if((P.gsw&4)!=0)
+    {
+        const sfr b = sfl_max(sfl_min((f*gen[6*k+4])*h + w*vh[q],lim),-lim);
+        vh[q] = b;
+        V[q] = b/hv;
+    }
+
+    if((P.gsw&8)!=0)
+    {
+        const sfr c = sfl_max(sfl_min((f*gen[6*k+5])*h + w*wh[q],lim),-lim);
+        wh[q] = c;
+        W[q] = c/hv;
+    }
+}
+
+//  the semi-implicit step, once per step (sflow_momentum_SI::relax): the level of the generation zone before the beach
+//  and the clamp of the level (sis_relax), its change in deta
+SFL_INL void sis_gen_eta(const sfl_par P, int k, int i, const device sfr *gen, device sfr *eta, device sfr *el,
+                         device sfr *deta)
+{
+    const int q = int(gen[6*k]);
+    const sfr w = gen[6*k+1];
+    const sfr e0 = eta[q], l0 = el[q];
+
+    eta[q] = ((1.0f - w)*P.gr)*gen[6*k+2] + w*eta[q];
+    el[q] = w*el[q];
+    deta[q] = deta[q] + ((eta[q] - e0) + (el[q] - l0));
+}
+
+//  ... after it the velocities and momenta of the wet cells with the depth after the clamp (um_relax, vm_relax; wm_relax
+//  with the non-hydrostatic pressure), the change of the momenta in duh, dvh for the face discharges (sis_xrelax)
+SFL_INL void sis_gen_mom(const sfl_par P, int k, int i, const device sfr *gen, device sfr *uh, device sfr *vh,
+                         device sfr *U, device sfr *V, device sfr *duh, device sfr *dvh, device sfr *wh,
+                         const device sfr *eta, const device sfr *el, const device sfr *dep, const device sfl_u8 *wet)
+{
+    const int q = int(gen[6*k]);
+
+    if(int(wet[q])==0)
+    return;
+
+    const sfr w = gen[6*k+1];
+    const sfr f = (1.0f - w)*P.gr;
+    const sfr h = sfl_wl(eta[q],el[q],dep[q]);
+
+    if((P.gsw&2)!=0)
+    {
+        const sfr t = f*gen[6*k+3];
+        const sfr u0 = uh[q];
+        U[q] = t + w*U[q];
+        uh[q] = t*h + w*u0;
+        duh[q] = duh[q] + (uh[q] - u0);
+    }
+
+    if((P.gsw&4)!=0)
+    {
+        const sfr t = f*gen[6*k+4];
+        const sfr v0 = vh[q];
+        V[q] = t + w*V[q];
+        vh[q] = t*h + w*v0;
+        dvh[q] = dvh[q] + (vh[q] - v0);
+    }
+
+    if((P.gsw&8)!=0 && P.nh!=0)
+    wh[q] = (f*gen[6*k+5])*h + w*wh[q];
 }
 
 //  the explicit step: a wet cell of an outflow side that is no open edge takes the level of the outflow at the end of the
@@ -3376,7 +3479,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
                     SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, NHK_PACK, NHK_SMOOTH_P, SFK_SGHOST_E, SFK_SGHOST_EP, SFK_OUTLV, SFK_RLXE, SFK_RLXM,
-                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SIK_N};
+                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SFK_GENE, SFK_GENM, SIK_GENE, SIK_GENM, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -3503,6 +3606,10 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(NHK_ADDS,nhs_adds(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
     SFL_SI_LOOP(XK_COPY,sfx_copy(P,x,y,f[0],f[1])) \
     SFL_SI_LOOP(XK_COPYB,sfx_copyb(P,x,y,b[0],b[1])) \
+    SFL_SI_LOOP(SFK_GENE,sfl_gen_eta(P,x,y,f[0],f[1],f[2])) \
+    SFL_SI_LOOP(SFK_GENM,sfl_gen_mom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],b[10])) \
+    SFL_SI_LOOP(SIK_GENE,sis_gen_eta(P,x,y,f[0],f[1],f[2],f[3])) \
+    SFL_SI_LOOP(SIK_GENM,sis_gen_mom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],b[11])) \
     SFL_SI_LOOP(SFK_OUTLV,sfl_outlevel(P,x,y,f[0],f[1],f[2],b[3],f[4])) \
 }
 
@@ -3522,6 +3629,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
                                                    "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb","k_nhs_pack","k_nhs_smooth_p","k_sfl_solid_ghost_e","k_sfl_solid_ghost_ep","k_sfl_outlevel","k_sfl_relax_eta","k_sfl_relax_mom",
-                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb"};
+                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom"};
 
 #endif

@@ -452,6 +452,8 @@ public:
     // SFLOW on a device (A 270)
     std::string device_unsupported(lexer*) override final;
     bool device_beach(lexer*) override final;
+    bool device_gen(lexer*,std::vector<int>&,std::vector<int>&,std::vector<double>&,int&) override final;
+    double device_gen_targets(lexer*,std::vector<double>&) override final;
     void device_background(lexer*) override final;
     bool device_edge_level(lexer*,int,int,int,double&) override final;
 private:
