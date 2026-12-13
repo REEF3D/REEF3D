@@ -107,6 +107,7 @@ enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
                NB_SXOK,                         // ... the nodes where sigxx is formed (SOLID above and below, F)
                NB_RMG,                          // ... level 0 of the REEFMG device hierarchy of the solve (A 500 1/2)
                NB_WET, NB_DEEP, NB_FS1, NB_FS2, NB_FS4,
+               NB_FSN,                          // flagslice4 < 0 (nhflow_drywall::cliff)
                NB_WTMP,                         // the new flags of nhflow_fsf_f::wetdry
                NB_DRY,
                NB_ZFL,                          // the flags of the zone columns (nhflow_device_waves::flag)

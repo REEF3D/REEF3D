@@ -136,7 +136,6 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow)
     {
     no(p->A524!=2,"sigma gradients other than A 524 2");
     no(p->A529!=0,"implicit sigma cross terms (A 529 1)");
-    no(p->A541>0.0,"dry walls of the projection (A 541)");
     no(nhflow_pjm_ho::active(p,d),"the fourth-order operators of the projection (A 508 1)");
     no(d->Pbc!=nullptr,"the predicted pressure of an absorbing edge (B 99 8)");
     no(d->MBETA!=nullptr || d->MBZ!=nullptr,"membranes in the projection");
@@ -579,6 +578,8 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     H.eps = 0.0;
     H.wdc = p->A544 + 1.0e-6;
     H.wdeep = p->A545*p->A544;
+    H.dw = p->A541>0.0 ? 1 : 0;
+    H.a541 = p->A541;
 
     // the static fields
     int i,j,k,n;
@@ -593,6 +594,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         B[offB[NB_FS1]+q]  = p->flagslice1[q]>0 ? 1 : 0;
         B[offB[NB_FS2]+q]  = p->flagslice2[q]>0 ? 1 : 0;
         B[offB[NB_FS4]+q]  = p->flagslice4[q]>0 ? 1 : 0;
+        B[offB[NB_FSN]+q]  = p->flagslice4[q]<0 ? 1 : 0;
         I[offI[NI_TOPK]+q] = -10000;
         I[offI[NI_BEDK]+q] = -10000;
     }
@@ -688,6 +690,12 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     hpc.assign(size_t(p->imax)*p->jmax*(p->kmax+2),0.0);
     }
 
+    // the bed (the zone targets, the cliffs of A 541)
+    {
+    std::vector<double> v(d->bed.V,d->bed.V+NS);
+    put1(NA_BED,v.data(),NS);
+    }
+
     // the relaxation zones: the columns, their factors and k x, the wave as harmonics, the bed and ZP for the levels of
     // the targets (z = ZP WL + bed - phimean, iowave::nhflow_precalc_relax)
     for(long q=0; q<NS; ++q)
@@ -727,8 +735,6 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         c[23] = zw.depth;
         put1(NA_WVC,c.data(),32);
 
-        v.assign(d->bed.V,d->bed.V+NS);
-        put1(NA_BED,v.data(),NS);
         put1(NA_ZP,p->ZP,p->knoz+1+4*mg);
 
         wsw = (zw.hs==1 ? 1 : 0) | (zw.us==1 ? 2 : 0) | (zw.vs==1 ? 4 : 0) | (zw.ws==1 ? 8 : 0);
@@ -1380,7 +1386,8 @@ void nhflow_device::wetdry(int Eo, int UHi, int VHi, int WHi)
     run(NHK_wdfy,Y);
     }
 
-    a[0]=offF[NA_WL]; a[1]=offB[NB_WET]; a[2]=offB[NB_DEEP];
+    a[0]=offF[NA_WL]; a[1]=offB[NB_WET]; a[2]=offB[NB_DEEP]; a[3]=offF[NA_BED]; a[4]=offB[NB_FSN];
+    a[6]=offF[NA_DXN]; a[7]=offF[NA_DYN];
     run(NHK_wd6,K);
 
     ghostb(NB_DEEP);
@@ -1569,7 +1576,7 @@ void nhflow_device::stage(lexer *p, int s)
     a[18]=offF[NA_FZU]; a[19]=offF[NA_FZV]; a[20]=offF[NA_FZW]; a[21]=offF[NA_DXN]; a[22]=offF[NA_DYN]; a[23]=offF[NA_DZN];
     a[24]=offB[NB_F4]; a[25]=offB[NB_WET];
     a[26] = nh ? int(offF[NA_P]) : -1; a[27]=offF[NA_SGX]; a[28]=offF[NA_SGY]; a[29]=offF[NA_WL]; a[30]=offB[NB_DEEP];
-    a[31]=offF[NA_DXP]; a[32]=offF[NA_DYP];
+    a[31]=offF[NA_DXP]; a[32]=offF[NA_DYP]; a[33]=offB[NB_FS4];
     run(NHK_mom,K);
     }
 
@@ -1675,7 +1682,7 @@ void nhflow_device::project(lexer *p, int UHo, int VHo, int WHo, double alpha)
     cells(K,0,K.knox,0,K.knoy,0,K.knoz);
     a[0]=offF[NA_U]; a[1]=offF[NA_V]; a[2]=offF[NA_W]; a[3]=offF[NA_SGX]; a[4]=offF[NA_SGY]; a[5]=offF[NA_SGZ];
     a[6]=offF[NA_DXP]; a[7]=offF[NA_DYP]; a[8]=offF[NA_DZN]; a[9]=offF[NA_DZP]; a[10]=offF[NA_RHS];
-    a[11]=offB[NB_F4]; a[12]=offB[NB_WET]; a[13]=offB[NB_DEEP];
+    a[11]=offB[NB_F4]; a[12]=offB[NB_WET]; a[13]=offB[NB_DEEP]; a[14]=offB[NB_FS4];
     run(NHK_prhs,K);
 
     a[0]=offF[NA_SGX]; a[1]=offF[NA_SGY]; a[2]=offF[NA_SGZ]; a[3]=offF[NA_SGXX]; a[4]=offF[NA_DXP]; a[5]=offF[NA_DXN];
@@ -1694,6 +1701,7 @@ void nhflow_device::project(lexer *p, int UHo, int VHo, int WHo, double alpha)
     a[28] = int(rmgaoff[RMG_ACT]);
     a[29] = int(rmgsk); a[30] = int(rmgsi); a[31] = int(rmghh);
     }
+    a[32]=offB[NB_FS4];
     run(NHK_pmat,K);
 
     if(rmg!=nullptr)
@@ -1711,7 +1719,7 @@ void nhflow_device::project(lexer *p, int UHo, int VHo, int WHo, double alpha)
     cells(K,0,K.knox,0,K.knoy,0,K.knoz);
     a[0]=offF[NA_PC]; a[1]=offF[NA_SGX]; a[2]=offF[NA_SGY]; a[3]=offF[NA_DXP]; a[4]=offF[NA_DYP]; a[5]=offF[NA_DZN];
     a[6]=offF[NA_WL]; a[7]=offF[UHo]; a[8]=offF[VHo]; a[9]=offF[WHo];
-    a[10]=offB[NB_F4]; a[11]=offB[NB_WET]; a[12]=offB[NB_DEEP];
+    a[10]=offB[NB_F4]; a[11]=offB[NB_WET]; a[12]=offB[NB_DEEP]; a[13]=offB[NB_FS4];
     run(NHK_pvel,K);
 }
 
