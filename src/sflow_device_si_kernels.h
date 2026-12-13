@@ -2334,7 +2334,7 @@ SFL_INL void sis_mom(const sfl_par P, int q, int st, int c, int n, int o, int ho
     dn[q] = dnh;
 
     const sfr h = sfl_wl(etan[q],eln[q],dep[q]);
-    const sfr lim = P.a531*h*sfl_sqrt(P.g*h);
+    const sfr lim = sfl_froude_lim(P,q,st==1 ? o : c,st==1 ? c : o,h,wetn,fl);
     const sfr hv = h>P.a244 ? h : 1.0e20f;
 
     mo = w==1 ? sfl_max(sfl_min(mo,lim),-lim) : 0.0f;

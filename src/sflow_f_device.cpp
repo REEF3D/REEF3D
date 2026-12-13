@@ -321,8 +321,9 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // the level of the wet cells of an outflow side that is no open edge (F 50 2/3; sflow_eta::depth_update after the
     // step): the fields of the output as those of the CPU. The step itself takes the water column it kept
-    // (sflow_momentum_SI::si_restore), on the CPU as on the device
-    if(p->F50==2 || p->F50==3)
+    // (sflow_momentum_SI::si_restore), on the CPU as on the device. The explicit step with B 60 sets it on the device
+    // (in every stage and before the sweep at the end of the step)
+    if((p->F50==2 || p->F50==3) && !(p->B60>=1 && !pdev->semi_implicit()))
     {
         double wsfout = p->phimean;
 
@@ -589,15 +590,26 @@ void sflow_f::device_edges(lexer *p, fdm2D *b, ghostcell *pgc)
     if(!any)
     return;
 
+    // in- and outflow (B 60, ioflow_f): the depth of the ghost cells of the inflow side as the CPU holds it (hp of the
+    // cells at the end of the step before, of zero gradient: sflow_eta::wetdry); the discharge and the velocities of
+    // the inflow ghost cells from it (Qin2D, inflow2D); the level of the outflow side of F 50 2/3 (waterlevel2D: the
+    // ghost cells of a wet cell, held over the step)
+    if(p->B60>=1)
+    pgc->gcsl_start4(p,b->hp,50 + p->F50);
+
     pflow->device_background(p);
     pflow->discharge2D(p,b,pgc);
     pflow->inflow2D(p,b,pgc,b->U,b->V,b->bed,b->eta);
+
+    if(p->B60>=1)
+    pflow->waterlevel2D(p,b,pgc,b->eta);
 
     for(int side=1; side<=4; ++side)
     if(pdev->edge_open(side))
     {
         const int di = side==1 ? -1 : side==2 ? 1 : 0;
         const int dj = side==3 ? -1 : side==4 ? 1 : 0;
+        const int kind = pdev->edge_kind(side);
 
         for(n=0; n<pdev->edge_cells(side); ++n)
         {
@@ -605,7 +617,14 @@ void sflow_f::device_edges(lexer *p, fdm2D *b, ghostcell *pgc)
         j = side==3 ? 0 : side==4 ? p->knoy-1 : n;
 
         double hg = 0.0;
-        const bool own = pflow->device_edge_level(p,side,i,j,hg);
+        bool own = pflow->device_edge_level(p,side,i,j,hg);
+
+        // the outflow side of B 60 with F 50 2/3: the level of the ghost cells of a wet cell
+        if(kind==3 && (p->F50==2 || p->F50==3) && p->wet[IJ]==1)
+        {
+        own = true;
+        hg = b->eta(i+di,j+dj) + b->depth(i,j);
+        }
 
         pdev->edge_set(side,n,own,own ? hg - b->depth(i,j) : 0.0,b->U(i+di,j+dj),b->V(i+di,j+dj));
         }

@@ -151,6 +151,7 @@ struct sfl_host_par
     double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0, lvo=0.0, lvl=0.0, ctol=0.0;
     int ngen=0, gsw=0;
     double gr=0.0;
+    int io=0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -171,6 +172,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg; Q.xbeach=H.xbeach; Q.xps=H.xps; Q.xfd=H.xfd; Q.nhm=H.nhm;
     Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu); Q.lvo=REAL(H.lvo); Q.lvl=REAL(H.lvl); Q.ctol=REAL(H.ctol); Q.cpad=REAL(0.0);
     Q.ngen=H.ngen; Q.gsw=H.gsw; Q.gr=REAL(H.gr); Q.gpad=REAL(0.0);
+    Q.io=H.io; Q.iopad=0;
 }
 
 class sflow_device_backend
@@ -236,6 +238,8 @@ public:
     //  host sets the ghost cells of the step (sflow_f::device_edges), and that state to the device (edge_set:
     //  own = the level eg is held over the step, otherwise the ghost cells take the level of the cell)
     bool edge_open(int side) const;
+    //  ... 1 an open edge of B 520, 2 the inflow side of B 60, 3 its outflow side, 0 closed
+    int edge_kind(int side) const;
     int edge_cells(int side) const {return side<=2 ? ny : nx;}
     void edge_get(int side,int n,double &eta,double &wl,double &u,double &v,int &wet) const;
     void edge_set(int side,int n,bool own,double eg,double ug,double vg);

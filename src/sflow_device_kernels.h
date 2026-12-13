@@ -125,7 +125,9 @@ struct sfl_par
     int rb;              // cells per work item of sfl_reduce
     int cor;             // Coriolis force (W 211)
     int oxm, oxp;        // open edges (B 520 methods 3-6) at x-, x+ ...
-    int oym, oyp;        // ... y-, y+; 0: a wall
+    int oym, oyp;        // ... y-, y+; 0: a wall; 2: the inflow side of B 60 (as 1: the state of the ghost cells from
+                         // the host), 3: its outflow side (the velocities of zero gradient, not into the grid:
+                         // vel_bc with outflow_clip)
     int pass;            // sfl_edge_x/_y: 0 all, 1 the level only, 2 velocities and momenta only
     int nofilm;          // sfl_wetdry_b: the flags only, the level of a dried cell stays (semi-implicit step)
     int first;           // semi-implicit step: the first one (no face discharges, no time levels yet)
@@ -162,6 +164,9 @@ struct sfl_par
                          // the relaxation zone, its velocities of zero gradient (vel_bc: neumann for B 98 2, not
                          // mirrored at a wall)
     sfr gr, gpad;        // ... the ramp of the step (iowave::ramp)
+    int io, iopad;       // in- and outflow (B 60): the Froude limiter 0.1 A 531 in thin water (below A 232) next to a dry
+                         // cell (velcalc); the outflow sides take the level of F 50 2/3 in every stage (ioflow_f::
+                         // waterlevel2D)
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)
@@ -595,6 +600,32 @@ SFL_INL void sfl_wetdry_b(const sfl_par P, int j, int i,
 //  the velocities with the flags after wetdry (wetn) and the depth of the
 //  stage output (velcalc).  ks2: g n^2 of the cell, fc: its Coriolis
 //  parameter
+//  the Froude limiter of the momenta of a wet cell (velcalc): A 531 h sqrt(g h); with in- and outflow (B 60) 0.1 of it
+//  in thin water (below A 232) next to a dry cell (beyond the edge of the grid the flag of the cell itself, the ghost
+//  cells of the wet flags of zero gradient)
+SFL_INL sfr sfl_froude_lim(const sfl_par P, int q, int i, int j, sfr h, const device sfl_u8 *wet,
+                           const device sfl_u8 *fl)
+{
+    const int nj = P.nj;
+    const sfr l = P.a531*h*sfl_sqrt(P.g*h);
+
+    if(P.io==0 || !(h<P.a232))
+    return l;
+
+    //  a solid and the edge of the grid: the flag of the cell (the ghost cells of the wet flags of zero gradient,
+    //  gcsl_start4Vint)
+    const int we = (i+1<P.nx && int(fl[q+nj])!=0) ? int(wet[q+nj]) : int(wet[q]);
+    const int ww = (i>0 && int(fl[q-nj])!=0) ? int(wet[q-nj]) : int(wet[q]);
+    const int wn = (j+1<P.ny && int(fl[q+1])!=0) ? int(wet[q+1]) : int(wet[q]);
+    const int ws = (j>0 && int(fl[q-1])!=0) ? int(wet[q-1]) : int(wet[q]);
+    const int de = 1 - we, dw = 1 - ww, dn = 1 - wn, ds = 1 - ws;
+
+    //  0.1 as the CPU has it in double, 0.1f in single precision
+    const sfr tenth = sfr(1.0f)/sfr(10.0f);
+
+    return (de | dw | dn | ds)!=0 ? tenth*P.a531*h*sfl_sqrt(P.g*h) : l;
+}
+
 SFL_INL void sfl_mom(const sfl_par P, int j, int i,
                      const device sfr *etas, const device sfr *els,
                      const device sfr *etao, const device sfr *elo,
@@ -669,7 +700,7 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
     sfr vo = vs + (P.a*(v0 - vs) + b*(fr*(vs + P.dt*G) - vs));
 
     const sfr h = sfl_wl(etao[q],elo[q],d);
-    const sfr lim = P.a531*h*sfl_sqrt(P.g*h);
+    const sfr lim = sfl_froude_lim(P,q,i,j,h,wetn,fl);
 
     uo = sfl_max(sfl_min(uo,lim),-lim);
     vo = sfl_max(sfl_min(vo,lim),-lim);
@@ -740,10 +771,12 @@ SFL_INL void sfl_edge_x(const sfl_par P, int j, int s,
             }
 
             const sfr h = sfl_wl(eta[g],el[g],dep[g]);
-            //  a wall mirrors, an inflow side of B 98 2 continues the edge cell (P.gsw 16 x-, 32 x+)
+            //  a wall mirrors, an inflow side of B 98 2 continues the edge cell (P.gsw 16 x-, 32 x+); the outflow side
+            //  of B 60 (open 3) continues it without a velocity into the grid (outflow_clip)
             const int neu = (P.gsw & (side==0 ? 16 : 32))!=0 ? 1 : 0;
-            const sfr ug = open!=0 ? ed[o+3*ny] : (neu==1 ? U[bc] : -U[c]);
-            const sfr vg = open!=0 ? ed[o+4*ny] : (neu==1 ? V[bc] : V[c]);
+            const sfr uo = side==0 ? sfl_min(U[bc],0.0f) : sfl_max(U[bc],0.0f);
+            const sfr ug = open==3 ? uo : (open!=0 ? ed[o+3*ny] : (neu==1 ? U[bc] : -U[c]));
+            const sfr vg = open==3 ? V[bc] : (open!=0 ? ed[o+4*ny] : (neu==1 ? V[bc] : V[c]));
 
             U[g] = ug;
             V[g] = vg;
@@ -786,8 +819,9 @@ SFL_INL void sfl_edge_y(const sfl_par P, int s, int i,
 
             const sfr h = sfl_wl(eta[g],el[g],dep[g]);
             const int neu = (P.gsw & (side==0 ? 64 : 128))!=0 ? 1 : 0;
-            const sfr ug = open!=0 ? ed[o+3*nx] : (neu==1 ? U[bc] : U[c]);
-            const sfr vg = open!=0 ? ed[o+4*nx] : (neu==1 ? V[bc] : -V[c]);
+            const sfr vo = side==0 ? sfl_min(V[bc],0.0f) : sfl_max(V[bc],0.0f);
+            const sfr ug = open==3 ? U[bc] : (open!=0 ? ed[o+3*nx] : (neu==1 ? U[bc] : U[c]));
+            const sfr vg = open==3 ? vo : (open!=0 ? ed[o+4*nx] : (neu==1 ? V[bc] : -V[c]));
 
             U[g] = ug;
             V[g] = vg;

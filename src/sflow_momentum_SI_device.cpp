@@ -81,6 +81,11 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
     const bool first = pdev->si_first();
     qini = !first;
 
+    // in- and outflow (B 60, ioflow_f): the depth of the ghost cells of the inflow side as the CPU holds it (hp, of zero
+    // gradient), from which Qin2D takes the discharge
+    if(p->B60>=1)
+    pgc->gcsl_start4(p,b->hp,50 + p->F50);
+
     // ghost cells of the open edges (si_begin: inflow), the boundary faces (bc_setup)
     pflow->device_background(p);
     pflow->discharge2D(p,b,pgc);

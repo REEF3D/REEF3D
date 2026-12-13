@@ -125,6 +125,49 @@ static int sfl_neumann_sides(lexer *p)
     return m;
 }
 
+//  in- and outflow (B 60): the kind of each side (k[cs], cs 1 x-, 2 y+, 3 y-, 4 x+): 2 the inflow side (boundary
+//  condition 1, 6), 3 the outflow side (2, 7, 8), 0 neither; false if a side is that over part of its length only
+static bool sfl_io_sides(lexer *p,int k[5])
+{
+    int in[5]={0,0,0,0,0}, out[5]={0,0,0,0,0}, all[5]={0,0,0,0,0};
+
+    for(int c=0;c<5;++c)
+    k[c]=0;
+
+    if(p->B60<1)
+    return true;
+
+    const bool ysk=(p->j_dir==0);
+
+    for(int n=0;n<p->gcbsl4_count;++n)
+    {
+        const int cs=p->gcbsl4[n][3], bc=p->gcbsl4[n][4];
+
+        if(cs<1 || cs>4 || (ysk && (cs==2 || cs==3)))
+        continue;
+
+        ++all[cs];
+        if(bc==1 || bc==6)
+        ++in[cs];
+        if(bc==2 || bc==7 || bc==8)
+        ++out[cs];
+    }
+
+    for(int cs=1;cs<=4;++cs)
+    {
+        if(in[cs]>0 && in[cs]==all[cs])
+        k[cs]=2;
+        else
+        if(out[cs]>0 && out[cs]==all[cs])
+        k[cs]=3;
+        else
+        if(in[cs]>0 || out[cs]>0)
+        return false;
+    }
+
+    return true;
+}
+
 std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
 {
     if(p->mpi_size>1)
@@ -208,8 +251,38 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "the ship pressure with the level at the hull (X 410 1)";
     if(p->S10>0)
     return "sediment transport (S 10)";
+    //  in- and outflow (B 60): the discharge and the ghost cells of the inflow side from the host (ioflow_f), whole sides
     if(p->B60>0)
-    return "in- and outflow (B 60)";
+    {
+        int k[5];
+        if(p->B90>0)
+        return "in- and outflow (B 60) with waves (B 90)";
+        if(p->A220!=0)
+        return "in- and outflow (B 60) with the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+")";
+        if(!sfl_io_sides(p,k))
+        return "in- and outflow (B 60) over part of a side";
+        if((k[1]!=0 && p->open_xm==1) || (k[4]!=0 && p->open_xp==1) || (k[3]!=0 && p->open_ym==1) || (k[2]!=0 && p->open_yp==1))
+        return "in- and outflow (B 60) on an open edge (B 520)";
+
+        //  the semi-implicit step: a cell of the outflow side whose bed lies within A 232 of the level of F 50 2/3 wets
+        //  and dries other than on the CPU (sflow_2d_bank_idiff with A 210 12: the cell at the bank, from step 22)
+        if(sim && (p->F50==2 || p->F50==3))
+        {
+            double lo = p->F60, hi = p->F60;
+            if(p->F62>-1.0e20)
+            {
+                lo = p->F64>0 ? std::min(p->F60,p->F62) : p->F62;
+                hi = p->F64>0 ? std::max(p->F60,p->F62) : p->F62;
+            }
+
+            for(int n=0;n<p->gcslout_count;++n)
+            {
+                const int i=p->gcslout[n][0], j=p->gcslout[n][1];
+                if(b->bed(i,j)>lo - p->A232 && b->bed(i,j)<hi + p->A232)
+                return "in- and outflow (B 60) with the semi-implicit step and a cell of the outflow side with its bed within A 232 of the outflow level (F 62)";
+            }
+        }
+    }
 
     //  waves and tides (B 90): the open edges are in
     {
@@ -241,7 +314,9 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     for(int n=0;n<p->gcbsl4_count;++n)
     {
         const int cs=p->gcbsl4[n][3], bc=p->gcbsl4[n][4];
-        const bool open=(cs==1 && p->open_xm==1) || (cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1);
+        //  open: an open edge of B 520 or a side of B 60 (sfl_io_sides)
+        const bool open=(cs==1 && p->open_xm==1) || (cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1)
+                     || (p->B60>=1 && (bc==1 || bc==6 || bc==2 || bc==7 || bc==8));
         //  an in- or outflow side that is not open (no B 98 3+, B 99 3+, B 60): a wall, as the CPU (vel_bc, bc_setup)
         const bool ioin=(bc==1 || bc==6) && p->B98<3 && p->B60<1;
         const bool ioout=(bc==2 || bc==7 || bc==8) && p->B99<3 && p->B60<1;
@@ -695,6 +770,17 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
     P.rb=rb;
     P.cor=(b->met!=nullptr && b->met->coriolis) ? 1 : 0;
     P.oxm=p->open_xm; P.oxp=p->open_xp; P.oym=p->open_ym; P.oyp=p->open_yp;
+    //  in- and outflow (B 60): its sides are open edges of kind 2 (inflow) and 3 (outflow)
+    {
+        int k[5];
+        sfl_io_sides(p,k);
+        if(k[1]!=0) P.oxm=k[1];
+        if(k[4]!=0) P.oxp=k[4];
+        if(k[3]!=0) P.oym=k[3];
+        if(k[2]!=0) P.oyp=k[2];
+        P.io=(p->B60>=1) ? 1 : 0;
+        P.a232=p->A232;
+    }
     P.pass=0;
     //  the inflow sides with the relaxation wave generation (B 98 2): velocities of zero gradient in their ghost cells
     //  (sflow_momentum_func::vel_bc)
@@ -977,7 +1063,12 @@ void sflow_device::edges(int lv,int pass)
 //  ------------------------------------------------------------ open edges
 bool sflow_device::edge_open(int side) const
 {
-    return (side==1 ? P.oxm : side==2 ? P.oxp : side==3 ? P.oym : P.oyp)!=0;
+    return edge_kind(side)!=0;
+}
+
+int sflow_device::edge_kind(int side) const
+{
+    return side==1 ? P.oxm : side==2 ? P.oxp : side==3 ? P.oym : P.oyp;
 }
 
 //  cell n along the edge
@@ -1051,6 +1142,11 @@ void sflow_device::stage(int in,int out,double a)
         const int ae[12]={E,L,E+in,L+in,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_KL,SFA_RDX,SFA_RDY};
         launch(SFK_ETA,ae,12);
     }
+
+    //  B 60: the level of the wet cells of the outflow sides in every stage (ioflow_f::waterlevel2D in sflow_eta::update,
+    //  before the relaxation)
+    if(P.io!=0 && nout>0)
+    {const int ao[5]={SIA_OL,E+out,L+out,W,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
 
     //  the relaxation wave generation (B 98 2): the level of the cells of the generation zone (sflow_eta::update: eta_relax)
     if(gen && (P.gsw&1)!=0)
@@ -1140,6 +1236,10 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
     //  last stage and holds no more than the film is dry again, the front can take one more cell
     {
         const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
+        //  B 60: the level of the outflow sides before the sweep, as sflow_eta::depth_update sets it (the sweep can dry
+        //  a cell whose level lies at its bed); without B 60 after it as before (the outflow cells stay wet there)
+        if(P.io!=0 && nout>0)
+        {const int ao[5]={SIA_OL,SFA_ETA0,SFA_EL0,W,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
         const int aa[6]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,SFA_FL};
         launch(SFK_WETDRY_A,aa,6);
         const int ab[7]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
@@ -1151,7 +1251,7 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
         ex_end();
 
         //  the level of the outflow sides (F 50 2/3, sflow_eta::depth_update)
-        if(nout>0)
+        if(P.io==0 && nout>0)
         {const int ao[5]={SIA_OL,SFA_ETA0,SFA_EL0,Wn,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
 
         edges(0,2);
@@ -1275,7 +1375,8 @@ void sflow_device::pull(lexer *p,fdm2D *b,bool pre)
     else
     pull_range<double>(p,b,0,nx-1,0,ny-1,pre);
 
-    if(!si && nout>0)
+    //  (B 60: the level is set in every stage and before the sweep at the end of the step, the fields as they are)
+    if(!si && nout>0 && P.io==0)
     {
         if(bits==32)
         pull_out<float>(b,0,nx-1,0,ny-1);
