@@ -280,8 +280,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
         int k[5];
         if(p->B90>0)
         return "in- and outflow (B 60) with waves (B 90)";
-        if(p->A220!=0)
-        return "in- and outflow (B 60) with the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+")";
+        if(p->A220!=0 && !sim)
+        return "in- and outflow (B 60) with the explicit step and the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+")";
         if(!sfl_io_sides(p,k))
         return "in- and outflow (B 60) over part of a side";
         if((k[1]!=0 && p->open_xm==1) || (k[4]!=0 && p->open_xp==1) || (k[3]!=0 && p->open_ym==1) || (k[2]!=0 && p->open_yp==1))

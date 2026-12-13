@@ -4311,16 +4311,17 @@ SFL_INL void nhs_yqn(const sfl_par P, int gj, int i, const device sfr *p, const 
     qn[q] = iL*(cy[k+2]*p[q] + cy[k+3]*p[q+1] + cy[k+4]*(lp[q+1] - lp[q]) + k1[q]);
 }
 
-//  W H of t^{n+1} (nh_cell), limited as U H and V H (velcalc: A 531); P of a hydrostatic cell is zero
+//  W H of t^{n+1} (nh_cell), limited as U H and V H (velcalc: A 531; with in- and outflow, B 60, a tenth of it in the
+//  thin water next to a dry cell); P of a hydrostatic cell is zero
 SFL_INL void nhs_fin(const sfl_par P, int j, int i, const device sfl_u8 *wetn, const device sfr *whp,
                      const device sfr *cc, device sfr *p, const device sfr *wlq, const device sfr *phi, device sfr *wh,
-                     const device sfr *etan, const device sfr *eln, const device sfr *dep)
+                     const device sfr *etan, const device sfr *eln, const device sfr *dep, const device sfl_u8 *fl)
 {
     const int q = sfl_q(i,j,P.nj);
     const int a = cc[1*P.ncc + q]>0.5f ? 1 : 0;
     const int w = int(wetn[q]);
     const sfr h = sfl_wl(etan[q],eln[q],dep[q]);
-    const sfr lim = P.a531*h*sfl_sqrt(P.g*h);
+    const sfr lim = sfl_froude_lim(P,q,i,j,h,wetn,fl);
     const sfr v = whp[q] + (a==1 ? P.dt*(P.cwn*p[q] + 0.25f*wlq[q]*phi[q]) : 0.0f);
 
     wh[q] = w==1 ? sfl_max(sfl_min(v,lim),-lim) : 0.0f;
@@ -4421,7 +4422,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(NHK_ADD,nhs_add(P,x,y,f[0],f[1],f[2],f[3])) \
     SFL_SI_LOOP(NHK_XQN,nhs_xqn(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(NHK_YQN,nhs_yqn(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
-    SFL_SI_LOOP(NHK_FIN,nhs_fin(P,x,y,b[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9])) \
+    SFL_SI_LOOP(NHK_FIN,nhs_fin(P,x,y,b[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],b[10])) \
     SFL_SI_LOOP(SIK_CLIFF,sis_cliff(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],b[6],b[7])) \
     SFL_SI_LOOP(SIK_SGHOST,sis_solid_ghost(P,x,y,f[0],f[1],f[2])) \
     SFL_SI_LOOP(SIK_RELAX,sis_relax(P,x,y,f[0],f[1],f[2],f[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],b[11],f[12])) \

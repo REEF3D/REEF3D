@@ -855,7 +855,7 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
 
     //  non-hydrostatic pressure: W H of t^{n+1} (nh_cell), P of the hydrostatic cells zero
     if(nh)
-    {const int a[10]={Wn,NHA_WHP,NHA_CC,NHA_P,SIA_WLQ,NHA_PHI,NHA_WH,En,Ln,SFA_DEP}; launch(NHK_FIN,a,10,ny,nx);}
+    {const int a[11]={Wn,NHA_WHP,NHA_CC,NHA_P,SIA_WLQ,NHA_PHI,NHA_WH,En,Ln,SFA_DEP,SFA_FL}; launch(NHK_FIN,a,11,ny,nx);}
 
     //  the numerical beach (B 99 1/2: relax, once per step); the face discharges follow the change of the momenta
     if(beach)

@@ -1442,9 +1442,10 @@ kernel void k_nhs_fin(constant sfl_par &P [[buffer(0)]],
                   const device float *wlq [[buffer(5)]], const device float *phi [[buffer(6)]],
                   device float *wh [[buffer(7)]], const device float *etan [[buffer(8)]],
                   const device float *eln [[buffer(9)]], const device float *dep [[buffer(10)]],
+                  const device uchar *fl [[buffer(11)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    nhs_fin(P,int(g.x),int(g.y),wetn,whp,cc,p,wlq,phi,wh,etan,eln,dep);
+    nhs_fin(P,int(g.x),int(g.y),wetn,whp,cc,p,wlq,phi,wh,etan,eln,dep,fl);
 }
 
 kernel void k_sis_cliff(constant sfl_par &P [[buffer(0)]],
