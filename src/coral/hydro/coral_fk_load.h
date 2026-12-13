@@ -45,6 +45,16 @@ Architect: Hans Bihs
 // the coordinates are the deflection from the still-water state. linear_fk takes off the linear Froude-Krylov force on
 // the modes as well.
 
+//
+// The diffracted and radiated waves in the wetted surface (set_waterline; beside a database, with linear_fk): the
+// disturbance zeta_d = zeta - zeta_inc of a Rankine run along the waterline (seakeeping ... waterline <file>: per
+// frequency, both sides, with the linear motions' radiation) is added to the incident elevation where the surface is
+// cut, eta = eta_inc + sum_n Re(D(w_n, x, side) a_n exp(-i (we_n t + phase_n))), x and the side in the frame moving
+// with the ship. Its pressure is rho g zeta_d at all depths, on the wetted surface and, taken off, on the mean one
+// (the database has the linear pressure of these waves): what remains is the strip between the incident and the whole
+// elevation, rho g (eta_inc zeta_d + zeta_d^2/2) per length of a vertical side, and the change of rho g zeta_d over
+// the body's displacement. The incident pressure keeps its stretching to the incident elevation.
+
 #ifndef CORAL_FK_LOAD_H_
 #define CORAL_FK_LOAD_H_
 
@@ -52,6 +62,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_types.h"
 #include"coral/hydro/coral_waves.h"
 #include<array>
+#include<complex>
 #include<memory>
 #include<string>
 #include<vector>
@@ -69,9 +80,28 @@ namespace coral
         bool linear_fk = false;       // subtract the linear Froude-Krylov force on the mean wetted surface
     };
 
+    // the disturbance of the waterline's elevation per unit wave amplitude, D[frequency][side (0: y >= 0)][station],
+    // stations x0 + i dx; w0 ascending, we the encounter frequencies of the run, heading the waves' direction [rad]
+    struct fk_waterline
+    {
+        double heading = 0.0, x0 = 0.0, dx = 1.0;
+        std::vector<double> w0, we;
+        std::vector<std::array<std::vector<std::complex<double>>,2>> D;
+    };
+
     class fk_load : public load
     {
     public:
+        // the file of 'seakeeping ... waterline <file>' on so many stations between the ends of its waterline: the mean
+        // of zeta - zeta_inc over the edges of a station by their lengths; edges under panels with |n_h| < 0.5 (a flat
+        // counter, where the pressure gives no elevation) count as no disturbance; stations without edges from their
+        // neighbours
+        static fk_waterline read_waterline(const std::string &file, int stations=200);
+        // the waves' components must have the table's heading and, with the load's speed, its encounter frequencies;
+        // frequencies outside the table take its first or last
+        void set_waterline(const fk_waterline&, std::shared_ptr<const wave_field>);
+        // the disturbance at x, y (the frame moving with the ship) and t
+        double waterline_elevation(double x, double y, double t) const;
         // tri: the hull's triangles in global coordinates at the body's present position, (b - a) x (c - a) into the fluid
         fk_load(const model&, int body, const std::vector<std::array<Vec3,3>> &tri, std::shared_ptr<const wave_kinematics>,
                 const fk_settings&, const std::string &name="fk");
@@ -123,6 +153,14 @@ namespace coral
         VecX Q0_;                                  // the modes' generalized force of the still water at rest
         std::shared_ptr<const wave_kinematics> w_;
         fk_settings s_;
+        // set_waterline: per component the complex amplitude a exp(-i phase) D on the stations of both sides, its
+        // encounter frequency
+        std::shared_ptr<const wave_field> wf_;
+        double wx0_ = 0.0, wdx_ = 1.0;
+        int wn_ = 0;
+        std::vector<double> wwe_;
+        std::vector<std::array<std::vector<std::complex<double>>,2>> wD_;
+        void waterline_profile(double t, std::vector<double> prof[2]) const;
     };
 }
 

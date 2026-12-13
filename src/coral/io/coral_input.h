@@ -270,7 +270,7 @@ Architect: Hans Bihs
 //        its roll, the modes get Q_j = sum M_s theta_xj; channels <name>_M, _P, _Q<j>)
 //   fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk] [no_stretching] [no_hydrostatics]
 //        [no_waves] [depth <d>] [rho <rho>] [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending <n> <x0> <x1>
-//        [axis <z>]] ... [modal <name>]
+//        [axis <z>]] ... [modal <name>] [waterline <file>]
 //        (body-nonlinear Froude-Krylov and hydrostatic loads: the waves' and the hydrostatic pressure integrated over
 //        the instantaneous wetted surface of the hull (coral_fk_load.h). mesh: the whole hull with its freeboard at
 //        the body's initial position, water level z = 0 (.gdf, .dat, or .stl: all its triangles); speed: the waves at
@@ -278,7 +278,9 @@ Architect: Hans Bihs
 //        beside 'hydro ... no_hydrostatics no_buoyancy' with its full excitation (the diffraction remains);
 //        Wheeler's stretching unless no_stretching; mode ... modal <name>: the hull flexible, the modes of the database
 //        (coral_panel_modes.h) with the coordinates of the modal structure: the surface deformed, the pressure's
-//        generalized force on the modes (the still water's at rest taken off); channels <name>_Fx .. _Mz, _wet, _Q<j>)
+//        generalized force on the modes (the still water's at rest taken off); waterline <file>: the diffracted and
+//        radiated waves of 'seakeeping ... waterline <file>' (same speed and heading as the waves, with linear_fk)
+//        added to the elevation the wetted surface is cut at; channels <name>_Fx .. _Mz, _wet, _Q<j>)
 //   hull_slam <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [stations <n>] [levels <n>]
 //        [pileup <p> | wagner] [rho <rho>] [mode ... modal <name>]
 //        (slamming of the hull's sections by the momentum theory, coral_hull_slam.h: per section the force

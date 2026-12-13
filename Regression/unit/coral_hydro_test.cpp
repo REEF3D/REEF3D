@@ -1801,6 +1801,102 @@ static void test_hull_slam()
 
 // the Froude-Krylov and hydrostatic loads on a flexible hull (fk_load::set_modes): the derivative of the generalized forces
 // at rest against the hydrostatic restoring of the modes (flex_restoring), the still-water load taken off, linear_fk
+// the diffracted and radiated waves in fk's wetted surface (set_waterline): the table from a file, and the force they
+// add on a fixed box, rho g B (eta_inc zeta_d + zeta_d^2/2) at each end
+static void test_fk_waterline()
+{
+    std::cout<<"fk with the waterline's diffracted and radiated waves"<<std::endl;
+    const double L = 4.0, B = 2.0, T = 1.0, g = 9.81, a = 0.1, w = 3.0;
+    const std::string file = "coral_fk_waterline_test.dat";
+    {
+        std::ofstream f(file);
+        f<<"# CORAL relative wave elevation\n# heading 0 deg\n# x y |zeta| arg |zeta_inc| arg length weight |n_h|\n";
+        for(int b = 0; b < 2; ++b)
+        {
+            f<<"# Fr 0 lambda/L 1 w0 "<<(b ? 4.0 : 2.0)<<" we "<<(b ? 4.0 : 2.0)<<"\n";
+            for(int s = 1; s >= -1; s -= 2)
+            {
+                for(double x = -2.0; x < 2.01; x += 0.5) f<<x<<" "<<s*1.0<<" "<<(b ? 1.8 : 1.4)<<" 0 1 0 0.5 0 1\n";
+                f<<"-1.9 "<<s*0.5<<" 50 90 1 0 0.5 0 0.2\n";       // under a flat counter: no disturbance
+            }
+            f<<"\n";
+        }
+    }
+    const fk_waterline W = fk_load::read_waterline(file, 41);
+    std::remove(file.c_str());
+    double er = std::fabs(W.heading) + std::fabs(W.x0 + 2.0) + std::fabs(W.dx - 0.1);
+    for(int b = 0; b < 2; ++b)
+        for(int s = 0; s < 2; ++s)
+            for(int i = 0; i < 41; ++i)
+            {
+                // station 1 (x -1.9) has the counter's edge alone: 0, and the stations to the next edge at -1.5 between
+                const double d = b ? 0.8 : 0.4;
+                er = std::max(er, std::abs(W.D[b][s][i] - (i >= 1 && i < 5 ? d*(i - 1)/4.0 : d)));
+            }
+    check(W.D.size() == 2 && W.D[0][0].size() == 41 && er < 1e-12,
+          fmt("fk waterline: the table of a file on 41 stations (zeta - zeta_inc, none under the counter) within %.1e", er));
+    auto wf = std::make_shared<wave_field>(-1.0, g);
+    wf->add_component(a, w, 0.0, 0.0);
+    fk_settings fs;
+    fs.rho = rho; fs.g = g; fs.linear_fk = true;
+    int nb = 32;
+    auto make = [&](model &m, std::shared_ptr<const wave_field> wv, const fk_settings &s)
+    {
+        rigid_body b;
+        b.mass = rho*L*B*T;
+        b.inertia = Vec3(b.mass*0.6*0.6, b.mass*1.2*1.2, b.mass*1.2*1.2).asDiagonal();
+        m.add_body(b);
+        return std::make_unique<fk_load>(m, 0, box_triangles(L, B, -T, T, nb), wv, s, "fk");
+    };
+    model m0, m1;
+    auto f0 = make(m0, wf, fs), f1 = make(m1, wf, fs);
+    f1->set_waterline(W, wf);
+    const double t = 0.1, k = w*w/g, d = 0.6*a*std::cos(w*t);
+    const double am = a*std::cos(w*t + k*0.5*L), ap = a*std::cos(w*t - k*0.5*L);
+    const Vec6 dF = f1->total(m1, t) - f0->total(m0, t);
+    const double Fx = rho*g*B*d*(am - ap), ex = std::fabs(dF(0) - Fx)/std::fabs(Fx);
+    const double eo = (std::fabs(dF(1)) + std::fabs(dF(2)))/std::fabs(Fx) + (std::fabs(dF(3)) + std::fabs(dF(5)))/std::fabs(Fx*L);
+    const double ez = std::fabs(f1->waterline_elevation(0.3, -0.5, t) - d);
+    // (the strip is exact; the difference is the incident pressure below it, an exponential on triangles cut at
+    // another height: second order in their size)
+    nb = 8;
+    model m2, m3;
+    auto f2 = make(m2, wf, fs), f3 = make(m3, wf, fs);
+    f3->set_waterline(W, wf);
+    const double ex8 = std::fabs((f3->total(m3, t) - f2->total(m2, t))(0) - Fx)/std::fabs(Fx);
+    nb = 32;
+    check(ex < 2e-3 && ex8 > 8.0*ex && ex8 < 32.0*ex && eo < 1e-10 && ez < 1e-14,
+          fmt("fk waterline, fixed box: the added force rho g B zeta_d (eta_inc at the stern - at the bow) = %.3f N within %.1e (8 triangles a side: %.1e), no other force (%.1e)", Fx, ex, ex8, eo)
+          + fmt("; zeta_d between the frequencies %.4f m", d));
+    // heaved by 0.05 m: the strip moves with the hull, the force along x the same; the bottom's pressure too, no lift
+    m1.bodies[0].x(2) = 0.05; m0.bodies[0].x(2) = 0.05;
+    const Vec6 dH = f1->total(m1, t) - f0->total(m0, t);
+    check(std::fabs(dH(0) - Fx) < 2e-3*std::fabs(Fx) && std::fabs(dH(2)) < 1e-10*std::fabs(Fx),
+          fmt("fk waterline, the box heaved 0.05 m: the same force (%.1e), no lift (%.1e)", std::fabs(dH(0) - Fx)/std::fabs(Fx), std::fabs(dH(2)/Fx)));
+    // the wrong heading, the wrong speed, without linear_fk
+    int thrown = 0;
+    {
+        auto wb = std::make_shared<wave_field>(-1.0, g);
+        wb->add_component(a, w, M_PI, 0.0);
+        model m;
+        auto f = make(m, wb, fs);
+        try {f->set_waterline(W, wb);} catch(const std::exception &) {++thrown;}
+    }
+    {
+        fk_settings s2 = fs; s2.speed = 1.0;
+        model m;
+        auto f = make(m, wf, s2);
+        try {f->set_waterline(W, wf);} catch(const std::exception &) {++thrown;}
+    }
+    {
+        fk_settings s2 = fs; s2.linear_fk = false;
+        model m;
+        auto f = make(m, wf, s2);
+        try {f->set_waterline(W, wf);} catch(const std::exception &) {++thrown;}
+    }
+    check(thrown == 3, "fk waterline: another heading, another speed and no linear_fk fail");
+}
+
 static void test_fk_modes()
 {
     std::cout<<"fk on generalized modes"<<std::endl;
@@ -2056,6 +2152,7 @@ int main()
     test_drag();
     test_roll_damping();
     test_fk_load();
+    test_fk_waterline();
     test_fk_modes();
     test_hull_slam();
     test_modal();

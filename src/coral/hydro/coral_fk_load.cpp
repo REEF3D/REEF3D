@@ -22,7 +22,10 @@ Architect: Hans Bihs
 
 #include"coral/hydro/coral_fk_load.h"
 #include"coral/core/coral_model.h"
+#include<algorithm>
 #include<cmath>
+#include<fstream>
+#include<sstream>
 #include<stdexcept>
 #include<string>
 
@@ -66,6 +69,143 @@ void fk_load::set_modes(const model &m, const std::vector<std::vector<std::array
     s_.dynamic = dyn;
 }
 
+fk_waterline fk_load::read_waterline(const std::string &file, int stations)
+{
+    typedef std::complex<double> cplx;
+    std::ifstream in(file);
+    if(!in) throw std::runtime_error("coral::fk_load: cannot read " + file);
+    struct point {double x, len; int side; cplx d;};
+    fk_waterline T;
+    std::vector<std::vector<point>> blk;
+    bool heading = false;
+    std::string line;
+    while(std::getline(in, line))
+    {
+        if(line.empty()) continue;
+        std::istringstream is(line);
+        if(line[0] == '#')
+        {
+            std::string a, b;
+            is >> a >> b;
+            if(b == "heading") {double h; if(is >> h) {T.heading = h*M_PI/180.0; heading = true;}}
+            else if(b == "Fr")
+            {
+                double fr, lam, w0, we;
+                std::string s1, s2, s3;
+                if(!(is >> fr >> s1 >> lam >> s2 >> w0 >> s3 >> we)) throw std::runtime_error("coral::fk_load: " + file + ": a frequency's header line");
+                T.w0.push_back(w0); T.we.push_back(we); blk.emplace_back();
+            }
+            continue;
+        }
+        double x, y, a, pa, b, pb, len, wt, nh;
+        if(!(is >> x >> y >> a >> pa >> b >> pb >> len >> wt >> nh) || blk.empty())
+            throw std::runtime_error("coral::fk_load: " + file + ": not a waterline file (seakeeping ... waterline <file>)");
+        // under a flat counter the pressure gives no elevation: no disturbance there
+        blk.back().push_back({x, len, y >= 0.0 ? 0 : 1, nh < 0.5 ? cplx(0.0) : std::polar(a, pa*M_PI/180.0) - std::polar(b, pb*M_PI/180.0)});
+    }
+    if(!heading || blk.empty() || stations < 2) throw std::runtime_error("coral::fk_load: " + file + ": no heading or no frequency");
+    for(size_t i = 1; i < T.w0.size(); ++i)
+        if(!(T.w0[i] > T.w0[i-1])) throw std::runtime_error("coral::fk_load: " + file + ": the frequencies must ascend");
+    double x0 = 1e300, x1 = -1e300;
+    for(const auto &b : blk)
+        for(const point &p : b) {x0 = std::min(x0, p.x); x1 = std::max(x1, p.x);}
+    if(!(x1 > x0)) throw std::runtime_error("coral::fk_load: " + file + ": no waterline points");
+    T.x0 = x0; T.dx = (x1 - x0)/(stations - 1);
+    for(const auto &b : blk)
+    {
+        std::array<std::vector<cplx>,2> D;
+        for(int s = 0; s < 2; ++s)
+        {
+            std::vector<cplx> sum(stations, cplx(0.0));
+            std::vector<double> len(stations, 0.0);
+            for(const point &p : b)
+                if(p.side == s)
+                {
+                    const int i = std::min(stations - 1, std::max(0, (int)std::lround((p.x - x0)/T.dx)));
+                    sum[i] += p.len*p.d; len[i] += p.len;
+                }
+            // stations without edges: between their neighbours, the nearest one beyond the ends
+            int prev = -1;
+            D[s].assign(stations, cplx(0.0));
+            for(int i = 0; i < stations; ++i)
+            {
+                if(!(len[i] > 0.0)) continue;
+                D[s][i] = sum[i]/len[i];
+                for(int j = prev + 1; j < i; ++j)
+                    D[s][j] = prev < 0 ? D[s][i] : D[s][prev] + (D[s][i] - D[s][prev])*(double(j - prev)/double(i - prev));
+                prev = i;
+            }
+            if(prev < 0) throw std::runtime_error("coral::fk_load: " + file + ": a side of the waterline has no points");
+            for(int j = prev + 1; j < stations; ++j) D[s][j] = D[s][prev];
+        }
+        T.D.push_back(D);
+    }
+    return T;
+}
+
+void fk_load::set_waterline(const fk_waterline &T, std::shared_ptr<const wave_field> wf)
+{
+    typedef std::complex<double> cplx;
+    if(!wf || T.D.empty() || T.D.size() != T.w0.size() || T.we.size() != T.w0.size())
+        throw std::runtime_error("coral::fk_load: waterline: no waves or an empty table");
+    if(!s_.linear_fk) throw std::runtime_error("coral::fk_load: waterline: with linear_fk (beside a database)");
+    // the table's encounter frequencies are those of this speed
+    for(size_t i = 0; i < T.w0.size(); ++i)
+    {
+        const double we = T.w0[i] - wave_field::wavenumber(T.w0[i], wf->depth(), s_.g)*s_.speed*std::cos(T.heading);
+        if(std::fabs(we - T.we[i]) > 1e-3*std::max(std::fabs(T.we[i]), 1e-3*T.w0[i]))
+            throw std::runtime_error("coral::fk_load: waterline: the table's encounter frequencies are not those of the speed " + std::to_string(s_.speed));
+    }
+    wf_ = wf;
+    wx0_ = T.x0; wdx_ = T.dx; wn_ = (int)T.D[0][0].size();
+    wwe_.clear(); wD_.clear();
+    for(const wave_component &c : wf->components())
+    {
+        if(std::fabs(std::remainder(c.beta - T.heading, 2.0*M_PI)) > 1e-6)
+            throw std::runtime_error("coral::fk_load: waterline: a wave component is not of the table's heading");
+        wwe_.push_back(c.w - c.k*s_.speed*std::cos(c.beta));
+        // between the table's frequencies
+        size_t i = std::upper_bound(T.w0.begin(), T.w0.end(), c.w) - T.w0.begin();
+        double a = 0.0;
+        if(i == 0) i = 1;
+        else if(i == T.w0.size()) {i = T.w0.size() - 1; a = 1.0;}
+        else a = (c.w - T.w0[i-1])/(T.w0[i] - T.w0[i-1]);
+        if(T.w0.size() == 1) {i = 1; a = 0.0;}
+        const size_t i0 = i - 1, i1 = std::min(i, T.w0.size() - 1);
+        const cplx A = std::polar(c.a, -c.phase);
+        std::array<std::vector<cplx>,2> D;
+        for(int s = 0; s < 2; ++s)
+        {
+            D[s].resize(wn_);
+            for(int k = 0; k < wn_; ++k) D[s][k] = A*(T.D[i0][s][k] + a*(T.D[i1][s][k] - T.D[i0][s][k]));
+        }
+        wD_.push_back(D);
+    }
+}
+
+void fk_load::waterline_profile(double t, std::vector<double> prof[2]) const
+{
+    for(int s = 0; s < 2; ++s) prof[s].assign(wn_, 0.0);
+    const double r = wf_->ramp(t);
+    for(size_t n = 0; n < wD_.size(); ++n)
+    {
+        const std::complex<double> e = std::polar(r, -wwe_[n]*t);
+        for(int s = 0; s < 2; ++s)
+            for(int k = 0; k < wn_; ++k) prof[s][k] += std::real(wD_[n][s][k]*e);
+    }
+}
+
+double fk_load::waterline_elevation(double x, double y, double t) const
+{
+    if(!wf_) return 0.0;
+    std::vector<double> prof[2];
+    waterline_profile(t, prof);
+    const double u = std::min(double(wn_ - 1), std::max(0.0, (x - wx0_)/wdx_));
+    const int i = std::min(wn_ - 2, (int)u);
+    const std::vector<double> &p = prof[y >= 0.0 ? 0 : 1];
+    return p[i] + (u - i)*(p[i+1] - p[i]);
+}
+
 VecX fk_load::integrate(const std::vector<std::array<Vec3,3>> &tri, const Mat3 *R, const Vec3 &x, const Vec3 &x0, double t,
                         bool linear, double *wet, const VecX *qm) const
 {
@@ -74,6 +214,17 @@ VecX fk_load::integrate(const std::vector<std::array<Vec3,3>> &tri, const Mat3 *
     double area = 0.0;
     const bool waves = w_ && s_.dynamic;
     const double xs = s_.speed*t;
+    // the diffracted and radiated waves at the waterline (set_waterline)
+    const bool wl = waves && wf_;
+    std::vector<double> prof[2];
+    if(wl) waterline_profile(t, prof);
+    auto zd = [&](const Vec3 &q)
+    {
+        const double u = std::min(double(wn_ - 1), std::max(0.0, (q(0) - wx0_)/wdx_));
+        const int i = std::min(wn_ - 2, (int)u);
+        const std::vector<double> &p = prof[q(1) >= 0.0 ? 0 : 1];
+        return p[i] + (u - i)*(p[i+1] - p[i]);
+    };
     // one wet triangle: vertices p, their elevations e (and the modes' displacements w there, global axes)
     auto add = [&](const Vec3 *p, const double *e, const Mat3N *w)
     {
@@ -93,6 +244,7 @@ VecX fk_load::integrate(const std::vector<std::array<Vec3,3>> &tri, const Mat3 *
                 double pd;
                 w_->kinematics(Vec3(q(0) + xs, q(1), std::min(zs, 0.0)), t, u, du, pd);
                 pr += pd;
+                if(wl) pr += s_.g*zd(q);
             }
             const Vec3 f = -s_.rho*pr/3.0*nA;
             F.head<3>() += f;
@@ -115,6 +267,7 @@ VecX fk_load::integrate(const std::vector<std::array<Vec3,3>> &tri, const Mat3 *
             if(nm_ > 0 && qm) p[i] += w[i]*(*qm);
             e[i] = (waves && !linear) ? w_->elevation(p[i](0) + xs, p[i](1), t) : 0.0;
             f[i] = p[i](2) - e[i];
+            if(wl && !linear) f[i] -= zd(p[i]);
             if(f[i] < 0.0) ++nw;
         }
         if(nw == 0) continue;

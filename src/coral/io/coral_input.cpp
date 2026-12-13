@@ -2230,6 +2230,15 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             fs.linear_fk = it.has("linear_fk");
             if(fs.linear_fk && !kin) it.fail("fk linear_fk: no waves");
             auto fk = std::make_unique<fk_load>(m, b, tri, kin, fs, it.word(1));
+            // 'waterline <file>': the diffracted and radiated waves of a Rankine run (seakeeping ... waterline <file>) in
+            // the wetted surface
+            if(it.has("waterline"))
+            {
+                if(!fs.linear_fk || !waves || kin.get() != waves.get())
+                    it.fail("fk waterline <file>: with linear_fk and CORAL's own waves (beside the database of the same run)");
+                try {fk->set_waterline(fk_load::read_waterline(path(it.word("waterline"))), waves);}
+                catch(const std::exception &e) {it.fail(e.what());}
+            }
             if(!fms.empty())
             {
                 std::vector<std::vector<std::array<Vec3,3>>> mu;
@@ -3311,12 +3320,13 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             FILE *fw = std::fopen(path(wf).c_str(), "w");
                             if(!fw) it.fail("cannot write " + wf);
                             std::fprintf(fw, "# CORAL relative wave elevation at the waterline per unit wave amplitude, exp(-i we t), phase [deg]\n"
+                                         "# heading %.9g deg\n"
                                          "# zeta: incident, diffracted and radiated waves less the vertical motion; zeta_inc: the incident "
                                          "wave alone less the motion\n# x y |zeta| arg |zeta_inc| arg length weight(n_x dl/|n_h|, 0: not in "
-                                         "the added resistance) |n_h|\n");
+                                         "the added resistance) |n_h|\n", so.beta*180.0/M_PI);
                             for(const auto &r : res)
                             {
-                                std::fprintf(fw, "# Fr %.6g lambda/L %.6g w0 %.6g we %.6g\n", U/std::sqrt(ro.g*L), 2.0*M_PI/r.k0/L, r.w0, r.we);
+                                std::fprintf(fw, "# Fr %.6g lambda/L %.6g w0 %.9g we %.9g\n", U/std::sqrt(ro.g*L), 2.0*M_PI/r.k0/L, r.w0, r.we);
                                 for(const auto &w : r.wl)
                                     std::fprintf(fw, "%.6e %.6e %.6e %.4f %.6e %.4f %.6e %.6e %.4f\n", w.x(0), w.x(1), std::abs(w.zeta),
                                                  std::arg(w.zeta)*180.0/M_PI, std::abs(w.zeta_inc), std::arg(w.zeta_inc)*180.0/M_PI, w.len, w.weight, w.nh);

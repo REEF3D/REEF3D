@@ -167,7 +167,7 @@ distribution, no water exit, no 3-D or forward-speed correction).
 
 ```
 fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk] [no_stretching] [no_hydrostatics]
-   [no_waves] [depth <d>] [rho <rho>]
+   [no_waves] [depth <d>] [rho <rho>] [waterline <file>]
 ```
 
 F = -int p n dS over the wetted surface at the body's present position, cut at the incident wave elevation;
@@ -195,6 +195,31 @@ Measured (unit test `test_fk_load`; fnpf-coral validation/17_kcs_nonlinear_fk):
 | the same at the experiment's steepness H = lambda/60 (a up to 0.12 m on a draught of 0.34 m) | heave 3 - 5 % lower than at small amplitude (lambda/L 1.16 - 1.92), pitch 1 - 2 % lower; against the experiment heave +0.3 .. +5 % (linear: +3 .. +9 %), pitch -4 .. +6 % (linear: -2 .. +7 %) |
 
 Cost: 49 536 triangles (the KCS STL), one wave component: 27 ms per step (6000 steps in 165 s); it grows with the number
-of triangles times the number of wave components. Limits: the incident wave only (the diffracted and radiated waves do
-not change the wetted surface; on KCS at Fn 0.26 they raise the relative elevation at the bow by 11 - 17 % and lower it
-along the middle by 13 - 46 %, `seakeeping ... waterline <file>`, panel/README.md); linear waves stretched, not a nonlinear wave theory; no water on deck.
+of triangles times the number of wave components. Limits: without `waterline` the incident wave only; linear waves stretched, not a nonlinear wave theory; no water on
+deck (above the mesh's upper edge there is no hull).
+
+**The diffracted and radiated waves in the wetted surface (`waterline <file>`; 2026-12-13).** The file of a Rankine run
+at the same speed and heading (`seakeeping ... waterline <file>`, panel/README.md; on KCS at Fn 0.26 these waves raise
+the relative elevation at the bow by 11 - 17 % and lower it along the middle by 13 - 46 %) gives the disturbance
+zeta_d = zeta - zeta_inc along the waterline per frequency (both sides, on 200 stations; 0 under a flat counter,
+|n_h| < 0.5; between the file's frequencies, its first or last outside them). It is added to the incident elevation
+where the surface is cut, and its pressure rho g zeta_d (at all depths) acts on the wetted surface less the same on the
+mean one, since the database has the linear pressure of these waves. What remains is the strip between the two
+elevations, rho g (eta_inc zeta_d + zeta_d^2/2) per length of a vertical side. With `linear_fk` and CORAL's own waves
+of one heading only; `fk_load::read_waterline`, `set_waterline`.
+
+Measured (unit test `test_fk_waterline`; fnpf-coral validation/17_kcs_nonlinear_fk/waterline):
+
+| check | result |
+|---|---|
+| fixed box, uniform zeta_d: the added force against rho g B zeta_d (eta_inc at the stern - at the bow) | 8.3e-4 with 32 triangles a side, 1.2e-2 with 8 (second order: the incident pressure on triangles cut elsewhere); no other force 2e-11 |
+| the box heaved 0.05 m | the same force, no lift (7e-12) |
+| KCS, Fn 0.26, head waves, H 0.01 m: with `waterline` against without | heave +0.1 .. +0.6 %, pitch 0 .. +0.3 % |
+| H 0.06 m (the relative wave below the mesh's freeboard of 0.17 m), lambda/L 1.47 / 1.35 / 1.16: heave against H 0.01 m | -2.7 / -3.2 / -0.7 % (without: -1.7 / -2.1 / -0.6 %) |
+| H = lambda/60 (the experiment's steepness), lambda/L 1.92 / 1.47 / 1.35 / 1.16 / 1.01: heave against without | +0.9 / +9.6 / +10.5 / +4.5 / +0.6 %; against the experiment +3 .. +15 % (without: +0.3 .. +5 %) |
+
+Within the freeboard the correction acts as expected (the nonlinear loss of heave grows by about a half, up to 1 % of
+the motion). At the experiment's steepness the relative wave at the bow (up to 5 wave amplitudes with zeta_d, 0.36 - 0.39 m)
+is far above the upper edge of the mesh (0.17 m): the hull ends there, the pressure of zeta_d on the surface below does
+not, and the heave rises by 10 %, away from the experiment. Not to be used where the wave passes the mesh's upper edge;
+a hull mesh with the real freeboard and a deck has not been tried. No measurable cost (one interpolation per point).
