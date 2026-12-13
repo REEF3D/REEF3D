@@ -219,7 +219,10 @@ Measured (unit test `test_fk_waterline`; fnpf-coral validation/17_kcs_nonlinear_
 | H = lambda/60 (the experiment's steepness), lambda/L 1.92 / 1.47 / 1.35 / 1.16 / 1.01: heave against without | +0.9 / +9.6 / +10.5 / +4.5 / +0.6 %; against the experiment +3 .. +15 % (without: +0.3 .. +5 %) |
 
 Within the freeboard the correction acts as expected (the nonlinear loss of heave grows by about a half, up to 1 % of
-the motion). At the experiment's steepness the relative wave at the bow (up to 5 wave amplitudes with zeta_d, 0.36 - 0.39 m)
-is far above the upper edge of the mesh (0.17 m): the hull ends there, the pressure of zeta_d on the surface below does
-not, and the heave rises by 10 %, away from the experiment. Not to be used where the wave passes the mesh's upper edge;
-a hull mesh with the real freeboard and a deck has not been tried. No measurable cost (one interpolation per point).
+the motion). The rise of 10 % at the experiment's steepness comes from the deck that closes the tank's STL 0.153 -
+0.170 m above the water: the relative wave at the bow (up to 5 wave amplitudes with zeta_d, 0.36 - 0.39 m) stands on
+it. With the deck taken off and vertical sides to 0.45 m (validation/17_kcs_nonlinear_fk/high) the correction changes
+the heave by -1.5 / -2.5 / -1.0 / +1.0 / +2.3 % and the pitch by -0.2 .. +2.2 %; the heave is then 0 / -4 / -8 / +3 % from
+the experiment at lambda/L 2.0 / 1.5 / 1.33 / 1.15 (without the file -2 .. +2 % but -7 % at 1.33; the old hull with its
+deck +0.3 .. +5 %). The deck matters by itself (heave -6 and -7 % at lambda/L 1.47 and 1.35 without it): the mesh must
+have the hull's real sides above the largest relative wave, which the tank's STL has not. No measurable cost (one interpolation per point).
