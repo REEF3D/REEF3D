@@ -602,8 +602,8 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
         if(idiff)
         {
             P.pass=2;
-            {const int a[8]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDX}; launch(SFK_WALLX,a,8);}
-            {const int a[8]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDY}; launch(SFK_WALLY,a,8);}
+            {const int a[9]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET}; launch(SFK_WALLX,a,9);}
+            {const int a[9]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET}; launch(SFK_WALLY,a,9);}
             P.pass=0;
 
             if(ngl>0)
@@ -647,8 +647,8 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
 
             //  ghost cells of the velocities: walls mirrored, open edges as the host set them (sfl_edge_x)
             P.pass=2;
-            {const int a[8]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDX}; launch(SFK_WALLX,a,8);}
-            {const int a[8]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDY}; launch(SFK_WALLY,a,8);}
+            {const int a[9]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET}; launch(SFK_WALLX,a,9);}
+            {const int a[9]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET}; launch(SFK_WALLY,a,9);}
             P.pass=0;
 
             //  and those of the solids inside the grid

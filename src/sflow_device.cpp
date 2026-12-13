@@ -234,8 +234,30 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "a fixed time step (N 48 0)";
     if(p->G1>0 || p->geo_mb>0)
     return "mesh refinement and multi-block grids (G 1, G 50 1)";
+    //  curvilinear grids (G 50, sflow_curv): the explicit hydrostatic step
     if(p->geo_curv==1)
-    return "curvilinear grids (G 50)";
+    {
+        if(sim)
+        return "curvilinear grids (G 50) with the semi-implicit step (A 210 "+std::to_string(10+p->A210)+")";
+        if(p->A220!=0)
+        return "curvilinear grids (G 50) with the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+")";
+        if(p->A212!=0)
+        return "curvilinear grids (G 50) with the horizontal diffusion (A 212 "+std::to_string(p->A212)+")";
+        if(p->X10>0)
+        return "curvilinear grids (G 50) with 6DOF bodies and ships (X 10)";
+        if(p->B99>0)
+        return "curvilinear grids (G 50) with a numerical beach (B 99)";
+
+        for(int i=0;i<p->knox;++i)
+        for(int j=0;j<p->knoy;++j)
+        if(p->flagslice4[(i-p->imin)*p->jmax + (j-p->jmin)]<0)
+        return "curvilinear grids (G 50) with solids inside the grid";
+
+        //  B 60: the inflow on the x- side, the outflow on the x+ side (vel_bc: ioside_in, ioside_out)
+        int k[5];
+        if(p->B60>0 && sfl_io_sides(p,k) && (k[2]!=0 || k[3]!=0 || k[4]==2 || k[1]==3))
+        return "curvilinear grids (G 50) with in- or outflow (B 60) other than the inflow at x- and the outflow at x+";
+    }
     if(p->j_dir!=1 || p->knox<4 || p->knoy<4)
     return "grids with fewer than 4 cells in x or y";
     if(p->X10>0 && p->X10!=3)
@@ -580,6 +602,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
         if(a==SFA_RED) n=4L*nx*nb*w;
         if(a==SFA_EDX) n=10L*ny*w;
         if(a==SFA_EDY) n=10L*nx*w;
+        if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
         if(a>=SFA_WET0) n=N;
         o+=(n+255)/256*256;
     }
@@ -636,6 +659,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
             if(a==SFA_RED) n=4L*nx*nb*w;
             if(a==SFA_EDX) n=10L*ny*w;
             if(a==SFA_EDY) n=10L*nx*w;
+            if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
             if(a==SIA_NB) n=N*w;
@@ -706,6 +730,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
             if(a==SFA_RED) n=4L*nx*nb*w;
             if(a==SFA_EDX) n=10L*ny*w;
             if(a==SFA_EDY) n=10L*nx*w;
+            if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a>=SFA_WET0 && a<SFA_N) n=N;
             if(a==SIA_SEX) n=28L*ny*w;
             if(a==SIA_SEY) n=28L*nx*w;
@@ -777,6 +802,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
         if(k[3]!=0) P.oym=k[3];
         if(k[2]!=0) P.oyp=k[2];
         P.io=(p->B60>=1) ? 1 : 0;
+        P.curv=(p->geo_curv==1) ? 1 : 0;
         P.a232=p->A232;
     }
     P.pass=0;
@@ -792,6 +818,19 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
     P.psi=1.0e-6;       // weno_nug_func
     P.wdc=p->A244;      // sflow_eta: wd_criterion, eps
     P.eps=1.0e-6;
+
+    //  curvilinear grid: the face vectors, face lengths and areas of the cells (sflow_curv), 7 numbers per cell
+    if(P.curv!=0)
+    for(long q=0;q<N;++q)
+    {
+        set(SFA_MET,7*q,p->SX1[q]);
+        set(SFA_MET,7*q+1,p->SY1[q]);
+        set(SFA_MET,7*q+2,p->LEN1[q]);
+        set(SFA_MET,7*q+3,p->SX2[q]);
+        set(SFA_MET,7*q+4,p->SY2[q]);
+        set(SFA_MET,7*q+5,p->LEN2[q]);
+        set(SFA_MET,7*q+6,p->AREA2D[q]);
+    }
 
     //  WENO coefficients of the faces (weno_nug_func; the order of sflow_weno5: left state, right state, each 9
     //  smoothness coefficients, 3 linear weights, 6 of the candidates), one array per coefficient; the walls and
@@ -1109,10 +1148,10 @@ std::string sflow_device::profile(int steps) const
 void sflow_device::edges(int lv,int pass)
 {
     P.pass=pass;
-    const int ax[8]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDX};
-    launch(SFK_WALLX,ax,8);
-    const int ay[8]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDY};
-    launch(SFK_WALLY,ay,8);
+    const int ax[9]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET};
+    launch(SFK_WALLX,ax,9);
+    const int ay[9]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET};
+    launch(SFK_WALLY,ay,9);
     P.pass=0;
 }
 
@@ -1171,10 +1210,10 @@ void sflow_device::stage(int in,int out,double a)
     ex_pre(in);
 
     {
-        const int ax[14]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp()};
-        launch(SFK_XFACE,ax,14);
-        const int ay[14]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp()};
-        launch(SFK_YFACE,ay,14);
+        const int ax[16]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp(),SFA_V,SFA_MET};
+        launch(SFK_XFACE,ax,16);
+        const int ay[16]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp(),SFA_U,SFA_MET};
+        launch(SFK_YFACE,ay,16);
     }
 
     //  A 212 2 (sflow_idiff): the stage momenta with the implicit diffusion of the stage velocities, as increments of
@@ -1190,13 +1229,13 @@ void sflow_device::stage(int in,int out,double a)
 
     if(P.a243>0)
     {
-        const int al[8]={E+in,L+in,SFA_DEP,SFA_FEX,SFA_FEY,SFA_RDX,SFA_RDY,SFA_KL};
-        launch(SFK_LIMIT,al,8);
+        const int al[9]={E+in,L+in,SFA_DEP,SFA_FEX,SFA_FEY,SFA_RDX,SFA_RDY,SFA_KL,SFA_MET};
+        launch(SFK_LIMIT,al,9);
     }
 
     {
-        const int ae[12]={E,L,E+in,L+in,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_KL,SFA_RDX,SFA_RDY};
-        launch(SFK_ETA,ae,12);
+        const int ae[13]={E,L,E+in,L+in,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_KL,SFA_RDX,SFA_RDY,SFA_MET};
+        launch(SFK_ETA,ae,13);
     }
 
     //  B 60: the level of the wet cells of the outflow sides in every stage (ioflow_f::waterlevel2D in sflow_eta::update,
@@ -1221,10 +1260,10 @@ void sflow_device::stage(int in,int out,double a)
         launch(SFK_WETDRY_A,aa,6);
         const int ab[7]={E+out,L+out,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
         launch(SFK_WETDRY_B,ab,7);
-        const int am[29]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
+        const int am[30]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
                           SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC,SFA_FL,SFA_DWX,SFA_DWY,
-                          (xnh || xdf) ? XNA_FDX : SFA_KL,(xnh || xdf) ? XNA_FDY : SFA_KL,shp()};
-        launch(SFK_MOM,am,29);
+                          (xnh || xdf) ? XNA_FDX : SFA_KL,(xnh || xdf) ? XNA_FDY : SFA_KL,shp(),SFA_MET};
+        launch(SFK_MOM,am,30);
     }
 
     //  the non-hydrostatic pressure: WH, the projection, the velocities, the beach, the ghost cells
@@ -1345,8 +1384,8 @@ void sflow_device::solid_ghosts_e(int lv)
 bool sflow_device::timestep(lexer *p,ghostcell *pgc)
 {
     {
-        const int a[9]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_RDX,SFA_RDY,SFA_RED};
-        launch(SFK_REDUCE,a,9);
+        const int a[10]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_RDX,SFA_RDY,SFA_RED,SFA_MET};
+        launch(SFK_REDUCE,a,10);
     }
 
     //  the dispersion term of A 220 3 (sflow_etimestep)
