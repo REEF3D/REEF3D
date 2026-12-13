@@ -36,6 +36,8 @@ Architect: Hans Bihs
 //  - sync() polls the status of the last command buffer before it waits (REEF3D_NHFLOW_DEVICE_SPIN=0: it sleeps in
 //    waitUntilCompleted at once): an idle host woke late (SFLOW, patch 0034).
 //  - Fast math is off (REEF3D_NHFLOW_DEVICE_FASTMATH=1: on, for timing only).
+//  - REEF3D_NHFLOW_DEVICE_PROFILE=1: every launch is committed and timed on its own, the GPU time per kernel in the
+//    summary (slow, for analysis only).
 
 #include "nhflow_device.h"
 
@@ -241,6 +243,9 @@ NHF_KERNELS(NHF_NAME)
 
             const char *sp=getenv("REEF3D_NHFLOW_DEVICE_SPIN");
             spin=!(sp && sp[0]=='0');
+
+            const char *pr=getenv("REEF3D_NHFLOW_DEVICE_PROFILE");
+            profile=(pr && pr[0]=='1');
         }
 
         ~nhflow_device_metal() override
@@ -332,6 +337,51 @@ NHF_KERNELS(NHF_NAME)
             if((long)w>n) w=(nsuint)n;
             const mtl_size grid={(nsuint)n,1,1}, group={w,1,1};
             msg<void>(enc,NHF_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+
+            //  REEF3D_NHFLOW_DEVICE_PROFILE=1: this launch alone, timed on the GPU
+            if(profile)
+            {
+                pool p;
+                msg<void>(enc,NHF_SEL("endEncoding"));
+                msg<void>(cb,NHF_SEL("commit"));
+                msg<void>(cb,NHF_SEL("waitUntilCompleted"));
+                const double t=msg<double>(cb,NHF_SEL("GPUEndTime"))-msg<double>(cb,NHF_SEL("GPUStartTime"));
+                gpu+=t;
+                prof[kernel]+=t;
+                ++profn[kernel];
+                if(msg<long>(cb,NHF_SEL("status"))==MTL_CB_STATUS_ERROR && !failed)
+                {
+                    fail="command buffer failed: "+describe(msg<obj>(cb,NHF_SEL("error")));
+                    failed=true;
+                }
+                release(enc);
+                release(cb);
+                enc=nullptr;
+                cb=nullptr;
+            }
+        }
+
+        std::string profile_report(double steps) const override
+        {
+            if(!profile)
+            return "";
+
+            double tot=0.0;
+            for(int k=0; k<NHK_N; ++k)
+            tot+=prof[k];
+
+            std::string r;
+            char b[200];
+            for(int k=0; k<NHK_N; ++k)
+            if(profn[k]>0)
+            {
+                snprintf(b,sizeof(b),"    %-10s %8.2f launches per step %9.3f ms per step  %5.1f %%\n",nhf_kernel_names[k],
+                         double(profn[k])/steps,1.0e3*prof[k]/steps,tot>0.0 ? 100.0*prof[k]/tot : 0.0);
+                r+=b;
+            }
+            snprintf(b,sizeof(b),"    all        %9.3f ms per step\n",1.0e3*tot/steps);
+            r+=b;
+            return r;
         }
 
         //  the command buffer so far is committed without waiting; the next launch starts a new one (the queue runs
@@ -397,7 +447,9 @@ NHF_KERNELS(NHF_NAME)
         size_t bmaplen=0;
         std::vector<obj> done;      //  committed command buffers not waited for yet (flush)
         obj ps[NHK_N]={};
-        bool good=false, fast=false, failed=false, spin=true;
+        bool good=false, fast=false, failed=false, spin=true, profile=false;
+        double prof[NHK_N]={};
+        long profn[NHK_N]={};
         std::string err, fail;
         double gpu=0.0;
     };

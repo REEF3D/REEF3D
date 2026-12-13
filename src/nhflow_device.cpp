@@ -787,6 +787,20 @@ std::string nhflow_device::name() const
     return be!=nullptr ? be->name() : "none";
 }
 
+std::string nhflow_device::profile_report(double steps) const
+{
+    std::string r = be!=nullptr ? be->profile_report(steps) : std::string();
+
+    if(rmg!=nullptr)
+    {
+    const std::string q = rmg->profile_report();
+    if(!q.empty())
+    r += "  the solve (REEFMG_DEVICE_PROFILE), all steps:\n"+q;
+    }
+
+    return r;
+}
+
 double nhflow_device::busy_time() const
 {
     return be!=nullptr ? be->busy() : 0.0;

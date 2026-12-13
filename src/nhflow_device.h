@@ -148,6 +148,10 @@ public:
 
     //  seconds the device was busy; 0 where not measured
     virtual double busy() const {return 0.0;}
+
+    //  Metal with REEF3D_NHFLOW_DEVICE_PROFILE=1: every launch committed and timed on its own (slow, for analysis
+    //  only); the GPU time per kernel, per step of steps steps
+    virtual std::string profile_report(double steps) const {return "";}
 };
 
 #if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
@@ -196,6 +200,8 @@ public:
     void check(lexer*,fdm_nhf*,double *UH1,double *VH1,double *WH1,double *WL1,std::vector<std::pair<std::string,double>>&);
 
     double busy_time() const;
+    //  REEF3D_NHFLOW_DEVICE_PROFILE=1 (Metal): the GPU time per kernel; with REEFMG_DEVICE_PROFILE=1 that of the solve
+    std::string profile_report(double steps) const;
     double wait_time() const {return twait;}
     long launches() const {return nlaunch;}
     long syncs() const {return nsync;}

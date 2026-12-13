@@ -54,6 +54,7 @@ Architect: Hans Bihs
 
 #include <dlfcn.h>
 #include <unistd.h>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -357,6 +358,7 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
     struct ns_range {nsuint loc, len;};// NSRange
 
     const nsuint MTL_STORAGE_SHARED=0;     // MTLResourceStorageModeShared
+    const long   MTL_CB_STATUS_COMPLETED=4; // MTLCommandBufferStatusCompleted
     const long   MTL_CB_STATUS_ERROR=5;    // MTLCommandBufferStatusError
 
     struct objc_rt
@@ -1073,6 +1075,16 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
             pool p;
             msg<void>(enc,RMG_SEL("endEncoding"));
             msg<void>(cb,RMG_SEL("commit"));
+            //  poll the status for up to 0.2 s before sleeping in waitUntilCompleted: a host that sleeps wakes late,
+            //  and the Krylov solve on the device waits at every dot product (REEFMG_DEVICE_SPIN=0: sleep at once)
+            static const bool spin=!(getenv("REEFMG_DEVICE_SPIN") && getenv("REEFMG_DEVICE_SPIN")[0]=='0');
+            if(spin && !profile)
+            {
+                const auto t0=std::chrono::steady_clock::now();
+                while(msg<long>(cb,RMG_SEL("status"))<MTL_CB_STATUS_COMPLETED)
+                if(std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count()>0.2)
+                break;
+            }
             msg<void>(cb,RMG_SEL("waitUntilCompleted"));
             const double t=msg<double>(cb,RMG_SEL("GPUEndTime"))-msg<double>(cb,RMG_SEL("GPUStartTime"));
             gpu+=t;

@@ -348,4 +348,8 @@ void nhflow_device_runner::summary(lexer *p)
 
     if(!dev->solve_info().empty())
     cout<<"NHFLOW device: "<<dev->solve_info()<<endl;
+
+    const std::string prof = dev->profile_report(n);
+    if(!prof.empty())
+    cout<<"NHFLOW device: the GPU time per kernel (REEF3D_NHFLOW_DEVICE_PROFILE)"<<endl<<prof;
 }
