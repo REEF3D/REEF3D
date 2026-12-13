@@ -56,7 +56,7 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
     }
 
     std::string err;
-    nhflow_device *dev = new nhflow_device(p,d,pgc,err);
+    nhflow_device *dev = new nhflow_device(p,d,pgc,pflow,err);
 
     if(!dev->ok())
     {
@@ -86,6 +86,9 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
     {
     cout<<"NHFLOW device: "<<dev->name()<<", "<<p->knox<<" x "<<p->knoy<<" x "<<p->knoz<<" cells, SSP-RK"<<(p->A510==3?3:2)
         <<", "<<setprecision(4)<<double(dev->memory_bytes())/1048576.0<<" MB, "<<dev->ghost_entries()<<" ghost cells from the CPU's boundary routines"<<endl;
+
+    if(dev->zone_columns()>0)
+    cout<<"NHFLOW device: relaxation zones in "<<dev->zone_columns()<<" columns, the wave of the generation zone on the device"<<endl;
 
     if(r->check==1)
     cout<<"NHFLOW device: REEF3D_NHFLOW_DEVICE_CHECK, every step the device against the CPU step from the CPU's state"<<endl;

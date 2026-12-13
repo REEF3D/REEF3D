@@ -49,6 +49,7 @@ public:
     void wave_uvw_c(lexer*, int, double, double&, double&, double&) override final;
     
     void parameters(lexer*,ghostcell*) override final;
+    bool wave_harmonics(wave_harm&) const override final;
     void wave_prestep(lexer*,ghostcell*) override final;
     bool wave_mass_flux(lexer*, double&, double&) override final;   // B 533
     

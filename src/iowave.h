@@ -207,6 +207,12 @@ public:
     void fsfinflow_flux_nhflow(lexer*,fdm_nhf*,ghostcell*) override final;
     void turb_relax_nhflow(lexer*,fdm_nhf*,ghostcell*,double*) override final;
     
+    // the NHFLOW device (A 500): the zones and the wave as it runs them (iowave_nhflow_device.cpp)
+    std::string nhflow_device_zones(lexer*,nhflow_device_waves*) override final;
+    void nhflow_device_zones_time(lexer*,double&,double&,int&) override final;
+    void nhflow_device_targets(bool on) override final {nhf_dev_targets = on;}
+    bool nhf_dev_targets=false;
+    
     void nhflow_precalc_relax(lexer*,fdm_nhf*,ghostcell*);
     void nhflow_precalc_relax_ini(lexer*,fdm_nhf*,ghostcell*);
     void nhflow_paddle_setup(lexer*,fdm_nhf*,ghostcell*);

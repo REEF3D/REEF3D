@@ -38,7 +38,8 @@ Architect: Hans Bihs
 //      (A 500 3), which agrees with the CPU step to round-off.
 //
 //  The text stays inside the common subset of C++ and MSL: int, sfr, nhf_u8,
-//  structs, no long, no double, no library calls but nhf_sqrt, no
+//  structs, no long, no double, no library calls but nhf_sqrt, nhf_cos,
+//  nhf_sin and nhf_exp (the waves of the relaxation zones), no
 //  preprocessor directives.  A constant that is not exact in single
 //  precision (9.81, 1/3, the weights of a stage) comes in the parameters, so
 //  that the double device has the CPU's numbers.
@@ -72,6 +73,13 @@ Architect: Hans Bihs
 //    nhk_ghost     a ghost cell list f[g] = c0 + c1 f[s]
 //    nhk_reduce    a row: the largest |U|, |V|, |W|, WL, |omega|, a dry
 //                  cell, a value that is not finite (nhflow_timestep)
+//    nhk_wtarget   iowave::nhflow_precalc_relax: the wave of the generation
+//                  zone at the start of the step, eta of a column and u, v, w
+//                  of its cells at z = ZSP - phimean, from harmonics
+//                  (wave_harm, nhflow_device_waves.h)
+//    nhk_wrelax    iowave::U_relax, V_relax, W_relax: the generation zone and
+//                  the beach on U, UH, V, VH, W, WH (phase_E); WL_relax is part
+//                  of nhk_level
 //
 //  What differs from the CPU, by design: eta, the deviation from still
 //  water, is the prognostic level (eta_s = a eta0 + (1-a) eta_i + (1-a) dt K)
@@ -88,9 +96,15 @@ Architect: Hans Bihs
     static const char *const nhf_kernel_source = #__VA_ARGS__;               \
     namespace nhk32 { typedef float sfr; typedef unsigned char nhf_u8;       \
                       NHF_INL sfr nhf_sqrt(sfr x){return std::sqrt(x);}      \
+                      NHF_INL sfr nhf_cos(sfr x){return std::cos(x);}        \
+                      NHF_INL sfr nhf_sin(sfr x){return std::sin(x);}        \
+                      NHF_INL sfr nhf_exp(sfr x){return std::exp(x);}        \
                       __VA_ARGS__ }                                          \
     namespace nhk64 { typedef double sfr; typedef unsigned char nhf_u8;      \
                       NHF_INL sfr nhf_sqrt(sfr x){return std::sqrt(x);}      \
+                      NHF_INL sfr nhf_cos(sfr x){return std::cos(x);}        \
+                      NHF_INL sfr nhf_sin(sfr x){return std::sin(x);}        \
+                      NHF_INL sfr nhf_exp(sfr x){return std::exp(x);}        \
                       __VA_ARGS__ }
 
 #define device
@@ -114,6 +128,10 @@ struct nhf_par
     int a532;                    // Froude number limiter area (A 532)
     int zero;                    // the cell value 0 (scalars of the reduction rows)
     int pad;
+    int wsw;                     // the relaxation zones (nhk_level, nhk_wtarget, nhk_wrelax): 1 the level, 2 u, 4 v, 8 w
+                                 // are relaxed in the generation zone (iowave h_switch, u_, v_, w_switch), 16 the wave
+                                 // is inside its time window
+    int pad2;
     sfr g;                       // |W 22|
     sfr g981;                    // 9.81 (signal speeds, limiter)
     sfr dt;
@@ -123,6 +141,8 @@ struct nhf_par
     sfr a544, a531;
     sfr psi, eps;                // WENO5-JS (weno_nug_func: psi 1e-6, epsilon 0)
     sfr wdc;                     // A 544 + 1e-6: below it a cell dries (nhflow_fsf_f::wetdry, eps)
+    sfr wph;                     // the phase of the wave at the time of the targets, - omega t + phase0 in [0, 2 pi)
+    sfr wrp;                     // the ramp of the generation zone (iowave::ramp, B 101)
     int a[28];                   // the arrays of the launch (element offsets in their block)
 };
 
@@ -506,6 +526,25 @@ NHF_INL void nhk_level(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     else
     eo = ei + (P.c0*(e0 - ei) + P.cdt*K);
 
+    // the relaxation zones (iowave::WL_relax on the level of the stage): the generation zone to the still water depth
+    // plus the ramped wave, the beach to still water; as deviations from still water (the level is eta)
+    const int zi = (P.a[15]>=0) ? I[P.a[15]+q] : -1;
+
+    if(zi>=0)
+    {
+        const int fl = B[P.a[16]+zi];
+        const int wet = B[P.a[12]+q];
+
+        if((fl&1)!=0 && (P.wsw&1)!=0 && wet==1 && B[P.a[20]+q]==1)
+        {
+        const sfr r = F[P.a[17]+zi];
+        eo = (1.0f-r)*(P.wrp*F[P.a[19]+zi]) + r*eo;
+        }
+
+        if((fl&2)!=0 && wet==1)
+        eo = F[P.a[18]+zi]*eo;
+    }
+
     const sfr wl = eo + F[P.a[6]+q];
 
     F[P.a[4]+q] = eo;
@@ -514,6 +553,153 @@ NHF_INL void nhk_level(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 
     if(wl<=P.wdc)
     B[P.a[14]+q] = 1;
+}
+
+//  the targets of the generation zone (iowave::nhflow_precalc_relax with wave_eta_c and wave_uvw_c of a wave_harm): work
+//  item g = zone column z * knoz + k, columns that are not in the generation zone do nothing
+//  a: i, j of the zone columns (I), their flags (B), the constants of the wave (WVC), k x of the columns, eta of the
+//  columns (out), u, v, w of the cells (out, z knoz + k), WL, bed, ZP
+//  WVC: 0 k, 1 wD, 2 phimean, 3 cos, 4 sin of the direction, 5 pi, 6 2 pi, 7 harmonics, 8-12 E, 13-17 A,
+//  18-22 1/(1 + exp(-2 n k d)), 23 d (the depth of the theory)
+NHF_INL void nhk_wtarget(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int k = g%P.nk;
+    const int z = g/P.nk;
+
+    if((B[P.a[2]+z]&1)==0)
+    return;
+
+    const int i = I[P.a[0]+z];
+    const int j = I[P.a[1]+z];
+    const int q = nhf_s(P,i,j);
+    const device sfr *W = F + P.a[3];
+
+    sfr th = F[P.a[4]+z] + P.wph;
+
+    if(th>W[5])
+    th -= W[6];
+    if(th>W[5])
+    th -= W[6];
+
+    const sfr c1 = nhf_cos(th);
+    const sfr s1 = nhf_sin(th);
+
+    // z of the cell (wave_interface::wave_uvw_c: not below -wD)
+    sfr zc = F[P.a[11]+k+P.mg]*F[P.a[9]+q] + F[P.a[10]+q] - W[2];
+
+    if(zc<-W[1])
+    zc = -W[1];
+
+    const sfr kz = W[0]*zc;
+    const sfr kh = W[0]*(W[23]+zc);
+    const sfr e1 = nhf_exp(kz);
+    const sfr m1 = nhf_exp(-(kh+kh));
+
+    sfr cn = c1, sn = s1, cm = 1.0f, sm = 0.0f, en = e1, mn = m1;
+    sfr eta = 0.0f, uh = 0.0f, ww = 0.0f;
+    const int nh = int(W[7]+0.5f);
+
+    for(int n=0; n<nh; ++n)
+    {
+    eta += W[8+n]*cn;
+    uh  += W[13+n]*((en*(1.0f+mn))*W[18+n])*cn;
+    ww  += W[13+n]*((en*(1.0f-mn))*W[18+n])*sn;
+
+    const sfr cx = (c1+c1)*cn - cm;
+    const sfr sx = (c1+c1)*sn - sm;
+    cm = cn;
+    sm = sn;
+    cn = cx;
+    sn = sx;
+    en *= e1;
+    mn *= m1;
+    }
+
+    if((P.wsw&16)==0)
+    {
+    eta = 0.0f;
+    uh = 0.0f;
+    ww = 0.0f;
+    }
+
+    if(k==0)
+    F[P.a[5]+z] = eta;
+
+    const int t = z*P.knoz + k;
+    F[P.a[6]+t] = W[3]*uh;
+    F[P.a[7]+t] = W[4]*uh;
+    F[P.a[8]+t] = ww;
+}
+
+//  the relaxation zones on the velocities and momenta of the output of a stage (iowave::U_relax, V_relax, W_relax in
+//  phase_E, before the ghost cells of the momenta): work item g = zone column z * knoz + k
+//  a: i, j, flags of the zone columns, relax4_wg, relax4_nb, eta of the wave, u, v, w of the wave (z knoz + k), depth,
+//  U, V, W, UH, VH, WH of the stage output, flag4, wet, deep
+NHF_INL void nhk_wrelax(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int k = g%P.nk;
+    const int z = g/P.nk;
+    const int fl = B[P.a[2]+z];
+    const int i = I[P.a[0]+z];
+    const int j = I[P.a[1]+z];
+    const int n = nhf_c(P,i,j,k);
+
+    if(B[P.a[16]+n]==0)
+    return;
+
+    const int q = nhf_s(P,i,j);
+    device sfr *U  = F + P.a[10];
+    device sfr *V  = F + P.a[11];
+    device sfr *Wv = F + P.a[12];
+    device sfr *UH = F + P.a[13];
+    device sfr *VH = F + P.a[14];
+    device sfr *WH = F + P.a[15];
+
+    if((fl&1)!=0 && B[P.a[17]+q]==1 && B[P.a[18]+q]==1)
+    {
+        const sfr r = F[P.a[3]+z];
+        const sfr a = (1.0f-r)*P.wrp;
+        const sfr h = F[P.a[5]+z] + F[P.a[9]+q];
+        const int t = z*P.knoz + k;
+
+        if((P.wsw&2)!=0)
+        {
+        const sfr tu = F[P.a[6]+t];
+        U[n]  = a*tu + r*U[n];
+        UH[n] = a*(h*tu) + r*UH[n];
+        }
+
+        if((P.wsw&4)!=0 && P.jdir==1)
+        {
+        const sfr tv = F[P.a[7]+t];
+        V[n]  = a*tv + r*V[n];
+        VH[n] = a*(h*tv) + r*VH[n];
+        }
+
+        if((P.wsw&8)!=0)
+        {
+        const sfr tw = F[P.a[8]+t];
+        Wv[n] = a*tw + r*Wv[n];
+        WH[n] = a*(h*tw) + r*WH[n];
+        }
+    }
+
+    if((fl&4)!=0)
+    {
+        const sfr rb = F[P.a[4]+z];
+
+        U[n]  = rb*U[n];
+        UH[n] = rb*UH[n];
+
+        if(P.jdir==1)
+        {
+        V[n]  = rb*V[n];
+        VH[n] = rb*VH[n];
+        }
+
+        Wv[n] = rb*Wv[n];
+        WH[n] = rb*WH[n];
+    }
 }
 
 //  omega of a column (nhflow_sigma::omega_update): i 0..knox-1, j 0..knoy-1
@@ -574,10 +760,13 @@ NHF_INL void nhk_omega(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 }
 
 //  the vertical fluxes of the three momenta at the top face of cell k (WLOOP): i, j all, k 0..knoz-wlast-1
-//  a: U, V, W, omegaF, DZN, DZP, FZU, FZV, FZW; b: flag3, flag4, wet
-NHF_INL sfr nhf_dz(const nhf_par P, const device sfr *f, const device sfr *dzp, const device nhf_u8 *f4, int wet, int n, int k)
+//  a: U, V, W, omegaF, DZN, DZP, FZU, FZV, FZW; b: flag3, flag4, wet, the cells without a slope (the CPU's start3V on
+//  the slopes, DFDX, sets those of the top cells to 0: with the relaxation zones the ghost cells above the top cell are
+//  no longer copies of it)
+NHF_INL sfr nhf_dz(const nhf_par P, const device sfr *f, const device sfr *dzp, const device nhf_u8 *f4,
+                   const device nhf_u8 *z0, int wet, int n, int k)
 {
-    if(f4[n]<=0 || wet==0)
+    if(f4[n]<=0 || wet==0 || z0[n]!=0)
     return 0.0f;
 
     const sfr vp = (f[n+1] - f[n])/dzp[k+P.mg];
@@ -586,12 +775,12 @@ NHF_INL sfr nhf_dz(const nhf_par P, const device sfr *f, const device sfr *dzp, 
 }
 
 NHF_INL sfr nhf_zface(const nhf_par P, const device sfr *f, const device sfr *dzn, const device sfr *dzp, const device nhf_u8 *f4,
-                      int wet, int n, int k, sfr om)
+                      const device nhf_u8 *z0, int wet, int n, int k, sfr om)
 {
     if(om>=0.0f)
-    return om*(f[n] + 0.5f*dzn[k+P.mg]*nhf_dz(P,f,dzp,f4,wet,n,k));
+    return om*(f[n] + 0.5f*dzn[k+P.mg]*nhf_dz(P,f,dzp,f4,z0,wet,n,k));
 
-    return om*(f[n+1] - 0.5f*dzn[k+1+P.mg]*nhf_dz(P,f,dzp,f4,wet,n+1,k+1));
+    return om*(f[n+1] - 0.5f*dzn[k+1+P.mg]*nhf_dz(P,f,dzp,f4,z0,wet,n+1,k+1));
 }
 
 NHF_INL void nhk_fz(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
@@ -609,11 +798,12 @@ NHF_INL void nhk_fz(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, dev
     const device sfr *dzn = F + P.a[4];
     const device sfr *dzp = F + P.a[5];
     const device nhf_u8 *f4 = B + P.a[10];
+    const device nhf_u8 *z0 = B + P.a[12];
     const int wet = B[P.a[11]+q];
 
-    F[P.a[6]+n] = nhf_zface(P,F+P.a[0],dzn,dzp,f4,wet,n,k,om);
-    F[P.a[7]+n] = nhf_zface(P,F+P.a[1],dzn,dzp,f4,wet,n,k,om);
-    F[P.a[8]+n] = nhf_zface(P,F+P.a[2],dzn,dzp,f4,wet,n,k,om);
+    F[P.a[6]+n] = nhf_zface(P,F+P.a[0],dzn,dzp,f4,z0,wet,n,k,om);
+    F[P.a[7]+n] = nhf_zface(P,F+P.a[1],dzn,dzp,f4,z0,wet,n,k,om);
+    F[P.a[8]+n] = nhf_zface(P,F+P.a[2],dzn,dzp,f4,z0,wet,n,k,om);
 }
 
 //  the momenta of the stage (LOOP): F = pressure gradient - divergence of the fluxes, out = c0 S0 + c1 Si + (c1 dt) F
@@ -848,7 +1038,7 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
 //  the kernels: name, kind of launch (3: cells k fastest, 2: columns, 1: a list)
 #define NHF_KERNELS(X) \
     X(etaface,2) X(xface,3) X(yface,3) X(fzero,3) X(level,2) X(omega,2) X(fz,3) X(mom,3) X(vel,3) \
-    X(ghost,1) X(ghost_a,1) X(ghost_b,1) X(wallp,1) X(reduce,1)
+    X(ghost,1) X(ghost_a,1) X(ghost_b,1) X(wallp,1) X(reduce,1) X(wtarget,3) X(wrelax,3)
 
 enum nhf_kernel {
 #define NHF_ENUM(name,kind) NHK_##name,
@@ -861,8 +1051,9 @@ struct nhf_host_par
 {
     int imin=0, jmin=0, kmin=0, imax=0, jmax=0, kmax=0, kmaxF=0, sjk=0, sjf=0, mg=0;
     int knox=0, knoy=0, knoz=0, ulast=0, vlast=0, wlast=0, jdir=0;
-    int i0=0, j0=0, k0=0, ni=0, nj=0, nk=0, n=0, form=0, a532=0, zero=0, pad=0;
+    int i0=0, j0=0, k0=0, ni=0, nj=0, nk=0, n=0, form=0, a532=0, zero=0, pad=0, wsw=0;
     double g=9.81, g981=9.81, dt=0.0, c0=0.0, c1=1.0, cdt=0.0, ydir=1.0, a544=0.001, a531=3.0, psi=1.0e-6, eps=0.0, wdc=0.001;
+    double wph=0.0, wrp=0.0;
     int a[28]={0};
 };
 
@@ -872,9 +1063,10 @@ template<class PAR,class REAL> void nhf_par_from(PAR &Q,const nhf_host_par &H)
     Q.sjk=H.sjk; Q.sjf=H.sjf; Q.mg=H.mg; Q.knox=H.knox; Q.knoy=H.knoy; Q.knoz=H.knoz;
     Q.ulast=H.ulast; Q.vlast=H.vlast; Q.wlast=H.wlast; Q.jdir=H.jdir;
     Q.i0=H.i0; Q.j0=H.j0; Q.k0=H.k0; Q.ni=H.ni; Q.nj=H.nj; Q.nk=H.nk; Q.n=H.n; Q.form=H.form; Q.a532=H.a532;
-    Q.zero=H.zero; Q.pad=0;
+    Q.zero=H.zero; Q.pad=0; Q.wsw=H.wsw; Q.pad2=0;
     Q.g=REAL(H.g); Q.g981=REAL(H.g981); Q.dt=REAL(H.dt); Q.c0=REAL(H.c0); Q.c1=REAL(H.c1); Q.cdt=REAL(H.cdt);
     Q.ydir=REAL(H.ydir); Q.a544=REAL(H.a544); Q.a531=REAL(H.a531); Q.psi=REAL(H.psi); Q.eps=REAL(H.eps); Q.wdc=REAL(H.wdc);
+    Q.wph=REAL(H.wph); Q.wrp=REAL(H.wrp);
     for(int m=0;m<28;++m) Q.a[m]=H.a[m];
 }
 
@@ -910,6 +1102,8 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_ghost_b: for(long g=g0;g<g1;++g) nhk_ghost_b(P,int(g),F,B,I); break;                             \
     case NHK_wallp:   for(long g=g0;g<g1;++g) nhk_wallp(P,int(g),F,B,I); break;                               \
     case NHK_reduce:  for(long g=g0;g<g1;++g) nhk_reduce(P,int(g),F,B,I); break;                              \
+    case NHK_wtarget: for(long g=g0;g<g1;++g) nhk_wtarget(P,int(g),F,B,I); break;                             \
+    case NHK_wrelax:  for(long g=g0;g<g1;++g) nhk_wrelax(P,int(g),F,B,I); break;                              \
     default: break;                                                                                           \
     }                                                                                                         \
 }

@@ -49,6 +49,13 @@ struct nhf_host_par;
 //    A 500 3  reference in double - the CPU step to round-off; tells a
 //             difference of the scheme from one of the precision
 //
+//  The relaxation zones (B 98 2, B 99 1/2; ioflow::nhflow_device_zones): the
+//  device evaluates the wave of the generation zone itself at the start of
+//  a step (nhk_wtarget, the targets of iowave::nhflow_precalc_relax), the
+//  level is relaxed in nhk_level (WL_relax), the velocities and momenta in
+//  nhk_wrelax (U_relax, V_relax, W_relax); the host only hands over the
+//  phase and the ramp of the step.
+//
 //  The ghost cells: the device does not know the boundary conditions.  At
 //  the start it calls the ghost cell routines of the CPU (ghostcell::start4V,
 //  start1V/2V/3V, start7S, gcsl_start4 with the values of gcval the CPU step
@@ -75,6 +82,10 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_ETS, NA_ETN, NA_ETE, NA_ETW, NA_DS, NA_DN, NA_DE, NA_DW,
                 NA_CX, NA_CY,                   // WENO coefficients of the faces, 36 numbers per index
                 NA_DXN, NA_DXP, NA_DYN, NA_DYP, NA_DZN, NA_DZP,
+                NA_WVC,                         // the relaxation zones: the constants of the wave (nhk_wtarget) ...
+                NA_ZRG, NA_ZRB, NA_ZPH, NA_ZET, // ... per zone column: relax4_wg, relax4_nb, k x, eta of the wave ...
+                NA_TU, NA_TV, NA_TW,            // ... per cell of a zone column: u, v, w of the wave
+                NA_BED, NA_ZP,                  // the bed, ZP (the sigma levels of the cells)
                 NA_RED,                         // results of nhk_reduce
                 NA_GC,                          // constants of the ghost cell lists
                 NA_GT,                          // values of a list where a source is also a target
@@ -82,10 +93,16 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
 
 //  arrays of bytes
 enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
-               NB_WET, NB_DEEP, NB_FS1, NB_FS2, NB_FS4, NB_DRY, NB_N};
+               NB_DZ0,                          // the cells whose vertical slope the CPU sets to 0 (reconstruct_3D_z)
+               NB_WET, NB_DEEP, NB_FS1, NB_FS2, NB_FS4, NB_DRY,
+               NB_ZFL,                          // the flags of the zone columns (nhflow_device_waves::flag)
+               NB_N};
 
 //  arrays of integers
-enum nhf_int {NI_TOPK=0, NI_BEDK, NI_GL, NI_GW, NI_N};
+enum nhf_int {NI_TOPK=0, NI_BEDK, NI_GL, NI_GW,
+              NI_ZCI, NI_ZCJ,                   // i, j of the zone columns
+              NI_ZIX,                           // per column of the grid: its zone column, -1 none
+              NI_N};
 
 //  the ghost cell lists: the routine of the CPU and its gcval
 enum nhf_ghost {NG_U=0, NG_V, NG_W, NG_UH, NG_VH, NG_WH,
@@ -134,7 +151,7 @@ public:
     static std::string unsupported(lexer*,fdm_nhf*,ioflow*);
 
     //  the backend of A 500, the arrays, the static fields and the ghost cell lists; err if not available
-    nhflow_device(lexer*,fdm_nhf*,ghostcell*,std::string &err);
+    nhflow_device(lexer*,fdm_nhf*,ghostcell*,ioflow*,std::string &err);
     ~nhflow_device();
 
     bool ok() const {return be!=nullptr;}
@@ -164,11 +181,13 @@ public:
     long syncs() const {return nsync;}
     long memory_bytes() const {return bytes;}
     int ghost_entries() const;
+    long zone_columns() const {return nz;}
     const std::string& failure() const {return fail;}
     double dxmin() const {return dxm;}
 
 private:
     void stage(lexer*,int s);
+    void wave_targets(lexer*);
     void ghost(int g,int a);
     void wallp(int f,int e,int dd,int first,int n);
     void run(int kernel,nhf_host_par &H);
@@ -180,6 +199,9 @@ private:
     template<class R> void get_all(lexer*,fdm_nhf*,bool all);
     bool probe(lexer*,ghostcell*,int g,std::string &err);
     fdm_nhf *pd=nullptr;          // (the probes: the state of the pressure of the walls)
+    ioflow *pflow=nullptr;        // the relaxation zones: the phase and the ramp of a step
+    long nz=0;                    // the zone columns (0: no relaxation zones)
+    int wsw=0;                    // the switches of the zones (nhf_par::wsw without the time window)
 
     nhflow_device_backend *be=nullptr;
     void *F=nullptr;

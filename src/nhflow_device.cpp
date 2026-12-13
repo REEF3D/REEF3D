@@ -30,6 +30,7 @@ Architect: Hans Bihs
 #include"slice2.h"
 #include"slice4.h"
 #include"weno_nug_func.h"
+#include"nhflow_device_waves.h"
 #include<cmath>
 #include<cstdlib>
 #include<cstring>
@@ -132,7 +133,13 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow)
     no(p->A570>0,"wind (A 570)");
     no(p->A750>0 || p->A770>0,"SEASTATE coupling (A 750, A 770)");
     no(p->B60!=0,"discharge boundaries (B 60)");
-    no(p->B90>0,"wave generation and relaxation zones (B 90; the next patch of the device)");
+    // the relaxation zones of the waves (B 90 1): as far as the device has them (nhflow_device_zones)
+    if(pflow!=nullptr)
+    {
+    const std::string zw = pflow->nhflow_device_zones(p,nullptr);
+    if(!zw.empty())
+    w.push_back(zw);
+    }
     no(p->B180>0 || p->B191>0 || p->B192>0,"gravity forcing (B 180, B 191, B 192)");
     no(p->B200>0,"VRANS (B 200)");
     no(p->X10>0,"6DOF bodies (X 10)");
@@ -190,8 +197,10 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow)
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, std::string &err)
+nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, std::string &err)
 {
+    pflow = pfl;
+
     if(p->A500==1)
     {
 #if REEF3D_NHFLOW_METAL
@@ -268,6 +277,12 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, std::string &
     ntot += gn[g];
     }
 
+    // the relaxation zones (nhflow_device_waves.h)
+    nhflow_device_waves zw;
+
+    if(pflow!=nullptr && pflow->nhflow_device_zones(p,&zw).empty())
+    nz = long(zw.ci.size());
+
     // the sizes of the arrays
     const int mg = 5;
     long len[NA_N];
@@ -285,6 +300,11 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, std::string &
     len[NA_DXN] = len[NA_DXP] = p->knox+1+4*mg;
     len[NA_DYN] = len[NA_DYP] = p->knoy+1+4*mg;
     len[NA_DZN] = len[NA_DZP] = p->knoz+1+4*mg;
+    len[NA_WVC] = 32;
+    len[NA_ZRG] = len[NA_ZRB] = len[NA_ZPH] = len[NA_ZET] = nz;
+    len[NA_TU] = len[NA_TV] = len[NA_TW] = nz*p->knoz;
+    len[NA_BED] = NS;
+    len[NA_ZP] = p->knoz+1+4*mg;
     len[NA_RED] = 8L*p->knox*NHF_RED;
     len[NA_GC] = 2*ntot;
     len[NA_GT] = gtmax;
@@ -306,6 +326,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, std::string &
     lb[NB_F7] = NF;
     for(int a=NB_WET; a<=NB_DRY; ++a)
     lb[a] = NS;
+    lb[NB_ZFL] = nz;
 
     offB[0]=0;
     for(int a=0; a<NB_N; ++a)
@@ -315,6 +336,8 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, std::string &
     li[NI_TOPK] = li[NI_BEDK] = NS;
     li[NI_GL] = 2*ntot;
     li[NI_GW] = long(gwx.size() + gwy.size());
+    li[NI_ZCI] = li[NI_ZCJ] = nz;
+    li[NI_ZIX] = NS;
 
     offI[0]=0;
     for(int a=0; a<NI_N; ++a)
@@ -406,6 +429,16 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, std::string &
     for(long q=0; q<NF; ++q)
     B[offB[NB_F7]+q] = p->flag7[q]>0 ? 1 : 0;
 
+    // the cells whose vertical slope reconstruct_3D_z (A 514 4) sets to 0: start3V(DFDX,1) zeroes the slopes next to
+    // the boundaries of the W grid (the top cells of the columns); found by the routine itself on a field of ones
+    {
+    std::vector<double> t(N,1.0);
+    pgc->start3V(p,t.data(),1);
+
+    LOOP
+    B[offB[NB_DZ0]+IJK] = t[IJK]==0.0 ? 1 : 0;
+    }
+
     // the top and bed entries of the columns in the boundary list (nhflow_sigma::omega_update)
     for(n=0; n<p->gcb4_count; ++n)
     if(p->gcb4[n][3]>0)
@@ -440,6 +473,56 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, std::string &
     put1(NA_DYP,p->DYP,p->knoy+1+4*mg);
     put1(NA_DZN,p->DZN,p->knoz+1+4*mg);
     put1(NA_DZP,p->DZP,p->knoz+1+4*mg);
+
+    // the relaxation zones: the columns, their factors and k x, the wave as harmonics, the bed and ZP for the levels of
+    // the targets (z = ZP WL + bed - phimean, iowave::nhflow_precalc_relax)
+    for(long q=0; q<NS; ++q)
+    I[offI[NI_ZIX]+q] = -1;
+
+    if(nz>0)
+    {
+        for(long z=0; z<nz; ++z)
+        {
+        i = zw.ci[z];
+        j = zw.cj[z];
+        I[offI[NI_ZCI]+z] = i;
+        I[offI[NI_ZCJ]+z] = j;
+        I[offI[NI_ZIX]+IJ] = int(z);
+        B[offB[NB_ZFL]+z] = zw.flag[z];
+        }
+
+        put1(NA_ZRG,zw.rg.data(),nz);
+        put1(NA_ZRB,zw.rb.data(),nz);
+        put1(NA_ZPH,zw.kx.data(),nz);
+
+        std::vector<double> c(32,0.0);
+        c[0] = zw.k;
+        c[1] = zw.wD;
+        c[2] = zw.phimean;
+        c[3] = zw.cosg;
+        c[4] = zw.sing;
+        c[5] = acos(-1.0);
+        c[6] = 2.0*acos(-1.0);
+        c[7] = zw.nh;
+        for(int m=0; m<5; ++m)
+        {
+        c[8+m]  = zw.E[m];
+        c[13+m] = zw.A[m];
+        c[18+m] = 1.0/(1.0 + exp(-2.0*double(m+1)*zw.k*zw.depth));
+        }
+        c[23] = zw.depth;
+        put1(NA_WVC,c.data(),32);
+
+        v.assign(d->bed.V,d->bed.V+NS);
+        put1(NA_BED,v.data(),NS);
+        put1(NA_ZP,p->ZP,p->knoz+1+4*mg);
+
+        wsw = (zw.hs==1 ? 1 : 0) | (zw.us==1 ? 2 : 0) | (zw.vs==1 ? 4 : 0) | (zw.ws==1 ? 8 : 0);
+
+        // the host does not compute the targets (the CPU step of REEF3D_NHFLOW_DEVICE_CHECK does)
+        if(getenv("REEF3D_NHFLOW_DEVICE_CHECK")==nullptr)
+        pflow->nhflow_device_targets(true);
+    }
 
     // the WENO coefficients of the faces of an index (weno_nug_func: staggering 1, the faces i+1/2): qf[6][2],
     // isf[6][3], cf[6]
@@ -966,6 +1049,8 @@ void nhflow_device::stage(lexer *p, int s)
     a[0]=offF[NA_FXE]; a[1]=offF[NA_FYE]; a[2]=offF[NA_E0]; a[3]=offF[Ei]; a[4]=offF[Eo]; a[5]=offF[NA_WL];
     a[6]=offF[NA_DEP]; a[7]=offF[NA_DET]; a[8]=offF[NA_DXN]; a[9]=offF[NA_DYN]; a[10]=offF[NA_DZN];
     a[11]=offB[NB_F4]; a[12]=offB[NB_WET]; a[13]=offB[NB_FS4]; a[14]=offB[NB_DRY];
+    a[15]= nz>0 ? int(offI[NI_ZIX]) : -1; a[16]=offB[NB_ZFL]; a[17]=offF[NA_ZRG]; a[18]=offF[NA_ZRB]; a[19]=offF[NA_ZET];
+    a[20]=offB[NB_DEEP];
     run(NHK_level,K);
     }
 
@@ -1001,7 +1086,7 @@ void nhflow_device::stage(lexer *p, int s)
     int *a = K.a;
     a[0]=offF[NA_U]; a[1]=offF[NA_V]; a[2]=offF[NA_W]; a[3]=offF[NA_OMF]; a[4]=offF[NA_DZN]; a[5]=offF[NA_DZP];
     a[6]=offF[NA_FZU]; a[7]=offF[NA_FZV]; a[8]=offF[NA_FZW];
-    a[9]=offB[NB_F3]; a[10]=offB[NB_F4]; a[11]=offB[NB_WET];
+    a[9]=offB[NB_F3]; a[10]=offB[NB_F4]; a[11]=offB[NB_WET]; a[12]=offB[NB_DZ0];
     run(NHK_fz,K);
     }
 
@@ -1035,13 +1120,57 @@ void nhflow_device::stage(lexer *p, int s)
     ghost(NG_U,NA_U);
     ghost(NG_V,NA_V);
     ghost(NG_W,NA_W);
+
+    // the relaxation zones on the stage output (phase_E: U_relax, V_relax, W_relax after the ghost cells of the
+    // velocities, before those of the momenta)
+    if(nz>0)
+    {
+    nhf_host_par K = H;
+    K.i0 = K.j0 = K.k0 = 0;
+    K.ni = int(nz);
+    K.nj = 1;
+    K.nk = H.knoz;
+    int *a = K.a;
+    a[0]=offI[NI_ZCI]; a[1]=offI[NI_ZCJ]; a[2]=offB[NB_ZFL]; a[3]=offF[NA_ZRG]; a[4]=offF[NA_ZRB]; a[5]=offF[NA_ZET];
+    a[6]=offF[NA_TU]; a[7]=offF[NA_TV]; a[8]=offF[NA_TW]; a[9]=offF[NA_DEP];
+    a[10]=offF[NA_U]; a[11]=offF[NA_V]; a[12]=offF[NA_W]; a[13]=offF[UHo]; a[14]=offF[VHo]; a[15]=offF[WHo];
+    a[16]=offB[NB_F4]; a[17]=offB[NB_WET]; a[18]=offB[NB_DEEP];
+    run(NHK_wrelax,K);
+    }
+
     ghost(NG_UH,UHo);
     ghost(NG_VH,VHo);
     ghost(NG_WH,WHo);
 }
 
+// the targets of the generation zone at the start of the step (iowave::nhflow_precalc_relax at simtime, the levels of
+// the state of the start of the step)
+void nhflow_device::wave_targets(lexer *p)
+{
+    double ph=0.0, rp=0.0;
+    int on=0;
+    pflow->nhflow_device_zones_time(p,ph,rp,on);
+
+    H0->wph = ph;
+    H0->wrp = rp;
+    H0->wsw = wsw | (on ? 16 : 0);
+
+    nhf_host_par K = *H0;
+    K.i0 = K.j0 = K.k0 = 0;
+    K.ni = int(nz);
+    K.nj = 1;
+    K.nk = K.knoz;
+    int *a = K.a;
+    a[0]=offI[NI_ZCI]; a[1]=offI[NI_ZCJ]; a[2]=offB[NB_ZFL]; a[3]=offF[NA_WVC]; a[4]=offF[NA_ZPH]; a[5]=offF[NA_ZET];
+    a[6]=offF[NA_TU]; a[7]=offF[NA_TV]; a[8]=offF[NA_TW]; a[9]=offF[NA_WL]; a[10]=offF[NA_BED]; a[11]=offF[NA_ZP];
+    run(NHK_wtarget,K);
+}
+
 void nhflow_device::step(lexer *p)
 {
+    if(nz>0)
+    wave_targets(p);
+
     for(int s=0; s<rk; ++s)
     stage(p,s);
 

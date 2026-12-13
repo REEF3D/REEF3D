@@ -38,6 +38,7 @@ class fdm_fnpf;
 class fdm_nhf;
 class turbulence;
 class patchBC_interface;
+struct nhflow_device_waves;
 
 #include<vector>
 #include<string>
@@ -141,6 +142,15 @@ public:
     virtual void fsfinflow_nhflow(lexer*,fdm_nhf*,ghostcell*,slice&)=0;
     virtual void fsfinflow_flux_nhflow(lexer*,fdm_nhf*,ghostcell*){}  // optional: impose inflow mass flux FEx at the boundary face
     virtual void turb_relax_nhflow(lexer*,fdm_nhf*,ghostcell*,double*)=0;
+
+    // the NHFLOW device (A 500, nhflow_device): the relaxation zones and their wave as the device runs them
+    // (nhflow_device_waves.h); returns why it cannot, empty if it can (no zones: nothing to fill). w may be nullptr
+    virtual std::string nhflow_device_zones(lexer*,nhflow_device_waves *w) {return std::string();}
+    // ... the time of the targets of the step: the phase - omega t + phase0 in [0, 2 pi), the ramp (B 101), on: the
+    // wave is inside its time window (wts, wte)
+    virtual void nhflow_device_zones_time(lexer*,double &phase,double &ramp,int &on) {phase=0.0; ramp=0.0; on=0;}
+    // ... the device computes the targets: the host skips nhflow_precalc_relax
+    virtual void nhflow_device_targets(bool) {}
 
 
     virtual void ini2D(lexer*,fdm2D*,ghostcell*)=0;
