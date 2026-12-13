@@ -45,6 +45,7 @@ Architect: Hans Bihs
 
 #include <dlfcn.h>
 #include <unistd.h>
+#include <sys/mman.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -248,6 +249,7 @@ NHF_KERNELS(NHF_NAME)
             if(good) sync(e);
             release(bf);
             release(bb);
+            if(bmap!=nullptr) munmap(bmap,bmaplen);
             release(bi);
         }
 
@@ -278,7 +280,25 @@ NHF_KERNELS(NHF_NAME)
             };
 
             F=one(4*nf,bf);
-            B=(unsigned char*)one(nb,bb);
+
+            // the bytes in page-aligned memory of our own, wrapped without a copy: the REEFMG device of the solve of
+            // the projection wraps its level 0, which lies in it, the same way (reefmg_device::build with ext0)
+            {
+            release(bb);
+            if(bmap!=nullptr) munmap(bmap,bmaplen);
+            bmap=nullptr;
+            const long page=sysconf(_SC_PAGESIZE)>0? sysconf(_SC_PAGESIZE) : 16384;
+            bmaplen=(size_t)(((nb>0?nb:16)+page-1)/page*page);
+            void *m=mmap(nullptr,bmaplen,PROT_READ|PROT_WRITE,MAP_ANON|MAP_PRIVATE,-1,0);
+            if(m!=MAP_FAILED)
+            {
+            bmap=m;
+            bb=msg<obj>(dev,NHF_SEL("newBufferWithBytesNoCopy:length:options:deallocator:"),bmap,(nsuint)bmaplen,
+                        MTL_STORAGE_SHARED,(void*)nullptr);
+            }
+            B=bb ? (unsigned char*)bmap : (unsigned char*)one(nb,bb);
+            }
+
             I=(int*)one(4*ni,bi);
 
             if(!F || !B || !I)
@@ -373,6 +393,8 @@ NHF_KERNELS(NHF_NAME)
 
     private:
         obj dev=nullptr, queue=nullptr, bf=nullptr, bb=nullptr, bi=nullptr, cb=nullptr, enc=nullptr;
+        void *bmap=nullptr;          // the memory of bb (mmap)
+        size_t bmaplen=0;
         std::vector<obj> done;      //  committed command buffers not waited for yet (flush)
         obj ps[NHK_N]={};
         bool good=false, fast=false, failed=false, spin=true;

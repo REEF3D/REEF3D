@@ -31,6 +31,16 @@ Architect: Hans Bihs
 #include"slice4.h"
 #include"weno_nug_func.h"
 #include"nhflow_device_waves.h"
+#include"nhflow_filter.h"
+#include"gcsl_yskip.h"
+#include"solver.h"
+#include"nhflow_xwall.h"
+#include"reefmg_device.h"
+#include<unistd.h>
+#include<cstring>
+#include<cstdint>
+#include"nhflow_pjm_ho.h"
+#include"nhflow_membrane_beta.h"
 #include<cmath>
 #include<cstdlib>
 #include<cstring>
@@ -119,7 +129,26 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow)
 
     no(p->M10>1,"more than one rank (M 10)");
     no(p->A510!=2 && p->A510!=3,"the semi-implicit step (A 510 11-13)");
-    no(p->A520!=0,"the pressure projection (A 520 1/2; stage 2 of the device)");
+    no(p->A520!=0 && p->A520!=2,"the projection A 520 1 (the device has the incremental projection A 520 2)");
+
+    // the projection (A 520 2) as the device has it: nhflow_pjm_corr with nhflow_poisson_pcorr on the Cartesian grid
+    if(p->A520==2)
+    {
+    no(p->A524!=2,"sigma gradients other than A 524 2");
+    no(p->A529!=0,"implicit sigma cross terms (A 529 1)");
+    no(p->A541>0.0,"dry walls of the projection (A 541)");
+    no(nhflow_pjm_ho::active(p,d),"the fourth-order operators of the projection (A 508 1)");
+    no(d->Pbc!=nullptr,"the predicted pressure of an absorbing edge (B 99 8)");
+    no(d->MBETA!=nullptr || d->MBZ!=nullptr,"membranes in the projection");
+    no(p->paddle_xm==1 || p->paddle_xp==1,"piston paddles (B 98 9, B 99 9)");
+
+    // the boundary rows read flag7 > 0 and < 0: no node with 0
+    int z0=0;
+    for(long q=0; q<long(p->imax)*p->jmax*p->kmaxF; ++q)
+    if(p->flag7[q]==0)
+    ++z0;
+    no(z0>0,"nodes with flag7 0");
+    }
     no(p->A511!=1,"the HLLC flux (A 511 2)");
     no(p->A514!=4,"a reconstruction other than A 514 4");
     no(p->A527!=0,"WENO-Z or TENO weights (A 527)");
@@ -257,9 +286,14 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
     long ntot=0;
 
+    nh = (p->A520==2);
+
     for(int g=0; g<NG_N; ++g)
     {
         std::string e;
+
+        if(g==NG_P && !nh)
+        continue;
 
         if(!probe(p,pgc,g,e))
         {
@@ -305,6 +339,15 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_TU] = len[NA_TV] = len[NA_TW] = nz*p->knoz;
     len[NA_BED] = NS;
     len[NA_ZP] = p->knoz+1+4*mg;
+    {
+    const long nf = nh ? NF : 0, ns = nh ? NS : 0;
+    len[NA_SIG] = len[NA_SGX] = len[NA_SGY] = len[NA_SGXX] = nf;
+    len[NA_SGZ] = len[NA_BX] = len[NA_BY] = len[NA_BXX] = len[NA_BYY] = len[NA_EF] = len[NA_EFB] = ns;
+    len[NA_FK] = nh ? 64 : 0;
+    len[NA_P] = len[NA_PC] = len[NA_RHS] = nf;
+    for(int a=NA_MP; a<=NA_MB; ++a)
+    len[a] = nf;
+    }
     len[NA_RED] = 8L*p->knox*NHF_RED;
     len[NA_GC] = 2*ntot;
     len[NA_GT] = gtmax;
@@ -327,6 +370,102 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(int a=NB_WET; a<=NB_DRY; ++a)
     lb[a] = NS;
     lb[NB_ZFL] = nz;
+    lb[NB_IO] = nh ? N : 0;
+    lb[NB_SXOK] = nh ? NF : 0;
+    lb[NB_RMG] = 0;
+
+    // the solve of the projection on the device (A 500 1/2; A 500 3 and REEF3D_NHFLOW_DEVICE_HOSTSOLVE: the solver of
+    // the CPU on the host): the hierarchy of reefmg_core::device_setup for one rank, level 0 in B
+    std::vector<rmg_level_desc> rdesc;
+    std::vector<std::vector<double> > rhx, rhy;
+    const long page = sysconf(_SC_PAGESIZE)>0 ? sysconf(_SC_PAGESIZE) : 16384;
+
+    if(nh && bits==32 && getenv("REEF3D_NHFLOW_DEVICE_HOSTSOLVE")==nullptr)
+    {
+        const int gx0 = p->knox, gy0 = p->knoy, nzl = p->knoz;
+        std::vector<double> gx(gx0+2,1.0), gy(gy0+2,1.0);
+
+        for(int ii=0; ii<gx0+2; ++ii)
+        gx[ii] = p->DXN[p->marge-1+ii];
+        for(int jj=0; jj<gy0+2; ++jj)
+        gy[jj] = p->DYN[p->marge-1+jj];
+        gx[0] = gx[1]; gx[gx0+1] = gx[gx0];
+        gy[0] = gy[1]; gy[gy0+1] = gy[gy0];
+
+        double Hx=0.0, Hy=0.0;
+        for(int ii=0; ii<gx0; ++ii) Hx += gx[ii+1];
+        for(int jj=0; jj<gy0; ++jj) Hy += gy[jj+1];
+        Hx /= MAX(gx0,1);
+        Hy /= MAX(gy0,1);
+
+        rmg_level_desc d0 = {gx0,gy0,nzl,1,1,1};
+        rdesc.push_back(d0);
+        rhx.push_back(gx);
+        rhy.push_back(gy);
+
+        int ax=gx0, ay=gy0;
+
+        while(true)
+        {
+            const bool cx = ax>=8 || (ax>=2 && ay>=8);
+            const bool cy = ay>=8 || (ay>=2 && ax>=8);
+            int rx = cx ? 2 : 1, ry = cy ? 2 : 1;
+
+            if(cx && cy)
+            {
+            const double r = Hx/Hy;
+            if(r> 1.41421356) rx=1;
+            if(r< 0.70710678) ry=1;
+            }
+
+            if(rx==1 && ry==1)
+            break;
+
+            const int bx = (rx==2) ? (ax+1)/2 : ax;
+            const int by = (ry==2) ? (ay+1)/2 : ay;
+            if(rx==2) Hx *= 2.0;
+            if(ry==2) Hy *= 2.0;
+
+            const std::vector<double> &px = rhx.back(), &py = rhy.back();
+            std::vector<double> cxw(bx+2,1.0), cyw(by+2,1.0);
+
+            for(int I0=0; I0<bx; ++I0)
+            {
+                double w=0.0;
+                for(int q=0; q<rx; ++q) if(rx*I0+q<ax) w += px[rx*I0+q+1];
+                cxw[I0+1] = (w>0.0 ? w : 1.0);
+            }
+
+            for(int J0=0; J0<by; ++J0)
+            {
+                double w=0.0;
+                for(int q=0; q<ry; ++q) if(ry*J0+q<ay) w += py[ry*J0+q+1];
+                cyw[J0+1] = (w>0.0 ? w : 1.0);
+            }
+
+            cxw[0] = cxw[1]; cxw[bx+1] = cxw[bx];
+            cyw[0] = cyw[1]; cyw[by+1] = cyw[by];
+
+            rmg_level_desc dl = {bx,by,nzl,rx,ry,0};
+            rdesc.push_back(dl);
+            rhx.push_back(cxw);
+            rhy.push_back(cyw);
+            ax=bx;
+            ay=by;
+        }
+
+        const rmg_layout lay(gx0,gy0,nzl,true,true);
+        lb[NB_RMG] = lay.bytes + 2*page;
+        rmgsk = lay.sk;
+        rmgsi = lay.si;
+        rmghh = lay.hh;
+        for(int m=0; m<RMG_NARRAY && m<64; ++m)
+        rmgaoff[m] = lay.off[m];
+
+        const char *et = getenv("REEF3D_NHFLOW_DEVICE_PTOL");
+        if(et!=nullptr && atof(et)>0.0)
+        ptol = atof(et);
+    }
 
     offB[0]=0;
     for(int a=0; a<NB_N; ++a)
@@ -351,6 +490,37 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     }
 
     bytes = offF[NA_N]*(bits/8) + offB[NB_N] + 4*offI[NI_N];
+
+    // the REEFMG device of the solve, its level 0 in B (page aligned)
+    if(lb[NB_RMG]>0)
+    {
+        const uintptr_t at = (uintptr_t)(B + offB[NB_RMG]);
+        rmgoff = offB[NB_RMG] + long((page - long(at%uintptr_t(page)))%page);
+        std::memset(B+rmgoff,0,size_t(lb[NB_RMG]-2*page));
+
+        std::string e;
+        rmg = reefmg_device_create(p->A500==1 ? 1 : 2,e);
+
+        if(rmg!=nullptr && !rmg->build(rdesc,0,0,true,B+rmgoff,e))
+        {
+        delete rmg;
+        rmg = nullptr;
+        }
+
+        if(rmg==nullptr)
+        rmgmsg = "the solve on the host (the REEFMG device: "+e+")";
+
+        else
+        {
+        rmglev = int(rdesc.size());
+        for(int l=0; l<rmglev; ++l)
+        {
+        float *hx = (float*)rmg->arr(l,RMG_HX), *hy = (float*)rmg->arr(l,RMG_HY);
+        for(int ii=0; ii<rdesc[l].nx+2; ++ii) hx[ii] = float(rhx[l][ii]);
+        for(int jj=0; jj<rdesc[l].ny+2; ++jj) hy[jj] = float(rhy[l][jj]);
+        }
+        }
+    }
 
     // the lists
     for(int g=0; g<NG_N; ++g)
@@ -439,6 +609,18 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     B[offB[NB_DZ0]+IJK] = t[IJK]==0.0 ? 1 : 0;
     }
 
+    // the projection (A 520 2): IO of the cells, the nodes where sigma_update forms sigxx
+    if(nh)
+    {
+    for(long q=0; q<N; ++q)
+    B[offB[NB_IO]+q] = (unsigned char)(p->IO[q]>=0 && p->IO[q]<=2 ? p->IO[q] : 3);
+
+    for(i=0; i<p->knox; ++i)
+    for(j=0; j<p->knoy; ++j)
+    for(k=0; k<p->knoz+1; ++k)
+    B[offB[NB_SXOK]+FIJK] = (d->SOLID[IJK]>0 && d->SOLID[IJKm1]>0) ? 1 : 0;
+    }
+
     // the top and bed entries of the columns in the boundary list (nhflow_sigma::omega_update)
     for(n=0; n<p->gcb4_count; ++n)
     if(p->gcb4[n][3]>0)
@@ -473,6 +655,25 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     put1(NA_DYP,p->DYP,p->knoy+1+4*mg);
     put1(NA_DZN,p->DZN,p->knoz+1+4*mg);
     put1(NA_DZP,p->DZP,p->knoz+1+4*mg);
+
+    // the projection: sig of the nodes, the slopes and curvatures of the depth of sigma_update (the bed does not
+    // move), the coefficients of its filter
+    if(nh)
+    {
+    put1(NA_SIG,p->sig,NF);
+    put1(NA_BX,d->Bx.V,NS);
+    put1(NA_BY,d->By.V,NS);
+    put1(NA_BXX,d->Bxx.V,NS);
+    put1(NA_BYY,d->Byy.V,NS);
+
+    nhflow_filter flt(p);
+    sgh = flt.half_width();
+    std::vector<double> c = flt.coefficients();
+    c.resize(64,0.0);
+    put1(NA_FK,c.data(),64);
+
+    hpc.assign(size_t(p->imax)*p->jmax*(p->kmax+2),0.0);
+    }
 
     // the relaxation zones: the columns, their factors and k x, the wave as harmonics, the bed and ZP for the levels of
     // the targets (z = ZP WL + bed - phimean, iowave::nhflow_precalc_relax)
@@ -576,6 +777,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
 nhflow_device::~nhflow_device()
 {
+    delete rmg;
     delete be;
     delete H0;
 }
@@ -608,7 +810,8 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
                                       "WH (start4V 16)","FEx (start1V 14)","Fx (start1V 10)","Fx (start1V 11)","Fx (start1V 12)",
                                       "FEy (start2V 14)","Fy (start2V 10)","Fy (start2V 11)","Fy (start2V 12)",
                                       "Fz (start3V 10)","Fz (start3V 11)","Fz (start3V 12)",
-                                      "eta (gcsl_start4)","detadt (gcsl_start4 1)","omegaF (start7S 17)"};
+                                      "eta (gcsl_start4)","detadt (gcsl_start4 1)","omegaF (start7S 17)",
+                                      "P (start7P 540)"};
 
     // gcval of eta (nhflow_fsf_f): 50 + F 50
     const int gcval_eta = 50 + p->F50;
@@ -638,6 +841,12 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
     {
         n = long(p->imax)*long(p->jmax)*long(p->kmaxF+2);
         run = [=](double *f){pgc->start7S(p,f,17);};
+    }
+
+    if(g==NG_P)
+    {
+        n = long(p->imax)*long(p->jmax)*long(p->kmax+2);
+        run = [=](double *f){pgc->start7P(p,f,540);};
     }
 
     if(g==NG_ETA || g==NG_DET)
@@ -682,7 +891,7 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
     long bad=0;
 
     // the cells of the arrays of the device: N (NF, NS) numbers
-    const long nd = (g==NG_OMF) ? NF : ((g==NG_ETA || g==NG_DET) ? NS : N);
+    const long nd = (g==NG_OMF || g==NG_P) ? NF : ((g==NG_ETA || g==NG_DET) ? NS : N);
 
     for(long q=0; q<n; ++q)
     {
@@ -836,6 +1045,9 @@ template<class R> void nhflow_device::put_all(lexer *p, fdm_nhf *d)
     }
 
     put<R>(NA_OMF,d->omegaF,NF);
+
+    if(nh)
+    put<R>(NA_P,d->P,NF);
 }
 
 void nhflow_device::push(lexer *p, fdm_nhf *d)
@@ -868,6 +1080,9 @@ template<class R> void nhflow_device::get_all(lexer *p, fdm_nhf *d, bool all)
     get<R>(NA_VH0,d->VH,N);
     get<R>(NA_WH0,d->WH,N);
     get<R>(NA_OMF,d->omegaF,NF);
+
+    if(nh)
+    get<R>(NA_P,d->P,NF);
 }
 
 void nhflow_device::pull(lexer *p, fdm_nhf *d, bool all)
@@ -988,6 +1203,14 @@ void nhflow_device::stage(lexer *p, int s)
     H.c1 = c1;
     H.cdt = (s==0) ? p->dt : c1*p->dt;
     H.form = form;
+    H.alf = (rk==2) ? (s==0 ? 1.0 : 0.5) : (s==0 ? 1.0 : (s==1 ? 0.25 : 2.0/3.0));
+    H.nlim = nh ? 1 : 2;
+    H.w1 = p->W1;
+    H.rw1 = 1.0/p->W1;
+
+    // the projection: the sigma metrics of the level of the stage input (phase_F, nhflow_sigma::sigma_update)
+    if(nh)
+    sigma(p,Ei);
 
     // eta at the faces
     {
@@ -1104,6 +1327,8 @@ void nhflow_device::stage(lexer *p, int s)
     a[12]=offF[NA_FXU]; a[13]=offF[NA_FXV]; a[14]=offF[NA_FXW]; a[15]=offF[NA_FYU]; a[16]=offF[NA_FYV]; a[17]=offF[NA_FYW];
     a[18]=offF[NA_FZU]; a[19]=offF[NA_FZV]; a[20]=offF[NA_FZW]; a[21]=offF[NA_DXN]; a[22]=offF[NA_DYN]; a[23]=offF[NA_DZN];
     a[24]=offB[NB_F4]; a[25]=offB[NB_WET];
+    a[26] = nh ? int(offF[NA_P]) : -1; a[27]=offF[NA_SGX]; a[28]=offF[NA_SGY]; a[29]=offF[NA_WL]; a[30]=offB[NB_DEEP];
+    a[31]=offF[NA_DXP]; a[32]=offF[NA_DYP];
     run(NHK_mom,K);
     }
 
@@ -1121,6 +1346,23 @@ void nhflow_device::stage(lexer *p, int s)
     ghost(NG_V,NA_V);
     ghost(NG_W,NA_W);
 
+    // the projection (phase_P: velcalc, the projection, velcalc)
+    if(nh)
+    {
+    project(p,UHo,VHo,WHo,H.alf);
+
+    nhf_host_par K = H;
+    cells(K,0,H.knox,0,H.knoy,0,H.knoz);
+    int *a = K.a;
+    a[0]=offF[UHo]; a[1]=offF[VHo]; a[2]=offF[WHo]; a[3]=offF[NA_U]; a[4]=offF[NA_V]; a[5]=offF[NA_W];
+    a[6]=offF[NA_WL]; a[7]=offB[NB_F4]; a[8]=offB[NB_WET]; a[9]=offB[NB_DEEP];
+    run(NHK_vel,K);
+
+    ghost(NG_U,NA_U);
+    ghost(NG_V,NA_V);
+    ghost(NG_W,NA_W);
+    }
+
     // the relaxation zones on the stage output (phase_E: U_relax, V_relax, W_relax after the ghost cells of the
     // velocities, before those of the momenta)
     if(nz>0)
@@ -1135,12 +1377,210 @@ void nhflow_device::stage(lexer *p, int s)
     a[6]=offF[NA_TU]; a[7]=offF[NA_TV]; a[8]=offF[NA_TW]; a[9]=offF[NA_DEP];
     a[10]=offF[NA_U]; a[11]=offF[NA_V]; a[12]=offF[NA_W]; a[13]=offF[UHo]; a[14]=offF[VHo]; a[15]=offF[WHo];
     a[16]=offB[NB_F4]; a[17]=offB[NB_WET]; a[18]=offB[NB_DEEP];
+    a[19] = nh ? int(offF[NA_P]) : -1; a[20]=offB[NB_F7];
     run(NHK_wrelax,K);
     }
 
     ghost(NG_UH,UHo);
     ghost(NG_VH,VHo);
     ghost(NG_WH,WHo);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// the projection (A 520 2)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// sigx, sigy, sigz, sigxx of the level of the stage input (nhflow_sigma::sigma_update with A 524 2): the filtered
+// level (nhflow_filter::filter_sg: five passes, the ghost cells after each), then the metrics of every column
+void nhflow_device::sigma(lexer *p, int Ei)
+{
+    nhf_host_par K = *H0;
+    columns(K);
+    K.nk = 1;
+    int *a = K.a;
+
+    a[0]=offF[Ei]; a[1]=offF[NA_EF];
+    run(NHK_efcopy,K);
+    ghost(NG_DET,NA_EF);
+
+    for(int it=0; it<5; ++it)
+    {
+    a[0]=offF[NA_EF]; a[1]=offF[NA_EFB]; a[2]=offF[NA_FK]; a[3]=offB[NB_FS4]; a[4]=sgh; a[5]=gcsl_yskip(p) ? 0 : 1;
+    run(NHK_sgf,K);
+    a[0]=offF[NA_EFB]; a[1]=offF[NA_EF]; a[2]=offB[NB_FS4];
+    run(NHK_sgw,K);
+    ghost(NG_DET,NA_EF);
+    }
+
+    a[0]=offF[Ei]; a[1]=offF[NA_EF]; a[2]=offF[NA_BX]; a[3]=offF[NA_BY]; a[4]=offF[NA_BXX]; a[5]=offF[NA_BYY];
+    a[6]=offF[NA_WL]; a[7]=offF[NA_SIG]; a[8]=offF[NA_SGX]; a[9]=offF[NA_SGY]; a[10]=offF[NA_SGXX]; a[12]=offF[NA_SGZ];
+    a[13]=offF[NA_DXP]; a[14]=offF[NA_DYP]; a[15]=offF[NA_DXN]; a[16]=offF[NA_DYN];
+    a[17]=offB[NB_WET]; a[18]=offB[NB_F7]; a[19]=offB[NB_SXOK];
+    run(NHK_sigma,K);
+}
+
+// the projection of a stage (nhflow_pjm_corr::start): the right-hand side from the velocities of the stage output, the
+// matrix (nhflow_poisson_pcorr), the solve, P += PCORR, the ghost cells of both, the corrections of the momenta
+void nhflow_device::project(lexer *p, int UHo, int VHo, int WHo, double alpha)
+{
+    nhf_host_par K = *H0;
+    K.dt = p->dt;
+    K.alf = alpha;
+    K.w1 = p->W1;
+    K.rw1 = 1.0/p->W1;
+    K.xsl = (nhflow_xwall_slip(p,1) ? 1 : 0) | (nhflow_xwall_slip(p,4) ? 2 : 0);
+    int *a = K.a;
+
+    cells(K,0,K.knox,0,K.knoy,0,K.knoz);
+    a[0]=offF[NA_U]; a[1]=offF[NA_V]; a[2]=offF[NA_W]; a[3]=offF[NA_SGX]; a[4]=offF[NA_SGY]; a[5]=offF[NA_SGZ];
+    a[6]=offF[NA_DXP]; a[7]=offF[NA_DYP]; a[8]=offF[NA_DZN]; a[9]=offF[NA_DZP]; a[10]=offF[NA_RHS];
+    a[11]=offB[NB_F4]; a[12]=offB[NB_WET]; a[13]=offB[NB_DEEP];
+    run(NHK_prhs,K);
+
+    a[0]=offF[NA_SGX]; a[1]=offF[NA_SGY]; a[2]=offF[NA_SGZ]; a[3]=offF[NA_SGXX]; a[4]=offF[NA_DXP]; a[5]=offF[NA_DXN];
+    a[6]=offF[NA_DYP]; a[7]=offF[NA_DYN]; a[8]=offF[NA_DZP]; a[9]=offF[NA_DZN];
+    for(int m=0; m<7; ++m)
+    a[10+m] = offF[NA_MP+m];
+    a[17]=offF[NA_RHS]; a[18]=offF[NA_P];
+    a[19]=offB[NB_F4]; a[20]=offB[NB_F7]; a[21]=offB[NB_WET]; a[22]=offB[NB_DEEP]; a[23]=offB[NB_IO];
+    run(NHK_pmat,K);
+
+    if(rmg!=nullptr)
+    device_solve(p);
+    else
+    host_solve(p);
+
+    cells(K,0,K.knox,0,K.knoy,0,K.knoz+1);
+    a[0]=offF[NA_P]; a[1]=offF[NA_PC]; a[2]=offB[NB_F7]; a[3]=offB[NB_WET]; a[4]=offB[NB_DEEP];
+    run(NHK_padd,K);
+
+    ghost(NG_P,NA_P);
+    ghost(NG_P,NA_PC);
+
+    cells(K,0,K.knox,0,K.knoy,0,K.knoz);
+    a[0]=offF[NA_PC]; a[1]=offF[NA_SGX]; a[2]=offF[NA_SGY]; a[3]=offF[NA_DXP]; a[4]=offF[NA_DYP]; a[5]=offF[NA_DZN];
+    a[6]=offF[NA_WL]; a[7]=offF[UHo]; a[8]=offF[VHo]; a[9]=offF[WHo];
+    a[10]=offB[NB_F4]; a[11]=offB[NB_WET]; a[12]=offB[NB_DEEP];
+    run(NHK_pvel,K);
+}
+
+// the solve on the device: the rows into level 0 of the REEFMG hierarchy, its coarse levels and factorisations,
+// BiCGStab in single precision preconditioned by one V(2,2) cycle (reefmg_device::krylov, the scalars on the host),
+// the solution back into the correction
+void nhflow_device::device_solve(lexer *p)
+{
+    nhf_host_par K = *H0;
+    cells(K,0,K.knox,0,K.knoy,0,K.knoz);
+    int *a = K.a;
+
+    for(int m=0; m<7; ++m)
+    a[m] = offF[NA_MP+m];
+    a[7] = offF[NA_RHS];
+    a[10] = int(rmgoff);
+    for(int m=0; m<7; ++m)
+    a[11+m] = int(rmgaoff[RMG_P+m]/4);
+    a[18] = int(rmgaoff[RMG_F]/4);
+    a[19] = int(rmgaoff[RMG_ACT]);
+    a[20] = int(rmgsk); a[21] = int(rmgsi); a[22] = int(rmghh);
+    a[23] = offB[NB_F7]; a[24] = offB[NB_WET];
+    run(NHK_rmgrows,K);
+
+    std::string err;
+    be->sync(err);
+    ++nsync;
+
+    rmg->coarsen(rmglev);
+    double rel = 1.0;
+    const int it = rmg->krylov(rmglev,2,2,0,16,1,ptol,pmaxit,rel);
+
+    if(!rmg->sync(err))
+    cout<<"NHFLOW device: the solve failed: "<<err<<endl;
+
+    ++psolves;
+    piters += it;
+    pworst = MAX(pworst,rel);
+
+    a[0] = offF[NA_PC];
+    a[11] = int(rmgaoff[RMG_U]/4);
+    run(NHK_rmgback,K);
+}
+
+std::string nhflow_device::solve_info() const
+{
+    if(!nh)
+    return "";
+
+    if(rmg==nullptr)
+    return rmgmsg.empty() ? "the projection solved on the host (the solver of the CPU)" : rmgmsg;
+
+    std::ostringstream o;
+    o<<"the projection solved on "<<rmg->name()<<": "<<rmglev<<" levels, BiCGStab in single precision to "<<ptol
+     <<", "<<setprecision(3)<<(psolves>0 ? double(piters)/double(psolves) : 0.0)<<" iterations per solve, the worst "
+     <<pworst<<", "<<psolves<<" solves, GPU busy "<<rmg->gpu_time()<<" s";
+    return o.str();
+}
+
+// the solve of the pressure correction on the host with the solver of the CPU (psolv->startF as nhflow_pjm_corr): the
+// rows of the device in the order of LOOP into d->M and d->rhsvec, the correction from 0, back to the device
+void nhflow_device::host_solve(lexer *p)
+{
+    std::string err;
+    be->sync(err);
+    ++nsync;
+
+    fdm_nhf *d = pd;
+    int i,j,k,n;
+    std::vector<double> v(NF);
+    std::vector<std::vector<double> > m(8);
+
+    for(int c=0; c<7; ++c)
+    {
+    m[c].resize(NF);
+    if(bits==64) get<double>(NA_MP+c,m[c].data(),NF); else get<float>(NA_MP+c,m[c].data(),NF);
+    }
+    m[7].resize(NF);
+    if(bits==64) get<double>(NA_RHS,m[7].data(),NF); else get<float>(NA_RHS,m[7].data(),NF);
+
+    n=0;
+    FBASELOOP
+    {
+    d->M.p[n] = 1.0;
+    d->M.n[n] = d->M.s[n] = d->M.w[n] = d->M.e[n] = d->M.t[n] = d->M.b[n] = 0.0;
+    d->rhsvec.V[n] = 0.0;
+    ++n;
+    }
+
+    n=0;
+    LOOP
+    {
+    const long f = FIJK;
+    d->M.p[n] = m[0][f];
+    d->M.n[n] = m[1][f];
+    d->M.s[n] = m[2][f];
+    d->M.w[n] = m[3][f];
+    d->M.e[n] = m[4][f];
+    d->M.t[n] = m[5][f];
+    d->M.b[n] = m[6][f];
+    d->rhsvec.V[n] = m[7][f];
+    ++n;
+    }
+
+    std::fill(hpc.begin(),hpc.end(),0.0);
+
+    // REEF3D_NHFLOW_DEVICE_CHECK: the rows of the last solve, for check()
+    if(chk_rows)
+    {
+    hrows.assign(8*size_t(n),0.0);
+    for(long r=0; r<n; ++r)
+    {
+    hrows[8*r+0]=d->M.p[r]; hrows[8*r+1]=d->M.n[r]; hrows[8*r+2]=d->M.s[r]; hrows[8*r+3]=d->M.w[r];
+    hrows[8*r+4]=d->M.e[r]; hrows[8*r+5]=d->M.t[r]; hrows[8*r+6]=d->M.b[r]; hrows[8*r+7]=d->rhsvec.V[r];
+    }
+    }
+
+    hsolv->startF(p,hpgc,hpc.data(),d->rhsvec,d->M,8);
+
+    if(bits==64) put<double>(NA_PC,hpc.data(),NF); else put<float>(NA_PC,hpc.data(),NF);
 }
 
 // the targets of the generation zone at the start of the step (iowave::nhflow_precalc_relax at simtime, the levels of
@@ -1181,6 +1621,17 @@ void nhflow_device::step(lexer *p)
     run(NHK_reduce,H);
 
     be->flush();
+}
+
+std::vector<long> nhflow_device::dry_slices() const
+{
+    std::vector<long> v;
+
+    for(long q=0; q<NS; ++q)
+    if(B[offB[NB_DRY]+q]!=0)
+    v.push_back(q);
+
+    return v;
 }
 
 bool nhflow_device::reduce(double *mx, bool &dry, double &wlmin)
@@ -1337,5 +1788,60 @@ void nhflow_device::check(lexer *p, fdm_nhf *d, double *UH1, double *VH1, double
     m = MAX(m,fabs(v[FIJK]-d->omegaF[FIJK]));
 
     res.push_back(std::make_pair(std::string("omegaF"),m));
+    }
+
+    // the projection: the pressure, the sigma metrics of the last stage
+    if(nh)
+    {
+    auto cmpf = [&](const char *name, int a, const double *c)
+    {
+        std::vector<double> v = field(a,NF);
+        double m=0.0;
+        int mi=0,mj=0,mk=0;
+
+        for(i=0; i<p->knox; ++i)
+        for(j=0; j<p->knoy; ++j)
+        for(k=0; k<p->knoz+1; ++k)
+        if(p->flag7[FIJK]>0 && fabs(v[FIJK]-c[FIJK])>m)
+        {
+        m = fabs(v[FIJK]-c[FIJK]);
+        mi=i; mj=j; mk=k;
+        }
+
+        if(getenv("REEF3D_NHFLOW_DEVICE_CHECK_WHERE")!=nullptr && m>0.0)
+        {
+        i=mi; j=mj; k=mk;
+        cout<<"   "<<name<<" at "<<i<<" "<<j<<" "<<k<<": device "<<v[FIJK]<<" CPU "<<c[FIJK]<<endl;
+        }
+
+        res.push_back(std::make_pair(std::string(name),m));
+    };
+
+    cmpf("P",NA_P,d->P);
+
+    // the rows of the last solve against the CPU's (d->M, d->rhsvec of its last stage)
+    if(!hrows.empty())
+    {
+    static const char *rn[8] = {"M p","M n","M s","M w","M e","M t","M b","rhs"};
+    const long nr = long(hrows.size()/8);
+    for(int c=0; c<8; ++c)
+    {
+    const double *cv = c==0 ? d->M.p.data() : c==1 ? d->M.n.data() : c==2 ? d->M.s.data() : c==3 ? d->M.w.data() : c==4 ? d->M.e.data() : c==5 ? d->M.t.data() : c==6 ? d->M.b.data() : d->rhsvec.V.data();
+    double mm=0.0; long mr=0;
+    for(long r=0; r<nr; ++r)
+    if(fabs(hrows[8*r+c]-cv[r])>mm)
+    {
+    mm = fabs(hrows[8*r+c]-cv[r]);
+    mr = r;
+    }
+    if(getenv("REEF3D_NHFLOW_DEVICE_CHECK_WHERE")!=nullptr && mm>0.0)
+    cout<<"   "<<rn[c]<<" row "<<mr<<": device "<<hrows[8*mr+c]<<" CPU "<<cv[mr]<<endl;
+    res.push_back(std::make_pair(std::string(rn[c])+" (last stage)",mm));
+    }
+    }
+    cmpf("sigx (last stage)",NA_SGX,p->sigx);
+    cmpf("sigy (last stage)",NA_SGY,p->sigy);
+    cmpf("sigxx (last stage)",NA_SGXX,p->sigxx);
+    cmp2("sigz (last stage)",field(NA_SGZ,NS),p->sigz);
     }
 }

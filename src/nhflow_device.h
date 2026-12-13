@@ -24,12 +24,15 @@ Architect: Hans Bihs
 #define NHFLOW_DEVICE_H_
 
 #include <string>
+#include <cstdlib>
 #include <vector>
 
 class lexer;
 class fdm_nhf;
 class ghostcell;
 class ioflow;
+class solver;
+class reefmg_device;
 struct nhf_host_par;
 
 //  NHFLOW on a device (A 500): the explicit hydrostatic step (A 510 2/3,
@@ -86,6 +89,11 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_ZRG, NA_ZRB, NA_ZPH, NA_ZET, // ... per zone column: relax4_wg, relax4_nb, k x, eta of the wave ...
                 NA_TU, NA_TV, NA_TW,            // ... per cell of a zone column: u, v, w of the wave
                 NA_BED, NA_ZP,                  // the bed, ZP (the sigma levels of the cells)
+                NA_SIG, NA_SGX, NA_SGY, NA_SGXX,// the projection (A 520 2): sig, the metrics sigx, sigy, sigxx (F) ...
+                NA_SGZ, NA_BX, NA_BY, NA_BXX, NA_BYY,   // ... sigz, the slopes and curvatures of the depth (slices) ...
+                NA_EF, NA_EFB, NA_FK,           // ... the filtered level, its buffer, the coefficients of the filter ...
+                NA_P, NA_PC, NA_RHS,            // ... the pressure, its correction, the right-hand side (F) ...
+                NA_MP, NA_MN, NA_MS, NA_MW, NA_ME, NA_MT, NA_MB,   // ... the matrix (F)
                 NA_RED,                         // results of nhk_reduce
                 NA_GC,                          // constants of the ghost cell lists
                 NA_GT,                          // values of a list where a source is also a target
@@ -94,6 +102,9 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
 //  arrays of bytes
 enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
                NB_DZ0,                          // the cells whose vertical slope the CPU sets to 0 (reconstruct_3D_z)
+               NB_IO,                           // the projection: IO of the cells (0 wall, 1 inflow, 2 outflow edge)
+               NB_SXOK,                         // ... the nodes where sigxx is formed (SOLID above and below, F)
+               NB_RMG,                          // ... level 0 of the REEFMG device hierarchy of the solve (A 500 1/2)
                NB_WET, NB_DEEP, NB_FS1, NB_FS2, NB_FS4, NB_DRY,
                NB_ZFL,                          // the flags of the zone columns (nhflow_device_waves::flag)
                NB_N};
@@ -109,7 +120,9 @@ enum nhf_ghost {NG_U=0, NG_V, NG_W, NG_UH, NG_VH, NG_WH,
                 NG_FXE, NG_FXU, NG_FXV, NG_FXW,
                 NG_FYE, NG_FYU, NG_FYV, NG_FYW,
                 NG_FZU, NG_FZV, NG_FZW,
-                NG_ETA, NG_DET, NG_OMF, NG_N};
+                NG_ETA, NG_DET, NG_OMF,
+                NG_P,                           // the pressure and its correction (start7P 540)
+                NG_N};
 
 class nhflow_device_backend
 {
@@ -152,6 +165,10 @@ public:
 
     //  the backend of A 500, the arrays, the static fields and the ghost cell lists; err if not available
     nhflow_device(lexer*,fdm_nhf*,ghostcell*,ioflow*,std::string &err);
+
+    //  the projection (A 520 2): the solver of the CPU and its ghost cells, for the solve on the host (set before
+    //  every step)
+    void set_solver(ghostcell *g, solver *s) {hpgc=g; hsolv=s;}
     ~nhflow_device();
 
     bool ok() const {return be!=nullptr;}
@@ -166,6 +183,9 @@ public:
     //  waits for the device; the maxima of the state (0 |U|, 1 |V|, 2 |W|, 3 WL, 4 |omega|), dry: a cell fell below
     //  A 544 in the step.  False if the device failed or the state is not finite
     bool reduce(double *mx,bool &dry,double &wlmin);
+
+    //  the slices (index of fdm_nhf's slice fields) whose level of a stage fell below A 544 in the step
+    std::vector<long> dry_slices() const;
 
     //  the state of the device to fdm_nhf: all: eta, WL, detadt, UH, VH, WH, U, V, W, omegaF; otherwise the slices
     //  (eta, WL, detadt) only
@@ -200,6 +220,33 @@ private:
     bool probe(lexer*,ghostcell*,int g,std::string &err);
     fdm_nhf *pd=nullptr;          // (the probes: the state of the pressure of the walls)
     ioflow *pflow=nullptr;        // the relaxation zones: the phase and the ramp of a step
+    bool nh=false;                // the projection (A 520 2)
+    int sgh=1;                    // the half width of the filter of sigma_update (nhflow_filter)
+    ghostcell *hpgc=nullptr;      // the projection: the solve on the host (set_solver)
+    solver *hsolv=nullptr;
+    std::vector<double> hpc;      // ... its correction
+    std::vector<double> hrows;    // REEF3D_NHFLOW_DEVICE_CHECK: the rows of the last solve
+    bool chk_rows = getenv("REEF3D_NHFLOW_DEVICE_CHECK")!=nullptr;
+    void sigma(lexer*,int Ei);    // the sigma metrics of the stage input
+    void project(lexer*,int UHo,int VHo,int WHo,double alpha);
+    void host_solve(lexer*);
+    void device_solve(lexer*);
+
+    //  the solve on the device (A 500 1/2): a REEFMG device hierarchy (reefmg_device.h) whose level 0 lies in B at
+    //  rmgoff (page aligned), BiCGStab in single precision preconditioned by V-cycles, to the relative residual ptol
+    reefmg_device *rmg=nullptr;
+    int rmglev=0;
+    long rmgoff=0;
+    long rmgsk=0, rmgsi=0, rmghh=0;
+    long rmgaoff[64]={0};
+    double ptol=1.0e-4;
+    int pmaxit=50;
+    long psolves=0, piters=0;
+    double pworst=0.0;
+    std::string rmgmsg;
+public:
+    std::string solve_info() const;
+private:
     long nz=0;                    // the zone columns (0: no relaxation zones)
     int wsw=0;                    // the switches of the zones (nhf_par::wsw without the time window)
 

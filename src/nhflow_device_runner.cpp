@@ -31,6 +31,7 @@ Architect: Hans Bihs
 #include<iomanip>
 #include<cstdlib>
 #include<cmath>
+#include<algorithm>
 
 // A 500 > 0
 bool nhflow_device_runner::wanted(lexer *p)
@@ -87,6 +88,9 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
     cout<<"NHFLOW device: "<<dev->name()<<", "<<p->knox<<" x "<<p->knoy<<" x "<<p->knoz<<" cells, SSP-RK"<<(p->A510==3?3:2)
         <<", "<<setprecision(4)<<double(dev->memory_bytes())/1048576.0<<" MB, "<<dev->ghost_entries()<<" ghost cells from the CPU's boundary routines"<<endl;
 
+    if(!dev->solve_info().empty())
+    cout<<"NHFLOW device: "<<dev->solve_info()<<endl;
+
     if(dev->zone_columns()>0)
     cout<<"NHFLOW device: relaxation zones in "<<dev->zone_columns()<<" columns, the wave of the generation zone on the device"<<endl;
 
@@ -109,6 +113,7 @@ void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_mom
 
     const double t0 = pgc->timer();
 
+    dev->set_solver(pgc,S.ppoissonsolv);
     dev->step(p);
     ++steps;
 
@@ -121,6 +126,7 @@ void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_mom
 void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func *mf, nhflow_stage_obj &S)
 {
     // the device from the state of the CPU
+    dev->set_solver(pgc,S.ppoissonsolv);
     dev->push(p,d);
     dev->step(p);
 
@@ -223,6 +229,19 @@ void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
         cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): a cell dries in step "<<p->count<<" (water depth "<<wlmin
             <<" m, A 544 "<<p->A544<<" m); wetting and drying is a later stage of the device !!!"<<endl;
         dev->pull(p,d,true);
+
+        // where: the columns whose level of a stage fell below A 544 (the level at the end of the step beside it)
+        const std::vector<long> dq = dev->dry_slices();
+        int nd = 0, i, j;
+        const int marge = p->margin;
+
+        SLICELOOP4
+        if(std::find(dq.begin(),dq.end(),long(IJ))!=dq.end() && ++nd<=10)
+        cout<<"    rank "<<p->mpirank<<": i "<<i<<" j "<<j<<", x "<<p->XP[IP]<<" m, y "<<p->YP[JP]<<" m, depth "<<d->depth(i,j)
+            <<" m, the level at the end of the step "<<d->WL(i,j)<<" m, eta "<<d->eta(i,j)<<" m"<<endl;
+
+        if(nd>0)
+        cout<<"    rank "<<p->mpirank<<": "<<nd<<" column(s); umax "<<mx[0]<<" vmax "<<mx[1]<<" wmax "<<mx[2]<<" m/s"<<endl;
         pgc->final(true);
     }
 
@@ -326,4 +345,7 @@ void nhflow_device_runner::summary(lexer *p)
         <<double(dev->syncs())/n<<" waits per step, the host "<<1000.0*tstep/n<<" ms queuing and "<<1000.0*twait/n
         <<" ms waiting per step, "<<1000.0*tpull/n<<" ms for the fields ("<<fulls<<" times all), device busy "
         <<dev->busy_time()<<" s"<<endl;
+
+    if(!dev->solve_info().empty())
+    cout<<"NHFLOW device: "<<dev->solve_info()<<endl;
 }
