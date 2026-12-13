@@ -207,6 +207,8 @@ public:
     long syncs() const {return nsync;}
     long memory_bytes() const {return bytes;}
     int ghost_entries() const;
+    //  ... of them the ones the step runs (the layers above and below the columns no kernel reads left out)
+    long ghost_entries_step() const;
     long zone_columns() const {return nz;}
     const std::string& failure() const {return fail;}
     double dxmin() const {return dxm;}
@@ -214,7 +216,7 @@ public:
 private:
     void stage(lexer*,int s);
     void wave_targets(lexer*);
-    void ghost(int g,int a);
+    void ghost(int g,int a,bool rest=false);
     void wallp(int f,int e,int dd,int first,int n);
     void run(int kernel,nhf_host_par &H);
     void cells(nhf_host_par &H,int i0,int i1,int j0,int j1,int k0,int k1);
@@ -269,6 +271,10 @@ private:
     nhf_host_par *H0=nullptr;     // the grid part of the parameters
     std::vector<long> gn, gl, gc; // the ghost lists: entries, first entry in I, first constant in F (2 per entry)
     std::vector<int> gtwo;        // ... a list where a source is also a target: two passes
+    std::vector<long> gnt;        // ... the entries the step needs (the front of the list; the rest: layers above and
+                                  // below the columns no kernel reads, for pull)
+    //  all of every list in the step (the check mode, which compares ghost cells; REEF3D_NHFLOW_DEVICE_FULLGHOSTS=1)
+    bool gfull = getenv("REEF3D_NHFLOW_DEVICE_CHECK")!=nullptr || getenv("REEF3D_NHFLOW_DEVICE_FULLGHOSTS")!=nullptr;
     //  the walls of the x- and y-faces in the fluxes of U (start1V 10) and V (start2V 11): the hydrostatic pressure of a
     //  ghost cell, 0.5 g eta^2 + g eta d (ghostcell::start1V/2V), three numbers each: face, eta cell, depth face
     std::vector<int> gwx, gwy;

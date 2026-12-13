@@ -86,7 +86,7 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
     if(p->mpirank==0)
     {
     cout<<"NHFLOW device: "<<dev->name()<<", "<<p->knox<<" x "<<p->knoy<<" x "<<p->knoz<<" cells, SSP-RK"<<(p->A510==3?3:2)
-        <<", "<<setprecision(4)<<double(dev->memory_bytes())/1048576.0<<" MB, "<<dev->ghost_entries()<<" ghost cells from the CPU's boundary routines"<<endl;
+        <<", "<<setprecision(4)<<double(dev->memory_bytes())/1048576.0<<" MB, "<<dev->ghost_entries()<<" ghost cells from the CPU's boundary routines, "<<dev->ghost_entries_step()<<" of them in the step"<<endl;
 
     if(!dev->solve_info().empty())
     cout<<"NHFLOW device: "<<dev->solve_info()<<endl;

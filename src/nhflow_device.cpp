@@ -265,6 +265,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     gl.assign(NG_N,0);
     gc.assign(NG_N,0);
     gtwo.assign(NG_N,0);
+    gnt.assign(NG_N,0);
 
     pd = d;
 
@@ -826,6 +827,14 @@ int nhflow_device::ghost_entries() const
     return int(s);
 }
 
+long nhflow_device::ghost_entries_step() const
+{
+    long s=0;
+    for(int g=0; g<NG_N; ++g)
+    s += gfull ? gn[g] : gnt[g];
+    return s;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // the ghost cell lists: the routine of the CPU on probe fields
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1018,10 +1027,51 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
     }
 
     gn[g] = long(L.size()/2);
+    gnt[g] = gn[g];
 
     for(size_t e=0; e<L.size()/2; ++e)
     if(L[2*e+1]>=0 && tgt[L[2*e+1]])
     gtwo[g] = 1;
+
+    // the layers of ghost cells above and below the columns that no kernel of the step reads go to the end of the list,
+    // and the step runs only the front (gnt); pull and the check mode run all of it.  Cells: U, V, W k = -1 .. knoz
+    // (nhk_fz), UH, VH, WH none (the kernels read them at k = 0 .. knoz-1 only), the fluxes of the x- and y-faces none,
+    // those of the z-faces k = -1 .. knoz-1 (all, nhk_mom), omegaF the nodes 0 .. knoz.  Lists where a source is also a
+    // target keep all, and so does P: the beach relaxes P after its ghost cells (P_relax), so that a later copy would
+    // not be what the CPU has there.
+    if(!gtwo[g] && g!=NG_ETA && g!=NG_DET && g!=NG_P)
+    {
+        int klo = 0, khi = p->knoz-1;
+
+        if(g==NG_U || g==NG_V || g==NG_W)
+        {klo = -1; khi = p->knoz;}
+
+        if(g>=NG_FZU && g<=NG_FZW)
+        {klo = -1; khi = p->knoz-1;}
+
+        if(g==NG_OMF)
+        {klo = 0; khi = p->knoz;}
+
+        const long km = (g==NG_OMF) ? p->kmaxF : p->kmax;
+        std::vector<int> Lk, Ld;
+        std::vector<double> Ck, Cd;
+
+        for(size_t e=0; e<L.size()/2; ++e)
+        {
+            const int k = int(L[2*e]%km) + p->kmin;
+            const bool keep = (k>=klo && k<=khi);
+            std::vector<int> &LL = keep ? Lk : Ld;
+            std::vector<double> &CC = keep ? Ck : Cd;
+            LL.push_back(L[2*e]); LL.push_back(L[2*e+1]);
+            CC.push_back(C[2*e]); CC.push_back(C[2*e+1]);
+        }
+
+        gnt[g] = long(Lk.size()/2);
+        L = Lk;
+        L.insert(L.end(),Ld.begin(),Ld.end());
+        C = Ck;
+        C.insert(C.end(),Cd.begin(),Cd.end());
+    }
 
     if(gtwo[g])
     gtmax = MAX(gtmax,gn[g]);
@@ -1113,6 +1163,19 @@ template<class R> void nhflow_device::get_all(lexer *p, fdm_nhf *d, bool all)
 
 void nhflow_device::pull(lexer *p, fdm_nhf *d, bool all)
 {
+    // the layers of ghost cells the step leaves out (gnt), from the state as it is now: for the CPU (output); the
+    // device does not read them
+    if(all && !gfull)
+    {
+    ghost(NG_U,NA_U,true);
+    ghost(NG_V,NA_V,true);
+    ghost(NG_W,NA_W,true);
+    ghost(NG_UH,NA_UH0,true);
+    ghost(NG_VH,NA_VH0,true);
+    ghost(NG_WH,NA_WH0,true);
+    ghost(NG_OMF,NA_OMF,true);
+    }
+
     const auto t0 = std::chrono::steady_clock::now();
     std::string err;
     be->sync(err);
@@ -1155,16 +1218,24 @@ void nhflow_device::columns(nhf_host_par &H)
 }
 
 // one ghost cell list on the array a
-void nhflow_device::ghost(int g, int a)
+// the list of g on the array a: the entries the step needs (gnt; all with gfull), or (rest) only the others, the layers
+// no kernel reads (for pull: they do not change what the device computes)
+void nhflow_device::ghost(int g, int a, bool rest)
 {
-    if(gn[g]==0)
+    if(rest && (gfull || gtwo[g]))
+    return;
+
+    const long e0 = rest ? gnt[g] : 0;
+    const long n = rest ? gn[g]-gnt[g] : (gfull ? gn[g] : gnt[g]);
+
+    if(n<=0)
     return;
 
     nhf_host_par H = *H0;
-    H.n = int(gn[g]);
+    H.n = int(n);
     H.a[0] = int(offF[a]);
-    H.a[1] = int(offI[NI_GL] + gl[g]);
-    H.a[2] = int(offF[NA_GC] + gc[g]);
+    H.a[1] = int(offI[NI_GL] + gl[g] + 2*e0);
+    H.a[2] = int(offF[NA_GC] + gc[g] + 2*e0);
     H.a[3] = int(offF[NA_GT]);
 
     if(gtwo[g])
