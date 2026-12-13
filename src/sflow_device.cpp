@@ -234,16 +234,16 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "a fixed time step (N 48 0)";
     if(p->G1>0 || p->geo_mb>0)
     return "mesh refinement and multi-block grids (G 1, G 50 1)";
-    //  curvilinear grids (G 50, sflow_curv): the explicit hydrostatic step, the semi-implicit step (A 210 11/12/13) with
-    //  closed edges
+    //  curvilinear grids (G 50, sflow_curv): the explicit hydrostatic step, the semi-implicit step (A 210 11/12/13), with
+    //  the non-hydrostatic pressure (A 220 2/3) the semi-implicit step
     if(p->geo_curv==1)
     {
         if(sim && p->B98>0)
         return "curvilinear grids (G 50) with the semi-implicit step and the relaxation wave generation (B 98)";
         if(sim && p->A221==2)
         return "curvilinear grids (G 50) with the semi-implicit step and A 221 2";
-        if(p->A220!=0)
-        return "curvilinear grids (G 50) with the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+")";
+        if(!sim && p->A220!=0)
+        return "curvilinear grids (G 50) with the explicit step and the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+")";
         if(p->A212!=0)
         return "curvilinear grids (G 50) with the horizontal diffusion (A 212 "+std::to_string(p->A212)+")";
         if(p->X10>0)

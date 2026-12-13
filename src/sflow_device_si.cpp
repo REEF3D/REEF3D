@@ -828,9 +828,15 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
 
     //  curvilinear grid: both components of a cell together (cell_update)
     if(P.curv!=0)
-    {const int a[28]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SIA_HX,SIA_HY,SIA_MFX,SIA_MFY,SFA_FEX,SFA_FEY,SFA_ETA2,SFA_KL,
-                      SFA_UH0,SFA_VH0,SFA_U,SFA_V,SIA_SEX,SIA_SEY,SFA_FL,SFA_MET,SIA_CG};
-     launch(SIK_CMOM,a,28,ny,nx);}
+    {
+        //  the non-hydrostatic increment of the cell momentum (nh_cell), its own kernel (the Metal limit of 31 buffers)
+        if(P.nh!=0)
+        {const int a[15]={E,L,SIA_D,SFA_DEP,Wn,SIA_HX,SIA_HY,SIA_SEX,SIA_SEY,SFA_FL,SFA_MET,NHA_QNX,NHA_QNY,NHA_DNX,NHA_DNY};
+         launch(NHK_CVEC,a,15,ny,nx);}
+        {const int a[30]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SIA_HX,SIA_HY,SIA_MFX,SIA_MFY,SFA_FEX,SFA_FEY,SFA_ETA2,SFA_KL,
+                          SFA_UH0,SFA_VH0,SFA_U,SFA_V,SIA_SEX,SIA_SEY,SFA_FL,SFA_MET,SIA_CG,NHA_DNX,NHA_DNY};
+         launch(SIK_CMOM,a,30,ny,nx);}
+    }
     else
     {
         {const int a[25]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_UH1,SFA_UH2,SIA_HX,SIA_MFX,SFA_FEX,SIA_CX0,SFA_ETA2,SFA_KL,SFA_UH0,SFA_U,SIA_DPX,SIA_SEX,
