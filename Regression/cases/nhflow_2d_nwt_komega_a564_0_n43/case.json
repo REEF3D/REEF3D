@@ -1,0 +1,17 @@
+{
+ "base": "nhflow_2d_nwt_komega_a564_0",
+ "ctrl_add": [
+  "N 43 1.0e-12"
+ ],
+ "description": "nhflow_2d_nwt_komega_a564_0 with the systems solved to N 43 1e-12 (with the default 1e-5 of the residual per cell, differences of round-off in the input of the solves grow to 1e-9 over the run): the CPU run of the device case `_a500_3`.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "waves",
+  "turbulence"
+ ],
+ "covers": [
+  "the 2D wave flume with k-omega from rest (A 560 2, A 564 0)"
+ ],
+ "architect": "Hans Bihs"
+}

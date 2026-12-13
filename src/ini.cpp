@@ -197,7 +197,7 @@ void control::ini_default()
     A403=1.0;    // double ice lid time step factor, dt <= A403/omega_lid; <0: old limit dt*1/sqrt(1+A381)
     A414=0;      // int ice: overwash, 1: water washing over the floe tops (weir flow over the edges, weight, inertia and inflow momentum on the floe)
     A416=1.0;    // double ice: cap of the lid pressure in units of the full-submergence buoyancy rho_w*g*(h + h_over); 0: no cap
-    A417=0.0;    // double ice: form drag coefficient C_e of the submerged floe edges (0: off)
+    A417=0.5;    // double ice: form drag coefficient C_e of the submerged floe edges (0: off); resists the mean drift, without it floes accelerate
     A415=0.4;    // double ice overwash: weir coefficient C_w of q = C_w*sqrt(2g)*dh^1.5 per edge length
     A413=1.5e-3; // double ice: air-ice drag coefficient of the floes' top surface (wind A 371), tau = rho_a*A413*|U10-u|*(U10-u); 0: no wind drag
 

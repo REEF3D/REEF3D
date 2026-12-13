@@ -363,7 +363,10 @@ void fnpf_ice::poststep(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     {
     fl.Vo = MAX(0.0, fl.Vo + p->dt*fl.qo);
     if(fl.type!=0)
+    {
     fl.Vo = 0.0;
+    fl.hoe = 0.0;
+    }
     }
     }
     
@@ -630,6 +633,7 @@ bool fnpf_ice::ckpt_restore(lexer *p, const vector<double> &v)
         fl.Fc[1] = get();
         fl.ncontact = int(get());
         fl.Vo = (version>=2.0) ? get() : 0.0;
+        fl.hoe = (fl.area>0.0) ? fl.Vo/fl.area : 0.0;
         const int nv = int(get());
         if(!ok || nv<0 || pos+2*size_t(nv)>v.size())
         return false;
@@ -708,8 +712,8 @@ void fnpf_ice::flush_outputs()
 double fnpf_ice::draft_eff(const fnpf_ice_floe &fl) const
 {
     double d = fl.rho*fl.h/rhow;
-    if(owflag && fl.Vo>0.0 && fl.area>0.0)
-    d += fl.Vo/fl.area;
+    if(owflag)
+    d += fl.hoe;
     return d;
 }
 

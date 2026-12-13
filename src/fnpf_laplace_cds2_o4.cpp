@@ -261,8 +261,29 @@ void fnpf_laplace_cds2::o4_rhs(lexer *p, fdm_fnpf *c, const double *f, double *r
         const double dxn = 1.0/(p->DXP[IP]*p->DXN[IP]);
         const double dxs = 1.0/(p->DXP[IM1]*p->DXN[IP]);
         const double dxc = p->DXP[IP]+p->DXP[IM1];
-        const double *const w2 = &o4_xx[5*i];
-        const double *const w1 = &o4_x[5*i];
+        // weights on XP; with a wall in the stencil on the mirror images of the nodes at the wall face (the
+        // ghost cells of a stretched grid are not the mirror image of the cells in front of the wall)
+        const double *w2 = &o4_xx[5*i];
+        const double *w1 = &o4_x[5*i];
+        double m2[5],m1[5];
+        
+        if(sx5[0]!=-2 || sx5[1]!=-1 || sx5[3]!=1 || sx5[4]!=2)
+        {
+        const double fs = (sx5[1]!=-1) ? p->XN[IP] : p->XN[IM1];     // face of a wall on the low side
+        const double fn = (sx5[3]!=1) ? p->XN[IP1] : p->XN[IP2];     // on the high side
+        double x[5];
+        
+        for(int m=0;m<5;++m)
+        {
+        const double xs = p->XP[IP+sx5[m]];
+        x[m] = (sx5[m]!=m-2) ? ((m<2) ? 2.0*fs - xs : 2.0*fn - xs) : xs;
+        }
+        
+        o4_fornberg(x[2],x,2,m2);
+        o4_fornberg(x[2],x,1,m1);
+        w2 = m2;
+        w1 = m1;
+        }
         const double a2[5] = {w2[0], w2[1]-dxs, w2[2]+dxn+dxs, w2[3]-dxn, w2[4]};
         const double a1[5] = {w1[0], w1[1]+1.0/dxc, w1[2], w1[3]-1.0/dxc, w1[4]};
         const double *const v0p = v + c0 + sx5[0]*sI, *const v1p = v + c0 + sx5[1]*sI, *const v2p = v + c0 + sx5[2]*sI,
@@ -282,8 +303,27 @@ void fnpf_laplace_cds2::o4_rhs(lexer *p, fdm_fnpf *c, const double *f, double *r
         const double dyw = 1.0/(p->DYP[JP]*p->DYN[JP]);
         const double dye = 1.0/(p->DYP[JM1]*p->DYN[JP]);
         const double dyc = p->DYP[JP]+p->DYP[JM1];
-        const double *const w2 = &o4_yy[5*j];
-        const double *const w1 = &o4_y[5*j];
+        const double *w2 = &o4_yy[5*j];
+        const double *w1 = &o4_y[5*j];
+        double m2[5],m1[5];
+        
+        if(sy5[0]!=-2 || sy5[1]!=-1 || sy5[3]!=1 || sy5[4]!=2)
+        {
+        const double fs = (sy5[1]!=-1) ? p->YN[JP] : p->YN[JM1];
+        const double fn = (sy5[3]!=1) ? p->YN[JP1] : p->YN[JP2];
+        double y[5];
+        
+        for(int m=0;m<5;++m)
+        {
+        const double ys = p->YP[JP+sy5[m]];
+        y[m] = (sy5[m]!=m-2) ? ((m<2) ? 2.0*fs - ys : 2.0*fn - ys) : ys;
+        }
+        
+        o4_fornberg(y[2],y,2,m2);
+        o4_fornberg(y[2],y,1,m1);
+        w2 = m2;
+        w1 = m1;
+        }
         const double a2[5] = {w2[0], w2[1]-dye, w2[2]+dyw+dye, w2[3]-dyw, w2[4]};
         const double a1[5] = {w1[0], w1[1]+1.0/dyc, w1[2], w1[3]-1.0/dyc, w1[4]};
         const double *const v0p = v + c0 + sy5[0]*sJ, *const v1p = v + c0 + sy5[1]*sJ, *const v2p = v + c0 + sy5[2]*sJ,

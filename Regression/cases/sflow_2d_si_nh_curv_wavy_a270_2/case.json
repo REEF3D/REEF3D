@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_nh_curv_wavy",
+ "ctrl_add": [
+  "A 246 0",
+  "A 270 2"
+ ],
+ "same_as": "sflow_2d_si_nh_curv_wavy",
+ "same_as_rtol": 0.001,
+ "description": "sflow_2d_si_nh_curv_wavy on the reference device in single precision (A 270 2): the semi-implicit step with the coupled non-hydrostatic pressure (A 210 12, A 220 3) on the wavy, skewed curvilinear grid: the face terms of the coupled system along the face normals (fdn) times the face lengths, the rows over the cell area, the orthogonal Laplacian of the A 220 3 term (sflow_curv::lapcoef), the bed acceleration, the slope of the constraint and the implicit slope term by the chain rule (sflow_curv::grad5), the cell discharges from the mean normals of both index directions (nh_cell). Wave breaking off (A 246 0; the case does not break: bitwise the same as with A 246 1). Within 0.001 of the CPU run (the two solves of the coupled system stop at the relative tolerance 1e-6; solved to 1e-14 both runs agree to 1e-15 after 40 steps) (needs patch Metal GPU/SFLOW/0043).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): the non-hydrostatic pressure (A 220 3) on a curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

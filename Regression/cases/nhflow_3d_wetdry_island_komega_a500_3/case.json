@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_wetdry_island_komega",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_3d_wetdry_island_komega",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_3d_wetdry_island_komega on the reference device in double precision (A 500 3): k-omega with wetting and drying on the device (nhflow_device_kernels_turb.h; the k and epsilon / omega systems solved on the host with the solver of the CPU), within 1e-9 of the CPU run.",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "wetdry",
+  "nonhydrostatic",
+  "turbulence",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the turbulence models, k-omega with wetting and drying"
+ ],
+ "architect": "Hans Bihs"
+}
