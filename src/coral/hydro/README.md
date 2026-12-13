@@ -95,8 +95,13 @@ Measured (unit test `test_roll_damping` in coral_hydro_test; fnpf-coral validati
 
 KCS model (L 7.2786 m, OG/d 0.31, T 6.2 s), B44^ x 1000 at 10 deg: naked hull at rest friction 0.104, eddy 0.173; at
 Fn 0.26 friction 0.232, eddy 0.003, lift 1.937 (at speed the lift is nine tenths of the viscous damping); bilge
-keels 0.02 B x 0.25 L add 1.13 (0.38 normal force, 0.75 hull pressure). Not compared with a roll decay test of KCS
-(no data at hand): the checks above are of the formulas, not of the method's accuracy on this hull.
+keels 0.02 B x 0.25 L add 1.13 (0.38 normal force, 0.75 hull pressure). Against the roll decay
+tests of KCS at rest of Yu, Ma, Wang (2019, Ocean Eng. 188, 106298; model 1/100, GM 0.0127 m), run in
+the time domain with the zero-speed database and `fk` (fnpf-coral validation/16_kcs_roll_damping/yu2019), decrement per
+swing at 5 and 8 deg: with bilge keels 0.825 and 1.876 deg against 0.835 and 1.578 measured (-1 %, +19 %); naked
+0.177 and 0.490 against 0.336 and 0.698 (-47 %, -30 %), and -12 %, -4 % with the friction at the test's scale and the
+paper's own estimate of the rudder added as linear damping. Roll period 2.10 s against 2.160 s (with) and 1.997 s
+(without bilge keels). No measured decay at speed in deep water at hand.
 
 In strips, on a flexible hull (`strips <n>`, `mode shapes | bending ... modal <name>` as `fk` has them; `set_strips`,
 `ikeda_strips`): the hull in n strips of equal length, each with B1_s, B2_s (Ikeda's method with sections: `ikeda_fit`
@@ -226,3 +231,13 @@ the heave by -1.5 / -2.5 / -1.0 / +1.0 / +2.3 % and the pitch by -0.2 .. +2.2 %;
 the experiment at lambda/L 2.0 / 1.5 / 1.33 / 1.15 (without the file -2 .. +2 % but -7 % at 1.33; the old hull with its
 deck +0.3 .. +5 %). The deck matters by itself (heave -6 and -7 % at lambda/L 1.47 and 1.35 without it): the mesh must
 have the hull's real sides above the largest relative wave, which the tank's STL has not. No measurable cost (one interpolation per point).
+
+**Parametric roll against the model tests of Yu et al. (2018) (2026-12-13; fnpf-coral validation/21_kcs_parametric_roll/yu).**
+KCS 1/100, GM 0.0127 m, regular head waves of steepness 0.02, lambda/Lpp 1.00 / 1.15 / 1.30, 40 conditions with and
+without bilge keels. `fk ... speed U linear_fk` with heave, roll and pitch free, Ikeda's damping at the speed, the
+zero-speed database at the encounter frequency (no speed terms). CORAL has parametric roll in all 23 conditions where
+it was measured and in 15 of the 17 where it was not: the upper speed limit at lambda/Lpp 1.15 is right, the lower one
+is not. The steady amplitudes are too large: with bilge keels 11.8 - 17.0 deg against 5.4 - 12.2 deg (+16 % at best),
+without 21.5 - 34.1 deg against 9.3 - 25.8 deg (+19 % at best). Pitch 1.7 - 3.5 deg, as read off the paper's records.
+Not in the computation: speed terms of the roll radiation, surge and speed loss, the autopilot's rudder, the real
+flare above the tank STL.

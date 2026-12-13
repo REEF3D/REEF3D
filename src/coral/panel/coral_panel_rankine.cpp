@@ -1299,6 +1299,18 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 Z(a, c) = C(fr[a], fr[c]) + Ks(fr[a], fr[c]) - I*we*Bs(fr[a], fr[c]) - we*we*Mm(fr[a], fr[c]) - T(fr[a], fr[c]);
             b(a) = r.X(fr[a]);
         }
+        if(so.lift != 0.0)
+        {
+            // hull lift: F3 = -b w, M5 = x_p b w with w = -i we xi3 + (i we x_p + U) xi5
+            const double xp = so.lift_x - o.ref(0);
+            const cplx l[2][2] = {{-I*we*so.lift, so.lift*(I*we*xp + U)}, {I*we*xp*so.lift, -xp*so.lift*(I*we*xp + U)}};
+            const int dof[2] = {2, 4};
+            for(int a = 0; a < nf; ++a)
+                for(int c = 0; c < nf; ++c)
+                    for(int i = 0; i < 2; ++i)
+                        for(int j = 0; j < 2; ++j)
+                            if(fr[a] == dof[i] && fr[c] == dof[j]) Z(a, c) += l[i][j];
+        }
         const Eigen::VectorXcd s = Eigen::PartialPivLU<Eigen::MatrixXcd>(Z).solve(b);
         for(int a = 0; a < nf; ++a) r.xi(fr[a]) = s(a);
         // added resistance: Maruo with H = int_SH (dphi/dn - phi d/dn) E dS - 1/g oint [2 i w U phi + i m U^2 phi + U^2 phi_x]

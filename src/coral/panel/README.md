@@ -213,7 +213,7 @@ wave-cut analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
-  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -380,6 +380,18 @@ fnpf-coral validation/13_kcs/task5; coral 174 -> now with 1 / 4 / 8 frequencies 
 - What is left per frequency (1 at a time, 91 s): the hierarchical matrices and the sparse LU of the preconditioner
   28 s, GMRES 28 s, the influence 9 s; the sparse LU is serial (Eigen).
 Following and quartering seas need up to 15 GB per frequency: keep `frequency_threads` at 1 or 2 there.
+
+**Hull lift as a linear damping (`hull_lift <b> [x_p]` | `hull_lift auto [x_p]`, default off; 2026-12-13).** A test of a
+hypothesis, not a model to rely on. The panel model has no wake and no Kutta condition; this adds the lift force -b w at
+x_p (from the reference point, default 0) with w = z' - x_p theta' + U theta to heave and pitch of the equation of
+motion: Z33 += -i we b, Z35 += b (i we x_p + U), Z53 += i we x_p b, Z55 += -x_p b (i we x_p + U). `auto`: the hull as a
+wing of low aspect ratio, b = rho pi U B^2/4 (B from the mesh). A, B, X of the output are without it; it is not written
+into a database (fails with `database`). Unit test: the motions satisfy the 2 x 2 equation with these terms within
+4.0e-16. Measured (fnpf-coral validation/13_kcs/task8_lift, head waves, x_p = 0): KCS Fn 0.26 with kyy 0.25 L, heave at
+lambda/L 1.25 / 1.5: 1.333 / 1.293 -> 1.033 / 1.094 (measured 0.93 / 0.87), pitch within 6 %; the same lift on
+Simonsen's model (kyy 0.2226 L) puts heave 15 % below the measurement at lambda/L 1.15 and 1.33 (from +9 / +7 %), and
+on Wigley III at Fn 0.3 it takes 25 % off a heave that was right at lambda/L 1.0. At x_p = +L/4 heave and pitch lose
+23 - 47 %; at -L/4 almost nothing changes. Not confirmed: keep it off.
 
 **Relative wave elevation at the waterline (`waterline <file>`; 2026-12-13).** With the near field the relative
 elevation at the middle of each waterline edge is written per unit wave amplitude, a block per frequency: the whole one

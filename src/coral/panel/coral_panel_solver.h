@@ -190,6 +190,10 @@ namespace coral
         // the structure of the generalized modes (Rankine): modal mass, stiffness and damping per mode; empty: the mass
         // and m (2 pi f)^2 of the mode (flex_mode::mass, frequency), no damping
         std::vector<double> mode_mass, mode_stiffness, mode_damping;
+        // Rankine: the lift of the hull at forward speed as a linear damping (no wake or Kutta condition in the panel
+        // model): the force -b w at x = lift_x (global), w = z' - (lift_x - ref_x) theta' + U theta, in heave and pitch.
+        // 0: none
+        double lift = 0.0, lift_x = 0.0;   // [N s/m], [m]
     };
 
     struct seakeeping_result

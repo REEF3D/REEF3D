@@ -1933,6 +1933,38 @@ static void test_rankine_threads()
           fmt("Rankine, waterline elevation: its square gives the waterline part of the near field within %.1e, the incident one's amplitude 1 within %.1e", ew, ei));
     std::printf("  info: Wigley, Fn 0.3, lambda/L 1 - 2: rms of the diffracted and radiated waves at the waterline %.3f - %.3f of the wave amplitude\n", dmin, dmax);
     check(dmin > 0.05 && dmax < 1.5, "Rankine, waterline elevation: the disturbance between 0.05 and 1.5 wave amplitudes");
+    // hull_lift (seakeeping_options::lift, lift_x): the 2 x 2 heave-pitch equation with the terms of solve_lift in
+    // validation/13_kcs/task7_iihr/diag/twodof.py. Z0 from two solutions (none; b1 at x1), then a third predicted
+    {
+        seakeeping_options s1 = so;
+        s1.w0 = {so.w0[1]};
+        const seakeeping_result r0 = rankine_seakeeping(pm, ro).solve(s1)[0];
+        auto lift = [&](double b, double xp)
+        {
+            const std::complex<double> I(0.0, 1.0);
+            Eigen::Matrix2cd D;
+            D << -I*r0.we*b, b*(I*r0.we*xp + s1.U), I*r0.we*xp*b, -xp*b*(I*r0.we*xp + s1.U);
+            return D;
+        };
+        auto run = [&](double b, double xp)
+        {
+            seakeeping_options s = s1;
+            s.lift = b; s.lift_x = xp;
+            const seakeeping_result r = rankine_seakeeping(pm, ro).solve(s)[0];
+            return Eigen::Vector2cd(r.xi(2), r.xi(4));
+        };
+        const Eigen::Vector2cd X(r0.X(2), r0.X(4)), x0(r0.xi(2), r0.xi(4));
+        const double b1 = 0.3*r0.B(2, 2), b2 = 0.5*r0.B(2, 2);
+        const Eigen::Vector2cd x1 = run(b1, 0.4), x2 = run(b2, -0.6);
+        Eigen::Matrix2cd R, S;
+        R << X, X - lift(b1, 0.4)*x1;
+        S << x0, x1;
+        const Eigen::Matrix2cd Z0 = R*S.inverse();
+        const Eigen::Vector2cd p2 = (Z0 + lift(b2, -0.6)).fullPivLu().solve(X);
+        const double el = (p2 - x2).norm()/x2.norm();
+        check(el < 1e-6 && std::abs(std::abs(x2(0))/std::abs(x0(0)) - 1.0) > 0.01,
+              fmt("Rankine, hull_lift: heave and pitch as the 2 x 2 equation with the lift terms within %.1e; heave %.4f -> %.4f with b = B33/2 at x_p -0.2 L", el, std::abs(x0(0)), std::abs(x2(0))));
+    }
     // two headings together at the same encounter frequencies
     const std::vector<double> beta = {M_PI, 5.0*M_PI/6.0};
     std::vector<std::vector<double>> w0(2);

@@ -3065,6 +3065,28 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 }
                 rk.fade_potential = it.has("fade_potential");
                 rk.frequency_threads = (int)it.get("frequency_threads", (double)rk.frequency_threads);
+                // hull_lift <b> [x_p] | hull_lift auto [x_p]: auto: the hull as a wing of low aspect ratio,
+                // b = rho/2 U L B C_La with C_La = pi (B/L)/2, that is rho pi U B^2/4 (per speed)
+                double lift_per_U = 0.0;
+                if(it.has("hull_lift"))
+                {
+                    if(!rankine) it.fail("hull_lift: method rankine");
+                    if(it.has("database")) it.fail("hull_lift: not with a database (the lift is in the motions of the frequency domain only)");
+                    const int il = it.find("hull_lift");
+                    if(it.word("hull_lift") == "auto")
+                    {
+                        double ya = 0.0;
+                        for(const auto &q : pm.p) for(const Vec3 &v : q.v) ya = std::max(ya, std::fabs(v(1)));
+                        lift_per_U = 0.25*ro.rho*M_PI*4.0*ya*ya;
+                    }
+                    else so.lift = it.num(il+1);
+                    if(!(so.lift >= 0.0)) it.fail("hull_lift <b> [x_p] | auto [x_p]: b >= 0 [N s/m]");
+                    if(il+2 < (int)it.t.size())
+                    {
+                        try {size_t n; const double v = std::stod(it.t[il+2], &n); if(n == it.t[il+2].size()) so.lift_x = v;}
+                        catch(...) {}
+                    }
+                }
                 if(rk.frequency_threads < 1) it.fail("frequency_threads <n>: at least 1");
                 if(rk.fade_potential && rk.fade.empty()) it.fail("fade_potential: with uniform_fade <x0> <x1>");
                 rk.wl_min_nh = it.get("wl_min_nh", rk.wl_min_nh);
@@ -3185,6 +3207,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     {
                         const double U = ro.U[iu];
                         so.U = U;
+                        if(lift_per_U > 0.0) so.lift = lift_per_U*U;
+                        if(so.lift > 0.0) std::printf("seakeeping %s: hull_lift b %.6g N s/m at x %.6g m\n", name.c_str(), so.lift, so.lift_x);
                         if(encounter)
                         {
                             if(!rankine) it.fail("encounter: method rankine");
