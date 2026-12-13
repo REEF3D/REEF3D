@@ -521,6 +521,19 @@ SFL_INL void sfl_solid_ghost_ep(const sfl_par P, int j, int i, const device sfr 
 //  4 x+ in- or outflow (pressure 0), 8 x- in- or outflow, 16 y+ outside, 32 y- outside). dpx, dpy: the distances of
 //  the cell centres (DXP, DYP)
 
+struct sis_v2 {sfr x, y;};
+
+//  curvilinear grid: the gradient of the cell q from the values of its four neighbours (sflow_curv::grad5)
+SFL_INL sis_v2 sis_g5(int q, sfr fE, sfr fW, sfr fN, sfr fS, const device sfr *cg)
+{
+    const sfr fe = fE - fW, fn = fN - fS;
+    const sfr xe = cg[7*q+2], ye = cg[7*q+3], xn = cg[7*q+4], yn = cg[7*q+5], det = cg[7*q+6];
+    sis_v2 g;
+    g.x = sfl_abs(det)>0.0f ? (fe*yn - ye*fn)/det : 0.0f;
+    g.y = sfl_abs(det)>0.0f ? (xe*fn - fe*xn)/det : 0.0f;
+    return g;
+}
+
 //  the cell q2 is dry land that is a wall of a deep cell (sflow_drywall::wall, A 221 2)
 SFL_INL int sfx_dwall(const sfl_par P, int q2, const device sfl_u8 *wet, const device sfl_u8 *fl)
 {
@@ -544,9 +557,12 @@ SFL_INL void sfx_begin(const sfl_par P, int j, int i, const device sfr *eta0, co
 }
 
 //  the flux of the vertical momentum WH of a face (sflow_HLL::aij_W with the face states of start_W; walls: none)
+//  (curvilinear grid, sflow_curv::flux: the normal velocity of the face U nx + V ny of the reconstructed U and V, ot the
+//  velocity of the other direction, mo 0 an i-face, 3 a j-face; walls none, sflow_curv::flux_bc)
 SFL_INL sfr sfx_wf(const sfl_par P, int q, int st, int n, int nn, const device sfr *c, int cs,
                    const device sfr *e, const device sfr *l, const device sfr *un, const device sfr *wh,
-                   const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *flg, const device sfr *sp)
+                   const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *flg, const device sfr *sp,
+                   const device sfr *ot, const device sfr *met, int mo)
 {
     const int q1 = q-2*st, q2 = q-st, q4 = q+st, q5 = q+2*st, q6 = q+3*st;
     const int o = n+3;
@@ -565,6 +581,18 @@ SFL_INL sfr sfx_wf(const sfl_par P, int q, int st, int n, int nn, const device s
     sfr ur = sfl_weno_r(un[q2],un[q],un[q4],un[q5],un[q6],c,o+18*cs,cs,cr,P.psi);
     sfr tl = sfl_weno_l(wh[q1],wh[q2],wh[q],wh[q4],wh[q5],c,o,cs,cl,P.psi);
     sfr tr = sfl_weno_r(wh[q2],wh[q],wh[q4],wh[q5],wh[q6],c,o+18*cs,cs,cr,P.psi);
+
+    if(P.curv!=0)
+    {
+        const sfr fsx = met[7*q+mo], fsy = met[7*q+mo+1], fln = met[7*q+mo+2];
+        const sfr nxf = fln>0.0f ? fsx/fln : (mo==0 ? 1.0f : 0.0f);
+        const sfr nyf = fln>0.0f ? fsy/fln : (mo==0 ? 0.0f : 1.0f);
+        const sfr vl = sfl_weno_l(ot[q1],ot[q2],ot[q],ot[q4],ot[q5],c,o,cs,cl,P.psi);
+        const sfr vr = sfl_weno_r(ot[q2],ot[q],ot[q4],ot[q5],ot[q6],c,o+18*cs,cs,cr,P.psi);
+
+        ul = mo==0 ? ul*nxf + vl*nyf : vl*nxf + ul*nyf;
+        ur = mo==0 ? ur*nxf + vr*nyf : vr*nxf + ur*nyf;
+    }
 
     const sfr df = sfl_df(dep[q],dep[q4],wL,wR);
     sfr Dl = sfl_max(el + df,P.a244);
@@ -586,20 +614,22 @@ SFL_INL sfr sfx_wf(const sfl_par P, int q, int st, int n, int nn, const device s
 
 SFL_INL void sfx_wxface(const sfl_par P, int j, int gi, const device sfr *eta, const device sfr *el, const device sfr *U,
                         const device sfr *WH, const device sfr *dep, const device sfl_u8 *wet, const device sfr *cx,
-                        const device sfl_u8 *fl, device sfr *FW, const device sfr *sp)
+                        const device sfl_u8 *fl, device sfr *FW, const device sfr *sp, const device sfr *V,
+                        const device sfr *met)
 {
     const int i = gi - 1;
     const int q = sfl_q(i,j,P.nj);
-    FW[q] = sfx_wf(P,q,P.nj,i,P.nx,cx,P.nx+6,eta,el,U,WH,dep,wet,fl,sp);
+    FW[q] = sfx_wf(P,q,P.nj,i,P.nx,cx,P.nx+6,eta,el,U,WH,dep,wet,fl,sp,V,met,0);
 }
 
 SFL_INL void sfx_wyface(const sfl_par P, int gj, int i, const device sfr *eta, const device sfr *el, const device sfr *V,
                         const device sfr *WH, const device sfr *dep, const device sfl_u8 *wet, const device sfr *cy,
-                        const device sfl_u8 *fl, device sfr *FW, const device sfr *sp)
+                        const device sfl_u8 *fl, device sfr *FW, const device sfr *sp, const device sfr *U,
+                        const device sfr *met)
 {
     const int j = gj - 1;
     const int q = sfl_q(i,j,P.nj);
-    FW[q] = sfx_wf(P,q,1,j,P.ny,cy,P.nj,eta,el,V,WH,dep,wet,fl,sp);
+    FW[q] = sfx_wf(P,q,1,j,P.ny,cy,P.nj,eta,el,V,WH,dep,wet,fl,sp,U,met,3);
 }
 
 //  the non-hydrostatic cells (sflow_pressure_nh::active): wet (A 221 2: deep = wet), next to a dry cell only at a cliff
@@ -657,15 +687,50 @@ SFL_INL void sfx_act(const sfl_par P, int j, int i, const device sfr *eta, const
 
 //  A 220 3, the dispersion term (sflow_pjm_quad::upgrad): the gradient of the level, a dry neighbour at the level of the
 //  cell (sflow_drywall::dry); every cell of the fluid
+//  curvilinear grid (upgrad): the level of the cell k relative to the one of cell q, a dry cell of the grid the mean of
+//  its wet neighbours in the grid (if any)
+SFL_INL sfr sfx_clev(const sfl_par P, int k, int q, const device sfr *eta, const device sfr *el, const device sfl_u8 *wet,
+                     const device sfl_u8 *fl)
+{
+    if(int(fl[k])==1 && int(wet[k])==0)
+    {
+        const int nb[4] = {k+P.nj, k-P.nj, k+1, k-1};
+        sfr s = 0.0f;
+        int n = 0;
+
+        for(int m=0; m<4; ++m)
+        if(int(fl[nb[m]])==1 && int(wet[nb[m]])==1)
+        {
+            s += (eta[nb[m]] - eta[q]) + (el[nb[m]] - el[q]);
+            ++n;
+        }
+
+        if(n>0)
+        return s/sfr(n);
+    }
+
+    return (eta[k] - eta[q]) + (el[k] - el[q]);
+}
+
 SFL_INL void sfx_grad(const sfl_par P, int j, int i, const device sfr *eta, const device sfr *el, const device sfl_u8 *wet,
                       const device sfl_u8 *fl, const device sfr *dpx, const device sfr *dpy, device sfr *gx, device sfr *gy,
-                      const device sfr *sp)
+                      const device sfr *sp, const device sfr *cg)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
 
     if(int(fl[q])==0)
     return;
+
+    //  curvilinear grid: by the chain rule (sflow_curv::grad) with the levels of sfx_clev
+    if(P.curv!=0)
+    {
+        const sis_v2 g = sis_g5(q,sfx_clev(P,q+nj,q,eta,el,wet,fl),sfx_clev(P,q-nj,q,eta,el,wet,fl),
+                                sfx_clev(P,q+1,q,eta,el,wet,fl),sfx_clev(P,q-1,q,eta,el,wet,fl),cg);
+        gx[q] = g.x;
+        gy[q] = g.y;
+        return;
+    }
 
     const int qe = (int(fl[q+nj])==1 && int(wet[q+nj])==0) ? q : q+nj;
     const int qw = (int(fl[q-nj])==1 && int(wet[q-nj])==0) ? q : q-nj;
@@ -728,13 +793,23 @@ SFL_INL void sfx_sneu1(const sfl_par P, int j, int i, const device sfr *gl, devi
 SFL_INL void sfx_ld(const sfl_par P, int j, int i, const device sfr *eta, const device sfr *el, const device sfr *dep,
                     const device sfl_u8 *wet, const device sfl_u8 *fl, const device sfl_u8 *act, const device sfl_u8 *xw,
                     const device sfr *gx, const device sfr *gy, const device sfr *dpx, const device sfr *dpy,
-                    device sfr *ld)
+                    device sfr *ld, const device sfr *cg)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
 
     if(int(fl[q])==0)
     return;
+
+    //  curvilinear grid: the gradients of the gradient by the chain rule, the ghost cells as they are (Neumann)
+    if(P.curv!=0)
+    {
+        const sfr h = sfl_wl(eta[q],el[q],dep[q]);
+        const sfr lx = sis_g5(q,gx[q+nj],gx[q-nj],gx[q+1],gx[q-1],cg).x;
+        const sfr ly = sis_g5(q,gy[q+nj],gy[q-nj],gy[q+1],gy[q-1],cg).y;
+        ld[q] = int(act[q])==1 ? h*h*h*(lx + ly) : 0.0f;
+        return;
+    }
 
     const int w = int(xw[q]);
     const int xe = ((w&1)!=0 || sfx_dwall(P,q+nj,wet,fl)!=0) ? 1 : 0;
@@ -750,10 +825,21 @@ SFL_INL void sfx_ld(const sfl_par P, int j, int i, const device sfr *eta, const 
 
 //  B g grad(h^3 lap(eta)) of the non-hydrostatic cells, to the momentum of the stage (fdx, fdy)
 SFL_INL void sfx_disp(const sfl_par P, int j, int i, const device sfr *ld, const device sfl_u8 *wet, const device sfl_u8 *fl,
-                      const device sfl_u8 *act, const device sfr *dpx, const device sfr *dpy, device sfr *fdx, device sfr *fdy)
+                      const device sfl_u8 *act, const device sfr *dpx, const device sfr *dpy, device sfr *fdx, device sfr *fdy,
+                      const device sfr *cg)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
+
+    //  curvilinear grid: sflow_curv::ddx, ddy
+    if(P.curv!=0)
+    {
+        const int a = int(fl[q])==1 && int(act[q])==1 ? 1 : 0;
+        const sis_v2 g = sis_g5(q,ld[q+nj],ld[q-nj],ld[q+1],ld[q-1],cg);
+        fdx[q] = a==1 ? P.bdisp*P.g*g.x : 0.0f;
+        fdy[q] = a==1 ? P.bdisp*P.g*g.y : 0.0f;
+        return;
+    }
     const sfr le = sfx_dwall(P,q+nj,wet,fl)!=0 ? ld[q] : ld[q+nj], lw = sfx_dwall(P,q-nj,wet,fl)!=0 ? ld[q] : ld[q-nj];
     const sfr ln = sfx_dwall(P,q+1,wet,fl)!=0 ? ld[q] : ld[q+1], ls = sfx_dwall(P,q-1,wet,fl)!=0 ? ld[q] : ld[q-1];
     const int a = int(fl[q])==1 && int(act[q])==1 ? 1 : 0;
@@ -802,7 +888,8 @@ SFL_INL void sfx_dadd(const sfl_par P, int j, int i, const device sfr *uhd, cons
 SFL_INL void sfx_wmom(const sfl_par P, int j, int i, const device sfr *etao, const device sfr *elo, device sfr *wh0,
                       const device sfr *whs, device sfr *who, device sfr *W, const device sfr *dep,
                       const device sfl_u8 *wet, const device sfl_u8 *wetn, const device sfr *FWx, const device sfr *FWy,
-                      const device sfr *rdx, const device sfr *rdy, const device sfl_u8 *fl, const device sfr *whd)
+                      const device sfr *rdx, const device sfr *rdy, const device sfl_u8 *fl, const device sfr *whd,
+                      const device sfr *met)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -811,7 +898,9 @@ SFL_INL void sfx_wmom(const sfl_par P, int j, int i, const device sfr *etao, con
     return;
 
     const int w = int(wet[q]), wn = int(wetn[q]);
-    sfr H = -(FWx[q] - FWx[q-nj])*rdx[i+3] - (FWy[q] - FWy[q-1])*rdy[j+3];
+    //  curvilinear grid: the fluxes times the face lengths over the area of the cell (sflow_curv::divergence)
+    sfr H = P.curv!=0 ? -(FWx[q]*met[7*q+2] - FWx[q-nj]*met[7*(q-nj)+2] + FWy[q]*met[7*q+5] - FWy[q-1]*met[7*(q-1)+5])/met[7*q+6]
+                      : -(FWx[q] - FWx[q-nj])*rdx[i+3] - (FWy[q] - FWy[q-1])*rdy[j+3];
     H = w==1 ? H : 0.0f;
 
     //  A 212 2: the stage momentum after the implicit diffusion (WHdiff)
@@ -906,15 +995,74 @@ SFL_INL sfr sfx_nd(const sfl_par P, int q, int q2, const device sfr *dep, const 
     return sfx_dwall(P,q2,wet,fl)!=0 ? dep[q] : dep[q2];
 }
 
+//  curvilinear grid (sflow_pjm_quad::grad_q): the gradient of h P by the chain rule, the neighbours as they are; the
+//  water depth of a ghost cell outside the grid the one of the cell (WL of the CPU: Neumann), P its own
+SFL_INL sfr sfx_hqc(int k, int q, const device sfr *eta, const device sfr *el, const device sfr *dep,
+                    const device sfr *pn, const device sfl_u8 *fl)
+{
+    const int c = int(fl[k])==1 ? k : q;
+    return sfl_wl(eta[c],el[c],dep[c])*pn[k];
+}
+
+SFL_INL sis_v2 sfx_ghq(const sfl_par P, int q, const device sfr *eta, const device sfr *el, const device sfr *dep,
+                       const device sfr *pn, const device sfl_u8 *fl, const device sfr *cg)
+{
+    const int nj = P.nj;
+    return sis_g5(q,sfx_hqc(q+nj,q,eta,el,dep,pn,fl),sfx_hqc(q-nj,q,eta,el,dep,pn,fl),
+                  sfx_hqc(q+1,q,eta,el,dep,pn,fl),sfx_hqc(q-1,q,eta,el,dep,pn,fl),cg);
+}
+
+//  ... the gradient of the depth (sflow_curv::grad(depth)), the neighbours as they are
+SFL_INL sis_v2 sfx_gd(const sfl_par P, int q, const device sfr *dep, const device sfr *cg)
+{
+    const int nj = P.nj;
+    const sfr d = dep[q];
+    return sis_g5(q,dep[q+nj] - d,dep[q-nj] - d,dep[q+1] - d,dep[q-1] - d,cg);
+}
+
 //  sflow_pjm_quad::quad_calc: the velocities estimated with the pressure of before (Uest, Vest); other cells and the
 //  ghost cells their velocity
 SFL_INL void sfx_quad(const sfl_par P, int j, int i, const device sfl_u8 *act, const device sfr *uh, const device sfr *vh,
                       const device sfr *U, const device sfr *V, const device sfr *eta, const device sfr *el,
                       const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *fl, const device sfr *pn,
-                      const device sfr *dpx, const device sfr *dpy, device sfr *ue, device sfr *ve)
+                      const device sfr *dpx, const device sfr *dpy, device sfr *ue, device sfr *ve, const device sfr *cg)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
+
+    //  curvilinear grid: quad_calc_curv; the ghost cells outside the grid next to a cell of the fluid their velocity as
+    //  well (quad_calc_curv: the boundary cells of gcbsl4)
+    if(P.curv!=0)
+    {
+        if(int(fl[q])==1 && int(act[q])==1)
+        {
+            const sfr ad = (1.0f - P.a)*P.dt;
+            const sfr h = sfl_wl(eta[q],el[q],dep[q]);
+            const sfr hp = h>1.0e-20f ? h : 1.0e20f;
+            const sis_v2 gq = sfx_ghq(P,q,eta,el,dep,pn,fl,cg), gd = sfx_gd(P,q,dep,cg);
+
+            ue[q] = (uh[q] - ad*(gq.x - 1.5f*pn[q]*gd.x))/hp;
+            ve[q] = (vh[q] - ad*(gq.y - 1.5f*pn[q]*gd.y))/hp;
+        }
+        else
+        {
+            ue[q] = U[q];
+            ve[q] = V[q];
+        }
+
+        if(int(fl[q])==1)
+        {
+            const int gq[4] = {q+nj, q-nj, q+1, q-1};
+
+            for(int m=0; m<4; ++m)
+            if(int(fl[gq[m]])==0)
+            {
+                ue[gq[m]] = U[gq[m]];
+                ve[gq[m]] = V[gq[m]];
+            }
+        }
+        return;
+    }
 
     if(int(fl[q])==1 && int(act[q])==1)
     {
@@ -940,7 +1088,7 @@ SFL_INL void sfx_quad(const sfl_par P, int j, int i, const device sfl_u8 *act, c
 SFL_INL void sfx_phi(const sfl_par P, int j, int i, const device sfl_u8 *act, const device sfr *ue, const device sfr *ve,
                      const device sfr *un, const device sfr *vn, const device sfr *dep, const device sfl_u8 *wet,
                      const device sfl_u8 *fl, const device sfr *dpx, const device sfr *dpy, const device sfr *rdx,
-                     const device sfr *rdy, device sfr *phi)
+                     const device sfr *rdy, device sfr *phi, const device sfr *cg)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -951,6 +1099,27 @@ SFL_INL void sfx_phi(const sfl_par P, int j, int i, const device sfl_u8 *act, co
     if(int(act[q])==0)
     {
         phi[q] = 0.0f;
+        return;
+    }
+
+    //  curvilinear grid (quad_calc_curv): the gradients by the chain rule, the second derivatives of the depth as the
+    //  gradients of its gradient (outside the grid the one of the cell next to it: Neumann), the neighbours of Uest as
+    //  they are
+    if(P.curv!=0)
+    {
+        const sfr ad = (1.0f - P.a)*P.dt;
+        const sis_v2 gC = sfx_gd(P,q,dep,cg);
+        const sis_v2 gE = int(fl[q+nj])==1 ? sfx_gd(P,q+nj,dep,cg) : gC, gW = int(fl[q-nj])==1 ? sfx_gd(P,q-nj,dep,cg) : gC;
+        const sis_v2 gN = int(fl[q+1])==1 ? sfx_gd(P,q+1,dep,cg) : gC, gS = int(fl[q-1])==1 ? sfx_gd(P,q-1,dep,cg) : gC;
+        const sis_v2 gxx = sis_g5(q,gE.x,gW.x,gN.x,gS.x,cg), gyy = sis_g5(q,gE.y,gW.y,gN.y,gS.y,cg);
+        const int dg = (int(fl[q+nj+1])==1 && int(fl[q+nj-1])==1 && int(fl[q-nj+1])==1 && int(fl[q-nj-1])==1) ? 1 : 0;
+        const sfr dddxy = dg==1 ? 0.5f*(gxx.y + gyy.x) : 0.0f;
+        const sfr u = ue[q], v = ve[q];
+        const sis_v2 gu = sis_g5(q,ue[q+nj],ue[q-nj],ue[q+1],ue[q-1],cg), gv = sis_g5(q,ve[q+nj],ve[q-nj],ve[q+1],ve[q-1],cg);
+        const sfr dudt = (u - un[q])/ad + u*gu.x + v*gu.y;
+        const sfr dvdt = (v - vn[q])/ad + u*gv.x + v*gv.y;
+
+        phi[q] = -dudt*gC.x - u*u*gxx.x - dvdt*gC.y - v*v*gyy.y - 2.0f*u*v*dddxy;
         return;
     }
 
@@ -987,7 +1156,8 @@ SFL_INL void sfx_rows(const sfl_par P, int j, int i, const device sfl_u8 *act, c
                       const device sfr *W, const device sfr *eta, const device sfr *el, const device sfr *dep,
                       const device sfl_u8 *wet, const device sfl_u8 *fl, const device sfl_u8 *xw, const device sfr *phi,
                       const device sfr *dpx, const device sfr *dpy, const device sfr *rdx, const device sfr *rdy,
-                      device sfr *ax, device sfr *ay, device sfr *rr, device sfr *rb)
+                      device sfr *ax, device sfr *ay, device sfr *rr, device sfr *rb,
+                      const device sfr *pn, const device sfr *met, const device sfr *cg, const device sfr *kv)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -1011,14 +1181,55 @@ SFL_INL void sfx_rows(const sfl_par P, int j, int i, const device sfl_u8 *act, c
     const sfr d_e = de!=0 ? d : dep[q+nj], d_w = dw!=0 ? d : dep[q-nj], d_n = dn!=0 ? d : dep[q+1], d_s = ds!=0 ? d : dep[q-1];
     const sfr u = U[q], v = V[q];
 
-    const sfr dudx = ((de!=0 ? -u : U[q+nj]) - (dw!=0 ? -u : U[q-nj]))/dx;
-    const sfr dvdy = ((dn!=0 ? -v : V[q+1]) - (ds!=0 ? -v : V[q-1]))/dy;
-    const sfr dddx = (d_e - d_w)/dx, dddy = (d_n - d_s)/dy;
+    //  the couplings of the faces, divided by the depth of the row: 1/(dxp dxn); curvilinear grid: the rows times the
+    //  area of the cell as well, L/dn of the faces (sflow_curv::lapcoef times A: symmetric)
+    sfr ce, cw, cn, cs, ar = 1.0f;
 
-    rb[q] = (-(h*(dudx + dvdy) + 2.0f*(W[q] + u*dddx + v*dddy))/ad - 0.5f*phi[q])/h;
+    if(P.curv!=0)
+    {
+        //  sflow_pjm_quad::rhs, curvilinear: the gradients by the chain rule, the neighbours as they are; the
+        //  non-orthogonal part of the operator on the pressure of before (sflow_curv::kflux, deferred correction) to
+        //  the faces of non-hydrostatic neighbours
+        const sis_v2 gu = sis_g5(q,U[q+nj],U[q-nj],U[q+1],U[q-1],cg), gv = sis_g5(q,V[q+nj],V[q-nj],V[q+1],V[q-1],cg);
+        const sis_v2 gd = sfx_gd(P,q,dep,cg);
+        const sis_v2 g0 = sis_g5(q,pn[q+nj],pn[q-nj],pn[q+1],pn[q-1],cg);
+        const int qa[4] = {q+nj, q-nj, q+1, q-1};
+        const int qk[4] = {4*q, 4*(q-nj), 4*q+2, 4*(q-1)+2};
+        sfr kf = 0.0f;
 
-    //  the couplings of the faces, divided by the depth of the row: 1/(dxp dxn)
-    const sfr ce = rdx[i+3]/dpx[i+3], cw = rdx[i+3]/dpx[i+2], cn = rdy[j+3]/dpy[j+3], cs = rdy[j+3]/dpy[j+2];
+        for(int f=0; f<4; ++f)
+        {
+            const int c = qa[f];
+
+            if(int(fl[c])==0 || int(act[c])==0)
+            continue;
+
+            const sis_v2 ga = sis_g5(c,pn[c+nj],pn[c-nj],pn[c+1],pn[c-1],cg);
+            const sfr sg = (f==0 || f==2) ? 1.0f : -1.0f;
+            kf += sg*0.5f*((g0.x + ga.x)*kv[qk[f]] + (g0.y + ga.y)*kv[qk[f]+1]);
+        }
+
+        ar = met[7*q+6];
+        rb[q] = ar*(-(h*(gu.x + gv.y) + 2.0f*(W[q] + u*gd.x + v*gd.y))/ad - 0.5f*phi[q])/h + kf;
+
+        ce = met[7*q+2]/cg[7*q];
+        cw = met[7*(q-nj)+2]/cg[7*(q-nj)];
+        cn = met[7*q+5]/cg[7*q+1];
+        cs = met[7*(q-1)+5]/cg[7*(q-1)+1];
+    }
+    else
+    {
+        const sfr dudx = ((de!=0 ? -u : U[q+nj]) - (dw!=0 ? -u : U[q-nj]))/dx;
+        const sfr dvdy = ((dn!=0 ? -v : V[q+1]) - (ds!=0 ? -v : V[q-1]))/dy;
+        const sfr dddx = (d_e - d_w)/dx, dddy = (d_n - d_s)/dy;
+
+        rb[q] = (-(h*(dudx + dvdy) + 2.0f*(W[q] + u*dddx + v*dddy))/ad - 0.5f*phi[q])/h;
+
+        ce = rdx[i+3]/dpx[i+3];
+        cw = rdx[i+3]/dpx[i+2];
+        cn = rdy[j+3]/dpy[j+3];
+        cs = rdy[j+3]/dpy[j+2];
+    }
 
     //  a face: to a non-hydrostatic cell (coupled), a closed wall or dry land of A 221 2 (dP/dn = 0), else a pressure 0
     const int ae = int(fl[q+nj])==1 ? (int(act[q+nj])==1 ? 1 : (de!=0 ? 2 : 0)) : ((w&1)!=0 ? 2 : 0);
@@ -1028,7 +1239,7 @@ SFL_INL void sfx_rows(const sfl_par P, int j, int i, const device sfl_u8 *act, c
 
     ax[q] = ae==1 ? ce : 0.0f;
     ay[q] = an==1 ? cn : 0.0f;
-    rr[q] = 2.0f*P.cwn/(h*hp) + (ae==0 ? ce : 0.0f) + (aw==0 ? cw : 0.0f) + (an==0 ? cn : 0.0f) + (as==0 ? cs : 0.0f);
+    rr[q] = ar*(2.0f*P.cwn/(h*hp)) + (ae==0 ? ce : 0.0f) + (aw==0 ? cw : 0.0f) + (an==0 ? cn : 0.0f) + (as==0 ? cs : 0.0f);
 }
 
 //  the residual of the pressure of before, the increment zero
@@ -1060,13 +1271,27 @@ SFL_INL void sfx_pupd(const sfl_par P, int j, int i, const device sfr *d, const 
 SFL_INL void sfx_corr(const sfl_par P, int j, int i, const device sfl_u8 *act, const device sfr *pn, const device sfr *phi,
                       const device sfr *eta, const device sfr *el, const device sfr *dep, const device sfl_u8 *wet,
                       const device sfl_u8 *fl, const device sfr *dpx, const device sfr *dpy, device sfr *uh,
-                      device sfr *vh, device sfr *wh)
+                      device sfr *vh, device sfr *wh, const device sfr *cg)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
 
     if(int(fl[q])==0 || int(act[q])==0)
     return;
+
+    //  curvilinear grid: the gradients by the chain rule (sflow_pjm_quad::ucorr, vcorr, curvilinear)
+    if(P.curv!=0)
+    {
+        const sfr ad = (1.0f - P.a)*P.dt;
+        const sfr h = sfl_wl(eta[q],el[q],dep[q]);
+        const sfr qb = 1.5f*pn[q] + P.adisp*0.25f*h*phi[q];
+        const sis_v2 gq = sfx_ghq(P,q,eta,el,dep,pn,fl,cg), gd = sfx_gd(P,q,dep,cg);
+
+        uh[q] -= ad*(gq.x - qb*gd.x);
+        vh[q] -= ad*(gq.y - qb*gd.y);
+        wh[q] += ad*(P.cwn*pn[q] + 0.25f*h*phi[q]);
+        return;
+    }
 
     const sfr dx = dpx[i+3] + dpx[i+2], dy = dpy[j+3] + dpy[j+2];
     const sfr ad = (1.0f - P.a)*P.dt;
@@ -1098,6 +1323,15 @@ SFL_INL void sfx_vel(const sfl_par P, int j, int i, const device sfr *eta, const
     sfr a = w==1 ? sfl_max(sfl_min(uh[q],lim),-lim) : 0.0f;
     sfr b = w==1 ? sfl_max(sfl_min(vh[q],lim),-lim) : 0.0f;
     sfr c = w==1 ? sfl_max(sfl_min(wh[q],lim),-lim) : 0.0f;
+
+    //  curvilinear grid (velcalc): the horizontal momentum limited on its magnitude
+    if(P.curv!=0)
+    {
+        const sfr m = sfl_sqrt(uh[q]*uh[q] + vh[q]*vh[q]);
+        const sfr f = m>lim ? lim/m : 1.0f;
+        a = w==1 ? (m>lim ? uh[q]*f : uh[q]) : 0.0f;
+        b = w==1 ? (m>lim ? vh[q]*f : vh[q]) : 0.0f;
+    }
 
     uh[q] = a;
     vh[q] = b;
@@ -1144,7 +1378,8 @@ SFL_INL void sfx_dryw(const sfl_par P, int j, int i, device sfr *wh, device sfr 
 //  the time step of the dispersion term (sflow_etimestep): the largest (1/dx^2 + 1/dy^2) sqrt(g B h^3) of the wet cells of
 //  row i, P.rb cells per work item
 SFL_INL void sfx_dtd(const sfl_par P, int bj, int i, const device sfr *eta, const device sfr *el, const device sfr *dep,
-                     const device sfl_u8 *wet, const device sfr *rdx, const device sfr *rdy, device sfr *red)
+                     const device sfl_u8 *wet, const device sfr *rdx, const device sfr *rdy, device sfr *red,
+                     const device sfr *met)
 {
     const int nb = (P.ny + P.rb - 1)/P.rb;
     const int j0 = P.rb*bj;
@@ -1155,7 +1390,15 @@ SFL_INL void sfx_dtd(const sfl_par P, int bj, int i, const device sfr *eta, cons
     {
         const int q = sfl_q(i,j,P.nj);
         const sfr hh = sfl_max(sfl_wl(eta[q],el[q],dep[q]),P.wdc);
-        const sfr s = (rdx[i+3]*rdx[i+3] + rdy[j+3]*rdy[j+3])*sfl_sqrt(P.g*P.bdisp*hh*hh*hh);
+        //  curvilinear grid: sflow_curv::inv2, the mean face lengths over the area
+        sfr iv = rdx[i+3]*rdx[i+3] + rdy[j+3]*rdy[j+3];
+        if(P.curv!=0)
+        {
+            const sfr ar = met[7*q+6];
+            const sfr l1 = 0.5f*(met[7*q+2] + met[7*(q-P.nj)+2]), l2 = 0.5f*(met[7*q+5] + met[7*(q-1)+5]);
+            iv = (l1*l1 + l2*l2)/(ar*ar);
+        }
+        const sfr s = iv*sfl_sqrt(P.g*P.bdisp*hh*hh*hh);
         m = (int(wet[q])==1 && s>m) ? s : m;
     }
 
@@ -1603,8 +1846,6 @@ SFL_INL sis_dv sis_divf(const sfl_par P, int q, sfr rx, sfr ry, const device sfr
     return f;
 }
 
-struct sis_v2 {sfr x, y;};
-
 SFL_INL sis_v2 sis_grad5(const sfl_par P, int q, int wb, const device sfr *eta, const device sfr *el,
                          const device sfl_u8 *bca, const device sfr *cg)
 {
@@ -1616,17 +1857,6 @@ SFL_INL sis_v2 sis_grad5(const sfl_par P, int q, int wb, const device sfr *eta, 
     const sfr fe = fE - fW, fn = fN - fS;
     const sfr xe = cg[7*q+2], ye = cg[7*q+3], xn = cg[7*q+4], yn = cg[7*q+5], det = cg[7*q+6];
 
-    sis_v2 g;
-    g.x = sfl_abs(det)>0.0f ? (fe*yn - ye*fn)/det : 0.0f;
-    g.y = sfl_abs(det)>0.0f ? (xe*fn - fe*xn)/det : 0.0f;
-    return g;
-}
-
-//  curvilinear grid: the gradient of the cell q from the values of its four neighbours (sflow_curv::grad5)
-SFL_INL sis_v2 sis_g5(int q, sfr fE, sfr fW, sfr fN, sfr fS, const device sfr *cg)
-{
-    const sfr fe = fE - fW, fn = fN - fS;
-    const sfr xe = cg[7*q+2], ye = cg[7*q+3], xn = cg[7*q+4], yn = cg[7*q+5], det = cg[7*q+6];
     sis_v2 g;
     g.x = sfl_abs(det)>0.0f ? (fe*yn - ye*fn)/det : 0.0f;
     g.y = sfl_abs(det)>0.0f ? (xe*fn - fe*xn)/det : 0.0f;
@@ -4204,30 +4434,30 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SFK_RLXE,sfl_relax_eta(P,x,y,f[0],f[1],f[2],b[3])) \
     SFL_SI_LOOP(SFK_RLXM,sfl_relax_mom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],b[8])) \
     SFL_SI_LOOP(XK_BEGIN,sfx_begin(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],b[7],f[8],f[9])) \
-    SFL_SI_LOOP(XK_WXFACE,sfx_wxface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9])) \
-    SFL_SI_LOOP(XK_WYFACE,sfx_wyface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9])) \
+    SFL_SI_LOOP(XK_WXFACE,sfx_wxface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9],f[10],f[11])) \
+    SFL_SI_LOOP(XK_WYFACE,sfx_wyface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9],f[10],f[11])) \
     SFL_SI_LOOP(XK_ACT,sfx_act(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],b[10])) \
-    SFL_SI_LOOP(XK_GRAD,sfx_grad(P,x,y,f[0],f[1],b[2],b[3],f[4],f[5],f[6],f[7],f[8])) \
+    SFL_SI_LOOP(XK_GRAD,sfx_grad(P,x,y,f[0],f[1],b[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9])) \
     SFL_SI_LOOP(XK_HX,sfx_hx(P,x,y,f[0])) \
     SFL_SI_LOOP(XK_HY,sfx_hy(P,x,y,f[0])) \
     SFL_SI_LOOP(XK_SNEU,sfx_sneu(P,x,y,f[0],f[1])) \
     SFL_SI_LOOP(XK_SNEU1,sfx_sneu1(P,x,y,f[0],f[1])) \
-    SFL_SI_LOOP(XK_LD,sfx_ld(P,x,y,f[0],f[1],f[2],b[3],b[4],b[5],b[6],f[7],f[8],f[9],f[10],f[11])) \
-    SFL_SI_LOOP(XK_DISP,sfx_disp(P,x,y,f[0],b[1],b[2],b[3],f[4],f[5],f[6],f[7])) \
-    SFL_SI_LOOP(XK_WMOM,sfx_wmom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],b[7],b[8],f[9],f[10],f[11],f[12],b[13],f[14])) \
+    SFL_SI_LOOP(XK_LD,sfx_ld(P,x,y,f[0],f[1],f[2],b[3],b[4],b[5],b[6],f[7],f[8],f[9],f[10],f[11],f[12])) \
+    SFL_SI_LOOP(XK_DISP,sfx_disp(P,x,y,f[0],b[1],b[2],b[3],f[4],f[5],f[6],f[7],f[8])) \
+    SFL_SI_LOOP(XK_WMOM,sfx_wmom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],b[7],b[8],f[9],f[10],f[11],f[12],b[13],f[14],f[15])) \
     SFL_SI_LOOP(XK_WGHOST,sfx_wghost(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(XK_WGHOST1,sfx_wghost1(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(XK_WHX,sfx_whx(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
     SFL_SI_LOOP(XK_WHY,sfx_why(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
-    SFL_SI_LOOP(XK_QUAD,sfx_quad(P,x,y,b[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],b[8],b[9],f[10],f[11],f[12],f[13],f[14])) \
-    SFL_SI_LOOP(XK_PHI,sfx_phi(P,x,y,b[0],f[1],f[2],f[3],f[4],f[5],b[6],b[7],f[8],f[9],f[10],f[11],f[12])) \
-    SFL_SI_LOOP(XK_ROWS,sfx_rows(P,x,y,b[0],f[1],f[2],f[3],f[4],f[5],f[6],b[7],b[8],b[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18])) \
+    SFL_SI_LOOP(XK_QUAD,sfx_quad(P,x,y,b[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],b[8],b[9],f[10],f[11],f[12],f[13],f[14],f[15])) \
+    SFL_SI_LOOP(XK_PHI,sfx_phi(P,x,y,b[0],f[1],f[2],f[3],f[4],f[5],b[6],b[7],f[8],f[9],f[10],f[11],f[12],f[13])) \
+    SFL_SI_LOOP(XK_ROWS,sfx_rows(P,x,y,b[0],f[1],f[2],f[3],f[4],f[5],f[6],b[7],b[8],b[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],f[21],f[22])) \
     SFL_SI_LOOP(XK_RES,sfx_res(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],b[7])) \
     SFL_SI_LOOP(XK_PUPD,sfx_pupd(P,x,y,f[0],b[1],b[2],f[3],f[4])) \
-    SFL_SI_LOOP(XK_CORR,sfx_corr(P,x,y,b[0],f[1],f[2],f[3],f[4],f[5],b[6],b[7],f[8],f[9],f[10],f[11],f[12])) \
+    SFL_SI_LOOP(XK_CORR,sfx_corr(P,x,y,b[0],f[1],f[2],f[3],f[4],f[5],b[6],b[7],f[8],f[9],f[10],f[11],f[12],f[13])) \
     SFL_SI_LOOP(XK_VEL,sfx_vel(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11])) \
     SFL_SI_LOOP(XK_DRYW,sfx_dryw(P,x,y,f[0],f[1],b[2],b[3])) \
-    SFL_SI_LOOP(XK_DTD,sfx_dtd(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6])) \
+    SFL_SI_LOOP(XK_DTD,sfx_dtd(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7])) \
     SFL_SI_LOOP(XK_PRELAX,sfx_prelax(P,x,y,b[0],f[1],f[2])) \
     SFL_SI_LOOP(XK_DADD,sfx_dadd(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(XK_CGINI,sfx_cgini(P,x,y,f[0])) \

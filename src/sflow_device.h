@@ -135,9 +135,10 @@ enum sfl_nh_array {NHA_WH=SIA_N, NHA_AWO, NHA_WHP,      // W H, the divergence o
                    //  the explicit step with the non-hydrostatic pressure (sflow_device_ex.cpp): WH of the stage states 1, 2
                    //  (0: NHA_WH), W, the fluxes of WH, Un, Vn, Uest, Vest, the gradient of the level and h^3 lap(eta) of the
                    //  dispersion term, its force, the right-hand side of the pressure, the ghost cell a solid copies its wet
-                   //  flag from, the time step of the dispersion term per row block, the non-hydrostatic cells, the walls
+                   //  flag from, the time step of the dispersion term per row block, the non-hydrostatic cells, the walls;
+                   //  curvilinear grid: the non-orthogonal vectors of the faces of a cell (sflow_curv::kvec, x+ and y+ face)
                    XNA_WH1, XNA_WH2, XNA_W, XNA_FWX, XNA_FWY, XNA_UN, XNA_VN, XNA_UE, XNA_VE, XNA_GX, XNA_GY, XNA_LD,
-                   XNA_FDX, XNA_FDY, XNA_RB, XNA_GS, XNA_RD, XNA_ACT, XNA_XW,
+                   XNA_FDX, XNA_FDY, XNA_RB, XNA_GS, XNA_RD, XNA_ACT, XNA_XW, XNA_KV,
                    //  ... the state at the start of a step without waits, to run it again (ex_save): eta, el, UH, VH, U, V,
                    //  WH, W, P; the two wet flags
                    XNA_S0, XNA_S1, XNA_S2, XNA_S3, XNA_S4, XNA_S5, XNA_S6, XNA_S7, XNA_S8, XNA_SW0, XNA_SW1,
@@ -312,6 +313,7 @@ private:
     void launch(int k,const int *a,int na);
     void launch(int k,const int *a,int na,int gx,int gy);
     void si_ini(lexer*,fdm2D*);
+    void curv_cg(lexer*);
     template<class R> void pull_range(lexer*,fdm2D*,int i0,int i1,int j0,int j1,bool pre);
     void si_push(lexer*,fdm2D*);
     void si_level(int l);

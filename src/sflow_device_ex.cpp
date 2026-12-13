@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"sflow_curv.h"
 #include<cmath>
 #include<cstdlib>
 #include<vector>
@@ -35,6 +36,9 @@ Architect: Hans Bihs
 //  sflow_pjm_quad after each stage (Uest, the bed acceleration phi, the pressure P = p/W 1 of the rows divided by the
 //  water depth: symmetric on a uniform grid, solved by the conjugate gradients of the semi-implicit step with its
 //  multigrid), the vertical momentum WH with its HLL flux (A 214 1), the dispersion term of A 220 3 (A 224).
+//  Curvilinear grids (G 50): the gradients by the chain rule (sflow_curv::grad5), the rows times the cell area as well
+//  (L/dn of the faces: symmetric), the non-orthogonal part of the operator on the pressure of before in the right-hand
+//  side (sflow_curv::kflux), the flux of WH with the normal velocity of the faces.
 
 //  the set-up: the walls of the cells as the CPU step holds them, the cell a solid copies its wet flag from, the
 //  distances of the cell centres, the levels of the solver
@@ -121,6 +125,30 @@ void sflow_device::ex_ini(lexer *p,fdm2D *b)
         set(XNA_FDY,q,0.0);
     }
 
+    //  curvilinear grid: the Jacobian of the cell gradients and the face distances (sflow_curv::grad5, dnorm), the
+    //  non-orthogonal vectors of the x+ and y+ face of each cell (sflow_curv::kvec, for kflux)
+    if(p->geo_curv==1)
+    {
+        curv_cg(p);
+
+        for(long q=0;q<N;++q)
+        for(int k=0;k<4;++k)
+        set(XNA_KV,4*q+k,0.0);
+
+        for(int i=-2;i<nx+2;++i)
+        for(int j=-2;j<ny+2;++j)
+        {
+            const long q=(long)(i+3)*nj + j+3;
+            double kx,ky;
+            sflow_curv::kvec(p,1,i,j,kx,ky);
+            set(XNA_KV,4*q,std::isfinite(kx) ? kx : 0.0);
+            set(XNA_KV,4*q+1,std::isfinite(ky) ? ky : 0.0);
+            sflow_curv::kvec(p,2,i,j,kx,ky);
+            set(XNA_KV,4*q+2,std::isfinite(kx) ? kx : 0.0);
+            set(XNA_KV,4*q+3,std::isfinite(ky) ? ky : 0.0);
+        }
+    }
+
     //  the relative tolerance of the pressure, as the semi-implicit step (sflow_device_si.cpp)
     xtol=(bits==32) ? 1.0e-5 : 1.0e-12;
     if(const char *e=getenv("REEF3D_SFLOW_DEVICE_XSYNC"))
@@ -182,20 +210,20 @@ void sflow_device::ex_pre(int in)
     {const int a[11]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_FL,XNA_UN,XNA_VN,XNA_UN};
      launch(XK_BEGIN,a,10,ny,nx);}
 
-    {const int a[11]={E,L,SFA_U,ex_wh(in),SFA_DEP,W,SFA_CX,SFA_FL,XNA_FWX,shp()}; launch(XK_WXFACE,a,10,ny,nx+1);}
-    {const int a[11]={E,L,SFA_V,ex_wh(in),SFA_DEP,W,SFA_CY,SFA_FL,XNA_FWY,shp()}; launch(XK_WYFACE,a,10,ny+1,nx);}
+    {const int a[12]={E,L,SFA_U,ex_wh(in),SFA_DEP,W,SFA_CX,SFA_FL,XNA_FWX,shp(),SFA_V,SFA_MET}; launch(XK_WXFACE,a,12,ny,nx+1);}
+    {const int a[12]={E,L,SFA_V,ex_wh(in),SFA_DEP,W,SFA_CY,SFA_FL,XNA_FWY,shp(),SFA_U,SFA_MET}; launch(XK_WYFACE,a,12,ny+1,nx);}
 
     if(P.bdisp>0.0)
     {
         {const int a[14]={E,L,SFA_DEP,W,SFA_FL,XNA_GS,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,XNA_ACT};
          launch(XK_ACT,a,11,ny,nx);}
-        {const int a[9]={E,L,W,SFA_FL,SIA_DPX,SIA_DPY,XNA_GX,XNA_GY,shp()}; launch(XK_GRAD,a,9,ny,nx);}
+        {const int a[10]={E,L,W,SFA_FL,SIA_DPX,SIA_DPY,XNA_GX,XNA_GY,shp(),SIA_CG}; launch(XK_GRAD,a,10,ny,nx);}
         ex_neu(XNA_GX);
         ex_neu(XNA_GY);
-        {const int a[14]={E,L,SFA_DEP,W,SFA_FL,XNA_ACT,XNA_XW,XNA_GX,XNA_GY,SIA_DPX,SIA_DPY,XNA_LD};
-         launch(XK_LD,a,12,ny,nx);}
+        {const int a[13]={E,L,SFA_DEP,W,SFA_FL,XNA_ACT,XNA_XW,XNA_GX,XNA_GY,SIA_DPX,SIA_DPY,XNA_LD,SIA_CG};
+         launch(XK_LD,a,13,ny,nx);}
         ex_neu(XNA_LD);
-        {const int a[9]={XNA_LD,W,SFA_FL,XNA_ACT,SIA_DPX,SIA_DPY,XNA_FDX,XNA_FDY}; launch(XK_DISP,a,8,ny,nx);}
+        {const int a[9]={XNA_LD,W,SFA_FL,XNA_ACT,SIA_DPX,SIA_DPY,XNA_FDX,XNA_FDY,SIA_CG}; launch(XK_DISP,a,9,ny,nx);}
     }
 }
 
@@ -206,8 +234,9 @@ void sflow_device::ex_post(int in,int out)
     const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
     const int E=SFA_ETA0+out, L=SFA_EL0+out, UH=SFA_UH0+out, VH=SFA_VH0+out, WH=ex_wh(out);
 
-    {const int a[16]={E,L,NHA_WH,ex_wh(in),WH,XNA_W,SFA_DEP,W,Wn,XNA_FWX,XNA_FWY,SFA_RDX,SFA_RDY,SFA_FL,xdf ? SIA_UHD : SFA_DEP};
-     launch(XK_WMOM,a,15,ny,nx);}
+    {const int a[16]={E,L,NHA_WH,ex_wh(in),WH,XNA_W,SFA_DEP,W,Wn,XNA_FWX,XNA_FWY,SFA_RDX,SFA_RDY,SFA_FL,xdf ? SIA_UHD : SFA_DEP,
+                      SFA_MET};
+     launch(XK_WMOM,a,16,ny,nx);}
 
     solid_ghosts_e(out);
     ex_wghost(out);
@@ -215,15 +244,15 @@ void sflow_device::ex_post(int in,int out)
 
     //  the non-hydrostatic cells after the stage, Uest, phi
     {const int a[14]={E,L,SFA_DEP,Wn,SFA_FL,XNA_GS,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,XNA_ACT}; launch(XK_ACT,a,11,ny,nx);}
-    {const int a[16]={XNA_ACT,UH,VH,SFA_U,SFA_V,E,L,SFA_DEP,Wn,SFA_FL,NHA_P,SIA_DPX,SIA_DPY,XNA_UE,XNA_VE};
-     launch(XK_QUAD,a,15,ny,nx);}
-    {const int a[16]={XNA_ACT,XNA_UE,XNA_VE,XNA_UN,XNA_VN,SFA_DEP,Wn,SFA_FL,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,NHA_PHI};
-     launch(XK_PHI,a,13,ny,nx);}
+    {const int a[16]={XNA_ACT,UH,VH,SFA_U,SFA_V,E,L,SFA_DEP,Wn,SFA_FL,NHA_P,SIA_DPX,SIA_DPY,XNA_UE,XNA_VE,SIA_CG};
+     launch(XK_QUAD,a,16,ny,nx);}
+    {const int a[16]={XNA_ACT,XNA_UE,XNA_VE,XNA_UN,XNA_VN,SFA_DEP,Wn,SFA_FL,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,NHA_PHI,SIA_CG};
+     launch(XK_PHI,a,14,ny,nx);}
 
     //  the rows, the operators of the levels, the residual of the pressure of before
-    {const int a[20]={XNA_ACT,SFA_U,SFA_V,XNA_W,E,L,SFA_DEP,Wn,SFA_FL,XNA_XW,NHA_PHI,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,
-                      SIA_AXS,SIA_AYS,SIA_RR,XNA_RB};
-     launch(XK_ROWS,a,19,ny,nx);}
+    {const int a[23]={XNA_ACT,SFA_U,SFA_V,XNA_W,E,L,SFA_DEP,Wn,SFA_FL,XNA_XW,NHA_PHI,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,
+                      SIA_AXS,SIA_AYS,SIA_RR,XNA_RB,NHA_P,SFA_MET,SIA_CG,XNA_KV};
+     launch(XK_ROWS,a,23,ny,nx);}
     si_level(0);
     {const int a[4]={SIA_AXS,SIA_AYS,SIA_RR,SIA_DG}; launch(SIK_DIAG,a,4,ny,nx);}
     for(int l=1;l<(int)slx.size();++l)
@@ -244,7 +273,7 @@ void sflow_device::ex_post(int in,int out)
     {const int a[5]={SIA_D,XNA_ACT,SFA_FL,SIA_NB,NHA_P}; launch(XK_PUPD,a,5,ny,nx);}
     ex_neu(NHA_P);
 
-    {const int a[16]={XNA_ACT,NHA_P,NHA_PHI,E,L,SFA_DEP,Wn,SFA_FL,SIA_DPX,SIA_DPY,UH,VH,WH}; launch(XK_CORR,a,13,ny,nx);}
+    {const int a[16]={XNA_ACT,NHA_P,NHA_PHI,E,L,SFA_DEP,Wn,SFA_FL,SIA_DPX,SIA_DPY,UH,VH,WH,SIA_CG}; launch(XK_CORR,a,14,ny,nx);}
     {const int a[16]={E,L,SFA_DEP,Wn,SFA_FL,SIA_NB,UH,VH,WH,SFA_U,SFA_V,XNA_W}; launch(XK_VEL,a,12,ny,nx);}
 
     if(beach)

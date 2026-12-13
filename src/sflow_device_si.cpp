@@ -71,6 +71,36 @@ void sflow_device::si_level(int l)
 }
 
 //  ------------------------------------------------------------------ set-up
+//  curvilinear grid (sflow_momentum_SI: fdn, sflow_curv::grad5): the normal distances of the faces of the cells and the
+//  Jacobian of the gradient of the cells, 7 numbers per cell (SIA_CG; the semi-implicit step and the non-hydrostatic
+//  pressure of the explicit step)
+void sflow_device::curv_cg(lexer *p)
+{
+    if(p->geo_curv!=1)
+    return;
+
+    const int jm=p->jmax;
+    auto xc=[&](long q){return p->XC2D[q];};
+    auto yc=[&](long q){return p->YC2D[q];};
+
+    for(int i=-2;i<nx+2;++i)
+    for(int j=-2;j<ny+2;++j)
+    {
+        const long q=(long)(i+3)*nj + j+3;
+        const double d1=sflow_curv::dnorm(p,1,i,j), d2=sflow_curv::dnorm(p,2,i,j);
+        const double xe=xc(q+jm) - xc(q-jm), ye=yc(q+jm) - yc(q-jm);
+        const double xn=xc(q+1) - xc(q-1), yn=yc(q+1) - yc(q-1);
+
+        set(SIA_CG,7*q,d1>1.0e-12 ? d1 : 1.0e-12);
+        set(SIA_CG,7*q+1,d2>1.0e-12 ? d2 : 1.0e-12);
+        set(SIA_CG,7*q+2,xe);
+        set(SIA_CG,7*q+3,ye);
+        set(SIA_CG,7*q+4,xn);
+        set(SIA_CG,7*q+5,yn);
+        set(SIA_CG,7*q+6,xe*yn - ye*xn);
+    }
+}
+
 void sflow_device::si_ini(lexer *p,fdm2D *b)
 {
     const int mg=increment::marge;
@@ -88,31 +118,7 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
     P.hox=(ux<1.0e-8 && p->X10!=3 && p->geo_curv!=1) ? 1 : 0;
     P.hoy=(uy<1.0e-8 && p->j_dir==1 && p->X10!=3 && p->geo_curv!=1) ? 1 : 0;
 
-    //  curvilinear grid (sflow_momentum_SI: fdn, sflow_curv::grad5): the normal distances of the faces of the cells and
-    //  the Jacobian of the gradient of the cells, 7 numbers per cell
-    if(p->geo_curv==1)
-    {
-        const int jm=p->jmax;
-        auto xc=[&](long q){return p->XC2D[q];};
-        auto yc=[&](long q){return p->YC2D[q];};
-
-        for(int i=-2;i<nx+2;++i)
-        for(int j=-2;j<ny+2;++j)
-        {
-            const long q=(long)(i+3)*nj + j+3;
-            const double d1=sflow_curv::dnorm(p,1,i,j), d2=sflow_curv::dnorm(p,2,i,j);
-            const double xe=xc(q+jm) - xc(q-jm), ye=yc(q+jm) - yc(q-jm);
-            const double xn=xc(q+1) - xc(q-1), yn=yc(q+1) - yc(q-1);
-
-            set(SIA_CG,7*q,d1>1.0e-12 ? d1 : 1.0e-12);
-            set(SIA_CG,7*q+1,d2>1.0e-12 ? d2 : 1.0e-12);
-            set(SIA_CG,7*q+2,xe);
-            set(SIA_CG,7*q+3,ye);
-            set(SIA_CG,7*q+4,xn);
-            set(SIA_CG,7*q+5,yn);
-            set(SIA_CG,7*q+6,xe*yn - ye*xn);
-        }
-    }
+    curv_cg(p);
     P.ship=(p->X10==3) ? 1 : 0;
     P.nu=p->W2;
 

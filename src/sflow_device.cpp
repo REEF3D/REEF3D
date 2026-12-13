@@ -234,16 +234,14 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "a fixed time step (N 48 0)";
     if(p->G1>0 || p->geo_mb>0)
     return "mesh refinement and multi-block grids (G 1, G 50 1)";
-    //  curvilinear grids (G 50, sflow_curv): the explicit hydrostatic step, the semi-implicit step (A 210 11/12/13), with
-    //  the non-hydrostatic pressure (A 220 2/3) the semi-implicit step
+    //  curvilinear grids (G 50, sflow_curv): the explicit step (A 210 2/3) and the semi-implicit step (A 210 11/12/13),
+    //  both with the non-hydrostatic pressure (A 220 2/3)
     if(p->geo_curv==1)
     {
         if(sim && p->B98>0)
         return "curvilinear grids (G 50) with the semi-implicit step and the relaxation wave generation (B 98)";
         if(sim && p->A221==2)
         return "curvilinear grids (G 50) with the semi-implicit step and A 221 2";
-        if(!sim && p->A220!=0)
-        return "curvilinear grids (G 50) with the explicit step and the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+")";
         if(p->A212!=0)
         return "curvilinear grids (G 50) with the horizontal diffusion (A 212 "+std::to_string(p->A212)+")";
         if(p->X10>0)
@@ -679,6 +677,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
                 if(a==SIA_SC) n=32*w;
                 if(a==XNA_RD) n=(long)nx*nb*w;
                 if(a==XNA_ACT || a==XNA_XW || a==XNA_SW0 || a==XNA_SW1) n=N;
+                //  curvilinear grid: the Jacobian of the cell gradients (as the semi-implicit step), the vectors of kflux
+                if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
+                if(a==XNA_KV) n=(p->geo_curv==1 ? 4L*N : 1L)*w;
                 if(a>=NHA_N)
                 {
                     const int l=1 + (a-NHA_N)/6;
@@ -1388,7 +1389,7 @@ bool sflow_device::timestep(lexer *p,ghostcell *pgc)
 
     //  the dispersion term of A 220 3 (sflow_etimestep)
     if(xnh && P.bdisp>0.0)
-    {const int a[7]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_WET0+wc,SFA_RDX,SFA_RDY,XNA_RD}; launch(XK_DTD,a,7,nb,nx);}
+    {const int a[8]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_WET0+wc,SFA_RDX,SFA_RDY,XNA_RD,SFA_MET}; launch(XK_DTD,a,8,nb,nx);}
 
     const double t0=now();
     const bool good=be->sync(fail);
