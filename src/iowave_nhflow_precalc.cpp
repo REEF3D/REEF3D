@@ -49,7 +49,8 @@ void iowave::wavegen_precalc_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     if(p->B89==0)
     {
-        if(p->B98==2 && !si_stage)
+        // the NHFLOW device (A 500) computes the targets itself (nhflow_device_waves)
+        if(p->B98==2 && !si_stage && !nhf_dev_targets)
         nhflow_precalc_relax(p,d,pgc);
                 
         if(p->B98==3 || p->B98==4)

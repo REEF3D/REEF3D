@@ -54,6 +54,7 @@ Architect: Hans Bihs
 
 #include <dlfcn.h>
 #include <unistd.h>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -70,6 +71,7 @@ inline float rmg_hf(rmg_h x){return float(x);}
 inline rmg_h rmg_toh(float x){return rmg_h(x);}
 inline void rmg_barrier(){threadgroup_barrier(mem_flags::mem_device);}
 inline float rmg_fma(float a, float b, float c){return fma(a,b,c);}
+inline float rmg_sqrt(float x){return sqrt(x);}
 
 )MSL";
 
@@ -153,8 +155,10 @@ kernel void k_smooth(constant rmg_lp &P [[buffer(0)]], constant int2 &cz [[buffe
                      const device float *cw [[buffer(6)]], const device float *ce [[buffer(7)]],
                      const device float *cb [[buffer(8)]], const device float *ctc [[buffer(9)]],
                      const device float *cti [[buffer(10)]], const device unsigned char *act [[buffer(11)]],
+                     constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                      uint2 g [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_smooth(P,cz.x,int(g.x),int(g.y),cz.y,f,u,cn,cs,cw,ce,cb,ctc,cti,act);
 }
 
@@ -164,14 +168,18 @@ kernel void k_smooth_h(constant rmg_lp &P [[buffer(0)]], constant int2 &cz [[buf
                        const device half *aw [[buffer(6)]], const device half *ae [[buffer(7)]],
                        const device half *ab [[buffer(8)]], const device half *hc [[buffer(9)]],
                        const device float *cti [[buffer(10)]], const device unsigned char *act [[buffer(11)]],
+                       constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                        uint2 g [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_smooth_h(P,cz.x,int(g.x),int(g.y),cz.y,f,u,an,as,aw,ae,ab,hc,cti,act);
 }
 
 kernel void k_tail(constant rmg_tail &X [[buffer(0)]], device char *B [[buffer(1)]],
+                   constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                    uint tid [[thread_position_in_threadgroup]], uint tg [[threads_per_threadgroup]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_tail_run(X,B,tid,tg);
 }
 
@@ -182,16 +190,20 @@ kernel void k_restrict(constant rmg_tp &T [[buffer(0)]], constant rmg_lp &F [[bu
                        const device float *ce [[buffer(8)]], const device float *ct [[buffer(9)]],
                        const device float *cb [[buffer(10)]],
                        device float *cf [[buffer(11)]], device float *cu [[buffer(12)]],
+                       constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                        uint3 g [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_restrict_residual(T,F,int(g.x),int(g.y),int(g.z),f,u,cp,cn,cs,cw,ce,ct,cb,cf,cu);
 }
 
 kernel void k_prolong(constant rmg_tp &T [[buffer(0)]],
                       const device float *cu [[buffer(2)]], device float *fu [[buffer(3)]],
                       const device unsigned char *act [[buffer(4)]],
+                      constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                       uint3 g [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_prolong(T,int(g.x),int(g.y),int(g.z),cu,fu,act);
 }
 
@@ -236,13 +248,18 @@ kernel void k_factor_h(constant rmg_lp &P [[buffer(0)]],
 }
 
 kernel void k_wrap(constant rmg_lp &P [[buffer(0)]], device float *u [[buffer(2)]],
+                   constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                    uint t [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_wrap(P,t,u);
 }
 
-kernel void k_zero(device float *a [[buffer(2)]], uint t [[thread_position_in_grid]])
+kernel void k_zero(device float *a [[buffer(2)]],
+                   constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
+                   uint t [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_zero(t,a);
 }
 
@@ -253,8 +270,10 @@ kernel void k_apply(constant rmg_lp &P [[buffer(0)]], constant int &mode [[buffe
                     const device float *cs [[buffer(7)]], const device float *cw [[buffer(8)]],
                     const device float *ce [[buffer(9)]], const device float *ct [[buffer(10)]],
                     const device float *cb [[buffer(11)]],
+                    constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                     uint3 g [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_apply(P,int(g.x),int(g.y),int(g.z),mode,f,u,y,cp,cn,cs,cw,ce,ct,cb);
 }
 
@@ -268,8 +287,10 @@ kernel void k_smooth_mf(constant rmg_lp &P [[buffer(0)]], constant int2 &cz [[bu
                         const device float *cw [[buffer(14)]], const device float *ce [[buffer(15)]],
                         const device float *cb [[buffer(16)]], const device float *ctc [[buffer(17)]],
                         const device float *mc [[buffer(18)]], const device float *ml [[buffer(19)]],
+                        constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                         uint2 g [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_smooth_mf(P,cz.x,int(g.x),int(g.y),cz.y,f,u,an,as,aw,ae,ab,hc,cti,act,cn,cs,cw,ce,cb,ctc,mc,ml);
 }
 
@@ -281,8 +302,10 @@ kernel void k_restrict_mfc(constant rmg_tp &T [[buffer(0)]], constant rmg_lp &F 
                            const device float *cb [[buffer(10)]],
                            device float *cf [[buffer(11)]], device float *cu [[buffer(12)]],
                            const device float *mc [[buffer(13)]], const device float *ml [[buffer(14)]],
+                           constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                            uint2 g [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_restrict_residual_mfc(T,F,int(g.x),int(g.y),f,u,cp,cn,cs,cw,ce,ct,cb,cf,cu,mc,ml);
 }
 
@@ -294,8 +317,10 @@ kernel void k_restrict_mf(constant rmg_tp &T [[buffer(0)]], constant rmg_lp &F [
                           const device float *cb [[buffer(10)]],
                           device float *cf [[buffer(11)]], device float *cu [[buffer(12)]],
                           const device float *mc [[buffer(13)]], const device float *ml [[buffer(14)]],
+                          constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                           uint3 g [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_restrict_residual_mf(T,F,int(g.x),int(g.y),int(g.z),f,u,cp,cn,cs,cw,ce,ct,cb,cf,cu,mc,ml);
 }
 
@@ -307,23 +332,29 @@ kernel void k_apply_mf(constant rmg_lp &P [[buffer(0)]], constant int &mode [[bu
                        const device float *ce [[buffer(9)]], const device float *ct [[buffer(10)]],
                        const device float *cb [[buffer(11)]],
                        const device float *mc [[buffer(12)]], const device float *ml [[buffer(13)]],
+                       constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                        uint3 g [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_apply_mf(P,int(g.x),int(g.y),int(g.z),mode,f,u,y,cp,cn,cs,cw,ce,ct,cb,mc,ml);
 }
 
 kernel void k_axpy3(constant rmg_vp &V [[buffer(0)]], device float *w [[buffer(2)]],
                     const device float *a [[buffer(3)]], const device float *b [[buffer(4)]],
+                    constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                     uint t [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_axpy3(V,t,w,a,b);
 }
 
 kernel void k_axpy3_dot(constant rmg_vp &V [[buffer(0)]], device float *w [[buffer(2)]],
                         const device float *a [[buffer(3)]], const device float *b [[buffer(4)]],
                         const device float *h [[buffer(5)]], device float *part [[buffer(6)]],
+                        constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                         uint t [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_axpy3_dot(V,t,w,a,b,h,part);
 }
 
@@ -331,9 +362,43 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
                    const device float *a [[buffer(2)]], const device float *b [[buffer(3)]],
                    const device float *c [[buffer(4)]], const device float *d [[buffer(5)]],
                    device float *part [[buffer(6)]],
+                   constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                    uint t [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_dot2(V,t,a,b,c,d,part);
+}
+
+kernel void k_ksum(constant rmg_kp &K [[buffer(0)]], device float *part [[buffer(2)]],
+                   uint t [[thread_position_in_grid]])
+{
+    rmg_ksum(K,t,part,part+2*K.g);
+}
+
+kernel void k_kstep(constant rmg_kp &K [[buffer(0)]], device float *part [[buffer(2)]],
+                    uint t [[thread_position_in_grid]])
+{
+    if(t==0)
+    rmg_kstep(K,part+2*K.g);
+}
+
+kernel void k_axpy3k(constant rmg_vp &V [[buffer(0)]], device float *w [[buffer(2)]],
+                     const device float *a [[buffer(3)]], const device float *b [[buffer(4)]],
+                     constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
+                     uint t [[thread_position_in_grid]])
+{
+    if(gate>=0 && ks[gate]==0.0f) return;
+    rmg_axpy3k(V,t,w,a,b,ks);
+}
+
+kernel void k_axpy3k_dot(constant rmg_vp &V [[buffer(0)]], device float *w [[buffer(2)]],
+                         const device float *a [[buffer(3)]], const device float *b [[buffer(4)]],
+                         const device float *h [[buffer(5)]], device float *part [[buffer(6)]],
+                         constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
+                         uint t [[thread_position_in_grid]])
+{
+    if(gate>=0 && ks[gate]==0.0f) return;
+    rmg_axpy3k_dot(V,t,w,a,b,h,part,ks);
 }
 
 )MSL";
@@ -341,12 +406,14 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
     enum {PS_SMOOTH=0, PS_SMOOTH_H, PS_TAIL, PS_RESTRICT, PS_PROLONG, PS_COARSEN, PS_FACTOR, PS_FACTOR_H,
           PS_WRAP, PS_ZERO, PS_APPLY, PS_AXPY3, PS_DOT2, PS_AXPY3_DOT,
           PS_SMOOTH_MF, PS_RESTRICT_MF, PS_APPLY_MF, PS_RESTRICT_MFC,
+          PS_KSUM, PS_KSTEP, PS_AXPY3K, PS_AXPY3K_DOT,
           PS_N1,                                        // the kernels of the first library
           PS_DF_RESID=PS_N1, PS_DF_APPLY, PS_DF_SUPD, PS_DF_XR, PS_DF_P, PS_N};
     const char *ps_names[PS_N]={"k_smooth","k_smooth_h","k_tail","k_restrict","k_prolong",
                                 "k_coarsen","k_factor","k_factor_h","k_wrap","k_zero",
                                 "k_apply","k_axpy3","k_dot2","k_axpy3_dot",
                                 "k_smooth_mf","k_restrict_mf","k_apply_mf","k_restrict_mfc",
+                                "k_ksum","k_kstep","k_axpy3k","k_axpy3k_dot",
                                 "k_df_resid","k_df_apply","k_df_supd","k_df_xr","k_df_p"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
@@ -357,6 +424,7 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
     struct ns_range {nsuint loc, len;};// NSRange
 
     const nsuint MTL_STORAGE_SHARED=0;     // MTLResourceStorageModeShared
+    const long   MTL_CB_STATUS_COMPLETED=4; // MTLCommandBufferStatusCompleted
     const long   MTL_CB_STATUS_ERROR=5;    // MTLCommandBufferStatusError
 
     struct objc_rt
@@ -910,6 +978,50 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
             dispatch1(e,PS_AXPY3_DOT,V.g);
         }
 
+        void k_ksum() override
+        {
+            rmg_kern::rmg_kp K;
+            K.op=0; K.first=0; K.g=RMG_DOTG; K.pad=0; K.tol=K.maxit=K.pad2=K.pad3=0.0f;
+            obj e=begin(PS_KSUM,0);
+            bytes_at(e,&K,sizeof(K),0);
+            const int v[]={RMG_KD};
+            bind(e,0,v,1,2);
+            dispatch1(e,PS_KSUM,256);
+        }
+
+        void k_kstep(int op,int first,float tol,float maxit) override
+        {
+            rmg_kern::rmg_kp K;
+            K.op=op; K.first=first; K.g=RMG_DOTG; K.pad=0; K.tol=tol; K.maxit=maxit; K.pad2=K.pad3=0.0f;
+            obj e=begin(PS_KSTEP,0);
+            bytes_at(e,&K,sizeof(K),0);
+            const int v[]={RMG_KD};
+            bind(e,0,v,1,2);
+            dispatch1(e,PS_KSTEP,1);
+        }
+
+        void k_axpy3k(int l,int w,int a,int b,int ks) override
+        {
+            rmg_kern::rmg_vp V;
+            V.c0=V.c1=V.c2=0.0f; V.n=(int)(lay[l].sk*desc[l].nz); V.g=RMG_DOTG; V.ks=ks;
+            obj e=begin(PS_AXPY3K,l);
+            bytes_at(e,&V,sizeof(V),0);
+            const int v[]={w,a,b};
+            bind(e,l,v,3,2);
+            dispatch1(e,PS_AXPY3K,V.n);
+        }
+
+        void k_axpy3k_dot(int l,int w,int a,int b,int h,int ks) override
+        {
+            rmg_kern::rmg_vp V;
+            V.c0=V.c1=V.c2=0.0f; V.n=(int)(lay[l].sk*desc[l].nz); V.g=RMG_DOTG; V.ks=ks;
+            obj e=begin(PS_AXPY3K_DOT,l);
+            bytes_at(e,&V,sizeof(V),0);
+            const int v[]={w,a,b,h,RMG_KD};
+            bind(e,l,v,5,2);
+            dispatch1(e,PS_AXPY3K_DOT,V.g);
+        }
+
         void k_zero(int l,int v) override
         {
             obj e=begin(PS_ZERO,l);
@@ -1024,6 +1136,14 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
                 enc=retain(msg<obj>(cb,RMG_SEL("computeCommandEncoder")));
             }
             msg<void>(enc,RMG_SEL("setComputePipelineState:"),ctx.ps[k]);
+
+            //  the gate of krylov_gpu (buffer 29) and its scalars (30): every kernel of the first library that
+            //  takes them does nothing where the scalar kgate is 0
+            const int gate=kgate;
+            bytes_at(enc,&gate,sizeof(gate),29);
+            const nsuint ko=(desc[0].kry && !lay.empty())?
+                            (nsuint)(lbase[0]+lay[0].off[RMG_KD]+2L*RMG_DOTG*4) : (nsuint)lbase[0];
+            msg<void>(enc,RMG_SEL("setBuffer:offset:atIndex:"),buf[0],ko,(nsuint)30);
             return enc;
         }
 
@@ -1073,6 +1193,16 @@ kernel void k_dot2(constant rmg_vp &V [[buffer(0)]],
             pool p;
             msg<void>(enc,RMG_SEL("endEncoding"));
             msg<void>(cb,RMG_SEL("commit"));
+            //  poll the status for up to 0.2 s before sleeping in waitUntilCompleted: a host that sleeps wakes late,
+            //  and the Krylov solve on the device waits at every dot product (REEFMG_DEVICE_SPIN=0: sleep at once)
+            static const bool spin=!(getenv("REEFMG_DEVICE_SPIN") && getenv("REEFMG_DEVICE_SPIN")[0]=='0');
+            if(spin && !profile)
+            {
+                const auto t0=std::chrono::steady_clock::now();
+                while(msg<long>(cb,RMG_SEL("status"))<MTL_CB_STATUS_COMPLETED)
+                if(std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count()>0.2)
+                break;
+            }
             msg<void>(cb,RMG_SEL("waitUntilCompleted"));
             const double t=msg<double>(cb,RMG_SEL("GPUEndTime"))-msg<double>(cb,RMG_SEL("GPUStartTime"));
             gpu+=t;

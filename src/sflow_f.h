@@ -107,6 +107,7 @@ private:
     void device_end(lexer*);
     sflow_device *pdev = nullptr;
     int device_pulled = -1;     // the step the fields of fdm2D are from
+    std::vector<double> device_ckpt;   // the state of the device from the checkpoint of a restart (I 45), for device_ini
 
     void log_ini(lexer*);
     void mainlog(lexer*);

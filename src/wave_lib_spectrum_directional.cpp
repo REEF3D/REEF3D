@@ -225,17 +225,14 @@ void wave_lib_spectrum::directional_spreading(lexer* p) // modified
             // Yu's Single Summation Method frequency vector
             if (p->B136==3)
             {
-                if(p->B138>0)
-                srand(p->B138_1);
-
-                if(p->B138==0)
-                srand((unsigned)time(0));
+                // std::mt19937: the same frequencies on every platform (wave_lib_spectrum::phases_irregular)
+                std::mt19937 gen(p->B138>0 ? unsigned(p->B138_1) : unsigned(time(0)));
                 
                 for(n = 0; n < p->wN; ++n)
                 {
                     for(q = 0; q < p->B133; ++q)
                     {
-                        wi[count] = Si_temp[n]+(double (q)+((float) rand()) / (float) RAND_MAX)*dw[n]/double (p->B133);
+                        wi[count] = Si_temp[n]+(double (q)+double(gen())/4294967295.0)*dw[n]/double (p->B133);
                         ++count;
                     }
                 }
@@ -413,7 +410,17 @@ void wave_lib_spectrum::directional_spreading(lexer* p) // modified
             for(n = 0; n < N; ++n)
             {
                 if(n % Nd==0)
-                std::shuffle(lvl.begin(),lvl.end(),gen);
+                {
+                    // Fisher-Yates with the draws written out: std::shuffle is not the same in libstdc++ and libc++, so
+                    // the order would differ between Linux and macOS; j uniform in [0, i] by rejection (2^64 mod (i+1))
+                    for(int i=Nd-1; i>0; --i)
+                    {
+                        const unsigned long long m = (unsigned long long)(i+1), t = (0ULL - m) % m;
+                        unsigned long long r;
+                        do r = gen(); while(r < t);
+                        std::swap(lvl[i],lvl[int(r % m)]);
+                    }
+                }
 
                 if(perfreq)
                 build(wi[n]);

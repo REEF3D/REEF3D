@@ -43,6 +43,9 @@ public:
 
     void parameters(lexer*,ghostcell*) override final;
     void wave_prestep(lexer*,ghostcell*) override final;
+
+    // no wave: no harmonics (the NHFLOW device, nhflow_device_waves.h)
+    bool wave_harmonics(wave_harm &h) const override final {h = wave_harm(); return true;}
     
 private:
     double singamma,cosgamma;

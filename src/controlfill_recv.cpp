@@ -1710,6 +1710,8 @@ void control::ctrlrecv()
     ii++;
     F67 = ictrl[ii];
     ii++;
+    F69 = ictrl[ii];
+    ii++;
     F42 = dctrl[dd];
     dd++;
     F43 = dctrl[dd];

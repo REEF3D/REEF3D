@@ -23,13 +23,18 @@ Architect: Hans Bihs
 #ifndef NHFLOW_DEVICE_H_
 #define NHFLOW_DEVICE_H_
 
+#include"nhflow_device_waves.h"
 #include <string>
+#include <cstdlib>
 #include <vector>
 
 class lexer;
 class fdm_nhf;
 class ghostcell;
 class ioflow;
+class solver;
+class reefmg_device;
+class nhflow_turbulence;
 struct nhf_host_par;
 
 //  NHFLOW on a device (A 500): the explicit hydrostatic step (A 510 2/3,
@@ -48,6 +53,13 @@ struct nhf_host_par;
 //             precision; for testing the device path on any machine
 //    A 500 3  reference in double - the CPU step to round-off; tells a
 //             difference of the scheme from one of the precision
+//
+//  The relaxation zones (B 98 2, B 99 1/2; ioflow::nhflow_device_zones): the
+//  device evaluates the wave of the generation zone itself at the start of
+//  a step (nhk_wtarget, the targets of iowave::nhflow_precalc_relax), the
+//  level is relaxed in nhk_level (WL_relax), the velocities and momenta in
+//  nhk_wrelax (U_relax, V_relax, W_relax); the host only hands over the
+//  phase and the ramp of the step.
 //
 //  The ghost cells: the device does not know the boundary conditions.  At
 //  the start it calls the ghost cell routines of the CPU (ghostcell::start4V,
@@ -72,9 +84,43 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_E0, NA_E1, NA_E2,            // eta of the three states
                 NA_WL, NA_DET, NA_DEP,          // water depth of the current state, deta/dt of the stage, still water depth
                 NA_DFX, NA_DFY,                 // still water depth of the faces (reconstruct_2D_WL)
+                NA_DFXD, NA_DFYD,               // ... in the step: the depth of the wet side at a dry column (wetdry_fluxes)
                 NA_ETS, NA_ETN, NA_ETE, NA_ETW, NA_DS, NA_DN, NA_DE, NA_DW,
                 NA_CX, NA_CY,                   // WENO coefficients of the faces, 36 numbers per index
                 NA_DXN, NA_DXP, NA_DYN, NA_DYP, NA_DZN, NA_DZP,
+                NA_WVC,                         // the relaxation zones: the constants of the wave (nhk_wtarget) ...
+                NA_ZRG, NA_ZRB, NA_ZPH, NA_ZET, // ... per zone column: relax4_wg, relax4_nb, k x, eta of the wave ...
+                NA_TU, NA_TV, NA_TW,            // ... per cell of a zone column: u, v, w of the wave
+                NA_ICP, NA_ICS, NA_ISS, NA_ITM, // ... an irregular wave: its components, the spatial phases, the times
+                NA_BED, NA_ZP,                  // the bed, ZP (the sigma levels of the cells)
+                NA_KS,                          // the roughness of the bed (A 519, nhflow_bcmom)
+                NA_VISC, NA_EV,                 // the implicit diffusion (A 512 2): the viscosities of the cells ...
+                NA_FU, NA_FV, NA_FW,            // ... F, G, H of the stage ...
+                NA_XU, NA_XV, NA_XW,            // ... the solutions of the three systems
+                NA_SIG, NA_SGX, NA_SGY, NA_SGXX,// the projection (A 520 2): sig, the metrics sigx, sigy, sigxx (F) ...
+                NA_SGZ, NA_BX, NA_BY, NA_BXX, NA_BYY,   // ... sigz, the slopes and curvatures of the depth (slices) ...
+                NA_EF, NA_EFB, NA_FK,           // ... the filtered level, its buffer, the coefficients of the filter ...
+                NA_P, NA_PC, NA_RHS,            // ... the pressure, its correction, the right-hand side (F) ...
+                NA_MP, NA_MN, NA_MS, NA_MW, NA_ME, NA_MT, NA_MB,   // ... the matrix (F)
+                NA_KIN, NA_EPS, NA_KN, NA_EN,   // the turbulence model (A 560 1, 21, 2, 22): k, epsilon / omega, of the
+                                                // time level ...
+                NA_EV0, NA_EVH,                 // ... the eddy viscosity without the stabilisation, the horizontal one
+                                                // (A 561) ...
+                NA_PK, NA_PK0, NA_PKB,          // ... the production of k with EV, EV0, the buoyancy (A 566) ...
+                NA_TQ,                          // ... the six extra stresses of QCR / EARSM (A 563, A 559), N each ...
+                NA_WDH, NA_WDS,                 // ... the side wall distances of the SST F2 (A 564 2) and of A 567 5 ...
+                NA_SOL,                         // ... SOLID (the distance to solids, sst_walldist) ...
+                NA_TWD, NA_TWK, NA_TWU,         // ... of the wall-function cells: the wall distance, its roughness, the
+                                                // tangential velocity ...
+                NA_TX, NA_TX0,                  // ... the solution of a system, the field the solve starts from ...
+                NA_TRX,                         // ... the factor of the relaxation zones of the cells ...
+                NA_TC,                          // ... the constants (nhf_tci) ...
+                NA_ZN,                          // ... ZN, the level of the state at the start of the step (the d->WL
+                NA_WLN,                         //     of the CPU in the stages before the last)
+                NA_ZBE, NA_ZBU,                 // the background of the zone columns (B 523): its levels, velocities
+                NA_EBG, NA_EBF, NA_EDQ,         // the open edges (B 520 3-6): the background at the faces, its profile,
+                                                // r(t) Q of a side ...
+                NA_EDH,                         // ... the ghost level of the step (iowave::edge_h)
                 NA_RED,                         // results of nhk_reduce
                 NA_GC,                          // constants of the ghost cell lists
                 NA_GT,                          // values of a list where a source is also a target
@@ -82,17 +128,43 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
 
 //  arrays of bytes
 enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
-               NB_WET, NB_DEEP, NB_FS1, NB_FS2, NB_FS4, NB_DRY, NB_N};
+               NB_DZ0,                          // the cells whose vertical slope the CPU sets to 0 (reconstruct_3D_z)
+               NB_IO,                           // the projection: IO of the cells (0 wall, 1 inflow, 2 outflow edge)
+               NB_SXOK,                         // ... the nodes where sigxx is formed (SOLID above and below, F)
+               NB_RMG,                          // ... level 0 of the REEFMG device hierarchy of the solve (A 500 1/2)
+               NB_WET, NB_DEEP, NB_FS1, NB_FS2, NB_FS4,
+               NB_FSN,                          // flagslice4 < 0 (nhflow_drywall::cliff)
+               NB_WTMP,                         // the new flags of nhflow_fsf_f::wetdry
+               NB_DRY,
+               NB_ZFL,                          // the flags of the zone columns (nhflow_device_waves::flag)
+               NB_WALL,                         // the wall faces of the cells (A 519 2, nhflow_wall_faces)
+               NB_WALLF,                        // the turbulence model: the wall-function cells ...
+               NB_WETN,                         // ... WETN of the columns (0, 1; 2 for -1) ...
+               NB_TFLAG,                        // ... a column was wetted (nhk_tpk, nhk_twet) ...
+               NB_TSOL,                         // ... the horizontal faces of a cell at solids (nhflow_turb_solid)
+               NB_N};
 
 //  arrays of integers
-enum nhf_int {NI_TOPK=0, NI_BEDK, NI_GL, NI_GW, NI_N};
+enum nhf_int {NI_TOPK=0, NI_BEDK, NI_GL, NI_GW,
+              NI_ZCI, NI_ZCJ,                   // i, j of the zone columns
+              NI_ZIX,                           // per column of the grid: its zone column, -1 none
+              NI_EDG,                           // the open edges: the edge cells (i, j, side) ...
+              NI_EDM,                           // ... per side the method, B 525 Q given, B 513 profile ...
+              NI_OFL,                           // ... the open faces of the fluxes (nhk_oflux, 5 numbers each)
+              NI_N};
 
 //  the ghost cell lists: the routine of the CPU and its gcval
 enum nhf_ghost {NG_U=0, NG_V, NG_W, NG_UH, NG_VH, NG_WH,
                 NG_FXE, NG_FXU, NG_FXV, NG_FXW,
                 NG_FYE, NG_FYU, NG_FYV, NG_FYW,
                 NG_FZU, NG_FZV, NG_FZW,
-                NG_ETA, NG_DET, NG_OMF, NG_N};
+                NG_ETA, NG_DET, NG_OMF,
+                NG_P,                           // the pressure and its correction (start7P 540)
+                NG_WET,                         // the wet and deep flags (gcsl_start4Vint 50, a byte slice)
+                NG_KIN,                         // k (start20V 20)
+                NG_EPS,                         // epsilon / omega (start30V 30)
+                NG_EVT,                         // the eddy viscosities and the extra stresses (start24V 24)
+                NG_N};
 
 class nhflow_device_backend
 {
@@ -118,6 +190,10 @@ public:
 
     //  seconds the device was busy; 0 where not measured
     virtual double busy() const {return 0.0;}
+
+    //  Metal with REEF3D_NHFLOW_DEVICE_PROFILE=1: every launch committed and timed on its own (slow, for analysis
+    //  only); the GPU time per kernel, per step of steps steps
+    virtual std::string profile_report(double steps) const {return "";}
 };
 
 #if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
@@ -134,7 +210,12 @@ public:
     static std::string unsupported(lexer*,fdm_nhf*,ioflow*);
 
     //  the backend of A 500, the arrays, the static fields and the ghost cell lists; err if not available
-    nhflow_device(lexer*,fdm_nhf*,ghostcell*,std::string &err);
+    nhflow_device(lexer*,fdm_nhf*,ghostcell*,ioflow*,std::string &err,nhflow_turbulence *pturb=nullptr);
+
+    //  the projection (A 520 2): the solver of the CPU and its ghost cells, for the solve on the host (set before
+    //  every step)
+    void set_solver(ghostcell *g, solver *s) {hpgc=g; hsolv=s;}
+    void set_dsolver(solver *s) {dsolv=s;}   // the implicit momentum diffusion on the host (A 500 3)
     ~nhflow_device();
 
     bool ok() const {return be!=nullptr;}
@@ -159,18 +240,49 @@ public:
     void check(lexer*,fdm_nhf*,double *UH1,double *VH1,double *WH1,double *WL1,std::vector<std::pair<std::string,double>>&);
 
     double busy_time() const;
+    //  REEF3D_NHFLOW_DEVICE_PROFILE=1 (Metal): the GPU time per kernel; with REEFMG_DEVICE_PROFILE=1 that of the solve
+    std::string profile_report(double steps) const;
     double wait_time() const {return twait;}
     long launches() const {return nlaunch;}
     long syncs() const {return nsync;}
     long memory_bytes() const {return bytes;}
     int ghost_entries() const;
+    //  ... of them the ones the step runs (the layers above and below the columns no kernel reads left out)
+    long ghost_entries_step() const;
+    long zone_columns() const {return nz;}
     const std::string& failure() const {return fail;}
     double dxmin() const {return dxm;}
+    //  the turbulence model of the device: 0 none, 1 k-epsilon, 2 k-omega
+    int turbulence_model() const {return tm;}
 
 private:
     void stage(lexer*,int s);
-    void ghost(int g,int a);
+    void wave_targets(lexer*);
+    void ghost(int g,int a,bool rest=false,long off=0);   // off: a sub-array of a (the extra stresses)
+    //  a byte slice (NB_WET, NB_DEEP) with the list NG_WET
+    void ghostb(int b);
+    //  nhflow_fsf_f::wetdry after the level of a stage (A 540 1): Eo the level of the output, UHi .. the momenta of the
+    //  input
+    void wetdry(int Eo, int UHi, int VHi, int WHi);
     void wallp(int f,int e,int dd,int first,int n);
+
+    //  the tides and currents (B 510-514, B 520-525, B 530; nhflow_device_kernels_edge.h): every step the background of
+    //  the zones and the edges (and with B 530 the wave), the ghost cells of the open edges at the start of the step,
+    //  the ghost level of the open edges in a stage, the fluxes of their boundary faces (part 0, 1)
+    nhflow_device_waves wv;
+    long ne=0;                    // the edge cells
+    bool zbg=false;               // a zone column with a background
+    std::vector<int> ofl;         // the open faces: face, ghost cell of the state, its column, the column of the depth, x 0 y 1
+    std::vector<char> ofmark;     // ... per face of the probes: 1 an open x-face, 2 an open y-face
+    void background(lexer*);
+    void wave_consts(const nhflow_device_waves &zw);
+    void edges(lexer*);
+    void edgewl(int Eo);
+    void oflux(int part,int Eo);
+public:
+    //  the edge mass balance (B 529): the continuity fluxes and the level of the device to fdm_nhf
+    void balance(lexer*,fdm_nhf*);
+private:
     void run(int kernel,nhf_host_par &H);
     void cells(nhf_host_par &H,int i0,int i1,int j0,int j1,int k0,int k1);
     void columns(nhf_host_par &H);
@@ -180,6 +292,63 @@ private:
     template<class R> void get_all(lexer*,fdm_nhf*,bool all);
     bool probe(lexer*,ghostcell*,int g,std::string &err);
     fdm_nhf *pd=nullptr;          // (the probes: the state of the pressure of the walls)
+    ioflow *pflow=nullptr;        // the relaxation zones: the phase and the ramp of a step
+    bool nh=false;                // the projection (A 520 2)
+    bool dif=false;               // the implicit momentum diffusion (A 512 2, nhflow_idiff)
+    bool dfuse=false;             // ... its rows straight into level 0 of the REEFMG hierarchy (else the solve on the host)
+    solver *dsolv=nullptr;        // ... the solver of the CPU (A 500 3, or no REEFMG device)
+    long dsolves=0, diters=0;     // ... the device solves and their iterations
+    int dsweeps=2;                // ... the preconditioner: zebra sweeps of vertical lines on the fine level (REEF3D_NHFLOW_DEVICE_DSWEEPS)
+    int dbatch=1, pbatch=2;       // the iterations krylov_gpu queues at first, for the diffusion and the projection
+    double dworst=0.0;
+    void diffuse(lexer*,const nhf_host_par &H,int UHi,int VHi,int WHi,int UHo,int VHo,int WHo);
+
+    //  the turbulence model (A 560 1, 21, 2, 22; nhflow_device_kernels_turb.h): the step at the start of the time step
+    //  (nhflow_k*_IM1::start), the solve of the k (c 0) or epsilon / omega (c 1) system, the arrays of the model on the
+    //  host (nhflow_turbulence::device_arrays)
+    int tm=0;
+    bool tqon=false;              // the extra stresses (QCR A 563, EARSM A 559)
+    void turbulence(lexer*);
+    void tsolve(lexer*,const nhf_host_par &H,int c);
+    double *tkin=nullptr, *teps=nullptr, *tkn=nullptr, *ten=nullptr, *ttq[6]={nullptr,nullptr,nullptr,nullptr,nullptr,nullptr};
+    int *twetn=nullptr;
+    long tsolves=0, titers=0;
+    double tworst=0.0;
+    int tbatch=1;
+    double ttol=1.0e-6;           // the relative residual of the solves of the turbulence model (REEF3D_NHFLOW_DEVICE_TTOL)
+    int sgh=1;                    // the half width of the filter of sigma_update (nhflow_filter)
+    ghostcell *hpgc=nullptr;      // the projection: the solve on the host (set_solver)
+    solver *hsolv=nullptr;
+    std::vector<double> hpc;      // ... its correction
+    std::vector<double> hrows;    // REEF3D_NHFLOW_DEVICE_CHECK: the rows of the last solve
+    bool chk_rows = getenv("REEF3D_NHFLOW_DEVICE_CHECK")!=nullptr;
+    void sigma(lexer*,int Ei);    // the sigma metrics of the stage input
+    void project(lexer*,int UHo,int VHo,int WHo,double alpha);
+    void host_solve(lexer*);
+    void device_solve(lexer*);
+
+    //  the solve on the device (A 500 1/2): a REEFMG device hierarchy (reefmg_device.h) whose level 0 lies in B at
+    //  rmgoff (page aligned), BiCGStab in single precision preconditioned by V-cycles, to the relative residual ptol
+    reefmg_device *rmg=nullptr;
+    int rmglev=0;
+    long rmgoff=0;
+    long rmgsk=0, rmgsi=0, rmghh=0;
+    long rmgaoff[64]={0};
+    double ptol=1.0e-4;
+    int pmaxit=50;
+    //  the Krylov solve with the scalars on the host and a wait at every dot product (reefmg_device::krylov), not
+    //  on the device (krylov_gpu)
+    bool khost = getenv("REEF3D_NHFLOW_DEVICE_HOSTKRYLOV")!=nullptr;
+    bool rmgfuse=false;     // nhk_pmat writes the rows into level 0 of the hierarchy (no nhk_rmgrows)
+    long psolves=0, piters=0;
+    double pworst=0.0;
+    std::string rmgmsg;
+public:
+    std::string solve_info() const;
+private:
+    long nz=0;                    // the zone columns (0: no relaxation zones)
+    std::vector<double> irrwe;    // an irregular wave of the zones: w, e of the components (the time of the targets)
+    int wsw=0;                    // the switches of the zones (nhf_par::wsw without the time window)
 
     nhflow_device_backend *be=nullptr;
     void *F=nullptr;
@@ -193,6 +362,10 @@ private:
     nhf_host_par *H0=nullptr;     // the grid part of the parameters
     std::vector<long> gn, gl, gc; // the ghost lists: entries, first entry in I, first constant in F (2 per entry)
     std::vector<int> gtwo;        // ... a list where a source is also a target: two passes
+    std::vector<long> gnt;        // ... the entries the step needs (the front of the list; the rest: layers above and
+                                  // below the columns no kernel reads, for pull)
+    //  all of every list in the step (the check mode, which compares ghost cells; REEF3D_NHFLOW_DEVICE_FULLGHOSTS=1)
+    bool gfull = getenv("REEF3D_NHFLOW_DEVICE_CHECK")!=nullptr || getenv("REEF3D_NHFLOW_DEVICE_FULLGHOSTS")!=nullptr;
     //  the walls of the x- and y-faces in the fluxes of U (start1V 10) and V (start2V 11): the hydrostatic pressure of a
     //  ghost cell, 0.5 g eta^2 + g eta d (ghostcell::start1V/2V), three numbers each: face, eta cell, depth face
     std::vector<int> gwx, gwy;

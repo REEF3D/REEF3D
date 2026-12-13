@@ -87,6 +87,87 @@ namespace
 }
 
 //  ---------------------------------------------------------- what is in
+//  the sides (1 x-, 2 x+, 4 y-, 8 y+) on which vel_bc gives the velocities of the ghost cells zero gradient: the inflow
+//  sides (boundary condition 1, 6) of the relaxation wave generation (B 98 2) that are no open edge; -1 a side that is
+//  that over part of its length only
+static int sfl_neumann_sides(lexer *p)
+{
+    if(p->B98!=2)
+    return 0;
+
+    int in[5]={0,0,0,0,0}, all[5]={0,0,0,0,0};
+
+    for(int n=0;n<p->gcbsl4_count;++n)
+    {
+        const int cs=p->gcbsl4[n][3], bc=p->gcbsl4[n][4];
+
+        if(cs<1 || cs>4)
+        continue;
+
+        const bool open=(cs==1 && p->open_xm==1) || (cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1);
+
+        ++all[cs];
+        if((bc==1 || bc==6) && !open)
+        ++in[cs];
+    }
+
+    const int bit[5]={0,1,8,4,2};
+    int m=0;
+
+    for(int cs=1;cs<=4;++cs)
+    if(in[cs]>0)
+    {
+        if(in[cs]!=all[cs])
+        return -1;
+        m|=bit[cs];
+    }
+
+    return m;
+}
+
+//  in- and outflow (B 60): the kind of each side (k[cs], cs 1 x-, 2 y+, 3 y-, 4 x+): 2 the inflow side (boundary
+//  condition 1, 6), 3 the outflow side (2, 7, 8), 0 neither; false if a side is that over part of its length only
+static bool sfl_io_sides(lexer *p,int k[5])
+{
+    int in[5]={0,0,0,0,0}, out[5]={0,0,0,0,0}, all[5]={0,0,0,0,0};
+
+    for(int c=0;c<5;++c)
+    k[c]=0;
+
+    if(p->B60<1)
+    return true;
+
+    const bool ysk=(p->j_dir==0);
+
+    for(int n=0;n<p->gcbsl4_count;++n)
+    {
+        const int cs=p->gcbsl4[n][3], bc=p->gcbsl4[n][4];
+
+        if(cs<1 || cs>4 || (ysk && (cs==2 || cs==3)))
+        continue;
+
+        ++all[cs];
+        if(bc==1 || bc==6)
+        ++in[cs];
+        if(bc==2 || bc==7 || bc==8)
+        ++out[cs];
+    }
+
+    for(int cs=1;cs<=4;++cs)
+    {
+        if(in[cs]>0 && in[cs]==all[cs])
+        k[cs]=2;
+        else
+        if(out[cs]>0 && out[cs]==all[cs])
+        k[cs]=3;
+        else
+        if(in[cs]>0 || out[cs]>0)
+        return false;
+    }
+
+    return true;
+}
+
 std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
 {
     if(p->mpi_size>1)
@@ -153,8 +234,31 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "a fixed time step (N 48 0)";
     if(p->G1>0 || p->geo_mb>0)
     return "mesh refinement and multi-block grids (G 1, G 50 1)";
+    //  curvilinear grids (G 50, sflow_curv): the explicit step (A 210 2/3) and the semi-implicit step (A 210 11/12/13),
+    //  both with the non-hydrostatic pressure (A 220 2/3)
     if(p->geo_curv==1)
-    return "curvilinear grids (G 50)";
+    {
+        if(sim && p->B98>0)
+        return "curvilinear grids (G 50) with the semi-implicit step and the relaxation wave generation (B 98)";
+        if(sim && p->A221==2)
+        return "curvilinear grids (G 50) with the semi-implicit step and A 221 2";
+        if(p->A212!=0)
+        return "curvilinear grids (G 50) with the horizontal diffusion (A 212 "+std::to_string(p->A212)+")";
+        if(p->X10>0)
+        return "curvilinear grids (G 50) with 6DOF bodies and ships (X 10)";
+        if(p->B99>0)
+        return "curvilinear grids (G 50) with a numerical beach (B 99)";
+
+        for(int i=0;i<p->knox;++i)
+        for(int j=0;j<p->knoy;++j)
+        if(p->flagslice4[(i-p->imin)*p->jmax + (j-p->jmin)]<0)
+        return "curvilinear grids (G 50) with solids inside the grid";
+
+        //  B 60: the inflow on the x- side, the outflow on the x+ side (vel_bc: ioside_in, ioside_out)
+        int k[5];
+        if(p->B60>0 && sfl_io_sides(p,k) && (k[2]!=0 || k[3]!=0 || k[4]==2 || k[1]==3))
+        return "curvilinear grids (G 50) with in- or outflow (B 60) other than the inflow at x- and the outflow at x+";
+    }
     if(p->j_dir!=1 || p->knox<4 || p->knoy<4)
     return "grids with fewer than 4 cells in x or y";
     if(p->X10>0 && p->X10!=3)
@@ -170,8 +274,19 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "the ship pressure with the level at the hull (X 410 1)";
     if(p->S10>0)
     return "sediment transport (S 10)";
+    //  in- and outflow (B 60): the discharge and the ghost cells of the inflow side from the host (ioflow_f), whole sides
     if(p->B60>0)
-    return "in- and outflow (B 60)";
+    {
+        int k[5];
+        if(p->B90>0)
+        return "in- and outflow (B 60) with waves (B 90)";
+        if(p->A220!=0 && !sim)
+        return "in- and outflow (B 60) with the explicit step and the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+")";
+        if(!sfl_io_sides(p,k))
+        return "in- and outflow (B 60) over part of a side";
+        if((k[1]!=0 && p->open_xm==1) || (k[4]!=0 && p->open_xp==1) || (k[3]!=0 && p->open_ym==1) || (k[2]!=0 && p->open_yp==1))
+        return "in- and outflow (B 60) on an open edge (B 520)";
+    }
 
     //  waves and tides (B 90): the open edges are in
     {
@@ -191,16 +306,19 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "wind and air pressure (W 200)";
     if(p->F74>0)
     return "the staged release (F 74)";
-    if(p->P48>0 || p->P48_dt>0.0 || p->I45==1)
-    return "checkpoints and restarts (P 48, I 45)";
     if(p->imin!=-3 || p->jmin!=-3 || p->imax!=p->knox+6 || p->jmax!=p->knoy+6)
     return "this layout of the slices";
+
+    if(sfl_neumann_sides(p)<0)
+    return "the relaxation wave generation (B 98 2) on a side that is an inflow side over part of its length";
 
     //  an open edge (iowave) is open along its whole length
     for(int n=0;n<p->gcbsl4_count;++n)
     {
         const int cs=p->gcbsl4[n][3], bc=p->gcbsl4[n][4];
-        const bool open=(cs==1 && p->open_xm==1) || (cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1);
+        //  open: an open edge of B 520 or a side of B 60 (sfl_io_sides)
+        const bool open=(cs==1 && p->open_xm==1) || (cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1)
+                     || (p->B60>=1 && (bc==1 || bc==6 || bc==2 || bc==7 || bc==8));
         //  an in- or outflow side that is not open (no B 98 3+, B 99 3+, B 60): a wall, as the CPU (vel_bc, bc_setup)
         const bool ioin=(bc==1 || bc==6) && p->B98<3 && p->B60<1;
         const bool ioout=(bc==2 || bc==7 || bc==8) && p->B99<3 && p->B60<1;
@@ -347,6 +465,44 @@ void sflow_device::set_beach(lexer *p,const std::vector<double> &w)
     set(SIA_NB,q,q<(long)w.size() ? w[q] : 1.0);
 }
 
+//  the relaxation wave generation (B 98 2): the cells of the generation zone (sflow_f::device_ini, iowave::device_gen).
+//  Without a numerical beach its weights are 1 (the relaxation of the semi-implicit step, sis_relax, then only clamps
+//  the level and clears duh, dvh for the face discharges, as the CPU's relax does every step)
+void sflow_device::set_gen(lexer *p,const std::vector<int> &ci,const std::vector<int> &cj,const std::vector<double> &w,int sw)
+{
+    const int n=std::min((int)ci.size(),ngen);
+
+    if(n<=0 || sw==0)
+    return;
+
+    gen=true;
+    P.ngen=n;
+    P.gsw=(sw & ((xnh || nh) ? 15 : 7)) | (P.gsw & 240);
+
+    for(int k=0;k<n;++k)
+    {
+        set(SIA_GEN,6L*k,(double)((long)(ci[k]+3)*nj + cj[k]+3));
+        set(SIA_GEN,6L*k+1,w[k]);
+        for(int m=2;m<6;++m)
+        set(SIA_GEN,6L*k+m,0.0);
+    }
+
+    if(!beach && si)
+    set_beach(p,std::vector<double>(N,1.0));
+}
+
+void sflow_device::gen_targets(const std::vector<double> &t,double ramp)
+{
+    if(!gen)
+    return;
+
+    P.gr=ramp;
+
+    for(int k=0;k<P.ngen;++k)
+    for(int m=0;m<4;++m)
+    set(SIA_GEN,6L*k+2+m,4L*k+m<(long)t.size() ? t[4L*k+m] : 0.0);
+}
+
 //  X 10 3: the level of the ship pressure of the step in a window of cells (sflow_f::device_ship)
 void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vector<double> &v)
 {
@@ -364,7 +520,7 @@ void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vect
 }
 
 //  ------------------------------------------------------------- set-up
-sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
+sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
 {
     if(p->A270==1)
     {
@@ -385,6 +541,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     return;
 
     bits=be->bits();
+    ngen=std::max(ng,0);
     nx=p->knox;
     ny=p->knoy;
     ni=nx+6;
@@ -427,6 +584,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
         if(a==SFA_RED) n=4L*nx*nb*w;
         if(a==SFA_EDX) n=10L*ny*w;
         if(a==SFA_EDY) n=10L*nx*w;
+        if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
         if(a>=SFA_WET0) n=N;
         o+=(n+255)/256*256;
     }
@@ -435,15 +593,26 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     //  the ghost cells of the solids inside the grid
     solid_list(p);
 
-    //  the explicit step: the cells of the outflow sides that take the level of F 50 2/3 (sflow_eta::depth_update)
+    //  the cells of the outflow sides that take the level of F 50 2/3 (sflow_eta::depth_update; the semi-implicit
+    //  step: for the wetting and drying sweep after the step only, each cell once, a corner of two outflow sides is in
+    //  the list of both: its level is restored after the sweep, the second entry would save the level of the outflow)
     std::vector<double> ol;
-    if(!si && (p->F50==2 || p->F50==3))
+    std::vector<char> olseen(si ? N : 0,0);
+    if(p->F50==2 || p->F50==3)
     for(int n=0;n<p->gcslout_count;++n)
     {
         const int i=p->gcslout[n][0], j=p->gcslout[n][1], cs=p->gcslout[n][3];
 
         if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
         continue;
+
+        if(si)
+        {
+            const long q=(long)(i+3)*nj + j+3;
+            if(!(i>=0 && i<nx && j>=0 && j<ny) || olseen[q])
+            continue;
+            olseen[q]=1;
+        }
 
         if(i>=0 && i<nx && j>=0 && j<ny)
         ol.push_back((double)((long)(i+3)*nj + j+3));
@@ -483,9 +652,11 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a==SFA_RED) n=4L*nx*nb*w;
             if(a==SFA_EDX) n=10L*ny*w;
             if(a==SFA_EDY) n=10L*nx*w;
+            if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
             if(a==SIA_NB) n=N*w;
+            if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
             if(a==SIA_SPS && P.xps!=0) n=N*w;
             //  A 212 2: the arrays of the diffusion of the semi-implicit step, its increments in fdx, fdy
             if(xdf)
@@ -506,6 +677,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
                 if(a==SIA_SC) n=32*w;
                 if(a==XNA_RD) n=(long)nx*nb*w;
                 if(a==XNA_ACT || a==XNA_XW || a==XNA_SW0 || a==XNA_SW1) n=N;
+                //  curvilinear grid: the Jacobian of the cell gradients (as the semi-implicit step), the vectors of kflux
+                if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
+                if(a==XNA_KV) n=(p->geo_curv==1 ? 4L*N : 1L)*w;
                 if(a>=NHA_N)
                 {
                     const int l=1 + (a-NHA_N)/6;
@@ -552,7 +726,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a==SFA_RED) n=4L*nx*nb*w;
             if(a==SFA_EDX) n=10L*ny*w;
             if(a==SFA_EDY) n=10L*nx*w;
+            if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a>=SFA_WET0 && a<SFA_N) n=N;
+            if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SIA_SEX) n=28L*ny*w;
             if(a==SIA_SEY) n=28L*nx*w;
             if(a==SIA_RED) n=8L*nx*nb*w;
@@ -561,7 +737,10 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
             if(a==SIA_SC) n=16*w;
             if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
             if(a==SIA_GT) n=3L*std::max(ngt,1)*w;
-            if(a==SIA_GX || a==SIA_OL || a==SIA_OLV) n=0;
+            if(a==SIA_GX) n=0;
+            if(a==SIA_OL) n=std::max(nout,1)*w;
+            if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
+            if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
             if(a==SIA_HOC || a==SIA_BCA || a==SIA_DWC) n=N;
             if(a>=SIA_DCE && a<=SIA_VHD) n=idiff ? N*w : 0;
             if(a>=SIA_N && a<NHA_N)
@@ -613,7 +792,22 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     P.rb=rb;
     P.cor=(b->met!=nullptr && b->met->coriolis) ? 1 : 0;
     P.oxm=p->open_xm; P.oxp=p->open_xp; P.oym=p->open_ym; P.oyp=p->open_yp;
+    //  in- and outflow (B 60): its sides are open edges of kind 2 (inflow) and 3 (outflow)
+    {
+        int k[5];
+        sfl_io_sides(p,k);
+        if(k[1]!=0) P.oxm=k[1];
+        if(k[4]!=0) P.oxp=k[4];
+        if(k[3]!=0) P.oym=k[3];
+        if(k[2]!=0) P.oyp=k[2];
+        P.io=(p->B60>=1) ? 1 : 0;
+        P.curv=(p->geo_curv==1) ? 1 : 0;
+        P.a232=p->A232;
+    }
     P.pass=0;
+    //  the inflow sides with the relaxation wave generation (B 98 2): velocities of zero gradient in their ghost cells
+    //  (sflow_momentum_func::vel_bc)
+    P.gsw=sfl_neumann_sides(p)<<4;
     anyopen=(P.oxm+P.oxp+P.oym+P.oyp)>0;
     P.g=fabs(p->W22);
     P.dt=0.0;
@@ -623,6 +817,19 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err)
     P.psi=1.0e-6;       // weno_nug_func
     P.wdc=p->A244;      // sflow_eta: wd_criterion, eps
     P.eps=1.0e-6;
+
+    //  curvilinear grid: the face vectors, face lengths and areas of the cells (sflow_curv), 7 numbers per cell
+    if(P.curv!=0)
+    for(long q=0;q<N;++q)
+    {
+        set(SFA_MET,7*q,p->SX1[q]);
+        set(SFA_MET,7*q+1,p->SY1[q]);
+        set(SFA_MET,7*q+2,p->LEN1[q]);
+        set(SFA_MET,7*q+3,p->SX2[q]);
+        set(SFA_MET,7*q+4,p->SY2[q]);
+        set(SFA_MET,7*q+5,p->LEN2[q]);
+        set(SFA_MET,7*q+6,p->AREA2D[q]);
+    }
 
     //  WENO coefficients of the faces (weno_nug_func; the order of sflow_weno5: left state, right state, each 9
     //  smoothness coefficients, 3 linear weights, 6 of the candidates), one array per coefficient; the walls and
@@ -735,6 +942,64 @@ void sflow_device::set(int a,long q,double v)
 }
 
 //  ------------------------------------------------------ host -> device
+//  ------------------------------------------------------------ checkpoints
+//  the state as doubles: a header (version, precision, cells, bytes of the arrays and of the parameters, wc, le, the
+//  first semi-implicit step), the parameters of the step (sfl_host_par), the arrays, the bytes packed eight to a
+//  double
+namespace
+{
+    void sfl_pack(std::vector<double> &v,const void *src,size_t n)
+    {
+        const size_t m=(n+7)/8, o=v.size();
+        v.resize(o+m,0.0);
+        std::memcpy(&v[o],src,n);
+    }
+}
+
+void sflow_device::save(std::vector<double> &v)
+{
+    const double t0=now();
+    be->sync(fail);
+    twait+=now()-t0;
+    ++nsync;
+
+    v.clear();
+    const double h[10]={1.0,double(bits),double(nx),double(ny),double(bytes),double(sizeof(sfl_host_par)),double(wc),double(le),
+                        sfirst ? 1.0 : 0.0,double(off.size())};
+    v.insert(v.end(),h,h+10);
+    sfl_pack(v,&P,sizeof(sfl_host_par));
+    sfl_pack(v,base,size_t(bytes));
+}
+
+bool sflow_device::restore(const std::vector<double> &v,std::string &msg)
+{
+    const size_t hp=(sizeof(sfl_host_par)+7)/8, hb=(size_t(bytes)+7)/8;
+
+    if(v.size()<10 || v[0]!=1.0)
+    {
+        msg="the state of the device in the checkpoint is of another version";
+        return false;
+    }
+    if(int(v[1])!=bits || int(v[2])!=nx || int(v[3])!=ny || long(v[4])!=bytes || size_t(v[5])!=sizeof(sfl_host_par)
+       || size_t(v[9])!=off.size() || v.size()!=10+hp+hb)
+    {
+        msg="the state of the device in the checkpoint is of another precision (A 270), grid or set of arrays";
+        return false;
+    }
+
+    const double t0=now();
+    be->sync(fail);
+    twait+=now()-t0;
+    ++nsync;
+
+    wc=int(v[6]);
+    le=int(v[7]);
+    sfirst=(v[8]!=0.0);
+    std::memcpy(&P,&v[10],sizeof(sfl_host_par));
+    std::memcpy(base,&v[10+hp],size_t(bytes));
+    return true;
+}
+
 void sflow_device::push(lexer *p,fdm2D *b)
 {
     std::string e;
@@ -882,17 +1147,22 @@ std::string sflow_device::profile(int steps) const
 void sflow_device::edges(int lv,int pass)
 {
     P.pass=pass;
-    const int ax[8]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDX};
-    launch(SFK_WALLX,ax,8);
-    const int ay[8]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDY};
-    launch(SFK_WALLY,ay,8);
+    const int ax[9]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET};
+    launch(SFK_WALLX,ax,9);
+    const int ay[9]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET};
+    launch(SFK_WALLY,ay,9);
     P.pass=0;
 }
 
 //  ------------------------------------------------------------ open edges
 bool sflow_device::edge_open(int side) const
 {
-    return (side==1 ? P.oxm : side==2 ? P.oxp : side==3 ? P.oym : P.oyp)!=0;
+    return edge_kind(side)!=0;
+}
+
+int sflow_device::edge_kind(int side) const
+{
+    return side==1 ? P.oxm : side==2 ? P.oxp : side==3 ? P.oym : P.oyp;
 }
 
 //  cell n along the edge
@@ -939,10 +1209,10 @@ void sflow_device::stage(int in,int out,double a)
     ex_pre(in);
 
     {
-        const int ax[14]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp()};
-        launch(SFK_XFACE,ax,14);
-        const int ay[14]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp()};
-        launch(SFK_YFACE,ay,14);
+        const int ax[16]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp(),SFA_V,SFA_MET};
+        launch(SFK_XFACE,ax,16);
+        const int ay[16]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp(),SFA_U,SFA_MET};
+        launch(SFK_YFACE,ay,16);
     }
 
     //  A 212 2 (sflow_idiff): the stage momenta with the implicit diffusion of the stage velocities, as increments of
@@ -958,14 +1228,23 @@ void sflow_device::stage(int in,int out,double a)
 
     if(P.a243>0)
     {
-        const int al[8]={E+in,L+in,SFA_DEP,SFA_FEX,SFA_FEY,SFA_RDX,SFA_RDY,SFA_KL};
-        launch(SFK_LIMIT,al,8);
+        const int al[9]={E+in,L+in,SFA_DEP,SFA_FEX,SFA_FEY,SFA_RDX,SFA_RDY,SFA_KL,SFA_MET};
+        launch(SFK_LIMIT,al,9);
     }
 
     {
-        const int ae[12]={E,L,E+in,L+in,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_KL,SFA_RDX,SFA_RDY};
-        launch(SFK_ETA,ae,12);
+        const int ae[13]={E,L,E+in,L+in,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_KL,SFA_RDX,SFA_RDY,SFA_MET};
+        launch(SFK_ETA,ae,13);
     }
+
+    //  B 60: the level of the wet cells of the outflow sides in every stage (ioflow_f::waterlevel2D in sflow_eta::update,
+    //  before the relaxation)
+    if(P.io!=0 && nout>0)
+    {const int ao[5]={SIA_OL,E+out,L+out,W,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
+
+    //  the relaxation wave generation (B 98 2): the level of the cells of the generation zone (sflow_eta::update: eta_relax)
+    if(gen && (P.gsw&1)!=0)
+    {const int a[3]={SIA_GEN,E+out,L+out}; launch(SFK_GENE,a,3,P.ngen,1);}
 
     //  the numerical beach: the level of the wet cells of the zones (sflow_eta::update: eta_relax)
     if(beach)
@@ -980,10 +1259,10 @@ void sflow_device::stage(int in,int out,double a)
         launch(SFK_WETDRY_A,aa,6);
         const int ab[7]={E+out,L+out,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
         launch(SFK_WETDRY_B,ab,7);
-        const int am[29]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
+        const int am[30]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
                           SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC,SFA_FL,SFA_DWX,SFA_DWY,
-                          (xnh || xdf) ? XNA_FDX : SFA_KL,(xnh || xdf) ? XNA_FDY : SFA_KL,shp()};
-        launch(SFK_MOM,am,29);
+                          (xnh || xdf) ? XNA_FDX : SFA_KL,(xnh || xdf) ? XNA_FDY : SFA_KL,shp(),SFA_MET};
+        launch(SFK_MOM,am,30);
     }
 
     //  the non-hydrostatic pressure: WH, the projection, the velocities, the beach, the ghost cells
@@ -995,6 +1274,10 @@ void sflow_device::stage(int in,int out,double a)
         //  stage_finish: um_relax, vm_relax, then velcalc)
         if(beach)
         {const int a[9]={SIA_NB,UH+out,VH+out,SFA_U,SFA_V,E+out,L+out,SFA_DEP,Wn}; launch(SFK_RLXM,a,9,ny,nx);}
+
+        //  the relaxation wave generation (B 98 2): the momenta and velocities of the wet cells of the generation zone
+        if(gen && (P.gsw&6)!=0)
+        {const int a[11]={SIA_GEN,UH+out,VH+out,UH+out,SFA_U,SFA_V,SFA_U,E+out,L+out,SFA_DEP,Wn}; launch(SFK_GENM,a,11,P.ngen,1);}
 
         solid_ghosts_e(out);
     }
@@ -1047,6 +1330,10 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
     //  last stage and holds no more than the film is dry again, the front can take one more cell
     {
         const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
+        //  B 60: the level of the outflow sides before the sweep, as sflow_eta::depth_update sets it (the sweep can dry
+        //  a cell whose level lies at its bed); without B 60 after it as before (the outflow cells stay wet there)
+        if(P.io!=0 && nout>0)
+        {const int ao[5]={SIA_OL,SFA_ETA0,SFA_EL0,W,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
         const int aa[6]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,SFA_FL};
         launch(SFK_WETDRY_A,aa,6);
         const int ab[7]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
@@ -1058,7 +1345,7 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
         ex_end();
 
         //  the level of the outflow sides (F 50 2/3, sflow_eta::depth_update)
-        if(nout>0)
+        if(P.io==0 && nout>0)
         {const int ao[5]={SIA_OL,SFA_ETA0,SFA_EL0,Wn,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
 
         edges(0,2);
@@ -1096,13 +1383,13 @@ void sflow_device::solid_ghosts_e(int lv)
 bool sflow_device::timestep(lexer *p,ghostcell *pgc)
 {
     {
-        const int a[9]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_RDX,SFA_RDY,SFA_RED};
-        launch(SFK_REDUCE,a,9);
+        const int a[10]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_RDX,SFA_RDY,SFA_RED,SFA_MET};
+        launch(SFK_REDUCE,a,10);
     }
 
     //  the dispersion term of A 220 3 (sflow_etimestep)
     if(xnh && P.bdisp>0.0)
-    {const int a[7]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_WET0+wc,SFA_RDX,SFA_RDY,XNA_RD}; launch(XK_DTD,a,7,nb,nx);}
+    {const int a[8]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_WET0+wc,SFA_RDX,SFA_RDY,XNA_RD,SFA_MET}; launch(XK_DTD,a,8,nb,nx);}
 
     const double t0=now();
     const bool good=be->sync(fail);
@@ -1182,7 +1469,8 @@ void sflow_device::pull(lexer *p,fdm2D *b,bool pre)
     else
     pull_range<double>(p,b,0,nx-1,0,ny-1,pre);
 
-    if(!si && nout>0)
+    //  (B 60: the level is set in every stage and before the sweep at the end of the step, the fields as they are)
+    if(!si && nout>0 && P.io==0)
     {
         if(bits==32)
         pull_out<float>(b,0,nx-1,0,ny-1);

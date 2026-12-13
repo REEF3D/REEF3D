@@ -965,3 +965,25 @@ bool wave_lib_Stokes_5th::wave_mass_flux(lexer *p, double &Mx, double &My)
     My = singamma*M;
     return true;
 }
+
+// the wave as harmonics (wave_lib.h, wave_harm): the five harmonics of wave_eta, wave_horzvel and wave_w
+bool wave_lib_Stokes_5th::wave_harmonics(wave_harm &h) const
+{
+    const double a[5] = {A1,A2,A3,A4,A5};
+    const double e[5] = {E1,E2,E3,E4,E5};
+
+    h.nh = 5;
+    h.k = wk;
+    h.omega = ww;
+    h.phase0 = pshift;
+    h.depth = wdt;
+    h.cosg = cosgamma;
+    h.sing = singamma;
+
+    for(int n=0; n<5; ++n)
+    {
+    h.E[n] = e[n]/wk;
+    h.A[n] = U0*a[n]*cosh(double(n+1)*wk*wdt);
+    }
+    return true;
+}

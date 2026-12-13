@@ -199,7 +199,8 @@ void sflow_momentum_func::device_fields(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     // semi-implicit step: the velocities of the cells as the device left them (the numerical beach relaxes them after
     // the momenta, sflow_momentum_SI::relax), the face diagnostics from them (sflow_momentum_SI::cell_update)
-    if(p->A226==1)
+    // (curvilinear grid: velcalc scales the momenta on their magnitude, not exactly: the interior kept as well)
+    if(p->A226==1 || p->geo_curv==1)
     {
         slice4 tU(p), tV(p), tUH(p), tVH(p), tWL(p);
 
@@ -896,6 +897,11 @@ void sflow_momentum_func::mpi4(lexer *p, ghostcell *pgc, slice &f)
     pgc->gcslparax(p,f,4);
     pgc->gcslparacox(p,f,gcval_u);
     }
+}
+
+void sflow_momentum_func::ghost_velocities(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    vel_bc(p,b,pgc,b->U,b->V,b->W);
 }
 
 void sflow_momentum_func::vel_bc(lexer *p, fdm2D *b, ghostcell *pgc, slice &u, slice &v, slice &w)

@@ -36,6 +36,8 @@ Architect: Hans Bihs
 //  - sync() polls the status of the last command buffer before it waits (REEF3D_NHFLOW_DEVICE_SPIN=0: it sleeps in
 //    waitUntilCompleted at once): an idle host woke late (SFLOW, patch 0034).
 //  - Fast math is off (REEF3D_NHFLOW_DEVICE_FASTMATH=1: on, for timing only).
+//  - REEF3D_NHFLOW_DEVICE_PROFILE=1: every launch is committed and timed on its own, the GPU time per kernel in the
+//    summary (slow, for analysis only).
 
 #include "nhflow_device.h"
 
@@ -45,6 +47,7 @@ Architect: Hans Bihs
 
 #include <dlfcn.h>
 #include <unistd.h>
+#include <sys/mman.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -61,6 +64,14 @@ namespace
 typedef float sfr;
 typedef uchar nhf_u8;
 inline float nhf_sqrt(float x){return sqrt(x);}
+inline float nhf_cos(float x){return precise::cos(x);}
+inline float nhf_sin(float x){return precise::sin(x);}
+inline float nhf_exp(float x){return precise::exp(x);}
+inline float nhf_log(float x){return precise::log(x);}
+inline float nhf_pow(float x, float y){return precise::pow(x,y);}
+inline float nhf_tanh(float x){return precise::tanh(x);}
+inline float nhf_cbrt(float x){return copysign(precise::pow(fabs(x),1.0f/3.0f),x);}
+inline float nhf_acos(float x){return precise::acos(x);}
 )MSL";
 
     //  the entry of a kernel: the work item g of the launch
@@ -196,6 +207,10 @@ NHF_KERNELS(NHF_NAME)
             src+="\n";
             src+=nhf_kernel_source;
             src+="\n";
+            src+=nhf_kernel_source_turb;
+            src+="\n";
+            src+=nhf_kernel_source_edge;
+            src+="\n";
 
             for(int k=0;k<NHK_N;++k)
             src+=nhf_metal_entry(nhf_kernel_names[k]);
@@ -237,6 +252,9 @@ NHF_KERNELS(NHF_NAME)
 
             const char *sp=getenv("REEF3D_NHFLOW_DEVICE_SPIN");
             spin=!(sp && sp[0]=='0');
+
+            const char *pr=getenv("REEF3D_NHFLOW_DEVICE_PROFILE");
+            profile=(pr && pr[0]=='1');
         }
 
         ~nhflow_device_metal() override
@@ -245,6 +263,7 @@ NHF_KERNELS(NHF_NAME)
             if(good) sync(e);
             release(bf);
             release(bb);
+            if(bmap!=nullptr) munmap(bmap,bmaplen);
             release(bi);
         }
 
@@ -275,7 +294,25 @@ NHF_KERNELS(NHF_NAME)
             };
 
             F=one(4*nf,bf);
-            B=(unsigned char*)one(nb,bb);
+
+            // the bytes in page-aligned memory of our own, wrapped without a copy: the REEFMG device of the solve of
+            // the projection wraps its level 0, which lies in it, the same way (reefmg_device::build with ext0)
+            {
+            release(bb);
+            if(bmap!=nullptr) munmap(bmap,bmaplen);
+            bmap=nullptr;
+            const long page=sysconf(_SC_PAGESIZE)>0? sysconf(_SC_PAGESIZE) : 16384;
+            bmaplen=(size_t)(((nb>0?nb:16)+page-1)/page*page);
+            void *m=mmap(nullptr,bmaplen,PROT_READ|PROT_WRITE,MAP_ANON|MAP_PRIVATE,-1,0);
+            if(m!=MAP_FAILED)
+            {
+            bmap=m;
+            bb=msg<obj>(dev,NHF_SEL("newBufferWithBytesNoCopy:length:options:deallocator:"),bmap,(nsuint)bmaplen,
+                        MTL_STORAGE_SHARED,(void*)nullptr);
+            }
+            B=bb ? (unsigned char*)bmap : (unsigned char*)one(nb,bb);
+            }
+
             I=(int*)one(4*ni,bi);
 
             if(!F || !B || !I)
@@ -309,6 +346,51 @@ NHF_KERNELS(NHF_NAME)
             if((long)w>n) w=(nsuint)n;
             const mtl_size grid={(nsuint)n,1,1}, group={w,1,1};
             msg<void>(enc,NHF_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+
+            //  REEF3D_NHFLOW_DEVICE_PROFILE=1: this launch alone, timed on the GPU
+            if(profile)
+            {
+                pool p;
+                msg<void>(enc,NHF_SEL("endEncoding"));
+                msg<void>(cb,NHF_SEL("commit"));
+                msg<void>(cb,NHF_SEL("waitUntilCompleted"));
+                const double t=msg<double>(cb,NHF_SEL("GPUEndTime"))-msg<double>(cb,NHF_SEL("GPUStartTime"));
+                gpu+=t;
+                prof[kernel]+=t;
+                ++profn[kernel];
+                if(msg<long>(cb,NHF_SEL("status"))==MTL_CB_STATUS_ERROR && !failed)
+                {
+                    fail="command buffer failed: "+describe(msg<obj>(cb,NHF_SEL("error")));
+                    failed=true;
+                }
+                release(enc);
+                release(cb);
+                enc=nullptr;
+                cb=nullptr;
+            }
+        }
+
+        std::string profile_report(double steps) const override
+        {
+            if(!profile)
+            return "";
+
+            double tot=0.0;
+            for(int k=0; k<NHK_N; ++k)
+            tot+=prof[k];
+
+            std::string r;
+            char b[200];
+            for(int k=0; k<NHK_N; ++k)
+            if(profn[k]>0)
+            {
+                snprintf(b,sizeof(b),"    %-10s %8.2f launches per step %9.3f ms per step  %5.1f %%\n",nhf_kernel_names[k],
+                         double(profn[k])/steps,1.0e3*prof[k]/steps,tot>0.0 ? 100.0*prof[k]/tot : 0.0);
+                r+=b;
+            }
+            snprintf(b,sizeof(b),"    all        %9.3f ms per step\n",1.0e3*tot/steps);
+            r+=b;
+            return r;
         }
 
         //  the command buffer so far is committed without waiting; the next launch starts a new one (the queue runs
@@ -370,9 +452,13 @@ NHF_KERNELS(NHF_NAME)
 
     private:
         obj dev=nullptr, queue=nullptr, bf=nullptr, bb=nullptr, bi=nullptr, cb=nullptr, enc=nullptr;
+        void *bmap=nullptr;          // the memory of bb (mmap)
+        size_t bmaplen=0;
         std::vector<obj> done;      //  committed command buffers not waited for yet (flush)
         obj ps[NHK_N]={};
-        bool good=false, fast=false, failed=false, spin=true;
+        bool good=false, fast=false, failed=false, spin=true, profile=false;
+        double prof[NHK_N]={};
+        long profn[NHK_N]={};
         std::string err, fail;
         double gpu=0.0;
     };

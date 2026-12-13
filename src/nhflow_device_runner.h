@@ -28,6 +28,7 @@ Architect: Hans Bihs
 
 class nhflow_device;
 class regression_dump;
+class nhflow_turbulence;
 
 //  NHFLOW on a device (A 500, nhflow_device.h) in the time loop of NHFLOW: the device takes the time step of the
 //  momentum object (nhflow_stage_runner, as the mesh refinement does) and the time step control
@@ -46,9 +47,13 @@ public:
     //  the runner of A 500, attached to the momentum object and the time step control; nullptr (the CPU step) if the
     //  case is not supported or the device is not available, with a message
     static bool wanted(lexer*);
-    static nhflow_device_runner* create(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum*,nhflow_timestep*,ioflow*,regression_dump*);
+    static nhflow_device_runner* create(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum*,nhflow_timestep*,ioflow*,regression_dump*,
+                                       nhflow_turbulence*);
 
     void step(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_func*,nhflow_stage_obj&) override;
+    //  a turbulence model (A 560): the device takes its step at the start of step(); the check mode runs the device step
+    //  here, from the state before the CPU's turbulence step
+    bool turb_step(lexer*,fdm_nhf*,ghostcell*,solver*,solver*) override;
     void dt_device(lexer*,fdm_nhf*,ghostcell*) override;
 
 private:
@@ -62,6 +67,8 @@ private:
     nhflow_momentum_func *pmom = nullptr;
     regression_dump *preg = nullptr;
     int check = 0;
+    bool turb = false;           // the device steps the turbulence model
+    bool predone = false;        // the check mode: the device step of this step is done (turb_step)
     long steps = 0;
     long fulls = 0;
     double tstep = 0.0, twait = 0.0, tpull = 0.0;

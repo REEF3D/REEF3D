@@ -215,6 +215,11 @@ private:
 
     void levelset_transport(lexer*, fdm*, ghostcell*, int);
     void levelset_finish(lexer*, fdm*, ghostcell*, int, bool, int);
+    void levelset_volume_local(lexer*, fdm*, ghostcell*, field&);   // F 69: the local volume correction
+    std::vector<double> lvc_h;   // F 69: H(phi) at the start of the step (all cells, with the margin)
+    std::vector<double> lvc_r0, lvc_r1;   // F 69: H(phi) before and after the relaxation, the boundary values and the solids
+    void levelset_h(lexer*, field&, std::vector<double>&);
+    double levelset_volume(lexer*, ghostcell*, field&);
     void levelset_lowstorage(lexer*, fdm*, ghostcell*, int);
 
     void component_ssp(lexer*, fdm*, ghostcell*, vrans*, int, int);

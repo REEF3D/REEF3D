@@ -77,6 +77,7 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_RDX, SFA_RDY,                   // 1/dx, 1/dy of the cells
                 SFA_RED,                            // results of sfl_reduce
                 SFA_DWX, SFA_DWY,                   // still water depth of a wall face (the ghost faces of dfx, dfy: sflow_f::device_ini)
+                SFA_MET,                            // curvilinear grid (G 50): SX1 SY1 LEN1 SX2 SY2 LEN2 AREA2D of the cells, 7 numbers each
                 SFA_WET0, SFA_WET1, SFA_TMP,        // wet flags (stage, after wetdry), one byte per cell
                 SFA_FL,                             // 1 a cell of the fluid, 0 a solid and the halo (bytes)
                 SFA_N};
@@ -109,11 +110,14 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_OL,                          // the explicit step: the cells of the outflow sides with the level of F 50 2/3
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
+                   SIA_GEN,                         // the relaxation wave generation (B 98 2): 6 numbers per cell of its zone
                    SIA_SPS,                         // X 10 3: the level of the ship pressure of the step, -p/(rho g)
                    SIA_DCE, SIA_DCW, SIA_DCN, SIA_DCS, // A 212 2: the coefficients of the implicit diffusion of a component
                    SIA_DDG, SIA_DRH,                // ... its diagonal and right-hand side
                    SIA_DF0, SIA_DF1,                // ... the velocity of its Jacobi sweeps
                    SIA_UHD, SIA_VHD,                // ... the stage momenta after the diffusion (sflow_idiff: UHDIFF, VHDIFF)
+                   SIA_CG,                          // curvilinear grid: per cell the normal distances of its i- and j-face
+                                                    // (fdn) and the Jacobian of sflow_curv::grad5 (xe ye xn yn det), 7 each
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
@@ -131,9 +135,10 @@ enum sfl_nh_array {NHA_WH=SIA_N, NHA_AWO, NHA_WHP,      // W H, the divergence o
                    //  the explicit step with the non-hydrostatic pressure (sflow_device_ex.cpp): WH of the stage states 1, 2
                    //  (0: NHA_WH), W, the fluxes of WH, Un, Vn, Uest, Vest, the gradient of the level and h^3 lap(eta) of the
                    //  dispersion term, its force, the right-hand side of the pressure, the ghost cell a solid copies its wet
-                   //  flag from, the time step of the dispersion term per row block, the non-hydrostatic cells, the walls
+                   //  flag from, the time step of the dispersion term per row block, the non-hydrostatic cells, the walls;
+                   //  curvilinear grid: the non-orthogonal vectors of the faces of a cell (sflow_curv::kvec, x+ and y+ face)
                    XNA_WH1, XNA_WH2, XNA_W, XNA_FWX, XNA_FWY, XNA_UN, XNA_VN, XNA_UE, XNA_VE, XNA_GX, XNA_GY, XNA_LD,
-                   XNA_FDX, XNA_FDY, XNA_RB, XNA_GS, XNA_RD, XNA_ACT, XNA_XW,
+                   XNA_FDX, XNA_FDY, XNA_RB, XNA_GS, XNA_RD, XNA_ACT, XNA_XW, XNA_KV,
                    //  ... the state at the start of a step without waits, to run it again (ex_save): eta, el, UH, VH, U, V,
                    //  WH, W, P; the two wet flags
                    XNA_S0, XNA_S1, XNA_S2, XNA_S3, XNA_S4, XNA_S5, XNA_S6, XNA_S7, XNA_S8, XNA_SW0, XNA_SW1,
@@ -148,6 +153,10 @@ struct sfl_host_par
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
     int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0, ndg=0, xbeach=0, xps=0, xfd=0, nhm=0;
     double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0, lvo=0.0, lvl=0.0, ctol=0.0;
+    int ngen=0, gsw=0;
+    double gr=0.0;
+    int io=0;
+    int curv=0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -167,6 +176,9 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
     Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg; Q.xbeach=H.xbeach; Q.xps=H.xps; Q.xfd=H.xfd; Q.nhm=H.nhm;
     Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu); Q.lvo=REAL(H.lvo); Q.lvl=REAL(H.lvl); Q.ctol=REAL(H.ctol); Q.cpad=REAL(0.0);
+    Q.ngen=H.ngen; Q.gsw=H.gsw; Q.gr=REAL(H.gr); Q.gpad=REAL(0.0);
+    Q.io=H.io; Q.iopad=0;
+    Q.curv=H.curv; Q.cvpad=0;
 }
 
 class sflow_device_backend
@@ -213,7 +225,8 @@ public:
     static std::string unsupported(lexer*,fdm2D*,ioflow*);
 
     //  the backend of A 270; err if it is not available
-    sflow_device(lexer*,fdm2D*,std::string &err);
+    //  ngen: the cells of the generation zone of the relaxation wave generation (B 98 2, set_gen), 0 without it
+    sflow_device(lexer*,fdm2D*,std::string &err,int ngen=0);
     ~sflow_device();
 
     bool ok() const {return be!=nullptr;}
@@ -221,6 +234,13 @@ public:
 
     //  the state of fdm2D to the device (start of the run)
     void push(lexer*,fdm2D*);
+
+    //  checkpoints (P 48, I 45): the whole state of the device - its arrays as they are, the parameters of the step,
+    //  which array holds the current wet flags and level - so that a restart on the same device and grid continues
+    //  the run as it was (save waits for the device); restore: false with a message if the state is not of this
+    //  device (precision, grid, arrays)
+    void save(std::vector<double>&);
+    bool restore(const std::vector<double>&,std::string&);
 
     //  one time step p->dt (queued); mid: host work while the device runs it
     void step(lexer*);
@@ -231,6 +251,8 @@ public:
     //  host sets the ghost cells of the step (sflow_f::device_edges), and that state to the device (edge_set:
     //  own = the level eg is held over the step, otherwise the ghost cells take the level of the cell)
     bool edge_open(int side) const;
+    //  ... 1 an open edge of B 520, 2 the inflow side of B 60, 3 its outflow side, 0 closed
+    int edge_kind(int side) const;
     int edge_cells(int side) const {return side<=2 ? ny : nx;}
     void edge_get(int side,int n,double &eta,double &wl,double &u,double &v,int &wet) const;
     void edge_set(int side,int n,bool own,double eg,double ug,double vg);
@@ -291,6 +313,7 @@ private:
     void launch(int k,const int *a,int na);
     void launch(int k,const int *a,int na,int gx,int gy);
     void si_ini(lexer*,fdm2D*);
+    void curv_cg(lexer*);
     template<class R> void pull_range(lexer*,fdm2D*,int i0,int i1,int j0,int j1,bool pre);
     void si_push(lexer*,fdm2D*);
     void si_level(int l);
@@ -397,8 +420,18 @@ private:
     //  the numerical beach (B 99 1/2, iowave::eta_relax, um_relax ...): relaxation towards still water at the end of
     //  the step with the weights of the cells (sflow_momentum_SI::relax)
     bool beach=false;
+    //  the relaxation wave generation (B 98 2): the cells of the generation zone, 6 numbers each in SIA_GEN (cell, weight,
+    //  the targets of the step: level, u, v, w), towards the wave theory in the level of a stage (sfl_gen_eta) and the
+    //  momenta of the stage output (sfl_gen_mom); the semi-implicit step once per step (sis_gen_eta, sis_gen_mom)
+    bool gen=false;
+    int ngen=0;
   public:
     void set_beach(lexer*,const std::vector<double>&);
+    //  ... the cells (i, j), their weights and what the generation relaxes (1 level, 2 u, 4 v, 8 w)
+    void set_gen(lexer*,const std::vector<int>&,const std::vector<int>&,const std::vector<double>&,int);
+    //  ... the targets of the step (4 numbers per cell) and the ramp; between steps (the device is idle)
+    void gen_targets(const std::vector<double>&,double);
+    bool generation() const {return gen;}
     //  the still water depth of the faces as the CPU holds it at walls (the edges of the grid, solids inside it): dfx of
     //  face i|i+1 of cell q, dfy of face j|j+1, with the ghost faces filled by gcsl_start1/2 (sflow_reconstruct::
     //  reconstruct_WL), whole grids in the layout of the slices

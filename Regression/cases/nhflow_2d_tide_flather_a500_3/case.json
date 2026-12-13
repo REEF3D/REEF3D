@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_2d_tide_flather",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_2d_tide_flather",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_2d_tide_flather on the reference device in double precision (A 500 3): the progressive tide through a Riemann edge (B 520 3) at x- and out through a Flather edge (B 520 4) at x+: every step to round-off of the CPU step (check mode); within 1e-9 of the CPU run (the non-hydrostatic pressure of these long waves is small, its relative difference the largest).",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "tide",
+  "iowave",
+  "bc_zone",
+  "background",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the open edges Riemann x-, Flather x+ (nhflow_device_kernels_edge.h)"
+ ],
+ "architect": "Hans Bihs"
+}

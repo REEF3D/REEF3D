@@ -134,6 +134,9 @@ protected:
     std::vector<double> spm;                           // S 98: the dispersion tensor of the cells (xx, xy, yy)
     std::vector<double> spie, spcx, spcy;              // S 98 fixed bed: the equilibrium intensity, the upwind coefficients
 
+    // the velocities of the boundary ghost cells from the cells (vel_bc; SFLOW on a device: sflow_momentum_SI::device_edges)
+    void ghost_velocities(lexer*, fdm2D*, ghostcell*);
+
 public:
     bool spiral_lag = true;                            // S 98 fixed bed: the adaptation of the intensity (refined patches: off)
 protected:

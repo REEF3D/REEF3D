@@ -53,6 +53,7 @@ public:
     double wave_v_c(lexer*, int, double) override final;
     double wave_w_c(lexer*, int, double) override final;
     void wave_uvw_c(lexer*, int, double, double&, double&, double&) override final;
+    bool wave_irregular(wave_irr&) const override final;
     void wave_eta_series(lexer*, double, double, const std::vector<double>&, std::vector<double>&) override final;
 
     double wave_u(lexer*,double,double,double) override final;

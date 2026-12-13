@@ -158,6 +158,8 @@ namespace rmg_kern
     }
 
     inline void rmg_barrier(){}
+
+    inline float rmg_sqrt(float x){return std::sqrt(x);}
 }
 
 #define RMG_DEVICE_SOURCE(...)                                               \
@@ -776,6 +778,7 @@ struct rmg_vp
     float c0, c1, c2;
     int n;            // entries of the level
     int g;            // work items of a dot product (RMG_DOTG)
+    int ks;           // rmg_axpy3k: c0, c1, c2 are the scalars ks, ks+1, ks+2 of krylov_gpu
 };
 
 //  y = A u (mode 0) or y = f - A u (mode 1) at one cell, the sums of
@@ -1051,6 +1054,207 @@ inline void rmg_dot2(const rmg_vp V, unsigned t,
     {
         s1 += a[q]*b[q];
         s2 += c[q]*d[q];
+    }
+    part[t] = s1;
+    part[g+int(t)] = s2;
+}
+
+
+//  ------------------------ krylov_gpu: the scalars of BiCGStab on the device
+//  The scalars live after the partial sums in RMG_KD (ks = part + 2 g), in single precision. k_kstep is one
+//  step of reefmg_device::krylov's scalar arithmetic; the run gate RMG_KS_RUN is 1 while the iteration goes
+//  on, RMG_KS_RUN2 while its second half does (not after s has converged); the kernels of the iteration read
+//  them (kgate) and do nothing at 0.
+enum {RMG_KS_BN=0, RMG_KS_RHO, RMG_KS_RHO1, RMG_KS_ALPHA, RMG_KS_OMEGA, RMG_KS_RN, RMG_KS_IT, RMG_KS_DONE,
+      RMG_KS_TOL, RMG_KS_MAXIT, RMG_KS_HALF, RMG_KS_RUN, RMG_KS_RUN2, RMG_KS_SN,
+      RMG_KS_CP=16, RMG_KS_CS=20, RMG_KS_CX=24, RMG_KS_CR=28, RMG_KS_SUM=64};
+enum {RMG_KOP_INIT=0, RMG_KOP_BEGIN, RMG_KOP_ALPHA, RMG_KOP_S, RMG_KOP_OMEGA, RMG_KOP_R};
+
+struct rmg_kp
+{
+    int op, first, g, pad;
+    float tol, maxit, pad2, pad3;
+};
+
+//  work item t of 256: the sums of the partial sums g/256 t .. g/256 (t+1) - 1 of both products
+inline void rmg_ksum(const rmg_kp K, unsigned t, const device float *part, device float *ks)
+{
+    const int m = K.g/256;
+    float s1 = 0.0f, s2 = 0.0f;
+    for(int q=int(t)*m; q<(int(t)+1)*m; ++q)
+    {
+        s1 += part[q];
+        s2 += part[K.g+q];
+    }
+    ks[RMG_KS_SUM+int(t)] = s1;
+    ks[RMG_KS_SUM+256+int(t)] = s2;
+}
+
+inline float rmg_kabs(float x){return x<0.0f ? -x : x;}
+
+//  one step of the scalars (one work item); d1, d2 the two dot products of k_ksum
+inline void rmg_kstep(const rmg_kp K, device float *ks)
+{
+    const float tiny = 1.0e-30f;
+    float d1 = 0.0f, d2 = 0.0f;
+    for(int t=0; t<256; ++t)
+    {
+        d1 += ks[RMG_KS_SUM+t];
+        d2 += ks[RMG_KS_SUM+256+t];
+    }
+
+    if(K.op==RMG_KOP_INIT)
+    {
+        ks[RMG_KS_BN] = rmg_sqrt(d1>0.0f ? d1 : 0.0f);
+        ks[RMG_KS_RHO] = 1.0f;
+        ks[RMG_KS_RHO1] = d1;
+        ks[RMG_KS_ALPHA] = 1.0f;
+        ks[RMG_KS_OMEGA] = 1.0f;
+        ks[RMG_KS_RN] = ks[RMG_KS_BN];
+        ks[RMG_KS_IT] = 0.0f;
+        ks[RMG_KS_DONE] = d1>0.0f ? 0.0f : 3.0f;
+        ks[RMG_KS_TOL] = K.tol;
+        ks[RMG_KS_MAXIT] = K.maxit;
+        ks[RMG_KS_HALF] = 0.0f;
+        ks[RMG_KS_RUN] = 0.0f;
+        ks[RMG_KS_RUN2] = 0.0f;
+        return;
+    }
+
+    if(K.op==RMG_KOP_BEGIN)
+    {
+        ks[RMG_KS_RUN] = 0.0f;
+        ks[RMG_KS_RUN2] = 0.0f;
+        if(ks[RMG_KS_DONE]!=0.0f)
+        return;
+        if(!(ks[RMG_KS_RN]/ks[RMG_KS_BN]>ks[RMG_KS_TOL] && ks[RMG_KS_IT]<ks[RMG_KS_MAXIT]))
+        {
+            ks[RMG_KS_DONE] = 1.0f;
+            return;
+        }
+        if(rmg_kabs(ks[RMG_KS_RHO1])<tiny)
+        {
+            ks[RMG_KS_DONE] = 2.0f;
+            return;
+        }
+        //  p = r, or r + beta (p - omega v)
+        if(K.first!=0)
+        {
+            ks[RMG_KS_CP] = 0.0f; ks[RMG_KS_CP+1] = 1.0f; ks[RMG_KS_CP+2] = 0.0f;
+        }
+        else
+        {
+            const float beta = (ks[RMG_KS_RHO1]/ks[RMG_KS_RHO])*(ks[RMG_KS_ALPHA]/ks[RMG_KS_OMEGA]);
+            ks[RMG_KS_CP] = beta; ks[RMG_KS_CP+1] = 1.0f; ks[RMG_KS_CP+2] = -beta*ks[RMG_KS_OMEGA];
+        }
+        ks[RMG_KS_RHO] = ks[RMG_KS_RHO1];
+        ks[RMG_KS_HALF] = 0.0f;
+        ks[RMG_KS_RUN] = 1.0f;
+        ks[RMG_KS_RUN2] = 1.0f;
+        return;
+    }
+
+    if(ks[RMG_KS_RUN]==0.0f)
+    return;
+
+    if(K.op==RMG_KOP_ALPHA)
+    {
+        if(rmg_kabs(d1)<tiny)
+        {
+            ks[RMG_KS_DONE] = 2.0f;
+            ks[RMG_KS_RUN] = 0.0f;
+            ks[RMG_KS_RUN2] = 0.0f;
+            return;
+        }
+        const float alpha = ks[RMG_KS_RHO]/d1;
+        ks[RMG_KS_ALPHA] = alpha;
+        //  s = r - alpha v (r = f in the first iteration)
+        if(K.first!=0)
+        {
+            ks[RMG_KS_CS] = 0.0f; ks[RMG_KS_CS+1] = 1.0f; ks[RMG_KS_CS+2] = -alpha;
+        }
+        else
+        {
+            ks[RMG_KS_CS] = 1.0f; ks[RMG_KS_CS+1] = -alpha; ks[RMG_KS_CS+2] = 0.0f;
+        }
+        return;
+    }
+
+    if(K.op==RMG_KOP_S)
+    {
+        const float sn = rmg_sqrt(d1>0.0f ? d1 : 0.0f);
+        ks[RMG_KS_SN] = sn;
+        if(sn/ks[RMG_KS_BN]<=ks[RMG_KS_TOL])
+        {
+            ks[RMG_KS_HALF] = 1.0f;
+            ks[RMG_KS_RUN2] = 0.0f;
+        }
+        return;
+    }
+
+    if(K.op==RMG_KOP_OMEGA)
+    {
+        //  x += alpha y + omega z (omega 0 where s has converged: x += alpha y)
+        float omega = 0.0f;
+        if(ks[RMG_KS_HALF]==0.0f)
+        {
+            omega = d1>0.0f ? d2/d1 : 0.0f;
+            ks[RMG_KS_OMEGA] = omega;
+        }
+        ks[RMG_KS_CX] = 1.0f; ks[RMG_KS_CX+1] = ks[RMG_KS_ALPHA]; ks[RMG_KS_CX+2] = omega;
+        //  r = s - omega t
+        ks[RMG_KS_CR] = 1.0f; ks[RMG_KS_CR+1] = -omega; ks[RMG_KS_CR+2] = 0.0f;
+        return;
+    }
+
+    if(K.op==RMG_KOP_R)
+    {
+        ks[RMG_KS_IT] = ks[RMG_KS_IT] + 1.0f;
+        if(ks[RMG_KS_HALF]!=0.0f)
+        {
+            ks[RMG_KS_RN] = ks[RMG_KS_SN];
+            ks[RMG_KS_DONE] = 1.0f;
+            ks[RMG_KS_RUN] = 0.0f;
+            return;
+        }
+        ks[RMG_KS_RN] = rmg_sqrt(d1>0.0f ? d1 : 0.0f);
+        ks[RMG_KS_RHO1] = d2;
+        if(rmg_kabs(ks[RMG_KS_OMEGA])<tiny)
+        ks[RMG_KS_DONE] = 2.0f;
+        return;
+    }
+}
+
+//  rmg_axpy3 with c0, c1, c2 the scalars ks[V.ks ..]
+inline void rmg_axpy3k(const rmg_vp V, unsigned t, device float *w,
+                       const device float *a, const device float *b, const device float *ks)
+{
+    const int q = int(t);
+    if(q>=V.n)
+    return;
+    const float c0 = ks[V.ks], c1 = ks[V.ks+1], c2 = ks[V.ks+2];
+    float s = c1*a[q] + c2*b[q];
+    if(c0!=0.0f)
+    s += c0*w[q];
+    w[q] = s;
+}
+
+//  rmg_axpy3_dot with c0, c1, c2 the scalars ks[V.ks ..]
+inline void rmg_axpy3k_dot(const rmg_vp V, unsigned t, device float *w,
+                           const device float *a, const device float *b,
+                           const device float *h, device float *part, const device float *ks)
+{
+    const int g = V.g;
+    const float c0 = ks[V.ks], c1 = ks[V.ks+1], c2 = ks[V.ks+2];
+    float s1 = 0.0f, s2 = 0.0f;
+    for(int q=int(t); q<V.n; q+=g)
+    {
+        float s = c1*a[q] + c2*b[q];
+        if(c0!=0.0f)
+        s += c0*w[q];
+        w[q] = s;
+        s1 += s*s;
+        s2 += s*h[q];
     }
     part[t] = s1;
     part[g+int(t)] = s2;

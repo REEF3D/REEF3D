@@ -68,6 +68,11 @@ public:
         fd("turb_KIN",'C',KIN); fd("turb_EPS",'C',EPS); fi("turb_WETN",'S',WETN);
         fd("turb_PK",'C',PK); fd("turb_PK0",'C',PK0); fd("turb_PK_b",'C',PK_b);
     }
+    void device_arrays(double **kin, double **eps, double **kn, double **en, int **wetn, double **tq) override
+    {
+        *kin = KIN; *eps = EPS; *wetn = WETN;
+        tq[0] = TQ11; tq[1] = TQ22; tq[2] = TQ33; tq[3] = TQ12; tq[4] = TQ13; tq[5] = TQ23;
+    }
     double *KIN,*EPS;
     int *WALLF;
     int *WETN;   // wet state of the column after the last turbulence step (newly wetted columns)

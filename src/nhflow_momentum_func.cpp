@@ -41,7 +41,11 @@ Author: Hans Bihs
 #include"nhflow_fsf_body.h"
 #include"nhflow_fsf_hull.h"
 
-#define WLVL (fabs(WL(i,j))>(1.0*p->A544)?WL(i,j):1.0e20)
+// the velocity of a column at the dry level A 544 is 0 (UH/1e20). The bound is A 544 + 1e-6, the bound of
+// nhflow_fsf_f::wetdry (eps): a dry column that wets again keeps WL = A 544 up to round-off, and with the bound A 544
+// the round-off decided between U = 0 and U = UH/A 544 (0.25 m/s in a cell of nhflow_3d_wetdry_island, the water level
+// 1e-18 m above A 544 or not); in single precision on the device the round-off of eta + depth is 1e-7 m and more
+#define WLVL (fabs(WL(i,j))>(p->A544+1.0e-6)?WL(i,j):1.0e20)
 
 nhflow_momentum_func::nhflow_momentum_func(lexer *p, fdm_nhf *d, ghostcell *pgc)
                                                     : nhflow_bcmom(p), nhflow_sigma(p)

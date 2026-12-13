@@ -31,6 +31,7 @@ Architect: Hans Bihs
 #include<iomanip>
 #include<cstdlib>
 #include<cmath>
+#include<algorithm>
 
 // A 500 > 0
 bool nhflow_device_runner::wanted(lexer *p)
@@ -39,7 +40,8 @@ bool nhflow_device_runner::wanted(lexer *p)
 }
 
 nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pmom,
-                                                   nhflow_timestep *pstep, ioflow *pflow, regression_dump *preg)
+                                                   nhflow_timestep *pstep, ioflow *pflow, regression_dump *preg,
+                                                   nhflow_turbulence *pturb)
 {
     nhflow_momentum_func *mf = dynamic_cast<nhflow_momentum_func*>(pmom);
 
@@ -56,7 +58,7 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
     }
 
     std::string err;
-    nhflow_device *dev = new nhflow_device(p,d,pgc,err);
+    nhflow_device *dev = new nhflow_device(p,d,pgc,pflow,err,pturb);
 
     if(!dev->ok())
     {
@@ -73,6 +75,7 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
 
     const char *c = getenv("REEF3D_NHFLOW_DEVICE_CHECK");
     r->check = (c!=nullptr && atoi(c)>0) ? 1 : 0;
+    r->turb = dev->turbulence_model()>0;
 
     mf->attach_runner(r);
 
@@ -85,7 +88,13 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
     if(p->mpirank==0)
     {
     cout<<"NHFLOW device: "<<dev->name()<<", "<<p->knox<<" x "<<p->knoy<<" x "<<p->knoz<<" cells, SSP-RK"<<(p->A510==3?3:2)
-        <<", "<<setprecision(4)<<double(dev->memory_bytes())/1048576.0<<" MB, "<<dev->ghost_entries()<<" ghost cells from the CPU's boundary routines"<<endl;
+        <<", "<<setprecision(4)<<double(dev->memory_bytes())/1048576.0<<" MB, "<<dev->ghost_entries()<<" ghost cells from the CPU's boundary routines, "<<dev->ghost_entries_step()<<" of them in the step"<<endl;
+
+    if(!dev->solve_info().empty())
+    cout<<"NHFLOW device: "<<dev->solve_info()<<endl;
+
+    if(dev->zone_columns()>0)
+    cout<<"NHFLOW device: relaxation zones in "<<dev->zone_columns()<<" columns, the wave of the generation zone on the device"<<endl;
 
     if(r->check==1)
     cout<<"NHFLOW device: REEF3D_NHFLOW_DEVICE_CHECK, every step the device against the CPU step from the CPU's state"<<endl;
@@ -106,8 +115,14 @@ void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_mom
 
     const double t0 = pgc->timer();
 
+    dev->set_solver(pgc,S.ppoissonsolv);
+    dev->set_dsolver(S.psolv);
     dev->step(p);
     ++steps;
+
+    // the edge mass balance (B 529) at the start of the next step reads the fluxes and the level
+    if(p->B529>0)
+    dev->balance(p,d);
 
     // the timers of the terminal output (nhflow_timestep::start): the device does not split them
     p->utime = p->vtime = p->wtime = 0.0;
@@ -115,11 +130,36 @@ void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_mom
     tstep += pgc->timer()-t0;
 }
 
-void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func *mf, nhflow_stage_obj &S)
+bool nhflow_device_runner::turb_step(lexer *p, fdm_nhf *d, ghostcell *pgc, solver *psolv, solver *ppoissonsolv)
 {
-    // the device from the state of the CPU
+    if(!turb)
+    return false;
+
+    if(check==0)
+    return true;
+
+    // the check mode: the device step from the state before the turbulence step of the CPU
+    dev->set_solver(pgc,ppoissonsolv);
+    dev->set_dsolver(psolv);
     dev->push(p,d);
     dev->step(p);
+    predone = true;
+
+    return false;
+}
+
+void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func *mf, nhflow_stage_obj &S)
+{
+    // the device from the state of the CPU (with a turbulence model done in turb_step)
+    if(!predone)
+    {
+    dev->set_solver(pgc,S.ppoissonsolv);
+    dev->set_dsolver(S.psolv);
+    dev->push(p,d);
+    dev->step(p);
+    }
+
+    predone = false;
 
     // the CPU step (nhflow_momentum_RK2/RK3::start without the runner)
     mf->step_begin(p,d,pgc,S);
@@ -131,6 +171,10 @@ void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     mf->phase_P(p,d,pgc,S,s);
     mf->phase_E(p,d,pgc,S,s);
     }
+
+    // nhflow_momentum_RK2/RK3::start: the sigma metrics of the final level for the turbulence step of the next step
+    if(p->A560>0)
+    mf->sigma_update(p,d,pgc,d->WL);
 
     double mx[5];
     bool dry;
@@ -205,23 +249,16 @@ void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     const bool finite = dev->reduce(mx,dry,wlmin);
 
-    // a cell that dries first: its level below 0 makes the state of the step not finite (the CPU dries it in the stage)
-    if(!finite && !dry)
+    // a state that is not finite (wetting and drying is on the device: a column that dries is set to A 544)
+    if(!finite)
     {
         if(p->mpirank==0)
         cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): "<<dev->failure()<<" (step "<<p->count<<") !!!"<<endl;
         dev->pull(p,d,true);
         pgc->final(true);
     }
-
-    if(dry)
-    {
-        if(p->mpirank==0)
-        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): a cell dries in step "<<p->count<<" (water depth "<<wlmin
-            <<" m, A 544 "<<p->A544<<" m); wetting and drying is a later stage of the device !!!"<<endl;
-        dev->pull(p,d,true);
-        pgc->final(true);
-    }
+    (void)dry;
+    (void)wlmin;
 
     twait += pgc->timer()-t0;
 
@@ -323,4 +360,11 @@ void nhflow_device_runner::summary(lexer *p)
         <<double(dev->syncs())/n<<" waits per step, the host "<<1000.0*tstep/n<<" ms queuing and "<<1000.0*twait/n
         <<" ms waiting per step, "<<1000.0*tpull/n<<" ms for the fields ("<<fulls<<" times all), device busy "
         <<dev->busy_time()<<" s"<<endl;
+
+    if(!dev->solve_info().empty())
+    cout<<"NHFLOW device: "<<dev->solve_info()<<endl;
+
+    const std::string prof = dev->profile_report(n);
+    if(!prof.empty())
+    cout<<"NHFLOW device: the GPU time per kernel (REEF3D_NHFLOW_DEVICE_PROFILE)"<<endl<<prof;
 }

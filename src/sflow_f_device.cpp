@@ -36,6 +36,7 @@ Architect: Hans Bihs
 #include"regression_dump.h"
 #include<iostream>
 #include<iomanip>
+#include"reefrun_ckpt.h"
 
 namespace
 {
@@ -57,8 +58,14 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         pgc->final(true);
     }
 
+    // the relaxation wave generation (B 98 2): the cells of the generation zone, their weights
+    std::vector<int> gi, gj;
+    std::vector<double> gw;
+    int gsw = 0;
+    const bool gen = pflow->device_gen(p,gi,gj,gw,gsw);
+
     string err;
-    pdev = new sflow_device(p,b,err);
+    pdev = new sflow_device(p,b,err,gen ? (int)gi.size() : 0);
 
     if(!pdev->ok())
     {
@@ -75,6 +82,11 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         pgc->final(true);
     }
 
+    // the relaxation wave generation (B 98 2): the cells (the semi-implicit step gets beach weights 1, replaced by those of a
+    // numerical beach below)
+    if(gen)
+    pdev->set_gen(p,gi,gj,gw,gsw);
+
     // the numerical beach (B 99 1/2, the zones of B 107): the weights of the cells, from the relaxation of a unit velocity (iowave::um_relax:
     // U = w U towards still water); 1 outside the zones
     if(pflow->device_beach(p))
@@ -90,6 +102,16 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         std::vector<double> w(size_t(p->imax*p->jmax),1.0);
         SLICELOOP4
         w[size_t(IJ)] = w1(i,j);
+
+        // the cells of the wave generation (B 98 2): um_relax relaxed them towards the waves; the zones do not overlap
+        // (iowave::device_unsupported), there the beach leaves them
+        for(size_t k=0; k<gi.size(); ++k)
+        {
+        i = gi[k];
+        j = gj[k];
+        w[size_t(IJ)] = 1.0;
+        }
+
         pdev->set_beach(p,w);
     }
 
@@ -115,6 +137,23 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
     pdev->push(p,b);
     device_pulled = p->count;
+
+    // a restart (I 45) from a checkpoint of the device: its state as it was (else the device starts from the fields of
+    // the checkpoint, as from an initial state)
+    if(!device_ckpt.empty())
+    {
+        string msg;
+
+        if(!pdev->restore(device_ckpt,msg))
+        {
+            if(p->mpirank==0)
+            cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): no restart, "<<msg<<" !!!"<<endl;
+            pgc->final(true);
+        }
+
+        device_ckpt.clear();
+        device_ckpt.shrink_to_fit();
+    }
 
     if(p->mpirank==0)
     cout<<"SFLOW device: "<<pdev->name()<<", "<<p->knox<<" x "<<p->knoy<<" cells, "
@@ -268,14 +307,38 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // semi-implicit step: the staggered diagnostics are those of the end of the step, before the wetting and drying
     // sweep after it (sflow_momentum_SI::cell_update); then the fields after the sweep
+    // (the wet flags of the outflow sides before the sweep: sflow_eta::depth_update sets the level of the cells wet then)
+    std::vector<int> wout(size_t(p->gcslout_count),-1);
+
     for(int pass = pdev->semi_implicit() ? 0 : 1; pass<2; ++pass)
     {
     pdev->pull(p,b,pass==0);
 
+        if(pass==0)
+        for(int n=0; n<p->gcslout_count; ++n)
+        {
+        i = p->gcslout[n][0];
+        j = p->gcslout[n][1];
+        wout[n] = p->wet[IJ];
+        }
+
     const int gcval_eta = 50 + p->F50;
 
     pgc->gcsl_start4Vint(p,p->wet,50);
-    pflow->waterlevel2D(p,b,pgc,b->eta);     // the level of the ghost cells of open edges
+
+    // the level of the ghost cells of open edges (waterlevel2D sets the wet cells of the outflow sides as well: those
+    // after the step as the device left them, sflow_eta::depth_update below)
+    {
+    std::vector<double> ek(size_t(p->gcslout_count));
+
+        for(int n=0; n<p->gcslout_count; ++n)
+        ek[n] = b->eta(p->gcslout[n][0],p->gcslout[n][1]);
+
+    pflow->waterlevel2D(p,b,pgc,b->eta);
+
+        for(int n=0; n<p->gcslout_count; ++n)
+        b->eta(p->gcslout[n][0],p->gcslout[n][1]) = ek[n];
+    }
     pgc->gcsl_start4(p,b->eta,gcval_eta);
     pgc->gcsl_start4(p,b->WL,gcval_eta);
     pgc->gcsl_start4(p,b->hp,gcval_eta);
@@ -300,8 +363,9 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // the level of the wet cells of an outflow side that is no open edge (F 50 2/3; sflow_eta::depth_update after the
     // step): the fields of the output as those of the CPU. The step itself takes the water column it kept
-    // (sflow_momentum_SI::si_restore), on the CPU as on the device
-    if(p->F50==2 || p->F50==3)
+    // (sflow_momentum_SI::si_restore), on the CPU as on the device. The explicit step with B 60 sets it on the device
+    // (in every stage and before the sweep at the end of the step)
+    if((p->F50==2 || p->F50==3) && !(p->B60>=1 && !pdev->semi_implicit()))
     {
         double wsfout = p->phimean;
 
@@ -326,10 +390,17 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
             if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
             continue;
 
-            if(p->wet[IJ]==1)
+            if((wout[n]>=0 ? wout[n] : p->wet[IJ])==1)
             {
             b->eta(i,j) = wsfout - p->wd;
             b->WL(i,j) = MAX(b->eta(i,j) + b->depth(i,j), 0.0);
+
+                // semi-implicit step: a cell the sweep after the step dried at that level shows the film (sflow_eta::wetdry)
+                if(wout[n]==1 && p->wet[IJ]==0)
+                {
+                b->WL(i,j) = p->A244;
+                b->eta(i,j) = p->A244 - b->depth(i,j);
+                }
             }
         }
 
@@ -351,10 +422,40 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     double temptime=pgc->timer();
     bool good;
 
+    // the relaxation wave generation (B 98 2): the targets of the wave theory at the start of the step (as the CPU:
+    // wavegen_2D_precalc before the step), to the device while it is idle
+    if(pdev->generation())
+    {
+        pflow->wavegen_2D_precalc(p,b,pgc);
+        std::vector<double> t;
+        const double r = pflow->device_gen_targets(p,t);
+        pdev->gen_targets(t,r);
+    }
+
     if(pdev->semi_implicit())
     {
     // the open boundaries of the step from the cells along the edges, the step, the time step of the next one
     pmom->device_edges(p,b,pgc,pdev);
+
+    // the level of the outflow sides for the wetting and drying sweep after the step (F 50 2/3, sflow_eta::depth_update)
+    if(p->F50==2 || p->F50==3)
+    {
+        double wsfout = p->phimean;
+
+        if(p->F62>-1.0e20)
+        {
+            if(p->F64==0)
+            wsfout = p->F62;
+
+            if(p->F64>0)
+            {
+            const double f = p->count<p->F64 ? 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5 : 1.0;
+            wsfout = f*p->F62 + (1.0-f)*p->F60;
+            }
+        }
+
+        pdev->set_outlevel(wsfout - p->wd);
+    }
 
     // the ship pressure (X 10 3): on the host while the device runs the first stage of the step
     if(p->X10==3)
@@ -480,6 +581,9 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     screen_timing(p,pgc,mtime);
 
     emergency_stop(p,b,pgc);
+
+    // checkpoint (P 48), stop signal: the state at the end of the step (the write pulls the fields of the device)
+    ckpt(p,b,pgc).step();
 }
 
 // X 10 3: the body moves to the end of the step and its pressure of the start is kept (sixdof_sflow::start_shipwave,
@@ -558,15 +662,26 @@ void sflow_f::device_edges(lexer *p, fdm2D *b, ghostcell *pgc)
     if(!any)
     return;
 
+    // in- and outflow (B 60, ioflow_f): the depth of the ghost cells of the inflow side as the CPU holds it (hp of the
+    // cells at the end of the step before, of zero gradient: sflow_eta::wetdry); the discharge and the velocities of
+    // the inflow ghost cells from it (Qin2D, inflow2D); the level of the outflow side of F 50 2/3 (waterlevel2D: the
+    // ghost cells of a wet cell, held over the step)
+    if(p->B60>=1)
+    pgc->gcsl_start4(p,b->hp,50 + p->F50);
+
     pflow->device_background(p);
     pflow->discharge2D(p,b,pgc);
     pflow->inflow2D(p,b,pgc,b->U,b->V,b->bed,b->eta);
+
+    if(p->B60>=1)
+    pflow->waterlevel2D(p,b,pgc,b->eta);
 
     for(int side=1; side<=4; ++side)
     if(pdev->edge_open(side))
     {
         const int di = side==1 ? -1 : side==2 ? 1 : 0;
         const int dj = side==3 ? -1 : side==4 ? 1 : 0;
+        const int kind = pdev->edge_kind(side);
 
         for(n=0; n<pdev->edge_cells(side); ++n)
         {
@@ -574,7 +689,14 @@ void sflow_f::device_edges(lexer *p, fdm2D *b, ghostcell *pgc)
         j = side==3 ? 0 : side==4 ? p->knoy-1 : n;
 
         double hg = 0.0;
-        const bool own = pflow->device_edge_level(p,side,i,j,hg);
+        bool own = pflow->device_edge_level(p,side,i,j,hg);
+
+        // the outflow side of B 60 with F 50 2/3: the level of the ghost cells of a wet cell
+        if(kind==3 && (p->F50==2 || p->F50==3) && p->wet[IJ]==1)
+        {
+        own = true;
+        hg = b->eta(i+di,j+dj) + b->depth(i,j);
+        }
 
         pdev->edge_set(side,n,own,own ? hg - b->depth(i,j) : 0.0,b->U(i+di,j+dj),b->V(i+di,j+dj));
         }

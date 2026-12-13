@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_device.h"
+#include"sflow_curv.h"
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -70,6 +71,36 @@ void sflow_device::si_level(int l)
 }
 
 //  ------------------------------------------------------------------ set-up
+//  curvilinear grid (sflow_momentum_SI: fdn, sflow_curv::grad5): the normal distances of the faces of the cells and the
+//  Jacobian of the gradient of the cells, 7 numbers per cell (SIA_CG; the semi-implicit step and the non-hydrostatic
+//  pressure of the explicit step)
+void sflow_device::curv_cg(lexer *p)
+{
+    if(p->geo_curv!=1)
+    return;
+
+    const int jm=p->jmax;
+    auto xc=[&](long q){return p->XC2D[q];};
+    auto yc=[&](long q){return p->YC2D[q];};
+
+    for(int i=-2;i<nx+2;++i)
+    for(int j=-2;j<ny+2;++j)
+    {
+        const long q=(long)(i+3)*nj + j+3;
+        const double d1=sflow_curv::dnorm(p,1,i,j), d2=sflow_curv::dnorm(p,2,i,j);
+        const double xe=xc(q+jm) - xc(q-jm), ye=yc(q+jm) - yc(q-jm);
+        const double xn=xc(q+1) - xc(q-1), yn=yc(q+1) - yc(q-1);
+
+        set(SIA_CG,7*q,d1>1.0e-12 ? d1 : 1.0e-12);
+        set(SIA_CG,7*q+1,d2>1.0e-12 ? d2 : 1.0e-12);
+        set(SIA_CG,7*q+2,xe);
+        set(SIA_CG,7*q+3,ye);
+        set(SIA_CG,7*q+4,xn);
+        set(SIA_CG,7*q+5,yn);
+        set(SIA_CG,7*q+6,xe*yn - ye*xn);
+    }
+}
+
 void sflow_device::si_ini(lexer *p,fdm2D *b)
 {
     const int mg=increment::marge;
@@ -84,8 +115,10 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
     for(int q=0;q<nx;++q) ux=std::max(ux,fabs(p->DXN[q+mg] - p->DXN[mg])/p->DXN[mg]);
     for(int q=0;q<ny;++q) uy=std::max(uy,fabs(p->DYN[q+mg] - p->DYN[mg])/p->DYN[mg]);
     //  not with the ship pressure (X 10 3), as the CPU
-    P.hox=(ux<1.0e-8 && p->X10!=3) ? 1 : 0;
-    P.hoy=(uy<1.0e-8 && p->j_dir==1 && p->X10!=3) ? 1 : 0;
+    P.hox=(ux<1.0e-8 && p->X10!=3 && p->geo_curv!=1) ? 1 : 0;
+    P.hoy=(uy<1.0e-8 && p->j_dir==1 && p->X10!=3 && p->geo_curv!=1) ? 1 : 0;
+
+    curv_cg(p);
     P.ship=(p->X10==3) ? 1 : 0;
     P.nu=p->W2;
 
@@ -275,8 +308,8 @@ void sflow_device::si_rows(int pass,double pdry)
     si_level(0);
     P.pass=pass;
     P.a=pdry;
-    {const int a[14]={E,L,SFA_DEP,SIA_R1,SIA_RR1,SIA_BD,SIA_PW,SIA_D,SIA_AXS,SIA_AYS,SIA_R,SIA_RR,SFA_RDX,SFA_RDY};
-     launch(SIK_WDROWS,a,14,ny,nx);}
+    {const int a[15]={E,L,SFA_DEP,SIA_R1,SIA_RR1,SIA_BD,SIA_PW,SIA_D,SIA_AXS,SIA_AYS,SIA_R,SIA_RR,SFA_RDX,SFA_RDY,SFA_MET};
+     launch(SIK_WDROWS,a,15,ny,nx);}
     P.pass=0;
     P.a=0.0;
 
@@ -573,13 +606,15 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
     {const int a[8]={E,L,SFA_DEP,W,SFA_RDX,SFA_RDY,SIA_DWC,SFA_FL}; launch(SIK_CLIFF,a,8,ny,nx);}
 
     //  1. faces and cells at t^n
-    {const int a[17]={E,L,SFA_DEP,W,SFA_V,SFA_UH0,SIA_KS,SIA_QX,SIA_HXO,SIA_QXO,SIA_HX,SIA_ALX,SIA_MFX,SIA_QXA,SIA_QXN,SIA_SEX,SFA_FL};
-     launch(SIK_XFACE_A,a,17,ny,nx+1);}
-    {const int a[17]={E,L,SFA_DEP,W,SFA_U,SFA_VH0,SIA_KS,SIA_QY,SIA_HYO,SIA_QYO,SIA_HY,SIA_ALY,SIA_MFY,SIA_QYA,SIA_QYN,SIA_SEY,SFA_FL};
-     launch(SIK_YFACE_A,a,17,ny+1,nx);}
-    {const int a[20]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY,
-                      SIA_WLQ,SIA_FWC,SIA_DWC,SFA_FL};
-     launch(SIK_CELL_A,a,20,ny,nx);}
+    {const int a[20]={E,L,SFA_DEP,W,SFA_V,SFA_UH0,SIA_KS,SIA_QX,SIA_HXO,SIA_QXO,SIA_HX,SIA_ALX,SIA_MFX,SIA_QXA,SIA_QXN,SIA_SEX,SFA_FL,
+                      SFA_U,SFA_VH0,SFA_MET};
+     launch(SIK_XFACE_A,a,20,ny,nx+1);}
+    {const int a[20]={E,L,SFA_DEP,W,SFA_U,SFA_VH0,SIA_KS,SIA_QY,SIA_HYO,SIA_QYO,SIA_HY,SIA_ALY,SIA_MFY,SIA_QYA,SIA_QYN,SIA_SEY,SFA_FL,
+                      SFA_V,SFA_UH0,SFA_MET};
+     launch(SIK_YFACE_A,a,20,ny+1,nx);}
+    {const int a[21]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY,
+                      SIA_WLQ,SIA_FWC,SIA_DWC,SFA_FL,SFA_MET};
+     launch(SIK_CELL_A,a,21,ny,nx);}
 
     //  3. predictor
     if(srk==1)
@@ -593,17 +628,17 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
 
         //  one step: BCG advection with its source term
         P.a=0.0;
-        {const int a[20]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS};
-         launch(SIK_XFLUX,a,20,ny,nx+1);}
-        {const int a[20]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS};
-         launch(SIK_YFLUX,a,20,ny+1,nx);}
+        {const int a[22]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS,SFA_MET,SIA_CG};
+         launch(SIK_XFLUX,a,22,ny,nx+1);}
+        {const int a[22]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS,SFA_MET,SIA_CG};
+         launch(SIK_YFLUX,a,22,ny+1,nx);}
         //  A 212 2: the ghost cells of the velocities first (walls mirrored, open edges as the host set them, solids), as
         //  the stages of the SSP-RK predictors
         if(idiff)
         {
             P.pass=2;
-            {const int a[8]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDX}; launch(SFK_WALLX,a,8);}
-            {const int a[8]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDY}; launch(SFK_WALLY,a,8);}
+            {const int a[9]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET}; launch(SFK_WALLX,a,9);}
+            {const int a[9]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET}; launch(SFK_WALLY,a,9);}
             P.pass=0;
 
             if(ngl>0)
@@ -612,9 +647,9 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
             diffusion(p,E,L,W,SFA_UH0,SFA_VH0);
         }
 
-        {const int a[18]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
-                          idiff ? SIA_UHD : SFA_UH0,idiff ? SIA_VHD : SFA_VH0};
-         launch(SIK_PRED,a,18,ny,nx);}
+        {const int a[19]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
+                          idiff ? SIA_UHD : SFA_UH0,idiff ? SIA_VHD : SFA_VH0,SFA_MET};
+         launch(SIK_PRED,a,19,ny,nx);}
     }
     else
     {
@@ -634,37 +669,39 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
 
             if(s==1)
             {
-                const int a[19]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,
-                                 NHA_DNX,NHA_DNY,SIA_DWC,SFA_FL,SIA_SPS};
-                launch(SIK_ACCEL,a,19,ny,nx);
+                const int a[20]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,
+                                 NHA_DNX,NHA_DNY,SIA_DWC,SFA_FL,SIA_SPS,SIA_CG};
+                launch(SIK_ACCEL,a,20,ny,nx);
             }
 
             if(s>=1)
             {
-                const int a[17]={E,L,SFA_DEP,W,UHs,VHs,SIA_ACU,SIA_ACV,SFA_ETA2,SIA_WLQ,SIA_FWC,SIA_QXO,SIA_QYO,SFA_U,SFA_V,SFA_RDX,SFA_RDY};
-                launch(SIK_SVEL,a,17,ny,nx);
+                const int a[18]={E,L,SFA_DEP,W,UHs,VHs,SIA_ACU,SIA_ACV,SFA_ETA2,SIA_WLQ,SIA_FWC,SIA_QXO,SIA_QYO,SFA_U,SFA_V,SFA_RDX,SFA_RDY,SFA_MET};
+                launch(SIK_SVEL,a,18,ny,nx);
             }
 
             //  ghost cells of the velocities: walls mirrored, open edges as the host set them (sfl_edge_x)
             P.pass=2;
-            {const int a[8]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDX}; launch(SFK_WALLX,a,8);}
-            {const int a[8]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDY}; launch(SFK_WALLY,a,8);}
+            {const int a[9]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET}; launch(SFK_WALLX,a,9);}
+            {const int a[9]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET}; launch(SFK_WALLY,a,9);}
             P.pass=0;
 
             //  and those of the solids inside the grid
             if(ngl>0)
             solid_ghosts();
 
-            {const int a[16]={E,L,SFA_U,SFA_V,UHs,SFA_UH0,SIA_FWC,SIA_ALX,SIA_HX,SIA_QXO,SIA_QXN,SFA_FUX,SFA_FVX,SFA_CX,SIA_DPX,SIA_SEX};
-             launch(SIK_XFLUXR,a,16,ny,nx+1);}
-            {const int a[16]={E,L,SFA_U,SFA_V,VHs,SFA_VH0,SIA_FWC,SIA_ALY,SIA_HY,SIA_QYO,SIA_QYN,SFA_FUY,SFA_FVY,SFA_CY,SIA_DPY,SIA_SEY};
-             launch(SIK_YFLUXR,a,16,ny+1,nx);}
+            {const int a[20]={E,L,SFA_U,SFA_V,UHs,SFA_UH0,SIA_FWC,SIA_ALX,SIA_HX,SIA_QXO,SIA_QXN,SFA_FUX,SFA_FVX,SFA_CX,SIA_DPX,SIA_SEX,
+                              VHs,SFA_VH0,SFA_MET,SIA_CG};
+             launch(SIK_XFLUXR,a,20,ny,nx+1);}
+            {const int a[20]={E,L,SFA_U,SFA_V,VHs,SFA_VH0,SIA_FWC,SIA_ALY,SIA_HY,SIA_QYO,SIA_QYN,SFA_FUY,SFA_FVY,SFA_CY,SIA_DPY,SIA_SEY,
+                              UHs,SFA_UH0,SFA_MET,SIA_CG};
+             launch(SIK_YFLUXR,a,20,ny+1,nx);}
             if(idiff)
             diffusion(p,E,L,W,UHs,VHs);
 
-            {const int a[18]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
-                              idiff ? SIA_UHD : UHs,idiff ? SIA_VHD : VHs};
-             launch(SIK_PRED,a,18,ny,nx);}
+            {const int a[19]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
+                              idiff ? SIA_UHD : UHs,idiff ? SIA_VHD : VHs,SFA_MET};
+             launch(SIK_PRED,a,19,ny,nx);}
 
             //  the host part of the step that the later stages read (the ship pressure: sis_accel), while the device
             //  runs the first stage
@@ -679,12 +716,14 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
     }
 
     //  4.-6. face predictor and the eta system for the increment of the level
-    {const int a[16]={E,L,SFA_EL2,SIA_HOC,SFA_UH1,SIA_HX,SIA_ALX,SFA_FEX,SIA_CX0,SIA_QXE,SIA_AX,SIA_AXS,SFA_RDY,SIA_DPX,SIA_SEX,SIA_SPS};
-     launch(SIK_XASM,a,16,ny,nx+1);}
-    {const int a[16]={E,L,SFA_EL2,SIA_HOC,SFA_VH1,SIA_HY,SIA_ALY,SFA_FEY,SIA_CY0,SIA_QYE,SIA_AY,SIA_AYS,SFA_RDX,SIA_DPY,SIA_SEY,SIA_SPS};
-     launch(SIK_YASM,a,16,ny+1,nx);}
-    {const int a[15]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R1,SIA_RR1,SIA_BD,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY};
-     launch(SIK_RHS,a,15,ny,nx);}
+    {const int a[19]={E,L,SFA_EL2,SIA_HOC,SFA_UH1,SIA_HX,SIA_ALX,SFA_FEX,SIA_CX0,SIA_QXE,SIA_AX,SIA_AXS,SFA_RDY,SIA_DPX,SIA_SEX,SIA_SPS,
+                      SFA_VH1,SFA_MET,SIA_CG};
+     launch(SIK_XASM,a,19,ny,nx+1);}
+    {const int a[19]={E,L,SFA_EL2,SIA_HOC,SFA_VH1,SIA_HY,SIA_ALY,SFA_FEY,SIA_CY0,SIA_QYE,SIA_AY,SIA_AYS,SFA_RDX,SIA_DPY,SIA_SEY,SIA_SPS,
+                      SFA_UH1,SFA_MET,SIA_CG};
+     launch(SIK_YASM,a,19,ny+1,nx);}
+    {const int a[16]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R1,SIA_RR1,SIA_BD,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY,SFA_MET};
+     launch(SIK_RHS,a,16,ny,nx);}
 
     //  non-hydrostatic pressure (A 220 2/3): the level and the pressure from one coupled system (sflow_device_nh.cpp)
     if(nh)
@@ -786,28 +825,49 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
     //  7.-9. q^{n+1}, the level, the wet cells, the momentum of the cells
     {const int a[9]={E,L,SIA_D,SIA_HX,SIA_QXE,SIA_AX,SIA_QX,SIA_SEX,NHA_QNX}; launch(SIK_XQNEW,a,9,ny,nx+1);}
     {const int a[9]={E,L,SIA_D,SIA_HY,SIA_QYE,SIA_AY,SIA_QY,SIA_SEY,NHA_QNY}; launch(SIK_YQNEW,a,9,ny+1,nx);}
-    {const int a[12]={E,L,SFA_DEP,SIA_QX,SIA_QY,SIA_QXN,SIA_QYN,En,Ln,SFA_EL2,SFA_RDX,SFA_RDY}; launch(SIK_ETA,a,12,ny,nx);}
+    {const int a[13]={E,L,SFA_DEP,SIA_QX,SIA_QY,SIA_QXN,SIA_QYN,En,Ln,SFA_EL2,SFA_RDX,SFA_RDY,SFA_MET}; launch(SIK_ETA,a,13,ny,nx);}
 
     P.nofilm=1;
     {const int a[6]={En,Ln,SFA_DEP,W,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
     {const int a[7]={En,Ln,SFA_DEP,W,SFA_TMP,Wn,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
     P.nofilm=0;
 
-    {const int a[25]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_UH1,SFA_UH2,SIA_HX,SIA_MFX,SFA_FEX,SIA_CX0,SFA_ETA2,SFA_KL,SFA_UH0,SFA_U,SIA_DPX,SIA_SEX,
-                      NHA_QNX,NHA_DNX,SIA_DWC,SFA_FL,SIA_SPS};
-     launch(SIK_XMOM,a,25,ny,nx);}
-    {const int a[25]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_VH1,SFA_VH2,SIA_HY,SIA_MFY,SFA_FEY,SIA_CY0,SFA_ETA2,SFA_KL,SFA_VH0,SFA_V,SIA_DPY,SIA_SEY,
-                      NHA_QNY,NHA_DNY,SIA_DWC,SFA_FL,SIA_SPS};
-     launch(SIK_YMOM,a,25,ny,nx);}
+    //  curvilinear grid: both components of a cell together (cell_update)
+    if(P.curv!=0)
+    {
+        //  the non-hydrostatic increment of the cell momentum (nh_cell), its own kernel (the Metal limit of 31 buffers)
+        if(P.nh!=0)
+        {const int a[15]={E,L,SIA_D,SFA_DEP,Wn,SIA_HX,SIA_HY,SIA_SEX,SIA_SEY,SFA_FL,SFA_MET,NHA_QNX,NHA_QNY,NHA_DNX,NHA_DNY};
+         launch(NHK_CVEC,a,15,ny,nx);}
+        {const int a[30]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SIA_HX,SIA_HY,SIA_MFX,SIA_MFY,SFA_FEX,SFA_FEY,SFA_ETA2,SFA_KL,
+                          SFA_UH0,SFA_VH0,SFA_U,SFA_V,SIA_SEX,SIA_SEY,SFA_FL,SFA_MET,SIA_CG,NHA_DNX,NHA_DNY};
+         launch(SIK_CMOM,a,30,ny,nx);}
+    }
+    else
+    {
+        {const int a[25]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_UH1,SFA_UH2,SIA_HX,SIA_MFX,SFA_FEX,SIA_CX0,SFA_ETA2,SFA_KL,SFA_UH0,SFA_U,SIA_DPX,SIA_SEX,
+                          NHA_QNX,NHA_DNX,SIA_DWC,SFA_FL,SIA_SPS};
+         launch(SIK_XMOM,a,25,ny,nx);}
+        {const int a[25]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_VH1,SFA_VH2,SIA_HY,SIA_MFY,SFA_FEY,SIA_CY0,SFA_ETA2,SFA_KL,SFA_VH0,SFA_V,SIA_DPY,SIA_SEY,
+                          NHA_QNY,NHA_DNY,SIA_DWC,SFA_FL,SIA_SPS};
+         launch(SIK_YMOM,a,25,ny,nx);}
+    }
 
     //  non-hydrostatic pressure: W H of t^{n+1} (nh_cell), P of the hydrostatic cells zero
     if(nh)
-    {const int a[10]={Wn,NHA_WHP,NHA_CC,NHA_P,SIA_WLQ,NHA_PHI,NHA_WH,En,Ln,SFA_DEP}; launch(NHK_FIN,a,10,ny,nx);}
+    {const int a[11]={Wn,NHA_WHP,NHA_CC,NHA_P,SIA_WLQ,NHA_PHI,NHA_WH,En,Ln,SFA_DEP,SFA_FL}; launch(NHK_FIN,a,11,ny,nx);}
 
     //  the numerical beach (B 99 1/2: relax, once per step); the face discharges follow the change of the momenta
     if(beach)
     {
+        //  the relaxation wave generation (B 98 2): the level of its zone before (in the CPU's relax eta_relax both),
+        //  the momenta after the clamp of the level; set_gen sets the weights of the beach to 1 without one
+        if(gen && (P.gsw&1)!=0)
+        {const int a[4]={SIA_GEN,En,Ln,SFA_EL2}; launch(SIK_GENE,a,4,P.ngen,1);}
         {const int a[13]={SIA_NB,En,Ln,SFA_DEP,Wn,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_UH2,SFA_VH2,SFA_FL,SFA_EL2}; launch(SIK_RELAX,a,13,ny,nx);}
+        if(gen && (P.gsw&14)!=0)
+        {const int a[12]={SIA_GEN,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_UH2,SFA_VH2,nh ? NHA_WH : SFA_UH0,En,Ln,SFA_DEP,Wn};
+         launch(SIK_GENM,a,12,P.ngen,1);}
         {const int a[3]={SIA_HX,SFA_UH2,SIA_QX}; launch(SIK_XRELAX,a,3,ny,nx);}
         {const int a[3]={SIA_HY,SFA_VH2,SIA_QY}; launch(SIK_YRELAX,a,3,ny,nx);}
         if(nh)
@@ -817,11 +877,17 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
     //  the wetting and drying sweep at the end of the step (sflow_f: sflow_eta::depth_update), flags only: the
     //  scheme keeps the water of a cell that dries (si_restore).  The flags of the sweep are in the array of the
     //  start of the step again, the ones before it in the other (pull: the film and the diagnostics of the output).
-    //  The momentum of a cell the sweep dried goes at the start of the next step (above)
+    //  The momentum of a cell the sweep dried goes at the start of the next step (above). F 50 2/3: the sweep sees the
+    //  wet cells of the outflow sides at the level of the outflow (sflow_eta::depth_update), their level is restored
+    //  after it
+    if(nout>0)
+    {const int a[5]={SIA_OL,En,Ln,Wn,SIA_OLV}; launch(SFK_OUTLV,a,5,nout,1);}
     P.nofilm=1;
     {const int a[6]={En,Ln,SFA_DEP,Wn,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
     {const int a[7]={En,Ln,SFA_DEP,Wn,SFA_TMP,W,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
     P.nofilm=0;
+    if(nout>0)
+    {const int a[4]={SIA_OL,En,Ln,SIA_OLV}; launch(SFK_OUTRS,a,4,nout,1);}
 
     le=1-le;
     sfirst=false;
@@ -832,11 +898,20 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
 //  gravity wave Courant number (10; A 228 < 0: -A 228) over the wet cells
 bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
 {
+    //  F 50 2/3: the time step of the CPU sees the wet cells of the outflow sides at the level of the outflow
+    //  (sflow_eta::depth_update sets it before sflow_timestep_SI, for the cells wet before its sweep: the flags before
+    //  the sweep at the end of the step); the level of these cells is restored after the reduction
+    if(nout>0)
+    {const int a[5]={SIA_OL,SFA_ETA0+le,SFA_EL0+le,SFA_WET0+1-wc,SIA_OLV}; launch(SFK_OUTLV,a,5,nout,1);}
+
     {
-        const int a[14]={SFA_ETA0+le,SFA_EL0+le,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_ETA0+1-le,SFA_EL0+1-le,SIA_D,SIA_AX,SIA_AY,
-                         SFA_RDX,SFA_RDY,SIA_RED};
-        launch(SIK_REDUCE,a,14,nb,nx);
+        const int a[15]={SFA_ETA0+le,SFA_EL0+le,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_ETA0+1-le,SFA_EL0+1-le,SIA_D,SIA_AX,SIA_AY,
+                         SFA_RDX,SFA_RDY,SIA_RED,SFA_MET};
+        launch(SIK_REDUCE,a,15,nb,nx);
     }
+
+    if(nout>0)
+    {const int a[4]={SIA_OL,SFA_ETA0+le,SFA_EL0+le,SIA_OLV}; launch(SFK_OUTRS,a,4,nout,1);}
 
     const double t0=si_now();
     const bool good=be->sync(fail);
@@ -854,6 +929,28 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
         vm=std::max(vm,get(SIA_RED,8*r+4));
         bad+=get(SIA_RED,8*r+5);
         vol+=get(SIA_RED,8*r+6);
+    }
+
+    //  the volume of the step without the level of the outflow (the reduction above saw it)
+    if(nout>0)
+    {
+        const unsigned char *wb=(const unsigned char*)(base+off[SFA_WET0+1-wc]);
+        const double lv=P.lvo + ((P.mode&2)!=0 ? P.lvl : 0.0);
+
+        for(int k=0;k<nout;++k)
+        {
+            const long q=olq[k];
+
+            if(wb[q]!=1)
+            continue;
+
+            const int i=int(q/nj)-3, j=int(q%nj)-3;
+            const double d=get(SFA_DEP,q);
+            const double h0=(get(SIA_OLV,2*k) + d) + get(SIA_OLV,2*k+1);
+            const double h1=lv + d;
+            const double ar=P.curv!=0 ? get(SFA_MET,7*q+6) : 1.0/(get(SFA_RDX,i+3)*get(SFA_RDY,j+3));
+            vol-=(std::max(h1,0.0) - std::max(h0,0.0))*ar;
+        }
     }
 
     p->dt_old=p->dt;

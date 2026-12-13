@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_2d_tide_flather",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "same_as": "nhflow_2d_tide_flather",
+ "same_as_rtol": 0.02,
+ "description": "nhflow_2d_tide_flather on the reference device in single precision (A 500 2): the progressive tide through a Riemann edge (B 520 3) at x- and out through a Flather edge (B 520 4) at x+, the arithmetic of the Metal GPU: within 0.02 of the CPU run (the largest difference of a field relative to its largest value; 1e-04 of the velocities, 6e-03 of the non-hydrostatic pressure, which these long waves have only at the level of the single-precision solve).",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "tide",
+  "iowave",
+  "bc_zone",
+  "background",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the open edges Riemann x-, Flather x+ (nhflow_device_kernels_edge.h), single precision"
+ ],
+ "architect": "Hans Bihs"
+}

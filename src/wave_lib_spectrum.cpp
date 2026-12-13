@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include<random>
 #include"wave_lib_spectrum.h"
 #include"lexer.h"
 #include"ghostcell.h"
@@ -700,16 +701,14 @@ void wave_lib_spectrum::amplitudes_focused(lexer *p)
 
 void wave_lib_spectrum::phases_irregular(lexer *p)
 {
-    if(p->B139>0)
-    srand(p->B139);
-
-    if(p->B139==0)
-    srand((unsigned)time(0));
+    // the random phases from std::mt19937, whose sequence the C++ standard fixes: the same phases on every platform
+    // (srand / rand gave other phases with glibc and with macOS for the same seed B 139)
+    std::mt19937 gen(p->B139>0 ? unsigned(p->B139) : unsigned(time(0)));
 
     // make phases
     if(p->mpirank==0)
 	for(int n=0;n<p->wN;++n)
-	ei[n]  = double(rand() % 628)/100.0;
+	ei[n]  = double(gen() % 628)/100.0;
 }
 
 void wave_lib_spectrum::phases_focused(lexer *p)

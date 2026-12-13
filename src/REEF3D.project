@@ -700,7 +700,10 @@
           <VirtualDirectory Name="Device">
             <File Name="nhflow_device.h"/>
             <File Name="nhflow_device_kernels.h"/>
+            <File Name="nhflow_device_kernels_turb.h"/>
+            <File Name="nhflow_device_kernels_edge.h"/>
             <File Name="nhflow_device_runner.h"/>
+            <File Name="nhflow_device_waves.h"/>
           </VirtualDirectory>
           <File Name="fdm_nhf.h"/>
         </VirtualDirectory>
@@ -3845,6 +3848,7 @@
             <File Name="iowave_nhflow_ini.cpp"/>
             <File Name="iowave_nhflow_precalc.cpp"/>
             <File Name="iowave_nhflow_relax.cpp"/>
+            <File Name="iowave_nhflow_device.cpp"/>
             <File Name="iowave_nhflow_tide.cpp"/>
             <File Name="iowave_nhflow_precalc_relax.cpp"/>
             <File Name="nhflow_rankprof.cpp"/>

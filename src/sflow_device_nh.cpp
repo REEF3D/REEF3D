@@ -220,18 +220,18 @@ bool sflow_device::nh_wait(double *sc,int n,int at)
 //  after the eta system of the step is assembled (sis_xasm, sis_yasm, sis_rhs)
 void sflow_device::nh_assemble(int E,int L,int W)
 {
-    {const int a[21]={E,L,SFA_DEP,W,NHA_WH,NHA_AWO,NHA_WHP,SIA_QXN,SIA_QYN,SFA_UH0,SFA_VH0,NHA_NU,NHA_NV,NHA_UM1,NHA_VM1,
-                      NHA_ACT,SFA_RDX,SFA_RDY,SIA_PW,SIA_DWC,SFA_FL};
-     launch(NHK_PRE,a,21,ny,nx);}
-    {const int a[23]={E,L,SFA_DEP,SFA_U,SFA_V,NHA_NU,NHA_NV,NHA_UM1,NHA_VM1,NHA_ACT,SFA_ETA2,SIA_WLQ,NHA_WHP,NHA_PHI,NHA_LC0,
-                      NHA_CC,NHA_CST,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,W,SFA_FL};
-     launch(NHK_PHI,a,23,ny,nx);}
-    {const int a[20]={E,L,SFA_DEP,SIA_HX,SIA_ALX,SIA_AX,SIA_QXE,SFA_ETA2,SIA_WLQ,NHA_PHI,NHA_LC0,NHA_ACT,NHA_CX,NHA_K1X,
-                      NHA_K2X,SIA_DPX,SIA_SEX,SIA_HOC,NHA_P,NHA_PO};
-     launch(NHK_XCOEF,a,20,ny,nx+1);}
-    {const int a[20]={E,L,SFA_DEP,SIA_HY,SIA_ALY,SIA_AY,SIA_QYE,SFA_ETA2,SIA_WLQ,NHA_PHI,NHA_LC0,NHA_ACT,NHA_CY,NHA_K1Y,
-                      NHA_K2Y,SIA_DPY,SIA_SEY,SIA_HOC,NHA_P,NHA_PO};
-     launch(NHK_YCOEF,a,20,ny+1,nx);}
+    {const int a[22]={E,L,SFA_DEP,W,NHA_WH,NHA_AWO,NHA_WHP,SIA_QXN,SIA_QYN,SFA_UH0,SFA_VH0,NHA_NU,NHA_NV,NHA_UM1,NHA_VM1,
+                      NHA_ACT,SFA_RDX,SFA_RDY,SIA_PW,SIA_DWC,SFA_FL,SFA_MET};
+     launch(NHK_PRE,a,22,ny,nx);}
+    {const int a[25]={E,L,SFA_DEP,SFA_U,SFA_V,NHA_NU,NHA_NV,NHA_UM1,NHA_VM1,NHA_ACT,SFA_ETA2,SIA_WLQ,NHA_WHP,NHA_PHI,NHA_LC0,
+                      NHA_CC,NHA_CST,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,W,SFA_FL,SFA_MET,SIA_CG};
+     launch(NHK_PHI,a,25,ny,nx);}
+    {const int a[22]={E,L,SFA_DEP,SIA_HX,SIA_ALX,SIA_AX,SIA_QXE,SFA_ETA2,SIA_WLQ,NHA_PHI,NHA_LC0,NHA_ACT,NHA_CX,NHA_K1X,
+                      NHA_K2X,SIA_DPX,SIA_SEX,SIA_HOC,NHA_P,NHA_PO,SFA_MET,SIA_CG};
+     launch(NHK_XCOEF,a,22,ny,nx+1);}
+    {const int a[22]={E,L,SFA_DEP,SIA_HY,SIA_ALY,SIA_AY,SIA_QYE,SFA_ETA2,SIA_WLQ,NHA_PHI,NHA_LC0,NHA_ACT,NHA_CY,NHA_K1Y,
+                      NHA_K2Y,SIA_DPY,SIA_SEY,SIA_HOC,NHA_P,NHA_PO,SFA_MET,SIA_CG};
+     launch(NHK_YCOEF,a,22,ny+1,nx);}
 }
 
 //  the coupled solve with the wetting and drying iteration; then the non-hydrostatic discharges of the faces
@@ -421,8 +421,8 @@ void sflow_device::nh_solve(int E,int L)
     si_level(0);
     if(P.bdisp>0.0)
     {const int a[3]={SIA_D,NHA_CC,NHA_LP}; launch(NHK_LAP,a,3,ny,nx);}
-    {const int a[5]={NHA_P,NHA_LP,NHA_CX,NHA_K1X,NHA_QNX}; launch(NHK_XQN,a,5,ny,nx+1);}
-    {const int a[5]={NHA_P,NHA_LP,NHA_CY,NHA_K1Y,NHA_QNY}; launch(NHK_YQN,a,5,ny+1,nx);}
+    {const int a[6]={NHA_P,NHA_LP,NHA_CX,NHA_K1X,NHA_QNX,SFA_MET}; launch(NHK_XQN,a,6,ny,nx+1);}
+    {const int a[6]={NHA_P,NHA_LP,NHA_CY,NHA_K1Y,NHA_QNY,SFA_MET}; launch(NHK_YQN,a,6,ny+1,nx);}
 }
 
 //  FGMRES(m) of nh_solve with its scalars on the device (nhs_gini, nhs_givens, nhs_ysolve, nhs_adds): the steps of a

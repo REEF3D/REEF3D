@@ -77,6 +77,7 @@ public:
     
     void wave_parameters(lexer*,ghostcell*);
     void parameters(lexer*,ghostcell*) override final;
+    bool wave_harmonics(wave_harm&) const override final;
     void wave_prestep(lexer*,ghostcell*) override final;
     bool wave_mass_flux(lexer*, double&, double&) override final;   // B 533
     

@@ -48,6 +48,12 @@ public:
         fd("turb_KN",'C',KN); fd("turb_EN",'C',EN);
     }
 
+    void device_arrays(double **kin, double **eps, double **kn, double **en, int **wetn, double **tq) override
+    {
+        nhflow_rans_io::device_arrays(kin,eps,kn,en,wetn,tq);
+        *kn = KN; *en = EN;
+    }
+
 
 private:
     int gcval_kin, gcval_eps;

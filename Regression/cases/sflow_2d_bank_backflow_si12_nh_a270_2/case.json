@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_bank_backflow_si12_nh",
+ "ctrl_add": [
+  "A 270 2"
+ ],
+ "same_as": "sflow_2d_bank_backflow_si12_nh",
+ "same_as_rtol": 0.001,
+ "description": "sflow_2d_bank_backflow_si12_nh on the reference device in single precision (A 270 2): the semi-implicit step with the non-hydrostatic pressure (A 220 2) and in- and outflow (B 60) with wetting and drying on the bank: W H limited as U H and V H, a tenth of A 531 in the thin water next to a dry cell (sfl_froude_lim; it had the full limit). Within 0.001 of the CPU run (both solves of the coupled system stop at 1e-6; solved to 1e-14 the device and the CPU agree to 1e-14) (needs patch Metal GPU/SFLOW/0046).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "inflow",
+  "device",
+  "quick"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): in- and outflow (B 60) with the non-hydrostatic pressure"
+ ],
+ "architect": "Hans Bihs"
+}

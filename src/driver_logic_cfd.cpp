@@ -745,6 +745,12 @@ void driver::logic_cfd()
     removed_option(p,pgc,p->F81==1 && (p->D30<1 || p->D30>3 || p->W32>0),"F 81 1: the single phase (p = 0 at the free surface) needs the incompressible projection (D 30 1, 2, 3, no W 32).");
     removed_option(p,pgc,picfsf && p->F46>0,"F 81 1/2: the volume correction of the level set (F 46) does not apply to the free surface from the particles.");
 
+// F 69: the local volume correction of the level set (momentum_rk::levelset_volume_local)
+    removed_option(p,pgc,p->F69<0 || p->F69>1,"F 69: the local volume correction of the level set is 0 or 1.");
+    removed_option(p,pgc,p->F69>0 && (p->F30<=0 || p->F80>0 || p->F81>0 || p->F300>0),"F 69 1: the local volume correction needs the level set (F 30), without VOF (F 80), PIC (F 81) or multiphase (F 300).");
+    removed_option(p,pgc,p->F69>0 && p->G1>0,"F 69 1: the local volume correction works on uniform grids (no mesh refinement G 1) yet.");
+    removed_option(p,pgc,p->F69>0 && p->F46>0,"F 69 1: one volume correction at a time (F 46 or F 69).");
+
 // F 41 1: the single-phase level set (cfd_singlephase.h): the water only, p = 0 at the free surface
     if(p->F41!=0)
     {
