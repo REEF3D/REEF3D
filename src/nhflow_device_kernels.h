@@ -99,12 +99,14 @@ Architect: Hans Bihs
                       NHF_INL sfr nhf_cos(sfr x){return std::cos(x);}        \
                       NHF_INL sfr nhf_sin(sfr x){return std::sin(x);}        \
                       NHF_INL sfr nhf_exp(sfr x){return std::exp(x);}        \
+                      NHF_INL sfr nhf_log(sfr x){return std::log(x);}        \
                       __VA_ARGS__ }                                          \
     namespace nhk64 { typedef double sfr; typedef unsigned char nhf_u8;      \
                       NHF_INL sfr nhf_sqrt(sfr x){return std::sqrt(x);}      \
                       NHF_INL sfr nhf_cos(sfr x){return std::cos(x);}        \
                       NHF_INL sfr nhf_sin(sfr x){return std::sin(x);}        \
                       NHF_INL sfr nhf_exp(sfr x){return std::exp(x);}        \
+                      NHF_INL sfr nhf_log(sfr x){return std::log(x);}        \
                       __VA_ARGS__ }
 
 #define device
@@ -127,7 +129,8 @@ struct nhf_par
     int form;                    // nhk_level: 0 a eta0 + (1-a) eta_i + (1-a) dt K, 1 the increment form of RK3 stage 3
     int a532;                    // Froude number limiter area (A 532)
     int zero;                    // the cell value 0 (scalars of the reduction rows)
-    int pad;
+    int fric;                    // A 519 (nhflow_bcmom): 1 the bed friction of the bottom cells after the update of the stage,
+                                 // 2 the friction of the wall faces (A 519 2) in the momenta
     int wsw;                     // the relaxation zones (nhk_level, nhk_wtarget, nhk_wrelax): 1 the level, 2 u, 4 v, 8 w
                                  // are relaxed in the generation zone (iowave h_switch, u_, v_, w_switch), 16 the wave
                                  // is inside its time window
@@ -151,7 +154,9 @@ struct nhf_par
     sfr alf;
     sfr wdeep;                   // A 545 A 544: no non-hydrostatic pressure at or below this water depth (nhflow_fsf_f::wetdry)
     sfr a541;                    // A 541: the depth of a cliff column in horizontal cells (nhflow_drywall::cliff)
-    int a[36];                   // the arrays of the launch (element offsets in their block)
+    sfr b57;                     // B 57: the roughness of side and top walls (A 519 2)
+    sfr pad5;
+    int a[48];                   // the arrays of the launch (element offsets in their block)
 };
 
 NHF_INL int nhf_c(const nhf_par P, int i, int j, int k)
@@ -1425,9 +1430,34 @@ NHF_INL void nhk_fz(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, dev
     F[P.a[8]+n] = nhf_zface(P,F+P.a[2],dzn,dzp,f4,z0,wet,n,k,om);
 }
 
+//  the log law of a wall (nhflow_bcmom): 1 / u+^2 of a cell centre dn/2 off the wall with roughness ks
+NHF_INL sfr nhf_rup2(sfr dn, sfr ks)
+{
+    if(ks<=0.0f)
+    ks = 1.0f/10000.0f;
+
+    sfr z0 = 0.5f*dn;
+
+    if(30.0f*z0<ks)
+    z0 = ks/30.0f;
+
+    const sfr l = nhf_log(30.0f*(z0/ks));
+    const sfr up = 2.5f*(l>1.0f ? l : 1.0f);      // 1/kappa, kappa 0.4
+
+    return up*up;
+}
+
+//  the shear stress of a wall face on a velocity component, per unit volume, for the WL-weighted momentum
+//  (nhflow_wall_drag): |u_t| u WL / (u+^2 dn)
+NHF_INL sfr nhf_wdrag(sfr vel, sfr ut, sfr dn, sfr ks, sfr wl)
+{
+    return ut*vel*wl/(nhf_rup2(dn,ks)*dn);
+}
+
 //  the momenta of the stage (LOOP): F = pressure gradient - divergence of the fluxes, out = c0 S0 + c1 Si + (c1 dt) F
 //  a: UH0, VH0, WH0, UHi, VHi, WHi, UHo, VHo, WHo, eta (of the stage output), dfx, dfy, FXU, FXV, FXW, FYU, FYV, FYW,
-//  FZU, FZV, FZW, DXN, DYN, DZN; b: flag4, wet; [26] P (-1: none), sigx, sigy, WL, deep (b), DXP, DYP, [33] flagslice4 > 0 (b)
+//  FZU, FZV, FZW, DXN, DYN, DZN; b: flag4, wet; [26] P (-1: none), sigx, sigy, WL, deep (b), DXP, DYP, [33] flagslice4 > 0 (b);
+//  [34] ks (slice), [35] the wall faces of the cells (b, A 519 2: bits 0-5 x-, x+, y-, y+, bed, top), [36] U, [37] V, [38] W
 NHF_INL sfr nhf_div(const nhf_par P, const device sfr *fx, const device sfr *fy, const device sfr *fz, int n, sfr dxn, sfr dyn, sfr dzn)
 {
     return (fx[n] - fx[n-P.sjk])/dxn + (fy[n] - fy[n-P.kmax])/dyn*P.ydir + (fz[n] - fz[n-1])/dzn;
@@ -1487,6 +1517,52 @@ NHF_INL void nhk_mom(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     fw -= P.rw1*dpz;
     }
 
+    // the friction of the wall faces (A 519 2, nhflow_bcmom::wall_friction): the velocity components tangential to a face
+    if((P.fric&2)!=0)
+    {
+    const int w = B[P.a[35]+n];
+
+    if(w!=0)
+    {
+    const sfr u = F[P.a[36]+n];
+    const sfr v = F[P.a[37]+n];
+    const sfr ww = F[P.a[38]+n];
+    const sfr wl = F[P.a[29]+q];
+    const sfr dz = dzn*wl;
+    const sfr dx = dxn;
+    const sfr dy = dyn;
+    const int nx = (w&1) + ((w>>1)&1);
+    const int ny = ((w>>2)&1) + ((w>>3)&1);
+
+    // x walls: v, w
+    if(nx>0)
+    {
+    fv -= sfr(nx)*nhf_wdrag(v,nhf_sqrt(v*v + ww*ww),dx,P.b57,wl);
+    fw -= sfr(nx)*nhf_wdrag(ww,nhf_sqrt(v*v + ww*ww),dx,P.b57,wl);
+    }
+
+    // y walls: u, w
+    if(ny>0)
+    {
+    fu -= sfr(ny)*nhf_wdrag(u,nhf_sqrt(u*u + ww*ww),dy,P.b57,wl);
+    fw -= sfr(ny)*nhf_wdrag(ww,nhf_sqrt(u*u + ww*ww),dy,P.b57,wl);
+    }
+
+    // the bed of a cell above a solid (the bottom layer: after the update), a solid above: u, v
+    if((w&16)!=0 && k>0 && (P.fric&1)!=0)
+    {
+    fu -= nhf_wdrag(u,nhf_sqrt(u*u + v*v),dz,F[P.a[34]+q],wl);
+    fv -= nhf_wdrag(v,nhf_sqrt(u*u + v*v),dz,F[P.a[34]+q],wl);
+    }
+
+    if((w&32)!=0)
+    {
+    fu -= nhf_wdrag(u,nhf_sqrt(u*u + v*v),dz,P.b57,wl);
+    fv -= nhf_wdrag(v,nhf_sqrt(u*u + v*v),dz,P.b57,wl);
+    }
+    }
+    }
+
     fu -= nhf_div(P,F+P.a[12],F+P.a[15],F+P.a[18],n,dxn,dyn,dzn);
     if(P.jdir==1)
     fv -= nhf_div(P,F+P.a[13],F+P.a[16],F+P.a[19],n,dxn,dyn,dzn);
@@ -1496,6 +1572,24 @@ NHF_INL void nhk_mom(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     F[P.a[6]+n] = P.c0*F[P.a[0]+n] + P.c1*F[P.a[3]+n] + P.cdt*fu;
     F[P.a[7]+n] = P.c0*F[P.a[1]+n] + P.c1*F[P.a[4]+n] + P.cdt*fv;
     F[P.a[8]+n] = P.c0*F[P.a[2]+n] + P.c1*F[P.a[5]+n] + P.cdt*fw;
+
+    // the bed friction of the bottom cells (A 519, nhflow_bcmom::bed_friction_update): implicit, after the update,
+    // UH (1 + alpha dt gamma) = UH of the stage, gamma = |u| / (u+^2 dn) of the velocity of the stage input
+    if((P.fric&1)!=0 && k==0 && wet==1)
+    {
+    const sfr dn = dzn*F[P.a[29]+q];
+
+    if(dn>=1.0e-12f)
+    {
+    const sfr u = F[P.a[36]+n];
+    const sfr v = F[P.a[37]+n];
+    const sfr gm = nhf_sqrt(u*u + v*v)/(nhf_rup2(dn,F[P.a[34]+q])*dn);
+    const sfr r = 1.0f + P.alf*P.dt*gm;
+
+    F[P.a[6]+n] /= r;
+    F[P.a[7]+n] /= r;
+    }
+    }
 }
 
 //  the Froude number limiter of the stage output and the velocities (LOOP; velcalc, twice)
@@ -2011,10 +2105,10 @@ struct nhf_host_par
 {
     int imin=0, jmin=0, kmin=0, imax=0, jmax=0, kmax=0, kmaxF=0, sjk=0, sjf=0, mg=0;
     int knox=0, knoy=0, knoz=0, ulast=0, vlast=0, wlast=0, jdir=0;
-    int i0=0, j0=0, k0=0, ni=0, nj=0, nk=0, n=0, form=0, a532=0, zero=0, pad=0, wsw=0, nlim=2, xsl=0, dw=0;
+    int i0=0, j0=0, k0=0, ni=0, nj=0, nk=0, n=0, form=0, a532=0, zero=0, fric=0, wsw=0, nlim=2, xsl=0, dw=0;
     double g=9.81, g981=9.81, dt=0.0, c0=0.0, c1=1.0, cdt=0.0, ydir=1.0, a544=0.001, a531=3.0, psi=1.0e-6, eps=0.0, wdc=0.001;
-    double wph=0.0, wrp=0.0, w1=1000.0, rw1=0.001, alf=1.0, wdeep=0.0, a541=0.0;
-    int a[36]={0};
+    double wph=0.0, wrp=0.0, w1=1000.0, rw1=0.001, alf=1.0, wdeep=0.0, a541=0.0, b57=0.0;
+    int a[48]={0};
 };
 
 template<class PAR,class REAL> void nhf_par_from(PAR &Q,const nhf_host_par &H)
@@ -2023,12 +2117,12 @@ template<class PAR,class REAL> void nhf_par_from(PAR &Q,const nhf_host_par &H)
     Q.sjk=H.sjk; Q.sjf=H.sjf; Q.mg=H.mg; Q.knox=H.knox; Q.knoy=H.knoy; Q.knoz=H.knoz;
     Q.ulast=H.ulast; Q.vlast=H.vlast; Q.wlast=H.wlast; Q.jdir=H.jdir;
     Q.i0=H.i0; Q.j0=H.j0; Q.k0=H.k0; Q.ni=H.ni; Q.nj=H.nj; Q.nk=H.nk; Q.n=H.n; Q.form=H.form; Q.a532=H.a532;
-    Q.zero=H.zero; Q.pad=0; Q.wsw=H.wsw; Q.nlim=H.nlim; Q.xsl=H.xsl; Q.dw=H.dw; Q.pad3=0;
+    Q.zero=H.zero; Q.fric=H.fric; Q.wsw=H.wsw; Q.nlim=H.nlim; Q.xsl=H.xsl; Q.dw=H.dw; Q.pad3=0;
     Q.g=REAL(H.g); Q.g981=REAL(H.g981); Q.dt=REAL(H.dt); Q.c0=REAL(H.c0); Q.c1=REAL(H.c1); Q.cdt=REAL(H.cdt);
     Q.ydir=REAL(H.ydir); Q.a544=REAL(H.a544); Q.a531=REAL(H.a531); Q.psi=REAL(H.psi); Q.eps=REAL(H.eps); Q.wdc=REAL(H.wdc);
     Q.wph=REAL(H.wph); Q.wrp=REAL(H.wrp); Q.w1=REAL(H.w1); Q.rw1=REAL(H.rw1); Q.alf=REAL(H.alf);
-    Q.wdeep=REAL(H.wdeep); Q.a541=REAL(H.a541);
-    for(int m=0;m<36;++m) Q.a[m]=H.a[m];
+    Q.wdeep=REAL(H.wdeep); Q.a541=REAL(H.a541); Q.b57=REAL(H.b57); Q.pad5=REAL(0.0);
+    for(int m=0;m<48;++m) Q.a[m]=H.a[m];
 }
 
 //  the work items of a launch

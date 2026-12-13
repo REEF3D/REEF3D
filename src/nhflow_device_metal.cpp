@@ -67,6 +67,7 @@ inline float nhf_sqrt(float x){return sqrt(x);}
 inline float nhf_cos(float x){return precise::cos(x);}
 inline float nhf_sin(float x){return precise::sin(x);}
 inline float nhf_exp(float x){return precise::exp(x);}
+inline float nhf_log(float x){return precise::log(x);}
 )MSL";
 
     //  the entry of a kernel: the work item g of the launch

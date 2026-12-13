@@ -90,6 +90,7 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_ZRG, NA_ZRB, NA_ZPH, NA_ZET, // ... per zone column: relax4_wg, relax4_nb, k x, eta of the wave ...
                 NA_TU, NA_TV, NA_TW,            // ... per cell of a zone column: u, v, w of the wave
                 NA_BED, NA_ZP,                  // the bed, ZP (the sigma levels of the cells)
+                NA_KS,                          // the roughness of the bed (A 519, nhflow_bcmom)
                 NA_SIG, NA_SGX, NA_SGY, NA_SGXX,// the projection (A 520 2): sig, the metrics sigx, sigy, sigxx (F) ...
                 NA_SGZ, NA_BX, NA_BY, NA_BXX, NA_BYY,   // ... sigz, the slopes and curvatures of the depth (slices) ...
                 NA_EF, NA_EFB, NA_FK,           // ... the filtered level, its buffer, the coefficients of the filter ...
@@ -111,6 +112,7 @@ enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
                NB_WTMP,                         // the new flags of nhflow_fsf_f::wetdry
                NB_DRY,
                NB_ZFL,                          // the flags of the zone columns (nhflow_device_waves::flag)
+               NB_WALL,                         // the wall faces of the cells (A 519 2, nhflow_wall_faces)
                NB_N};
 
 //  arrays of integers

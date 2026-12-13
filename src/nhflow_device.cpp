@@ -35,6 +35,7 @@ Architect: Hans Bihs
 #include"gcsl_yskip.h"
 #include"solver.h"
 #include"nhflow_xwall.h"
+#include"nhflow_wall.h"
 #include"reefmg_device.h"
 #include<unistd.h>
 #include<cstring>
@@ -152,7 +153,6 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow)
     no(p->A514!=4,"a reconstruction other than A 514 4");
     no(p->A527!=0,"WENO-Z or TENO weights (A 527)");
     no(p->A512!=0,"momentum diffusion (A 512)");
-    no(p->A519>0,"bed and wall friction (A 519)");
     no(p->A533!=0,"A 533 1");
     no(p->A532<0 || p->A532>2,"A 532 other than 0, 1, 2");
     no(p->A540!=1,"a wetting and drying scheme other than A 540 1");
@@ -334,6 +334,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_ZRG] = len[NA_ZRB] = len[NA_ZPH] = len[NA_ZET] = nz;
     len[NA_TU] = len[NA_TV] = len[NA_TW] = nz*p->knoz;
     len[NA_BED] = NS;
+    len[NA_KS] = NS;
     len[NA_ZP] = p->knoz+1+4*mg;
     {
     const long nf = nh ? NF : 0, ns = nh ? NS : 0;
@@ -366,6 +367,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(int a=NB_WET; a<=NB_DRY; ++a)
     lb[a] = NS;
     lb[NB_ZFL] = nz;
+    lb[NB_WALL] = p->A519==2 ? N : 0;
     lb[NB_IO] = nh ? N : 0;
     lb[NB_SXOK] = nh ? NF : 0;
     lb[NB_RMG] = 0;
@@ -579,6 +581,8 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     H.wdc = p->A544 + 1.0e-6;
     H.wdeep = p->A545*p->A544;
     H.dw = p->A541>0.0 ? 1 : 0;
+    H.fric = (p->A519>=1 && p->A518!=2 ? 1 : 0) | (p->A519==2 ? 2 : 0);
+    H.b57 = p->B57;
     H.a541 = p->A541;
 
     // the static fields
@@ -694,6 +698,17 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     {
     std::vector<double> v(d->bed.V,d->bed.V+NS);
     put1(NA_BED,v.data(),NS);
+    v.assign(d->ks.V,d->ks.V+NS);
+    put1(NA_KS,v.data(),NS);
+    }
+
+    // the wall faces of the cells for the friction of A 519 2 (nhflow_wall.h): bits 0-5 x-, x+, y-, y+, bed, top
+    if(p->A519==2)
+    LOOP
+    {
+    int w[6];
+    nhflow_wall_faces(p,i,j,k,w);
+    B[offB[NB_WALL]+IJK] = (unsigned char)(w[0] | (w[1]<<1) | (w[2]<<2) | (w[3]<<3) | (w[4]<<4) | (w[5]<<5));
     }
 
     // the relaxation zones: the columns, their factors and k x, the wave as harmonics, the bed and ZP for the levels of
@@ -1577,6 +1592,7 @@ void nhflow_device::stage(lexer *p, int s)
     a[24]=offB[NB_F4]; a[25]=offB[NB_WET];
     a[26] = nh ? int(offF[NA_P]) : -1; a[27]=offF[NA_SGX]; a[28]=offF[NA_SGY]; a[29]=offF[NA_WL]; a[30]=offB[NB_DEEP];
     a[31]=offF[NA_DXP]; a[32]=offF[NA_DYP]; a[33]=offB[NB_FS4];
+    a[34]=offF[NA_KS]; a[35]=offB[NB_WALL]; a[36]=offF[NA_U]; a[37]=offF[NA_V]; a[38]=offF[NA_W];
     run(NHK_mom,K);
     }
 
