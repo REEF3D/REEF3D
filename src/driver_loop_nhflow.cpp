@@ -93,7 +93,9 @@ void driver::loop_nhflow()
         if(d->wave!=nullptr)
         d->wave->start(p,d,pgc);
 			
-        pnhfturb->start(p,d,pgc,pnhfscalarconvec,pnhfturbdiff,psolv,pflow,pnhfvrans);        
+        // NHFLOW on a device (A 500): the device takes the step of the turbulence model
+        if(!pnhfmom->device_turb(p,d,pgc,psolv,ppoissonsolv))
+        pnhfturb->start(p,d,pgc,pnhfscalarconvec,pnhfturbdiff,psolv,pflow,pnhfvrans);
         
 		// Sediment Computation
         psed->start_susp_nhflow(p,d,pgc,pflow,psolv);

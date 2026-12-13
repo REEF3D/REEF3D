@@ -68,6 +68,10 @@ inline float nhf_cos(float x){return precise::cos(x);}
 inline float nhf_sin(float x){return precise::sin(x);}
 inline float nhf_exp(float x){return precise::exp(x);}
 inline float nhf_log(float x){return precise::log(x);}
+inline float nhf_pow(float x, float y){return precise::pow(x,y);}
+inline float nhf_tanh(float x){return precise::tanh(x);}
+inline float nhf_cbrt(float x){return copysign(precise::pow(fabs(x),1.0f/3.0f),x);}
+inline float nhf_acos(float x){return precise::acos(x);}
 )MSL";
 
     //  the entry of a kernel: the work item g of the launch
@@ -202,6 +206,8 @@ NHF_KERNELS(NHF_NAME)
             src+=nhf_metal_prelude;
             src+="\n";
             src+=nhf_kernel_source;
+            src+="\n";
+            src+=nhf_kernel_source_turb;
             src+="\n";
 
             for(int k=0;k<NHK_N;++k)

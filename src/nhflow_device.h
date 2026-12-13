@@ -33,6 +33,7 @@ class ghostcell;
 class ioflow;
 class solver;
 class reefmg_device;
+class nhflow_turbulence;
 struct nhf_host_par;
 
 //  NHFLOW on a device (A 500): the explicit hydrostatic step (A 510 2/3,
@@ -100,6 +101,21 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_EF, NA_EFB, NA_FK,           // ... the filtered level, its buffer, the coefficients of the filter ...
                 NA_P, NA_PC, NA_RHS,            // ... the pressure, its correction, the right-hand side (F) ...
                 NA_MP, NA_MN, NA_MS, NA_MW, NA_ME, NA_MT, NA_MB,   // ... the matrix (F)
+                NA_KIN, NA_EPS, NA_KN, NA_EN,   // the turbulence model (A 560 1, 21, 2, 22): k, epsilon / omega, of the
+                                                // time level ...
+                NA_EV0, NA_EVH,                 // ... the eddy viscosity without the stabilisation, the horizontal one
+                                                // (A 561) ...
+                NA_PK, NA_PK0, NA_PKB,          // ... the production of k with EV, EV0, the buoyancy (A 566) ...
+                NA_TQ,                          // ... the six extra stresses of QCR / EARSM (A 563, A 559), N each ...
+                NA_WDH, NA_WDS,                 // ... the side wall distances of the SST F2 (A 564 2) and of A 567 5 ...
+                NA_SOL,                         // ... SOLID (the distance to solids, sst_walldist) ...
+                NA_TWD, NA_TWK, NA_TWU,         // ... of the wall-function cells: the wall distance, its roughness, the
+                                                // tangential velocity ...
+                NA_TX, NA_TX0,                  // ... the solution of a system, the field the solve starts from ...
+                NA_TRX,                         // ... the factor of the relaxation zones of the cells ...
+                NA_TC,                          // ... the constants (nhf_tci) ...
+                NA_ZN,                          // ... ZN, the level of the state at the start of the step (the d->WL
+                NA_WLN,                         //     of the CPU in the stages before the last)
                 NA_RED,                         // results of nhk_reduce
                 NA_GC,                          // constants of the ghost cell lists
                 NA_GT,                          // values of a list where a source is also a target
@@ -117,6 +133,10 @@ enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
                NB_DRY,
                NB_ZFL,                          // the flags of the zone columns (nhflow_device_waves::flag)
                NB_WALL,                         // the wall faces of the cells (A 519 2, nhflow_wall_faces)
+               NB_WALLF,                        // the turbulence model: the wall-function cells ...
+               NB_WETN,                         // ... WETN of the columns (0, 1; 2 for -1) ...
+               NB_TFLAG,                        // ... a column was wetted (nhk_tpk, nhk_twet) ...
+               NB_TSOL,                         // ... the horizontal faces of a cell at solids (nhflow_turb_solid)
                NB_N};
 
 //  arrays of integers
@@ -133,6 +153,9 @@ enum nhf_ghost {NG_U=0, NG_V, NG_W, NG_UH, NG_VH, NG_WH,
                 NG_ETA, NG_DET, NG_OMF,
                 NG_P,                           // the pressure and its correction (start7P 540)
                 NG_WET,                         // the wet and deep flags (gcsl_start4Vint 50, a byte slice)
+                NG_KIN,                         // k (start20V 20)
+                NG_EPS,                         // epsilon / omega (start30V 30)
+                NG_EVT,                         // the eddy viscosities and the extra stresses (start24V 24)
                 NG_N};
 
 class nhflow_device_backend
@@ -179,7 +202,7 @@ public:
     static std::string unsupported(lexer*,fdm_nhf*,ioflow*);
 
     //  the backend of A 500, the arrays, the static fields and the ghost cell lists; err if not available
-    nhflow_device(lexer*,fdm_nhf*,ghostcell*,ioflow*,std::string &err);
+    nhflow_device(lexer*,fdm_nhf*,ghostcell*,ioflow*,std::string &err,nhflow_turbulence *pturb=nullptr);
 
     //  the projection (A 520 2): the solver of the CPU and its ghost cells, for the solve on the host (set before
     //  every step)
@@ -221,11 +244,13 @@ public:
     long zone_columns() const {return nz;}
     const std::string& failure() const {return fail;}
     double dxmin() const {return dxm;}
+    //  the turbulence model of the device: 0 none, 1 k-epsilon, 2 k-omega
+    int turbulence_model() const {return tm;}
 
 private:
     void stage(lexer*,int s);
     void wave_targets(lexer*);
-    void ghost(int g,int a,bool rest=false);
+    void ghost(int g,int a,bool rest=false,long off=0);   // off: a sub-array of a (the extra stresses)
     //  a byte slice (NB_WET, NB_DEEP) with the list NG_WET
     void ghostb(int b);
     //  nhflow_fsf_f::wetdry after the level of a stage (A 540 1): Eo the level of the output, UHi .. the momenta of the
@@ -251,6 +276,20 @@ private:
     int dbatch=1, pbatch=2;       // the iterations krylov_gpu queues at first, for the diffusion and the projection
     double dworst=0.0;
     void diffuse(lexer*,const nhf_host_par &H,int UHi,int VHi,int WHi,int UHo,int VHo,int WHo);
+
+    //  the turbulence model (A 560 1, 21, 2, 22; nhflow_device_kernels_turb.h): the step at the start of the time step
+    //  (nhflow_k*_IM1::start), the solve of the k (c 0) or epsilon / omega (c 1) system, the arrays of the model on the
+    //  host (nhflow_turbulence::device_arrays)
+    int tm=0;
+    bool tqon=false;              // the extra stresses (QCR A 563, EARSM A 559)
+    void turbulence(lexer*);
+    void tsolve(lexer*,const nhf_host_par &H,int c);
+    double *tkin=nullptr, *teps=nullptr, *tkn=nullptr, *ten=nullptr, *ttq[6]={nullptr,nullptr,nullptr,nullptr,nullptr,nullptr};
+    int *twetn=nullptr;
+    long tsolves=0, titers=0;
+    double tworst=0.0;
+    int tbatch=1;
+    double ttol=1.0e-6;           // the relative residual of the solves of the turbulence model (REEF3D_NHFLOW_DEVICE_TTOL)
     int sgh=1;                    // the half width of the filter of sigma_update (nhflow_filter)
     ghostcell *hpgc=nullptr;      // the projection: the solve on the host (set_solver)
     solver *hsolv=nullptr;

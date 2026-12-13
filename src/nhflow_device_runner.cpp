@@ -40,7 +40,8 @@ bool nhflow_device_runner::wanted(lexer *p)
 }
 
 nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pmom,
-                                                   nhflow_timestep *pstep, ioflow *pflow, regression_dump *preg)
+                                                   nhflow_timestep *pstep, ioflow *pflow, regression_dump *preg,
+                                                   nhflow_turbulence *pturb)
 {
     nhflow_momentum_func *mf = dynamic_cast<nhflow_momentum_func*>(pmom);
 
@@ -57,7 +58,7 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
     }
 
     std::string err;
-    nhflow_device *dev = new nhflow_device(p,d,pgc,pflow,err);
+    nhflow_device *dev = new nhflow_device(p,d,pgc,pflow,err,pturb);
 
     if(!dev->ok())
     {
@@ -74,6 +75,7 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
 
     const char *c = getenv("REEF3D_NHFLOW_DEVICE_CHECK");
     r->check = (c!=nullptr && atoi(c)>0) ? 1 : 0;
+    r->turb = dev->turbulence_model()>0;
 
     mf->attach_runner(r);
 
@@ -124,13 +126,36 @@ void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_mom
     tstep += pgc->timer()-t0;
 }
 
+bool nhflow_device_runner::turb_step(lexer *p, fdm_nhf *d, ghostcell *pgc, solver *psolv, solver *ppoissonsolv)
+{
+    if(!turb)
+    return false;
+
+    if(check==0)
+    return true;
+
+    // the check mode: the device step from the state before the turbulence step of the CPU
+    dev->set_solver(pgc,ppoissonsolv);
+    dev->set_dsolver(psolv);
+    dev->push(p,d);
+    dev->step(p);
+    predone = true;
+
+    return false;
+}
+
 void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func *mf, nhflow_stage_obj &S)
 {
-    // the device from the state of the CPU
+    // the device from the state of the CPU (with a turbulence model done in turb_step)
+    if(!predone)
+    {
     dev->set_solver(pgc,S.ppoissonsolv);
     dev->set_dsolver(S.psolv);
     dev->push(p,d);
     dev->step(p);
+    }
+
+    predone = false;
 
     // the CPU step (nhflow_momentum_RK2/RK3::start without the runner)
     mf->step_begin(p,d,pgc,S);
@@ -142,6 +167,10 @@ void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     mf->phase_P(p,d,pgc,S,s);
     mf->phase_E(p,d,pgc,S,s);
     }
+
+    // nhflow_momentum_RK2/RK3::start: the sigma metrics of the final level for the turbulence step of the next step
+    if(p->A560>0)
+    mf->sigma_update(p,d,pgc,d->WL);
 
     double mx[5];
     bool dry;

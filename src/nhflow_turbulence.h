@@ -47,6 +47,9 @@ public:
     // checkpoints (P 48, I 45): the arrays of the model (KIN, EPS, ...): fd(name, kind, double*), fi(.., int*)
     virtual void ckpt_fields(const std::function<void(const char*, char, double*)>&, const std::function<void(const char*, char, int*)>&) {}
     virtual ~nhflow_turbulence() {}
+    // NHFLOW on a device (A 500, nhflow_device.cpp): the arrays of a k-epsilon or k-omega model (k, epsilon / omega,
+    // their values of the time level, WETN, the six extra stresses of QCR / EARSM), nullptr where the model has none
+    virtual void device_arrays(double **kin, double **eps, double **kn, double **en, int **wetn, double **tq) {}
 
 	virtual void start(lexer*, fdm_nhf*, ghostcell*, nhflow_scalar_convection*, nhflow_diffusion*, solver*, ioflow*, vrans_nhflow*)=0;
     // the step in parts (k-epsilon, k-omega: 0 k, 1 epsilon/omega, 2 eddy viscosity); other models make the whole

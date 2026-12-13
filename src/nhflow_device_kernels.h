@@ -138,7 +138,8 @@ struct nhf_par
     int xsl;                     // the projection (nhk_pmat): 1 the x- side, 2 the x+ side is a slip wall (nhflow_xwall_slip)
     int dw;                      // A 541 > 0: a dry column of the grid next to a non-hydrostatic one is a wall (nhflow_drywall.h)
     int dif;                     // the implicit momentum diffusion (A 512 2, nhflow_idiff): 1 on, 2 A 518 2 (no-slip bed),
-                                 // 4 the bed friction of A 519 in the system (bed_implicit), 8 A 513 2 (else 1)
+                                 // 4 the bed friction of A 519 in the system (bed_implicit), 8 A 513 2 (else 1), 16 the vertical
+                                 // faces of u, v split into the horizontal and vertical viscosities (A 561, A 556 < 1)
     sfr g;                       // |W 22|
     sfr g981;                    // 9.81 (signal speeds, limiter)
     sfr dt;
@@ -1520,6 +1521,172 @@ NHF_INL sfr nhf_div(const nhf_par P, const device sfr *fx, const device sfr *fy,
     return (fx[n] - fx[n-P.sjk])/dxn + (fy[n] - fy[n-P.kmax])/dyn*P.ydir + (fz[n] - fz[n-1])/dzn;
 }
 
+//  the turbulence models (nhflow_device_kernels_turb.h): their constants, the derivatives of nhflow_gradient and the
+//  momentum sources, which nhk_mom uses
+enum nhf_tci {TC_MODEL=0,   // 1 k-epsilon, 2 k-omega
+              TC_URANS,     // 1 A 560 21, 22
+              TC_A564, TC_A565, TC_A566, TC_A567, TC_A559, TC_A561, TC_T33, TC_B11, TC_A519, TC_A518,
+              TC_QCR,       // A 563 > 0
+              TC_A563,      // C_cr1
+              TC_CMU, TC_KAPPA, TC_SIGK, TC_SIGE,
+              TC_C1,        // k-epsilon c1e, k-omega alpha
+              TC_C2,        // k-epsilon c2e, k-omega beta
+              TC_T31, TC_T42, TC_T37, TC_A568, TC_CS, TC_NUB, TC_SSTA1,
+              TC_CM25,      // cmu^0.25
+              TC_CM75,      // cmu^0.75
+              TC_CM25N,     // cmu^-0.25
+              TC_THIRD,     // 1/3
+              TC_TWO3,      // 2/3
+              TC_SIXTH,     // 1/6
+              TC_FIVE6,     // 5/6
+              TC_BUOYC,     // (1/0.85) (1/W 1)
+              TC_BUOYT,     // W 22 (W 3 - W 1)
+              TC_E4,        // 0.0001
+              TC_E6,        // 1e-6
+              TC_E10,       // 1e-10
+              TC_E12,       // 1e-12
+              TC_E20,       // 1e-20
+              TC_P19,       // 1e19
+              TC_P20,       // 1e20
+              TC_EC1,       // EARSM c1' 1.8
+              TC_E045,      // 0.45
+              TC_E09,       // 0.9
+              TC_JDIR,
+              TC_N};
+
+NHF_INL int nhf_ti(const device sfr *tc, int m)
+{
+    return int(tc[m] + 0.5f);
+}
+
+//  the metrics of a cell for the derivatives of nhflow_gradient (sigma chain rule, A 524 2)
+struct nhf_tgeo
+{
+    int n, sx, sy, k, bed;
+    sfr sxc, syc, sz, dx2, dy2, dz2, dzpm, dzn, wl, ks;
+};
+
+//  d f / d sigma of the bed cell of the wall-function bed from the log law (nhflow_gradient::dfdsig_bed)
+NHF_INL sfr nhf_tdsigbed(sfr fv, sfr wl, sfr ks, sfr dzn, const device sfr *tc)
+{
+    if(ks<=0.0f)
+    ks = tc[TC_E4];
+
+    sfr z = 0.5f*dzn*wl;
+
+    if(30.0f*z<ks)
+    z = ks/30.0f;
+
+    const sfr l = nhf_log(30.0f*(z/ks));
+    const sfr up = 2.5f*(l>1.0f ? l : 1.0f);
+
+    return wl*fv/(tc[TC_KAPPA]*z*up);
+}
+
+//  the derivative of f in direction b (0 x, 1 y, 2 z) at the cell (nhflow_gradient::dudx, dudy, dudz): bw 1 for U and
+//  V (the log law in the bed cell of the wall-function bed)
+NHF_INL sfr nhf_tg(const device sfr *f, const nhf_tgeo G, int b, int bw, const device sfr *tc)
+{
+    const int n = G.n;
+
+    if(b==2)
+    {
+        if(bw==1 && G.bed==1)
+        return G.sz*nhf_tdsigbed(f[n],G.wl,G.ks,G.dzn,tc);
+
+        if(G.k==0)
+        return G.sz*(f[n] - f[n-1])/G.dzpm;
+
+        return G.sz*(f[n+1] - f[n-1])/G.dz2;
+    }
+
+    const sfr ds = (bw==1 && G.bed==1) ? nhf_tdsigbed(f[n],G.wl,G.ks,G.dzn,tc) : (f[n+1] - f[n-1])/G.dz2;
+
+    if(b==0)
+    return (f[n+G.sx] - f[n-G.sx])/G.dx2 + G.sxc*ds;
+
+    return (f[n+G.sy] - f[n-G.sy])/G.dy2 + G.syc*ds;
+}
+
+//  the velocity gradient g[3 a + b] = d u_a / d x_b (0 in 2D where the CPU has none)
+NHF_INL void nhf_tgradu(const device sfr *U, const device sfr *V, const device sfr *W, const nhf_tgeo G, int jdir,
+                        const device sfr *tc, thread sfr *g)
+{
+    g[0] = nhf_tg(U,G,0,1,tc);
+    g[1] = jdir==1 ? nhf_tg(U,G,1,1,tc) : 0.0f;
+    g[2] = nhf_tg(U,G,2,1,tc);
+    g[3] = jdir==1 ? nhf_tg(V,G,0,1,tc) : 0.0f;
+    g[4] = jdir==1 ? nhf_tg(V,G,1,1,tc) : 0.0f;
+    g[5] = jdir==1 ? nhf_tg(V,G,2,1,tc) : 0.0f;
+    g[6] = nhf_tg(W,G,0,0,tc);
+    g[7] = jdir==1 ? nhf_tg(W,G,1,0,tc) : 0.0f;
+    g[8] = nhf_tg(W,G,2,0,tc);
+}
+
+//  the metrics of cell (i, j, k)
+//  a: SGX, SGY (F), SGZ (slice), DXP, DYP, DZP, DZN, WL, KS (offsets given), f4: flag4 (bed ghost)
+NHF_INL nhf_tgeo nhf_tgeo_of(const nhf_par P, const device sfr *F, const device nhf_u8 *f4, int i, int j, int k,
+                             int asx, int asy, int asz, int adxp, int adyp, int adzp, int adzn, int awl, int aks,
+                             const device sfr *tc)
+{
+    nhf_tgeo G;
+    const int n = nhf_c(P,i,j,k);
+    const int f = nhf_f(P,i,j,k);
+    const int q = nhf_s(P,i,j);
+    G.n = n;
+    G.sx = P.sjk;
+    G.sy = P.kmax;
+    G.k = k;
+    G.sxc = 0.5f*(F[asx+f] + F[asx+f+1]);
+    G.syc = 0.5f*(F[asy+f] + F[asy+f+1]);
+    G.sz = F[asz+q];
+    G.dx2 = F[adxp+i+P.mg] + F[adxp+i-1+P.mg];
+    G.dy2 = F[adyp+j+P.mg] + F[adyp+j-1+P.mg];
+    G.dz2 = F[adzp+k+P.mg] + F[adzp+k-1+P.mg];
+    G.dzpm = F[adzp+k-1+P.mg];
+    G.dzn = F[adzn+k+P.mg];
+    G.wl = F[awl+q];
+    G.ks = F[aks+q];
+    G.bed = (k==0 && nhf_ti(tc,TC_A518)==1 && nhf_ti(tc,TC_A519)>0 && f4[n-1]==0) ? 1 : 0;
+    return G;
+}
+
+//  the momentum sources of the turbulence model (isource, jsource, ksource): T 33 1 -(2/3) D grad k and the divergence
+//  of the extra stresses of QCR / EARSM (qcr_fx, qcr_fy, qcr_fz), for nhk_mom
+//  t33: K is k; tq: TQ holds the six arrays (nc cells each); wlt the d->WL of the CPU at the stage
+NHF_INL void nhf_tsrc(const nhf_par P, const device sfr *K, int t33, const device sfr *TQ, int tq, int nc,
+                      const nhf_tgeo G, int wet, int dfn, sfr wlt, const device sfr *tc,
+                      thread sfr &fu, thread sfr &fv, thread sfr &fw)
+{
+    const int n = G.n;
+
+    if(t33==1)
+    {
+    const sfr t = -tc[TC_TWO3];
+    fu = t*wlt*((K[n+G.sx] - K[n-G.sx])/G.dx2 + G.sxc*(K[n+1] - K[n-1])/G.dz2);
+    fv = t*wlt*((K[n+G.sy] - K[n-G.sy])/G.dy2 + G.syc*(K[n+1] - K[n-1])/G.dz2)*P.ydir;
+    fw = t*(K[n+1] - K[n-1])/G.dz2;
+    }
+
+    if(tq==1 && wet==1 && dfn!=2)
+    {
+    const device sfr *T11 = TQ;
+    const device sfr *T22 = TQ+nc;
+    const device sfr *T33 = TQ+2*nc;
+    const device sfr *T12 = TQ+3*nc;
+    const device sfr *T13 = TQ+4*nc;
+    const device sfr *T23 = TQ+5*nc;
+
+    fu += wlt*(nhf_tg(T11,G,0,0,tc) + (P.jdir==1 ? nhf_tg(T12,G,1,0,tc) : 0.0f) + nhf_tg(T13,G,2,0,tc));
+
+    if(P.jdir==1)
+    fv += (wlt*(nhf_tg(T12,G,0,0,tc) + nhf_tg(T22,G,1,0,tc) + nhf_tg(T23,G,2,0,tc)))*P.ydir;
+
+    fw += wlt*(nhf_tg(T13,G,0,0,tc) + (P.jdir==1 ? nhf_tg(T23,G,1,0,tc) : 0.0f) + nhf_tg(T33,G,2,0,tc));
+    }
+}
+
+
 NHF_INL void nhk_mom(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int k = g%P.nk + P.k0;
@@ -1539,6 +1706,16 @@ NHF_INL void nhk_mom(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     sfr fu = 0.0f;
     sfr fv = 0.0f;
     sfr fw = 0.0f;
+
+    // the turbulence model (isource, jsource, ksource; nhflow_device_kernels_turb.h): [42] KIN (T 33 1, else -1),
+    // [43] the extra stresses TQ (-1 none), [44] d->WL of the CPU at this stage, [45] DZP, [46] SGZ, [47] the constants
+    if(P.a[42]>=0 || P.a[43]>=0)
+    {
+    const device sfr *tc = F + P.a[47];
+    const nhf_tgeo G = nhf_tgeo_of(P,F,B+P.a[24],i,j,k,P.a[27],P.a[28],P.a[46],P.a[31],P.a[32],P.a[45],P.a[23],P.a[44],P.a[34],tc);
+    nhf_tsrc(P,F+(P.a[42]>=0 ? P.a[42] : 0),P.a[42]>=0 ? 1 : 0,F+(P.a[43]>=0 ? P.a[43] : 0),P.a[43]>=0 ? 1 : 0,
+             P.imax*P.sjk,G,wet,0,G.wl,tc,fu,fv,fw);
+    }
 
     if(wet==1)
     {
@@ -1710,16 +1887,18 @@ NHF_INL void nhk_dmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const sfr y = P.ydir;
     const sfr rdt = 1.0f/(1.0f*P.dt);
 
+    // the HLES split (A 561): the horizontal stresses of u and v with EVH ([40], EV without it)
+    const device sfr *eh = c==2 ? ev : F + P.a[40];
     const sfr vIP = vi[n] + ev[n];
-    const sfr vIPh = vi[n] + ev[n];
-    const sfr vIM1 = nhf_dvisc(vi,ev,c==2 ? vIP : vIPh,n-sx);
-    const sfr vIP1 = nhf_dvisc(vi,ev,c==2 ? vIP : vIPh,n+sx);
-    const sfr vJM1 = nhf_dvisc(vi,ev,c==2 ? vIP : vIPh,n-sy);
-    const sfr vJP1 = nhf_dvisc(vi,ev,c==2 ? vIP : vIPh,n+sy);
+    const sfr vIPh = vi[n] + eh[n];
+    const sfr vIM1 = nhf_dvisc(vi,eh,c==2 ? vIP : vIPh,n-sx);
+    const sfr vIP1 = nhf_dvisc(vi,eh,c==2 ? vIP : vIPh,n+sx);
+    const sfr vJM1 = nhf_dvisc(vi,eh,c==2 ? vIP : vIPh,n-sy);
+    const sfr vJP1 = nhf_dvisc(vi,eh,c==2 ? vIP : vIPh,n+sy);
     sfr vKM1 = nhf_dvisc(vi,ev,vIP,n-1);
     const sfr vKP1 = nhf_dvisc(vi,ev,vIP,n+1);
-    sfr vKM1h = nhf_dvisc(vi,ev,vIPh,n-1);
-    const sfr vKP1h = nhf_dvisc(vi,ev,vIPh,n+1);
+    sfr vKM1h = nhf_dvisc(vi,eh,vIPh,n-1);
+    const sfr vKP1h = nhf_dvisc(vi,eh,vIPh,n+1);
 
     // A 518 2: the bed face with the molecular viscosity of the cell (u, v)
     if(c<2 && (P.dif&2)!=0 && f4[n-1]==0)
@@ -1735,8 +1914,15 @@ NHF_INL void nhk_dmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     s2t = s2t + sz*sz;
     }
 
-    const sfr cvt = vKP1*s2t;
-    const sfr cvb = vKM1*s2b;
+    sfr cvt = vKP1*s2t;
+    sfr cvb = vKM1*s2b;
+
+    // the HLES split (A 561) or A 556 < 1 (u, v): the sigx, sigy parts of the sigma faces with the horizontal viscosity
+    if(c<2 && (P.dif&16)!=0)
+    {
+    cvt = vKP1h*(sxt*sxt + syt*syt) + vKP1*(sz*sz);
+    cvb = vKM1h*(sxb*sxb + syb*syb) + vKM1*(sz*sz);
+    }
     const sfr fx = c==0 ? 2.0f : 1.0f;
     const sfr fy = c==1 ? 2.0f : 1.0f;
 
@@ -2441,6 +2627,8 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
 
 )
 
+#include"nhflow_device_kernels_turb.h"
+
 #undef device
 #undef thread
 
@@ -2450,7 +2638,8 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(ghost,1) X(ghost_a,1) X(ghost_b,1) X(wallp,1) X(reduce,1) X(wtarget,3) X(wrelax,3) \
     X(efcopy,3) X(sgf,3) X(sgw,3) X(sigma,3) X(prhs,3) X(pmat,3) X(padd,3) X(pvel,3) X(rmgrows,3) X(rmgback,3) \
     X(wd1,2) X(wdcopy,2) X(wd3,2) X(wd5,2) X(wdfx,2) X(wdfy,2) X(wd6,2) X(ghostb,1) \
-    X(dmat,3) X(dback,3) X(mupd,3)
+    X(dmat,3) X(dback,3) X(mupd,3) \
+    X(tpk,3) X(twet,1) X(tmat,3) X(tpost,3) X(tev,3) X(trelax,3) X(thles,3) X(tqcr,3)
 
 enum nhf_kernel {
 #define NHF_ENUM(name,kind) NHK_##name,
@@ -2486,7 +2675,7 @@ template<class PAR,class REAL> void nhf_par_from(PAR &Q,const nhf_host_par &H)
 //  the work items of a launch
 inline long nhf_items(int kernel,const nhf_host_par &H)
 {
-    if(kernel==NHK_ghost || kernel==NHK_ghost_a || kernel==NHK_ghost_b || kernel==NHK_wallp || kernel==NHK_ghostb)
+    if(kernel==NHK_ghost || kernel==NHK_ghost_a || kernel==NHK_ghost_b || kernel==NHK_wallp || kernel==NHK_ghostb || kernel==NHK_twet)
     return H.n;
     if(kernel==NHK_reduce)
     return long(H.knox)*NHF_RED;
@@ -2539,6 +2728,14 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_dmat: for(long g=g0;g<g1;++g) nhk_dmat(P,int(g),F,B,I); break; \
     case NHK_dback: for(long g=g0;g<g1;++g) nhk_dback(P,int(g),F,B,I); break; \
     case NHK_mupd: for(long g=g0;g<g1;++g) nhk_mupd(P,int(g),F,B,I); break; \
+    case NHK_tpk: for(long g=g0;g<g1;++g) nhk_tpk(P,int(g),F,B,I); break; \
+    case NHK_twet: for(long g=g0;g<g1;++g) nhk_twet(P,int(g),F,B,I); break; \
+    case NHK_tmat: for(long g=g0;g<g1;++g) nhk_tmat(P,int(g),F,B,I); break; \
+    case NHK_tpost: for(long g=g0;g<g1;++g) nhk_tpost(P,int(g),F,B,I); break; \
+    case NHK_tev: for(long g=g0;g<g1;++g) nhk_tev(P,int(g),F,B,I); break; \
+    case NHK_trelax: for(long g=g0;g<g1;++g) nhk_trelax(P,int(g),F,B,I); break; \
+    case NHK_thles: for(long g=g0;g<g1;++g) nhk_thles(P,int(g),F,B,I); break; \
+    case NHK_tqcr: for(long g=g0;g<g1;++g) nhk_tqcr(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }
