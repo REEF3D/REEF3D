@@ -899,6 +899,11 @@ void sflow_momentum_func::mpi4(lexer *p, ghostcell *pgc, slice &f)
     }
 }
 
+void sflow_momentum_func::ghost_velocities(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    vel_bc(p,b,pgc,b->U,b->V,b->W);
+}
+
 void sflow_momentum_func::vel_bc(lexer *p, fdm2D *b, ghostcell *pgc, slice &u, slice &v, slice &w)
 {
     int cs,bc;

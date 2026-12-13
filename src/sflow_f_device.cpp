@@ -307,14 +307,38 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // semi-implicit step: the staggered diagnostics are those of the end of the step, before the wetting and drying
     // sweep after it (sflow_momentum_SI::cell_update); then the fields after the sweep
+    // (the wet flags of the outflow sides before the sweep: sflow_eta::depth_update sets the level of the cells wet then)
+    std::vector<int> wout(size_t(p->gcslout_count),-1);
+
     for(int pass = pdev->semi_implicit() ? 0 : 1; pass<2; ++pass)
     {
     pdev->pull(p,b,pass==0);
 
+        if(pass==0)
+        for(int n=0; n<p->gcslout_count; ++n)
+        {
+        i = p->gcslout[n][0];
+        j = p->gcslout[n][1];
+        wout[n] = p->wet[IJ];
+        }
+
     const int gcval_eta = 50 + p->F50;
 
     pgc->gcsl_start4Vint(p,p->wet,50);
-    pflow->waterlevel2D(p,b,pgc,b->eta);     // the level of the ghost cells of open edges
+
+    // the level of the ghost cells of open edges (waterlevel2D sets the wet cells of the outflow sides as well: those
+    // after the step as the device left them, sflow_eta::depth_update below)
+    {
+    std::vector<double> ek(size_t(p->gcslout_count));
+
+        for(int n=0; n<p->gcslout_count; ++n)
+        ek[n] = b->eta(p->gcslout[n][0],p->gcslout[n][1]);
+
+    pflow->waterlevel2D(p,b,pgc,b->eta);
+
+        for(int n=0; n<p->gcslout_count; ++n)
+        b->eta(p->gcslout[n][0],p->gcslout[n][1]) = ek[n];
+    }
     pgc->gcsl_start4(p,b->eta,gcval_eta);
     pgc->gcsl_start4(p,b->WL,gcval_eta);
     pgc->gcsl_start4(p,b->hp,gcval_eta);
@@ -366,10 +390,17 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
             if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
             continue;
 
-            if(p->wet[IJ]==1)
+            if((wout[n]>=0 ? wout[n] : p->wet[IJ])==1)
             {
             b->eta(i,j) = wsfout - p->wd;
             b->WL(i,j) = MAX(b->eta(i,j) + b->depth(i,j), 0.0);
+
+                // semi-implicit step: a cell the sweep after the step dried at that level shows the film (sflow_eta::wetdry)
+                if(wout[n]==1 && p->wet[IJ]==0)
+                {
+                b->WL(i,j) = p->A244;
+                b->eta(i,j) = p->A244 - b->depth(i,j);
+                }
             }
         }
 
@@ -405,6 +436,26 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     {
     // the open boundaries of the step from the cells along the edges, the step, the time step of the next one
     pmom->device_edges(p,b,pgc,pdev);
+
+    // the level of the outflow sides for the wetting and drying sweep after the step (F 50 2/3, sflow_eta::depth_update)
+    if(p->F50==2 || p->F50==3)
+    {
+        double wsfout = p->phimean;
+
+        if(p->F62>-1.0e20)
+        {
+            if(p->F64==0)
+            wsfout = p->F62;
+
+            if(p->F64>0)
+            {
+            const double f = p->count<p->F64 ? 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5 : 1.0;
+            wsfout = f*p->F62 + (1.0-f)*p->F60;
+            }
+        }
+
+        pdev->set_outlevel(wsfout - p->wd);
+    }
 
     // the ship pressure (X 10 3): on the host while the device runs the first stage of the step
     if(p->X10==3)

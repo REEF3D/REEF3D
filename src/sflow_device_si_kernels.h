@@ -1320,6 +1320,18 @@ SFL_INL void sfl_outlevel(const sfl_par P, int j, int i, const device sfr *ol, d
     }
 }
 
+//  the semi-implicit step: the level of the cells of the outflow sides as it was before sfl_outlevel (olv), after the
+//  wetting and drying sweep that saw the level of the outflow (sflow_eta::depth_update, flags only: the step keeps the
+//  water column, si_restore)
+SFL_INL void sfl_outrestore(const sfl_par P, int j, int i, const device sfr *ol, device sfr *eta, device sfr *el,
+                            const device sfr *olv)
+{
+    const int q = int(ol[j]);
+
+    eta[q] = olv[2*j];
+    el[q] = olv[2*j+1];
+}
+
 //  the second level of a sum (sil_sum2a): the rows in 64 blocks, compensated; work item t
 SFL_INL void sil_sum2a(const sfl_par P, int t, device sfr *row)
 {
@@ -2157,7 +2169,8 @@ SFL_INL void sis_asm(const sfl_par P, int q, int st, int ho, sfr dp, sfr len,
 
 //  the face of an edge: s = 1 at the lower edge, qc the cell
 SFL_INL void sis_asm_e(const sfl_par P, int q, int qc, sfr s, const device sfr *ed, int n, int side, int c,
-                       const device sfr *mp, device sfr *g0, device sfr *c0, device sfr *qe, device sfr *af, device sfr *as)
+                       const device sfr *mp, device sfr *g0, device sfr *c0, device sfr *qe, device sfr *af, device sfr *as,
+                       const device sfr *mp2, const device sfr *met, int mo)
 {
     const int t = int(sis_ed(ed,n,side,0,c));
     const sfr H = sis_ed(ed,n,side,4,c), al = sis_ed(ed,n,side,5,c), g = sis_ed(ed,n,side,6,c);
@@ -2165,7 +2178,19 @@ SFL_INL void sis_asm_e(const sfl_par P, int q, int qc, sfr s, const device sfr *
 
     if(t==3 && H>0.0f)
     {
-        e = al*(mp[qc] - P.dt*P.g*H*(1.0f - P.th)*g);
+        //  curvilinear grid (si_assemble, open faces): the predictor of the cell along the normal of the edge face (mo 0
+        //  an i-face, mp = UH, mp2 = VH; 3 a j-face, mp = VH, mp2 = UH)
+        sfr up = mp[qc];
+
+        if(P.curv!=0)
+        {
+            const sfr ln = met[7*q+mo+2];
+            const sfr nxf = ln>0.0f ? met[7*q+mo]/ln : (mo==0 ? 1.0f : 0.0f);
+            const sfr nyf = ln>0.0f ? met[7*q+mo+1]/ln : (mo==0 ? 0.0f : 1.0f);
+            up = mo==0 ? mp[qc]*nxf + mp2[qc]*nyf : mp2[qc]*nxf + mp[qc]*nyf;
+        }
+
+        e = al*(up - P.dt*P.g*H*(1.0f - P.th)*g);
         a = P.th*P.dt*P.g*P.th*P.dt*al*H*sis_ed(ed,n,side,8,c);
     }
 
@@ -2192,7 +2217,7 @@ SFL_INL void sis_xasm(const sfl_par P, int j, int gi,
     if(i>=0 && i<P.nx-1)
     sis_asm(P,q,P.nj,P.hox,dpx[i+3],1.0f/rdy[j+3],eta,el,deta,hoc,uhp,hx,alx,gx0,cx0,qxe,ax,axs,sps,vhp,met,cg,0);
     else
-    sis_asm_e(P,q,i<0 ? q+P.nj : q,i<0 ? 1.0f : -1.0f,ed,P.ny,i<0 ? 0 : 1,j,uhp,gx0,cx0,qxe,ax,axs);
+    sis_asm_e(P,q,i<0 ? q+P.nj : q,i<0 ? 1.0f : -1.0f,ed,P.ny,i<0 ? 0 : 1,j,uhp,gx0,cx0,qxe,ax,axs,vhp,met,0);
 }
 
 SFL_INL void sis_yasm(const sfl_par P, int gj, int i,
@@ -2208,7 +2233,7 @@ SFL_INL void sis_yasm(const sfl_par P, int gj, int i,
     if(j>=0 && j<P.ny-1)
     sis_asm(P,q,1,P.hoy,dpy[j+3],1.0f/rdx[i+3],eta,el,deta,hoc,vhp,hy,aly,gy0,cy0,qye,ay,ays,sps,uhp,met,cg,3);
     else
-    sis_asm_e(P,q,j<0 ? q+1 : q,j<0 ? 1.0f : -1.0f,ed,P.nx,j<0 ? 0 : 1,i,vhp,gy0,cy0,qye,ay,ays);
+    sis_asm_e(P,q,j<0 ? q+1 : q,j<0 ? 1.0f : -1.0f,ed,P.nx,j<0 ? 0 : 1,i,vhp,gy0,cy0,qye,ay,ays,uhp,met,3);
 }
 
 //  the eta system of a cell for the increment d of the level, scaled with the cell area:
@@ -2669,7 +2694,12 @@ SFL_INL void sis_cmom(const sfl_par P, int j, int i,
                 //  the face gradient of eta^{n+1} (the faces of the edges of the grid: open edges are refused here)
                 const int lo = (f==0 || f==2) ? q : qn[f], hi = (f==0 || f==2) ? qn[f] : q;
                 const sfr dn = cg[7*fq+(x==1 ? 0 : 1)];
-                const sfr G1 = ins[f]==1 ? (sis_de(eta,el,hi,lo) + (d[hi] - d[lo]))/dn : 0.0f;
+                //  an open edge with a level: the level of the ghost cell (sis_ed 7, relative to eta^n of the cell) over
+                //  the normal distance (sis_ed 8, 1/fdn of bc_setup)
+                const device sfr *ed = x==1 ? edx : edy;
+                const int ne = x==1 ? P.ny : P.nx, eo = x==1 ? j : i, es = (f==0 || f==2) ? 1 : 0;
+                const sfr ge = (sis_ed(ed,ne,es,7,eo) - d[q])*sis_ed(ed,ne,es,8,eo);
+                const sfr G1 = ins[f]==1 ? (sis_de(eta,el,hi,lo) + (d[hi] - d[lo]))/dn : (es==1 ? ge : -ge);
                 const sfr G0 = x==1 ? gx0[fq] : gy0[fq];
                 const sfr mf = x==1 ? mfx[fq] : mfy[fq];
                 const sfr hr = mf>0.5f ? Hf[f]/hg : 1.0f;
@@ -3872,7 +3902,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
                     SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, NHK_PACK, NHK_SMOOTH_P, SFK_SGHOST_E, SFK_SGHOST_EP, SFK_OUTLV, SFK_RLXE, SFK_RLXM,
-                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SFK_GENE, SFK_GENM, SIK_GENE, SIK_GENM, SIK_N};
+                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SFK_GENE, SFK_GENM, SIK_GENE, SIK_GENM, SFK_OUTRS, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -4005,6 +4035,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_GENE,sis_gen_eta(P,x,y,f[0],f[1],f[2],f[3])) \
     SFL_SI_LOOP(SIK_GENM,sis_gen_mom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],b[11])) \
     SFL_SI_LOOP(SFK_OUTLV,sfl_outlevel(P,x,y,f[0],f[1],f[2],b[3],f[4])) \
+    SFL_SI_LOOP(SFK_OUTRS,sfl_outrestore(P,x,y,f[0],f[1],f[2],f[3])) \
 }
 
 namespace sfk32 { SFL_HOST_LOOPS_SI SFL_HOST_LOOPS }
@@ -4023,6 +4054,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
                                                    "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb","k_nhs_pack","k_nhs_smooth_p","k_sfl_solid_ghost_e","k_sfl_solid_ghost_ep","k_sfl_outlevel","k_sfl_relax_eta","k_sfl_relax_mom",
-                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom"};
+                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom","k_sfl_outrestore"};
 
 #endif

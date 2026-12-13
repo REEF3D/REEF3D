@@ -238,8 +238,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     //  closed edges
     if(p->geo_curv==1)
     {
-        if(sim && (p->B60>0 || p->B98>0))
-        return "curvilinear grids (G 50) with the semi-implicit step and open edges (B 60, B 98)";
+        if(sim && p->B98>0)
+        return "curvilinear grids (G 50) with the semi-implicit step and the relaxation wave generation (B 98)";
         if(sim && p->A221==2)
         return "curvilinear grids (G 50) with the semi-implicit step and A 221 2";
         if(p->A220!=0)
@@ -614,15 +614,26 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
     //  the ghost cells of the solids inside the grid
     solid_list(p);
 
-    //  the explicit step: the cells of the outflow sides that take the level of F 50 2/3 (sflow_eta::depth_update)
+    //  the cells of the outflow sides that take the level of F 50 2/3 (sflow_eta::depth_update; the semi-implicit
+    //  step: for the wetting and drying sweep after the step only, each cell once, a corner of two outflow sides is in
+    //  the list of both: its level is restored after the sweep, the second entry would save the level of the outflow)
     std::vector<double> ol;
-    if(!si && (p->F50==2 || p->F50==3))
+    std::vector<char> olseen(si ? N : 0,0);
+    if(p->F50==2 || p->F50==3)
     for(int n=0;n<p->gcslout_count;++n)
     {
         const int i=p->gcslout[n][0], j=p->gcslout[n][1], cs=p->gcslout[n][3];
 
         if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
         continue;
+
+        if(si)
+        {
+            const long q=(long)(i+3)*nj + j+3;
+            if(!(i>=0 && i<nx && j>=0 && j<ny) || olseen[q])
+            continue;
+            olseen[q]=1;
+        }
 
         if(i>=0 && i<nx && j>=0 && j<ny)
         ol.push_back((double)((long)(i+3)*nj + j+3));
@@ -744,7 +755,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
             if(a==SIA_SC) n=16*w;
             if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
             if(a==SIA_GT) n=3L*std::max(ngt,1)*w;
-            if(a==SIA_GX || a==SIA_OL || a==SIA_OLV) n=0;
+            if(a==SIA_GX) n=0;
+            if(a==SIA_OL) n=std::max(nout,1)*w;
+            if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
             if(a==SIA_HOC || a==SIA_BCA || a==SIA_DWC) n=N;
             if(a>=SIA_DCE && a<=SIA_VHD) n=idiff ? N*w : 0;

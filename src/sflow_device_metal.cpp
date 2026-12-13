@@ -636,6 +636,14 @@ kernel void k_sfl_outlevel(constant sfl_par &P [[buffer(0)]],
     sfl_outlevel(P,int(g.x),int(g.y),ol,eta,el,wet,olv);
 }
 
+kernel void k_sfl_outrestore(constant sfl_par &P [[buffer(0)]],
+                  const device float *ol [[buffer(1)]], device float *eta [[buffer(2)]],
+                  device float *el [[buffer(3)]], const device float *olv [[buffer(4)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfl_outrestore(P,int(g.x),int(g.y),ol,eta,el,olv);
+}
+
 kernel void k_sfl_relax_eta(constant sfl_par &P [[buffer(0)]],
                   const device float *nb [[buffer(1)]], device float *eta [[buffer(2)]],
                   device float *el [[buffer(3)]], const device uchar *wet [[buffer(4)]],

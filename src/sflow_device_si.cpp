@@ -865,11 +865,17 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
     //  the wetting and drying sweep at the end of the step (sflow_f: sflow_eta::depth_update), flags only: the
     //  scheme keeps the water of a cell that dries (si_restore).  The flags of the sweep are in the array of the
     //  start of the step again, the ones before it in the other (pull: the film and the diagnostics of the output).
-    //  The momentum of a cell the sweep dried goes at the start of the next step (above)
+    //  The momentum of a cell the sweep dried goes at the start of the next step (above). F 50 2/3: the sweep sees the
+    //  wet cells of the outflow sides at the level of the outflow (sflow_eta::depth_update), their level is restored
+    //  after it
+    if(nout>0)
+    {const int a[5]={SIA_OL,En,Ln,Wn,SIA_OLV}; launch(SFK_OUTLV,a,5,nout,1);}
     P.nofilm=1;
     {const int a[6]={En,Ln,SFA_DEP,Wn,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
     {const int a[7]={En,Ln,SFA_DEP,Wn,SFA_TMP,W,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
     P.nofilm=0;
+    if(nout>0)
+    {const int a[4]={SIA_OL,En,Ln,SIA_OLV}; launch(SFK_OUTRS,a,4,nout,1);}
 
     le=1-le;
     sfirst=false;
