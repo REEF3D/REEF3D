@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si_nh_bump_current_dt_curv_rot30",
+ "ctrl_add": [
+  "A 246 0",
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_si_nh_bump_current_dt_curv_rot30",
+ "same_as_rtol": 0.001,
+ "description": "sflow_2d_si_nh_bump_current_dt_curv_rot30 on the reference device in double (A 270 3): the semi-implicit step with the non-hydrostatic pressure (A 220 2) and in- and outflow (B 60) on the curvilinear grid rotated by 30 deg, 500 steps (A 246 0: the device has no breaking with the non-hydrostatic pressure; the CPU run is bitwise the same with A 246 1). Within 0.001 of the CPU run (both solves of the coupled system stop at 1e-6; solved to 1e-14 the device and the CPU agree to 1e-14) (needs patch Metal GPU/SFLOW/0046).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "inflow",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): in- and outflow (B 60) with the non-hydrostatic pressure"
+ ],
+ "architect": "Hans Bihs"
+}
