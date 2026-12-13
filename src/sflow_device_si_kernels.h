@@ -872,15 +872,18 @@ SFL_INL void sfx_cgsave(const sfl_par P, int j, int i, device sfr *sc)
 }
 
 //  A 212 2 with the explicit step: the increments of the momenta of the stage by the implicit diffusion, per time, to the
-//  terms of the stage (after the dispersion term of A 220 3); a dry cell none (UHdiff = UH)
+//  terms of the stage (after the dispersion term of A 220 3, which sfx_disp writes in every stage; without it the
+//  increments alone, A 220 2 too); a dry cell none (UHdiff = UH)
 SFL_INL void sfx_dadd(const sfl_par P, int j, int i, const device sfr *uhd, const device sfr *vhd, const device sfr *uhs,
                       const device sfr *vhs, device sfr *fdx, device sfr *fdy)
 {
     const int q = sfl_q(i,j,P.nj);
     const sfr r = 1.0f/P.dt;
 
-    fdx[q] = (P.nh!=0 ? fdx[q] : 0.0f) + (uhd[q] - uhs[q])*r;
-    fdy[q] = (P.nh!=0 ? fdy[q] : 0.0f) + (vhd[q] - vhs[q])*r;
+    const int dd = (P.nh!=0 && P.bdisp>0.0f) ? 1 : 0;
+
+    fdx[q] = (dd==1 ? fdx[q] : 0.0f) + (uhd[q] - uhs[q])*r;
+    fdy[q] = (dd==1 ? fdy[q] : 0.0f) + (vhd[q] - vhs[q])*r;
 }
 
 //  the vertical momentum of the stage output (sflow_momentum_func::stage: no friction), its velocity (velcalc: the
