@@ -913,7 +913,9 @@ NHF_INL void nhk_prhs(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 //  membranes and dry walls) with its boundary rows; the right-hand side gets the terms of the open edges (the total
 //  pressure P there)
 //  a: sigx, sigy, sigz, sigxx, DXP, DXN, DYP, DYN, DZP, DZN, M p, n, s, w, e, t, b (out, F), the right-hand side (F), P;
-//  b: flag4, flag7, wet, deep, IO (cells)
+//  b: flag4, flag7, wet, deep, IO (cells); [24] the byte offset of level 0 of the REEFMG hierarchy to write the rows
+//  straight there instead of into M (-1: into M), [25] the float offset of RMG_P in it, [26] the floats from one
+//  coefficient array to the next, [27] of RMG_F, [28] the byte offset of RMG_ACT, [29] sk, [30] si, [31] hh
 NHF_INL void nhk_pmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int k = g%P.nk + P.k0;
@@ -922,12 +924,26 @@ NHF_INL void nhk_pmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const int n = nhf_c(P,i,j,k);
     const int f = nhf_f(P,i,j,k);
 
-    if(B[P.a[19]+n]==0)
-    return;
-
     const int q = nhf_s(P,i,j);
     const device nhf_u8 *f7 = B + P.a[20];
     const device nhf_u8 *wt = B + P.a[21];
+
+    // the rows straight into level 0 of the REEFMG hierarchy (a[24] >= 0, as nhk_rmgrows writes them)
+    const int r = k*P.a[29] + (i+1)*P.a[30] + ((i+j)&1)*P.a[31] + ((j+1)>>1);
+
+    if(B[P.a[19]+n]==0)
+    {
+        if(P.a[24]>=0)
+        {
+        device float *G = (device float*)(B + P.a[24]);
+        for(int m=0; m<7; ++m)
+        G[P.a[25]+m*P.a[26]+r] = m==0 ? 1.0f : 0.0f;
+        G[P.a[27]+r] = 0.0f;
+        B[P.a[24]+P.a[28]+r] = 0;
+        }
+        return;
+    }
+
     const device nhf_u8 *dp = B + P.a[22];
     const device nhf_u8 *io = B + P.a[23];
     device sfr *rhs = F + P.a[17];
@@ -1027,6 +1043,24 @@ NHF_INL void nhk_pmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
     else
     rhs[f] = 0.0f;
+
+    if(P.a[24]>=0)
+    {
+        device float *G = (device float*)(B + P.a[24]);
+        const bool act = f7[f]>0 && wt[q]==1;
+        const int st = P.a[26];
+        device float *R = G + P.a[25] + r;
+        R[0]    = act ? float(mp) : 1.0f;
+        R[st]   = act ? float(mn) : 0.0f;
+        R[2*st] = act ? float(ms) : 0.0f;
+        R[3*st] = act ? float(mw) : 0.0f;
+        R[4*st] = act ? float(me) : 0.0f;
+        R[5*st] = act ? float(mt) : 0.0f;
+        R[6*st] = act ? float(mb) : 0.0f;
+        G[P.a[27]+r] = act ? float(rhs[f]) : 0.0f;
+        B[P.a[24]+P.a[28]+r] = act ? 1 : 0;
+        return;
+    }
 
     F[P.a[10]+f] = mp;
     F[P.a[11]+f] = mn;

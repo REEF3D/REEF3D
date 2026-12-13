@@ -247,6 +247,7 @@ private:
     long rmgaoff[64]={0};
     double ptol=1.0e-4;
     int pmaxit=50;
+    bool rmgfuse=false;     // nhk_pmat writes the rows into level 0 of the hierarchy (no nhk_rmgrows)
     long psolves=0, piters=0;
     double pworst=0.0;
     std::string rmgmsg;

@@ -462,6 +462,13 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         for(int m=0; m<RMG_NARRAY && m<64; ++m)
         rmgaoff[m] = lay.off[m];
 
+        // nhk_pmat writes the rows straight into level 0 where the seven coefficient arrays are evenly spaced (not in
+        // the check mode, which compares M; REEF3D_NHFLOW_DEVICE_NOFUSE=1: nhk_rmgrows copies them from M)
+        rmgfuse = !chk_rows && getenv("REEF3D_NHFLOW_DEVICE_NOFUSE")==nullptr;
+        for(int m=1; m<7; ++m)
+        if(rmgaoff[RMG_P+m]-rmgaoff[RMG_P] != m*(rmgaoff[RMG_N]-rmgaoff[RMG_P]) || (rmgaoff[RMG_N]-rmgaoff[RMG_P])%4!=0)
+        rmgfuse = false;
+
         const char *et = getenv("REEF3D_NHFLOW_DEVICE_PTOL");
         if(et!=nullptr && atof(et)>0.0)
         ptol = atof(et);
@@ -512,6 +519,11 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
         else
         {
+        // the tail of the V-cycle from smaller levels on than REEFMG's default (2048 columns): 150 was the fastest on
+        // the tank of stage 0 (validation/05_profile_device); REEFMG_DEVICE_TAIL wins
+        if(getenv("REEFMG_DEVICE_TAIL")==nullptr)
+        rmg->set_tail_columns(150);
+
         rmglev = int(rdesc.size());
         for(int l=0; l<rmglev; ++l)
         {
@@ -1457,6 +1469,16 @@ void nhflow_device::project(lexer *p, int UHo, int VHo, int WHo, double alpha)
     a[10+m] = offF[NA_MP+m];
     a[17]=offF[NA_RHS]; a[18]=offF[NA_P];
     a[19]=offB[NB_F4]; a[20]=offB[NB_F7]; a[21]=offB[NB_WET]; a[22]=offB[NB_DEEP]; a[23]=offB[NB_IO];
+    a[24] = -1;
+    if(rmgfuse)
+    {
+    a[24] = int(rmgoff);
+    a[25] = int(rmgaoff[RMG_P]/4);
+    a[26] = int((rmgaoff[RMG_N]-rmgaoff[RMG_P])/4);
+    a[27] = int(rmgaoff[RMG_F]/4);
+    a[28] = int(rmgaoff[RMG_ACT]);
+    a[29] = int(rmgsk); a[30] = int(rmgsi); a[31] = int(rmghh);
+    }
     run(NHK_pmat,K);
 
     if(rmg!=nullptr)
@@ -1497,6 +1519,7 @@ void nhflow_device::device_solve(lexer *p)
     a[19] = int(rmgaoff[RMG_ACT]);
     a[20] = int(rmgsk); a[21] = int(rmgsi); a[22] = int(rmghh);
     a[23] = offB[NB_F7]; a[24] = offB[NB_WET];
+    if(!rmgfuse)
     run(NHK_rmgrows,K);
 
     std::string err;
