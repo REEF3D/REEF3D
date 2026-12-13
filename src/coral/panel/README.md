@@ -213,7 +213,7 @@ wave-cut analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
-  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -380,6 +380,29 @@ fnpf-coral validation/13_kcs/task5; coral 174 -> now with 1 / 4 / 8 frequencies 
 - What is left per frequency (1 at a time, 91 s): the hierarchical matrices and the sparse LU of the preconditioner
   28 s, GMRES 28 s, the influence 9 s; the sparse LU is serial (Eigen).
 Following and quartering seas need up to 15 GB per frequency: keep `frequency_threads` at 1 or 2 there.
+
+**Relative wave elevation at the waterline (`waterline <file>`; 2026-12-13).** With the near field the relative
+elevation at the middle of each waterline edge is written per unit wave amplitude, a block per frequency: the whole one
+(incident, diffracted and radiated waves less the vertical motion, the one in the waterline part of the added
+resistance) and the incident wave's alone less the motion, which is what `fk` cuts the wetted surface at
+(`seakeeping_result::wl`; columns x, y, |zeta|, phase, |zeta_inc|, phase, edge length, weight n_x dl/|n_h|, |n_h|).
+The steady wave is not in it; under a flat counter (|n_h| small) the pressure gives no elevation. KCS at Fn 0.26 in
+head waves (220 stations, 16 per wave; fnpf-coral validation/13_kcs/task6), rms along the waterline without the
+counter, whole / incident alone:
+
+| lambda/L | all | stern third | middle | bow third | largest | waterline part of sigma_aw |
+|---|---|---|---|---|---|---|
+| 0.5 | 1.03 / 1.02 | 0.97 / 1.04 | 0.84 / 0.96 | 1.24 / 1.06 | 1.57 / 1.10 | 2.89 / 1.99 |
+| 1.0 | 1.70 / 1.59 | 0.69 / 0.66 | 0.86 / 1.19 | 2.71 / 2.37 | 3.81 / 2.76 | 13.97 / 10.12 |
+| 1.15 | 2.03 / 1.86 | 0.66 / 0.47 | 0.79 / 1.17 | 3.34 / 2.93 | 5.07 / 3.64 | 21.05 / 15.43 |
+| 1.33 | 1.85 / 1.67 | 0.54 / 0.22 | 0.56 / 0.86 | 3.08 / 2.74 | 4.80 / 3.58 | 17.87 / 13.36 |
+| 1.5 | 1.45 / 1.31 | 0.45 / 0.16 | 0.35 / 0.58 | 2.43 / 2.18 | 3.68 / 2.96 | 11.02 / 8.42 |
+| 2.0 | 0.78 / 0.69 | 0.31 / 0.12 | 0.13 / 0.24 | 1.29 / 1.15 | 2.06 / 1.65 | 3.12 / 2.34 |
+
+The diffracted and radiated waves are 0.31 - 0.85 wave amplitudes rms (37 - 46 % of the incident relative elevation).
+At the bow they raise the relative elevation by 11 - 17 % (its largest value by 24 - 39 %), along the middle they lower
+it by 13 - 46 %, and the waterline part of the added resistance is 31 - 45 % larger with them. Not compared with a
+measured relative motion.
 
 The linear system of the Rankine method (`solver`): `dense` (default) assembles the complex N x N matrix of the hull and
 free-surface sources and solves it by LU (N^3 work, 16 N^2 bytes); `iterative` keeps the real influence of the sources

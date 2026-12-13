@@ -203,6 +203,13 @@ namespace coral
         // and fixed, and its parts for the free ship: waterline, |grad phi|^2, motion through the pressure gradient, rotation
         double raw_near = 0.0, raw_near_fixed = 0.0;
         Eigen::Vector4d raw_near_parts = Eigen::Vector4d::Zero();
+        // Rankine with the near field, the free ship: the relative wave elevation per unit wave amplitude at the middle of
+        // the waterline edges of both sides (zeta: incident, diffracted and radiated waves less the vertical motion;
+        // zeta_inc: the incident wave alone less the motion, what `fk` cuts the wetted surface at), the edge's length and
+        // its weight n_x dl/|n_h| in the waterline part of the added resistance, -rho g/4 sum |zeta|^2 weight (0: left out),
+        // and |n_h| of the panel above the edge (small on a flat counter: the elevation from the pressure is not one there)
+        struct wl_point {Vec3 x; std::complex<double> zeta, zeta_inc; double len, weight, nh;};
+        std::vector<wl_point> wl;
     };
 
     // Maruo's added resistance (Kashiwagi's form) from h2(m, kappa, n) = |H(m, n)|^2 + |H(m, -n)|^2, the Kochin function of the

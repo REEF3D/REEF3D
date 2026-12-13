@@ -1910,6 +1910,29 @@ static void test_rankine_threads()
         e = std::max(e, (a[i].A - b[i].A).norm()/a[i].A.norm());
     }
     check(order && e < 1e-12, fmt("Rankine, frequency_threads 3 = 1 (4 frequencies): motions, A, far and near field within %.1e", e));
+    // the relative elevation at the waterline (seakeeping_result::wl): its weighted square is the waterline part of the
+    // near field; the incident wave's alone plus the vertical motion has the amplitude 1; the disturbance (diffracted and
+    // radiated waves) as measured
+    double ew = 0.0, ei = 0.0, dmin = 1e9, dmax = 0.0;
+    size_t nwl = 1;
+    for(const seakeeping_result &r : a)
+    {
+        double F = 0.0, d2 = 0.0, len = 0.0;
+        for(const auto &w : r.wl)
+        {
+            F += 0.25*rho*g*std::norm(w.zeta)*w.weight;
+            const std::complex<double> dz = r.xi(2) + r.xi(3)*w.x(1) - r.xi(4)*w.x(0);
+            ei = std::max(ei, std::fabs(std::abs(w.zeta_inc + dz) - 1.0));
+            d2 += std::norm(w.zeta - w.zeta_inc)*w.len; len += w.len;
+        }
+        ew = std::max(ew, std::fabs(F - r.raw_near_parts(0))/std::fabs(r.raw_near_parts(0)));
+        dmin = std::min(dmin, std::sqrt(d2/len)); dmax = std::max(dmax, std::sqrt(d2/len));
+        nwl = std::min(nwl, r.wl.size());
+    }
+    check(nwl > 0 && ew < 1e-12 && ei < 1e-12,
+          fmt("Rankine, waterline elevation: its square gives the waterline part of the near field within %.1e, the incident one's amplitude 1 within %.1e", ew, ei));
+    std::printf("  info: Wigley, Fn 0.3, lambda/L 1 - 2: rms of the diffracted and radiated waves at the waterline %.3f - %.3f of the wave amplitude\n", dmin, dmax);
+    check(dmin > 0.05 && dmax < 1.5, "Rankine, waterline elevation: the disturbance between 0.05 and 1.5 wave amplitudes");
     // two headings together at the same encounter frequencies
     const std::vector<double> beta = {M_PI, 5.0*M_PI/6.0};
     std::vector<std::vector<double>> w0(2);

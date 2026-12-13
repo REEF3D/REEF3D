@@ -139,7 +139,7 @@ Architect: Hans Bihs
 //          [heading <deg> | headings <deg> ...] [mass <m>]
 //          [cog <x y z>] (gyration <kxx> <kyy> <kzz> | inertia <Ixx> <Iyy> <Izz>) [free <modes 1..6>] [m_range <r>] [lid]
 //          [method <encounter | rankine>] [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>]
-//          [fs_growth <q>] [neumann_kelvin] [uniform_fade <x0> <x1>]... [fade_potential] [frequency_threads <n>] [radiation <auto | upwind | damping>] [damping_tau <t>] [beach_width <b>] [beach_strength <s>]
+//          [fs_growth <q>] [neumann_kelvin] [uniform_fade <x0> <x1>]... [fade_potential] [frequency_threads <n>] [waterline <file>] [radiation <auto | upwind | damping>] [damping_tau <t>] [beach_width <b>] [beach_strength <s>]
 //          [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending <n> <x0> <x1> [axis <z>]] ... [modal <name>]
 //          [save <file>] [database <file>] [quiet]
 //        motions and added resistance of a ship advancing along +x in regular deep-water waves (heading 180: head waves,
@@ -158,6 +158,8 @@ Architect: Hans Bihs
 //        neumann_kelvin: the uniform stream instead of the double-body flow. uniform_fade: the double body faded to the
 //        uniform stream from x1 to x0 (may repeat); fade_potential: that fade in the hull condition of the steady flow
 //        (W stays a potential flow; panel/README.md).
+//        waterline <file>: the relative wave elevation at the waterline edges per unit wave amplitude (the whole one and
+//        the incident wave's alone, less the vertical motion), a block per frequency; with the near field, one heading.
 //        frequency_threads <n>: so many frequencies solved at once (default 1), the memory of n frequencies together.
 //        radiation: upwind (tau = U w_e/g > 1/4),
 //        damping (zones b longest waves wide about the grid, nu = s w_e r^2, a central difference; any tau, U = 0 too),

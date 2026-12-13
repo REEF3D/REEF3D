@@ -196,4 +196,5 @@ Measured (unit test `test_fk_load`; fnpf-coral validation/17_kcs_nonlinear_fk):
 
 Cost: 49 536 triangles (the KCS STL), one wave component: 27 ms per step (6000 steps in 165 s); it grows with the number
 of triangles times the number of wave components. Limits: the incident wave only (the diffracted and radiated waves do
-not change the wetted surface); linear waves stretched, not a nonlinear wave theory; no water on deck.
+not change the wetted surface; on KCS at Fn 0.26 they raise the relative elevation at the bow by 11 - 17 % and lower it
+along the middle by 13 - 46 %, `seakeeping ... waterline <file>`, panel/README.md); linear waves stretched, not a nonlinear wave theory; no water on deck.

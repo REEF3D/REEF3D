@@ -1469,7 +1469,19 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                         // refined; the steady wave is neglected as well)
                         const cplx p1 = -rho*(-I*we*phi + q);
                         const cplx P = p1 + (xm - c).cast<cplx>().dot(gp) - rho*g*delta(xm)(2);     // dot conjugates its first (real)
-                        if(!(U > 0.0 && std::hypot(hull[i].n(0), hull[i].n(1)) < o.wl_min_nh)) Fwl += -0.25*rho*g*std::norm(P/(rho*g))*wl_w[e];
+                        const bool used = !(U > 0.0 && std::hypot(hull[i].n(0), hull[i].n(1)) < o.wl_min_nh);
+                        if(used) Fwl += -0.25*rho*g*std::norm(P/(rho*g))*wl_w[e];
+                        if(!fixed)
+                        {
+                            // the relative elevation for the output (seakeeping_result::wl): the whole one and the incident
+                            // wave's alone, exp(i k0 (x cos beta + y sin beta)) less the vertical motion
+                            seakeeping_result::wl_point w;
+                            w.x = xm; w.len = (wl_b[e] - wl_a[e]).norm(); w.weight = used ? wl_w[e] : 0.0;
+                            w.nh = std::hypot(hull[i].n(0), hull[i].n(1));
+                            w.zeta = P/(rho*g);
+                            w.zeta_inc = std::exp(I*r.k0*(xm(0)*cb + xm(1)*sb)) - delta(xm)(2);
+                            r.wl.push_back(w);
+                        }
                     }
                 }
                 if(!fixed)

@@ -3296,6 +3296,34 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             for(int q=6; q<(int)r.xi.size(); ++q) std::fprintf(f, " %.6e %.4f", std::abs(r.xi(q)), std::arg(r.xi(q))*180.0/M_PI);
                             std::fprintf(f, "\n");
                         }
+                        if(it.has("waterline"))
+                        {
+                            // the relative wave elevation along the waterline (Rankine with the near field), one block per
+                            // frequency; several speeds: _1, _2, .. before the extension
+                            if(!rankine || !rk.near_field) it.fail("waterline <file>: Rankine with the near field");
+                            std::string wf = it.word("waterline");
+                            if(ro.U.size() > 1)
+                            {
+                                const size_t dot = wf.find_last_of('.');
+                                const std::string sfx = "_" + std::to_string(iu + 1);
+                                wf = dot == std::string::npos ? wf + sfx : wf.substr(0, dot) + sfx + wf.substr(dot);
+                            }
+                            FILE *fw = std::fopen(path(wf).c_str(), "w");
+                            if(!fw) it.fail("cannot write " + wf);
+                            std::fprintf(fw, "# CORAL relative wave elevation at the waterline per unit wave amplitude, exp(-i we t), phase [deg]\n"
+                                         "# zeta: incident, diffracted and radiated waves less the vertical motion; zeta_inc: the incident "
+                                         "wave alone less the motion\n# x y |zeta| arg |zeta_inc| arg length weight(n_x dl/|n_h|, 0: not in "
+                                         "the added resistance) |n_h|\n");
+                            for(const auto &r : res)
+                            {
+                                std::fprintf(fw, "# Fr %.6g lambda/L %.6g w0 %.6g we %.6g\n", U/std::sqrt(ro.g*L), 2.0*M_PI/r.k0/L, r.w0, r.we);
+                                for(const auto &w : r.wl)
+                                    std::fprintf(fw, "%.6e %.6e %.6e %.4f %.6e %.4f %.6e %.6e %.4f\n", w.x(0), w.x(1), std::abs(w.zeta),
+                                                 std::arg(w.zeta)*180.0/M_PI, std::abs(w.zeta_inc), std::arg(w.zeta_inc)*180.0/M_PI, w.len, w.weight, w.nh);
+                                std::fprintf(fw, "\n");
+                            }
+                            std::fclose(fw);
+                        }
                     }
                     std::fclose(f);
                 }
