@@ -137,7 +137,8 @@ struct nhf_par
     int nlim;                    // nhk_vel: the Froude limiter once (the two velcalc of a stage with the projection) or twice
     int xsl;                     // the projection (nhk_pmat): 1 the x- side, 2 the x+ side is a slip wall (nhflow_xwall_slip)
     int dw;                      // A 541 > 0: a dry column of the grid next to a non-hydrostatic one is a wall (nhflow_drywall.h)
-    int pad3;
+    int dif;                     // the implicit momentum diffusion (A 512 2, nhflow_idiff): 1 on, 2 A 518 2 (no-slip bed),
+                                 // 4 the bed friction of A 519 in the system (bed_implicit), 8 A 513 2 (else 1)
     sfr g;                       // |W 22|
     sfr g981;                    // 9.81 (signal speeds, limiter)
     sfr dt;
@@ -1512,7 +1513,8 @@ NHF_INL sfr nhf_wdrag(sfr vel, sfr ut, sfr dn, sfr ks, sfr wl)
 //  the momenta of the stage (LOOP): F = pressure gradient - divergence of the fluxes, out = c0 S0 + c1 Si + (c1 dt) F
 //  a: UH0, VH0, WH0, UHi, VHi, WHi, UHo, VHo, WHo, eta (of the stage output), dfx, dfy, FXU, FXV, FXW, FYU, FYV, FYW,
 //  FZU, FZV, FZW, DXN, DYN, DZN; b: flag4, wet; [26] P (-1: none), sigx, sigy, WL, deep (b), DXP, DYP, [33] flagslice4 > 0 (b);
-//  [34] ks (slice), [35] the wall faces of the cells (b, A 519 2: bits 0-5 x-, x+, y-, y+, bed, top), [36] U, [37] V, [38] W
+//  [34] ks (slice), [35] the wall faces of the cells (b, A 519 2: bits 0-5 x-, x+, y-, y+, bed, top), [36] U, [37] V, [38] W;
+//  [39], [40], [41] F, G, H out instead of the update (A 512 2; -1: the update)
 NHF_INL sfr nhf_div(const nhf_par P, const device sfr *fx, const device sfr *fy, const device sfr *fz, int n, sfr dxn, sfr dyn, sfr dzn)
 {
     return (fx[n] - fx[n-P.sjk])/dxn + (fy[n] - fy[n-P.kmax])/dyn*P.ydir + (fz[n] - fz[n-1])/dzn;
@@ -1624,6 +1626,15 @@ NHF_INL void nhk_mom(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     fw -= nhf_div(P,F+P.a[14],F+P.a[17],F+P.a[20],n,dxn,dyn,dzn);
     }
 
+    // the implicit diffusion (A 512 2): F of the stage for the systems of nhk_dmat and the update of nhk_mupd
+    if(P.a[39]>=0)
+    {
+    F[P.a[39]+n] = fu;
+    F[P.a[40]+n] = fv;
+    F[P.a[41]+n] = fw;
+    return;
+    }
+
     F[P.a[6]+n] = P.c0*F[P.a[0]+n] + P.c1*F[P.a[3]+n] + P.cdt*fu;
     F[P.a[7]+n] = P.c0*F[P.a[1]+n] + P.c1*F[P.a[4]+n] + P.cdt*fv;
     F[P.a[8]+n] = P.c0*F[P.a[2]+n] + P.c1*F[P.a[5]+n] + P.cdt*fw;
@@ -1645,6 +1656,297 @@ NHF_INL void nhk_mom(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     F[P.a[7]+n] /= r;
     }
     }
+}
+
+//  the implicit momentum diffusion (A 512 2, nhflow_idiff::diff_u, diff_v, diff_w; A 513 1, 2; the bed of A 518 and
+//  the bed friction of A 519 in the system, the free surface zero gradient): the row of a cell, k = 0 .. knoz-1
+//  a: VISC, EV, UH, VH, WH (the stage input), F of the component, sigx, sigy (F), sigz (slice), sigxx (F), DXP, DXN,
+//  DYP, DYN, DZP, DZN, WL (of the stage output), U, V (the stage input), ks; b: flag4, DF (1 DF 1, 2 DF < 0), wet;
+//  [23] the component 0 u, 1 v, 2 w; out: [24] >= 0 the byte offset of level 0 of the REEFMG hierarchy, [25] RMG_P,
+//  [26] the floats from one coefficient array to the next, [27] RMG_F, [28] RMG_ACT (byte), [29] sk, [30] si, [31] hh:
+//  the row and the right-hand side minus the row times the stage input (the solve gives the increment); [24] < 0:
+//  [32] .. [38] M p .. b, [39] the right-hand side (cell index)
+NHF_INL sfr nhf_dvisc(const device sfr *vi, const device sfr *ev, sfr c, int m)
+{
+    return 0.5f*(c + vi[m] + ev[m]);
+}
+
+NHF_INL void nhk_dmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int k = g%P.nk + P.k0;
+    const int j = (g/P.nk)%P.nj + P.j0;
+    const int i = g/(P.nk*P.nj) + P.i0;
+    const int n = nhf_c(P,i,j,k);
+    const int f = nhf_f(P,i,j,k);
+    const int q = nhf_s(P,i,j);
+    const int c = P.a[23];
+
+    const device sfr *vi = F + P.a[0];
+    const device sfr *ev = F + P.a[1];
+    const device sfr *UH = F + P.a[2];
+    const device sfr *VH = F + P.a[3];
+    const device sfr *WH = F + P.a[4];
+    const device sfr *X = c==0 ? UH : (c==1 ? VH : WH);
+    const device nhf_u8 *f4 = B + P.a[20];
+    const device nhf_u8 *df = B + P.a[21];
+
+    const int sx = P.sjk, sy = P.kmax;
+    sfr mp = 1.0f, mn = 0.0f, ms = 0.0f, mw = 0.0f, me = 0.0f, mt = 0.0f, mb = 0.0f, r = 0.0f;
+
+    // the row and the right-hand side without the terms 1/dt and X/dt (the solve of the increment on the device: no
+    // difference of two terms X/dt)
+    sfr mv = 0.0f, rx = 0.0f;
+    const bool act = B[P.a[22]+q]==1 && df[n]==1 && f4[n]==1;
+
+    if(act)
+    {
+    const sfr dxpp = F[P.a[10]+i+P.mg], dxpm = F[P.a[10]+i-1+P.mg], dxn = F[P.a[11]+i+P.mg];
+    const sfr dypp = F[P.a[12]+j+P.mg], dypm = F[P.a[12]+j-1+P.mg], dyn = F[P.a[13]+j+P.mg];
+    const sfr dzpp = F[P.a[14]+k+P.mg], dzpm = F[P.a[14]+k-1+P.mg], dzn = F[P.a[15]+k+P.mg];
+    const sfr sxb = F[P.a[6]+f], sxt = F[P.a[6]+f+1];
+    const sfr syb = F[P.a[7]+f], syt = F[P.a[7]+f+1];
+    const sfr sz = F[P.a[8]+q];
+    const sfr sxx = F[P.a[9]+f];
+    const sfr y = P.ydir;
+    const sfr rdt = 1.0f/(1.0f*P.dt);
+
+    const sfr vIP = vi[n] + ev[n];
+    const sfr vIPh = vi[n] + ev[n];
+    const sfr vIM1 = nhf_dvisc(vi,ev,c==2 ? vIP : vIPh,n-sx);
+    const sfr vIP1 = nhf_dvisc(vi,ev,c==2 ? vIP : vIPh,n+sx);
+    const sfr vJM1 = nhf_dvisc(vi,ev,c==2 ? vIP : vIPh,n-sy);
+    const sfr vJP1 = nhf_dvisc(vi,ev,c==2 ? vIP : vIPh,n+sy);
+    sfr vKM1 = nhf_dvisc(vi,ev,vIP,n-1);
+    const sfr vKP1 = nhf_dvisc(vi,ev,vIP,n+1);
+    sfr vKM1h = nhf_dvisc(vi,ev,vIPh,n-1);
+    const sfr vKP1h = nhf_dvisc(vi,ev,vIPh,n+1);
+
+    // A 518 2: the bed face with the molecular viscosity of the cell (u, v)
+    if(c<2 && (P.dif&2)!=0 && f4[n-1]==0)
+    vKM1 = vKM1h = vi[n];
+
+    sfr s2b = sxb*sxb + syb*syb + sz*sz;
+    sfr s2t = sxt*sxt + syt*syt + sz*sz;
+
+    // w: the transpose stress adds sigz^2 once more
+    if(c==2)
+    {
+    s2b = s2b + sz*sz;
+    s2t = s2t + sz*sz;
+    }
+
+    const sfr cvt = vKP1*s2t;
+    const sfr cvb = vKM1*s2b;
+    const sfr fx = c==0 ? 2.0f : 1.0f;
+    const sfr fy = c==1 ? 2.0f : 1.0f;
+
+    mv =  fx*vIP1/(dxpp*dxn)
+        + fx*vIM1/(dxpm*dxn)
+        + fy*vJP1/(dypp*dyn)*y
+        + fy*vJM1/(dypm*dyn)*y
+        + cvt/(dzpp*dzn)
+        + cvb/(dzpm*dzn);
+    mp = mv + 1.0f*rdt;
+
+    mn = -fx*vIP1/(dxpp*dxn);
+    ms = -fx*vIM1/(dxpm*dxn);
+    mw = -fy*vJP1/(dypp*dyn)*y;
+    me = -fy*vJM1/(dypm*dyn)*y;
+
+    const sfr vt = c==2 ? vKP1 : vKP1h;
+    const sfr vb = c==2 ? vKM1 : vKM1h;
+    mt = -cvt/(dzpp*dzn) - vt*sxx/((dzpp+dzpm));
+    mb = -cvb/(dzpm*dzn) + vb*sxx/((dzpp+dzpm));
+
+    const sfr dx2 = dxpp + dxpm, dy2 = dypp + dypm, dz2 = dzpp + dzpm;
+
+    // the terms of the right-hand side of nhflow_idiff: t1 + t2 + X/dt + t3 + t4
+    sfr t1, t2, t3, t4;
+
+    if(c==0)
+    {
+    t1 = vIPh*((VH[n+sx+sy]-VH[n-sx+sy]) - (VH[n+sx-sy]-VH[n-sx-sy]))/(dx2*dy2)*y;
+    t2 = vIP*((WH[n+sx+1]-WH[n-sx+1]) - (WH[n+sx-1]-WH[n-sx-1]))/(dx2*dz2)*sz;
+    t3 = vIPh*2.0f*0.5f*(sxb + sxt)*(UH[n+sx+1] - UH[n-sx+1] - UH[n+sx-1] + UH[n-sx-1])/(dx2*dz2);
+    t4 = vIPh*2.0f*0.5f*(syb + syt)*(UH[n+sy+1] - UH[n-sy+1] - UH[n+sy-1] + UH[n-sy-1])/(dy2*dz2)*y;
+    }
+    else
+    if(c==1)
+    {
+    t1 = vIPh*((UH[n+sx+sy]-UH[n+sx-sy]) - (UH[n-sx+sy]-UH[n-sx-sy]))/(dy2*dx2);
+    t2 = vIP*((WH[n+sy+1]-WH[n-sy+1]) - (WH[n+sy-1]-WH[n-sy-1]))/(dy2*dz2)*sz;
+    t3 = vIPh*2.0f*0.5f*(sxb + sxt)*(VH[n+sx+1] - VH[n-sx+1] - VH[n+sx-1] + VH[n-sx-1])/(dx2*dz2);
+    t4 = vIPh*2.0f*0.5f*(syb + syt)*(VH[n+sy+1] - VH[n-sy+1] - VH[n+sy-1] + VH[n-sy-1])/(dy2*dz2)*y;
+    }
+    else
+    {
+    t1 = vIP*((UH[n+sx+1]-UH[n+sx-1]) - (UH[n-sx+1]-UH[n-sx-1]))/(dz2*dx2)*sz;
+    t2 = vIP*((VH[n+sy+1]-VH[n+sy-1]) - (VH[n-sy+1]-VH[n-sy-1]))/(dy2*dz2)*sz;
+    t3 = vIP*2.0f*0.5f*(sxb + sxt)*(WH[n+sx+1] - WH[n-sx+1] - WH[n+sx-1] + WH[n-sx-1])/(dx2*dz2);
+    t4 = vIP*2.0f*0.5f*(syb + syt)*(WH[n+sy+1] - WH[n-sy+1] - WH[n+sy-1] + WH[n-sy-1])/(dy2*dz2)*y;
+    }
+
+    r = t1 + t2 + (1.0f*X[n])/(1.0f*P.dt) + t3 + t4;
+    rx = t1 + t2 + t3 + t4;
+
+    // the bed face (u, v): A 518 2 u = 0 on the face for X + dt F; else zero gradient and the bed friction of A 519
+    if(c<2 && f4[n-1]==0)
+    {
+        const sfr fc = F[P.a[5]+n];
+
+        if((P.dif&2)!=0)
+        {
+        mp -= mb;
+        mv -= mb;
+        r += 2.0f*mb*P.dt*fc;
+        rx += 2.0f*mb*P.dt*fc;
+        }
+        else
+        {
+        mp += mb;
+        mv += mb;
+
+            if(k==0 && (P.dif&4)!=0)
+            {
+            const sfr dn = dzn*F[P.a[16]+q];
+            sfr gam = 0.0f;
+
+            if(dn>=1.0e-12f)
+            {
+            const sfr u = F[P.a[17]+n];
+            const sfr v = F[P.a[18]+n];
+            gam = nhf_sqrt(u*u + v*v)/(nhf_rup2(dn,F[P.a[19]+q])*dn);
+            }
+
+            mp += gam;
+            mv += gam;
+            r -= gam*P.dt*fc;
+            rx -= gam*P.dt*fc;
+            }
+        }
+
+    mb = 0.0f;
+    }
+
+    // the free surface (u, v): zero gradient
+    if(c<2 && k==P.knoz-1)
+    {
+    mp += mt;
+    mv += mt;
+    mt = 0.0f;
+    }
+
+    // faces to solid or ghost cells (A 513): 1 the value of the cell, 2 the neighbour, at a solid inside the domain the
+    // mirrored value (the normal component antisymmetric)
+    const bool a2 = (P.dif&8)!=0;
+    const sfr xc = X[n];
+
+    if(f4[n-sx]==0 || df[n-sx]==2)
+    {
+    r -= ms*(a2 ? ((df[n-sx]==2 && f4[n-sx]==1) ? (c==0 ? -xc : xc) : X[n-sx]) : xc);
+    rx -= ms*(a2 ? ((df[n-sx]==2 && f4[n-sx]==1) ? (c==0 ? -xc : xc) : X[n-sx]) : xc);
+    ms = 0.0f;
+    }
+
+    if(f4[n+sx]==0 || df[n+sx]==2)
+    {
+    r -= mn*(a2 ? ((df[n+sx]==2 && f4[n+sx]==1) ? (c==0 ? -xc : xc) : X[n+sx]) : xc);
+    rx -= mn*(a2 ? ((df[n+sx]==2 && f4[n+sx]==1) ? (c==0 ? -xc : xc) : X[n+sx]) : xc);
+    mn = 0.0f;
+    }
+
+    if(f4[n-sy]==0 || df[n-sy]==2)
+    {
+    r -= me*(a2 ? ((df[n-sy]==2 && f4[n-sy]==1) ? (c==1 ? -xc : xc) : X[n-sy]) : xc)*y;
+    rx -= me*(a2 ? ((df[n-sy]==2 && f4[n-sy]==1) ? (c==1 ? -xc : xc) : X[n-sy]) : xc)*y;
+    me = 0.0f;
+    }
+
+    if(f4[n+sy]==0 || df[n+sy]==2)
+    {
+    r -= mw*(a2 ? ((df[n+sy]==2 && f4[n+sy]==1) ? (c==1 ? -xc : xc) : X[n+sy]) : xc)*y;
+    rx -= mw*(a2 ? ((df[n+sy]==2 && f4[n+sy]==1) ? (c==1 ? -xc : xc) : X[n+sy]) : xc)*y;
+    mw = 0.0f;
+    }
+
+    if(f4[n-1]==0 || df[n-1]==2)
+    {
+    r -= mb*(a2 ? ((df[n-1]==2 && f4[n-1]==1) ? (c==2 ? -xc : xc) : X[n-1]) : xc);
+    rx -= mb*(a2 ? ((df[n-1]==2 && f4[n-1]==1) ? (c==2 ? -xc : xc) : X[n-1]) : xc);
+    mb = 0.0f;
+    }
+
+    if(f4[n+1]==0 || df[n+1]==2)
+    {
+    r -= mt*(a2 ? (c<2 ? xc : ((df[n+1]==2 && f4[n+1]==1) ? -xc : X[n+1])) : xc);
+    rx -= mt*(a2 ? (c<2 ? xc : ((df[n+1]==2 && f4[n+1]==1) ? -xc : X[n+1])) : xc);
+    mt = 0.0f;
+    }
+    }
+
+    if(P.a[24]>=0)
+    {
+        device float *G = (device float*)(B + P.a[24]);
+        const int rr = k*P.a[29] + (i+1)*P.a[30] + ((i+j)&1)*P.a[31] + ((j+1)>>1);
+        const int st = P.a[26];
+        device float *R = G + P.a[25] + rr;
+
+        // the right-hand side of the increment: r - M X (X the stage input), without the terms X/dt
+        const sfr ax = act ? mv*X[n] + mn*X[n+sx] + ms*X[n-sx] + mw*X[n+sy] + me*X[n-sy] + mt*X[n+1] + mb*X[n-1] : 0.0f;
+
+        R[0]    = float(mp);
+        R[st]   = float(mn);
+        R[2*st] = float(ms);
+        R[3*st] = float(mw);
+        R[4*st] = float(me);
+        R[5*st] = float(mt);
+        R[6*st] = float(mb);
+        G[P.a[27]+rr] = act ? float(rx - ax) : 0.0f;
+        B[P.a[24]+P.a[28]+rr] = act ? 1 : 0;
+        return;
+    }
+
+    F[P.a[32]+n] = mp;
+    F[P.a[33]+n] = mn;
+    F[P.a[34]+n] = ms;
+    F[P.a[35]+n] = mw;
+    F[P.a[36]+n] = me;
+    F[P.a[37]+n] = mt;
+    F[P.a[38]+n] = mb;
+    F[P.a[39]+n] = r;
+}
+
+//  ... the solution of the device solve back: X = the stage input + the increment, 0 in a row that is not active
+//  a: X (out), the stage input, [10] the byte offset of level 0, [11] the float offset of RMG_U, [19] RMG_ACT (byte),
+//  [20] sk, [21] si, [22] hh
+NHF_INL void nhk_dback(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int k = g%P.nk + P.k0;
+    const int j = (g/P.nk)%P.nj + P.j0;
+    const int i = g/(P.nk*P.nj) + P.i0;
+    const int n = nhf_c(P,i,j,k);
+    const int r = k*P.a[20] + (i+1)*P.a[21] + ((i+j)&1)*P.a[22] + ((j+1)>>1);
+    const device float *G = (const device float*)(B + P.a[10]);
+    const device nhf_u8 *A = B + P.a[10] + P.a[19];
+
+    F[P.a[0]+n] = A[r]!=0 ? F[P.a[1]+n] + sfr(G[P.a[11]+r]) : 0.0f;
+}
+
+//  the update of the stage with the implicit diffusion (nhflow_momentum_RK2/RK3: c0 S0 + c1 X + (c1 dt) F)
+//  a: UH0, VH0, WH0, X of u, v, w, out UH, VH, WH, F, G, H; b: flag4
+NHF_INL void nhk_mupd(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int k = g%P.nk + P.k0;
+    const int j = (g/P.nk)%P.nj + P.j0;
+    const int i = g/(P.nk*P.nj) + P.i0;
+    const int n = nhf_c(P,i,j,k);
+
+    if(B[P.a[12]+n]==0)
+    return;
+
+    F[P.a[6]+n] = P.c0*F[P.a[0]+n] + P.c1*F[P.a[3]+n] + P.cdt*F[P.a[9]+n];
+    F[P.a[7]+n] = P.c0*F[P.a[1]+n] + P.c1*F[P.a[4]+n] + P.cdt*F[P.a[10]+n];
+    F[P.a[8]+n] = P.c0*F[P.a[2]+n] + P.c1*F[P.a[5]+n] + P.cdt*F[P.a[11]+n];
 }
 
 //  the Froude number limiter of the stage output and the velocities (LOOP; velcalc, twice)
@@ -2147,7 +2449,8 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(etaface,2) X(xface,3) X(yface,3) X(fzero,3) X(level,2) X(omega,2) X(fz,3) X(mom,3) X(vel,3) \
     X(ghost,1) X(ghost_a,1) X(ghost_b,1) X(wallp,1) X(reduce,1) X(wtarget,3) X(wrelax,3) \
     X(efcopy,3) X(sgf,3) X(sgw,3) X(sigma,3) X(prhs,3) X(pmat,3) X(padd,3) X(pvel,3) X(rmgrows,3) X(rmgback,3) \
-    X(wd1,2) X(wdcopy,2) X(wd3,2) X(wd5,2) X(wdfx,2) X(wdfy,2) X(wd6,2) X(ghostb,1)
+    X(wd1,2) X(wdcopy,2) X(wd3,2) X(wd5,2) X(wdfx,2) X(wdfy,2) X(wd6,2) X(ghostb,1) \
+    X(dmat,3) X(dback,3) X(mupd,3)
 
 enum nhf_kernel {
 #define NHF_ENUM(name,kind) NHK_##name,
@@ -2160,7 +2463,7 @@ struct nhf_host_par
 {
     int imin=0, jmin=0, kmin=0, imax=0, jmax=0, kmax=0, kmaxF=0, sjk=0, sjf=0, mg=0;
     int knox=0, knoy=0, knoz=0, ulast=0, vlast=0, wlast=0, jdir=0;
-    int i0=0, j0=0, k0=0, ni=0, nj=0, nk=0, n=0, form=0, a532=0, zero=0, fric=0, wsw=0, nlim=2, xsl=0, dw=0;
+    int i0=0, j0=0, k0=0, ni=0, nj=0, nk=0, n=0, form=0, a532=0, zero=0, fric=0, wsw=0, nlim=2, xsl=0, dw=0, dif=0;
     double g=9.81, g981=9.81, dt=0.0, c0=0.0, c1=1.0, cdt=0.0, ydir=1.0, a544=0.001, a531=3.0, psi=1.0e-6, eps=0.0, wdc=0.001;
     double wph=0.0, wrp=0.0, w1=1000.0, rw1=0.001, alf=1.0, wdeep=0.0, a541=0.0, b57=0.0;
     int a[48]={0};
@@ -2172,7 +2475,7 @@ template<class PAR,class REAL> void nhf_par_from(PAR &Q,const nhf_host_par &H)
     Q.sjk=H.sjk; Q.sjf=H.sjf; Q.mg=H.mg; Q.knox=H.knox; Q.knoy=H.knoy; Q.knoz=H.knoz;
     Q.ulast=H.ulast; Q.vlast=H.vlast; Q.wlast=H.wlast; Q.jdir=H.jdir;
     Q.i0=H.i0; Q.j0=H.j0; Q.k0=H.k0; Q.ni=H.ni; Q.nj=H.nj; Q.nk=H.nk; Q.n=H.n; Q.form=H.form; Q.a532=H.a532;
-    Q.zero=H.zero; Q.fric=H.fric; Q.wsw=H.wsw; Q.nlim=H.nlim; Q.xsl=H.xsl; Q.dw=H.dw; Q.pad3=0;
+    Q.zero=H.zero; Q.fric=H.fric; Q.wsw=H.wsw; Q.nlim=H.nlim; Q.xsl=H.xsl; Q.dw=H.dw; Q.dif=H.dif;
     Q.g=REAL(H.g); Q.g981=REAL(H.g981); Q.dt=REAL(H.dt); Q.c0=REAL(H.c0); Q.c1=REAL(H.c1); Q.cdt=REAL(H.cdt);
     Q.ydir=REAL(H.ydir); Q.a544=REAL(H.a544); Q.a531=REAL(H.a531); Q.psi=REAL(H.psi); Q.eps=REAL(H.eps); Q.wdc=REAL(H.wdc);
     Q.wph=REAL(H.wph); Q.wrp=REAL(H.wrp); Q.w1=REAL(H.w1); Q.rw1=REAL(H.rw1); Q.alf=REAL(H.alf);
@@ -2233,6 +2536,9 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_wdfy: for(long g=g0;g<g1;++g) nhk_wdfy(P,int(g),F,B,I); break; \
     case NHK_wd6: for(long g=g0;g<g1;++g) nhk_wd6(P,int(g),F,B,I); break; \
     case NHK_ghostb: for(long g=g0;g<g1;++g) nhk_ghostb(P,int(g),F,B,I); break; \
+    case NHK_dmat: for(long g=g0;g<g1;++g) nhk_dmat(P,int(g),F,B,I); break; \
+    case NHK_dback: for(long g=g0;g<g1;++g) nhk_dback(P,int(g),F,B,I); break; \
+    case NHK_mupd: for(long g=g0;g<g1;++g) nhk_mupd(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

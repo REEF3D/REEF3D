@@ -36,6 +36,7 @@ Architect: Hans Bihs
 #include"solver.h"
 #include"nhflow_xwall.h"
 #include"nhflow_wall.h"
+#include"nhflow_gradient.h"
 #include"reefmg_device.h"
 #include<unistd.h>
 #include<cstring>
@@ -152,7 +153,8 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow)
     no(p->A511!=1,"the HLLC flux (A 511 2)");
     no(p->A514!=4,"a reconstruction other than A 514 4");
     no(p->A527!=0,"WENO-Z or TENO weights (A 527)");
-    no(p->A512!=0,"momentum diffusion (A 512)");
+    no(p->A512!=0 && p->A512!=2,"the explicit momentum diffusion (A 512 1)");
+    no(p->A512==2 && p->A513!=1 && p->A513!=2,"A 513 other than 1, 2 with the implicit diffusion");
     no(p->A533!=0,"A 533 1");
     no(p->A532<0 || p->A532>2,"A 532 other than 0, 1, 2");
     no(p->A540!=1,"a wetting and drying scheme other than A 540 1");
@@ -283,6 +285,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     long ntot=0;
 
     nh = (p->A520==2);
+    dif = (p->A512==2);
 
     for(int g=0; g<NG_N; ++g)
     {
@@ -346,12 +349,15 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_ITM] = 2L*zw.M;
     len[NA_BED] = NS;
     len[NA_KS] = NS;
+    len[NA_VISC] = len[NA_EV] = len[NA_FU] = len[NA_FV] = len[NA_FW] = len[NA_XU] = len[NA_XV] = len[NA_XW] = dif ? N : 0;
     len[NA_ZP] = p->knoz+1+4*mg;
     {
-    const long nf = nh ? NF : 0, ns = nh ? NS : 0;
+    // the sigma metrics: the projection and the implicit diffusion
+    const bool sg = nh || dif;
+    const long nf = sg ? NF : 0, ns = sg ? NS : 0;
     len[NA_SIG] = len[NA_SGX] = len[NA_SGY] = len[NA_SGXX] = nf;
     len[NA_SGZ] = len[NA_BX] = len[NA_BY] = len[NA_BXX] = len[NA_BYY] = len[NA_EF] = len[NA_EFB] = ns;
-    len[NA_FK] = nh ? 64 : 0;
+    len[NA_FK] = sg ? 64 : 0;
     len[NA_P] = len[NA_PC] = len[NA_RHS] = nf;
     for(int a=NA_MP; a<=NA_MB; ++a)
     len[a] = nf;
@@ -380,7 +386,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     lb[NB_ZFL] = nz;
     lb[NB_WALL] = p->A519==2 ? N : 0;
     lb[NB_IO] = nh ? N : 0;
-    lb[NB_SXOK] = nh ? NF : 0;
+    lb[NB_SXOK] = (nh || dif) ? NF : 0;
     lb[NB_RMG] = 0;
 
     // the solve of the projection on the device (A 500 1/2; A 500 3 and REEF3D_NHFLOW_DEVICE_HOSTSOLVE: the solver of
@@ -389,7 +395,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     std::vector<std::vector<double> > rhx, rhy;
     const long page = sysconf(_SC_PAGESIZE)>0 ? sysconf(_SC_PAGESIZE) : 16384;
 
-    if(nh && bits==32 && getenv("REEF3D_NHFLOW_DEVICE_HOSTSOLVE")==nullptr)
+    if((nh || dif) && bits==32 && getenv("REEF3D_NHFLOW_DEVICE_HOSTSOLVE")==nullptr)
     {
         const int gx0 = p->knox, gy0 = p->knoy, nzl = p->knoz;
         std::vector<double> gx(gx0+2,1.0), gy(gy0+2,1.0);
@@ -474,9 +480,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         // nhk_pmat writes the rows straight into level 0 where the seven coefficient arrays are evenly spaced (not in
         // the check mode, which compares M; REEF3D_NHFLOW_DEVICE_NOFUSE=1: nhk_rmgrows copies them from M)
         rmgfuse = !chk_rows && getenv("REEF3D_NHFLOW_DEVICE_NOFUSE")==nullptr;
+        dfuse = true;
         for(int m=1; m<7; ++m)
         if(rmgaoff[RMG_P+m]-rmgaoff[RMG_P] != m*(rmgaoff[RMG_N]-rmgaoff[RMG_P]) || (rmgaoff[RMG_N]-rmgaoff[RMG_P])%4!=0)
-        rmgfuse = false;
+        rmgfuse = dfuse = false;
 
         const char *et = getenv("REEF3D_NHFLOW_DEVICE_PTOL");
         if(et!=nullptr && atof(et)>0.0)
@@ -524,7 +531,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         }
 
         if(rmg==nullptr)
+        {
         rmgmsg = "the solve on the host (the REEFMG device: "+e+")";
+        dfuse = false;
+        }
 
         else
         {
@@ -592,7 +602,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     H.wdc = p->A544 + 1.0e-6;
     H.wdeep = p->A545*p->A544;
     H.dw = p->A541>0.0 ? 1 : 0;
-    H.fric = (p->A519>=1 && p->A518!=2 ? 1 : 0) | (p->A519==2 ? 2 : 0);
+    // the bed friction after the update, unless the implicit diffusion carries it (nhflow_bcmom::bed_implicit)
+    H.fric = (p->A519>=1 && p->A518!=2 && p->A512!=2 ? 1 : 0) | (p->A519==2 ? 2 : 0);
+    H.dif = dif ? (1 | (p->A518==2 ? 2 : 0) | (p->A519>=1 && p->A518!=2 ? 4 : 0) | (p->A513==2 ? 8 : 0)) : 0;
     H.b57 = p->B57;
     H.a541 = p->A541;
 
@@ -638,10 +650,11 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
     // the projection (A 520 2): IO of the cells, the nodes where sigma_update forms sigxx
     if(nh)
-    {
     for(long q=0; q<N; ++q)
     B[offB[NB_IO]+q] = (unsigned char)(p->IO[q]>=0 && p->IO[q]<=2 ? p->IO[q] : 3);
 
+    if(nh || dif)
+    {
     for(i=0; i<p->knox; ++i)
     for(j=0; j<p->knoy; ++j)
     for(k=0; k<p->knoz+1; ++k)
@@ -686,13 +699,30 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     put1(NA_DZN,p->DZN,p->knoz+1+4*mg);
     put1(NA_DZP,p->DZP,p->knoz+1+4*mg);
 
-    // the projection: sig of the nodes, the slopes and curvatures of the depth of sigma_update (the bed does not
-    // move), the coefficients of its filter
-    if(nh)
+    // the projection and the implicit diffusion: sig of the nodes, the slopes and curvatures of the depth of
+    // sigma_update (the bed does not move), the coefficients of its filter
+    if(nh || dif)
     {
     put1(NA_SIG,p->sig,NF);
-    put1(NA_BX,d->Bx.V,NS);
-    put1(NA_BY,d->By.V,NS);
+    // the slopes of the depth in every column: those of d (sigma_update) are 0 in the dry columns of the moment,
+    // a column that wets later needs its own (nhflow_gradient::sx, sy of the depth, A 524 2)
+    {
+    std::vector<double> bx(d->Bx.V,d->Bx.V+NS), by(d->By.V,d->By.V+NS);
+    nhflow_gradient gr(p);
+
+    for(i=0; i<p->knox; ++i)
+    for(j=0; j<p->knoy; ++j)
+    {
+    gr.i = i;
+    gr.j = j;
+    bx[IJ] = gr.sx(d->depth);
+    if(p->j_dir==1)
+    by[IJ] = gr.sy(d->depth);
+    }
+
+    put1(NA_BX,bx.data(),NS);
+    put1(NA_BY,by.data(),NS);
+    }
     put1(NA_BXX,d->Bxx.V,NS);
     put1(NA_BYY,d->Byy.V,NS);
 
@@ -703,6 +733,14 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     put1(NA_FK,c.data(),64);
 
     hpc.assign(size_t(p->imax)*p->jmax*(p->kmax+2),0.0);
+    }
+
+    // the viscosities of the implicit diffusion (VISC: W 2 of driver_ini_nhflow; EV: 0 without a turbulence model)
+    if(dif)
+    {
+    put1(NA_VISC,d->VISC,N);
+    std::vector<double> z(N,0.0);
+    put1(NA_EV,d->EV!=nullptr ? d->EV : z.data(),N);
     }
 
     // the bed (the zone targets, the cliffs of A 541)
@@ -1146,6 +1184,10 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
         if(g==NG_U || g==NG_V || g==NG_W)
         {klo = -1; khi = p->knoz;}
 
+        // the implicit diffusion reads the momenta of the stage input at k - 1 .. k + 1 (the cross terms, A 513 2)
+        if(dif && (g==NG_UH || g==NG_VH || g==NG_WH))
+        {klo = -1; khi = p->knoz;}
+
         if(g>=NG_FZU && g<=NG_FZW)
         {klo = -1; khi = p->knoz-1;}
 
@@ -1489,8 +1531,9 @@ void nhflow_device::stage(lexer *p, int s)
     H.rw1 = 1.0/p->W1;
 
 
-    // the projection: the sigma metrics of the level of the stage input (phase_F, nhflow_sigma::sigma_update)
-    if(nh)
+    // the projection and the implicit diffusion: the sigma metrics of the level of the stage input (phase_F,
+    // nhflow_sigma::sigma_update)
+    if(nh || dif)
     sigma(p,Ei);
 
     // eta at the faces
@@ -1615,8 +1658,13 @@ void nhflow_device::stage(lexer *p, int s)
     a[26] = nh ? int(offF[NA_P]) : -1; a[27]=offF[NA_SGX]; a[28]=offF[NA_SGY]; a[29]=offF[NA_WL]; a[30]=offB[NB_DEEP];
     a[31]=offF[NA_DXP]; a[32]=offF[NA_DYP]; a[33]=offB[NB_FS4];
     a[34]=offF[NA_KS]; a[35]=offB[NB_WALL]; a[36]=offF[NA_U]; a[37]=offF[NA_V]; a[38]=offF[NA_W];
+    a[39] = dif ? int(offF[NA_FU]) : -1; a[40]=offF[NA_FV]; a[41]=offF[NA_FW];
     run(NHK_mom,K);
     }
+
+    // the implicit momentum diffusion (A 512 2) and the update of the stage
+    if(dif)
+    diffuse(p,H,UHi,VHi,WHi,UHo,VHo,WHo);
 
     // the velocities
     {
@@ -1670,6 +1718,130 @@ void nhflow_device::stage(lexer *p, int s)
     ghost(NG_UH,UHo);
     ghost(NG_VH,VHo);
     ghost(NG_WH,WHo);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// the implicit momentum diffusion (A 512 2, nhflow_idiff): per component the system of nhk_dmat, solved on the device
+// (REEFMG, single precision, for the increment over the stage input) or on the host with the solver of the CPU (A 500 3:
+// bicgstab_ijk::startV from the stage input, as nhflow_idiff); then the update of the stage (nhk_mupd)
+// ---------------------------------------------------------------------------------------------------------------------
+
+void nhflow_device::diffuse(lexer *p, const nhf_host_par &H, int UHi, int VHi, int WHi, int UHo, int VHo, int WHo)
+{
+    const int Xs[3] = {NA_XU,NA_XV,NA_XW};
+    const int Fs[3] = {NA_FU,NA_FV,NA_FW};
+    const int Is[3] = {UHi,VHi,WHi};
+    const bool ondev = dfuse && rmg!=nullptr;
+
+    for(int c=0; c<3; ++c)
+    {
+    // 2D: no v diffusion, VHDIFF holds the input (nhflow_idiff_2D::diff_v)
+    if(c==1 && p->j_dir==0)
+    continue;
+
+    nhf_host_par K = H;
+    cells(K,0,H.knox,0,H.knoy,0,H.knoz);
+    int *a = K.a;
+    a[0]=offF[NA_VISC]; a[1]=offF[NA_EV]; a[2]=offF[UHi]; a[3]=offF[VHi]; a[4]=offF[WHi]; a[5]=offF[Fs[c]];
+    a[6]=offF[NA_SGX]; a[7]=offF[NA_SGY]; a[8]=offF[NA_SGZ]; a[9]=offF[NA_SGXX];
+    a[10]=offF[NA_DXP]; a[11]=offF[NA_DXN]; a[12]=offF[NA_DYP]; a[13]=offF[NA_DYN]; a[14]=offF[NA_DZP]; a[15]=offF[NA_DZN];
+    a[16]=offF[NA_WL]; a[17]=offF[NA_U]; a[18]=offF[NA_V]; a[19]=offF[NA_KS];
+    a[20]=offB[NB_F4]; a[21]=offB[NB_DF]; a[22]=offB[NB_WET]; a[23]=c;
+    a[24] = -1;
+
+    if(ondev)
+    {
+    a[24] = int(rmgoff);
+    a[25] = int(rmgaoff[RMG_P]/4);
+    a[26] = int((rmgaoff[RMG_N]-rmgaoff[RMG_P])/4);
+    a[27] = int(rmgaoff[RMG_F]/4);
+    a[28] = int(rmgaoff[RMG_ACT]);
+    a[29] = int(rmgsk); a[30] = int(rmgsi); a[31] = int(rmghh);
+    }
+    else
+    {
+    for(int m=0; m<7; ++m)
+    a[32+m] = offF[NA_MP+m];
+    a[39] = offF[NA_RHS];
+    }
+
+    run(NHK_dmat,K);
+
+    if(ondev)
+    {
+    std::string err;
+    be->sync(err);
+    ++nsync;
+
+    rmg->coarsen(rmglev);
+    double rel = 1.0;
+    const int it = khost ? rmg->krylov(rmglev,2,2,0,16,1,ptol,pmaxit,rel)
+                         : rmg->krylov_gpu(rmglev,2,2,0,16,1,ptol,pmaxit,rel);
+
+    if(!rmg->sync(err))
+    cout<<"NHFLOW device: the solve of the diffusion failed: "<<err<<endl;
+
+    ++dsolves;
+    diters += it;
+    dworst = MAX(dworst,rel);
+
+    nhf_host_par Q = H;
+    cells(Q,0,H.knox,0,H.knoy,0,H.knoz);
+    int *b = Q.a;
+    b[0] = offF[Xs[c]]; b[1] = offF[Is[c]];
+    b[10] = int(rmgoff); b[11] = int(rmgaoff[RMG_U]/4); b[19] = int(rmgaoff[RMG_ACT]);
+    b[20] = int(rmgsk); b[21] = int(rmgsi); b[22] = int(rmghh);
+    run(NHK_dback,Q);
+    }
+    else
+    {
+    std::string err;
+    be->sync(err);
+    ++nsync;
+
+    fdm_nhf *d = pd;
+    int i,j,k,n;
+    std::vector<std::vector<double> > m(8);
+
+    for(int e=0; e<8; ++e)
+    {
+    m[e].resize(N);
+    if(bits==64) get<double>(e<7 ? NA_MP+e : NA_RHS,m[e].data(),N); else get<float>(e<7 ? NA_MP+e : NA_RHS,m[e].data(),N);
+    }
+
+    std::vector<double> x(N);
+    if(bits==64) get<double>(Is[c],x.data(),N); else get<float>(Is[c],x.data(),N);
+
+    n=0;
+    LOOP
+    {
+    d->M.p[n] = m[0][IJK];
+    d->M.n[n] = m[1][IJK];
+    d->M.s[n] = m[2][IJK];
+    d->M.w[n] = m[3][IJK];
+    d->M.e[n] = m[4][IJK];
+    d->M.t[n] = m[5][IJK];
+    d->M.b[n] = m[6][IJK];
+    d->rhsvec.V[n] = m[7][IJK];
+    ++n;
+    }
+
+    dsolv->startV(p,hpgc,x.data(),d->rhsvec,d->M,4);
+
+    if(bits==64) put<double>(Xs[c],x.data(),N); else put<float>(Xs[c],x.data(),N);
+    }
+    }
+
+    // the update of the stage
+    nhf_host_par K = H;
+    cells(K,0,H.knox,0,H.knoy,0,H.knoz);
+    int *a = K.a;
+    a[0]=offF[NA_UH0]; a[1]=offF[NA_VH0]; a[2]=offF[NA_WH0];
+    a[3]=offF[NA_XU]; a[4]=offF[p->j_dir==0 ? VHi : NA_XV]; a[5]=offF[NA_XW];
+    a[6]=offF[UHo]; a[7]=offF[VHo]; a[8]=offF[WHo];
+    a[9]=offF[NA_FU]; a[10]=offF[NA_FV]; a[11]=offF[NA_FW];
+    a[12]=offB[NB_F4];
+    run(NHK_mupd,K);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

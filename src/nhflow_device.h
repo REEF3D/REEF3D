@@ -92,6 +92,9 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_ICP, NA_ICS, NA_ISS, NA_ITM, // ... an irregular wave: its components, the spatial phases, the times
                 NA_BED, NA_ZP,                  // the bed, ZP (the sigma levels of the cells)
                 NA_KS,                          // the roughness of the bed (A 519, nhflow_bcmom)
+                NA_VISC, NA_EV,                 // the implicit diffusion (A 512 2): the viscosities of the cells ...
+                NA_FU, NA_FV, NA_FW,            // ... F, G, H of the stage ...
+                NA_XU, NA_XV, NA_XW,            // ... the solutions of the three systems
                 NA_SIG, NA_SGX, NA_SGY, NA_SGXX,// the projection (A 520 2): sig, the metrics sigx, sigy, sigxx (F) ...
                 NA_SGZ, NA_BX, NA_BY, NA_BXX, NA_BYY,   // ... sigz, the slopes and curvatures of the depth (slices) ...
                 NA_EF, NA_EFB, NA_FK,           // ... the filtered level, its buffer, the coefficients of the filter ...
@@ -181,6 +184,7 @@ public:
     //  the projection (A 520 2): the solver of the CPU and its ghost cells, for the solve on the host (set before
     //  every step)
     void set_solver(ghostcell *g, solver *s) {hpgc=g; hsolv=s;}
+    void set_dsolver(solver *s) {dsolv=s;}   // the implicit momentum diffusion on the host (A 500 3)
     ~nhflow_device();
 
     bool ok() const {return be!=nullptr;}
@@ -239,6 +243,12 @@ private:
     fdm_nhf *pd=nullptr;          // (the probes: the state of the pressure of the walls)
     ioflow *pflow=nullptr;        // the relaxation zones: the phase and the ramp of a step
     bool nh=false;                // the projection (A 520 2)
+    bool dif=false;               // the implicit momentum diffusion (A 512 2, nhflow_idiff)
+    bool dfuse=false;             // ... its rows straight into level 0 of the REEFMG hierarchy (else the solve on the host)
+    solver *dsolv=nullptr;        // ... the solver of the CPU (A 500 3, or no REEFMG device)
+    long dsolves=0, diters=0;     // ... the device solves and their iterations
+    double dworst=0.0;
+    void diffuse(lexer*,const nhf_host_par &H,int UHi,int VHi,int WHi,int UHo,int VHo,int WHo);
     int sgh=1;                    // the half width of the filter of sigma_update (nhflow_filter)
     ghostcell *hpgc=nullptr;      // the projection: the solve on the host (set_solver)
     solver *hsolv=nullptr;

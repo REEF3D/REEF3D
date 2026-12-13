@@ -114,6 +114,7 @@ void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_mom
     const double t0 = pgc->timer();
 
     dev->set_solver(pgc,S.ppoissonsolv);
+    dev->set_dsolver(S.psolv);
     dev->step(p);
     ++steps;
 
@@ -127,6 +128,7 @@ void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
 {
     // the device from the state of the CPU
     dev->set_solver(pgc,S.ppoissonsolv);
+    dev->set_dsolver(S.psolv);
     dev->push(p,d);
     dev->step(p);
 
