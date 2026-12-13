@@ -886,11 +886,20 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
 //  gravity wave Courant number (10; A 228 < 0: -A 228) over the wet cells
 bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
 {
+    //  F 50 2/3: the time step of the CPU sees the wet cells of the outflow sides at the level of the outflow
+    //  (sflow_eta::depth_update sets it before sflow_timestep_SI, for the cells wet before its sweep: the flags before
+    //  the sweep at the end of the step); the level of these cells is restored after the reduction
+    if(nout>0)
+    {const int a[5]={SIA_OL,SFA_ETA0+le,SFA_EL0+le,SFA_WET0+1-wc,SIA_OLV}; launch(SFK_OUTLV,a,5,nout,1);}
+
     {
         const int a[15]={SFA_ETA0+le,SFA_EL0+le,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_ETA0+1-le,SFA_EL0+1-le,SIA_D,SIA_AX,SIA_AY,
                          SFA_RDX,SFA_RDY,SIA_RED,SFA_MET};
         launch(SIK_REDUCE,a,15,nb,nx);
     }
+
+    if(nout>0)
+    {const int a[4]={SIA_OL,SFA_ETA0+le,SFA_EL0+le,SIA_OLV}; launch(SFK_OUTRS,a,4,nout,1);}
 
     const double t0=si_now();
     const bool good=be->sync(fail);
@@ -908,6 +917,28 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
         vm=std::max(vm,get(SIA_RED,8*r+4));
         bad+=get(SIA_RED,8*r+5);
         vol+=get(SIA_RED,8*r+6);
+    }
+
+    //  the volume of the step without the level of the outflow (the reduction above saw it)
+    if(nout>0)
+    {
+        const unsigned char *wb=(const unsigned char*)(base+off[SFA_WET0+1-wc]);
+        const double lv=P.lvo + ((P.mode&2)!=0 ? P.lvl : 0.0);
+
+        for(int k=0;k<nout;++k)
+        {
+            const long q=olq[k];
+
+            if(wb[q]!=1)
+            continue;
+
+            const int i=int(q/nj)-3, j=int(q%nj)-3;
+            const double d=get(SFA_DEP,q);
+            const double h0=(get(SIA_OLV,2*k) + d) + get(SIA_OLV,2*k+1);
+            const double h1=lv + d;
+            const double ar=P.curv!=0 ? get(SFA_MET,7*q+6) : 1.0/(get(SFA_RDX,i+3)*get(SFA_RDY,j+3));
+            vol-=(std::max(h1,0.0) - std::max(h0,0.0))*ar;
+        }
     }
 
     p->dt_old=p->dt;
