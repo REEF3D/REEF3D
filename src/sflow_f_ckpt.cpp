@@ -53,6 +53,7 @@ Author: Hans Bihs
 #include"sediment.h"
 #include"hydro_sflow.h"
 #include"slide2D.h"
+#include"sflow_device.h"
 #include"hydro_couple.h"
 
 using namespace std;
@@ -99,6 +100,17 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
 
     h.write = [this,p,b,pgc,fields](reefckpt &ck)
     {
+        // SFLOW on a device (A 270): the fields of the host from the device, and the state of the device itself (a
+        // restart on the device continues the run as it was)
+        if(pdev!=nullptr)
+        {
+            device_pull(p,b,pgc);
+            vector<double> dv;
+            pdev->save(dv);
+            ck.rank_blob("sflow_device",dv);
+            ck.scalar("sflow_device_a270",double(p->A270));
+        }
+
         std::function<void(const char*,char,double*)> wd = [&](const char *n, char, double *V){ if(V!=nullptr) ck.put_S(n,V); };
         std::function<void(const char*,char,int*)> wi = [&](const char *n, char, int *V){ if(V!=nullptr) ck.put_Si(n,V); };
         fields(wd,wi);
@@ -238,6 +250,19 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
         // the state of the boundary conditions: on the same decomposition (else they start again)
         if(ck.same_decomposition())
         pflow->ckpt_restore(p,ck.get_rank_blob("ioflow",p->mpirank));
+
+        // SFLOW on a device (A 270): its state, restored in device_ini. A checkpoint of the device holds the fields
+        // of the host but not the internal arrays of the CPU step (the semi-implicit one): it restarts on the device
+        device_ckpt.clear();
+        if(ck.has("sflow_device"))
+        {
+            if(p->A270==0)
+            {
+                msg = "the checkpoint is of SFLOW on a device (A 270 "+std::to_string(int(ck.get_scalar("sflow_device_a270",0.0)))+"): it restarts on the device";
+                return false;
+            }
+            device_ckpt = ck.get_rank_blob("sflow_device",p->mpirank);
+        }
         return ok;
     };
 

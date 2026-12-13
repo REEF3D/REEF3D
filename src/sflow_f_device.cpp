@@ -36,6 +36,7 @@ Architect: Hans Bihs
 #include"regression_dump.h"
 #include<iostream>
 #include<iomanip>
+#include"reefrun_ckpt.h"
 
 namespace
 {
@@ -136,6 +137,23 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
     pdev->push(p,b);
     device_pulled = p->count;
+
+    // a restart (I 45) from a checkpoint of the device: its state as it was (else the device starts from the fields of
+    // the checkpoint, as from an initial state)
+    if(!device_ckpt.empty())
+    {
+        string msg;
+
+        if(!pdev->restore(device_ckpt,msg))
+        {
+            if(p->mpirank==0)
+            cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): no restart, "<<msg<<" !!!"<<endl;
+            pgc->final(true);
+        }
+
+        device_ckpt.clear();
+        device_ckpt.shrink_to_fit();
+    }
 
     if(p->mpirank==0)
     cout<<"SFLOW device: "<<pdev->name()<<", "<<p->knox<<" x "<<p->knoy<<" cells, "
@@ -512,6 +530,9 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     screen_timing(p,pgc,mtime);
 
     emergency_stop(p,b,pgc);
+
+    // checkpoint (P 48), stop signal: the state at the end of the step (the write pulls the fields of the device)
+    ckpt(p,b,pgc).step();
 }
 
 // X 10 3: the body moves to the end of the step and its pressure of the start is kept (sixdof_sflow::start_shipwave,

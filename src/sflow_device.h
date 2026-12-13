@@ -229,6 +229,13 @@ public:
     //  the state of fdm2D to the device (start of the run)
     void push(lexer*,fdm2D*);
 
+    //  checkpoints (P 48, I 45): the whole state of the device - its arrays as they are, the parameters of the step,
+    //  which array holds the current wet flags and level - so that a restart on the same device and grid continues
+    //  the run as it was (save waits for the device); restore: false with a message if the state is not of this
+    //  device (precision, grid, arrays)
+    void save(std::vector<double>&);
+    bool restore(const std::vector<double>&,std::string&);
+
     //  one time step p->dt (queued); mid: host work while the device runs it
     void step(lexer*);
     void step(lexer*,const std::function<void()> &mid);

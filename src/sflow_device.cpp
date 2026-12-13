@@ -302,8 +302,6 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "wind and air pressure (W 200)";
     if(p->F74>0)
     return "the staged release (F 74)";
-    if(p->P48>0 || p->P48_dt>0.0 || p->I45==1)
-    return "checkpoints and restarts (P 48, I 45)";
     if(p->imin!=-3 || p->jmin!=-3 || p->imax!=p->knox+6 || p->jmax!=p->knoy+6)
     return "this layout of the slices";
 
@@ -906,6 +904,64 @@ void sflow_device::set(int a,long q,double v)
 }
 
 //  ------------------------------------------------------ host -> device
+//  ------------------------------------------------------------ checkpoints
+//  the state as doubles: a header (version, precision, cells, bytes of the arrays and of the parameters, wc, le, the
+//  first semi-implicit step), the parameters of the step (sfl_host_par), the arrays, the bytes packed eight to a
+//  double
+namespace
+{
+    void sfl_pack(std::vector<double> &v,const void *src,size_t n)
+    {
+        const size_t m=(n+7)/8, o=v.size();
+        v.resize(o+m,0.0);
+        std::memcpy(&v[o],src,n);
+    }
+}
+
+void sflow_device::save(std::vector<double> &v)
+{
+    const double t0=now();
+    be->sync(fail);
+    twait+=now()-t0;
+    ++nsync;
+
+    v.clear();
+    const double h[10]={1.0,double(bits),double(nx),double(ny),double(bytes),double(sizeof(sfl_host_par)),double(wc),double(le),
+                        sfirst ? 1.0 : 0.0,double(off.size())};
+    v.insert(v.end(),h,h+10);
+    sfl_pack(v,&P,sizeof(sfl_host_par));
+    sfl_pack(v,base,size_t(bytes));
+}
+
+bool sflow_device::restore(const std::vector<double> &v,std::string &msg)
+{
+    const size_t hp=(sizeof(sfl_host_par)+7)/8, hb=(size_t(bytes)+7)/8;
+
+    if(v.size()<10 || v[0]!=1.0)
+    {
+        msg="the state of the device in the checkpoint is of another version";
+        return false;
+    }
+    if(int(v[1])!=bits || int(v[2])!=nx || int(v[3])!=ny || long(v[4])!=bytes || size_t(v[5])!=sizeof(sfl_host_par)
+       || size_t(v[9])!=off.size() || v.size()!=10+hp+hb)
+    {
+        msg="the state of the device in the checkpoint is of another precision (A 270), grid or set of arrays";
+        return false;
+    }
+
+    const double t0=now();
+    be->sync(fail);
+    twait+=now()-t0;
+    ++nsync;
+
+    wc=int(v[6]);
+    le=int(v[7]);
+    sfirst=(v[8]!=0.0);
+    std::memcpy(&P,&v[10],sizeof(sfl_host_par));
+    std::memcpy(base,&v[10+hp],size_t(bytes));
+    return true;
+}
+
 void sflow_device::push(lexer *p,fdm2D *b)
 {
     std::string e;
