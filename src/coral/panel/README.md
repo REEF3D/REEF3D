@@ -213,7 +213,7 @@ wave-cut analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
-  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -363,6 +363,23 @@ the free-surface dx to the waterline panel: use 220 stations or more on this hul
 motions agree within 1 - 6 % at Fn 0.20 - 0.40 and headings 180 - 60 deg, sigma only within 10 - 55 %. Following and
 quartering seas (0, 30 deg at Fn 0.26): the free-surface grid grows to 51 000 half panels (9 400 in head waves), 8 - 12
 min and up to 15 GB per wavelength: run them one at a time.
+
+**Threads of the Rankine method (`frequency_threads <n>`, default 1; 2026-12-13).** Three loops were serial and took
+half of the time: the exponential integrals of the far field (Maruo: one per panel, image and point of the integral),
+the gradient at the two offset points of each hull panel for the near field (2 nH (nH + nF) influences, not in the
+hierarchical matrices), and the frequencies themselves. The first two now run over the panels on all threads; with
+`frequency_threads n` that many frequencies are solved at once and the loops inside each share the threads left
+(OpenMP threads / n, nested). The memory is that of n frequencies together. Measured on 8 threads (KCS, Fn 0.26,
+fnpf-coral validation/13_kcs/task5; coral 174 -> now with 1 / 4 / 8 frequencies at once):
+- 8 wavelengths in head waves, 6200 hull + 4100 - 12000 free-surface panels: 186 s -> 91 / 65 / 56 s (2.0 / 2.9 / 3.3
+  times); largest memory 5.0 -> 5.0 / 8.7 / 17.2 GB. The table of results is the same to the last digit in all runs.
+- a database, 8 encounter frequencies x 3 headings, 3626 hull panels: 314 s -> 140 / 84 / 66 s (2.2 / 3.7 / 4.7 times);
+  2.6 -> 2.6 / 5.5 / 9.5 GB. The frequency-domain table is the same to the last digit; the database file differs in its
+  last digits (relative 2 - 7e-11), as two runs of coral 174 do among themselves (the threaded sums of the
+  hierarchical matrices in the infinite-frequency limit).
+- What is left per frequency (1 at a time, 91 s): the hierarchical matrices and the sparse LU of the preconditioner
+  28 s, GMRES 28 s, the influence 9 s; the sparse LU is serial (Eigen).
+Following and quartering seas need up to 15 GB per frequency: keep `frequency_threads` at 1 or 2 there.
 
 The linear system of the Rankine method (`solver`): `dense` (default) assembles the complex N x N matrix of the hull and
 free-surface sources and solves it by LU (N^3 work, 16 N^2 bytes); `iterative` keeps the real influence of the sources

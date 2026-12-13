@@ -1880,6 +1880,65 @@ static void test_flex_geometric()
 // generalized modes at forward speed (rankine_seakeeping): rigid sway, heave and pitch given as shapes repeat the rigid
 // modes (the m-terms n . [(W . grad) u - (u . grad) W], the forces, the motions, both added resistances: the near field
 // with the modes' displacement and their turning of the normal); a bending mode: the limit of large frequency, the database
+// frequency_threads: the frequencies solved at once (solve, solve_headings) give the results of one after the other
+static void test_rankine_threads()
+{
+    const double g = 9.81, rho = 1000.0, L = 3.0;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false; ro.solver = 1;
+    ro.near_field = true;
+    seakeeping_options so;
+    so.U = 0.3*std::sqrt(g*L);
+    so.cog = Vec3(0.0, 0.0, -0.0175);
+    so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+    so.free = {2, 4};
+    so.beta = M_PI;
+    for(double lam : {1.0, 1.25, 1.5, 2.0}) so.w0.push_back(std::sqrt(g*2.0*M_PI/(lam*L)));
+    rankine_options r3 = ro;
+    r3.frequency_threads = 3;
+    const std::vector<seakeeping_result> a = rankine_seakeeping(pm, ro).solve(so), b = rankine_seakeeping(pm, r3).solve(so);
+    double e = 0.0;
+    bool order = a.size() == b.size();
+    for(size_t i = 0; order && i < a.size(); ++i)
+    {
+        if(a[i].w0 != b[i].w0 || a[i].w0 != so.w0[i]) order = false;
+        e = std::max(e, (a[i].xi - b[i].xi).norm()/a[i].xi.norm());
+        e = std::max(e, std::fabs(a[i].raw - b[i].raw)/std::fabs(a[i].raw));
+        e = std::max(e, std::fabs(a[i].raw_near - b[i].raw_near)/std::fabs(a[i].raw_near));
+        e = std::max(e, (a[i].A - b[i].A).norm()/a[i].A.norm());
+    }
+    check(order && e < 1e-12, fmt("Rankine, frequency_threads 3 = 1 (4 frequencies): motions, A, far and near field within %.1e", e));
+    // two headings together at the same encounter frequencies
+    const std::vector<double> beta = {M_PI, 5.0*M_PI/6.0};
+    std::vector<std::vector<double>> w0(2);
+    for(double we : {4.0, 5.0, 6.0})
+        for(int j = 0; j < 2; ++j)
+        {
+            // we = w0 - w0^2 U cos(beta)/g
+            const double c = -so.U*std::cos(beta[j])/g;
+            w0[j].push_back((-1.0 + std::sqrt(1.0 + 4.0*c*we))/(2.0*c));
+        }
+    const auto ha = rankine_seakeeping(pm, ro).solve_headings(so, beta, w0), hb = rankine_seakeeping(pm, r3).solve_headings(so, beta, w0);
+    double eh = 0.0;
+    for(size_t j = 0; j < ha.size(); ++j)
+        for(size_t i = 0; i < ha[j].size(); ++i)
+        {
+            eh = std::max(eh, (ha[j][i].xi - hb[j][i].xi).norm()/ha[j][i].xi.norm());
+            eh = std::max(eh, (ha[j][i].X - hb[j][i].X).norm()/ha[j][i].X.norm());
+        }
+    check(hb.size() == 2 && hb[0].size() == 3 && eh < 1e-12,
+          fmt("Rankine, frequency_threads 3 = 1, two headings at three encounter frequencies: motions and X within %.1e", eh));
+    // an error in one frequency comes out of the parallel loop as the exception it is
+    seakeeping_options bad = so;
+    bad.w0.push_back(-1.0);
+    bool thrown = false;
+    try {rankine_seakeeping(pm, r3).solve(bad);}
+    catch(const std::exception &) {thrown = true;}
+    check(thrown, "Rankine, frequency_threads 3: the error of one frequency is thrown");
+}
+
 static void test_rankine_flex()
 {
     const double L = 3.0, g = 9.81, rho = 999.1;
@@ -2143,6 +2202,7 @@ int main()
     test_rankine_iterative();
     test_solver_iterative();
     test_rankine_fade();
+    test_rankine_threads();
     test_sections();
     test_flex_modes();
     test_flex_geometric();

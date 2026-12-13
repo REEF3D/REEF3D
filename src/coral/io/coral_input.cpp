@@ -3055,6 +3055,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     rk.fade.push_back({fx0, fx1});
                 }
                 rk.fade_potential = it.has("fade_potential");
+                rk.frequency_threads = (int)it.get("frequency_threads", (double)rk.frequency_threads);
+                if(rk.frequency_threads < 1) it.fail("frequency_threads <n>: at least 1");
                 if(rk.fade_potential && rk.fade.empty()) it.fail("fade_potential: with uniform_fade <x0> <x1>");
                 rk.wl_min_nh = it.get("wl_min_nh", rk.wl_min_nh);
                 // generalized modes (coral_panel_modes.h): 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or

@@ -112,6 +112,9 @@ namespace coral
         // the free surface), tangent to the hull where s = 1 and with W . n = -(1 - s) U n_x elsewhere (the uniform
         // stream's condition at s = 0); the m-terms' dW/dn with the tangential gradient of W . n
         bool fade_potential = false;
+        // frequencies (solve, solve_headings) solved at once, each on one thread (1: one after the other, the loops
+        // inside on all threads); the memory is that of so many frequencies together
+        int frequency_threads = 1;
         bool m_surface = true;             // the m-terms' dW/dn from surface derivatives (false: the one-sided difference off the hull)
         int radiation = 0;                 // 0 auto (upwind for tau > damping_tau, else damping zones), 1 upwind, 2 damping zones
         double damping_tau = 0.25;         // auto: damping zones up to this tau (>= 1/4; the upwind A and B jump near tau = 1/4 and
@@ -187,6 +190,9 @@ namespace coral
     private:
         // one encounter frequency: so.w0[j] the wave frequency of heading beta[j] (one result per heading)
         std::vector<seakeeping_result> solve_we(const seakeeping_options &so, const std::vector<double> &beta);
+        int frequency_threads(int n) const;
+        int inner_threads(int nt) const;
+        void set_inner_threads(int nt, int inner) const;
         rankine_options o;
         panel_mesh mesh;
         hull_waterline wl;

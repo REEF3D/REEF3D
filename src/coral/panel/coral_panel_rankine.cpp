@@ -31,6 +31,10 @@ Architect: Hans Bihs
 #include<cstdio>
 #include<memory>
 #include<stdexcept>
+#include<exception>
+#ifdef _OPENMP
+#include<omp.h>
+#endif
 
 namespace coral
 {
@@ -516,15 +520,61 @@ hydro_db rankine_seakeeping::database(const std::vector<std::vector<seakeeping_r
 
 std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_options &so)
 {
-    // one frequency at a time: the free-surface grid follows the shortest wave of each (the influence is cheap)
-    std::vector<seakeeping_result> all;
-    for(double w : so.w0)
+    // one frequency at a time: the free-surface grid follows the shortest wave of each (the influence is cheap);
+    // frequency_threads of them at once (each holds its own matrices: the memory of that many frequencies)
+    const int n = (int)so.w0.size();
+    std::vector<seakeeping_result> all(n);
+    std::exception_ptr err;
+    const int nt = frequency_threads(n), inner = inner_threads(nt);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(nt)
+    for(int i = 0; i < n; ++i)
     {
-        seakeeping_options one = so;
-        one.w0 = {w};
-        all.push_back(solve_we(one, {so.beta})[0]);
+        try
+        {
+            set_inner_threads(nt, inner);
+            seakeeping_options one = so;
+            one.w0 = {so.w0[i]};
+            all[i] = solve_we(one, {so.beta})[0];
+        }
+        catch(...)
+        {
+#pragma omp critical(coral_rankine_err)
+            if(!err) err = std::current_exception();
+        }
     }
+    if(err) std::rethrow_exception(err);
     return all;
+}
+
+// the loops inside a frequency share the threads left: max threads / nt each (nested regions; 1 with nt = 1: untouched)
+int rankine_seakeeping::inner_threads(int nt) const
+{
+#ifdef _OPENMP
+    if(nt > 1)
+    {
+        if(omp_get_max_active_levels() < 2) omp_set_max_active_levels(2);
+        return std::max(1, omp_get_max_threads()/nt);
+    }
+#endif
+    return 0;
+}
+
+void rankine_seakeeping::set_inner_threads(int nt, int inner) const
+{
+#ifdef _OPENMP
+    if(nt > 1 && inner > 0) omp_set_num_threads(inner);
+#endif
+}
+
+int rankine_seakeeping::frequency_threads(int n) const
+{
+    int t = std::max(1, std::min(o.frequency_threads, n));
+#ifdef _OPENMP
+    t = std::min(t, omp_get_max_threads());
+#else
+    t = 1;
+#endif
+    return t;
 }
 
 std::vector<std::vector<seakeeping_result>> rankine_seakeeping::solve_headings(const seakeeping_options &so,
@@ -534,16 +584,30 @@ std::vector<std::vector<seakeeping_result>> rankine_seakeeping::solve_headings(c
     if(beta.empty() || w0.size() != beta.size()) throw std::runtime_error("seakeeping (Rankine): one list of w0 per heading");
     for(const auto &v : w0)
         if(v.size() != w0[0].size()) throw std::runtime_error("seakeeping (Rankine): the headings need the same encounter frequencies");
-    std::vector<std::vector<seakeeping_result>> r(beta.size());
-    for(size_t i = 0; i < w0[0].size(); ++i)
+    const int n = (int)w0[0].size();
+    std::vector<std::vector<seakeeping_result>> r(beta.size(), std::vector<seakeeping_result>(n));
+    std::exception_ptr err;
+    const int nt = frequency_threads(n), inner = inner_threads(nt);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(nt)
+    for(int i = 0; i < n; ++i)
     {
-        seakeeping_options one = so;
-        one.w0.clear();
-        for(size_t j = 0; j < beta.size(); ++j) one.w0.push_back(w0[j][i]);
-        one.beta = beta[0];
-        const auto ri = solve_we(one, beta);
-        for(size_t j = 0; j < beta.size(); ++j) r[j].push_back(ri[j]);
+        try
+        {
+            set_inner_threads(nt, inner);
+            seakeeping_options one = so;
+            one.w0.clear();
+            for(size_t j = 0; j < beta.size(); ++j) one.w0.push_back(w0[j][i]);
+            one.beta = beta[0];
+            const auto ri = solve_we(one, beta);
+            for(size_t j = 0; j < beta.size(); ++j) r[j][i] = ri[j];
+        }
+        catch(...)
+        {
+#pragma omp critical(coral_rankine_err)
+            if(!err) err = std::current_exception();
+        }
     }
+    if(err) std::rethrow_exception(err);
     return r;
 }
 
@@ -628,7 +692,9 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             }
         fs = pm.p;
     }
-    nF = (int)fs.size();
+    const int nF = (int)fs.size();     // (the member: the last frequency's, for n_fs())
+#pragma omp critical(coral_rankine_nf)
+    this->nF = nF;
     const int N = nH + nF;
 
     // the steady flow at the free-surface points: W, |W|, its direction; W . grad W along the grid lines
@@ -1017,6 +1083,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             for(int lv = 1; lv <= 2; ++lv)
             {
                 goff[lv - 1].resize(nH);
+                // 2 nH (nH + nF) influences, not in the hierarchical matrices: in parallel over the hull points
+#pragma omp parallel for schedule(dynamic, 16)
                 for(int i = 0; i < nH; ++i)
                 {
                     const panel &h = hull[i];
@@ -1271,8 +1339,14 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 for(int t = 0; t < 2; ++t)
                 {
                     const Eigen::Vector3cd &a = t ? ap : am;
-                    for(int i = 0; i < nH; ++i) {Eh[t][i] = panel_exp_integral(hull[i], a); Ehx[t][i] = panel_exp_integral(hullm[i], a);}
-                    for(int k : fuse) {Ef[t][k] = panel_exp_integral(fs[k], a); Efx[t][k] = panel_exp_integral(fsm[k], a);}
+                    // the cost of the far field: one exponential integral per panel and image, in parallel over the panels
+                    const int nfu = (int)fuse.size();
+#pragma omp parallel for schedule(static)
+                    for(int i = 0; i < nH + nfu; ++i)
+                    {
+                        if(i < nH) {Eh[t][i] = panel_exp_integral(hull[i], a); Ehx[t][i] = panel_exp_integral(hullm[i], a);}
+                        else {const int k = fuse[i - nH]; Ef[t][k] = panel_exp_integral(fs[k], a); Efx[t][k] = panel_exp_integral(fsm[k], a);}
+                    }
                 }
                 for(int fixed = 1; fixed >= 0; --fixed)
                 {
