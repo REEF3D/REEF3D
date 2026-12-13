@@ -36,14 +36,15 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
     std::vector<std::string> why;
     auto no = [&](bool c, const char *what){ if(c) why.push_back(what); };
 
-    no(p->B98!=2,"a wave generation other than the relaxation zone (B 98 2)");
+    no(p->B98!=2 && p->B98!=0,"a wave generation other than the relaxation zone (B 98 2) or none (B 98 0)");
+    // B 98 0: iowave::nhflow_inflow_plain sets the x- ghost cells at the start of the step; the device has that only
+    // where the x- side is an open edge (B 520 methods 3-6, nhflow_device_edges)
+    no(p->B98==0 && p->gcin_count>0 && p->open_xm==0,"an inflow without wave generation (B 98 0) that is not an open edge (B 520)");
     no(p->B99!=0 && p->B99!=1 && p->B99!=2,"a beach other than the relaxation zone (B 99 1, 2)");
     no(p->B89!=0,"the decomposed wave generation (B 89 1)");
     no(p->B95!=0.0,"the step-size consistent zones (B 95)");
     no(p->B97!=0,"waves on the inflow current (B 97)");
     no(p->W10!=0.0,"an inflow discharge (W 10)");
-    no(p->B530>0,"waves on a background (B 530)");
-    no(bg_on,"a tidal or current background (B 510-514, B 523)");
     no(gen_lp || beach_lp,"the combined generation and beach (B 98 6, B 99 6)");
     no(zones.has_sources(),"zones with their own wave sources (B 524)");
     no(met_provider::ib_on(p),"the inverse barometer of the met forcing (W 210 1)");
@@ -54,7 +55,9 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
     const bool harm = wave_harmonics_c(h,wdepth);
     const bool irr = !harm && wave_irregular_c(ir,wdepth);
 
-    no(!harm && !irr,"this wave theory (the device has B 92 2, 4, 5 and the first-order irregular waves, without B 500 sources)");
+    no(irr && p->B530>0,"first-order irregular waves on a background (B 530)");
+    no(!harm && !irr,"this wave theory (the device has B 92 0, 2, 4, 5 and the first-order irregular waves, without B 500 sources; "
+                      "B 530 with harmonic waves only)");
 
     std::string s;
     for(size_t n=0; n<why.size(); ++n)
@@ -72,7 +75,11 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
     const double tpi = 2.0*PI;
 
     w->ci.clear(); w->cj.clear(); w->flag.clear(); w->rg.clear(); w->rb.clear(); w->kx.clear();
-    w->cs.clear(); w->ss.clear(); w->comp.clear();
+    w->cs.clear(); w->ss.clear(); w->comp.clear(); w->bg_gen.clear(); w->bg_beach.clear();
+
+    // the background of the zones (B 523): gen_bg, beach_bg of the column
+    if(bg_on && !bg_built)
+    bg_build(p);
 
     for(size_t zcn=0; zcn<zc_i.size(); ++zcn)
     {
@@ -84,7 +91,8 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
 
         unsigned char f = 0;
 
-        if(dg<1.0e20)
+        // the generation zone relaxes with B 98 2 only (U_relax .. WL_relax)
+        if(dg<1.0e20 && p->B98==2)
         f |= 1;
 
         if(db<1.0e20 && beach_wl)
@@ -95,6 +103,16 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
 
         if(f==0)
         continue;
+
+        // a background in the generation zone, in the beach
+        const int bgg = ((f&1) && bg_on) ? gen_bg(p) : -1;
+        const int bgb = ((f&6) && bg_on) ? beach_bg(p) : -1;
+
+        if(bgg>=0)
+        f |= 8;
+
+        if(bgb>=0)
+        f |= 16;
 
         double kx = 0.0;
 
@@ -120,6 +138,8 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
         w->rg.push_back(relax4_wg(i,j));
         w->rb.push_back(relax4_nb(i,j));
         w->kx.push_back(kx);
+        w->bg_gen.push_back(bgg);
+        w->bg_beach.push_back(bgb);
     }
 
     w->us = u_switch;

@@ -63,6 +63,26 @@ struct nhflow_device_waves
     double mu=1.0, mv=1.0;
     std::vector<double> comp;           // 9 per component
     std::vector<double> cs, ss;         // column z, component m: z M + m
+
+    //  a tidal or current background in the zones (B 510-514, B 523; iowave_nhflow_relax.cpp): flag bit 3 the generation
+    //  zone, bit 4 the beach of the column relax to a background (bg_gen, bg_beach: its index in background_state).
+    //  Every step (ioflow::nhflow_device_bg): per column the level of the background in the generation zone and in the
+    //  beach (zbe: 2 z, 2 z + 1), per column and layer its velocities with the profile of B 513 (zbu: 4 (z knoz + k)
+    //  + 0, 1 the generation zone u, v, + 2, 3 the beach u, v)
+    std::vector<int> bg_gen, bg_beach;
+    std::vector<double> zbe, zbu;
+
+    //  the open edges (B 520 methods 3-6, iowave::nhflow_open_edges, nhflow_open_edges_wl) as the device runs them:
+    //  per side (1 x-, 2 x+, 3 y-, 4 y+) the method (0 not open, 3 Riemann, 4 Flather, 5 clamped level, 6 clamped
+    //  discharge), B 525 Q given, the background (index, -1 none), its vertical profile (B 513); the edge cells in the
+    //  order of the CPU (the sides 1..4, gcslin then gcslout)
+    int em[5]={0,0,0,0,0}, eq[5]={0,0,0,0,0}, eb[5]={-1,-1,-1,-1,-1}, ep[5]={0,0,0,0,0};
+    std::vector<int> ei, ej, es;
+
+    //  every step: per edge cell the level and velocities of the background at the boundary face (ebg: 3 n + 0, 1, 2),
+    //  per cell and layer the profile factor of the inflow (ebf: n knoz + k, 1 without B 513), per side r(t) Q (eqr)
+    std::vector<double> ebg, ebf;
+    double eqr[5]={0.0,0.0,0.0,0.0,0.0};
 };
 
 #endif

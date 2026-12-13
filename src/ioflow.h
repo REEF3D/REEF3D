@@ -152,6 +152,14 @@ public:
     // ... the device computes the targets: the host skips nhflow_precalc_relax
     virtual void nhflow_device_targets(bool) {}
 
+    // the open edges (B 520 methods 3-6) as the device runs them (nhflow_device_waves.h: em .. es); returns why it
+    // cannot, empty if it can (no open edge: nothing to fill). w may be nullptr
+    virtual std::string nhflow_device_edges(lexer*,fdm_nhf*,nhflow_device_waves *w) {return std::string();}
+
+    // every step: the background of the zones and of the open edges at simtime (nhflow_device_waves.h: zbe, zbu, ebg,
+    // ebf, eqr), after nhflow_bg_update
+    virtual void nhflow_device_bg(lexer*,fdm_nhf*,nhflow_device_waves*) {}
+
 
     virtual void ini2D(lexer*,fdm2D*,ghostcell*)=0;
 

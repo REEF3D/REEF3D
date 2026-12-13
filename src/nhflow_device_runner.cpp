@@ -120,6 +120,10 @@ void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_mom
     dev->step(p);
     ++steps;
 
+    // the edge mass balance (B 529) at the start of the next step reads the fluxes and the level
+    if(p->B529>0)
+    dev->balance(p,d);
+
     // the timers of the terminal output (nhflow_timestep::start): the device does not split them
     p->utime = p->vtime = p->wtime = 0.0;
 

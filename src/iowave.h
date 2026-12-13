@@ -211,6 +211,8 @@ public:
     std::string nhflow_device_zones(lexer*,nhflow_device_waves*) override final;
     void nhflow_device_zones_time(lexer*,double&,double&,int&) override final;
     void nhflow_device_targets(bool on) override final {nhf_dev_targets = on;}
+    std::string nhflow_device_edges(lexer*,fdm_nhf*,nhflow_device_waves*) override final;
+    void nhflow_device_bg(lexer*,fdm_nhf*,nhflow_device_waves*) override final;
     bool nhf_dev_targets=false;
     
     void nhflow_precalc_relax(lexer*,fdm_nhf*,ghostcell*);

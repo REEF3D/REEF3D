@@ -172,6 +172,13 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow)
     if(!zw.empty())
     w.push_back(zw);
     }
+    // the open edges (B 520 methods 3-6): as far as the device has them (nhflow_device_edges)
+    if(pflow!=nullptr)
+    {
+    const std::string ew = pflow->nhflow_device_edges(p,d,nullptr);
+    if(!ew.empty())
+    w.push_back(ew);
+    }
     no(p->B180>0 || p->B191>0 || p->B192>0,"gravity forcing (B 180, B 191, B 192)");
     no(p->B200>0,"VRANS (B 200)");
     no(p->X10>0,"6DOF bodies (X 10)");
@@ -345,6 +352,17 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     if(pflow!=nullptr && pflow->nhflow_device_zones(p,&zw).empty())
     nz = long(zw.ci.size());
 
+    // the open edges (B 520 methods 3-6) and the background of the zones and the edges (B 510-514, B 523)
+    wv = zw;
+    if(pflow!=nullptr)
+    pflow->nhflow_device_edges(p,d,&wv);
+    ne = long(wv.ei.size());
+
+    zbg = false;
+    for(long z=0; z<nz; ++z)
+    if(zw.flag[z]&24)
+    zbg = true;
+
     irrwe.clear();
     if(nz>0 && zw.irr)
     for(int m=0; m<zw.M; ++m)
@@ -407,6 +425,12 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_ZN] = tm>0 ? p->knoz+1+4*mg : 0;
     len[NA_WLN] = tm>0 ? NS : 0;
     }
+    len[NA_ZBE] = 2*nz;
+    len[NA_ZBU] = 4*nz*p->knoz;
+    len[NA_EBG] = 3*ne;
+    len[NA_EBF] = ne*p->knoz;
+    len[NA_EDQ] = ne>0 ? 8 : 0;
+    len[NA_EDH] = 2*ne;
     len[NA_RED] = 8L*p->knox*NHF_RED;
     len[NA_GC] = 2*ntot;
     len[NA_GT] = gtmax;
@@ -556,6 +580,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     li[NI_GW] = long(gwx.size() + gwy.size());
     li[NI_ZCI] = li[NI_ZCJ] = nz;
     li[NI_ZIX] = NS;
+    li[NI_EDG] = 3*ne;
+    li[NI_EDM] = ne>0 ? 16 : 0;
+    li[NI_OFL] = long(ofl.size());
 
     offI[0]=0;
     for(int a=0; a<NI_N; ++a)
@@ -1016,29 +1043,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
         put1(NA_ZRG,zw.rg.data(),nz);
         put1(NA_ZRB,zw.rb.data(),nz);
-        put1(NA_ZPH,zw.kx.data(),nz);
-
-        std::vector<double> c(32,0.0);
-        c[0] = zw.k;
-        c[1] = zw.wD;
-        c[2] = zw.phimean;
-        c[3] = zw.cosg;
-        c[4] = zw.sing;
-        c[5] = acos(-1.0);
-        c[6] = 2.0*acos(-1.0);
-        c[7] = zw.nh;
-        for(int m=0; m<5; ++m)
-        {
-        c[8+m]  = zw.E[m];
-        c[13+m] = zw.A[m];
-        c[18+m] = 1.0/(1.0 + exp(-2.0*double(m+1)*zw.k*zw.depth));
-        }
-        c[23] = zw.depth;
-        c[24] = zw.irr;
-        c[25] = zw.M;
-        c[26] = zw.mu;
-        c[27] = zw.mv;
-        put1(NA_WVC,c.data(),32);
+        wave_consts(zw);
 
         if(zw.irr)
         {
@@ -1055,6 +1060,25 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         if(getenv("REEF3D_NHFLOW_DEVICE_CHECK")==nullptr)
         pflow->nhflow_device_targets(true);
     }
+
+    // the open edges: the edge cells, the methods of the sides, the open faces of the fluxes
+    for(long e=0; e<ne; ++e)
+    {
+    I[offI[NI_EDG]+3*e]   = wv.ei[e];
+    I[offI[NI_EDG]+3*e+1] = wv.ej[e];
+    I[offI[NI_EDG]+3*e+2] = wv.es[e];
+    }
+
+    if(ne>0)
+    for(int e=0; e<5; ++e)
+    {
+    I[offI[NI_EDM]+e]    = wv.em[e];
+    I[offI[NI_EDM]+5+e]  = wv.eq[e];
+    I[offI[NI_EDM]+10+e] = wv.ep[e];
+    }
+
+    for(size_t e=0; e<ofl.size(); ++e)
+    I[offI[NI_OFL]+e] = ofl[e];
 
     // the WENO coefficients of the faces of an index (weno_nug_func: staggering 1, the faces i+1/2): qf[6][2],
     // isf[6][3], cf[6]
@@ -1294,6 +1318,84 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
     b[q] = double(q+1)*double(q+1);
     }
 
+    // the open edges (B 520 methods 3-6, ghostcell::start1V, start2V with inflow / outflow 1): the fluxes of their
+    // boundary faces come from the ghost cells of the state (UH U + the pressure of the level, VH U, WH U; FEx = UH),
+    // which the lists cannot copy (nhk_oflux).  The continuity fluxes (start1V, start2V 14) show these faces: probed
+    // with UH (VH) set to the number of the cell, the face takes the number of the cell it reads
+    const bool openx = p->open_xm==1 || p->open_xp==1;
+    const bool openy = p->open_ym==1 || p->open_yp==1;
+    const int odir = (g>=NG_FXE && g<=NG_FXW) ? 1 : ((g>=NG_FYE && g<=NG_FYW) ? 2 : 0);
+
+    if((g==NG_FXE && openx) || (g==NG_FYE && openy))
+    {
+        if(long(ofmark.size())!=n)
+        ofmark.assign(n,0);
+
+        double *st = (g==NG_FXE) ? pd->UH : pd->VH;
+        std::vector<double> save(st,st+n), r1(n,0.0), r2(n,0.0);
+
+        for(long q=0; q<n; ++q)
+        st[q] = double(q+1);
+        run(r1.data());
+
+        for(long q=0; q<n; ++q)
+        st[q] = 2.0*double(q+1);
+        run(r2.data());
+
+        std::copy(save.begin(),save.end(),st);
+
+        long bado = 0;
+
+        for(long q=0; q<n; ++q)
+        {
+            const double dr = r2[q] - r1[q];
+
+            if(dr==0.0)
+            continue;
+
+            const long c = std::llround(dr) - 1;
+
+            if(c<0 || c>=N || q>=N || fabs(r1[q]-double(c+1))>1.0e-9*double(c+1))
+            {
+            ++bado;
+            continue;
+            }
+
+            const int ii = int(q / (long(p->kmax)*p->jmax)) + p->imin;
+            const int jj = int((q / p->kmax) % p->jmax) + p->jmin;
+            const int kk = int(q % p->kmax) + p->kmin;
+            const int ic = int(c / (long(p->kmax)*p->jmax)) + p->imin;
+            const int jc = int((c / p->kmax) % p->jmax) + p->jmin;
+            const int kc = int(c % p->kmax) + p->kmin;
+
+            int id = ii, jd = jj;
+
+            if(g==NG_FXE)
+            {
+            if(jc!=jj || kc!=kk || (ic!=ii && ic!=ii+1)) {++bado; continue;}
+            id = (ic==ii) ? ii+1 : ii;
+            }
+            else
+            {
+            if(ic!=ii || kc!=kk || (jc!=jj && jc!=jj+1)) {++bado; continue;}
+            jd = (jc==jj) ? jj+1 : jj;
+            }
+
+            ofmark[q] |= (g==NG_FXE) ? 1 : 2;
+            ofl.push_back(int(q));
+            ofl.push_back(int(c));
+            ofl.push_back((ic-p->imin)*p->jmax + (jc-p->jmin));
+            ofl.push_back((id-p->imin)*p->jmax + (jd-p->jmin));
+            ofl.push_back(g==NG_FXE ? 0 : 1);
+        }
+
+        if(bado>0)
+        {
+        err = std::string("the fluxes of the boundary faces of an open edge (")+names[g]+") read other cells than a ghost cell next to the face ("+std::to_string(bado)+" faces)";
+        return false;
+        }
+    }
+
     // the walls of the fluxes of U and V take the pressure of eta (ghostcell::start1V 10, start2V 11): probed with a
     // level that is nowhere 0, so that every such face shows it
     std::vector<double> esave;
@@ -1321,6 +1423,10 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
     {
         const double qa = double(q+1);
         const double qb = qa*qa;
+
+        // the boundary faces of an open edge (nhk_oflux)
+        if(odir>0 && q<long(ofmark.size()) && (ofmark[q]&odir)!=0)
+        continue;
 
         if(z[q]==0.0 && a[q]==qa && b[q]==qb)
         continue;
@@ -1906,6 +2012,10 @@ void nhflow_device::stage(lexer *p, int s)
     ghost(NG_FXE,NA_FXE);
     ghost(NG_FYE,NA_FYE);
 
+    // the continuity fluxes of the boundary faces of the open edges (ghostcell::start1V 14, start2V 14)
+    if(!ofl.empty())
+    oflux(0,Eo);
+
     // the level of the stage
     {
     nhf_host_par K = H;
@@ -1915,9 +2025,13 @@ void nhflow_device::stage(lexer *p, int s)
     a[6]=offF[NA_DEP]; a[7]=offF[NA_DET]; a[8]=offF[NA_DXN]; a[9]=offF[NA_DYN]; a[10]=offF[NA_DZN];
     a[11]=offB[NB_F4]; a[12]=offB[NB_WET]; a[13]=offB[NB_FS4]; a[14]=offB[NB_DRY];
     a[15]= nz>0 ? int(offI[NI_ZIX]) : -1; a[16]=offB[NB_ZFL]; a[17]=offF[NA_ZRG]; a[18]=offF[NA_ZRB]; a[19]=offF[NA_ZET];
-    a[20]=offB[NB_DEEP];
+    a[20]=offB[NB_DEEP]; a[21]=offF[NA_ZBE];
     run(NHK_level,K);
     }
+
+    // the ghost level of the open edges (fsfinflow_nhflow before gcsl_start4)
+    if(ne>0)
+    edgewl(Eo);
 
     ghost(NG_ETA,NA_WL);
     ghost(NG_ETA,Eo);
@@ -1936,6 +2050,10 @@ void nhflow_device::stage(lexer *p, int s)
     ghost(NG_FYV,NA_FYV);
     wallp(NA_FXU,Eo,NA_DFXD,0,int(gwx.size()/3));
     wallp(NA_FYV,Eo,NA_DFYD,int(gwx.size()),int(gwy.size()/3));
+
+    // the momentum fluxes of the boundary faces of the open edges (ghostcell::start1V, start2V 10, 11, 12)
+    if(!ofl.empty())
+    oflux(1,Eo);
 
     // omega
     {
@@ -2038,7 +2156,7 @@ void nhflow_device::stage(lexer *p, int s)
     a[6]=offF[NA_TU]; a[7]=offF[NA_TV]; a[8]=offF[NA_TW]; a[9]=offF[NA_DEP];
     a[10]=offF[NA_U]; a[11]=offF[NA_V]; a[12]=offF[NA_W]; a[13]=offF[UHo]; a[14]=offF[VHo]; a[15]=offF[WHo];
     a[16]=offB[NB_F4]; a[17]=offB[NB_WET]; a[18]=offB[NB_DEEP];
-    a[19] = nh ? int(offF[NA_P]) : -1; a[20]=offB[NB_F7];
+    a[19] = nh ? int(offF[NA_P]) : -1; a[20]=offB[NB_F7]; a[21]=offF[NA_ZBE]; a[22]=offF[NA_ZBU];
     run(NHK_wrelax,K);
     }
 
@@ -2652,6 +2770,147 @@ void nhflow_device::host_solve(lexer *p)
 
 // the targets of the generation zone at the start of the step (iowave::nhflow_precalc_relax at simtime, the levels of
 // the state of the start of the step)
+// ---------------------------------------------------------------------------------------------------------------------
+// the relaxation zones: k x of the zone columns and the constants of the wave (nhk_wtarget); every step with B 530 (the
+// wave on the background, iowave::nhflow_wave_background: k, the depth and the amplitudes of the step)
+// ---------------------------------------------------------------------------------------------------------------------
+
+void nhflow_device::wave_consts(const nhflow_device_waves &zw)
+{
+    std::vector<double> c(32,0.0);
+    c[0] = zw.k;
+    c[1] = zw.wD;
+    c[2] = zw.phimean;
+    c[3] = zw.cosg;
+    c[4] = zw.sing;
+    c[5] = acos(-1.0);
+    c[6] = 2.0*acos(-1.0);
+    c[7] = zw.nh;
+    for(int m=0; m<5; ++m)
+    {
+    c[8+m]  = zw.E[m];
+    c[13+m] = zw.A[m];
+    c[18+m] = 1.0/(1.0 + exp(-2.0*double(m+1)*zw.k*zw.depth));
+    }
+    c[23] = zw.depth;
+    c[24] = zw.irr;
+    c[25] = zw.M;
+    c[26] = zw.mu;
+    c[27] = zw.mv;
+
+    if(bits==64)
+    {
+    put<double>(NA_ZPH,zw.kx.data(),nz);
+    put<double>(NA_WVC,c.data(),32);
+    }
+    else
+    {
+    put<float>(NA_ZPH,zw.kx.data(),nz);
+    put<float>(NA_WVC,c.data(),32);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// tides and currents (B 510-514, B 520-525, B 530; nhflow_device_kernels_edge.h)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// every step, after iowave::nhflow_bg_update (wavegen_precalc_nhflow): the wave of the zones on the background (B 530),
+// the background of the zone columns and of the faces of the open edges at simtime
+void nhflow_device::background(lexer *p)
+{
+    if(pflow==nullptr)
+    return;
+
+    if(p->B530>0 && nz>0)
+    {
+        nhflow_device_waves zw;
+
+        if(pflow->nhflow_device_zones(p,&zw).empty() && long(zw.ci.size())==nz)
+        wave_consts(zw);
+    }
+
+    if(!zbg && ne==0)
+    return;
+
+    pflow->nhflow_device_bg(p,pd,&wv);
+
+    const long kz = p->knoz;
+
+    auto put1 = [&](int a, const double *x, long nx)
+    {
+        if(nx<=0)
+        return;
+        if(bits==64) put<double>(a,x,nx); else put<float>(a,x,nx);
+    };
+
+    put1(NA_ZBE,wv.zbe.data(),2*nz);
+    put1(NA_ZBU,wv.zbu.data(),4*nz*kz);
+    put1(NA_EBG,wv.ebg.data(),3*ne);
+    put1(NA_EBF,wv.ebf.data(),ne*kz);
+
+    if(ne>0)
+    put1(NA_EDQ,wv.eqr,5);
+}
+
+// iowave::nhflow_open_edges at the start of the step (inflow_nhflow, rkinflow_nhflow)
+void nhflow_device::edges(lexer *p)
+{
+    nhf_host_par H = *H0;
+    H.n = int(ne);
+    int *a = H.a;
+    a[0]=offI[NI_EDG]; a[1]=offI[NI_EDM]; a[2]=offF[NA_EBG]; a[3]=offF[NA_EBF]; a[4]=offF[NA_EDQ]; a[5]=offF[NA_EDH];
+    a[6]=offF[NA_U]; a[7]=offF[NA_V]; a[8]=offF[NA_W]; a[9]=offF[NA_UH0]; a[10]=offF[NA_VH0]; a[11]=offF[NA_WH0];
+    a[12]=offF[NA_UH1]; a[13]=offF[NA_VH1]; a[14]=offF[NA_WH1];
+    a[15] = rk==3 ? int(offF[NA_UH2]) : -1; a[16] = rk==3 ? int(offF[NA_VH2]) : -1; a[17] = rk==3 ? int(offF[NA_WH2]) : -1;
+    a[18]=offF[NA_WL]; a[19]=offF[NA_E0]; a[20]=offF[NA_DEP]; a[21]=offB[NB_WET]; a[22]=offF[NA_DZN];
+    a[23]=offF[NA_DXN]; a[24]=offF[NA_DYN]; a[25]=int(ne); a[26] = p->B98==0 ? 1 : 0;
+    run(NHK_edge,H);
+}
+
+// iowave::nhflow_open_edges_wl after the level of a stage (fsfinflow_nhflow)
+void nhflow_device::edgewl(int Eo)
+{
+    nhf_host_par H = *H0;
+    H.n = int(ne);
+    int *a = H.a;
+    a[0]=offI[NI_EDG]; a[1]=offI[NI_EDM]; a[5]=offF[NA_EDH]; a[18]=offF[NA_WL]; a[19]=offF[Eo]; a[20]=offF[NA_DEP];
+    run(NHK_edgewl,H);
+}
+
+// the fluxes of the boundary faces of the open edges (ghostcell::start1V, start2V: inflow, outflow 1)
+void nhflow_device::oflux(int part, int Eo)
+{
+    nhf_host_par H = *H0;
+    H.n = int(ofl.size()/5);
+    int *a = H.a;
+    a[0]=offI[NI_OFL]; a[1]=part; a[2]=offF[NA_UH0]; a[3]=offF[NA_VH0]; a[4]=offF[NA_WH0]; a[5]=offF[NA_U]; a[6]=offF[NA_V];
+    a[7]=offF[Eo]; a[8]=offF[NA_DFXD]; a[9]=offF[NA_DFYD];
+    a[10]=offF[NA_FXE]; a[11]=offF[NA_FXU]; a[12]=offF[NA_FXV]; a[13]=offF[NA_FXW];
+    a[14]=offF[NA_FYE]; a[15]=offF[NA_FYU]; a[16]=offF[NA_FYV]; a[17]=offF[NA_FYW];
+    run(NHK_oflux,H);
+}
+
+// the edge mass balance (B 529, iowave::nhflow_mass_balance at the start of the next step): the continuity fluxes of the
+// last stage and the level of the device
+void nhflow_device::balance(lexer *p, fdm_nhf *d)
+{
+    std::string e;
+    be->sync(e);
+
+    if(bits==64)
+    {
+    get<double>(NA_FXE,d->FEx,N);
+    get<double>(NA_FYE,d->FEy,N);
+    get<double>(NA_WL,d->WL.V,NS);
+    }
+    else
+    {
+    get<float>(NA_FXE,d->FEx,N);
+    get<float>(NA_FYE,d->FEy,N);
+    get<float>(NA_WL,d->WL.V,NS);
+    }
+}
+
 void nhflow_device::wave_targets(lexer *p)
 {
     double ph=0.0, rp=0.0;
@@ -2694,8 +2953,15 @@ void nhflow_device::step(lexer *p)
     if(tm>0)
     turbulence(p);
 
+    // the background of the zones and the open edges of this step (B 510-514, B 523), the wave on it (B 530)
+    background(p);
+
     if(nz>0)
     wave_targets(p);
+
+    // the open edges at the start of the step (inflow_nhflow, rkinflow_nhflow)
+    if(ne>0)
+    edges(p);
 
     for(int s=0; s<rk; ++s)
     stage(p,s);

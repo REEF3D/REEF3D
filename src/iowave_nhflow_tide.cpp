@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"wave_lib.h"
+#include"nhflow_device_waves.h"
 #include<algorithm>
 #include<iomanip>
 
@@ -1126,4 +1127,214 @@ void iowave::nhflow_edge_pressure(lexer *p, fdm_nhf *d, ghostcell *pgc, double x
         pn += p->W1*0.5*(a[k]+a[k+1])*(zz[k+1]-zz[k]);
         (side==2 ? d->Pbc[FIp1JK] : d->Pbc[FIm1JK]) = pn;
     }
+}
+
+/*--------------------------------------------------------------------
+The NHFLOW device (A 500, nhflow_device): the open edges and the
+background of the zones as the device runs them (nhflow_device_waves.h).
+The device evaluates nhflow_open_edges at the start of the step and
+nhflow_open_edges_wl in every stage itself; the host gives it the edge
+cells and, every step, the background at their boundary faces.
+--------------------------------------------------------------------*/
+
+std::string iowave::nhflow_device_edges(lexer *p, fdm_nhf *d, nhflow_device_waves *w)
+{
+    std::vector<std::string> why;
+    auto no = [&](bool c, const char *what){ if(c) why.push_back(what); };
+
+    if(w!=nullptr)
+    {
+    w->ei.clear(); w->ej.clear(); w->es.clear();
+    for(int e=0; e<5; ++e)
+    {
+    w->em[e] = w->eq[e] = w->ep[e] = 0;
+    w->eb[e] = -1;
+    }
+    }
+
+    if(p->open_xm==0 && p->open_xp==0 && p->open_ym==0 && p->open_yp==0)
+    return std::string();
+
+    no(p->geo_curv==1,"open edges on the curvilinear grid (G 50)");
+    no(sirw_in.on || sirw_out.on || sirw_in_req || sirw_out_req,"the SIRW edges (B 98 8, B 99 8)");
+    no(met_provider::ib_on(p),"the inverse barometer at the open edges (W 210 1)");
+
+    std::vector<int> ti, tj, ts;
+    long bad = 0;
+
+    for(int side : {1,2,3,4})
+    {
+        const bc_zone *z = zones.open_edge(side);
+        if(z==nullptr || edge_open(p,side)==0)
+        continue;
+
+        no(!z->sources.empty(),"waves of the sources of an open edge (B 524)");
+
+        int sc, di, dj;
+        double nx, ny;
+        edge_geometry(side,sc,di,dj,nx,ny);
+
+        const size_t n0 = ti.size();
+
+        for(int list=0; list<2; ++list)
+        {
+        const int cs = list==0 ? p->gcslin_count : p->gcslout_count;
+        int **gs = list==0 ? p->gcslin : p->gcslout;
+
+        for(n=0;n<cs;++n)
+        if(gs[n][3]==sc)
+        {
+        ti.push_back(gs[n][0]);
+        tj.push_back(gs[n][1]);
+        ts.push_back(side);
+        }
+        }
+
+        // the ghost cells of the velocities (gcin, gcout): whole columns of the edge cells
+        std::vector<int> cnt(ti.size()-n0,0);
+
+        for(int list=0; list<2; ++list)
+        {
+        const int count = list==0 ? p->gcin_count : p->gcout_count;
+        int **gc = list==0 ? p->gcin : p->gcout;
+
+        for(n=0;n<count;++n)
+        if(gc[n][3]==sc)
+        {
+            size_t m = n0;
+            while(m<ti.size() && (ti[m]!=gc[n][0] || tj[m]!=gc[n][1]))
+            ++m;
+
+            if(m==ti.size() || gc[n][2]<0 || gc[n][2]>=p->knoz)
+            ++bad;
+            else
+            ++cnt[m-n0];
+        }
+        }
+
+        for(size_t m=0; m<cnt.size(); ++m)
+        if(cnt[m]!=p->knoz)
+        ++bad;
+
+        if(w!=nullptr)
+        {
+        w->em[side] = z->method==bc_method::riemann ? 3 : z->method==bc_method::flather ? 4 : z->method==bc_method::clamp_level ? 5 : 6;
+        w->eq[side] = (z->method==bc_method::clamp_q && z->has_Q) ? 1 : 0;
+        w->eb[side] = z->bg>0 ? bgs.index(z->bg) : -1;
+        w->ep[side] = bgs.profiled(w->eb[side]) ? 1 : 0;
+        }
+    }
+
+    no(bad>0,"an open edge whose ghost cells are not the whole columns of its edge cells");
+
+    std::string s;
+    for(size_t m=0; m<why.size(); ++m)
+    s += (m>0 ? ", " : "") + why[m];
+
+    if(s.empty() && w!=nullptr)
+    {
+    w->ei = ti;
+    w->ej = tj;
+    w->es = ts;
+    }
+
+    return s;
+}
+
+void iowave::nhflow_device_bg(lexer *p, fdm_nhf *d, nhflow_device_waves *w)
+{
+    const int kk = k;
+
+    // the zones: the level and the velocities of the background (U_relax, V_relax, WL_relax)
+    const size_t nz = w->flag.size();
+    w->zbe.assign(2*nz,0.0);
+    w->zbu.assign(4*nz*size_t(p->knoz),0.0);
+
+    if(bg_on)
+    for(size_t z=0; z<nz; ++z)
+    {
+        if((w->flag[z]&24)==0)
+        continue;
+
+        i = w->ci[z];
+        j = w->cj[z];
+
+        for(int c=0; c<2; ++c)
+        {
+            const int b = c==0 ? w->bg_gen[z] : w->bg_beach[z];
+
+            if(b<0)
+            continue;
+
+            const double eb = bgs.eta(b,p->pos_x(),p->pos_y());
+            w->zbe[2*z+c] = eb;
+
+            double ub, vb;
+            bgs.vel(b,col_h0[IJ],p->pos_x(),p->pos_y(),ub,vb);
+
+            for(k=0; k<p->knoz; ++k)
+            {
+                double u = ub, v = vb;
+
+                if(bgs.profiled(b))
+                {
+                const double fp = bg_prof(p,b,col_h0[IJ]+eb);
+                u *= fp;
+                v *= fp;
+                }
+
+                const size_t t = 4*(z*size_t(p->knoz) + size_t(k)) + 2*size_t(c);
+                w->zbu[t] = u;
+                w->zbu[t+1] = v;
+            }
+        }
+    }
+
+    // the open edges: the background at the boundary face of the edge cells (nhflow_open_edges)
+    const size_t ne = w->ei.size();
+    w->ebg.assign(3*ne,0.0);
+    w->ebf.assign(ne*size_t(p->knoz),1.0);
+
+    for(size_t m=0; m<ne; ++m)
+    {
+        const int side = w->es[m];
+        const int b = w->eb[side];
+
+        if(b<0)
+        continue;
+
+        i = w->ei[m];
+        j = w->ej[m];
+
+        const double h0 = d->depth(i,j);
+        const double xf = side==1 ? p->XN[IP] : side==2 ? p->XN[IP1] : p->XP[IP];
+        const double yf = side==3 ? p->YN[JP] : side==4 ? p->YN[JP1] : p->YP[JP];
+        const double eb = bgs.eta(b,xf,yf);
+        double ub=0.0, vb=0.0;
+        bgs.vel(b,h0,xf,yf,ub,vb);
+
+        w->ebg[3*m] = eb;
+        w->ebg[3*m+1] = ub;
+        w->ebg[3*m+2] = vb;
+
+        if(bgs.profiled(b))
+        for(k=0; k<p->knoz; ++k)
+        w->ebf[m*size_t(p->knoz)+size_t(k)] = bg_prof(p,b,fmax(h0+eb,1.0e-6));
+    }
+
+    // clamped discharge edges with B 525: r(t) Q
+    for(int side : {1,2,3,4})
+    {
+        w->eqr[side] = 0.0;
+        const bc_zone *z = zones.open_edge(side);
+
+        if(z==nullptr || edge_open(p,side)==0 || z->method!=bc_method::clamp_q || !z->has_Q)
+        continue;
+
+        const double pi = 3.14159265358979323846;
+        const double r = (z->Q_tramp>0.0 && p->simtime<z->Q_tramp) ? 0.5*(1.0-cos(pi*fmax(p->simtime,0.0)/z->Q_tramp)) : 1.0;
+        w->eqr[side] = r*z->Q;
+    }
+
+    k = kk;
 }

@@ -582,7 +582,8 @@ NHF_INL void nhk_fzero(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 
 //  the level of the stage in a column (SLICELOOP4): i 0..knox-1, j 0..knoy-1
 //  a: FXE, FYE, eta0 (state of the start of the step), etai (input of the stage), etao (output), WL, depth, detadt,
-//  DXN, DYN, DZN; b: flag4, wet, flagslice4, dry (marks of a cell that would dry)
+//  DXN, DYN, DZN; b: flag4, wet, flagslice4, dry (marks of a cell that would dry); [21] the background levels of the zone
+//  columns (2 z: the generation zone, the beach)
 NHF_INL void nhk_level(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -632,11 +633,25 @@ NHF_INL void nhk_level(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
         if((fl&1)!=0 && (P.wsw&1)!=0 && wet==1 && B[P.a[20]+q]==1)
         {
         const sfr r = F[P.a[17]+zi];
+
+        // with a background (B 523): its level plus the ramped wave
+        if((fl&8)!=0)
+        eo = (1.0f-r)*(F[P.a[21]+2*zi] + P.wrp*F[P.a[19]+zi]) + r*eo;
+        else
         eo = (1.0f-r)*(P.wrp*F[P.a[19]+zi]) + r*eo;
         }
 
         if((fl&2)!=0 && wet==1)
+        {
+        // with a background: to its level instead of still water
+        if((fl&16)!=0)
+        {
+        const sfr rb = F[P.a[18]+zi];
+        eo = (1.0f-rb)*F[P.a[21]+2*zi+1] + rb*eo;
+        }
+        else
         eo = F[P.a[18]+zi]*eo;
+        }
     }
 
     sfr wl = eo + F[P.a[6]+q];
@@ -799,7 +814,8 @@ NHF_INL void nhk_wtarget(const nhf_par P, int g, device sfr *F, device nhf_u8 *B
 //  the relaxation zones on the velocities and momenta of the output of a stage (iowave::U_relax, V_relax, W_relax in
 //  phase_E, before the ghost cells of the momenta): work item g = zone column z * knoz + k
 //  a: i, j, flags of the zone columns, relax4_wg, relax4_nb, eta of the wave, u, v, w of the wave (z knoz + k), depth,
-//  U, V, W, UH, VH, WH of the stage output, flag4, wet, deep, P (-1: no projection), flag7
+//  U, V, W, UH, VH, WH of the stage output, flag4, wet, deep, P (-1: no projection), flag7, [21] the background levels
+//  of the zone columns (2 z: the generation zone, the beach), [22] the background velocities (4 (z knoz + k))
 NHF_INL void nhk_wrelax(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int k = g%P.nk;
@@ -820,6 +836,37 @@ NHF_INL void nhk_wrelax(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     device sfr *VH = F + P.a[14];
     device sfr *WH = F + P.a[15];
 
+    // with a background (B 523, iowave_nhflow_relax.cpp): the target is the current of the background (profile of
+    // B 513) plus the ramped wave on the depth of the background level plus the ramped wave
+    if((fl&9)==9 && B[P.a[17]+q]==1 && B[P.a[18]+q]==1)
+    {
+        const sfr r = F[P.a[3]+z];
+        const int t = z*P.knoz + k;
+        const sfr ht = F[P.a[9]+q] + F[P.a[21]+2*z] + P.wrp*F[P.a[5]+z];
+        const sfr omr = 1.0f-r;
+
+        if((P.wsw&2)!=0)
+        {
+        const sfr ut = F[P.a[22]+4*t] + P.wrp*F[P.a[6]+t];
+        U[n]  = omr*ut + r*U[n];
+        UH[n] = (omr*ht)*ut + r*UH[n];
+        }
+
+        if((P.wsw&4)!=0 && P.jdir==1)
+        {
+        const sfr vt = F[P.a[22]+4*t+1] + P.wrp*F[P.a[7]+t];
+        V[n]  = omr*vt + r*V[n];
+        VH[n] = (omr*ht)*vt + r*VH[n];
+        }
+
+        if((P.wsw&8)!=0)
+        {
+        const sfr tw = F[P.a[8]+t];
+        Wv[n] = (omr*P.wrp)*tw + r*Wv[n];
+        WH[n] = ((omr*ht)*P.wrp)*tw + r*WH[n];
+        }
+    }
+    else
     if((fl&1)!=0 && B[P.a[17]+q]==1 && B[P.a[18]+q]==1)
     {
         const sfr r = F[P.a[3]+z];
@@ -853,6 +900,26 @@ NHF_INL void nhk_wrelax(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     {
         const sfr rb = F[P.a[4]+z];
 
+        // with a background: to its current (profile of B 513) on the depth of its level
+        if((fl&16)!=0)
+        {
+        const int t = z*P.knoz + k;
+        const sfr hb = F[P.a[9]+q] + F[P.a[21]+2*z+1];
+        const sfr omr = 1.0f-rb;
+        const sfr ub = F[P.a[22]+4*t+2];
+        const sfr vb = F[P.a[22]+4*t+3];
+
+        U[n]  = rb*U[n]  + omr*ub;
+        UH[n] = rb*UH[n] + (omr*ub)*hb;
+
+        if(P.jdir==1)
+        {
+        V[n]  = rb*V[n]  + omr*vb;
+        VH[n] = rb*VH[n] + (omr*vb)*hb;
+        }
+        }
+        else
+        {
         U[n]  = rb*U[n];
         UH[n] = rb*UH[n];
 
@@ -860,6 +927,7 @@ NHF_INL void nhk_wrelax(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
         {
         V[n]  = rb*V[n];
         VH[n] = rb*VH[n];
+        }
         }
 
         Wv[n] = rb*Wv[n];
@@ -2628,6 +2696,7 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
 )
 
 #include"nhflow_device_kernels_turb.h"
+#include"nhflow_device_kernels_edge.h"
 
 #undef device
 #undef thread
@@ -2639,7 +2708,8 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(efcopy,3) X(sgf,3) X(sgw,3) X(sigma,3) X(prhs,3) X(pmat,3) X(padd,3) X(pvel,3) X(rmgrows,3) X(rmgback,3) \
     X(wd1,2) X(wdcopy,2) X(wd3,2) X(wd5,2) X(wdfx,2) X(wdfy,2) X(wd6,2) X(ghostb,1) \
     X(dmat,3) X(dback,3) X(mupd,3) \
-    X(tpk,3) X(twet,1) X(tmat,3) X(tpost,3) X(tev,3) X(trelax,3) X(thles,3) X(tqcr,3)
+    X(tpk,3) X(twet,1) X(tmat,3) X(tpost,3) X(tev,3) X(trelax,3) X(thles,3) X(tqcr,3) \
+    X(edge,1) X(edgewl,1) X(oflux,1)
 
 enum nhf_kernel {
 #define NHF_ENUM(name,kind) NHK_##name,
@@ -2675,7 +2745,8 @@ template<class PAR,class REAL> void nhf_par_from(PAR &Q,const nhf_host_par &H)
 //  the work items of a launch
 inline long nhf_items(int kernel,const nhf_host_par &H)
 {
-    if(kernel==NHK_ghost || kernel==NHK_ghost_a || kernel==NHK_ghost_b || kernel==NHK_wallp || kernel==NHK_ghostb || kernel==NHK_twet)
+    if(kernel==NHK_ghost || kernel==NHK_ghost_a || kernel==NHK_ghost_b || kernel==NHK_wallp || kernel==NHK_ghostb || kernel==NHK_twet
+       || kernel==NHK_edge || kernel==NHK_edgewl || kernel==NHK_oflux)
     return H.n;
     if(kernel==NHK_reduce)
     return long(H.knox)*NHF_RED;
@@ -2736,6 +2807,9 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_trelax: for(long g=g0;g<g1;++g) nhk_trelax(P,int(g),F,B,I); break; \
     case NHK_thles: for(long g=g0;g<g1;++g) nhk_thles(P,int(g),F,B,I); break; \
     case NHK_tqcr: for(long g=g0;g<g1;++g) nhk_tqcr(P,int(g),F,B,I); break; \
+    case NHK_edge: for(long g=g0;g<g1;++g) nhk_edge(P,int(g),F,B,I); break; \
+    case NHK_edgewl: for(long g=g0;g<g1;++g) nhk_edgewl(P,int(g),F,B,I); break; \
+    case NHK_oflux: for(long g=g0;g<g1;++g) nhk_oflux(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

@@ -701,6 +701,7 @@
             <File Name="nhflow_device.h"/>
             <File Name="nhflow_device_kernels.h"/>
             <File Name="nhflow_device_kernels_turb.h"/>
+            <File Name="nhflow_device_kernels_edge.h"/>
             <File Name="nhflow_device_runner.h"/>
             <File Name="nhflow_device_waves.h"/>
           </VirtualDirectory>

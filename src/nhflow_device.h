@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #ifndef NHFLOW_DEVICE_H_
 #define NHFLOW_DEVICE_H_
 
+#include"nhflow_device_waves.h"
 #include <string>
 #include <cstdlib>
 #include <vector>
@@ -116,6 +117,10 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_TC,                          // ... the constants (nhf_tci) ...
                 NA_ZN,                          // ... ZN, the level of the state at the start of the step (the d->WL
                 NA_WLN,                         //     of the CPU in the stages before the last)
+                NA_ZBE, NA_ZBU,                 // the background of the zone columns (B 523): its levels, velocities
+                NA_EBG, NA_EBF, NA_EDQ,         // the open edges (B 520 3-6): the background at the faces, its profile,
+                                                // r(t) Q of a side ...
+                NA_EDH,                         // ... the ghost level of the step (iowave::edge_h)
                 NA_RED,                         // results of nhk_reduce
                 NA_GC,                          // constants of the ghost cell lists
                 NA_GT,                          // values of a list where a source is also a target
@@ -143,6 +148,9 @@ enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
 enum nhf_int {NI_TOPK=0, NI_BEDK, NI_GL, NI_GW,
               NI_ZCI, NI_ZCJ,                   // i, j of the zone columns
               NI_ZIX,                           // per column of the grid: its zone column, -1 none
+              NI_EDG,                           // the open edges: the edge cells (i, j, side) ...
+              NI_EDM,                           // ... per side the method, B 525 Q given, B 513 profile ...
+              NI_OFL,                           // ... the open faces of the fluxes (nhk_oflux, 5 numbers each)
               NI_N};
 
 //  the ghost cell lists: the routine of the CPU and its gcval
@@ -257,6 +265,24 @@ private:
     //  input
     void wetdry(int Eo, int UHi, int VHi, int WHi);
     void wallp(int f,int e,int dd,int first,int n);
+
+    //  the tides and currents (B 510-514, B 520-525, B 530; nhflow_device_kernels_edge.h): every step the background of
+    //  the zones and the edges (and with B 530 the wave), the ghost cells of the open edges at the start of the step,
+    //  the ghost level of the open edges in a stage, the fluxes of their boundary faces (part 0, 1)
+    nhflow_device_waves wv;
+    long ne=0;                    // the edge cells
+    bool zbg=false;               // a zone column with a background
+    std::vector<int> ofl;         // the open faces: face, ghost cell of the state, its column, the column of the depth, x 0 y 1
+    std::vector<char> ofmark;     // ... per face of the probes: 1 an open x-face, 2 an open y-face
+    void background(lexer*);
+    void wave_consts(const nhflow_device_waves &zw);
+    void edges(lexer*);
+    void edgewl(int Eo);
+    void oflux(int part,int Eo);
+public:
+    //  the edge mass balance (B 529): the continuity fluxes and the level of the device to fdm_nhf
+    void balance(lexer*,fdm_nhf*);
+private:
     void run(int kernel,nhf_host_par &H);
     void cells(nhf_host_par &H,int i0,int i1,int j0,int j1,int k0,int k1);
     void columns(nhf_host_par &H);
