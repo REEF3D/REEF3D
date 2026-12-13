@@ -64,15 +64,15 @@ iowave::iowave(lexer *p, ghostcell *pgc, patchBC_interface *ppBC)  : wave_interf
         p->B98 = 4;
         }
         else
-        // FNPF piston wavemaker: two-band absorption against the linear target of the paddle signal; the
-        // reference period B 528 is needed (no wave theory period)
-        if(p->A10==3 && p->B92==21)
+        // FNPF piston, flap and double-flap wavemakers: two-band absorption against the linear target of the
+        // paddle signal; the reference period B 528 is needed (no wave theory period)
+        if(p->A10==3 && (p->B92==21 || p->B92==22 || p->B92==23))
         {
         p->B98 = 4;
         ab2_in = p->B528>0.0;
         
         if(p->mpirank==0 && !ab2_in)
-        cout<<"iowave: B 98 7 with the piston wavemaker needs the reference period B 528; runs as B 98 4"<<endl;
+        cout<<"iowave: B 98 7 with a wavemaker needs the reference period B 528; runs as B 98 4"<<endl;
         }
         else
         {

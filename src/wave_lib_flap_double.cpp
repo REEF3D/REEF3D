@@ -307,6 +307,26 @@ double wave_lib_flap_double::wave_paddle_Q(lexer *p, double z)
     return cosgamma*wm2.paddle_Q(p->wavetime,z);
 }
 
+// active absorption target (FNPF B 98 4/7): linear surface elevation of the double-flap signal at x0 from the
+// paddle (both flaps, progressive and evanescent modes), tabulated on the first call (and again if x0 changes)
+double wave_lib_flap_double::wave_eta_arc(lexer *p, double x0)
+{
+    if(setup_done==0 && p->A10!=5)
+    wavemaker_setup(p,nullptr,wdt);
+    
+    if(!wm2.eta_target_ready() || fabs(x0-wm2.eta_target_x0())>1.0e-9)
+    {
+    // hinge elevations above the bed at the paddle, as in wavemaker_setup
+    const double zb = p->wd - wdt;
+    wm2.make_etatable_double(p,nullptr,kinematics,ptnum,wdt,p->B112_zs-zb,p->B112_z2-zb,p->B112_ze-zb,x0);
+    }
+    
+    if(p->wavetime<ts || p->wavetime>te)
+    return 0.0;
+    
+    return wm2.eta_target(p->wavetime);
+}
+
 void wave_lib_flap_double::wave_prestep(lexer *p, ghostcell *pgc)
 {
 }
