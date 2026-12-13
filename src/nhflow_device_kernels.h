@@ -148,6 +148,8 @@ struct nhf_par
     sfr w1;                      // the projection: W 1 (the density), 1 / W 1 as the CPU forms it, alpha of the stage
     sfr rw1;
     sfr alf;
+    sfr wdeep;                   // A 545 A 544: no non-hydrostatic pressure at or below this water depth (nhflow_fsf_f::wetdry)
+    sfr pad4;
     int a[36];                   // the arrays of the launch (element offsets in their block)
 };
 
@@ -282,7 +284,9 @@ NHF_INL sfr nhf_slope_wd(const nhf_par P, const device nhf_u8 *wet, int q, sfr f
 }
 
 //  eta at the faces of a column (2D): one work item per (i,j), i 0..knox-1, j 0..knoy-1
-//  a: eta, depth, ETAs, ETAn, ETAe, ETAw, Ds, Dn, De, Dw, CX, CY, DXP, DYP; b: wet, flagslice1, flagslice2
+//  a: eta, depth, ETAs, ETAn, ETAe, ETAw, Ds, Dn, De, Dw, CX, CY, DXP, DYP; b: wet, flagslice1, flagslice2; a[17] WL,
+//  [18] the still water depth of the x-faces, [19] the depth of the x-faces of the step (out: the depth of the wet side
+//  at a dry column, nhflow_fsf_f::wetdry_fluxes), [20], [21] of the y-faces
 NHF_INL void nhk_etaface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -310,10 +314,42 @@ NHF_INL void nhk_etaface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B
         if(nhf_wetrun(wet,q,sx,-1,3)==0)
         fn = eta[q+sx] - 0.5f*dxp[ip]*nhf_slope_wd(P,wet,q+sx,eta[q],eta[q+sx],eta[q+2*sx],dxp[ip],dxp[ip+1]);
 
+        sfr Ds = nhf_max(fs + 0.5f*(dep[q+sx]+dep[q]), P.a544);
+        sfr Dn = nhf_max(fn + 0.5f*(dep[q+sx]+dep[q]), P.a544);
+        sfr dfx = F[P.a[18]+q];
+
+        // the faces of a dry column (nhflow_fsf_f::wetdry_fluxes): the level and the depth of the wet side
+        const int w0 = wet[q], w1 = wet[q+sx];
+
+        if(w0==1 && w1==0)
+        {
+        fs = fn = eta[q];
+        Ds = Dn = F[P.a[17]+q];
+        dfx = dep[q];
+        }
+
+        else
+        if(w0==0 && w1==1)
+        {
+        fs = fn = eta[q+sx];
+        Ds = Dn = F[P.a[17]+q+sx];
+        dfx = dep[q+sx];
+        }
+
+        else
+        if(w0==0 && w1==0)
+        {
+        fs = eta[q];
+        Ds = F[P.a[17]+q];
+        fn = eta[q+sx];
+        Dn = F[P.a[17]+q+sx];
+        }
+
         F[P.a[2]+q] = fs;
         F[P.a[3]+q] = fn;
-        F[P.a[6]+q] = nhf_max(fs + 0.5f*(dep[q+sx]+dep[q]), P.a544);
-        F[P.a[7]+q] = nhf_max(fn + 0.5f*(dep[q+sx]+dep[q]), P.a544);
+        F[P.a[6]+q] = Ds;
+        F[P.a[7]+q] = Dn;
+        F[P.a[19]+q] = dfx;
     }
 
     if(P.jdir==1 && j<P.knoy-P.vlast && B[P.a[16]+q]>0)
@@ -330,10 +366,41 @@ NHF_INL void nhk_etaface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B
         if(nhf_wetrun(wet,q,1,-1,3)==0)
         fw = eta[q+1] - 0.5f*dyp[jp]*nhf_slope_wd(P,wet,q+1,eta[q],eta[q+1],eta[q+2],dyp[jp],dyp[jp+1]);
 
+        sfr De = nhf_max(fe + 0.5f*(dep[q+1]+dep[q]), P.a544);
+        sfr Dw = nhf_max(fw + 0.5f*(dep[q+1]+dep[q]), P.a544);
+        sfr dfy = F[P.a[20]+q];
+
+        const int w0 = wet[q], w1 = wet[q+1];
+
+        if(w0==1 && w1==0)
+        {
+        fe = fw = eta[q];
+        De = Dw = F[P.a[17]+q];
+        dfy = dep[q];
+        }
+
+        else
+        if(w0==0 && w1==1)
+        {
+        fe = fw = eta[q+1];
+        De = Dw = F[P.a[17]+q+1];
+        dfy = dep[q+1];
+        }
+
+        else
+        if(w0==0 && w1==0)
+        {
+        fe = eta[q];
+        De = F[P.a[17]+q];
+        fw = eta[q+1];
+        Dw = F[P.a[17]+q+1];
+        }
+
         F[P.a[4]+q] = fe;
         F[P.a[5]+q] = fw;
-        F[P.a[8]+q] = nhf_max(fe + 0.5f*(dep[q+1]+dep[q]), P.a544);
-        F[P.a[9]+q] = nhf_max(fw + 0.5f*(dep[q+1]+dep[q]), P.a544);
+        F[P.a[8]+q] = De;
+        F[P.a[9]+q] = Dw;
+        F[P.a[21]+q] = dfy;
     }
 }
 
@@ -393,6 +460,10 @@ NHF_INL void nhk_xface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     nhf_weno_face(c,F+P.a[2]+n,st,P.psi,P.eps,vhs,vhn);
     nhf_weno_face(c,F+P.a[3]+n,st,P.psi,P.eps,whs,whn);
 
+    // a face of a dry column: no velocities (nhflow_fsf_f::wetdry_fluxes)
+    if(B[P.a[16]+q]==0 || B[P.a[16]+q+P.jmax]==0)
+    us = un = uhs = uhn = vhs = vhn = whs = whn = 0.0f;
+
     const sfr Ds = F[P.a[4]+q];
     const sfr Dn = F[P.a[5]+q];
     const sfr es = F[P.a[6]+q];
@@ -439,6 +510,9 @@ NHF_INL void nhk_yface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     nhf_weno_face(c,F+P.a[1]+n,st,P.psi,P.eps,uhe,uhw);
     nhf_weno_face(c,F+P.a[2]+n,st,P.psi,P.eps,vhe,vhw);
     nhf_weno_face(c,F+P.a[3]+n,st,P.psi,P.eps,whe,whw);
+
+    if(B[P.a[16]+q]==0 || B[P.a[16]+q+1]==0)
+    ve = vw = uhe = uhw = vhe = vhw = whe = whw = 0.0f;
 
     const sfr De = F[P.a[4]+q];
     const sfr Dw = F[P.a[5]+q];
@@ -550,7 +624,23 @@ NHF_INL void nhk_level(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
         eo = F[P.a[18]+zi]*eo;
     }
 
-    const sfr wl = eo + F[P.a[6]+q];
+    sfr wl = eo + F[P.a[6]+q];
+
+    // single precision: a dry column (K = 0) at the level of A 544 keeps WL = A 544 (the CPU steps WL, which stays
+    // A 544 in a column that dried, nhflow_fsf_f::wetdry). WL = eta + depth carries the round-off of eta = A 544 - depth,
+    // half a unit of the last place of the depth (5e-7 m at 4 m, 4e-6 m at 60 m), and a column that wets again with WL
+    // above A 544 + 1e-6 got U = UH/WL where the CPU has 0 (velcalc)
+    if(sizeof(sfr)==4 && B[P.a[12]+q]==0)
+    {
+        const sfr dep = F[P.a[6]+q];
+        const sfr cl = P.a544 - dep;
+
+        if(nhf_abs(eo-cl)<=4.0e-7f*(nhf_abs(dep) + 1.0f))
+        {
+        eo = cl;
+        wl = P.a544;
+        }
+    }
 
     F[P.a[4]+q] = eo;
     F[P.a[5]+q] = wl;
@@ -818,7 +908,7 @@ NHF_INL void nhk_sigma(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     }
 
     const sfr wr = F[P.a[6]+q];
-    const sfr wl = nhf_abs(wr)>P.a544 ? wr : 1.0e20f;
+    const sfr wl = nhf_abs(wr)>P.a544 ? wr : P.a544;     // WLVL of nhflow_sigma_update.cpp
     const sfr bx = F[P.a[2]+q];
     const sfr by = F[P.a[3]+q];
     const sfr bxx = F[P.a[4]+q];
@@ -1400,7 +1490,7 @@ NHF_INL void nhk_vel(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
 
     if(wet==1)
     {
-    const sfr w = nhf_abs(wl)>P.a544 ? wl : 1.0e20f;
+    const sfr w = nhf_abs(wl)>P.wdc ? wl : 1.0e20f;       // WLVL of nhflow_momentum_func.cpp: A 544 + 1e-6
 
     F[P.a[3]+n] = uh/w;
     F[P.a[4]+n] = vh/w;
@@ -1413,6 +1503,281 @@ NHF_INL void nhk_vel(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     F[P.a[4]+n] = 0.0f;
     F[P.a[5]+n] = 0.0f;
     }
+}
+
+//  ---------------------------------------------------------------------------------------------- wetting and drying
+//  nhflow_fsf_f::wetdry (A 540 1) after the level of a stage, column kernels (i 0..knox-1, j 0..knoy-1); the flags are
+//  bytes of the slices
+
+//  the flags of the stage output into tmp: a dry column next to a wet one with a higher level and water above A 544
+//  gets wet; a wet column at or below A 544 (+ 1e-6) dries, its level is set to A 544 (eta and WL)
+//  a: eta (out), WL (out), depth; b: wet, tmp
+NHF_INL void nhk_wd1(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
+    const int q = nhf_s(P,i,j);
+
+    device sfr *eta = F + P.a[0];
+    device sfr *wl = F + P.a[1];
+    const device nhf_u8 *wet = B + P.a[3];
+    device nhf_u8 *tmp = B + P.a[4];
+    const int sx = P.jmax;
+
+    int t = wet[q];
+
+    if(wet[q]==0)
+    {
+        if(wet[q+sx]==1 && eta[q]<eta[q+sx] && wl[q+sx]>P.wdc)
+        t = 1;
+
+        if(wet[q-sx]==1 && eta[q]<eta[q-sx] && wl[q-sx]>P.wdc)
+        t = 1;
+
+        if(P.jdir==1 && wet[q+1]==1 && eta[q]<eta[q+1] && wl[q+1]>P.wdc)
+        t = 1;
+
+        if(P.jdir==1 && wet[q-1]==1 && eta[q]<eta[q-1] && wl[q-1]>P.wdc)
+        t = 1;
+    }
+
+    else
+    if(wl[q]<=P.wdc)
+    {
+        t = 0;
+        eta[q] = P.a544 - F[P.a[2]+q];
+        wl[q] = P.a544;
+    }
+
+    tmp[q] = (nhf_u8)t;
+}
+
+//  a byte slice from another: b: to, from
+NHF_INL void nhk_wdcopy(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
+    const int q = nhf_s(P,i,j);
+
+    B[P.a[0]+q] = B[P.a[1]+q];
+}
+
+//  no isolated wet column: a wet column closed in by dry columns or the edge of the grid in x (and in y with more than
+//  one cell in y) dries
+//  b: wet, tmp (out), flagslice4
+NHF_INL void nhk_wd3(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
+    const int q = nhf_s(P,i,j);
+
+    const device nhf_u8 *w = B + P.a[0];
+    const device nhf_u8 *fs = B + P.a[2];
+    const int sx = P.jmax;
+
+    int t = w[q];
+
+    if(w[q]==1)
+    {
+    const bool cx = (w[q-sx]==0 && (w[q+sx]==0 || fs[q+sx]==0)) || (w[q+sx]==0 && fs[q-sx]==0);
+    const bool cy = (w[q-1]==0 && (w[q+1]==0 || fs[q+1]==0)) || (w[q+1]==0 && fs[q-1]==0);
+
+    if(P.jdir==1 ? (cx && cy) : cx)
+    t = 0;
+    }
+
+    B[P.a[1]+q] = (nhf_u8)t;
+}
+
+//  a dry column: its velocities, the momenta of the stage input and omega are 0
+//  a: U, V, W, UH, VH, WH, omegaF; b: wet
+NHF_INL void nhk_wd5(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
+    const int q = nhf_s(P,i,j);
+
+    if(B[P.a[7]+q]!=0)
+    return;
+
+    const int c0 = nhf_c(P,i,j,0);
+    const int f0 = nhf_f(P,i,j,0);
+
+    for(int k=0; k<P.knoz; ++k)
+    for(int m=0; m<6; ++m)
+    F[P.a[m]+c0+k] = 0.0f;
+
+    for(int k=0; k<P.knoz+1; ++k)
+    F[P.a[6]+f0+k] = 0.0f;
+}
+
+//  the faces of a dry column after the level (nhflow_fsf_f::wetdry_fluxes with the flags and the level of the stage
+//  output): the level and depth of the wet side, the momentum fluxes of the x-faces (aij_U, _V, _W of the stage) from
+//  states without velocity and the signal speeds of the stage
+//  a: eta, WL, depth, ETAs, ETAn, Ds, Dn, the depth of the faces of the step, FXU, FXV, FXW, SL, SR; b: wet, flag1
+NHF_INL void nhk_wdfx(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
+    const int q = nhf_s(P,i,j);
+    const int sx = P.jmax;
+
+    const device nhf_u8 *wet = B + P.a[13];
+    const int w0 = wet[q], w1 = wet[q+sx];
+
+    if(w0==1 && w1==1)
+    return;
+
+    const device sfr *eta = F + P.a[0];
+    const device sfr *wl = F + P.a[1];
+    const device sfr *dep = F + P.a[2];
+    sfr es, en;
+
+    if(w0==1 && w1==0)
+    {
+    es = en = eta[q];
+    F[P.a[5]+q] = F[P.a[6]+q] = wl[q];
+    F[P.a[7]+q] = dep[q];
+    }
+
+    else
+    if(w0==0 && w1==1)
+    {
+    es = en = eta[q+sx];
+    F[P.a[5]+q] = F[P.a[6]+q] = wl[q+sx];
+    F[P.a[7]+q] = dep[q+sx];
+    }
+
+    else
+    {
+    es = eta[q];
+    F[P.a[5]+q] = wl[q];
+    en = eta[q+sx];
+    F[P.a[6]+q] = wl[q+sx];
+    }
+
+    F[P.a[3]+q] = es;
+    F[P.a[4]+q] = en;
+
+    const sfr df = F[P.a[7]+q];
+    const sfr zero = 0.0f;
+    const sfr fUs = zero*zero + 0.5f*P.g*es*es + P.g*es*df;
+    const sfr fUn = zero*zero + 0.5f*P.g*en*en + P.g*en*df;
+    const int c0 = nhf_c(P,i,j,0);
+
+    for(int k=0; k<P.knoz; ++k)
+    if(B[P.a[14]+c0+k]>0)
+    {
+    const sfr SL = F[P.a[11]+c0+k];
+    const sfr SR = F[P.a[12]+c0+k];
+    F[P.a[8]+c0+k] = nhf_hll(SL,SR,fUs,fUn,zero);
+    F[P.a[9]+c0+k] = nhf_hll(SL,SR,zero,zero,zero);
+    F[P.a[10]+c0+k] = nhf_hll(SL,SR,zero,zero,zero);
+    }
+}
+
+//  ... of the y-faces: a: eta, WL, depth, ETAe, ETAw, De, Dw, the depth of the faces of the step, FYU, FYV, FYW, SL, SR;
+//  b: wet, flag2
+NHF_INL void nhk_wdfy(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
+    const int q = nhf_s(P,i,j);
+
+    const device nhf_u8 *wet = B + P.a[13];
+    const int w0 = wet[q], w1 = wet[q+1];
+
+    if(w0==1 && w1==1)
+    return;
+
+    const device sfr *eta = F + P.a[0];
+    const device sfr *wl = F + P.a[1];
+    const device sfr *dep = F + P.a[2];
+    sfr ee, ew;
+
+    if(w0==1 && w1==0)
+    {
+    ee = ew = eta[q];
+    F[P.a[5]+q] = F[P.a[6]+q] = wl[q];
+    F[P.a[7]+q] = dep[q];
+    }
+
+    else
+    if(w0==0 && w1==1)
+    {
+    ee = ew = eta[q+1];
+    F[P.a[5]+q] = F[P.a[6]+q] = wl[q+1];
+    F[P.a[7]+q] = dep[q+1];
+    }
+
+    else
+    {
+    ee = eta[q];
+    F[P.a[5]+q] = wl[q];
+    ew = eta[q+1];
+    F[P.a[6]+q] = wl[q+1];
+    }
+
+    F[P.a[3]+q] = ee;
+    F[P.a[4]+q] = ew;
+
+    const sfr df = F[P.a[7]+q];
+    const sfr zero = 0.0f;
+    const sfr fVe = zero*zero + 0.5f*P.g*ee*ee + P.g*ee*df;
+    const sfr fVw = zero*zero + 0.5f*P.g*ew*ew + P.g*ew*df;
+    const int c0 = nhf_c(P,i,j,0);
+
+    for(int k=0; k<P.knoz; ++k)
+    if(B[P.a[14]+c0+k]>0)
+    {
+    const sfr SL = F[P.a[11]+c0+k];
+    const sfr SR = F[P.a[12]+c0+k];
+    F[P.a[8]+c0+k] = nhf_hll(SL,SR,zero,zero,zero);
+    F[P.a[9]+c0+k] = nhf_hll(SL,SR,fVe,fVw,zero);
+    F[P.a[10]+c0+k] = nhf_hll(SL,SR,zero,zero,zero);
+    }
+}
+
+//  the columns with the non-hydrostatic pressure (deep): wet, no dry column within 2 cells in x and y and on the
+//  diagonals, the water deeper than A 545 A 544
+//  a: WL; b: wet, deep (out)
+NHF_INL void nhk_wd6(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
+    const int q = nhf_s(P,i,j);
+
+    const device nhf_u8 *w = B + P.a[1];
+    const int sx = P.jmax;
+
+    int dp = w[q];
+
+    if(w[q+sx]==0 || w[q+2*sx]==0 || w[q-sx]==0 || w[q-2*sx]==0)
+    dp = 0;
+
+    if(P.jdir==1)
+    {
+    if(w[q+1]==0 || w[q+2]==0 || w[q-1]==0 || w[q-2]==0)
+    dp = 0;
+
+    if(w[q+sx+1]==0 || w[q+sx-1]==0 || w[q-sx+1]==0 || w[q-sx-1]==0)
+    dp = 0;
+    }
+
+    if(F[P.a[0]+q]<=P.wdeep)
+    dp = 0;
+
+    B[P.a[2]+q] = (nhf_u8)dp;
+}
+
+//  a ghost cell list of a byte slice (gcsl_start4Vint): b[g] = b[s], s < 0: c0
+//  a: the slice (B), list (g, s pairs in I), constants (F)
+NHF_INL void nhk_ghostb(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int gg = I[P.a[1]+2*e];
+    const int s = I[P.a[1]+2*e+1];
+
+    B[P.a[0]+gg] = s>=0 ? B[P.a[0]+s] : (nhf_u8)(int)F[P.a[2]+2*e];
 }
 
 //  a ghost cell list (the gather list of a ghost cell routine of the CPU): f[g] = c0 + c1 f[s], s < 0: c0
@@ -1528,7 +1893,8 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
 #define NHF_KERNELS(X) \
     X(etaface,2) X(xface,3) X(yface,3) X(fzero,3) X(level,2) X(omega,2) X(fz,3) X(mom,3) X(vel,3) \
     X(ghost,1) X(ghost_a,1) X(ghost_b,1) X(wallp,1) X(reduce,1) X(wtarget,3) X(wrelax,3) \
-    X(efcopy,3) X(sgf,3) X(sgw,3) X(sigma,3) X(prhs,3) X(pmat,3) X(padd,3) X(pvel,3) X(rmgrows,3) X(rmgback,3)
+    X(efcopy,3) X(sgf,3) X(sgw,3) X(sigma,3) X(prhs,3) X(pmat,3) X(padd,3) X(pvel,3) X(rmgrows,3) X(rmgback,3) \
+    X(wd1,2) X(wdcopy,2) X(wd3,2) X(wd5,2) X(wdfx,2) X(wdfy,2) X(wd6,2) X(ghostb,1)
 
 enum nhf_kernel {
 #define NHF_ENUM(name,kind) NHK_##name,
@@ -1543,7 +1909,7 @@ struct nhf_host_par
     int knox=0, knoy=0, knoz=0, ulast=0, vlast=0, wlast=0, jdir=0;
     int i0=0, j0=0, k0=0, ni=0, nj=0, nk=0, n=0, form=0, a532=0, zero=0, pad=0, wsw=0, nlim=2, xsl=0;
     double g=9.81, g981=9.81, dt=0.0, c0=0.0, c1=1.0, cdt=0.0, ydir=1.0, a544=0.001, a531=3.0, psi=1.0e-6, eps=0.0, wdc=0.001;
-    double wph=0.0, wrp=0.0, w1=1000.0, rw1=0.001, alf=1.0;
+    double wph=0.0, wrp=0.0, w1=1000.0, rw1=0.001, alf=1.0, wdeep=0.0;
     int a[36]={0};
 };
 
@@ -1557,17 +1923,19 @@ template<class PAR,class REAL> void nhf_par_from(PAR &Q,const nhf_host_par &H)
     Q.g=REAL(H.g); Q.g981=REAL(H.g981); Q.dt=REAL(H.dt); Q.c0=REAL(H.c0); Q.c1=REAL(H.c1); Q.cdt=REAL(H.cdt);
     Q.ydir=REAL(H.ydir); Q.a544=REAL(H.a544); Q.a531=REAL(H.a531); Q.psi=REAL(H.psi); Q.eps=REAL(H.eps); Q.wdc=REAL(H.wdc);
     Q.wph=REAL(H.wph); Q.wrp=REAL(H.wrp); Q.w1=REAL(H.w1); Q.rw1=REAL(H.rw1); Q.alf=REAL(H.alf);
+    Q.wdeep=REAL(H.wdeep); Q.pad4=REAL(0.0);
     for(int m=0;m<36;++m) Q.a[m]=H.a[m];
 }
 
 //  the work items of a launch
 inline long nhf_items(int kernel,const nhf_host_par &H)
 {
-    if(kernel==NHK_ghost || kernel==NHK_ghost_a || kernel==NHK_ghost_b || kernel==NHK_wallp)
+    if(kernel==NHK_ghost || kernel==NHK_ghost_a || kernel==NHK_ghost_b || kernel==NHK_wallp || kernel==NHK_ghostb)
     return H.n;
     if(kernel==NHK_reduce)
     return long(H.knox)*NHF_RED;
-    if(kernel==NHK_etaface || kernel==NHK_level || kernel==NHK_omega)
+    if(kernel==NHK_etaface || kernel==NHK_level || kernel==NHK_omega || kernel==NHK_wd1 || kernel==NHK_wdcopy
+       || kernel==NHK_wd3 || kernel==NHK_wd5 || kernel==NHK_wdfx || kernel==NHK_wdfy || kernel==NHK_wd6)
     return long(H.ni)*H.nj;
     return long(H.ni)*H.nj*H.nk;
 }
@@ -1604,6 +1972,14 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_pvel: for(long g=g0;g<g1;++g) nhk_pvel(P,int(g),F,B,I); break; \
     case NHK_rmgrows: for(long g=g0;g<g1;++g) nhk_rmgrows(P,int(g),F,B,I); break; \
     case NHK_rmgback: for(long g=g0;g<g1;++g) nhk_rmgback(P,int(g),F,B,I); break; \
+    case NHK_wd1: for(long g=g0;g<g1;++g) nhk_wd1(P,int(g),F,B,I); break; \
+    case NHK_wdcopy: for(long g=g0;g<g1;++g) nhk_wdcopy(P,int(g),F,B,I); break; \
+    case NHK_wd3: for(long g=g0;g<g1;++g) nhk_wd3(P,int(g),F,B,I); break; \
+    case NHK_wd5: for(long g=g0;g<g1;++g) nhk_wd5(P,int(g),F,B,I); break; \
+    case NHK_wdfx: for(long g=g0;g<g1;++g) nhk_wdfx(P,int(g),F,B,I); break; \
+    case NHK_wdfy: for(long g=g0;g<g1;++g) nhk_wdfy(P,int(g),F,B,I); break; \
+    case NHK_wd6: for(long g=g0;g<g1;++g) nhk_wd6(P,int(g),F,B,I); break; \
+    case NHK_ghostb: for(long g=g0;g<g1;++g) nhk_ghostb(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

@@ -214,36 +214,16 @@ void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     const bool finite = dev->reduce(mx,dry,wlmin);
 
-    // a cell that dries first: its level below 0 makes the state of the step not finite (the CPU dries it in the stage)
-    if(!finite && !dry)
+    // a state that is not finite (wetting and drying is on the device: a column that dries is set to A 544)
+    if(!finite)
     {
         if(p->mpirank==0)
         cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): "<<dev->failure()<<" (step "<<p->count<<") !!!"<<endl;
         dev->pull(p,d,true);
         pgc->final(true);
     }
-
-    if(dry)
-    {
-        if(p->mpirank==0)
-        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): a cell dries in step "<<p->count<<" (water depth "<<wlmin
-            <<" m, A 544 "<<p->A544<<" m); wetting and drying is a later stage of the device !!!"<<endl;
-        dev->pull(p,d,true);
-
-        // where: the columns whose level of a stage fell below A 544 (the level at the end of the step beside it)
-        const std::vector<long> dq = dev->dry_slices();
-        int nd = 0, i, j;
-        const int marge = p->margin;
-
-        SLICELOOP4
-        if(std::find(dq.begin(),dq.end(),long(IJ))!=dq.end() && ++nd<=10)
-        cout<<"    rank "<<p->mpirank<<": i "<<i<<" j "<<j<<", x "<<p->XP[IP]<<" m, y "<<p->YP[JP]<<" m, depth "<<d->depth(i,j)
-            <<" m, the level at the end of the step "<<d->WL(i,j)<<" m, eta "<<d->eta(i,j)<<" m"<<endl;
-
-        if(nd>0)
-        cout<<"    rank "<<p->mpirank<<": "<<nd<<" column(s); umax "<<mx[0]<<" vmax "<<mx[1]<<" wmax "<<mx[2]<<" m/s"<<endl;
-        pgc->final(true);
-    }
+    (void)dry;
+    (void)wlmin;
 
     twait += pgc->timer()-t0;
 

@@ -82,6 +82,7 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_E0, NA_E1, NA_E2,            // eta of the three states
                 NA_WL, NA_DET, NA_DEP,          // water depth of the current state, deta/dt of the stage, still water depth
                 NA_DFX, NA_DFY,                 // still water depth of the faces (reconstruct_2D_WL)
+                NA_DFXD, NA_DFYD,               // ... in the step: the depth of the wet side at a dry column (wetdry_fluxes)
                 NA_ETS, NA_ETN, NA_ETE, NA_ETW, NA_DS, NA_DN, NA_DE, NA_DW,
                 NA_CX, NA_CY,                   // WENO coefficients of the faces, 36 numbers per index
                 NA_DXN, NA_DXP, NA_DYN, NA_DYP, NA_DZN, NA_DZP,
@@ -105,7 +106,9 @@ enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
                NB_IO,                           // the projection: IO of the cells (0 wall, 1 inflow, 2 outflow edge)
                NB_SXOK,                         // ... the nodes where sigxx is formed (SOLID above and below, F)
                NB_RMG,                          // ... level 0 of the REEFMG device hierarchy of the solve (A 500 1/2)
-               NB_WET, NB_DEEP, NB_FS1, NB_FS2, NB_FS4, NB_DRY,
+               NB_WET, NB_DEEP, NB_FS1, NB_FS2, NB_FS4,
+               NB_WTMP,                         // the new flags of nhflow_fsf_f::wetdry
+               NB_DRY,
                NB_ZFL,                          // the flags of the zone columns (nhflow_device_waves::flag)
                NB_N};
 
@@ -122,6 +125,7 @@ enum nhf_ghost {NG_U=0, NG_V, NG_W, NG_UH, NG_VH, NG_WH,
                 NG_FZU, NG_FZV, NG_FZW,
                 NG_ETA, NG_DET, NG_OMF,
                 NG_P,                           // the pressure and its correction (start7P 540)
+                NG_WET,                         // the wet and deep flags (gcsl_start4Vint 50, a byte slice)
                 NG_N};
 
 class nhflow_device_backend
@@ -188,9 +192,6 @@ public:
     //  A 544 in the step.  False if the device failed or the state is not finite
     bool reduce(double *mx,bool &dry,double &wlmin);
 
-    //  the slices (index of fdm_nhf's slice fields) whose level of a stage fell below A 544 in the step
-    std::vector<long> dry_slices() const;
-
     //  the state of the device to fdm_nhf: all: eta, WL, detadt, UH, VH, WH, U, V, W, omegaF; otherwise the slices
     //  (eta, WL, detadt) only
     void pull(lexer*,fdm_nhf*,bool all);
@@ -217,6 +218,11 @@ private:
     void stage(lexer*,int s);
     void wave_targets(lexer*);
     void ghost(int g,int a,bool rest=false);
+    //  a byte slice (NB_WET, NB_DEEP) with the list NG_WET
+    void ghostb(int b);
+    //  nhflow_fsf_f::wetdry after the level of a stage (A 540 1): Eo the level of the output, UHi .. the momenta of the
+    //  input
+    void wetdry(int Eo, int UHi, int VHi, int WHi);
     void wallp(int f,int e,int dd,int first,int n);
     void run(int kernel,nhf_host_par &H);
     void cells(nhf_host_par &H,int i0,int i1,int j0,int j1,int k0,int k1);

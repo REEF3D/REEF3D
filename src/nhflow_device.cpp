@@ -194,10 +194,10 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow)
     no(d->zeta!=nullptr || d->hull!=nullptr,"a hull on the water (X 13 2)");
     no(d->wave!=nullptr || d->met!=nullptr || d->slide!=nullptr || d->thinbody!=nullptr,"coupled models of the water column");
 
-    // all cells wet, no solids inside the grid: wetting and drying and the solid columns are a later stage
+    // no solids inside the grid: the solid columns are a later stage (wetting and drying: A 540 1, nhflow_device::wetdry)
     {
     int i,j,k;
-    int dry=0, solid=0;
+    int solid=0;
 
     for(i=0; i<p->knox; ++i)
     for(j=0; j<p->knoy; ++j)
@@ -205,16 +205,11 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow)
         if(p->flagslice4[IJ]<=0)
         ++solid;
 
-        else
-        if(p->wet[IJ]==0)
-        ++dry;
-
         for(k=0; k<p->knoz; ++k)
         if(p->flag4[IJK]<=0 || p->DF[IJK]!=1)
         ++solid;
     }
 
-    no(dry>0,"dry cells (wetting and drying is a later stage of the device)");
     no(solid>0,"solids or direct forcing inside the grid");
     }
 
@@ -253,7 +248,8 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     }
 
     bits = be->bits();
-    keep_speeds = getenv("REEF3D_NHFLOW_DEVICE_CHECK")!=nullptr;
+    // the signal speeds of the faces: wetdry() forms the momentum fluxes of the faces of a dry column again with them
+    keep_speeds = true;
     rk = p->A510==3 ? 3 : 2;
 
     N = long(p->imax)*long(p->jmax)*long(p->kmax);
@@ -582,6 +578,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     H.psi = 1.0e-6;
     H.eps = 0.0;
     H.wdc = p->A544 + 1.0e-6;
+    H.wdeep = p->A545*p->A544;
 
     // the static fields
     int i,j,k,n;
@@ -657,6 +654,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     if(bits==64) put<double>(NA_DFX,v.data(),NS); else put<float>(NA_DFX,v.data(),NS);
     v.assign(d->dfy.V,d->dfy.V+NS);
     if(bits==64) put<double>(NA_DFY,v.data(),NS); else put<float>(NA_DFY,v.data(),NS);
+    if(bits==64) put<double>(NA_DFYD,v.data(),NS); else put<float>(NA_DFYD,v.data(),NS);
+    v.assign(d->dfx.V,d->dfx.V+NS);
+    if(bits==64) put<double>(NA_DFXD,v.data(),NS); else put<float>(NA_DFXD,v.data(),NS);
 
     auto put1 = [&](int a, double *x, long nx)
     {
@@ -846,7 +846,64 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
                                       "FEy (start2V 14)","Fy (start2V 10)","Fy (start2V 11)","Fy (start2V 12)",
                                       "Fz (start3V 10)","Fz (start3V 11)","Fz (start3V 12)",
                                       "eta (gcsl_start4)","detadt (gcsl_start4 1)","omegaF (start7S 17)",
-                                      "P (start7P 540)"};
+                                      "P (start7P 540)","wet (gcsl_start4Vint 50)"};
+
+    // the flags (an int slice, ghostcell::gcsl_start4Vint 50): copies only
+    if(g==NG_WET)
+    {
+        const long n = NS;
+        std::vector<int> z(n,0), a(n), b(n);
+        for(long q=0; q<n; ++q)
+        {
+        a[q] = int(q+1);
+        b[q] = 2*int(q+1)+1;
+        }
+
+        pgc->gcsl_start4Vint(p,z.data(),50);
+        pgc->gcsl_start4Vint(p,a.data(),50);
+        pgc->gcsl_start4Vint(p,b.data(),50);
+
+        std::vector<int> L;
+        std::vector<double> C;
+        long bad = 0;
+
+        for(long q=0; q<n; ++q)
+        {
+            if(z[q]==0 && a[q]==int(q+1) && b[q]==2*int(q+1)+1)
+            continue;
+
+            if(z[q]!=0 || a[q]<1 || a[q]>n || b[q]!=2*a[q]+1)
+            {
+            ++bad;
+            continue;
+            }
+
+            const long sq = a[q]-1;
+            L.push_back(int(q));
+            L.push_back(int(sq));
+            C.push_back(0.0);
+            C.push_back(1.0);
+        }
+
+        // one pass: no source is a target
+        std::vector<char> tgt(n,0);
+        for(size_t e=0; e<L.size()/2; ++e)
+        tgt[L[2*e]] = 1;
+        for(size_t e=0; e<L.size()/2; ++e)
+        if(tgt[L[2*e+1]])
+        ++bad;
+
+        if(bad>0)
+        {
+        err = std::string("the ghost cells of ")+names[g]+" are not copies of other cells in one pass ("+std::to_string(bad)+" cells)";
+        return false;
+        }
+
+        gn[g] = gnt[g] = long(L.size()/2);
+        probe_l[g] = L;
+        probe_c[g] = C;
+        return true;
+    }
 
     // gcval of eta (nhflow_fsf_f): 50 + F 50
     const int gcval_eta = 50 + p->F50;
@@ -1137,7 +1194,11 @@ void nhflow_device::push(lexer *p, fdm_nhf *d)
     put_all<float>(p,d);
 
     for(long q=0; q<NS; ++q)
+    {
     B[offB[NB_DRY]+q] = 0;
+    B[offB[NB_WET]+q]  = p->wet[q]!=0 ? 1 : 0;
+    B[offB[NB_DEEP]+q] = p->deep[q]!=0 ? 1 : 0;
+    }
 }
 
 template<class R> void nhflow_device::get_all(lexer *p, fdm_nhf *d, bool all)
@@ -1145,6 +1206,13 @@ template<class R> void nhflow_device::get_all(lexer *p, fdm_nhf *d, bool all)
     get<R>(NA_E0,d->eta.V,NS);
     get<R>(NA_WL,d->WL.V,NS);
     get<R>(NA_DET,d->detadt.V,NS);
+
+    // the wet and deep flags of the device (wetdry)
+    for(long q=0; q<NS; ++q)
+    {
+    p->wet[q]  = B[offB[NB_WET]+q];
+    p->deep[q] = B[offB[NB_DEEP]+q];
+    }
 
     if(!all)
     return;
@@ -1247,6 +1315,77 @@ void nhflow_device::ghost(int g, int a, bool rest)
     run(NHK_ghost,H);
 }
 
+// a byte slice (the wet and deep flags) with the list of gcsl_start4Vint 50
+void nhflow_device::ghostb(int b)
+{
+    if(gn[NG_WET]==0)
+    return;
+
+    nhf_host_par H = *H0;
+    H.n = int(gn[NG_WET]);
+    H.a[0] = int(offB[b]);
+    H.a[1] = int(offI[NI_GL] + gl[NG_WET]);
+    H.a[2] = int(offF[NA_GC] + gc[NG_WET]);
+    run(NHK_ghostb,H);
+}
+
+// nhflow_fsf_f::wetdry (A 540 1) after the level of the stage: the new flags, the level of the columns that dry, the
+// eta ghost cells, the isolated columns, the velocities, momenta of the input and omega of the dry columns, the faces
+// of the dry columns with their momentum fluxes (wetdry_fluxes with the new flags), the deep flags
+void nhflow_device::wetdry(int Eo, int UHi, int VHi, int WHi)
+{
+    nhf_host_par K = *H0;
+    columns(K);
+    int *a = K.a;
+
+    a[0]=offF[Eo]; a[1]=offF[NA_WL]; a[2]=offF[NA_DEP]; a[3]=offB[NB_WET]; a[4]=offB[NB_WTMP];
+    run(NHK_wd1,K);
+
+    a[0]=offB[NB_WET]; a[1]=offB[NB_WTMP];
+    run(NHK_wdcopy,K);
+
+    ghost(NG_ETA,Eo);
+    ghostb(NB_WET);
+
+    a[0]=offB[NB_WET]; a[1]=offB[NB_WTMP]; a[2]=offB[NB_FS4];
+    run(NHK_wd3,K);
+
+    a[0]=offB[NB_WET]; a[1]=offB[NB_WTMP];
+    run(NHK_wdcopy,K);
+
+    ghostb(NB_WET);
+
+    a[0]=offF[NA_U]; a[1]=offF[NA_V]; a[2]=offF[NA_W]; a[3]=offF[UHi]; a[4]=offF[VHi]; a[5]=offF[WHi];
+    a[6]=offF[NA_OMF]; a[7]=offB[NB_WET];
+    run(NHK_wd5,K);
+
+    {
+    nhf_host_par X = *H0;
+    cells(X,0,X.knox-X.ulast,0,X.knoy,0,1);
+    int *b = X.a;
+    b[0]=offF[Eo]; b[1]=offF[NA_WL]; b[2]=offF[NA_DEP]; b[3]=offF[NA_ETS]; b[4]=offF[NA_ETN]; b[5]=offF[NA_DS];
+    b[6]=offF[NA_DN]; b[7]=offF[NA_DFXD]; b[8]=offF[NA_FXU]; b[9]=offF[NA_FXV]; b[10]=offF[NA_FXW];
+    b[11]=offF[NA_SXL]; b[12]=offF[NA_SXR]; b[13]=offB[NB_WET]; b[14]=offB[NB_F1];
+    run(NHK_wdfx,X);
+    }
+
+    if(H0->jdir==1)
+    {
+    nhf_host_par Y = *H0;
+    cells(Y,0,Y.knox,0,Y.knoy-Y.vlast,0,1);
+    int *b = Y.a;
+    b[0]=offF[Eo]; b[1]=offF[NA_WL]; b[2]=offF[NA_DEP]; b[3]=offF[NA_ETE]; b[4]=offF[NA_ETW]; b[5]=offF[NA_DE];
+    b[6]=offF[NA_DW]; b[7]=offF[NA_DFYD]; b[8]=offF[NA_FYU]; b[9]=offF[NA_FYV]; b[10]=offF[NA_FYW];
+    b[11]=offF[NA_SYL]; b[12]=offF[NA_SYR]; b[13]=offB[NB_WET]; b[14]=offB[NB_F2];
+    run(NHK_wdfy,Y);
+    }
+
+    a[0]=offF[NA_WL]; a[1]=offB[NB_WET]; a[2]=offB[NB_DEEP];
+    run(NHK_wd6,K);
+
+    ghostb(NB_DEEP);
+}
+
 // the pressure of the walls in the ghost faces of a flux array f (gwx, gwy): e eta, dd the depth of the faces
 void nhflow_device::wallp(int f, int e, int dd, int first, int n)
 {
@@ -1305,6 +1444,7 @@ void nhflow_device::stage(lexer *p, int s)
     H.w1 = p->W1;
     H.rw1 = 1.0/p->W1;
 
+
     // the projection: the sigma metrics of the level of the stage input (phase_F, nhflow_sigma::sigma_update)
     if(nh)
     sigma(p,Ei);
@@ -1317,6 +1457,7 @@ void nhflow_device::stage(lexer *p, int s)
     a[0]=offF[Ei]; a[1]=offF[NA_DEP]; a[2]=offF[NA_ETS]; a[3]=offF[NA_ETN]; a[4]=offF[NA_ETE]; a[5]=offF[NA_ETW];
     a[6]=offF[NA_DS]; a[7]=offF[NA_DN]; a[8]=offF[NA_DE]; a[9]=offF[NA_DW]; a[10]=offF[NA_CX]; a[11]=offF[NA_CY];
     a[12]=offF[NA_DXP]; a[13]=offF[NA_DYP]; a[14]=offB[NB_WET]; a[15]=offB[NB_FS1]; a[16]=offB[NB_FS2];
+    a[17]=offF[NA_WL]; a[18]=offF[NA_DFX]; a[19]=offF[NA_DFXD]; a[20]=offF[NA_DFY]; a[21]=offF[NA_DFYD];
     run(NHK_etaface,K);
     }
 
@@ -1326,7 +1467,7 @@ void nhflow_device::stage(lexer *p, int s)
     cells(K,0,H.knox-H.ulast,0,H.knoy,0,H.knoz);
     int *a = K.a;
     a[0]=offF[NA_U]; a[1]=offF[UHi]; a[2]=offF[VHi]; a[3]=offF[WHi]; a[4]=offF[NA_DS]; a[5]=offF[NA_DN];
-    a[6]=offF[NA_ETS]; a[7]=offF[NA_ETN]; a[8]=offF[NA_DFX]; a[9]=offF[NA_CX];
+    a[6]=offF[NA_ETS]; a[7]=offF[NA_ETN]; a[8]=offF[NA_DFXD]; a[9]=offF[NA_CX];
     a[10]=offF[NA_FXE]; a[11]=offF[NA_FXU]; a[12]=offF[NA_FXV]; a[13]=offF[NA_FXW];
     a[14]= keep_speeds ? int(offF[NA_SXL]) : -1; a[18]=offF[NA_SXR];
     a[15]=offB[NB_F1]; a[16]=offB[NB_WET]; a[17]=offB[NB_DF];
@@ -1339,7 +1480,7 @@ void nhflow_device::stage(lexer *p, int s)
     cells(K,0,H.knox,0,H.knoy-H.vlast,0,H.knoz);
     int *a = K.a;
     a[0]=offF[NA_V]; a[1]=offF[UHi]; a[2]=offF[VHi]; a[3]=offF[WHi]; a[4]=offF[NA_DE]; a[5]=offF[NA_DW];
-    a[6]=offF[NA_ETE]; a[7]=offF[NA_ETW]; a[8]=offF[NA_DFY]; a[9]=offF[NA_CY];
+    a[6]=offF[NA_ETE]; a[7]=offF[NA_ETW]; a[8]=offF[NA_DFYD]; a[9]=offF[NA_CY];
     a[10]=offF[NA_FYE]; a[11]=offF[NA_FYU]; a[12]=offF[NA_FYV]; a[13]=offF[NA_FYW];
     a[14]= keep_speeds ? int(offF[NA_SYL]) : -1; a[18]=offF[NA_SYR];
     a[15]=offB[NB_F2]; a[16]=offB[NB_WET]; a[17]=offB[NB_DF];
@@ -1355,11 +1496,7 @@ void nhflow_device::stage(lexer *p, int s)
     }
 
     ghost(NG_FXE,NA_FXE);
-    ghost(NG_FXV,NA_FXV);
-    ghost(NG_FXW,NA_FXW);
     ghost(NG_FYE,NA_FYE);
-    ghost(NG_FYU,NA_FYU);
-    ghost(NG_FYW,NA_FYW);
 
     // the level of the stage
     {
@@ -1378,12 +1515,19 @@ void nhflow_device::stage(lexer *p, int s)
     ghost(NG_ETA,Eo);
     ghost(NG_DET,NA_DET);
 
-    // the ghost faces of the fluxes of U and V: at the walls the pressure of the level of the stage output, which the
-    // CPU step has in eta when it builds them (phase_M)
+    // wetting and drying (nhflow_fsf_f::wetdry at the end of rk2_step, rk3_step): the flags of the stage output
+    wetdry(Eo,UHi,VHi,WHi);
+
+    // the ghost faces of the momentum fluxes (aij_U, _V, _W of phase_M), of U and V at the walls with the pressure of
+    // the level of the stage output, which the CPU step has in eta when it builds them
+    ghost(NG_FXV,NA_FXV);
+    ghost(NG_FXW,NA_FXW);
+    ghost(NG_FYU,NA_FYU);
+    ghost(NG_FYW,NA_FYW);
     ghost(NG_FXU,NA_FXU);
     ghost(NG_FYV,NA_FYV);
-    wallp(NA_FXU,Eo,NA_DFX,0,int(gwx.size()/3));
-    wallp(NA_FYV,Eo,NA_DFY,int(gwx.size()),int(gwy.size()/3));
+    wallp(NA_FXU,Eo,NA_DFXD,0,int(gwx.size()/3));
+    wallp(NA_FYV,Eo,NA_DFYD,int(gwx.size()),int(gwy.size()/3));
 
     // omega
     {
@@ -1420,7 +1564,7 @@ void nhflow_device::stage(lexer *p, int s)
     cells(K,0,H.knox,0,H.knoy,0,H.knoz);
     int *a = K.a;
     a[0]=offF[NA_UH0]; a[1]=offF[NA_VH0]; a[2]=offF[NA_WH0]; a[3]=offF[UHi]; a[4]=offF[VHi]; a[5]=offF[WHi];
-    a[6]=offF[UHo]; a[7]=offF[VHo]; a[8]=offF[WHo]; a[9]=offF[Eo]; a[10]=offF[NA_DFX]; a[11]=offF[NA_DFY];
+    a[6]=offF[UHo]; a[7]=offF[VHo]; a[8]=offF[WHo]; a[9]=offF[Eo]; a[10]=offF[NA_DFXD]; a[11]=offF[NA_DFYD];
     a[12]=offF[NA_FXU]; a[13]=offF[NA_FXV]; a[14]=offF[NA_FXW]; a[15]=offF[NA_FYU]; a[16]=offF[NA_FYV]; a[17]=offF[NA_FYW];
     a[18]=offF[NA_FZU]; a[19]=offF[NA_FZV]; a[20]=offF[NA_FZW]; a[21]=offF[NA_DXN]; a[22]=offF[NA_DYN]; a[23]=offF[NA_DZN];
     a[24]=offB[NB_F4]; a[25]=offB[NB_WET];
@@ -1734,17 +1878,6 @@ void nhflow_device::step(lexer *p)
     be->flush();
 }
 
-std::vector<long> nhflow_device::dry_slices() const
-{
-    std::vector<long> v;
-
-    for(long q=0; q<NS; ++q)
-    if(B[offB[NB_DRY]+q]!=0)
-    v.push_back(q);
-
-    return v;
-}
-
 bool nhflow_device::reduce(double *mx, bool &dry, double &wlmin)
 {
     const auto t0 = std::chrono::steady_clock::now();
@@ -1839,10 +1972,21 @@ void nhflow_device::check(lexer *p, fdm_nhf *d, double *UH1, double *VH1, double
     auto cmp2 = [&](const char *name, const std::vector<double> &v, const double *c)
     {
         double m=0.0;
+        int mi=0,mj=0;
 
         for(i=0; i<p->knox; ++i)
         for(j=0; j<p->knoy; ++j)
-        m = MAX(m,fabs(v[IJ]-c[IJ]));
+        if(fabs(v[IJ]-c[IJ])>m)
+        {
+        m = fabs(v[IJ]-c[IJ]);
+        mi=i; mj=j;
+        }
+
+        if(getenv("REEF3D_NHFLOW_DEVICE_CHECK_WHERE")!=nullptr && m>0.0)
+        {
+        i=mi; j=mj;
+        cout<<"   "<<name<<" at "<<i<<" "<<j<<": device "<<v[IJ]<<" CPU "<<c[IJ]<<", wet "<<p->wet[IJ]<<endl;
+        }
 
         res.push_back(std::make_pair(std::string(name),m));
     };
@@ -1877,6 +2021,19 @@ void nhflow_device::check(lexer *p, fdm_nhf *d, double *UH1, double *VH1, double
 
     cmp2("eta",field(NA_E0,NS),d->eta.V);
     cmp2("WL",field(NA_WL,NS),d->WL.V);
+
+    // the wet and deep flags: the columns where they differ
+    {
+    int nw=0, nd=0;
+    for(i=0; i<p->knox; ++i)
+    for(j=0; j<p->knoy; ++j)
+    {
+    if(int(B[offB[NB_WET]+IJ])!=(p->wet[IJ]!=0 ? 1 : 0)) ++nw;
+    if(int(B[offB[NB_DEEP]+IJ])!=(p->deep[IJ]!=0 ? 1 : 0)) ++nd;
+    }
+    res.push_back(std::make_pair(std::string("wet flags differ"),double(nw)));
+    res.push_back(std::make_pair(std::string("deep flags differ"),double(nd)));
+    }
     cmp2("detadt",field(NA_DET,NS),d->detadt.V);
     cmp2("ETAs (last stage)",field(NA_ETS,NS),d->ETAs.V);
     cmp2("Ds (last stage)",field(NA_DS,NS),d->Ds.V);
