@@ -234,11 +234,14 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "a fixed time step (N 48 0)";
     if(p->G1>0 || p->geo_mb>0)
     return "mesh refinement and multi-block grids (G 1, G 50 1)";
-    //  curvilinear grids (G 50, sflow_curv): the explicit hydrostatic step
+    //  curvilinear grids (G 50, sflow_curv): the explicit hydrostatic step, the semi-implicit step (A 210 11/12/13) with
+    //  closed edges
     if(p->geo_curv==1)
     {
-        if(sim)
-        return "curvilinear grids (G 50) with the semi-implicit step (A 210 "+std::to_string(10+p->A210)+")";
+        if(sim && (p->B60>0 || p->B98>0))
+        return "curvilinear grids (G 50) with the semi-implicit step and open edges (B 60, B 98)";
+        if(sim && p->A221==2)
+        return "curvilinear grids (G 50) with the semi-implicit step and A 221 2";
         if(p->A220!=0)
         return "curvilinear grids (G 50) with the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+")";
         if(p->A212!=0)
@@ -732,6 +735,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
             if(a==SFA_EDY) n=10L*nx*w;
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a>=SFA_WET0 && a<SFA_N) n=N;
+            if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SIA_SEX) n=28L*ny*w;
             if(a==SIA_SEY) n=28L*nx*w;
             if(a==SIA_RED) n=8L*nx*nb*w;

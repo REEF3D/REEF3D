@@ -116,6 +116,8 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_DDG, SIA_DRH,                // ... its diagonal and right-hand side
                    SIA_DF0, SIA_DF1,                // ... the velocity of its Jacobi sweeps
                    SIA_UHD, SIA_VHD,                // ... the stage momenta after the diffusion (sflow_idiff: UHDIFF, VHDIFF)
+                   SIA_CG,                          // curvilinear grid: per cell the normal distances of its i- and j-face
+                                                    // (fdn) and the Jacobian of sflow_curv::grad5 (xe ye xn yn det), 7 each
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
