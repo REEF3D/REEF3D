@@ -288,25 +288,6 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
         return "in- and outflow (B 60) over part of a side";
         if((k[1]!=0 && p->open_xm==1) || (k[4]!=0 && p->open_xp==1) || (k[3]!=0 && p->open_ym==1) || (k[2]!=0 && p->open_yp==1))
         return "in- and outflow (B 60) on an open edge (B 520)";
-
-        //  the semi-implicit step: a cell of the outflow side whose bed lies within A 232 of the level of F 50 2/3 wets
-        //  and dries other than on the CPU (sflow_2d_bank_idiff with A 210 12: the cell at the bank, from step 22)
-        if(sim && (p->F50==2 || p->F50==3))
-        {
-            double lo = p->F60, hi = p->F60;
-            if(p->F62>-1.0e20)
-            {
-                lo = p->F64>0 ? std::min(p->F60,p->F62) : p->F62;
-                hi = p->F64>0 ? std::max(p->F60,p->F62) : p->F62;
-            }
-
-            for(int n=0;n<p->gcslout_count;++n)
-            {
-                const int i=p->gcslout[n][0], j=p->gcslout[n][1];
-                if(b->bed(i,j)>lo - p->A232 && b->bed(i,j)<hi + p->A232)
-                return "in- and outflow (B 60) with the semi-implicit step and a cell of the outflow side with its bed within A 232 of the outflow level (F 62)";
-            }
-        }
     }
 
     //  waves and tides (B 90): the open edges are in

@@ -2003,9 +2003,12 @@ SFL_INL void sis_flux_rk(const sfl_par P, int q, int st, int n, const device sfr
     fv[q] = t>=0.0f ? t*vl : t*vr;
 }
 
-//  the face of an open edge: q^n with the velocity of the ghost cell (inflow) or of the cell
+//  the face of an open edge: q^n with the velocity of the ghost cell (inflow) or of the cell. The outflow side of B 60
+//  (kind 3): the ghost cell of the stage (sfl_edge_x/y: zero gradient, the inflow clipped; vel_bc in stage_vel), the
+//  other edges the ghost velocity the host set for the step
 SFL_INL void sis_flux_e(int q, int qc, sfr s, const device sfr *ed, int ne, int side, int o,
-                        const device sfr *U, const device sfr *V, const device sfr *qfn, device sfr *fu, device sfr *fv)
+                        const device sfr *U, const device sfr *V, const device sfr *qfn, device sfr *fu, device sfr *fv,
+                        int kind, int qg)
 {
     sfr a = 0.0f, b = 0.0f;
 
@@ -2013,9 +2016,11 @@ SFL_INL void sis_flux_e(int q, int qc, sfr s, const device sfr *ed, int ne, int 
     {
         const sfr qn = qfn[q];
         const int in = s*qn>0.0f ? 1 : 0;
+        const sfr ug = kind==3 ? U[qg] : sis_ed(ed,ne,side,10,o);
+        const sfr vg = kind==3 ? V[qg] : sis_ed(ed,ne,side,11,o);
 
-        a = qn*(in==1 ? sis_ed(ed,ne,side,10,o) : U[qc]);
-        b = qn*(in==1 ? sis_ed(ed,ne,side,11,o) : V[qc]);
+        a = qn*(in==1 ? ug : U[qc]);
+        b = qn*(in==1 ? vg : V[qc]);
     }
 
     fu[q] = a;
@@ -2036,7 +2041,7 @@ SFL_INL void sis_xflux_rk(const sfl_par P, int j, int gi,
     if(i>=0 && i<P.nx-1)
     sis_flux_rk(P,q,P.nj,i,cx,P.nx+6,dpx[i+3],eta,el,U,V,uhs,uh0,fwc,alx,hx,qxo,fxu,fxv,vhs,vh0,met,cg,0);
     else
-    sis_flux_e(q,i<0 ? q+P.nj : q,i<0 ? 1.0f : -1.0f,edx,P.ny,i<0 ? 0 : 1,j,U,V,qxn,fxu,fxv);
+    sis_flux_e(q,i<0 ? q+P.nj : q,i<0 ? 1.0f : -1.0f,edx,P.ny,i<0 ? 0 : 1,j,U,V,qxn,fxu,fxv,i<0 ? P.oxm : P.oxp,i<0 ? q : q+P.nj);
 }
 
 SFL_INL void sis_yflux_rk(const sfl_par P, int gj, int i,
@@ -2053,7 +2058,7 @@ SFL_INL void sis_yflux_rk(const sfl_par P, int gj, int i,
     if(j>=0 && j<P.ny-1)
     sis_flux_rk(P,q,1,j,cy,P.nj,dpy[j+3],eta,el,U,V,vhs,vh0,fwc,aly,hy,qyo,fyu,fyv,uhs,uh0,met,cg,3);
     else
-    sis_flux_e(q,j<0 ? q+1 : q,j<0 ? 1.0f : -1.0f,edy,P.nx,j<0 ? 0 : 1,i,U,V,qyn,fyu,fyv);
+    sis_flux_e(q,j<0 ? q+1 : q,j<0 ? 1.0f : -1.0f,edy,P.nx,j<0 ? 0 : 1,i,U,V,qyn,fyu,fyv,j<0 ? P.oym : P.oyp,j<0 ? q : q+1);
 }
 
 //  predictor of the explicit terms; fsx, fsy: the sources (Coriolis force)
