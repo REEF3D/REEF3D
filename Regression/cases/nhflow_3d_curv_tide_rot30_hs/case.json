@@ -1,0 +1,17 @@
+{
+ "base": "nhflow_3d_curv_tide_rot30",
+ "ctrl_add": [
+  "A 520 0"
+ ],
+ "description": "nhflow_3d_curv_tide_rot30 hydrostatic (A 520 0): the tide through the Riemann and Flather edges of the grid turned by 30 degrees; the CPU run of the device cases `_a500_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "curvilinear",
+  "tide"
+ ],
+ "covers": [
+  "NHFLOW curvilinear grid (G 50), hydrostatic"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_curv_dambreak_rot90_hs",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "same_as": "nhflow_3d_curv_dambreak_rot90_hs",
+ "same_as_rtol": 0.0002,
+ "description": "nhflow_3d_curv_dambreak_rot90_hs on the reference device in single precision (A 500 2): the explicit hydrostatic step on the curvilinear grid (G 50, nhflow_curv.h: the fluxes through the face normals, the divergence with the face lengths, the bed slope, the limited gradients of the sigma metrics, the widths of the time step); wetting and drying on the curvilinear grid (the pressure of the dry faces along their normals).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "curvilinear",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the curvilinear grid, single precision"
+ ],
+ "architect": "Hans Bihs"
+}

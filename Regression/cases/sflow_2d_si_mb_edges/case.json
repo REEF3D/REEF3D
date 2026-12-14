@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_mb_edges",
+ "ctrl_add": [
+  "A 210 11",
+  "A 227 0.55"
+ ],
+ "description": "sflow_2d_mb_edges semi-implicit (A 210 11): the Riemann edge with the 5 mm tide on block 1 and the Flather edge on block 2 (B 522) as boundary faces of the eta system. Before the fix of sflow_amr (lexer::amr_block of the blocks) the edges were walls and the channel stayed at rest.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "tide",
+  "quick"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_method / bc_setup on the blocks 1.. (B 522)"
+ ],
+ "architect": "Hans Bihs"
+}
