@@ -421,8 +421,10 @@ On 100 / 160 / 220 stations C33 with the term is 8439 / 8450 / 8467 N/m and C55 
 hydrostatics in it; the term grows slowly with the mesh, the gradient of |W|^2 near the stagnation points), heave
 and pitch at lambda/L 1.0 and 1.5 within 2.5 % and 4 %.
 The fades also leave a damping in the limit of high frequency that Timman and Newman's symmetry forbids (B_inf33 -12,
-B_inf55 -13 against -0.3 and -0.7 without them, -24 and -23 with the uniform stream). Not yet measured on KCS, where the
-fades were brought in for the pitch; off by default until then. No cost (one pass over the hull panels).
+B_inf55 -13 against -0.3 and -0.7 without them, -24 and -23 with the uniform stream). KCS (Fn 0.26, 220 stations, fnpf-coral
+validation/13_kcs/task10_steady): with the fades the term takes the heave at lambda/L 1.5 from +49 to +31 % (IIHR) and
+from +11 to -2 % (Simonsen) with the pitch within 11 %, but the near-field added resistance falls to 14 - 24 % below
+Simonsen's; without the fades the pitch stays 9 - 28 % high there (the stern counter). Off by default. No cost (one pass over the hull panels).
 
 **The motions' equation in a file (`equations <file>`; 2026-12-14).** Per frequency one line with Fr, lambda/L, w0,
 we, the complex wave forces X1..X6 and motions xi1..xi6 (re, im; per unit wave amplitude, exp(-i we t), phase against
