@@ -201,6 +201,9 @@ namespace coral
         double w0 = 0.0, we = 0.0, k0 = 0.0;
         MatX A, B;                         // 6 x 6 (Rankine with generalized modes: 6 + M) at we with the speed terms
         Eigen::VectorXcd X, xi;            // per unit wave amplitude, exp(-i we t), phase against the wave at the origin
+        // Rankine: the mass and restoring matrices of the motions' equation, about the reference point (the structure's
+        // stiffness of generalized modes in C): (C - we^2 (M + A) - i we B) xi = X on the free modes
+        MatX M, C;
         double raw = 0.0;                  // added resistance per unit wave amplitude squared [N/m^2], free (moving) ship
         double raw_fixed = 0.0;            // the same held fixed (diffraction only)
         // Rankine only: the added resistance by pressure integration on the hull (near field, coral_panel_rankine.h), free

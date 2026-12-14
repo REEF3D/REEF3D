@@ -213,7 +213,7 @@ wave-cut analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
-  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [equations <file>] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -392,6 +392,18 @@ lambda/L 1.25 / 1.5: 1.333 / 1.293 -> 1.033 / 1.094 (measured 0.93 / 0.87), pitc
 Simonsen's model (kyy 0.2226 L) puts heave 15 % below the measurement at lambda/L 1.15 and 1.33 (from +9 / +7 %), and
 on Wigley III at Fn 0.3 it takes 25 % off a heave that was right at lambda/L 1.0. At x_p = +L/4 heave and pitch lose
 23 - 47 %; at -L/4 almost nothing changes. Not confirmed: keep it off.
+
+**The motions' equation in a file (`equations <file>`; 2026-12-14).** Per frequency one line with Fr, lambda/L, w0,
+we, the complex wave forces X1..X6 and motions xi1..xi6 (re, im; per unit wave amplitude, exp(-i we t), phase against
+the wave at the origin) and, for (i,j) = 33, 35, 53, 55, the terms M, C, A, B of (C - we^2 (M + A) - i we B) xi = X
+(`seakeeping_result::M`, `C`: mass and restoring about the reference point, the mesh origin; the save file has the
+forces' amplitudes only). `hull_lift` is not in these terms. Made to solve heave and pitch again with single terms
+replaced by measured ones. Unit test (Wigley 30 x 6, Fr 0.3, cog 0.05 m ahead of the origin): heave and pitch solved
+from the file equal the run's within 1e-7; M35 = -m xG. Measured on the RIOS bulk carrier (Fn 0.18, 160 stations,
+fnpf-coral validation/22_rios_bulker, against the forced-motion tests of Suzuki et al. 2024): the diagonal terms
+are within 6 % (B55 -13 … -18 %), A53 is 0.014 - 0.024 rho V L more negative than the load cells' (scatter 0.007 -
+0.015); with the four measured cross terms in place of CORAL's the pitch at lambda/L 1.25 goes from -18 % to
+-3 … -7 % of the measured one and the heave at 1.5 from +32 % to +4 … +16 %. No cost.
 
 **Relative wave elevation at the waterline (`waterline <file>`; 2026-12-13).** With the near field the relative
 elevation at the middle of each waterline edge is written per unit wave amplitude, a block per frequency: the whole one

@@ -3329,6 +3329,35 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             for(int q=6; q<(int)r.xi.size(); ++q) std::fprintf(f, " %.6e %.4f", std::abs(r.xi(q)), std::arg(r.xi(q))*180.0/M_PI);
                             std::fprintf(f, "\n");
                         }
+                        if(it.has("equations"))
+                        {
+                            // the motions' equation per frequency (Rankine): the complex wave forces and motions and the
+                            // matrices M, C, A, B of heave and pitch; several speeds: _1, _2, .. before the extension
+                            if(!rankine) it.fail("equations <file>: method rankine");
+                            std::string ef = it.word("equations");
+                            if(ro.U.size() > 1)
+                            {
+                                const size_t dot = ef.find_last_of('.');
+                                const std::string sfx = "_" + std::to_string(iu + 1);
+                                ef = dot == std::string::npos ? ef + sfx : ef.substr(0, dot) + sfx + ef.substr(dot);
+                            }
+                            FILE *fe = std::fopen(path(ef).c_str(), "w");
+                            if(!fe) it.fail("cannot write " + ef);
+                            std::fprintf(fe, "# CORAL seakeeping, the motions' equation (C - we^2 (M + A) - i we B) xi = X about the reference "
+                                         "point, per unit wave amplitude, exp(-i we t), heading %.9g deg\n# Fr lambda/L w0 we; X1..X6 (re im); "
+                                         "xi1..xi6 (re im); then for (i,j) = 33 35 53 55: M C A B\n", so.beta*180.0/M_PI);
+                            for(const auto &r : res)
+                            {
+                                std::fprintf(fe, "%.6g %.6g %.9g %.9g", U/std::sqrt(ro.g*L), 2.0*M_PI/r.k0/L, r.w0, r.we);
+                                for(int d=0; d<6; ++d) std::fprintf(fe, " %.9e %.9e", r.X(d).real(), r.X(d).imag());
+                                for(int d=0; d<6; ++d) std::fprintf(fe, " %.9e %.9e", r.xi(d).real(), r.xi(d).imag());
+                                const int ij[4][2] = {{2,2}, {2,4}, {4,2}, {4,4}};
+                                for(const auto &q : ij)
+                                    std::fprintf(fe, " %.9e %.9e %.9e %.9e", r.M(q[0],q[1]), r.C(q[0],q[1]), r.A(q[0],q[1]), r.B(q[0],q[1]));
+                                std::fprintf(fe, "\n");
+                            }
+                            std::fclose(fe);
+                        }
                         if(it.has("waterline"))
                         {
                             // the relative wave elevation along the waterline (Rankine with the near field), one block per

@@ -1280,6 +1280,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         const Eigen::MatrixXcd &T = Tw[iw];
         r.A = T.real()/(we*we);
         r.B = T.imag()/we;
+        r.M = Mm; r.C = C + Ks;
         // Froude-Krylov: p_I = i rho w0 phi_I on both halves
         Eigen::VectorXcd fk = Eigen::VectorXcd::Zero(ND);
         for(int i = 0; i < nH; ++i)

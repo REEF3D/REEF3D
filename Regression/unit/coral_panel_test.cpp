@@ -1789,6 +1789,49 @@ static void test_rankine_fade()
         check(ok && bad && t[0] > 0.0 && t[1] > 0.0 && std::fabs(t[1]/t[0] - 1.0) > 1e-4,
               fmt("uniform_fade keyword: the pitch changes (%.4f against %.4f rad/m), equal x refused", t[1], t[0]));
     }
+    // 'equations <file>': the wave forces with their phases and M, C, A, B of heave and pitch; the motions solved again
+    // from the file are the run's
+    {
+        bool ok = true;
+        try
+        {
+            coral_case c;
+            c.read_string("rho 999.1\ngravity 0 0 -9.81\ntime dt 1 end 0\n"
+                          "seakeeping w panel wigley 3 0.3 0.1875 30 6 froude 0.3 heading 180 wavelengths 1.5 1.5 1 "
+                          "cog 0.05 0 -0.0175 gyration 0.3 0.75 0.75 free 3 5 method rankine fs_per_wave 8 solver iterative "
+                          "equations coral_rankine_eq_test.dat save coral_rankine_eq_test_s.dat\n", ".");
+        }
+        catch(const std::exception &ex) {ok = false; std::cout<<ex.what()<<std::endl;}
+        std::vector<double> v;
+        {
+            std::ifstream f("coral_rankine_eq_test.dat");
+            std::string l;
+            while(std::getline(f, l))
+                if(!l.empty() && l[0] != '#') {std::istringstream is(l); double x; while(is >> x) v.push_back(x);}
+        }
+        std::remove("coral_rankine_eq_test.dat"); std::remove("coral_rankine_eq_test_s.dat");
+        double err = 1.0, x3 = 0.0, m35 = 0.0;
+        if(v.size() == 44)
+        {
+            typedef std::complex<double> cplx;
+            const cplx I(0.0, 1.0);
+            const double we = v[3];
+            const cplx X3(v[8], v[9]), X5(v[12], v[13]), z3(v[20], v[21]), z5(v[24], v[25]);
+            cplx Z[4];
+            for(int q = 0; q < 4; ++q) Z[q] = v[29 + 4*q] - we*we*(v[28 + 4*q] + v[30 + 4*q]) - I*we*v[31 + 4*q];
+            const cplx det = Z[0]*Z[3] - Z[1]*Z[2];
+            const cplx s3 = (X3*Z[3] - Z[1]*X5)/det, s5 = (Z[0]*X5 - Z[2]*X3)/det;
+            err = std::max(std::abs(s3 - z3)/std::abs(z3), std::abs(s5 - z5)/std::abs(z5));
+            x3 = std::abs(z3); m35 = v[32];
+        }
+        bool bad = false;
+        try {coral_case c; c.read_string("rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\nseakeeping w panel wigley 3 0.3 0.1875 30 6 froude 0.3 "
+                                         "wavelengths 1.5 1.5 1 equations coral_rankine_eq_test.dat save coral_rankine_eq_test_s.dat\n", ".");}
+        catch(const std::exception &) {bad = true;}
+        std::remove("coral_rankine_eq_test.dat"); std::remove("coral_rankine_eq_test_s.dat");
+        check(ok && bad && err < 1e-7 && x3 > 0.1 && m35 < -1.0,
+              fmt("equations keyword: heave and pitch solved again from the file within %.1e (heave %.4f, M35 %.3f kg m), refused without rankine", err, x3, m35));
+    }
 }
 
 // transverse sections cut from a mesh (for Ikeda's roll damping): a box exactly, the Wigley hull against its formula
