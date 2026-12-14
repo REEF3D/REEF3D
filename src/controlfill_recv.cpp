@@ -2847,6 +2847,8 @@ void control::ctrlrecv()
     ii++;
     S63 = dctrl[dd];
     dd++;
+    S70 = dctrl[dd];
+    dd++;
     S71 = dctrl[dd];
     dd++;
     S72 = dctrl[dd];

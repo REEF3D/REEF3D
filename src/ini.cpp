@@ -1442,6 +1442,7 @@ void control::ini_default()
     S61=1;              // int reference height for cb
     S62=1;              // int type of suspended Exner solution
     S63=0.0;            // double S 16 10: reference height of the log law in cells above the bed, 0: first cell centre at least half a cell above the bed
+    S70=0.0;            // double S 16 1 (NHFLOW): fixed reference height of the log law above the bed in m, velocity linear in ln z between the cell centres, at most half the water depth (0: first cell centre)
     S71=-1.0e20;                 // int x start of erosion
     S72=1.0e20;          // int x end of erosion
     S73=0;       // double distance for use relaxation method for the sediment bed
