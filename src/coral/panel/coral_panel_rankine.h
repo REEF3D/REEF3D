@@ -71,8 +71,8 @@ Architect: Hans Bihs
 //             without bound at the stagnation points as the mesh is refined), the steady flow's second-order terms
 //             (delta2 . grad pbar, delta delta : grad grad pbar/2, pbar on the second-order normal; their hydrostatic
 //             parts give no force along x), the steady wave and the steady second-order potential.
-//             At speed the waterline edges of panels with |n_h| < wl_min_nh (0.5: a stern counter meeting z = 0 at under
-//             30 degrees) are left out of the strip: there U phi_x on the near knife edge between the counter and the
+//             At speed the waterline edges of panels with |n_h| < wl_min_nh (0.7: a stern counter meeting z = 0 at under
+//             45 degrees) are left out of the strip: there U phi_x on the near knife edge between the counter and the
 //             free surface is not resolved (KCS: the counter's strip -2 to -16 in sigma with the free-surface grid, the
 //             rest within 5 %); at U = 0 all edges count (near = far needs them).
 //             At U = 0 it equals the far field (Wigley III within 3 %; KCS within 15-30 % on 60 x 12 panels, the
@@ -123,8 +123,9 @@ namespace coral
         double beach_strength = 1.0;       // their damping at the outer edge in w_e (nu = strength w_e r^2)
         double beach_kd = 4.0;             // with the damping zones, waves with k draft > beach_kd not resolved
         bool near_field = true;            // the near-field added resistance (raw_near)
-        double wl_min_nh = 0.5;            // near field at speed: the waterline edges of panels with |n_h| below this (a stern
-                                           // counter meeting z = 0 at under 30 degrees) left out of the waterline strip (0: all kept)
+        double wl_min_nh = 0.7;            // near field at speed: the waterline edges of panels with |n_h| below this (a stern
+                                           // counter meeting z = 0 at under 45 degrees) left out of the waterline strip (0: all kept;
+                                           // 0.5 until coral 186: RIOS bulk carrier, the counter's edges with |n_h| 0.5 - 0.7)
         // the square of the unsteady velocity (near field) is left out on the panels of such an overhang (|n_h| <
         // wl_min_nh, facing down) that lie within k0 |z| < wl_max_kz of the free surface: in the thin wedge of water
         // between a counter and the free surface the linear solution's velocity is singular (RIOS bulk carrier, lambda/L

@@ -275,7 +275,7 @@ waterline strip with the relative elevation, |grad phi|^2, the motion through gr
 force (coral_panel_rankine.h has the formula). The free-surface grid has nodes at the stem and the stern (the hull's
 length a whole number of cells), else the panel across the stem changes from one frequency to the next and the near
 field with it (KCS: 50 % between lambda/L 1.32 and 1.33). At speed the waterline edges of panels with |n_h| < `wl_min_nh`
-(default 0.5: a stern counter meeting z = 0 at under 30 degrees) are left out of the strip: KCS's counter meets z = 0 at
+(default 0.7, 0.5 until coral 186: a stern counter meeting z = 0 at under 45 degrees) are left out of the strip: KCS's counter meets z = 0 at
 about 8 degrees, and its strip went -2, -3.5, -16, -10 in sigma with 8, 12, 16, 24 free-surface panels per wave while
 the rest stayed within 5 %. At zero speed all edges count (the near field equals the far field only with them).
 On KCS (Fn 0.26, validation 13) only the uniform stream (`neumann_kelvin`) gives a usable near field: converged on
@@ -473,8 +473,13 @@ nothing (10.04 / 8.24); `wl_max_kz 0.03` takes 0.5 / 0.4 off (9.51 / 7.85) and 0
 320 stations (no sign there that the counter's part is a fault of the mesh). The mesh scatter of sigma on KCS is in
 another term, the motion through the pressure's gradient: -4.6 / -3.5 / -4.4 on 160 / 220 / 320 stations at lambda/L 1.33,
 sigma 7.07 / 8.24 / 7.48 against the measured 8.62: the 220 stations used so far flatter it by 10 %.
-Defaults unchanged (`wl_min_nh` 0.5, `wl_max_kz` 0: all panels). For a hull whose counter meets the water at a small
-angle (RIOS) use `wl_min_nh 0.7 wl_max_kz 0.03`. Unit test: on a Wigley hull with every panel declared an overhang
+**`wl_min_nh` is 0.7 by default from coral 186** (0.5 before; `wl_max_kz` stays 0: all panels). Measured with the new
+default: KCS, 220 stations, faded flow, both models, lambda/L 0.5 - 2.0, with and without `steady_restoring` (18 runs):
+heave, pitch and sigma the same to the three digits printed. RIOS: sigma of the base setting -11.0 / 1.3 / 6.0 ->
+7.0 / 7.2 / 6.0 at lambda/L 0.5 / 1.0 / 1.25; with the unfaded flow and `steady_restoring` (whose waterline strip uses
+the same threshold) heave and pitch change by 0.002 and 0.007 at most (pitch 1.231 -> 1.238 at lambda/L 1.5), the
+effective A35, A53 by 0.001, sigma 12.1 -> 13.6 at lambda/L 1.0 and by 0.05 at 1.25 - 2.0. For a hull whose counter
+meets the water at a small angle (RIOS) add `wl_max_kz 0.03`. Unit test: on a Wigley hull with every panel declared an overhang
 the velocity's square is -81.3, -38.7 with the upper half of the draught left out and 0 with all of it, the other
 parts unchanged.
 
