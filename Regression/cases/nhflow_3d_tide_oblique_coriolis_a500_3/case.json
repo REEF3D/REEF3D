@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_tide_oblique_coriolis",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_3d_tide_oblique_coriolis",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_3d_tide_oblique_coriolis on the reference device in double precision (A 500 3): the oblique tide through four open edges with the Coriolis force of every column (W 211 2), the Coriolis force in nhk_mom from the momenta of the stage input.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "tide",
+  "coriolis",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the Coriolis force (W 211)"
+ ],
+ "architect": "Hans Bihs"
+}
