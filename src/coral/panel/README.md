@@ -424,7 +424,12 @@ The fades also leave a damping in the limit of high frequency that Timman and Ne
 B_inf55 -13 against -0.3 and -0.7 without them, -24 and -23 with the uniform stream). KCS (Fn 0.26, 220 stations, fnpf-coral
 validation/13_kcs/task10_steady): with the fades the term takes the heave at lambda/L 1.5 from +49 to +31 % (IIHR) and
 from +11 to -2 % (Simonsen) with the pitch within 11 %, but the near-field added resistance falls to 14 - 24 % below
-Simonsen's; without the fades the pitch stays 9 - 28 % high there (the stern counter). Off by default. No cost (one pass over the hull panels).
+Simonsen's; without the fades the pitch is 3 - 9 % high against Simonsen and 10 - 28 % against IIHR. The unfaded
+flow's motions do not depend on the mesh there (160 / 220 / 320 stations: heave 0.984 / 0.990 / 0.967, pitch 1.018 /
+1.020 / 1.026 at lambda/L 1.33), but its near-field added resistance does (sigma 19 / 8 / -1; the parts of the unsteady
+velocity's square and of the motion through the pressure's gradient grow with the mesh at the sharp bow, -35 / -37 /
+-65 and 39 / 29 / 50, against -2 and -3 with the fades): on a hull with sharp ends keep `uniform_fade` for the added
+resistance. Off by default. No cost (one pass over the hull panels).
 
 **The momentum the base flow carries through the hull (`hull_flux`, default off; 2026-12-14).** Where the base flow
 crosses the hull (W . n not zero: the uniform stream of `neumann_kelvin`, the double-body flow faded by `uniform_fade`)
