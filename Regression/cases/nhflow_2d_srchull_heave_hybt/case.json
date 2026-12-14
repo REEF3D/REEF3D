@@ -1,0 +1,12 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave_hyb with the mean loads from the parabola (NHF_LOAD_HYB_T): hybrid minus the trailing mean of (hybrid - parabola) over 0.1 s.",
+ "env": {
+  "NHF_LOAD_HYB": "-0.2,-0.1",
+  "NHF_LOAD_HYB_T": "0.1"
+ },
+ "covers": [
+  "NHF_LOAD_HYB_T (REEF3D_6DOF_hybmean_0.dat)"
+ ],
+ "architect": "Ahmet Soydan"
+}

@@ -1,0 +1,11 @@
+{
+ "base": "nhflow_3d_srchull_wigley_free",
+ "description": "nhflow_3d_srchull_wigley_free with the Coriolis part of the wall pressure gradient in the layer of NHF_LOAD_D (NHF_LOAD_COR=1): heave and pitch free, so the term acts once the hull pitches.",
+ "env": {
+  "NHF_LOAD_COR": "1"
+ },
+ "covers": [
+  "NHF_LOAD_COR"
+ ],
+ "architect": "Ahmet Soydan"
+}

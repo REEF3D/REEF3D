@@ -167,6 +167,7 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     // 0.002 N of the explicit step, the box drifted with the waves)
     const bool ws = frac || p->A534==1;
     double Gl[6][6];
+    double Cl[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};   // NHF_LOAD_COR
     
     // NHF_LOAD_D = d [m] (3 Dec 2026): the loads of the source hull from the water outside its band of sources. The band
     // (half width NHF_SRC_PSI around the hull) holds the sources, and with NHF_SRC_WALL the cells inside the hull surface
@@ -222,6 +223,31 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
             cout<<"NHF_LOAD_HYB: "<<(hyb ? "surface reading at x - x_CoG = " : "IGNORED (needs a,b with a != b) ")<<hyba<<", parabola from "<<hybb<<endl;
         }
     }
+
+    // NHF_LOAD_HYB_T = T [s] (13 Dec 2026, with NHF_LOAD_HYB): the mean loads from the parabola, the oscillation from the
+    // hybrid. D = (hybrid - parabola) of the pressure and the hydrostatic part, summed over the quadrature points where the
+    // surface reading has weight; the loads are hybrid - trailing mean of D over T (the encounter period, or a multiple):
+    // the periodic part of D at 1/T and its harmonics stays, its mean goes. Why: Wigley III Fn 0.40 (Betzy jobs 1892540,
+    // 1895080): the hybrid gives the damping (b55 +5/+6/-5/-10 % of Journée, parabola -24 % at resonance) but adds 3.6 N
+    // (+20 %) of calm-water drag and its own sinkage and trim, the surface reading at the bow being off in the mean. The
+    // wetted surface is clipped at the hybrid level for both (the difference is of second order in the level difference);
+    // the layer -G a_b is the hybrid one (no mean). Mean over [max(t0, t - T), t] from the first step on, so the loads start
+    // as the parabola's and nothing jumps; updated once per step (finalize). Record REEF3D_6DOF_hybmean_<n>.dat.
+    static const double hybt = getenv("NHF_LOAD_HYB_T")!=nullptr ? atof(getenv("NHF_LOAD_HYB_T")) : 0.0;
+    const bool hybm = hyb && lsrc && lpar && hybt>0.0;
+
+    // NHF_LOAD_COR=1 (14 Dec 2026, with NHF_LOAD_D): the layer of NHF_LOAD_D carries the normal pressure gradient of a slip
+    // wall in full, dp/dn = -rho [a_b.n + 2 (Omega x u_r).n - kappa u_r^2], not only its acceleration part: the Coriolis term
+    // with the angular velocity Omega of the hull and the water velocity relative to it, u_r = (NHF_SRC, 0, 0) - v_b(point),
+    // tangential part. Load -rho gl int 2 (Omega x u_r).n N dS (gl the layer thickness of the point, 2/3 d with NHF_LOAD_PAR,
+    // times 1 - w with NHF_LOAD_HYB). Why: Wigley III forced pitch at Fn 0.40, b35' 25-45 % of Journee with every reading,
+    // the box budget right (+3 to +14 %); the missing part ~ 2 U G33 (Cases/WIGLEY/lin400h.py, 14 Dec 2026). In heave the
+    // term is 0; in pitch it acts on b35 (and on b55 only through int n_z N5, about 0 for a hull symmetric fore and aft).
+    // The curvature term (steady to first order) is left out.
+    static const bool lcor = getenv("NHF_LOAD_COR")!=nullptr && atoi(getenv("NHF_LOAD_COR"))==1;
+    static const double ucor = getenv("NHF_SRC")!=nullptr ? atof(getenv("NHF_SRC")) : 0.0;
+    const bool cor = lcor && lsrc;
+    double hd[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
 
     auto hyb_w = [&](double x) -> double
     {
@@ -496,14 +522,15 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
         // the level of the columns covered by the body, the surface extended from all around the body, which at a
         // side of the hull in waves is not the level of the water at that side. Below the keel (vertical normal)
         // it is the level of the column.
-        auto eta_hull = [&](double x, double y, double z)
+        // paronly: without the surface reading of NHF_LOAD_HYB (NHF_LOAD_HYB_T)
+        auto eta_hull = [&](double x, double y, double z, bool paronly = false)
         {
             if(lsrc)
             {
                 const double off = (ldn>0.0 ? MAX(ldist, ldn*sample_dist_nhflow(pl,*WLl,x,y,z,nx,ny,nz)/(pl->X42>0.0 ? pl->X42 : 1.0)) : ldist) + bloff;
                 const double e1 = pl->ccslipol4(dl->eta,x + nx*off,y + ny*off);
                 const double ep = lpar ? (4.0*e1 - pl->ccslipol4(dl->eta,x + 2.0*nx*off,y + 2.0*ny*off))/3.0 : e1;
-                const double wh = hyb_w(x);
+                const double wh = paronly ? 0.0 : hyb_w(x);
 
                 return wh>0.0 ? wh*pl->ccslipol4(dl->eta,x + nx*bloff,y + ny*bloff) + (1.0 - wh)*ep : ep;
             }
@@ -643,12 +670,28 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
 
                 // NHF_LOAD_HYB: the surface pressure in the bow region
                 const double whq = lsrc ? hyb_w(mx[q]) : 0.0;
+                const double pval_par = pval;
 
                 if(whq>0.0)
                 pval = whq*psample(pl, dl, *WLl, dl->P, mx[q] + nx*bloff, my[q] + ny*bloff, mz[q] + nz*bloff) + (1.0 - whq)*pval;
                 // hydrostatic pressure at the quadrature point
                 const double hsp = load_P!=nullptr ? 0.0 : MAX(0.0, (p->wd + eta_hull(mx[q],my[q],mz[q]) - mz[q])*p->W1*fabs(p->W22));
-                
+
+                // NHF_LOAD_HYB_T: hybrid - parabola at this point
+                if(hybm && whq>0.0)
+                {
+                    const double hsp_par = MAX(0.0, (p->wd + eta_hull(mx[q],my[q],mz[q],true) - mz[q])*p->W1*fabs(p->W22));
+                    const double dp = -pfac*((pval + hsp) - (pval_par + hsp_par))*(A_sub/3.0);
+                    const double rdx = mx[q] - c_(0), rdy = my[q] - c_(1), rdz = mz[q] - c_(2);
+
+                    hd[0] += dp*nx;
+                    hd[1] += dp*ny;
+                    hd[2] += dp*nz;
+                    hd[3] += dp*(rdy*nz - rdz*ny);
+                    hd[4] += dp*(rdz*nx - rdx*nz);
+                    hd[5] += dp*(rdx*ny - rdy*nx);
+                }
+
                 if(nprobe>0)
                 {
                     const double rxq = mx[q] - c_(0), rzq = mz[q] - c_(2);
@@ -703,6 +746,23 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
                     for(int qb=0; qb<6; ++qb)
                     Gl[qa][qb] += frac ? p->W1*(2.0/3.0 - sq + sq*sq/3.0)*doff*(A_sub/3.0)*N[qa]*N[qb]
                                        : p->W1*gl*(A_sub/3.0)*N[qa]*N[qb];
+
+                    // NHF_LOAD_COR: 2 (Omega x u_r).n at the point
+                    if(cor && !frac)
+                    {
+                        const double vbx = u_fb(0) + u_fb(4)*rgz - u_fb(5)*rgy;
+                        const double vby = u_fb(1) + u_fb(5)*rgx - u_fb(3)*rgz;
+                        const double vbz = u_fb(2) + u_fb(3)*rgy - u_fb(4)*rgx;
+                        double urx = ucor - vbx, ury = -vby, urz = -vbz;
+                        const double un = urx*nx + ury*ny + urz*nz;
+                        urx -= un*nx;
+                        ury -= un*ny;
+                        urz -= un*nz;
+                        const double cn = 2.0*((u_fb(4)*urz - u_fb(5)*ury)*nx + (u_fb(5)*urx - u_fb(3)*urz)*ny + (u_fb(3)*ury - u_fb(4)*urx)*nz);
+
+                        for(int qa=0; qa<6; ++qa)
+                        Cl[qa] += p->W1*gl*(A_sub/3.0)*cn*N[qa];
+                    }
                 }
                 
                 const double w  = A_sub/3.0;
@@ -813,15 +873,24 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
         if(rb.fixed(qa))
         ab(qa) = afd_(qa);
         
-        const Eigen::Matrix<double,6,1> Fg = -Gdf_*ab;
-        
+        Eigen::Matrix<double,6,1> Fg = -Gdf_*ab;
+
+        // NHF_LOAD_COR: the Coriolis part of the gradient
+        if(cor)
+        {
+            pgc->globalsum(Cl,6);
+
+            for(int qa=0; qa<6; ++qa)
+            Fg(qa) -= Cl[qa];
+        }
+
         Xe += Fg(0);
         Ye += Fg(1);
         Ze += Fg(2);
         Ke += Fg(3);
         Me += Fg(4);
         Ne += Fg(5);
-        
+
         Xe_p += Fg(0);
         Ye_p += Fg(1);
         Ze_p += Fg(2);
@@ -856,6 +925,101 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
 	Xe += p->W20*Mass_fb;
 	Ye += p->W21*Mass_fb;
 	Ze += p->W22*Mass_fb;
+
+    // NHF_LOAD_HYB_T: loads = hybrid - trailing mean of (hybrid - parabola)
+    if(hybm)
+    {
+        pgc->globalsum(hd,6);
+
+        if(p->j_dir==0)
+        hd[1] = hd[3] = hd[5] = 0.0;
+
+        // history: t and the integrals of D since t0
+        static std::deque<std::array<double,7> > hh;
+        static double ci[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        static std::ofstream *hout = nullptr;
+
+        // value of column k at time tw by linear interpolation in the history
+        auto at = [&](double tw, int k)
+        {
+            if(tw<=hh.front()[0]) return hh.front()[k];
+            for(size_t i=hh.size()-1; i>0; --i)
+            if(hh[i-1][0]<=tw)
+            {
+                const double a = (tw - hh[i-1][0])/std::max(hh[i][0]-hh[i-1][0],1.0e-12);
+                return hh[i-1][k] + a*(hh[i][k] - hh[i-1][k]);
+            }
+            return hh.front()[k];
+        };
+
+        const double tn = p->simtime + p->dt;
+
+        if(finalize)
+        {
+            if(hh.empty())
+            hh.push_back({tn,0.0,0.0,0.0,0.0,0.0,0.0});
+
+            else if(tn>hh.back()[0])
+            {
+                const double dtn = tn - hh.back()[0];
+
+                for(int k=0; k<6; ++k)
+                ci[k] += dtn*hd[k];
+
+                hh.push_back({tn,ci[0],ci[1],ci[2],ci[3],ci[4],ci[5]});
+
+                while(hh.size()>2 && hh[1][0]<=tn-hybt-1.0e-9)
+                hh.pop_front();
+            }
+        }
+
+        // the mean over the window; the current D until the history holds an interval
+        double hm[6];
+
+        for(int k=0; k<6; ++k)
+        hm[k] = hd[k];
+
+        if(hh.size()>=2)
+        {
+            const double tl = hh.back()[0];
+            const double tw = std::max(tl - hybt, hh.front()[0]);
+
+            if(tl - tw>1.0e-12)
+            for(int k=0; k<6; ++k)
+            hm[k] = (hh.back()[k+1] - at(tw,k+1))/(tl - tw);
+        }
+
+        Xe -= hm[0];
+        Ye -= hm[1];
+        Ze -= hm[2];
+        Ke -= hm[3];
+        Me -= hm[4];
+        Ne -= hm[5];
+
+        Xe_p -= hm[0];
+        Ye_p -= hm[1];
+        Ze_p -= hm[2];
+
+        if(p->mpirank==0 && finalize)
+        {
+            if(hout==nullptr)
+            {
+                char name[200];
+                snprintf(name,200,"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_hybmean_%i.dat",n6DOF);
+                hout = new std::ofstream(name);
+                hout->precision(9);
+                *hout<<"time \t DX \t DY \t DZ \t DK \t DM \t DN \t mDX \t mDY \t mDZ \t mDK \t mDM \t mDN"<<endl;
+                cout<<"NHF_LOAD_HYB_T: mean loads from the parabola, trailing mean over "<<hybt<<" s"<<endl;
+            }
+
+            *hout<<curr_time;
+            for(int k=0; k<6; ++k)
+            *hout<<" \t "<<hd[k];
+            for(int k=0; k<6; ++k)
+            *hout<<" \t "<<hm[k];
+            *hout<<endl;
+        }
+    }
 
     // NHF_LOAD_BOX=1 (11 Dec 2026, test): the heave force and the pitch moment from the momentum budget of box 1 of NHF_CV
     // (with NHF_CV_M; nhflow_cvbox.cpp), after the last time step, instead of the pressure read at the hull: the forced runs
