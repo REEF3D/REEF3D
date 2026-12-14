@@ -1246,6 +1246,42 @@ static void test_rankine_seakeeping()
         check(es < 0.01 && ec < 0.08, fmt("Rankine m-terms, hemisphere at speed: B_inf35, B_inf53, C_inf55 %.1e of U A_inf33/R; C_inf33 "
                                           "direct and by Tuck's theorem within %.3f", es, ec));
     }
+    // the steady pressure's restoring (steady_restoring): a hemisphere turned about its centre is the same body in the same
+    // flow, so the pitch gives no force (the gradient's part, the turning of the normals and the waterline strip cancel);
+    // the heave term against the quadrature of the analytic flow about the sphere, Phi = -U x (1 + R^3/(2 r^3)); none with
+    // the uniform stream
+    {
+        panel_mesh hs;
+        hs.append(panel_mesh::sphere(1.0, 0.0, 48, 16), 0);
+        rankine_options rh;
+        rh.verbose = false;
+        const double U = 1.0;
+        const MatX Cs = rankine_seakeeping(hs, rh).steady_restoring(U);
+        rh.double_body = false;
+        const MatX Cu = rankine_seakeeping(hs, rh).steady_restoring(U);
+        auto q = [&](const Vec3 &x)
+        {
+            const double r = x.norm(), r3 = r*r*r;
+            const Vec3 W = Vec3(-U, 0.0, 0.0) - 0.5*U*(Vec3(1.0, 0.0, 0.0)/r3 - 3.0*x(0)*x/(r3*r*r));
+            return 0.5*(W.squaredNorm() - U*U);
+        };
+        double c33 = 0.0;
+        const int na = 400, nb = 200;
+        for(int ia = 0; ia < na; ++ia)
+            for(int ib = 0; ib < nb; ++ib)
+            {
+                const double th = 2.0*M_PI*(ia + 0.5)/na, be = 0.5*M_PI*(ib + 0.5)/nb;      // be: the depth angle
+                const Vec3 n(std::cos(be)*std::cos(th), std::cos(be)*std::sin(th), -std::sin(be));
+                const double h = 1.0e-5;
+                const double dqz = (q(n + Vec3(0.0, 0.0, h)) - q(n - Vec3(0.0, 0.0, h)))/(2.0*h);
+                c33 += -rh.rho*dqz*n(2)*std::cos(be)*(2.0*M_PI/na)*(0.5*M_PI/nb);
+            }
+        const double sc = rh.rho*U*U;
+        const double e5 = std::max(std::fabs(Cs(0,4)), std::fabs(Cs(2,4)))/sc, e3 = std::fabs(Cs(2,2)/c33 - 1.0);
+        check(e5 < 0.05 && e3 < 0.05 && std::fabs(c33) > 0.1*sc && Cu.norm() == 0.0,
+              fmt("steady restoring, hemisphere: pitch about the centre gives %.1e of rho U^2 R^2; C33 %.4g against %.4g N/m (analytic flow)",
+                  e5, Cs(2,2), c33));
+    }
     // the time-domain database: written and read back with the speed terms
     seakeeping_options sd = so;
     sd.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L)), std::sqrt(g*2.0*M_PI/(1.0*L))};

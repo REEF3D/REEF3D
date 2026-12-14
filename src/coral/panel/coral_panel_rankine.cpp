@@ -421,6 +421,61 @@ rankine_seakeeping::infinite_limit rankine_seakeeping::infinite_frequency(double
     return r;
 }
 
+MatX rankine_seakeeping::steady_restoring(double U) const
+{
+    MatX C = MatX::Zero(ND, ND);
+    if(!o.double_body || !(U > 0.0)) return C;
+    std::vector<VecX> nj, mj;
+    hull_modes(U, nj, mj);
+    // q = (|W|^2 - U^2)/2 at the centroids, its gradient along the hull by the surface derivatives of the m-terms and
+    // across it from n . grad q = W . (n . grad) W
+    Eigen::VectorXd q(nH);
+    std::vector<Vec3> W(nH);
+    for(int i = 0; i < nH; ++i)
+    {
+        W[i] = U*base_flow(db_v[i], hull[i].c(0));
+        q(i) = 0.5*(W[i].squaredNorm() - U*U);
+    }
+    const std::vector<Vec3> gt = hull_gradient(q, q, q, 1);
+    auto add = [&](const Vec3 &x, const Vec3 &n, double w, const Vec3 *gp, double ps, bool strip)
+    {
+        const Vec3 r = x - o.ref;
+        const Eigen::Matrix<double, 6, 1> N = gen_normal(x, n, o.ref);
+        for(int k = 0; k < 6; ++k)
+        {
+            Vec3 e = Vec3::Zero();
+            e(k%3) = 1.0;
+            const Vec3 a = k < 3 ? e : Vec3(e.cross(r));
+            const Vec3 dn = k < 3 ? Vec3(Vec3::Zero()) : Vec3(e.cross(n));
+            const Vec3 dm = k < 3 ? Vec3(e.cross(n)) : Vec3(e.cross(r.cross(n)));
+            for(int j = 0; j < 6; ++j)
+            {
+                if(par[j] != par[k]) continue;
+                if(strip) C(j, k) -= w*ps*N(j)*a(2);
+                else C(j, k) += w*(a.dot(*gp)*N(j) + ps*(j < 3 ? dn(j) : dm(j - 3)));
+            }
+        }
+    };
+    for(int i = 0; i < nH; ++i)
+    {
+        const panel &h = hull[i];
+        const Vec3 dW = -mj[i].head<3>();          // (n . grad) W
+        const Vec3 gp = -o.rho*(gt[i] + h.n*W[i].dot(dW));
+        add(h.c, h.n, 2.0*h.area, &gp, -o.rho*q(i), false);
+        // the strip at the water line (the pressure of the panel above the edge; not under a flat counter, as wl_min_nh)
+        const double nh = std::hypot(h.n(0), h.n(1));
+        if(nh < o.wl_min_nh) continue;
+        for(int k = 0; k < h.nv; ++k)
+        {
+            const Vec3 &a = h.v[k], &c = h.v[(k + 1)%h.nv];
+            const double tz = 1.0e-3*h.size;
+            if(std::fabs(a(2)) < tz && std::fabs(c(2)) < tz)
+                add(Vec3(0.5*(a(0) + c(0)), 0.5*(a(1) + c(1)), 0.0), h.n, 2.0*(c - a).norm()/nh, nullptr, -o.rho*q(i), true);
+        }
+    }
+    return C;
+}
+
 hydro_db rankine_seakeeping::database(const std::vector<seakeeping_result> &r, const seakeeping_options &so,
                                       const std::vector<double> &raw) const
 {
@@ -514,6 +569,7 @@ hydro_db rankine_seakeeping::database(const std::vector<std::vector<seakeeping_r
     db.speed = so.U;
     db.Binf = inf.B;
     db.Cspeed = inf.C;
+    if(o.steady_restoring) db.Cspeed += steady_restoring(so.U);
     db.check();
     return db;
 }
@@ -813,6 +869,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         C(3, 3) += -mass*g*rc(2); C(4, 4) += -mass*g*rc(2);
         C(3, 5) += mass*g*rc(0); C(4, 5) += mass*g*rc(1);
         C += restoring();
+        if(o.steady_restoring) C += steady_restoring(U);
     }
     std::vector<int> fr = so.free;
     if(fr.empty()) for(int d = 0; d < ND; ++d) fr.push_back(d);

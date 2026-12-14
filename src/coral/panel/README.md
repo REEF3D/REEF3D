@@ -213,7 +213,7 @@ wave-cut analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
-  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [equations <file>] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [equations <file>] [steady_restoring] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -392,6 +392,37 @@ lambda/L 1.25 / 1.5: 1.333 / 1.293 -> 1.033 / 1.094 (measured 0.93 / 0.87), pitc
 Simonsen's model (kyy 0.2226 L) puts heave 15 % below the measurement at lambda/L 1.15 and 1.33 (from +9 / +7 %), and
 on Wigley III at Fn 0.3 it takes 25 % off a heave that was right at lambda/L 1.0. At x_p = +L/4 heave and pitch lose
 23 - 47 %; at -L/4 almost nothing changes. Not confirmed: keep it off.
+
+**The steady pressure's restoring (`steady_restoring`, default off; 2026-12-14).** The linearisation about the
+double-body flow W leaves a steady pressure p_s = -rho (|W|^2 - U^2)/2 on the hull. A hull point displaced by a_k in
+mode k moves through its gradient, the normals turn, and the vertical motion wets a strip at the water line where p_s is
+not zero: C_jk = int (a_k . grad p_s) N_j dS + int p_s dN_j/dxi_k dS - oint p_s N_j a_k,z dl/|n_h| (N the generalised
+normal about the reference point; grad p_s along the hull by the surface derivatives of the m-terms, across it from
+n . grad (|W|^2/2) = W . (n . grad) W; the strip not under a flat counter, `wl_min_nh`). This was the term listed as "the
+m-terms in the restoring"; the unsteady wave's share of the strip is still left out. `rankine_seakeeping::steady_restoring`,
+added to the restoring of the motions and to C_speed of the database; zero for the uniform stream.
+Unit test (hemisphere, R 1 m, U 1 m/s): C33 2867 N/m on 48 x 16 panels against 2898 from the analytic flow about the
+sphere (2823 and 2884 on 24 x 8 and 96 x 32); a turn about the centre leaves body and flow as they are, so its force
+must vanish: C15 -162, -43, -11 N on the three meshes (0.04 rho U^2 R^2 on the test's).
+Measured on the RIOS bulk carrier (Fn 0.18, 160 stations, fnpf-coral validation/22_rios_bulker; forced-motion tests and
+motions of Suzuki et al. 2024). The term is +268 N/m in C33 (3 %), -50 N in C35 and C53, +222 N m in C55 (7 %) with
+the unfaded double-body flow, where C_speed of the m-terms alone is -238, 76, 76, -288: together 30 N/m and -67 N m,
+against -60 and -44 from Dawson's steady flow differenced over five positions. Heave (at the cog) and pitch against the
+measured ones at lambda/L 1.0 / 1.25 / 1.5 / 2.0:
+
+| base flow | heave [%] | pitch [%] |
+|---|---|---|
+| double-body, faded at both ends (`uniform_fade`, `fade_potential`) | -8 / +8 / +32 / +13 | -16 / -18 / +10 / +7 |
+| the same with `steady_restoring` | -4 / +9 / +25 / +10 | -15 / -17 / +6 / +2 |
+| double-body, no fades | -19 / +4 / +33 / +15 | -21 / -14 / +18 / +20 |
+| double-body, no fades, `steady_restoring` | -9 / +4 / +6 / +2 | -13 / -6 / +6 / +5 |
+
+On 100 / 160 / 220 stations C33 with the term is 8439 / 8450 / 8467 N/m and C55 3255 / 3268 / 3287 N m (the mesh's
+hydrostatics in it; the term grows slowly with the mesh, the gradient of |W|^2 near the stagnation points), heave
+and pitch at lambda/L 1.0 and 1.5 within 2.5 % and 4 %.
+The fades also leave a damping in the limit of high frequency that Timman and Newman's symmetry forbids (B_inf33 -12,
+B_inf55 -13 against -0.3 and -0.7 without them, -24 and -23 with the uniform stream). Not yet measured on KCS, where the
+fades were brought in for the pitch; off by default until then. No cost (one pass over the hull panels).
 
 **The motions' equation in a file (`equations <file>`; 2026-12-14).** Per frequency one line with Fr, lambda/L, w0,
 we, the complex wave forces X1..X6 and motions xi1..xi6 (re, im; per unit wave amplitude, exp(-i we t), phase against

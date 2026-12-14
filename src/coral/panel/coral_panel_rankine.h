@@ -125,6 +125,12 @@ namespace coral
         bool near_field = true;            // the near-field added resistance (raw_near)
         double wl_min_nh = 0.5;            // near field at speed: the waterline edges of panels with |n_h| below this (a stern
                                            // counter meeting z = 0 at under 30 degrees) left out of the waterline strip (0: all kept)
+        // the restoring of the steady pressure p_s = -rho (|W|^2 - U^2)/2 of the base flow (zero for the uniform stream):
+        // the hull moving through its gradient, the turning of the normals and the strip at the water line that the
+        // vertical motion wets, C_jk = int (a_k . grad p_s) N_j dS + int p_s dN_j/dxi_k dS - oint p_s N_j a_k,z dl/|n_h|
+        // (a_k the displacement of a hull point in mode k, N the generalised normal). Added to the restoring of the
+        // motions and to C_speed of the database. The unsteady wave's part of the strip is not in it.
+        bool steady_restoring = false;
         bool direct_pressure = true;       // the radiation and diffraction forces from p1 = -rho (-i w + W . grad) phi on the hull
                                            // (false: Tuck's theorem, int n_j W . grad phi = -int m_j phi)
         // the linear system per frequency and parity: 0 dense LU (N^3), 1 iterative: the influence of the hull and
@@ -164,6 +170,8 @@ namespace coral
         // false) B_ij = rho int (m_i psi_j - chi_j n_i), C_ij = rho int m_i chi_j
         struct infinite_limit {MatX A, B, C;};
         infinite_limit infinite_frequency(double U) const;
+        // the steady pressure's restoring at speed U (rankine_options::steady_restoring), ND x ND, about the reference point
+        MatX steady_restoring(double U) const;
         // the time-domain database (hydro_db, coral_hydro_load): the results of solve() at the encounter frequencies
         // (ascending), one heading, the hydrostatics about the reference point, A_inf, B_inf, C_speed of
         // infinite_frequency, the added resistance as the mean drift in surge (-Raw): raw[i] for r[i] if given (the near
