@@ -1563,7 +1563,10 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                         const panel &h = hull[i];
                         Eigen::Vector3cd dN;
                         const Eigen::Vector3cd dl = delta_n(mir(h.c), mir(h.n), &dN);
-                        Fv2 += 0.25*rho*v.squaredNorm()*h.n(0)*h.area;
+                        // not in the wedge between an overhang (the stern counter, as wl_min_nh) and the free surface, where the
+                        // unsteady velocity of the linear solution is singular (wl_max_kz)
+                        const bool wedge = U > 0.0 && std::hypot(h.n(0), h.n(1)) < o.wl_min_nh && h.n(2) < 0.0 && -r.k0*h.c(2) < o.wl_max_kz;
+                        if(!wedge) Fv2 += 0.25*rho*v.squaredNorm()*h.n(0)*h.area;
                         Fdp += -0.5*std::real(dl.dot(gp))*h.n(0)*h.area;     // dot: conj of the first
                         // the modes' turning of the normal with the first-order pressure (the rigid rotation's below)
                         if(flex) Frot += -0.5*std::real((-rho*(-I*we*phi + q) - rho*g*dl(2))*std::conj(dN(0)))*h.area;

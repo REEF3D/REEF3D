@@ -125,6 +125,11 @@ namespace coral
         bool near_field = true;            // the near-field added resistance (raw_near)
         double wl_min_nh = 0.5;            // near field at speed: the waterline edges of panels with |n_h| below this (a stern
                                            // counter meeting z = 0 at under 30 degrees) left out of the waterline strip (0: all kept)
+        // the square of the unsteady velocity (near field) is left out on the panels of such an overhang (|n_h| <
+        // wl_min_nh, facing down) that lie within k0 |z| < wl_max_kz of the free surface: in the thin wedge of water
+        // between a counter and the free surface the linear solution's velocity is singular (RIOS bulk carrier, lambda/L
+        // 0.5: 300 - 500 per unit amplitude against 15 at the bow). 0: all panels (default)
+        double wl_max_kz = 0.0;
         // the restoring of the steady pressure p_s = -rho (|W|^2 - U^2)/2 of the base flow (zero for the uniform stream):
         // the hull moving through its gradient, the turning of the normals and the strip at the water line that the
         // vertical motion wets, C_jk = int (a_k . grad p_s) N_j dS + int p_s dN_j/dxi_k dS - oint p_s N_j a_k,z dl/|n_h|

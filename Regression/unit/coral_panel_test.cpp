@@ -1183,6 +1183,22 @@ static void test_rankine_seakeeping()
     check(rn.raw_near_parts(0) == 0.0 && r.raw_near_parts(0) != 0.0 && dn < 1e-6*std::fabs(r.raw_near),
           fmt("Rankine near field: the waterline strip %.4g of %.4g, none with wl_min_nh > 1 (the rest within %.1e)",
               r.raw_near_parts(0), r.raw_near, dn));
+    // wl_max_kz: the square of the unsteady velocity left out on the panels of an overhang (|n_h| < wl_min_nh, facing
+    // down) within k0 |z| < wl_max_kz of the free surface. With wl_min_nh > 1 every panel of the Wigley hull is one
+    // (n_z < 0 everywhere): a large wl_max_kz leaves the whole term out, a small one a part, 0 none; the other parts stay
+    {
+        rankine_options rk = rw;
+        rk.wl_max_kz = 1.0e9;
+        const seakeeping_result ra = rankine_seakeeping(pm, rk).solve(so)[0];
+        rk.wl_max_kz = 0.5*so.w0[0]*so.w0[0]/g*0.1875;      // the upper half of the draught
+        const seakeeping_result rp = rankine_seakeeping(pm, rk).solve(so)[0];
+        const double v0 = rn.raw_near_parts(1), vp = rp.raw_near_parts(1);
+        const double dr = std::fabs((ra.raw_near - ra.raw_near_parts(1)) - (rn.raw_near - v0));
+        check(ra.raw_near_parts(1) == 0.0 && v0 != 0.0 && vp != v0 && vp != 0.0 && dr < 1e-6*std::fabs(rn.raw_near)
+              && std::abs(ra.xi(2) - rn.xi(2)) == 0.0,
+              fmt("Rankine near field, wl_max_kz: the velocity's square %.4g, %.4g with the upper half of the draught left out, none left with all "
+                  "panels out (the rest within %.1e)", v0, vp, dr));
+    }
     bool thrown = false;
     rankine_options ru = ro;
     ru.radiation = 1;

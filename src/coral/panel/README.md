@@ -214,7 +214,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
   rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [equations <file>] [steady_restoring] [hull_flux] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
-           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>]
+           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
 ```
@@ -453,6 +453,30 @@ heave at lambda/L 1.25 / 1.5 from +8 / +32 % to -3 / +23 %, but the pitch at 1.0
 KCS (Fn 0.26, 220 stations, validation/13_kcs/task10_steady): heave and pitch 0 - 4 % smaller, the near-field added
 resistance 1 - 7 % smaller. The damping is the measured one with it, the motions are not better for it (the pitch
 is low for another reason): off by default. No cost.
+
+**The near-field added resistance under a stern counter (`wl_min_nh`, `wl_max_kz <v>`; 2026-12-14).** In the thin
+wedge of water between an overhanging counter and the free surface the linear solution's unsteady velocity is singular.
+On the RIOS bulk carrier (Fn 0.18, 160 stations, faded flow; fnpf-coral validation/22_rios_bulker, where the added
+resistance is measured) it is 300 - 500 per unit amplitude on the counter's panels within 5 mm of the surface at
+lambda/L 0.5, against 15 at the bow; the potential itself, the linear forces and the motions are not touched. Two
+terms of the near field take it up:
+- the waterline strip: the counter's edges with |n_h| 0.5 - 0.7 give -18 / -4.9 / -5.9 in sigma at lambda/L 0.5 / 0.8 /
+  1.0 and make it negative (-11.0 / -1.9 / 1.3; measured 2.1 / 2.6 / 6.6). `wl_min_nh 0.7` leaves them out: 7.0 / 3.0 /
+  7.2, and 6.0 / 3.7 at 1.25 / 1.5 as before (measured 8.8 / 3.5);
+- the square of the velocity on those panels, +5.7 at lambda/L 0.5. New: `wl_max_kz <v>` leaves the term out on the
+  panels of an overhang (|n_h| < wl_min_nh, facing down) within k0 |z| < v of the free surface. With 0.03: sigma 1.4 /
+  2.0 / 4.3 / 3.5 at lambda/L 0.5 / 0.8 / 1.0 / 1.5 (0.01: 2.6 / 2.1 / 4.8; 0.1: 1.3 / 1.9 / 4.1 / 3.2). The agreement
+  at lambda/L 0.8 - 1.0 without it (3.0 / 7.2) rests on the same singular panels (+1.1 / +2.9); without them the
+  added resistance is 25 - 35 % low in short waves, as the diffraction force and the relative motion at the bow are.
+KCS (Fn 0.26, validation/13_kcs/task10_steady, Simonsen's model at lambda/L 1.15 / 1.33): `wl_min_nh 0.7` changes
+nothing (10.04 / 8.24); `wl_max_kz 0.03` takes 0.5 / 0.4 off (9.51 / 7.85) and 0.1 0.9 / 0.8, the same on 160, 220 and
+320 stations (no sign there that the counter's part is a fault of the mesh). The mesh scatter of sigma on KCS is in
+another term, the motion through the pressure's gradient: -4.6 / -3.5 / -4.4 on 160 / 220 / 320 stations at lambda/L 1.33,
+sigma 7.07 / 8.24 / 7.48 against the measured 8.62: the 220 stations used so far flatter it by 10 %.
+Defaults unchanged (`wl_min_nh` 0.5, `wl_max_kz` 0: all panels). For a hull whose counter meets the water at a small
+angle (RIOS) use `wl_min_nh 0.7 wl_max_kz 0.03`. Unit test: on a Wigley hull with every panel declared an overhang
+the velocity's square is -81.3, -38.7 with the upper half of the draught left out and 0 with all of it, the other
+parts unchanged.
 
 **The motions' equation in a file (`equations <file>`; 2026-12-14).** Per frequency one line with Fr, lambda/L, w0,
 we, the complex wave forces X1..X6 and motions xi1..xi6 (re, im; per unit wave amplitude, exp(-i we t), phase against
