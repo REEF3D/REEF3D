@@ -379,11 +379,13 @@ rankine_seakeeping::infinite_limit rankine_seakeeping::infinite_frequency(double
         const Eigen::MatrixXd sig = M.partialPivLu().solve(rhs);
         const Eigen::MatrixXd ph = S*sig;    // psi, chi on the hull
         // direct: W . grad psi, W . grad chi on the hull (the normal part of the body condition)
-        Eigen::MatrixXd wg;
+        Eigen::MatrixXd wg, fl[3];       // fl: (W . n) grad psi, grad chi (hull_flux)
+        const bool flux = o.direct_pressure && o.hull_flux;
         if(o.direct_pressure)
         {
             const Eigen::MatrixXd gx = G[0]*sig, gy = G[1]*sig, gz = G[2]*sig;
             wg.resize(nH, 2*nr);
+            if(flux) for(int k = 0; k < 3; ++k) fl[k].resize(nH, 2*nr);
             for(int i = 0; i < nH; ++i)
             {
                 const Vec3 &n = hull[i].n, W = o.double_body ? Vec3(U*base_flow(db_v[i], hull[i].c(0))) : Vec3(-U, 0.0, 0.0);
@@ -391,9 +393,24 @@ rankine_seakeeping::infinite_limit rankine_seakeeping::infinite_frequency(double
                 {
                     const double vn = n(0)*gx(i, c) + n(1)*gy(i, c) + n(2)*gz(i, c);
                     wg(i, c) = W(0)*gx(i, c) + W(1)*gy(i, c) + W(2)*gz(i, c) + (rhs(i, c) - vn)*W.dot(n);
+                    if(flux)
+                    {
+                        const Vec3 gr = Vec3(gx(i, c), gy(i, c), gz(i, c)) + (rhs(i, c) - vn)*n;
+                        for(int k = 0; k < 3; ++k) fl[k](i, c) = W.dot(n)*gr(k);
+                    }
                 }
             }
         }
+        // (W . n) a_d . grad of column c at panel i, a_d the rigid displacement of mode d
+        auto fx = [&](int i, int c, int d)
+        {
+            if(!flux || d >= 6) return 0.0;
+            const Vec3 f(fl[0](i, c), fl[1](i, c), fl[2](i, c));
+            if(d < 3) return f(d);
+            Vec3 e = Vec3::Zero();
+            e(d - 3) = 1.0;
+            return e.cross(Vec3(hull[i].c - o.ref)).dot(f);
+        };
         for(int c = 0; c < nr; ++c)
             for(int d : modes)
             {
@@ -404,8 +421,8 @@ rankine_seakeeping::infinite_limit rankine_seakeeping::infinite_frequency(double
                     a += -w*ph(i, c)*nj[i](d);
                     if(o.direct_pressure)
                     {
-                        b += -w*(ph(i, nr + c) + wg(i, c))*nj[i](d);
-                        cc += -w*wg(i, nr + c)*nj[i](d);
+                        b += -w*((ph(i, nr + c) + wg(i, c))*nj[i](d) - fx(i, c, d));
+                        cc += -w*(wg(i, nr + c)*nj[i](d) - fx(i, nr + c, d));
                     }
                     else
                     {
@@ -1182,12 +1199,14 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             // tangential part, the normal one of the body condition). Tuck's theorem, exact for a closed smooth hull with
             // W . n = 0, needs the m-terms' second derivatives of the steady flow, which on a full hull (KCS's aft run and
             // stern counter) are not resolved: B55 30 % low on any mesh
-            Eigen::MatrixXcd qw;
+            Eigen::MatrixXcd qw, fl[3];      // fl: (W . n) grad phi (hull_flux)
+            const bool flux = direct && o.hull_flux;
             if(direct)
             {
                 const auto gh = selv(ghA, iw);
                 const Eigen::MatrixXcd &vx = gh[0], &vy = gh[1], &vz = gh[2];
                 qw.resize(nH, nr + 1);
+                if(flux) for(int k = 0; k < 3; ++k) fl[k].resize(nH, nr + 1);
                 for(int i = 0; i < nH; ++i)
                 {
                     const Vec3 &n = hull[i].n, &W = Wh[i];
@@ -1195,6 +1214,13 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     {
                         const cplx vn = n(0)*vx(i, c) + n(1)*vy(i, c) + n(2)*vz(i, c);
                         qw(i, c) = W(0)*vx(i, c) + W(1)*vy(i, c) + W(2)*vz(i, c) + (rhs(i, c) - vn)*W.dot(n);
+                        if(flux)
+                        {
+                            const cplx dn = rhs(i, c) - vn;
+                            fl[0](i, c) = W.dot(n)*(vx(i, c) + dn*n(0));
+                            fl[1](i, c) = W.dot(n)*(vy(i, c) + dn*n(1));
+                            fl[2](i, c) = W.dot(n)*(vz(i, c) + dn*n(2));
+                        }
                     }
                 }
             }
@@ -1208,6 +1234,20 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                         if(sgn[d] == p)
                             F(d) += direct ? 2.0*A*rho*(-I*we*ph(i, c) + qw(i, c))*nj[i](d)
                                            : 2.0*A*rho*(-I*we*ph(i, c)*nj[i](d) - mj[i](d)*ph(i, c));
+                    // the momentum the base flow carries through the hull, rigid modes
+                    if(flux)
+                    {
+                        const Eigen::Vector3cd f(fl[0](i, c), fl[1](i, c), fl[2](i, c));
+                        const Vec3 r = hull[i].c - o.ref;
+                        for(int d = 0; d < std::min(ND, 6); ++d)
+                            if(sgn[d] == p)
+                            {
+                                Vec3 e = Vec3::Zero();
+                                e(d%3) = 1.0;
+                                const Vec3 a = d < 3 ? e : Vec3(e.cross(r));
+                                F(d) -= 2.0*A*rho*(a(0)*f(0) + a(1)*f(1) + a(2)*f(2));
+                            }
+                    }
                 }
                 if(c < nr) Tw[iw].col(modes[c]) = F;
                 else Xd[iw] += F;

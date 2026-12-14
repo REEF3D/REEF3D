@@ -131,6 +131,12 @@ namespace coral
         // (a_k the displacement of a hull point in mode k, N the generalised normal). Added to the restoring of the
         // motions and to C_speed of the database. The unsteady wave's part of the strip is not in it.
         bool steady_restoring = false;
+        // where the base flow crosses the hull (W . n not zero: the uniform stream, the faded double-body flow) it carries
+        // the unsteady momentum through it; the pressure integral alone then breaks Timman and Newman's symmetry (a damping
+        // in the limit of high frequency). With this the flux is taken off the direct pressure's force,
+        // F_j -= rho int (W . n) (a_j . grad phi) dS (a_j the displacement of a hull point in rigid mode j), which is
+        // Tuck's theorem without the second derivatives of the steady flow. Nothing where W . n = 0.
+        bool hull_flux = false;
         bool direct_pressure = true;       // the radiation and diffraction forces from p1 = -rho (-i w + W . grad) phi on the hull
                                            // (false: Tuck's theorem, int n_j W . grad phi = -int m_j phi)
         // the linear system per frequency and parity: 0 dense LU (N^3), 1 iterative: the influence of the hull and

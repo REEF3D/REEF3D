@@ -3057,6 +3057,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.fs_growth = it.get("fs_growth", rk.fs_growth);
                 rk.double_body = !it.has("neumann_kelvin");
                 rk.steady_restoring = it.has("steady_restoring");
+                rk.hull_flux = it.has("hull_flux");
                 // the double-body flow faded to the uniform stream from x1 to x0 (e.g. over the stern counter); may repeat
                 for(int i=it.find("uniform_fade"); i>=0; i=it.find("uniform_fade", i+1))
                 {

@@ -213,7 +213,7 @@ wave-cut analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
-  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [equations <file>] [steady_restoring] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [equations <file>] [steady_restoring] [hull_flux] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -425,6 +425,29 @@ B_inf55 -13 against -0.3 and -0.7 without them, -24 and -23 with the uniform str
 validation/13_kcs/task10_steady): with the fades the term takes the heave at lambda/L 1.5 from +49 to +31 % (IIHR) and
 from +11 to -2 % (Simonsen) with the pitch within 11 %, but the near-field added resistance falls to 14 - 24 % below
 Simonsen's; without the fades the pitch stays 9 - 28 % high there (the stern counter). Off by default. No cost (one pass over the hull panels).
+
+**The momentum the base flow carries through the hull (`hull_flux`, default off; 2026-12-14).** Where the base flow
+crosses the hull (W . n not zero: the uniform stream of `neumann_kelvin`, the double-body flow faded by `uniform_fade`)
+it carries the unsteady momentum rho grad phi through the surface. The direct pressure integral does not know of it
+and then breaks Timman and Newman's symmetry: a damping B_inf33, B_inf55 in the limit of high frequency and
+B_inf35 not -B_inf53. For any W with div W = 0, int N_j (W . grad phi) dS = int (W . n)(a_j . grad phi) dS
+- int m_j phi dS + waterline (a_j the displacement of a hull point in rigid mode j); `hull_flux` takes the first term
+off the force, F_j -= rho int (W . n)(a_j . grad phi) dS, in the radiation and diffraction forces and in B_inf and
+C_speed. This is Tuck's theorem without the second derivatives of the steady flow (which are not resolved on a full
+hull). Rigid modes only; nothing changes where W . n = 0 (the unfaded double body: 2e-16).
+Unit test (a Wigley hull with the beam growing 0.5 to 1.5 times from stern to bow, 30 x 6 panels, U 1 m/s):
+|B_inf35 + B_inf53|/B_inf35 0.598 -> 0.065 with the uniform stream and 0.139 -> 0.078 with the faded flow; |B_inf55|
+2.72 -> 0.37 and 1.87 -> 0.09 (on 60 x 12 panels 0.030 and 0.037; 0.18 and 0.11).
+RIOS bulk carrier (Fn 0.18, 160 stations, fnpf-coral validation/22_rios_bulker): B_inf33 / B_inf55 -11.8 / -13.3 ->
+-1.9 / -2.5 with the fades, -23.8 / -23.4 -> -2.9 / -3.2 with the uniform stream (-0.3 / -0.7 without fades);
+B_inf35, B_inf53 119.8, -117.6 -> 117.2, -123.8. Against the forced-motion tests (load cells) at lambda/L 1.0 / 1.25 /
+1.5, faded flow: B55/(rho V L^2 we) 0.0255 / 0.0324 / 0.0369 -> 0.0296 / 0.0373 / 0.0426 (measured 0.0290 / 0.0375 /
+0.0446: from 12 - 17 % low to within 5 %); B33 0.421 / 0.601 / 0.764 -> 0.444 / 0.627 / 0.794 (measured 0.401 / 0.622 /
+0.816); A33, A55 1 - 2 % smaller; A35 and A53 0.002 - 0.004 more negative (away from the measured ones). Motions:
+heave at lambda/L 1.25 / 1.5 from +8 / +32 % to -3 / +23 %, but the pitch at 1.0 / 1.25 from -16 / -18 % to -20 / -25 %.
+KCS (Fn 0.26, 220 stations, validation/13_kcs/task10_steady): heave and pitch 0 - 4 % smaller, the near-field added
+resistance 1 - 7 % smaller. The damping is the measured one with it, the motions are not better for it (the pitch
+is low for another reason): off by default. No cost.
 
 **The motions' equation in a file (`equations <file>`; 2026-12-14).** Per frequency one line with Fr, lambda/L, w0,
 we, the complex wave forces X1..X6 and motions xi1..xi6 (re, im; per unit wave amplitude, exp(-i we t), phase against

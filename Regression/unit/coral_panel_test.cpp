@@ -1246,6 +1246,46 @@ static void test_rankine_seakeeping()
         check(es < 0.01 && ec < 0.08, fmt("Rankine m-terms, hemisphere at speed: B_inf35, B_inf53, C_inf55 %.1e of U A_inf33/R; C_inf33 "
                                           "direct and by Tuck's theorem within %.3f", es, ec));
     }
+    // the momentum the base flow carries through the hull (hull_flux): with the uniform stream and with the faded
+    // double-body flow W . n is not zero and the pressure integral alone leaves B_inf33, B_inf55 and unequal cross terms
+    // on a hull without fore-aft symmetry (a Wigley hull, its beam 0.5 to 1.5 times from stern to bow); with the flux
+    // B_inf35 = -B_inf53 (Timman and Newman) and no B_inf55
+    {
+        const double Lw = 2.0;
+        const panel_mesh w = panel_mesh::wigley(Lw, 0.3, 0.125, 30, 6);
+        panel_mesh pa;
+        for(const panel &q : w.p)
+        {
+            std::vector<Vec3> v;
+            for(int k = 0; k < q.nv; ++k) {Vec3 x = q.v[k]; x(1) *= 1.0 + x(0)/Lw; v.push_back(x);}
+            pa.add(v, 0);
+        }
+        double s0[2], s1[2], d0[2], d1[2], b35 = 0.0;
+        for(int db = 0; db < 2; ++db)
+        {
+            rankine_options rf;
+            rf.verbose = false;
+            rf.double_body = db == 1;
+            if(db) {rf.fade_potential = true; rf.fade.push_back({-0.9, -0.7}); rf.fade.push_back({0.9, 0.7});}
+            const auto a0 = rankine_seakeeping(pa, rf).infinite_frequency(1.0);
+            rf.hull_flux = true;
+            const auto a1 = rankine_seakeeping(pa, rf).infinite_frequency(1.0);
+            s0[db] = std::fabs(a0.B(2,4) + a0.B(4,2))/std::fabs(a1.B(2,4)); s1[db] = std::fabs(a1.B(2,4) + a1.B(4,2))/std::fabs(a1.B(2,4));
+            d0[db] = std::fabs(a0.B(4,4)); d1[db] = std::fabs(a1.B(4,4));
+            b35 = a1.B(2,4);
+        }
+        rankine_options rn;
+        rn.verbose = false;
+        const auto n0 = rankine_seakeeping(pa, rn).infinite_frequency(1.0);
+        rn.hull_flux = true;
+        const auto n1 = rankine_seakeeping(pa, rn).infinite_frequency(1.0);
+        char bf[400];
+        std::snprintf(bf, sizeof bf, "hull flux, hull without fore-aft symmetry: |B_inf35 + B_inf53|/B_inf35 %.3f -> %.3f (uniform stream), "
+                      "%.3f -> %.3f (faded); |B_inf55| %.3f -> %.3f, %.3f -> %.3f; double body without fades changed by %.1e",
+                      s0[0], s1[0], s0[1], s1[1], d0[0], d1[0], d0[1], d1[1], (n1.B - n0.B).norm()/n0.B.norm());
+        check(s1[0] < 0.1 && s1[1] < 0.1 && s0[0] > 0.4 && d1[0] < 0.2*d0[0] && d1[1] < 0.2*d0[1] && b35 > 0.0
+              && (n1.B - n0.B).norm() < 0.02*n0.B.norm(), bf);
+    }
     // the steady pressure's restoring (steady_restoring): a hemisphere turned about its centre is the same body in the same
     // flow, so the pitch gives no force (the gradient's part, the turning of the normals and the waterline strip cancel);
     // the heave term against the quadrature of the analytic flow about the sphere, Phi = -U x (1 + R^3/(2 r^3)); none with
