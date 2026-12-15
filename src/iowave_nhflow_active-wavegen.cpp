@@ -119,11 +119,12 @@ void iowave::nhflow_active_wavegen(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
         
         
         // B 98 9: the second-order discharge of the paddle per unit width (signal and correction, without the current,
-        // times the surface elevation) for the moving face (arc_paddle::face). The paddle table of B 119 with B 114
-        // f2min < 0 keeps the slow difference frequencies, the slow part of the moving face of the signal (most of it:
-        // 70 % in a 2D flume with regular waves); then the face covers the correction alone, not the signal twice.
+        // times the surface elevation) for the moving face (arc_paddle::face). The face covers the correction alone,
+        // not the signal twice, where the signal has its own: A 515 4 (the flux of the signal over the still-water
+        // depth, no net <u eta>), or the paddle table of B 119 with B 114 f2min < 0 (the slow difference frequencies,
+        // most of the slow part: 70 % in a 2D flume with regular waves).
         double qsum=0.0, wsum=0.0;
-        const bool face_signal = !(p->B119==1 && p->B114_f2min<0.0 && p->B92>=21 && p->B92<=23);
+        const bool face_signal = !(p->A515==4 || (p->B119==1 && p->B114_f2min<0.0 && p->B92>=21 && p->B92<=23));
         
         // wavegen
         count=0;

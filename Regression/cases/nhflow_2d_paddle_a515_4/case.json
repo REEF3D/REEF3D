@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_2d_paddle_beach",
+ "ctrl_set": {
+  "B 98": "9"
+ },
+ "ctrl_add": [
+  "A 515 4",
+  "B 538 0.25 2.0 0.0 1.0"
+ ],
+ "np": 1,
+ "steps": 300,
+ "description": "nhflow_2d_paddle_beach with paddle absorption at x- (B 98 9, B 538 0.25 2) and the mass-conservative wavemaker A 515 4 (the flux of the signal over the still-water depth): the moving face of the x- paddle covers its correction alone, not the signal (Henri's SWS twin).",
+ "tags": [
+  "2d",
+  "nhflow",
+  "waves",
+  "iowave"
+ ],
+ "covers": [
+  "iowave::nhflow_active_wavegen: the moving face with A 515 4 (face_signal false)"
+ ]
+}
