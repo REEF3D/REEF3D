@@ -329,6 +329,16 @@ double arc_paddle::velocity(double t) const
     return ycur + fac*(ycur-yprev);
 }
 
+// the moving face: first-order low-pass of the second-order discharge U eta of the paddle
+void arc_paddle::face(lexer *p, double q, double dt)
+{
+    if(tface<=0.0 || p->count==count_face)
+    return;
+
+    count_face = p->count;
+    qlp += std::min(dt/tface,1.0)*(q-qlp);
+}
+
 // incoming wave of amplitude 1 at the paddle face: e = 2 + G U, U = H e (paddle at x- orientation),
 // outgoing 1 + P U
 double arc_paddle::reflection(double f) const
@@ -398,4 +408,21 @@ void arc_paddle::ckpt_restore(const std::vector<double> &v, size_t &k)
     if(n==buf.size())
     buf.assign(v.begin()+k,v.begin()+k+n);
     k += n;
+}
+
+void arc_paddle::ckpt_face_state(std::vector<double> &v) const
+{
+    v.push_back(double(count_face));
+    v.push_back(qlp);
+}
+
+void arc_paddle::ckpt_face_restore(const std::vector<double> &v, size_t &k)
+{
+    if(k+2>v.size())
+    {
+        k = v.size();
+        return;
+    }
+    count_face = int(v[k++]);
+    qlp = v[k++];
 }

@@ -46,6 +46,19 @@ class lexer;
 // Least squares with the relative error |H/H_i - target|, under the condition that the paddle is passive at all
 // frequencies, Re(-H) >= 0 (reflection coefficient <= 1; active set of these constraints).
 // amp (0..1) scales the filter (AwaSys amplification coefficient): 0 leaves a fixed wall.
+//
+// The moving face (second order, B 98 9 and B 99 9): the paddle stays at the edge of the grid, the real one stands at
+// its displacement X from it. The edge then passes d(X D)/dt = U D + X eta_t (D the depth at the face), the depth
+// integral of the Taylor term U - X du/dx of the moving paddle, not U D alone. X stays bounded (stroke, drift
+// compensation of the lab), so over a test the paddle passes no net volume, as in a closed flume: the mass flux of the
+// waves (Stokes transport, U and eta in phase) comes back as the return current. With U D alone an absorbing paddle
+// lets that transport out and the flume drains (x+), a wavemaker pumps it in (x-).
+// Taken with eta_t from the surface at the face the term is unstable (loop gain X / dx, it diverged at X = dx), and its
+// oscillating part (twice the wave frequency) only radiates a small second-order wave; so the face gets its slow part:
+// with X bounded the mean of X eta_t is -mean(U eta), and the face gets the low-pass (time constant tface = 2 / flow)
+// of the second-order discharge U eta of the paddle with the opposite sign: face() once per step with U eta,
+// face_velocity(D) = -lowpass / D added to the paddle velocity. Only U eta, not U D: the low-pass of the first-order
+// U h leaks (1 / (w tface), 5 % at 0.5 Hz) and changed the absorption.
 class arc_paddle
 {
 public:
@@ -58,6 +71,14 @@ public:
     // velocity correction [m/s] along +x at time t (linear extrapolation over at most one filter step)
     double velocity(double t) const;
 
+    // the moving face, once per step (all ranks the same value): q the second-order discharge of the paddle per unit
+    // width [m^2/s] along +x (paddle velocity, without the current and the face velocity, times the surface elevation
+    // at the face), dt the step [s]; face_velocity(D) the velocity [m/s] along +x to add at a column of depth D.
+    // Without the filter too (tface from paddle_ini).
+    void face(lexer*, double q, double dt);
+    double face_velocity(double D) const { return tface>0.0 ? -qlp/std::max(D,1.0e-6) : 0.0; }
+    double face_discharge() const { return qlp; }
+
     // theoretical reflection coefficient of the designed filter at f [Hz]
     double reflection(double f) const;
 
@@ -67,10 +88,13 @@ public:
     // checkpoints (P 48, I 45): samples and outputs (the filter comes again from ini)
     void ckpt_state(std::vector<double>&) const;
     void ckpt_restore(const std::vector<double>&, size_t&);
+    void ckpt_face_state(std::vector<double>&) const;
+    void ckpt_face_restore(const std::vector<double>&, size_t&);
 
     bool on=false;
     int side=0, L=0;
     double hd=1.0, flow=0.0, fhigh=0.0, tf=0.0, amp=1.0, dtf=0.0;
+    double tface=0.0;               // time constant of the moving face [s] (0: none)
 
 private:
     void transfer(double f, double &P, double &Q) const;
@@ -81,6 +105,10 @@ private:
     int head=0, nsample=0;
     double tnext=0.0, tprev=-1.0, eprev=0.0;
     double ycur=0.0, yprev=0.0, tcur=-1.0;
+
+    // the moving face: low-passed second-order discharge of the paddle [m^2/s]
+    int count_face=-1;
+    double qlp=0.0;
 };
 
 #endif
