@@ -3066,6 +3066,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     rk.fade.push_back({fx0, fx1});
                 }
                 rk.fade_potential = it.has("fade_potential");
+                // restoring_add <C33> <C35> <C53> <C55>: a restoring of heave and pitch given from outside
+                if(const int i=it.find("restoring_add"); i>=0)
+                    rk.restoring_add = Eigen::Vector4d(it.num(i+1), it.num(i+2), it.num(i+3), it.num(i+4));
                 rk.frequency_threads = (int)it.get("frequency_threads", (double)rk.frequency_threads);
                 // hull_lift <b> [x_p] | hull_lift auto [x_p]: auto: the hull as a wing of low aspect ratio,
                 // b = rho/2 U L B C_La with C_La = pi (B/L)/2, that is rho pi U B^2/4 (per speed)

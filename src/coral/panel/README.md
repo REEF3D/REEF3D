@@ -213,7 +213,7 @@ wave-cut analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
-  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [equations <file>] [steady_restoring] [hull_flux] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -482,6 +482,39 @@ effective A35, A53 by 0.001, sigma 12.1 -> 13.6 at lambda/L 1.0 and by 0.05 at 1
 meets the water at a small angle (RIOS) add `wl_max_kz 0.03`. Unit test: on a Wigley hull with every panel declared an overhang
 the velocity's square is -81.3, -38.7 with the upper half of the draught left out and 0 with all of it, the other
 parts unchanged.
+
+**A restoring given from outside (`restoring_add <C33> <C35> <C53> <C55>`; 2026-12-15).** Added as it is to the
+restoring of heave and pitch about the reference point [N/m, N, N, N m] in the motions' solve (not in the database).
+Meant for the restoring of the steady flow taken from the steady solver itself: `resistance ... method dawson` with
+the hull fixed at five positions (even, raised and sunk, trimmed both ways), the vertical force and the trim moment
+differenced (fnpf-coral validation/13_kcs/task10_steady/steady, 22_rios_bulker/steady), less the method's own speed
+term C_speed of the database. That quantity is the motion equation's restoring at zero frequency and holds the
+steady wave's share, which neither C_speed nor `steady_restoring` has.
+KCS, Fn 0.26, 220 stations (validation/13_kcs/task10_steady; C33 60398 N/m, C55 200734 N m hydrostatic). The speed's
+restoring C33 / C35 / C53 / C55:
+
+| | C33 [N/m] | C35 [N] | C53 [N] | C55 [N m] |
+|---|---|---|---|---|
+| Dawson differenced, 220 stations (160) | 789 (692) | 8709 (8152) | 8354 (8034) | 13232 (11811) |
+| C_speed, double body without fades | -2417 | 2067 | 2374 | -22769 |
+| the same with `steady_restoring` | 1207 | 1733 | 2044 | 2636 |
+| C_speed, faded flow | -1688 | -988 | -436 | -16337 |
+| the same with `steady_restoring` | 370 | -1654 | -1122 | -9670 |
+
+The m-terms alone take 8 - 11 % off the pitch restoring where the steady solver adds 7 %; `steady_restoring` mends
+most of it with the unfaded flow and half of it with the faded one. Heave / pitch against Simonsen et al. (2013) at
+lambda/L 1.15 / 1.33 / 1.5 / 2.0 with the unfaded flow and `restoring_add 3206 6642 5980 36001` (Dawson less C_speed):
++6 / +2 / +6 / +6 % and -6 / -5 / +1 / -5 % (faded flow, the setting so far: +9 / +7 / +11 / +7 % and -2 / -2 / -7 /
+-5 %; unfaded with `steady_restoring`: +7 / -11 / -12 / -6 % and +7 / +5 / +9 / +3 %). On 160 / 220 / 320 stations
+heave 1.109 / 1.133 / 1.158 and pitch 0.894 / 0.918 / 0.936 at lambda/L 1.33. With the faded flow the same restoring
+gives a pitch 20 - 25 % low: the fades change A and B of the cross terms, the two do not go together. Against the
+IIHR model the heave at lambda/L 1.25 - 1.5 stays 42 - 44 % high. The near-field added resistance of the unfaded
+flow depends on the mesh as before. RIOS bulk carrier: the same replacement gave heave -9 / +3 / +14 % and pitch
+-13 / -11 / +3 % at lambda/L 1.0 / 1.25 / 1.5, no better than `steady_restoring` (-9 / +4 / +6 %, -13 / -6 / +6 %).
+Wigley III, Fn 0.3 (validation/09_wigley_seakeeping/task5_restoring; Dawson -225 N/m, 42 N, -17 N, -308 N m, the same
+on three meshes, softer than C_speed -131, 0, 0, -200): rms deviation from Journee's tests over lambda/L 0.907 - 2.0
+heave 5 -> 9 %, pitch 12 -> 9 %, near-field added resistance 24 -> 35 %. So the gain is KCS's, not a rule.
+Unit test: C33, C35, C53, C55 changed by the given numbers and nothing else, A, B and the wave forces unchanged.
 
 **The motions' equation in a file (`equations <file>`; 2026-12-14).** Per frequency one line with Fr, lambda/L, w0,
 we, the complex wave forces X1..X6 and motions xi1..xi6 (re, im; per unit wave amplitude, exp(-i we t), phase against

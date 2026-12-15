@@ -887,6 +887,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         C(3, 5) += mass*g*rc(0); C(4, 5) += mass*g*rc(1);
         C += restoring();
         if(o.steady_restoring) C += steady_restoring(U);
+        C(2, 2) += o.restoring_add(0); C(2, 4) += o.restoring_add(1); C(4, 2) += o.restoring_add(2); C(4, 4) += o.restoring_add(3);
     }
     std::vector<int> fr = so.free;
     if(fr.empty()) for(int d = 0; d < ND; ++d) fr.push_back(d);

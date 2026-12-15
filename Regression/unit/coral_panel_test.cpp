@@ -1183,6 +1183,25 @@ static void test_rankine_seakeeping()
     check(rn.raw_near_parts(0) == 0.0 && r.raw_near_parts(0) != 0.0 && dn < 1e-6*std::fabs(r.raw_near),
           fmt("Rankine near field: the waterline strip %.4g of %.4g, none with wl_min_nh > 1 (the rest within %.1e)",
               r.raw_near_parts(0), r.raw_near, dn));
+    // restoring_add: a restoring of heave and pitch given from outside goes into C as it is; A, B and the wave forces
+    // stay, the motions follow
+    {
+        rankine_options rc = ro;
+        rc.near_field = false;
+        const seakeeping_result c0 = rankine_seakeeping(pm, rc).solve(so)[0];
+        rc.restoring_add = Eigen::Vector4d(300.0, -40.0, 25.0, 150.0);
+        const seakeeping_result c1 = rankine_seakeeping(pm, rc).solve(so)[0];
+        MatX dC = c1.C - c0.C;
+        const double d33 = dC(2,2), d35 = dC(2,4), d53 = dC(4,2), d55 = dC(4,4);
+        dC(2,2) = dC(2,4) = dC(4,2) = dC(4,4) = 0.0;
+        char bfa[300];
+        std::snprintf(bfa, sizeof bfa, "restoring_add: C33, C35, C53, C55 changed by %.4g %.4g %.4g %.4g, nothing else; heave %.4f -> %.4f",
+                      d33, d35, d53, d55, std::abs(c0.xi(2)), std::abs(c1.xi(2)));
+        check(std::fabs(d33 - 300.0) < 1e-9 && std::fabs(d35 + 40.0) < 1e-9 && std::fabs(d53 - 25.0) < 1e-9 && std::fabs(d55 - 150.0) < 1e-9
+              && dC.norm() == 0.0 && (c1.A - c0.A).norm() == 0.0 && (c1.B - c0.B).norm() == 0.0 && (c1.X - c0.X).norm() == 0.0
+              && std::abs(c1.xi(2) - c0.xi(2)) > 1e-6*std::abs(c0.xi(2)),
+              bfa);
+    }
     // wl_max_kz: the square of the unsteady velocity left out on the panels of an overhang (|n_h| < wl_min_nh, facing
     // down) within k0 |z| < wl_max_kz of the free surface. With wl_min_nh > 1 every panel of the Wigley hull is one
     // (n_z < 0 everywhere): a large wl_max_kz leaves the whole term out, a small one a part, 0 none; the other parts stay

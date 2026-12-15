@@ -137,6 +137,11 @@ namespace coral
         // (a_k the displacement of a hull point in mode k, N the generalised normal). Added to the restoring of the
         // motions and to C_speed of the database. The unsteady wave's part of the strip is not in it.
         bool steady_restoring = false;
+        // a restoring given from outside, added to that of heave and pitch about the reference point: C33 [N/m], C35 [N],
+        // C53 [N], C55 [N m] (e.g. the steady flow's vertical force and trim moment differenced over the hull's position,
+        // `resistance` at a few sinkages and trims, less the method's own speed terms). Rigid body's solve only; not
+        // in the database
+        Eigen::Vector4d restoring_add = Eigen::Vector4d::Zero();
         // where the base flow crosses the hull (W . n not zero: the uniform stream, the faded double-body flow) it carries
         // the unsteady momentum through it; the pressure integral alone then breaks Timman and Newman's symmetry (a damping
         // in the limit of high frequency). With this the flux is taken off the direct pressure's force,
