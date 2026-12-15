@@ -370,6 +370,95 @@ static void test_member_sensor()
     }
 }
 
+// the static correction of a superelement's interior: loads on the interior nodes (a brace under its own waves)
+class interior_loads : public load
+{
+public:
+    interior_loads(const superelement &se, std::vector<int> nodes, const Vec3 &F, double w)
+        : se_(se), nodes_(std::move(nodes)), F(F), w(w) {}
+    std::string name() const override {return "interior_loads";}
+    coupling_kind coupling() const override {return coupling_kind::local;}
+    void coupled_bodies(std::vector<int> &b) const override {se_.coupled_bodies(b);}
+    void coupled_coordinates(std::vector<int> &c) const override {se_.coupled_coordinates(c);}
+    void eval(const model &m, double t, VecX &f) const override
+    {
+        const double s = w > 0.0 ? std::sin(w*t) : 1.0;
+        for(int k : nodes_) se_.add_point_force(m, k, s*F, f);
+    }
+    const superelement &se_;
+    std::vector<int> nodes_;
+    Vec3 F;
+    double w;
+};
+
+static void test_static_correction()
+{
+    std::cout<<"static correction of the interior (loads between the interfaces)"<<std::endl;
+    const double L = 8.0, P = 1.0e3;
+    const int n = 10;
+    const beam_section s = beam_section::tube(0.5, 0.02, E, G, rho);
+    {
+        // P down on each interior node of the cantilever, one mode kept: the root's shear (n-1) P and moment
+        // sum P x_k, exact with the correction (statics: the residual flexibility completes K_II^-1)
+        model m;
+        m.gravity = Vec3::Zero();
+        superelement &se = cantilever(m, L, n, s, 1, 1.0, Vec3::Zero());
+        const std::vector<int> nd = se.member_nodes("c");
+        m.add_load(std::make_unique<interior_loads>(se, std::vector<int>(nd.begin() + 1, nd.end() - 1),
+                                                    Vec3(0, 0, -P), 0.0));
+        const int e0 = se.member_elements("c").front();
+        member_sensor on(se, e0, false, "on"), off(se, e0, false, "off", false);
+        const static_result r = static_solve(m, 0.0);
+        const auto a = on.section_forces(m, 0.0), b = off.section_forces(m, 0.0);
+        double M = 0.0;
+        for(int k=1; k<n; ++k) M += P*k*L/n;
+        check(r.converged && std::fabs(a(1) + (n-1)*P) < 1.0e-6*n*P && std::fabs(a(5) + M) < 1.0e-6*M,
+              fmt("root with the correction: Vy %.6g N (%.6g), Mz %.6g N m (%.6g)", a(1), -(n-1)*P, a(5), -M));
+        check(std::fabs(b(5) + M) > 1.0e-3*M,
+              fmt("without it (one mode): Mz %.6g N m, %.2f%% off", b(5), 100.0*std::fabs(b(5) + M)/M));
+        // a mid element: the local shear jumps at the loaded nodes, only the correction has them
+        const int em = se.member_elements("c")[5];
+        member_sensor mon(se, em, false, "mon"), moff(se, em, false, "moff", false);
+        const auto c = mon.section_forces(m, 0.0), d = moff.section_forces(m, 0.0);
+        check(std::fabs(c(1) + (n-6)*P) < 1.0e-6*n*P,
+              fmt("element 6: Vy %.6g N with the correction (%.6g), %.6g N without", c(1), -(n-6)*P, d(1)));
+    }
+    {
+        // harmonic loads on the interior below the first mode: 2 modes with the correction against all modes
+        double Mx[3] = {0.0, 0.0, 0.0}, err[2] = {0.0, 0.0};
+        std::vector<double> ref;
+        const int nall = 6*(n-1);
+        for(int run=0; run<3; ++run)
+        {
+            model m;
+            m.gravity = Vec3::Zero();
+            superelement &se = cantilever(m, L, n, s, run==0 ? nall : 2, 500.0, Vec3::Zero());
+            m.bodies[0].inertia = 1.0*Mat3::Identity();
+            const mode_result mr = modes(m, 0.0, 1);
+            const double w = 2.0*M_PI*0.4*mr.frequency(0), h = 2.0*M_PI/w/200.0;
+            const std::vector<int> nd = se.member_nodes("c");
+            m.add_load(std::make_unique<interior_loads>(se, std::vector<int>(nd.begin() + 1, nd.end() - 1),
+                                                        Vec3(0, 0, -P), w));
+            member_sensor sn(se, se.member_elements("c")[3], false, "sn", run!=2);
+            timeint ti;
+            ti.initialize(m, 0.0);
+            double t = 0.0;
+            for(int i=0; i<800; ++i)
+            {
+                ti.step(m, t, h);
+                t += h;
+                const double My = sn.section_forces(m, t)(5);
+                if(run==0) ref.push_back(My);
+                else err[run-1] = std::max(err[run-1], std::fabs(My - ref[i]));
+                Mx[run] = std::max(Mx[run], std::fabs(My));
+            }
+        }
+        check(err[0] < 0.01*Mx[0],
+              fmt("element 4, f = 0.4 f1: 2 modes with the correction within %.2f%% of all modes (%.0f N m peak); without it %.1f%%",
+                  100.0*err[0]/Mx[0], Mx[0], 100.0*err[1]/Mx[0]));
+    }
+}
+
 int main()
 {
     test_matrices();
@@ -378,6 +467,7 @@ int main()
     test_dynamic();
     test_tripod();
     test_member_sensor();
+    test_static_correction();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
