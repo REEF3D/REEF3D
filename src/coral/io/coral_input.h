@@ -627,6 +627,10 @@ namespace coral
         model m;
         run_settings run;
         std::ostream *msg_out = &std::cout;     // the messages of read (REEF3D: rank 0 only)
+        // read to check the input only (CORAL <file> check, LAGOON's parts editor): the items are read and the model built
+        // as for a run, but the panel solver's work is left out (hydro ... panel: the mesh is read, no database is solved
+        // and the hydro load is not made; resistance and seakeeping: read, not computed)
+        bool check_only = false;
         // shape <body> stl ...: the surface of a body for the output, its triangles' corners in the body's frame (about
         // its centre of gravity), 3 per triangle
         struct body_shape {int body = -1; std::vector<Vec3> vertices;};

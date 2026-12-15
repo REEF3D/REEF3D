@@ -1368,6 +1368,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     po.mode_mass = it.num(i+1); po.mode_zg = it.num(i+2);
                     if(!(po.mode_mass > 0.0) || po.modes.empty()) it.fail("mode_weight <mass> <zg>: a positive mass, with modes");
                 }
+                if(check_only) continue;  // the mesh read; no database solved, no hydro load
                 if(it.has("lid")) pm.add_lid();
                 if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
                 try {*db = panel_solver(pm, po).solve();}
@@ -3165,6 +3166,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(!(rk.aca_eps > 0.0) || !(rk.aca_eta > 0.0) || rk.aca_leaf < 1 || !(rk.gmres_tol > 0.0) || rk.gmres_restart < 1
                    || rk.gmres_maxit < 1)
                     it.fail("aca_eps, aca_eta, gmres_tol: positive; aca_leaf, gmres_restart, gmres_maxit: at least 1");
+                if(check_only) continue;  // read, not computed
                 try
                 {
                     panel_solver ps(pm, po);
@@ -3327,6 +3329,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 catch(const std::exception &e) {it.fail(e.what());}
                 continue;
             }
+            if(check_only) continue;  // read, not computed
             try
             {
                 const auto res = ship_resistance(pm, ro);

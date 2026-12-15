@@ -48,10 +48,19 @@ int main(int argc, char **argv)
     using namespace coral;
     const std::string file = argc > 1 ? argv[1] : "coral.txt";
     std::printf("%s\n", banner());
+    // CORAL <file> check: the input read and the model built, nothing run (the panel solver's work left out)
+    const bool check = argc > 2 && std::string(argv[2]) == "check";
     try
     {
         coral_case c;
+        c.check_only = check;
         c.read(file);
+        if(check)
+        {
+            std::printf("input %s read: %d bodies, %d constraint equations, %d loads\n", file.c_str(), c.m.nbody(),
+                        c.m.ncon(), (int)c.m.load_list.size());
+            return 0;
+        }
         if(argc > 3 && std::string(argv[2]) == "replay")
         {
             const auto w0 = std::chrono::steady_clock::now();
