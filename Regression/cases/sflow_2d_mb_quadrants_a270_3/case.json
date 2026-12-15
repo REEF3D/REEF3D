@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_mb_quadrants",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_mb_quadrants",
+ "same_as_rtol": 1e-12,
+ "same_as_atol": 1e-14,
+ "description": "sflow_2d_mb_quadrants on the reference device in double (A 270 3): the four turned curvilinear blocks around a vertex, dam break over the vertex, every block 1.. on a device of its own; within 1e-12 of the CPU run (atol 1e-14), the gauges of REEF3D_SFLOW_AMR as well (needs patch Metal GPU/SFLOW/0050).",
+ "tags": [
+  "2d",
+  "sflow",
+  "curvilinear",
+  "multiblock",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): multi-block grids (G 50 1), the explicit hydrostatic step: every block 1.. on a device of its own, the cells around the blocks and the ring of the native grid filled before every stage (sflow_f_device_mb.cpp), the walls of curvilinear blocks mirrored along their normals (solids inside the grid, sfl_solid_ghost_e/ep)"
+ ],
+ "architect": "Hans Bihs"
+}

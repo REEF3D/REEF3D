@@ -442,6 +442,7 @@ private:
     int bl_nsleep=0, bl_nupd=0;
     double bedload_place(lexer*, fdm*, double, double, double, int, int, double, double, double);
     slice4 blTx,blTy,blGx,blGy,blH,blC,blCs;
+    slice4 ksbed;   // graded sediment with S 56 > 0: grain roughness per bed column, also for the wall laws of the fluid (roughness::bed_ks)
     // Q 90: one-sided bed slopes per column ((i+1)(knoy+2) + j+1) to the next column in +x, -x, +y, -y
     std::vector<double> blGxp,blGxm,blGyp,blGym;
     int bl_npick=0, bl_ndep=0, bl_nsus=0, bl_nset=0, bl_nslide=0;

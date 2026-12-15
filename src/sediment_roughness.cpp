@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"sediment_fdm.h"
 #include"sediment_mixture.h"
+#include"roughness.h"
 
 sediment_roughness::sediment_roughness(lexer *p)
 {
@@ -45,8 +46,13 @@ void sediment_roughness::start(lexer* p, ghostcell* pgc, sediment_fdm *s, slice 
     
     // multi-fraction bed: grain roughness from the local active layer (S56)
     if(s->pmix!=nullptr && p->S56>0)
+    {
     SLICELOOP4
     s->ks(i,j) = p->S21*s->pmix->ks_diameter(p,i,j);
+    
+    // the wall laws of the fluid at the bed take the same roughness (CFD, S 28 1)
+    roughness::bed_ks = &s->ks;
+    }
     
     if(p->S36==0)
     SLICELOOP4
