@@ -118,6 +118,13 @@ void iowave::nhflow_active_wavegen(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
         }
         
         
+        // B 98 9: the second-order discharge of the paddle per unit width (signal and correction, without the current,
+        // times the surface elevation) for the moving face (arc_paddle::face). The paddle table of B 119 with B 114
+        // f2min < 0 keeps the slow difference frequencies, the slow part of the moving face of the signal (most of it:
+        // 70 % in a 2D flume with regular waves); then the face covers the correction alone, not the signal twice.
+        double qsum=0.0, wsum=0.0;
+        const bool face_signal = !(p->B119==1 && p->B114_f2min<0.0 && p->B92>=21 && p->B92<=23);
+        
         // wavegen
         count=0;
 		for(n=0;n<p->gcin_count;n++)
@@ -195,7 +202,10 @@ void iowave::nhflow_active_wavegen(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
                 if(paddle_in_req)
                 {
                 const double Dc = d->eta(i,j)+d->depth(i,j);
-                const double Up = uval[count]*ramp(p) + p->Ui + Upad;
+                const double Upaddle = uval[count]*ramp(p) + Upad;
+                const double Up = Upaddle + p->Ui + paddle_in.face_velocity(Dc);
+                qsum += p->DZN[KP]*p->DYN[JP]*d->eta(i,j)*(face_signal ? Upaddle : Upad);
+                wsum += p->DZN[KP]*p->DYN[JP];
                 const int c[3] = {Im1JK,Im2JK,Im3JK};
                 const int m[3] = {IJK,Ip1JK,Ip2JK};
                 
@@ -230,5 +240,10 @@ void iowave::nhflow_active_wavegen(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
          ++count;
 		}
         
-        
+        if(paddle_in_req)
+        {
+        qsum = pgc->globalsum(qsum);
+        wsum = pgc->globalsum(wsum);
+        paddle_in.face(p,wsum>0.0 ? qsum/wsum : 0.0,p->dt);
+        }
 }
