@@ -97,8 +97,17 @@ namespace coral
         std::vector<int> member_elements(const std::string &member) const;
         // the forces of element e on its ends from the current state, local axes of its member (x along it, y from
         // the orientation vector, z = x cross y), (f_a; m_a; f_b; m_b) = K_e u_e: the elastic forces of the element's
-        // deformation (the nodes' displacements, with the Guyan and the modal part)
-        Eigen::Matrix<double,12,1> element_forces(const model&, int e) const;
+        // deformation (the nodes' displacements, with the Guyan and the modal part; corrected: with the static
+        // correction of the interior, see interior_correction)
+        Eigen::Matrix<double,12,1> element_forces(const model&, int e, double t=0.0, bool corrected=true) const;
+        // the static correction of the interior displacements at time t (the residual flexibility of the modes left
+        // out, the mode-acceleration idea): u_c = (K_II^-1 - Psi Omega^-2 Psi^T) p, p = f_I - (M_II Phi + M_IR) a_R,
+        // f_I the loads on the interior nodes (the point forces of the other loads, from model::forces at t, and the
+        // gravity of the substructure), a_R the interface accelerations. The quasi-static response of the cut modes
+        // to the loads between the interfaces: a brace's own bending under its waves. It is not fed back into the
+        // dynamics (the motion, the positions of the nodes and the forces on the bodies stay those of the kept
+        // modes). Evaluated once per state (cached).
+        const VecX &interior_correction(const model&, double t) const;
         double member_diameter(const std::string &member) const;      // outer diameter of the first section
 
         // material points: the nodes
@@ -137,6 +146,13 @@ namespace coral
         std::map<std::string, double> mdiam_;
         MatX KR_, MR_, CR_, MRm_, Phi_, Psi_;  // Guyan stiffness, mass, damping; coupling; recovery
         VecX FR_, Fm_, om2_, cm_, fmode_;      // gravity; Omega^2; modal damping 2 zeta Omega; f [Hz]
+        // static correction: K_II factored, the interior inertia of the interface motion M_II Phi + M_IR, gravity
+        Eigen::LDLT<MatX> kii_;
+        MatX BI_;
+        VecX FI_;
+        mutable bool capture_ = false;         // add_point_force also collects the interior forces into fcap_
+        mutable VecX fcap_, uc_, key_;         // collected forces; the correction; the state it is of
+        mutable bool uc_ok_ = false;
     };
 }
 
@@ -150,15 +166,16 @@ namespace coral
     // co-rotational element's of a frame member: the end moments, the shear from them, the axial force and the
     // torsion; the element's own inertia and distributed loads left out). For the nominal stresses of a brace at a
     // joint: sigma_x = N/A, sigma_my = M/W in and out of the plane. It adds no force.
-    // A superelement member's forces come from the displacements of its Guyan shapes and kept modes (the
-    // mode-displacement method): a member's local bending under its own distributed loads (Morison on a brace) needs
-    // many modes. A jacket in regular waves (validation 04's, H 8 m, T 10 s): the joints' fatigue damage from 10
-    // modes 0.46 - 1.12 of the full frame's (n 16), from 120 modes 0.88 - 1.05; the frame of n 4 0.93 - 1.01.
+    // A superelement member's forces come from the displacements of its Guyan shapes and kept modes, with the static
+    // correction of the modes left out (superelement::interior_correction): a brace's local bending under its own
+    // waves, which the kept modes alone (the mode-displacement method, corrected false) only get with many modes. A
+    // jacket in regular waves (validation 04's, H 8 m, T 10 s), the joints' fatigue damage against the full frame's
+    // (n 16): 10 modes without the correction 0.46 - 1.12, 120 modes 0.88 - 1.05; the frame of n 4 0.93 - 1.01.
     class member_sensor : public load
     {
     public:
-        member_sensor(const superelement &se, int element, bool end_b, const std::string &name)
-            : se_(&se), e_(element), end_b_(end_b), name_(name) {}
+        member_sensor(const superelement &se, int element, bool end_b, const std::string &name, bool corrected=true)
+            : se_(&se), e_(element), end_b_(end_b), corrected_(corrected), name_(name) {}
         member_sensor(const beam_element &be, bool end_b, const std::string &name)
             : be_(&be), end_b_(end_b), name_(name) {}
         std::string name() const override {return name_;}
@@ -167,12 +184,12 @@ namespace coral
         void channel_names(std::vector<std::string>&) const override;
         void channel_values(const model&, double t, std::vector<double>&) const override;
         // (N, Vy, Vz, T, My, Mz) at the end
-        Eigen::Matrix<double,6,1> section_forces(const model&) const;
+        Eigen::Matrix<double,6,1> section_forces(const model&, double t=0.0) const;
     private:
         const superelement *se_ = nullptr;
         const beam_element *be_ = nullptr;
         int e_ = -1;
-        bool end_b_ = false;
+        bool end_b_ = false, corrected_ = true;
         std::string name_;
     };
 }

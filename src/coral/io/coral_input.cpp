@@ -2869,7 +2869,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 const superelement *se = super_of[mem];
                 const std::vector<int> es = se->member_elements(mem);
                 if(es.empty()) it.fail("member '" + mem + "' has no elements");
-                m.add_load(std::make_unique<member_sensor>(*se, at_b ? es.back() : es.front(), at_b, it.word(1)));
+                // the static correction of the modes left out (default on)
+                const std::string sc = it.has("static_correction") ? it.word("static_correction") : "on";
+                if(sc!="on" && sc!="off") it.fail("static_correction must be on or off");
+                m.add_load(std::make_unique<member_sensor>(*se, at_b ? es.back() : es.front(), at_b, it.word(1), sc=="on"));
             }
             else
                 it.fail("unknown member '" + mem + "'");
