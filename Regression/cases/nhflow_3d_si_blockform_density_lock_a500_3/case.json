@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_si_blockform_density_lock",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "same_as": "nhflow_3d_si_blockform_density_lock",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_3d_si_blockform_density_lock on the reference device in double precision (A 500 3): the tracers and the density of the semi-implicit step of the device (nhflow_device_tr.cpp, nhflow_device_kernels_tr.h).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "tracer",
+  "density",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the tracers and the density of the semi-implicit step"
+ ],
+ "architect": "Hans Bihs"
+}
