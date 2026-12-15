@@ -93,6 +93,12 @@ namespace coral
         Eigen::Matrix<double,6,1> node_displacement(const model&, int k) const;
         // nodes of a member, in station order (empty if not in this superelement)
         std::vector<int> member_nodes(const std::string &member) const;
+        // elements of a member (indices into elements()), from its first point to its second
+        std::vector<int> member_elements(const std::string &member) const;
+        // the forces of element e on its ends from the current state, local axes of its member (x along it, y from
+        // the orientation vector, z = x cross y), (f_a; m_a; f_b; m_b) = K_e u_e: the elastic forces of the element's
+        // deformation (the nodes' displacements, with the Guyan and the modal part)
+        Eigen::Matrix<double,12,1> element_forces(const model&, int e) const;
         double member_diameter(const std::string &member) const;      // outer diameter of the first section
 
         // material points: the nodes
@@ -125,9 +131,49 @@ namespace coral
         std::vector<int> idof_;                // per node: first interior dof (interior nodes)
         std::vector<std::pair<int,int>> elem_;
         std::map<std::string, std::vector<int>> mnodes_;
+        struct element_data {int a, b; beam_section s; Mat3 E; double L;};
+        std::vector<element_data> els_;
+        std::map<std::string, std::vector<int>> melems_;
         std::map<std::string, double> mdiam_;
         MatX KR_, MR_, CR_, MRm_, Phi_, Psi_;  // Guyan stiffness, mass, damping; coupling; recovery
         VecX FR_, Fm_, om2_, cm_, fmode_;      // gravity; Omega^2; modal damping 2 zeta Omega; f [Hz]
+    };
+}
+
+namespace coral
+{
+    // the section forces of a member at one of its ends, in the member's local axes (x along it from its first point to
+    // its second, y from the orientation vector, z = x cross y), as output channels <name>_N (tension positive), _Vy,
+    // _Vz, _T, _My, _Mz: the force and moment that the part of the member towards its second point exerts across the
+    // section on the part towards its first (end a: at its first point, end b: at its second; the element there, its
+    // elastic forces K u of a superelement member, the
+    // co-rotational element's of a frame member: the end moments, the shear from them, the axial force and the
+    // torsion; the element's own inertia and distributed loads left out). For the nominal stresses of a brace at a
+    // joint: sigma_x = N/A, sigma_my = M/W in and out of the plane. It adds no force.
+    // A superelement member's forces come from the displacements of its Guyan shapes and kept modes (the
+    // mode-displacement method): a member's local bending under its own distributed loads (Morison on a brace) needs
+    // many modes. A jacket in regular waves (validation 04's, H 8 m, T 10 s): the joints' fatigue damage from 10
+    // modes 0.46 - 1.12 of the full frame's (n 16), from 120 modes 0.88 - 1.05; the frame of n 4 0.93 - 1.01.
+    class member_sensor : public load
+    {
+    public:
+        member_sensor(const superelement &se, int element, bool end_b, const std::string &name)
+            : se_(&se), e_(element), end_b_(end_b), name_(name) {}
+        member_sensor(const beam_element &be, bool end_b, const std::string &name)
+            : be_(&be), end_b_(end_b), name_(name) {}
+        std::string name() const override {return name_;}
+        coupling_kind coupling() const override {return coupling_kind::local;}
+        void eval(const model&, double, VecX&) const override {}
+        void channel_names(std::vector<std::string>&) const override;
+        void channel_values(const model&, double t, std::vector<double>&) const override;
+        // (N, Vy, Vz, T, My, Mz) at the end
+        Eigen::Matrix<double,6,1> section_forces(const model&) const;
+    private:
+        const superelement *se_ = nullptr;
+        const beam_element *be_ = nullptr;
+        int e_ = -1;
+        bool end_b_ = false;
+        std::string name_;
     };
 }
 

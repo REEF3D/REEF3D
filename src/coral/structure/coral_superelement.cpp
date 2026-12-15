@@ -141,6 +141,8 @@ superelement::superelement(model &m, const std::string &name, const std::vector<
                 throw std::runtime_error("coral::superelement " + name + ": zero length element in member " + ms.name);
             els.push_back(el);
             elem_.emplace_back(el.a, el.b);
+            melems_[ms.name].push_back((int)els_.size());
+            els_.push_back({el.a, el.b, el.s, el.E, el.L});
         }
     }
     const int nn = (int)p0_.size(), N = 6*nn;
@@ -457,6 +459,53 @@ Eigen::Matrix<double,6,1> superelement::node_displacement(const model &m, int k)
     if(nm_)
         uI += Psi_.middleRows(idof_[k], 6)*m.cq.segment(c0_, nm_);
     return uI;
+}
+
+std::vector<int> superelement::member_elements(const std::string &member) const
+{
+    const auto it = melems_.find(member);
+    return it==melems_.end() ? std::vector<int>() : it->second;
+}
+
+Eigen::Matrix<double,12,1> superelement::element_forces(const model &m, int e) const
+{
+    const element_data &el = els_.at(e);
+    Eigen::Matrix<double,12,1> u;
+    u.head<6>() = node_displacement(m, el.a);
+    u.tail<6>() = node_displacement(m, el.b);
+    Eigen::Matrix<double,12,1> ul;
+    for(int q=0; q<4; ++q)
+        ul.segment<3>(3*q) = el.E.transpose()*u.segment<3>(3*q);
+    return beam_stiffness_local(el.s, el.L)*ul;
+}
+
+void member_sensor::channel_names(std::vector<std::string> &c) const
+{
+    for(const char *x : {"N", "Vy", "Vz", "T", "My", "Mz"})
+        c.push_back(name_ + "_" + x);
+}
+
+Eigen::Matrix<double,6,1> member_sensor::section_forces(const model &m) const
+{
+    Eigen::Matrix<double,12,1> f;
+    if(se_)
+        f = se_->element_forces(m, e_);
+    else
+    {
+        // the co-rotational element: N, end torques and end moments in its frame; the shear from the end moments
+        const Eigen::Matrix<double,7,1> l = be_->local_forces(be_->deformation(m));
+        const double L = be_->length0();
+        const double Vy = (l(3) + l(6))/L, Vz = -(l(2) + l(5))/L;
+        f << -l(0), Vy, Vz, l(1), l(2), l(3), l(0), -Vy, -Vz, l(4), l(5), l(6);
+    }
+    // the loads the section carries: -(forces on the element) at its first end, the forces on it at its second
+    return end_b_ ? Eigen::Matrix<double,6,1>(f.tail<6>()) : Eigen::Matrix<double,6,1>(-f.head<6>());
+}
+
+void member_sensor::channel_values(const model &m, double, std::vector<double> &v) const
+{
+    const Eigen::Matrix<double,6,1> s = section_forces(m);
+    for(int i=0; i<6; ++i) v.push_back(s(i));
 }
 
 std::vector<int> superelement::member_nodes(const std::string &member) const

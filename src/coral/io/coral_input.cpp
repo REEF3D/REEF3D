@@ -190,7 +190,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
     static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "linear6", "force", "drag", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
-        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "slam", "resistance", "seakeeping", "hull_slam"};
+        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam"};
     for(const auto &l : lines)
     {
         items.push_back(item{l.first, l.second});
@@ -2845,6 +2845,34 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     if((be = dynamic_cast<const beam_element*>(l.get()))) break;
             if(!be) it.fail("no beam element '" + en + "' (members: <member>.e<k>, k from 0; rotor blades: <rotor>_b<k>e<i>.e0)");
             m.add_load(std::make_unique<beam_sensor>(*be, it.word(1)));
+        }
+        else if(k=="member_sensor")
+        {
+            // the section forces of a frame or superelement member at one of its ends (coral_superelement.h)
+            const std::string mem = it.word("member");
+            const std::string end = it.has("end") ? it.word("end") : "a";
+            if(end!="a" && end!="b") it.fail("end must be a or b");
+            const bool at_b = end=="b";
+            if(stations.count(mem))
+            {
+                const int n = (int)stations[mem].size() - 1;
+                const std::string en = mem + ".e" + std::to_string(at_b ? n - 1 : 0);
+                const beam_element *be = nullptr;
+                for(const auto &l : m.load_list)
+                    if(l->name()==en)
+                        if((be = dynamic_cast<const beam_element*>(l.get()))) break;
+                if(!be) it.fail("no beam element '" + en + "' of member '" + mem + "'");
+                m.add_load(std::make_unique<member_sensor>(*be, at_b, it.word(1)));
+            }
+            else if(super_of.count(mem))
+            {
+                const superelement *se = super_of[mem];
+                const std::vector<int> es = se->member_elements(mem);
+                if(es.empty()) it.fail("member '" + mem + "' has no elements");
+                m.add_load(std::make_unique<member_sensor>(*se, at_b ? es.back() : es.front(), at_b, it.word(1)));
+            }
+            else
+                it.fail("unknown member '" + mem + "'");
         }
         else if(k=="wind_probe")
         {
