@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"fnpf_pockets.h"
 #include"fnpf_6DOF.h"
 #include"6DOF_obj_fnpf.h"
 #include"lexer.h"
@@ -1102,7 +1103,11 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
     for(int nb=0; nb<nbody; ++nb)
     fb_obj[nb]->ray_cast_fnpf(p,c,pgc,c->FBF,foot);
     
-    close_pockets(G,c->FBF);
+    // the pocket search looks at the ghost nodes towards the neighbour ranks
+    if(G.l0)
+    pgc->gcparax7(p,c->FBF,7);
+    
+    close_pockets(G,pgc,c->FBF);
     
     if(G.l0)
     pgc->gcparax7(p,c->FBF,7);
@@ -1124,90 +1129,100 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
 
 // Fluid pockets enclosed by the hull: fluid nodes that reach neither the free surface nor the edge of the
 // grid through other fluid nodes, e.g. a thin gap between two hull parts that a vertical ray crosses
-// several times (the flank of a pitched column just above a pontoon). Their Laplace rows have body faces
-// only, whose ghost values the assembly eliminates with the Neumann data: the row sum is zero, the row
-// singular, and the solve leaves the pocket at an arbitrary value (with a converged residual). The
-// body-node fill carries it into the hull and the next
-// stage blows up. A pocket of at most MAXP nodes becomes body nodes (of the body next to it); a gap
-// that thin is not resolved by the grid anyway.
-void fnpf_6DOF::close_pockets(fnpf_6DOF_grid &G, double *FBF)
+// several times (the flank of a pitched column just above a pontoon), or a single node where the hull
+// side passes between ray and node. Their Laplace rows have body faces only, whose ghost values the
+// assembly eliminates with the Neumann data: the row sum is zero, the row singular, and the solve leaves
+// the pocket at an arbitrary value (with a converged residual). The body-node fill carries it into the
+// hull and the next stage blows up. A pocket of at most MAXP nodes becomes body nodes (of the body next
+// to it); a gap that thin is not resolved by the grid anyway.
+// The search runs per rank (fnpf_pockets::local_pass); a pocket that reaches a neighbour rank is decided
+// together with it: an open marker (1 at the open fluid nodes) is exchanged and spread over the undecided
+// nodes until no rank opens one, those left are closed. Before, a side towards a neighbour rank counted as
+// open: Windmoor decay U2_dyn, one fluid node at (118,99,10) with six body neighbours on two ranks, phi
+// of 1.2e11, 1e24 N on the hull at t = 13.42 s (R3 failure); OC5 wave 1 U3_dyn at t = 292 s.
+// Needs FBF exchanged (geometry). On a patch (no exchange) every side is an edge, as before.
+void fnpf_6DOF::close_pockets(fnpf_6DOF_grid &G, ghostcell *pgc, double *FBF)
 {
     lexer *p = G.p;
     const int MAXP = 64;
     const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
     auto idx = [&](int ii, int jj, int kk) {return (ii-p->imin)*sI + (jj-p->jmin)*sJ + kk-p->kmin;};
-    auto inside = [&](int ii, int jj, int kk) {return ii>=0 && ii<p->knox && jj>=0 && jj<p->knoy && kk>=0 && kk<=p->knoz;};
     auto fluid = [&](int q) {return p->flag7[q]>0 && FBF[q]<0.5;};
+    auto fbf = [&](int q) {return FBF[q];};
+    auto set = [&](int q, double bid) {FBF[q]=bid;};
     
-    const int di[6] = {-1,1,0,0,0,0}, dj[6] = {0,0,-1,1,0,0}, dk[6] = {0,0,0,0,-1,1};
-    const int nn = (p->j_dir==1) ? 6 : 4;
-    const int ndir[4] = {0,1,4,5};
+    fnpf_pockets::block B;
+    B.nx = p->knox;
+    B.ny = p->knoy;
+    B.nz = p->knoz;
+    B.jdir = (p->j_dir==1);
+    B.maxp = MAXP;
+    if(G.l0)
+    {
+    B.edge[0] = p->nb1>=0 ? 1 : 0;
+    B.edge[1] = p->nb4>=0 ? 1 : 0;
+    B.edge[2] = p->nb3>=0 ? 1 : 0;
+    B.edge[3] = p->nb2>=0 ? 1 : 0;
+    }
     
-    // seen: open_mark for the nodes of searches that found the free surface or the grid edge (a search that
-    // meets one of them is open too), the mark of the running search for its own nodes
     std::vector<int> &seen = G.pocket_seen;
     const size_t size = size_t(p->imax)*p->jmax*(p->kmax+2);
     if(seen.size()!=size)
     seen.assign(size,0);
-    const int open_mark = ++G.pocket_stamp;
     
-    std::vector<int> cells;
-    int closed=0;
+    std::vector<fnpf_pockets::undecided> und;
+    int closed = fnpf_pockets::local_pass(B,idx,fluid,fbf,set,seen,G.pocket_stamp,und);
     
-    for(int ii=0; ii<p->knox; ++ii)
-    for(int jj=0; jj<p->knoy; ++jj)
-    for(int kk=0; kk<p->knoz; ++kk)
+    // pockets across rank boundaries
+    if(G.l0 && pgc->globalisum(int(und.size()))>0)
     {
-        const int q0 = idx(ii,jj,kk);
-        if(!fluid(q0) || seen[q0]==open_mark)
-        continue;
+        std::vector<double> &opn = G.pocket_open;
+        if(opn.size()!=size)
+        opn.assign(size,0.0);
+        double *po = opn.data();
         
-        // only fluid nodes next to the hull start a search
-        bool nearbody=false;
-        double bid=0.0;
-        for(int m=0; m<nn; ++m)
+        for(size_t n=0; n<size; ++n)
+        po[n] = 0.0;
+        
+        for(int ii=0; ii<p->knox; ++ii)
+        for(int jj=0; jj<p->knoy; ++jj)
+        for(int kk=0; kk<=p->knoz; ++kk)
         {
-            const int d = (p->j_dir==1) ? m : ndir[m];
-            const int a=ii+di[d], b=jj+dj[d], e=kk+dk[d];
-            if(inside(a,b,e) && FBF[idx(a,b,e)]>0.5) {nearbody=true; bid=FBF[idx(a,b,e)];}
+            const int q = idx(ii,jj,kk);
+            if(fluid(q))
+            po[q] = 1.0;
         }
-        if(!nearbody)
-        continue;
         
-        // flood fill over the fluid nodes, open at the free surface, the grid edge, an open node or beyond MAXP nodes
-        const int mark = ++G.pocket_stamp;
-        cells.clear();
-        cells.push_back(ii); cells.push_back(jj); cells.push_back(kk);
-        seen[q0] = mark;
-        bool open=false;
-        for(size_t n=0; n<cells.size() && !open; n+=3)
+        for(size_t n=0; n<und.size(); ++n)
+        po[und[n].q] = 0.0;
+        
+        const int maxit = 4*MAXP;
+        int it=0;
+        for(it=0; it<maxit; ++it)
         {
-            const int a0=cells[n], b0=cells[n+1], e0=cells[n+2];
-            if(e0>=p->knoz) {open=true; break;}
-            for(int m=0; m<nn && !open; ++m)
+            pgc->gcparax7(p,po,7);
+            const int opened = fnpf_pockets::resolve_sweep(B,idx,po,und);
+            if(pgc->globalisum(opened)==0)
+            break;
+        }
+        
+        int nclosed=0;
+        for(size_t n=0; n<und.size(); ++n)
+        if(po[und[n].q]<0.5)
+        {
+            if(it<maxit)
             {
-                const int d = (p->j_dir==1) ? m : ndir[m];
-                const int a=a0+di[d], b=b0+dj[d], e=e0+dk[d];
-                if(!inside(a,b,e)) {if(e>=0) open=true; continue;}
-                const int q = idx(a,b,e);
-                if(!fluid(q) || seen[q]==mark) continue;
-                if(seen[q]==open_mark) {open=true; break;}
-                seen[q] = mark;
-                cells.push_back(a); cells.push_back(b); cells.push_back(e);
-                if((int)cells.size()/3 > MAXP) open=true;
+            FBF[und[n].q] = und[n].bid;
+            ++nclosed;
             }
         }
+        closed += nclosed;
         
-        if(open)
+        const int gclosed = pgc->globalisum(nclosed);
+        if(gclosed>0 && p->mpirank==0 && G.pockets_logged<20)
         {
-            for(size_t n=0; n<cells.size(); n+=3)
-            seen[idx(cells[n],cells[n+1],cells[n+2])] = open_mark;
-        }
-        else
-        {
-            for(size_t n=0; n<cells.size(); n+=3)
-            FBF[idx(cells[n],cells[n+1],cells[n+2])] = bid;
-            closed += int(cells.size()/3);
+        cout<<"fnpf_6DOF: closed "<<gclosed<<" enclosed fluid node(s) across rank boundaries, t = "<<p->simtime<<endl;
+        ++G.pockets_logged;
         }
     }
     
