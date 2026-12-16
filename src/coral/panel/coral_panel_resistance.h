@@ -91,6 +91,8 @@ namespace coral
         double fs_growth = 1.02;           //   growth of the spacing in y
         int fs_points = 4;                 // points of the upwind difference d/dl along the grid lines (Dawson: 4; 2 - 8)
         std::string fs_out;                //   non-empty: the elevation (x y zeta) per speed to <fs_out>_<i>.dat
+        std::string hp_out;                //   non-empty: the pressure on the hull panels per speed to <hp_out>_<i>.vtk
+                                           //   (dawson_solver::write_hull; with running_trim at the running position)
         bool running_trim = false;         // Dawson at the running position: the mesh is the hull with its freeboard (at rest
                                            //   at the position given); per speed the hull is moved to the sinkage and trim
                                            //   where weight, buoyancy (of that position) and the dynamic force and moment
@@ -165,6 +167,11 @@ namespace coral
         // the free surface of the last solve: collocation points and elevation (half, y >= 0)
         std::vector<Vec3> fs_c;
         std::vector<double> fs_zeta;
+        // the velocity at the hull centroids (half, y > 0) of the last solve: double body, ship waves and speed [m/s]
+        std::vector<Vec3> hull_v;
+        // the dynamic pressure of the last solve on the panels of both sides, VTK: cp = (U^2 - |v|^2)/U^2, cp_double_body,
+        // cp_wave = cp - cp_double_body and the velocity [m/s], seen from the ship
+        void write_hull(const std::string &file, double U) const;
         // the double-body flow at the hull centroids (per U = 1): the velocity, the source strengths
         std::vector<Vec3> db_v;
     private:

@@ -537,6 +537,46 @@ void panel_mesh::write_vtk(const std::string &file) const
     for(const panel &q : p) f<<(q.lid ? 1 : 0)<<"\n";
 }
 
+void write_panel_fields(const std::string &file, const std::string &title, const std::vector<panel> &p,
+                        const std::vector<panel_field> &fl)
+{
+    std::ofstream f(file);
+    if(!f) throw std::runtime_error("panel fields: cannot write " + file);
+    f.precision(9);
+    size_t nv = 0, nc = 0;
+    for(const panel &q : p) {nv += q.nv; nc += q.nv + 1;}
+    f<<"# vtk DataFile Version 3.0\n"<<title.substr(0, 255)<<"\nASCII\nDATASET POLYDATA\nPOINTS "<<nv<<" double\n";
+    for(const panel &q : p)
+        for(int i=0; i<q.nv; ++i) f<<q.v[i](0)<<" "<<q.v[i](1)<<" "<<q.v[i](2)<<"\n";
+    f<<"POLYGONS "<<p.size()<<" "<<nc<<"\n";
+    size_t k = 0;
+    for(const panel &q : p)
+    {
+        f<<q.nv;
+        for(int i=0; i<q.nv; ++i) f<<" "<<k++;
+        f<<"\n";
+    }
+    f<<"CELL_DATA "<<p.size()<<"\n";
+    for(const panel_field &a : fl)
+    {
+        if(a.v.size() != a.nc*p.size() || (a.nc != 1 && a.nc != 3))
+            throw std::runtime_error("panel fields: " + a.name + " does not fit the panels");
+        if(a.nc == 3) f<<"VECTORS "<<a.name<<" double\n";
+        else f<<"SCALARS "<<a.name<<" double 1\nLOOKUP_TABLE default\n";
+        for(size_t i=0; i<a.v.size(); i+=a.nc)
+            for(int c=0; c<a.nc; ++c) f<<a.v[i + c]<<(c + 1 < a.nc ? " " : "\n");
+    }
+}
+
+panel mirrored_y(const panel &q)
+{
+    panel m = q;
+    for(int i=0; i<q.nv; ++i) {m.v[i] = q.v[q.nv - 1 - i]; m.v[i](1) = -m.v[i](1);}
+    m.c(1) = -m.c(1);
+    m.n(1) = -m.n(1);
+    return m;
+}
+
 int panel_mesh::add_lid(double z, double h)
 {
     // the waterline: panel edges with both ends at z = 0

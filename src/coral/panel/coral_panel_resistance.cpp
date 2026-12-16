@@ -622,10 +622,12 @@ void dawson_solver::solve(double U, resistance_result &r)
     }
     // hull pressure (both sides: twice the half)
     double Rp = 0.0, Rdb = 0.0, Fz = 0.0, Rlin = 0.0, Fzt = 0.0, My = 0.0, Aw = 0.0, Sx = 0.0, Ixx = 0.0;
+    hull_v.resize(nH);
     for(int i=0; i<nH; ++i)
     {
         const Vec3 vdb = U*db_v[i];
         const Vec3 v = vdb + Vec3(vh(i, 0), vh(i, 1), vh(i, 2));
+        hull_v[i] = v;
         const double p = 0.5*o.rho*(U*U - v.squaredNorm()), pdb = 0.5*o.rho*(U*U - vdb.squaredNorm());
         const panel &h = hull[i];
         Rp += 2.0*p*h.n(0)*h.area;
@@ -681,6 +683,25 @@ void dawson_solver::solve(double U, resistance_result &r)
         std::printf("resistance (Dawson): U %.4g m/s, %d hull + %d free-surface panels (half; %d x %d, dx %.3g m), "
                     "assembly %.1f s, solve %.1f s; sinkage %.4g m, trim %.4g deg (bow up +)\n", U, nH, nF, nx, ny, dx, tas, tsol,
                     r.sinkage, r.trim);
+}
+
+void dawson_solver::write_hull(const std::string &file, double U) const
+{
+    if((int)hull_v.size() != nH) throw std::runtime_error("resistance: the hull pressure before a solution");
+    std::vector<panel> q = hull;
+    for(int i=0; i<nH; ++i) q.push_back(mirrored_y(hull[i]));
+    panel_field cp{"cp", 1, {}}, cd{"cp_double_body", 1, {}}, cw{"cp_wave", 1, {}}, ve{"velocity", 3, {}};
+    for(int s=1; s>=-1; s-=2)
+        for(int i=0; i<nH; ++i)
+        {
+            const Vec3 &v = hull_v[i];
+            const double a = 1.0 - v.squaredNorm()/(U*U), b = 1.0 - db_v[i].squaredNorm();
+            cp.v.push_back(a); cd.v.push_back(b); cw.v.push_back(a - b);
+            ve.v.insert(ve.v.end(), {v(0), s*v(1), v(2)});
+        }
+    char t[200];
+    std::snprintf(t, sizeof(t), "REEF3D::CORAL Dawson hull pressure, U %.6g m/s, cp = p/(rho/2 U^2) of the dynamic pressure", U);
+    write_panel_fields(file, t, q, {cp, cd, cw, ve});
 }
 
 std::vector<resistance_result> ship_resistance(const panel_mesh &m, const resistance_options &o)
@@ -773,6 +794,12 @@ std::vector<resistance_result> ship_resistance(const panel_mesh &m, const resist
             out<<"# Dawson free surface (half, y >= 0), U = "<<r.U<<" m/s, Fr = "<<r.Fr<<"\n# x y zeta [m]\n";
             for(size_t k=0; k<ds->fs_c.size(); ++k)
                 out<<ds->fs_c[k](0)<<" "<<ds->fs_c[k](1)<<" "<<ds->fs_zeta[k]<<"\n";
+        }
+        if(ds && !o.hp_out.empty())
+        {
+            char b[16];
+            std::snprintf(b, sizeof(b), "_%02d.vtk", (int)i);
+            ds->write_hull(o.hp_out + b, r.U);
         }
         if(o.verbose)
             std::printf("resistance: Fr %.3f  Cw Michell %.4e  Dawson %.4e (+ waterline term %.4e)\n", r.Fr,

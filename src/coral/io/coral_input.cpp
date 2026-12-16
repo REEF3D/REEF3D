@@ -2976,6 +2976,11 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             ro.fs_points = (int)it.get("fs_points", (double)ro.fs_points);
             if(ro.fs_points < 2 || ro.fs_points > 8) it.fail("fs_points <n>: 2 to 8 points of the upwind difference (Dawson: 4)");
             if(it.has("free_surface")) ro.fs_out = path(it.word("free_surface"));
+            if(k=="resistance" && it.has("hull_pressure"))
+            {
+                if(!ro.dawson) it.fail("hull_pressure <prefix>: Dawson's method");
+                ro.hp_out = path(it.word("hull_pressure"));
+            }
             // Dawson's linear systems: dense LU or iterative (hierarchical matrices with ACA, GMRES)
             if(k=="resistance")
             {
@@ -3090,6 +3095,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.double_body = !it.has("neumann_kelvin");
                 rk.steady_restoring = it.has("steady_restoring");
                 rk.hull_flux = it.has("hull_flux");
+                rk.hull_pressure = it.has("hull_pressure");
+                if(rk.hull_pressure && (!rankine || it.has("database")))
+                    it.fail("hull_pressure <prefix>: method rankine, not with a database");
+                if(rk.hull_pressure) it.word("hull_pressure");
                 // the double-body flow faded to the uniform stream from x1 to x0 (e.g. over the stern counter); may repeat
                 for(int i=it.find("uniform_fade"); i>=0; i=it.find("uniform_fade", i+1))
                 {
@@ -3136,6 +3145,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.wl_min_nh = it.get("wl_min_nh", rk.wl_min_nh);
                 rk.wl_max_kz = it.get("wl_max_kz", rk.wl_max_kz);
                 rk.near_gp_max = it.get("near_gp_max", rk.near_gp_max);
+                rk.gp_on_panel = it.has("gp_on_panel");
                 // generalized modes (coral_panel_modes.h): 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or
                 // 'mode bending <n> <x0> <x1> [axis <z>]'; their structure (modal mass, stiffness, damping) from
                 // 'modal <name>', a modal structure defined before, else the mass and frequency of the shapes' file
@@ -3405,6 +3415,15 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             }
                             std::fclose(fe);
                         }
+                        if(rk.hull_pressure)
+                            // the pressure on the hull panels, one VTK file per speed and frequency: <prefix>[_<speed>]_<i>.vtk
+                            for(size_t n=0; n<res.size(); ++n)
+                            {
+                                char b[32];
+                                std::snprintf(b, sizeof(b), "_%02d.vtk", (int)n);
+                                write_hull_pressure(path(it.word("hull_pressure")) + (ro.U.size() > 1 ? "_" + std::to_string(iu + 1) : "") + b,
+                                                    res[n], ro.rho, ro.g);
+                            }
                         if(it.has("waterline"))
                         {
                             // the relative wave elevation along the waterline (Rankine with the near field), one block per

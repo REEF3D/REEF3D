@@ -113,6 +113,14 @@ namespace coral
 
         std::vector<panel> p;
     };
+
+    // a field of values on panels for write_panel_fields: scalars (1 value per panel) or vectors (3 per panel)
+    struct panel_field {std::string name; int nc; std::vector<double> v;};
+    // ASCII VTK polydata of panels with fields as cell data (ParaView; title: the file's second line, at most 255 characters)
+    void write_panel_fields(const std::string &file, const std::string &title, const std::vector<panel> &p,
+                            const std::vector<panel_field> &f);
+    // the mirror image of a panel about y = 0 (the normal still into the fluid, the vertices still counter-clockwise)
+    panel mirrored_y(const panel &q);
 }
 
 #endif

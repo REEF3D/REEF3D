@@ -217,7 +217,16 @@ namespace coral
         // and |n_h| of the panel above the edge (small on a flat counter: the elevation from the pressure is not one there)
         struct wl_point {Vec3 x; std::complex<double> zeta, zeta_inc; double len, weight, nh;};
         std::vector<wl_point> wl;
+        // with rankine_options::hull_pressure, the free ship: the first-order pressure per unit wave amplitude on the hull
+        // panels of both sides [Pa/m], exp(-i we t): p the dynamic pressure -rho (-i we + W . grad) phi of the incident,
+        // diffracted and radiated waves at the panel's mean position, ph = -rho g (the panel's rise). p + ph is the change of
+        // pressure on the moving panel but for the motion through the gradient of the steady dynamic pressure
+        struct hull_point {panel q; std::complex<double> p, ph;};
+        std::vector<hull_point> hull_p;
     };
+    // these pressures as a VTK file: |p + ph|, its phase [deg] and the real and imaginary parts of p and p + ph, all
+    // divided by rho g (per unit wave amplitude)
+    void write_hull_pressure(const std::string &file, const seakeeping_result &r, double rho, double g);
 
     // Maruo's added resistance (Kashiwagi's form) from h2(m, kappa, n) = |H(m, n)|^2 + |H(m, -n)|^2, the Kochin function of the
     // sources' kind (H = int sigma exp(kappa z - i m x - i n y) dS, CORAL's sigma); the open ranges to m_range max(g/U^2, k0)

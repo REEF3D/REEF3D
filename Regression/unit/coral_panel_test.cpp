@@ -31,6 +31,7 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_modes.h"
 #include"coral/panel/coral_panel_resistance.h"
+#include<map>
 #include<sstream>
 #include"coral/panel/coral_panel_rankine.h"
 #include"coral/panel/coral_panel_hmatrix.h"
@@ -1238,6 +1239,18 @@ static void test_rankine_seakeeping()
               fmt("near_gp_max: the motion's term %.4g with all panels, %.4g with those under half the median |grad p1|; the rest unchanged (%.1e)",
                   r.raw_near_parts(2), g1.raw_near_parts(2), dpar));
     }
+    // the gradient of W . grad phi on the hull from the two values off the hull (the default since coral 191) against the
+    // one with the on-panel value (gp_on_panel): on a regular hull the near field's motion term agrees within 2 %, the
+    // other parts and the motions are the same
+    {
+        rankine_options rp = ro;
+        rp.gp_on_panel = true;
+        const seakeeping_result gpo = rankine_seakeeping(pm, rp).solve(so)[0];
+        const double m0 = r.raw_near_parts(2), m1 = gpo.raw_near_parts(2);
+        check((gpo.xi - r.xi).norm() == 0.0 && gpo.raw_near_parts(1) == r.raw_near_parts(1) && gpo.raw_near_parts(3) == r.raw_near_parts(3)
+              && m0 != m1 && std::fabs(m0 - m1) < 0.02*std::fabs(m0),
+              fmt("near field, gradient off the hull: the motion's term %.5g, with the on-panel value %.5g (%.2f %%)", m0, m1, 100.0*(m1/m0 - 1.0)));
+    }
     // wl_max_kz: the square of the unsteady velocity left out on the panels of an overhang (|n_h| < wl_min_nh, facing
     // down) within k0 |z| < wl_max_kz of the free surface. With wl_min_nh > 1 every panel of the Wigley hull is one
     // (n_z < 0 everywhere): a large wl_max_kz leaves the whole term out, a small one a part, 0 none; the other parts stay
@@ -2414,6 +2427,177 @@ static void test_flex_modes()
     }
 }
 
+// the pressure on the hull panels (resistance ... hull_pressure, seakeeping ... hull_pressure): the files' values integrated
+// over the panels give the solvers' own forces
+struct vtk_panels {std::vector<panel> p; std::map<std::string, std::vector<double>> f;};
+static vtk_panels read_panel_vtk(const std::string &file)
+{
+    vtk_panels r;
+    std::ifstream in(file);
+    std::string w;
+    std::vector<Vec3> x;
+    std::string line;
+    for(int i=0; i<4; ++i) std::getline(in, line);
+    size_t n = 0, m = 0;
+    while(in>>w)
+    {
+        if(w=="POINTS") {in>>n>>w; x.resize(n); for(Vec3 &v : x) in>>v(0)>>v(1)>>v(2);}
+        else if(w=="POLYGONS")
+        {
+            in>>m>>n;
+            for(size_t i=0; i<m; ++i)
+            {
+                int nv; in>>nv;
+                Vec3 v[4];
+                for(int k=0; k<nv; ++k) {size_t j; in>>j; v[k] = x[j];}
+                panel q;
+                q.nv = nv;
+                // area, normal and centroid from the file's vertices alone
+                const Vec3 c = v[0];
+                Vec3 s = Vec3::Zero(), cs = Vec3::Zero();
+                for(int k=1; k+1<nv; ++k) s += 0.5*(v[k] - c).cross(v[k + 1] - c);
+                q.area = s.norm(); q.n = s/q.area;
+                for(int k=1; k+1<nv; ++k) cs += 0.5*(v[k] - c).cross(v[k + 1] - c).dot(q.n)*(c + v[k] + v[k + 1])/3.0;
+                q.c = cs/q.area;
+                r.p.push_back(q);
+            }
+        }
+        else if(w=="SCALARS")
+        {
+            std::string name, a;
+            in>>name>>a>>a>>a>>a;
+            std::vector<double> &v = r.f[name];
+            v.resize(m);
+            for(double &d : v) in>>d;
+        }
+        else if(w=="VECTORS")
+        {
+            std::string name, a;
+            in>>name>>a;
+            std::vector<double> &v = r.f[name];
+            v.resize(3*m);
+            for(double &d : v) in>>d;
+        }
+    }
+    return r;
+}
+
+static void test_hull_pressure()
+{
+    const double g = 9.81, rho = 1000.0;
+    // Dawson: R, Fz and My from cp; the mirrored half; cp against the velocity
+    {
+        const double L = 1.0;
+        const panel_mesh w = panel_mesh::wigley(L, 0.1, 0.0625, 40, 8);
+        resistance_options o;
+        o.rho = rho; o.g = g; o.verbose = false; o.michell = false;
+        o.U = {0.25*std::sqrt(g*L), 0.3*std::sqrt(g*L)};
+        o.hp_out = "/tmp/coral_panel_test_hp";
+        const std::vector<resistance_result> r = ship_resistance(w, o);
+        for(int k=0; k<2; ++k)
+        {
+            const double q = 0.5*rho*o.U[k]*o.U[k];
+            vtk_panels h = read_panel_vtk("/tmp/coral_panel_test_hp_0" + std::to_string(k) + ".vtk");
+            double R = 0.0, Rdb = 0.0, Fz = 0.0, My = 0.0, S = 0.0, ev = 0.0, Fy = 0.0, vn = 0.0;
+            for(size_t i=0; i<h.p.size(); ++i)
+            {
+                const panel &a = h.p[i];
+                const double p = q*h.f["cp"][i];
+                const Vec3 v(h.f["velocity"][3*i], h.f["velocity"][3*i+1], h.f["velocity"][3*i+2]);
+                R += p*a.n(0)*a.area; Rdb += q*h.f["cp_double_body"][i]*a.n(0)*a.area;
+                Fz -= p*a.n(2)*a.area; Fy -= p*a.n(1)*a.area; S += a.area;
+                My -= p*(a.c(2)*a.n(0) - a.c(0)*a.n(2))*a.area;
+                ev = std::max(ev, std::fabs(p - 0.5*rho*(o.U[k]*o.U[k] - v.squaredNorm()))/q);
+                ev = std::max(ev, std::fabs(h.f["cp"][i] - h.f["cp_double_body"][i] - h.f["cp_wave"][i]));
+                vn = std::max(vn, std::fabs(v.dot(a.n))/o.U[k]);
+            }
+            const double e = std::max({std::fabs(R - Rdb - r[k].dawson_p)/std::fabs(r[k].dawson_p), std::fabs(Fz - r[k].dawson_fzt)/std::fabs(r[k].dawson_fzt),
+                                       std::fabs(My - r[k].dawson_my)/std::fabs(r[k].dawson_my), std::fabs(S - r[k].S)/r[k].S});
+            check((int)h.p.size() == 2*r[k].n_hull && e < 1e-6 && ev < 1e-6 && std::fabs(Fy) < 1e-9*std::fabs(Fz) && vn < 1e-6,
+                  fmt("Dawson hull pressure file, Fr %.2f: R, Fz, My, S from it within %.1e of the solver's, v . n %.1e U", r[k].Fr, e, vn));
+        }
+    }
+    // Rankine: - int p n dS of the dynamic pressure is X + T xi, and that of the panel's rise -C33 times the heave. Exact about
+    // the uniform stream; about the double-body flow W the solver's X takes the incident wave's pressure with the uniform
+    // stream, i rho w0 phi_I, the local pressure (here and in the near field) with W: the difference is
+    // rho int (W + U e_x) . grad phi_I n dS. Head waves and oblique ones (the two halves differ); nothing without the option
+    {
+        const double L = 3.0;
+        panel_mesh pm;
+        pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+        rankine_options ro;
+        ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false;
+        seakeeping_options so;
+        so.U = 0.3*std::sqrt(g*L);
+        so.cog = Vec3(0.0, 0.0, -0.0175);
+        so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+        so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+        so.m_range = 5.0;
+        resistance_options dop;
+        dop.rho = rho; dop.g = g; dop.verbose = false;
+        const dawson_solver dbf(pm, dop);       // the double-body flow on the half y > 0, its panels in the mesh's order
+        std::vector<panel> half;
+        for(const panel &q : pm.p) if(q.c(1) > 0.0) half.push_back(q);
+        for(const bool db : {false, true})
+        for(const double beta : {M_PI, 0.75*M_PI})
+        {
+            ro.double_body = db;
+            so.beta = beta;
+            so.free = beta == M_PI ? std::vector<int>{2, 4} : std::vector<int>{2, 3, 4};
+            ro.hull_pressure = false;
+            const seakeeping_result r0 = rankine_seakeeping(pm, ro).solve(so)[0];
+            ro.hull_pressure = true;
+            const seakeeping_result r = rankine_seakeeping(pm, ro).solve(so)[0];
+            write_hull_pressure("/tmp/coral_panel_test_hp.vtk", r, rho, g);
+            vtk_panels h = read_panel_vtk("/tmp/coral_panel_test_hp.vtk");
+            const std::complex<double> I(0.0, 1.0);
+            Eigen::VectorXcd Fd = Eigen::VectorXcd::Zero(6), Fh = Fd;
+            double ea = 0.0;
+            for(size_t i=0; i<h.p.size(); ++i)
+            {
+                const panel &a = h.p[i];
+                const std::complex<double> d(h.f["p_dyn_re"][i], h.f["p_dyn_im"][i]), t(h.f["p_re"][i], h.f["p_im"][i]);
+                Eigen::VectorXd n(6);
+                n<<a.n, a.c.cross(a.n);
+                Fd -= rho*g*a.area*d*n; Fh -= rho*g*a.area*(t - d)*n;
+                ea = std::max(ea, std::abs(std::polar(h.f["p_abs"][i], h.f["p_phase"][i]*M_PI/180.0) - t)/std::max(1.0, std::abs(t)));
+            }
+            const Eigen::VectorXcd Fs = r.X + (r.we*r.we*r.A.cast<std::complex<double>>() + I*r.we*r.B.cast<std::complex<double>>())*r.xi;
+            Eigen::VectorXcd dX = Eigen::VectorXcd::Zero(6);
+            if(db)
+                for(size_t i=0; i<half.size(); ++i)
+                    for(int s=1; s>=-1; s-=2)
+                    {
+                        const Vec3 c(half[i].c(0), s*half[i].c(1), half[i].c(2)), n(half[i].n(0), s*half[i].n(1), half[i].n(2));
+                        const Vec3 w = so.U*(Vec3(dbf.db_v[i](0), s*dbf.db_v[i](1), dbf.db_v[i](2)) + Vec3(1.0, 0.0, 0.0));
+                        const std::complex<double> f = -I*g/r.w0*std::exp(r.k0*c(2))*std::exp(I*r.k0*(c(0)*std::cos(beta) + c(1)*std::sin(beta)));
+                        const std::complex<double> wg = f*r.k0*(I*(w(0)*std::cos(beta) + w(1)*std::sin(beta)) + w(2));
+                        Eigen::VectorXd N(6);
+                        N<<n, c.cross(n);
+                        dX += rho*half[i].area*wg*N;
+                    }
+            double e = 0.0;
+            for(const int d : {0, 1, 2, 3, 4, 5})
+                if(beta != M_PI || d%2 == 0) e = std::max(e, std::abs(Fd(d) - Fs(d) - dX(d))/std::abs(r.X(d)));
+            const std::complex<double> c33 = -rho*g*pm.hydrostatics(0).awp*r.xi(2);
+            const double eh = std::abs(Fh(2) - c33)/std::abs(c33);
+            check(r0.hull_p.empty() && r0.raw_near == r.raw_near && h.p.size() == pm.p.size() && e < 1e-5 && eh < 1e-5 && ea < 1e-5,
+                  fmt(db ? "Rankine hull pressure file, double body, heading %.0f deg: the forces from it within %.1e of X + T xi and the incident wave's part with W + U (%.3f of X3), the rise's %.1e"
+                         : "Rankine hull pressure file, uniform stream, heading %.0f deg: the forces from it within %.1e of X + T xi (%.0f), the rise's within %.1e of C33 z",
+                      beta*180.0/M_PI, e, std::abs(dX(2))/std::abs(r.X(2)), eh));
+        }
+        // near_fade: the pressure of the second solve, all panels once
+        ro.near_fade = {{1.4, 1.0}};
+        so.beta = M_PI; so.free = {2, 4};
+        const seakeeping_result f = rankine_seakeeping(pm, ro).solve(so)[0];
+        check(f.hull_p.size() == pm.p.size(), "Rankine hull pressure with near_fade: each panel once");
+        bool thrown = false;
+        try {write_hull_pressure("/tmp/coral_panel_test_hp.vtk", seakeeping_result(), rho, g);}
+        catch(const std::exception &) {thrown = true;}
+        check(thrown, "hull pressure of a result without it is refused");
+    }
+}
+
 int main()
 {
     test_special();
@@ -2442,6 +2626,7 @@ int main()
     test_interaction_dw();
     test_db_placed();
     test_resistance();
+    test_hull_pressure();
     test_seakeeping();
     test_rankine_seakeeping();
     test_rankine_iterative();

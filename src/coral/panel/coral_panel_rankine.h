@@ -39,7 +39,9 @@ Architect: Hans Bihs
 //   forces:              p = -rho (-i w + W . grad) phi integrated on the hull, grad phi from the sources (tangential) and
 //                        the body condition (normal); or by the theorem of Ogilvie and Tuck (W . n = 0 on the hull):
 //                        F_i = rho [-i w int phi n_i dS - int m_i phi dS] (direct_pressure false), exact for a closed
-//                        smooth hull but sensitive to the m-terms' second derivatives of the steady flow (KCS: B55 30 % low)
+//                        smooth hull but sensitive to the m-terms' second derivatives of the steady flow (KCS: B55 30 % low).
+//                        The incident wave's part of X is its pressure about the uniform stream, i rho w0 phi_I, without
+//                        -rho (W + U e_x) . grad phi_I; the near field and hull_pressure have that term (README)
 // The ship moves along +x (the steady flow -U e_x far away); symmetric about y = 0 (the half y > 0 solved, the parts
 // symmetric and antisymmetric about y = 0 apart). One body; the waterline integrals and the steady wave neglected.
 //
@@ -132,6 +134,7 @@ namespace coral
         double beach_strength = 1.0;       // their damping at the outer edge in w_e (nu = strength w_e r^2)
         double beach_kd = 4.0;             // with the damping zones, waves with k draft > beach_kd not resolved
         bool near_field = true;            // the near-field added resistance (raw_near)
+        bool hull_pressure = false;        // with the near field: seakeeping_result::hull_p, the pressure on the hull panels
         double wl_min_nh = 0.7;            // near field at speed: the waterline edges of panels with |n_h| below this (a stern
                                            // counter meeting z = 0 at under 45 degrees) left out of the waterline strip (0: all kept;
                                            // 0.5 until coral 186: RIOS bulk carrier, the counter's edges with |n_h| 0.5 - 0.7)
@@ -171,6 +174,9 @@ namespace coral
         // surface derivatives and is wrong by factors of 100 - 1000 on a few degenerate panels where sections close to a
         // point (KCS: the bulb's tip and the stem above it, 0.1 % of the wetted surface; validation/13_kcs)
         double near_gp_max = 0.0;
+        // the gradient of W . grad phi on the hull (near field) with the value on the panel itself, as until coral 191
+        // (false: from the two values off the hull alone, which a thin stem or a sliver at the water line does not spoil)
+        bool gp_on_panel = false;
         double gmres_tol = 1.0e-8;         // relative residual
         int gmres_restart = 100;
         int gmres_maxit = 3000;

@@ -709,7 +709,7 @@ std::vector<std::vector<seakeeping_result>> rankine_seakeeping::near_fade_solve(
             const seakeeping_result &y = f[j][i];
             x.raw = y.raw; x.raw_fixed = y.raw_fixed;
             x.raw_near = y.raw_near; x.raw_near_fixed = y.raw_near_fixed; x.raw_near_parts = y.raw_near_parts;
-            x.wl = y.wl;
+            x.wl = y.wl; x.hull_p = y.hull_p;
         }
     return r;
 }
@@ -1387,7 +1387,14 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 for(int k = 0; k < 3; ++k) d.gp[k].resize(nH, nc);
                 for(int c = 0; c < nc; ++c)
                 {
-                    const Eigen::VectorXcd a0 = q0.col(c), a1 = q1.col(c), a2 = q2.col(c);
+                    const Eigen::VectorXcd a1 = q1.col(c), a2 = q2.col(c);
+                    // the gradient from the two values off the hull alone: the value on the hull in their place is the one
+                    // extrapolated from them, so the normal derivative is (a2 - a1)/h and the tangential ones are those of
+                    // 2 a1 - a2. The velocity on the panel itself is wrong on panels of a thin part (a stem 2 mm thick, the
+                    // other side's panel that close) and on slivers at the water line: there W . grad phi on the panel
+                    // differed from the values 1.5 and 3 mm off it by a factor of 2 - 5 and the gradient was 1e3 - 1e4
+                    // times the hull's median (KCS 440 stations). gp_on_panel: the on-panel value, as until coral 191
+                    const Eigen::VectorXcd a0 = o.gp_on_panel ? Eigen::VectorXcd(q0.col(c)) : Eigen::VectorXcd(2.0*a1 - a2);
                     const auto gq = hull_gradient(a0, a1, a2, p);
                     for(int i = 0; i < nH; ++i)
                         for(int k = 0; k < 3; ++k) d.gp[k](i, c) = -rho*(-I*we*d.v[k](i, c) + gq[i](k));
@@ -1621,6 +1628,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                         const bool wedge = U > 0.0 && std::hypot(h.n(0), h.n(1)) < o.wl_min_nh && h.n(2) < 0.0 && -r.k0*h.c(2) < o.wl_max_kz;
                         if(!wedge) Fv2 += 0.25*rho*v.squaredNorm()*h.n(0)*h.area;
                         if(!(gp_lim > 0.0) || gp.norm() <= gp_lim) Fdp += -0.5*std::real(dl.dot(gp))*h.n(0)*h.area;     // dot: conj of the first
+                        if(o.hull_pressure && !fixed)
+                            r.hull_p.push_back({sh > 0 ? h : mirrored_y(h), -rho*(-I*we*phi + q), -rho*g*dl(2)});
                         // the modes' turning of the normal with the first-order pressure (the rigid rotation's below)
                         if(flex) Frot += -0.5*std::real((-rho*(-I*we*phi + q) - rho*g*dl(2))*std::conj(dN(0)))*h.area;
                     }
@@ -1667,5 +1676,23 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                         std::abs(r.xi(2)), std::abs(r.xi(4)), r.raw, r.raw_fixed, r.raw_near, r.raw_near_fixed);
     }
     return res;
+}
+
+void write_hull_pressure(const std::string &file, const seakeeping_result &r, double rho, double g)
+{
+    if(r.hull_p.empty()) throw std::runtime_error("hull pressure: none in this result (rankine_options::hull_pressure with the near field)");
+    std::vector<panel> q;
+    panel_field a{"p_abs", 1, {}}, f{"p_phase", 1, {}}, re{"p_re", 1, {}}, im{"p_im", 1, {}}, dr{"p_dyn_re", 1, {}}, di{"p_dyn_im", 1, {}};
+    for(const auto &h : r.hull_p)
+    {
+        const cplx d = h.p/(rho*g), t = d + h.ph/(rho*g);
+        q.push_back(h.q);
+        a.v.push_back(std::abs(t)); f.v.push_back(std::arg(t)*180.0/M_PI);
+        re.v.push_back(t.real()); im.v.push_back(t.imag());
+        dr.v.push_back(d.real()); di.v.push_back(d.imag());
+    }
+    char t[240];
+    std::snprintf(t, sizeof(t), "REEF3D::CORAL Rankine hull pressure p/(rho g) per unit wave amplitude, exp(-i we t), w0 %.6g we %.6g k0 %.6g", r.w0, r.we, r.k0);
+    write_panel_fields(file, t, q, {a, f, re, im, dr, di});
 }
 }

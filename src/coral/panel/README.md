@@ -102,7 +102,7 @@ resistance <name> panel <mesh | wigley <L> <B> <T> <nx> <nz> | box ... | sphere 
            [running_trim [iterations <n>] [tolerance <t>] [mass <m>] [cog <x y z>]]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
-           [free_surface <prefix>] [save <file>] [vtk <file>]
+           [free_surface <prefix>] [hull_pressure <prefix>] [save <file>] [vtk <file>]
 ```
 
 The hull advances along +x (bow at the largest x), the mesh is its wetted surface below z = 0, symmetric about y = 0
@@ -110,7 +110,8 @@ The hull advances along +x (bow at the largest x), the mesh is its wetted surfac
 R and Cw = R/(rho/2 U^2 S) of Michell and of Dawson (pressure integral up to z = 0 minus that of the double-body flow),
 the waterline term rho g/2 oint zeta^2 n_x dl apart (not added: it puts Dawson above every reference for the Wigley hull),
 the pressure integral with p linearised, and the vertical force of the wave part (sinkage); `free_surface`
-writes the elevation of Dawson's grid. 'time dt 1 end 0' in the same file skips the time integration.
+writes the elevation of Dawson's grid; `hull_pressure` the dynamic pressure on the hull panels (below). 'time dt 1 end 0'
+in the same file skips the time integration.
 
 Wigley hull (B/L 0.1, T/L 0.0625; unit test and fnpf-coral validation 08): Michell on 80 x 16 panels within 0.3 % of the
 separable integral of the analytic hull and equal to the published Michell values to three digits; Dawson: no waves
@@ -213,7 +214,7 @@ wave-cut analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
-  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [near_gp_max <f>] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [near_gp_max <f>] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -548,7 +549,32 @@ Wigley III, Fn 0.3 (validation/09_wigley_seakeeping/task5_restoring): rms deviat
 Unit test: xi, A, B, X those of the unfaded solve, Raw that of the faded solve given these motions (Wigley: 1360
 against 1111 with the faded flow's own motions and 1435 unfaded).
 
-**Outliers of the pressure gradient in the near field (`near_gp_max <f>`; 2026-12-16; default 0: off).** Of the four
+**The pressure gradient of the near field from the values off the hull (2026-12-16, coral 191; `gp_on_panel`: as
+before).** The cause of the outliers of the next paragraph, and the cure that replaces `near_gp_max` on KCS. The
+gradient of W . grad phi on a panel came from three values: on the panel and 0.25 and 0.5 panel sizes off it. On the
+panels of a thin part (KCS's stem above the bulb, 2 mm thick: the other side's panel that close; the triangles at the
+bulb's tip) and on slivers at the water line of the counter the on-panel value differs from the two off the hull by a
+factor of 2 - 5 (2.5 against 4.9 and 5.3; 12.2 against 6.9 and 6.2), and over a step of 1.5 mm that makes a gradient 1e3
+- 1e4 times the hull's median. Now the on-panel value is replaced by the one extrapolated from the other two: the
+normal derivative is (f2 - f1)/h, the tangential ones are those of 2 f1 - f2. KCS, faded flow, near-field sigma on 160
+/ 220 / 320 / 440 stations, 12 free-surface panels per wave, no `near_gp_max`:
+
+| lambda/L | measured | before | now |
+|---|---|---|---|
+| 1.15 | 11.05 | - / 10.04 / - / 8.23 | 9.12 / 10.01 / 10.02 / 10.07 |
+| 1.33 | 8.62 | 7.07 / 8.24 / 7.48 / 5.61 | 7.64 / 8.61 / 8.65 / 8.69 |
+| 1.5 | 5.7 | - / 5.63 / - / 3.47 | 5.14 / 5.86 / 5.90 / 5.87 |
+| 2.0 | 1.9 | - / 2.04 / - / - | 1.76 / 2.25 / 2.14 / - |
+
+Converged from 220 stations on (1 %); against Simonsen's tests -9 / +1 / +3 / +13 %. The motion's term of the near
+field at lambda/L 1.33 with the free surface refined too (12 / 16 / 24 / 24 per wave): -4.01 / -2.81 / -2.75 / -2.82
+(before -4.61 / -3.35 / -3.57 / -5.58). Wigley III, 30 x 6 / 60 x 12 / 90 x 18, old against new: the near field within
+0.2 / 0.4 / 0.9 %, also with a fifth of the beam (1.2 / 0.7 / 0.4 %): on a regular hull nothing changes (rms against
+Journee 23 %, as before). RIOS bulk carrier (`wl_max_kz 0.03`): 1.44 / 1.96 / 4.31 / 3.53 -> 1.35 / 1.86 / 4.32 / 3.32
+at lambda/L 0.5 / 0.8 / 1.0 / 1.5 (measured 2.10 / 2.64 / 6.55 / 3.50). The motions do not use this gradient. Unit
+test: on the Wigley hull the motion's term with and without `gp_on_panel` within 2 %, the rest identical.
+
+**Outliers of the pressure gradient in the near field (`near_gp_max <f>`; 2026-12-16; default 0: off; not needed since coral 191, numbers below are with the old gradient).** Of the four
 parts of the near-field added resistance three are converged in the hull mesh on KCS (faded flow, lambda/L 1.33, 160 /
 220 / 320 / 440 stations with 12 / 16 / 24 / 24 free-surface panels per wave: waterline 17.7 - 18.0, grad phi^2 -2.1 …
 -2.2, rotation -3.9 … -4.0 in sigma); the motion through the gradient of the first-order pressure is not: -4.61 /
@@ -582,6 +608,25 @@ fnpf-coral validation/22_rios_bulker, against the forced-motion tests of Suzuki 
 are within 6 % (B55 -13 … -18 %), A53 is 0.014 - 0.024 rho V L more negative than the load cells' (scatter 0.007 -
 0.015); with the four measured cross terms in place of CORAL's the pitch at lambda/L 1.25 goes from -18 % to
 -3 … -7 % of the measured one and the heave at 1.5 from +32 % to +4 … +16 %. No cost.
+
+**The pressure on the hull panels (`hull_pressure <prefix>`; 2026-12-16).** ASCII VTK polydata (ParaView) of the panels of
+both sides with the fields as cell data; off by default, no cost beyond the files (KCS, 12400 panels: 3 MB each).
+- `resistance ... hull_pressure <prefix>` (Dawson): `<prefix>_<i>.vtk` per speed with cp = (U^2 - |v|^2)/U^2 of the dynamic
+  pressure, `cp_double_body`, `cp_wave` (their difference) and the velocity seen from the ship; with `running_trim` the
+  hull at its running position. Unit test: R, Fz, My and the wetted surface integrated from the file alone are the
+  solver's within 1e-8.
+- `seakeeping ... method rankine hull_pressure <prefix>` (not with a database; needs the near field, the default):
+  `<prefix>[_<speed>]_<i>.vtk` per frequency with the first-order pressure over rho g per unit wave amplitude,
+  exp(-i we t): `p_dyn_re/im` = -rho (-i we + W . grad) phi of all waves at the panel's mean position, `p_re/im`, `p_abs`,
+  `p_phase` with -rho g (the panel's rise) added, the pressure on the moving panel but for its motion through the steady
+  dynamic pressure's gradient. With `near_fade` that of the second solve. In the code: `seakeeping_result::hull_p`.
+- Unit test (Wigley III, Fn 0.3, 180 and 135 deg): about the uniform stream the file's forces are X + T xi within 3e-9.
+  **About the double-body flow they are not**: the solver's X takes the incident wave's pressure with the uniform stream
+  (i rho w0 phi_I, Froude-Krylov), the local pressure here and in the near field with W; the difference is
+  rho int (W + U e_x) . grad phi_I n dS, equal to the file's within 2e-9 (4.9 % of X3 on this hull). Its size on KCS and
+  RIOS and the comparison with the load cells: fnpf-coral validation/13_kcs, "Pressure on the hull". With that term X3
+  changes by -17 / -10 / -4 % on KCS at lambda/L 1.15 / 1.33 / 2.0 and by up to 40 - 60 % in short waves; against the RIOS load
+  cells it is better at lambda/L >= 0.8 and worse at 0.5 - 0.7 (rms the same). X is therefore left as it is.
 
 **Relative wave elevation at the waterline (`waterline <file>`; 2026-12-13).** With the near field the relative
 elevation at the middle of each waterline edge is written per unit wave amplitude, a block per frequency: the whole one
