@@ -64,6 +64,10 @@ void iowave::paddle_ini(lexer *p, ghostcell *pgc)
 
         if(fl<=0.0) fl = 0.4/Tr;
         if(fh<=0.0) fh = 3.0/Tr;
+
+        // the moving face (arc_paddle::face), also without a filter (a wall, or the paddle signal alone)
+        arc_paddle &pf = side<0 ? paddle_in : paddle_out;
+        pf.tface = 2.0/fl;
         
         // the grid: waves shorter than 8 cells are not resolved, their surface at the paddle is not that of linear
         // theory and a filter that reacts to them destabilised the paddle (2.5 Hz with dx = 0.57 m): fhigh at most
@@ -145,7 +149,8 @@ double iowave::paddle_gauge(lexer *p, fdm_nhf *d, ghostcell *pgc, int side)
 // B 99 9: piston paddle at x+ that absorbs only. The paddle stays at x+ (no moving mesh): its velocity Uc is the
 // normal velocity of the edge, set as a moving slip wall: the ghost cells mirrored about Uc (U, UH), the other fields
 // mirrored symmetrically, the surface zero-gradient (gcsl label 4); without a filter (amplification 0, or no band) a
-// fixed wall. Once per step on the arrays of the step (inflow_nhflow), the RK arrays of the step get the same ghost
+// fixed wall. Uc contains the moving face (arc_paddle::face): without it the edge let the Stokes transport of the
+// waves out, the flume drained and the return current was about half that of the closed flume. Once per step on the arrays of the step (inflow_nhflow), the RK arrays of the step get the same ghost
 // values (rkinflow_nhflow, as at the wavemaker).
 void iowave::nhflow_paddle_beach(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V, double *W, double *UH, double *VH, double *WH)
 {
@@ -160,6 +165,9 @@ void iowave::nhflow_paddle_beach(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U
     }
     Uc = paddle_out.velocity(p->simtime);
     
+    // the second-order discharge of the paddle per unit width for the moving face
+    double qsum=0.0, wsum=0.0;
+    
     for(n=0;n<p->gcslout_count;++n)
     {
     i=p->gcslout[n][0];
@@ -169,6 +177,13 @@ void iowave::nhflow_paddle_beach(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U
     continue;
     
     const double D = d->eta(i,j) + d->depth(i,j);
+    const double Uf = Uc + paddle_out.face_velocity(D);
+    
+    if(step && p->wet[IJ]==1)
+    {
+    qsum += d->eta(i,j)*Uc*p->DYN[JP];
+    wsum += p->DYN[JP];
+    }
     
         KLOOP
         {
@@ -180,8 +195,8 @@ void iowave::nhflow_paddle_beach(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U
             {
                 if(p->wet[IJ]==1)
                 {
-                U[c[q]]  = 2.0*Uc - U[m[q]];
-                UH[c[q]] = 2.0*D*Uc - UH[m[q]];
+                U[c[q]]  = 2.0*Uf - U[m[q]];
+                UH[c[q]] = 2.0*D*Uf - UH[m[q]];
                 }
                 else
                 {
@@ -201,5 +216,12 @@ void iowave::nhflow_paddle_beach(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U
                 WH[c[q]] = d->WH[c[q]];
             }
         }
+    }
+    
+    if(step)
+    {
+    qsum = pgc->globalsum(qsum);
+    wsum = pgc->globalsum(wsum);
+    paddle_out.face(p,wsum>0.0 ? qsum/wsum : 0.0,p->dt);
     }
 }
