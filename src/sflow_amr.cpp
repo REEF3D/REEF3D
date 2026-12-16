@@ -2927,6 +2927,31 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             }
         }
 
+        // G 7 1: the mass flux of a boundary face that is not between two wet cells is taken by neither of them
+        // (sflow_eta::update: a dry cell takes no flux): none in the fine register (mass_hook) either.  Two dry
+        // cells with different films (the restricted film of a covered cell) have a flux between them
+        if(sub==1 && ipol==4)
+        {
+            lexer *pp = c.pp;
+            auto wet2 = [&](int a, int d, int a2, int d2) { return pp->wet[lij(pp,a,d)]==1 && pp->wet[lij(pp,a2,d2)]==1; };
+
+            for(int r=0; r<c.ny; ++r)
+            {
+                if(!wet2(il,EY+r,il+1,EY+r))
+                Fx(il,EY+r) = 0.0;
+                if(!wet2(ih,EY+r,ih+1,EY+r))
+                Fx(ih,EY+r) = 0.0;
+            }
+            if(sy==1)
+            for(int r=0; r<c.nx; ++r)
+            {
+                if(!wet2(EXT+r,jl,EXT+r,jl+1))
+                Fy(EXT+r,jl) = 0.0;
+                if(!wet2(EXT+r,jh,EXT+r,jh+1))
+                Fy(EXT+r,jh) = 0.0;
+            }
+        }
+
         for(int r=0; r<c.ny; ++r)
         {
             c.rec[ipol][0][r] = Fx(il,EY+r);
@@ -2952,8 +2977,9 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             }
         }
 
-        // G 7 1: fine register, the face fluxes of this stage with its weight in the step
-        if(sub==1)
+        // G 7 1: fine register, the face fluxes of this stage with its weight in the step (the mass flux:
+        // mass_hook, after the positivity limiter)
+        if(sub==1 && ipol!=4)
         {
             const double wdt = (hstage==2 ? 2.0/3.0 : 1.0/6.0)*p->dt;
             for(int side=0; side<4; ++side)
@@ -2973,11 +2999,24 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
     {
         const double wdt = (hstage==2 ? 2.0/3.0 : 1.0/6.0)*p->dt;
 
+        // the mass flux of a coarse face that is not between two wet cells: none, as on the patches above
+        auto dryface = [&](const reefamr_match &m)
+        {
+            const int k1 = lij(p,m.fi,m.fj), k2 = (m.dir==0) ? lij(p,m.fi+1,m.fj) : lij(p,m.fi,m.fj+1);
+            if(p->wet[k1]==1 && p->wet[k2]==1)
+            return;
+            if(m.dir==0)
+            Fx(m.fi,m.fj) = 0.0;
+            else
+            Fy(m.fi,m.fj) = 0.0;
+        };
+
         for(size_t k=0; k<match[id].size(); ++k)
         {
             reefamr_match &m = match[id][k];
             if(ipol==4)
             {
+                dryface(m);
                 sflow_amr_patch &c = *SP(m.child);
                 double df = 0.5*(c.rec[0][m.side][m.r]+c.rec[0][m.side][m.r+fr1(m.side)]);
                 if(m.dir==0)
@@ -2985,6 +3024,7 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
                 else
                 b->dfy(m.fi,m.fj) = df;
             }
+            if(ipol!=4)
             cregL[id][5*k+ipol] += wdt*(m.dir==0 ? Fx(m.fi,m.fj) : Fy(m.fi,m.fj));
         }
 
@@ -2993,11 +3033,13 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             reefamr_match &m = rmatch[id][k];
             if(ipol==4)
             {
+                dryface(m);
                 if(m.dir==0)
                 b->dfx(m.fi,m.fj) = m.val[0];
                 else
                 b->dfy(m.fi,m.fj) = m.val[0];
             }
+            if(ipol!=4)
             cregR[id][5*k+ipol] += wdt*(m.dir==0 ? Fx(m.fi,m.fj) : Fy(m.fi,m.fj));
         }
 
@@ -3104,6 +3146,53 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             }
         }
     }
+}
+
+// G 7 1: the mass fluxes of the flux registers, as the cells took them.  hll_hook runs before the update of the
+// water level, which changes what a face moves: the positivity limiter (sflow_eta::positivity_limit, A 243) scales
+// the fluxes out of a cell that would drain below the film A 244, and a dry cell takes no flux at all.  With the
+// fluxes of hll_hook in the registers the refluxing took back or gave water the cells had never exchanged, where
+// a patch edge lies at a shoreline (Thacker bowl, shoreline patches G 22 on 2 levels: +7.0e-3 of the mass in 5
+// periods, against 1e-6 with one step for all levels, G 7 0)
+void sflow_amr::mass_hook(lexer *p, fdm2D *b, int id)
+{
+    if(sub!=1)
+    return;
+
+    const double wdt = (hstage==2 ? 2.0/3.0 : 1.0/6.0)*p->dt;
+
+    if(id>0)
+    {
+        sflow_amr_patch &c = *SP(id-1);
+        const int il = EXT-1, ih = EXT+c.nx-1;
+        const int jl = EY-1, jh = EY+c.ny-1;
+
+        for(int r=0; r<c.ny; ++r)
+        {
+            c.rec[4][0][r] = b->FEx(il,EY+r);
+            c.rec[4][1][r] = b->FEx(ih,EY+r);
+        }
+        for(int r=0; r<c.nx; ++r)
+        {
+            c.rec[4][2][r] = b->FEy(EXT+r,jl);
+            c.rec[4][3][r] = b->FEy(EXT+r,jh);
+        }
+
+        for(int side=0; side<4; ++side)
+        for(size_t r=0; r<c.rec[4][side].size(); ++r)
+        c.freg[4][side][r] += wdt*c.rec[4][side][r];
+    }
+
+    if(id>=(int)match.size())
+    return;
+
+    auto cflux = [&](const reefamr_match &m) { return (m.dir==0) ? b->FEx(m.fi,m.fj) : b->FEy(m.fi,m.fj); };
+
+    for(size_t k=0; k<match[id].size(); ++k)
+    cregL[id][5*k+4] += wdt*cflux(match[id][k]);
+
+    for(size_t k=0; k<rmatch[id].size(); ++k)
+    cregR[id][5*k+4] += wdt*cflux(rmatch[id][k]);
 }
 
 // --------------------------------------------------------------------- time step

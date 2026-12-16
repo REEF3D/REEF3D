@@ -392,6 +392,11 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     
     // update FSF: WL, eta, wetdry
     pfsf->update(p,b,pgc,pflow,WLo,b->WL,WLs,a);
+    
+    // mesh refinement: the mass fluxes of the patch edges as the cells took them, after the positivity limiter
+    // of the update (A 243)
+    if(phll->amr!=nullptr)
+    phll->amr->mass_hook(p,b,phll->amr_id);
     pfsf->breaking(p,b,pgc,b->eta,etaS,alpha);
     
     // update momentum; the bed friction (A 218 1) implicit in the Euler step of the stage: fric = 1/(1 + dt gamma)

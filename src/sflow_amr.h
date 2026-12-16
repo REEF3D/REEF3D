@@ -264,6 +264,10 @@ public:
     // called by sflow_HLL between flux_bc and the divergence (ipol 1-4)
     void hll_hook(lexer*, fdm2D*, int, int);
 
+    // called by sflow_momentum_func::stage after the update of the water level: the mass fluxes of the patch
+    // edges after the positivity limiter (A 243) for the flux registers (G 7 1)
+    void mass_hook(lexer*, fdm2D*, int);
+
     // semi-implicit free surface (A 210 12/13, sflow_amr_si.cpp): the level-0 object, the step of all grids with one eta
     // system over their leaf cells (reefamr_si.cpp)
     void si_attach(sflow_momentum_SI*);
