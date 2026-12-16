@@ -169,11 +169,6 @@ namespace coral
         double aca_eps = 1.0e-6;           // iterative: relative accuracy of the low-rank blocks
         double aca_eta = 3.0;              // admissibility of a block: max(diam) <= eta dist
         int aca_leaf = 64;                 // the largest cluster not split
-        // near field: panels whose gradient of the first-order pressure exceeds near_gp_max times the hull's median are
-        // left out of the term of the motion through that gradient (0: all kept, the default). The gradient comes from
-        // surface derivatives and is wrong by factors of 100 - 1000 on a few degenerate panels where sections close to a
-        // point (KCS: the bulb's tip and the stem above it, 0.1 % of the wetted surface; validation/13_kcs)
-        double near_gp_max = 0.0;
         // the gradient of W . grad phi on the hull (near field) with the value on the panel itself, as until coral 191
         // (false: from the two values off the hull alone, which a thin stem or a sliver at the water line does not spoil)
         bool gp_on_panel = false;
