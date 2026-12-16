@@ -128,12 +128,18 @@ void sflow_eta::wetdry(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
                 temp[q]=1;
             }
             
+            // a cell dries with the water it holds: the reset to the film took up to eps = 1e-6 m from every
+            // cell that dried between A 244 and A 244 + eps (Thacker bowl, dx 0.02 m: -2.6e-5 of the mass in 5
+            // periods); below the film (not with the positivity limiter of the update) the film as before
             else              
             if(wl[q]<=wdc+eps)
             {
             temp[q]=0;
-            eta[q] = wdc - depth[q];
-            wl[q] = wdc;
+                if(wl[q]<wdc)
+                {
+                eta[q] = wdc - depth[q];
+                wl[q] = wdc;
+                }
             }
         }
     }

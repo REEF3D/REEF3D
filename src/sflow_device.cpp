@@ -1555,7 +1555,7 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
                 const int wp=wetp[q];
                 const bool dried=(P.a243==2) ? (wp==1 && wl<=lim) : (P.a243==1 ? wl<lim : wl<P.wdc);
 
-                if(dried)
+                if(dried && (P.a243!=2 || wl<P.wdc))
                 wl=P.wdc;
             }
 
