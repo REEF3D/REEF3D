@@ -1,0 +1,7 @@
+{
+ "base": "cfd_2d_cpm_wedge_slide",
+ "np": 2,
+ "tags": ["quick", "2d", "cpm", "mpi"],
+ "description": "the sand wedge of cfd_2d_cpm_wedge_slide (sand slide Q 75 0.62) on 2 ranks: the side between the two subdomains (x = 0.15 m) lies on the 40 degree face (0.10 to 0.17 m), the sand slides across it",
+ "covers": ["CPM bedload_slide (Q 75) across a side between subdomains: bed levels beyond the side in the filter of the slope, grains moved into the first column of the neighbour, the sweep of the pairs carried on from the neighbour (patch 0081)"]
+}

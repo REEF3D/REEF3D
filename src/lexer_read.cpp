@@ -156,7 +156,8 @@ void lexer::lexer_read(ghostcell *pgc)
     // harmonic shear viscosities (D 24 2): the HB film under air within 1.1 % of the exact profile (arithmetic 2.2 %,
     // kinematic 92 %, Validation/rheology 11), and the explicit cross terms of the air next to a viscous material
     // stay small (arithmetic: mu of the material / rho of the air)
-    D24 = (A10==6 && (W130>0 || W140>0)) ? 2 : 0;
+    // (else decided below, with the grid: an open channel in a tilted frame)
+    D24 = (A10==6 && (W130>0 || W140>0)) ? 2 : -1;
 
         if(D24>0)
         cout<<"W 130/W 140: D 24 2 (dynamic form of the implicit momentum diffusion, harmonic shear viscosities)"<<endl;
@@ -203,6 +204,23 @@ void lexer::lexer_read(ghostcell *pgc)
     del_Darray(dctrl,ctrlsize);
 
     read_grid();
+
+    // CFD, D 24 not given and no rheology: the dynamic form also for water under air in a tilted frame (W 20 or
+    // W 21 with the initial water level F 60 below the top of the grid: an open channel with a bed slope, a film).
+    // The air above takes the same acceleration as the water, and the kinematic form hands its momentum down as if
+    // the air had the density of the water: a periodic channel with a slope was driven by rho_water g_x (h + h_air)
+    // instead of rho_water g_x h (bed shear stress 2.30 and 1.20 times the momentum balance with 7 cm and 1 cm of air
+    // over 5 cm of water; 1.001 with D 24 1 or 2; CPM validation 63). Without air (a lid: F 60 above the grid) or
+    // without W 20 and W 21 nothing changes
+    if(D24<0)
+    {
+        const bool tilted = A10==6 && D20==2 && F30>0 && (W20!=0.0 || W21!=0.0) && F60>-1.0e19 && F60<global_zmax-1.0e-9;
+
+        D24 = tilted ? 2 : 0;
+
+        if(tilted && mpirank==0)
+        cout<<"W 20/W 21 with air above the water (F 60 "<<F60<<" m below the top of the grid): D 24 2 (dynamic form of the implicit momentum diffusion); D 24 0 for the kinematic form"<<endl;
+    }
 
     control::parse(this);
 

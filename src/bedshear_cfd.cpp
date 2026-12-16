@@ -681,7 +681,8 @@ bool bedshear::column_tau(lexer *p, fdm *a, turbulence *pt, int i, int j, double
 // the closure of column_tau, shared by the CFD and the NHFLOW column (S 16 10) and the CPM bedload layer
 double bedshear::tau_logk(double um, double zr, double ks, double kin, int kmode, double rho)
 {
-    double up = log(MAX(30.0*zr/ks, 1.0+1.0e-6))/0.4;
+    // u+ >= 1/kappa, as the wall laws of the fluid (bcmom, komega_bc: z >= ks/30 and ln >= 1)
+    double up = MAX(log(MAX(30.0*zr/ks, 1.0+1.0e-6)), 1.0)/0.4;
     double us = um/up;
     double tau = rho*us*us;
     

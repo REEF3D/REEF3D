@@ -1,0 +1,8 @@
+{
+ "base": "cfd_2d_cpm_bedload_layer_mix",
+ "ctrl_add": ["S 56 3"],
+ "steps": 200,
+ "tags": ["quick", "2d", "cpm"],
+ "description": "as cfd_2d_cpm_bedload_layer_mix (graded bed, W 20 10) with the grain roughness from d90 of the bed surface (S 56 3): the bed shear stress of the layer and the wall laws of the fluid at the bed take the same ks per bed column",
+ "covers": ["roughness::bed_ks set by the CPM mixture (ksbed, mixture_ini and bedload_columns) and read by roughness::ks_val at the bed (S 28 1)", "bedshear::tau_logk with ks = S 21 d90"]
+}

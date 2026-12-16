@@ -141,6 +141,8 @@ superelement::superelement(model &m, const std::string &name, const std::vector<
                 throw std::runtime_error("coral::superelement " + name + ": zero length element in member " + ms.name);
             els.push_back(el);
             elem_.emplace_back(el.a, el.b);
+            melems_[ms.name].push_back((int)els_.size());
+            els_.push_back({el.a, el.b, el.s, el.E, el.L});
         }
     }
     const int nn = (int)p0_.size(), N = 6*nn;
@@ -221,10 +223,12 @@ superelement::superelement(model &m, const std::string &name, const std::vector<
     nm_ = 0;
     if(nI_ > 0)
     {
-        const Eigen::LDLT<MatX> kii(KII);
-        if(kii.info()!=Eigen::Success)
+        kii_.compute(KII);
+        if(kii_.info()!=Eigen::Success)
             throw std::runtime_error("coral::superelement " + name + ": interior stiffness singular (unsupported part)");
-        Phi_ = -kii.solve(KRI.transpose());
+        Phi_ = -kii_.solve(KRI.transpose());
+        BI_ = MII*Phi_ + MRI.transpose();
+        FI_ = FI;
         nm_ = std::max(0, std::min(nmode, nI_));
         Eigen::GeneralizedSelfAdjointEigenSolver<MatX> es(KII, MII);
         if(es.info()!=Eigen::Success)
@@ -459,6 +463,103 @@ Eigen::Matrix<double,6,1> superelement::node_displacement(const model &m, int k)
     return uI;
 }
 
+std::vector<int> superelement::member_elements(const std::string &member) const
+{
+    const auto it = melems_.find(member);
+    return it==melems_.end() ? std::vector<int>() : it->second;
+}
+
+const VecX &superelement::interior_correction(const model &m, double t) const
+{
+    // the state: time, bodies, generalized coordinates (the loads depend on all of them)
+    VecX key(1 + 9*m.nbody() + 3*m.ncoord());
+    int j = 0;
+    key(j++) = t;
+    for(const auto &b : m.bodies)
+    {
+        key.segment<3>(j) = b.x; key.segment<3>(j+3) = b.v; key.segment<3>(j+6) = b.vd;
+        j += 9;
+    }
+    if(m.ncoord())
+    {
+        key.segment(j, m.ncoord()) = m.cq; key.segment(j + m.ncoord(), m.ncoord()) = m.cv;
+        key.segment(j + 2*m.ncoord(), m.ncoord()) = m.ca;
+    }
+    if(uc_ok_ && key.size()==key_.size() && key==key_)
+        return uc_;
+    if(!nI_)
+    {
+        uc_ = VecX::Zero(0);
+    }
+    else
+    {
+        // the loads on the interior nodes: gravity and the point forces of the other loads at this state
+        fcap_ = FI_;
+        capture_ = true;
+        VecX f;
+        try {m.forces(t, f);} catch(...) {capture_ = false; throw;}
+        capture_ = false;
+        std::vector<bstate> s;
+        gather(m, s);
+        VecX u, v, a;
+        interface_motion(s, u, v, a);
+        const VecX p = fcap_ - BI_*a;
+        uc_ = kii_.solve(p);
+        if(nm_)
+            uc_ -= Psi_*(Psi_.transpose()*p).cwiseQuotient(om2_);
+    }
+    key_ = key;
+    uc_ok_ = true;
+    return uc_;
+}
+
+Eigen::Matrix<double,12,1> superelement::element_forces(const model &m, int e, double t, bool corrected) const
+{
+    const element_data &el = els_.at(e);
+    Eigen::Matrix<double,12,1> u;
+    u.head<6>() = node_displacement(m, el.a);
+    u.tail<6>() = node_displacement(m, el.b);
+    if(corrected && nI_)
+    {
+        const VecX &uc = interior_correction(m, t);
+        if(kind_[el.a]==-2) u.head<6>() += uc.segment<6>(idof_[el.a]);
+        if(kind_[el.b]==-2) u.tail<6>() += uc.segment<6>(idof_[el.b]);
+    }
+    Eigen::Matrix<double,12,1> ul;
+    for(int q=0; q<4; ++q)
+        ul.segment<3>(3*q) = el.E.transpose()*u.segment<3>(3*q);
+    return beam_stiffness_local(el.s, el.L)*ul;
+}
+
+void member_sensor::channel_names(std::vector<std::string> &c) const
+{
+    for(const char *x : {"N", "Vy", "Vz", "T", "My", "Mz"})
+        c.push_back(name_ + "_" + x);
+}
+
+Eigen::Matrix<double,6,1> member_sensor::section_forces(const model &m, double t) const
+{
+    Eigen::Matrix<double,12,1> f;
+    if(se_)
+        f = se_->element_forces(m, e_, t, corrected_);
+    else
+    {
+        // the co-rotational element: N, end torques and end moments in its frame; the shear from the end moments
+        const Eigen::Matrix<double,7,1> l = be_->local_forces(be_->deformation(m));
+        const double L = be_->length0();
+        const double Vy = (l(3) + l(6))/L, Vz = -(l(2) + l(5))/L;
+        f << -l(0), Vy, Vz, l(1), l(2), l(3), l(0), -Vy, -Vz, l(4), l(5), l(6);
+    }
+    // the loads the section carries: -(forces on the element) at its first end, the forces on it at its second
+    return end_b_ ? Eigen::Matrix<double,6,1>(f.tail<6>()) : Eigen::Matrix<double,6,1>(-f.head<6>());
+}
+
+void member_sensor::channel_values(const model &m, double t, std::vector<double> &v) const
+{
+    const Eigen::Matrix<double,6,1> s = section_forces(m, t);
+    for(int i=0; i<6; ++i) v.push_back(s(i));
+}
+
 std::vector<int> superelement::member_nodes(const std::string &member) const
 {
     const auto it = mnodes_.find(member);
@@ -533,6 +634,8 @@ void superelement::add_point_force(const model &m, int k, const Vec3 &F, VecX &f
     }
     // interior node: generalized forces through the recovery u_I = Phi u_R + Psi q
     const int i = idof_[k];
+    if(capture_)
+        fcap_.segment<3>(i) += F;
     const VecX fR = Phi_.middleRows(i, 3).transpose()*F;
     for(size_t b=0; b<bodies_.size(); ++b)
     {

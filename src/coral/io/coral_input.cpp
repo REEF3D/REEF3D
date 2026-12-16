@@ -190,7 +190,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
     static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "linear6", "force", "drag", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
-        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "slam", "resistance", "seakeeping", "hull_slam"};
+        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam"};
     for(const auto &l : lines)
     {
         items.push_back(item{l.first, l.second});
@@ -1368,6 +1368,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     po.mode_mass = it.num(i+1); po.mode_zg = it.num(i+2);
                     if(!(po.mode_mass > 0.0) || po.modes.empty()) it.fail("mode_weight <mass> <zg>: a positive mass, with modes");
                 }
+                if(check_only) continue;  // the mesh read; no database solved, no hydro load
                 if(it.has("lid")) pm.add_lid();
                 if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
                 try {*db = panel_solver(pm, po).solve();}
@@ -2855,6 +2856,37 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(!be) it.fail("no beam element '" + en + "' (members: <member>.e<k>, k from 0; rotor blades: <rotor>_b<k>e<i>.e0)");
             m.add_load(std::make_unique<beam_sensor>(*be, it.word(1)));
         }
+        else if(k=="member_sensor")
+        {
+            // the section forces of a frame or superelement member at one of its ends (coral_superelement.h)
+            const std::string mem = it.word("member");
+            const std::string end = it.has("end") ? it.word("end") : "a";
+            if(end!="a" && end!="b") it.fail("end must be a or b");
+            const bool at_b = end=="b";
+            if(stations.count(mem))
+            {
+                const int n = (int)stations[mem].size() - 1;
+                const std::string en = mem + ".e" + std::to_string(at_b ? n - 1 : 0);
+                const beam_element *be = nullptr;
+                for(const auto &l : m.load_list)
+                    if(l->name()==en)
+                        if((be = dynamic_cast<const beam_element*>(l.get()))) break;
+                if(!be) it.fail("no beam element '" + en + "' of member '" + mem + "'");
+                m.add_load(std::make_unique<member_sensor>(*be, at_b, it.word(1)));
+            }
+            else if(super_of.count(mem))
+            {
+                const superelement *se = super_of[mem];
+                const std::vector<int> es = se->member_elements(mem);
+                if(es.empty()) it.fail("member '" + mem + "' has no elements");
+                // the static correction of the modes left out (default on)
+                const std::string sc = it.has("static_correction") ? it.word("static_correction") : "on";
+                if(sc!="on" && sc!="off") it.fail("static_correction must be on or off");
+                m.add_load(std::make_unique<member_sensor>(*se, at_b ? es.back() : es.front(), at_b, it.word(1), sc=="on"));
+            }
+            else
+                it.fail("unknown member '" + mem + "'");
+        }
         else if(k=="wind_probe")
         {
             if(!wind) it.fail("wind_probe needs a wind inflow (wind ...)");
@@ -3184,6 +3216,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(!(rk.aca_eps > 0.0) || !(rk.aca_eta > 0.0) || rk.aca_leaf < 1 || !(rk.gmres_tol > 0.0) || rk.gmres_restart < 1
                    || rk.gmres_maxit < 1)
                     it.fail("aca_eps, aca_eta, gmres_tol: positive; aca_leaf, gmres_restart, gmres_maxit: at least 1");
+                if(check_only) continue;  // read, not computed
                 try
                 {
                     panel_solver ps(pm, po);
@@ -3406,6 +3439,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 catch(const std::exception &e) {it.fail(e.what());}
                 continue;
             }
+            if(check_only) continue;  // read, not computed
             try
             {
                 const auto res = ship_resistance(pm, ro);

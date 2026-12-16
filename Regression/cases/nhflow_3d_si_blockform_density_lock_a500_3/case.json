@@ -8,7 +8,7 @@
  },
  "same_as": "nhflow_3d_si_blockform_density_lock",
  "same_as_rtol": 1e-09,
- "description": "nhflow_3d_si_blockform_density_lock on the reference device in double precision (A 500 3): the tracers and the density of the semi-implicit step of the device (nhflow_device_tr.cpp, nhflow_device_kernels_tr.h). Bitwise on Linux; on the Mac (clang fuses multiply-adds where the CPU code and the kernels differ) the eddy viscosity of A 623 in the columns of nearly uniform salinity and nearly no shear amplifies that round-off: an absolute tolerance of 3e-4 as in `_a500_2`.",
+ "description": "nhflow_3d_si_blockform_density_lock on the reference device in double precision (A 500 3): the tracers and the density of the semi-implicit step of the device (nhflow_device_tr.cpp, nhflow_device_kernels_tr.h). Bitwise on Linux; on the Mac (clang fuses multiply-adds where the CPU code and the kernels differ) the eddy viscosity of A 623 in the columns of nearly uniform salinity and nearly no shear amplifies that round-off: an absolute tolerance of 1e-6 (the Mac, 15 Dec: EV 2.7e-8 of 9.6e-4; U, V, eta, SALT within 1e-9 relative).",
  "tags": [
   "3d",
   "nhflow",
@@ -21,5 +21,5 @@
   "NHFLOW device path (A 500): the tracers and the density of the semi-implicit step"
  ],
  "architect": "Hans Bihs",
- "same_as_atol": 0.0003
+ "same_as_atol": 1e-06
 }

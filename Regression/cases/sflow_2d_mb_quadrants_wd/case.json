@@ -1,0 +1,20 @@
+{
+ "description": "sflow_2d_mb_quadrants with wetting and drying: the still water level 0.22 m below the tops of the bumps of the bed (dry cells on all blocks), a dam break of 0.8 m over the vertex that floods them; 120 steps.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 120,
+ "files": [
+  "blocks.dat"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "curvilinear",
+  "multiblock",
+  "wetdry"
+ ],
+ "covers": [
+  "SFLOW multi-block grid (G 50 1): wetting and drying across the interfaces of the blocks and the ring of the native grid"
+ ],
+ "architect": "Hans Bihs"
+}

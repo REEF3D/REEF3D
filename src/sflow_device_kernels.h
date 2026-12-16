@@ -655,7 +655,8 @@ SFL_INL void sfl_wetdry_b(const sfl_par P, int j, int i,
     const sfr bb = s - a;
     const sfr e = (a - (s - bb)) + (b - bb);
 
-    const int film = (dried==1 && P.nofilm==0 && int(fl[q])==1) ? 1 : 0;
+    //  A 243 2: a cell dries with the water it holds, the film only below it (sflow_eta::wetdry)
+    const int film = (dried==1 && (P.a243!=2 || h<P.wdc) && P.nofilm==0 && int(fl[q])==1) ? 1 : 0;
 
     eta[q] = film==1 ? s : eta[q];
     el[q] = film==1 ? ((P.mode&2)!=0 ? e : 0.0f) : el[q];

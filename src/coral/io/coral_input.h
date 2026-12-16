@@ -514,6 +514,14 @@ Architect: Hans Bihs
 //        exerts on its end a with the half element lumped there (the section at the end point, as ElastoDyn's TwrBs and
 //        Root channels), the moment about the end point, in the frame of the body at end a (global for the ground);
 //        elements <member>.e<k> (k from 0), blades <rotor>_b<k>e<i>.e0; coral/structure/coral_beam.h)
+//   member_sensor <name> member <m> [end <a|b>] [static_correction <on|off>]   (output channels <name>_N _Vy _Vz _T
+//        _My _Mz: the section forces of a frame or superelement member at its end a (its first point, default) or b, in
+//        the member's axes (x along it, y from orient, z = x cross y; N tension positive; what the part towards the
+//        second point exerts across the section): the element there, of a superelement member its elastic forces K u
+//        from the nodes' displacements (Guyan and modes, and with static_correction on, the default, the static
+//        response of the modes left out to the loads on the interior: a brace's local bending under its own waves with
+//        few modes); the nominal stresses of a brace at a joint for fatigue (sigma_x = N/A, the bending M/W in and out
+//        of the plane); coral/structure/coral_superelement.h)
 //   rotor <name> hub <x y z> axis <ax ay az> R_hub <r> blade <AeroDyn blade file> airfoils <n> <file 1> .. <file n>
 //        [blades <B>] [structure <ElastoDyn blade file>] [hub_mass <m>] [hub_inertia <J> [<J_across>]] [precone <deg>]
 //        [azimuth <deg>] [ccw] [nacelle <body>] [rpm <rpm>] [pitch <deg> | pitch_file <t deg table>]
@@ -627,6 +635,10 @@ namespace coral
         model m;
         run_settings run;
         std::ostream *msg_out = &std::cout;     // the messages of read (REEF3D: rank 0 only)
+        // read to check the input only (CORAL <file> check, LAGOON's parts editor): the items are read and the model built
+        // as for a run, but the panel solver's work is left out (hydro ... panel: the mesh is read, no database is solved
+        // and the hydro load is not made; resistance and seakeeping: read, not computed)
+        bool check_only = false;
         // shape <body> stl ...: the surface of a body for the output, its triangles' corners in the body's frame (about
         // its centre of gravity), 3 per triangle
         struct body_shape {int body = -1; std::vector<Vec3> vertices;};

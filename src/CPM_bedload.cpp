@@ -134,6 +134,9 @@ void CPM::bedload_columns(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
         // roughness: S 21 d50; graded sediment: the grain size S 56 of the surface of the column
         const double ks = MAX(mx_nf>0 ? mixture_ks(p,i,j) : p->S21*p->S20, 1.0e-6);
         
+        if(mx_nf>0 && p->S56>0)
+        ksbed(i,j) = ks;
+        
         // CPM on the mesh refinement: where the fluid comes from a coarser grid, the velocity and k at least at its
         // first cell. k is taken at the reference height only where that first cell sets it (above Q 66): with a
         // higher Q 66 the stress is that of one grid, with k of the first fluid cell as without refinement (k at the
