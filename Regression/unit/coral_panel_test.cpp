@@ -1222,6 +1222,22 @@ static void test_rankine_seakeeping()
               && std::fabs(n2.raw_near - r.raw_near) > 1e-4*std::fabs(r.raw_near) && !n2.wl.empty(),
               bfn);
     }
+    // near_gp_max: panels whose |grad p1| exceeds the multiple of the hull's median are left out of the motion's term of
+    // the near field. A large multiple leaves all in (the result of r), a multiple below 1 takes at least half out;
+    // the other three parts and the motions stay
+    {
+        rankine_options rg = ro;
+        rg.near_gp_max = 1.0e6;
+        const seakeeping_result g0 = rankine_seakeeping(pm, rg).solve(so)[0];
+        rg.near_gp_max = 0.5;
+        const seakeeping_result g1 = rankine_seakeeping(pm, rg).solve(so)[0];
+        const double dpar = std::fabs(g1.raw_near_parts(0) - r.raw_near_parts(0)) + std::fabs(g1.raw_near_parts(1) - r.raw_near_parts(1))
+                          + std::fabs(g1.raw_near_parts(3) - r.raw_near_parts(3));
+        check(g0.raw_near == r.raw_near && (g1.xi - r.xi).norm() == 0.0 && dpar == 0.0
+              && std::fabs(g1.raw_near_parts(2)) < std::fabs(r.raw_near_parts(2)) && g1.raw_near_parts(2) != r.raw_near_parts(2),
+              fmt("near_gp_max: the motion's term %.4g with all panels, %.4g with those under half the median |grad p1|; the rest unchanged (%.1e)",
+                  r.raw_near_parts(2), g1.raw_near_parts(2), dpar));
+    }
     // wl_max_kz: the square of the unsteady velocity left out on the panels of an overhang (|n_h| < wl_min_nh, facing
     // down) within k0 |z| < wl_max_kz of the free surface. With wl_min_nh > 1 every panel of the Wigley hull is one
     // (n_z < 0 everywhere): a large wl_max_kz leaves the whole term out, a small one a part, 0 none; the other parts stay

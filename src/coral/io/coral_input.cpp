@@ -3135,6 +3135,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(rk.fade_potential && rk.fade.empty()) it.fail("fade_potential: with uniform_fade <x0> <x1>");
                 rk.wl_min_nh = it.get("wl_min_nh", rk.wl_min_nh);
                 rk.wl_max_kz = it.get("wl_max_kz", rk.wl_max_kz);
+                rk.near_gp_max = it.get("near_gp_max", rk.near_gp_max);
                 // generalized modes (coral_panel_modes.h): 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or
                 // 'mode bending <n> <x0> <x1> [axis <z>]'; their structure (modal mass, stiffness, damping) from
                 // 'modal <name>', a modal structure defined before, else the mass and frequency of the shapes' file

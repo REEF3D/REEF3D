@@ -1592,6 +1592,20 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     if(sh < 0) {v(1) = -v(1); gp(1) = -gp(1);}
                 };
                 double Fwl = 0.0, Fv2 = 0.0, Fdp = 0.0, Frot = 0.0;
+                // near_gp_max: the limit on |grad p1| for the motion's term, a multiple of the hull's median
+                double gp_lim = 0.0;
+                if(o.near_gp_max > 0.0 && nH > 0)
+                {
+                    std::vector<double> gn(nH);
+                    for(int i = 0; i < nH; ++i)
+                    {
+                        cplx phi, q; Eigen::Vector3cd v, gp;
+                        field(i, 1, phi, q, v, gp);
+                        gn[i] = gp.norm();
+                    }
+                    std::nth_element(gn.begin(), gn.begin() + nH/2, gn.end());
+                    gp_lim = o.near_gp_max*gn[nH/2];
+                }
                 for(int sh = 1; sh >= -1; sh -= 2)
                 {
                     auto mir = [&](const Vec3 &x) {return sh > 0 ? x : Vec3(x(0), -x(1), x(2));};
@@ -1606,7 +1620,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                         // unsteady velocity of the linear solution is singular (wl_max_kz)
                         const bool wedge = U > 0.0 && std::hypot(h.n(0), h.n(1)) < o.wl_min_nh && h.n(2) < 0.0 && -r.k0*h.c(2) < o.wl_max_kz;
                         if(!wedge) Fv2 += 0.25*rho*v.squaredNorm()*h.n(0)*h.area;
-                        Fdp += -0.5*std::real(dl.dot(gp))*h.n(0)*h.area;     // dot: conj of the first
+                        if(!(gp_lim > 0.0) || gp.norm() <= gp_lim) Fdp += -0.5*std::real(dl.dot(gp))*h.n(0)*h.area;     // dot: conj of the first
                         // the modes' turning of the normal with the first-order pressure (the rigid rotation's below)
                         if(flex) Frot += -0.5*std::real((-rho*(-I*we*phi + q) - rho*g*dl(2))*std::conj(dN(0)))*h.area;
                     }

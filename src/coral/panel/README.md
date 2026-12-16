@@ -213,7 +213,7 @@ wave-cut analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
-  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [near_gp_max <f>] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -547,6 +547,29 @@ Wigley III, Fn 0.3 (validation/09_wigley_seakeeping/task5_restoring): rms deviat
 0.907 - 2.0 24 % (no fades) -> 20 % (faded: 23 %), motions unchanged.
 Unit test: xi, A, B, X those of the unfaded solve, Raw that of the faded solve given these motions (Wigley: 1360
 against 1111 with the faded flow's own motions and 1435 unfaded).
+
+**Outliers of the pressure gradient in the near field (`near_gp_max <f>`; 2026-12-16; default 0: off).** Of the four
+parts of the near-field added resistance three are converged in the hull mesh on KCS (faded flow, lambda/L 1.33, 160 /
+220 / 320 / 440 stations with 12 / 16 / 24 / 24 free-surface panels per wave: waterline 17.7 - 18.0, grad phi^2 -2.1 …
+-2.2, rotation -3.9 … -4.0 in sigma); the motion through the gradient of the first-order pressure is not: -4.61 /
+-3.35 / -3.57 / -5.58. The scatter sits ahead of x 3.4 m and aft of -3.0 m, on a few panels of 1e-5 - 1e-4 m² where
+sections close to a point (the bulb's tip, the stem above the bulb): |grad p1| there is 1e7 - 1e8 per unit amplitude
+against a median of 2e4 - 8e4, from surface derivatives on degenerate panels. With `near_gp_max <f>` the panels whose
+|grad p1| exceeds f times the hull's median are left out of that term (f 100: 59 / 141 / 315 panels on 220 / 320 / 440
+stations, 0.1 % of the wetted surface). KCS, faded flow, sigma on 160 / 220 / 320 / 440 stations, 12 per wave:
+
+| lambda/L | measured | without | `near_gp_max 100` |
+|---|---|---|---|
+| 1.15 | 11.05 | - / 10.04 / - / 8.23 | 9.00 / 9.38 / 9.03 / 9.18 |
+| 1.33 | 8.62 | 7.07 / 8.24 / 7.48 / 5.61 | 7.44 / 7.62 / 7.60 / 7.99 |
+| 1.5 | 5.7 | - / 5.63 / - / 3.47 | 4.76 / 5.17 / 5.01 / 5.22 |
+
+The scatter between meshes falls from 18 - 38 % to 4 - 9 %; sigma is then 7 - 19 % below Simonsen's tests. f 30 / 300
+at lambda/L 1.33: 7.82 / 8.34 on 220 and 7.50 / 8.16 on 440 stations. With the free surface refined along with the hull
+(16 / 24 / 24 per wave on 220 / 320 / 440): 8.07 / 7.84 / 8.10. Wigley III (no such panels): nothing changes (rms 23
+%). RIOS bulk carrier (`wl_max_kz 0.03`, lambda/L 0.8 / 1.0 / 1.5): 1.96 / 4.31 / 3.53 -> 1.74 / 4.01 / 3.48, a little
+further from the tests (2.64 / 6.55 / 3.50); hence off by default. The motions do not use this gradient.
+Unit test: a large f repeats the result; f 0.5 changes the motion's term alone.
 
 **The motions' equation in a file (`equations <file>`; 2026-12-14).** Per frequency one line with Fr, lambda/L, w0,
 we, the complex wave forces X1..X6 and motions xi1..xi6 (re, im; per unit wave amplitude, exp(-i we t), phase against
