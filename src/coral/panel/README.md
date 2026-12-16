@@ -514,6 +514,12 @@ flow depends on the mesh as before. RIOS bulk carrier: the same replacement gave
 Wigley III, Fn 0.3 (validation/09_wigley_seakeeping/task5_restoring; Dawson -225 N/m, 42 N, -17 N, -308 N m, the same
 on three meshes, softer than C_speed -131, 0, 0, -200): rms deviation from Journee's tests over lambda/L 0.907 - 2.0
 heave 5 -> 9 %, pitch 12 -> 9 %, near-field added resistance 24 -> 35 %. So the gain is KCS's, not a rule.
+The method's own restoring toward zero frequency, C_speed - we^2 A(we) (2026-12-16), is not Dawson's either: Wigley
+about -520 N/m and -610 N m (Dawson -225, -308), KCS about -7000 N/m and -61000 N m (Dawson +789, +13232). The
+correction consistent with that (Dawson less this limit; Wigley `restoring_add 295 39 -5 300`) gives rms heave 12 %,
+pitch 35 %: a restoring is a zero-frequency quantity and the steady wave does not follow the motion at the resonance
+(tau 1.2). On KCS the keyword with Dawson less C_speed is therefore a fit to Simonsen's tests at Fn 0.26, not a
+derivation; use it as such.
 Unit test: C33, C35, C53, C55 changed by the given numbers and nothing else, A, B and the wave forces unchanged.
 
 **Two flows in one call (`near_fade <x0> <x1>`, may repeat; 2026-12-15).** The motions, A, B and the wave forces
