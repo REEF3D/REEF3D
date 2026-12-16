@@ -213,7 +213,7 @@ wave-cut analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
-  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -515,6 +515,32 @@ Wigley III, Fn 0.3 (validation/09_wigley_seakeeping/task5_restoring; Dawson -225
 on three meshes, softer than C_speed -131, 0, 0, -200): rms deviation from Journee's tests over lambda/L 0.907 - 2.0
 heave 5 -> 9 %, pitch 12 -> 9 %, near-field added resistance 24 -> 35 %. So the gain is KCS's, not a rule.
 Unit test: C33, C35, C53, C55 changed by the given numbers and nothing else, A, B and the wave forces unchanged.
+
+**Two flows in one call (`near_fade <x0> <x1>`, may repeat; 2026-12-15).** The motions, A, B and the wave forces
+come from the flow as given (near field off); the added resistance (near and far field) and the waterline's relative
+motion come from a second solve with these fades and `fade_potential`, which is given the motions of the first
+(`rankine_options::motions`). For hulls whose motions want the double body without fades while its unsteady velocity
+at the ends spoils the near field. Twice the time, the memory of one solve. sigma = Raw/(rho g A^2 B^2/L), near field:
+
+| KCS, Fn 0.26, Simonsen (validation/13_kcs/task10_steady) | lambda/L 1.15 | 1.33 | 1.5 | 2.0 |
+|---|---|---|---|---|
+| measured | 11.05 | 8.62 | 5.7 | 1.9 |
+| no fades, `restoring_add`, own near field, 160 / 220 / 320 stations | 18.0 / 9.7 / 5.5 | 17.3 / 8.3 / 1.4 | 12.9 / 4.4 / -2.6 | - / 1.6 / - |
+| the same with `near_fade -3.4 -2.8 near_fade 3.4 2.8` | 8.5 / 9.3 / 8.5 | 6.1 / 7.5 / 7.0 | 4.5 / 6.4 / 5.7 | 1.7 / 2.4 / 1.9 |
+| faded flow with its own motions, 220 | 10.0 | 8.2 | 5.6 | 2.0 |
+
+The motions are those of the run without `near_fade` to all digits (heave +6 / +2 / +6 / +6 %, pitch -6 / -5 / +1 /
+-5 % on 220 stations). The mesh divergence of the near field is gone; what is left is the faded flow's scatter between
+meshes (10 - 20 %), and on 320 stations sigma is 23 / 18 / 1 / -1 % below / above the tests, lower in the short waves than
+the faded flow's own because the motions are smaller. The far field of the unfaded flow is no measure on KCS (120 -
+1180); with `near_fade` it is the faded flow's (25 - 50 at lambda/L 1.15 - 1.33, still three to five times the near field).
+RIOS bulk carrier (validation/22_rios_bulker, `steady_restoring near_fade -1.12 -0.92 near_fade 1.12 0.92 wl_max_kz
+0.03`): sigma 1.44 / 1.99 / 4.59 / 5.89 / 3.14 at lambda/L 0.5 / 0.8 / 1.0 / 1.25 / 1.5 (measured 2.10 / 2.64 / 6.55 /
+8.83 / 3.50; the faded flow's own 1.44 / 1.96 / 4.31 / - / 3.53; the unfaded flow's own 4.6 / 4.3 / 12.1 / 8.4 / 3.8).
+Wigley III, Fn 0.3 (validation/09_wigley_seakeeping/task5_restoring): rms deviation of the near field over lambda/L
+0.907 - 2.0 24 % (no fades) -> 20 % (faded: 23 %), motions unchanged.
+Unit test: xi, A, B, X those of the unfaded solve, Raw that of the faded solve given these motions (Wigley: 1360
+against 1111 with the faded flow's own motions and 1435 unfaded).
 
 **The motions' equation in a file (`equations <file>`; 2026-12-14).** Per frequency one line with Fr, lambda/L, w0,
 we, the complex wave forces X1..X6 and motions xi1..xi6 (re, im; per unit wave amplitude, exp(-i we t), phase against

@@ -1202,6 +1202,26 @@ static void test_rankine_seakeeping()
               && std::abs(c1.xi(2) - c0.xi(2)) > 1e-6*std::abs(c0.xi(2)),
               bfa);
     }
+    // near_fade: the motions, A, B and X of the flow without fades (r above); the added resistance that of the faded flow
+    // (fade_potential) given these motions; it differs from the faded flow's own and from the unfaded one's
+    {
+        rankine_options rn2 = ro;
+        rn2.near_fade = {{-1.40, -1.155}, {1.40, 1.155}};
+        const seakeeping_result n2 = rankine_seakeeping(pm, rn2).solve(so)[0];
+        rankine_options rf = ro;
+        rf.fade = rn2.near_fade; rf.fade_potential = true;
+        const seakeeping_result fo = rankine_seakeeping(pm, rf).solve(so)[0];
+        rf.motions.push_back({so.w0[0], so.beta, r.xi});
+        const seakeeping_result fg = rankine_seakeeping(pm, rf).solve(so)[0];
+        char bfn[300];
+        std::snprintf(bfn, sizeof bfn, "near_fade: motions of the unfaded flow (heave %.4f, faded %.4f), Raw near %.4g = faded with them %.4g (own %.4g, unfaded %.4g)",
+                      std::abs(n2.xi(2)), std::abs(fo.xi(2)), n2.raw_near, fg.raw_near, fo.raw_near, r.raw_near);
+        check((n2.xi - r.xi).norm() == 0.0 && (n2.A - r.A).norm() == 0.0 && (n2.B - r.B).norm() == 0.0 && (n2.X - r.X).norm() == 0.0
+              && n2.raw_near == fg.raw_near && n2.raw == fg.raw && (fg.xi - r.xi).norm() == 0.0
+              && std::fabs(n2.raw_near - fo.raw_near) > 1e-4*std::fabs(fo.raw_near)
+              && std::fabs(n2.raw_near - r.raw_near) > 1e-4*std::fabs(r.raw_near) && !n2.wl.empty(),
+              bfn);
+    }
     // wl_max_kz: the square of the unsteady velocity left out on the panels of an overhang (|n_h| < wl_min_nh, facing
     // down) within k0 |z| < wl_max_kz of the free surface. With wl_min_nh > 1 every panel of the Wigley hull is one
     // (n_z < 0 everywhere): a large wl_max_kz leaves the whole term out, a small one a part, 0 none; the other parts stay

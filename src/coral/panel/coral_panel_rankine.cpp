@@ -595,6 +595,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve(const seakeeping_option
 {
     // one frequency at a time: the free-surface grid follows the shortest wave of each (the influence is cheap);
     // frequency_threads of them at once (each holds its own matrices: the memory of that many frequencies)
+    if(!o.near_fade.empty()) return near_fade_solve(so, {so.beta}, {so.w0})[0];
     const int n = (int)so.w0.size();
     std::vector<seakeeping_result> all(n);
     std::exception_ptr err;
@@ -657,6 +658,7 @@ std::vector<std::vector<seakeeping_result>> rankine_seakeeping::solve_headings(c
     if(beta.empty() || w0.size() != beta.size()) throw std::runtime_error("seakeeping (Rankine): one list of w0 per heading");
     for(const auto &v : w0)
         if(v.size() != w0[0].size()) throw std::runtime_error("seakeeping (Rankine): the headings need the same encounter frequencies");
+    if(!o.near_fade.empty()) return near_fade_solve(so, beta, w0);
     const int n = (int)w0[0].size();
     std::vector<std::vector<seakeeping_result>> r(beta.size(), std::vector<seakeeping_result>(n));
     std::exception_ptr err;
@@ -681,6 +683,34 @@ std::vector<std::vector<seakeeping_result>> rankine_seakeeping::solve_headings(c
         }
     }
     if(err) std::rethrow_exception(err);
+    return r;
+}
+
+// near_fade (coral_panel_rankine.h): the motions of this flow, the added resistance of the faded one with them
+std::vector<std::vector<seakeeping_result>> rankine_seakeeping::near_fade_solve(const seakeeping_options &so, const std::vector<double> &beta,
+                                                                                const std::vector<std::vector<double>> &w0) const
+{
+    rankine_options a = o;
+    a.near_fade.clear();
+    a.near_field = false;
+    std::vector<std::vector<seakeeping_result>> r = rankine_seakeeping(mesh, a).solve_headings(so, beta, w0);
+    rankine_options b = o;
+    b.near_fade.clear();
+    b.fade = o.near_fade;
+    b.fade_potential = true;
+    for(size_t j = 0; j < beta.size(); ++j)
+        for(size_t i = 0; i < r[j].size(); ++i) b.motions.push_back({w0[j][i], beta[j], r[j][i].xi});
+    if(o.verbose) std::printf("seakeeping (Rankine): near_fade: the added resistance from the faded flow with these motions\n");
+    const std::vector<std::vector<seakeeping_result>> f = rankine_seakeeping(mesh, b).solve_headings(so, beta, w0);
+    for(size_t j = 0; j < beta.size(); ++j)
+        for(size_t i = 0; i < r[j].size(); ++i)
+        {
+            seakeeping_result &x = r[j][i];
+            const seakeeping_result &y = f[j][i];
+            x.raw = y.raw; x.raw_fixed = y.raw_fixed;
+            x.raw_near = y.raw_near; x.raw_near_fixed = y.raw_near_fixed; x.raw_near_parts = y.raw_near_parts;
+            x.wl = y.wl;
+        }
     return r;
 }
 
@@ -1412,6 +1442,14 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         }
         const Eigen::VectorXcd s = Eigen::PartialPivLU<Eigen::MatrixXcd>(Z).solve(b);
         for(int a = 0; a < nf; ++a) r.xi(fr[a]) = s(a);
+        if(!o.motions.empty())
+        {
+            const rankine_options::given_motion *gm = nullptr;
+            for(const auto &q : o.motions)
+                if(std::fabs(q.w0 - w0) <= 1.0e-9*w0 && std::fabs(q.beta - beta[iw]) <= 1.0e-9 && q.xi.size() == ND) gm = &q;
+            if(!gm) throw std::runtime_error("seakeeping (Rankine): no given motion for this wave");
+            r.xi = gm->xi;
+        }
         // added resistance: Maruo with H = int_SH (dphi/dn - phi d/dn) E dS - 1/g oint [2 i w U phi + i m U^2 phi + U^2 phi_x]
         // E n_x/|n_h| dl - 1/g int_SF q E dS (Green's identity with the Neumann-Kelvin condition), E = exp(kappa z - i m x - i n y)
         double lx0 = 1e300, lx1 = -1e300;

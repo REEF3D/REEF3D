@@ -3066,6 +3066,13 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     rk.fade.push_back({fx0, fx1});
                 }
                 rk.fade_potential = it.has("fade_potential");
+                // two flows: the motions from this one, the added resistance from a second solve with these fades
+                for(int i=it.find("near_fade"); i>=0; i=it.find("near_fade", i+1))
+                {
+                    const double fx0 = it.num(i+1), fx1 = it.num(i+2);
+                    if(fx0 == fx1) it.fail("near_fade <x0> <x1>: two different x (uniform stream at x0, double body at x1)");
+                    rk.near_fade.push_back({fx0, fx1});
+                }
                 // restoring_add <C33> <C35> <C53> <C55>: a restoring of heave and pitch given from outside
                 if(const int i=it.find("restoring_add"); i>=0)
                     rk.restoring_add = Eigen::Vector4d(it.num(i+1), it.num(i+2), it.num(i+3), it.num(i+4));

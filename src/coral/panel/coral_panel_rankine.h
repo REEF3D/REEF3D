@@ -112,6 +112,15 @@ namespace coral
         // the free surface), tangent to the hull where s = 1 and with W . n = -(1 - s) U n_x elsewhere (the uniform
         // stream's condition at s = 0); the m-terms' dW/dn with the tangential gradient of W . n
         bool fade_potential = false;
+        // near_fade: two flows in one call. The motions, A, B and the wave forces from this flow as it is (near field
+        // off); the added resistance (near and far field) and the waterline's relative motion from a second solve with
+        // these fades and fade_potential, which is given the motions of the first. For hulls whose motions want the
+        // double body without fades and whose near field needs them (KCS: the bulb's nose and the stern end,
+        // validation/13_kcs). Twice the time, the memory of one solve
+        std::vector<std::pair<double, double>> near_fade;
+        // the motions given instead of the solve's own (near_fade's second solve): wave frequency, heading, xi
+        struct given_motion {double w0, beta; Eigen::VectorXcd xi;};
+        std::vector<given_motion> motions;
         // frequencies (solve, solve_headings) solved at once, each on one thread (1: one after the other, the loops
         // inside on all threads); the memory is that of so many frequencies together
         int frequency_threads = 1;
@@ -214,6 +223,8 @@ namespace coral
         }
     private:
         // one encounter frequency: so.w0[j] the wave frequency of heading beta[j] (one result per heading)
+        std::vector<std::vector<seakeeping_result>> near_fade_solve(const seakeeping_options &so, const std::vector<double> &beta,
+                                                                    const std::vector<std::vector<double>> &w0) const;
         std::vector<seakeeping_result> solve_we(const seakeeping_options &so, const std::vector<double> &beta);
         int frequency_threads(int n) const;
         int inner_threads(int nt) const;
