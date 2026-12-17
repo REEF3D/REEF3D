@@ -25,9 +25,11 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"reinidisc.h"
+#include"6DOF_prof.h"
 
 void sixdof_obj_cfd::reini_RK2(lexer* p, fdm* a, ghostcell* pgc, field &f)
 {	
+    sixdof_prof::scope ps_(sixdof_prof::reini);
 
     LOOP
 	{

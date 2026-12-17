@@ -31,6 +31,7 @@ Architect: Hans Bihs
 #include"field2.h"
 #include"field3.h"
 #include<algorithm>
+#include"6DOF_prof.h"
 
 cfd_amr_6dof::cfd_amr_6dof(lexer *p, sixdof_cfd *bb) : b(bb), cutl(p), cutr(p), fbio(p), frk1(p), L(p), dt(p)
 {
@@ -112,6 +113,7 @@ void cfd_amr_6dof::reset_fbh(lexer *p, fdm *a, ghostcell *pgc)
 // check (tol < 0: always)
 bool cfd_amr_6dof::unchanged(double tol)
 {
+    sixdof_prof::scope ps_(sixdof_prof::check);
     const int nob = b->objects();
     bool same = ((int)last.size()==nob);
 
@@ -163,6 +165,7 @@ bool cfd_amr_6dof::unchanged(double tol)
 
 void cfd_amr_6dof::body(lexer *p, fdm *a, ghostcell *pgc)
 {
+    sixdof_prof::scope ps_(sixdof_prof::other);
     // several bodies: fb of all bodies
     if(fball!=nullptr)
     {
@@ -193,6 +196,8 @@ void cfd_amr_6dof::body(lexer *p, fdm *a, ghostcell *pgc)
 void cfd_amr_6dof::start_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, field &uvel, field &vvel, field &wvel,
                              field &fx, field &fy, field &fz, bool finalize)
 {
+    sixdof_prof::scope ps_(sixdof_prof::other);
+    
     reset_fbh(p,a,pgc);
     
     // several bodies: each with its own level set (start_bodies)
@@ -251,6 +256,7 @@ void cfd_amr_6dof::start_bodies(lexer *p, fdm *a, ghostcell *pgc, int iter, fiel
 // always); then the current triangles are kept for the next check
 bool cfd_amr_6dof::moved(int nb, double tol)
 {
+    sixdof_prof::scope ps_(sixdof_prof::check);
     sixdof_obj_cfd *o = b->object(nb);
     const int n = o->amr_tricount();
     vector<double> &v = lastb[nb];
@@ -289,6 +295,7 @@ bool cfd_amr_6dof::moved(int nb, double tol)
 // the level set of body nb in its box after its cast
 void cfd_amr_6dof::store(lexer *p, fdm *a, int nb)
 {
+    sixdof_prof::scope ps_(sixdof_prof::check);
     fbcache &f = fbc[nb];
     
     for(int q=0; q<6; ++q)
@@ -306,6 +313,7 @@ void cfd_amr_6dof::store(lexer *p, fdm *a, int nb)
 // fb of body nb from its last cast: 1.0e8 outside its box (as ray_cast_amr)
 void cfd_amr_6dof::restore(lexer *p, fdm *a, ghostcell *pgc, int nb)
 {
+    sixdof_prof::scope ps_(sixdof_prof::check);
     const int m = p->margin;
     const int jm = (p->j_dir==1) ? m : 0;
     const fbcache &f = fbc[nb];

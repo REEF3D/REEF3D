@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"6DOF_prof.h"
 #define WLVL (fabs(d->WL(i,j))>0.00005?d->WL(i,j):1.0e20)
 
 void sixdof_obj_nhflow::ray_cast(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -44,6 +45,9 @@ void sixdof_obj_nhflow::ray_cast(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 void sixdof_obj_nhflow::ray_cast_nhflow_grid(lexer *p, fdm_nhf *d, ghostcell *pgc, int *IO, int *CL, int *CR, double DSM)
 {
+    sixdof_prof::scope ps_(sixdof_prof::ray_rest);
+    sixdof_prof::cast();
+    
     LOOP
 	{
     IO[IJK]=1;
@@ -57,11 +61,16 @@ void sixdof_obj_nhflow::ray_cast_nhflow_grid(lexer *p, fdm_nhf *d, ghostcell *pg
         for(int qn=0;qn<entity_sum;++qn)
         {
             if(rayiter==0)
+            {
+            sixdof_prof::scope ps_io_(sixdof_prof::ray_io);
             georay.sigma_io(p,tri_x,tri_y,tri_z,tstart[qn],tend[qn],DSM,1,IO,CL,CR);
+            }
             
             if(rayiter==1)
             {
             pgc->startintV(p,IO,1);
+            
+            sixdof_prof::scope ps_d_(sixdof_prof::ray_dist);
             
             georay.sigma_band(p,tri_x,tri_y,tri_z,tstart[qn],tend[qn],NB*DSM,d->FB);
             }

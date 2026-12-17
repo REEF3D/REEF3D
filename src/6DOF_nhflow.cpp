@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"6DOF_prof.h"
    
 sixdof_nhflow::sixdof_nhflow(lexer *p, ghostcell *pgc) : press(p)
 {
@@ -58,6 +59,8 @@ void sixdof_nhflow::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter,
                                  double *U, double *V, double *W, double *FX, double *FY, double *FZ, slice &WL, slice &fe, bool finalize)
 {
     starttime = pgc->timer();
+    
+    sixdof_prof::scope ps_(sixdof_prof::other);
     
     // external dynamics (REEF3D::CORAL): the bodies are connected before their first stage
     if(!ext_checked)

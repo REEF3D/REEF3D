@@ -26,6 +26,7 @@ Authors: Tobias Martin, Ahmet Soydan, Hans Bihs
 #include"ghostcell.h"
 #include"heaviside.h"
 #include"forcing_share.h"
+#include"6DOF_prof.h"
 
 // the weight H of a face of the body, at most what the solids (hs) and the bodies before it (hb)
 // leave of 1: the forcing terms of a face add up to a weight of 1 at most (overlaps)
@@ -53,6 +54,7 @@ void sixdof_obj_cfd::face_normal(lexer *p, fdm *a, int d, double &nx, double &ny
 
 void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel, field& vvel, field& wvel, field &fx, field &fy, field &fz,int iter)
 {
+    sixdof_prof::scope ps_(sixdof_prof::forcing);
     // X 198: the rates of the discrete recoil correction of a deforming body at the new pose
     if(dc_on_ && amr_loads==nullptr)
     momentum_deform(p,a,pgc);

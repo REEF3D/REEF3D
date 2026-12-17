@@ -29,9 +29,11 @@ Authors: Tobias Martin, Hans Bihs
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"6DOF_motionext.h"
+#include"6DOF_prof.h"
 
 void sixdof_obj_cfd::solve_eqmotion_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, bool finalize)
 {
+    sixdof_prof::scope ps_(sixdof_prof::motion);
     externalForces_cfd(p, a, pgc, alpha[iter], finalize);
     
     // X 198: the fluid loads of the stage from the fitted velocity of the hull region
@@ -109,6 +111,7 @@ void sixdof_obj_cfd::solve_eqmotion_cfd(lexer *p, fdm *a, ghostcell *pgc, int it
 
 void sixdof_obj_nhflow::solve_eqmotion_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, bool finalize)
 {
+    sixdof_prof::scope ps_(sixdof_prof::motion);
     externalForces_nhflow(p, d, pgc, alpha[iter], finalize);
     
     // power take-off (X 500): load of the stage, as in FNPF
@@ -176,6 +179,7 @@ void sixdof_obj_2D::solve_eqmotion_sflow(lexer *p, ghostcell *pgc, int iter, boo
 
 void sixdof_obj_nhflow::solve_eqmotion_oneway_nhflow(lexer *p, ghostcell *pgc, int iter, bool finalize)
 {
+    sixdof_prof::scope ps_(sixdof_prof::motion);
     // the semi-implicit NHFLOW (A 510 11/12/13): one step to t^{n+1} per time step
     if(p->A534==1)
     {
