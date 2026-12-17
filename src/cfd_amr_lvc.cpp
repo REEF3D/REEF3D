@@ -1,0 +1,406 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"cfd_amr.h"
+#include"reef3d_mpmd.h"
+#include"lexer.h"
+#include"fdm.h"
+#include"ghostcell.h"
+#include"heaviside.h"
+#include"interface_width.h"
+#include"cell_index.h"
+#include"momentum_rk.h"
+#include"field4.h"
+#include<cmath>
+#include<cstdlib>
+#include<fstream>
+#include<iomanip>
+
+//  F 69 with the mesh refinement (G 1, G 7 0): the local volume correction of the level set
+//  (momentum_rk::levelset_volume_local) over the leaf cells of all grids.
+//
+//  At the start of the step H(phi) of every grid is kept (lvc_begin: the cells around the patches
+//  filled from the coarser level first).  At the end of the step (lvc_correct) the volume of a
+//  conservative transport of it: first-order upwind fluxes with the velocity of the transport of
+//  each grid (ls_vel), summed over the leaf cells.  A face between two cells of the same grid takes
+//  the flux of that grid.  At a patch edge the coarse leaf cell takes the fluxes of the fine faces
+//  (the list cf, as a flux register): its own face to the covered parent is left out, so what leaves
+//  the patch enters the coarse cell and the composite transport is conservative.  The difference to
+//  the volume of the level set over the leaf cells is the water the step lost; it is put back where
+//  the surface is curved, phi += lambda w h with w = min(|kappa| h, 1) of each grid, lambda by three
+//  Newton steps on the composite volume, no correction with |lambda| > 0.5.  The cells next to an
+//  open boundary and those the relaxation zones, the boundary values or the solids changed (on the
+//  patches: their relaxation, patch_relax_phi), and 4 cells around them on their grid, are left out,
+//  as on a uniform grid.  The covered cells take the mean of their children (restrict_level).
+
+namespace
+{
+inline size_t lvc_asize(const lexer *q) { return (size_t)q->imax*q->jmax*q->kmax; }
+}
+
+// H(phi) of every grid at the start of the step (the interior and one cell around it)
+void cfd_amr::lvc_begin(lexer *p)
+{
+    if(p->F69<=0)
+    return;
+
+    const double t0 = MPI_Wtime();
+    pgc0->start4(p0,a0->phi,gcval_phi);
+    vector<fspec> fk;
+    fk.push_back({CELL,0,[this](int g) -> field& { return gfd(g)->phi; }});
+    for(int l=1; l<=maxlev; ++l)
+    fill(l,fk);
+
+    lvc_hn.assign(npat+1,vector<double>());
+    for(int g=-1; g<npat; ++g)
+    {
+        lexer *q = glex(g);
+        field &f = gfd(g)->phi;
+        vector<double> &h = lvc_hn[g+1];
+        h.assign(lvc_asize(q),0.0);
+        const int j0 = (q->j_dir==1) ? -1 : 0, j1 = (q->j_dir==1) ? q->knoy+1 : q->knoy;
+        for(int i=-1; i<q->knox+1; ++i)
+        for(int j=j0; j<j1; ++j)
+        for(int k=-1; k<q->knoz+1; ++k)
+        h[cell_index(q,i,j,k)] = heaviside(f(i,j,k),interface_width(q,f,i,j,k));
+    }
+    lvc_time += MPI_Wtime()-t0;
+}
+
+// the loss of the step against the conservative transport of H(phi), put back where the surface is curved
+void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
+{
+    if(p->F69<=0 || (int)lvc_hn.size()!=npat+1)
+    return;
+
+    const int ng = npat+1;
+    const double t0 = MPI_Wtime();
+
+    // the level set of the end of the step around the patches (the curvature and the interface
+    // width of the cells at the patch edges)
+    pgc0->start4(p0,a0->phi,gcval_phi);
+    {
+        vector<fspec> fk;
+        fk.push_back({CELL,0,[this](int g) -> field& { return gfd(g)->phi; }});
+        for(int l=1; l<=maxlev; ++l)
+        fill(l,fk);
+    }
+
+    // per grid: the leaf cells (fluid: a row of the composite projection, not a solid of the direct
+    // forcing) and the cells left out
+    vector<vector<char>> leaf(ng), ex(ng);
+    for(int g=-1; g<npat; ++g)
+    {
+        lexer *q = glex(g);
+        vector<char> &L = leaf[g+1];
+        L.assign(lvc_asize(q),0);
+        for(int qq : lq[g+1])
+        if(q->flagsf4[qq]>0)
+        L[qq] = 1;
+    }
+
+    for(int g=-1; g<npat; ++g)
+    {
+        lexer *q = glex(g);
+        fdm *a = gfd(g);
+        momentum_rk *m = gmom(g);
+        field &U = m->ls_vel(a,0), &V = m->ls_vel(a,1), &W = m->ls_vel(a,2);
+        const bool y = q->j_dir==1;
+        vector<char> &E = ex[g+1];
+        E.assign(lvc_asize(q),0);
+
+        auto out = [&](int ii, int jj, int kk) { return q->flag4[cell_index(q,ii,jj,kk)]<0; };
+        for(int i=0; i<q->knox; ++i)
+        for(int j=0; j<q->knoy; ++j)
+        for(int k=0; k<q->knoz; ++k)
+        {
+            const int qq = cell_index(q,i,j,k);
+            if((out(i-1,j,k) && fabs(U(i-1,j,k))>0.0) || (out(i+1,j,k) && fabs(U(i,j,k))>0.0)
+            || (out(i,j,k-1) && fabs(W(i,j,k-1))>0.0) || (out(i,j,k+1) && fabs(W(i,j,k))>0.0)
+            || (y && ((out(i,j-1,k) && fabs(V(i,j-1,k))>0.0) || (out(i,j+1,k) && fabs(V(i,j,k))>0.0))))
+            E[qq] = 1;
+
+            if(m->lvc_changed(qq))
+            E[qq] = 1;
+        }
+        for(int it=0; it<4; ++it)
+        {
+            vector<char> e2 = E;
+            for(int i=0; i<q->knox; ++i)
+            for(int j=0; j<q->knoy; ++j)
+            for(int k=0; k<q->knoz; ++k)
+            {
+                const int qq = cell_index(q,i,j,k);
+                if(E[qq])
+                continue;
+                bool nb = (i>0 && E[cell_index(q,i-1,j,k)]) || (i<q->knox-1 && E[cell_index(q,i+1,j,k)])
+                       || (k>0 && E[cell_index(q,i,j,k-1)]) || (k<q->knoz-1 && E[cell_index(q,i,j,k+1)]);
+                if(y)
+                nb = nb || (j>0 && E[cell_index(q,i,j-1,k)]) || (j<q->knoy-1 && E[cell_index(q,i,j+1,k)]);
+                if(nb)
+                e2[qq] = 1;
+            }
+            E.swap(e2);
+        }
+    }
+
+    // the conservative transport and the volume now over the leaf cells not left out
+    double s[5] = {0.0,0.0,0.0,0.0,0.0};    // Vt, Vn, Vr, the fine fluxes into the coarse cells, the cells left out
+    for(int g=-1; g<npat; ++g)
+    {
+        lexer *q = glex(g);
+        fdm *a = gfd(g);
+        momentum_rk *m = gmom(g);
+        field &U = m->ls_vel(a,0), &V = m->ls_vel(a,1), &W = m->ls_vel(a,2);
+        field &f = a->phi;
+        const vector<double> &Hn = lvc_hn[g+1];
+        const bool y = q->j_dir==1;
+        const int l = glevel(g);
+        int og[3];
+        goff(g,og);
+
+        // a neighbour covered by a finer patch: the face is one of the patch edge, its flux from the
+        // fine faces (cf below)
+        auto cov = [&](int ii, int jj, int kk)
+        {
+            const int I[3] = {ii+og[0],jj+og[1],kk+og[2]};
+            return in_domain(l,I) && covered(l,I);
+        };
+        // a face to a cell of a solid of the direct forcing closed; around the grid open (the ghost
+        // values: in- and outflow, the cells around a patch)
+        auto op = [&](int ii, int jj, int kk)
+        {
+            if(ii<0 || ii>=q->knox || jj<0 || jj>=q->knoy || kk<0 || kk>=q->knoz)
+            return true;
+            return q->flagsf4[cell_index(q,ii,jj,kk)]>0;
+        };
+        auto up = [&](double u, double hl, double hr, bool open) { return open ? u*(u>0.0 ? hl : hr) : 0.0; };
+        auto H = [&](int ii, int jj, int kk) { return Hn[cell_index(q,ii,jj,kk)]; };
+
+        for(int qq : lq[g+1])
+        {
+            if(!leaf[g+1][qq])
+            continue;
+            if(ex[g+1][qq])
+            {
+                s[4] += 1.0;
+                continue;
+            }
+            const int jk = q->jmax*q->kmax;
+            const int i = qq/jk + q->imin, r2 = qq%jk;
+            const int j = r2/q->kmax + q->jmin, k = r2%q->kmax + q->kmin;
+
+            const double dx = q->DXN[i+marge], dy = q->DYN[j+marge], dz = q->DZN[k+marge];
+            double div = 0.0;
+            if(!cov(i+1,j,k))
+            div += up(U(i,j,k),H(i,j,k),H(i+1,j,k),op(i+1,j,k))/dx;
+            if(!cov(i-1,j,k))
+            div -= up(U(i-1,j,k),H(i-1,j,k),H(i,j,k),op(i-1,j,k))/dx;
+            if(!cov(i,j,k+1))
+            div += up(W(i,j,k),H(i,j,k),H(i,j,k+1),op(i,j,k+1))/dz;
+            if(!cov(i,j,k-1))
+            div -= up(W(i,j,k-1),H(i,j,k-1),H(i,j,k),op(i,j,k-1))/dz;
+            if(y)
+            {
+            if(!cov(i,j+1,k))
+            div += up(V(i,j,k),H(i,j,k),H(i,j+1,k),op(i,j+1,k))/dy;
+            if(!cov(i,j-1,k))
+            div -= up(V(i,j-1,k),H(i,j-1,k),H(i,j,k),op(i,j-1,k))/dy;
+            }
+
+            const double vol = dx*dy*dz;
+            s[0] += vol*(H(i,j,k) - p->dt*div);
+            s[1] += vol*heaviside(f(i,j,k),interface_width(q,f,i,j,k));
+            s[2] += vol*m->lvc_dr(qq);
+        }
+    }
+
+    // the coarse leaf cells at the patch edges: the flux of the fine faces (the coarse cell at +dir of
+    // the face: its outward flux -dir u H A)
+    for(size_t n=0; n<cf.size(); ++n)
+    {
+        const cfd_amr_cf &F = cf[n];
+        lexer *qc = glex(F.gc);
+        if(F.ci[0]<0 || F.ci[0]>=qc->knox || F.ci[1]<0 || F.ci[1]>=qc->knoy || F.ci[2]<0 || F.ci[2]>=qc->knoz)
+        continue;
+        if(!leaf[F.gc+1][F.qc] || ex[F.gc+1][F.qc])
+        continue;
+
+        lexer *qf = CP(F.pid)->pp;
+        fdm *af = CP(F.pid)->a;
+        const double *dn[3] = {qf->DXN,qf->DYN,qf->DZN};
+        double A = F.ap;
+        for(int t=0; t<3; ++t)
+        if(t!=F.d)
+        A *= dn[t][F.fi[t]+marge];
+
+        field &uf = CP(F.pid)->pmom->ls_vel(af,F.d);
+        const double vf = uf(F.ff[0],F.ff[1],F.ff[2]);
+        const vector<double> &Hf = lvc_hn[F.pid+1];
+        const double hup = (vf*double(F.dir)>0.0) ? Hf[F.qf] : Hf[F.qm];
+        const double fl = double(F.dir)*vf*hup*A*p->dt;
+        s[0] += fl;
+        s[3] += fl;
+    }
+    MPI_Allreduce(MPI_IN_PLACE,s,5,MPI_DOUBLE,MPI_SUM,reef3d_comm());
+
+    // the volume the step lost (the change by the relaxation, the boundary values and the solids not counted)
+    const double dVl = s[0] - s[1] + s[2];
+
+    // the weights: min(|kappa| h, 1) h in the interface band of the leaf cells not left out
+    vector<vector<double>> wh(ng);
+    for(int g=-1; g<npat; ++g)
+    {
+        lexer *q = glex(g);
+        field &f = gfd(g)->phi;
+        const bool y = q->j_dir==1;
+        vector<double> &w = wh[g+1];
+        w.assign(lvc_asize(q),0.0);
+        for(int qq : lq[g+1])
+        {
+            if(!leaf[g+1][qq] || ex[g+1][qq])
+            continue;
+            const int jk = q->jmax*q->kmax;
+            const int i = qq/jk + q->imin, r2 = qq%jk;
+            const int j = r2/q->kmax + q->jmin, k = r2%q->kmax + q->kmin;
+            const double eps = interface_width(q,f,i,j,k);
+            if(fabs(f(i,j,k))>=eps)
+            continue;
+            const double dx = q->DXN[i+marge], dz = q->DZN[k+marge], dy = q->DYN[j+marge];
+            const double fx = (f(i+1,j,k)-f(i-1,j,k))/(2.0*dx), fz = (f(i,j,k+1)-f(i,j,k-1))/(2.0*dz);
+            const double fxx = (f(i+1,j,k)-2.0*f(i,j,k)+f(i-1,j,k))/(dx*dx), fzz = (f(i,j,k+1)-2.0*f(i,j,k)+f(i,j,k-1))/(dz*dz);
+            const double fxz = (f(i+1,j,k+1)-f(i+1,j,k-1)-f(i-1,j,k+1)+f(i-1,j,k-1))/(4.0*dx*dz);
+            double fy = 0.0, fyy = 0.0, fxy = 0.0, fyz = 0.0;
+            if(y)
+            {
+                fy = (f(i,j+1,k)-f(i,j-1,k))/(2.0*dy);
+                fyy = (f(i,j+1,k)-2.0*f(i,j,k)+f(i,j-1,k))/(dy*dy);
+                fxy = (f(i+1,j+1,k)-f(i+1,j-1,k)-f(i-1,j+1,k)+f(i-1,j-1,k))/(4.0*dx*dy);
+                fyz = (f(i,j+1,k+1)-f(i,j+1,k-1)-f(i,j-1,k+1)+f(i,j-1,k-1))/(4.0*dy*dz);
+            }
+            const double g2 = fx*fx + fy*fy + fz*fz;
+            if(g2<1.0e-12)
+            continue;
+            const double num = fxx*(fy*fy+fz*fz) + fyy*(fx*fx+fz*fz) + fzz*(fx*fx+fy*fy) - 2.0*(fx*fy*fxy + fx*fz*fxz + fy*fz*fyz);
+            const double h = y ? cbrt(dx*dy*dz) : sqrt(dx*dz);
+            const double kap = fabs(num)/pow(g2,1.5);
+            w[qq] = MIN(kap*h,1.0)*h;
+        }
+    }
+
+    // lambda: the composite volume of phi + lambda w h (all leaf cells) equal to that now plus the loss
+    auto vol_lam = [&](double lam, double &Vl, double &dV)
+    {
+        double t[2] = {0.0,0.0};
+        for(int g=-1; g<npat; ++g)
+        {
+            lexer *q = glex(g);
+            field &f = gfd(g)->phi;
+            const vector<double> &w = wh[g+1];
+            for(int qq : lq[g+1])
+            {
+                if(!leaf[g+1][qq])
+                continue;
+                const int jk = q->jmax*q->kmax;
+                const int i = qq/jk + q->imin, r2 = qq%jk;
+                const int j = r2/q->kmax + q->jmin, k = r2%q->kmax + q->kmin;
+                const double vol = q->DXN[i+marge]*q->DYN[j+marge]*q->DZN[k+marge];
+                const double eps = interface_width(q,f,i,j,k);
+                const double ph = f.V[qq] + lam*w[qq];
+                t[0] += vol*heaviside(ph,eps);
+                if(w[qq]>0.0)
+                t[1] += vol*w[qq]*heaviside_delta(ph,eps);
+            }
+        }
+        MPI_Allreduce(MPI_IN_PLACE,t,2,MPI_DOUBLE,MPI_SUM,reef3d_comm());
+        Vl = t[0];
+        dV = t[1];
+    };
+
+    double V0, dV0;
+    vol_lam(0.0,V0,dV0);
+    const double Vt0 = V0 + dVl;
+    double lam = 0.0;
+    bool ok = true;
+    for(int it=0; it<3; ++it)
+    {
+        double Vl, dV;
+        if(it==0)
+        {
+        Vl = V0;
+        dV = dV0;
+        }
+        else
+        vol_lam(lam,Vl,dV);
+        if(dV<=1.0e-30)
+        {
+        ok = false;
+        break;
+        }
+        lam += (Vt0-Vl)/dV;
+    }
+
+    // a lambda beyond 0.5: the loss cannot be put back where the surface is curved; no correction
+    if(fabs(lam)>0.5)
+    ok = false;
+
+    // REEF3D_AMR_LVC=1 in the environment (a diagnostic): per step the composite volume, the loss,
+    // the part of the fine fluxes at the patch edges, lambda, the leaf cells left out
+    static const bool diag = (getenv("REEF3D_AMR_LVC")!=nullptr && atoi(getenv("REEF3D_AMR_LVC"))==1);
+    if(diag && p->mpirank==0)
+    {
+        static bool first = true;
+        std::ofstream o("REEF3D_CFD_AMR_lvc.dat", first ? std::ios::trunc : std::ios::app);
+        if(first)
+        o<<"# count simtime dt V_leaf dV_loss dV_relax dt_Q_edges lambda corrected n_left_out time_F69[s]"<<std::endl;
+        first = false;
+        o<<std::setprecision(12)<<p->count<<" "<<p->simtime<<" "<<p->dt<<" "<<V0<<" "<<dVl<<" "<<s[2]<<" "<<s[3]
+         <<" "<<lam<<" "<<(ok ? 1 : 0)<<" "<<s[4]<<" "<<lvc_time+MPI_Wtime()-t0<<std::endl;
+    }
+
+    if(!ok)
+    {
+    lvc_time += MPI_Wtime()-t0;
+    return;
+    }
+
+    for(int g=-1; g<npat; ++g)
+    {
+        field &f = gfd(g)->phi;
+        const vector<double> &w = wh[g+1];
+        for(int qq : lq[g+1])
+        if(w[qq]>0.0)
+        f.V[qq] += lam*w[qq];
+    }
+
+    // the covered cells: the mean of their children, finest first
+    {
+        vector<std::function<field&(int)>> cells, none;
+        cells.push_back([this](int g) -> field& { return gfd(g)->phi; });
+        for(int l=maxlev; l>=1; --l)
+        restrict_level(l,cells,none);
+    }
+
+    // density and viscosity of all grids (the ghost cells of level 0 with them)
+    rovisc_all();
+    lvc_time += MPI_Wtime()-t0;
+}

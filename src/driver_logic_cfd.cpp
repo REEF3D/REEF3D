@@ -748,7 +748,8 @@ void driver::logic_cfd()
 // F 69: the local volume correction of the level set (momentum_rk::levelset_volume_local)
     removed_option(p,pgc,p->F69<0 || p->F69>1,"F 69: the local volume correction of the level set is 0 or 1.");
     removed_option(p,pgc,p->F69>0 && (p->F30<=0 || p->F80>0 || p->F81>0 || p->F300>0),"F 69 1: the local volume correction needs the level set (F 30), without VOF (F 80), PIC (F 81) or multiphase (F 300).");
-    removed_option(p,pgc,p->F69>0 && p->G1>0,"F 69 1: the local volume correction works on uniform grids (no mesh refinement G 1) yet.");
+    removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G7!=0,"F 69 1: the local volume correction with the mesh refinement works with all levels in one step (G 7 0), not with subcycling (G 7 1) yet.");
+    removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G40>0,"F 69 1: the local volume correction with the mesh refinement works with the patches on the rank of the level-0 cells below (G 40 0), not with the placed patches (G 40 1, 2, 3) yet.");
     removed_option(p,pgc,p->F69>0 && p->F46>0,"F 69 1: one volume correction at a time (F 46 or F 69).");
 
 // F 41 1: the single-phase level set (cfd_singlephase.h): the water only, p = 0 at the free surface

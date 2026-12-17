@@ -927,8 +927,11 @@ void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool 
 
     // F 69: the change of the volume by the relaxation zones, the boundary values of phi and the level
     // set inside the solids is no loss of the transport: it goes into the target of the local volume correction
-    if(final && p->F69>0 && p->G1==0)
+    // (with the mesh refinement on every grid, for cfd_amr::lvc_correct; a patch takes it before its
+    // relaxation, lvc_pre_relax)
+    if(final && p->F69>0 && !lvc_r0_set)
     levelset_h(p,fout,lvc_r0);
+    lvc_r0_set = false;
 
     pflow->phi_relax(p,pgc,fout);
 
@@ -938,7 +941,7 @@ void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool 
     // the level set inside the solids of the direct forcing from the fluid around (X 48 2)
     levelset_solid_extend(p,a,pgc,fout,gcval_phi);
 
-    if(final && p->F69>0 && p->G1==0)
+    if(final && p->F69>0)
     levelset_h(p,fout,lvc_r1);
 
     // F44 iterations in the final stage, one less in the others (default 3 / 2)
@@ -964,6 +967,13 @@ void momentum_rk::levelset_h(lexer *p, field &f, std::vector<double> &h)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
     h[cell_index(p,i,j,k)] = heaviside(f(i,j,k),interface_width(p,f,i,j,k));
+}
+
+// F 69 with the mesh refinement: H(phi) of the stage output before the relaxation of the patch
+void momentum_rk::lvc_pre_relax(lexer *p, field &f)
+{
+    levelset_h(p,f,lvc_r0);
+    lvc_r0_set = true;
 }
 
 // F 69: the water volume of a level set (as fluid_update_fsf: the fluid cells, not those of the solids of the direct forcing)

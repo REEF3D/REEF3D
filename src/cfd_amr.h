@@ -551,6 +551,13 @@ private:
     void volume_edge(lexer*);           // REEF3D_AMR_VOLEDGE=1: the volume through the patch edges, fine against coarse (a diagnostic)
     void rovisc_all();
     double vol_step = 0.0, vol_net = 0.0;
+
+    // F 69 (cfd_amr_lvc.cpp): the local volume correction of the level set over the leaf cells of all
+    // grids: H(phi) of every grid at the start of the step, the correction at its end
+    void lvc_begin(lexer*);
+    void lvc_correct(lexer*, ghostcell*);
+    vector<vector<double>> lvc_hn;      // [g+1] H(phi) at the start of the step (the interior and one cell around)
+    double lvc_time = 0.0;              // the time of F 69 (REEF3D_AMR_LVC=1: written per step)
     bool vol_ini = false;
 
     // composite projection (cfd_amr_press.cpp)
