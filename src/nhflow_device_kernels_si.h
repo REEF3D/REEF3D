@@ -23,7 +23,7 @@ Architect: Hans Bihs
 #ifndef NHFLOW_DEVICE_KERNELS_SI_H_
 #define NHFLOW_DEVICE_KERNELS_SI_H_
 
-//  The hydrostatic semi-implicit step of NHFLOW on a device (A 500 with A 510 12/13; nhflow_device_si.cpp): the parts of
+//  The hydrostatic semi-implicit step of NHFLOW on a device (N 60 with A 510 12/13; nhflow_device_si.cpp): the parts of
 //  nhflow_momentum_SI on one grid in the form of the blocks (tp2: two passes, the first an estimate of the transport of the
 //  step; the non-orthogonal part of the face gradients explicit, A 539 1).  Written in the same subset of C++ and MSL as
 //  nhflow_device_kernels.h (stringified into nhf_kernel_source_si for the Metal GPU).  The 2D eta system is solved by the

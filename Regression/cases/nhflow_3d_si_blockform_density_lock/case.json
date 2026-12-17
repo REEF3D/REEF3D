@@ -19,7 +19,7 @@
   "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
  },
  "steps": 120,
- "description": "nhflow_2d_si_density_lock in 3D (4 km x 800 m x 10 m, 100 x 8 x 10 sigma layers) with the hydrostatic semi-implicit step in the form of the blocks (REEF3D_NHFLOW_SI_BLOCKFORM=1), A 510 12: an oblique lock (salinity 0 | 10 psu across the line from (1800, 200) to (2200, 600), A 602), the linear equation of state (A 620 1) with the pressure gradient of Shchepetkin and McWilliams (A 622 1), van Leer (A 609 2), the algebraic eddy viscosity A 547 damped by the stratification (A 623 1) and the log-law bed friction A 519 1: the CPU run of the device cases `_a500_*`.",
+ "description": "nhflow_2d_si_density_lock in 3D (4 km x 800 m x 10 m, 100 x 8 x 10 sigma layers) with the hydrostatic semi-implicit step in the form of the blocks (REEF3D_NHFLOW_SI_BLOCKFORM=1), A 510 12: an oblique lock (salinity 0 | 10 psu across the line from (1800, 200) to (2200, 600), A 602), the linear equation of state (A 620 1) with the pressure gradient of Shchepetkin and McWilliams (A 622 1), van Leer (A 609 2), the algebraic eddy viscosity A 547 damped by the stratification (A 623 1) and the log-law bed friction A 519 1: the CPU run of the device cases `_n60_*`.",
  "tags": [
   "3d",
   "nhflow",

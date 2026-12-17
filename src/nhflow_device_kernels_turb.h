@@ -23,7 +23,7 @@ Architect: Hans Bihs
 #ifndef NHFLOW_DEVICE_KERNELS_TURB_H_
 #define NHFLOW_DEVICE_KERNELS_TURB_H_
 
-//  The turbulence models of NHFLOW on a device (A 500): k-epsilon (A 560 1, 21) and k-omega (A 560 2, 22) of
+//  The turbulence models of NHFLOW on a device (N 60): k-epsilon (A 560 1, 21) and k-omega (A 560 2, 22) of
 //  nhflow_kepsilon_IM1 / nhflow_komega_IM1 with their options (A 559 EARSM, A 561 HLES split, A 563 QCR, A 564 0/1/2,
 //  A 565 1, A 566 1, A 567 1-5, T 33), included by nhflow_device_kernels.h after the kernels of the momentum step and
 //  written in the same subset of C++ and MSL (stringified into nhf_kernel_source_turb for the Metal GPU).

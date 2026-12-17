@@ -50,7 +50,7 @@ class wave_interface;
 class ioflow_amr_block : public ioflow_v
 {
 public:
-    friend class nhflow_device_mb;      // the multi-block grid on a device (A 500): the boundary values of a block from the host
+    friend class nhflow_device_mb;      // the multi-block grid on a device (N 60): the boundary values of a block from the host
     ioflow_amr_block(lexer*,ghostcell*,patchBC_interface*);
     virtual ~ioflow_amr_block();
 

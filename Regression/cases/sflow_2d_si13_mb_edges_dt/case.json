@@ -3,7 +3,7 @@
  "ctrl_set": {
   "A 210": "13"
  },
- "description": "sflow_2d_si_mb_edges_dt with the SSP-RK3 predictor (A 210 13); the CPU run of _a270_3.",
+ "description": "sflow_2d_si_mb_edges_dt with the SSP-RK3 predictor (A 210 13); the CPU run of _n60_3.",
  "tags": [
   "2d",
   "sflow",

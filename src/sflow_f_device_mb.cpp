@@ -36,7 +36,7 @@ Architect: Hans Bihs
 #include<chrono>
 #include<cstdlib>
 
-// SFLOW on a device (A 270) on a multi-block grid (G 50 1, DIVEMesh R 20 1): the native grid (block 0, with the ring of
+// SFLOW on a device (N 60) on a multi-block grid (G 50 1, DIVEMesh R 20 1): the native grid (block 0, with the ring of
 // cells around its faces with an interface) on pdev, every block 1.. on a device of its own (its lexer and fields of
 // sflow_amr). As sflow_amr does it on the CPU (stage_begin_run, step_end), the cells around the blocks and the ring of
 // the native grid take the state of the cells they stand for before every stage of the explicit step and after the
@@ -114,7 +114,7 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     if(!why.empty())
     {
         if(p->mpirank==0)
-        cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): a multi-block grid (G 50 1) not with "<<why<<" !!!"<<endl;
+        cout<<"!!! SFLOW on a device (N 60 "<<p->N60<<"): a multi-block grid (G 50 1) not with "<<why<<" !!!"<<endl;
         pgc->final(true);
     }
 
@@ -131,7 +131,7 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     if(d.open && (!d.why.empty() || !pdev->semi_implicit()))
     {
         if(p->mpirank==0)
-        cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): a multi-block grid (G 50 1) with "
+        cout<<"!!! SFLOW on a device (N 60 "<<p->N60<<"): a multi-block grid (G 50 1) with "
             <<(d.why.empty() ? std::string("open faces of the blocks (B 522) and the explicit step (the semi-implicit step A 210 11/12/13 has them)") : d.why)
             <<" is not in yet !!!"<<endl;
         pgc->final(true);
@@ -154,7 +154,7 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
             if(!d->ok() || !err.empty())
             {
                 if(p->mpirank==0)
-                cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): block "<<k+1<<": "<<err<<" !!!"<<endl;
+                cout<<"!!! SFLOW on a device (N 60 "<<p->N60<<"): block "<<k+1<<": "<<err<<" !!!"<<endl;
                 pgc->final(true);
             }
 

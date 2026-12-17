@@ -242,7 +242,7 @@ Phase 29: A 767 1 also with A 769 2: the conservative DIA of a cell once
 per iteration for all its bins, its loss rates and gains (ratios 1) kept
 with P and D, no second pass (cell). A 782: the settled cells of an
 iteration are not solved again (active_set).
-Phase 34 (A 759, seastate_device): the DIA quadruplets of all cells on
+Phase 34 (N 60, seastate_device): the DIA quadruplets of all cells on
 a device, the GPU of an Apple Silicon Mac (Metal) or the same kernels on
 the threads of the CPU, in single precision. With A 767 1 the terms of a
 cell are evaluated from its spectrum at the start of the iteration, so
@@ -254,7 +254,7 @@ rates with ratios 1 from the device, the ratios of the second pass per
 cell, the gains with them from the device again. A cell that the maximum
 energy scales is evaluated by its solve as without the device. One rank,
 uniform grid, no spectral sparsity, FAS or source iterations
-(seastate_f::check_keys). Without A 759 nothing changes.
+(seastate_f::check_keys). Without N 60 nothing changes.
 Phase 6 (seastate_obstacle): faces blocked by obstacles, structures or
 reflecting coasts transmit Kt^2 of the inflow (per frequency for the
 structures of A 725) and return Kr^2 of the outflow into the mirrored
@@ -323,7 +323,7 @@ public:
     void source_once(bool s) {sonce = s;}
     // ... the floats kept per cell (0: not used)
     size_t source_cache_floats() const;
-    // A 759: the DIA quadruplets of all cells on a device (seastate_device), with A 767 1 on a uniform grid of one
+    // N 60: the DIA quadruplets of all cells on a device (seastate_device), with A 767 1 on a uniform grid of one
     // rank. Before the sweeps of an iteration the device computes the DIA of every cell from its spectrum, the terms
     // of all quadrants are kept (device_fill) and every sweep takes them; nullptr: off
     void device(seastate_device *d) {sdev = d;}
@@ -556,8 +556,8 @@ private:
     std::vector<float> hj;              // per slot: u* f_ref of the limiter of Hersbach and Janssen (A 769 1), 0 none
     std::vector<long> gen;              // per slot: the iteration of the evaluation (sgen), -1 none
     std::vector<float> ns;              // per slot (A 769 2, Phase 29): N* of the last evaluation for all bins, -1 none
-    float *nsp = nullptr;               // ... where it is kept: ns, or (A 759) the state of the device; nullptr: not kept
-    // A 759: the terms of all quadrants are kept (qfill as well); per slot 0 not filled by the device in this
+    float *nsp = nullptr;               // ... where it is kept: ns, or (N 60) the state of the device; nullptr: not kept
+    // N 60: the terms of all quadrants are kept (qfill as well); per slot 0 not filled by the device in this
     // iteration, 1 filled, 2 filled and the gains and loss rates of the conservative DIA still to add; the cells
     // act: the slots that the fill of this iteration evaluates (not dry, not settled), in the order of the device
     bool all = false;
@@ -575,7 +575,7 @@ private:
     bool suse = false;                  // the current sweep evaluates or takes the kept terms
     long sgen = 0;                      // iterations counted by the sweeps of qfill
     void scache_alloc(lexer*, fdm_seastate*);
-    // A 759
+    // N 60
     seastate_device *sdev = nullptr;
     struct device_stats {double wall = 0.0, cells = 0.0; long fills = 0;};
     device_stats dvs;

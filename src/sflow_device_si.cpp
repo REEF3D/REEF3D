@@ -32,7 +32,7 @@ Architect: Hans Bihs
 #include<cstdlib>
 #include<cstring>
 
-//  SFLOW on a device (A 270): the semi-implicit step A 210 11 (sflow_momentum_SI::step_single, hydrostatic) with
+//  SFLOW on a device (N 60): the semi-implicit step A 210 11 (sflow_momentum_SI::step_single, hydrostatic) with
 //  the kernels of sflow_device_si_kernels.h.  The eta system is solved on the device for the increment of the
 //  level (conjugate gradients, a V(1,1) cycle as preconditioner); the host waits only where it tests the residual.
 

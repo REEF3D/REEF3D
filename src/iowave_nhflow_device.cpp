@@ -27,7 +27,7 @@ Architect: Hans Bihs
 #include"met_provider.h"
 #include<cmath>
 
-//  The relaxation zones of NHFLOW for the device (A 500, nhflow_device_waves.h): the zones of WL_relax, U_relax,
+//  The relaxation zones of NHFLOW for the device (N 60, nhflow_device_waves.h): the zones of WL_relax, U_relax,
 //  V_relax and W_relax (iowave_nhflow_relax.cpp) with the targets of nhflow_precalc_relax, for the cases in which
 //  they are plain relaxations to a wave given as harmonics (B 92 2, 4, 5) and to still water.
 

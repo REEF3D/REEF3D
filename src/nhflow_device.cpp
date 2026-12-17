@@ -58,7 +58,7 @@ using std::cout;
 using std::endl;
 
 // ---------------------------------------------------------------------------------------------------------------------
-// the reference device: the kernels in loops on the CPU, in single (A 500 2) or double precision (A 500 3)
+// the reference device: the kernels in loops on the CPU, in single (N 60 2) or double precision (N 60 3)
 // ---------------------------------------------------------------------------------------------------------------------
 namespace
 {
@@ -328,28 +328,28 @@ static void nhf_rmg_levels(lexer *p, int nzl, std::vector<rmg_level_desc> &rdesc
 
 }
 
-// the backend of A 500: 1 Metal, 2 the reference device, 3 the reference device in double precision
+// the backend of N 60: 1 Metal, 2 the reference device, 3 the reference device in double precision
 nhflow_device_backend* nhflow_device::make_backend(lexer *p, std::string &err)
 {
     nhflow_device_backend *b = nullptr;
 
-    if(p->A500==1)
+    if(p->N60==1)
     {
 #if REEF3D_NHFLOW_METAL
     b = nhflow_device_metal_create(err);
 #else
-    err = "the Metal GPU (A 500 1) exists only on macOS; A 500 2 or 3 for the reference device";
+    err = "the Metal GPU (N 60 1) exists only on macOS; N 60 2 or 3 for the reference device";
 #endif
     }
 
-    if(p->A500==2)
+    if(p->N60==2)
     b = new nhf_reference<float>;
 
-    if(p->A500==3)
+    if(p->N60==3)
     b = new nhf_reference<double>;
 
     if(b==nullptr && err.empty())
-    err = "A 500 "+std::to_string(p->A500)+": 1 Metal GPU, 2 reference device, 3 reference device in double";
+    err = "N 60 "+std::to_string(p->N60)+": 1 Metal GPU, 2 reference device, 3 reference device in double";
 
     return b;
 }
@@ -389,25 +389,25 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     owns_be = false;
     }
 
-    if(ar==nullptr && p->A500==1)
+    if(ar==nullptr && p->N60==1)
     {
 #if REEF3D_NHFLOW_METAL
     be = nhflow_device_metal_create(err);
 #else
-    err = "the Metal GPU (A 500 1) exists only on macOS; A 500 2 or 3 for the reference device";
+    err = "the Metal GPU (N 60 1) exists only on macOS; N 60 2 or 3 for the reference device";
 #endif
     }
 
-    if(ar==nullptr && p->A500==2)
+    if(ar==nullptr && p->N60==2)
     be = new nhf_reference<float>;
 
-    if(ar==nullptr && p->A500==3)
+    if(ar==nullptr && p->N60==3)
     be = new nhf_reference<double>;
 
     if(be==nullptr)
     {
     if(err.empty())
-    err = "A 500 "+std::to_string(p->A500)+": 1 Metal GPU, 2 reference device, 3 reference device in double";
+    err = "N 60 "+std::to_string(p->N60)+": 1 Metal GPU, 2 reference device, 3 reference device in double";
     return;
     }
 
@@ -664,7 +664,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     lb[NB_SXOK] = (nh || dif) ? NF : 0;
     lb[NB_RMG] = 0;
 
-    // the solve of the projection on the device (A 500 1/2; A 500 3 and REEF3D_NHFLOW_DEVICE_HOSTSOLVE: the solver of
+    // the solve of the projection on the device (N 60 1/2; N 60 3 and REEF3D_NHFLOW_DEVICE_HOSTSOLVE: the solver of
     // the CPU on the host): the hierarchy of reefmg_core::device_setup for one rank, level 0 in B
     std::vector<rmg_level_desc> rdesc;
     std::vector<std::vector<double> > rhx, rhy;
@@ -704,7 +704,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         ptol = atof(et);
     }
 
-    // the eta system of the semi-implicit step on the device (A 500 1/2): a second hierarchy with one layer, level 0 in B
+    // the eta system of the semi-implicit step on the device (N 60 1/2): a second hierarchy with one layer, level 0 in B
     std::vector<rmg_level_desc> sdesc;
     std::vector<std::vector<double> > shx, shy;
     lb[NB_SRMG] = 0;
@@ -796,7 +796,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         std::memset(B+rmgoff,0,size_t(lb[NB_RMG]-2*page));
 
         std::string e;
-        rmg = reefmg_device_create(p->A500==1 ? 1 : 2,e);
+        rmg = reefmg_device_create(p->N60==1 ? 1 : 2,e);
 
         if(rmg!=nullptr && !rmg->build(rdesc,0,0,true,B+rmgoff,e))
         {
@@ -835,7 +835,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         std::memset(B+srmgoff,0,size_t(lb[NB_SRMG]-2*page));
 
         std::string e;
-        srmg = reefmg_device_create(p->A500==1 ? 1 : 2,e);
+        srmg = reefmg_device_create(p->N60==1 ? 1 : 2,e);
 
         if(srmg!=nullptr && !srmg->build(sdesc,0,0,true,B+srmgoff,e))
         {
@@ -2667,7 +2667,7 @@ void nhflow_device::stage(lexer *p, int s)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // the implicit momentum diffusion (A 512 2, nhflow_idiff): per component the system of nhk_dmat, solved on the device
-// (REEFMG, single precision, for the increment over the stage input) or on the host with the solver of the CPU (A 500 3:
+// (REEFMG, single precision, for the increment over the stage input) or on the host with the solver of the CPU (N 60 3:
 // bicgstab_ijk::startV from the stage input, as nhflow_idiff); then the update of the stage (nhk_mupd)
 // ---------------------------------------------------------------------------------------------------------------------
 
@@ -2935,7 +2935,7 @@ void nhflow_device::turbulence(lexer *p)
 }
 
 // the system of k (c 0) or epsilon / omega (c 1): the rows (nhk_tmat), the solve on the device (REEFMG, the fine level as
-// the diffusion of the momenta, for the increment over X0) or on the host with the solver of the CPU (A 500 3: startV from
+// the diffusion of the momenta, for the increment over X0) or on the host with the solver of the CPU (N 60 3: startV from
 // X0, as nhflow_k*_IM1), the solution in NA_TX
 void nhflow_device::tsolve(lexer *p, const nhf_host_par &H, int c)
 {

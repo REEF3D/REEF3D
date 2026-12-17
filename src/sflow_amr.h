@@ -239,7 +239,7 @@ public:
     // si_step fills the cells around the patches at the start of the step)
     bool fills_current() const override { return nblk==0 && si==0; }
 
-    // SFLOW on a device (A 270, sflow_f_device_mb.cpp): the blocks 1.. of a multi-block grid (lev[0]) with their lexer,
+    // SFLOW on a device (N 60, sflow_f_device_mb.cpp): the blocks 1.. of a multi-block grid (lev[0]) with their lexer,
     // fields and in- and outflow (open: open faces or zones of B 522); the cells around the blocks and the ring of the
     // native grid as 6 numbers per cell: grid (-1 the native grid, else the block's id), i, j, then the grid, i, j of
     // the cell it stands for, or -9, the level of the outside cell (eval_fill), 0

@@ -1130,7 +1130,7 @@ void iowave::nhflow_edge_pressure(lexer *p, fdm_nhf *d, ghostcell *pgc, double x
 }
 
 /*--------------------------------------------------------------------
-The NHFLOW device (A 500, nhflow_device): the open edges and the
+The NHFLOW device (N 60, nhflow_device): the open edges and the
 background of the zones as the device runs them (nhflow_device_waves.h).
 The device evaluates nhflow_open_edges at the start of the step and
 nhflow_open_edges_wl in every stage itself; the host gives it the edge

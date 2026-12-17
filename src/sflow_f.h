@@ -93,7 +93,7 @@ private:
     reefrun_ckpt& ckpt(lexer*, fdm2D*, ghostcell*);
     reefrun_ckpt *rck = nullptr;
 
-    // SFLOW on a device (A 270, sflow_device.h): set-up, the time step of the main loop, the fields of fdm2D
+    // SFLOW on a device (N 60, sflow_device.h): set-up, the time step of the main loop, the fields of fdm2D
     // from the device when the host reads them (sflow_f_device.cpp)
     void device_ini(lexer*, fdm2D*, ghostcell*);
     void device_step(lexer*, fdm2D*, ghostcell*, regression_dump&);

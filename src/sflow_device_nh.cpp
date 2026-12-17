@@ -30,7 +30,7 @@ Architect: Hans Bihs
 #include<cstdlib>
 #include<vector>
 
-//  SFLOW on a device (A 270), semi-implicit step with the non-hydrostatic pressure (A 220 2/3;
+//  SFLOW on a device (N 60), semi-implicit step with the non-hydrostatic pressure (A 220 2/3;
 //  sflow_momentum_SI_nh.cpp): the level and the pressure from one coupled system.
 //
 //  The unknowns of a cell are the increment d of the level over the step and P = p/W 1.  The operator is the one of

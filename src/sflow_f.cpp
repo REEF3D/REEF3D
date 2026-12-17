@@ -92,8 +92,8 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 	regression_dump rdump(p);
 	rdump.sflow_ini(p,b,pgc);
 
-    // SFLOW on a device (A 270): the state goes to the device, which runs the steps
-    if(p->A270>0)
+    // SFLOW on a device (N 60): the state goes to the device, which runs the steps
+    if(p->N60>0)
     device_ini(p,b,pgc);
 
     // the memory the set-up has freed back to the system (sflow_memory.h)
@@ -109,7 +109,7 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 //-----------MAINLOOP SFLOW----------------------------
 	while(p->count<p->N45 && p->simtime<p->N41 && p->sedtime<p->S19)
 	{		
-        // SFLOW on a device (A 270): the step of the device (sflow_f_device.cpp)
+        // SFLOW on a device (N 60): the step of the device (sflow_f_device.cpp)
         if(pdev!=nullptr)
         {
         device_step(p,b,pgc,rdump);
@@ -227,7 +227,7 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
         ckpt(p,b,pgc).step();
 	}
 
-    // SFLOW on a device (A 270): where the time went
+    // SFLOW on a device (N 60): where the time went
     if(pdev!=nullptr)
     device_end(p);
 

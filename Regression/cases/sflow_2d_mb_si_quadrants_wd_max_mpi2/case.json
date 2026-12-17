@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_mb_si_quadrants_wd_max",
+ "np": 2,
+ "same_as": "sflow_2d_mb_si_quadrants_wd_max",
+ "same_as_rtol": 1e-08,
+ "description": "sflow_2d_mb_si_quadrants_wd_max on 2 ranks: the blocks in pieces on both ranks (G 55), each rank writes the maxima of its pieces, the index REEF3D-SFLOW-MAX.vtm lists those of all ranks; the points P 115 and the highest level reduced over the ranks; within 1e-8 of the run on one rank.",
+ "tags": [
+  "2d",
+  "sflow",
+  "multiblock",
+  "semi_implicit",
+  "wetdry",
+  "maxima",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_amr_max on several ranks: the pieces of the blocks, the points of P 115 from the rank that holds them"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -94,7 +94,7 @@ void driver::loop_nhflow()
         if(d->wave!=nullptr)
         d->wave->start(p,d,pgc);
 			
-        // NHFLOW on a device (A 500): the device takes the step of the turbulence model
+        // NHFLOW on a device (N 60): the device takes the step of the turbulence model
         if(!pnhfmom->device_turb(p,d,pgc,psolv,ppoissonsolv))
         pnhfturb->start(p,d,pgc,pnhfscalarconvec,pnhfturbdiff,psolv,pflow,pnhfvrans);
         

@@ -225,7 +225,7 @@ struct reefamr_comms_off
 
 class reefamr : public increment
 {
-    friend class nhflow_device_mb;     // the multi-block grid on a device (A 500): the grids, their fills
+    friend class nhflow_device_mb;     // the multi-block grid on a device (N 60): the grids, their fills
 public:
     reefamr(lexer*, ghostcell*);
     virtual ~reefamr();
@@ -1029,7 +1029,7 @@ protected:
     virtual void rsi_run(int g, const std::function<void()> &f);
     struct rsi_g;
     vector<rsi_g*> rsg;             // the grids of the eta system
-    //  the V-cycles of the restricted additive Schwarz preconditioner on a device (NHFLOW A 500, nhflow_device_mb): per
+    //  the V-cycles of the restricted additive Schwarz preconditioner on a device (NHFLOW N 60, nhflow_device_mb): per
     //  level-0 grid g its rows (M, rebuild: changed since the last cycle), the residual rv on its own rows (0 elsewhere),
     //  z of all its cells; false: the CPU's V-cycles
     struct rsi_vjob { int g; lexer *q; const matrix2D *M; bool rebuild; const vec2D *rv; slice *z; };

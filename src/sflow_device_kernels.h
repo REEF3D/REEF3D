@@ -25,17 +25,17 @@ Architect: Hans Bihs
 
 #include <cmath>
 
-//  The kernels of the SFLOW device path (A 270): the explicit hydrostatic
+//  The kernels of the SFLOW device path (N 60): the explicit hydrostatic
 //  stage with wetting and drying, written once and compiled three times
 //  (the pattern of reefmg_device_kernels.h):
 //
-//    - as Metal Shading Language for the Apple GPU (A 270 1): the text
+//    - as Metal Shading Language for the Apple GPU (N 60 1): the text
 //      below, stringified into sfl_kernel_source and compiled at run time
 //      (sflow_device_metal.cpp adds the entry points),
 //    - as C++ in namespace sfk32 (sfr = float): the reference device
-//      (A 270 2), the same arithmetic in plain loops on the CPU,
+//      (N 60 2), the same arithmetic in plain loops on the CPU,
 //    - as C++ in namespace sfk64 (sfr = double): the same scheme in double
-//      (A 270 3), which agrees with the CPU path to round-off and so tells a
+//      (N 60 3), which agrees with the CPU path to round-off and so tells a
 //      difference of the scheme from a difference of the precision.
 //
 //  The text stays inside the common subset of C++ and MSL: int, sfr,

@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_2d_tide_clamp_level",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_2d_tide_clamp_level",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_2d_tide_clamp_level on the reference device in double precision (N 60 3): the tide through a clamped level edge (B 520 5) at x-, the edge mass balance (B 529) from the fluxes of the device: every step to round-off of the CPU step (check mode); within 1e-9 of the CPU run (the non-hydrostatic pressure of these long waves is small, its relative difference the largest).",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "tide",
+  "iowave",
+  "bc_zone",
+  "background",
+  "clamped",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): the clamped level edge, B 529 with the device"
+ ],
+ "architect": "Hans Bihs"
+}

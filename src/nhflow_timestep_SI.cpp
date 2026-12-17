@@ -157,7 +157,7 @@ double nhflow_timestep_SI::limit(lexer *p, fdm_nhf *d, ghostcell *pgc, double &d
 
 void nhflow_timestep_SI::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    // NHFLOW on a device (A 500): the limits from the device (nhflow_device_runner::dt_device)
+    // NHFLOW on a device (N 60): the limits from the device (nhflow_device_runner::dt_device)
     if(pdev!=nullptr)
     {
     pdev->dt_device(p,d,pgc);

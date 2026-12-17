@@ -29,7 +29,7 @@ Architect: Hans Bihs
 #include<cmath>
 #include<cstring>
 
-//  NHFLOW on a device (A 500), the semi-implicit step: the tracers (A 600) and the density (A 620) with the kernels of
+//  NHFLOW on a device (N 60), the semi-implicit step: the tracers (A 600) and the density (A 620) with the kernels of
 //  nhflow_device_kernels_tr.h, as nhflow_momentum_SI::tracer_step (one grid), density, baroclinic and the stratified mixing of
 //  eddy_algebraic (A 623).  The tracers stay on the device; the host gets the number of substeps (one wait per tracer step),
 //  the sums of the log and the gauges after every step, the fields at the output (pull).

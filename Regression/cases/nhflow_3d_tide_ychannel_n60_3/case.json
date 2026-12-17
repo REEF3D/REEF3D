@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_tide_ychannel",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_3d_tide_ychannel",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_3d_tide_ychannel on the reference device in double precision (N 60 3): the tide along a channel in y (Riemann at y-, Flather at y+): every step to round-off of the CPU step (check mode); within 1e-9 of the CPU run (the non-hydrostatic pressure of these long waves is small, its relative difference the largest).",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "tide",
+  "iowave",
+  "bc_zone",
+  "background",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): the open edges y-, y+"
+ ],
+ "architect": "Hans Bihs"
+}

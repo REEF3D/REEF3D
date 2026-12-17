@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_mb_si_split",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_mb_si_split",
+ "same_as_rtol": 1e-10,
+ "description": "sflow_2d_mb_si_split on the reference device in double (N 60 3): every block 1.. on a device of its own, one eta solve over all blocks; within 1e-10 of the CPU run, the gauges of REEF3D_SFLOW_AMR as well (needs patch Metal GPU/SFLOW/0051).",
+ "tags": [
+  "2d",
+  "sflow",
+  "curvilinear",
+  "multiblock",
+  "semi-implicit",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): multi-block grids (G 50 1), the semi-implicit step (sflow_f_device_mb.cpp device_mb_si_step): the block fills between the stages, one CG over all blocks with the V-cycle of each block as additive Schwarz preconditioner (SIA_MBM), D filled after each solve"
+ ],
+ "architect": "Hans Bihs"
+}

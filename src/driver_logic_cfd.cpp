@@ -164,7 +164,7 @@ void driver::logic_cfd()
     if(p->N40==5 || p->N40==6)
     {
     delete pconvec;
-        // N 68 2, 3: its two loops as kernels on a device
+        // N 60 2, 3: its two loops as kernels on a device
         if(godunov_device::use(p))
         pconvec=new godunov_device(p);
         else

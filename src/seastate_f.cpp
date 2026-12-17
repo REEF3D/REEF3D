@@ -214,11 +214,11 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
     if(!kba && pgc->globalmax(double(psolv->thread_used()))>1.0)
     thread_report(p,pgc);
 
-    // A 759: the time of the device
+    // N 60: the time of the device
     if(pdev!=nullptr && p->mpirank==0 && psolv->device_fills()>0)
     {
     const double T = p->totaltime>0.0 ? p->totaltime : 1.0;
-    cout<<"SEASTATE device (A 759 "<<p->A759<<", "<<pdev->name()<<"): "<<psolv->device_fills()<<" fills of the source terms before the sweeps, "
+    cout<<"SEASTATE device (N 60 "<<p->N60<<", "<<pdev->name()<<"): "<<psolv->device_fills()<<" fills of the source terms before the sweeps, "
         <<setprecision(4)<<psolv->device_cells()/double(psolv->device_fills())<<" cells each; "<<psolv->device_fill_seconds()<<" s ("
         <<100.0*psolv->device_fill_seconds()/T<<" % of the run), of that "<<pdev->seconds<<" s in the device; "
         <<pdev->megabytes()<<" MB"<<setprecision(6)<<endl;

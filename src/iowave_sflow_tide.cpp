@@ -319,7 +319,7 @@ void iowave::sflow_open_edges_eta(lexer *p, fdm2D *b, slice &eta)
     }
 }
 
-// SFLOW on a device (A 270, sflow_device.h): the open edges of this file are in - the ghost cells are set here once
+// SFLOW on a device (N 60, sflow_device.h): the open edges of this file are in - the ghost cells are set here once
 // per step from the cells at the edges (sflow_f::device_edges), the device holds them over the stages.
 std::string iowave::device_unsupported(lexer *p)
 {
@@ -361,7 +361,7 @@ std::string iowave::device_unsupported(lexer *p)
     return "";
 }
 
-// SFLOW on a device (A 270): the relaxation wave generation (B 98 2), the cells of the generation zone in the order of the
+// SFLOW on a device (N 60): the relaxation wave generation (B 98 2), the cells of the generation zone in the order of the
 // relaxation functions (iowave::eta_relax, um_relax: the count of uval, vval, wval), their weights relax4_wg and the
 // switches (1 level, 2 u, 4 v, 8 w); false without generation
 bool iowave::device_gen(lexer *p, std::vector<int> &ci, std::vector<int> &cj, std::vector<double> &w, int &sw)

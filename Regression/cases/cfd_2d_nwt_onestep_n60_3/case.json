@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_nwt_onestep",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_2d_nwt_onestep",
+ "description": "cfd_2d_nwt_onestep with the Godunov convection on the reference device in double (N 60 3: the two loops of godunov as the kernels cfk_gslope and cfk_gterm of cfd_device_kernels.h, momentum and level set, N 56 in the air): `same_as` the CPU run bit for bit (`regression.py ranks`)",
+ "tags": [
+  "quick",
+  "2d",
+  "waves",
+  "levelset",
+  "device"
+ ],
+ "covers": [
+  "godunov_device (N 60), reference device in double",
+  "cfk_gslope, cfk_gterm with ipol 1, 3, 4 in 2D",
+  "N 56 on the device"
+ ]
+}

@@ -35,7 +35,7 @@ class ghostcell;
 class ioflow;
 struct sfl_launch;
 
-//  SFLOW on a device (A 270): the explicit hydrostatic step with wetting
+//  SFLOW on a device (N 60): the explicit hydrostatic step with wetting
 //  and drying in a closed basin, in single precision.
 //
 //  The device holds the whole state - level, discharges, velocities, wet
@@ -46,11 +46,11 @@ struct sfl_launch;
 //  cells once per step: the fields of fdm2D are filled by pull() when an
 //  output is due.
 //
-//    A 270 1  Metal - the GPU of an Apple Silicon Mac (sflow_device_metal.cpp,
+//    N 60 1  Metal - the GPU of an Apple Silicon Mac (sflow_device_metal.cpp,
 //             in every macOS build)
-//    A 270 2  reference - the same kernels in loops on the CPU, single
+//    N 60 2  reference - the same kernels in loops on the CPU, single
 //             precision; for testing the device path on any machine
-//    A 270 3  reference in double - the same scheme as the CPU path to
+//    N 60 3  reference in double - the same scheme as the CPU path to
 //             round-off; tells a difference of the scheme from one of the
 //             precision
 //
@@ -226,11 +226,11 @@ sflow_device_backend* sflow_device_metal_create(std::string &err);
 class sflow_device
 {
 public:
-    //  why A 270 cannot run this case; empty if it can.  After the
+    //  why N 60 cannot run this case; empty if it can.  After the
     //  initialisation of SFLOW (the objects of the coupled models exist)
     static std::string unsupported(lexer*,fdm2D*,ioflow*);
 
-    //  the backend of A 270; err if it is not available
+    //  the backend of N 60; err if it is not available
     //  ngen: the cells of the generation zone of the relaxation wave generation (B 98 2, set_gen), 0 without it
     //  tlo, thi: cells of the lexer's grid left out at its -i and +i ends (a block of a multi-block grid with an open
     //  face, B 522: its open face is the edge of the device's grid, the extra cells beyond it the ghost cells of the

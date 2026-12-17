@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_mb_si_quadrants_wd_max",
+ "same_as": "sflow_2d_mb_si_quadrants_wd_max",
+ "ctrl_set": {
+  "P 48": "30",
+  "P 49": "0"
+ },
+ "description": "sflow_2d_mb_si_quadrants_wd_max with a checkpoint every 30 steps (P 48 30, P 49 0): the maxima of the blocks in the checkpoints of the patches; the same as the run without checkpoints, and the uninterrupted run of sflow_2d_mb_si_quadrants_wd_max_restart.",
+ "tags": [
+  "2d",
+  "sflow",
+  "multiblock",
+  "semi_implicit",
+  "wetdry",
+  "maxima",
+  "checkpoint"
+ ],
+ "covers": [
+  "sflow_amr_ckpt: the maxima of the blocks (amr_max_*) in the checkpoints"
+ ],
+ "architect": "Hans Bihs"
+}

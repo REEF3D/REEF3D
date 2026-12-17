@@ -45,7 +45,7 @@ public:
     // iteration and must still cover the patch interior plus the reach of the derivatives taken afterwards)
     void filter_sg(lexer*, ghostcell*, slice& f, int ext=0);
 
-    // the window: its half width and the coefficients, rows dv outer, du inner (the NHFLOW device, A 500)
+    // the window: its half width and the coefficients, rows dv outer, du inner (the NHFLOW device, N 60)
     int half_width() const {return hw;}
     const std::vector<double>& coefficients() const {return kernel;}
 

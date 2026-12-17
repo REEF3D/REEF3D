@@ -99,10 +99,6 @@ void control::ctrlrecv()
     dd++;
     A236 = ictrl[ii];
     ii++;
-    A270 = ictrl[ii];
-    ii++;
-    A500 = ictrl[ii];
-    ii++;
     A300 = ictrl[ii];
     ii++;
     A251 = ictrl[ii];
@@ -1071,8 +1067,6 @@ void control::ctrlrecv()
     A778 = ictrl[ii];
     ii++;
     A758_m = ictrl[ii];
-    ii++;
-    A759 = ictrl[ii];
     ii++;
     A758_n = ictrl[ii];
     ii++;
@@ -2187,7 +2181,7 @@ void control::ctrlrecv()
     dd++;
     N67 = ictrl[ii];
     ii++;
-    N68 = ictrl[ii];
+    N60 = ictrl[ii];
     ii++;
     N56 = dctrl[dd];
     dd++;

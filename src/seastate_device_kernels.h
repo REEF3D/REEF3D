@@ -29,14 +29,14 @@ version 3 or later (see seastate_source.cpp).
 #ifndef SEASTATE_DEVICE_KERNELS_H_
 #define SEASTATE_DEVICE_KERNELS_H_
 
-//  The kernels of the SEASTATE device path (A 759): the DIA quadruplets of seastate_source in single
+//  The kernels of the SEASTATE device path (N 60): the DIA quadruplets of seastate_source in single
 //  precision, with one work item per cell (the moments) or per bin of a cell (the interactions and the
 //  transfers), so that all cells of the grid are computed at the same time.
 //
 //  Written once and compiled twice, as the kernels of REEFMG (reefmg_device_kernels.h):
-//    - as C++ in namespace sdk_kern, for the reference device (A 759 2) that runs them in plain loops
+//    - as C++ in namespace sdk_kern, for the reference device (N 60 2) that runs them in plain loops
 //      on the CPU, and
-//    - as Metal Shading Language for the Apple GPU (A 759 1): the same text, stringified into
+//    - as Metal Shading Language for the Apple GPU (N 60 1): the same text, stringified into
 //      sdk_kernel_source and compiled at run time by the Metal framework (seastate_device_metal.cpp adds
 //      the entry points). No offline Metal compiler is needed.
 //  The text stays inside the common subset of C++ and MSL: int, float, structs of them, no double (Apple

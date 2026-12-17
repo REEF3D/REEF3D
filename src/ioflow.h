@@ -95,7 +95,7 @@ public:
 	virtual void pm_relax(lexer*,ghostcell*,slice&)=0;
     
     virtual void wavegen_2D_precalc(lexer*,fdm2D*,ghostcell*)=0;
-    // SFLOW on a device (A 270, sflow_device.h): what of the boundary set-up the device does not have (empty: all
+    // SFLOW on a device (N 60, sflow_device.h): what of the boundary set-up the device does not have (empty: all
     // of it is in); the background (tide, B 510) at p->simtime without a sweep over the grid; the level the ghost
     // cells of an open edge (1: x-, 2: x+, 3: y-, 4: y+) hold over the step behind cell (i,j), false: the level of
     // the cell
@@ -146,7 +146,7 @@ public:
     virtual void fsfinflow_flux_nhflow(lexer*,fdm_nhf*,ghostcell*){}  // optional: impose inflow mass flux FEx at the boundary face
     virtual void turb_relax_nhflow(lexer*,fdm_nhf*,ghostcell*,double*)=0;
 
-    // the NHFLOW device (A 500, nhflow_device): the relaxation zones and their wave as the device runs them
+    // the NHFLOW device (N 60, nhflow_device): the relaxation zones and their wave as the device runs them
     // (nhflow_device_waves.h); returns why it cannot, empty if it can (no zones: nothing to fill). w may be nullptr
     virtual std::string nhflow_device_zones(lexer*,nhflow_device_waves *w) {return std::string();}
     // ... the time of the targets of the step: the phase - omega t + phase0 in [0, 2 pi), the ramp (B 101), on: the

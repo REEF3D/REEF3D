@@ -23,7 +23,7 @@ Architect: Hans Bihs
 #ifndef NHFLOW_DEVICE_KERNELS_EDGE_H_
 #define NHFLOW_DEVICE_KERNELS_EDGE_H_
 
-//  The open edges of NHFLOW on a device (A 500; iowave_nhflow_tide.cpp): the Riemann (B 520 method 3), Flather (4),
+//  The open edges of NHFLOW on a device (N 60; iowave_nhflow_tide.cpp): the Riemann (B 520 method 3), Flather (4),
 //  clamped level (5) and clamped discharge (6) edges with the background of B 510-514 / B 523 at their boundary faces
 //  (nhflow_device_waves.h: the host gives it every step).  Written in the same subset of C++ and MSL as
 //  nhflow_device_kernels.h (stringified into nhf_kernel_source_edge for the Metal GPU).

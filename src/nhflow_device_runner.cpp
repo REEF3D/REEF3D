@@ -36,10 +36,10 @@ Architect: Hans Bihs
 #include<cmath>
 #include<algorithm>
 
-// A 500 > 0
+// N 60 > 0
 bool nhflow_device_runner::wanted(lexer *p)
 {
-    return p->A500>0;
+    return p->N60>0;
 }
 
 nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pmom,
@@ -60,7 +60,7 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
     if(!why.empty())
     {
         if(p->mpirank==0)
-        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): not available with "<<why<<"; the CPU step !!!"<<endl;
+        cout<<"!!! NHFLOW on a device (N 60 "<<p->N60<<"): not available with "<<why<<"; the CPU step !!!"<<endl;
         return nullptr;
     }
 
@@ -70,7 +70,7 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
     if(!dev->ok())
     {
         if(p->mpirank==0)
-        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): "<<err<<"; the CPU step !!!"<<endl;
+        cout<<"!!! NHFLOW on a device (N 60 "<<p->N60<<"): "<<err<<"; the CPU step !!!"<<endl;
         delete dev;
         return nullptr;
     }
@@ -79,7 +79,7 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
     if(p->A534==1 && !dev->si_attach(p,d,pgc,dynamic_cast<nhflow_momentum_SI*>(pmom),err))
     {
         if(p->mpirank==0)
-        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): not available with "<<err<<"; the CPU step !!!"<<endl;
+        cout<<"!!! NHFLOW on a device (N 60 "<<p->N60<<"): not available with "<<err<<"; the CPU step !!!"<<endl;
         delete dev;
         return nullptr;
     }
@@ -133,7 +133,7 @@ nhflow_device_runner* nhflow_device_runner::create_mb(lexer *p, fdm_nhf *d, ghos
     if(mb==nullptr)
     {
         if(p->mpirank==0)
-        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): not available on the multi-block grid with "<<(why.empty() ? err : why)<<"; the CPU step !!!"<<endl;
+        cout<<"!!! NHFLOW on a device (N 60 "<<p->N60<<"): not available on the multi-block grid with "<<(why.empty() ? err : why)<<"; the CPU step !!!"<<endl;
         return nullptr;
     }
 
@@ -383,7 +383,7 @@ void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(!finite)
     {
         if(p->mpirank==0)
-        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): "<<(mb!=nullptr ? mb->failure() : dev->failure())<<" (step "<<p->count<<") !!!"<<endl;
+        cout<<"!!! NHFLOW on a device (N 60 "<<p->N60<<"): "<<(mb!=nullptr ? mb->failure() : dev->failure())<<" (step "<<p->count<<") !!!"<<endl;
         if(mb!=nullptr) mb->pull(p,true); else dev->pull(p,d,true);
         pgc->final(true);
     }

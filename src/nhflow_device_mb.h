@@ -39,7 +39,7 @@ class nhflow_device_backend;
 struct nhf_arena;
 struct nhflow_stage_obj;
 
-//  NHFLOW on a device (A 500) on the multi-block grid (G 50 1 with the blocks of DIVEMesh R 20 1): the hydrostatic
+//  NHFLOW on a device (N 60) on the multi-block grid (G 50 1 with the blocks of DIVEMesh R 20 1): the hydrostatic
 //  semi-implicit step (A 510 12/13) of nhflow_amr::si_step on one rank, without patches.  Every grid (the native grid and
 //  the blocks 1..) has its own nhflow_device, all in one memory (nhf_arena), so that the cells around the blocks and the
 //  ring of the native grid take the values of the cells they stand for on the device (nhk_mbfill).  The parts of the step
@@ -93,7 +93,7 @@ private:
     void fill(std::initializer_list<int> slots);
     void fill_state();                      // nhflow_amr::fill_level0 with bc_patch, and si_fillF
     void solve(lexer*,ghostcell*);          // the eta system of all grids (the host)
-    //  single precision (A 500 1, 2): the V-cycles of the preconditioner of the eta system (reefamr::rsi_ras) on the
+    //  single precision (N 60 1, 2): the V-cycles of the preconditioner of the eta system (reefamr::rsi_ras) on the
     //  REEFMG device of every grid (nhflow_device::srmg), the Krylov iteration of all grids on the host
     bool vdev = false;
     bool vcycles(std::vector<reefamr::rsi_vjob>&);

@@ -29,7 +29,7 @@ Architect: Hans Bihs
 class seastate_grid;
 
 /*--------------------------------------------------------------------
-REEF3D::SEASTATE - the DIA quadruplets of all cells on a device (A 759)
+REEF3D::SEASTATE - the DIA quadruplets of all cells on a device (N 60)
 
 The quadruplets are the largest part of a wind-sea run and are computed
 per cell from its own spectrum. With the source terms once per iteration
@@ -37,12 +37,12 @@ per cell from its own spectrum. With the source terms once per iteration
 the iteration, so the DIA of all cells can be computed at the same time,
 before the sweeps (seastate_implicit::device_fill). A device does that:
 
-  A 759 1   the GPU of an Apple Silicon Mac (Metal; seastate_device_metal)
-  A 759 2   the reference device: the same kernels in loops on the
+  N 60 1   the GPU of an Apple Silicon Mac (Metal; seastate_device_metal)
+  N 60 2   the reference device: the same kernels in loops on the
             threads of the CPU (every platform; development, regression)
 
 in single precision (Apple GPUs have no double precision); the kernels
-are seastate_device_kernels.h. The CPU path (A 759 0, the default) is
+are seastate_device_kernels.h. The CPU path (N 60 0, the default) is
 not touched. Results with a device differ from the CPU in the last
 digits of single precision (the transfers agree within about 2e-6 of
 the largest transfer of a cell).

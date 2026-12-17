@@ -561,20 +561,20 @@ void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vect
 //  ------------------------------------------------------------- set-up
 sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int thi)
 {
-    if(p->A270==1)
+    if(p->N60==1)
     {
 #if REEF3D_SFLOW_METAL
     be=sflow_device_metal_create(err);
 #else
-    err="the Metal GPU (A 270 1) is in the macOS builds only; A 270 2 is the reference device on the CPU";
+    err="the Metal GPU (N 60 1) is in the macOS builds only; N 60 2 is the reference device on the CPU";
 #endif
     }
-    else if(p->A270==2)
+    else if(p->N60==2)
     be=new sfl_reference<sfk32::sfl_par,float,&sfk32::sfl_run>();
-    else if(p->A270==3)
+    else if(p->N60==3)
     be=new sfl_reference<sfk64::sfl_par,double,&sfk64::sfl_run>();
     else
-    err="A 270 "+std::to_string(p->A270)+": 1 Metal GPU, 2 reference device, 3 reference device in double";
+    err="N 60 "+std::to_string(p->N60)+": 1 Metal GPU, 2 reference device, 3 reference device in double";
 
     if(be==nullptr)
     return;
@@ -1043,7 +1043,7 @@ bool sflow_device::restore(const std::vector<double> &v,std::string &msg)
     if(int(v[1])!=bits || int(v[2])!=nx || int(v[3])!=ny || long(v[4])!=bytes || size_t(v[5])!=sizeof(sfl_host_par)
        || size_t(v[9])!=off.size() || v.size()!=10+hp+hb)
     {
-        msg="the state of the device in the checkpoint is of another precision (A 270), grid or set of arrays";
+        msg="the state of the device in the checkpoint is of another precision (N 60), grid or set of arrays";
         return false;
     }
 

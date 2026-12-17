@@ -15,7 +15,7 @@
   "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
  },
  "steps": 100,
- "description": "nhflow_3d_si_blockform_curv_river with salinity and density: the river (B 520 6) brings fresh water (A 606 0 psu), the clamped level edge the sea water (A 607 30 psu, Thatcher-Harleman A 608 600 s), 25 psu at the start, the linear equation of state (A 620 1) on the curvilinear grid turned by 30 degrees: the CPU run of the device cases `_a500_*`.",
+ "description": "nhflow_3d_si_blockform_curv_river with salinity and density: the river (B 520 6) brings fresh water (A 606 0 psu), the clamped level edge the sea water (A 607 30 psu, Thatcher-Harleman A 608 600 s), 25 psu at the start, the linear equation of state (A 620 1) on the curvilinear grid turned by 30 degrees: the CPU run of the device cases `_n60_*`.",
  "tags": [
   "3d",
   "nhflow",

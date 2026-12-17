@@ -45,7 +45,7 @@ namespace
 struct { int pulls=0; double pull=0.0, fsf=0.0, bed=0.0; } dev_out;
 }
 
-// SFLOW on a device (A 270, sflow_device.h). The device holds the state and runs the steps; the fields of fdm2D are
+// SFLOW on a device (N 60, sflow_device.h). The device holds the state and runs the steps; the fields of fdm2D are
 // the state of the last output. The CPU path is not touched: sflow_f::start branches here per step.
 
 void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -55,7 +55,7 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     if(!why.empty())
     {
         if(p->mpirank==0)
-        cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): not available with "<<why<<" !!!"<<endl;
+        cout<<"!!! SFLOW on a device (N 60 "<<p->N60<<"): not available with "<<why<<" !!!"<<endl;
         pgc->final(true);
     }
 
@@ -71,7 +71,7 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     if(!pdev->ok())
     {
         if(p->mpirank==0)
-        cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): "<<err<<" !!!"<<endl;
+        cout<<"!!! SFLOW on a device (N 60 "<<p->N60<<"): "<<err<<" !!!"<<endl;
         pgc->final(true);
     }
 
@@ -79,7 +79,7 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     if(p->X10==3 && !p6dof->sflow_window(p,true))
     {
         if(p->mpirank==0)
-        cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): the ship pressure (X 10 3) only with one body !!!"<<endl;
+        cout<<"!!! SFLOW on a device (N 60 "<<p->N60<<"): the ship pressure (X 10 3) only with one body !!!"<<endl;
         pgc->final(true);
     }
 
@@ -152,7 +152,7 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         if(!pdev->restore(device_ckpt,msg))
         {
             if(p->mpirank==0)
-            cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): no restart, "<<msg<<" !!!"<<endl;
+            cout<<"!!! SFLOW on a device (N 60 "<<p->N60<<"): no restart, "<<msg<<" !!!"<<endl;
             pgc->final(true);
         }
 
@@ -488,7 +488,7 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     cout<<"SI eta on the device: singular wetting and drying system (dry cells connected only among themselves), solved again with regular dry rows"<<endl;
 
     if(!good && p->mpirank==0 && !pdev->failure().empty())
-    cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): "<<pdev->failure()<<" !!!"<<endl;
+    cout<<"!!! SFLOW on a device (N 60 "<<p->N60<<"): "<<pdev->failure()<<" !!!"<<endl;
     }
     else
     {

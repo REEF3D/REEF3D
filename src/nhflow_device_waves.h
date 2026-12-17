@@ -26,7 +26,7 @@ Architect: Hans Bihs
 #include <vector>
 
 //  The relaxation zones of NHFLOW (iowave: WL_relax, U_relax, V_relax, W_relax with the targets of
-//  nhflow_precalc_relax, B 98 2 and the beach B 99 1/2) as the device (A 500, nhflow_device) runs them:
+//  nhflow_precalc_relax, B 98 2 and the beach B 99 1/2) as the device (N 60, nhflow_device) runs them:
 //  the columns of the zones with their relaxation factors and the wave theory as harmonics (wave_harm), which the
 //  device evaluates itself at the start of every step.  ioflow::nhflow_device_zones fills it.
 

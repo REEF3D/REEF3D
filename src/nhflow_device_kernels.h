@@ -28,17 +28,17 @@ Architect: Hans Bihs
 
 #include <cmath>
 
-//  The kernels of the NHFLOW device path (A 500): the explicit hydrostatic
+//  The kernels of the NHFLOW device path (N 60): the explicit hydrostatic
 //  step (A 510 2/3, A 520 0), written once and compiled three times (the
 //  pattern of sflow_device_kernels.h):
 //
-//    - as Metal Shading Language for the Apple GPU (A 500 1): the text below,
+//    - as Metal Shading Language for the Apple GPU (N 60 1): the text below,
 //      stringified into nhf_kernel_source and compiled at run time
 //      (nhflow_device_metal.cpp adds the entry points),
 //    - as C++ in namespace nhk32 (sfr = float): the reference device
-//      (A 500 2), the same arithmetic in loops on the CPU,
+//      (N 60 2), the same arithmetic in loops on the CPU,
 //    - as C++ in namespace nhk64 (sfr = double): the same scheme in double
-//      (A 500 3), which agrees with the CPU step to round-off.
+//      (N 60 3), which agrees with the CPU step to round-off.
 //
 //  The text stays inside the common subset of C++ and MSL: int, sfr, nhf_u8,
 //  structs, no long, no double, no library calls but nhf_sqrt, nhf_cos,
@@ -1538,7 +1538,7 @@ NHF_INL void nhk_pvel(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     F[P.a[9]+n] -= P.alf*P.dt*P.rw1*dpz;
 }
 
-//  the device solve of the projection (A 500 1/2): the rows of the pressure correction into level 0 of the REEFMG device
+//  the device solve of the projection (N 60 1/2): the rows of the pressure correction into level 0 of the REEFMG device
 //  hierarchy (reefmg_device_kernels.h: q = k sk + (i+1) si + c hh + (j+1)/2, c = (i+j)&1; float rows, act a byte), which
 //  lives in the byte array of this device; nodes k = 0 .. knoz-1
 //  a: M p .. b (7, F), the right-hand side (F), [10] the byte offset of level 0 in B, [11..17] the float offsets of

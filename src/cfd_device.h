@@ -28,14 +28,14 @@ Architect: Hans Bihs
 
 struct cfd_host_par;
 
-//  REEF3D::CFD on a device (N 68): the backend that holds arrays and runs the
+//  REEF3D::CFD on a device (N 60): the backend that holds arrays and runs the
 //  kernels of cfd_device_kernels.h on them.
 //
-//    N 68 2  reference - the kernels in loops on the CPU, single precision;
+//    N 60 2  reference - the kernels in loops on the CPU, single precision;
 //            for testing the device path on any machine
-//    N 68 3  reference in double - the numbers of the CPU code; tells a
+//    N 60 3  reference in double - the numbers of the CPU code; tells a
 //            difference of the scheme from one of the precision
-//    N 68 1  Metal, the GPU of an Apple Silicon Mac: not built yet.  It comes
+//    N 60 1  Metal, the GPU of an Apple Silicon Mac: not built yet.  It comes
 //            with the step that stays on the device; a kernel launched from
 //            the CPU step with its fields converted in and out would cost
 //            more than it saves.
@@ -49,7 +49,7 @@ class cfd_device
 public:
     virtual ~cfd_device(){}
 
-    //  N 68 2 and 3; nullptr with a message for a kind that is not available
+    //  N 60 2 and 3; nullptr with a message for a kind that is not available
     static cfd_device* create(int kind,std::string &err);
 
     //  "reference (CPU, single precision)"

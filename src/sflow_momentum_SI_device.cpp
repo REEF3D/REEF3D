@@ -29,7 +29,7 @@ Architect: Hans Bihs
 #include<vector>
 #include<cmath>
 
-// SFLOW on a device (A 270), semi-implicit step: the open boundaries of a step.
+// SFLOW on a device (N 60), semi-implicit step: the open boundaries of a step.
 //
 // On the CPU, si_begin sets the ghost cells of the open edges (inflow: ioflow, iowave) and bc_setup turns them into
 // the boundary faces of the step: a discharge, a level, or a radiating condition q_in = A - B eta^{n+1}. Both read

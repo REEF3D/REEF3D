@@ -1,0 +1,29 @@
+{
+ "base": "sflow_2d_si11_flood_island",
+ "ctrl_set": {
+  "P 112": "1",
+  "P 113": "2.0",
+  "P 114": "0.01",
+  "P 115": [
+   "36.0 40.0",
+   "92.0 98.0",
+   "98.0 98.0",
+   "104.0 80.0",
+   "118.0 120.0"
+  ]
+ },
+ "description": "sflow_2d_si11_flood_island with the maxima of the run from t = 2 s (P 112 1, P 113 2, P 114 0.01): the flood front onto the beach and around the island; the CPU run of sflow_2d_si11_flood_island_max_n60_3.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "wetdry",
+  "flood",
+  "maxima"
+ ],
+ "covers": [
+  "sflow_print_max at a flood front: first_flood_time, flood_duration, the inundation classes, P 113 after the start of the run"
+ ],
+ "architect": "Hans Bihs"
+}

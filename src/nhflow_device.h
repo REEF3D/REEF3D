@@ -40,7 +40,7 @@ class nhflow_momentum_SI;
 class slice;
 struct nhf_host_par;
 
-//  NHFLOW on a device (A 500): the explicit hydrostatic step (A 510 2/3,
+//  NHFLOW on a device (N 60): the explicit hydrostatic step (A 510 2/3,
 //  A 520 0) on one rank, in single precision on the GPU.
 //
 //  The device holds the state - level, momenta, velocities, omega - in its
@@ -50,11 +50,11 @@ struct nhf_host_par;
 //  time step and the level (wave gauges): the fields of fdm_nhf are filled
 //  by pull() when an output is due (nhflow_device_runner.cpp).
 //
-//    A 500 1  Metal - the GPU of an Apple Silicon Mac (nhflow_device_metal.cpp,
+//    N 60 1  Metal - the GPU of an Apple Silicon Mac (nhflow_device_metal.cpp,
 //             in every macOS build)
-//    A 500 2  reference - the same kernels in loops on the CPU, single
+//    N 60 2  reference - the same kernels in loops on the CPU, single
 //             precision; for testing the device path on any machine
-//    A 500 3  reference in double - the CPU step to round-off; tells a
+//    N 60 3  reference in double - the CPU step to round-off; tells a
 //             difference of the scheme from one of the precision
 //
 //  The relaxation zones (B 98 2, B 99 1/2; ioflow::nhflow_device_zones): the
@@ -170,7 +170,7 @@ enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
                NB_DZ0,                          // the cells whose vertical slope the CPU sets to 0 (reconstruct_3D_z)
                NB_IO,                           // the projection: IO of the cells (0 wall, 1 inflow, 2 outflow edge)
                NB_SXOK,                         // ... the nodes where sigxx is formed (SOLID above and below, F)
-               NB_RMG,                          // ... level 0 of the REEFMG device hierarchy of the solve (A 500 1/2)
+               NB_RMG,                          // ... level 0 of the REEFMG device hierarchy of the solve (N 60 1/2)
                NB_SRMG,                         // ... level 0 of the hierarchy of the eta system of the semi-implicit step
                NB_WET, NB_DEEP, NB_FS1, NB_FS2, NB_FS4,
                NB_FSN,                          // flagslice4 < 0 (nhflow_drywall::cliff)
@@ -265,18 +265,18 @@ struct nhf_arena
 class nhflow_device
 {
 public:
-    //  why A 500 cannot run this case; empty if it can.  After the initialisation of NHFLOW
+    //  why N 60 cannot run this case; empty if it can.  After the initialisation of NHFLOW
     //  mb: a grid of the multi-block grid (nhflow_device_mb)
     static std::string unsupported(lexer*,fdm_nhf*,ioflow*,bool mb=false);
 
-    //  the backend of A 500, the arrays, the static fields and the ghost cell lists; err if not available
+    //  the backend of N 60, the arrays, the static fields and the ghost cell lists; err if not available
     nhflow_device(lexer*,fdm_nhf*,ghostcell*,ioflow*,std::string &err,nhflow_turbulence *pturb=nullptr,nhf_arena *ar=nullptr);
     static nhflow_device_backend* make_backend(lexer*,std::string &err);
 
     //  the projection (A 520 2): the solver of the CPU and its ghost cells, for the solve on the host (set before
     //  every step)
     void set_solver(ghostcell *g, solver *s) {hpgc=g; hsolv=s;}
-    void set_dsolver(solver *s) {dsolv=s;}   // the implicit momentum diffusion on the host (A 500 3)
+    void set_dsolver(solver *s) {dsolv=s;}   // the implicit momentum diffusion on the host (N 60 3)
     ~nhflow_device();
 
     bool ok() const {return be!=nullptr;}
@@ -381,7 +381,7 @@ private:
     bool nh=false;                // the projection (A 520 2)
     bool dif=false;               // the implicit momentum diffusion (A 512 2, nhflow_idiff)
     bool dfuse=false;             // ... its rows straight into level 0 of the REEFMG hierarchy (else the solve on the host)
-    solver *dsolv=nullptr;        // ... the solver of the CPU (A 500 3, or no REEFMG device)
+    solver *dsolv=nullptr;        // ... the solver of the CPU (N 60 3, or no REEFMG device)
     long dsolves=0, diters=0;     // ... the device solves and their iterations
     int dsweeps=2;                // ... the preconditioner: zebra sweeps of vertical lines on the fine level (REEF3D_NHFLOW_DEVICE_DSWEEPS)
     int dbatch=1, pbatch=2;       // the iterations krylov_gpu queues at first, for the diffusion and the projection
@@ -412,7 +412,7 @@ private:
     void host_solve(lexer*);
     void device_solve(lexer*);
 
-    //  the solve on the device (A 500 1/2): a REEFMG device hierarchy (reefmg_device.h) whose level 0 lies in B at
+    //  the solve on the device (N 60 1/2): a REEFMG device hierarchy (reefmg_device.h) whose level 0 lies in B at
     //  rmgoff (page aligned), BiCGStab in single precision preconditioned by V-cycles, to the relative residual ptol
     reefmg_device *rmg=nullptr;
     int rmglev=0;
@@ -438,7 +438,7 @@ private:
     int srk=2;
     long sbw=0;                   // the boundary faces of the edges
     long sbc=0;                   // ... the cells with radiating faces (their part of bdiag)
-    // the eta system on the device (A 500 1/2): a REEFMG hierarchy with one layer (BiCGStab in single precision with V-cycles)
+    // the eta system on the device (N 60 1/2): a REEFMG hierarchy with one layer (BiCGStab in single precision with V-cycles)
     // for the correction of the guess; the Newton iteration of the wetting and drying on the host (si_eta2D)
     reefmg_device *srmg=nullptr;
     int srmglev=0;

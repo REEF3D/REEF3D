@@ -242,7 +242,7 @@ class reefckpt;
 
 class nhflow_amr : public reefamr, public amr_column_lookup, public nhflow_stage_runner, public nhflow_flux_hook, public nhflow_timestep_hook, public sediment_grids
 {
-    friend class nhflow_device_mb;     // the multi-block grid on a device (A 500): the grids, their fills
+    friend class nhflow_device_mb;     // the multi-block grid on a device (N 60): the grids, their fills
 public:
     // checkpoints (P 48, I 45; nhflow_amr_ckpt.cpp): the arrays of nhflow_ckpt_fields and of the
     // turbulence model per patch (reefamr_ckpt.cpp)

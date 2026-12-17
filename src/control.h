@@ -61,8 +61,6 @@ public:
     int A226,A229;          // SFLOW semi-implicit free surface (A226: from A 210 12 / 13, A229: from A 243; not read from ctrl.txt)
     double A227,A228,A231,A232,A235;
     int A236;               // SFLOW semi-implicit, RK predictors: stage state of fast flow (ini.cpp)
-    int A270;               // SFLOW on a device: 0 CPU, 1 Metal GPU, 2 reference device, 3 reference in double (ini.cpp)
-    int A500;               // NHFLOW on a device: 0 CPU, 1 Metal GPU, 2 reference device, 3 reference in double (ini.cpp)
     int A300;               // FNPF on a device: 0 CPU, 1 Metal GPU, 2 reference device, 3 reference in double (ini.cpp)
 
     // FNPF
@@ -160,7 +158,6 @@ public:
     double A746,A747,A749,A771,A772,A780,A786;
     int A790,A792,A794,A796,A797,A738,A798,A799,A781,A767,A769,A776,A778,A715_k,A718,A719,A722,A783;
     int A758_m;
-    int A759;
     int A758_n;
     int A762;
     double A715_th1,A715_th2;
@@ -485,7 +482,7 @@ public:
     double N56;
 
     // Numerical Options
-    int N10,N11,N12,N13,N14,N15,N16,N17,N18,N19,N40,N45,N46,N48,N59,N63,N64,N65,N67,N68;
+    int N10,N11,N12,N13,N14,N15,N16,N17,N18,N19,N40,N45,N46,N48,N59,N60,N63,N64,N65,N67;
     int N20,N21,N22,N23,N25,N26,N27,N28;
     double N41,N43,N44,N47,N49,N50,N52,N53,N54,N55,N57,N58,N61,N66;
 

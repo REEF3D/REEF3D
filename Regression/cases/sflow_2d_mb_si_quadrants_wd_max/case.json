@@ -1,0 +1,31 @@
+{
+ "base": "sflow_2d_mb_si_quadrants_wd",
+ "ctrl_set": {
+  "P 112": "1",
+  "P 113": "1.0",
+  "P 114": "0.01",
+  "P 115": [
+   "16.0 15.0",
+   "19.5 18.5",
+   "22.0 14.0",
+   "15.0 20.0",
+   "20.0 21.0",
+   "9.0 9.0",
+   "-5.0 -5.0"
+  ]
+ },
+ "description": "sflow_2d_mb_si_quadrants_wd with the maxima of the run from t = 1 s (P 112 1, P 113 1, P 114 0.01) on all four blocks: block 0 in sflow_print_max (its ring left out), the blocks 1-3 in sflow_amr (REEF3D-SFLOW-MAX-B-*.vts, the index REEF3D-SFLOW-MAX.vtm); the points of P 115 at the gauges (on the blocks around the vertex), one in block 0 and one outside the domain. The CPU run of sflow_2d_mb_si_quadrants_wd_max_n60_3.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "multiblock",
+  "semi_implicit",
+  "wetdry",
+  "maxima"
+ ],
+ "covers": [
+  "sflow_amr_max: the maxima of the run on the blocks of a multi-block grid, the points P 115 in a block, the highest level over all grids"
+ ],
+ "architect": "Hans Bihs"
+}

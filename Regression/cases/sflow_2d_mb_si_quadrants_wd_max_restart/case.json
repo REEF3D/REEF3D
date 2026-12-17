@@ -1,0 +1,31 @@
+{
+ "base": "sflow_2d_mb_si_quadrants_wd_max_ckpt",
+ "same_as": "sflow_2d_mb_si_quadrants_wd_max_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_mb_si_quadrants_wd_max_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_AMR",
+    "REEF3D_SFLOW_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "60"
+ },
+ "description": "the restart of sflow_2d_mb_si_quadrants_wd_max_ckpt from step 60 (I 45 60): the maxima of the blocks continue from the checkpoint; the points of P 115 at the end as in the uninterrupted run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "multiblock",
+  "semi_implicit",
+  "wetdry",
+  "maxima",
+  "checkpoint"
+ ],
+ "covers": [
+  "sflow_amr_max: the maxima of the blocks of a continued run (I 45)"
+ ],
+ "architect": "Hans Bihs"
+}

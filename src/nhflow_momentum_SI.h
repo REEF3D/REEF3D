@@ -220,7 +220,7 @@ public:
 
     friend class nhflow_amr;
     friend class nhflow_tracer_SI;
-    friend class nhflow_device;          // the device step (A 500, nhflow_device_si.cpp): the eta solve, the check mode
+    friend class nhflow_device;          // the device step (N 60, nhflow_device_si.cpp): the eta solve, the check mode
     friend class nhflow_device_mb;       // the multi-block grid on a device: the eta system of all grids on the host
 
     // tracers (A 600): salinity, temperature (nhflow_tracer_SI), after the momentum step
@@ -236,7 +236,7 @@ public:
     static int elm_mode(lexer *p) { return p->A549; }      // A 549 m C: the mode and the Courant number
     // REEF3D_NHFLOW_SI_BLOCKFORM=1: one grid runs the step of the blocks (tp2: the estimate pass with the time levels of
     // the step before, the non-orthogonal part of the face gradients explicit with A 539 1, no fourth-order operators),
-    // the step of the device (A 500; the multi-block grids run it anyway)
+    // the step of the device (N 60; the multi-block grids run it anyway)
     static bool blockform() { static const bool b = getenv("REEF3D_NHFLOW_SI_BLOCKFORM")!=nullptr && atoi(getenv("REEF3D_NHFLOW_SI_BLOCKFORM"))>0; return b; }
     static double elm_c(lexer *p) { return p->A549_c; }
     bool trc_mask = false;

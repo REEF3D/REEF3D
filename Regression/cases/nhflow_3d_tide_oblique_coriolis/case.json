@@ -4,7 +4,7 @@
   "W 205 8.0 54.0 0.0",
   "W 211 2"
  ],
- "description": "nhflow_3d_tide_oblique with the Coriolis force of every column from its latitude (W 211 2, frame W 205 at 8 E, 54 N): the CPU run of the device cases `_a500_*`.",
+ "description": "nhflow_3d_tide_oblique with the Coriolis force of every column from its latitude (W 211 2, frame W 205 at 8 E, 54 N): the CPU run of the device cases `_n60_*`.",
  "tags": [
   "3d",
   "nhflow",

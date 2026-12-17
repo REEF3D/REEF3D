@@ -19,7 +19,7 @@
   "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
  },
  "steps": 100,
- "description": "nhflow_3d_curv_tide_rot30 hydrostatic with the semi-implicit step in the form of the blocks (REEF3D_NHFLOW_SI_BLOCKFORM=1), A 510 12, on the grid turned by 30 degrees: a clamped discharge edge on x- (B 520 6, B 525 2000 m3/s with a 600 s ramp), a clamped level edge on x+ (B 520 5) with the tide of the background, Flather edges on y- and y+: the CPU run of the device cases `_a500_*`.",
+ "description": "nhflow_3d_curv_tide_rot30 hydrostatic with the semi-implicit step in the form of the blocks (REEF3D_NHFLOW_SI_BLOCKFORM=1), A 510 12, on the grid turned by 30 degrees: a clamped discharge edge on x- (B 520 6, B 525 2000 m3/s with a 600 s ramp), a clamped level edge on x+ (B 520 5) with the tide of the background, Flather edges on y- and y+: the CPU run of the device cases `_n60_*`.",
  "tags": [
   "3d",
   "nhflow",

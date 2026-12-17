@@ -39,7 +39,7 @@ Architect: Hans Bihs
 #include<cstdlib>
 #include<sstream>
 
-//  NHFLOW on a device (A 500): the hydrostatic semi-implicit step (A 510 12/13, A 520 0) of nhflow_momentum_SI in the
+//  NHFLOW on a device (N 60): the hydrostatic semi-implicit step (A 510 12/13, A 520 0) of nhflow_momentum_SI in the
 //  form of the blocks (tp2: step_single without the second-order time levels of one grid, which the multi-block grids run;
 //  on one grid with REEF3D_NHFLOW_SI_BLOCKFORM=1), with the kernels of nhflow_device_kernels_si.h.  The 2D eta system
 //  (ax, ay, rhsW, bdiag; the wetting and drying iteration) is solved by the host with si_eta2D::solve_wetdry of the CPU

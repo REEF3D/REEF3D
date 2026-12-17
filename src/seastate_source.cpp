@@ -585,7 +585,7 @@ void seastate_source::compute(const float *N, double depth, const float *k, cons
             }
         }
 
-        // A 759: the quadruplets of the cell from the device (their transfers and diagonal derivative), else here
+        // N 60: the quadruplets of the cell from the device (their transfers and diagonal derivative), else here
         if(prm.dia && xdia)
         {
             if(xS!=nullptr)
