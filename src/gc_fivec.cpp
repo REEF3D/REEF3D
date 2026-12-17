@@ -85,6 +85,12 @@ static const std::vector<int>& fivec_get(ghostcell *g, lexer *p, bool three, std
     return three ? T3 : T2;
 }
 
+// A wall: the ghost column takes the potential of the column at every node, and at the node below the bed as
+// well (the ghost node of bedbc_sig, k = -1). The sigma cross-derivative of the bed row of the Laplace equation
+// (fnpf_laplace_cds2) reads that node of the ghost column where the bed slopes towards the wall; it was never set
+// there (zero), which put the potential itself, not a difference of it, into that row.
+#define FIVEC_BEDNODE(Q) if(k==0) f[(Q)-1] = f[FIJK-1];
+
 #define FIVEC_LOOP3D std::vector<int> fivec_T3, fivec_T2; \
     const std::vector<int> &fivec_L = fivec_get(this,p,true,fivec_T3,fivec_T2); \
     for(size_t qq=0; qq<fivec_L.size(); qq+=3) \
@@ -105,6 +111,7 @@ void ghostcell::fivec(lexer *p, double *f, sliceint &bc)
         f[FIm1JK] = f[FIJK];
         f[FIm2JK] = f[FIJK];
         f[FIm3JK] = f[FIJK];
+        FIVEC_BEDNODE(FIm1JK)
         }
         
         if(p->B98>=3&&bc(i-1,j)==1)
@@ -121,6 +128,7 @@ void ghostcell::fivec(lexer *p, double *f, sliceint &bc)
         f[FIp1JK] = f[FIJK];
         f[FIp2JK] = f[FIJK];
         f[FIp3JK] = f[FIJK];
+        FIVEC_BEDNODE(FIp1JK)
         }
         
         if(p->B99>=3||bc(i+1,j)==2)
@@ -137,6 +145,7 @@ void ghostcell::fivec(lexer *p, double *f, sliceint &bc)
         f[FIJm1K] = f[FIJK];
         f[FIJm2K] = f[FIJK];
         f[FIJm3K] = f[FIJK];
+        FIVEC_BEDNODE(FIJm1K)
         }
         
         if(p->flag7[FIJp1K]<0)
@@ -144,6 +153,7 @@ void ghostcell::fivec(lexer *p, double *f, sliceint &bc)
         f[FIJp1K] = f[FIJK];
         f[FIJp2K] = f[FIJK];
         f[FIJp3K] = f[FIJK];
+        FIVEC_BEDNODE(FIJp1K)
         }
     }
 }
@@ -158,6 +168,7 @@ void ghostcell::fivec2D(lexer *p, double *f, sliceint &bc)
         f[FIm1JK] = f[FIJK];
         f[FIm2JK] = f[FIJK];
         f[FIm3JK] = f[FIJK];
+        FIVEC_BEDNODE(FIm1JK)
         }
         
         if(p->B98>=3&&bc(i-1,j)==1)
@@ -174,6 +185,7 @@ void ghostcell::fivec2D(lexer *p, double *f, sliceint &bc)
         f[FIp1JK] = f[FIJK];
         f[FIp2JK] = f[FIJK];
         f[FIp3JK] = f[FIJK];
+        FIVEC_BEDNODE(FIp1JK)
         }
         
         if(p->B99>=3||bc(i+1,j)==2)
