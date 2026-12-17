@@ -114,6 +114,10 @@ private:
     bool device_mb_timestep(lexer*, ghostcell*);
     void device_mb_pull(lexer*, fdm2D*, ghostcell*);
     void device_mb_end(lexer*);
+    bool device_mb_fill_arrays(const std::vector<int>&, const std::vector<int>&);
+    void device_mb_si_step(lexer*);
+    void device_mb_si_solve();
+    bool device_mb_si_timestep(lexer*, ghostcell*);
     sflow_device *pdev = nullptr;
     int device_pulled = -1;     // the step the fields of fdm2D are from
     std::vector<double> device_ckpt;   // the state of the device from the checkpoint of a restart (I 45), for device_ini

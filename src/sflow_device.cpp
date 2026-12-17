@@ -249,8 +249,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "mesh refinement (G 1)";
     //  multi-block grids (G 50 1): the explicit hydrostatic step on one rank, every block on its own device
     //  (sflow_f_device_mb.cpp)
-    if(p->geo_mb>0 && (sim || p->A210!=3 || p->A220!=0 || p->A212!=0 || p->mpi_size>1))
-    return "multi-block grids (G 50 1) other than with the explicit hydrostatic step (A 210 3, A 220 0, A 212 0) on one rank";
+    if(p->geo_mb>0 && ((p->A210!=3 && p->A226!=1) || p->A220!=0 || p->A212!=0 || p->mpi_size>1))
+    return "multi-block grids (G 50 1) other than with the hydrostatic explicit step (A 210 3) or semi-implicit step (A 210 11/12/13), A 212 0, on one rank";
     //  curvilinear grids (G 50, sflow_curv): the explicit step (A 210 2/3) and the semi-implicit step (A 210 11/12/13),
     //  both with the non-hydrostatic pressure (A 220 2/3)
     if(p->geo_curv==1)
@@ -734,6 +734,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
             if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
             if(a==SIA_GX) n=4L*std::max(ngx,1)*w;
             if(a==SIA_GN) n=2L*std::max(ngl+ndg+ngx,1)*w;
+            if(a==SIA_MBM) n=N;
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             o+=(n+255)/256*256;
@@ -792,6 +793,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
             if(a==SIA_GT) n=3L*std::max(ngt,1)*w;
             if(a==SIA_GX) n=0;
             if(a==SIA_GN) n=2L*std::max(ngl+ndg+ngx,1)*w;
+            if(a==SIA_MBM) n=N;
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
@@ -939,6 +941,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
 
     P.ngl=ngl;
     P.ndg=si ? 0 : ndg;
+    P.gno=ngl+ndg;
     for(long k=0;k<(long)gl.size();++k) set(SIA_GL,k,gl[k]);
     for(long k=0;k<(long)ol.size();++k) set(SIA_OL,k,ol[k]);
     if(si)

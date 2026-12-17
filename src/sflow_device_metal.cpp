@@ -559,10 +559,10 @@ kernel void k_sil_sum2a(constant sfl_par &P [[buffer(0)]],
 
 kernel void k_sis_solid_ghost_p(constant sfl_par &P [[buffer(0)]],
                   const device float *gt [[buffer(1)]], device float *U [[buffer(2)]],
-                  device float *V [[buffer(3)]],
+                  device float *V [[buffer(3)]], const device float *gn [[buffer(4)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_solid_ghost_p(P,int(g.x),int(g.y),gt,U,V);
+    sis_solid_ghost_p(P,int(g.x),int(g.y),gt,U,V,gn);
 }
 
 kernel void k_nhs_rows_f(constant sfl_par &P [[buffer(0)]],
@@ -676,6 +676,13 @@ kernel void k_sil_sums(constant sfl_par &P [[buffer(0)]],
                   uint2 g [[thread_position_in_grid]])
 {
     sil_sums(P,int(g.x),int(g.y),part,row,sc);
+}
+
+kernel void k_sil_mask(constant sfl_par &P [[buffer(0)]],
+                  device float *v [[buffer(1)]], const device uchar *m [[buffer(2)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_mask(P,int(g.x),int(g.y),v,m);
 }
 
 kernel void k_sis_wd_back(constant sfl_par &P [[buffer(0)]],
@@ -1508,10 +1515,10 @@ kernel void k_sis_cliff(constant sfl_par &P [[buffer(0)]],
 
 kernel void k_sis_solid_ghost(constant sfl_par &P [[buffer(0)]],
                   const device float *gl [[buffer(1)]], device float *U [[buffer(2)]],
-                  device float *V [[buffer(3)]],
+                  device float *V [[buffer(3)]], const device float *gn [[buffer(4)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_solid_ghost(P,int(g.x),int(g.y),gl,U,V);
+    sis_solid_ghost(P,int(g.x),int(g.y),gl,U,V,gn);
 }
 
 kernel void k_sis_relax(constant sfl_par &P [[buffer(0)]],

@@ -471,11 +471,18 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     pdev->si_step(p,[&](){device_ship(p,b,pgc);});
 
     else
+    if(pdmb!=nullptr)
+    device_mb_si_step(p);
+
+    else
     pdev->si_step(p);
 
     p->simtime+=p->dt;
 
     good = pdev->si_timestep(p,pgc);
+
+    if(pdmb!=nullptr)
+    good = device_mb_si_timestep(p,pgc) && good;
 
     if(pdev->si_wd_singular() && p->mpirank==0)
     cout<<"SI eta on the device: singular wetting and drying system (dry cells connected only among themselves), solved again with regular dry rows"<<endl;

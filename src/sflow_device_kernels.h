@@ -177,6 +177,7 @@ struct sfl_par
                          // the host; the backend sets it), the levels of the coarse part of a V cycle in one launch
     int nnu, nnc;        // ... the sweeps of the multigrid of the coupled solve before and after a coarser level, and
                          // on its coarsest level
+    int gno, gnpad;      // curvilinear grid: the first normal of the single copies of the solid ghost cells in gn (SIA_GN)
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)

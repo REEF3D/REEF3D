@@ -55,6 +55,10 @@ struct sflow_f::device_mb
     std::vector<char> isring;
     std::vector<double> ru, rv;
     std::vector<int> rw;
+    // the semi-implicit step: the rows of the eta system of every grid (its own cells: not around it, not the ring)
+    std::vector<long> rows0;
+    std::vector<std::vector<long>> rows;
+    int iter = 0, passes = 0;
 };
 
 namespace
@@ -210,6 +214,36 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         M.rq.push_back(q);
     }
 
+    // the semi-implicit step: the rows of the eta system over all blocks
+    if(pdev->semi_implicit())
+    {
+        auto rows_of = [&](int k, lexer *q, sflow_device *d, std::vector<long> &rl)
+        {
+            std::vector<char> r(size_t(q->imax*q->jmax),0);
+            for(int ii=0; ii<q->knox; ++ii)
+            for(int jj=0; jj<q->knoy; ++jj)
+            if(q->flagslice4[dq_of(q,ii,jj)]>0)
+            r[dq_of(q,ii,jj)] = 1;
+            for(auto &c : M.cp)
+            if(c.d==k)
+            for(long qq : c.dq)
+            r[qq] = 0;
+            for(auto &o : M.outside)
+            if(o.d==k)
+            for(long qq : o.dq)
+            r[qq] = 0;
+            d->mb_mask(r);
+            rl.clear();
+            for(long qq=0; qq<long(r.size()); ++qq)
+            if(r[qq])
+            rl.push_back(qq);
+        };
+        rows_of(-1,p,pdev,M.rows0);
+        M.rows.resize(M.dev.size());
+        for(size_t k=0; k<M.dev.size(); ++k)
+        rows_of(int(k),M.blk[k].pp,M.dev[k],M.rows[k]);
+    }
+
     if(p->mpirank==0)
     {
         long nc=0;
@@ -305,6 +339,7 @@ void sflow_f::device_mb_pull(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     device_mb &M = *pdmb;
 
+    if(M.ru.size()==M.rq.size())
     {
         std::vector<double> U(M.isring.size(),0.0), V(M.isring.size(),0.0);
         std::vector<int> W(M.isring.size(),0);
@@ -356,4 +391,215 @@ void sflow_f::device_mb_end(lexer *p)
 
     if(p->mpirank==0)
     cout<<"SFLOW device: the blocks 1.. "<<nl<<" launches, "<<nw<<" waits"<<endl;
+}
+
+// the arrays a (numbers) and ab (bytes) of the cells around the grids and the ring from the cells they stand for, with all
+// devices waited for; false if one failed
+bool sflow_f::device_mb_fill_arrays(const std::vector<int> &a, const std::vector<int> &ab)
+{
+    device_mb &M = *pdmb;
+    bool good = pdev->wait();
+
+    for(auto d : M.dev)
+    good = d->wait() && good;
+
+    auto dv = [&](int k) { return k<0 ? pdev : M.dev[k]; };
+
+    for(auto &c : M.cp)
+    dv(c.d)->mb_copy_arrays(*dv(c.s),a,ab,c.dq,c.sq);
+
+    return good;
+}
+
+// The semi-implicit step on all grids (sflow_amr::si_step): the parts of the step on every grid, between them the cells
+// around the grids take the values of the cells they stand for (the state of t^n, the stage velocities and momenta of the
+// predictor, the predictor), one eta system over all grids (device_mb_si_solve), the faces and the cells of t^n+1; the
+// blocks end their step (the sweep), the cells around the grids are filled with it, the native grid ends its step
+void sflow_f::device_mb_si_step(lexer *p)
+{
+    device_mb &M = *pdmb;
+    pamr->device_follow(p);
+
+    static const std::vector<int> st = {SFA_ETA0,SFA_ETA1,SFA_ETA2,SFA_EL0,SFA_EL1,SFA_EL2,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SIA_WLO};
+    static const std::vector<int> wb = {SFA_WET0,SFA_WET1};
+    static const std::vector<int> none;
+
+    device_mb_fill_arrays(st,wb);
+
+    pdev->si_begin(p);
+    for(size_t k=0; k<M.dev.size(); ++k)
+    M.dev[k]->si_begin(M.blk[k].pp);
+
+    const int srk = pdev->si_stages();
+    const int us[3] = {SFA_UH0,SIA_UHA,SIA_UHB}, vs[3] = {SFA_VH0,SIA_VHA,SIA_VHB};
+
+    // the stage velocities and momenta around the grids after the grids set their ghost cells (the walls), before the
+    // fluxes (sflow_amr::si_step: si_stage_vel, the fill, si_stage_rhs)
+    for(int s=0; s<srk; ++s)
+    {
+        if(srk>1)
+        {
+            pdev->si_stage_a(s);
+            pdev->si_stage_g(s);
+            for(auto d : M.dev)
+            {
+            d->si_stage_a(s);
+            d->si_stage_g(s);
+            }
+        }
+
+        device_mb_fill_arrays({SFA_U,SFA_V,us[s],vs[s]},none);
+
+        if(srk>1)
+        {
+            pdev->si_stage_f(s);
+            for(auto d : M.dev)
+            d->si_stage_f(s);
+        }
+        else
+        {
+            pdev->si_stage_b(s);
+            for(auto d : M.dev)
+            d->si_stage_b(s);
+        }
+    }
+
+    device_mb_fill_arrays({SFA_UH1,SFA_VH1},none);
+
+    pdev->si_assemble();
+    for(auto d : M.dev)
+    d->si_assemble();
+
+    device_mb_si_solve();
+
+    pdev->si_end();
+    for(auto d : M.dev)
+    d->si_end();
+
+    for(auto d : M.dev)
+    d->si_sweep();
+
+    // the face velocities of the ring as the CPU step leaves them (sflow_momentum_SI::cell_update before the fill)
+    pdev->wait();
+    pdev->mb_cells(M.rq,M.ru,M.rv,M.rw);
+
+    device_mb_fill_arrays(st,wb);
+
+    pdev->si_sweep();
+}
+
+// one eta system over all grids (reefamr::rsi_solve): CG on the increment of the level of the rows of all grids, the
+// scalars summed over the devices, the directions of the cells around a grid from the grids that hold them before every
+// matrix-vector product, the V-cycle of every grid with the cells around it out of the vectors (additive Schwarz); the
+// wetting and drying iteration (A 229) over all grids, until the pattern of no row changes
+void sflow_f::device_mb_si_solve()
+{
+    device_mb &M = *pdmb;
+    std::vector<sflow_device*> D(1,pdev);
+    for(auto d : M.dev)
+    D.push_back(d);
+
+    auto wait_all = [&]() { bool g=true; for(auto d : D) g = d->wait() && g; return g; };
+    auto sum = [&](int k) { double s=0.0; for(auto d : D) s += d->mb_sc(k); return s; };
+    auto set = [&](int k, double v) { for(auto d : D) d->mb_sc_set(k,v); };
+
+    const int wdmax = pdev->si_wdmax();
+    const double tol = pdev->si_tol();
+    const int maxit = 200;
+    double r00 = -1.0;
+    M.iter = 0;
+    M.passes = 0;
+
+    for(int pass=0; pass<wdmax; ++pass)
+    {
+        int cur = 2;
+
+        for(auto d : D)
+        {
+        d->mb_si_rows(pass>0 ? 1 : 0);
+        d->mb_prec_dot(cur);
+        }
+
+        wait_all();
+        double rz = sum(cur), rr = sum(1);
+
+        if(r00<0.0)
+        r00 = rr;
+
+        set(cur,rz);
+        for(auto d : D)
+        d->mb_pupd(1,cur);
+
+        int it = 0;
+        while(it<maxit && r00>0.0 && rr>tol*tol*r00 && std::isfinite(rr))
+        {
+            device_mb_fill_arrays({SIA_PP},{});
+
+            for(auto d : D)
+            d->mb_ap_dot();
+
+            wait_all();
+            set(0,sum(0));
+
+            for(auto d : D)
+            {
+            d->mb_xr(cur);
+            d->mb_prec_dot(5-cur);
+            }
+
+            wait_all();
+            set(5-cur,sum(5-cur));
+            rr = sum(1);
+
+            for(auto d : D)
+            d->mb_pupd(0,cur);
+
+            cur = 5-cur;
+            ++it;
+        }
+
+        M.iter += it;
+        ++M.passes;
+
+        // the increments of the cells around the grids and the ring from the cells they stand for
+        device_mb_fill_arrays({SIA_D},{});
+
+        if(wdmax==1)
+        break;
+
+        long change = 0;
+        pdev->mb_wd_pass();
+        change += pdev->mb_changed(M.rows0);
+        for(size_t k=0; k<M.dev.size(); ++k)
+        {
+        M.dev[k]->mb_wd_pass();
+        change += M.dev[k]->mb_changed(M.rows[k]);
+        }
+
+        if(change==0)
+        break;
+    }
+
+    pdev->mb_set_counts(M.iter,M.passes);
+}
+
+// the time step of the semi-implicit step over all grids (sflow_amr::si_timestep)
+bool sflow_f::device_mb_si_timestep(lexer *p, ghostcell *pgc)
+{
+    device_mb &M = *pdmb;
+    bool good = true;
+    reefamr_comms_off guard(pgc);
+
+    for(size_t k=0; k<M.dev.size(); ++k)
+    {
+        lexer *pp = M.blk[k].pp;
+        const double dt = pp->dt, dto = pp->dt_old;
+        good = M.dev[k]->si_timestep(pp,pgc) && good;
+        if(p->N48>=1)
+        p->dt = std::min(p->dt,pp->dt);
+        pp->dt = dt;
+        pp->dt_old = dto;
+    }
+
+    return good;
 }

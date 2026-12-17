@@ -109,6 +109,8 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_GX,                          // ... the explicit step: ghost cell, source, cell at the solid, sign; 4 numbers each
                    SIA_GN,                          // ... curvilinear grid: the normal of the wall face, 2 numbers per entry of
                                                     //     SIA_GL, then per entry of SIA_GX
+                   SIA_MBM,                         // multi-block grid: 1 a row of the eta system over all blocks, 0 a cell
+                                                    //     around the grid or the ring (bytes)
                    SIA_OL,                          // the explicit step: the cells of the outflow sides with the level of F 50 2/3
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
@@ -159,7 +161,7 @@ struct sfl_host_par
     double gr=0.0;
     int io=0;
     int curv=0;
-    int tg=1, nlv=0, nnu=0, nnc=0;
+    int tg=1, nlv=0, nnu=0, nnc=0, gno=0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -182,7 +184,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.ngen=H.ngen; Q.gsw=H.gsw; Q.gr=REAL(H.gr); Q.gpad=REAL(0.0);
     Q.io=H.io; Q.iopad=0;
     Q.curv=H.curv; Q.cvpad=0;
-    Q.tg=H.tg; Q.nlv=H.nlv; Q.nnu=H.nnu; Q.nnc=H.nnc;
+    Q.tg=H.tg; Q.nlv=H.nlv; Q.nnu=H.nnu; Q.nnc=H.nnc; Q.gno=H.gno; Q.gnpad=0;
 }
 
 class sflow_device_backend
@@ -316,6 +318,41 @@ public:
     //  ... with mid() on the host while the device runs the first stage of the predictor (A 210 12/13; A 210 11: before
     //  the step); mid may write arrays the first stage does not read (the ship pressure, SIA_SPS)
     void si_step(lexer*,const std::function<void()> &mid);
+    //  ... in its parts (multi-block grids, sflow_f_device_mb.cpp): si_begin; per stage s of the predictor si_stage_a(s),
+    //  si_stage_b(s) (one step, A 210 11: si_stage_b(0) alone); si_assemble; the solve (si_solve on one grid); si_finish
+    void si_begin(lexer*);
+    void si_stage_a(int s);
+    void si_stage_b(int s);
+    void si_stage_g(int s);                 // ... SSP-RK: si_stage_b is si_stage_g (ghost cells), si_stage_f (fluxes)
+    void si_stage_f(int s);
+    void si_assemble();
+    void si_solve();
+    void si_finish();
+    int si_stages() const {return srk;}
+    //  ... si_finish in its two parts: the faces, the level and the cells of t^n+1, then the sweep at the end of the step
+    void si_end();
+    void si_sweep();
+
+    //  The eta system over all blocks of a multi-block grid (sflow_f_device_mb.cpp): CG with the scalars summed over the
+    //  devices by the host, the matrix-vector product with the directions of the cells around a grid from the grids that
+    //  hold them, the V-cycle of every grid as additive Schwarz (the cells around the grid out of the vectors).
+    //  mb_mask: 1 the rows of this grid (its own cells), 0 the others
+    void mb_mask(const std::vector<char> &row);
+    void mb_si_rows(int pass);              // si_rows (pass 1: from the last increment), the residual of the rows
+    void mb_prec_dot(int slot);             // z = M r, the partial sums r.z (sc slot) and r.r (sc 1)
+    void mb_pupd(int col,int slot);         // p = z + beta p (col 1: p = z)
+    void mb_ap_dot();                       // Ap of the rows, the partial sum p.Ap (sc 0)
+    void mb_xr(int slot);                   // x += alpha p, r -= alpha Ap
+    double mb_sc(int k) const {return get(SIA_SC,k);}
+    void mb_sc_set(int k,double v) {set(SIA_SC,k,v);}
+    void mb_wd_pass();                      // the new wet pattern after a solve (WDUPD, the dry rows without an exit, islands)
+    long mb_changed(const std::vector<long> &rows) const;   // rows whose pattern changed in the last pass
+    double si_tol() const {return stol;}
+    int si_wdmax() const {return wdmax;}
+    void mb_set_counts(int it,int wd) {siter=it; swd=wd;}   // the iterations and passes of the solve over all blocks
+    //  the cells dq take the arrays a (numbers) and ab (bytes) of the cells sq of src
+    void mb_copy_arrays(const sflow_device &src,const std::vector<int> &a,const std::vector<int> &ab,
+                        const std::vector<long> &dq,const std::vector<long> &sq);
     bool si_timestep(lexer*,ghostcell*);
     int si_iterations() const {return siter;}
     int si_wd_iterations() const {return swd;}     // solves of the wetting and drying iteration of the last step
