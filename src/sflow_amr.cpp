@@ -57,6 +57,7 @@ Author: Hans Bihs
 #include"ioflow_void.h"
 #include"patchBC_void.h"
 #include"ioflow_amr_block.h"
+#include"geo_mesh.h"
 #include<cmath>
 #include<mpi.h>
 #include<iomanip>
@@ -533,6 +534,11 @@ void sflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
         pp->open_xp = (zout>=0) ? 1 : 0;
         pp->open_ym = (zjm>=0) ? 1 : 0;
         pp->open_yp = (zjp>=0) ? 1 : 0;
+        // the block of DIVEMesh (G 55: of the piece) and the blocks with their turns: the semi-implicit step finds the
+        // edge zones of its block with them (sflow_momentum_SI::bc_method, B 522), as nhflow_amr
+        if(c->lev==0)
+        pp->amr_block = p0->gridgeo->blk[c->blk].orig;
+        pp->gridgeo = p0->gridgeo;
     }
     const bool eopen = zin>=0 || zout>=0 || zjm>=0 || zjp>=0;
     if(c->blk>0 && c->lev==0 && (bopen[0][c->blk]>=0 || bopen[1][c->blk]>=0 || eopen || rin>=0 || rout>=0 || rjm>=0 || rjp>=0))
