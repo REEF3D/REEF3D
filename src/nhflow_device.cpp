@@ -249,6 +249,85 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow)
 
 // ---------------------------------------------------------------------------------------------------------------------
 
+// the levels of a REEFMG device hierarchy of the whole grid (reefmg_core::device_setup for one rank) with nzl layers: the
+// projection (knoz layers), the eta system of the semi-implicit step (one layer)
+static void nhf_rmg_levels(lexer *p, int nzl, std::vector<rmg_level_desc> &rdesc, std::vector<std::vector<double> > &rhx,
+                           std::vector<std::vector<double> > &rhy)
+{
+        const int gx0 = p->knox, gy0 = p->knoy;
+        std::vector<double> gx(gx0+2,1.0), gy(gy0+2,1.0);
+
+        for(int ii=0; ii<gx0+2; ++ii)
+        gx[ii] = p->DXN[p->marge-1+ii];
+        for(int jj=0; jj<gy0+2; ++jj)
+        gy[jj] = p->DYN[p->marge-1+jj];
+        gx[0] = gx[1]; gx[gx0+1] = gx[gx0];
+        gy[0] = gy[1]; gy[gy0+1] = gy[gy0];
+
+        double Hx=0.0, Hy=0.0;
+        for(int ii=0; ii<gx0; ++ii) Hx += gx[ii+1];
+        for(int jj=0; jj<gy0; ++jj) Hy += gy[jj+1];
+        Hx /= MAX(gx0,1);
+        Hy /= MAX(gy0,1);
+
+        rmg_level_desc d0 = {gx0,gy0,nzl,1,1,1};
+        rdesc.push_back(d0);
+        rhx.push_back(gx);
+        rhy.push_back(gy);
+
+        int ax=gx0, ay=gy0;
+
+        while(true)
+        {
+            const bool cx = ax>=8 || (ax>=2 && ay>=8);
+            const bool cy = ay>=8 || (ay>=2 && ax>=8);
+            int rx = cx ? 2 : 1, ry = cy ? 2 : 1;
+
+            if(cx && cy)
+            {
+            const double r = Hx/Hy;
+            if(r> 1.41421356) rx=1;
+            if(r< 0.70710678) ry=1;
+            }
+
+            if(rx==1 && ry==1)
+            break;
+
+            const int bx = (rx==2) ? (ax+1)/2 : ax;
+            const int by = (ry==2) ? (ay+1)/2 : ay;
+            if(rx==2) Hx *= 2.0;
+            if(ry==2) Hy *= 2.0;
+
+            const std::vector<double> &px = rhx.back(), &py = rhy.back();
+            std::vector<double> cxw(bx+2,1.0), cyw(by+2,1.0);
+
+            for(int I0=0; I0<bx; ++I0)
+            {
+                double w=0.0;
+                for(int q=0; q<rx; ++q) if(rx*I0+q<ax) w += px[rx*I0+q+1];
+                cxw[I0+1] = (w>0.0 ? w : 1.0);
+            }
+
+            for(int J0=0; J0<by; ++J0)
+            {
+                double w=0.0;
+                for(int q=0; q<ry; ++q) if(ry*J0+q<ay) w += py[ry*J0+q+1];
+                cyw[J0+1] = (w>0.0 ? w : 1.0);
+            }
+
+            cxw[0] = cxw[1]; cxw[bx+1] = cxw[bx];
+            cyw[0] = cyw[1]; cyw[by+1] = cyw[by];
+
+            rmg_level_desc dl = {bx,by,nzl,rx,ry,0};
+            rdesc.push_back(dl);
+            rhx.push_back(cxw);
+            rhy.push_back(cyw);
+            ax=bx;
+            ay=by;
+        }
+
+}
+
 nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, std::string &err, nhflow_turbulence *pturb)
 {
     pflow = pfl;
@@ -472,6 +551,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     const bool sion = p->A534==1;
     for(int a=NA_SU0; a<=NA_SVD; ++a)
     len[a] = sion ? N : 0;
+    len[NA_SU0] = len[NA_SV0] = len[NA_SW0] = 0;      // (the state read in place)
     for(int a=NA_SE0; a<=NA_SETB; ++a)
     len[a] = sion ? NS : 0;
     len[NA_SGE] = sion ? NHF_SG*NS : 0;
@@ -526,76 +606,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     if((nh || dif) && bits==32 && getenv("REEF3D_NHFLOW_DEVICE_HOSTSOLVE")==nullptr)
     {
         const int gx0 = p->knox, gy0 = p->knoy, nzl = p->knoz;
-        std::vector<double> gx(gx0+2,1.0), gy(gy0+2,1.0);
-
-        for(int ii=0; ii<gx0+2; ++ii)
-        gx[ii] = p->DXN[p->marge-1+ii];
-        for(int jj=0; jj<gy0+2; ++jj)
-        gy[jj] = p->DYN[p->marge-1+jj];
-        gx[0] = gx[1]; gx[gx0+1] = gx[gx0];
-        gy[0] = gy[1]; gy[gy0+1] = gy[gy0];
-
-        double Hx=0.0, Hy=0.0;
-        for(int ii=0; ii<gx0; ++ii) Hx += gx[ii+1];
-        for(int jj=0; jj<gy0; ++jj) Hy += gy[jj+1];
-        Hx /= MAX(gx0,1);
-        Hy /= MAX(gy0,1);
-
-        rmg_level_desc d0 = {gx0,gy0,nzl,1,1,1};
-        rdesc.push_back(d0);
-        rhx.push_back(gx);
-        rhy.push_back(gy);
-
-        int ax=gx0, ay=gy0;
-
-        while(true)
-        {
-            const bool cx = ax>=8 || (ax>=2 && ay>=8);
-            const bool cy = ay>=8 || (ay>=2 && ax>=8);
-            int rx = cx ? 2 : 1, ry = cy ? 2 : 1;
-
-            if(cx && cy)
-            {
-            const double r = Hx/Hy;
-            if(r> 1.41421356) rx=1;
-            if(r< 0.70710678) ry=1;
-            }
-
-            if(rx==1 && ry==1)
-            break;
-
-            const int bx = (rx==2) ? (ax+1)/2 : ax;
-            const int by = (ry==2) ? (ay+1)/2 : ay;
-            if(rx==2) Hx *= 2.0;
-            if(ry==2) Hy *= 2.0;
-
-            const std::vector<double> &px = rhx.back(), &py = rhy.back();
-            std::vector<double> cxw(bx+2,1.0), cyw(by+2,1.0);
-
-            for(int I0=0; I0<bx; ++I0)
-            {
-                double w=0.0;
-                for(int q=0; q<rx; ++q) if(rx*I0+q<ax) w += px[rx*I0+q+1];
-                cxw[I0+1] = (w>0.0 ? w : 1.0);
-            }
-
-            for(int J0=0; J0<by; ++J0)
-            {
-                double w=0.0;
-                for(int q=0; q<ry; ++q) if(ry*J0+q<ay) w += py[ry*J0+q+1];
-                cyw[J0+1] = (w>0.0 ? w : 1.0);
-            }
-
-            cxw[0] = cxw[1]; cxw[bx+1] = cxw[bx];
-            cyw[0] = cyw[1]; cyw[by+1] = cyw[by];
-
-            rmg_level_desc dl = {bx,by,nzl,rx,ry,0};
-            rdesc.push_back(dl);
-            rhx.push_back(cxw);
-            rhy.push_back(cyw);
-            ax=bx;
-            ay=by;
-        }
+        nhf_rmg_levels(p,nzl,rdesc,rhx,rhy);
 
         const rmg_layout lay(gx0,gy0,nzl,true,true);
         lb[NB_RMG] = lay.bytes + 2*page;
@@ -624,6 +635,23 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         const char *et = getenv("REEF3D_NHFLOW_DEVICE_PTOL");
         if(et!=nullptr && atof(et)>0.0)
         ptol = atof(et);
+    }
+
+    // the eta system of the semi-implicit step on the device (A 500 1/2): a second hierarchy with one layer, level 0 in B
+    std::vector<rmg_level_desc> sdesc;
+    std::vector<std::vector<double> > shx, shy;
+    lb[NB_SRMG] = 0;
+
+    if(p->A534==1 && bits==32 && getenv("REEF3D_NHFLOW_DEVICE_HOSTSOLVE")==nullptr)
+    {
+        nhf_rmg_levels(p,1,sdesc,shx,shy);
+        const rmg_layout lay(p->knox,p->knoy,1,true,true);
+        lb[NB_SRMG] = lay.bytes + 2*page;
+        srmgsk = lay.sk;
+        srmgsi = lay.si;
+        srmghh = lay.hh;
+        for(int m=0; m<RMG_NARRAY && m<64; ++m)
+        srmgaoff[m] = lay.off[m];
     }
 
     offB[0]=0;
@@ -691,6 +719,51 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         float *hx = (float*)rmg->arr(l,RMG_HX), *hy = (float*)rmg->arr(l,RMG_HY);
         for(int ii=0; ii<rdesc[l].nx+2; ++ii) hx[ii] = float(rhx[l][ii]);
         for(int jj=0; jj<rdesc[l].ny+2; ++jj) hy[jj] = float(rhy[l][jj]);
+        }
+        }
+    }
+
+    // the REEFMG device of the eta system of the semi-implicit step, its level 0 in B (page aligned)
+    if(lb[NB_SRMG]>0)
+    {
+        const uintptr_t at = (uintptr_t)(B + offB[NB_SRMG]);
+        srmgoff = offB[NB_SRMG] + long((page - long(at%uintptr_t(page)))%page);
+        std::memset(B+srmgoff,0,size_t(lb[NB_SRMG]-2*page));
+
+        std::string e;
+        srmg = reefmg_device_create(p->A500==1 ? 1 : 2,e);
+
+        if(srmg!=nullptr && !srmg->build(sdesc,0,0,true,B+srmgoff,e))
+        {
+        delete srmg;
+        srmg = nullptr;
+        }
+
+        if(srmg==nullptr)
+        srmgmsg = "the eta system on the host (the REEFMG device: "+e+")";
+
+        else
+        {
+        if(getenv("REEFMG_DEVICE_TAIL")==nullptr)
+        srmg->set_tail_columns(150);
+
+        srmglev = int(sdesc.size());
+        for(int l=0; l<srmglev; ++l)
+        {
+        float *hx = (float*)srmg->arr(l,RMG_HX), *hy = (float*)srmg->arr(l,RMG_HY);
+        for(int ii=0; ii<sdesc[l].nx+2; ++ii) hx[ii] = float(shx[l][ii]);
+        for(int jj=0; jj<sdesc[l].ny+2; ++jj) hy[jj] = float(shy[l][jj]);
+        }
+
+        // the rows of the cells outside the domain: identity, inactive
+        float *P0 = (float*)srmg->arr(0,RMG_P);
+        unsigned char *A0 = (unsigned char*)srmg->arr(0,RMG_ACT);
+        for(int ii=0; ii<p->knox; ++ii)
+        for(int jj=0; jj<p->knoy; ++jj)
+        {
+        const long r = (ii+1)*srmgsi + ((ii+jj)&1)*srmghh + ((jj+1)>>1);
+        P0[r] = 1.0f;
+        A0[r] = 0;
         }
         }
     }
@@ -1286,6 +1359,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 nhflow_device::~nhflow_device()
 {
     delete rmg;
+    delete srmg;
     delete be;
     delete H0;
 }

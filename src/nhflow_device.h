@@ -36,6 +36,7 @@ class solver;
 class reefmg_device;
 class nhflow_turbulence;
 class nhflow_momentum_SI;
+class slice;
 struct nhf_host_par;
 
 //  NHFLOW on a device (A 500): the explicit hydrostatic step (A 510 2/3,
@@ -153,6 +154,7 @@ enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
                NB_IO,                           // the projection: IO of the cells (0 wall, 1 inflow, 2 outflow edge)
                NB_SXOK,                         // ... the nodes where sigxx is formed (SOLID above and below, F)
                NB_RMG,                          // ... level 0 of the REEFMG device hierarchy of the solve (A 500 1/2)
+               NB_SRMG,                         // ... level 0 of the hierarchy of the eta system of the semi-implicit step
                NB_WET, NB_DEEP, NB_FS1, NB_FS2, NB_FS4,
                NB_FSN,                          // flagslice4 < 0 (nhflow_drywall::cliff)
                NB_WTMP,                         // the new flags of nhflow_fsf_f::wetdry
@@ -395,6 +397,18 @@ private:
     int srk=2;
     long sbw=0;                   // the boundary faces of the edges
     long sbc=0;                   // ... the cells with radiating faces (their part of bdiag)
+    // the eta system on the device (A 500 1/2): a REEFMG hierarchy with one layer (BiCGStab in single precision with V-cycles)
+    // for the correction of the guess; the Newton iteration of the wetting and drying on the host (si_eta2D)
+    reefmg_device *srmg=nullptr;
+    int srmglev=0;
+    long srmgoff=0, srmgsk=0, srmgsi=0, srmghh=0;
+    long srmgaoff[64]={0};
+    std::string srmgmsg;
+    double stol=1.0e-6;
+    long sdsolves=0, sditers=0, sdbatch=1;
+    double sdworst=0.0;
+    int si_wetdry(lexer*,int itmax,int &dry);
+    void si_rmgsolve(lexer*,slice &rhs,slice &eta,slice &r);
     bool sqini=false;
     bool svisc=false;
     long ssolves=0, siters=0, swd=0;

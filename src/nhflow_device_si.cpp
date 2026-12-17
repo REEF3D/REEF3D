@@ -24,6 +24,9 @@ Architect: Hans Bihs
 #include"nhflow_device_kernels.h"
 #include"nhflow_momentum_SI.h"
 #include"si_eta2D.h"
+#include"reefmg_device.h"
+#include"matrix2D.h"
+#include"vec2D.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -399,8 +402,8 @@ void nhflow_device::si_step(lexer *p)
     if(ne>0)
     edges(p);
 
-    // si_begin: the state of t^n
-    copy(N,{NA_SU0,NA_UH0, NA_SV0,NA_VH0, NA_SW0,NA_WH0});
+    // si_begin: the state of t^n (the momenta read in place: the state changes only in eta_update and cell_update, after
+    // the passes)
     copy(NS,{NA_SE0,NA_E0, NA_SWL0,NA_WL});
 
     // A 547: the algebraic eddy viscosity of t^n
@@ -472,7 +475,7 @@ void nhflow_device::si_step(lexer *p)
         a[12]=offF[NA_SQYE]; a[13]=offF[NA_SGX0]; a[14]=offF[NA_SGY0]; a[15]=offF[NA_SQXS]; a[16]=offF[NA_SQYS];
         a[17]=offF[NA_SQX]; a[18]=offF[NA_SQY]; a[19]=offF[NA_SBF]; a[20]=offF[NA_SBN]; a[21]=offF[NA_SBQ];
         a[22]=offF[NA_U]; a[23]=offF[NA_V]; a[24]=offF[NA_W]; a[25]=offF[NA_SWL0]; a[26]=offF[NA_SE0]; a[27]=offF[NA_SWLB];
-        a[28]=offF[NA_SETB]; a[29]=offF[NA_DEP]; a[30]=offF[NA_SU0]; a[31]=offF[NA_SV0]; a[32]=offF[NA_SETI]; a[33]=offF[NA_KS];
+        a[28]=offF[NA_SETB]; a[29]=offF[NA_DEP]; a[30]=offF[NA_UH0]; a[31]=offF[NA_VH0]; a[32]=offF[NA_SETI]; a[33]=offF[NA_KS];
         a[34]=offF[NA_DZN]; a[35]=offB[NB_WET];
         run(NHK_sbc,K);
     }
@@ -583,13 +586,11 @@ void nhflow_device::si_step(lexer *p)
     pair(NA_UH0,NA_VH0);
     ghost(NG_WH,NA_WH0);
 
-    copy(N,{NA_FXE,NA_STX, NA_FYE,NA_STY});
-
     {
         nhf_host_par K = H;
         columns(K);
         int *a = K.a;
-        a[0]=offF[NA_OMF]; a[1]=offF[NA_FXE]; a[2]=offF[NA_FYE]; a[3]=offF[NA_DET];
+        a[0]=offF[NA_OMF]; a[1]=offF[NA_STX]; a[2]=offF[NA_STY]; a[3]=offF[NA_DET];
         a[4]=offF[NA_DXN]; a[5]=offF[NA_DYN]; a[6]=offF[NA_DZN];
         a[7]=offB[NB_F4]; a[8]=offB[NB_F7]; a[9]=offB[NB_WET];
         a[10]=offI[NI_TOPK]; a[11]=offI[NI_BEDK];
@@ -646,7 +647,7 @@ void nhflow_device::si_pass(lexer *p, int pass)
     nhf_host_par H = si_par(p);
     H.si |= 1;
 
-    const int ins[3][3]  = {{NA_SU0,NA_SV0,NA_SW0},{NA_UH1,NA_VH1,NA_WH1},{NA_UH2,NA_VH2,NA_WH2}};
+    const int ins[3][3]  = {{NA_UH0,NA_VH0,NA_WH0},{NA_UH1,NA_VH1,NA_WH1},{NA_UH2,NA_VH2,NA_WH2}};
     const int outs[3][3] = {{NA_UH1,NA_VH1,NA_WH1},{NA_UH2,NA_VH2,NA_WH2},{NA_SUP,NA_SVP,NA_SWP}};
 
     for(int s=0; s<srk; ++s)
@@ -724,7 +725,7 @@ void nhflow_device::si_pass(lexer *p, int pass)
         int *k = K.a;
         k[0]=offF[NA_FXU]; k[1]=offF[NA_FXV]; k[2]=offF[NA_FXW]; k[3]=offF[NA_FYU]; k[4]=offF[NA_FYV]; k[5]=offF[NA_FYW];
         k[6]=offF[UHs]; k[7]=offF[VHs]; k[8]=offF[WHs]; k[9]=offF[UHo]; k[10]=offF[VHo]; k[11]=offF[WHo];
-        k[12]=offF[NA_SU0]; k[13]=offF[NA_SV0]; k[14]=offF[NA_SW0]; k[15]=offF[NA_SWL0]; k[16]=offF[NA_DXN]; k[17]=offF[NA_DYN];
+        k[12]=offF[NA_UH0]; k[13]=offF[NA_VH0]; k[14]=offF[NA_WH0]; k[15]=offF[NA_SWL0]; k[16]=offF[NA_DXN]; k[17]=offF[NA_DYN];
         k[18]=offF[NA_SGE]; k[19]=offF[NA_U]; k[20]=offF[NA_V]; k[21]=offF[NA_W]; k[22]=offF[NA_VISC]; k[23]=offF[NA_EV];
         k[24]=offF[NA_DXP]; k[25]=offF[NA_DYP]; k[26] = fcon ? int(offF[NA_FC]) : -1;
         k[27]=offB[NB_F4]; k[28]=offB[NB_WET]; k[29]=offB[NB_FS4];
@@ -849,18 +850,151 @@ void nhflow_device::si_solve(lexer *p)
     get2(NA_SBD,si->bdiag.V);
     get2(NA_SETI,si->etaI.V);
 
+    int wd = 0, it;
+
+    if(srmg!=nullptr)
+    it = si_wetdry(p,p->A537==1 ? 20 : 1,wd);
+
+    else
+    {
     if(si->psolv2D==nullptr)
     si->psolv2D = si->new_solver2D(p,spgc);
 
-    int wd = 0;
-    const int it = si->psi->solve_wetdry(p,spgc,si->psolv2D,si->ax,si->ay,si->rhsW,sd->depth,si->bdiag,si->etaI,p->A537==1 ? 20 : 1,wd);
+    it = si->psi->solve_wetdry(p,spgc,si->psolv2D,si->ax,si->ay,si->rhsW,sd->depth,si->bdiag,si->etaI,p->A537==1 ? 20 : 1,wd);
+    siters += si->psi->iter;
+    }
 
     put2(NA_SETI,si->etaI.V);
 
     ++ssolves;
-    siters += si->psi->iter;
     swd += it;
     ssolve_t += si_now()-t0;
+}
+
+// si_eta2D::solve_wetdry with the linear solves on the device: the wet pattern, its rows and the dry islands on the host
+// (si_eta2D), the correction of the guess by the REEFMG device hierarchy of one layer
+int nhflow_device::si_wetdry(lexer *p, int itmax, int &dry)
+{
+    si_eta2D *ps = si->psi;
+    double pdry = 0.0;
+    int done = 0, i, j;
+    std::vector<double> e0(NS);
+
+    ps->wd_start(p);
+
+    for(int it=0; it<itmax; ++it)
+    {
+        ps->wd_rows(p,si->rhsW,sd->depth,si->bdiag,pdry);
+
+        for(long q=0; q<NS; ++q)
+        e0[q] = si->etaI.V[q];
+
+        si_rmgsolve(p,ps->wd_rhs(),si->etaI,ps->wd_react());
+
+        if(pdry==0.0)
+        {
+            bool bad = false;
+
+            SLICELOOP4
+            if(!std::isfinite(si->etaI(i,j)))
+            bad = true;
+
+            if(bad)
+            {
+            for(long q=0; q<NS; ++q)
+            si->etaI.V[q] = e0[q];
+
+            pdry = 1.0e-6;
+
+            if(p->mpirank==0)
+            cout<<"SI eta: singular wetting and drying system (dry cells connected only among themselves), solved again with regular dry rows"<<endl;
+
+            ps->wd_rows(p,si->rhsW,sd->depth,si->bdiag,pdry);
+            si_rmgsolve(p,ps->wd_rhs(),si->etaI,ps->wd_react());
+            }
+        }
+
+        ++done;
+
+        if(itmax==1)
+        break;
+
+        if(ps->wd_update(p,si->ax,si->ay,si->bdiag,si->etaI,sd->depth)==0)
+        break;
+    }
+
+    dry = 0;
+
+    SLICELOOP4
+    if(ps->wd_pattern(i,j)<0.5)
+    ++dry;
+
+    return done;
+}
+
+// r eta - div(a_f grad_f eta) = rhs (si_eta2D::build) by the REEFMG device: the rows into level 0, the residual of the guess
+// as the right-hand side, BiCGStab with V-cycles in single precision for the correction
+void nhflow_device::si_rmgsolve(lexer *p, slice &rhs, slice &eta, slice &r)
+{
+    si_eta2D *ps = si->psi;
+    ps->build(p,si->ax,si->ay,rhs,eta,r);
+
+    const matrix2D &M = ps->mat();
+    const vec2D &b = ps->rhsv();
+
+    float *G[5];
+    for(int m=0; m<5; ++m)
+    G[m] = (float*)srmg->arr(0,RMG_P+m);
+    float *Ff = (float*)srmg->arr(0,RMG_F);
+    float *U = (float*)srmg->arr(0,RMG_U);
+    unsigned char *A = (unsigned char*)srmg->arr(0,RMG_ACT);
+
+    int i,j;
+    int n = 0;
+    double bn = 0.0;
+
+    SLICELOOP4
+    {
+        const long rr = (i+1)*srmgsi + ((i+j)&1)*srmghh + ((j+1)>>1);
+
+        const double res = b.V[n] - (M.p[n]*eta(i,j) + M.n[n]*eta(i+1,j) + M.s[n]*eta(i-1,j)
+                                   + M.w[n]*eta(i,j+1) + M.e[n]*eta(i,j-1));
+
+        G[0][rr] = float(M.p[n]);
+        G[1][rr] = float(M.n[n]);
+        G[2][rr] = float(M.s[n]);
+        G[3][rr] = float(M.w[n]);
+        G[4][rr] = float(M.e[n]);
+        Ff[rr] = float(res);
+        A[rr] = 1;
+        bn = MAX(bn,fabs(res));
+        ++n;
+    }
+
+    // nothing to correct
+    if(bn==0.0)
+    return;
+
+    std::string err;
+    srmg->coarsen(srmglev);
+    srmg->set_batch(int(sdbatch));
+    double rel = 1.0;
+    const int it = srmg->krylov_gpu(srmglev,2,2,0,16,1,stol,200,rel);
+    sdbatch = srmg->batch();
+
+    if(!srmg->sync(err))
+    cout<<"NHFLOW device: the eta solve failed: "<<err<<endl;
+
+    ++sdsolves;
+    sditers += it;
+    siters += it;
+    sdworst = MAX(sdworst,rel);
+
+    SLICELOOP4
+    {
+        const long rr = (i+1)*srmgsi + ((i+j)&1)*srmghh + ((j+1)>>1);
+        eta(i,j) += double(U[rr]);
+    }
 }
 
 std::string nhflow_device::si_info() const
@@ -869,7 +1003,7 @@ std::string nhflow_device::si_info() const
     return "";
 
     std::ostringstream s;
-    s<<"semi-implicit step: "<<ssolves<<" eta solves on the host, "<<double(siters)/double(ssolves)<<" iterations and "
+    s<<"semi-implicit step: "<<ssolves<<" eta solves "<<(srmg!=nullptr ? "(the Newton iteration on the host, the linear solves on "+srmg->name()+", BiCGStab with V-cycles in single precision to "+std::to_string(stol)+", the worst "+std::to_string(sdworst)+")" : "on the host")<<", "<<double(siters)/double(ssolves)<<" iterations and "
      <<double(swd)/double(ssolves)<<" wetting and drying iterations each, "<<1000.0*ssolve_t/double(ssolves)<<" ms each";
     return s.str();
 }
