@@ -512,6 +512,16 @@ private:
     void nh_mb_assemble(lexer*, fdm_nhf*, ghostcell*, MPI_Comm, const int nbr[4], const std::vector<char> &own, const int *sub=nullptr);
     std::shared_ptr<nhflow_si_nhmg> nhmgs;      // the preconditioner on the own rectangle of a block (nh_mb_assemble)
     int nhmgs_box[4] = {0,0,0,0};
+    // a grid without a non-hydrostatic own column (A 630 outside the regions): eta alone, one unknown per column
+    // (nh_mb_assemble_h); nhmh the operator of eta, nhmhs the preconditioner on the own rectangle, nhhC / nhhA the
+    // coupling of the mass rows to phi of the non-hydrostatic columns around the grid (own column, neighbour block; K
+    // coefficients each), added from PHI of the cells around the grid in nh_mb_matvec_h
+    void nh_mb_assemble_h(lexer*, fdm_nhf*, ghostcell*, MPI_Comm, const int nbr[4], const std::vector<char> &own, const int *sub=nullptr);
+    void nh_mb_matvec_h(lexer*, const double *x, double *y);
+    std::shared_ptr<nhflow_si_nhmg> nhmh, nhmhs;
+    int nhmhs_box[4] = {0,0,0,0};
+    std::vector<int> nhhC;
+    std::vector<double> nhhA;
     void nh_mb_guess(lexer*, std::vector<double> &xb, const std::vector<char> &own);
     void nh_mb_end(lexer*, fdm_nhf*, ghostcell*);
     void nh_solve(lexer*, fdm_nhf*, ghostcell*);

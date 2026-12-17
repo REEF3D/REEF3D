@@ -2007,7 +2007,8 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
 
 // ---------------------------------------------------------------------------------------------------------------------
 // A 630 x1 x2 y1 y2 l: the regions of the non-hydrostatic pressure. A column outside every box is hydrostatic (nAct 0:
-// phi 0, w from continuity, no unknowns of phi in the coupled solve); inside a box its weight a rises from 0 at the edge
+// phi 0, w from continuity; in the coupled solve identity rows for phi, and on a multi-block grid a block without a
+// non-hydrostatic column has eta alone, nh_mb_assemble_h); inside a box its weight a rises from 0 at the edge
 // to 1 at the distance l inside (l 0: 1 in the whole box; several boxes: the largest weight).
 // The weight scales the vertical acceleration of the column, a dw/dt = -dphi/dz + ...: the phi term of w is divided by a
 // (nhvw: nh_eval, nh_assemble_col, nh_cell), the horizontal phi terms stay. Then the kinetic energy (u^2 + a w^2)/2
@@ -2172,6 +2173,126 @@ void nhflow_momentum_SI::nh_mb_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc, MP
 
     else
     M.finalize(true);
+}
+
+// a grid without a non-hydrostatic own column (nhflow_amr::si_nh_solve: A 630 outside the regions): eta alone. Its own
+// columns have identity rows for phi with phi = 0 (F(0) = 0 there), and the faces carry no phi term next to a hydrostatic
+// column (nh_dfaces), so the mass rows are those of the coupled system with phi = 0 in the grid, apart from the faces to
+// non-hydrostatic columns around the grid, whose phi enter the product from the filled cells (nh_mb_matvec_h). nhmh: the
+// eta block of the rows (own, overlap as nh_mb_assemble, the rest identity); nhmhs: the preconditioner on the rectangle
+// of a block (overlap columns that are non-hydrostatic enter with the eta block of their mass rows)
+void nhflow_momentum_SI::nh_mb_assemble_h(lexer *p, fdm_nhf *d, ghostcell *pgc, MPI_Comm comm, const int nbr[4], const std::vector<char> &own,
+                                          const int *sub)
+{
+    const int K = p->knoz, B = K+1;
+    const int nx = p->knox, ny = p->knoy;
+    const bool yd = (p->j_dir==1);
+    const int nd = yd ? 5 : 3;
+
+    if(!nhmh)
+    {
+    nhmh = std::make_shared<nhflow_si_nhmg>();
+    nhmh->setup(comm,1,nx,ny,nbr);
+    }
+
+    if(sub!=nullptr && (!nhmhs || nhmhs_box[0]!=sub[0] || nhmhs_box[1]!=sub[1] || nhmhs_box[2]!=sub[2] || nhmhs_box[3]!=sub[3]))
+    {
+    const int nb0[4] = {-2,-2,-2,-2};
+    nhmhs = std::make_shared<nhflow_si_nhmg>();
+    nhmhs->setup(MPI_COMM_SELF,1,sub[2],sub[3],nb0);
+    for(int q=0; q<4; ++q)
+    nhmhs_box[q] = sub[q];
+    }
+
+    if(sub==nullptr)
+    nhmhs.reset();
+
+    nhflow_si_nhmg &M = *nhmh;
+    M.zero();
+
+    if(nhmhs)
+    nhmhs->zero();
+
+    nhhC.clear();
+    nhhA.clear();
+
+    auto insub = [&](int ii, int jj) { return nhmhs && ii>=sub[0] && ii<sub[0]+sub[2] && jj>=sub[1] && jj<sub[1]+sub[3]; };
+
+    nh_dfaces(p,d,pgc);
+    nh_assemble_col(p,[&](int ii, int jj, const double *A)
+    {
+        const char r = own[(size_t)ii*ny + jj];
+        if(!r)
+        return;
+
+        for(int dd=0; dd<nd; ++dd)
+        {
+            const double v = A[(size_t)dd*B*B];
+            M.set(ii,jj,dd,0,0,v);
+            if(insub(ii,jj))
+            nhmhs->set(ii-sub[0],jj-sub[1],dd,0,0,v);
+        }
+
+        // the coupling of an own mass row to phi of the neighbouring columns (non-zero only next to a non-hydrostatic
+        // column, which lies around the grid)
+        if(r==1)
+        for(int dd=1; dd<nd; ++dd)
+        {
+            const double *a = A + (size_t)dd*B*B + 1;
+            bool nz = false;
+            for(int kk=0; kk<K; ++kk)
+            if(a[kk]!=0.0)
+            nz = true;
+
+            if(nz)
+            {
+            nhhC.push_back(ii*ny + jj);
+            nhhC.push_back(dd);
+            nhhA.insert(nhhA.end(),a,a+K);
+            }
+        }
+    });
+
+    for(int ii=0; ii<nx; ++ii)
+    for(int jj=0; jj<ny; ++jj)
+    if(!own[(size_t)ii*ny + jj])
+    {
+        M.set(ii,jj,0,0,0,1.0);
+        if(insub(ii,jj))
+        nhmhs->set(ii-sub[0],jj-sub[1],0,0,0,1.0);
+    }
+
+    if(nhmhs)
+    {
+    M.pattern();
+    nhmhs->finalize(true);
+    }
+
+    else
+    M.finalize(true);
+}
+
+// y = A x on the rows of a grid of nh_mb_assemble_h (one unknown per box column): the eta block, and the phi of the
+// non-hydrostatic columns around the grid from PHI (filled before the product, nhflow_amr::si_nh_solve)
+void nhflow_momentum_SI::nh_mb_matvec_h(lexer *p, const double *x, double *y)
+{
+    const int K = p->knoz, ny = p->knoy;
+    static const int di[5] = {0,1,-1,0,0}, dj[5] = {0,0,0,1,-1};
+
+    nhmh->matvec(x,y);
+
+    const size_t ne = nhhC.size()/2;
+    for(size_t e=0; e<ne; ++e)
+    {
+        const int q = nhhC[2*e], dd = nhhC[2*e+1];
+        const int ii = q/ny + di[dd], jj = q%ny + dj[dd];
+        const double *a = nhhA.data() + e*K;
+        const double *ph = PHI + lso + ii*lsi + jj*lsj;
+        double s = 0.0;
+        for(int kk=0; kk<K; ++kk)
+        s += a[kk]*ph[kk];
+        y[q] += s;
+    }
 }
 
 // the initial guess on the own columns of the box vector xb (as nh_solve_mg): eta^n and phi of the step before, both
