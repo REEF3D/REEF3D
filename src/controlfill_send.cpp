@@ -612,6 +612,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = A610;
     ii++;
+    ictrl[ii] = A630;
+    ii++;
     ictrl[ii] = A611;
     ii++;
     ictrl[ii] = A612;
@@ -5009,6 +5011,20 @@ void control::ctrlsend()
         dctrl[dd] = A611_z[n];
         dd++;
         dctrl[dd] = A611_c[n];
+        dd++;
+    }
+
+    for(n=0;n<A630;++n)
+    {
+        dctrl[dd] = A630_x1[n];
+        dd++;
+        dctrl[dd] = A630_x2[n];
+        dd++;
+        dctrl[dd] = A630_y1[n];
+        dd++;
+        dctrl[dd] = A630_y2[n];
+        dd++;
+        dctrl[dd] = A630_l[n];
         dd++;
     }
 

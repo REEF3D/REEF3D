@@ -122,6 +122,8 @@ void nhflow_momentum_SI::nh_ini(lexer *p)
     for(double **a : arr)
     p->Darray_lazy(*a,N);
 
+    nhreg = (p->A630>0);
+
     nWLh.assign((size_t)p->imax*p->jmax,0.0);
     nWLo.assign((size_t)p->imax*p->jmax,-1.0);
     nAct.assign((size_t)p->imax*p->jmax,0);
@@ -296,6 +298,10 @@ double nhflow_momentum_SI::nh_wl1(lexer *p, int a, int c)
 
 void nhflow_momentum_SI::nh_prepare(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
+    // A 630: the weights of the columns and faces (once, the grid does not move)
+    if(nhreg && nhAc.empty())
+    nh_region(p,pgc);
+
     // non-hydrostatic cells, w* (the predictor with the implicit vertical advection, as cell_update), the slopes of
     // the interfaces of the cells (centred, limited) for [u . grad z] and the bed condition
     const int K = p->knoz;
@@ -332,7 +338,7 @@ void nhflow_momentum_SI::nh_prepare(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const bool a = p->wet[IJ]==1 && WL0(i,j)>10.0*p->A544 && p->deep[IJ]==1
                 && (nhflow_drywall::cliff(p,d,i,j,WL0(i,j))
                     || (!dry(i-1,j) && !dry(i+1,j) && (p->j_dir==0 || (!dry(i,j-1) && !dry(i,j+1)))));
-    nAct[IJ] = (a && !df_col(p,i,j)) ? 1 : 0;
+    nAct[IJ] = (a && !df_col(p,i,j) && (!nhreg || nhAc[IJ]>0.0)) ? 1 : 0;
 
     // A 505 1: the inner part of a relaxation zone (sigma dt > rz_nhcut, the zone takes more than 95 % per step) is
     // hydrostatic, the targets carry the non-hydrostatic pressure of the wave there. With phi there too, its terms damped
@@ -532,6 +538,7 @@ void nhflow_momentum_SI::nh_faces(lexer *p, fdm_nhf *d)
         // VRANS: the inertia factor and the drag of the face layer
         if(vr)
         NQ[PIJK] *= (NQ==NQx ? vrSx : vrSy)[PIJK];
+
         }
     };
 
@@ -685,7 +692,8 @@ void nhflow_momentum_SI::nh_eval(lexer *p, fdm_nhf *d, ghostcell *pgc, const std
 
         // [w]_k, Keller box, with w^{n+1}; 6DOF: in a cell of a body the body velocity (fb_wcell)
         const int fbc = fbon ? fb_wcell(p) : 0;
-        const double fw = rzimp ? 1.0/(1.0 + rzSW[PIJK]) : 1.0;     // A 505 1: the phi term of w damped in a relaxation zone
+        // A 505 1: the phi term of w damped in a relaxation zone; A 630: divided by the weight of the column (nh_region)
+        const double fw = (rzimp ? 1.0/(1.0 + rzSW[PIJK]) : 1.0)*nhvw(IJ);
         const double dtw = vr ? dt*vr_sw(p) : dt;    // VRANS: the inertia factor and the drag of w
         const double wk = fbc>0 ? fbW[IJK] : WHS[PIJK]*iH0 - fw*dtw*(ph_up - PHI[PIJK])/h;
         const double wup = 2.0*wk - wlo;
@@ -1034,7 +1042,7 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
             if(fbc==0)
             {
             // A 505 1: the phi term of w damped in a relaxation zone (nh_residual, nh_cell); VRANS (k = kk)
-            const double fw = rzimp ? 1.0/(1.0 + rzSW[PIJK]) : 1.0;
+            const double fw = (rzimp ? 1.0/(1.0 + rzSW[PIJK]) : 1.0)*nhvw(IJ);
             const double dtw = vr ? dt*vr_sw(p) : dt;
             wc[kk] += fw*dtw/h;
             if(kk<K-1)
@@ -1390,7 +1398,7 @@ void nhflow_momentum_SI::nh_cell(lexer *p, fdm_nhf *d, ghostcell *pgc)
             if(nAct[IJ])
             {
             const double ph_up = (k<K-1) ? PHI[PIJKp1] : 0.0;
-            const double fw = rzimp ? 1.0/(1.0 + rzSW[PIJK]) : 1.0;
+            const double fw = (rzimp ? 1.0/(1.0 + rzSW[PIJK]) : 1.0)*nhvw(IJ);
             d->WH[IJK] -= fw*(vr ? dt*vr_sw(p) : dt)*(ph_up - PHI[PIJK])/p->DZN[KP];
             }
 
@@ -1994,6 +2002,74 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     const size_t q = ((size_t)cix[n]*ny + ciy[n])*B;
         for(int t=0; t<B; ++t)
         xr[(size_t)B*n+t] = x[q+t];
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A 630 x1 x2 y1 y2 l: the regions of the non-hydrostatic pressure. A column outside every box is hydrostatic (nAct 0:
+// phi 0, w from continuity, no unknowns of phi in the coupled solve); inside a box its weight a rises from 0 at the edge
+// to 1 at the distance l inside (l 0: 1 in the whole box; several boxes: the largest weight).
+// The weight scales the vertical acceleration of the column, a dw/dt = -dphi/dz + ...: the phi term of w is divided by a
+// (nhvw: nh_eval, nh_assemble_col, nh_cell), the horizontal phi terms stay. Then the kinetic energy (u^2 + a w^2)/2
+// changes only by the work of the pressure on the divergence, which is zero: the blend conserves the energy of the waves,
+// and their dispersion goes over from non-hydrostatic (a 1) to hydrostatic (a -> 0: phi_z -> 0, phi -> 0 from the
+// surface down) over the ramp. Regular waves from a non-hydrostatic into a hydrostatic region (2D channel, depth 1 m, 30
+// cells per wavelength, 10 layers): reflection kh 0.5 / 1 / 2 at a sharp edge (l 0) 1.9 / 6.6 / 16.5 %, with l one
+// wavelength 0.11 / 0.47 / 2.8 % (two wavelengths: 1.4 % at kh 2); the transmitted height within 0.2 % of the
+// conservation of the energy flux. The first version scaled the horizontal phi face terms instead (the weight of a face
+// the smaller of its two columns): the same reflection, but 8 / 31 / 107 % more energy flux into the hydrostatic region
+// than came in.
+// The positions are those of the cell centres (physical on curvilinear grids), the same on every grid of a multi-block
+// grid.
+// ---------------------------------------------------------------------------------------------------------------------
+void nhflow_momentum_SI::nh_region(lexer *p, ghostcell *pgc)
+{
+    const int mg = marge;
+    const bool yd = (p->j_dir==1);
+
+    nhAc.assign((size_t)p->imax*p->jmax,0.0);
+
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    {
+        const int q = (ii-p->imin)*p->jmax + (jj-p->jmin);
+        const double x = p->geo_curv==1 ? p->XC2D[q] : p->XP[ii+mg];
+        const double y = p->geo_curv==1 ? p->YC2D[q] : p->YP[jj+mg];
+
+        double a = 0.0;
+        for(int n=0; n<p->A630; ++n)
+        {
+            if(x<p->A630_x1[n] || x>p->A630_x2[n] || (yd && (y<p->A630_y1[n] || y>p->A630_y2[n])))
+            continue;
+
+            double dd = MIN(x-p->A630_x1[n],p->A630_x2[n]-x);
+            if(yd)
+            dd = MIN(dd,MIN(y-p->A630_y1[n],p->A630_y2[n]-y));
+
+            a = MAX(a,p->A630_l[n]>0.0 ? MIN(1.0,dd/p->A630_l[n]) : 1.0);
+        }
+        nhAc[q] = a;
+    }
+
+    // the count of the columns
+    int nh1=0, nhr=0, nall=0;
+    SLICELOOP4
+    {
+    ++nall;
+    const double a = nhAc[IJ];
+    if(a>=1.0) ++nh1;
+    else if(a>0.0) ++nhr;
+    }
+
+    if(!nhreg_noted && !patch)
+    {
+    nh1 = pgc->globalisum(nh1);
+    nhr = pgc->globalisum(nhr);
+    nall = pgc->globalisum(nall);
+    if(p->mpirank==0)
+    cout<<"NHFLOW A 630: "<<nh1<<" columns non-hydrostatic, "<<nhr<<" in the ramps, "<<nall-nh1-nhr<<" hydrostatic"
+        <<(p->geo_mb>0 ? " (the native grid; the blocks are not counted)" : "")<<endl;
+    nhreg_noted = true;
     }
 }
 

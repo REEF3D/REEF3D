@@ -165,10 +165,10 @@ using namespace std;
 // The non-hydrostatic pressure on one curvilinear grid (G 50 2): nhflow_momentum_SI_nhcurv.cpp, second order (fourth order on a turned uniform grid of rectangles), with
 // A 539 1 the non-orthogonal part of the face gradients of eta (from the estimate pass) and of phi (a second solve).
 //
-// Not available (stops in check()): the non-hydrostatic pressure on multi-block or refined grids; wave breaking,
+// Not available (stops in check()): the non-hydrostatic pressure on refined grids; wave breaking,
 // VRANS, the side-wall friction A 519 2, 6DOF, SEASTATE surfbeat (A 770 1) and patch boundary conditions on
 // curvilinear, multi-block or refined grids (fixed solids with direct forcing: not on multi-block or refined grids);
-// the non-hydrostatic pressure with the density (A 620) or the semi-Lagrangian advection (A 549 1); the hull as the
+// the non-hydrostatic pressure with the semi-Lagrangian advection (A 549 1); the hull as the
 // top of the water columns (X 13 2), X 15 9, membranes (X 330), FEM coupling (Z 30), different B 520 methods on one
 // edge; mesh refinement with subcycling (G 7 1), vertical refinement (G 6 1) or tracers. 6DOF X 15 8, 10, 11 run with
 // the cell forcing of X 15 1, the porous floating body (X 16) without its storage and inertia.
@@ -503,6 +503,12 @@ private:
     void nh_eval(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&, bool zero, bool rows);
     // the coupled system on the level-0 grids of a multi-block grid (nhflow_amr::si_nh_solve, nhflow_amr_si_nh.cpp)
     void nh_mb_begin(lexer*, fdm_nhf*, ghostcell*);
+    // A 630: the regions of the non-hydrostatic pressure (nh_region): the weight of a column (0 hydrostatic, the ramp to 1
+    // inside a box), dividing the phi term of w (nhvw)
+    void nh_region(lexer*, ghostcell*);
+    bool nhreg = false, nhreg_noted = false;
+    double nhvw(int q) const { return (nhreg && nhAc[q]>0.0) ? 1.0/nhAc[q] : 1.0; }
+    std::vector<double> nhAc;
     void nh_mb_assemble(lexer*, fdm_nhf*, ghostcell*, MPI_Comm, const int nbr[4], const std::vector<char> &own, const int *sub=nullptr);
     std::shared_ptr<nhflow_si_nhmg> nhmgs;      // the preconditioner on the own rectangle of a block (nh_mb_assemble)
     int nhmgs_box[4] = {0,0,0,0};

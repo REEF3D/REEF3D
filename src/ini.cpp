@@ -307,6 +307,8 @@ void control::ini_default()
     A621_s0=35.0;        // double NHFLOW density: reference salinity (psu)
     A621_alpha=2.0e-4;   // double NHFLOW density, linear: thermal expansion (1/K)
     A621_beta=7.6e-4;    // double NHFLOW density, linear: haline contraction (1/psu)
+    A630=0;      // int NHFLOW semi-implicit, A 520 > 0: number of A 630 x1 x2 y1 y2 l lines, the regions of the non-hydrostatic pressure
+                 // (boxes); hydrostatic outside them, the phi face terms ramped from 0 at the edge of a box to 1 at the distance l inside
     A614=0;      // int NHFLOW tracers: A 614 m a l x0, the A 611/A 612 profiles displaced vertically by eta_i(x): 0 off, 1 a cos(pi (x - x0)/l)
                  // (an internal seiche, mode 1 for l the basin length), 2 a/2 (1 - tanh((x - x0)/l)) (a step of the interface for x < x0 over the width l)
     A614_a=A614_l=A614_x0=0.0;

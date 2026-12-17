@@ -548,6 +548,14 @@ void nhflow_momentum_SI::check(lexer *p)
 
     }
 
+    // A 630 (the regions of the non-hydrostatic pressure): with A 520 > 0
+    if(p->A630>0 && p->A520==0)
+    msg("A 630 (the regions of the non-hydrostatic pressure) without A 520 > 0 is");
+
+    for(int n=0; n<p->A630; ++n)
+    if(p->A630_l[n]<0.0 || p->A630_x2[n]<p->A630_x1[n] || (p->j_dir==1 && p->A630_y2[n]<p->A630_y1[n]))
+    msg("A 630 x1 x2 y1 y2 l with x2 < x1, y2 < y1 or l < 0 is");
+
     // patch boundary conditions (B 411-422 on B 440-442): one Cartesian grid (bc_setup, patch_ghosts; the wetted area
     // of patchBC_2D with the Cartesian face widths)
     if((p->B440>0 || p->B441>0 || p->B442>0) && (p->geo_curv==1 || p->geo_mb>0 || p->G1>0))

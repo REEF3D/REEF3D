@@ -819,6 +819,9 @@ void control::read_control(lexer* p)
                 case 611: ++A611;
                          clear(c,numint);
                          break;
+                case 630: ++A630;
+                         clear(c,numint);
+                         break;
                 case 612: ++A612;
                          clear(c,numint);
                          break;
@@ -5702,6 +5705,11 @@ void control::read_control(lexer* p)
 
     Darray(A611_z,A611);
     Darray(A611_c,A611);
+    Darray(A630_x1,A630);
+    Darray(A630_x2,A630);
+    Darray(A630_y1,A630);
+    Darray(A630_y2,A630);
+    Darray(A630_l,A630);
     Darray(A612_z,A612);
     Darray(A612_c,A612);
 
@@ -6420,6 +6428,7 @@ void control::read_control(lexer* p)
     int countG16=0;
     int countA760=0;
     int countA611=0;
+    int countA630=0;
     int countA612=0;
     int countA722=0;
     int countA725=0;
@@ -6552,6 +6561,10 @@ void control::read_control(lexer* p)
                 {
                 case 611: control>>A611_z[countA611]>>A611_c[countA611];
                          ++countA611;
+                         clear(c,numint);
+                         break;
+                case 630: control>>A630_x1[countA630]>>A630_x2[countA630]>>A630_y1[countA630]>>A630_y2[countA630]>>A630_l[countA630];
+                         ++countA630;
                          clear(c,numint);
                          break;
                 case 612: control>>A612_z[countA612]>>A612_c[countA612];
