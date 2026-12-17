@@ -29,6 +29,10 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"reefmg_device.h"
+#include"matrix2D.h"
+#include"vec2D.h"
+#include"slice.h"
 #include<chrono>
 #include<algorithm>
 #include<sstream>
@@ -353,6 +357,11 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         I[m->offT + long(ng)*S_N + s] = sk[s];
     }
 
+    // single precision: the V-cycles of the preconditioner of the eta system on the REEFMG devices of the grids
+    m->vdev = true;
+    for(nhflow_device *x : m->dev)
+    m->vdev = m->vdev && x->srmg!=nullptr;
+
     // the smallest cell of all grids (the cap of the time step without A 536)
     {
     double dxb=1.0e20, dzb=1.0e20;
@@ -443,14 +452,21 @@ void nhflow_device_mb::solve(lexer *p, ghostcell *pgc)
         auto get2 = [&](int a, double *v){ if(x->bits==64) x->get<double>(a,v,ns); else x->get<float>(a,v,ns); };
         get2(NA_SAX,m->ax.V);
         get2(NA_SAY,m->ay.V);
-        get2(NA_SRW,m->rhsW.V);
+        x->get_rhsw(m->rhsW.V,fd[n]->depth.V);
         get2(NA_SBD,m->bdiag.V);
         get2(NA_SETI,m->etaI.V);
     }
 
     amr->sipgc = pgc;
     amr->rsipgc = pgc;
+
+    // the V-cycles of the preconditioner on the devices of the grids (single precision), only for this solve (the CPU
+    // step of the check mode keeps its own)
+    if(vdev)
+    amr->rsi_vdev = [this](std::vector<reefamr::rsi_vjob> &jobs){ return vcycles(jobs); };
+
     amr->si_solve(p,pgc);
+    amr->rsi_vdev = nullptr;
 
     for(size_t n=0; n<dev.size(); ++n)
     {
@@ -465,6 +481,97 @@ void nhflow_device_mb::solve(lexer *p, ghostcell *pgc)
 
 // nhflow_amr::si_step on one rank without patches (si_lv false), hydrostatic: the parts of the step on every grid, the fills
 // between them
+// the V-cycles of reefamr::rsi_ras on the REEFMG devices of the grids: the rows of a grid into its level 0 when they
+// changed (as nhflow_device::si_rmgsolve: active everywhere, the hierarchy coarsened again), the residual of its own rows,
+// one V-cycle from 0; all grids queued, then the waits
+bool nhflow_device_mb::vcycles(std::vector<reefamr::rsi_vjob> &jobs)
+{
+    const double t0 = mb_now();
+    std::vector<int> dn(jobs.size(),-1);
+
+    for(size_t m=0; m<jobs.size(); ++m)
+    {
+        for(size_t n=0; n<gid.size(); ++n)
+        if(gid[n]==jobs[m].g)
+        dn[m] = int(n);
+
+        if(dn[m]<0 || dev[dn[m]]->srmg==nullptr)
+        return false;
+    }
+
+    for(size_t m=0; m<jobs.size(); ++m)
+    {
+        nhflow_device *x = dev[dn[m]];
+        reefmg_device *rg = x->srmg;
+        lexer *p = jobs[m].q;
+        const matrix2D &M = *jobs[m].M;
+        const vec2D &rv = *jobs[m].rv;
+        float *Ff = (float*)rg->arr(0,RMG_F);
+        int i,j;
+        int n = 0;
+
+        if(jobs[m].rebuild)
+        {
+            float *G[5];
+            for(int a=0; a<5; ++a)
+            G[a] = (float*)rg->arr(0,RMG_P+a);
+            unsigned char *A = (unsigned char*)rg->arr(0,RMG_ACT);
+
+            SLICELOOP4
+            {
+                const long rr = (i+1)*x->srmgsi + ((i+j)&1)*x->srmghh + ((j+1)>>1);
+                G[0][rr] = float(M.p[n]);
+                G[1][rr] = float(M.n[n]);
+                G[2][rr] = float(M.s[n]);
+                G[3][rr] = float(M.w[n]);
+                G[4][rr] = float(M.e[n]);
+                A[rr] = 1;
+                ++n;
+            }
+            n = 0;
+            ++nvcrows;
+        }
+
+        SLICELOOP4
+        {
+            const long rr = (i+1)*x->srmgsi + ((i+j)&1)*x->srmghh + ((j+1)>>1);
+            Ff[rr] = float(rv.V[n]);
+            ++n;
+        }
+
+        if(jobs[m].rebuild)
+        rg->coarsen(x->srmglev);
+
+        rg->vcycle(x->srmglev,2,2,0,16,1);
+    }
+
+    bool ok = true;
+    for(size_t m=0; m<jobs.size(); ++m)
+    {
+        nhflow_device *x = dev[dn[m]];
+        reefmg_device *rg = x->srmg;
+        std::string err;
+
+        if(!rg->sync(err))
+        {
+        ok = false;
+        continue;
+        }
+
+        lexer *p = jobs[m].q;
+        slice &z = *jobs[m].z;
+        const float *U = (const float*)rg->arr(0,RMG_U);
+        int i,j;
+
+        SLICELOOP4
+        z(i,j) = double(U[(i+1)*x->srmgsi + ((i+j)&1)*x->srmghh + ((j+1)>>1)]);
+    }
+
+    ++nvc;
+    tvc += mb_now()-t0;
+    return ok;
+}
+
 void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
 {
     pgc = pgc_;
@@ -772,6 +879,8 @@ std::string nhflow_device_mb::info() const
     std::ostringstream s;
     s<<"multi-block semi-implicit step: "<<dev.size()<<" grids, "<<nfill<<" filled columns, "<<ssolves<<" eta solves of all grids on the host, "
      <<1000.0*ssolve_t/double(ssolves)<<" ms each";
+    if(nvc>0)
+    s<<", "<<nvc<<" preconditioner steps on the REEFMG devices of the grids (the V-cycles of all grids, "<<1000.0*tvc/double(nvc)<<" ms each, the rows "<<nvcrows<<" times)";
     if(nhbc>0)
     s<<", "<<nhbc<<" boundary updates of the open faces of blocks on the host, "<<1000.0*thbc/double(nhbc)<<" ms each";
     return s.str();

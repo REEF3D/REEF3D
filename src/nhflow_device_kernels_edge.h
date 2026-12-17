@@ -155,6 +155,10 @@ NHF_INL void nhk_edge(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, d
             const sfr dd = unb - uni;
             const sfr ebs = (h0+eb>1.0e-6f) ? eb : hb - h0;
             eg = 0.25f*(ebs + ei) + (h0*(ebs + ei) + ebs*ei)/(2.0f*(sb + h0)) + S*dd/(4.0f*g) + dd*dd/(16.0f*g);
+
+            // the normal velocity without the cancellation of sqrt(g hb) - sqrt(g hi) in deep water (80 m/s at 650 m):
+            // 0.5 (unb + uni) + g (hb - hi) / S, hb - hi = eb - eta of the interior
+            ung = 0.5f*(unb + uni) + g*(ebs - ei)/S;
             }
         }
         else

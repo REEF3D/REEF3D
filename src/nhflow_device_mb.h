@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #define NHFLOW_DEVICE_MB_H_
 
 #include<string>
+#include"reefamr.h"
 #include<vector>
 #include<utility>
 
@@ -69,6 +70,7 @@ public:
     std::string name() const;
     std::string info() const;
     double dxmin() const {return dxm;}
+    bool vcycles_on() const {return vdev;}
     std::string failure() const;
 
 private:
@@ -91,6 +93,12 @@ private:
     void fill(std::initializer_list<int> slots);
     void fill_state();                      // nhflow_amr::fill_level0 with bc_patch, and si_fillF
     void solve(lexer*,ghostcell*);          // the eta system of all grids (the host)
+    //  single precision (A 500 1, 2): the V-cycles of the preconditioner of the eta system (reefamr::rsi_ras) on the
+    //  REEFMG device of every grid (nhflow_device::srmg), the Krylov iteration of all grids on the host
+    bool vdev = false;
+    bool vcycles(std::vector<reefamr::rsi_vjob>&);
+    long nvc = 0, nvcrows = 0;
+    double tvc = 0.0;
 
     // the blocks with open faces (G 54, B 522: ioflow_amr_block): their boundary values from the host (nhflow_device::hbc)
     struct hostbc

@@ -785,6 +785,45 @@ void reefamr::rsi_ras(int r, int z)
 {
     // one V-cycle per level-0 grid on the residual of its own rows (zero on the cells around it), the result on its
     // own rows: restricted additive Schwarz over the grids with a multigrid subdomain solve
+
+    // the V-cycles on a device (rsi_vdev): all grids at once
+    if(rsi_vdev)
+    {
+        std::vector<rsi_vjob> jobs;
+
+        for(auto c : rsg)
+        {
+            if(c->lev>0)
+            continue;
+
+            slice &R = *c->v[r];
+            vec2D &rv = *c->rv;
+            const vector<int> &w = c->own;
+
+            std::fill(rv.V.begin(),rv.V.end(),0.0);
+            for(size_t k=0; k<w.size(); k+=3)
+            rv.V[w[k+2]] = R(w[k],w[k+1]);
+
+            jobs.push_back(rsi_vjob{c->g,c->q,&c->R.e->mat(),c->rebuild!=0,&rv,c->z});
+        }
+
+        if(rsi_vdev(jobs))
+        {
+            for(auto c : rsg)
+            {
+                if(c->lev>0)
+                continue;
+
+                c->rebuild = 0;
+                slice &Z = *c->v[z];
+                const vector<int> &w = c->own;
+                for(size_t k=0; k<w.size(); k+=3)
+                Z(w[k],w[k+1]) = (*c->z)(w[k],w[k+1]);
+            }
+            return;
+        }
+    }
+
     for(auto c : rsg)
     {
         if(c->lev>0)

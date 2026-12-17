@@ -42,6 +42,8 @@ class slice;
 class sixdof_obj;
 class reefckpt;
 class si_eta2D;
+class matrix2D;
+class vec2D;
 
 using namespace std;
 
@@ -1027,6 +1029,11 @@ protected:
     virtual void rsi_run(int g, const std::function<void()> &f);
     struct rsi_g;
     vector<rsi_g*> rsg;             // the grids of the eta system
+    //  the V-cycles of the restricted additive Schwarz preconditioner on a device (NHFLOW A 500, nhflow_device_mb): per
+    //  level-0 grid g its rows (M, rebuild: changed since the last cycle), the residual rv on its own rows (0 elsewhere),
+    //  z of all its cells; false: the CPU's V-cycles
+    struct rsi_vjob { int g; lexer *q; const matrix2D *M; bool rebuild; const vec2D *rv; slice *z; };
+    std::function<bool(std::vector<rsi_vjob>&)> rsi_vdev;
     vector<int> rsig;               // their ids: -1, lev[0], lev[1], ...
     int rsi_layout = -1;            // regrids at the setup
     ghostcell *rsipgc = nullptr;

@@ -578,6 +578,9 @@ void nhflow_device::si_end(lexer *p)
         int *a = K.a;
         a[0]=offF[NA_STX]; a[1]=offF[NA_STY]; a[2]=offF[NA_SWL0]; a[3]=offF[NA_WL]; a[4]=offF[NA_E0]; a[5]=offF[NA_DET];
         a[6]=offF[NA_DEP]; a[7]=offF[NA_DZN]; a[8]=offF[NA_DXN]; a[9]=offF[NA_DYN]; a[10]=offF[NA_SGE]; a[11]=offB[NB_FS4];
+        a[12]=offF[NA_SE0];
+        K.ti[10] = bits==32 ? 1 : 0;
+        K.r[54] = 1.0e-6;
         run(NHK_seta,K);
     }
 
@@ -918,6 +921,9 @@ void nhflow_device::si_assemble(lexer *p)
     int *k = K.a;
     k[0]=offF[NA_SRW]; k[1]=offF[NA_SWL0]; k[2]=offF[NA_SQXE]; k[3]=offF[NA_SQYE]; k[4]=offF[NA_SQXNS]; k[5]=offF[NA_SQYNS];
     k[6]=offF[NA_SETI]; k[7]=offF[NA_SE0]; k[8]=offF[NA_DXN]; k[9]=offF[NA_DYN]; k[10]=offF[NA_SGE]; k[11]=offB[NB_FS4];
+    k[12]=offF[NA_DEP];
+    K.ti[10] = bits==32 ? 1 : 0;
+    K.r[54] = 1.0e-6;
     run(NHK_srhsw,K);
     }
 }
@@ -978,7 +984,7 @@ void nhflow_device::si_solve(lexer *p)
 
     get2(NA_SAX,si->ax.V);
     get2(NA_SAY,si->ay.V);
-    get2(NA_SRW,si->rhsW.V);
+    get_rhsw(si->rhsW.V,sd->depth.V);
     get2(NA_SBD,si->bdiag.V);
     get2(NA_SETI,si->etaI.V);
 
@@ -1266,7 +1272,13 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
     cmp2("ax",NA_SAX,si->ax.V,iu,p->knoy);
     cmp2("ay",NA_SAY,si->ay.V,p->knox,jv);
     cmp2("qxE",NA_SQXE,si->qxE.V,iu,p->knoy);
-    cmp2("rhsW",NA_SRW,si->rhsW.V,p->knox,p->knoy);
+    {
+    // single precision: rhsW - depth on the device
+    std::vector<double> rw(NS);
+    for(long q=0; q<NS; ++q)
+    rw[q] = si->rhsW.V[q] - (bits==32 ? sd->depth.V[q] : 0.0);
+    cmp2("rhsW",NA_SRW,rw.data(),p->knox,p->knoy);
+    }
     cmp2("etaI",NA_SETI,si->etaI.V,p->knox,p->knoy);
     cmp3s("UHD",NA_SUD,si->UHD,p->knox,p->knoy);
     cmp3s("QAx",NA_SQAX,si->QAx,iu,p->knoy);

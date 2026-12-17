@@ -474,6 +474,14 @@ public:
     void si_reduce(lexer*);
     int si_stages() const {return srk;}
     int sred_win[4] = {0,-1,0,-1};
+    //  rhsW of the eta system to the host (single precision: the device holds rhsW - depth, the depth added in double)
+    void get_rhsw(double *v, const double *depth)
+    {
+        if(bits==64) { get<double>(NA_SRW,v,NS); return; }
+        get<float>(NA_SRW,v,NS);
+        for(long q=0; q<NS; ++q)
+        v[q] += depth[q];
+    }
     //  a block of the multi-block grid with open faces (G 54, B 522: ioflow_amr_block): its boundary values from the host
     //  (si_begin: hbc(0) the ghost cells of the velocities after the edges, hbc(1) the ghost level after its copies); the
     //  faces of the in- and outflow as the CPU sets their type (bc_setup)

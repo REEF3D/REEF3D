@@ -594,6 +594,15 @@ NHF_INL void nhk_sbc(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, de
         const sfr R = ung + 2.0f*nhf_sqrt(P.g*nhf_max(hg,1.0e-6f));
         fd[3] = nhf_max(3.0f*ci - R, 0.0f);
         fd[2] = hi*(R - 2.0f*ci) + fd[3]*etai;
+
+        // single precision: R - 2 ci without the cancellation of the two speeds of deep water, 2 g (hg - hi) / (cg + ci)
+        // with hg - hi the difference of the levels above still water (a[28] the ghost level)
+        if(sizeof(sfr)==4 && hg>1.0e-6f)
+        {
+        const sfr dR = ung + 2.0f*P.g*(F[P.a[28]+qg] - etai)/(nhf_sqrt(P.g*hg) + ci);
+        fd[3] = nhf_max(ci - dR, 0.0f);
+        fd[2] = hi*dR + fd[3]*etai;
+        }
         }
 
         else
@@ -1306,8 +1315,18 @@ NHF_INL void nhk_srhsw(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     return;
 
     const int g0 = P.a[10];
-    F[P.a[0]+q] = F[P.a[1]+q] - P.dt*(P.th*nhf_sdiv2(P,F,g0,F+P.a[2],F+P.a[3],q,i,j)
-                                    + (1.0f-P.th)*nhf_sdiv2(P,F,g0,F+P.a[4],F+P.a[5],q,i,j));
+    const sfr d = P.dt*(P.th*nhf_sdiv2(P,F,g0,F+P.a[2],F+P.a[3],q,i,j) + (1.0f-P.th)*nhf_sdiv2(P,F,g0,F+P.a[4],F+P.a[5],q,i,j));
+
+    // single precision (ti[10] 1): rhsW - depth (the host adds the depth in double), from eta^n where WL0 = eta^n + depth,
+    // so that a deep column keeps the digits of eta (a[12] depth)
+    if(P.ti[10]==1)
+    {
+    const sfr wl0 = F[P.a[1]+q], e0 = F[P.a[7]+q], dep = F[P.a[12]+q];
+    F[P.a[0]+q] = (nhf_abs(e0 + dep - wl0) <= P.r[54]*(wl0 + 1.0f) ? e0 : wl0 - dep) - d;
+    }
+    else
+    F[P.a[0]+q] = F[P.a[1]+q] - d;
+
     F[P.a[6]+q] = F[P.a[7]+q];
 }
 
@@ -1360,7 +1379,8 @@ NHF_INL void nhk_sfup(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
 //  ------------------------------------------------------------------------------------------------------- eta_update
 //  SLICELOOP4: a: [0] Tx, [1] Ty, [2] WL0, [3] WL, [4] eta, [5] detadt, [6] depth, [7] DZN, [8] DXN, [9] DYN, [10] the
-//  geometry; b: [11] flagslice4 > 0
+//  geometry; b: [11] flagslice4 > 0; [12] eta^n (ti[10] 1, single precision: eta from eta^n where WL0 = eta^n + depth, so
+//  that a deep column keeps the digits of eta: WL = 650 m holds it to 6e-5 m in float)
 NHF_INL void nhk_seta(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -1382,8 +1402,18 @@ NHF_INL void nhk_seta(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const sfr w = wl0 - P.dt*s;
     const sfr wl = nhf_max(w,0.0f);
 
+    const sfr dep = F[P.a[6]+q];
+    sfr eta = wl - dep;
+
+    if(P.ti[10]==1 && w>0.0f)
+    {
+    const sfr e0 = F[P.a[12]+q];
+    if(nhf_abs(e0 + dep - wl0) <= P.r[54]*(wl0 + 1.0f))
+    eta = e0 - P.dt*s;
+    }
+
     F[P.a[3]+q] = wl;
-    F[P.a[4]+q] = wl - F[P.a[6]+q];
+    F[P.a[4]+q] = eta;
     F[P.a[5]+q] = (wl - wl0)/P.dt;
 }
 
