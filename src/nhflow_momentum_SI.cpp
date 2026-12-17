@@ -2451,6 +2451,27 @@ void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
         }
     }
 
+    // Coriolis force (W 211) with one stage (A 510 11, A 549 1): Crank-Nicolson in the predictor, f x (UH^n + UH*)/2
+    // in place of f x UH^n of F and G. With a_u, a_v the other explicit increments of the cell, c = f dt/2:
+    //     UH* = UH^n + (a_u + c a_v + 2 c (VH^n - c UH^n))/(1 + c^2),  VH* = VH^n + (a_v - c a_u - 2 c (UH^n + c VH^n))/(1 + c^2)
+    // (without a_u, a_v a rotation by 2 atan(c)). The forward step grew an inertial oscillation by sqrt(1 + (f dt)^2)
+    // per step, also in the second pass of tl2 (both passes take the sources of t^n): f-plane, flat bed, 48 x 48,
+    // f dt 0.18, the kinetic energy e-folding in about a day; the seamount at rest of Beckmann and Haidvogel grew
+    // its spurious currents with e-folding 5 days (f dt 0.056). With several stages (A 510 12, 13) the Runge-Kutta
+    // steps take the force as before, and so does VRANS (vr_predictor: the inertia factor of the cell).
+    if(pmet!=nullptr && pmet->coriolis && rk==1 && p->j_dir==1 && !vr)
+    LOOP
+    if(p->wet[IJ]==1)
+    {
+        const double fc = pmet->Fc(i,j), c = 0.5*p->dt*fc;
+        const double U0 = UHs[PIJK], V0 = VHs[PIJK];
+        const double au = UHo[PIJK] - U0 - p->dt*fc*V0;
+        const double av = VHo[PIJK] - V0 + p->dt*fc*U0;
+        const double r = 1.0/(1.0 + c*c);
+        UHo[PIJK] = U0 + (au + c*av + 2.0*c*(V0 - c*U0))*r;
+        VHo[PIJK] = V0 + (av - c*au - 2.0*c*(U0 + c*V0))*r;
+    }
+
     // VRANS: the explicit terms times the inertia factor
     if(vr)
     vr_predictor(p,d,UHs,VHs,WHs,UHo,VHo,WHo,a);
