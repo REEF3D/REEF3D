@@ -1618,6 +1618,8 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `nhflow_3d_si_mb_nh_split4` (`_mpi2`) | 1/2 | the same basin as four blocks (a corner of four blocks), on one and two ranks: same_as `nhflow_3d_si_mb_nh_split2` |
 | `nhflow_3d_si_mb_basin_wavy_nh` | 1 | `nhflow_3d_si_mb_basin_wavy` with A 520 2: four wavy curvilinear blocks, A 539 1 |
 | `nhflow_3d_si_mb_basin_fine_density_nh` | 1 | `nhflow_3d_si_mb_basin_fine_density` with A 520 2: the density with the non-hydrostatic pressure on curvilinear blocks |
+| `nhflow_2d_si_nh_region_waves` | 1 | NHFLOW semi-implicit with the non-hydrostatic pressure in a region (A 630): linear waves kh 1 from a relaxation zone into a hydrostatic region, the weight ramped over one wavelength, the phi term of w divided by the weight (patch NHFLOW Regional Ocean/0008) |
+| `nhflow_3d_si_mb_nh_region` | 1 | `nhflow_3d_si_mb_nh_split2` with the non-hydrostatic pressure in the -x block only (A 630, ramp 1 m): the block beyond hydrostatic, the coupled solve over both blocks |
 | `nhflow_3d_si_amr_basin` (`_mpi2`) | 1/2 | `nhflow_3d_si_basin_mpi2` with a patch over the step of the water level: NHFLOW hydrostatic semi-implicit on the levels, layer discharges matched on the box faces |
 | `nhflow_3d_si_amr_still` | 1 | `nhflow_3d_amr_still` semi-implicit: the tank with bed ramps under the patch edges stays at rest |
 | `nhflow_3d_si_mb_amr` | 1 | `nhflow_3d_si_mb_basin_fine` with a patch across the block vertex: blocks and patches in one eta system |

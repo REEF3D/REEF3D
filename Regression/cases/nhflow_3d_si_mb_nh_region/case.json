@@ -1,0 +1,7 @@
+{
+ "base": "nhflow_3d_si_mb_nh_split2",
+ "description": "nhflow_3d_si_mb_nh_split2 with the non-hydrostatic pressure in the -x block only (A 630 x < 4 m, ramp 1 m): the block beyond is hydrostatic (nAct 0), the coupled solve over both blocks.",
+ "ctrl_add": ["A 630 -10.0 4.0 -10.0 10.0 1.0"],
+ "tags": ["3d", "nhflow", "semi_implicit", "nonhydrostatic", "curvilinear", "multiblock"],
+ "covers": ["A 630 on a multi-block grid: the weights from the physical positions, the same on both sides of a block interface"]
+}

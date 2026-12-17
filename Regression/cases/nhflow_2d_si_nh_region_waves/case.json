@@ -1,0 +1,16 @@
+{
+ "description": "NHFLOW semi-implicit with the non-hydrostatic pressure in a region (A 630): linear waves kh 1 (T 2.299 s, depth 1 m, 30 cells per wavelength, 10 layers) from a relaxation zone into a hydrostatic region beyond x = 47.12 m, the ramp of the weight one wavelength (6.28 m) inside the region; the phi term of w divided by the weight. Over 60 periods: reflection 0.47 % (sharp edge 6.6 %), the transmitted height within 0.15 % of the conservation of the energy flux.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 500,
+ "tags": [
+  "2d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "iowave"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::nh_region (A 630), nhvw: the phi term of w divided by the weight of the column; nAct 0 outside the regions"
+ ]
+}
