@@ -44,6 +44,7 @@ Architect: Hans Bihs
 #include<cstdint>
 #include"nhflow_pjm_ho.h"
 #include"nhflow_membrane_beta.h"
+#include"met_forcing.h"
 #include<cmath>
 #include<cstdlib>
 #include<cstring>
@@ -195,14 +196,16 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow)
     no(p->E10>0,"DEM (E 10)");
     no(p->P160>0,"long-run statistics (P 160)");
     no(p->W150>0,"the landslide (W 150)");
-    no(p->W200>0 || p->W211>0,"atmospheric forcing and Coriolis (W 200, W 211)");
+    no(p->W200>0,"atmospheric forcing (W 200)");
     no(p->periodic1>0 || p->periodic2>0 || p->periodic3>0,"periodic boundaries");
     no(p->P64>0 || p->P65>0 || p->P66>0,"pressure and velocity probes (P 64, P 65, P 66)");
     no(p->P133>0 || p->P134>0,"run-up output (P 133, P 134)");
     no(p->P186>0,"averaged surface output (P 186)");
     no(d->Fext!=nullptr || d->Gext!=nullptr || d->Hext!=nullptr,"external momentum sources");
     no(d->zeta!=nullptr || d->hull!=nullptr,"a hull on the water (X 13 2)");
-    no(d->wave!=nullptr || d->met!=nullptr || d->slide!=nullptr || d->thinbody!=nullptr,"coupled models of the water column");
+    // met_forcing with the Coriolis force only (W 211 without W 200): on the device
+    no(d->wave!=nullptr || (d->met!=nullptr && (d->met->wind || d->met->pressure)) || d->slide!=nullptr || d->thinbody!=nullptr,
+       "coupled models of the water column");
 
     // no solids inside the grid: the solid columns are a later stage (wetting and drying: A 540 1, nhflow_device::wetdry)
     {
@@ -431,6 +434,8 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_EBF] = ne*p->knoz;
     len[NA_EDQ] = ne>0 ? 8 : 0;
     len[NA_EDH] = 2*ne;
+    fcon = pd->met!=nullptr && pd->met->coriolis;
+    len[NA_FC] = fcon ? NS : 0;
     len[NA_RED] = 8L*p->knox*NHF_RED;
     len[NA_GC] = 2*ntot;
     len[NA_GT] = gtmax;
@@ -1079,6 +1084,16 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
     for(size_t e=0; e<ofl.size(); ++e)
     I[offI[NI_OFL]+e] = ofl[e];
+
+    // the Coriolis parameter of the columns (W 211; constant in time)
+    if(fcon)
+    {
+        std::vector<double> fc(NS,0.0);
+        for(long q=0; q<NS; ++q)
+        fc[q] = pd->met->Fc.V[q];
+
+        if(bits==64) put<double>(NA_FC,fc.data(),NS); else put<float>(NA_FC,fc.data(),NS);
+    }
 
     // the WENO coefficients of the faces of an index (weno_nug_func: staggering 1, the faces i+1/2): qf[6][2],
     // isf[6][3], cf[6]
@@ -2104,6 +2119,7 @@ void nhflow_device::stage(lexer *p, int s)
     a[43] = tqon ? int(offF[NA_TQ]) : -1;
     a[44] = tm>0 ? int(offF[s==rk-1 ? NA_WL : NA_WLN]) : 0;
     a[45]=offF[NA_DZP]; a[46]=offF[NA_SGZ]; a[47] = tm>0 ? int(offF[NA_TC]) : 0;
+    a[48] = fcon ? int(offF[NA_FC]) : -1;
     run(NHK_mom,K);
     }
 

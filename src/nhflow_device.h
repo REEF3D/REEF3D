@@ -121,6 +121,7 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_EBG, NA_EBF, NA_EDQ,         // the open edges (B 520 3-6): the background at the faces, its profile,
                                                 // r(t) Q of a side ...
                 NA_EDH,                         // ... the ghost level of the step (iowave::edge_h)
+                NA_FC,                          // the Coriolis parameter of the columns (W 211)
                 NA_RED,                         // results of nhk_reduce
                 NA_GC,                          // constants of the ghost cell lists
                 NA_GT,                          // values of a list where a source is also a target
@@ -272,6 +273,7 @@ private:
     nhflow_device_waves wv;
     long ne=0;                    // the edge cells
     bool zbg=false;               // a zone column with a background
+    bool fcon=false;              // the Coriolis force (W 211)
     std::vector<int> ofl;         // the open faces: face, ghost cell of the state, its column, the column of the depth, x 0 y 1
     std::vector<char> ofmark;     // ... per face of the probes: 1 an open x-face, 2 an open y-face
     void background(lexer*);

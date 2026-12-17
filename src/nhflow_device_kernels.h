@@ -158,7 +158,7 @@ struct nhf_par
     sfr a541;                    // A 541: the depth of a cliff column in horizontal cells (nhflow_drywall::cliff)
     sfr b57;                     // B 57: the roughness of side and top walls (A 519 2)
     sfr pad5;
-    int a[48];                   // the arrays of the launch (element offsets in their block)
+    int a[64];                   // the arrays of the launch (element offsets in their block)
 };
 
 NHF_INL int nhf_c(const nhf_par P, int i, int j, int k)
@@ -1794,6 +1794,17 @@ NHF_INL void nhk_mom(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     fu += e*P.g*(dfx[q] - dfx[q-P.jmax])/dxn;
     fv += e*P.g*(dfy[q] - dfy[q-1])/dyn;
 
+    // the Coriolis force (W 211, met_forcing::source_nhflow): [48] f of the columns (-1 none), the momenta of the stage
+    // input
+    if(P.a[48]>=0)
+    {
+    const sfr fc = F[P.a[48]+q];
+    fu += fc*F[P.a[4]+n];
+
+    if(P.jdir==1)
+    fv -= fc*F[P.a[3]+n];
+    }
+
     // the non-hydrostatic pressure of the last projection (nhflow_pjm_corr::upgrad, vpgrad, wpgrad): the WL of the stage
     // output, the sigma metrics of the stage input
     if(P.a[26]>=0 && B[P.a[30]+q]==1)
@@ -2725,7 +2736,7 @@ struct nhf_host_par
     int i0=0, j0=0, k0=0, ni=0, nj=0, nk=0, n=0, form=0, a532=0, zero=0, fric=0, wsw=0, nlim=2, xsl=0, dw=0, dif=0;
     double g=9.81, g981=9.81, dt=0.0, c0=0.0, c1=1.0, cdt=0.0, ydir=1.0, a544=0.001, a531=3.0, psi=1.0e-6, eps=0.0, wdc=0.001;
     double wph=0.0, wrp=0.0, w1=1000.0, rw1=0.001, alf=1.0, wdeep=0.0, a541=0.0, b57=0.0;
-    int a[48]={0};
+    int a[64]={0};
 };
 
 template<class PAR,class REAL> void nhf_par_from(PAR &Q,const nhf_host_par &H)
@@ -2739,7 +2750,7 @@ template<class PAR,class REAL> void nhf_par_from(PAR &Q,const nhf_host_par &H)
     Q.ydir=REAL(H.ydir); Q.a544=REAL(H.a544); Q.a531=REAL(H.a531); Q.psi=REAL(H.psi); Q.eps=REAL(H.eps); Q.wdc=REAL(H.wdc);
     Q.wph=REAL(H.wph); Q.wrp=REAL(H.wrp); Q.w1=REAL(H.w1); Q.rw1=REAL(H.rw1); Q.alf=REAL(H.alf);
     Q.wdeep=REAL(H.wdeep); Q.a541=REAL(H.a541); Q.b57=REAL(H.b57); Q.pad5=REAL(0.0);
-    for(int m=0;m<48;++m) Q.a[m]=H.a[m];
+    for(int m=0;m<64;++m) Q.a[m]=H.a[m];
 }
 
 //  the work items of a launch
