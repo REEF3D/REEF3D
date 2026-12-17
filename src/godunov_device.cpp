@@ -42,15 +42,15 @@ godunov_device::~godunov_device()
 
 bool godunov_device::use(lexer *p)
 {
-    if(p->N60<=0 || !(p->N40==5 || p->N40==6))
+    if(p->N68<=0 || !(p->N40==5 || p->N40==6))
     return false;
 
     const char *why = nullptr;
 
-    if(p->N60==1)
-    why = "the Metal GPU is not built for REEF3D::CFD yet (N 60 2, 3: the reference device)";
-    else if(p->N60>3)
-    why = "N 60 is 0 (CPU), 2 (reference device, single precision) or 3 (reference device, double precision)";
+    if(p->N68==1)
+    why = "the Metal GPU is not built for REEF3D::CFD yet (N 68 2, 3: the reference device)";
+    else if(p->N68>3)
+    why = "N 68 is 0 (CPU), 2 (reference device, single precision) or 3 (reference device, double precision)";
     else if(p->N59>0 && p->F30>0)
     why = "the momentum carried with the mass flux (N 59) is not on the device";
     else if(p->N65>0 && p->N57>0.0 && p->F30>0)
@@ -62,7 +62,7 @@ bool godunov_device::use(lexer *p)
     {
         static bool said = false;
         if(!said && p->mpirank==0)
-        cout<<"N 60: "<<why<<" - the Godunov convection runs on the CPU"<<endl;
+        cout<<"N 68: "<<why<<" - the Godunov convection runs on the CPU"<<endl;
         said = true;
         return false;
     }
@@ -100,12 +100,12 @@ void godunov_device::build(lexer *p)
     if(o>=long(INT_MAX) || 4*ncell>=long(INT_MAX))
     err = "the grid of the rank is too large for the offsets of the kernels";
     else
-    dev = cfd_device::create(p->N60,err);
+    dev = cfd_device::create(p->N68,err);
 
     if(dev==nullptr)
     {
         if(p->mpirank==0)
-        cout<<"N 60: "<<err<<" - the Godunov convection runs on the CPU"<<endl;
+        cout<<"N 68: "<<err<<" - the Godunov convection runs on the CPU"<<endl;
         failed = true;
         cpu = new godunov(p);
         return;
@@ -144,7 +144,7 @@ void godunov_device::build(lexer *p)
     static bool said = false;
 
     if(p->mpirank==0 && !said)
-    cout<<"N 60 "<<p->N60<<": the Godunov convection of the one-step scheme on the device: "<<dev->name()
+    cout<<"N 68 "<<p->N68<<": the Godunov convection of the one-step scheme on the device: "<<dev->name()
         <<" - the two loops of godunov as kernels, the fields converted in and out at every call"<<endl;
 
     said = true;
@@ -218,7 +218,7 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     if(!dev->sync(err))
     {
         if(p->mpirank==0)
-        cout<<"N 60: "<<err<<" - the Godunov convection runs on the CPU from here on"<<endl;
+        cout<<"N 68: "<<err<<" - the Godunov convection runs on the CPU from here on"<<endl;
         failed = true;
         cpu = new godunov(p);
         cpu->start(p,a,f,ipol,U,V,W);

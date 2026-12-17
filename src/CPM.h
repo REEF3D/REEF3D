@@ -80,7 +80,7 @@ public:
     void topo_update(lexer*, fdm*, ghostcell*, sediment_fdm*);
     void bedzh_update(lexer*, fdm*, ghostcell*, sediment_fdm*);
     void topo_column(lexer*, fdm*, ghostcell*);
-    void topo_iso(lexer*, ghostcell*, field&);
+    void topo_iso(lexer*, fdm*, ghostcell*, field&);
     double ptopo(lexer*, fdm*, double, double, double);
     // ptopo at a parcel position, kept per parcel with the position and the step (the bed level sets do not
     // change during the sub-steps of a step, the grains at rest ask for the same positions every sub-step)

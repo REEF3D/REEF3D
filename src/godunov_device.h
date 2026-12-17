@@ -38,7 +38,7 @@ class godunov;
 using namespace std;
 
 // The Godunov convection of the one-step schemes (godunov, N 40 5 and 6) with its two loops as
-// kernels on a device (N 60 2: the reference device in single precision, N 60 3: in double), the
+// kernels on a device (N 68 2: the reference device in single precision, N 68 3: in double), the
 // first part of REEF3D::CFD on a device. The host hands over the transported field, the advecting
 // velocities and the level set with their ghost cells, the device works out the slopes and
 // transverse terms of the control volumes of the extended range (cfk_gslope) and the convection
@@ -50,7 +50,7 @@ using namespace std;
 // are converted in and out at every call. The time is won when the step stays on the device.
 //
 // Not on the device (use() says no, with the reason; godunov is taken): N 59 (the momentum with
-// the mass flux), N 65 (the semi-Lagrangian air), the mesh refinement (G 1), N 60 1 (Metal).
+// the mass flux), N 65 (the semi-Lagrangian air), the mesh refinement (G 1), N 68 1 (Metal).
 class godunov_device final : public convection, public increment
 {
 public:
@@ -59,7 +59,7 @@ public:
 
 	void start(lexer*,fdm*,field&,int,field&,field&,field&) override final;
 
-    // N 60 asks for the device and the run is one it covers; if not, the reason once on rank 0
+    // N 68 asks for the device and the run is one it covers; if not, the reason once on rank 0
     static bool use(lexer*);
 
 private:

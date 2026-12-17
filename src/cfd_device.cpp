@@ -25,7 +25,7 @@ Architect: Hans Bihs
 #include"cfd_device_kernels.h"
 #include <vector>
 
-//  The reference devices of REEF3D::CFD on a device (N 60 2, 3): the kernels of
+//  The reference devices of REEF3D::CFD on a device (N 68 2, 3): the kernels of
 //  cfd_device_kernels.h in loops on the CPU, on arrays of the precision of the
 //  device.
 
@@ -94,7 +94,7 @@ cfd_device* cfd_device::create(int kind,std::string &err)
     return new cfd_device_ref<double,cfk64::cfk_par>(&cfk64::cfk_run);
 
     if(kind==1)
-    err = "the Metal GPU is not built for REEF3D::CFD yet (N 60 2 and 3: the reference device)";
+    err = "the Metal GPU is not built for REEF3D::CFD yet (N 68 2 and 3: the reference device)";
     else
     err = "no such device";
 

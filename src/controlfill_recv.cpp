@@ -99,7 +99,9 @@ void control::ctrlrecv()
     dd++;
     A236 = ictrl[ii];
     ii++;
-    A300 = ictrl[ii];
+    A270 = ictrl[ii];
+    ii++;
+    A500 = ictrl[ii];
     ii++;
     A251 = ictrl[ii];
     ii++;
@@ -604,8 +606,6 @@ void control::ctrlrecv()
     ii++;
     A610 = ictrl[ii];
     ii++;
-    A630 = ictrl[ii];
-    ii++;
     A611 = ictrl[ii];
     ii++;
     A612 = ictrl[ii];
@@ -1067,6 +1067,8 @@ void control::ctrlrecv()
     A778 = ictrl[ii];
     ii++;
     A758_m = ictrl[ii];
+    ii++;
+    A759 = ictrl[ii];
     ii++;
     A758_n = ictrl[ii];
     ii++;
@@ -2181,7 +2183,7 @@ void control::ctrlrecv()
     dd++;
     N67 = ictrl[ii];
     ii++;
-    N60 = ictrl[ii];
+    N68 = ictrl[ii];
     ii++;
     N56 = dctrl[dd];
     dd++;
@@ -2373,8 +2375,6 @@ void control::ctrlrecv()
     P91 = dctrl[dd];
     dd++;
     P92 = ictrl[ii];
-    ii++;
-    P93 = ictrl[ii];
     ii++;
     P101 = ictrl[ii];
     ii++;
@@ -2994,10 +2994,6 @@ void control::ctrlrecv()
     S144 = dctrl[dd];
     dd++;
     S146 = dctrl[dd];
-    dd++;
-    S147 = dctrl[dd];
-    dd++;
-    S148 = dctrl[dd];
     dd++;
     S140 = dctrl[dd];
     dd++;
@@ -4684,15 +4680,6 @@ void control::ctrlrecv()
     {
         Darray(A611_z,A611);
         Darray(A611_c,A611);
-    }
-
-    if(A630>0)
-    {
-        Darray(A630_x1,A630);
-        Darray(A630_x2,A630);
-        Darray(A630_y1,A630);
-        Darray(A630_y2,A630);
-        Darray(A630_l,A630);
     }
 
     if(A612>0)
@@ -6559,20 +6546,6 @@ void control::ctrlrecv()
         A611_z[n] = dctrl[dd];
         dd++;
         A611_c[n] = dctrl[dd];
-        dd++;
-    }
-
-    for(n=0;n<A630;++n)
-    {
-        A630_x1[n] = dctrl[dd];
-        dd++;
-        A630_x2[n] = dctrl[dd];
-        dd++;
-        A630_y1[n] = dctrl[dd];
-        dd++;
-        A630_y2[n] = dctrl[dd];
-        dd++;
-        A630_l[n] = dctrl[dd];
         dd++;
     }
 

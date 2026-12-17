@@ -93,13 +93,8 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     phll0 = pphll;
     pmom0 = ppmom;
 
-    // G 7, G 14 not given (-1): subcycling and the largest rectangles of marked tiles.  Subcycling for the hydrostatic and
-    // the Boussinesq model (A 220 0, 4): 15-50 % less time at the accuracy of one step for all levels in every case
-    // measured (validation 05 and 08 of SFLOW AMR speed); not with the non-hydrostatic pressure (A 220 1-3, where the
-    // level solves can cost more than they save), the semi-implicit water (A 210 11-13) and multi-block grids, which
-    // run without it.  G 14 2: the largest rectangles, merged where their box computes fewer cells (validation 09)
-    if(p->G7<0)
-    p->G7 = (p->G1>0 && (p->A220==0 || p->A220==4) && p->A226==0 && p->geo_mb==0) ? 1 : 0;
+    // G 7 defaults to 0 (one time step for all levels, as in the other models); subcycling only with an explicit G 7 1.
+    // G 14 not given (-1): 2, the largest rectangles, merged where their box computes fewer cells (validation 09)
     if(p->G14<0)
     p->G14 = 2;
 

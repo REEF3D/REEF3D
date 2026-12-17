@@ -26,16 +26,16 @@ Architect: Hans Bihs
 
 #include <cmath>
 
-//  The kernels of the CFD device path (N 60), written once and compiled three
+//  The kernels of the CFD device path (N 68), written once and compiled three
 //  times (the pattern of nhflow_device_kernels.h):
 //
 //    - as Metal Shading Language for the Apple GPU: the text below,
 //      stringified into cfd_kernel_source (no Metal backend yet: it comes
 //      with the step that stays on the device),
 //    - as C++ in namespace cfk32 (sfr = float): the reference device
-//      (N 60 2), the same arithmetic in loops on the CPU,
+//      (N 68 2), the same arithmetic in loops on the CPU,
 //    - as C++ in namespace cfk64 (sfr = double): the same scheme in double
-//      (N 60 3), which gives the numbers of the CPU code.
+//      (N 68 3), which gives the numbers of the CPU code.
 //
 //  The text stays inside the common subset of C++ and MSL: int, sfr, cfk_u8,
 //  structs, no long, no double, no library calls, no preprocessor
