@@ -66,6 +66,7 @@ void control::ini_default()
     A260=0;      // int turbulence model
     A270=0;      // int SFLOW on a device (sflow_device.h), the explicit hydrostatic step (A 210 2/3, A 220 0) with wetting and drying in a closed basin on one rank, in single precision: 0 CPU, 1 Metal GPU (macOS), 2 reference device (the kernels on the CPU, single precision), 3 reference device in double (as the CPU path to round-off)
     A500=0;      // int NHFLOW on a device (nhflow_device.h), the explicit hydrostatic step (A 510 2/3, A 520 0) with all cells wet on one rank, in single precision: 0 CPU, 1 Metal GPU (macOS), 2 reference device (the kernels on the CPU, single precision), 3 reference device in double (as the CPU step to round-off); a case it cannot run stays on the CPU step
+    A300=0;      // int FNPF on a device (fnpf_device.h), the time step of a plain wave basin (A 310 3, A 311 4, A 343 0, relaxation zones, all columns wet, no bodies, no mesh refinement) on one rank: 0 CPU, 1 Metal GPU (macOS), 2 reference device (the kernels on the CPU, single precision with the state in double-float), 3 reference device in double (as the CPU step to round-off, the solve on the host); a case it cannot run stays on the CPU step
     A261=0.267;  // double length scale factor
     A262=0.0667; // double parabolic turbulence model factor
     A263=10.0;   // double eddyv limiter factor set to high

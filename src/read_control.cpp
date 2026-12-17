@@ -227,6 +227,9 @@ void control::read_control(lexer* p)
                 case 264: control>>A264;
                          clear(c,numint);
                          break;
+                case 300: control>>A300;
+                         clear(c,numint);
+                         break;
                 case 305: control>>A305;
                          clear(c,numint);
                          break;

@@ -1,0 +1,272 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#ifndef FNPF_DEVICE_H_
+#define FNPF_DEVICE_H_
+
+#include <string>
+#include <vector>
+#include <utility>
+
+class lexer;
+class fdm_fnpf;
+class ghostcell;
+class ioflow;
+class slice;
+class reefmg_device;
+struct fnk_host_par;
+
+//  FNPF on a device (A 300): the RK3 time step of a plain wave basin on one
+//  rank - the free-surface conditions, the relaxation zones, the sigma grid,
+//  the Laplace equation and its solve - on the GPU.
+//
+//  The device holds the state: eta, Fifsf and the potential Fi, in
+//  double-float (two single-precision numbers per value, see
+//  fnpf_device_kernels.h), and runs every stage of fnpf_RK3 on them.  The
+//  Laplace equation is that of fnpf_laplace_cds2 with every column in the
+//  matrix-free form of N 27 (the column data of matrix_diag::fnpf_columns,
+//  here formed on the device, a wall as the zero of a horizontal coupling);
+//  it is solved by the REEFMG device of N 16 / N 28 (reefmg_device.h): the
+//  V-cycles in single precision and the outer BiCGStab in double-float, on
+//  level 0 of a hierarchy that lies in the memory of this device.  Fi, the
+//  right-hand side and the column data are formed there, nothing is copied.
+//  Between two outputs only the slices come back to the host
+//  (pull): the wave gauges, the free-surface outputs and the time step read
+//  them; the potential when an output of the fields is due.
+//
+//    A 300 1  Metal - the GPU of an Apple Silicon Mac (fnpf_device_metal.cpp,
+//             in every macOS build)
+//    A 300 2  reference - the same kernels in loops on the CPU, single
+//             precision and the REEFMG reference device; for testing the
+//             device path on any machine
+//    A 300 3  reference in double - the CPU step to round-off, the Laplace
+//             equation solved on the host by the solver of the CPU step; the
+//             kernels of the Laplace equation are compared with the assembly
+//             of the CPU in every stage (the largest differences in the
+//             summary).  Tells a difference of the scheme from one of the
+//             precision
+//
+//  The relaxation zones: iowave::eta_relax and fifsf_relax are linear in the
+//  value they relax, f -> A f + B.  The device takes A and B of every step
+//  from the CPU routines themselves, called on slices of zeros and ones
+//  after the wave generation of the step (zones()), and applies
+//  f += (1 - A) (B / (1 - A) - f) at the columns of the zones.  The wave
+//  theory, the ramp and the beach of the CPU are so the device's, whatever
+//  they are.
+//
+//  The ghost cells of eta and Fifsf: a gather list from the ghost cell
+//  routine of the CPU called on probe slices (as nhflow_device).
+
+//  arrays of the device in the block of numbers
+enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of the stages (double-float slices)
+                FA_F0, FA_F1, FA_F2,            // Fifsf
+                FA_KE, FA_KF,                   // the tendencies of the stage
+                FA_FX, FA_FY, FA_EX, FA_EY, FA_EXX, FA_EYY,
+                FA_FZ, FA_WL,
+                FA_DEP,                         // the still water depth wd - bed
+                FA_BX, FA_BY, FA_BXX, FA_BYY,
+                FA_SGZ,                         // sigz
+                FA_CS,                          // bx/W, ex/W, by/W, ey/W of the columns (four slices)
+                FA_BG,                          // Fi of the ghost node below the bed, minus Fi of the bed node
+                FA_US, FA_VS, FA_WS,
+                FA_TX, FA_TY,                   // the tables of x and y (FNK_TW numbers per index, -3 .. n+2)
+                FA_ZB, FA_ZT,                   // ZN, DZN (and DZN, DZP below) of the bed node and of the surface node
+                FA_ZK,                          // per layer ZN, DZN + DZN below
+                FA_SZW,                         // the weights of fnpf_sz_weights
+                FA_ZTE, FA_ZWE,                 // the zones of eta: targets (double-float), weights 1 - A
+                FA_ZTF, FA_ZWF,                 // ... of Fifsf
+                FA_FN,                          // Fi of the time level (A 321; the layout of level 0, double-float)
+                FA_X, FA_R, FA_MC, FA_ML,       // A 300 3: Fi, the right-hand side, the column data, the layers
+                FA_N};
+
+//  arrays of bytes
+enum fnf_byte {FB_WALL=0,                       // the walls of the columns: 1 i-1, 2 i+1, 4 j-1, 8 j+1
+               FB_RMG,                          // level 0 of the REEFMG device hierarchy (A 300 1/2)
+               FB_N};
+
+//  arrays of integers
+enum fnf_int {FI_GE=0, FI_GF,                   // the ghost cell lists of eta and Fifsf (target, source)
+              FI_ZE, FI_ZF,                     // the cells of the zone columns of eta and of Fifsf
+              FI_N};
+
+class fnpf_device_backend
+{
+public:
+    virtual ~fnpf_device_backend(){}
+
+    //  "Metal GPU Apple M3 Max", "reference (CPU, single precision)"
+    virtual std::string name() const=0;
+
+    //  32 or 64: the size of a number in the arrays
+    virtual int bits() const=0;
+
+    //  the three blocks of zeroed memory: numbers (bits()), bytes, integers; false with a message
+    virtual bool alloc(long nf,long nb,long ni,void *&F,unsigned char *&B,int *&I,std::string &err)=0;
+
+    //  queue a kernel
+    virtual void launch(int kernel,const fnk_host_par &P)=0;
+
+    //  wait for everything queued; false with a message if the device failed
+    virtual bool sync(std::string &err)=0;
+    //  the launches so far start on the device, without waiting for them
+    virtual void flush() {}
+
+    //  seconds the device was busy; 0 where not measured
+    virtual double busy() const {return 0.0;}
+
+    //  Metal with REEF3D_FNPF_DEVICE_PROFILE=1: every launch committed and timed on its own (slow, for analysis
+    //  only); the GPU time per kernel, per step of steps steps
+    virtual std::string profile_report(double steps) const {return "";}
+};
+
+#if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
+#define REEF3D_FNPF_METAL 1
+fnpf_device_backend* fnpf_device_metal_create(std::string &err);
+#else
+#define REEF3D_FNPF_METAL 0
+#endif
+
+class fnpf_device
+{
+public:
+    //  why A 300 cannot run this case; empty if it can.  After the initialisation of FNPF
+    static std::string unsupported(lexer*,fdm_fnpf*);
+
+    //  the backend of A 300, the arrays, the static fields, the ghost cell lists and the zones; err if not available
+    fnpf_device(lexer*,fdm_fnpf*,ghostcell*,ioflow*,std::string &err);
+    ~fnpf_device();
+
+    bool ok() const {return be!=nullptr;}
+    std::string name() const;
+    //  A 300 3: the Laplace equation is solved on the host
+    bool host_solve() const {return rmg==nullptr;}
+
+    //  the state of fdm_fnpf to the device: eta, Fifsf, the gradients of fsfdisc, Fz, Fi
+    void push(lexer*,fdm_fnpf*);
+    //  Fi of fdm_fnpf to the device (A 300 3: after the solve of the host)
+    void push_fi(lexer*,fdm_fnpf*);
+
+    //  the relaxation zones of this step from the routines of the CPU (after its wave generation of the step);
+    //  false with failure() if they are not what the device has
+    bool zones(lexer*,ghostcell*,ioflow*);
+
+    //  stage s (0, 1, 2) of fnpf_RK3 (queued): the tendencies, the stage values, the zones, the ghost cells, fsfdisc,
+    //  the sigma metrics and the Laplace equation of the stage values (the column data, the right-hand side from the
+    //  current Fi, the start value of the solve)
+    void stage(lexer*,int s);
+    //  the solve of the stage on the device; false with failure()
+    bool solve(lexer*,int s);
+    //  Fz of the stage values from the solved Fi (queued)
+    void fz(int s);
+    //  the surface velocities at the end of the step (queued)
+    void velocities(lexer*);
+
+    //  wait for the device
+    bool sync();
+
+    //  the stage values of stage s to slices of the host, and the fields of fsfdisc to fdm_fnpf (A 300 3)
+    void pull_stage(lexer*,fdm_fnpf*,int s,slice &e,slice &f);
+    //  the state of the device to fdm_fnpf: the slices of the time step and the gauges; all: the gradients of
+    //  fsfdisc and Fi (the nodes below the free surface) as well
+    void pull(lexer*,fdm_fnpf*,bool all);
+
+    //  A 300 3: the kernels of the Laplace equation against the CPU (after its stage solve): the bed ghost nodes,
+    //  the right-hand side, the rows of the operator from the column data, Fz; the largest differences are kept
+    void check(lexer*,fdm_fnpf*);
+    void check_bed(lexer*,fdm_fnpf*);
+    void check_fz(lexer*,fdm_fnpf*);
+    //  ... name, largest difference, the largest value it is compared with
+    struct diff {std::string name; double d, v;};
+    const std::vector<diff>& differences() const {return dif;}
+
+    double busy_time() const;
+    std::string profile_report(double steps) const;
+    std::string solve_info() const;
+    double wait_time() const {return twait;}
+    long launches() const {return nlaunch;}
+    long syncs() const {return nsync;}
+    long memory_bytes() const {return bytes;}
+    long zone_columns() const {return nze + nzf;}
+    const std::string& failure() const {return fail;}
+
+private:
+    void run(int kernel,fnk_host_par &H);
+    void columns(fnk_host_par &H);
+    //  an array of level 0 in the parameters of a launch
+    int l0(int rmg_array,int fa) const;
+    void ghost(int e,int list);
+    bool probe(lexer*,ghostcell*,int gcv,std::vector<int> &L,std::string &err);
+    bool zones_ini(lexer*,ghostcell*,ioflow*,std::string &err);
+    void note(const char *name,double d,double v);
+
+    template<class R> void put(int a,long q,double v);
+    template<class R> double get(int a,long q) const;
+    template<class R> void putd(int a,long q,double v);
+    template<class R> double getd(int a,long q) const;
+    void set(int a,long q,double v);
+    double val(int a,long q) const;
+    void setd(int a,long q,double v);
+    double vald(int a,long q) const;
+    //  ... of an array of level 0 (the REEFMG array, or the array of the numbers with A 300 3)
+    void set0(int ra,int fa,long q,double v,bool df);
+    double val0(int ra,int fa,long q,bool df) const;
+
+    fnpf_device_backend *be=nullptr;
+    void *F=nullptr;
+    unsigned char *B=nullptr;
+    int *I=nullptr;
+    long offF[FA_N+1], offB[FB_N+1], offI[FI_N+1];
+    long bytes=0;
+    int bits=32;
+    long NS=0;                    // entries of a slice
+    fnk_host_par *H0=nullptr;     // the grid part of the parameters
+
+    //  the layout of level 0 (rmg_layout)
+    int hh=0, si=0, sk=0;
+    long n0=0;                    // entries of a field of level 0
+
+    //  the solve on the device (A 300 1/2): a REEFMG device hierarchy (reefmg_device.h) whose level 0 lies in B at
+    //  rmgoff (page aligned): the V-cycles in single precision, the outer BiCGStab in double-float (N 28)
+    reefmg_device *rmg=nullptr;
+    int rmglev=0;
+    long rmgoff=0;
+    long rmgaoff[64]={0};         // the arrays of level 0, in numbers from its start
+    long solves=0, iters=0;
+    double worst=0.0;
+    std::string rmgmsg;
+
+    //  the ghost cell lists and the zones
+    long nge=0, ngf=0, nze=0, nzf=0;
+    std::vector<int> zce, zcf;    // the cells of the zone columns
+    slice *z0=nullptr, *z1=nullptr;
+
+    //  the start value of the solves (fnpf_laplace_cds2::start_value)
+    double sv_dt=0.0;
+
+    std::vector<double> hst;      // the horizontal couplings of the columns (planes 0 .. 4 of the column data)
+    std::vector<diff> dif;
+    double twait=0.0;
+    long nlaunch=0, nsync=0;
+    std::string fail;
+};
+
+#endif
