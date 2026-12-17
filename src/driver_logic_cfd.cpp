@@ -164,7 +164,11 @@ void driver::logic_cfd()
     if(p->N40==5 || p->N40==6)
     {
     delete pconvec;
-    pconvec=new godunov(p);
+        // N 68 2, 3: its two loops as kernels on a device
+        if(godunov_device::use(p))
+        pconvec=new godunov_device(p);
+        else
+        pconvec=new godunov(p);
     }
 
 
@@ -232,7 +236,10 @@ void driver::logic_cfd()
     if((p->N40==5 || p->N40==6) && p->F30>0 && p->N63==0)
     {
     delete pfsfdisc;
-    pfsfdisc=new godunov(p);
+        if(godunov_device::use(p))
+        pfsfdisc=new godunov_device(p);
+        else
+        pfsfdisc=new godunov(p);
     }
   
 //  Convection Multiphase LSM
