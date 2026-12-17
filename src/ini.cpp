@@ -1269,7 +1269,7 @@ void control::ini_default()
     E11=1;              // int fluid coupling: 0 dry, 1 unresolved, 2 resolved, 3 hybrid
     E12=5.0;            // double hybrid: resolved if d_eq/dx >= E12
     E13=1000;           // int max contact solver iterations
-    E14=1.0e-5;         // double contact solver tolerance (relative velocity residual)
+    E14=1.0e-4;         // double contact solver tolerance (relative velocity residual)
     E15=0.1;            // double print interval [s] for VTP and state file, 0 off
     E16=1;              // int min DEM substeps per fluid time step
     E17=0.5;            // double added mass coefficient (unresolved)

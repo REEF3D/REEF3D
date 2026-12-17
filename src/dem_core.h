@@ -350,7 +350,7 @@ public:
 
     // solver parameters
     int maxiter = 1000;
-    double tol = 1.0e-5;
+    double tol = 1.0e-4;
     double theta = 0.5;         // Moreau-Jean midpoint for contact activation
     double beta = 0.2;          // penetration stabilisation
     double slop = 1.0e-5;       // allowed penetration [m]
