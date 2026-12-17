@@ -144,6 +144,19 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
     map<int,int> shapeindex, matindex;
     vector<dem_body> bodies;
     vector<int> bshape, bmat, brandom;
+    // release <t0> [<dt> [<n>]]: the particles of the following lines wait until t0, in groups of n
+    // (in the order of the lines and of a block) every dt
+    vector<double> brelease;
+    double rel_t0=0.0, rel_dt=0.0;
+    int rel_n=1, rel_count=0;
+    auto release_time = [&](bool fixed)
+    {
+        if(fixed)
+        return 0.0;
+        double t = rel_t0 + rel_dt*double(rel_count/std::max(rel_n,1));
+        ++rel_count;
+        return std::max(t,0.0);
+    };
 
     mt19937 rng(12345);
     uniform_real_distribution<double> uni(0.0,1.0);
@@ -261,10 +274,21 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
             }
             B.q = rotation(rx,ry,rz);
             B.fixed = (key=="fixed");
+            brelease.push_back(release_time(B.fixed));
             bodies.push_back(B);
             brandom.push_back(0);
             bshape.push_back(sid);
             bmat.push_back(mid);
+        }
+        else if(key=="release")
+        {
+            rel_t0 = 0.0;
+            rel_dt = 0.0;
+            rel_n = 1;
+            rel_count = 0;
+            if(ss>>rel_t0)
+            if(ss>>rel_dt)
+            ss>>rel_n;
         }
         else if(key=="block")
         {
@@ -285,6 +309,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
                 dem_body B;
                 B.x = x0 + dem_vec(i*dx(0),j*dx(1),k*dx(2));
                 B.q = randrot ? random_rotation() : dem_quat::Identity();
+                brelease.push_back(release_time(false));
                 bodies.push_back(B);
                 brandom.push_back(randrot ? 1 : 0);
                 bshape.push_back(sid);
@@ -362,7 +387,9 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         bodies[n].q = (bodies[n].q*dem_quat(core.shapes[bodies[n].shape].frame)).normalized();
         bodies[n].mat = matindex[bmat[n]];
         bodies[n].id = n;
+        bodies[n].active = !(brelease[n]>0.0);
     }
+    trelease = brelease;
 
     core.bodies = bodies;
 
@@ -1248,6 +1275,42 @@ bool dem_f::owns(lexer *p, double x, double y, double z)
     return true;
 }
 
+void dem_f::release(lexer *p, ghostcell *pgc)
+{
+    // the particles whose release time (dem.txt) has come. A waiting particle lies inside the domain
+    // (one that left it was deactivated there and stays so), so the flag and the place tell, also
+    // after a restart
+    double count = 0.0;
+    for(auto &B : core.bodies)
+    {
+        if(B.active || B.ghost || B.fixed || B.id<0 || size_t(B.id)>=trelease.size())
+        continue;
+        if(!(trelease[B.id]>0.0) || trelease[B.id]>p->simtime+1.0e-9*std::max(p->dt,1.0e-12))
+        continue;
+
+        double r = 2.0*core.shapes[B.shape].rbound;
+        bool out = B.x(0)<p->global_xmin-r || B.x(0)>p->global_xmax+r;
+        if(solver==6)
+        out = out || B.x(2)<p->global_zmin-r || B.x(2)>p->global_zmax+r;
+        if(p->j_dir==1)
+        out = out || B.x(1)<p->global_ymin-r || B.x(1)>p->global_ymax+r;
+        if(out)
+        continue;
+
+        B.active = true;
+        B.vold = B.v;
+        B.wold = B.w;
+        B.cpl.vprev = B.v;
+        B.cpl.wprev = B.w;
+        if(B.tier==0 || p->mpirank==0)
+        count += 1.0;
+    }
+
+    count = pgc->globalsum(count);
+    if(count>0.5 && p->mpirank==0)
+    cout<<"DEM: "<<int(count+0.5)<<" particles released at "<<p->simtime<<" s"<<endl;
+}
+
 void dem_f::deactivate(lexer *p)
 {
     for(auto &B : core.bodies)
@@ -1456,6 +1519,8 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
         hk.mycolor = mycolor;
         hk.split = [&](dem_core &c) {mass_split(pgc);};
     }
+
+    release(p,pgc);
 
     nsub = substeps(p,pgc);
     maxiter_used = 0;

@@ -1,0 +1,29 @@
+{
+ "base": "cfd_3d_dem_release_ckpt",
+ "np": 2,
+ "steps": 30,
+ "same_as": "cfd_3d_dem_release_ckpt",
+ "chain": [
+  {
+   "case": "cfd_3d_dem_release_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_DEM"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "20"
+ },
+ "description": "the restart of cfd_3d_dem_release_ckpt from its checkpoint of count 20 (I 45 20), at 0.127 s: the particles released before stay active, those with later times (boxes at 0.135 and 0.165 s, the sphere at 0.14 s) are released after the restart; regression.py ranks: the final state and the text outputs bitwise those of the uninterrupted run.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "dem_f::release after a restart (I 45): waiting particles from the flag and the place"
+ ]
+}
