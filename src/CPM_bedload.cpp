@@ -515,6 +515,12 @@ void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
         halo(zs);
     }
     
+    // the brink at an outflow (Q 92): the end column of the bed and the brink level beyond it are a pair, at the
+    // distance of half a column; the grains that slide over the brink leave the domain
+    const bool bW = out_side[0]==1 && p->nb1<0 && perx!=1;
+    const bool bE = out_side[3]==1 && p->nb4<0 && perx!=1;
+    auto over = [&](int ii, int jj) { return zs[G(ii,jj)] - p->Q92 > p->Q75*0.5*p->DXN[ii+marge]; };
+    
     // no pair above the angle of repose in any subdomain: nothing slides (a pair across a side is seen by both
     // subdomains)
     int steep=0;
@@ -522,6 +528,7 @@ void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
     for(i=0;i<p->knox && steep==0;++i)
     for(j=0;j<nj;++j)
     if(((i+1<p->knox || sE) && fabs(zs[G(i,j)]-zs[G(i+1,j)]) > p->Q75*p->DXP[i+marge])
+    || (i==0 && bW && over(i,j)) || (i==p->knox-1 && bE && over(i,j))
     || (i==0 && sW && fabs(zs[G(-1,j)]-zs[G(0,j)]) > p->Q75*p->DXP[-1+marge])
     || (p->j_dir==1 && (j+1<nj || sN) && fabs(zs[G(i,j)]-zs[G(i,j+1)]) > p->Q75*p->DYP[j+marge])
     || (p->j_dir==1 && j==0 && sS && fabs(zs[G(i,-1)]-zs[G(i,0)]) > p->Q75*p->DYP[-1+marge]))
@@ -779,6 +786,39 @@ void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
     
     before(0);
     sweep(0,zs,sl_head,nav,false);
+    
+    // over the brink at an outflow: the surface grains of the end column, from the top, until its level is within
+    // the angle of repose of the brink
+    auto brink = [&](int ie)
+    {
+        for(int jj=0;jj<nj;++jj)
+        {
+            const size_t ch = size_t(ie)*nj + jj;
+            const double Ah = p->DXN[ie+marge]*p->DYN[jj+marge];
+            
+            while(over(ie,jj) && sl_head[ch]<sl_off[ch+1])
+            {
+                int q = sl_list[sl_head[ch]];
+                ++sl_head[ch];
+                
+                const double vq = vpar*P.Wt[q];
+                const int ks = MAX(0, MIN(p->knoz-1, p->posc_k(P.Z[q])));
+                
+                Locc(ie,jj,ks) -= vq;
+                outvol += vq;
+                bl_dz[ch] -= vq/(theta_0*Ah);
+                zs[G(ie,jj)] -= 0.375*vq/(theta_0*Ah);
+                P.remove(q);
+                ++bl_nslide;
+            }
+        }
+    };
+    
+    if(bW)
+    brink(0);
+    
+    if(bE)
+    brink(p->knox-1);
     
     // in y, from the levels and the lists the pairs in x left, also beyond the sides
     if(p->j_dir==1)

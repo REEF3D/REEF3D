@@ -1,0 +1,7 @@
+{
+ "base": "cfd_2d_cpm_outflow_brink",
+ "np": 2,
+ "tags": ["quick", "2d", "cpm", "mpi"],
+ "description": "the brink of cfd_2d_cpm_outflow_brink on 2 ranks: the end column with the brink lies on the second subdomain, which has a neighbour on its other side (the slide exchanges its levels)",
+ "covers": ["CPM brink at an outflow (Q 92) on a subdomain with a neighbour across its other side"]
+}

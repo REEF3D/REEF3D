@@ -27,7 +27,9 @@ Author: Hans Bihs
 #include"sediment_fdm.h"
 
 // parcels in the first cell column at the in- and outflow boundaries are fixed (BEDBC),
-// they retain the bed at the open boundaries; Q 76 / Q 77: also the bed upstream of x = Q76 and downstream of
+// they retain the bed at the open boundaries; at an outflow only those below the brink level Q 92 (default 1e20:
+// all): the bed ends at a brink there, the grains above it are free and leave over it (bedload_slide, the hops of
+// the layer and boundcheck); Q 76 / Q 77: also the bed upstream of x = Q76 and downstream of
 // x = Q77 (a non-erodible bed in a developing inflow: in the pipeline set-up the bed shear stress near the inflow
 // was 1.2-2 times the threshold, the bed there eroded and the sand built up upstream of the pipe)
 void CPM::wallbc(lexer *p, ghostcell *pgc, sediment_fdm *s)
@@ -37,7 +39,10 @@ void CPM::wallbc(lexer *p, ghostcell *pgc, sediment_fdm *s)
     {
         i=pci(p,n,P.X[n]);
         
-        if((i<=0 && p->nb1<0 && open_side[0]==1) || (i>=p->knox-1 && p->nb4<0 && open_side[3]==1)
+        const bool brink = P.Z[n]>=p->Q92;
+        
+        if((i<=0 && p->nb1<0 && open_side[0]==1 && !(out_side[0]==1 && brink))
+        || (i>=p->knox-1 && p->nb4<0 && open_side[3]==1 && !(out_side[3]==1 && brink))
         || P.X[n]<p->Q76 || P.X[n]>p->Q77)
         {
         P.Flag[n]=BEDBC;

@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_nwt_onestep_n63_rk2",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_2d_nwt_onestep_n63_rk2",
+ "description": "`cfd_2d_nwt_onestep_n63_rk2` (N 63 2, wave generation and beach) with N 60 3; `same_as` the CPU run bit for bit",
+ "tags": [
+  "quick",
+  "2d",
+  "waves",
+  "levelset",
+  "device"
+ ],
+ "covers": [
+  "weno_hj_df_device in the SSP-RK2 stages, open boundaries"
+ ]
+}

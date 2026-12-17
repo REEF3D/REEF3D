@@ -1,0 +1,16 @@
+{
+ "base": "cfd_2d_dambreak_onestep_n63_rk3",
+ "ctrl_add": [
+  "F 37 1"
+ ],
+ "description": "`cfd_2d_dambreak_onestep_n63_rk3` with the WENO-Z weights (F 37 1): the base of the refused device case",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset"
+ ],
+ "covers": [
+  "N 63 3 with the WENO-Z weights"
+ ]
+}

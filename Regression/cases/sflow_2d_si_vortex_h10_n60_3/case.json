@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_si_vortex_h10",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_si_vortex_h10",
+ "same_as_rtol": 1e-08,
+ "description": "sflow_2d_si_vortex_h10 on the reference device in double (N 60 3): the vortex of a storm track (W 200 3, GAHM) over 10 m water on the device, within 1e-8 of the CPU run (the two eta solves) (needs patch Metal GPU/SFLOW/0057).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "met",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60), semi-implicit step: the vortex of a storm track (W 200 3, GAHM) over 10 m water"
+ ],
+ "architect": "Hans Bihs"
+}

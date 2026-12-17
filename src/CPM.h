@@ -383,6 +383,7 @@ private:
     int nsub, zsplit, nrej_step, nclip_step, nit_step=0;
     int restored, logini;
     int open_side[6];
+    int out_side[6];
     double outvol;
     ofstream logout;
     double dtsub,cmax;

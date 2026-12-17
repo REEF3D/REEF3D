@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_dambreak_onestep_f48",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_2d_dambreak_onestep_f48",
+ "description": "`cfd_2d_dambreak_onestep_f48` (N 63 3 in the narrow band of F 48) with N 60 3: the band as a mask of the kernel; `same_as` the CPU run bit for bit",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset",
+  "narrowband",
+  "device"
+ ],
+ "covers": [
+  "weno_hj_df_device with the narrow band of F 48 (levelset_band_active)"
+ ]
+}

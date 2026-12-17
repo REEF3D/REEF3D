@@ -1,0 +1,17 @@
+{
+ "base": "sflow_2d_si_onestep_wind_coriolis_curv",
+ "ctrl_set": {
+  "N 44": "1e-14"
+ },
+ "description": "sflow_2d_si_onestep_wind_coriolis_curv with the eta system solved to N 44 1e-14: the CPU run of sflow_2d_si_onestep_wind_coriolis_curv_tight_n60_3.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "met"
+ ],
+ "covers": [
+  "uniform wind (W 200 1) and the Coriolis force on a curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

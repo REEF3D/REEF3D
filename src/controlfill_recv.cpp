@@ -2716,6 +2716,8 @@ void control::ctrlrecv()
     ii++;
     Q91 = dctrl[dd];
     dd++;
+    Q92 = dctrl[dd];
+    dd++;
     Q50 = ictrl[ii];
     ii++;
     Q72 = ictrl[ii];

@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_nug_breaking_onestep_n63_rk3",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_2d_nug_breaking_onestep_n63_rk3",
+ "description": "`cfd_2d_nug_breaking_onestep_n63_rk3` with N 60 3: the coefficient tables of the non-uniform grid (qfx, cfx, isfx of `weno_nug_func`) and the spacings on the device; `same_as` the CPU run bit for bit",
+ "tags": [
+  "2d",
+  "waves",
+  "levelset",
+  "nug",
+  "device"
+ ],
+ "covers": [
+  "weno_hj_df_device on a non-uniform grid: the tables of weno_nug_func handed to the kernel"
+ ]
+}
