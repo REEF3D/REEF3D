@@ -175,6 +175,8 @@ struct nhf_par
     sfr sal;
     sfr a547c;                   // A 547: c kappa, nu0 of the algebraic eddy viscosity
     sfr a547n;
+    int ti[12];                  // the tracers and the density (nhflow_device_kernels_tr.h)
+    sfr r[56];
     int a[64];                   // the arrays of the launch (element offsets in their block)
 };
 
@@ -2916,6 +2918,7 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
 #include"nhflow_device_kernels_turb.h"
 #include"nhflow_device_kernels_edge.h"
 #include"nhflow_device_kernels_si.h"
+#include"nhflow_device_kernels_tr.h"
 
 #undef device
 #undef thread
@@ -2930,7 +2933,9 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(tpk,3) X(twet,1) X(tmat,3) X(tpost,3) X(tev,3) X(trelax,3) X(thles,3) X(tqcr,3) \
     X(edge,1) X(edgewl,1) X(oflux,1) X(pair,1) \
     X(sfdep,2) X(sqini,2) X(sfric,2) X(smlf,2) X(sbc,1) X(scopy,1) X(svel,3) X(sadvx,3) X(sadvy,3) X(srhs,3) X(spend,3) \
-    X(sasm,2) X(srhsw,2) X(sfup,2) X(seta,2) X(scell,2) X(sred,1) X(swet,2) X(sev,3) X(sadvbc,1) X(sasmbc,1) X(sbcd,1) X(sfupbc,1) X(slg,1)
+    X(sasm,2) X(srhsw,2) X(sfup,2) X(seta,2) X(scell,2) X(sred,1) X(swet,2) X(sev,3) X(sadvbc,1) X(sasmbc,1) X(sbcd,1) X(sfupbc,1) X(slg,1) \
+    X(tw,3) X(tq1,1) X(tw1,2) X(tom,2) X(tbv,1) X(tred,1) X(tco,1) X(tfl,2) X(trg,3) X(tfvk,3) X(tsub,2) X(trho,3) \
+    X(tbcf,2) X(tbcc,2) X(tn2,3) X(tgh,3) X(tsold,2) X(tst,1) X(tgv,1)
 
 enum nhf_kernel {
 #define NHF_ENUM(name,kind) NHK_##name,
@@ -2948,6 +2953,8 @@ struct nhf_host_par
     double wph=0.0, wrp=0.0, w1=1000.0, rw1=0.001, alf=1.0, wdeep=0.0, a541=0.0, b57=0.0;
     int si=0, a548=0;
     double th=0.5, a538=0.0, a545=0.0, a546=0.0, sa=0.0, sal=1.0, a547c=0.0, a547n=0.0;
+    int ti[12]={0};
+    double r[56]={0.0};
     int a[64]={0};
 };
 
@@ -2964,6 +2971,8 @@ template<class PAR,class REAL> void nhf_par_from(PAR &Q,const nhf_host_par &H)
     Q.wdeep=REAL(H.wdeep); Q.a541=REAL(H.a541); Q.b57=REAL(H.b57); Q.pad5=REAL(0.0);
     Q.si=H.si; Q.a548=H.a548; Q.th=REAL(H.th); Q.a538=REAL(H.a538); Q.a545=REAL(H.a545); Q.a546=REAL(H.a546);
     Q.sa=REAL(H.sa); Q.sal=REAL(H.sal); Q.a547c=REAL(H.a547c); Q.a547n=REAL(H.a547n);
+    for(int m=0; m<12; ++m) Q.ti[m]=H.ti[m];
+    for(int m=0; m<56; ++m) Q.r[m]=REAL(H.r[m]);
     for(int m=0;m<64;++m) Q.a[m]=H.a[m];
 }
 
@@ -2972,14 +2981,17 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
 {
     if(kernel==NHK_ghost || kernel==NHK_ghost_a || kernel==NHK_ghost_b || kernel==NHK_wallp || kernel==NHK_ghostb || kernel==NHK_twet
        || kernel==NHK_edge || kernel==NHK_edgewl || kernel==NHK_oflux || kernel==NHK_pair || kernel==NHK_sbc || kernel==NHK_scopy
-       || kernel==NHK_sadvbc || kernel==NHK_sasmbc || kernel==NHK_sbcd || kernel==NHK_sfupbc || kernel==NHK_slg)
+       || kernel==NHK_sadvbc || kernel==NHK_sasmbc || kernel==NHK_sbcd || kernel==NHK_sfupbc || kernel==NHK_slg
+       || kernel==NHK_tq1 || kernel==NHK_tbv || kernel==NHK_tco || kernel==NHK_tgv)
     return H.n;
-    if(kernel==NHK_reduce || kernel==NHK_sred)
+    if(kernel==NHK_reduce || kernel==NHK_sred || kernel==NHK_tred || kernel==NHK_tst)
     return long(H.knox)*NHF_RED;
     if(kernel==NHK_etaface || kernel==NHK_level || kernel==NHK_omega || kernel==NHK_wd1 || kernel==NHK_wdcopy
        || kernel==NHK_wd3 || kernel==NHK_wd5 || kernel==NHK_wdfx || kernel==NHK_wdfy || kernel==NHK_wd6
        || kernel==NHK_sfdep || kernel==NHK_sqini || kernel==NHK_sfric || kernel==NHK_smlf || kernel==NHK_sasm
-       || kernel==NHK_srhsw || kernel==NHK_sfup || kernel==NHK_seta || kernel==NHK_scell || kernel==NHK_swet)
+       || kernel==NHK_srhsw || kernel==NHK_sfup || kernel==NHK_seta || kernel==NHK_scell || kernel==NHK_swet
+       || kernel==NHK_tw1 || kernel==NHK_tom || kernel==NHK_tfl || kernel==NHK_tsub || kernel==NHK_tbcf || kernel==NHK_tbcc
+       || kernel==NHK_tsold)
     return long(H.ni)*H.nj;
     return long(H.ni)*H.nj*H.nk;
 }
@@ -3063,6 +3075,25 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_sbcd: for(long g=g0;g<g1;++g) nhk_sbcd(P,int(g),F,B,I); break; \
     case NHK_sfupbc: for(long g=g0;g<g1;++g) nhk_sfupbc(P,int(g),F,B,I); break; \
     case NHK_slg: for(long g=g0;g<g1;++g) nhk_slg(P,int(g),F,B,I); break; \
+    case NHK_tw: for(long g=g0;g<g1;++g) nhk_tw(P,int(g),F,B,I); break; \
+    case NHK_tq1: for(long g=g0;g<g1;++g) nhk_tq1(P,int(g),F,B,I); break; \
+    case NHK_tw1: for(long g=g0;g<g1;++g) nhk_tw1(P,int(g),F,B,I); break; \
+    case NHK_tom: for(long g=g0;g<g1;++g) nhk_tom(P,int(g),F,B,I); break; \
+    case NHK_tbv: for(long g=g0;g<g1;++g) nhk_tbv(P,int(g),F,B,I); break; \
+    case NHK_tred: for(long g=g0;g<g1;++g) nhk_tred(P,int(g),F,B,I); break; \
+    case NHK_tco: for(long g=g0;g<g1;++g) nhk_tco(P,int(g),F,B,I); break; \
+    case NHK_tfl: for(long g=g0;g<g1;++g) nhk_tfl(P,int(g),F,B,I); break; \
+    case NHK_trg: for(long g=g0;g<g1;++g) nhk_trg(P,int(g),F,B,I); break; \
+    case NHK_tfvk: for(long g=g0;g<g1;++g) nhk_tfvk(P,int(g),F,B,I); break; \
+    case NHK_tsub: for(long g=g0;g<g1;++g) nhk_tsub(P,int(g),F,B,I); break; \
+    case NHK_trho: for(long g=g0;g<g1;++g) nhk_trho(P,int(g),F,B,I); break; \
+    case NHK_tbcf: for(long g=g0;g<g1;++g) nhk_tbcf(P,int(g),F,B,I); break; \
+    case NHK_tbcc: for(long g=g0;g<g1;++g) nhk_tbcc(P,int(g),F,B,I); break; \
+    case NHK_tn2: for(long g=g0;g<g1;++g) nhk_tn2(P,int(g),F,B,I); break; \
+    case NHK_tgh: for(long g=g0;g<g1;++g) nhk_tgh(P,int(g),F,B,I); break; \
+    case NHK_tsold: for(long g=g0;g<g1;++g) nhk_tsold(P,int(g),F,B,I); break; \
+    case NHK_tst: for(long g=g0;g<g1;++g) nhk_tst(P,int(g),F,B,I); break; \
+    case NHK_tgv: for(long g=g0;g<g1;++g) nhk_tgv(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

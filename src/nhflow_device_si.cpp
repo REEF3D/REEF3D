@@ -69,7 +69,8 @@ std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d)
     no(p->A519!=0 && p->A519!=1,"the wall friction A 519 2");
     no(p->A505==1,"the implicit relaxation zones (A 505 1)");
     no(p->B98==2 || p->B99==1 || p->B99==2 || p->B95!=0.0,"relaxation zones in the semi-implicit step");
-    no(p->A600>0 || p->A620>0,"tracers and the density (A 600, A 620; the next stage)");
+    no(p->A620>0 && p->A600==0,"the density (A 620) without tracers (A 600)");
+    no(p->A623>0 && p->A600==0,"the stratified mixing (A 623) without tracers (A 600)");
     no(p->A550>0,"wave breaking (A 550)");
     no(d->met!=nullptr && (d->met->wind || d->met->pressure),"wind and air pressure (W 200) in the semi-implicit step");
     no(p->j_dir!=1,"the semi-implicit step with one cell in y");
@@ -336,6 +337,9 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
     if(bits==64) put<double>(NA_KS,d->ks.V,NS); else put<float>(NA_KS,d->ks.V,NS);
     }
 
+    // the tracers and the density (A 600, A 620)
+    tr_attach(p,d);
+
     return true;
 }
 
@@ -369,6 +373,8 @@ void nhflow_device::si_push(lexer *p)
     put2(NA_SQXS,si->qx.V);
     put2(NA_SQYS,si->qy.V);
     }
+
+    tr_push(p,sd);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -409,13 +415,19 @@ void nhflow_device::si_step(lexer *p)
     // A 547: the algebraic eddy viscosity of t^n
     if(p->A560==0 && (p->A547_c>0.0 || p->A547_nu0>0.0))
     {
-        nhf_host_par K = H;
+        // A 623: N^2 of the tracers of t^n, the stability functions
+        const bool kv = tr_kv(p);
+
+        if(kv)
+        tr_n2(p,H);
+
+        nhf_host_par K = kv ? tr_par(p,H,0) : H;
         cells(K,p->imin,p->imin+p->imax,p->jmin,p->jmin+p->jmax,0,1);
         K.a547c = p->A547_c*0.4;
         K.a547n = p->A547_nu0;
         int *a = K.a;
         a[0]=offF[NA_WL]; a[1]=offF[NA_U]; a[2]=offF[NA_V]; a[3]=offF[NA_KS]; a[4]=offF[NA_DZN]; a[5]=offF[NA_EV];
-        a[6]=offB[NB_WET];
+        a[6]=offB[NB_WET]; a[7]=kv ? int(offF[NA_TRN2]) : -1; a[8]=offF[NA_TRKV]; a[9]=offF[NA_ZP];
         run(NHK_sev,K);
     }
 
@@ -562,6 +574,7 @@ void nhflow_device::si_step(lexer *p)
         a[12]=offF[NA_SUP]; a[13]=offF[NA_UH0]; a[14]=offF[NA_VH0]; a[15]=offF[NA_WH0]; a[16]=offF[NA_OMF]; a[17]=offF[NA_VISC];
         a[18]=offF[NA_EV]; a[19]=offF[NA_DXP]; a[20]=offF[NA_DYP]; a[21]=offF[NA_DZN]; a[22]=offF[NA_DZP]; a[23]=offF[NA_SGE];
         a[24]=offF[NA_SWP]; a[25]=offB[NB_FS4]; a[26]=offB[NB_WET];
+        a[27]=p->A620>0 ? int(offF[NA_TRBX]) : -1; a[28]=p->A620>0 ? int(offF[NA_TRBY]) : -1;
         run(NHK_scell,K);
     }
 
@@ -599,6 +612,10 @@ void nhflow_device::si_step(lexer *p)
 
     ghost(NG_OMF,NA_OMF);
 
+    // the tracers (A 600) with the transport of the step
+    if(tnt>0)
+    tr_step(p,H,0);
+
     // the maxima of the state for the time step and the check of the state (nhk_reduce, as the explicit step)
     {
         nhf_host_par K = *H0;
@@ -614,10 +631,15 @@ void nhflow_device::si_step(lexer *p)
         int *a = K.a;
         a[0]=offF[NA_U]; a[1]=offF[NA_V]; a[2]=offF[NA_W]; a[3]=offF[NA_WL]; a[4]=offF[NA_VISC]; a[5]=offF[NA_EV];
         a[6]=offF[NA_SRED]; a[7]=offF[NA_DXN]; a[8]=offF[NA_DYN]; a[9]=offF[NA_SGE]; a[10]=offB[NB_F4]; a[11]=offB[NB_WET];
+        a[12]=p->A620>0 ? int(offF[NA_TRRO]) : -1;
+        K.r[0] = p->A621_rho0;
         run(NHK_sred,K);
     }
 
     be->flush();
+
+    // the log and the gauges of the tracers
+    tr_log(p);
 }
 
 void nhflow_device::si_maxima(double &um, double &vm, double &wm, double &hm, double &cadv, double &cvis)
@@ -742,6 +764,11 @@ void nhflow_device::si_pass(lexer *p, int pass)
     run(NHK_spend,K);
     }
 
+    // A 620: the density of the predictor of the tracers with the old transport and its pressure gradient (the last pass; the
+    // estimate keeps that of the step before)
+    if(pass>0 && p->A620>0)
+    tr_density(p,H);
+
     // si_assemble: the x- and y-faces
     for(int dir=1; dir<=2; ++dir)
     {
@@ -757,6 +784,7 @@ void nhflow_device::si_pass(lexer *p, int pass)
     k[15]=offF[x ? NA_SKX : NA_SKY]; k[16]=offF[x ? NA_SAX : NA_SAY]; k[17]=offF[x ? NA_SQXNS : NA_SQYNS];
     k[18]=offF[x ? NA_SQXN : NA_SQYN]; k[19]=offF[NA_DZN]; k[20]=offF[NA_DZP]; k[21]=offF[NA_SGE];
     k[22]=offB[x ? NB_FS1 : NB_FS2]; k[23]=offB[NB_FS4]; k[24]=offB[NB_WET];
+    k[25]=p->A620>0 ? int(offF[x ? NA_TRBFX : NA_TRBFY]) : -1;
     run(NHK_sasm,K);
     }
 
@@ -1138,4 +1166,31 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
     cmp3s("Qx",NA_SQX,si->Qx,iu,p->knoy);
     cmp3s("Tx",NA_STX,si->Tx,iu,p->knoy);
     cmp3s("Ty",NA_STY,si->Ty,p->knox,jv);
+
+    // the tracers and the density
+    if(tnt>0)
+    {
+    cmp3("SALT",NA_TRC0,d->SALT,p->knox,p->knoy);
+    if(tnt>1)
+    cmp3("TEMP",NA_TRC1,d->TEMP,p->knox,p->knoy);
+    }
+
+    if(p->A620>0)
+    {
+    {
+    std::vector<double> ro(d->RO,d->RO+N);
+    for(double &x : ro)
+    x -= tr_ro0(p);
+    cmp3("RO",NA_TRRO,ro.data(),p->knox,p->knoy);
+    }
+    cmp3("BFx",NA_TRBFX,si->BFx,iu,p->knoy);
+    cmp3("BFy",NA_TRBFY,si->BFy,p->knox,jv);
+    cmp3("Bx",NA_TRBX,si->Bx,p->knox,p->knoy);
+    }
+
+    if(tr_kv(p))
+    {
+    cmp3("KV",NA_TRKV,si->KV,p->knox,p->knoy);
+    cmp3("EV",NA_EV,d->EV,p->knox,p->knoy);
+    }
 }

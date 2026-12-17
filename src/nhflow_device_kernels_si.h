@@ -887,8 +887,12 @@ NHF_INL void nhk_scopy(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     return;
     }
 
-    for(int m=0; m<P.a[0]; ++m)
-    F[P.a[1+2*m]+g] = P.a[2+2*m]>=0 ? F[P.a[2+2*m]+g] : 0.0f;
+    // (up to four pairs, each with its own constant index: an index known only at run time puts the parameters of the
+    // launch into the memory of every thread on the GPU)
+    if(P.a[0]>0) F[P.a[1]+g] = P.a[2]>=0 ? F[P.a[2]+g] : 0.0f;
+    if(P.a[0]>1) F[P.a[3]+g] = P.a[4]>=0 ? F[P.a[4]+g] : 0.0f;
+    if(P.a[0]>2) F[P.a[5]+g] = P.a[6]>=0 ? F[P.a[6]+g] : 0.0f;
+    if(P.a[0]>3) F[P.a[7]+g] = P.a[8]>=0 ? F[P.a[8]+g] : 0.0f;
 }
 
 //  ------------------------------------------------------------------------------------------------- stage velocities
@@ -1215,6 +1219,11 @@ NHF_INL void nhk_sasm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     for(int k=0; k<K; ++k)
     b[k] = 0.5f*(UHD[c+k]*nx + VHD[c+k]*ny) + 0.5f*(UHD[c+k+sc]*nx + VHD[c+k+sc]*ny);
 
+    // the baroclinic pressure gradient of the face (A 620; a[25] BFx or BFy, -1 none)
+    if(P.a[25]>=0)
+    for(int k=0; k<K; ++k)
+    b[k] -= P.dt*H*F[P.a[25]+c+k];
+
     const sfr dtg = P.dt*F[P.a[1]+q];
     nhf_ssolve(K,cu,cl,cd,dtg,b,r,cp);
 
@@ -1539,8 +1548,9 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 
     nhf_ssolve(K,cu,cl,cd,dtg,b,r,cp);
 
+    // the baroclinic pressure gradient of the cell (A 620; a[27] Bx, a[28] By, -1 none)
     for(int k=0; k<K; ++k)
-    b[k] = F[P.a[10]+c+k];
+    b[k] = F[P.a[10]+c+k] - (P.a[27]>=0 ? dt*h0*F[P.a[27]+c+k] : 0.0f);
 
     nhf_ssolve(K,cu,cl,cd,dtg,b,x,cp);
 
@@ -1553,7 +1563,7 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     if(P.jdir==1)
     {
     for(int k=0; k<K; ++k)
-    b[k] = F[P.a[11]+c+k];
+    b[k] = F[P.a[11]+c+k] - (P.a[28]>=0 ? dt*h0*F[P.a[28]+c+k] : 0.0f);
 
     nhf_ssolve(K,cu,cl,cd,dtg,b,x,cp);
 
@@ -1601,6 +1611,25 @@ NHF_INL void nhk_sred(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
         const sfr wl = F[P.a[3]+q];
 
+        // A 620: the speed of the first internal mode of the column (nhflow_momentum_SI::internal_speed; a[12] RO, r[0]
+        // rho0)
+        sfr ci = 0.0f;
+
+        if(P.a[12]>=0)
+        {
+            const device sfr *RO = F + P.a[12] + nhf_c(P,i,j,0);
+            sfr lo = 1.0e30f, hi = -1.0e30f;
+
+            for(int k=0; k<P.knoz; ++k)
+            {
+            lo = nhf_min(lo,RO[k]);
+            hi = nhf_max(hi,RO[k]);
+            }
+
+            const sfr gp = P.g*nhf_max(hi-lo,0.0f)/P.r[0];
+            ci = 0.5f*nhf_sqrt(gp*nhf_max(wl,0.0f));
+        }
+
         for(int k=0; k<P.knoz; ++k)
         {
             const int n = nhf_c(P,i,j,k);
@@ -1620,7 +1649,7 @@ NHF_INL void nhk_sred(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
                 if(P.cv>=0)
                 {
-                const sfr sp = nhf_sqrt(u*u + v*v);
+                const sfr sp = nhf_sqrt(u*u + v*v) + ci;
                 sigma = sp*nhf_sg(F,g0,q,21) + sp*nhf_sg(F,g0,q,22);
                 lam = nhf_sg(F,g0,q,23);
                 }
@@ -1629,9 +1658,9 @@ NHF_INL void nhk_sred(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
                 {
                 const sfr dx = F[P.a[7]+i+P.mg];
                 const sfr dy = F[P.a[8]+j+P.mg];
-                sigma = nhf_abs(u)/dx;
+                sigma = (nhf_abs(u) + ci)/dx;
                 if(P.jdir==1)
-                sigma += nhf_abs(v)/dy;
+                sigma += (nhf_abs(v) + ci)/dy;
                 lam = 1.0f/(dx*dx) + P.ydir/(dy*dy);
                 }
 
@@ -1706,7 +1735,33 @@ NHF_INL void nhk_sev(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     const sfr sc = zs + 0.5f*dzn[k+P.mg];
     zs += dzn[k+P.mg];
     const sfr nun = P.a547c*ustar*sc*(1.0f-sc)*nhf_max(h,0.0f);
-    F[P.a[5]+c+k] = nun + P.a547n;
+
+        if(P.a[7]<0)
+        F[P.a[5]+c+k] = nun + P.a547n;
+
+        // A 623: damped by the stability functions of the gradient Richardson number (nhflow_ri, nhflow_fm, nhflow_fh;
+        // a[7] N2, [8] KV, [9] ZP; r[6] sigma_t, r[18] .. r[21] A 625)
+        else
+        {
+            const int K = P.knoz;
+            const sfr n2 = F[P.a[7]+c+k];
+            sfr Ri = 0.0f;
+
+            if(K>=2 && h>P.a544 && n2>0.0f)
+            {
+            const int k0 = k>0 ? k-1 : 0, k1 = k<K-1 ? k+1 : K-1;
+            const sfr dz = (F[P.a[9]+k1+P.mg] - F[P.a[9]+k0+P.mg])*h;
+            const sfr du = (F[P.a[1]+c+k1] - F[P.a[1]+c+k0])/dz;
+            const sfr dv = P.jdir==1 ? (F[P.a[2]+c+k1] - F[P.a[2]+c+k0])/dz : 0.0f;
+            const sfr s2 = du*du + dv*dv;
+            Ri = n2/(s2>P.r[28] ? s2 : P.r[28]);
+            }
+
+            const sfr fm = Ri>0.0f ? nhf_pow(1.0f + P.r[18]*Ri,P.r[19]) : 1.0f;
+            const sfr fh = Ri>0.0f ? nhf_pow(1.0f + P.r[20]*Ri,P.r[21]) : 1.0f;
+            F[P.a[5]+c+k] = nun*fm + P.a547n;
+            F[P.a[8]+c+k] = (nun*fh + P.a547n)/P.r[6];
+        }
     }
 }
 

@@ -61,6 +61,7 @@ namespace
     const char *nhf_metal_prelude = R"MSL(
 #define NHF_INL inline
 #define NHF_RED 8
+#define NHF_TP constant nhf_par &
 typedef float sfr;
 typedef uchar nhf_u8;
 inline float nhf_sqrt(float x){return sqrt(x);}
@@ -212,6 +213,8 @@ NHF_KERNELS(NHF_NAME)
             src+=nhf_kernel_source_edge;
             src+="\n";
             src+=nhf_kernel_source_si;
+            src+="\n";
+            src+=nhf_kernel_source_tr;
             src+="\n";
 
             for(int k=0;k<NHK_N;++k)

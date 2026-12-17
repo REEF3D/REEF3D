@@ -566,6 +566,32 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     ++sbw;
     len[NA_SBF] = len[NA_SBN] = 5*sbw;
     len[NA_SBQ] = 5L*p->knoz*sbw;
+
+    // the tracers and the density
+    const bool tron = sion && p->A600>0;
+    const bool two = tron && p->A600>=2;
+    const bool den = tron && p->A620>0;
+    for(int a=NA_TRC0; a<=NA_TRGV; ++a)
+    len[a] = 0;
+    if(tron)
+    {
+    for(int a : {NA_TRC0,NA_TRCO0,NA_TRCX0,NA_TRFX0,NA_TRFY0,NA_TRTX,NA_TRTY,NA_TRTH,NA_TRTC0})
+    len[a] = N;
+    for(int a : {NA_TRC1,NA_TRCO1,NA_TRCX1,NA_TRFX1,NA_TRFY1,NA_TRTC1})
+    len[a] = two ? N : 0;
+    for(int a : {NA_TRWN0,NA_TRWN1,NA_TRWL0,NA_TRWL1,NA_TRMN0,NA_TRMN1,NA_TRMX0,NA_TRMX1,NA_TRZB,NA_TRVIO})
+    len[a] = NS;
+    len[NA_TROM] = (p->knoz+1)*NS;
+    len[NA_TRBV] = 2L*p->knoz*sbw;
+    len[NA_TRKV] = len[NA_TRN2] = (p->A623>0 && p->A560==0 && (p->A547_c>0.0 || p->A547_nu0>0.0)) ? N : 0;
+    len[NA_TRRED] = long(p->knox)*NHF_RED;
+    for(int a : {NA_TRRO,NA_TRBFX,NA_TRBFY,NA_TRBX,NA_TRBY,NA_TRSV0})
+    len[a] = den ? N : 0;
+    len[NA_TRSV1] = (den && two) ? N : 0;
+    len[NA_TRBIN] = len[NA_TRCLP] = 2*NS;
+    len[NA_TRST] = 12L*p->knox*NHF_RED;
+    len[NA_TRGV] = 6L*std::max(p->P51,0);
+    }
     }
     len[NA_RED] = 8L*p->knox*NHF_RED;
     len[NA_GC] = 2*ntot;
@@ -670,6 +696,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     li[NI_PAIR] = long(pairs.size());
     li[NI_SBW] = 10*sbw;
     li[NI_SBC] = 6*sbw;
+    li[NI_TRF] = (p->A534==1 && p->A600>0) ? 2*NS : 0;
+    li[NI_TRG] = (p->A534==1 && p->A600>0) ? std::max(p->P51,0) : 0;
+    li[NI_TRC] = (p->A534==1 && p->A600>0) ? 5*sbw : 0;
 
     offI[0]=0;
     for(int a=0; a<NI_N; ++a)
@@ -1939,9 +1968,12 @@ template<class R> void nhflow_device::get_all(lexer *p, fdm_nhf *d, bool all)
     if(nh)
     get<R>(NA_P,d->P,NF);
 
-    // the semi-implicit step: the algebraic eddy viscosity (A 547)
+    // the semi-implicit step: the algebraic eddy viscosity (A 547), the tracers and the density
     if(si!=nullptr && tm==0 && (p->A547_c>0.0 || p->A547_nu0>0.0))
     get<R>(NA_EV,d->EV,N);
+
+    if(si!=nullptr)
+    tr_pull(p,d);
 
     // the turbulence model
     if(tm>0)
