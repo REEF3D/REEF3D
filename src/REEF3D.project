@@ -434,6 +434,9 @@
             <File Name="hcds6.h"/>
             <File Name="fou.h"/>
             <File Name="godunov.h"/>
+            <File Name="godunov_device.h"/>
+            <File Name="cfd_device.h"/>
+            <File Name="cfd_device_kernels.h"/>
             <File Name="convection_void.h"/>
             <File Name="convection.h"/>
             <File Name="cds4.h"/>
@@ -1960,6 +1963,8 @@
             <File Name="hcds6.cpp"/>
             <File Name="fou.cpp"/>
             <File Name="godunov.cpp"/>
+            <File Name="godunov_device.cpp"/>
+            <File Name="cfd_device.cpp"/>
             <File Name="discrete_void.cpp"/>
             <File Name="cds4.cpp"/>
             <File Name="cds2.cpp"/>

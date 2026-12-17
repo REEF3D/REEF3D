@@ -49,6 +49,7 @@ Author: Hans Bihs
 
 #include"hires.h"
 #include"godunov.h"
+#include"godunov_device.h"
 
 
 #endif
