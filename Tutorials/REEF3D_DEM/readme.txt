@@ -6,5 +6,6 @@ REEF3D::DEM example cases (see docs/DEM.md)
 4_NHFLOW Floating and Submerged Particles  floating boxes (surface-piercing large, unresolved small) and a submerged resolved sphere
 5_NHFLOW Floes in Waves 2D               floating blocks in regular waves
 6_CFD Box on Particles Distributed       large replicated box on distributed spheres across two ranks (dry)
+7_CFD Stone Column Collapse Dry          213 STL stones (six shapes of 20 to 25 mm) collapse from a column across two ranks (dry, E 13 100)
 
 Run DIVEMesh first, then REEF3D with 2 MPI ranks (M 10 2).
