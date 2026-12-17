@@ -88,6 +88,7 @@ public:
     std::vector<double> tpX,tpY,tpZ,tpV;
     std::vector<int> tpS;
     slice4 zbf,blZb,zbt;
+    slice4 slX,slDx,slDy;   // sand slide (Q 75): exchange of the column values and of the rise beyond the sides
     int zbf_ini=0, zbl_ok=0;
     double zbl(sediment_fdm*, int, int);
     // change of the layer bed level by the sand slide (Q 75) since the bed levels were computed from the parcels
@@ -434,7 +435,7 @@ private:
     void bedload_column(lexer*, double, double, int&, int&, int=-1);
     double settling_velocity(lexer*, double);
     void bedload_occupancy(lexer*);
-    void bedload_slide(lexer*, fdm*, sediment_fdm*);
+    void bedload_slide(lexer*, fdm*, ghostcell*, sediment_fdm*);
     bool bedload_rest(lexer*, fdm*, int);
     bool bedload_settle(lexer*, fdm*, sediment_fdm*, int);
     bool bedload_nodisp(lexer*, fdm*, int);

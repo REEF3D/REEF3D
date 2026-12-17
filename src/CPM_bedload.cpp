@@ -385,8 +385,21 @@ double CPM::bedload_place(lexer *p, fdm *a, double x, double y, double z, int ic
 // the bed, not hopping, not released) are moved onto the bed of the lower column until the slope is Q75. The
 // packed bed alone held a deposition face of 40-45 degrees at the crest of a pipeline mound (validation 21):
 // grains deposited by the layer come to rest on the face and the jammed bed below the mobile layer (Q 64) does
-// not fail. Pairs of columns within the subdomain; the slide is instantaneous (no time scale, also with Q 65).
-void CPM::bedload_slide(lexer *p, fdm *a, sediment_fdm *s)
+// not fail. The slide is instantaneous (no time scale, also with Q 65).
+// The pairs of columns are taken in a fixed order (in x from the first column on, then in y), each pair with the
+// levels the pairs before it left. Across a side with a neighbour subdomain the sweep goes on:
+//   - the filter of the slope takes the bed levels of the columns beyond the side,
+//   - the subdomain of the higher column moves its grains into the first column beyond the side: the parcel exchange
+//     of the sub-step takes them there, and the neighbour gets the rise of its column for its next sub-steps,
+//   - the first column starts with the level the sweep of the neighbour left in the column before it: each
+//     subdomain runs its sweep without moving grains first (the three columns before its first one included) and
+//     hands the level and the number of surface grains left in its last column to the neighbour.
+// Not across the ends of a periodic domain (as before, on any number of subdomains).
+// Before, the filter repeated the end column of the subdomain and no grain crossed: a slope across the side between
+// two subdomains kept a kink (pipeline on 2 ranks, the side at 0.75 D on the flank of the scour hole: 38-50 degrees
+// there against 25 around it, and a plane of 30 degrees on 1 rank; a 40 degree wedge with the side on its face: a
+// sawtooth of 10-20 mm in the four columns before the side, validation 64)
+void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
 {
     if(p->Q75<=0.0 || p->S10==2)
     return;
@@ -405,35 +418,123 @@ void CPM::bedload_slide(lexer *p, fdm *a, sediment_fdm *s)
         bl_dz.assign(size_t(p->knox)*nj, 0.0);
     }
     
+    // the sides of the subdomain with a neighbour subdomain beyond them. Not the ends of the domain: a wall, an
+    // inflow or an outflow, and a periodic end (no slide across the ends of a periodic domain, on any number of
+    // subdomains: the slices are not exchanged across them)
+    const bool xch = p->mpi_size>1;
+    const bool sW = xch && p->nb1>=0 && p->origin_i>0;
+    const bool sE = xch && p->nb4>=0 && p->origin_i+p->knox<p->gknox;
+    const bool sS = xch && p->j_dir==1 && p->nb3>=0 && p->origin_j>0;
+    const bool sN = xch && p->j_dir==1 && p->nb2>=0 && p->origin_j+nj<p->gknoy;
+    
+    // values of the columns with nh columns around the subdomain, filled beyond these sides (the exchange is made
+    // by all subdomains or by none)
+    const int nh = 3;
+    const int ngj = nj+2*nh;
+    auto G = [&](int ii, int jj) { return size_t(ii+nh)*ngj + size_t(jj+nh); };
+    
+    auto halo = [&](std::vector<double> &v)
+    {
+        if(!xch)
+        return;
+        
+        for(int ii=0;ii<p->knox;++ii)
+        for(int jj=0;jj<nj;++jj)
+        slX(ii,jj) = v[G(ii,jj)];
+        
+        // a column beyond a side that the exchange does not fill keeps the value of the end column, as at a wall
+        for(int q=1;q<=nh;++q)
+        {
+            for(int jj=0;jj<nj;++jj)
+            {
+                slX(-q,jj) = v[G(0,jj)];
+                slX(p->knox-1+q,jj) = v[G(p->knox-1,jj)];
+            }
+            
+            for(int ii=0;ii<p->knox;++ii)
+            {
+                slX(ii,-q) = v[G(ii,0)];
+                slX(ii,nj-1+q) = v[G(ii,nj-1)];
+            }
+        }
+        
+        pgc->gcslparax(p,slX,4);
+        
+        for(int q=1;q<=nh;++q)
+        for(int jj=0;jj<nj;++jj)
+        {
+            if(sW)
+            v[G(-q,jj)] = slX(-q,jj);
+            
+            if(sE)
+            v[G(p->knox-1+q,jj)] = slX(p->knox-1+q,jj);
+        }
+        
+        for(int q=1;q<=nh;++q)
+        for(int ii=0;ii<p->knox;++ii)
+        {
+            if(sS)
+            v[G(ii,-q)] = slX(ii,-q);
+            
+            if(sN)
+            v[G(ii,nj-1+q)] = slX(ii,nj-1+q);
+        }
+    };
+    
     // bed level of the columns (updated by the moves) and the bed grains of each column, top first
     const size_t ncol = size_t(p->knox)*nj;
-    std::vector<double> zc(ncol);
+    const size_t nhal = size_t(p->knox+2*nh)*ngj;
+    std::vector<double> zc(ncol), zcg(nhal, 0.0);
     
     for(i=0;i<p->knox;++i)
     for(j=0;j<nj;++j)
-    zc[size_t(i)*nj + j] = zbl(s,i,j);
+    zc[size_t(i)*nj + j] = zcg[G(i,j)] = zbl(s,i,j);
     
-    // the slope is taken from the bed level smoothed over the columns (two passes of a 1-2-1 filter within the
-    // subdomain): between single columns the parcel noise alone makes slopes of 0.5 on 2.5 mm columns, and the
-    // slide reshuffled hundreds of grains per step on a bed far below the angle of repose
-    std::vector<double> zs(zc), tmp(zc);
+    halo(zcg);
+    
+    // the slope is taken from the bed level smoothed over the columns (two passes of a 1-2-1 filter, at a wall with
+    // the end column repeated): between single columns the parcel noise alone makes slopes of 0.5 on 2.5 mm columns,
+    // and the slide reshuffled hundreds of grains per step on a bed far below the angle of repose
+    std::vector<double> zs(zcg), tmp(zcg);
     
     for(int qn=0;qn<2;++qn)
     {
         for(i=0;i<p->knox;++i)
         for(j=0;j<nj;++j)
         {
-            const size_t c = size_t(i)*nj + j;
-            double v = 0.25*zs[size_t(MAX(i-1,0))*nj + j] + 0.5*zs[c] + 0.25*zs[size_t(MIN(i+1,p->knox-1))*nj + j];
+            const size_t c = G(i,j);
+            double v = 0.25*zs[(i>0 || sW) ? G(i-1,j) : c] + 0.5*zs[c] + 0.25*zs[(i<p->knox-1 || sE) ? G(i+1,j) : c];
             
             if(p->j_dir==1)
-            v = 0.5*(v + 0.25*zs[size_t(i)*nj + MAX(j-1,0)] + 0.5*zs[c] + 0.25*zs[size_t(i)*nj + MIN(j+1,nj-1)]);
+            v = 0.5*(v + 0.25*zs[(j>0 || sS) ? G(i,j-1) : c] + 0.5*zs[c] + 0.25*zs[(j<nj-1 || sN) ? G(i,j+1) : c]);
             
             tmp[c] = v;
         }
         
         zs = tmp;
+        halo(zs);
     }
+    
+    // no pair above the angle of repose in any subdomain: nothing slides (a pair across a side is seen by both
+    // subdomains)
+    int steep=0;
+    
+    for(i=0;i<p->knox && steep==0;++i)
+    for(j=0;j<nj;++j)
+    if(((i+1<p->knox || sE) && fabs(zs[G(i,j)]-zs[G(i+1,j)]) > p->Q75*p->DXP[i+marge])
+    || (i==0 && sW && fabs(zs[G(-1,j)]-zs[G(0,j)]) > p->Q75*p->DXP[-1+marge])
+    || (p->j_dir==1 && (j+1<nj || sN) && fabs(zs[G(i,j)]-zs[G(i,j+1)]) > p->Q75*p->DYP[j+marge])
+    || (p->j_dir==1 && j==0 && sS && fabs(zs[G(i,-1)]-zs[G(i,0)]) > p->Q75*p->DYP[-1+marge]))
+    {
+        steep=1;
+        break;
+    }
+    
+    if(xch)
+    steep = pgc->globalimax(steep);
+    
+    if(steep==0)
+    return;
     
     int ic,jc;
     
@@ -485,16 +586,47 @@ void CPM::bedload_slide(lexer *p, fdm *a, sediment_fdm *s)
     for(size_t c=0;c<ncol;++c)
     std::sort(sl_list.begin()+sl_off[c], sl_list.begin()+sl_off[c+1], [&](int q1, int q2){return P.Z[q1] > P.Z[q2];});
     
-    auto pair = [&](int i1, int j1, int i2, int j2, double dist)
+    // beyond the sides: the number of surface grains left in the columns, the occupancy of the cells for the grains
+    // placed there, and the rise of the columns by these grains (kept in the end column of this subdomain, read by
+    // the neighbour beyond its side)
+    std::vector<double> nav;
+    
+    auto left = [&](std::vector<double> &v, const std::vector<size_t> &head)
     {
-        double &z1 = zs[size_t(i1)*nj + j1];
-        double &z2 = zs[size_t(i2)*nj + j2];
+        for(size_t c=0;c<ncol;++c)
+        v[G(int(c/nj),int(c%nj))] = double(sl_off[c+1]-head[c]);
+        
+        halo(v);
+    };
+    
+    if(xch)
+    {
+        nav.assign(nhal, 0.0);
+        left(nav,sl_head);
+        
+        pgc->start4a(p,Locc,1);
+        
+        for(int ii=-1;ii<=p->knox;++ii)
+        for(int jj=-1;jj<=nj;++jj)
+        slDx(ii,jj) = slDy(ii,jj) = 0.0;
+    }
+    
+    auto local = [&](int ii, int jj) { return ii>=0 && ii<p->knox && jj>=0 && jj<nj; };
+    
+    // a pair of columns, with the levels Z, the heads of the lists and the surface grains beyond the sides nq;
+    // dry: the levels and the lists only, no grain is moved
+    auto pair = [&](std::vector<double> &Z, std::vector<size_t> &head, std::vector<double> &nq, bool dry,
+                    int i1, int j1, int i2, int j2, double dist, slice4 *rise)
+    {
+        double &z1 = Z[G(i1,j1)];
+        double &z2 = Z[G(i2,j2)];
         
         int ih = z1>=z2 ? i1 : i2, jh = z1>=z2 ? j1 : j2;
         int il = z1>=z2 ? i2 : i1, jl = z1>=z2 ? j2 : j1;
         double &zh = z1>=z2 ? z1 : z2;
         double &zl = z1>=z2 ? z2 : z1;
-        const double zlc = zc[size_t(il)*nj + jl];
+        
+        const bool highin = local(ih,jh);
         
         // no slide into or out of a solid body (a pipeline resting on the bed)
         if(p->solidread>0)
@@ -508,13 +640,33 @@ void CPM::bedload_slide(lexer *p, fdm *a, sediment_fdm *s)
         
         const double Ah = p->DXN[ih+marge]*p->DYN[jh+marge];
         const double Al = p->DXN[il+marge]*p->DYN[jl+marge];
+        
+        // the higher column beyond a side: its subdomain moves the grains, here the two levels follow
+        if(!highin)
+        {
+            double &nl = nq[G(ih,jh)];
+            
+            while(zh - zl > p->Q75*dist && nl>0.5)
+            {
+                nl -= 1.0;
+                zh -= 0.375*vpar/(theta_0*Ah);
+                zl += 0.375*vpar/(theta_0*Al);
+            }
+            
+            return;
+        }
+        
+        const bool lowin = local(il,jl);
+        const double zlc = zcg[G(il,jl)];
         const size_t ch = size_t(ih)*nj + jh;
         
-        while(zh - zl > p->Q75*dist && sl_head[ch]<sl_off[ch+1])
+        while(zh - zl > p->Q75*dist && head[ch]<sl_off[ch+1])
         {
-            int q = sl_list[sl_head[ch]];
-            ++sl_head[ch];
+            int q = sl_list[head[ch]];
+            ++head[ch];
             
+            if(!dry)
+            {
             double xs = p->XN[il+marge] + (0.25 + 0.5*double(q%97)/96.0)*p->DXN[il+marge];
             double ys = p->j_dir==1 ? p->YN[jl+marge] + (0.25 + 0.5*double(q%89)/88.0)*p->DYN[jl+marge] : P.Y[q];
             
@@ -523,26 +675,150 @@ void CPM::bedload_slide(lexer *p, fdm *a, sediment_fdm *s)
             P.Y[q] = P.YRK1[q] = ys;
             P.U[q] = P.V[q] = P.W[q] = 0.0;
             P.URK1[q] = P.VRK1[q] = P.WRK1[q] = 0.0;
-            
-            // the smoothed level of a column changes by 0.375 of its raw level (weight 0.5 per pass, two passes)
-            zh -= 0.375*(vpar*P.Wt[q])/(theta_0*Ah);
-            zl += 0.375*(vpar*P.Wt[q])/(theta_0*Al);
             ++bl_nslide;
             
             // the raw levels for the next sub-steps of this fluid step
             bl_dz[ch] -= (vpar*P.Wt[q])/(theta_0*Ah);
+            
+            if(lowin)
             bl_dz[size_t(il)*nj + jl] += (vpar*P.Wt[q])/(theta_0*Al);
+            
+            else
+            (*rise)(ih,jh) += (vpar*P.Wt[q])/(theta_0*Al);
+            }
+            
+            // the smoothed level of a column changes by 0.375 of its raw level (weight 0.5 per pass, two passes)
+            zh -= 0.375*(vpar*P.Wt[q])/(theta_0*Ah);
+            zl += 0.375*(vpar*P.Wt[q])/(theta_0*Al);
         }
     };
     
-    for(i=0;i+1<p->knox;++i)
-    for(j=0;j<nj;++j)
-    pair(i,j,i+1,j,p->DXP[i+marge]);
+    // the sweep in x (dir 0) or in y (dir 1): the pair across the first side, the columns of the subdomain, the pair
+    // across the far side.
+    // dry: with the three columns before the first one, up to the pair across the far side
+    auto sweep = [&](int dir, std::vector<double> &Z, std::vector<size_t> &head, std::vector<double> &nq, bool dry)
+    {
+        const bool s1 = dir==0 ? sW : sS;
+        const bool s2 = dir==0 ? sE : sN;
+        const int n1 = dir==0 ? p->knox : nj;
+        const int n2 = dir==0 ? nj : p->knox;
+        slice4 *rise = dir==0 ? &slDx : &slDy;
+        double *DP = dir==0 ? p->DXP : p->DYP;
+        
+        auto pr = [&](int m, int q)
+        {
+            if(dir==0)
+            pair(Z,head,nq,dry,m,q,m+1,q,DP[m+marge],rise);
+            
+            else
+            pair(Z,head,nq,dry,q,m,q,m+1,DP[m+marge],rise);
+        };
+        
+        if(s1)
+        for(int q=0;q<n2;++q)
+        {
+            if(dry)
+            for(int m=-nh;m<-1;++m)
+            pr(m,q);
+            
+            pr(-1,q);
+        }
+        
+        // in x the columns first, in y the rows first (the order of the pairs of one line is the same)
+        if(dir==0)
+        {
+            for(int m=0;m+1<n1;++m)
+            for(int q=0;q<n2;++q)
+            pr(m,q);
+        }
+        
+        else
+        {
+            for(int q=0;q<n2;++q)
+            for(int m=0;m+1<n1;++m)
+            pr(m,q);
+        }
+        
+        if(dry)
+        return;
+        
+        if(s2)
+        for(int q=0;q<n2;++q)
+        pr(n1-1,q);
+    };
     
+    // the level and the surface grains left in the column before the first one, from the sweep of the neighbour
+    // without grains
+    auto before = [&](int dir)
+    {
+        if(!xch)
+        return;
+        
+        std::vector<double> zd(zs), nd(nav), ld(nhal,0.0);
+        std::vector<size_t> hd(sl_head);
+        
+        sweep(dir,zd,hd,nd,true);
+        
+        halo(zd);
+        left(ld,hd);
+        
+        if(dir==0 && sW)
+        for(int jj=0;jj<nj;++jj)
+        {
+            zs[G(-1,jj)] = zd[G(-1,jj)];
+            nav[G(-1,jj)] = ld[G(-1,jj)];
+        }
+        
+        if(dir==1 && sS)
+        for(int ii=0;ii<p->knox;++ii)
+        {
+            zs[G(ii,-1)] = zd[G(ii,-1)];
+            nav[G(ii,-1)] = ld[G(ii,-1)];
+        }
+    };
+    
+    before(0);
+    sweep(0,zs,sl_head,nav,false);
+    
+    // in y, from the levels and the lists the pairs in x left, also beyond the sides
     if(p->j_dir==1)
-    for(i=0;i<p->knox;++i)
-    for(j=0;j+1<nj;++j)
-    pair(i,j,i,j+1,p->DYP[j+marge]);
+    {
+        if(xch)
+        {
+            halo(zs);
+            left(nav,sl_head);
+        }
+        
+        before(1);
+        sweep(1,zs,sl_head,nav,false);
+    }
+    
+    // the rise of the columns of this subdomain by the grains from beyond its sides
+    if(xch)
+    {
+        pgc->gcslparax(p,slDx,4);
+        
+        if(p->j_dir==1)
+        pgc->gcslparax(p,slDy,4);
+        
+        for(int jj=0;jj<nj;++jj)
+        {
+            if(sW)
+            bl_dz[size_t(0)*nj + jj] += slDx(-1,jj);
+            
+            if(sE)
+            bl_dz[size_t(p->knox-1)*nj + jj] += slDx(p->knox,jj);
+        }
+        
+        for(int ii=0;ii<p->knox;++ii)
+        {
+            if(sS)
+            bl_dz[size_t(ii)*nj + 0] += slDy(ii,-1);
+            
+            if(sN)
+            bl_dz[size_t(ii)*nj + nj-1] += slDy(ii,nj);
+        }
+    }
 }
 
 // pickup from the exposed top layer and release into the suspension, once per sub-step
@@ -577,7 +853,7 @@ void CPM::bedload_exchange(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s, do
 
     bedload_occupancy(p);
     
-    bedload_slide(p,a,s);
+    bedload_slide(p,a,pgc,s);
 
     for(n=0;n<P.index;++n)
     if(P.Flag[n]==ACTIVE)
