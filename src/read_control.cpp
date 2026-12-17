@@ -7577,12 +7577,10 @@ void control::read_control(lexer* p)
     if(B101==-1)
     B101 = (A10==3 && B90>0 && I12==0 && I30==0 && I40==0 && I45==0) ? 1 : 0;
 
-    // G 7, G 14 not given: SFLOW with mesh refinement decides in sflow_amr (it knows the multi-block grid), all other
-    // models and SFLOW without refinement keep one time step for all levels and the patches row by row
+    // G 14 not given: SFLOW with mesh refinement decides in sflow_amr, all other models and SFLOW without refinement
+    // keep the patches row by row
     if(!(A10==2 && G1>0))
     {
-        if(G7<0)
-        G7 = 0;
         if(G14<0)
         G14 = 0;
     }
