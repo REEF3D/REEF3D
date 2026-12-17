@@ -393,6 +393,7 @@ private:
     int scgcur=2, scgit=0;   // the state of a solve of si_cg queued with mode 1
     bool sgood=true;         // the result of the wait of the caller between si_cg modes 1 and 2
     bool wdmerge=true;       // the wet/dry counts queued with the solve, one wait for both (REEF3D_SFLOW_DEVICE_WDMERGE 0: two)
+    long nhcoarse=4096;      // the coarsest level of the multigrid of the coupled solve: at most this many cells (nhl grows)
     bool cfuse=true;         // the coarse levels of the V cycles and the sums of the dot products in launches of one group
     long cmax=8192;          // of work items (REEF3D_SFLOW_DEVICE_CFUSE 0: off); from the first level of at most cmax cells
                              // (REEF3D_SFLOW_DEVICE_CMAX)

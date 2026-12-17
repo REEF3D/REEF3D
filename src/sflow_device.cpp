@@ -724,7 +724,14 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
         }
         snb=(ny+63)/64;
 
-        //  the multigrid of the coupled solve (A 220 2/3): at most nhl levels of the eta solve
+        //  the multigrid of the coupled solve (A 220 2/3): at most nhl levels of the eta solve, four, more on large
+        //  grids until the coarsest has at most nhcoarse cells.  With its two sweeps a larger coarsest level is a poor
+        //  solve: the iterations grew with the grid (river bend, 916 000 cells: 8.1 per step against 5.3 on the CPU;
+        //  229 000 cells: 5.4 and 5.3).  REEF3D_SFLOW_DEVICE_NHCOARSE sets another size
+        if(const char *e=getenv("REEF3D_SFLOW_DEVICE_NHCOARSE"))
+        nhcoarse=std::max(atol(e),16L);
+        while(nhl<(int)slx.size() && (long)slx[nhl-1]*sly[nhl-1]>nhcoarse)
+        ++nhl;
         nhl=std::min(nhl,(int)slx.size());
         nhc0=NHA_N + 6*((int)slx.size()-1);
         nhp0=nhc0 + 3*(nhl-1);
