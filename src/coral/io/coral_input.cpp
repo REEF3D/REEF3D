@@ -3447,6 +3447,17 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         m.bodies[o.first].x += o.second;
     // initial_pose: the whole model turned about a point and moved (a floater with all on it, as OpenFAST's initial
     // platform displacements); the body-frame rates stay, the global velocities turn with it
+    if(pose_on && (pose_d.norm() > 0.0 || !pose_R.isIdentity()))
+        for(const auto &l : m.load_list)
+            if(const auto *be = dynamic_cast<const beam_element*>(l.get()))
+            {
+                std::vector<int> cb;
+                be->coupled_bodies(cb);
+                if(std::find(cb.begin(), cb.end(), -1) != cb.end())
+                    throw std::runtime_error("initial_pose moves every body, but the beam element " + be->name()
+                        + " ends on the ground: the elements at clamped ends would start strained (initial_pose is for"
+                        " floating models; a superelement clamped to the ground may be moved by its interface)");
+            }
     if(pose_on)
         for(rigid_body &b : m.bodies)
         {

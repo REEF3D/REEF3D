@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include<unsupported/Eigen/FFT>
 #include<algorithm>
 #include<cmath>
+#include<limits>
 #include<complex>
 #include<cstdint>
 #include<fstream>
@@ -101,6 +102,10 @@ double wind_grid::tau(const Vec3 &p, double t) const
 
 Vec3 wind_grid::velocity(const Vec3 &p, double t) const
 {
+    // a diverged trial state of the time integration (NaN positions): NaN, as the other loads give, for the
+    // integrator to reject the step; the grid's indices are not formed from it
+    if(!p.allFinite() || !std::isfinite(t))
+        return Vec3::Constant(std::numeric_limits<double>::quiet_NaN());
     const double c = std::cos(direction), s = std::sin(direction);
     const double eta = -s*(p(0) - origin(0)) + c*(p(1) - origin(1));
     const Vec3 f = local(eta, p(2), tau(p, t));
