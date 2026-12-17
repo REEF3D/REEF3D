@@ -207,6 +207,11 @@ FNK_KERNELS(FNK_NAME)
             const char *fm=getenv("REEF3D_FNPF_DEVICE_FASTMATH");
             fast=(fm && fm[0]=='1');
             msg<void>(opts,FNK_SEL("setFastMathEnabled:"),(bool)fast);
+            //  macOS 15: MTLMathModeSafe (0) as well, where the option exists (reefmg_device_metal.cpp). Without it
+            //  the compiler reassociates the sums of the double-float arithmetic and the low parts of the state are
+            //  lost (fnpf_device checks that at the start)
+            if(!fast && msg<bool>(opts,FNK_SEL("respondsToSelector:"),FNK_SEL("setMathMode:")))
+            msg<void>(opts,FNK_SEL("setMathMode:"),(long)0);
             obj e=nullptr;
             obj lib=msg<obj>(dev,FNK_SEL("newLibraryWithSource:options:error:"),nsstring(src.c_str()),opts,&e);
             release(opts);

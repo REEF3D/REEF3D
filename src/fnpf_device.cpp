@@ -698,6 +698,44 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     H0->n61 = p->N61;
     H0->icl = 5 - p->origin_i;
 
+    // the double-float arithmetic of the device: 1 + 2^-30 plus 2^-40 has to keep both small parts (a compiler
+    // that reassociates the sums of fnk_two_sum loses them, and the state is then single precision)
+    if(bits==32)
+    {
+        const long q = long(0-p->imin)*p->jmax + (0-p->jmin);
+        const double lo = 1.0/1073741824.0, inc = lo/1024.0;
+        float *f = (float*)F;
+
+        f[offF[FA_E0]+2*q] = 1.0f;
+        f[offF[FA_E0]+2*q+1] = float(lo);
+        f[offF[FA_KE]+q] = float(inc);
+
+        fnk_host_par H = *H0;
+        H.i0 = 0; H.j0 = 0; H.ni = 1; H.nj = 1;
+        H.ca = 0.0;
+        H.cdt = 1.0;
+        H.a[0] = int(offF[FA_E0]); H.a[1] = int(offF[FA_E0]); H.a[2] = int(offF[FA_E1]); H.a[3] = int(offF[FA_KE]);
+        H.a[4] = int(offF[FA_F0]); H.a[5] = int(offF[FA_F0]); H.a[6] = int(offF[FA_F1]); H.a[7] = int(offF[FA_KF]);
+        be->launch(FNK_rk,H);
+
+        std::string e;
+        const bool good = be->sync(e);
+        const double got = double(f[offF[FA_E1]+2*q]) + double(f[offF[FA_E1]+2*q+1]);
+
+        if(!good || got!=1.0+lo+inc)
+        {
+        err = good ? "the double-float arithmetic of the device is not exact (the kernels were compiled with unsafe math)" : e;
+        delete rmg;
+        rmg = nullptr;
+        delete be;
+        be = nullptr;
+        return;
+        }
+
+        f[offF[FA_E0]+2*q] = f[offF[FA_E0]+2*q+1] = f[offF[FA_KE]+q] = 0.0f;
+        f[offF[FA_E1]+2*q] = f[offF[FA_E1]+2*q+1] = 0.0f;
+    }
+
     // ---- the static fields
     int i,j,k;
 
