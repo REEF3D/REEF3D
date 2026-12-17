@@ -107,6 +107,8 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_GL,                          // the ghost cells of the solids inside the grid, 4 numbers per entry
                    SIA_GT,                          // ... as single copies (ghost cell, source cell, sign of U), 3 numbers each
                    SIA_GX,                          // ... the explicit step: ghost cell, source, cell at the solid, sign; 4 numbers each
+                   SIA_GN,                          // ... curvilinear grid: the normal of the wall face, 2 numbers per entry of
+                                                    //     SIA_GL, then per entry of SIA_GX
                    SIA_OL,                          // the explicit step: the cells of the outflow sides with the level of F 50 2/3
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
@@ -248,6 +250,25 @@ public:
     void step(lexer*);
     void step(lexer*,const std::function<void()> &mid);
 
+    //  The explicit step in its parts, for the blocks of a multi-block grid (G 50 1, sflow_f_device_mb.cpp): the cells
+    //  around a block take the stage input of the cells they stand for before every stage.  step_begin, step_stage
+    //  for s = 0 .. rk-1, step_finish are step() without mid
+    void step_begin(lexer*);
+    void step_stage(int s);
+    void step_finish();
+    int rk_stages() const {return rk;}
+    //  waits for the device (false: it failed)
+    bool wait();
+    //  the cells dq take the whole state of the explicit step of the cells sq of the device src (the same precision):
+    //  the levels and momenta of the three stage states, the velocities, both wet flags; with the device waited for
+    void mb_copy(const sflow_device &src,const std::vector<long> &dq,const std::vector<long> &sq);
+    //  the cells dq outside the domain: dry, still, at the level eta (sflow_amr::eval_fill)
+    void mb_outside(const std::vector<long> &dq,const std::vector<double> &eta);
+    //  of the last timestep(): the largest (|u| + c)/dx + (|v| + c)/dy over the wet cells, 0 if none
+    double cfl_sigma() const {return tsg;}
+    //  the cell velocities and the wet flags after the last stage (before step_finish), with the device waited for
+    void mb_cells(const std::vector<long> &q,std::vector<double> &u,std::vector<double> &v,std::vector<int> &w) const;
+
     //  Open edges (B 520 methods 3-6), side 1: x-, 2: x+, 3: y-, 4: y+.  Before a step, with the device waited
     //  for: the cells along an edge (edge_get: level, depth, velocities, wet flag of cell n), from which the
     //  host sets the ghost cells of the step (sflow_f::device_edges), and that state to the device (edge_set:
@@ -371,6 +392,7 @@ private:
     int srk=1;               // stages of the predictor: 1 (A 210 11), 2, 3 (SSP-RK, A 210 12/13)
     sfl_host_par P;
     int nx=0, ny=0, ni=0, nj=0, nb=0;
+    double tsg=0.0;          // timestep(): the largest signal speed per cell size
     long N=0;
     int bits=32;
     int rk=3;        // stages
@@ -413,6 +435,7 @@ private:
     bool gpar=false;         // ... no copy reads a ghost cell of another: one work item per copy (sis_solid_ghost_p)
     std::vector<double> gt;
     std::vector<double> gx;  // the copies for the explicit step (sfl_solid_ghost_ep)
+    std::vector<double> gn;  // curvilinear grid: the normals of the wall faces of gl, then of gx (sflow_curv::wall_mirror)
     int nout=0;              // the explicit step: the cells of the outflow sides that take the level of F 50 2/3 (SIA_OL)
     std::vector<long> olq;   // ... their cells
     template<class R> void pull_out(fdm2D*,int i0,int i1,int j0,int j1);   // ... the level of the step before it in the pulled fields

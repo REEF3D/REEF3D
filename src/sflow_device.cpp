@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_device.h"
+#include"sflow_curv.h"
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -244,8 +245,12 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "the advective time step limit A 219 2";
     if(p->N48==0)
     return "a fixed time step (N 48 0)";
-    if(p->G1>0 || p->geo_mb>0)
-    return "mesh refinement and multi-block grids (G 1, G 50 1)";
+    if(p->G1>0)
+    return "mesh refinement (G 1)";
+    //  multi-block grids (G 50 1): the explicit hydrostatic step on one rank, every block on its own device
+    //  (sflow_f_device_mb.cpp)
+    if(p->geo_mb>0 && (sim || p->A210!=3 || p->A220!=0 || p->A212!=0 || p->mpi_size>1))
+    return "multi-block grids (G 50 1) other than with the explicit hydrostatic step (A 210 3, A 220 0, A 212 0) on one rank";
     //  curvilinear grids (G 50, sflow_curv): the explicit step (A 210 2/3) and the semi-implicit step (A 210 11/12/13),
     //  both with the non-hydrostatic pressure (A 220 2/3)
     if(p->geo_curv==1)
@@ -351,6 +356,7 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
 void sflow_device::solid_list(lexer *p)
 {
     gl.clear();
+    gn.clear();
 
     for(int n=0;n<p->gcbsl4_count;++n)
     {
@@ -365,6 +371,18 @@ void sflow_device::solid_list(lexer *p)
         gl.push_back((double)(di*nj + dj));
         gl.push_back((double)((d>0 && d<3) ? d : 3));
         gl.push_back(di!=0 ? 1.0 : 2.0);
+
+        //  curvilinear grid: the normal of the wall face of the cell (sflow_curv::wall_mirror)
+        double nxw=(di!=0) ? 1.0 : 0.0, nyw=(di!=0) ? 0.0 : 1.0, len;
+        if(p->geo_curv==1)
+        {
+            if(cs==1) sflow_curv::normal(p,1,i-1,j,nxw,nyw,len);
+            if(cs==4) sflow_curv::normal(p,1,i,j,nxw,nyw,len);
+            if(cs==2) sflow_curv::normal(p,2,i,j,nxw,nyw,len);
+            if(cs==3) sflow_curv::normal(p,2,i,j-1,nxw,nyw,len);
+        }
+        gn.push_back(nxw);
+        gn.push_back(nyw);
     }
 
     ngl=(int)gl.size()/4;
@@ -386,6 +404,8 @@ void sflow_device::solid_list(lexer *p)
         gl.push_back((double)(di*nj + dj));
         gl.push_back(0.0);
         gl.push_back(0.0);
+        gn.push_back(0.0);
+        gn.push_back(0.0);
         dgd.push_back(q + di*nj + dj);
         dgs.push_back(q);
     }
@@ -395,7 +415,7 @@ void sflow_device::solid_list(lexer *p)
     //  writes, the order does not matter and each copy is a work item of its own (sis_solid_ghost_p)
     std::vector<long> dst, src;
     std::vector<double> sgn;
-    std::vector<long> cel;
+    std::vector<long> cel, ent;
     std::unordered_map<long,long> last;
 
     for(int n=0;n<ngl;++n)
@@ -411,6 +431,7 @@ void sflow_device::solid_list(lexer *p)
             src.push_back(q-k*d);
             sgn.push_back(su);
             cel.push_back(q);
+            ent.push_back(n);
         }
     }
 
@@ -426,6 +447,7 @@ void sflow_device::solid_list(lexer *p)
 
     gt.clear();
     gx.clear();
+    std::vector<double> gnx;
     for(long c=0;c<(long)dst.size();++c)
     if(last[dst[c]]==c)
     {
@@ -436,6 +458,8 @@ void sflow_device::solid_list(lexer *p)
         gx.push_back((double)src[c]);
         gx.push_back((double)(dlast.count(dst[c])>0 ? dlast[dst[c]] : cel[c]));
         gx.push_back(sgn[c]);
+        gnx.push_back(gn[2*ent[c]]);
+        gnx.push_back(gn[2*ent[c]+1]);
     }
 
     //  corners whose diagonal cell no entry of the list writes: the level alone
@@ -446,8 +470,11 @@ void sflow_device::solid_list(lexer *p)
         gx.push_back((double)e.first);
         gx.push_back((double)e.second);
         gx.push_back(0.0);
+        gnx.push_back(0.0);
+        gnx.push_back(0.0);
     }
     ngx=(int)gx.size()/4;
+    gn.insert(gn.end(),gnx.begin(),gnx.end());
 
     ngt=(int)gt.size()/3;
     gpar=gpar && ngt>0;
@@ -706,6 +733,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
             }
             if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
             if(a==SIA_GX) n=4L*std::max(ngx,1)*w;
+            if(a==SIA_GN) n=2L*std::max(ngl+ndg+ngx,1)*w;
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             o+=(n+255)/256*256;
@@ -763,6 +791,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
             if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
             if(a==SIA_GT) n=3L*std::max(ngt,1)*w;
             if(a==SIA_GX) n=0;
+            if(a==SIA_GN) n=2L*std::max(ngl+ndg+ngx,1)*w;
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
@@ -916,6 +945,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
     for(long k=0;k<(long)gt.size();++k) set(SIA_GT,k,gt[k]);
     else
     for(long k=0;k<(long)gx.size();++k) set(SIA_GX,k,gx[k]);
+    for(long k=0;k<(long)gn.size();++k) set(SIA_GN,k,gn[k]);
 
     if(si)
     si_ini(p,b);
@@ -1320,9 +1350,27 @@ void sflow_device::step(lexer *p)
 //  pressure solve of the first stage when it waits), else after the step is queued
 void sflow_device::step(lexer *p,const std::function<void()> &mid)
 {
+    step_begin(p);
+    xmid=mid;
+
+    for(int s=0;s<rk;++s)
+    step_stage(s);
+
+    step_finish();
+
+    if(xmid)
+    {
+        be->flush();
+        xmid();
+        xmid=nullptr;
+    }
+}
+
+void sflow_device::step_begin(lexer *p)
+{
     P.dt=p->dt;
     lxp=p;
-    xmid=mid;
+    xmid=nullptr;
     xns=0;
 
     //  the pressure solves without waits: the state of the start, to run the step again if one of them ended above the
@@ -1337,20 +1385,26 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
     //  the ghost cells of the open edges of this step (edge_set)
     if(anyopen)
     edges(0,0);
+}
 
-    //  SSP-RK2 and SSP-RK3 (sflow_momentum_RK2, sflow_momentum_RK3)
+//  SSP-RK2 and SSP-RK3 (sflow_momentum_RK2, sflow_momentum_RK3)
+void sflow_device::step_stage(int s)
+{
     if(rk==2)
     {
-        stage(0,1,0.0);
-        stage(1,0,0.5);
+        if(s==0) stage(0,1,0.0);
+        if(s==1) stage(1,0,0.5);
     }
     else
     {
-        stage(0,1,0.0);
-        stage(1,2,0.75);
-        stage(2,0,1.0/3.0);
+        if(s==0) stage(0,1,0.0);
+        if(s==1) stage(1,2,0.75);
+        if(s==2) stage(2,0,1.0/3.0);
     }
+}
 
+void sflow_device::step_finish()
+{
     //  the wetting and drying sweep at the end of the step (sflow_eta::depth_update): a cell that got wet in the
     //  last stage and holds no more than the film is dry again, the front can take one more cell
     {
@@ -1383,12 +1437,71 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
     }
 
     solid_ghosts_e(0);
+}
 
-    if(xmid)
+bool sflow_device::wait()
+{
+    const double t0=now();
+    const bool good=be->sync(fail);
+    twait+=now()-t0;
+    ++nsync;
+    return good;
+}
+
+//  multi-block grids: the state of the explicit step of cells of another device (the same precision, waited for)
+void sflow_device::mb_copy(const sflow_device &src,const std::vector<long> &dq,const std::vector<long> &sq)
+{
+    static const int fa[14]={SFA_ETA0,SFA_ETA1,SFA_ETA2,SFA_EL0,SFA_EL1,SFA_EL2,SFA_UH0,SFA_UH1,SFA_UH2,
+                             SFA_VH0,SFA_VH1,SFA_VH2,SFA_U,SFA_V};
+    const size_t w=bits/8, n=dq.size();
+
+    for(int k=0;k<14;++k)
     {
-        be->flush();
-        xmid();
-        xmid=nullptr;
+        char *d=base+off[fa[k]];
+        const char *s=src.base+src.off[fa[k]];
+        for(size_t m=0;m<n;++m)
+        std::memcpy(d+w*dq[m],s+w*sq[m],w);
+    }
+
+    for(int k=0;k<2;++k)
+    {
+        unsigned char *d=(unsigned char*)(base+off[SFA_WET0+k]);
+        const unsigned char *s=(const unsigned char*)(src.base+src.off[SFA_WET0+k]);
+        for(size_t m=0;m<n;++m)
+        d[dq[m]]=s[sq[m]];
+    }
+}
+
+void sflow_device::mb_cells(const std::vector<long> &q,std::vector<double> &u,std::vector<double> &v,std::vector<int> &w) const
+{
+    const unsigned char *wn=(const unsigned char*)(base+off[SFA_WET0+1-wc]);
+    u.resize(q.size());
+    v.resize(q.size());
+    w.resize(q.size());
+    for(size_t m=0;m<q.size();++m)
+    {
+        u[m]=get(SFA_U,q[m]);
+        v[m]=get(SFA_V,q[m]);
+        w[m]=wn[q[m]];
+    }
+}
+
+void sflow_device::mb_outside(const std::vector<long> &dq,const std::vector<double> &eta)
+{
+    for(size_t m=0;m<dq.size();++m)
+    {
+        const long q=dq[m];
+        for(int k=0;k<3;++k)
+        {
+            set(SFA_ETA0+k,q,eta[m]);
+            set(SFA_EL0+k,q,0.0);
+            set(SFA_UH0+k,q,0.0);
+            set(SFA_VH0+k,q,0.0);
+        }
+        set(SFA_U,q,0.0);
+        set(SFA_V,q,0.0);
+        ((unsigned char*)(base+off[SFA_WET0]))[q]=0;
+        ((unsigned char*)(base+off[SFA_WET1]))[q]=0;
     }
 }
 
@@ -1399,9 +1512,9 @@ void sflow_device::solid_ghosts_e(int lv)
     return;
 
     if(gpar)
-    {const int a[8]={SIA_GX,SFA_ETA0+lv,SFA_EL0+lv,SFA_U,SFA_V,SFA_UH0+lv,SFA_VH0+lv,SFA_DEP}; launch(SFK_SGHOST_EP,a,8,ngx,1);}
+    {const int a[9]={SIA_GX,SFA_ETA0+lv,SFA_EL0+lv,SFA_U,SFA_V,SFA_UH0+lv,SFA_VH0+lv,SFA_DEP,SIA_GN}; launch(SFK_SGHOST_EP,a,9,ngx,1);}
     else
-    {const int a[8]={SIA_GL,SFA_ETA0+lv,SFA_EL0+lv,SFA_U,SFA_V,SFA_UH0+lv,SFA_VH0+lv,SFA_DEP}; launch(SFK_SGHOST_E,a,8,1,1);}
+    {const int a[9]={SIA_GL,SFA_ETA0+lv,SFA_EL0+lv,SFA_U,SFA_V,SFA_UH0+lv,SFA_VH0+lv,SFA_DEP,SIA_GN}; launch(SFK_SGHOST_E,a,9,1,1);}
 }
 
 //  ------------------------------------------------------- the time step
@@ -1458,6 +1571,8 @@ bool sflow_device::timestep(lexer *p,ghostcell *pgc)
             return timestep(p,pgc);
         }
     }
+
+    tsg=sg;
 
     if(!good || bad>0.0 || !(sg==sg))
     {

@@ -440,7 +440,8 @@ SFL_INL void sis_solid_ghost_p(const sfl_par P, int j, int i, const device sfr *
 //  and the momenta as the velocity times the depth of the ghost cell (sflow_momentum_func::ghostcells), in the order of
 //  the boundary list (sis_solid_ghost); one work item
 SFL_INL void sfl_solid_ghost_e(const sfl_par P, int j, int i, const device sfr *gl, device sfr *eta, device sfr *el,
-                               device sfr *U, device sfr *V, device sfr *UH, device sfr *VH, const device sfr *dep)
+                               device sfr *U, device sfr *V, device sfr *UH, device sfr *VH, const device sfr *dep,
+                               const device sfr *gn)
 {
     if(i!=0 || j!=0)
     return;
@@ -470,6 +471,19 @@ SFL_INL void sfl_solid_ghost_e(const sfl_par P, int j, int i, const device sfr *
         const int q = int(gl[4*n]), d = int(gl[4*n+1]), gd = int(gl[4*n+2]);
         const sfr su = int(gl[4*n+3])==1 ? -1.0f : 1.0f;
 
+        //  curvilinear grid: the normal component reversed (sflow_curv::wall_mirror)
+        if(P.curv!=0)
+        {
+            const sfr nx = gn[2*n], ny = gn[2*n+1];
+            for(int k=0; k<gd; ++k)
+            {
+                const sfr un = U[q-k*d]*nx + V[q-k*d]*ny;
+                U[q+(k+1)*d] = U[q-k*d] - 2.0f*un*nx;
+                V[q+(k+1)*d] = V[q-k*d] - 2.0f*un*ny;
+            }
+            continue;
+        }
+
         for(int k=0; k<gd; ++k)
         {
             U[q+(k+1)*d] = su*U[q-k*d];
@@ -495,7 +509,8 @@ SFL_INL void sfl_solid_ghost_e(const sfl_par P, int j, int i, const device sfr *
 //  level it takes, sign of U; sign 0: a diagonal ghost cell of a corner only, the level alone), when no copy reads a
 //  ghost cell: work item j per copy
 SFL_INL void sfl_solid_ghost_ep(const sfl_par P, int j, int i, const device sfr *gx, device sfr *eta, device sfr *el,
-                                device sfr *U, device sfr *V, device sfr *UH, device sfr *VH, const device sfr *dep)
+                                device sfr *U, device sfr *V, device sfr *UH, device sfr *VH, const device sfr *dep,
+                                const device sfr *gn)
 {
     const int c = j;
     const int dst = int(gx[4*c]), src = int(gx[4*c+1]), cell = int(gx[4*c+2]);
@@ -507,8 +522,19 @@ SFL_INL void sfl_solid_ghost_ep(const sfl_par P, int j, int i, const device sfr 
     if(su==0.0f)
     return;
 
-    U[dst] = su*U[src];
-    V[dst] = -su*V[src];
+    //  curvilinear grid: the normal component reversed (sflow_curv::wall_mirror); gn: after the entries of the list
+    if(P.curv!=0)
+    {
+        const sfr nx = gn[2*(P.ngl+P.ndg+c)], ny = gn[2*(P.ngl+P.ndg+c)+1];
+        const sfr un = U[src]*nx + V[src]*ny;
+        U[dst] = U[src] - 2.0f*un*nx;
+        V[dst] = V[src] - 2.0f*un*ny;
+    }
+    else
+    {
+        U[dst] = su*U[src];
+        V[dst] = -su*V[src];
+    }
 
     const sfr h = sfl_wl(eta[dst],el[dst],dep[dst]);
     UH[dst] = U[dst]*h;
@@ -4662,8 +4688,8 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_DJAC,sis_djac(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7])) \
     SFL_SI_LOOP(SIK_DFIN,sis_dfin(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8])) \
     SFL_SI_LOOP(SIK_SGHOSTP,sis_solid_ghost_p(P,x,y,f[0],f[1],f[2])) \
-    SFL_SI_LOOP(SFK_SGHOST_E,sfl_solid_ghost_e(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7])) \
-    SFL_SI_LOOP(SFK_SGHOST_EP,sfl_solid_ghost_ep(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7])) \
+    SFL_SI_LOOP(SFK_SGHOST_E,sfl_solid_ghost_e(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8])) \
+    SFL_SI_LOOP(SFK_SGHOST_EP,sfl_solid_ghost_ep(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8])) \
     SFL_SI_LOOP(SFK_RLXE,sfl_relax_eta(P,x,y,f[0],f[1],f[2],b[3])) \
     SFL_SI_LOOP(SFK_RLXM,sfl_relax_mom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],b[8])) \
     SFL_SI_LOOP(XK_BEGIN,sfx_begin(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],b[7],f[8],f[9])) \

@@ -105,6 +105,15 @@ private:
     bool device_probes_local(lexer*);                   // the depth-averaged probes (P 63) away from the edges of the grid
     void device_probes(lexer*, fdm2D*, ghostcell*);     // ... their cells and staggered diagnostics in a step without device_pull
     void device_end(lexer*);
+    // ... on a multi-block grid (G 50 1, sflow_f_device_mb.cpp): the blocks 1.. on devices of their own
+    struct device_mb;
+    device_mb *pdmb = nullptr;
+    void device_mb_ini(lexer*, fdm2D*, ghostcell*);
+    bool device_mb_fill(bool last=false);
+    void device_mb_step(lexer*);
+    bool device_mb_timestep(lexer*, ghostcell*);
+    void device_mb_pull(lexer*, fdm2D*, ghostcell*);
+    void device_mb_end(lexer*);
     sflow_device *pdev = nullptr;
     int device_pulled = -1;     // the step the fields of fdm2D are from
     std::vector<double> device_ckpt;   // the state of the device from the checkpoint of a restart (I 45), for device_ini

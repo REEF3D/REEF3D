@@ -1704,6 +1704,68 @@ void sflow_amr::fill_level0(ghostcell *pgc, int s)
     exchange_level0(p0,b0,pgc,s,true);
 }
 
+// SFLOW on a device (sflow_f_device_mb.cpp)
+void sflow_amr::device_blocks(vector<dev_block> &v)
+{
+    v.clear();
+    for(int id : lev[0])
+    {
+        sflow_amr_patch *c = SP(id);
+        dev_block d;
+        d.id = id;
+        d.pp = c->pp;
+        d.b = c->b;
+        d.pflow = pflow_of(c);
+        d.open = (c->pio!=nullptr);
+        v.push_back(d);
+    }
+}
+
+void sflow_amr::device_fillmap(vector<double> &m)
+{
+    m.clear();
+    const double wd = p0->A244;
+    fill_run0(3,7098,
+              [&](const reefamr_fill &f, double *v)
+              {
+                  if(f.kind==0)
+                  {
+                      v[0] = f.g;
+                      v[1] = f.si;
+                      v[2] = f.sj;
+                  }
+                  else
+                  {
+                      v[0] = -9.0;
+                      v[1] = wd-f.aux;
+                      v[2] = 0.0;
+                  }
+              },
+              [&](reefamr_patch *c, int n, const reefamr_fill &f, const double *w)
+              {
+                  m.push_back(n); m.push_back(f.di); m.push_back(f.dj);
+                  m.push_back(w[0]); m.push_back(w[1]); m.push_back(w[2]);
+              },
+              [&](const reefamr_fill &f, const double *w)
+              {
+                  m.push_back(-1); m.push_back(f.di); m.push_back(f.dj);
+                  m.push_back(w[0]); m.push_back(w[1]); m.push_back(w[2]);
+              });
+}
+
+void sflow_amr::device_follow(lexer *p)
+{
+    for(int id : lev[0])
+    {
+        sflow_amr_patch *c = SP(id);
+        c->pp->dt = p->dt;
+        c->pp->dt_old = p->dt_old;
+        c->pp->simtime = p->simtime;
+        c->pp->count = p->count;
+        c->pp->amr_follow(*p);
+    }
+}
+
 // values of a ring cell into level 0 (stage input, as store_fill)
 void sflow_amr::store_native(int ii, int jj, const double *w)
 {

@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"sflow_f.h"
 #include"sflow_device.h"
+#include"sflow_amr.h"
 #include"slice4.h"
 #include"6DOF.h"
 #include"lexer.h"
@@ -138,6 +139,10 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     pdev->push(p,b);
     device_pulled = p->count;
 
+    // a multi-block grid (G 50 1): the blocks 1.. on devices of their own (sflow_f_device_mb.cpp)
+    if(p->geo_mb>0)
+    device_mb_ini(p,b,pgc);
+
     // a restart (I 45) from a checkpoint of the device: its state as it was (else the device starts from the fields of
     // the checkpoint, as from an initial state)
     if(!device_ckpt.empty())
@@ -168,6 +173,10 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 bool sflow_f::device_fields_due(lexer *p, regression_dump &rdump)
 {
     if(rdump.active())
+    return true;
+
+    // a multi-block grid: the outputs of sflow_amr::print read all grids (the gauges every step, the mass with the log)
+    if(pdmb!=nullptr && (p->P51>0 || p->count%p->P12==0))
     return true;
 
     // the end of the run: the last output, the final state
@@ -513,11 +522,18 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     });
 
     else
+    if(pdmb!=nullptr)
+    device_mb_step(p);
+
+    else
     pdev->step(p);
 
     p->simtime+=p->dt;
 
     good = pdev->timestep(p,pgc);
+
+    if(pdmb!=nullptr)
+    good = device_mb_timestep(p,pgc) && good;
 
     if(ship)
     pdev->set_ship(p,si0,si1,sj0,sj1,sv);
@@ -553,6 +569,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     if(!good || p->umax>p->N61 || p->vmax>p->N61 || device_fields_due(p,rdump))
     {
     device_pull(p,b,pgc);
+
+    if(pdmb!=nullptr)
+    device_mb_pull(p,b,pgc);
+
     ++dev_out.pulls;
     dev_out.pull+=pgc->timer()-pullstart;
     }
@@ -566,6 +586,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     // printer
     double printstart=pgc->timer();
+
+    // a multi-block grid: the gauges, the mass and the grids of all blocks (sflow_amr::print)
+    if(pdmb!=nullptr)
+    pamr->print(p,b,pgc);
 
     pprint->start(p,b,pgc,pflow,pturb,psed);
     dev_out.fsf+=pgc->timer()-printstart;
@@ -625,6 +649,9 @@ void sflow_f::device_end(lexer *p)
     cout<<"SFLOW device: "<<pdev->ex_misses()<<" pressure solves of the explicit step ended above the tolerance without waits (the largest relative residual "<<setprecision(3)<<pdev->ex_maxrel()<<"), "<<pdev->ex_redos()<<" steps run again with waits"<<endl;
 
     cout<<pdev->profile(p->count);
+
+    if(pdmb!=nullptr)
+    device_mb_end(p);
 }
 
 // Open edges (B 520 methods 3-6: Riemann, Flather, clamped level and discharge, with the backgrounds B 510): the

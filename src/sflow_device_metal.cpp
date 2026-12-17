@@ -614,9 +614,10 @@ kernel void k_sfl_solid_ghost_e(constant sfl_par &P [[buffer(0)]],
                   device float *el [[buffer(3)]], device float *U [[buffer(4)]],
                   device float *V [[buffer(5)]], device float *UH [[buffer(6)]],
                   device float *VH [[buffer(7)]], const device float *dep [[buffer(8)]],
+                  const device float *gn [[buffer(9)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sfl_solid_ghost_e(P,int(g.x),int(g.y),gl,eta,el,U,V,UH,VH,dep);
+    sfl_solid_ghost_e(P,int(g.x),int(g.y),gl,eta,el,U,V,UH,VH,dep,gn);
 }
 
 kernel void k_sfl_solid_ghost_ep(constant sfl_par &P [[buffer(0)]],
@@ -624,9 +625,10 @@ kernel void k_sfl_solid_ghost_ep(constant sfl_par &P [[buffer(0)]],
                   device float *el [[buffer(3)]], device float *U [[buffer(4)]],
                   device float *V [[buffer(5)]], device float *UH [[buffer(6)]],
                   device float *VH [[buffer(7)]], const device float *dep [[buffer(8)]],
+                  const device float *gn [[buffer(9)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sfl_solid_ghost_ep(P,int(g.x),int(g.y),gx,eta,el,U,V,UH,VH,dep);
+    sfl_solid_ghost_ep(P,int(g.x),int(g.y),gx,eta,el,U,V,UH,VH,dep,gn);
 }
 
 kernel void k_sfl_outlevel(constant sfl_par &P [[buffer(0)]],
