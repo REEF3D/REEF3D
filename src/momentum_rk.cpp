@@ -449,7 +449,7 @@ void momentum_rk::step_twoproj(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
 // start of the full step
 void momentum_rk::amr_twoproj_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof, bool half, int forcing)
 {
-    godunov *pgod = (p->N59>0 && levelset) ? dynamic_cast<godunov*>(pconvec) : nullptr;
+    convection *pgod = (p->N59>0 && levelset && pconvec->consistent()) ? pconvec : nullptr;
 
     if(half)
     {
@@ -658,7 +658,7 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
     // projection divides (with the current level set, rho* moved the water a second time: the
     // momentum of the interface was off by the distance the interface moves in a step, which grew
     // with N 47). Without it (the first step, a new patch) the current level set.
-    godunov *pgod = (phiold && phiold_valid>0.5) ? dynamic_cast<godunov*>(pconvec) : nullptr;
+    convection *pgod = (phiold && phiold_valid>0.5 && pconvec->consistent()) ? pconvec : nullptr;
 
     if(pgod!=nullptr)
     pgod->consistent_set(frk1,0.0);

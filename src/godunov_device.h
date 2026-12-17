@@ -38,7 +38,7 @@ class godunov;
 using namespace std;
 
 // The Godunov convection of the one-step schemes (godunov, N 40 5 and 6) with its two loops as
-// kernels on a device (N 68 2: the reference device in single precision, N 68 3: in double), the
+// kernels on a device (N 60 2: the reference device in single precision, N 60 3: in double), the
 // first part of REEF3D::CFD on a device. The host hands over the transported field, the advecting
 // velocities and the level set with their ghost cells, the device works out the slopes and
 // transverse terms of the control volumes of the extended range (cfk_gslope) and the convection
@@ -49,8 +49,12 @@ using namespace std;
 // This is the harness that checks the kernels against the CPU code, not the fast path: the fields
 // are converted in and out at every call. The time is won when the step stays on the device.
 //
-// Not on the device (use() says no, with the reason; godunov is taken): N 59 (the momentum with
-// the mass flux), N 65 (the semi-Lagrangian air), the mesh refinement (G 1), N 68 1 (Metal).
+// N 59 1, 2 (the momentum carried with the mass flux): the density of the control volumes
+// (cfk_grho), its slopes (cfk_grslope) and the update with the mass flux (cfk_gtermc); N 59 2 with
+// the density of the level set at the half step of its transport on the faces, as godunov.
+//
+// Not on the device (use() says no, with the reason; godunov is taken): N 59 3, N 65 (the
+// semi-Lagrangian air), the mesh refinement (G 1), N 60 1 (Metal).
 class godunov_device final : public convection, public increment
 {
 public:
@@ -59,8 +63,12 @@ public:
 
 	void start(lexer*,fdm*,field&,int,field&,field&,field&) override final;
 
-    // N 68 asks for the device and the run is one it covers; if not, the reason once on rank 0
+    // N 60 asks for the device and the run is one it covers; if not, the reason once on rank 0
     static bool use(lexer*);
+
+    // N 59: as godunov
+    void consistent_set(field *phi, double dtu) override {cphi=phi; cdt=dtu;}
+    bool consistent() const override {return true;}
 
 private:
     void build(lexer*);
@@ -72,8 +80,12 @@ private:
     std::vector<double> buf;
 
     // offsets in the block of numbers
-    long oF=0, oU=0, oV=0, oW=0, oPHI=0, oS=0, oOUT=0;
+    long oF=0, oU=0, oV=0, oW=0, oPHI=0, oS=0, oOUT=0, oCPH=0, oR=0;
     long oD[3][2]={}, oWd[3][2]={};
+    long oN[3]={}, oP[3]={};        // the cell sizes DXN and the sums DXP(i) + DXP(i-1) of interface_width.h
+
+    field *cphi = nullptr;          // N 59: consistent_set
+    double cdt = 0.0;
 
     // the flags of the four loops as bytes
     long bF[4]={};

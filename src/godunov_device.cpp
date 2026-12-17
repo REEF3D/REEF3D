@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include<climits>
+#include<algorithm>
 #include<iostream>
 
 godunov_device::godunov_device(lexer *p)
@@ -42,17 +43,17 @@ godunov_device::~godunov_device()
 
 bool godunov_device::use(lexer *p)
 {
-    if(p->N68<=0 || !(p->N40==5 || p->N40==6))
+    if(p->N60<=0 || !(p->N40==5 || p->N40==6))
     return false;
 
     const char *why = nullptr;
 
-    if(p->N68==1)
-    why = "the Metal GPU is not built for REEF3D::CFD yet (N 68 2, 3: the reference device)";
-    else if(p->N68>3)
-    why = "N 68 is 0 (CPU), 2 (reference device, single precision) or 3 (reference device, double precision)";
-    else if(p->N59>0 && p->F30>0)
-    why = "the momentum carried with the mass flux (N 59) is not on the device";
+    if(p->N60==1)
+    why = "the Metal GPU is not built for REEF3D::CFD yet (N 60 2, 3: the reference device)";
+    else if(p->N60>3)
+    why = "N 60 is 0 (CPU), 2 (reference device, single precision) or 3 (reference device, double precision)";
+    else if(p->N59>=3 && p->F30>0)
+    why = "N 59 3 (the momentum flux with the density of the upwind control volume) is not on the device";
     else if(p->N65>0 && p->N57>0.0 && p->F30>0)
     why = "the semi-Lagrangian momentum of the air (N 65) is not on the device";
     else if(p->G1>0)
@@ -62,7 +63,7 @@ bool godunov_device::use(lexer *p)
     {
         static bool said = false;
         if(!said && p->mpirank==0)
-        cout<<"N 68: "<<why<<" - the Godunov convection runs on the CPU"<<endl;
+        cout<<"N 60: "<<why<<" - the Godunov convection runs on the CPU"<<endl;
         said = true;
         return false;
     }
@@ -88,11 +89,18 @@ void godunov_device::build(lexer *p)
     oPHI = o; o += ncell;
     oS = o;   o += 9*ncell;
     oOUT = o; o += ncell;
+    oCPH = o; o += ncell;
+    oR = o;   o += 7*ncell;
     for(int d=0; d<3; ++d)
     for(int s=0; s<2; ++s)
     {
     oD[d][s] = o;  o += len[d];
     oWd[d][s] = o; o += len[d];
+    }
+    for(int d=0; d<3; ++d)
+    {
+    oN[d] = o; o += len[d];
+    oP[d] = o; o += len[d];
     }
 
     std::string err;
@@ -100,12 +108,12 @@ void godunov_device::build(lexer *p)
     if(o>=long(INT_MAX) || 4*ncell>=long(INT_MAX))
     err = "the grid of the rank is too large for the offsets of the kernels";
     else
-    dev = cfd_device::create(p->N68,err);
+    dev = cfd_device::create(p->N60,err);
 
     if(dev==nullptr)
     {
         if(p->mpirank==0)
-        cout<<"N 68: "<<err<<" - the Godunov convection runs on the CPU"<<endl;
+        cout<<"N 60: "<<err<<" - the Godunov convection runs on the CPU"<<endl;
         failed = true;
         cpu = new godunov(p);
         return;
@@ -141,10 +149,32 @@ void godunov_device::build(lexer *p)
         }
     }
 
+    // the cell sizes and the sums of the spacings of interface_width.h (N 59: the density of the faces):
+    // DXN[IP] and DXP[IP] + DXP[IM1], entry idx + marge
+    double *DN[3] = {p->DXN, p->DYN, p->DZN};
+    double *DP[3] = {p->DXP, p->DYP, p->DZP};
+
+    for(int d=0; d<3; ++d)
+    {
+        if(d==1 && p->j_dir==0)
+        continue;
+
+        std::vector<double> dn(len[d],0.0), sp(len[d],0.0);
+
+        for(int idx=-marge; idx<kno[d]+marge; ++idx)
+        dn[idx+marge] = DN[d][idx+marge];
+
+        for(int idx=-marge+1; idx<kno[d]+marge; ++idx)
+        sp[idx+marge] = DP[d][idx+marge] + DP[d][idx-1+marge];
+
+        dev->put(oN[d],dn.data(),len[d]);
+        dev->put(oP[d],sp.data(),len[d]);
+    }
+
     static bool said = false;
 
     if(p->mpirank==0 && !said)
-    cout<<"N 68 "<<p->N68<<": the Godunov convection of the one-step scheme on the device: "<<dev->name()
+    cout<<"N 60 "<<p->N60<<": the Godunov convection of the one-step scheme on the device: "<<dev->name()
         <<" - the two loops of godunov as kernels, the fields converted in and out at every call"<<endl;
 
     said = true;
@@ -170,14 +200,22 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     const bool ydir = (p->j_dir==1);
     const bool n56 = (ipol<=3 && p->N56>0.0 && p->F30>0);
 
+    // N 59 1, 2: the momentum carried with the mass flux (term_cons of godunov); hls: the face density
+    // of the mass flux from the level set at the half step of its transport (N 59 2 with the level set
+    // before that transport, consistent_set)
+    const bool cons = (ipol<=3 && p->N59>0 && p->F30>0);
+    const bool hls = cons && p->N59>=2 && cphi!=nullptr;
+
     // the fields with their ghost cells, the flags of the loop
     dev->put(oF,f.V,ncell);
     dev->put(oU,U.V,ncell);
     if(ydir)
     dev->put(oV,V.V,ncell);
     dev->put(oW,W.V,ncell);
-    if(n56)
+    if(n56 || cons)
     dev->put(oPHI,a->phi.V,ncell);
+    if(cons && cphi!=nullptr)
+    dev->put(oCPH,cphi->V,ncell);
 
     const int *flag = (ipol==1) ? p->flag1 : ((ipol==2) ? p->flag2 : ((ipol==3) ? p->flag3 : p->flag4));
     unsigned char *fb = dev->bytes() + bF[ipol-1];
@@ -211,14 +249,41 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     H.aDZ=int(oD[2][ipol==3]); H.aWZ=int(oWd[2][ipol==3]);
     H.bFLAG=int(bF[ipol-1]);
 
+    if(cons)
+    {
+    H.hls=hls ? 1 : 0;
+    H.aRF=int(oR);           H.aRX=int(oR+ncell);    H.aRY=int(oR+2*ncell);  H.aRZ=int(oR+3*ncell);
+    H.aRTX=int(oR+4*ncell);  H.aRTY=int(oR+5*ncell); H.aRTZ=int(oR+6*ncell);
+    H.aPHN=int(oPHI);
+    H.aCPH=int(oCPH);
+    H.aPH0=(cphi!=nullptr) ? int(oCPH) : int(oPHI);
+    H.aNX=int(oN[0]); H.aNY=int(oN[1]); H.aNZ=int(oN[2]);
+    H.aPX=int(oP[0]); H.aPY=int(oP[1]); H.aPZ=int(oP[2]);
+    H.psirho=p->psi_rho;
+    H.f45=p->F45;
+    H.w1=p->W1;
+    H.w3=p->W3;
+    H.pi=PI;
+    H.dtu=(cdt>0.0) ? cdt : p->dt;
+    H.rmin=0.5*std::min(p->W1,p->W3);
+    }
+
     dev->launch(CFK_gslope,H);
+
+    if(cons)
+    {
+    dev->launch(CFK_grho,H);
+    dev->launch(CFK_grslope,H);
+    dev->launch(CFK_gtermc,H);
+    }
+    else
     dev->launch(CFK_gterm,H);
 
     std::string err;
     if(!dev->sync(err))
     {
         if(p->mpirank==0)
-        cout<<"N 68: "<<err<<" - the Godunov convection runs on the CPU from here on"<<endl;
+        cout<<"N 60: "<<err<<" - the Godunov convection runs on the CPU from here on"<<endl;
         failed = true;
         cpu = new godunov(p);
         cpu->start(p,a,f,ipol,U,V,W);

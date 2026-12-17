@@ -83,7 +83,8 @@ public:
 
     // N 59: the level set of the density at the start of the update (nullptr: a->phi) and the time
     // of the update (<= 0: dt); set by momentum_rk for the steps of N 40 6
-    void consistent_set(field *phi, double dtu) {cphi=phi; cdt=dtu;}
+    void consistent_set(field *phi, double dtu) override {cphi=phi; cdt=dtu;}
+    bool consistent() const override {return true;}
 
 private:
     // the velocities on the two faces of the control volume (i,j,k) of the variable ipol in x, y, z
