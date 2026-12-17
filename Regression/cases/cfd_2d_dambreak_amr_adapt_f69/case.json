@@ -1,0 +1,21 @@
+{
+ "base": "cfd_2d_dambreak_amr_adapt",
+ "np": 1,
+ "steps": 120,
+ "ctrl_add": [
+  "F 69 1"
+ ],
+ "description": "cfd_2d_dambreak_amr_adapt (two phases, the RK3 stages N 40 3) with the local volume correction F 69 1 over the leaf cells of all grids (validation CFD AMR speed/33).",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset",
+  "amr",
+  "adaptive"
+ ],
+ "covers": [
+  "cfd_amr::lvc_correct with two phases and the stages of N 40 3 (the level set of the final stage)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,21 @@
+{
+ "base": "cfd_2d_dambreak_amr_mpi2",
+ "np": 2,
+ "steps": 40,
+ "ctrl_add": [
+  "F 69 1"
+ ],
+ "description": "cfd_2d_dambreak_amr_mpi2 with F 69 1: the local volume correction with patches on both ranks, the global sums (validation CFD AMR speed/33).",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset",
+  "amr",
+  "mpi"
+ ],
+ "covers": [
+  "cfd_amr::lvc_correct on 2 ranks (G 40 0)"
+ ],
+ "architect": "Hans Bihs"
+}
