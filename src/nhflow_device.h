@@ -35,6 +35,7 @@ class ioflow;
 class solver;
 class reefmg_device;
 class nhflow_turbulence;
+class nhflow_momentum_SI;
 struct nhf_host_par;
 
 //  NHFLOW on a device (A 500): the explicit hydrostatic step (A 510 2/3,
@@ -124,6 +125,23 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_ECG,                         // ... the curvilinear grid: normals and lengths of the edge faces
                 NA_FC,                          // the Coriolis parameter of the columns (W 211)
                 NA_CG,                          // the geometry of the columns of the curvilinear grid (NHF_CG per column)
+                // the semi-implicit step (A 510 12/13, nhflow_device_si.cpp; nhflow_momentum_SI): cell arrays ...
+                NA_SU0, NA_SV0, NA_SW0,         // ... the momenta of t^n (UH0, VH0, WH0) ...
+                NA_SUP, NA_SVP, NA_SWP,         // ... the output of the predictor (UHp, VHp, WHp) ...
+                NA_SQX, NA_SQY, NA_SQXN, NA_SQYN,   // ... the layer face discharges of the step and of t^n ...
+                NA_STX, NA_STY,                 // ... the layer transport ...
+                NA_SQAX, NA_SQAY, NA_SRX, NA_SRY,   // ... the columns of the faces: the predictor, r = A^-1 1 ...
+                NA_SUD, NA_SVD,                 // ... the cell predictor (UHD, VHD) ...
+                NA_SE0, NA_SWL0,                // ... slices: eta0, WL0 ...
+                NA_SHX, NA_SHY, NA_SQXS, NA_SQYS, NA_SQXNS, NA_SQYNS,   // ... the face depths, q, q^n ...
+                NA_SGMX, NA_SGMY, NA_SGMC,      // ... the bed friction rates ...
+                NA_SGX0, NA_SGY0, NA_SCX0, NA_SCY0, NA_SALX, NA_SALY,   // ... the face gradients of eta^n, alpha_f ...
+                NA_SQXE, NA_SQYE, NA_SKX, NA_SKY, NA_SAX, NA_SAY,       // ... q^E, the dissipation, the coefficients ...
+                NA_SBD, NA_SRW, NA_SETI,        // ... bdiag, rhsW, etaI ...
+                NA_SWLB, NA_SETB,               // ... the copies of WL, eta for the flags of nhflow_fsf_f::wetdry ...
+                NA_SGE,                         // ... the geometry of the columns (NHF_SG per column)
+                NA_SRED,                        // ... the time step: per part of a row the maxima and limits (nhk_sred)
+                NA_SBF, NA_SBN, NA_SBQ,         // ... the boundary faces: their geometry, the numbers of the step, its layers
                 NA_RED,                         // results of nhk_reduce
                 NA_GC,                          // constants of the ghost cell lists
                 NA_GT,                          // values of a list where a source is also a target
@@ -155,6 +173,8 @@ enum nhf_int {NI_TOPK=0, NI_BEDK, NI_GL, NI_GW,
               NI_EDM,                           // ... per side the method, B 525 Q given, B 513 profile ...
               NI_OFL,                           // ... the open faces of the fluxes (nhk_oflux, 5 numbers each)
               NI_PAIR,                          // the curvilinear grid: the ghost cells of the side walls (nhk_pair)
+              NI_SBW,                           // the semi-implicit step: the boundary faces of the edges (10 numbers each) ...
+              NI_SBC,                           // ... the cells with radiating faces (q, n, the faces)
               NI_N};
 
 //  the ghost cell lists: the routine of the CPU and its gcval
@@ -267,7 +287,7 @@ private:
     void ghostb(int b);
     //  nhflow_fsf_f::wetdry after the level of a stage (A 540 1): Eo the level of the output, UHi .. the momenta of the
     //  input
-    void wetdry(int Eo, int UHi, int VHi, int WHi);
+    void wetdry(int Eo, int UHi, int VHi, int WHi, int WLa=NA_WL, bool fluxes=true);
     void wallp(int f,int e,int dd,int first,int n);
 
     //  the tides and currents (B 510-514, B 520-525, B 530; nhflow_device_kernels_edge.h): every step the background of
@@ -286,11 +306,24 @@ private:
     void background(lexer*);
     void wave_consts(const nhflow_device_waves &zw);
     void edges(lexer*);
-    void edgewl(int Eo);
+    void edgewl(int Eo, int WLa=NA_WL);
     void oflux(int part,int Eo);
 public:
     //  the edge mass balance (B 529): the continuity fluxes and the level of the device to fdm_nhf
     void balance(lexer*,fdm_nhf*);
+
+    //  the semi-implicit step (A 510 12/13, A 520 0; nhflow_device_si.cpp): why the device cannot run the step of this
+    //  case (empty if it can), the CPU object of the step (the eta solve on the host, the check mode), the state of the
+    //  CPU object to the device (the check mode: the face discharges and the transport of the step before), the device
+    //  against the CPU step (intermediate arrays of the last pass)
+    static std::string si_unsupported(lexer*,fdm_nhf*);
+    bool si_attach(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_SI*,std::string &err);
+    void si_push(lexer*);
+    void si_check(lexer*,fdm_nhf*,std::vector<std::pair<std::string,double>>&);
+    bool si_on() const {return si!=nullptr;}
+    //  after reduce(): the maxima of nhflow_timestep_SI (|U|, |V|, |W| of the wet cells, the water depth) and its smallest
+    //  advective and viscous limits
+    void si_maxima(double &um,double &vm,double &wm,double &hm,double &cadv,double &cvis);
 private:
     void run(int kernel,nhf_host_par &H);
     void cells(nhf_host_par &H,int i0,int i1,int j0,int j1,int k0,int k1);
@@ -354,6 +387,25 @@ private:
     std::string rmgmsg;
 public:
     std::string solve_info() const;
+private:
+    //  the semi-implicit step: the CPU object, its passes and stages, the boundary faces, the solve on the host
+    nhflow_momentum_SI *si=nullptr;
+    ghostcell *spgc=nullptr;
+    fdm_nhf *sd=nullptr;
+    int srk=2;
+    long sbw=0;                   // the boundary faces of the edges
+    long sbc=0;                   // ... the cells with radiating faces (their part of bdiag)
+    bool sqini=false;
+    bool svisc=false;
+    long ssolves=0, siters=0, swd=0;
+    double ssolve_t=0.0;
+    void si_step(lexer*);
+    void si_pass(lexer*,int pass);
+    void si_solve(lexer*);
+    void si_geometry(lexer*);
+    nhf_host_par si_par(lexer*);
+public:
+    std::string si_info() const;
 private:
     long nz=0;                    // the zone columns (0: no relaxation zones)
     std::vector<double> irrwe;    // an irregular wave of the zones: w, e of the components (the time of the targets)

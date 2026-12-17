@@ -702,6 +702,7 @@
             <File Name="nhflow_device_kernels.h"/>
             <File Name="nhflow_device_kernels_turb.h"/>
             <File Name="nhflow_device_kernels_edge.h"/>
+            <File Name="nhflow_device_kernels_si.h"/>
             <File Name="nhflow_device_runner.h"/>
             <File Name="nhflow_device_waves.h"/>
           </VirtualDirectory>
@@ -2435,6 +2436,7 @@
           <VirtualDirectory Name="Device">
             <File Name="nhflow_device.cpp"/>
             <File Name="nhflow_device_runner.cpp"/>
+            <File Name="nhflow_device_si.cpp"/>
             <File Name="nhflow_device_metal.cpp"/>
           </VirtualDirectory>
           <File Name="fdm_nhf.cpp"/>

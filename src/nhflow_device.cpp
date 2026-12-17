@@ -133,7 +133,15 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow)
     auto no = [&](bool c, const char *what){ if(c) w.push_back(what); };
 
     no(p->M10>1,"more than one rank (M 10)");
-    no(p->A510!=2 && p->A510!=3,"the semi-implicit step (A 510 11-13)");
+    no(p->A510!=2 && p->A510!=3 && p->A534!=1,"this time scheme (A 510)");
+
+    // the hydrostatic semi-implicit step (A 510 12/13; nhflow_device_si.cpp)
+    if(p->A534==1)
+    {
+    const std::string sw = si_unsupported(p,d);
+    if(!sw.empty())
+    w.push_back(sw);
+    }
     no(p->A520!=0 && p->A520!=2,"the projection A 520 1 (the device has the incremental projection A 520 2)");
 
     // the projection (A 520 2) as the device has it: nhflow_pjm_corr with nhflow_poisson_pcorr on the Cartesian grid
@@ -459,6 +467,26 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_CG] = curv ? NHF_CG*NS : 0;
     fcon = pd->met!=nullptr && pd->met->coriolis;
     len[NA_FC] = fcon ? NS : 0;
+    // the semi-implicit step (A 510 12/13: A 534 1)
+    {
+    const bool sion = p->A534==1;
+    for(int a=NA_SU0; a<=NA_SVD; ++a)
+    len[a] = sion ? N : 0;
+    for(int a=NA_SE0; a<=NA_SETB; ++a)
+    len[a] = sion ? NS : 0;
+    len[NA_SGE] = sion ? NHF_SG*NS : 0;
+    len[NA_SRED] = sion ? 8L*p->knox*NHF_RED : 0;
+    if(sion)
+    len[NA_VISC] = len[NA_EV] = N;
+
+    sbw = 0;
+    if(sion)
+    for(int n=0; n<p->gcbsl4_count; ++n)
+    if(p->gcbsl4[n][3]>0 && !(p->j_dir==0 && (p->gcbsl4[n][3]==2 || p->gcbsl4[n][3]==3)))
+    ++sbw;
+    len[NA_SBF] = len[NA_SBN] = 5*sbw;
+    len[NA_SBQ] = 5L*p->knoz*sbw;
+    }
     len[NA_RED] = 8L*p->knox*NHF_RED;
     len[NA_GC] = 2*ntot;
     len[NA_GT] = gtmax;
@@ -612,6 +640,8 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     li[NI_EDM] = ne>0 ? 16 : 0;
     li[NI_OFL] = long(ofl.size());
     li[NI_PAIR] = long(pairs.size());
+    li[NI_SBW] = 10*sbw;
+    li[NI_SBC] = 6*sbw;
 
     offI[0]=0;
     for(int a=0; a<NI_N; ++a)
@@ -1728,6 +1758,12 @@ template<class R> void nhflow_device::get(int a, double *v, long n) const
     v[q] = double(f[q]);
 }
 
+// (the semi-implicit step, nhflow_device_si.cpp)
+template void nhflow_device::put<float>(int,const double*,long);
+template void nhflow_device::put<double>(int,const double*,long);
+template void nhflow_device::get<float>(int,double*,long) const;
+template void nhflow_device::get<double>(int,double*,long) const;
+
 template<class R> void nhflow_device::put_all(lexer *p, fdm_nhf *d)
 {
     put<R>(NA_E0,d->eta.V,NS);
@@ -1828,6 +1864,10 @@ template<class R> void nhflow_device::get_all(lexer *p, fdm_nhf *d, bool all)
 
     if(nh)
     get<R>(NA_P,d->P,NF);
+
+    // the semi-implicit step: the algebraic eddy viscosity (A 547)
+    if(si!=nullptr && tm==0 && (p->A547_c>0.0 || p->A547_nu0>0.0))
+    get<R>(NA_EV,d->EV,N);
 
     // the turbulence model
     if(tm>0)
@@ -1971,13 +2011,13 @@ void nhflow_device::ghostb(int b)
 // nhflow_fsf_f::wetdry (A 540 1) after the level of the stage: the new flags, the level of the columns that dry, the
 // eta ghost cells, the isolated columns, the velocities, momenta of the input and omega of the dry columns, the faces
 // of the dry columns with their momentum fluxes (wetdry_fluxes with the new flags), the deep flags
-void nhflow_device::wetdry(int Eo, int UHi, int VHi, int WHi)
+void nhflow_device::wetdry(int Eo, int UHi, int VHi, int WHi, int WLa, bool fluxes)
 {
     nhf_host_par K = *H0;
     columns(K);
     int *a = K.a;
 
-    a[0]=offF[Eo]; a[1]=offF[NA_WL]; a[2]=offF[NA_DEP]; a[3]=offB[NB_WET]; a[4]=offB[NB_WTMP];
+    a[0]=offF[Eo]; a[1]=offF[WLa]; a[2]=offF[NA_DEP]; a[3]=offB[NB_WET]; a[4]=offB[NB_WTMP];
     run(NHK_wd1,K);
 
     a[0]=offB[NB_WET]; a[1]=offB[NB_WTMP];
@@ -1998,6 +2038,8 @@ void nhflow_device::wetdry(int Eo, int UHi, int VHi, int WHi)
     a[6]=offF[NA_OMF]; a[7]=offB[NB_WET];
     run(NHK_wd5,K);
 
+    // the semi-implicit step reads no HLL face states
+    if(fluxes)
     {
     nhf_host_par X = *H0;
     cells(X,0,X.knox-X.ulast,0,X.knoy,0,1);
@@ -2008,7 +2050,7 @@ void nhflow_device::wetdry(int Eo, int UHi, int VHi, int WHi)
     run(NHK_wdfx,X);
     }
 
-    if(H0->jdir==1)
+    if(fluxes && H0->jdir==1)
     {
     nhf_host_par Y = *H0;
     cells(Y,0,Y.knox,0,Y.knoy-Y.vlast,0,1);
@@ -2019,7 +2061,7 @@ void nhflow_device::wetdry(int Eo, int UHi, int VHi, int WHi)
     run(NHK_wdfy,Y);
     }
 
-    a[0]=offF[NA_WL]; a[1]=offB[NB_WET]; a[2]=offB[NB_DEEP]; a[3]=offF[NA_BED]; a[4]=offB[NB_FSN];
+    a[0]=offF[WLa]; a[1]=offB[NB_WET]; a[2]=offB[NB_DEEP]; a[3]=offF[NA_BED]; a[4]=offB[NB_FSN];
     a[6]=offF[NA_DXN]; a[7]=offF[NA_DYN];
     run(NHK_wd6,K);
 
@@ -3072,12 +3114,12 @@ void nhflow_device::edges(lexer *p)
 }
 
 // iowave::nhflow_open_edges_wl after the level of a stage (fsfinflow_nhflow)
-void nhflow_device::edgewl(int Eo)
+void nhflow_device::edgewl(int Eo, int WLa)
 {
     nhf_host_par H = *H0;
     H.n = int(ne);
     int *a = H.a;
-    a[0]=offI[NI_EDG]; a[1]=offI[NI_EDM]; a[5]=offF[NA_EDH]; a[18]=offF[NA_WL]; a[19]=offF[Eo]; a[20]=offF[NA_DEP];
+    a[0]=offI[NI_EDG]; a[1]=offI[NI_EDM]; a[5]=offF[NA_EDH]; a[18]=offF[WLa]; a[19]=offF[Eo]; a[20]=offF[NA_DEP];
     run(NHK_edgewl,H);
 }
 
@@ -3153,6 +3195,13 @@ void nhflow_device::wave_targets(lexer *p)
 
 void nhflow_device::step(lexer *p)
 {
+    // the semi-implicit step (A 510 12/13)
+    if(si!=nullptr)
+    {
+    si_step(p);
+    return;
+    }
+
     // the turbulence model at the start of the step (driver_loop_nhflow: nhflow_turbulence::start before the momentum)
     if(tm>0)
     turbulence(p);

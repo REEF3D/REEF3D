@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"regression_dump.h"
+#include"nhflow_momentum_SI.h"
 #include<iostream>
 #include<iomanip>
 #include<cstdlib>
@@ -68,6 +69,15 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
         return nullptr;
     }
 
+    // the semi-implicit step (A 510 12/13): the CPU object of the step (the eta solve on the host)
+    if(p->A534==1 && !dev->si_attach(p,d,pgc,dynamic_cast<nhflow_momentum_SI*>(pmom),err))
+    {
+        if(p->mpirank==0)
+        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): not available with "<<err<<"; the CPU step !!!"<<endl;
+        delete dev;
+        return nullptr;
+    }
+
     nhflow_device_runner *r = new nhflow_device_runner;
     r->dev = dev;
     r->pmom = mf;
@@ -87,7 +97,7 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
 
     if(p->mpirank==0)
     {
-    cout<<"NHFLOW device: "<<dev->name()<<", "<<p->knox<<" x "<<p->knoy<<" x "<<p->knoz<<" cells, SSP-RK"<<(p->A510==3?3:2)
+    cout<<"NHFLOW device: "<<dev->name()<<", "<<p->knox<<" x "<<p->knoy<<" x "<<p->knoz<<" cells, "<<(p->A534==1 ? "semi-implicit, " : "")<<"SSP-RK"<<(p->A510==3?3:2)
         <<", "<<setprecision(4)<<double(dev->memory_bytes())/1048576.0<<" MB, "<<dev->ghost_entries()<<" ghost cells from the CPU's boundary routines, "<<dev->ghost_entries_step()<<" of them in the step"<<endl;
 
     if(!dev->solve_info().empty())
@@ -150,6 +160,35 @@ bool nhflow_device_runner::turb_step(lexer *p, fdm_nhf *d, ghostcell *pgc, solve
 
 void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func *mf, nhflow_stage_obj &S)
 {
+    // the semi-implicit step: the device from the state of the CPU and of its object, then the CPU step
+    if(dev->si_on())
+    {
+    dev->push(p,d);
+    dev->si_push(p);
+    dev->step(p);
+
+    dynamic_cast<nhflow_momentum_SI*>(mf)->step_single(p,d,pgc,S);
+
+    double mx[5];
+    bool dry;
+    double wlmin;
+    dev->reduce(mx,dry,wlmin);
+
+    std::vector<std::pair<std::string,double>> res;
+    dev->si_check(p,d,res);
+
+    if(p->mpirank==0)
+    {
+    cout<<"NHFLOW device check "<<p->count<<":";
+    for(auto &x : res)
+    cout<<"  "<<x.first<<" "<<setprecision(3)<<x.second;
+    cout<<endl;
+    }
+
+    ++steps;
+    return;
+    }
+
     // the device from the state of the CPU (with a turbulence model done in turb_step)
     if(!predone)
     {
@@ -262,6 +301,49 @@ void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     twait += pgc->timer()-t0;
 
+    // the semi-implicit step (nhflow_timestep_SI::start): the advective and viscous limits of the device, the cap A 536
+    if(dev->si_on())
+    {
+    double um,vm,wm,hm,ca,cv;
+    dev->si_maxima(um,vm,wm,hm,ca,cv);
+
+    const double g = fabs(p->W22);
+    const double cfl = p->N47;
+
+    p->dt_old = p->dt;
+    p->umax = pgc->globalmax(um);
+    p->vmax = pgc->globalmax(vm);
+    p->wmax = pgc->globalmax(wm);
+    p->omegamax = pgc->globalmax(mx[4]);
+    p->viscmax = 0.0;
+
+    const double cmin = pgc->globalmin(MIN(ca,cv));
+    hm = pgc->globalmax(hm);
+    const double dxm = pgc->globalmin(p->DXM);
+    const double cap = p->A536>0.0 ? p->A536 : cfl*dxm/sqrt(g*MAX(hm,p->A544));
+
+    p->dt = MIN(MIN(cfl*2.0*cmin, cap), 1.2*p->dt_old);
+	p->dt = pgc->timesync(p->dt);
+
+    if(p->N48==0)
+    p->dt = p->N49;
+
+    if(p->mpirank==0 && (p->count%p->P12==0))
+    {
+	cout<<"umax: "<<setprecision(5)<<p->umax<<endl;
+	cout<<"vmax: "<<setprecision(5)<<p->vmax<<endl;
+	cout<<"wmax: "<<setprecision(5)<<p->wmax<<endl;
+    cout<<"omegamax: "<<setprecision(5)<<p->omegamax<<endl;
+    cout<<"SI Courant number gravity waves: "<<setprecision(3)<<p->dt*sqrt(g*MAX(hm,p->A544))/dxm<<endl;
+    }
+
+    p->recontime=0.0;
+    p->fsftime=0.0;
+    p->dftime=0.0;
+    }
+
+    else
+    {
     const double depthmax = mx[3];
 
     p->dt_old = p->dt;
@@ -328,6 +410,8 @@ void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
 	d->maxG=0.0;
 	d->maxH=0.0;
 
+    }
+
     // the fields of this step's outputs: the level always (gauges, lines, Hs), all fields when an output is due
     const double t1 = pgc->timer();
     const bool all = fields_due(p);
@@ -363,6 +447,9 @@ void nhflow_device_runner::summary(lexer *p)
 
     if(!dev->solve_info().empty())
     cout<<"NHFLOW device: "<<dev->solve_info()<<endl;
+
+    if(!dev->si_info().empty())
+    cout<<"NHFLOW device: "<<dev->si_info()<<endl;
 
     const std::string prof = dev->profile_report(n);
     if(!prof.empty())

@@ -221,7 +221,7 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     cvN = false;
 
     if(p->geo_curv==1)
-    cvN = (p->geo_mb==0 && p->G1==0 && !block) ? curv_nonorth(p,pgc) : p->A539>=1;
+    cvN = (p->geo_mb==0 && p->G1==0 && !block && !blockform()) ? curv_nonorth(p,pgc) : p->A539>=1;
 
     // non-hydrostatic pressure (A 520 > 0): the coupled eta-phi system (nhflow_momentum_SI_nh.cpp)
     nh_ini(p);
@@ -261,7 +261,7 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     // vectors of the cells, so they are used as they are; the wall sides of the cell terms as in the Cartesian branch
     // (cell_update, nh_cell_faces_curv). Without them a dam break on a turned grid was 13 % off its Cartesian twin in
     // the sum of eta^2 after 30 steps (1 % with them), a sloshing wave 6e-4 (3e-6)
-    tl2 = elm_mode(p)==0 && p->geo_mb==0 && p->G1==0 && !patch;
+    tl2 = elm_mode(p)==0 && p->geo_mb==0 && p->G1==0 && !patch && !blockform();
     // the estimate pass of the advecting transport also where tl2 is not available (multi-block and refined
     // grids, not A 549 1): advected with the transport of the step before (one pass) the short waves in a current grew
     // from about theta - 1/2 < Fr (flume, h 0.109 m, U 0.42 m/s, theta 0.55, 0.5 - 4 % per step from flow Courant
@@ -284,7 +284,7 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     // - Without the part (the former default A 539 0) a grid sheared by 22 deg gave a wave speed 4.6 % off.
     // Multi-block and refined grids: as before, explicit and only with the former key A 539 1 in the ctrl file (the
     // blocks decide rank by rank otherwise); the key is not documented any more
-    cvE = p->geo_curv==1 && cvN && p->geo_mb==0 && p->G1==0 && !block && (tl2 || tp2);
+    cvE = p->geo_curv==1 && cvN && p->geo_mb==0 && p->G1==0 && !block && !blockform() && (tl2 || tp2);
     cvE_n = cvE ? 1 : 0;
     nhco_n = cvE ? 2 : 1;
 
@@ -830,7 +830,7 @@ void nhflow_momentum_SI::step_single(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflo
     // that is a turned uniform grid of rectangles (ho_turned): the cells of the stencils. Second order stays on other
     // curvilinear grids, on multi-block and refined grids and with the semi-Lagrangian advection (A 549 1: with the
     // fourth-order operators at Courant 2 the Thacker basin went unstable).
-    if(p->geo_mb==0 && p->G1==0 && elm_mode(p)==0)
+    if(p->geo_mb==0 && p->G1==0 && elm_mode(p)==0 && !blockform())
     ho_begin(p,d,pgc);
 
     // tl2: two passes. The first (the estimate) advects with the transport of the step before and solves the
