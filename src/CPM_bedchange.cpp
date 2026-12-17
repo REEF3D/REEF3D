@@ -39,36 +39,50 @@ void CPM::topo_update(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
     // the fluid and the layer get the single valued bed surface from the solid volume of each column
     if(p->Q58>0 && p->S10==1 && zsplit==0)
     {
-        topo_iso(p,pgc,Tiso);
+        topo_iso(p,a,pgc,Tiso);
         topo_column(p,a,pgc);
     }
     
     else
-    topo_iso(p,pgc,a->topo);
+    topo_iso(p,a,pgc,a->topo);
 }
 
-void CPM::topo_iso(lexer *p, ghostcell *pgc, field &f)
+// solid cells next to the parcels (solid level set < 0) are walls of the bed, as the walls of the domain:
+//   - beside (x, y): the solid fraction is mirrored in the gradient, and a solid cell takes the mean level set
+//     of its open neighbours beside it (the wall of a weir or a pier is not a free edge of the bed)
+//   - below (a fixed floor, e.g. DIVEMesh S 10 boxes): the cell below counts as packed bed in the vertical
+//     gradient, as the bottom of the domain, and the top cell of the floor continues the level set of the bed
+//     cell above it, one cell further down
+//   - above (pipelines, overhangs): unchanged
+// Without this the iso-surface closed at the solids: the grains of the cells next to them were outside the
+// jammed bed (Hjam < 1), did not sleep and moved in a resting bed. Piano key weir test (coarse, 2 ranks):
+// above a floor half of the grains of the first cell moved at > 1 cm/s, with 10 times the rejected moves of
+// the same bed on the bottom of the domain; at the weir wall the first column lost 2-10 cm in 0.65 s.
+void CPM::topo_iso(lexer *p, fdm *a, ghostcell *pgc, field &f)
 {
     double gx,gy,gz,grad,h,val;
     double Tm,Tp;
+    
+    const bool solids = p->solidread>0;
+    auto solidcell = [&](int ii, int jj, int kk){ return solids && a->solid(ii,jj,kk)<0.0; };
     
     BASELOOP
     {
         h = p->DZN[KP];
         
-        Tm = wallcell(p,i-1,j,k) ? Ts(i,j,k) : Ts(i-1,j,k);
-        Tp = wallcell(p,i+1,j,k) ? Ts(i,j,k) : Ts(i+1,j,k);
+        Tm = (wallcell(p,i-1,j,k) || solidcell(i-1,j,k)) ? Ts(i,j,k) : Ts(i-1,j,k);
+        Tp = (wallcell(p,i+1,j,k) || solidcell(i+1,j,k)) ? Ts(i,j,k) : Ts(i+1,j,k);
         gx = (Tp-Tm)/(p->DXP[IM1]+p->DXP[IP]);
         
         gy=0.0;
         if(p->j_dir==1)
         {
-        Tm = wallcell(p,i,j-1,k) ? Ts(i,j,k) : Ts(i,j-1,k);
-        Tp = wallcell(p,i,j+1,k) ? Ts(i,j,k) : Ts(i,j+1,k);
+        Tm = (wallcell(p,i,j-1,k) || solidcell(i,j-1,k)) ? Ts(i,j,k) : Ts(i,j-1,k);
+        Tp = (wallcell(p,i,j+1,k) || solidcell(i,j+1,k)) ? Ts(i,j,k) : Ts(i,j+1,k);
         gy = (Tp-Tm)/(p->DYP[JM1]+p->DYP[JP]);
         }
         
-        Tm = wallcell(p,i,j,k-1) ? (1.0-p->S24) : Ts(i,j,k-1);
+        Tm = (wallcell(p,i,j,k-1) || solidcell(i,j,k-1)) ? (1.0-p->S24) : Ts(i,j,k-1);
         Tp = wallcell(p,i,j,k+1) ? Ts(i,j,k) : Ts(i,j,k+1);
         gz = (Tp-Tm)/(p->DZP[KM1]+p->DZP[KP]);
         
@@ -81,6 +95,44 @@ void CPM::topo_iso(lexer *p, ghostcell *pgc, field &f)
         val = MIN(val, 3.0*h);
         
         f(i,j,k) = val;
+    }
+    
+    pgc->start4a(p,f,150);
+    
+    if(!solids)
+    return;
+    
+    // solid cells at the bed: the top cell of a floor continues the bed above it, one cell further down;
+    // other solid cells take the mean of their open neighbours beside them (mirror of a wall)
+    BASELOOP
+    if(a->solid(i,j,k)<0.0)
+    {
+        if(!wallcell(p,i,j,k+1) && a->solid(i,j,k+1)>=0.0 && f(i,j,k+1)<0.0)
+        {
+            f(i,j,k) = MAX(f(i,j,k+1) - p->DZP[KP], -3.0*p->DZN[KP]);
+            continue;
+        }
+        
+        double sum=0.0;
+        int cnt=0;
+        
+        for(int q=0;q<4;++q)
+        {
+            if(q>=2 && p->j_dir==0)
+            break;
+            
+            const int ii = i + (q==0 ? -1 : (q==1 ? 1 : 0));
+            const int jj = j + (q==2 ? -1 : (q==3 ? 1 : 0));
+            
+            if(!wallcell(p,ii,jj,k) && a->solid(ii,jj,k)>=0.0)
+            {
+                sum += f(ii,jj,k);
+                ++cnt;
+            }
+        }
+        
+        if(cnt>0)
+        f(i,j,k) = sum/double(cnt);
     }
 
     pgc->start4a(p,f,150);

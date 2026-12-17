@@ -283,7 +283,7 @@ void CPM::ini_fields(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
     
     // bed seen by the parcels with the bedload layer (Q 58)
     if(p->Q58>0 && p->S10==1 && zsplit==0)
-    topo_iso(p,pgc,Tiso);
+    topo_iso(p,a,pgc,Tiso);
 }
 
 // parcel diameter: S 20, or for a mixture (S 51 d fa fs) a fraction drawn with the volume
