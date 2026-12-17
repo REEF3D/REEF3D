@@ -3008,6 +3008,10 @@ void control::ctrlsend()
     dd++;
     dctrl[dd] = S146;
     dd++;
+    dctrl[dd] = S147;
+    dd++;
+    dctrl[dd] = S148;
+    dd++;
     dctrl[dd] = S140;
     dd++;
     dctrl[dd] = S141;
