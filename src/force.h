@@ -82,6 +82,11 @@ private:
     int amr_lev = 0;
     double amr_box[6];
     bool amr_own(double,double,double) const;
+    // P 93 1 (with the mesh refinement): the pressure of a piece taken relative to a reference that is
+    // linear in z, p_h = rho_w g (still water level - z) below the still water level.  hyd 0: p,
+    // 1: p - p_h (the pieces of every grid), 2: p_h alone on all pieces of level 0 (its closed surface)
+    int hyd = 0;
+    bool hyd_on(lexer*) const;
     void free_arrays();
     
 	void print_force(lexer*,fdm*,ghostcell*);

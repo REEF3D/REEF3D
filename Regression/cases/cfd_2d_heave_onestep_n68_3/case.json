@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_heave_onestep",
+ "ctrl_add": [
+  "N 68 3"
+ ],
+ "same_as": "cfd_2d_heave_onestep",
+ "description": "cfd_2d_heave_onestep (a heaving body of the direct forcing, N 40 5) with the Godunov convection on the reference device in double (N 68 3): the body leaves the cells fluid, the convection runs through it as on the CPU; `same_as` the CPU run bit for bit",
+ "tags": [
+  "2d",
+  "6dof",
+  "levelset",
+  "device"
+ ],
+ "covers": [
+  "godunov_device with a 6DOF body of the direct forcing"
+ ]
+}

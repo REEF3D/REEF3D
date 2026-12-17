@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_nwt_onestep",
+ "ctrl_add": [
+  "N 68 2"
+ ],
+ "same_as": "cfd_2d_nwt_onestep",
+ "same_as_rtol": 0.0001,
+ "description": "cfd_2d_nwt_onestep with the Godunov convection on the reference device in single precision (N 68 2): the fields converted to float, the term added to the double fields; `same_as` the CPU run within 1e-4",
+ "tags": [
+  "quick",
+  "2d",
+  "waves",
+  "levelset",
+  "device"
+ ],
+ "covers": [
+  "godunov_device (N 68), reference device in single precision",
+  "the spacings of the kernels from the host in double"
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_nwt_onestep_n59",
+ "ctrl_add": [
+  "N 68 3"
+ ],
+ "same_as": "cfd_2d_nwt_onestep_n59",
+ "description": "cfd_2d_nwt_onestep_n59 with N 68 3: the momentum carried with the mass flux (N 59) is not on the device, so the Godunov convection stays on the CPU (a message at the start) and the run is cfd_2d_nwt_onestep_n59 bit for bit",
+ "tags": [
+  "2d",
+  "waves",
+  "levelset",
+  "device"
+ ],
+ "covers": [
+  "godunov_device::use: N 68 refused with N 59"
+ ]
+}

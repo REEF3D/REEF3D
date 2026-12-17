@@ -111,6 +111,12 @@ void force::amr_patch(const amr_grid_lookup *pamr, int lev, const double *box)
     amr_box[q] = box[q];
 }
 
+// P 93 1: the reference pressure needs gravity along z and a still water level
+bool force::hyd_on(lexer *p) const
+{
+    return p->P93==1 && fabs(p->W22)>0.0 && fabs(p->W20)==0.0 && fabs(p->W21)==0.0 && p->phimean>-1.0e19;
+}
+
 // the piece of the surface with its centre at (x,y,z) belongs to this grid: the finest grid there
 bool force::amr_own(double x, double y, double z) const
 {
@@ -125,6 +131,7 @@ bool force::amr_own(double x, double y, double z) const
 // a patch: its pieces, added to F (Fx, Fy, Fz, area, Ax, Ay, Px), rank-local
 void force::patch_sum(lexer *p, fdm *a, double *F)
 {
+    hyd = hyd_on(p) ? 1 : 0;
     force_sum(p,a,F);
 }
 

@@ -1,0 +1,16 @@
+{
+ "base": "cfd_3d_dambreak_corner_mpi2",
+ "ctrl_set": {
+  "N 40": "5"
+ },
+ "description": "cfd_3d_dambreak_corner_mpi2 (3D dam break in the corner of a closed box, 2 ranks) with the one-step scheme (N 40 5): the Godunov convection with all three directions active; the base of the `_n68` cases",
+ "tags": [
+  "3d",
+  "dambreak",
+  "levelset",
+  "mpi"
+ ],
+ "covers": [
+  "godunov in 3D on 2 ranks (ipol 1, 2, 3, 4, the transverse terms of all directions)"
+ ]
+}

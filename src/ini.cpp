@@ -1188,6 +1188,7 @@ void control::ini_default()
     P90_u0=0.5;       // double scour: Ucw from which the current limit rises linearly from 1.3 to P90_Sc
 	P91=0.25;		  // double factor used in force calculation algorithm
     P92=0;           // int force from water or from water+air
+    P93=0;           // int CFD mesh refinement, the force on the solids (P 81): 1 the pressure relative to a reference that is linear in z (rho_w g (still water level - z) below the still water level F 60 / F 56) on the pieces of every grid, plus that reference over the closed surface of level 0. The surface is stitched from level 0 and the patches by the centres of the pieces: where a patch edge runs through a solid it has a gap or an overlap of up to a piece, and with 0 (default) the full pressure times that gap is a force that grows with the depth (a symmetric body in still water gets a horizontal force); with 1 the gap weighs with the dynamic pressure only, the buoyancy is that of the surface of level 0. Gravity along z (W 22)
 	P101=0;			  // int print sloshing forces
     P110=0;           // int print significant wave height
     P111=0.0;         // double start averging after transients

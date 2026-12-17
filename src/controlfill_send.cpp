@@ -2383,6 +2383,8 @@ void control::ctrlsend()
     dd++;
     ictrl[ii] = P92;
     ii++;
+    ictrl[ii] = P93;
+    ii++;
     ictrl[ii] = P101;
     ii++;
     dctrl[dd] = P101_xm;

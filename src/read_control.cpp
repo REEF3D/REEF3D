@@ -3331,6 +3331,9 @@ void control::read_control(lexer* p)
                 case 92: control>>P92;
                          clear(c,numint);
                          break;
+                case 93: control>>P93;
+                         clear(c,numint);
+                         break;
                 case 99: retired_key(control,p,c,numint);
                          clear(c,numint);
                          break;
