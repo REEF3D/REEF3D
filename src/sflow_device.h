@@ -157,6 +157,7 @@ struct sfl_host_par
     double gr=0.0;
     int io=0;
     int curv=0;
+    int tg=1, nlv=0, nnu=0, nnc=0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -179,6 +180,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.ngen=H.ngen; Q.gsw=H.gsw; Q.gr=REAL(H.gr); Q.gpad=REAL(0.0);
     Q.io=H.io; Q.iopad=0;
     Q.curv=H.curv; Q.cvpad=0;
+    Q.tg=H.tg; Q.nlv=H.nlv; Q.nnu=H.nnu; Q.nnc=H.nnc;
 }
 
 class sflow_device_backend
@@ -314,6 +316,7 @@ private:
     void launch(int k,const int *a,int na,int gx,int gy);
     void si_ini(lexer*,fdm2D*);
     void curv_cg(lexer*);
+    void launch_one(int k,const int *a,int na,int gx);
     template<class R> void pull_range(lexer*,fdm2D*,int i0,int i1,int j0,int j1,bool pre);
     void si_push(lexer*,fdm2D*);
     void si_level(int l);
@@ -322,7 +325,7 @@ private:
     void si_sums(int part,int row,int slot);
     void si_dots(int a0,int a1,int slot);
     void si_rows(int pass,double pdry);
-    bool si_cg(double &rr0);
+    bool si_cg(double &rr0,int mode=0);
     long si_islands(long &dry);
     int si_la(int l,int k) const;
     void nh_ini(lexer*);
@@ -387,11 +390,19 @@ private:
     int dsweeps(lexer*,double);   // ... the Jacobi sweeps of a stage with the weight 1 - a of the stage
     void diffusion(lexer*,int,int,int,int,int,int c0=1,int c1=2,int wv=-1);   // ... of the stage momenta UHs, VHs into SIA_UHD, SIA_VHD (eta, el, wet of t^n)
     int nhm=20;              // FGMRES(m)
+    int scgcur=2, scgit=0;   // the state of a solve of si_cg queued with mode 1
+    bool sgood=true;         // the result of the wait of the caller between si_cg modes 1 and 2
+    bool wdmerge=true;       // the wet/dry counts queued with the solve, one wait for both (REEF3D_SFLOW_DEVICE_WDMERGE 0: two)
+    bool cfuse=true;         // the coarse levels of the V cycles and the sums of the dot products in launches of one group
+    long cmax=8192;          // of work items (REEF3D_SFLOW_DEVICE_CFUSE 0: off); from the first level of at most cmax cells
+                             // (REEF3D_SFLOW_DEVICE_CMAX)
     bool nhgs=true;          // its scalars on the device, one wait per cycle (REEF3D_SFLOW_DEVICE_NHSYNC 1: a wait per step)
     int nhpred=4, nhpad=0, spred=4;   // ... the steps queued without a wait: the ones of the last solve plus nhpad (REEF3D_SFLOW_DEVICE_NHPAD)
     long nhmore=0;           // ... steps after the wait of a cycle (the prediction too low)
     void nh_step(int jj);
-    void nh_gmres(int &it,double &rel,double &bn,int maxit);
+    void nh_gmres(int &it,double &rel,double &bn,int maxit,int E=-1,int L=-1);
+    void nh_counts(int E,int L);
+    bool nhcounted=false;
     int nhl=4, nhnu=2, nhnc=2, nhh2=3;    // multigrid of the matrix of psi: levels, sweeps (two before and after: about a fifth
                                           // fewer iterations than one; REEF3D_SFLOW_DEVICE_NHNU); sweeps of the A 220 3 matrix
     //  solids inside the grid: the ghost cells the CPU fills from the boundary list (sflow_momentum_func::vel_bc),

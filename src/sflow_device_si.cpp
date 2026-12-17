@@ -55,6 +55,19 @@ void sflow_device::launch(int k,const int *a,int na,int gx,int gy)
     counted_launch(L);
 }
 
+//  a kernel of one group of gx work items (sfl_launch::one; the host runs it as one)
+void sflow_device::launch_one(int k,const int *a,int na,int gx)
+{
+    sfl_launch L;
+    L.k=k;
+    L.na=na;
+    L.gx=gx;
+    L.gy=1;
+    L.one=1;
+    for(int n=0;n<na;++n) L.a[n]=a[n];
+    counted_launch(L);
+}
+
 //  array k of level l of the eta solve: 0, 1 couplings, 2 reaction, 3 diagonal, 4 solution, 5 right-hand side
 int sflow_device::si_la(int l,int k) const
 {
@@ -233,14 +246,41 @@ void sflow_device::si_half(int l,int col)
     launch(SIK_SMOOTH,a,5,sly[l],(slx[l]+1)/2);
 }
 
-//  z = M^-1 r: one V(1,1) cycle, red-black before and black-red after the coarse level
+//  z = M^-1 r: one V(1,1) cycle, red-black before and black-red after the coarse level.  The coarse levels from the first
+//  one (not level 0) of at most cmax cells on, up to four of them, in one launch of one group of work items
+//  (sil_coarse, the same operations): each launch on the device costs a few microseconds however small its level, and
+//  the coarse levels had most of the launches of a step (REEF3D_SFLOW_DEVICE_CFUSE 0: as before)
 void sflow_device::si_vcycle()
 {
     const int L=(int)slx.size();
     const int nc=4;
 
+    int l0=L;
+    if(cfuse)
+    for(int l=1;l<L;++l)
+    if((long)slx[l]*sly[l]<=cmax)
+    {
+        l0=std::max(l,L-4);
+        break;
+    }
+
     for(int l=0;l<L;++l)
     {
+        if(l==l0)
+        {
+            si_level(l0);
+            P.nlv=L-l0;
+            int a[20];
+            for(int k=0;k<4;++k)
+            {
+                const int lk=std::min(l0+k,L-1);
+                a[5*k]=si_la(lk,4); a[5*k+1]=si_la(lk,5); a[5*k+2]=si_la(lk,0); a[5*k+3]=si_la(lk,1); a[5*k+4]=si_la(lk,3);
+            }
+            launch_one(SIK_COARSE,a,20,1024);
+            P.nlv=0;
+            break;
+        }
+
         si_level(l);
         P.col=0;
         {const int a[3]={si_la(l,4),si_la(l,5),si_la(l,3)}; launch(SIK_SMOOTH0,a,3,sly[l],slx[l]);}
@@ -260,7 +300,7 @@ void sflow_device::si_vcycle()
         launch(SIK_RESREST,a,6,sly[l+1],slx[l+1]);
     }
 
-    for(int l=L-2;l>=0;--l)
+    for(int l=(l0<L ? l0-1 : L-2);l>=0;--l)
     {
         si_level(l);
         P.j2=sly[l+1] + 2;
@@ -285,9 +325,18 @@ void sflow_device::solid_ghosts()
 void sflow_device::si_sums(int part,int row,int slot)
 {
     si_level(0);
+    P.slot=slot;
+
+    //  the three launches in one of one group (sil_sums, the same numbers)
+    if(cfuse)
+    {
+        const int a[3]={part,row,SIA_SC};
+        launch_one(SIK_SUMS,a,3,1024);
+        return;
+    }
+
     {const int a[2]={part,row}; launch(SIK_SUM1,a,2,nx,1);}
     {const int a[1]={row}; launch(SIK_SUM2A,a,1,64,1);}
-    P.slot=slot;
     {const int a[2]={row,SIA_SC}; launch(SIK_SUM2,a,2,1,1);}
 }
 
@@ -330,25 +379,29 @@ void sflow_device::si_rows(int pass,double pdry)
 //  Conjugate gradients with one V cycle as preconditioner on the increment SIA_D and its residual SIA_R.  rr0: the
 //  squared residual the tolerance is relative to, the first one of the step (< 0: not set yet).  Returns false
 //  when the solve broke down (not finite, or far from converged at the last iteration).
-bool sflow_device::si_cg(double &rr0)
+bool sflow_device::si_cg(double &rr0,int mode)
 {
-    int cur=2, it=0, check=3;
+    int &cur=scgcur, &it=scgit;
+    int check=3;
     const int maxit=200;
     double rel=0.0;
 
-    si_vcycle();
-    si_dots(SIA_R,SIA_Z,cur);
-    {si_level(0); P.col=1; P.slot=cur; const int a[3]={SIA_SC,SIA_Z,SIA_PP}; launch(SIK_PUPD,a,3,ny,nx);}
+    //  mode 1 (the scalars on the device only): the solve queued, no wait; mode 2: the rest of a solve queued with
+    //  mode 1, after a wait of the caller (sgood its result)
+    if(mode!=2)
+    {
+        cur=2;
+        it=0;
+
+        si_vcycle();
+        si_dots(SIA_R,SIA_Z,cur);
+        {si_level(0); P.col=1; P.slot=cur; const int a[3]={SIA_SC,SIA_Z,SIA_PP}; launch(SIK_PUPD,a,3,ny,nx);}
+    }
 
     //  the device stops changing x and r once converged (sil_xr with P.ctol): the iterations of the last solve queued at
     //  once, one wait, then two by two as below (REEF3D_SFLOW_DEVICE_NHSYNC 1: a wait at the start and every second one)
     if(nhgs)
     {
-        P.c=rr0>=0.0 ? rr0 : -1.0;
-        {const int a[1]={SIA_SC}; launch(XK_CGINI,a,1,1,1);}
-        P.c=0.0;
-        P.ctol=stol*stol;
-
         auto iter=[&]()
         {
             si_level(0);
@@ -363,18 +416,33 @@ bool sflow_device::si_cg(double &rr0)
             ++it;
         };
 
-        for(int k=0;k<spred;++k)
-        iter();
+        if(mode!=2)
+        {
+            P.c=rr0>=0.0 ? rr0 : -1.0;
+            {const int a[1]={SIA_SC}; launch(XK_CGINI,a,1,1,1);}
+            P.c=0.0;
+            P.ctol=stol*stol;
 
-        bool good=true;
+            for(int k=0;k<spred;++k)
+            iter();
+
+            if(mode==1)
+            return true;
+        }
+
+        bool good=sgood, wait=(mode!=2);
         double rr=0.0, r0=0.0;
 
         for(;;)
         {
-            const double t0=si_now();
-            good=be->sync(fail);
-            twait+=si_now()-t0;
-            ++nsync;
+            if(wait)
+            {
+                const double t0=si_now();
+                good=be->sync(fail);
+                twait+=si_now()-t0;
+                ++nsync;
+            }
+            wait=true;
 
             rr=get(SIA_SC,1);
             r0=get(SIA_SC,6);
@@ -596,7 +664,7 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
 
     //  the device has been waited for (timestep, edges): the increment and the scalars start at zero
     std::memset(base+off[SIA_D],0,(size_t)(N*w));
-    std::memset(base+off[SIA_SC],0,(size_t)(16*w));
+    std::memset(base+off[SIA_SC],0,(size_t)(20*w));
 
     //  a cell the sweep after the last step dried has no momentum (sflow_eta::wetdry)
     {const int a[5]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,W}; launch(SFK_DRY,a,5);}
@@ -753,7 +821,63 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
             //  a pattern with dry rows connected only among themselves and no water to speak of is singular: when
             //  the solve breaks down it is repeated from the level of the start of the step with dry rows of a
             //  wet area 1.0e-6 of the cell, which stay for the rest of the step
-            if(!si_cg(rr0) && pdry==0.0 && fail.empty())
+            //  the new pattern, the numbers of rows that changed and of dry rows; dry rows without an exit
+            auto counts=[&]()
+            {
+                si_level(0);
+                {const int a[9]={E,L,SFA_DEP,SIA_D,SIA_AXS,SIA_AYS,SIA_BD,SIA_PW,SIA_PW0}; launch(SIK_WDUPD,a,9,ny,nx);}
+                {const int a[5]={SIA_AXS,SIA_AYS,SIA_BD,SIA_PW,SIA_RCH}; launch(SIK_WDSEED,a,5,ny,nx);}
+                for(int s=0;s<4;++s)
+                {const int a[3]={SIA_AXS,SIA_AYS,SIA_RCH}; launch(SIK_WDREACH,a,3,ny,nx);}
+
+                P.col=0;
+                {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
+                si_sums(SIA_PART1,SIA_ROW1,16);
+                si_sums(SIA_PART2,SIA_ROW2,17);
+                P.col=1;
+                {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
+                si_sums(SIA_PART1,SIA_ROW1,18);
+                P.col=0;
+            };
+
+            //  the device checks the convergence of the solve itself (si_cg): the counts of the new pattern are queued
+            //  behind the solve and one wait serves both.  A solve found unconverged at that wait goes on from where it
+            //  stopped, with the pattern of before the counts, and the counts are made again after it
+            bool counted=false, good=true, cgok;
+
+            if(nhgs && wdmerge && wdmax>1)
+            {
+                si_cg(rr0,1);
+                counts();
+
+                const double t0=si_now();
+                sgood=be->sync(fail);
+                twait+=si_now()-t0;
+                ++nsync;
+
+                const double rr=get(SIA_SC,1), r0=get(SIA_SC,6);
+                counted=sgood && std::isfinite(rr) && std::isfinite(r0) && !(rr>stol*stol*r0);
+                good=sgood;
+
+                if(!counted)
+                {si_level(0); const int a[2]={SIA_PW,SIA_PW0}; launch(SIK_WDBACK,a,2,ny,nx);}
+
+                cgok=si_cg(rr0,2);
+
+                if(!cgok && counted)
+                {
+                    si_level(0);
+                    {const int a[2]={SIA_PW,SIA_PW0}; launch(SIK_WDBACK,a,2,ny,nx);}
+                    counted=false;
+                }
+            }
+            else
+            cgok=si_cg(rr0);
+
+            //  a pattern with dry rows connected only among themselves and no water to speak of is singular: when
+            //  the solve breaks down it is repeated from the level of the start of the step with dry rows of a
+            //  wet area 1.0e-6 of the cell, which stay for the rest of the step
+            if(!cgok && pdry==0.0 && fail.empty())
             {
                 std::memset(base+off[SIA_D],0,(size_t)(N*w));
                 pdry=1.0e-6;
@@ -767,30 +891,19 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
             if(wdmax==1)
             break;
 
-            //  the new pattern, the numbers of rows that changed and of dry rows; dry rows without an exit
-            si_level(0);
-            {const int a[9]={E,L,SFA_DEP,SIA_D,SIA_AXS,SIA_AYS,SIA_BD,SIA_PW,SIA_PW0}; launch(SIK_WDUPD,a,9,ny,nx);}
-            {const int a[5]={SIA_AXS,SIA_AYS,SIA_BD,SIA_PW,SIA_RCH}; launch(SIK_WDSEED,a,5,ny,nx);}
-            for(int s=0;s<4;++s)
-            {const int a[3]={SIA_AXS,SIA_AYS,SIA_RCH}; launch(SIK_WDREACH,a,3,ny,nx);}
+            if(!counted)
+            {
+                counts();
 
-            P.col=0;
-            {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
-            si_sums(SIA_PART1,SIA_ROW1,6);
-            si_sums(SIA_PART2,SIA_ROW2,7);
-            P.col=1;
-            {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
-            si_sums(SIA_PART1,SIA_ROW1,8);
-            P.col=0;
+                const double t0=si_now();
+                good=be->sync(fail);
+                twait+=si_now()-t0;
+                ++nsync;
+            }
 
-            double t0=si_now();
-            bool good=be->sync(fail);
-            twait+=si_now()-t0;
-            ++nsync;
-
-            long change=(long)(get(SIA_SC,6) + 0.5);
-            sdry=(long)(get(SIA_SC,7) + 0.5);
-            double left=get(SIA_SC,8);
+            long change=(long)(get(SIA_SC,16) + 0.5);
+            sdry=(long)(get(SIA_SC,17) + 0.5);
+            double left=get(SIA_SC,18);
 
             //  rows left without an exit: more sweeps until one changes nothing, then they are islands
             while(good && left>0.0)
@@ -800,15 +913,15 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
 
                 P.col=1;
                 {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
-                si_sums(SIA_PART1,SIA_ROW1,8);
+                si_sums(SIA_PART1,SIA_ROW1,18);
                 P.col=0;
 
-                t0=si_now();
+                const double t0=si_now();
                 good=be->sync(fail);
                 twait+=si_now()-t0;
                 ++nsync;
 
-                const double now=get(SIA_SC,8);
+                const double now=get(SIA_SC,18);
                 if(now==left)
                 break;
                 left=now;

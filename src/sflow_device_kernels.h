@@ -98,6 +98,10 @@ Architect: Hans Bihs
 
 #define SFL_INL inline __attribute__((always_inline))
 
+//  the work items of one group wait for each other (sfl_launch::one): Metal threadgroup_barrier; on the host one work
+//  item does all of a kernel, nothing to wait for
+#define SFL_BARRIER()
+
 //  cells per work item of sfl_reduce
 #define SFL_RB 64
 
@@ -169,6 +173,10 @@ struct sfl_par
     int io, iopad;       // in- and outflow (B 60): the Froude limiter 0.1 A 531 in thin water (below A 232) next to a dry
                          // cell (velcalc); the outflow sides take the level of F 50 2/3 in every stage (ioflow_f::
                          // waterlevel2D)
+    int tg, nlv;         // the kernels of one group of work items (sfl_launch::one): the work items of the group (1 on
+                         // the host; the backend sets it), the levels of the coarse part of a V cycle in one launch
+    int nnu, nnc;        // ... the sweeps of the multigrid of the coupled solve before and after a coarser level, and
+                         // on its coarsest level
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)
@@ -1054,6 +1062,8 @@ struct sfl_launch
     int na;
     int a[32];
     int gx, gy;      // kernels of the semi-implicit step (sflow_device_si_kernels.h): their grid of work items
+    int one=0;       // 1: one group of gx work items that wait for each other between the phases of the kernel
+                     // (SFL_BARRIER); the host runs it as one work item (P.tg 1)
 };
 
 //  the grid of work items of a kernel (fast index, slow index)

@@ -2656,6 +2656,14 @@ SFL_INL void sis_wd_reach(const sfl_par P, int j, int i,
     }
 }
 
+//  back to the pattern before sis_wd_update: when the wet/dry counts were queued with a solve that was found
+//  unconverged at the wait (sflow_device::si_solve_wd), the solve goes on and the pattern is made again
+SFL_INL void sis_wd_back(const sfl_par P, int j, int i, device sfr *pw, const device sfr *pw0)
+{
+    const int q = sfl_q(i,j,P.nj);
+    pw[q] = pw0[q];
+}
+
 //  numbers of rows per block of 64 (the sums as sil_sum1, sil_sum2): part: P.col 0 the rows whose pattern
 //  changed, 1 the dry rows without an exit;  part2: the dry rows
 SFL_INL void sis_wd_count(const sfl_par P, int jb, int i,
@@ -3303,6 +3311,114 @@ SFL_INL void sil_prolong(const sfl_par P, int j, int i, const device sfr *xc, de
     xf[sil_q(i,j,P.lj,P.lg)] += xc[sil_q(i/2,j/2,P.j2,P.g2)];
 }
 
+//  the coarse part of the V cycle of sflow_device::si_vcycle in one launch of one group of work items (sfl_launch::one):
+//  from level l0 (P.lx, P.ly; lg 1) its P.nlv levels down and up, the half sweeps, restrictions and prolongations of
+//  si_vcycle in its order, each a phase of the group (the work items wait for each other between the phases). The same
+//  operations on the same cells as the launches they replace: the same numbers. Levels k of the launch: x, b, ax, ay,
+//  dg of level l0 + k (unused ones: any arrays). Work item t of P.tg
+SFL_INL void sil_cpart(const sfl_par P, int k, int t, int op, int col,
+                       device sfr *xk, device sfr *bk, const device sfr *axk, const device sfr *ayk, const device sfr *dgk,
+                       device sfr *xk1, device sfr *bk1)
+{
+    //  the geometry of level k (and k+1): the dimensions halve from those of level l0
+    sfl_par Q = P;
+    int lx = P.lx, ly = P.ly;
+    for(int m=0; m<k; ++m) {lx = (lx+1)/2; ly = (ly+1)/2;}
+    const int lx1 = (lx+1)/2, ly1 = (ly+1)/2;
+    Q.lx = lx; Q.ly = ly; Q.lg = 1; Q.lj = ly + 2; Q.col = col;
+
+    //  0 smooth0, 1 half sweep, 2 restriction to k+1, 3 prolongation from k+1
+    if(op==0)
+    for(int n=t; n<lx*ly; n+=P.tg) sil_smooth0(Q,n%ly,n/ly,xk,bk,dgk);
+
+    if(op==1)
+    {
+        const int hx = (lx+1)/2;
+        for(int n=t; n<hx*ly; n+=P.tg) sil_smooth(Q,n%ly,n/ly,xk,bk,axk,ayk,dgk);
+    }
+
+    if(op==2)
+    {
+        Q.lx = lx1; Q.ly = ly1; Q.lj = ly1 + 2; Q.j2 = ly + 2; Q.g2 = 1;
+        for(int n=t; n<lx1*ly1; n+=P.tg) sil_resrest(Q,n%ly1,n/ly1,xk,bk,axk,ayk,dgk,bk1);
+    }
+
+    if(op==3)
+    {
+        Q.j2 = ly1 + 2; Q.g2 = 1;
+        for(int n=t; n<lx*ly; n+=P.tg) sil_prolong(Q,n%ly,n/ly,xk1,xk);
+    }
+}
+
+SFL_INL void sil_coarse(const sfl_par P, int t, int u,
+                        device sfr *x0, device sfr *b0, const device sfr *ax0, const device sfr *ay0, const device sfr *dg0,
+                        device sfr *x1, device sfr *b1, const device sfr *ax1, const device sfr *ay1, const device sfr *dg1,
+                        device sfr *x2, device sfr *b2, const device sfr *ax2, const device sfr *ay2, const device sfr *dg2,
+                        device sfr *x3, device sfr *b3, const device sfr *ax3, const device sfr *ay3, const device sfr *dg3)
+{
+    const int nl = P.nlv;
+    const int nc = 4;
+
+    //  down: smooth0 and the half sweep of colour 1, the restriction; the coarsest level: the sweeps of si_vcycle
+    for(int k=0; k<nl; ++k)
+    {
+        device sfr *x = k==0 ? x0 : (k==1 ? x1 : (k==2 ? x2 : x3));
+        device sfr *b = k==0 ? b0 : (k==1 ? b1 : (k==2 ? b2 : b3));
+        const device sfr *ax = k==0 ? ax0 : (k==1 ? ax1 : (k==2 ? ax2 : ax3));
+        const device sfr *ay = k==0 ? ay0 : (k==1 ? ay1 : (k==2 ? ay2 : ay3));
+        const device sfr *dg = k==0 ? dg0 : (k==1 ? dg1 : (k==2 ? dg2 : dg3));
+        device sfr *xn = k==0 ? x1 : (k==1 ? x2 : x3);
+        device sfr *bn = k==0 ? b1 : (k==1 ? b2 : b3);
+
+        sil_cpart(P,k,t,0,0,x,b,ax,ay,dg,xn,bn);
+        SFL_BARRIER();
+        sil_cpart(P,k,t,1,1,x,b,ax,ay,dg,xn,bn);
+        SFL_BARRIER();
+
+        if(k==nl-1)
+        {
+            for(int s=1; s<nc; ++s)
+            {
+                sil_cpart(P,k,t,1,0,x,b,ax,ay,dg,xn,bn);
+                SFL_BARRIER();
+                sil_cpart(P,k,t,1,1,x,b,ax,ay,dg,xn,bn);
+                SFL_BARRIER();
+            }
+            for(int s=0; s<nc; ++s)
+            {
+                sil_cpart(P,k,t,1,1,x,b,ax,ay,dg,xn,bn);
+                SFL_BARRIER();
+                sil_cpart(P,k,t,1,0,x,b,ax,ay,dg,xn,bn);
+                SFL_BARRIER();
+            }
+            break;
+        }
+
+        sil_cpart(P,k,t,2,0,x,b,ax,ay,dg,xn,bn);
+        SFL_BARRIER();
+    }
+
+    //  up: the prolongation, the half sweeps of colours 1 and 0
+    for(int k=nl-2; k>=0; --k)
+    {
+        device sfr *x = k==0 ? x0 : (k==1 ? x1 : x2);
+        device sfr *b = k==0 ? b0 : (k==1 ? b1 : b2);
+        const device sfr *ax = k==0 ? ax0 : (k==1 ? ax1 : ax2);
+        const device sfr *ay = k==0 ? ay0 : (k==1 ? ay1 : ay2);
+        const device sfr *dg = k==0 ? dg0 : (k==1 ? dg1 : dg2);
+        device sfr *xn = k==0 ? x1 : (k==1 ? x2 : x3);
+        device sfr *bn = k==0 ? b1 : (k==1 ? b2 : b3);
+
+        sil_cpart(P,k,t,3,0,x,b,ax,ay,dg,xn,bn);
+        SFL_BARRIER();
+        sil_cpart(P,k,t,1,1,x,b,ax,ay,dg,xn,bn);
+        SFL_BARRIER();
+        sil_cpart(P,k,t,1,0,x,b,ax,ay,dg,xn,bn);
+        SFL_BARRIER();
+    }
+}
+
+
 SFL_INL void sil_ap(const sfl_par P, int j, int i,
                     const device sfr *p, const device sfr *ax, const device sfr *ay, const device sfr *dg, device sfr *ap)
 {
@@ -3365,6 +3481,16 @@ SFL_INL void sil_sum2(const sfl_par P, const device sfr *row, device sfr *sc)
     }
 
     sc[P.slot] = s;
+}
+
+//  sflow_device::si_sums in one launch of one group: sil_sum1, sil_sum2a, sil_sum2 as phases, the same numbers
+SFL_INL void sil_sums(const sfl_par P, int t, int u, const device sfr *part, device sfr *row, device sfr *sc)
+{
+    for(int i=t; i<P.lx; i+=P.tg) sil_sum1(P,i,part,row);
+    SFL_BARRIER();
+    for(int b=t; b<64; b+=P.tg) sil_sum2a(P,b,row);
+    SFL_BARRIER();
+    if(t==0) sil_sum2(P,row,sc);
 }
 
 SFL_INL void sil_xr(const sfl_par P, int j, int i, device sfr *sc,
@@ -4106,6 +4232,107 @@ SFL_INL void nhs_prolong(const sfl_par P, int j, int i, const device sfr *xc, de
     x[sil_q(i,j,P.lj,P.lg)] += xc[sil_q(i/2,j/2,P.j2,P.g2)];
 }
 
+//  the coarse part of the V cycle of sflow_device::nh_vcycle in one launch of one group of work items (as sil_coarse):
+//  from level l0 (P.lx, P.ly) its P.nlv levels, the sweeps P.nnu (P.nnc on the coarsest level). Levels k of the launch:
+//  x, b, the matrix by colour (nhs_pack) and the matrix of 5 numbers per cell of level l0 + k
+SFL_INL void nhs_cpart(const sfl_par P, int k, int t, int op, int col,
+                       device sfr *xk, device sfr *bk, const device sfr *mpk, const device sfr *mk,
+                       device sfr *xk1, device sfr *bk1)
+{
+    sfl_par Q = P;
+    int lx = P.lx, ly = P.ly;
+    for(int m=0; m<k; ++m) {lx = (lx+1)/2; ly = (ly+1)/2;}
+    const int lx1 = (lx+1)/2, ly1 = (ly+1)/2;
+    Q.lx = lx; Q.ly = ly; Q.lg = 1; Q.lj = ly + 2; Q.col = col;
+
+    //  1 half sweep, 2 restriction to k+1, 3 prolongation from k+1
+    if(op==1)
+    {
+        const int hy = (ly+1)/2;
+        for(int n=t; n<hy*lx; n+=P.tg) nhs_smooth_p(Q,n%hy,n/hy,xk,bk,mpk);
+    }
+
+    if(op==2)
+    {
+        Q.lx = lx1; Q.ly = ly1; Q.lj = ly1 + 2; Q.j2 = ly + 2; Q.g2 = 1;
+        for(int n=t; n<lx1*ly1; n+=P.tg) nhs_resrest(Q,n%ly1,n/ly1,xk,bk,mk,bk1);
+    }
+
+    if(op==3)
+    {
+        Q.j2 = ly1 + 2; Q.g2 = 1;
+        for(int n=t; n<lx*ly; n+=P.tg) nhs_prolong(Q,n%ly,n/ly,xk1,xk);
+    }
+}
+
+SFL_INL void nhs_coarse(const sfl_par P, int t, int u,
+                        device sfr *x0, device sfr *b0, const device sfr *mp0, const device sfr *m0,
+                        device sfr *x1, device sfr *b1, const device sfr *mp1, const device sfr *m1,
+                        device sfr *x2, device sfr *b2, const device sfr *mp2, const device sfr *m2,
+                        device sfr *x3, device sfr *b3, const device sfr *mp3, const device sfr *m3)
+{
+    const int nl = P.nlv;
+
+    for(int k=0; k<nl; ++k)
+    {
+        device sfr *x = k==0 ? x0 : (k==1 ? x1 : (k==2 ? x2 : x3));
+        device sfr *b = k==0 ? b0 : (k==1 ? b1 : (k==2 ? b2 : b3));
+        const device sfr *mp = k==0 ? mp0 : (k==1 ? mp1 : (k==2 ? mp2 : mp3));
+        const device sfr *m = k==0 ? m0 : (k==1 ? m1 : (k==2 ? m2 : m3));
+        device sfr *xn = k==0 ? x1 : (k==1 ? x2 : x3);
+        device sfr *bn = k==0 ? b1 : (k==1 ? b2 : b3);
+        const int last = k==nl-1 ? 1 : 0;
+        const int n = last==1 ? P.nnc : P.nnu;
+
+        for(int s=0; s<n; ++s)
+        {
+            nhs_cpart(P,k,t,1,s==0 ? 2 : 0,x,b,mp,m,xn,bn);
+            SFL_BARRIER();
+            nhs_cpart(P,k,t,1,1,x,b,mp,m,xn,bn);
+            SFL_BARRIER();
+        }
+
+        if(last==1)
+        {
+            for(int s=0; s<n; ++s)
+            {
+                if(s>0)
+                {
+                    nhs_cpart(P,k,t,1,1,x,b,mp,m,xn,bn);
+                    SFL_BARRIER();
+                }
+                nhs_cpart(P,k,t,1,0,x,b,mp,m,xn,bn);
+                SFL_BARRIER();
+            }
+            break;
+        }
+
+        nhs_cpart(P,k,t,2,0,x,b,mp,m,xn,bn);
+        SFL_BARRIER();
+    }
+
+    for(int k=nl-2; k>=0; --k)
+    {
+        device sfr *x = k==0 ? x0 : (k==1 ? x1 : x2);
+        device sfr *b = k==0 ? b0 : (k==1 ? b1 : b2);
+        const device sfr *mp = k==0 ? mp0 : (k==1 ? mp1 : mp2);
+        const device sfr *m = k==0 ? m0 : (k==1 ? m1 : m2);
+        device sfr *xn = k==0 ? x1 : (k==1 ? x2 : x3);
+        device sfr *bn = k==0 ? b1 : (k==1 ? b2 : b3);
+
+        nhs_cpart(P,k,t,3,0,x,b,mp,m,xn,bn);
+        SFL_BARRIER();
+
+        for(int s=0; s<P.nnu; ++s)
+        {
+            nhs_cpart(P,k,t,1,1,x,b,mp,m,xn,bn);
+            SFL_BARRIER();
+            nhs_cpart(P,k,t,1,0,x,b,mp,m,xn,bn);
+            SFL_BARRIER();
+        }
+    }
+}
+
 SFL_INL void nhs_pre_z(const sfl_par P, int j, int i, const device sfr *ce, const device sfr *cp, const device sfr *z,
                        const device sfr *cc, device sfr *ze, device sfr *zp)
 {
@@ -4258,7 +4485,9 @@ SFL_INL void nhs_ysolve(const sfl_par P, int j, int i, device sfr *sc)
     if(i!=0 || j!=0)
     return;
 
-    const int m = P.nhm, g0 = nhs_g0(P), k = P.slot;
+    //  P.col 1: the step the solve converged at when it did (sc[g0+3], sc[g0+4]), else P.slot
+    const int m = P.nhm, g0 = nhs_g0(P);
+    const int k = (P.col==1 && sc[g0+3]!=0.0f) ? int(sc[g0+4] + 0.5f) : P.slot;
     const int ih = g0 + 16, ig = ih + (m+1)*m + 2*m, iy = ig + m + 1;
 
     for(int l=m-1; l>=0; --l)
@@ -4344,7 +4573,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
                     SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, NHK_PACK, NHK_SMOOTH_P, SFK_SGHOST_E, SFK_SGHOST_EP, SFK_OUTLV, SFK_RLXE, SFK_RLXM,
-                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SFK_GENE, SFK_GENM, SIK_GENE, SIK_GENM, SFK_OUTRS, NHK_CVEC, SIK_N};
+                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SFK_GENE, SFK_GENM, SIK_GENE, SIK_GENM, SFK_OUTRS, NHK_CVEC, SIK_COARSE, SIK_SUMS, NHK_COARSE, SIK_WDBACK, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -4478,6 +4707,10 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_GENM,sis_gen_mom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],b[11])) \
     SFL_SI_LOOP(SFK_OUTLV,sfl_outlevel(P,x,y,f[0],f[1],f[2],b[3],f[4])) \
     SFL_SI_LOOP(SFK_OUTRS,sfl_outrestore(P,x,y,f[0],f[1],f[2],f[3])) \
+    SFL_SI_LOOP(SIK_COARSE,sil_coarse(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19])) \
+    SFL_SI_LOOP(NHK_COARSE,nhs_coarse(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15])) \
+    SFL_SI_LOOP(SIK_SUMS,sil_sums(P,x,y,f[0],f[1],f[2])) \
+    SFL_SI_LOOP(SIK_WDBACK,sis_wd_back(P,x,y,f[0],f[1])) \
     SFL_SI_LOOP(NHK_CVEC,nhs_cvec(P,x,y,f[0],f[1],f[2],f[3],b[4],f[5],f[6],f[7],f[8],b[9],f[10],f[11],f[12],f[13],f[14])) \
 }
 
@@ -4497,6 +4730,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
                                                    "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb","k_nhs_pack","k_nhs_smooth_p","k_sfl_solid_ghost_e","k_sfl_solid_ghost_ep","k_sfl_outlevel","k_sfl_relax_eta","k_sfl_relax_mom",
-                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom","k_sfl_outrestore","k_nhs_cvec"};
+                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom","k_sfl_outrestore","k_nhs_cvec","k_sil_coarse","k_sil_sums","k_nhs_coarse","k_sis_wd_back"};
 
 #endif

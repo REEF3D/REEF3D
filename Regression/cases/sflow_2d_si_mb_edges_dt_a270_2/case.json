@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_mb_edges_dt",
+ "ctrl_add": [
+  "A 270 2"
+ ],
+ "same_as": "sflow_2d_si_mb_edges_dt",
+ "same_as_rtol": 0.0001,
+ "description": "sflow_2d_si_mb_edges_dt on the reference device in single precision (A 270 2): the Riemann edge on block 1 and the Flather edge on block 2 (B 522) on the devices of the blocks; within 0.0001 of the CPU run (atol 1e-06: the discharge across the channel is round-off) (needs patches Metal GPU/SFLOW/0052, 0053).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "tide",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): the edge zones on the i faces of the blocks 1.. (B 522, B 520 methods 3-6) with the semi-implicit step: the device grid of a block begins at its open face (sflow_device tlo/thi: the extra cells beyond it are the ghost cells of the edge), the boundary faces of every step from the cells along it on the host (sflow_momentum_SI::device_edges of the block)"
+ ],
+ "architect": "Hans Bihs",
+ "same_as_atol": 1e-06
+}

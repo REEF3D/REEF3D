@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_basin_slope",
+ "ctrl_add": [
+  "A 300 2"
+ ],
+ "same_as": "fnpf_3d_basin_slope",
+ "same_as_rtol": 1e-4,
+ "description": "fnpf_3d_basin_slope on the reference device in single precision (A 300 2), the arithmetic of the Metal GPU: the state in double-float, the Laplace equation with every column from its column data formed on the device and solved by the REEFMG reference device (V-cycles in single precision, the outer BiCGStab in double-float) on level 0 in the memory of the device. same_as the CPU run within 1e-4 (the largest difference of a field relative to its largest value).",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "device"
+ ],
+ "covers": [
+  "FNPF device path (A 300): single precision with the state in double-float, the solve on the REEFMG device"
+ ],
+ "architect": "Hans Bihs"
+}

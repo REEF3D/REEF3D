@@ -68,6 +68,18 @@ namespace
         {
             PAR Q;
             sfl_par_from<PAR,REAL>(Q,H);
+
+            //  one group of work items: one work item that does all of it, in order
+            if(L.one!=0)
+            {
+                sfl_launch M=L;
+                M.gx=1;
+                M.gy=1;
+                Q.tg=1;
+                RUN(Q,M,mem,off,0,1);
+                return;
+            }
+
             long gx,gy;
             sfl_grid(L.k,H.nx,H.ny,H.rb,gx,gy);
             RUN(Q,L,mem,off,0,L.k>=SFK_N ? L.gy : (int)gy);
@@ -566,6 +578,12 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
     nhm=std::max(atoi(e),2);
     if(const char *e=getenv("REEF3D_SFLOW_DEVICE_NHSYNC"))
     nhgs=atoi(e)==0;
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_CFUSE"))
+    cfuse=atoi(e)!=0;
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_CMAX"))
+    cmax=std::max(atol(e),16L);
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_WDMERGE"))
+    wdmerge=atoi(e)!=0;
     if(const char *e=getenv("REEF3D_SFLOW_DEVICE_NHPAD"))
     nhpad=std::max(atoi(e),0);
     P.nhm=nhm;
@@ -734,7 +752,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
             if(a==SIA_RED) n=8L*nx*nb*w;
             if(a==SIA_PART1 || a==SIA_PART2) n=(long)nx*snb*w;
             if(a==SIA_ROW1 || a==SIA_ROW2) n=(nx+64)*w;
-            if(a==SIA_SC) n=16*w;
+            if(a==SIA_SC) n=20*w;
             if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
             if(a==SIA_GT) n=3L*std::max(ngt,1)*w;
             if(a==SIA_GX) n=0;

@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_shortcrested",
+ "np": 2,
+ "ctrl_add": [
+  "A 300 2"
+ ],
+ "same_as": "fnpf_3d_shortcrested",
+ "description": "fnpf_3d_shortcrested with A 300 2: a case the device cannot run (two ranks, wave breaking A 350 1) stays on the CPU step with a line in the log; same_as the run without A 300, bitwise.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "mpi",
+  "device"
+ ],
+ "covers": [
+  "FNPF device path (A 300): the refusal of a case it cannot run"
+ ],
+ "architect": "Hans Bihs"
+}
