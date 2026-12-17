@@ -1155,7 +1155,6 @@ std::string iowave::nhflow_device_edges(lexer *p, fdm_nhf *d, nhflow_device_wave
     if(p->open_xm==0 && p->open_xp==0 && p->open_ym==0 && p->open_yp==0)
     return std::string();
 
-    no(p->geo_curv==1,"open edges on the curvilinear grid (G 50)");
     no(sirw_in.on || sirw_out.on || sirw_in_req || sirw_out_req,"the SIRW edges (B 98 8, B 99 8)");
     no(met_provider::ib_on(p),"the inverse barometer at the open edges (W 210 1)");
 
@@ -1236,6 +1235,19 @@ std::string iowave::nhflow_device_edges(lexer *p, fdm_nhf *d, nhflow_device_wave
     w->ei = ti;
     w->ej = tj;
     w->es = ts;
+    w->ecx.assign(ti.size(),0.0);
+    w->ecy.assign(ti.size(),0.0);
+    w->elen.assign(ti.size(),0.0);
+
+        if(p->geo_curv==1)
+        for(size_t m=0; m<ti.size(); ++m)
+        {
+        double cx, cy;
+        curv_edge_normal(p,ts[m],ti[m],tj[m],cx,cy);
+        w->ecx[m] = cx;
+        w->ecy[m] = cy;
+        w->elen[m] = curv_edge_len(p,ts[m],ti[m],tj[m]);
+        }
     }
 
     return s;
@@ -1307,8 +1319,12 @@ void iowave::nhflow_device_bg(lexer *p, fdm_nhf *d, nhflow_device_waves *w)
         j = w->ej[m];
 
         const double h0 = d->depth(i,j);
-        const double xf = side==1 ? p->XN[IP] : side==2 ? p->XN[IP1] : p->XP[IP];
-        const double yf = side==3 ? p->YN[JP] : side==4 ? p->YN[JP1] : p->YP[JP];
+        double xf = side==1 ? p->XN[IP] : side==2 ? p->XN[IP1] : p->XP[IP];
+        double yf = side==3 ? p->YN[JP] : side==4 ? p->YN[JP1] : p->YP[JP];
+
+        // the curvilinear grid (G 50): the physical centre of the edge face
+        if(p->geo_curv==1)
+        curv_edge_centre(p,side,i,j,xf,yf);
         const double eb = bgs.eta(b,xf,yf);
         double ub=0.0, vb=0.0;
         bgs.vel(b,h0,xf,yf,ub,vb);

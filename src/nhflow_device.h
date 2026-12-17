@@ -121,7 +121,9 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_EBG, NA_EBF, NA_EDQ,         // the open edges (B 520 3-6): the background at the faces, its profile,
                                                 // r(t) Q of a side ...
                 NA_EDH,                         // ... the ghost level of the step (iowave::edge_h)
+                NA_ECG,                         // ... the curvilinear grid: normals and lengths of the edge faces
                 NA_FC,                          // the Coriolis parameter of the columns (W 211)
+                NA_CG,                          // the geometry of the columns of the curvilinear grid (NHF_CG per column)
                 NA_RED,                         // results of nhk_reduce
                 NA_GC,                          // constants of the ghost cell lists
                 NA_GT,                          // values of a list where a source is also a target
@@ -152,6 +154,7 @@ enum nhf_int {NI_TOPK=0, NI_BEDK, NI_GL, NI_GW,
               NI_EDG,                           // the open edges: the edge cells (i, j, side) ...
               NI_EDM,                           // ... per side the method, B 525 Q given, B 513 profile ...
               NI_OFL,                           // ... the open faces of the fluxes (nhk_oflux, 5 numbers each)
+              NI_PAIR,                          // the curvilinear grid: the ghost cells of the side walls (nhk_pair)
               NI_N};
 
 //  the ghost cell lists: the routine of the CPU and its gcval
@@ -274,6 +277,10 @@ private:
     long ne=0;                    // the edge cells
     bool zbg=false;               // a zone column with a background
     bool fcon=false;              // the Coriolis force (W 211)
+    bool curv=false;              // the curvilinear grid (G 50)
+    std::vector<int> pairs;       // its side walls: ghost cell, source, column of the face, 1 i-face 2 j-face (nhk_pair)
+    void pair(int u,int v);
+    bool pair_list(lexer*,std::string&);
     std::vector<int> ofl;         // the open faces: face, ghost cell of the state, its column, the column of the depth, x 0 y 1
     std::vector<char> ofmark;     // ... per face of the probes: 1 an open x-face, 2 an open y-face
     void background(lexer*);

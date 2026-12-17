@@ -45,6 +45,7 @@ Architect: Hans Bihs
 #include"nhflow_pjm_ho.h"
 #include"nhflow_membrane_beta.h"
 #include"met_forcing.h"
+#include"nhflow_curv.h"
 #include<cmath>
 #include<cstdlib>
 #include<cstring>
@@ -190,7 +191,13 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow)
        || (p->A580==1 && p->gridgeo!=nullptr) || p->A599==1,"direct forcing solids (A 580-590, A 599)");
     no(p->Z30>0 || p->Z40>0,"FEM structures and CORAL (Z 30, Z 40)");
     no(p->G1>0 || p->geo_mb>0,"mesh refinement and blocks (G 1, G 50 1)");
-    no(p->geo_curv==1,"the curvilinear grid (G 50)");
+    // the curvilinear grid (G 50): the explicit hydrostatic step on one block
+    no(p->geo_curv==1 && p->A520!=0,"the non-hydrostatic pressure on the curvilinear grid (A 520 2; A 520 0 is)");
+    no(p->geo_curv==1 && p->A560>0,"the turbulence models on the curvilinear grid");
+    no(p->geo_curv==1 && p->A512!=0,"the momentum diffusion on the curvilinear grid (A 512)");
+    no(p->geo_curv==1 && (p->B98==2 || p->B99==1 || p->B99==2),"relaxation zones on the curvilinear grid (B 98 2, B 99 1, 2)");
+    no(p->geo_curv==1 && p->G52==1,"the i-walls of G 52 1");
+    no(p->geo_curv==1 && p->j_dir!=1,"the curvilinear grid with one cell in y");
     no(p->S10>0,"sediment (S 10)");
     no(p->L10>0,"Lagrangian particles (L 10)");
     no(p->E10>0,"DEM (E 10)");
@@ -349,6 +356,19 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     ntot += gn[g];
     }
 
+    // the curvilinear grid: the side walls (nhflow_curv::pair_bc)
+    {
+        std::string e;
+
+        if(!pair_list(p,e))
+        {
+        err = e;
+        delete be;
+        be = nullptr;
+        return;
+        }
+    }
+
     // the relaxation zones (nhflow_device_waves.h)
     nhflow_device_waves zw;
 
@@ -434,6 +454,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_EBF] = ne*p->knoz;
     len[NA_EDQ] = ne>0 ? 8 : 0;
     len[NA_EDH] = 2*ne;
+    len[NA_ECG] = (ne>0 && p->geo_curv==1) ? 3*ne : 0;
+    curv = p->geo_curv==1;
+    len[NA_CG] = curv ? NHF_CG*NS : 0;
     fcon = pd->met!=nullptr && pd->met->coriolis;
     len[NA_FC] = fcon ? NS : 0;
     len[NA_RED] = 8L*p->knox*NHF_RED;
@@ -588,6 +611,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     li[NI_EDG] = 3*ne;
     li[NI_EDM] = ne>0 ? 16 : 0;
     li[NI_OFL] = long(ofl.size());
+    li[NI_PAIR] = long(pairs.size());
 
     offI[0]=0;
     for(int a=0; a<NI_N; ++a)
@@ -696,6 +720,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
                    | ((p->A561>0 && tm>0) || p->A556<1.0 ? 16 : 0)) : 0;
     H.b57 = p->B57;
     H.a541 = p->A541;
+    H.cv = curv ? int(offF[NA_CG]) : -1;
 
     // the static fields
     int i,j,k,n;
@@ -1085,6 +1110,85 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(size_t e=0; e<ofl.size(); ++e)
     I[offI[NI_OFL]+e] = ofl[e];
 
+    // the curvilinear grid: the normals and lengths of the edge faces
+    if(ne>0 && curv)
+    {
+        std::vector<double> ec(3*ne,0.0);
+        for(long e=0; e<ne; ++e)
+        {
+        ec[3*e] = wv.ecx[e];
+        ec[3*e+1] = wv.ecy[e];
+        ec[3*e+2] = wv.elen[e];
+        }
+        if(bits==64) put<double>(NA_ECG,ec.data(),3*ne); else put<float>(NA_ECG,ec.data(),3*ne);
+    }
+
+    // the curvilinear grid: the ghost cells of the side walls, the geometry of the columns
+    for(size_t e=0; e<pairs.size(); ++e)
+    I[offI[NI_PAIR]+e] = pairs[e];
+
+    if(curv)
+    {
+        std::vector<double> cg(NHF_CG*NS,0.0);
+
+        auto Q = [&](int a, int b) { return long(a-p->imin)*p->jmax + (b-p->jmin); };
+        auto X = [&](int a, int b) { return p->XC2D[Q(a,b)]; };
+        auto Y = [&](int a, int b) { return p->YC2D[Q(a,b)]; };
+        auto dist = [&](int a, int b, int c, int e) { const double dx = X(c,e)-X(a,b), dy = Y(c,e)-Y(a,b); return sqrt(dx*dx + dy*dy); };
+
+        for(int a=p->imin; a<p->imin+p->imax; ++a)
+        for(int b=p->jmin; b<p->jmin+p->jmax; ++b)
+        {
+            const long q = Q(a,b);
+            double *c = cg.data() + NHF_CG*q;
+            double nx, ny, l;
+            nhflow_curv::normal(p,1,a,b,nx,ny,l);
+            c[0] = nx; c[1] = ny; c[4] = p->LEN1[q];
+            nhflow_curv::normal(p,2,a,b,nx,ny,l);
+            c[2] = nx; c[3] = ny; c[5] = p->LEN2[q];
+            c[6] = p->AREA2D[q];
+            c[7] = p->SX1[q]; c[8] = p->SY1[q]; c[9] = p->SX2[q]; c[10] = p->SY2[q];
+
+            // nhflow_curv::grad_lim of the computed columns and their first ghost ring
+            if(a>=-1 && a<=p->knox && b>=-1 && b<=p->knoy && a-1>=p->imin && a+1<p->imin+p->imax && b-1>=p->jmin && b+1<p->jmin+p->jmax)
+            {
+            c[11] = dist(a,b,a+1,b);
+            c[12] = dist(a-1,b,a,b);
+            c[13] = dist(a,b,a,b+1);
+            c[14] = dist(a,b-1,a,b);
+            double e1x = X(a+1,b)-X(a-1,b), e1y = Y(a+1,b)-Y(a-1,b);
+            double e2x = X(a,b+1)-X(a,b-1), e2y = Y(a,b+1)-Y(a,b-1);
+            const double l1 = sqrt(e1x*e1x + e1y*e1y), l2 = sqrt(e2x*e2x + e2y*e2y);
+            e1x/=l1; e1y/=l1; e2x/=l2; e2y/=l2;
+            c[15] = e1x; c[16] = e1y; c[17] = e2x; c[18] = e2y;
+            c[19] = e1x*e2y - e1y*e2x;
+            }
+        }
+
+        // nhflow_curv::lap of the computed columns as a stencil: 25 colourings of a unit field (the offsets -2 .. 2 of a
+        // column are 25 different colours)
+        slice4 fz(p);
+        for(int sa=0; sa<5; ++sa)
+        for(int sb=0; sb<5; ++sb)
+        {
+            for(int a=p->imin; a<p->imin+p->imax; ++a)
+            for(int b=p->jmin; b<p->jmin+p->jmax; ++b)
+            fz.V[Q(a,b)] = (((a%5)+5)%5==sa && ((b%5)+5)%5==sb) ? 1.0 : 0.0;
+
+            for(int a=0; a<p->knox; ++a)
+            for(int b=0; b<p->knoy; ++b)
+            {
+                const double r = nhflow_curv::lap(p,fz,a,b);
+                // the offset of the coloured cell of the stencil of (a, b)
+                const int da = ((sa - a)%5 + 5)%5, db = ((sb - b)%5 + 5)%5;
+                const int oa = da>2 ? da-5 : da, ob = db>2 ? db-5 : db;
+                cg[NHF_CG*Q(a,b) + 20 + 5*(oa+2) + (ob+2)] = r;
+            }
+        }
+
+        if(bits==64) put<double>(NA_CG,cg.data(),NHF_CG*NS); else put<float>(NA_CG,cg.data(),NHF_CG*NS);
+    }
+
     // the Coriolis parameter of the columns (W 211; constant in time)
     if(fcon)
     {
@@ -1140,6 +1244,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
     if(p->j_dir==1 && p->knoy>1)
     dx = MIN(p->DXN[IP],p->DYN[JP]);
+
+    // the curvilinear grid: the widths of the cell across its faces
+    if(p->geo_curv==1)
+    dx = MIN(nhflow_curv::width1(p,i,j),nhflow_curv::width2(p,i,j));
 
     dxm = MIN(dxm,dx);
     }
@@ -1275,8 +1383,10 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
         static const int gcv[NG_FZW+1] = {10,11,12,14,15,16, 14,10,11,12, 14,10,11,12, 10,11,12};
         const int v = gcv[g];
 
+        // the curvilinear grid: start4V pairs U (UH) with the V (VH) that follows in the same step (nhflow_curv::pair_bc);
+        // the probe arrays are not a pair (another step number), the pairs are nhk_pair (pair_list)
         if(g<=NG_WH)
-        run = [=](double *f){pgc->start4V(p,f,v);};
+        run = [=](double *f){static int pc = 0; const int c = p->count; if(p->geo_curv==1) p->count = -1000000000 - (++pc%100000000); pgc->start4V(p,f,v); p->count = c;};
         else
         if(g<=NG_FXW)
         run = [=](double *f){pgc->start1V(p,f,v);};
@@ -1756,9 +1866,11 @@ void nhflow_device::pull(lexer *p, fdm_nhf *d, bool all)
     {
     ghost(NG_U,NA_U,true);
     ghost(NG_V,NA_V,true);
+    pair(NA_U,NA_V);
     ghost(NG_W,NA_W,true);
     ghost(NG_UH,NA_UH0,true);
     ghost(NG_VH,NA_VH0,true);
+    pair(NA_UH0,NA_VH0);
     ghost(NG_WH,NA_WH0,true);
     ghost(NG_OMF,NA_OMF,true);
 
@@ -1914,6 +2026,75 @@ void nhflow_device::wetdry(int Eo, int UHi, int VHi, int WHi)
     ghostb(NB_DEEP);
 }
 
+// the curvilinear grid (G 50): the ghost cells of the side walls as nhflow_curv::pair_bc forms them (the j-walls, not the
+// open y edges; no B 60, no G 52 1 on the device): the ghost cell, its source in the column, the face, its direction
+bool nhflow_device::pair_list(lexer *p, std::string &err)
+{
+    pairs.clear();
+
+    if(p->geo_curv!=1)
+    return true;
+
+    auto C = [&](int a, int b, int c) { return (a-p->imin)*p->jmax*p->kmax + (b-p->jmin)*p->kmax + c-p->kmin; };
+    auto S = [&](int a, int b) { return (a-p->imin)*p->jmax + (b-p->jmin); };
+
+    for(int ii=0; ii<p->knox; ++ii)
+    for(int jj=0; jj<p->knoy; ++jj)
+    for(int kk=0; kk<p->knoz; ++kk)
+    if(p->flag4[C(ii,jj,kk)]>0)
+    {
+        if(p->flag4[C(ii,jj-1,kk)]<0 && (p->open_ym==0 || p->origin_j+jj>0))
+        for(int q=0; q<3; ++q)
+        {
+        pairs.push_back(C(ii,jj-1-q,kk));
+        pairs.push_back(C(ii,jj+q,kk));
+        pairs.push_back(S(ii,jj-1));
+        pairs.push_back(2);
+        }
+
+        if(p->flag4[C(ii,jj+1,kk)]<0 && (p->open_yp==0 || p->origin_j+jj<p->gknoy-1))
+        for(int q=0; q<3; ++q)
+        {
+        pairs.push_back(C(ii,jj+1+q,kk));
+        pairs.push_back(C(ii,jj-q,kk));
+        pairs.push_back(S(ii,jj));
+        pairs.push_back(2);
+        }
+    }
+
+    // one pass: no source is a ghost cell of another wall (in order on the CPU)
+    std::vector<char> tgt(size_t(p->imax)*p->jmax*p->kmax,0);
+    for(size_t e=0; e<pairs.size()/4; ++e)
+    tgt[pairs[4*e]] = 1;
+
+    long bad = 0;
+    for(size_t e=0; e<pairs.size()/4; ++e)
+    if(tgt[pairs[4*e+1]])
+    ++bad;
+
+    if(bad>0)
+    {
+    err = "the side walls of the curvilinear grid mirror ghost cells of other walls ("+std::to_string(bad)+" cells: a channel narrower than 3 cells)";
+    return false;
+    }
+
+    return true;
+}
+
+// nhk_pair on the pair of arrays u, v (after their ghost cells)
+void nhflow_device::pair(int u, int v)
+{
+    if(pairs.empty())
+    return;
+
+    nhf_host_par H = *H0;
+    H.n = int(pairs.size()/4);
+    H.a[0] = int(offI[NI_PAIR]);
+    H.a[1] = int(offF[u]);
+    H.a[2] = int(offF[v]);
+    run(NHK_pair,H);
+}
+
 // the pressure of the walls in the ghost faces of a flux array f (gwx, gwy): e eta, dd the depth of the faces
 void nhflow_device::wallp(int f, int e, int dd, int first, int n)
 {
@@ -1926,6 +2107,9 @@ void nhflow_device::wallp(int f, int e, int dd, int first, int n)
     H.a[1] = int(offF[e]);
     H.a[2] = int(offF[dd]);
     H.a[3] = int(offI[NI_GW] + first);
+    // the curvilinear grid: the other horizontal momentum flux of the face
+    H.a[4] = int(offF[f==NA_FXU ? NA_FXV : NA_FYU]);
+    H.a[5] = f==NA_FXU ? 0 : 1;
     run(NHK_wallp,H);
 }
 
@@ -1999,7 +2183,7 @@ void nhflow_device::stage(lexer *p, int s)
     a[6]=offF[NA_ETS]; a[7]=offF[NA_ETN]; a[8]=offF[NA_DFXD]; a[9]=offF[NA_CX];
     a[10]=offF[NA_FXE]; a[11]=offF[NA_FXU]; a[12]=offF[NA_FXV]; a[13]=offF[NA_FXW];
     a[14]= keep_speeds ? int(offF[NA_SXL]) : -1; a[18]=offF[NA_SXR];
-    a[15]=offB[NB_F1]; a[16]=offB[NB_WET]; a[17]=offB[NB_DF];
+    a[15]=offB[NB_F1]; a[16]=offB[NB_WET]; a[17]=offB[NB_DF]; a[19]=offF[NA_V];
     run(NHK_xface,K);
     }
 
@@ -2012,7 +2196,7 @@ void nhflow_device::stage(lexer *p, int s)
     a[6]=offF[NA_ETE]; a[7]=offF[NA_ETW]; a[8]=offF[NA_DFYD]; a[9]=offF[NA_CY];
     a[10]=offF[NA_FYE]; a[11]=offF[NA_FYU]; a[12]=offF[NA_FYV]; a[13]=offF[NA_FYW];
     a[14]= keep_speeds ? int(offF[NA_SYL]) : -1; a[18]=offF[NA_SYR];
-    a[15]=offB[NB_F2]; a[16]=offB[NB_WET]; a[17]=offB[NB_DF];
+    a[15]=offB[NB_F2]; a[16]=offB[NB_WET]; a[17]=offB[NB_DF]; a[19]=offF[NA_U];
     run(NHK_yface,K);
     }
 
@@ -2139,6 +2323,7 @@ void nhflow_device::stage(lexer *p, int s)
 
     ghost(NG_U,NA_U);
     ghost(NG_V,NA_V);
+    pair(NA_U,NA_V);
     ghost(NG_W,NA_W);
 
     // the projection (phase_P: velcalc, the projection, velcalc)
@@ -2155,6 +2340,7 @@ void nhflow_device::stage(lexer *p, int s)
 
     ghost(NG_U,NA_U);
     ghost(NG_V,NA_V);
+    pair(NA_U,NA_V);
     ghost(NG_W,NA_W);
     }
 
@@ -2178,6 +2364,7 @@ void nhflow_device::stage(lexer *p, int s)
 
     ghost(NG_UH,UHo);
     ghost(NG_VH,VHo);
+    pair(UHo,VHo);
     ghost(NG_WH,WHo);
 }
 
@@ -2880,6 +3067,7 @@ void nhflow_device::edges(lexer *p)
     a[15] = rk==3 ? int(offF[NA_UH2]) : -1; a[16] = rk==3 ? int(offF[NA_VH2]) : -1; a[17] = rk==3 ? int(offF[NA_WH2]) : -1;
     a[18]=offF[NA_WL]; a[19]=offF[NA_E0]; a[20]=offF[NA_DEP]; a[21]=offB[NB_WET]; a[22]=offF[NA_DZN];
     a[23]=offF[NA_DXN]; a[24]=offF[NA_DYN]; a[25]=int(ne); a[26] = p->B98==0 ? 1 : 0;
+    a[27] = int(offF[NA_ECG]);
     run(NHK_edge,H);
 }
 

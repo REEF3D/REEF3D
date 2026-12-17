@@ -79,6 +79,10 @@ struct nhflow_device_waves
     int em[5]={0,0,0,0,0}, eq[5]={0,0,0,0,0}, eb[5]={-1,-1,-1,-1,-1}, ep[5]={0,0,0,0,0};
     std::vector<int> ei, ej, es;
 
+    //  the curvilinear grid (G 50): per edge cell the inward unit normal of its boundary face and its length
+    //  (iowave::curv_edge_normal, curv_edge_len)
+    std::vector<double> ecx, ecy, elen;
+
     //  every step: per edge cell the level and velocities of the background at the boundary face (ebg: 3 n + 0, 1, 2),
     //  per cell and layer the profile factor of the inflow (ebf: n knoz + k, 1 without B 513), per side r(t) Q (eqr)
     std::vector<double> ebg, ebf;
