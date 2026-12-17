@@ -73,6 +73,16 @@ public:
     // next output or at finish().
     void vtu_piece(lexer*, ghostcell*, const std::vector<char> &buffer, size_t data_start, int num);
 
+    // one output of a σ-volume the solver makes itself, not a VTU piece (the FNPF
+    // two-layer model, A 450, with its own vertical grid): levels holds the nominal σ
+    // of its nz levels (0 at the bed, 1 at the surface), z the height of every point
+    // and fields the arrays, nz*ny*nx points each (x fastest, then y, then the level,
+    // the components of a point together). The level heights go in as z_offset.
+    // Taken over (moved), written in the background as vtu_piece.
+    void sigma_piece(lexer*, ghostcell*, const std::vector<double> &levels, std::vector<float> &z,
+                     std::vector<std::pair<lagoon_store::variable, std::vector<float> > > &fields,
+                     int num, const std::string &source);
+
     // the end of the run: wait for the last output and count it
     void finish(lexer*, ghostcell*);
 
@@ -105,7 +115,9 @@ private:
     int rank;
     std::vector<double> sigma;
 
-    bool start(lexer*, ghostcell*, const std::vector<lagoon_store::variable> &fields);
+    // levels: the σ-levels of a volume of its own (sigma_piece), else those of p->ZN
+    bool start(lexer*, ghostcell*, const std::vector<lagoon_store::variable> &fields,
+               const std::vector<double> *levels=nullptr, const std::string &source="");
 
     // the output being written in the background
     struct job
