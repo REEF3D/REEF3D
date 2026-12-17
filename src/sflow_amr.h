@@ -243,7 +243,10 @@ public:
     // fields and in- and outflow (open: open faces or zones of B 522); the cells around the blocks and the ring of the
     // native grid as 6 numbers per cell: grid (-1 the native grid, else the block's id), i, j, then the grid, i, j of
     // the cell it stands for, or -9, the level of the outside cell (eval_fill), 0
-    struct dev_block { int id; lexer *pp; fdm2D *b; ioflow *pflow; bool open; };
+    // a block for the device: open (G 54, B 522); for the edge zones of the i faces (B 522 methods 3-6) the cells of
+    // its grid beyond them left out (tlo, thi: EXT) and its semi-implicit step (the boundary faces of the step,
+    // sflow_momentum_SI::device_edges); why: what of the open faces the device has not
+    struct dev_block { int id; lexer *pp; fdm2D *b; ioflow *pflow; bool open; sflow_momentum_SI *psim; int tlo, thi; std::string why; };
     void device_blocks(vector<dev_block>&);
     void device_fillmap(vector<double>&);
     // the lexers of the blocks follow the native one before a step (dt, time, count: step_begin)

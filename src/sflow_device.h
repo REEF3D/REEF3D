@@ -232,7 +232,10 @@ public:
 
     //  the backend of A 270; err if it is not available
     //  ngen: the cells of the generation zone of the relaxation wave generation (B 98 2, set_gen), 0 without it
-    sflow_device(lexer*,fdm2D*,std::string &err,int ngen=0);
+    //  tlo, thi: cells of the lexer's grid left out at its -i and +i ends (a block of a multi-block grid with an open
+    //  face, B 522: its open face is the edge of the device's grid, the extra cells beyond it the ghost cells of the
+    //  edge); the device's cell i is the lexer's cell i + tlo
+    sflow_device(lexer*,fdm2D*,std::string &err,int ngen=0,int tlo=0,int thi=0);
     ~sflow_device();
 
     bool ok() const {return be!=nullptr;}
@@ -279,6 +282,13 @@ public:
     //  ... 1 an open edge of B 520, 2 the inflow side of B 60, 3 its outflow side, 0 closed
     int edge_kind(int side) const;
     int edge_cells(int side) const {return side<=2 ? ny : nx;}
+    //  the cell n along an edge in the indices of the lexer
+    void edge_lij(int side,int n,int &i,int &j) const {i=(side==1 ? 0 : side==2 ? nx-1 : n) + io; j=side==3 ? 0 : side==4 ? ny-1 : n;}
+    //  the lexer's index of the device's cell q, the device's cell of the lexer's cell i (the grid left out: tlo, thi)
+    long hq(long q) const {return q+qo;}
+    int grid_nx() const {return nx;}
+    long cells() const {return N;}
+    int dev_i(int li) const {return li-io;}
     void edge_get(int side,int n,double &eta,double &wl,double &u,double &v,int &wet) const;
     void edge_set(int side,int n,bool own,double eg,double ug,double vg);
 
@@ -429,6 +439,8 @@ private:
     int srk=1;               // stages of the predictor: 1 (A 210 11), 2, 3 (SSP-RK, A 210 12/13)
     sfl_host_par P;
     int nx=0, ny=0, ni=0, nj=0, nb=0;
+    int io=0;                // the cells of the lexer's grid left out at -i (tlo)
+    long qo=0;               // io*nj: the lexer's index of the device's cell q is q + qo
     double tsg=0.0;          // timestep(): the largest signal speed per cell size
     long N=0;
     int bits=32;

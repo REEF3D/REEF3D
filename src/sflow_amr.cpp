@@ -1723,6 +1723,19 @@ void sflow_amr::device_blocks(vector<dev_block> &v)
         d.b = c->b;
         d.pflow = pflow_of(c);
         d.open = (c->pio!=nullptr);
+        d.psim = c->psim;
+        const int bk = c->blk;
+        const bool blk1 = bk>0 && bk<int(bzone[0].size());
+        d.tlo = (blk1 && bzone[0][bk]>=0) ? EXT : 0;
+        d.thi = (blk1 && bzone[1][bk]>=0) ? EXT : 0;
+        if(blk1 && (bopen[0][bk]>=0 || bopen[1][bk]>=0))
+        d.why = "the open faces of G 54";
+        else
+        if(blk1 && (bzr[0][bk]>=0 || bzr[1][bk]>=0 || bzr[2][bk]>=0 || bzr[3][bk]>=0))
+        d.why = "relaxation and beach zones on the faces of the blocks (B 522 with B 520 methods 1, 2)";
+        else
+        if(blk1 && (bzone[2][bk]>=0 || bzone[3][bk]>=0))
+        d.why = "edge zones on the j faces of the blocks (B 522)";
         v.push_back(d);
     }
 }

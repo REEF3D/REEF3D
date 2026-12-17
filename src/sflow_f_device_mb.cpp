@@ -29,8 +29,10 @@ Architect: Hans Bihs
 #include"fdm2D.h"
 #include"ghostcell.h"
 #include"ioflow.h"
+#include"sflow_momentum_SI.h"
 #include<iostream>
 #include<map>
+#include<cmath>
 
 // SFLOW on a device (A 270) on a multi-block grid (G 50 1, DIVEMesh R 20 1): the native grid (block 0, with the ring of
 // cells around its faces with an interface) on pdev, every block 1.. on a device of its own (its lexer and fields of
@@ -92,11 +94,14 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     device_mb &M = *pdmb;
     pamr->device_blocks(M.blk);
 
+    // the open faces of the blocks: the edge zones of the i faces (B 522, B 520 methods 3-6) with the semi-implicit step
     for(auto &d : M.blk)
-    if(d.open)
+    if(d.open && (!d.why.empty() || !pdev->semi_implicit()))
     {
         if(p->mpirank==0)
-        cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): a multi-block grid (G 50 1) with open faces or zones of the blocks (G 54, B 522) is not in yet !!!"<<endl;
+        cout<<"!!! SFLOW on a device (A 270 "<<p->A270<<"): a multi-block grid (G 50 1) with "
+            <<(d.why.empty() ? std::string("open faces of the blocks (B 522) and the explicit step (the semi-implicit step A 210 11/12/13 has them)") : d.why)
+            <<" is not in yet !!!"<<endl;
         pgc->final(true);
     }
 
@@ -112,7 +117,7 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
             kof[M.blk[k].id] = int(k);
 
             std::string err;
-            sflow_device *d = new sflow_device(pp,pb,err,0);
+            sflow_device *d = new sflow_device(pp,pb,err,0,M.blk[k].tlo,M.blk[k].thi);
 
             if(!d->ok() || !err.empty())
             {
@@ -144,7 +149,7 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
             d->push(pp,pb);
             M.dev.push_back(d);
-            M.cells += long(pp->knox)*pp->knoy;
+            M.cells += long(d->grid_nx())*pp->knoy;
         }
     }
 
@@ -156,11 +161,28 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
     auto lex = [&](int g) { return g<0 ? p : M.blk[kof[g]].pp; };
     auto key = [&](int g) { return g<0 ? -1 : kof[g]; };
+    auto dvg = [&](int g) { return g<0 ? pdev : M.dev[kof[g]]; };
+    // the device's cell of the lexer's cell (i, j) of grid g; -1 in the part of the lexer's grid the device left out
+    auto dqd = [&](int g, int i, int j) -> long
+    {
+        sflow_device *d = dvg(g);
+        const int di = d->dev_i(i);
+        if(di<-3 || di>d->grid_nx()+2)
+        return -1;
+        return dq_of(lex(g),i,j) - d->hq(0);
+    };
+    long lost = 0, ndep = 0;
+    double dmax = 0.0;
 
     for(size_t n=0; n+5<m.size(); n+=6)
     {
         const int g = int(m[n]), di = int(m[n+1]), dj = int(m[n+2]);
-        const long dq = dq_of(lex(g),di,dj);
+        const long dq = dqd(g,di,dj);
+        if(dq<0)
+        {
+            ++lost;
+            continue;
+        }
 
         if(m[n+3]<-8.5)
         {
@@ -187,8 +209,24 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
             M.cp.back().s = kk.second;
         }
         device_mb::grp &c = M.cp[gi[kk]];
+        const long sq = dqd(gs,si,sj);
+        if(sq<0)
+        {
+            ++lost;
+            continue;
+        }
+        // the still water depth of the cell around the grid and of the cell it copies (the beds of their nodes)
+        {
+            fdm2D *bt = g<0 ? b : M.blk[kof[g]].b, *bs = gs<0 ? b : M.blk[kof[gs]].b;
+            const double dd = fabs(bt->depth.V[dq_of(lex(g),di,dj)] - bs->depth.V[dq_of(lex(gs),si,sj)]);
+            if(dd>1.0e-6)
+            {
+                ++ndep;
+                dmax = std::max(dmax,dd);
+            }
+        }
         c.dq.push_back(dq);
-        c.sq.push_back(dq_of(lex(gs),si,sj));
+        c.sq.push_back(sq);
     }
 
     // the ring of the native grid and the cells next to it
@@ -219,11 +257,14 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     {
         auto rows_of = [&](int k, lexer *q, sflow_device *d, std::vector<long> &rl)
         {
-            std::vector<char> r(size_t(q->imax*q->jmax),0);
-            for(int ii=0; ii<q->knox; ++ii)
+            std::vector<char> r(size_t(d->cells()),0);
+            for(int ii=0; ii<d->grid_nx(); ++ii)
             for(int jj=0; jj<q->knoy; ++jj)
-            if(q->flagslice4[dq_of(q,ii,jj)]>0)
-            r[dq_of(q,ii,jj)] = 1;
+            {
+            const long qd = long(ii+3)*(q->knoy+6) + (jj+3);
+            if(q->flagslice4[d->hq(qd)]>0)
+            r[qd] = 1;
+            }
             for(auto &c : M.cp)
             if(c.d==k)
             for(long qq : c.dq)
@@ -250,8 +291,22 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         for(auto &c : M.cp) nc += long(c.dq.size());
         long no=0;
         for(auto &o : M.outside) no += long(o.dq.size());
+        int ne = 0;
+        for(auto &d : M.blk)
+        ne += (d.tlo>0) + (d.thi>0);
         cout<<"SFLOW device: multi-block grid, "<<M.blk.size()<<" blocks 1.. on devices of their own ("<<M.cells<<" cells), "
-            <<nc<<" cells copied before every stage, "<<no<<" outside"<<endl;
+            <<nc<<" cells copied before every stage, "<<no<<" outside";
+        if(ne>0)
+        cout<<", "<<ne<<" open faces (B 522)";
+        cout<<endl;
+        if(lost>0)
+        cout<<"!!! SFLOW device: "<<lost<<" cells of the fills beyond the open faces of the blocks left out !!!"<<endl;
+        // the CPU carries the water column of such a cell from the cell it copies and the still water depth of its own
+        // grid; the device the level and its own depth: they differ there (the beds of the interface nodes in the
+        // blocks of the grid file should be the same)
+        if(ndep>0)
+        cout<<"!!! SFLOW device: "<<ndep<<" cells around the blocks have another still water depth than the cells they copy (up to "
+            <<dmax<<" m): the nodes of the interfaces have different beds in the blocks of the grid; the device and the CPU differ there !!!"<<endl;
     }
 }
 
@@ -415,7 +470,7 @@ bool sflow_f::device_mb_fill_arrays(const std::vector<int> &a, const std::vector
 // around the grids take the values of the cells they stand for (the state of t^n, the stage velocities and momenta of the
 // predictor, the predictor), one eta system over all grids (device_mb_si_solve), the faces and the cells of t^n+1; the
 // blocks end their step (the sweep), the cells around the grids are filled with it, the native grid ends its step
-void sflow_f::device_mb_si_step(lexer *p)
+void sflow_f::device_mb_si_step(lexer *p, ghostcell *pgc)
 {
     device_mb &M = *pdmb;
     pamr->device_follow(p);
@@ -425,6 +480,15 @@ void sflow_f::device_mb_si_step(lexer *p)
     static const std::vector<int> none;
 
     device_mb_fill_arrays(st,wb);
+
+    // the open faces of the blocks (B 522): the boundary faces of the step from the cells along them, as the native
+    // grid's (sflow_momentum_SI::device_edges; sflow_amr::si_step: bc_setup of every grid in si_begin)
+    {
+        reefamr_comms_off guard(pgc);
+        for(size_t k=0; k<M.dev.size(); ++k)
+        if(M.blk[k].open && M.blk[k].psim!=nullptr)
+        M.blk[k].psim->device_edges(M.blk[k].pp,M.blk[k].b,pgc,M.dev[k]);
+    }
 
     pdev->si_begin(p);
     for(size_t k=0; k<M.dev.size(); ++k)

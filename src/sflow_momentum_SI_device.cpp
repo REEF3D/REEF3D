@@ -47,8 +47,8 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
 
         for(int m=0; m<pdev->edge_cells(side); ++m)
         {
-        i = side==1 ? 0 : side==2 ? p->knox-1 : m;
-        j = side==3 ? 0 : side==4 ? p->knoy-1 : m;
+        // the cell of the lexer (a block with an open face: the device's grid begins at the face, sflow_device tlo)
+        pdev->edge_lij(side,m,i,j);
 
         double eta,wl,u,v,uh,vh,q;
         int wet;
@@ -155,7 +155,7 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
     auto entry = [&](const bc_face &f) -> double*
     {
         const int side = f.cs==1 ? 1 : (f.cs==4 ? 2 : (f.cs==3 ? 3 : 4));
-        const int m = (f.cs==1 || f.cs==4) ? f.j : f.i;
+        const int m = (f.cs==1 || f.cs==4) ? f.j : pdev->dev_i(f.i);
         return &E[side][size_t(14*m)];
     };
 
@@ -203,8 +203,8 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
     pdev->si_edge_set(side,m,&E[side][size_t(14*m)]);
 
     // the velocities of the ghost cells (the reconstruction of the SSP-RK predictors reads them)
-    const int ci = side==1 ? 0 : side==2 ? p->knox-1 : m;
-    const int cj = side==3 ? 0 : side==4 ? p->knoy-1 : m;
+    int ci, cj;
+    pdev->edge_lij(side,m,ci,cj);
     const int di = side==1 ? -1 : side==2 ? 1 : 0;
     const int dj = side==3 ? -1 : side==4 ? 1 : 0;
 

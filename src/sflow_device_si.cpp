@@ -93,14 +93,14 @@ void sflow_device::curv_cg(lexer *p)
     return;
 
     const int jm=p->jmax;
-    auto xc=[&](long q){return p->XC2D[q];};
-    auto yc=[&](long q){return p->YC2D[q];};
+    auto xc=[&](long q){return p->XC2D[q+qo];};
+    auto yc=[&](long q){return p->YC2D[q+qo];};
 
     for(int i=-2;i<nx+2;++i)
     for(int j=-2;j<ny+2;++j)
     {
         const long q=(long)(i+3)*nj + j+3;
-        const double d1=sflow_curv::dnorm(p,1,i,j), d2=sflow_curv::dnorm(p,2,i,j);
+        const double d1=sflow_curv::dnorm(p,1,i+io,j), d2=sflow_curv::dnorm(p,2,i+io,j);
         const double xe=xc(q+jm) - xc(q-jm), ye=yc(q+jm) - yc(q-jm);
         const double xn=xc(q+1) - xc(q-1), yn=yc(q+1) - yc(q-1);
 
@@ -125,7 +125,7 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
 
     //  fourth-order operators: uniform spacing of the direction (sflow_momentum_SI::ho_begin)
     double ux=0.0, uy=0.0;
-    for(int q=0;q<nx;++q) ux=std::max(ux,fabs(p->DXN[q+mg] - p->DXN[mg])/p->DXN[mg]);
+    for(int q=0;q<nx;++q) ux=std::max(ux,fabs(p->DXN[q+io+mg] - p->DXN[io+mg])/p->DXN[io+mg]);
     for(int q=0;q<ny;++q) uy=std::max(uy,fabs(p->DYN[q+mg] - p->DYN[mg])/p->DYN[mg]);
     //  not with the ship pressure (X 10 3), as the CPU
     P.hox=(ux<1.0e-8 && p->X10!=3 && p->geo_curv!=1) ? 1 : 0;
@@ -144,7 +144,7 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
 
     for(long q=0;q<N;++q) set(SIA_SPS,q,0.0);
 
-    for(int n=0;n<ni;++n) set(SIA_DPX,n,p->DXP[n-3+mg]);
+    for(int n=0;n<ni;++n) set(SIA_DPX,n,p->DXP[n-3+io+mg]);
     for(int n=0;n<nj;++n) set(SIA_DPY,n,p->DYP[n-3+mg]);
 
     //  every edge a wall until the host sets it
@@ -190,16 +190,16 @@ void sflow_device::si_push(lexer *p,fdm2D *b)
     for(long q=0;q<N;++q)
     {
         const double dd=get(SFA_DEP,q);
-        double eta=b->eta.V[q];
+        double eta=b->eta.V[q+qo];
 
-        if(eta + b->depth.V[q] <= p->A244 + 1.0e-6)
+        if(eta + b->depth.V[q+qo] <= p->A244 + 1.0e-6)
         eta=-dd;
 
         set(SFA_ETA0,q,eta);
         set(SFA_EL0,q,two ? eta - get(SFA_ETA0,q) : 0.0);
         set(SFA_ETA1,q,get(SFA_ETA0,q));
         set(SFA_EL1,q,get(SFA_EL0,q));
-        set(SIA_KS,q,std::max(b->ks.V[q],0.0));
+        set(SIA_KS,q,std::max(b->ks.V[q+qo],0.0));
     }
 
     if(nh)
@@ -601,7 +601,7 @@ int sflow_device::dsweeps(lexer *p,double alpha)
     const int mg=increment::marge;
     double sx=0.0, sy=0.0;
 
-    for(int i=0;i<nx;++i) sx=std::max(sx,(1.0/p->DXP[i+mg] + 1.0/p->DXP[i-1+mg])/p->DXN[i+mg]);
+    for(int i=0;i<nx;++i) sx=std::max(sx,(1.0/p->DXP[i+io+mg] + 1.0/p->DXP[i-1+io+mg])/p->DXN[i+io+mg]);
     for(int j=0;j<ny;++j) sy=std::max(sy,(1.0/p->DYP[j+mg] + 1.0/p->DYP[j-1+mg])/p->DYN[j+mg]);
 
     const double s=p->W2*(2.0*std::max(sx,sy) + std::min(sx,sy));

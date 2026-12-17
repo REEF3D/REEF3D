@@ -360,7 +360,7 @@ void sflow_device::solid_list(lexer *p)
 
     for(int n=0;n<p->gcbsl4_count;++n)
     {
-        const int i=p->gcbsl4[n][0], j=p->gcbsl4[n][1], cs=p->gcbsl4[n][3];
+        const int li=p->gcbsl4[n][0], i=li-io, j=p->gcbsl4[n][1], cs=p->gcbsl4[n][3];
         const int di=(cs==1) ? -1 : (cs==4 ? 1 : 0), dj=(cs==3) ? -1 : (cs==2 ? 1 : 0);
 
         if(i+di<0 || i+di>=nx || j+dj<0 || j+dj>=ny)
@@ -376,10 +376,10 @@ void sflow_device::solid_list(lexer *p)
         double nxw=(di!=0) ? 1.0 : 0.0, nyw=(di!=0) ? 0.0 : 1.0, len;
         if(p->geo_curv==1)
         {
-            if(cs==1) sflow_curv::normal(p,1,i-1,j,nxw,nyw,len);
-            if(cs==4) sflow_curv::normal(p,1,i,j,nxw,nyw,len);
-            if(cs==2) sflow_curv::normal(p,2,i,j,nxw,nyw,len);
-            if(cs==3) sflow_curv::normal(p,2,i,j-1,nxw,nyw,len);
+            if(cs==1) sflow_curv::normal(p,1,li-1,j,nxw,nyw,len);
+            if(cs==4) sflow_curv::normal(p,1,li,j,nxw,nyw,len);
+            if(cs==2) sflow_curv::normal(p,2,li,j,nxw,nyw,len);
+            if(cs==3) sflow_curv::normal(p,2,li,j-1,nxw,nyw,len);
         }
         gn.push_back(nxw);
         gn.push_back(nyw);
@@ -393,7 +393,7 @@ void sflow_device::solid_list(lexer *p)
     if(p->Y40==1 || p->Y40==3)
     for(int n=0;n<p->dgcsl4_count;++n)
     {
-        const int i=p->dgcsl4[n][0], j=p->dgcsl4[n][1], c=p->dgcsl4[n][2];
+        const int i=p->dgcsl4[n][0]-io, j=p->dgcsl4[n][1], c=p->dgcsl4[n][2];
         const int di=(c==1 || c==4) ? -1 : 1, dj=(c==1 || c==2) ? -1 : 1;
 
         if(c<1 || c>4 || i+di<0 || i+di>=nx || j+dj<0 || j+dj>=ny)
@@ -491,8 +491,8 @@ void sflow_device::set_walls(lexer *p,const std::vector<double> &dx,const std::v
 {
     for(long q=0;q<N;++q)
     {
-        set(SFA_DWX,q,dx[q]);
-        set(SFA_DWY,q,dy[q]);
+        set(SFA_DWX,q,dx[q+qo]);
+        set(SFA_DWY,q,dy[q+qo]);
     }
 }
 
@@ -559,7 +559,7 @@ void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vect
 }
 
 //  ------------------------------------------------------------- set-up
-sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
+sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int thi)
 {
     if(p->A270==1)
     {
@@ -581,10 +581,12 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
 
     bits=be->bits();
     ngen=std::max(ng,0);
-    nx=p->knox;
+    io=std::max(tlo,0);
+    nx=p->knox - io - std::max(thi,0);
     ny=p->knoy;
     ni=nx+6;
     nj=ny+6;
+    qo=(long)io*nj;
     N=(long)ni*nj;
     rk=(p->A210==2) ? 2 : 3;
 
@@ -646,7 +648,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
     if(p->F50==2 || p->F50==3)
     for(int n=0;n<p->gcslout_count;++n)
     {
-        const int i=p->gcslout[n][0], j=p->gcslout[n][1], cs=p->gcslout[n][3];
+        const int i=p->gcslout[n][0]-io, j=p->gcslout[n][1], cs=p->gcslout[n][3];
 
         if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
         continue;
@@ -878,13 +880,13 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
     if(P.curv!=0)
     for(long q=0;q<N;++q)
     {
-        set(SFA_MET,7*q,p->SX1[q]);
-        set(SFA_MET,7*q+1,p->SY1[q]);
-        set(SFA_MET,7*q+2,p->LEN1[q]);
-        set(SFA_MET,7*q+3,p->SX2[q]);
-        set(SFA_MET,7*q+4,p->SY2[q]);
-        set(SFA_MET,7*q+5,p->LEN2[q]);
-        set(SFA_MET,7*q+6,p->AREA2D[q]);
+        set(SFA_MET,7*q,p->SX1[q+qo]);
+        set(SFA_MET,7*q+1,p->SY1[q+qo]);
+        set(SFA_MET,7*q+2,p->LEN1[q+qo]);
+        set(SFA_MET,7*q+3,p->SX2[q+qo]);
+        set(SFA_MET,7*q+4,p->SY2[q+qo]);
+        set(SFA_MET,7*q+5,p->LEN2[q+qo]);
+        set(SFA_MET,7*q+6,p->AREA2D[q+qo]);
     }
 
     //  WENO coefficients of the faces (weno_nug_func; the order of sflow_weno5: left state, right state, each 9
@@ -896,7 +898,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
 
         for(int n=0;n<ni;++n)
         {
-            const int ip=std::min(std::max(n-3,0),nx-1) + mg;
+            const int ip=std::min(std::max(n-3,0),nx-1) + io + mg;
             for(int s=0;s<2;++s)
             {
                 for(int r=0;r<3;++r) for(int c=0;c<3;++c) set(SFA_CX,(long)(18*s+3*r+c)*ni+n,T.isfx[ip][1][3*s+r][c]);
@@ -931,7 +933,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
         for(long q=0;q<N;++q)
         {
             const int i=int(q/nj)-3, j=int(q%nj)-3;
-            fl[q]=(i>=0 && i<nx && j>=0 && j<ny && p->flagslice4[q]>0) ? 1 : 0;
+            fl[q]=(i>=0 && i<nx && j>=0 && j<ny && p->flagslice4[q+qo]>0) ? 1 : 0;
 
             if(i>=0 && i<nx && j>=0 && j<ny && fl[q]==0)
             for(int a=SFA_WET0;a<=SFA_TMP;++a)
@@ -960,7 +962,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng)
     if(xdf)
     {
         const int mg=increment::marge;
-        for(int n=0;n<ni;++n) set(SIA_DPX,n,p->DXP[std::min(std::max(n-3,-3),nx+2)+mg]);
+        for(int n=0;n<ni;++n) set(SIA_DPX,n,p->DXP[std::min(std::max(n-3,-3),nx+2)+io+mg]);
         for(int n=0;n<nj;++n) set(SIA_DPY,n,p->DYP[std::min(std::max(n-3,-3),ny+2)+mg]);
         P.nu=p->W2;
         for(long q=0;q<N;++q)
@@ -1070,28 +1072,29 @@ void sflow_device::push(lexer *p,fdm2D *b)
     //  the slices and the device arrays share the layout (unsupported() checks it): the halo comes along
     for(long q=0;q<N;++q)
     {
-        const double d=b->depth.V[q];
+        const long h=q+qo;
+        const double d=b->depth.V[h];
         set(SFA_DEP,q,d);
         const double dd=get(SFA_DEP,q);
-        double eta=b->eta.V[q];
+        double eta=b->eta.V[h];
 
         //  a dry cell holds the film above its bed: exact with the depth as the device holds it
-        if(p->wet[q]==0)
+        if(p->wet[h]==0)
         eta=P.wdc - dd;
 
         set(SFA_ETA0,q,eta);
         set(SFA_EL0,q,two ? eta - get(SFA_ETA0,q) : 0.0);
 
-        set(SFA_UH0,q,b->UH.V[q]);
-        set(SFA_VH0,q,b->VH.V[q]);
-        set(SFA_U,q,b->U.V[q]);
-        set(SFA_V,q,b->V.V[q]);
+        set(SFA_UH0,q,b->UH.V[h]);
+        set(SFA_VH0,q,b->VH.V[h]);
+        set(SFA_U,q,b->U.V[h]);
+        set(SFA_V,q,b->V.V[h]);
 
         //  g n^2, n = ks^(1/6)/20 (sflow_rough_manning)
-        const double mn=pow(std::max(b->ks.V[q],0.0),1.0/6.0)/20.0;
+        const double mn=pow(std::max(b->ks.V[h],0.0),1.0/6.0)/20.0;
         set(SFA_KS2,q,g*mn*mn);
 
-        set(SFA_FC,q,P.cor!=0 ? b->met->Fc.V[q] : 0.0);
+        set(SFA_FC,q,P.cor!=0 ? b->met->Fc.V[h] : 0.0);
     }
 
     //  open edges: the ghost cells as the host holds them, the level of the cell at the edge
@@ -1099,14 +1102,14 @@ void sflow_device::push(lexer *p,fdm2D *b)
     for(int n=0;n<edge_cells(side);++n)
     {
         const long qg=edge_q(side,n) + (side==1 ? -nj : side==2 ? nj : side==3 ? -1 : 1);
-        edge_set(side,n,false,0.0,b->U.V[qg],b->V.V[qg]);
+        edge_set(side,n,false,0.0,b->U.V[qg+qo],b->V.V[qg+qo]);
     }
 
     for(int i=0;i<nx;++i)
     for(int j=0;j<ny;++j)
     {
         const long q=(long)(i+3)*nj + j+3;
-        wet[q]=(unsigned char)(p->wet[q]==1 ? 1 : 0);
+        wet[q]=(unsigned char)(p->wet[q+qo]==1 ? 1 : 0);
     }
 
     wc=0;
@@ -1124,7 +1127,7 @@ void sflow_device::push(lexer *p,fdm2D *b)
     //  ghost cells with it)
     if(P.xps!=0)
     for(long q=0;q<N;++q)
-    set(SIA_SPS,q,-b->pbh.V[q]);
+    set(SIA_SPS,q,-b->pbh.V[q+qo]);
 
     if(xnh)
     {
@@ -1656,9 +1659,9 @@ template<class R> void sflow_device::pull_out(fdm2D *b,int i0,int i1,int j0,int 
         continue;
 
         const double wl=std::max((double(O[2*k]) + double(D[q])) + double(O[2*k+1]),0.0);
-        b->eta.V[q]=double(O[2*k]) + double(O[2*k+1]);
-        b->WL.V[q]=wl;
-        b->hp.V[q]=wl;
+        b->eta.V[q+qo]=double(O[2*k]) + double(O[2*k+1]);
+        b->WL.V[q+qo]=wl;
+        b->hp.V[q+qo]=wl;
     }
 }
 
@@ -1670,9 +1673,11 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
     const R *dUH=(const R*)(base+off[SFA_UH0]), *dVH=(const R*)(base+off[SFA_VH0]);
     const R *dU=(const R*)(base+off[SFA_U]), *dV=(const R*)(base+off[SFA_V]);
     const R *dWH=(nh || xnh) ? (const R*)(base+off[NHA_WH]) : nullptr, *dP=(nh || xnh) ? (const R*)(base+off[NHA_P]) : nullptr;
-    const double *depth=b->depth.V;
-    double *beta=b->eta.V, *bWL=b->WL.V, *bhp=b->hp.V, *bUH=b->UH.V, *bVH=b->VH.V, *bWH=b->WH.V;
-    double *bU=b->U.V, *bV=b->V.V, *bW=b->W.V;
+    const double *depth=b->depth.V+qo;
+    double *beta=b->eta.V+qo, *bWL=b->WL.V+qo, *bhp=b->hp.V+qo, *bUH=b->UH.V+qo, *bVH=b->VH.V+qo, *bWH=b->WH.V+qo;
+    double *bU=b->U.V+qo, *bV=b->V.V+qo, *bW=b->W.V+qo;
+    double *bpress=b->press.V+qo;
+    int *pwet=p->wet+qo, *pwetn=p->wet_n+qo;
     const double lim=P.wdc + P.eps;
     const bool sifin=(si && !pre), sipre=(si && pre);
 
@@ -1721,12 +1726,12 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
 
             //  non-hydrostatic pressure (A 220 2/3): p = W 1 P, zero in the hydrostatic cells
             if(nh || xnh)
-            b->press.V[q]=p->W1*double(dP[q]);
+            bpress[q]=p->W1*double(dP[q]);
 
             if(!pre)
-            p->wet_n[q]=p->wet[q];
+            pwetn[q]=pwet[q];
 
-            p->wet[q]=w;
+            pwet[q]=w;
         }
     }
 }

@@ -472,7 +472,7 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     else
     if(pdmb!=nullptr)
-    device_mb_si_step(p);
+    device_mb_si_step(p,pgc);
 
     else
     pdev->si_step(p);
