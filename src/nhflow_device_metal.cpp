@@ -216,6 +216,8 @@ NHF_KERNELS(NHF_NAME)
             src+="\n";
             src+=nhf_kernel_source_tr;
             src+="\n";
+            src+=nhf_kernel_source_mb;
+            src+="\n";
 
             for(int k=0;k<NHK_N;++k)
             src+=nhf_metal_entry(nhf_kernel_names[k]);

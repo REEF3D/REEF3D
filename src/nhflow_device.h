@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include <string>
 #include <cstdlib>
 #include <vector>
+#include <functional>
 
 class lexer;
 class fdm_nhf;
@@ -248,14 +249,29 @@ nhflow_device_backend* nhflow_device_metal_create(std::string &err);
 #define REEF3D_NHFLOW_METAL 0
 #endif
 
+//  several grids in one memory of the device (the multi-block grid, nhflow_device_mb.cpp): one backend and one F, B, I for
+//  all, every grid its part.  Pass 1 (sizing) records the sizes of the grids (the devices are not made), pass 2 gives each
+//  its part: the offsets of a grid are those of the whole memory, so that a kernel can read one grid and write another.
+struct nhf_arena
+{
+    nhflow_device_backend *be=nullptr;
+    bool sizing=true;
+    long nF=0, nB=0, nI=0;          // pass 1: the sums; pass 2: the parts given out
+    void *F=nullptr;
+    unsigned char *B=nullptr;
+    int *I=nullptr;
+};
+
 class nhflow_device
 {
 public:
     //  why A 500 cannot run this case; empty if it can.  After the initialisation of NHFLOW
-    static std::string unsupported(lexer*,fdm_nhf*,ioflow*);
+    //  mb: a grid of the multi-block grid (nhflow_device_mb)
+    static std::string unsupported(lexer*,fdm_nhf*,ioflow*,bool mb=false);
 
     //  the backend of A 500, the arrays, the static fields and the ghost cell lists; err if not available
-    nhflow_device(lexer*,fdm_nhf*,ghostcell*,ioflow*,std::string &err,nhflow_turbulence *pturb=nullptr);
+    nhflow_device(lexer*,fdm_nhf*,ghostcell*,ioflow*,std::string &err,nhflow_turbulence *pturb=nullptr,nhf_arena *ar=nullptr);
+    static nhflow_device_backend* make_backend(lexer*,std::string &err);
 
     //  the projection (A 520 2): the solver of the CPU and its ghost cells, for the solve on the host (set before
     //  every step)
@@ -320,6 +336,12 @@ private:
     bool fcon=false;              // the Coriolis force (W 211)
     bool curv=false;              // the curvilinear grid (G 50)
     std::vector<int> pairs;       // its side walls: ghost cell, source, column of the face, 1 i-face 2 j-face (nhk_pair)
+    std::vector<int> pair_lev;    // ... the first entry of every pass of nhk_pair and the end
+    std::vector<int> rivs;        // the river outflow (B 60, a block with G 54 2): cell, cell before, column, 0 (nhk_rivout)
+public:
+    double riv_uo = 0.0;          // ... its mean outflow velocity (p->Uo of the block, set by the host each step)
+    double riv_dt = 0.0;          // ... the time step
+private:
     void pair(int u,int v);
     bool pair_list(lexer*,std::string&);
     std::vector<int> ofl;         // the open faces: face, ghost cell of the state, its column, the column of the depth, x 0 y 1
@@ -337,7 +359,7 @@ public:
     //  case (empty if it can), the CPU object of the step (the eta solve on the host, the check mode), the state of the
     //  CPU object to the device (the check mode: the face discharges and the transport of the step before), the device
     //  against the CPU step (intermediate arrays of the last pass)
-    static std::string si_unsupported(lexer*,fdm_nhf*);
+    static std::string si_unsupported(lexer*,fdm_nhf*,bool mb=false);
     bool si_attach(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_SI*,std::string &err);
     void si_push(lexer*);
     void si_check(lexer*,fdm_nhf*,std::vector<std::pair<std::string,double>>&);
@@ -439,6 +461,25 @@ private:
     nhf_host_par si_par(lexer*);
 public:
     std::string si_info() const;
+    //  the parts of the semi-implicit step (si_step: one grid; nhflow_device_mb: all grids with the fills between them)
+    void si_copy(lexer*,long n,std::initializer_list<int> pairs);
+    void si_begin(lexer*);
+    void si_corrector(lexer*);
+    void si_stage_vel(lexer*,int pass,int s);
+    void si_stage_rhs(lexer*,int s);
+    void si_pend(lexer*,int pass);
+    void si_assemble(lexer*);
+    void si_faces(lexer*);
+    void si_end(lexer*);
+    void si_reduce(lexer*);
+    int si_stages() const {return srk;}
+    int sred_win[4] = {0,-1,0,-1};
+    //  a block of the multi-block grid with open faces (G 54, B 522: ioflow_amr_block): its boundary values from the host
+    //  (si_begin: hbc(0) the ghost cells of the velocities after the edges, hbc(1) the ghost level after its copies); the
+    //  faces of the in- and outflow as the CPU sets their type (bc_setup)
+    std::function<void(int)> hbc;
+    bool hbc_faces = false;    // the cells of the time step (i0 i1 j0 j1, -1: knox, knoy): a block its own cells
+    friend class nhflow_device_mb;
 private:
     //  the tracers and the density (A 600, A 620; nhflow_device_tr.cpp)
     int tnt=0;                    // the tracers
@@ -462,6 +503,7 @@ private:
     int wsw=0;                    // the switches of the zones (nhf_par::wsw without the time window)
 
     nhflow_device_backend *be=nullptr;
+    bool owns_be=true;            // false: the backend of an arena (several grids)
     void *F=nullptr;
     unsigned char *B=nullptr;
     int *I=nullptr;

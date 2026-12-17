@@ -221,6 +221,7 @@ public:
     friend class nhflow_amr;
     friend class nhflow_tracer_SI;
     friend class nhflow_device;          // the device step (A 500, nhflow_device_si.cpp): the eta solve, the check mode
+    friend class nhflow_device_mb;       // the multi-block grid on a device: the eta system of all grids on the host
 
     // tracers (A 600): salinity, temperature (nhflow_tracer_SI), after the momentum step
     nhflow_tracer_SI *ptrc = nullptr;

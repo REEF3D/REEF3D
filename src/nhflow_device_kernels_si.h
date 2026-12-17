@@ -1606,7 +1606,8 @@ NHF_INL void nhk_sred(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     {
         const int q = nhf_s(P,i,j);
 
-        if(B[P.a[11]+q]!=1)
+        // the own cells of a block (a[13] .. a[16]: i0 i1 j0 j1; the multi-block grid: not the cells around it)
+        if(B[P.a[11]+q]!=1 || i<P.a[13] || i>=P.a[14] || j<P.a[15] || j>=P.a[16])
         continue;
 
         const sfr wl = F[P.a[3]+q];

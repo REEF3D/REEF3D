@@ -22,6 +22,8 @@ Architect: Hans Bihs
 
 #include"nhflow_device_runner.h"
 #include"nhflow_device.h"
+#include"nhflow_device_mb.h"
+#include"nhflow_amr.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -42,9 +44,13 @@ bool nhflow_device_runner::wanted(lexer *p)
 
 nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pmom,
                                                    nhflow_timestep *pstep, ioflow *pflow, regression_dump *preg,
-                                                   nhflow_turbulence *pturb)
+                                                   nhflow_turbulence *pturb, nhflow_amr *amr)
 {
     nhflow_momentum_func *mf = dynamic_cast<nhflow_momentum_func*>(pmom);
+
+    // the multi-block grid (G 50 1 with blocks): the devices of all grids (nhflow_device_mb.h)
+    if(p->geo_mb>0 && amr!=nullptr && mf!=nullptr)
+    return create_mb(p,d,pgc,mf,pstep,pflow,preg,amr);
 
     std::string why = nhflow_device::unsupported(p,d,pflow);
 
@@ -113,6 +119,54 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
     return r;
 }
 
+nhflow_device_runner* nhflow_device_runner::create_mb(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func *mf,
+                                                      nhflow_timestep *pstep, ioflow *pflow, regression_dump *preg,
+                                                      nhflow_amr *amr)
+{
+    std::string why = nhflow_device::unsupported(p,d,pflow,true);
+    std::string err;
+    nhflow_device_mb *mb = nullptr;
+
+    if(why.empty())
+    mb = nhflow_device_mb::create(p,d,pgc,pflow,amr,err);
+
+    if(mb==nullptr)
+    {
+        if(p->mpirank==0)
+        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): not available on the multi-block grid with "<<(why.empty() ? err : why)<<"; the CPU step !!!"<<endl;
+        return nullptr;
+    }
+
+    nhflow_device_runner *r = new nhflow_device_runner;
+    r->mb = mb;
+    r->dev = mb->grid(0);
+    r->pmom = mf;
+    r->preg = preg;
+
+    const char *c = getenv("REEF3D_NHFLOW_DEVICE_CHECK");
+    r->check = (c!=nullptr && atoi(c)>0) ? 1 : 0;
+
+    // the runner takes the step of all grids in place of nhflow_amr (its CPU step in the check mode)
+    mf->attach_runner(r);
+
+    if(r->check==0)
+    pstep->pdev = r;
+
+    mb->push(p);
+    r->tstart = pgc->timer();
+
+    if(p->mpirank==0)
+    {
+    cout<<"NHFLOW device: "<<mb->name()<<", multi-block grid of "<<mb->grids()<<" grids, "<<mb->cells()<<" cells, semi-implicit, "
+        <<setprecision(4)<<double(mb->memory_bytes())/1048576.0<<" MB, the eta system of all grids on the host"<<endl;
+
+    if(r->check==1)
+    cout<<"NHFLOW device: REEF3D_NHFLOW_DEVICE_CHECK, every step the device against the CPU step from the CPU's state"<<endl;
+    }
+
+    return r;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 
 void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func *mf, nhflow_stage_obj &S)
@@ -124,6 +178,15 @@ void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_mom
     }
 
     const double t0 = pgc->timer();
+
+    if(mb!=nullptr)
+    {
+    mb->step(p,pgc);
+    ++steps;
+    p->utime = p->vtime = p->wtime = 0.0;
+    tstep += pgc->timer()-t0;
+    return;
+    }
 
     dev->set_solver(pgc,S.ppoissonsolv);
     dev->set_dsolver(S.psolv);
@@ -160,6 +223,33 @@ bool nhflow_device_runner::turb_step(lexer *p, fdm_nhf *d, ghostcell *pgc, solve
 
 void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func *mf, nhflow_stage_obj &S)
 {
+    // the multi-block grid: the devices of all grids from the state of the CPU, then the CPU step of nhflow_amr
+    if(mb!=nullptr)
+    {
+    mb->push(p);
+    mb->step(p,pgc);
+    mb->cpu_step(p,d,pgc,S);
+
+    double mx[5];
+    bool dry;
+    double wlmin;
+    mb->reduce(mx,dry,wlmin);
+
+    std::vector<std::pair<std::string,double>> res;
+    mb->check(p,res);
+
+    if(p->mpirank==0)
+    {
+    cout<<"NHFLOW device check "<<p->count<<":";
+    for(auto &x : res)
+    cout<<"  "<<x.first<<" "<<setprecision(3)<<x.second;
+    cout<<endl;
+    }
+
+    ++steps;
+    return;
+    }
+
     // the semi-implicit step: the device from the state of the CPU and of its object, then the CPU step
     if(dev->si_on())
     {
@@ -286,14 +376,14 @@ void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
     bool dry;
     double wlmin;
 
-    const bool finite = dev->reduce(mx,dry,wlmin);
+    const bool finite = mb!=nullptr ? mb->reduce(mx,dry,wlmin) : dev->reduce(mx,dry,wlmin);
 
     // a state that is not finite (wetting and drying is on the device: a column that dries is set to A 544)
     if(!finite)
     {
         if(p->mpirank==0)
-        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): "<<dev->failure()<<" (step "<<p->count<<") !!!"<<endl;
-        dev->pull(p,d,true);
+        cout<<"!!! NHFLOW on a device (A 500 "<<p->A500<<"): "<<(mb!=nullptr ? mb->failure() : dev->failure())<<" (step "<<p->count<<") !!!"<<endl;
+        if(mb!=nullptr) mb->pull(p,true); else dev->pull(p,d,true);
         pgc->final(true);
     }
     (void)dry;
@@ -302,9 +392,12 @@ void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
     twait += pgc->timer()-t0;
 
     // the semi-implicit step (nhflow_timestep_SI::start): the advective and viscous limits of the device, the cap A 536
-    if(dev->si_on())
+    if(mb!=nullptr || dev->si_on())
     {
     double um,vm,wm,hm,ca,cv;
+    if(mb!=nullptr)
+    mb->maxima(um,vm,wm,hm,ca,cv);
+    else
     dev->si_maxima(um,vm,wm,hm,ca,cv);
 
     const double g = fabs(p->W22);
@@ -319,7 +412,8 @@ void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     const double cmin = pgc->globalmin(MIN(ca,cv));
     hm = pgc->globalmax(hm);
-    const double dxm = pgc->globalmin(p->DXM);
+    // the multi-block grid: the smallest cell of all grids (nhflow_timestep_SI::limit with dt_cell_size)
+    const double dxm = pgc->globalmin(mb!=nullptr ? mb->dxmin() : p->DXM);
     const double cap = p->A536>0.0 ? p->A536 : cfl*dxm/sqrt(g*MAX(hm,p->A544));
 
     p->dt = MIN(MIN(cfl*2.0*cmin, cap), 1.2*p->dt_old);
@@ -416,6 +510,9 @@ void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const double t1 = pgc->timer();
     const bool all = fields_due(p);
 
+    if(mb!=nullptr)
+    mb->pull(p,all);
+    else
     dev->pull(p,d,all);
 
     if(all)
@@ -450,6 +547,9 @@ void nhflow_device_runner::summary(lexer *p)
 
     if(!dev->si_info().empty())
     cout<<"NHFLOW device: "<<dev->si_info()<<endl;
+
+    if(mb!=nullptr && !mb->info().empty())
+    cout<<"NHFLOW device: "<<mb->info()<<endl;
 
     const std::string prof = dev->profile_report(n);
     if(!prof.empty())

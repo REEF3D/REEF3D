@@ -2421,6 +2421,17 @@ NHF_INL void nhk_vel(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     nhf_limit(uh,vh,wh,lim);
     }
 
+    // B 60 1 (the river faces of a block, G 54): the limit per component next to dry cells and in shallow cells,
+    // ti[11] on, r[55] 0.1 A 531 (velcalc)
+    if(P.ti[11]==1)
+    if(B[P.a[8]+q+P.jmax]==0 || B[P.a[8]+q-P.jmax]==0 || B[P.a[8]+q+1]==0 || B[P.a[8]+q-1]==0 || B[P.a[9]+q]==0)
+    {
+    const sfr lim = P.r[55]*wl*nhf_sqrt(P.g981*wl);
+    uh = nhf_max(nhf_min(uh, lim), -lim);
+    vh = nhf_max(nhf_min(vh, lim), -lim);
+    wh = nhf_max(nhf_min(wh, lim), -lim);
+    }
+
     F[P.a[0]+n] = uh;
     F[P.a[1]+n] = vh;
     F[P.a[2]+n] = wh;
@@ -2919,6 +2930,7 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
 #include"nhflow_device_kernels_edge.h"
 #include"nhflow_device_kernels_si.h"
 #include"nhflow_device_kernels_tr.h"
+#include"nhflow_device_kernels_mb.h"
 
 #undef device
 #undef thread
@@ -2935,7 +2947,7 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(sfdep,2) X(sqini,2) X(sfric,2) X(smlf,2) X(sbc,1) X(scopy,1) X(svel,3) X(sadvx,3) X(sadvy,3) X(srhs,3) X(spend,3) \
     X(sasm,2) X(srhsw,2) X(sfup,2) X(seta,2) X(scell,2) X(sred,1) X(swet,2) X(sev,3) X(sadvbc,1) X(sasmbc,1) X(sbcd,1) X(sfupbc,1) X(slg,1) \
     X(tw,3) X(tq1,1) X(tw1,2) X(tom,2) X(tbv,1) X(tred,1) X(tco,1) X(tfl,2) X(trg,3) X(tfvk,3) X(tsub,2) X(trho,3) \
-    X(tbcf,2) X(tbcc,2) X(tn2,3) X(tgh,3) X(tsold,2) X(tst,1) X(tgv,1)
+    X(tbcf,2) X(tbcc,2) X(tn2,3) X(tgh,3) X(tsold,2) X(tst,1) X(tgv,1) X(mbfill,1) X(rivout,1)
 
 enum nhf_kernel {
 #define NHF_ENUM(name,kind) NHK_##name,
@@ -2982,7 +2994,7 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
     if(kernel==NHK_ghost || kernel==NHK_ghost_a || kernel==NHK_ghost_b || kernel==NHK_wallp || kernel==NHK_ghostb || kernel==NHK_twet
        || kernel==NHK_edge || kernel==NHK_edgewl || kernel==NHK_oflux || kernel==NHK_pair || kernel==NHK_sbc || kernel==NHK_scopy
        || kernel==NHK_sadvbc || kernel==NHK_sasmbc || kernel==NHK_sbcd || kernel==NHK_sfupbc || kernel==NHK_slg
-       || kernel==NHK_tq1 || kernel==NHK_tbv || kernel==NHK_tco || kernel==NHK_tgv)
+       || kernel==NHK_tq1 || kernel==NHK_tbv || kernel==NHK_tco || kernel==NHK_tgv || kernel==NHK_mbfill || kernel==NHK_rivout)
     return H.n;
     if(kernel==NHK_reduce || kernel==NHK_sred || kernel==NHK_tred || kernel==NHK_tst)
     return long(H.knox)*NHF_RED;
@@ -3094,6 +3106,8 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_tsold: for(long g=g0;g<g1;++g) nhk_tsold(P,int(g),F,B,I); break; \
     case NHK_tst: for(long g=g0;g<g1;++g) nhk_tst(P,int(g),F,B,I); break; \
     case NHK_tgv: for(long g=g0;g<g1;++g) nhk_tgv(P,int(g),F,B,I); break; \
+    case NHK_mbfill: for(long g=g0;g<g1;++g) nhk_mbfill(P,int(g),F,B,I); break; \
+    case NHK_rivout: for(long g=g0;g<g1;++g) nhk_rivout(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

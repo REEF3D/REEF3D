@@ -47,18 +47,26 @@ Architect: Hans Bihs
 
 namespace
 {
+    // the difference of the check mode: a value of the device that is not finite where the CPU's is counts as infinite
+    double nhf_cdiff(double v, double c)
+    {
+        if(!std::isfinite(v))
+        return std::isfinite(c) ? INFINITY : 0.0;
+        return fabs(v-c);
+    }
+
     double si_now()
     {
         return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 }
 
-std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d)
+std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d, bool mb)
 {
     std::vector<std::string> w;
     auto no = [&](bool c, const char *what){ if(c) w.push_back(what); };
 
-    no(p->geo_mb>0,"the semi-implicit step on blocks (G 50 1 with blocks: a later stage)");
+    no(p->geo_mb>0 && !mb,"the semi-implicit step on blocks (G 50 1 with blocks: a later stage)");
     no(p->geo_mb==0 && p->G1==0 && !nhflow_momentum_SI::blockform(),
        "the semi-implicit step of one grid (the device has the step of the blocks: REEF3D_NHFLOW_SI_BLOCKFORM=1)");
     no(p->A510==1,"the one-step predictor (A 510 11; the device has A 510 12, 13)");
@@ -228,11 +236,21 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
 
         else
         if((bc==1 || bc==6) && inflow_open==1)
+        {
+        if(hbc_faces)
+        type = 1;
+        else
         ++nother;
+        }
 
         else
         if((bc==2 || bc==7 || bc==8) && outflow_open==1)
+        {
+        if(hbc_faces)
+        type = ((p->F50==2 || p->F50==4) && p->B99<3) ? 2 : 3;
+        else
         ++nother;
+        }
 
         else
         if(patch_bc(bc))
@@ -381,25 +399,46 @@ void nhflow_device::si_push(lexer *p)
 // the step (nhflow_momentum_SI::step_single with tp2)
 // ---------------------------------------------------------------------------------------------------------------------
 
+void nhflow_device::si_copy(lexer *p, long n, std::initializer_list<int> pairs)
+{
+    nhf_host_par K = si_par(p);
+    K.n = int(n);
+    K.form = 0;
+    int m = 0;
+    const int *v = pairs.begin();
+    for(size_t c=0; c<pairs.size(); c+=2, ++m)
+    {
+    K.a[1+2*m] = int(offF[v[c]]);
+    K.a[2+2*m] = v[c+1]>=0 ? int(offF[v[c+1]]) : -1;
+    }
+    K.a[0] = m;
+    run(NHK_scopy,K);
+}
+
+// one step of one grid: the parts in the order of nhflow_momentum_SI::step_single (tp2); the multi-block grid runs the same
+// parts with the fills between the grids (nhflow_device_mb.cpp)
 void nhflow_device::si_step(lexer *p)
+{
+    si_begin(p);
+
+    for(int pass=0; pass<2; ++pass)
+    {
+        // si_corrector: the face discharges back to t^n
+        if(pass>0)
+        si_corrector(p);
+
+        si_pass(p,pass);
+    }
+
+    si_end(p);
+    si_reduce(p);
+}
+
+// si_begin: the boundary state of the step, t^n, the eddy viscosity, the face depths, the friction, the open faces, Q^n
+void nhflow_device::si_begin(lexer *p)
 {
     nhf_host_par H = si_par(p);
 
-    auto copy = [&](long n, std::initializer_list<int> pairs)
-    {
-        nhf_host_par K = H;
-        K.n = int(n);
-        K.form = 0;
-        int m = 0;
-        const int *v = pairs.begin();
-        for(size_t c=0; c<pairs.size(); c+=2, ++m)
-        {
-        K.a[1+2*m] = int(offF[v[c]]);
-        K.a[2+2*m] = v[c+1]>=0 ? int(offF[v[c+1]]) : -1;
-        }
-        K.a[0] = m;
-        run(NHK_scopy,K);
-    };
 
     // the background of the open edges of this step (B 510-514, B 523); their ghost cells of the state and of the stage
     // arrays UHa, UHb (inflow_nhflow, rkinflow_nhflow)
@@ -408,9 +447,12 @@ void nhflow_device::si_step(lexer *p)
     if(ne>0)
     edges(p);
 
+    if(hbc)
+    hbc(0);
+
     // si_begin: the state of t^n (the momenta read in place: the state changes only in eta_update and cell_update, after
     // the passes)
-    copy(NS,{NA_SE0,NA_E0, NA_SWL0,NA_WL});
+    si_copy(p,NS,{NA_SE0,NA_E0, NA_SWL0,NA_WL});
 
     // A 547: the algebraic eddy viscosity of t^n
     if(p->A560==0 && (p->A547_c>0.0 || p->A547_nu0>0.0))
@@ -447,7 +489,7 @@ void nhflow_device::si_step(lexer *p)
     // the first step: the layer face discharges from the cells
     if(!sqini)
     {
-        copy(N,{NA_SQX,-1, NA_SQY,-1});
+        si_copy(p,N,{NA_SQX,-1, NA_SQY,-1});
 
         nhf_host_par K = H;
         columns(K);
@@ -474,10 +516,13 @@ void nhflow_device::si_step(lexer *p)
     // (fsfinflow_nhflow), the faces
     if(sbw>0)
     {
-        copy(NS,{NA_SWLB,NA_WL, NA_SETB,NA_E0});
+        si_copy(p,NS,{NA_SWLB,NA_WL, NA_SETB,NA_E0});
 
         if(ne>0)
         edgewl(NA_SETB,NA_SWLB);
+
+        if(hbc)
+        hbc(1);
 
         nhf_host_par K = H;
         K.n = int(sbw);
@@ -493,14 +538,14 @@ void nhflow_device::si_step(lexer *p)
     }
 
     if(!sqini)
-    copy(N,{NA_STX,NA_SQX, NA_STY,NA_SQY});
+    si_copy(p,N,{NA_STX,NA_SQX, NA_STY,NA_SQY});
 
     sqini = true;
     H.si |= 1;
 
     // Q^n, q^n
-    copy(N,{NA_SQXN,NA_SQX, NA_SQYN,NA_SQY});
-    copy(NS,{NA_SQXNS,NA_SQXS, NA_SQYNS,NA_SQYS});
+    si_copy(p,N,{NA_SQXN,NA_SQX, NA_SQYN,NA_SQY});
+    si_copy(p,NS,{NA_SQXNS,NA_SQXS, NA_SQYNS,NA_SQYS});
 
     // the face depths of the gravity term
     {
@@ -511,19 +556,20 @@ void nhflow_device::si_step(lexer *p)
         a[6]=offB[NB_FS2];
         run(NHK_smlf,K);
     }
+}
 
-    // tp2: two passes, the first the estimate of the transport of the step
-    for(int pass=0; pass<2; ++pass)
-    {
-        if(pass>0)
-        {
-        // si_corrector: the face discharges back to t^n
-        copy(N,{NA_SQX,NA_SQXN, NA_SQY,NA_SQYN});
-        copy(NS,{NA_SQXS,NA_SQXNS, NA_SQYS,NA_SQYNS});
-        }
+// si_corrector: the face discharges back to t^n (the second pass)
+void nhflow_device::si_corrector(lexer *p)
+{
+    si_copy(p,N,{NA_SQX,NA_SQXN, NA_SQY,NA_SQYN});
+    si_copy(p,NS,{NA_SQXS,NA_SQXNS, NA_SQYS,NA_SQYNS});
+}
 
-        si_pass(p,pass);
-    }
+// si_end: the water level, the boundary state, the wetting and drying flags, the cells, the velocities, omega, the tracers
+void nhflow_device::si_end(lexer *p)
+{
+    nhf_host_par H = si_par(p);
+    H.si |= 1;
 
     // si_end: the faces were done by si_pass; the water level
     {
@@ -551,7 +597,7 @@ void nhflow_device::si_step(lexer *p)
 
     // the wetting and drying flags (nhflow_fsf_f::wetdry on copies of WL and eta; a dry cell with water above 2 A 544 is
     // wet)
-    copy(NS,{NA_SWLB,NA_WL, NA_SETB,NA_E0});
+    si_copy(p,NS,{NA_SWLB,NA_WL, NA_SETB,NA_E0});
     wetdry(NA_SETB,NA_UH0,NA_VH0,NA_WH0,NA_SWLB,false);
 
     {
@@ -582,6 +628,8 @@ void nhflow_device::si_step(lexer *p)
     {
         nhf_host_par K = H;
         K.nlim = 1;
+        K.ti[11] = p->B60==1 ? 1 : 0;
+        K.r[55] = 0.1*p->A531;
         cells(K,0,H.knox,0,H.knoy,0,H.knoz);
         int *a = K.a;
         a[0]=offF[NA_UH0]; a[1]=offF[NA_VH0]; a[2]=offF[NA_WH0]; a[3]=offF[NA_U]; a[4]=offF[NA_V]; a[5]=offF[NA_W];
@@ -615,7 +663,11 @@ void nhflow_device::si_step(lexer *p)
     // the tracers (A 600) with the transport of the step
     if(tnt>0)
     tr_step(p,H,0);
+}
 
+// the maxima of the step for the time step and the check of the state, the log of the tracers
+void nhflow_device::si_reduce(lexer *p)
+{
     // the maxima of the state for the time step and the check of the state (nhk_reduce, as the explicit step)
     {
         nhf_host_par K = *H0;
@@ -632,6 +684,8 @@ void nhflow_device::si_step(lexer *p)
         a[0]=offF[NA_U]; a[1]=offF[NA_V]; a[2]=offF[NA_W]; a[3]=offF[NA_WL]; a[4]=offF[NA_VISC]; a[5]=offF[NA_EV];
         a[6]=offF[NA_SRED]; a[7]=offF[NA_DXN]; a[8]=offF[NA_DYN]; a[9]=offF[NA_SGE]; a[10]=offB[NB_F4]; a[11]=offB[NB_WET];
         a[12]=p->A620>0 ? int(offF[NA_TRRO]) : -1;
+        a[13]=sred_win[0]; a[14]=sred_win[1]>=0 ? sred_win[1] : p->knox; a[15]=sred_win[2];
+        a[16]=sred_win[3]>=0 ? sred_win[3] : p->knoy;
         K.r[0] = p->A621_rho0;
         run(NHK_sred,K);
     }
@@ -666,94 +720,133 @@ void nhflow_device::si_maxima(double &um, double &vm, double &wm, double &hm, do
 // one pass: the predictor, the face columns, the eta system, its solve, the face discharges and the transport
 void nhflow_device::si_pass(lexer *p, int pass)
 {
+    for(int s=0; s<srk; ++s)
+    {
+    si_stage_vel(p,pass,s);
+    si_stage_rhs(p,s);
+    }
+
+    si_pend(p,pass);
+    si_assemble(p);
+    si_solve(p);
+    si_faces(p);
+}
+
+// si_stage_vel: the velocities of the stage input of predictor stage s
+void nhflow_device::si_stage_vel(lexer *p, int pass, int s)
+{
     nhf_host_par H = si_par(p);
     H.si |= 1;
 
     const int ins[3][3]  = {{NA_UH0,NA_VH0,NA_WH0},{NA_UH1,NA_VH1,NA_WH1},{NA_UH2,NA_VH2,NA_WH2}};
     const int outs[3][3] = {{NA_UH1,NA_VH1,NA_WH1},{NA_UH2,NA_VH2,NA_WH2},{NA_SUP,NA_SVP,NA_SWP}};
 
-    for(int s=0; s<srk; ++s)
+    const int so = (s==srk-1) ? 2 : s;
+    const int UHs = ins[s][0], VHs = ins[s][1], WHs = ins[s][2];
+    const int UHo = outs[so][0], VHo = outs[so][1], WHo = outs[so][2];
+
+    double a;
+    if(srk==2)
+    a = s==0 ? 0.0 : 0.5;
+    else
+    a = s==0 ? 0.0 : (s==1 ? 0.75 : 1.0/3.0);
+
+    // si_stage_vel: the ghost cells of the stage input (the input of stage 0 has them from the first pass)
+    if(!(s==0 && pass>0))
     {
-        const int so = (s==srk-1) ? 2 : s;
-        const int UHs = ins[s][0], VHs = ins[s][1], WHs = ins[s][2];
-        const int UHo = outs[so][0], VHo = outs[so][1], WHo = outs[so][2];
-
-        double a;
-        if(srk==2)
-        a = s==0 ? 0.0 : 0.5;
-        else
-        a = s==0 ? 0.0 : (s==1 ? 0.75 : 1.0/3.0);
-
-        // si_stage_vel: the ghost cells of the stage input (the input of stage 0 has them from the first pass)
-        if(!(s==0 && pass>0))
-        {
-        ghost(NG_UH,UHs);
-        ghost(NG_VH,VHs);
-        pair(UHs,VHs);
-        ghost(NG_WH,WHs);
-        }
-
-        {
-        nhf_host_par K = H;
-        cells(K,0,H.knox,0,H.knoy,0,H.knoz);
-        int *k = K.a;
-        k[0]=offF[UHs]; k[1]=offF[VHs]; k[2]=offF[WHs]; k[3]=offF[NA_U]; k[4]=offF[NA_V]; k[5]=offF[NA_W];
-        k[6]=offF[NA_SWL0]; k[7]=offB[NB_F4]; k[8]=offB[NB_WET];
-        run(NHK_svel,K);
-        }
-
-        ghost(NG_U,NA_U);
-        ghost(NG_V,NA_V);
-        pair(NA_U,NA_V);
-        ghost(NG_W,NA_W);
-
-        // si_stage_rhs: the advection with the transport, the divergence, the stage update
-        {
-        nhf_host_par K = H;
-        cells(K,-1,H.knox,0,H.knoy,0,H.knoz);
-        int *k = K.a;
-        k[0]=offF[NA_U]; k[1]=offF[NA_V]; k[2]=offF[NA_W]; k[3]=offF[NA_STX]; k[4]=offF[NA_SHX]; k[5]=offF[NA_CX];
-        k[6]=offF[NA_FXU]; k[7]=offF[NA_FXV]; k[8]=offF[NA_FXW]; k[9]=offB[NB_FS1]; k[10]=offB[NB_F1];
-        run(NHK_sadvx,K);
-        }
-
-        {
-        nhf_host_par K = H;
-        cells(K,0,H.knox,-1,H.knoy,0,H.knoz);
-        int *k = K.a;
-        k[0]=offF[NA_U]; k[1]=offF[NA_V]; k[2]=offF[NA_W]; k[3]=offF[NA_STY]; k[4]=offF[NA_SHY]; k[5]=offF[NA_CY];
-        k[6]=offF[NA_FYU]; k[7]=offF[NA_FYV]; k[8]=offF[NA_FYW]; k[9]=offB[NB_FS2]; k[10]=offB[NB_F2];
-        run(NHK_sadvy,K);
-        }
-
-        // the open boundary faces: first-order upwind
-        if(sbw>0)
-        {
-        nhf_host_par K = H;
-        K.n = int(sbw*H.knoz);
-        int *k = K.a;
-        k[0]=offI[NI_SBW]; k[1]=offF[NA_SBN]; k[2]=offF[NA_SBQ]; k[3]=offF[NA_STX]; k[4]=offF[NA_STY]; k[5]=offF[NA_U];
-        k[6]=offF[NA_V]; k[7]=offF[NA_W]; k[8]=offF[NA_FXU]; k[9]=offF[NA_FXV]; k[10]=offF[NA_FXW]; k[11]=offF[NA_FYU];
-        k[12]=offF[NA_FYV]; k[13]=offF[NA_FYW];
-        run(NHK_sadvbc,K);
-        }
-
-        {
-        nhf_host_par K = H;
-        cells(K,0,H.knox,0,H.knoy,0,H.knoz);
-        K.sa = a;
-        K.sal = 1.0-a;
-        K.n = int(N);
-        int *k = K.a;
-        k[0]=offF[NA_FXU]; k[1]=offF[NA_FXV]; k[2]=offF[NA_FXW]; k[3]=offF[NA_FYU]; k[4]=offF[NA_FYV]; k[5]=offF[NA_FYW];
-        k[6]=offF[UHs]; k[7]=offF[VHs]; k[8]=offF[WHs]; k[9]=offF[UHo]; k[10]=offF[VHo]; k[11]=offF[WHo];
-        k[12]=offF[NA_UH0]; k[13]=offF[NA_VH0]; k[14]=offF[NA_WH0]; k[15]=offF[NA_SWL0]; k[16]=offF[NA_DXN]; k[17]=offF[NA_DYN];
-        k[18]=offF[NA_SGE]; k[19]=offF[NA_U]; k[20]=offF[NA_V]; k[21]=offF[NA_W]; k[22]=offF[NA_VISC]; k[23]=offF[NA_EV];
-        k[24]=offF[NA_DXP]; k[25]=offF[NA_DYP]; k[26] = fcon ? int(offF[NA_FC]) : -1;
-        k[27]=offB[NB_F4]; k[28]=offB[NB_WET]; k[29]=offB[NB_FS4];
-        run(NHK_srhs,K);
-        }
+    ghost(NG_UH,UHs);
+    ghost(NG_VH,VHs);
+    pair(UHs,VHs);
+    ghost(NG_WH,WHs);
     }
+
+    {
+    nhf_host_par K = H;
+    cells(K,0,H.knox,0,H.knoy,0,H.knoz);
+    int *k = K.a;
+    k[0]=offF[UHs]; k[1]=offF[VHs]; k[2]=offF[WHs]; k[3]=offF[NA_U]; k[4]=offF[NA_V]; k[5]=offF[NA_W];
+    k[6]=offF[NA_SWL0]; k[7]=offB[NB_F4]; k[8]=offB[NB_WET];
+    run(NHK_svel,K);
+    }
+
+    ghost(NG_U,NA_U);
+    ghost(NG_V,NA_V);
+    pair(NA_U,NA_V);
+    ghost(NG_W,NA_W);
+}
+
+// si_stage_rhs: the advection with the transport, the divergence, the stage update of predictor stage s
+void nhflow_device::si_stage_rhs(lexer *p, int s)
+{
+    nhf_host_par H = si_par(p);
+    H.si |= 1;
+
+    const int ins[3][3]  = {{NA_UH0,NA_VH0,NA_WH0},{NA_UH1,NA_VH1,NA_WH1},{NA_UH2,NA_VH2,NA_WH2}};
+    const int outs[3][3] = {{NA_UH1,NA_VH1,NA_WH1},{NA_UH2,NA_VH2,NA_WH2},{NA_SUP,NA_SVP,NA_SWP}};
+
+    const int so = (s==srk-1) ? 2 : s;
+    const int UHs = ins[s][0], VHs = ins[s][1], WHs = ins[s][2];
+    const int UHo = outs[so][0], VHo = outs[so][1], WHo = outs[so][2];
+
+    double a;
+    if(srk==2)
+    a = s==0 ? 0.0 : 0.5;
+    else
+    a = s==0 ? 0.0 : (s==1 ? 0.75 : 1.0/3.0);
+
+    // si_stage_rhs: the advection with the transport, the divergence, the stage update
+    {
+    nhf_host_par K = H;
+    cells(K,-1,H.knox,0,H.knoy,0,H.knoz);
+    int *k = K.a;
+    k[0]=offF[NA_U]; k[1]=offF[NA_V]; k[2]=offF[NA_W]; k[3]=offF[NA_STX]; k[4]=offF[NA_SHX]; k[5]=offF[NA_CX];
+    k[6]=offF[NA_FXU]; k[7]=offF[NA_FXV]; k[8]=offF[NA_FXW]; k[9]=offB[NB_FS1]; k[10]=offB[NB_F1];
+    run(NHK_sadvx,K);
+    }
+
+    {
+    nhf_host_par K = H;
+    cells(K,0,H.knox,-1,H.knoy,0,H.knoz);
+    int *k = K.a;
+    k[0]=offF[NA_U]; k[1]=offF[NA_V]; k[2]=offF[NA_W]; k[3]=offF[NA_STY]; k[4]=offF[NA_SHY]; k[5]=offF[NA_CY];
+    k[6]=offF[NA_FYU]; k[7]=offF[NA_FYV]; k[8]=offF[NA_FYW]; k[9]=offB[NB_FS2]; k[10]=offB[NB_F2];
+    run(NHK_sadvy,K);
+    }
+
+    // the open boundary faces: first-order upwind
+    if(sbw>0)
+    {
+    nhf_host_par K = H;
+    K.n = int(sbw*H.knoz);
+    int *k = K.a;
+    k[0]=offI[NI_SBW]; k[1]=offF[NA_SBN]; k[2]=offF[NA_SBQ]; k[3]=offF[NA_STX]; k[4]=offF[NA_STY]; k[5]=offF[NA_U];
+    k[6]=offF[NA_V]; k[7]=offF[NA_W]; k[8]=offF[NA_FXU]; k[9]=offF[NA_FXV]; k[10]=offF[NA_FXW]; k[11]=offF[NA_FYU];
+    k[12]=offF[NA_FYV]; k[13]=offF[NA_FYW];
+    run(NHK_sadvbc,K);
+    }
+
+    {
+    nhf_host_par K = H;
+    cells(K,0,H.knox,0,H.knoy,0,H.knoz);
+    K.sa = a;
+    K.sal = 1.0-a;
+    K.n = int(N);
+    int *k = K.a;
+    k[0]=offF[NA_FXU]; k[1]=offF[NA_FXV]; k[2]=offF[NA_FXW]; k[3]=offF[NA_FYU]; k[4]=offF[NA_FYV]; k[5]=offF[NA_FYW];
+    k[6]=offF[UHs]; k[7]=offF[VHs]; k[8]=offF[WHs]; k[9]=offF[UHo]; k[10]=offF[VHo]; k[11]=offF[WHo];
+    k[12]=offF[NA_UH0]; k[13]=offF[NA_VH0]; k[14]=offF[NA_WH0]; k[15]=offF[NA_SWL0]; k[16]=offF[NA_DXN]; k[17]=offF[NA_DYN];
+    k[18]=offF[NA_SGE]; k[19]=offF[NA_U]; k[20]=offF[NA_V]; k[21]=offF[NA_W]; k[22]=offF[NA_VISC]; k[23]=offF[NA_EV];
+    k[24]=offF[NA_DXP]; k[25]=offF[NA_DYP]; k[26] = fcon ? int(offF[NA_FC]) : -1;
+    k[27]=offB[NB_F4]; k[28]=offB[NB_WET]; k[29]=offB[NB_FS4];
+    run(NHK_srhs,K);
+    }
+}
+
+// si_predictor_end, and the density of the last pass (A 620)
+void nhflow_device::si_pend(lexer *p, int pass)
+{
+    nhf_host_par H = si_par(p);
+    H.si |= 1;
 
     // si_predictor_end
     {
@@ -768,6 +861,13 @@ void nhflow_device::si_pass(lexer *p, int pass)
     // estimate keeps that of the step before)
     if(pass>0 && p->A620>0)
     tr_density(p,H);
+}
+
+// si_assemble, si_rhs: the face columns, the open faces, the eta system
+void nhflow_device::si_assemble(lexer *p)
+{
+    nhf_host_par H = si_par(p);
+    H.si |= 1;
 
     // si_assemble: the x- and y-faces
     for(int dir=1; dir<=2; ++dir)
@@ -820,9 +920,13 @@ void nhflow_device::si_pass(lexer *p, int pass)
     k[6]=offF[NA_SETI]; k[7]=offF[NA_SE0]; k[8]=offF[NA_DXN]; k[9]=offF[NA_DYN]; k[10]=offF[NA_SGE]; k[11]=offB[NB_FS4];
     run(NHK_srhsw,K);
     }
+}
 
-    // the eta system on the host
-    si_solve(p);
+// the face discharges of t^{n+1}, the transport of the step (the estimate) or of the step (the second pass: si_end_faces)
+void nhflow_device::si_faces(lexer *p)
+{
+    nhf_host_par H = si_par(p);
+    H.si |= 1;
 
     // the face discharges of t^{n+1} (the estimate: the transport of the step; the second pass: si_end_faces)
     for(int dir=1; dir<=2; ++dir)
@@ -1060,9 +1164,9 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
 
         for(i=0; i<i1; ++i)
         for(j=0; j<j1; ++j)
-        if(fabs(v[IJ]-c[IJ])>m)
+        if(nhf_cdiff(v[IJ],c[IJ])>m)
         {
-        m = fabs(v[IJ]-c[IJ]);
+        m = nhf_cdiff(v[IJ],c[IJ]);
         mi=i; mj=j;
         }
 
@@ -1095,16 +1199,16 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
         for(i=0; i<i1; ++i)
         for(j=0; j<j1; ++j)
         for(k=0; k<p->knoz; ++k)
-        if(fabs(v[IJK]-c[IJK])>m)
+        if(nhf_cdiff(v[IJK],c[IJK])>m)
         {
-        m = fabs(v[IJK]-c[IJK]);
+        m = nhf_cdiff(v[IJK],c[IJK]);
         mi=i; mj=j; mk=k;
         }
 
         if(where && m>0.0)
         {
         i=mi; j=mj; k=mk;
-        cout<<"   "<<name<<" at "<<i<<" "<<j<<" "<<k<<": device "<<v[IJK]<<" CPU "<<c[IJK]<<endl;
+        cout<<"   "<<name<<" at "<<i<<" "<<j<<" "<<k<<": device "<<v[IJK]<<" CPU "<<c[IJK]<<" (WL "<<d->WL(i,j)<<", wet "<<p->wet[IJ]<<", flag "<<p->flag4[IJK]<<")"<<endl;
         }
 
         res.push_back(std::make_pair(std::string(name),m));
@@ -1135,7 +1239,7 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
     for(j=0; j<p->knoy; ++j)
     for(k=0; k<=p->knoz; ++k)
     if(p->flag7[FIJK]>0)
-    m = MAX(m,fabs(v[FIJK]-d->omegaF[FIJK]));
+    m = MAX(m,nhf_cdiff(v[FIJK],d->omegaF[FIJK]));
     res.push_back(std::make_pair(std::string("omega"),m));
     }
 
@@ -1143,8 +1247,12 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
     int nw=0;
     for(i=0; i<p->knox; ++i)
     for(j=0; j<p->knoy; ++j)
-    if(int(B[offB[NB_WET]+IJ])!=(p->wet[IJ]!=0 ? 1 : 0))
+    if(p->flagslice4[IJ]>0 && int(B[offB[NB_WET]+IJ])!=(p->wet[IJ]!=0 ? 1 : 0))
+    {
+    if(where && nw==0)
+    cout<<"   wet at "<<i<<" "<<j<<": device "<<int(B[offB[NB_WET]+IJ])<<" CPU "<<p->wet[IJ]<<" WL "<<d->WL(i,j)<<" flag "<<p->flagslice4[IJ]<<endl;
     ++nw;
+    }
     res.push_back(std::make_pair(std::string("wet flags differ"),double(nw)));
     }
 

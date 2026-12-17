@@ -223,6 +223,7 @@ struct reefamr_comms_off
 
 class reefamr : public increment
 {
+    friend class nhflow_device_mb;     // the multi-block grid on a device (A 500): the grids, their fills
 public:
     reefamr(lexer*, ghostcell*);
     virtual ~reefamr();
