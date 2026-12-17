@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_2d_regular",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_2d_regular",
+ "same_as_rtol": 1e-10,
+ "description": "fnpf_2d_regular on the reference device in double (N 60 3): a 2D flume (one cell in y) with regular waves, the stages on the device and the Laplace equation solved on the host; same_as the CPU run within 1e-10.",
+ "tags": [
+  "quick",
+  "2d",
+  "fnpf",
+  "waves",
+  "device"
+ ],
+ "covers": [
+  "FNPF device path (N 60): a 2D grid in double"
+ ],
+ "architect": "Hans Bihs"
+}

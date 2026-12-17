@@ -1,5 +1,5 @@
 {
- "description": "FNPF 3D basin with a sloping bed, short-crested irregular waves (B 92 31, B 130 2) from a relaxation zone to a relaxation beach, RK3, WENO5, no wetting and drying (A 343 0), no breaking: a 3 m ramp in x across the basin and a 1.5 m ramp in y between y = 40 m and 110 m (the bed is level at the four walls), 48 x 24 x 8 cells, adaptive time step (N 47 0.8). The CPU run of the device cases fnpf_3d_basin_slope_a300_3 and _a300_2.",
+ "description": "FNPF 3D basin with a sloping bed, short-crested irregular waves (B 92 31, B 130 2) from a relaxation zone to a relaxation beach, RK3, WENO5, no wetting and drying (A 343 0), no breaking: a 3 m ramp in x across the basin and a 1.5 m ramp in y between y = 40 m and 110 m (the bed is level at the four walls), 48 x 24 x 8 cells, adaptive time step (N 47 0.8). The CPU run of the device cases fnpf_3d_basin_slope_n60_3 and _n60_2.",
  "solver": "fnpf",
  "np": 1,
  "steps": 160,
