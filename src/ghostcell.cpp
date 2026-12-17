@@ -181,10 +181,15 @@ void ghostcell::gc_ini(lexer* p)
         gclabel_lsm_in=0;
     }
 
-    // B 100 1: relaxation wave generation (B 98 2) with the wave flux through the inlet face
+    // B 100 1|2: relaxation wave generation (B 98 2) with the wave flux through the inlet face
     // (iowave::relax_inlet_flux sets the face, no wall there)
-    if(p->B98==2 && p->B100==1 && p->A10==6 && p->W10<=0.0)
+    if(p->B98==2 && (p->B100==1 || p->B100==2) && p->A10==6 && p->W10<=0.0)
         gclabel_u_in=0;
+
+    // B 100 2 closes the air part of the inlet face: the water flux of the wave enters the domain net,
+    // so another boundary has to let the displaced air out, e.g. an open top (patch outlet, B 441 + B 412)
+    if(p->B98==2 && p->B100==2 && p->A10==6 && p->W10<=0.0 && p->B412==0 && p->mpirank==0)
+        cout<<"!!! B 100 2: no pressure outlet patch (B 412). The net inflow of the wave needs a boundary to leave through, e.g. an open top (B 441 + B 412) !!!"<<endl;
 
     // pressure bc labels
     gclabel_press=4;
