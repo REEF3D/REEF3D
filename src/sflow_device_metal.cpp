@@ -685,6 +685,14 @@ kernel void k_sil_mask(constant sfl_par &P [[buffer(0)]],
     sil_mask(P,int(g.x),int(g.y),v,m);
 }
 
+kernel void k_sil_pupdm(constant sfl_par &P [[buffer(0)]],
+                  const device float *sc [[buffer(1)]], const device float *z [[buffer(2)]],
+                  device float *p [[buffer(3)]], const device uchar *m [[buffer(4)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_pupdm(P,int(g.x),int(g.y),sc,z,p,m);
+}
+
 kernel void k_sis_wd_back(constant sfl_par &P [[buffer(0)]],
                   device float *pw [[buffer(1)]], const device float *pw0 [[buffer(2)]],
                   uint2 g [[thread_position_in_grid]])

@@ -1445,6 +1445,11 @@ void sflow_device::step_finish()
     solid_ghosts_e(0);
 }
 
+void sflow_device::flush()
+{
+    be->flush();
+}
+
 bool sflow_device::wait()
 {
     const double t0=now();

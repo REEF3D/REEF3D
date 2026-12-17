@@ -33,6 +33,8 @@ Architect: Hans Bihs
 #include<iostream>
 #include<map>
 #include<cmath>
+#include<chrono>
+#include<cstdlib>
 
 // SFLOW on a device (A 270) on a multi-block grid (G 50 1, DIVEMesh R 20 1): the native grid (block 0, with the ring of
 // cells around its faces with an interface) on pdev, every block 1.. on a device of its own (its lexer and fields of
@@ -61,11 +63,37 @@ struct sflow_f::device_mb
     std::vector<long> rows0;
     std::vector<std::vector<long>> rows;
     int iter = 0, passes = 0;
+    // REEF3D_SFLOW_DEVICE_MBSERIAL=1: the devices waited for one after the other (each starts its work when the host
+    // waits for it); REEF3D_SFLOW_DEVICE_MBCG=3: three waits per iteration of the eta solve (the directions of the cells
+    // around the grids copied after the update of p)
+    bool serial = false;
+    int cgw = 2;
+    // the host time of the parts of the step (s), the rounds of waits
+    double tfill = 0.0, tedge = 0.0, tlaunch = 0.0, tsolve = 0.0, twd = 0.0, tpull = 0.0, tts = 0.0;
+    long rounds = 0, steps = 0, itot = 0;
 };
 
 namespace
 {
 inline long dq_of(const lexer *q, int i, int j) { return long(i-q->imin)*q->jmax + (j-q->jmin); }
+
+double mb_now()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// all devices waited for: all start their work first, then the host waits for each (serial: one after the other)
+bool mb_wait(const std::vector<sflow_device*> &D, bool serial)
+{
+    if(!serial)
+    for(auto d : D)
+    d->flush();
+
+    bool good = true;
+    for(auto d : D)
+    good = d->wait() && good;
+    return good;
+}
 }
 
 void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -92,6 +120,10 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
     pdmb = new device_mb;
     device_mb &M = *pdmb;
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_MBSERIAL"))
+    M.serial = atoi(e)!=0;
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_MBCG"))
+    M.cgw = atoi(e)==3 ? 3 : 2;
     pamr->device_blocks(M.blk);
 
     // the open faces of the blocks: the edge zones of the i faces (B 522, B 520 methods 3-6) with the semi-implicit step
@@ -315,10 +347,10 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 bool sflow_f::device_mb_fill(bool last)
 {
     device_mb &M = *pdmb;
-    bool good = pdev->wait();
-
-    for(auto d : M.dev)
-    good = d->wait() && good;
+    std::vector<sflow_device*> D(1,pdev);
+    D.insert(D.end(),M.dev.begin(),M.dev.end());
+    bool good = mb_wait(D,M.serial);
+    ++M.rounds;
 
     if(last)
     pdev->mb_cells(M.rq,M.ru,M.rv,M.rw);
@@ -393,6 +425,8 @@ bool sflow_f::device_mb_timestep(lexer *p, ghostcell *pgc)
 void sflow_f::device_mb_pull(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     device_mb &M = *pdmb;
+    const double t0 = mb_now();
+    struct add_on_exit { double &t; double t0; ~add_on_exit() { t += mb_now()-t0; } } ae{M.tpull,t0};
 
     if(M.ru.size()==M.rq.size())
     {
@@ -445,7 +479,18 @@ void sflow_f::device_mb_end(lexer *p)
     }
 
     if(p->mpirank==0)
+    {
     cout<<"SFLOW device: the blocks 1.. "<<nl<<" launches, "<<nw<<" waits"<<endl;
+    if(M.steps>0)
+    {
+    const double st = double(M.steps);
+    cout<<"SFLOW device: multi-block step, host ms per step ("<<(M.serial ? "serial waits" : "all devices start, then the waits")
+        <<", "<<M.cgw<<" waits per iteration of the eta solve): fills "<<1000.0*M.tfill/st<<", open faces "<<1000.0*M.tedge/st
+        <<", launches "<<1000.0*M.tlaunch/st<<", eta solve "<<1000.0*M.tsolve/st<<" (wet/dry patterns "<<1000.0*M.twd/st
+        <<"), fields to the host "<<1000.0*M.tpull/st<<", time step "<<1000.0*M.tts/st<<"; "<<double(M.rounds)/st<<" rounds of waits, "
+        <<double(M.itot)/st<<" iterations per step"<<endl;
+    }
+    }
 }
 
 // the arrays a (numbers) and ab (bytes) of the cells around the grids and the ring from the cells they stand for, with all
@@ -453,16 +498,18 @@ void sflow_f::device_mb_end(lexer *p)
 bool sflow_f::device_mb_fill_arrays(const std::vector<int> &a, const std::vector<int> &ab)
 {
     device_mb &M = *pdmb;
-    bool good = pdev->wait();
-
-    for(auto d : M.dev)
-    good = d->wait() && good;
+    std::vector<sflow_device*> D(1,pdev);
+    D.insert(D.end(),M.dev.begin(),M.dev.end());
+    const double t0 = mb_now();
+    bool good = mb_wait(D,M.serial);
+    ++M.rounds;
 
     auto dv = [&](int k) { return k<0 ? pdev : M.dev[k]; };
 
     for(auto &c : M.cp)
     dv(c.d)->mb_copy_arrays(*dv(c.s),a,ab,c.dq,c.sq);
 
+    M.tfill += mb_now()-t0;
     return good;
 }
 
@@ -473,6 +520,8 @@ bool sflow_f::device_mb_fill_arrays(const std::vector<int> &a, const std::vector
 void sflow_f::device_mb_si_step(lexer *p, ghostcell *pgc)
 {
     device_mb &M = *pdmb;
+    const double ts0 = mb_now(), tf0 = M.tfill, tv0 = M.tsolve, te0 = M.tedge;
+    ++M.steps;
     pamr->device_follow(p);
 
     static const std::vector<int> st = {SFA_ETA0,SFA_ETA1,SFA_ETA2,SFA_EL0,SFA_EL1,SFA_EL2,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SIA_WLO};
@@ -484,10 +533,12 @@ void sflow_f::device_mb_si_step(lexer *p, ghostcell *pgc)
     // the open faces of the blocks (B 522): the boundary faces of the step from the cells along them, as the native
     // grid's (sflow_momentum_SI::device_edges; sflow_amr::si_step: bc_setup of every grid in si_begin)
     {
+        const double t0 = mb_now();
         reefamr_comms_off guard(pgc);
         for(size_t k=0; k<M.dev.size(); ++k)
         if(M.blk[k].open && M.blk[k].psim!=nullptr)
         M.blk[k].psim->device_edges(M.blk[k].pp,M.blk[k].b,pgc,M.dev[k]);
+        M.tedge += mb_now()-t0;
     }
 
     pdev->si_begin(p);
@@ -544,12 +595,18 @@ void sflow_f::device_mb_si_step(lexer *p, ghostcell *pgc)
     d->si_sweep();
 
     // the face velocities of the ring as the CPU step leaves them (sflow_momentum_SI::cell_update before the fill)
+    if(!M.serial)
+    for(auto d : M.dev)
+    d->flush();
     pdev->wait();
     pdev->mb_cells(M.rq,M.ru,M.rv,M.rw);
 
     device_mb_fill_arrays(st,wb);
 
     pdev->si_sweep();
+
+    // the host time of the step without the fills, the open faces and the solve: the launches
+    M.tlaunch += (mb_now()-ts0) - (M.tfill-tf0) - (M.tsolve-tv0) - (M.tedge-te0);
 }
 
 // one eta system over all grids (reefamr::rsi_solve): CG on the increment of the level of the rows of all grids, the
@@ -559,13 +616,23 @@ void sflow_f::device_mb_si_step(lexer *p, ghostcell *pgc)
 void sflow_f::device_mb_si_solve()
 {
     device_mb &M = *pdmb;
+    const double t00 = mb_now(), tf00 = M.tfill;
     std::vector<sflow_device*> D(1,pdev);
     for(auto d : M.dev)
     D.push_back(d);
 
-    auto wait_all = [&]() { bool g=true; for(auto d : D) g = d->wait() && g; return g; };
+    auto wait_all = [&]() { ++M.rounds; return mb_wait(D,M.serial); };
     auto sum = [&](int k) { double s=0.0; for(auto d : D) s += d->mb_sc(k); return s; };
     auto set = [&](int k, double v) { for(auto d : D) d->mb_sc_set(k,v); };
+    auto dv = [&](int k) { return k<0 ? pdev : M.dev[k]; };
+
+    // the direction of the cells around the grids, p = z + beta p of the cells they stand for, from the host before
+    // the devices update p on their rows (M.cgw 2: two waits per iteration)
+    auto fill_pp = [&](int col, int slot)
+    {
+        for(auto &c : M.cp)
+        dv(c.d)->mb_fill_pp(*dv(c.s),c.dq,c.sq,col,slot);
+    };
 
     const int wdmax = pdev->si_wdmax();
     const double tol = pdev->si_tol();
@@ -591,12 +658,21 @@ void sflow_f::device_mb_si_solve()
         r00 = rr;
 
         set(cur,rz);
+
+        if(M.cgw==2)
+        {
+            fill_pp(1,cur);
+            for(auto d : D)
+            d->mb_pupd_rows(1,cur);
+        }
+        else
         for(auto d : D)
         d->mb_pupd(1,cur);
 
         int it = 0;
         while(it<maxit && r00>0.0 && rr>tol*tol*r00 && std::isfinite(rr))
         {
+            if(M.cgw==3)
             device_mb_fill_arrays({SIA_PP},{});
 
             for(auto d : D)
@@ -615,6 +691,13 @@ void sflow_f::device_mb_si_solve()
             set(5-cur,sum(5-cur));
             rr = sum(1);
 
+            if(M.cgw==2)
+            {
+                fill_pp(0,cur);
+                for(auto d : D)
+                d->mb_pupd_rows(0,cur);
+            }
+            else
             for(auto d : D)
             d->mb_pupd(0,cur);
 
@@ -631,26 +714,37 @@ void sflow_f::device_mb_si_solve()
         if(wdmax==1)
         break;
 
+        // the new wet pattern on all grids: all start, then the host waits for each
+        const double tw = mb_now();
         long change = 0;
-        pdev->mb_wd_pass();
+        for(auto d : D)
+        d->mb_wd_begin();
+        if(!M.serial)
+        for(auto d : D)
+        d->flush();
+        pdev->mb_wd_end();
         change += pdev->mb_changed(M.rows0);
         for(size_t k=0; k<M.dev.size(); ++k)
         {
-        M.dev[k]->mb_wd_pass();
+        M.dev[k]->mb_wd_end();
         change += M.dev[k]->mb_changed(M.rows[k]);
         }
+        M.twd += mb_now()-tw;
 
         if(change==0)
         break;
     }
 
     pdev->mb_set_counts(M.iter,M.passes);
+    M.itot += M.iter;
+    M.tsolve += (mb_now()-t00) - (M.tfill-tf00);
 }
 
 // the time step of the semi-implicit step over all grids (sflow_amr::si_timestep)
 bool sflow_f::device_mb_si_timestep(lexer *p, ghostcell *pgc)
 {
     device_mb &M = *pdmb;
+    struct add_on_exit { double &t; double t0; ~add_on_exit() { t += mb_now()-t0; } } ae{M.tts,mb_now()};
     bool good = true;
     reefamr_comms_off guard(pgc);
 

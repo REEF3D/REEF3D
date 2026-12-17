@@ -264,6 +264,8 @@ public:
     int rk_stages() const {return rk;}
     //  waits for the device (false: it failed)
     bool wait();
+    //  the launches so far start on the device without waiting for them (several devices: all start, then all wait)
+    void flush();
     //  the cells dq take the whole state of the explicit step of the cells sq of the device src (the same precision):
     //  the levels and momenta of the three stage states, the velocities, both wet flags; with the device waited for
     void mb_copy(const sflow_device &src,const std::vector<long> &dq,const std::vector<long> &sq);
@@ -351,11 +353,16 @@ public:
     void mb_si_rows(int pass);              // si_rows (pass 1: from the last increment), the residual of the rows
     void mb_prec_dot(int slot);             // z = M r, the partial sums r.z (sc slot) and r.r (sc 1)
     void mb_pupd(int col,int slot);         // p = z + beta p (col 1: p = z)
+    void mb_pupd_rows(int col,int slot);    // ... on the rows of this grid only (the cells around it: mb_fill_pp)
+    //  the cells dq of this grid: p = z + beta p of the cells sq of src (as its mb_pupd will set them; src not yet run)
+    void mb_fill_pp(const sflow_device &src,const std::vector<long> &dq,const std::vector<long> &sq,int col,int slot);
     void mb_ap_dot();                       // Ap of the rows, the partial sum p.Ap (sc 0)
     void mb_xr(int slot);                   // x += alpha p, r -= alpha Ap
     double mb_sc(int k) const {return get(SIA_SC,k);}
     void mb_sc_set(int k,double v) {set(SIA_SC,k,v);}
     void mb_wd_pass();                      // the new wet pattern after a solve (WDUPD, the dry rows without an exit, islands)
+    void mb_wd_begin();                     // ... its launches (all devices start, then mb_wd_end waits for each)
+    void mb_wd_end();
     long mb_changed(const std::vector<long> &rows) const;   // rows whose pattern changed in the last pass
     double si_tol() const {return stol;}
     int si_wdmax() const {return wdmax;}

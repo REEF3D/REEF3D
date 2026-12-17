@@ -1227,7 +1227,45 @@ void sflow_device::mb_xr(int slot)
 
 //  the pattern of a pass of the wetting and drying iteration (si_solve): the new pattern, the dry rows without an exit,
 //  the islands made wet; waits for the device
+void sflow_device::mb_pupd_rows(int col,int slot)
+{
+    si_level(0);
+    P.col=col;
+    P.slot=slot;
+    {const int a[4]={SIA_SC,SIA_Z,SIA_PP,SIA_MBM}; launch(SIK_PUPDM,a,4,ny,nx);}
+    P.col=0;
+}
+
+namespace
+{
+template<class R> void mb_fill_pp_r(char *dbase,long dpp,const char *sbase,long spp,long sz,long ssc,
+                                    const std::vector<long> &dq,const std::vector<long> &sq,int col,int slot)
+{
+    R *p=(R*)(dbase+dpp);
+    const R *ps=(const R*)(sbase+spp), *zs=(const R*)(sbase+sz), *sc=(const R*)(sbase+ssc);
+    const R old=sc[slot];
+    const R be=(col==0 && old>R(0)) ? sc[5-slot]/old : R(0);
+
+    for(size_t m=0;m<dq.size();++m)
+    p[dq[m]]=zs[sq[m]] + be*ps[sq[m]];
+}
+}
+
+void sflow_device::mb_fill_pp(const sflow_device &src,const std::vector<long> &dq,const std::vector<long> &sq,int col,int slot)
+{
+    if(bits==32)
+    mb_fill_pp_r<float>(base,off[SIA_PP],src.base,src.off[SIA_PP],src.off[SIA_Z],src.off[SIA_SC],dq,sq,col,slot);
+    else
+    mb_fill_pp_r<double>(base,off[SIA_PP],src.base,src.off[SIA_PP],src.off[SIA_Z],src.off[SIA_SC],dq,sq,col,slot);
+}
+
 void sflow_device::mb_wd_pass()
+{
+    mb_wd_begin();
+    mb_wd_end();
+}
+
+void sflow_device::mb_wd_begin()
 {
     const int E=SFA_ETA0+le, L=SFA_EL0+le;
 
@@ -1245,7 +1283,10 @@ void sflow_device::mb_wd_pass()
     {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
     si_sums(SIA_PART1,SIA_ROW1,18);
     P.col=0;
+}
 
+void sflow_device::mb_wd_end()
+{
     bool good=wait();
     sdry=(long)(get(SIA_SC,17) + 0.5);
     double left=get(SIA_SC,18);
