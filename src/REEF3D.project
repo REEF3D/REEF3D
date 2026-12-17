@@ -1636,6 +1636,7 @@
         <File Name="cfd_amr_geom.cpp"/>
         <File Name="cfd_amr_force.cpp"/>
         <File Name="cfd_amr_zone.cpp"/>
+        <File Name="cfd_amr_lvc.cpp"/>
       </VirtualDirectory>
       <File Name="reefamr.cpp"/>
       <File Name="reefamr_regrid.cpp"/>
