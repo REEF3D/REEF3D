@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_dambreak_onestep_n59_2",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_2d_dambreak_onestep_n59_2",
+ "description": "cfd_2d_dambreak_onestep_n59_2 (N 40 5 with N 59 2) with the Godunov convection on the reference device in double (N 60 3): the mass flux with the density of the level set at the half step of its transport on the faces (cfk_hdens), the first-order update and the advective form where the second-order update is not taken; `same_as` the CPU run bit for bit",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "closed",
+  "device"
+ ],
+ "covers": [
+  "godunov_device with N 59 2 (the level set before its last transport from momentum_rk, convection::consistent_set)",
+  "the fallbacks of cfk_gtermc at a violent free surface"
+ ]
+}
