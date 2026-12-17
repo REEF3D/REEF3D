@@ -709,8 +709,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     std::vector<std::vector<double> > shx, shy;
     lb[NB_SRMG] = 0;
 
-    // (a grid of the multi-block grid: the V-cycles of the preconditioner of the eta system of all grids, nhflow_device_mb)
-    if(p->A534==1 && bits==32 && getenv("REEF3D_NHFLOW_DEVICE_HOSTSOLVE")==nullptr)
+    // (a grid of the multi-block grid: only for the V-cycles of the preconditioner of the eta system of all grids on the
+    // device, REEF3D_NHFLOW_DEVICE_MB_VCYCLES=1, nhflow_device_mb)
+    if(p->A534==1 && bits==32 && getenv("REEF3D_NHFLOW_DEVICE_HOSTSOLVE")==nullptr
+       && (ar==nullptr || getenv("REEF3D_NHFLOW_DEVICE_MB_VCYCLES")!=nullptr))
     {
         nhf_rmg_levels(p,1,sdesc,shx,shy);
         const rmg_layout lay(p->knox,p->knoy,1,true,true);

@@ -357,7 +357,9 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         I[m->offT + long(ng)*S_N + s] = sk[s];
     }
 
-    // single precision: the V-cycles of the preconditioner of the eta system on the REEFMG devices of the grids
+    // single precision, REEF3D_NHFLOW_DEVICE_MB_VCYCLES=1: the V-cycles of the preconditioner of the eta system on the
+    // REEFMG devices of the grids. Not the default: on the Tagus (6 grids, free time step) a V-cycle of all grids took
+    // 3.8 ms on the M3 Max and the eta solve 92 ms, against 35 ms with the V-cycles on the CPU (validation 18 and 19)
     m->vdev = true;
     for(nhflow_device *x : m->dev)
     m->vdev = m->vdev && x->srmg!=nullptr;
