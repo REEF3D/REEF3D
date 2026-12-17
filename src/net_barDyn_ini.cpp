@@ -161,7 +161,7 @@ void net_barDyn::twineStiffness(lexer *p)
     C1b_ = VectorXd::Constant(nf, C1_);
     C2b_ = VectorXd::Constant(nf, C2_);
 
-    if (p->X326 != 1 || meshID.size() == 0 || l_c <= 0.0)
+    if (p->X326 < 1 || meshID.size() == 0 || l_c <= 0.0)
     return;
 
     double A = 0.0;
