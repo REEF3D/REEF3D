@@ -157,6 +157,14 @@ namespace coral
         double gmres_tol = 1.0e-10;        //   relative residual
         int gmres_restart = 100;
         int gmres_maxit = 3000;
+        // damping of the free surface on the panels of a damping patch (panel::damp, panel_mesh::add_damping; solve()
+        // with the dense solver only): the linear free-surface condition with a damping term, phi_tt + eps w phi_t
+        // + g phi_z = 0 there (Chen 2005's epsilon), against the undamped resonance of the water between two bodies.
+        // The patch's sources just below z = 0 take water in proportion to the pressure: sigma = -i eps K phi (K = w^2/g,
+        // exp(-i w t)), which is that condition in the limit of the patch at z = 0. 0: no damping (sigma = 0 there)
+        double fs_damping = 0.0;
+        // free-surface elevation at these points (z = 0), per frequency in panel_solver::probe_eta
+        std::vector<Vec3> probes;
         std::vector<double> mass;          // per body [kg]
         std::vector<Vec3> cog;             // per body, global
         std::vector<Mat3> inertia;         // per body, about the cog, global axes
@@ -256,6 +264,10 @@ namespace coral
         Eigen::MatrixXd drift_ctrl;        // control surface: surge, sway, yaw (about the reference point) per body
         Eigen::MatrixXcd rao;
         std::vector<double> energy_balance;
+        // the elevation at panel_options::probes, per frequency (sorted) a matrix probes x (6 nbody + M + headings),
+        // exp(i w t): the radiated wave per unit displacement of each mode, then per heading the wave on the fixed
+        // bodies (incident and diffracted) per unit wave amplitude
+        std::vector<Eigen::MatrixXcd> probe_eta;
 
     private:
         const panel_mesh &m;
@@ -264,6 +276,7 @@ namespace coral
         bool fd = false;                   // finite depth
         bool sym = false;                  // symmetric about y = 0
         bool symx = false;                 // and about x = 0
+        int ndamp = 0;                     // panels of damping patches
         std::vector<int> rows;             // the panels of the rows (y > 0 with symmetry, else all)
         std::vector<int> mir;              // mirror image of each panel about y = 0
         std::vector<int> mirx;             // and about x = 0

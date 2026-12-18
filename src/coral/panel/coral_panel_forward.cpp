@@ -142,6 +142,8 @@ double maruo_integral(double U, double we, double k0, double cb, double g, doubl
 
 std::vector<seakeeping_result> panel_solver::seakeeping(const seakeeping_options &so)
 {
+    if(ndamp > 0)
+        throw std::runtime_error("coral::panel_solver: seakeeping() not with a damping patch of the free surface");
     if(nb != 1) throw std::runtime_error("coral::panel_solver::seakeeping: one body only");
     if(!o.modes.empty()) throw std::runtime_error("coral::panel_solver::seakeeping: generalized modes are of solve() only");
     if(fd) throw std::runtime_error("coral::panel_solver::seakeeping: deep water only");

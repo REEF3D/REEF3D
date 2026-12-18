@@ -56,6 +56,7 @@ namespace coral
         double size = 0.0;     // largest distance from the centroid to a vertex
         int body = 0;
         bool lid = false;      // a lid panel inside the waterline (against irregular frequencies), not body surface
+        bool damp = false;     // a panel of a damping patch just below the free surface outside the bodies (lid too)
     };
 
     struct panel_hydrostatics
@@ -108,6 +109,11 @@ namespace coral
         // edge), cells with their centre inside, corners pulled inside; at z (>= 0: 0.1 h below the still water level);
         // returns the number of lid panels
         int add_lid(double z=1.0, double h=-1.0);
+        // a damping patch of the free surface (panel_options::fs_damping; e.g. the gap between two hulls side by side):
+        // the rectangle x0..x1, y0..y1 in cells of about h, at z (>= 0: 0.1 h below the still water level); cells that
+        // reach inside a body's waterline are left out; a rectangle symmetric about y = 0 (x = 0) gets an even number
+        // of rows (columns). Returns the number of panels (lid and damp)
+        int add_damping(double x0, double x1, double y0, double y1, double h, double z=1.0);
         // ASCII VTK polydata of the panels (body index as cell data)
         void write_vtk(const std::string &file) const;
 

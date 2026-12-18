@@ -658,4 +658,55 @@ int panel_mesh::add_lid(double z, double h)
     return added;
 }
 
+int panel_mesh::add_damping(double x0, double x1, double y0, double y1, double h, double z)
+{
+    if(!(x1 > x0) || !(y1 > y0) || !(h > 0.0))
+        throw std::runtime_error("coral::panel_mesh: damping patch: x1 > x0, y1 > y0, h > 0");
+    // the waterlines of all bodies: panel edges with both ends at z = 0
+    std::vector<std::array<double,4>> seg;
+    for(const panel &q : p)
+    {
+        if(q.lid) continue;
+        const double tol = 1e-6*(1.0 + q.size);
+        for(int k = 0; k < q.nv; ++k)
+        {
+            const Vec3 &a = q.v[k], &c = q.v[(k + 1) % q.nv];
+            if(std::fabs(a(2)) < tol && std::fabs(c(2)) < tol && (c - a).norm() > tol)
+                seg.push_back({a(0), a(1), c(0), c(1)});
+        }
+    }
+    auto inside = [&seg](double x, double y)
+    {
+        bool in = false;
+        for(const auto &s : seg)
+            if((s[1] > y) != (s[3] > y) && x < s[0] + (y - s[1])*(s[2] - s[0])/(s[3] - s[1]))
+                in = !in;
+        return in;
+    };
+    int nx = std::max(1, (int)std::ceil((x1 - x0)/h - 1e-9)), ny = std::max(1, (int)std::ceil((y1 - y0)/h - 1e-9));
+    if(std::fabs(y0 + y1) < 1e-9*(y1 - y0) && ny % 2) ++ny;
+    if(std::fabs(x0 + x1) < 1e-9*(x1 - x0) && nx % 2) ++nx;
+    const double dx = (x1 - x0)/nx, dy = (y1 - y0)/ny, zl = z < 0.0 ? z : -0.1*h;
+    int added = 0;
+    for(int i = 0; i < nx; ++i)
+        for(int j = 0; j < ny; ++j)
+        {
+            const double xc = x0 + (i + 0.5)*dx, yc = y0 + (j + 0.5)*dy;
+            // the centre and the corners (taken a little inside the cell: a hull side may lie on the patch's edge)
+            bool in = inside(xc, yc);
+            const double cx[4] = {-0.5, 0.5, 0.5, -0.5}, cy[4] = {-0.5, -0.5, 0.5, 0.5};
+            std::vector<Vec3> v;
+            for(int k = 0; k < 4; ++k)
+            {
+                in = in || inside(xc + 0.998*cx[k]*dx, yc + 0.998*cy[k]*dy);
+                v.push_back(Vec3(xc + cx[k]*dx, yc + cy[k]*dy, zl));
+            }
+            if(in) continue;
+            const size_t n0 = p.size();
+            add(v, 0, true);
+            if(p.size() > n0) {p.back().damp = true; ++added;}
+        }
+    return added;
+}
+
 }

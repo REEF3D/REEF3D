@@ -23,6 +23,7 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 ```
 hydro <name> panel <mesh> [scale <s>] [rotz <deg>] [at <x y z>] [panel <mesh of the next body> ...] bodies <b1> [<b2> ...]
       frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [save <db>] [vtk <file>]
+      [fs_damping <eps> <x0> <x1> <y0> <y1> <h>] [elevation <file> <x> <y> [<x> <y> ...]]
       [drift <fixed|free> [drift_method <far|near|both|control|all>] [drift_control <factor>] [drift_stiffness <mode> <k>]
              [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>] [qtf]]
       [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
@@ -71,6 +72,33 @@ more (the QTF is interpolated between the frequencies). Validation 54, a row of 
 the pairs of distant headings count). The QTF within `qtf_band` is stored banded (the frequency pairs within the band
 only, `qtf_band` in the database file), and with `interaction` it is made frequency by frequency, keeping the
 first-order fields of the frequencies within the band only.
+
+**Damping of the free surface between two bodies (`fs_damping`) and the elevation at points (`elevation`;
+2026-12-18).** Potential flow leaves the water in the gap between two hulls side by side undamped but for its
+radiation; the resonance comes out several times too high. `fs_damping <eps> <x0> <x1> <y0> <y1> <h>` puts a patch of
+source panels on the rectangle (cells of about h, 0.1 h below z = 0; cells that reach inside a waterline are left
+out) which take water in proportion to the pressure, sigma = -i eps K phi: in the limit of the patch at z = 0 the
+free-surface condition phi_tt + eps w phi_t + g phi_z = 0 (Chen 2005's epsilon) on the rectangle. eps is not known
+beforehand: it stands for the losses at the bilges and is set against a measurement. `elevation <file> <x> <y> ...`
+writes the elevation at points per frequency: per heading with the bodies fixed (incident and diffracted wave, per
+unit amplitude), then the radiated wave per unit displacement of each mode. Dense solver only; not with
+`interaction`, `qtf_potential` or the forward-speed solvers; A_inf has no sources on the patch.
+Two fixed boxes 2.47 x 0.6 x 0.18 m, gap 0.12 m, beam waves, elevation at the gap's centre (fnpf-coral validation 25;
+40 x 10 x 4 panels a box, patch cells 0.06 m):
+
+| eps | peak | at w [rad/s] | damping ratio from the half-power band | its rise over eps = 0 | eps/2 |
+|---|---|---|---|---|---|
+| 0 (no patch; with a patch of eps 0 the same to 7e-15) | 6.69 | 5.760 | 0.0110 | | |
+| 0.01 | 4.64 | 5.755 | 0.0157 | 0.0047 | 0.005 |
+| 0.02 | 3.53 | 5.747 | 0.0208 | 0.0098 | 0.010 |
+| 0.05 | 2.04 | 5.705 | 0.0393 | 0.0283 | 0.025 |
+| 0.1 | 1.24 | 5.575 | (no half-power band) | | |
+
+The damping ratio of the gap's mode rises by eps/2, as for an oscillator with the damping eps w. With eps 0.05 the
+peak changes by 0.4 % for patch cells of 0.03 m instead of 0.06 (2.038 / 2.030) and by 2 % for the boxes' panels
+halved (1.991; cells 0.015: 1.986); undamped 6.61 / 6.69 on the two box meshes. Unit test: eps = 0 as without the
+patch (7e-15), the solve with both symmetries as the full one (1e-15), the steps of 1/peak for eps 0.02, 0.04, 0.06 in
+the ratio 0.998, the elevation far from a small sphere the incident wave (3e-4).
 
 `interaction` (several bodies that are translated copies of body 1, not rotated, references translated with them):
 the isolated body is solved once per frequency and the bodies are coupled through cylindrical partial waves

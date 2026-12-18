@@ -1370,9 +1370,48 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 }
                 if(check_only) continue;  // the mesh read; no database solved, no hydro load
                 if(it.has("lid")) pm.add_lid();
+                // 'fs_damping <eps> <x0> <x1> <y0> <y1> <h>': the free surface damped on a rectangle (cells of h; the gap
+                // between two hulls); 'elevation <file> <x> <y> [<x> <y> ...]': the elevation at points
+                for(int i=it.find("fs_damping"); i>=0; i=it.find("fs_damping", i+1))
+                {
+                    po.fs_damping = it.num(i+1);
+                    int nd = 0;
+                    try {nd = pm.add_damping(it.num(i+2), it.num(i+3), it.num(i+4), it.num(i+5), it.num(i+6));}
+                    catch(const std::exception &e) {it.fail(e.what());}
+                    if(nd < 1) it.fail("fs_damping <eps> <x0> <x1> <y0> <y1> <h>: no free surface in the rectangle");
+                }
+                const int iel = it.find("elevation");
+                if(iel >= 0)
+                {
+                    for(int i=iel+2; isnum(i) && isnum(i+1); i+=2) po.probes.push_back(Vec3(it.num(i), it.num(i+1), 0.0));
+                    if(po.probes.empty()) it.fail("elevation <file> <x> <y> [<x> <y> ...]");
+                }
                 if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
-                try {*db = panel_solver(pm, po).solve();}
+                panel_solver ps(pm, po);
+                try {*db = ps.solve();}
                 catch(const std::exception &e) {it.fail(e.what());}
+                if(iel >= 0)
+                {
+                    // per frequency and point: x, y, then re, im of the elevation per unit wave amplitude for each
+                    // heading (bodies fixed), then per unit displacement of each mode (radiation); exp(i w t)
+                    std::ofstream f(path(it.word(iel+1)));
+                    f.precision(10);
+                    f << "# elevation at points (REEF3D::CORAL panel solver), exp(i w t): x y, re im per heading (fixed bodies, per unit\n"
+                      << "# wave amplitude), re im per mode (radiation, per unit displacement); fs_damping " << po.fs_damping << "\n";
+                    const int nrad = db->ndof();
+                    for(int kf=0; kf<(int)ps.probe_eta.size(); ++kf)
+                    {
+                        f << "frequency " << kf+1 << "   # w = " << db->w[kf] << " rad/s\n";
+                        const Eigen::MatrixXcd &e = ps.probe_eta[kf];
+                        for(int a=0; a<(int)po.probes.size(); ++a)
+                        {
+                            f << po.probes[a](0) << " " << po.probes[a](1);
+                            for(int c=nrad; c<(int)e.cols(); ++c) f << " " << e(a,c).real() << " " << e(a,c).imag();
+                            for(int c=0; c<nrad; ++c) f << " " << e(a,c).real() << " " << e(a,c).imag();
+                            f << "\n";
+                        }
+                    }
+                }
                 if(it.has("save")) db->write(path(it.word("save")));
             }
             else if(it.has("wamit"))

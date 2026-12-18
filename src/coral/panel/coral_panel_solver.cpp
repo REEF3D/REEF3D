@@ -57,6 +57,11 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
             throw std::runtime_error("coral::panel_solver: solver iterative not with interaction or qtf_potential (dense only)");
         o.symmetry_x = false;
     }
+    for(const panel &q : m.p) ndamp += q.damp ? 1 : 0;
+    if(ndamp > 0 && (o.solver == 1 || o.interaction || o.qtf_potential))
+        throw std::runtime_error("coral::panel_solver: a damping patch of the free surface not with solver iterative, interaction or qtf_potential");
+    if(o.fs_damping < 0.0 || (o.fs_damping > 0.0 && ndamp == 0))
+        throw std::runtime_error("coral::panel_solver: fs_damping >= 0, with a damping patch (panel_mesh::add_damping)");
     if(fd)
         for(const panel &q : m.p)
             for(int k = 0; k < q.nv; ++k)
@@ -113,7 +118,7 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
             if(found < 0) return false;
             const panel &r = m.p[found];
             Vec3 nm = q.n; nm(ax) = -nm(ax);
-            if(r.lid != q.lid || std::fabs(r.area - q.area) > 1e-6*q.area || (r.n - nm).norm() > 1e-6)
+            if(r.lid != q.lid || r.damp != q.damp || std::fabs(r.area - q.area) > 1e-6*q.area || (r.n - nm).norm() > 1e-6)
                 return false;
             mp[i] = found;
         }
@@ -666,7 +671,7 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
         for(int i = 0; i < N; ++i)
         {
             const Vec3 &c = m.p[i].c, &n = m.p[i].n;
-            if(m.p[i].lid)
+            if(m.p[i].lid && !m.p[i].damp)
             {
                 phiI(i, h) = 0.0;
                 rhs(i, nr + h) = 0.0;
@@ -683,8 +688,18 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
             const cplx p = -I*o.g/omega*fz*std::exp(I*kw*(c(0)*cb + c(1)*sb));
             phiI(i, h) = p;
             rhs(i, nr + h) = -p*(I*kw*cb*n(0) + I*kw*sb*n(1) + kw*tz*n(2));
+            // damping patch: sigma + i eps K (phi + phi_I) = 0
+            if(m.p[i].damp) rhs(i, nr + h) = -I*o.fs_damping*K*p;
         }
     }
+    if(ndamp > 0)
+        for(int a = 0; a < (int)rows.size(); ++a)
+        {
+            const int i = rows[a];
+            if(!m.p[i].damp) continue;
+            D.row(a) = I*o.fs_damping*K*S.row(a);
+            D(a, i) += 1.0;
+        }
 
     Eigen::MatrixXcd sigma, phi;
     if(o.solver == 1) solve_h(omega, fg.get(), false, rhs, sigma, phi);
@@ -701,6 +716,23 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
     {
         const Eigen::VectorXcd Fx = -I*omega*o.rho*(nA.transpose().cast<cplx>()*(phiI.col(h) + phi.col(nr + h)));
         db.X[k][h] = Fx.conjugate();    // exp(i w t)
+    }
+    if(!o.probes.empty())
+    {
+        // eta = i w/g phi (exp(-i w t)): radiation per unit displacement (the velocity -i w), diffraction with the
+        // incident wave; conjugated to exp(i w t)
+        std::vector<Eigen::MatrixXcd> out;
+        const bool far = o.qtf_fs_far;
+        o.qtf_fs_far = false;              // every point directly
+        field(K, fg.get(), sigma, o.probes, out);
+        o.qtf_fs_far = far;
+        Eigen::MatrixXcd e = out[0];
+        e.leftCols(nr) *= K;
+        for(int h = 0; h < nh; ++h)
+            for(int a = 0; a < (int)o.probes.size(); ++a)
+                e(a, nr + h) = I*omega/o.g*e(a, nr + h) + std::exp(I*kw*(o.probes[a](0)*std::cos(o.beta[h]) + o.probes[a](1)*std::sin(o.beta[h])));
+        if((int)probe_eta.size() <= k) probe_eta.resize(k + 1);
+        probe_eta[k] = e.conjugate();
     }
     sigma_rad = sigma.leftCols(nr);
     sigma_dif = sigma.rightCols(nh);
@@ -1183,6 +1215,9 @@ void panel_solver::solve_ainf(hydro_db &db)
             }
         }
     }
+    // damping patch: no sources at w -> infinity (phi = 0 at z = 0)
+    for(int a = 0; a < (int)rows.size() && ndamp > 0; ++a)
+        if(m.p[rows[a]].damp) {D.row(a).setZero(); D(a, rows[a]) = 1.0;}
     Eigen::MatrixXd sigma, phi;
     solve_system(S, D, nj, sigma, phi);
     Eigen::MatrixXd nA = nj;

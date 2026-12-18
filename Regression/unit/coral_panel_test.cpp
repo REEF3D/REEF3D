@@ -2582,6 +2582,74 @@ static void test_hull_pressure()
     }
 }
 
+// damping patch of the free surface (panel_mesh::add_damping, panel_options::fs_damping) in the gap between two fixed
+// boxes side by side in beam waves, and the elevation at points (panel_options::probes): with eps = 0 the patch changes
+// nothing; the symmetric solve as the full one; the gap's resonance is lowered, 1/peak linearly in eps (a damped
+// oscillator: the damping ratio grows by eps/2)
+static void test_fs_damping()
+{
+    std::cout<<"damping patch of the free surface between two boxes"<<std::endl;
+    const panel_mesh bx = panel_mesh::box(1.0, 0.3, 0.1, 16, 6, 3);
+    auto mesh = [&bx](bool patch)
+    {
+        panel_mesh m;
+        m.append(bx, 0, 1.0, 0.0, Vec3(0.0, 0.2, 0.0));
+        m.append(bx, 1, 1.0, 0.0, Vec3(0.0, -0.2, 0.0));
+        if(patch) m.add_damping(-0.5, 0.5, -0.05, 0.05, 0.05);
+        return m;
+    };
+    const panel_mesh m0 = mesh(false), m1 = mesh(true);
+    int nd = 0;
+    for(const panel &q : m1.p) nd += q.damp ? 1 : 0;
+    check(nd == 40 && m1.size() == m0.size() + 40, fmt("patch 1.0 x 0.1 m in cells of 0.05: %.0f panels", nd));
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.beta = {M_PI/2};
+    o.ref = {Vec3(0.0, 0.2, 0.0), Vec3(0.0, -0.2, 0.0)}; o.probes = {Vec3(0.0, 0.0, 0.0), Vec3(0.3, 0.0, 0.0)};
+    const int nw = 33;
+    for(int i = 0; i < nw; ++i) o.w.push_back(5.0 + 0.125*i);
+    // the peak of the elevation at the gap's centre over the frequencies (parabola through the three highest values)
+    auto peak = [&](const panel_mesh &m, double eps, bool symm, hydro_db &db, double &wp, std::vector<double> &e)
+    {
+        panel_options q = o; q.fs_damping = eps; q.symmetry = symm;
+        panel_solver s(m, q);
+        db = s.solve();
+        e.clear();
+        for(int k = 0; k < nw; ++k) e.push_back(std::abs(s.probe_eta[k](0, 12)));
+        int k = (int)(std::max_element(e.begin() + 1, e.end() - 1) - e.begin());
+        const double a = e[k-1], b = e[k], c = e[k+1], d = 0.5*(a - c)/(a - 2.0*b + c);
+        wp = o.w[k] + 0.125*d;
+        return b - 0.25*(a - c)*d;
+    };
+    hydro_db d0, d1, d2, d3;
+    std::vector<double> e0, e1, e2, e3;
+    double w0, w1, w2, w3;
+    const double p0 = peak(m0, 0.0, true, d0, w0, e0), p1 = peak(m1, 0.0, true, d1, w1, e1);
+    double dz = 0.0;
+    for(int k = 0; k < nw; ++k)
+        dz = std::max({dz, std::fabs(e1[k] - e0[k])/p0, (d1.A[k] - d0.A[k]).norm()/d0.A[k].norm(), (d1.B[k] - d0.B[k]).norm()/d0.A[k].norm()});
+    check(dz < 1e-9, fmt("eps = 0: elevation, A and B as without the patch %.1e (peak %.2f at w %.2f)", dz, p0, w0));
+    const double q1 = peak(m1, 0.02, true, d1, w1, e1), q2 = peak(m1, 0.04, true, d2, w2, e2), q3 = peak(m1, 0.06, true, d3, w3, e3);
+    const double lin = (1.0/q3 - 1.0/q2)/(1.0/q2 - 1.0/q1);
+    check(q1 < 0.8*p0 && q2 < q1 && q3 < q2 && std::fabs(lin - 1.0) < 0.1,
+          fmt("peak with eps 0.02, 0.04, 0.06: %.3f, %.3f, %.3f; steps of 1/peak in the ratio %.3f", q1, q2, q3, lin));
+    std::vector<double> ef;
+    hydro_db df;
+    double wf;
+    const double qf = peak(m1, 0.04, false, df, wf, ef);
+    double ds = std::fabs(qf - q2)/q2;
+    for(int k = 0; k < nw; ++k) ds = std::max({ds, std::fabs(ef[k] - e2[k])/q2, (df.A[k] - d2.A[k]).norm()/d2.A[k].norm()});
+    check(ds < 1e-8, fmt("eps 0.04: the solve with the symmetry about x = 0 and y = 0 against the full one %.1e", ds));
+    // far from a small body the elevation is the incident wave (the scattered wave goes with the waterplane area:
+    // 1.1e-3 for R 0.05, 3.0e-4 for R 0.025)
+    panel_options os; os.rho = 1000.0; os.g = 9.81; os.verbose = false; os.ainf = false; os.beta = {M_PI/6}; os.w = {3.0};
+    os.probes = {Vec3(4.0, 3.0, 0.0)};
+    const panel_mesh sp = panel_mesh::sphere(0.025, 0.0, 12, 4);
+    panel_solver ss(sp, os);
+    ss.solve();
+    const double K = 9.0/9.81;
+    const std::complex<double> ei = std::exp(std::complex<double>(0.0, -K*(4.0*std::cos(M_PI/6) + 3.0*std::sin(M_PI/6))));
+    check(std::abs(ss.probe_eta[0](0, 6) - ei) < 5e-4, fmt("elevation far from a small sphere against the incident wave %.1e", std::abs(ss.probe_eta[0](0, 6) - ei)));
+}
+
 int main()
 {
     test_special();
@@ -2599,6 +2667,7 @@ int main()
     test_drift_time();
     test_wamit_12d();
     test_drift_control();
+    test_fs_damping();
     test_qtf();
     test_symmetry_qtf2();
     test_sum_current();
