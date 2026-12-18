@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_phase34_device_ns",
+ "ctrl_add": [
+  "N 62 0"
+ ],
+ "same_as": "seastate_2d_phase21b_once_ns",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase34_device_ns (nonstationary wind sea, N 60 2) with the sweeps on the device (N 62 0): the arrays of the cells set again every step, N_old from the pool of the previous step; within 1e-4 of the CPU run",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_implicit::device_sweep_step per time step",
+  "sdw_solve with N_old"
+ ]
+}

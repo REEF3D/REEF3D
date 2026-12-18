@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_si_amr_still",
+ "ctrl_set": {
+  "A 510": "12"
+ },
+ "description": "nhflow_3d_si_amr_still with the hydrostatic semi-implicit step A 510 12 (SSP-RK2 predictor, estimate pass): the CPU run of the device cases `_n60_*`.",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr"
+ ],
+ "covers": [
+  "nhflow_amr_si well balancing with A 510 12"
+ ],
+ "architect": "Hans Bihs"
+}

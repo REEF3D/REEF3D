@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_3d_coast_runup",
+ "ctrl_add": [
+  "N 44 1e-14"
+ ],
+ "description": "fnpf_3d_coast_runup (dynamic wetting and drying A 343 2 on the coast of geo.dat, one rank, 160 steps) with the Laplace equation solved to N 44 1e-14. With the default tolerance the run-up is sensitive to it: the potential of the thin water films (a few mm) moves by 1e-5 with the tolerance, and the CPU on one rank and on two ranks differ by 2 cm at the gauges; with 1e-14 they agree to 5e-7 m. The CPU run of the device cases fnpf_3d_runup_dyn_n60_3 and _n60_2.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "wetdry",
+  "runup",
+  "coastline",
+  "geodat"
+ ],
+ "covers": [
+  "FNPF dynamic wetting and drying A 343 2 to a tight tolerance: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

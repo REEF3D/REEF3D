@@ -1,0 +1,9 @@
+# force output of fixed resolved particles (E 11 2): a sphere of 40 mm (d/dx = 5) at mid depth and a box on the
+# floor in a starting current of 0.2 m/s, water depth 0.16 m. Fz of the sphere is its buoyancy rho g V = 0.329 N after the first steps
+material 1 2650 0.6 0.1
+wall_material 0.6 0.1
+shape 1 sphere 0.02
+shape 2 box 0.04 0.04 0.03
+wall 0 0 1  0 0 0
+fixed 1 1  0.10 0.08 0.08
+fixed 2 1  0.22 0.08 0.015

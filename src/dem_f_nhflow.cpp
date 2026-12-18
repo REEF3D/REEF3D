@@ -193,8 +193,9 @@ void dem_f::fluid_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     for(int n=0; n<nb; ++n)
     {
         const dem_body &B = core.bodies[n];
-        // fixed particles need fluid data only for their drag (E 29) or porosity (E 28 2)
-        if(!B.active || coupling==0 || (B.fixed && fixeddrag==0 && pormode!=2))
+        // fixed particles need fluid data only for their drag (E 29) or porosity (E 28 2), and resolved
+        // ones for the buoyancy in their force output
+        if(!B.active || coupling==0 || (B.fixed && fixeddrag==0 && pormode!=2 && B.mode!=1))
         continue;
 
         double *b = &buf[n*nv];
@@ -887,7 +888,7 @@ void dem_f::internal_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     for(int n=0; n<nb; ++n)
     {
         const dem_body &B = core.bodies[n];
-        if(!B.active || B.mode!=1 || B.fixed)
+        if(!B.active || B.mode!=1)
         continue;
 
         const dem_shape &S = core.shapes[B.shape];
@@ -925,7 +926,7 @@ void dem_f::internal_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     for(int n=0; n<nb; ++n)
     {
         const dem_body &B = core.bodies[n];
-        if(B.ghost || !B.active || B.mode!=1 || B.fixed)
+        if(B.ghost || !B.active || B.mode!=1)
         continue;
 
         core.bodies[n].cpl.Ifl_old = core.bodies[n].cpl.Ifl;

@@ -1542,6 +1542,16 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
         continue;
         dem_vec ap = (B.v - B.cpl.vprev)/p->dt;
         B.cpl.Fhyd = B.F + B.K*(B.uf - B.v) + B.madd*(B.af - ap);
+
+        // a fixed resolved particle takes no load in set_loads; its output is the force of the fluid on it,
+        // with the terms of a moving resolved particle: forcing integral, rate of change of the fluid
+        // momentum inside the indicator, CFD: gravity on the forced fluid, NHFLOW: buoyancy
+        if(B.fixed && B.active && B.mode==1 && coupling!=0 && coupling!=1)
+        {
+            B.cpl.Fhyd = B.cpl.Fibm + (solver==6 ? dem_vec(-B.cpl.mfl*core.gravity) : B.cpl.Fb);
+            if(B.cpl.Ifl_valid && dt_old>0.0)
+            B.cpl.Fhyd += (B.cpl.Ifl - B.cpl.Ifl_old)/dt_old;
+        }
     }
 
     sync(p,pgc);

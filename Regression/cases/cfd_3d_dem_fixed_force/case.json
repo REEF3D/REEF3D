@@ -1,0 +1,18 @@
+{
+ "np": 2,
+ "steps": 40,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Force output of fixed resolved particles in CFD (E 11 2): a sphere of 40 mm at mid depth (d/dx = 5) and a box on the floor in a starting current of 0.2 m/s on 2 ranks. The columns Fx Fy Fz of the state file hold the force of the fluid on a fixed resolved particle (forcing integral, rate of change of the fluid momentum inside, gravity on the forced fluid); they were zero before. Fz of the sphere is its buoyancy 0.329 N after the first steps.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem",
+  "mpi"
+ ],
+ "covers": [
+  "dem_f::run_step: force of the fluid on fixed resolved particles",
+  "dem_f::internal_cfd: fluid momentum inside fixed particles"
+ ]
+}

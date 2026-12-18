@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_si_amr_still_a12",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_amr_still_a12",
+ "same_as_rtol": 0.0002,
+ "description": "nhflow_3d_si_amr_still_a12 on the reference device in single precision (N 60 2): the closed tank with bed ramps under the patch edges at rest. The patches are grids of the device next to the native grid and the blocks; the cells around them, the coarse faces next to them and the covered cells by the lists of nhflow_device_mb (nhk_lvfill, nhk_lvmatch, nhk_lvrest), the eta system of all grids and levels on the host. The velocities of the tank at rest are round-off (1e-16 on the CPU, 3e-7 m/s in single precision): atol 1e-6.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60) with refined patches (G 1): the semi-implicit step of nhflow_amr::si_step on the levels"
+ ],
+ "architect": "Hans Bihs",
+ "same_as_atol": 1e-06
+}

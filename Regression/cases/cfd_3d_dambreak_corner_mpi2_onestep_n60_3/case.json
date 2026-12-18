@@ -4,7 +4,7 @@
   "N 60 3"
  ],
  "same_as": "cfd_3d_dambreak_corner_mpi2_onestep",
- "description": "cfd_3d_dambreak_corner_mpi2_onestep with the Godunov convection on the reference device in double (N 60 3), one device per rank with the ghost cells of the CPU: `same_as` the CPU run bit for bit",
+ "description": "cfd_3d_dambreak_corner_mpi2_onestep with the Godunov convection on the reference device in double (N 60 3), one device per rank with the ghost cells of the CPU: `same_as` the CPU run bit for bit; the diffusion on the CPU (REEF3D_CFD_DEVICE_DIFFUSION=0), so that the kernels of the transport are compared alone",
  "tags": [
   "3d",
   "dambreak",
@@ -15,5 +15,8 @@
  "covers": [
   "godunov_device in 3D on 2 ranks",
   "cfk_vx, cfk_vy, cfk_vz of all four variables"
- ]
+ ],
+ "env": {
+  "REEF3D_CFD_DEVICE_DIFFUSION": "0"
+ }
 }

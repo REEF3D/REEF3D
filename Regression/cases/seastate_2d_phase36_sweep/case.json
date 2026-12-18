@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_phase34_device",
+ "ctrl_add": [
+  "N 62 0"
+ ],
+ "same_as": "seastate_2d_phase21b_once",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase34_device (a fetch-limited wind sea, Komen, DIA, A 767 1, all source terms on the reference device N 60 2) with the sweeps on the device as well (N 62 0: whatever the size of the grid; stage 3 of Dropbox Metal GPU/HANDOFF_11_SEASTATE_device.md): the cells of a diagonal of the quadrant at the same time, first order, in single precision on the pools of the spectra; within 1e-4 of the CPU run (regression.py ranks)",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_device stage 3: sdw_solve (cell diagonals)",
+  "seastate_implicit::device_sweep, device_sweep_step"
+ ]
+}
