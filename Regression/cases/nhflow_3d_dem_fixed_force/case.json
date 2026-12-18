@@ -1,0 +1,18 @@
+{
+ "np": 2,
+ "steps": 20,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Force output of fixed resolved particles in NHFLOW (E 11 2) in still water on 2 ranks: a submerged sphere of 40 mm and one with its centre at the water level. The columns Fx Fy Fz of the state file hold the force of the fluid on a fixed resolved particle, in NHFLOW the forcing integral plus the buoyancy of the submerged volume: Fz = 0.328 N and 0.164 N (rho g V = 0.329 N). They were zero before.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "dem",
+  "mpi"
+ ],
+ "covers": [
+  "dem_f::run_step: force of the fluid on fixed resolved particles",
+  "dem_f::fluid_nhflow: buoyancy of fixed resolved particles"
+ ]
+}

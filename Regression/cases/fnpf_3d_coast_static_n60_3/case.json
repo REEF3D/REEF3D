@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_coast_static",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_coast_static",
+ "same_as_rtol": 1e-08,
+ "description": "fnpf_3d_coast_static on the reference device in double (N 60 3): the static coastline on the device - the dry columns out of the solve and their neighbours as walls, the wet WENO stencils and the front of A 336 in fsfdisc, the clamp of wetdry with the volume back to the donors (A 334), the coastline band A 342 for eta, Fifsf, Fz and the surface velocities, no tendency in a dry cell. The Laplace equation by the solver of the CPU step with the device's rows and right-hand side checked against it. same_as the CPU run within 1e-8.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "device",
+  "coast",
+  "wetdry"
+ ],
+ "covers": [
+  "FNPF device path (N 60): the static coastline A 343 1 in double against the CPU step"
+ ],
+ "architect": "Hans Bihs"
+}

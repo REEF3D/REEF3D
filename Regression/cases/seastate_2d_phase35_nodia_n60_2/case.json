@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_phase35_nodia",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "seastate_2d_phase35_nodia",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase35_nodia (van der Westhuysen, no DIA, A 767 1) with the source terms on the reference device (N 60 2, stage 2): the device without quadruplets; within 1e-4 of the CPU run",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_device stage 2 without the DIA",
+  "seastate_device::supported without the DIA"
+ ]
+}

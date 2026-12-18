@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_runup_dyn_break",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_runup_dyn_break",
+ "same_as_rtol": 1e-05,
+ "description": "fnpf_3d_runup_dyn_break on the reference device in double (N 60 3); same_as the CPU run within 1e-5.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "device",
+  "wetdry",
+  "runup",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF device breaking with A 343 2 (N 60 3)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_phase34_device_mp_settled",
+ "ctrl_add": [
+  "N 62 0"
+ ],
+ "same_as": "seastate_2d_phase29_all",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase34_device_mp_settled (the conservative DIA A 769 2, the settled cells A 782 0.01, threads A 798 2, N 60 2) with the sweeps on the device (N 62 0): the settled cells skipped by the device, their change and energy for A 782 summed per quadrant; within 1e-4 of the CPU run",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_device stage 3: sdw_solve with the A 782 sums",
+  "seastate_implicit::device_sweep with the settled cells"
+ ]
+}

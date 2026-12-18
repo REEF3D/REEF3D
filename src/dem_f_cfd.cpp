@@ -548,7 +548,7 @@ void dem_f::internal_cfd(lexer *p, fdm *a, ghostcell *pgc)
     for(int n=0; n<nb; ++n)
     {
         const dem_body &B = core.bodies[n];
-        if(!B.active || B.mode!=1 || B.fixed)
+        if(!B.active || B.mode!=1)
         continue;
 
         const dem_shape &S = core.shapes[B.shape];
@@ -589,7 +589,7 @@ void dem_f::internal_cfd(lexer *p, fdm *a, ghostcell *pgc)
     for(int n=0; n<nb; ++n)
     {
         const dem_body &B = core.bodies[n];
-        if(B.ghost || !B.active || B.mode!=1 || B.fixed)
+        if(B.ghost || !B.active || B.mode!=1)
         continue;
 
         core.bodies[n].cpl.Ifl_old = core.bodies[n].cpl.Ifl;
