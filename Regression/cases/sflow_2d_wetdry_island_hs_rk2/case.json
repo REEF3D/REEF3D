@@ -7,7 +7,7 @@
  "ctrl_add": [
   "A 243 1"
  ],
- "description": "sflow_2d_wetdry_island hydrostatic (A 220 0) with SSP-RK2 (A 210 2), wetting and drying by the depth alone (A 243 1), no friction; the CPU run of sflow_2d_wetdry_island_hs_rk2_a270_3.",
+ "description": "sflow_2d_wetdry_island hydrostatic (A 220 0) with SSP-RK2 (A 210 2), wetting and drying by the depth alone (A 243 1), no friction; the CPU run of sflow_2d_wetdry_island_hs_rk2_n60_3.",
  "tags": [
   "quick",
   "2d",

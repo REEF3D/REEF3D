@@ -3,7 +3,7 @@
  "ctrl_set": {
   "A 210": "13"
  },
- "description": "sflow_2d_curv_channel_rot30 semi-implicit (A 210 13): the channel turned by 30 deg with inflow and the outflow level (B 60, F 50 2). The eta solve to N 44 1e-14 for the device cases sflow_2d_si_curv_channel_rot30_a270_*.",
+ "description": "sflow_2d_curv_channel_rot30 semi-implicit (A 210 13): the channel turned by 30 deg with inflow and the outflow level (B 60, F 50 2). The eta solve to N 44 1e-14 for the device cases sflow_2d_si_curv_channel_rot30_n60_*.",
  "tags": [
   "quick",
   "2d",

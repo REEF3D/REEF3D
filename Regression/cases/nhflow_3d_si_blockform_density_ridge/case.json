@@ -20,7 +20,7 @@
   "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
  },
  "steps": 100,
- "description": "nhflow_2d_si_density_ridge in 3D (10 km x 3 km, 80 x 6 x 12 sigma layers) with the hydrostatic semi-implicit step in the form of the blocks (REEF3D_NHFLOW_SI_BLOCKFORM=1), A 510 12: salinity of z (A 611) and temperature linear along the diagonal (A 603, 8 to 16 C), the equation of state of UNESCO 1981 (A 620 2), the two-term pressure gradient (A 622 2), the MC limiter (A 609 3), horizontal diffusion (A 604 1) and the vertical upwind step (A 613 1): the CPU run of the device cases `_a500_*`.",
+ "description": "nhflow_2d_si_density_ridge in 3D (10 km x 3 km, 80 x 6 x 12 sigma layers) with the hydrostatic semi-implicit step in the form of the blocks (REEF3D_NHFLOW_SI_BLOCKFORM=1), A 510 12: salinity of z (A 611) and temperature linear along the diagonal (A 603, 8 to 16 C), the equation of state of UNESCO 1981 (A 620 2), the two-term pressure gradient (A 622 2), the MC limiter (A 609 3), horizontal diffusion (A 604 1) and the vertical upwind step (A 613 1): the CPU run of the device cases `_n60_*`.",
  "tags": [
   "3d",
   "nhflow",

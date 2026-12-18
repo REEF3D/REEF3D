@@ -72,7 +72,7 @@ protected:
     sliceint5 cl,cr,fsio;
 
 public:
-    // SFLOW on a device (A 270) with the ship pressure (X 10 3, X 400 10): the level set, the draft and the pressure
+    // SFLOW on a device (N 60) with the ship pressure (X 10 3, X 400 10): the level set, the draft and the pressure
     // only in a window of cells around the hull (ship_window); off (the default): the whole grid, as before
     void window_on(bool on) {wfirst = wfirst || (on && !wwin); wwin = on;}
     //  ... with the semi-implicit step (the threads of the ship, ship_threads)

@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si_nh_bump_current_dt",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_si_nh_bump_current_dt",
+ "same_as_rtol": 0.001,
+ "same_as_atol": 1e-06,
+ "description": "sflow_2d_si_nh_bump_current_dt on the reference device in single precision (N 60 2): the semi-implicit step with the non-hydrostatic pressure (A 220 2) and in- and outflow (B 60): the current over the bump, 400 steps. Within 0.001 of the CPU run, and within 1e-6 absolute as well for the cross-flow Q (round-off of the solves, 4e-9 on the CPU, 3e-7 in single precision, in this channel along x) (both solves of the coupled system stop at 1e-6; solved to 1e-14 the device and the CPU agree to 1e-14) (needs patch Metal GPU/SFLOW/0046).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "inflow",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): in- and outflow (B 60) with the non-hydrostatic pressure"
+ ],
+ "architect": "Hans Bihs"
+}

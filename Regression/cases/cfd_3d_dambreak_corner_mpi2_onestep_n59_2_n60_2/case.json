@@ -1,0 +1,20 @@
+{
+ "base": "cfd_3d_dambreak_corner_mpi2_onestep_n59_2",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "cfd_3d_dambreak_corner_mpi2_onestep_n59_2",
+ "same_as_rtol": 0.01,
+ "description": "cfd_3d_dambreak_corner_mpi2_onestep_n59_2 with the Godunov convection of the momentum and the level set convection of N 63 3 (cfk_lshj) on the reference device in single precision (N 60 2); `same_as` the CPU run within 1e-2",
+ "tags": [
+  "3d",
+  "dambreak",
+  "levelset",
+  "mpi",
+  "device"
+ ],
+ "covers": [
+  "godunov_device with N 59 2 in single precision: the tests of the update against the range of the face states",
+  "weno_hj_df_device in 3D on 2 ranks (N 63 3)"
+ ]
+}

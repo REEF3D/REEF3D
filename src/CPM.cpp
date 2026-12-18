@@ -25,7 +25,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include<sstream>
 
-CPM::CPM(lexer *p, ghostcell *pgc) : P(p,pgc), bedch(p), tauGf(p), blTx(p), blTy(p), blGx(p), blGy(p), blH(p), blC(p), blCs(p), ksbed(p), blNc(p), blSr(p), blMc(p), zbf(p), blZb(p), zbt(p), Tau(p), Ts(p),
+CPM::CPM(lexer *p, ghostcell *pgc) : P(p,pgc), bedch(p), tauGf(p), blTx(p), blTy(p), blGx(p), blGy(p), blH(p), blC(p), blCs(p), ksbed(p), blNc(p), blSr(p), blMc(p), zbf(p), blZb(p), zbt(p), slX(p), slDx(p), slDy(p), Tau(p), Ts(p),
                                                cellSum(p), Us(p), Vs(p), Ws(p), Pov(p), Gd(p), In(p), Fxy(p), Yr(p), Pse(p), Gsz(p), Pnos(p), Pse0(p), Kc(p), KUx(p), KUy(p), KUz(p), Dsrc(p), dSx(p), dSy(p), dSz(p), Locc(p), Lout(p), Lin(p), Ltc(p), Lloc(p), LA(p), Lh0(p), Lh1(p), Lh2(p), Lh3(p),
                                                dPx(p),dPy(p),dPz(p),dTx(p),dTy(p),dTz(p),
                                                Kt(p),dKx(p),dKy(p),dKz(p),T0e(p),Tiso(p),rng(20261003ULL+p->mpirank),gauss(0.0,1.0)
@@ -59,15 +59,24 @@ CPM::CPM(lexer *p, ghostcell *pgc) : P(p,pgc), bedch(p), tauGf(p), blTx(p), blTy
     // open boundaries for the parcels (in- and outflow), from the grid boundary groups
     // sides: 1 -x, 2 +y, 3 -y, 4 +x, 5 -z, 6 +z
     for(int qn=0;qn<6;++qn)
-    open_side[qn]=0;
+    open_side[qn]=out_side[qn]=0;
     
     for(int qn=0;qn<p->gcb4_count;++qn)
     if(p->gcb4[qn][3]>=1 && p->gcb4[qn][3]<=6)
+    {
     if(p->gcb4[qn][4]==1 || p->gcb4[qn][4]==6 || p->gcb4[qn][4]==2 || p->gcb4[qn][4]==7 || p->gcb4[qn][4]==8)
     open_side[p->gcb4[qn][3]-1]=1;
     
+    // outflow sides (C 1x 2, and 7, 8): the bed there ends at a brink (Q 92)
+    if(p->gcb4[qn][4]==2 || p->gcb4[qn][4]==7 || p->gcb4[qn][4]==8)
+    out_side[p->gcb4[qn][3]-1]=1;
+    }
+    
     for(int qn=0;qn<6;++qn)
+    {
     open_side[qn] = pgc->globalimax(open_side[qn]);
+    out_side[qn] = pgc->globalimax(out_side[qn]);
+    }
     
     // vertical domain decomposition
     zsplit = pgc->globalimax((p->nb5>=0 || p->nb6>=0) ? 1 : 0);
@@ -81,10 +90,10 @@ CPM::CPM(lexer *p, ghostcell *pgc) : P(p,pgc), bedch(p), tauGf(p), blTx(p), blTy
     pery = p->j_dir==1 ? p->periodic2 : 0;
     
     if(perx>0)
-    open_side[0]=open_side[3]=0;
+    open_side[0]=open_side[3]=out_side[0]=out_side[3]=0;
     
     if(pery>0)
-    open_side[1]=open_side[2]=0;
+    open_side[1]=open_side[2]=out_side[1]=out_side[2]=0;
     
     Ktmax=0.0;
     

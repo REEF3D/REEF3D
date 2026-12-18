@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"fieldint.h"
 #include"reinidisc_f.h"
+#include"6DOF_prof.h"
 
 //  The level set fb of a body on the grid of a patch of the CFD mesh refinement (cfd_amr_6dof):
 //  as ray_cast and reini_RK2, with the workspace of the patch grid and over the cells around the
@@ -59,6 +60,9 @@ void amr_fb_range(const double *XP, int lo, int hi, double x0, double x1, int &s
 
 void sixdof_obj_cfd::ray_cast_amr(lexer *p, fdm *a, ghostcell *pgc, fieldint5 &io, fieldint5 &cl, fieldint5 &cr, int *box)
 {
+    sixdof_prof::scope ps_(sixdof_prof::ray_rest);
+    sixdof_prof::cast();
+    
     const int m = p->margin;      // the cells around the grid (increment::marge is that of the node arrays)
     const int jm = (p->j_dir==1) ? m : 0;
 
@@ -105,6 +109,8 @@ void sixdof_obj_cfd::ray_cast_amr(lexer *p, fdm *a, ghostcell *pgc, fieldint5 &i
         {
             if(rayiter==0)
             {
+            sixdof_prof::scope ps_io_(sixdof_prof::ray_io);
+            
             georay.cart_io(p,0,tri_x,tri_y,tri_z,tstart[qn],tend[qn],g,io.V,cl.V,cr.V);
 
             if(p->j_dir==1)
@@ -115,6 +121,8 @@ void sixdof_obj_cfd::ray_cast_amr(lexer *p, fdm *a, ghostcell *pgc, fieldint5 &i
 
             if(rayiter==1 && p->X188==1)
             {
+            sixdof_prof::scope ps_d_(sixdof_prof::ray_dist);
+            
             georay.cart_dist(p,0,tri_x,tri_y,tri_z,tstart[qn],tend[qn],g,io.V,a->fb.V);
 
             if(p->j_dir==1)
@@ -124,7 +132,10 @@ void sixdof_obj_cfd::ray_cast_amr(lexer *p, fdm *a, ghostcell *pgc, fieldint5 &i
             }
 
             if(rayiter==1 && p->X188==2)
+            {
+            sixdof_prof::scope ps_d_(sixdof_prof::ray_dist);
             georay.cart_vertexdist(p,tri_x,tri_y,tri_z,tstart[qn],tend[qn],a->fb.V);
+            }
         }
     }
 
@@ -165,6 +176,7 @@ void sixdof_obj_cfd::ray_cast_amr(lexer *p, fdm *a, ghostcell *pgc, fieldint5 &i
 // distance of the ray cast, the cells outside the box the clamped distance
 void sixdof_obj_cfd::reini_amr(lexer *p, fdm *a, ghostcell *pgc, field &f, reinidisc_f *prd, field4a &frk, field4a &LL, field4a &dtt, const int *box)
 {
+    sixdof_prof::scope ps_(sixdof_prof::reini);
     // the cells of the patch in the box
     const int b[6] = {MAX(box[0],0),MIN(box[1],p->knox),MAX(box[2],0),MIN(box[3],p->knoy),MAX(box[4],0),MIN(box[5],p->knoz)};
     if(b[1]<=b[0] || b[3]<=b[2] || b[5]<=b[4])

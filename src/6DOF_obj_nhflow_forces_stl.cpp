@@ -28,9 +28,11 @@ Author: Hans Bihs
 #include"nhflow_fsf_hull.h"
 #include"nhflow_hullbody.h"
 #include"nhflow_thinbody.h"
+#include"6DOF_prof.h"
 
 void sixdof_obj_nhflow::hydrodynamic_forces_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL, bool finalize)
 {
+    sixdof_prof::scope ps_(sixdof_prof::forces);
 	// forcecalc
     // X 13 2: the hull is the top of the water columns, the loads are the column integrals
     if(d->hull!=nullptr)

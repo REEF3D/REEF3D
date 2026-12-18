@@ -1,0 +1,24 @@
+{
+ "base": "cfd_3d_dem_pile",
+ "np": 2,
+ "steps": 30,
+ "files": [
+  "dem.txt"
+ ],
+ "ctrl_set": {
+  "P 48": "10",
+  "P 49": "0"
+ },
+ "description": "Release times of dem.txt (release <t0> [<dt> [<n>]]) in the tank of cfd_3d_dem_pile on 2 ranks: a layer of spheres on the floor across the partition edge from the start, four layers of four spheres released every 0.02 s from 0.02 s, two boxes at 0.105, 0.135 and 0.165 s, one sphere with a velocity at 0.14 s, then particles from the start again (release 0). Waiting particles are inactive at their place (no contacts, no coupling, not in the VTP, active 0 in the state file). Checkpoint every 10 steps, all kept: the uninterrupted run of cfd_3d_dem_release_restart.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "dem_f::read_input: release",
+  "dem_f::release"
+ ]
+}

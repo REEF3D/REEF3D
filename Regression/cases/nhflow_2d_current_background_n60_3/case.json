@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_2d_current_background",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_2d_current_background",
+ "same_as_rtol": 1e-08,
+ "description": "nhflow_2d_current_background on the reference device in double precision (N 60 3): the current (B 514) with Riemann and Flather edges and a beach zone that relaxes to the background (B 523): every step to round-off of the CPU step (check mode); within 1e-8 of the CPU run (the Mac: P 2.8e-9 with the FMA of clang) (the non-hydrostatic pressure of these long waves is small, its relative difference the largest).",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "tide",
+  "iowave",
+  "bc_zone",
+  "background",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): the background of a beach zone (B 523), B 98 0"
+ ],
+ "architect": "Hans Bihs"
+}

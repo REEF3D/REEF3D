@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_dambreak_onestep",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_2d_dambreak_onestep",
+ "description": "cfd_2d_dambreak_onestep (closed tank, violent free surface) with the Godunov convection on the reference device in double (N 60 3): `same_as` the CPU run bit for bit",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "closed",
+  "device"
+ ],
+ "covers": [
+  "godunov_device at walls and in a closed tank",
+  "the limiter and the upwind choices of cfk_gslope at a breaking surface"
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_nug_breaking_onestep",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_2d_nug_breaking_onestep",
+ "description": "cfd_2d_nug_breaking_onestep with the Godunov convection on the reference device in double (N 60 3): the differences of the positions and the widths of the control volumes from the host; `same_as` the CPU run bit for bit",
+ "tags": [
+  "2d",
+  "waves",
+  "levelset",
+  "nug",
+  "device"
+ ],
+ "covers": [
+  "godunov_device on a non-uniform grid: the spacing arrays of the staggered and the centred variable",
+  "the convection of k and omega stays on the CPU scheme of T 12"
+ ]
+}

@@ -233,7 +233,7 @@ public:
     // ... true if cap() would scale this spectrum (it is not changed; the row sums are kept as cap() keeps them)
     bool cap_needed(const float *N, double depth) const;
 
-    // A 759 (seastate_device): the quadruplets of the next computes come from outside. S, L: the transfers dN/dt and
+    // N 60 (seastate_device): the quadruplets of the next computes come from outside. S, L: the transfers dN/dt and
     // their diagonal derivative dS/dN of all bins of the cell (what dia() adds), added before the split into P and D;
     // nullptr: nothing is added (A 769 2: the conservative DIA is added by the caller, as dia_mp()). Until
     // external_dia_off(); dia() and dia_mp() are not valid for these computes
@@ -296,7 +296,7 @@ public:
 
 private:
     double hjs = 0.0;                   // A 769 1: u* f_ref of the last compute (or taken)
-    bool xdia = false;                  // A 759: the quadruplets from outside (external_dia)
+    bool xdia = false;                  // N 60: the quadruplets from outside (external_dia)
     const float *xS = nullptr, *xL = nullptr;
     int mp_l0 = 0, mp_l1 = -1, mp_m0 = 0, mp_m1 = -1;   // A 769 2: the centres of the last dia()
     std::vector<double> rsg;            // 1/(2 pi sig)

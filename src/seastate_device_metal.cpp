@@ -21,12 +21,12 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 
-//  SEASTATE device for the Apple Silicon GPU (A 759 1), in plain C++, built as reefmg_device_metal.cpp:
+//  SEASTATE device for the Apple Silicon GPU (N 60 1), in plain C++, built as reefmg_device_metal.cpp:
 //
 //  Compiled into every build; active on macOS (reefmg_device.h: REEF3D_METAL, off with -DREEF3D_NO_METAL),
 //  elsewhere this file only says that Metal is not there. No build setting, no framework to link and no
 //  Objective-C compiler is needed:
-//  - The Objective-C runtime (libobjc) and the Metal framework are opened with dlopen() when A 759 1 asks
+//  - The Objective-C runtime (libobjc) and the Metal framework are opened with dlopen() when N 60 1 asks
 //    for the GPU, and Metal is driven through objc_msgSend with the method names of its Objective-C API.
 //  - The kernels are the text of seastate_device_kernels.h plus the entry points below, compiled at run
 //    time (newLibraryWithSource): no offline Metal compiler.

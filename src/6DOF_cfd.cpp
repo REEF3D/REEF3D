@@ -31,6 +31,7 @@ Authors: Tobias Martin, Hans Bihs
 #include"field2.h"
 #include"field3.h"
 #include<algorithm>
+#include"6DOF_prof.h"
 
 sixdof_cfd::sixdof_cfd(lexer *p, fdm *a, ghostcell *pgc)
 {
@@ -89,6 +90,8 @@ sixdof_cfd::~sixdof_cfd()
 
 void sixdof_cfd::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uvel, field &vvel, field &wvel, field &fx, field &fy, field &fz, bool finalize)
 {
+    sixdof_prof::scope ps_(sixdof_prof::other);
+    
     setup(p,a,pgc);
     
     // external dynamics (REEF3D::CORAL): the bodies are connected before their first stage
@@ -173,6 +176,7 @@ void sixdof_cfd::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uv
 // X 14 11: the added mass of the hull on the grid (one body, driver_logic_cfd)
 void sixdof_cfd::added_mass_cfd(lexer *p, fdm *a, ghostcell *pgc, solver *psolv)
 {
+    sixdof_prof::scope ps_(sixdof_prof::motion);
     if(number6DOF==1 && !amr_predict)
     fb_obj[0]->added_mass_cfd(p,a,pgc,psolv);
 }
@@ -277,6 +281,7 @@ void sixdof_cfd::fb_finish(lexer *p, fdm *a, ghostcell *pgc)
 void sixdof_cfd::refit_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, field &uvel, field &vvel, field &wvel,
                            field &fx, field &fy, field &fz, double alpha)
 {
+    sixdof_prof::scope ps_(sixdof_prof::other);
     for(int nb=0; nb<number6DOF; ++nb)
     fb_obj[nb]->momentum_refit(p,a,pgc,uvel,vvel,wvel);
     

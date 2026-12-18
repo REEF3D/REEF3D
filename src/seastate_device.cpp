@@ -38,7 +38,7 @@ namespace
     const double dia_lambda = 0.25, dia_C = 3.0e7;      // as seastate_source.cpp
     const double tail_p = 4.0;
 
-    // the reference device (A 759 2): the kernels in loops, the cells shared out to threads
+    // the reference device (N 60 2): the kernels in loops, the cells shared out to threads
     class seastate_device_reference final : public seastate_device
     {
     public:

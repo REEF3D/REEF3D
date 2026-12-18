@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_wetdry_island_hs_max",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_wetdry_island_hs_max",
+ "same_as_rtol": 1e-10,
+ "description": "sflow_2d_wetdry_island_hs_max on the reference device in double (N 60 3): the maxima of the run of the explicit step kept on the device (sflow_device::max_step after sflow_device::timestep), within 1e-10 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "wetdry",
+  "hydrostatic",
+  "maxima",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60), explicit step: the maxima of the run on the device"
+ ],
+ "architect": "Hans Bihs"
+}

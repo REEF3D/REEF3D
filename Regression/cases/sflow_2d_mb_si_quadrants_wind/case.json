@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_mb_si_quadrants",
+ "ctrl_add": [
+  "W 200 1",
+  "W 201 20.0 30",
+  "W 204 1.0",
+  "W 211 1",
+  "W 212 1.0e-3"
+ ],
+ "description": "sflow_2d_mb_si_quadrants with a uniform wind of 20 m/s from 30 deg (W 200 1, ramp 1 s) and the Coriolis force (f = 1e-3 1/s) on all four blocks: the CPU run of sflow_2d_mb_si_quadrants_wind_n60_3.",
+ "tags": [
+  "2d",
+  "sflow",
+  "multiblock",
+  "semi_implicit",
+  "met"
+ ],
+ "covers": [
+  "the met forcing on the blocks of a multi-block grid"
+ ],
+ "architect": "Hans Bihs"
+}

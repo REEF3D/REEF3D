@@ -20,11 +20,11 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-//  NHFLOW device for the Apple Silicon GPU (A 500 1), in plain C++.
+//  NHFLOW device for the Apple Silicon GPU (N 60 1), in plain C++.
 //
 //  Compiled into every build; active on macOS (nhflow_device.h: REEF3D_NHFLOW_METAL, off with -DREEF3D_NO_METAL),
 //  elsewhere this file is empty.  The way of sflow_device_metal.cpp: the Objective-C runtime and the Metal framework
-//  are opened with dlopen() when A 500 1 asks for the GPU, Metal is driven through objc_msgSend, and the kernels are
+//  are opened with dlopen() when N 60 1 asks for the GPU, Metal is driven through objc_msgSend, and the kernels are
 //  the text of nhflow_device_kernels.h plus the entry points made here from the list of the kernels, compiled at run
 //  time.
 //
@@ -61,6 +61,7 @@ namespace
     const char *nhf_metal_prelude = R"MSL(
 #define NHF_INL inline
 #define NHF_RED 8
+#define NHF_TP constant nhf_par &
 typedef float sfr;
 typedef uchar nhf_u8;
 inline float nhf_sqrt(float x){return sqrt(x);}
@@ -210,6 +211,12 @@ NHF_KERNELS(NHF_NAME)
             src+=nhf_kernel_source_turb;
             src+="\n";
             src+=nhf_kernel_source_edge;
+            src+="\n";
+            src+=nhf_kernel_source_si;
+            src+="\n";
+            src+=nhf_kernel_source_tr;
+            src+="\n";
+            src+=nhf_kernel_source_mb;
             src+="\n";
 
             for(int k=0;k<NHK_N;++k)

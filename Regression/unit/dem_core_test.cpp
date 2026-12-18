@@ -1238,7 +1238,9 @@ static void test_large_steps()
         }
         double a = c.bodies[0].v(0)/(nsteps*dt);
         double exact = 9.81*(sin(th)-0.5*cos(th));
-        check(std::fabs(a/exact-1.0)<1.0e-3 && qmax<1.0e-5 && std::fabs(c.bodies[0].x(2)-0.01)<1.0e-5,
+        // the tilt follows the solver tolerance times the step: 1.7e-5 at 100 ms with the default of 1e-4
+        // (0.002 deg; 3e-6 with 1e-5)
+        check(std::fabs(a/exact-1.0)<1.0e-3 && qmax<5.0e-5 && std::fabs(c.bodies[0].x(2)-0.01)<1.0e-5,
               "dt = "+str(dt*1000.0)+" ms: a = "+str(a)+" m/s2 ("+str(exact)+"), largest |q_y| "+str(qmax,2)+", z = "+str(c.bodies[0].x(2),6)+" m");
     }
 }

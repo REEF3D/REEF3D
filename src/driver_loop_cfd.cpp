@@ -51,6 +51,7 @@ Author: Hans Bihs
 #include"soil_stress.h"
 #include"rheology_cfd_3phase.h"
 #include"step_repeat.h"
+#include"6DOF_prof.h"
 
 
 namespace
@@ -224,6 +225,10 @@ void driver::loop_cfd(fdm* a)
         lagoon_output::poll_all(p,pgc);  // outputs of the LAGOON store written by now (P 18)
         preg->cfd_step(p,a,pgc,pturb,pconc);
 
+        // 6DOF step profile: the step time of this rank (handoff 6 of Metal GPU, phase 0)
+        if(p->X10>0)
+        sixdof_prof::step_end(pgc->timer()-starttime);
+        
         // Shell-Printout
         if(p->mpirank==0)
         {
@@ -265,6 +270,10 @@ void driver::loop_cfd(fdm* a)
 	p->field4time=0.0;
     
     pgc->gcparax(p,a->press,4);
+    
+    // 6DOF step profile every 100 steps (collective: every rank has the same count)
+    if(p->X10>0 && p->count%100==0)
+    sixdof_prof::report(p,pgc,false);
 
     // checkpoint on any decomposition (P 48), rebalance on the measured load (G 46)
     ckpt().step();
@@ -272,6 +281,10 @@ void driver::loop_cfd(fdm* a)
     stop(p,a,pgc);
 	}
 
+	// 6DOF step profile: the steps since the last report
+	if(p->X10>0)
+	sixdof_prof::report(p,pgc,true);
+	
 	// the state at the end of the run (N 45, N 41, S 19), unless the last step wrote it: before the
 	// checkpoint, which keeps the output counters
 	pprint->print_end(p,a,pgc,pturb,pheat,pflow,pdata,pconc,pmp,psed);

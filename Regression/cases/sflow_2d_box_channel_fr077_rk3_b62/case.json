@@ -6,7 +6,7 @@
  "ctrl_add": [
   "B 62 1"
  ],
- "description": "sflow_2d_box_channel_fr077 with SSP-RK3 (A 210 3) and the inflow by conveyance (B 62 1); the CPU run of the device cases sflow_2d_box_channel_fr077_rk3_b62_a270_*",
+ "description": "sflow_2d_box_channel_fr077 with SSP-RK3 (A 210 3) and the inflow by conveyance (B 62 1); the CPU run of the device cases sflow_2d_box_channel_fr077_rk3_b62_n60_*",
  "tags": [
   "quick",
   "2d",

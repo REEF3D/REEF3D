@@ -126,6 +126,10 @@ private:
     void set_loads(lexer*, ghostcell*);
     void sync(lexer*, ghostcell*);
     void deactivate(lexer*);
+    // release times of dem.txt (by particle id, 0: from the start): a particle with a release time
+    // waits inactive at its place and takes part from the first step that starts at or after that time
+    void release(lexer*, ghostcell*);
+    vector<double> trelease;
     int substeps(lexer*, ghostcell*);
 
     // point ownership in the domain decomposition

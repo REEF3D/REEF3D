@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_river_clamped_2d_hs",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_river_clamped_2d_hs",
+ "same_as_rtol": 1e-10,
+ "description": "sflow_2d_river_clamped_2d_hs on the reference device in double (N 60 3): clamped discharge and clamped level edges on the device, within 1e-10 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "river",
+  "hydrostatic",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): clamped discharge and clamped level edges"
+ ],
+ "architect": "Hans Bihs"
+}

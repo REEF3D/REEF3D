@@ -3,7 +3,7 @@
  "ctrl_set": {
   "A 210": "12"
  },
- "description": "sflow_2d_box_channel_fr077 with the semi-implicit step A 210 12 (the discharge face of the inflow side, the level face of the outflow side in bc_setup); the CPU run of the device cases sflow_2d_box_channel_fr077_si12_a270_*",
+ "description": "sflow_2d_box_channel_fr077 with the semi-implicit step A 210 12 (the discharge face of the inflow side, the level face of the outflow side in bc_setup); the CPU run of the device cases sflow_2d_box_channel_fr077_si12_n60_*",
  "tags": [
   "quick",
   "2d",

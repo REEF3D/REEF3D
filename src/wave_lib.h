@@ -31,7 +31,7 @@ class ghostcell;
 class field;
 
 //  a wave as a sum of harmonics of one phase theta = k x - omega t + phase0 (x the cached coordinate, the
-//  direction of the wave in cosg, sing), for an evaluation outside the library (the NHFLOW device, A 500):
+//  direction of the wave in cosg, sing), for an evaluation outside the library (the NHFLOW device, N 60):
 //      eta = sum_n E[n] cos(n theta)
 //      u_h = sum_n A[n] cosh(n k (depth + z))/cosh(n k depth) cos(n theta),   u = cosg u_h, v = sing u_h
 //      w   = sum_n A[n] sinh(n k (depth + z))/cosh(n k depth) sin(n theta)

@@ -30,7 +30,7 @@ Architect: Hans Bihs
 #include<cstdlib>
 #include<vector>
 
-//  SFLOW on a device (A 270), semi-implicit step with the non-hydrostatic pressure (A 220 2/3;
+//  SFLOW on a device (N 60), semi-implicit step with the non-hydrostatic pressure (A 220 2/3;
 //  sflow_momentum_SI_nh.cpp): the level and the pressure from one coupled system.
 //
 //  The unknowns of a cell are the increment d of the level over the step and P = p/W 1.  The operator is the one of
@@ -116,9 +116,18 @@ void sflow_device::nh_dot(int ae,int ap,int be_,int bp,int slot)
 {
     si_level(0);
     {const int a[5]={ae,ap,be_,bp,SIA_PART1}; launch(NHK_DOT,a,5,snb,nx);}
+    P.slot=slot;
+
+    //  the three launches of the sum in one of one group (sil_sums, the same numbers)
+    if(cfuse)
+    {
+        const int a[3]={SIA_PART1,SIA_ROW1,NHA_SC};
+        launch_one(SIK_SUMS,a,3,1024);
+        return;
+    }
+
     {const int a[2]={SIA_PART1,SIA_ROW1}; launch(SIK_SUM1,a,2,nx,1);}
     {const int a[1]={SIA_ROW1}; launch(SIK_SUM2A,a,1,64,1);}
-    P.slot=slot;
     {const int a[2]={SIA_ROW1,NHA_SC}; launch(SIK_SUM2,a,2,1,1);}
 }
 
@@ -136,11 +145,39 @@ void sflow_device::nh_apply(int e,int p,int ye,int yp)
     P.lap=0;
 }
 
-//  x0 = M^-1 b0 for the matrix of psi: one V cycle from zero, red-black before and black-red after the coarse level
+//  x0 = M^-1 b0 for the matrix of psi: one V cycle from zero, red-black before and black-red after the coarse level; the
+//  coarse levels from the first one (not level 0) of at most cmax cells on, up to four, in one launch of one group
+//  (nhs_coarse, the same operations, as si_vcycle)
 void sflow_device::nh_vcycle(int x0,int b0)
 {
+    int l0=nhl;
+    if(cfuse)
+    for(int l=1;l<nhl;++l)
+    if((long)slx[l]*sly[l]<=cmax)
+    {
+        l0=std::max(l,nhl-4);
+        break;
+    }
+
     for(int l=0;l<nhl;++l)
     {
+        if(l==l0)
+        {
+            si_level(l0);
+            P.nlv=nhl-l0;
+            P.nnu=nhnu;
+            P.nnc=nhnc;
+            int a[16];
+            for(int k=0;k<4;++k)
+            {
+                const int lk=std::min(l0+k,nhl-1);
+                a[4*k]=nh_c5(lk)+1; a[4*k+1]=nh_c5(lk)+2; a[4*k+2]=nh_p5(lk); a[4*k+3]=nh_c5(lk);
+            }
+            launch_one(NHK_COARSE,a,16,1024);
+            P.nlv=0;
+            break;
+        }
+
         si_level(l);
         const int a[3]={l==0 ? x0 : nh_c5(l)+1,l==0 ? b0 : nh_c5(l)+2,nh_p5(l)};
         const int r[3]={a[0],a[1],l==0 ? (int)NHA_M5 : nh_c5(l)};
@@ -164,7 +201,7 @@ void sflow_device::nh_vcycle(int x0,int b0)
         launch(NHK_RESREST,rr,4,sly[l+1],slx[l+1]);
     }
 
-    for(int l=nhl-2;l>=0;--l)
+    for(int l=(l0<nhl ? l0-1 : nhl-2);l>=0;--l)
     {
         si_level(l);
         P.j2=sly[l+1] + 2;
@@ -286,8 +323,10 @@ void sflow_device::nh_solve(int E,int L)
         double bn=-1.0, rel=1.0;
         int it=0;
 
+        nhcounted=false;
+
         if(nhgs)
-        nh_gmres(it,rel,bn,maxit);
+        nh_gmres(it,rel,bn,maxit,(wdmerge && wdmax>1) ? E : -1,L);
 
         else
         while(it<maxit)
@@ -395,19 +434,17 @@ void sflow_device::nh_solve(int E,int L)
         if(wdmax==1)
         break;
 
-        //  the new wet pattern (si_eta2D::wd_update), the rows that changed and the dry rows
-        si_level(0);
-        {const int a[9]={E,L,SFA_DEP,SIA_D,SIA_AXS,SIA_AYS,SIA_BD,SIA_PW,SIA_PW0}; launch(SIK_WDUPD,a,9,ny,nx);}
-        P.col=0;
-        {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
-        si_sums(SIA_PART1,SIA_ROW1,6);
-        si_sums(SIA_PART2,SIA_ROW2,7);
+        //  the new wet pattern, the rows that changed and the dry rows (queued with the solve by nh_gmres)
+        if(!nhcounted)
+        {
+            nh_counts(E,L);
 
-        if(!nh_wait(nullptr,0,0))
-        return;
+            if(!nh_wait(nullptr,0,0))
+            return;
+        }
 
-        const long change=(long)(get(SIA_SC,6) + 0.5);
-        sdry=(long)(get(SIA_SC,7) + 0.5);
+        const long change=(long)(get(SIA_SC,16) + 0.5);
+        sdry=(long)(get(SIA_SC,17) + 0.5);
 
         if(change==0)
         break;
@@ -451,7 +488,23 @@ void sflow_device::nh_step(int jj)
     {const int a[1]={NHA_SC}; launch(NHK_GIVENS,a,1,1,1);}
 }
 
-void sflow_device::nh_gmres(int &it,double &rel,double &bn,int maxit)
+//  the new wet pattern (si_eta2D::wd_update), the numbers of the rows that changed and of the dry rows
+void sflow_device::nh_counts(int E,int L)
+{
+    si_level(0);
+    {const int a[9]={E,L,SFA_DEP,SIA_D,SIA_AXS,SIA_AYS,SIA_BD,SIA_PW,SIA_PW0}; launch(SIK_WDUPD,a,9,ny,nx);}
+    P.col=0;
+    {const int a[5]={SIA_PW,SIA_PW0,SIA_RCH,SIA_PART1,SIA_PART2}; launch(SIK_WDCOUNT,a,5,snb,nx);}
+    si_sums(SIA_PART1,SIA_ROW1,16);
+    si_sums(SIA_PART2,SIA_ROW2,17);
+}
+
+//  E >= 0: the device checks the convergence itself and the update of the solution and the counts of the new wet
+//  pattern (nh_counts, with E, L) are queued behind the steps of the cycle, one wait for all (nhcounted).  The
+//  update uses the step the device found the solve converged at (nhs_ysolve, P.col 1), the one the host would
+//  take.  When the cycle did not converge the solution and the pattern before the update are restored (from
+//  NHA_YE, NHA_YP, free until the next cycle) and the cycle goes on as without E
+void sflow_device::nh_gmres(int &it,double &rel,double &bn,int maxit,int E,int L)
 {
     const int m=nhm, g0=m+16;
 
@@ -477,6 +530,25 @@ void sflow_device::nh_gmres(int &it,double &rel,double &bn,int maxit)
         for(;jj<K;++jj)
         nh_step(jj);
 
+        const bool merge=(E>=0);
+        if(merge)
+        {
+            si_level(0);
+            {const int a[2]={SIA_D,NHA_YE}; launch(XK_COPY,a,2,nj,ni);}
+            {const int a[2]={NHA_P,NHA_YP}; launch(XK_COPY,a,2,nj,ni);}
+            P.slot=K;
+            P.col=1;
+            {const int a[1]={NHA_SC}; launch(NHK_YSOLVE,a,1,1,1);}
+            P.col=0;
+            for(int l=0;l<K;++l)
+            {
+                P.slot=l;
+                const int a[5]={NHA_SC,nh_z(2*l),nh_z(2*l)+1,SIA_D,NHA_P};
+                launch(NHK_ADDS,a,5,ny,nx);
+            }
+            nh_counts(E,L);
+        }
+
         double sc[8];
         if(!nh_wait(sc,8,g0))
         return;
@@ -484,6 +556,23 @@ void sflow_device::nh_gmres(int &it,double &rel,double &bn,int maxit)
         bn=sc[0];
         const double beta=sc[1];
         rel=sc[2];
+
+        if(merge)
+        {
+            if(sc[3]!=0.0 && beta>nhtol*bn)
+            {
+                it+=int(sc[4]+0.5);
+                nhpred=int(sc[4]+0.5) + nhpad;
+                nhcounted=true;
+                break;
+            }
+
+            si_level(0);
+            {const int a[2]={NHA_YE,SIA_D}; launch(XK_COPY,a,2,nj,ni);}
+            {const int a[2]={NHA_YP,NHA_P}; launch(XK_COPY,a,2,nj,ni);}
+            {const int a[2]={SIA_PW,SIA_PW0}; launch(SIK_WDBACK,a,2,ny,nx);}
+            E=-1;
+        }
 
         //  converged at the start of the cycle: no update (as nh_solve)
         if(!(beta>nhtol*bn))

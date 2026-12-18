@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_si_mb_basin_wavy_a12",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_3d_si_mb_basin_wavy_a12",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_3d_si_mb_basin_wavy_a12 on the reference device in double precision (N 60 3): 4 wavy curvilinear blocks of a closed basin (2 x 1 km), an initial step of the level. Every grid has its device in one memory, the cells around the blocks and the ring of the native grid are filled on the device (nhk_mbfill), the eta system of all grids is solved on the host (nhflow_device_mb.cpp).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60) on the multi-block grid: nhflow_device_mb"
+ ],
+ "architect": "Hans Bihs"
+}

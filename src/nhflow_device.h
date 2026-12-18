@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include <string>
 #include <cstdlib>
 #include <vector>
+#include <functional>
 
 class lexer;
 class fdm_nhf;
@@ -35,9 +36,11 @@ class ioflow;
 class solver;
 class reefmg_device;
 class nhflow_turbulence;
+class nhflow_momentum_SI;
+class slice;
 struct nhf_host_par;
 
-//  NHFLOW on a device (A 500): the explicit hydrostatic step (A 510 2/3,
+//  NHFLOW on a device (N 60): the explicit hydrostatic step (A 510 2/3,
 //  A 520 0) on one rank, in single precision on the GPU.
 //
 //  The device holds the state - level, momenta, velocities, omega - in its
@@ -47,11 +50,11 @@ struct nhf_host_par;
 //  time step and the level (wave gauges): the fields of fdm_nhf are filled
 //  by pull() when an output is due (nhflow_device_runner.cpp).
 //
-//    A 500 1  Metal - the GPU of an Apple Silicon Mac (nhflow_device_metal.cpp,
+//    N 60 1  Metal - the GPU of an Apple Silicon Mac (nhflow_device_metal.cpp,
 //             in every macOS build)
-//    A 500 2  reference - the same kernels in loops on the CPU, single
+//    N 60 2  reference - the same kernels in loops on the CPU, single
 //             precision; for testing the device path on any machine
-//    A 500 3  reference in double - the CPU step to round-off; tells a
+//    N 60 3  reference in double - the CPU step to round-off; tells a
 //             difference of the scheme from one of the precision
 //
 //  The relaxation zones (B 98 2, B 99 1/2; ioflow::nhflow_device_zones): the
@@ -121,6 +124,42 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_EBG, NA_EBF, NA_EDQ,         // the open edges (B 520 3-6): the background at the faces, its profile,
                                                 // r(t) Q of a side ...
                 NA_EDH,                         // ... the ghost level of the step (iowave::edge_h)
+                NA_ECG,                         // ... the curvilinear grid: normals and lengths of the edge faces
+                NA_FC,                          // the Coriolis parameter of the columns (W 211)
+                NA_CG,                          // the geometry of the columns of the curvilinear grid (NHF_CG per column)
+                // the semi-implicit step (A 510 12/13, nhflow_device_si.cpp; nhflow_momentum_SI): cell arrays ...
+                NA_SU0, NA_SV0, NA_SW0,         // ... the momenta of t^n (UH0, VH0, WH0) ...
+                NA_SUP, NA_SVP, NA_SWP,         // ... the output of the predictor (UHp, VHp, WHp) ...
+                NA_SQX, NA_SQY, NA_SQXN, NA_SQYN,   // ... the layer face discharges of the step and of t^n ...
+                NA_STX, NA_STY,                 // ... the layer transport ...
+                NA_SQAX, NA_SQAY, NA_SRX, NA_SRY,   // ... the columns of the faces: the predictor, r = A^-1 1 ...
+                NA_SUD, NA_SVD,                 // ... the cell predictor (UHD, VHD) ...
+                NA_SE0, NA_SWL0,                // ... slices: eta0, WL0 ...
+                NA_SHX, NA_SHY, NA_SQXS, NA_SQYS, NA_SQXNS, NA_SQYNS,   // ... the face depths, q, q^n ...
+                NA_SGMX, NA_SGMY, NA_SGMC,      // ... the bed friction rates ...
+                NA_SGX0, NA_SGY0, NA_SCX0, NA_SCY0, NA_SALX, NA_SALY,   // ... the face gradients of eta^n, alpha_f ...
+                NA_SQXE, NA_SQYE, NA_SKX, NA_SKY, NA_SAX, NA_SAY,       // ... q^E, the dissipation, the coefficients ...
+                NA_SBD, NA_SRW, NA_SETI,        // ... bdiag, rhsW, etaI ...
+                NA_SWLB, NA_SETB,               // ... the copies of WL, eta for the flags of nhflow_fsf_f::wetdry ...
+                NA_SGE,                         // ... the geometry of the columns (NHF_SG per column)
+                NA_SRED,                        // ... the time step: per part of a row the maxima and limits (nhk_sred)
+                NA_SBF, NA_SBN, NA_SBQ,         // ... the boundary faces: their geometry, the numbers of the step, its layers
+                // the tracers and the density of the semi-implicit step (A 600, A 620; nhflow_device_tr.cpp): ...
+                NA_TRC0, NA_TRC1,               // ... salinity, temperature ...
+                NA_TRCO0, NA_TRCO1, NA_TRCX0, NA_TRCX1,     // ... the values at the start of a substep, of the flushed layers ...
+                NA_TRFX0, NA_TRFX1, NA_TRFY0, NA_TRFY1,     // ... the face values ...
+                NA_TRTX, NA_TRTY,               // ... the transport of the predictor of the density ...
+                NA_TRWN0, NA_TRWN1, NA_TRWL0, NA_TRWL1,     // ... the depths of the step (slices) ...
+                NA_TROM, NA_TRBV,               // ... omega of the transport (K+1 per column), the boundary values ...
+                NA_TRMN0, NA_TRMN1, NA_TRMX0, NA_TRMX1,     // ... the ranges of the columns ...
+                NA_TRKV,                        // ... the tracer diffusivity of A 623 ...
+                NA_TRTH, NA_TRTC0, NA_TRTC1,    // ... the Thatcher-Harleman state ...
+                NA_TRRED,                       // ... the ratio of the substeps per part of a row ...
+                NA_TRRO, NA_TRBFX, NA_TRBFY, NA_TRBX, NA_TRBY,  // ... the density, its pressure gradient (faces, cells) ...
+                NA_TRZB, NA_TRN2,               // ... the bed of the density, N^2 (A 623) ...
+                NA_TRSV0, NA_TRSV1,             // ... the saved tracers (the predictor) ...
+                NA_TRBIN, NA_TRCLP, NA_TRVIO,   // ... per column the inflow, the clipped mass, the clipped values ...
+                NA_TRST, NA_TRGV,               // ... the sums of the log, the values of the gauges
                 NA_RED,                         // results of nhk_reduce
                 NA_GC,                          // constants of the ghost cell lists
                 NA_GT,                          // values of a list where a source is also a target
@@ -131,7 +170,8 @@ enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
                NB_DZ0,                          // the cells whose vertical slope the CPU sets to 0 (reconstruct_3D_z)
                NB_IO,                           // the projection: IO of the cells (0 wall, 1 inflow, 2 outflow edge)
                NB_SXOK,                         // ... the nodes where sigxx is formed (SOLID above and below, F)
-               NB_RMG,                          // ... level 0 of the REEFMG device hierarchy of the solve (A 500 1/2)
+               NB_RMG,                          // ... level 0 of the REEFMG device hierarchy of the solve (N 60 1/2)
+               NB_SRMG,                         // ... level 0 of the hierarchy of the eta system of the semi-implicit step
                NB_WET, NB_DEEP, NB_FS1, NB_FS2, NB_FS4,
                NB_FSN,                          // flagslice4 < 0 (nhflow_drywall::cliff)
                NB_WTMP,                         // the new flags of nhflow_fsf_f::wetdry
@@ -151,6 +191,12 @@ enum nhf_int {NI_TOPK=0, NI_BEDK, NI_GL, NI_GW,
               NI_EDG,                           // the open edges: the edge cells (i, j, side) ...
               NI_EDM,                           // ... per side the method, B 525 Q given, B 513 profile ...
               NI_OFL,                           // ... the open faces of the fluxes (nhk_oflux, 5 numbers each)
+              NI_PAIR,                          // the curvilinear grid: the ghost cells of the side walls (nhk_pair)
+              NI_SBW,                           // the semi-implicit step: the boundary faces of the edges (10 numbers each) ...
+              NI_SBC,                           // ... the cells with radiating faces (q, n, the faces)
+              NI_TRF,                           // the tracers: the boundary face of an x-, y-face of a slice ...
+              NI_TRG,                           // ... the cells of the gauges P 51 ...
+              NI_TRC,                           // ... the boundary cells and their faces (5 numbers each)
               NI_N};
 
 //  the ghost cell lists: the routine of the CPU and its gcval
@@ -203,19 +249,34 @@ nhflow_device_backend* nhflow_device_metal_create(std::string &err);
 #define REEF3D_NHFLOW_METAL 0
 #endif
 
+//  several grids in one memory of the device (the multi-block grid, nhflow_device_mb.cpp): one backend and one F, B, I for
+//  all, every grid its part.  Pass 1 (sizing) records the sizes of the grids (the devices are not made), pass 2 gives each
+//  its part: the offsets of a grid are those of the whole memory, so that a kernel can read one grid and write another.
+struct nhf_arena
+{
+    nhflow_device_backend *be=nullptr;
+    bool sizing=true;
+    long nF=0, nB=0, nI=0;          // pass 1: the sums; pass 2: the parts given out
+    void *F=nullptr;
+    unsigned char *B=nullptr;
+    int *I=nullptr;
+};
+
 class nhflow_device
 {
 public:
-    //  why A 500 cannot run this case; empty if it can.  After the initialisation of NHFLOW
-    static std::string unsupported(lexer*,fdm_nhf*,ioflow*);
+    //  why N 60 cannot run this case; empty if it can.  After the initialisation of NHFLOW
+    //  mb: a grid of the multi-block grid (nhflow_device_mb)
+    static std::string unsupported(lexer*,fdm_nhf*,ioflow*,bool mb=false);
 
-    //  the backend of A 500, the arrays, the static fields and the ghost cell lists; err if not available
-    nhflow_device(lexer*,fdm_nhf*,ghostcell*,ioflow*,std::string &err,nhflow_turbulence *pturb=nullptr);
+    //  the backend of N 60, the arrays, the static fields and the ghost cell lists; err if not available
+    nhflow_device(lexer*,fdm_nhf*,ghostcell*,ioflow*,std::string &err,nhflow_turbulence *pturb=nullptr,nhf_arena *ar=nullptr);
+    static nhflow_device_backend* make_backend(lexer*,std::string &err);
 
     //  the projection (A 520 2): the solver of the CPU and its ghost cells, for the solve on the host (set before
     //  every step)
     void set_solver(ghostcell *g, solver *s) {hpgc=g; hsolv=s;}
-    void set_dsolver(solver *s) {dsolv=s;}   // the implicit momentum diffusion on the host (A 500 3)
+    void set_dsolver(solver *s) {dsolv=s;}   // the implicit momentum diffusion on the host (N 60 3)
     ~nhflow_device();
 
     bool ok() const {return be!=nullptr;}
@@ -263,7 +324,7 @@ private:
     void ghostb(int b);
     //  nhflow_fsf_f::wetdry after the level of a stage (A 540 1): Eo the level of the output, UHi .. the momenta of the
     //  input
-    void wetdry(int Eo, int UHi, int VHi, int WHi);
+    void wetdry(int Eo, int UHi, int VHi, int WHi, int WLa=NA_WL, bool fluxes=true);
     void wallp(int f,int e,int dd,int first,int n);
 
     //  the tides and currents (B 510-514, B 520-525, B 530; nhflow_device_kernels_edge.h): every step the background of
@@ -272,16 +333,40 @@ private:
     nhflow_device_waves wv;
     long ne=0;                    // the edge cells
     bool zbg=false;               // a zone column with a background
+    bool fcon=false;              // the Coriolis force (W 211)
+    bool curv=false;              // the curvilinear grid (G 50)
+    std::vector<int> pairs;       // its side walls: ghost cell, source, column of the face, 1 i-face 2 j-face (nhk_pair)
+    std::vector<int> pair_lev;    // ... the first entry of every pass of nhk_pair and the end
+    std::vector<int> rivs;        // the river outflow (B 60, a block with G 54 2): cell, cell before, column, 0 (nhk_rivout)
+public:
+    double riv_uo = 0.0;          // ... its mean outflow velocity (p->Uo of the block, set by the host each step)
+    double riv_dt = 0.0;          // ... the time step
+private:
+    void pair(int u,int v);
+    bool pair_list(lexer*,std::string&);
     std::vector<int> ofl;         // the open faces: face, ghost cell of the state, its column, the column of the depth, x 0 y 1
     std::vector<char> ofmark;     // ... per face of the probes: 1 an open x-face, 2 an open y-face
     void background(lexer*);
     void wave_consts(const nhflow_device_waves &zw);
     void edges(lexer*);
-    void edgewl(int Eo);
+    void edgewl(int Eo, int WLa=NA_WL);
     void oflux(int part,int Eo);
 public:
     //  the edge mass balance (B 529): the continuity fluxes and the level of the device to fdm_nhf
     void balance(lexer*,fdm_nhf*);
+
+    //  the semi-implicit step (A 510 12/13, A 520 0; nhflow_device_si.cpp): why the device cannot run the step of this
+    //  case (empty if it can), the CPU object of the step (the eta solve on the host, the check mode), the state of the
+    //  CPU object to the device (the check mode: the face discharges and the transport of the step before), the device
+    //  against the CPU step (intermediate arrays of the last pass)
+    static std::string si_unsupported(lexer*,fdm_nhf*,bool mb=false);
+    bool si_attach(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_SI*,std::string &err);
+    void si_push(lexer*);
+    void si_check(lexer*,fdm_nhf*,std::vector<std::pair<std::string,double>>&);
+    bool si_on() const {return si!=nullptr;}
+    //  after reduce(): the maxima of nhflow_timestep_SI (|U|, |V|, |W| of the wet cells, the water depth) and its smallest
+    //  advective and viscous limits
+    void si_maxima(double &um,double &vm,double &wm,double &hm,double &cadv,double &cvis);
 private:
     void run(int kernel,nhf_host_par &H);
     void cells(nhf_host_par &H,int i0,int i1,int j0,int j1,int k0,int k1);
@@ -296,7 +381,7 @@ private:
     bool nh=false;                // the projection (A 520 2)
     bool dif=false;               // the implicit momentum diffusion (A 512 2, nhflow_idiff)
     bool dfuse=false;             // ... its rows straight into level 0 of the REEFMG hierarchy (else the solve on the host)
-    solver *dsolv=nullptr;        // ... the solver of the CPU (A 500 3, or no REEFMG device)
+    solver *dsolv=nullptr;        // ... the solver of the CPU (N 60 3, or no REEFMG device)
     long dsolves=0, diters=0;     // ... the device solves and their iterations
     int dsweeps=2;                // ... the preconditioner: zebra sweeps of vertical lines on the fine level (REEF3D_NHFLOW_DEVICE_DSWEEPS)
     int dbatch=1, pbatch=2;       // the iterations krylov_gpu queues at first, for the diffusion and the projection
@@ -327,7 +412,7 @@ private:
     void host_solve(lexer*);
     void device_solve(lexer*);
 
-    //  the solve on the device (A 500 1/2): a REEFMG device hierarchy (reefmg_device.h) whose level 0 lies in B at
+    //  the solve on the device (N 60 1/2): a REEFMG device hierarchy (reefmg_device.h) whose level 0 lies in B at
     //  rmgoff (page aligned), BiCGStab in single precision preconditioned by V-cycles, to the relative residual ptol
     reefmg_device *rmg=nullptr;
     int rmglev=0;
@@ -346,11 +431,87 @@ private:
 public:
     std::string solve_info() const;
 private:
+    //  the semi-implicit step: the CPU object, its passes and stages, the boundary faces, the solve on the host
+    nhflow_momentum_SI *si=nullptr;
+    ghostcell *spgc=nullptr;
+    fdm_nhf *sd=nullptr;
+    int srk=2;
+    long sbw=0;                   // the boundary faces of the edges
+    long sbc=0;                   // ... the cells with radiating faces (their part of bdiag)
+    // the eta system on the device (N 60 1/2): a REEFMG hierarchy with one layer (BiCGStab in single precision with V-cycles)
+    // for the correction of the guess; the Newton iteration of the wetting and drying on the host (si_eta2D)
+    reefmg_device *srmg=nullptr;
+    int srmglev=0;
+    long srmgoff=0, srmgsk=0, srmgsi=0, srmghh=0;
+    long srmgaoff[64]={0};
+    std::string srmgmsg;
+    double stol=1.0e-6;
+    long sdsolves=0, sditers=0, sdbatch=1;
+    double sdworst=0.0;
+    int si_wetdry(lexer*,int itmax,int &dry);
+    void si_rmgsolve(lexer*,slice &rhs,slice &eta,slice &r);
+    bool sqini=false;
+    bool svisc=false;
+    long ssolves=0, siters=0, swd=0;
+    double ssolve_t=0.0;
+    void si_step(lexer*);
+    void si_pass(lexer*,int pass);
+    void si_solve(lexer*);
+    void si_geometry(lexer*);
+    nhf_host_par si_par(lexer*);
+public:
+    std::string si_info() const;
+    //  the parts of the semi-implicit step (si_step: one grid; nhflow_device_mb: all grids with the fills between them)
+    void si_copy(lexer*,long n,std::initializer_list<int> pairs);
+    void si_begin(lexer*);
+    void si_corrector(lexer*);
+    void si_stage_vel(lexer*,int pass,int s);
+    void si_stage_rhs(lexer*,int s);
+    void si_pend(lexer*,int pass);
+    void si_assemble(lexer*);
+    void si_faces(lexer*);
+    void si_end(lexer*);
+    void si_reduce(lexer*);
+    int si_stages() const {return srk;}
+    int sred_win[4] = {0,-1,0,-1};
+    //  rhsW of the eta system to the host (single precision: the device holds rhsW - depth, the depth added in double)
+    void get_rhsw(double *v, const double *depth)
+    {
+        if(bits==64) { get<double>(NA_SRW,v,NS); return; }
+        get<float>(NA_SRW,v,NS);
+        for(long q=0; q<NS; ++q)
+        v[q] += depth[q];
+    }
+    //  a block of the multi-block grid with open faces (G 54, B 522: ioflow_amr_block): its boundary values from the host
+    //  (si_begin: hbc(0) the ghost cells of the velocities after the edges, hbc(1) the ghost level after its copies); the
+    //  faces of the in- and outflow as the CPU sets their type (bc_setup)
+    std::function<void(int)> hbc;
+    bool hbc_faces = false;    // the cells of the time step (i0 i1 j0 j1, -1: knox, knoy): a block its own cells
+    friend class nhflow_device_mb;
+private:
+    //  the tracers and the density (A 600, A 620; nhflow_device_tr.cpp)
+    int tnt=0;                    // the tracers
+    int tnsub=1;                  // the substeps of the step, its ratio (the log)
+    long tbc=0;                   // the boundary cells of the tracers
+    double trmax=0.0;
+    std::vector<int> tgcell;      // the gauges: their cells, distances
+    std::vector<double> tgdist;
+    static bool tr_kv(lexer*);
+    double tr_ro0(lexer*) const;
+    nhf_host_par tr_par(lexer*,const nhf_host_par &H,int phase);
+    void tr_attach(lexer*,fdm_nhf*);
+    void tr_push(lexer*,fdm_nhf*);
+    void tr_pull(lexer*,fdm_nhf*);
+    void tr_n2(lexer*,const nhf_host_par &H);
+    void tr_step(lexer*,const nhf_host_par &H,int phase);
+    void tr_density(lexer*,const nhf_host_par &H);
+    void tr_log(lexer*);
     long nz=0;                    // the zone columns (0: no relaxation zones)
     std::vector<double> irrwe;    // an irregular wave of the zones: w, e of the components (the time of the targets)
     int wsw=0;                    // the switches of the zones (nhf_par::wsw without the time window)
 
     nhflow_device_backend *be=nullptr;
+    bool owns_be=true;            // false: the backend of an arena (several grids)
     void *F=nullptr;
     unsigned char *B=nullptr;
     int *I=nullptr;

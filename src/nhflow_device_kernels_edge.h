@@ -23,7 +23,7 @@ Architect: Hans Bihs
 #ifndef NHFLOW_DEVICE_KERNELS_EDGE_H_
 #define NHFLOW_DEVICE_KERNELS_EDGE_H_
 
-//  The open edges of NHFLOW on a device (A 500; iowave_nhflow_tide.cpp): the Riemann (B 520 method 3), Flather (4),
+//  The open edges of NHFLOW on a device (N 60; iowave_nhflow_tide.cpp): the Riemann (B 520 method 3), Flather (4),
 //  clamped level (5) and clamped discharge (6) edges with the background of B 510-514 / B 523 at their boundary faces
 //  (nhflow_device_waves.h: the host gives it every step).  Written in the same subset of C++ and MSL as
 //  nhflow_device_kernels.h (stringified into nhf_kernel_source_edge for the Metal GPU).
@@ -51,7 +51,8 @@ NHF_DEVICE_SOURCE_EDGE(
 //  the faces (3 per cell: eta, u, v), [3] its profile (knoz per cell), [4] r(t) Q per side, [5] the ghost level of the
 //  step (2 per cell: h, eta; out), [6] U, [7] V, [8] W, [9] UH, [10] VH, [11] WH of the state, [12..14] UH, VH, WH of
 //  stage 1, [15..17] of stage 2 (-1: RK2), [18] WL, [19] eta of the state, [20] depth, [21] wet, [22] DZN, [23] DXN,
-//  [24] DYN, [25] the number of edge cells, [26] B 98 0 (the x- ghost cells of iowave::nhflow_inflow_plain)
+//  [24] DYN, [25] the number of edge cells, [26] B 98 0 (the x- ghost cells of iowave::nhflow_inflow_plain), [27] the
+//  curvilinear grid: normals and lengths of the edge faces
 NHF_INL void nhk_edge(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int i = I[P.a[0]+3*e];
@@ -86,8 +87,24 @@ NHF_INL void nhk_edge(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, d
         const sfr ub = F[P.a[2]+3*e+1];
         const sfr vb = F[P.a[2]+3*e+2];
 
-        // the depth average of the normal velocity of the edge cell (iowave::nhflow_col_ubar)
+        // the curvilinear grid (G 50): [27] the inward unit normal of the edge face and its length (3 per cell)
+        const bool cv = P.cv>=0;
+        const sfr cx = cv ? F[P.a[27]+3*e] : 0.0f;
+        const sfr cy = cv ? F[P.a[27]+3*e+1] : 0.0f;
+
+        // the depth average of the normal velocity of the edge cell (iowave::nhflow_col_ubar); the curvilinear grid: of
+        // both components along the inward normal of the face, times nn
         sfr ui = 0.0f;
+        if(cv)
+        {
+        sfr su = 0.0f, sv = 0.0f;
+        for(int k=0; k<P.knoz; ++k)
+        su += U[nhf_c(P,i,j,k)]*F[P.a[22]+k+P.mg];
+        for(int k=0; k<P.knoz; ++k)
+        sv += V[nhf_c(P,i,j,k)]*F[P.a[22]+k+P.mg];
+        ui = nn*(su*cx + sv*cy);
+        }
+        else
         for(int k=0; k<P.knoz; ++k)
         ui += (xedge ? U[nhf_c(P,i,j,k)] : V[nhf_c(P,i,j,k)])*F[P.a[22]+k+P.mg];
 
@@ -104,13 +121,15 @@ NHF_INL void nhk_edge(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, d
             const int qm = nhf_s(P,im,jm);
 
             if(B[P.a[21]+qm]==1)
-            area += F[P.a[18]+qm]*(xedge ? F[P.a[24]+jm+P.mg] : F[P.a[23]+im+P.mg]);
+            area += F[P.a[18]+qm]*(cv ? F[P.a[27]+3*m+2] : (xedge ? F[P.a[24]+jm+P.mg] : F[P.a[23]+im+P.mg]));
             }
 
             uq = area>1.0e-12f ? F[P.a[4]+side]/area : 0.0f;
         }
 
-        const sfr unb = xedge ? nn*ub : nn*vb;
+        // the normal velocity of the background (inward)
+        const sfr ubn = cv ? ub*cx + vb*cy : (xedge ? nn*ub : nn*vb);
+        const sfr unb = ubn;
         const sfr uni = nn*ui;
         sfr ung, hg, eg;
 
@@ -136,6 +155,10 @@ NHF_INL void nhk_edge(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, d
             const sfr dd = unb - uni;
             const sfr ebs = (h0+eb>1.0e-6f) ? eb : hb - h0;
             eg = 0.25f*(ebs + ei) + (h0*(ebs + ei) + ebs*ei)/(2.0f*(sb + h0)) + S*dd/(4.0f*g) + dd*dd/(16.0f*g);
+
+            // the normal velocity without the cancellation of sqrt(g hb) - sqrt(g hi) in deep water (80 m/s at 650 m):
+            // 0.5 (unb + uni) + g (hb - hi) / S, hb - hi = eb - eta of the interior
+            ung = 0.5f*(unb + uni) + g*(ebs - ei)/S;
             }
         }
         else
@@ -143,7 +166,7 @@ NHF_INL void nhk_edge(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, d
         {
             hg = hi;
             eg = de;
-            ung = (xedge ? nn*ub : nn*vb) - nhf_sqrt(g/hi)*(de - eb);
+            ung = ubn - nhf_sqrt(g/hi)*(de - eb);
         }
         else
         if(method==5)
@@ -156,7 +179,7 @@ NHF_INL void nhk_edge(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, d
         {
             hg = hi;
             eg = de;
-            ung = hasq==1 ? uq : (xedge ? nn*ub : nn*vb);
+            ung = hasq==1 ? uq : ubn;
         }
 
         F[P.a[5]+2*e] = hg;
@@ -196,6 +219,18 @@ NHF_INL void nhk_edge(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, d
                 vg = nn*ung*fp;
                 ug = ub*fp;
                 }
+            }
+
+            // the curvilinear grid: the normal part from the characteristics, the tangential part (-cy, cx) of the
+            // background or of the interior
+            if(cv)
+            {
+                const sfr tx = -cy, ty = cx;
+                const sfr fp = prof ? F[P.a[3]+e*P.knoz+k] : 1.0f;
+                const sfr ut = in ? (ub*fp)*tx + (vb*fp)*ty : U[n]*tx + V[n]*ty;
+
+                ug = (ung*fp)*cx + ut*tx;
+                vg = (ung*fp)*cy + ut*ty;
             }
 
             const sfr wg = in ? 0.0f : W[n];
@@ -291,6 +326,29 @@ NHF_INL void nhk_oflux(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, 
     const sfr vh = F[P.a[3]+c];
     const sfr wh = F[P.a[4]+c];
 
+    // the curvilinear grid (nhflow_curv::bc_fluxes): through the normal of the face, the normal velocity of the ghost cell
+    if(P.cv>=0)
+    {
+    const int nq = f/P.kmax;
+    const sfr nx = nhf_cg(P,F,nq,y==0 ? 0 : 2);
+    const sfr ny = nhf_cg(P,F,nq,y==0 ? 1 : 3);
+
+    if(P.a[1]==0)
+    {
+    F[P.a[y==0 ? 10 : 14]+f] = uh*nx + vh*ny;
+    return;
+    }
+
+    const sfr et = F[P.a[7]+L[2]];
+    const sfr dd = F[P.a[y==0 ? 8 : 9]+L[3]];
+    const sfr un = F[P.a[5]+c]*nx + F[P.a[6]+c]*ny;
+
+    F[P.a[y==0 ? 11 : 15]+f] = uh*un + 0.5f*P.g*et*et*nx + P.g*et*dd*nx;
+    F[P.a[y==0 ? 12 : 16]+f] = vh*un + 0.5f*P.g*et*et*ny + P.g*et*dd*ny;
+    F[P.a[y==0 ? 13 : 17]+f] = wh*un;
+    return;
+    }
+
     if(P.a[1]==0)
     {
     F[P.a[y==0 ? 10 : 14]+f] = y==0 ? uh : vh;
@@ -314,6 +372,26 @@ NHF_INL void nhk_oflux(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, 
     F[P.a[15]+f] = uh*un;
     F[P.a[17]+f] = wh*un;
     }
+}
+
+//  the curvilinear grid (G 50, nhflow_curv::pair_bc after ghostcell::start4V of U, V or UH, VH): the ghost cells of the side
+//  walls mirror the normal velocity of the wall face; one work item per ghost cell (4 numbers: the ghost cell, its
+//  source, the column of the face, 1 a face i+1/2, 2 j+1/2); a: [0] the list, [1] u, [2] v
+NHF_INL void nhk_pair(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const device int *L = I + P.a[0] + 4*e;
+    const int gg = L[0];
+    const int a = L[1];
+    const int fq = L[2];
+    const sfr nx = nhf_cg(P,F,fq,L[3]==1 ? 0 : 2);
+    const sfr ny = nhf_cg(P,F,fq,L[3]==1 ? 1 : 3);
+
+    device sfr *u = F + P.a[1];
+    device sfr *v = F + P.a[2];
+
+    const sfr un = u[a]*nx + v[a]*ny;
+    u[gg] = u[a] - 2.0f*un*nx;
+    v[gg] = v[a] - 2.0f*un*ny;
 }
 
 )

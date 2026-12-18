@@ -50,7 +50,8 @@ Architect: Hans Bihs
 //        cog and rpy, the equilibrium; offset displaces the body afterwards, e.g. for a decay test)
 //   initial_pose [offset <dx dy dz>] [rpy <r p y>] [about <x y z>]
 //        (after the set-up, every body is turned by rpy about the point and moved by offset: a floater with all
-//        on it starts displaced, as OpenFAST's initial platform DOFs; the lines start from there)
+//        on it starts displaced, as OpenFAST's initial platform DOFs; the lines start from there; refused when beam
+//        elements end on the ground, whose clamped elements would start strained)
 //   joint <name> <fixed|spherical|revolute|prismatic|cylindrical|planar> <body a> <body b>
 //        point <x y z> [axis <ax ay az>]
 //   waves regular H <H> T <T> [direction <deg>] [phase <deg>]

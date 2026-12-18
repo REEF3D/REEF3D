@@ -965,6 +965,13 @@ void nhflow_amr::longrun_grids(nhflow_longrun *lr)
 // Cartesian grid 7 - 16). No coarse space across the grids: 16 blocks of a dispersive basin took 20 iterations, 2
 // blocks 10.
 //
+// A grid without a non-hydrostatic own column (A 630 outside the regions) has eta alone, one unknown per column
+// (nh_mb_assemble_h): its phi rows are identity rows with phi = 0 and its faces carry no phi term, so the system is the
+// same; the faces to non-hydrostatic columns around the grid take phi from the filled cells (nh_mb_matvec_h). Basin of
+// 16 blocks of 32 x 8 columns, 8 layers, 4 s: all hydrostatic (A 520 0) 10.0 s, all non-hydrostatic 22.8 s, the
+// non-hydrostatic pressure in 4 blocks (A 630, ramp 1 m) 19.4 s with eta and phi in all blocks, 13.9 s with eta alone in
+// the other 12 (a quarter of the non-hydrostatic cost: 13.2 s); 7.5 iterations per step either way, at A 506 1e-10 the
+// same water levels to 1e-11 m (1 and 2 ranks).
 // Wetting and drying (A 537 1): the pattern of the mass rows iterated over all grids together, from all wet, at most 20
 // passes. Not yet: patches (G 1), the non-orthogonal iteration of nhco (one solve per step), the lagged preconditioner of
 // nh_solve_mg (rebuilt every step).
@@ -975,6 +982,10 @@ namespace
 // another overlap (test)
 const int NOV = getenv("NHMBOV") ? atoi(getenv("NHMBOV")) : 8;
 
+// the grids without a non-hydrostatic own column with eta alone (nh_mb_assemble_h); environment NHMBH=0: all grids with
+// eta and phi (test)
+const bool NHH = !(getenv("NHMBH") && atoi(getenv("NHMBH"))==0);
+
 struct nhmb_grid
 {
     int g = -1;
@@ -982,7 +993,9 @@ struct nhmb_grid
     fdm_nhf *d = nullptr;
     nhflow_momentum_SI *m = nullptr;
     int nx = 0, ny = 0, N = 0;
-    size_t off = 0, n = 0;          // the box of the grid in the composite vector
+    bool h = false;                 // no non-hydrostatic own column: eta alone (Bg = 1), else Bg = B
+    int Bg = 0;
+    size_t off = 0, n = 0;          // the box of the grid in the composite vector (Bg per box column)
     std::vector<int> cix, ciy;      // the columns of the residual (SLICELOOP4 order)
     std::vector<char> own;          // per box column (ii ny + jj)
     std::vector<double> xr, F0, y;  // residual vectors (SLICELOOP4 order)
@@ -1023,14 +1036,29 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
         }
 
         c.N = (int)c.cix.size();
-        c.off = ntot;
-        c.n = (size_t)c.nx*c.ny*B;
-        ntot += c.n;
         c.xr.assign((size_t)c.N*B,0.0);
         c.F0.assign((size_t)c.N*B,0.0);
         c.y.assign((size_t)c.N*B,0.0);
 
         m->nh_mb_begin(q,dd,pgc);
+
+        // a grid without a non-hydrostatic own column (nAct of nh_prepare): eta alone; the native grid over its ranks
+        int act = 0;
+        for(int n=0; n<c.N; ++n)
+        {
+            const int ii = c.cix[n], jj = c.ciy[n];
+            if(c.own[(size_t)ii*c.ny + jj] && m->nAct[(size_t)(ii-q->imin)*q->jmax + (jj-q->jmin)])
+            act = 1;
+        }
+        if(g<0)
+        MPI_Allreduce(MPI_IN_PLACE,&act,1,MPI_INT,MPI_MAX,pgc->mpi_comm);
+
+        c.h = NHH && act==0;
+        c.Bg = c.h ? 1 : B;
+        c.off = ntot;
+        c.n = (size_t)c.nx*c.ny*c.Bg;
+        ntot += c.n;
+
         G.push_back(std::move(c));
     });
 
@@ -1071,10 +1099,10 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
                 const int ii = c.cix[n], jj = c.ciy[n];
                 if(!c.own[(size_t)ii*c.ny + jj])
                 continue;
-                const double *vc = v + c.off + ((size_t)ii*c.ny + jj)*B;
+                const double *vc = v + c.off + ((size_t)ii*c.ny + jj)*c.Bg;
                 m->etaI(ii,jj) = vc[0];
                 for(int k=0; k<K; ++k)
-                m->PHI[m->lso + ii*m->lsi + jj*m->lsj + k] = vc[1+k];
+                m->PHI[m->lso + ii*m->lsi + jj*m->lsj + k] = c.h ? 0.0 : vc[1+k];
             }
         });
 
@@ -1090,8 +1118,9 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
                 const int ii = c.cix[n], jj = c.ciy[n];
                 if(c.own[(size_t)ii*c.ny + jj])
                 continue;
-                double *vc = vf.data() + c.off + ((size_t)ii*c.ny + jj)*B;
+                double *vc = vf.data() + c.off + ((size_t)ii*c.ny + jj)*c.Bg;
                 vc[0] = m->etaI(ii,jj);
+                if(!c.h)
                 for(int k=0; k<K; ++k)
                 vc[1+k] = m->PHI[m->lso + ii*m->lsi + jj*m->lsj + k];
             }
@@ -1103,8 +1132,8 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
         for(int ii=0; ii<c.nx; ++ii)
         for(int jj=0; jj<c.ny; ++jj)
         if(!c.own[(size_t)ii*c.ny + jj])
-        for(int t=0; t<B; ++t)
-        v[c.off + ((size_t)ii*c.ny + jj)*B + t] = 0.0;
+        for(int t=0; t<c.Bg; ++t)
+        v[c.off + ((size_t)ii*c.ny + jj)*c.Bg + t] = 0.0;
     };
 
     // y = A x on the own rows: the columns around the grids filled, the product of every grid (the native grid over
@@ -1116,6 +1145,9 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
 
         each([&](nhmb_grid &c)
         {
+            if(c.h)
+            c.m->nh_mb_matvec_h(c.q,xf.data()+c.off,y+c.off);
+            else
             c.m->nhmg->matvec(xf.data()+c.off,y+c.off);
             zero_other(c,y);
         });
@@ -1129,27 +1161,28 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
 
         each([&](nhmb_grid &c)
         {
+            const int Bg = c.Bg;
             if(c.sub)
             {
-                const size_t ns = (size_t)c.box[2]*c.box[3]*B;
+                const size_t ns = (size_t)c.box[2]*c.box[3]*Bg;
                 c.rs.resize(ns);
                 c.zs.resize(ns);
                 for(int a=0; a<c.box[2]; ++a)
                 for(int e=0; e<c.box[3]; ++e)
-                for(int t=0; t<B; ++t)
-                c.rs[((size_t)a*c.box[3] + e)*B + t] = rf[c.off + ((size_t)(a+c.box[0])*c.ny + e+c.box[1])*B + t];
+                for(int t=0; t<Bg; ++t)
+                c.rs[((size_t)a*c.box[3] + e)*Bg + t] = rf[c.off + ((size_t)(a+c.box[0])*c.ny + e+c.box[1])*Bg + t];
 
-                c.m->nhmgs->vcycle(c.rs.data(),c.zs.data());
+                (c.h ? c.m->nhmhs : c.m->nhmgs)->vcycle(c.rs.data(),c.zs.data());
 
                 std::fill(z+c.off,z+c.off+c.n,0.0);
                 for(int a=0; a<c.box[2]; ++a)
                 for(int e=0; e<c.box[3]; ++e)
-                for(int t=0; t<B; ++t)
-                z[c.off + ((size_t)(a+c.box[0])*c.ny + e+c.box[1])*B + t] = c.zs[((size_t)a*c.box[3] + e)*B + t];
+                for(int t=0; t<Bg; ++t)
+                z[c.off + ((size_t)(a+c.box[0])*c.ny + e+c.box[1])*Bg + t] = c.zs[((size_t)a*c.box[3] + e)*Bg + t];
             }
 
             else
-            c.m->nhmg->vcycle(rf.data()+c.off,z+c.off);
+            (c.h ? c.m->nhmh : c.m->nhmg)->vcycle(rf.data()+c.off,z+c.off);
 
             zero_other(c,z);
         });
@@ -1370,6 +1403,9 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
             for(int t=0; t<4; ++t)
             c.box[t] = sub[t];
 
+            if(c.h)
+            m->nh_mb_assemble_h(q,c.d,pgc,c.g<0 ? pgc->mpi_comm : MPI_COMM_SELF,c.g<0 ? nbr : nbb,rows,rect ? sub : nullptr);
+            else
             m->nh_mb_assemble(q,c.d,pgc,c.g<0 ? pgc->mpi_comm : MPI_COMM_SELF,c.g<0 ? nbr : nbb,rows,rect ? sub : nullptr);
 
             for(int n=0; n<c.N; ++n)
@@ -1378,16 +1414,18 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
                 if(!c.own[(size_t)ii*c.ny + jj])
                 continue;
                 const size_t qc = (size_t)(ii-q->imin)*q->jmax + (jj-q->jmin);
-                const size_t qb = c.off + ((size_t)ii*c.ny + jj)*B;
-                for(int t=0; t<B; ++t)
+                const size_t qb = c.off + ((size_t)ii*c.ny + jj)*c.Bg;
+                for(int t=0; t<c.Bg; ++t)
                 b[qb+t] = -c.F0[(size_t)B*n+t]*(t>0 && m->nAct[qc] ? rs : 1.0);
             }
 
             if(itw==0)
             {
-                std::vector<double> xb(c.n,0.0);
+                std::vector<double> xb((size_t)c.nx*c.ny*B,0.0);
                 m->nh_mb_guess(q,xb,c.own);
-                std::copy(xb.begin(),xb.end(),x.begin()+c.off);
+                for(size_t qq=0; qq<(size_t)c.nx*c.ny; ++qq)
+                for(int t=0; t<c.Bg; ++t)
+                x[c.off + qq*c.Bg + t] = xb[qq*B + t];
             }
         });
 
@@ -1409,7 +1447,7 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
                 continue;
                 const size_t qc = (size_t)(ii-q->imin)*q->jmax + (jj-q->jmin);
                 const bool coupled = m->Hx(ii,jj)>0.0 || m->Hx(ii-1,jj)>0.0 || (yd && (m->Hy(ii,jj)>0.0 || m->Hy(ii,jj-1)>0.0));
-                const double pn = (x[c.off + ((size_t)ii*c.ny + jj)*B] + c.d->depth(ii,jj)>0.0 || !coupled) ? 1.0 : 0.0;
+                const double pn = (x[c.off + ((size_t)ii*c.ny + jj)*c.Bg] + c.d->depth(ii,jj)>0.0 || !coupled) ? 1.0 : 0.0;
                 if(pn!=m->nPw[qc])
                 {
                     m->nPw[qc] = pn;
@@ -1432,9 +1470,9 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
     {
         for(int n=0; n<c.N; ++n)
         {
-            const size_t qb = c.off + ((size_t)c.cix[n]*c.ny + c.ciy[n])*B;
+            const size_t qb = c.off + ((size_t)c.cix[n]*c.ny + c.ciy[n])*c.Bg;
             for(int t=0; t<B; ++t)
-            c.xr[(size_t)B*n+t] = x[qb+t];
+            c.xr[(size_t)B*n+t] = t<c.Bg ? x[qb+t] : 0.0;
         }
     });
 
@@ -1465,6 +1503,21 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
         c.m->wd_cells = dry;
     });
 
-    if(getenv("NHLOG") && p->mpirank==0)
-    cout<<"NHLOG mb "<<p->count<<" it "<<itall<<" wd "<<wdit<<" r0 "<<r0max<<" r "<<rmax<<" target "<<tolmax<<endl;
+    if(getenv("NHLOG"))
+    {
+        // the grids with eta alone / all grids (the native grid once)
+        int ng[2] = {0,0};
+        each([&](nhmb_grid &c)
+        {
+            if(c.g<0 && p->mpirank>0)
+            return;
+            ++ng[1];
+            if(c.h)
+            ++ng[0];
+        });
+        MPI_Allreduce(MPI_IN_PLACE,ng,2,MPI_INT,MPI_SUM,pgc->mpi_comm);
+
+        if(p->mpirank==0)
+        cout<<"NHLOG mb "<<p->count<<" it "<<itall<<" wd "<<wdit<<" r0 "<<r0max<<" r "<<rmax<<" target "<<tolmax<<" eta-only grids "<<ng[0]<<"/"<<ng[1]<<endl;
+    }
 }

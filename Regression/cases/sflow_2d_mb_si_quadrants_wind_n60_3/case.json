@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_mb_si_quadrants_wind",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_mb_si_quadrants_wind",
+ "same_as_rtol": 1e-10,
+ "description": "sflow_2d_mb_si_quadrants_wind on the reference device in double (N 60 3): the met forcing of every block on its device (sflow_f::device_mb_met), within 1e-10 of the CPU run (needs patch Metal GPU/SFLOW/0057).",
+ "tags": [
+  "2d",
+  "sflow",
+  "multiblock",
+  "semi_implicit",
+  "met",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60), multi-block grid: W 200 on the devices of the blocks"
+ ],
+ "architect": "Hans Bihs"
+}

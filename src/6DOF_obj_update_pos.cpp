@@ -25,9 +25,11 @@ Authors: Tobias Martin, Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include<algorithm>
+#include"6DOF_prof.h"
 
 void sixdof_obj_cfd::update_position_3D(lexer *p, fdm *a, ghostcell *pgc, bool finalize)
 {
+    sixdof_prof::scope ps_(sixdof_prof::motion);
     // Calculate new position
     rb.euler_angles();
 
@@ -68,6 +70,7 @@ void sixdof_obj_cfd::update_trimesh_3D(lexer *p, fdm *a, ghostcell *pgc, bool fi
 // and that cast is stored; deforming (X 195) or remeshed bodies (X 185) have other triangles
 bool sixdof_obj_cfd::fb_unchanged(lexer *p, fdm *a, ghostcell *pgc)
 {
+    sixdof_prof::scope ps_(sixdof_prof::check);
     const int n = amr_tricount();
     int same = (fbc_a==a && (int)fbc_v.size()==p->imax*p->jmax*p->kmax && (int)fbc_tri.size()==9*n) ? 1 : 0;
     
@@ -98,6 +101,7 @@ bool sixdof_obj_cfd::fb_unchanged(lexer *p, fdm *a, ghostcell *pgc)
 
 void sixdof_obj_cfd::fb_store(lexer *p, fdm *a)
 {
+    sixdof_prof::scope ps_(sixdof_prof::check);
     const int n = amr_tricount();
     
     fbc_tri.resize(9*n);

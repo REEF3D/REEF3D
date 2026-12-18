@@ -1,0 +1,17 @@
+{
+ "base": "sflow_2d_si_met_file",
+ "ctrl_set": {
+  "N 44": "1e-14"
+ },
+ "description": "sflow_2d_si_met_file with the eta system solved to N 44 1e-14: the CPU run of sflow_2d_si_met_file_tight_n60_3.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "met"
+ ],
+ "covers": [
+  "the met forcing from a file (W 200 2: wind and air pressure)"
+ ],
+ "architect": "Hans Bihs"
+}

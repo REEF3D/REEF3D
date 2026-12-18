@@ -4,7 +4,7 @@
   "A 220": "0",
   "N 44": "1e-13"
  },
- "description": "sflow_2d_si12_breakwater_a221_nh hydrostatic (A 220 0), N 44 1e-13: the wall sides of A 221 2 in the gravity term and the stage acceleration. The CPU run of sflow_2d_si12_breakwater_a221_hs_a270_3.",
+ "description": "sflow_2d_si12_breakwater_a221_nh hydrostatic (A 220 0), N 44 1e-13: the wall sides of A 221 2 in the gravity term and the stage acceleration. The CPU run of sflow_2d_si12_breakwater_a221_hs_n60_3.",
  "tags": [
   "quick",
   "2d",

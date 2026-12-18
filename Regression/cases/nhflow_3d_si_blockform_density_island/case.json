@@ -11,7 +11,7 @@
   "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
  },
  "steps": 120,
- "description": "nhflow_3d_si_blockform_island with salinity and density (A 600 1, A 602 0 psu at x = 0 to 20 psu at x = 24 m, 20 psu beyond, so that the shores and the beach have uniform water, A 620 1): the tracers of wetting and drying columns (flushed layers, the bounds): the CPU run of the device cases `_a500_*`.",
+ "description": "nhflow_3d_si_blockform_island with salinity and density (A 600 1, A 602 0 psu at x = 0 to 20 psu at x = 24 m, 20 psu beyond, so that the shores and the beach have uniform water, A 620 1): the tracers of wetting and drying columns (flushed layers, the bounds): the CPU run of the device cases `_n60_*`.",
  "tags": [
   "3d",
   "nhflow",

@@ -14,7 +14,7 @@
   "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
  },
  "steps": 100,
- "description": "nhflow_3d_curv_tide_rot30 hydrostatic with the semi-implicit step in the form of the blocks (REEF3D_NHFLOW_SI_BLOCKFORM=1), A 510 12: the tide through the Riemann and Flather edges of the grid turned by 30 degrees, the Coriolis force W 211 1 and the bed friction A 519 1: the CPU run of the device cases `_a500_*`.",
+ "description": "nhflow_3d_curv_tide_rot30 hydrostatic with the semi-implicit step in the form of the blocks (REEF3D_NHFLOW_SI_BLOCKFORM=1), A 510 12: the tide through the Riemann and Flather edges of the grid turned by 30 degrees, the Coriolis force W 211 1 and the bed friction A 519 1: the CPU run of the device cases `_n60_*`.",
  "tags": [
   "3d",
   "nhflow",

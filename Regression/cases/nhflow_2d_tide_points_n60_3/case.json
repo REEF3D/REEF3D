@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_2d_tide_points",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_2d_tide_points",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_2d_tide_points on the reference device in double precision (N 60 3): the tide of point series (B 510 4) through a Riemann edge: every step to round-off of the CPU step (check mode); within 1e-9 of the CPU run (the non-hydrostatic pressure of these long waves is small, its relative difference the largest).",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "tide",
+  "iowave",
+  "background",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): the background of point series at the open edges"
+ ],
+ "architect": "Hans Bihs"
+}

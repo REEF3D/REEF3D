@@ -3,7 +3,7 @@
  "ctrl_set": {
   "A 210": "12"
  },
- "description": "sflow_2d_si11_tide_oblique with the SSP-RK2 predictor (A 210 12): the CPU run of sflow_2d_si12_tide_oblique_a270_3.",
+ "description": "sflow_2d_si11_tide_oblique with the SSP-RK2 predictor (A 210 12): the CPU run of sflow_2d_si12_tide_oblique_n60_3.",
  "tags": [
   "quick",
   "2d",

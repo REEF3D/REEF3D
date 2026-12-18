@@ -15,7 +15,7 @@
   "A 220 0",
   "F 72 1000.0 1400.0 0.0 80.0 10.2"
  ],
- "description": "sflow_2d_river_clamped eight cells wide and hydrostatic (A 220 0), with a block of water raised by 0.2 m over half the width (F 72) so that the flow is 2D: clamped discharge at x- (B 520 method 6, B 525), clamped level at x+ (method 5); the CPU run of sflow_2d_river_clamped_2d_hs_a270_3.",
+ "description": "sflow_2d_river_clamped eight cells wide and hydrostatic (A 220 0), with a block of water raised by 0.2 m over half the width (F 72) so that the flow is 2D: clamped discharge at x- (B 520 method 6, B 525), clamped level at x+ (method 5); the CPU run of sflow_2d_river_clamped_2d_hs_n60_3.",
  "tags": [
   "quick",
   "2d",

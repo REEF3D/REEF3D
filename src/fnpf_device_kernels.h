@@ -1,0 +1,876 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#ifndef FNPF_DEVICE_KERNELS_H_
+#define FNPF_DEVICE_KERNELS_H_
+
+#include <cmath>
+
+//  The kernels of the FNPF device path (A 300): the RK3 step of a plain wave
+//  basin, written once and compiled three times (the pattern of
+//  nhflow_device_kernels.h):
+//
+//    - as Metal Shading Language for the Apple GPU (A 300 1): the text below,
+//      stringified into fnk_kernel_source and compiled at run time
+//      (fnpf_device_metal.cpp adds the entry points),
+//    - as C++ in namespace fnk32 (sfr = float): the reference device
+//      (A 300 2), the same arithmetic in loops on the CPU,
+//    - as C++ in namespace fnk64 (sfr = double): the same scheme in double
+//      (A 300 3), which agrees with the CPU step to round-off.
+//
+//  The text stays inside the common subset of C++ and MSL: int, sfr, fnk_u8,
+//  structs, no long, no double, no library calls but fnk_fma, no
+//  preprocessor directives.  A constant that is not exact in single
+//  precision comes in the parameters.
+//
+//  The state - eta, Fifsf and the potential Fi - is held in double-float: two
+//  numbers of sfr per value, h + l (the arithmetic of reefmg_device_kernels.h,
+//  N 28).  Its differences are formed in double-float and rounded once; the
+//  tendencies, the gradients and the sigma metrics are single numbers.  So in
+//  single precision a difference of the state keeps its digits however large
+//  the mean of the potential is, and an update loses nothing of the state.
+//  These kernels must be compiled without fast math (the error terms of
+//  fnk_two_sum are zero for a reassociating compiler).
+//
+//  The slices (eta, Fifsf, the gradients, ...) have the layout of the CPU
+//  slices of the rank (lexer imin, jmin, jmax: IJ) with their three ghost
+//  cells; the potential Fi, the right-hand side and the column data of the
+//  Laplace operator have the layout of level 0 of the REEFMG device
+//  (reefmg_device_kernels.h: fnk_rq is rmg_q), where the solve reads and
+//  writes them without a copy.  Layer k of that layout is the node k of the
+//  column (FIJK), k = 0 .. knoz-1; the node knoz at the free surface is
+//  Fifsf.
+//
+//  A work item is a column (i,j) of the launch, or an entry of a list:
+//    fnk_tend    fnpf_fsfbc::kfsfbc and dfsfbc (A 314 2): the tendencies of
+//                eta and Fifsf
+//    fnk_rk      the stage values of fnpf_RK3: out = in + ca (x0 - in) + cdt K
+//    fnk_relax   the relaxation zones (iowave::eta_relax, fifsf_relax) as
+//                f += w (target - f) at the columns of the zones
+//    fnk_ghostd  a ghost cell list of a double-float slice, f[t] = f[s]
+//    fnk_disc    fnpf_fsfbc::fsfdisc with WENO5 (A 311 4, 5): WL, Fx, Ex, Exx,
+//                Fy, Ey, Eyy
+//    fnk_col     fnpf_sigma_col and the column data of the Laplace operator
+//                (matrix_diag::fnpf_columns, fnpf_laplace_cds2): sigz, the
+//                metrics of the column, planes 5 .. 15 of RMG_MC
+//    fnk_bedg    fnpf_bed_update::bedbc_sig: the increment of the ghost node
+//                below the bed
+//    fnk_rhs     the right-hand side of fnpf_laplace_cds2::start: the sigma
+//                cross-derivatives of the current Fi and the free-surface
+//                value in the top row
+//    fnk_sv      the start value of the solve (A 321): Fi += svb (Fn - Fi),
+//                and Fn = Fi of the time level
+//    fnk_fz      fnpf_fsfbc::fsfwvel: Fz at the free surface (fnpf_sz_weights)
+//    fnk_vels    fnpf_fsf_update::velcalc_sig, the surface values Us, Vs, Ws
+
+#define FNK_INL inline __attribute__((always_inline))
+
+//  numbers per index of the tables of x and y: qf 12, cf 6, isf 18 of
+//  weno_nug_func, then DXP, DXN, DXP + DXP of the cell below
+#define FNK_TW 40
+
+#define FNK_DEVICE_SOURCE(...)                                               \
+    static const char *const fnk_kernel_source = #__VA_ARGS__;               \
+    namespace fnk32 { typedef float sfr; typedef unsigned char fnk_u8;       \
+                      FNK_INL sfr fnk_fma(sfr a, sfr b, sfr c){return std::fma(a,b,c);} \
+                      __VA_ARGS__ }                                          \
+    namespace fnk64 { typedef double sfr; typedef unsigned char fnk_u8;      \
+                      FNK_INL sfr fnk_fma(sfr a, sfr b, sfr c){return std::fma(a,b,c);} \
+                      __VA_ARGS__ }
+
+#define device
+
+FNK_DEVICE_SOURCE(
+
+struct fnk_par
+{
+    int imin, jmin, jmax;        // the layout of the slices of the rank (lexer): IJ
+    int ns;                      // entries of a slice
+    int knox, knoy, knoz;
+    int jdir;                    // j_dir
+    int i0, j0, ni, nj;          // the columns of the launch (j fastest)
+    int n;                       // work items of a list launch
+    int hh, si, sk;              // the layout of level 0 (rmg_layout)
+    int l0b;                     // the arrays of level 0 lie in the byte block (the REEFMG device) or in the numbers (0)
+    int npt;                     // fnk_fz: the points of the stencil
+    int sv;                      // fnk_sv: 1 the start value, 2 Fn is stored
+    int wt;                      // WENO weights: 0 JS, 1 Z (A 318)
+    int icl;                     // fnk_vels: the columns i <= icl are limited to N 61
+    int l0o;                     // with l0b: the byte offset of level 0 in the byte block
+    sfr g;                       // |W 22|
+    sfr ydir;                    // y_dir
+    sfr psi, eps;                // WENO5 (weno_nug_func: psi 1e-6, epsilon 0)
+    sfr ca, cdt;                 // fnk_rk
+    sfr svb;                     // fnk_sv
+    sfr n61;                     // N 61
+    sfr wtiny, wmin;             // fnpf_sigma_col: 1e-20, 1e-5
+    sfr c95;                     // 0.95
+    sfr pad1;
+    int a[32];                   // the arrays of the launch (element offsets in their block)
+};
+
+//  ---------------------------------------------------------------- indices
+FNK_INL int fnk_s(const fnk_par P, int i, int j)
+{
+    return (i-P.imin)*P.jmax + (j-P.jmin);
+}
+
+//  rmg_q of reefmg_device_kernels.h
+FNK_INL int fnk_rq(const fnk_par P, int i, int j, int k)
+{
+    return k*P.sk + (i+1)*P.si + ((i+j)&1)*P.hh + ((j+1)>>1);
+}
+
+//  an array of level 0: a[a] its offset in numbers, from the start of level 0 or of the numbers
+FNK_INL device sfr* fnk_l0(const fnk_par P, device sfr *F, device fnk_u8 *B, int a)
+{
+    if(P.l0b!=0)
+    return (device sfr*)(B + P.l0o) + P.a[a];
+
+    return F + P.a[a];
+}
+
+FNK_INL sfr fnk_abs(sfr a){return a<0.0f ? -a : a;}
+
+//  ------------------------------------------------------------ double-float
+struct fnk_df
+{
+    sfr h, l;
+};
+
+FNK_INL fnk_df fnk_dfv(sfr h, sfr l)
+{
+    fnk_df r;
+    r.h = h;
+    r.l = l;
+    return r;
+}
+
+//  s + e = a + b exactly
+FNK_INL fnk_df fnk_two_sum(sfr a, sfr b)
+{
+    const sfr s = a + b;
+    const sfr bb = s - a;
+    const sfr e = (a - (s - bb)) + (b - bb);
+    return fnk_dfv(s,e);
+}
+
+//  the same for |a| >= |b|
+FNK_INL fnk_df fnk_quick_two_sum(sfr a, sfr b)
+{
+    const sfr s = a + b;
+    const sfr e = b - (s - a);
+    return fnk_dfv(s,e);
+}
+
+//  p + e = a b exactly
+FNK_INL fnk_df fnk_two_prod(sfr a, sfr b)
+{
+    const sfr p = a*b;
+    const sfr e = fnk_fma(a,b,-p);
+    return fnk_dfv(p,e);
+}
+
+FNK_INL fnk_df fnk_df_add(const fnk_df a, const fnk_df b)
+{
+    fnk_df s = fnk_two_sum(a.h,b.h);
+    const fnk_df t = fnk_two_sum(a.l,b.l);
+    s.l += t.h;
+    s = fnk_quick_two_sum(s.h,s.l);
+    s.l += t.l;
+    return fnk_quick_two_sum(s.h,s.l);
+}
+
+FNK_INL fnk_df fnk_df_sub(const fnk_df a, const fnk_df b)
+{
+    return fnk_df_add(a,fnk_dfv(-b.h,-b.l));
+}
+
+//  rmg_df_adds, rmg_df_muls and rmg_df_mul of reefmg_device_kernels.h: the rows of the device operator
+//  are formed with them, and the free-surface value of the top row here with the same numbers
+FNK_INL fnk_df fnk_df_adds(const fnk_df a, const fnk_df b)
+{
+    const fnk_df t = fnk_two_sum(a.h,b.h);
+    return fnk_quick_two_sum(t.h,t.l + (a.l + b.l));
+}
+
+FNK_INL fnk_df fnk_df_muls(const fnk_df a, const fnk_df b)
+{
+    const sfr p = a.h*b.h;
+    sfr e = fnk_fma(a.h,b.h,-p);
+    e = fnk_fma(a.h,b.l,e);
+    e = fnk_fma(a.l,b.h,e);
+    return fnk_quick_two_sum(p,e);
+}
+
+FNK_INL fnk_df fnk_df_mul(const fnk_df a, const fnk_df b)
+{
+    fnk_df p = fnk_two_prod(a.h,b.h);
+    p.l += a.h*b.l + a.l*b.h;
+    return fnk_quick_two_sum(p.h,p.l);
+}
+
+FNK_INL sfr fnk_val(const fnk_df a)
+{
+    return a.h + a.l;
+}
+
+//  a - b of two values of the state, rounded once
+FNK_INL sfr fnk_dif(const fnk_df a, const fnk_df b)
+{
+    return fnk_val(fnk_df_sub(a,b));
+}
+
+//  entry q of a double-float array
+FNK_INL fnk_df fnk_ld(const device sfr *f, int q)
+{
+    return fnk_dfv(f[2*q],f[2*q+1]);
+}
+
+FNK_INL void fnk_st(device sfr *f, int q, const fnk_df v)
+{
+    f[2*q] = v.h;
+    f[2*q+1] = v.l;
+}
+
+//  -------------------------------------------------------------------- WENO
+//  weno_nug_func::weno_min_x (r 0, q1..q5 the five face differences from i-3) and weno_max_x (r 3, from i-2)
+//  with the coefficients of the index: T the row of the table
+FNK_INL sfr fnk_weno(const device sfr *T, int r, sfr q1, sfr q2, sfr q3, sfr q4, sfr q5, sfr psi, sfr eps, int wt)
+{
+    const sfr dq12 = q1 - q2;
+    const sfr dq23 = q2 - q3;
+    const sfr dq32 = q3 - q2;
+    const sfr dq34 = q3 - q4;
+    const sfr dq43 = q4 - q3;
+    const sfr dq54 = q5 - q4;
+
+    const int s = 18 + 3*r;
+    const sfr is1 = T[s]  *dq54*dq54 + T[s+1]*(dq54)*(dq34) + T[s+2]*dq34*dq34;
+    const sfr is2 = T[s+3]*dq23*dq23 + T[s+4]*(dq43)*(dq23) + T[s+5]*dq43*dq43;
+    const sfr is3 = T[s+6]*dq12*dq12 + T[s+7]*(dq32)*(dq12) + T[s+8]*dq32*dq32;
+
+    const sfr c1 = T[12+r];
+    const sfr c2 = T[13+r];
+    const sfr c3 = T[14+r];
+
+    sfr w1, w2, w3;
+
+    if(wt==0)
+    {
+        const sfr i1 = is1 + psi;
+        const sfr i2 = is2 + psi;
+        const sfr i3 = is3 + psi;
+        const sfr a1 = i1*i1;
+        const sfr a2 = i2*i2;
+        const sfr a3 = i3*i3;
+        const sfr sum = c1/a1 + c2/a2 + c3/a3;
+
+        w1 = c1/(eps + a1*sum);
+        w2 = c2/(eps + a2*sum);
+        w3 = c3/(eps + a3*sum);
+    }
+    else
+    {
+        //  WENO-Z (weno_weights_zt, type 1)
+        const sfr tau = fnk_abs(is1 - is3);
+        const sfr r1 = tau/(is1 + psi);
+        const sfr r2 = tau/(is2 + psi);
+        const sfr r3 = tau/(is3 + psi);
+        const sfr a1 = c1*(1.0f + r1*r1);
+        const sfr a2 = c2*(1.0f + r2*r2);
+        const sfr a3 = c3*(1.0f + r3*r3);
+        const sfr inv = 1.0f/(a1 + a2 + a3);
+
+        w1 = a1*inv;
+        w2 = a2*inv;
+        w3 = a3*inv;
+    }
+
+    const int m = 2*r;
+
+    if(r==0)
+    return w1*(q4 + T[m]  *(q3-q4) - T[m+1]*(q5-q4))
+         + w2*(q3 + T[m+2]*(q4-q3) - T[m+3]*(q2-q3))
+         + w3*(q2 + T[m+4]*(q1-q2) + T[m+5]*(q3-q2));
+
+    return w1*(q4 + T[m]  *(q3-q4) + T[m+1]*(q5-q4))
+         + w2*(q3 + T[m+2]*(q2-q3) - T[m+3]*(q4-q3))
+         + w3*(q2 + T[m+4]*(q3-q2) - T[m+5]*(q1-q2));
+}
+
+//  the upwinded gradient of fnpf_fsfbc::fsfdisc in one direction: f a double-float slice, q the cell, st the
+//  stride of the direction, T the table of the direction with the row of the cell at T, vel the sign of the
+//  speed (0: no gradient); d2: the face differences next to the cell, for the second derivative
+struct fnk_grad
+{
+    sfr g, dm, dp;
+};
+
+FNK_INL fnk_grad fnk_dweno(const fnk_par P, const device sfr *f, const device sfr *T, int q, int st, sfr vel)
+{
+    const fnk_df v0 = fnk_ld(f,q-3*st);
+    const fnk_df v1 = fnk_ld(f,q-2*st);
+    const fnk_df v2 = fnk_ld(f,q-st);
+    const fnk_df v3 = fnk_ld(f,q);
+    const fnk_df v4 = fnk_ld(f,q+st);
+    const fnk_df v5 = fnk_ld(f,q+2*st);
+    const fnk_df v6 = fnk_ld(f,q+3*st);
+
+    //  dq(ii) = (f(ii+1) - f(ii))/DXP[ii], ii = i-3 .. i+2
+    const sfr d0 = fnk_dif(v1,v0)/T[36-3*FNK_TW];
+    const sfr d1 = fnk_dif(v2,v1)/T[36-2*FNK_TW];
+    const sfr d2 = fnk_dif(v3,v2)/T[36-FNK_TW];
+    const sfr d3 = fnk_dif(v4,v3)/T[36];
+    const sfr d4 = fnk_dif(v5,v4)/T[36+FNK_TW];
+    const sfr d5 = fnk_dif(v6,v5)/T[36+2*FNK_TW];
+
+    fnk_grad G;
+    G.g = 0.0f;
+    G.dm = d2;
+    G.dp = d3;
+
+    if(vel>0.0f)
+    G.g = fnk_weno(T,0,d0,d1,d2,d3,d4,P.psi,P.eps,P.wt);
+
+    if(vel<0.0f)
+    G.g = fnk_weno(T,3,d1,d2,d3,d4,d5,P.psi,P.eps,P.wt);
+
+    return G;
+}
+
+//  ----------------------------------------------------------------- kernels
+//  the column of work item g
+FNK_INL int fnk_ci(const fnk_par P, int g){return P.i0 + g/P.nj;}
+FNK_INL int fnk_cj(const fnk_par P, int g){return P.j0 + g - (g/P.nj)*P.nj;}
+
+//  a: Fx, Fy, Ex, Ey, Fz, eta of the stage input (double-float); out: [6] K of eta, [7] K of Fifsf
+FNK_INL void fnk_tend(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int q = fnk_s(P,fnk_ci(P,g),fnk_cj(P,g));
+
+    const sfr fx = F[P.a[0]+q];
+    const sfr fy = F[P.a[1]+q];
+    const sfr ex = F[P.a[2]+q];
+    const sfr ey = F[P.a[3]+q];
+    const sfr fz = F[P.a[4]+q];
+    const sfr eta = fnk_val(fnk_ld(F+P.a[5],q));
+
+    F[P.a[6]+q] = - fx*ex - fy*ey + fz*(1.0f + ex*ex + ey*ey);
+
+    F[P.a[7]+q] = - 0.5f*fx*fx - 0.5f*fy*fy + 0.5f*(fz*fz)*(1.0f + ex*ex + ey*ey) - P.g*eta;
+}
+
+//  a: [0] eta of the time level, [1] of the stage input, [2] of the output, [3] K; [4] .. [7] the same of Fifsf
+FNK_INL void fnk_rk(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int q = fnk_s(P,fnk_ci(P,g),fnk_cj(P,g));
+
+    for(int m=0; m<2; ++m)
+    {
+        const fnk_df x0 = fnk_ld(F+P.a[4*m],q);
+        const fnk_df xi = fnk_ld(F+P.a[4*m+1],q);
+        fnk_df o = xi;
+
+        if(P.ca!=0.0f)
+        o = fnk_df_add(o,fnk_two_prod(P.ca,fnk_dif(x0,xi)));
+
+        o = fnk_df_add(o,fnk_two_prod(P.cdt,F[P.a[4*m+3]+q]));
+
+        fnk_st(F+P.a[4*m+2],q,o);
+    }
+}
+
+//  list: a: [0] the slice (double-float), [1] the targets of the zone columns (double-float), [2] their weights
+//  1 - A; I: [3] the cells of the zone columns
+FNK_INL void fnk_relax(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int q = I[P.a[3]+g];
+    const fnk_df f = fnk_ld(F+P.a[0],q);
+    const sfr d = fnk_dif(fnk_ld(F+P.a[1],g),f);
+
+    fnk_st(F+P.a[0],q,fnk_df_add(f,fnk_two_prod(F[P.a[2]+g],d)));
+}
+
+//  list: a: [0] the slice (double-float); I: [1] pairs target, source
+FNK_INL void fnk_ghostd(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int t = I[P.a[1]+2*g];
+    const int s = I[P.a[1]+2*g+1];
+
+    F[P.a[0]+2*t] = F[P.a[0]+2*s];
+    F[P.a[0]+2*t+1] = F[P.a[0]+2*s+1];
+}
+
+//  a: [0] eta, [1] Fifsf (double-float, with their ghost cells), [3] the still water depth, [10] the table of x,
+//  [11] of y; out: [2] WL, [4] Fx, [5] Ex, [6] Exx, [7] Fy, [8] Ey, [9] Eyy
+FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+    const device sfr *e = F + P.a[0];
+    const device sfr *f = F + P.a[1];
+
+    const sfr wl = fnk_val(fnk_df_add(fnk_ld(e,q),fnk_dfv(F[P.a[3]+q],0.0f)));
+    F[P.a[2]+q] = wl>0.0f ? wl : 0.0f;
+
+    {
+    const device sfr *T = F + P.a[10] + (i+3)*FNK_TW;
+    const sfr vel = fnk_dif(fnk_ld(f,q+P.jmax),fnk_ld(f,q-P.jmax));
+    const fnk_grad gf = fnk_dweno(P,f,T,q,P.jmax,vel);
+    const fnk_grad ge = fnk_dweno(P,e,T,q,P.jmax,vel);
+
+    F[P.a[4]+q] = gf.g;
+    F[P.a[5]+q] = ge.g;
+    F[P.a[6]+q] = (ge.dp - ge.dm)/T[37];
+    }
+
+    if(P.jdir!=0)
+    {
+    const device sfr *T = F + P.a[11] + (j+3)*FNK_TW;
+    const sfr vel = fnk_dif(fnk_ld(f,q+1),fnk_ld(f,q-1));
+    const fnk_grad gf = fnk_dweno(P,f,T,q,1,vel);
+    const fnk_grad ge = fnk_dweno(P,e,T,q,1,vel);
+
+    F[P.a[7]+q] = gf.g;
+    F[P.a[8]+q] = ge.g;
+    F[P.a[9]+q] = (ge.dp - ge.dm)/T[37];
+    }
+}
+
+//  the sigma metrics of a column at s (fnpf_sigma_col): c the four numbers bx/W, ex/W, by/W, ey/W
+FNK_INL sfr fnk_sx(const device sfr *c, int ns, int q, sfr s)
+{
+    return (1.0f - s)*c[q] - s*c[ns+q];
+}
+
+FNK_INL sfr fnk_sy(const device sfr *c, int ns, int q, sfr s)
+{
+    return (1.0f - s)*c[2*ns+q] - s*c[3*ns+q];
+}
+
+//  a: [0] WL, [1] Ex, [2] Ey, [3] Exx, [4] Eyy, [5] Bx, [6] By, [7] Bxx, [8] Byy, [13] the table of x, [14] of y,
+//  [15] the walls of the column (bytes: 1 i-1, 2 i+1, 4 j-1, 8 j+1), [16] of the bed node ZN, DZN, DZN below, DZP
+//  below; out: [9] sigz, [10] bx/W, ex/W, by/W, ey/W (four slices), [11] RMG_MC of level 0: planes 5 .. 15 (g, d, e,
+//  a, b, the bed row), [12] RMG_MCL: plane 10 (with l0b)
+FNK_INL void fnk_col(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+    const int ns = P.ns;
+
+    const sfr wl = F[P.a[0]+q];
+    const sfr W = fnk_abs(wl)>P.wtiny ? wl : P.wmin;
+    const sfr W2 = W*W;
+    const sfr ex = F[P.a[1]+q], ey = F[P.a[2]+q];
+    const sfr exx = F[P.a[3]+q], eyy = F[P.a[4]+q];
+    const sfr bx = F[P.a[5]+q], by = F[P.a[6]+q];
+    const sfr bxx = F[P.a[7]+q], byy = F[P.a[8]+q];
+
+    const sfr sz = 1.0f/W;
+    const sfr bxW = bx/W, exW = ex/W;
+    const sfr byW = by/W, eyW = ey/W;
+    const sfr tbx = bxx - bx*bx/W;
+    const sfr tex = exx - ex*ex/W;
+    const sfr tby = byy - by*by/W;
+    const sfr tey = eyy - ey*ey/W;
+    const sfr sbex = bx + ex, bex = bx*ex;
+    const sfr sbey = by + ey, bey = by*ey;
+
+    F[P.a[9]+q] = sz;
+
+    device sfr *c = F + P.a[10];
+    c[q] = bxW;
+    c[ns+q] = exW;
+    c[2*ns+q] = byW;
+    c[3*ns+q] = eyW;
+
+    //  s2 = sx^2 + sy^2 + sz^2 = g + s (d + s e), sxx = a + s b
+    const sfr ux = bxW + exW;
+    const sfr uy = byW + eyW;
+
+    device sfr *mc = fnk_l0(P,F,B,11);
+    const int qc = fnk_rq(P,i,j,0);
+    const int sk = P.sk;
+
+    mc[5*sk+qc] = bxW*bxW + byW*byW + sz*sz;
+    mc[6*sk+qc] = -2.0f*(bxW*ux + byW*uy);
+    mc[7*sk+qc] = ux*ux + uy*uy;
+    mc[8*sk+qc] = (tbx + tby)/W - (bxW*sbex + byW*sbey)/W - (bex + bey)/W2;
+    mc[9*sk+qc] = -(tbx + tby + tex + tey)/W + (ux*sbex + uy*sbey)/W + 2.0f*(bex + bey)/W2;
+
+    //  the bed row (k = 0) of fnpf_laplace_cds2::start
+    const device sfr *TX = F + P.a[13] + (i+3)*FNK_TW;
+    const device sfr *TY = F + P.a[14] + (j+3)*FNK_TW;
+    const device sfr *zb = F + P.a[16];
+    const int wall = B[P.a[15]+q];
+
+    const sfr dxn = 1.0f/(TX[36]*TX[37]);
+    const sfr dxs = 1.0f/(TX[36-FNK_TW]*TX[37]);
+    const sfr dyw = 1.0f/(TY[36]*TY[37])*P.ydir;
+    const sfr dye = 1.0f/(TY[36-FNK_TW]*TY[37])*P.ydir;
+    const sfr dxc = TX[38];
+    const sfr dyc = TY[38];
+
+    const sfr s = zb[0];
+    const sfr sx = (1.0f - s)*bxW - s*exW;
+    const sfr sy = (1.0f - s)*byW - s*eyW;
+    const sfr sxx = ((1.0f - s)/W)*tbx
+                  - (s/W)*tex
+                  - (sx/W)*sbex
+                  - ((1.0f - 2.0f*s)/W2)*bex
+                  + ((1.0f - s)/W)*tby
+                  - (s/W)*tey
+                  - (sy/W)*sbey
+                  - ((1.0f - 2.0f*s)/W2)*bey;
+    const sfr s2 = sx*sx + sy*sy + sz*sz;
+    const sfr dzc = zb[1] + zb[2];
+
+    sfr mn = -dxn;
+    sfr ms = -dxs;
+    sfr mw = -dyw;
+    sfr me = -dye;
+    sfr mt = -(s2/(zb[3]*zb[1]) + sxx/dzc);
+    const sfr mb = -(s2/(zb[3]*zb[2]) - sxx/dzc);
+
+    //  KBEDBC
+    const sfr denom = sz + bx*sx + by*sy;
+
+    mn +=  mb*2.0f*zb[1]*bx/(denom*dxc);
+    ms += -mb*2.0f*zb[1]*bx/(denom*dxc);
+    mw +=  mb*2.0f*zb[1]*by/(denom*dyc);
+    me += -mb*2.0f*zb[1]*by/(denom*dyc);
+    mt += mb;
+
+    //  a wall: the coupling goes to the diagonal
+    if((wall&1)!=0) ms = 0.0f;
+    if((wall&2)!=0) mn = 0.0f;
+    if((wall&4)!=0) me = 0.0f;
+    if((wall&8)!=0) mw = 0.0f;
+
+    if(P.knoz<2)
+    mt = 0.0f;
+
+    //  the diagonal from the sum of the row, in double-float: a constant potential is in the null space of the
+    //  operator of the device to its last digit
+    fnk_df sp = fnk_two_sum(mn,ms);
+    sp = fnk_df_add(sp,fnk_two_sum(mw,me));
+    sp = fnk_df_add(sp,fnk_dfv(mt,0.0f));
+
+    mc[10*sk+qc] = -sp.h;
+    mc[11*sk+qc] = mn;
+    mc[12*sk+qc] = ms;
+    mc[13*sk+qc] = mw;
+    mc[14*sk+qc] = me;
+    mc[15*sk+qc] = mt;
+
+    if(P.l0b!=0)
+    {
+    device sfr *mcl = fnk_l0(P,F,B,12);
+    mcl[10*sk+qc] = -sp.l;
+    }
+    else
+    mc[10*sk+qc] = -(sp.h + sp.l);
+}
+
+//  the walls of a column: its neighbour column in a direction, or itself (ghostcell::fivec: the ghost column
+//  holds the values of the column)
+FNK_INL int fnk_in(int wall, int i){return (wall&2)!=0 ? i : i+1;}
+FNK_INL int fnk_is(int wall, int i){return (wall&1)!=0 ? i : i-1;}
+FNK_INL int fnk_jw(int wall, int j){return (wall&8)!=0 ? j : j+1;}
+FNK_INL int fnk_je(int wall, int j){return (wall&4)!=0 ? j : j-1;}
+
+//  a: [0] Fi (level 0, double-float), [1] Bx, [2] By, [3] sigz, [4] the metrics of the columns (fnk_col), [6] the
+//  table of x, [7] of y, [8] the walls (bytes), [9] of the bed node ZN, DZN; out: [5] Fi(k = -1) - Fi(k = 0)
+FNK_INL void fnk_bedg(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+    const device sfr *X = fnk_l0(P,F,B,0);
+    const int wall = B[P.a[8]+q];
+
+    const fnk_df fn = fnk_ld(X,fnk_rq(P,fnk_in(wall,i),j,0));
+    const fnk_df fs = fnk_ld(X,fnk_rq(P,fnk_is(wall,i),j,0));
+    const fnk_df fw = fnk_ld(X,fnk_rq(P,i,fnk_jw(wall,j),0));
+    const fnk_df fe = fnk_ld(X,fnk_rq(P,i,fnk_je(wall,j),0));
+
+    const sfr bx = F[P.a[1]+q], by = F[P.a[2]+q];
+    const device sfr *zb = F + P.a[9];
+
+    const sfr bcval = (bx*fnk_dif(fn,fs)/F[P.a[6]+(i+3)*FNK_TW+38]
+
+                    +  by*fnk_dif(fw,fe)/F[P.a[7]+(j+3)*FNK_TW+38]);
+
+    const sfr sgx = fnk_sx(F+P.a[4],P.ns,q,zb[0]);
+    const sfr sgy = fnk_sy(F+P.a[4],P.ns,q,zb[0]);
+
+    const sfr denom = F[P.a[3]+q] + bx*sgx + by*sgy;
+
+    F[P.a[5]+q] = (bcval/denom)*(1.0f*zb[1]);
+}
+
+//  the node k of a column for the cross-derivatives: Fifsf at the free surface, the ghost node below the bed
+FNK_INL fnk_df fnk_node(const fnk_par P, const device sfr *X, const device sfr *fs, const device sfr *bg, int i, int j, int k)
+{
+    if(k>=P.knoz)
+    return fnk_ld(fs,fnk_s(P,i,j));
+
+    if(k<0)
+    return fnk_df_add(fnk_ld(X,fnk_rq(P,i,j,0)),fnk_dfv(bg[fnk_s(P,i,j)],0.0f));
+
+    return fnk_ld(X,fnk_rq(P,i,j,k));
+}
+
+//  a: [0] Fi (level 0), [2] Fifsf (double-float slice), [3] the bed ghost increments (fnk_bedg), [4] the metrics of
+//  the columns, [5] RMG_MC, [6] RMG_MCL, [7] RMG_ML, [8] RMG_MLL of level 0, [9] the table of x, [10] of y, [11] the
+//  walls (bytes), [12] per layer ZN and DZN + DZN below; out: [1] the right-hand side (level 0, double-float)
+FNK_INL void fnk_rhs(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+    const device sfr *X = fnk_l0(P,F,B,0);
+    device sfr *R = fnk_l0(P,F,B,1);
+    const device sfr *fs = F + P.a[2];
+    const device sfr *bg = F + P.a[3];
+    const device sfr *zk = F + P.a[12];
+    const int wall = B[P.a[11]+q];
+    const int nz = P.knoz;
+
+    const int inn = fnk_in(wall,i), iss = fnk_is(wall,i);
+    const int jw = fnk_jw(wall,j), je = fnk_je(wall,j);
+
+    const sfr dxc = F[P.a[9]+(i+3)*FNK_TW+38];
+    const sfr dyc = F[P.a[10]+(j+3)*FNK_TW+38];
+
+    for(int k=0; k<nz; ++k)
+    {
+        const sfr s = zk[2*k];
+        const sfr dzc = zk[2*k+1];
+        const sfr sx = fnk_sx(F+P.a[4],P.ns,q,s);
+        const sfr sy = fnk_sy(F+P.a[4],P.ns,q,s);
+
+        //  f(i+1,k+1) - f(i-1,k+1) - f(i+1,k-1) + f(i-1,k-1)
+        fnk_df dx = fnk_df_sub(fnk_node(P,X,fs,bg,inn,j,k+1),fnk_node(P,X,fs,bg,iss,j,k+1));
+        dx = fnk_df_sub(dx,fnk_node(P,X,fs,bg,inn,j,k-1));
+        dx = fnk_df_add(dx,fnk_node(P,X,fs,bg,iss,j,k-1));
+
+        fnk_df dy = fnk_df_sub(fnk_node(P,X,fs,bg,i,jw,k+1),fnk_node(P,X,fs,bg,i,je,k+1));
+        dy = fnk_df_sub(dy,fnk_node(P,X,fs,bg,i,jw,k-1));
+        dy = fnk_df_add(dy,fnk_node(P,X,fs,bg,i,je,k-1));
+
+        const sfr rv = 2.0f*sx*fnk_val(dx)/(dxc*dzc)
+                     + 2.0f*sy*fnk_val(dy)/(dyc*dzc)*P.ydir;
+
+        fnk_df b = fnk_dfv(rv,0.0f);
+
+        //  the free surface: - mt Fifsf with mt of the operator of the device (rmg_df_cellrow: s2 A + sxx C)
+        if(k==nz-1 && k>0)
+        {
+            const device sfr *mc = fnk_l0(P,F,B,5);
+            const device sfr *ml = fnk_l0(P,F,B,7);
+            const int qc = fnk_rq(P,i,j,0);
+            const int sk = P.sk;
+
+            fnk_df cg, cd, ce, ca, cb, ds, dA, dC;
+
+            if(P.l0b!=0)
+            {
+            const device sfr *mcl = fnk_l0(P,F,B,6);
+            const device sfr *mll = fnk_l0(P,F,B,8);
+            cg = fnk_dfv(mc[5*sk+qc],mcl[5*sk+qc]);
+            cd = fnk_dfv(mc[6*sk+qc],mcl[6*sk+qc]);
+            ce = fnk_dfv(mc[7*sk+qc],mcl[7*sk+qc]);
+            ca = fnk_dfv(mc[8*sk+qc],mcl[8*sk+qc]);
+            cb = fnk_dfv(mc[9*sk+qc],mcl[9*sk+qc]);
+            ds = fnk_dfv(ml[k],mll[k]);
+            dA = fnk_dfv(ml[nz+k],mll[nz+k]);
+            dC = fnk_dfv(ml[3*nz+k],mll[3*nz+k]);
+            }
+            else
+            {
+            cg = fnk_dfv(mc[5*sk+qc],0.0f);
+            cd = fnk_dfv(mc[6*sk+qc],0.0f);
+            ce = fnk_dfv(mc[7*sk+qc],0.0f);
+            ca = fnk_dfv(mc[8*sk+qc],0.0f);
+            cb = fnk_dfv(mc[9*sk+qc],0.0f);
+            ds = fnk_dfv(ml[k],0.0f);
+            dA = fnk_dfv(ml[nz+k],0.0f);
+            dC = fnk_dfv(ml[3*nz+k],0.0f);
+            }
+
+            const fnk_df s2 = fnk_df_adds(cg,fnk_df_muls(ds,fnk_df_adds(cd,fnk_df_muls(ds,ce))));
+            const fnk_df sxx = fnk_df_adds(ca,fnk_df_muls(ds,cb));
+            const fnk_df s2A = fnk_df_muls(s2,dA);
+            const fnk_df sC = fnk_df_muls(sxx,dC);
+
+            b = fnk_df_add(b,fnk_df_mul(fnk_df_add(s2A,sC),fnk_ld(fs,q)));
+        }
+
+        fnk_st(R,fnk_rq(P,i,j,k),b);
+    }
+}
+
+//  a: [0] Fi (level 0, double-float), [1] Fn (the same layout, in the numbers)
+FNK_INL void fnk_sv(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    device sfr *X = fnk_l0(P,F,B,0);
+    device sfr *N = F + P.a[1];
+
+    for(int k=0; k<P.knoz; ++k)
+    {
+        const int q = fnk_rq(P,i,j,k);
+        const fnk_df f = fnk_ld(X,q);
+
+        if((P.sv&1)!=0 && P.svb!=0.0f)
+        fnk_st(X,q,fnk_df_add(f,fnk_two_prod(P.svb,fnk_dif(fnk_ld(N,q),f))));
+
+        if((P.sv&2)!=0)
+        fnk_st(N,q,f);
+    }
+}
+
+//  a: [0] Fi (level 0), [1] Fifsf (double-float slice), [2] sigz, [4] the weights of the stencil (the free
+//  surface first); out: [3] Fz
+FNK_INL void fnk_fz(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+    const device sfr *X = fnk_l0(P,F,B,0);
+    const fnk_df f0 = fnk_ld(F+P.a[1],q);
+
+    //  the weights sum to zero: sum w_m (f_m - f_0)
+    sfr v = 0.0f;
+
+    for(int m=1; m<P.npt; ++m)
+    v += F[P.a[4]+m]*fnk_dif(fnk_ld(X,fnk_rq(P,i,j,P.knoz-m)),f0);
+
+    F[P.a[3]+q] = F[P.a[2]+q]*v;
+}
+
+//  a: [0] Fi (level 0), [1] Fifsf (double-float slice), [2] the metrics of the columns, [3] Fz, [7] the table of x,
+//  [8] of y, [9] the walls (bytes), [10] of the surface node ZN, DZN; out: [4] Us, [5] Vs, [6] Ws
+FNK_INL void fnk_vels(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+    const device sfr *X = fnk_l0(P,F,B,0);
+    const device sfr *fs = F + P.a[1];
+    const device sfr *zt = F + P.a[10];
+    const int wall = B[P.a[9]+q];
+
+    const fnk_df f0 = fnk_ld(fs,q);
+    const sfr dz = fnk_dif(f0,fnk_ld(X,fnk_rq(P,i,j,P.knoz-1)))/zt[1];
+
+    const sfr sgx = fnk_sx(F+P.a[2],P.ns,q,zt[0]);
+    const sfr sgy = fnk_sy(F+P.a[2],P.ns,q,zt[0]);
+
+    sfr u = fnk_dif(fnk_ld(fs,fnk_s(P,fnk_in(wall,i),j)),fnk_ld(fs,fnk_s(P,fnk_is(wall,i),j)))/F[P.a[7]+(i+3)*FNK_TW+38]
+          + sgx*dz;
+
+    sfr v = fnk_dif(fnk_ld(fs,fnk_s(P,i,fnk_jw(wall,j))),fnk_ld(fs,fnk_s(P,i,fnk_je(wall,j))))/F[P.a[8]+(j+3)*FNK_TW+38]
+          + sgy*dz;
+
+    sfr w = F[P.a[3]+q];
+
+    if(i<=P.icl)
+    {
+        if(u<=-P.n61) u = -P.c95*P.n61;
+        if(u>=P.n61)  u =  P.c95*P.n61;
+        if(v<=-P.n61) v = -P.c95*P.n61;
+        if(v>=P.n61)  v =  P.c95*P.n61;
+        if(w<=-P.n61) w = -P.c95*P.n61;
+        if(w>=P.n61)  w =  P.c95*P.n61;
+    }
+
+    F[P.a[4]+q] = u;
+    F[P.a[5]+q] = v;
+    F[P.a[6]+q] = w;
+}
+
+)
+
+#undef device
+
+//  the kernels: name, kind of launch (2: columns, 1: a list)
+#define FNK_KERNELS(X) \
+    X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2)
+
+enum fnk_kernel {
+#define FNK_ENUM(name,kind) FNK_##name,
+FNK_KERNELS(FNK_ENUM)
+#undef FNK_ENUM
+FNK_N};
+
+//  the parameters of a launch, in double; a backend converts them to its precision
+struct fnk_host_par
+{
+    int imin=0, jmin=0, jmax=0, ns=0, knox=0, knoy=0, knoz=0, jdir=0;
+    int i0=0, j0=0, ni=0, nj=0, n=0, hh=0, si=0, sk=0, l0b=0, npt=0, sv=0, wt=0, icl=5, l0o=0;
+    double g=9.81, ydir=1.0, psi=1.0e-6, eps=0.0, ca=0.0, cdt=0.0, svb=0.0, n61=500.0, wtiny=1.0e-20, wmin=1.0e-5, c95=0.95;
+    int a[32]={0};
+};
+
+template<class PAR,class REAL> void fnk_par_from(PAR &Q,const fnk_host_par &H)
+{
+    Q.imin=H.imin; Q.jmin=H.jmin; Q.jmax=H.jmax; Q.ns=H.ns; Q.knox=H.knox; Q.knoy=H.knoy; Q.knoz=H.knoz; Q.jdir=H.jdir;
+    Q.i0=H.i0; Q.j0=H.j0; Q.ni=H.ni; Q.nj=H.nj; Q.n=H.n; Q.hh=H.hh; Q.si=H.si; Q.sk=H.sk; Q.l0b=H.l0b;
+    Q.npt=H.npt; Q.sv=H.sv; Q.wt=H.wt; Q.icl=H.icl; Q.l0o=H.l0o;
+    Q.g=REAL(H.g); Q.ydir=REAL(H.ydir); Q.psi=REAL(H.psi); Q.eps=REAL(H.eps); Q.ca=REAL(H.ca); Q.cdt=REAL(H.cdt);
+    Q.svb=REAL(H.svb); Q.n61=REAL(H.n61); Q.wtiny=REAL(H.wtiny); Q.wmin=REAL(H.wmin); Q.c95=REAL(H.c95); Q.pad1=REAL(0.0);
+    for(int m=0;m<32;++m) Q.a[m]=H.a[m];
+}
+
+//  the work items of a launch
+inline long fnk_items(int kernel,const fnk_host_par &H)
+{
+    if(kernel==FNK_relax || kernel==FNK_ghostd)
+    return H.n;
+
+    return long(H.ni)*H.nj;
+}
+
+//  The kernels in loops on the CPU (the reference device), in both precisions: work items g0 .. g1-1
+#define FNK_HOST_LOOPS                                                                                        \
+inline void fnk_run(int kernel,const fnk_par &P,sfr *F,fnk_u8 *B,int *I,long g0,long g1)                    \
+{                                                                                                             \
+    switch(kernel)                                                                                            \
+    {                                                                                                         \
+    case FNK_tend:   for(long g=g0;g<g1;++g) fnk_tend(P,int(g),F,B,I); break;                                 \
+    case FNK_rk:     for(long g=g0;g<g1;++g) fnk_rk(P,int(g),F,B,I); break;                                   \
+    case FNK_relax:  for(long g=g0;g<g1;++g) fnk_relax(P,int(g),F,B,I); break;                                \
+    case FNK_ghostd: for(long g=g0;g<g1;++g) fnk_ghostd(P,int(g),F,B,I); break;                               \
+    case FNK_disc:   for(long g=g0;g<g1;++g) fnk_disc(P,int(g),F,B,I); break;                                 \
+    case FNK_col:    for(long g=g0;g<g1;++g) fnk_col(P,int(g),F,B,I); break;                                  \
+    case FNK_bedg:   for(long g=g0;g<g1;++g) fnk_bedg(P,int(g),F,B,I); break;                                 \
+    case FNK_rhs:    for(long g=g0;g<g1;++g) fnk_rhs(P,int(g),F,B,I); break;                                  \
+    case FNK_sv:     for(long g=g0;g<g1;++g) fnk_sv(P,int(g),F,B,I); break;                                   \
+    case FNK_fz:     for(long g=g0;g<g1;++g) fnk_fz(P,int(g),F,B,I); break;                                   \
+    case FNK_vels:   for(long g=g0;g<g1;++g) fnk_vels(P,int(g),F,B,I); break;                                 \
+    default: break;                                                                                           \
+    }                                                                                                         \
+}
+
+namespace fnk32 { FNK_HOST_LOOPS }
+namespace fnk64 { FNK_HOST_LOOPS }
+
+#endif

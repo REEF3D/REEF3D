@@ -57,6 +57,7 @@ Author: Hans Bihs
 #include"ioflow_void.h"
 #include"patchBC_void.h"
 #include"ioflow_amr_block.h"
+#include"geo_mesh.h"
 #include<cmath>
 #include<mpi.h>
 #include<iomanip>
@@ -92,13 +93,8 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     phll0 = pphll;
     pmom0 = ppmom;
 
-    // G 7, G 14 not given (-1): subcycling and the largest rectangles of marked tiles.  Subcycling for the hydrostatic and
-    // the Boussinesq model (A 220 0, 4): 15-50 % less time at the accuracy of one step for all levels in every case
-    // measured (validation 05 and 08 of SFLOW AMR speed); not with the non-hydrostatic pressure (A 220 1-3, where the
-    // level solves can cost more than they save), the semi-implicit water (A 210 11-13) and multi-block grids, which
-    // run without it.  G 14 2: the largest rectangles, merged where their box computes fewer cells (validation 09)
-    if(p->G7<0)
-    p->G7 = (p->G1>0 && (p->A220==0 || p->A220==4) && p->A226==0 && p->geo_mb==0) ? 1 : 0;
+    // G 7 defaults to 0 (one time step for all levels, as in the other models); subcycling only with an explicit G 7 1.
+    // G 14 not given (-1): 2, the largest rectangles, merged where their box computes fewer cells (validation 09)
     if(p->G14<0)
     p->G14 = 2;
 
@@ -533,6 +529,11 @@ void sflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
         pp->open_xp = (zout>=0) ? 1 : 0;
         pp->open_ym = (zjm>=0) ? 1 : 0;
         pp->open_yp = (zjp>=0) ? 1 : 0;
+        // the block of DIVEMesh (G 55: of the piece) and the blocks with their turns: the semi-implicit step finds the
+        // edge zones of its block with them (sflow_momentum_SI::bc_method, B 522), as nhflow_amr
+        if(c->lev==0)
+        pp->amr_block = p0->gridgeo->blk[c->blk].orig;
+        pp->gridgeo = p0->gridgeo;
     }
     const bool eopen = zin>=0 || zout>=0 || zjm>=0 || zjp>=0;
     if(c->blk>0 && c->lev==0 && (bopen[0][c->blk]>=0 || bopen[1][c->blk]>=0 || eopen || rin>=0 || rout>=0 || rjm>=0 || rjp>=0))
@@ -1702,6 +1703,81 @@ void sflow_amr::fill_level0(ghostcell *pgc, int s)
 
     // the ghost copies of the ring cells on the other ranks
     exchange_level0(p0,b0,pgc,s,true);
+}
+
+// SFLOW on a device (sflow_f_device_mb.cpp)
+void sflow_amr::device_blocks(vector<dev_block> &v)
+{
+    v.clear();
+    for(int id : lev[0])
+    {
+        sflow_amr_patch *c = SP(id);
+        dev_block d;
+        d.id = id;
+        d.pp = c->pp;
+        d.b = c->b;
+        d.pflow = pflow_of(c);
+        d.open = (c->pio!=nullptr);
+        d.psim = c->psim;
+        const int bk = c->blk;
+        const bool blk1 = bk>0 && bk<int(bzone[0].size());
+        d.tlo = (blk1 && bzone[0][bk]>=0) ? EXT : 0;
+        d.thi = (blk1 && bzone[1][bk]>=0) ? EXT : 0;
+        if(blk1 && (bopen[0][bk]>=0 || bopen[1][bk]>=0))
+        d.why = "the open faces of G 54";
+        else
+        if(blk1 && (bzr[0][bk]>=0 || bzr[1][bk]>=0 || bzr[2][bk]>=0 || bzr[3][bk]>=0))
+        d.why = "relaxation and beach zones on the faces of the blocks (B 522 with B 520 methods 1, 2)";
+        else
+        if(blk1 && (bzone[2][bk]>=0 || bzone[3][bk]>=0))
+        d.why = "edge zones on the j faces of the blocks (B 522)";
+        v.push_back(d);
+    }
+}
+
+void sflow_amr::device_fillmap(vector<double> &m)
+{
+    m.clear();
+    const double wd = p0->A244;
+    fill_run0(3,7098,
+              [&](const reefamr_fill &f, double *v)
+              {
+                  if(f.kind==0)
+                  {
+                      v[0] = f.g;
+                      v[1] = f.si;
+                      v[2] = f.sj;
+                  }
+                  else
+                  {
+                      v[0] = -9.0;
+                      v[1] = wd-f.aux;
+                      v[2] = 0.0;
+                  }
+              },
+              [&](reefamr_patch *c, int n, const reefamr_fill &f, const double *w)
+              {
+                  m.push_back(n); m.push_back(f.di); m.push_back(f.dj);
+                  m.push_back(w[0]); m.push_back(w[1]); m.push_back(w[2]);
+              },
+              [&](const reefamr_fill &f, const double *w)
+              {
+                  m.push_back(-1); m.push_back(f.di); m.push_back(f.dj);
+                  m.push_back(w[0]); m.push_back(w[1]); m.push_back(w[2]);
+              });
+}
+
+void sflow_amr::device_follow(lexer *p)
+{
+    for(int id : lev[0])
+    {
+        sflow_amr_patch *c = SP(id);
+        c->pp->dt = p->dt;
+        c->pp->dt_old = p->dt_old;
+        c->pp->simtime = p->simtime;
+        c->pp->count = p->count;
+        c->pp->amr_follow(*p);
+    }
 }
 
 // values of a ring cell into level 0 (stage input, as store_fill)

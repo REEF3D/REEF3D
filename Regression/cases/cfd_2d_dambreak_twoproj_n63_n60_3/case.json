@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_dambreak_twoproj_n63",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_2d_dambreak_twoproj_n63",
+ "description": "`cfd_2d_dambreak_twoproj_n63` (N 40 6 with N 63 1) with N 60 3; `same_as` the CPU run bit for bit",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset",
+  "device"
+ ],
+ "covers": [
+  "weno_hj_df_device with N 40 6 and the forward Euler step of N 63 1"
+ ]
+}

@@ -3,7 +3,7 @@
  "ctrl_set": {
   "A 510": "12"
  },
- "description": "nhflow_3d_si_mb_split_open with the hydrostatic semi-implicit step A 510 12 (SSP-RK2 predictor, estimate pass) of nhflow_amr::si_step: the CPU run of the device cases `_a500_*`.",
+ "description": "nhflow_3d_si_mb_split_open with the hydrostatic semi-implicit step A 510 12 (SSP-RK2 predictor, estimate pass) of nhflow_amr::si_step: the CPU run of the device cases `_n60_*`.",
  "tags": [
   "3d",
   "nhflow",

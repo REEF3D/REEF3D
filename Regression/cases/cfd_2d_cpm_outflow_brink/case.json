@@ -1,0 +1,7 @@
+{
+ "description": "CPM flat sand bed (top at -0.02 m) in still water against an outflow (C 14 2) with the brink at -0.05 m (Q 92): the grains of the end column above the brink are free and slide over it (Q 75), the bed retreats from the brink at the angle of repose, the volume over the brink is the outflow volume of the CPM log",
+ "covers": ["CPM brink at an outflow (Q 92): wallbc holds the end column below the brink only",
+            "CPM sand slide over the brink (bedload_slide): the grains leave the domain, outflow volume"],
+ "np": 1, "steps": 200,
+ "tags": ["quick", "2d", "cpm"]
+}

@@ -20,7 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-// SEASTATE device (A 759): the kernels of seastate_device_kernels.h on the reference device against
+// SEASTATE device (N 60): the kernels of seastate_device_kernels.h on the reference device against
 // seastate_source, for the DIA quadruplets (dia: the transfers S and their diagonal derivative L) and the
 // conservative DIA of A 769 2 (dia_mp as Phase 29: the loss rates L, N* and the ratios of the second pass, its gains G),
 // on full-circle directions and on a compact sector (A 717).

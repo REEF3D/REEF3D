@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_nug_breaking_onestep",
+ "ctrl_add": [
+  "N 59 2",
+  "N 63 3"
+ ],
+ "description": "`cfd_2d_nug_breaking_onestep` with N 59 2 and N 63 3: the base of the device case on a stretched grid with a solid",
+ "tags": [
+  "2d",
+  "waves",
+  "levelset",
+  "nug"
+ ],
+ "covers": [
+  "N 59 2 and N 63 3 on a non-uniform grid"
+ ]
+}

@@ -32,6 +32,7 @@ Architect: Hans Bihs
 #include<functional>
 #include<memory>
 #include<mpi.h>
+#include<cstdlib>
 
 class si_eta2D;
 struct sflow_si_nh_lu;
@@ -164,10 +165,10 @@ using namespace std;
 // The non-hydrostatic pressure on one curvilinear grid (G 50 2): nhflow_momentum_SI_nhcurv.cpp, second order (fourth order on a turned uniform grid of rectangles), with
 // A 539 1 the non-orthogonal part of the face gradients of eta (from the estimate pass) and of phi (a second solve).
 //
-// Not available (stops in check()): the non-hydrostatic pressure on multi-block or refined grids; wave breaking,
+// Not available (stops in check()): the non-hydrostatic pressure on refined grids; wave breaking,
 // VRANS, the side-wall friction A 519 2, 6DOF, SEASTATE surfbeat (A 770 1) and patch boundary conditions on
 // curvilinear, multi-block or refined grids (fixed solids with direct forcing: not on multi-block or refined grids);
-// the non-hydrostatic pressure with the density (A 620) or the semi-Lagrangian advection (A 549 1); the hull as the
+// the non-hydrostatic pressure with the semi-Lagrangian advection (A 549 1); the hull as the
 // top of the water columns (X 13 2), X 15 9, membranes (X 330), FEM coupling (Z 30), different B 520 methods on one
 // edge; mesh refinement with subcycling (G 7 1), vertical refinement (G 6 1) or tracers. 6DOF X 15 8, 10, 11 run with
 // the cell forcing of X 15 1, the porous floating body (X 16) without its storage and inertia.
@@ -219,6 +220,8 @@ public:
 
     friend class nhflow_amr;
     friend class nhflow_tracer_SI;
+    friend class nhflow_device;          // the device step (N 60, nhflow_device_si.cpp): the eta solve, the check mode
+    friend class nhflow_device_mb;       // the multi-block grid on a device: the eta system of all grids on the host
 
     // tracers (A 600): salinity, temperature (nhflow_tracer_SI), after the momentum step
     nhflow_tracer_SI *ptrc = nullptr;
@@ -231,6 +234,10 @@ public:
     // the advective time step limit of a cell (cmin of dt = 2 cfl cmin), A 549 0 and 1
     static double adv_cmin(lexer*, double u, double v, double ci, int i, int j, double cfl);
     static int elm_mode(lexer *p) { return p->A549; }      // A 549 m C: the mode and the Courant number
+    // REEF3D_NHFLOW_SI_BLOCKFORM=1: one grid runs the step of the blocks (tp2: the estimate pass with the time levels of
+    // the step before, the non-orthogonal part of the face gradients explicit with A 539 1, no fourth-order operators),
+    // the step of the device (N 60; the multi-block grids run it anyway)
+    static bool blockform() { static const bool b = getenv("REEF3D_NHFLOW_SI_BLOCKFORM")!=nullptr && atoi(getenv("REEF3D_NHFLOW_SI_BLOCKFORM"))>0; return b; }
     static double elm_c(lexer *p) { return p->A549_c; }
     bool trc_mask = false;
 
@@ -496,9 +503,25 @@ private:
     void nh_eval(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&, bool zero, bool rows);
     // the coupled system on the level-0 grids of a multi-block grid (nhflow_amr::si_nh_solve, nhflow_amr_si_nh.cpp)
     void nh_mb_begin(lexer*, fdm_nhf*, ghostcell*);
+    // A 630: the regions of the non-hydrostatic pressure (nh_region): the weight of a column (0 hydrostatic, the ramp to 1
+    // inside a box), dividing the phi term of w (nhvw)
+    void nh_region(lexer*, ghostcell*);
+    bool nhreg = false, nhreg_noted = false;
+    double nhvw(int q) const { return (nhreg && nhAc[q]>0.0) ? 1.0/nhAc[q] : 1.0; }
+    std::vector<double> nhAc;
     void nh_mb_assemble(lexer*, fdm_nhf*, ghostcell*, MPI_Comm, const int nbr[4], const std::vector<char> &own, const int *sub=nullptr);
     std::shared_ptr<nhflow_si_nhmg> nhmgs;      // the preconditioner on the own rectangle of a block (nh_mb_assemble)
     int nhmgs_box[4] = {0,0,0,0};
+    // a grid without a non-hydrostatic own column (A 630 outside the regions): eta alone, one unknown per column
+    // (nh_mb_assemble_h); nhmh the operator of eta, nhmhs the preconditioner on the own rectangle, nhhC / nhhA the
+    // coupling of the mass rows to phi of the non-hydrostatic columns around the grid (own column, neighbour block; K
+    // coefficients each), added from PHI of the cells around the grid in nh_mb_matvec_h
+    void nh_mb_assemble_h(lexer*, fdm_nhf*, ghostcell*, MPI_Comm, const int nbr[4], const std::vector<char> &own, const int *sub=nullptr);
+    void nh_mb_matvec_h(lexer*, const double *x, double *y);
+    std::shared_ptr<nhflow_si_nhmg> nhmh, nhmhs;
+    int nhmhs_box[4] = {0,0,0,0};
+    std::vector<int> nhhC;
+    std::vector<double> nhhA;
     void nh_mb_guess(lexer*, std::vector<double> &xb, const std::vector<char> &own);
     void nh_mb_end(lexer*, fdm_nhf*, ghostcell*);
     void nh_solve(lexer*, fdm_nhf*, ghostcell*);

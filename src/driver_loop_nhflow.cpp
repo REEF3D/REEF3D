@@ -51,6 +51,7 @@ Author: Hans Bihs
 #include"reefcouple.h"
 #include"wave_lib_fnpf_couple.h"
 #include"nhflow_rankprof.h"
+#include"6DOF_prof.h"
 
 void driver::loop_nhflow()
 {
@@ -93,7 +94,7 @@ void driver::loop_nhflow()
         if(d->wave!=nullptr)
         d->wave->start(p,d,pgc);
 			
-        // NHFLOW on a device (A 500): the device takes the step of the turbulence model
+        // NHFLOW on a device (N 60): the device takes the step of the turbulence model
         if(!pnhfmom->device_turb(p,d,pgc,psolv,ppoissonsolv))
         pnhfturb->start(p,d,pgc,pnhfscalarconvec,pnhfturbdiff,psolv,pflow,pnhfvrans);
         
@@ -154,6 +155,10 @@ void driver::loop_nhflow()
 
         // the step and the wave generation of this rank, before the global maximum below
         nhflow_rankprof::step_end(pgc->timer()-starttime,p->wavecalctime);
+
+        // 6DOF step profile: the step time of this rank (handoff 6 of Metal GPU, phase 0)
+        if(p->X10>0)
+        sixdof_prof::step_end(pgc->timer()-starttime);
         
         // Shell-Printout
         p->wavecalctime = pgc->globalmax(p->wavecalctime);
@@ -200,6 +205,10 @@ void driver::loop_nhflow()
     p->fbtime=0.0;
     p->matrixtime=0.0;
     p->poissontime=0.0;
+    
+    // 6DOF step profile every 100 steps (collective: every rank has the same count)
+    if(p->X10>0 && p->count%100==0)
+    sixdof_prof::report(p,pgc,false);
 
     // checkpoint on any decomposition (P 48), rebalance on the measured load (G 46): after the logs of the
     // step, so that a restart cuts them back behind this step (reefckpt_open)
@@ -208,6 +217,10 @@ void driver::loop_nhflow()
     stop(p,a,pgc);
 	}
 
+	// 6DOF step profile: the steps since the last report
+	if(p->X10>0)
+	sixdof_prof::report(p,pgc,true);
+	
 	// the state at the end of the run (N 45, N 41, S 19), unless the last step wrote it: before the
 	// checkpoint, which keeps the output counters
 	pprint->print_end(p,d,pgc,pflow,pnhfturb,psed);

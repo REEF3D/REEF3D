@@ -45,7 +45,7 @@ public:
     virtual void dt_si_cmin(double cfl, double &cmin, double &hmax) {}
 };
 
-// NHFLOW on a device (A 500, nhflow_device_runner.cpp): the time step from the state of the device instead of the
+// NHFLOW on a device (N 60, nhflow_device_runner.cpp): the time step from the state of the device instead of the
 // fields of fdm_nhf, which hold the state of the last output
 class nhflow_timestep_device
 {

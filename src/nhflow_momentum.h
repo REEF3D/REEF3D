@@ -58,7 +58,7 @@ public:
     // mesh refinement (nhflow_amr): the stages of all grids are run by the AMR module
     virtual void attach_runner(nhflow_stage_runner*) {}
 
-    // NHFLOW on a device (A 500): true if the device takes the step of the turbulence model (the time loop does not
+    // NHFLOW on a device (N 60): true if the device takes the step of the turbulence model (the time loop does not
     // run nhflow_turbulence::start); the check mode starts the device step here, before the CPU's turbulence step
     virtual bool device_turb(lexer*, fdm_nhf*, ghostcell*, solver*, solver*) {return false;}
 

@@ -207,7 +207,7 @@ public:
     void fsfinflow_flux_nhflow(lexer*,fdm_nhf*,ghostcell*) override final;
     void turb_relax_nhflow(lexer*,fdm_nhf*,ghostcell*,double*) override final;
     
-    // the NHFLOW device (A 500): the zones and the wave as it runs them (iowave_nhflow_device.cpp)
+    // the NHFLOW device (N 60): the zones and the wave as it runs them (iowave_nhflow_device.cpp)
     std::string nhflow_device_zones(lexer*,nhflow_device_waves*) override final;
     void nhflow_device_zones_time(lexer*,double&,double&,int&) override final;
     void nhflow_device_targets(bool on) override final {nhf_dev_targets = on;}
@@ -449,7 +449,7 @@ private:
     void sflow_open_edges(lexer*,fdm2D*,ghostcell*,slice&,slice&);
     void sflow_open_edges_eta(lexer*,fdm2D*,slice&);
 public:
-    // SFLOW on a device (A 270)
+    // SFLOW on a device (N 60)
     std::string device_unsupported(lexer*) override final;
     bool device_beach(lexer*) override final;
     bool device_gen(lexer*,std::vector<int>&,std::vector<int>&,std::vector<double>&,int&) override final;

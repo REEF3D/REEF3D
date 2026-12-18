@@ -9,7 +9,7 @@
   "T 33 1",
   "N 43 1.0e-12"
  ],
- "description": "nhflow_3d_rk3_waves_oblique_nh with URANS k-epsilon (A 560 21): buoyancy (A 566 1), the free-surface epsilon in every layer (A 567 4), the HLES split (A 561 1), QCR (A 563 0.3), the -(2/3) grad k of the momenta (T 33 1); the systems to N 43 1e-12. The CPU run of the device cases `_a500_*`.",
+ "description": "nhflow_3d_rk3_waves_oblique_nh with URANS k-epsilon (A 560 21): buoyancy (A 566 1), the free-surface epsilon in every layer (A 567 4), the HLES split (A 561 1), QCR (A 563 0.3), the -(2/3) grad k of the momenta (T 33 1); the systems to N 43 1e-12. The CPU run of the device cases `_n60_*`.",
  "tags": [
   "3d",
   "nhflow",

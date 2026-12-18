@@ -3,7 +3,7 @@
  "ctrl_add": [
   "A 520 0"
  ],
- "description": "nhflow_3d_curv_tide_rot30_coriolis hydrostatic (A 520 0): the f-plane Coriolis force on the turned grid; the CPU run of the device case `_a500_3`.",
+ "description": "nhflow_3d_curv_tide_rot30_coriolis hydrostatic (A 520 0): the f-plane Coriolis force on the turned grid; the CPU run of the device case `_n60_3`.",
  "tags": [
   "3d",
   "nhflow",

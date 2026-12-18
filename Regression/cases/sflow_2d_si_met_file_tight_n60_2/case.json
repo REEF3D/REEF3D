@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_si_met_file_tight",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "description": "sflow_2d_si_met_file_tight on the reference device in single precision (N 60 2): the met forcing in float; its own reference (needs patch Metal GPU/SFLOW/0057).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "met",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60 2): W 200 in single precision"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -35,7 +35,7 @@ class ghostcell;
 class ioflow;
 struct sfl_launch;
 
-//  SFLOW on a device (A 270): the explicit hydrostatic step with wetting
+//  SFLOW on a device (N 60): the explicit hydrostatic step with wetting
 //  and drying in a closed basin, in single precision.
 //
 //  The device holds the whole state - level, discharges, velocities, wet
@@ -46,11 +46,11 @@ struct sfl_launch;
 //  cells once per step: the fields of fdm2D are filled by pull() when an
 //  output is due.
 //
-//    A 270 1  Metal - the GPU of an Apple Silicon Mac (sflow_device_metal.cpp,
+//    N 60 1  Metal - the GPU of an Apple Silicon Mac (sflow_device_metal.cpp,
 //             in every macOS build)
-//    A 270 2  reference - the same kernels in loops on the CPU, single
+//    N 60 2  reference - the same kernels in loops on the CPU, single
 //             precision; for testing the device path on any machine
-//    A 270 3  reference in double - the same scheme as the CPU path to
+//    N 60 3  reference in double - the same scheme as the CPU path to
 //             round-off; tells a difference of the scheme from one of the
 //             precision
 //
@@ -107,6 +107,10 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_GL,                          // the ghost cells of the solids inside the grid, 4 numbers per entry
                    SIA_GT,                          // ... as single copies (ghost cell, source cell, sign of U), 3 numbers each
                    SIA_GX,                          // ... the explicit step: ghost cell, source, cell at the solid, sign; 4 numbers each
+                   SIA_GN,                          // ... curvilinear grid: the normal of the wall face, 2 numbers per entry of
+                                                    //     SIA_GL, then per entry of SIA_GX
+                   SIA_MBM,                         // multi-block grid: 1 a row of the eta system over all blocks, 0 a cell
+                                                    //     around the grid or the ring (bytes)
                    SIA_OL,                          // the explicit step: the cells of the outflow sides with the level of F 50 2/3
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
@@ -157,6 +161,7 @@ struct sfl_host_par
     double gr=0.0;
     int io=0;
     int curv=0;
+    int tg=1, nlv=0, nnu=0, nnc=0, gno=0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -179,6 +184,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.ngen=H.ngen; Q.gsw=H.gsw; Q.gr=REAL(H.gr); Q.gpad=REAL(0.0);
     Q.io=H.io; Q.iopad=0;
     Q.curv=H.curv; Q.cvpad=0;
+    Q.tg=H.tg; Q.nlv=H.nlv; Q.nnu=H.nnu; Q.nnc=H.nnc; Q.gno=H.gno; Q.gnpad=0;
 }
 
 class sflow_device_backend
@@ -220,13 +226,16 @@ sflow_device_backend* sflow_device_metal_create(std::string &err);
 class sflow_device
 {
 public:
-    //  why A 270 cannot run this case; empty if it can.  After the
+    //  why N 60 cannot run this case; empty if it can.  After the
     //  initialisation of SFLOW (the objects of the coupled models exist)
     static std::string unsupported(lexer*,fdm2D*,ioflow*);
 
-    //  the backend of A 270; err if it is not available
+    //  the backend of N 60; err if it is not available
     //  ngen: the cells of the generation zone of the relaxation wave generation (B 98 2, set_gen), 0 without it
-    sflow_device(lexer*,fdm2D*,std::string &err,int ngen=0);
+    //  tlo, thi: cells of the lexer's grid left out at its -i and +i ends (a block of a multi-block grid with an open
+    //  face, B 522: its open face is the edge of the device's grid, the extra cells beyond it the ghost cells of the
+    //  edge); the device's cell i is the lexer's cell i + tlo
+    sflow_device(lexer*,fdm2D*,std::string &err,int ngen=0,int tlo=0,int thi=0);
     ~sflow_device();
 
     bool ok() const {return be!=nullptr;}
@@ -246,6 +255,27 @@ public:
     void step(lexer*);
     void step(lexer*,const std::function<void()> &mid);
 
+    //  The explicit step in its parts, for the blocks of a multi-block grid (G 50 1, sflow_f_device_mb.cpp): the cells
+    //  around a block take the stage input of the cells they stand for before every stage.  step_begin, step_stage
+    //  for s = 0 .. rk-1, step_finish are step() without mid
+    void step_begin(lexer*);
+    void step_stage(int s);
+    void step_finish();
+    int rk_stages() const {return rk;}
+    //  waits for the device (false: it failed)
+    bool wait();
+    //  the launches so far start on the device without waiting for them (several devices: all start, then all wait)
+    void flush();
+    //  the cells dq take the whole state of the explicit step of the cells sq of the device src (the same precision):
+    //  the levels and momenta of the three stage states, the velocities, both wet flags; with the device waited for
+    void mb_copy(const sflow_device &src,const std::vector<long> &dq,const std::vector<long> &sq);
+    //  the cells dq outside the domain: dry, still, at the level eta (sflow_amr::eval_fill)
+    void mb_outside(const std::vector<long> &dq,const std::vector<double> &eta);
+    //  of the last timestep(): the largest (|u| + c)/dx + (|v| + c)/dy over the wet cells, 0 if none
+    double cfl_sigma() const {return tsg;}
+    //  the cell velocities and the wet flags after the last stage (before step_finish), with the device waited for
+    void mb_cells(const std::vector<long> &q,std::vector<double> &u,std::vector<double> &v,std::vector<int> &w) const;
+
     //  Open edges (B 520 methods 3-6), side 1: x-, 2: x+, 3: y-, 4: y+.  Before a step, with the device waited
     //  for: the cells along an edge (edge_get: level, depth, velocities, wet flag of cell n), from which the
     //  host sets the ghost cells of the step (sflow_f::device_edges), and that state to the device (edge_set:
@@ -254,6 +284,13 @@ public:
     //  ... 1 an open edge of B 520, 2 the inflow side of B 60, 3 its outflow side, 0 closed
     int edge_kind(int side) const;
     int edge_cells(int side) const {return side<=2 ? ny : nx;}
+    //  the cell n along an edge in the indices of the lexer
+    void edge_lij(int side,int n,int &i,int &j) const {i=(side==1 ? 0 : side==2 ? nx-1 : n) + io; j=side==3 ? 0 : side==4 ? ny-1 : n;}
+    //  the lexer's index of the device's cell q, the device's cell of the lexer's cell i (the grid left out: tlo, thi)
+    long hq(long q) const {return q+qo;}
+    int grid_nx() const {return nx;}
+    long cells() const {return N;}
+    int dev_i(int li) const {return li-io;}
     void edge_get(int side,int n,double &eta,double &wl,double &u,double &v,int &wet) const;
     void edge_set(int side,int n,bool own,double eg,double ug,double vg);
 
@@ -293,6 +330,46 @@ public:
     //  ... with mid() on the host while the device runs the first stage of the predictor (A 210 12/13; A 210 11: before
     //  the step); mid may write arrays the first stage does not read (the ship pressure, SIA_SPS)
     void si_step(lexer*,const std::function<void()> &mid);
+    //  ... in its parts (multi-block grids, sflow_f_device_mb.cpp): si_begin; per stage s of the predictor si_stage_a(s),
+    //  si_stage_b(s) (one step, A 210 11: si_stage_b(0) alone); si_assemble; the solve (si_solve on one grid); si_finish
+    void si_begin(lexer*);
+    void si_stage_a(int s);
+    void si_stage_b(int s);
+    void si_stage_g(int s);                 // ... SSP-RK: si_stage_b is si_stage_g (ghost cells), si_stage_f (fluxes)
+    void si_stage_f(int s);
+    void si_assemble();
+    void si_solve();
+    void si_finish();
+    int si_stages() const {return srk;}
+    //  ... si_finish in its two parts: the faces, the level and the cells of t^n+1, then the sweep at the end of the step
+    void si_end();
+    void si_sweep();
+
+    //  The eta system over all blocks of a multi-block grid (sflow_f_device_mb.cpp): CG with the scalars summed over the
+    //  devices by the host, the matrix-vector product with the directions of the cells around a grid from the grids that
+    //  hold them, the V-cycle of every grid as additive Schwarz (the cells around the grid out of the vectors).
+    //  mb_mask: 1 the rows of this grid (its own cells), 0 the others
+    void mb_mask(const std::vector<char> &row);
+    void mb_si_rows(int pass);              // si_rows (pass 1: from the last increment), the residual of the rows
+    void mb_prec_dot(int slot);             // z = M r, the partial sums r.z (sc slot) and r.r (sc 1)
+    void mb_pupd(int col,int slot);         // p = z + beta p (col 1: p = z)
+    void mb_pupd_rows(int col,int slot);    // ... on the rows of this grid only (the cells around it: mb_fill_pp)
+    //  the cells dq of this grid: p = z + beta p of the cells sq of src (as its mb_pupd will set them; src not yet run)
+    void mb_fill_pp(const sflow_device &src,const std::vector<long> &dq,const std::vector<long> &sq,int col,int slot);
+    void mb_ap_dot();                       // Ap of the rows, the partial sum p.Ap (sc 0)
+    void mb_xr(int slot);                   // x += alpha p, r -= alpha Ap
+    double mb_sc(int k) const {return get(SIA_SC,k);}
+    void mb_sc_set(int k,double v) {set(SIA_SC,k,v);}
+    void mb_wd_pass();                      // the new wet pattern after a solve (WDUPD, the dry rows without an exit, islands)
+    void mb_wd_begin();                     // ... its launches (all devices start, then mb_wd_end waits for each)
+    void mb_wd_end();
+    long mb_changed(const std::vector<long> &rows) const;   // rows whose pattern changed in the last pass
+    double si_tol() const {return stol;}
+    int si_wdmax() const {return wdmax;}
+    void mb_set_counts(int it,int wd) {siter=it; swd=wd;}   // the iterations and passes of the solve over all blocks
+    //  the cells dq take the arrays a (numbers) and ab (bytes) of the cells sq of src
+    void mb_copy_arrays(const sflow_device &src,const std::vector<int> &a,const std::vector<int> &ab,
+                        const std::vector<long> &dq,const std::vector<long> &sq);
     bool si_timestep(lexer*,ghostcell*);
     int si_iterations() const {return siter;}
     int si_wd_iterations() const {return swd;}     // solves of the wetting and drying iteration of the last step
@@ -314,6 +391,7 @@ private:
     void launch(int k,const int *a,int na,int gx,int gy);
     void si_ini(lexer*,fdm2D*);
     void curv_cg(lexer*);
+    void launch_one(int k,const int *a,int na,int gx);
     template<class R> void pull_range(lexer*,fdm2D*,int i0,int i1,int j0,int j1,bool pre);
     void si_push(lexer*,fdm2D*);
     void si_level(int l);
@@ -322,7 +400,7 @@ private:
     void si_sums(int part,int row,int slot);
     void si_dots(int a0,int a1,int slot);
     void si_rows(int pass,double pdry);
-    bool si_cg(double &rr0);
+    bool si_cg(double &rr0,int mode=0);
     long si_islands(long &dry);
     int si_la(int l,int k) const;
     void nh_ini(lexer*);
@@ -368,6 +446,9 @@ private:
     int srk=1;               // stages of the predictor: 1 (A 210 11), 2, 3 (SSP-RK, A 210 12/13)
     sfl_host_par P;
     int nx=0, ny=0, ni=0, nj=0, nb=0;
+    int io=0;                // the cells of the lexer's grid left out at -i (tlo)
+    long qo=0;               // io*nj: the lexer's index of the device's cell q is q + qo
+    double tsg=0.0;          // timestep(): the largest signal speed per cell size
     long N=0;
     int bits=32;
     int rk=3;        // stages
@@ -387,11 +468,20 @@ private:
     int dsweeps(lexer*,double);   // ... the Jacobi sweeps of a stage with the weight 1 - a of the stage
     void diffusion(lexer*,int,int,int,int,int,int c0=1,int c1=2,int wv=-1);   // ... of the stage momenta UHs, VHs into SIA_UHD, SIA_VHD (eta, el, wet of t^n)
     int nhm=20;              // FGMRES(m)
+    int scgcur=2, scgit=0;   // the state of a solve of si_cg queued with mode 1
+    bool sgood=true;         // the result of the wait of the caller between si_cg modes 1 and 2
+    bool wdmerge=true;       // the wet/dry counts queued with the solve, one wait for both (REEF3D_SFLOW_DEVICE_WDMERGE 0: two)
+    long nhcoarse=4096;      // the coarsest level of the multigrid of the coupled solve: at most this many cells (nhl grows)
+    bool cfuse=true;         // the coarse levels of the V cycles and the sums of the dot products in launches of one group
+    long cmax=8192;          // of work items (REEF3D_SFLOW_DEVICE_CFUSE 0: off); from the first level of at most cmax cells
+                             // (REEF3D_SFLOW_DEVICE_CMAX)
     bool nhgs=true;          // its scalars on the device, one wait per cycle (REEF3D_SFLOW_DEVICE_NHSYNC 1: a wait per step)
     int nhpred=4, nhpad=0, spred=4;   // ... the steps queued without a wait: the ones of the last solve plus nhpad (REEF3D_SFLOW_DEVICE_NHPAD)
     long nhmore=0;           // ... steps after the wait of a cycle (the prediction too low)
     void nh_step(int jj);
-    void nh_gmres(int &it,double &rel,double &bn,int maxit);
+    void nh_gmres(int &it,double &rel,double &bn,int maxit,int E=-1,int L=-1);
+    void nh_counts(int E,int L);
+    bool nhcounted=false;
     int nhl=4, nhnu=2, nhnc=2, nhh2=3;    // multigrid of the matrix of psi: levels, sweeps (two before and after: about a fifth
                                           // fewer iterations than one; REEF3D_SFLOW_DEVICE_NHNU); sweeps of the A 220 3 matrix
     //  solids inside the grid: the ghost cells the CPU fills from the boundary list (sflow_momentum_func::vel_bc),
@@ -401,6 +491,7 @@ private:
     bool gpar=false;         // ... no copy reads a ghost cell of another: one work item per copy (sis_solid_ghost_p)
     std::vector<double> gt;
     std::vector<double> gx;  // the copies for the explicit step (sfl_solid_ghost_ep)
+    std::vector<double> gn;  // curvilinear grid: the normals of the wall faces of gl, then of gx (sflow_curv::wall_mirror)
     int nout=0;              // the explicit step: the cells of the outflow sides that take the level of F 50 2/3 (SIA_OL)
     std::vector<long> olq;   // ... their cells
     template<class R> void pull_out(fdm2D*,int i0,int i1,int j0,int j1);   // ... the level of the step before it in the pulled fields

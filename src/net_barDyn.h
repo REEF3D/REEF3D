@@ -166,6 +166,17 @@ private:
     double dt_, dtn_, dtnn_, t_net, t_net_n;
     bool fluidVelInit_ = false;     // knot fluid velocity at t^n available
     VectorXd mass_knot, weight_knot, sinker_knot, added_mass, B_, T_, T_old, T_backup, coeffs_;
+    // X 326 2: the drag on a knot implicit in its velocity. Its drag stiffness kappa = 2 |F|/|v_rel| (F the drag of
+    // the knot with its velocity at the start of the sub-step, quadratic in the relative velocity) takes the change of
+    // the drag over the sub-step: m a = F + kappa (v^n - v^n+1), with v^n+1 = (a + V)/c0 of the time weights. The knot
+    // then has the mass m + kappa/c0 and the force F + kappa (v^n - V/c0) in the tension system and its acceleration
+    // (mK, fK), and the sub-step has no drag limit (0.5/k of X 326 1)
+    void implicitDrag(lexer*);
+    bool implicitDrag_ = false;
+    VectorXd massEff_, kappa_;
+    MatrixXd forcesEff_;
+    double mK(int i) const { return implicitDrag_ ? massEff_(i) : mass_knot(i) + added_mass(i); }
+    Vector3d fK(int i) const { return implicitDrag_ ? Vector3d(forcesEff_.row(i)) : Vector3d(forces_knot.row(i)); }
     double **coupledField, **coupledFieldn, **fb, **K; 
     int *Pb, *Nb, *Pi, *Ni;
     vector<vector<int> > meshID;

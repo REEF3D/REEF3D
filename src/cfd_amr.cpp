@@ -2352,6 +2352,9 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
         }
     }
 
+    // F 69: H(phi) of every grid at the start of the step (the local volume correction)
+    lvc_begin(p);
+
     for(auto q : P)
     {
         lexer *pp = q->pp;
@@ -2483,6 +2486,9 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
                     cfd_amr_scope ps(pgc,CP(id)->a,a0);
                     if(it==0)
                     {
+                    // F 69: H(phi) before the relaxation of the patch (the cells it changes are left out)
+                    if(p->F69>0 && s==stages-1)
+                    CP(id)->pmom->lvc_pre_relax(CP(id)->pp,CP(id)->pmom->amr_phi_out(s));
                     patch_relax_phi(id,CP(id)->pmom->amr_phi_out(s));
                     CP(id)->pmom->amr_ls_finish(CP(id)->pp,CP(id)->a,pgc,s,false,1);
                     }
@@ -2642,6 +2648,9 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
 
     // REEF3D_AMR_VOLEDGE=1: the volume through the patch edges as the two levels see it (a diagnostic)
     volume_edge(p);
+
+    // the local volume correction over the leaf cells of all grids (F 69)
+    lvc_correct(p,pgc);
 
     // the volume correction over the leaf cells of all grids (F 46 2, 3)
     volume_correct(p,pgc);

@@ -61,8 +61,7 @@ public:
     int A226,A229;          // SFLOW semi-implicit free surface (A226: from A 210 12 / 13, A229: from A 243; not read from ctrl.txt)
     double A227,A228,A231,A232,A235;
     int A236;               // SFLOW semi-implicit, RK predictors: stage state of fast flow (ini.cpp)
-    int A270;               // SFLOW on a device: 0 CPU, 1 Metal GPU, 2 reference device, 3 reference in double (ini.cpp)
-    int A500;               // NHFLOW on a device: 0 CPU, 1 Metal GPU, 2 reference device, 3 reference in double (ini.cpp)
+    int A300;               // FNPF on a device: 0 CPU, 1 Metal GPU, 2 reference device, 3 reference in double (ini.cpp)
 
     // FNPF
     int A302,A306,A309,A310,A311,A312,A313,A314,A316,A318,A320,A324,A328,A329,A330,A332,A334,A336,A337,A338,A339,A343,A347,A348,A358;
@@ -103,10 +102,11 @@ public:
     int A548;                    // NHFLOW semi-implicit: still water depth of a face between wet cells, 1 the smaller
     double A547_c,A547_nu0;      // NHFLOW semi-implicit: algebraic vertical eddy viscosity (A 547 c nu0)
     int A600,A602,A603,A609,A610;    // NHFLOW semi-implicit: tracers (salinity, temperature), A 600 - 610
-    int A549,A611,A612,A613,A614,A620,A622,A623;
+    int A549,A611,A612,A613,A614,A620,A622,A623,A630;
     double A614_a,A614_l,A614_x0;
     double A624,A625_am,A625_pm,A625_ah,A625_ph,A626_kmin,A626_clim,A627_c,A627_h,A549_c;         // NHFLOW semi-implicit: vertical initial profiles, density and its pressure gradient
     double *A611_z,*A611_c,*A612_z,*A612_c;
+    double *A630_x1,*A630_x2,*A630_y1,*A630_y2,*A630_l;   // A 630: the regions of the non-hydrostatic pressure
     double A621_rho0,A621_t0,A621_s0,A621_alpha,A621_beta;
     double A601_s,A601_t,A602_x1,A602_y1,A602_c1,A602_x2,A602_y2,A602_c2,A603_x1,A603_y1,A603_c1,A603_x2,A603_y2,A603_c2;
     double A604,A605_sig,A605_k0,A606_s,A606_t,A607_s,A607_t,A608;
@@ -158,7 +158,6 @@ public:
     double A746,A747,A749,A771,A772,A780,A786;
     int A790,A792,A794,A796,A797,A738,A798,A799,A781,A767,A769,A776,A778,A715_k,A718,A719,A722,A783;
     int A758_m;
-    int A759;
     int A758_n;
     int A762;
     double A715_th1,A715_th2;
@@ -483,7 +482,7 @@ public:
     double N56;
 
     // Numerical Options
-    int N10,N11,N12,N13,N14,N15,N16,N17,N18,N19,N40,N45,N46,N48,N59,N63,N64,N65,N67;
+    int N10,N11,N12,N13,N14,N15,N16,N17,N18,N19,N40,N45,N46,N48,N59,N60,N63,N64,N65,N67;
     int N20,N21,N22,N23,N25,N26,N27,N28;
     double N41,N43,N44,N47,N49,N50,N52,N53,N54,N55,N57,N58,N61,N66;
 
@@ -492,7 +491,7 @@ public:
 
     // Print options
     int P10,P12,P15,P16,P18,P19,P20,P21,P23,P24,P25,P26,P27,P28,P29,P35,P37,P38,P40,P41,P43,P44,P45,P50,P51,P52,P53,P54,P56,P57,P58,P59;
-    int P61,P62,P63,P64,P65,P66,P67,P68,P69,P71,P72,P73,P74,P75,P76,P77,P78,P79,P80,P81,P82,P85,P88,P92,P101,P121,P122,P123,P124,P125,P126;
+    int P61,P62,P63,P64,P65,P66,P67,P68,P69,P71,P72,P73,P74,P75,P76,P77,P78,P79,P80,P81,P82,P85,P88,P92,P93,P101,P121,P122,P123,P124,P125,P126;
     int P144,P145,P146,P147,P148,P140,P150,P151,P152,P166,P167,P168,P180,P181,P184,P185,P186,P190,P191,P194,P195;
     double P22,P30,P34,P42;
     double *P35_ts,*P35_te,*P35_dt;
@@ -620,6 +619,7 @@ public:
     double Q89;
     int Q90;
     double Q91;
+    double Q92;
     double Q85_xs,Q85_xe,Q85_ys,Q85_ye,Q85_zs,Q85_ze;
     double Q41;
     int Q61,*Q61_i;
@@ -649,7 +649,7 @@ public:
 
     // Sediment Transport
     int S10,S11,S12,S15,S16,S25,S27,S28,S29,S31,S32,S33,S34,S36,S37,S38,S41,S42,S43,S44,S50,S61,S62,S73,S74,S75,S76,S77,S78,S80,S84,S85,S86,S95,S90,S91,S94,S100,S101,S49,S51,S54,S56,S59,S110,S115,S116,S118,S119,S120,S125,S127,S129,S134,S145,S150;
-    double S13,S14,S17,S18,S19,S20,S21,S22,S23,S24,S26_a,S26_b,S30,S35,S39,S40,S45,S46,S47,S48,S57,S71,S72,S81,S82,S87,S88,S89,S96,S97,S98,S64,S65,S67,S92,S93,S102,S103,S104,S52,S53,S55,S58,S59_phi,S63,S70,S111,S112,S113,S114,S117,S121,S122,S123,S124,S126,S128,S130,S131,S132,S133,S135,S136,S137,S138,S139,S142,S143,S144,S146,S140,S141,S151,S152,S153,S154,S155,S156,S157,S158,S159;
+    double S13,S14,S17,S18,S19,S20,S21,S22,S23,S24,S26_a,S26_b,S30,S35,S39,S40,S45,S46,S47,S48,S57,S71,S72,S81,S82,S87,S88,S89,S96,S97,S98,S64,S65,S67,S92,S93,S102,S103,S104,S52,S53,S55,S58,S59_phi,S63,S70,S111,S112,S113,S114,S117,S121,S122,S123,S124,S126,S128,S130,S131,S132,S133,S135,S136,S137,S138,S139,S142,S143,S144,S146,S147,S148,S140,S141,S151,S152,S153,S154,S155,S156,S157,S158,S159;
     double S29_ts,S29_te,S29_dts,S29_dte;
     double *S73_val,*S73_dist,*S73_b,*S73_x,*S73_y;
     double *S74_xs,*S74_xe,*S74_ys,*S74_ye;

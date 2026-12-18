@@ -6,7 +6,7 @@
  "ctrl_add": [
   "A 246 0"
  ],
- "description": "sflow_2d_bank_backflow_si12 (B 60, the channel with the sloping bank, the outflow level above the channel, A 210 12, 60 steps) with the non-hydrostatic pressure A 220 2, breaking off: the water running up the bank next to the inflow side, thin cells next to dry ones with the Froude limit of B 60 (a tenth of A 531 below A 232) on W H as well. The CPU run of the device cases sflow_2d_bank_backflow_si12_nh_a270_*.",
+ "description": "sflow_2d_bank_backflow_si12 (B 60, the channel with the sloping bank, the outflow level above the channel, A 210 12, 60 steps) with the non-hydrostatic pressure A 220 2, breaking off: the water running up the bank next to the inflow side, thin cells next to dry ones with the Froude limit of B 60 (a tenth of A 531 below A 232) on W H as well. The CPU run of the device cases sflow_2d_bank_backflow_si12_nh_n60_*.",
  "tags": [
   "quick",
   "2d",

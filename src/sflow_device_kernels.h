@@ -25,17 +25,17 @@ Architect: Hans Bihs
 
 #include <cmath>
 
-//  The kernels of the SFLOW device path (A 270): the explicit hydrostatic
+//  The kernels of the SFLOW device path (N 60): the explicit hydrostatic
 //  stage with wetting and drying, written once and compiled three times
 //  (the pattern of reefmg_device_kernels.h):
 //
-//    - as Metal Shading Language for the Apple GPU (A 270 1): the text
+//    - as Metal Shading Language for the Apple GPU (N 60 1): the text
 //      below, stringified into sfl_kernel_source and compiled at run time
 //      (sflow_device_metal.cpp adds the entry points),
 //    - as C++ in namespace sfk32 (sfr = float): the reference device
-//      (A 270 2), the same arithmetic in plain loops on the CPU,
+//      (N 60 2), the same arithmetic in plain loops on the CPU,
 //    - as C++ in namespace sfk64 (sfr = double): the same scheme in double
-//      (A 270 3), which agrees with the CPU path to round-off and so tells a
+//      (N 60 3), which agrees with the CPU path to round-off and so tells a
 //      difference of the scheme from a difference of the precision.
 //
 //  The text stays inside the common subset of C++ and MSL: int, sfr,
@@ -97,6 +97,10 @@ Architect: Hans Bihs
 //                 velocities, values that are not finite      (nb, nx)
 
 #define SFL_INL inline __attribute__((always_inline))
+
+//  the work items of one group wait for each other (sfl_launch::one): Metal threadgroup_barrier; on the host one work
+//  item does all of a kernel, nothing to wait for
+#define SFL_BARRIER()
 
 //  cells per work item of sfl_reduce
 #define SFL_RB 64
@@ -169,6 +173,11 @@ struct sfl_par
     int io, iopad;       // in- and outflow (B 60): the Froude limiter 0.1 A 531 in thin water (below A 232) next to a dry
                          // cell (velcalc); the outflow sides take the level of F 50 2/3 in every stage (ioflow_f::
                          // waterlevel2D)
+    int tg, nlv;         // the kernels of one group of work items (sfl_launch::one): the work items of the group (1 on
+                         // the host; the backend sets it), the levels of the coarse part of a V cycle in one launch
+    int nnu, nnc;        // ... the sweeps of the multigrid of the coupled solve before and after a coarser level, and
+                         // on its coarsest level
+    int gno, gnpad;      // curvilinear grid: the first normal of the single copies of the solid ghost cells in gn (SIA_GN)
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)
@@ -1054,6 +1063,8 @@ struct sfl_launch
     int na;
     int a[32];
     int gx, gy;      // kernels of the semi-implicit step (sflow_device_si_kernels.h): their grid of work items
+    int one=0;       // 1: one group of gx work items that wait for each other between the phases of the kernel
+                     // (SFL_BARRIER); the host runs it as one work item (P.tg 1)
 };
 
 //  the grid of work items of a kernel (fast index, slow index)

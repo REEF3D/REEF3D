@@ -26,7 +26,7 @@ Architect: Hans Bihs
 #include <vector>
 
 //  The relaxation zones of NHFLOW (iowave: WL_relax, U_relax, V_relax, W_relax with the targets of
-//  nhflow_precalc_relax, B 98 2 and the beach B 99 1/2) as the device (A 500, nhflow_device) runs them:
+//  nhflow_precalc_relax, B 98 2 and the beach B 99 1/2) as the device (N 60, nhflow_device) runs them:
 //  the columns of the zones with their relaxation factors and the wave theory as harmonics (wave_harm), which the
 //  device evaluates itself at the start of every step.  ioflow::nhflow_device_zones fills it.
 
@@ -78,6 +78,10 @@ struct nhflow_device_waves
     //  order of the CPU (the sides 1..4, gcslin then gcslout)
     int em[5]={0,0,0,0,0}, eq[5]={0,0,0,0,0}, eb[5]={-1,-1,-1,-1,-1}, ep[5]={0,0,0,0,0};
     std::vector<int> ei, ej, es;
+
+    //  the curvilinear grid (G 50): per edge cell the inward unit normal of its boundary face and its length
+    //  (iowave::curv_edge_normal, curv_edge_len)
+    std::vector<double> ecx, ecy, elen;
 
     //  every step: per edge cell the level and velocities of the background at the boundary face (ebg: 3 n + 0, 1, 2),
     //  per cell and layer the profile factor of the inflow (ebf: n knoz + k, 1 without B 513), per side r(t) Q (eqr)

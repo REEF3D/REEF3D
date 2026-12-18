@@ -1,0 +1,16 @@
+{
+ "base": "cfd_2d_nug_breaking_komega",
+ "ctrl_set": {
+  "N 40": "5"
+ },
+ "description": "cfd_2d_nug_breaking_komega (a breaking wave on a non-uniform grid) with the one-step scheme (N 40 5): the Godunov convection with the spacings of a stretched grid; the base of `cfd_2d_nug_breaking_onestep_n60_3`",
+ "tags": [
+  "2d",
+  "waves",
+  "levelset",
+  "nug"
+ ],
+ "covers": [
+  "godunov on a non-uniform grid (godunov::pos, godunov::width)"
+ ]
+}

@@ -284,10 +284,10 @@ void driver::nhflow_driver()
 
     coral_ini();
 
-    // NHFLOW on a device (A 500): the device takes the momentum step and the time step control (nhflow_device_runner.h);
+    // NHFLOW on a device (N 60): the device takes the momentum step and the time step control (nhflow_device_runner.h);
     // a case it cannot run stays on the CPU step
     if(nhflow_device_runner::wanted(p))
-    nhflow_device_runner::create(p,d,pgc,pnhfmom,pnhfstep,pflow,preg,pnhfturb);
+    nhflow_device_runner::create(p,d,pgc,pnhfmom,pnhfstep,pflow,preg,pnhfturb,pnhfamr);
 
     // the semi-implicit NHFLOW (A 510 11-13) after the initialisation: with the one-step predictor (A 510 11) on one
     // Cartesian grid, without mesh refinement, CORAL, floating bodies, sediment and DEM, the 3D flags only the grid

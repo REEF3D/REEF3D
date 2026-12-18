@@ -29,10 +29,12 @@ Architect: Hans Bihs
 class nhflow_device;
 class regression_dump;
 class nhflow_turbulence;
+class nhflow_device_mb;
+class nhflow_amr;
 
-//  NHFLOW on a device (A 500, nhflow_device.h) in the time loop of NHFLOW: the device takes the time step of the
+//  NHFLOW on a device (N 60, nhflow_device.h) in the time loop of NHFLOW: the device takes the time step of the
 //  momentum object (nhflow_stage_runner, as the mesh refinement does) and the time step control
-//  (nhflow_timestep_device).  The CPU step is not touched; without A 500 nothing of this exists.
+//  (nhflow_timestep_device).  The CPU step is not touched; without N 60 nothing of this exists.
 //
 //  After a step the host waits for the maxima of the state (the time step) and takes the level of the cells (wave
 //  gauges, the free surface lines); the other fields come from the device when an output of the fields is due
@@ -44,11 +46,11 @@ class nhflow_turbulence;
 class nhflow_device_runner : public nhflow_stage_runner, public nhflow_timestep_device
 {
 public:
-    //  the runner of A 500, attached to the momentum object and the time step control; nullptr (the CPU step) if the
+    //  the runner of N 60, attached to the momentum object and the time step control; nullptr (the CPU step) if the
     //  case is not supported or the device is not available, with a message
     static bool wanted(lexer*);
     static nhflow_device_runner* create(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum*,nhflow_timestep*,ioflow*,regression_dump*,
-                                       nhflow_turbulence*);
+                                       nhflow_turbulence*,nhflow_amr *amr=nullptr);
 
     void step(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_func*,nhflow_stage_obj&) override;
     //  a turbulence model (A 560): the device takes its step at the start of step(); the check mode runs the device step
@@ -59,11 +61,14 @@ public:
 private:
     nhflow_device_runner() = default;
 
+    static nhflow_device_runner* create_mb(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_func*,nhflow_timestep*,ioflow*,
+                                          regression_dump*,nhflow_amr*);
     bool fields_due(lexer*) const;
     void check_step(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_func*,nhflow_stage_obj&);
     void summary(lexer*);
 
     nhflow_device *dev = nullptr;
+    nhflow_device_mb *mb = nullptr;   // the multi-block grid (G 50 1): the devices of all grids (dev: the native grid)
     nhflow_momentum_func *pmom = nullptr;
     regression_dump *preg = nullptr;
     int check = 0;

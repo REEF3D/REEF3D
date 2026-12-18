@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_si_mb_edges_a12",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_mb_edges_a12",
+ "same_as_rtol": 0.0002,
+ "description": "nhflow_3d_si_mb_edges_a12 on the reference device in single precision (N 60 2): a clamped discharge edge (B 525) and a clamped level edge with a time series on the faces of the blocks (B 522). The boundary values of the open faces of the blocks come from the host (ioflow_amr_block on the columns of the faces, nhflow_device_mb::host_bc), the rest of the step is on the device (nhflow_device_mb.cpp).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60) on the multi-block grid: the open faces of the blocks (G 54, B 522) from the host"
+ ],
+ "architect": "Hans Bihs"
+}

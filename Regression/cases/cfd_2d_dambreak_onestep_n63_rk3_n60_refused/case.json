@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_dambreak_onestep_n63_rk3",
+ "ctrl_add": [
+  "N 60 3",
+  "F 37 1"
+ ],
+ "same_as": "cfd_2d_dambreak_onestep_n63_rk3_f37",
+ "description": "`cfd_2d_dambreak_onestep_n63_rk3` with N 60 3 and F 37 1: the WENO-Z weights are not on the device, the level set convection stays on the CPU (a message at the start); `same_as` `cfd_2d_dambreak_onestep_n63_rk3_f37` bit for bit",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset",
+  "device"
+ ],
+ "covers": [
+  "weno_hj_df_device::use: N 60 refused with F 37 1"
+ ]
+}

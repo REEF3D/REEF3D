@@ -1,0 +1,31 @@
+{
+ "base": "sflow_2d_si11_flood_island_max_n60_3_ckpt",
+ "same_as": "sflow_2d_si11_flood_island_max_n60_3_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_si11_flood_island_max_n60_3_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_WSF",
+    "REEF3D_SFLOW_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "20"
+ },
+ "description": "the restart of sflow_2d_si11_flood_island_max_n60_3_ckpt from step 20 (I 45 20) on the device: the maxima of the checkpoint (written from the device) continue on the host; the points of P 115 at the end as in the uninterrupted run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "wetdry",
+  "maxima",
+  "device",
+  "checkpoint"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): the restart of the maxima of the run from a checkpoint written from the device"
+ ],
+ "architect": "Hans Bihs"
+}

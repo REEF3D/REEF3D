@@ -20,12 +20,12 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-//  SFLOW device for the Apple Silicon GPU (A 270 1), in plain C++.
+//  SFLOW device for the Apple Silicon GPU (N 60 1), in plain C++.
 //
 //  Compiled into every build; active on macOS (sflow_device.h:
 //  REEF3D_SFLOW_METAL, off with -DREEF3D_NO_METAL), elsewhere this file is
 //  empty.  The way of reefmg_device_metal.cpp: the Objective-C runtime and
-//  the Metal framework are opened with dlopen() when A 270 1 asks for the
+//  the Metal framework are opened with dlopen() when N 60 1 asks for the
 //  GPU, Metal is driven through objc_msgSend, and the kernels are the text
 //  of sflow_device_kernels.h plus the entry points below, compiled at run
 //  time - no build setting, no framework to link, no offline Metal compiler.
@@ -59,6 +59,7 @@ namespace
     //  the names sflow_device_kernels.h leaves to the MSL side
     const char *sfl_metal_prelude = R"MSL(
 #define SFL_INL inline
+#define SFL_BARRIER() threadgroup_barrier(mem_flags::mem_device)
 typedef float sfr;
 typedef uchar sfl_u8;
 inline float sfl_sqrt(float x){return sqrt(x);}
@@ -558,10 +559,10 @@ kernel void k_sil_sum2a(constant sfl_par &P [[buffer(0)]],
 
 kernel void k_sis_solid_ghost_p(constant sfl_par &P [[buffer(0)]],
                   const device float *gt [[buffer(1)]], device float *U [[buffer(2)]],
-                  device float *V [[buffer(3)]],
+                  device float *V [[buffer(3)]], const device float *gn [[buffer(4)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_solid_ghost_p(P,int(g.x),int(g.y),gt,U,V);
+    sis_solid_ghost_p(P,int(g.x),int(g.y),gt,U,V,gn);
 }
 
 kernel void k_nhs_rows_f(constant sfl_par &P [[buffer(0)]],
@@ -613,9 +614,10 @@ kernel void k_sfl_solid_ghost_e(constant sfl_par &P [[buffer(0)]],
                   device float *el [[buffer(3)]], device float *U [[buffer(4)]],
                   device float *V [[buffer(5)]], device float *UH [[buffer(6)]],
                   device float *VH [[buffer(7)]], const device float *dep [[buffer(8)]],
+                  const device float *gn [[buffer(9)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sfl_solid_ghost_e(P,int(g.x),int(g.y),gl,eta,el,U,V,UH,VH,dep);
+    sfl_solid_ghost_e(P,int(g.x),int(g.y),gl,eta,el,U,V,UH,VH,dep,gn);
 }
 
 kernel void k_sfl_solid_ghost_ep(constant sfl_par &P [[buffer(0)]],
@@ -623,9 +625,10 @@ kernel void k_sfl_solid_ghost_ep(constant sfl_par &P [[buffer(0)]],
                   device float *el [[buffer(3)]], device float *U [[buffer(4)]],
                   device float *V [[buffer(5)]], device float *UH [[buffer(6)]],
                   device float *VH [[buffer(7)]], const device float *dep [[buffer(8)]],
+                  const device float *gn [[buffer(9)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sfl_solid_ghost_ep(P,int(g.x),int(g.y),gx,eta,el,U,V,UH,VH,dep);
+    sfl_solid_ghost_ep(P,int(g.x),int(g.y),gx,eta,el,U,V,UH,VH,dep,gn);
 }
 
 kernel void k_sfl_outlevel(constant sfl_par &P [[buffer(0)]],
@@ -649,6 +652,66 @@ kernel void k_nhs_cvec(constant sfl_par &P [[buffer(0)]],
                   uint2 g [[thread_position_in_grid]])
 {
     nhs_cvec(P,int(g.x),int(g.y),eta,el,d,dep,wetn,hx,hy,edx,edy,fl,met,qxnh,qynh,dnx,dny);
+}
+
+kernel void k_sil_coarse(constant sfl_par &P [[buffer(0)]],
+                  device float *x0 [[buffer(1)]], device float *b0 [[buffer(2)]],
+                  const device float *ax0 [[buffer(3)]], const device float *ay0 [[buffer(4)]],
+                  const device float *dg0 [[buffer(5)]], device float *x1 [[buffer(6)]],
+                  device float *b1 [[buffer(7)]], const device float *ax1 [[buffer(8)]],
+                  const device float *ay1 [[buffer(9)]], const device float *dg1 [[buffer(10)]],
+                  device float *x2 [[buffer(11)]], device float *b2 [[buffer(12)]],
+                  const device float *ax2 [[buffer(13)]], const device float *ay2 [[buffer(14)]],
+                  const device float *dg2 [[buffer(15)]], device float *x3 [[buffer(16)]],
+                  device float *b3 [[buffer(17)]], const device float *ax3 [[buffer(18)]],
+                  const device float *ay3 [[buffer(19)]], const device float *dg3 [[buffer(20)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_coarse(P,int(g.x),int(g.y),x0,b0,ax0,ay0,dg0,x1,b1,ax1,ay1,dg1,x2,b2,ax2,ay2,dg2,x3,b3,ax3,ay3,dg3);
+}
+
+kernel void k_sil_sums(constant sfl_par &P [[buffer(0)]],
+                  const device float *part [[buffer(1)]], device float *row [[buffer(2)]],
+                  device float *sc [[buffer(3)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_sums(P,int(g.x),int(g.y),part,row,sc);
+}
+
+kernel void k_sil_mask(constant sfl_par &P [[buffer(0)]],
+                  device float *v [[buffer(1)]], const device uchar *m [[buffer(2)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_mask(P,int(g.x),int(g.y),v,m);
+}
+
+kernel void k_sil_pupdm(constant sfl_par &P [[buffer(0)]],
+                  const device float *sc [[buffer(1)]], const device float *z [[buffer(2)]],
+                  device float *p [[buffer(3)]], const device uchar *m [[buffer(4)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_pupdm(P,int(g.x),int(g.y),sc,z,p,m);
+}
+
+kernel void k_sis_wd_back(constant sfl_par &P [[buffer(0)]],
+                  device float *pw [[buffer(1)]], const device float *pw0 [[buffer(2)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_wd_back(P,int(g.x),int(g.y),pw,pw0);
+}
+
+kernel void k_nhs_coarse(constant sfl_par &P [[buffer(0)]],
+                  device float *x0 [[buffer(1)]], device float *b0 [[buffer(2)]],
+                  const device float *mp0 [[buffer(3)]], const device float *m0 [[buffer(4)]],
+                  device float *x1 [[buffer(5)]], device float *b1 [[buffer(6)]],
+                  const device float *mp1 [[buffer(7)]], const device float *m1 [[buffer(8)]],
+                  device float *x2 [[buffer(9)]], device float *b2 [[buffer(10)]],
+                  const device float *mp2 [[buffer(11)]], const device float *m2 [[buffer(12)]],
+                  device float *x3 [[buffer(13)]], device float *b3 [[buffer(14)]],
+                  const device float *mp3 [[buffer(15)]], const device float *m3 [[buffer(16)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    nhs_coarse(P,int(g.x),int(g.y),x0,b0,mp0,m0,x1,b1,mp1,m1,x2,b2,mp2,m2,x3,b3,mp3,m3);
 }
 
 kernel void k_sfl_outrestore(constant sfl_par &P [[buffer(0)]],
@@ -1460,10 +1523,10 @@ kernel void k_sis_cliff(constant sfl_par &P [[buffer(0)]],
 
 kernel void k_sis_solid_ghost(constant sfl_par &P [[buffer(0)]],
                   const device float *gl [[buffer(1)]], device float *U [[buffer(2)]],
-                  device float *V [[buffer(3)]],
+                  device float *V [[buffer(3)]], const device float *gn [[buffer(4)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_solid_ghost(P,int(g.x),int(g.y),gl,U,V);
+    sis_solid_ghost(P,int(g.x),int(g.y),gl,U,V,gn);
 }
 
 kernel void k_sis_relax(constant sfl_par &P [[buffer(0)]],
@@ -1767,6 +1830,20 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
                 gy=L.gy;
             }
             nsuint w=msg<nsuint>(ps[L.k],SFL_SEL("maxTotalThreadsPerThreadgroup"));
+
+            //  one group of work items (sfl_launch::one): as many as the kernel allows, up to gx; the kernel learns
+            //  their number from P.tg
+            if(L.one!=0)
+            {
+                nsuint t=(nsuint)gx<w ? (nsuint)gx : w;
+                if(t<1) t=1;
+                Q.tg=(int)t;
+                msg<void>(enc,SFL_SEL("setBytes:length:atIndex:"),(const void*)&Q,(nsuint)sizeof(Q),(nsuint)0);
+                const mtl_size grid={t,1,1}, group={t,1,1};
+                msg<void>(enc,SFL_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+                return;
+            }
+
             if(w>256) w=256;
             nsuint tx=(nsuint)(gx<64? gx : 64);
             nsuint ty=w/tx; if(ty<1) ty=1; if(ty>(nsuint)gy) ty=(nsuint)gy;

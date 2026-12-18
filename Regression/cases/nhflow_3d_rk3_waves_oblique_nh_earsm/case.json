@@ -7,7 +7,7 @@
   "A 567 3",
   "N 43 1.0e-12"
  ],
- "description": "nhflow_3d_rk3_waves_oblique_nh with URANS k-omega and the EARSM of Wallin & Johansson (A 560 22, A 559 1), the HLES split with the horizontal viscosity of the Smagorinsky part alone (A 561 2), the free-surface omega with y' = T 37 h (A 567 3); the systems to N 43 1e-12. The CPU run of the device cases `_a500_*`.",
+ "description": "nhflow_3d_rk3_waves_oblique_nh with URANS k-omega and the EARSM of Wallin & Johansson (A 560 22, A 559 1), the HLES split with the horizontal viscosity of the Smagorinsky part alone (A 561 2), the free-surface omega with y' = T 37 h (A 567 3); the systems to N 43 1e-12. The CPU run of the device cases `_n60_*`.",
  "tags": [
   "3d",
   "nhflow",

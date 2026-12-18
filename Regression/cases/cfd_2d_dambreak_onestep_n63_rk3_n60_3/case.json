@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_dambreak_onestep_n63_rk3",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_2d_dambreak_onestep_n63_rk3",
+ "description": "`cfd_2d_dambreak_onestep_n63_rk3` (N 63 3) with N 60 3: the level set convection of F 35 5 in the three SSP-RK3 stages as the kernel `cfk_lshj` on the reference device in double, next to the Godunov convection of the momentum; `same_as` the CPU run bit for bit",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset",
+  "device"
+ ],
+ "covers": [
+  "weno_hj_df_device: the loop of weno_hj_df_nug::aij (ipol 4) as a kernel, uniform grid"
+ ]
+}

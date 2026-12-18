@@ -481,7 +481,11 @@ void net_barDyn::cyl_ini(lexer *p, ghostcell *pgc)
             // Add sinker to bottom row
             if (i >= nK - nd)
             {
-                if (sinker_m < p->W1*PI/4.0*sinker_d*sinker_d*sinker_l) cout<<"Sinker is too light"<<endl;
+                // the sinkers float (their mass in air below the water they displace): the net rises; once per net
+                if (i == nK - nd && p->mpirank == 0 && sinker_m*nd < p->W1*PI/4.0*sinker_d*sinker_d*sinker_l*nd)
+                cout<<"dynamic net "<<nNet<<": X 323: the sinkers float, "<<sinker_m*nd<<" kg in air against "
+                    <<p->W1*PI/4.0*sinker_d*sinker_d*sinker_l*nd<<" kg of water displaced (diameter "<<sinker_d
+                    <<" m): the net will rise"<<endl;
                 
                 mass_knot(i) += sinker_m;
                 

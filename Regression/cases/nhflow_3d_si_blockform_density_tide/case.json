@@ -12,7 +12,7 @@
   "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
  },
  "steps": 100,
- "description": "nhflow_3d_si_blockform_curv_tide with salinity and temperature: the tide brings sea water (A 607 32 psu, 10 C; Thatcher-Harleman A 608 300 s) through the Riemann and Flather edges into water of 20 psu, 12 C, UNESCO 1981 (A 620 2), with Coriolis and friction: the CPU run of the device cases `_a500_*`.",
+ "description": "nhflow_3d_si_blockform_curv_tide with salinity and temperature: the tide brings sea water (A 607 32 psu, 10 C; Thatcher-Harleman A 608 300 s) through the Riemann and Flather edges into water of 20 psu, 12 C, UNESCO 1981 (A 620 2), with Coriolis and friction: the CPU run of the device cases `_n60_*`.",
  "tags": [
   "3d",
   "nhflow",

@@ -1,0 +1,285 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"fnpf_RK3.h"
+#include"fnpf_device.h"
+#include"lexer.h"
+#include"fdm_fnpf.h"
+#include"ghostcell.h"
+#include"ioflow.h"
+#include"fnpf_laplace_cds2.h"
+#include"fnpf_fsf.h"
+#include"fnpf_body.h"
+#include"fnpf_amr.h"
+#include<cstdlib>
+
+// FNPF on a device (A 300, fnpf_device.h): the time step of fnpf_RK3::start on the device. The CPU step is not
+// touched; without A 300 nothing of this exists.
+//
+// After a step the host takes the slices of the state (the wave gauges, the free-surface outputs, the time step); the
+// potential comes from the device when something asks for the 3D velocities (fdm_fnpf::vel3D_fill: a volume output,
+// the regression dump) and at the end of the run.
+//
+// A 300 3 (the reference device in double): the stages on the device, the Laplace equation of every stage solved on
+// the host by the CPU's own stage solve from the stage values of the device; the kernels of the Laplace equation
+// are compared with the CPU's (fnpf_device::check).
+
+// false: the CPU step takes this time step
+bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, ioflow *pflow)
+{
+    if(p->A300<=0 || dev_off)
+    return false;
+
+    if(pdev==nullptr)
+    {
+        std::string why = pamr!=nullptr ? std::string("mesh refinement (G 1)") : fnpf_device::unsupported(p,c);
+
+        if(!why.empty())
+        {
+        if(p->mpirank==0)
+        cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): not available with "<<why<<"; the CPU step !!!"<<endl;
+
+        dev_off = true;
+        return false;
+        }
+
+        std::string err;
+        pdev = new fnpf_device(p,c,pgc,pflow,err);
+
+        if(!pdev->ok())
+        {
+        cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): "<<err<<"; the CPU step !!!"<<endl;
+
+        delete pdev;
+        pdev = nullptr;
+        dev_off = true;
+        return false;
+        }
+
+        pdev->push(p,c);
+
+        cout<<"FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->memory_bytes())/1.0e6
+            <<" MB, "<<pdev->zone_columns()<<" zone columns; "<<pdev->solve_info()<<endl;
+
+        if(p->A430>0.0 && !pdev->host_solve())
+        cout<<"FNPF on a device: A 430 is not used, the solves stop at N 44"<<endl;
+
+        // the potential for whoever asks for the 3D velocities
+        const std::function<void(lexer*,ghostcell*)> fill = c->vel3D_fill;
+
+        c->vel3D_fill = [this,c,fill](lexer *pp, ghostcell *pg)
+        {
+            device_fields(pp,c,pg);
+
+            if(fill)
+            fill(pp,pg);
+        };
+
+        dev_t0 = pgc->timer();
+    }
+
+    const double t0 = pgc->timer();
+
+    // the relaxation zones of the step: the factors of the stage as stage_surface sets them, then the routines of
+    // the CPU on the probe slices
+    pflow->wavegen_stage_fnpf(p,c,pgc,p->simtime+p->dt,1.0);
+
+    if(!pdev->zones(p,pgc,pflow))
+    {
+    cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->failure()<<" (step "<<p->count<<"); the CPU step from here !!!"<<endl;
+
+    dev_fi = false;
+    device_fields(p,c,pgc);
+    dev_off = true;
+    return false;
+    }
+
+    // A 430: the tolerance of the stage solves, A 321: their start values (fnpf_RK3::start)
+    fnpf_laplace_cds2::stage_tol = true;
+    const bool sv = (p->A321>=1);
+    const bool kc = (p->A321>=2 && p->N10==1);
+
+    for(int s=0; s<3; ++s)
+    {
+        pdev->stage(p,s);
+
+        if(pdev->host_solve())
+        {
+            slice &e = s==0 ? static_cast<slice&>(erk1) : (s==1 ? static_cast<slice&>(erk2) : static_cast<slice&>(c->eta));
+            slice &f = s==0 ? static_cast<slice&>(frk1) : (s==1 ? static_cast<slice&>(frk2) : static_cast<slice&>(c->Fifsf));
+
+            pdev->sync();
+            pdev->pull_stage(p,c,s,e,f);
+
+            // as stage_surface after fsfdisc
+            pgc->gcsl_start4(p,c->WL,50);
+            pgc->gcsl_start4(p,c->Ex,1);
+            pgc->gcsl_start4(p,c->Ey,1);
+            sigma_update(p,c,pgc,pf,e);
+            fsfbc_sig(p,c,pgc,f,c->Fi);
+            bedbc_sig(p,c,pgc,c->Fi,pf);
+            pdev->check_bed(p,c);
+
+            // every row stored (N 27 0), for the comparison
+            const int n27 = p->N27;
+            p->N27 = 0;
+            stage_solve(p,c,pgc,psolv,e,f,sv ? (s==0 ? 1 : (s==1 ? 3 : 2)) : 0,s==0 ? 1.0 : 0.0,kc && s>0);
+            p->N27 = n27;
+
+            pdev->check(p,c);
+            pdev->push_fi(p,c);
+            pdev->fz(s);
+            pdev->sync();
+            pdev->check_fz(p,c);
+        }
+
+        else
+        {
+            if(!pdev->solve(p,s))
+            {
+            cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->failure()<<" (step "<<p->count<<") !!!"<<endl;
+            pgc->final(true);
+            exit(1);
+            }
+
+            pdev->fz(s);
+        }
+    }
+
+    fnpf_laplace_cds2::stage_tol = false;
+
+    pdev->velocities(p);
+
+    if(!pdev->sync())
+    {
+    cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->failure()<<" (step "<<p->count<<") !!!"<<endl;
+    pgc->final(true);
+    exit(1);
+    }
+
+    const double t1 = pgc->timer();
+
+    // the slices of the state; the potential when it is asked for (device_fields), with the regression dump and at
+    // the end of the run now
+    pdev->pull(p,c,false);
+    dev_fi = false;
+
+    {
+    // sigz (and ZSN, ZSP while allocated) of the state, the ghost cells of WL
+    pgc->gcsl_start4(p,c->WL,50);
+    sigma_update(p,c,pgc,pf,c->eta);
+
+    // the ghost cells of Us, Vs, Ws and eta_n as velcalc_sig sets them
+    slice *const vs[3] = {&c->Us,&c->Vs,&c->Ws};
+
+    for(slice *v : vs)
+    {
+        k=p->knoz;
+        ILOOP
+        JLOOP
+        if(p->flag7[FIJK]>0)
+        {
+            slice &g = *v;
+
+            if(p->flag7[FIm1JK]<0)
+            g(i-1,j) = g(i-2,j) = g(i-3,j) = g(i,j);
+
+            if(p->flag7[FIp1JK]<0)
+            g(i+1,j) = g(i+2,j) = g(i+3,j) = g(i,j);
+
+            if(p->flag7[FIJm1K]<0)
+            g(i,j-1) = g(i,j-2) = g(i,j-3) = g(i,j);
+
+            if(p->flag7[FIJp1K]<0)
+            g(i,j+1) = g(i,j+2) = g(i,j+3) = g(i,j);
+        }
+    }
+
+    SLICELOOP4
+    c->eta_n(i,j) = c->eta(i,j);
+
+    pgc->gcsl_start4(p,c->eta_n,1);
+
+    c->vel_state = 2;
+    }
+
+    const bool last = (p->count>=p->N45 || p->simtime+p->dt>=p->N41);
+
+    if(getenv("REEF3D_REGRESSION_DIR")!=nullptr || last)
+    device_fields(p,c,pgc);
+
+    dev_tstep += t1-t0;
+    dev_tpull += pgc->timer()-t1;
+    ++dev_steps;
+
+    if(last)
+    device_summary(p);
+
+    return true;
+}
+
+// the fields the slices of a step do not hold: the gradients of fsfdisc and the potential with its ghost nodes, as
+// the CPU step leaves them
+void fnpf_RK3::device_fields(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    if(pdev==nullptr || dev_fi)
+    return;
+
+    const double t0 = pgc->timer();
+
+    pdev->pull(p,c,true);
+
+    pgc->gcsl_start4(p,c->Ex,1);
+    pgc->gcsl_start4(p,c->Ey,1);
+
+    fsfbc_sig(p,c,pgc,c->Fifsf,c->Fi);
+    pgc->start7V(p,c->Fi,c->bc,gcval);
+    bedbc_sig(p,c,pgc,c->Fi,pf);
+
+    dev_fi = true;
+    ++dev_fulls;
+    dev_tpull += pgc->timer()-t0;
+}
+
+void fnpf_RK3::device_summary(lexer *p)
+{
+    if(dev_done || pdev==nullptr || p->mpirank!=0)
+    return;
+
+    dev_done = true;
+
+    const double n = double(MAX(dev_steps,1L));
+
+    cout<<"FNPF device: "<<dev_steps<<" steps on "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->launches())/n<<" launches and "
+        <<double(pdev->syncs())/n<<" waits per step, "<<1000.0*dev_tstep/n<<" ms per step ("<<1000.0*pdev->wait_time()/n
+        <<" ms waiting for the device), "<<1000.0*dev_tpull/n<<" ms for the fields ("<<dev_fulls<<" times the potential), device busy "
+        <<pdev->busy_time()<<" s"<<endl;
+
+    cout<<"FNPF device: "<<pdev->solve_info()<<endl;
+
+    for(const fnpf_device::diff &d : pdev->differences())
+    cout<<"FNPF device check: "<<d.name<<": largest difference from the CPU "<<setprecision(3)<<d.d<<" (largest value "<<d.v<<")"<<endl;
+
+    const std::string prof = pdev->profile_report(n);
+    if(!prof.empty())
+    cout<<"FNPF device: the GPU time per kernel (REEF3D_FNPF_DEVICE_PROFILE)"<<endl<<prof;
+}

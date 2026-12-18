@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_mb_edges",
+ "steps": 100,
+ "ctrl_set": {
+  "N 48": "1",
+  "N 49": null,
+  "A 228": "0.2",
+  "N 44": "1e-14"
+ },
+ "description": "sflow_2d_si_mb_edges with the time step of the semi-implicit step (N 48 1, capped at 0.2 s by A 228; N 44 1e-14), 20 s: the Riemann edge with the 5 mm tide on block 1 and the Flather edge on block 2 (B 522); the CPU run of the device cases below (the device has no fixed time step N 48 0).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "tide"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_method / bc_setup on the blocks 1.. (B 522)"
+ ],
+ "architect": "Hans Bihs"
+}

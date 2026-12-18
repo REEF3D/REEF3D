@@ -14,7 +14,7 @@
   "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
  },
  "steps": 120,
- "description": "nhflow_3d_wetdry_island with the hydrostatic semi-implicit step in the form of the blocks on one grid (REEF3D_NHFLOW_SI_BLOCKFORM=1: tp2, the estimate pass with the time levels of the step before, as the multi-block grids run it), A 510 12, theta 0.55, the wetting and drying iteration A 537 1, the algebraic eddy viscosity A 547 and the log-law bed friction A 519 1: the CPU run of the device cases `_a500_*`.",
+ "description": "nhflow_3d_wetdry_island with the hydrostatic semi-implicit step in the form of the blocks on one grid (REEF3D_NHFLOW_SI_BLOCKFORM=1: tp2, the estimate pass with the time levels of the step before, as the multi-block grids run it), A 510 12, theta 0.55, the wetting and drying iteration A 537 1, the algebraic eddy viscosity A 547 and the log-law bed friction A 519 1: the CPU run of the device cases `_n60_*`.",
  "tags": [
   "3d",
   "nhflow",

@@ -184,6 +184,14 @@ void driver::logic_nhflow()
         exit(1);
     }
 
+    // the regions of the non-hydrostatic pressure (A 630): the semi-implicit path only
+    if(p->A630>0 && p->A534!=1)
+    {
+        if(p->mpirank==0)
+        cout<<"!!! NHFLOW A 630 (the regions of the non-hydrostatic pressure) needs the semi-implicit free surface (A 510 11/12/13) !!!"<<endl;
+        exit(1);
+    }
+
     // tracers (A 600): the semi-implicit path only
     if(p->A600>0 && p->A534!=1)
     {

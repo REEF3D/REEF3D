@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_si_mb_basin_tiles_density_a12",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_mb_basin_tiles_density_a12",
+ "same_as_rtol": 0.0002,
+ "description": "nhflow_3d_si_mb_basin_tiles_density_a12 on the reference device in single precision (N 60 2): salinity, temperature and the density (A 620 2) in the basin cut into 12 tiles and the native grid (13 grids, corners of four pieces). Every grid has its device in one memory; the tracers of all grids step in lockstep as nhflow_amr::si_tracer (the substeps of the largest ratio, the cells around the blocks and the ring filled before the flushed layers, before the update and at the end, the fluid mask filled around the blocks), the log over the own cells of all grids (nhflow_device_mb.cpp, patch 0028).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "tracers",
+  "device",
+  "density"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60) on the multi-block grid: the tracers and the density of all grids (nhflow_device_mb::tr_run)"
+ ],
+ "architect": "Hans Bihs"
+}

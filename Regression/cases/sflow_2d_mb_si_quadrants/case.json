@@ -6,7 +6,7 @@
   "A 228": "0.2",
   "N 44": "1e-14"
  },
- "description": "sflow_2d_mb_quadrants with the semi-implicit step, hydrostatic, SSP-RK3 predictor (A 210 13) (A 227 0.55, A 228 0.2, N 44 1e-14): the four turned curvilinear blocks around a vertex of sflow_2d_mb_quadrants, dam break over the vertex; the CPU reference of the device cases sflow_2d_mb_si_quadrants_a270_3/_a270_2.",
+ "description": "sflow_2d_mb_quadrants with the semi-implicit step, hydrostatic, SSP-RK3 predictor (A 210 13) (A 227 0.55, A 228 0.2, N 44 1e-14): the four turned curvilinear blocks around a vertex of sflow_2d_mb_quadrants, dam break over the vertex; the CPU reference of the device cases sflow_2d_mb_si_quadrants_n60_3/_n60_2.",
  "tags": [
   "2d",
   "sflow",

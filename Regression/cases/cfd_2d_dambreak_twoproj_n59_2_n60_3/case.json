@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_dambreak_twoproj_n59_2",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_2d_dambreak_twoproj_n59_2",
+ "description": "cfd_2d_dambreak_twoproj_n59_2 (N 40 6 with N 59 2) with the Godunov convection on the reference device in double (N 60 3): the half step over dt/2 and the full step from the density of phi(n) through convection::consistent_set; `same_as` the CPU run bit for bit",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "closed",
+  "device"
+ ],
+ "covers": [
+  "godunov_device with N 40 6: the time of the update (cdt) and the level set of the density from momentum_rk"
+ ]
+}

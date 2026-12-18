@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_met_explicit",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_met_explicit",
+ "same_as_rtol": 1e-10,
+ "description": "sflow_2d_met_explicit on the reference device in double (N 60 3): the wind stress and the air pressure gradient in the explicit step on the device (sfl_mom: with the depth of the stage state), within 1e-10 of the CPU run (needs patch Metal GPU/SFLOW/0057).",
+ "tags": [
+  "2d",
+  "sflow",
+  "met",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60), explicit step: W 200"
+ ],
+ "architect": "Hans Bihs"
+}

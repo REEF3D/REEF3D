@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_3d_basin_break",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_basin_break",
+ "same_as_rtol": 1e-08,
+ "description": "fnpf_3d_basin_break on the reference device in double (N 60 3): the breaking of A 350 1 on the device - the criteria from eta of the stage, eta of the time level and WL, Ex, Ey of the last fsfdisc, the flags with their neighbours, the breaking and zone viscosity - and the implicit damping of eta and Fifsf as Jacobi sweeps on the device (their number from the largest viscosity, read after the solve of the stage before). same_as the CPU run within 1e-8.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "device",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF device path (N 60): breaking A 350 1 and the damping in double against the CPU step"
+ ],
+ "architect": "Hans Bihs"
+}

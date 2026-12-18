@@ -1,0 +1,9 @@
+{
+ "base": "nhflow_3d_si_mb_nh_split4_mpi2",
+ "description": "nhflow_3d_si_mb_nh_split4_mpi2 (four blocks on two ranks) with the non-hydrostatic pressure for x < 4 m only (A 630, ramp 1 m): the two blocks beyond have eta alone in the coupled solve (nh_mb_assemble_h), with phi of the non-hydrostatic columns across the interface from the filled cells; the same solution as nhflow_3d_si_mb_nh_region (two blocks, one rank) to the tolerance of the solve.",
+ "ctrl_add": ["A 630 -10.0 4.0 -10.0 10.0 1.0"],
+ "tags": ["3d", "nhflow", "semi_implicit", "nonhydrostatic", "curvilinear", "multiblock"],
+ "same_as": "nhflow_3d_si_mb_nh_region",
+ "same_as_rtol": 1e-06,
+ "covers": ["nhflow_amr::si_nh_solve: grids with eta alone (Bg 1) next to grids with eta and phi, over two ranks", "nhflow_momentum_SI::nh_mb_assemble_h, nh_mb_matvec_h"]
+}

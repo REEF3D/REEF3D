@@ -93,7 +93,7 @@ private:
     reefrun_ckpt& ckpt(lexer*, fdm2D*, ghostcell*);
     reefrun_ckpt *rck = nullptr;
 
-    // SFLOW on a device (A 270, sflow_device.h): set-up, the time step of the main loop, the fields of fdm2D
+    // SFLOW on a device (N 60, sflow_device.h): set-up, the time step of the main loop, the fields of fdm2D
     // from the device when the host reads them (sflow_f_device.cpp)
     void device_ini(lexer*, fdm2D*, ghostcell*);
     void device_step(lexer*, fdm2D*, ghostcell*, regression_dump&);
@@ -105,6 +105,19 @@ private:
     bool device_probes_local(lexer*);                   // the depth-averaged probes (P 63) away from the edges of the grid
     void device_probes(lexer*, fdm2D*, ghostcell*);     // ... their cells and staggered diagnostics in a step without device_pull
     void device_end(lexer*);
+    // ... on a multi-block grid (G 50 1, sflow_f_device_mb.cpp): the blocks 1.. on devices of their own
+    struct device_mb;
+    device_mb *pdmb = nullptr;
+    void device_mb_ini(lexer*, fdm2D*, ghostcell*);
+    bool device_mb_fill(bool last=false);
+    void device_mb_step(lexer*);
+    bool device_mb_timestep(lexer*, ghostcell*);
+    void device_mb_pull(lexer*, fdm2D*, ghostcell*);
+    void device_mb_end(lexer*);
+    bool device_mb_fill_arrays(const std::vector<int>&, const std::vector<int>&);
+    void device_mb_si_step(lexer*, ghostcell*);
+    void device_mb_si_solve();
+    bool device_mb_si_timestep(lexer*, ghostcell*);
     sflow_device *pdev = nullptr;
     int device_pulled = -1;     // the step the fields of fdm2D are from
     std::vector<double> device_ckpt;   // the state of the device from the checkpoint of a restart (I 45), for device_ini

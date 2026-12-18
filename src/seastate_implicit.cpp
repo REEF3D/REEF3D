@@ -355,7 +355,7 @@ void seastate_implicit::sweep(lexer *p, fdm_seastate *e, int q, const seastate_s
     scache_alloc(p,e);
     if(q==scache->qfill)
     ++sgen;
-    // A 759: the source terms of all cells for this iteration, the DIA from the device
+    // N 60: the source terms of all cells for this iteration, the DIA from the device
     if(q==scache->qfill && device_on())
     device_fill(p,e,N0,rdt);
     }
@@ -973,7 +973,7 @@ void seastate_implicit::copy_config(const seastate_implicit &o)
     sdev = o.sdev;
 }
 
-// A 759: the device takes the DIA of the sweeps that keep the source terms of an iteration (A 767 1) on the whole
+// N 60: the device takes the DIA of the sweeps that keep the source terms of an iteration (A 767 1) on the whole
 // uniform grid of one rank: not a patch of the mesh refinement or its composite sweep, not with the spectral sparsity
 // (the windows of a cell evaluate its terms again) or source iterations, not pipelined across ranks
 bool seastate_implicit::device_on() const
@@ -982,7 +982,7 @@ bool seastate_implicit::device_on() const
            && nsrcit==1 && !pipelined_sweep();
 }
 
-// A 759: the source terms of all cells for the iteration that starts with this sweep (of qfill). What the sweep of
+// N 60: the source terms of all cells for the iteration that starts with this sweep (of qfill). What the sweep of
 // qfill does cell by cell with A 767 1 (cell, sfill) is done here for all cells before it, which is the same: the
 // terms of a cell are evaluated from its own spectrum, and that is not changed before the cell is solved.
 //   1. the cells to evaluate (not dry, not settled, A 782): their spectra, wave numbers and depths into the arrays
@@ -1013,7 +1013,7 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
 
     auto stop = [&](const std::string &what)
     {
-    cout<<endl<<"SEASTATE device (A 759): "<<what<<endl<<endl;
+    cout<<endl<<"SEASTATE device (N 60): "<<what<<endl<<endl;
     MPI_Abort(reef3d_comm(),1);
     };
 
@@ -1141,7 +1141,7 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
     dvs.wall += std::chrono::duration<double>(kclk::now()-t0).count();
 }
 
-// A 759: the source terms of one cell for the iteration, as the sweep of qfill evaluates them (cell, sfill), with the
+// N 60: the source terms of one cell for the iteration, as the sweep of qfill evaluates them (cell, sfill), with the
 // DIA of the device (its cell dcell), kept for all quadrants
 void seastate_implicit::device_cell(lexer *p, fdm_seastate *e, int cslot, int dcell, const float *N0c, double rdt)
 {
@@ -1234,7 +1234,7 @@ void seastate_implicit::device_cell(lexer *p, fdm_seastate *e, int cslot, int dc
     c.gen[cslot] = sgen;
 }
 
-// A 759, A 769 2: the gains of the second pass and the loss rates of the device into the kept terms of a cell
+// N 60, A 769 2: the gains of the second pass and the loss rates of the device into the kept terms of a cell
 void seastate_implicit::device_add(fdm_seastate *e, int cslot, int dcell)
 {
     source_cache &c = *scache;
@@ -2162,7 +2162,7 @@ void seastate_implicit::cell(lexer *p, fdm_seastate *e, int q, int ci, int cj, c
         {
         sfill = (q==scache->qfill);
         skept = !sfill && scache->gen[cslot]==sgen;
-        // A 759: the terms of this quadrant were kept as well, by the device fill of this iteration
+        // N 60: the terms of this quadrant were kept as well, by the device fill of this iteration
         if(sfill && scache->all && scache->dev[cslot]!=0 && scache->gen[cslot]==sgen)
         skept = true;
         }

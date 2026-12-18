@@ -434,6 +434,9 @@
             <File Name="hcds6.h"/>
             <File Name="fou.h"/>
             <File Name="godunov.h"/>
+            <File Name="godunov_device.h"/>
+            <File Name="cfd_device.h"/>
+            <File Name="cfd_device_kernels.h"/>
             <File Name="convection_void.h"/>
             <File Name="convection.h"/>
             <File Name="cds4.h"/>
@@ -702,6 +705,10 @@
             <File Name="nhflow_device_kernels.h"/>
             <File Name="nhflow_device_kernels_turb.h"/>
             <File Name="nhflow_device_kernels_edge.h"/>
+            <File Name="nhflow_device_kernels_si.h"/>
+            <File Name="nhflow_device_kernels_tr.h"/>
+            <File Name="nhflow_device_kernels_mb.h"/>
+            <File Name="nhflow_device_mb.h"/>
             <File Name="nhflow_device_runner.h"/>
             <File Name="nhflow_device_waves.h"/>
           </VirtualDirectory>
@@ -833,6 +840,8 @@
         <VirtualDirectory Name="FNPF">
           <File Name="fnpf_theta.h"/>
           <File Name="fnpf_RK3.h"/>
+          <File Name="fnpf_device.h"/>
+          <File Name="fnpf_device_kernels.h"/>
           <File Name="fnpf_rk.h"/>
           <File Name="fnpf_RK4.h"/>
           <File Name="fnpf.h"/>
@@ -1273,6 +1282,7 @@
         <File Name="6DOF_obj_fnpf.h"/>
         <File Name="6DOF_nhflow.h"/>
         <File Name="6DOF_cfd.h"/>
+        <File Name="6DOF_prof.h"/>
         <File Name="6DOF_sflow.h"/>
         <VirtualDirectory Name="Mooring">
           <File Name="mooring_dynamic.h"/>
@@ -1630,6 +1640,7 @@
         <File Name="cfd_amr_geom.cpp"/>
         <File Name="cfd_amr_force.cpp"/>
         <File Name="cfd_amr_zone.cpp"/>
+        <File Name="cfd_amr_lvc.cpp"/>
       </VirtualDirectory>
       <File Name="reefamr.cpp"/>
       <File Name="reefamr_regrid.cpp"/>
@@ -1953,6 +1964,8 @@
             <File Name="hcds6.cpp"/>
             <File Name="fou.cpp"/>
             <File Name="godunov.cpp"/>
+            <File Name="godunov_device.cpp"/>
+            <File Name="cfd_device.cpp"/>
             <File Name="discrete_void.cpp"/>
             <File Name="cds4.cpp"/>
             <File Name="cds2.cpp"/>
@@ -2129,6 +2142,7 @@
         <File Name="river_ini.cpp"/>
         <File Name="sflow_f.cpp"/>
         <File Name="sflow_f_device.cpp"/>
+        <File Name="sflow_f_device_mb.cpp"/>
         <File Name="sflow_device.cpp"/>
         <File Name="sflow_device_si.cpp"/>
         <File Name="sflow_device_ex.cpp"/>
@@ -2434,6 +2448,9 @@
           <VirtualDirectory Name="Device">
             <File Name="nhflow_device.cpp"/>
             <File Name="nhflow_device_runner.cpp"/>
+            <File Name="nhflow_device_si.cpp"/>
+            <File Name="nhflow_device_tr.cpp"/>
+            <File Name="nhflow_device_mb.cpp"/>
             <File Name="nhflow_device_metal.cpp"/>
           </VirtualDirectory>
           <File Name="fdm_nhf.cpp"/>
@@ -2620,6 +2637,9 @@
           <File Name="fnpf_theta.cpp"/>
           <File Name="fnpf_RK4.cpp"/>
           <File Name="fnpf_RK3.cpp"/>
+          <File Name="fnpf_RK3_device.cpp"/>
+          <File Name="fnpf_device.cpp"/>
+          <File Name="fnpf_device_metal.cpp"/>
           <File Name="fnpf_rk.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="FDM">
@@ -3213,6 +3233,7 @@
           <File Name="6DOF_cfd_initialize.cpp"/>
           <File Name="6DOF_cfd_velsource.cpp"/>
           <File Name="6DOF_cfd.cpp"/>
+          <File Name="6DOF_prof.cpp"/>
           <File Name="6DOF_cfd_external.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Interface Void">

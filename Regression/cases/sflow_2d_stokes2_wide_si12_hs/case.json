@@ -3,7 +3,7 @@
  "ctrl_set": {
   "A 210": "12"
  },
- "description": "sflow_2d_stokes2_wide_hs with the semi-implicit step A 210 12, hydrostatic: the relaxation wave generation (B 98 2) and the beach (B 99 1); the CPU run of the device cases sflow_2d_stokes2_wide_si12_hs_a270_*",
+ "description": "sflow_2d_stokes2_wide_hs with the semi-implicit step A 210 12, hydrostatic: the relaxation wave generation (B 98 2) and the beach (B 99 1); the CPU run of the device cases sflow_2d_stokes2_wide_si12_hs_n60_*",
  "tags": [
   "quick",
   "2d",
