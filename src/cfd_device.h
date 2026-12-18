@@ -35,10 +35,10 @@ struct cfd_host_par;
 //            for testing the device path on any machine
 //    N 60 3  reference in double - the numbers of the CPU code; tells a
 //            difference of the scheme from one of the precision
-//    N 60 1  Metal, the GPU of an Apple Silicon Mac: not built yet.  It comes
-//            with the step that stays on the device; a kernel launched from
-//            the CPU step with its fields converted in and out would cost
-//            more than it saves.
+//    N 60 1  Metal, the GPU of an Apple Silicon Mac (cfd_device_metal.cpp): the
+//            kernels in single precision on the GPU.  Only the two transport
+//            parts of the step are on the device; the fields of the rest of
+//            the step still cross once per step (convection::hold, ls_stages).
 //
 //  One device per rank, with the layout of the fields of the rank.  The
 //  arrays are one block of numbers (single or double precision) and one block
@@ -49,7 +49,7 @@ class cfd_device
 public:
     virtual ~cfd_device(){}
 
-    //  N 60 2 and 3; nullptr with a message for a kind that is not available
+    //  N 60 1, 2 and 3; nullptr with a message for a kind that is not available
     static cfd_device* create(int kind,std::string &err);
 
     //  "reference (CPU, single precision)"
@@ -66,6 +66,13 @@ public:
     virtual void get(long off,double *dst,long n)=0;
 
     //  the block of bytes, host-visible
+    //  the cells of a list only (a shell of ghost cells, the cells next to it): base[idx[m]] <-> number off + idx[m]
+    virtual void put_list(long off,const int *idx,long n,const double *base)=0;
+    virtual void get_list(long off,const int *idx,long n,double *base)=0;
+
+    //  the sum of n numbers from off, in double
+    virtual double sum(long off,long n)=0;
+
     virtual unsigned char* bytes()=0;
 
     //  a kernel of cfk_kernel on all its work items
@@ -73,6 +80,53 @@ public:
 
     //  wait for everything launched; false with a message if the device failed
     virtual bool sync(std::string &err)=0;
+
+    //  the seconds the GPU worked since the device was made (0 on the reference devices)
+    virtual double gpu_time() const {return 0.0;}
 };
+
+//  The cells that go back and forth while a field stays on the device and the host sets its ghost
+//  cells (boundary conditions, the exchange between the ranks, periodic copies): in is 1 for the
+//  cells of the loop of the field. pull: those with a cell that is none within rin cells, push: the
+//  cells that are none with one of the loop within rout. nx, ny, nz the size of the arrays of the
+//  rank, j0 >= 0: 2D, the plane j0 only.
+#include<vector>
+void cfd_shell_lists(const std::vector<unsigned char> &in,long nx,long ny,long nz,long j0,int rin,int rout,
+                     std::vector<int> &pull,std::vector<int> &push);
+
+//  REEF3D_CFD_DEVICE_TIME=1: the time of a scheme on a device, on rank 0 at the steps the log is
+//  written (P 12): per step the seconds of sending the fields, of the kernels (with the wait for
+//  them), of reading the result back, and of the ghost cells set on the host in between; the GPU
+//  seconds of the kernels on Metal
+class lexer;
+
+struct cfd_device_clock
+{
+    double put=0.0, run=0.0, get=0.0, gc=0.0, gpu0=0.0;
+    long n=0;
+
+    static bool on();
+    static double now();
+
+    //  one more step done; prints and starts again at the steps of P 12
+    void step(lexer *p,const char *what,const cfd_device *dev);
+};
+
+//  REEF3D_CFD_DEVICE_TIME=1: where the time of a step of REEF3D::CFD goes, on rank 0 at the steps of
+//  P 12 (driver_loop_cfd.cpp, momentum_rk::step_ssp with the one-step scheme)
+struct cfd_step_clock
+{
+    enum {WAVEGEN, LSSOLVER, TURB, TRANSPORT, RELAX, FLUID, PARTICLES, BEGIN, MOMENTUM, PROJECTION, LSTRANSPORT, LSFINISH,
+          STAGEEND, MOMOTHER, SAVE, TIMESTEP, OUTPUT, REINI, N};
+
+    static void start();
+    static void lap(int k);
+    static void step(lexer *p);
+};
+
+#if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
+//  cfd_device_metal.cpp
+cfd_device* cfd_device_metal_create(std::string &err);
+#endif
 
 #endif

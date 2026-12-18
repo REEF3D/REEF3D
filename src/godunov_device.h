@@ -26,6 +26,7 @@ Architect: Hans Bihs
 
 #include"increment.h"
 #include"convection.h"
+#include"cfd_device.h"
 #include<vector>
 #include<string>
 
@@ -46,15 +47,15 @@ using namespace std;
 // does. The operations and their order are those of godunov::start: in double the result is the
 // one of godunov.
 //
-// This is the harness that checks the kernels against the CPU code, not the fast path: the fields
-// are converted in and out at every call. The time is won when the step stays on the device.
+// The velocities and the level sets go to the device once for the three components of a step
+// (hold), the result comes back per component; the rest of the step is on the CPU.
 //
 // N 59 1, 2 (the momentum carried with the mass flux): the density of the control volumes
 // (cfk_grho), its slopes (cfk_grslope) and the update with the mass flux (cfk_gtermc); N 59 2 with
 // the density of the level set at the half step of its transport on the faces, as godunov.
 //
 // Not on the device (use() says no, with the reason; godunov is taken): N 59 3, N 65 (the
-// semi-Lagrangian air), the mesh refinement (G 1), N 60 1 (Metal).
+// semi-Lagrangian air), the mesh refinement (G 1).
 class godunov_device final : public convection, public increment
 {
 public:
@@ -67,8 +68,12 @@ public:
     static bool use(lexer*);
 
     // N 59: as godunov
-    void consistent_set(field *phi, double dtu) override {cphi=phi; cdt=dtu;}
+    // kept here for the kernels and handed on to the CPU scheme, which takes over if the device fails
+    void consistent_set(field *phi, double dtu) override;
     bool consistent() const override {return true;}
+
+    // the fields of the calls in between are sent once
+    void hold(bool on) override;
 
 private:
     void build(lexer*);
@@ -83,6 +88,11 @@ private:
     long oF=0, oU=0, oV=0, oW=0, oPHI=0, oS=0, oOUT=0, oCPH=0, oR=0;
     long oD[3][2]={}, oWd[3][2]={};
     long oN[3]={}, oP[3]={};        // the cell sizes DXN and the sums DXP(i) + DXP(i-1) of interface_width.h
+
+    cfd_device_clock clock;
+    lexer *plex = nullptr;
+    bool holding = false, held = false;
+    const double *hU = nullptr, *hV = nullptr, *hW = nullptr;
 
     field *cphi = nullptr;          // N 59: consistent_set
     double cdt = 0.0;
