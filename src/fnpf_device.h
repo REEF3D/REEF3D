@@ -111,6 +111,7 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_XD,                          // ... the potential of the dry columns (double-float; A 343 2: room for
                                                 // every column that may be dry)
                 FA_WCN,                         // ... A 343 2: per row the cells whose flag can change in the step
+                FA_PA,                          // A 350 5: the coefficient of the absorbing pressure (absorb)
                 FA_N};
 
 //  arrays of bytes
@@ -339,6 +340,15 @@ private:
     //  dynamic wetting and drying (A 343 2): the flag update of the first stage of a step on the host by the CPU's
     //  own routine (fnpf_fsf::wd_flags) from the stage values of the device, the cells it changed back to the device;
     //  after a change of the flags the masks of the device again (wd_mask). cap: the room of the dry list
+    //  breaking A 350 4, 5 (crest tracking): the CPU's breaking on the host every stage, from the stage values of the
+    //  device, the viscosity, the flags, the filtered stage values (and the pressure of A 350 5) back (breaking_host);
+    //  the filters A 352 1 to 3 of A 350 1 on the host (filter_host: the few breaking cells, in the order of the CPU)
+    bool hbrk=false;
+    slice *hbe=nullptr, *hbf=nullptr, *hbn=nullptr;
+    void breaking_host(lexer*,int s,int Eo);
+    void filter_host(lexer*,int Eo);
+    void filter_cell(lexer*,int f,int i,int j);
+
     bool dyn=false;
     long cap=0, actb=-1, nchg=0, nflag=0, nquiet=0;
     double twd=0.0;                 // the time of wd_update

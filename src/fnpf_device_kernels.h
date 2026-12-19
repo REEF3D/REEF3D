@@ -502,6 +502,10 @@ FNK_INL void fnk_tend(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     F[P.a[6]+q] = 0.0f;
     F[P.a[7]+q] = 0.0f;
     }
+
+    //  A 350 5 (a[8] the coefficients): the absorbing surface pressure, Fi_t -= pa eta_t (fnpf_breaking::absorb)
+    if(P.a[8]>=0)
+    F[P.a[7]+q] -= F[P.a[8]+q]*F[P.a[6]+q];
 }
 
 //  a: [0] eta of the time level, [1] of the stage input, [2] of the output, [3] K; [4] .. [7] the same of Fifsf

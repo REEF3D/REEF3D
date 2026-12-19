@@ -149,8 +149,7 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->A343==1 && p->A326>0.0,"the coastline relaxation towards the running mean (A 326)");
     no(p->A343>=1 && p->A318!=0,"WENO-Z weights with the coastline (A 318 1, A 343 1, 2)");
     no(p->A343>=1 && p->wetfix!=nullptr,"wet flags fixed from outside (mesh refinement)");
-    no(p->A350>1,"the breaking models A 350 2 to 5 (the device has A 350 1)");
-    no(p->A350==1 && p->A352>=1 && p->A352<=3,"the breaking filter A 352 1 to 3 (the device has A 352 0 and 5)");
+    no(p->A350==2 || p->A350==3,"the breaking models A 350 2 and 3 (the device has A 350 1, 4 and 5)");
     no(p->A370>0,"wind (A 370)");
     no(p->A380>0 || c->ice!=nullptr,"ice (A 380)");
     no(p->B95!=0.0,"relaxation targets at the stage times (B 95)");
@@ -470,6 +469,12 @@ bool fnpf_device::zones(lexer *p, ghostcell *pgc, ioflow *pflow)
 // largest viscosity and the breaking cells for the host
 void fnpf_device::breaking(lexer *p, int s, int Eo)
 {
+    if(hbrk)
+    {
+    breaking_host(p,s,Eo);
+    return;
+    }
+
     fnk_host_par H = *H0;
     columns(H);
     int *a = H.a;
@@ -519,6 +524,200 @@ void fnpf_device::breaking(lexer *p, int s, int Eo)
 
     H.n = H.knox;
     a[0] = int(offF[FA_BRK]); a[1] = int(offF[FA_VB]); a[2] = int(offF[FA_RM]);
+    run(FNK_brow,H);
+
+    // A 352 1 to 3: the filter of eta and Fifsf in the breaking cells, then their ghost cells (fnpf_rk::stage_surface)
+    if(p->A352>=1 && p->A352<=3)
+    {
+    filter_host(p,Eo);
+    ghost(Eo,FI_GE);
+    ghost(Eo+(FA_F0-FA_E0),FI_GF);
+    }
+}
+
+// A 350 1, A 352 1 to 3 (fnfp_breaking_baquet_wd): fnpf_breaking::filter of eta and Fifsf in the breaking cells (1 deep
+// water, 2 the depth criterion; A 352 1: 2, 2: 1, 3: both), in place and in the order of the CPU's loop, on the host:
+// the cells are few, and every one takes the values its neighbours have from the cells filtered before it
+void fnpf_device::filter_host(lexer *p, int Eo)
+{
+    if(!sync())
+    return;
+
+    const int Fo = Eo + (FA_F0-FA_E0);
+
+    for(int i=0; i<H0->knox; ++i)
+    if(val(FA_RM,2L*i+1)>0.5)
+    for(int j=0; j<H0->knoy; ++j)
+    {
+        const long q = long(i-p->imin)*p->jmax + (j-p->jmin);
+        const int b = int(val(FA_BRK,q)+0.5);
+
+        if((p->A352==1 && b==2) || (p->A352==2 && b==1) || (p->A352==3 && b>=1))
+        {
+        filter_cell(p,Eo,i,j);
+        filter_cell(p,Fo,i,j);
+        }
+    }
+}
+
+// fnpf_breaking::filter at cell i, j of the slice f (double-float), A 361 outer and A 362 inner iterations
+void fnpf_device::filter_cell(lexer *p, int f, int i, int j)
+{
+    auto qq = [&](int ii, int jj){ return long(ii-p->imin)*p->jmax + (jj-p->jmin); };
+    auto F = [&](int ii, int jj){ return vald(f,qq(ii,jj)); };
+    auto wet = [&](int ii, int jj){ return p->wet[qq(ii,jj)]; };
+    const int outer_iter = p->A361, inner_iter = p->A362;
+    double he,hw,hn,hs,hp,dhe,dhw,dhn,dhs,dhp,fij;
+
+    // A343 2/3: never filter a dry cell, dry neighbours as mirror cells
+    if(p->A343>=2)
+    {
+        if(wet(i,j)==0)
+        return;
+
+        const bool ws = (wet(i-1,j)==1);
+        const bool wn = (wet(i+1,j)==1);
+        const bool we_ = (wet(i,j-1)==1 || p->j_dir==0);
+        const bool ww = (wet(i,j+1)==1 || p->j_dir==0);
+
+        if(!(ws && wn && we_ && ww))
+        {
+            const double cw = (p->j_dir==1) ? 0.125 : 0.25;
+
+            for(int qn=0;qn<outer_iter;++qn)
+            {
+                hp = F(i,j);
+                hs = ws ? F(i-1,j) : hp;
+                hn = wn ? F(i+1,j) : hp;
+                he = (p->j_dir==1 && we_) ? F(i,j-1) : hp;
+                hw = (p->j_dir==1 && ww) ? F(i,j+1) : hp;
+
+                if(p->j_dir==1)
+                fij = 0.5*hp + cw*(hs + hn + he + hw);
+                else
+                fij = 0.5*hp + cw*(hs + hn);
+
+                for(int qqn=0;qqn<inner_iter;++qqn)
+                {
+                    const double d0 = hp - fij;
+
+                    dhs = ws ? hs - F(i-1,j) : d0;
+                    dhn = wn ? hn - F(i+1,j) : d0;
+                    dhe = (p->j_dir==1 && we_) ? he - F(i,j-1) : d0;
+                    dhw = (p->j_dir==1 && ww) ? hw - F(i,j+1) : d0;
+
+                    if(p->j_dir==1)
+                    dhp = 0.5*d0 + cw*(dhs + dhn + dhe + dhw);
+                    else
+                    dhp = 0.5*d0 + cw*(dhs + dhn);
+
+                    fij += dhp;
+                }
+
+                setd(f,qq(i,j),fij);
+            }
+            return;
+        }
+    }
+
+    for(int qn=0;qn<outer_iter;++qn)
+    {
+        hp = F(i,j);
+        hs = F(i-1,j);
+        hn = F(i+1,j);
+        he = p->j_dir==1 ? F(i,j-1) : 0.0;
+        hw = p->j_dir==1 ? F(i,j+1) : 0.0;
+
+        if(p->j_dir==0)
+        fij = 0.5*hp + 0.25*(hs + hn);
+        else
+        fij = 0.5*hp + 0.125*(hs + hn + he + hw);
+
+        for(int qqn=0;qqn<inner_iter;++qqn)
+        {
+            dhp = hp - fij;
+            dhs = hs - F(i-1,j);
+            dhn = hn - F(i+1,j);
+
+            if(p->j_dir==0)
+            dhp = 0.5*dhp + 0.25*(dhs + dhn);
+            else
+            {
+            dhe = he - F(i,j-1);
+            dhw = hw - F(i,j+1);
+            dhp = 0.5*dhp + 0.125*(dhs + dhn + dhe + dhw);
+            }
+
+            fij += dhp;
+        }
+
+        setd(f,qq(i,j),fij);
+    }
+}
+
+// A 350 4, 5: the CPU's breaking (fnpf_breaking::breaking_barthelemy) on the host with the stage values of the device:
+// in the first stage of a step the crest tracking from the state at t^n (c->eta, c->Fifsf, c->WL), the viscosity and
+// the flags, in every stage the filter of A 352; their results and the changed stage values back, the coefficient of
+// the absorbing pressure of A 350 5, the largest viscosity per row (FNK_brow)
+void fnpf_device::breaking_host(lexer *p, int s, int Eo)
+{
+    if(pfs==nullptr || !sync())
+    return;
+
+    if(hbe==nullptr)
+    {
+    hbe = new slice4(p);
+    hbf = new slice4(p);
+    hbn = new slice4(p);
+    }
+
+    const int Fo = Eo + (FA_F0-FA_E0);
+    const double balpha = s==1 ? 0.5 : 1.0;
+
+    // the stage values (the last stage works on the state itself, as fnpf_RK3)
+    slice &e = Eo==FA_E0 ? cc->eta : *hbe;
+    slice &f = Fo==FA_F0 ? cc->Fifsf : *hbf;
+    std::vector<double> se(NS), sf(NS);
+
+    for(long q=0; q<NS; ++q)
+    {
+    se[q] = e.V[q] = vald(Eo,q);
+    sf[q] = f.V[q] = vald(Fo,q);
+    hbn->V[q] = vald(FA_EN,q);
+    cc->WL.V[q] = val(FA_WL,q);
+
+        if(s==0)
+        {
+        cc->eta.V[q] = vald(FA_E0,q);
+        cc->Fifsf.V[q] = vald(FA_F0,q);
+        }
+    }
+
+    pfs->breaking(p,cc,pgcc,e,*hbn,f,balpha);
+
+    for(long q=0; q<NS; ++q)
+    {
+    if(e.V[q]!=se[q]) setd(Eo,q,e.V[q]);
+    if(f.V[q]!=sf[q]) setd(Fo,q,f.V[q]);
+    set(FA_VB,q,cc->vb.V[q]);
+    set(FA_BRK,q,double(cc->breaking.V[q]));
+    }
+
+    const double *pa = pfs->absorb_pa();
+
+    if(p->A350==5 && s==0 && pa!=nullptr)
+    for(long q=0; q<NS; ++q)
+    set(FA_PA,q,pa[q]);
+
+    if(p->A352>0)
+    {
+    ghost(Eo,FI_GE);
+    ghost(Fo,FI_GF);
+    }
+
+    fnk_host_par H = *H0;
+    H.n = H.knox;
+    H.a[0] = int(offF[FA_BRK]); H.a[1] = int(offF[FA_VB]); H.a[2] = int(offF[FA_RM]);
     run(FNK_brow,H);
 }
 
@@ -1162,7 +1361,8 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     std::vector<int> ge, gf;
 
     std::vector<int> gz, g1;
-    brk = (p->A350==1);
+    brk = (p->A350==1 || p->A350==4 || p->A350==5);
+    hbrk = (p->A350==4 || p->A350==5);
 
     if(brk && (!probe(p,pgc,50,gz,err) || !probe(p,pgc,1,g1,err)))
     {
@@ -1251,6 +1451,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_XD] = 2*cap*nz;
     len[FA_WDK] = wd ? 7 : 0;
     len[FA_WCN] = dyn ? nx : 0;
+    len[FA_PA] = p->A350==5 ? NS : 0;
     len[FA_DL] = len[FA_NW] = len[FA_CF] = wd ? NS : 0;
     len[FA_CR] = wd ? 3*NS : 0;
     len[FA_DV] = len[FA_DFF] = wd ? 2*NS : 0;
@@ -1794,6 +1995,9 @@ fnpf_device::~fnpf_device()
     delete z1;
     delete we;
     delete wf;
+    delete hbe;
+    delete hbf;
+    delete hbn;
 }
 
 void fnpf_device::set_fsf(lexer *p, fnpf_fsf *f)
@@ -1926,7 +2130,7 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
 
     // per array of numbers: the largest difference and the number of numbers that differ
     static const char *const anames[FA_N] = {"E0","E1","E2","F0","F1","F2","KE","KF","FX","FY","EX","EY","EXX","EYY","FZ","WL","DEP",
-        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK","EN","BRK","KX","KY","KD","VB","RM","J0","J1","VM","WDK","DL","CR","DV","NW","DFF","CF","XD","WCN"};
+        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK","EN","BRK","KX","KY","KD","VB","RM","J0","J1","VM","WDK","DL","CR","DV","NW","DFF","CF","XD","WCN","PA"};
     const float *fd = (const float*)F, *fc = (const float*)shF.data();
 
     for(int a=0; a<FA_N; ++a)
@@ -2177,6 +2381,7 @@ void fnpf_device::stage(lexer *p, int s)
     // the tendencies (kfsfbc, dfsfbc with eta of the stage input)
     a[0] = int(offF[FA_FX]); a[1] = int(offF[FA_FY]); a[2] = int(offF[FA_EX]); a[3] = int(offF[FA_EY]);
     a[4] = int(offF[FA_FZ]); a[5] = int(offF[Ei]); a[6] = int(offF[FA_KE]); a[7] = int(offF[FA_KF]);
+    a[8] = p->A350==5 ? int(offF[FA_PA]) : -1;
     run(FNK_tend,H);
 
     // the stage values: stage 1 x + dt K, stage 2 3/4 x + 1/4 x1 + 1/4 dt K, stage 3 1/3 x + 2/3 x2 + 2/3 dt K

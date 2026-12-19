@@ -50,6 +50,9 @@ public:
     virtual void breaking_zones(lexer*,ioflow*) {}
     // A 350 5: absorbing surface pressure of the breaking crests in the dynamic FSBC tendency fk (ek: eta_t)
     virtual void absorb(lexer*,fdm_fnpf*,slice&,slice&) {}
+    // FNPF on a device (fnpf_device): the coefficients of the absorbing pressure of A 350 5 (absorb), per cell of the
+    // slice; nullptr without
+    virtual const double* absorb_pa() {return nullptr;}
     virtual void coastline_eta(lexer*,fdm_fnpf*,ghostcell*,slice&)=0;
     virtual void coastline_fi(lexer*,fdm_fnpf*,ghostcell*,slice&)=0;
     virtual void coastline_fi_ini(lexer*,fdm_fnpf*,ghostcell*,slice&)=0;

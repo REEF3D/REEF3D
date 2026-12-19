@@ -108,7 +108,9 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             device_state(pp,c,pg,2);
             device_fields(pp,c,pg);
 
-            if(fill)
+            // the 3D velocities only where they are kept (fdm_fnpf::vel3D_make; the printer asks without them, e.g.
+            // for the breaking log P 59)
+            if(fill && c->U!=nullptr)
             fill(pp,pg);
         };
 
@@ -146,6 +148,10 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     fnpf_laplace_cds2::stage_tol = true;
     const bool sv = (p->A321>=1);
     const bool kc = (p->A321>=2 && p->N10==1);
+
+    // A 350 4, 5: the relaxation zones without crest points (fnpf_rk::stage_surface; once)
+    if(p->A350==4 || p->A350==5)
+    pf->breaking_zones(p,pflow);
 
     for(int s=0; s<3; ++s)
     {
@@ -340,7 +346,7 @@ void fnpf_RK3::device_summary(lexer *p)
     cout<<"FNPF device: "<<pdev->solve_info()<<endl;
 
     if(pdev->has_breaking())
-    cout<<"FNPF device: breaking (A 350 1) on the device, "<<pdev->damp_fields()<<" damped fields, "<<setprecision(4)<<pdev->damp_sweeps()<<" sweeps per field"<<endl;
+    cout<<"FNPF device: breaking (A 350 "<<p->A350<<(p->A350>=4 ? ", the crest tracking on the host" : "")<<(p->A352>=1 && p->A352<=3 ? ", the filter of A 352 on the host" : "")<<"), "<<pdev->damp_fields()<<" damped fields, "<<setprecision(4)<<pdev->damp_sweeps()<<" sweeps per field"<<endl;
 
     if(pdev->dynamic_coast())
     cout<<"FNPF device: wetting and drying (A 343 2): "<<pdev->flag_updates()<<" flag updates ("<<pdev->quiet_updates()
