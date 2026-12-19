@@ -33,6 +33,7 @@ class fdm_fnpf;
 class ghostcell;
 class ioflow;
 class slice;
+class fnpf_fsf;
 class reefmg_device;
 struct fnk_host_par;
 
@@ -107,13 +108,15 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_WDK, FA_DL, FA_CR,           // the static coastline (A 343 1): A 344, 1.1 A 344 (double-float), the low
                                                 // parts of the depth, the factors of the coastline (eta, Fifsf, Fz and u)
                 FA_DV, FA_NW, FA_DFF, FA_CF,    // ... the clamp of wetdry: the volume, the donors, Fifsf, 1 where clamped
-                FA_XD,                          // ... the potential of the dry columns (double-float)
+                FA_XD,                          // ... the potential of the dry columns (double-float; A 343 2: room for
+                                                // every column that may be dry)
                 FA_N};
 
 //  arrays of bytes
 enum fnf_byte {FB_WALL=0,                       // the walls of the columns: 1 i-1, 2 i+1, 4 j-1, 8 j+1
                FB_RMG,                          // level 0 of the REEFMG device hierarchy (N 60 1/2)
-               FB_WD,                           // the static coastline (A 343 1): the cells (fnk_wdb)
+               FB_WD,                           // the coastline (A 343 1, 2): the cells (fnk_wdb)
+               FB_WD2,                          // ... A 343 2: 1 may wet and dry (wetcoast), 2 wet at the start of the step
                FB_N};
 
 //  arrays of integers
@@ -231,6 +234,10 @@ public:
     long dry_columns() const {return ndry;}
     long coast_cells() const {return ncoast;}
     bool static_coast() const {return wd;}
+    //  dynamic wetting and drying (A 343 2): the flags of the step by the routine of the CPU (fnpf_fsf::wd_flags)
+    bool dynamic_coast() const {return dyn;}
+    void set_fsf(lexer*,fnpf_fsf*);
+    long flag_changes() const {return nchg;}
     //  after the wait at the end of a step: umax, vmax, wmax (as fnpf_timestep takes them) and viscmax
     void step_max(lexer*,double *m);
     //  eta alone to the host
@@ -323,7 +330,23 @@ private:
     //  not solved, a dry neighbour is a wall
     bool wd=false;
     long ndry=0, ncoast=0;
-    void wetdry(lexer*,int Eo,int Fo);
+    void wetdry(lexer*,int Eo,int Fo,bool host);
+
+    //  dynamic wetting and drying (A 343 2): the flag update of the first stage of a step on the host by the CPU's
+    //  own routine (fnpf_fsf::wd_flags) from the stage values of the device, the cells it changed back to the device;
+    //  after a change of the flags the masks of the device again (wd_mask). cap: the room of the dry list
+    bool dyn=false;
+    long cap=0, actb=-1, nchg=0, nflag=0;
+    int lastchg=0;
+    fdm_fnpf *cc=nullptr;
+    ghostcell *pgcc=nullptr;
+    fnpf_fsf *pfs=nullptr;
+    slice *we=nullptr, *wf=nullptr;
+    std::vector<double> bxr, byr;  // the bed curvature without the coast rule
+    bool wd_update(lexer*,int Eo,int Fo);
+    //  the bytes of the cells, the dry list, the walls, the couplings and the activity of the columns from p->wet
+    void wd_mask(lexer*,bool cols);
+    void couplings(lexer*,int i,int j);
     slice *z0=nullptr, *z1=nullptr;
 
     //  the start value of the solves (fnpf_laplace_cds2::start_value)

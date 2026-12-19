@@ -57,6 +57,15 @@ public:
     // the same on the surface velocities (no 3D U, V, W, fnpf_memory.h)
     virtual void coastline_vel_sl(lexer*,fdm_fnpf*,ghostcell*,slice&) {}
     virtual void damping(lexer*,fdm_fnpf*,ghostcell*,slice&,int,double)=0;
+
+    // FNPF on a device (fnpf_device), dynamic wetting and drying (A 343 2): the flag update of the first stage of a
+    // step on the host (all: with the rest of wetdry), from the stage values eta, Fifsf after their relaxation (the
+    // base state in c->eta, c->Fifsf); the number of cells whose flag changed, -1 without a flag update. The cells
+    // that may wet and dry (wetcoast).
+    virtual int wd_flags(lexer*,fdm_fnpf*,ghostcell*,slice&,slice&,bool) {return -1;}
+    virtual int wd_runup(lexer*,int,int) {return 0;}
+    // ... the bed curvature of fsfdisc without the coast rule (Bxx, Byy = 0 next to a dry cell), every cell
+    virtual void wd_bed(lexer*,fdm_fnpf*,slice&,slice&) {}
     
 };
 

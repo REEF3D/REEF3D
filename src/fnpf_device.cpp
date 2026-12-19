@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"fnpf_device.h"
 #include"fnpf_device_kernels.h"
 #include"fnpf_device_waves.h"
+#include"fnpf_fsf.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
@@ -142,12 +143,12 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->A320==2,"the fourth-order Laplace operator (A 320 2)");
     no(p->A324>0,"Picard passes of the Laplace equation (A 324)");
     no(p->A328==1,"implicit sigma cross-derivatives (A 328 1)");
-    no(p->A343>=2,"dynamic wetting and drying (A 343 2, 3; the device has A 343 0 and 1)");
+    no(p->A343==3,"the rundown-only wetting and drying (A 343 3; the device has A 343 0, 1 and 2)");
     no(p->A343==1 && p->A337==0,"the legacy clamp of the static coastline (A 337 0)");
-    no(p->A343==1 && p->A358!=0,"the coastline viscosity (A 358 1)");
+    no(p->A343>=1 && p->A358!=0,"the coastline viscosity (A 358 1)");
     no(p->A343==1 && p->A326>0.0,"the coastline relaxation towards the running mean (A 326)");
-    no(p->A343==1 && p->A316!=0,"the first-order fallback of the WENO stencils at the coast (A 316 1)");
-    no(p->A343==1 && p->A318!=0,"WENO-Z weights with the static coastline (A 318 1, A 343 1)");
+    no(p->A343>=1 && p->A318!=0,"WENO-Z weights with the coastline (A 318 1, A 343 1, 2)");
+    no(p->A343>=1 && p->wetfix!=nullptr,"wet flags fixed from outside (mesh refinement)");
     no(p->A350>1,"the breaking models A 350 2 to 5 (the device has A 350 1)");
     no(p->A350==1 && p->A352>=1 && p->A352<=3,"the breaking filter A 352 1 to 3 (the device has A 352 0 and 5)");
     no(p->A370>0,"wind (A 370)");
@@ -570,6 +571,7 @@ void fnpf_device::damping(lexer *p, int f, double alpha, double alpha_eta)
     H.ca = alpha_eta;
     H.cdt = alpha*p->dt;
     a[0] = int(offF[f]); a[3] = int(offF[FA_VB]); a[4] = int(offF[FA_TX]); a[5] = int(offF[FA_TY]);
+    a[8] = dyn ? 1 : 0;
 
     for(long m=0; m<n; ++m)
     {
@@ -589,7 +591,250 @@ void fnpf_device::damping(lexer *p, int f, double alpha, double alpha_eta)
 // fnpf_fsfbc_wd::wetdry of a stage with A 343 1, A 337 >= 1, then coastline_eta: the clamp of the wet cells with
 // WL <= A 344 (eta 1.1 A 344 - depth, Fifsf the mean of the wet neighbours), the volume back from the donors (A 334 1),
 // WL = eta + depth with its ghost cells (the breaking criteria read it), eta in the coastline band
-void fnpf_device::wetdry(lexer *p, int Eo, int Fo)
+// the coastline (A 343 1, 2) from the wet mask p->wet: the bytes of the cells (fnk_wdb), the dry list; cols: the walls,
+// the couplings and the activity of the columns as well
+void fnpf_device::wd_mask(lexer *p, bool cols)
+{
+    int i,j;
+    const int w0 = p->j_dir==1 ? 1 : 0;
+    auto wet = [&](int ii, int jj){ return p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]; };
+    auto inside = [&](int ii, int jj){ return p->flagslice4[(ii-p->imin)*p->jmax + (jj-p->jmin)]>0; };
+
+    // every cell of the slice: wet, a donor of the clamp
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    {
+        const long q = long(ii-p->imin)*p->jmax + (jj-p->jmin);
+        int b = 0;
+
+        if(wet(ii,jj)==1) b |= 1;
+        if(wet(ii,jj)==1 && inside(ii,jj)) b |= 128;
+
+        B[offB[FB_WD]+q] = (unsigned char)b;
+    }
+
+    // the cells of the domain: the front of A 336, the dry neighbours of velcalc_sig, the wet WENO stencils
+    ILOOP
+    JLOOP
+    {
+        const long q = IJ;
+        int b = B[offB[FB_WD]+q];
+
+        if(p->A336==1 && wet(i,j)==1)
+        for(int m=-3; m<=3; ++m)
+        if(wet(i+m,j)==0 || (p->j_dir==1 && wet(i,j+m)==0))
+        b |= 2;
+
+        if(wet(i-1,j)==0 || wet(i+1,j)==0 || wet(i,j-1)==0 || wet(i,j+1)==0
+        || wet(i-1,j-1)==0 || wet(i+1,j-1)==0 || wet(i-1,j+1)==0 || wet(i+1,j+1)==0
+        || (dyn && wet(i,j)==0))
+        b |= 4;
+
+        bool xl=true, xr=true, yl=true, yr=true;
+        for(int m=-3; m<=2; ++m) xl = xl && wet(i+m,j)>0;
+        for(int m=-2; m<=3; ++m) xr = xr && wet(i+m,j)>0;
+        for(int m=-3; m<=2; ++m) yl = yl && wet(i,j+m)>0;
+        for(int m=-2; m<=3; ++m) yr = yr && wet(i,j+m)>0;
+
+        if(xl) b |= 8;
+        if(xr) b |= 16;
+        if(yl || w0==0) b |= 32;
+        if(yr || w0==0) b |= 64;
+
+        B[offB[FB_WD]+q] = (unsigned char)b;
+    }
+
+    long g = 0;
+    ILOOP
+    JLOOP
+    if(wet(i,j)==0 && g<cap)
+    {
+    I[offI[FI_DRY]+2*g] = i;
+    I[offI[FI_DRY]+2*g+1] = j;
+    ++g;
+    }
+    ndry = g;
+
+    // A 343 2: may wet and dry (fnpf_fsfbc_wd, wetcoast), wet at the start of the step (lexer::wet_n)
+    if(dyn)
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    {
+        const long q = long(ii-p->imin)*p->jmax + (jj-p->jmin);
+        int b = 0;
+
+        if(pfs!=nullptr && pfs->wd_runup(p,ii,jj)==1) b |= 1;
+        if(p->wet_n[q]==1) b |= 2;
+
+        B[offB[FB_WD2]+q] = (unsigned char)b;
+    }
+
+    if(cols)
+    ILOOP
+    JLOOP
+    couplings(p,i,j);
+
+    // A 343 2: the bed curvature of a wet cell, 0 next to a dry cell (fnpf_fsfbc_wd::fsfdisc); a dry cell keeps its own
+    if(dyn && !bxr.empty())
+    ILOOP
+    JLOOP
+    if(wet(i,j)==1)
+    {
+        set(FA_BXX,IJ,(wet(i-1,j)==0 || wet(i+1,j)==0) ? 0.0 : bxr[IJ]);
+
+        if(p->j_dir==1)
+        set(FA_BYY,IJ,(wet(i,j-1)==0 || wet(i,j+1)==0) ? 0.0 : byr[IJ]);
+    }
+}
+
+// the walls of column i, j (the solid walls, with the coastline the dry neighbours of a wet column), the couplings
+// of its column data (fnpf_laplace_cds2::start) and its activity in the REEFMG hierarchy (a dry column is not solved)
+void fnpf_device::couplings(lexer *p, int i, int j)
+{
+    int k;
+    const int marge = p->marge;
+    const long q = IJ;
+    const int ny = p->knoy, nz = p->knoz;
+    const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
+
+    k=0;
+    const int c0 = FIJK;
+    int wall = 0;
+    if(p->flag7[c0-sI]<0) wall |= 1;
+    if(p->flag7[c0+sI]<0) wall |= 2;
+    if(p->flag7[c0-sJ]<0) wall |= 4;
+    if(p->flag7[c0+sJ]<0) wall |= 8;
+
+    // the coastline: a dry neighbour of a wet column is a wall (fnpf_laplace_cds2, bedbc_sig)
+    if(wd && p->wet[IJ]==1)
+    {
+    if(p->wet[Im1J]==0) wall |= 1;
+    if(p->wet[Ip1J]==0) wall |= 2;
+    if(p->wet[IJm1]==0 && p->j_dir==1) wall |= 4;
+    if(p->wet[IJp1]==0 && p->j_dir==1) wall |= 8;
+    }
+
+    B[offB[FB_WALL]+q] = (unsigned char)wall;
+
+    // fnpf_laplace_cds2::start: the couplings and their sum, a wall's coupling on the diagonal
+    const double dxn = 1.0/(p->DXP[IP]*p->DXN[IP]);
+    const double dxs = 1.0/(p->DXP[IM1]*p->DXN[IP]);
+    const double dyw = 1.0/(p->DYP[JP]*p->DYN[JP])*p->y_dir;
+    const double dye = 1.0/(p->DYP[JM1]*p->DYN[JP])*p->y_dir;
+    double hxy = dxn + dxs + dyw + dye;
+    double mn = -dxn, ms = -dxs, mw = -dyw, me = -dye;
+
+    if((wall&1)!=0) {hxy += ms; ms = 0.0;}
+    if((wall&2)!=0) {hxy += mn; mn = 0.0;}
+    if((wall&4)!=0) {hxy += me; me = 0.0;}
+    if((wall&8)!=0) {hxy += mw; mw = 0.0;}
+
+    double *h = &hst[(size_t(i)*size_t(ny)+size_t(j))*5];
+    h[0] = mn; h[1] = ms; h[2] = mw; h[3] = me; h[4] = hxy;
+
+    const long qc = long(i+1)*si + ((i+j)&1)*hh + ((j+1)>>1);
+
+    // the device marks a column whose couplings sum to 0 as irregular (reefmg_device_kernels.h, rmg_smooth_mf: the
+    // stored rows, which a regular column does not have): a wet column with walls on all four sides (a pocket of
+    // the coastline; its sum the round-off of the walls) gets a sum of 1e-30, nothing against its vertical couplings
+    const double h4 = (rmg!=nullptr && fabs(h[4])<=1.0e-12*(dxn+dxs+dyw+dye) && !(wd && p->wet[IJ]==0)) ? 1.0e-30 : h[4];
+
+    for(int m=0; m<5; ++m)
+    {
+        if(rmg!=nullptr)
+        {
+        const double hm = m==4 ? h4 : h[m];
+        float *mc = (float*)(B+rmgoff) + rmgaoff[RMG_MC], *mcl = (float*)(B+rmgoff) + rmgaoff[RMG_MCL];
+        mc[long(m)*sk+qc] = float(hm);
+        mcl[long(m)*sk+qc] = float(hm-double(float(hm)));
+        }
+        else
+        set(FA_MC,long(m)*sk+qc,h[m]);
+    }
+
+    // every node of the column is an unknown from its column data (act 2, reefmg_device.h)
+    if(rmg!=nullptr)
+    {
+    unsigned char *act = (unsigned char*)(B+rmgoff) + actb;
+    for(int kk=0; kk<nz; ++kk)
+    act[long(kk)*sk+qc] = (wd && p->wet[IJ]==0) ? 0 : 2;
+    }
+}
+
+// A 343 2, the first stage of a step after the relaxation of eta: the flag update of the CPU (fnpf_fsf::wd_flags) on
+// the stage values and the base state of the device, in double (N 60 3) with the rest of wetdry of the stage (true:
+// wetdry of the device then only forms WL; a clamp of a cell on the criterion is decided by the rounding of the CPU,
+// which double-float numbers do not have: there the device clamps with a margin); the cells it changed back to the
+// device, the potential of the rewetted columns from Fifsf (the CPU sets their Fi), after a change of the flags the
+// masks (wd_mask) and the potential of the dry columns kept from Fi of the last solve
+bool fnpf_device::wd_update(lexer *p, int Eo, int Fo)
+{
+    if(pfs==nullptr || we==nullptr || !sync())
+    return false;
+
+    const int Fb = FA_F0;
+    std::vector<double> se(NS), sf(NS), sb(NS), sg(NS);
+
+    for(long q=0; q<NS; ++q)
+    {
+    se[q] = we->V[q] = vald(Eo,q);
+    sf[q] = wf->V[q] = vald(Fo,q);
+    sb[q] = cc->eta.V[q] = vald(FA_E0,q);
+    sg[q] = cc->Fifsf.V[q] = vald(Fb,q);
+    }
+
+    const bool all = (bits==64);
+    const int n = pfs->wd_flags(p,cc,pgcc,*we,*wf,all);
+    ++nflag;
+
+    if(n<0)
+    return false;
+
+    for(long q=0; q<NS; ++q)
+    {
+    if(we->V[q]!=se[q]) setd(Eo,q,we->V[q]);
+    if(wf->V[q]!=sf[q]) setd(Fo,q,wf->V[q]);
+    if(cc->eta.V[q]!=sb[q]) setd(FA_E0,q,cc->eta.V[q]);
+    if(cc->Fifsf.V[q]!=sg[q]) setd(Fb,q,cc->Fifsf.V[q]);
+    }
+
+    if(n>0)
+    {
+        int i,j,k;
+        nchg += n;
+
+        ILOOP
+        JLOOP
+        if(p->wet[IJ]==1 && p->wet_n[IJ]==0)
+        {
+            const long qc = long(i+1)*si + ((i+j)&1)*hh + ((j+1)>>1);
+            k=0;
+            const int c0 = FIJK;
+
+            for(int kk=0; kk<p->knoz; ++kk)
+            set0(RMG_DX,FA_X,long(kk)*sk+qc,cc->Fi[c0+kk],true);
+        }
+    }
+
+    if(n>0 || lastchg>0)
+    wd_mask(p,n>0);
+
+    if(n>0 && ndry>0)
+    {
+    fnk_host_par H = *H0;
+    H.n = int(ndry);
+    H.a[0] = l0(RMG_DX,FA_X);
+    H.a[1] = int(offI[FI_DRY]);
+    H.a[2] = int(offF[FA_XD]);
+    H.a[3] = 1;
+    run(FNK_dryx,H);
+    }
+
+    lastchg = n;
+    return all;
+}
+
+void fnpf_device::wetdry(lexer *p, int Eo, int Fo, bool host)
 {
     fnk_host_par H = *H0;
     columns(H);
@@ -597,6 +842,7 @@ void fnpf_device::wetdry(lexer *p, int Eo, int Fo)
 
     a[0] = int(offF[Eo]); a[1] = int(offF[Fo]); a[2] = int(offF[FA_DEP]); a[3] = int(offF[FA_DL]);
     a[5] = int(offF[FA_DV]); a[6] = int(offF[FA_NW]); a[7] = int(offF[FA_DFF]); a[8] = int(offF[FA_CF]);
+    a[12] = dyn ? 1 : 0; a[13] = dyn ? int(offB[FB_WD2]) : 0; a[14] = host ? 1 : 0;
     run(FNK_wd1,H);
 
     a[10] = int(offF[FA_WL]); a[11] = p->A334==1 ? 1 : 0;
@@ -611,8 +857,11 @@ void fnpf_device::wetdry(lexer *p, int Eo, int Fo)
     run(FNK_ghosts,G);
     }
 
+    if(!dyn)
+    {
     a[0] = int(offF[Eo]); a[1] = int(offF[FA_CR]);
     run(FNK_cmul,H);
+    }
 }
 
 // the targets of the generation zone by the device (fnk_wave) at the time of the targets of the CPU
@@ -742,6 +991,8 @@ void fnpf_device::waves_off()
 
 fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, std::string &err)
 {
+    cc = c;
+    pgcc = pgc;
     const int kind = p->N60;
 
     if(kind==1)
@@ -861,7 +1112,8 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_BRK] = len[FA_KX] = len[FA_KY] = len[FA_KD] = len[FA_VB] = brk ? NS : 0;
     len[FA_RM] = brk ? 2L*nx : 0;
     len[FA_VM] = 3L*nx;
-    wd = (p->A343==1);
+    wd = (p->A343==1 || p->A343==2);
+    dyn = (p->A343==2);
     ndry = 0;
     if(wd)
     {
@@ -871,8 +1123,10 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     if(p->wet[IJ]==0)
     ++ndry;
     }
-    len[FA_XD] = 2*ndry*nz;
-    len[FA_WDK] = wd ? 4 : 0;
+    //  A 343 2: any column may become dry
+    cap = dyn ? long(nx)*long(ny) : ndry;
+    len[FA_XD] = 2*cap*nz;
+    len[FA_WDK] = wd ? 5 : 0;
     len[FA_DL] = len[FA_NW] = len[FA_CF] = wd ? NS : 0;
     len[FA_CR] = wd ? 3*NS : 0;
     len[FA_DV] = len[FA_DFF] = wd ? 2*NS : 0;
@@ -888,7 +1142,8 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     long lb[FB_N];
     lb[FB_WALL] = NS;
     lb[FB_RMG] = 0;
-    lb[FB_WD] = (p->A343==1) ? NS : 0;
+    lb[FB_WD] = wd ? NS : 0;
+    lb[FB_WD2] = dyn ? NS : 0;
 
     if(l0b)
     {
@@ -970,6 +1225,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
         rmgbytes = lay.bytes;
         for(int m=0; m<RMG_NARRAY && m<64; ++m)
         rmgaoff[m] = lay.off[m]/4;
+        actb = lay.off[RMG_ACT];
     }
 
     offB[0]=0;
@@ -984,7 +1240,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     li[FI_WS] = 2*ngw;
     li[FI_GZ] = 2*ngz;
     li[FI_G1] = 2*ng1;
-    li[FI_DRY] = 2*ndry;
+    li[FI_DRY] = 2*cap;
 
     offI[0]=0;
     for(int a=0; a<FI_N; ++a)
@@ -1224,124 +1480,14 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
         const long q = IJ;
         set(FA_DEP,q,p->wd - c->bed(i,j));
 
-        k=0;
-        const int c0 = FIJK;
-        int wall = 0;
-        if(p->flag7[c0-sI]<0) wall |= 1;
-        if(p->flag7[c0+sI]<0) wall |= 2;
-        if(p->flag7[c0-sJ]<0) wall |= 4;
-        if(p->flag7[c0+sJ]<0) wall |= 8;
-
-        // the static coastline: a dry neighbour of a wet column is a wall (fnpf_laplace_cds2, bedbc_sig)
-        if(wd && p->wet[IJ]==1)
-        {
-        if(p->wet[Im1J]==0) wall |= 1;
-        if(p->wet[Ip1J]==0) wall |= 2;
-        if(p->wet[IJm1]==0 && p->j_dir==1) wall |= 4;
-        if(p->wet[IJp1]==0 && p->j_dir==1) wall |= 8;
-        }
-
-        B[offB[FB_WALL]+q] = (unsigned char)wall;
-
-        // fnpf_laplace_cds2::start: the couplings and their sum, a wall's coupling on the diagonal
-        const double dxn = 1.0/(p->DXP[IP]*p->DXN[IP]);
-        const double dxs = 1.0/(p->DXP[IM1]*p->DXN[IP]);
-        const double dyw = 1.0/(p->DYP[JP]*p->DYN[JP])*p->y_dir;
-        const double dye = 1.0/(p->DYP[JM1]*p->DYN[JP])*p->y_dir;
-        double hxy = dxn + dxs + dyw + dye;
-        double mn = -dxn, ms = -dxs, mw = -dyw, me = -dye;
-
-        if((wall&1)!=0) {hxy += ms; ms = 0.0;}
-        if((wall&2)!=0) {hxy += mn; mn = 0.0;}
-        if((wall&4)!=0) {hxy += me; me = 0.0;}
-        if((wall&8)!=0) {hxy += mw; mw = 0.0;}
-
-        double *h = &hst[(size_t(i)*size_t(ny)+size_t(j))*5];
-        h[0] = mn; h[1] = ms; h[2] = mw; h[3] = me; h[4] = hxy;
-
-        const long qc = long(i+1)*si + ((i+j)&1)*hh + ((j+1)>>1);
-
-        for(int m=0; m<5; ++m)
-        {
-            if(rmg!=nullptr)
-            {
-            float *mc = (float*)(B+rmgoff) + rmgaoff[RMG_MC], *mcl = (float*)(B+rmgoff) + rmgaoff[RMG_MCL];
-            mc[long(m)*sk+qc] = float(h[m]);
-            mcl[long(m)*sk+qc] = float(h[m]-double(float(h[m])));
-            }
-            else
-            set(FA_MC,long(m)*sk+qc,h[m]);
-        }
-
-        // every node of the column is an unknown from its column data (act 2, reefmg_device.h)
-        if(rmg!=nullptr)
-        {
-        unsigned char *act = (unsigned char*)(B+rmgoff) + lay.off[RMG_ACT];
-        for(int kk=0; kk<nz; ++kk)
-        act[long(kk)*sk+qc] = (wd && p->wet[IJ]==0) ? 0 : 2;
-        }
+        couplings(p,i,j);
     }
 
     // the static coastline (A 343 1, fnpf_fsfbc_wd): the bytes of the cells (fnk_wdb), the factors of the coastline
     // band and of the dry cells (coastline_eta, _fi, _Fz, _vel_sl), the constants of the clamp, the low parts of the depth
     if(wd)
     {
-        const int w0 = p->j_dir==1 ? 1 : 0;
-        auto wet = [&](int ii, int jj){ return p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]; };
-        auto inside = [&](int ii, int jj){ return p->flagslice4[(ii-p->imin)*p->jmax + (jj-p->jmin)]>0; };
-
-        // every cell of the slice: wet, a donor of the clamp
-        for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
-        for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
-        {
-            const long q = long(ii-p->imin)*p->jmax + (jj-p->jmin);
-            int b = 0;
-
-            if(wet(ii,jj)==1) b |= 1;
-            if(wet(ii,jj)==1 && inside(ii,jj)) b |= 128;
-
-            B[offB[FB_WD]+q] = (unsigned char)b;
-        }
-
-        // the cells of the domain: the front of A 336, the dry neighbours of velcalc_sig, the wet WENO stencils
-        ILOOP
-        JLOOP
-        {
-            const long q = IJ;
-            int b = B[offB[FB_WD]+q];
-
-            if(p->A336==1 && wet(i,j)==1)
-            for(int m=-3; m<=3; ++m)
-            if(wet(i+m,j)==0 || (p->j_dir==1 && wet(i,j+m)==0))
-            b |= 2;
-
-            if(wet(i-1,j)==0 || wet(i+1,j)==0 || wet(i,j-1)==0 || wet(i,j+1)==0
-            || wet(i-1,j-1)==0 || wet(i+1,j-1)==0 || wet(i-1,j+1)==0 || wet(i+1,j+1)==0)
-            b |= 4;
-
-            bool xl=true, xr=true, yl=true, yr=true;
-            for(int m=-3; m<=2; ++m) xl = xl && wet(i+m,j)>0;
-            for(int m=-2; m<=3; ++m) xr = xr && wet(i+m,j)>0;
-            for(int m=-3; m<=2; ++m) yl = yl && wet(i,j+m)>0;
-            for(int m=-2; m<=3; ++m) yr = yr && wet(i,j+m)>0;
-
-            if(xl) b |= 8;
-            if(xr) b |= 16;
-            if(yl || w0==0) b |= 32;
-            if(yr || w0==0) b |= 64;
-
-            B[offB[FB_WD]+q] = (unsigned char)b;
-        }
-
-        long g = 0;
-        ILOOP
-        JLOOP
-        if(wet(i,j)==0)
-        {
-        I[offI[FI_DRY]+2*g] = i;
-        I[offI[FI_DRY]+2*g+1] = j;
-        ++g;
-        }
+        wd_mask(p,false);
 
         // the coastline band: as fnpf_fsfbc_wd (A 341, A 342), the factors of rb3, rb4, rb5
         double dist3 = 0.0;
@@ -1361,6 +1507,8 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
         for(long q=0; q<3*NS; ++q)
         set(FA_CR,q,1.0);
 
+        //  A 343 2: no coastline band and no factor of the dry cells (fnpf_fsfbc_wd::coastline_eta, _fi, _Fz, _vel_sl)
+        if(p->A343==1)
         SLICELOOP4
         {
             const long q = IJ;
@@ -1392,6 +1540,9 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
         set(FA_WDK,1,bits==64 ? 0.0 : cr-double(float(cr)));
         set(FA_WDK,2,c11);
         set(FA_WDK,3,bits==64 ? 0.0 : c11-double(float(c11)));
+        //  A 343 2: a dry cell rewetted without water is on the criterion, which the CPU does not clamp (eta + depth
+        //  < A 344); in double-float eta + depth is A 344 only to its last digits
+        set(FA_WDK,4,bits==64 ? 0.0 : 1.0e-12);
 
         SLICELOOP4
         {
@@ -1450,7 +1601,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
         a[0] = int(offF[FA_E1]); a[1] = int(offF[FA_F1]); a[2] = int(offF[FA_WL]); a[3] = int(offF[FA_DEP]);
         a[4] = int(offF[FA_FX]); a[5] = int(offF[FA_EX]); a[6] = int(offF[FA_EXX]);
         a[7] = int(offF[FA_FY]); a[8] = int(offF[FA_EY]); a[9] = int(offF[FA_EYY]);
-        a[10] = int(offF[FA_TX]); a[11] = int(offF[FA_TY]);
+        a[10] = int(offF[FA_TX]); a[11] = int(offF[FA_TY]); a[12] = (wd && p->A316!=0) ? 1 : 0;
         a[30] = 1;
 
         fnk32::fnk_par P;
@@ -1513,6 +1664,28 @@ fnpf_device::~fnpf_device()
     delete H0;
     delete z0;
     delete z1;
+    delete we;
+    delete wf;
+}
+
+void fnpf_device::set_fsf(lexer *p, fnpf_fsf *f)
+{
+    pfs = f;
+
+    if(dyn)
+    {
+    we = new slice4(p);
+    wf = new slice4(p);
+
+    for(long q=0; q<NS; ++q)
+    we->V[q] = wf->V[q] = 0.0;
+
+    pfs->wd_bed(p,cc,*we,*wf);
+    bxr.assign(we->V,we->V+NS);
+    byr.assign(wf->V,wf->V+NS);
+
+    wd_mask(p,false);
+    }
 }
 
 std::string fnpf_device::name() const
@@ -1905,11 +2078,15 @@ void fnpf_device::stage(lexer *p, int s)
     // the static coastline (stage_surface: wetdry, coastline_eta, the ghost cells of eta, coastline_fi, then the
     // relaxation of Fifsf)
     if(wd)
-    wetdry(p,Eo,Fo);
+    {
+    const bool host = dyn && s==0 && wd_update(p,Eo,Fo);
+
+    wetdry(p,Eo,Fo,host);
+    }
 
     ghost(Eo,FI_GE);
 
-    if(wd)
+    if(wd && !dyn)
     {
     fnk_host_par C = *H0;
     columns(C);
@@ -1929,7 +2106,7 @@ void fnpf_device::stage(lexer *p, int s)
     a[0] = int(offF[Eo]); a[1] = int(offF[Fo]); a[2] = int(offF[FA_WL]); a[3] = int(offF[FA_DEP]);
     a[4] = int(offF[FA_FX]); a[5] = int(offF[FA_EX]); a[6] = int(offF[FA_EXX]);
     a[7] = int(offF[FA_FY]); a[8] = int(offF[FA_EY]); a[9] = int(offF[FA_EYY]);
-    a[10] = int(offF[FA_TX]); a[11] = int(offF[FA_TY]);
+    a[10] = int(offF[FA_TX]); a[11] = int(offF[FA_TY]); a[12] = (wd && p->A316!=0) ? 1 : 0;
     a[30] = 1; a[31] = dvar;
     run(FNK_disc,H);
 
@@ -2009,6 +2186,18 @@ bool fnpf_device::solve(lexer *p, int s)
     if(s==0 || p->A321<2)
     rmg->coarsen(rmglev);
 
+    // the dry columns are no unknowns: 0 in the solve (reefmg::fine_vectors), their potential back after it
+    if(wd && ndry>0)
+    {
+    fnk_host_par H = *H0;
+    H.n = int(ndry);
+    H.a[0] = l0(RMG_DX,FA_X);
+    H.a[1] = int(offI[FI_DRY]);
+    H.a[2] = int(offF[FA_XD]);
+    H.a[3] = 2;
+    run(FNK_dryx,H);
+    }
+
     const int sw = p->N19>0 ? p->N19 : 2;
     const int ncyc = p->N17>0 ? p->N17 : 2;
     double rel = 1.0, bn = 0.0;
@@ -2033,6 +2222,7 @@ bool fnpf_device::solve(lexer *p, int s)
     H.a[0] = l0(RMG_DX,FA_X);
     H.a[1] = int(offI[FI_DRY]);
     H.a[2] = int(offF[FA_XD]);
+    H.a[3] = 0;
     run(FNK_dryx,H);
     }
 
@@ -2124,6 +2314,13 @@ void fnpf_device::pull_stage(lexer *p, fdm_fnpf *c, int s, slice &e, slice &f)
     c->Eyu.V[q] = c->Ey.V[q];
     c->Exx.V[q] = val(FA_EXX,q);
     c->Eyy.V[q] = val(FA_EYY,q);
+
+    // A 343 2: the bed curvature changes with the flags (wd_mask)
+    if(dyn)
+    {
+    c->Bxx.V[q] = val(FA_BXX,q);
+    c->Byy.V[q] = val(FA_BYY,q);
+    }
     }
 }
 
