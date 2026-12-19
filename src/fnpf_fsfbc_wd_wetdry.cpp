@@ -218,7 +218,6 @@ double fnpf_fsfbc_wd::wet_nb_average(lexer *p, slice &f)
 void fnpf_fsfbc_wd::wetdry_dynamic(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slice &Fifsf)
 {
     const double crit   = c->wd_criterion;
-    const double margin = p->A331*crit;
 
     // neighbour values are read below: make the halos current for this stage
     pgc->gcsl_start4(p,eta,gcval_eta);
@@ -228,174 +227,7 @@ void fnpf_fsfbc_wd::wetdry_dynamic(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice 
     // 1. flag update, once per time step
     // ---------------------------------------------------------------
     if(p->count!=wd_flagcount)
-    {
-        wd_flagcount = p->count;
-
-        SLICELOOP4
-        {
-            wd_dvol(i,j) = 0.0;
-            wdref(i,j) = 0;
-        }
-
-        int nrewet=0, ndry=0;
-
-        SLICELOOP4
-        {
-            p->wet_n[IJ] = p->wet[IJ];
-            temp[IJ] = p->wet[IJ];
-
-            if(p->wet[IJ]==1 && wetage(i,j)<p->A330)
-            ++wetage(i,j);
-        }
-
-        // mesh refinement (lexer::wetfix >= 0): the cells around a patch and the covered cells
-        // of the coarser grid take the flag of their source cells, no rule here
-        auto fixed = [&](int ii, int jj) { return p->wetfix!=nullptr && p->wetfix[(ii-p->imin)*p->jmax + (jj-p->jmin)]>=0; };
-
-        SLICELOOP4
-        if(fixed(i,j))
-        temp[IJ] = p->wetfix[IJ];
-
-        SLICELOOP4
-        if(wetcoast(i,j)==1 && !fixed(i,j))
-        {
-            if(p->wet[IJ]==0)
-            {
-                int rewet=0;
-
-                if(p->wet[Ip1J]==1 && p->flagslice4[Ip1J]>0 && eta(i+1,j)>eta(i,j)+margin && c->WL(i+1,j)>crit+margin)
-                rewet=1;
-
-                if(p->wet[Im1J]==1 && p->flagslice4[Im1J]>0 && eta(i-1,j)>eta(i,j)+margin && c->WL(i-1,j)>crit+margin)
-                rewet=1;
-
-                if(p->j_dir==1)
-                {
-                    if(p->wet[IJp1]==1 && p->flagslice4[IJp1]>0 && eta(i,j+1)>eta(i,j)+margin && c->WL(i,j+1)>crit+margin)
-                    rewet=1;
-
-                    if(p->wet[IJm1]==1 && p->flagslice4[IJm1]>0 && eta(i,j-1)>eta(i,j)+margin && c->WL(i,j-1)>crit+margin)
-                    rewet=1;
-                }
-
-                if(rewet==1)
-                {
-                    temp[IJ] = 1;
-                    wetage(i,j) = 0;
-                    // Fifsf from the wet neighbours (old mask) that are connected to
-                    // the main water body; only if there are none from all wet
-                    // neighbours. A wet pocket has its own Bernoulli constant, its
-                    // Fifsf is aligned in wd_connect when it joins the main body
-                    {
-                        double sum=0.0;
-                        int n=0;
-
-                        if(p->wet[Im1J]==1 && p->flagslice4[Im1J]>0 && wdconn(i-1,j)==1) {sum+=Fifsf(i-1,j); ++n;}
-                        if(p->wet[Ip1J]==1 && p->flagslice4[Ip1J]>0 && wdconn(i+1,j)==1) {sum+=Fifsf(i+1,j); ++n;}
-
-                        if(p->j_dir==1)
-                        {
-                        if(p->wet[IJm1]==1 && p->flagslice4[IJm1]>0 && wdconn(i,j-1)==1) {sum+=Fifsf(i,j-1); ++n;}
-                        if(p->wet[IJp1]==1 && p->flagslice4[IJp1]>0 && wdconn(i,j+1)==1) {sum+=Fifsf(i,j+1); ++n;}
-                        }
-
-                        if(n>0)
-                        {
-                        Fifsf(i,j) = sum/double(n);
-                        wdref(i,j) = 1;
-                        }
-                        else
-                        Fifsf(i,j) = wet_nb_average(p,Fifsf);   // uses the old mask: wet neighbours only
-                    }
-
-                    // the new cell takes up the local water level instead of
-                    // starting as a dimple of depth A344 next to deeper water:
-                    // half way to the wet neighbours' level, the volume comes
-                    // from them (wd_redistribute below), so for one donor both
-                    // end at the same level
-                    const double etat = 0.5*(eta(i,j) + wet_nb_average(p,eta));
-                    wd_dvol(i,j) = MAX(0.0, etat - eta(i,j));
-                    eta(i,j) += wd_dvol(i,j);
-
-                    // the flags change in the first RK stage: the later stages
-                    // combine with the base state (e.g. 0.75*Fifsf^n + 0.25*...),
-                    // which still holds the stale value of the dry cell and would
-                    // reintroduce the jump; update it as well (eta^n is already
-                    // the dry level, which is the rewetting level)
-                    if(&Fifsf != &c->Fifsf)
-                    c->Fifsf(i,j) = Fifsf(i,j);
-
-                    // the column of the new cell still holds the potential of the step it dried in
-                    // (0 on land): the explicit cross-derivatives of the wet columns next to it and
-                    // their bed boundary condition read it before the next solve
-                    for(k=-3; k<=p->knoz+3; ++k)
-                    c->Fi[FIJK] = Fifsf(i,j);
-
-                    k=0;
-
-                    if(&eta != &c->eta)
-                    c->eta(i,j) = eta(i,j);
-                    ++nrewet;
-                }
-            }
-            else if(c->WL(i,j)<=crit && wetage(i,j)>=p->A330)
-            {
-                temp[IJ] = 0;
-                ++ndry;
-            }
-        }
-
-        // a single wet cell without wet face neighbours is a closed box (dry
-        // neighbours act as walls): it cannot drain, and its Fifsf drifts with
-        // -g*eta*t until it reconnects with a jump. Dry it regardless of age,
-        // unless it holds substantial water (> (1+A331)*A344 above the
-        // criterion, i.e. it can still rewet a neighbour itself)
-        SLICELOOP4
-        if(wetcoast(i,j)==1 && p->wet[IJ]==1 && temp[IJ]==1 && !fixed(i,j))
-        {
-            int nw=0;
-
-            if(p->wet[Im1J]==1 && p->flagslice4[Im1J]>0) ++nw;
-            if(p->wet[Ip1J]==1 && p->flagslice4[Ip1J]>0) ++nw;
-
-            if(p->j_dir==1)
-            {
-                if(p->wet[IJm1]==1 && p->flagslice4[IJm1]>0) ++nw;
-                if(p->wet[IJp1]==1 && p->flagslice4[IJp1]>0) ++nw;
-            }
-
-            if(nw==0 && c->WL(i,j) <= crit + 2.0*margin)
-            {
-                temp[IJ] = 0;
-                ++ndry;
-            }
-        }
-
-        SLICELOOP4
-        if(wetcoast(i,j)==1 || fixed(i,j))
-        p->wet[IJ] = temp[IJ];
-
-        pgc->gcsl_start4Vint(p,p->wet,50);
-
-        // volume for the rewetted cells from their wet neighbours, applied
-        // to the stage and to the base state like the rewetting itself
-        wd_redistribute(p,c,pgc,eta,true);
-
-        nrewet = pgc->globalisum(nrewet);
-        ndry   = pgc->globalisum(ndry);
-
-        if(p->mpirank==0 && (p->count%p->P12==0))
-        cout<<"wetdry: rewetted "<<nrewet<<"  dried "<<ndry<<endl;
-
-        // connectivity only changes with the flags
-        if(nrewet>0 || ndry>0)
-        {
-            pgc->gcsl_start4(p,Fifsf,gcval_fifsf);
-            wd_connect(p,c,pgc,Fifsf,true);
-        }
-
-        wd_front_mask(p,pgc);
-    }
+    wd_flag_update(p,c,pgc,eta,Fifsf);
 
     // ---------------------------------------------------------------
     // 2. constraints, every stage
@@ -451,6 +283,260 @@ void fnpf_fsfbc_wd::wetdry_dynamic(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice 
 
     SLICELOOP4
     c->WL(i,j) = eta(i,j) + c->depth(i,j);
+}
+
+// the wet/dry flags of the step (first RK stage), with the halos of eta and Fifsf current; the rewetted cells get
+// Fifsf, eta and the potential of their column, the volume of the rewetting comes from the donors (also in the base
+// state); the connectivity and the front mask. The number of cells rewetted and dried.
+int fnpf_fsfbc_wd::wd_flag_update(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slice &Fifsf)
+{
+    const double crit   = c->wd_criterion;
+    const double margin = p->A331*crit;
+
+    wd_flagcount = p->count;
+
+    SLICELOOP4
+    {
+        wd_dvol(i,j) = 0.0;
+        wdref(i,j) = 0;
+    }
+
+    int nrewet=0, ndry=0;
+
+    SLICELOOP4
+    {
+        p->wet_n[IJ] = p->wet[IJ];
+        temp[IJ] = p->wet[IJ];
+
+        if(p->wet[IJ]==1 && wetage(i,j)<p->A330)
+        ++wetage(i,j);
+    }
+
+    // mesh refinement (lexer::wetfix >= 0): the cells around a patch and the covered cells
+    // of the coarser grid take the flag of their source cells, no rule here
+    auto fixed = [&](int ii, int jj) { return p->wetfix!=nullptr && p->wetfix[(ii-p->imin)*p->jmax + (jj-p->jmin)]>=0; };
+
+    SLICELOOP4
+    if(fixed(i,j))
+    temp[IJ] = p->wetfix[IJ];
+
+    SLICELOOP4
+    if(wetcoast(i,j)==1 && !fixed(i,j))
+    {
+        if(p->wet[IJ]==0)
+        {
+            int rewet=0;
+
+            if(p->wet[Ip1J]==1 && p->flagslice4[Ip1J]>0 && eta(i+1,j)>eta(i,j)+margin && c->WL(i+1,j)>crit+margin)
+            rewet=1;
+
+            if(p->wet[Im1J]==1 && p->flagslice4[Im1J]>0 && eta(i-1,j)>eta(i,j)+margin && c->WL(i-1,j)>crit+margin)
+            rewet=1;
+
+            if(p->j_dir==1)
+            {
+                if(p->wet[IJp1]==1 && p->flagslice4[IJp1]>0 && eta(i,j+1)>eta(i,j)+margin && c->WL(i,j+1)>crit+margin)
+                rewet=1;
+
+                if(p->wet[IJm1]==1 && p->flagslice4[IJm1]>0 && eta(i,j-1)>eta(i,j)+margin && c->WL(i,j-1)>crit+margin)
+                rewet=1;
+            }
+
+            if(rewet==1)
+            {
+                temp[IJ] = 1;
+                wetage(i,j) = 0;
+                // Fifsf from the wet neighbours (old mask) that are connected to
+                // the main water body; only if there are none from all wet
+                // neighbours. A wet pocket has its own Bernoulli constant, its
+                // Fifsf is aligned in wd_connect when it joins the main body
+                {
+                    double sum=0.0;
+                    int n=0;
+
+                    if(p->wet[Im1J]==1 && p->flagslice4[Im1J]>0 && wdconn(i-1,j)==1) {sum+=Fifsf(i-1,j); ++n;}
+                    if(p->wet[Ip1J]==1 && p->flagslice4[Ip1J]>0 && wdconn(i+1,j)==1) {sum+=Fifsf(i+1,j); ++n;}
+
+                    if(p->j_dir==1)
+                    {
+                    if(p->wet[IJm1]==1 && p->flagslice4[IJm1]>0 && wdconn(i,j-1)==1) {sum+=Fifsf(i,j-1); ++n;}
+                    if(p->wet[IJp1]==1 && p->flagslice4[IJp1]>0 && wdconn(i,j+1)==1) {sum+=Fifsf(i,j+1); ++n;}
+                    }
+
+                    if(n>0)
+                    {
+                    Fifsf(i,j) = sum/double(n);
+                    wdref(i,j) = 1;
+                    }
+                    else
+                    Fifsf(i,j) = wet_nb_average(p,Fifsf);   // uses the old mask: wet neighbours only
+                }
+
+                // the new cell takes up the local water level instead of
+                // starting as a dimple of depth A344 next to deeper water:
+                // half way to the wet neighbours' level, the volume comes
+                // from them (wd_redistribute below), so for one donor both
+                // end at the same level
+                const double etat = 0.5*(eta(i,j) + wet_nb_average(p,eta));
+                wd_dvol(i,j) = MAX(0.0, etat - eta(i,j));
+                eta(i,j) += wd_dvol(i,j);
+
+                // the flags change in the first RK stage: the later stages
+                // combine with the base state (e.g. 0.75*Fifsf^n + 0.25*...),
+                // which still holds the stale value of the dry cell and would
+                // reintroduce the jump; update it as well (eta^n is already
+                // the dry level, which is the rewetting level)
+                if(&Fifsf != &c->Fifsf)
+                c->Fifsf(i,j) = Fifsf(i,j);
+
+                // the column of the new cell still holds the potential of the step it dried in
+                // (0 on land): the explicit cross-derivatives of the wet columns next to it and
+                // their bed boundary condition read it before the next solve
+                for(k=-3; k<=p->knoz+3; ++k)
+                c->Fi[FIJK] = Fifsf(i,j);
+
+                k=0;
+
+                if(&eta != &c->eta)
+                c->eta(i,j) = eta(i,j);
+                ++nrewet;
+            }
+        }
+        else if(c->WL(i,j)<=crit && wetage(i,j)>=p->A330)
+        {
+            temp[IJ] = 0;
+            ++ndry;
+        }
+    }
+
+    // a single wet cell without wet face neighbours is a closed box (dry
+    // neighbours act as walls): it cannot drain, and its Fifsf drifts with
+    // -g*eta*t until it reconnects with a jump. Dry it regardless of age,
+    // unless it holds substantial water (> (1+A331)*A344 above the
+    // criterion, i.e. it can still rewet a neighbour itself)
+    SLICELOOP4
+    if(wetcoast(i,j)==1 && p->wet[IJ]==1 && temp[IJ]==1 && !fixed(i,j))
+    {
+        int nw=0;
+
+        if(p->wet[Im1J]==1 && p->flagslice4[Im1J]>0) ++nw;
+        if(p->wet[Ip1J]==1 && p->flagslice4[Ip1J]>0) ++nw;
+
+        if(p->j_dir==1)
+        {
+            if(p->wet[IJm1]==1 && p->flagslice4[IJm1]>0) ++nw;
+            if(p->wet[IJp1]==1 && p->flagslice4[IJp1]>0) ++nw;
+        }
+
+        if(nw==0 && c->WL(i,j) <= crit + 2.0*margin)
+        {
+            temp[IJ] = 0;
+            ++ndry;
+        }
+    }
+
+    SLICELOOP4
+    if(wetcoast(i,j)==1 || fixed(i,j))
+    p->wet[IJ] = temp[IJ];
+
+    pgc->gcsl_start4Vint(p,p->wet,50);
+
+    // volume for the rewetted cells from their wet neighbours, applied
+    // to the stage and to the base state like the rewetting itself
+    wd_redistribute(p,c,pgc,eta,true);
+
+    nrewet = pgc->globalisum(nrewet);
+    ndry   = pgc->globalisum(ndry);
+
+    if(p->mpirank==0 && (p->count%p->P12==0))
+    cout<<"wetdry: rewetted "<<nrewet<<"  dried "<<ndry<<endl;
+
+    // connectivity only changes with the flags
+    if(nrewet>0 || ndry>0)
+    {
+        pgc->gcsl_start4(p,Fifsf,gcval_fifsf);
+        wd_connect(p,c,pgc,Fifsf,true);
+    }
+
+    wd_front_mask(p,pgc);
+
+    return nrewet + ndry;
+}
+
+// FNPF on a device (fnpf_device), A 343 2, the first stage of a step, for the stage values of the device after their
+// relaxation: all: wetdry with its flag update (the device in double takes the stage values from here: a clamp on a cell
+// that the flag update put on the criterion is decided by the rounding of the CPU), else the flag update alone (WL and
+// the halos as wetdry and wetdry_dynamic before it). The number of cells whose flag changed, -1 without a flag update.
+int fnpf_fsfbc_wd::wd_flags(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slice &Fifsf, bool all)
+{
+    if(p->A343<2 || p->count<1 || p->count==wd_flagcount)
+    return -1;
+
+    if(all)
+    wetdry(p,c,pgc,eta,Fifsf);
+    else
+    {
+        SLICELOOP4
+        c->WL(i,j) = eta(i,j) + p->wd - c->bed(i,j);
+
+        pgc->gcsl_start4(p,c->WL,50);
+        pgc->gcsl_start4(p,eta,gcval_eta);
+        pgc->gcsl_start4(p,Fifsf,gcval_fifsf);
+
+        wd_flag_update(p,c,pgc,eta,Fifsf);
+    }
+
+    int n=0;
+
+    SLICELOOP4
+    if(p->wet[IJ]!=p->wet_n[IJ])
+    ++n;
+
+    return n;
+}
+
+// FNPF on a device (fnpf_device), A 343 2: the flag update of a step without a cell whose flag can change (the device
+// searched for them, fnk_wdc): what wd_flag_update then does - no flag, no value and no front changes - its bookkeeping
+int fnpf_fsfbc_wd::wd_flags_quiet(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    if(p->A343<2 || p->count<1 || p->count==wd_flagcount)
+    return -1;
+
+    wd_flagcount = p->count;
+
+    SLICELOOP4
+    {
+        wd_dvol(i,j) = 0.0;
+        wdref(i,j) = 0;
+        p->wet_n[IJ] = p->wet[IJ];
+
+        if(p->wet[IJ]==1 && wetage(i,j)<p->A330)
+        ++wetage(i,j);
+    }
+
+    if(p->mpirank==0 && (p->count%p->P12==0))
+    cout<<"wetdry: rewetted 0  dried 0"<<endl;
+
+    return 0;
+}
+
+int fnpf_fsfbc_wd::wd_runup(lexer *p, int ii, int jj)
+{
+    return wetcoast(ii,jj);
+}
+
+void fnpf_fsfbc_wd::wd_bed(lexer *p, fdm_fnpf *c, slice &bxx, slice &byy)
+{
+    std::visit([&](auto &ddx)
+    {
+        SLICELOOP4
+        {
+            bxx(i,j) = ddx.sxx(p,c->depth);
+
+            if(p->j_dir)
+            byy(i,j) = ddx.syy(p,c->depth);
+        }
+    }, pddx);
 }
 
 // wet cells with a dry cell inside the +-3 cell WENO stencil (x and y lines);

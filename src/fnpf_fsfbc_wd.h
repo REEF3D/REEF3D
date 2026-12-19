@@ -68,6 +68,11 @@ public:
 
     void coastline_Fz(lexer*,fdm_fnpf*,ghostcell*,slice&);
 
+    int wd_flags(lexer*,fdm_fnpf*,ghostcell*,slice&,slice&,bool) override final;
+    int wd_flags_quiet(lexer*,fdm_fnpf*,ghostcell*) override final;
+    int wd_runup(lexer*,int,int) override final;
+    void wd_bed(lexer*,fdm_fnpf*,slice&,slice&) override final;
+
     // dynamic wetting-drying (A343 2/3) of a grid whose wet flags were set from outside (mesh
     // refinement: a new patch from the old patches or its water level): the dry cells on the
     // criterion, the age, the front mask and the connectivity from these flags
@@ -94,6 +99,7 @@ private:
 
     // dynamic wetting-drying (A343 2: runup and rundown, A343 3: rundown only)
     void wetdry_dynamic(lexer*,fdm_fnpf*,ghostcell*,slice&,slice&);
+    int wd_flag_update(lexer*,fdm_fnpf*,ghostcell*,slice&,slice&);
     double wet_nb_average(lexer*,slice&);
     void wd_front_mask(lexer*,ghostcell*);
     void wd_redistribute(lexer*,fdm_fnpf*,ghostcell*,slice&,bool);

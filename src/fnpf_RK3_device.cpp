@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"fnpf_RK3.h"
 #include"fnpf_device.h"
+#include"reefcouple.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
@@ -32,21 +33,21 @@ Architect: Hans Bihs
 #include"fnpf_amr.h"
 #include<cstdlib>
 
-// FNPF on a device (A 300, fnpf_device.h): the time step of fnpf_RK3::start on the device. The CPU step is not
-// touched; without A 300 nothing of this exists.
+// FNPF on a device (N 60, fnpf_device.h): the time step of fnpf_RK3::start on the device. The CPU step is not
+// touched; without N 60 nothing of this exists.
 //
 // After a step the host takes the slices of the state (the wave gauges, the free-surface outputs, the time step); the
 // potential comes from the device when something asks for the 3D velocities (fdm_fnpf::vel3D_fill: a volume output,
 // the regression dump) and at the end of the run.
 //
-// A 300 3 (the reference device in double): the stages on the device, the Laplace equation of every stage solved on
+// N 60 3 (the reference device in double): the stages on the device, the Laplace equation of every stage solved on
 // the host by the CPU's own stage solve from the stage values of the device; the kernels of the Laplace equation
 // are compared with the CPU's (fnpf_device::check).
 
 // false: the CPU step takes this time step
 bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, ioflow *pflow)
 {
-    if(p->A300<=0 || dev_off)
+    if(p->N60<=0 || dev_off)
     return false;
 
     if(pdev==nullptr)
@@ -56,7 +57,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         if(!why.empty())
         {
         if(p->mpirank==0)
-        cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): not available with "<<why<<"; the CPU step !!!"<<endl;
+        cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"): not available with "<<why<<"; the CPU step !!!"<<endl;
 
         dev_off = true;
         return false;
@@ -67,7 +68,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
 
         if(!pdev->ok())
         {
-        cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): "<<err<<"; the CPU step !!!"<<endl;
+        cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"): "<<err<<"; the CPU step !!!"<<endl;
 
         delete pdev;
         pdev = nullptr;
@@ -75,22 +76,41 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         return false;
         }
 
+        pdev->set_fsf(p,pf);
         pdev->push(p,c);
 
-        cout<<"FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->memory_bytes())/1.0e6
-            <<" MB, "<<pdev->zone_columns()<<" zone columns; "<<pdev->solve_info()<<endl;
+        cout<<"FNPF on a device (N 60 "<<p->N60<<"): "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->memory_bytes())/1.0e6
+            <<" MB, "<<pdev->zone_columns()<<" zone columns, fsfdisc text "<<pdev->disc_text()<<"; "<<pdev->solve_info()<<endl;
+
+        if(pdev->dynamic_coast())
+        cout<<"FNPF on a device: dynamic wetting and drying (A 343 2): the flag update by the CPU on the host"
+            <<(p->N60==3 ? ", every step with wetdry of the first stage" : " in the steps in which a cell can change its flag")<<endl;
 
         if(p->A430>0.0 && !pdev->host_solve())
         cout<<"FNPF on a device: A 430 is not used, the solves stop at N 44"<<endl;
+
+        // the state for whoever reads it on the host, the maxima of the step for the time step
+        c->state_fill = [this,c](lexer *pp, ghostcell *pg, int level){ device_state(pp,c,pg,level); };
+        c->step_max = [this](lexer *pp, double *m)
+        {
+            if(pdev==nullptr || dev_off)
+            return false;
+
+            pdev->step_max(pp,m);
+            return true;
+        };
 
         // the potential for whoever asks for the 3D velocities
         const std::function<void(lexer*,ghostcell*)> fill = c->vel3D_fill;
 
         c->vel3D_fill = [this,c,fill](lexer *pp, ghostcell *pg)
         {
+            device_state(pp,c,pg,2);
             device_fields(pp,c,pg);
 
-            if(fill)
+            // the 3D velocities only where they are kept (fdm_fnpf::vel3D_make; the printer asks without them, e.g.
+            // for the breaking log P 59)
+            if(fill && c->U!=nullptr)
             fill(pp,pg);
         };
 
@@ -105,18 +125,33 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
 
     if(!pdev->zones(p,pgc,pflow))
     {
-    cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->failure()<<" (step "<<p->count<<"); the CPU step from here !!!"<<endl;
+    cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"): "<<pdev->failure()<<" (step "<<p->count<<"); the CPU step from here !!!"<<endl;
+
+    pdev->waves_off();
 
     dev_fi = false;
+    device_state(p,c,pgc,2);
     device_fields(p,c,pgc);
     dev_off = true;
+    c->state_fill = nullptr;
+    c->step_max = nullptr;
     return false;
+    }
+
+    {
+    const std::string wn = pdev->wave_note();
+    if(!wn.empty())
+    cout<<"FNPF on a device: "<<wn<<endl;
     }
 
     // A 430: the tolerance of the stage solves, A 321: their start values (fnpf_RK3::start)
     fnpf_laplace_cds2::stage_tol = true;
     const bool sv = (p->A321>=1);
     const bool kc = (p->A321>=2 && p->N10==1);
+
+    // A 350 4, 5: the relaxation zones without crest points (fnpf_rk::stage_surface; once)
+    if(p->A350==4 || p->A350==5)
+    pf->breaking_zones(p,pflow);
 
     for(int s=0; s<3; ++s)
     {
@@ -128,6 +163,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             slice &f = s==0 ? static_cast<slice&>(frk1) : (s==1 ? static_cast<slice&>(frk2) : static_cast<slice&>(c->Fifsf));
 
             pdev->sync();
+            pdev->break_info();
             pdev->pull_stage(p,c,s,e,f);
 
             // as stage_surface after fsfdisc
@@ -156,14 +192,18 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         {
             if(!pdev->solve(p,s))
             {
-            cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->failure()<<" (step "<<p->count<<") !!!"<<endl;
+            cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"): "<<pdev->failure()<<" (step "<<p->count<<") !!!"<<endl;
             pgc->final(true);
             exit(1);
             }
 
+            pdev->break_info();
             pdev->fz(s);
         }
     }
+
+    if(pdev->has_breaking() && p->mpirank==0 && (p->count%p->P12==0))
+    cout<<"breaking: "<<pdev->breaking_cells()<<endl;
 
     fnpf_laplace_cds2::stage_tol = false;
 
@@ -171,17 +211,56 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
 
     if(!pdev->sync())
     {
-    cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->failure()<<" (step "<<p->count<<") !!!"<<endl;
+    cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"): "<<pdev->failure()<<" (step "<<p->count<<") !!!"<<endl;
     pgc->final(true);
     exit(1);
     }
 
     const double t1 = pgc->timer();
 
-    // the slices of the state; the potential when it is asked for (device_fields), with the regression dump and at
-    // the end of the run now
+    // the state stays on the device: the host takes eta, the slices of the state or the potential when something
+    // reads them (fdm_fnpf::state_fill, vel3D_fill; the time step takes its maxima from the device, step_max).
+    // Every step: with the regression dump, a coupled receiver, the solve on the host (N 60 3)
+    dev_fi = dev_st = dev_eta = false;
+
+    if(getenv("REEF3D_REGRESSION_DIR")!=nullptr || reefcouple::sender!=nullptr || pdev->host_solve())
+    device_state(p,c,pgc,2);
+
+    const bool last = (p->count>=p->N45 || p->simtime+p->dt>=p->N41);
+
+    if(getenv("REEF3D_REGRESSION_DIR")!=nullptr || last)
+    {
+    device_state(p,c,pgc,2);
+    device_fields(p,c,pgc);
+    }
+
+    dev_tstep += t1-t0;
+    ++dev_steps;
+
+    if(last)
+    device_summary(p);
+
+    return true;
+}
+
+// the state of the device on the host: level 1 eta (the gauges), 2 the slices of the state, sigma and the ghost cells
+// as the CPU step leaves them
+void fnpf_RK3::device_state(lexer *p, fdm_fnpf *c, ghostcell *pgc, int level)
+{
+    if(pdev==nullptr || dev_off || dev_st || (level<2 && dev_eta))
+    return;
+
+    const double t1 = pgc->timer();
+
+    if(level<2)
+    {
+    pdev->pull_eta(c);
+    dev_eta = true;
+    dev_tpull += pgc->timer()-t1;
+    return;
+    }
+
     pdev->pull(p,c,false);
-    dev_fi = false;
 
     {
     // sigz (and ZSN, ZSP while allocated) of the state, the ghost cells of WL
@@ -222,19 +301,9 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     c->vel_state = 2;
     }
 
-    const bool last = (p->count>=p->N45 || p->simtime+p->dt>=p->N41);
-
-    if(getenv("REEF3D_REGRESSION_DIR")!=nullptr || last)
-    device_fields(p,c,pgc);
-
-    dev_tstep += t1-t0;
+    dev_st = dev_eta = true;
+    ++dev_states;
     dev_tpull += pgc->timer()-t1;
-    ++dev_steps;
-
-    if(last)
-    device_summary(p);
-
-    return true;
 }
 
 // the fields the slices of a step do not hold: the gradients of fsfdisc and the potential with its ghost nodes, as
@@ -271,10 +340,18 @@ void fnpf_RK3::device_summary(lexer *p)
 
     cout<<"FNPF device: "<<dev_steps<<" steps on "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->launches())/n<<" launches and "
         <<double(pdev->syncs())/n<<" waits per step, "<<1000.0*dev_tstep/n<<" ms per step ("<<1000.0*pdev->wait_time()/n
-        <<" ms waiting for the device), "<<1000.0*dev_tpull/n<<" ms for the fields ("<<dev_fulls<<" times the potential), device busy "
+        <<" ms waiting for the device), "<<1000.0*dev_tpull/n<<" ms for the fields ("<<dev_states<<" times the slices of the state, "<<dev_fulls<<" times the potential), device busy "
         <<pdev->busy_time()<<" s"<<endl;
 
     cout<<"FNPF device: "<<pdev->solve_info()<<endl;
+
+    if(pdev->has_breaking())
+    cout<<"FNPF device: breaking (A 350 "<<p->A350<<(p->A350>=4 ? ", the crest tracking on the host" : (p->A350>=2 ? ", the model on the host" : ""))<<(p->A352>=1 && p->A352<=3 ? ", the filter of A 352 on the host" : "")<<"), "<<pdev->damp_fields()<<" damped fields, "<<setprecision(4)<<pdev->damp_sweeps()<<" sweeps per field"<<endl;
+
+    if(pdev->dynamic_coast())
+    cout<<"FNPF device: wetting and drying (A 343 2): "<<pdev->flag_updates()<<" flag updates ("<<pdev->quiet_updates()
+        <<" without a cell whose flag can change), "<<pdev->flag_changes()<<" flags changed, "<<setprecision(4)
+        <<1000.0*pdev->wd_host_time()/n<<" ms per step on the host"<<endl;
 
     for(const fnpf_device::diff &d : pdev->differences())
     cout<<"FNPF device check: "<<d.name<<": largest difference from the CPU "<<setprecision(3)<<d.d<<" (largest value "<<d.v<<")"<<endl;

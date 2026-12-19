@@ -180,6 +180,53 @@ printer_fnpf::printer_fnpf(lexer* p, fdm_fnpf *c, ghostcell *pgc)
 
 void printer_fnpf::start(lexer* p, fdm_fnpf* c,ghostcell* pgc, ioflow *pflow)
 {
+    // a device holds the state (N 60): eta (1) or the slices of the state (2) for what is written now; full: with
+    // the potential and the 3D velocities for the outputs that read them
+    auto st = [&](int level){ if(c->state_fill) c->state_fill(p,pgc,level); };
+    auto full = [&](){ if(c->state_fill) { c->state_fill(p,pgc,2); if(c->vel3D_fill) c->vel3D_fill(p,pgc); } };
+
+    if(c->state_fill)
+    {
+        if(p->P51>0 || p->P110==1)
+        st(1);
+
+        if(p->P65>0 || p->P66>0 || pscour!=nullptr || pscourbed!=nullptr || p->P59==1 || (p->count>0 && p->P140>0)
+           || (p->count>0 && p->count%p->P80==0 && (p->P85>0 || p->P88>0)))
+        full();
+
+        const bool pr = (p->count%p->P20==0 && p->P30<0.0 && p->P34<0.0 && p->P20>0)
+                     || ((p->simtime>p->printtime && p->P30>0.0 && p->P34<0.0) || (p->count==0 &&  p->P30>0.0));
+        bool pi = false;
+        for(int qn=0; qn<p->P35; ++qn)
+        if(p->simtime>printtime_wT[qn] && p->simtime>=p->P35_ts[qn] && p->simtime<=(p->P35_te[qn]+0.5*p->P35_dt[qn]))
+        pi = true;
+
+        bool pfs = (((p->count%p->P181==0 && p->P182<0.0 && p->P180==1 )|| (p->count==0 &&  p->P182<0.0 && p->P180==1)) && p->P181>0)
+                || ((p->simtime>p->fsfprinttime && p->P182>0.0 && p->P180==1) || (p->count==0 &&  p->P182>0.0 && p->P180==1));
+        if(p->P180==1)
+        {
+        for(int qn=0; qn<p->P184; ++qn)
+        if(p->count%p->P184_dit[qn]==0 && p->count>=p->P184_its[qn] && p->count<=(p->P184_ite[qn]))
+        pfs = true;
+
+        for(int qn=0; qn<p->P185; ++qn)
+        if(p->simtime>printfsftime_wT[qn] && p->simtime>=p->P185_ts[qn] && p->simtime<=(p->P185_te[qn]+0.5*p->P185_dt[qn]))
+        pfs = true;
+        }
+
+        const bool pbd = (p->count==0 && p->P187!=1) || !bed_printed;
+        const bool pln = ((p->P52>0 || p->P56>0) && p->count%p->P54==0 && p->P55<0.0)
+                      || ((p->P52>0 || p->P56>0) && ((p->simtime>p->probeprinttime && p->P55>0.0) || (p->count==0 && p->P55>0.0)));
+        const bool pst = (p->P40>0 && p->P41>0 && p->count%p->P41==0 && p->P42<0.0 && (p->P46==0 || (p->count>=p->P46_is && p->count<p->P46_ie)))
+                      || (p->P40>0 && p->P42>0.0 && (p->simtime>p->stateprinttime || p->count==0) && (p->P47==0 || (p->simtime>=p->P47_ts && p->simtime<p->P47_te)));
+
+        if(pr || pi || pfs || pbd || pst)
+        full();
+
+        if(pln)
+        st(2);
+    }
+
     // Gages
     if(p->P51>0)
     pwsf->height_gauge(p,c,pgc,c->eta);
@@ -317,6 +364,13 @@ void printer_fnpf::start(lexer* p, fdm_fnpf* c,ghostcell* pgc, ioflow *pflow)
 
 void printer_fnpf::print_stop(lexer* p, fdm_fnpf *c, ghostcell* pgc)
 {
+    if(c->state_fill)
+    {
+    c->state_fill(p,pgc,2);
+    if(c->vel3D_fill)
+    c->vel3D_fill(p,pgc);
+    }
+
     if(p->P180==1)
     print_fsf(p,c,pgc);
 

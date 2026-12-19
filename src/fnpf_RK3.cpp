@@ -43,8 +43,8 @@ fnpf_RK3::~fnpf_RK3()
 
 void fnpf_RK3::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, convection *pconvec, ioflow *pflow, reini *preini)
 {
-    // A 300: the time step on a device (fnpf_RK3_device.cpp)
-    if(p->A300>0 && device_step(p,c,pgc,psolv,pflow))
+    // N 60: the time step on a device (fnpf_RK3_device.cpp)
+    if(p->N60>0 && device_step(p,c,pgc,psolv,pflow))
     return;
 
     // A 430: the tolerance of the stage solves (fnpf_laplace_cds2)

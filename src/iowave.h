@@ -214,6 +214,13 @@ public:
     std::string nhflow_device_edges(lexer*,fdm_nhf*,nhflow_device_waves*) override final;
     void nhflow_device_bg(lexer*,fdm_nhf*,nhflow_device_waves*) override final;
     bool nhf_dev_targets=false;
+
+    // the FNPF device (N 60): the wave theory of the generation zone as it evaluates it (iowave_fnpf_device.cpp)
+    std::string fnpf_device_waves(lexer*,ghostcell*,::fnpf_device_waves*) override final;
+    void fnpf_device_probe(lexer*,ghostcell*,double) override final;
+    double fnpf_device_ramp(lexer*) override final;
+    void fnpf_device_targets(bool on) override final {fnpf_dev_targets = on;}
+    bool fnpf_dev_targets=false;
     
     void nhflow_precalc_relax(lexer*,fdm_nhf*,ghostcell*);
     void nhflow_precalc_relax_ini(lexer*,fdm_nhf*,ghostcell*);
