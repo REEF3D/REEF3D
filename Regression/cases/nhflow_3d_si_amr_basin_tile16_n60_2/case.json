@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_si_amr_basin_tile16",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_amr_basin_tile16",
+ "same_as_rtol": 0.0005,
+ "description": "nhflow_3d_si_amr_basin_tile16 on the reference device in single precision (N 60 2): the tiled V-cycles with the rows of the device.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path with the tiled V-cycles of the eta preconditioner"
+ ],
+ "architect": "Hans Bihs"
+}

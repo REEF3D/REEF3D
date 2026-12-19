@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_si_mb_amr",
+ "env": {
+  "REEF3D_SI_TILE": "16"
+ },
+ "same_as": "nhflow_3d_si_mb_amr",
+ "same_as_rtol": 2e-06,
+ "description": "nhflow_3d_si_mb_amr with the V-cycles of the eta preconditioner in tiles of 16 x 16 cells (REEF3D_SI_TILE 16): the blocks and the patches in tiles; `same_as` the run without tiles within the tolerance of the solve. (4e-7 relative after 60 steps; 7 to 10 BiCGStab iterations against 5: tiles of 16 are small)",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "amr"
+ ],
+ "covers": [
+  "reefamr::rsi_tiles on blocks and patches"
+ ],
+ "architect": "Hans Bihs"
+}
