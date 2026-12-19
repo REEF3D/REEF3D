@@ -158,6 +158,8 @@ public:
 
     bool ok() const {return be!=nullptr;}
     std::string name() const;
+    //  the text of fsfdisc in use: 0 the stride of y a literal, 1 from the parameters
+    int disc_text() const {return dvar;}
     //  A 300 3: the Laplace equation is solved on the host
     bool host_solve() const {return rmg==nullptr;}
 
@@ -275,6 +277,7 @@ private:
     // kernel); after every solve the residual of the equations of the device is formed on the host in double
     bool chk=false;
     bool chkvar=false;
+    int dvar=0;
     std::map<std::string,std::pair<double,std::string> > dets;
     long rmgbytes=0;
     std::vector<unsigned char> shF, shB;

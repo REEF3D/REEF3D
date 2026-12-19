@@ -78,7 +78,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         pdev->push(p,c);
 
         cout<<"FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->memory_bytes())/1.0e6
-            <<" MB, "<<pdev->zone_columns()<<" zone columns; "<<pdev->solve_info()<<endl;
+            <<" MB, "<<pdev->zone_columns()<<" zone columns, fsfdisc text "<<pdev->disc_text()<<"; "<<pdev->solve_info()<<endl;
 
         if(p->A430>0.0 && !pdev->host_solve())
         cout<<"FNPF on a device: A 430 is not used, the solves stop at N 44"<<endl;

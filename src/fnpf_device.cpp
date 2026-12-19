@@ -893,6 +893,87 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
             set(FA_ML,long(m)*nz+k,v[m]);
         }
     }
+
+    // fsfdisc of the device against the same kernel on the CPU, on a field with steps in both directions. The Metal
+    // compiler (M3 Max, Dec 2026) gave the WENO gradients of y with nearly linear weights for one text of the kernel
+    // and the numbers of the CPU for another: the texts are tried in turn (the stride of y a literal, from the
+    // parameters) and the first that gives the numbers of the CPU is used; with none the device is refused
+    if(bits==32)
+    {
+        const size_t nF = size_t(offF[FA_N])*4;
+        std::vector<unsigned char> keep(nF), sh(nF);
+        std::memcpy(keep.data(),F,nF);
+        float *f = (float*)F;
+
+        for(long q=0; q<NS; ++q)
+        {
+            const long ii = q/p->jmax, jj = q - ii*p->jmax;
+            const double ve = 0.1*sin(0.37*double(ii)) + 0.1*cos(0.23*double(jj)) + (((ii+2*jj)%7)<3 ? 0.08 : 0.0);
+            const double vf = 2.0*cos(0.31*double(ii)) - 1.5*sin(0.29*double(jj)) + (((2*ii+jj)%5)<2 ? 0.7 : 0.0);
+            f[offF[FA_E1]+2*q] = float(ve);
+            f[offF[FA_E1]+2*q+1] = float(ve-double(float(ve)));
+            f[offF[FA_F1]+2*q] = float(vf);
+            f[offF[FA_F1]+2*q+1] = float(vf-double(float(vf)));
+        }
+
+        fnk_host_par H = *H0;
+        columns(H);
+        int *a = H.a;
+        a[0] = int(offF[FA_E1]); a[1] = int(offF[FA_F1]); a[2] = int(offF[FA_WL]); a[3] = int(offF[FA_DEP]);
+        a[4] = int(offF[FA_FX]); a[5] = int(offF[FA_EX]); a[6] = int(offF[FA_EXX]);
+        a[7] = int(offF[FA_FY]); a[8] = int(offF[FA_EY]); a[9] = int(offF[FA_EYY]);
+        a[10] = int(offF[FA_TX]); a[11] = int(offF[FA_TY]);
+        a[30] = 1;
+
+        fnk32::fnk_par P;
+        std::string e;
+        bool good = true;
+        dvar = -1;
+
+        for(int var=0; var<2 && dvar<0 && good; ++var)
+        {
+            a[31] = var;
+            std::memcpy(sh.data(),F,nF);
+            be->launch(FNK_disc,H);
+            good = be->sync(e);
+            fnk_par_from<fnk32::fnk_par,float>(P,H);
+            fnk32::fnk_run(FNK_disc,P,(float*)sh.data(),B,I,0,fnk_items(FNK_disc,H));
+
+            const float *fc = (const float*)sh.data();
+            const int out[7] = {FA_WL,FA_FX,FA_EX,FA_EXX,FA_FY,FA_EY,FA_EYY};
+            bool same = good;
+
+            for(int m=0; m<7; ++m)
+            {
+                double d=0.0, v=0.0;
+                for(long q=offF[out[m]]; q<offF[out[m]+1]; ++q)
+                {
+                d = MAX(d,fabs(double(f[q])-double(fc[q])));
+                v = MAX(v,fabs(double(fc[q])));
+                if(!std::isfinite(f[q]))
+                d = 1.0e30;
+                }
+
+                if(d>1.0e-5*v)
+                same = false;
+            }
+
+            if(same)
+            dvar = var;
+        }
+
+        std::memcpy(F,keep.data(),nF);
+
+        if(dvar<0)
+        {
+        err = good ? "fsfdisc on the device does not give the numbers of the same kernel on the CPU" : e;
+        delete rmg;
+        rmg = nullptr;
+        delete be;
+        be = nullptr;
+        return;
+        }
+    }
 }
 
 fnpf_device::~fnpf_device()
@@ -1006,8 +1087,8 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
     if(rmg!=nullptr)
     cmp((const float*)(B+rmgoff),(const float*)(shB.data()+rmgoff),size_t(rmgbytes)/4);
 
-    const int var = kernel==FNK_disc ? H.a[31] : 0;
-    const std::string kname = std::string("kernel ")+names[kernel]+(var>0 ? " variant "+std::to_string(var) : std::string());
+    const int var = (kernel==FNK_disc && H.a[31]!=dvar) ? H.a[31]+1 : 0;
+    const std::string kname = std::string("kernel ")+names[kernel]+(var>0 ? " variant "+std::to_string(var-1) : std::string());
 
     if(var==0)
     note((kname+": the device against the same kernel on the CPU").c_str(),d,v);
@@ -1256,20 +1337,21 @@ void fnpf_device::stage(lexer *p, int s)
     a[4] = int(offF[FA_FX]); a[5] = int(offF[FA_EX]); a[6] = int(offF[FA_EXX]);
     a[7] = int(offF[FA_FY]); a[8] = int(offF[FA_EY]); a[9] = int(offF[FA_EYY]);
     a[10] = int(offF[FA_TX]); a[11] = int(offF[FA_TY]);
-    a[30] = 1; a[31] = 0;
+    a[30] = 1; a[31] = dvar;
     run(FNK_disc,H);
 
     // REEF3D_FNPF_DEVICE_CHECK=2: the variants of the y direction of fsfdisc (the stride from the parameters; the numbers
     // inside the WENO gradient as its result), each against the CPU; the last launch gives the gradients again
     if(chk && chkvar && bits==32)
     {
-        for(int v=1; v<=25; v = v==1 ? 11 : v+1)
+        for(int v=0; v<=25; v = v==1 ? 11 : v+1)
+        if(v!=dvar)
         {
         a[31] = v;
         run(FNK_disc,H);
         }
 
-        a[31] = 0;
+        a[31] = dvar;
         run(FNK_disc,H);
     }
 
