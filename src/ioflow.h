@@ -156,7 +156,7 @@ public:
     // ... the device computes the targets: the host skips nhflow_precalc_relax
     virtual void nhflow_device_targets(bool) {}
 
-    // the FNPF device (A 300, fnpf_device): the wave theory of the generation zone as the device evaluates it
+    // the FNPF device (N 60, fnpf_device): the wave theory of the generation zone as the device evaluates it
     // (fnpf_device_waves.h); returns why it cannot, empty if it can. w may be nullptr
     virtual std::string fnpf_device_waves(lexer*,ghostcell*,fnpf_device_waves *w) {return std::string("no wave generation");}
     // ... the targets of the generation zone set to v (for the factor of the target in eta_relax and fifsf_relax)

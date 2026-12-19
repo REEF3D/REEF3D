@@ -45,7 +45,7 @@ private:
     slice4 frk1,frk2;
     slice4 ek,fk;   // stage tendencies deta/dt, dFifsf/dt
 
-    // FNPF on a device (A 300, fnpf_RK3_device.cpp): the time step on the device (false: the CPU step), the fields of
+    // FNPF on a device (N 60, fnpf_RK3_device.cpp): the time step on the device (false: the CPU step), the fields of
     // fdm_fnpf the slices of a step do not hold, the summary at the end of the run
     bool device_step(lexer*, fdm_fnpf*, ghostcell*, solver*, ioflow*);
     void device_fields(lexer*, fdm_fnpf*, ghostcell*);

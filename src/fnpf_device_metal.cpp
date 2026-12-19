@@ -20,11 +20,11 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-//  FNPF device for the Apple Silicon GPU (A 300 1), in plain C++.
+//  FNPF device for the Apple Silicon GPU (N 60 1), in plain C++.
 //
 //  Compiled into every build; active on macOS (fnpf_device.h: REEF3D_FNPF_METAL, off with -DREEF3D_NO_METAL),
 //  elsewhere this file is empty.  The way of nhflow_device_metal.cpp: the Objective-C runtime and the Metal framework
-//  are opened with dlopen() when A 300 1 asks for the GPU, Metal is driven through objc_msgSend, and the kernels are
+//  are opened with dlopen() when N 60 1 asks for the GPU, Metal is driven through objc_msgSend, and the kernels are
 //  the text of fnpf_device_kernels.h plus the entry points made here from the list of the kernels, compiled at run
 //  time.
 //

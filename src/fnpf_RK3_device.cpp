@@ -32,21 +32,21 @@ Architect: Hans Bihs
 #include"fnpf_amr.h"
 #include<cstdlib>
 
-// FNPF on a device (A 300, fnpf_device.h): the time step of fnpf_RK3::start on the device. The CPU step is not
-// touched; without A 300 nothing of this exists.
+// FNPF on a device (N 60, fnpf_device.h): the time step of fnpf_RK3::start on the device. The CPU step is not
+// touched; without N 60 nothing of this exists.
 //
 // After a step the host takes the slices of the state (the wave gauges, the free-surface outputs, the time step); the
 // potential comes from the device when something asks for the 3D velocities (fdm_fnpf::vel3D_fill: a volume output,
 // the regression dump) and at the end of the run.
 //
-// A 300 3 (the reference device in double): the stages on the device, the Laplace equation of every stage solved on
+// N 60 3 (the reference device in double): the stages on the device, the Laplace equation of every stage solved on
 // the host by the CPU's own stage solve from the stage values of the device; the kernels of the Laplace equation
 // are compared with the CPU's (fnpf_device::check).
 
 // false: the CPU step takes this time step
 bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, ioflow *pflow)
 {
-    if(p->A300<=0 || dev_off)
+    if(p->N60<=0 || dev_off)
     return false;
 
     if(pdev==nullptr)
@@ -56,7 +56,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         if(!why.empty())
         {
         if(p->mpirank==0)
-        cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): not available with "<<why<<"; the CPU step !!!"<<endl;
+        cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"): not available with "<<why<<"; the CPU step !!!"<<endl;
 
         dev_off = true;
         return false;
@@ -67,7 +67,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
 
         if(!pdev->ok())
         {
-        cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): "<<err<<"; the CPU step !!!"<<endl;
+        cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"): "<<err<<"; the CPU step !!!"<<endl;
 
         delete pdev;
         pdev = nullptr;
@@ -77,7 +77,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
 
         pdev->push(p,c);
 
-        cout<<"FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->memory_bytes())/1.0e6
+        cout<<"FNPF on a device (N 60 "<<p->N60<<"): "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->memory_bytes())/1.0e6
             <<" MB, "<<pdev->zone_columns()<<" zone columns, fsfdisc text "<<pdev->disc_text()<<"; "<<pdev->solve_info()<<endl;
 
         if(p->A430>0.0 && !pdev->host_solve())
@@ -105,7 +105,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
 
     if(!pdev->zones(p,pgc,pflow))
     {
-    cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->failure()<<" (step "<<p->count<<"); the CPU step from here !!!"<<endl;
+    cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"): "<<pdev->failure()<<" (step "<<p->count<<"); the CPU step from here !!!"<<endl;
 
     pdev->waves_off();
 
@@ -164,7 +164,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         {
             if(!pdev->solve(p,s))
             {
-            cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->failure()<<" (step "<<p->count<<") !!!"<<endl;
+            cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"): "<<pdev->failure()<<" (step "<<p->count<<") !!!"<<endl;
             pgc->final(true);
             exit(1);
             }
@@ -179,7 +179,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
 
     if(!pdev->sync())
     {
-    cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->failure()<<" (step "<<p->count<<") !!!"<<endl;
+    cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"): "<<pdev->failure()<<" (step "<<p->count<<") !!!"<<endl;
     pgc->final(true);
     exit(1);
     }

@@ -36,7 +36,7 @@ class slice;
 class reefmg_device;
 struct fnk_host_par;
 
-//  FNPF on a device (A 300): the RK3 time step of a plain wave basin on one
+//  FNPF on a device (N 60): the RK3 time step of a plain wave basin on one
 //  rank - the free-surface conditions, the relaxation zones, the sigma grid,
 //  the Laplace equation and its solve - on the GPU.
 //
@@ -54,12 +54,12 @@ struct fnk_host_par;
 //  (pull): the wave gauges, the free-surface outputs and the time step read
 //  them; the potential when an output of the fields is due.
 //
-//    A 300 1  Metal - the GPU of an Apple Silicon Mac (fnpf_device_metal.cpp,
+//    N 60 1  Metal - the GPU of an Apple Silicon Mac (fnpf_device_metal.cpp,
 //             in every macOS build)
-//    A 300 2  reference - the same kernels in loops on the CPU, single
+//    N 60 2  reference - the same kernels in loops on the CPU, single
 //             precision and the REEFMG reference device; for testing the
 //             device path on any machine
-//    A 300 3  reference in double - the CPU step to round-off, the Laplace
+//    N 60 3  reference in double - the CPU step to round-off, the Laplace
 //             equation solved on the host by the solver of the CPU step; the
 //             kernels of the Laplace equation are compared with the assembly
 //             of the CPU in every stage (the largest differences in the
@@ -96,14 +96,14 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_ZTE, FA_ZWE,                 // the zones of eta: targets (double-float), weights 1 - A
                 FA_ZTF, FA_ZWF,                 // ... of Fifsf
                 FA_FN,                          // Fi of the time level (A 321; the layout of level 0, double-float)
-                FA_X, FA_R, FA_MC, FA_ML,       // A 300 3: Fi, the right-hand side, the column data, the layers
+                FA_X, FA_R, FA_MC, FA_ML,       // N 60 3: Fi, the right-hand side, the column data, the layers
                 FA_WC, FA_WT,                   // the wave theory on the device (fnk_wave): the constants of the components,
                 FA_WCS, FA_WSS, FA_WK,          // cos, sin of - w t - e; cos, sin of the phases; the factors of the columns
                 FA_N};
 
 //  arrays of bytes
 enum fnf_byte {FB_WALL=0,                       // the walls of the columns: 1 i-1, 2 i+1, 4 j-1, 8 j+1
-               FB_RMG,                          // level 0 of the REEFMG device hierarchy (A 300 1/2)
+               FB_RMG,                          // level 0 of the REEFMG device hierarchy (N 60 1/2)
                FB_N};
 
 //  arrays of integers
@@ -154,10 +154,10 @@ struct fnpf_device_waves;
 class fnpf_device
 {
 public:
-    //  why A 300 cannot run this case; empty if it can.  After the initialisation of FNPF
+    //  why N 60 cannot run this case; empty if it can.  After the initialisation of FNPF
     static std::string unsupported(lexer*,fdm_fnpf*);
 
-    //  the backend of A 300, the arrays, the static fields, the ghost cell lists and the zones; err if not available
+    //  the backend of N 60, the arrays, the static fields, the ghost cell lists and the zones; err if not available
     fnpf_device(lexer*,fdm_fnpf*,ghostcell*,ioflow*,std::string &err);
     ~fnpf_device();
 
@@ -165,12 +165,12 @@ public:
     std::string name() const;
     //  the text of fsfdisc in use: 0 the stride of y a literal, 1 from the parameters
     int disc_text() const {return dvar;}
-    //  A 300 3: the Laplace equation is solved on the host
+    //  N 60 3: the Laplace equation is solved on the host
     bool host_solve() const {return rmg==nullptr;}
 
     //  the state of fdm_fnpf to the device: eta, Fifsf, the gradients of fsfdisc, Fz, Fi
     void push(lexer*,fdm_fnpf*);
-    //  Fi of fdm_fnpf to the device (A 300 3: after the solve of the host)
+    //  Fi of fdm_fnpf to the device (N 60 3: after the solve of the host)
     void push_fi(lexer*,fdm_fnpf*);
 
     //  the relaxation zones of this step from the routines of the CPU (after its wave generation of the step);
@@ -191,13 +191,13 @@ public:
     //  wait for the device
     bool sync();
 
-    //  the stage values of stage s to slices of the host, and the fields of fsfdisc to fdm_fnpf (A 300 3)
+    //  the stage values of stage s to slices of the host, and the fields of fsfdisc to fdm_fnpf (N 60 3)
     void pull_stage(lexer*,fdm_fnpf*,int s,slice &e,slice &f);
     //  the state of the device to fdm_fnpf: the slices of the time step and the gauges; all: the gradients of
     //  fsfdisc and Fi (the nodes below the free surface) as well
     void pull(lexer*,fdm_fnpf*,bool all);
 
-    //  A 300 3: the kernels of the Laplace equation against the CPU (after its stage solve): the bed ghost nodes,
+    //  N 60 3: the kernels of the Laplace equation against the CPU (after its stage solve): the bed ghost nodes,
     //  the right-hand side, the rows of the operator from the column data, Fz; the largest differences are kept
     void check(lexer*,fdm_fnpf*);
     void check_bed(lexer*,fdm_fnpf*);
@@ -239,7 +239,7 @@ private:
     double val(int a,long q) const;
     void setd(int a,long q,double v);
     double vald(int a,long q) const;
-    //  ... of an array of level 0 (the REEFMG array, or the array of the numbers with A 300 3)
+    //  ... of an array of level 0 (the REEFMG array, or the array of the numbers with N 60 3)
     void set0(int ra,int fa,long q,double v,bool df);
     double val0(int ra,int fa,long q,bool df) const;
 
@@ -257,7 +257,7 @@ private:
     int hh=0, si=0, sk=0;
     long n0=0;                    // entries of a field of level 0
 
-    //  the solve on the device (A 300 1/2): a REEFMG device hierarchy (reefmg_device.h) whose level 0 lies in B at
+    //  the solve on the device (N 60 1/2): a REEFMG device hierarchy (reefmg_device.h) whose level 0 lies in B at
     //  rmgoff (page aligned): the V-cycles in single precision, the outer BiCGStab in double-float (N 28)
     reefmg_device *rmg=nullptr;
     int rmglev=0;
@@ -293,7 +293,7 @@ private:
     long nlaunch=0, nsync=0;
     std::string fail;
 
-    // REEF3D_FNPF_DEVICE_CHECK=1 (A 300 1/2, small cases): every launch is repeated by the kernels in loops on the
+    // REEF3D_FNPF_DEVICE_CHECK=1 (N 60 1/2, small cases): every launch is repeated by the kernels in loops on the
     // CPU from a copy of the arrays taken before it, and the arrays are compared after it (the largest difference per
     // kernel); after every solve the residual of the equations of the device is formed on the host in double
     bool chk=false;

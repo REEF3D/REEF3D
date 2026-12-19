@@ -48,7 +48,7 @@ using std::cout;
 using std::endl;
 
 // ---------------------------------------------------------------------------------------------------------------------
-// the reference device: the kernels in loops on the CPU, in single (A 300 2) or double precision (A 300 3)
+// the reference device: the kernels in loops on the CPU, in single (N 60 2) or double precision (N 60 3)
 // ---------------------------------------------------------------------------------------------------------------------
 namespace
 {
@@ -157,9 +157,9 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(c->U!=nullptr,"the 3D velocities are stored (state files, probes, force gauges, checkpoints: fnpf_memory.h)");
     no(p->sigx!=nullptr,"the 3D sigma metrics are stored (P 85, P 88, P 140: fnpf_memory.h)");
 
-    if(p->A300!=3)
+    if(p->N60!=3)
     {
-    no(p->j_dir==0,"a 2D grid (the REEFMG device solves 3D grids; A 300 3 runs it)");
+    no(p->j_dir==0,"a 2D grid (the REEFMG device solves 3D grids; N 60 3 runs it)");
     no(p->N10!=1,"a solver other than REEFMG (N 10 1)");
     no(p->N14!=32,"the V-cycle in double precision (N 14)");
     }
@@ -585,14 +585,14 @@ void fnpf_device::waves_off()
 
 fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, std::string &err)
 {
-    const int kind = p->A300;
+    const int kind = p->N60;
 
     if(kind==1)
     {
 #if REEF3D_FNPF_METAL
     be = fnpf_device_metal_create(err);
 #else
-    err = "the Metal GPU is available on macOS only (A 300 2: the reference device)";
+    err = "the Metal GPU is available on macOS only (N 60 2: the reference device)";
 #endif
     }
 
@@ -693,7 +693,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     for(int a=0; a<FA_N; ++a)
     offF[a+1] = offF[a] + ((len[a]+3)/4)*4;
 
-    // the solve on the device (A 300 1/2): the hierarchy of reefmg_core::device_setup for one rank, level 0 in B
+    // the solve on the device (N 60 1/2): the hierarchy of reefmg_core::device_setup for one rank, level 0 in B
     std::vector<rmg_level_desc> rdesc;
     std::vector<std::vector<double> > rhx, rhy;
     const long page = sysconf(_SC_PAGESIZE)>0 ? sysconf(_SC_PAGESIZE) : 16384;
@@ -1768,7 +1768,7 @@ void fnpf_device::check(lexer *p, fdm_fnpf *c)
     const int nz = p->knoz;
     double db=0.0, vb=0.0, dr=0.0, vr=0.0, dm=0.0, vm=0.0, dz=0.0, vz=0.0;
 
-    // (the CPU solve of A 300 3 runs with N 27 0: every row is stored)
+    // (the CPU solve of N 60 3 runs with N 27 0: every row is stored)
     const bool rows = true;
     int n=0;
 

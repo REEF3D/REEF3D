@@ -26,7 +26,7 @@ Architect: Hans Bihs
 #include <vector>
 
 //  The wave theory of the generation zone of FNPF (B 98 2, iowave::fnpf_precalc_relax: eta and Fifsf at eta of the
-//  columns of the zone) as the device (A 300, fnpf_device) evaluates it itself: a first-order irregular wave
+//  columns of the zone) as the device (N 60, fnpf_device) evaluates it itself: a first-order irregular wave
 //  (wave_lib_irregular_1st) as its components.  ioflow::fnpf_device_waves fills it.
 
 struct fnpf_device_waves

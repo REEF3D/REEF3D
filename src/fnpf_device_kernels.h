@@ -25,17 +25,17 @@ Architect: Hans Bihs
 
 #include <cmath>
 
-//  The kernels of the FNPF device path (A 300): the RK3 step of a plain wave
+//  The kernels of the FNPF device path (N 60): the RK3 step of a plain wave
 //  basin, written once and compiled three times (the pattern of
 //  nhflow_device_kernels.h):
 //
-//    - as Metal Shading Language for the Apple GPU (A 300 1): the text below,
+//    - as Metal Shading Language for the Apple GPU (N 60 1): the text below,
 //      stringified into fnk_kernel_source and compiled at run time
 //      (fnpf_device_metal.cpp adds the entry points),
 //    - as C++ in namespace fnk32 (sfr = float): the reference device
-//      (A 300 2), the same arithmetic in loops on the CPU,
+//      (N 60 2), the same arithmetic in loops on the CPU,
 //    - as C++ in namespace fnk64 (sfr = double): the same scheme in double
-//      (A 300 3), which agrees with the CPU step to round-off.
+//      (N 60 3), which agrees with the CPU step to round-off.
 //
 //  The text stays inside the common subset of C++ and MSL: int, sfr, fnk_u8,
 //  structs, no long, no double, no library calls but fnk_fma and fnk_exp, no

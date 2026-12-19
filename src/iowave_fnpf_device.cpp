@@ -27,7 +27,7 @@ Architect: Hans Bihs
 #include"met_provider.h"
 #include"fnpf_device_waves.h"
 
-//  The generation zone of FNPF for the device (A 300, fnpf_device_waves.h): the targets of fnpf_precalc_relax, for
+//  The generation zone of FNPF for the device (N 60, fnpf_device_waves.h): the targets of fnpf_precalc_relax, for
 //  the cases in which they are a first-order irregular wave evaluated per column (B 89 0, B 95 0, one rank, no
 //  sources of the zones, no background).  Returns why the device cannot evaluate them, empty if it can.
 
