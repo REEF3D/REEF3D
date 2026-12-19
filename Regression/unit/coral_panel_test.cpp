@@ -2703,6 +2703,53 @@ static void test_hull_pressure()
 // two identical ships abreast at the same speed (rankine_options::pair): Wigley III, the mesh ship A at y = +d, ship B the
 // mirror image by the solver's images. Far apart: the single ship; oblique waves: the heading mirrored swaps the ships;
 // at zero speed: the two-body panel solver, with the coupling between the ships
+// the added resistance from the momentum through a control surface (rankine_options::control)
+static void test_rankine_control()
+{
+    const double L = 3.0, g = 9.81, rho = 1000.0;
+    const panel_mesh w = panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2);
+    auto ship = [&](double d) {panel_mesh m; m.append(w, 0, 1.0, 0.0, Vec3(0.0, d, 0.0)); return m;};
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false;
+    seakeeping_options so;
+    so.cog = Vec3(0.0, 0.0, -0.0175);
+    so.inertia = (rho*ship(0.0).hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+    so.free = {2, 4};
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    so.m_range = 5.0;
+    auto run = [&](double d, double U, double c)
+    {
+        rankine_options rp = ro;
+        rp.control = c;
+        if(d > 0.0) {rp.pair = d; rp.ref = Vec3(0.0, d, 0.0);}
+        seakeeping_options sp = so;
+        sp.cog(1) += d; sp.U = U;
+        rankine_seakeeping x(ship(d), rp);
+        return x.solve(sp)[0];
+    };
+    // zero speed, one ship held in head waves: the same from surfaces 0.1 L and 0.2 L away; against the far field
+    const seakeeping_result a = run(0.0, 0.0, 0.1), b = run(0.0, 0.0, 0.2);
+    check(std::fabs(a.raw_ctrl_fixed - b.raw_ctrl_fixed) < 0.03*std::fabs(a.raw_ctrl_fixed) && std::fabs(a.raw_ctrl_fixed - a.raw_fixed) < 0.3*a.raw_fixed
+          && a.raw_ctrl_fixed > 0.0,
+          fmt("Rankine control surface, zero speed, held: %.1f at 0.1 L, %.1f at 0.2 L (far field %.1f, near field %.1f)", a.raw_ctrl_fixed,
+              b.raw_ctrl_fixed, a.raw_fixed, a.raw_near_fixed));
+    // the pair at zero speed: both ships alike, and nothing from the water between them (no body in that box)
+    const seakeeping_result p = run(0.6, 0.0, 0.1);
+    check(std::fabs(p.raw_ctrl_fixed - p.raw_ctrl_fixed_b) < 1e-9*std::fabs(p.raw_ctrl_fixed) && std::fabs(p.raw_ctrl_fixed_gap) < 0.05*std::fabs(p.raw_ctrl_fixed)
+          && std::fabs(p.raw_ctrl_gap) < 0.05*std::fabs(p.raw_ctrl_fixed),
+          fmt("  pair 1.2 m apart, zero speed: ship A %.1f, ship B %.1f, the water between them %.2f (held), %.2f (free)", p.raw_ctrl_fixed,
+              p.raw_ctrl_fixed_b, p.raw_ctrl_fixed_gap, p.raw_ctrl_gap));
+    // Fn 0.3, free: the three ways (the control surface below the other two: the free surface's difference scheme
+    // does not keep the momentum, panel/README.md)
+    const seakeeping_result u = run(0.0, 0.3*std::sqrt(g*L), 0.1);
+    check(u.raw_ctrl > 0.6*u.raw_near && u.raw_ctrl < 1.1*u.raw_near,
+          fmt("  Fn 0.3, free: control surface %.1f, near field %.1f, far field %.1f", u.raw_ctrl, u.raw_near, u.raw));
+    // refused: a surface beyond the grid
+    bool rx = false;
+    try {run(0.0, 0.3*std::sqrt(g*L), 0.5);} catch(const std::exception &) {rx = true;}
+    check(rx, "  refused: a control surface beyond the free-surface grid");
+}
+
 static void test_rankine_pair()
 {
     const double L = 3.0, g = 9.81, rho = 1000.0;
@@ -2869,6 +2916,7 @@ int main()
     test_drift_control();
     test_fs_damping();
     test_rankine_pair();
+    test_rankine_control();
     test_qtf();
     test_symmetry_qtf2();
     test_sum_current();

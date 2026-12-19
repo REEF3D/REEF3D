@@ -232,6 +232,11 @@ namespace coral
         double raw_near_b = 0.0, raw_near_fixed_b = 0.0;
         Eigen::Vector4d raw_near_parts_b = Eigen::Vector4d::Zero();
         Eigen::Vector4d raw_near_parts = Eigen::Vector4d::Zero();
+        // Rankine with rankine_options::control: the added resistance from the momentum through a control surface about
+        // the ship, free and fixed, its parts for the free ship (the surface below z = 0, its waterline); pair: about ship
+        // A, about ship B, and from the box between the two (no body in it: zero if the free surface keeps the momentum)
+        double raw_ctrl = 0.0, raw_ctrl_fixed = 0.0, raw_ctrl_b = 0.0, raw_ctrl_fixed_b = 0.0, raw_ctrl_gap = 0.0, raw_ctrl_fixed_gap = 0.0;
+        Eigen::Vector2d raw_ctrl_parts = Eigen::Vector2d::Zero();
         // Rankine with the near field, the free ship: the relative wave elevation per unit wave amplitude at the middle of
         // the waterline edges of both sides (zeta: incident, diffracted and radiated waves less the vertical motion;
         // zeta_inc: the incident wave alone less the motion, what `fk` cuts the wetted surface at), the edge's length and

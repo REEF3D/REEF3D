@@ -181,6 +181,19 @@ namespace coral
         // seakeeping_result 12 x 12, raw_near ship A's and raw_near_b ship B's added resistance; raw (far field) of the
         // pair together. Dense solver; not with generalized modes, near_fade, steady_restoring or the database
         double pair = 0.0;
+        // control > 0: the added resistance a third way (seakeeping_result::raw_ctrl), from the momentum through a
+        // vertical control surface about the ship, this far [L] from the waterline (ahead of the stem, behind the stern
+        // and to the side; pair: one about each ship, the inner side at most half way to the centre plane, and one
+        // about the water between them). It follows the free-surface grid's lines through the panel centroids and goes
+        // down to control_depth/k of the longest wave. With R = -F_x, n out of the surface, zeta = -(-i w phi +
+        // W . grad phi)/g:
+        //   F_x = int [rho/4 |grad phi|^2 n_x - rho/2 Re(phi_x conj phi_n)] dS
+        //         - oint [rho g/4 |zeta|^2 n_x + rho/2 (W . n) Re(zeta conj phi_x)] dl
+        // exact for the linear solution where the steady flow on the surface is the uniform stream (then the mean
+        // second-order potential's terms are -rho U times the mean mass flux through the surface, zero); with the
+        // double-body flow its terms are left out (verbose: how far W is from the uniform stream there)
+        double control = 0.0;
+        double control_depth = 7.0;
         double gmres_tol = 1.0e-8;         // relative residual
         int gmres_restart = 100;
         int gmres_maxit = 3000;

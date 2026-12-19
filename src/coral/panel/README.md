@@ -251,7 +251,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
            [roll_linear <B44>] [roll_ikeda [roll_stations <n>] [roll_og <OG>] [roll_bilge_keel <b> <x0> <x1>] [roll_nu <nu>]
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]
   rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
-           [pair <d>] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+           [pair <d>] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -791,6 +791,7 @@ Measured (validation/26_two_ships; Wigley III, L 3 m, 48 x 10 panels a side, `fs
 Not verified: the added resistance of the close pair. Near and far field agree with the single ship when the ships
 are far apart, but for the gap of 0.3 m they differ by a factor of 3 to 10 (far field of the pair 928, 3536, 13800
 N/m2, near field per ship 47, 694, 637), on a grid on which the single ship's two values already differ by up to 2.5.
+The control surface (next section) puts the near field in the wrong for the close pair; why is not found.
 
 Against an experiment (Siregar 1995, TU Delft report 1024: a Wigley model, L 2.5 m, beside the tank wall at Fn 0.3 in
 head waves, the wall being the mirror plane; validation/26_two_ships section 4): heave and pitch free, rms difference
@@ -800,6 +801,57 @@ with the wall (B33 + B39) within 17 %, the single hull's within 6 %; the added m
 single hull included. On a larger grid for omega < 6 (fs_up 1.0, fs_down 3.0, fs_width 2.5: the default one gives the
 single hull's B33 at omega 3 as 151 against 362 kg/s, test 385); omega 2 (tau 0.30) is useless for the single hull too.
 The output has A39 and B39 at the end of the pair's row. Oblique waves and sway, roll, yaw of two ships: no experiment.
+
+### The added resistance a third way: the control surface (`control <c>`; coral 197)
+
+`control <c>` adds the mean force from the momentum through a vertical surface about the ship, c L from the waterline
+(ahead of the stem, behind the stern, to the side), down to `control_depth`/k of the longest wave (default 7). The
+surface follows the free-surface grid's lines through the panel centroids; phi and grad phi on it from the sources.
+With n out of the surface, zeta = -(-i w phi + W . grad phi)/g and R = -F_x:
+
+    F_x = int [rho/4 |grad phi|^2 n_x - rho/2 Re(phi_x conj phi_n)] dS - oint [rho g/4 |zeta|^2 n_x + rho/2 (W . n) Re(zeta conj phi_x)] dl
+
+For the uniform stream the line integral is -(rho/4g) oint (w^2 |phi|^2 - U^2 |phi_x|^2) n_x dl, which is what the
+free surface between the hull and the surface leaves of the stress integral of a harmonic phi with the Neumann-Kelvin
+condition: the result does not depend on the surface as long as the free-surface condition holds on the grid. With
+the double-body flow the mean second-order potential's terms are left out (verbose prints how far W is from the
+uniform stream on the surface: 2 % of U at 0.1 L for the Wigley hull). `pair`: a surface about each ship (the inner
+side at most half way to the centre plane) and one about the water between them, which holds no body and must give
+zero. Output: Raw_ctrl Raw_ctrl_fixed after the other columns (pair: of ship B and of the water between as well).
+
+Measured (Wigley III, 48 x 10, head waves, lambda/L 1.5; validation/26_two_ships section 5), N/m2:
+- Zero speed, held: 247, 250, 254 from surfaces 0.1, 0.2, 0.3 L away and 252 from the first grid line (finer depth
+  quadrature: no change); the far field 200, the near field 205, the wave-Green panel solver 207 (far) and 207 (its
+  control surface). So 20 % high, whatever the hull's mesh (24 x 6: 251; 80 x 16 on dx 0.06 m: 240). Boxes with no
+  body in them give -0.7 and -0.5 ahead of the bow (their two terms 150 each) and 0.3 to 13 beside the hull (terms of
+  1400); the first-order mass balance between the hull and the first grid line closes within 2 %. Free: 11.4 against
+  17.0 (far) and 15.6 (near).
+- Fn 0.3, uniform stream: the result depends on the surface. Free 557, 654, 734, 809 at 0.005, 0.05, 0.1, 0.2 L (near
+  field 1167, far field 1175), held 510, 472, 442, 391 (near 256, far 133); on dx 0.045 m 585 and 748 at 0.005 and
+  0.2 L. The discrete free-surface condition (the upwind difference of W . grad along the lines) does not keep the
+  momentum: the pair's box between the ships gives 296, 115, 90 on dx 0.081, 0.045, 0.030 m (free; held -37, -36, -17).
+- Fn 0.3, double-body flow, 0.1 L: 1296 against 1619 (far) and 1519 (near); 80 x 16 panels on dx 0.045 and 0.030 m:
+  1165 and 1143 against 1603 and 1557 (far), 1465 and 1445 (near).
+
+So it is no judge within 20 - 40 %, and it is not the default. What it does show is the close pair (centre planes 1.2
+m apart, per ship, far / near / control, in brackets the box between the ships):
+
+| | single | pair | pair / single |
+|---|---|---|---|
+| Fn 0.3 (80 x 16, dx 0.030 m) | 1557 / 1445 / 1143 | 1414 / 376 / 1183 (76) | 0.91 / 0.26 / 1.03 |
+| Fn 0.3 (48 x 10, dx 0.081 m) | 1619 / 1519 / 1296 | 1582 / 278 / 987 (305) | 0.98 / 0.18 / 0.76 |
+| Fn 0.25 | 885 / 746 / 613 | 1777 / 828 / 1166 (320) | 2.01 / 1.11 / 1.90 |
+| Fn 0.2 | 529 / 389 / 387 | 871 / 320 / 584 (77) | 1.65 / 0.82 / 1.51 |
+| Fn 0.3, heave alone free | 1002 / 1023 / 750 | 2439 / 988 / 1997 (139) | 2.43 / 0.97 / 2.66 |
+| Fn 0.3, pitch alone free | 3133 / 3250 / 3348 | 4079 / 2599 / 3689 (433) | 1.30 / 0.80 / 1.10 |
+
+The control surface follows the far field from the single ship to the pair; the near field does not. Held fixed the
+three stay together (pair 150 / 140 / 223, single 144 / 301 / 412), and at zero speed near and far field agree for the
+pair: the near field loses about 1300 - 1450 N/m2 when the close pair moves at speed. Heave alone shows it, so it is
+not the rotation of the first-order force; it is in the waterline strip or in the motion through grad p1 (their sum
+935 for the pair against 1080 alone, for a heave of 1.33 against 1.09). Refining does not close it (80 x 16: near
+field 329 and 376 on dx 0.045 and 0.030 m, far field 1373 and 1414; uniform stream 581 and 584 against 1523 and 1481).
+The cause in the near field is not found. For the close pair use the far field (`raw`, the pair together).
 
 ## Accuracy and cost
 

@@ -3221,6 +3221,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.wl_min_nh = it.get("wl_min_nh", rk.wl_min_nh);
                 rk.wl_max_kz = it.get("wl_max_kz", rk.wl_max_kz);
                 rk.gp_on_panel = it.has("gp_on_panel");
+                rk.control = it.get("control", rk.control);
+                rk.control_depth = it.get("control_depth", rk.control_depth);
                 // generalized modes (coral_panel_modes.h): 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or
                 // 'mode bending <n> <x0> <x1> [axis <z>]'; their structure (modal mass, stiffness, damping) from
                 // 'modal <name>', a modal structure defined before, else the mass and frequency of the shapes' file
@@ -3347,9 +3349,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     std::fprintf(f, "# CORAL seakeeping: L %.6g m, heading %.6g deg, rho %.6g, reference point %.6g %.6g %.6g; per unit wave "
                                  "amplitude, exp(-i we t), phase against the wave at the origin [deg]\n# Fr lambda/L w0 we |xi1| |xi2| |xi3| |xi4| |xi5| |xi6| arg_xi3 arg_xi5 "
                                  "Raw[N/m2] Raw_fixed[N/m2] A33 B33 A55 B55 A35 B35 A53 B53 |X3| |X5| Raw_near Raw_near_fixed (Rankine: pressure integration) "
-                                 "Raw_near parts: waterline grad-phi^2 motion-through-grad-p1 rotation%s%s\n", L, so.beta*180.0/M_PI, ro.rho,
+                                 "Raw_near parts: waterline grad-phi^2 motion-through-grad-p1 rotation%s%s%s\n", L, so.beta*180.0/M_PI, ro.rho,
                                  rk.ref(0), rk.ref(1), rk.ref(2), it.has("pair") ? " (pair: the columns before are ship A's, at y = +d) |xi1| arg_xi1 .. |xi6| arg_xi6 of ship B, Raw_near Raw_near_fixed of ship B, A39 B39 (heave force on ship A by the heave of ship B)"
-                                 : rk.modes.empty() ? "" : " |q1| arg_q1 .. (generalized modes)", so.roll_b44 ? " B44_visc[N m s] arg_xi4" : "");
+                                 : rk.modes.empty() ? "" : " |q1| arg_q1 .. (generalized modes)", so.roll_b44 ? " B44_visc[N m s] arg_xi4" : "",
+                                 !it.has("control") ? "" : it.has("pair") ? " Raw_ctrl Raw_ctrl_fixed (control surface, ship A) the same of ship B, of the water between the ships" : " Raw_ctrl Raw_ctrl_fixed (control surface)");
                     if(it.has("database") && !rankine) it.fail("database: method rankine");
                     for(size_t iu = 0; iu < ro.U.size(); ++iu)
                     {
@@ -3478,6 +3481,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             for(int q=6; q<(int)r.xi.size(); ++q) std::fprintf(f, " %.6e %.4f", std::abs(r.xi(q)), std::arg(r.xi(q))*180.0/M_PI);
                             if(rk.pair > 0.0) std::fprintf(f, " %.6e %.6e %.6e %.6e", r.raw_near_b, r.raw_near_fixed_b, r.A(2,8), r.B(2,8));
                             if(so.roll_b44) std::fprintf(f, " %.6e %.4f", r.b44_visc, std::arg(r.xi(3))*180.0/M_PI);
+                            if(rk.control > 0.0) std::fprintf(f, " %.6e %.6e", r.raw_ctrl, r.raw_ctrl_fixed);
+                            if(rk.control > 0.0 && rk.pair > 0.0)
+                                std::fprintf(f, " %.6e %.6e %.6e %.6e", r.raw_ctrl_b, r.raw_ctrl_fixed_b, r.raw_ctrl_gap, r.raw_ctrl_fixed_gap);
                             std::fprintf(f, "\n");
                         }
                         if(it.has("equations") && rk.pair > 0.0) it.fail("equations: not with pair");

@@ -738,6 +738,7 @@ std::vector<std::vector<seakeeping_result>> rankine_seakeeping::near_fade_solve(
             const seakeeping_result &y = f[j][i];
             x.raw = y.raw; x.raw_fixed = y.raw_fixed;
             x.raw_near = y.raw_near; x.raw_near_fixed = y.raw_near_fixed; x.raw_near_parts = y.raw_near_parts;
+            x.raw_ctrl = y.raw_ctrl; x.raw_ctrl_fixed = y.raw_ctrl_fixed; x.raw_ctrl_parts = y.raw_ctrl_parts;
             x.wl = y.wl; x.hull_p = y.hull_p;
         }
     return r;
@@ -885,6 +886,84 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         }
     }
 
+    // --- the control surface (rankine_options::control): vertical lines under free-surface centroids, per box the lines
+    // with their outward normal times the horizontal length they stand for (the polygon through the centroids, half of
+    // each edge to its ends; an open path is closed to y = 0 at both ends, its mirror image the other half)
+    struct cbox {std::vector<int> k; std::vector<double> nx, ny;};
+    std::vector<cbox> cbx;             // one ship: [0] the half box about it; pair: [0] the box about ship A, [1] the gap's half
+    std::vector<int> cidx(nF, -1), cpt;
+    std::vector<double> cz, cw;        // depths below z = 0 and their weights (3-point Gauss on intervals doubling from dx)
+    if(o.control > 0.0)
+    {
+        double ywm = 0.0;
+        for(int i = 0; i <= nx; ++i) ywm = std::max(ywm, wl.half_breadth(x0 - i*dx));
+        const double cl = o.control*L;
+        const int mc = std::max(0, (int)std::ceil(cl/dx - 0.5 - 1e-9));
+        const int ia = nup - 1 - mc, ib = nup + nhl + mc;
+        if(ia < 0 || ib >= nx) throw std::runtime_error("seakeeping (Rankine): control: the free-surface grid ends before the control surface (fs_up, fs_down)");
+        int jo = -1;
+        for(int j = 0; j < ny && jo < 0; ++j) if((Wd - ywm)*0.5*(eta[j] + eta[j + 1]) >= cl) jo = j;
+        if(jo < 0) throw std::runtime_error("seakeeping (Rankine): control: the free-surface grid ends before the control surface (fs_width)");
+        auto make = [&](const std::vector<int> &ks, bool closed)
+        {
+            cbox b;
+            const int n = (int)ks.size();
+            b.k = ks; b.nx.assign(n, 0.0); b.ny.assign(n, 0.0);
+            for(int m = 0; m < (closed ? n : n - 1); ++m)
+            {
+                const int a = m, c = (m + 1)%n;
+                const Vec3 e = fs[ks[c]].c - fs[ks[a]].c;
+                b.nx[a] += 0.5*e(1); b.ny[a] -= 0.5*e(0);
+                b.nx[c] += 0.5*e(1); b.ny[c] -= 0.5*e(0);
+            }
+            if(!closed) {b.nx[0] += fs[ks[0]].c(1); b.nx[n - 1] -= fs[ks[n - 1]].c(1);}
+            return b;
+        };
+        std::vector<int> ks;
+        if(!pair)
+        {
+            for(int j = 0; j <= jo; ++j) ks.push_back(j*nx + ia);
+            for(int i = ia + 1; i <= ib; ++i) ks.push_back(jo*nx + i);
+            for(int j = jo - 1; j >= 0; --j) ks.push_back(j*nx + ib);
+            cbx.push_back(make(ks, false));
+        }
+        else
+        {
+            // the inner side at the same distance from the waterline, at most half way to the centre plane
+            const double cli = std::min(cl, 0.5*(yc - ywm));
+            int ji = 0;
+            for(int j = 0; j < nyi; ++j) if((yc - ywm)*(1.0 - (j + 0.5)/nyi) >= cli) ji = j;
+            for(int j = ji; j < nyi; ++j) ks.push_back((ny + j)*nx + ia);
+            for(int j = 0; j <= jo; ++j) ks.push_back(j*nx + ia);
+            for(int i = ia + 1; i <= ib; ++i) ks.push_back(jo*nx + i);
+            for(int j = jo - 1; j >= 0; --j) ks.push_back(j*nx + ib);
+            for(int j = nyi - 1; j >= ji; --j) ks.push_back((ny + j)*nx + ib);
+            for(int i = ib - 1; i > ia; --i) ks.push_back((ny + ji)*nx + i);
+            cbx.push_back(make(ks, true));
+            ks.clear();
+            for(int j = 0; j <= ji; ++j) ks.push_back((ny + j)*nx + ia);
+            for(int i = ia + 1; i <= ib; ++i) ks.push_back((ny + ji)*nx + i);
+            for(int j = ji - 1; j >= 0; --j) ks.push_back((ny + j)*nx + ib);
+            cbx.push_back(make(ks, false));
+        }
+        for(const cbox &b : cbx)
+            for(int k : b.k) if(cidx[k] < 0) {cidx[k] = (int)cpt.size(); cpt.push_back(k);}
+        double k0m = 1e300;
+        for(double w : so.w0) k0m = std::min(k0m, w*w/g);
+        const double D = o.control_depth/std::min(kmin, k0m), gn[3] = {-std::sqrt(0.6), 0.0, std::sqrt(0.6)}, gw[3] = {5.0/9.0, 8.0/9.0, 5.0/9.0};
+        for(double a = 0.0, h = dx; a < D; a += h, h = a)
+            for(int q = 0; q < 3; ++q) {cz.push_back(a + 0.5*h*(1.0 + gn[q])); cw.push_back(0.5*h*gw[q]);}
+        if(o.verbose)
+        {
+            double dw = 0.0;
+            for(int k : cpt) dw = std::max(dw, (Wf[k] - Vec3(-U, 0.0, 0.0)).norm());
+            std::printf("seakeeping (Rankine): control surface: %d lines x %d depths (to %.3g m), columns %d and %d, row %d; the steady "
+                        "flow on it within %.3g of U of the uniform stream\n", (int)cpt.size(), (int)cz.size() + 1, cz.back(), ia, ib, jo,
+                        U > 0.0 ? dw/U : 0.0);
+        }
+    }
+    const int nCZ = (int)cz.size() + 1, nCP = (int)cpt.size()*nCZ;
+
     // --- the hull: generalised normals, m-terms (full, both mirror halves have the mirrored values)
     std::vector<VecX> nj, mj;
     hull_modes(U, nj, mj);
@@ -996,6 +1075,9 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     // per frequency and parity: phi, W . grad phi, grad phi and grad p1 at the hull centroids per column
     struct ndata {std::vector<int> col; Eigen::MatrixXcd phi, q, v[3], gp[3];};
     std::vector<std::vector<ndata>> nd(so.w0.size());
+    // and on the control surface: phi, grad phi per column (point: line*nCZ + depth, depth 0 at z = 0)
+    struct cdata {std::vector<int> col; Eigen::MatrixXcd phi, v[3];};
+    std::vector<std::vector<cdata>> cdt(so.w0.size());
     for(int p = 1; p >= (anti ? -1 : 1); p -= 2)
     {
         // the system for the one frequency (solve() recurses per frequency): the influence of the sources (hull, then free
@@ -1248,6 +1330,29 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     goff[lv - 1][i] = gsum;
                 }
             }
+        Eigen::MatrixXcd cphA, cvA[3];
+        if(nCP > 0)
+        {
+            cphA.resize(nCP, nr + nw);
+            for(int d = 0; d < 3; ++d) cvA[d].resize(nCP, nr + nw);
+#pragma omp parallel for schedule(dynamic, 16)
+            for(int a = 0; a < nCP; ++a)
+            {
+                const int k = cpt[a/nCZ], m = a%nCZ;
+                const Vec3 x = m == 0 ? fs[k].c : Vec3(fs[k].c - Vec3(0.0, 0.0, cz[m - 1]));
+                Eigen::RowVectorXd is(N), ig[3];
+                for(int d = 0; d < 3; ++d) ig[d].resize(N);
+                for(int j = 0; j < N; ++j)
+                {
+                    double sv;
+                    const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, m == 0 && j == nH + k, p, 0, sv);
+                    is(j) = f4*sv;
+                    for(int d = 0; d < 3; ++d) ig[d](j) = gv(d);
+                }
+                cphA.row(a) = is.cast<cplx>()*sigA;
+                for(int d = 0; d < 3; ++d) cvA[d].row(a) = ig[d].cast<cplx>()*sigA;
+            }
+        }
         // a heading's columns: the modes' and its diffraction
         auto sel = [&](const Eigen::MatrixXcd &A, int iw)
         {
@@ -1444,6 +1549,27 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                         for(int k = 0; k < 3; ++k) d.gp[k](i, c) = -rho*(-I*we*d.v[k](i, c) + gq[i](k));
                 }
                 nd[iw].push_back(d);
+            }
+            if(nCP > 0)
+            {
+                cdata d;
+                for(int c = 0; c < nr; ++c) d.col.push_back(modes[c]);
+                d.col.push_back(-1);
+                d.phi = sel(cphA, iw);
+                for(int k = 0; k < 3; ++k) d.v[k] = sel(cvA[k], iw);
+                // with the incident wave's part of parity p in the diffraction column
+                for(int a = 0; a < nCP; ++a)
+                {
+                    const int m = a%nCZ;
+                    Vec3 x = fs[cpt[a/nCZ]].c;
+                    if(m > 0) x(2) = -cz[m - 1];
+                    const cplx a1 = phiI(w0, x), a2 = phiI(w0, Vec3(x(0), -x(1), x(2)));
+                    d.phi(a, nr) += 0.5*(a1 + double(p)*a2);
+                    d.v[0](a, nr) += 0.5*ak(0)*(a1 + double(p)*a2);
+                    d.v[1](a, nr) += 0.5*ak(1)*(a1 - double(p)*a2);
+                    d.v[2](a, nr) += 0.5*ak(2)*(a1 + double(p)*a2);
+                }
+                cdt[iw].push_back(d);
             }
             if(o.verbose)
                 std::printf("seakeeping (Rankine): parity %+d, w0 %.4g we %.4g (%d/%d) %.1f s\n", p, w0, we, iw + 1, nw, secs());
@@ -1740,6 +1866,72 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 const double Rn = -(Fwl + Fv2 + Fdp + Frot);
                 if(fixed) r.raw_near_fixed = Rn;
                 else {r.raw_near = Rn; r.raw_near_parts = Eigen::Vector4d(-Fwl, -Fv2, -Fdp, -Frot);}
+            }
+        // the control surface (coral_panel_rankine.h)
+        if(nCP > 0)
+            for(int fixed = 1; fixed >= 0; --fixed)
+            {
+                struct comb {int p; Eigen::VectorXcd phi, v[3];};
+                std::vector<comb> cs;
+                for(size_t a = 0; a < cdt[iw].size(); ++a)
+                {
+                    const cdata &d = cdt[iw][a];
+                    Eigen::VectorXcd cv = Eigen::VectorXcd::Zero((int)d.col.size());
+                    for(size_t c = 0; c < d.col.size(); ++c) cv(c) = d.col[c] < 0 ? cplx(1.0) : (fixed ? cplx(0.0) : r.xi(d.col[c]));
+                    comb x;
+                    x.p = a == 0 ? 1 : -1;
+                    x.phi = d.phi*cv;
+                    for(int k = 0; k < 3; ++k) x.v[k] = d.v[k]*cv;
+                    cs.push_back(x);
+                }
+                // the resistance from a box, sh = -1 its mirror image (a field of parity p takes p; the normal's and the
+                // velocity's y both change sign, so their products do not)
+                auto boxR = [&](const cbox &b, int sh, Eigen::Vector2d &parts)
+                {
+                    double Fv = 0.0, Fw = 0.0;
+                    for(size_t a = 0; a < b.k.size(); ++a)
+                    {
+                        const int k = b.k[a];
+                        const double Nx = b.nx[a], Ny = b.ny[a];
+                        for(int m = 0; m < nCZ; ++m)
+                        {
+                            const int pt = cidx[k]*nCZ + m;
+                            cplx phi = 0.0; Eigen::Vector3cd v = Eigen::Vector3cd::Zero();
+                            for(const comb &c : cs)
+                            {
+                                const double f = sh > 0 ? 1.0 : double(c.p);
+                                phi += f*c.phi(pt);
+                                for(int q = 0; q < 3; ++q) v(q) += f*c.v[q](pt);
+                            }
+                            if(m == 0)
+                            {
+                                const cplx zeta = -(-I*we*phi + Wf[k](0)*v(0) + Wf[k](1)*v(1))/g;
+                                const double WN = Wf[k](0)*Nx + Wf[k](1)*Ny;
+                                Fw -= 0.25*rho*g*std::norm(zeta)*Nx + 0.5*rho*WN*std::real(zeta*std::conj(v(0)));
+                            }
+                            else
+                            {
+                                const cplx vN = v(0)*Nx + v(1)*Ny;
+                                Fv += cw[m - 1]*(0.25*rho*v.squaredNorm()*Nx - 0.5*rho*std::real(v(0)*std::conj(vN)));
+                            }
+                        }
+                    }
+                    parts += Eigen::Vector2d(-Fv, -Fw);
+                    return -(Fv + Fw);
+                };
+                Eigen::Vector2d pa = Eigen::Vector2d::Zero(), pb = pa, pg = pa;
+                double Ra, Rb = 0.0, Rg = 0.0;
+                if(pair)
+                {
+                    Ra = boxR(cbx[0], 1, pa); Rb = boxR(cbx[0], -1, pb);
+                    Rg = boxR(cbx[1], 1, pg) + boxR(cbx[1], -1, pg);
+                }
+                else Ra = boxR(cbx[0], 1, pa) + boxR(cbx[0], -1, pa);
+                if(fixed) {r.raw_ctrl_fixed = Ra; r.raw_ctrl_fixed_b = Rb; r.raw_ctrl_fixed_gap = Rg;}
+                else {r.raw_ctrl = Ra; r.raw_ctrl_b = Rb; r.raw_ctrl_gap = Rg; r.raw_ctrl_parts = pa;}
+                if(o.verbose)
+                    std::printf("seakeeping (Rankine): control surface (%s): %.4g (volume %.4g, waterline %.4g)%s\n", fixed ? "fixed" : "free",
+                                Ra, pa(0), pa(1), pair ? (", ship B " + std::to_string(Rb) + ", the gap " + std::to_string(Rg)).c_str() : "");
             }
         if(pair)
         {
