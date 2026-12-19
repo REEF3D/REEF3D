@@ -267,6 +267,14 @@ private:
     double twait=0.0;
     long nlaunch=0, nsync=0;
     std::string fail;
+
+    // REEF3D_FNPF_DEVICE_CHECK=1 (A 300 1/2, small cases): every launch is repeated by the kernels in loops on the
+    // CPU from a copy of the arrays taken before it, and the arrays are compared after it (the largest difference per
+    // kernel); after every solve the residual of the equations of the device is formed on the host in double
+    bool chk=false;
+    long rmgbytes=0;
+    std::vector<unsigned char> shF, shB;
+    void check_solve();
 };
 
 #endif

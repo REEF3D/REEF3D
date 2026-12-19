@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_phase37_refr_n60_2",
+ "ctrl_add": [
+  "N 69 1"
+ ],
+ "same_as": "seastate_2d_phase37_refr_n60_2",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase37_refr_n60_2 with N 69 1: all quadrants of an iteration at the same time, the refraction across the quadrant edges from the spectra before the sweep (the one case of phase37 in which the quadrants couple); within 1e-4 of the quadrants one after the other (regression.py ranks)",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_device N 69 1: sweep_qc, sdw_snap, the theta ends",
+  "seastate_implicit::device_sweep (N 69 1)"
+ ]
+}
