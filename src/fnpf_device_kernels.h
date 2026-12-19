@@ -1207,6 +1207,34 @@ FNK_INL void fnk_brow(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     F[P.a[2]+2*g+1] = nb;
 }
 
+//  per row i of the grid the largest |Us|, |Vs|, |Ws| (for the time step, fnpf_timestep): list of the knox rows:
+//  a: [0] Us, [1] Vs, [2] Ws, [3] out (3 per row)
+FNK_INL void fnk_vrow(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    sfr um = 0.0f, vm = 0.0f, wm = 0.0f;
+
+    for(int j=0; j<P.knoy; ++j)
+    {
+        const int q = fnk_s(P,g,j);
+        const sfr u = fnk_abs(F[P.a[0]+q]);
+        const sfr v = fnk_abs(F[P.a[1]+q]);
+        const sfr w = fnk_abs(F[P.a[2]+q]);
+
+        if(u>um)
+        um = u;
+
+        if(v>vm)
+        vm = v;
+
+        if(w>wm)
+        wm = w;
+    }
+
+    F[P.a[3]+3*g] = um;
+    F[P.a[3]+3*g+1] = vm;
+    F[P.a[3]+3*g+2] = wm;
+}
+
 //  one Jacobi sweep of the implicit damping (fnpf_fsfbc::damping: f/(alpha dt) - div(visc grad f) = f0/(alpha dt),
 //  visc = ca vb of the cell): a: [0] f0, [1] f of the sweep before (both double-float, the ghost cells those of f0),
 //  [2] f (out), [3] vb, [4] the table of x, [5] of y; cdt: alpha dt, ca: 1 or A 366. The residual is formed from
@@ -1243,7 +1271,7 @@ FNK_INL void fnk_damp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
 //  the kernels: name, kind of launch (2: columns, 1: a list)
 #define FNK_KERNELS(X) \
     X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2) X(wave,1) \
-    X(copyd,2) X(copya,1) X(ghosts,1) X(brk1,2) X(brk2,2) X(vb,2) X(brow,1) X(damp,2)
+    X(copyd,2) X(copya,1) X(ghosts,1) X(brk1,2) X(brk2,2) X(vb,2) X(brow,1) X(damp,2) X(vrow,1)
 
 enum fnk_kernel {
 #define FNK_ENUM(name,kind) FNK_##name,
@@ -1273,7 +1301,7 @@ template<class PAR,class REAL> void fnk_par_from(PAR &Q,const fnk_host_par &H)
 //  the work items of a launch
 inline long fnk_items(int kernel,const fnk_host_par &H)
 {
-    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave || kernel==FNK_copya || kernel==FNK_ghosts || kernel==FNK_brow)
+    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave || kernel==FNK_copya || kernel==FNK_ghosts || kernel==FNK_brow || kernel==FNK_vrow)
     return H.n;
 
     return long(H.ni)*H.nj;
@@ -1305,6 +1333,7 @@ inline void fnk_run(int kernel,const fnk_par &P,sfr *F,fnk_u8 *B,int *I,long g0,
     case FNK_vb:      for(long g=g0;g<g1;++g) fnk_vb(P,int(g),F,B,I); break; \
     case FNK_brow:    for(long g=g0;g<g1;++g) fnk_brow(P,int(g),F,B,I); break; \
     case FNK_damp:    for(long g=g0;g<g1;++g) fnk_damp(P,int(g),F,B,I); break; \
+    case FNK_vrow:    for(long g=g0;g<g1;++g) fnk_vrow(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

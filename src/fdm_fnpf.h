@@ -104,6 +104,12 @@ public:
     // and the coastline damping of the RK step); vel3D_fill is set by the RK scheme
     int vel_state = 0;
     std::function<void(lexer*,ghostcell*)> vel3D_fill;
+
+    // while a device holds the state (fnpf_device, N 60) the slices of the host are filled on demand:
+    // state_fill(p,pgc,1) eta, (p,pgc,2) the slices of the state with sigma as the CPU step leaves them;
+    // step_max: umax, vmax, wmax, viscmax of the step for the time step (false: not from a device)
+    std::function<void(lexer*,ghostcell*,int)> state_fill;
+    std::function<bool(lexer*,double*)> step_max;
     bool vel3D_make(lexer*,ghostcell*);
     void vel3D_free(lexer*);
 };

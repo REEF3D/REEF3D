@@ -103,6 +103,7 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_BRK, FA_KX, FA_KY, FA_KD,    // the flags breaking, steepness x, y, depth (numbers, slices),
                 FA_VB, FA_RM,                   // the breaking viscosity; per row its largest value and the breaking cells
                 FA_J0, FA_J1,                   // the sweeps of the damping (double-float slices)
+                FA_VM,                          // per row the largest |Us|, |Vs|, |Ws| (the time step)
                 FA_N};
 
 //  arrays of bytes
@@ -220,6 +221,10 @@ public:
     long syncs() const {return nsync;}
     long memory_bytes() const {return bytes;}
     long zone_columns() const {return nze + nzf;}
+    //  after the wait at the end of a step: umax, vmax, wmax (as fnpf_timestep takes them) and viscmax
+    void step_max(lexer*,double *m);
+    //  eta alone to the host
+    void pull_eta(fdm_fnpf*);
     //  the wave theory of the generation zone: what was decided about it since the last call (to print), empty if nothing
     std::string wave_note() {std::string s; s.swap(wnote); return s;}
     //  breaking: after a wait, the largest viscosity and the number of breaking cells of the last call

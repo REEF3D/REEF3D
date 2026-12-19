@@ -338,6 +338,22 @@ void fnpf_timestep::start(fdm_fnpf *c, lexer *p,ghostcell *pgc)
     SLICELOOP4
 	depthmax=MAX(depthmax,c->depth(i,j));
 
+    // a device holds the state (N 60): the maxima of the step from it, or the slices of the state for the loops below
+    double dm[4] = {0.0,0.0,0.0,0.0};
+    const bool dev = (rule(p)==1 && c->step_max && c->step_max(p,dm));
+
+    if(!dev && c->state_fill)
+    c->state_fill(p,pgc,2);
+
+    if(dev)
+    {
+    p->umax = dm[0];
+    p->vmax = dm[1];
+    p->wmax = dm[2];
+    p->viscmax = dm[3];
+    }
+
+    if(!dev)
 	SLICELOOP4
     if(i+p->origin_i>=5 || p->j_dir==1)
     {
@@ -347,6 +363,7 @@ void fnpf_timestep::start(fdm_fnpf *c, lexer *p,ghostcell *pgc)
     p->wmax=MAX(p->wmax,fabs(c->W!=nullptr ? c->W[FIJK] : c->Ws(i,j)));
     }
     
+    if(!dev)
     SLICELOOP4
 	p->viscmax=MAX(p->viscmax, c->vb(i,j));
     

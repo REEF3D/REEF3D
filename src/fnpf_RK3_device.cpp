@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"fnpf_RK3.h"
 #include"fnpf_device.h"
+#include"reefcouple.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
@@ -83,11 +84,23 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         if(p->A430>0.0 && !pdev->host_solve())
         cout<<"FNPF on a device: A 430 is not used, the solves stop at N 44"<<endl;
 
+        // the state for whoever reads it on the host, the maxima of the step for the time step
+        c->state_fill = [this,c](lexer *pp, ghostcell *pg, int level){ device_state(pp,c,pg,level); };
+        c->step_max = [this](lexer *pp, double *m)
+        {
+            if(pdev==nullptr || dev_off)
+            return false;
+
+            pdev->step_max(pp,m);
+            return true;
+        };
+
         // the potential for whoever asks for the 3D velocities
         const std::function<void(lexer*,ghostcell*)> fill = c->vel3D_fill;
 
         c->vel3D_fill = [this,c,fill](lexer *pp, ghostcell *pg)
         {
+            device_state(pp,c,pg,2);
             device_fields(pp,c,pg);
 
             if(fill)
@@ -110,8 +123,11 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     pdev->waves_off();
 
     dev_fi = false;
+    device_state(p,c,pgc,2);
     device_fields(p,c,pgc);
     dev_off = true;
+    c->state_fill = nullptr;
+    c->step_max = nullptr;
     return false;
     }
 
@@ -191,10 +207,49 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
 
     const double t1 = pgc->timer();
 
-    // the slices of the state; the potential when it is asked for (device_fields), with the regression dump and at
-    // the end of the run now
+    // the state stays on the device: the host takes eta, the slices of the state or the potential when something
+    // reads them (fdm_fnpf::state_fill, vel3D_fill; the time step takes its maxima from the device, step_max).
+    // Every step: with the regression dump, a coupled receiver, the solve on the host (N 60 3)
+    dev_fi = dev_st = dev_eta = false;
+
+    if(getenv("REEF3D_REGRESSION_DIR")!=nullptr || reefcouple::sender!=nullptr || pdev->host_solve())
+    device_state(p,c,pgc,2);
+
+    const bool last = (p->count>=p->N45 || p->simtime+p->dt>=p->N41);
+
+    if(getenv("REEF3D_REGRESSION_DIR")!=nullptr || last)
+    {
+    device_state(p,c,pgc,2);
+    device_fields(p,c,pgc);
+    }
+
+    dev_tstep += t1-t0;
+    ++dev_steps;
+
+    if(last)
+    device_summary(p);
+
+    return true;
+}
+
+// the state of the device on the host: level 1 eta (the gauges), 2 the slices of the state, sigma and the ghost cells
+// as the CPU step leaves them
+void fnpf_RK3::device_state(lexer *p, fdm_fnpf *c, ghostcell *pgc, int level)
+{
+    if(pdev==nullptr || dev_off || dev_st || (level<2 && dev_eta))
+    return;
+
+    const double t1 = pgc->timer();
+
+    if(level<2)
+    {
+    pdev->pull_eta(c);
+    dev_eta = true;
+    dev_tpull += pgc->timer()-t1;
+    return;
+    }
+
     pdev->pull(p,c,false);
-    dev_fi = false;
 
     {
     // sigz (and ZSN, ZSP while allocated) of the state, the ghost cells of WL
@@ -235,19 +290,9 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     c->vel_state = 2;
     }
 
-    const bool last = (p->count>=p->N45 || p->simtime+p->dt>=p->N41);
-
-    if(getenv("REEF3D_REGRESSION_DIR")!=nullptr || last)
-    device_fields(p,c,pgc);
-
-    dev_tstep += t1-t0;
+    dev_st = dev_eta = true;
+    ++dev_states;
     dev_tpull += pgc->timer()-t1;
-    ++dev_steps;
-
-    if(last)
-    device_summary(p);
-
-    return true;
 }
 
 // the fields the slices of a step do not hold: the gradients of fsfdisc and the potential with its ghost nodes, as
@@ -284,7 +329,7 @@ void fnpf_RK3::device_summary(lexer *p)
 
     cout<<"FNPF device: "<<dev_steps<<" steps on "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->launches())/n<<" launches and "
         <<double(pdev->syncs())/n<<" waits per step, "<<1000.0*dev_tstep/n<<" ms per step ("<<1000.0*pdev->wait_time()/n
-        <<" ms waiting for the device), "<<1000.0*dev_tpull/n<<" ms for the fields ("<<dev_fulls<<" times the potential), device busy "
+        <<" ms waiting for the device), "<<1000.0*dev_tpull/n<<" ms for the fields ("<<dev_states<<" times the slices of the state, "<<dev_fulls<<" times the potential), device busy "
         <<pdev->busy_time()<<" s"<<endl;
 
     cout<<"FNPF device: "<<pdev->solve_info()<<endl;

@@ -826,6 +826,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_EN] = len[FA_J0] = len[FA_J1] = brk ? 2*NS : 0;
     len[FA_BRK] = len[FA_KX] = len[FA_KY] = len[FA_KD] = len[FA_VB] = brk ? NS : 0;
     len[FA_RM] = brk ? 2L*nx : 0;
+    len[FA_VM] = 3L*nx;
 
     offF[0]=0;
     for(int a=0; a<FA_N; ++a)
@@ -1441,7 +1442,7 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
 
     // per array of numbers: the largest difference and the number of numbers that differ
     static const char *const anames[FA_N] = {"E0","E1","E2","F0","F1","F2","KE","KF","FX","FY","EX","EY","EXX","EYY","FZ","WL","DEP",
-        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK","EN","BRK","KX","KY","KD","VB","RM","J0","J1"};
+        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK","EN","BRK","KX","KY","KD","VB","RM","J0","J1","VM"};
     const float *fd = (const float*)F, *fc = (const float*)shF.data();
 
     for(int a=0; a<FA_N; ++a)
@@ -1850,6 +1851,30 @@ void fnpf_device::velocities(lexer *p)
     a[4] = int(offF[FA_US]); a[5] = int(offF[FA_VS]); a[6] = int(offF[FA_WS]);
     a[7] = int(offF[FA_TX]); a[8] = int(offF[FA_TY]); a[9] = int(offB[FB_WALL]); a[10] = int(offF[FA_ZT]);
     run(FNK_vels,H);
+
+    // their largest values per row, for the time step
+    H.n = H.knox;
+    a[0] = int(offF[FA_US]); a[1] = int(offF[FA_VS]); a[2] = int(offF[FA_WS]); a[3] = int(offF[FA_VM]);
+    run(FNK_vrow,H);
+}
+
+// fnpf_timestep::start: the largest surface velocities (in a 2D run without the first five columns), the viscosity
+void fnpf_device::step_max(lexer *p, double *m)
+{
+    m[0] = m[1] = m[2] = 0.0;
+
+    for(int i=0; i<H0->knox; ++i)
+    if(i+p->origin_i>=5 || p->j_dir==1)
+    for(int n=0; n<3; ++n)
+    m[n] = MAX(m[n],val(FA_VM,3L*i+n));
+
+    m[3] = brk ? vbmax : 0.0;
+}
+
+void fnpf_device::pull_eta(fdm_fnpf *c)
+{
+    for(long q=0; q<NS; ++q)
+    c->eta.V[q] = vald(FA_E0,q);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
