@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_phase36_sweep_ns",
+ "ctrl_add": [
+  "N 69 1"
+ ],
+ "same_as": "seastate_2d_phase36_sweep_ns",
+ "same_as_rtol": 0.0001,
+ "description": "`seastate_2d_phase36_sweep_ns` (nonstationary) with N 69 1: all quadrants of an iteration at the same time on the device (one dispatch per diagonal step for all of them), the inflow at the theta ends of a quadrant from the spectra before the sweep; within 1e-4 of the case with the quadrants one after the other (regression.py ranks)",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_device N 69 1: sweep_qc, sdw_snap",
+  "seastate_implicit::device_sweep (N 69 1)"
+ ]
+}

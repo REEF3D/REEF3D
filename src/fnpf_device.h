@@ -197,6 +197,7 @@ public:
     //  ... name, largest difference, the largest value it is compared with
     struct diff {std::string name; double d, v;};
     const std::vector<diff>& differences() const {return dif;}
+    std::string details() const {std::string r; for(int a=0;a<FA_N;++a) if(!dets[a].empty()) r += "FNPF device check detail: "+dets[a]+"\n"; return r;}
 
     double busy_time() const;
     std::string profile_report(double steps) const;
@@ -267,6 +268,16 @@ private:
     double twait=0.0;
     long nlaunch=0, nsync=0;
     std::string fail;
+
+    // REEF3D_FNPF_DEVICE_CHECK=1 (A 300 1/2, small cases): every launch is repeated by the kernels in loops on the
+    // CPU from a copy of the arrays taken before it, and the arrays are compared after it (the largest difference per
+    // kernel); after every solve the residual of the equations of the device is formed on the host in double
+    bool chk=false;
+    double detd[FA_N]={};
+    std::string dets[FA_N];
+    long rmgbytes=0;
+    std::vector<unsigned char> shF, shB;
+    void check_solve();
 };
 
 #endif

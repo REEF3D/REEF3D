@@ -36,6 +36,7 @@ Architect: Hans Bihs
 #include<cmath>
 #include<cstdlib>
 #include<cstring>
+#include<cstdio>
 #include<sstream>
 #include<chrono>
 #include<algorithm>
@@ -472,6 +473,10 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
 
     bits = be->bits();
     NS = long(p->imax)*long(p->jmax);
+    {
+    const char *ck = getenv("REEF3D_FNPF_DEVICE_CHECK");
+    chk = (ck!=nullptr && ck[0]=='1' && bits==32);
+    }
 
     const int nx = p->knox, ny = p->knoy, nz = p->knoz;
     const int mg = p->marge;
@@ -611,6 +616,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
         }
 
         lb[FB_RMG] = lay.bytes + 2*page;
+        rmgbytes = lay.bytes;
         for(int m=0; m<RMG_NARRAY && m<64; ++m)
         rmgaoff[m] = lay.off[m]/4;
     }
@@ -945,8 +951,192 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
     if(fnk_items(kernel,H)<=0)
     return;
 
+    if(!chk || bits!=32)
+    {
     be->launch(kernel,H);
     ++nlaunch;
+    return;
+    }
+
+    // the launch on the device and, from the same arrays, by the kernels in loops on the CPU
+    static const char *const names[FNK_N] = {
+#define FNK_NAME(name,kind) #name,
+    FNK_KERNELS(FNK_NAME)
+#undef FNK_NAME
+    };
+
+    std::string e;
+    be->sync(e);
+
+    const size_t nF = size_t(offF[FA_N])*4, nB = size_t(offB[FB_N]);
+    shF.resize(nF);
+    shB.resize(nB);
+    std::memcpy(shF.data(),F,nF);
+    std::memcpy(shB.data(),B,nB);
+
+    be->launch(kernel,H);
+    ++nlaunch;
+    be->sync(e);
+
+    fnk32::fnk_par P;
+    fnk_par_from<fnk32::fnk_par,float>(P,H);
+    fnk32::fnk_run(kernel,P,(float*)shF.data(),shB.data(),I,0,fnk_items(kernel,H));
+
+    double d=0.0, v=0.0;
+    long nd=0;
+
+    auto cmp = [&](const float *a, const float *b, size_t n)
+    {
+        for(size_t q=0; q<n; ++q)
+        if(std::memcmp(a+q,b+q,4)!=0)
+        {
+            ++nd;
+            if(std::isfinite(a[q]) && std::isfinite(b[q]))
+            {
+            d = MAX(d,fabs(double(a[q])-double(b[q])));
+            v = MAX(v,fabs(double(b[q])));
+            }
+            else
+            d = 1.0e30;
+        }
+    };
+
+    cmp((const float*)F,(const float*)shF.data(),nF/4);
+    if(rmg!=nullptr)
+    cmp((const float*)(B+rmgoff),(const float*)(shB.data()+rmgoff),size_t(rmgbytes)/4);
+
+    note((std::string("kernel ")+names[kernel]+": the device against the same kernel on the CPU").c_str(),d,v);
+
+    // per array of numbers: the largest difference and the number of numbers that differ
+    static const char *const anames[FA_N] = {"E0","E1","E2","F0","F1","F2","KE","KF","FX","FY","EX","EY","EXX","EYY","FZ","WL","DEP",
+        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML"};
+    const float *fd = (const float*)F, *fc = (const float*)shF.data();
+
+    for(int a=0; a<FA_N; ++a)
+    {
+        double da=0.0, va=0.0;
+        long na=0, qw=-1;
+
+        for(long q=offF[a]; q<offF[a+1]; ++q)
+        if(std::memcmp(fd+q,fc+q,4)!=0)
+        {
+            ++na;
+            const double x = fabs(double(fd[q])-double(fc[q]));
+            if(x>da || !std::isfinite(x))
+            {
+            da = std::isfinite(x) ? x : 1.0e30;
+            qw = q;
+            }
+            va = MAX(va,fabs(double(fc[q])));
+        }
+
+        if(na==0)
+        continue;
+
+        const std::string nm = std::string("kernel ")+names[kernel]+", array "+anames[a];
+        note((nm+": the device against the CPU").c_str(),da,va);
+        note((nm+": numbers that differ (in all launches)").c_str(),0.0,0.0);
+        for(diff &x : dif)
+        if(x.name==nm+": numbers that differ (in all launches)")
+        x.v += double(na);
+
+        // fsfdisc: per array the cell of the largest difference of the run with what the kernel reads there
+        const bool gx = a==FA_FX || a==FA_EX || a==FA_EXX, gy = a==FA_FY || a==FA_EY || a==FA_EYY;
+
+        if(kernel==FNK_disc && (gx || gy) && da>detd[a] && da>1.0e-5*MAX(va,1.0e-20))
+        {
+            detd[a] = da;
+            const long qs = qw-offF[a];
+            const int i = int(qs/P.jmax) + P.imin, j = int(qs - (qs/P.jmax)*P.jmax) + P.jmin;
+            const int st = gx ? P.jmax : 1;
+            const float *T = fc + H.a[gx?10:11] + ((gx?i:j)+3)*FNK_TW;
+            const float *ee = fc + H.a[0], *ff = fc + H.a[1];
+            const bool pot = a==FA_FX || a==FA_FY;
+            const float *u = pot ? ff : ee;
+            const float vel = fnk32::fnk_dif(fnk32::fnk_ld(ff,int(qs+st)),fnk32::fnk_ld(ff,int(qs-st)));
+            float dq[6];
+            for(int m=0; m<6; ++m)
+            dq[m] = fnk32::fnk_dif(fnk32::fnk_ld(u,int(qs+(m-2)*st)),fnk32::fnk_ld(u,int(qs+(m-3)*st)))/T[36+(m-3)*FNK_TW];
+
+            char buf[1600];
+            int nb = snprintf(buf,sizeof(buf),"launch %ld, array %s, cell i %d j %d (of %d x %d): device %.9g, CPU %.9g; "
+                "vel %.9g; from the left %.9g, from the right %.9g, second derivative %.9g; psi %.9g eps %.9g wt %d; dq",
+                nlaunch,anames[a],i,j,P.ni,P.nj,double(fd[qw]),double(fc[qw]),double(vel),
+                double(fnk32::fnk_weno(T,0,dq[0],dq[1],dq[2],dq[3],dq[4],P.psi,P.eps,P.wt)),
+                double(fnk32::fnk_weno(T,3,dq[1],dq[2],dq[3],dq[4],dq[5],P.psi,P.eps,P.wt)),
+                double((dq[3]-dq[2])/T[37]),double(P.psi),double(P.eps),P.wt);
+            for(int m=0; m<6 && nb<1400; ++m)
+            nb += snprintf(buf+nb,sizeof(buf)-nb," %.9g",double(dq[m]));
+            nb += snprintf(buf+nb,sizeof(buf)-nb,"; values (h l)");
+            for(int m=-3; m<=3 && nb<1400; ++m)
+            nb += snprintf(buf+nb,sizeof(buf)-nb," %.9g %.9g",double(u[2*(qs+m*st)]),double(u[2*(qs+m*st)+1]));
+            nb += snprintf(buf+nb,sizeof(buf)-nb,"; T");
+            for(int m=0; m<38 && nb<1500; ++m)
+            nb += snprintf(buf+nb,sizeof(buf)-nb," %.9g",double(T[m]));
+            dets[a] = buf;
+        }
+    }
+    note((std::string("kernel ")+names[kernel]+": numbers that differ (in all launches)").c_str(),0.0,0.0);
+    for(diff &x : dif)
+    if(x.name==std::string("kernel ")+names[kernel]+": numbers that differ (in all launches)")
+    x.v += double(nd);
+}
+
+// the residual b - A x of the equations as the device holds them (column data, layers, right-hand side, solution, with
+// their low parts), on the host in double
+void fnpf_device::check_solve()
+{
+    const int nx = H0->knox, ny = H0->knoy, nz = H0->knoz;
+    const float *G = (const float*)(B+rmgoff);
+    const float *mc = G+rmgaoff[RMG_MC], *mcl = G+rmgaoff[RMG_MCL], *ml = G+rmgaoff[RMG_ML], *mll = G+rmgaoff[RMG_MLL];
+    const float *X = G+rmgaoff[RMG_DX], *R = G+rmgaoff[RMG_DB];
+
+    auto qcol = [&](int i, int j){return long(i+1)*si + ((i+j)&1)*hh + ((j+1)>>1);};
+    auto xv = [&](int i, int j, int k)
+    {
+        if(i<0 || i>=nx || j<0 || j>=ny || k<0 || k>=nz)
+        return 0.0;
+        const long q = long(k)*sk + qcol(i,j);
+        return double(X[2*q]) + double(X[2*q+1]);
+    };
+
+    double dr=0.0, vb=0.0;
+
+    for(int i=0; i<nx; ++i)
+    for(int j=0; j<ny; ++j)
+    {
+        const long qc = qcol(i,j);
+        double C[16];
+        for(int m=0; m<16; ++m)
+        C[m] = double(mc[long(m)*sk+qc]) + double(mcl[long(m)*sk+qc]);
+
+        for(int k=0; k<nz; ++k)
+        {
+            const double x0 = xv(i,j,k), xn = xv(i+1,j,k), xs = xv(i-1,j,k), xw = xv(i,j+1,k), xe = xv(i,j-1,k);
+            const double xp = xv(i,j,k+1), xm = xv(i,j,k-1);
+            double ax;
+
+            if(k==0)
+            ax = C[10]*x0 + C[11]*xn + C[12]*xs + C[13]*xw + C[14]*xe + C[15]*xp;
+            else
+            {
+            const double s = double(ml[k]) + double(mll[k]);
+            const double s2 = C[5] + s*(C[6] + s*C[7]);
+            const double sxx = C[8] + s*C[9];
+            const double t1 = s2*(double(ml[nz+k]) + double(mll[nz+k]));
+            const double t2 = s2*(double(ml[2*nz+k]) + double(mll[2*nz+k]));
+            const double t3 = sxx*(double(ml[3*nz+k]) + double(mll[3*nz+k]));
+            ax = C[4]*x0 + C[0]*xn + C[1]*xs + C[2]*xw + C[3]*xe + t1*(x0-xp) + t2*(x0-xm) - t3*(xp-xm);
+            }
+
+            const long q = long(k)*sk + qc;
+            const double b = double(R[2*q]) + double(R[2*q+1]);
+            dr = MAX(dr,fabs(b-ax));
+            vb = MAX(vb,fabs(b));
+        }
+    }
+
+    note("the residual of the solve, formed on the host in double",dr,vb);
 }
 
 void fnpf_device::columns(fnk_host_par &H)
@@ -1135,6 +1325,9 @@ bool fnpf_device::solve(lexer *p, int s)
     fail = "the solve failed: "+err;
     return false;
     }
+
+    if(chk)
+    check_solve();
 
     ++solves;
     iters += it;

@@ -1,0 +1,21 @@
+{
+ "base": "seastate_2d_refraction",
+ "ctrl_add": [
+  "A 730 1",
+  "A 731 10.0 30.0",
+  "A 732 1",
+  "A 733 1",
+  "A 706 600.0",
+  "A 767 1",
+  "A 707 15"
+ ],
+ "description": "seastate_2d_refraction (JONSWAP at 30 deg onto a plane slope, depth refraction turning the waves across the quadrant edges) with a wind of 10 m/s (Komen, DIA), the pseudo time step A 706 600, the source terms once per iteration (A 767 1), 15 iterations: the CPU case of seastate_2d_phase37_refr_n60_2 and _qc_refr",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "A 767 1 with depth refraction"
+ ]
+}
