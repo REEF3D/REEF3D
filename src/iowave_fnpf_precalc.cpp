@@ -35,7 +35,11 @@ void iowave::wavegen_precalc_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 
         if(p->B89==0)
         {
-            if(relax_gen)
+            // the FNPF device (A 300) evaluates the targets itself, at this time
+            if(relax_gen && fnpf_dev_targets)
+            p->wavetime = p->simtime + p->RK_alpha*p->dt;
+
+            if(relax_gen && !fnpf_dev_targets)
             fnpf_precalc_relax(p,pgc);
             
             // B 98 6: zone above, absorbing generating edge here

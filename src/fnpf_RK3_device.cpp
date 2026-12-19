@@ -107,10 +107,18 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     {
     cout<<"!!! FNPF on a device (A 300 "<<p->A300<<"): "<<pdev->failure()<<" (step "<<p->count<<"); the CPU step from here !!!"<<endl;
 
+    pdev->waves_off();
+
     dev_fi = false;
     device_fields(p,c,pgc);
     dev_off = true;
     return false;
+    }
+
+    {
+    const std::string wn = pdev->wave_note();
+    if(!wn.empty())
+    cout<<"FNPF on a device: "<<wn<<endl;
     }
 
     // A 430: the tolerance of the stage solves, A 321: their start values (fnpf_RK3::start)

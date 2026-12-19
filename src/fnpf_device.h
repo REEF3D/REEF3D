@@ -97,6 +97,8 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_ZTF, FA_ZWF,                 // ... of Fifsf
                 FA_FN,                          // Fi of the time level (A 321; the layout of level 0, double-float)
                 FA_X, FA_R, FA_MC, FA_ML,       // A 300 3: Fi, the right-hand side, the column data, the layers
+                FA_WC, FA_WT,                   // the wave theory on the device (fnk_wave): the constants of the components,
+                FA_WCS, FA_WSS, FA_WK,          // cos, sin of - w t - e; cos, sin of the phases; the factors of the columns
                 FA_N};
 
 //  arrays of bytes
@@ -107,6 +109,7 @@ enum fnf_byte {FB_WALL=0,                       // the walls of the columns: 1 i
 //  arrays of integers
 enum fnf_int {FI_GE=0, FI_GF,                   // the ghost cell lists of eta and Fifsf (target, source)
               FI_ZE, FI_ZF,                     // the cells of the zone columns of eta and of Fifsf
+              FI_WS,                            // the places of the columns of the wave among the targets (eta, Fifsf)
               FI_N};
 
 class fnpf_device_backend
@@ -145,6 +148,8 @@ fnpf_device_backend* fnpf_device_metal_create(std::string &err);
 #else
 #define REEF3D_FNPF_METAL 0
 #endif
+
+struct fnpf_device_waves;
 
 class fnpf_device
 {
@@ -210,6 +215,10 @@ public:
     long syncs() const {return nsync;}
     long memory_bytes() const {return bytes;}
     long zone_columns() const {return nze + nzf;}
+    //  the wave theory of the generation zone: what was decided about it since the last call (to print), empty if nothing
+    std::string wave_note() {std::string s; s.swap(wnote); return s;}
+    //  ... back to the CPU (the device is given up)
+    void waves_off();
     const std::string& failure() const {return fail;}
 
 private:
@@ -261,6 +270,18 @@ private:
     //  the ghost cell lists and the zones
     long nge=0, ngf=0, nze=0, nzf=0;
     std::vector<int> zce, zcf;    // the cells of the zone columns
+
+    //  the wave theory of the generation zone on the device (fnpf_device_waves.h, fnk_wave): wmode 0 the targets from
+    //  the CPU (the probes of zones), 1 from the device.  It starts with the CPU; at the first step with the ramp above
+    //  1e-6 the targets of the device are compared with those of the CPU and taken from then on if they agree
+    ::fnpf_device_waves *wv=nullptr;
+    ioflow *pfl=nullptr;
+    long ngw=0;
+    int wmode=0;
+    bool wtried=false;
+    std::string wnote;
+    void wave_try(lexer*,ghostcell*,ioflow*);
+    void wave_launch(lexer*,ioflow*);
     slice *z0=nullptr, *z1=nullptr;
 
     //  the start value of the solves (fnpf_laplace_cds2::start_value)

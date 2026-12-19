@@ -64,6 +64,7 @@ namespace
 typedef float sfr;
 typedef uchar fnk_u8;
 inline float fnk_fma(float a, float b, float c){return fma(a,b,c);}
+inline float fnk_exp(float a){return exp(a);}
 )MSL";
 
     //  the entry of a kernel: the work item g of the launch

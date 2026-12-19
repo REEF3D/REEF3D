@@ -38,7 +38,7 @@ Architect: Hans Bihs
 //      (A 300 3), which agrees with the CPU step to round-off.
 //
 //  The text stays inside the common subset of C++ and MSL: int, sfr, fnk_u8,
-//  structs, no long, no double, no library calls but fnk_fma, no
+//  structs, no long, no double, no library calls but fnk_fma and fnk_exp, no
 //  preprocessor directives.  A constant that is not exact in single
 //  precision comes in the parameters.
 //
@@ -92,9 +92,11 @@ Architect: Hans Bihs
     static const char *const fnk_kernel_source = #__VA_ARGS__;               \
     namespace fnk32 { typedef float sfr; typedef unsigned char fnk_u8;       \
                       FNK_INL sfr fnk_fma(sfr a, sfr b, sfr c){return std::fma(a,b,c);} \
+                      FNK_INL sfr fnk_exp(sfr a){return std::exp(a);}        \
                       __VA_ARGS__ }                                          \
     namespace fnk64 { typedef double sfr; typedef unsigned char fnk_u8;      \
                       FNK_INL sfr fnk_fma(sfr a, sfr b, sfr c){return std::fma(a,b,c);} \
+                      FNK_INL sfr fnk_exp(sfr a){return std::exp(a);}        \
                       __VA_ARGS__ }
 
 #define device
@@ -504,6 +506,61 @@ FNK_INL void fnk_relax(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, 
     const sfr d = fnk_dif(fnk_ld(F+P.a[1],g),f);
 
     fnk_st(F+P.a[0],q,fnk_df_add(f,fnk_two_prod(F[P.a[2]+g],d)));
+}
+
+//  the targets of the generation zone (iowave::fnpf_precalc_relax with wave_eta_c and wave_fi_c of a first-order
+//  irregular wave, wave_lib_irregular_1st::eta_c, fi_c): eta, and the potential at z = eta (not below -wD)
+//  list of the columns of the zone: a: [0] the constants (5 per component: k, exp(-2 k d), 1/(1 - exp(-2 k d)), A,
+//  w A / k), [1] cos, sin of - w t - e per component, [2] cos, [3] sin of the spatial phase per column and component,
+//  [4] the factors of the targets of the column (eta, Fifsf: the part of the target in the relaxed value over the
+//  weight of the zone), [5] the targets of eta, [6] of Fifsf (double-float, out), [8] the components;
+//  I: [7] the place of the column among the targets of eta, of Fifsf (-1: none)
+//  ca: 1 inside the time window of the wave (else eta is 0), cdt: wD, svb: the ramp
+FNK_INL void fnk_wave(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int M = P.a[8];
+    const device sfr *cp = F + P.a[0];
+    const device sfr *tm = F + P.a[1];
+    const device sfr *cs = F + P.a[2] + g*M;
+    const device sfr *ss = F + P.a[3] + g*M;
+
+    sfr eta = 0.0f;
+
+    for(int m=0; m<M; ++m)
+    eta += cp[5*m+3]*(cs[m]*tm[2*m] - ss[m]*tm[2*m+1]);
+
+    eta *= P.ca;
+
+    sfr z = eta;
+
+    if(z<-P.cdt)
+    z = -P.cdt;
+
+    sfr fi = 0.0f;
+
+    for(int m=0; m<M; ++m)
+    {
+    const sfr e = fnk_exp(cp[5*m]*z);
+    const sfr r = cp[5*m+1]/e;
+    const sfr ch = (e + r)*cp[5*m+2];
+
+    fi += cp[5*m+4]*ch*(ss[m]*tm[2*m] + cs[m]*tm[2*m+1]);
+    }
+
+    const int se = I[P.a[7]+2*g];
+    const int sf = I[P.a[7]+2*g+1];
+
+    if(se>=0)
+    {
+    F[P.a[5]+2*se] = F[P.a[4]+2*g]*P.svb*eta;
+    F[P.a[5]+2*se+1] = 0.0f;
+    }
+
+    if(sf>=0)
+    {
+    F[P.a[6]+2*sf] = F[P.a[4]+2*g+1]*P.svb*fi;
+    F[P.a[6]+2*sf+1] = 0.0f;
+    }
 }
 
 //  list: a: [0] the slice (double-float); I: [1] pairs target, source
@@ -932,7 +989,7 @@ FNK_INL void fnk_vels(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
 
 //  the kernels: name, kind of launch (2: columns, 1: a list)
 #define FNK_KERNELS(X) \
-    X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2)
+    X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2) X(wave,1)
 
 enum fnk_kernel {
 #define FNK_ENUM(name,kind) FNK_##name,
@@ -962,7 +1019,7 @@ template<class PAR,class REAL> void fnk_par_from(PAR &Q,const fnk_host_par &H)
 //  the work items of a launch
 inline long fnk_items(int kernel,const fnk_host_par &H)
 {
-    if(kernel==FNK_relax || kernel==FNK_ghostd)
+    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave)
     return H.n;
 
     return long(H.ni)*H.nj;
@@ -977,6 +1034,7 @@ inline void fnk_run(int kernel,const fnk_par &P,sfr *F,fnk_u8 *B,int *I,long g0,
     case FNK_tend:   for(long g=g0;g<g1;++g) fnk_tend(P,int(g),F,B,I); break;                                 \
     case FNK_rk:     for(long g=g0;g<g1;++g) fnk_rk(P,int(g),F,B,I); break;                                   \
     case FNK_relax:  for(long g=g0;g<g1;++g) fnk_relax(P,int(g),F,B,I); break;                                \
+    case FNK_wave:   for(long g=g0;g<g1;++g) fnk_wave(P,int(g),F,B,I); break;                                 \
     case FNK_ghostd: for(long g=g0;g<g1;++g) fnk_ghostd(P,int(g),F,B,I); break;                               \
     case FNK_disc:   for(long g=g0;g<g1;++g) fnk_disc(P,int(g),F,B,I); break;                                 \
     case FNK_col:    for(long g=g0;g<g1;++g) fnk_col(P,int(g),F,B,I); break;                                  \

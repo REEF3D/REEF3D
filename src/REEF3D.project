@@ -844,6 +844,7 @@
           <File Name="fnpf_RK3.h"/>
           <File Name="fnpf_device.h"/>
           <File Name="fnpf_device_kernels.h"/>
+          <File Name="fnpf_device_waves.h"/>
           <File Name="fnpf_rk.h"/>
           <File Name="fnpf_RK4.h"/>
           <File Name="fnpf.h"/>
@@ -3898,6 +3899,7 @@
             <File Name="iowave_fnpf_relax.cpp"/>
             <File Name="iowave_fnpf_precalc.cpp"/>
             <File Name="iowave_fnpf_ini.cpp"/>
+            <File Name="iowave_fnpf_device.cpp"/>
             <File Name="iowave_fnpf_fullini.cpp"/>
             <File Name="iowave_fnpf_precalc_decomp_space_dirichlet.cpp"/>
             <File Name="iowave_fnpf_precalc_relax.cpp"/>

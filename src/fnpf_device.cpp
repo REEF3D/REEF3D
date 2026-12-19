@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"fnpf_device.h"
 #include"fnpf_device_kernels.h"
+#include"fnpf_device_waves.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
@@ -38,6 +39,7 @@ Architect: Hans Bihs
 #include<cstring>
 #include<cstdio>
 #include<sstream>
+#include<iomanip>
 #include<chrono>
 #include<algorithm>
 #include<iostream>
@@ -399,6 +401,12 @@ bool fnpf_device::zones_ini(lexer *p, ghostcell *pgc, ioflow *pflow, std::string
 
 bool fnpf_device::zones(lexer *p, ghostcell *pgc, ioflow *pflow)
 {
+    if(wmode==1)
+    {
+    wave_launch(p,pflow);
+    return true;
+    }
+
     for(int m=0; m<2; ++m)
     {
         const std::vector<int> &zc = m==0 ? zce : zcf;
@@ -443,7 +451,134 @@ bool fnpf_device::zones(lexer *p, ghostcell *pgc, ioflow *pflow)
         }
     }
 
+    // the wave theory on the device, once the targets are not zero (the ramp, B 101)
+    if(wv!=nullptr && !wtried && pflow->fnpf_device_ramp(p)>=1.0e-6)
+    wave_try(p,pgc,pflow);
+
     return true;
+}
+
+// the targets of the generation zone by the device (fnk_wave) at the time of the targets of the CPU
+void fnpf_device::wave_launch(lexer *p, ioflow *pflow)
+{
+    const long M = wv->M;
+    const double t = p->wavetime;
+
+    // wave_lib_irregular_1st::cache_time
+    for(long m=0; m<M; ++m)
+    {
+    const double b = -wv->we[2*m]*t - wv->we[2*m+1];
+    set(FA_WT,2*m,cos(b));
+    set(FA_WT,2*m+1,sin(b));
+    }
+
+    fnk_host_par H = *H0;
+    H.n = int(ngw);
+    H.ca = (p->simtime>=p->wts && p->simtime<=p->wte) ? 1.0 : 0.0;
+    H.cdt = wv->wD;
+    H.svb = pflow->fnpf_device_ramp(p);
+    int *a = H.a;
+    a[0] = int(offF[FA_WC]); a[1] = int(offF[FA_WT]); a[2] = int(offF[FA_WCS]); a[3] = int(offF[FA_WSS]);
+    a[4] = int(offF[FA_WK]); a[5] = int(offF[FA_ZTE]); a[6] = int(offF[FA_ZTF]); a[7] = int(offI[FI_WS]);
+    a[8] = int(M);
+    run(FNK_wave,H);
+}
+
+// after zones has set the targets of the CPU: the factor of the target of every column from the relaxation routines of
+// the CPU with the targets 1, the targets of the device against those of the CPU, and the device from then on if they
+// agree (to 1e-5 of the largest target in single precision)
+void fnpf_device::wave_try(lexer *p, ghostcell *pgc, ioflow *pflow)
+{
+    wtried = true;
+
+    const int *ws = I + offI[FI_WS];
+    std::vector<double> he(ngw,0.0), hf(ngw,0.0);
+
+    for(long g=0; g<ngw; ++g)
+    {
+    if(ws[2*g]>=0) he[g] = vald(FA_ZTE,ws[2*g]);
+    if(ws[2*g+1]>=0) hf[g] = vald(FA_ZTF,ws[2*g+1]);
+    }
+
+    // the factors: f -> A f + B with B = c ramp target; the target of the device is B / (1 - A)
+    const double rmp = pflow->fnpf_device_ramp(p);
+
+    pflow->fnpf_device_probe(p,pgc,1.0);
+
+    for(int m=0; m<2; ++m)
+    {
+        const std::vector<int> &zc = m==0 ? zce : zcf;
+
+        for(int q : zc)
+        z0->V[q] = 0.0;
+
+        if(m==0)
+        pflow->eta_relax(p,pgc,*z0);
+        else
+        pflow->fifsf_relax(p,pgc,*z0);
+
+        for(long g=0; g<ngw; ++g)
+        {
+        const int sl = ws[2*g+m];
+        const double w = sl>=0 ? val(m==0 ? FA_ZWE : FA_ZWF,sl) : 0.0;
+        set(FA_WK,2*g+m,(sl>=0 && w!=0.0) ? z0->V[wv->cq[g]]/(rmp*w) : 0.0);
+        }
+    }
+
+    wave_launch(p,pflow);
+
+    if(!sync())
+    return;
+
+    double de=0.0, df=0.0, ve=0.0, vf=0.0;
+
+    for(long g=0; g<ngw; ++g)
+    {
+        if(ws[2*g]>=0)
+        {
+        de = MAX(de,fabs(vald(FA_ZTE,ws[2*g])-he[g]));
+        ve = MAX(ve,fabs(he[g]));
+        }
+
+        if(ws[2*g+1]>=0)
+        {
+        df = MAX(df,fabs(vald(FA_ZTF,ws[2*g+1])-hf[g]));
+        vf = MAX(vf,fabs(hf[g]));
+        }
+    }
+
+    const double tol = bits==64 ? 1.0e-10 : 1.0e-5;
+    const bool good = std::isfinite(de) && std::isfinite(df) && de<=tol*ve && df<=tol*vf && (ve>0.0 || vf>0.0);
+
+    std::ostringstream o;
+    o<<"the wave theory of the generation zone ("<<wv->M<<" components, "<<ngw<<" columns) "
+     <<(good ? "on the device from step " : "stays on the CPU (step ")<<p->count<<(good ? "" : ")")
+     <<": the targets of the device against those of the CPU, eta "<<std::setprecision(3)<<de<<" m (largest "<<ve
+     <<" m), Fifsf "<<df<<" (largest "<<vf<<")";
+    wnote = o.str();
+
+    if(good)
+    {
+    wmode = 1;
+    pflow->fnpf_device_targets(true);
+    return;
+    }
+
+    // the targets of the CPU again
+    for(long g=0; g<ngw; ++g)
+    {
+    if(ws[2*g]>=0) setd(FA_ZTE,ws[2*g],he[g]);
+    if(ws[2*g+1]>=0) setd(FA_ZTF,ws[2*g+1],hf[g]);
+    }
+}
+
+void fnpf_device::waves_off()
+{
+    if(wmode==1 && pfl!=nullptr)
+    pfl->fnpf_device_targets(false);
+
+    wmode = 0;
+    wtried = true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -502,6 +637,28 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     return;
     }
 
+    // the wave theory of the generation zone as the device can evaluate it
+    pfl = pflow;
+    wv = new ::fnpf_device_waves;
+    {
+    std::string wno = pflow->fnpf_device_waves(p,pgc,wv);
+
+    if(wno.empty() && wv->cq.empty())
+    wno = "no generation zone";
+
+    if(wno.empty() && double(wv->cq.size())*double(wv->M)*8.0>2.0e9)
+    wno = "the phases of the components need more than 2 GB";
+
+    if(!wno.empty())
+    {
+    if(wno!="no wave generation" && wno!="no generation zone")
+    wnote = "the wave theory of the generation zone stays on the CPU: "+wno;
+    delete wv;
+    wv = nullptr;
+    }
+    }
+    ngw = wv!=nullptr ? long(wv->cq.size()) : 0;
+
     nge = long(ge.size()/2);
     ngf = long(gf.size()/2);
     nze = long(zce.size());
@@ -527,6 +684,10 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_X] = len[FA_R] = l0b ? 0 : 2*n0;
     len[FA_MC] = l0b ? 0 : long(RMG_MCN)*lay.sk;
     len[FA_ML] = l0b ? 0 : 4*nz;
+    len[FA_WC] = wv!=nullptr ? 5L*wv->M : 0;
+    len[FA_WT] = wv!=nullptr ? 2L*wv->M : 0;
+    len[FA_WCS] = len[FA_WSS] = wv!=nullptr ? ngw*wv->M : 0;
+    len[FA_WK] = 2*ngw;
 
     offF[0]=0;
     for(int a=0; a<FA_N; ++a)
@@ -631,6 +792,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     li[FI_GF] = 2*ngf;
     li[FI_ZE] = nze;
     li[FI_ZF] = nzf;
+    li[FI_WS] = 2*ngw;
 
     offI[0]=0;
     for(int a=0; a<FI_N; ++a)
@@ -691,6 +853,35 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     for(size_t n=0; n<gf.size(); ++n) I[offI[FI_GF]+long(n)] = gf[n];
     for(size_t n=0; n<zce.size(); ++n) I[offI[FI_ZE]+long(n)] = zce[n];
     for(size_t n=0; n<zcf.size(); ++n) I[offI[FI_ZF]+long(n)] = zcf[n];
+
+    // the wave theory: the constants of the components, the phases of the columns, their places among the targets
+    if(wv!=nullptr)
+    {
+        const long M = wv->M;
+
+        for(long n=0; n<5*M; ++n)
+        set(FA_WC,n,wv->comp[n]);
+
+        for(long n=0; n<ngw*M; ++n)
+        {
+        set(FA_WCS,n,double(wv->cs[n]));
+        set(FA_WSS,n,double(wv->ss[n]));
+        }
+
+        std::vector<int> pe(NS,-1), pf(NS,-1);
+        for(size_t n=0; n<zce.size(); ++n) pe[zce[n]] = int(n);
+        for(size_t n=0; n<zcf.size(); ++n) pf[zcf[n]] = int(n);
+
+        for(long g=0; g<ngw; ++g)
+        {
+        I[offI[FI_WS]+2*g] = pe[wv->cq[g]];
+        I[offI[FI_WS]+2*g+1] = pf[wv->cq[g]];
+        }
+
+        // the phases are on the device now
+        std::vector<float>().swap(wv->cs);
+        std::vector<float>().swap(wv->ss);
+    }
 
     // the grid part of the parameters
     H0 = new fnk_host_par;
@@ -978,6 +1169,8 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
 
 fnpf_device::~fnpf_device()
 {
+    waves_off();
+    delete wv;
     delete rmg;
     delete be;
     delete H0;
@@ -1095,7 +1288,7 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
 
     // per array of numbers: the largest difference and the number of numbers that differ
     static const char *const anames[FA_N] = {"E0","E1","E2","F0","F1","F2","KE","KF","FX","FY","EX","EY","EXX","EYY","FZ","WL","DEP",
-        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML"};
+        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK"};
     const float *fd = (const float*)F, *fc = (const float*)shF.data();
 
     for(int a=0; a<FA_N; ++a)
