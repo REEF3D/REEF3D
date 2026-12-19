@@ -195,6 +195,10 @@ namespace coral
         Mat3 inertia = Mat3::Zero();       // about the cog, global axes
         double m_range = 10.0;             // Maruo: the open ranges of m out to this times max(g/U^2, k0)
         int m_order = 8;                   // Gauss points per segment
+        // Rankine: > 0: the open ranges end where the wave 2 pi/kappa gets shorter than m_panel times the hull's mean
+        // waterline panel (flat panels: beyond it the hull's and the waterline's integrals no longer cancel, and the
+        // rest grows with m_range; panel/README.md). 0: m_range alone
+        double m_panel = 0.0;
         // the structure of the generalized modes (Rankine): modal mass, stiffness and damping per mode; empty: the mass
         // and m (2 pi f)^2 of the mode (flex_mode::mass, frequency), no damping
         std::vector<double> mode_mass, mode_stiffness, mode_damping;
@@ -262,7 +266,8 @@ namespace coral
     // nout integrals on the same points of m at once: h2v(m, kappa, n, v) writes the nout integrands (each a sum of |H|^2)
     std::vector<double> maruo_integral(double U, double we, double k0, double cos_beta, double g, double rho, double Lx,
                                        double m_range, int order, int nout,
-                                       const std::function<void(double, double, double, double *)> &h2v);
+                                       const std::function<void(double, double, double, double *)> &h2v, double kap_max = 0.0);
+    // (kap_max > 0: the open ranges no further than kappa = kap_max)
 
     class panel_solver
     {

@@ -246,7 +246,7 @@ wave-cut analysis.
 ```
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] [ref <x y z> | ref cog] (gyration <kxx kyy kzz> | inertia ...) [free <modes>]
-           [m_range <r>] [lid]
+           [m_range <r>] [m_panel <c>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
            [roll_linear <B44>] [roll_ikeda [roll_stations <n>] [roll_og <OG>] [roll_bilge_keel <b> <x0> <x1>] [roll_nu <nu>]
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]
@@ -872,9 +872,47 @@ added resistance does not (far field 10700, 10700, 7400 N/m2; near field of the 
 No experiment with an offset has been compared: at speed the motions are unverified and the added resistance of
 close ships is not usable.
 
-A side observation, the same for one ship: on the coarse 30 x 6 hull Maruo's integral grows with `m_range` (one
-ship, head waves: 1499, 1562, 1723, 2975 N/m2 for m_range 5, 10, 20, 40; 60 x 12: 1615, 1639, 1680, 1776; 90 x 16:
-1652, 1666, 1688, 1731; near field 1442, 1539, 1570). The unit tests' far-field numbers are at m_range 5.
+A side observation, the same for one ship: on the coarse 30 x 6 hull Maruo's integral grows with `m_range` (the
+next section). The unit tests' far-field numbers are at m_range 5.
+
+### Maruo's integral and the hull's panels (`m_panel <c>`; coral 204)
+
+The far-field added resistance of the Rankine solver grows with `m_range` without end, faster on a coarse hull (one
+Wigley, L 3 m, Fn 0.3, head waves, lambda/L 1.5, fs_per_wave 8; Raw free / held fixed [N/m2]):
+
+| hull | m_range 0.5 | 1 | 2 | 3 | 5 | 10 | 20 | 40 | near field |
+|---|---|---|---|---|---|---|---|---|---|
+| 30 x 6 | 369 / 120 | 957 / 133 | 1411 / 138 | 1459 / 140 | 1499 / 141 | 1562 / 150 | 1723 / 189 | 2975 / 531 | 1442 / 299 |
+| 60 x 12 | 353 / 121 | 1062 / 134 | 1545 / 139 | 1591 / 141 | 1615 / 142 | 1639 / 143 | 1680 / 148 | 1776 / 167 | 1539 / 300 |
+| 90 x 16 | 349 / 122 | 1092 / 135 | 1585 / 139 | 1631 / 141 | 1652 / 142 | 1666 / 142 | 1688 / 145 | 1731 / 151 | 1570 / 300 |
+
+The cause, from the integrand split into its parts (per octave of |m| g/U^2, 90 x 16 against 30 x 6): for |m| above
+4 g/U^2 the hull's surface integral and the waterline's line integral are each 2500 to 14000 N/m2 per octave and cancel:
+to 4 - 19 on the fine hull, to 16 - 414 on the coarse one, the rest growing with m (the free-surface panels' part is
+below 1 there). kappa = (w_e + m U)^2/g is then 40 to 6000 1/m: waves of 0.17 m down to 1 mm, most of them shorter
+than any panel. The two integrals cancel where the wave's direction is the hull's normal; on flat panels the corners
+of the waterline's polygon leave a rest that no m_range ends (the likely mechanism; measured is the cancellation and
+its dependence on the mesh). Most of the integral lies within m_range 3 to 5 here.
+
+`m_panel <c>` (seakeeping_options::m_panel, default 0: off, nothing changes) ends the open ranges where the wave
+2 pi/kappa gets shorter than c mean waterline panels of the hull. With it Raw no longer depends on m_range:
+
+| hull | m_panel 2 | 1 | 0.5 | near field |
+|---|---|---|---|---|
+| 30 x 6 | 1422 / 138 | 1469 / 140 | 1494 / 141 | 1442 / 299 |
+| 60 x 12 | 1598 / 141 | 1614 / 141 | 1626 / 142 | 1539 / 300 |
+| 90 x 16 | 1648 / 141 | 1658 / 142 | 1665 / 142 | 1570 / 300 |
+
+(the same at m_range 10 and 40 to the digits shown; m_range 5 cuts earlier than m_panel 0.5 on the two finer hulls:
+1615, 1652.) Unit test `test_rankine_m_panel`: 30 x 6, m_panel 1: 1469.6 at m_range 10 and at 40, without it 1499.5
+at 5 and 2975.5 at 40. With m_panel 1 the far field follows the mesh as the near field does (1469, 1614, 1658 against
+1442, 1539, 1570). The difference between the far and the near field of the ship held fixed (141 against 300) is not
+from this.
+
+Not the cause of the close ships' added resistance (previous section): two Wigleys 0.6 m apart, the second 0.3 m aft,
+m_panel 1: 8521 (30 x 6), 9742 (60 x 12), 6379 (60 x 12, fs_per_wave 12) against 10718, 10693, 7413 without; abreast
+2890, 3468, 3237 against 3370, 3601, 3353. The KCS and the other validation cases have not been rerun with m_panel;
+the default stays off until they are.
 
 ### The free-surface grid's width at low frequency (`fs_wave <f>`; coral 200)
 

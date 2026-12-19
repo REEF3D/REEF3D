@@ -57,7 +57,7 @@ namespace
 }
 
 std::vector<double> maruo_integral(double U, double we, double k0, double cb, double g, double rho, double Lx, double m_range,
-                                   int order, int nout, const std::function<void(double, double, double, double *)> &h2v)
+                                   int order, int nout, const std::function<void(double, double, double, double *)> &h2v, double kap_max)
 {
     // the integrands of all nout integrals at one m at once, added with the weight w times the common factor
     std::vector<double> R(nout, 0.0), hv(nout);
@@ -96,8 +96,12 @@ std::vector<double> maruo_integral(double U, double we, double k0, double cb, do
     // the zero at e taken out: dm/n = 2 dt/sqrt(...)
     auto open = [&](double e, int dir, double other, bool plus)
     {
-        const double tmax = std::sqrt(span);
-        const int ns = (int)std::ceil(2.0*span*Lx/M_PI) + 8;
+        // kap_max: m no further than where kappa = (we + m U)^2/g reaches it
+        double sp = span;
+        if(kap_max > 0.0) sp = std::min(sp, std::max(0.0, dir > 0 ? (std::sqrt(kap_max*g) - we)/U - e : e - (-std::sqrt(kap_max*g) - we)/U));
+        if(!(sp > 0.0)) return std::vector<double>(nout, 0.0);
+        const double tmax = std::sqrt(sp);
+        const int ns = (int)std::ceil(2.0*sp*Lx/M_PI) + 8;
         std::vector<double> acc(nout, 0.0);
         for(int s = 0; s < ns; ++s)
             for(int q = 0; q < order; ++q)

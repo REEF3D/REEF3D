@@ -3120,6 +3120,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                         so.free.push_back(d);
                     }
                 so.m_range = it.get("m_range", so.m_range);
+                so.m_panel = it.get("m_panel", so.m_panel);
+                if(so.m_panel < 0.0) it.fail("m_panel <c>: not negative (0: off)");
                 // viscous roll damping on a free roll (coral_roll_damping.h): roll_linear <B44> [N m s] and/or roll_ikeda (Ikeda's
                 // method on roll_stations <n> sections of the hull, default 40; roll_og <OG> the roll axis below the water,
                 // default -cog z; roll_bilge_keel <b> <x0> <x1>; roll_nu <nu>) at the encounter frequency and the speed, at

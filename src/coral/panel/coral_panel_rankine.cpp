@@ -1876,7 +1876,11 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     out[fixed] = sum;            // out[0] free, out[1] fixed
                 }
             };
-            const std::vector<double> R = maruo_integral(U, we, k0, cb, g, rho, lx1 - lx0, so.m_range, so.m_order, 2, h2v);
+            // m_panel: no waves shorter than that many mean waterline panels
+            double lw = 0.0;
+            for(int e = 0; e < nW; ++e) lw += (wl_b[e] - wl_a[e]).norm()/std::max(nW, 1);
+            const double kpm = so.m_panel > 0.0 && lw > 0.0 ? 2.0*M_PI/(so.m_panel*lw) : 0.0;
+            const std::vector<double> R = maruo_integral(U, we, k0, cb, g, rho, lx1 - lx0, so.m_range, so.m_order, 2, h2v, kpm);
             r.raw = R[0];
             r.raw_fixed = R[1];
         }

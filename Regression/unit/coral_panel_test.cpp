@@ -2915,6 +2915,36 @@ static void test_rankine_ships_offset()
     }
 }
 
+static void test_rankine_m_panel()
+{
+    // m_panel (coral 204): Maruo's integral ends where the waves get shorter than the hull's waterline panels
+    const double L = 3.0, g = 9.81, rho = 1000.0;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0);
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false;
+    seakeeping_options so;
+    so.U = 0.3*std::sqrt(g*L);
+    so.cog = Vec3(0.0, 0.0, -0.0175);
+    so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+    so.free = {2, 4};
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    rankine_seakeeping rs(pm, ro);
+    auto raw = [&](double range, double mp)
+    {
+        seakeeping_options s = so;
+        s.m_range = range; s.m_panel = mp;
+        return rs.solve(s)[0];
+    };
+    const seakeeping_result a5 = raw(5.0, 0.0), a40 = raw(40.0, 0.0), b10 = raw(10.0, 1.0), b40 = raw(40.0, 1.0);
+    char t[300];
+    std::snprintf(t, sizeof(t), "Rankine far field, m_panel 1 (Wigley 30 x 6, Fn 0.3): Raw %.1f at m_range 10 and %.1f at 40 (without: %.1f at 5, %.1f at 40), "
+                  "held fixed %.1f and %.1f (%.1f, %.1f); near field %.1f", b10.raw, b40.raw, a5.raw, a40.raw, b10.raw_fixed, b40.raw_fixed,
+                  a5.raw_fixed, a40.raw_fixed, b10.raw_near);
+    check(std::fabs(b40.raw/b10.raw - 1.0) < 1e-3 && std::fabs(b40.raw_fixed/b10.raw_fixed - 1.0) < 1e-3 && a40.raw > 1.5*a5.raw
+          && std::fabs(b10.raw/a5.raw - 1.0) < 0.05 && std::abs(b10.xi(2) - a5.xi(2)) == 0.0, t);
+}
+
 static void test_rankine_control()
 {
     const double L = 3.0, g = 9.81, rho = 1000.0;
@@ -3166,6 +3196,7 @@ int main()
     test_rankine_pair();
     test_rankine_ships();
     test_rankine_ships_offset();
+    test_rankine_m_panel();
     test_rankine_control();
     test_rankine_fs_wave();
     test_qtf();
