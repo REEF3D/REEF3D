@@ -914,7 +914,10 @@ m_panel 1: 8521 (30 x 6), 9742 (60 x 12), 6379 (60 x 12, fs_per_wave 12) against
 2890, 3468, 3237 against 3370, 3601, 3353. The KCS (validation/13_kcs, task19_m_panel; 220 stations) does
 not gain from it: its far field is 2 to 10 times the measured sigma and, held fixed, grows by 5 to 8 per doubling of m_range in waves
 longer than two panels (lambda/L 1.5, held fixed: 5.4 / 11.5 / 20.0 at m_range 5 / 10 / 20; m_panel 2: 5.8, 1: 9.5;
-near field 1.85), the same for the faded, the unfaded and the uniform base flow. The default stays off.
+near field 1.85), the same for the faded, the unfaded and the uniform base flow. The default stays off. The cause there is the hull
+mesh too, chiefly the panels of the flat stern counter just under the water (no decay of exp(kappa z) over them; one
+value of the potential per panel): held fixed at m_range 5 the far field is 6.53 / 5.18 / 3.17 / 2.04 on 160 / 220 /
+320 / 440 stations against the near field's 1.86, and no cut of the integral gives a plateau. Not repaired.
 
 ### The free-surface grid's width at low frequency (`fs_wave <f>`; coral 200)
 
