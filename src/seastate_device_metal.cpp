@@ -130,12 +130,17 @@ namespace
         ~pool(){rt().pool_pop(p);}
     };
 
-    //  the three names seastate_device_kernels.h leaves to the MSL side
+    //  the names seastate_device_kernels.h leaves to the MSL side
     const char *sdk_prelude = R"MSL(
 
 inline float sdk_sqrt(float x){return sqrt(x);}
 inline float sdk_exp(float x){return exp(x);}
 inline float sdk_max(float a, float b){return max(a,b);}
+inline float sdk_min(float a, float b){return min(a,b);}
+inline float sdk_tanh(float x){return tanh(x);}
+inline float sdk_pow(float x, float y){return pow(x,y);}
+inline float sdk_sinh(float x){return sinh(x);}
+inline float sdk_sin(float x){return sin(x);}
 
 )MSL";
 
@@ -192,10 +197,49 @@ kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
     sdk_mp_ratio(P,int(g.x),int(g.y),int(g.z),N,A,B,G,L,slot,NS,R);
 }
 
+kernel void k_trows(constant sdt_par &T [[buffer(0)]], const device float *N [[buffer(1)]],
+                    device float *rows [[buffer(21)]],
+                    uint2 g [[thread_position_in_grid]])
+{
+    sdt_rows(T,int(g.y),int(g.x),N,rows);
+}
+
+kernel void k_tcell(constant sdt_par &T [[buffer(0)]], const device float *kc [[buffer(3)]],
+                    const device float *depth [[buffer(4)]], device int *slot [[buffer(12)]],
+                    const device float *cg [[buffer(14)]], const device float *us [[buffer(15)]],
+                    const device int *cs [[buffer(16)]], const device float *tf [[buffer(18)]],
+                    device float *cp [[buffer(19)]], device float *rc [[buffer(20)]],
+                    const device float *rows [[buffer(21)]],
+                    uint g [[thread_position_in_grid]])
+{
+    sdt_cell(T,int(g),rows,kc,cg,depth,us,cs,tf,cp,rc,slot);
+}
+
+kernel void k_tbins(constant sdt_par &T [[buffer(0)]], const device float *N [[buffer(1)]],
+                    const device float *kc [[buffer(3)]], const device float *Sd [[buffer(6)]],
+                    const device float *Ld [[buffer(7)]], device float *A [[buffer(10)]], device float *B [[buffer(11)]],
+                    const device float *us [[buffer(15)]], const device int *cs [[buffer(16)]],
+                    const device float *N0 [[buffer(17)]], const device float *tf [[buffer(18)]],
+                    const device float *cp [[buffer(19)]], const device float *rc [[buffer(20)]],
+                    device float *kept [[buffer(22)]], const device int *col [[buffer(23)]],
+                    uint2 g [[thread_position_in_grid]])
+{
+    sdt_bins(T,int(g.y),int(g.x),N,N0,kc,us,cs,tf,col,cp,rc,Sd,Ld,kept,A,B);
+}
+
+kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[buffer(6)]],
+                   const device float *L [[buffer(7)]], const device int *slot [[buffer(12)]],
+                   const device int *cs [[buffer(16)]], device float *kept [[buffer(22)]],
+                   const device int *col [[buffer(23)]],
+                   uint2 g [[thread_position_in_grid]])
+{
+    sdt_add(T,int(g.y),int(g.x),cs,col,slot,G,L,kept);
+}
+
 )MSL";
 
-    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_N};
-    const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg","k_mpr"};
+    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_N};
+    const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg","k_mpr","k_trows","k_tcell","k_tbins","k_tadd"};
 
     //  device, queue and kernels: once per process
     struct metal_ctx
@@ -293,7 +337,7 @@ kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
 
         bool setup(const seastate_grid &g, int ns, bool mp_, std::string &err) override
         {
-            if(!supported(g,err))
+            if(!supported(g,err,false))
             return false;
 
             nslot = ns;
@@ -393,7 +437,151 @@ kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
             return ok;
         }
 
+        bool terms(const seastate_grid &g, const seastate_source_param &sp, int width, const int *col, std::string &err) override
+        {
+            if(!terms_supported(sp,err))
+            return false;
+
+            std::vector<float> tf;
+            terms_tables(g,sp,mp,width,&T,tf);
+            T.ncell = nslot;
+
+            bcg = buffer(size_t(nslot)*g.nsig*4,err);
+            bus = buffer(3*size_t(nslot)*4,err);
+            bcs = buffer(size_t(nslot)*4,err);
+            bn0 = buffer(mp ? size_t(nslot)*g.nbin*4 : 16,err);
+            btf = buffer(tf.size()*4,err);
+            bcp = buffer(16*size_t(nslot)*4,err);
+            brc = buffer(4*size_t(nslot)*g.nsig*4,err);
+            brows = buffer(size_t(nslot)*g.nsig*4,err);
+            bkept = buffer(size_t(nslot)*2*g.nsig*size_t(width)*4,err);
+            bcol = buffer(size_t(g.ndir)*4,err);
+            if(!bcg || !bus || !bcs || !bn0 || !btf || !bcp || !brc || !brows || !bkept || !bcol)
+            return false;
+
+            std::memcpy(contents(btf),tf.data(),tf.size()*4);
+            std::memcpy(contents(bcol),col,size_t(g.ndir)*4);
+            pcg = (float*)contents(bcg);
+            pus = (float*)contents(bus);
+            pcs = (int*)contents(bcs);
+            pn0 = (float*)contents(bn0);
+            pkept = (float*)contents(bkept);
+            pcp = (float*)contents(bcp);
+            tset = true;
+            return true;
+        }
+
+        bool fill(int n, float rdt, std::string &err) override
+        {
+            n = std::min(n,nslot);
+            if(n<=0)
+            return true;
+
+            const auto t0 = std::chrono::steady_clock::now();
+            bool ok = true;
+            if(pending)
+            {
+                ok = wait(pending,err);
+                pending = nullptr;
+            }
+            if(ok)
+            ok = wait(encode_terms(n,rdt),err);
+            seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+            ++calls;
+            return ok;
+        }
+
     private:
+
+        //  stage 2: all source terms of the first n cells in one command buffer: the rows, the parameters of the
+        //  cells, the DIA (A 733 1 with the limiters), the terms of the bins into the kept terms; A 769 2: both passes
+        //  of the conservative DIA and the gains and loss rates added
+        obj encode_terms(int n, float rdt)
+        {
+            pool pl;
+            sdk_kern::sdk_par Kn = K;
+            Kn.ncell = n;
+            sdk_kern::sdt_par Tn = T;
+            Tn.ncell = n;
+            Tn.rdt = rdt;
+            obj cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
+            obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
+
+            bind(e,bN,1); bind(e,bfr,2); bind(e,bk,3); bind(e,bd,4); bind(e,bc,5);
+            bind(e,bA,6); bind(e,bB,7); bind(e,bW,8); bind(e,bR,9);
+            bind(e,bSA,10); bind(e,bSB,11); bind(e,bSl,12); bind(e,bNS,13);
+            bind(e,bcg,14); bind(e,bus,15); bind(e,bcs,16); bind(e,bn0,17); bind(e,btf,18);
+            bind(e,bcp,19); bind(e,brc,20); bind(e,brows,21); bind(e,bkept,22); bind(e,bcol,23);
+
+            kernel_t(e,PS_TROWS,Tn);
+            dispatch2(e,PS_TROWS,T.nsig,n);
+            kernel_t(e,PS_TCELL,Tn);
+            dispatch1(e,PS_TCELL,n);
+
+            if(T.dia!=0 && !mp)
+            {
+                kernel(e,PS_MOMENTS,Kn);
+                dispatch1(e,PS_MOMENTS,n);
+                for(int c0=0; c0<n; c0+=nbatch)
+                {
+                    sdk_kern::sdk_par Kb = Kn;
+                    Kb.cell0 = c0;
+                    const int nb = std::min(nbatch,n-c0);
+                    kernel(e,PS_SA,Kb);
+                    dispatch3(e,PS_SA,K.ndir,K.nrow,nb);
+                    kernel(e,PS_GATHER,Kb);
+                    dispatch3(e,PS_GATHER,K.ndir,K.nsig,nb);
+                }
+            }
+
+            kernel_t(e,PS_TBINS,Tn);
+            dispatch2(e,PS_TBINS,T.ndir,n);
+
+            if(mp)
+            {
+                kernel(e,PS_MOMENTS,Kn);
+                dispatch1(e,PS_MOMENTS,n);
+                for(int c0=0; c0<n; c0+=nbatch)
+                {
+                    sdk_kern::sdk_par Kb = Kn;
+                    Kb.cell0 = c0;
+                    const int nb = std::min(nbatch,n-c0);
+                    kernel(e,PS_MPC,Kb);
+                    dispatch3(e,PS_MPC,K.ndir,K.nrow,nb);
+                    Kb.gonly = 0;
+                    kernel(e,PS_MPG,Kb);
+                    dispatch3(e,PS_MPG,K.ndir,K.nsig,nb);
+                    kernel(e,PS_MPR,Kb);
+                    dispatch3(e,PS_MPR,K.ndir,K.nsig,nb);
+                    Kb.gonly = 1;
+                    kernel(e,PS_MPG,Kb);
+                    dispatch3(e,PS_MPG,K.ndir,K.nsig,nb);
+                }
+                kernel_t(e,PS_TADD,Tn);
+                dispatch2(e,PS_TADD,T.ndir,n);
+            }
+
+            msg<void>(e,SDK_SEL("endEncoding"));
+            msg<void>(cb,SDK_SEL("commit"));
+            return msg<obj>(cb,SDK_SEL("retain"));
+        }
+
+        void kernel_t(obj e, int k, const sdk_kern::sdt_par &P)
+        {
+            msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[k]);
+            msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&P,(nsuint)sizeof(P),(nsuint)0);
+        }
+
+        //  a grid (x, cells) of work items
+        void dispatch2(obj e, int k, long nx, long ny)
+        {
+            nsuint w = msg<nsuint>(ctx.ps[k],SDK_SEL("maxTotalThreadsPerThreadgroup"));
+            if(w>256) w = 256;
+            nsuint tx = (nsuint)(nx<64 ? nx : 64);
+            nsuint ty = w/tx; if(ty<1) ty = 1; if(ty>(nsuint)ny) ty = (nsuint)ny;
+            const mtl_size grid = {(nsuint)nx,(nsuint)ny,1}, group = {tx,ty,1};
+            msg<void>(e,SDK_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+        }
 
         obj buffer(size_t n, std::string &err)
         {
@@ -529,6 +717,9 @@ kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
         int nf = 8, nbatch = 1;
         obj bN = nullptr, bk = nullptr, bd = nullptr, bc = nullptr, bA = nullptr, bB = nullptr, bR = nullptr, bW = nullptr, bfr = nullptr;
         obj bSA = nullptr, bSB = nullptr, bNS = nullptr, bSl = nullptr;
+        obj bcg = nullptr, bus = nullptr, bcs = nullptr, bn0 = nullptr, btf = nullptr, bcp = nullptr, brc = nullptr;
+        obj brows = nullptr, bkept = nullptr, bcol = nullptr;
+        sdk_kern::sdt_par T;
         obj pending = nullptr;     // the command buffer of start(), until finish()
         std::vector<obj> bufs;
     };

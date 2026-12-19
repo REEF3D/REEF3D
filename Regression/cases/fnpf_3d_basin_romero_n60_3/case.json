@@ -1,0 +1,19 @@
+{
+ "base": "fnpf_3d_basin_romero",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_basin_romero",
+ "same_as_rtol": 1e-05,
+ "description": "fnpf_3d_basin_romero on the reference device in double (N 60 3): the model A 350 3 on the host every stage with the stage values of the device, the damping on the device (patch FNPF_device/0016); same_as the CPU run within 1e-05.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF device breaking A 350 3 (N 60 3)"
+ ],
+ "architect": "Hans Bihs"
+}

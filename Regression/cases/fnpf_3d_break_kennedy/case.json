@@ -1,0 +1,18 @@
+{
+ "base": "fnpf_3d_break_crest",
+ "ctrl_set": {
+  "A 350": "2"
+ },
+ "description": "fnpf_3d_break_crest with A 350 2 instead of A 350 4 (A 351 3, the default thresholds): breaking on the beach of the Ting & Kirby flume from step about 700 on. The CPU run of the two device cases. (A 350 3 in this flume is left out: with N 44 3e-14 instead of 1e-14 the CPU's own gauges move by 7e-4 m.)",
+ "tags": [
+  "3d",
+  "fnpf",
+  "waves",
+  "breaking",
+  "coastline"
+ ],
+ "covers": [
+  "FNPF breaking A 350 2 in the 3D flume: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_break_kennedy",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_break_kennedy",
+ "same_as_rtol": 1e-05,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_3d_break_kennedy on the reference device in double (N 60 3): the model A 350 2 on the host every stage with the stage values of the device, the damping on the device (patch FNPF_device/0016); same_as the CPU run within 1e-05; same_as_atol 1e-06 for the cross-flow V of the flume, which is only round-off.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF device breaking A 350 2 (N 60 3)"
+ ],
+ "architect": "Hans Bihs"
+}

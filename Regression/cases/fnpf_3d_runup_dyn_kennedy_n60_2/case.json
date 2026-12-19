@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_runup_dyn_kennedy",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_3d_runup_dyn_kennedy",
+ "same_as_rtol": 0.0001,
+ "description": "fnpf_3d_runup_dyn_kennedy on the reference device in single precision with the state in double-float (N 60 2); same_as the CPU run within 0.0001.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "breaking",
+  "wetdry"
+ ],
+ "covers": [
+  "FNPF device breaking A 350 2 (N 60 2) with A 343 2"
+ ],
+ "architect": "Hans Bihs"
+}

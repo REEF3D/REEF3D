@@ -201,7 +201,7 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
         if(err.empty())
         {
         pdev = seastate_device::create(p->N60==1 ? 1 : 2,p->A798,err);
-            if(pdev!=nullptr && !seastate_device::supported(*e->grid,err))
+            if(pdev!=nullptr && !seastate_device::supported(*e->grid,err,p->A732>=1 && p->A733==1))
             {
             delete pdev;
             pdev = nullptr;
@@ -215,9 +215,17 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
         {
         psolv->device(pdev);
 
-        if(p->mpirank==0)
+        // the device covers the other terms too (seastate_device::terms_supported; the source object comes later)
+        const bool all = !(p->A732==3 || p->A732==4) && p->A754==0;
+        const std::string why = (p->A732==3 || p->A732==4) ? "A 732 3, 4" : "vegetation, A 754";
+
+        if(p->mpirank==0 && all)
+        cout<<"SEASTATE solver (N 60 "<<p->N60<<"): the source terms of all cells on the "<<pdev->name()
+            <<", in single precision, before the sweeps of every iteration, kept for all four quadrants"<<endl;
+        else if(p->mpirank==0)
         cout<<"SEASTATE solver (N 60 "<<p->N60<<"): the DIA quadruplets of all cells on the "<<pdev->name()
-            <<", in single precision, before the sweeps of every iteration; the source terms of all four quadrants kept"<<endl;
+            <<", in single precision, before the sweeps of every iteration, the other source terms on the CPU ("<<why
+            <<"); the source terms of all four quadrants kept"<<endl;
         }
     }
     // Phase 29 (A 782, default 0.001): the settled cells, in nonstationary runs; Phase 30: also on refined grids (G 1,
@@ -695,12 +703,17 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
         msg = "A 726: the obstacle number must refer to an A 722 obstacle (counted from 1), pown not negative";
     }
 
-    // N 60: what the device of the DIA quadruplets needs; a run without it stays on the CPU (ini)
+    // N 60: what the device of the source terms needs; a run without it stays on the CPU (ini). Stage 2: also without
+    // the DIA where the device covers the other terms (not ST4, not vegetation) and there is wind input (A 767 1
+    // keeps the terms of a cell only with wind input or DIA)
     dev_why.clear();
     if(p->N60>0)
     {
-        if(!(p->A732>=1 && p->A733==1))
-        dev_why = "the device computes the DIA quadruplets (A 732 >= 1 with A 733 1)";
+    const bool dia = (p->A732>=1 && p->A733==1);
+    const bool others = !(p->A732==3 || p->A732==4) && p->A754==0 && (p->A730==1 || p->A730==2);
+
+        if(!dia && !others)
+        dev_why = "the device needs the DIA quadruplets (A 732 >= 1 with A 733 1), or wind input (A 730) with source terms it covers (not A 732 3, 4, not A 754)";
         else if(p->A767!=1)
         dev_why = "the device needs the source terms once per iteration (A 767 1)";
         else if(p->mpi_size>1 || g1>0 || coupled)

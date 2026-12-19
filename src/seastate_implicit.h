@@ -255,6 +255,13 @@ cell, the gains with them from the device again. A cell that the maximum
 energy scales is evaluated by its solve as without the device. One rank,
 uniform grid, no spectral sparsity, FAS or source iterations
 (seastate_f::check_keys). Without N 60 nothing changes.
+Stage 2 of the device (N 60, Dropbox Metal GPU/HANDOFF_11_SEASTATE_device.md):
+where the device covers the source terms (not ST4, A 732 3, 4, not
+vegetation, A 754) it computes all of them, the DIA (if any) and the
+split into P and D included, and writes them straight into the kept
+terms (source_cache::pd is its array); the threads only copy the
+spectra in. Also without the DIA (A 733 0) with the wind input. A cell
+that the maximum energy (A 737 1) would scale is left to its solve.
 Phase 6 (seastate_obstacle): faces blocked by obstacles, structures or
 reflecting coasts transmit Kt^2 of the inflow (per frequency for the
 structures of A 725) and return Kr^2 of the outflow into the mirrored
@@ -550,6 +557,7 @@ private:
     int imin = 0, jmin = 0, ni = 0, nj = 0;
     std::vector<int> slot;              // per cell: its slot, -1 none (dry at the allocation, or not managed)
     std::vector<float> PD;              // per slot: P then D, nsig x width each
+    float *pd = nullptr;                // ... where they are kept: PD, or (N 60, stage 2) the kept terms of the device
     std::vector<double> etot;           // per slot: E_tot of the evaluation (threshold of the spectral sparsity)
     std::vector<uint8_t> tri;           // per slot: the triads acted
     std::vector<int16_t> tail;          // per slot: the first bin of the diagnostic tail (A 732 3, 4), nsig none
@@ -580,6 +588,7 @@ private:
     struct device_stats {double wall = 0.0, cells = 0.0; long fills = 0;};
     device_stats dvs;
     bool device_on() const;
+    bool device_terms() const;          // N 60, stage 2: all source terms on the device (seastate_device::terms)
     void device_fill(lexer*, fdm_seastate*, const seastate_store *N0, double rdt);
     void device_cell(lexer*, fdm_seastate*, int cslot, int dcell, const float *N0c, double rdt);
     void device_add(fdm_seastate*, int cslot, int dcell);
