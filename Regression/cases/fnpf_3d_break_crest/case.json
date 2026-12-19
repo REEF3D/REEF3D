@@ -1,0 +1,28 @@
+{
+ "base": "fnpf_2d_break_barthelemy",
+ "control_set": {
+  "B 2": "600 4 10",
+  "B 10": "0.0 30.0 0.0 0.1 0.0 0.748",
+  "S 61": "5.8 32.0 0.0 0.1 0.0 0.748"
+ },
+ "ctrl_set": {
+  "A 358": "0",
+  "B 98": "2"
+ },
+ "ctrl_add": [
+  "N 44 1e-14"
+ ],
+ "steps": 1400,
+ "description": "fnpf_2d_break_barthelemy as a 3D flume (600 x 4 x 10 cells, the slope across its width), the waves from the relaxation zone (B 98 2), without the coastline viscosity (A 358 0), the Laplace equation to N 44 1e-14: the crest-tracking breaking A 350 4 (A 351 3) on the beach from step 900 on (4 crest points). The tolerance: with the default the state moves by 4e-4 with it. The CPU run of the device cases fnpf_3d_break_crest_n60_3 and _n60_2.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "waves",
+  "breaking",
+  "coastline"
+ ],
+ "covers": [
+  "FNPF breaking A 350 4 in 3D on one rank: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

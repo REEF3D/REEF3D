@@ -681,6 +681,9 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `fnpf_3d_basin_break` | 1 | `fnpf_3d_basin_slope` with wave breaking A 350 1 (A 351 3, the zone viscosity A 352 5) at low thresholds (A 354 0.02, A 355 0.03), so that cells break and the implicit damping runs in most stages; N 44 1e-13. The CPU run of the two device cases |
 | `fnpf_3d_basin_break_n60_3` | 1 | FNPF on a device (N 60): breaking A 350 1 and the damping on the reference device in double; same_as the CPU run within 1e-8 |
 | `fnpf_3d_basin_break_n60_2` | 1 | ... in single precision with the state in double-float; same_as the CPU run within 1e-3 |
+| `fnpf_3d_basin_break_filter` | 1 | `fnpf_3d_basin_break` with the filter A 352 3 in the breaking cells (eta and Fifsf). The CPU run of the two device cases |
+| `fnpf_3d_basin_break_filter_n60_3` | 1 | FNPF on a device (N 60): A 350 1 with the filter A 352 3 on the host (patch FNPF_device/0015), reference device in double; same_as the CPU run within 1e-8 |
+| `fnpf_3d_basin_break_filter_n60_2` | 1 | ... in single precision with the state in double-float; same_as the CPU run within 1e-4 |
 | `fnpf_3d_coast_static` | 1 | `fnpf_3d_coast_features_mpi2` on one rank: the coast from geo.dat with the static coastline (A 343 1, A 344 0.5, the coastline band A 342 25), regular waves, 160 steps. The CPU run of the two device cases |
 | `fnpf_3d_coast_static_n60_3` | 1 | FNPF on a device (N 60): the static coastline on the reference device in double - dry columns out of the solve, their wet neighbours with a wall, the wet WENO stencils and the front of A 336, the clamp with the volume back to the donors (A 334), the coastline band; same_as the CPU run within 1e-8 |
 | `fnpf_3d_coast_static_n60_2` | 1 | ... in single precision with the state in double-float; same_as the CPU run within 1e-4 |
@@ -693,6 +696,12 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `fnpf_3d_runup_dyn_break` | 1 | `fnpf_3d_runup_dyn` with breaking A 350 1 (A 351 3, A 352 5) at low thresholds: breaking next to dry cells, the zone viscosity only in wet cells. The CPU run of the two device cases |
 | `fnpf_3d_runup_dyn_break_n60_3` | 1 | FNPF on a device (N 60): breaking with A 343 2 on the reference device in double; same_as the CPU run within 1e-5 |
 | `fnpf_3d_runup_dyn_break_n60_2` | 1 | ... in single precision with the state in double-float; same_as the CPU run within 1e-4 |
+| `fnpf_3d_break_crest` | 1 | `fnpf_2d_break_barthelemy` as a 3D flume (4 cells in y, B 98 2, A 358 0), A 350 4 crest tracking, N 44 1e-14, 1400 steps. The CPU run of the two device cases |
+| `fnpf_3d_break_crest_n60_3` | 1 | FNPF on a device (N 60): A 350 4 with the crest tracking on the host every stage (patch FNPF_device/0015), reference device in double; same_as the CPU run within 1e-5 (atol 1e-6, the cross-flow V is round-off) |
+| `fnpf_3d_break_crest_n60_2` | 1 | ... in single precision with the state in double-float; same_as the CPU run within 1e-4 (atol 1e-4) |
+| `fnpf_3d_break_crest_filter` | 1 | `fnpf_3d_break_crest` with the filter A 352 3. The CPU run of the two device cases |
+| `fnpf_3d_break_crest_filter_n60_3` | 1 | FNPF on a device (N 60): A 350 4 and A 352 3 on the host, reference device in double; same_as the CPU run within 1e-5 (atol 1e-6) |
+| `fnpf_3d_break_crest_filter_n60_2` | 1 | ... in single precision with the state in double-float; same_as the CPU run within 1e-4 (atol 1e-4) |
 | `fnpf_3d_coast_runup` | 1 | the same coast with dynamic wetting and drying (A 343 2), 160 steps: the column of a rewetted cell takes the surface potential, the clamp of wet cells below the criterion from the values before the clamp (needs patches FNPF Coast/0001, 0006) |
 | `fnpf_3d_coast_bar_a338_mpi2` | 2 | the same coast with a bar across the whole domain and the deepest cell behind it (A 344 0.5), 2 ranks, 120 steps: A 338 keeps the water at the edge of the domain, both sides stay wet (before the 4544 cells of the wave side were set dry) (needs patch FNPF Coast/0003) |
 | `fnpf_3d_amr_basin_mpi2_n16_3` | 2 | `fnpf_3d_amr_basin_mpi2` with the level-0 V-cycle of the REEFAMR Laplace preconditioner on the reference device (N 16 3), the patch-local cycles on the CPU; `same_as` the CPU run within 1e-5 (needs patch REEFMG/0009) |
