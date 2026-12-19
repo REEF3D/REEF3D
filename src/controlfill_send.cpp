@@ -3408,6 +3408,14 @@ void control::ctrlsend()
     dd++;
     dctrl[dd] = W164;
     dd++;
+    ictrl[ii] = W170;
+    ii++;
+    dctrl[dd] = W171_A;
+    dd++;
+    dctrl[dd] = W171_L;
+    dd++;
+    dctrl[dd] = W171_xi;
+    dd++;
     ictrl[ii] = W200;
     ii++;
     dctrl[dd] = W201_u;

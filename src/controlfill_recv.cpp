@@ -3399,6 +3399,14 @@ void control::ctrlrecv()
     dd++;
     W164 = dctrl[dd];
     dd++;
+    W170 = ictrl[ii];
+    ii++;
+    W171_A = dctrl[dd];
+    dd++;
+    W171_L = dctrl[dd];
+    dd++;
+    W171_xi = dctrl[dd];
+    dd++;
     W200 = ictrl[ii];
     ii++;
     W201_u = dctrl[dd];

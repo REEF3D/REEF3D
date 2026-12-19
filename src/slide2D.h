@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include<fstream>
 #include<functional>
 #include<iosfwd>
+#include<vector>
 
 class lexer;
 class fdm2D;
@@ -64,6 +65,11 @@ class solver2D;
 //   p_e = - sub eta_f gamma tan(psi) h^2/(2 k) (k: W 144, Carman-Kozeny from W 124 d and phi), and the basal friction
 //   becomes (mu + tan(psi)) ((1 - lambda) sigma_n - p_e): a dense layer (tan(psi) > 0) is held by the suction until it
 //   has dilated, a loose layer (tan(psi) < 0) is fluidised (sigma_n' >= 0.02 sigma_n)
+//
+// - W 170 1: prescribed kinematics instead of the slide equations: a rigid body of the height A, the length L_S and the
+//   initial rear end x_i (W 171), the C3 profile of Tinti, Bortolucci & Chiavettieri (2001, Pure appl. geophys. 158,
+//   App. B), moved in x by X(t) from slide-motion.dat (two columns t [s], X [m], linear in t, constant beyond the
+//   table); h_s(x,t) = profile(x - X(t)), q_x = h_s dX/dt; no friction, no drag (W 155 0), the bed of the water as above
 //
 // Numerics: finite volumes on the SFLOW slice, MUSCL (minmod) with the hydrostatic reconstruction of Audusse et
 // al. (2004), HLL fluxes, SSP-RK2 sub-steps with their own CFL (W 157) inside the water step; friction and
@@ -184,6 +190,16 @@ private:
     static bool vtp_dil;    // the VTP output carries slide_phi, slide_tanpsi (name_pvtp is static)
 
     std::ofstream logout;
+
+    // W 170: prescribed rigid slide
+    bool presc=false;
+    double pA=1.0, pL=1000.0, pxi=0.0, pvmax=0.0;
+    std::vector<double> pt, px;
+    void presc_read(lexer*, ghostcell*);
+    double presc_X(double) const;
+    double presc_V(double) const;
+    double presc_profile(double) const;
+    void presc_set(lexer*, ghostcell*, double);
 };
 
 #endif
