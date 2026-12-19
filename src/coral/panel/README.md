@@ -867,10 +867,19 @@ at x = -0.8 m, where ship B's waves arrive (1.5 on the outer side, 1.3 alone). I
 gives; refining does not change them (80 x 16: near field 329 and 376 on dx 0.045 and 0.030 m, far field 1373 and
 1414). Held fixed near and far field agree (140 / 150), at zero speed too; the difference of about 1300 N/m2 needs
 speed and motion, and heave alone shows it (no rotation term).
-Not found. The candidate: the pressure -rho W . grad phi2 of the mean second-order potential, which the near field
-leaves out (coral_panel_rankine.h) and the momentum of the far field holds. It is zero without speed and driven by
-the first-order waves on the free surface, the largest between the ships. Not computed. For the close pair the far
-field (`raw`, the pair together) is the one to use.
+Not found. A candidate was tried: the pressure -rho W . grad phi2 of the mean second-order potential, which the near
+field leaves out (coral_panel_rankine.h) and the momentum of the far field holds. For the ship held fixed (hull
+condition zero) phi2 was solved on the same grid: W . grad (W . grad phi2) + g phi2_z = -[W . grad (|grad phi|^2/2) +
+Re(zeta conj d/dz (D^2 phi + g phi_z))/2] on the free surface (D = -i w + W . grad; the forcing from phi and grad phi
+at z = 0 and three depths below the centroids, 1e-3 of its largest value ahead of the ship), upwind as the steady
+problem. Its added resistance, Fn 0.3, lambda/L 1.5: -66 (48 x 10, dx 0.081 m; -66 and -60 with the depths halved and
+doubled), -79 (dx 0.045 m), -73 (80 x 16, dx 0.045 m); uniform stream -41. The term is not small (a quarter of the
+near field's 301), and it goes toward the far field's 144, but it closes less than half of the 157; the steady pressure
+on the strip that the mean second-order elevation wets adds +7 to +14. For the held pair it goes the wrong way: 1.2 m
+apart -106 where near and far field already agree (140 / 150), 2.4 m apart -73 (302 / 146). So it is a term the near
+field lacks, of 70 - 100 N/m2 for the held ship, and not what separates near and far field. The moving ship needs
+phi2's hull condition as well; not done, the trial code is not kept. For the close pair the far field (`raw`, the
+pair together) is the one to use; the reason for the near field's difference stays open.
 
 ## Accuracy and cost
 
