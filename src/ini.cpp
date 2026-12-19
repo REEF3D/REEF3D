@@ -1718,6 +1718,10 @@ void control::ini_default()
     W164=0.0;        // double slide layer dilatancy: shear rate W 164 |u|/h (0 off; 3 parabolic, 2 linear profile), W 145, W 144 k
     W163=0;          // int slide layer: the non-hydrostatic water pressure at the bed on the slide (1 on, 0 off)
     W161=0;          // int slide top level from the file slide-level.dat (1; format of sflow-level.dat, F 73)
+    W170=0;          // int slide layer with prescribed kinematics: a rigid body (Tinti et al. 2001, App. B) moved by slide-motion.dat (t X) (1 on, 0 off)
+    W171_A=1.0;      // double W 170: the height A [m], the length L_S [m] and the initial rear end x_i [m] of the rigid slide
+    W171_L=1000.0;
+    W171_xi=0.0;
     W159=100;        // int maximum slide sub-steps per water step (the water step is limited to W 159 slide steps)
     W200=0;          // int atmospheric forcing (SFLOW, NHFLOW): 0 off, 1 uniform (W 201, W 202), 2 met file met-forcing.r3m, 3 vortex, 4 blend
     W201_u=0.0;      // double uniform wind speed U10 [m/s]
