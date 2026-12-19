@@ -396,6 +396,7 @@
             <File Name="idiff2_PLIC_2D.h"/>
             <File Name="idiff2_FS_2D.h"/>
             <File Name="idiff2_FS.h"/>
+            <File Name="idiff2_FS_device.h"/>
             <File Name="idiff2_CN.h"/>
             <File Name="idiff2.h"/>
             <File Name="ediff2.h"/>
@@ -424,6 +425,7 @@
             </VirtualDirectory>
             <File Name="weno_hj_nug.h"/>
             <File Name="weno_hj_df_nug.h"/>
+            <File Name="weno_hj_df_device.h"/>
             <File Name="weno_flux_nug.h"/>
             <File Name="weno3_hj.h"/>
             <File Name="weno3_flux.h"/>
@@ -1759,6 +1761,7 @@
         <File Name="seastate_f_transport.cpp"/>
         <File Name="seastate_f_gse.cpp"/>
         <File Name="seastate_implicit.cpp"/>
+        <File Name="seastate_implicit_device.cpp"/>
         <File Name="seastate_f_handover.cpp"/>
         <File Name="seastate_roller.cpp"/>
         <File Name="seastate_bathy.cpp"/>
@@ -1929,6 +1932,7 @@
             <File Name="idiff2_PLIC_2Du.cpp"/>
             <File Name="idiff2_FSw_2D.cpp"/>
             <File Name="idiff2_FSw.cpp"/>
+            <File Name="idiff2_FS_device.cpp"/>
             <File Name="idiff2_FSv_2D.cpp"/>
             <File Name="idiff2_FSv.cpp"/>
             <File Name="idiff2_FSu_2D.cpp"/>
@@ -1966,11 +1970,13 @@
             <File Name="godunov.cpp"/>
             <File Name="godunov_device.cpp"/>
             <File Name="cfd_device.cpp"/>
+            <File Name="cfd_device_metal.cpp"/>
             <File Name="discrete_void.cpp"/>
             <File Name="cds4.cpp"/>
             <File Name="cds2.cpp"/>
             <File Name="cd2_alt.cpp"/>
             <File Name="weno_hj_df_nug.cpp"/>
+            <File Name="weno_hj_df_device.cpp"/>
             <File Name="weno_flux_nug.cpp"/>
             <File Name="weno3_hj.cpp"/>
             <File Name="weno3_flux.cpp"/>

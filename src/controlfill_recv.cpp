@@ -2183,6 +2183,8 @@ void control::ctrlrecv()
     ii++;
     N60 = ictrl[ii];
     ii++;
+    N62 = ictrl[ii];
+    ii++;
     N56 = dctrl[dd];
     dd++;
     N52 = dctrl[dd];
@@ -3398,6 +3400,14 @@ void control::ctrlrecv()
     W162 = dctrl[dd];
     dd++;
     W164 = dctrl[dd];
+    dd++;
+    W170 = ictrl[ii];
+    ii++;
+    W171_A = dctrl[dd];
+    dd++;
+    W171_L = dctrl[dd];
+    dd++;
+    W171_xi = dctrl[dd];
     dd++;
     W200 = ictrl[ii];
     ii++;

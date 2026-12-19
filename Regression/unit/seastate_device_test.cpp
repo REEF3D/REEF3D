@@ -668,7 +668,9 @@ namespace
             seastate_sweep_par P;
             P.q = q; P.ma = ma; P.nq = nq; P.mlo = mlo; P.mhi = mhi; P.col0 = ma; P.refr = refr ? 1 : 0; P.lim = lim;
             P.hasnup = nupb ? 1 : 0; P.act = 1; P.rdt = float(rdt); P.limiter = float(limiter); P.limdt = float(limdt);
-            if(!dv->sweep(P,err))
+            // in two command buffers where the test splits (as around a cell the CPU solves)
+            const int split = (lim==2) ? int(start[q].size())/3 : -1;
+            if(!dv->sweep(P,0,split,err) || (split>=0 && !dv->sweep(P,split,-1,err)))
             {
                 std::printf("%-46s sweep: %s\n",label,err.c_str());
                 return false;

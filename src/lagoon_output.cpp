@@ -185,13 +185,14 @@ bool lagoon_output::vtu_files(lexer *p)
     return p->P18!=1 || failed;
 }
 
-bool lagoon_output::start(lexer *p, ghostcell *pgc, const std::vector<lagoon_store::variable> &fields)
+bool lagoon_output::start(lexer *p, ghostcell *pgc, const std::vector<lagoon_store::variable> &fields,
+                          const std::vector<double> *given, const std::string &given_source)
 {
     if(!fixed_grid(p))
         return false;
     nx = p->knox + 1;
     ny = p->knoy + 1;
-    nz = p->knoz + 1;
+    nz = given ? int(given->size()) : p->knoz + 1;
     std::vector<double> x, y;
     grid_lines(p, pgc, x, y);
     int k;
@@ -207,6 +208,11 @@ bool lagoon_output::start(lexer *p, ghostcell *pgc, const std::vector<lagoon_sto
             levels[p->origin_k + k + 1] = p->ZN[KP1];
         pgc->globalmax(levels.data(), int(levels.size()));
     }
+    else if(given)
+    {
+        sigma = *given;
+        levels = sigma;
+    }
     else
     {
         sigma.resize(nz);
@@ -220,7 +226,8 @@ bool lagoon_output::start(lexer *p, ghostcell *pgc, const std::vector<lagoon_sto
         std::vector<double> xc, yc;
         const bool curvilinear = curvilinear_nodes(p, xc, yc);
         store.create_output("volume", cartesian ? "cartesian" : "sigma", x, y, levels, fields,
-                            p->M10>0 ? p->M10 : 1, std::string("REEF3D_") + solver + "_VTU",
+                            p->M10>0 ? p->M10 : 1,
+                            given_source.empty() ? std::string("REEF3D_") + solver + "_VTU" : given_source,
                             curvilinear ? &xc : nullptr, curvilinear ? &yc : nullptr);
     }
     store.create_block("volume", p->mpirank, p->origin_i, p->origin_j, nx, ny, nz, fields, p->mpirank,
@@ -366,6 +373,48 @@ void lagoon_output::vtu_piece(lexer *p, ghostcell *pgc, const std::vector<char> 
             const float *values = reinterpret_cast<const float*>(&buffer[data_start + a.offset + sizeof(int)]);
             pending.fields.emplace_back(a.var.name, std::vector<float>(values, values + n*a.var.components));
         }
+        written = false;
+        worker = std::thread(&lagoon_output::write_job, this, &pending);
+    }
+    ++t;
+}
+
+void lagoon_output::sigma_piece(lexer *p, ghostcell *pgc, const std::vector<double> &levels, std::vector<float> &z,
+                                std::vector<std::pair<lagoon_store::variable, std::vector<float> > > &fields,
+                                int num, const std::string &source)
+{
+    lagoon_surface::settle_all(p, pgc);  // a surface written once (the bed) is counted now
+    if(!usable)
+        return;
+    std::vector<lagoon_store::variable> vars;
+    for(const std::pair<lagoon_store::variable, std::vector<float> > &f : fields)
+        vars.push_back(f.first);
+    if(!ready)
+    {
+        usable = start(p, pgc, vars, &levels, source);
+        if(!usable)
+            failed = true;
+        ready = true;
+        if(!usable)
+            return;
+    }
+    // the previous output: written by every rank?
+    if(!settle(p, pgc))
+        return;
+
+    const size_t n = size_t(nx)*ny*nz;
+    pending.t = t;
+    pending.num = num;
+    pending.time = p->simtime;
+    pending.iteration = p->count;
+    pending.ok = int(levels.size())==nz && z.size()==n;
+    for(const std::pair<lagoon_store::variable, std::vector<float> > &f : fields)
+        pending.ok = pending.ok && f.second.size()==n*size_t(f.first.components);
+    if(pending.ok)
+    {
+        pending.z = std::move(z);
+        for(std::pair<lagoon_store::variable, std::vector<float> > &f : fields)
+            pending.fields.emplace_back(f.first.name, std::move(f.second));
         written = false;
         worker = std::thread(&lagoon_output::write_job, this, &pending);
     }

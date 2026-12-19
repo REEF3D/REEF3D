@@ -102,6 +102,7 @@ void fnpf_iwave::print_ini(lexer *p, ghostcell *pgc)
 
     tvtp = 0.0;
     nvtp = 0;
+    nvol = 0;
 
 }
 
@@ -468,4 +469,131 @@ void fnpf_iwave::vtp_write(lexer *p, fdm_fnpf *c, ghostcell *pgc, const char *st
     lagoon_surface::piece(p,pgc,lagoon_iw_surface,"FNPF","free_surface","REEF3D_FNPF_IW_VTP",name,num,piece);
     else
     lagoon_surface::piece(p,pgc,lagoon_iw_interface,"FNPF","interface","REEF3D_FNPF_IW_VTP",name,num,piece);
+}
+
+//  The volume of the two-layer grid into the LAGOON store (P 18 1, 2), at the FNPF
+//  volume print times (P 20, P 30, P 35): every column from the bed to the interface
+//  (Nl+1 levels of the lower layer) and from the interface to the surface (Nu+1 levels
+//  of the upper layer). The interface is there twice, at the same height: as the top
+//  of the lower layer and the bottom of the upper one, so the jump of the potential and
+//  of the tangential velocity across it stays a jump. Values are cell centred and
+//  averaged to the nodes as the surfaces (print_vtp).
+//    Fi         the potential of the layer (phi_l, phi_u), named as the single-layer FNPF volume
+//    velocity   grad phi (u, v, w), as print_section
+//    layer      0 lower, 1 upper
+//    density    rho / rho_l: 1 lower, R upper
+//  Nominal sigma of a level: its height above a flat bed at rest over wd; the
+//  real heights go into the store's level offsets.
+void fnpf_iwave::print_volume(lexer *p, ghostcell *pgc, lagoon_output *store)
+{
+    if(store==nullptr)
+    {
+        if(p->mpirank==0 && nvol==0)
+        cout<<"FNPF-IW: the two-layer volume is written to the LAGOON store only (P 18 1 or 2)"<<endl;
+        ++nvol;
+        return;
+    }
+
+    // the state itself, not the last RK stage (as print)
+    if(p->count>0)
+    {
+    geometry(p,pgc,eta,etal);
+    laplace(p,pgc,eta,fis,etal,psi);
+    }
+
+    const int nx = p->knox+1, ny = p->knoy+1;
+    const int nzl = Nl+1, nzu = Nu+1, nz = nzl+nzu;
+    const size_t column = size_t(nx)*ny, n = column*nz;
+
+    std::vector<double> levels(nz);
+    const double rest = wd>0.0 ? (wd-hu)/wd : 0.0;
+    for(int k=0; k<nzl; ++k) levels[k]     = rest*sgl[k];
+    for(int k=0; k<nzu; ++k) levels[nzl+k] = rest + (1.0-rest)*sgu[k];
+
+    std::vector<float> z(n), phi(n), vel(3*n), layer(n), dens(n);
+
+    slice4 tz(p), tf(p), tu(p), tv(p), tw(p);
+    slice &s = psi;
+    slice &f = fis;
+    const double ydir = p->j_dir==1 ? 1.0 : 0.0;
+
+    for(int k=0; k<nz; ++k)
+    {
+        const bool upper = k>=nzl;
+        const int jl = k, ju = k-nzl;
+
+        SLICELOOP4
+        {
+            const double dxc = p->DXP[IP]+p->DXP[IM1];
+            const double dyc = p->DYP[JP]+p->DYP[JM1];
+            const double zb = bed(i,j);
+            const double zi = wd - hu + etal(i,j);
+            const double zs = wd + eta(i,j);
+
+            if(!upper)
+            {
+                const double Dl = zi-zb, sg = sgl[jl];
+                double ds;
+                if(jl==0)       { ds=0.0; for(int q=0;q<nB;++q)  ds+=wB[q]*phiL(i,j,q,s); }
+                else if(jl==Nl) { ds=0.0; for(int q=0;q<nIL;++q) ds+=wIL[q]*phiL(i,j,Nl-q,s); }
+                else ds = l1m[jl]*phiL(i,j,jl-1,s) + l10[jl]*phiL(i,j,jl,s) + l1p[jl]*phiL(i,j,jl+1,s);
+
+                const double sx = -((1.0-sg)*bx(i,j) + sg*lx(i,j))/Dl;
+                const double sy = -((1.0-sg)*by(i,j) + sg*ly(i,j))/Dl;
+                const double px = (phiL(i+1,j,jl,s)-phiL(i-1,j,jl,s))/dxc;
+                const double py = (phiL(i,j+1,jl,s)-phiL(i,j-1,jl,s))/dyc*ydir;
+
+                tz(i,j) = zb + sg*Dl;
+                tf(i,j) = phiL(i,j,jl,s);
+                tu(i,j) = px + sx*ds;
+                tv(i,j) = (py + sy*ds)*ydir;
+                tw(i,j) = ds/Dl;
+            }
+            else
+            {
+                const double Du = zs-zi, sg = sgu[ju];
+                double ds;
+                if(ju==0)       { ds=0.0; for(int q=0;q<nIU;++q) ds+=wIU[q]*phiU(i,j,q,f); }
+                else if(ju==Nu) { ds=0.0; for(int q=0;q<nS;++q)  ds+=wS[q]*phiU(i,j,Nu-q,f); }
+                else ds = u1m[ju]*phiU(i,j,ju-1,f) + u10[ju]*phiU(i,j,ju,f) + u1p[ju]*phiU(i,j,ju+1,f);
+
+                const double sx = -((1.0-sg)*lx(i,j) + sg*ex(i,j))/Du;
+                const double sy = -((1.0-sg)*ly(i,j) + sg*ey(i,j))/Du;
+                const double px = (phiU(i+1,j,ju,f)-phiU(i-1,j,ju,f))/dxc;
+                const double py = (phiU(i,j+1,ju,f)-phiU(i,j-1,ju,f))/dyc*ydir;
+
+                tz(i,j) = zi + sg*Du;
+                tf(i,j) = phiU(i,j,ju,f);
+                tu(i,j) = px + sx*ds;
+                tv(i,j) = (py + sy*ds)*ydir;
+                tw(i,j) = ds/Du;
+            }
+        }
+
+        slice *sl[]={&tz,&tf,&tu,&tv,&tw};
+        for(slice *q : sl)
+        bc_slice(p,pgc,*q);
+
+        TPSLICELOOP
+        {
+            const size_t m = size_t(k)*column + size_t(j+1)*nx + size_t(i+1);
+            z[m]       = float(p->sl_ipol4(tz));
+            phi[m]     = float(p->sl_ipol4(tf));
+            vel[3*m]   = float(p->sl_ipol4(tu));
+            vel[3*m+1] = float(p->sl_ipol4(tv));
+            vel[3*m+2] = float(p->sl_ipol4(tw));
+            layer[m]   = upper ? 1.0f : 0.0f;
+            dens[m]    = upper ? float(R) : 1.0f;
+        }
+    }
+
+    std::vector<std::pair<lagoon_store::variable, std::vector<float> > > fields;
+    fields.push_back({{"velocity",3,"m/s"}, std::move(vel)});
+    fields.push_back({{"Fi",1,"m2/s"}, std::move(phi)});
+    fields.push_back({{"layer",1,""}, std::move(layer)});
+    fields.push_back({{"density",1,""}, std::move(dens)});
+
+    const int num = (p->P15==2 ? p->count : nvol);
+    store->sigma_piece(p,pgc,levels,z,fields,num,"REEF3D_FNPF_IW");
+    ++nvol;
 }

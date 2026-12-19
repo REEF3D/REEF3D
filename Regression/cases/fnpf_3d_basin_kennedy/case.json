@@ -1,0 +1,18 @@
+{
+ "base": "fnpf_3d_basin_break",
+ "ctrl_set": {
+  "A 350": "2"
+ },
+ "description": "fnpf_3d_basin_break with the breaking model A 350 2 (Kennedy et al. 2000: the onset eta_t > A 354 sqrt(g h) and the steepness A 355 of A 351 3, the viscosity spread over +-2 cells). The CPU run of the two device cases.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF breaking A 350 2: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

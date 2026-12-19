@@ -33,6 +33,9 @@ Author: Hans Bihs
 #include"reefckpt.h"
 #include<cmath>
 #include<iomanip>
+#include<fstream>
+#include<sstream>
+#include<algorithm>
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -102,6 +105,12 @@ slide2D::slide2D(lexer *p, fdm2D *b, ghostcell *pgc) : h(p), qx(p), qy(p), lambd
         cout<<"!!! slide layer W 150: the bulk density of the slide W 154 ("<<rhos<<") must be larger than the water density W 1 ("<<rhow<<") !!!"<<endl;
         pgc->final(true);
     }
+
+    // W 170: prescribed rigid slide
+    presc = p->W170>0;
+
+    if(presc)
+    presc_read(p,pgc);
 
     if(p->mpirank==0)
     {
@@ -268,9 +277,20 @@ void slide2D::ini_common(lexer *p, ghostcell *pgc)
         hs = MAX(hs, p->W153_T[n]*sqrt(1.0 - rr));
         }
 
+        // W 170: the rigid body at X(0)
+        if(presc)
+        hs = presc_profile(x - presc_X(0.0));
+
         h(i,j) = MAX(hs,0.0);
 
         // W 160: the initial velocity of the slide
+        if(presc)
+        {
+        qx(i,j) = h(i,j)*presc_V(0.0);
+        qy(i,j) = 0.0;
+        }
+
+        else
         if(h(i,j)>hmin)
         {
         qx(i,j) = h(i,j)*p->W160_u;
@@ -340,6 +360,16 @@ void slide2D::ini_common(lexer *p, ghostcell *pgc)
 
 void slide2D::step(lexer *p, ghostcell *pgc)
 {
+    // W 170: the rigid body at the end of the water step
+    if(presc)
+    {
+    nsub = 1;
+    presc_set(p,pgc,p->simtime + p->dt);
+    bed_update(p,pgc);
+    log(p,pgc,1);
+    return;
+    }
+
     // sub-steps: the slide CFL inside the water step
     const double dts_max = timestep(p,pgc);
     nsub = int(ceil(p->dt/dts_max - 1.0e-9));
@@ -420,12 +450,26 @@ void slide2D::step(lexer *p, ghostcell *pgc)
 
 double slide2D::dt_cap(lexer *p, ghostcell *pgc)
 {
+    // W 170: the body moves at most one cell per water step
+    if(presc)
+    return timestep(p,pgc);
+
     return double(MAX(p->W159,1))*timestep(p,pgc);
 }
 
 double slide2D::timestep(lexer *p, ghostcell *pgc)
 {
     double dtm = 1.0e20;
+
+    if(presc)
+    {
+        SLICELOOP4
+        dtm = MIN(dtm, p->DXN[IP]);
+
+        dtm = pgc->globalmin(dtm);
+
+        return pvmax>1.0e-12 ? dtm/pvmax : 1.0e20;
+    }
 
     SLICELOOP4
     if(h(i,j)>hmin)
@@ -1197,4 +1241,120 @@ void slide2D::ckpt_fields(const std::function<void(const char*, char, double*)> 
     fd("slide_phi",'S',phis.V);
     fd("slide_tanpsi",'S',tpsi.V);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// W 170: prescribed rigid slide (Tinti, Bortolucci & Chiavettieri 2001, Appendix B)
+// ---------------------------------------------------------------------------------------------
+
+void slide2D::presc_read(lexer *p, ghostcell *pgc)
+{
+    pA = p->W171_A;
+    pL = p->W171_L;
+    pxi = p->W171_xi;
+
+    std::ifstream in("slide-motion.dat");
+    std::string line;
+
+    while(std::getline(in,line))
+    {
+        if(line.empty() || line[0]=='#')
+        continue;
+
+        std::istringstream ls(line);
+        double t,x;
+
+        if(ls>>t>>x)
+        {
+        pt.push_back(t);
+        px.push_back(x);
+        }
+    }
+
+    bool ok = pt.size()>=2 && pL>0.0;
+
+    for(size_t n=1; n<pt.size(); ++n)
+    if(!(pt[n]>pt[n-1]))
+    ok = false;
+
+    if(!ok)
+    {
+        if(p->mpirank==0)
+        cout<<"!!! slide layer W 170: slide-motion.dat needs at least two lines t X with increasing t, W 171 L_S > 0 !!!"<<endl;
+        pgc->final(true);
+    }
+
+    pvmax = 0.0;
+
+    for(size_t n=1; n<pt.size(); ++n)
+    pvmax = MAX(pvmax, fabs(px[n]-px[n-1])/(pt[n]-pt[n-1]));
+
+    if(p->mpirank==0)
+    cout<<"slide layer W 170: prescribed rigid slide, A "<<pA<<" m, L_S "<<pL<<" m, x_i "<<pxi<<" m, "<<pt.size()
+        <<" motion samples, t "<<pt.front()<<" - "<<pt.back()<<" s, X "<<px.front()<<" - "<<px.back()<<" m, |V|_max "<<pvmax<<" m/s"<<endl;
+}
+
+double slide2D::presc_X(double t) const
+{
+    if(t<=pt.front())
+    return px.front();
+
+    if(t>=pt.back())
+    return px.back();
+
+    const size_t n = std::upper_bound(pt.begin(),pt.end(),t) - pt.begin();
+    const double w = (t - pt[n-1])/(pt[n] - pt[n-1]);
+
+    return (1.0-w)*px[n-1] + w*px[n];
+}
+
+double slide2D::presc_V(double t) const
+{
+    if(t<pt.front() || t>=pt.back())
+    return 0.0;
+
+    const size_t n = std::upper_bound(pt.begin(),pt.end(),t) - pt.begin();
+
+    return (px[n] - px[n-1])/(pt[n] - pt[n-1]);
+}
+
+// the profile of eqs. (B3) - (B6) at the distance s = sigma from the origin of the motion (s - x_i in [0, L_S])
+double slide2D::presc_profile(double s) const
+{
+    const double PI = 3.14159265358979323846;
+    const double sl = s - pxi;
+
+    if(sl<=0.0 || sl>=pL)
+    return 0.0;
+
+    const double F = 8.0*PI/pL*sl;
+    const double c = pA/(4.0*PI*PI);
+    double v;
+
+    if(sl<0.25*pL)
+    v = 0.5*F*F + cos(F) - 1.0;
+
+    else
+    if(sl<0.75*pL)
+    v = -0.5*F*F - cos(F) + 4.0*PI*F + 1.0 - 4.0*PI*PI;
+
+    else
+    v = 0.5*F*F + cos(F) - 8.0*PI*F - 1.0 + 32.0*PI*PI;
+
+    return MAX(c*v,0.0);
+}
+
+void slide2D::presc_set(lexer *p, ghostcell *pgc, double t)
+{
+    const double X = presc_X(t);
+    const double V = presc_V(t);
+
+    SLICELOOP4
+    {
+    h(i,j) = presc_profile(p->XP[IP] - X);
+    qx(i,j) = h(i,j)*V;
+    qy(i,j) = 0.0;
+    }
+
+    ghosts(p,pgc,h,qx,qy);
 }

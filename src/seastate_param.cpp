@@ -85,3 +85,32 @@ void seastate_param::compute(const seastate_grid &g, const float *N)
     const double r = std::sqrt(a*a + b*b)/m0;
     spread = std::sqrt(std::fmax(2.0*(1.0 - r),0.0))*180.0/pi;
 }
+
+double seastate_param::hs(const seastate_grid &g, const float *N)
+{
+    if(N==nullptr || g.nbin==0)
+    return 0.0;
+
+    double m0 = 0.0;
+
+    for(int l=0; l<g.nsig; ++l)
+    {
+    const double sig = g.sig[l];
+    double e1 = 0.0;
+
+        for(int m=0; m<g.ndir; ++m)
+        {
+        const double E = sig*double(N[g.bin(l,m)])*g.wth[m];
+        e1 += E;
+        }
+
+    e1 *= g.dtheta;
+
+    m0  += e1*g.dsig[l];
+    }
+
+    if(!(m0>0.0))
+    return 0.0;
+
+    return 4.0*std::sqrt(m0);
+}

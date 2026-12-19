@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_runup_dyn_break",
+ "ctrl_set": {
+  "A 350": "2"
+ },
+ "description": "fnpf_3d_runup_dyn_break with A 350 2: breaking cells on the beach next to the dry cells of A 343 2 (dry cells do not break, no viscosity in dry cells). The CPU run of the two device cases.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "wetdry",
+  "runup",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF breaking A 350 2 with wetting and drying A 343 2: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

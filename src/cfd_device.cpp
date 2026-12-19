@@ -66,6 +66,29 @@ public:
         dst[m] = double(s[m]);
     }
 
+    void put_list(long off,const int *idx,long n,const double *base) override
+    {
+        REAL *d = F.data()+off;
+        for(long m=0;m<n;++m)
+        d[idx[m]] = REAL(base[idx[m]]);
+    }
+
+    void get_list(long off,const int *idx,long n,double *base) override
+    {
+        const REAL *s = F.data()+off;
+        for(long m=0;m<n;++m)
+        base[idx[m]] = double(s[idx[m]]);
+    }
+
+    double sum(long off,long n) override
+    {
+        const REAL *s = F.data()+off;
+        double v = 0.0;
+        for(long m=0;m<n;++m)
+        v += double(s[m]);
+        return v;
+    }
+
     unsigned char* bytes() override {return B.data();}
 
     void launch(int kernel,const cfd_host_par &H) override
@@ -94,9 +117,162 @@ cfd_device* cfd_device::create(int kind,std::string &err)
     return new cfd_device_ref<double,cfk64::cfk_par>(&cfk64::cfk_run);
 
     if(kind==1)
-    err = "the Metal GPU is not built for REEF3D::CFD yet (N 60 2 and 3: the reference device)";
+    {
+#if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
+    return cfd_device_metal_create(err);
+#else
+    err = "the Metal GPU needs a build on macOS (N 60 2 and 3: the reference device)";
+    return nullptr;
+#endif
+    }
     else
     err = "no such device";
 
     return nullptr;
+}
+
+#include"lexer.h"
+#include<chrono>
+#include<cstdlib>
+#include<iostream>
+
+bool cfd_device_clock::on()
+{
+    static const bool v = [](){const char *e=getenv("REEF3D_CFD_DEVICE_TIME"); return e!=nullptr && e[0]=='1';}();
+    return v;
+}
+
+double cfd_device_clock::now()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void cfd_device_clock::step(lexer *p,const char *what,const cfd_device *dev)
+{
+    ++n;
+
+    if(p->mpirank!=0 || p->P12<=0 || p->count%p->P12!=0)
+    return;
+
+    const double g = (dev!=nullptr) ? dev->gpu_time() : 0.0;
+
+    std::cout<<"N 60 time "<<what<<": per step "<<(put+run+get+gc)/double(n)<<" s = send "<<put/double(n)
+             <<" + kernels "<<run/double(n)<<" + read "<<get/double(n)<<" + ghost cells "<<gc/double(n)
+             <<"  (GPU "<<(g-gpu0)/double(n)<<" s)"<<std::endl;
+
+    put = run = get = gc = 0.0;
+    gpu0 = g;
+    n = 0;
+}
+
+namespace
+{
+    const char *stepname[cfd_step_clock::N] = {"wave generation", "level set solver", "turbulence", "heat, concentration, sediment",
+        "relaxation zones", "density and viscosity", "particles and air pockets", "step begin", "momentum", "projection",
+        "level set transport", "level set finish", "stage end", "momentum step of another scheme", "time saves", "time step",
+        "output", "reinitialisation"};
+    double stept[cfd_step_clock::N] = {};
+    double stept0 = 0.0;
+    long stepn = 0;
+}
+
+void cfd_step_clock::start()
+{
+    if(cfd_device_clock::on())
+    stept0 = cfd_device_clock::now();
+}
+
+void cfd_step_clock::lap(int k)
+{
+    if(!cfd_device_clock::on())
+    return;
+
+    const double t = cfd_device_clock::now();
+    stept[k] += t-stept0;
+    stept0 = t;
+}
+
+void cfd_step_clock::step(lexer *p)
+{
+    if(!cfd_device_clock::on())
+    return;
+
+    ++stepn;
+
+    if(p->mpirank!=0 || p->P12<=0 || p->count%p->P12!=0)
+    return;
+
+    double sum = 0.0;
+    for(int k=0;k<N;++k)
+    sum += stept[k];
+
+    std::cout<<"N 60 time step: per step "<<sum/double(stepn)<<" s =";
+    bool first = true;
+    for(int k=0;k<N;++k)
+    if(stept[k]/double(stepn)>=1.0e-5)
+    {
+    std::cout<<(first ? " " : " + ")<<stepname[k]<<" "<<stept[k]/double(stepn);
+    first = false;
+    }
+    std::cout<<std::endl;
+
+    for(int k=0;k<N;++k)
+    stept[k] = 0.0;
+    stepn = 0;
+}
+
+void cfd_shell_lists(const std::vector<unsigned char> &in,long nx,long ny,long nz,long j0,int rin,int rout,
+                     std::vector<int> &pull,std::vector<int> &push)
+{
+    const long ncell = nx*ny*nz;
+    const long st[3] = {ny*nz, nz, 1};
+    const long nn[3] = {nx, ny, nz};
+
+    // the spread of a mask by r cells in every direction of the grid, direction by direction
+    auto spread = [&](const std::vector<unsigned char> &src,int r)
+    {
+        std::vector<unsigned char> m = src, t;
+
+        for(int d=0;d<3;++d)
+        {
+            if(d==1 && j0>=0)
+            continue;
+
+            t = m;
+            for(long n=0;n<ncell;++n)
+            if(m[n])
+            {
+                const long c = (n/st[d])%nn[d];
+
+                for(int q=-r;q<=r;++q)
+                if(c+q>=0 && c+q<nn[d])
+                t[n+q*st[d]] = 1;
+            }
+            m.swap(t);
+        }
+
+        return m;
+    };
+
+    std::vector<unsigned char> out(size_t(ncell),0);
+    for(long n=0;n<ncell;++n)
+    out[n] = in[n] ? 0 : 1;
+
+    const std::vector<unsigned char> nearin = spread(in,rout);
+    const std::vector<unsigned char> nearout = spread(out,rin);
+
+    pull.clear();
+    push.clear();
+
+    for(long n=0;n<ncell;++n)
+    {
+        if(j0>=0 && (n/nz)%ny!=j0)
+        continue;
+
+        if(in[n] && nearout[n])
+        pull.push_back(int(n));
+
+        if(!in[n] && nearin[n])
+        push.push_back(int(n));
+    }
 }
