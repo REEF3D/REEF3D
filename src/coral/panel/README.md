@@ -911,8 +911,10 @@ from this.
 
 Not the cause of the close ships' added resistance (previous section): two Wigleys 0.6 m apart, the second 0.3 m aft,
 m_panel 1: 8521 (30 x 6), 9742 (60 x 12), 6379 (60 x 12, fs_per_wave 12) against 10718, 10693, 7413 without; abreast
-2890, 3468, 3237 against 3370, 3601, 3353. The KCS and the other validation cases have not been rerun with m_panel;
-the default stays off until they are.
+2890, 3468, 3237 against 3370, 3601, 3353. The KCS (validation/13_kcs, task19_m_panel; 220 stations) does
+not gain from it: its far field is 2 to 10 times the measured sigma and, held fixed, grows by 5 to 8 per doubling of m_range in waves
+longer than two panels (lambda/L 1.5, held fixed: 5.4 / 11.5 / 20.0 at m_range 5 / 10 / 20; m_panel 2: 5.8, 1: 9.5;
+near field 1.85), the same for the faded, the unfaded and the uniform base flow. The default stays off.
 
 ### The free-surface grid's width at low frequency (`fs_wave <f>`; coral 200)
 
