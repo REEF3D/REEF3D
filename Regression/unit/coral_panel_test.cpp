@@ -38,6 +38,7 @@ Architect: Hans Bihs
 #include"coral/io/coral_input.h"
 #include"coral/hydro/coral_hydro_load.h"
 #include"coral/hydro/coral_waves.h"
+#include"coral/hydro/coral_roll_damping.h"
 #include<cmath>
 #include<complex>
 #include<algorithm>
@@ -1147,6 +1148,65 @@ static void test_seakeeping()
     const seakeeping_result r2 = ps.seakeeping(s2)[0];
     check(r1.raw > 0.0 && std::fabs(r2.raw - r1.raw) < 0.05*r1.raw,
           fmt("seakeeping: Maruo at Fn 0.3 converged in the range of m (%.4g, %.4g at twice the range)", r1.raw, r2.raw));
+}
+
+// viscous roll damping in the motions at forward speed (seakeeping_options::roll_b44, solve_motions): Wigley hull at Fn 0.2
+// in bow-quartering waves (heading 135 deg), heave, roll and pitch free, the encounter-frequency method: B44 = 0 is the
+// undamped solve; the damping enters as -i we B44 on the roll row (the roll of B44 = b2 from those of 0 and b1 by
+// Sherman-Morrison: xi4(b) = xi4(0)/(1 - i we b g)); at the roll peak it lowers the roll; Ikeda's coefficient at the
+// amplitude of the computed roll (equivalent linearization) is the one used; in head waves nothing changes
+static void test_seakeeping_roll_damping()
+{
+    const double L = 3.0, g = 9.81, rho = 1000.0;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    panel_options po;
+    po.rho = rho; po.g = g; po.w = {3.0}; po.beta = {M_PI}; po.verbose = false;
+    panel_solver ps(pm, po);
+    const double V = pm.hydrostatics(0).volume, mass = rho*V;
+    seakeeping_options so;
+    so.U = 0.2*std::sqrt(g*L); so.beta = 135.0*M_PI/180.0; so.free = {2, 3, 4};
+    so.cog = Vec3(0.0, 0.0, -0.06);
+    so.inertia = mass*Vec3(0.4*0.4*0.3*0.3, 0.25*0.25*L*L, 0.25*0.25*L*L).asDiagonal();
+    for(int i = 0; i < 16; ++i) so.w0.push_back(2.0 + 0.4*i);
+    const std::vector<seakeeping_result> r0 = ps.seakeeping(so);
+    int ip = 0;
+    for(int i = 0; i < (int)r0.size(); ++i) if(std::abs(r0[i].xi(3)) > std::abs(r0[ip].xi(3))) ip = i;
+    auto with = [&](std::function<double(double, double, double)> f, double amp, double wa)
+    {
+        seakeeping_options s = so;
+        s.w0 = {so.w0[ip]}; s.roll_b44 = f; s.roll_amp = amp; s.roll_wave_amp = wa;
+        return ps.seakeeping(s)[0];
+    };
+    const seakeeping_result &z = r0[ip];
+    const seakeeping_result a0 = with([](double, double, double) {return 0.0;}, 1.0, 0.0);
+    check((a0.xi - z.xi).norm() < 1e-12*z.xi.norm() && a0.b44_visc == 0.0, "roll damping: B44 = 0 the undamped solve");
+    const double we = z.we, Bc = std::abs(z.X(3))/(we*std::abs(z.xi(3)));     // the damping that holds the peak
+    const seakeeping_result a1 = with([Bc](double, double, double) {return Bc;}, 1.0, 0.0);
+    const seakeeping_result a2 = with([Bc](double, double, double) {return 3.0*Bc;}, 1.0, 0.0);
+    const std::complex<double> I(0.0, 1.0), gg = (1.0 - z.xi(3)/a1.xi(3))/(I*we*Bc), x2 = z.xi(3)/(1.0 - I*we*3.0*Bc*gg);
+    check(std::abs(a2.xi(3) - x2) < 1e-9*std::abs(z.xi(3)) && a1.b44_visc == Bc,
+          fmt("roll damping: -i we B44 on the roll row (Sherman-Morrison, %.1e)", std::abs(a2.xi(3) - x2)/std::abs(z.xi(3))));
+    check(std::abs(a1.xi(3)) < std::abs(z.xi(3)) && std::abs(a2.xi(3)) < std::abs(a1.xi(3)),
+          fmt("roll damping: at the roll peak (we %.3g) |xi4| %.4g -> %.4g -> %.4g [rad/m]", we, std::abs(z.xi(3)), std::abs(a1.xi(3)), std::abs(a2.xi(3))));
+    // Ikeda's method on the hull's sections, the amplitude that of the roll in waves of 2 and 4 cm
+    const ikeda_hull h = [&]{ikeda_hull q = ikeda_from_sections(pm.sections(0, 30)); q.OG = 0.06; return q;}();
+    auto ik = [h, rho](double phi, double w, double U) {return ikeda_damping(h, rho, phi, w, U).total();};
+    const seakeeping_result i2 = with(ik, 0.0, 0.02), i4 = with(ik, 0.0, 0.04);
+    const double p2 = std::abs(i2.xi(3))*0.02, p4 = std::abs(i4.xi(3))*0.04;
+    const double e2 = std::fabs(i2.b44_visc - ik(p2, we, so.U))/i2.b44_visc, e4 = std::fabs(i4.b44_visc - ik(p4, we, so.U))/i4.b44_visc;
+    char msg[400];
+    std::snprintf(msg, sizeof(msg), "roll damping (Ikeda): B44 at the computed roll, %.1e / %.1e; wave 2 / 4 cm: roll %.3g / %.3g deg, "
+                  "B44 %.4g / %.4g N m s, |xi4| %.4g / %.4g (undamped %.4g) [rad/m]", e2, e4, p2*180.0/M_PI, p4*180.0/M_PI,
+                  i2.b44_visc, i4.b44_visc, std::abs(i2.xi(3)), std::abs(i4.xi(3)), std::abs(z.xi(3)));
+    check(e2 < 1e-6 && e4 < 1e-6 && i4.b44_visc > i2.b44_visc && std::abs(i4.xi(3)) < std::abs(i2.xi(3)) && std::abs(i2.xi(3)) < std::abs(z.xi(3)), msg);
+    seakeeping_options sh = so;
+    sh.beta = M_PI; sh.w0 = {so.w0[ip]};
+    const seakeeping_result h0 = ps.seakeeping(sh)[0];
+    sh.roll_b44 = ik; sh.roll_wave_amp = 0.04;
+    const seakeeping_result h1 = ps.seakeeping(sh)[0];
+    check((h1.xi - h0.xi).norm() < 1e-12*h0.xi.norm() && std::abs(h1.xi(3)) < 1e-9*std::abs(h1.xi(2)),
+          "roll damping: in head waves the motions unchanged (no roll)");
 }
 
 // forward speed by the Rankine panel method (rankine_seakeeping): Wigley III (Journee 1992) at Fn 0.3 in head waves of
@@ -2582,6 +2642,88 @@ static void test_hull_pressure()
     }
 }
 
+// two identical ships abreast at the same speed (rankine_options::pair): Wigley III, the mesh ship A at y = +d, ship B the
+// mirror image by the solver's images. Far apart: the single ship; oblique waves: the heading mirrored swaps the ships;
+// at zero speed: the two-body panel solver, with the coupling between the ships
+static void test_rankine_pair()
+{
+    const double L = 3.0, g = 9.81, rho = 1000.0;
+    const panel_mesh w = panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2);
+    auto ship = [&](double d) {panel_mesh m; m.append(w, 0, 1.0, 0.0, Vec3(0.0, d, 0.0)); return m;};
+    const panel_mesh one = ship(0.0);
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false;
+    seakeeping_options so;
+    so.U = 0.3*std::sqrt(g*L);
+    so.cog = Vec3(0.0, 0.0, -0.0175);
+    so.inertia = (rho*one.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+    so.free = {2, 4};
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    so.m_range = 5.0;
+    rankine_seakeeping rs(one, ro);
+    const seakeeping_result r1 = rs.solve(so)[0];
+    auto pair = [&](double d, double beta, double U)
+    {
+        const panel_mesh m = ship(d);
+        rankine_options rp = ro;
+        rp.pair = d; rp.ref = Vec3(0.0, d, 0.0);
+        seakeeping_options sp = so;
+        sp.cog(1) += d; sp.beta = beta; sp.U = U;
+        rankine_seakeeping x(m, rp);
+        return x.solve(sp)[0];
+    };
+    // far apart (centre planes 2 L apart): the single ship
+    const seakeeping_result rf = pair(3.0, M_PI, so.U);
+    const double e3 = std::abs(rf.xi(2) - r1.xi(2))/std::abs(r1.xi(2)), e5 = std::abs(rf.xi(4) - r1.xi(4))/std::abs(r1.xi(4));
+    const double eb = (rf.xi.head<6>() - rf.xi.tail<6>()).norm()/rf.xi.norm();
+    check(rf.A.rows() == 12 && e3 < 0.02 && e5 < 0.02 && eb < 1e-12,
+          fmt("Rankine pair, 2 L apart, Fn 0.3 head waves: heave and pitch of the single ship within %.2e, %.2e; ship B as A %.1e", e3, e5, eb));
+    check(std::fabs(rf.raw_near - r1.raw_near) < 0.03*std::fabs(r1.raw_near) && std::fabs(rf.raw_near_b - rf.raw_near) < 1e-9*std::fabs(rf.raw_near)
+          && std::fabs(rf.raw - 2.0*r1.raw) < 0.03*2.0*r1.raw,
+          fmt("  added resistance: near field per ship %.1f (single %.1f), far field of the pair %.1f (twice the single %.1f)",
+              rf.raw_near, r1.raw_near, rf.raw, 2.0*r1.raw));
+    // close (centre planes 0.6 m apart), heading 150 and 210 deg: the ships swap, sway, roll and yaw mirrored
+    const seakeeping_result ra = pair(0.3, 150.0*M_PI/180.0, so.U), rb = pair(0.3, 210.0*M_PI/180.0, so.U);
+    double em = 0.0, df = 0.0;
+    for(int d = 0; d < 6; ++d)
+    {
+        const double s = d%2 ? -1.0 : 1.0;
+        em = std::max({em, std::abs(ra.xi(d) - s*rb.xi(6 + d)), std::abs(ra.xi(6 + d) - s*rb.xi(d))});
+        df = std::max(df, std::abs(ra.xi(d) - s*ra.xi(6 + d)));
+    }
+    check(em < 1e-9*ra.xi.norm() && df > 0.02*ra.xi.norm() && std::fabs(ra.raw_near - rb.raw_near_b) < 1e-6*std::fabs(ra.raw_near),
+          fmt("  0.6 m apart, heading 150 and 210 deg: the ships swap within %.1e; the two ships differ (heave %.3f and %.3f)", em,
+              std::abs(ra.xi(2)), std::abs(ra.xi(8))));
+    // zero speed: the two-body panel solver (damping zones against the exact radiation condition)
+    const seakeeping_result rz = pair(0.3, 0.5*M_PI, 0.0);
+    panel_mesh two;
+    two.append(w, 0, 1.0, 0.0, Vec3(0.0, 0.3, 0.0));
+    two.append(w, 1, 1.0, 0.0, Vec3(0.0, -0.3, 0.0));
+    panel_options po;
+    po.rho = rho; po.g = g; po.w = so.w0; po.beta = {0.5*M_PI}; po.verbose = false;
+    po.ref = {Vec3(0.0, 0.3, 0.0), Vec3(0.0, -0.3, 0.0)};
+    panel_solver ps(two, po);
+    const hydro_db db = ps.solve();
+    const double a33 = rz.A(2,2)/db.A[0](2,2) - 1.0, a39 = rz.A(2,8)/db.A[0](2,8) - 1.0, b33 = rz.B(2,2)/db.B[0](2,2) - 1.0,
+                 b39 = rz.B(2,8)/db.B[0](2,8) - 1.0;
+    const double x3 = std::abs(rz.X(2))/std::abs(db.X[0][0](2)) - 1.0, x9 = std::abs(rz.X(8))/std::abs(db.X[0][0](8)) - 1.0;
+    char buf[400];
+    std::snprintf(buf, sizeof buf, "  zero speed against the two-body panel solver: A33 %+.3f, B33 %+.3f, between the ships A39 %+.3f, "
+                  "B39 %+.3f, |X3| ship A %+.3f, ship B %+.3f", a33, b33, a39, b39, x3, x9);
+    check(std::max({std::fabs(a33), std::fabs(a39), std::fabs(b33), std::fabs(b39), std::fabs(x3), std::fabs(x9)}) < 0.1, buf);
+    // refused: ship A across y = 0, generalized modes
+    bool r1x = false, r2x = false;
+    {
+        rankine_options rp = ro; rp.pair = 0.1;
+        const panel_mesh m = ship(0.1);
+        try {rankine_seakeeping x(m, rp);} catch(const std::exception &) {r1x = true;}
+        rp.pair = 0.3; rp.solver = 1;
+        const panel_mesh m2 = ship(0.3);
+        try {rankine_seakeeping x(m2, rp);} catch(const std::exception &) {r2x = true;}
+    }
+    check(r1x && r2x, "  refused: a ship across y = 0, solver iterative");
+}
+
 // damping patch of the free surface (panel_mesh::add_damping, panel_options::fs_damping) in the gap between two fixed
 // boxes side by side in beam waves, and the elevation at points (panel_options::probes): with eps = 0 the patch changes
 // nothing; the symmetric solve as the full one; the gap's resonance is lowered, 1/peak linearly in eps (a damped
@@ -2668,6 +2810,7 @@ int main()
     test_wamit_12d();
     test_drift_control();
     test_fs_damping();
+    test_rankine_pair();
     test_qtf();
     test_symmetry_qtf2();
     test_sum_current();
@@ -2681,6 +2824,7 @@ int main()
     test_resistance();
     test_hull_pressure();
     test_seakeeping();
+    test_seakeeping_roll_damping();
     test_rankine_seakeeping();
     test_rankine_iterative();
     test_solver_iterative();

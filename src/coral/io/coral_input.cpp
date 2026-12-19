@@ -2093,12 +2093,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     catch(const std::exception &e) {it.fail(e.what());}
                     const int n = (int)it.get("stations", 40);
                     if(n < 3) it.fail("stations: at least 3");
-                    const auto sc = pm.sections(0, n);
-                    const double dx = sc[1][0] - sc[0][0];
-                    xa = sc.front()[0] - 0.5*dx; xb = sc.back()[0] + 0.5*dx;
-                    add(xa, 0.0, 0.0, 0.0);
-                    for(const auto &q : sc) {add(q[0], q[1], q[2], q[3]); vol += q[3]*dx;}
-                    add(xb, 0.0, 0.0, 0.0);
+                    const ikeda_hull hm = ikeda_from_sections(pm.sections(0, n), &vol);
+                    h.sec = hm.sec; h.B = hm.B; h.d = hm.d; h.Cm = hm.Cm;
+                    xa = hm.sec.front().x; xb = hm.sec.back().x;
                 }
                 for(int i=it.find("section"); i>=0; i=it.find("section", i+1))
                 {
@@ -3118,6 +3115,40 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                         so.free.push_back(d);
                     }
                 so.m_range = it.get("m_range", so.m_range);
+                // viscous roll damping on a free roll (coral_roll_damping.h): roll_linear <B44> [N m s] and/or roll_ikeda (Ikeda's
+                // method on roll_stations <n> sections of the hull, default 40; roll_og <OG> the roll axis below the water,
+                // default -cog z; roll_bilge_keel <b> <x0> <x1>; roll_nu <nu>) at the encounter frequency and the speed, at
+                // roll_amplitude <deg> or at the amplitude of the computed roll in waves of roll_wave_amplitude <a> [m]
+                if(it.has("roll_ikeda") || it.has("roll_linear"))
+                {
+                    const double b0 = it.get("roll_linear", 0.0);
+                    if(b0 < 0.0) it.fail("roll_linear <B44>: B44 >= 0 [N m s]");
+                    std::shared_ptr<ikeda_hull> h;
+                    if(it.has("roll_ikeda"))
+                    {
+                        const int n = (int)it.get("roll_stations", 40);
+                        if(n < 3) it.fail("roll_stations: at least 3");
+                        try {h = std::make_shared<ikeda_hull>(ikeda_from_sections(pm.sections(0, n)));}
+                        catch(const std::exception &e) {it.fail(e.what());}
+                        h->OG = it.get("roll_og", -so.cog(2));
+                        h->nu = it.get("roll_nu", h->nu);
+                        const int ik = it.find("roll_bilge_keel");
+                        if(ik >= 0)
+                        {
+                            h->bk_b = it.num(ik+1); h->bk_x0 = std::min(it.num(ik+2), it.num(ik+3)); h->bk_x1 = std::max(it.num(ik+2), it.num(ik+3));
+                            if(h->bk_b <= 0.0 || h->bk_x1 <= h->bk_x0) it.fail("roll_bilge_keel <breadth> <x0> <x1>");
+                        }
+                        if(!(it.has("roll_amplitude") || it.has("roll_wave_amplitude"))) it.fail("roll_ikeda: roll_amplitude <deg> or roll_wave_amplitude <a>");
+                        so.roll_amp = it.get("roll_amplitude", 0.0)*M_PI/180.0;
+                        so.roll_wave_amp = it.get("roll_wave_amplitude", 0.0);
+                        if(so.roll_amp < 0.0 || so.roll_wave_amp < 0.0) it.fail("roll_amplitude, roll_wave_amplitude: positive");
+                        std::printf("seakeeping %s: roll_ikeda L %.4g B %.4g d %.4g Cb %.3f Cm %.3f OG %.4g, %zu sections\n", name.c_str(),
+                                    h->L, h->B, h->d, h->Cb, h->Cm, h->OG, h->sec.size());
+                    }
+                    else so.roll_amp = 1.0;            // roll_linear alone: the amplitude does not matter
+                    const double rr = ro.rho;
+                    so.roll_b44 = [h, b0, rr](double phi, double we, double U) {return b0 + (h ? ikeda_damping(*h, rr, phi, we, U).total() : 0.0);};
+                }
                 const std::string fn = path(it.has("save") ? it.word("save") : name + "_seakeeping.dat");
                 const bool rankine = it.has("method") && it.word("method")=="rankine";
                 if(it.has("method") && !rankine && it.word("method")!="encounter") it.fail("method: encounter or rankine");
@@ -3270,6 +3301,21 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 {
                     panel_solver ps(pm, po);
                     std::unique_ptr<rankine_seakeeping> rs, ru;
+                    // pair <d>: two identical ships abreast, their centre planes at y = +d and -d (rankine_options::pair):
+                    // the mesh is moved to y = +d (ship A), with it the reference point and the centre of gravity
+                    panel_mesh pmp;
+                    if(it.has("pair"))
+                    {
+                        rk.pair = it.get("pair", 0.0);
+                        if(!rankine || !(rk.pair > 0.0)) it.fail("pair <d>: method rankine, d > 0 (the centre planes at y = +d and -d)");
+                        if(it.has("database") || encounter || so.roll_b44 || drift!="far")
+                            it.fail("pair: not with database, encounter, roll damping or drift");
+                        pmp.append(pm, 0, 1.0, 0.0, Vec3(0.0, rk.pair, 0.0));
+                        rk.ref = Vec3(0.0, rk.pair, 0.0);
+                        so.cog(1) += rk.pair;
+                        rs = std::make_unique<rankine_seakeeping>(pmp, rk);
+                    }
+                    else
                     if(rankine) rs = std::make_unique<rankine_seakeeping>(pm, rk);
                     if(rankine && drift=="uniform" && rk.double_body)
                     {
@@ -3295,8 +3341,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     std::fprintf(f, "# CORAL seakeeping: L %.6g m, heading %.6g deg, rho %.6g; per unit wave amplitude, exp(-i we t), phase "
                                  "against the wave at the origin [deg]\n# Fr lambda/L w0 we |xi1| |xi2| |xi3| |xi4| |xi5| |xi6| arg_xi3 arg_xi5 "
                                  "Raw[N/m2] Raw_fixed[N/m2] A33 B33 A55 B55 A35 B35 A53 B53 |X3| |X5| Raw_near Raw_near_fixed (Rankine: pressure integration) "
-                                 "Raw_near parts: waterline grad-phi^2 motion-through-grad-p1 rotation%s\n", L, so.beta*180.0/M_PI, ro.rho,
-                                 rk.modes.empty() ? "" : " |q1| arg_q1 .. (generalized modes)");
+                                 "Raw_near parts: waterline grad-phi^2 motion-through-grad-p1 rotation%s%s\n", L, so.beta*180.0/M_PI, ro.rho,
+                                 it.has("pair") ? " (pair: the columns before are ship A's, at y = +d) |xi1| arg_xi1 .. |xi6| arg_xi6 of ship B, Raw_near Raw_near_fixed of ship B"
+                                 : rk.modes.empty() ? "" : " |q1| arg_q1 .. (generalized modes)", so.roll_b44 ? " B44_visc[N m s] arg_xi4" : "");
                     if(it.has("database") && !rankine) it.fail("database: method rankine");
                     for(size_t iu = 0; iu < ro.U.size(); ++iu)
                     {
@@ -3393,6 +3440,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e", r.raw_near, r.raw_near_fixed, r.raw_near_parts(0),
                                          r.raw_near_parts(1), r.raw_near_parts(2), r.raw_near_parts(3));
                             for(int q=6; q<(int)r.xi.size(); ++q) std::fprintf(f, " %.6e %.4f", std::abs(r.xi(q)), std::arg(r.xi(q))*180.0/M_PI);
+                            if(so.roll_b44) std::fprintf(f, " %.6e %.4f", r.b44_visc, std::arg(r.xi(3))*180.0/M_PI);
                             std::fprintf(f, "\n");
                                 }
                             }
@@ -3422,8 +3470,11 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e", r.raw_near, r.raw_near_fixed, r.raw_near_parts(0),
                                          r.raw_near_parts(1), r.raw_near_parts(2), r.raw_near_parts(3));
                             for(int q=6; q<(int)r.xi.size(); ++q) std::fprintf(f, " %.6e %.4f", std::abs(r.xi(q)), std::arg(r.xi(q))*180.0/M_PI);
+                            if(rk.pair > 0.0) std::fprintf(f, " %.6e %.6e", r.raw_near_b, r.raw_near_fixed_b);
+                            if(so.roll_b44) std::fprintf(f, " %.6e %.4f", r.b44_visc, std::arg(r.xi(3))*180.0/M_PI);
                             std::fprintf(f, "\n");
                         }
+                        if(it.has("equations") && rk.pair > 0.0) it.fail("equations: not with pair");
                         if(it.has("equations"))
                         {
                             // the motions' equation per frequency (Rankine): the complex wave forces and motions and the

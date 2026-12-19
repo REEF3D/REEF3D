@@ -111,9 +111,25 @@ namespace
 rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_options &opt) : o(opt), mesh(m)
 {
     if(m.nbody() != 1) throw std::runtime_error("seakeeping (Rankine): one body only");
-    ND = 6 + (int)o.modes.size();
+    nflex = (int)o.modes.size();
+    ND = 6 + nflex;
     par = {1, -1, 1, -1, 1, -1};
     for(const flex_mode &q : o.modes) par.push_back(q.parity());
+    pair = o.pair > 0.0;
+    yc = pair ? o.pair : 0.0;
+    if(o.pair < 0.0) throw std::runtime_error("seakeeping (Rankine): pair: the offset of ship A's centre plane must be positive");
+    if(pair)
+    {
+        if(nflex > 0 || !o.near_fade.empty() || o.steady_restoring || o.solver != 0 || !o.motions.empty())
+            throw std::runtime_error("seakeeping (Rankine): pair not with generalized modes, near_fade, steady_restoring or solver iterative");
+        // the six rigid modes with ship B as the mirror image (parity +1) and as minus it (-1)
+        ND = 12;
+        par = {1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1};
+        panel_mesh c;
+        c.append(m, 0, 1.0, 0.0, Vec3(0.0, -yc, 0.0));
+        wl = waterline(c);
+    }
+    else
     wl = waterline(m);
     L = wl.xb - wl.xs;
     double ext = 0.0;
@@ -125,7 +141,14 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
     {
         if(q.lid) continue;
         const double e = std::max(1.0e-9*q.size, tol);
-        if(q.c(1) > e) hull.push_back(q);
+        if(pair)
+        {
+            for(int k = 0; k < q.nv; ++k)
+                if(!(q.v[k](1) > e)) throw std::runtime_error("seakeeping (Rankine): pair: ship A must lie in y > 0 (offset larger than its half breadth)");
+            hull.push_back(q);
+            ++nneg;
+        }
+        else if(q.c(1) > e) hull.push_back(q);
         else if(q.c(1) < -e) ++nneg;
         else throw std::runtime_error("seakeeping (Rankine): a hull panel lies on y = 0; split the mesh there");
     }
@@ -330,7 +353,8 @@ void rankine_seakeeping::hull_modes(double U, std::vector<VecX> &nj, std::vector
         mj[i].head<3>() = -dW;
         mj[i].segment<3>(3) = -h.n.cross(W0) - (h.c - o.ref).cross(dW);
         // generalized modes: n . [(W . grad) u - (u . grad) W], grad W symmetric (dW = (n . grad) W)
-        for(int q = 0; q < ND - 6; ++q)
+        if(pair) {nj[i].tail<6>() = nj[i].head<6>(); mj[i].tail<6>() = mj[i].head<6>();}
+        for(int q = 0; q < nflex; ++q)
         {
             Vec3 u; Mat3 G;
             o.modes[q].displacement(h.c, u, G);
@@ -440,6 +464,7 @@ rankine_seakeeping::infinite_limit rankine_seakeeping::infinite_frequency(double
 
 MatX rankine_seakeeping::steady_restoring(double U) const
 {
+    if(pair) throw std::runtime_error("seakeeping (Rankine): pair: no database and no steady_restoring yet");
     MatX C = MatX::Zero(ND, ND);
     if(!o.double_body || !(U > 0.0)) return C;
     std::vector<VecX> nj, mj;
@@ -503,6 +528,7 @@ hydro_db rankine_seakeeping::database(const std::vector<seakeeping_result> &r, c
 hydro_db rankine_seakeeping::database(const std::vector<std::vector<seakeeping_result>> &rh, const std::vector<double> &beta,
                                       const seakeeping_options &so, const std::vector<std::vector<double>> &raw) const
 {
+    if(pair) throw std::runtime_error("seakeeping (Rankine): pair: no database and no steady_restoring yet");
     if(rh.empty() || rh.size() != beta.size() || rh[0].empty()) throw std::runtime_error("seakeeping (Rankine): no results for the database");
     const int nh = (int)beta.size();
     for(int j=1; j<nh; ++j)
@@ -771,18 +797,22 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     std::vector<double> eta(ny + 1);
     for(int j = 0; j <= ny; ++j)
         eta[j] = q > 1.0 + 1e-12 ? (std::pow(q, j) - 1.0)/(std::pow(q, ny) - 1.0) : (double)j/ny;
+    // pair: a second block of lines between the centre plane y = 0 and the inner side of ship A, after the outer ones
+    const int nyi = pair ? std::max(3, (int)std::ceil(yc/dx - 1e-9)) : 0, nyt = ny + nyi;
     std::vector<panel> fs;
     {
         panel_mesh pm;
         auto node = [&](int i, int j)
         {
             const double x = x0 - i*dx, yw = wl.half_breadth(x);
-            return Vec3(x, yw + (Wd - yw)*eta[j], 0.0);
+            if(j > ny) return Vec3(x, (yc - yw)*(double)(j - ny - 1)/nyi, 0.0);
+            return Vec3(x, yc + yw + (Wd - yw)*eta[j], 0.0);
         };
-        for(int j = 0; j < ny; ++j)
+        for(int j = 0; j < nyt; ++j)
             for(int i = 0; i < nx; ++i)
             {
-                std::vector<Vec3> v = {node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)};
+                const int ja = j < ny ? j : j + 1;      // the inner block's node rows: ny + 1 .. ny + 1 + nyi
+                std::vector<Vec3> v = {node(i, ja), node(i + 1, ja), node(i + 1, ja + 1), node(i, ja + 1)};
                 const size_t before = pm.p.size();
                 pm.add(v, 0);
                 if(pm.p.size() != before + 1) throw std::runtime_error("seakeeping (Rankine): degenerate free-surface panel");
@@ -817,13 +847,13 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         for(int k = 0; k < nF; ++k)
         {
             const Vec3 &c = fs[k].c;
-            const double r = std::max({(c(0) - (x0 - bw))/bw, ((x1 + bw) - c(0))/bw, (c(1) - (Wd - bw))/bw, 0.0});
+            const double r = std::max({(c(0) - (x0 - bw))/bw, ((x1 + bw) - c(0))/bw, (c(1) - (yc + Wd - bw))/bw, 0.0});
             nu[k] = o.beach_strength*we1*std::min(r, 1.0)*std::min(r, 1.0);
         }
     // grid lines: arc length, the weights of d/dl: upwind 4-point (ghost points upstream: no disturbance) or, with the
     // damping zones, central 3-point (one-sided at the ends)
     std::vector<std::vector<std::pair<int, double>>> fdw(nF);
-    for(int j = 0; j < ny; ++j)
+    for(int j = 0; j < nyt; ++j)
     {
         std::vector<double> s(nx, 0.0);
         for(int i = 1; i < nx; ++i) s[i] = s[i-1] + (fs[j*nx + i].c - fs[j*nx + i - 1].c).norm();
@@ -915,14 +945,23 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         Mm.block<3,3>(3, 3) = so.inertia - mass*rx*rx;
         C(3, 3) += -mass*g*rc(2); C(4, 4) += -mass*g*rc(2);
         C(3, 5) += mass*g*rc(0); C(4, 5) += mass*g*rc(1);
-        C += restoring();
+        if(pair) C.topLeftCorner(6, 6) += restoring().topLeftCorner(6, 6);
+        else C += restoring();
         if(o.steady_restoring) C += steady_restoring(U);
         C(2, 2) += o.restoring_add(0); C(2, 4) += o.restoring_add(1); C(4, 2) += o.restoring_add(2); C(4, 4) += o.restoring_add(3);
+        // pair: the same ship in both parities
+        if(pair) {C.block<6,6>(6, 6) = C.block<6,6>(0, 0); Mm.block<6,6>(6, 6) = Mm.block<6,6>(0, 0);}
     }
     std::vector<int> fr = so.free;
+    if(pair)
+    {
+        // the free modes hold for both ships
+        for(int d : so.free) if(d < 0 || d >= 6) throw std::runtime_error("seakeeping (Rankine): pair: free modes 0..5 (of both ships)");
+        for(int d : so.free) fr.push_back(d + 6);
+    }
     if(fr.empty()) for(int d = 0; d < ND; ++d) fr.push_back(d);
     for(int d : fr) if(d < 0 || d >= ND) throw std::runtime_error("seakeeping (Rankine): a free mode that is not there");
-    for(int q = 0; q < ND - 6; ++q)
+    for(int q = 0; q < nflex; ++q)
     {
         const double two_pi_f = 2.0*3.141592653589793*o.modes[q].frequency;
         Mm(6 + q, 6 + q) = q < (int)so.mode_mass.size() ? so.mode_mass[q] : o.modes[q].mass;
@@ -938,6 +977,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     std::vector<Eigen::VectorXcd> Xd(nw, Eigen::VectorXcd::Zero(ND));
     bool anti = false;          // a heading off the x axis: the antisymmetric part too
     for(double v : sbv) anti = anti || std::fabs(v) > 1.0e-9;
+    anti = anti || pair;        // the pair: both parities always (ship A alone moving is their sum)
 
     auto phiI = [&](double w0, const Vec3 &x) {const double k0 = w0*w0/g; return -I*g/w0*std::exp(k0*x(2))*std::exp(I*k0*(x(0)*cb + x(1)*sb));};
 
@@ -1030,7 +1070,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             }
         if(o.verbose)
             std::printf("seakeeping (Rankine): U %.4g m/s, parity %+d: %d hull + %d free-surface panels (half; %d x %d, dx %.3g m), "
-                        "influence %.1f s\n", U, p, nH, nF, nx, ny, dx, secs());
+                        "influence %.1f s\n", U, p, nH, nF, nx, nyt, dx, secs());
         // a free-surface grid finer than the hull's panels along the waterline: single grids then give the radiation of
         // pitch far off. KCS at Fn 0.26 (validation/13_kcs, 15_kcs_shortcrested), dx against the longest waterline panel:
         // 60 x 12 (0.19 m) off from dx 0.124 m; 100 x 16 (0.114 m) fine at 0.101, off at 0.075; 160 x 20 (0.071 m) fine
@@ -1280,6 +1320,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                             }
                     }
                 }
+                if(pair) F *= 0.5;      // the force on ship A (the sums are over both ships)
                 if(c < nr) Tw[iw].col(modes[c]) = F;
                 else Xd[iw] += F;
             }
@@ -1311,7 +1352,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                             }
                             pl[k] = Pl[k] > 0.0 ? (Wf[k](0)*px[k] + Wf[k](1)*py[k])/Pl[k] : cplx(0.0);
                         }
-                        for(int j = 0; j < ny; ++j)
+                        for(int j = 0; j < nyt; ++j)
                             for(int i = 0; i < nx; ++i)
                             {
                                 const int k = j*nx + i, a = j*nx + std::max(0, i - 1), b = j*nx + std::min(nx - 1, i + 1);
@@ -1424,6 +1465,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             const cplx a = phiI(w0, c), b = phiI(w0, Vec3(c(0), -c(1), c(2)));
             for(int d = 0; d < ND; ++d) fk(d) += hull[i].area*nj[i](d)*(a + double(sgn[d])*b);
         }
+        if(pair) fk *= 0.5;
         r.X = -I*rho*w0*fk + Xd[iw];
         r.xi = Eigen::VectorXcd::Zero(ND);
         const int nf = (int)fr.size();
@@ -1445,9 +1487,10 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 for(int c = 0; c < nf; ++c)
                     for(int i = 0; i < 2; ++i)
                         for(int j = 0; j < 2; ++j)
-                            if(fr[a] == dof[i] && fr[c] == dof[j]) Z(a, c) += l[i][j];
+                            if(pair ? (fr[a]%6 == dof[i] && fr[c]%6 == dof[j] && fr[a]/6 == fr[c]/6) : (fr[a] == dof[i] && fr[c] == dof[j])) Z(a, c) += l[i][j];
         }
-        const Eigen::VectorXcd s = Eigen::PartialPivLU<Eigen::MatrixXcd>(Z).solve(b);
+        Eigen::VectorXcd s;
+        r.b44_visc = solve_motions(so, fr, Z, b, we, s);
         for(int a = 0; a < nf; ++a) r.xi(fr[a]) = s(a);
         if(!o.motions.empty())
         {
@@ -1565,18 +1608,28 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     for(int k = 0; k < 3; ++k) {x.v[k] = d.v[k]*cv; x.gp[k] = d.gp[k]*cv;}
                     cs.push_back(x);
                 }
-                const Eigen::Vector3cd xt = fixed ? Eigen::Vector3cd::Zero() : Eigen::Vector3cd(r.xi.head<3>());
-                const Eigen::Vector3cd al = fixed ? Eigen::Vector3cd::Zero() : Eigen::Vector3cd(r.xi.segment<3>(3));
-                const bool flex = !fixed && ND > 6 && r.xi.tail(ND - 6).cwiseAbs().maxCoeff() > 0.0;
+                Eigen::Vector3cd xt = fixed ? Eigen::Vector3cd::Zero() : Eigen::Vector3cd(r.xi.head<3>());
+                Eigen::Vector3cd al = fixed ? Eigen::Vector3cd::Zero() : Eigen::Vector3cd(r.xi.segment<3>(3));
+                Vec3 refp = o.ref;
+                // pair: the motions of ship A (xi_s + xi_a about ref) and of ship B (the mirror image of xi_s - xi_a, about
+                // the mirrored ref), set per ship below
+                const Eigen::VectorXcd mrr = (Eigen::VectorXd(6) << 1.0, -1.0, 1.0, -1.0, 1.0, -1.0).finished().cast<cplx>();
+                Eigen::VectorXcd xA, xB;
+                if(pair)
+                {
+                    xA = fixed ? Eigen::VectorXcd(Eigen::VectorXcd::Zero(6)) : Eigen::VectorXcd(r.xi.head<6>() + r.xi.tail<6>());
+                    xB = fixed ? Eigen::VectorXcd(Eigen::VectorXcd::Zero(6)) : Eigen::VectorXcd(mrr.cwiseProduct(r.xi.head<6>() - r.xi.tail<6>()));
+                }
+                const bool flex = !fixed && nflex > 0 && r.xi.tail(nflex).cwiseAbs().maxCoeff() > 0.0;
                 // the displacement of a hull point; with generalized modes dN: the change of n dS per dS, (div delta) n -
                 // (grad delta)^T n of the modes' part, for the normal n there
                 auto delta_n = [&](const Vec3 &x, const Vec3 &n, Eigen::Vector3cd *dN)
                 {
-                    const Eigen::Vector3cd dx = (x - o.ref).cast<cplx>();
+                    const Eigen::Vector3cd dx = (x - refp).cast<cplx>();
                     Eigen::Vector3cd d = xt + ccross(al, dx);
                     if(dN) dN->setZero();
                     if(flex)
-                        for(int q = 0; q < ND - 6; ++q)
+                        for(int q = 0; q < nflex; ++q)
                         {
                             Vec3 u; Mat3 G;
                             o.modes[q].displacement(x, u, G);
@@ -1599,9 +1652,17 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     if(sh < 0) {v(1) = -v(1); gp(1) = -gp(1);}
                 };
                 double Fwl = 0.0, Fv2 = 0.0, Fdp = 0.0, Frot = 0.0;
+                double sA[4] = {0.0, 0.0, 0.0, 0.0};      // pair: ship A's sums, kept while ship B's are made
                 for(int sh = 1; sh >= -1; sh -= 2)
                 {
                     auto mir = [&](const Vec3 &x) {return sh > 0 ? x : Vec3(x(0), -x(1), x(2));};
+                    if(pair)
+                    {
+                        const Eigen::VectorXcd &xs = sh > 0 ? xA : xB;
+                        xt = xs.head<3>(); al = xs.tail<3>();
+                        refp = sh > 0 ? o.ref : Vec3(o.ref(0), -o.ref(1), o.ref(2));
+                        if(sh < 0) {sA[0] = Fwl; sA[1] = Fv2; sA[2] = Fdp; sA[3] = Frot; Fwl = Fv2 = Fdp = Frot = 0.0;}
+                    }
                     for(int i = 0; i < nH; ++i)
                     {
                         cplx phi, q; Eigen::Vector3cd v, gp;
@@ -1645,6 +1706,26 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                         }
                     }
                 }
+                if(pair)
+                {
+                    // per ship: B's sums are in Fwl .. Frot, A's in sA; the rotation of each ship's first-order force
+                    double rot[2] = {0.0, 0.0};
+                    if(!fixed)
+                    {
+                        const Eigen::VectorXcd Fh = r.X + T*r.xi - C.cast<cplx>()*r.xi;
+                        const Eigen::VectorXcd FA = Fh.head<6>() + Fh.tail<6>(), FB = mrr.cwiseProduct(Fh.head<6>() - Fh.tail<6>());
+                        for(int b = 0; b < 2; ++b)
+                        {
+                            const Eigen::Vector3cd a = (b ? xB : xA).tail<3>();
+                            const Eigen::Vector3cd F1p = (b ? FB : FA).head<3>() - ccross(a, Eigen::Vector3cd(0.0, 0.0, rho*g*Vol));
+                            rot[b] = 0.5*std::real(a(1)*std::conj(F1p(2)) - a(2)*std::conj(F1p(1)));
+                        }
+                    }
+                    const Eigen::Vector4d pa(-sA[0], -sA[1], -sA[2], -(sA[3] + rot[0])), pb(-Fwl, -Fv2, -Fdp, -(Frot + rot[1]));
+                    if(fixed) {r.raw_near_fixed = pa.sum(); r.raw_near_fixed_b = pb.sum();}
+                    else {r.raw_near = pa.sum(); r.raw_near_parts = pa; r.raw_near_b = pb.sum(); r.raw_near_parts_b = pb;}
+                    continue;
+                }
                 if(!fixed)
                 {
                     // the first-order fluid force (pressure and buoyancy; the restraints' reaction on held modes) less the
@@ -1657,6 +1738,24 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 if(fixed) r.raw_near_fixed = Rn;
                 else {r.raw_near = Rn; r.raw_near_parts = Eigen::Vector4d(-Fwl, -Fv2, -Fdp, -Frot);}
             }
+        if(pair)
+        {
+            // from the parities (s, a) to the ships' modes: u = P (s, a), P = [I, I; R, -R] (R the mirror image's signs),
+            // forces the same way: T_ships = P T P^-1, P^-1 = [I, R; I, -R]/2
+            Eigen::MatrixXd P = Eigen::MatrixXd::Zero(12, 12), Pi = P;
+            for(int j = 0; j < 6; ++j)
+            {
+                const double s = j%2 ? -1.0 : 1.0;
+                P(j, j) = 1.0; P(j, 6 + j) = 1.0; P(6 + j, j) = s; P(6 + j, 6 + j) = -s;
+                Pi(j, j) = 0.5; Pi(j, 6 + j) = 0.5*s; Pi(6 + j, j) = 0.5; Pi(6 + j, 6 + j) = -0.5*s;
+            }
+            const Eigen::MatrixXcd Tb = P.cast<cplx>()*T*Pi.cast<cplx>();
+            r.A = Tb.real()/(we*we);
+            r.B = Tb.imag()/we;
+            r.M = P*r.M*Pi; r.C = P*r.C*Pi;
+            r.X = (P.cast<cplx>()*r.X).eval();
+            r.xi = (P.cast<cplx>()*r.xi).eval();
+        }
         if(o.verbose)
             std::printf("seakeeping (Rankine): w0 %.4g we %.4g heave %.4g pitch %.4g Raw %.4g (fixed %.4g) near %.4g (fixed %.4g)\n", w0, we,
                         std::abs(r.xi(2)), std::abs(r.xi(4)), r.raw, r.raw_fixed, r.raw_near, r.raw_near_fixed);

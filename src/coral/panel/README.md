@@ -99,6 +99,11 @@ peak changes by 0.4 % for patch cells of 0.03 m instead of 0.06 (2.038 / 2.030) 
 halved (1.991; cells 0.015: 1.986); undamped 6.61 / 6.69 on the two box meshes. Unit test: eps = 0 as without the
 patch (7e-15), the solve with both symmetries as the full one (1e-15), the steps of 1/peak for eps 0.02, 0.04, 0.06 in
 the ratio 0.998, the elevation far from a small sphere the incident wave (3e-4).
+Against the tests of Molin et al. (2009; the same barges; read off Feng et al. 2017, Fig. 18): measured peak 4.8 at
+w 5.70, CORAL 6.69 at 5.76 without damping (the paper's linear curve: 6.4 at 5.76) and 4.79 with eps 0.009; the
+second mode (measured 1.4 - 1.65 near w 6.8) stays at 3.0 with that eps (3.9 without): one eps does not fit both
+modes. The peaks of the paper's CFD for wave heights 0.01, 0.02, 0.04 m (4.44, 3.25, 2.27) need eps 0.0115, 0.024,
+0.044: eps goes with the wave height (a quadratic loss), so one value holds for one sea state.
 
 `interaction` (several bodies that are translated copies of body 1, not rotated, references translated with them):
 the isolated body is solved once per frequency and the bodies are coupled through cylindrical partial waves
@@ -242,7 +247,10 @@ wave-cut analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
-  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+           [roll_linear <B44>] [roll_ikeda [roll_stations <n>] [roll_og <OG>] [roll_bilge_keel <b> <x0> <x1>] [roll_nu <nu>]
+            (roll_amplitude <deg> | roll_wave_amplitude <a>)]
+  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
+           [pair <d>] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -512,6 +520,24 @@ meets the water at a small angle (RIOS) add `wl_max_kz 0.03`. Unit test: on a Wi
 the velocity's square is -81.3, -38.7 with the upper half of the draught left out and 0 with all of it, the other
 parts unchanged.
 
+**Viscous roll damping in the motions (`roll_linear`, `roll_ikeda`; 2026-12-18; both methods).** With roll free
+(`free ... 4 ...`) B44 [N m s] is added to the roll row of the motions' equation as -i we B44 (not to the database's B,
+so not in a time-domain run, which has `roll_damping`): `roll_linear` a constant, `roll_ikeda` Ikeda's component
+method (hydro/README.md, "Roll damping": friction, eddy, lift, bilge keels; no wave part, the panel method has it) on
+`roll_stations` sections of the seakeeping mesh (40), at the encounter frequency and the speed, OG = -cog z unless
+`roll_og`. Ikeda's coefficient grows with the roll amplitude: at `roll_amplitude <deg>` it is taken at that amplitude;
+with `roll_wave_amplitude <a>` at the amplitude of the roll the solve gives in waves of amplitude a (equivalent
+linearization; |xi4(B44(phi))| a - phi falls with phi, bisection to 1e-12, about 40 solves of the free modes'
+equation per frequency, no cost beside the panel solve). The coefficient used and the roll's phase are the last two
+columns of the save file (`B44_visc arg_xi4`). `seakeeping_options::roll_b44`, `solve_motions`
+(coral_panel_forward.cpp).
+Unit test (`test_seakeeping_roll_damping` in coral_panel_test; Wigley hull, Fn 0.2, heading 135 deg, heave, roll,
+pitch free, encounter method): B44 = 0 the undamped solve exactly; the roll for B44 = 3 b from those for 0 and b by
+Sherman-Morrison (-i we B44 on the roll row) to 5e-17; at the roll peak |xi4| 17.07 -> 11.57 -> 5.26 rad/m for B44 0,
+b, 3 b; Ikeda at the computed roll: the coefficient used is Ikeda's at |xi4| a to 6e-14, waves of 2 / 4 cm: roll
+16.7 / 32.9 deg, B44 0.432 / 0.464 N m s; head waves unchanged. KCS against the roll of the IIHR model in oblique waves:
+fnpf-coral validation/13_kcs/task14_roll.
+
 **A restoring given from outside (`restoring_add <C33> <C35> <C53> <C55>`; 2026-12-15).** Added as it is to the
 restoring of heave and pitch about the reference point [N/m, N, N, N m] in the motions' solve (not in the database).
 Meant for the restoring of the steady flow taken from the steady solver itself: `resistance ... method dawson` with
@@ -709,6 +735,45 @@ right-hand sides depend on we alone), the diffraction of every heading one more 
 preconditioner and block GMRES) for all; the same results as each heading alone (unit test, 1e-13), except that head
 or following seas among oblique headings get the antisymmetric modes' radiation too; `hydro ... excitation fluid
 harmonics 2` then fits the channels over them (short-crested seas at speed, validation 12).
+
+### Two identical ships abreast (`pair <d>`)
+
+`seakeeping ... method rankine pair <d>`: two identical ships side by side at the same speed and course, their centre
+planes at y = +d and y = -d (ship A at +d, ship B at -d; d larger than the half breadth). The solver's symmetry about
+y = 0 is used for the pair instead of for the two sides of one hull: the mesh given (centred as usual) is moved to
+y = +d and all of it is the "half" y > 0, the images are ship B. The double-body flow, the free surface and the unsteady
+potentials are then those of the pair. The free-surface grid has a second block of lines between y = 0 and the inner
+waterline of ship A (at least 3 cells across, about dx wide) next to the usual one outward of the outer waterline. Each
+rigid mode of ship A is solved with ship B moving as its mirror image and as minus it (the two parities, always both),
+which gives the 12 x 12 added mass and damping of the two ships and the wave forces on each; the motion equation is
+solved for both ships (`free` holds for both). Output: the usual columns are ship A's, then |xi1| arg .. |xi6| arg of
+ship B and Raw_near, Raw_near_fixed of ship B; `Raw` (far field, Maruo) is of the pair together. In the code:
+`rankine_options::pair`, results in the modes of the two ships (A's six about `ref`, then B's six about `ref` mirrored).
+Limits: identical ships, abreast (no stagger), same speed; dense solver; not with generalized modes, `near_fade`,
+`steady_restoring`, a database, `encounter`, roll damping or `equations`.
+
+Measured (validation/26_two_ships; Wigley III, L 3 m, 48 x 10 panels a side, `fs_per_wave 8`, heave and pitch free):
+
+- Far apart (centre planes 2 L apart, Fn 0.3, head waves) against the single ship, lambda/L 2, 1.5, 1: heave 1.020,
+  1.012, 0.925 (single 1.014, 1.012, 0.925), pitch 1.372, 2.513, 1.824 rad/m (1.366, 2.519, 1.827); A33 +2.5, -0.2,
+  -0.1 %, B33 -2.4, +0.3, 0.0 %; near-field added resistance per ship 136.7, 1494, 3926 N/m2 (single 139.8, 1519, 3952);
+  far field of the pair 708.7, 3228, 5545 (twice the single: 701.2, 3238, 5510).
+- Zero speed, centre planes 0.6 m apart (gap 0.3 m), against the two-body panel solver (the exact radiation condition
+  there, damping zones here): A33 +1.2, +1.1, +0.1 %, B33 -3.6, -1.6, -4.5 %, A55 -1.7, -0.6, +0.5 %, B55 -3.6, -6.0,
+  -6.9 %, |X3| in beam waves -0.2, +0.2, -2.1 %, in head waves -1.2, -0.9, -4.1 %, |X5| +0.3, -0.1, -2.2 %. The single
+  ship at zero speed differs from the panel solver by as much (B33 -3.4, -1.5 %, B55 -3.1, -5.1 % at lambda/L 2 and 1),
+  so this is the zero-speed grid, not the pair. The coupling between the ships (unit test, 30 x 6 panels, lambda/L 1.5):
+  A39 +5.2 %, B39 +0.7 %.
+- Fn 0.3, gap 0.3 m, head waves: heave 0.893, 0.738, 1.707 (single 1.014, 1.012, 0.925), pitch 1.368, 2.451, 1.386
+  rad/m (1.366, 2.519, 1.827). Heading 150 deg: ship A (the side the waves leave) heave 0.902, 0.810, 0.954, ship B
+  0.971, 0.909, 2.169; the heading mirrored (210 deg) swaps the ships to 1e-15 (unit test).
+- Cost: the same ship takes 960 + 1501 unknowns in the pair against 480 + 1185 alone at lambda/L 2 (gap 0.3 m), both
+  parities always.
+
+Not verified: the added resistance of the close pair. Near and far field agree with the single ship when the ships
+are far apart, but for the gap of 0.3 m they differ by a factor of 3 to 10 (far field of the pair 928, 3536, 13800
+N/m2, near field per ship 47, 694, 637), on a grid on which the single ship's two values already differ by up to 2.5.
+Nothing here is compared with an experiment of two ships at speed.
 
 ## Accuracy and cost
 
