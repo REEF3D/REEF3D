@@ -3314,6 +3314,63 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     // the mesh is moved to y = +d (ship A), with it the reference point and the centre of gravity
                     panel_mesh pmp;
                     if(it.has("whole") && !it.has("pair")) it.fail("whole: with pair <d>");
+                    // ship2 <mesh> | wigley <L> <B> <T> <nx> <nz> [a2 <a>] [scale <s>] at <x> <y> <z>: a second ship beside the
+                    // first at the same speed and course (rankine_options::ships), its mesh moved by 'at' (y < 0: the first
+                    // ship on its port side); it may differ in form, length and position along x. mass2 <m> (default the
+                    // displacement), cog2 <x y z> (in the second mesh's own coordinates, moved with it; default the first
+                    // ship's numbers) and gyration2 <kxx kyy kzz> | inertia2 <Ixx Iyy Izz>; its reference point the first
+                    // ship's, moved with it (ref cog: its centre of gravity). The same modes free on both
+                    if(it.has("ship2"))
+                    {
+                        if(!rankine || it.has("pair") || ref0(1) != 0.0) it.fail("ship2: method rankine, not with pair, the first ship's reference point on y = 0");
+                        if(it.has("database") || encounter || so.roll_b44 || drift!="far" || it.has("hull_lift") || it.has("restoring_add")
+                           || it.has("equations"))
+                            it.fail("ship2: not with database, encounter, roll damping, drift, hull_lift, restoring_add or equations");
+                        const int i2 = it.find("ship2");
+                        const std::string s2 = it.word(i2+1);
+                        int j2 = i2+2;
+                        panel_mesh two;
+                        if(s2=="wigley")
+                        {
+                            const int j0 = j2;
+                            j2 += 5;
+                            double a2 = 0.0;
+                            if(j2 < (int)it.t.size() && it.t[j2]=="a2") {a2 = it.num(j2+1); j2 += 2;}
+                            two = panel_mesh::wigley(it.num(j0), it.num(j0+1), it.num(j0+2), (int)it.num(j0+3), (int)it.num(j0+4), a2);
+                        }
+                        else
+                        {
+                            try {two = panel_mesh::read(path(s2));}
+                            catch(const std::exception &e) {it.fail(e.what());}
+                        }
+                        double sc2 = 1.0;
+                        Vec3 at2 = Vec3::Zero();
+                        bool has_at = false;
+                        for(bool more = true; more && j2 < (int)it.t.size(); )
+                        {
+                            if(it.t[j2]=="at") {at2 = it.vec(j2+1); j2 += 4; has_at = true;}
+                            else if(it.t[j2]=="scale") {sc2 = it.num(j2+1); j2 += 2;}
+                            else more = false;
+                        }
+                        if(!has_at || !(at2(1) < 0.0))
+                            it.fail("ship2 <mesh> [scale <s>] at <x> <y> <z>: y < 0 (the second ship on the starboard side of the first)");
+                        pmp = pm;
+                        pmp.append(two, 1, sc2, 0.0, at2);
+                        const Vec3 c2 = (it.has("cog2") ? it.need_vec("cog2") : so.cog) + at2;
+                        const double m2 = it.get("mass2", 0.0), mm2 = m2 > 0.0 ? m2 : ro.rho*pmp.hydrostatics(1).volume;
+                        Mat3 in2;
+                        if(it.has("gyration2"))
+                        {
+                            const Vec3 kg = it.need_vec("gyration2");
+                            in2 = (mm2*kg.cwiseProduct(kg)).asDiagonal();
+                        }
+                        else if(it.has("inertia2")) in2 = it.need_vec("inertia2").asDiagonal();
+                        else it.fail("ship2: 'gyration2 <kxx> <kyy> <kzz>' or 'inertia2 <Ixx> <Iyy> <Izz>' is required");
+                        rk.ships.push_back({rk.ref, so.cog, so.mass, so.inertia});
+                        rk.ships.push_back({it.has("ref") && it.word("ref")=="cog" ? c2 : Vec3(ref0 + at2), c2, m2, in2});
+                        rs = std::make_unique<rankine_seakeeping>(pmp, rk);
+                    }
+                    else
                     if(it.has("pair"))
                     {
                         rk.pair = it.get("pair", 0.0);
@@ -3364,6 +3421,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                                  "Raw[N/m2] Raw_fixed[N/m2] A33 B33 A55 B55 A35 B35 A53 B53 |X3| |X5| Raw_near Raw_near_fixed (Rankine: pressure integration) "
                                  "Raw_near parts: waterline grad-phi^2 motion-through-grad-p1 rotation%s%s%s\n", L, so.beta*180.0/M_PI, ro.rho,
                                  rk.ref(0), rk.ref(1), rk.ref(2), it.has("pair") ? " (pair: the columns before are ship A's, at y = +d) |xi1| arg_xi1 .. |xi6| arg_xi6 of ship B, Raw_near Raw_near_fixed of ship B, A39 B39 (heave force on ship A by the heave of ship B)"
+                                 : it.has("ship2") ? " (ship2: the columns before are the first ship's, Raw the far field of both; L the first ship's) |xi1| arg_xi1 .. |xi6| arg_xi6 of the second ship, Raw_near Raw_near_fixed of the second ship, A39 B39 (heave force on the first ship by the heave of the second)"
                                  : rk.modes.empty() ? "" : " |q1| arg_q1 .. (generalized modes)", so.roll_b44 ? " B44_visc[N m s] arg_xi4" : "",
                                  !it.has("control") ? "" : it.has("pair") ? " Raw_ctrl Raw_ctrl_fixed (control surface, ship A) the same of ship B, of the water between the ships" : " Raw_ctrl Raw_ctrl_fixed (control surface)");
                     if(it.has("database") && !rankine) it.fail("database: method rankine");
@@ -3492,7 +3550,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e", r.raw_near, r.raw_near_fixed, r.raw_near_parts(0),
                                          r.raw_near_parts(1), r.raw_near_parts(2), r.raw_near_parts(3));
                             for(int q=6; q<(int)r.xi.size(); ++q) std::fprintf(f, " %.6e %.4f", std::abs(r.xi(q)), std::arg(r.xi(q))*180.0/M_PI);
-                            if(it.has("pair")) std::fprintf(f, " %.6e %.6e %.6e %.6e", r.raw_near_b, r.raw_near_fixed_b, r.A(2,8), r.B(2,8));
+                            if(it.has("pair") || it.has("ship2")) std::fprintf(f, " %.6e %.6e %.6e %.6e", r.raw_near_b, r.raw_near_fixed_b, r.A(2,8), r.B(2,8));
                             if(so.roll_b44) std::fprintf(f, " %.6e %.4f", r.b44_visc, std::arg(r.xi(3))*180.0/M_PI);
                             if(rk.control > 0.0) std::fprintf(f, " %.6e %.6e", r.raw_ctrl, r.raw_ctrl_fixed);
                             if(rk.control > 0.0 && it.has("pair"))

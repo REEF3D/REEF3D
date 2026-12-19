@@ -251,7 +251,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
            [roll_linear <B44>] [roll_ikeda [roll_stations <n>] [roll_og <OG>] [roll_bilge_keel <b> <x0> <x1>] [roll_nu <nu>]
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]
   rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
-           [pair <d> [whole]] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+           [pair <d> [whole]] [ship2 <mesh> [scale <s>] at <x> <y> <z> gyration2 <kxx> <kyy> <kzz> [mass2 <m>] [cog2 <x> <y> <z>]] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -810,29 +810,71 @@ holds every ship whole (body b = ship b, each symmetric about its own centre pla
 lies above the first ship, between the ships (twice the rows of the pair's half gap) and below the last, the double-body
 flow and the unsteady potentials are solved in one system with all 6 n rigid modes and the whole incident wave. Results
 as for `pair`: 12 x 12 A, B, M, C, X and xi in the ships' modes, `raw_near` and `raw_near_b` per ship, `raw` (far field)
-of both. The ships may differ (hull, mass); for now their stems and sterns must lie at the same x (the grid's columns
-are set on one waterline; different lengths and a longitudinal offset are the next step), the solver is dense, and
-generalized modes, near_fade, steady_restoring, control and the database are refused. In the input so far only
-`pair <d> whole`: the identical pair solved this way, as a check.
+of both. The ships may differ (hull, mass, length, position along x: the next section); the solver is dense, and
+generalized modes, near_fade, steady_restoring, control and the database are refused. In the input `pair <d> whole`
+(the identical pair solved this way, as a check) and `ship2` (next section).
 
 Measured (Wigley L 3 m, 30 x 6 panels per side, Fn 0.3, lambda/L 1.5, fs_per_wave 8; unit test `test_rankine_ships`):
 
 | case | against | A, B, X, xi | Raw | Raw_near |
 |---|---|---|---|---|
-| one ship, heading 150 deg (360 + 2656 panels) | the half with images (180 + 1328) | 6e-15 | 8e-16 | 7e-15 |
-| two identical ships 0.6 m apart, heading 150 deg (720 + 3320) | `pair 0.3` (360 + 1660) | 1.1e-6 | 1.3e-6 | 9e-5 |
+| one ship, heading 150 deg (360 + 2656 panels) | the half with images (180 + 1328) | 5e-15 | 2e-15 | 6e-16 |
+| two identical ships 0.6 m apart, heading 150 deg (720 + 3320) | `pair 0.3` (360 + 1660) | 9e-7 | 4e-6 | 7e-5 |
 | two different ships (B 0.3 / 0.2 m, T 0.1875 / 0.15 m) 2 L apart, head waves | each alone | heave 0.2 %, 0.07 %; pitch 0.4 %, 0.08 % | 1890 against 1896 (sum) | 1404 / 1442, 289 / 295 |
-| the different ships 0.6 m apart, heading 150 deg | swapped, heading 210 deg (mirror image) | motions 1.9e-6 | 1.6e-4 | 1.7e-3 |
+| the different ships 0.6 m apart, heading 150 deg | swapped, heading 210 deg (mirror image) | motions 1.3e-7 | 1.4e-6 | 8e-6 |
 
-(The pair is not reproduced to rounding because ship B's panels are the shifted hull's, not the mirror image's; the
-swapped case because the grid's columns sit on the first ship's waterline, whose extrapolated ends differ by 1e-5 L
-between the two hulls.) In the close case the two different ships move differently: heave 0.861 and 0.841 per unit wave
+(Numbers with the grid of coral 203, columns at both ships' ends. The pair is not reproduced to rounding because ship
+B's panels are the shifted hull's, not the mirror image's.) In the close case the two different ships move differently: heave 0.861 and 0.841 per unit wave
 amplitude.
 
 Cost, Siregar's model beside the wall (validation/26_two_ships, `pair 0.7385`, 60 x 12 mesh, lambda 3.61 m): 1440 +
 2464 panels, 6.6 s, 1.2 GB with `pair`; 2880 + 4928 panels, 15.1 s, 3.9 GB with `pair 0.7385 whole`; heave 1.740317 /
 1.740318, pitch 4.227038 / 4.227044, Raw 16089.0 / 16089.1, A33 57.32406 / 57.32408, B33 257.7839 / 257.7840, Raw_near
 9032.97 / 9032.95.
+
+### Two ships of different length, one ahead of the other (`ship2`; coral 203)
+
+Route B, step 2. The free-surface grid of `rankine_options::ships` now has a column at the stem and at the stern of
+every ship: between two of these points next to each other a whole number of cells, none longer than the grid's dx
+(points within 1e-3 L of each other count as one); upstream and downstream as before. A small offset gives a short
+cell at both ends. L in the grid's sizes (fs_up, fs_width, ...) is
+the longest ship's.
+
+Input: `ship2 <mesh> | wigley <L> <B> <T> <nx> <nz> [a2 <a>] [scale <s>] at <x> <y> <z>` on a `seakeeping ... method
+rankine` line puts a second ship beside the first, its mesh moved by `at` (y < 0: the first ship, with its centre
+plane on y = 0, on the second's port side; the other arrangement by the heading 360 - beta or by swapping the ships).
+`gyration2 <kxx> <kyy> <kzz>` or `inertia2 <Ixx> <Iyy> <Izz>` (required), `mass2 <m>` (default the displacement),
+`cog2 <x> <y> <z>` in the second mesh's own coordinates (default the first ship's numbers). The second ship's
+reference point is the first's moved by `at` (`ref cog`: its centre of gravity); the same modes are free on both.
+The output's row as with `pair`: the first ship's columns, then |xi|, arg xi of the second ship's six modes, its
+Raw_near and Raw_near_fixed, A39 and B39; Raw is the far field of both, lambda/L and Fn with the first ship's L.
+Not with pair, database, encounter, roll damping, drift, hull_lift, restoring_add, equations.
+
+Measured (Wigley L 3 m, B 0.3 m, T 0.1875 m, 30 x 6 panels per side, and a short one L 2 m, B 0.2 m, T 0.125 m,
+20 x 6, 0.4 m aft; Fn 0.3 of the long ship, lambda 4.5 m, fs_per_wave 8, m_range 5; unit test
+`test_rankine_ships_offset`):
+
+| case | against | result |
+|---|---|---|
+| long and short ship 2 L apart, head waves | each alone (complex motions) | heave 0.09 %, 0.5 %; pitch 0.3 %, 0.3 %; Raw_near 1424 / 1442 and 36 / 54; Raw 1745 / 1731 (sum) |
+| the two 0.6 m apart, heading 150 deg | swapped, heading 210 deg (mirror image) | motions 2.8e-8, Raw_near 7e-6, Raw 5e-7; heave 0.925 and 1.132, pitch 1.956 and 1.303 |
+| the two 0.6 m apart at zero speed (damping zones), heading 150 deg, lambda = L | the zero-speed solver with two bodies (exact Green function, lids) | A33, A55 of both 2.5 %; B33, B55 7.7 %; X3, X5 3.7 %; B39 140.6 / 147.2, B93 3.6 %, B5,11 5.3 % |
+| two identical ships 2 L apart, one 0.03 to 0.5 m ahead, head waves | no offset | heave 0.3 %, pitch 0.3 %, A33 0.1 %, Raw_near 1.8 %, Raw 0.7 % (the short cells do no harm) |
+| `ship2 wigley ... at 0 -0.6 0` (input) | `pair 0.3 whole` | heave, pitch, A39, B39 to 7 digits, Raw 3046.959 / 3046.960 |
+
+The zero-speed row at lambda = 1.5 L: A33 0.5 %, B33 1.2 %, A39 5.63 / 5.25, B39 126.6 / 126.7, X3 0.01 %, X9 1.4 %;
+sway is worse on this 6-row hull (A22 158 / 180, B22 61 / 79), as for one ship.
+
+Close ships at speed react strongly to the offset (validation/26_two_ships, section 7: two identical Wigleys 0.6 m
+apart, head waves, the second 0.3 m aft: pitch 3.11 of the first and 1.82 of the second against 2.37 abreast). The
+motions hold on a finer hull (60 x 12: 3.24 and 1.77) and a finer free surface (fs_per_wave 12: 3.04 and 1.74); the
+added resistance does not (far field 10700, 10700, 7400 N/m2; near field of the two 614 + 862, 569 + 616, 1114 + 124).
+No experiment with an offset has been compared: at speed the motions are unverified and the added resistance of
+close ships is not usable.
+
+A side observation, the same for one ship: on the coarse 30 x 6 hull Maruo's integral grows with `m_range` (one
+ship, head waves: 1499, 1562, 1723, 2975 N/m2 for m_range 5, 10, 20, 40; 60 x 12: 1615, 1639, 1680, 1776; 90 x 16:
+1652, 1666, 1688, 1731; near field 1442, 1539, 1570). The unit tests' far-field numbers are at m_range 5.
 
 ### The free-surface grid's width at low frequency (`fs_wave <f>`; coral 200)
 

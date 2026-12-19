@@ -157,12 +157,12 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
                 }
             wls.push_back(waterline(c));
         }
+        // the ships may differ in length and lie at different x (the grid's columns at every stem and stern, solve());
+        // the lengths in the grid and the output are the longest ship's
         wl = wls[0];
         for(int b = 1; b < nsh; ++b)
         {
-            // (the ends of a waterline are extrapolated from its panels: two hulls of one length differ by 1e-5 L)
-            if(std::fabs(wls[b].xb - wl.xb) > 1e-3*(wl.xb - wl.xs) || std::fabs(wls[b].xs - wl.xs) > 1e-3*(wl.xb - wl.xs))
-                throw std::runtime_error("seakeeping (Rankine): ships: for now the stems and the sterns at the same x");
+            if(wls[b].xb - wls[b].xs > wl.xb - wl.xs) wl = wls[b];
             if(!(o.ships[b].ref(1) < o.ships[b - 1].ref(1)))
                 throw std::runtime_error("seakeeping (Rankine): ships: the first ship at the larger y");
         }
@@ -841,8 +841,32 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     const double dx = (wl.xb - wl.xs)/nhl;
     const int nup = std::max(1, (int)std::ceil(((beach ? std::max(o.fs_up, o.fs_down) : o.fs_up)*L + bw)/dx - 1e-9));
     const int ndn = std::max(1, (int)std::ceil((o.fs_down*L + bw)/dx - 1e-9));
-    const double x0 = wl.xb + nup*dx, x1 = wl.xs - ndn*dx;
-    const int nx = nup + nhl + ndn;
+    double x0 = wl.xb + nup*dx, x1 = wl.xs - ndn*dx;
+    int nx = nup + nhl + ndn;
+    // ships: columns at the stem and the stern of every ship (the reason as above). Between two of these points next
+    // to each other a whole number of cells, none longer than dx; points within 1e-3 L of each other are one (the
+    // ends of a waterline are extrapolated from its panels: two hulls of one length differ by 1e-5 L)
+    std::vector<double> xn;
+    if(whole)
+    {
+        std::vector<double> key;
+        for(const hull_waterline &w : wls) {key.push_back(w.xb); key.push_back(w.xs);}
+        std::sort(key.begin(), key.end(), std::greater<double>());
+        std::vector<double> kp = {key[0]};
+        for(size_t a = 1; a < key.size(); ++a) if(kp.back() - key[a] > 1e-3*L) kp.push_back(key[a]);
+        x0 = kp[0] + nup*dx;
+        for(int i = 0; i < nup; ++i) xn.push_back(x0 - i*dx);
+        for(size_t a = 0; a + 1 < kp.size(); ++a)
+        {
+            const int n = std::max(1, (int)std::ceil((kp[a] - kp[a + 1])/dx - 1e-9));
+            const double d = (kp[a] - kp[a + 1])/n;
+            // (one ship: the half grid's numbers x0 - i dx, the check against it to rounding)
+            for(int i = 0; i < n; ++i) xn.push_back(a == 0 && d == dx ? x0 - (nup + i)*dx : kp[a] - d*i);
+        }
+        for(int i = 0; i <= ndn; ++i) xn.push_back(kp.back() - i*dx);
+        nx = (int)xn.size() - 1;
+        x1 = xn[nx];
+    }
     // upwind: the width at least fs_wave of the longest wave (the k2 wave): on a narrower grid the radiation of low
     // frequencies is wrong (single hull, L 2.5 m, Fn 0.3, we 3 rad/s: B33 151 on 0.6 L against 361 from 1.5 L on)
     const double Wwave = beach ? 0.0 : o.fs_wave*2.0*M_PI/kmin;
@@ -878,7 +902,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         };
         auto outer = [&](int b, double sg, int i, int j)
         {
-            const double x = x0 - i*dx, yw = wls[b].half_breadth(x);
+            const double x = xn[i], yw = wls[b].half_breadth(x);
             return Vec3(x, o.ships[b].ref(1) + sg*(yw + (Wd - yw)*eta[j]), 0.0);
         };
         nyt = 0;
@@ -890,7 +914,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             const int ng = 2*std::max(3, (int)std::ceil(0.5*(ya - yb)/dx - 1e-9));
             auto gap = [&](int i, int j)
             {
-                const double x = x0 - i*dx, yl = yb + wls[b].half_breadth(x), yu = ya - wls[b - 1].half_breadth(x);
+                const double x = xn[i], yl = yb + wls[b].half_breadth(x), yu = ya - wls[b - 1].half_breadth(x);
                 if(!(yu - yl > 1e-6*L)) throw std::runtime_error("seakeeping (Rankine): ships: the waterlines touch or overlap");
                 return Vec3(x, yl + (yu - yl)*(double)j/ng, 0.0);
             };

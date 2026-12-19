@@ -190,7 +190,7 @@ namespace coral
         // raw_near the first ship's and raw_near_b the second's added resistance, raw (far field) of all together.
         // Mass, centre of gravity and inertia per ship from here (those of seakeeping_options are not used; mass 0: the
         // displacement). Two identical ships abreast give the results of pair (the same panels: to rounding) at four
-        // times the unknowns. For now the ships' stems and sterns at the same x; dense solver; not with pair,
+        // times the unknowns. The ships may differ in length and lie at different x; dense solver; not with pair,
         // generalized modes, near_fade, steady_restoring, control or the database
         struct ship {Vec3 ref = Vec3::Zero(), cog = Vec3::Zero(); double mass = 0.0; Mat3 inertia = Mat3::Zero();};
         std::vector<ship> ships;
