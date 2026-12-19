@@ -143,7 +143,8 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->A324>0,"Picard passes of the Laplace equation (A 324)");
     no(p->A328==1,"implicit sigma cross-derivatives (A 328 1)");
     no(p->A343!=0,"wetting and drying and the coastline (A 343 1-3; the device has A 343 0)");
-    no(p->A350!=0,"wave breaking (A 350)");
+    no(p->A350>1,"the breaking models A 350 2 to 5 (the device has A 350 1)");
+    no(p->A350==1 && p->A352>=1 && p->A352<=3,"the breaking filter A 352 1 to 3 (the device has A 352 0 and 5)");
     no(p->A370>0,"wind (A 370)");
     no(p->A380>0 || c->ice!=nullptr,"ice (A 380)");
     no(p->B95!=0.0,"relaxation targets at the stage times (B 95)");
@@ -458,6 +459,128 @@ bool fnpf_device::zones(lexer *p, ghostcell *pgc, ioflow *pflow)
     return true;
 }
 
+// fnpf_breaking::breaking_baquet_wd of stage s on the device: the criteria from eta of the stage (Eo), eta of the time
+// level and WL, Ex, Ey of the last fsfdisc, the flag of the cells, the viscosity, their ghost cells, and per row the
+// largest viscosity and the breaking cells for the host
+void fnpf_device::breaking(lexer *p, int s, int Eo)
+{
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+
+    const double balpha = s==1 ? 0.5 : 1.0;
+    const int on = p->count>1 ? ((p->A351==2 || p->A351==3) ? 1 : 0) + ((p->A351==1 || p->A351==3) ? 2 : 0) : 0;
+
+    auto ghosts = [&](int arr, int list, long n)
+    {
+        if(n<=0)
+        return;
+
+        fnk_host_par G = *H0;
+        G.n = int(n);
+        G.a[0] = int(offF[arr]);
+        G.a[1] = int(offI[list]);
+        run(FNK_ghosts,G);
+    };
+
+    a[0] = int(offF[Eo]); a[1] = int(offF[FA_EN]); a[2] = int(offF[FA_WL]); a[3] = int(offF[FA_EX]); a[4] = int(offF[FA_EY]);
+    a[5] = int(offF[FA_KX]); a[6] = int(offF[FA_KY]); a[7] = int(offF[FA_KD]);
+    a[8] = on;
+    H.ca = p->A355;
+    H.cdt = p->A354;
+    H.svb = balpha*p->dt;
+    H.g = 9.81;
+    run(FNK_brk1,H);
+
+    ghosts(FA_KX,FI_GZ,ngz);
+    ghosts(FA_KY,FI_GZ,ngz);
+    ghosts(FA_KD,FI_GZ,ngz);
+
+    a[0] = int(offF[FA_KX]); a[1] = int(offF[FA_KY]); a[2] = int(offF[FA_KD]); a[3] = int(offF[FA_BRK]);
+    a[8] = on + (s==0 ? 4 : 0);
+    run(FNK_brk2,H);
+
+    a[0] = int(offF[FA_BRK]); a[1] = int(offF[FA_VB]); a[2] = int(offF[FA_WL]); a[3] = int(offF[FA_TX]); a[4] = int(offF[FA_TY]);
+    a[8] = (s==0 ? 1 : 0) + (p->A352==5 ? 2 : 0);
+    H.ca = p->A365;
+    H.cdt = wdc;
+    H.g = fabs(p->W22);
+    H.svb = PI;
+    run(FNK_vb,H);
+
+    ghosts(FA_VB,FI_G1,ng1);
+    ghosts(FA_BRK,FI_GZ,ngz);
+
+    H.n = H.knox;
+    a[0] = int(offF[FA_BRK]); a[1] = int(offF[FA_VB]); a[2] = int(offF[FA_RM]);
+    run(FNK_brow,H);
+}
+
+void fnpf_device::break_info()
+{
+    if(!brk)
+    return;
+
+    vbmax = 0.0;
+    nbrk = 0;
+
+    for(int i=0; i<H0->knox; ++i)
+    {
+    vbmax = MAX(vbmax,val(FA_RM,2L*i));
+    nbrk += long(val(FA_RM,2L*i+1)+0.5);
+    }
+}
+
+// fnpf_fsfbc::damping of the slice f on the device: Jacobi sweeps of f/(alpha dt) - div(visc grad f) = f0/(alpha dt).
+// A sweep reduces the error by q/(1+q) at least, q = alpha dt times the largest sum of the coefficients of a cell
+// (alpha_eta vbmax cgeo): the number of sweeps for 1e-9 (single precision) or 1e-13 of the first change
+void fnpf_device::damping(lexer *p, int f, double alpha, double alpha_eta)
+{
+    const double q = alpha*p->dt*alpha_eta*vbmax*cgeo;
+
+    if(!(q>0.0))
+    return;
+
+    const double rho = q/(1.0+q);
+    const double tol = bits==64 ? 1.0e-13 : 1.0e-9;
+    long n = long(ceil(log(tol)/log(rho)));
+    n = MAX(n,2L);
+    n = MIN(n,20000L);
+    n += n&1;
+
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+
+    // f with its ghost cells as the start of the sweeps
+    {
+    fnk_host_par G = *H0;
+    G.n = int(NS);
+    G.a[0] = int(offF[f]); G.a[1] = int(offF[FA_J0]);
+    run(FNK_copya,G);
+    G.a[1] = int(offF[FA_J1]);
+    run(FNK_copya,G);
+    }
+
+    H.ca = alpha_eta;
+    H.cdt = alpha*p->dt;
+    a[0] = int(offF[f]); a[3] = int(offF[FA_VB]); a[4] = int(offF[FA_TX]); a[5] = int(offF[FA_TY]);
+
+    for(long m=0; m<n; ++m)
+    {
+    a[1] = int(offF[(m&1)==0 ? FA_J0 : FA_J1]);
+    a[2] = int(offF[(m&1)==0 ? FA_J1 : FA_J0]);
+    run(FNK_damp,H);
+    }
+
+    // n is even: the result is in J0
+    a[0] = int(offF[FA_J0]); a[1] = int(offF[f]);
+    run(FNK_copyd,H);
+
+    nsweep += n;
+    ++ndamp;
+}
+
 // the targets of the generation zone by the device (fnk_wave) at the time of the targets of the CPU
 void fnpf_device::wave_launch(lexer *p, ioflow *pflow)
 {
@@ -630,6 +753,16 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     // the ghost cells of eta and Fifsf, the zones
     std::vector<int> ge, gf;
 
+    std::vector<int> gz, g1;
+    brk = (p->A350==1);
+
+    if(brk && (!probe(p,pgc,50,gz,err) || !probe(p,pgc,1,g1,err)))
+    {
+    delete be;
+    be = nullptr;
+    return;
+    }
+
     if(!probe(p,pgc,p->j_dir==1 ? 55 : 155,ge,err) || !probe(p,pgc,p->j_dir==1 ? 60 : 160,gf,err) || !zones_ini(p,pgc,pflow,err))
     {
     delete be;
@@ -660,6 +793,8 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     ngw = wv!=nullptr ? long(wv->cq.size()) : 0;
 
     nge = long(ge.size()/2);
+    ngz = long(gz.size()/2);
+    ng1 = long(g1.size()/2);
     ngf = long(gf.size()/2);
     nze = long(zce.size());
     nzf = long(zcf.size());
@@ -688,6 +823,9 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_WT] = wv!=nullptr ? 2L*wv->M : 0;
     len[FA_WCS] = len[FA_WSS] = wv!=nullptr ? ngw*wv->M : 0;
     len[FA_WK] = 2*ngw;
+    len[FA_EN] = len[FA_J0] = len[FA_J1] = brk ? 2*NS : 0;
+    len[FA_BRK] = len[FA_KX] = len[FA_KY] = len[FA_KD] = len[FA_VB] = brk ? NS : 0;
+    len[FA_RM] = brk ? 2L*nx : 0;
 
     offF[0]=0;
     for(int a=0; a<FA_N; ++a)
@@ -793,6 +931,8 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     li[FI_ZE] = nze;
     li[FI_ZF] = nzf;
     li[FI_WS] = 2*ngw;
+    li[FI_GZ] = 2*ngz;
+    li[FI_G1] = 2*ng1;
 
     offI[0]=0;
     for(int a=0; a<FI_N; ++a)
@@ -853,6 +993,19 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     for(size_t n=0; n<gf.size(); ++n) I[offI[FI_GF]+long(n)] = gf[n];
     for(size_t n=0; n<zce.size(); ++n) I[offI[FI_ZE]+long(n)] = zce[n];
     for(size_t n=0; n<zcf.size(); ++n) I[offI[FI_ZF]+long(n)] = zcf[n];
+    for(size_t n=0; n<gz.size(); ++n) I[offI[FI_GZ]+long(n)] = gz[n];
+    for(size_t n=0; n<g1.size(); ++n) I[offI[FI_G1]+long(n)] = g1[n];
+
+    // the damping: the largest sum of the coefficients of a cell over its viscosity
+    if(brk)
+    {
+        int i,j;
+        cgeo = 0.0;
+
+        SLICELOOP4
+        cgeo = MAX(cgeo, 1.0/(p->DXP[IM1]*p->DXN[IP])*p->x_dir + 1.0/(p->DXP[IP]*p->DXN[IP])*p->x_dir
+                       + 1.0/(p->DYP[JM1]*p->DYN[JP])*p->y_dir + 1.0/(p->DYP[JP]*p->DYN[JP])*p->y_dir);
+    }
 
     // the wave theory: the constants of the components, the phases of the columns, their places among the targets
     if(wv!=nullptr)
@@ -1288,7 +1441,7 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
 
     // per array of numbers: the largest difference and the number of numbers that differ
     static const char *const anames[FA_N] = {"E0","E1","E2","F0","F1","F2","KE","KF","FX","FY","EX","EY","EXX","EYY","FZ","WL","DEP",
-        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK"};
+        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK","EN","BRK","KX","KY","KD","VB","RM","J0","J1"};
     const float *fd = (const float*)F, *fc = (const float*)shF.data();
 
     for(int a=0; a<FA_N; ++a)
@@ -1468,6 +1621,20 @@ void fnpf_device::push(lexer *p, fdm_fnpf *c)
     set(FA_EYY,q,c->Eyy.V[q]);
     set(FA_FZ,q,c->Fz.V[q]);
     set(FA_WL,q,c->WL.V[q]);
+
+    if(brk)
+    {
+    set(FA_VB,q,c->vb.V[q]);
+    set(FA_BRK,q,double(c->breaking.V[q]));
+    }
+    }
+
+    if(brk)
+    {
+    wdc = c->wd_criterion;
+    vbmax = 0.0;
+    for(long q=0; q<NS; ++q)
+    vbmax = MAX(vbmax,fabs(c->vb.V[q]));
     }
 
     push_fi(p,c);
@@ -1502,6 +1669,13 @@ void fnpf_device::stage(lexer *p, int s)
     columns(H);
     int *a = H.a;
 
+    // breaking: eta of the time level for the depth criterion (en of fnpf_RK3::start)
+    if(brk && s==0)
+    {
+    a[0] = int(offF[FA_E0]); a[1] = int(offF[FA_EN]);
+    run(FNK_copyd,H);
+    }
+
     // the tendencies (kfsfbc, dfsfbc with eta of the stage input)
     a[0] = int(offF[FA_FX]); a[1] = int(offF[FA_FY]); a[2] = int(offF[FA_EX]); a[3] = int(offF[FA_EY]);
     a[4] = int(offF[FA_FZ]); a[5] = int(offF[Ei]); a[6] = int(offF[FA_KE]); a[7] = int(offF[FA_KF]);
@@ -1514,6 +1688,18 @@ void fnpf_device::stage(lexer *p, int s)
     a[4] = int(offF[FA_F0]); a[5] = int(offF[Fi]); a[6] = int(offF[Fo]); a[7] = int(offF[FA_KF]);
     run(FNK_rk,H);
 
+    // the damping of the breaking (stage_surface: eta, then Fifsf, with the viscosity of the breaking call before)
+    if(brk && vbmax>0.0)
+    {
+    const double al = s==0 ? 1.0 : (s==1 ? 0.25 : 2.0/3.0);
+
+    if(p->A357==1 || p->A357==3)
+    damping(p,Eo,al,p->A366);
+
+    if(p->A357==1 || p->A357==2)
+    damping(p,Fo,al,1.0);
+    }
+
     // the relaxation zones and the ghost cells
     H.n = int(nze);
     a[0] = int(offF[Eo]); a[1] = int(offF[FA_ZTE]); a[2] = int(offF[FA_ZWE]); a[3] = int(offI[FI_ZE]);
@@ -1524,6 +1710,9 @@ void fnpf_device::stage(lexer *p, int s)
     a[0] = int(offF[Fo]); a[1] = int(offF[FA_ZTF]); a[2] = int(offF[FA_ZWF]); a[3] = int(offI[FI_ZF]);
     run(FNK_relax,H);
     ghost(Fo,FI_GF);
+
+    if(brk)
+    breaking(p,s,Eo);
 
     // fsfdisc
     a[0] = int(offF[Eo]); a[1] = int(offF[Fo]); a[2] = int(offF[FA_WL]); a[3] = int(offF[FA_DEP]);
@@ -1711,6 +1900,13 @@ void fnpf_device::pull(lexer *p, fdm_fnpf *c, bool all)
     c->Us.V[q] = val(FA_US,q);
     c->Vs.V[q] = val(FA_VS,q);
     c->Ws.V[q] = val(FA_WS,q);
+
+    if(brk)
+    {
+    c->vb.V[q] = val(FA_VB,q);
+    c->breaking.V[q] = int(val(FA_BRK,q)+0.5);
+    c->breaklog.V[q] = c->breaking.V[q]>0 ? 1 : 0;
+    }
     }
 
     if(!all)

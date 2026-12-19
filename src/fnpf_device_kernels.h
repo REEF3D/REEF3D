@@ -38,7 +38,7 @@ Architect: Hans Bihs
 //      (N 60 3), which agrees with the CPU step to round-off.
 //
 //  The text stays inside the common subset of C++ and MSL: int, sfr, fnk_u8,
-//  structs, no long, no double, no library calls but fnk_fma and fnk_exp, no
+//  structs, no long, no double, no library calls but fnk_fma, fnk_exp and fnk_sqrt, no
 //  preprocessor directives.  A constant that is not exact in single
 //  precision comes in the parameters.
 //
@@ -93,10 +93,12 @@ Architect: Hans Bihs
     namespace fnk32 { typedef float sfr; typedef unsigned char fnk_u8;       \
                       FNK_INL sfr fnk_fma(sfr a, sfr b, sfr c){return std::fma(a,b,c);} \
                       FNK_INL sfr fnk_exp(sfr a){return std::exp(a);}        \
+                      FNK_INL sfr fnk_sqrt(sfr a){return std::sqrt(a);}      \
                       __VA_ARGS__ }                                          \
     namespace fnk64 { typedef double sfr; typedef unsigned char fnk_u8;      \
                       FNK_INL sfr fnk_fma(sfr a, sfr b, sfr c){return std::fma(a,b,c);} \
                       FNK_INL sfr fnk_exp(sfr a){return std::exp(a);}        \
+                      FNK_INL sfr fnk_sqrt(sfr a){return std::sqrt(a);}      \
                       __VA_ARGS__ }
 
 #define device
@@ -983,13 +985,265 @@ FNK_INL void fnk_vels(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     F[P.a[6]+q] = w;
 }
 
+//  ------------------------------------------------------ breaking (A 350 1)
+//  fnpf_breaking::breaking_baquet_wd and fnpf_fsfbc::damping. The flags are kept as numbers (0, 1, 2, 10, 20).
+
+//  a double-float slice copied: a: [0] from, [1] to; the columns of the launch
+FNK_INL void fnk_copyd(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int q = fnk_s(P,fnk_ci(P,g),fnk_cj(P,g));
+
+    F[P.a[1]+2*q] = F[P.a[0]+2*q];
+    F[P.a[1]+2*q+1] = F[P.a[0]+2*q+1];
+}
+
+//  ... all its entries, the ghost cells as well: list of the n entries of a slice
+FNK_INL void fnk_copya(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    F[P.a[1]+2*g] = F[P.a[0]+2*g];
+    F[P.a[1]+2*g+1] = F[P.a[0]+2*g+1];
+}
+
+//  the ghost cells of a slice of numbers: list: a: [0] the slice; I: [1] pairs target, source
+FNK_INL void fnk_ghosts(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    F[P.a[0]+I[P.a[1]+2*g]] = F[P.a[0]+I[P.a[1]+2*g+1]];
+}
+
+//  the criteria: a: [0] eta of the stage (double-float), [1] eta of the time level (double-float), [2] WL, [3] Ex,
+//  [4] Ey of the last fsfdisc; out: [5] the steepness flag of x (10: Ex < -A 355, 20: Ex > A 355), [6] of y, [7] the
+//  depth flag (2: the rise of eta over alpha dt above A 354 sqrt(9.81 WL)); a[8]: 1 the steepness, 2 the depth
+//  criterion is on; ca: A 355, cdt: A 354, svb: alpha dt, g: 9.81
+FNK_INL void fnk_brk1(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int q = fnk_s(P,fnk_ci(P,g),fnk_cj(P,g));
+    sfr bx = 0.0f, by = 0.0f, bd = 0.0f;
+
+    if((P.a[8]&1)!=0)
+    {
+        const sfr ex = F[P.a[3]+q];
+        const sfr ey = F[P.a[4]+q];
+
+        if(ex<-P.ca)
+        bx = 10.0f;
+
+        if(ex>P.ca)
+        bx = 20.0f;
+
+        if(P.jdir==1 && ey<-P.ca)
+        by = 10.0f;
+
+        if(P.jdir==1 && ey>P.ca)
+        by = 20.0f;
+    }
+
+    if((P.a[8]&2)!=0)
+    {
+        const sfr et = fnk_dif(fnk_ld(F+P.a[0],q),fnk_ld(F+P.a[1],q))/P.svb;
+
+        if(et>P.cdt*fnk_sqrt(P.g*F[P.a[2]+q]))
+        bd = 2.0f;
+    }
+
+    F[P.a[5]+q] = bx;
+    F[P.a[6]+q] = by;
+    F[P.a[7]+q] = bd;
+}
+
+//  the flag of the cell from the flags around it: a: [0] the steepness flag of x, [1] of y, [2] the depth flag (with
+//  their ghost cells), [3] breaking (in, out); a[8]: 1 the steepness, 2 the depth criterion is on, 4 the first call
+//  of the step (the flag starts from 0)
+FNK_INL void fnk_brk2(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int q = fnk_s(P,fnk_ci(P,g),fnk_cj(P,g));
+    const int sx = P.jmax;
+    const device sfr *bx = F + P.a[0];
+    const device sfr *by = F + P.a[1];
+    const device sfr *bd = F + P.a[2];
+
+    sfr b = (P.a[8]&4)!=0 ? 0.0f : F[P.a[3]+q];
+
+    if((P.a[8]&1)!=0)
+    {
+        if(bx[q]==10.0f || bx[q-sx]==10.0f || bx[q+sx]==10.0f || bx[q+2*sx]==10.0f)
+        b = 1.0f;
+
+        if(bx[q]==20.0f || bx[q-sx]==20.0f || bx[q-2*sx]==20.0f || bx[q+sx]==20.0f)
+        b = 1.0f;
+
+        if(by[q]==10.0f || by[q-1]==10.0f || by[q+1]==10.0f || by[q+2]==10.0f)
+        b = 1.0f;
+
+        if(by[q]==20.0f || by[q-1]==20.0f || by[q-2]==20.0f || by[q+1]==20.0f)
+        b = 1.0f;
+    }
+
+    if((P.a[8]&2)!=0)
+    {
+        if(bd[q]==2.0f || bd[q-sx]==2.0f || bd[q-2*sx]==2.0f || bd[q+sx]==2.0f || bd[q+2*sx]==2.0f)
+        b = 2.0f;
+
+        if(P.jdir==1)
+        if(bd[q]==2.0f || bd[q-1]==2.0f || bd[q-2]==2.0f || bd[q+1]==2.0f || bd[q+2]==2.0f)
+        b = 2.0f;
+    }
+
+    F[P.a[3]+q] = b;
+}
+
+//  breaking of a cell next to (i,j) for the viscosity: the ghost cells hold the flags of the call before (the
+//  exchange at the start of breaking_baquet_wd), which are 0 in the first call of a step (zg)
+FNK_INL sfr fnk_bk(const fnk_par P, const device sfr *F, int i, int j, int zg)
+{
+    if(zg!=0 && (i<0 || i>=P.knox || j<0 || j>=P.knoy))
+    return 0.0f;
+
+    return F[P.a[0]+fnk_s(P,i,j)];
+}
+
+//  1 if breaking >= 2 at the cell (i,j), the ghost cells of a side as the cell at the side (the exchange in
+//  zone_viscosity), the corners 0
+FNK_INL int fnk_bz(const fnk_par P, const device sfr *F, int i, int j)
+{
+    const int oi = (i<0 || i>=P.knox) ? 1 : 0;
+    const int oj = (j<0 || j>=P.knoy) ? 1 : 0;
+
+    if(oi+oj==2)
+    return 0;
+
+    const int ic = i<0 ? 0 : (i>=P.knox ? P.knox-1 : i);
+    const int jc = j<0 ? 0 : (j>=P.knoy ? P.knoy-1 : j);
+
+    return F[P.a[0]+fnk_s(P,ic,jc)]>=2.0f ? 1 : 0;
+}
+
+//  the breaking viscosity: a: [0] breaking, [1] vb (out), [2] WL, [3] the table of x, [4] of y; a[8]: 1 the first
+//  call of the step, 2 the zone viscosity (A 352 5); ca: A 365, cdt: the wetting criterion, g: |W 22|, svb: pi
+FNK_INL void fnk_vb(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+    const int zg = P.a[8]&1;
+    const sfr b0 = F[P.a[0]+q];
+    sfr vb = 0.0f;
+
+    if(P.jdir==0)
+    {
+        const sfr bm = fnk_bk(P,F,i-1,j,zg), bp = fnk_bk(P,F,i+1,j,zg);
+
+        if(b0>0.0f || bm>0.0f || bp>0.0f)
+        vb = P.ca;
+
+        if(b0==0.0f && (bm>0.0f || bp>0.0f || fnk_bk(P,F,i-2,j,zg)>0.0f || fnk_bk(P,F,i+2,j,zg)>0.0f))
+        vb = 0.5f*P.ca;
+    }
+    else
+    {
+        if(b0>0.0f || fnk_bk(P,F,i-1,j,zg)>0.0f || fnk_bk(P,F,i+1,j,zg)>0.0f || fnk_bk(P,F,i,j-1,zg)>0.0f
+           || fnk_bk(P,F,i,j+1,zg)>0.0f)
+        vb = P.ca;
+
+        if(b0==0.0f && (fnk_bk(P,F,i-1,j-1,zg)>0.0f || fnk_bk(P,F,i-1,j+1,zg)>0.0f || fnk_bk(P,F,i+1,j-1,zg)>0.0f
+           || fnk_bk(P,F,i+1,j+1,zg)>0.0f || fnk_bk(P,F,i-2,j,zg)>0.0f || fnk_bk(P,F,i+2,j,zg)>0.0f
+           || fnk_bk(P,F,i,j-2,zg)>0.0f || fnk_bk(P,F,i,j+2,zg)>0.0f))
+        vb = 0.5f*P.ca;
+    }
+
+    // zone_viscosity: dx c / 2 of the 2 dx wave where the depth criterion holds within two cells
+    if((P.a[8]&2)!=0)
+    {
+        int hit = 0;
+
+        for(int qi=-2; qi<=2; ++qi)
+        for(int qj=-2*P.jdir; qj<=2*P.jdir; ++qj)
+        if(fnk_bz(P,F,i+qi,j+qj)==1)
+        hit = 1;
+
+        if(hit==1)
+        {
+            sfr wl = F[P.a[2]+q];
+
+            if(wl<P.cdt)
+            wl = P.cdt;
+
+            sfr dx = F[P.a[3]+(i+3)*FNK_TW+37];
+            const sfr dy = F[P.a[4]+(j+3)*FNK_TW+37];
+
+            if(P.jdir==1 && dy<dx)
+            dx = dy;
+
+            const sfr k = P.svb/dx;
+            const sfr e2 = fnk_exp(-2.0f*k*wl);
+            const sfr th = (1.0f - e2)/(1.0f + e2);
+            const sfr zv = dx*fnk_sqrt(P.g*th/k)*0.5f;
+
+            if(zv>vb)
+            vb = zv;
+        }
+    }
+
+    F[P.a[1]+q] = vb;
+}
+
+//  per row i of the grid: the largest vb and the number of breaking cells; list of the knox rows: a: [0] breaking,
+//  [1] vb, [2] out (2 per row)
+FNK_INL void fnk_brow(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    sfr vm = 0.0f, nb = 0.0f;
+
+    for(int j=0; j<P.knoy; ++j)
+    {
+        const int q = fnk_s(P,g,j);
+        const sfr v = fnk_abs(F[P.a[1]+q]);
+
+        if(v>vm)
+        vm = v;
+
+        if(F[P.a[0]+q]>0.0f)
+        nb += 1.0f;
+    }
+
+    F[P.a[2]+2*g] = vm;
+    F[P.a[2]+2*g+1] = nb;
+}
+
+//  one Jacobi sweep of the implicit damping (fnpf_fsfbc::damping: f/(alpha dt) - div(visc grad f) = f0/(alpha dt),
+//  visc = ca vb of the cell): a: [0] f0, [1] f of the sweep before (both double-float, the ghost cells those of f0),
+//  [2] f (out), [3] vb, [4] the table of x, [5] of y; cdt: alpha dt, ca: 1 or A 366. The residual is formed from
+//  differences of the state, so the sweeps converge to the double-float solution; a cell without viscosity keeps f0
+FNK_INL void fnk_damp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+    const device sfr *x = F + P.a[1];
+    const device sfr *TX = F + P.a[4] + (i+3)*FNK_TW;
+    const device sfr *TY = F + P.a[5] + (j+3)*FNK_TW;
+    const sfr visc = P.ca*F[P.a[3]+q];
+    const fnk_df xc = fnk_ld(x,q);
+
+    const sfr as = visc/(TX[36-FNK_TW]*TX[37]);
+    const sfr an = visc/(TX[36]*TX[37]);
+    const sfr ae = P.ydir*visc/(TY[36-FNK_TW]*TY[37]);
+    const sfr aw = P.ydir*visc/(TY[36]*TY[37]);
+
+    sfr r = as*fnk_dif(fnk_ld(x,q-P.jmax),xc) + an*fnk_dif(fnk_ld(x,q+P.jmax),xc);
+
+    if(P.jdir==1)
+    r += ae*fnk_dif(fnk_ld(x,q-1),xc) + aw*fnk_dif(fnk_ld(x,q+1),xc);
+
+    r = fnk_dif(fnk_ld(F+P.a[0],q),xc) + P.cdt*r;
+
+    fnk_st(F+P.a[2],q,fnk_df_add(xc,fnk_dfv(r/(1.0f + P.cdt*(as + an + ae + aw)),0.0f)));
+}
+
 )
 
 #undef device
 
 //  the kernels: name, kind of launch (2: columns, 1: a list)
 #define FNK_KERNELS(X) \
-    X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2) X(wave,1)
+    X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2) X(wave,1) \
+    X(copyd,2) X(copya,1) X(ghosts,1) X(brk1,2) X(brk2,2) X(vb,2) X(brow,1) X(damp,2)
 
 enum fnk_kernel {
 #define FNK_ENUM(name,kind) FNK_##name,
@@ -1019,7 +1273,7 @@ template<class PAR,class REAL> void fnk_par_from(PAR &Q,const fnk_host_par &H)
 //  the work items of a launch
 inline long fnk_items(int kernel,const fnk_host_par &H)
 {
-    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave)
+    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave || kernel==FNK_copya || kernel==FNK_ghosts || kernel==FNK_brow)
     return H.n;
 
     return long(H.ni)*H.nj;
@@ -1043,6 +1297,14 @@ inline void fnk_run(int kernel,const fnk_par &P,sfr *F,fnk_u8 *B,int *I,long g0,
     case FNK_sv:     for(long g=g0;g<g1;++g) fnk_sv(P,int(g),F,B,I); break;                                   \
     case FNK_fz:     for(long g=g0;g<g1;++g) fnk_fz(P,int(g),F,B,I); break;                                   \
     case FNK_vels:   for(long g=g0;g<g1;++g) fnk_vels(P,int(g),F,B,I); break;                                 \
+    case FNK_copyd:   for(long g=g0;g<g1;++g) fnk_copyd(P,int(g),F,B,I); break; \
+    case FNK_copya:   for(long g=g0;g<g1;++g) fnk_copya(P,int(g),F,B,I); break; \
+    case FNK_ghosts:  for(long g=g0;g<g1;++g) fnk_ghosts(P,int(g),F,B,I); break; \
+    case FNK_brk1:    for(long g=g0;g<g1;++g) fnk_brk1(P,int(g),F,B,I); break; \
+    case FNK_brk2:    for(long g=g0;g<g1;++g) fnk_brk2(P,int(g),F,B,I); break; \
+    case FNK_vb:      for(long g=g0;g<g1;++g) fnk_vb(P,int(g),F,B,I); break; \
+    case FNK_brow:    for(long g=g0;g<g1;++g) fnk_brow(P,int(g),F,B,I); break; \
+    case FNK_damp:    for(long g=g0;g<g1;++g) fnk_damp(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

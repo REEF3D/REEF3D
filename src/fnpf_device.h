@@ -99,6 +99,10 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_X, FA_R, FA_MC, FA_ML,       // N 60 3: Fi, the right-hand side, the column data, the layers
                 FA_WC, FA_WT,                   // the wave theory on the device (fnk_wave): the constants of the components,
                 FA_WCS, FA_WSS, FA_WK,          // cos, sin of - w t - e; cos, sin of the phases; the factors of the columns
+                FA_EN,                          // breaking (A 350 1): eta of the time level (double-float),
+                FA_BRK, FA_KX, FA_KY, FA_KD,    // the flags breaking, steepness x, y, depth (numbers, slices),
+                FA_VB, FA_RM,                   // the breaking viscosity; per row its largest value and the breaking cells
+                FA_J0, FA_J1,                   // the sweeps of the damping (double-float slices)
                 FA_N};
 
 //  arrays of bytes
@@ -110,6 +114,7 @@ enum fnf_byte {FB_WALL=0,                       // the walls of the columns: 1 i
 enum fnf_int {FI_GE=0, FI_GF,                   // the ghost cell lists of eta and Fifsf (target, source)
               FI_ZE, FI_ZF,                     // the cells of the zone columns of eta and of Fifsf
               FI_WS,                            // the places of the columns of the wave among the targets (eta, Fifsf)
+              FI_GZ, FI_G1,                     // the ghost cell lists of the flags (gcsl 50) and of vb (gcsl 1)
               FI_N};
 
 class fnpf_device_backend
@@ -217,6 +222,13 @@ public:
     long zone_columns() const {return nze + nzf;}
     //  the wave theory of the generation zone: what was decided about it since the last call (to print), empty if nothing
     std::string wave_note() {std::string s; s.swap(wnote); return s;}
+    //  breaking: after a wait, the largest viscosity and the number of breaking cells of the last call
+    void break_info();
+    long breaking_cells() const {return nbrk;}
+    bool has_breaking() const {return brk;}
+    //  ... the sweeps of the damping per damped field, and the damped fields
+    double damp_sweeps() const {return ndamp>0 ? double(nsweep)/double(ndamp) : 0.0;}
+    long damp_fields() const {return ndamp;}
     //  ... back to the CPU (the device is given up)
     void waves_off();
     const std::string& failure() const {return fail;}
@@ -281,6 +293,15 @@ private:
     bool wtried=false;
     std::string wnote;
     void wave_try(lexer*,ghostcell*,ioflow*);
+
+    //  breaking (A 350 1, fnpf_breaking::breaking_baquet_wd) and the implicit damping (fnpf_fsfbc::damping) on the device.
+    //  vbmax, nbrk: the largest viscosity and the breaking cells of the last breaking call, read after a wait
+    bool brk=false;
+    long ngz=0, ng1=0;
+    double vbmax=0.0, cgeo=0.0, wdc=0.0;
+    long nbrk=0, nsweep=0, ndamp=0;
+    void breaking(lexer*,int s,int Eo);
+    void damping(lexer*,int f,double alpha,double alpha_eta);
     void wave_launch(lexer*,ioflow*);
     slice *z0=nullptr, *z1=nullptr;
 

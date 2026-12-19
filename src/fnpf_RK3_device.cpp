@@ -136,6 +136,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             slice &f = s==0 ? static_cast<slice&>(frk1) : (s==1 ? static_cast<slice&>(frk2) : static_cast<slice&>(c->Fifsf));
 
             pdev->sync();
+            pdev->break_info();
             pdev->pull_stage(p,c,s,e,f);
 
             // as stage_surface after fsfdisc
@@ -169,9 +170,13 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             exit(1);
             }
 
+            pdev->break_info();
             pdev->fz(s);
         }
     }
+
+    if(pdev->has_breaking() && p->mpirank==0 && (p->count%p->P12==0))
+    cout<<"breaking: "<<pdev->breaking_cells()<<endl;
 
     fnpf_laplace_cds2::stage_tol = false;
 
@@ -283,6 +288,9 @@ void fnpf_RK3::device_summary(lexer *p)
         <<pdev->busy_time()<<" s"<<endl;
 
     cout<<"FNPF device: "<<pdev->solve_info()<<endl;
+
+    if(pdev->has_breaking())
+    cout<<"FNPF device: breaking (A 350 1) on the device, "<<pdev->damp_fields()<<" damped fields, "<<setprecision(4)<<pdev->damp_sweeps()<<" sweeps per field"<<endl;
 
     for(const fnpf_device::diff &d : pdev->differences())
     cout<<"FNPF device check: "<<d.name<<": largest difference from the CPU "<<setprecision(3)<<d.d<<" (largest value "<<d.v<<")"<<endl;
