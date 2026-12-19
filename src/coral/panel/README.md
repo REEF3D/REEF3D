@@ -791,7 +791,7 @@ Measured (validation/26_two_ships; Wigley III, L 3 m, 48 x 10 panels a side, `fs
 Not verified: the added resistance of the close pair. Near and far field agree with the single ship when the ships
 are far apart, but for the gap of 0.3 m they differ by a factor of 3 to 10 (far field of the pair 928, 3536, 13800
 N/m2, near field per ship 47, 694, 637), on a grid on which the single ship's two values already differ by up to 2.5.
-The control surface (next section) puts the near field in the wrong for the close pair; why is not found.
+The control surface (next section) does not decide it; the far field is the one to use, the reason is open.
 
 Against an experiment (Siregar 1995, TU Delft report 1024: a Wigley model, L 2.5 m, beside the tank wall at Fn 0.3 in
 head waves, the wall being the mirror plane; validation/26_two_ships section 4): heave and pitch free, rms difference
@@ -833,7 +833,23 @@ Measured (Wigley III, 48 x 10, head waves, lambda/L 1.5; validation/26_two_ships
 - Fn 0.3, double-body flow, 0.1 L: 1296 against 1619 (far) and 1519 (near); 80 x 16 panels on dx 0.045 and 0.030 m:
   1165 and 1143 against 1603 and 1557 (far), 1465 and 1445 (near).
 
-So it is no judge within 20 - 40 %, and it is not the default. What it does show is the close pair (centre planes 1.2
+Why it is off, and what it can decide (momentum budget with the fields sampled 3 x 3 per panel; the same case):
+- Zero speed, held: the stress integral on the hull itself gives 212 (|grad phi|^2 -45, waterline 249, flow through the
+  panels between their centroids 8): the near field's 205. The free-surface condition holds at the centroids only,
+  and in the half panel next to the hull it does not (the hull's source sheet ends at the waterline): that strip
+  gives 28 - 36, the rows beyond under 1 each. 212 + 28 = 240 against the surface's 247 - 252. The 20 % are the
+  free-surface panels at the waterline, not the hull's pressure.
+- Fn 0.3, uniform stream: the surface gives the momentum through the mean hull, which is not the pressure force
+  there, the stream crossing the hull (W . n not zero): held, stress integral 455 (with the free surface's residual
+  448, surface 442) against the pressure's 256 and the far field's 133; free 780 (801; 734) against 1167 and 1175; the
+  pair free 1143 (970; 864) against 619 and 1826. Three different quantities; it decides nothing.
+- Double-body flow: near the hull the mean second-order potential's terms are missing, away from it the free surface's
+  residual grows (single ship 1363, 1303, 2187 at 0.1, 0.25, 0.45 L on a wider grid).
+So the control surface is no judge at speed, and it is not the default. One thing is left of it: the momentum through
+a surface about both ships and the water between them goes from the single ship to the pair as the far field does
+(0.90, 0.97, 0.94 of the single ship's at 0.1, 0.25, 0.45 L; far field 0.98, near field 0.18).
+
+The close pair (centre planes 1.2
 m apart, per ship, far / near / control, in brackets the box between the ships):
 
 | | single | pair | pair / single |
@@ -845,13 +861,16 @@ m apart, per ship, far / near / control, in brackets the box between the ships):
 | Fn 0.3, heave alone free | 1002 / 1023 / 750 | 2439 / 988 / 1997 (139) | 2.43 / 0.97 / 2.66 |
 | Fn 0.3, pitch alone free | 3133 / 3250 / 3348 | 4079 / 2599 / 3689 (433) | 1.30 / 0.80 / 1.10 |
 
-The control surface follows the far field from the single ship to the pair; the near field does not. Held fixed the
-three stay together (pair 150 / 140 / 223, single 144 / 301 / 412), and at zero speed near and far field agree for the
-pair: the near field loses about 1300 - 1450 N/m2 when the close pair moves at speed. Heave alone shows it, so it is
-not the rotation of the first-order force; it is in the waterline strip or in the motion through grad p1 (their sum
-935 for the pair against 1080 alone, for a heave of 1.33 against 1.09). Refining does not close it (80 x 16: near
-field 329 and 376 on dx 0.045 and 0.030 m, far field 1373 and 1414; uniform stream 581 and 584 against 1523 and 1481).
-The cause in the near field is not found. For the close pair use the far field (`raw`, the pair together).
+The near field of the close pair was looked at term by term (heave alone free): the elevation at the hull's waterline
+is that of the free surface beside it within 5 - 10 % on both sides, bow to stern; on the inner side it rises to 2.1
+at x = -0.8 m, where ship B's waves arrive (1.5 on the outer side, 1.3 alone). Its terms are what the linear solution
+gives; refining does not change them (80 x 16: near field 329 and 376 on dx 0.045 and 0.030 m, far field 1373 and
+1414). Held fixed near and far field agree (140 / 150), at zero speed too; the difference of about 1300 N/m2 needs
+speed and motion, and heave alone shows it (no rotation term).
+Not found. The candidate: the pressure -rho W . grad phi2 of the mean second-order potential, which the near field
+leaves out (coral_panel_rankine.h) and the momentum of the far field holds. It is zero without speed and driven by
+the first-order waves on the free surface, the largest between the ships. Not computed. For the close pair the far
+field (`raw`, the pair together) is the one to use.
 
 ## Accuracy and cost
 
