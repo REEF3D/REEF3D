@@ -36,6 +36,7 @@ Architect: Hans Bihs
 #include<cmath>
 #include<cstdlib>
 #include<cstring>
+#include<cstdio>
 #include<sstream>
 #include<chrono>
 #include<algorithm>
@@ -1005,6 +1006,76 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
     cmp((const float*)(B+rmgoff),(const float*)(shB.data()+rmgoff),size_t(rmgbytes)/4);
 
     note((std::string("kernel ")+names[kernel]+": the device against the same kernel on the CPU").c_str(),d,v);
+
+    // per array of numbers: the largest difference and the number of numbers that differ
+    static const char *const anames[FA_N] = {"E0","E1","E2","F0","F1","F2","KE","KF","FX","FY","EX","EY","EXX","EYY","FZ","WL","DEP",
+        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML"};
+    const float *fd = (const float*)F, *fc = (const float*)shF.data();
+
+    for(int a=0; a<FA_N; ++a)
+    {
+        double da=0.0, va=0.0;
+        long na=0, qw=-1;
+
+        for(long q=offF[a]; q<offF[a+1]; ++q)
+        if(std::memcmp(fd+q,fc+q,4)!=0)
+        {
+            ++na;
+            const double x = fabs(double(fd[q])-double(fc[q]));
+            if(x>da || !std::isfinite(x))
+            {
+            da = std::isfinite(x) ? x : 1.0e30;
+            qw = q;
+            }
+            va = MAX(va,fabs(double(fc[q])));
+        }
+
+        if(na==0)
+        continue;
+
+        const std::string nm = std::string("kernel ")+names[kernel]+", array "+anames[a];
+        note((nm+": the device against the CPU").c_str(),da,va);
+        note((nm+": numbers that differ (in all launches)").c_str(),0.0,0.0);
+        for(diff &x : dif)
+        if(x.name==nm+": numbers that differ (in all launches)")
+        x.v += double(na);
+
+        // fsfdisc: per array the cell of the largest difference of the run with what the kernel reads there
+        const bool gx = a==FA_FX || a==FA_EX || a==FA_EXX, gy = a==FA_FY || a==FA_EY || a==FA_EYY;
+
+        if(kernel==FNK_disc && (gx || gy) && da>detd[a] && da>1.0e-5*MAX(va,1.0e-20))
+        {
+            detd[a] = da;
+            const long qs = qw-offF[a];
+            const int i = int(qs/P.jmax) + P.imin, j = int(qs - (qs/P.jmax)*P.jmax) + P.jmin;
+            const int st = gx ? P.jmax : 1;
+            const float *T = fc + H.a[gx?10:11] + ((gx?i:j)+3)*FNK_TW;
+            const float *ee = fc + H.a[0], *ff = fc + H.a[1];
+            const bool pot = a==FA_FX || a==FA_FY;
+            const float *u = pot ? ff : ee;
+            const float vel = fnk32::fnk_dif(fnk32::fnk_ld(ff,int(qs+st)),fnk32::fnk_ld(ff,int(qs-st)));
+            float dq[6];
+            for(int m=0; m<6; ++m)
+            dq[m] = fnk32::fnk_dif(fnk32::fnk_ld(u,int(qs+(m-2)*st)),fnk32::fnk_ld(u,int(qs+(m-3)*st)))/T[36+(m-3)*FNK_TW];
+
+            char buf[1600];
+            int nb = snprintf(buf,sizeof(buf),"launch %ld, array %s, cell i %d j %d (of %d x %d): device %.9g, CPU %.9g; "
+                "vel %.9g; from the left %.9g, from the right %.9g, second derivative %.9g; psi %.9g eps %.9g wt %d; dq",
+                nlaunch,anames[a],i,j,P.ni,P.nj,double(fd[qw]),double(fc[qw]),double(vel),
+                double(fnk32::fnk_weno(T,0,dq[0],dq[1],dq[2],dq[3],dq[4],P.psi,P.eps,P.wt)),
+                double(fnk32::fnk_weno(T,3,dq[1],dq[2],dq[3],dq[4],dq[5],P.psi,P.eps,P.wt)),
+                double((dq[3]-dq[2])/T[37]),double(P.psi),double(P.eps),P.wt);
+            for(int m=0; m<6 && nb<1400; ++m)
+            nb += snprintf(buf+nb,sizeof(buf)-nb," %.9g",double(dq[m]));
+            nb += snprintf(buf+nb,sizeof(buf)-nb,"; values (h l)");
+            for(int m=-3; m<=3 && nb<1400; ++m)
+            nb += snprintf(buf+nb,sizeof(buf)-nb," %.9g %.9g",double(u[2*(qs+m*st)]),double(u[2*(qs+m*st)+1]));
+            nb += snprintf(buf+nb,sizeof(buf)-nb,"; T");
+            for(int m=0; m<38 && nb<1500; ++m)
+            nb += snprintf(buf+nb,sizeof(buf)-nb," %.9g",double(T[m]));
+            dets[a] = buf;
+        }
+    }
     note((std::string("kernel ")+names[kernel]+": numbers that differ (in all launches)").c_str(),0.0,0.0);
     for(diff &x : dif)
     if(x.name==std::string("kernel ")+names[kernel]+": numbers that differ (in all launches)")

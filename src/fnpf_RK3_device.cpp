@@ -279,6 +279,8 @@ void fnpf_RK3::device_summary(lexer *p)
     for(const fnpf_device::diff &d : pdev->differences())
     cout<<"FNPF device check: "<<d.name<<": largest difference from the CPU "<<setprecision(3)<<d.d<<" (largest value "<<d.v<<")"<<endl;
 
+    cout<<pdev->details();
+
     const std::string prof = pdev->profile_report(n);
     if(!prof.empty())
     cout<<"FNPF device: the GPU time per kernel (REEF3D_FNPF_DEVICE_PROFILE)"<<endl<<prof;
