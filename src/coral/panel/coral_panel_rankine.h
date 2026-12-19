@@ -172,6 +172,15 @@ namespace coral
         // the gradient of W . grad phi on the hull (near field) with the value on the panel itself, as until coral 191
         // (false: from the two values off the hull alone, which a thin stem or a sliver at the water line does not spoil)
         bool gp_on_panel = false;
+        // pair > 0: two identical ships abreast at the same speed, their centre planes at y = +pair and y = -pair. The
+        // mesh is ship A alone at y = +pair (both sides, all of it in y > 0, `ref` its reference point); ship B is its
+        // mirror image about y = 0, which the solver's images supply: the double-body flow, the free surface (with a
+        // strip of grid between the ships) and the unsteady potentials are those of the pair. Each rigid mode of A is
+        // solved with B moving as its mirror image and as minus it (the two parities); results in the modes of the two
+        // ships, 12: A's six about ref, then B's six about ref mirrored (global axes): A, B, X, xi, M, C of
+        // seakeeping_result 12 x 12, raw_near ship A's and raw_near_b ship B's added resistance; raw (far field) of the
+        // pair together. Dense solver; not with generalized modes, near_fade, steady_restoring or the database
+        double pair = 0.0;
         double gmres_tol = 1.0e-8;         // relative residual
         int gmres_restart = 100;
         int gmres_maxit = 3000;
@@ -260,7 +269,10 @@ namespace coral
         // generalised normals and the m-terms (double-body or uniform stream) at the half hull's centroids, speed U
         // (then the generalized modes')
         void hull_modes(double U, std::vector<VecX> &nj, std::vector<VecX> &mj) const;
-        int ND = 6;                        // 6 + the generalized modes
+        int ND = 6;                        // 6 + the generalized modes (pair: 12, the six rigid modes in both parities)
+        int nflex = 0;                     // the generalized modes
+        bool pair = false;
+        double yc = 0.0;                   // pair: the centre plane of ship A
         std::vector<int> par;              // the parity of each mode about y = 0
         // the hydrostatic restoring (6 + M square) about the reference point, without the weight
         MatX restoring() const;
