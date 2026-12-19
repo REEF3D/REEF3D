@@ -2750,6 +2750,43 @@ static void test_rankine_control()
     check(rx, "  refused: a control surface beyond the free-surface grid");
 }
 
+// the free-surface grid widened to the longest wave (rankine_options::fs_wave)
+static void test_rankine_fs_wave()
+{
+    const double L = 3.0, g = 9.81, rho = 1000.0;
+    const panel_mesh w = panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2);
+    seakeeping_options so;
+    so.U = 0.3*std::sqrt(g*L);
+    so.cog = Vec3(0.0, 0.0, -0.0175);
+    so.inertia = (rho*w.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+    so.free = {2, 4};
+    so.m_range = 5.0;
+    int nfs = 0;
+    auto run = [&](double lam, double fw, double width)
+    {
+        rankine_options ro;
+        ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false; ro.near_field = false;
+        ro.fs_wave = fw; ro.fs_width = width;
+        seakeeping_options sp = so;
+        sp.w0 = {std::sqrt(g*2.0*M_PI/(lam*L))};
+        rankine_seakeeping x(w, ro);
+        const seakeeping_result r = x.solve(sp)[0];
+        nfs = x.n_fs();
+        return r;
+    };
+    // lambda/L 2.5 (the longest wave 2.6 L): the default grid as one 3 L wide; without fs_wave it is off
+    const seakeeping_result a = run(2.5, 0.4, 0.6), b = run(2.5, 0.4, 3.0), c = run(2.5, 0.0, 0.6);
+    check(std::fabs(a.B(2,2) - b.B(2,2)) < 0.03*b.B(2,2) && std::fabs(a.A(2,2) - b.A(2,2)) < 0.03*b.A(2,2)
+          && std::fabs(c.B(2,2) - b.B(2,2)) > 0.05*b.B(2,2),
+          fmt("Rankine fs_wave, Fn 0.3, lambda/L 2.5: B33 %.1f (default), %.1f (3 L wide), %.1f (fs_wave 0); A33 %.1f", a.B(2,2), b.B(2,2), c.B(2,2),
+              a.A(2,2)));
+    // lambda/L 1.5: the longest wave is shorter than 1.5 L, the grid as before
+    run(1.5, 0.4, 0.6);
+    const int n1 = nfs;
+    run(1.5, 0.0, 0.6);
+    check(n1 == nfs, fmt("  lambda/L 1.5: the grid unchanged (%.0f free-surface panels)", (double)n1));
+}
+
 static void test_rankine_pair()
 {
     const double L = 3.0, g = 9.81, rho = 1000.0;
@@ -2917,6 +2954,7 @@ int main()
     test_fs_damping();
     test_rankine_pair();
     test_rankine_control();
+    test_rankine_fs_wave();
     test_qtf();
     test_symmetry_qtf2();
     test_sum_current();

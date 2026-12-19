@@ -252,7 +252,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]
   rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
            [pair <d>] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
-           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>]
+           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
 ```
@@ -801,6 +801,32 @@ with the wall (B33 + B39) within 17 %, the single hull's within 6 %; the added m
 single hull included. On a larger grid for omega < 6 (fs_up 1.0, fs_down 3.0, fs_width 2.5: the default one gives the
 single hull's B33 at omega 3 as 151 against 362 kg/s, test 385); omega 2 (tau 0.30) is useless for the single hull too.
 The output has A39 and B39 at the end of the pair's row. Oblique waves and sway, roll, yaw of two ships: no experiment.
+
+### The free-surface grid's width at low frequency (`fs_wave <f>`; coral 200)
+
+With the upwind scheme the grid is now at least `fs_wave` (default 0.4) lengths of the longest wave wide (the k2
+wave, 2 pi/k2 with k2 = g/(2 U^2) (1 + 2 tau - sqrt(1 + 4 tau))), where that is more than `fs_width` L; `fs_wave 0`:
+as before. Verbose says when it widens. Not with the damping zones (they add their own width).
+
+Why: on the default 0.6 L the radiation of low frequencies was wrong. Forced heave of Siregar's single hull (L 2.5 m,
+Fn 0.3, 60 x 12; validation/26_two_ships, `grid.sh`), A33 [kg] / B33 [kg/s]:
+
+| we [rad/s] | longest wave [L] | width 0.6 L | 1.0 L | 1.5 L | 2.0 L | 3.0 L | now (default) | test |
+|---|---|---|---|---|---|---|---|---|
+| 3 | 4.92 | 87 / 151 | 131 / 341 | 110 / 368 | 109 / 363 | 109 / 361 | 109 / 363 (1.97 L) | 95 / 385 |
+| 4 | 3.13 | 101 / 288 | 83 / 336 | 82 / 325 | 82 / 325 | 82 / 325 | 82 / 329 (1.25 L) | 64 / 341 |
+| 5 | 2.23 | 71 / 336 | 68 / 306 | 69 / 307 | 69 / 307 | 69 / 307 | 68 / 309 (0.89 L) | 56 / 317 |
+| 6 | 1.70 | 60 / 282 | 61 / 282 | 61 / 281 | 61 / 281 | 61 / 281 | 60 / 280 (0.68 L) | 51 / 285 |
+| 8 | 1.13 | 55 / 208 | 55 / 208 | 55 / 208 | 55 / 208 | 55 / 208 | 55 / 208 (0.6 L) | 48 / 215 |
+
+The width is converged from 0.3 - 0.45 of the longest wave on. The extents ahead and behind do not matter here
+(we 3: fs_up 0.3 - 2 L, fs_down 1 - 5 L at width 2.5 L: A33 108 - 113, B33 358 - 365). The lateral panels grow by 5 %
+a row, so the cost is small (we 3: 79 x 15 becomes 79 x 31). Beside the wall (`pair 0.3635`), we 3 and 4: B33 528 and
+393 now, 523 and 400 on the wide grid used before by hand, 340 and 383 on the old default. Wigley III (L 3 m, Fn 0.3,
+48 x 10), old / now / 3 L wide: lambda/L 2.5: B33 322 / 295 / 293, A33 61 / 54 / 55, far-field added resistance 201 /
+190 / 191; lambda/L 2: B33 300 / 287 / 287; lambda/L 1.5 (longest wave 1.48 L): unchanged. Results of long waves at
+speed computed before coral 200 on the default grid change accordingly (KCS, Fn 0.26, lambda/L 2: the longest wave
+2.0 L, so 0.8 L instead of 0.6 L; not rerun).
 
 ### The added resistance a third way: the control surface (`control <c>`; coral 197)
 

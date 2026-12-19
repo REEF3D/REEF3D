@@ -795,7 +795,13 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     const int ndn = std::max(1, (int)std::ceil((o.fs_down*L + bw)/dx - 1e-9));
     const double x0 = wl.xb + nup*dx, x1 = wl.xs - ndn*dx;
     const int nx = nup + nhl + ndn;
-    const double Wd = o.fs_width*L + bw, q = std::max(o.fs_growth, 1.0);
+    // upwind: the width at least fs_wave of the longest wave (the k2 wave): on a narrower grid the radiation of low
+    // frequencies is wrong (single hull, L 2.5 m, Fn 0.3, we 3 rad/s: B33 151 on 0.6 L against 361 from 1.5 L on)
+    const double Wwave = beach ? 0.0 : o.fs_wave*2.0*M_PI/kmin;
+    if(o.verbose && Wwave > o.fs_width*L)
+        std::printf("seakeeping (Rankine): free-surface grid widened from %.3g L to %.3g L (fs_wave %.3g of the longest wave, %.4g m)\n",
+                    o.fs_width, Wwave/L, o.fs_wave, 2.0*M_PI/kmin);
+    const double Wd = std::max(o.fs_width*L, Wwave) + bw, q = std::max(o.fs_growth, 1.0);
     const int ny = q > 1.0 + 1e-12 ? std::max(2, (int)std::ceil(std::log(1.0 + (q - 1.0)*Wd/dx)/std::log(q)))
                                    : std::max(2, (int)std::ceil(Wd/dx));
     std::vector<double> eta(ny + 1);

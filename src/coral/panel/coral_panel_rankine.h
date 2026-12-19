@@ -99,6 +99,7 @@ namespace coral
         double fs_up = 0.3;                // free-surface grid ahead of the bow [L]
         double fs_down = 1.0;              // behind the stern [L]
         double fs_width = 0.6;             // from the centre plane [L]
+        double fs_wave = 0.4;              // and at least this many lengths of the longest wave (the k2 wave; upwind only; 0: off)
         double fs_per_wave = 10.0;         // panels per the shortest wave (the k1-wave of Kashiwagi, behind the ship)
         double fs_dx_max = 0.03;           // [L]
         double fs_growth = 1.05;           // lateral growth of the panels
