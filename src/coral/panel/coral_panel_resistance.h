@@ -174,6 +174,19 @@ namespace coral
         void write_hull(const std::string &file, double U) const;
         // the double-body flow at the hull centroids (per U = 1): the velocity, the source strengths
         std::vector<Vec3> db_v;
+        // the steady wave of the last solve (the perturbation phi alone, without the double-body flow and the stream) as a
+        // base flow for the Rankine seakeeping (rankine_options::steady_wave) [m/s]:
+        //   wave_velocity   grad phi at a point off the sources (the sum over the hull's and the free surface's sources)
+        //   wave_field      grad phi at the free-surface centroids (the panel's own source as on the surface: its
+        //                   horizontal part), once after solve
+        //   fs_wave_velocity  its horizontal part at (x, y) on z = 0, bilinear between the centroids in the grid's
+        //                   coordinates (column, row); zero upstream of the grid, faded to zero over the last tenth of
+        //                   the grid's length and width (no jump where the grid ends); |y| by symmetry
+        Vec3 wave_velocity(const Vec3 &x) const;
+        void wave_field();
+        Vec3 fs_wave_velocity(double x, double y) const;
+        std::vector<Vec3> hull_wave;       // grad phi at the hull centroids (half y > 0) of the last solve
+        int n_hull() const {return nH;}
     private:
         const resistance_options &o;
         hull_waterline wl;
@@ -185,6 +198,13 @@ namespace coral
         std::vector<int> wl_p;             // hull panels with a waterline edge, its midpoint and length
         std::vector<Vec3> wl_mid;
         std::vector<double> wl_len;
+        // the last solve's free surface and sources (hull, then free surface), its grid
+        std::vector<panel> fsp;
+        Eigen::VectorXd sol_w;
+        int gx = 0, gy = 0;
+        double gx0 = 0.0, gdx = 0.0, gW = 0.0;
+        std::vector<double> geta;
+        std::vector<Vec3> fs_wv;
     };
 
     // Michell and / or Dawson at the speeds of o

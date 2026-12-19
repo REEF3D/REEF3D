@@ -384,6 +384,62 @@ dawson_solver::dawson_solver(const panel_mesh &m, const resistance_options &opt)
     }
 }
 
+Vec3 dawson_solver::wave_velocity(const Vec3 &x) const
+{
+    if(sol_w.size() != nH + (int)fsp.size()) throw std::runtime_error("resistance (Dawson): the steady wave before a solution");
+    const double f = -1.0/(4.0*M_PI);
+    Vec3 v = Vec3::Zero();
+    for(int j=0; j<nH; ++j) v += f*sol_w(j)*grad_images(hull[j], x, false, true);
+    for(size_t j=0; j<fsp.size(); ++j) v += f*sol_w(nH + j)*grad_images(fsp[j], x, false, false);
+    return v;
+}
+
+void dawson_solver::wave_field()
+{
+    const int nF = (int)fsp.size();
+    if(sol_w.size() != nH + nF) throw std::runtime_error("resistance (Dawson): the steady wave before a solution");
+    const double f = -1.0/(4.0*M_PI);
+    fs_wv.assign(nF, Vec3::Zero());
+#pragma omp parallel for schedule(dynamic, 16)
+    for(int k=0; k<nF; ++k)
+    {
+        const Vec3 &c = fsp[k].c;
+        Vec3 v = Vec3::Zero();
+        for(int j=0; j<nH; ++j) v += f*sol_w(j)*grad_images(hull[j], c, false, true);
+        for(int j=0; j<nF; ++j) v += f*sol_w(nH + j)*grad_images(fsp[j], c, j == k, false);
+        v(2) = 0.0;
+        fs_wv[k] = v;
+    }
+}
+
+Vec3 dawson_solver::fs_wave_velocity(double x, double y) const
+{
+    if((int)fs_wv.size() != gx*gy || gx < 2 || gy < 2) throw std::runtime_error("resistance (Dawson): wave_field before fs_wave_velocity");
+    const double ya = std::fabs(y), sg = y < 0.0 ? -1.0 : 1.0;
+    // the column: centroid i at x0 - (i + 1/2) dx
+    const double fi = (gx0 - x)/gdx - 0.5;
+    if(fi < -0.5) return Vec3::Zero();                    // upstream of the grid
+    const double yw = wl.half_breadth(x), et = (ya - yw)/std::max(gW - yw, 1e-12);
+    // the row: centroid j at the mean of eta[j], eta[j+1]
+    double fj = gy - 1.0;
+    for(int j=0; j+1<gy; ++j)
+    {
+        const double ea = 0.5*(geta[j] + geta[j+1]), eb = 0.5*(geta[j+1] + geta[j+2]);
+        if(et < eb) {fj = j + (et - ea)/(eb - ea); break;}
+    }
+    const double ci = std::min(std::max(fi, 0.0), gx - 1.0), cj = std::min(std::max(fj, 0.0), gy - 1.0);
+    const int i0 = std::min((int)ci, gx - 2), j0 = std::min((int)cj, gy - 2);
+    const double a = ci - i0, b = cj - j0;
+    auto at = [&](int i, int j) {return fs_wv[j*gx + i];};
+    Vec3 v = (1.0 - a)*(1.0 - b)*at(i0, j0) + a*(1.0 - b)*at(i0 + 1, j0) + (1.0 - a)*b*at(i0, j0 + 1) + a*b*at(i0 + 1, j0 + 1);
+    // faded over the last tenth of the length (downstream) and of the width, zero beyond
+    auto ramp = [](double t) {t = std::min(1.0, std::max(0.0, t)); return t*t*(3.0 - 2.0*t);};
+    const double s = ramp((gx - 0.5 - fi)/(0.1*gx))*ramp((1.0 - et)/0.1);
+    v *= s;
+    v(1) *= sg;
+    return v;
+}
+
 void dawson_solver::solve(double U, resistance_result &r)
 {
     const auto t0 = std::chrono::steady_clock::now();
@@ -611,6 +667,13 @@ void dawson_solver::solve(double U, resistance_result &r)
     vh.col(1) = Hy*sol.head(nH) + HFy*sol.tail(nF);
     vh.col(2) = Hz*sol.head(nH) + HFz*sol.tail(nF);
     }
+    // kept for the steady wave as a base flow (wave_velocity, wave_field)
+    fsp = fs;
+    sol_w = sol;
+    gx = nx; gy = ny; gx0 = x0; gdx = dx; gW = W; geta = eta;
+    fs_wv.clear();
+    hull_wave.resize(nH);
+    for(int i=0; i<nH; ++i) hull_wave[i] = Vec3(vh(i, 0), vh(i, 1), vh(i, 2));
     // the elevation on the free-surface grid
     fs_c.resize(nF);
     fs_zeta.resize(nF);

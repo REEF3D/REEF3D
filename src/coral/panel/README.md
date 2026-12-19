@@ -1025,6 +1025,36 @@ field lacks, of 70 - 100 N/m2 for the held ship, and not what separates near and
 phi2's hull condition as well; not done, the trial code is not kept. For the close pair the far field (`raw`, the
 pair together) is the one to use; the reason for the near field's difference stays open.
 
+### The steady wave in the base flow (`steady_wave`; coral 207)
+
+`seakeeping ... method rankine steady_wave [sw_fs_per_wave <n>] [sw_points <n>] [sw_fade]` (one speed): the Rankine
+solver runs Dawson's method (coral_panel_resistance) on the same hull at that speed and adds the wave perturbation's
+velocity to the double-body flow, W = W_db + grad phi_w, on the hull (centroids and the two points off it: m-terms,
+pressure, near field; grad phi_w . n = 0 there) and on the free surface (its horizontal part, bilinear from Dawson's
+centroids, zero upstream, faded over the last tenth of Dawson's grid): free-surface condition and incident-wave forcing.
+Still on z = 0 and the mean hull; the steady elevation, the running position and the steady wave's own second-order
+terms are left out (FATIMA, Sadat-Hosseini et al. 2015, has them). Dawson's grid at least as large as the Rankine grid
+(and 0.75 / 1.5 / 0.6 L), 24 per transverse wave, `sw_points` 3 by default (with 4 points, short waves grow far behind
+the stern on fine grids: Wigley Fn 0.15, 36 U at 1.8 L behind the stern against 0.14 U at the hull). With
+`fade_potential` the wave part is unfaded unless `sw_fade`.
+
+Unit test (Wigley III 30 x 6, Fn 0.3): |grad phi_w| up to 0.146 U on the hull, its normal part 0.000 of that; off the
+hull within 0.016 of the centroid value; on z = 0 the interpolation within 0.014 of the sources' value, continuous
+(5.9e-6), zero upstream, symmetric; head waves λ/L 1.5: heave and pitch change by 0.7 % at Fn 0.3 (heave 1.008 ->
+1.015, experiment 1.01 - 1.05), 0.3 % at Fn 0.15; another speed refused.
+
+KCS (IIHR model, Fn 0.26, 220 stations, faded flow; validation/25_steady_wave): Dawson 6200 + 7332 panels in 3.4 s,
+sinkage 13.6 mm and trim 0.149 deg bow down (measured 13.9 mm, 0.169 deg). It does not explain what it was built for:
+
+| | measured | without | steady_wave |
+|---|---|---|---|
+| following waves, pitch λ/L 1.25 / 1.5 / 2.0 | 0.23 / 0.33 / 0.54 | 0.352 / 0.493 / 0.757 | 0.341 / 0.467 / 0.717 |
+| head waves, σ λ/L 0.5 | 4.5 | 1.84 | 1.83 |
+| head waves, σ λ/L 1.25 on 160 / 220 / 320 stations | 9.4 | 12.2 / 13.0 / 13.5 | 11.5 / 10.0 / 7.2 |
+
+The unfaded wave part makes the near field mesh-dependent (the bulb and the stern end, as the unfaded double body);
+with `sw_fade` everything stays within 1 - 3 % of the run without it. An option for studies, not the default.
+
 ## Accuracy and cost
 
 - Against Capytaine 3.0 on the same meshes: 1e-4 – 5e-4 (hemisphere, truncated cylinder, OC3 spar), with and without lid.

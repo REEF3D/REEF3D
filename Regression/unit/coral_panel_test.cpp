@@ -3175,6 +3175,98 @@ static void test_fs_damping()
     check(std::abs(ss.probe_eta[0](0, 6) - ei) < 5e-4, fmt("elevation far from a small sphere against the incident wave %.1e", std::abs(ss.probe_eta[0](0, 6) - ei)));
 }
 
+// The steady wave of Dawson's method in the Rankine base flow (rankine_options::steady_wave), Wigley III: Dawson's wave
+// velocity is tangent to the hull and the same from the sources and at the centroids; on the free surface the
+// interpolation returns the centroid values, nothing upstream and a continuous field; in the seakeeping it changes the
+// motions little at Fn 0.1 (the steady wave ~ Fn^2 smaller) and more at Fn 0.3; another speed refused
+static void test_rankine_steady_wave()
+{
+    const double L = 3.0, g = 9.81, rho = 999.1;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    // Dawson's field
+    {
+        resistance_options od;
+        od.rho = rho; od.g = g; od.michell = false; od.verbose = false; od.fs_per_wave = 12; od.fs_points = 3;
+        dawson_solver d(pm, od);
+        resistance_result r;
+        r.L = L; r.S = waterline(pm).S; r.U = 0.3*std::sqrt(g*L);
+        d.solve(r.U, r);
+        d.wave_field();
+        std::vector<panel> half;
+        for(const panel &q : pm.p) if(q.c(1) > 0.0) half.push_back(q);
+        double vn = 0.0, vm = 0.0, de = 0.0;
+        for(size_t i = 0; i < half.size(); ++i)
+        {
+            vn = std::max(vn, std::fabs(d.hull_wave[i].dot(half[i].n)));
+            vm = std::max(vm, d.hull_wave[i].norm());
+        }
+        // off the hull at a hundredth of the panel size against the centroid value (panels away from the ends)
+        double dm = 0.0;
+        for(size_t i = 0; i < half.size(); ++i)
+        {
+            if(std::fabs(half[i].c(0)) > 0.35*L) continue;
+            const Vec3 v = d.wave_velocity(half[i].c + 0.01*half[i].size*half[i].n);
+            de = std::max(de, (v - d.hull_wave[i]).norm());
+            dm = std::max(dm, d.hull_wave[i].norm());
+        }
+        check(vm > 0.02*r.U && vn < 0.05*vm, fmt("steady wave, Wigley Fn 0.3: |grad phi_w| up to %.3f U on the hull, its normal part %.3f of that",
+                                                    vm/r.U, vn/vm));
+        check(de < 0.1*dm, fmt("steady wave: grad phi_w just off the hull against the centroid value, %.3f of the largest", de/dm));
+        // the free surface: at the centroids the field itself, zero upstream, continuous between
+        double ec = 0.0, ev = 0.0, jump = 0.0;
+        for(size_t k = 0; k < d.fs_c.size(); ++k)
+        {
+            const Vec3 &c = d.fs_c[k];
+            if(c(0) < -1.2*L || c(1) > 0.4*L) continue;               // inside the faded margins
+            const Vec3 a = d.fs_wave_velocity(c(0), c(1)), b = d.wave_velocity(Vec3(c(0), c(1), -1e-4*L));
+            ec = std::max(ec, (Vec3(b(0), b(1), 0.0) - a).norm());
+            ev = std::max(ev, a.norm());
+            // across the cell boundaries next to the centroid (half a column ahead): from both sides
+            const double xb = c(0) + 0.5*(d.fs_c[1](0) - d.fs_c[0](0));
+            jump = std::max(jump, (d.fs_wave_velocity(xb + 1e-7*L, c(1)) - d.fs_wave_velocity(xb - 1e-7*L, c(1))).norm());
+        }
+        const Vec3 up = d.fs_wave_velocity(0.5*L + 0.8*L, 0.1*L), ym = d.fs_wave_velocity(0.0, -0.2*L), yp = d.fs_wave_velocity(0.0, 0.2*L);
+        check(ec < 0.1*ev && jump < 1e-4*ev, fmt("steady wave on z = 0: interpolated against the sources just below, %.3f; across a cell boundary it changes by %.1e "
+                                                 "(of the largest, %.3f U)", ec/ev, jump/ev, ev/r.U));
+        check(up.norm() == 0.0 && std::fabs(ym(0) - yp(0)) < 1e-12 && std::fabs(ym(1) + yp(1)) < 1e-12,
+              "steady wave on z = 0: zero upstream of the grid, symmetric about y = 0");
+    }
+    // the seakeeping: Wigley III head waves lambda/L 1.5, heave and pitch free
+    auto motions = [&](double Fn, bool sw, double &za, double &th)
+    {
+        rankine_options ro;
+        ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false;
+        seakeeping_options so;
+        so.U = Fn*std::sqrt(g*L);
+        if(sw) {ro.steady_wave = so.U; ro.sw_fs_per_wave = 12;}
+        so.cog = Vec3(0.0, 0.0, -0.0175);
+        so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+        so.free = {2, 4};
+        so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+        const seakeeping_result r = rankine_seakeeping(pm, ro).solve(so)[0];
+        za = std::abs(r.xi(2)); th = std::abs(r.xi(4))*L/(2.0*M_PI);
+    };
+    double z0, t0, z1, t1, z2, t2, z3, t3;
+    motions(0.3, false, z0, t0);
+    motions(0.3, true, z1, t1);
+    motions(0.15, false, z2, t2);
+    motions(0.15, true, z3, t3);
+    const double d3 = std::max(std::fabs(z1/z0 - 1.0), std::fabs(t1/t0 - 1.0)), d15 = std::max(std::fabs(z3/z2 - 1.0), std::fabs(t3/t2 - 1.0));
+    check(d15 < 0.5*d3 && d3 > 1e-3, fmt("steady wave in the seakeeping, Wigley III lambda/L 1.5: heave/pitch change by %.4f at Fn 0.3, %.4f at Fn 0.15 "
+                                         "(heave %.3f -> %.3f at Fn 0.3)", d3, d15, z0, z1));
+    {
+        rankine_options ro;
+        ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false; ro.steady_wave = 0.3*std::sqrt(g*L);
+        seakeeping_options so;
+        so.U = 0.25*std::sqrt(g*L); so.free = {2, 4}; so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+        so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+        bool thrown = false;
+        try {rankine_seakeeping(pm, ro).solve(so);} catch(const std::exception &) {thrown = true;}
+        check(thrown, "steady wave: a solve at another speed refused");
+    }
+}
+
 int main()
 {
     test_special();
@@ -3223,6 +3315,7 @@ int main()
     test_flex_modes();
     test_flex_geometric();
     test_rankine_flex();
+    test_rankine_steady_wave();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

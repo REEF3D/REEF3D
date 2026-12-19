@@ -3226,6 +3226,18 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.fs_wave = it.get("fs_wave", rk.fs_wave);
                 rk.control = it.get("control", rk.control);
                 rk.control_depth = it.get("control_depth", rk.control_depth);
+                // steady_wave: Dawson's steady wave in the base flow (one speed)
+                if(it.has("steady_wave"))
+                {
+                    if(!rankine) it.fail("steady_wave: method rankine");
+                    if(ro.U.size() != 1 || !(ro.U[0] > 0.0)) it.fail("steady_wave: one speed, positive");
+                    if(it.has("neumann_kelvin")) it.fail("steady_wave: not with neumann_kelvin");
+                    rk.steady_wave = ro.U[0];
+                }
+                rk.sw_fs_per_wave = it.get("sw_fs_per_wave", rk.sw_fs_per_wave);
+                rk.sw_points = (int)it.get("sw_points", (double)rk.sw_points);
+                if(rk.sw_points < 2 || rk.sw_points > 8) it.fail("sw_points <n>: 2 to 8");
+                rk.sw_fade = it.has("sw_fade");
                 // generalized modes (coral_panel_modes.h): 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or
                 // 'mode bending <n> <x0> <x1> [axis <z>]'; their structure (modal mass, stiffness, damping) from
                 // 'modal <name>', a modal structure defined before, else the mass and frequency of the shapes' file

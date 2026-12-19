@@ -87,6 +87,7 @@ Architect: Hans Bihs
 
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_resistance.h"
+#include<memory>
 #include<vector>
 
 namespace coral
@@ -115,6 +116,19 @@ namespace coral
         // the free surface), tangent to the hull where s = 1 and with W . n = -(1 - s) U n_x elsewhere (the uniform
         // stream's condition at s = 0); the m-terms' dW/dn with the tangential gradient of W . n
         bool fade_potential = false;
+        // steady_wave > 0: the steady wave of Dawson's method (coral_panel_resistance.h) at this speed [m/s] in the base
+        // flow, W = W_db + grad phi_w (phi_w Dawson's wave perturbation, dphi_w/dn = 0 on the hull): in the m-terms, the
+        // hull pressure, the free-surface condition (its horizontal part, interpolated from Dawson's grid; zero upstream
+        // and beyond it) and the incident wave's forcing, all still on z = 0 and the mean hull (the steady elevation, the
+        // running position and the steady wave's own second-order terms left out). Dawson's grid at least as long and
+        // wide as fs_up, fs_down, fs_width (and 0.75, 1.5, 0.6 L), sw_fs_per_wave panels per transverse wave 2 pi U^2/g,
+        // sw_points in the upwind difference (3: the four-point difference lets short waves grow far behind the stern on
+        // fine grids, Wigley Fn 0.15: 36 U at 1.8 L behind it against 0.14 U at the hull). With the fades of uniform_fade the wave part is faded as the double-body
+        // flow (base_flow); with fade_potential only if sw_fade. One ship; the speed of the solve must be this one
+        double steady_wave = 0.0;
+        double sw_fs_per_wave = 24.0;
+        int sw_points = 3;
+        bool sw_fade = false;
         // near_fade: two flows in one call. The motions, A, B and the wave forces from this flow as it is (near field
         // off); the added resistance (near and far field) and the waterline's relative motion from a second solve with
         // these fades and fade_potential, which is given the motions of the first. For hulls whose motions want the
@@ -279,6 +293,10 @@ namespace coral
         Eigen::VectorXd sdb;               // double-body sources per U = 1 (with images about y = 0 and z = 0)
         std::vector<Vec3> db_v;            // the double-body velocity at the hull centroids per U = 1
         std::vector<Vec3> db_v1, db_v2;    // and at c + h n, c + 2 h n (h = size/4)
+        // steady_wave: Dawson's solution (its options must outlive it); the wave part is in db_v, db_v1, db_v2 (per U = 1)
+        resistance_options sw_ro;
+        std::shared_ptr<dawson_solver> sw;
+        Vec3 fs_steady(const Vec3 &x) const;   // the base flow's velocity at a free-surface point per U = 1 (before base_flow)
         // the tangential gradient on the hull by least squares: per panel the neighbours (index, mirrored about y = 0)
         // and the weights of f_j - f_i for the components along t1, t2
         // (nbs: only those whose normal is within 45 degrees, not across a sharp edge such as the stem or the keel)

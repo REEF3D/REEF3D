@@ -225,6 +225,37 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
         db_v1[i] = db_velocity(hull[i].c + hh*hull[i].n, -1);
         db_v2[i] = db_velocity(hull[i].c + 2.0*hh*hull[i].n, -1);
     }
+    // the steady wave in the base flow (rankine_options::steady_wave): Dawson's solution on the same mesh at that speed
+    if(o.steady_wave > 0.0)
+    {
+        if(whole || pair || nflex > 0) throw std::runtime_error("seakeeping (Rankine): steady_wave: one ship, rigid modes");
+        if(!o.double_body) throw std::runtime_error("seakeeping (Rankine): steady_wave: not with the uniform stream (neumann_kelvin)");
+        const double Us = o.steady_wave;
+        sw_ro.rho = o.rho; sw_ro.g = o.g; sw_ro.L = L; sw_ro.U = {Us};
+        sw_ro.michell = false; sw_ro.dawson = true;
+        sw_ro.fs_up = std::max(0.75, o.fs_up); sw_ro.fs_down = std::max(1.5, o.fs_down); sw_ro.fs_width = std::max(0.6, o.fs_width);
+        sw_ro.fs_per_wave = o.sw_fs_per_wave; sw_ro.fs_points = o.sw_points;
+        sw_ro.solver = o.solver; sw_ro.verbose = o.verbose;
+        sw = std::make_shared<dawson_solver>(m, sw_ro);
+        if(sw->n_hull() != nH) throw std::runtime_error("seakeeping (Rankine): steady_wave: Dawson's hull differs from this one");
+        resistance_result rr;
+        rr.U = Us; rr.L = L; rr.S = wl.S; rr.Fr = Us/std::sqrt(o.g*L);
+        sw->solve(Us, rr);
+        sw->wave_field();
+        double vmax = 0.0;
+#pragma omp parallel for schedule(dynamic, 8) reduction(max:vmax)
+        for(int i = 0; i < nH; ++i)
+        {
+            const double hh = 0.25*hull[i].size, f = (o.fade_potential && o.sw_fade ? db_share(hull[i].c(0)) : 1.0)/Us;
+            db_v[i] += f*sw->hull_wave[i];
+            db_v1[i] += f*sw->wave_velocity(hull[i].c + hh*hull[i].n);
+            db_v2[i] += f*sw->wave_velocity(hull[i].c + 2.0*hh*hull[i].n);
+            vmax = std::max(vmax, sw->hull_wave[i].norm()/Us);
+        }
+        if(o.verbose)
+            std::printf("seakeeping (Rankine): steady_wave: Dawson at %.4g m/s (Fn %.3f), wave resistance %.4g N, the wave's velocity "
+                        "on the hull up to %.3g U\n", Us, rr.Fr, rr.dawson_p + rr.dawson_wl, vmax);
+    }
     // neighbours: panels sharing a vertex; across y = 0 the mirrored panels sharing a vertex on the centre plane. The
     // vertices are matched within a fraction of the panel size: setup moves the vertices of a warped quadrilateral onto
     // its mean plane, so neighbours do not share them exactly
@@ -325,6 +356,13 @@ Vec3 rankine_seakeeping::db_velocity(const Vec3 &x, int self) const
     Vec3 v(-1.0, 0.0, 0.0);
     double s;
     for(int j = 0; j < nH; ++j) v += f4*sdb(j)*images(hull[j], x, j == self, whole ? 0 : 1, 1, s);
+    return v;
+}
+
+Vec3 rankine_seakeeping::fs_steady(const Vec3 &x) const
+{
+    Vec3 v = db_velocity(x, -1);
+    if(sw) v += (o.fade_potential && o.sw_fade ? db_share(x(0)) : 1.0)/o.steady_wave*sw->fs_wave_velocity(x(0), x(1));
     return v;
 }
 
@@ -805,6 +843,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     double cb = cbv[0], sb = sbv[0];
     const cplx I(0.0, 1.0);
     if(!(U >= 0.0)) throw std::runtime_error("seakeeping (Rankine): the speed must not be negative");
+    if(sw && std::fabs(U - o.steady_wave) > 1e-9*o.steady_wave)
+        throw std::runtime_error("seakeeping (Rankine): steady_wave was solved at " + std::to_string(o.steady_wave) + " m/s, not at the speed " + std::to_string(U));
     // the radiation condition: the upwind difference (no waves ahead, tau > 1/4) or damping zones about the grid
     const double we1 = so.w0[0] - so.w0[0]*so.w0[0]/g*U*cb, tau1 = U*we1/g;
     for(size_t j = 1; j < beta.size(); ++j)
@@ -962,7 +1002,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     std::vector<double> Pl(nF);
     for(int k = 0; k < nF; ++k)
     {
-        Vec3 v = o.double_body ? Vec3(U*base_flow(db_velocity(fs[k].c, -1), fs[k].c(0))) : Vec3(-U, 0.0, 0.0);
+        Vec3 v = o.double_body ? Vec3(U*base_flow(fs_steady(fs[k].c), fs[k].c(0))) : Vec3(-U, 0.0, 0.0);
         v(2) = 0.0;
         Wf[k] = v;
         Pl[k] = v.norm();
