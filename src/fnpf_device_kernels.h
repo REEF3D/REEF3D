@@ -358,6 +358,101 @@ FNK_INL fnk_grad fnk_dweno(const fnk_par P, const device sfr *f, const device sf
     return G;
 }
 
+//  REEF3D_FNPF_DEVICE_CHECK: the numbers inside fnk_weno (the Jiang-Shu weights) and fnk_dweno, one of them per launch:
+//  k 1 .. 3 the smoothness indicators, 4 .. 6 the weights, 7 .. 11 the face differences, 12 .. 14 the three stencils,
+//  15 the gradient
+FNK_INL sfr fnk_weno_dbg(const device sfr *T, int r, sfr q1, sfr q2, sfr q3, sfr q4, sfr q5, sfr psi, sfr eps, int k)
+{
+    const sfr dq12 = q1 - q2;
+    const sfr dq23 = q2 - q3;
+    const sfr dq32 = q3 - q2;
+    const sfr dq34 = q3 - q4;
+    const sfr dq43 = q4 - q3;
+    const sfr dq54 = q5 - q4;
+
+    const int s = 18 + 3*r;
+    const sfr is1 = T[s]  *dq54*dq54 + T[s+1]*(dq54)*(dq34) + T[s+2]*dq34*dq34;
+    const sfr is2 = T[s+3]*dq23*dq23 + T[s+4]*(dq43)*(dq23) + T[s+5]*dq43*dq43;
+    const sfr is3 = T[s+6]*dq12*dq12 + T[s+7]*(dq32)*(dq12) + T[s+8]*dq32*dq32;
+
+    const sfr c1 = T[12+r];
+    const sfr c2 = T[13+r];
+    const sfr c3 = T[14+r];
+
+    const sfr i1 = is1 + psi;
+    const sfr i2 = is2 + psi;
+    const sfr i3 = is3 + psi;
+    const sfr a1 = i1*i1;
+    const sfr a2 = i2*i2;
+    const sfr a3 = i3*i3;
+    const sfr sum = c1/a1 + c2/a2 + c3/a3;
+
+    const sfr w1 = c1/(eps + a1*sum);
+    const sfr w2 = c2/(eps + a2*sum);
+    const sfr w3 = c3/(eps + a3*sum);
+
+    const int m = 2*r;
+    sfr s1, s2, s3;
+
+    if(r==0)
+    {
+    s1 = q4 + T[m]  *(q3-q4) - T[m+1]*(q5-q4);
+    s2 = q3 + T[m+2]*(q4-q3) - T[m+3]*(q2-q3);
+    s3 = q2 + T[m+4]*(q1-q2) + T[m+5]*(q3-q2);
+    }
+    else
+    {
+    s1 = q4 + T[m]  *(q3-q4) + T[m+1]*(q5-q4);
+    s2 = q3 + T[m+2]*(q2-q3) - T[m+3]*(q4-q3);
+    s3 = q2 + T[m+4]*(q3-q2) - T[m+5]*(q1-q2);
+    }
+
+    if(k==1) return is1;
+    if(k==2) return is2;
+    if(k==3) return is3;
+    if(k==4) return w1;
+    if(k==5) return w2;
+    if(k==6) return w3;
+    if(k==7) return q1;
+    if(k==8) return q2;
+    if(k==9) return q3;
+    if(k==10) return q4;
+    if(k==11) return q5;
+    if(k==12) return s1;
+    if(k==13) return s2;
+    if(k==14) return s3;
+
+    return w1*s1 + w2*s2 + w3*s3;
+}
+
+FNK_INL sfr fnk_dweno_dbg(const fnk_par P, const device sfr *f, const device sfr *T, int q, int st, sfr vel, int k)
+{
+    const fnk_df v0 = fnk_ld(f,q-3*st);
+    const fnk_df v1 = fnk_ld(f,q-2*st);
+    const fnk_df v2 = fnk_ld(f,q-st);
+    const fnk_df v3 = fnk_ld(f,q);
+    const fnk_df v4 = fnk_ld(f,q+st);
+    const fnk_df v5 = fnk_ld(f,q+2*st);
+    const fnk_df v6 = fnk_ld(f,q+3*st);
+
+    const sfr d0 = fnk_dif(v1,v0)/T[36-3*FNK_TW];
+    const sfr d1 = fnk_dif(v2,v1)/T[36-2*FNK_TW];
+    const sfr d2 = fnk_dif(v3,v2)/T[36-FNK_TW];
+    const sfr d3 = fnk_dif(v4,v3)/T[36];
+    const sfr d4 = fnk_dif(v5,v4)/T[36+FNK_TW];
+    const sfr d5 = fnk_dif(v6,v5)/T[36+2*FNK_TW];
+
+    sfr g = 0.0f;
+
+    if(vel>0.0f)
+    g = fnk_weno_dbg(T,0,d0,d1,d2,d3,d4,P.psi,P.eps,k);
+
+    if(vel<0.0f)
+    g = fnk_weno_dbg(T,3,d1,d2,d3,d4,d5,P.psi,P.eps,k);
+
+    return g;
+}
+
 //  ----------------------------------------------------------------- kernels
 //  the column of work item g
 FNK_INL int fnk_ci(const fnk_par P, int g){return P.i0 + g/P.nj;}
@@ -444,7 +539,9 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     F[P.a[6]+q] = (ge.dp - ge.dm)/T[37];
     }
 
-    if(P.jdir!=0)
+    //  a[31]: 0, or for REEF3D_FNPF_DEVICE_CHECK 1: the stride of y from a[30] (1), 10 + k: number k of fnk_weno_dbg
+    //  as Fy and Ey
+    if(P.jdir!=0 && P.a[31]==0)
     {
     const device sfr *T = F + P.a[11] + (j+3)*FNK_TW;
     const sfr vel = fnk_dif(fnk_ld(f,q+1),fnk_ld(f,q-1));
@@ -454,6 +551,28 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     F[P.a[7]+q] = gf.g;
     F[P.a[8]+q] = ge.g;
     F[P.a[9]+q] = (ge.dp - ge.dm)/T[37];
+    }
+
+    if(P.jdir!=0 && P.a[31]==1)
+    {
+    const int sy = P.a[30];
+    const device sfr *T = F + P.a[11] + (j+3)*FNK_TW;
+    const sfr vel = fnk_dif(fnk_ld(f,q+sy),fnk_ld(f,q-sy));
+    const fnk_grad gf = fnk_dweno(P,f,T,q,sy,vel);
+    const fnk_grad ge = fnk_dweno(P,e,T,q,sy,vel);
+
+    F[P.a[7]+q] = gf.g;
+    F[P.a[8]+q] = ge.g;
+    F[P.a[9]+q] = (ge.dp - ge.dm)/T[37];
+    }
+
+    if(P.jdir!=0 && P.a[31]>=10)
+    {
+    const device sfr *T = F + P.a[11] + (j+3)*FNK_TW;
+    const sfr vel = fnk_dif(fnk_ld(f,q+1),fnk_ld(f,q-1));
+
+    F[P.a[7]+q] = fnk_dweno_dbg(P,f,T,q,1,vel,P.a[31]-10);
+    F[P.a[8]+q] = fnk_dweno_dbg(P,e,T,q,1,vel,P.a[31]-10);
     }
 }
 

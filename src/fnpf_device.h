@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #define FNPF_DEVICE_H_
 
 #include <string>
+#include <map>
 #include <vector>
 #include <utility>
 
@@ -197,7 +198,7 @@ public:
     //  ... name, largest difference, the largest value it is compared with
     struct diff {std::string name; double d, v;};
     const std::vector<diff>& differences() const {return dif;}
-    std::string details() const {std::string r; for(int a=0;a<FA_N;++a) if(!dets[a].empty()) r += "FNPF device check detail: "+dets[a]+"\n"; return r;}
+    std::string details() const {std::string r; for(const auto &x : dets) if(!x.second.second.empty()) r += "FNPF device check detail: "+x.second.second+"\n"; return r;}
 
     double busy_time() const;
     std::string profile_report(double steps) const;
@@ -273,8 +274,8 @@ private:
     // CPU from a copy of the arrays taken before it, and the arrays are compared after it (the largest difference per
     // kernel); after every solve the residual of the equations of the device is formed on the host in double
     bool chk=false;
-    double detd[FA_N]={};
-    std::string dets[FA_N];
+    bool chkvar=false;
+    std::map<std::string,std::pair<double,std::string> > dets;
     long rmgbytes=0;
     std::vector<unsigned char> shF, shB;
     void check_solve();

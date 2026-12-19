@@ -475,7 +475,8 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     NS = long(p->imax)*long(p->jmax);
     {
     const char *ck = getenv("REEF3D_FNPF_DEVICE_CHECK");
-    chk = (ck!=nullptr && ck[0]=='1' && bits==32);
+    chk = (ck!=nullptr && (ck[0]=='1' || ck[0]=='2') && bits==32);
+    chkvar = (chk && ck[0]=='2');
     }
 
     const int nx = p->knox, ny = p->knoy, nz = p->knoz;
@@ -1005,7 +1006,11 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
     if(rmg!=nullptr)
     cmp((const float*)(B+rmgoff),(const float*)(shB.data()+rmgoff),size_t(rmgbytes)/4);
 
-    note((std::string("kernel ")+names[kernel]+": the device against the same kernel on the CPU").c_str(),d,v);
+    const int var = kernel==FNK_disc ? H.a[31] : 0;
+    const std::string kname = std::string("kernel ")+names[kernel]+(var>0 ? " variant "+std::to_string(var) : std::string());
+
+    if(var==0)
+    note((kname+": the device against the same kernel on the CPU").c_str(),d,v);
 
     // per array of numbers: the largest difference and the number of numbers that differ
     static const char *const anames[FA_N] = {"E0","E1","E2","F0","F1","F2","KE","KF","FX","FY","EX","EY","EXX","EYY","FZ","WL","DEP",
@@ -1033,7 +1038,7 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
         if(na==0)
         continue;
 
-        const std::string nm = std::string("kernel ")+names[kernel]+", array "+anames[a];
+        const std::string nm = kname+", array "+anames[a];
         note((nm+": the device against the CPU").c_str(),da,va);
         note((nm+": numbers that differ (in all launches)").c_str(),0.0,0.0);
         for(diff &x : dif)
@@ -1043,9 +1048,11 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
         // fsfdisc: per array the cell of the largest difference of the run with what the kernel reads there
         const bool gx = a==FA_FX || a==FA_EX || a==FA_EXX, gy = a==FA_FY || a==FA_EY || a==FA_EYY;
 
-        if(kernel==FNK_disc && (gx || gy) && da>detd[a] && da>1.0e-5*MAX(va,1.0e-20))
+        std::pair<double,std::string> &det = dets[nm];
+
+        if(kernel==FNK_disc && (gx || gy) && da>det.first && da>1.0e-5*MAX(va,1.0e-20))
         {
-            detd[a] = da;
+            det.first = da;
             const long qs = qw-offF[a];
             const int i = int(qs/P.jmax) + P.imin, j = int(qs - (qs/P.jmax)*P.jmax) + P.jmin;
             const int st = gx ? P.jmax : 1;
@@ -1059,9 +1066,9 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
             dq[m] = fnk32::fnk_dif(fnk32::fnk_ld(u,int(qs+(m-2)*st)),fnk32::fnk_ld(u,int(qs+(m-3)*st)))/T[36+(m-3)*FNK_TW];
 
             char buf[1600];
-            int nb = snprintf(buf,sizeof(buf),"launch %ld, array %s, cell i %d j %d (of %d x %d): device %.9g, CPU %.9g; "
+            int nb = snprintf(buf,sizeof(buf),"%s, launch %ld, cell i %d j %d (of %d x %d): device %.9g, CPU %.9g; "
                 "vel %.9g; from the left %.9g, from the right %.9g, second derivative %.9g; psi %.9g eps %.9g wt %d; dq",
-                nlaunch,anames[a],i,j,P.ni,P.nj,double(fd[qw]),double(fc[qw]),double(vel),
+                nm.c_str(),nlaunch,i,j,P.ni,P.nj,double(fd[qw]),double(fc[qw]),double(vel),
                 double(fnk32::fnk_weno(T,0,dq[0],dq[1],dq[2],dq[3],dq[4],P.psi,P.eps,P.wt)),
                 double(fnk32::fnk_weno(T,3,dq[1],dq[2],dq[3],dq[4],dq[5],P.psi,P.eps,P.wt)),
                 double((dq[3]-dq[2])/T[37]),double(P.psi),double(P.eps),P.wt);
@@ -1073,13 +1080,16 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
             nb += snprintf(buf+nb,sizeof(buf)-nb,"; T");
             for(int m=0; m<38 && nb<1500; ++m)
             nb += snprintf(buf+nb,sizeof(buf)-nb," %.9g",double(T[m]));
-            dets[a] = buf;
+            det.second = buf;
         }
     }
-    note((std::string("kernel ")+names[kernel]+": numbers that differ (in all launches)").c_str(),0.0,0.0);
+    if(var==0)
+    {
+    note((kname+": numbers that differ (in all launches)").c_str(),0.0,0.0);
     for(diff &x : dif)
-    if(x.name==std::string("kernel ")+names[kernel]+": numbers that differ (in all launches)")
+    if(x.name==kname+": numbers that differ (in all launches)")
     x.v += double(nd);
+    }
 }
 
 // the residual b - A x of the equations as the device holds them (column data, layers, right-hand side, solution, with
@@ -1246,7 +1256,22 @@ void fnpf_device::stage(lexer *p, int s)
     a[4] = int(offF[FA_FX]); a[5] = int(offF[FA_EX]); a[6] = int(offF[FA_EXX]);
     a[7] = int(offF[FA_FY]); a[8] = int(offF[FA_EY]); a[9] = int(offF[FA_EYY]);
     a[10] = int(offF[FA_TX]); a[11] = int(offF[FA_TY]);
+    a[30] = 1; a[31] = 0;
     run(FNK_disc,H);
+
+    // REEF3D_FNPF_DEVICE_CHECK=2: the variants of the y direction of fsfdisc (the stride from the parameters; the numbers
+    // inside the WENO gradient as its result), each against the CPU; the last launch gives the gradients again
+    if(chk && chkvar && bits==32)
+    {
+        for(int v=1; v<=25; v = v==1 ? 11 : v+1)
+        {
+        a[31] = v;
+        run(FNK_disc,H);
+        }
+
+        a[31] = 0;
+        run(FNK_disc,H);
+    }
 
     // the sigma metrics and the column data of the Laplace operator
     a[0] = int(offF[FA_WL]); a[1] = int(offF[FA_EX]); a[2] = int(offF[FA_EY]); a[3] = int(offF[FA_EXX]); a[4] = int(offF[FA_EYY]);
