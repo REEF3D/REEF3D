@@ -83,8 +83,8 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             <<" MB, "<<pdev->zone_columns()<<" zone columns, fsfdisc text "<<pdev->disc_text()<<"; "<<pdev->solve_info()<<endl;
 
         if(pdev->dynamic_coast())
-        cout<<"FNPF on a device: dynamic wetting and drying (A 343 2): the flag update of every step by the CPU on the host"
-            <<(p->N60==3 ? ", with wetdry of the first stage" : "")<<endl;
+        cout<<"FNPF on a device: dynamic wetting and drying (A 343 2): the flag update by the CPU on the host"
+            <<(p->N60==3 ? ", every step with wetdry of the first stage" : " in the steps in which a cell can change its flag")<<endl;
 
         if(p->A430>0.0 && !pdev->host_solve())
         cout<<"FNPF on a device: A 430 is not used, the solves stop at N 44"<<endl;
@@ -341,6 +341,11 @@ void fnpf_RK3::device_summary(lexer *p)
 
     if(pdev->has_breaking())
     cout<<"FNPF device: breaking (A 350 1) on the device, "<<pdev->damp_fields()<<" damped fields, "<<setprecision(4)<<pdev->damp_sweeps()<<" sweeps per field"<<endl;
+
+    if(pdev->dynamic_coast())
+    cout<<"FNPF device: wetting and drying (A 343 2): "<<pdev->flag_updates()<<" flag updates ("<<pdev->quiet_updates()
+        <<" without a cell whose flag can change), "<<pdev->flag_changes()<<" flags changed, "<<setprecision(4)
+        <<1000.0*pdev->wd_host_time()/n<<" ms per step on the host"<<endl;
 
     for(const fnpf_device::diff &d : pdev->differences())
     cout<<"FNPF device check: "<<d.name<<": largest difference from the CPU "<<setprecision(3)<<d.d<<" (largest value "<<d.v<<")"<<endl;

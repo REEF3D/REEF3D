@@ -110,6 +110,7 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_DV, FA_NW, FA_DFF, FA_CF,    // ... the clamp of wetdry: the volume, the donors, Fifsf, 1 where clamped
                 FA_XD,                          // ... the potential of the dry columns (double-float; A 343 2: room for
                                                 // every column that may be dry)
+                FA_WCN,                         // ... A 343 2: per row the cells whose flag can change in the step
                 FA_N};
 
 //  arrays of bytes
@@ -238,6 +239,9 @@ public:
     bool dynamic_coast() const {return dyn;}
     void set_fsf(lexer*,fnpf_fsf*);
     long flag_changes() const {return nchg;}
+    long flag_updates() const {return nflag;}
+    long quiet_updates() const {return nquiet;}
+    double wd_host_time() const {return twd;}
     //  after the wait at the end of a step: umax, vmax, wmax (as fnpf_timestep takes them) and viscmax
     void step_max(lexer*,double *m);
     //  eta alone to the host
@@ -336,16 +340,27 @@ private:
     //  own routine (fnpf_fsf::wd_flags) from the stage values of the device, the cells it changed back to the device;
     //  after a change of the flags the masks of the device again (wd_mask). cap: the room of the dry list
     bool dyn=false;
-    long cap=0, actb=-1, nchg=0, nflag=0;
+    long cap=0, actb=-1, nchg=0, nflag=0, nquiet=0;
+    double twd=0.0;                 // the time of wd_update
     int lastchg=0;
+    std::vector<int> chg;           // i, j of the cells whose flag changed in the last flag update
     fdm_fnpf *cc=nullptr;
     ghostcell *pgcc=nullptr;
     fnpf_fsf *pfs=nullptr;
     slice *we=nullptr, *wf=nullptr;
     std::vector<double> bxr, byr;  // the bed curvature without the coast rule
     bool wd_update(lexer*,int Eo,int Fo);
-    //  the bytes of the cells, the dry list, the walls, the couplings and the activity of the columns from p->wet
+    //  the bytes of the cells, the dry list, the walls, the couplings and the activity of the columns from p->wet;
+    //  wd_local: after a flag update only around the cells it changed (now) and those of the one before (last)
     void wd_mask(lexer*,bool cols);
+    void wd_local(lexer*,const std::vector<int> &now,const std::vector<int> &last);
+    void wd_bytes0(lexer*);
+    void wd_bytes(lexer*,int i,int j);
+    void wd_bytes2(lexer*,int i,int j);
+    void wd_bed(lexer*,int i,int j);
+    void wd_drylist(lexer*);
+    //  A 343 2 in double-float: the cells whose flag the flag update of this step can change (a superset)
+    long wd_candidates(lexer*,int Eo);
     void couplings(lexer*,int i,int j);
     slice *z0=nullptr, *z1=nullptr;
 

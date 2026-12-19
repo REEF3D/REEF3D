@@ -1623,6 +1623,78 @@ FNK_INL void fnk_vrow(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     F[P.a[3]+3*g+2] = wm;
 }
 
+//  A 343 2 in double-float: the number of cells of row g whose flag the flag update of the step can change
+//  (fnpf_fsfbc_wd::wd_flag_update), a superset with the tolerance k[6]: of the cells that may wet and dry a dry one with
+//  a wet neighbour in the domain higher by the margin k[5] whose water is above A 344 + k[5], or with a wet neighbour in
+//  the ghost cells; a wet one with WL at most A 344, or without wet face neighbours with WL at most A 344 + 2 k[5].
+//  a: [0] eta of the stage (double-float), [1] the still water depth, [2] its low part, [3] the bytes of FB_WD2,
+//  [4] out: the number per row; P.wd the bytes of the cells (1 wet, 128 wet and in the domain), P.wk the constants
+FNK_INL void fnk_wdc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const device sfr *k = F + P.wk;
+    const fnk_df cr = fnk_dfv(k[0],k[1]);
+    const sfr mg = k[5], tl = k[6];
+    const int di[4] = {-1,1,0,0}, dj[4] = {0,0,-1,1};
+    const int nd = P.jdir!=0 ? 4 : 2;
+    int n = 0;
+
+    for(int j=0; j<P.knoy; ++j)
+    {
+        const int q = fnk_s(P,g,j);
+
+        if((B[P.a[3]+q]&1)==0)
+        continue;
+
+        const int b = int(B[P.wd+q]);
+        const fnk_df et = fnk_ld(F+P.a[0],q);
+        const sfr wl = fnk_dif(fnk_df_add(et,fnk_dfv(F[P.a[1]+q],F[P.a[2]+q])),cr);
+
+        if((b&1)==0)
+        {
+            int c = 0;
+
+            for(int m=0; m<nd; ++m)
+            {
+                const int ii = g+di[m], jj = j+dj[m];
+                const int qn = fnk_s(P,ii,jj);
+
+                if((B[P.wd+qn]&128)==0)
+                continue;
+
+                if(ii<0 || ii>=P.knox || jj<0 || jj>=P.knoy)
+                {
+                c = 1;
+                break;
+                }
+
+                const fnk_df en = fnk_ld(F+P.a[0],qn);
+                const sfr wn = fnk_dif(fnk_df_add(en,fnk_dfv(F[P.a[1]+qn],F[P.a[2]+qn])),cr);
+
+                if(fnk_dif(en,et)>mg-tl && wn>mg-tl)
+                {
+                c = 1;
+                break;
+                }
+            }
+
+            n += c;
+        }
+        else
+        {
+            int nw = 0;
+
+            for(int m=0; m<nd; ++m)
+            if((B[P.wd+fnk_s(P,g+di[m],j+dj[m])]&128)!=0)
+            ++nw;
+
+            if(wl<=tl || (nw==0 && wl<=2.0f*mg+tl))
+            ++n;
+        }
+    }
+
+    F[P.a[4]+g] = sfr(n);
+}
+
 //  one Jacobi sweep of the implicit damping (fnpf_fsfbc::damping: f/(alpha dt) - div(visc grad f) = f0/(alpha dt),
 //  visc = ca vb of the cell): a: [0] f0, [1] f of the sweep before (both double-float, the ghost cells those of f0),
 //  [2] f (out), [3] vb, [4] the table of x, [5] of y; cdt: alpha dt, ca: 1 or A 366. The residual is formed from
@@ -1693,7 +1765,7 @@ FNK_INL void fnk_damp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
 //  the kernels: name, kind of launch (2: columns, 1: a list)
 #define FNK_KERNELS(X) \
     X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2) X(wave,1) \
-    X(copyd,2) X(copya,1) X(ghosts,1) X(brk1,2) X(brk2,2) X(vb,2) X(brow,1) X(damp,2) X(vrow,1) \
+    X(copyd,2) X(copya,1) X(ghosts,1) X(brk1,2) X(brk2,2) X(vb,2) X(brow,1) X(damp,2) X(vrow,1) X(wdc,1) \
     X(cmul,2) X(wd1,2) X(wd2,2) X(dryx,1)
 
 enum fnk_kernel {
@@ -1724,7 +1796,7 @@ template<class PAR,class REAL> void fnk_par_from(PAR &Q,const fnk_host_par &H)
 //  the work items of a launch
 inline long fnk_items(int kernel,const fnk_host_par &H)
 {
-    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave || kernel==FNK_copya || kernel==FNK_ghosts || kernel==FNK_brow || kernel==FNK_vrow || kernel==FNK_dryx)
+    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave || kernel==FNK_copya || kernel==FNK_ghosts || kernel==FNK_brow || kernel==FNK_vrow || kernel==FNK_wdc || kernel==FNK_dryx)
     return H.n;
 
     return long(H.ni)*H.nj;
@@ -1757,6 +1829,7 @@ inline void fnk_run(int kernel,const fnk_par &P,sfr *F,fnk_u8 *B,int *I,long g0,
     case FNK_brow:    for(long g=g0;g<g1;++g) fnk_brow(P,int(g),F,B,I); break; \
     case FNK_damp:    for(long g=g0;g<g1;++g) fnk_damp(P,int(g),F,B,I); break; \
     case FNK_vrow:    for(long g=g0;g<g1;++g) fnk_vrow(P,int(g),F,B,I); break; \
+    case FNK_wdc:     for(long g=g0;g<g1;++g) fnk_wdc(P,int(g),F,B,I); break; \
     case FNK_cmul:    for(long g=g0;g<g1;++g) fnk_cmul(P,int(g),F,B,I); break; \
     case FNK_wd1:     for(long g=g0;g<g1;++g) fnk_wd1(P,int(g),F,B,I); break; \
     case FNK_wd2:     for(long g=g0;g<g1;++g) fnk_wd2(P,int(g),F,B,I); break; \

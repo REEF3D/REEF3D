@@ -69,6 +69,7 @@ public:
     void coastline_Fz(lexer*,fdm_fnpf*,ghostcell*,slice&);
 
     int wd_flags(lexer*,fdm_fnpf*,ghostcell*,slice&,slice&,bool) override final;
+    int wd_flags_quiet(lexer*,fdm_fnpf*,ghostcell*) override final;
     int wd_runup(lexer*,int,int) override final;
     void wd_bed(lexer*,fdm_fnpf*,slice&,slice&) override final;
 

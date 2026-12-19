@@ -495,6 +495,31 @@ int fnpf_fsfbc_wd::wd_flags(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, s
     return n;
 }
 
+// FNPF on a device (fnpf_device), A 343 2: the flag update of a step without a cell whose flag can change (the device
+// searched for them, fnk_wdc): what wd_flag_update then does - no flag, no value and no front changes - its bookkeeping
+int fnpf_fsfbc_wd::wd_flags_quiet(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    if(p->A343<2 || p->count<1 || p->count==wd_flagcount)
+    return -1;
+
+    wd_flagcount = p->count;
+
+    SLICELOOP4
+    {
+        wd_dvol(i,j) = 0.0;
+        wdref(i,j) = 0;
+        p->wet_n[IJ] = p->wet[IJ];
+
+        if(p->wet[IJ]==1 && wetage(i,j)<p->A330)
+        ++wetage(i,j);
+    }
+
+    if(p->mpirank==0 && (p->count%p->P12==0))
+    cout<<"wetdry: rewetted 0  dried 0"<<endl;
+
+    return 0;
+}
+
 int fnpf_fsfbc_wd::wd_runup(lexer *p, int ii, int jj)
 {
     return wetcoast(ii,jj);

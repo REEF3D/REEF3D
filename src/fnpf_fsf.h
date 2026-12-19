@@ -63,6 +63,9 @@ public:
     // base state in c->eta, c->Fifsf); the number of cells whose flag changed, -1 without a flag update. The cells
     // that may wet and dry (wetcoast).
     virtual int wd_flags(lexer*,fdm_fnpf*,ghostcell*,slice&,slice&,bool) {return -1;}
+    // ... the flag update of a step in which the device found no cell whose flag can change: its bookkeeping alone
+    // (the ages of the wet cells, the flags of the start of the step), -1 without a flag update
+    virtual int wd_flags_quiet(lexer*,fdm_fnpf*,ghostcell*) {return -1;}
     virtual int wd_runup(lexer*,int,int) {return 0;}
     // ... the bed curvature of fsfdisc without the coast rule (Bxx, Byy = 0 next to a dry cell), every cell
     virtual void wd_bed(lexer*,fdm_fnpf*,slice&,slice&) {}

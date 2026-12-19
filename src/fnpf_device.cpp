@@ -596,95 +596,179 @@ void fnpf_device::damping(lexer *p, int f, double alpha, double alpha_eta)
 void fnpf_device::wd_mask(lexer *p, bool cols)
 {
     int i,j;
-    const int w0 = p->j_dir==1 ? 1 : 0;
-    auto wet = [&](int ii, int jj){ return p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]; };
-    auto inside = [&](int ii, int jj){ return p->flagslice4[(ii-p->imin)*p->jmax + (jj-p->jmin)]>0; };
 
-    // every cell of the slice: wet, a donor of the clamp
-    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
-    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
-    {
-        const long q = long(ii-p->imin)*p->jmax + (jj-p->jmin);
-        int b = 0;
+    wd_bytes0(p);
 
-        if(wet(ii,jj)==1) b |= 1;
-        if(wet(ii,jj)==1 && inside(ii,jj)) b |= 128;
-
-        B[offB[FB_WD]+q] = (unsigned char)b;
-    }
-
-    // the cells of the domain: the front of A 336, the dry neighbours of velcalc_sig, the wet WENO stencils
     ILOOP
     JLOOP
-    {
-        const long q = IJ;
-        int b = B[offB[FB_WD]+q];
+    wd_bytes(p,i,j);
 
-        if(p->A336==1 && wet(i,j)==1)
-        for(int m=-3; m<=3; ++m)
-        if(wet(i+m,j)==0 || (p->j_dir==1 && wet(i,j+m)==0))
-        b |= 2;
+    wd_drylist(p);
 
-        if(wet(i-1,j)==0 || wet(i+1,j)==0 || wet(i,j-1)==0 || wet(i,j+1)==0
-        || wet(i-1,j-1)==0 || wet(i+1,j-1)==0 || wet(i-1,j+1)==0 || wet(i+1,j+1)==0
-        || (dyn && wet(i,j)==0))
-        b |= 4;
-
-        bool xl=true, xr=true, yl=true, yr=true;
-        for(int m=-3; m<=2; ++m) xl = xl && wet(i+m,j)>0;
-        for(int m=-2; m<=3; ++m) xr = xr && wet(i+m,j)>0;
-        for(int m=-3; m<=2; ++m) yl = yl && wet(i,j+m)>0;
-        for(int m=-2; m<=3; ++m) yr = yr && wet(i,j+m)>0;
-
-        if(xl) b |= 8;
-        if(xr) b |= 16;
-        if(yl || w0==0) b |= 32;
-        if(yr || w0==0) b |= 64;
-
-        B[offB[FB_WD]+q] = (unsigned char)b;
-    }
-
-    long g = 0;
-    ILOOP
-    JLOOP
-    if(wet(i,j)==0 && g<cap)
-    {
-    I[offI[FI_DRY]+2*g] = i;
-    I[offI[FI_DRY]+2*g+1] = j;
-    ++g;
-    }
-    ndry = g;
-
-    // A 343 2: may wet and dry (fnpf_fsfbc_wd, wetcoast), wet at the start of the step (lexer::wet_n)
     if(dyn)
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
-    {
-        const long q = long(ii-p->imin)*p->jmax + (jj-p->jmin);
-        int b = 0;
-
-        if(pfs!=nullptr && pfs->wd_runup(p,ii,jj)==1) b |= 1;
-        if(p->wet_n[q]==1) b |= 2;
-
-        B[offB[FB_WD2]+q] = (unsigned char)b;
-    }
+    wd_bytes2(p,ii,jj);
 
     if(cols)
     ILOOP
     JLOOP
     couplings(p,i,j);
 
-    // A 343 2: the bed curvature of a wet cell, 0 next to a dry cell (fnpf_fsfbc_wd::fsfdisc); a dry cell keeps its own
-    if(dyn && !bxr.empty())
+    if(dyn)
     ILOOP
     JLOOP
-    if(wet(i,j)==1)
-    {
-        set(FA_BXX,IJ,(wet(i-1,j)==0 || wet(i+1,j)==0) ? 0.0 : bxr[IJ]);
+    wd_bed(p,i,j);
+}
 
-        if(p->j_dir==1)
-        set(FA_BYY,IJ,(wet(i,j-1)==0 || wet(i,j+1)==0) ? 0.0 : byr[IJ]);
+// after a flag update (A 343 2) the masks around the cells it changed: the bytes of the cells within 3 (the front of
+// A 336 and the WENO stencils), the columns and the bed curvature within 1; the bytes of the start of the step
+// (FB_WD2) of the cells of this update and of the one before; the dry list
+void fnpf_device::wd_local(lexer *p, const std::vector<int> &now, const std::vector<int> &last)
+{
+    const int nx = p->knox, ny = p->knoy;
+    const int r = p->j_dir==1 ? 1 : 0;
+
+    wd_bytes0(p);
+
+    for(size_t n=0; n<now.size(); n+=2)
+    for(int ii=std::max(0,now[n]-3); ii<=std::min(nx-1,now[n]+3); ++ii)
+    for(int jj=std::max(0,now[n+1]-3*r); jj<=std::min(ny-1,now[n+1]+3*r); ++jj)
+    wd_bytes(p,ii,jj);
+
+    wd_drylist(p);
+
+    for(size_t n=0; n<now.size(); n+=2)
+    wd_bytes2(p,now[n],now[n+1]);
+
+    for(size_t n=0; n<last.size(); n+=2)
+    wd_bytes2(p,last[n],last[n+1]);
+
+    for(size_t n=0; n<now.size(); n+=2)
+    for(int ii=std::max(0,now[n]-1); ii<=std::min(nx-1,now[n]+1); ++ii)
+    for(int jj=std::max(0,now[n+1]-r); jj<=std::min(ny-1,now[n+1]+r); ++jj)
+    {
+    couplings(p,ii,jj);
+    wd_bed(p,ii,jj);
     }
+}
+
+// every cell of the slice, the ghost cells included: 1 wet, 128 a donor of the clamp (wet and in the domain); the
+// other bits kept
+void fnpf_device::wd_bytes0(lexer *p)
+{
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    {
+        const long q = long(ii-p->imin)*p->jmax + (jj-p->jmin);
+        int b = B[offB[FB_WD]+q] & ~(1|128);
+
+        if(p->wet[q]==1) b |= 1;
+        if(p->wet[q]==1 && p->flagslice4[q]>0) b |= 128;
+
+        B[offB[FB_WD]+q] = (unsigned char)b;
+    }
+}
+
+// a cell of the domain: the front of A 336, the dry neighbours of velcalc_sig (A 343 2: or the cell dry itself), the
+// wet WENO stencils
+void fnpf_device::wd_bytes(lexer *p, int i, int j)
+{
+    const int w0 = p->j_dir==1 ? 1 : 0;
+    auto wet = [&](int ii, int jj){ return p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]; };
+    const long q = long(i-p->imin)*p->jmax + (j-p->jmin);
+    int b = B[offB[FB_WD]+q] & (1|128);
+
+    if(p->A336==1 && wet(i,j)==1)
+    for(int m=-3; m<=3; ++m)
+    if(wet(i+m,j)==0 || (p->j_dir==1 && wet(i,j+m)==0))
+    b |= 2;
+
+    if(wet(i-1,j)==0 || wet(i+1,j)==0 || wet(i,j-1)==0 || wet(i,j+1)==0
+    || wet(i-1,j-1)==0 || wet(i+1,j-1)==0 || wet(i-1,j+1)==0 || wet(i+1,j+1)==0
+    || (dyn && wet(i,j)==0))
+    b |= 4;
+
+    bool xl=true, xr=true, yl=true, yr=true;
+    for(int m=-3; m<=2; ++m) xl = xl && wet(i+m,j)>0;
+    for(int m=-2; m<=3; ++m) xr = xr && wet(i+m,j)>0;
+    for(int m=-3; m<=2; ++m) yl = yl && wet(i,j+m)>0;
+    for(int m=-2; m<=3; ++m) yr = yr && wet(i,j+m)>0;
+
+    if(xl) b |= 8;
+    if(xr) b |= 16;
+    if(yl || w0==0) b |= 32;
+    if(yr || w0==0) b |= 64;
+
+    B[offB[FB_WD]+q] = (unsigned char)b;
+}
+
+// A 343 2: 1 may wet and dry (fnpf_fsfbc_wd, wetcoast), 2 wet at the start of the step (lexer::wet_n)
+void fnpf_device::wd_bytes2(lexer *p, int ii, int jj)
+{
+    const long q = long(ii-p->imin)*p->jmax + (jj-p->jmin);
+    int b = 0;
+
+    if(pfs!=nullptr && pfs->wd_runup(p,ii,jj)==1) b |= 1;
+    if(p->wet_n[q]==1) b |= 2;
+
+    B[offB[FB_WD2]+q] = (unsigned char)b;
+}
+
+// A 343 2: the bed curvature of a wet cell, 0 next to a dry cell (fnpf_fsfbc_wd::fsfdisc); a dry cell keeps its own
+void fnpf_device::wd_bed(lexer *p, int i, int j)
+{
+    auto wet = [&](int ii, int jj){ return p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]; };
+    const long q = long(i-p->imin)*p->jmax + (j-p->jmin);
+
+    if(!dyn || bxr.empty() || wet(i,j)!=1)
+    return;
+
+    set(FA_BXX,q,(wet(i-1,j)==0 || wet(i+1,j)==0) ? 0.0 : bxr[q]);
+
+    if(p->j_dir==1)
+    set(FA_BYY,q,(wet(i,j-1)==0 || wet(i,j+1)==0) ? 0.0 : byr[q]);
+}
+
+// the dry columns of the domain, in the order of the loops (their potential is kept by its place in this list)
+void fnpf_device::wd_drylist(lexer *p)
+{
+    int i,j;
+    long g = 0;
+
+    ILOOP
+    JLOOP
+    if(p->wet[IJ]==0 && g<cap)
+    {
+    I[offI[FI_DRY]+2*g] = i;
+    I[offI[FI_DRY]+2*g+1] = j;
+    ++g;
+    }
+
+    ndry = g;
+}
+
+// A 343 2 in double-float: the cells whose flag the flag update of this step can change (fnk_wdc); none: the flag
+// update is only its bookkeeping (fnpf_fsf::wd_flags_quiet)
+long fnpf_device::wd_candidates(lexer *p, int Eo)
+{
+    fnk_host_par H = *H0;
+    int *a = H.a;
+
+    H.n = H.knox;
+    a[0] = int(offF[Eo]); a[1] = int(offF[FA_DEP]); a[2] = int(offF[FA_DL]); a[3] = int(offB[FB_WD2]);
+    a[4] = int(offF[FA_WCN]);
+    run(FNK_wdc,H);
+
+    if(!sync())
+    return 1;
+
+    long n = 0;
+
+    for(int i=0; i<H0->knox; ++i)
+    n += long(val(FA_WCN,i)+0.5);
+
+    return n;
 }
 
 // the walls of column i, j (the solid walls, with the coastline the dry neighbours of a wet column), the couplings
@@ -772,6 +856,29 @@ bool fnpf_device::wd_update(lexer *p, int Eo, int Fo)
     if(pfs==nullptr || we==nullptr || !sync())
     return false;
 
+    //  the time from here (the device has finished the stage so far) to the return
+    struct tm_ {double &t; double t0; tm_(double &tt) : t(tt), t0(wtime()) {} ~tm_() {t += wtime()-t0;}} tm_wd(twd);
+
+    const bool all = (bits==64);
+
+    //  double-float: without a cell whose flag can change the flag update is only its bookkeeping
+    if(!all && wd_candidates(p,Eo)==0)
+    {
+        if(pfs->wd_flags_quiet(p,cc,pgcc)<0)
+        return false;
+
+        ++nflag;
+        ++nquiet;
+
+        //  the start of the step of the cells of the last change
+        for(size_t n=0; n<chg.size(); n+=2)
+        wd_bytes2(p,chg[n],chg[n+1]);
+
+        chg.clear();
+        lastchg = 0;
+        return false;
+    }
+
     const int Fb = FA_F0;
     std::vector<double> se(NS), sf(NS), sb(NS), sg(NS);
 
@@ -783,7 +890,6 @@ bool fnpf_device::wd_update(lexer *p, int Eo, int Fo)
     sg[q] = cc->Fifsf.V[q] = vald(Fb,q);
     }
 
-    const bool all = (bits==64);
     const int n = pfs->wd_flags(p,cc,pgcc,*we,*wf,all);
     ++nflag;
 
@@ -816,8 +922,25 @@ bool fnpf_device::wd_update(lexer *p, int Eo, int Fo)
         }
     }
 
+    std::vector<int> now;
+
+    if(n>0)
+    {
+        int i,j;
+
+        ILOOP
+        JLOOP
+        if(p->wet[IJ]!=p->wet_n[IJ])
+        {
+        now.push_back(i);
+        now.push_back(j);
+        }
+    }
+
     if(n>0 || lastchg>0)
-    wd_mask(p,n>0);
+    wd_local(p,now,chg);
+
+    chg.swap(now);
 
     if(n>0 && ndry>0)
     {
@@ -1126,7 +1249,8 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     //  A 343 2: any column may become dry
     cap = dyn ? long(nx)*long(ny) : ndry;
     len[FA_XD] = 2*cap*nz;
-    len[FA_WDK] = wd ? 5 : 0;
+    len[FA_WDK] = wd ? 7 : 0;
+    len[FA_WCN] = dyn ? nx : 0;
     len[FA_DL] = len[FA_NW] = len[FA_CF] = wd ? NS : 0;
     len[FA_CR] = wd ? 3*NS : 0;
     len[FA_DV] = len[FA_DFF] = wd ? 2*NS : 0;
@@ -1543,6 +1667,10 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
         //  A 343 2: a dry cell rewetted without water is on the criterion, which the CPU does not clamp (eta + depth
         //  < A 344); in double-float eta + depth is A 344 only to its last digits
         set(FA_WDK,4,bits==64 ? 0.0 : 1.0e-12);
+        //  A 343 2: the margin of the rewetting (A 331 A 344) and the tolerance of the search for the cells whose flag
+        //  can change (wd_candidates)
+        set(FA_WDK,5,p->A331*cr);
+        set(FA_WDK,6,1.0e-8);
 
         SLICELOOP4
         {
@@ -1798,7 +1926,7 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
 
     // per array of numbers: the largest difference and the number of numbers that differ
     static const char *const anames[FA_N] = {"E0","E1","E2","F0","F1","F2","KE","KF","FX","FY","EX","EY","EXX","EYY","FZ","WL","DEP",
-        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK","EN","BRK","KX","KY","KD","VB","RM","J0","J1","VM","WDK","DL","CR","DV","NW","DFF","CF","XD"};
+        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK","EN","BRK","KX","KY","KD","VB","RM","J0","J1","VM","WDK","DL","CR","DV","NW","DFF","CF","XD","WCN"};
     const float *fd = (const float*)F, *fc = (const float*)shF.data();
 
     for(int a=0; a<FA_N; ++a)
