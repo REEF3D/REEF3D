@@ -149,7 +149,6 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->A343==1 && p->A326>0.0,"the coastline relaxation towards the running mean (A 326)");
     no(p->A343>=1 && p->A318!=0,"WENO-Z weights with the coastline (A 318 1, A 343 1, 2)");
     no(p->A343>=1 && p->wetfix!=nullptr,"wet flags fixed from outside (mesh refinement)");
-    no(p->A350==2 || p->A350==3,"the breaking models A 350 2 and 3 (the device has A 350 1, 4 and 5)");
     no(p->A370>0,"wind (A 370)");
     no(p->A380>0 || c->ice!=nullptr,"ice (A 380)");
     no(p->B95!=0.0,"relaxation targets at the stage times (B 95)");
@@ -685,6 +684,12 @@ void fnpf_device::breaking_host(lexer *p, int s, int Eo)
     sf[q] = f.V[q] = vald(Fo,q);
     hbn->V[q] = vald(FA_EN,q);
     cc->WL.V[q] = val(FA_WL,q);
+
+        if(p->A350==2)
+        {
+        cc->Ex.V[q] = val(FA_EX,q);
+        cc->Ey.V[q] = val(FA_EY,q);
+        }
 
         if(s==0)
         {
@@ -1361,8 +1366,8 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     std::vector<int> ge, gf;
 
     std::vector<int> gz, g1;
-    brk = (p->A350==1 || p->A350==4 || p->A350==5);
-    hbrk = (p->A350==4 || p->A350==5);
+    brk = (p->A350>=1 && p->A350<=5);
+    hbrk = (p->A350>=2 && p->A350<=5);
 
     if(brk && (!probe(p,pgc,50,gz,err) || !probe(p,pgc,1,g1,err)))
     {
