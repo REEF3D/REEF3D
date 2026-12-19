@@ -103,6 +103,11 @@ swing at 5 and 8 deg: with bilge keels 0.825 and 1.876 deg against 0.835 and 1.5
 paper's own estimate of the rudder added as linear damping. Roll period 2.10 s against 2.160 s (with) and 1.997 s
 (without bilge keels). No measured decay at speed in deep water at hand.
 
+In the frequency domain at forward speed (`seakeeping ... roll_ikeda`, panel/README.md): the same coefficient on the
+roll row of the motions' equation, at the encounter frequency and the amplitude of the computed roll (equivalent
+linearization). The hull from a mesh's sections: `ikeda_from_sections` (shared with `ikeda mesh` here; the output of
+validation 16's two decay inputs is unchanged by it).
+
 In strips, on a flexible hull (`strips <n>`, `mode shapes | bending ... modal <name>` as `fk` has them; `set_strips`,
 `ikeda_strips`): the hull in n strips of equal length, each with B1_s, B2_s (Ikeda's method with sections: `ikeda_fit`
 of the strip's sections, scaled so that the sums are the hull's; with given coefficients or the simple formula: shares

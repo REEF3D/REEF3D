@@ -60,6 +60,7 @@ Architect: Hans Bihs
 
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_types.h"
+#include<array>
 #include<string>
 #include<vector>
 
@@ -87,6 +88,10 @@ namespace coral
         double total() const {return friction + eddy + lift + bk_normal + bk_hull;}
     };
 
+    // the hull from transverse sections {x, breadth, draught, area} at equal spacing (panel_mesh::sections): a section of no
+    // size half a spacing beyond each end, L that span, B and d the largest, C_M the area coefficient of the largest
+    // section, C_B the sections' volume over L B d (vol, if given, that volume); OG, the bilge keels and nu are left
+    ikeda_hull ikeda_from_sections(const std::vector<std::array<double,4>> &sc, double *vol=nullptr);
     // the eddy coefficient C_R of a section with the roll axis OG below the water level; out (if given): a1, a3, psi,
     // r_max/d, gamma, C_p, R/d
     double ikeda_eddy_cr(const ikeda_section&, double OG, double *out=nullptr);

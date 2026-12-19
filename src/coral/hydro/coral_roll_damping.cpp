@@ -92,6 +92,30 @@ double ikeda_eddy_cr(const ikeda_section &s, double OG, double *out)
     return CR;
 }
 
+ikeda_hull ikeda_from_sections(const std::vector<std::array<double,4>> &sc, double *vol)
+{
+    if(sc.size() < 2) throw std::runtime_error("Ikeda: two or more sections");
+    ikeda_hull h;
+    const double dx = sc[1][0] - sc[0][0];
+    double v = 0.0, amax = 0.0;
+    auto add = [&](double x, double B, double d, double A)
+    {
+        ikeda_section q;
+        q.x = x; q.B = B; q.d = d; q.sigma = B*d > 0.0 ? std::min(1.0, A/(B*d)) : 1.0;
+        h.sec.push_back(q);
+        h.B = std::max(h.B, B); h.d = std::max(h.d, d);
+        if(A > amax) {amax = A; h.Cm = q.sigma;}
+    };
+    const double xa = sc.front()[0] - 0.5*dx, xb = sc.back()[0] + 0.5*dx;
+    add(xa, 0.0, 0.0, 0.0);
+    for(const auto &q : sc) {add(q[0], q[1], q[2], q[3]); v += q[3]*dx;}
+    add(xb, 0.0, 0.0, 0.0);
+    h.L = xb - xa;
+    h.Cb = h.L*h.B*h.d > 0.0 ? v/(h.L*h.B*h.d) : 0.0;
+    if(vol) *vol = v;
+    return h;
+}
+
 double ikeda_lift_slope(double L, double B, double d, double Cm)
 {
     const double kappa = Cm <= 0.92 ? 0.0 : (Cm <= 0.97 ? 0.1 : 0.3);

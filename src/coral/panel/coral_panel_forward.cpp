@@ -140,6 +140,42 @@ double maruo_integral(double U, double we, double k0, double cb, double g, doubl
                           [&h2](double mm, double kap, double nn, double *v) {v[0] = h2(mm, kap, nn);})[0];
 }
 
+double solve_motions(const seakeeping_options &so, const std::vector<int> &fr, const Eigen::MatrixXcd &Z,
+                     const Eigen::VectorXcd &b, double we, Eigen::VectorXcd &s)
+{
+    int ir = -1;
+    for(size_t a = 0; a < fr.size(); ++a) if(fr[a] == 3) ir = (int)a;
+    if(!so.roll_b44 || ir < 0) {s = Eigen::PartialPivLU<Eigen::MatrixXcd>(Z).solve(b); return 0.0;}
+    const std::complex<double> I(0.0, 1.0);
+    auto solve_b = [&](double B44)
+    {
+        Eigen::MatrixXcd Zb = Z;
+        Zb(ir, ir) -= I*we*B44;
+        return Eigen::VectorXcd(Eigen::PartialPivLU<Eigen::MatrixXcd>(Zb).solve(b));
+    };
+    double B44;
+    if(!(so.roll_wave_amp > 0.0))
+    {
+        if(!(so.roll_amp > 0.0)) throw std::runtime_error("seakeeping: the viscous roll damping needs a roll amplitude or a wave amplitude");
+        B44 = so.roll_b44(so.roll_amp, we, so.U);
+    }
+    else
+    {
+        // phi = |xi4(B44(phi))| a: B44 does not fall with phi (Ikeda), |xi4| does not grow with B44, so the root lies in
+        // [phi_min, |xi4(B44(phi_min))| a]
+        const double a = so.roll_wave_amp, pmin = 1.0e-6;
+        double lo = pmin, hi = std::max(pmin, std::abs(solve_b(so.roll_b44(pmin, we, so.U))(ir))*a);
+        for(int k = 0; k < 100 && hi - lo > 1.0e-12*hi; ++k)
+        {
+            const double p = 0.5*(lo + hi);
+            (std::abs(solve_b(so.roll_b44(p, we, so.U))(ir))*a > p ? lo : hi) = p;
+        }
+        B44 = so.roll_b44(0.5*(lo + hi), we, so.U);
+    }
+    s = solve_b(B44);
+    return B44;
+}
+
 std::vector<seakeeping_result> panel_solver::seakeeping(const seakeeping_options &so)
 {
     if(ndamp > 0)
@@ -257,7 +293,8 @@ std::vector<seakeeping_result> panel_solver::seakeeping(const seakeeping_options
                     Z(a, c) = C(fr[a], fr[c]) - we*we*Mm(fr[a], fr[c]) - T(fr[a], fr[c]);
                 b(a) = res.X(fr[a]);
             }
-            const Eigen::VectorXcd s = Eigen::PartialPivLU<Eigen::MatrixXcd>(Z).solve(b);
+            Eigen::VectorXcd s;
+            res.b44_visc = solve_motions(so, fr, Z, b, we, s);
             for(int a = 0; a < nf; ++a) res.xi(fr[a]) = s(a);
         }
 
