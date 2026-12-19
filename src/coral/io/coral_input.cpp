@@ -3098,6 +3098,11 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 po.beta = {so.beta};
                 so.mass = it.get("mass", 0.0);
                 if(it.has("cog")) so.cog = it.need_vec("cog");
+                // ref <x y z> | ref cog: the reference point of the modes (global; default the origin): the motions, A, B, X, C
+                // and M about it, and a mode held fixed (not in free) is held there (e.g. sway at the cog of a model on a gimbal)
+                Vec3 ref0 = Vec3::Zero();
+                if(it.has("ref")) ref0 = it.word("ref")=="cog" ? so.cog : it.need_vec("ref");
+                po.ref = {ref0};
                 const double mass = so.mass > 0.0 ? so.mass : ro.rho*pm.hydrostatics(0).volume;
                 if(it.has("gyration"))
                 {
@@ -3155,6 +3160,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rankine_options rk;
                 rk.rho = ro.rho;
                 rk.g = ro.g;
+                rk.ref = ref0;
                 rk.verbose = po.verbose;
                 rk.fs_up = it.get("fs_up", rk.fs_up);
                 rk.fs_down = it.get("fs_down", rk.fs_down);
@@ -3311,7 +3317,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                         if(it.has("database") || encounter || so.roll_b44 || drift!="far")
                             it.fail("pair: not with database, encounter, roll damping or drift");
                         pmp.append(pm, 0, 1.0, 0.0, Vec3(0.0, rk.pair, 0.0));
-                        rk.ref = Vec3(0.0, rk.pair, 0.0);
+                        rk.ref = ref0 + Vec3(0.0, rk.pair, 0.0);
                         so.cog(1) += rk.pair;
                         rs = std::make_unique<rankine_seakeeping>(pmp, rk);
                     }
@@ -3338,11 +3344,11 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     };
                     FILE *f = std::fopen(fn.c_str(), "w");
                     if(!f) it.fail("cannot write " + fn);
-                    std::fprintf(f, "# CORAL seakeeping: L %.6g m, heading %.6g deg, rho %.6g; per unit wave amplitude, exp(-i we t), phase "
-                                 "against the wave at the origin [deg]\n# Fr lambda/L w0 we |xi1| |xi2| |xi3| |xi4| |xi5| |xi6| arg_xi3 arg_xi5 "
+                    std::fprintf(f, "# CORAL seakeeping: L %.6g m, heading %.6g deg, rho %.6g, reference point %.6g %.6g %.6g; per unit wave "
+                                 "amplitude, exp(-i we t), phase against the wave at the origin [deg]\n# Fr lambda/L w0 we |xi1| |xi2| |xi3| |xi4| |xi5| |xi6| arg_xi3 arg_xi5 "
                                  "Raw[N/m2] Raw_fixed[N/m2] A33 B33 A55 B55 A35 B35 A53 B53 |X3| |X5| Raw_near Raw_near_fixed (Rankine: pressure integration) "
                                  "Raw_near parts: waterline grad-phi^2 motion-through-grad-p1 rotation%s%s\n", L, so.beta*180.0/M_PI, ro.rho,
-                                 it.has("pair") ? " (pair: the columns before are ship A's, at y = +d) |xi1| arg_xi1 .. |xi6| arg_xi6 of ship B, Raw_near Raw_near_fixed of ship B"
+                                 rk.ref(0), rk.ref(1), rk.ref(2), it.has("pair") ? " (pair: the columns before are ship A's, at y = +d) |xi1| arg_xi1 .. |xi6| arg_xi6 of ship B, Raw_near Raw_near_fixed of ship B, A39 B39 (heave force on ship A by the heave of ship B)"
                                  : rk.modes.empty() ? "" : " |q1| arg_q1 .. (generalized modes)", so.roll_b44 ? " B44_visc[N m s] arg_xi4" : "");
                     if(it.has("database") && !rankine) it.fail("database: method rankine");
                     for(size_t iu = 0; iu < ro.U.size(); ++iu)
@@ -3470,7 +3476,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e", r.raw_near, r.raw_near_fixed, r.raw_near_parts(0),
                                          r.raw_near_parts(1), r.raw_near_parts(2), r.raw_near_parts(3));
                             for(int q=6; q<(int)r.xi.size(); ++q) std::fprintf(f, " %.6e %.4f", std::abs(r.xi(q)), std::arg(r.xi(q))*180.0/M_PI);
-                            if(rk.pair > 0.0) std::fprintf(f, " %.6e %.6e", r.raw_near_b, r.raw_near_fixed_b);
+                            if(rk.pair > 0.0) std::fprintf(f, " %.6e %.6e %.6e %.6e", r.raw_near_b, r.raw_near_fixed_b, r.A(2,8), r.B(2,8));
                             if(so.roll_b44) std::fprintf(f, " %.6e %.4f", r.b44_visc, std::arg(r.xi(3))*180.0/M_PI);
                             std::fprintf(f, "\n");
                         }

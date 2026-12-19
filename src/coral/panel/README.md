@@ -245,7 +245,8 @@ wave-cut analysis.
 
 ```
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
-           [heading <deg>] [mass <m>] [cog <x y z>] (gyration <kxx kyy kzz> | inertia ...) [free <modes>] [m_range <r>] [lid]
+           [heading <deg>] [mass <m>] [cog <x y z>] [ref <x y z> | ref cog] (gyration <kxx kyy kzz> | inertia ...) [free <modes>]
+           [m_range <r>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
            [roll_linear <B44>] [roll_ikeda [roll_stations <n>] [roll_og <OG>] [roll_bilge_keel <b> <x0> <x1>] [roll_nu <nu>]
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]
@@ -538,6 +539,23 @@ b, 3 b; Ikeda at the computed roll: the coefficient used is Ikeda's at |xi4| a t
 16.7 / 32.9 deg, B44 0.432 / 0.464 N m s; head waves unchanged. KCS against the roll of the IIHR model in oblique waves:
 fnpf-coral validation/13_kcs/task14_roll.
 
+**The reference point of the modes (`ref <x y z>`, `ref cog`; 2026-12-19; both methods).** The six rigid modes, and with
+them xi, A, B, X, C and M of the save file, the `equations` file and the database (`ref` of its body, which the time
+domain takes), are about this point (global; default the origin, for the KCS meshes of validation 13 on the waterline amidships). A mode left
+out of `free` is held at the reference point: a model on a gimbal at its centre of gravity, sway held there and roll
+about it, is `free 3 4 5 ref cog`; about the waterline the same `free` holds sway at the waterline, 0.11 m (0.015 L) below the cog
+of the KCS model, and the roll is that of another restraint. With all six modes free the motions do not depend on the
+point. Encounter method: any point (`panel_options::ref`, used by the hydrostatics, the normals and the mass matrix since
+the zero-speed solver). Rankine (`rankine_options::ref`, used by `pair` before): on the centre plane, ref y = 0 (pair: the
+centre plane of ship A), the modes are split by their parity about y = 0; off it refused. Unit test
+(`test_seakeeping_reference_point` in coral_panel_test; Wigley hull, Fn 0.2, heading 135 deg, lambda/L 1.2, all six free,
+the reference point at (0.4, 0.05, -0.06) against the origin): the motions about it are those about the origin moved
+there (rotations equal, translations + theta x d) to 5e-15 (encounter) and 3e-14 (Rankine, at (0.4, 0, -0.06)); A, B
+and X transform with T = [I [d]x; 0 I] to 7e-16 / 5e-16 / 7e-16 and 9e-15 / 5e-14 / 8e-16; the added resistance stays
+to 1e-15 / 8e-14 (Rankine far and near field); sway 0.422 -> 0.288 m/m; Rankine off the centre plane refused.
+KCS against the IIHR model on its gimbal (Fn 0.26, lambda/L 1.0, beam waves, `free 3 4 5`): roll 0.818 kA about the
+waterline, 0.235 with `ref cog`, measured 0.17 (fnpf-coral validation/13_kcs/task14_roll).
+
 **A restoring given from outside (`restoring_add <C33> <C35> <C53> <C55>`; 2026-12-15).** Added as it is to the
 restoring of heave and pitch about the reference point [N/m, N, N, N m] in the motions' solve (not in the database).
 Meant for the restoring of the steady flow taken from the steady solver itself: `resistance ... method dawson` with
@@ -773,7 +791,15 @@ Measured (validation/26_two_ships; Wigley III, L 3 m, 48 x 10 panels a side, `fs
 Not verified: the added resistance of the close pair. Near and far field agree with the single ship when the ships
 are far apart, but for the gap of 0.3 m they differ by a factor of 3 to 10 (far field of the pair 928, 3536, 13800
 N/m2, near field per ship 47, 694, 637), on a grid on which the single ship's two values already differ by up to 2.5.
-Nothing here is compared with an experiment of two ships at speed.
+
+Against an experiment (Siregar 1995, TU Delft report 1024: a Wigley model, L 2.5 m, beside the tank wall at Fn 0.3 in
+head waves, the wall being the mirror plane; validation/26_two_ships section 4): heave and pitch free, rms difference
+of heave 0.11 (single hull), 0.16 and 0.11 (side 0.185 and 0.375 m from the wall), of pitch per wave slope 0.13, 0.17,
+0.42; the heave peak 1.77, 1.97, 2.25 in the tests, 1.74, 1.85, 2.16 here. Forced heave, omega 3 - 8 rad/s: the damping
+with the wall (B33 + B39) within 17 %, the single hull's within 6 %; the added mass 5 - 20 kg high in every case, the
+single hull included. On a larger grid for omega < 6 (fs_up 1.0, fs_down 3.0, fs_width 2.5: the default one gives the
+single hull's B33 at omega 3 as 151 against 362 kg/s, test 385); omega 2 (tau 0.30) is useless for the single hull too.
+The output has A39 and B39 at the end of the pair's row. Oblique waves and sway, roll, yaw of two ships: no experiment.
 
 ## Accuracy and cost
 

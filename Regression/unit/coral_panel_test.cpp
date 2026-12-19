@@ -1209,6 +1209,64 @@ static void test_seakeeping_roll_damping()
           "roll damping: in head waves the motions unchanged (no roll)");
 }
 
+// the reference point of the modes (panel_options::ref, rankine_options::ref; seakeeping ... ref): all six modes free, the
+// motions about another point are those about the origin moved there (rotations the same, xi_t(r1) = xi_t(r0) + theta x
+// (r1 - r0)), A, B and X transform with T = [I [d]x; 0 I] (xi0 = T xi1, F1 = T^T F0), the added resistance stays; both methods
+// (Rankine: on the centre plane, the modes split by parity about y = 0; off it refused)
+static void check_reference_point(const char *who, const seakeeping_result &a, const seakeeping_result &b, const Vec3 &d)
+{
+    using cm = Eigen::Matrix<std::complex<double>, 6, 6>;
+    Mat3 dx; dx << 0, -d(2), d(1), d(2), 0, -d(0), -d(1), d(0), 0;
+    Eigen::Matrix<double, 6, 6> T = Eigen::Matrix<double, 6, 6>::Identity();
+    T.block<3,3>(0, 3) = dx;
+    const Eigen::VectorXcd th = a.xi.segment<3>(3);
+    Eigen::Vector3cd t1 = a.xi.head<3>();
+    t1 += Eigen::Vector3cd(th(1)*d(2) - th(2)*d(1), th(2)*d(0) - th(0)*d(2), th(0)*d(1) - th(1)*d(0));
+    const double ex = std::max((b.xi.head<3>() - t1).norm(), (b.xi.tail<3>() - th).norm())/a.xi.norm();
+    const Eigen::Matrix<double, 6, 6> A1 = T.transpose()*a.A.topLeftCorner(6, 6)*T, B1 = T.transpose()*a.B.topLeftCorner(6, 6)*T;
+    const double eA = (b.A.topLeftCorner(6, 6) - A1).norm()/A1.norm(), eB = (b.B.topLeftCorner(6, 6) - B1).norm()/B1.norm();
+    const double eX = (b.X.head<6>() - cm(T.transpose().cast<std::complex<double>>())*a.X.head<6>()).norm()/a.X.norm();
+    const double er = std::max(std::fabs(b.raw - a.raw)/std::fabs(a.raw), a.raw_near != 0.0 ? std::fabs(b.raw_near - a.raw_near)/std::fabs(a.raw_near) : 0.0);
+    char msg[400];
+    std::snprintf(msg, sizeof(msg), "%s: reference point (%.3g %.3g %.3g): motions %.1e, A %.1e, B %.1e, X %.1e, Raw %.1e (%.4g N/m2); "
+                  "|xi2| %.4g -> %.4g [m/m]", who, d(0), d(1), d(2), ex, eA, eB, eX, er, a.raw, std::abs(a.xi(1)), std::abs(b.xi(1)));
+    check(ex < 1e-8 && eA < 1e-8 && eB < 1e-8 && eX < 1e-8 && er < 1e-6 && (b.xi.head<3>() - a.xi.head<3>()).norm() > 1e-3*a.xi.norm(), msg);
+}
+
+static void test_seakeeping_reference_point()
+{
+    const double L = 3.0, g = 9.81, rho = 1000.0;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    const double V = pm.hydrostatics(0).volume, mass = rho*V;
+    const Vec3 r1(0.4, 0.05, -0.06);
+    seakeeping_options so;
+    so.U = 0.2*std::sqrt(g*L); so.beta = 135.0*M_PI/180.0; so.free = {0, 1, 2, 3, 4, 5};
+    so.cog = Vec3(0.0, 0.0, -0.06);
+    so.inertia = mass*Vec3(0.4*0.4*0.3*0.3, 0.25*0.25*L*L, 0.25*0.25*L*L).asDiagonal();
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.2*L))};
+    so.m_range = 5.0;
+    seakeeping_result e[2], k[2];
+    for(int i = 0; i < 2; ++i)
+    {
+        panel_options po;
+        po.rho = rho; po.g = g; po.w = {3.0}; po.beta = {M_PI}; po.verbose = false;
+        po.ref = {i ? r1 : Vec3::Zero()};
+        e[i] = panel_solver(pm, po).seakeeping(so)[0];
+        rankine_options ro;
+        ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false;
+        ro.ref = i ? Vec3(r1(0), 0.0, r1(2)) : Vec3::Zero();
+        k[i] = rankine_seakeeping(pm, ro).solve(so)[0];
+    }
+    check_reference_point("seakeeping (encounter)", e[0], e[1], r1);
+    check_reference_point("seakeeping (Rankine)", k[0], k[1], Vec3(r1(0), 0.0, r1(2)));
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.verbose = false; ro.ref = r1;
+    bool thrown = false;
+    try {rankine_seakeeping(pm, ro);} catch(const std::exception &) {thrown = true;}
+    check(thrown, "seakeeping (Rankine): a reference point off the centre plane refused");
+}
+
 // forward speed by the Rankine panel method (rankine_seakeeping): Wigley III (Journee 1992) at Fn 0.3 in head waves of
 // lambda/L 1.5, heave and pitch free: the motions of the experiment; Maruo's integral converged in m; tau < 1/4 refused;
 // the m-terms on a hemisphere
@@ -2825,6 +2883,7 @@ int main()
     test_hull_pressure();
     test_seakeeping();
     test_seakeeping_roll_damping();
+    test_seakeeping_reference_point();
     test_rankine_seakeeping();
     test_rankine_iterative();
     test_solver_iterative();

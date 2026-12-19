@@ -155,6 +155,9 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
     nH = (int)hull.size();
     if(nH == 0 || nneg != nH)
         throw std::runtime_error("seakeeping (Rankine): the hull must be symmetric about y = 0 (both sides meshed)");
+    // the modes split by parity about y = 0: the reference point on the centre plane (pair: on ship A's, at y = +pair)
+    if(std::fabs(o.ref(1) - (o.pair > 0.0 ? o.pair : 0.0)) > 1e-9*std::max(1.0, std::fabs(o.ref(1))))
+        throw std::runtime_error("seakeeping (Rankine): the reference point must lie on the ship's centre plane (ref y = 0)");
     // the double-body flow per U = 1: dphi/dn = n_x (fade_potential: s(x) n_x)
     Eigen::MatrixXd A(nH, nH);
     Eigen::VectorXd b(nH);
