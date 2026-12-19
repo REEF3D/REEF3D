@@ -33,6 +33,7 @@ Author: Hans Bihs
 class lexer;
 class fdm_fnpf;
 class ghostcell;
+class lagoon_output;
 
 using namespace std;
 
@@ -84,6 +85,10 @@ public:
 
     void ini(lexer*, fdm_fnpf*, ghostcell*);
     void start(lexer*, fdm_fnpf*, ghostcell*);
+
+    //  the volume of the two-layer grid into the LAGOON store (P 18), at the FNPF
+    //  volume print times (P 20, P 30, P 35); called by printer_fnpf
+    void print_volume(lexer*, ghostcell*, lagoon_output*);
 
     //  fourth-order operator for the Krylov iteration (A 470 4)
     void fine_apply(const sc_level&, const double*, double*) override;
@@ -194,6 +199,7 @@ private:
     int nprint;
     double tvtp;
     int nvtp;
+    int nvol;
     slice4 vx1,vy1,vz1,vx2,vy2,vz2,vx3,vy3,vz3,phl;   // VTP velocity fields, phi_l^I
     double E0;
 };

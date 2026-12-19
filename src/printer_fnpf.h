@@ -48,6 +48,7 @@ class fnpf_runup;
 class fnpf_print_kinematics;
 class fnpf_print_scour;
 class lagoon_output;
+class fnpf_iwave;
 
 using namespace std;
 
@@ -65,6 +66,7 @@ public:
     void ckpt_state(std::vector<double>&) override;
     void ckpt_restore(const std::vector<double>&) override;
     void flush_outputs() override;
+    void attach_iwave(fnpf_iwave *iw) override {piw = iw;}
 
 private:
     void print(lexer*,fdm_fnpf*,ghostcell*);
@@ -105,6 +107,7 @@ private:
     fnpf_print_kinematics **pkin;
     fnpf_print_scour *pscour = nullptr;  // P 83, P 84: scour gauges
     lagoon_output *plagoon = nullptr;  // P 18: LAGOON store of the volume
+    fnpf_iwave *piw = nullptr;  // A 450: the two-layer model writes the volume
 };
 
 #endif

@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"printer_fnpf.h"
+#include"fnpf_iwave.h"
 #include"lagoon_output.h"
 #include"output_folder.h"
 #include"lexer.h"
@@ -364,6 +365,14 @@ void printer_fnpf::print_fsf(lexer* p, fdm_fnpf *c, ghostcell* pgc)
 void printer_fnpf::print(lexer* p, fdm_fnpf *c, ghostcell* pgc)
 {
     last_print = p->count;
+
+    // A 450: the single-layer potential is not computed; the two-layer model writes
+    // the volume of its own grid (the LAGOON store, P 18) at the same print times
+    if(piw!=nullptr)
+    {
+        piw->print_volume(p,pgc,plagoon);
+        return;
+    }
 
     if(p->P10==vtk3D::type::vtu || p->P10==vtk3D::type::vts)
     {

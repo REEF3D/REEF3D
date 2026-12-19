@@ -30,6 +30,7 @@ class lexer;
 class fdm;
 class fdm_nhf;
 class fdm_fnpf;
+class fnpf_iwave;
 class ghostcell;
 class turbulence;
 class nhflow_turbulence;
@@ -67,6 +68,8 @@ public:
     virtual void start(lexer*,fdm_fnpf*,ghostcell*,ioflow*) {};
     virtual void print_stop(lexer*,fdm_fnpf*,ghostcell*) {};
     virtual void print_end(lexer*,fdm_fnpf*,ghostcell*) {};
+    // FNPF two-layer model (A 450): it writes the volume of its own grid in place of the single-layer one
+    virtual void attach_iwave(fnpf_iwave*) {};
 protected:
     void writeFile(const char*, const size_t);
     
