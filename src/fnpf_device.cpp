@@ -142,7 +142,12 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->A320==2,"the fourth-order Laplace operator (A 320 2)");
     no(p->A324>0,"Picard passes of the Laplace equation (A 324)");
     no(p->A328==1,"implicit sigma cross-derivatives (A 328 1)");
-    no(p->A343!=0,"wetting and drying and the coastline (A 343 1-3; the device has A 343 0)");
+    no(p->A343>=2,"dynamic wetting and drying (A 343 2, 3; the device has A 343 0 and 1)");
+    no(p->A343==1 && p->A337==0,"the legacy clamp of the static coastline (A 337 0)");
+    no(p->A343==1 && p->A358!=0,"the coastline viscosity (A 358 1)");
+    no(p->A343==1 && p->A326>0.0,"the coastline relaxation towards the running mean (A 326)");
+    no(p->A343==1 && p->A316!=0,"the first-order fallback of the WENO stencils at the coast (A 316 1)");
+    no(p->A343==1 && p->A318!=0,"WENO-Z weights with the static coastline (A 318 1, A 343 1)");
     no(p->A350>1,"the breaking models A 350 2 to 5 (the device has A 350 1)");
     no(p->A350==1 && p->A352>=1 && p->A352<=3,"the breaking filter A 352 1 to 3 (the device has A 352 0 and 5)");
     no(p->A370>0,"wind (A 370)");
@@ -174,7 +179,7 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     ILOOP
     JLOOP
     {
-        if(p->flagslice4[IJ]<=0 || p->wet[IJ]!=1)
+        if(p->flagslice4[IJ]<=0 || (p->wet[IJ]!=1 && p->A343==0))
         ++dry;
 
         k=0;
@@ -201,7 +206,7 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
         ++solid;
     }
 
-    no(dry>0,"dry columns");
+    no(dry>0,"dry columns without the static coastline (A 343 1)");
     no(solid>0,"solid cells in the grid");
     no(uneven>0,"walls that are not the same at every node of a column");
     }
@@ -581,6 +586,35 @@ void fnpf_device::damping(lexer *p, int f, double alpha, double alpha_eta)
     ++ndamp;
 }
 
+// fnpf_fsfbc_wd::wetdry of a stage with A 343 1, A 337 >= 1, then coastline_eta: the clamp of the wet cells with
+// WL <= A 344 (eta 1.1 A 344 - depth, Fifsf the mean of the wet neighbours), the volume back from the donors (A 334 1),
+// WL = eta + depth with its ghost cells (the breaking criteria read it), eta in the coastline band
+void fnpf_device::wetdry(lexer *p, int Eo, int Fo)
+{
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+
+    a[0] = int(offF[Eo]); a[1] = int(offF[Fo]); a[2] = int(offF[FA_DEP]); a[3] = int(offF[FA_DL]);
+    a[5] = int(offF[FA_DV]); a[6] = int(offF[FA_NW]); a[7] = int(offF[FA_DFF]); a[8] = int(offF[FA_CF]);
+    run(FNK_wd1,H);
+
+    a[10] = int(offF[FA_WL]); a[11] = p->A334==1 ? 1 : 0;
+    run(FNK_wd2,H);
+
+    if(nge>0)
+    {
+    fnk_host_par G = *H0;
+    G.n = int(nge);
+    G.a[0] = int(offF[FA_WL]);
+    G.a[1] = int(offI[FI_GE]);
+    run(FNK_ghosts,G);
+    }
+
+    a[0] = int(offF[Eo]); a[1] = int(offF[FA_CR]);
+    run(FNK_cmul,H);
+}
+
 // the targets of the generation zone by the device (fnk_wave) at the time of the targets of the CPU
 void fnpf_device::wave_launch(lexer *p, ioflow *pflow)
 {
@@ -827,6 +861,21 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_BRK] = len[FA_KX] = len[FA_KY] = len[FA_KD] = len[FA_VB] = brk ? NS : 0;
     len[FA_RM] = brk ? 2L*nx : 0;
     len[FA_VM] = 3L*nx;
+    wd = (p->A343==1);
+    ndry = 0;
+    if(wd)
+    {
+    int i,j;
+    ILOOP
+    JLOOP
+    if(p->wet[IJ]==0)
+    ++ndry;
+    }
+    len[FA_XD] = 2*ndry*nz;
+    len[FA_WDK] = wd ? 4 : 0;
+    len[FA_DL] = len[FA_NW] = len[FA_CF] = wd ? NS : 0;
+    len[FA_CR] = wd ? 3*NS : 0;
+    len[FA_DV] = len[FA_DFF] = wd ? 2*NS : 0;
 
     offF[0]=0;
     for(int a=0; a<FA_N; ++a)
@@ -839,6 +888,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     long lb[FB_N];
     lb[FB_WALL] = NS;
     lb[FB_RMG] = 0;
+    lb[FB_WD] = (p->A343==1) ? NS : 0;
 
     if(l0b)
     {
@@ -934,6 +984,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     li[FI_WS] = 2*ngw;
     li[FI_GZ] = 2*ngz;
     li[FI_G1] = 2*ng1;
+    li[FI_DRY] = 2*ndry;
 
     offI[0]=0;
     for(int a=0; a<FI_N; ++a)
@@ -1180,6 +1231,16 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
         if(p->flag7[c0+sI]<0) wall |= 2;
         if(p->flag7[c0-sJ]<0) wall |= 4;
         if(p->flag7[c0+sJ]<0) wall |= 8;
+
+        // the static coastline: a dry neighbour of a wet column is a wall (fnpf_laplace_cds2, bedbc_sig)
+        if(wd && p->wet[IJ]==1)
+        {
+        if(p->wet[Im1J]==0) wall |= 1;
+        if(p->wet[Ip1J]==0) wall |= 2;
+        if(p->wet[IJm1]==0 && p->j_dir==1) wall |= 4;
+        if(p->wet[IJp1]==0 && p->j_dir==1) wall |= 8;
+        }
+
         B[offB[FB_WALL]+q] = (unsigned char)wall;
 
         // fnpf_laplace_cds2::start: the couplings and their sum, a wall's coupling on the diagonal
@@ -1217,8 +1278,130 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
         {
         unsigned char *act = (unsigned char*)(B+rmgoff) + lay.off[RMG_ACT];
         for(int kk=0; kk<nz; ++kk)
-        act[long(kk)*sk+qc] = 2;
+        act[long(kk)*sk+qc] = (wd && p->wet[IJ]==0) ? 0 : 2;
         }
+    }
+
+    // the static coastline (A 343 1, fnpf_fsfbc_wd): the bytes of the cells (fnk_wdb), the factors of the coastline
+    // band and of the dry cells (coastline_eta, _fi, _Fz, _vel_sl), the constants of the clamp, the low parts of the depth
+    if(wd)
+    {
+        const int w0 = p->j_dir==1 ? 1 : 0;
+        auto wet = [&](int ii, int jj){ return p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]; };
+        auto inside = [&](int ii, int jj){ return p->flagslice4[(ii-p->imin)*p->jmax + (jj-p->jmin)]>0; };
+
+        // every cell of the slice: wet, a donor of the clamp
+        for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+        for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+        {
+            const long q = long(ii-p->imin)*p->jmax + (jj-p->jmin);
+            int b = 0;
+
+            if(wet(ii,jj)==1) b |= 1;
+            if(wet(ii,jj)==1 && inside(ii,jj)) b |= 128;
+
+            B[offB[FB_WD]+q] = (unsigned char)b;
+        }
+
+        // the cells of the domain: the front of A 336, the dry neighbours of velcalc_sig, the wet WENO stencils
+        ILOOP
+        JLOOP
+        {
+            const long q = IJ;
+            int b = B[offB[FB_WD]+q];
+
+            if(p->A336==1 && wet(i,j)==1)
+            for(int m=-3; m<=3; ++m)
+            if(wet(i+m,j)==0 || (p->j_dir==1 && wet(i,j+m)==0))
+            b |= 2;
+
+            if(wet(i-1,j)==0 || wet(i+1,j)==0 || wet(i,j-1)==0 || wet(i,j+1)==0
+            || wet(i-1,j-1)==0 || wet(i+1,j-1)==0 || wet(i-1,j+1)==0 || wet(i+1,j+1)==0)
+            b |= 4;
+
+            bool xl=true, xr=true, yl=true, yr=true;
+            for(int m=-3; m<=2; ++m) xl = xl && wet(i+m,j)>0;
+            for(int m=-2; m<=3; ++m) xr = xr && wet(i+m,j)>0;
+            for(int m=-3; m<=2; ++m) yl = yl && wet(i,j+m)>0;
+            for(int m=-2; m<=3; ++m) yr = yr && wet(i,j+m)>0;
+
+            if(xl) b |= 8;
+            if(xr) b |= 16;
+            if(yl || w0==0) b |= 32;
+            if(yr || w0==0) b |= 64;
+
+            B[offB[FB_WD]+q] = (unsigned char)b;
+        }
+
+        long g = 0;
+        ILOOP
+        JLOOP
+        if(wet(i,j)==0)
+        {
+        I[offI[FI_DRY]+2*g] = i;
+        I[offI[FI_DRY]+2*g+1] = j;
+        ++g;
+        }
+
+        // the coastline band: as fnpf_fsfbc_wd (A 341, A 342), the factors of rb3, rb4, rb5
+        double dist3 = 0.0;
+        if(p->A341>0.0)
+        dist3 = p->j_dir==0 ? p->A341*p->DXD : p->A341*0.5*(p->DXD+p->DYD);
+        if(p->A342>0.0)
+        dist3 = p->A342;
+        const double dist4 = dist3, dist5 = 3.0*dist4;
+
+        auto rb = [&](double dist, double x, double pw)
+        {
+            x = (dist - fabs(x))/dist;
+            x = MAX(x,0.0);
+            return 1.0 - (exp(pow(x,pw))-1.0)/(EE-1.0);
+        };
+
+        for(long q=0; q<3*NS; ++q)
+        set(FA_CR,q,1.0);
+
+        SLICELOOP4
+        {
+            const long q = IJ;
+            const double cl = c->coastline(i,j);
+            double r3 = 1.0, r4 = 1.0, r5 = 1.0;
+
+            if((p->A347==1 || p->A347==2) && cl>=0.0 && cl<dist3)
+            r3 = rb(dist3,cl,3.5);
+
+            if(p->A347==1 || p->A347==3)
+            {
+            if(cl>=0.0 && cl<dist4) r4 = rb(dist4,cl,3.5);
+            if(cl<0.0) r4 = 0.0;
+            }
+
+            if(cl>=0.0 && cl<dist5) r5 = rb(dist5,cl,1.5);
+            if(cl<0.0) r5 = 0.0;
+
+            if(cl>=0.0 && cl<dist5)
+            ++ncoast;
+
+            set(FA_CR,q,r3);
+            set(FA_CR,NS+q,r4);
+            set(FA_CR,2*NS+q,r5);
+        }
+
+        const double cr = c->wd_criterion, c11 = 1.1*c->wd_criterion;
+        set(FA_WDK,0,cr);
+        set(FA_WDK,1,bits==64 ? 0.0 : cr-double(float(cr)));
+        set(FA_WDK,2,c11);
+        set(FA_WDK,3,bits==64 ? 0.0 : c11-double(float(c11)));
+
+        SLICELOOP4
+        {
+            const double dp = p->wd - c->bed(i,j);
+            set(FA_DL,IJ,bits==64 ? 0.0 : dp-double(float(dp)));
+        }
+
+        H0->wd = int(offB[FB_WD]);
+        H0->wk = int(offF[FA_WDK]);
+        H0->cr = int(offF[FA_CR] + 2*NS);
     }
 
     // the layers of the column data (fnpf_laplace_cds2::mf_setup): s, A, B, C
@@ -1442,7 +1625,7 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
 
     // per array of numbers: the largest difference and the number of numbers that differ
     static const char *const anames[FA_N] = {"E0","E1","E2","F0","F1","F2","KE","KF","FX","FY","EX","EY","EXX","EYY","FZ","WL","DEP",
-        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK","EN","BRK","KX","KY","KD","VB","RM","J0","J1","VM"};
+        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK","EN","BRK","KX","KY","KD","VB","RM","J0","J1","VM","WDK","DL","CR","DV","NW","DFF","CF","XD"};
     const float *fd = (const float*)F, *fc = (const float*)shF.data();
 
     for(int a=0; a<FA_N; ++a)
@@ -1655,6 +1838,19 @@ void fnpf_device::push_fi(lexer *p, fdm_fnpf *c)
         for(int kk=0; kk<p->knoz; ++kk)
         set0(RMG_DX,FA_X,long(kk)*sk+qc,c->Fi[c0+kk],true);
     }
+
+    // the dry columns keep this potential through the solves of the device
+    if(wd)
+    for(long g=0; g<ndry; ++g)
+    {
+        i = I[offI[FI_DRY]+2*g];
+        j = I[offI[FI_DRY]+2*g+1];
+        k=0;
+        const int c0 = FIJK;
+
+        for(int kk=0; kk<p->knoz; ++kk)
+        setd(FA_XD,g*p->knoz+kk,c->Fi[c0+kk]);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1705,7 +1901,21 @@ void fnpf_device::stage(lexer *p, int s)
     H.n = int(nze);
     a[0] = int(offF[Eo]); a[1] = int(offF[FA_ZTE]); a[2] = int(offF[FA_ZWE]); a[3] = int(offI[FI_ZE]);
     run(FNK_relax,H);
+
+    // the static coastline (stage_surface: wetdry, coastline_eta, the ghost cells of eta, coastline_fi, then the
+    // relaxation of Fifsf)
+    if(wd)
+    wetdry(p,Eo,Fo);
+
     ghost(Eo,FI_GE);
+
+    if(wd)
+    {
+    fnk_host_par C = *H0;
+    columns(C);
+    C.a[0] = int(offF[Fo]); C.a[1] = int(offF[FA_CR]+NS);
+    run(FNK_cmul,C);
+    }
 
     H.n = int(nzf);
     a[0] = int(offF[Fo]); a[1] = int(offF[FA_ZTF]); a[2] = int(offF[FA_ZWF]); a[3] = int(offI[FI_ZF]);
@@ -1814,6 +2024,16 @@ bool fnpf_device::solve(lexer *p, int s)
     {
     fail = "the solve failed: "+err;
     return false;
+    }
+
+    if(wd && ndry>0)
+    {
+    fnk_host_par H = *H0;
+    H.n = int(ndry);
+    H.a[0] = l0(RMG_DX,FA_X);
+    H.a[1] = int(offI[FI_DRY]);
+    H.a[2] = int(offF[FA_XD]);
+    run(FNK_dryx,H);
     }
 
     if(chk)
@@ -2013,8 +2233,8 @@ void fnpf_device::check(lexer *p, fdm_fnpf *c)
         vr = MAX(vr,fabs(c->rhsvec.V[n+kk]));
         }
 
-        // the rows from the column data (reefmg.cpp mf_column, rmg_mf_row)
-        if(rows)
+        // the rows from the column data (reefmg.cpp mf_column, rmg_mf_row); a dry column (A 343 1) is not solved
+        if(rows && !(wd && p->wet[IJ]==0))
         {
         double cc[RMG_MCN];
         for(int m=0; m<RMG_MCN; ++m)

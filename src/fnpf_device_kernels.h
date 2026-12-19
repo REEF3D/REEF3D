@@ -120,6 +120,8 @@ struct fnk_par
     int wt;                      // WENO weights: 0 JS, 1 Z (A 318)
     int icl;                     // fnk_vels: the columns i <= icl are limited to N 61
     int l0o;                     // with l0b: the byte offset of level 0 in the byte block
+    int wd, wk, cr;              // the static coastline (A 343 1): the bytes of the cells, the constants, the factors
+                                 // of the coastline (-1: none)
     sfr g;                       // |W 22|
     sfr ydir;                    // y_dir
     sfr psi, eps;                // WENO5 (weno_nug_func: psi 1e-6, epsilon 0)
@@ -255,6 +257,22 @@ FNK_INL void fnk_st(device sfr *f, int q, const fnk_df v)
     f[2*q] = v.h;
     f[2*q+1] = v.l;
 }
+
+//  the static coastline (A 343 1): the byte of a cell (the kernels of the coastline below); 249 without it
+FNK_INL int fnk_wdb(const fnk_par P, const device fnk_u8 *B, int q)
+{
+    return P.wd>=0 ? int(B[P.wd+q]) : 249;
+}
+
+//  a double-float divided by a number
+FNK_INL fnk_df fnk_df_divs(const fnk_df a, sfr b)
+{
+    const sfr q1 = a.h/b;
+    const fnk_df r = fnk_df_sub(a,fnk_two_prod(q1,b));
+    const sfr q2 = r.h/b;
+    return fnk_quick_two_sum(q1,q2);
+}
+
 
 //  -------------------------------------------------------------------- WENO
 //  weno_nug_func::weno_min_x (r 0, q1..q5 the five face differences from i-3) and weno_max_x (r 3, from i-2)
@@ -477,6 +495,13 @@ FNK_INL void fnk_tend(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     F[P.a[6]+q] = - fx*ex - fy*ey + fz*(1.0f + ex*ex + ey*ey);
 
     F[P.a[7]+q] = - 0.5f*fx*fx - 0.5f*fy*fy + 0.5f*(fz*fz)*(1.0f + ex*ex + ey*ey) - P.g*eta;
+
+    //  the static coastline (A 343 1): no tendency in a dry cell (fnpf_fsfbc_wd::kfsfbc, dfsfbc)
+    if((fnk_wdb(P,B,q)&1)==0)
+    {
+    F[P.a[6]+q] = 0.0f;
+    F[P.a[7]+q] = 0.0f;
+    }
 }
 
 //  a: [0] eta of the time level, [1] of the stage input, [2] of the output, [3] K; [4] .. [7] the same of Fifsf
@@ -585,7 +610,18 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     const device sfr *f = F + P.a[1];
 
     const sfr wl = fnk_val(fnk_df_add(fnk_ld(e,q),fnk_dfv(F[P.a[3]+q],0.0f)));
-    F[P.a[2]+q] = wl>0.0f ? wl : 0.0f;
+
+    //  the static coastline (A 343 1, P.wd, P.wk; WL not below A 344): a dry cell keeps
+    //  its gradients (fnpf_fsfbc_wd::fsfdisc, WETDRY), Fx, Fy of an upwind stencil that is not wet are 0 (A 316 0;
+    //  Ex, Ey are the plain WENO of eta, as on the CPU), and at the front of A 336 Ex, Ey from the wet neighbours
+    //  with Exx = Eyy = 0
+    const sfr wmn = P.wk>=0 ? F[P.wk] : 0.0f;
+    F[P.a[2]+q] = wl>wmn ? wl : wmn;
+
+    const int b = fnk_wdb(P,B,q);
+
+    if((b&1)==0)
+    return;
 
     {
     const device sfr *T = F + P.a[10] + (i+3)*FNK_TW;
@@ -593,9 +629,30 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     const fnk_grad gf = fnk_dweno(P,f,T,q,P.jmax,vel);
     const fnk_grad ge = fnk_dweno(P,e,T,q,P.jmax,vel);
 
-    F[P.a[4]+q] = gf.g;
+    const bool up = (vel>0.0f && (b&8)!=0) || (vel<0.0f && (b&16)!=0);
+
+    F[P.a[4]+q] = up ? gf.g : 0.0f;
     F[P.a[5]+q] = ge.g;
     F[P.a[6]+q] = (ge.dp - ge.dm)/T[37];
+
+    if((b&2)!=0)
+    {
+    const bool bw = (fnk_wdb(P,B,q-P.jmax)&1)!=0;
+    const bool fw = (fnk_wdb(P,B,q+P.jmax)&1)!=0;
+    const sfr gb = bw ? fnk_dif(fnk_ld(e,q),fnk_ld(e,q-P.jmax))/T[36-FNK_TW] : 0.0f;
+    const sfr gw = fw ? fnk_dif(fnk_ld(e,q+P.jmax),fnk_ld(e,q))/T[36] : 0.0f;
+    const sfr fx = F[P.a[4]+q];
+
+    sfr ex = 0.0f;
+    if(fx>0.0f && bw) ex = gb;
+    else if(fx<0.0f && fw) ex = gw;
+    else if(bw && fw) ex = 0.5f*(gb+gw);
+    else if(bw) ex = gb;
+    else if(fw) ex = gw;
+
+    F[P.a[5]+q] = ex;
+    F[P.a[6]+q] = 0.0f;
+    }
     }
 
     //  a[31]: 0, or for REEF3D_FNPF_DEVICE_CHECK 1: the stride of y from a[30] (1), 10 + k: number k of fnk_weno_dbg
@@ -607,9 +664,30 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     const fnk_grad gf = fnk_dweno(P,f,T,q,1,vel);
     const fnk_grad ge = fnk_dweno(P,e,T,q,1,vel);
 
-    F[P.a[7]+q] = gf.g;
+    const bool up = (vel>0.0f && (b&32)!=0) || (vel<0.0f && (b&64)!=0);
+
+    F[P.a[7]+q] = up ? gf.g : 0.0f;
     F[P.a[8]+q] = ge.g;
     F[P.a[9]+q] = (ge.dp - ge.dm)/T[37];
+
+    if((b&2)!=0)
+    {
+    const bool bw = (fnk_wdb(P,B,q-1)&1)!=0;
+    const bool fw = (fnk_wdb(P,B,q+1)&1)!=0;
+    const sfr gb = bw ? fnk_dif(fnk_ld(e,q),fnk_ld(e,q-1))/T[36-FNK_TW] : 0.0f;
+    const sfr gw = fw ? fnk_dif(fnk_ld(e,q+1),fnk_ld(e,q))/T[36] : 0.0f;
+    const sfr fy = F[P.a[7]+q];
+
+    sfr ey = 0.0f;
+    if(fy>0.0f && bw) ey = gb;
+    else if(fy<0.0f && fw) ey = gw;
+    else if(bw && fw) ey = 0.5f*(gb+gw);
+    else if(bw) ey = gb;
+    else if(fw) ey = gw;
+
+    F[P.a[8]+q] = ey;
+    F[P.a[9]+q] = 0.0f;
+    }
     }
 
     if(P.jdir!=0 && P.a[31]==1)
@@ -620,9 +698,30 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     const fnk_grad gf = fnk_dweno(P,f,T,q,sy,vel);
     const fnk_grad ge = fnk_dweno(P,e,T,q,sy,vel);
 
-    F[P.a[7]+q] = gf.g;
+    const bool up = (vel>0.0f && (b&32)!=0) || (vel<0.0f && (b&64)!=0);
+
+    F[P.a[7]+q] = up ? gf.g : 0.0f;
     F[P.a[8]+q] = ge.g;
     F[P.a[9]+q] = (ge.dp - ge.dm)/T[37];
+
+    if((b&2)!=0)
+    {
+    const bool bw = (fnk_wdb(P,B,q-sy)&1)!=0;
+    const bool fw = (fnk_wdb(P,B,q+sy)&1)!=0;
+    const sfr gb = bw ? fnk_dif(fnk_ld(e,q),fnk_ld(e,q-sy))/T[36-FNK_TW] : 0.0f;
+    const sfr gw = fw ? fnk_dif(fnk_ld(e,q+sy),fnk_ld(e,q))/T[36] : 0.0f;
+    const sfr fy = F[P.a[7]+q];
+
+    sfr ey = 0.0f;
+    if(fy>0.0f && bw) ey = gb;
+    else if(fy<0.0f && fw) ey = gw;
+    else if(bw && fw) ey = 0.5f*(gb+gw);
+    else if(bw) ey = gb;
+    else if(fw) ey = gw;
+
+    F[P.a[8]+q] = ey;
+    F[P.a[9]+q] = 0.0f;
+    }
     }
 
     if(P.jdir!=0 && P.a[31]>=10)
@@ -836,6 +935,14 @@ FNK_INL void fnk_rhs(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
     const int inn = fnk_in(wall,i), iss = fnk_is(wall,i);
     const int jw = fnk_jw(wall,j), je = fnk_je(wall,j);
 
+    //  the static coastline (A 343 1): a dry column is not solved (act 0)
+    if((fnk_wdb(P,B,q)&1)==0)
+    {
+    for(int k=0; k<nz; ++k)
+    fnk_st(R,fnk_rq(P,i,j,k),fnk_dfv(0.0f,0.0f));
+    return;
+    }
+
     const sfr dxc = F[P.a[9]+(i+3)*FNK_TW+38];
     const sfr dyc = F[P.a[10]+(j+3)*FNK_TW+38];
 
@@ -913,13 +1020,14 @@ FNK_INL void fnk_sv(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, dev
     const int i = fnk_ci(P,g), j = fnk_cj(P,g);
     device sfr *X = fnk_l0(P,F,B,0);
     device sfr *N = F + P.a[1];
+    const bool wet = (fnk_wdb(P,B,fnk_s(P,i,j))&1)!=0;
 
     for(int k=0; k<P.knoz; ++k)
     {
         const int q = fnk_rq(P,i,j,k);
         const fnk_df f = fnk_ld(X,q);
 
-        if((P.sv&1)!=0 && P.svb!=0.0f)
+        if((P.sv&1)!=0 && P.svb!=0.0f && wet)
         fnk_st(X,q,fnk_df_add(f,fnk_two_prod(P.svb,fnk_dif(fnk_ld(N,q),f))));
 
         if((P.sv&2)!=0)
@@ -942,7 +1050,14 @@ FNK_INL void fnk_fz(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, dev
     for(int m=1; m<P.npt; ++m)
     v += F[P.a[4]+m]*fnk_dif(fnk_ld(X,fnk_rq(P,i,j,P.knoz-m)),f0);
 
-    F[P.a[3]+q] = F[P.a[2]+q]*v;
+    //  the static coastline (A 343 1): 0 in a dry cell (fnpf_fsfbc_wd::fsfwvel), times the factor of the coastline
+    //  (P.cr, coastline_Fz)
+    sfr fz = (fnk_wdb(P,B,q)&1)!=0 ? F[P.a[2]+q]*v : 0.0f;
+
+    if(P.cr>=0)
+    fz *= F[P.cr+q];
+
+    F[P.a[3]+q] = fz;
 }
 
 //  a: [0] Fi (level 0), [1] Fifsf (double-float slice), [2] the metrics of the columns, [3] Fz, [7] the table of x,
@@ -980,9 +1095,163 @@ FNK_INL void fnk_vels(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
         if(w>=P.n61)  w =  P.c95*P.n61;
     }
 
+    //  the static coastline (A 343 1): 0 next to a dry cell, times the factor of the coastline (P.cr, coastline_vel_sl)
+    if((fnk_wdb(P,B,q)&4)!=0)
+    u = v = w = 0.0f;
+
+    if(P.cr>=0)
+    {
+    const sfr r = F[P.cr+q];
+    u *= r;
+    v *= r;
+    w *= r;
+    }
+
     F[P.a[4]+q] = u;
     F[P.a[5]+q] = v;
     F[P.a[6]+q] = w;
+}
+
+//  ------------------------------------------------------ the static coastline (A 343 1)
+//  fnpf_fsfbc_wd: one byte per cell of a slice (with its ghost cells), from the wet mask of the run, which A 343 1
+//  does not change: 1 wet, 2 the front of A 336 (a dry cell within three cells), 4 a dry cell among the eight
+//  neighbours (velcalc_sig: the velocities 0), 8, 16 the WENO stencil of x upwind from the left, from the right is
+//  wet, 32, 64 of y, 128 a donor of the clamp (wet inside the domain). Without them (a[slot] < 0) every cell is wet.
+//  (fnk_wdb, before the kernels)
+
+//  a double-float slice times a factor per cell (the coastline band, fnpf_fsfbc_wd::coastline_eta, _fi): a: [0] the
+//  slice, [1] the factors (1: unchanged)
+FNK_INL void fnk_cmul(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int q = fnk_s(P,fnk_ci(P,g),fnk_cj(P,g));
+    const sfr r = F[P.a[1]+q];
+
+    if(r!=1.0f)
+    fnk_st(F+P.a[0],q,fnk_df_muls(fnk_ld(F+P.a[0],q),fnk_dfv(r,0.0f)));
+}
+
+//  the dry columns keep their potential (REEFMG leaves them out of the solve; the outer iteration of the device adds
+//  its corrections everywhere): list of the dry columns: a: [0] Fi (level 0), [2] their potential (double-float, nz
+//  per column); I: [1] i, j per column
+FNK_INL void fnk_dryx(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    device sfr *X = fnk_l0(P,F,B,0);
+    const int i = I[P.a[1]+2*g], j = I[P.a[1]+2*g+1];
+
+    for(int k=0; k<P.knoz; ++k)
+    fnk_st(X,fnk_rq(P,i,j,k),fnk_ld(F+P.a[2],g*P.knoz+k));
+}
+
+//  fnpf_fsfbc_wd::wetdry, A 343 1, A 337 >= 1, first part: a wet cell with WL <= A 344 gets eta = 1.1 A 344 - depth
+//  and Fifsf the mean of its wet neighbours (wet_nb_average), the volume added (wd_dvol) and the number of its
+//  donors (wd_nwet). a: [0] eta, [1] Fifsf (double-float), [2] the depth, [3] its low parts, [4] the bytes, [5] the
+//  volume (double-float), [6] the donors, [7] Fifsf of the clamped cell (double-float), [8] 1 where clamped, [9] the
+//  constants A 344, 1.1 A 344 (double-float)
+FNK_INL void fnk_wd1(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+    device sfr *e = F + P.a[0];
+    const device sfr *f = F + P.a[1];
+    const device sfr *k = F + P.wk;
+    const int b = fnk_wdb(P,B,q);
+    const fnk_df dep = fnk_dfv(F[P.a[2]+q],F[P.a[3]+q]);
+
+    fnk_df dv = fnk_dfv(0.0f,0.0f);
+    sfr nw = 0.0f, cf = 0.0f;
+
+    if((b&1)!=0)
+    {
+        const fnk_df et = fnk_ld(e,q);
+
+        if(fnk_dif(fnk_df_add(et,dep),fnk_dfv(k[0],k[1]))<=0.0f)
+        {
+            const fnk_df ew = fnk_df_sub(fnk_dfv(k[2],k[3]),dep);
+            dv = fnk_df_sub(ew,et);
+            fnk_st(e,q,ew);
+
+            const int sx = P.jmax;
+            fnk_df s = fnk_dfv(0.0f,0.0f);
+            sfr n = 0.0f;
+
+            if((fnk_wdb(P,B,q-sx)&128)!=0) {s = fnk_df_add(s,fnk_ld(f,q-sx)); n += 1.0f;}
+            if((fnk_wdb(P,B,q+sx)&128)!=0) {s = fnk_df_add(s,fnk_ld(f,q+sx)); n += 1.0f;}
+
+            if(P.jdir==1)
+            {
+            if((fnk_wdb(P,B,q-1)&128)!=0) {s = fnk_df_add(s,fnk_ld(f,q-1)); n += 1.0f;}
+            if((fnk_wdb(P,B,q+1)&128)!=0) {s = fnk_df_add(s,fnk_ld(f,q+1)); n += 1.0f;}
+            }
+
+            fnk_st(F+P.a[7],q,n>0.0f ? fnk_df_divs(s,n) : fnk_ld(f,q));
+            cf = 1.0f;
+        }
+    }
+
+    if(dv.h!=0.0f || dv.l!=0.0f)
+    {
+        const int sx = P.jmax;
+        if((fnk_wdb(P,B,q-sx)&128)!=0) nw += 1.0f;
+        if((fnk_wdb(P,B,q+sx)&128)!=0) nw += 1.0f;
+
+        if(P.jdir==1)
+        {
+        if((fnk_wdb(P,B,q-1)&128)!=0) nw += 1.0f;
+        if((fnk_wdb(P,B,q+1)&128)!=0) nw += 1.0f;
+        }
+    }
+
+    fnk_st(F+P.a[5],q,dv);
+    F[P.a[6]+q] = nw;
+    F[P.a[8]+q] = cf;
+}
+
+//  ... second part: the clamped cells take their Fifsf, a donor gives its share of the volume of the clamped
+//  neighbours (wd_redistribute, a[11] 1: A 334 1), not below A 344, and WL = eta + depth everywhere.
+//  a: as fnk_wd1, [10] WL (out)
+FNK_INL void fnk_wd2(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+    device sfr *e = F + P.a[0];
+    const device sfr *k = F + P.wk;
+    const device sfr *dv = F + P.a[5];
+    const device sfr *nw = F + P.a[6];
+    const int b = fnk_wdb(P,B,q);
+    const fnk_df dep = fnk_dfv(F[P.a[2]+q],F[P.a[3]+q]);
+
+    if(F[P.a[8]+q]>0.5f)
+    fnk_st(F+P.a[1],q,fnk_ld(F+P.a[7],q));
+
+    if(P.a[11]==1 && (b&128)!=0)
+    {
+        fnk_df take = fnk_dfv(0.0f,0.0f);
+        const int sx = P.jmax;
+
+        if(i>0 && nw[q-sx]>0.5f)        take = fnk_df_add(take,fnk_df_divs(fnk_ld(dv,q-sx),nw[q-sx]));
+        if(i<P.knox-1 && nw[q+sx]>0.5f) take = fnk_df_add(take,fnk_df_divs(fnk_ld(dv,q+sx),nw[q+sx]));
+
+        if(P.jdir==1)
+        {
+        if(j>0 && nw[q-1]>0.5f)        take = fnk_df_add(take,fnk_df_divs(fnk_ld(dv,q-1),nw[q-1]));
+        if(j<P.knoy-1 && nw[q+1]>0.5f) take = fnk_df_add(take,fnk_df_divs(fnk_ld(dv,q+1),nw[q+1]));
+        }
+
+        if(fnk_val(take)>0.0f)
+        {
+            fnk_df lim = fnk_df_sub(fnk_df_add(fnk_ld(e,q),dep),fnk_dfv(k[0],k[1]));
+
+            if(fnk_val(lim)<0.0f)
+            lim = fnk_dfv(0.0f,0.0f);
+
+            if(fnk_dif(take,lim)>0.0f)
+            take = lim;
+        }
+
+        fnk_st(e,q,fnk_df_sub(fnk_ld(e,q),take));
+    }
+
+    F[P.a[10]+q] = fnk_val(fnk_df_add(fnk_ld(e,q),dep));
 }
 
 //  ------------------------------------------------------ breaking (A 350 1)
@@ -1037,7 +1306,7 @@ FNK_INL void fnk_brk1(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
         by = 20.0f;
     }
 
-    if((P.a[8]&2)!=0)
+    if((P.a[8]&2)!=0 && (fnk_wdb(P,B,q)&1)!=0)
     {
         const sfr et = fnk_dif(fnk_ld(F+P.a[0],q),fnk_ld(F+P.a[1],q))/P.svb;
 
@@ -1254,6 +1523,40 @@ FNK_INL void fnk_damp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     const sfr ae = P.ydir*visc/(TY[36-FNK_TW]*TY[37]);
     const sfr aw = P.ydir*visc/(TY[36]*TY[37]);
 
+    //  the static coastline (A 343 1), fnpf_fsfbc_wd::damping: a dry cell becomes 0; a wall takes
+    //  no coupling (the zero gradient of the new value), a dry neighbour the old value of the cell
+    if(P.wd>=0)
+    {
+        if((B[P.wd+q]&1)==0)
+        {
+        fnk_st(F+P.a[2],q,fnk_dfv(0.0f,0.0f));
+        return;
+        }
+
+        const fnk_df f0 = fnk_ld(F+P.a[0],q);
+        const int sx = P.jmax;
+        const sfr A[4] = {as,an,ae,aw};
+        const int o[4] = {-sx,sx,-1,1};
+        const bool in[4] = {i>0, i<P.knox-1, j>0, j<P.knoy-1};
+        sfr r = 0.0f, d = 0.0f;
+
+        for(int m=0; m<(P.jdir==1 ? 4 : 2); ++m)
+        if(in[m])
+        {
+            d += A[m];
+
+            if((B[P.wd+q+o[m]]&1)!=0)
+            r += A[m]*fnk_dif(fnk_ld(x,q+o[m]),xc);
+            else
+            r += A[m]*fnk_dif(f0,xc);
+        }
+
+        r = fnk_dif(f0,xc) + P.cdt*r;
+
+        fnk_st(F+P.a[2],q,fnk_df_add(xc,fnk_dfv(r/(1.0f + P.cdt*d),0.0f)));
+        return;
+    }
+
     sfr r = as*fnk_dif(fnk_ld(x,q-P.jmax),xc) + an*fnk_dif(fnk_ld(x,q+P.jmax),xc);
 
     if(P.jdir==1)
@@ -1271,7 +1574,8 @@ FNK_INL void fnk_damp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
 //  the kernels: name, kind of launch (2: columns, 1: a list)
 #define FNK_KERNELS(X) \
     X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2) X(wave,1) \
-    X(copyd,2) X(copya,1) X(ghosts,1) X(brk1,2) X(brk2,2) X(vb,2) X(brow,1) X(damp,2) X(vrow,1)
+    X(copyd,2) X(copya,1) X(ghosts,1) X(brk1,2) X(brk2,2) X(vb,2) X(brow,1) X(damp,2) X(vrow,1) \
+    X(cmul,2) X(wd1,2) X(wd2,2) X(dryx,1)
 
 enum fnk_kernel {
 #define FNK_ENUM(name,kind) FNK_##name,
@@ -1283,7 +1587,7 @@ FNK_N};
 struct fnk_host_par
 {
     int imin=0, jmin=0, jmax=0, ns=0, knox=0, knoy=0, knoz=0, jdir=0;
-    int i0=0, j0=0, ni=0, nj=0, n=0, hh=0, si=0, sk=0, l0b=0, npt=0, sv=0, wt=0, icl=5, l0o=0;
+    int i0=0, j0=0, ni=0, nj=0, n=0, hh=0, si=0, sk=0, l0b=0, npt=0, sv=0, wt=0, icl=5, l0o=0, wd=-1, wk=-1, cr=-1;
     double g=9.81, ydir=1.0, psi=1.0e-6, eps=0.0, ca=0.0, cdt=0.0, svb=0.0, n61=500.0, wtiny=1.0e-20, wmin=1.0e-5, c95=0.95;
     int a[32]={0};
 };
@@ -1292,7 +1596,7 @@ template<class PAR,class REAL> void fnk_par_from(PAR &Q,const fnk_host_par &H)
 {
     Q.imin=H.imin; Q.jmin=H.jmin; Q.jmax=H.jmax; Q.ns=H.ns; Q.knox=H.knox; Q.knoy=H.knoy; Q.knoz=H.knoz; Q.jdir=H.jdir;
     Q.i0=H.i0; Q.j0=H.j0; Q.ni=H.ni; Q.nj=H.nj; Q.n=H.n; Q.hh=H.hh; Q.si=H.si; Q.sk=H.sk; Q.l0b=H.l0b;
-    Q.npt=H.npt; Q.sv=H.sv; Q.wt=H.wt; Q.icl=H.icl; Q.l0o=H.l0o;
+    Q.npt=H.npt; Q.sv=H.sv; Q.wt=H.wt; Q.icl=H.icl; Q.l0o=H.l0o; Q.wd=H.wd; Q.wk=H.wk; Q.cr=H.cr;
     Q.g=REAL(H.g); Q.ydir=REAL(H.ydir); Q.psi=REAL(H.psi); Q.eps=REAL(H.eps); Q.ca=REAL(H.ca); Q.cdt=REAL(H.cdt);
     Q.svb=REAL(H.svb); Q.n61=REAL(H.n61); Q.wtiny=REAL(H.wtiny); Q.wmin=REAL(H.wmin); Q.c95=REAL(H.c95); Q.pad1=REAL(0.0);
     for(int m=0;m<32;++m) Q.a[m]=H.a[m];
@@ -1301,7 +1605,7 @@ template<class PAR,class REAL> void fnk_par_from(PAR &Q,const fnk_host_par &H)
 //  the work items of a launch
 inline long fnk_items(int kernel,const fnk_host_par &H)
 {
-    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave || kernel==FNK_copya || kernel==FNK_ghosts || kernel==FNK_brow || kernel==FNK_vrow)
+    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave || kernel==FNK_copya || kernel==FNK_ghosts || kernel==FNK_brow || kernel==FNK_vrow || kernel==FNK_dryx)
     return H.n;
 
     return long(H.ni)*H.nj;
@@ -1334,6 +1638,10 @@ inline void fnk_run(int kernel,const fnk_par &P,sfr *F,fnk_u8 *B,int *I,long g0,
     case FNK_brow:    for(long g=g0;g<g1;++g) fnk_brow(P,int(g),F,B,I); break; \
     case FNK_damp:    for(long g=g0;g<g1;++g) fnk_damp(P,int(g),F,B,I); break; \
     case FNK_vrow:    for(long g=g0;g<g1;++g) fnk_vrow(P,int(g),F,B,I); break; \
+    case FNK_cmul:    for(long g=g0;g<g1;++g) fnk_cmul(P,int(g),F,B,I); break; \
+    case FNK_wd1:     for(long g=g0;g<g1;++g) fnk_wd1(P,int(g),F,B,I); break; \
+    case FNK_wd2:     for(long g=g0;g<g1;++g) fnk_wd2(P,int(g),F,B,I); break; \
+    case FNK_dryx:    for(long g=g0;g<g1;++g) fnk_dryx(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

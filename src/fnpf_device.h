@@ -104,11 +104,16 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_VB, FA_RM,                   // the breaking viscosity; per row its largest value and the breaking cells
                 FA_J0, FA_J1,                   // the sweeps of the damping (double-float slices)
                 FA_VM,                          // per row the largest |Us|, |Vs|, |Ws| (the time step)
+                FA_WDK, FA_DL, FA_CR,           // the static coastline (A 343 1): A 344, 1.1 A 344 (double-float), the low
+                                                // parts of the depth, the factors of the coastline (eta, Fifsf, Fz and u)
+                FA_DV, FA_NW, FA_DFF, FA_CF,    // ... the clamp of wetdry: the volume, the donors, Fifsf, 1 where clamped
+                FA_XD,                          // ... the potential of the dry columns (double-float)
                 FA_N};
 
 //  arrays of bytes
 enum fnf_byte {FB_WALL=0,                       // the walls of the columns: 1 i-1, 2 i+1, 4 j-1, 8 j+1
                FB_RMG,                          // level 0 of the REEFMG device hierarchy (N 60 1/2)
+               FB_WD,                           // the static coastline (A 343 1): the cells (fnk_wdb)
                FB_N};
 
 //  arrays of integers
@@ -116,6 +121,7 @@ enum fnf_int {FI_GE=0, FI_GF,                   // the ghost cell lists of eta a
               FI_ZE, FI_ZF,                     // the cells of the zone columns of eta and of Fifsf
               FI_WS,                            // the places of the columns of the wave among the targets (eta, Fifsf)
               FI_GZ, FI_G1,                     // the ghost cell lists of the flags (gcsl 50) and of vb (gcsl 1)
+              FI_DRY,                           // the dry columns (A 343 1): i, j
               FI_N};
 
 class fnpf_device_backend
@@ -221,6 +227,10 @@ public:
     long syncs() const {return nsync;}
     long memory_bytes() const {return bytes;}
     long zone_columns() const {return nze + nzf;}
+    //  the static coastline: the dry columns, the cells of the coastline band
+    long dry_columns() const {return ndry;}
+    long coast_cells() const {return ncoast;}
+    bool static_coast() const {return wd;}
     //  after the wait at the end of a step: umax, vmax, wmax (as fnpf_timestep takes them) and viscmax
     void step_max(lexer*,double *m);
     //  eta alone to the host
@@ -308,6 +318,12 @@ private:
     void breaking(lexer*,int s,int Eo);
     void damping(lexer*,int f,double alpha,double alpha_eta);
     void wave_launch(lexer*,ioflow*);
+
+    //  the static coastline (A 343 1, fnpf_fsfbc_wd): the wet mask of the run does not change; dry columns are
+    //  not solved, a dry neighbour is a wall
+    bool wd=false;
+    long ndry=0, ncoast=0;
+    void wetdry(lexer*,int Eo,int Fo);
     slice *z0=nullptr, *z1=nullptr;
 
     //  the start value of the solves (fnpf_laplace_cds2::start_value)
