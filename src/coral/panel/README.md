@@ -826,7 +826,8 @@ a row, so the cost is small (we 3: 79 x 15 becomes 79 x 31). Beside the wall (`p
 48 x 10), old / now / 3 L wide: lambda/L 2.5: B33 322 / 295 / 293, A33 61 / 54 / 55, far-field added resistance 201 /
 190 / 191; lambda/L 2: B33 300 / 287 / 287; lambda/L 1.5 (longest wave 1.48 L): unchanged. Results of long waves at
 speed computed before coral 200 on the default grid change accordingly (KCS, Fn 0.26, lambda/L 2: the longest wave
-2.0 L, so 0.8 L instead of 0.6 L; not rerun).
+2.0 L, so 0.8 L instead of 0.6 L: heave 0.993 -> 1.005, 1.011 on 3 L; the paper's runs have `fs_width 1.0` and do not
+change, validation/13_kcs `task18_fs_wave/`).
 
 ### The added resistance a third way: the control surface (`control <c>`; coral 197)
 
