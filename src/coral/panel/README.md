@@ -251,7 +251,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
            [roll_linear <B44>] [roll_ikeda [roll_stations <n>] [roll_og <OG>] [roll_bilge_keel <b> <x0> <x1>] [roll_nu <nu>]
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]
   rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
-           [pair <d>] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
+           [pair <d> [whole]] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
@@ -801,6 +801,38 @@ with the wall (B33 + B39) within 17 %, the single hull's within 6 %; the added m
 single hull included. On a larger grid for omega < 6 (fs_up 1.0, fs_down 3.0, fs_width 2.5: the default one gives the
 single hull's B33 at omega 3 as 151 against 362 kg/s, test 385); omega 2 (tau 0.30) is useless for the single hull too.
 The output has A39 and B39 at the end of the pair's row. Oblique waves and sway, roll, yaw of two ships: no experiment.
+
+### Two ships without the symmetry about y = 0 (`rankine_options::ships`, `pair <d> whole`; coral 202)
+
+The first step towards two different ships anywhere abreast of each other (route B). With `rankine_options::ships`
+(one entry per ship: reference point, centre of gravity, mass, inertia) the solver uses no image about y = 0: the mesh
+holds every ship whole (body b = ship b, each symmetric about its own centre plane y = `ref(1)`), the free-surface grid
+lies above the first ship, between the ships (twice the rows of the pair's half gap) and below the last, the double-body
+flow and the unsteady potentials are solved in one system with all 6 n rigid modes and the whole incident wave. Results
+as for `pair`: 12 x 12 A, B, M, C, X and xi in the ships' modes, `raw_near` and `raw_near_b` per ship, `raw` (far field)
+of both. The ships may differ (hull, mass); for now their stems and sterns must lie at the same x (the grid's columns
+are set on one waterline; different lengths and a longitudinal offset are the next step), the solver is dense, and
+generalized modes, near_fade, steady_restoring, control and the database are refused. In the input so far only
+`pair <d> whole`: the identical pair solved this way, as a check.
+
+Measured (Wigley L 3 m, 30 x 6 panels per side, Fn 0.3, lambda/L 1.5, fs_per_wave 8; unit test `test_rankine_ships`):
+
+| case | against | A, B, X, xi | Raw | Raw_near |
+|---|---|---|---|---|
+| one ship, heading 150 deg (360 + 2656 panels) | the half with images (180 + 1328) | 6e-15 | 8e-16 | 7e-15 |
+| two identical ships 0.6 m apart, heading 150 deg (720 + 3320) | `pair 0.3` (360 + 1660) | 1.1e-6 | 1.3e-6 | 9e-5 |
+| two different ships (B 0.3 / 0.2 m, T 0.1875 / 0.15 m) 2 L apart, head waves | each alone | heave 0.2 %, 0.07 %; pitch 0.4 %, 0.08 % | 1890 against 1896 (sum) | 1404 / 1442, 289 / 295 |
+| the different ships 0.6 m apart, heading 150 deg | swapped, heading 210 deg (mirror image) | motions 1.9e-6 | 1.6e-4 | 1.7e-3 |
+
+(The pair is not reproduced to rounding because ship B's panels are the shifted hull's, not the mirror image's; the
+swapped case because the grid's columns sit on the first ship's waterline, whose extrapolated ends differ by 1e-5 L
+between the two hulls.) In the close case the two different ships move differently: heave 0.861 and 0.841 per unit wave
+amplitude.
+
+Cost, Siregar's model beside the wall (validation/26_two_ships, `pair 0.7385`, 60 x 12 mesh, lambda 3.61 m): 1440 +
+2464 panels, 6.6 s, 1.2 GB with `pair`; 2880 + 4928 panels, 15.1 s, 3.9 GB with `pair 0.7385 whole`; heave 1.740317 /
+1.740318, pitch 4.227038 / 4.227044, Raw 16089.0 / 16089.1, A33 57.32406 / 57.32408, B33 257.7839 / 257.7840, Raw_near
+9032.97 / 9032.95.
 
 ### The free-surface grid's width at low frequency (`fs_wave <f>`; coral 200)
 

@@ -182,6 +182,18 @@ namespace coral
         // seakeeping_result 12 x 12, raw_near ship A's and raw_near_b ship B's added resistance; raw (far field) of the
         // pair together. Dense solver; not with generalized modes, near_fade, steady_restoring or the database
         double pair = 0.0;
+        // ships (one or two entries): the solution without the symmetry about y = 0, for two ships that differ or lie
+        // anywhere abreast of each other at the same speed. The mesh holds body b = ship b whole (both sides), each
+        // symmetric about its own centre plane y = ships[b].ref(1), the ships' waterlines apart; the free-surface grid
+        // lies on both sides of every ship and between them, and nothing is mirrored. Six rigid modes per ship about
+        // its ref (global axes), 6 n in all: A, B, X, xi, M, C of seakeeping_result in the ships' modes as for pair,
+        // raw_near the first ship's and raw_near_b the second's added resistance, raw (far field) of all together.
+        // Mass, centre of gravity and inertia per ship from here (those of seakeeping_options are not used; mass 0: the
+        // displacement). Two identical ships abreast give the results of pair (the same panels: to rounding) at four
+        // times the unknowns. For now the ships' stems and sterns at the same x; dense solver; not with pair,
+        // generalized modes, near_fade, steady_restoring, control or the database
+        struct ship {Vec3 ref = Vec3::Zero(), cog = Vec3::Zero(); double mass = 0.0; Mat3 inertia = Mat3::Zero();};
+        std::vector<ship> ships;
         // control > 0: the added resistance a third way (seakeeping_result::raw_ctrl), from the momentum through a
         // vertical control surface about the ship, this far [L] from the waterline (ahead of the stem, behind the stern
         // and to the side; pair: one about each ship, the inner side at most half way to the centre plane, and one
@@ -261,7 +273,7 @@ namespace coral
         rankine_options o;
         panel_mesh mesh;
         hull_waterline wl;
-        std::vector<panel> hull;           // y > 0
+        std::vector<panel> hull;           // y > 0 (ships: all)
         int nH = 0, nF = 0;
         double L = 0.0;
         Eigen::VectorXd sdb;               // double-body sources per U = 1 (with images about y = 0 and z = 0)
@@ -286,6 +298,11 @@ namespace coral
         int ND = 6;                        // 6 + the generalized modes (pair: 12, the six rigid modes in both parities)
         int nflex = 0;                     // the generalized modes
         bool pair = false;
+        // ships (rankine_options::ships): no images about y = 0, every panel of every ship in hull, hb its ship
+        bool whole = false;
+        int nsh = 1;
+        std::vector<int> hb;
+        std::vector<hull_waterline> wls;   // per ship, about its centre plane
         double yc = 0.0;                   // pair: the centre plane of ship A
         std::vector<int> par;              // the parity of each mode about y = 0
         // the hydrostatic restoring (6 + M square) about the reference point, without the weight

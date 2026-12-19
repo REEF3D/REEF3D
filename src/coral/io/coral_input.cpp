@@ -3313,6 +3313,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     // pair <d>: two identical ships abreast, their centre planes at y = +d and -d (rankine_options::pair):
                     // the mesh is moved to y = +d (ship A), with it the reference point and the centre of gravity
                     panel_mesh pmp;
+                    if(it.has("whole") && !it.has("pair")) it.fail("whole: with pair <d>");
                     if(it.has("pair"))
                     {
                         rk.pair = it.get("pair", 0.0);
@@ -3322,6 +3323,17 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                         pmp.append(pm, 0, 1.0, 0.0, Vec3(0.0, rk.pair, 0.0));
                         rk.ref = ref0 + Vec3(0.0, rk.pair, 0.0);
                         so.cog(1) += rk.pair;
+                        // pair <d> whole: the same two ships without the symmetry about y = 0 (rankine_options::ships), ship
+                        // B meshed as well: the same results from four times the unknowns, the check of that solution
+                        if(it.has("whole"))
+                        {
+                            pmp.append(pm, 1, 1.0, 0.0, Vec3(0.0, -rk.pair, 0.0));
+                            Mat3 ib = so.inertia;
+                            ib(0,1) = -ib(0,1); ib(1,0) = -ib(1,0); ib(1,2) = -ib(1,2); ib(2,1) = -ib(2,1);
+                            rk.ships.push_back({rk.ref, so.cog, so.mass, so.inertia});
+                            rk.ships.push_back({Vec3(rk.ref(0), -rk.ref(1), rk.ref(2)), Vec3(so.cog(0), -so.cog(1), so.cog(2)), so.mass, ib});
+                            rk.pair = 0.0;
+                        }
                         rs = std::make_unique<rankine_seakeeping>(pmp, rk);
                     }
                     else
@@ -3480,14 +3492,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             std::fprintf(f, " %.6e %.6e %.6e %.6e %.6e %.6e", r.raw_near, r.raw_near_fixed, r.raw_near_parts(0),
                                          r.raw_near_parts(1), r.raw_near_parts(2), r.raw_near_parts(3));
                             for(int q=6; q<(int)r.xi.size(); ++q) std::fprintf(f, " %.6e %.4f", std::abs(r.xi(q)), std::arg(r.xi(q))*180.0/M_PI);
-                            if(rk.pair > 0.0) std::fprintf(f, " %.6e %.6e %.6e %.6e", r.raw_near_b, r.raw_near_fixed_b, r.A(2,8), r.B(2,8));
+                            if(it.has("pair")) std::fprintf(f, " %.6e %.6e %.6e %.6e", r.raw_near_b, r.raw_near_fixed_b, r.A(2,8), r.B(2,8));
                             if(so.roll_b44) std::fprintf(f, " %.6e %.4f", r.b44_visc, std::arg(r.xi(3))*180.0/M_PI);
                             if(rk.control > 0.0) std::fprintf(f, " %.6e %.6e", r.raw_ctrl, r.raw_ctrl_fixed);
-                            if(rk.control > 0.0 && rk.pair > 0.0)
+                            if(rk.control > 0.0 && it.has("pair"))
                                 std::fprintf(f, " %.6e %.6e %.6e %.6e", r.raw_ctrl_b, r.raw_ctrl_fixed_b, r.raw_ctrl_gap, r.raw_ctrl_fixed_gap);
                             std::fprintf(f, "\n");
                         }
-                        if(it.has("equations") && rk.pair > 0.0) it.fail("equations: not with pair");
+                        if(it.has("equations") && it.has("pair")) it.fail("equations: not with pair");
                         if(it.has("equations"))
                         {
                             // the motions' equation per frequency (Rankine): the complex wave forces and motions and the

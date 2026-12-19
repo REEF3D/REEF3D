@@ -2704,6 +2704,105 @@ static void test_hull_pressure()
 // mirror image by the solver's images. Far apart: the single ship; oblique waves: the heading mirrored swaps the ships;
 // at zero speed: the two-body panel solver, with the coupling between the ships
 // the added resistance from the momentum through a control surface (rankine_options::control)
+static void test_rankine_ships()
+{
+    // ships (coral 202): the solution without the symmetry about y = 0
+    const double L = 3.0, g = 9.81, rho = 1000.0;
+    const panel_mesh w = panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), w2 = panel_mesh::wigley(L, 0.2, 0.15, 30, 6, 0.2);
+    auto ship = [&](const panel_mesh &h, double d) {panel_mesh m; m.append(h, 0, 1.0, 0.0, Vec3(0.0, d, 0.0)); return m;};
+    const panel_mesh one = ship(w, 0.0), one2 = ship(w2, 0.0);
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false;
+    seakeeping_options so;
+    so.U = 0.3*std::sqrt(g*L);
+    so.cog = Vec3(0.0, 0.0, -0.0175);
+    so.inertia = (rho*one.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+    so.free = {2, 4};
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    so.m_range = 5.0;
+    const Mat3 in2 = (rho*one2.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+    auto rel = [](const seakeeping_result &a, const seakeeping_result &b)
+    {
+        return std::max({(a.A - b.A).norm()/a.A.norm(), (a.B - b.B).norm()/a.B.norm(), (a.X - b.X).norm()/a.X.norm(), (a.xi - b.xi).norm()/a.xi.norm()});
+    };
+    // two ships: hull h1 at y = +d, h2 at y = -d
+    auto ships = [&](const panel_mesh &h1, const Mat3 &i1, const panel_mesh &h2, const Mat3 &i2, double d, double beta)
+    {
+        panel_mesh two;
+        two.append(h1, 0, 1.0, 0.0, Vec3(0.0, d, 0.0));
+        two.append(h2, 1, 1.0, 0.0, Vec3(0.0, -d, 0.0));
+        rankine_options r2 = ro;
+        r2.ships.push_back({Vec3(0.0, d, 0.0), Vec3(0.0, d, so.cog(2)), 0.0, i1});
+        r2.ships.push_back({Vec3(0.0, -d, 0.0), Vec3(0.0, -d, so.cog(2)), 0.0, i2});
+        seakeeping_options s2 = so;
+        s2.beta = beta;
+        rankine_seakeeping y(two, r2);
+        return y.solve(s2)[0];
+    };
+    const double b150 = 150.0*M_PI/180.0, b210 = 210.0*M_PI/180.0;
+    // one ship, heading 150 deg: the half with its images against the whole
+    {
+        seakeeping_options s1 = so;
+        s1.beta = b150;
+        rankine_seakeeping rs(one, ro);
+        const seakeeping_result a = rs.solve(s1)[0];
+        rankine_options rw = ro;
+        rw.ships.push_back({Vec3::Zero(), so.cog, 0.0, so.inertia});
+        rankine_seakeeping rsw(one, rw);
+        const seakeeping_result b = rsw.solve(s1)[0];
+        const double e = rel(a, b), er = std::fabs(b.raw/a.raw - 1.0), en = std::fabs(b.raw_near/a.raw_near - 1.0);
+        check(rsw.n_hull() == 2*rs.n_hull() && rsw.n_fs() == 2*rs.n_fs() && e < 1e-10 && er < 1e-8 && en < 1e-8,
+              fmt("Rankine ships, one ship without the symmetry, heading 150 deg: A, B, X, xi of the half with images within %.1e, Raw %.1e, Raw_near %.1e",
+                  e, er, en));
+    }
+    // two identical ships 0.6 m apart: pair
+    {
+        rankine_options rp = ro;
+        rp.pair = 0.3; rp.ref = Vec3(0.0, 0.3, 0.0);
+        seakeeping_options sp = so;
+        sp.cog(1) += 0.3; sp.beta = b150;
+        rankine_seakeeping x(ship(w, 0.3), rp);
+        const seakeeping_result a = x.solve(sp)[0], b = ships(w, so.inertia, w, so.inertia, 0.3, b150);
+        const double e = rel(a, b), er = std::fabs(b.raw/a.raw - 1.0);
+        const double en = std::max(std::fabs(b.raw_near/a.raw_near - 1.0), std::fabs(b.raw_near_b/a.raw_near_b - 1.0));
+        check(b.A.rows() == 12 && e < 1e-4 && er < 1e-4 && en < 1e-3,
+              fmt("  two identical ships 0.6 m apart, heading 150 deg: the 12 x 12 A, B, X, xi of pair within %.1e, Raw %.1e, Raw_near of each %.1e",
+                  e, er, en));
+    }
+    // two different ships (breadth 0.3 and 0.2 m, draught 0.1875 and 0.15 m), centre planes 2 L apart, head waves: each as alone
+    {
+        rankine_seakeeping rs(one, ro), rs2(one2, ro);
+        seakeeping_options s2 = so;
+        s2.inertia = in2;
+        const seakeeping_result a = rs.solve(so)[0], b = rs2.solve(s2)[0], c = ships(w, so.inertia, w2, in2, 3.0, M_PI);
+        const double e3 = std::abs(c.xi(2)/a.xi(2) - 1.0), e5 = std::abs(c.xi(4)/a.xi(4) - 1.0);
+        const double f3 = std::abs(c.xi(8)/b.xi(2) - 1.0), f5 = std::abs(c.xi(10)/b.xi(4) - 1.0);
+        check(e3 < 0.02 && e5 < 0.02 && f3 < 0.02 && f5 < 0.02 && std::abs(a.xi(4)/b.xi(4) - 1.0) > 0.03,
+              fmt("  two different ships 2 L apart, head waves: heave and pitch of each alone within %.1e, %.1e (first), %.1e, %.1e (second)", e3, e5, f3, f5));
+        char t[240];
+        std::snprintf(t, sizeof(t), "    added resistance: near field %.1f (alone %.1f) and %.1f (alone %.1f), far field of both %.1f (the two alone %.1f)",
+                      c.raw_near, a.raw_near, c.raw_near_b, b.raw_near, c.raw, a.raw + b.raw);
+        check(std::fabs(c.raw_near/a.raw_near - 1.0) < 0.03 && std::fabs(c.raw_near_b/b.raw_near - 1.0) < 0.03 && std::fabs(c.raw/(a.raw + b.raw) - 1.0) < 0.03, t);
+    }
+    // the different ships 0.6 m apart at heading 150 deg, and with their places swapped at 210 deg: the mirror image
+    {
+        const seakeeping_result a = ships(w, so.inertia, w2, in2, 0.3, b150), b = ships(w2, in2, w, so.inertia, 0.3, b210);
+        double em = 0.0;
+        for(int d = 0; d < 6; ++d)
+        {
+            const double s = d%2 ? -1.0 : 1.0;
+            em = std::max({em, std::abs(a.xi(d) - s*b.xi(6 + d)), std::abs(a.xi(6 + d) - s*b.xi(d))});
+        }
+        em /= a.xi.norm();
+        const double en = std::max(std::fabs(a.raw_near/b.raw_near_b - 1.0), std::fabs(a.raw_near_b/b.raw_near - 1.0));
+        char t[240];
+        std::snprintf(t, sizeof(t), "  0.6 m apart, heading 150 deg, and swapped at 210 deg: the motions mirrored within %.1e, Raw_near %.1e, Raw %.1e; heave %.3f and %.3f",
+                      em, en, std::fabs(a.raw/b.raw - 1.0), std::abs(a.xi(2)), std::abs(a.xi(8)));
+        // (not to rounding: the grid's columns are set on the first ship's waterline, whose ends differ by 1e-5 L)
+        check(em < 1e-4 && en < 1e-2 && std::fabs(a.raw/b.raw - 1.0) < 1e-3 && std::abs(std::abs(a.xi(2)) - std::abs(a.xi(8))) > 0.01, t);
+    }
+}
+
 static void test_rankine_control()
 {
     const double L = 3.0, g = 9.81, rho = 1000.0;
@@ -2953,6 +3052,7 @@ int main()
     test_drift_control();
     test_fs_damping();
     test_rankine_pair();
+    test_rankine_ships();
     test_rankine_control();
     test_rankine_fs_wave();
     test_qtf();
