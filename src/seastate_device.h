@@ -93,6 +93,13 @@ No lexer or MPI dependency (unit test Regression/unit/
 seastate_device_test.cpp).
 --------------------------------------------------------------------*/
 
+// stage 3: the constants of one sweep (sdk_kern::sdw_par without the sizes and the dispatch)
+struct seastate_sweep_par
+{
+    int q = 0, ma = 0, nq = 0, mlo = -1, mhi = -1, col0 = 0, refr = 0, lim = 0, hasnup = 0, act = 0;
+    float rdt = 0.0f, limiter = 0.0f, limdt = 0.0f;
+};
+
 class seastate_device
 {
 public:
@@ -148,6 +155,36 @@ public:
     const float *cell_par() const {return pcp;}
     // stage 2: all source terms of the first n cells into kept() (rdt = 1/dt; A 769 2: state() updated); false: err
     virtual bool fill(int n, float rdt, std::string &err) = 0;
+    // stage 3: the sweeps on the device, on the spectra of the solver (the pools of seastate_store, Npool and with
+    // N_old N0pool, the same pointers as long as the pools are not built again). sweep_init: nslot cells (the slots of the
+    // kept terms), the table of the directions and frequencies (cos, sin, of the upper and lower faces, rdth/wth and wth
+    // per direction; sig, dsig, the weight of a row in E_tot per frequency), the FLMAX bound per frequency (empty: none), per quadrant the slots in the
+    // order of its cell diagonals and the start of every diagonal (the last entry: the end). The arrays per slot
+    // (sw_*) are written by the caller before a sweep; sweep(P,d0,d1) solves the diagonals d0 to d1-1 of quadrant P.q
+    // and waits;
+    // with P.act the change and the energy of every solved (slot, frequency) and the change of its E_tot in sw_act()
+    // (3 floats)
+    virtual bool sweep_init(int nslot, int width, const std::vector<float> &tab, const std::vector<float> &nup,
+                            const std::vector<int> (&diag)[4], const std::vector<int> (&dstart)[4], std::string &err) = 0;
+    bool has_sweep() const {return sset;}
+    virtual bool sweep_pools(float *Npool, size_t nN, const float *N0pool, size_t nN0, std::string &err) = 0;
+    virtual float *sw_bnd(int nspec) = 0;
+    int *sw_off() {return poff;}
+    int *sw_off0() {return poff0;}
+    float *sw_cg() {return pscg;}
+    float *sw_k() {return psk;}
+    float *sw_ar() {return par;}
+    float *sw_dd() {return pdd;}
+    int *sw_nb() {return pnb;}
+    float *sw_hj() {return phj;}
+    int *sw_need() {return pneed;}
+    const float *sw_act() const {return pact;}
+    // the diagonals d0 <= d < d1 of quadrant P.q (d1 < 0: to the last), one command buffer, then the wait
+    virtual bool sweep(const seastate_sweep_par &P, int d0, int d1, std::string &err) = 0;
+    // stage 3: fill() takes N (A 769 2: N_old), k and c_g of the cells (slots of cslot()) from the pools and the sweep
+    // arrays on the device, the caller copies only the depth, the wind and the slots
+    void fill_from_pools(bool on) {gather = on;}
+
     // the constants of the terms (sdk_kern::sdt_par in T) and the tables per frequency and direction
     static void terms_tables(const seastate_grid &g, const seastate_source_param &sp, bool mp, int width, void *T,
                              std::vector<float> &tf);
@@ -157,6 +194,7 @@ public:
     // time the caller spent in evaluate(), start() and finish() [s] (not the time the device worked after start()),
     // and the evaluations
     double seconds = 0.0;
+    double sweep_seconds = 0.0;   // stage 3: the time of the sweeps on the device [s] (not in seconds)
     long calls = 0;
 
     // the constants of the kernels for a grid (seastate_source's constructor, SWAN FAC4WW): K is a sdk_kern::sdk_par
@@ -171,6 +209,9 @@ protected:
     float *pcg = nullptr, *pus = nullptr, *pn0 = nullptr, *pkept = nullptr, *pcp = nullptr;
     int *pcs = nullptr;
     bool tset = false;
+    int *poff = nullptr, *poff0 = nullptr, *pnb = nullptr, *pneed = nullptr;
+    float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr;
+    bool sset = false, gather = false;
     int nslot = 0;
     bool mp = false;
     double bytes = 0.0;

@@ -155,6 +155,11 @@ namespace
                 break;
                 const int c1 = std::min(c0+8,n);
 
+                    if(gather)
+                    for(int c=c0; c<c1; ++c)
+                    for(int b=0; b<T.nbin; ++b)
+                    sdt_gather(Tn,c,b,pcs,wN,wN0,woff.data(),woff0.data(),wk.data(),wcg.data(),pN,pn0,pk,pcg);
+
                     for(int c=c0; c<c1; ++c)
                     {
                     Kc.cell0 = c;
@@ -216,7 +221,109 @@ namespace
             return true;
         }
 
+        bool sweep_init(int nslot_, int width, const std::vector<float> &tab, const std::vector<float> &nup,
+                        const std::vector<int> (&diag)[4], const std::vector<int> (&dstart)[4], std::string&) override
+        {
+            swn = nslot_;
+            swidth = width;
+            wtab = tab;
+            wnup = nup;
+            if(wnup.empty()) wnup.assign(1,0.0f);
+            for(int q=0; q<4; ++q)
+            {
+            wdiag[q] = diag[q];
+            wds[q] = dstart[q];
+            }
+            const size_t ns = size_t(K.nsig);
+            woff.assign(swn,0); woff0.assign(swn,0); wnb.assign(4*size_t(swn),-1); wneed.assign(swn,1);
+            wcg.assign(swn*ns,0.0f); wk.assign(swn*ns,0.0f); war.assign(swn*ns,0.0f); wdd.assign(4*size_t(swn),0.0f);
+            whj.assign(swn,0.0f); wact.assign(3*swn*ns,0.0f);
+            poff = woff.data(); poff0 = woff0.data(); pnb = wnb.data(); pneed = wneed.data();
+            pscg = wcg.data(); psk = wk.data(); par = war.data(); pdd = wdd.data(); phj = whj.data(); pact = wact.data();
+            bytes += 4.0*double(woff.size()*2 + wnb.size() + wneed.size() + wcg.size()*3 + wdd.size() + whj.size() + wact.size());
+            sset = true;
+            return true;
+        }
+
+        bool sweep_pools(float *Npool, size_t, const float *N0pool, size_t, std::string&) override
+        {
+            wN = Npool;
+            wN0 = N0pool;
+            return true;
+        }
+
+        float *sw_bnd(int nspec) override
+        {
+            const size_t n = std::max<size_t>(1,size_t(nspec))*size_t(K.nbin);
+            if(wB.size()<n)
+            wB.resize(n,0.0f);
+            return wB.data();
+        }
+
+        // the cells of a diagonal on the threads (the kernel of the GPU, one cell and frequency per work item)
+        bool sweep(const seastate_sweep_par &Q, int d0, int d1, std::string&) override
+        {
+            using namespace sdk_kern;
+            const auto t0 = std::chrono::steady_clock::now();
+            sdw_par P = sweep_par(Q);
+            const std::vector<int> &dg = wdiag[Q.q], &st = wds[Q.q];
+            if(wB.empty()) sw_bnd(1);
+
+            const size_t de = (d1<0) ? st.size()-1 : std::min(st.size()-1,size_t(d1));
+            for(size_t d=size_t(std::max(d0,0)); d<de; ++d)
+            {
+            const int a = st[d], n = st[d+1]-st[d];
+            const int nw = n*K.nsig;
+            const int nth = std::min(nt,std::max(1,nw/256));
+            std::atomic<int> next(0);
+                auto work = [&](int)
+                {
+                    for(;;)
+                    {
+                    const int x0 = next.fetch_add(64,std::memory_order_relaxed);
+                    if(x0>=nw)
+                    break;
+                    for(int x=x0; x<std::min(x0+64,nw); ++x)
+                    sdw_solve(P,dg[a + x/K.nsig],x%K.nsig,wN,wN0,woff.data(),woff0.data(),pkept,wcg.data(),wk.data(),
+                              war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
+                              wact.data());
+                    }
+                };
+                if(nth<=1)
+                work(0);
+                else
+                {
+                std::vector<std::thread> th;
+                for(int t=1; t<nth; ++t)
+                th.emplace_back(work,t);
+                work(0);
+                for(auto &x : th)
+                x.join();
+                }
+            }
+            sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+            return true;
+        }
+
     private:
+
+        sdk_kern::sdw_par sweep_par(const seastate_sweep_par &Q) const
+        {
+            sdk_kern::sdw_par P;
+            std::memset(&P,0,sizeof(P));
+            P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
+            P.q = Q.q; P.ma = Q.ma; P.nq = Q.nq; P.mlo = Q.mlo; P.mhi = Q.mhi; P.col0 = Q.col0; P.refr = Q.refr;
+            P.lim = Q.lim; P.hasnup = Q.hasnup; P.act = Q.act;
+            P.rdt = Q.rdt; P.limiter = Q.limiter; P.limdt = Q.limdt;
+            P.grav = float(grav); P.pi = float(pi);
+            return P;
+        }
+
+        int swn = 0, swidth = 0;
+        std::vector<float> wtab, wnup, wB, wcg, wk, war, wdd, whj, wact;
+        std::vector<int> wdiag[4], wds[4], woff, woff0, wnb, wneed;
+        float *wN = nullptr;
+        const float *wN0 = nullptr;
 
         // the moments and the DIA of every cell (part 0). A 769 2: the gains and loss rates with ratios 1 (part 1),
         // the ratios and the gains with them (part 2), or both (part 3)

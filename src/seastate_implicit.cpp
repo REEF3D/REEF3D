@@ -356,8 +356,17 @@ void seastate_implicit::sweep(lexer *p, fdm_seastate *e, int q, const seastate_s
     if(q==scache->qfill)
     ++sgen;
     // N 60: the source terms of all cells for this iteration, the DIA from the device
+    // (stage 3: first, once per time step, whether the device sweeps and its arrays; then the fill takes the spectra
+    // from the pools on the device)
     if(q==scache->qfill && device_on())
+    {
+    device_sweep_prepare(p,e,N0,Nb,side,fshift);
     device_fill(p,e,N0,rdt);
+    }
+
+    // N 60, stage 3: the sweep on the device (from N 62 wet cells on, where it covers the case)
+    if(device_sweep(p,e,q,N0,rdt,Nb,side,refraction,fshift))
+    return;
     }
 
     // Phase 14: pipelined across the ranks
@@ -989,34 +998,18 @@ bool seastate_implicit::device_terms() const
     return sdev!=nullptr && src!=nullptr && seastate_device::terms_supported(src->param(),why);
 }
 
-// N 60: the source terms of all cells for the iteration that starts with this sweep (of qfill). What the sweep of
-// qfill does cell by cell with A 767 1 (cell, sfill) is done here for all cells before it, which is the same: the
-// terms of a cell are evaluated from its own spectrum, and that is not changed before the cell is solved.
-//   1. the cells to evaluate (not dry, not settled, A 782): their spectra, wave numbers and depths into the arrays
-//      of the device, one after the other;
-//   2. the device: the DIA of these cells (seastate_device::evaluate);
-//   3. per cell (threads): the other source terms and the split into P and D with the DIA of the device
-//      (seastate_source::compute, external_dia), kept for all four quadrants.
-// A 769 2 (the conservative DIA as Phase 29): the device starts with the gains G and loss rates L with ratios 1
-// (seastate_device::start; the GPU works on) while the threads compute the other source terms of the cells (3.,
-// without the DIA) with N_old/dt + P and 1/dt + D of every bin for the device; then the device finishes
-// (seastate_device::finish): the ratios of the second pass from them and the gains with these ratios; then (4.)
-// these gains and the loss rates added to the kept terms.
-// A cell that the maximum energy would scale (A 737 1) is left to its solve (cell: sfill, on the CPU as without the
-// device).
-void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_store *N0, double rdt)
+// N 60: the arrays of the device for all cells with kept terms (once; again if the cells change)
+void seastate_implicit::device_setup(fdm_seastate *e)
 {
     source_cache &c = *scache;
     const seastate_grid &g = *e->grid;
     const int ns = int(c.ci.size());
-
-    if(!c.all || ns==0)
-    return;
-
-    const auto t0 = kclk::now();
     seastate_device &dv = *sdev;
     std::string err;
     const bool mp = src->param().dia_mp && c.nsp!=nullptr;
+
+    if(!c.all || ns==0)
+    return;
 
     auto stop = [&](const std::string &what)
     {
@@ -1056,6 +1049,45 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
         std::vector<float>().swap(c.PD);
         }
     }
+}
+
+// N 60: the source terms of all cells for the iteration that starts with this sweep (of qfill). What the sweep of
+// qfill does cell by cell with A 767 1 (cell, sfill) is done here for all cells before it, which is the same: the
+// terms of a cell are evaluated from its own spectrum, and that is not changed before the cell is solved.
+//   1. the cells to evaluate (not dry, not settled, A 782): their spectra, wave numbers and depths into the arrays
+//      of the device, one after the other;
+//   2. the device: the DIA of these cells (seastate_device::evaluate);
+//   3. per cell (threads): the other source terms and the split into P and D with the DIA of the device
+//      (seastate_source::compute, external_dia), kept for all four quadrants.
+// A 769 2 (the conservative DIA as Phase 29): the device starts with the gains G and loss rates L with ratios 1
+// (seastate_device::start; the GPU works on) while the threads compute the other source terms of the cells (3.,
+// without the DIA) with N_old/dt + P and 1/dt + D of every bin for the device; then the device finishes
+// (seastate_device::finish): the ratios of the second pass from them and the gains with these ratios; then (4.)
+// these gains and the loss rates added to the kept terms.
+// A cell that the maximum energy would scale (A 737 1) is left to its solve (cell: sfill, on the CPU as without the
+// device).
+void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_store *N0, double rdt)
+{
+    source_cache &c = *scache;
+    const seastate_grid &g = *e->grid;
+    const int ns = int(c.ci.size());
+
+    if(!c.all || ns==0)
+    return;
+
+    const auto t0 = kclk::now();
+    seastate_device &dv = *sdev;
+    std::string err;
+    const bool mp = src->param().dia_mp && c.nsp!=nullptr;
+
+    auto stop = [&](const std::string &what)
+    {
+    cout<<endl<<"SEASTATE device (N 60): "<<what<<endl<<endl;
+    MPI_Abort(reef3d_comm(),1);
+    };
+
+    const bool terms = device_terms();
+    device_setup(e);
 
     // 1.
     c.act.clear();
@@ -1125,13 +1157,21 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
     float *dcg = dv.cg(), *dw = dv.wind(), *dn0 = dv.n0();
     int *dcs = dv.cslot();
 
+    // stage 3 (the sweeps on the device in this step): the spectra, N_old, k and c_g are taken by the device from the
+    // pools of the solver, only the depth, the wind and the slots are copied
+    const bool pools = dsw.on;
+    dv.fill_from_pools(pools);
+
         cells([&](int, int n)
         {
         const int s = c.act[n], ci = c.ci[s], cj = c.cj[s];
         const float *Nc = e->N->spec(ci,cj);
-        std::copy(Nc,Nc+nbin,dN+size_t(n)*nbin);
-        std::copy(e->kw->spec(ci,cj),e->kw->spec(ci,cj)+nsig,dk+size_t(n)*nsig);
-        std::copy(e->cg->spec(ci,cj),e->cg->spec(ci,cj)+nsig,dcg+size_t(n)*nsig);
+            if(!pools)
+            {
+            std::copy(Nc,Nc+nbin,dN+size_t(n)*nbin);
+            std::copy(e->kw->spec(ci,cj),e->kw->spec(ci,cj)+nsig,dk+size_t(n)*nsig);
+            std::copy(e->cg->spec(ci,cj),e->cg->spec(ci,cj)+nsig,dcg+size_t(n)*nsig);
+            }
         dd[n] = float(e->depth(ci,cj));
         const double U10 = (wU!=nullptr) ? double((*wU)(ci,cj)) : sp.U10;
         const double wd = (wD!=nullptr) ? double((*wD)(ci,cj)) : sp.wdir;
@@ -1139,7 +1179,7 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
         dw[3*n+1] = float(std::cos(wd));
         dw[3*n+2] = float(std::sin(wd));
         dcs[n] = s;
-            if(mp)
+            if(mp && !pools)
             {
             const float *No = (N0!=nullptr) ? N0->spec(ci,cj) : Nc;
             std::copy(No,No+nbin,dn0+size_t(n)*nbin);

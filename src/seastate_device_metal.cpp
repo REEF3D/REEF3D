@@ -49,8 +49,11 @@ Architect: Hans Bihs
 
 #include"seastate_device_kernels.h"
 #include"seastate_grid.h"
+#include"seastate_dispersion.h"
 
 #include<dlfcn.h>
+#include<unistd.h>
+#include<cstdint>
 #include<algorithm>
 #include<chrono>
 #include<cstring>
@@ -197,6 +200,16 @@ kernel void k_mpr(constant sdk_par &P [[buffer(0)]], const device float *N [[buf
     sdk_mp_ratio(P,int(g.x),int(g.y),int(g.z),N,A,B,G,L,slot,NS,R);
 }
 
+kernel void k_tgather(constant sdt_par &T [[buffer(0)]], device float *N [[buffer(1)]], device float *kc [[buffer(3)]],
+                      const device int *cs [[buffer(16)]], device float *cg [[buffer(14)]], device float *N0 [[buffer(17)]],
+                      const device float *Np [[buffer(24)]], const device float *N0p [[buffer(25)]],
+                      const device int *off [[buffer(26)]], const device int *off0 [[buffer(27)]],
+                      const device float *swk [[buffer(28)]], const device float *swcg [[buffer(29)]],
+                      uint2 g [[thread_position_in_grid]])
+{
+    sdt_gather(T,int(g.y),int(g.x),cs,Np,N0p,off,off0,swk,swcg,N,N0,kc,cg);
+}
+
 kernel void k_trows(constant sdt_par &T [[buffer(0)]], const device float *N [[buffer(1)]],
                     device float *rows [[buffer(21)]],
                     uint2 g [[thread_position_in_grid]])
@@ -227,6 +240,25 @@ kernel void k_tbins(constant sdt_par &T [[buffer(0)]], const device float *N [[b
     sdt_bins(T,int(g.y),int(g.x),N,N0,kc,us,cs,tf,col,cp,rc,Sd,Ld,kept,A,B);
 }
 
+kernel void k_sweep(constant sdw_par &P [[buffer(0)]], device float *Np [[buffer(1)]], const device float *N0p [[buffer(2)]],
+                    const device int *off [[buffer(3)]], const device int *off0 [[buffer(4)]],
+                    const device float *kept [[buffer(5)]], const device float *cg [[buffer(6)]],
+                    const device float *ks [[buffer(7)]], const device float *Ar [[buffer(8)]],
+                    const device float *dd [[buffer(9)]], const device int *nb [[buffer(10)]],
+                    const device float *B [[buffer(11)]], const device float *hj [[buffer(12)]],
+                    const device float *tab [[buffer(13)]], const device float *nup [[buffer(14)]],
+                    const device int *need [[buffer(15)]], device float *act [[buffer(16)]],
+                    const device int *dg [[buffer(17)]],
+                    uint g [[thread_position_in_grid]])
+{
+    // a 1D grid of the cells of the diagonal x the frequencies (the 2D grid, frequencies x cells in threadgroups of
+    // 31 x 8, made the sweeps of t50n four times slower on the M3 Max: 7.1 s against 1.7 s, stage 4 of handoff 11)
+    const int k = int(g)/P.nsig, l = int(g) - k*P.nsig;
+    if(k>=P.cnt)
+    return;
+    sdw_solve(P,dg[P.off + k],l,Np,N0p,off,off0,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act);
+}
+
 kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[buffer(6)]],
                    const device float *L [[buffer(7)]], const device int *slot [[buffer(12)]],
                    const device int *cs [[buffer(16)]], device float *kept [[buffer(22)]],
@@ -238,8 +270,9 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
 
 )MSL";
 
-    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_N};
-    const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg","k_mpr","k_trows","k_tcell","k_tbins","k_tadd"};
+    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_N};
+    const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg","k_mpr","k_trows","k_tcell","k_tbins","k_tadd",
+                                  "k_sweep","k_tgather"};
 
     //  device, queue and kernels: once per process
     struct metal_ctx
@@ -331,6 +364,8 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             }
             for(obj b : bufs)
             release(b);
+            if(bpN0 && bpN0!=bpN) release(bpN0);
+            if(bpN) release(bpN);
         }
 
         const char *name() const override {return label.c_str();}
@@ -491,7 +526,177 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             return ok;
         }
 
+        //  stage 3: the sweeps
+        bool sweep_init(int nslot_, int width, const std::vector<float> &tab, const std::vector<float> &nup,
+                        const std::vector<int> (&diag)[4], const std::vector<int> (&dstart)[4], std::string &err) override
+        {
+            if(!tset)
+            {
+                err = "the sweeps need the source terms on the device";
+                return false;
+            }
+            swn = nslot_;
+            swidth = width;
+            const size_t ns = size_t(K.nsig);
+            boff = buffer(size_t(swn)*4,err);
+            boff0 = buffer(size_t(swn)*4,err);
+            bnb = buffer(4*size_t(swn)*4,err);
+            bneed = buffer(size_t(swn)*4,err);
+            bscg = buffer(size_t(swn)*ns*4,err);
+            bsk = buffer(size_t(swn)*ns*4,err);
+            bar = buffer(size_t(swn)*ns*4,err);
+            bdd = buffer(4*size_t(swn)*4,err);
+            bhj = buffer(size_t(swn)*4,err);
+            bact = buffer(3*size_t(swn)*ns*4,err);
+            btab = buffer(tab.size()*4,err);
+            bnup = buffer(std::max<size_t>(1,nup.size())*4,err);
+            for(int q=0; q<4; ++q)
+            bdg[q] = buffer(std::max<size_t>(1,diag[q].size())*4,err);
+            if(!boff || !boff0 || !bnb || !bneed || !bscg || !bsk || !bar || !bdd || !bhj || !bact || !btab || !bnup
+               || !bdg[0] || !bdg[1] || !bdg[2] || !bdg[3])
+            return false;
+
+            std::memcpy(contents(btab),tab.data(),tab.size()*4);
+            if(!nup.empty())
+            std::memcpy(contents(bnup),nup.data(),nup.size()*4);
+            for(int q=0; q<4; ++q)
+            {
+                if(!diag[q].empty())
+                std::memcpy(contents(bdg[q]),diag[q].data(),diag[q].size()*4);
+                wds[q] = dstart[q];
+            }
+            poff = (int*)contents(boff); poff0 = (int*)contents(boff0); pnb = (int*)contents(bnb); pneed = (int*)contents(bneed);
+            pscg = (float*)contents(bscg); psk = (float*)contents(bsk); par = (float*)contents(bar); pdd = (float*)contents(bdd);
+            phj = (float*)contents(bhj); pact = (float*)contents(bact);
+            for(int n=0; n<4*swn; ++n)
+            pnb[n] = -1;
+            sset = true;
+            return true;
+        }
+
+        //  the pools of the store taken as they are (unified memory): page-aligned, the length in whole pages
+        bool sweep_pools(float *Npool, size_t nN, const float *N0pool, size_t nN0, std::string &err) override
+        {
+            if(Npool==wNp && nN==wNn && N0pool==wN0p && nN0==wN0n && bpN && bpN0)
+            return true;
+
+            if(bpN0 && bpN0!=bpN) release(bpN0);
+            if(bpN) release(bpN);
+            bpN = bpN0 = nullptr;
+            wNp = nullptr; wN0p = nullptr;
+
+            bpN = wrap(Npool,nN,err);
+            if(!bpN)
+            return false;
+            bpN0 = (N0pool==Npool) ? bpN : wrap(const_cast<float*>(N0pool),nN0,err);
+            if(!bpN0)
+            return false;
+
+            wNp = Npool; wNn = nN; wN0p = N0pool; wN0n = nN0;
+            return true;
+        }
+
+        float *sw_bnd(int nspec) override
+        {
+            const size_t n = std::max<size_t>(1,size_t(nspec))*size_t(K.nbin);
+            if(!bbnd || nbnd<n)
+            {
+                std::string err;
+                obj b = buffer(n*4,err);
+                if(!b)
+                return nullptr;
+                bbnd = b;
+                nbnd = n;
+            }
+            return (float*)contents(bbnd);
+        }
+
+        //  one command buffer per quadrant: a dispatch per cell diagonal (the dispatches of a compute encoder run
+        //  one after the other), then the wait
+        bool sweep(const seastate_sweep_par &Q, int d0, int d1, std::string &err) override
+        {
+            {
+                const std::vector<int> &st = wds[Q.q];
+                const size_t de = (d1<0) ? st.size()-1 : std::min(st.size()-1,size_t(d1));
+                if(st.empty() || size_t(std::max(d0,0))>=de)
+                return true;
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            if(!bbnd) sw_bnd(1);
+            if(pending)
+            {
+                if(!wait(pending,err))
+                return false;
+                pending = nullptr;
+            }
+
+            sdk_kern::sdw_par P;
+            std::memset(&P,0,sizeof(P));
+            P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
+            P.q = Q.q; P.ma = Q.ma; P.nq = Q.nq; P.mlo = Q.mlo; P.mhi = Q.mhi; P.col0 = Q.col0; P.refr = Q.refr;
+            P.lim = Q.lim; P.hasnup = Q.hasnup; P.act = Q.act;
+            P.rdt = Q.rdt; P.limiter = Q.limiter; P.limdt = Q.limdt;
+            P.grav = float(seastate_gravity); P.pi = 3.14159265358979323846f;
+
+            obj cb;
+            {
+                pool pl;
+                cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
+                obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
+                msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_SWEEP]);
+                bind(e,bpN,1); bind(e,bpN0,2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
+                bind(e,bsk,7); bind(e,bar,8); bind(e,bdd,9); bind(e,bnb,10); bind(e,bbnd,11); bind(e,bhj,12);
+                bind(e,btab,13); bind(e,bnup,14); bind(e,bneed,15); bind(e,bact,16); bind(e,bdg[Q.q],17);
+
+                nsuint w = msg<nsuint>(ctx.ps[PS_SWEEP],SDK_SEL("maxTotalThreadsPerThreadgroup"));
+                if(w>256) w = 256;
+                const std::vector<int> &st = wds[Q.q];
+                const size_t de = (d1<0) ? st.size()-1 : std::min(st.size()-1,size_t(d1));
+                for(size_t d=size_t(std::max(d0,0)); d<de; ++d)
+                {
+                    P.off = st[d];
+                    P.cnt = st[d+1]-st[d];
+                    msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&P,(nsuint)sizeof(P),(nsuint)0);
+                    const nsuint n1 = nsuint(P.cnt)*nsuint(K.nsig);
+                    const mtl_size grid = {n1,1,1}, group = {std::min(w,n1),1,1};
+                    msg<void>(e,SDK_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+                }
+                msg<void>(e,SDK_SEL("endEncoding"));
+                msg<void>(cb,SDK_SEL("commit"));
+                msg<obj>(cb,SDK_SEL("retain"));
+            }
+            const bool ok = wait(cb,err);
+            sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+            return ok;
+        }
+
     private:
+
+        obj wrap(float *ptr, size_t nfloat, std::string &err)
+        {
+            const size_t page = size_t(getpagesize());
+            const size_t len = ((std::max<size_t>(nfloat,1)*4 + page - 1)/page)*page;
+            if(reinterpret_cast<uintptr_t>(ptr)%page!=0)
+            {
+                err = "the pool of the spectra is not page-aligned";
+                return nullptr;
+            }
+            obj b = msg<obj>(ctx.device,SDK_SEL("newBufferWithBytesNoCopy:length:options:deallocator:"),(void*)ptr,(nsuint)len,
+                             MTL_STORAGE_SHARED,(void*)nullptr);
+            if(!b)
+            err = "Metal could not take the pool of the spectra ("+std::to_string(len)+" bytes)";
+            return b;
+        }
+
+        int swn = 0, swidth = 0;
+        obj boff = nullptr, boff0 = nullptr, bnb = nullptr, bneed = nullptr, bscg = nullptr, bsk = nullptr, bar = nullptr;
+        obj bdd = nullptr, bhj = nullptr, bact = nullptr, btab = nullptr, bnup = nullptr, bbnd = nullptr;
+        obj bdg[4] = {nullptr,nullptr,nullptr,nullptr};
+        obj bpN = nullptr, bpN0 = nullptr;
+        size_t nbnd = 0, wNn = 0, wN0n = 0;
+        float *wNp = nullptr;
+        const float *wN0p = nullptr;
+        std::vector<int> wds[4];
 
         //  stage 2: all source terms of the first n cells in one command buffer: the rows, the parameters of the
         //  cells, the DIA (A 733 1 with the limiters), the terms of the bins into the kept terms; A 769 2: both passes
@@ -512,6 +717,14 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             bind(e,bSA,10); bind(e,bSB,11); bind(e,bSl,12); bind(e,bNS,13);
             bind(e,bcg,14); bind(e,bus,15); bind(e,bcs,16); bind(e,bn0,17); bind(e,btf,18);
             bind(e,bcp,19); bind(e,brc,20); bind(e,brows,21); bind(e,bkept,22); bind(e,bcol,23);
+
+            // stage 3: the spectra, N_old, k and c_g from the pools and the sweep arrays
+            if(gather && sset && bpN)
+            {
+                bind(e,bpN,24); bind(e,bpN0,25); bind(e,boff,26); bind(e,boff0,27); bind(e,bsk,28); bind(e,bscg,29);
+                kernel_t(e,PS_TGATHER,Tn);
+                dispatch2(e,PS_TGATHER,T.nbin,n);
+            }
 
             kernel_t(e,PS_TROWS,Tn);
             dispatch2(e,PS_TROWS,T.nsig,n);

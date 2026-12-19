@@ -214,6 +214,7 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
         if(pdev!=nullptr)
         {
         psolv->device(pdev);
+        psolv->device_sweep_from(p->N62);
 
         // the device covers the other terms too (seastate_device::terms_supported; the source object comes later)
         const bool all = !(p->A732==3 || p->A732==4) && p->A754==0;

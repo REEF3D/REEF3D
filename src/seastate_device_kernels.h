@@ -83,9 +83,21 @@ version 3 or later (see seastate_source.cpp).
 //                written into the kept terms of the solver (seastate_implicit::source_cache); A 769 2: also
 //                A = N_old/dt + P and B = 1/dt + D for sdk_mp_ratio
 //  sdt_add       A 769 2: the gains of the second pass and the loss rates into the kept terms
+//
 //  Per cell inputs: N, N0 (A 769 2), kc, cg, depth, us (u*, cos and sin of the wind direction), cs (the slot of the
 //  cell in the kept terms). Outputs per cell: cp (16 floats: 0 E_tot, 1 flags (1 filled, 2 triads acted), 2 u* f_ref
 //  of A 769 1, 3 .. the scalars of the terms), rc (4 floats per frequency).
+//
+//  The sweeps (stage 3): sdw_solve solves one cell (a slot of the kept terms) and one frequency in the sweep of
+//  quadrant q, as seastate_implicit::cell on its first-order path (implicit upwind, refraction, zero-gradient sides,
+//  the kept P and D, the limiter and FLMAX bounds), on the spectra where the solver keeps them (the pool of
+//  seastate_store; off: the offset of a slot). tab: cos, sin, cos and sin of the upper and of the lower theta faces,
+//  rdth/wth and wth per direction; sig, dsig and the weight of a row in E_tot (the tail included) per frequency. The
+//  cells of a diagonal of the quadrant (i + j constant in its sweep order) do not depend on each other: one dispatch
+//  per diagonal gives the serial sweep. nb: W E S N per slot, >= 0 a slot, <= -3 the boundary spectrum -3-code, -2
+//  the cell itself (a zero-gradient side, A 711 2), -1 none. dd: per slot d/dx and d/dy of the depth, 1/dx and 1/dy.
+//  A diagonal: cnt cells from off in the list. act (P.act): per slot and frequency the change and the energy of the
+//  quadrant (A 782) and the change of E_tot (A 737 1).
 
 #define SDK_DEVICE_SOURCE(...)                                               \
     static const char *const sdk_kernel_source = #__VA_ARGS__;               \
@@ -478,6 +490,23 @@ struct sdt_par
     float tek, padf0, padf1, padf2;
 };
 
+// stage 3: the inputs of the fill of cell c (slot cs[c]) taken on the device from the pools of the solver and the
+// arrays of the sweeps (one bin b per work item; b < nsig also k and c_g): no copies by the CPU
+inline void sdt_gather(const sdt_par P, int c, int b, const device int *cs, const device float *Np, const device float *N0p,
+                       const device int *off, const device int *off0, const device float *swk, const device float *swcg,
+                       device float *N, device float *N0, device float *kc, device float *cg)
+{
+    const int s = cs[c];
+    N[c*P.nbin + b] = Np[off[s] + b];
+    if(P.mp!=0)
+    N0[c*P.nbin + b] = N0p[off0[s] + b];
+        if(b<P.nsig)
+        {
+        kc[c*P.nsig + b] = swk[s*P.nsig + b];
+        cg[c*P.nsig + b] = swcg[s*P.nsig + b];
+        }
+}
+
 inline void sdt_rows(const sdt_par P, int c, int l, const device float *Nall, device float *rows)
 {
     const device float *Nl = Nall + c*P.nbin + l*P.ndir;
@@ -815,6 +844,173 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
         A[qb] = cl>=0 ? P.rdt*N0[b] + p : 0.0f;
         B[qb] = cl>=0 ? P.rdt + dd : 1.0f;
         }
+    }
+}
+
+struct sdw_par
+{
+    int nslot, nsig, ndir, nbin;
+    int width, q, ma, nq;
+    int mlo, mhi, col0, refr;
+    int lim, hasnup, cnt, off;
+    int act, pad0, pad1, pad2;
+    float rdt, limiter, limdt, grav;
+    float pi, pad3, pad4, pad5;
+};
+
+inline float sdw_nb(const sdw_par P, int code, int b, const device float *Npool, const device int *off, const device float *B)
+{
+    if(code>=0)
+    return Npool[off[code] + b];
+
+    if(code<=-3)
+    return B[(-3-code)*P.nbin + b];
+
+    return 0.0f;
+}
+
+inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const device float *N0pool, const device int *off,
+                      const device int *off0, const device float *kept, const device float *cg, const device float *ks,
+                      const device float *Ar, const device float *dd, const device int *nb, const device float *B,
+                      const device float *hj, const device float *tab, const device float *nup, const device int *need,
+                      device float *act)
+{
+    if(need[s]==0)
+    return;
+
+    const int nd = P.ndir, ns = P.nsig;
+    device float *N = Npool + off[s];
+    const device float *N0 = N0pool + off0[s];
+    const float cgl = cg[s*ns + l];
+    const int cW = nb[4*s], cE = nb[4*s+1], cS = nb[4*s+2], cN = nb[4*s+3];
+    const float cgW = cW>=0 ? 0.5f*(cgl + cg[cW*ns + l]) : cgl;
+    const float cgE = cE>=0 ? 0.5f*(cgl + cg[cE*ns + l]) : cgl;
+    const float cgS = cS>=0 ? 0.5f*(cgl + cg[cS*ns + l]) : cgl;
+    const float cgN = cN>=0 ? 0.5f*(cgl + cg[cN*ns + l]) : cgl;
+    const float A = P.refr!=0 ? Ar[s*ns + l] : 0.0f;
+    const float ddx = dd[4*s], ddy = dd[4*s+1], rdx = dd[4*s+2], rdy = dd[4*s+3];
+    const device float *kp = kept + s*2*ns*P.width + l*P.width + P.col0;
+    const device float *kd = kept + s*2*ns*P.width + (ns + l)*P.width + P.col0;
+    const int bl = l*nd + P.ma;
+    const float sg = tab[8*nd + l];
+
+    // the bound of the change per iteration: the SWAN limiter (1), Hersbach and Janssen (2, from u* f_ref)
+    float dmax = -1.0f;
+    if(P.lim==1)
+    {
+    const float kl = sdk_max(ks[s*ns + l],1.0e-12f);
+    dmax = P.limiter*0.0081f/(2.0f*sg*kl*kl*kl*sdk_max(cgl,1.0e-12f));
+    }
+    else if(P.lim==2 && hj[s]>0.0f)
+    {
+    const float f = sg/(2.0f*P.pi);
+    dmax = 5.0e-7f*P.grav/(f*f*f*f)*hj[s]*P.limdt/(2.0f*P.pi*sg);
+    }
+    const float up_ = P.hasnup!=0 ? nup[l] : -1.0f;
+
+    float cp[40];
+    float dp[40];
+    float cpp = 0.0f, dpp = 0.0f;
+    int ok = 1;
+
+    for(int n=0; n<P.nq; ++n)
+    {
+    const int m = P.ma + n;
+    const float cs = tab[m], sn = tab[nd+m];
+    const float ctp = A*(tab[3*nd+m]*ddx - tab[2*nd+m]*ddy);
+    const float ctm = A*(tab[5*nd+m]*ddx - tab[4*nd+m]*ddy);
+    const float r = tab[6*nd+m];
+    const float cxw = cgW*cs, cxe = cgE*cs, cys = cgS*sn, cyn = cgN*sn;
+    const float pw = cxw>0.0f ? cxw : 0.0f, ne = cxe<0.0f ? cxe : 0.0f;
+    const float ps = cys>0.0f ? cys : 0.0f, nn = cyn<0.0f ? cyn : 0.0f;
+    const float ptp = ctp>0.0f ? ctp : 0.0f, ntp = ctp<0.0f ? ctp : 0.0f;
+    const float ptm = ctm>0.0f ? ctm : 0.0f, ntm = ctm<0.0f ? ctm : 0.0f;
+
+    const float di = P.rdt + ((cxe>0.0f ? cxe : 0.0f) - (cxw<0.0f ? cxw : 0.0f))*rdx
+                   + ((cyn>0.0f ? cyn : 0.0f) - (cys<0.0f ? cys : 0.0f))*rdy + kd[n] + (ptp - ntm)*r;
+
+    float rh = P.rdt*N0[bl+n] + kp[n]
+             + pw*rdx*sdw_nb(P,cW,bl+n,Npool,off,B) - ne*rdx*sdw_nb(P,cE,bl+n,Npool,off,B)
+             + ps*rdy*sdw_nb(P,cS,bl+n,Npool,off,B) - nn*rdy*sdw_nb(P,cN,bl+n,Npool,off,B);
+    float la = -ptm*r;
+    float up = ntp*r;
+
+    // zero-gradient sides: the inflow of the cell's own spectrum, implicit while the non-theta part of the diagonal
+    // stays at least half of its value, else with the latest value
+    float dg_ = di;
+    const float asf = (cW==-2 ? pw*rdx : 0.0f) - (cE==-2 ? ne*rdx : 0.0f) + (cS==-2 ? ps*rdy : 0.0f) - (cN==-2 ? nn*rdy : 0.0f);
+        if(asf>0.0f)
+        {
+        const float dg = dg_ - (ptp - ntm)*r;
+        if(dg-asf>=0.5f*dg)
+        dg_ -= asf;
+        else
+        rh += asf*N[bl+n];
+        }
+
+        if(n==0)
+        {
+        if(P.mlo>=0)
+        rh += ptm*r*N[l*nd + P.mlo];
+        la = 0.0f;
+        }
+
+        if(n==P.nq-1)
+        {
+        if(P.mhi>=0)
+        rh -= ntp*r*N[l*nd + P.mhi];
+        up = 0.0f;
+        }
+
+    const float den = dg_ - (n>0 ? la*cpp : 0.0f);
+
+        if(!(den>1.0e-30f))
+        {
+        ok = 0;
+        cpp = 0.0f;
+        dpp = 0.0f;
+        }
+        else
+        {
+        const float rd = 1.0f/den;
+        cpp = up*rd;
+        dpp = (rh - (n>0 ? la*dpp : 0.0f))*rd;
+        }
+
+    cp[n] = cpp;
+    dp[n] = dpp;
+    }
+
+    float so = 0.0f, da = 0.0f, ea = 0.0f, de = 0.0f;
+
+    for(int n=P.nq-1; n>=0; --n)
+    {
+    so = (n<P.nq-1) ? dp[n] - cp[n]*so : dp[n];
+    const float o = N[bl+n];
+    float v = so;
+
+    if(dmax>=0.0f)
+    v = sdk_min(sdk_max(v,o-dmax),o+dmax);
+
+    if(up_>=0.0f)
+    v = sdk_min(v,up_);
+
+    v = ok!=0 ? v : 0.0f;
+    N[bl+n] = v;
+    const float wt = tab[7*nd + P.ma + n];
+    da += (v>o ? v-o : o-v)*wt;
+    ea += v*wt;
+    de += (v-o)*wt;
+    }
+
+    // A 782: the change and the energy of this frequency in the quadrant; A 737 1: the change of the total energy (the
+    // weight of the frequency in E_tot, the tail included)
+    if(P.act!=0)
+    {
+    const float w = sg*tab[8*nd + ns + l];
+    act[(s*ns + l)*3] = da*w;
+    act[(s*ns + l)*3 + 1] = ea*w;
+    act[(s*ns + l)*3 + 2] = de*tab[8*nd + 2*ns + l];
     }
 }
 

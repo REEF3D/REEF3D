@@ -1,0 +1,598 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"seastate_implicit.h"
+#include"seastate_grid.h"
+#include"seastate_store.h"
+#include"seastate_dispersion.h"
+#include"seastate_source.h"
+#include"seastate_device.h"
+#include"reef3d_mpmd.h"
+#include"fdm_seastate.h"
+#include"sliceint.h"
+#include"slice.h"
+#include"lexer.h"
+#include<algorithm>
+#include<atomic>
+#include<chrono>
+#include<cmath>
+#include<map>
+#include<thread>
+#include<mpi.h>
+
+/*--------------------------------------------------------------------
+N 60, stage 3 (Dropbox Metal GPU/HANDOFF_11_SEASTATE_device.md): the
+sweeps of SEASTATE on the device.
+
+The device keeps the source terms of all cells for all quadrants
+(stage 2, device_fill); with them the solve of a cell in a quadrant is
+the implicit upwind step of cell() on its first-order path: the inflow
+from the upwind neighbours, the tridiagonal system in theta, the
+limiter and the FLMAX bound. The cells of a diagonal of the quadrant
+(i + j constant in its sweep order) have no neighbour on the same
+diagonal: the device solves them at the same time, one diagonal after
+the other, which gives the result of the serial sweep (in single
+precision). The spectra stay where the solver keeps them: the pool of
+the store, page-aligned, is used by the GPU in place (unified memory),
+so nothing is copied between the iterations.
+
+Covered: one rank, the uniform grid (no mesh refinement), first-order
+geographic fluxes, A 767 1 with the source terms on the device, no
+currents (U, V and their gradients zero; the frequency shift then
+vanishes, the depth does not change in time), no obstacles, no
+diffraction, no spectral sparsity, no source iterations, at most 40
+directions per quadrant, from N 62 wet cells on. Elsewhere the CPU
+sweeps, as before. The maximum energy (A 737 1): a cell is scaled at
+the start of its solve, which then takes new source terms (on the CPU);
+whether a cell needs it depends only on its own spectrum, so it is
+known before a sweep (E_tot of the fill plus the changes of the sweeps
+of this iteration so far, which the device sums). Such a cell, and a
+cell the device did not fill, is solved by the CPU (cellw, as in its
+own sweep) in its place: the device solves the diagonals up to it,
+then the CPU the cell, then the device goes on. With too many
+diagonals holding such cells the CPU sweeps the rest of the iteration.
+--------------------------------------------------------------------*/
+
+namespace
+{
+    using dsw_clk = std::chrono::steady_clock;
+}
+
+// per time step: whether the device sweeps, and the arrays of the cells that do not change within the step
+bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seastate_store *N0, const vector<float> &Nb,
+                                          const int side[4], bool fshift, std::string &why)
+{
+    source_cache &c = *scache;
+    const seastate_grid &g = *e->grid;
+    seastate_device &dv = *sdev;
+    const int ns = int(c.ci.size());
+
+    if(!device_terms())
+    {
+    why = "the source terms are not all on the device";
+    return false;
+    }
+    if(p->M10>1)
+    {
+    why = "more than one rank";
+    return false;
+    }
+    if(order2)
+    {
+    why = "second-order fluxes (A 796 2)";
+    return false;
+    }
+    if(pob!=nullptr)
+    {
+    why = "obstacles (A 722)";
+    return false;
+    }
+    if(dca!=nullptr)
+    {
+    why = "diffraction (A 718)";
+    return false;
+    }
+    if(wfld!=nullptr || rout!=nullptr || ftau!=nullptr || second)
+    {
+    why = "a sweep the device does not do (timing field, residual, FAS or surfbeat)";
+    return false;
+    }
+    for(int q=0; q<4; ++q)
+    if(m1[q]-m0[q]+1>40)
+    {
+    why = "more than 40 directions in a quadrant";
+    return false;
+    }
+    if(c.width<=0 || ns==0)
+    {
+    why = "no kept source terms";
+    return false;
+    }
+
+    // the wet cells: all with a slot of the kept terms, no current
+    int nwet = 0;
+    for(int ci=0; ci<p->knox; ++ci)
+    for(int cj=0; cj<p->knoy; ++cj)
+    if(e->wet(ci,cj)==1)
+    {
+        if(c.slot_of(ci,cj)<0)
+        {
+        why = "a wet cell without kept source terms (wetted after the start)";
+        return false;
+        }
+        if(e->U(ci,cj)!=0.0 || e->V(ci,cj)!=0.0 || e->dUdx(ci,cj)!=0.0 || e->dUdy(ci,cj)!=0.0 || e->dVdx(ci,cj)!=0.0
+           || e->dVdy(ci,cj)!=0.0 || (fshift && e->dddt(ci,cj)!=0.0))
+        {
+        why = "currents or a depth changing in time";
+        return false;
+        }
+    ++nwet;
+    }
+
+    if(nwet<dsw.from)
+    {
+    why = std::to_string(nwet)+" wet cells, below N 62 "+std::to_string(dsw.from);
+    return false;
+    }
+
+    std::string err;
+    const int nsg = nsig, nd = ndir;
+
+    // once: the tables, the FLMAX bound, the cells of every quadrant in the order of its diagonals
+    if(!dv.has_sweep())
+    {
+    std::vector<float> tab(size_t(8)*nd + 3*size_t(nsg));
+        for(int m=0; m<nd; ++m)
+        {
+        tab[m] = float(g.costh[m]);
+        tab[nd+m] = float(g.sinth[m]);
+        tab[2*nd+m] = float(g.costhf[m]);
+        tab[3*nd+m] = float(g.sinthf[m]);
+        tab[4*nd+m] = float(g.costhl[m]);
+        tab[5*nd+m] = float(g.sinthl[m]);
+        tab[6*nd+m] = float((1.0/g.dtheta)/g.wth[m]);
+        tab[7*nd+m] = float(g.wth[m]);
+        }
+        // the weight of a row sum in E_tot, with the sig^-4 tail above the last frequency (seastate_source::cap)
+        const double smax = g.sig[nsg-1], se = smax*std::sqrt(g.ratio), tp = 4.0;
+        const double tail = (nsg>1) ? std::pow(smax,tp)*std::pow(se,1.0-tp)/(tp-1.0) : 0.0;
+        for(int l=0; l<nsg; ++l)
+        {
+        tab[8*nd+l] = float(g.sig[l]);
+        tab[8*nd+nsg+l] = float(g.dsig[l]);
+        tab[8*nd+2*nsg+l] = float(g.sig[l]*g.dtheta*(g.dsig[l] + (l==nsg-1 ? tail : 0.0)));
+        }
+
+    std::vector<float> nup;
+    const double *up = src->upper();
+    if(up!=nullptr)
+    for(int l=0; l<nsg; ++l)
+    nup.push_back(float(up[l]));
+
+    std::vector<int> diag[4], start[4];
+    const int ib = p->knox-1, jb = p->knoy-1;
+        for(int q=0; q<4; ++q)
+        {
+        const bool idown = (q==1 || q==2), jdown = (q==2 || q==3);
+        std::vector<std::vector<int>> d(size_t(ib+jb+1));
+            for(int s=0; s<ns; ++s)
+            {
+            const int ii = idown ? ib-c.ci[s] : c.ci[s];
+            const int jj = jdown ? jb-c.cj[s] : c.cj[s];
+            d[size_t(ii+jj)].push_back(s);
+            }
+            for(auto &x : d)
+            if(!x.empty())
+            {
+            start[q].push_back(int(diag[q].size()));
+            diag[q].insert(diag[q].end(),x.begin(),x.end());
+            }
+        start[q].push_back(int(diag[q].size()));
+        }
+
+        for(int q=0; q<4; ++q)
+        {
+        dsw.dpos[q].assign(ns,0);
+        dsw.ndiag[q] = int(start[q].size())-1;
+        for(int d=0; d+1<int(start[q].size()); ++d)
+        for(int x=start[q][d]; x<start[q][d+1]; ++x)
+        dsw.dpos[q][diag[q][x]] = d;
+        }
+    dsw.we.resize(nsg);
+    for(int l=0; l<nsg; ++l)
+    dsw.we[l] = g.sig[l]*g.dtheta*(g.dsig[l] + (l==nsg-1 ? tail : 0.0));
+
+    if(!dv.sweep_init(ns,c.width,tab,nup,diag,start,err))
+    {
+    why = "the device: "+err;
+    return false;
+    }
+    }
+
+    // the spectra where the solver keeps them; the offsets of the cells in the pools
+    float *pN = e->N->pool_data();
+    const float *pN0 = (N0!=nullptr) ? N0->pool_data() : pN;
+    const size_t nN = e->N->pool_floats(), nN0 = (N0!=nullptr) ? N0->pool_floats() : nN;
+    if(nN>size_t(2147483647) || nN0>size_t(2147483647))
+    {
+    why = "more than 2^31 floats of spectra";
+    return false;
+    }
+    if(!dv.sweep_pools(pN,nN,pN0,nN0,err))
+    {
+    why = "the device: "+err;
+    return false;
+    }
+
+    int *off = dv.sw_off(), *off0 = dv.sw_off0(), *nb = dv.sw_nb();
+    float *cg = dv.sw_cg(), *kk = dv.sw_k(), *ar = dv.sw_ar(), *dd = dv.sw_dd();
+
+    // the boundary spectra (A 711): the single spectrum (-1) or the rows of a side, numbered as they are met
+    std::map<std::pair<int,int>,int> bnum;
+    dsw.bsrc.clear();
+    auto bcode = [&](int s, int k) -> int
+    {
+        const auto key = std::make_pair(s,k);
+        auto it = bnum.find(key);
+        if(it!=bnum.end())
+        return -3-it->second;
+        const int n = int(dsw.bsrc.size());
+        bnum[key] = n;
+        dsw.bsrc.push_back(key);
+        return -3-n;
+    };
+
+    // the neighbour of a cell, as set_neighbour of cell(): a wet cell, a boundary spectrum, the cell itself (-2: a
+    // zero-gradient side, A 711 2), none
+    auto code = [&](int ni, int nj) -> int
+    {
+        if(e->wet(ni,nj)==1)
+        return c.slot_of(ni,nj);
+
+        const int gi = ni + p->origin_i, gj = nj + p->origin_j;
+        int s = -1;
+        if(gi<0)
+        s = 0;
+        else if(gi>=p->gknox)
+        s = 1;
+        else if(gj<0)
+        s = 2;
+        else if(gj>=p->gknoy)
+        s = 3;
+
+        if(s>=0 && side[s]==2)
+        return -2;
+
+        if(s<0 || side[s]!=1)
+        return -1;
+
+            if(Nbs[s]!=nullptr)
+            {
+            const int k = (s<2) ? nj : ni;
+            if(k>=0 && k<((s<2) ? p->knoy : p->knox))
+            return bcode(s,k);
+            }
+
+        return !Nb.empty() ? bcode(-1,0) : -1;
+    };
+
+    for(int s=0; s<ns; ++s)
+    {
+    const int ci = c.ci[s], cj = c.cj[s];
+    const float *Ns = e->N->spec(ci,cj);
+    off[s] = Ns!=nullptr ? int(Ns-pN) : 0;
+    const float *N0s = (N0!=nullptr) ? N0->spec(ci,cj) : Ns;
+    off0[s] = N0s!=nullptr ? int(N0s-pN0) : off[s];
+
+    if(e->wet(ci,cj)!=1)
+    continue;
+
+    nb[4*s] = code(ci-1,cj);
+    nb[4*s+1] = code(ci+1,cj);
+    nb[4*s+2] = code(ci,cj-1);
+    nb[4*s+3] = code(ci,cj+1);
+    }
+
+    // k, c_g, the refraction factor sig/sinh(2kd), the depth gradients, the mesh widths (threads)
+    std::atomic<int> next(0);
+    run_threads(std::max(1,std::min(nthreads,ns/1024)),[&](int)
+    {
+    for(;;)
+    {
+    const int a = next.fetch_add(256,std::memory_order_relaxed);
+    if(a>=ns)
+    break;
+    for(int s=a; s<std::min(a+256,ns); ++s)
+    {
+    const int ci = c.ci[s], cj = c.cj[s];
+    if(e->wet(ci,cj)!=1)
+    continue;
+
+    const float *kc = e->kw->spec(ci,cj), *cgc = e->cg->spec(ci,cj);
+    const double d = e->depth(ci,cj);
+    const bool kin = (e->refr(ci,cj)==1);
+        for(int l=0; l<nsg; ++l)
+        {
+        cg[size_t(s)*nsg+l] = cgc[l];
+        kk[size_t(s)*nsg+l] = kc[l];
+        ar[size_t(s)*nsg+l] = kin ? float(seastate_refraction(g.sig[l],kc[l],d)) : 0.0f;
+        }
+
+    int i = ci, j = cj;
+    dd[4*s] = float(e->ddx(ci,cj));
+    dd[4*s+1] = float(e->ddy(ci,cj));
+    dd[4*s+2] = float(1.0/p->DXN[IP]);
+    dd[4*s+3] = float(1.0/p->DYN[JP]);
+    }
+    }
+    });
+
+    // the boundary spectra
+    float *B = dv.sw_bnd(int(dsw.bsrc.size()));
+    const size_t nbin = size_t(g.nbin);
+    for(size_t n=0; n<dsw.bsrc.size(); ++n)
+    {
+    const int s = dsw.bsrc[n].first, k = dsw.bsrc[n].second;
+    const float *src_ = (s<0) ? Nb.data() : Nbs[s]->data() + size_t(k)*nbin;
+    std::copy(src_,src_+nbin,B+n*nbin);
+    }
+
+    // A 737 1 (Battjes-Janssen): the maximum energy of every cell
+    const seastate_source_param &sp = src->param();
+    dsw.cap = (sp.emax && sp.breaking && sp.breaking_model==1);
+    dsw.emx.assign(dsw.cap ? ns : 0,0.0);
+    if(dsw.cap)
+    for(int s=0; s<ns; ++s)
+    {
+    const double hm = sp.gamma*e->depth(c.ci[s],c.cj[s]);
+    dsw.emx[s] = 0.25*hm*hm;
+    }
+    dsw.et.assign(dsw.cap ? ns : 0,0.0);
+
+    // per slot of the settled-cell arrays (A 782)
+    if(sact->on)
+    {
+    const shared_active &A = *sact;
+    dsw.aidx.resize(ns);
+    for(int s=0; s<ns; ++s)
+    dsw.aidx[s] = int(size_t(c.ci[s]-A.imin)*A.nj + (c.cj[s]-A.jmin));
+    }
+
+    return true;
+}
+
+// before the fill of every iteration: in a new time step whether the device sweeps and the arrays of the cells
+void seastate_implicit::device_sweep_prepare(lexer *p, fdm_seastate *e, const seastate_store *N0, const vector<float> &Nb,
+                                             const int side[4], bool fshift)
+{
+    if(sdev==nullptr || !scache->all)
+    return;
+
+    device_setup(e);
+    seastate_device &dv = *sdev;
+    const double key = p->simtime + 1.0e-9*double(p->count);
+    if(!dsw.init || key!=dsw.key)
+    {
+    std::string why;
+    const bool was = dsw.on;
+    dsw.on = device_sweep_step(p,e,N0,Nb,side,fshift,why);
+    dsw.key = key;
+    dsw.gen = -1;
+        if(p->mpirank==0 && (!dsw.init || was!=dsw.on || (!dsw.on && why!=dsw.why)))
+        {
+        if(dsw.on)
+        cout<<"SEASTATE solver (N 60): the sweeps on the "<<dv.name()<<" (cell diagonals, first order)"<<endl;
+        else
+        cout<<"SEASTATE solver (N 60): the sweeps on the CPU: "<<why<<endl;
+        }
+    dsw.why = dsw.on ? std::string() : why;
+    dsw.init = true;
+    }
+}
+
+// the sweep of quadrant q on the device; false: the CPU sweeps (the case or this iteration is not covered)
+bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const seastate_store *N0, double rdt,
+                                     const vector<float> &Nb, const int side[4], bool refraction, bool fshift)
+{
+    if(sdev==nullptr || !suse || !device_on() || !scache->all || !dsw.init)
+    return false;
+
+    source_cache &c = *scache;
+    seastate_device &dv = *sdev;
+    const int ns = int(c.ci.size());
+
+    if(!dsw.on)
+    {
+    ++dsw.cpu;
+    return false;
+    }
+
+    const auto t0 = dsw_clk::now();
+
+    // a new iteration (the fill of qfill came before): the cells to solve; the cells the device did not fill (the
+    // maximum energy scales them at their solve) are solved by the CPU, in their place in the sweep
+    if(dsw.gen!=sgen)
+    {
+    dsw.gen = sgen;
+    dsw.rest = false;
+    int *need = dv.sw_need();
+    float *hj = dv.sw_hj();
+    const shared_active *A = sact->on ? sact.get() : nullptr;
+    dsw.cpuc.assign(ns,0);
+        for(int s=0; s<ns; ++s)
+        {
+        const int ci = c.ci[s], cj = c.cj[s];
+        int nd = (e->wet(ci,cj)==1) ? 1 : 0;
+        if(nd && A!=nullptr && A->use && !A->need[size_t(dsw.aidx[s])])
+        nd = 0;
+        if(nd && !(c.dev[s]!=0 && c.gen[s]==sgen))
+        dsw.cpuc[s] = 1;
+        need[s] = nd;
+        hj[s] = c.hj[s];
+        if(dsw.cap)
+        dsw.et[s] = c.etot[s];
+        }
+    }
+
+    if(dsw.rest)
+    {
+    ++dsw.cpu;
+    dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
+    return false;
+    }
+
+    // the cells the CPU solves in this sweep: not filled by the device, or (A 737 1) above the maximum energy by their
+    // E_tot after the sweeps of this iteration so far (a little below the maximum to be safe: cell() decides). Their
+    // solve depends only on their own spectrum and the upwind neighbours, so the device solves the diagonals up to
+    // theirs (without them), the CPU solves them (cellw, as its sweep would), the device goes on. Too many diagonals
+    // with such cells: the CPU sweeps the rest of the iteration
+    int *need = dv.sw_need();
+    dsw.kq.clear();
+    for(int s=0; s<ns; ++s)
+    if(need[s]!=0 && (dsw.cpuc[s]!=0 || (dsw.cap && dsw.et[s]>(1.0-1.0e-4)*dsw.emx[s])))
+    dsw.kq.push_back(s);
+
+    const std::vector<int> &dpos = dsw.dpos[q];
+    std::sort(dsw.kq.begin(),dsw.kq.end(),[&](int a, int b) {return dpos[a]<dpos[b] || (dpos[a]==dpos[b] && a<b);});
+    int nkd = 0;
+    for(size_t k=0; k<dsw.kq.size(); ++k)
+    if(k==0 || dpos[dsw.kq[k]]!=dpos[dsw.kq[k-1]])
+    ++nkd;
+
+    if(nkd>std::max(32,dsw.ndiag[q]/4))
+    {
+    dsw.rest = true;
+    ++dsw.cpu;
+    dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
+    return false;
+    }
+
+    const seastate_grid &g = *e->grid;
+    const seastate_source_param &sp = src->param();
+    seastate_sweep_par P;
+    P.q = q;
+    P.ma = m0[q];
+    P.nq = m1[q]-m0[q]+1;
+    P.mlo = g.prev(P.ma);
+    P.mhi = g.next(P.ma+P.nq-1);
+    P.col0 = c.qoff[q];
+    P.refr = refraction ? 1 : 0;
+    P.lim = (sp.komen && sp.limiter>0.0) ? (sp.limiter_type==1 ? 2 : 1) : 0;
+    P.hasnup = (src->upper()!=nullptr) ? 1 : 0;
+    P.act = (sact->on || dsw.cap) ? 1 : 0;
+    P.rdt = float(rdt);
+    P.limiter = float(sp.limiter);
+    P.limdt = float(sp.limiter_dt);
+
+    std::string err;
+    auto gpu = [&](int d0, int d1)
+    {
+        if(!dv.sweep(P,d0,d1,err))
+        {
+        cout<<endl<<"SEASTATE device (N 60): "<<err<<endl<<endl;
+        MPI_Abort(reef3d_comm(),1);
+        }
+    };
+
+    for(int s : dsw.kq)
+    need[s] = 0;
+
+    int d0 = 0;
+    for(size_t k=0; k<dsw.kq.size(); )
+    {
+    const int d = dpos[dsw.kq[k]];
+    gpu(d0,d+1);
+        for(; k<dsw.kq.size() && dpos[dsw.kq[k]]==d; ++k)
+        {
+        const int s = dsw.kq[k], ci = c.ci[s], cj = c.cj[s];
+        cellw(p,e,q,ci,cj,N0!=nullptr ? N0->spec(ci,cj) : nullptr,rdt,Nb,side,refraction,fshift);
+        }
+    d0 = d+1;
+    }
+    gpu(d0,-1);
+    dsw.cpucells += long(dsw.kq.size());
+
+    // A 782: the change of every solved cell added up, its energy in this quadrant; A 737 1: its E_tot
+    if(P.act!=0)
+    {
+    shared_active &A = *sact;
+    const bool am = sact->on;
+    const float *act = dv.sw_act();
+    const int *need = dv.sw_need();
+    const int nsg = nsig;
+    const int nt = std::max(1,std::min(nthreads,ns/2048));
+    std::atomic<int> next(0);
+        run_threads(nt,[&](int)
+        {
+            for(;;)
+            {
+            const int a = next.fetch_add(256,std::memory_order_relaxed);
+            if(a>=ns)
+            break;
+                for(int s=a; s<std::min(a+256,ns); ++s)
+                if(need[s]!=0)
+                {
+                double dsum = 0.0, esum = 0.0, de = 0.0;
+                const float *x = act + size_t(s)*nsg*3;
+                    for(int l=0; l<nsg; ++l)
+                    {
+                    dsum += double(x[3*l]);
+                    esum += double(x[3*l+1]);
+                    de += double(x[3*l+2]);
+                    }
+                    if(am)
+                    {
+                    const size_t cc = size_t(dsw.aidx[s]);
+                    A.dE[cc] += float(dsum);
+                    A.Ea[cc*4+q] = float(esum);
+                    }
+                if(dsw.cap)
+                dsw.et[s] += de;
+                }
+            }
+        });
+    }
+
+    // the cells the CPU solved: back into the set, their E_tot as the CPU left it
+    const seastate_grid &gg = *e->grid;
+    for(int s : dsw.kq)
+    {
+    need[s] = 1;
+        if(dsw.cap)
+        {
+        const float *Nc = e->N->spec(c.ci[s],c.cj[s]);
+        double et = 0.0;
+            for(int l=0; l<nsig; ++l)
+            {
+            double r = 0.0;
+            for(int m=0; m<ndir; ++m)
+            r += double(Nc[gg.bin(l,m)])*gg.wth[m];
+            et += r*dsw.we[l];
+            }
+        dsw.et[s] = et;
+        }
+    }
+
+    ++dsw.sweeps;
+    dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
+    return true;
+}
