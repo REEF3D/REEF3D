@@ -2163,7 +2163,8 @@ std::string fnpf_device::solve_info() const
     return o.str();
 
     o<<"; "<<solves<<" solves, "<<std::setprecision(4)<<double(iters)/double(MAX(solves,1L))<<" iterations and "
-     <<double(rmg->vcycles())/double(MAX(solves,1L))<<" V-cycles per solve, the largest residual reduction left "<<worst;
+     <<double(rmg->vcycles())/double(MAX(solves,1L))<<" V-cycles per solve, the largest residual reduction left "<<worst
+     <<rmg->tile_info();
 
     return o.str();
 }

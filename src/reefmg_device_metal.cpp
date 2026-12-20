@@ -70,6 +70,7 @@ typedef half rmg_h;
 inline float rmg_hf(rmg_h x){return float(x);}
 inline rmg_h rmg_toh(float x){return rmg_h(x);}
 inline void rmg_barrier(){threadgroup_barrier(mem_flags::mem_device);}
+inline void rmg_tbarrier(){threadgroup_barrier(mem_flags::mem_threadgroup);}
 inline float rmg_fma(float a, float b, float c){return fma(a,b,c);}
 inline float rmg_sqrt(float x){return sqrt(x);}
 
@@ -417,18 +418,49 @@ kernel void k_axpy3k_dot(constant rmg_vp &V [[buffer(0)]], device float *w [[buf
 
 )MSL";
 
+    //  the tiled smoothing (rmg_tile_run), a library of its own: built when a hierarchy is built with it on, and
+    //  if it does not build, the half-sweeps one launch each as before
+    const char *rmg_metal_tile_entries = R"MSL(
+
+kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
+                   const device float *f [[buffer(1)]], const device float *u [[buffer(2)]],
+                   device float *uo [[buffer(3)]],
+                   const device half *an [[buffer(4)]], const device half *as [[buffer(5)]],
+                   const device half *aw [[buffer(6)]], const device half *ae [[buffer(7)]],
+                   const device half *ab [[buffer(8)]], const device half *hc [[buffer(9)]],
+                   const device float *cti [[buffer(10)]], const device unsigned char *act [[buffer(11)]],
+                   const device float *cp [[buffer(12)]], const device float *cn [[buffer(13)]],
+                   const device float *cs [[buffer(14)]], const device float *cw [[buffer(15)]],
+                   const device float *ce [[buffer(16)]], const device float *ct [[buffer(17)]],
+                   const device float *cb [[buffer(18)]], const device float *ctc [[buffer(19)]],
+                   const device float *mc [[buffer(20)]], const device float *ml [[buffer(21)]],
+                   device float *cf [[buffer(22)]], device float *cu [[buffer(23)]],
+                   constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
+                   threadgroup float *U [[threadgroup(0)]],
+                   uint2 gid [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                   uint tg [[threads_per_threadgroup]])
+{
+    if(gate>=0 && ks[gate]==0.0f) return;
+    rmg_tile_run(X,int(gid.x),int(gid.y),tid,tg,U,f,u,uo,an,as,aw,ae,ab,hc,cti,act,
+                 cp,cn,cs,cw,ce,ct,cb,ctc,mc,ml,cf,cu);
+}
+
+)MSL";
+
     enum {PS_SMOOTH=0, PS_SMOOTH_H, PS_TAIL, PS_RESTRICT, PS_PROLONG, PS_COARSEN, PS_FACTOR, PS_FACTOR_H,
           PS_WRAP, PS_ZERO, PS_APPLY, PS_AXPY3, PS_DOT2, PS_AXPY3_DOT,
           PS_SMOOTH_MF, PS_RESTRICT_MF, PS_APPLY_MF, PS_RESTRICT_MFC,
           PS_KSUM, PS_KSTEP, PS_AXPY3K, PS_AXPY3K_DOT, PS_APPLY_RING,
           PS_N1,                                        // the kernels of the first library
-          PS_DF_RESID=PS_N1, PS_DF_APPLY, PS_DF_SUPD, PS_DF_XR, PS_DF_P, PS_N};
+          PS_DF_RESID=PS_N1, PS_DF_APPLY, PS_DF_SUPD, PS_DF_XR, PS_DF_P,
+          PS_N2,                                        // the double-float library ends, the tile's begins
+          PS_TILE=PS_N2, PS_N};
     const char *ps_names[PS_N]={"k_smooth","k_smooth_h","k_tail","k_restrict","k_prolong",
                                 "k_coarsen","k_factor","k_factor_h","k_wrap","k_zero",
                                 "k_apply","k_axpy3","k_dot2","k_axpy3_dot",
                                 "k_smooth_mf","k_restrict_mf","k_apply_mf","k_restrict_mfc",
                                 "k_ksum","k_kstep","k_axpy3k","k_axpy3k_dot","k_apply_ring",
-                                "k_df_resid","k_df_apply","k_df_supd","k_df_xr","k_df_p"};
+                                "k_df_resid","k_df_apply","k_df_supd","k_df_xr","k_df_p","k_tile"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
     typedef void* obj;                 // id
@@ -529,6 +561,8 @@ kernel void k_axpy3k_dot(constant rmg_vp &V [[buffer(0)]], device float *w [[buf
         bool ok=false;
         int dfstate=0;          // the library of the double-float kernels: 0 not built, 1 built, -1 failed
         std::string dferr;
+        int tilestate=0;        // the library of k_tile, the same
+        std::string tileerr;
     };
 
     //  the pipelines k0 .. k1-1 from the library of src, with fast math on or off
@@ -624,10 +658,27 @@ kernel void k_axpy3k_dot(constant rmg_vp &V [[buffer(0)]], device float *w [[buf
             src+=rmg_kernel_source;
             src+="\n";
             src+=rmg_metal_df_entries;
-            c.dfstate=make_pipelines(c,src,false,PS_N1,PS_N,c.dferr)? 1 : -1;
+            c.dfstate=make_pipelines(c,src,false,PS_N1,PS_N2,c.dferr)? 1 : -1;
         }
         if(c.dfstate<0) err=c.dferr;
         return c.dfstate>0;
+    }
+
+    //  the tiled smoothing, once per process when a hierarchy is first built with it
+    bool tile_pipelines(metal_ctx &c,std::string &err)
+    {
+        if(c.tilestate==0)
+        {
+            std::string src="#include <metal_stdlib>\nusing namespace metal;\n";
+            src+=rmg_metal_prelude;
+            src+="\n";
+            src+=rmg_kernel_source;
+            src+="\n";
+            src+=rmg_metal_tile_entries;
+            c.tilestate=make_pipelines(c,src,true,PS_N2,PS_N,c.tileerr)? 1 : -1;
+        }
+        if(c.tilestate<0) err=c.tileerr;
+        return c.tilestate>0;
     }
 
     nsuint max_threads(obj pipeline)
@@ -665,6 +716,17 @@ kernel void k_axpy3k_dot(constant rmg_vp &V [[buffer(0)]], device float *w [[buf
             free_buffers();
             if(!lv.empty() && lv[0].df && !df_pipelines(ctx,err))
             return false;
+            if(tile!=0)
+            {
+                std::string te;
+                if(!tile_pipelines(ctx,te))
+                {
+                    static bool said=false;
+                    if(!said) std::printf("REEFMG device: the tiled smoothing is off (%s)\n",te.c_str());
+                    said=true;
+                    tile=0;
+                }
+            }
             const long nb=plan_levels(lv,px,py,half16);
             bytes=0;
             for(size_t l=0;l<lv.size();++l)
@@ -843,6 +905,34 @@ kernel void k_axpy3k_dot(constant rmg_vp &V [[buffer(0)]], device float *w [[buf
             const int a16[]={RMG_F,RMG_U,RMG_HN,RMG_HS,RMG_HW,RMG_HE,RMG_HB,RMG_HC,RMG_TI,RMG_ACT};
             bind(e,l,h16? a16 : a32,10,2);
             dispatch3(e,ps,P.hh,P.nx,1);
+        }
+
+        //  every tile of level l in one launch, one threadgroup per tile (rmg_tile_run)
+        void k_tile(int l,const rmg_kern::rmg_tile &X,int uin,int uout) override
+        {
+            const int ntx=(X.P.nx+X.TT-1)/X.TT, nty=(X.P.ny+X.TT-1)/X.TT;
+            obj e=begin(PS_TILE,l);
+            bytes_at(e,&X,sizeof(X),0);
+            const int a1[]={RMG_F};
+            bind(e,l,a1,1,1);
+            msg<void>(e,RMG_SEL("setBuffer:offset:atIndex:"),buf[l],(nsuint)(lbase[l]+lay[l].off[uin]),(nsuint)2);
+            msg<void>(e,RMG_SEL("setBuffer:offset:atIndex:"),buf[l],(nsuint)(lbase[l]+lay[l].off[uout]),(nsuint)3);
+            const int a2[]={RMG_HN,RMG_HS,RMG_HW,RMG_HE,RMG_HB,RMG_HC,RMG_TI,RMG_ACT,
+                            RMG_P,RMG_N,RMG_S,RMG_W,RMG_E,RMG_T,RMG_B,RMG_TC};
+            bind(e,l,a2,16,4);
+            const bool mf=(l==0 && desc[0].mf);
+            const int a3[]={mf? RMG_MC : RMG_P,mf? RMG_ML : RMG_P};
+            bind(e,l,a3,2,20);
+            const int a4[]={RMG_F,RMG_U};
+            bind(e,l+1,a4,2,22);
+            const long tgb=((long)X.W*X.W*X.P.nz*4+15)/16*16;
+            msg<void>(e,RMG_SEL("setThreadgroupMemoryLength:atIndex:"),(nsuint)tgb,(nsuint)0);
+            nsuint w=max_threads(ctx.ps[PS_TILE]);
+            if(w>1024) w=1024;
+            if(w>(nsuint)(X.W*X.W)) w=(nsuint)(X.W*X.W);
+            const mtl_size grid={(nsuint)ntx,(nsuint)nty,1}, group={w,1,1};
+            msg<void>(e,RMG_SEL("dispatchThreadgroups:threadsPerThreadgroup:"),grid,group);
+            if(profile) flush_profile(PS_TILE);
         }
 
         //  levels lt .. nuse-1 in one threadgroup, from the block of the

@@ -3002,6 +3002,7 @@ std::string reefmg_core::device_timing() const
     {
         snprintf(s,sizeof(s),"  V-cycles %ld",dev->vcycles());
         r+=s;
+        r+=dev->tile_info();
     }
     if(devkry && devksolves>0)
     {
