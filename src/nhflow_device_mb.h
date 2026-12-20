@@ -87,9 +87,22 @@ private:
     double dxm = 1.0e20;
 
     // the fills (nhk_mbfill)
-    enum {S_E0, S_WL, S_U, S_V, S_W, S_UH, S_VH, S_WH, S_P, S_OMF, S_SUD, S_SVD, S_WET, S_DEEP, S_N};
+    enum {S_E0, S_WL, S_U, S_V, S_W, S_UH, S_VH, S_WH, S_P, S_OMF, S_SUD, S_SVD, S_WET, S_DEEP,
+          S_TC0, S_TC1, S_TX0, S_TX1, S_N};
     long nfill=0, offL=0, offT=0;
     bool hasP=false;                        // the pressure array (the projection)
+    //  the tracers (A 600) and the density (A 620) of all grids in lockstep, as nhflow_amr::si_tracer: the substeps of
+    //  the largest ratio of all grids, the cells around the blocks and the ring filled before the flushed layers, before
+    //  the update and at the end; the log over the own cells of all grids, the gauges in the grid of their nearest cell
+    int tnt = 0;
+    int tnsub = 1;
+    double trmax = 0.0;
+    std::vector<int> tgown;                 // the gauges: the grid of each (-1: none)
+    std::vector<double> tgdist;
+    void tr_setup();
+    void tr_fill(bool flushed);
+    void tr_run(lexer*,int phase);
+    void tr_log(lexer*);
     void fill(std::initializer_list<int> slots);
     void fill_state();                      // nhflow_amr::fill_level0 with bc_patch, and si_fillF
     void solve(lexer*,ghostcell*);          // the eta system of all grids (the host)

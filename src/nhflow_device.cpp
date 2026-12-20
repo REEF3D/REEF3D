@@ -663,6 +663,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     lb[NB_IO] = nh ? N : 0;
     lb[NB_SXOK] = (nh || dif) ? NF : 0;
     lb[NB_RMG] = 0;
+    lb[NB_TRMK] = lb[NB_TROWN] = (ar!=nullptr && p->A534==1 && p->A600>0) ? NS : 0;
 
     // the solve of the projection on the device (N 60 1/2; N 60 3 and REEF3D_NHFLOW_DEVICE_HOSTSOLVE: the solver of
     // the CPU on the host): the hierarchy of reefmg_core::device_setup for one rank, level 0 in B

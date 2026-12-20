@@ -663,9 +663,17 @@ void nhflow_device::si_end(lexer *p)
 
     ghost(NG_OMF,NA_OMF);
 
-    // the tracers (A 600) with the transport of the step
-    if(tnt>0)
+    // the tracers (A 600) with the transport of the step (the multi-block grid: nhflow_device_mb::tr_run, after the fills)
+    if(tnt>0 && !tr_mb)
     tr_step(p,H,0);
+}
+
+// the parameters of the tracer step (si_end, si_pend)
+nhf_host_par nhflow_device::tr_host(lexer *p, int phase)
+{
+    nhf_host_par H = si_par(p);
+    H.si |= 1;
+    return H;
 }
 
 // the maxima of the step for the time step and the check of the state, the log of the tracers
@@ -695,7 +703,8 @@ void nhflow_device::si_reduce(lexer *p)
 
     be->flush();
 
-    // the log and the gauges of the tracers
+    // the log and the gauges of the tracers (the multi-block grid: nhflow_device_mb::tr_log, over all grids)
+    if(!tr_mb)
     tr_log(p);
 }
 
@@ -862,7 +871,7 @@ void nhflow_device::si_pend(lexer *p, int pass)
 
     // A 620: the density of the predictor of the tracers with the old transport and its pressure gradient (the last pass; the
     // estimate keeps that of the step before)
-    if(pass>0 && p->A620>0)
+    if(pass>0 && p->A620>0 && !tr_mb)
     tr_density(p,H);
 }
 

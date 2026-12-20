@@ -33,6 +33,7 @@ Architect: Hans Bihs
 #include"matrix2D.h"
 #include"vec2D.h"
 #include"slice.h"
+#include"nhflow_tracer_SI.h"
 #include<chrono>
 #include<algorithm>
 #include<sstream>
@@ -57,7 +58,6 @@ std::string nhflow_device_mb::unsupported(lexer *p, nhflow_amr *amr)
     no(p->mpi_size>1,"several ranks on blocks");
     no(p->G1>0,"mesh refinement (G 1)");
     no(p->G7==1,"subcycling (G 7 1)");
-    no(p->A600>0 || p->A620>0,"tracers and density on blocks (A 600, A 620: the next stage)");
     no(p->A560>0,"a turbulence model");
     no(p->X10>0,"bodies (X 10)");
     no(p->S10>0,"sediment (S 10)");
@@ -327,8 +327,9 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         for(size_t q=0; q<L.size(); ++q)
         I[m->offL+q] = L[q];
 
-        const int sa[S_N] = {NA_E0,NA_WL,NA_U,NA_V,NA_W,NA_UH0,NA_VH0,NA_WH0,NA_P,NA_OMF,NA_SUD,NA_SVD,NB_WET,NB_DEEP};
-        const int sk[S_N] = {0,0,1,1,1,1,1,1,2,2,1,1,3,3};
+        const int sa[S_N] = {NA_E0,NA_WL,NA_U,NA_V,NA_W,NA_UH0,NA_VH0,NA_WH0,NA_P,NA_OMF,NA_SUD,NA_SVD,NB_WET,NB_DEEP,
+                             NA_TRC0,NA_TRC1,NA_TRCX0,NA_TRCX1};
+        const int sk[S_N] = {0,0,1,1,1,1,1,1,2,2,1,1,3,3,1,1,1,1};
 
         for(int n=0; n<ng; ++n)
         for(int s=0; s<S_N; ++s)
@@ -348,6 +349,9 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
             m->hasP = false;
             continue;
             }
+            // the tracers: only with A 600, the second with two of them
+            if(s>=S_TC0)
+            continue;
             err = "slot "+std::to_string(s)+" of grid "+std::to_string(n)+" without memory";
             delete m;
             return nullptr;
@@ -363,6 +367,9 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
     m->vdev = true;
     for(nhflow_device *x : m->dev)
     m->vdev = m->vdev && x->srmg!=nullptr;
+
+    // the tracers of all grids
+    m->tr_setup();
 
     // the smallest cell of all grids (the cap of the time step without A 536)
     {
@@ -623,6 +630,18 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
 
         fill({S_SUD,S_SVD});
 
+        // A 620 (the last pass): the density from the predictor of the tracers of all grids, as nhflow_amr::si_step
+        if(pass>0 && tnt>0 && p->A620>0)
+        {
+            for(int n=0; n<ng; ++n)
+            dev[n]->tr_dens_a(lx[n],dev[n]->tr_host(lx[n],1));
+
+            tr_run(p,1);
+
+            for(int n=0; n<ng; ++n)
+            dev[n]->tr_dens_b(lx[n],dev[n]->tr_host(lx[n],1));
+        }
+
         for(int n=0; n<ng; ++n)
         dev[n]->si_assemble(lx[n]);
 
@@ -638,8 +657,235 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
     // the state of t^{n+1} around the blocks and in the ring (the outputs, the time step, the next step)
     fill_state();
 
+    // the tracers (A 600) with the transport of the step
+    if(tnt>0)
+    tr_run(p,0);
+
     for(int n=0; n<ng; ++n)
     dev[n]->si_reduce(lx[n]);
+
+    if(tnt>0)
+    tr_log(p);
+}
+
+// the tracers of all grids: the devices take their tracer parts from here (tr_mb), the fluid mask (nhflow_tracer_SI::mask_own,
+// then filled around the blocks as nhflow_amr::si_tracer fills it), the own cells of the log (reefamr::rsi_leaf), the gauges
+// in the grid of their nearest own cell (as si_tracer)
+void nhflow_device_mb::tr_setup()
+{
+    tnt = dev[0]->tnt;
+
+    if(tnt==0)
+    return;
+
+    const int ng = int(dev.size());
+
+    std::vector<std::vector<unsigned char>> mk(ng);
+
+    for(int n=0; n<ng; ++n)
+    {
+        lexer *q = lx[n];
+        mk[n].assign(size_t(q->imax)*q->jmax,0);
+
+        for(int ii=0; ii<q->knox; ++ii)
+        for(int jj=0; jj<q->knoy; ++jj)
+        {
+        const int s = (ii-q->imin)*q->jmax + (jj-q->jmin);
+        if(q->flagslice4[s]>0)
+        mk[n][s] = 1;
+        }
+    }
+
+    // the fills (one pass: the sources first, as nhflow_amr::fill_run0)
+    {
+        const int *L = ar->I + offL;
+        std::vector<unsigned char> v(nfill);
+
+        for(long e=0; e<nfill; ++e)
+        v[e] = L[8*e]>=0 ? mk[L[8*e]][L[8*e+1]] : 0;
+
+        for(long e=0; e<nfill; ++e)
+        mk[L[8*e+4]][L[8*e+5]] = v[e];
+    }
+
+    for(int n=0; n<ng; ++n)
+    {
+        nhflow_device *x = dev[n];
+        lexer *q = lx[n];
+
+        x->tr_mb = true;
+        x->tr_mask = x->offB[NB_TRMK];
+        x->tr_own = x->offB[NB_TROWN];
+
+        for(size_t s=0; s<mk[n].size(); ++s)
+        {
+        x->B[x->tr_mask+s] = mk[n][s];
+        x->B[x->tr_own+s] = 0;
+        }
+
+        for(int ii=0; ii<q->knox; ++ii)
+        for(int jj=0; jj<q->knoy; ++jj)
+        if(amr->rsi_leaf(gid[n],ii,jj))
+        x->B[x->tr_own + (ii-q->imin)*q->jmax + (jj-q->jmin)] = 1;
+    }
+
+    // the gauges P 51: the nearest own cell of all grids
+    const int ngg = lx[0]->P51;
+    tgown.assign(ngg>0 ? ngg : 0,-1);
+    tgdist.assign(ngg>0 ? ngg : 0,1.0e30);
+
+    if(ngg>0)
+    {
+        std::vector<int> cel(ngg,-1);
+
+        for(int n=0; n<ng; ++n)
+        {
+            std::vector<double> dist;
+            std::vector<int> cell;
+            const int g = gid[n];
+            dev[n]->si->ptrc->gauge_find(lx[n],[&](int ii, int jj){ return amr->rsi_leaf(g,ii,jj); },dist,cell);
+
+            for(int k=0; k<ngg; ++k)
+            if(cell[k]>=0 && dist[k]<tgdist[k])
+            {
+            tgdist[k] = dist[k];
+            cel[k] = cell[k];
+            tgown[k] = n;
+            }
+        }
+
+        for(int n=0; n<ng; ++n)
+        {
+            nhflow_device *x = dev[n];
+            x->tgcell.assign(ngg,-1);
+            x->tgdist.assign(ngg,1.0e30);
+
+            for(int k=0; k<ngg; ++k)
+            if(tgown[k]==n)
+            {
+            x->tgcell[k] = cel[k];
+            x->tgdist[k] = tgdist[k];
+            }
+
+            for(int k=0; k<ngg; ++k)
+            x->I[x->offI[NI_TRG]+k] = x->tgcell[k];
+        }
+    }
+}
+
+// the tracers around the blocks and in the ring (si_fill3 7670, 7672; flushed: the flushed layers, 7676)
+void nhflow_device_mb::tr_fill(bool flushed)
+{
+    if(flushed)
+    {
+    if(tnt>1) fill({S_TX0,S_TX1}); else fill({S_TX0});
+    }
+    else
+    {
+    if(tnt>1) fill({S_TC0,S_TC1}); else fill({S_TC0});
+    }
+}
+
+// nhflow_amr::si_tracer on the devices: every grid prepares (the ratio of its substeps), the substeps of the largest ratio of
+// all grids in lockstep with the fills, the ghost values; phase 0 with the transport of the step (the log, the gauges),
+// phase 1 the predictor of the density
+void nhflow_device_mb::tr_run(lexer *p, int phase)
+{
+    const int ng = int(dev.size());
+    std::vector<nhf_host_par> K(ng);
+
+    for(int n=0; n<ng; ++n)
+    {
+    K[n] = dev[n]->tr_par(lx[n],dev[n]->tr_host(lx[n],phase),phase);
+    dev[n]->tr_prep(lx[n],K[n],phase);
+    }
+
+    double r = 0.0;
+    for(int n=0; n<ng; ++n)
+    r = std::max(r,dev[n]->tr_ratio(lx[n]));
+
+    const int ns = nhflow_tracer_SI::substeps(p,r);
+
+    if(phase==0)
+    {
+    trmax = r;
+    tnsub = ns;
+    }
+
+    for(int s=0; s<ns; ++s)
+    {
+        tr_fill(false);
+
+        for(int n=0; n<ng; ++n)
+        dev[n]->tr_flush(lx[n],K[n],s,ns);
+
+        tr_fill(true);
+
+        for(int n=0; n<ng; ++n)
+        dev[n]->tr_sub(lx[n],K[n],s,ns);
+    }
+
+    tr_fill(false);
+
+    for(int n=0; n<ng; ++n)
+    dev[n]->tr_fin(lx[n],K[n],phase);
+}
+
+// the log and the gauges of the tracers over all grids (nhflow_amr::si_tracer: the own cells, the nearest own cell)
+void nhflow_device_mb::tr_log(lexer *p)
+{
+    if(dev[0]->chk_rows)
+    return;
+
+    std::string err;
+    be->sync(err);
+
+    nhflow_tracer_SI::stats st;
+    nhflow_tracer_SI::stats_zero(st);
+
+    for(size_t n=0; n<dev.size(); ++n)
+    {
+        nhflow_device *x = dev[n];
+        const long nr = long(lx[n]->knox)*NHF_RED;
+        std::vector<double> r(12*nr);
+        if(x->bits==64) x->get<double>(NA_TRST,r.data(),12*nr); else x->get<float>(NA_TRST,r.data(),12*nr);
+
+        for(long q=0; q<nr; ++q)
+        {
+        const double *v = r.data() + 12*q;
+        st.mass[0] += v[0]; st.mass[1] += v[1];
+        st.bin[0] += v[2]; st.bin[1] += v[3];
+        st.clip[0] += v[4]; st.clip[1] += v[5];
+        st.nviol += v[6];
+        st.cmin[0] = std::min(st.cmin[0],v[7]); st.cmin[1] = std::min(st.cmin[1],v[8]);
+        st.cmax[0] = std::max(st.cmax[0],v[9]); st.cmax[1] = std::max(st.cmax[1],v[10]);
+        }
+    }
+
+    nhflow_tracer_SI::reduce(p,st);
+    dev[0]->si->ptrc->write_log(p,st,tnsub,trmax);
+
+    const int ngg = int(tgown.size());
+
+    if(ngg>0)
+    {
+        const size_t nv = 3*size_t(tnt);
+        std::vector<double> val(ngg*nv,0.0), dist = tgdist, v(ngg*nv);
+
+        for(size_t n=0; n<dev.size(); ++n)
+        {
+            nhflow_device *x = dev[n];
+            if(x->bits==64) x->get<double>(NA_TRGV,v.data(),long(v.size())); else x->get<float>(NA_TRGV,v.data(),long(v.size()));
+
+            for(int k=0; k<ngg; ++k)
+            if(tgown[k]==int(n))
+            for(size_t m=0; m<nv; ++m)
+            val[k*nv+m] = v[k*nv+m];
+        }
+
+        nhflow_tracer_SI::gauge_combine(p,dist,val);
+        nhflow_tracer_SI::gauge_write(p,val);
+    }
 }
 
 // the boundary values of a block with open faces (nhflow_device::hbc), as nhflow_momentum_SI::si_begin forms them with
