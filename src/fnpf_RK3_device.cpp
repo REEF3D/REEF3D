@@ -260,7 +260,17 @@ void fnpf_RK3::device_state(lexer *p, fdm_fnpf *c, ghostcell *pgc, int level)
     return;
     }
 
-    pdev->pull(p,c,false);
+    // the 3D sigma metrics are stored (P 85, P 88, P 140): sigma_update takes them from the gradients of fsfdisc, so
+    // these come along
+    const bool sig3D = p->sigx!=nullptr;
+
+    pdev->pull(p,c,sig3D);
+
+    if(sig3D)
+    {
+    pgc->gcsl_start4(p,c->Ex,1);
+    pgc->gcsl_start4(p,c->Ey,1);
+    }
 
     {
     // sigz (and ZSN, ZSP while allocated) of the state, the ghost cells of WL

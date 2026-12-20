@@ -159,8 +159,6 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->Z30>0 || p->Z40>0,"FEM structures and CORAL (Z 30, Z 40)");
     no(p->periodic1>0 || p->periodic2>0 || p->periodic3>0,"periodic boundaries");
     no(p->knoz<2,"fewer than two layers");
-    no(c->U!=nullptr,"the 3D velocities are stored (state files, probes, force gauges, checkpoints: fnpf_memory.h)");
-    no(p->sigx!=nullptr,"the 3D sigma metrics are stored (P 85, P 88, P 140: fnpf_memory.h)");
 
     if(p->N60!=3)
     {
