@@ -159,6 +159,14 @@ namespace coral
         double wl_min_nh = 0.7;            // near field at speed: the waterline edges of panels with |n_h| below this (a stern
                                            // counter meeting z = 0 at under 45 degrees) left out of the waterline strip (0: all kept;
                                            // 0.5 until coral 186: RIOS bulk carrier, the counter's edges with |n_h| 0.5 - 0.7)
+        // kochin_strip: the far field (Kochin function) at speed takes the free-surface panels along the waterline
+        // edges of such panels (|n_h| < wl_min_nh) directly, -int (phi_z - kappa phi) E dS, and the line integral moves
+        // to their edges towards the rest of the grid: phi_x on a hull panel in the wedge between a counter and the
+        // free surface is not resolved, and the waterline's line integral with it made the far field of the KCS at
+        // Fn 0.26 2 - 10 times the near field (README.md, "The Kochin function next to flat waterline panels"). Off
+        // by default: the strip's own error is of first order in the grid, and at low speed, where the waterline's
+        // integral is small, it is the larger one (KVLCC2 at 2 knots)
+        bool kochin_strip = false;
         // the square of the unsteady velocity (near field) is left out on the panels of such an overhang (|n_h| <
         // wl_min_nh, facing down) that lie within k0 |z| < wl_max_kz of the free surface: in the thin wedge of water
         // between a counter and the free surface the linear solution's velocity is singular (RIOS bulk carrier, lambda/L

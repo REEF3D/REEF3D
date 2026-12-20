@@ -2947,6 +2947,40 @@ static void test_rankine_m_panel()
           && std::fabs(b10.raw/a5.raw - 1.0) < 0.05 && std::abs(b10.xi(2) - a5.xi(2)) == 0.0, t);
 }
 
+static void test_rankine_kochin_strip()
+{
+    // kochin_strip (coral 211): the free-surface panels next to waterline panels with |n_h| < wl_min_nh taken directly in
+    // the Kochin function, the line integral on their outer edges. Wigley III, Fn 0.3, uniform stream: the top panels'
+    // |n_h| is 0.991 amidships and 1 at the ends, so wl_min_nh 0.995 gives a strip along the middle half, 1.5 all along
+    const double L = 3.0, g = 9.81, rho = 1000.0;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0);
+    seakeeping_options so;
+    so.U = 0.3*std::sqrt(g*L);
+    so.cog = Vec3(0.0, 0.0, -0.0175);
+    so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+    so.free = {2, 4};
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    auto raw = [&](int per_wave, double nh, bool strip)
+    {
+        rankine_options ro;
+        ro.rho = rho; ro.g = g; ro.fs_per_wave = per_wave; ro.verbose = false; ro.double_body = false;
+        ro.wl_min_nh = nh; ro.kochin_strip = strip;
+        rankine_seakeeping rs(pm, ro);
+        return rs.solve(so)[0];
+    };
+    const seakeeping_result w8 = raw(8, 0.7, false), d8 = raw(8, 0.7, true), m8 = raw(8, 0.995, true), a8 = raw(8, 1.5, true);
+    const seakeeping_result w16 = raw(16, 0.7, false), m16 = raw(16, 0.995, true), a16 = raw(16, 1.5, true);
+    char t[400];
+    std::snprintf(t, sizeof(t), "Rankine far field, kochin_strip (Wigley 30 x 6, Fn 0.3): no flat panels: Raw %.1f as the waterline's %.1f; "
+                  "strip amidships %.1f, all along %.1f on 8 per wave; on 16: %.1f, %.1f against %.1f", d8.raw, w8.raw, m8.raw, a8.raw,
+                  m16.raw, a16.raw, w16.raw);
+    const double em8 = std::fabs(m8.raw/w8.raw - 1.0), em16 = std::fabs(m16.raw/w16.raw - 1.0);
+    const double ea8 = std::fabs(a8.raw/w8.raw - 1.0), ea16 = std::fabs(a16.raw/w16.raw - 1.0);
+    check(d8.raw == w8.raw && d8.raw_fixed == w8.raw_fixed && em8 > 1e-4 && em8 < 0.07 && em16 < 0.03 && ea16 < 0.5*ea8 && ea16 < 0.3
+          && std::fabs(a16.raw_fixed/w16.raw_fixed - 1.0) < 0.15 && std::abs(a8.xi(2) - w8.xi(2)) == 0.0, t);
+}
+
 static void test_waterline_warped()
 {
     // waterline edges of warped panels (coral 208): a side whose flare changes along the length, so that its panels are
@@ -3376,6 +3410,7 @@ int main()
     test_rankine_ships_offset();
     test_rankine_m_panel();
     test_waterline_warped();
+    test_rankine_kochin_strip();
     test_rankine_control();
     test_rankine_fs_wave();
     test_qtf();

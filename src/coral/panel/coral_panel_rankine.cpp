@@ -32,6 +32,8 @@ Architect: Hans Bihs
 #include<memory>
 #include<stdexcept>
 #include<exception>
+#include<map>
+#include<tuple>
 #ifdef _OPENMP
 #include<omp.h>
 #endif
@@ -1152,12 +1154,111 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         }
     }
     const int nW = (int)wl_p.size();
+    // --- the Kochin function next to flat waterline panels (rankine_options::kochin_strip): the free-surface panels along
+    // the waterline edges of hull panels with |n_h| < wl_min_nh; the edges between them and the other free-surface panels
+    // with n_x dl (n out of the strip); per waterline edge the parts (of 0 .. 1) that keep the line integral
+    struct kedge {Vec3 a, b; int p1, p2; double w;};      // p1 (in the strip), p2: indices in ks_pt
+    std::vector<int> ks_k, ks_pt;                         // the strip's panels; the panels whose phi, phi_x, phi_z count (the strip's first)
+    std::vector<kedge> ks_e;
+    std::vector<std::vector<std::pair<double, double>>> wl_keep(nW, {{0.0, 1.0}});
+    if(o.kochin_strip && U > 0.0 && nW > 0)
+    {
+        // the grid's edges: shared by two panels or on its boundary
+        struct fedge {int k[2] = {-1, -1}; Vec3 a, b;};
+        std::map<std::tuple<long long, long long, long long, long long>, fedge> em;
+        const double qd = 1.0e-6*dx;
+        for(int k = 0; k < nF; ++k)
+            for(int u = 0; u < fs[k].nv; ++u)
+            {
+                const Vec3 &a = fs[k].v[u], &b = fs[k].v[(u + 1)%fs[k].nv];
+                std::pair<long long, long long> ka(std::llround(a(0)/qd), std::llround(a(1)/qd)), kb(std::llround(b(0)/qd), std::llround(b(1)/qd));
+                if(kb < ka) std::swap(ka, kb);
+                fedge &e = em[std::make_tuple(ka.first, ka.second, kb.first, kb.second)];
+                e.a = a; e.b = b;
+                e.k[e.k[0] < 0 ? 0 : 1] = k;
+            }
+        std::vector<fedge> bd;
+        for(const auto &e : em) if(e.second.k[1] < 0) bd.push_back(e.second);
+        // the boundary edge nearest to a point, no further than dx
+        auto nearest = [&](const Vec3 &x)
+        {
+            int best = -1;
+            double dm = dx;
+            for(size_t i = 0; i < bd.size(); ++i)
+            {
+                const Vec3 d = bd[i].b - bd[i].a;
+                const double t = std::min(1.0, std::max(0.0, (x - bd[i].a).dot(d)/d.squaredNorm()));
+                const double r = std::hypot(x(0) - bd[i].a(0) - t*d(0), x(1) - bd[i].a(1) - t*d(1));
+                if(r < dm) {dm = r; best = (int)i;}
+            }
+            return best;
+        };
+        // the strip: the panels whose boundary edge lies (its middle) along a flat panel's waterline edge
+        std::vector<char> in(nF, 0);
+        for(const fedge &b : bd)
+        {
+            const Vec3 x = 0.5*(b.a + b.b);
+            int best = -1;
+            double dm = dx;
+            for(int e = 0; e < nW; ++e)
+            {
+                const Vec3 d = wl_b[e] - wl_a[e];
+                const double t = std::min(1.0, std::max(0.0, (x - wl_a[e]).dot(d)/d.squaredNorm()));
+                const double r = (x - wl_a[e] - t*d).norm();
+                if(r < dm) {dm = r; best = e;}
+            }
+            if(best >= 0 && std::hypot(hull[wl_p[best]].n(0), hull[wl_p[best]].n(1)) < o.wl_min_nh) in[b.k[0]] = 1;
+        }
+        for(int k = 0; k < nF; ++k) if(in[k]) ks_k.push_back(k);
+        if(!ks_k.empty())
+        {
+            int nrep = 0;
+            for(int e = 0; e < nW; ++e)
+            {
+                // cut where the strip's boundary edges end
+                const Vec3 d = wl_b[e] - wl_a[e];
+                std::vector<double> ts = {0.0, 1.0};
+                for(const fedge &b : bd)
+                    if(in[b.k[0]])
+                        for(const Vec3 *x : {&b.a, &b.b})
+                        {
+                            const double t = (*x - wl_a[e]).dot(d)/d.squaredNorm();
+                            if(t > 1.0e-6 && t < 1.0 - 1.0e-6 && (*x - wl_a[e] - t*d).norm() < dx) ts.push_back(t);
+                        }
+                std::sort(ts.begin(), ts.end());
+                wl_keep[e].clear();
+                for(size_t i = 0; i + 1 < ts.size(); ++i)
+                {
+                    if(ts[i + 1] - ts[i] < 1.0e-6) continue;
+                    const int b = nearest(Vec3(wl_a[e] + 0.5*(ts[i] + ts[i + 1])*d));
+                    if(b < 0 || !in[bd[b].k[0]]) wl_keep[e].push_back({ts[i], ts[i + 1]});
+                }
+                if(wl_keep[e].empty()) ++nrep;
+            }
+            std::vector<int> idx(nF, -1);
+            for(int k : ks_k) {idx[k] = (int)ks_pt.size(); ks_pt.push_back(k);}
+            for(const auto &e : em)
+            {
+                const fedge &f = e.second;
+                if(f.k[1] < 0 || in[f.k[0]] == in[f.k[1]]) continue;
+                const int k1 = in[f.k[0]] ? f.k[0] : f.k[1], k2 = in[f.k[0]] ? f.k[1] : f.k[0];
+                if(idx[k2] < 0) {idx[k2] = (int)ks_pt.size(); ks_pt.push_back(k2);}
+                const Vec3 d = f.b - f.a, mid = 0.5*(f.a + f.b) - fs[k1].c;
+                ks_e.push_back({f.a, f.b, idx[k1], idx[k2], d(1)*mid(0) - d(0)*mid(1) < 0.0 ? -d(1) : d(1)});
+            }
+            if(o.verbose)
+                std::printf("seakeeping (Rankine): Kochin function: %d of %d waterline edges (panels with |n_h| < %.3g) replaced by %d "
+                            "free-surface panels with %d edges\n", nrep, nW, o.wl_min_nh, (int)ks_k.size(), (int)ks_e.size());
+        }
+    }
+    const int nKS = (int)ks_k.size(), nKP = (int)ks_pt.size();
     std::vector<panel> hullm(nH), fsm(nF);
     for(int i = 0; i < nH; ++i) hullm[i] = mirrored(hull[i]);
     for(int k = 0; k < nF; ++k) fsm[k] = mirrored(fs[k]);
     // per frequency and parity: the columns (modes, -1 diffraction) and phi, dphi/dn on the hull, the forcing q of the
-    // Neumann-Kelvin condition on the free surface, phi and phi_x at the waterline
-    struct kdata {std::vector<int> col; Eigen::MatrixXcd ph, pn, q, pw, pwx;};
+    // Neumann-Kelvin condition on the free surface, phi and phi_x at the waterline; phi, phi_x, phi_z at the points of
+    // kochin_strip
+    struct kdata {std::vector<int> col; Eigen::MatrixXcd ph, pn, q, pw, pwx, kf, kx, kz;};
     std::vector<std::vector<kdata>> kd(so.w0.size());
 
     // restoring, mass
@@ -1351,6 +1452,15 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 double s;
                 Wx(e, j) = f4*images(j < nH ? hull[j] : fs[j - nH], hull[wl_p[e]].c, wl_p[e] == j, p, 0, s)(0);
             }
+        // kochin_strip: phi, phi_x, phi_z at its points
+        Eigen::MatrixXd Kf(nKP, N), Kx(nKP, N), Kz(nKP, N);
+        for(int a = 0; a < nKP; ++a)
+            for(int j = 0; j < N; ++j)
+            {
+                double s;
+                const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], fs[ks_pt[a]].c, nH + ks_pt[a] == j, p, 0, s);
+                Kf(a, j) = f4*s; Kx(a, j) = gv(0); Kz(a, j) = gv(2);
+            }
         if(o.verbose)
             std::printf("seakeeping (Rankine): U %.4g m/s, parity %+d: %d hull + %d free-surface panels (%s; %d x %d, dx %.3g m), "
                         "influence %.1f s\n", U, p, nH, nF, whole ? "ships: all, no images" : "half", nx, nyt, dx, secs());
@@ -1506,6 +1616,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         // the fields of every column at once: phi, grad phi at the hull, grad phi (x, y) on the free surface, phi_x at the
         // waterline; for the near field grad phi at c + h n and c + 2 h n (h a quarter of the panel's size)
         const Eigen::MatrixXcd phA = mul_S(sigA), pwxA = Wx.cast<cplx>()*sigA;
+        const Eigen::MatrixXcd kfA = Kf.cast<cplx>()*sigA, kxA = Kx.cast<cplx>()*sigA, kzA = Kz.cast<cplx>()*sigA;
         const std::vector<Eigen::MatrixXcd> gfA = mul_Gf(sigA);
         std::vector<Eigen::MatrixXcd> ghA;
         if(direct || near) ghA = mul_Gh(sigA);
@@ -1678,6 +1789,9 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 d.pw.resize(nW, nr + 1);
                 d.pwx = sel(pwxA, iw);
                 for(int e = 0; e < nW; ++e) d.pw.row(e) = ph.row(wl_p[e]);
+                // kochin_strip: its panels are taken directly, without q
+                for(int k : ks_k) d.q.row(k).setZero();
+                d.kf = sel(kfA, iw); d.kx = sel(kxA, iw); d.kz = sel(kzA, iw);
                 kd[iw].push_back(d);
             }
             if(near)
@@ -1832,14 +1946,17 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             r.xi = gm->xi;
         }
         // added resistance: Maruo with H = int_SH (dphi/dn - phi d/dn) E dS - 1/g oint [2 i w U phi + i m U^2 phi + U^2 phi_x]
-        // E n_x/|n_h| dl - 1/g int_SF q E dS (Green's identity with the Neumann-Kelvin condition), E = exp(kappa z - i m x - i n y)
+        // E n_x/|n_h| dl - 1/g int_SF q E dS (Green's identity with the Neumann-Kelvin condition), E = exp(kappa z - i m x - i n y).
+        // kochin_strip: the free-surface panels S next to flat waterline panels without the Neumann-Kelvin condition,
+        // -int_S (phi_z - kappa phi) E dS, and the line integral on the edges between S and the rest of the grid (n out of S)
+        // in place of the waterline's along S
         double lx0 = 1e300, lx1 = -1e300;
         for(const panel &h : hull) for(int k = 0; k < h.nv; ++k) {lx0 = std::min(lx0, h.v[k](0)); lx1 = std::max(lx1, h.v[k](0));}
         // both passes (held fixed: diffraction only; free: with the motions) and every parity on the same points of m: the
         // exponential integrals of the panels and their mirror images once per m and sign of n (the mirrored panel's own
         // integral, not the panel's at -n: a warped panel's fan of triangles starts at another vertex)
         {
-            struct comb {int p; Eigen::VectorXcd ph, pn, q, pw, pwx;};
+            struct comb {int p; Eigen::VectorXcd ph, pn, q, pw, pwx, kf, kx, kz;};
             std::vector<comb> cs[2];
             double qmax[2] = {0.0, 0.0};      // per pass, as each pass had its own
             for(int fixed = 1; fixed >= 0; --fixed)
@@ -1849,7 +1966,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     Eigen::VectorXcd cv = Eigen::VectorXcd::Zero((int)d.col.size());
                     for(size_t c = 0; c < d.col.size(); ++c) cv(c) = d.col[c] < 0 ? cplx(1.0) : (fixed ? cplx(0.0) : r.xi(d.col[c]));
                     const int pp = whole ? 0 : (a == 0 ? 1 : -1);
-                    cs[fixed].push_back({pp, d.ph*cv, d.pn*cv, d.q*cv, d.pw*cv, d.pwx*cv});
+                    cs[fixed].push_back({pp, d.ph*cv, d.pn*cv, d.q*cv, d.pw*cv, d.pwx*cv, d.kf*cv, d.kx*cv, d.kz*cv});
                     qmax[fixed] = std::max(qmax[fixed], cs[fixed].back().q.cwiseAbs().maxCoeff());
                 }
             // the free-surface panels whose source term counts in some combination (1e-8 of the pass's largest)
@@ -1861,6 +1978,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     for(const comb &c : cs[fixed]) if(std::abs(c.q(k)) > 1e-8*qmax[fixed]) {u = true; break;}
                 if(u) fuse.push_back(k);
             }
+            for(int k : ks_k) fuse.push_back(k);      // (their q is zero: not in the list yet)
             std::vector<cplx> Eh[2], Ehx[2], Ef[2], Efx[2];      // [0] at -n, [1] at +n
             for(int t = 0; t < 2; ++t) {Eh[t].resize(nH); Ehx[t].resize(nH); Ef[t].resize(nF); Efx[t].resize(nF);}
             auto h2v = [&](double mm, double kap, double nn, double *out)
@@ -1898,19 +2016,28 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                             cplx Hf = 0.0;
                             for(int k : fuse)
                                 if(std::abs(c.q(k)) > 1e-8*qmax[fixed]) Hf += c.q(k)*(Ef[t][k] + pp*Efx[t][k]);
+                            // the mean of E along an edge from x by d, exactly
+                            auto edge = [&](const Vec3 &x, const Vec3 &d, double ys)
+                            {
+                                const cplx z = -I*mm*d(0) - I*(ys*nn)*d(1), e0 = std::exp(-I*mm*x(0) - I*(ys*nn)*x(1));
+                                return std::abs(z) < 1e-4 ? e0*(1.0 + 0.5*z) : e0*(std::exp(z) - 1.0)/z;
+                            };
                             cplx Hw = 0.0;
                             for(int e = 0; e < nW; ++e)
-                            {
-                                // the mean of E along the edge, exactly
-                                auto edge = [&](double ys)
+                                for(const auto &pc : wl_keep[e])
                                 {
-                                    const Vec3 &x = wl_a[e], d = wl_b[e] - wl_a[e];
-                                    const cplx z = -I*mm*d(0) - I*(ys*nn)*d(1), e0 = std::exp(-I*mm*x(0) - I*(ys*nn)*x(1));
-                                    return std::abs(z) < 1e-4 ? e0*(1.0 + 0.5*z) : e0*(std::exp(z) - 1.0)/z;
-                                };
-                                const cplx E = edge(sg), Em = edge(-sg);
-                                Hw += (2.0*I*we*U*c.pw(e) + I*mm*U*U*c.pw(e) + U*U*c.pwx(e))*wl_w[e]*(E + pp*Em);
+                                    const Vec3 d = (pc.second - pc.first)*(wl_b[e] - wl_a[e]), x = wl_a[e] + pc.first*(wl_b[e] - wl_a[e]);
+                                    const cplx E = edge(x, d, sg), Em = edge(x, d, -sg);
+                                    Hw += (2.0*I*we*U*c.pw(e) + I*mm*U*U*c.pw(e) + U*U*c.pwx(e))*((pc.second - pc.first)*wl_w[e])*(E + pp*Em);
+                                }
+                            for(const kedge &ed : ks_e)
+                            {
+                                const Vec3 d = ed.b - ed.a;
+                                const cplx E = edge(ed.a, d, sg), Em = edge(ed.a, d, -sg);
+                                const cplx pe = 0.5*(c.kf(ed.p1) + c.kf(ed.p2)), pxe = 0.5*(c.kx(ed.p1) + c.kx(ed.p2));
+                                Hw += (2.0*I*we*U*pe + I*mm*U*U*pe + U*U*pxe)*ed.w*(E + pp*Em);
                             }
+                            for(int a = 0; a < nKS; ++a) H -= (c.kz(a) - kap*c.kf(a))*(Ef[t][ks_k[a]] + pp*Efx[t][ks_k[a]]);
                             H -= (Hf + Hw)/g;
                         }
                         sum += std::norm(H);

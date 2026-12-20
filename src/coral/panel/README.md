@@ -252,7 +252,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]
   rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
            [pair <d> [whole]] [ship2 <mesh> [scale <s>] at <x> <y> <z> gyration2 <kxx> <kyy> <kzz> [mass2 <m>] [cog2 <x> <y> <z>]] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
-           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>]
+           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
 ```
@@ -959,6 +959,86 @@ that compared the Rankine method at zero speed with "the exact Green function, l
 they now ask for none (far below the first irregular frequency), with the numbers they had. Unit test `test_waterline_warped`: a
 side whose flare changes along the length, 30 x 6 panels: 30 of 30 edges found (3 without the warp; vertices off
 z = 0 by up to 0.0074 of the panel), the same after `append` with a scale and a rotation.
+
+### The Kochin function next to flat waterline panels (`kochin_strip`; coral 211)
+
+The far field's Kochin function is the hull's integral, the Neumann-Kelvin source term q on the free-surface grid and
+the waterline's line integral -1/g oint [2 i w U phi + i m U^2 phi + U^2 phi_x] E n_x/|n_h| dl, with phi and phi_x
+taken on the hull panel above the edge. Under a stern counter that panel lies in the thin wedge of water between
+the hull and the free surface, where phi_x is not resolved (the near field leaves those edges out, `wl_min_nh`).
+With `kochin_strip` the free-surface panels S along the waterline edges of hull panels with |n_h| < `wl_min_nh` are
+taken without the Neumann-Kelvin condition,
+
+    -int_S (phi_z - kappa phi) E dS  -  1/g oint_dS [2 i w U phi + i m U^2 phi + U^2 phi_x] E n_x dl,
+
+the line integral on the edges between S and the rest of the grid (n out of S, phi and phi_x the mean of the two
+panels' values), in place of the waterline's along S and of q on S. S is the row of panels whose boundary edge lies
+along such a waterline edge; a waterline edge that S covers in part keeps the rest. phi, phi_x, phi_z at the centroids
+from the sources. Both forms are the same Green's identity; they differ by what the grid does not resolve. Off by
+default (no result changes without the keyword); at zero speed it does nothing. Verbose prints the number of edges
+replaced.
+
+What was measured before it (KCS, 220 stations, Fn 0.26, head waves, lambda/L 1.15, free, m_range 5; sigma; the scratch
+build's switches are not in the code):
+- The far field of the free ship with the faded flow was 45.1 against the near field's 9.90. The source term q is not
+  it: alone it gives 0.31, without it 45.4 (lambda/L 0.5: 0.25 and 19.8 of 19.5). phi_xx across the grid lines in q
+  (the lines follow the waterline): 48.2. The unfaded double body and the uniform stream show the same at lambda/L
+  0.5 held fixed (13.2 and 5.4 against a near field of 1.6).
+- It is the free-surface grid: 12 / 18 / 24 / 30 / 36 panels per wave (dx 0.099 to 0.033 m) give 45.1 / 92.0 / 33.6 /
+  17.2 / 9.55 with the faded flow and 17.2 / 18.0 / 9.50 / 4.50 / 4.43 with the uniform stream, the near field 9.6 to
+  10.3 throughout.
+- It is U^2 phi_x on the waterline: with the surface gradient of the hull's potential in its place 12.3 and 6.1 on 12
+  and 24 per wave (uniform stream), without the term 6.1 and 5.5; without it on the edges of panels with |n_h| < 0.7
+  only (47 of 210, the counter) 4.7 and 4.0.
+- The strip along the whole hull gives the fine grid's value sooner on the KCS (6.05 / 4.48 on 12 / 24 per wave
+  against 17.2 / 9.50; limit 4.4) and later on the Wigley hull (60 x 12, Fn 0.3, lambda/L 1.25, uniform stream, Raw
+  on 8 / 16 / 24 per wave: 10811 / 8069 / 7654 against the waterline's 7128 / 7292 / 7379): its error is of first
+  order in dx, where the waterline's integral on a wall-sided hull is good from the coarse grid on. Hence the strip
+  at the flat panels only.
+
+With it (validation/13_kcs/task21_kochin_strip; 10 free-surface panels with 12 edges for 47 of the half hull's 210
+waterline edges on dx 0.099 m), sigma free at m_range 5 / 10:
+
+| lambda/L | faded flow, waterline | strip | near field | uniform stream, waterline | strip | near field | exp. |
+|---|---|---|---|---|---|---|---|
+| 0.5 | 19.5 / 21.3 | 1.44 / 1.73 | 1.82 | 4.81 / 5.79 | 0.89 / 0.99 | 1.78 | 2.5 |
+| 1.15 | 45.1 / 49.0 | 6.97 / 7.76 | 9.90 | 17.2 / 18.6 | 4.55 / 4.95 | 9.97 | 11.05 |
+| 1.33 | 19.2 / 20.2 | 6.14 / 6.52 | 8.55 | 11.6 / 12.2 | 4.41 / 4.79 | 8.44 | 8.62 |
+| 1.5 | 10.5 / 11.5 | 4.47 / 4.80 | 5.84 | 4.71 / 5.73 | 2.78 / 3.16 | 4.87 | 5.7 |
+| 2.0 | 2.04 / 2.36 | 1.59 / 1.74 | 2.23 | 1.22 / 1.56 | 0.71 / 0.86 | 1.25 | 1.9 |
+
+lambda/L 1.15, m_range 5, against the grids (waterline -> strip; near field):
+
+| | faded flow | uniform stream | near field (faded) |
+|---|---|---|---|
+| 12 per wave (dx 0.099 m) | 45.1 -> 6.97 | 17.2 -> 4.55 | 9.90 |
+| 18 (0.066 m) | 92.0 -> 6.16 | 18.0 -> 3.93 | 10.27 |
+| 24 (0.050 m) | 33.6 -> 5.87 | 9.50 -> 3.84 | 9.72 |
+| 30 (0.040 m) | 17.2 -> 5.05 | 4.50 -> 3.75 | 9.72 |
+| 36 (0.033 m) | 9.55 -> 5.09 | 4.43 -> 3.70 | 9.62 |
+| 160 stations, 12 per wave | 38.0 -> 6.37 | | 9.13 |
+| 320 | 49.2 -> 7.53 | | 9.97 |
+| 440 | 59.7 -> 9.59 | | 10.04 |
+
+- With the strip the far field of the faded flow is 0.7 to 0.8 of the near field over the wave lengths (before 0.9 to
+  11 times), and it no longer jumps with the free-surface grid (6.97 to 5.05 against 9.55 to 92.0).
+- It is not converged: it falls with the free-surface grid (6.97 -> 5.09) and rises with the hull's stations (6.37 ->
+  9.59 on dx 0.099 m), and it still grows with m_range (by 0.3 to 0.8 from 5 to 10). On the fine grids it is half of
+  the near field with the faded flow and 0.36 of it with the uniform stream, where the stream crosses the hull
+  along its whole length and the momentum through the hull is not the pressure force (the control surface's section
+  above). The agreement of the two in long waves in the uniform stream (4.71 against 4.87 at lambda/L 1.5) was the
+  waterline integral's error on that grid: 2.78 with the strip.
+- The motions and the near field do not change (they do not use the Kochin function). The near field stays the
+  result for the KCS.
+- KVLCC2 at 2 knots (validation/24, `kv_160.gdf`, 5 of 151 edges, 2 free-surface panels), Raw far field, waterline ->
+  strip (near field): lambda/L 0.3 1720 -> 2421 (1921), 0.5 2326 -> 2460 (2455), 1.0 1845 -> 1854 (2723). At that
+  speed the waterline's integral is small and the strip's error is the larger one at lambda/L 0.3: the reason it is
+  off by default.
+
+Unit test `test_rankine_kochin_strip` (Wigley 30 x 6, Fn 0.3, uniform stream, lambda/L 1.5; the top panels' |n_h| is
+0.991 amidships and 1 at the ends): with `wl_min_nh` 0.7 no panel is flat and Raw is the waterline's to the last
+digit (1181.7); with 0.995 the strip runs along the middle half: 1230.6 against 1181.7 on 8 per wave, 1166.5 against
+1150.3 on 16; with 1.5 all along: 1997.5 and 1401.4 (on 24 per wave 1227 against 1135).
 
 ### The free-surface grid's width at low frequency (`fs_wave <f>`; coral 200)
 

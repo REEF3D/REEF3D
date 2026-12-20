@@ -3223,6 +3223,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.wl_min_nh = it.get("wl_min_nh", rk.wl_min_nh);
                 rk.wl_max_kz = it.get("wl_max_kz", rk.wl_max_kz);
                 rk.gp_on_panel = it.has("gp_on_panel");
+                rk.kochin_strip = it.has("kochin_strip");
                 rk.fs_wave = it.get("fs_wave", rk.fs_wave);
                 rk.control = it.get("control", rk.control);
                 rk.control_depth = it.get("control_depth", rk.control_depth);
