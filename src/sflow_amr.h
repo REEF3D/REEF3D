@@ -249,6 +249,10 @@ public:
     struct dev_block { int id; lexer *pp; fdm2D *b; ioflow *pflow; bool open; sflow_momentum_SI *psim; int tlo, thi; std::string why; };
     void device_blocks(vector<dev_block>&);
     void device_fillmap(vector<double>&);
+    // the outputs of print without the fields on the host: the cells of the gauges; the cells and areas of the mass
+    void device_gauges(lexer*, vector<int>&, vector<int>&, vector<int>&);
+    void device_mass_cells(lexer*, vector<long>&, vector<double>&, vector<int>&, vector<vector<long>>&, vector<vector<double>>&);
+    void device_mass(double);
     // the lexers of the blocks follow the native one before a step (dt, time, count: step_begin)
     void device_follow(lexer*);
 
@@ -622,6 +626,11 @@ private:
     void write_vtr0(lexer*, fdm2D*);
     bool print_lagoon(lexer*, fdm2D*, ghostcell*);
     void gauges(lexer*, fdm2D*, ghostcell*);
+    void locate_gauges(lexer*);
+    vector<int> gk_g, gk_i, gk_j;       // the grid and the cell of every gauge (locate_gauges)
+    long gk_gen = -1;
+    double dmass = 0.0;                 // the mass of the log from the devices (N 60: device_mass)
+    bool dmass_set = false;
     ofstream gaugeout;
 
     double tol_eta;

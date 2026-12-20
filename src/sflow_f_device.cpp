@@ -33,6 +33,7 @@ Architect: Hans Bihs
 #include"sflow_vtp_fsf.h"
 #include"sflow_vtp_bed.h"
 #include"sflow_print_max.h"
+#include"met_forcing.h"
 #include"lagoon_output.h"
 #include"regression_dump.h"
 #include<iostream>
@@ -175,16 +176,18 @@ bool sflow_f::device_fields_due(lexer *p, regression_dump &rdump)
     if(rdump.active())
     return true;
 
-    // a multi-block grid: the outputs of sflow_amr::print read all grids (the gauges every step, the mass with the log)
-    if(pdmb!=nullptr && (p->P51>0 || p->count%p->P12==0))
+    // a multi-block grid: the outputs of sflow_amr::print (the gauges every step, the mass with the log) read the cells
+    // around the gauges and the mass from the devices (device_mb_outputs), unless a gauge lies at the edge of its grid
+    if(pdmb!=nullptr && device_mb_gauges_full())
     return true;
 
     // the end of the run: the last output, the final state
     if(p->count>=p->N45 || p->simtime>=p->N41)
     return true;
 
-    // maxima of the run, significant wave height: every step (the wave gauges P 51 read their cells: device_gauges)
-    if(sflow_print_max::active(p) || p->P110==1)
+    // maxima of the run, significant wave height: every step (the wave gauges P 51 read their cells: device_gauges);
+    // the maxima on the device (device_max) need the fields only when they are written
+    if((sflow_print_max::active(p) && dmax!=1) || p->P110==1)
     return true;
 
     if(p->P181>0 && p->P10>0 && p->P182<0.0 && p->count%p->P181==0)
@@ -307,6 +310,26 @@ void sflow_f::device_probes(lexer *p, fdm2D *b, ghostcell *pgc)
 
     pdev->pull_box(p,b,ic-3,ic+3,jc-3,jc+3,false);
     }
+}
+
+// The maxima of the run (P 112, P 115, sflow_print_max) on the device (sflow_device::max_step after every step): the
+// host takes them (pull true) when it reads the fields, so the outputs and checkpoints that write them have them. A run
+// with wind or pressure (W 200) keeps them on the host, and so does a continued run (I 45: the window of the
+// checkpoint is on the host). REEF3D_SFLOW_DEVICE_MAXHOST=1 keeps them on the host.
+void sflow_f::device_max(lexer *p, fdm2D *b, bool pull)
+{
+    if(dmax<0)
+    {
+        sflow_print_max *m = pprint!=nullptr ? pprint->maxima() : nullptr;
+        const char *e = getenv("REEF3D_SFLOW_DEVICE_MAXHOST");
+        dmax = (m!=nullptr && pdev->max_active() && (b->met==nullptr || (!b->met->wind && !b->met->pressure)) && p->I45==0 && !(e!=nullptr && atoi(e)==1)) ? 1 : 0;
+
+        if(dmax==1)
+        m->device = true;
+    }
+
+    if(pull && dmax==1 && dmax_started)
+    pdev->max_pull(p,pprint->maxima());
 }
 
 void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -479,6 +502,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     p->simtime+=p->dt;
 
+    // multi-block grid: the reductions of all grids start together
+    if(pdmb!=nullptr)
+    device_mb_ts_launch();
+
     good = pdev->si_timestep(p,pgc);
 
     if(pdmb!=nullptr)
@@ -570,12 +597,23 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     cout<<"piter (device): "<<pdev->ex_iterations()<<endl;
     }
 
+    // the maxima of the run on the device: the step just made
+    if(dmax<0)
+    device_max(p,b,false);
+
+    if(dmax==1 && p->simtime>=p->P113)
+    {
+    pdev->max_step(p->simtime,MIN(p->dt_old,p->simtime-p->P113),!dmax_started,p->P114,p->y_dir);
+    dmax_started = true;
+    }
+
     // the fields for the host when it reads them
     const double pullstart=pgc->timer();
 
     if(!good || p->umax>p->N61 || p->vmax>p->N61 || device_fields_due(p,rdump))
     {
     device_pull(p,b,pgc);
+    device_max(p,b,true);
 
     if(pdmb!=nullptr)
     device_mb_pull(p,b,pgc);
@@ -589,6 +627,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     if(p->P63>0 && p->count%p->P54==0)
     device_probes(p,b,pgc);
+
+    // multi-block grid: the mass and the cells around the gauges of sflow_amr::print from the devices
+    if(pdmb!=nullptr)
+    device_mb_outputs(p,b,pgc);
     }
 
     // printer

@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"sflow_device.h"
 #include"sflow_curv.h"
+#include"sflow_print_max.h"
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -600,6 +601,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     xdf=!si && p->A212==2;
     P.xfd=xdf ? 1 : 0;
     idiff=si && p->A212==2;
+    //  the maxima of the run (P 112, P 115) on the device (sflow_f::device_max decides whether it uses them)
+    mxon=(p->P112>0 || p->P115>0);
     prof=getenv("REEF3D_SFLOW_DEVICE_PROFILE")!=nullptr;
     ktime.assign(SIK_N,0.0);
     kcnt.assign(SIK_N,0);
@@ -737,6 +740,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_GX) n=4L*std::max(ngx,1)*w;
             if(a==SIA_GN) n=2L*std::max(ngl+ndg+ngx,1)*w;
             if(a==SIA_MBM) n=N;
+            if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             o+=(n+255)/256*256;
@@ -790,12 +794,13 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_RED) n=8L*nx*nb*w;
             if(a==SIA_PART1 || a==SIA_PART2) n=(long)nx*snb*w;
             if(a==SIA_ROW1 || a==SIA_ROW2) n=(nx+64)*w;
-            if(a==SIA_SC) n=20*w;
+            if(a==SIA_SC) n=32*w;
             if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
             if(a==SIA_GT) n=3L*std::max(ngt,1)*w;
             if(a==SIA_GX) n=0;
             if(a==SIA_GN) n=2L*std::max(ngl+ndg+ngx,1)*w;
             if(a==SIA_MBM) n=N;
+            if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
@@ -1668,6 +1673,88 @@ template<class R> void sflow_device::pull_out(fdm2D *b,int i0,int i1,int j0,int 
         b->WL.V[q+qo]=wl;
         b->hp.V[q+qo]=wl;
     }
+}
+
+//  ------------------------------------------------------------ the maxima of the run
+void sflow_device::max_step(double t,double dtw,bool start,double p114,double ydir)
+{
+    if(!mxon)
+    return;
+    set(SIA_SC,24,t);
+    set(SIA_SC,25,dtw);
+    set(SIA_SC,26,start ? 1.0 : 0.0);
+    set(SIA_SC,27,p114);
+    set(SIA_SC,28,ydir);
+    const int a[17]={SFA_ETA0+le,SFA_EL0+le,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_FL,SIA_SC,
+                     SIA_MXE,SIA_MXTE,SIA_MXH,SIA_MXU,SIA_MXTU,SIA_MXD,SIA_MXDL,SIA_MXF,SIA_MXC};
+    launch(SIK_MAX,a,17,ny,nx);
+}
+
+void sflow_device::max_pull(lexer *p,sflow_print_max *m)
+{
+    if(!mxon || m==nullptr)
+    return;
+
+    std::string e;
+    be->sync(e);
+
+    const unsigned char *fl=(const unsigned char*)(base+off[SFA_FL]);
+    const double unset=-1.0e30;
+    auto tm=[&](double v) { return v<=0.5*unset ? unset : v; };
+
+    for(int i=0;i<nx;++i)
+    for(int j=0;j<ny;++j)
+    {
+        const long q=(long)(i+3)*nj + j+3;
+        if(fl[q]==0)
+        continue;
+        double v[8];
+        v[0]=tm(get(SIA_MXE,q));
+        v[1]=tm(get(SIA_MXTE,q));
+        v[2]=get(SIA_MXH,q);
+        v[3]=get(SIA_MXU,q);
+        v[4]=tm(get(SIA_MXTU,q));
+        v[5]=get(SIA_MXD,q) + get(SIA_MXDL,q);
+        v[6]=tm(get(SIA_MXF,q));
+        v[7]=get(SIA_MXC,q);
+        m->device_set(p,i+io,j,v);
+    }
+    m->device_started();
+}
+
+//  the water depth of pull_range after a step (pre false), summed with the weights a over the cells q
+template<class R> static double sfl_mb_mass(const char *base,const std::vector<long> &off,int wc,int le,bool si,int a243,double wdc,
+                                            double eps,const std::vector<long> &qs,const std::vector<double> &as)
+{
+    const unsigned char *wetp=(const unsigned char*)(base+off[SFA_WET0+1-wc]);
+    const R *E=(const R*)(base+off[SFA_ETA0+le]), *L=(const R*)(base+off[SFA_EL0+le]), *D=(const R*)(base+off[SFA_DEP]);
+    const double lim=wdc + eps;
+    double m=0.0;
+
+    for(size_t k=0;k<qs.size();++k)
+    {
+        const long q=qs[k];
+        double wl=std::max((double(E[q]) + double(D[q])) + double(L[q]),0.0);
+
+        if(si)
+        {
+            const int wp=wetp[q];
+            const bool dried=(a243==2) ? (wp==1 && wl<=lim) : (a243==1 ? wl<lim : wl<wdc);
+
+            if(dried && (a243!=2 || wl<wdc))
+            wl=wdc;
+        }
+
+        m+=wl*as[k];
+    }
+    return m;
+}
+
+double sflow_device::mb_mass(const std::vector<long> &q,const std::vector<double> &a) const
+{
+    if(bits==32)
+    return sfl_mb_mass<float>(base,off,wc,le,si,P.a243,P.wdc,P.eps,q,a);
+    return sfl_mb_mass<double>(base,off,wc,le,si,P.a243,P.wdc,P.eps,q,a);
 }
 
 template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1,bool pre)

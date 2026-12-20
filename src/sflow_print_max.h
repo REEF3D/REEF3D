@@ -86,6 +86,12 @@ public:
 
     void ckpt_fields(const std::function<void(const char*, char, double*)>&, const std::function<void(const char*, char, int*)>&);
 
+    // N 60: the maxima are kept on the device (sflow_device::max_step); update does nothing, the device sets the
+    // fields of a cell (v: max_eta .. class, as the fields 0..7) before every write
+    bool device = false;
+    void device_set(lexer*, int, int, const double*);
+    void device_started() {started = true; checked = true;}
+
 private:
     void start_window(lexer*, fdm2D*, ghostcell*);
     void cellvalues(lexer*, fdm2D*, int, double*);

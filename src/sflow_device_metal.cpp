@@ -693,6 +693,21 @@ kernel void k_sil_pupdm(constant sfl_par &P [[buffer(0)]],
     sil_pupdm(P,int(g.x),int(g.y),sc,z,p,m);
 }
 
+kernel void k_sis_max(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device float *U [[buffer(4)]],
+                  const device float *V [[buffer(5)]], const device uchar *wet [[buffer(6)]],
+                  const device uchar *fl [[buffer(7)]], const device float *sc [[buffer(8)]],
+                  device float *me [[buffer(9)]], device float *mte [[buffer(10)]],
+                  device float *mh [[buffer(11)]], device float *mu [[buffer(12)]],
+                  device float *mtu [[buffer(13)]], device float *md [[buffer(14)]],
+                  device float *mdl [[buffer(15)]], device float *mf [[buffer(16)]],
+                  device float *mc [[buffer(17)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_max(P,int(g.x),int(g.y),eta,el,dep,U,V,wet,fl,sc,me,mte,mh,mu,mtu,md,mdl,mf,mc);
+}
+
 kernel void k_sis_wd_back(constant sfl_par &P [[buffer(0)]],
                   device float *pw [[buffer(1)]], const device float *pw0 [[buffer(2)]],
                   uint2 g [[thread_position_in_grid]])

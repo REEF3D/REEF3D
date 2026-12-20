@@ -1088,8 +1088,13 @@ void sflow_device::si_sweep()
 //  --------------------------------------------------------- the time step
 //  sflow_timestep_SI: dt = min( 2 N 47/max(flowfac (|u|/dx + |v|/dy)), cap ), the cap A 228 in seconds or the
 //  gravity wave Courant number (10; A 228 < 0: -A 228) over the wet cells
-bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
+//  the launches of the reduction of si_timestep (several devices: all start, then each finishes its time step)
+void sflow_device::si_timestep_launch()
 {
+    if(tslaunched)
+    return;
+    tslaunched=true;
+
     //  F 50 2/3: the time step of the CPU sees the wet cells of the outflow sides at the level of the outflow
     //  (sflow_eta::depth_update sets it before sflow_timestep_SI, for the cells wet before its sweep: the flags before
     //  the sweep at the end of the step); the level of these cells is restored after the reduction
@@ -1104,6 +1109,12 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
 
     if(nout>0)
     {const int a[4]={SIA_OL,SFA_ETA0+le,SFA_EL0+le,SIA_OLV}; launch(SFK_OUTRS,a,4,nout,1);}
+}
+
+bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
+{
+    si_timestep_launch();
+    tslaunched=false;
 
     const double t0=si_now();
     const bool good=be->sync(fail);

@@ -113,8 +113,17 @@ void sflow_print_max::start_window(lexer *p, fdm2D *b, ghostcell *pgc)
     started = true;
 }
 
+void sflow_print_max::device_set(lexer *p, int ii, int jj, const double *v)
+{
+    for(int k=0; k<=CLASS; ++k)
+    (*mx[k])(ii,jj) = v[k];
+}
+
 void sflow_print_max::update(lexer *p, fdm2D *b, ghostcell *pgc)
 {
+    if(device)
+    return;
+
     // a continued run (I 45): the window may have started before (the fields of the checkpoint)
     if(!checked)
     {

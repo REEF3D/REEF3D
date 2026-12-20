@@ -111,6 +111,9 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                                                     //     SIA_GL, then per entry of SIA_GX
                    SIA_MBM,                         // multi-block grid: 1 a row of the eta system over all blocks, 0 a cell
                                                     //     around the grid or the ring (bytes)
+                   SIA_MXE, SIA_MXTE, SIA_MXH, SIA_MXU, SIA_MXTU,   // the maxima of the run (P 112, P 115): level, its time,
+                   SIA_MXD, SIA_MXDL, SIA_MXF, SIA_MXC,             // depth, speed, its time, flood duration (two numbers),
+                                                                    // first flood time, class (sis_max)
                    SIA_OL,                          // the explicit step: the cells of the outflow sides with the level of F 50 2/3
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
@@ -222,6 +225,8 @@ sflow_device_backend* sflow_device_metal_create(std::string &err);
 #else
 #define REEF3D_SFLOW_METAL 0
 #endif
+
+class sflow_print_max;
 
 class sflow_device
 {
@@ -359,6 +364,14 @@ public:
     void mb_ap_dot();                       // Ap of the rows, the partial sum p.Ap (sc 0)
     void mb_xr(int slot);                   // x += alpha p, r -= alpha Ap
     double mb_sc(int k) const {return get(SIA_SC,k);}
+
+    //  the maxima of the run (P 112, P 115) on the device: after a step from P 113 on (t the time, dtw the part of the
+    //  step in the window, start: the first step of the window); to the host (sflow_print_max::device_set) when it writes
+    bool max_active() const {return mxon;}
+    void max_step(double t,double dtw,bool start,double p114,double ydir);
+    void max_pull(lexer*,sflow_print_max*);
+    //  the sum of WL a over the cells q, WL as pull gives it after a step (sflow_amr::mass without the fields on the host)
+    double mb_mass(const std::vector<long> &q,const std::vector<double> &a) const;
     void mb_sc_set(int k,double v) {set(SIA_SC,k,v);}
     void mb_wd_pass();                      // the new wet pattern after a solve (WDUPD, the dry rows without an exit, islands)
     void mb_wd_begin();                     // ... its launches (all devices start, then mb_wd_end waits for each)
@@ -371,6 +384,7 @@ public:
     void mb_copy_arrays(const sflow_device &src,const std::vector<int> &a,const std::vector<int> &ab,
                         const std::vector<long> &dq,const std::vector<long> &sq);
     bool si_timestep(lexer*,ghostcell*);
+    void si_timestep_launch();     // its launches only (si_timestep waits and finishes)
     int si_iterations() const {return siter;}
     int si_wd_iterations() const {return swd;}     // solves of the wetting and drying iteration of the last step
     long si_wd_dry() const {return sdry;}          // rows of its last pattern without wet area
@@ -447,6 +461,8 @@ private:
     sfl_host_par P;
     int nx=0, ny=0, ni=0, nj=0, nb=0;
     int io=0;                // the cells of the lexer's grid left out at -i (tlo)
+    bool tslaunched=false;   // si_timestep_launch has queued the reduction
+    bool mxon=false;         // the maxima of the run on the device (P 112, P 115)
     long qo=0;               // io*nj: the lexer's index of the device's cell q is q + qo
     double tsg=0.0;          // timestep(): the largest signal speed per cell size
     long N=0;

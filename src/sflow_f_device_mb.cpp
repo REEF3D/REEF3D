@@ -71,6 +71,15 @@ struct sflow_f::device_mb
     // the host time of the parts of the step (s), the rounds of waits
     double tfill = 0.0, tedge = 0.0, tlaunch = 0.0, tsolve = 0.0, twd = 0.0, tpull = 0.0, tts = 0.0;
     long rounds = 0, steps = 0, itot = 0;
+    // the outputs of sflow_amr::print without the fields on the host: the cells and areas of its mass per device (0 the
+    // native grid, 1.. the blocks, device indices), the gauges (device, cell); gfull: a gauge within two cells of the
+    // edge of its grid, the fields every step as before
+    std::vector<std::vector<long>> mq;
+    std::vector<std::vector<double>> ma;
+    std::vector<int> gd, gi, gj;
+    bool gfull = false, gedge = false;
+    double tout = 0.0;
+    long nout = 0;
 };
 
 namespace
@@ -317,6 +326,52 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         rows_of(int(k),M.blk[k].pp,M.dev[k],M.rows[k]);
     }
 
+    // the outputs of sflow_amr::print without the fields on the host
+    {
+        std::vector<long> q0;
+        std::vector<double> a0;
+        std::vector<int> bid;
+        std::vector<std::vector<long>> qb;
+        std::vector<std::vector<double>> ab;
+        pamr->device_mass_cells(p,q0,a0,bid,qb,ab);
+        M.mq.assign(1+M.dev.size(),std::vector<long>());
+        M.ma.assign(1+M.dev.size(),std::vector<double>());
+        M.mq[0] = q0;
+        M.ma[0] = a0;
+        for(size_t n=0; n<bid.size(); ++n)
+        {
+            const int k = kof[bid[n]];
+            for(size_t m=0; m<qb[n].size(); ++m)
+            {
+                const long qd = qb[n][m] - M.dev[k]->hq(0);
+                if(qd>=0 && qd<M.dev[k]->cells())
+                {
+                    M.mq[k+1].push_back(qd);
+                    M.ma[k+1].push_back(ab[n][m]);
+                }
+            }
+        }
+        // REEF3D_SFLOW_DEVICE_MBFULL=1: the fields of all grids on the host in every step, as before (the comparison)
+        if(const char *e=getenv("REEF3D_SFLOW_DEVICE_MBFULL"))
+        M.gfull = atoi(e)!=0;
+        // the block order of the sum of sflow_amr::mass: lev[0], as M.blk (device_blocks)
+        std::vector<int> g, gi, gj;
+        pamr->device_gauges(p,g,gi,gj);
+        for(size_t n=0; n<g.size(); ++n)
+        {
+            if(g[n]<-1)
+            continue;
+            sflow_device *d = g[n]<0 ? pdev : M.dev[kof[g[n]]];
+            const int i = d->dev_i(gi[n]), j = gj[n];
+            const int ny = int(d->cells()/(d->grid_nx()+6)) - 6;
+            if(i<2 || i>d->grid_nx()-3 || j<2 || j>ny-3)
+            M.gedge = true;
+            M.gd.push_back(g[n]<0 ? 0 : 1+kof[g[n]]);
+            M.gi.push_back(i);
+            M.gj.push_back(j);
+        }
+    }
+
     if(p->mpirank==0)
     {
         long nc=0;
@@ -468,6 +523,58 @@ void sflow_f::device_mb_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     }
 }
 
+// a step without the fields on the host: the mass of the log of sflow_amr::print from the devices, the cells around the
+// gauges (the outputs read only those); false if a gauge needs the fields of the whole grid
+bool sflow_f::device_mb_outputs(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    device_mb &M = *pdmb;
+    if(M.gfull || M.gedge)
+    return false;
+
+    const double t0 = mb_now();
+    std::vector<sflow_device*> D(1,pdev);
+    D.insert(D.end(),M.dev.begin(),M.dev.end());
+    mb_wait(D,M.serial);
+
+    double m = 0.0;
+    for(size_t d=0; d<D.size(); ++d)
+    m += D[d]->mb_mass(M.mq[d],M.ma[d]);
+    pamr->device_mass(m);
+
+    for(size_t n=0; n<M.gd.size(); ++n)
+    {
+        const int d = M.gd[n];
+        if(d==0)
+        pdev->pull_box(p,b,M.gi[n]-2,M.gi[n]+2,M.gj[n]-2,M.gj[n]+2);
+        else
+        M.dev[d-1]->pull_box(M.blk[d-1].pp,M.blk[d-1].b,M.gi[n]-2,M.gi[n]+2,M.gj[n]-2,M.gj[n]+2);
+    }
+
+    M.tout += mb_now()-t0;
+    ++M.nout;
+    return true;
+}
+
+bool sflow_f::device_mb_gauges_full() const
+{
+    return pdmb->gfull || pdmb->gedge;
+}
+
+// the reductions of the time step of the blocks start with the native grid's (sflow_f: before pdev->si_timestep)
+void sflow_f::device_mb_ts_launch()
+{
+    device_mb &M = *pdmb;
+    for(auto d : M.dev)
+    d->si_timestep_launch();
+    pdev->si_timestep_launch();
+    if(!M.serial)
+    {
+        for(auto d : M.dev)
+        d->flush();
+        pdev->flush();
+    }
+}
+
 void sflow_f::device_mb_end(lexer *p)
 {
     device_mb &M = *pdmb;
@@ -487,7 +594,8 @@ void sflow_f::device_mb_end(lexer *p)
     cout<<"SFLOW device: multi-block step, host ms per step ("<<(M.serial ? "serial waits" : "all devices start, then the waits")
         <<", "<<M.cgw<<" waits per iteration of the eta solve): fills "<<1000.0*M.tfill/st<<", open faces "<<1000.0*M.tedge/st
         <<", launches "<<1000.0*M.tlaunch/st<<", eta solve "<<1000.0*M.tsolve/st<<" (wet/dry patterns "<<1000.0*M.twd/st
-        <<"), fields to the host "<<1000.0*M.tpull/st<<", time step "<<1000.0*M.tts/st<<"; "<<double(M.rounds)/st<<" rounds of waits, "
+        <<"), fields to the host "<<1000.0*M.tpull/st<<" (mass and gauges from the devices in "<<M.nout<<" steps, "
+        <<(M.nout>0 ? 1000.0*M.tout/double(M.nout) : 0.0)<<" ms each), time step "<<1000.0*M.tts/st<<"; "<<double(M.rounds)/st<<" rounds of waits, "
         <<double(M.itot)/st<<" iterations per step"<<endl;
     }
     }
