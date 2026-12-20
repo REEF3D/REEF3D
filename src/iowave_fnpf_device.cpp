@@ -49,7 +49,35 @@ std::string iowave::fnpf_device_waves(lexer *p, ghostcell *pgc, ::fnpf_device_wa
     double wdepth = 0.0;
     const bool irr = wave_irregular_c(ir,wdepth);
 
-    no(!irr,"this wave theory (the device has the first-order irregular waves, without B 500 sources and B 530)");
+    // the periodic waves as their harmonics (wave_lib::wave_harmonics: linear B 92 2, Stokes 2nd B 92 4, Stokes 5th
+    // B 92 5): eta = sum E_n cos(n theta), Fi = sum A_n / (n k) cosh(n k (z+d)) / cosh(n k d) sin(n theta) with
+    // theta = k x - w t + phase0 along the direction of the wave (xgen): the components of a first-order irregular
+    // wave with n k, n w, the phase - n phase0 and the potential amplitude A_n tanh(n k d) / (n k)
+    wave_harm h;
+    const bool harm = !irr && wave_harmonics_c(h,wdepth);
+    std::vector<double> pa;
+
+    if(harm)
+    {
+    ir.M = h.nh;
+    ir.d = h.depth;
+    ir.k.clear(); ir.w.clear(); ir.e.clear(); ir.A.clear(); ir.cb.clear(); ir.sb.clear();
+
+    for(int n=0; n<h.nh; ++n)
+    {
+    const double kn = double(n+1)*h.k;
+    ir.k.push_back(kn);
+    ir.w.push_back(double(n+1)*h.omega);
+    ir.e.push_back(-double(n+1)*h.phase0);
+    ir.A.push_back(h.E[n]);
+    ir.cb.push_back(1.0);
+    ir.sb.push_back(0.0);
+    pa.push_back(h.A[n]*tanh(kn*h.depth)/kn);
+    }
+    }
+
+    no(!irr && !harm,"this wave theory (the device has the first-order irregular waves without B 500 sources and B 530, "
+                     "and the linear and Stokes waves B 92 2, 4, 5)");
 
     std::string s;
     for(size_t n=0; n<why.size(); ++n)
@@ -71,7 +99,7 @@ std::string iowave::fnpf_device_waves(lexer *p, ghostcell *pgc, ::fnpf_device_wa
     for(int m=0; m<ir.M; ++m)
     {
     const double em = exp(-2.0*ir.k[m]*ir.d);
-    const double c[5] = {ir.k[m], em, 1.0/(1.0 - em), ir.A[m], (ir.w[m]*ir.A[m])/ir.k[m]};
+    const double c[5] = {ir.k[m], em, 1.0/(1.0 - em), ir.A[m], harm ? pa[m] : (ir.w[m]*ir.A[m])/ir.k[m]};
     w->comp.insert(w->comp.end(),c,c+5);
     w->we.push_back(ir.w[m]);
     w->we.push_back(ir.e[m]);
@@ -86,7 +114,7 @@ std::string iowave::fnpf_device_waves(lexer *p, ghostcell *pgc, ::fnpf_device_wa
         {
         w->cq.push_back(IJ);
 
-        const double x = xgen(p), y = ygen(p);
+        const double x = xgen(p), y = harm ? 0.0 : ygen(p);
 
         for(int m=0; m<ir.M; ++m)
         {
