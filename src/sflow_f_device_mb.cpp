@@ -637,6 +637,25 @@ void sflow_f::device_mb_end(lexer *p)
     if(p->mpirank==0)
     {
     cout<<"SFLOW device: the blocks 1.. "<<nl<<" launches, "<<nw<<" waits"<<endl;
+
+    // the time the device of every grid was busy (the command buffers from start to end), per step: the work of the
+    // grids without the waits of the host
+    if(M.steps>0)
+    {
+    const double st = double(M.steps);
+    cout<<"SFLOW device: busy ms per step, native grid "<<1000.0*pdev->busy_time()/st;
+    for(size_t k=0; k<M.dev.size(); ++k)
+    cout<<", block "<<k+1<<" "<<1000.0*M.dev[k]->busy_time()/st;
+    cout<<endl;
+    }
+
+    // the kernel profile of every block (REEF3D_SFLOW_DEVICE_PROFILE; the native grid's is printed with its device)
+    for(size_t k=0; k<M.dev.size(); ++k)
+    {
+    const std::string s = M.dev[k]->profile(int(M.steps));
+    if(!s.empty())
+    cout<<"block "<<k+1<<": "<<s;
+    }
     if(M.steps>0)
     {
     const double st = double(M.steps);
