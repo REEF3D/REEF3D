@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_device_mb.h"
+#include"nhflow_amr_fill.h"
 #include"nhflow_device.h"
 #include"nhflow_device_kernels.h"
 #include"nhflow_amr.h"
@@ -37,6 +38,8 @@ Architect: Hans Bihs
 #include<chrono>
 #include<algorithm>
 #include<sstream>
+#include<iomanip>
+#include<iostream>
 #include<cmath>
 #include<cstdlib>
 
@@ -54,9 +57,19 @@ std::string nhflow_device_mb::unsupported(lexer *p, nhflow_amr *amr)
     auto no = [&](bool c, const char *what){ if(c) w.push_back(what); };
 
     no(amr==nullptr,"the multi-block grid without its REEFAMR object");
-    no(p->A534!=1,"the explicit step on blocks (the device has the semi-implicit step A 510 12/13 there)");
-    no(p->mpi_size>1,"several ranks on blocks");
-    no(p->G1>0,"mesh refinement (G 1)");
+    no(p->A534!=1,"the explicit step on blocks or patches (the device has the semi-implicit step A 510 12/13 there)");
+    no(p->mpi_size>1,"several ranks on blocks or patches");
+
+    // the refined patches: static boxes (G 10, G 2 0) as nhflow_amr::si_step runs them on one rank
+    if(amr!=nullptr && p->G1>0)
+    {
+    no(amr->regrid_int>0 || amr->adaptive,"regridding of the patches (G 2 > 0, the adaptive refinement)");
+    no(amr->vr==2,"the vertical refinement of the patches");
+    no(amr->shore,"patches over dry and shallow cells (G 30 1)");
+    no(amr->hb || !amr->zones.empty(),"the refinement zones of bodies");
+    no(p->A600>0,"tracers (A 600) with refined patches");
+    no(amr->sy==0,"refined patches on a grid with one cell in y");
+    }
     no(p->G7==1,"subcycling (G 7 1)");
     no(p->A560>0,"a turbulence model");
     no(p->X10>0,"bodies (X 10)");
@@ -100,6 +113,8 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
     m->fd.push_back(d);
     m->sm.push_back(amr->gsi(-1));
 
+    m->glev.push_back(0);
+
     for(int id : amr->lev[0])
     {
     nhflow_amr_patch *c = amr->NP(id);
@@ -107,6 +122,24 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
     m->lx.push_back(c->pp);
     m->fd.push_back(c->d);
     m->sm.push_back(amr->gsi(id));
+    m->glev.push_back(0);
+    }
+
+    // the refined patches, coarse to fine (nhflow_amr::si_step runs them with si_lv: G 1 and patches)
+    if(p->G1>0 && amr->maxlev>=1 && amr->patches_total>0)
+    {
+    m->maxlev = amr->maxlev;
+
+    for(int l=1; l<=amr->maxlev; ++l)
+    for(int id : amr->lev[l])
+    {
+    nhflow_amr_patch *c = amr->NP(id);
+    m->gid.push_back(id);
+    m->lx.push_back(c->pp);
+    m->fd.push_back(c->d);
+    m->sm.push_back(amr->gsi(id));
+    m->glev.push_back(l);
+    }
     }
 
     const int ng = int(m->gid.size());
@@ -146,7 +179,7 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
 
         if(!sized)
         {
-        err = "grid "+std::to_string(n)+" ("+(n==0 ? std::string("the native grid") : "block "+std::to_string(n))+"): "+e;
+        err = "grid "+std::to_string(n)+" ("+(n==0 ? std::string("the native grid") : (m->glev[n]==0 ? "block " : "patch of level "+std::to_string(m->glev[n])+", grid ")+std::to_string(n))+"): "+e;
         delete m;
         return nullptr;
         }
@@ -180,6 +213,7 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
     };
 
     for(int n=1; n<ng; ++n)
+    if(m->glev[n]==0)
     for(auto &f : amr->P[m->gid[n]]->fill)
     add(n,f);
 
@@ -208,12 +242,26 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
     }
     const long ntab = long(ng+1)*S_N;
 
+    // the refined patches: the lists of the levels
+    std::vector<int> LV, LO, LM, LR;
+    std::vector<double> LW;
+    if(m->maxlev>0)
+    {
+    std::string e;
+    if(!m->lv_lists(didx,LV,LO,LM,LR,LW,e))
+    {
+    err = e;
+    delete m;
+    return nullptr;
+    }
+    }
+
     // pass 2: the memory of all grids and the fills, the devices
     {
-    const long nI = m->ar->nI + long(L.size()) + ntab + 16;
+    const long nI = m->ar->nI + long(L.size()) + ntab + long(LV.size()+LO.size()+LM.size()+LR.size()) + 16;
     std::string e;
 
-    if(!m->be->alloc(m->ar->nF+16,m->ar->nB+64,nI,m->ar->F,m->ar->B,m->ar->I,e))
+    if(!m->be->alloc(m->ar->nF+16+long(LW.size()),m->ar->nB+64,nI,m->ar->F,m->ar->B,m->ar->I,e))
     {
     err = "the memory of the grids: "+e;
     delete m;
@@ -328,8 +376,13 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         I[m->offL+q] = L[q];
 
         const int sa[S_N] = {NA_E0,NA_WL,NA_U,NA_V,NA_W,NA_UH0,NA_VH0,NA_WH0,NA_P,NA_OMF,NA_SUD,NA_SVD,NB_WET,NB_DEEP,
+                             NB_FS4,NA_DEP,NA_DET,NA_FXU,NA_FXV,NA_FXW,NA_FYU,NA_FYV,NA_FYW,
+                             NA_SQXE,NA_SQYE,NA_SQXNS,NA_SQYNS,NA_SGX0,NA_SGY0,NA_SQX,NA_SQY,NA_STX,NA_STY,NA_SQXS,NA_SQYS,
                              NA_TRC0,NA_TRC1,NA_TRCX0,NA_TRCX1};
-        const int sk[S_N] = {0,0,1,1,1,1,1,1,2,2,1,1,3,3,1,1,1,1};
+        const int sk[S_N] = {0,0,1,1,1,1,1,1,2,2,1,1,3,3,
+                             3,0,0,1,1,1,1,1,1,
+                             0,0,0,0,0,0,1,1,1,1,0,0,
+                             1,1,1,1};
 
         for(int n=0; n<ng; ++n)
         for(int s=0; s<S_N; ++s)
@@ -359,6 +412,25 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
 
         for(int s=0; s<S_N; ++s)
         I[m->offT + long(ng)*S_N + s] = sk[s];
+
+        // the lists of the levels after the table, the weights of the covered cells after the grids in F
+        long o = m->offT + ntab;
+        auto put = [&](const std::vector<int> &v) -> long { const long at = o; for(size_t q=0; q<v.size(); ++q) I[o+q] = v[q]; o += long(v.size()); return at; };
+        const long oV = put(LV), oO = put(LO), oM = put(LM), oR = put(LR);
+
+        for(int l=1; l<=m->maxlev; ++l)
+        {
+        m->lvf[l].off += oV;
+        m->lvo[l].off += oO;
+        m->lvr[l].off += oR;
+        }
+        m->lvm.off += oM;
+
+        m->offW = ((m->ar->nF+3)/4)*4;
+        if(m->dev[0]->bits==64)
+        for(size_t q=0; q<LW.size(); ++q) ((double*)m->ar->F)[m->offW+q] = LW[q];
+        else
+        for(size_t q=0; q<LW.size(); ++q) ((float*)m->ar->F)[m->offW+q] = float(LW[q]);
     }
 
     // single precision, REEF3D_NHFLOW_DEVICE_MB_VCYCLES=1: the V-cycles of the preconditioner of the eta system on the
@@ -411,6 +483,364 @@ void nhflow_device_mb::fill(std::initializer_list<int> slots)
     dev[0]->run(NHK_mbfill,K);
 }
 
+// the cells around the blocks and the ring (nhk_mbfill): the entries off .. off+n of the list at offL, the fields of the slots
+void nhflow_device_mb::mbrun(long off, long n, std::initializer_list<int> slots)
+{
+    if(n==0)
+    return;
+
+    nhf_host_par K = *dev[0]->H0;
+    K.n = int(n);
+    int *a = K.a;
+    a[0] = int(off);
+    a[1] = int(offT);
+    a[2] = S_N;
+    a[3] = int(dev.size());
+    a[4] = int(slots.size());
+    int m = 0;
+    for(int s : slots)
+    a[5+m++] = s;
+
+    dev[0]->run(NHK_mbfill,K);
+}
+
+// ------------------------------------------------------------------------------------------------- the refined patches
+namespace
+{
+    int mb_lij(const lexer *q, int i, int j){ return (i-q->imin)*q->jmax + (j-q->jmin); }
+    int mb_cij(const lexer *q, int i, int j){ return (i-q->imin)*q->jmax*q->kmax + (j-q->jmin)*q->kmax - q->kmin; }
+    int mb_fij(const lexer *q, int i, int j){ return (i-q->imin)*q->jmax*q->kmaxF + (j-q->jmin)*q->kmaxF - q->kmin; }
+}
+
+// the lists of the levels: the cells around the patches (16 numbers), the copies of fill_out (8), the coarse faces next to the
+// patches (12), the covered cells (12, and 4 weights each); the offsets in the entries of their vectors (create adds the
+// position in I)
+bool nhflow_device_mb::lv_lists(const std::vector<int> &didx, std::vector<int> &LV, std::vector<int> &LO, std::vector<int> &LM,
+                                std::vector<int> &LR, std::vector<double> &LW, std::string &err)
+{
+    const int ng = int(gid.size());
+    const int EXT = amr->EXT, EY = amr->EY;
+
+    lvf.assign(maxlev+1,lvlist());
+    lvo.assign(maxlev+1,lvlist());
+    lvr.assign(maxlev+1,lvlist());
+
+    // the cells around the patches of a level: copies from a sibling (kind 0), interpolated from the coarser grid (1), zero (3)
+    for(int l=1; l<=maxlev; ++l)
+    {
+        lvf[l].off = long(LV.size());
+        lvo[l].off = long(LO.size());
+
+        std::vector<std::vector<char>> dst(ng);
+        for(int n=0; n<ng; ++n)
+        if(glev[n]==l)
+        dst[n].assign(size_t(lx[n]->imax)*lx[n]->jmax,0);
+
+        for(int id : amr->lev[l])
+        {
+            const int dn = didx[id+1];
+            lexer *dq = lx[dn];
+
+            for(const reefamr_fill &f : amr->P[id]->fill)
+            {
+                if(f.kind==2)
+                {
+                err = "a cell around a patch from another rank";
+                return false;
+                }
+
+                const int sn = (f.kind==0 || f.kind==1) ? didx[f.g+1] : -1;
+                if((f.kind==0 || f.kind==1) && sn<0)
+                {
+                err = "a cell around a patch from a grid the device does not have";
+                return false;
+                }
+                lexer *sq = sn>=0 ? lx[sn] : nullptr;
+
+                LV.push_back(sn);
+                LV.push_back(sn>=0 ? f.kind : 3);
+                LV.push_back(sq ? mb_lij(sq,f.si,f.sj) : 0);
+                LV.push_back(sq ? mb_cij(sq,f.si,f.sj) : 0);
+                LV.push_back(sq ? mb_fij(sq,f.si,f.sj) : 0);
+                LV.push_back(f.ox);
+                LV.push_back(f.oy);
+                LV.push_back(sq ? sq->jmax : 0);
+                LV.push_back(sq ? sq->jmax*sq->kmax : 0);
+                LV.push_back(sq ? sq->kmax : 0);
+                LV.push_back(sq ? sq->jmax*sq->kmaxF : 0);
+                LV.push_back(sq ? sq->kmaxF : 0);
+                LV.push_back(dn);
+                LV.push_back(mb_lij(dq,f.di,f.dj));
+                LV.push_back(mb_cij(dq,f.di,f.dj));
+                LV.push_back(mb_fij(dq,f.di,f.dj));
+
+                dst[dn][mb_lij(dq,f.di,f.dj)] = 1;
+
+                // fill_out (without blocks): the cells of a sibling
+                if(amr->nblk==0 && f.kind==0)
+                {
+                LO.push_back(sn);
+                LO.push_back(mb_lij(sq,f.si,f.sj));
+                LO.push_back(mb_cij(sq,f.si,f.sj));
+                LO.push_back(mb_fij(sq,f.si,f.sj));
+                LO.push_back(dn);
+                LO.push_back(mb_lij(dq,f.di,f.dj));
+                LO.push_back(mb_cij(dq,f.di,f.dj));
+                LO.push_back(mb_fij(dq,f.di,f.dj));
+                }
+            }
+        }
+
+        lvf[l].n = (long(LV.size())-lvf[l].off)/16;
+        lvo[l].n = (long(LO.size())-lvo[l].off)/8;
+
+        // one pass: no copy reads a cell that another fill of the level writes (nhflow_amr::fill_run fills in turn)
+        long bad = 0;
+        for(long e=lvf[l].off/16; e<lvf[l].off/16+lvf[l].n; ++e)
+        if(LV[16*e+1]==0 && dst[LV[16*e]].size()>0 && dst[LV[16*e]][LV[16*e+2]])
+        ++bad;
+        if(bad>0)
+        {
+        err = std::to_string(bad)+" cells around the patches of level "+std::to_string(l)+" stand for cells around other patches";
+        return false;
+        }
+    }
+
+    // the coarse faces next to the patches: the mean of the two fine faces of the patch box (reefamr::rsm_take)
+    for(int n=0; n<ng; ++n)
+    {
+        const int t = gid[n]+1;
+
+        if(t<int(amr->rmatch.size()) && !amr->rmatch[t].empty())
+        {
+        err = "the faces of a patch on another rank";
+        return false;
+        }
+
+        if(t>=int(amr->match.size()))
+        continue;
+
+        lexer *dq = lx[n];
+
+        for(const reefamr_match &e : amr->match[t])
+        {
+            const int cn = didx[e.child+1];
+            if(cn<0)
+            {
+            err = "the faces of a patch the device does not have";
+            return false;
+            }
+            lexer *cq = lx[cn];
+            int sdir,fi,fj, sdir2,fi2,fj2;
+            amr->rsm_face(e.child,e.side,e.r,sdir,fi,fj);
+            amr->rsm_face(e.child,e.side,e.r+amr->fr1(e.side),sdir2,fi2,fj2);
+
+            LM.push_back(n);
+            LM.push_back(e.dir+1);
+            LM.push_back(mb_lij(dq,e.fi,e.fj));
+            LM.push_back(mb_cij(dq,e.fi,e.fj));
+            LM.push_back(cn);
+            LM.push_back(sdir);
+            LM.push_back(mb_lij(cq,fi,fj));
+            LM.push_back(mb_cij(cq,fi,fj));
+            LM.push_back(mb_lij(cq,fi2,fj2));
+            LM.push_back(mb_cij(cq,fi2,fj2));
+            LM.push_back(e.sgn);
+            LM.push_back(0);
+        }
+    }
+    lvm.off = 0;
+    lvm.n = long(LM.size())/12;
+
+    // the covered cells, the finest level first (restrict_surface, restrict_momentum: levels wtop .. wlo+1)
+    for(int l=amr->wtop(); l>=amr->wlo+1; --l)
+    {
+        lvr[l].off = long(LR.size());
+        lvr[l].w = long(LW.size());
+
+        for(int id : amr->lev[l])
+        {
+            reefamr_patch *c = amr->P[id];
+            const int sn = didx[id+1];
+            lexer *pp = lx[sn];
+            const int nby = c->ny>>amr->sy;
+
+            for(size_t k=0; k<c->rgrid.size(); ++k)
+            {
+                if(c->rgrid[k]<-1)
+                continue;
+
+                const int dn = didx[c->rgrid[k]+1];
+                if(dn<0)
+                {
+                err = "a covered cell on a grid the device does not have";
+                return false;
+                }
+                lexer *q = lx[dn];
+                const int i0 = EXT+2*(int(k)/nby), j0 = EY+amr->ychild(int(k)%nby);
+
+                LR.push_back(dn);
+                LR.push_back(mb_lij(q,c->ric[k],c->rjc[k]));
+                LR.push_back(mb_cij(q,c->ric[k],c->rjc[k]));
+                LR.push_back(sn);
+                LR.push_back(mb_lij(pp,i0,j0));
+                LR.push_back(mb_cij(pp,i0,j0));
+                LR.push_back(mb_lij(pp,i0+1,j0));
+                LR.push_back(mb_cij(pp,i0+1,j0));
+                LR.push_back(mb_lij(pp,i0,j0+1));
+                LR.push_back(mb_cij(pp,i0,j0+1));
+                LR.push_back(mb_lij(pp,i0+1,j0+1));
+                LR.push_back(mb_cij(pp,i0+1,j0+1));
+
+                double w[4] = {0.25,0.25,0.25,0.25};
+                if(pp->geo_curv==1)
+                nhflow_amr_detail::cw4(pp,i0,j0,w);
+                for(int q4=0; q4<4; ++q4)
+                LW.push_back(w[q4]);
+            }
+        }
+
+        lvr[l].n = (long(LR.size())-lvr[l].off)/12;
+    }
+
+    return true;
+}
+
+// the cells around the patches of level l (nhk_lvfill): mode 0 the layer fields of the slots (si_fill3), 1 omega (si_fillF),
+// 2 the state (fill_stage)
+void nhflow_device_mb::lv_fill(int l, int mode, std::initializer_list<int> slots)
+{
+    if(lvf[l].n==0)
+    return;
+
+    nhf_host_par K = *dev[0]->H0;
+    K.n = int(lvf[l].n);
+    K.a544 = lx[0]->A544;
+    K.ti[1] = amr->pord;
+    int *a = K.a;
+    a[0] = int(lvf[l].off);
+    a[1] = int(offT);
+    a[2] = S_N;
+    a[3] = int(dev.size());
+    a[4] = mode;
+    a[5] = int(slots.size());
+    int m = 0;
+    for(int s : slots)
+    a[6+m++] = s;
+    a[20] = S_FS4; a[21] = S_DEP; a[22] = S_E0; a[23] = S_WL; a[24] = S_WET; a[25] = S_DEEP;
+    a[26] = S_U; a[27] = S_V; a[28] = S_W; a[29] = S_UH; a[30] = S_VH; a[31] = S_WH;
+
+    dev[0]->run(NHK_lvfill,K);
+}
+
+// nhflow_amr::fill_stage of all levels at the start of the step: the state around the patches, then their wall ghost cells
+// (bc_patch); omega around the patches (si_fillF)
+void nhflow_device_mb::lv_stage()
+{
+    for(int l=1; l<=maxlev; ++l)
+    {
+        lv_fill(l,2,{});
+
+        for(size_t n=0; n<dev.size(); ++n)
+        if(glev[n]==l)
+        {
+            nhflow_device *x = dev[n];
+            x->ghost(NG_ETA,NA_E0);
+            x->ghost(NG_ETA,NA_WL);
+            x->ghostb(NB_WET);
+            x->ghostb(NB_DEEP);
+            x->ghost(NG_U,NA_U);
+            x->ghost(NG_V,NA_V);
+            x->pair(NA_U,NA_V);
+            x->ghost(NG_W,NA_W);
+            x->ghost(NG_UH,NA_UH0);
+            x->ghost(NG_VH,NA_VH0);
+            x->pair(NA_UH0,NA_VH0);
+            x->ghost(NG_WH,NA_WH0);
+        }
+    }
+}
+
+// the coarse faces next to the patches take the fine values (nhk_lvmatch): 0 the fluxes of a stage (si_hooks), 1 q^E, q^n
+// and the gradient of eta^n (si_match_faces), 2 Q, T and q after the face update (si_match_layers)
+void nhflow_device_mb::lv_match(int what)
+{
+    if(lvm.n==0)
+    return;
+
+    nhf_host_par K = *dev[0]->H0;
+    K.n = int(lvm.n);
+    int *a = K.a;
+    a[0] = int(lvm.off);
+    a[1] = int(offT);
+    a[2] = S_N;
+    a[3] = int(dev.size());
+
+    if(what==0)
+    {
+    a[4] = 3;
+    a[5] = S_FXU; a[6] = S_FYU; a[7] = S_FXV; a[8] = S_FYV; a[9] = S_FXW; a[10] = S_FYW;
+    }
+    else
+    if(what==1)
+    {
+    a[4] = 3;
+    a[5] = S_SQXE; a[6] = S_SQYE; a[7] = S_SQXNS; a[8] = S_SQYNS; a[9] = S_SGX0; a[10] = S_SGY0;
+    }
+    else
+    {
+    a[4] = 3;
+    a[5] = S_SQX; a[6] = S_SQY; a[7] = S_STX; a[8] = S_STY; a[9] = S_SQXS; a[10] = S_SQYS;
+    }
+
+    dev[0]->run(NHK_lvmatch,K);
+}
+
+// the covered cells, finest level first (restrict_surface, restrict_momentum), then the ghost cells of the native grid (halo0)
+void nhflow_device_mb::lv_restrict()
+{
+    for(int l=maxlev; l>=1; --l)
+    {
+        if(lvr[l].n==0)
+        continue;
+
+        nhf_host_par K = *dev[0]->H0;
+        K.n = int(lvr[l].n);
+        K.a544 = lx[0]->A544;
+        K.ti[2] = lx[0]->geo_curv==1 ? 0 : 1;
+        K.ti[3] = dev[0]->bits==32 ? 1 : 0;
+        int *a = K.a;
+        a[0] = int(lvr[l].off);
+        a[1] = int(offT);
+        a[2] = S_N;
+        a[3] = int(dev.size());
+        a[11] = int(offW + lvr[l].w);
+        a[20] = S_WL; a[21] = S_E0; a[22] = S_DEP; a[23] = S_DET;
+        a[24] = S_UH; a[25] = S_VH; a[26] = S_WH; a[27] = S_U; a[28] = S_V; a[29] = S_W;
+
+        dev[0]->run(NHK_lvrest,K);
+    }
+
+    nhflow_device *x = dev[0];
+    x->ghost(NG_ETA,NA_WL);
+    x->ghost(NG_ETA,NA_E0);
+    x->ghost(NG_UH,NA_UH0);
+    x->ghost(NG_VH,NA_VH0);
+    x->pair(NA_UH0,NA_VH0);
+    x->ghost(NG_WH,NA_WH0);
+    x->ghost(NG_U,NA_U);
+    x->ghost(NG_V,NA_V);
+    x->pair(NA_U,NA_V);
+    x->ghost(NG_W,NA_W);
+}
+
+// fill_out (without blocks): the cells around the patches filled from a sibling take its eta, U, V, W of the end of the step
+void nhflow_device_mb::lv_out()
+{
+    for(int l=1; l<=maxlev; ++l)
+    mbrun(lvo[l].off,lvo[l].n,{S_E0,S_U,S_V,S_W});
+}
+
 // nhflow_amr::fill_level0 (the state of t^n or t^{n+1} around the blocks and in the ring, the boundary conditions of the
 // blocks: bc_patch), si_fillF (omega)
 void nhflow_device_mb::fill_state()
@@ -423,6 +853,9 @@ void nhflow_device_mb::fill_state()
 
     for(size_t n=1; n<dev.size(); ++n)
     {
+        if(glev[n]>0)
+        continue;
+
         nhflow_device *x = dev[n];
         x->ghost(NG_ETA,NA_E0);
         x->ghost(NG_ETA,NA_WL);
@@ -482,6 +915,14 @@ void nhflow_device_mb::solve(lexer *p, ghostcell *pgc)
         nhflow_device *x = dev[n];
         const long ns = x->NS;
         if(x->bits==64) x->put<double>(NA_SETI,sm[n]->etaI.V,ns); else x->put<float>(NA_SETI,sm[n]->etaI.V,ns);
+
+        // with patches the solve gives the coarse faces next to them the coefficients of the fine faces (reefamr::rsi_solve):
+        // ax, ay as the CPU's
+        if(lv_on())
+        {
+        if(x->bits==64) x->put<double>(NA_SAX,sm[n]->ax.V,ns); else x->put<float>(NA_SAX,sm[n]->ax.V,ns);
+        if(x->bits==64) x->put<double>(NA_SAY,sm[n]->ay.V,ns); else x->put<float>(NA_SAY,sm[n]->ay.V,ns);
+        }
     }
 
     ++ssolves;
@@ -585,8 +1026,9 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
 {
     pgc = pgc_;
     const int ng = int(dev.size());
+    const bool lv = lv_on();
 
-    // the time of the blocks
+    // the time of the blocks and the patches
     for(int n=1; n<ng; ++n)
     {
     lexer *pp = lx[n];
@@ -598,8 +1040,16 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
     dev[n]->riv_dt = pp->dt;
     }
 
-    // the state of t^n around the grids (the end of the previous step has it already; the check mode pushes the CPU's)
+    // the state of t^n around the grids (the end of the previous step has it already; the check mode pushes the CPU's): the
+    // blocks and the ring, the patches coarse to fine (fill_stage), omega
     fill_state();
+
+    if(lv)
+    {
+    lv_stage();
+    for(int l=1; l<=maxlev; ++l)
+    lv_fill(l,1,{S_OMF});
+    }
 
     for(int n=0; n<ng; ++n)
     dev[n]->si_begin(lx[n]);
@@ -612,7 +1062,8 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
 
         const int ns = dev[0]->si_stages();
 
-        // the predictor: the velocities of a stage around the grids before its fluxes
+        // the predictor: the velocities of a stage around the grids before its fluxes; with patches the coarse faces next to
+        // them take the fine fluxes (si_hooks) before the divergence
         for(int s=0; s<ns; ++s)
         {
             for(int n=0; n<ng; ++n)
@@ -620,6 +1071,20 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
 
             fill({S_U,S_V,S_W});
 
+            if(lv)
+            {
+                for(int l=1; l<=maxlev; ++l)
+                lv_fill(l,0,{S_U,S_V,S_W});
+
+                for(int n=0; n<ng; ++n)
+                dev[n]->si_stage_flux(lx[n],s);
+
+                lv_match(0);
+
+                for(int n=0; n<ng; ++n)
+                dev[n]->si_stage_div(lx[n],s);
+            }
+            else
             for(int n=0; n<ng; ++n)
             dev[n]->si_stage_rhs(lx[n],s);
         }
@@ -629,6 +1094,10 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
         dev[n]->si_pend(lx[n],pass);
 
         fill({S_SUD,S_SVD});
+
+        if(lv)
+        for(int l=1; l<=maxlev; ++l)
+        lv_fill(l,0,{S_SUD,S_SVD});
 
         // A 620 (the last pass): the density from the predictor of the tracers of all grids, as nhflow_amr::si_step
         if(pass>0 && tnt>0 && p->A620>0)
@@ -642,20 +1111,48 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
             dev[n]->tr_dens_b(lx[n],dev[n]->tr_host(lx[n],1));
         }
 
+        if(lv)
+        {
+            for(int n=0; n<ng; ++n)
+            dev[n]->si_asm_faces(lx[n]);
+
+            lv_match(1);
+
+            for(int n=0; n<ng; ++n)
+            dev[n]->si_asm_rhs(lx[n]);
+        }
+        else
         for(int n=0; n<ng; ++n)
         dev[n]->si_assemble(lx[n]);
 
         solve(p,pgc);
 
+        // the face discharges (the estimate: the transport of the step; the last pass: si_end_faces), the coarse faces next
+        // to the patches from the fine ones (si_match_layers)
         for(int n=0; n<ng; ++n)
         dev[n]->si_faces(lx[n]);
+
+        if(lv)
+        lv_match(2);
     }
 
     for(int n=0; n<ng; ++n)
     dev[n]->si_end(lx[n]);
 
-    // the state of t^{n+1} around the blocks and in the ring (the outputs, the time step, the next step)
+    // the covered cells: the mean of their children
+    if(lv)
+    lv_restrict();
+
+    // the state of t^{n+1} around the blocks and in the ring (the outputs, the time step, the next step), omega around the
+    // patches, the cells of the patches filled from a sibling (fill_out)
     fill_state();
+
+    if(lv)
+    {
+    for(int l=1; l<=maxlev; ++l)
+    lv_fill(l,1,{S_OMF});
+    lv_out();
+    }
 
     // the tracers (A 600) with the transport of the step
     if(tnt>0)
@@ -1069,10 +1566,22 @@ void nhflow_device_mb::check(lexer *p, std::vector<std::pair<std::string,double>
 {
     res.clear();
 
+    const bool per = getenv("REEF3D_NHFLOW_DEVICE_CHECK_GRIDS")!=nullptr;
+
     for(size_t n=0; n<dev.size(); ++n)
     {
         std::vector<std::pair<std::string,double>> r;
         dev[n]->si_check(lx[n],fd[n],r);
+
+        // REEF3D_NHFLOW_DEVICE_CHECK_GRIDS: the largest differences of every grid on its own
+        if(per)
+        {
+        std::ostringstream o;
+        o<<"NHFLOW device check, grid "<<n<<" (level "<<glev[n]<<"):";
+        for(auto &x : r)
+        o<<"  "<<x.first<<" "<<std::setprecision(3)<<x.second;
+        std::cout<<o.str()<<std::endl;
+        }
 
         for(auto &x : r)
         {
@@ -1125,11 +1634,19 @@ std::string nhflow_device_mb::info() const
     return "";
 
     std::ostringstream s;
+    long npt = 0, nlf = 0;
+    for(size_t n=0; n<glev.size(); ++n)
+    if(glev[n]>0)
+    ++npt;
+    for(size_t l=1; l<lvf.size(); ++l)
+    nlf += lvf[l].n;
     s<<"multi-block semi-implicit step: "<<dev.size()<<" grids, "<<nfill<<" filled columns, "<<ssolves<<" eta solves of all grids on the host, "
      <<1000.0*ssolve_t/double(ssolves)<<" ms each";
     if(nvc>0)
     s<<", "<<nvc<<" preconditioner steps on the REEFMG devices of the grids (the V-cycles of all grids, "<<1000.0*tvc/double(nvc)<<" ms each, the rows "<<nvcrows<<" times)";
     if(nhbc>0)
     s<<", "<<nhbc<<" boundary updates of the open faces of blocks on the host, "<<1000.0*thbc/double(nhbc)<<" ms each";
+    if(npt>0)
+    s<<"; refined patches: "<<npt<<" on "<<maxlev<<" level"<<(maxlev>1 ? "s" : "")<<", "<<nlf<<" cells around them, "<<lvm.n<<" coarse faces next to them";
     return s.str();
 }

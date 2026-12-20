@@ -469,8 +469,12 @@ public:
     void si_corrector(lexer*);
     void si_stage_vel(lexer*,int pass,int s);
     void si_stage_rhs(lexer*,int s);
+    void si_stage_flux(lexer*,int s);       // si_stage_rhs in two: the fluxes of the faces ...
+    void si_stage_div(lexer*,int s);        // ... their divergence and the stage update (the refined patches between them)
     void si_pend(lexer*,int pass);
     void si_assemble(lexer*);
+    void si_asm_faces(lexer*);              // si_assemble in two: the faces ...
+    void si_asm_rhs(lexer*);                // ... the right-hand side (the refined patches between them)
     void si_faces(lexer*);
     void si_end(lexer*);
     void si_reduce(lexer*);

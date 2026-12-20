@@ -39,12 +39,13 @@ class nhflow_device_backend;
 struct nhf_arena;
 struct nhflow_stage_obj;
 
-//  NHFLOW on a device (N 60) on the multi-block grid (G 50 1 with the blocks of DIVEMesh R 20 1): the hydrostatic
-//  semi-implicit step (A 510 12/13) of nhflow_amr::si_step on one rank, without patches.  Every grid (the native grid and
-//  the blocks 1..) has its own nhflow_device, all in one memory (nhf_arena), so that the cells around the blocks and the
-//  ring of the native grid take the values of the cells they stand for on the device (nhk_mbfill).  The parts of the step
-//  run on every grid in the order of nhflow_amr::si_step; the eta system of all grids is one, solved by the host
-//  (nhflow_amr::si_solve with the rows of the devices).
+//  NHFLOW on a device (N 60) on the multi-block grid (G 50 1 with the blocks of DIVEMesh R 20 1) and with refined patches
+//  (G 1, static boxes G 10): the hydrostatic semi-implicit step (A 510 12/13) of nhflow_amr::si_step on one rank.  Every grid
+//  (the native grid, the blocks 1.., the patches of the levels 1..) has its own nhflow_device, all in one memory (nhf_arena),
+//  so that the cells around the blocks and the ring of the native grid take the values of the cells they stand for on the
+//  device (nhk_mbfill), and the patches their cells around them, the coarse faces next to them and the covered cells
+//  (nhk_lvfill, nhk_lvmatch, nhk_lvrest).  The parts of the step run on every grid in the order of nhflow_amr::si_step; the
+//  eta system of all grids and levels is one, solved by the host (nhflow_amr::si_solve with the rows of the devices).
 class nhflow_device_mb
 {
 public:
@@ -88,6 +89,9 @@ private:
 
     // the fills (nhk_mbfill)
     enum {S_E0, S_WL, S_U, S_V, S_W, S_UH, S_VH, S_WH, S_P, S_OMF, S_SUD, S_SVD, S_WET, S_DEEP,
+          // the refined patches: the flags, the depth, deta/dt, the fluxes, the faces of the eta system, the layer transport
+          S_FS4, S_DEP, S_DET, S_FXU, S_FXV, S_FXW, S_FYU, S_FYV, S_FYW,
+          S_SQXE, S_SQYE, S_SQXNS, S_SQYNS, S_SGX0, S_SGY0, S_SQX, S_SQY, S_STX, S_STY, S_SQXS, S_SQYS,
           S_TC0, S_TC1, S_TX0, S_TX1, S_N};
     long nfill=0, offL=0, offT=0;
     bool hasP=false;                        // the pressure array (the projection)
@@ -104,6 +108,26 @@ private:
     void tr_run(lexer*,int phase);
     void tr_log(lexer*);
     void fill(std::initializer_list<int> slots);
+    void mbrun(long off, long n, std::initializer_list<int> slots);
+
+    //  the refined patches (G 1, static boxes; nhflow_amr::si_step with patches): every patch a grid after the blocks, coarse
+    //  to fine.  The cells around the patches of a level (fill_stage, si_fill3, si_fillF: nhk_lvfill), the coarse faces next
+    //  to the patches (si_hooks, si_match_faces, si_match_layers: nhk_lvmatch), the covered cells (restrict_surface,
+    //  restrict_momentum: nhk_lvrest), the cells filled from a sibling at the end of the step (fill_out: nhk_mbfill)
+    struct lvlist { long off=0, n=0, w=0; };
+    std::vector<int> glev;                  // the level of every grid
+    int maxlev = 0;
+    std::vector<lvlist> lvf, lvo, lvr;      // per level 1 .. maxlev
+    lvlist lvm;
+    long offW = 0;                          // the weights of the children of the covered cells (F)
+    bool lv_lists(const std::vector<int> &didx, std::vector<int> &LV, std::vector<int> &LO, std::vector<int> &LM,
+                  std::vector<int> &LR, std::vector<double> &LW, std::string &err);
+    void lv_fill(int l, int mode, std::initializer_list<int> slots);
+    void lv_stage();                        // fill_stage of all levels, the ghost cells of the patches (bc_patch)
+    void lv_match(int what);                // 0 the fluxes, 1 the faces of the eta system, 2 the layer transport
+    void lv_restrict();                     // the covered cells, the ghost cells of the native grid (halo0)
+    void lv_out();
+    bool lv_on() const {return maxlev>0;}
     void fill_state();                      // nhflow_amr::fill_level0 with bc_patch, and si_fillF
     void solve(lexer*,ghostcell*);          // the eta system of all grids (the host)
     //  single precision (N 60 1, 2): the V-cycles of the preconditioner of the eta system (reefamr::rsi_ras) on the

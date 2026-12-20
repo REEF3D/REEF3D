@@ -98,6 +98,277 @@ NHF_INL void nhk_rivout(NHF_TP P, int e, device sfr *F, device nhf_u8 *B, device
     }
 }
 
+//  The refined patches (G 1, nhflow_amr::si_step with patches): the cells around the patches of a level (fill_stage, si_fill3,
+//  si_fillF), the coarse faces next to the patches (the hooks of the fluxes, si_match_faces, si_match_layers) and the covered
+//  cells (restrict_surface, restrict_momentum).
+
+//  the weights of nhflow_amr::pweights without the shoreline (G 30 0: a cell counts if flagslice4 > 0): the 5x5 cells around
+//  the coarse cell, centre at the column c of fs (stride sJ of i), the child (ox, oy); bicubic where the 4x4 cells are fluid
+//  (pord 4), else biquadratic on the 3x3
+NHF_INL void nhf_pw(const device nhf_u8 *fs, int c, int sJ, int ox, int oy, int pord, thread sfr *w)
+{
+    for(int m=0; m<25; ++m)
+    w[m] = 0.0f;
+
+    const sfr cp0 = -0.0546875f, cp1 = 0.8203125f, cp2 = 0.2734375f, cp3 = -0.0390625f;
+
+    if(oy==0)
+    {
+        const int a0 = (ox>0) ? -1 : -2;
+        bool fullc = (pord>=4);
+        for(int a=a0; a<a0+4 && fullc; ++a)
+        if(fs[c + a*sJ]==0)
+        fullc = false;
+        if(fullc)
+        {
+            for(int a=0; a<4; ++a)
+            {
+            const int m = ox>0 ? a : 3-a;
+            w[(a0+a+2)*5+2] = m==0 ? cp0 : (m==1 ? cp1 : (m==2 ? cp2 : cp3));
+            }
+            return;
+        }
+        const sfr x = 0.25f*sfr(ox);
+        w[12] = 1.0f;
+        if(fs[c + sJ]>0 && fs[c - sJ]>0)
+        {
+            w[17] += 0.5f*x + 0.5f*x*x;
+            w[7] += -0.5f*x + 0.5f*x*x;
+            w[12] -= x*x;
+        }
+        return;
+    }
+
+    if(pord>=4)
+    {
+        bool fullc = true;
+        const int a0 = (ox>0) ? -1 : -2, b0 = (oy>0) ? -1 : -2;
+        for(int a=a0; a<a0+4 && fullc; ++a)
+        for(int b=b0; b<b0+4 && fullc; ++b)
+        if(fs[c + a*sJ + b]==0)
+        fullc = false;
+
+        if(fullc)
+        {
+            sfr wx[4], wy[4];
+            for(int m=0; m<4; ++m)
+            {
+                const int mx = ox>0 ? m : 3-m, my = oy>0 ? m : 3-m;
+                wx[m] = mx==0 ? cp0 : (mx==1 ? cp1 : (mx==2 ? cp2 : cp3));
+                wy[m] = my==0 ? cp0 : (my==1 ? cp1 : (my==2 ? cp2 : cp3));
+            }
+            for(int a=0; a<4; ++a)
+            for(int b=0; b<4; ++b)
+            w[(a0+a+2)*5+(b0+b+2)] = wx[a]*wy[b];
+            return;
+        }
+    }
+
+    const bool ex = fs[c + sJ]>0 && fs[c - sJ]>0;
+    const bool ey = fs[c + 1]>0 && fs[c - 1]>0;
+    const bool exy = ex && ey && fs[c + sJ + 1]>0 && fs[c - sJ + 1]>0 && fs[c + sJ - 1]>0 && fs[c - sJ - 1]>0;
+
+    const sfr x = 0.25f*sfr(ox), y = 0.25f*sfr(oy);
+
+    w[12] = 1.0f;
+
+    if(ex)
+    {
+        w[17] += 0.5f*x + 0.5f*x*x;
+        w[7] += -0.5f*x + 0.5f*x*x;
+        w[12] -= x*x;
+    }
+    if(ey)
+    {
+        w[13] += 0.5f*y + 0.5f*y*y;
+        w[11] += -0.5f*y + 0.5f*y*y;
+        w[12] -= y*y;
+    }
+    if(exy)
+    {
+        const sfr cc = 0.25f*x*y;
+        w[18] += cc; w[8] -= cc; w[16] -= cc; w[6] += cc;
+    }
+}
+
+//  the weighted sum of the 5x5 cells (pqw, pq3w, pcol): f at the centre, strides sI of i, sJ of j
+NHF_INL sfr nhf_pws(const device sfr *f, int sI, int sJ, const thread sfr *w)
+{
+    sfr r = 0.0f;
+    for(int di=-2; di<=2; ++di)
+    for(int dj=-2; dj<=2; ++dj)
+    {
+        const sfr c = w[(di+2)*5+(dj+2)];
+        if(c!=0.0f)
+        r += c*f[di*sI + dj*sJ];
+    }
+    return r;
+}
+
+//  the cells around the patches of a level: one work item per cell, 16 numbers each (a[0]): the source grid (-1: none), the
+//  kind (0 a copy, 1 interpolated from the coarser grid, 3 zero), its column, the first cell, the first node of its column,
+//  the child ox, oy, the strides of the source (columns in i; cells in i, j; nodes in i, j), the destination grid, its column,
+//  first cell, first node.  a[1] the table of the slots (a[2] per grid, a[3] grids, then their kinds); a[4] the mode:
+//  0 the fields of the slots a[6] .. (a[5] of them, K layers: si_fill3), 1 omega (the slot a[6], K+1 nodes: si_fillF), 2 the
+//  state of fill_stage (eta, wet, deep, U, V, W; WL from eta and the depth of the patch, UH = WL U); the slots of the flags
+//  of the source a[20], the depth a[21], eta a[22], WL a[23], wet a[24], deep a[25], U .. WH a[26] .. a[31]; ti[1] pord
+NHF_INL void nhk_lvfill(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const device int *e = I + P.a[0] + 16*g;
+    const int sg = e[0], kind = e[1], dg = e[12];
+    const int ns = P.a[2];
+    const int K = P.knoz;
+    const device int *tab = I + P.a[1];
+    const bool sv = sg>=0 && kind!=3;
+
+    sfr w[25];
+    for(int m=0; m<25; ++m)
+    w[m] = 0.0f;
+
+    if(sv && kind==1)
+    nhf_pw(B + tab[sg*ns + P.a[20]],e[2],e[7],e[5],e[6],P.ti[1],w);
+    else
+    w[12] = 1.0f;
+
+    const int mode = P.a[4];
+
+    if(mode==0)
+    {
+        for(int m=0; m<P.a[5]; ++m)
+        {
+            const int s = P.a[6+m];
+            device sfr *d = F + tab[dg*ns + s] + e[14];
+            const device sfr *f = sv ? F + tab[sg*ns + s] + e[3] : F;
+
+            for(int k=0; k<K; ++k)
+            d[k] = !sv ? 0.0f : (kind==0 ? f[k] : nhf_pws(f+k,e[8],e[9],w));
+        }
+        return;
+    }
+
+    if(mode==1)
+    {
+        const int s = P.a[6];
+        device sfr *d = F + tab[dg*ns + s] + e[15];
+        const device sfr *f = sv ? F + tab[sg*ns + s] + e[4] : F;
+
+        for(int k=0; k<=K; ++k)
+        d[k] = !sv ? 0.0f : (kind==0 ? f[k] : nhf_pws(f+k,e[10],e[11],w));
+        return;
+    }
+
+    // fill_stage
+    const sfr eta = !sv ? 0.0f : (kind==0 ? F[tab[sg*ns + P.a[22]] + e[2]] : nhf_pws(F + tab[sg*ns + P.a[22]] + e[2],e[7],1,w));
+    const nhf_u8 wt = sv ? B[tab[sg*ns + P.a[24]] + e[2]] : 0;
+    const nhf_u8 dp = sv ? B[tab[sg*ns + P.a[25]] + e[2]] : 0;
+
+    sfr wl = eta + F[tab[dg*ns + P.a[21]] + e[13]];
+    wl = wl>P.a544 ? wl : P.a544;
+
+    F[tab[dg*ns + P.a[22]] + e[13]] = eta;
+    F[tab[dg*ns + P.a[23]] + e[13]] = wl;
+    B[tab[dg*ns + P.a[24]] + e[13]] = wt;
+    B[tab[dg*ns + P.a[25]] + e[13]] = dp;
+
+    for(int m=0; m<3; ++m)
+    {
+        device sfr *u = F + tab[dg*ns + P.a[26+m]] + e[14];
+        device sfr *uh = F + tab[dg*ns + P.a[29+m]] + e[14];
+        const device sfr *f = sv ? F + tab[sg*ns + P.a[26+m]] + e[3] : F;
+
+        for(int k=0; k<K; ++k)
+        {
+            const sfr v = !sv ? 0.0f : (kind==0 ? f[k] : nhf_pws(f+k,e[8],e[9],w));
+            u[k] = v;
+            uh[k] = wl*v;
+        }
+    }
+}
+
+//  the coarse faces next to the patches take the mean of the two fine faces (with the sign of the coarse face): one work item
+//  per coarse face, 12 numbers each (a[0]): the grid, the direction (1 x, 2 y), the column and the first cell of the face; the
+//  patch, the direction of its faces, the column and the first cell of the two fine faces, the sign.  a[1] .. a[3] the table
+//  as nhk_lvfill; a[4] pairs of slots (the x- and the y-faces) from a[5]
+NHF_INL void nhk_lvmatch(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const device int *e = I + P.a[0] + 12*g;
+    const int dg = e[0], sg = e[4];
+    const sfr sgn = sfr(e[10]);
+    const int ns = P.a[2];
+    const int K = P.knoz;
+    const device int *tab = I + P.a[1];
+    const device int *kd = tab + P.a[3]*ns;
+
+    for(int m=0; m<P.a[4]; ++m)
+    {
+        const int ds = P.a[5+2*m + (e[1]==1 ? 0 : 1)];
+        const int ss = P.a[5+2*m + (e[5]==1 ? 0 : 1)];
+        device sfr *d = F + tab[dg*ns + ds];
+        const device sfr *s = F + tab[sg*ns + ss];
+
+        if(kd[ds]==0)
+        d[e[2]] = sgn*(0.5f*(s[e[6]] + s[e[8]]));
+        else
+        for(int k=0; k<K; ++k)
+        d[e[3]+k] = sgn*(0.5f*(s[e[7]+k] + s[e[9]+k]));
+    }
+}
+
+//  the covered cells: the mean of their four children (restrict_surface: WL, eta, deta/dt; restrict_momentum: UH, VH, WH and
+//  U = UH/WL): one work item per covered cell, 12 numbers each (a[0]): the grid, its column, its first cell; the patch, the
+//  column and the first cell of the children (i0, j0), (i0+1, j0), (i0, j0+1), (i0+1, j0+1).  The weights of the children at
+//  a[11] in F (4 per cell; the curvilinear grid: the areas, else none: the mean, ti[2] 1).  The slots a[20] ..: WL, eta, the
+//  depth, deta/dt, UH, VH, WH, U, V, W.  ti[3] 1 (single precision): eta from the children's eta and depths, not WL - depth
+NHF_INL void nhk_lvrest(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const device int *e = I + P.a[0] + 12*g;
+    const int dg = e[0], sg = e[3];
+    const int ns = P.a[2];
+    const int K = P.knoz;
+    const device int *tab = I + P.a[1];
+    const bool curv = P.ti[2]==0;
+    const device sfr *cw = F + P.a[11] + 4*g;
+
+    // a field of the four children: their mean, per area on the curvilinear grid
+    const device sfr *f;
+    sfr r;
+
+    sfr wl, det;
+    f = F + tab[sg*ns + P.a[20]];
+    wl = curv ? cw[0]*f[e[4]] + cw[1]*f[e[6]] + cw[2]*f[e[8]] + cw[3]*f[e[10]] : 0.25f*(f[e[4]] + f[e[6]] + f[e[8]] + f[e[10]]);
+    f = F + tab[sg*ns + P.a[23]];
+    det = curv ? cw[0]*f[e[4]] + cw[1]*f[e[6]] + cw[2]*f[e[8]] + cw[3]*f[e[10]] : 0.25f*(f[e[4]] + f[e[6]] + f[e[8]] + f[e[10]]);
+
+    // eta of the coarse cell: WL - depth, as the mean of eta of the children and the depths (single precision: the digits of
+    // a small level on deep water)
+    sfr et;
+    f = F + tab[sg*ns + P.a[21]];
+    et = curv ? cw[0]*f[e[4]] + cw[1]*f[e[6]] + cw[2]*f[e[8]] + cw[3]*f[e[10]] : 0.25f*(f[e[4]] + f[e[6]] + f[e[8]] + f[e[10]]);
+    f = F + tab[sg*ns + P.a[22]];
+    const sfr dpf = curv ? cw[0]*f[e[4]] + cw[1]*f[e[6]] + cw[2]*f[e[8]] + cw[3]*f[e[10]] : 0.25f*(f[e[4]] + f[e[6]] + f[e[8]] + f[e[10]]);
+
+    F[tab[dg*ns + P.a[20]] + e[1]] = wl;
+    F[tab[dg*ns + P.a[21]] + e[1]] = P.ti[3]==1 ? et + (dpf - F[tab[dg*ns + P.a[22]] + e[1]]) : wl - F[tab[dg*ns + P.a[22]] + e[1]];
+    F[tab[dg*ns + P.a[23]] + e[1]] = det;
+
+    const sfr wlvl = (wl>=0.0f ? wl : -wl)>P.a544 ? wl : 1.0e20f;
+
+    for(int m=0; m<3; ++m)
+    {
+        f = F + tab[sg*ns + P.a[24+m]];
+        device sfr *uh = F + tab[dg*ns + P.a[24+m]] + e[2];
+        device sfr *u = F + tab[dg*ns + P.a[27+m]] + e[2];
+
+        for(int k=0; k<K; ++k)
+        {
+            r = curv ? cw[0]*f[e[5]+k] + cw[1]*f[e[7]+k] + cw[2]*f[e[9]+k] + cw[3]*f[e[11]+k]
+                     : 0.25f*(f[e[5]+k] + f[e[7]+k] + f[e[9]+k] + f[e[11]+k]);
+            uh[k] = r;
+            u[k] = r/wlvl;
+        }
+    }
+}
+
 )
 
 #endif
