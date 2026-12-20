@@ -45,6 +45,26 @@ Author: Hans Bihs
 #include"density_pst.h"
 #include"CPM.h"
 #include"rheology_cfd_3phase.h"
+#include"cfd_device.h"
+
+// REEF3D_CFD_DEVICE_TIME=1: where the time of the projection goes (rank 0, at the steps of P 12)
+namespace
+{
+    enum {PT_SETUP, PT_RHS, PT_MATRIX, PT_SOLVE, PT_PRESS, PT_VEL, PT_N};
+    double prjt[PT_N] = {};
+    double prjt0 = 0.0;
+    long prjn = 0;
+
+    inline void prj_lap(int k)
+    {
+        if(!cfd_device_clock::on())
+        return;
+
+        const double t = cfd_device_clock::now();
+        prjt[k] += t-prjt0;
+        prjt0 = t;
+    }
+}
  
 pjm_corr::pjm_corr(lexer* p, fdm *a, ghostcell *pgc, heat *&pheat, concentration *&pconc) : pcorr(p), pn(p), pressure_reference(p)
 {
@@ -101,10 +121,13 @@ void pjm_corr::start(fdm* a,lexer*p, poisson* ppois,solver* psolv, ghostcell* pg
     cout<<".";
     
     starttime=pgc->timer();
-    
+    if(cfd_device_clock::on())
+    prjt0 = cfd_device_clock::now();
+
     amr_prepare(p,a,ppois,pgc,uvel,vvel,wvel,alpha);
 
     psolv->start(p,a,pgc,pcorr,a->rhsvec,5);
+    prj_lap(PT_SOLVE);
 
     amr_finish(p,a,pgc,uvel,vvel,wvel,alpha);
 
@@ -113,6 +136,22 @@ void pjm_corr::start(fdm* a,lexer*p, poisson* ppois,solver* psolv, ghostcell* pg
     // poissontime: all projections of the step (the driver prints the sum and resets it)
     const double ptime=pgc->timer()-starttime;
 	p->poissontime+=ptime;
+
+    if(cfd_device_clock::on())
+    {
+        ++prjn;
+
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+        {
+            cout<<"N 60 time projection: per step velocity setup "<<prjt[PT_SETUP]/double(prjn)<<" + right-hand side "<<prjt[PT_RHS]/double(prjn)
+                <<" + matrix "<<prjt[PT_MATRIX]/double(prjn)<<" + solve "<<prjt[PT_SOLVE]/double(prjn)
+                <<" + pressure update "<<prjt[PT_PRESS]/double(prjn)<<" + velocity correction "<<prjt[PT_VEL]/double(prjn)<<" s"<<endl;
+
+            for(int q=0; q<PT_N; ++q)
+            prjt[q] = 0.0;
+            prjn = 0;
+        }
+    }
 
 	if(p->mpirank==0 && (p->count%p->P12==0))
 	cout<<"piter: "<<p->solveriter<<"  ptime: "<<setprecision(3)<<ptime<<endl;
@@ -133,13 +172,16 @@ void pjm_corr::amr_prepare(lexer *p, fdm *a, poisson *ppois, ghostcell *pgc, fie
 
     // D 1 2: the open fractions of the faces at the solids and the bed
     solid_aperture_update(p,a,pgc);
+    prj_lap(PT_SETUP);
 
     rhs(p,a,pgc,uvel,vvel,wvel,alpha);
+    prj_lap(PT_RHS);
     
     ppois->start(p,a,pcorr);
 
     if(p->W32>0)
     comp_terms(p,a,uvel,vvel,wvel,alpha);
+    prj_lap(PT_MATRIX);
 }
 
 void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &vvel, field &wvel, double alpha)
@@ -154,10 +196,12 @@ void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &
 
     // D 1 2: the pressure of the cells inside the solids from the fluid
     solid_press_extend(p,a,pgc,a->press,gcval_press);
+    prj_lap(PT_PRESS);
     
 	ucorr(p,a,uvel,alpha);
 	vcorr(p,a,vvel,alpha);
 	wcorr(p,a,wvel,alpha);
+    prj_lap(PT_VEL);
 }
 
 void pjm_corr::ucorr(lexer* p, fdm* a, field& uvel,double alpha)
