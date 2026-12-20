@@ -97,7 +97,9 @@ version 3 or later (see seastate_source.cpp).
 //  per diagonal gives the serial sweep. nb: W E S N per slot, >= 0 a slot, <= -3 the boundary spectrum -3-code, -2
 //  the cell itself (a zero-gradient side, A 711 2), -1 none. dd: per slot d/dx and d/dy of the depth, 1/dx and 1/dy.
 //  A diagonal: cnt cells from off in the list. act (P.act): per slot and frequency the change and the energy of the
-//  quadrant (A 782) and the change of E_tot (A 737 1).
+//  quadrant (A 782) and the change of E_tot (A 737 1). N 69 1 (P.snap): all quadrants at the same time, the inflow at
+//  the theta ends of a quadrant from the spectrum of the cell before the sweep (Te, sdw_snap), so that the solves of
+//  the quadrants of a cell do not read each other's bins.
 
 #define SDK_DEVICE_SOURCE(...)                                               \
     static const char *const sdk_kernel_source = #__VA_ARGS__;               \
@@ -853,7 +855,7 @@ struct sdw_par
     int width, q, ma, nq;
     int mlo, mhi, col0, refr;
     int lim, hasnup, cnt, off;
-    int act, pad0, pad1, pad2;
+    int act, snap, pad1, pad2;
     float rdt, limiter, limdt, grav;
     float pi, pad3, pad4, pad5;
 };
@@ -873,7 +875,7 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
                       const device int *off0, const device float *kept, const device float *cg, const device float *ks,
                       const device float *Ar, const device float *dd, const device int *nb, const device float *B,
                       const device float *hj, const device float *tab, const device float *nup, const device int *need,
-                      device float *act)
+                      device float *act, const device float *Te)
 {
     if(need[s]==0)
     return;
@@ -951,14 +953,14 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
         if(n==0)
         {
         if(P.mlo>=0)
-        rh += ptm*r*N[l*nd + P.mlo];
+        rh += ptm*r*(P.snap!=0 ? Te[((s*4 + P.q)*ns + l)*2] : N[l*nd + P.mlo]);
         la = 0.0f;
         }
 
         if(n==P.nq-1)
         {
         if(P.mhi>=0)
-        rh -= ntp*r*N[l*nd + P.mhi];
+        rh -= ntp*r*(P.snap!=0 ? Te[((s*4 + P.q)*ns + l)*2 + 1] : N[l*nd + P.mhi]);
         up = 0.0f;
         }
 
@@ -1012,6 +1014,19 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     act[(s*ns + l)*3 + 1] = ea*w;
     act[(s*ns + l)*3 + 2] = de*tab[8*nd + 2*ns + l];
     }
+}
+
+// N 69 1 (the quadrants at the same time): the spectrum at the theta ends of quadrant P.q of cell s before the sweep
+inline void sdw_snap(const sdw_par P, int s, int l, const device float *Npool, const device int *off, const device int *need,
+                     device float *Te)
+{
+    if(need[s]==0)
+    return;
+
+    const device float *N = Npool + off[s];
+    const int i = ((s*4 + P.q)*P.nsig + l)*2;
+    Te[i] = P.mlo>=0 ? N[l*P.ndir + P.mlo] : 0.0f;
+    Te[i+1] = P.mhi>=0 ? N[l*P.ndir + P.mhi] : 0.0f;
 }
 
 inline void sdt_add(const sdt_par P, int c, int m, const device int *cs, const device int *col, const device int *slot,

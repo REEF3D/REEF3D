@@ -256,7 +256,42 @@ kernel void k_sweep(constant sdw_par &P [[buffer(0)]], device float *Np [[buffer
     const int k = int(g)/P.nsig, l = int(g) - k*P.nsig;
     if(k>=P.cnt)
     return;
-    sdw_solve(P,dg[P.off + k],l,Np,N0p,off,off0,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act);
+    sdw_solve(P,dg[P.off + k],l,Np,N0p,off,off0,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act,N0p);   // P.snap 0: no Te
+}
+
+struct sdw_step
+{
+    int off, cnt, astr, pad;
+};
+
+kernel void k_sweepq(constant sdw_par *PP [[buffer(0)]], device float *Np [[buffer(1)]], const device float *N0p [[buffer(2)]],
+                     const device int *off [[buffer(3)]], const device int *off0 [[buffer(4)]],
+                     const device float *kept [[buffer(5)]], const device float *cg [[buffer(6)]],
+                     const device float *ks [[buffer(7)]], const device float *Ar [[buffer(8)]],
+                     const device float *dd [[buffer(9)]], const device int *nb [[buffer(10)]],
+                     const device float *B [[buffer(11)]], const device float *hj [[buffer(12)]],
+                     const device float *tab [[buffer(13)]], const device float *nup [[buffer(14)]],
+                     const device int *need [[buffer(15)]], device float *act [[buffer(16)]],
+                     const device float *Te [[buffer(18)]], const device int *iq [[buffer(19)]],
+                     const device int *is [[buffer(20)]], constant sdw_step &S [[buffer(21)]],
+                     uint g [[thread_position_in_grid]])
+{
+    const int ns = PP[0].nsig;
+    const int k = int(g)/ns, l = int(g) - k*ns;
+    if(k>=S.cnt)
+    return;
+    const int it = S.off + k, q = iq[it];
+    sdw_solve(PP[q],is[it],l,Np,N0p,off,off0,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act + q*S.astr,Te);
+}
+
+kernel void k_snap(constant sdw_par &P [[buffer(0)]], const device float *Np [[buffer(1)]], const device int *off [[buffer(3)]],
+                   const device int *need [[buffer(15)]], device float *Te [[buffer(18)]],
+                   uint g [[thread_position_in_grid]])
+{
+    const int s = int(g)/P.nsig, l = int(g) - s*P.nsig;
+    if(s>=P.nslot)
+    return;
+    sdw_snap(P,s,l,Np,off,need,Te);
 }
 
 kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[buffer(6)]],
@@ -270,9 +305,9 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
 
 )MSL";
 
-    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_N};
+    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_N};
     const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg","k_mpr","k_trows","k_tcell","k_tbins","k_tadd",
-                                  "k_sweep","k_tgather"};
+                                  "k_sweep","k_tgather","k_sweepq","k_snap"};
 
     //  device, queue and kernels: once per process
     struct metal_ctx
@@ -547,7 +582,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             bar = buffer(size_t(swn)*ns*4,err);
             bdd = buffer(4*size_t(swn)*4,err);
             bhj = buffer(size_t(swn)*4,err);
-            bact = buffer(3*size_t(swn)*ns*4,err);
+            bact = buffer(12*size_t(swn)*ns*4,err);
             btab = buffer(tab.size()*4,err);
             bnup = buffer(std::max<size_t>(1,nup.size())*4,err);
             for(int q=0; q<4; ++q)
@@ -564,6 +599,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 if(!diag[q].empty())
                 std::memcpy(contents(bdg[q]),diag[q].data(),diag[q].size()*4);
                 wds[q] = dstart[q];
+                wdg[q] = diag[q];
             }
             poff = (int*)contents(boff); poff0 = (int*)contents(boff0); pnb = (int*)contents(bnb); pneed = (int*)contents(bneed);
             pscg = (float*)contents(bscg); psk = (float*)contents(bsk); par = (float*)contents(bar); pdd = (float*)contents(bdd);
@@ -670,7 +706,133 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             return ok;
         }
 
+        //  N 69 1: the quadrants at the same time (see seastate_device::sweep_qc): the snapshot of the theta ends, then
+        //  one dispatch per step (diagonal k of every quadrant), one command buffer
+        bool sweep_qc(const seastate_sweep_par *Q, const int *qs, int nq, int k0, int k1, std::string &err) override
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            if(!bbnd) sw_bnd(1);
+            if(!bTe)
+            {
+                bTe = buffer(size_t(swn)*4*K.nsig*2*4,err);
+                if(!bTe)
+                return false;
+            }
+            int mask = 0;
+            for(int k=0; k<nq; ++k)
+            mask |= 1<<qs[k];
+            if(mask!=qcmask)
+            {
+                std::vector<int> iq, is;
+                qcst.clear();
+                int nst = 0;
+                for(int k=0; k<nq; ++k)
+                nst = std::max(nst,int(wds[qs[k]].size())-1);
+                for(int d=0; d<nst; ++d)
+                {
+                    qcst.push_back(int(is.size()));
+                    for(int k=0; k<nq; ++k)
+                    {
+                        const std::vector<int> &sv = wds[qs[k]];
+                        if(d+1<int(sv.size()))
+                        for(int x=sv[d]; x<sv[d+1]; ++x)
+                        {
+                            iq.push_back(qs[k]);
+                            is.push_back(wdg[qs[k]][size_t(x)]);
+                        }
+                    }
+                }
+                qcst.push_back(int(is.size()));
+                biq = buffer(std::max<size_t>(1,iq.size())*4,err);
+                bis = buffer(std::max<size_t>(1,is.size())*4,err);
+                if(!biq || !bis)
+                return false;
+                if(!iq.empty())
+                {
+                    std::memcpy(contents(biq),iq.data(),iq.size()*4);
+                    std::memcpy(contents(bis),is.data(),is.size()*4);
+                }
+                qcmask = mask;
+            }
+            if(pending)
+            {
+                if(!wait(pending,err))
+                return false;
+                pending = nullptr;
+            }
+
+            sdk_kern::sdw_par PP[4];
+            std::memset(PP,0,sizeof(PP));
+            for(int k=0; k<nq; ++k)
+            {
+                const seastate_sweep_par &R = Q[qs[k]];
+                sdk_kern::sdw_par &P = PP[qs[k]];
+                P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
+                P.q = R.q; P.ma = R.ma; P.nq = R.nq; P.mlo = R.mlo; P.mhi = R.mhi; P.col0 = R.col0; P.refr = R.refr;
+                P.lim = R.lim; P.hasnup = R.hasnup; P.act = R.act; P.snap = 1;
+                P.rdt = R.rdt; P.limiter = R.limiter; P.limdt = R.limdt;
+                P.grav = float(seastate_gravity); P.pi = 3.14159265358979323846f;
+            }
+            for(int q=0; q<4; ++q)
+            if(PP[q].nsig==0)
+            PP[q].nsig = K.nsig;
+
+            const int nst = int(qcst.size())-1;
+            const int e1 = (k1<0) ? nst : std::min(nst,k1);
+            if(std::max(k0,0)>=e1 && k0>0)
+            return true;
+
+            obj cb;
+            {
+                pool pl;
+                cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
+                obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
+                bind(e,bpN,1); bind(e,bpN0,2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
+                bind(e,bsk,7); bind(e,bar,8); bind(e,bdd,9); bind(e,bnb,10); bind(e,bbnd,11); bind(e,bhj,12);
+                bind(e,btab,13); bind(e,bnup,14); bind(e,bneed,15); bind(e,bact,16); bind(e,bTe,18); bind(e,biq,19);
+                bind(e,bis,20);
+                const nsuint w1 = std::min<nsuint>(256,msg<nsuint>(ctx.ps[PS_SWEEPQ],SDK_SEL("maxTotalThreadsPerThreadgroup")));
+                const nsuint w2 = std::min<nsuint>(256,msg<nsuint>(ctx.ps[PS_SNAP],SDK_SEL("maxTotalThreadsPerThreadgroup")));
+
+                if(k0<=0)
+                {
+                    msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_SNAP]);
+                    for(int k=0; k<nq; ++k)
+                    {
+                        msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&PP[qs[k]],(nsuint)sizeof(sdk_kern::sdw_par),(nsuint)0);
+                        const nsuint n1 = nsuint(swn)*nsuint(K.nsig);
+                        const mtl_size grid = {n1,1,1}, group = {std::min(w2,n1),1,1};
+                        msg<void>(e,SDK_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+                    }
+                }
+
+                msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_SWEEPQ]);
+                msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)PP,(nsuint)sizeof(PP),(nsuint)0);
+                for(int k=std::max(k0,0); k<e1; ++k)
+                {
+                    struct {int off, cnt, astr, pad;} S = {qcst[size_t(k)],qcst[size_t(k)+1]-qcst[size_t(k)],3*swn*K.nsig,0};
+                    if(S.cnt<=0)
+                    continue;
+                    msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&S,(nsuint)sizeof(S),(nsuint)21);
+                    const nsuint n1 = nsuint(S.cnt)*nsuint(K.nsig);
+                    const mtl_size grid = {n1,1,1}, group = {std::min(w1,n1),1,1};
+                    msg<void>(e,SDK_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+                }
+                msg<void>(e,SDK_SEL("endEncoding"));
+                msg<void>(cb,SDK_SEL("commit"));
+                msg<obj>(cb,SDK_SEL("retain"));
+            }
+            const bool ok = wait(cb,err);
+            sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+            return ok;
+        }
+
     private:
+
+        obj bTe = nullptr, biq = nullptr, bis = nullptr;
+        int qcmask = -1;
+        std::vector<int> qcst;
+        std::vector<int> wdg[4];
 
         obj wrap(float *ptr, size_t nfloat, std::string &err)
         {

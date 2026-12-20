@@ -215,6 +215,9 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
         {
         psolv->device(pdev);
         psolv->device_sweep_from(p->N62);
+        psolv->device_sweep_qc(p->N69==1);
+        if(p->N69==1 && p->mpirank==0)
+        cout<<"SEASTATE solver (N 69 1): the sweeps on the device with all quadrants of an iteration at the same time"<<endl;
 
         // the device covers the other terms too (seastate_device::terms_supported; the source object comes later)
         const bool all = !(p->A732==3 || p->A732==4) && p->A754==0;
