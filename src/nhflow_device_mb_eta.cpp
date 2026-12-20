@@ -285,6 +285,7 @@ int nhflow_device_mb::ksolve(std::vector<reefamr::rsi_kgrid> &G, bool rebuild, d
     }
 
     float *Ff = (float*)kmg->arr(0,RMG_F);
+    double tcz = 0.0;
 
     if(rebuild)
     {
@@ -333,7 +334,10 @@ int nhflow_device_mb::ksolve(std::vector<reefamr::rsi_kgrid> &G, bool rebuild, d
         }
 
         kopen = std::max(kopen,open);
+        const double tc = kclock();
         kmg->coarsen(klev);
+        tcz = kclock()-tc;
+        ktp[1] += tcz;
     }
 
     double rn = 0.0;
@@ -363,10 +367,17 @@ int nhflow_device_mb::ksolve(std::vector<reefamr::rsi_kgrid> &G, bool rebuild, d
         return 0;
     }
 
-    kmg->set_batch(kbatch);
+    // a first correction takes about 8 iterations, a later one about 2: one batch count for each, so that neither
+    // makes the other wait for the device after every iteration
+    const int kb = rebuild ? 0 : 1;
+    kmg->set_batch(kbatch[kb]);
     rel = 1.0;
+    const double t1 = kclock();
+    ktp[0] += t1-t0-tcz;
     const int it = kmg->krylov_gpu(klev,2,2,0,16,1,tol,std::max(maxit,1),rel);
-    kbatch = kmg->batch();
+    kbatch[kb] = kmg->batch();
+    const double t2 = kclock();
+    ktp[2] += t2-t1;
 
     if(!kmg->sync(err) || !(rel==rel) || std::isinf(rel))
     {
@@ -393,8 +404,14 @@ int nhflow_device_mb::ksolve(std::vector<reefamr::rsi_kgrid> &G, bool rebuild, d
         }
     }
 
+    ktp[3] += kclock()-t2;
     ++ksolves;
     kits += it;
+    if(!rebuild)
+    {
+    ++kn1;
+    kits1 += it;
+    }
     kworst = std::max(kworst,rel/std::max(tol,1.0e-30));
     kt += kclock()-t0;
     return it;

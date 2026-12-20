@@ -147,11 +147,14 @@ private:
     struct kgrid { int n=0, x0=0, nx=0, ny=0; };
     reefmg_device *kmg = nullptr;
     std::vector<kgrid> kg;                  // the level-0 grids in the device (n: the index of dev)
-    int klev = 0, kNX = 0, kNY = 0, ky0 = 0, kbatch = 1;
+    int klev = 0, kNX = 0, kNY = 0, ky0 = 0;
+    int kbatch[2] = {2,2};                  // krylov_gpu: the iterations queued at first, of a first correction and of a later one
     long ksi = 0, khh = 0;
     long kring = 0, kopen = 0;              // the cells around the grids that read another grid; couplings to no cell
     long ksolves = 0, kits = 0, kfail = 0;
     double kt = 0.0, kworst = 0.0;
+    double ktp[4] = {0.0,0.0,0.0,0.0};        // the rows and the residual into the device, coarsen, krylov_gpu, d out
+    long kits1 = 0, kn1 = 0;                // the iterations and the number of the later corrections
     std::string kmsg;
     long kq(int X, int Y) const {return (X+1)*ksi + ((X+Y)&1)*khh + ((Y+1)>>1);}
     bool kbuild(lexer*, std::string &err);

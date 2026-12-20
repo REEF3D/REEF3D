@@ -1668,6 +1668,19 @@ std::string nhflow_device_mb::info() const
     s<<", "<<kfail<<" failed on the device";
     if(kopen>0)
     s<<", "<<kopen<<" rows coupled to cells around a grid that stand for no grid cell";
+    if(ksolves>0)
+    {
+    const double c = 1000.0/double(ksolves);
+    s<<"; per correction: "<<c*ktp[0]<<" ms rows and residual in, "<<c*ktp[1]<<" ms coarsen, "<<c*ktp[2]<<" ms krylov_gpu ("
+     <<double(kmg->krylov_polls())/double(ksolves)<<" waits), "<<c*ktp[3]<<" ms d out";
+    if(kmg->gpu_time()>0.0)
+    s<<", "<<c*kmg->gpu_time()<<" ms GPU busy";
+    s<<"; first corrections "<<double(kits-kits1)/double(std::max(ksolves-kn1,1L))<<" iterations, later ones "
+     <<double(kits1)/double(std::max(kn1,1L));
+    }
+    const std::string kp = kmg->profile_report();
+    if(!kp.empty())
+    s<<"\n  the eta system on the device by kernel (REEFMG_DEVICE_PROFILE):\n"<<kp;
     }
     if(nvc>0)
     s<<", "<<nvc<<" preconditioner steps on the REEFMG devices of the grids (the V-cycles of all grids, "<<1000.0*tvc/double(nvc)<<" ms each, the rows "<<nvcrows<<" times)";
