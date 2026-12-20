@@ -1061,6 +1061,8 @@ protected:
     void rsi_cs_build();
     void rsi_cs_correct(int, int);
     void rsi_pmg();                             // the patch multigrids of this pass
+    void rsi_tiles();                           // REEF3D_SI_TILE: the tile multigrids of the level-0 grids of this pass
+    int rsi_tile = -1, rsi_tile_ov = 2;         // the tile size (0: none), the overlap
     void rsi_prolong(int l, int v);
     void rsi_couple();                          // the coarse faces next to the patches: the mean fine coefficient
     vector<vector<double>> rsm_rec;             // [patch id]: nv values per box face, sides x-, x+, y-, y+

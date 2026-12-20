@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"reefamr.h"
 #include<chrono>
+#include<climits>
 #include"reef3d_mpmd.h"
 #include"reefamr_krylov.h"
 #include"reefamr_xzlu.h"
@@ -87,6 +88,10 @@ struct reefamr::rsi_g
     vec2D *rv = nullptr;
     slice *z = nullptr;
     char rebuild = 1;
+    // level 0, REEF3D_SI_TILE: the V-cycle of the grid in tiles (restricted additive Schwarz over the tiles): the box
+    // [a0,a1) x [b0,b1) of the tile with the overlap, its own part [o0,o1) x [p0,p1), its multigrid (MPI_COMM_SELF)
+    struct tile { int a0=0, a1=0, b0=0, b1=0, o0=0, o1=0, p0=0, p1=0; reefmg_core *mg = nullptr; };
+    vector<tile> tl;
     // levels: the patch multigrid (MPI_COMM_SELF), on a 2D grid the exact line solve
     reefmg_core *pmg = nullptr;
     reefamr_xzlu xz;
@@ -101,6 +106,8 @@ struct reefamr::rsi_g
         delete rv;
         delete z;
         delete pmg;
+        for(auto &t : tl)
+        delete t.mg;
     }
 };
 
@@ -1085,7 +1092,30 @@ void reefamr::rsi_prec(int r, int z)
                 if(sy==0)
                 c->xz.solve(L,L.f,L.u);
                 else
+                if(c->tl.empty())
                 c->pmg->vcycle(0,1,1);
+
+                // the tiles (REEF3D_SI_TILE): the residual on the box of a tile, its V-cycle, the correction on its own part
+                else
+                rsi_jobs_par((int)c->tl.size(),[&](int k)
+                {
+                    rsi_g::tile &t = c->tl[k];
+                    sc_level &T = t.mg->fine();
+
+                    for(int ii=t.a0; ii<t.a1; ++ii)
+                    for(int jj=t.b0; jj<t.b1; ++jj)
+                    {
+                        const long qt = T.idx(ii-t.a0,jj-t.b0,0);
+                        T.u[qt] = 0.0;
+                        T.f[qt] = T.act[qt] ? L.f[L.idx(ii-EXT,jj-EY,0)] : 0.0;
+                    }
+
+                    t.mg->vcycle(0,1,1);
+
+                    for(int ii=t.o0; ii<t.o1; ++ii)
+                    for(int jj=t.p0; jj<t.p1; ++jj)
+                    L.u[L.idx(ii-EXT,jj-EY,0)] = T.u[T.idx(ii-t.a0,jj-t.b0,0)];
+                });
 
                 rsi_jobs_par(nch,[&](int ch)
                 {
@@ -1172,17 +1202,47 @@ void reefamr::rsi_ras(int r, int z)
         Z(w[k],w[k+1]) = (*c->z)(w[k],w[k+1]);
     };
 
-    // the grids whose V-cycle makes no MPI call (no rebuild, no neighbour ranks: reefmg2D::cycle_local) in threads,
-    // the others here, one after the other (a rebuild coarsens, with reductions)
-    std::vector<rsi_g*> par;
+    // a tile of a grid (REEF3D_SI_TILE, rsi_tiles): the residual on its box, its V-cycle, the result on its own part
+    auto tcycle = [&](rsi_g *c, int k)
+    {
+        rsi_g::tile &t = c->tl[k];
+        lexer *q = c->q;
+        slice &R = *c->v[r];
+        slice &Z = *c->v[z];
+        sc_level &L = t.mg->fine();
+
+        for(int ii=t.a0; ii<t.a1; ++ii)
+        for(int jj=t.b0; jj<t.b1; ++jj)
+        {
+            const long qd = L.idx(ii-t.a0,jj-t.b0,0);
+            L.u[qd] = 0.0;
+            L.f[qd] = L.act[qd] ? R(ii,jj) : 0.0;
+        }
+
+        t.mg->vcycle(0,1,1);
+
+        for(int ii=t.o0; ii<t.o1; ++ii)
+        for(int jj=t.p0; jj<t.p1; ++jj)
+        if(c->rowof[lij(q,ii,jj)]>=0)
+        Z(ii,jj) = L.u[L.idx(ii-t.a0,jj-t.b0,0)];
+    };
+
+    // the grids whose V-cycle makes no MPI call (no rebuild, no neighbour ranks: reefmg2D::cycle_local) and the tiles
+    // in threads, the others here, one after the other (a rebuild coarsens, with reductions)
+    std::vector<std::pair<rsi_g*,int>> par;
 
     for(auto c : rsg)
     {
         if(c->lev>0)
         continue;
 
+        if(!c->tl.empty())
+        for(size_t k=0; k<c->tl.size(); ++k)
+        par.push_back({c,(int)k});
+
+        else
         if(!c->rebuild && c->mg->cycle_local(c->R.e->mat()))
-        par.push_back(c);
+        par.push_back({c,-1});
         else
         cycle(c,false);
     }
@@ -1193,9 +1253,10 @@ void reefamr::rsi_ras(int r, int z)
     const int nt = rsi_threads((int)par.size(),p0->mpi_size);
 
     // the largest grid first (it bounds the time)
-    std::stable_sort(par.begin(),par.end(),[](const rsi_g *a, const rsi_g *b){ return a->nrow>b->nrow; });
+    std::stable_sort(par.begin(),par.end(),[](const std::pair<rsi_g*,int> &a, const std::pair<rsi_g*,int> &b)
+                     { const long na = a.second<0 ? a.first->nrow : 0, nb = b.second<0 ? b.first->nrow : 0; return na>nb; });
 
-    rsi_par((int)par.size(),nt,p0->mpirank,[&](int k){ cycle(par[k],true); });
+    rsi_par((int)par.size(),nt,p0->mpirank,[&](int k){ if(par[k].second<0) cycle(par[k].first,true); else tcycle(par[k].first,par[k].second); });
 }
 
 // the coarse correction of vector v into the interior of the level-l patches (from the parent of every 2x2 block, on
@@ -1316,11 +1377,130 @@ void reefamr::rsi_pmg()
         const int need = 2 + (int)ceil(log2(ldx>1.0 ? ldx : 1.0));
         c->pmg->set_active_levels(need);
 
+        // with tiles the patch multigrid only holds the residual and the correction
         if(sy==0)
         c->xz.factor(L,64);
         else
+        if(c->tl.empty())
         c->pmg->coarsen();
     }
+}
+
+// ---- REEF3D_SI_TILE=<n>: the V-cycle of a large grid (level 0: of the RAS; a patch: of the FAC sweep) in tiles of
+// n x n own cells with an overlap of REEF3D_SI_TILE_OV cells (2), every tile its own multigrid on the rows of its box
+// (zero outside it), the result on the own part of every tile: restricted additive Schwarz over the tiles, the tiles
+// in the threads of the solve.  The
+// tiles are fixed by their size, not by the threads: the result does not depend on the number of threads.  One rank, a
+// grid with more than one tile in i or j, more than one cell in y.
+void reefamr::rsi_tiles()
+{
+    if(rsi_tile<0)
+    {
+        const char *e = getenv("REEF3D_SI_TILE");
+        rsi_tile = e ? std::max(0,atoi(e)) : 0;
+        const char *o = getenv("REEF3D_SI_TILE_OV");
+        rsi_tile_ov = o ? std::max(0,atoi(o)) : 2;
+        if(rsi_tile>0 && rsi_tile<8)
+        rsi_tile = 8;
+        if(rsi_tile>0 && p0->mpirank==0)
+        cout<<"REEFAMR semi-implicit: the V-cycles of the level-0 grids in tiles of "<<rsi_tile<<" x "<<rsi_tile<<" cells, overlap "<<rsi_tile_ov<<endl;
+    }
+
+    if(rsi_tile==0 || p0->mpi_size>1 || sy==0)
+    return;
+
+    std::vector<std::pair<rsi_g*,int>> jobs;
+
+    for(auto c : rsg)
+    {
+        if(c->own.empty())
+        continue;
+
+        // the tiles of the box of the own cells (a patch: its cells inside the box)
+        if(c->tl.empty())
+        {
+            int i0=INT_MAX, i1=INT_MIN, j0=INT_MAX, j1=INT_MIN;
+            for(size_t q=0; q<c->own.size(); q+=3)
+            {
+                i0 = std::min(i0,c->own[q]); i1 = std::max(i1,c->own[q]+1);
+                j0 = std::min(j0,c->own[q+1]); j1 = std::max(j1,c->own[q+1]+1);
+            }
+            const int ni = (i1-i0+rsi_tile-1)/rsi_tile, nj = (j1-j0+rsi_tile-1)/rsi_tile;
+            if(ni*nj<2)
+            continue;
+
+            lexer *q = c->q;
+            for(int a=0; a<ni; ++a)
+            for(int b=0; b<nj; ++b)
+            {
+                rsi_g::tile t;
+                t.o0 = i0 + (a*(i1-i0))/ni;  t.o1 = i0 + ((a+1)*(i1-i0))/ni;
+                t.p0 = j0 + (b*(j1-j0))/nj;  t.p1 = j0 + ((b+1)*(j1-j0))/nj;
+                t.a0 = std::max(i0,t.o0-rsi_tile_ov); t.a1 = std::min(i1,t.o1+rsi_tile_ov);
+                t.b0 = std::max(j0,t.p0-rsi_tile_ov); t.b1 = std::min(j1,t.p1+rsi_tile_ov);
+                t.mg = new reefmg_core;
+                t.mg->set_precision(64);
+                t.mg->set_ordering(p0->N12==2 ? 1 : 0);
+                const int nx = t.a1-t.a0, ny = t.b1-t.b0;
+                if(!t.mg->setup(MPI_COMM_SELF,nx,ny,1,nx,ny,0,q->DXN+marge+t.a0-1,q->DYN+marge+t.b0-1))
+                cout<<"REEFAMR semi-implicit: tile multigrid "<<t.mg->err()<<endl;
+                c->tl.push_back(t);
+            }
+        }
+
+        for(size_t k=0; k<c->tl.size(); ++k)
+        jobs.push_back({c,(int)k});
+    }
+
+    // the rows of every tile: the couplings inside its box, identity rows on the cells without a row
+    rsi_jobs_par((int)jobs.size(),[&](int jb)
+    {
+        rsi_g *c = jobs[jb].first;
+        rsi_g::tile &t = c->tl[jobs[jb].second];
+        lexer *q = c->q;
+        const matrix2D &M = c->R.e->mat();
+        sc_level &L = t.mg->fine();
+
+        std::fill(L.p.begin(),L.p.end(),0.0);
+        std::fill(L.n.begin(),L.n.end(),0.0); std::fill(L.s.begin(),L.s.end(),0.0);
+        std::fill(L.w.begin(),L.w.end(),0.0); std::fill(L.e.begin(),L.e.end(),0.0);
+        std::fill(L.t.begin(),L.t.end(),0.0); std::fill(L.b.begin(),L.b.end(),0.0);
+        std::fill(L.u.begin(),L.u.end(),0.0); std::fill(L.f.begin(),L.f.end(),0.0);
+        std::fill(L.act.begin(),L.act.end(),0);
+
+        auto row = [&](int a, int b) { return (a>=t.a0 && a<t.a1 && b>=t.b0 && b<t.b1) ? c->rowof[lij(q,a,b)] : -1; };
+
+        double ldx = 0.0;
+        for(int ii=t.a0; ii<t.a1; ++ii)
+        for(int jj=t.b0; jj<t.b1; ++jj)
+        {
+            const long qd = L.idx(ii-t.a0,jj-t.b0,0);
+            const int n = row(ii,jj);
+            if(n<0)
+            {
+            L.p[qd] = 1.0;
+            continue;
+            }
+
+            double cf[4] = {M.n[n],M.s[n],M.w[n],M.e[n]};
+            const int di[4]={1,-1,0,0}, dj[4]={0,0,1,-1};
+            for(int d=0; d<4; ++d)
+            if(row(ii+di[d],jj+dj[d])<0)
+            cf[d] = 0.0;
+
+            const double mp = M.p[n];
+            const double react = mp+M.n[n]+M.s[n]+M.w[n]+M.e[n];
+            const double diff = fabs(cf[0])+fabs(cf[1])+fabs(cf[2])+fabs(cf[3]);
+            if(react>1.0e-12*fabs(mp))
+            ldx = MAX(ldx,sqrt(diff/(4.0*react)));
+
+            L.p[qd]=mp; L.n[qd]=cf[0]; L.s[qd]=cf[1]; L.w[qd]=cf[2]; L.e[qd]=cf[3];
+            L.act[qd]=1;
+        }
+
+        t.mg->set_active_levels(2 + (int)ceil(log2(ldx>1.0 ? ldx : 1.0)));
+        t.mg->coarsen();
+    });
 }
 
 // ---- G 57: the coarse space of the eta solve across the level-0 grids (native grid and blocks): aggregates of
@@ -1596,8 +1776,9 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
 
         if(rprof().on) { const double t1 = rsi_prof::now(); rprof().t[RP_ROWS] += t1-tq; tq = t1; }
 
-        // G 57: the coarse operator of this pass; the patch multigrids
+        // G 57: the coarse operator of this pass; the patch multigrids; the tiles
         rsi_cs_build();
+        rsi_tiles();
         if(rsi_lev)
         rsi_pmg();
 
