@@ -121,6 +121,7 @@ namespace sdk_kern
 
 #define device
 #define constant const
+#define threadgroup
 
 SDK_DEVICE_SOURCE(
 
@@ -1047,9 +1048,272 @@ inline void sdt_add(const sdt_par P, int c, int m, const device int *cs, const d
     }
 }
 
+
+// stage 8: the conservative DIA of A 769 2 of one cell in one threadgroup (sdm_*), the same arithmetic as sdk_moments,
+// sdk_mp_all, sdk_mp_gather (both passes), sdk_mp_ratio and sdt_add, without the arrays W, G, L and R in the main
+// memory. The threadgroup memory of a cell (sdm_floats): Nt the spectrum (nbin), Rt the ratios of the second pass
+// (nbin), St two floats per half of every centre (4 nrow ndir), Et the energy of every row and the factor of the
+// interactions (nsig + 1). A half with s > 0 needs only s, one with s < 0 only its rates |s|/E+ and |s|/E- (as
+// sdk_mp_half): St holds (s, 0) for s > 0 and (-|s|/E+, |s|/E-) else. The phases, with a barrier after each:
+//   sdm_load (per bin), sdm_row (per frequency), sdm_cons (one item), sdm_s (per centre), sdm_pass1 (per bin: the
+//   first pass, the ratio and the loss rate into the kept terms), sdm_pass2 (per bin: the gain into the kept terms).
+// A cell without the conservative DIA (slot -1) is left out as a whole.
+inline int sdm_floats(const sdk_par P)
+{
+    return 2*P.nbin + 4*P.nrow*P.ndir + P.nsig + 1;
+}
+
+// the DIA of a cell fits into the threadgroup memory of the GPU (32 kB; the reference device takes the same limit)
+inline int sdm_fits(const sdk_par P)
+{
+    return sdm_floats(P)<=8192 ? 1 : 0;
+}
+
+inline float sdm_e(const sdk_par P, const threadgroup float *N, const device float *fr, int l, int m)
+{
+    if(l<0)
+    return 0.0f;
+
+    const int mm = sdk_dir(P,m);
+
+    if(mm<0)
+    return 0.0f;
+
+    const int lr = l<P.nsig ? l : P.nsig-1;
+    return fr[P.otps+l]*N[lr*P.ndir + mm];
+}
+
+inline float sdm_ep(const sdk_par P, const threadgroup float *N, const device float *fr, int l, int m, int sg)
+{
+    const int a1 = m + sg*P.idp1, a0 = m + sg*P.idp;
+    return P.awg[0]*sdm_e(P,N,fr,l+P.isp1,a1) + P.awg[1]*sdm_e(P,N,fr,l+P.isp1,a0)
+         + P.awg[2]*sdm_e(P,N,fr,l+P.isp,a1)  + P.awg[3]*sdm_e(P,N,fr,l+P.isp,a0);
+}
+
+inline float sdm_em(const sdk_par P, const threadgroup float *N, const device float *fr, int l, int m, int sg)
+{
+    const int b1 = m - sg*P.idm1, b0 = m - sg*P.idm;
+    return P.awg[4]*sdm_e(P,N,fr,l+P.ism1,b1) + P.awg[5]*sdm_e(P,N,fr,l+P.ism1,b0)
+         + P.awg[6]*sdm_e(P,N,fr,l+P.ism,b1)  + P.awg[7]*sdm_e(P,N,fr,l+P.ism,b0);
+}
+
+inline void sdm_load(const sdk_par P, int c, int b, const device float *Nall, threadgroup float *tg)
+{
+    tg[b] = Nall[c*P.nbin + b];
+}
+
+inline void sdm_row(const sdk_par P, int l, const device float *fr, threadgroup float *tg)
+{
+    const threadgroup float *Nl = tg + l*P.ndir;
+    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+    int m = 0;
+
+    for(; m+4<=P.ndir; m+=4)
+    {
+    s0 += Nl[m];
+    s1 += Nl[m+1];
+    s2 += Nl[m+2];
+    s3 += Nl[m+3];
+    }
+    for(; m<P.ndir; ++m)
+    s0 += Nl[m];
+
+    tg[2*P.nbin + 4*P.nrow*P.ndir + l] = ((s0+s1)+(s2+s3))*fr[l];
+}
+
+inline void sdm_cons(const sdk_par P, int c, const device float *kc, const device float *depth, threadgroup float *tg)
+{
+    const threadgroup float *Et = tg + 2*P.nbin + 4*P.nrow*P.ndir;
+    const device float *k = kc + c*P.nsig;
+    float etot = 0.0f, edrk = 0.0f, elast = 0.0f;
+
+    for(int l=0; l<P.nsig; ++l)
+    {
+    const float el = Et[l];
+    etot += el;
+    edrk += el/sdk_sqrt(sdk_max(k[l],1.0e-12f));
+    elast = el;
+    }
+
+    etot += elast*P.tail_e;
+    edrk += elast*P.tail_k/sdk_sqrt(sdk_max(k[P.nsig-1],1.0e-12f));
+
+    float cn = 0.0f;
+
+    if(etot>0.0f && edrk>0.0f)
+    {
+    const float km = (etot/edrk)*(etot/edrk);
+    const float x = sdk_max(0.75f*depth[c]*km,0.5f);
+    cn = P.grav4inv*(1.0f + P.cs1/x*(1.0f - P.cs2*x)*sdk_exp(P.cs3*x));
+    }
+
+    tg[2*P.nbin + 4*P.nrow*P.ndir + P.nsig] = cn;
+}
+
+// both halves of centre i = l ndir + m (l < nrow), as sdk_mp_half: (s, 0) for s > 0, (-|s|/E+, |s|/E-) else
+inline void sdm_s(const sdk_par P, int i, const device float *fr, threadgroup float *tg)
+{
+    const threadgroup float *N = tg;
+    const int l = i/P.ndir, m = i - l*P.ndir;
+    const float cons = tg[2*P.nbin + 4*P.nrow*P.ndir + P.nsig];
+    threadgroup float *St = tg + 2*P.nbin;
+
+    for(int h=0; h<2; ++h)
+    {
+    const int sg = 1 - 2*h;
+    float a = 0.0f, b = 0.0f;
+    const float e00 = sdm_e(P,N,fr,l,m);
+
+        if(e00>0.0f)
+        {
+        const float ca = cons*fr[P.oaf+l];
+        const float ep = sdm_ep(P,N,fr,l,m,sg);
+        const float em = sdm_em(P,N,fr,l,m,sg);
+        const float saa = e00*(ep*P.dal1 + em*P.dal2);
+        const float s = ca*e00*(saa - ep*em*P.dal3);
+
+            if(s>0.0f)
+            a = s;
+            else
+            {
+            const float dm = s<0.0f ? -s : 0.0f;
+            a = -(ep>0.0f ? dm/ep : 0.0f);
+            b = em>0.0f ? dm/em : 0.0f;
+            }
+        }
+
+    St[4*i + 2*h] = a;
+    St[4*i + 2*h + 1] = b;
+    }
+}
+
+struct sdm_gl
+{
+    float g, lv;
+};
+
+// the gain (and with gonly = 0 the loss rate) of bin l ndir + m, as sdk_mp_gather; gonly = 1: the ratios Rt
+inline sdm_gl sdm_gather(const sdk_par P, int l, int m, const device float *fr, const threadgroup float *tg, int gonly)
+{
+    const threadgroup float *N = tg;
+    const threadgroup float *Rt = tg + P.nbin;
+    const threadgroup float *St = tg + 2*P.nbin;
+    const float ec = sdm_e(P,N,fr,l,m);
+    sdm_gl r;
+    r.g = 0.0f;
+    r.lv = 0.0f;
+
+    for(int h=0; h<2; ++h)
+    {
+    const int sg = 1 - 2*h;
+    const float a = St[4*(l*P.ndir + m) + 2*h];
+
+        if(gonly==0 && a>0.0f && ec>0.0f)
+        r.lv += 2.0f*a/ec;
+
+    const float rp = a>0.0f ? 0.0f : -a;
+    const float rm = a>0.0f ? 0.0f : St[4*(l*P.ndir + m) + 2*h + 1];
+
+        if(rp>0.0f || rm>0.0f)
+        {
+            for(int k=0; k<8; ++k)
+            {
+            const int ls = l + sdk_row(P,k);
+
+                if(ls>=0 && ls<P.nsig)
+                {
+                const int ms = sdk_dir(P,m + (k<4 ? sg : -sg)*sdk_off(P,k));
+
+                    if(ms>=0)
+                    r.g += (k<4 ? rp : rm)*fr[P.omp+16*l+8+k]*sdm_e(P,N,fr,ls,ms)*(gonly!=0 ? Rt[ls*P.ndir+ms] : 1.0f);
+                }
+            }
+        }
+
+        for(int k=0; k<8; ++k)
+        {
+        const int lc = l - sdk_row(P,k);
+
+            if(lc>=0)
+            {
+            const int mc = sdk_dir(P,m - (k<4 ? sg : -sg)*sdk_off(P,k));
+
+                if(mc>=0)
+                {
+                const float ac = St[4*(lc*P.ndir + mc) + 2*h];
+
+                    if(ac>0.0f)
+                    {
+                    if(lc<P.nsig)
+                    r.g += fr[P.omp+16*lc+k]*ac*(gonly!=0 ? Rt[lc*P.ndir+mc] : 1.0f);
+                    }
+                    else if(gonly==0)
+                    r.lv += k<4 ? -ac : St[4*(lc*P.ndir + mc) + 2*h + 1];
+                }
+            }
+        }
+    }
+
+    return r;
+}
+
+// the first pass of bin b of cell c (slot >= 0), the ratio of the second pass (sdk_mp_ratio) into Rt, and the loss
+// rate into the kept terms (sdt_add)
+inline void sdm_pass1(const sdk_par P, const sdt_par T, int c, int b, const device float *fr, const device float *A,
+                      const device float *B, const device int *slot, device float *NS, const device int *cs,
+                      const device int *col, device float *kept, threadgroup float *tg)
+{
+    const int l = b/P.ndir, m = b - l*P.ndir;
+    const sdm_gl gl = sdm_gather(P,l,m,fr,tg,0);
+    const int q = c*P.nbin + b;
+    const int s = slot[c];
+    const float n = tg[b];
+    const float den = B[q] + gl.lv;
+    const float nstar = den>0.0f ? (A[q] + gl.g)/den : n;
+    const int qs = s*P.nbin + b;
+    float r = 1.0f;
+
+    if(n>0.0f)
+    {
+    const float old = NS[qs];
+    float cf = 1.0f;
+
+        if(old>0.0f)
+        {
+        cf = n/old;
+        cf = cf<0.25f ? 0.25f : (cf>4.0f ? 4.0f : cf);
+        }
+
+    r = cf*nstar/n;
+    }
+
+    NS[qs] = nstar;
+    tg[P.nbin + b] = r;
+
+    const int cl = col[m];
+
+    if(cl>=0)
+    kept[cs[c]*2*T.nsig*T.width + (T.nsig + l)*T.width + cl] += gl.lv;
+}
+
+// the second pass of bin b of cell c: the gain into the kept terms (sdt_add)
+inline void sdm_pass2(const sdk_par P, const sdt_par T, int c, int b, const device float *fr, const device int *cs,
+                      const device int *col, device float *kept, const threadgroup float *tg)
+{
+    const int l = b/P.ndir, m = b - l*P.ndir;
+    const int cl = col[m];
+
+    if(cl<0)
+    return;
+
+    const sdm_gl gl = sdm_gather(P,l,m,fr,tg,1);
+    kept[cs[c]*2*T.nsig*T.width + l*T.width + cl] += gl.g;
+}
+
 )
 
 #undef device
 #undef constant
+#undef threadgroup
 
 #endif

@@ -73,6 +73,8 @@ namespace
             vSlot.assign(ns,-1);
             }
             W.assign(nt,std::vector<float>(size_t(K.nrow)*K.ndir*(mp ? 6 : 8),0.0f));
+            mpcell = mp && sdk_kern::sdm_fits(K)!=0;
+            vtg.assign(nt,std::vector<float>(mpcell ? size_t(sdk_kern::sdm_floats(K)) : 1,0.0f));
 
             pN = vN.data(); pk = vk.data(); pd = vd.data();
             pA = vA.data(); pB = vB.data();
@@ -185,7 +187,26 @@ namespace
                     sdt_bins(Tn,c,m,pN,pn0,pk,pus,pcs,tf.data(),col.data(),pcp,vrc.data(),vA.data(),vB.data(),pkept,
                              vSA.data(),vSB.data());
 
-                        if(mp)
+                        if(mp && mpcell)
+                        {
+                        // stage 8: the DIA of A 769 2 of the cell as one threadgroup of the GPU computes it
+                        float *tg = vtg[t].data();
+                        if(vSlot[c]>=0)
+                        {
+                        for(int b=0; b<K.nbin; ++b)
+                        sdm_load(K,c,b,pN,tg);
+                        for(int l=0; l<K.nsig; ++l)
+                        sdm_row(K,l,fr.data(),tg);
+                        sdm_cons(K,c,pk,pd,tg);
+                        for(int i=0; i<K.nrow*K.ndir; ++i)
+                        sdm_s(K,i,fr.data(),tg);
+                        for(int b=0; b<K.nbin; ++b)
+                        sdm_pass1(K,Tn,c,b,fr.data(),vSA.data(),vSB.data(),vSlot.data(),vNS.data(),pcs,col.data(),pkept,tg);
+                        for(int b=0; b<K.nbin; ++b)
+                        sdm_pass2(K,Tn,c,b,fr.data(),pcs,col.data(),pkept,tg);
+                        }
+                        }
+                        else if(mp)
                         {
                         sdk_moments(K,c,pN,fr.data(),pk,pd,vc.data());
                         for(int l=0; l<K.nrow; ++l)
@@ -518,6 +539,8 @@ namespace
         std::vector<float> tf, vcg, vus, vn0, vkept, vcp, vrc, vrows;
         std::vector<int> vcs, col;
         std::vector<std::vector<float>> W;
+        bool mpcell = false;                        // stage 8: the DIA of A 769 2 per cell (sdm_*)
+        std::vector<std::vector<float>> vtg;        // the threadgroup memory of a cell, per thread
     };
 }
 
