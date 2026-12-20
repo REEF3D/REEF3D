@@ -1413,15 +1413,14 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
     if(rsi_lev)
     rsi_couple();
 
-    std::vector<char> wdl;    // the pattern of the leaf cells before a pass
     rsi_space sp{this};
 
     auto etaF = [&](int g) -> slice& { for(auto c : rsg) if(c->g==g) return *c->R.etaI; return *rsg[0]->R.etaI; };
 
     for(int it=0; it<itmax; ++it)
     {
-        // the rows of every grid, the right-hand side and the initial guess
-        for(auto c : rsg)
+        // the rows of every grid, the right-hand side and the initial guess (the grids in threads)
+        rsi_grids_par(false,[&](rsi_g *c)
         {
             lexer *q = c->q;
             si_eta2D *e = c->R.e;
@@ -1436,7 +1435,7 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
             (*c->v[VB])(w[k],w[k+1]) = b.V[w[k+2]];
             (*c->v[VX])(w[k],w[k+1]) = (*c->R.etaI)(w[k],w[k+1]);
             }
-        }
+        });
 
         // the matrices changed: the preconditioner coarsens again at its first use (keeping the
         // hierarchy over the passes of the wetting and drying iteration doubles the iterations)
@@ -1478,18 +1477,30 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
         // and their pattern follows the covered eta of the fill (the cells of an island under a patch, dry with the mean
         // bed of level 0, wet at the start of the iteration, changed in every step and forced a second pass for
         // nothing: sflow_2d_si_amr_finebed)
-        int change=0;
-        for(auto c : rsg)
+        // (the grids in threads, their counts summed afterwards)
+        std::vector<int> chg(rsg.size(),0);
+        rsi_grids_par(false,[&](rsi_g *c)
         {
         si_eta2D *e = c->R.e;
         const vector<int> &w = c->leaf;
-        wdl.resize(w.size()/3);
+        std::vector<char> wl(w.size()/3);
         for(size_t k=0; k<w.size(); k+=3)
-        wdl[k/3] = e->wd_pattern(w[k],w[k+1])>0.5;
+        wl[k/3] = e->wd_pattern(w[k],w[k+1])>0.5;
         e->wd_update(c->q,*c->R.ax,*c->R.ay,*c->R.bdiag,*c->R.etaI,*c->R.depth,!rsi_lev);
+        int ch=0;
         for(size_t k=0; k<w.size(); k+=3)
-        if(wdl[k/3] != (e->wd_pattern(w[k],w[k+1])>0.5))
-        ++change;
+        if(wl[k/3] != (e->wd_pattern(w[k],w[k+1])>0.5))
+        ++ch;
+        for(size_t k=0; k<rsg.size(); ++k)
+        if(rsg[k]==c)
+        chg[k] = ch;
+        });
+
+        int change=0;
+        for(size_t k=0; k<rsg.size(); ++k)
+        {
+        si_eta2D *e = rsg[k]->R.e;
+        change += chg[k];
         isl[0] += e->wd_nisl;
         isl[1] += e->wd_nisl_cells;
         isl[2] += e->wd_nisl_empty;
