@@ -258,6 +258,12 @@ void met_provider::window(double xs, double xe, double ys, double ye)
     has_t = false;
 }
 
+met_file* met_provider::file() const
+{
+    met_source_file *f = dynamic_cast<met_source_file*>(src);
+    return f!=nullptr ? &f->f : nullptr;
+}
+
 void met_provider::update(lexer *p, ghostcell *pgc, double simtime)
 {
     if(has_t && simtime==tnow)

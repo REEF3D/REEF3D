@@ -64,6 +64,7 @@ public:
     // the maxima (P 112, P 115): written at the end of the run, in the checkpoints
     void finish(lexer*,fdm2D*,ghostcell*);
     void ckpt_fields(const std::function<void(const char*, char, double*)>&, const std::function<void(const char*, char, int*)>&);
+    sflow_print_max* maxima() {return pmax;}   // N 60: the maxima of the run kept on the device
 
 private:
     void pvtp(lexer*,fdm2D*,ghostcell*,sflow_turbulence*,sediment*,int);

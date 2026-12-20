@@ -92,6 +92,14 @@ void patch_fields(sflow_amr_patch *c, const reefamr::ckpt_visit &v)
     fd("amr_sfc",'S',c->sfc.data());
     if(c->gsf.size()==(size_t)c->pp->imax*c->pp->jmax)
     fd("amr_gsf",'S',c->gsf.data());
+    // multi-block: the maxima of the run on the block (P 112, P 115: sflow_amr_max.cpp)
+    if(c->mx[0].size()==(size_t)c->pp->imax*c->pp->jmax)
+    {
+        static const char *mn[10] = {"amr_max_eta","amr_max_teta","amr_max_depth","amr_max_speed","amr_max_tspeed",
+                                     "amr_max_duration","amr_max_first","amr_max_class","amr_max_wind","amr_max_pa"};
+        for(int k=0; k<10; ++k)
+        fd(mn[k],'S',c->mx[k].data());
+    }
     if(c->pmom!=nullptr)
     c->pmom->ckpt_fields(fd,fi);
     if(c->psim!=nullptr)

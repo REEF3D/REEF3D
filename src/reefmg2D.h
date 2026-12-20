@@ -67,6 +67,11 @@ public:
     //  local: the grid of this rank alone (a block of a multi-block grid, nhflow_amr_si): a 1 x 1
     //  topology on MPI_COMM_SELF, no reductions over the ranks; for vcycle() as a preconditioner
     reefmg2D(lexer*, ghostcell*, bool local);
+    //  host: the multigrid stays off the Metal GPU whatever N 16 (or N 60 1, which sets N 16 5) asks for (the
+    //  reference devices of N 16 3 and 4 stay, for the regression cases): the V-cycles of the grids of the
+    //  semi-implicit eta system with blocks or mesh refinement (reefamr::rsi_ras), many small grids that run in threads
+    //  on the CPU; on the Metal GPU one V-cycle of all grids of the Tagus took 3.6 ms against 0.5 ms
+    reefmg2D(lexer*, ghostcell*, bool local, bool host);
     virtual ~reefmg2D();
 
     void start(lexer*, ghostcell*, slice&, matrix2D&, vec2D&, vec2D&, int) override final;
@@ -75,6 +80,10 @@ public:
     //  preconditioner of the composite non-hydrostatic solve (SFLOW mesh
     //  refinement).  rebuild: M changed, coarsen again.
     void vcycle(lexer*, ghostcell*, slice&, matrix2D&, vec2D&, bool);
+
+    //  vcycle() without rebuild makes no MPI call, no call of the ghostcell class and uses no static loop index
+    //  (increment::i, j): grids of this rank may run their V-cycles in threads (reefamr::rsi_ras)
+    bool cycle_local(const matrix2D &M) const { return keep_matrix && filled && Mcur==&M && mg.mpi_free() && !(xzon && xz.dist); }
 
     //  vcycle(): on a grid with one cell in y, the exact solve of the x line (several ranks: of all ranks)
     //  (reefamr_xzlu) in place of the V-cycle (SFLOW mesh refinement on a 2D grid)
@@ -90,6 +99,8 @@ public:
 
     //  sweeps of the coarsest level of vcycle() (default 16)
     void set_coarse_sweeps(int n) { mg.set_coarse_sweeps(n); }
+    //  the parallel loop of the single-layer kernels (reefmg_core::set_par)
+    void set_par(std::function<void(int,const std::function<void(int)>&)> f) { mg.set_par(std::move(f)); }
 
     //  exact fine operator for the Krylov iteration in fp32 mode (sc_operator)
     void fine_apply(const sc_level &L,const double *x,double *y) override;

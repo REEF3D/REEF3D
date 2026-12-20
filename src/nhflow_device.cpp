@@ -199,7 +199,7 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->A581>0 || p->A583>0 || p->A584>0 || p->A585>0 || p->A586>0 || p->A587>0 || p->A588>0 || p->A589>0 || p->A590>0
        || (p->A580==1 && p->gridgeo!=nullptr) || p->A599==1,"direct forcing solids (A 580-590, A 599)");
     no(p->Z30>0 || p->Z40>0,"FEM structures and CORAL (Z 30, Z 40)");
-    no(p->G1>0 || (p->geo_mb>0 && !mb),"mesh refinement and blocks (G 1, G 50 1)");
+    no((p->G1>0 || p->geo_mb>0) && !mb,"mesh refinement and blocks (G 1, G 50 1)");
     // the curvilinear grid (G 50): the explicit hydrostatic step on one block
     no(p->geo_curv==1 && p->A520!=0,"the non-hydrostatic pressure on the curvilinear grid (A 520 2; A 520 0 is)");
     no(p->geo_curv==1 && p->A560>0,"the turbulence models on the curvilinear grid");
@@ -663,6 +663,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     lb[NB_IO] = nh ? N : 0;
     lb[NB_SXOK] = (nh || dif) ? NF : 0;
     lb[NB_RMG] = 0;
+    lb[NB_TRMK] = lb[NB_TROWN] = (ar!=nullptr && p->A534==1 && p->A600>0) ? NS : 0;
 
     // the solve of the projection on the device (N 60 1/2; N 60 3 and REEF3D_NHFLOW_DEVICE_HOSTSOLVE: the solver of
     // the CPU on the host): the hierarchy of reefmg_core::device_setup for one rank, level 0 in B

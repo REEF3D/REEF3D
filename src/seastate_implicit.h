@@ -346,6 +346,7 @@ public:
     // scales (A 737 1) is solved by the CPU in its place in the sweep. The time of the sweeps on the device [s], their number, why the CPU sweeps (empty: it
     // does not, or it was not asked)
     void device_sweep_from(int n) {dsw.from = n;}
+    void device_sweep_qc(bool on) {dsw.qc = on;}
     double device_sweep_seconds() const {return dsw.wall;}
     long device_sweeps() const {return dsw.sweeps;}
     long device_sweeps_cpu() const {return dsw.cpu;}
@@ -619,6 +620,7 @@ private:
     double wall = 0.0;
     long sweeps = 0, cpu = 0;
     bool cap = false;                           // A 737 1: the cells to scale are found before every sweep
+    bool qc = false;                            // N 69 1: all quadrants at the same time
     bool rest = false;                          // the CPU sweeps the rest of this iteration (too many cells for it)
     long cpucells = 0;                          // the cells the CPU solved within the sweeps on the device
     std::vector<double> emx, et, we;            // per slot: the maximum energy (gamma d)^2/4, E_tot now; the weight of a
@@ -627,6 +629,8 @@ private:
     std::vector<int> kq;                        // the cells the CPU solves in this sweep
     std::vector<int> dpos[4];                   // per quadrant and slot: its diagonal
     int ndiag[4] = {0,0,0,0};
+    long qgen = -1, qone = -1;                  // N 69 1: the iteration whose quadrants are all swept; the iteration that
+                                                // goes one quadrant after the other (too many cells for the CPU)
     std::vector<int> aidx;                      // per slot: its cell in the settled-cell arrays (A 782)
     std::vector<std::pair<int,int>> bsrc;       // the boundary spectra: (side or -1 for the single spectrum, row)
     };

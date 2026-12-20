@@ -337,6 +337,7 @@
             <File Name="fixtimestep.h"/>
             <File Name="etimestep.h"/>
           </VirtualDirectory>
+          <File Name="face_density.h"/>
           <File Name="fdm.h"/>
           <File Name="cell_index.h"/>
           <File Name="heaviside.h"/>
@@ -1601,6 +1602,7 @@
         <File Name="sflow_amr.cpp"/>
         <File Name="sflow_amr_sed.cpp"/>
         <File Name="sflow_amr_ckpt.cpp"/>
+        <File Name="sflow_amr_max.cpp"/>
         <File Name="sflow_f_ckpt.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="FNPF">
@@ -2458,6 +2460,7 @@
             <File Name="nhflow_device_si.cpp"/>
             <File Name="nhflow_device_tr.cpp"/>
             <File Name="nhflow_device_mb.cpp"/>
+            <File Name="nhflow_device_mb_eta.cpp"/>
             <File Name="nhflow_device_metal.cpp"/>
           </VirtualDirectory>
           <File Name="fdm_nhf.cpp"/>

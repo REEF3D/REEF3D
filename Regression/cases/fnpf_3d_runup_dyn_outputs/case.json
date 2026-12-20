@@ -1,0 +1,32 @@
+{
+ "base": "fnpf_3d_runup_dyn_break",
+ "ctrl_add": [
+  "P 40 1",
+  "P 41 40",
+  "P 65 200.0 200.0 15.0",
+  "P 65 350.0 150.0 19.0",
+  "P 85 300.0 200.0 1.0 1.0 2.0",
+  "P 88 250.0 200.0",
+  "P 140 300.0 250.0",
+  "P 80 1",
+  "P 48 40"
+ ],
+ "description": "fnpf_3d_runup_dyn_break (A 343 2, A 350 1) with the outputs that keep the 3D velocities and the 3D sigma metrics (fnpf_memory.h): state files every 40 steps (P 40 1, P 41 40), two velocity probes (P 65), an ALE force gauge (P 85), a kinematics gauge (P 88), a run-up gauge (P 140), every step (P 80 1), and checkpoints every 40 steps (P 48 40). The CPU run of the two device cases; their text outputs are compared too.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "waves",
+  "wetdry",
+  "runup",
+  "breaking",
+  "output"
+ ],
+ "covers": [
+  "FNPF outputs that keep U, V, W and sigx, sigy, sigxx: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs",
+ "keep_keys": [
+  "P 40",
+  "P 41"
+ ]
+}

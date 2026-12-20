@@ -110,6 +110,13 @@ public:
     // step_max: umax, vmax, wmax, viscmax of the step for the time step (false: not from a device)
     std::function<void(lexer*,ghostcell*,int)> state_fill;
     std::function<bool(lexer*,double*)> step_max;
+
+    // while a device holds the state: the slices, the potential and the 3D velocities only in the columns around
+    // the points of the point outputs (P 65, P 85, P 88, P 140); false when it cannot (the printer then fills all).
+    // colmask: while set, the column loops of sigma_update, fsfbc_sig, bedbc_sig and velcalc_sig skip the columns
+    // farther than their radius from those points (the Chebyshev distance in columns, 127 for far)
+    std::function<bool(lexer*,ghostcell*)> vel3D_local;
+    const signed char *colmask = nullptr;
     bool vel3D_make(lexer*,ghostcell*);
     void vel3D_free(lexer*);
 };

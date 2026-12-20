@@ -24,6 +24,8 @@ Author: Hans Bihs
 #define FNPF_RK3_H_
 
 #include"fnpf_rk.h"
+#include<vector>
+#include<functional>
 
 class fnpf_device;
 
@@ -60,6 +62,14 @@ private:
     void device_state(lexer*,fdm_fnpf*,ghostcell*,int level);
     bool dev_done = false;
     long dev_steps = 0, dev_fulls = 0;
+
+    // the columns around the point outputs (fdm_fnpf::vel3D_local): the mask (distance in columns), 0 not built,
+    // 1 built, -1 not used (a point next to the edge of the grid, REEF3D_FNPF_LOCAL_FILL=0)
+    std::vector<signed char> dev_mask;
+    int dev_mask_state = 0;
+    bool dev_loc = false;        // the columns of the point outputs are filled in this step
+    long dev_locals = 0;
+    bool device_local(lexer*,fdm_fnpf*,ghostcell*,const std::function<void(lexer*,ghostcell*)>&);
     double dev_tstep = 0.0, dev_tpull = 0.0, dev_t0 = 0.0;
 };
 

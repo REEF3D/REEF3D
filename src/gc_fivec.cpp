@@ -120,6 +120,7 @@ void ghostcell::fivec(lexer *p, double *f, sliceint &bc)
         f[FIm1JK] = f[FIJK]-(c->Uin!=nullptr ? c->Uin[FIm1JK] : 0.0)*1.0*p->DXP[IM1];
         f[FIm2JK] = f[FIJK]-(c->Uin!=nullptr ? c->Uin[FIm1JK] : 0.0)*2.0*p->DXP[IM1];
         f[FIm3JK] = f[FIJK]-(c->Uin!=nullptr ? c->Uin[FIm1JK] : 0.0)*3.0*p->DXP[IM1];
+        if(k==0) f[FIm1JK-1] = f[FIJK-1]-(c->Uin!=nullptr ? c->Uin[FIm1JK] : 0.0)*1.0*p->DXP[IM1];
         }
         
         if(p->B99<3||bc(i+1,j)==0)
@@ -177,6 +178,7 @@ void ghostcell::fivec2D(lexer *p, double *f, sliceint &bc)
         f[FIm1JK] = f[FIJK]-(c->Uin!=nullptr ? c->Uin[FIm1JK] : 0.0)*1.0*p->DXP[IM1];
         f[FIm2JK] = f[FIJK]-(c->Uin!=nullptr ? c->Uin[FIm1JK] : 0.0)*2.0*p->DXP[IM1];
         f[FIm3JK] = f[FIJK]-(c->Uin!=nullptr ? c->Uin[FIm1JK] : 0.0)*3.0*p->DXP[IM1];
+        if(k==0) f[FIm1JK-1] = f[FIJK-1]-(c->Uin!=nullptr ? c->Uin[FIm1JK] : 0.0)*1.0*p->DXP[IM1];
         }
         
         if(p->B99<3||bc(i+1,j)==0)

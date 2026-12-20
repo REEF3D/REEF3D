@@ -277,6 +277,20 @@ kernel void k_apply(constant rmg_lp &P [[buffer(0)]], constant int &mode [[buffe
     rmg_apply(P,int(g.x),int(g.y),int(g.z),mode,f,u,y,cp,cn,cs,cw,ce,ct,cb);
 }
 
+kernel void k_apply_ring(constant rmg_lp &P [[buffer(0)]], constant int &mode [[buffer(1)]],
+                         const device float *f [[buffer(2)]], const device float *u [[buffer(3)]],
+                         device float *y [[buffer(4)]],
+                         const device float *cp [[buffer(5)]], const device float *cn [[buffer(6)]],
+                         const device float *cs [[buffer(7)]], const device float *cw [[buffer(8)]],
+                         const device float *ce [[buffer(9)]], const device float *ct [[buffer(10)]],
+                         const device float *cb [[buffer(11)]], const device int *rs [[buffer(12)]],
+                         constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
+                         uint3 g [[thread_position_in_grid]])
+{
+    if(gate>=0 && ks[gate]==0.0f) return;
+    rmg_apply_ring(P,int(g.x),int(g.y),int(g.z),mode,f,u,y,cp,cn,cs,cw,ce,ct,cb,rs);
+}
+
 kernel void k_smooth_mf(constant rmg_lp &P [[buffer(0)]], constant int2 &cz [[buffer(1)]],
                         const device float *f [[buffer(2)]], device float *u [[buffer(3)]],
                         const device half *an [[buffer(4)]], const device half *as [[buffer(5)]],
@@ -406,14 +420,14 @@ kernel void k_axpy3k_dot(constant rmg_vp &V [[buffer(0)]], device float *w [[buf
     enum {PS_SMOOTH=0, PS_SMOOTH_H, PS_TAIL, PS_RESTRICT, PS_PROLONG, PS_COARSEN, PS_FACTOR, PS_FACTOR_H,
           PS_WRAP, PS_ZERO, PS_APPLY, PS_AXPY3, PS_DOT2, PS_AXPY3_DOT,
           PS_SMOOTH_MF, PS_RESTRICT_MF, PS_APPLY_MF, PS_RESTRICT_MFC,
-          PS_KSUM, PS_KSTEP, PS_AXPY3K, PS_AXPY3K_DOT,
+          PS_KSUM, PS_KSTEP, PS_AXPY3K, PS_AXPY3K_DOT, PS_APPLY_RING,
           PS_N1,                                        // the kernels of the first library
           PS_DF_RESID=PS_N1, PS_DF_APPLY, PS_DF_SUPD, PS_DF_XR, PS_DF_P, PS_N};
     const char *ps_names[PS_N]={"k_smooth","k_smooth_h","k_tail","k_restrict","k_prolong",
                                 "k_coarsen","k_factor","k_factor_h","k_wrap","k_zero",
                                 "k_apply","k_axpy3","k_dot2","k_axpy3_dot",
                                 "k_smooth_mf","k_restrict_mf","k_apply_mf","k_restrict_mfc",
-                                "k_ksum","k_kstep","k_axpy3k","k_axpy3k_dot",
+                                "k_ksum","k_kstep","k_axpy3k","k_axpy3k_dot","k_apply_ring",
                                 "k_df_resid","k_df_apply","k_df_supd","k_df_xr","k_df_p"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
@@ -753,6 +767,7 @@ kernel void k_axpy3k_dot(constant rmg_vp &V [[buffer(0)]], device float *w [[buf
                 bpc[PS_FACTOR]=7*4+2*4;                 // the coefficients, ctc and cti written
                 bpc[PS_FACTOR_H]=7*4+6*2+4;             // the coefficients, 6 couplings and cti written
                 bpc[PS_APPLY]=7*4+4+4+4;                // the coefficients, u, f, y
+                bpc[PS_APPLY_RING]=7*4+4+4+4+4;         // and the ring sources
                 bpc[PS_AXPY3]=4*4;                      // w read and written, a, b
                 bpc[PS_AXPY3_DOT]=5*4;                  // and h
                 //  N 27, regular columns: f, u written, u of the other colour, the column data (RMG_MCN floats)
@@ -932,7 +947,8 @@ kernel void k_axpy3k_dot(constant rmg_vp &V [[buffer(0)]], device float *w [[buf
             const rmg_kern::rmg_lp P=lp(l);
             const int mode=(f>=0)? 1 : 0;
             const bool mf=(l==0 && desc[0].mf==2);
-            const int ps=mf? PS_APPLY_MF : PS_APPLY;
+            const bool rg=(!mf && l==0 && desc[0].ring!=0);
+            const int ps=mf? PS_APPLY_MF : (rg? PS_APPLY_RING : PS_APPLY);
             obj e=begin(ps,l);
             bytes_at(e,&P,sizeof(P),0);
             bytes_at(e,&mode,sizeof(mode),1);
@@ -942,6 +958,8 @@ kernel void k_axpy3k_dot(constant rmg_vp &V [[buffer(0)]], device float *w [[buf
             bind(e,l,v,3,2);
             bind(e,l,c,7,5);
             if(mf) bind(e,l,am,2,12);
+            const int ar[]={RMG_RS};
+            if(rg) bind(e,l,ar,1,12);
             dispatch3(e,ps,P.hh,2*P.nx,P.nz);
         }
 

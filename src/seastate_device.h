@@ -181,6 +181,16 @@ public:
     const float *sw_act() const {return pact;}
     // the diagonals d0 <= d < d1 of quadrant P.q (d1 < 0: to the last), one command buffer, then the wait
     virtual bool sweep(const seastate_sweep_par &P, int d0, int d1, std::string &err) = 0;
+    // N 69 1: all quadrants qs[0..nq) at the same time, step k holding diagonal k of every quadrant; the solves of a
+    // step in place, the inflow at the theta ends from the spectra before the sweep (taken when k0 = 0); steps k0 to
+    // k1-1 (k1 < 0: to the last), one command buffer, then the wait; the act of quadrant q at sw_act() + q*3*nslot*nsig
+    virtual bool sweep_qc(const seastate_sweep_par *P, const int *qs, int nq, int k0, int k1, std::string &err)
+    {
+        (void)P; (void)qs; (void)nq; (void)k0; (void)k1;
+        err = "the quadrants at the same time are not on this device";
+        return false;
+    }
+
     // stage 3: fill() takes N (A 769 2: N_old), k and c_g of the cells (slots of cslot()) from the pools and the sweep
     // arrays on the device, the caller copies only the depth, the wind and the slots
     void fill_from_pools(bool on) {gather = on;}

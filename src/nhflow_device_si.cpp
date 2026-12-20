@@ -663,9 +663,17 @@ void nhflow_device::si_end(lexer *p)
 
     ghost(NG_OMF,NA_OMF);
 
-    // the tracers (A 600) with the transport of the step
-    if(tnt>0)
+    // the tracers (A 600) with the transport of the step (the multi-block grid: nhflow_device_mb::tr_run, after the fills)
+    if(tnt>0 && !tr_mb)
     tr_step(p,H,0);
+}
+
+// the parameters of the tracer step (si_end, si_pend)
+nhf_host_par nhflow_device::tr_host(lexer *p, int phase)
+{
+    nhf_host_par H = si_par(p);
+    H.si |= 1;
+    return H;
 }
 
 // the maxima of the step for the time step and the check of the state, the log of the tracers
@@ -695,7 +703,8 @@ void nhflow_device::si_reduce(lexer *p)
 
     be->flush();
 
-    // the log and the gauges of the tracers
+    // the log and the gauges of the tracers (the multi-block grid: nhflow_device_mb::tr_log, over all grids)
+    if(!tr_mb)
     tr_log(p);
 }
 
@@ -781,23 +790,18 @@ void nhflow_device::si_stage_vel(lexer *p, int pass, int s)
 // si_stage_rhs: the advection with the transport, the divergence, the stage update of predictor stage s
 void nhflow_device::si_stage_rhs(lexer *p, int s)
 {
+    si_stage_flux(p,s);
+    si_stage_div(p,s);
+}
+
+// the fluxes of the faces of a stage (the refined patches take the coarse faces next to them from the fine ones before the
+// divergence: nhflow_device_mb)
+void nhflow_device::si_stage_flux(lexer *p, int s)
+{
     nhf_host_par H = si_par(p);
     H.si |= 1;
 
-    const int ins[3][3]  = {{NA_UH0,NA_VH0,NA_WH0},{NA_UH1,NA_VH1,NA_WH1},{NA_UH2,NA_VH2,NA_WH2}};
-    const int outs[3][3] = {{NA_UH1,NA_VH1,NA_WH1},{NA_UH2,NA_VH2,NA_WH2},{NA_SUP,NA_SVP,NA_SWP}};
-
-    const int so = (s==srk-1) ? 2 : s;
-    const int UHs = ins[s][0], VHs = ins[s][1], WHs = ins[s][2];
-    const int UHo = outs[so][0], VHo = outs[so][1], WHo = outs[so][2];
-
-    double a;
-    if(srk==2)
-    a = s==0 ? 0.0 : 0.5;
-    else
-    a = s==0 ? 0.0 : (s==1 ? 0.75 : 1.0/3.0);
-
-    // si_stage_rhs: the advection with the transport, the divergence, the stage update
+    // si_stage_rhs: the advection with the transport
     {
     nhf_host_par K = H;
     cells(K,-1,H.knox,0,H.knoy,0,H.knoz);
@@ -827,7 +831,28 @@ void nhflow_device::si_stage_rhs(lexer *p, int s)
     k[12]=offF[NA_FYV]; k[13]=offF[NA_FYW];
     run(NHK_sadvbc,K);
     }
+}
 
+// the divergence of the fluxes and the stage update
+void nhflow_device::si_stage_div(lexer *p, int s)
+{
+    nhf_host_par H = si_par(p);
+    H.si |= 1;
+
+    const int ins[3][3]  = {{NA_UH0,NA_VH0,NA_WH0},{NA_UH1,NA_VH1,NA_WH1},{NA_UH2,NA_VH2,NA_WH2}};
+    const int outs[3][3] = {{NA_UH1,NA_VH1,NA_WH1},{NA_UH2,NA_VH2,NA_WH2},{NA_SUP,NA_SVP,NA_SWP}};
+
+    const int so = (s==srk-1) ? 2 : s;
+    const int UHs = ins[s][0], VHs = ins[s][1], WHs = ins[s][2];
+    const int UHo = outs[so][0], VHo = outs[so][1], WHo = outs[so][2];
+
+    double a;
+    if(srk==2)
+    a = s==0 ? 0.0 : 0.5;
+    else
+    a = s==0 ? 0.0 : (s==1 ? 0.75 : 1.0/3.0);
+
+    // si_stage_rhs: the divergence, the stage update
     {
     nhf_host_par K = H;
     cells(K,0,H.knox,0,H.knoy,0,H.knoz);
@@ -862,12 +887,20 @@ void nhflow_device::si_pend(lexer *p, int pass)
 
     // A 620: the density of the predictor of the tracers with the old transport and its pressure gradient (the last pass; the
     // estimate keeps that of the step before)
-    if(pass>0 && p->A620>0)
+    if(pass>0 && p->A620>0 && !tr_mb)
     tr_density(p,H);
 }
 
 // si_assemble, si_rhs: the face columns, the open faces, the eta system
 void nhflow_device::si_assemble(lexer *p)
+{
+    si_asm_faces(p);
+    si_asm_rhs(p);
+}
+
+// si_assemble: the faces and their coefficients (the refined patches match q^E, q^n and the gradient of eta^n of the coarse
+// faces next to them before the right-hand side: nhflow_device_mb)
+void nhflow_device::si_asm_faces(lexer *p)
 {
     nhf_host_par H = si_par(p);
     H.si |= 1;
@@ -914,7 +947,14 @@ void nhflow_device::si_assemble(lexer *p)
     run(NHK_sbcd,K);
     }
 
-    // si_rhs
+}
+
+// si_rhs: the right-hand side of the eta system
+void nhflow_device::si_asm_rhs(lexer *p)
+{
+    nhf_host_par H = si_par(p);
+    H.si |= 1;
+
     {
     nhf_host_par K = H;
     columns(K);

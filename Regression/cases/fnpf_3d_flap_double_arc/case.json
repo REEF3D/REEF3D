@@ -1,0 +1,23 @@
+{
+ "base": "fnpf_2d_flap_double_arc",
+ "control_set": {
+  "B 2": "200 4 10",
+  "B 10": "0.0 10.0 0.0 0.2 0.0 1.0"
+ },
+ "ctrl_add": [
+  "N 44 1e-14"
+ ],
+ "steps": 800,
+ "description": "fnpf_2d_flap_double_arc as a 3D flume (200 x 4 x 10 cells): the double-flap wave maker (B 92 23) with active absorption at the paddle (B 98 4, ARC), 800 steps, N 44 1e-14. The CPU run of the two device cases.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave"
+ ],
+ "covers": [
+  "FNPF wave maker B 92 23 with B 98 4 (ARC) in 3D: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

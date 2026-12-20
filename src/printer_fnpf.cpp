@@ -190,8 +190,13 @@ void printer_fnpf::start(lexer* p, fdm_fnpf* c,ghostcell* pgc, ioflow *pflow)
         if(p->P51>0 || p->P110==1)
         st(1);
 
-        if(p->P65>0 || p->P66>0 || pscour!=nullptr || pscourbed!=nullptr || p->P59==1 || (p->count>0 && p->P140>0)
-           || (p->count>0 && p->count%p->P80==0 && (p->P85>0 || p->P88>0)))
+        // the point outputs (P 65, P 85, P 88, P 140) read the columns around their points (fdm_fnpf::vel3D_local)
+        const bool pts = p->P65>0 || (p->count>0 && p->P140>0) || (p->count>0 && p->count%p->P80==0 && (p->P85>0 || p->P88>0));
+
+        if(p->P66>0 || pscour!=nullptr || pscourbed!=nullptr || p->P59==1)
+        full();
+        else
+        if(pts && !(c->vel3D_local && c->vel3D_local(p,pgc)))
         full();
 
         const bool pr = (p->count%p->P20==0 && p->P30<0.0 && p->P34<0.0 && p->P20>0)

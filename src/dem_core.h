@@ -327,6 +327,7 @@ public:
     bool mine(int a, int b) const;
     int myrank = 0;
     double vref_ext = 0.0;      // global velocity scale for the residual (0: local)
+    double cachedt = 0.0;       // length of the last step, of the warm-start impulses (0: none yet; set after a restart)
     double vmax_ext = 0.0;      // global max particle velocity (distributed contact margin)
 
     double kinetic_energy() const;

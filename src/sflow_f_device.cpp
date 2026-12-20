@@ -33,6 +33,8 @@ Architect: Hans Bihs
 #include"sflow_vtp_fsf.h"
 #include"sflow_vtp_bed.h"
 #include"sflow_print_max.h"
+#include"met_forcing.h"
+#include"met_provider.h"
 #include"lagoon_output.h"
 #include"regression_dump.h"
 #include<iostream>
@@ -42,7 +44,7 @@ Architect: Hans Bihs
 namespace
 {
 // time of the main thread for the output of a run on the device
-struct { int pulls=0; double pull=0.0, fsf=0.0, bed=0.0; } dev_out;
+struct { int pulls=0; double pull=0.0, fsf=0.0, bed=0.0, met=0.0; } dev_out;
 }
 
 // SFLOW on a device (N 60, sflow_device.h). The device holds the state and runs the steps; the fields of fdm2D are
@@ -64,6 +66,10 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     std::vector<double> gw;
     int gsw = 0;
     const bool gen = pflow->device_gen(p,gi,gj,gw,gsw);
+
+    // W 200: the records of the file around the start, so that the devices can take it (sflow_device: mev)
+    if(b->met!=nullptr && b->met->wind)
+    b->met->provider()->update(p,pgc,p->simtime);
 
     string err;
     pdev = new sflow_device(p,b,err,gen ? (int)gi.size() : 0);
@@ -175,16 +181,18 @@ bool sflow_f::device_fields_due(lexer *p, regression_dump &rdump)
     if(rdump.active())
     return true;
 
-    // a multi-block grid: the outputs of sflow_amr::print read all grids (the gauges every step, the mass with the log)
-    if(pdmb!=nullptr && (p->P51>0 || p->count%p->P12==0))
+    // a multi-block grid: the outputs of sflow_amr::print (the gauges every step, the mass with the log) read the cells
+    // around the gauges and the mass from the devices (device_mb_outputs), unless a gauge lies at the edge of its grid
+    if(pdmb!=nullptr && device_mb_gauges_full())
     return true;
 
     // the end of the run: the last output, the final state
     if(p->count>=p->N45 || p->simtime>=p->N41)
     return true;
 
-    // maxima of the run, significant wave height: every step (the wave gauges P 51 read their cells: device_gauges)
-    if(sflow_print_max::active(p) || p->P110==1)
+    // maxima of the run, significant wave height: every step (the wave gauges P 51 read their cells: device_gauges);
+    // the maxima on the device (device_max) need the fields only when they are written
+    if((sflow_print_max::active(p) && dmax!=1) || p->P110==1)
     return true;
 
     if(p->P181>0 && p->P10>0 && p->P182<0.0 && p->count%p->P181==0)
@@ -306,6 +314,48 @@ void sflow_f::device_probes(lexer *p, fdm2D *b, ghostcell *pgc)
         }
 
     pdev->pull_box(p,b,ic-3,ic+3,jc-3,jc+3,false);
+    }
+}
+
+// The maxima of the run (P 112, P 115, sflow_print_max) on the device (sflow_device::max_step after every step): the
+// host takes them (pull true) when it reads the fields, so the outputs and checkpoints that write them have them. With
+// wind and pressure (W 200) the host keeps the largest wind and the lowest pressure (its met_forcing has them). A
+// continued run (I 45: the window of the checkpoint is on the host) keeps them on the host, and so does
+// REEF3D_SFLOW_DEVICE_MAXHOST=1.
+void sflow_f::device_max(lexer *p, fdm2D *b, bool pull)
+{
+    if(dmax<0)
+    {
+        sflow_print_max *m = pprint!=nullptr ? pprint->maxima() : nullptr;
+        const char *e = getenv("REEF3D_SFLOW_DEVICE_MAXHOST");
+        dmax = (m!=nullptr && pdev->max_active() && p->I45==0 && !(e!=nullptr && atoi(e)==1)) ? 1 : 0;
+
+        // a multi-block grid: the blocks on their devices too (sflow_amr::max_set)
+        if(dmax==1 && pdmb!=nullptr && !device_mb_max_active())
+        dmax = 0;
+
+        if(dmax==1)
+        {
+            m->device = true;
+            m->device_wp = pdev->met_on_device();
+        }
+
+        if(dmax==1 && pdmb!=nullptr)
+        {
+            pamr->max_device = true;
+            pamr->max_device_wp = pdev->met_on_device();
+        }
+    }
+
+    if(pull && dmax==1 && dmax_started)
+    {
+        sflow_print_max *m = pprint->maxima();
+        pdev->max_pull([m](long q, const double *v) { m->device_set(q,v); });
+        m->device_started();
+
+        // a multi-block grid: the blocks (sflow_amr::max_set)
+        if(pdmb!=nullptr)
+        device_mb_max_pull();
     }
 }
 
@@ -441,6 +491,30 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         pdev->gen_targets(t,r);
     }
 
+    // W 200: the wind stress and the air pressure gradient at the start of the step (met_forcing::update on the host, as
+    // the CPU step: met_forcing::source_sflow), to the devices
+    if(pdev->met_forcing_on())
+    {
+        const double mt0=pgc->timer();
+
+        // the file of W 200 2 evaluated by the devices (met_step), else met_forcing on the host (met_set)
+        if(pdev->met_on_device())
+        {
+            b->met->provider()->update(p,pgc,p->simtime);
+            pdev->met_step(p);
+        }
+        else
+        {
+            b->met->update(p,pgc);
+            pdev->met_set(p,b);
+        }
+
+        if(pdmb!=nullptr)
+        device_mb_met(p,pgc);
+
+        dev_out.met+=pgc->timer()-mt0;
+    }
+
     if(pdev->semi_implicit())
     {
     // the open boundaries of the step from the cells along the edges, the step, the time step of the next one
@@ -478,6 +552,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     pdev->si_step(p);
 
     p->simtime+=p->dt;
+
+    // multi-block grid: the reductions of all grids start together
+    if(pdmb!=nullptr)
+    device_mb_ts_launch();
 
     good = pdev->si_timestep(p,pgc);
 
@@ -570,12 +648,31 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     cout<<"piter (device): "<<pdev->ex_iterations()<<endl;
     }
 
+    // the maxima of the run on the device: the step just made
+    if(dmax<0)
+    device_max(p,b,false);
+
+    if(dmax==1 && p->simtime>=p->P113)
+    {
+    pdev->max_step(p->simtime,MIN(p->dt_old,p->simtime-p->P113),!dmax_started,p->P114,p->y_dir);
+
+    if(pdmb!=nullptr)
+    device_mb_max_step(p,!dmax_started);
+
+    dmax_started = true;
+    }
+
     // the fields for the host when it reads them
     const double pullstart=pgc->timer();
 
     if(!good || p->umax>p->N61 || p->vmax>p->N61 || device_fields_due(p,rdump))
     {
     device_pull(p,b,pgc);
+    device_max(p,b,true);
+
+    // W 200 evaluated on the devices: the fields of the host met_forcing for the outputs that write them
+    if(pdev->met_on_device())
+    b->met->update(p,pgc);
 
     if(pdmb!=nullptr)
     device_mb_pull(p,b,pgc);
@@ -589,6 +686,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     if(p->P63>0 && p->count%p->P54==0)
     device_probes(p,b,pgc);
+
+    // multi-block grid: the mass and the cells around the gauges of sflow_amr::print from the devices
+    if(pdmb!=nullptr)
+    device_mb_outputs(p,b,pgc);
     }
 
     // printer
@@ -645,7 +746,12 @@ void sflow_f::device_end(lexer *p)
 
     // what the output cost the main thread (the device waits meanwhile)
     cout<<"SFLOW device: fields to the host "<<dev_out.pulls<<" times, "<<setprecision(4)<<dev_out.pull<<" s; printer of the free surface "
-        <<dev_out.fsf<<" s, of the bed "<<dev_out.bed<<" s"<<endl;
+        <<dev_out.fsf<<" s, of the bed "<<dev_out.bed<<" s";
+
+    if(pdev->met_forcing_on())
+    cout<<"; wind and air pressure (W 200: met_forcing on the host, to the devices) "<<dev_out.met<<" s";
+
+    cout<<endl;
 
     // the launches the host queued and the times it waited for the device
     const double st = double(std::max(p->count,1));

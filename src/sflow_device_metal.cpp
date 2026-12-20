@@ -53,6 +53,7 @@ Architect: Hans Bihs
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <algorithm>
 
 namespace
 {
@@ -300,10 +301,11 @@ kernel void k_sis_pred(constant sfl_par &P [[buffer(0)]],
                   device float *fsy [[buffer(13)]], const device float *rdx [[buffer(14)]],
                   const device float *rdy [[buffer(15)]], const device float *fc [[buffer(16)]],
                   const device float *uhd [[buffer(17)]], const device float *vhd [[buffer(18)]],
-                  const device float *met [[buffer(19)]],
+                  const device float *met [[buffer(19)]], const device float *eta [[buffer(20)]],
+                  const device float *el [[buffer(21)]], const device float *dep [[buffer(22)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_pred(P,int(g.x),int(g.y),uh,vh,uhs,vhs,wet,fxu,fxv,fyu,fyv,uhp,vhp,fsx,fsy,rdx,rdy,fc,uhd,vhd,met);
+    sis_pred(P,int(g.x),int(g.y),uh,vh,uhs,vhs,wet,fxu,fxv,fyu,fyv,uhp,vhp,fsx,fsy,rdx,rdy,fc,uhd,vhd,met,eta,el,dep);
 }
 
 kernel void k_sis_xasm(constant sfl_par &P [[buffer(0)]],
@@ -691,6 +693,102 @@ kernel void k_sil_pupdm(constant sfl_par &P [[buffer(0)]],
                   uint2 g [[thread_position_in_grid]])
 {
     sil_pupdm(P,int(g.x),int(g.y),sc,z,p,m);
+}
+
+kernel void k_sis_mcell(constant sfl_par &P [[buffer(0)]],
+                  const device float *st [[buffer(1)]], const device float *r0 [[buffer(2)]],
+                  const device float *r1 [[buffer(3)]], device float *fc [[buffer(4)]],
+                  device float *muv [[buffer(5)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_mcell(P,int(g.x),int(g.y),st,r0,r1,fc,muv);
+}
+
+kernel void k_sis_mgrad(constant sfl_par &P [[buffer(0)]],
+                  const device float *gg [[buffer(1)]], const device float *muv [[buffer(2)]],
+                  device float *fc [[buffer(3)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_mgrad(P,int(g.x),int(g.y),gg,muv,fc);
+}
+
+kernel void k_sil_xcp(constant sfl_par &P [[buffer(0)]],
+                  const device float *qd [[buffer(1)]], const device float *qs [[buffer(2)]],
+                  device float *d0 [[buffer(3)]], const device float *s0 [[buffer(4)]],
+                  device float *d1 [[buffer(5)]], const device float *s1 [[buffer(6)]],
+                  device float *d2 [[buffer(7)]], const device float *s2 [[buffer(8)]],
+                  device float *d3 [[buffer(9)]], const device float *s3 [[buffer(10)]],
+                  device float *d4 [[buffer(11)]], const device float *s4 [[buffer(12)]],
+                  device float *d5 [[buffer(13)]], const device float *s5 [[buffer(14)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_xcp(P,int(g.x),int(g.y),qd,qs,d0,s0,d1,s1,d2,s2,d3,s3,d4,s4,d5,s5);
+}
+
+kernel void k_sil_xcpb(constant sfl_par &P [[buffer(0)]],
+                  const device float *qd [[buffer(1)]], const device float *qs [[buffer(2)]],
+                  device uchar *d0 [[buffer(3)]], const device uchar *s0 [[buffer(4)]],
+                  device uchar *d1 [[buffer(5)]], const device uchar *s1 [[buffer(6)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_xcpb(P,int(g.x),int(g.y),qd,qs,d0,s0,d1,s1);
+}
+
+kernel void k_sil_xfpp(constant sfl_par &P [[buffer(0)]],
+                  const device float *qd [[buffer(1)]], const device float *qs [[buffer(2)]],
+                  device float *p [[buffer(3)]], const device float *ps [[buffer(4)]],
+                  const device float *zs [[buffer(5)]], const device float *scs [[buffer(6)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_xfpp(P,int(g.x),int(g.y),qd,qs,p,ps,zs,scs);
+}
+
+kernel void k_sil_xsum(constant sfl_par &P [[buffer(0)]],
+                  device float *s0 [[buffer(1)]], device float *s1 [[buffer(2)]],
+                  device float *s2 [[buffer(3)]], device float *s3 [[buffer(4)]],
+                  device float *s4 [[buffer(5)]], device float *s5 [[buffer(6)]],
+                  device float *s6 [[buffer(7)]], device float *s7 [[buffer(8)]],
+                  device float *s8 [[buffer(9)]], device float *s9 [[buffer(10)]],
+                  device float *s10 [[buffer(11)]], device float *s11 [[buffer(12)]],
+                  device float *s12 [[buffer(13)]], device float *s13 [[buffer(14)]],
+                  device float *s14 [[buffer(15)]], device float *s15 [[buffer(16)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_xsum(P,int(g.x),int(g.y),s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15);
+}
+
+kernel void k_sil_apm(constant sfl_par &P [[buffer(0)]],
+                  const device float *p [[buffer(1)]], const device float *ax [[buffer(2)]],
+                  const device float *ay [[buffer(3)]], const device float *dg [[buffer(4)]],
+                  device float *ap [[buffer(5)]], const device uchar *m [[buffer(6)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_apm(P,int(g.x),int(g.y),p,ax,ay,dg,ap,m);
+}
+
+kernel void k_sil_sums2(constant sfl_par &P [[buffer(0)]],
+                  const device float *part [[buffer(1)]], device float *row [[buffer(2)]],
+                  const device float *part2 [[buffer(3)]], device float *row2 [[buffer(4)]],
+                  device float *sc [[buffer(5)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_sums2(P,int(g.x),int(g.y),part,row,part2,row2,sc);
+}
+
+kernel void k_sis_max(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device float *U [[buffer(4)]],
+                  const device float *V [[buffer(5)]], const device uchar *wet [[buffer(6)]],
+                  const device uchar *fl [[buffer(7)]], const device float *sc [[buffer(8)]],
+                  device float *me [[buffer(9)]], device float *mte [[buffer(10)]],
+                  device float *mh [[buffer(11)]], device float *mu [[buffer(12)]],
+                  device float *mtu [[buffer(13)]], device float *md [[buffer(14)]],
+                  device float *mdl [[buffer(15)]], device float *mf [[buffer(16)]],
+                  device float *mc [[buffer(17)]], const device float *muv [[buffer(18)]],
+                  device float *mw [[buffer(19)]], device float *mpa [[buffer(20)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_max(P,int(g.x),int(g.y),eta,el,dep,U,V,wet,fl,sc,me,mte,mh,mu,mtu,md,mdl,mf,mc,muv,mw,mpa);
 }
 
 kernel void k_sis_wd_back(constant sfl_par &P [[buffer(0)]],
@@ -1768,6 +1866,14 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         {
             std::string e;
             if(good) sync(e);
+            //  a grid of a shared stream: out of its lead's list; the lead: its grids back on their own queues
+            if(lead)
+            {
+                auto &f=lead->fol;
+                f.erase(std::remove(f.begin(),f.end(),this),f.end());
+            }
+            for(sflow_device_metal *m : fol)
+            m->lead=nullptr;
             release(buf);
         }
 
@@ -1799,18 +1905,6 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
 
         void launch(const sfl_host_par &H,const sfl_launch &L,const long *off) override
         {
-            sfk32::sfl_par Q;
-            sfl_par_from<sfk32::sfl_par,float>(Q,H);
-
-            if(!enc)
-            {
-                pool p;
-                cb=retain(msg<obj>(queue,SFL_SEL("commandBuffer")));
-                enc=retain(msg<obj>(cb,SFL_SEL("computeCommandEncoder")));
-            }
-            msg<void>(enc,SFL_SEL("setComputePipelineState:"),ps[L.k]);
-            msg<void>(enc,SFL_SEL("setBytes:length:atIndex:"),(const void*)&Q,(nsuint)sizeof(Q),(nsuint)0);
-
             obj b[32];
             nsuint o[32];
             for(int n=0;n<L.na;++n)
@@ -1818,36 +1912,184 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
                 b[n]=buf;
                 o[n]=(nsuint)off[L.a[n]];
             }
-            const ns_range r={(nsuint)1,(nsuint)L.na};
-            msg<void>(enc,SFL_SEL("setBuffers:offsets:withRange:"),(const obj*)b,(const nsuint*)o,r);
+            encode(H,L,b,o);
+        }
 
-            //  groups of up to 64 along the fast, contiguous, index and 256 work items in all
-            long gx,gy;
-            sfl_grid(L.k,H.nx,H.ny,H.rb,gx,gy);
+        //  the arrays of other grids (multi-block): the memory of their backends (of the same stream)
+        void launch_x(const sfl_host_par &H,const sfl_launch &L,const long *aoff,sflow_device_backend *const *own) override
+        {
+            obj b[32];
+            nsuint o[32];
+            for(int n=0;n<L.na;++n)
+            {
+                b[n]=own[n]!=nullptr ? static_cast<sflow_device_metal*>(own[n])->buf : buf;
+                o[n]=(nsuint)aoff[n];
+            }
+            encode(H,L,b,o,true);
+        }
+
+        //  the launches of this backend into the command buffers of lead (one queue: in order with the other grids)
+        void share(sflow_device_backend *l) override
+        {
+            std::string e;
+            sync(e);
+            sflow_device_metal *m=static_cast<sflow_device_metal*>(l);
+            if(m==this || m==nullptr)
+            return;
+            //  the lead's next command buffer starts with a concurrent encoder (all launches so far waited for)
+            m->sync(e);
+            lead=m;
+            m->fol.push_back(this);
+            qi=(int)m->fol.size();
+            m->pq.resize(m->fol.size()+1);
+        }
+
+        //  Several grids in one stream (the lead with followers): the launches of every grid are collected and put into a
+        //  concurrent encoder in rounds - the next launch of every grid, then a barrier - so that the grids run side by side
+        //  and every grid still runs its own launches in order. A launch with the arrays of other grids (launch_x) waits
+        //  for all before it and the ones after it wait for it. Without followers a serial encoder, as before
+        //  (REEF3D_SFLOW_DEVICE_MBCONC=0: also with them).
+        struct pend
+        {
+            obj pipe;
+            sfk32::sfl_par Q;
+            int na;
+            obj b[32];
+            nsuint o[32];
+            long gx, gy;
+            int one;
+        };
+
+        void encode(const sfl_host_par &H,const sfl_launch &L,const obj *b,const nsuint *o,bool cross=false)
+        {
+            pend r;
+            r.pipe=ps[L.k];
+            sfl_par_from<sfk32::sfl_par,float>(r.Q,H);
+            r.na=L.na;
+            for(int n=0;n<L.na;++n)
+            {
+                r.b[n]=b[n];
+                r.o[n]=o[n];
+            }
+            sfl_grid(L.k,H.nx,H.ny,H.rb,r.gx,r.gy);
             if(L.k>=SFK_N)
             {
-                gx=L.gx;
-                gy=L.gy;
+                r.gx=L.gx;
+                r.gy=L.gy;
             }
-            nsuint w=msg<nsuint>(ps[L.k],SFL_SEL("maxTotalThreadsPerThreadgroup"));
+            r.one=L.one;
+
+            sflow_device_metal &S=lead ? *lead : *this;
+            if(S.fol.empty() || !S.conc)
+            {
+                S.emit(r);
+                return;
+            }
+            if(cross)
+            {
+                //  copies between the grids one after the other (sil_xcp, sil_xcpb, sil_xfpp: each writes the cells around
+                //  its target grid and reads cells of its source grid that no copy writes) run side by side, one barrier
+                //  after the last
+                const bool grp=(L.k==SIK_XCP || L.k==SIK_XCPB || L.k==SIK_XFPP);
+                bool empty=true;
+                for(auto &v : S.pq)
+                empty=empty && v.empty();
+                if(grp && S.xopen && empty)
+                {
+                    S.emit(r);
+                    return;
+                }
+                S.drain();
+                S.emit(r);
+                if(grp)
+                {
+                    S.xopen=true;
+                    return;
+                }
+                S.barrier();
+                //  the launches so far start on the GPU while the host queues the next ones (REEF3D_SFLOW_DEVICE_MBCOMMIT:
+                //  after at least this many launches, default 64; 0 only at the waits)
+                if(S.ncommit>0 && S.nenc>=S.ncommit)
+                S.commit();
+                return;
+            }
+            S.pq[lead ? qi : 0].push_back(r);
+        }
+
+        void begin()
+        {
+            if(!enc)
+            {
+                pool p;
+                cb=retain(msg<obj>(queue,SFL_SEL("commandBuffer")));
+                if(fol.empty() || !conc)
+                enc=retain(msg<obj>(cb,SFL_SEL("computeCommandEncoder")));
+                else
+                enc=retain(msg<obj>(cb,SFL_SEL("computeCommandEncoderWithDispatchType:"),(nsuint)1));
+            }
+        }
+
+        void barrier()
+        {
+            if(enc)
+            msg<void>(enc,SFL_SEL("memoryBarrierWithScope:"),(nsuint)1);
+        }
+
+        //  the collected launches in rounds, a barrier after each
+        void drain()
+        {
+            if(xopen)
+            {
+                barrier();
+                xopen=false;
+            }
+            size_t n=0;
+            for(auto &v : pq)
+            n=std::max(n,v.size());
+            for(size_t i=0;i<n;++i)
+            {
+                for(auto &v : pq)
+                if(i<v.size())
+                emit(v[i]);
+                barrier();
+            }
+            for(auto &v : pq)
+            v.clear();
+        }
+
+        void emit(pend &r)
+        {
+            begin();
+            ++nenc;
+            msg<void>(enc,SFL_SEL("setComputePipelineState:"),r.pipe);
+
+            const ns_range rg={(nsuint)1,(nsuint)r.na};
+            msg<void>(enc,SFL_SEL("setBuffers:offsets:withRange:"),(const obj*)r.b,(const nsuint*)r.o,rg);
+
+            nsuint w=msg<nsuint>(r.pipe,SFL_SEL("maxTotalThreadsPerThreadgroup"));
 
             //  one group of work items (sfl_launch::one): as many as the kernel allows, up to gx; the kernel learns
             //  their number from P.tg
-            if(L.one!=0)
+            if(r.one!=0)
             {
-                nsuint t=(nsuint)gx<w ? (nsuint)gx : w;
+                nsuint t=(nsuint)r.gx<w ? (nsuint)r.gx : w;
                 if(t<1) t=1;
-                Q.tg=(int)t;
-                msg<void>(enc,SFL_SEL("setBytes:length:atIndex:"),(const void*)&Q,(nsuint)sizeof(Q),(nsuint)0);
+                r.Q.tg=(int)t;
+                msg<void>(enc,SFL_SEL("setBytes:length:atIndex:"),(const void*)&r.Q,(nsuint)sizeof(r.Q),(nsuint)0);
                 const mtl_size grid={t,1,1}, group={t,1,1};
                 msg<void>(enc,SFL_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
                 return;
             }
 
+            msg<void>(enc,SFL_SEL("setBytes:length:atIndex:"),(const void*)&r.Q,(nsuint)sizeof(r.Q),(nsuint)0);
+
+            //  groups of up to 64 along the fast, contiguous, index and 256 work items in all
             if(w>256) w=256;
-            nsuint tx=(nsuint)(gx<64? gx : 64);
-            nsuint ty=w/tx; if(ty<1) ty=1; if(ty>(nsuint)gy) ty=(nsuint)gy;
-            const mtl_size grid={(nsuint)gx,(nsuint)gy,1}, group={tx,ty,1};
+            nsuint tx=(nsuint)(r.gx<64? r.gx : 64);
+            if(tx<1) tx=1;
+            nsuint ty=w/tx; if(ty<1) ty=1; if(ty>(nsuint)r.gy) ty=(nsuint)r.gy;
+            if(ty<1) ty=1;
+            const mtl_size grid={(nsuint)r.gx,(nsuint)r.gy,1}, group={tx,ty,1};
             msg<void>(enc,SFL_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
         }
 
@@ -1855,6 +2097,19 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         //  them in order)
         void flush() override
         {
+            if(lead)
+            {
+                lead->flush();
+                return;
+            }
+            drain();
+            commit();
+        }
+
+        void commit()
+        {
+            nenc=0;
+            xopen=false;
             if(enc)
             {
                 pool p;
@@ -1869,6 +2124,9 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
 
         bool sync(std::string &e) override
         {
+            if(lead)
+            return lead->sync(e);
+
             flush();
 
             if(!done.empty())
@@ -1908,11 +2166,20 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
             return true;
         }
 
-        double busy() const override {return gpu;}
+        double busy() const override {return lead ? lead->gpu : gpu;}
 
     private:
         obj dev=nullptr, queue=nullptr, buf=nullptr, cb=nullptr, enc=nullptr;
         std::vector<obj> done;      //  committed command buffers not waited for yet (flush)
+        sflow_device_metal *lead=nullptr;           //  the backend whose command stream this one uses (share)
+        std::vector<sflow_device_metal*> fol;       //  the backends that use this one's
+        std::vector<std::vector<pend>> pq=std::vector<std::vector<pend>>(1);//  the lead: the launches collected per grid (0 its own, k follower k)
+        int qi=0;                                   //  a follower: its list in the lead's pq
+        long nenc=0;                                //  launches put into the command buffer since the last commit
+        bool xopen=false;                           //  copies between the grids put in without the barrier after them yet
+        const long ncommit=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_MBCOMMIT"); return e==nullptr ? 64L : atol(e);}();
+        //  the grids side by side (REEF3D_SFLOW_DEVICE_MBCONC=0: one after the other in a serial encoder)
+        const bool conc=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_MBCONC"); return e==nullptr || atoi(e)>0;}();
         obj ps[SIK_N]={};
         bool good=false, fast=false, failed=false;
         const bool spin=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_SPIN"); return e==nullptr || atoi(e)>0;}();

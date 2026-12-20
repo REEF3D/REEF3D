@@ -51,6 +51,10 @@ void fnpf_bed_update::bedbc_sig(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *F
     k=0;
     SLICELOOP4
     {
+    // only the columns around the point outputs (fdm_fnpf::vel3D_local)
+    if(c->colmask!=nullptr && c->colmask[IJ]>6)
+    continue;
+
     // tangential gradient of the potential the ghost cells are set for (the body potentials of
     // fnpf_6DOF are passed as Fi)
     // a dry column next to a wet one is a wall (fnpf_laplace_cds2): the mirror value, the potential of

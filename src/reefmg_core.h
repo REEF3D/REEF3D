@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include <vector>
 #include <string>
 #include <cstdlib>
+#include <functional>
 
 class reefmg_device;
 
@@ -237,6 +238,10 @@ public:
     void set_agglomeration(int mode){aggmode=(mode==1?1:0);}
     void set_agglomeration_cycles(int n){agg_cycles=(n>0?n:1);}
     bool agglomerated() const {return aggon;}
+    //  a V-cycle of this core makes no MPI call: no neighbour ranks, no agglomerated coarse solve, not on a
+    //  device (several cores may then cycle in threads of their own, reefamr::rsi_ras)
+    bool mpi_free() const {return nbx0==MPI_PROC_NULL && nbx1==MPI_PROC_NULL && nby0==MPI_PROC_NULL
+                                  && nby1==MPI_PROC_NULL && !aggon && !devmode;}
     //  cells of the global coarsest level that is agglomerated
     long agglomerated_cells() const {return agg_cells;}
     //  the stages, for the log: "124 -> 30 -> 7 -> 1 ranks, at most 8680
@@ -251,6 +256,13 @@ public:
     //     independent, so they are solved in batches with the tridiagonal
     //     recurrence running across SIMD lanes.
     void set_ordering(int o){ordering=(o==1?1:0);}
+
+    //  An optional parallel loop for the kernels of the single-layer levels (the composite eta solve of the grids,
+    //  reefamr_si.cpp): par(n,f) runs f(0) .. f(n-1), in threads or one after the other.  Every index computes
+    //  cells of its own, in the same order and with the same sums, so the result does not depend on it.  The
+    //  red-black sweep (N 12 2) and the residual, restriction and prolongation run in it; the lexicographic
+    //  sweep stays one after the other.
+    void set_par(std::function<void(int,const std::function<void(int)>&)> f){parf=std::move(f);}
     int  precision() const {return pcbits;}
 
     //  The preconditioner on a device (N 16): 0 CPU (default), 1 the Apple
@@ -503,6 +515,10 @@ private:
     sc_operator *fineop;     // exact fine operator, required in fp32 mode
     bool fexact;             // Krylov operator from fineop in fp64 mode as well
     int ordering;            // 0 lexicographic, 1 red-black batched
+    std::function<void(int,const std::function<void(int)>&)> parf;   // set_par
+    //  i = 0 .. n-1 in pieces of chunk (in parf when set and n is large enough)
+    void pfor(long n,long chunk,const std::function<void(long,long)> &f) const;
+    template<class C> void point_zebra_t(sc_level &L,int sweeps,int dir);
     std::vector<double> zr,zb,zti,ztc;   // transposed scratch for batched columns
     std::vector<int> pj,pja;             // prolongation tables for nz==1
     std::vector<double> pwy;

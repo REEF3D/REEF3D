@@ -1,0 +1,29 @@
+{
+ "base": "fnpf_3d_basin_break_ckpt_n60_3",
+ "same_as": "fnpf_3d_basin_break_ckpt_n60_3",
+ "chain": [
+  {
+   "case": "fnpf_3d_basin_break_ckpt_n60_3",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_FNPF_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "120"
+ },
+ "description": "the restart of fnpf_3d_basin_break_ckpt_n60_3 from its checkpoint at step 120 (I 45 120): the device starts from the state of the checkpoint; same_as the uninterrupted run within 1e-12 (the CPU's own restart of this case is within 1e-14).",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "breaking",
+  "checkpoint"
+ ],
+ "covers": [
+  "FNPF device (N 60 3): the restart I 45 from a checkpoint of the device"
+ ],
+ "architect": "Hans Bihs",
+ "same_as_rtol": 1e-12
+}

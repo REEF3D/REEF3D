@@ -52,6 +52,10 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
     if(p->geo_mb>0 && amr!=nullptr && mf!=nullptr)
     return create_mb(p,d,pgc,mf,pstep,pflow,preg,amr);
 
+    // the refined patches (G 1) with the semi-implicit step: the native grid and the patches as the grids of nhflow_device_mb
+    if(p->G1>0 && p->A534==1 && amr!=nullptr && mf!=nullptr)
+    return create_mb(p,d,pgc,mf,pstep,pflow,preg,amr);
+
     std::string why = nhflow_device::unsupported(p,d,pflow);
 
     if(mf==nullptr && why.empty())
@@ -133,7 +137,7 @@ nhflow_device_runner* nhflow_device_runner::create_mb(lexer *p, fdm_nhf *d, ghos
     if(mb==nullptr)
     {
         if(p->mpirank==0)
-        cout<<"!!! NHFLOW on a device (N 60 "<<p->N60<<"): not available on the multi-block grid with "<<(why.empty() ? err : why)<<"; the CPU step !!!"<<endl;
+        cout<<"!!! NHFLOW on a device (N 60 "<<p->N60<<"): not available on the multi-block or refined grid with "<<(why.empty() ? err : why)<<"; the CPU step !!!"<<endl;
         return nullptr;
     }
 
@@ -157,9 +161,10 @@ nhflow_device_runner* nhflow_device_runner::create_mb(lexer *p, fdm_nhf *d, ghos
 
     if(p->mpirank==0)
     {
-    cout<<"NHFLOW device: "<<mb->name()<<", multi-block grid of "<<mb->grids()<<" grids, "<<mb->cells()<<" cells, semi-implicit, "
+    cout<<"NHFLOW device: "<<mb->name()<<", "<<(p->geo_mb>0 ? "multi-block" : "refined")<<" grid of "<<mb->grids()<<" grids, "<<mb->cells()<<" cells, semi-implicit, "
         <<setprecision(4)<<double(mb->memory_bytes())/1048576.0<<" MB, the eta system of all grids: "
-        <<(mb->vcycles_on() ? "BiCGStab on the host, the V-cycles of the grids on their REEFMG devices" : "on the host")<<endl;
+        <<(mb->ksolve_on() ? "on one REEFMG device, the residual on the host" :
+           (mb->vcycles_on() ? "BiCGStab on the host, the V-cycles of the grids on their REEFMG devices" : "on the host"))<<endl;
 
     if(r->check==1)
     cout<<"NHFLOW device: REEF3D_NHFLOW_DEVICE_CHECK, every step the device against the CPU step from the CPU's state"<<endl;

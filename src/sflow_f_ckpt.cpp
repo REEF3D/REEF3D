@@ -105,6 +105,7 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
         if(pdev!=nullptr)
         {
             device_pull(p,b,pgc);
+            device_max(p,b,true);
             vector<double> dv;
             pdev->save(dv);
             ck.rank_blob("sflow_device",dv);

@@ -331,7 +331,12 @@ void dem_core::prepare(double dt)
         // and without its impulse of the last step a stack is solved from zero whenever a gap is positive
         if(itp!=cacheP.end())
         {
-            dem_vec Pl = Cm*(warmstart*itp->second);
+            // the force of the last step, not its impulse: a step of another length (adaptive time step, another
+            // number of substeps) starts from the impulse of that force over its own length
+            dem_vec Pw = itp->second;
+            if(cachedt>0.0 && dt!=cachedt)
+            Pw *= dt/cachedt;
+            dem_vec Pl = Cm*(warmstart*Pw);
             Pl(0) = std::max(Pl(0),0.0);
             double pt = sqrt(Pl(1)*Pl(1)+Pl(2)*Pl(2));
             if(pt > C.mu*Pl(0) && pt>0.0)
@@ -364,7 +369,7 @@ void dem_core::prepare(double dt)
             auto itm = cacheM.find(C.key);
             if(itm!=cacheM.end() && C.P(0)>0.0)
             {
-                dem_vec Ml = Cm*(warmstart*itm->second);
+                dem_vec Ml = Cm*(warmstart*((cachedt>0.0 && dt!=cachedt) ? dt/cachedt : 1.0)*itm->second);
                 Ml(0) = std::max(-C.rt*C.P(0),std::min(C.rt*C.P(0),Ml(0)));
                 double mt = sqrt(Ml(1)*Ml(1)+Ml(2)*Ml(2));
                 if(mt > C.rr*C.P(0))
@@ -978,6 +983,7 @@ void dem_core::integrate(double dt)
     }
 
     // impulse cache for warm starting, approach velocity of binding speculative contacts
+    cachedt = dt;
     cacheP.clear();
     cacheU.clear();
     cacheM.clear();

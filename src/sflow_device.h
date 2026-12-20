@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include <vector>
 
 #include<vector>
+#include<functional>
 
 class lexer;
 class fdm2D;
@@ -71,7 +72,8 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_KS2,                            // g n^2 (Manning)
                 SFA_FEX, SFA_FUX, SFA_FVX, SFA_FEY, SFA_FUY, SFA_FVY,
                 SFA_KL,                             // factor of the positivity limiter
-                SFA_FC,                             // Coriolis parameter (W 211)
+                SFA_FC,                             // Coriolis parameter (W 211), wind stress Tx, Ty and air pressure
+                                                    //     gradient Gx, Gy (W 200, met_forcing): 5 per cell
                 SFA_EDX, SFA_EDY,                   // state of the ghost cells of open edges, 5 numbers per cell of an edge
                 SFA_CX, SFA_CY,                     // WENO coefficients of the faces, 36 arrays each
                 SFA_RDX, SFA_RDY,                   // 1/dx, 1/dy of the cells
@@ -111,6 +113,19 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                                                     //     SIA_GL, then per entry of SIA_GX
                    SIA_MBM,                         // multi-block grid: 1 a row of the eta system over all blocks, 0 a cell
                                                     //     around the grid or the ring (bytes)
+                   SIA_MXE, SIA_MXTE, SIA_MXH, SIA_MXU, SIA_MXTU,   // the maxima of the run (P 112, P 115): level, its time,
+                   SIA_MXD, SIA_MXDL, SIA_MXF, SIA_MXC,             // depth, speed, its time, flood duration (two numbers),
+                                                                    // first flood time, class (sis_max)
+                   SIA_MXW, SIA_MXPA,               // ... the largest wind and the lowest air pressure (W 200 on the device)
+                   SIA_MST, SIA_MGG, SIA_MUV,       // W 200 on the device (sis_mcell, sis_mgrad): the stencil of a cell in the
+                                                    //     records (a, ai, aj, aij, wx, wy), the geometry of the gradient
+                                                    //     (curvilinear: xe ye xn yn det; else the two widths at 0 and 3),
+                                                    //     u10, v10, pa of the cell
+                   SIA_MR0, SIA_MR1,                // ... the two records of the file around the time (u10, v10, pa of the window)
+                   SIA_XQD, SIA_XQS,                // multi-block grid, the step on the GPU alone: the cells of the copies into this
+                                                    //     grid and the cells they copy in the source grids, as numbers
+                   SIA_RU, SIA_RV, SIA_RW,          // ... the cell velocities and the wet flags of the native grid after the last
+                                                    //     stage, kept for the host until the end of the step (mb_cells_keep)
                    SIA_OL,                          // the explicit step: the cells of the outflow sides with the level of F 50 2/3
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
@@ -162,6 +177,9 @@ struct sfl_host_par
     int io=0;
     int curv=0;
     int tg=1, nlv=0, nnu=0, nnc=0, gno=0;
+    int mw=0;
+    int mev=0, mlaw=0, mnw=0, mcurv=0;
+    double mtw=0.0, mra=0.0, mrp=0.0, mcap=0.0, mflo=0.0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -185,6 +203,9 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.io=H.io; Q.iopad=0;
     Q.curv=H.curv; Q.cvpad=0;
     Q.tg=H.tg; Q.nlv=H.nlv; Q.nnu=H.nnu; Q.nnc=H.nnc; Q.gno=H.gno; Q.gnpad=0;
+    Q.mw=H.mw; Q.mwpad=0;
+    Q.mev=H.mev; Q.mlaw=H.mlaw; Q.mnw=H.mnw; Q.mcurv=H.mcurv;
+    Q.mtw=REAL(H.mtw); Q.mra=REAL(H.mra); Q.mrp=REAL(H.mrp); Q.mcap=REAL(H.mcap); Q.mflo=REAL(H.mflo); Q.mfpad=REAL(0.0);
 }
 
 class sflow_device_backend
@@ -212,6 +233,13 @@ public:
     //  seconds the device was busy (Metal: GPU start to end of every command
     //  buffer); 0 where not measured
     virtual double busy() const {return 0.0;}
+
+    //  Several grids of a multi-block grid on one device (sflow_f_device_mb.cpp): share - the launches of this backend go
+    //  into the command stream of lead (one queue, in order; flush and sync are those of lead), launch_x - a kernel whose
+    //  arrays are in the memory of other backends of the same kind: aoff the byte offset of argument n in the memory of
+    //  own[n] (nullptr: this backend)
+    virtual void share(sflow_device_backend *lead) {}
+    virtual void launch_x(const sfl_host_par &P,const sfl_launch &L,const long *aoff,sflow_device_backend *const *own)=0;
 };
 
 //  The Metal backend (sflow_device_metal.cpp) is part of every macOS build;
@@ -359,6 +387,44 @@ public:
     void mb_ap_dot();                       // Ap of the rows, the partial sum p.Ap (sc 0)
     void mb_xr(int slot);                   // x += alpha p, r -= alpha Ap
     double mb_sc(int k) const {return get(SIA_SC,k);}
+
+    //  ... with the GPU alone (no host between the iterations): mb_share - the launches of this grid in the command stream
+    //  of lead; mb_xlist - the cells dq of this grid and sq of a source grid as the copy list from position at; mb_xcopy -
+    //  the arrays a and ab of the cells of the list (at, n) from src, queued; mb_xfill_pp - mb_fill_pp, queued;
+    //  mb_xsum - the scalars s0 (and s1 >= 0) summed over the grids D (at most 16) into every one, queued; mb_cgini -
+    //  r0.r0 (sc 6; r0 < 0: sc 1) and the count of the iterations (sc 8); mb_xr_tol - mb_xr that stops changing x and r once
+    //  sc 1 <= ctol sc 6
+    void mb_share(sflow_device &lead);
+    void mb_xlist(const std::vector<long> &dq,const std::vector<long> &sq,long at);
+    void mb_xcopy(const sflow_device &src,const std::vector<int> &a,const std::vector<int> &ab,long at,long n);
+    void mb_xfill_pp(const sflow_device &src,long at,long n,int col,int slot);
+    static void mb_xsum(const std::vector<sflow_device*> &D,int s0,int s1);
+    void mb_cgini(double r0);
+    void mb_xr_tol(int slot,double ctol);
+    //  the eta solve of the multi-block grids with fewer launches (sil_apm, sil_sums2, z unmasked; the same numbers)
+    void mb_fuse(bool f) {xfuse=f;}
+    //  mb_cells in two parts: the cell velocities and the wet flags as they are now kept on the device (queued), then read
+    //  by the host after a later wait
+    void mb_cells_keep();
+    void mb_cells_kept(const std::vector<long> &q,std::vector<double> &u,std::vector<double> &v,std::vector<int> &w) const;
+
+    //  the maxima of the run (P 112, P 115) on the device: after a step from P 113 on (t the time, dtw the part of the
+    //  step in the window, start: the first step of the window); to the host when it writes: f(q, v) for every cell
+    //  of the grid, q its lexer index, v the fields max_eta .. class (sflow_print_max::device_set, sflow_amr::max_set)
+    bool max_active() const {return mxon;}
+
+    //  W 200: the wind stress and the air pressure gradient of the step from met_forcing (after met_forcing::update at
+    //  the start of the step, on the host)
+    bool met_forcing_on() const {return P.mw!=0;}
+    void met_set(lexer*,fdm2D*);
+    //  ... evaluated on the device from the file of W 200 2 (mev: sis_mcell, sis_mgrad); met_step instead of met_set
+    bool met_on_device() const {return P.mw!=0 && mev;}
+    void met_ini(lexer*);
+    void met_step(lexer*);
+    void max_step(double t,double dtw,bool start,double p114,double ydir);
+    void max_pull(const std::function<void(long,const double*)> &f);
+    //  the sum of WL a over the cells q, WL as pull gives it after a step (sflow_amr::mass without the fields on the host)
+    double mb_mass(const std::vector<long> &q,const std::vector<double> &a) const;
     void mb_sc_set(int k,double v) {set(SIA_SC,k,v);}
     void mb_wd_pass();                      // the new wet pattern after a solve (WDUPD, the dry rows without an exit, islands)
     void mb_wd_begin();                     // ... its launches (all devices start, then mb_wd_end waits for each)
@@ -371,6 +437,7 @@ public:
     void mb_copy_arrays(const sflow_device &src,const std::vector<int> &a,const std::vector<int> &ab,
                         const std::vector<long> &dq,const std::vector<long> &sq);
     bool si_timestep(lexer*,ghostcell*);
+    void si_timestep_launch();     // its launches only (si_timestep waits and finishes)
     int si_iterations() const {return siter;}
     int si_wd_iterations() const {return swd;}     // solves of the wetting and drying iteration of the last step
     long si_wd_dry() const {return sdry;}          // rows of its last pattern without wet area
@@ -392,6 +459,7 @@ private:
     void si_ini(lexer*,fdm2D*);
     void curv_cg(lexer*);
     void launch_one(int k,const int *a,int na,int gx);
+    void xlaunch(int k,int na,const sflow_device *const *dv,const int *arr,int gx,int gy);
     template<class R> void pull_range(lexer*,fdm2D*,int i0,int i1,int j0,int j1,bool pre);
     void si_push(lexer*,fdm2D*);
     void si_level(int l);
@@ -447,6 +515,12 @@ private:
     sfl_host_par P;
     int nx=0, ny=0, ni=0, nj=0, nb=0;
     int io=0;                // the cells of the lexer's grid left out at -i (tlo)
+    bool tslaunched=false;   // si_timestep_launch has queued the reduction
+    bool mxon=false;         // the maxima of the run on the device (P 112, P 115)
+    bool mev=false;          // W 200 evaluated on the device (met_step)
+    long mnw=0;              // ... the nodes of the window of a record
+    int mrec[2]={-2,-2};     // ... the records on the device
+    class met_forcing *mfo=nullptr;
     long qo=0;               // io*nj: the lexer's index of the device's cell q is q + qo
     double tsg=0.0;          // timestep(): the largest signal speed per cell size
     long N=0;
@@ -475,6 +549,7 @@ private:
     bool cfuse=true;         // the coarse levels of the V cycles and the sums of the dot products in launches of one group
     long cmax=8192;          // of work items (REEF3D_SFLOW_DEVICE_CFUSE 0: off); from the first level of at most cmax cells
                              // (REEF3D_SFLOW_DEVICE_CMAX)
+    bool xfuse=false;        // mb_fuse
     bool nhgs=true;          // its scalars on the device, one wait per cycle (REEF3D_SFLOW_DEVICE_NHSYNC 1: a wait per step)
     int nhpred=4, nhpad=0, spred=4;   // ... the steps queued without a wait: the ones of the last solve plus nhpad (REEF3D_SFLOW_DEVICE_NHPAD)
     long nhmore=0;           // ... steps after the wait of a cycle (the prediction too low)

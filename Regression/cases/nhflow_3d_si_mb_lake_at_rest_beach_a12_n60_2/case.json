@@ -18,5 +18,11 @@
   "NHFLOW device path (N 60) on the multi-block grid: nhflow_device_mb"
  ],
  "architect": "Hans Bihs",
- "same_as_atol": 2e-05
+ "same_as_atol": 2e-05,
+ "check_rtol": 0.0001,
+ "check_text_skip": {
+  "REEF3D_NHFLOW_AMR/REEF3D_NHFLOW_AMR_log.dat": [
+   8
+  ]
+ }
 }

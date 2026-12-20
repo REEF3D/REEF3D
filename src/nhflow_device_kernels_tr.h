@@ -64,6 +64,10 @@ NHF_DEVICE_SOURCE_TR(
 
 NHF_INL bool nhf_tfluid(NHF_TP P, const device nhf_u8 *B, int i, int j)
 {
+    // the multi-block grid: the fluid mask of the CPU (nhflow_tracer_SI::fluid), also around a block (a[60])
+    if(P.a[60]>=0)
+    return i>=P.imin && i<P.imin+P.imax && j>=P.jmin && j<P.jmin+P.jmax && B[P.a[60]+nhf_s(P,i,j)]>0;
+
     return i>=0 && i<P.knox && j>=0 && j<P.knoy && B[P.a[22]+nhf_s(P,i,j)]>0;
 }
 
@@ -1108,6 +1112,10 @@ NHF_INL void nhk_tst(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device in
         const int q = nhf_s(P,i,j);
 
         if(B[P.a[58]+q]!=0)
+        continue;
+
+        // the multi-block grid: the own cells (a[61]; not the ring of the native grid, not the cells around a block)
+        if(P.a[61]>=0 && B[P.a[61]+q]==0)
         continue;
 
         nv += F[P.a[54]+q];

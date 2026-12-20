@@ -30,6 +30,7 @@ Architect: Hans Bihs
 #include<cmath>
 #include<cstring>
 #include<thread>
+#include<functional>
 
 namespace
 {
@@ -72,6 +73,8 @@ namespace
             vSlot.assign(ns,-1);
             }
             W.assign(nt,std::vector<float>(size_t(K.nrow)*K.ndir*(mp ? 6 : 8),0.0f));
+            mpcell = mp && sdk_kern::sdm_fits(K)!=0;
+            vtg.assign(nt,std::vector<float>(mpcell ? size_t(sdk_kern::sdm_floats(K)) : 1,0.0f));
 
             pN = vN.data(); pk = vk.data(); pd = vd.data();
             pA = vA.data(); pB = vB.data();
@@ -142,6 +145,10 @@ namespace
             sdt_par Tn = T;
             Tn.ncell = n;
             Tn.rdt = rdt;
+            // with k_mpcell the kernels read the spectra and N_old from the pools (the gather only k and c_g)
+            Tn.pool = (gather && mp && mpcell) ? 1 : 0;
+            const float *rN = Tn.pool!=0 ? wN : pN;
+            const float *rN0 = Tn.pool!=0 ? wN0 : pn0;
 
             auto work = [&](int t)
             {
@@ -157,7 +164,7 @@ namespace
 
                     if(gather)
                     for(int c=c0; c<c1; ++c)
-                    for(int b=0; b<T.nbin; ++b)
+                    for(int b=0; b<(Tn.pool!=0 ? T.nsig : T.nbin); ++b)
                     sdt_gather(Tn,c,b,pcs,wN,wN0,woff.data(),woff0.data(),wk.data(),wcg.data(),pN,pn0,pk,pcg);
 
                     for(int c=c0; c<c1; ++c)
@@ -165,7 +172,7 @@ namespace
                     Kc.cell0 = c;
 
                     for(int l=0; l<T.nsig; ++l)
-                    sdt_rows(Tn,c,l,pN,vrows.data());
+                    sdt_rows(Tn,c,l,rN,pcs,woff.data(),vrows.data());
 
                     sdt_cell(Tn,c,vrows.data(),pk,pcg,pd,pus,pcs,tf.data(),pcp,vrc.data(),vSlot.data());
 
@@ -181,10 +188,29 @@ namespace
                         }
 
                     for(int m=0; m<T.ndir; ++m)
-                    sdt_bins(Tn,c,m,pN,pn0,pk,pus,pcs,tf.data(),col.data(),pcp,vrc.data(),vA.data(),vB.data(),pkept,
+                    sdt_bins(Tn,c,m,rN,rN0,woff.data(),woff0.data(),pk,pus,pcs,tf.data(),col.data(),pcp,vrc.data(),vA.data(),vB.data(),pkept,
                              vSA.data(),vSB.data());
 
-                        if(mp)
+                        if(mp && mpcell)
+                        {
+                        // stage 8: the DIA of A 769 2 of the cell as one threadgroup of the GPU computes it
+                        float *tg = vtg[t].data();
+                        if(vSlot[c]>=0)
+                        {
+                        for(int b=0; b<K.nbin; ++b)
+                        sdm_load(b,rN + sdt_nb(Tn,c,pcs,woff.data()),tg);
+                        for(int l=0; l<K.nsig; ++l)
+                        sdm_row(K,l,fr.data(),tg);
+                        sdm_cons(K,c,pk,pd,tg);
+                        for(int i=0; i<K.nrow*K.ndir; ++i)
+                        sdm_s(K,i,fr.data(),tg);
+                        for(int b=0; b<K.nbin; ++b)
+                        sdm_pass1(K,Tn,c,b,fr.data(),vSA.data(),vSB.data(),vSlot.data(),vNS.data(),pcs,col.data(),pkept,tg);
+                        for(int b=0; b<K.nbin; ++b)
+                        sdm_pass2(K,Tn,c,b,fr.data(),pcs,col.data(),pkept,tg);
+                        }
+                        }
+                        else if(mp)
                         {
                         sdk_moments(K,c,pN,fr.data(),pk,pd,vc.data());
                         for(int l=0; l<K.nrow; ++l)
@@ -237,7 +263,7 @@ namespace
             const size_t ns = size_t(K.nsig);
             woff.assign(swn,0); woff0.assign(swn,0); wnb.assign(4*size_t(swn),-1); wneed.assign(swn,1);
             wcg.assign(swn*ns,0.0f); wk.assign(swn*ns,0.0f); war.assign(swn*ns,0.0f); wdd.assign(4*size_t(swn),0.0f);
-            whj.assign(swn,0.0f); wact.assign(3*swn*ns,0.0f);
+            whj.assign(swn,0.0f); wact.assign(12*swn*ns,0.0f);
             poff = woff.data(); poff0 = woff0.data(); pnb = wnb.data(); pneed = wneed.data();
             pscg = wcg.data(); psk = wk.data(); par = war.data(); pdd = wdd.data(); phj = whj.data(); pact = wact.data();
             bytes += 4.0*double(woff.size()*2 + wnb.size() + wneed.size() + wcg.size()*3 + wdd.size() + whj.size() + wact.size());
@@ -286,7 +312,7 @@ namespace
                     for(int x=x0; x<std::min(x0+64,nw); ++x)
                     sdw_solve(P,dg[a + x/K.nsig],x%K.nsig,wN,wN0,woff.data(),woff0.data(),pkept,wcg.data(),wk.data(),
                               war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
-                              wact.data());
+                              wact.data(),nullptr);
                     }
                 };
                 if(nth<=1)
@@ -305,7 +331,114 @@ namespace
             return true;
         }
 
+        // N 69 1: the quadrants qs at the same time, steps k0 <= k < k1 (k1 < 0: to the last); the theta ends from the
+        // snapshot taken with k0 = 0
+        bool sweep_qc(const seastate_sweep_par *Q, const int *qs, int nq, int k0, int k1, std::string&) override
+        {
+            using namespace sdk_kern;
+            const auto t0 = std::chrono::steady_clock::now();
+            if(wB.empty()) sw_bnd(1);
+            const size_t ns = size_t(K.nsig);
+            if(wTe.size()<size_t(swn)*4*ns*2)
+            wTe.assign(size_t(swn)*4*ns*2,0.0f);
+            const size_t astr = size_t(3)*swn*K.nsig;
+            const std::vector<int> &st = qc_lists(qs,nq);
+            const int nst = int(st.size())-1;
+            const int e1 = (k1<0) ? nst : std::min(nst,k1);
+
+            sdw_par PP[4];
+            for(int k=0; k<nq; ++k)
+            {
+            PP[qs[k]] = sweep_par(Q[qs[k]]);
+            PP[qs[k]].snap = 1;
+            }
+
+            auto run = [&](int nw, const std::function<void(int)> &f)
+            {
+                const int nth = std::min(nt,std::max(1,nw/256));
+                std::atomic<int> next(0);
+                auto work = [&](int)
+                {
+                    for(;;)
+                    {
+                    const int x0 = next.fetch_add(64,std::memory_order_relaxed);
+                    if(x0>=nw)
+                    break;
+                    for(int x=x0; x<std::min(x0+64,nw); ++x)
+                    f(x);
+                    }
+                };
+                if(nth<=1)
+                work(0);
+                else
+                {
+                std::vector<std::thread> th;
+                for(int t=1; t<nth; ++t)
+                th.emplace_back(work,t);
+                work(0);
+                for(auto &x : th)
+                x.join();
+                }
+            };
+
+            if(k0<=0)
+            for(int k=0; k<nq; ++k)
+            {
+            const sdw_par &P = PP[qs[k]];
+            run(swn*K.nsig,[&](int x) {sdw_snap(P,x/K.nsig,x%K.nsig,wN,woff.data(),wneed.data(),wTe.data());});
+            }
+
+            for(int k=std::max(k0,0); k<e1; ++k)
+            {
+            const int a = st[k], nw = (st[k+1]-st[k])*K.nsig;
+                run(nw,[&](int x)
+                {
+                const int it = a + x/K.nsig, q = qcq[size_t(it)];
+                sdw_solve(PP[q],qcs[size_t(it)],x%K.nsig,wN,wN0,woff.data(),woff0.data(),pkept,wcg.data(),wk.data(),
+                          war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
+                          wact.data()+size_t(q)*astr,wTe.data());
+                });
+            }
+            sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+            return true;
+        }
+
     private:
+
+        std::vector<float> wTe;
+        std::vector<int> qcq, qcs, qcst;
+        int qcmask = -1;
+
+        // the cells of step k of all quadrants qs (step k: diagonal k of every quadrant), their quadrant in qcq
+        const std::vector<int> &qc_lists(const int *qs, int nq)
+        {
+            int mask = 0;
+            for(int k=0; k<nq; ++k)
+            mask |= 1<<qs[k];
+            if(mask==qcmask)
+            return qcst;
+            qcmask = mask;
+            qcq.clear(); qcs.clear(); qcst.clear();
+            int nst = 0;
+            for(int k=0; k<nq; ++k)
+            nst = std::max(nst,int(wds[qs[k]].size())-1);
+            for(int d=0; d<nst; ++d)
+            {
+            qcst.push_back(int(qcs.size()));
+                for(int k=0; k<nq; ++k)
+                {
+                const std::vector<int> &sv = wds[qs[k]];
+                if(d+1<int(sv.size()))
+                for(int x=sv[d]; x<sv[d+1]; ++x)
+                {
+                qcq.push_back(qs[k]);
+                qcs.push_back(wdiag[qs[k]][x]);
+                }
+                }
+            }
+            qcst.push_back(int(qcs.size()));
+            return qcst;
+        }
 
         sdk_kern::sdw_par sweep_par(const seastate_sweep_par &Q) const
         {
@@ -410,6 +543,8 @@ namespace
         std::vector<float> tf, vcg, vus, vn0, vkept, vcp, vrc, vrows;
         std::vector<int> vcs, col;
         std::vector<std::vector<float>> W;
+        bool mpcell = false;                        // stage 8: the DIA of A 769 2 per cell (sdm_*)
+        std::vector<std::vector<float>> vtg;        // the threadgroup memory of a cell, per thread
     };
 }
 

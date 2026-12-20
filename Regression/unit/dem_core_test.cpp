@@ -1214,6 +1214,38 @@ static void test_tall_stacks()
     }
 }
 
+// steps of changing length (adaptive time step of the flow solver, changing number of substeps): the warm
+// start is the force of the last step over the new step, not its impulse. Before: a stack at rest was
+// solved in every step for an impulse error of the size of the change of the step (6 boxes, steps changing
+// by 10 to 30 %: 305 sweeps per step with the sweeps alone, now 15)
+static void test_changing_step()
+{
+    std::cout<<"stack of 6 boxes 0.04 x 0.04 x 0.02 m, mu = 0.5, steps of 0.8, 1.0, 1.2, 0.9, 1.1 ms in turn, 0.2 s"<<std::endl;
+    dem_core c;
+    material(c,2500.0,0.5,0.0);
+    floor_plane(c);
+    int s=box(c,0.04,0.04,0.02);
+    for(int n=0; n<6; ++n) add(c,s,dem_vec(0.0,0.0,0.01+0.02*n));
+    c.polishevery = 0;      // the sweeps alone: the exact solve of resting contacts would hide the warm start
+    c.initialize();
+    const double f[5] = {0.8,1.0,1.2,0.9,1.1};
+    int ncap=0, nsteps=0;
+    double itsum=0.0;
+    for(double t=0.0; t<0.2; ++nsteps)
+    {
+        double dt = 1.0e-3*f[nsteps%5];
+        c.step(dt,nullptr);
+        t += dt;
+        itsum += c.iterations;
+        if(c.iterations>=c.maxiter) ++ncap;
+    }
+    double side=0.0;
+    for(auto &B : c.bodies) side = std::max(side,B.x.head<2>().norm());
+    double dz = c.bodies.back().x(2) - 0.11;
+    check(ncap<=nsteps/10 && itsum/nsteps<100.0, "iterations: mean "+str(itsum/nsteps,3)+" (100), steps at the limit "+str(ncap)+" of "+str(nsteps)+" (10 %)");
+    check(std::fabs(dz)<1.0e-5 && side<1.0e-5, "top box moved "+str(dz*1000.0,3)+" mm in z, largest sideways motion "+str(side*1000.0,3)+" mm (0.01 mm)");
+}
+
 // a box resting on its face with a step larger than the box: the manifold reduction takes the points
 // that touch first (the gravity of a step of 50 ms closes 21 mm, the nodes on the sides took the places
 // of two corners and the box tipped over: +45 % velocity)
@@ -1252,6 +1284,7 @@ int main()
     test_collisions();
     test_stack();
     test_tall_stacks();
+    test_changing_step();
     test_large_steps();
     test_tunnelling();
     test_overlap();

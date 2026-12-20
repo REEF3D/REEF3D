@@ -47,7 +47,7 @@ long reefmg_device::plan_levels(const std::vector<rmg_level_desc> &lv,int px,int
     for(size_t l=0;l<lv.size();++l)
     {
         lay.push_back(rmg_layout(lv[l].nx,lv[l].ny,lv[l].nz,h16,l==0 && lv[l].kry!=0,l==0 && lv[l].mf!=0,
-                                 l==0 && lv[l].df!=0));
+                                 l==0 && lv[l].df!=0,l==0 && lv[l].ring!=0));
         if(l>0)
         {
             lbase[l]=o;
@@ -412,6 +412,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
 
     kgate=-1;
     kbatch=std::max(it,1);
+    nkq+=q;
     relres=(bn>0.0f)? (double)rn/(double)bn : 0.0;
     return it;
 }
@@ -709,6 +710,10 @@ namespace
             if(l==0 && desc[0].mf==2)
             rmg_kern::rmg_apply_mf(P,m,r,k,mode,ff,F(l,u),F(l,y),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
                                    F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),F(l,RMG_MC),F(l,RMG_ML));
+            else
+            if(l==0 && desc[0].ring!=0)
+            rmg_kern::rmg_apply_ring(P,m,r,k,mode,ff,F(l,u),F(l,y),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
+                                     F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),(const int*)arr(l,RMG_RS));
             else
             rmg_kern::rmg_apply(P,m,r,k,mode,ff,F(l,u),F(l,y),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
                                 F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B));

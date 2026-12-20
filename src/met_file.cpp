@@ -337,6 +337,36 @@ double met_file::weight(double t) const
     return std::min(std::max(w,0.0),1.0);
 }
 
+void met_file::stencil(double x, double y, int &a, int &ai, int &aj, int &aij, double &wx, double &wy) const
+{
+    // as space() with the window of rec[0]
+    const record &r = rec[0];
+    int i = 0, j = 0;
+    wx = wy = 0.0;
+
+    if(nx>1)
+    {
+    double fx = (x - r.xr0)/dx;
+    fx = std::min(std::max(fx, double(r.i0)), double(r.i1));
+    i = std::min(int(std::floor(fx)), std::max(r.i1-1, r.i0));
+    wx = r.i1>r.i0 ? fx - double(i) : 0.0;
+    }
+
+    if(ny>1)
+    {
+    double fy = (y - r.yr0)/dy;
+    fy = std::min(std::max(fy, double(r.j0)), double(r.j1));
+    j = std::min(int(std::floor(fy)), std::max(r.j1-1, r.j0));
+    wy = r.j1>r.j0 ? fy - double(j) : 0.0;
+    }
+
+    const int wi = r.i1 - r.i0 + 1;
+    a  = (j - r.j0)*wi + (i - r.i0);
+    ai = (wx>0.0) ? a+1 : a;
+    aj = (wy>0.0) ? a+wi : a;
+    aij = (wx>0.0) ? aj+1 : aj;
+}
+
 void met_file::space(const record &r, double x, double y, double &u, double &v, double &pa) const
 {
     // node i and weight wx along x, clamped to the grid and to the window of the record

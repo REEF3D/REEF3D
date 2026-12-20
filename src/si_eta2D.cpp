@@ -42,7 +42,7 @@ void si_eta2D::solve(lexer *p, ghostcell *pgc, solver2D *psolv, slice &ax, slice
     n=0;
     SLICELOOP4
     {
-    assemble(p,ax,ay,rhs,eta,1.0);
+    assemble(p,ax,ay,rhs,eta,1.0,i,j,n);
     ++n;
     }
     
@@ -54,14 +54,14 @@ void si_eta2D::solve(lexer *p, ghostcell *pgc, solver2D *psolv, slice &ax, slice
     n=0;
     SLICELOOP4
     {
-    assemble(p,ax,ay,rhs,eta,r(i,j));
+    assemble(p,ax,ay,rhs,eta,r(i,j),i,j,n);
     ++n;
     }
     
     run(p,pgc,psolv,eta);
 }
 
-void si_eta2D::assemble(lexer *p, slice &ax, slice &ay, slice &rhs, slice &eta, double r)
+void si_eta2D::assemble(lexer *p, slice &ax, slice &ay, slice &rhs, slice &eta, double r, int i, int j, int n)
 {
     // row n of cell (i,j), SLICELOOP4 order
     double cn,cs,cw,ce;
@@ -222,17 +222,25 @@ int si_eta2D::solve_wetdry(lexer *p, ghostcell *pgc, solver2D *psolv, slice &ax,
 
 void si_eta2D::build(lexer *p, slice &ax, slice &ay, slice &rhs, slice &eta, slice &r)
 {
+    // local loop indices and row counter, not the static i, j, n of increment: the grids of a multi-block grid build their
+    // rows in threads (reefamr::rsi_solve)
+    int i=0, j=0, n=0, k=0, h=0;
+    (void)n; (void)k; (void)h;
     // the rows of the system (M, rhsvec) without solving it (composite solve of a multi-block grid)
     n=0;
     SLICELOOP4
     {
-    assemble(p,ax,ay,rhs,eta,r(i,j));
+    assemble(p,ax,ay,rhs,eta,r(i,j),i,j,n);
     ++n;
     }
 }
 
 void si_eta2D::wd_start(lexer *p)
 {
+    // local loop indices and row counter, not the static i, j, n of increment: the grids of a multi-block grid build their
+    // rows in threads (reefamr::rsi_solve)
+    int i=0, j=0, n=0, k=0, h=0;
+    (void)n; (void)k; (void)h;
     SLICELOOP4
     {
     pw(i,j) = 1.0;
@@ -243,6 +251,10 @@ void si_eta2D::wd_start(lexer *p)
 
 void si_eta2D::wd_rows(lexer *p, slice &rhsW, slice &depth, slice &bdiag, double pdry)
 {
+    // local loop indices and row counter, not the static i, j, n of increment: the grids of a multi-block grid build their
+    // rows in threads (reefamr::rsi_solve)
+    int i=0, j=0, n=0, k=0, h=0;
+    (void)n; (void)k; (void)h;
     // pdry: the wet area of a dry row (0: none, the Newton step of Casulli 2009; > 0: a singular system repeated)
     SLICELOOP4
     {
@@ -264,6 +276,10 @@ void si_eta2D::wd_rows(lexer *p, slice &rhsW, slice &depth, slice &bdiag, double
 
 int si_eta2D::wd_update(lexer *p, slice &ax, slice &ay, slice &bdiag, slice &eta, slice &depth, bool islands)
 {
+    // local loop indices and row counter, not the static i, j, n of increment: the grids of a multi-block grid build their
+    // rows in threads (reefamr::rsi_solve)
+    int i=0, j=0, n=0, k=0, h=0;
+    (void)n; (void)k; (void)h;
     int change=0;
     
     SLICELOOP4
@@ -295,6 +311,10 @@ int si_eta2D::wd_update(lexer *p, slice &ax, slice &ay, slice &bdiag, slice &eta
 
 int si_eta2D::wd_islands(lexer *p, slice &ax, slice &ay, slice &bdiag)
 {
+    // local loop indices and row counter, not the static i, j, n of increment: the grids of a multi-block grid build their
+    // rows in threads (reefamr::rsi_solve)
+    int i=0, j=0, n=0, k=0, h=0;
+    (void)n; (void)k; (void)h;
     // A set of dry rows (pw = 0, eta + d <= 0) whose open faces lead only to each other has no
     // reaction, no boundary and no exchange with the rest of the domain: its rows are a pure-Neumann
     // block of the system (any constant solves the homogeneous part, the volume balance

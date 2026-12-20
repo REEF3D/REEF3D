@@ -36,6 +36,7 @@ Architect: Hans Bihs
 #include<chrono>
 #include<cmath>
 #include<map>
+#include<array>
 #include<thread>
 #include<mpi.h>
 
@@ -488,20 +489,154 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
 
     const seastate_grid &g = *e->grid;
     const seastate_source_param &sp = src->param();
-    seastate_sweep_par P;
-    P.q = q;
-    P.ma = m0[q];
-    P.nq = m1[q]-m0[q]+1;
-    P.mlo = g.prev(P.ma);
-    P.mhi = g.next(P.ma+P.nq-1);
-    P.col0 = c.qoff[q];
-    P.refr = refraction ? 1 : 0;
-    P.lim = (sp.komen && sp.limiter>0.0) ? (sp.limiter_type==1 ? 2 : 1) : 0;
-    P.hasnup = (src->upper()!=nullptr) ? 1 : 0;
-    P.act = (sact->on || dsw.cap) ? 1 : 0;
-    P.rdt = float(rdt);
-    P.limiter = float(sp.limiter);
-    P.limdt = float(sp.limiter_dt);
+    auto makeP = [&](int qq)
+    {
+    seastate_sweep_par R;
+    R.q = qq;
+    R.ma = m0[qq];
+    R.nq = m1[qq]-m0[qq]+1;
+    R.mlo = g.prev(R.ma);
+    R.mhi = g.next(R.ma+R.nq-1);
+    R.col0 = c.qoff[qq];
+    R.refr = refraction ? 1 : 0;
+    R.lim = (sp.komen && sp.limiter>0.0) ? (sp.limiter_type==1 ? 2 : 1) : 0;
+    R.hasnup = (src->upper()!=nullptr) ? 1 : 0;
+    R.act = (sact->on || dsw.cap) ? 1 : 0;
+    R.rdt = float(rdt);
+    R.limiter = float(sp.limiter);
+    R.limdt = float(sp.limiter_dt);
+    return R;
+    };
+    const seastate_sweep_par P = makeP(q);
+
+    // A 782: the change of every solved cell added up, its energy in the quadrant; A 737 1: its E_tot
+    auto actsum = [&](int qq, const float *act)
+    {
+    shared_active &A = *sact;
+    const bool am = sact->on;
+    const int *needc = dv.sw_need();
+    const int nsg = nsig;
+    const int nt = std::max(1,std::min(nthreads,ns/2048));
+    std::atomic<int> next(0);
+        run_threads(nt,[&](int)
+        {
+            for(;;)
+            {
+            const int a = next.fetch_add(256,std::memory_order_relaxed);
+            if(a>=ns)
+            break;
+                for(int s=a; s<std::min(a+256,ns); ++s)
+                if(needc[s]!=0)
+                {
+                double dsum = 0.0, esum = 0.0, de = 0.0;
+                const float *x = act + size_t(s)*nsg*3;
+                    for(int l=0; l<nsg; ++l)
+                    {
+                    dsum += double(x[3*l]);
+                    esum += double(x[3*l+1]);
+                    de += double(x[3*l+2]);
+                    }
+                    if(am)
+                    {
+                    const size_t cc = size_t(dsw.aidx[s]);
+                    A.dE[cc] += float(dsum);
+                    A.Ea[cc*4+qq] = float(esum);
+                    }
+                if(dsw.cap)
+                dsw.et[s] += de;
+                }
+            }
+        });
+    };
+
+    // N 69 1: all quadrants of the iteration at the same time, in the call of its first quadrant (the later calls find it
+    // done). The cells for the CPU (dsw.kq) are solved by cellw in their place in every quadrant: the device solves
+    // the steps up to theirs without them. Too many steps with such cells: one quadrant after the other in this iteration
+    if(dsw.qc && dsw.qone!=sgen)
+    {
+        if(dsw.qgen==sgen)
+        {
+        ++dsw.sweeps;
+        return true;
+        }
+    std::vector<seastate_sweep_par> PP(4);
+    std::vector<int> qs;
+    int nst = 0;
+        for(int qq=0; qq<4; ++qq)
+        if(m1[qq]>=m0[qq])
+        {
+        PP[qq] = makeP(qq);
+        qs.push_back(qq);
+        nst = std::max(nst,dsw.ndiag[qq]);
+        }
+    std::vector<std::array<int,3>> brk;      // (step, quadrant, slot)
+    for(int s : dsw.kq)
+    for(int qq : qs)
+    brk.push_back({dsw.dpos[qq][s],qq,s});
+    std::sort(brk.begin(),brk.end());
+    int nbs = 0;
+    for(size_t k=0; k<brk.size(); ++k)
+    if(k==0 || brk[k][0]!=brk[k-1][0])
+    ++nbs;
+
+        if(nbs<=std::max(32,nst/4))
+        {
+        std::string err2;
+        auto gpu = [&](int k0, int k1)
+        {
+            if(!dv.sweep_qc(PP.data(),qs.data(),int(qs.size()),k0,k1,err2))
+            {
+            cout<<endl<<"SEASTATE device (N 60): "<<err2<<endl<<endl;
+            MPI_Abort(reef3d_comm(),1);
+            }
+        };
+        for(int s : dsw.kq)
+        need[s] = 0;
+        int k0 = 0;
+            for(size_t k=0; k<brk.size(); )
+            {
+            const int st = brk[k][0];
+            gpu(k0,st+1);
+                for(; k<brk.size() && brk[k][0]==st; ++k)
+                {
+                const int qq = brk[k][1], s = brk[k][2], ci = c.ci[s], cj = c.cj[s];
+                cellw(p,e,qq,ci,cj,N0!=nullptr ? N0->spec(ci,cj) : nullptr,rdt,Nb,side,refraction,fshift);
+                }
+            k0 = st+1;
+            }
+        gpu(k0,-1);
+        dsw.cpucells += long(dsw.kq.size());
+
+            if(P.act!=0)
+            for(int qq : qs)
+            actsum(qq,dv.sw_act()+size_t(qq)*3*ns*nsig);
+
+        const seastate_grid &g2 = *e->grid;
+            for(int s : dsw.kq)
+            {
+            need[s] = 1;
+                if(dsw.cap)
+                {
+                const float *Nc = e->N->spec(c.ci[s],c.cj[s]);
+                double et = 0.0;
+                    for(int l=0; l<nsig; ++l)
+                    {
+                    double r = 0.0;
+                    for(int m=0; m<ndir; ++m)
+                    r += double(Nc[g2.bin(l,m)])*g2.wth[m];
+                    et += r*dsw.we[l];
+                    }
+                dsw.et[s] = et;
+                }
+            }
+
+        dsw.qgen = sgen;
+        ++dsw.sweeps;
+        dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
+        return true;
+        }
+    dsw.qone = sgen;
+    }
 
     std::string err;
     auto gpu = [&](int d0, int d1)
@@ -531,46 +666,8 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     gpu(d0,-1);
     dsw.cpucells += long(dsw.kq.size());
 
-    // A 782: the change of every solved cell added up, its energy in this quadrant; A 737 1: its E_tot
     if(P.act!=0)
-    {
-    shared_active &A = *sact;
-    const bool am = sact->on;
-    const float *act = dv.sw_act();
-    const int *need = dv.sw_need();
-    const int nsg = nsig;
-    const int nt = std::max(1,std::min(nthreads,ns/2048));
-    std::atomic<int> next(0);
-        run_threads(nt,[&](int)
-        {
-            for(;;)
-            {
-            const int a = next.fetch_add(256,std::memory_order_relaxed);
-            if(a>=ns)
-            break;
-                for(int s=a; s<std::min(a+256,ns); ++s)
-                if(need[s]!=0)
-                {
-                double dsum = 0.0, esum = 0.0, de = 0.0;
-                const float *x = act + size_t(s)*nsg*3;
-                    for(int l=0; l<nsg; ++l)
-                    {
-                    dsum += double(x[3*l]);
-                    esum += double(x[3*l+1]);
-                    de += double(x[3*l+2]);
-                    }
-                    if(am)
-                    {
-                    const size_t cc = size_t(dsw.aidx[s]);
-                    A.dE[cc] += float(dsum);
-                    A.Ea[cc*4+q] = float(esum);
-                    }
-                if(dsw.cap)
-                dsw.et[s] += de;
-                }
-            }
-        });
-    }
+    actsum(q,dv.sw_act());
 
     // the cells the CPU solved: back into the set, their E_tot as the CPU left it
     const seastate_grid &gg = *e->grid;

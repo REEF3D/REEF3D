@@ -211,10 +211,11 @@ kernel void k_tgather(constant sdt_par &T [[buffer(0)]], device float *N [[buffe
 }
 
 kernel void k_trows(constant sdt_par &T [[buffer(0)]], const device float *N [[buffer(1)]],
-                    device float *rows [[buffer(21)]],
+                    const device int *cs [[buffer(16)]], device float *rows [[buffer(21)]],
+                    const device float *Np [[buffer(24)]], const device int *off [[buffer(26)]],
                     uint2 g [[thread_position_in_grid]])
 {
-    sdt_rows(T,int(g.y),int(g.x),N,rows);
+    sdt_rows(T,int(g.y),int(g.x),T.pool!=0 ? Np : N,cs,off,rows);
 }
 
 kernel void k_tcell(constant sdt_par &T [[buffer(0)]], const device float *kc [[buffer(3)]],
@@ -235,9 +236,11 @@ kernel void k_tbins(constant sdt_par &T [[buffer(0)]], const device float *N [[b
                     const device float *N0 [[buffer(17)]], const device float *tf [[buffer(18)]],
                     const device float *cp [[buffer(19)]], const device float *rc [[buffer(20)]],
                     device float *kept [[buffer(22)]], const device int *col [[buffer(23)]],
+                    const device float *Np [[buffer(24)]], const device float *N0p [[buffer(25)]],
+                    const device int *off [[buffer(26)]], const device int *off0 [[buffer(27)]],
                     uint2 g [[thread_position_in_grid]])
 {
-    sdt_bins(T,int(g.y),int(g.x),N,N0,kc,us,cs,tf,col,cp,rc,Sd,Ld,kept,A,B);
+    sdt_bins(T,int(g.y),int(g.x),T.pool!=0 ? Np : N,T.pool!=0 ? N0p : N0,off,off0,kc,us,cs,tf,col,cp,rc,Sd,Ld,kept,A,B);
 }
 
 kernel void k_sweep(constant sdw_par &P [[buffer(0)]], device float *Np [[buffer(1)]], const device float *N0p [[buffer(2)]],
@@ -256,7 +259,80 @@ kernel void k_sweep(constant sdw_par &P [[buffer(0)]], device float *Np [[buffer
     const int k = int(g)/P.nsig, l = int(g) - k*P.nsig;
     if(k>=P.cnt)
     return;
-    sdw_solve(P,dg[P.off + k],l,Np,N0p,off,off0,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act);
+    sdw_solve(P,dg[P.off + k],l,Np,N0p,off,off0,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act,N0p);   // P.snap 0: no Te
+}
+
+struct sdw_step
+{
+    int off, cnt, astr, pad;
+};
+
+kernel void k_sweepq(constant sdw_par *PP [[buffer(0)]], device float *Np [[buffer(1)]], const device float *N0p [[buffer(2)]],
+                     const device int *off [[buffer(3)]], const device int *off0 [[buffer(4)]],
+                     const device float *kept [[buffer(5)]], const device float *cg [[buffer(6)]],
+                     const device float *ks [[buffer(7)]], const device float *Ar [[buffer(8)]],
+                     const device float *dd [[buffer(9)]], const device int *nb [[buffer(10)]],
+                     const device float *B [[buffer(11)]], const device float *hj [[buffer(12)]],
+                     const device float *tab [[buffer(13)]], const device float *nup [[buffer(14)]],
+                     const device int *need [[buffer(15)]], device float *act [[buffer(16)]],
+                     const device float *Te [[buffer(18)]], const device int *iq [[buffer(19)]],
+                     const device int *is [[buffer(20)]], constant sdw_step &S [[buffer(21)]],
+                     uint g [[thread_position_in_grid]])
+{
+    const int ns = PP[0].nsig;
+    const int k = int(g)/ns, l = int(g) - k*ns;
+    if(k>=S.cnt)
+    return;
+    const int it = S.off + k, q = iq[it];
+    sdw_solve(PP[q],is[it],l,Np,N0p,off,off0,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act + q*S.astr,Te);
+}
+
+kernel void k_snap(constant sdw_par &P [[buffer(0)]], const device float *Np [[buffer(1)]], const device int *off [[buffer(3)]],
+                   const device int *need [[buffer(15)]], device float *Te [[buffer(18)]],
+                   uint g [[thread_position_in_grid]])
+{
+    const int s = int(g)/P.nsig, l = int(g) - s*P.nsig;
+    if(s>=P.nslot)
+    return;
+    sdw_snap(P,s,l,Np,off,need,Te);
+}
+
+// stage 8: the DIA of A 769 2 of one cell per threadgroup (sdm_* of seastate_device_kernels.h), cells cell0 + the
+// threadgroup; the threadgroup memory: sdm_floats(P) floats
+kernel void k_mpcell(constant sdk_par &P [[buffer(0)]], const device float *N [[buffer(1)]],
+                     const device float *fr [[buffer(2)]], const device float *kc [[buffer(3)]],
+                     const device float *depth [[buffer(4)]], const device float *A [[buffer(10)]],
+                     const device float *B [[buffer(11)]], const device int *slot [[buffer(12)]],
+                     device float *NS [[buffer(13)]], const device int *cs [[buffer(16)]],
+                     device float *kept [[buffer(22)]], const device int *col [[buffer(23)]],
+                     const device float *Np [[buffer(24)]], const device int *off [[buffer(26)]],
+                     constant sdt_par &T [[buffer(30)]], threadgroup float *tg [[threadgroup(0)]],
+                     uint gc [[threadgroup_position_in_grid]], uint t [[thread_position_in_threadgroup]],
+                     uint nt [[threads_per_threadgroup]])
+{
+    const int c = P.cell0 + int(gc);
+    if(c>=P.ncell || slot[c]<0)
+    return;
+
+    const int it = int(t), nth = int(nt);
+    const device float *Nc = (T.pool!=0 ? Np : N) + sdt_nb(T,c,cs,off);
+    for(int b=it; b<P.nbin; b+=nth)
+    sdm_load(b,Nc,tg);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(int l=it; l<P.nsig; l+=nth)
+    sdm_row(P,l,fr,tg);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if(it==0)
+    sdm_cons(P,c,kc,depth,tg);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(int i=it; i<P.nrow*P.ndir; i+=nth)
+    sdm_s(P,i,fr,tg);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(int b=it; b<P.nbin; b+=nth)
+    sdm_pass1(P,T,c,b,fr,A,B,slot,NS,cs,col,kept,tg);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(int b=it; b<P.nbin; b+=nth)
+    sdm_pass2(P,T,c,b,fr,cs,col,kept,tg);
 }
 
 kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[buffer(6)]],
@@ -270,9 +346,9 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
 
 )MSL";
 
-    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_N};
+    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_MPCELL, PS_N};
     const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg","k_mpr","k_trows","k_tcell","k_tbins","k_tadd",
-                                  "k_sweep","k_tgather"};
+                                  "k_sweep","k_tgather","k_sweepq","k_snap","k_mpcell"};
 
     //  device, queue and kernels: once per process
     struct metal_ctx
@@ -390,6 +466,10 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 budget = std::max(budget,std::min(std::min(4096.0e6,rec/8.0),mxb));
             }
             nbatch = batch(K.nrow,K.ndir,nf,ns,budget);
+            //  stage 8: the DIA of A 769 2 per cell in the threadgroup memory, where it fits
+            tgbytes = ((size_t(sdk_kern::sdm_floats(K))*4 + 15)/16)*16;
+            mpcell = mp && sdk_kern::sdm_fits(K)!=0
+                  && tgbytes<=size_t(msg<nsuint>(ctx.device,SDK_SEL("maxThreadgroupMemoryLength")));
 
             const size_t nb = size_t(ns)*g.nbin;
             bN = buffer(nb*4,err);
@@ -403,7 +483,9 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             bSB = buffer(mp ? nb*4 : 16,err);
             bNS = buffer(mp ? nb*4 : 16,err);
             bSl = buffer(mp ? size_t(ns)*4 : 16,err);
-            bW = buffer(size_t(nbatch)*K.nrow*K.ndir*size_t(nf)*4,err);
+            //  the scratch of the interactions (mpc, mpg): not with k_mpcell, unless the DIA alone is evaluated (wbuf)
+            bW = buffer(mpcell ? 16 : size_t(nbatch)*K.nrow*K.ndir*size_t(nf)*4,err);
+            wfull = !mpcell;
             bfr = buffer(fr.size()*4,err);
             if(!bN || !bk || !bd || !bc || !bA || !bB || !bR || !bSA || !bSB || !bNS || !bSl || !bW || !bfr)
             return false;
@@ -433,6 +515,8 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             if(mp)
             return start(n,err) && finish(n,err);
 
+            if(!wbuf(err))
+            return false;
             const auto t0 = std::chrono::steady_clock::now();
             obj cb = encode(std::min(n,nslot),0);
             const bool ok = wait(cb,err);
@@ -445,6 +529,8 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
         {
             if(!mp || n<=0)
             return true;
+            if(!wbuf(err))
+            return false;
 
             const auto t0 = std::chrono::steady_clock::now();
             bool ok = true;
@@ -459,6 +545,8 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
         {
             if(!mp || n<=0)
             return true;
+            if(!wbuf(err))
+            return false;
 
             const auto t0 = std::chrono::steady_clock::now();
             bool ok = true;
@@ -547,7 +635,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             bar = buffer(size_t(swn)*ns*4,err);
             bdd = buffer(4*size_t(swn)*4,err);
             bhj = buffer(size_t(swn)*4,err);
-            bact = buffer(3*size_t(swn)*ns*4,err);
+            bact = buffer(12*size_t(swn)*ns*4,err);
             btab = buffer(tab.size()*4,err);
             bnup = buffer(std::max<size_t>(1,nup.size())*4,err);
             for(int q=0; q<4; ++q)
@@ -564,6 +652,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 if(!diag[q].empty())
                 std::memcpy(contents(bdg[q]),diag[q].data(),diag[q].size()*4);
                 wds[q] = dstart[q];
+                wdg[q] = diag[q];
             }
             poff = (int*)contents(boff); poff0 = (int*)contents(boff0); pnb = (int*)contents(bnb); pneed = (int*)contents(bneed);
             pscg = (float*)contents(bscg); psk = (float*)contents(bsk); par = (float*)contents(bar); pdd = (float*)contents(bdd);
@@ -670,7 +759,133 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             return ok;
         }
 
+        //  N 69 1: the quadrants at the same time (see seastate_device::sweep_qc): the snapshot of the theta ends, then
+        //  one dispatch per step (diagonal k of every quadrant), one command buffer
+        bool sweep_qc(const seastate_sweep_par *Q, const int *qs, int nq, int k0, int k1, std::string &err) override
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            if(!bbnd) sw_bnd(1);
+            if(!bTe)
+            {
+                bTe = buffer(size_t(swn)*4*K.nsig*2*4,err);
+                if(!bTe)
+                return false;
+            }
+            int mask = 0;
+            for(int k=0; k<nq; ++k)
+            mask |= 1<<qs[k];
+            if(mask!=qcmask)
+            {
+                std::vector<int> iq, is;
+                qcst.clear();
+                int nst = 0;
+                for(int k=0; k<nq; ++k)
+                nst = std::max(nst,int(wds[qs[k]].size())-1);
+                for(int d=0; d<nst; ++d)
+                {
+                    qcst.push_back(int(is.size()));
+                    for(int k=0; k<nq; ++k)
+                    {
+                        const std::vector<int> &sv = wds[qs[k]];
+                        if(d+1<int(sv.size()))
+                        for(int x=sv[d]; x<sv[d+1]; ++x)
+                        {
+                            iq.push_back(qs[k]);
+                            is.push_back(wdg[qs[k]][size_t(x)]);
+                        }
+                    }
+                }
+                qcst.push_back(int(is.size()));
+                biq = buffer(std::max<size_t>(1,iq.size())*4,err);
+                bis = buffer(std::max<size_t>(1,is.size())*4,err);
+                if(!biq || !bis)
+                return false;
+                if(!iq.empty())
+                {
+                    std::memcpy(contents(biq),iq.data(),iq.size()*4);
+                    std::memcpy(contents(bis),is.data(),is.size()*4);
+                }
+                qcmask = mask;
+            }
+            if(pending)
+            {
+                if(!wait(pending,err))
+                return false;
+                pending = nullptr;
+            }
+
+            sdk_kern::sdw_par PP[4];
+            std::memset(PP,0,sizeof(PP));
+            for(int k=0; k<nq; ++k)
+            {
+                const seastate_sweep_par &R = Q[qs[k]];
+                sdk_kern::sdw_par &P = PP[qs[k]];
+                P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
+                P.q = R.q; P.ma = R.ma; P.nq = R.nq; P.mlo = R.mlo; P.mhi = R.mhi; P.col0 = R.col0; P.refr = R.refr;
+                P.lim = R.lim; P.hasnup = R.hasnup; P.act = R.act; P.snap = 1;
+                P.rdt = R.rdt; P.limiter = R.limiter; P.limdt = R.limdt;
+                P.grav = float(seastate_gravity); P.pi = 3.14159265358979323846f;
+            }
+            for(int q=0; q<4; ++q)
+            if(PP[q].nsig==0)
+            PP[q].nsig = K.nsig;
+
+            const int nst = int(qcst.size())-1;
+            const int e1 = (k1<0) ? nst : std::min(nst,k1);
+            if(std::max(k0,0)>=e1 && k0>0)
+            return true;
+
+            obj cb;
+            {
+                pool pl;
+                cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
+                obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
+                bind(e,bpN,1); bind(e,bpN0,2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
+                bind(e,bsk,7); bind(e,bar,8); bind(e,bdd,9); bind(e,bnb,10); bind(e,bbnd,11); bind(e,bhj,12);
+                bind(e,btab,13); bind(e,bnup,14); bind(e,bneed,15); bind(e,bact,16); bind(e,bTe,18); bind(e,biq,19);
+                bind(e,bis,20);
+                const nsuint w1 = std::min<nsuint>(256,msg<nsuint>(ctx.ps[PS_SWEEPQ],SDK_SEL("maxTotalThreadsPerThreadgroup")));
+                const nsuint w2 = std::min<nsuint>(256,msg<nsuint>(ctx.ps[PS_SNAP],SDK_SEL("maxTotalThreadsPerThreadgroup")));
+
+                if(k0<=0)
+                {
+                    msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_SNAP]);
+                    for(int k=0; k<nq; ++k)
+                    {
+                        msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&PP[qs[k]],(nsuint)sizeof(sdk_kern::sdw_par),(nsuint)0);
+                        const nsuint n1 = nsuint(swn)*nsuint(K.nsig);
+                        const mtl_size grid = {n1,1,1}, group = {std::min(w2,n1),1,1};
+                        msg<void>(e,SDK_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+                    }
+                }
+
+                msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_SWEEPQ]);
+                msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)PP,(nsuint)sizeof(PP),(nsuint)0);
+                for(int k=std::max(k0,0); k<e1; ++k)
+                {
+                    struct {int off, cnt, astr, pad;} S = {qcst[size_t(k)],qcst[size_t(k)+1]-qcst[size_t(k)],3*swn*K.nsig,0};
+                    if(S.cnt<=0)
+                    continue;
+                    msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&S,(nsuint)sizeof(S),(nsuint)21);
+                    const nsuint n1 = nsuint(S.cnt)*nsuint(K.nsig);
+                    const mtl_size grid = {n1,1,1}, group = {std::min(w1,n1),1,1};
+                    msg<void>(e,SDK_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+                }
+                msg<void>(e,SDK_SEL("endEncoding"));
+                msg<void>(cb,SDK_SEL("commit"));
+                msg<obj>(cb,SDK_SEL("retain"));
+            }
+            const bool ok = wait(cb,err);
+            sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+            return ok;
+        }
+
     private:
+
+        obj bTe = nullptr, biq = nullptr, bis = nullptr;
+        int qcmask = -1;
+        std::vector<int> qcst;
+        std::vector<int> wdg[4];
 
         obj wrap(float *ptr, size_t nfloat, std::string &err)
         {
@@ -701,6 +916,23 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
         //  stage 2: all source terms of the first n cells in one command buffer: the rows, the parameters of the
         //  cells, the DIA (A 733 1 with the limiters), the terms of the bins into the kept terms; A 769 2: both passes
         //  of the conservative DIA and the gains and loss rates added
+        //  the full scratch of the interactions, allocated when first needed (k_mpcell does without it)
+        bool wbuf(std::string &err)
+        {
+            if(wfull)
+            return true;
+            if(pending)
+            {
+                if(!wait(pending,err))
+                return false;
+                pending = nullptr;
+            }
+            release(bW);
+            bW = buffer(size_t(nbatch)*K.nrow*K.ndir*size_t(nf)*4,err);
+            wfull = bW!=nullptr;
+            return wfull;
+        }
+
         obj encode_terms(int n, float rdt)
         {
             pool pl;
@@ -709,6 +941,9 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             sdk_kern::sdt_par Tn = T;
             Tn.ncell = n;
             Tn.rdt = rdt;
+            //  with k_mpcell the kernels read the spectra and N_old from the pools (the gather only k and c_g)
+            const bool fromp = gather && sset && bpN;
+            Tn.pool = (fromp && mp && mpcell) ? 1 : 0;
             obj cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
             obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
 
@@ -719,11 +954,15 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             bind(e,bcp,19); bind(e,brc,20); bind(e,brows,21); bind(e,bkept,22); bind(e,bcol,23);
 
             // stage 3: the spectra, N_old, k and c_g from the pools and the sweep arrays
-            if(gather && sset && bpN)
+            if(fromp)
             {
                 bind(e,bpN,24); bind(e,bpN0,25); bind(e,boff,26); bind(e,boff0,27); bind(e,bsk,28); bind(e,bscg,29);
                 kernel_t(e,PS_TGATHER,Tn);
-                dispatch2(e,PS_TGATHER,T.nbin,n);
+                dispatch2(e,PS_TGATHER,Tn.pool!=0 ? T.nsig : T.nbin,n);
+            }
+            else
+            {
+                bind(e,bN,24); bind(e,bn0,25); bind(e,bcs,26); bind(e,bcs,27);   // not read (Tn.pool 0)
             }
 
             kernel_t(e,PS_TROWS,Tn);
@@ -750,7 +989,20 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             kernel_t(e,PS_TBINS,Tn);
             dispatch2(e,PS_TBINS,T.ndir,n);
 
-            if(mp)
+            if(mp && mpcell)
+            {
+                //  stage 8: one threadgroup per cell, the moments, both passes, the ratios and the add in it
+                kernel(e,PS_MPCELL,Kn);
+                msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&Tn,(nsuint)sizeof(Tn),(nsuint)30);
+                msg<void>(e,SDK_SEL("setThreadgroupMemoryLength:atIndex:"),(nsuint)tgbytes,(nsuint)0);
+                //  as many threads as the kernel allows (up to 1024): with about 29 kB of threadgroup memory one
+                //  threadgroup runs on a GPU core at a time (M3 Max, t50n: 1024 threads 1.97 s, 256 threads 3.0 s)
+                nsuint w = msg<nsuint>(ctx.ps[PS_MPCELL],SDK_SEL("maxTotalThreadsPerThreadgroup"));
+                if(w>1024) w = 1024;
+                const mtl_size grid = {(nsuint)n,1,1}, group = {w,1,1};
+                msg<void>(e,SDK_SEL("dispatchThreadgroups:threadsPerThreadgroup:"),grid,group);
+            }
+            else if(mp)
             {
                 kernel(e,PS_MOMENTS,Kn);
                 dispatch1(e,PS_MOMENTS,n);
@@ -928,6 +1180,9 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
         std::string label;
         sdk_kern::sdk_par K;
         int nf = 8, nbatch = 1;
+        bool mpcell = false;                // stage 8: the DIA of A 769 2 per cell (k_mpcell)
+        bool wfull = false;                 // bW holds the scratch of the interactions
+        size_t tgbytes = 0;
         obj bN = nullptr, bk = nullptr, bd = nullptr, bc = nullptr, bA = nullptr, bB = nullptr, bR = nullptr, bW = nullptr, bfr = nullptr;
         obj bSA = nullptr, bSB = nullptr, bNS = nullptr, bSl = nullptr;
         obj bcg = nullptr, bus = nullptr, bcs = nullptr, bn0 = nullptr, btf = nullptr, bcp = nullptr, brc = nullptr;
