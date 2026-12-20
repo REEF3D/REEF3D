@@ -1,0 +1,22 @@
+{
+ "base": "cfd_3d_dambreak_obstacle_onestep_n59_2",
+ "ctrl_add": [
+  "N 60 3",
+  "D 21 1"
+ ],
+ "same_as": "cfd_3d_dambreak_obstacle_onestep_n59_2",
+ "same_as_rtol": 0.001,
+ "description": "`cfd_3d_dambreak_obstacle_onestep_n59_2` with N 60 3: the convection, the level set, the implicit diffusion of the momentum (`idiff2_FS_device`, Jacobi sweeps to N 43) and the explicit part of the diffusion at the end of the step (apply_u, _v, _w: the kernel `cfk_djac` with dapp 1) on the reference device, around a solid: the cells inside the body and the faces it cuts; `same_as` the CPU run within 1e-3 (another solver)",
+ "tags": [
+  "3d",
+  "dambreak",
+  "diffusion",
+  "device",
+  "onestep",
+  "solid"
+ ],
+ "covers": [
+  "idiff2_FS_device with a solid: the cells inside a body (the byte 64) and the cut faces in the sweeps and in the explicit evaluation",
+  "idiff2_FS_device::apply (cfk_djac with dapp 1)"
+ ]
+}

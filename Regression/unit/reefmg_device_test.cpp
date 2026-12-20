@@ -44,6 +44,10 @@
 //      side, dry-block and bed rows that are not regular; one V-cycle with the
 //      columns = without them to 1e-5, the same BiCGStab and device-Krylov
 //      iterations (+-1), the solutions to 1e-8; Metal = the reference device
+//   9. the tiled smoothing (REEFMG_DEVICE_TILE) and the skipped first half-sweep of the second V-cycle
+//      (REEFMG_DEVICE_SKIP): on the reference device the same iterations and the same solution to the last
+//      bit as without them (stored rows in half and single precision, odd extents, the columns of N 27, N 28);
+//      Metal the same iterations (+-1), the solution to 1e-8 of its largest value
 //   8. N 28, the outer BiCGStab on the device in double-float: with the stored
 //      rows and with the columns of check 7, the iterations of the CPU outer
 //      iteration (+-1), the true residual |b - A x| / |b| (in double, from the
@@ -85,6 +89,8 @@ struct config
     bool outer=false;                  // N 28: the outer iteration on the device (check 8)
     const std::vector<double> *u0=nullptr;   // start value (default 0)
     bool direct=false;                 // N 28: u, f by fine_vectors, the solution by fine_solution
+    int tile=-2;                       // REEFMG_DEVICE_TILE (-2: not set); 1 with REEFMG_DEVICE_TILE_MIN=64 (check 9)
+    int skip=-2;                       // REEFMG_DEVICE_SKIP (-2: not set)
 };
 
 // N 27: per-column data of level 0, the layout of matrix_diag::fnpf_columns
@@ -125,6 +131,14 @@ static result run(const problem &pr,const config &c,int repeat=1)
     mg.set_device_outer(c.outer);
     if(c.tail==-2) unsetenv("REEFMG_DEVICE_TAIL");
     else setenv("REEFMG_DEVICE_TAIL",std::to_string(c.tail).c_str(),1);
+    if(c.tile==-2){unsetenv("REEFMG_DEVICE_TILE"); unsetenv("REEFMG_DEVICE_TILE_MIN");}
+    else
+    {
+        setenv("REEFMG_DEVICE_TILE",std::to_string(c.tile).c_str(),1);
+        setenv("REEFMG_DEVICE_TILE_MIN","64",1);
+    }
+    if(c.skip==-2) unsetenv("REEFMG_DEVICE_SKIP");
+    else setenv("REEFMG_DEVICE_SKIP",std::to_string(c.skip).c_str(),1);
 
     if(!mg.setup(MPI_COMM_SELF,pr.nx,pr.ny,pr.nz,pr.nx,pr.ny,0,pr.dxn.data(),pr.dyn.data(),pr.perx? 1 : 0,0))
     {
@@ -561,6 +575,57 @@ static void suite_mf(bool metal)
     }
 }
 
+// ------------------------------------- 9. the tiled smoothing and the skipped half-sweep
+// The same arithmetic per column as the half-sweeps one launch each: on the reference device (built without
+// contraction into fused multiply-adds) the same iterations and the same solution to the last bit; Metal the
+// same iterations (+-1) and the solution to 1e-9 of its largest value
+static void suite_tile_one(const char *name,const problem &pr,const mfdata *md,bool outer,int dcycles,int dprec,
+                           bool metal,long tail=-2,int device=3)
+{
+    config off; off.device=device; off.mf=md; off.outer=outer; off.dcycles=dcycles; off.dprec=dprec; off.tile=0; off.skip=0;
+    off.tail=tail;
+    config sk=off; sk.skip=1;
+    config on=off; on.tile=1; on.skip=1;
+    config ns=on; ns.skip=0;
+    const result r0=run(pr,off), r1=run(pr,sk), r2=run(pr,on), r3=run(pr,ns);
+    const double e1=maxdiff(pr,r0.u,r1.u), e2=maxdiff(pr,r0.u,r2.u), e3=maxdiff(pr,r0.u,r3.u);
+    const bool tiled=(r2.timing.find("tiled smoothing")!=std::string::npos);
+    check(tiled,std::string(name)+": the tiled smoothing in use ("+r2.timing.substr(r2.timing.find("V-cycles"))+")");
+    const std::string nm(name);
+    check(r1.it==r0.it && e1==0.0,nm+fmt(": skip = without, %g iterations, solution to %.1e",r1.it,e1));
+    check(r2.it==r0.it && e2==0.0,nm+fmt(": tiled + skip = neither, %g iterations, solution to %.1e",r2.it,e2));
+    check(r3.it==r0.it && e3==0.0,nm+fmt(": tiled = not tiled, %g iterations, solution to %.1e",r3.it,e3));
+    if(metal)
+    {
+        config g0=off; g0.device=(device==4)? 2 : 1; config g1=on; g1.device=g0.device;
+        const result m0=run(pr,g0), m1=run(pr,g1);
+        double sc=0.0;
+        const double em=maxdiff(pr,m0.u,m1.u,&sc);
+        const bool mt=(m1.timing.find("tiled smoothing")!=std::string::npos);
+        check(mt && std::abs(m1.it-m0.it)<=1 && em<=1.0e-8,
+              nm+fmt(", Metal: tiled + skip %g iterations (neither %g), solution to %.1e",m1.it,m0.it,em));
+    }
+}
+
+static void suite_tile(bool metal)
+{
+    std::printf("\nThe tiled smoothing (k_tile) and the skipped half-sweep of the second V-cycle\n");
+    mfdata md;
+    const problem pm=make_problem_mf(48,40,12,md);
+    const problem p1=make_problem(48,40,12,false,true);
+    const problem p2=make_problem(37,23,9,false,true);
+    suite_tile_one("sigma grid 48 x 40 x 12, N 17 2",p1,nullptr,false,2,0,metal);
+    suite_tile_one("sigma grid 48 x 40 x 12, N 17 1, N 21 32",p1,nullptr,false,1,32,metal);
+    suite_tile_one("odd extents 37 x 23 x 9, N 17 2",p2,nullptr,false,2,0,metal);
+    suite_tile_one("columns (N 27), N 17 2",pm,&md,false,2,0,metal);
+    suite_tile_one("columns, outer on the device (N 28), N 17 2",pm,&md,true,2,0,metal);
+    suite_tile_one("no tail: the coarse levels tiled from u = 0, N 17 2",p1,nullptr,false,2,0,metal,-1);
+    mfdata m2;
+    const problem pb=make_problem_mf(100,84,12,m2);
+    suite_tile_one("columns 100 x 84 x 12, no tail, N 28",pb,&m2,true,2,0,metal,-1);
+    suite_tile_one("the Krylov solve on the device (N 16 4), no tail",p1,nullptr,false,2,0,metal,-1,4);
+}
+
 // ------------------------------------- 8. N 28 (the outer iteration in double-float)
 // |b - A x| / |b| in double with the problem's rows, over the active cells
 static double true_residual(const problem &pr,const std::vector<double> &u)
@@ -680,6 +745,7 @@ int main(int argc,char **argv)
     suite("flume, 1 cell wide",make_problem(200,1,10,false,false),32,0,metal);
     suite_mf(metal);
     suite_df(metal);
+    suite_tile(metal);
 
     // a device that cannot be created leaves the CPU path in place
     {
