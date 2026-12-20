@@ -168,7 +168,7 @@ void seastate_f::transport(lexer *p, ghostcell *pgc)
     if(!stationary)
     {
         if(N0!=nullptr)
-        N0->copy_from(*e->N);
+        N0->copy_from(*e->N,psolv->thread_count());
 
         // A 776 3 (Phase 26): the old time level of the age, M + dt N
         if(p->A776==3)
@@ -391,7 +391,7 @@ void seastate_f::transport_amr(lexer *p, ghostcell *pgc)
     if(!stationary)
     {
         if(N0!=nullptr)
-        N0->copy_from(*e->N);
+        N0->copy_from(*e->N,psolv->thread_count());
 
         pamr->step_begin();
         pamr->active_reset();       // Phase 30 (A 782): the first iteration of a step solves all cells

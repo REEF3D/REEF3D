@@ -211,10 +211,11 @@ kernel void k_tgather(constant sdt_par &T [[buffer(0)]], device float *N [[buffe
 }
 
 kernel void k_trows(constant sdt_par &T [[buffer(0)]], const device float *N [[buffer(1)]],
-                    device float *rows [[buffer(21)]],
+                    const device int *cs [[buffer(16)]], device float *rows [[buffer(21)]],
+                    const device float *Np [[buffer(24)]], const device int *off [[buffer(26)]],
                     uint2 g [[thread_position_in_grid]])
 {
-    sdt_rows(T,int(g.y),int(g.x),N,rows);
+    sdt_rows(T,int(g.y),int(g.x),T.pool!=0 ? Np : N,cs,off,rows);
 }
 
 kernel void k_tcell(constant sdt_par &T [[buffer(0)]], const device float *kc [[buffer(3)]],
@@ -235,9 +236,11 @@ kernel void k_tbins(constant sdt_par &T [[buffer(0)]], const device float *N [[b
                     const device float *N0 [[buffer(17)]], const device float *tf [[buffer(18)]],
                     const device float *cp [[buffer(19)]], const device float *rc [[buffer(20)]],
                     device float *kept [[buffer(22)]], const device int *col [[buffer(23)]],
+                    const device float *Np [[buffer(24)]], const device float *N0p [[buffer(25)]],
+                    const device int *off [[buffer(26)]], const device int *off0 [[buffer(27)]],
                     uint2 g [[thread_position_in_grid]])
 {
-    sdt_bins(T,int(g.y),int(g.x),N,N0,kc,us,cs,tf,col,cp,rc,Sd,Ld,kept,A,B);
+    sdt_bins(T,int(g.y),int(g.x),T.pool!=0 ? Np : N,T.pool!=0 ? N0p : N0,off,off0,kc,us,cs,tf,col,cp,rc,Sd,Ld,kept,A,B);
 }
 
 kernel void k_sweep(constant sdw_par &P [[buffer(0)]], device float *Np [[buffer(1)]], const device float *N0p [[buffer(2)]],
@@ -302,6 +305,7 @@ kernel void k_mpcell(constant sdk_par &P [[buffer(0)]], const device float *N [[
                      const device float *B [[buffer(11)]], const device int *slot [[buffer(12)]],
                      device float *NS [[buffer(13)]], const device int *cs [[buffer(16)]],
                      device float *kept [[buffer(22)]], const device int *col [[buffer(23)]],
+                     const device float *Np [[buffer(24)]], const device int *off [[buffer(26)]],
                      constant sdt_par &T [[buffer(30)]], threadgroup float *tg [[threadgroup(0)]],
                      uint gc [[threadgroup_position_in_grid]], uint t [[thread_position_in_threadgroup]],
                      uint nt [[threads_per_threadgroup]])
@@ -311,8 +315,9 @@ kernel void k_mpcell(constant sdk_par &P [[buffer(0)]], const device float *N [[
     return;
 
     const int it = int(t), nth = int(nt);
+    const device float *Nc = (T.pool!=0 ? Np : N) + sdt_nb(T,c,cs,off);
     for(int b=it; b<P.nbin; b+=nth)
-    sdm_load(P,c,b,N,tg);
+    sdm_load(b,Nc,tg);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for(int l=it; l<P.nsig; l+=nth)
     sdm_row(P,l,fr,tg);
@@ -936,6 +941,9 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             sdk_kern::sdt_par Tn = T;
             Tn.ncell = n;
             Tn.rdt = rdt;
+            //  with k_mpcell the kernels read the spectra and N_old from the pools (the gather only k and c_g)
+            const bool fromp = gather && sset && bpN;
+            Tn.pool = (fromp && mp && mpcell) ? 1 : 0;
             obj cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
             obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
 
@@ -946,11 +954,15 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             bind(e,bcp,19); bind(e,brc,20); bind(e,brows,21); bind(e,bkept,22); bind(e,bcol,23);
 
             // stage 3: the spectra, N_old, k and c_g from the pools and the sweep arrays
-            if(gather && sset && bpN)
+            if(fromp)
             {
                 bind(e,bpN,24); bind(e,bpN0,25); bind(e,boff,26); bind(e,boff0,27); bind(e,bsk,28); bind(e,bscg,29);
                 kernel_t(e,PS_TGATHER,Tn);
-                dispatch2(e,PS_TGATHER,T.nbin,n);
+                dispatch2(e,PS_TGATHER,Tn.pool!=0 ? T.nsig : T.nbin,n);
+            }
+            else
+            {
+                bind(e,bN,24); bind(e,bn0,25); bind(e,bcs,26); bind(e,bcs,27);   // not read (Tn.pool 0)
             }
 
             kernel_t(e,PS_TROWS,Tn);

@@ -112,7 +112,8 @@ public:
 
     void build(const int *mask);
     void fill(float val, int nt=1);   // nt threads (rows shared out), Phase 13
-    bool copy_from(const seastate_store&);      // same layout only (same index range, tiles and mask)
+    bool copy_from(const seastate_store&, int nth=1);   // same layout only (same index range, tiles and mask);
+                                                        // nth threads for a pool of more than 64 MB
 
     float *spec(int i, int j)
     {

@@ -491,7 +491,14 @@ struct sdt_par
     float twm, twm1, twp, twp1;
     float dtheta, te1, te0, te2;
     float tek, padf0, padf1, padf2;
+    int pool, padi0, padi1, padi2;          // 1: the spectra and N_old of a cell read from the pools (sdt_nb)
 };
+
+// the spectrum of cell c: in the pools (off[cs[c]], with P.pool) or in the fill arrays (c nbin)
+inline int sdt_nb(const sdt_par P, int c, const device int *cs, const device int *off)
+{
+    return P.pool!=0 ? off[cs[c]] : c*P.nbin;
+}
 
 // stage 3: the inputs of the fill of cell c (slot cs[c]) taken on the device from the pools of the solver and the
 // arrays of the sweeps (one bin b per work item; b < nsig also k and c_g): no copies by the CPU
@@ -500,9 +507,12 @@ inline void sdt_gather(const sdt_par P, int c, int b, const device int *cs, cons
                        device float *N, device float *N0, device float *kc, device float *cg)
 {
     const int s = cs[c];
-    N[c*P.nbin + b] = Np[off[s] + b];
-    if(P.mp!=0)
-    N0[c*P.nbin + b] = N0p[off0[s] + b];
+        if(P.pool==0)
+        {
+        N[c*P.nbin + b] = Np[off[s] + b];
+        if(P.mp!=0)
+        N0[c*P.nbin + b] = N0p[off0[s] + b];
+        }
         if(b<P.nsig)
         {
         kc[c*P.nsig + b] = swk[s*P.nsig + b];
@@ -510,9 +520,10 @@ inline void sdt_gather(const sdt_par P, int c, int b, const device int *cs, cons
         }
 }
 
-inline void sdt_rows(const sdt_par P, int c, int l, const device float *Nall, device float *rows)
+inline void sdt_rows(const sdt_par P, int c, int l, const device float *Nall, const device int *cs, const device int *off,
+                     device float *rows)
 {
-    const device float *Nl = Nall + c*P.nbin + l*P.ndir;
+    const device float *Nl = Nall + sdt_nb(P,c,cs,off) + l*P.ndir;
     float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
     int m = 0;
 
@@ -747,12 +758,13 @@ inline float sdt_sal(const sdt_par P, int l, int ismax, const device float *N, c
 }
 
 inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, const device float *N0all,
+                     const device int *off, const device int *off0,
                      const device float *kc, const device float *us, const device int *cs, const device float *tf,
                      const device int *col, const device float *cp, const device float *rc, const device float *Sd,
                      const device float *Ld, device float *kept, device float *A, device float *B)
 {
-    const device float *N = Nall + c*P.nbin;
-    const device float *N0 = N0all + c*P.nbin;
+    const device float *N = Nall + sdt_nb(P,c,cs,off);
+    const device float *N0 = N0all + (P.pool!=0 ? off0[cs[c]] : c*P.nbin);
     const device float *k = kc + c*P.nsig;
     const device float *sig = tf + P.osig;
     const device float *q = cp + c*16;
@@ -1055,7 +1067,8 @@ inline void sdt_add(const sdt_par P, int c, int m, const device int *cs, const d
 // (nbin), St two floats per half of every centre (4 nrow ndir), Et the energy of every row and the factor of the
 // interactions (nsig + 1). A half with s > 0 needs only s, one with s < 0 only its rates |s|/E+ and |s|/E- (as
 // sdk_mp_half): St holds (s, 0) for s > 0 and (-|s|/E+, |s|/E-) else. The phases, with a barrier after each:
-//   sdm_load (per bin), sdm_row (per frequency), sdm_cons (one item), sdm_s (per centre), sdm_pass1 (per bin: the
+//   sdm_load (per bin, from the spectrum Nc of the cell), sdm_row (per frequency), sdm_cons (one item), sdm_s (per
+//   centre), sdm_pass1 (per bin: the
 //   first pass, the ratio and the loss rate into the kept terms), sdm_pass2 (per bin: the gain into the kept terms).
 // A cell without the conservative DIA (slot -1) is left out as a whole.
 inline int sdm_floats(const sdk_par P)
@@ -1097,9 +1110,9 @@ inline float sdm_em(const sdk_par P, const threadgroup float *N, const device fl
          + P.awg[6]*sdm_e(P,N,fr,l+P.ism,b1)  + P.awg[7]*sdm_e(P,N,fr,l+P.ism,b0);
 }
 
-inline void sdm_load(const sdk_par P, int c, int b, const device float *Nall, threadgroup float *tg)
+inline void sdm_load(int b, const device float *Nc, threadgroup float *tg)
 {
-    tg[b] = Nall[c*P.nbin + b];
+    tg[b] = Nc[b];
 }
 
 inline void sdm_row(const sdk_par P, int l, const device float *fr, threadgroup float *tg)

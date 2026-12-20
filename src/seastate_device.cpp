@@ -145,6 +145,10 @@ namespace
             sdt_par Tn = T;
             Tn.ncell = n;
             Tn.rdt = rdt;
+            // with k_mpcell the kernels read the spectra and N_old from the pools (the gather only k and c_g)
+            Tn.pool = (gather && mp && mpcell) ? 1 : 0;
+            const float *rN = Tn.pool!=0 ? wN : pN;
+            const float *rN0 = Tn.pool!=0 ? wN0 : pn0;
 
             auto work = [&](int t)
             {
@@ -160,7 +164,7 @@ namespace
 
                     if(gather)
                     for(int c=c0; c<c1; ++c)
-                    for(int b=0; b<T.nbin; ++b)
+                    for(int b=0; b<(Tn.pool!=0 ? T.nsig : T.nbin); ++b)
                     sdt_gather(Tn,c,b,pcs,wN,wN0,woff.data(),woff0.data(),wk.data(),wcg.data(),pN,pn0,pk,pcg);
 
                     for(int c=c0; c<c1; ++c)
@@ -168,7 +172,7 @@ namespace
                     Kc.cell0 = c;
 
                     for(int l=0; l<T.nsig; ++l)
-                    sdt_rows(Tn,c,l,pN,vrows.data());
+                    sdt_rows(Tn,c,l,rN,pcs,woff.data(),vrows.data());
 
                     sdt_cell(Tn,c,vrows.data(),pk,pcg,pd,pus,pcs,tf.data(),pcp,vrc.data(),vSlot.data());
 
@@ -184,7 +188,7 @@ namespace
                         }
 
                     for(int m=0; m<T.ndir; ++m)
-                    sdt_bins(Tn,c,m,pN,pn0,pk,pus,pcs,tf.data(),col.data(),pcp,vrc.data(),vA.data(),vB.data(),pkept,
+                    sdt_bins(Tn,c,m,rN,rN0,woff.data(),woff0.data(),pk,pus,pcs,tf.data(),col.data(),pcp,vrc.data(),vA.data(),vB.data(),pkept,
                              vSA.data(),vSB.data());
 
                         if(mp && mpcell)
@@ -194,7 +198,7 @@ namespace
                         if(vSlot[c]>=0)
                         {
                         for(int b=0; b<K.nbin; ++b)
-                        sdm_load(K,c,b,pN,tg);
+                        sdm_load(b,rN + sdt_nb(Tn,c,pcs,woff.data()),tg);
                         for(int l=0; l<K.nsig; ++l)
                         sdm_row(K,l,fr.data(),tg);
                         sdm_cons(K,c,pk,pd,tg);
