@@ -1034,6 +1034,13 @@ protected:
     //  z of all its cells; false: the CPU's V-cycles
     struct rsi_vjob { int g; lexer *q; const matrix2D *M; bool rebuild; const vec2D *rv; slice *z; };
     std::function<bool(std::vector<rsi_vjob>&)> rsi_vdev;
+    //  the whole eta system of the level-0 grids on a device (NHFLOW N 60 1/2, nhflow_device_mb, without patches and
+    //  G 57): A d = r over all grids to the reduction tol (single precision, the scalars on the device), rebuild: the
+    //  rows changed since the last call. r on the own rows of every grid, d written there. Returns the iterations, -1
+    //  if the device cannot (the host solves)
+    struct rsi_kgrid { int g; lexer *q; const matrix2D *M; const vector<int> *own; slice *r; slice *d; };
+    std::function<int(std::vector<rsi_kgrid>&,bool,double,int,double&)> rsi_kdev;
+    long rsi_kfall = 0;             // the solves the host finished after the device
     vector<int> rsig;               // their ids: -1, lev[0], lev[1], ...
     int rsi_layout = -1;            // regrids at the setup
     ghostcell *rsipgc = nullptr;
@@ -1050,6 +1057,7 @@ protected:
     vector<int> rsi_ix;                         // [g+1]: the position of grid g in rsg, -1 none
     void rsi_rows0(int x, int y);               // y = A x on the own rows of the level-0 grids (level-0 fill)
     void rsi_ras(int, int);
+    bool rsi_ksolve(lexer*, double &bn, double &rn, int &iter);  // rsi_kdev: corrections until |r| <= N 44 |b|
     void rsi_grids_par(bool lev0, const std::function<void(rsi_g*)>&);   // the grids in threads (reefamr_si.cpp)
     // the rows of the grids (own or leaf) in pieces of a fixed size, in threads: f(grid, first, end) of the row list
     void rsi_rows_par(bool lev0, bool leaf, const std::function<void(rsi_g*,size_t,size_t)>&);

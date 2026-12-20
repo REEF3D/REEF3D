@@ -163,7 +163,8 @@ nhflow_device_runner* nhflow_device_runner::create_mb(lexer *p, fdm_nhf *d, ghos
     {
     cout<<"NHFLOW device: "<<mb->name()<<", "<<(p->geo_mb>0 ? "multi-block" : "refined")<<" grid of "<<mb->grids()<<" grids, "<<mb->cells()<<" cells, semi-implicit, "
         <<setprecision(4)<<double(mb->memory_bytes())/1048576.0<<" MB, the eta system of all grids: "
-        <<(mb->vcycles_on() ? "BiCGStab on the host, the V-cycles of the grids on their REEFMG devices" : "on the host")<<endl;
+        <<(mb->ksolve_on() ? "on one REEFMG device, the residual on the host" :
+           (mb->vcycles_on() ? "BiCGStab on the host, the V-cycles of the grids on their REEFMG devices" : "on the host"))<<endl;
 
     if(r->check==1)
     cout<<"NHFLOW device: REEF3D_NHFLOW_DEVICE_CHECK, every step the device against the CPU step from the CPU's state"<<endl;

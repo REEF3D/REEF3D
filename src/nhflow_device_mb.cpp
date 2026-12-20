@@ -440,6 +440,15 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
     for(nhflow_device *x : m->dev)
     m->vdev = m->vdev && x->srmg!=nullptr;
 
+    // single precision without patches: the whole eta system on one REEFMG device (kbuild); with REEF3D_NHFLOW_DEVICE_HOSTSOLVE
+    // or where it cannot be made the host's
+    if(m->dev[0]->bits==32 && p->A534==1 && !m->lv_on() && getenv("REEF3D_NHFLOW_DEVICE_HOSTSOLVE")==nullptr)
+    {
+        std::string e;
+        if(!m->kbuild(p,e))
+        m->kmsg = "the eta system on the host (the REEFMG device of all grids: "+e+")";
+    }
+
     // the tracers of all grids
     m->tr_setup();
 
@@ -458,6 +467,7 @@ nhflow_device_mb::~nhflow_device_mb()
     for(nhflow_device *x : dev)
     delete x;
 
+    delete kmg;
     delete be;
     delete ar;
 }
@@ -907,8 +917,14 @@ void nhflow_device_mb::solve(lexer *p, ghostcell *pgc)
     if(vdev)
     amr->rsi_vdev = [this](std::vector<reefamr::rsi_vjob> &jobs){ return vcycles(jobs); };
 
+    // or the whole system on one device
+    if(kmg!=nullptr)
+    amr->rsi_kdev = [this](std::vector<reefamr::rsi_kgrid> &G, bool rebuild, double tol, int maxit, double &rel)
+                    { return ksolve(G,rebuild,tol,maxit,rel); };
+
     amr->si_solve(p,pgc);
     amr->rsi_vdev = nullptr;
+    amr->rsi_kdev = nullptr;
 
     for(size_t n=0; n<dev.size(); ++n)
     {
@@ -1640,8 +1656,19 @@ std::string nhflow_device_mb::info() const
     ++npt;
     for(size_t l=1; l<lvf.size(); ++l)
     nlf += lvf[l].n;
-    s<<"multi-block semi-implicit step: "<<dev.size()<<" grids, "<<nfill<<" filled columns, "<<ssolves<<" eta solves of all grids on the host, "
-     <<1000.0*ssolve_t/double(ssolves)<<" ms each";
+    s<<"multi-block semi-implicit step: "<<dev.size()<<" grids, "<<nfill<<" filled columns, "<<ssolves<<" eta solves of all grids"
+     <<(kmg!=nullptr ? "" : " on the host")<<", "<<1000.0*ssolve_t/double(ssolves)<<" ms each";
+    if(!kmsg.empty())
+    s<<"; "<<kmsg;
+    if(kmg!=nullptr)
+    {
+    s<<": "<<ksolves<<" corrections, "<<(ksolves>0 ? double(kits)/double(ksolves) : 0.0)<<" iterations and "
+     <<(ksolves>0 ? 1000.0*kt/double(ksolves) : 0.0)<<" ms each, "<<amr->rsi_kfall<<" solves finished by the host";
+    if(kfail>0)
+    s<<", "<<kfail<<" failed on the device";
+    if(kopen>0)
+    s<<", "<<kopen<<" rows coupled to cells around a grid that stand for no grid cell";
+    }
     if(nvc>0)
     s<<", "<<nvc<<" preconditioner steps on the REEFMG devices of the grids (the V-cycles of all grids, "<<1000.0*tvc/double(nvc)<<" ms each, the rows "<<nvcrows<<" times)";
     if(nhbc>0)

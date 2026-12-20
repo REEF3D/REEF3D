@@ -121,7 +121,7 @@ namespace
 {
 // the vector space of the composite eta solve for reefamr_bicgstab
 // REEF3D_SI_PROFILE: where the time of the eta solve goes (the parts summed over the solves, printed every P 12 steps)
-enum {RP_ROWS, RP_SETUP, RP_APPLY, RP_DOT, RP_OPS, RP_RESTRICT, RP_RAS, RP_PROLONG, RP_LFILL, RP_LVC, RP_FILL, RP_WD, RP_N};
+enum {RP_ROWS, RP_SETUP, RP_APPLY, RP_DOT, RP_OPS, RP_RESTRICT, RP_RAS, RP_PROLONG, RP_LFILL, RP_LVC, RP_FILL, RP_WD, RP_KDEV, RP_N};
 struct rsi_prof
 {
     bool on = getenv("REEF3D_SI_PROFILE")!=nullptr;
@@ -1259,6 +1259,79 @@ void reefamr::rsi_ras(int r, int z)
     rsi_par((int)par.size(),nt,p0->mpirank,[&](int k){ if(par[k].second<0) cycle(par[k].first,true); else tcycle(par[k].first,par[k].second); });
 }
 
+// the eta system of the level-0 grids on a device (rsi_kdev, single precision) as iterative refinement: r = b - A x in
+// double on the host, A d = r on the device to the reduction that brings |r| to N 44 |b| (at least REEF3D_SI_KTOL,
+// default 1e-6, the limit of single precision), x += d, again from the new residual.  VVV = A x on entry.  True if |r|
+// <= N 44 |b|; false if the device failed or a correction did not halve |r| (x and VVV hold the last state: the host's
+// BiCGStab goes on from there)
+bool reefamr::rsi_ksolve(lexer *p, double &bn, double &rn, int &iter)
+{
+    static const double ktol = [](){ const char *e = getenv("REEF3D_SI_KTOL"); return (e && atof(e)>0.0) ? atof(e) : 1.0e-6; }();
+
+    std::vector<rsi_kgrid> G;
+    for(auto c : rsg)
+    if(c->lev==0)
+    G.push_back(rsi_kgrid{c->g,c->q,&c->R.e->mat(),&c->own,c->v[VR],c->v[VPH]});
+
+    auto resid = [&]()
+    {
+        rsi_rows_par(false,false,[&](rsi_g *c, size_t q0, size_t q1)
+        {
+            const vector<int> &w = c->own;
+            for(size_t q=q0; q<q1; q+=3)
+            (*c->v[VR])(w[q],w[q+1]) = (*c->v[VB])(w[q],w[q+1]) - (*c->v[VVV])(w[q],w[q+1]);
+        });
+        return sqrt(rsi_dot(VR,VR));
+    };
+
+    bn = sqrt(rsi_dot(VB,VB));
+    rn = resid();
+
+    for(int k=0; k<4 && bn>0.0 && rn>p->N44*bn && iter<p->N46; ++k)
+    {
+        double rel = 1.0;
+        double tq = rprof().on ? rsi_prof::now() : 0.0;
+        const int n = rsi_kdev(G,k==0,std::max(p->N44*bn/rn,ktol),p->N46-iter,rel);
+        if(rprof().on) rprof().t[RP_KDEV] += rsi_prof::now()-tq;
+
+        if(n<0)
+        {
+        ++rsi_kfall;
+        return false;
+        }
+
+        iter += n;
+
+        rsi_rows_par(false,false,[&](rsi_g *c, size_t q0, size_t q1)
+        {
+            const vector<int> &w = c->own;
+            for(size_t q=q0; q<q1; q+=3)
+            (*c->v[VX])(w[q],w[q+1]) += (*c->v[VPH])(w[q],w[q+1]);
+        });
+
+        tq = rprof().on ? rsi_prof::now() : 0.0;
+        rsi_apply(VX,VVV);
+        if(rprof().on) rprof().t[RP_APPLY] += rsi_prof::now()-tq;
+
+        const double r1 = resid();
+        const bool slow = !(r1<0.5*rn);
+        rn = r1;
+
+        if(slow && rn>p->N44*bn)
+        {
+        ++rsi_kfall;
+        return false;
+        }
+    }
+
+    if(bn>0.0 && rn>p->N44*bn)
+    {
+    ++rsi_kfall;
+    return false;
+    }
+    return true;
+}
+
 // the coarse correction of vector v into the interior of the level-l patches (from the parent of every 2x2 block, on
 // its rank, linear interpolation)
 void reefamr::rsi_prolong(int l, int v)
@@ -1776,8 +1849,12 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
 
         if(rprof().on) { const double t1 = rsi_prof::now(); rprof().t[RP_ROWS] += t1-tq; tq = t1; }
 
+        // the whole system on a device (rsi_kdev): one level, no coarse space
+        const bool kdev = rsi_kdev && !rsi_lev && rsics_n<=0;
+
         // G 57: the coarse operator of this pass; the patch multigrids; the tiles
         rsi_cs_build();
+        if(!kdev)
         rsi_tiles();
         if(rsi_lev)
         rsi_pmg();
@@ -1788,7 +1865,11 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
 
         double bn,rn;
         int restarts=0;
-        iter = reefamr_bicgstab(sp,p->N44,p->N46,bn,rn,nullptr,nullptr,&restarts);
+        iter = 0;
+
+        // the device's corrections; the host's BiCGStab from where they ended if they did not reach N 44
+        if(!kdev || !rsi_ksolve(p,bn,rn,iter))
+        iter += reefamr_bicgstab(sp,p->N44,p->N46,bn,rn,nullptr,nullptr,&restarts);
 
         if(iter>=p->N46 && p->mpirank==0)
         cout<<"semi-implicit, all grids: eta solve at the iteration limit N 46 = "<<p->N46<<", residual "<<(bn>0.0?rn/bn:rn)<<endl;
@@ -1887,7 +1968,7 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
         if(p->mpirank==0 && p->count%p->P12==0)
         {
             const double f = 1000.0/double(P.solves);
-            const char *nm[RP_N] = {"rows","setup","apply","dot","ops","restrict","ras","prolong","lfill","lvcycle","fill","wd"};
+            const char *nm[RP_N] = {"rows","setup","apply","dot","ops","restrict","ras","prolong","lfill","lvcycle","fill","wd","device"};
             cout<<"SI eta profile ("<<P.solves<<" solves, "<<double(P.precs)/double(P.solves)<<" prec each), ms per solve: total "<<P.total*f;
             for(int k=0; k<RP_N; ++k)
             cout<<"  "<<nm[k]<<" "<<P.t[k]*f;

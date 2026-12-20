@@ -36,6 +36,7 @@ class ioflow;
 class nhflow_device;
 class nhflow_momentum_SI;
 class nhflow_device_backend;
+class reefmg_device;
 struct nhf_arena;
 struct nhflow_stage_obj;
 
@@ -72,6 +73,7 @@ public:
     std::string info() const;
     double dxmin() const {return dxm;}
     bool vcycles_on() const {return vdev;}
+    bool ksolve_on() const {return kmg!=nullptr;}
     std::string failure() const;
 
 private:
@@ -136,6 +138,24 @@ private:
     bool vcycles(std::vector<reefamr::rsi_vjob>&);
     long nvc = 0, nvcrows = 0;
     double tvc = 0.0;
+
+    //  single precision (N 60 1, 2), without patches: the whole eta system of all level-0 grids on ONE REEFMG device
+    //  (reefamr::rsi_kdev): the grids side by side in one level 0, apart by at least the coarsening of the hierarchy so
+    //  that no coarse cell holds two grids (one V-cycle is the V-cycles of all grids: the preconditioner of rsi_ras),
+    //  the cells around a grid that stand for cells of another grid read those in the operator of the Krylov solve
+    //  (RMG_RS); BiCGStab with the scalars on the device (krylov_gpu).  REEF3D_NHFLOW_DEVICE_HOSTSOLVE: the host's
+    struct kgrid { int n=0, x0=0, nx=0, ny=0; };
+    reefmg_device *kmg = nullptr;
+    std::vector<kgrid> kg;                  // the level-0 grids in the device (n: the index of dev)
+    int klev = 0, kNX = 0, kNY = 0, ky0 = 0, kbatch = 1;
+    long ksi = 0, khh = 0;
+    long kring = 0, kopen = 0;              // the cells around the grids that read another grid; couplings to no cell
+    long ksolves = 0, kits = 0, kfail = 0;
+    double kt = 0.0, kworst = 0.0;
+    std::string kmsg;
+    long kq(int X, int Y) const {return (X+1)*ksi + ((X+Y)&1)*khh + ((Y+1)>>1);}
+    bool kbuild(lexer*, std::string &err);
+    int ksolve(std::vector<reefamr::rsi_kgrid>&, bool rebuild, double tol, int maxit, double &rel);
 
     // the blocks with open faces (G 54, B 522: ioflow_amr_block): their boundary values from the host (nhflow_device::hbc)
     struct hostbc

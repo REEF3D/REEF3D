@@ -806,6 +806,37 @@ inline void rmg_apply(const rmg_lp P, int m, int r, int k, int mode,
     y[q] = (mode!=0) ? f[q] - a : a;
 }
 
+//  rmg_apply on a level 0 of several grids (RMG_RS): a neighbour that stands for a cell of another grid takes the
+//  value of that cell
+inline float rmg_ring_u(const device float *u, const device int *rs, int q)
+{
+    const int s = rs[q];
+    return (s>=0) ? u[s] : u[q];
+}
+
+inline void rmg_apply_ring(const rmg_lp P, int m, int r, int k, int mode,
+                           const device float *f, const device float *u, device float *y,
+                           const device float *cp, const device float *cn,
+                           const device float *cs, const device float *cw,
+                           const device float *ce, const device float *ct,
+                           const device float *cb, const device int *rs)
+{
+    if(m>=P.hh)
+    return;
+    const rmg_ijk x = rmg_cell(m,r,k,P.ny);
+    if(!x.ok || x.i>=P.nx)
+    return;
+    const int q = rmg_q(x.i,x.j,x.k,P.hh,P.si,P.sk);
+    const int o = (1-2*x.c)*P.hh;
+    float a = cp[q]*u[q] + cn[q]*rmg_ring_u(u,rs,q+P.si+o) + cs[q]*rmg_ring_u(u,rs,q-P.si+o)
+                         + cw[q]*rmg_ring_u(u,rs,q+o+x.b) + ce[q]*rmg_ring_u(u,rs,q+o+x.b-1);
+    if(x.k<P.nz-1)
+    a += ct[q]*u[q+P.sk];
+    if(x.k>0)
+    a += cb[q]*u[q-P.sk];
+    y[q] = (mode!=0) ? f[q] - a : a;
+}
+
 //  ------------------------------------ level 0 without its stored rows (N 27)
 //  FNPF (matrix_diag::fnpf_columns, written by reefmg_core::device_upload):
 //  mc holds 16 planes of one layer each, plane c at c*sk, the column (i,j) at

@@ -70,7 +70,7 @@ enum rmg_array {RMG_P=0, RMG_N, RMG_S, RMG_W, RMG_E, RMG_T, RMG_B, RMG_TC, RMG_T
                 RMG_KR, RMG_KP, RMG_KV, RMG_KY, RMG_KZ, RMG_KT, RMG_KD, RMG_MC, RMG_ML,
                 RMG_PL, RMG_NL, RMG_SL, RMG_WL, RMG_EL, RMG_TL, RMG_BL, RMG_MCL, RMG_MLL,
                 RMG_DX, RMG_DB, RMG_DR, RMG_DV, RMG_DT,
-                RMG_DP, RMG_DH, RMG_DS, RMG_DY, RMG_DZ, RMG_DD, RMG_NARRAY};
+                RMG_DP, RMG_DH, RMG_DS, RMG_DY, RMG_DZ, RMG_DD, RMG_RS, RMG_NARRAY};
 
 //  RMG_MC, RMG_ML: level 0 without its stored rows (N 27, FNPF): RMG_MCN planes of one
 //  layer of per-column data, and the per-layer factors (4 nz floats), see rmg_mf_row in
@@ -90,6 +90,10 @@ const int RMG_MCN=16;
 //  RMG_DX, RMG_DB, RMG_DR, RMG_DV, RMG_DT; the single ones p, the shadow residual, s, y = V p,
 //  z = V s: RMG_DP, RMG_DH, RMG_DS, RMG_DY, RMG_DZ; RMG_DD the partial sums (2 RMG_DOTG pairs)
 
+//  RMG_RS: level 0 of several grids in one hierarchy (rmg_level_desc::ring, NHFLOW multi-block eta system on a
+//  device): for every place of the level the place whose value the operator of the Krylov solve (k_apply) reads
+//  there instead of its own, -1 none; the cells around a grid that stand for cells of another grid.  The V-cycle
+//  does not read it (the grids are uncoupled there: one V-cycle of every grid at once)
 //  work items of a dot product, each summing every RMG_DOTG-th entry
 const int RMG_DOTG=16384;
 //  floats after the partial sums in RMG_KD: the scalars of krylov_gpu (rmg_kern::RMG_KS_*) and the sums of k_ksum
@@ -114,7 +118,7 @@ struct rmg_layout
     int hh,si;   // entries per colour of a row, row length (see reefmg_device_kernels.h)
     long sk;     // plane
 
-    rmg_layout(int nx,int ny,int nz,bool h16,bool kry=false,bool mf=false,bool df=false)
+    rmg_layout(int nx,int ny,int nz,bool h16,bool kry=false,bool mf=false,bool df=false,bool ring=false)
     {
         hh=(ny+3)/2;
         si=2*hh;
@@ -141,6 +145,7 @@ struct rmg_layout
             if(a>=RMG_DX && a<=RMG_DT) n=df? N*8 : 0;
             if(a>=RMG_DP && a<=RMG_DZ) n=df? N*4 : 0;
             if(a==RMG_DD) n=df? 2L*RMG_DFGMAX*8 : 0;
+            if(a==RMG_RS) n=ring? N*4 : 0;
             o+=(n+255)/256*256;
         }
         bytes=o;
@@ -154,6 +159,7 @@ struct rmg_level_desc
     int kry;        // level 0: the vectors of the Krylov solve (krylov()), 0 or 1
     int mf=0;       // level 0: the per-column data of N 27 (RMG_MC, RMG_ML): 0, 1 or 2, see RMG_MCN
     int df=0;       // level 0: the arrays of the outer iteration in double-float (N 28, outer_df())
+    int ring=0;     // level 0: the ring sources of the Krylov operator (RMG_RS)
 };
 
 class reefmg_device
