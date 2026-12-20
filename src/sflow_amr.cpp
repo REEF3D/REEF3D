@@ -3673,6 +3673,10 @@ void sflow_amr::print(lexer *p, fdm2D *b, ghostcell *pgc)
     if(p->P51>0)
     gauges(p,b,pgc);
 
+    // multi-block: the maxima of the run on the blocks (as sflow_vtp_fsf::start for the native grid, after a step)
+    if(p->count>0)
+    max_update(p);
+
     if(p->mpirank==0 && (p->count%p->P12==0 || doprint))
     logout<<p->count<<" \t "<<setprecision(10)<<p->simtime<<" \t "<<p->dt<<" \t "<<patches_total<<" \t "<<cells_total<<" \t "
           <<setprecision(15)<<m<<" \t "<<setprecision(6)<<(m-m0)/(fabs(m0)>1.0e-20?m0:1.0)<<endl;
@@ -3747,17 +3751,10 @@ void sflow_amr::print(lexer *p, fdm2D *b, ghostcell *pgc)
     ++printcount_amr;
 }
 
-// surface elevation at the P 51 gauges from the finest grid that holds them (interpolated between
-// the cell centres, as the WSF file)
-// the grid and the cell of every gauge (P 51): the finest grid whose cell holds it, kept while the grids stay (the search
-// over all cells took ~2 ms per step with ten gauges on the full Oslofjord grid): gk_g -2 none, -1 level 0, else the patch
-void sflow_amr::locate_gauges(lexer *p)
+// curvilinear grid: the cell whose quadrilateral holds the point (the ring of a multi-block native grid excluded)
+bool sflow_amr::find_cell(lexer *q, int i0, int i1, int j0, int j1, double x, double y, int &ii, int &jj)
 {
-    const int ng = p->P51;
-
-    // curvilinear grid: the cell whose quadrilateral holds the point (the ring of a multi-block
-    // native grid excluded)
-    auto inquad = [&](lexer *q, int a, int d, double x, double y)
+    auto inquad = [&](int a, int d)
     {
         const int o[5][2] = {{0,0},{1,0},{1,1},{0,1},{0,0}};
         for(int k=0; k<4; ++k)
@@ -3770,59 +3767,70 @@ void sflow_amr::locate_gauges(lexer *p)
         return true;
     };
 
-    auto find = [&](lexer *q, int i0, int i1, int j0, int j1, double x, double y, int &ii, int &jj)
+    ii=-1; jj=-1;
+    if(q->geo_curv==1 && q->XN2D!=nullptr)
     {
-        ii=-1; jj=-1;
-        if(q->geo_curv==1 && q->XN2D!=nullptr)
-        {
-            for(int a=i0; a<=i1; ++a)
-            for(int d=j0; d<=j1; ++d)
-            {
-                if(q==p0 && nblk>0 && nring[lij(q,a,d)]==1)
-                continue;
-                if(inquad(q,a,d,x,y))
-                {
-                    ii=a; jj=d;
-                    return true;
-                }
-            }
-            return false;
-        }
         for(int a=i0; a<=i1; ++a)
-        if(x>=q->XN[a+marge] && x<q->XN[a+1+marge]) { ii=a; break; }
-        if(sy==0)
-        jj=j0;      // 2D grid: one cell in y
-        else
-        for(int a=j0; a<=j1; ++a)
-        if(y>=q->YN[a+marge] && y<q->YN[a+1+marge]) { jj=a; break; }
-        return ii>=0 && jj>=0;
-    };
+        for(int d=j0; d<=j1; ++d)
+        {
+            if(q==p0 && nblk>0 && nring[lij(q,a,d)]==1)
+            continue;
+            if(inquad(a,d))
+            {
+                ii=a; jj=d;
+                return true;
+            }
+        }
+        return false;
+    }
+    for(int a=i0; a<=i1; ++a)
+    if(x>=q->XN[a+marge] && x<q->XN[a+1+marge]) { ii=a; break; }
+    if(sy==0)
+    jj=j0;      // 2D grid: one cell in y
+    else
+    for(int a=j0; a<=j1; ++a)
+    if(y>=q->YN[a+marge] && y<q->YN[a+1+marge]) { jj=a; break; }
+    return ii>=0 && jj>=0;
+}
 
+// the finest grid of this rank whose cell holds the point: -1 level 0, else the patch, -2 none; its cell
+int sflow_amr::locate_point(lexer *p, double x, double y, int &gi, int &gj)
+{
+    int g=-2, ii, jj;
+    double l=-1.0;
+    gi=gj=-1;
+    if(find_cell(p,0,NX0-1,0,NY0-1,x,y,ii,jj))
+    {
+        l=0.0;
+        g=-1; gi=ii; gj=jj;
+    }
+    for(int n=0; n<int(P.size()); ++n)
+    {
+        reefamr_patch *c = P[n];
+        if(c->lev>l && find_cell(c->pp,EXT,EXT+c->nx-1,EY,EY+c->ny-1,x,y,ii,jj))
+        {
+            l=c->lev;
+            g=n; gi=ii; gj=jj;
+        }
+    }
+    return g;
+}
+
+// the grid and the cell of every gauge (P 51): the finest grid whose cell holds it, kept while the grids stay (the search
+// over all cells took ~2 ms per step with ten gauges on the full Oslofjord grid): gk_g -2 none, -1 level 0, else the patch
+void sflow_amr::locate_gauges(lexer *p)
+{
+    const int ng = p->P51;
     gk_g.assign(ng,-2);
     gk_i.assign(ng,-1);
     gk_j.assign(ng,-1);
     for(int k=0; k<ng; ++k)
-    {
-        int ii,jj;
-        double l=-1.0;
-        if(find(p,0,NX0-1,0,NY0-1,p->P51_x[k],p->P51_y[k],ii,jj))
-        {
-            l=0.0;
-            gk_g[k]=-1; gk_i[k]=ii; gk_j[k]=jj;
-        }
-        for(int n=0; n<int(P.size()); ++n)
-        {
-            reefamr_patch *c = P[n];
-            if(c->lev>l && find(c->pp,EXT,EXT+c->nx-1,EY,EY+c->ny-1,p->P51_x[k],p->P51_y[k],ii,jj))
-            {
-                l=c->lev;
-                gk_g[k]=n; gk_i[k]=ii; gk_j[k]=jj;
-            }
-        }
-    }
+    gk_g[k] = locate_point(p,p->P51_x[k],p->P51_y[k],gk_i[k],gk_j[k]);
     gk_gen = plan_gen;
 }
 
+// surface elevation at the P 51 gauges from the finest grid that holds them (interpolated between
+// the cell centres, as the WSF file)
 void sflow_amr::gauges(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     const int ng = p->P51;

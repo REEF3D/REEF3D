@@ -122,6 +122,9 @@ private:
     void device_mb_si_solve();
     bool device_mb_si_timestep(lexer*, ghostcell*);
     bool device_mb_outputs(lexer*, fdm2D*, ghostcell*);
+    bool device_mb_max_active() const;                  // the maxima of the run on the devices of the blocks
+    void device_mb_max_step(lexer*, bool);
+    void device_mb_max_pull();
     void device_mb_ts_launch();
     bool device_mb_gauges_full() const;
     sflow_device *pdev = nullptr;

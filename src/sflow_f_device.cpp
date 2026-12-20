@@ -324,12 +324,27 @@ void sflow_f::device_max(lexer *p, fdm2D *b, bool pull)
         const char *e = getenv("REEF3D_SFLOW_DEVICE_MAXHOST");
         dmax = (m!=nullptr && pdev->max_active() && (b->met==nullptr || (!b->met->wind && !b->met->pressure)) && p->I45==0 && !(e!=nullptr && atoi(e)==1)) ? 1 : 0;
 
+        // a multi-block grid: the blocks on their devices too (sflow_amr::max_set)
+        if(dmax==1 && pdmb!=nullptr && !device_mb_max_active())
+        dmax = 0;
+
         if(dmax==1)
         m->device = true;
+
+        if(dmax==1 && pdmb!=nullptr)
+        pamr->max_device = true;
     }
 
     if(pull && dmax==1 && dmax_started)
-    pdev->max_pull(p,pprint->maxima());
+    {
+        sflow_print_max *m = pprint->maxima();
+        pdev->max_pull([m](long q, const double *v) { m->device_set(q,v); });
+        m->device_started();
+
+        // a multi-block grid: the blocks (sflow_amr::max_set)
+        if(pdmb!=nullptr)
+        device_mb_max_pull();
+    }
 }
 
 void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -604,6 +619,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     if(dmax==1 && p->simtime>=p->P113)
     {
     pdev->max_step(p->simtime,MIN(p->dt_old,p->simtime-p->P113),!dmax_started,p->P114,p->y_dir);
+
+    if(pdmb!=nullptr)
+    device_mb_max_step(p,!dmax_started);
+
     dmax_started = true;
     }
 

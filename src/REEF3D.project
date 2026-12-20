@@ -1602,6 +1602,7 @@
         <File Name="sflow_amr.cpp"/>
         <File Name="sflow_amr_sed.cpp"/>
         <File Name="sflow_amr_ckpt.cpp"/>
+        <File Name="sflow_amr_max.cpp"/>
         <File Name="sflow_f_ckpt.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="FNPF">

@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include <vector>
 
 #include<vector>
+#include<functional>
 
 class lexer;
 class fdm2D;
@@ -226,8 +227,6 @@ sflow_device_backend* sflow_device_metal_create(std::string &err);
 #define REEF3D_SFLOW_METAL 0
 #endif
 
-class sflow_print_max;
-
 class sflow_device
 {
 public:
@@ -366,10 +365,11 @@ public:
     double mb_sc(int k) const {return get(SIA_SC,k);}
 
     //  the maxima of the run (P 112, P 115) on the device: after a step from P 113 on (t the time, dtw the part of the
-    //  step in the window, start: the first step of the window); to the host (sflow_print_max::device_set) when it writes
+    //  step in the window, start: the first step of the window); to the host when it writes: f(q, v) for every cell
+    //  of the grid, q its lexer index, v the fields max_eta .. class (sflow_print_max::device_set, sflow_amr::max_set)
     bool max_active() const {return mxon;}
     void max_step(double t,double dtw,bool start,double p114,double ydir);
-    void max_pull(lexer*,sflow_print_max*);
+    void max_pull(const std::function<void(long,const double*)> &f);
     //  the sum of WL a over the cells q, WL as pull gives it after a step (sflow_amr::mass without the fields on the host)
     double mb_mass(const std::vector<long> &q,const std::vector<double> &a) const;
     void mb_sc_set(int k,double v) {set(SIA_SC,k,v);}

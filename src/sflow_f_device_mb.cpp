@@ -560,6 +560,31 @@ bool sflow_f::device_mb_gauges_full() const
     return pdmb->gfull || pdmb->gedge;
 }
 
+// the maxima of the run (P 112, P 115) on the devices of the blocks: after a step, and to sflow_amr when the host writes them
+bool sflow_f::device_mb_max_active() const
+{
+    for(auto *d : pdmb->dev)
+    if(!d->max_active())
+    return false;
+    return true;
+}
+
+void sflow_f::device_mb_max_step(lexer *p, bool start)
+{
+    for(auto *d : pdmb->dev)
+    d->max_step(p->simtime,MIN(p->dt_old,p->simtime-p->P113),start,p->P114,p->y_dir);
+}
+
+void sflow_f::device_mb_max_pull()
+{
+    device_mb &M = *pdmb;
+    for(size_t k=0; k<M.dev.size(); ++k)
+    {
+        const int id = M.blk[k].id;
+        M.dev[k]->max_pull([this,id](long q, const double *v) { pamr->max_set(id,q,v); });
+    }
+}
+
 // the reductions of the time step of the blocks start with the native grid's (sflow_f: before pdev->si_timestep)
 void sflow_f::device_mb_ts_launch()
 {

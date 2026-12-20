@@ -22,7 +22,6 @@ Architect: Hans Bihs
 
 #include"sflow_device.h"
 #include"sflow_curv.h"
-#include"sflow_print_max.h"
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -1690,9 +1689,9 @@ void sflow_device::max_step(double t,double dtw,bool start,double p114,double yd
     launch(SIK_MAX,a,17,ny,nx);
 }
 
-void sflow_device::max_pull(lexer *p,sflow_print_max *m)
+void sflow_device::max_pull(const std::function<void(long,const double*)> &f)
 {
-    if(!mxon || m==nullptr)
+    if(!mxon)
     return;
 
     std::string e;
@@ -1717,9 +1716,8 @@ void sflow_device::max_pull(lexer *p,sflow_print_max *m)
         v[5]=get(SIA_MXD,q) + get(SIA_MXDL,q);
         v[6]=tm(get(SIA_MXF,q));
         v[7]=get(SIA_MXC,q);
-        m->device_set(p,i+io,j,v);
+        f(q+qo,v);
     }
-    m->device_started();
 }
 
 //  the water depth of pull_range after a step (pre false), summed with the weights a over the cells q
