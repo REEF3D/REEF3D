@@ -46,6 +46,13 @@ Author: Hans Bihs
 #include"CPM.h"
 #include"rheology_cfd_3phase.h"
 #include"cfd_device.h"
+#include"face_density.h"
+
+namespace
+{
+    // the face densities of the projection that is running (one projection at a time)
+    face_density facedens;
+}
 
 // REEF3D_CFD_DEVICE_TIME=1: where the time of the projection goes (rank 0, at the steps of P 12)
 namespace
@@ -176,6 +183,10 @@ void pjm_corr::amr_prepare(lexer *p, fdm *a, poisson *ppois, ghostcell *pgc, fie
 
     rhs(p,a,pgc,uvel,vvel,wvel,alpha);
     prj_lap(PT_RHS);
+
+    // the density of the faces once for the matrix and the velocity correction
+    facedens.fill(p,a,pd);
+    face_density::current = &facedens;
     
     ppois->start(p,a,pcorr);
 
@@ -201,6 +212,9 @@ void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &
 	ucorr(p,a,uvel,alpha);
 	vcorr(p,a,vvel,alpha);
 	wcorr(p,a,wvel,alpha);
+
+    facedens.drop();
+    face_density::current = nullptr;
     prj_lap(PT_VEL);
 }
 
@@ -221,14 +235,14 @@ void pjm_corr::ucorr(lexer* p, fdm* a, field& uvel,double alpha)
     ULOOP
     if(!solid_face_closed(p,a,i,j,k,1,0,0))
 	uvel(i,j,k) -= forcing_open_face(p,a,i,j,k,0)*alpha*p->dt*CPOR1*PORVAL1*((pcorr(i+1,j,k)-pcorr(i,j,k))
-	/(p->DXP[IP]*pd->roface(p,a,1,0,0)));
+	/(p->DXP[IP]*((facedens.ok(a) && face_density::has(p,i,j,k)) ? facedens.rx[IJK] : pd->roface(p,a,1,0,0))));
     return;
     }
 
 	ULOOP
     if(!solid_face_closed(p,a,i,j,k,1,0,0))
 	uvel(i,j,k) -= alpha*p->dt*CPOR1*PORVAL1*((pcorr(i+1,j,k)-pcorr(i,j,k))
-	/(p->DXP[IP]*pd->roface(p,a,1,0,0)));
+	/(p->DXP[IP]*((facedens.ok(a) && face_density::has(p,i,j,k)) ? facedens.rx[IJK] : pd->roface(p,a,1,0,0))));
 }
 
 void pjm_corr::vcorr(lexer* p, fdm* a, field& vvel,double alpha)
@@ -248,7 +262,7 @@ void pjm_corr::vcorr(lexer* p, fdm* a, field& vvel,double alpha)
 	VLOOP
     if(!solid_face_closed(p,a,i,j,k,0,1,0))
 	vvel(i,j,k) -= forcing_open_face(p,a,i,j,k,1)*alpha*p->dt*CPOR2*PORVAL2*((pcorr(i,j+1,k)-pcorr(i,j,k))
-	/(p->DYP[JP]*pd->roface(p,a,0,1,0)));
+	/(p->DYP[JP]*((facedens.ok(a) && face_density::has(p,i,j,k)) ? facedens.ry[IJK] : pd->roface(p,a,0,1,0))));
     return;
     }
 
@@ -256,7 +270,7 @@ void pjm_corr::vcorr(lexer* p, fdm* a, field& vvel,double alpha)
 	VLOOP
     if(!solid_face_closed(p,a,i,j,k,0,1,0))
 	vvel(i,j,k) -= alpha*p->dt*CPOR2*PORVAL2*((pcorr(i,j+1,k)-pcorr(i,j,k))
-	/(p->DYP[JP]*pd->roface(p,a,0,1,0)));
+	/(p->DYP[JP]*((facedens.ok(a) && face_density::has(p,i,j,k)) ? facedens.ry[IJK] : pd->roface(p,a,0,1,0))));
 }
 
 void pjm_corr::wcorr(lexer* p, fdm* a, field& wvel,double alpha)
@@ -274,14 +288,14 @@ void pjm_corr::wcorr(lexer* p, fdm* a, field& wvel,double alpha)
     WLOOP
     if(!solid_face_closed(p,a,i,j,k,0,0,1))
 	wvel(i,j,k) -= forcing_open_face(p,a,i,j,k,2)*alpha*p->dt*CPOR3*PORVAL3*((pcorr(i,j,k+1)-pcorr(i,j,k))
-	/(p->DZP[KP]*pd->roface(p,a,0,0,1)));
+	/(p->DZP[KP]*((facedens.ok(a) && face_density::has(p,i,j,k)) ? facedens.rz[IJK] : pd->roface(p,a,0,0,1))));
     return;
     }
 
 	WLOOP
     if(!solid_face_closed(p,a,i,j,k,0,0,1))
 	wvel(i,j,k) -= alpha*p->dt*CPOR3*PORVAL3*((pcorr(i,j,k+1)-pcorr(i,j,k))
-	/(p->DZP[KP]*pd->roface(p,a,0,0,1)));
+	/(p->DZP[KP]*((facedens.ok(a) && face_density::has(p,i,j,k)) ? facedens.rz[IJK] : pd->roface(p,a,0,0,1))));
 }
 
 void pjm_corr::presscorr(lexer* p, fdm* a, field& uvel, field& vvel, field& wvel, field& pcorr, double alpha)
