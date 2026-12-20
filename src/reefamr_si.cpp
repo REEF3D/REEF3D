@@ -38,6 +38,16 @@ Architect: Hans Bihs
 #include<cmath>
 #include<limits>
 #include<mpi.h>
+#include<thread>
+#include<memory>
+#include<mutex>
+#include<condition_variable>
+#include<atomic>
+#include<functional>
+#include<cstdlib>
+#ifdef __linux__
+#include<sched.h>
+#endif
 
 //  The semi-implicit free surface on the grids of the mesh refinement: one eta system over the leaf cells of all
 //  grids (see reefamr.h).  The level-0 part (the native grid and the blocks 1.. of a multi-block grid: their own
@@ -115,6 +125,115 @@ struct rsi_space
     void op_x(double alp, double om) { a->rsi_op_x(alp,om); }
     void op_restart() { a->rsi_restart(); }
 };
+}
+
+// ------------------------------------------------------------------------------------------- threads
+// the V-cycles of the grids of this rank in threads (rsi_ras): a pool made at the first use, its threads wait between
+// the calls. Every grid is one job with its own data (its multigrid, its slices), so the result does not depend on
+// the number of threads or on which thread runs a grid: bitwise the same as one after the other
+namespace
+{
+struct rsi_pool
+{
+    std::vector<std::thread> th;
+    std::mutex m;
+    std::condition_variable go, done;
+    long gen = 0;
+    int busy = 0;
+    bool stop = false;
+    int njob = 0;
+    std::atomic<int> next{0};
+    const std::function<void(int)> *job = nullptr;
+
+    explicit rsi_pool(int n)
+    {
+        for(int k=0; k<n; ++k)
+        th.emplace_back([this](){ work(); });
+    }
+
+    ~rsi_pool()
+    {
+        {
+        std::lock_guard<std::mutex> l(m);
+        stop = true;
+        }
+        go.notify_all();
+        for(std::thread &t : th)
+        t.join();
+    }
+
+    void take()
+    {
+        for(int k=next.fetch_add(1); k<njob; k=next.fetch_add(1))
+        (*job)(k);
+    }
+
+    void work()
+    {
+        long seen = 0;
+        for(;;)
+        {
+            {
+            std::unique_lock<std::mutex> l(m);
+            go.wait(l,[&](){ return stop || gen!=seen; });
+            if(stop)
+            return;
+            seen = gen;
+            }
+
+            take();
+
+            {
+            std::lock_guard<std::mutex> l(m);
+            if(--busy==0)
+            done.notify_one();
+            }
+        }
+    }
+
+    // the jobs 0 .. n-1, the calling thread takes part
+    void run(int n, const std::function<void(int)> &f)
+    {
+        {
+        std::lock_guard<std::mutex> l(m);
+        job = &f;
+        njob = n;
+        next = 0;
+        busy = (int)th.size();
+        ++gen;
+        }
+        go.notify_all();
+
+        take();
+
+        std::unique_lock<std::mutex> l(m);
+        done.wait(l,[&](){ return busy==0; });
+        job = nullptr;
+    }
+};
+
+// threads of the V-cycles (the calling one included): REEF3D_SI_THREADS, else on one rank one per grid up to the cores
+// of the machine, on several ranks 1 (the ranks share the cores)
+int rsi_threads(int ngrids, int nranks)
+{
+    int n = 1;
+    const char *e = getenv("REEF3D_SI_THREADS");
+    if(e!=nullptr)
+    n = std::max(atoi(e),1);
+    else
+    if(nranks==1)
+    {
+    n = std::max(int(std::thread::hardware_concurrency()),1);
+#ifdef __linux__
+    // the cores this process may run on (mpirun binds a rank to one core unless --bind-to none)
+    cpu_set_t cs;
+    CPU_ZERO(&cs);
+    if(sched_getaffinity(0,sizeof(cs),&cs)==0)
+    n = std::max(CPU_COUNT(&cs),1);
+#endif
+    }
+    return std::min(n,std::max(ngrids,1));
+}
 }
 
 // ------------------------------------------------------------------------------------------- grids
@@ -250,11 +369,16 @@ void reefamr::rsi_setup()
         // level 0: the V-cycle preconditioner of every grid (native: over its ranks; blocks: on their rank)
         if(c->lev==0)
         {
+            // not on the Metal GPU whatever N 16 (N 60 1 sets N 16 5): reefmg2D(.., host)
             if(g<0)
-            c->mg = new reefmg2D(q,rsipgc);
+            c->mg = new reefmg2D(q,rsipgc,false,true);
 
             else
-            rsi_run(g,[&](){ c->mg = new reefmg2D(q,rsipgc,true); });
+            rsi_run(g,[&](){ c->mg = new reefmg2D(q,rsipgc,true,true); });
+
+            // the matrix is fixed over a pass of the wetting and drying iteration (rebuild at its first V-cycle): the
+            // V-cycles after the first copy the right-hand side only (the same values as a full copy)
+            c->mg->set_keep_matrix(true);
 
             c->rv = new vec2D(q,max(c->nrow,1));
             c->z = new slice4(q);
@@ -824,11 +948,9 @@ void reefamr::rsi_ras(int r, int z)
         }
     }
 
-    for(auto c : rsg)
+    // one grid: the residual into its right-hand side, the V-cycle, the result on its own rows
+    auto cycle = [&](rsi_g *c, bool local)
     {
-        if(c->lev>0)
-        continue;
-
         const int g = c->g;
         lexer *q = c->q;
         matrix2D &M = const_cast<matrix2D&>(c->R.e->mat());
@@ -841,7 +963,7 @@ void reefamr::rsi_ras(int r, int z)
         for(size_t k=0; k<w.size(); k+=3)
         rv.V[w[k+2]] = R(w[k],w[k+1]);
 
-        if(g<0)
+        if(g<0 || local)
         c->mg->vcycle(q,rsipgc,*c->z,M,rv,c->rebuild);
 
         else
@@ -851,7 +973,51 @@ void reefamr::rsi_ras(int r, int z)
 
         for(size_t k=0; k<w.size(); k+=3)
         Z(w[k],w[k+1]) = (*c->z)(w[k],w[k+1]);
+    };
+
+    // the grids whose V-cycle makes no MPI call (no rebuild, no neighbour ranks: reefmg2D::cycle_local) in threads,
+    // the others here, one after the other (a rebuild coarsens, with reductions)
+    static std::unique_ptr<rsi_pool> pool;
+    static int nthr = -1;
+    std::vector<rsi_g*> par;
+
+    for(auto c : rsg)
+    {
+        if(c->lev>0)
+        continue;
+
+        if(!c->rebuild && c->mg->cycle_local(c->R.e->mat()))
+        par.push_back(c);
+        else
+        cycle(c,false);
     }
+
+    if(par.empty())
+    return;
+
+    const int nt = rsi_threads((int)par.size(),p0->mpi_size);
+
+    if(nt<2 || par.size()<2)
+    {
+        for(auto c : par)
+        cycle(c,true);
+        return;
+    }
+
+    if(!pool || (int)pool->th.size()<nt-1)
+    {
+        pool.reset();
+        pool.reset(new rsi_pool(nt-1));
+        if(nthr<0 && p0->mpirank==0)
+        cout<<"semi-implicit, all grids: the V-cycles of the grids in "<<nt<<" threads (REEF3D_SI_THREADS)"<<endl;
+        nthr = nt;
+    }
+
+    // the largest grid first (it bounds the time)
+    std::stable_sort(par.begin(),par.end(),[](const rsi_g *a, const rsi_g *b){ return a->nrow>b->nrow; });
+
+    const std::function<void(int)> f = [&](int k){ cycle(par[k],true); };
+    pool->run((int)par.size(),f);
 }
 
 // the coarse correction of vector v into the interior of the level-l patches (from the parent of every 2x2 block, on

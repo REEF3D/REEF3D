@@ -237,6 +237,10 @@ public:
     void set_agglomeration(int mode){aggmode=(mode==1?1:0);}
     void set_agglomeration_cycles(int n){agg_cycles=(n>0?n:1);}
     bool agglomerated() const {return aggon;}
+    //  a V-cycle of this core makes no MPI call: no neighbour ranks, no agglomerated coarse solve, not on a
+    //  device (several cores may then cycle in threads of their own, reefamr::rsi_ras)
+    bool mpi_free() const {return nbx0==MPI_PROC_NULL && nbx1==MPI_PROC_NULL && nby0==MPI_PROC_NULL
+                                  && nby1==MPI_PROC_NULL && !aggon && !devmode;}
     //  cells of the global coarsest level that is agglomerated
     long agglomerated_cells() const {return agg_cells;}
     //  the stages, for the log: "124 -> 30 -> 7 -> 1 ranks, at most 8680
