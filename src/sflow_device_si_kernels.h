@@ -2370,21 +2370,38 @@ SFL_INL void sis_yflux_rk(const sfl_par P, int gj, int i,
     sis_flux_e(q,j<0 ? q+1 : q,j<0 ? 1.0f : -1.0f,edy,P.nx,j<0 ? 0 : 1,i,U,V,qyn,fyu,fyv,j<0 ? P.oym : P.oyp,j<0 ? q : q+1);
 }
 
-//  predictor of the explicit terms; fsx, fsy: the sources (Coriolis force)
+//  predictor of the explicit terms; fsx, fsy: the sources (met_forcing::source_sflow: the wind stress and the air pressure
+//  gradient of W 200 with the depth at t^n (WL0 of sflow_momentum_SI), the Coriolis force of the stage state)
 SFL_INL void sis_pred(const sfl_par P, int j, int i,
                       const device sfr *uh, const device sfr *vh, const device sfr *uhs, const device sfr *vhs,
                       const device sfl_u8 *wet,
                       const device sfr *fxu, const device sfr *fxv, const device sfr *fyu, const device sfr *fyv,
                       device sfr *uhp, device sfr *vhp, device sfr *fsx, device sfr *fsy,
                       const device sfr *rdx, const device sfr *rdy, const device sfr *fc,
-                      const device sfr *uhd, const device sfr *vhd, const device sfr *met)
+                      const device sfr *uhd, const device sfr *vhd, const device sfr *met,
+                      const device sfr *eta, const device sfr *el, const device sfr *dep)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
     const int w = int(wet[q]);
     const sfr rx = rdx[i+3], ry = rdy[j+3];
-    const sfr sx = P.cor!=0 ? fc[q]*vhs[q] : 0.0f;
-    const sfr sy = P.cor!=0 ? -fc[q]*uhs[q] : 0.0f;
+    sfr sx = 0.0f, sy = 0.0f;
+    if((P.mw & 1)!=0 && w==1)
+    {
+        sx += fc[5*q+1];
+        sy += fc[5*q+2];
+    }
+    if((P.mw & 2)!=0 && w==1)
+    {
+        const sfr h0 = sfl_wl(eta[q],el[q],dep[q]);
+        sx -= h0*fc[5*q+3];
+        sy -= h0*fc[5*q+4];
+    }
+    if(P.cor!=0)
+    {
+        sx += fc[5*q]*vhs[q];
+        sy -= fc[5*q]*uhs[q];
+    }
     sfr F, G;
 
     //  curvilinear grid: the fluxes per face length over the face lengths and the area of the cell (sflow_curv::div)
@@ -4722,7 +4739,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_CELL_A,sis_cell_a(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],b[12],b[13],f[14],f[15],f[16],f[17],b[18],b[19],f[20])) \
     SFL_SI_LOOP(SIK_XFLUX,sis_xflux(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],b[18],f[19],f[20],f[21])) \
     SFL_SI_LOOP(SIK_YFLUX,sis_yflux(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],b[18],f[19],f[20],f[21])) \
-    SFL_SI_LOOP(SIK_PRED,sis_pred(P,x,y,f[0],f[1],f[2],f[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18])) \
+    SFL_SI_LOOP(SIK_PRED,sis_pred(P,x,y,f[0],f[1],f[2],f[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],f[21])) \
     SFL_SI_LOOP(SIK_XASM,sis_xasm(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18])) \
     SFL_SI_LOOP(SIK_YASM,sis_yasm(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18])) \
     SFL_SI_LOOP(SIK_RHS,sis_rhs(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15])) \

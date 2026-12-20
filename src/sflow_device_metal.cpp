@@ -300,10 +300,11 @@ kernel void k_sis_pred(constant sfl_par &P [[buffer(0)]],
                   device float *fsy [[buffer(13)]], const device float *rdx [[buffer(14)]],
                   const device float *rdy [[buffer(15)]], const device float *fc [[buffer(16)]],
                   const device float *uhd [[buffer(17)]], const device float *vhd [[buffer(18)]],
-                  const device float *met [[buffer(19)]],
+                  const device float *met [[buffer(19)]], const device float *eta [[buffer(20)]],
+                  const device float *el [[buffer(21)]], const device float *dep [[buffer(22)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_pred(P,int(g.x),int(g.y),uh,vh,uhs,vhs,wet,fxu,fxv,fyu,fyv,uhp,vhp,fsx,fsy,rdx,rdy,fc,uhd,vhd,met);
+    sis_pred(P,int(g.x),int(g.y),uh,vh,uhs,vhs,wet,fxu,fxv,fyu,fyv,uhp,vhp,fsx,fsy,rdx,rdy,fc,uhd,vhd,met,eta,el,dep);
 }
 
 kernel void k_sis_xasm(constant sfl_par &P [[buffer(0)]],

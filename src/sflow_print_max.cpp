@@ -187,8 +187,34 @@ void sflow_print_max::outvalues(const double *m, bool st, double *v)
 
 void sflow_print_max::update(lexer *p, fdm2D *b, ghostcell *pgc)
 {
+    // N 60: the device keeps the fields of the water; the host the largest wind and the lowest air pressure (its
+    // met_forcing has them, W 200)
     if(device)
-    return;
+    {
+        met_forcing *m = b->met;
+        if(p->simtime<p->P113 || m==nullptr || (!m->wind && !m->pressure))
+        return;
+
+        if(!wp_started)
+        {
+            SLICEBASELOOP
+            {
+            (*mx[WIND])(i,j) = 0.0;
+            (*mx[PA])(i,j) = -unset_value;
+            }
+            wp_started = true;
+        }
+
+        SLICELOOP4
+        {
+            if(m->wind)
+            (*mx[WIND])(i,j) = MAX((*mx[WIND])(i,j), sqrt(m->U10(i,j)*m->U10(i,j) + m->V10(i,j)*m->V10(i,j)));
+
+            if(m->pressure)
+            (*mx[PA])(i,j) = MIN((*mx[PA])(i,j), m->Pa(i,j));
+        }
+        return;
+    }
 
     // a continued run (I 45): the window may have started before (the fields of the checkpoint)
     if(!checked)

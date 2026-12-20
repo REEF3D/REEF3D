@@ -43,7 +43,7 @@ Architect: Hans Bihs
 namespace
 {
 // time of the main thread for the output of a run on the device
-struct { int pulls=0; double pull=0.0, fsf=0.0, bed=0.0; } dev_out;
+struct { int pulls=0; double pull=0.0, fsf=0.0, bed=0.0, met=0.0; } dev_out;
 }
 
 // SFLOW on a device (N 60, sflow_device.h). The device holds the state and runs the steps; the fields of fdm2D are
@@ -313,16 +313,17 @@ void sflow_f::device_probes(lexer *p, fdm2D *b, ghostcell *pgc)
 }
 
 // The maxima of the run (P 112, P 115, sflow_print_max) on the device (sflow_device::max_step after every step): the
-// host takes them (pull true) when it reads the fields, so the outputs and checkpoints that write them have them. A run
-// with wind or pressure (W 200) keeps them on the host, and so does a continued run (I 45: the window of the
-// checkpoint is on the host). REEF3D_SFLOW_DEVICE_MAXHOST=1 keeps them on the host.
+// host takes them (pull true) when it reads the fields, so the outputs and checkpoints that write them have them. With
+// wind and pressure (W 200) the host keeps the largest wind and the lowest pressure (its met_forcing has them). A
+// continued run (I 45: the window of the checkpoint is on the host) keeps them on the host, and so does
+// REEF3D_SFLOW_DEVICE_MAXHOST=1.
 void sflow_f::device_max(lexer *p, fdm2D *b, bool pull)
 {
     if(dmax<0)
     {
         sflow_print_max *m = pprint!=nullptr ? pprint->maxima() : nullptr;
         const char *e = getenv("REEF3D_SFLOW_DEVICE_MAXHOST");
-        dmax = (m!=nullptr && pdev->max_active() && (b->met==nullptr || (!b->met->wind && !b->met->pressure)) && p->I45==0 && !(e!=nullptr && atoi(e)==1)) ? 1 : 0;
+        dmax = (m!=nullptr && pdev->max_active() && p->I45==0 && !(e!=nullptr && atoi(e)==1)) ? 1 : 0;
 
         // a multi-block grid: the blocks on their devices too (sflow_amr::max_set)
         if(dmax==1 && pdmb!=nullptr && !device_mb_max_active())
@@ -477,6 +478,20 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         std::vector<double> t;
         const double r = pflow->device_gen_targets(p,t);
         pdev->gen_targets(t,r);
+    }
+
+    // W 200: the wind stress and the air pressure gradient at the start of the step (met_forcing::update on the host, as
+    // the CPU step: met_forcing::source_sflow), to the devices
+    if(pdev->met_forcing_on())
+    {
+        const double mt0=pgc->timer();
+        b->met->update(p,pgc);
+        pdev->met_set(p,b);
+
+        if(pdmb!=nullptr)
+        device_mb_met(p,pgc);
+
+        dev_out.met+=pgc->timer()-mt0;
     }
 
     if(pdev->semi_implicit())
@@ -706,7 +721,12 @@ void sflow_f::device_end(lexer *p)
 
     // what the output cost the main thread (the device waits meanwhile)
     cout<<"SFLOW device: fields to the host "<<dev_out.pulls<<" times, "<<setprecision(4)<<dev_out.pull<<" s; printer of the free surface "
-        <<dev_out.fsf<<" s, of the bed "<<dev_out.bed<<" s"<<endl;
+        <<dev_out.fsf<<" s, of the bed "<<dev_out.bed<<" s";
+
+    if(pdev->met_forcing_on())
+    cout<<"; wind and air pressure (W 200: met_forcing on the host, to the devices) "<<dev_out.met<<" s";
+
+    cout<<endl;
 
     // the launches the host queued and the times it waited for the device
     const double st = double(std::max(p->count,1));

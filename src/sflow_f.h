@@ -123,6 +123,7 @@ private:
     bool device_mb_si_timestep(lexer*, ghostcell*);
     bool device_mb_outputs(lexer*, fdm2D*, ghostcell*);
     bool device_mb_max_active() const;                  // the maxima of the run on the devices of the blocks
+    void device_mb_met(lexer*, ghostcell*);             // W 200 on the devices of the blocks
     void device_mb_max_step(lexer*, bool);
     void device_mb_max_pull();
     void device_mb_ts_launch();

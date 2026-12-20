@@ -72,7 +72,8 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_KS2,                            // g n^2 (Manning)
                 SFA_FEX, SFA_FUX, SFA_FVX, SFA_FEY, SFA_FUY, SFA_FVY,
                 SFA_KL,                             // factor of the positivity limiter
-                SFA_FC,                             // Coriolis parameter (W 211)
+                SFA_FC,                             // Coriolis parameter (W 211), wind stress Tx, Ty and air pressure
+                                                    //     gradient Gx, Gy (W 200, met_forcing): 5 per cell
                 SFA_EDX, SFA_EDY,                   // state of the ghost cells of open edges, 5 numbers per cell of an edge
                 SFA_CX, SFA_CY,                     // WENO coefficients of the faces, 36 arrays each
                 SFA_RDX, SFA_RDY,                   // 1/dx, 1/dy of the cells
@@ -166,6 +167,7 @@ struct sfl_host_par
     int io=0;
     int curv=0;
     int tg=1, nlv=0, nnu=0, nnc=0, gno=0;
+    int mw=0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -189,6 +191,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.io=H.io; Q.iopad=0;
     Q.curv=H.curv; Q.cvpad=0;
     Q.tg=H.tg; Q.nlv=H.nlv; Q.nnu=H.nnu; Q.nnc=H.nnc; Q.gno=H.gno; Q.gnpad=0;
+    Q.mw=H.mw; Q.mwpad=0;
 }
 
 class sflow_device_backend
@@ -368,6 +371,11 @@ public:
     //  step in the window, start: the first step of the window); to the host when it writes: f(q, v) for every cell
     //  of the grid, q its lexer index, v the fields max_eta .. class (sflow_print_max::device_set, sflow_amr::max_set)
     bool max_active() const {return mxon;}
+
+    //  W 200: the wind stress and the air pressure gradient of the step from met_forcing (after met_forcing::update at
+    //  the start of the step, on the host)
+    bool met_forcing_on() const {return P.mw!=0;}
+    void met_set(lexer*,fdm2D*);
     void max_step(double t,double dtw,bool start,double p114,double ydir);
     void max_pull(const std::function<void(long,const double*)> &f);
     //  the sum of WL a over the cells q, WL as pull gives it after a step (sflow_amr::mass without the fields on the host)

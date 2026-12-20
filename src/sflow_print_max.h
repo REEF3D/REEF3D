@@ -127,6 +127,7 @@ private:
     slice4 *mx[nfield];
 
     bool started = false, checked = false;
+    bool wp_started = false;    // N 60: the host has started the wind and pressure fields
     bool has_wind = false, has_pressure = false;
     int *ploc;                  // P 115: the point is in a fluid cell of this rank
     int *pli, *plj;             // ... its cell

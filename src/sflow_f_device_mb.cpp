@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"slice2.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"met_forcing.h"
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"sflow_momentum_SI.h"
@@ -558,6 +559,24 @@ bool sflow_f::device_mb_outputs(lexer *p, fdm2D *b, ghostcell *pgc)
 bool sflow_f::device_mb_gauges_full() const
 {
     return pdmb->gfull || pdmb->gedge;
+}
+
+// W 200: the wind stress and the air pressure gradient of the blocks at the start of the step (their met_forcing, at the
+// time of their lexer, which follows the native one: device_follow)
+void sflow_f::device_mb_met(lexer *p, ghostcell *pgc)
+{
+    device_mb &M = *pdmb;
+    pamr->device_follow(p);
+    reefamr_comms_off guard(pgc);
+    for(size_t k=0; k<M.dev.size(); ++k)
+    {
+        lexer *pp = M.blk[k].pp;
+        fdm2D *pb = M.blk[k].b;
+        if(pb->met==nullptr || !M.dev[k]->met_forcing_on())
+        continue;
+        pb->met->update(pp,pgc);
+        M.dev[k]->met_set(pp,pb);
+    }
 }
 
 // the maxima of the run (P 112, P 115) on the devices of the blocks: after a step, and to sflow_amr when the host writes them

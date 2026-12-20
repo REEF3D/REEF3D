@@ -79,8 +79,43 @@ void sflow_amr::max_attach(lexer *p, sflow_print_max *pm)
 
 void sflow_amr::max_update(lexer *p)
 {
-    if(!max_on(p) || max_device || p->simtime<p->P113)
+    if(!max_on(p) || p->simtime<p->P113)
     return;
+
+    // N 60: the devices keep the fields of the water; the host the largest wind and the lowest air pressure (W 200)
+    if(max_device)
+    {
+        for(int id : lev[0])
+        {
+            sflow_amr_patch *c = SP(id);
+            lexer *pp = c->pp;
+            met_forcing *mf = c->b->met;
+            if(c->mx[0].empty() || mf==nullptr || (!mf->wind && !mf->pressure))
+            continue;
+            if(!c->mxwp)
+            {
+                for(int ii=EXT; ii<EXT+c->nx; ++ii)
+                for(int jj=EY; jj<EY+c->ny; ++jj)
+                {
+                    c->mx[WIND][mlij(pp,ii,jj)] = 0.0;
+                    c->mx[PA][mlij(pp,ii,jj)] = -sflow_print_max::unset();
+                }
+                c->mxwp = true;
+            }
+            for(int ii=EXT; ii<EXT+c->nx; ++ii)
+            for(int jj=EY; jj<EY+c->ny; ++jj)
+            {
+                const int q = mlij(pp,ii,jj);
+                if(pp->flagslice4[q]<=0)
+                continue;
+                if(mf->wind)
+                c->mx[WIND][q] = MAX(c->mx[WIND][q], sqrt(mf->U10(ii,jj)*mf->U10(ii,jj) + mf->V10(ii,jj)*mf->V10(ii,jj)));
+                if(mf->pressure)
+                c->mx[PA][q] = MIN(c->mx[PA][q], mf->Pa(ii,jj));
+            }
+        }
+        return;
+    }
 
     const double un = sflow_print_max::unset();
     const double t = p->simtime;

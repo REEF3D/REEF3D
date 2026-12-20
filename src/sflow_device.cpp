@@ -319,8 +319,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "the slide layer (W 150)";
     if(p->W120>0 || p->W90>0)
     return "rheology (W 90, W 120)";
-    if(p->W200>0 || (b->met!=nullptr && (b->met->wind || b->met->pressure)))
-    return "wind and air pressure (W 200)";
+    if(p->W200>0 && p->W207==7)
+    return "the drag of the sea state (W 207 7)";
     if(p->F74>0)
     return "the staged release (F 74)";
     if(p->imin!=-3 || p->jmin!=-3 || p->imax!=p->knox+6 || p->jmax!=p->knoy+6)
@@ -634,6 +634,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
         if(a==SFA_EDX) n=10L*ny*w;
         if(a==SFA_EDY) n=10L*nx*w;
         if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
+            if(a==SFA_FC) n=5L*N*w;
         if(a>=SFA_WET0) n=N;
         o+=(n+255)/256*256;
     }
@@ -702,6 +703,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_EDX) n=10L*ny*w;
             if(a==SFA_EDY) n=10L*nx*w;
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
+            if(a==SFA_FC) n=5L*N*w;
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
             if(a==SIA_NB) n=N*w;
@@ -786,6 +788,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_EDX) n=10L*ny*w;
             if(a==SFA_EDY) n=10L*nx*w;
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
+            if(a==SFA_FC) n=5L*N*w;
             if(a>=SFA_WET0 && a<SFA_N) n=N;
             if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SIA_SEX) n=28L*ny*w;
@@ -853,6 +856,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.fric=(p->A218==1) ? 1 : 0;
     P.rb=rb;
     P.cor=(b->met!=nullptr && b->met->coriolis) ? 1 : 0;
+    P.mw=(b->met!=nullptr && b->met->wind) ? (1 | (b->met->pressure ? 2 : 0)) : 0;
     P.oxm=p->open_xm; P.oxp=p->open_xp; P.oym=p->open_ym; P.oyp=p->open_yp;
     //  in- and outflow (B 60): its sides are open edges of kind 2 (inflow) and 3 (outflow)
     {
@@ -1098,7 +1102,9 @@ void sflow_device::push(lexer *p,fdm2D *b)
         const double mn=pow(std::max(b->ks.V[h],0.0),1.0/6.0)/20.0;
         set(SFA_KS2,q,g*mn*mn);
 
-        set(SFA_FC,q,P.cor!=0 ? b->met->Fc.V[h] : 0.0);
+        set(SFA_FC,5*q,P.cor!=0 ? b->met->Fc.V[h] : 0.0);
+        for(int k=1;k<5;++k)
+        set(SFA_FC,5*q+k,0.0);
     }
 
     //  open edges: the ghost cells as the host holds them, the level of the cell at the edge
@@ -1671,6 +1677,31 @@ template<class R> void sflow_device::pull_out(fdm2D *b,int i0,int i1,int j0,int 
         b->eta.V[q+qo]=double(O[2*k]) + double(O[2*k+1]);
         b->WL.V[q+qo]=wl;
         b->hp.V[q+qo]=wl;
+    }
+}
+
+//  ------------------------------------------------------------ wind and air pressure (W 200)
+//  the wind stress and the air pressure gradient of met_forcing (after its update at the start of the step) into the
+//  device: Tx, Ty, Gx, Gy of every cell of the grid (met_forcing::source_sflow: Ty, Gy only with j_dir 1)
+void sflow_device::met_set(lexer *p,fdm2D *b)
+{
+    if(P.mw==0 || b->met==nullptr)
+    return;
+
+    std::string e;
+    be->sync(e);
+
+    met_forcing *m=b->met;
+    const bool jd=(p->j_dir==1);
+    for(int i=-1;i<=nx;++i)
+    for(int j=-1;j<=ny;++j)
+    {
+        const long q=(long)(i+3)*nj + j+3;
+        const long h=q+qo;
+        set(SFA_FC,5*q+1,m->Tx.V[h]);
+        set(SFA_FC,5*q+2,jd ? m->Ty.V[h] : 0.0);
+        set(SFA_FC,5*q+3,(P.mw & 2)!=0 ? m->Gx.V[h] : 0.0);
+        set(SFA_FC,5*q+4,(P.mw & 2)!=0 && jd ? m->Gy.V[h] : 0.0);
     }
 }
 

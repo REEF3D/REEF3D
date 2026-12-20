@@ -173,6 +173,7 @@ struct sflow_amr_patch : public reefamr_patch
     // sflow_print_max by lexer index; mxst: the window of P 113 has started
     vector<double> mx[10];
     bool mxst = false;
+    bool mxwp = false;              // N 60: the host has started the wind and pressure fields of the block
 
     // its grid id (Boussinesq u_a, set by bq_setup)
     int bqid = -1;
