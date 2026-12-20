@@ -270,6 +270,7 @@ public:
     void max_attach(lexer*, sflow_print_max*);
     void max_update(lexer*);
     bool max_device = false;
+    bool max_device_wp = false;
     void max_set(int id, long q, const double *v);
 
     // S 10: sediment transport on all grids (sflow_amr_sed.cpp): the level-0 sediment_f hands its step over

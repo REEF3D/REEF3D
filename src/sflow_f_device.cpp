@@ -34,6 +34,7 @@ Architect: Hans Bihs
 #include"sflow_vtp_bed.h"
 #include"sflow_print_max.h"
 #include"met_forcing.h"
+#include"met_provider.h"
 #include"lagoon_output.h"
 #include"regression_dump.h"
 #include<iostream>
@@ -65,6 +66,10 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     std::vector<double> gw;
     int gsw = 0;
     const bool gen = pflow->device_gen(p,gi,gj,gw,gsw);
+
+    // W 200: the records of the file around the start, so that the devices can take it (sflow_device: mev)
+    if(b->met!=nullptr && b->met->wind)
+    b->met->provider()->update(p,pgc,p->simtime);
 
     string err;
     pdev = new sflow_device(p,b,err,gen ? (int)gi.size() : 0);
@@ -330,10 +335,16 @@ void sflow_f::device_max(lexer *p, fdm2D *b, bool pull)
         dmax = 0;
 
         if(dmax==1)
-        m->device = true;
+        {
+            m->device = true;
+            m->device_wp = pdev->met_on_device();
+        }
 
         if(dmax==1 && pdmb!=nullptr)
-        pamr->max_device = true;
+        {
+            pamr->max_device = true;
+            pamr->max_device_wp = pdev->met_on_device();
+        }
     }
 
     if(pull && dmax==1 && dmax_started)
@@ -485,8 +496,18 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     if(pdev->met_forcing_on())
     {
         const double mt0=pgc->timer();
-        b->met->update(p,pgc);
-        pdev->met_set(p,b);
+
+        // the file of W 200 2 evaluated by the devices (met_step), else met_forcing on the host (met_set)
+        if(pdev->met_on_device())
+        {
+            b->met->provider()->update(p,pgc,p->simtime);
+            pdev->met_step(p);
+        }
+        else
+        {
+            b->met->update(p,pgc);
+            pdev->met_set(p,b);
+        }
 
         if(pdmb!=nullptr)
         device_mb_met(p,pgc);
@@ -648,6 +669,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     {
     device_pull(p,b,pgc);
     device_max(p,b,true);
+
+    // W 200 evaluated on the devices: the fields of the host met_forcing for the outputs that write them
+    if(pdev->met_on_device())
+    b->met->update(p,pgc);
 
     if(pdmb!=nullptr)
     device_mb_pull(p,b,pgc);

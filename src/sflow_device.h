@@ -116,6 +116,12 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_MXE, SIA_MXTE, SIA_MXH, SIA_MXU, SIA_MXTU,   // the maxima of the run (P 112, P 115): level, its time,
                    SIA_MXD, SIA_MXDL, SIA_MXF, SIA_MXC,             // depth, speed, its time, flood duration (two numbers),
                                                                     // first flood time, class (sis_max)
+                   SIA_MXW, SIA_MXPA,               // ... the largest wind and the lowest air pressure (W 200 on the device)
+                   SIA_MST, SIA_MGG, SIA_MUV,       // W 200 on the device (sis_mcell, sis_mgrad): the stencil of a cell in the
+                                                    //     records (a, ai, aj, aij, wx, wy), the geometry of the gradient
+                                                    //     (curvilinear: xe ye xn yn det; else the two widths at 0 and 3),
+                                                    //     u10, v10, pa of the cell
+                   SIA_MR0, SIA_MR1,                // ... the two records of the file around the time (u10, v10, pa of the window)
                    SIA_OL,                          // the explicit step: the cells of the outflow sides with the level of F 50 2/3
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
@@ -168,6 +174,8 @@ struct sfl_host_par
     int curv=0;
     int tg=1, nlv=0, nnu=0, nnc=0, gno=0;
     int mw=0;
+    int mev=0, mlaw=0, mnw=0, mcurv=0;
+    double mtw=0.0, mra=0.0, mrp=0.0, mcap=0.0, mflo=0.0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -192,6 +200,8 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.curv=H.curv; Q.cvpad=0;
     Q.tg=H.tg; Q.nlv=H.nlv; Q.nnu=H.nnu; Q.nnc=H.nnc; Q.gno=H.gno; Q.gnpad=0;
     Q.mw=H.mw; Q.mwpad=0;
+    Q.mev=H.mev; Q.mlaw=H.mlaw; Q.mnw=H.mnw; Q.mcurv=H.mcurv;
+    Q.mtw=REAL(H.mtw); Q.mra=REAL(H.mra); Q.mrp=REAL(H.mrp); Q.mcap=REAL(H.mcap); Q.mflo=REAL(H.mflo); Q.mfpad=REAL(0.0);
 }
 
 class sflow_device_backend
@@ -376,6 +386,10 @@ public:
     //  the start of the step, on the host)
     bool met_forcing_on() const {return P.mw!=0;}
     void met_set(lexer*,fdm2D*);
+    //  ... evaluated on the device from the file of W 200 2 (mev: sis_mcell, sis_mgrad); met_step instead of met_set
+    bool met_on_device() const {return P.mw!=0 && mev;}
+    void met_ini(lexer*);
+    void met_step(lexer*);
     void max_step(double t,double dtw,bool start,double p114,double ydir);
     void max_pull(const std::function<void(long,const double*)> &f);
     //  the sum of WL a over the cells q, WL as pull gives it after a step (sflow_amr::mass without the fields on the host)
@@ -471,6 +485,10 @@ private:
     int io=0;                // the cells of the lexer's grid left out at -i (tlo)
     bool tslaunched=false;   // si_timestep_launch has queued the reduction
     bool mxon=false;         // the maxima of the run on the device (P 112, P 115)
+    bool mev=false;          // W 200 evaluated on the device (met_step)
+    long mnw=0;              // ... the nodes of the window of a record
+    int mrec[2]={-2,-2};     // ... the records on the device
+    class met_forcing *mfo=nullptr;
     long qo=0;               // io*nj: the lexer's index of the device's cell q is q + qo
     double tsg=0.0;          // timestep(): the largest signal speed per cell size
     long N=0;

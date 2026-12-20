@@ -28,6 +28,10 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"weno_nug_func.h"
 #include"met_forcing.h"
+#include<limits>
+#include"met_provider.h"
+#include"met_file.h"
+#include"met_drag.h"
 #include"ioflow.h"
 #include<chrono>
 #include<unordered_map>
@@ -602,6 +606,26 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     idiff=si && p->A212==2;
     //  the maxima of the run (P 112, P 115) on the device (sflow_f::device_max decides whether it uses them)
     mxon=(p->P112>0 || p->P115>0);
+    //  W 200 evaluated on the device: the file of W 200 2 (not moving, its records loaded: sflow_f::device_ini), not the
+    //  drag of the sea state; REEF3D_SFLOW_DEVICE_METHOST=1 keeps it on the host (met_set)
+    mev=false;
+    mnw=0;
+    mfo=b->met;
+    if(b->met!=nullptr && b->met->wind && p->W207!=7 && getenv("REEF3D_SFLOW_DEVICE_METHOST")==nullptr)
+    {
+        met_file *mf=b->met->provider()->file();
+        if(mf!=nullptr && mf->device_ok())
+        {
+            mev=true;
+            mnw=mf->window_nodes();
+        }
+    }
+    P.mev=mev ? 1 : 0;
+    P.mnw=mnw;
+    P.mcurv=(p->geo_curv==1) ? 1 : 0;
+    P.mlaw=met_drag_law(p->W207,p->W200);
+    P.mcap=p->W213;
+    P.mflo=p->W214;
     prof=getenv("REEF3D_SFLOW_DEVICE_PROFILE")!=nullptr;
     ktime.assign(SIK_N,0.0);
     kcnt.assign(SIK_N,0);
@@ -742,6 +766,11 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_GN) n=2L*std::max(ngl+ndg+ngx,1)*w;
             if(a==SIA_MBM) n=N;
             if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
+            if(a==SIA_MXW || a==SIA_MXPA) n=(mxon && mev) ? N*w : w;
+            if(a==SIA_MST) n=mev ? 6L*N*w : w;
+            if(a==SIA_MGG) n=mev ? 5L*N*w : w;
+            if(a==SIA_MUV) n=mev ? 3L*N*w : w;
+            if(a==SIA_MR0 || a==SIA_MR1) n=mev ? 3L*std::max(mnw,1L)*w : w;
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             o+=(n+255)/256*256;
@@ -803,6 +832,11 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_GN) n=2L*std::max(ngl+ndg+ngx,1)*w;
             if(a==SIA_MBM) n=N;
             if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
+            if(a==SIA_MXW || a==SIA_MXPA) n=(mxon && mev) ? N*w : w;
+            if(a==SIA_MST) n=mev ? 6L*N*w : w;
+            if(a==SIA_MGG) n=mev ? 5L*N*w : w;
+            if(a==SIA_MUV) n=mev ? 3L*N*w : w;
+            if(a==SIA_MR0 || a==SIA_MR1) n=mev ? 3L*std::max(mnw,1L)*w : w;
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
@@ -1106,6 +1140,9 @@ void sflow_device::push(lexer *p,fdm2D *b)
         for(int k=1;k<5;++k)
         set(SFA_FC,5*q+k,0.0);
     }
+
+    //  W 200 on the device: the stencils of the cells in the records of the file
+    met_ini(p);
 
     //  open edges: the ghost cells as the host holds them, the level of the cell at the edge
     for(int side=1;side<=4;++side)
@@ -1705,6 +1742,101 @@ void sflow_device::met_set(lexer *p,fdm2D *b)
     }
 }
 
+//  W 200 evaluated on the device (mev): the stencil of every cell in the records of the file (met_file::stencil, at the
+//  centre of the cell as met_forcing::update), the geometry of the pressure gradient (lexer::geo_grad, else the central
+//  differences); -1: no cell of the slice
+void sflow_device::met_ini(lexer *p)
+{
+    if(!mev)
+    return;
+
+    met_file *mf=mfo->provider()->file();
+    const long S=(long)p->imax*p->jmax;
+    for(long q=0;q<N;++q)
+    {
+        const long h=q+qo;
+        for(int k=0;k<6;++k)
+        set(SIA_MST,6*q+k,k==0 ? -1.0 : 0.0);
+        for(int k=0;k<5;++k)
+        set(SIA_MGG,5*q+k,0.0);
+        if(h<0 || h>=S)
+        continue;
+
+        const int ii=int(h/p->jmax)+p->imin, jj=int(h%p->jmax)+p->jmin;
+        const double x=(p->geo_curv==1) ? p->XC2D[h] : p->XP[ii+p->marge];
+        const double y=(p->geo_curv==1) ? p->YC2D[h] : p->YP[jj+p->marge];
+        int a,ai,aj,aij;
+        double wx,wy;
+        mf->stencil(x,y,a,ai,aj,aij,wx,wy);
+        set(SIA_MST,6*q,a);
+        set(SIA_MST,6*q+1,ai);
+        set(SIA_MST,6*q+2,aj);
+        set(SIA_MST,6*q+3,aij);
+        set(SIA_MST,6*q+4,wx);
+        set(SIA_MST,6*q+5,wy);
+
+        //  the gradient: the interior cells (their four neighbours in the slice)
+        if(ii<=p->imin || ii>=p->imin+p->imax-1 || jj<=p->jmin || jj>=p->jmin+p->jmax-1)
+        continue;
+        if(p->geo_curv==1)
+        {
+            const long J=p->jmax;
+            const double xe=p->XC2D[h+J]-p->XC2D[h-J], ye=p->YC2D[h+J]-p->YC2D[h-J];
+            const double xn=p->XC2D[h+1]-p->XC2D[h-1], yn=p->YC2D[h+1]-p->YC2D[h-1];
+            set(SIA_MGG,5*q,xe);
+            set(SIA_MGG,5*q+1,ye);
+            set(SIA_MGG,5*q+2,xn);
+            set(SIA_MGG,5*q+3,yn);
+            set(SIA_MGG,5*q+4,xe*yn - ye*xn);
+        }
+        else
+        {
+            set(SIA_MGG,5*q,p->DXP[ii+p->marge] + p->DXP[ii-1+p->marge]);
+            set(SIA_MGG,5*q+3,p->DYP[jj+p->marge] + p->DYP[jj-1+p->marge]);
+        }
+    }
+    mrec[0]=mrec[1]=-2;
+}
+
+//  ... every step: the records to the device when they change, the weights of the step (met_forcing::update: the ramp,
+//  rho_a/rho_w, rho_w), then u10, v10, pa, the stress (sis_mcell) and the pressure gradient (sis_mgrad); the provider is
+//  at the time of the step (met_provider::update by the caller)
+void sflow_device::met_step(lexer *p)
+{
+    if(!mev)
+    return;
+
+    met_provider *pm=mfo->provider();
+    met_file *mf=pm->file();
+
+    if(mf->rec_number(0)!=mrec[0] || mf->rec_number(1)!=mrec[1])
+    {
+        std::string e;
+        be->sync(e);
+        for(int r=0;r<2;++r)
+        {
+            const int a=(r==0) ? SIA_MR0 : SIA_MR1;
+            for(int v=0;v<3;++v)
+            {
+                const std::vector<float> &f=mf->rec_field(r,v);
+                const bool has=(long)f.size()>=mnw;
+                for(long k=0;k<mnw;++k)
+                set(a,(long)v*mnw+k,has ? double(f[k]) : 0.0);
+            }
+            mrec[r]=mf->rec_number(r);
+        }
+    }
+
+    const double r=pm->ramp(p,p->simtime);
+    P.mtw=mf->time_weight(pm->tref + pm->now());
+    P.mra=r*p->W3/p->W1;
+    P.mrp=r/p->W1;
+
+    {const int a[5]={SIA_MST,SIA_MR0,SIA_MR1,SFA_FC,SIA_MUV}; launch(SIK_MCELL,a,5,nj,ni);}
+    if((P.mw & 2)!=0)
+    {const int a[3]={SIA_MGG,SIA_MUV,SFA_FC}; launch(SIK_MGRAD,a,3,ny,nx);}
+}
+
 //  ------------------------------------------------------------ the maxima of the run
 void sflow_device::max_step(double t,double dtw,bool start,double p114,double ydir)
 {
@@ -1715,9 +1847,9 @@ void sflow_device::max_step(double t,double dtw,bool start,double p114,double yd
     set(SIA_SC,26,start ? 1.0 : 0.0);
     set(SIA_SC,27,p114);
     set(SIA_SC,28,ydir);
-    const int a[17]={SFA_ETA0+le,SFA_EL0+le,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_FL,SIA_SC,
-                     SIA_MXE,SIA_MXTE,SIA_MXH,SIA_MXU,SIA_MXTU,SIA_MXD,SIA_MXDL,SIA_MXF,SIA_MXC};
-    launch(SIK_MAX,a,17,ny,nx);
+    const int a[20]={SFA_ETA0+le,SFA_EL0+le,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_FL,SIA_SC,
+                     SIA_MXE,SIA_MXTE,SIA_MXH,SIA_MXU,SIA_MXTU,SIA_MXD,SIA_MXDL,SIA_MXF,SIA_MXC,SIA_MUV,SIA_MXW,SIA_MXPA};
+    launch(SIK_MAX,a,20,ny,nx);
 }
 
 void sflow_device::max_pull(const std::function<void(long,const double*)> &f)
@@ -1738,7 +1870,9 @@ void sflow_device::max_pull(const std::function<void(long,const double*)> &f)
         const long q=(long)(i+3)*nj + j+3;
         if(fl[q]==0)
         continue;
-        double v[8];
+        double v[10];
+        v[8]=mev ? get(SIA_MXW,q) : std::numeric_limits<double>::quiet_NaN();
+        v[9]=mev ? get(SIA_MXPA,q) : std::numeric_limits<double>::quiet_NaN();
         v[0]=tm(get(SIA_MXE,q));
         v[1]=tm(get(SIA_MXTE,q));
         v[2]=get(SIA_MXH,q);

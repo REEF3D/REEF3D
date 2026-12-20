@@ -91,6 +91,7 @@ public:
     // N 60: the maxima are kept on the device (sflow_device::max_step); update does nothing, the device sets the
     // fields of a cell (q its lexer index; v: max_eta .. class, as the fields 0..7) before every write
     bool device = false;
+    bool device_wp = false;     // ... and the largest wind and the lowest pressure too (W 200 evaluated on the device)
     void device_set(long q, const double *v);
     void device_started() {started = true; checked = true;}
 

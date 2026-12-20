@@ -30,6 +30,7 @@ Architect: Hans Bihs
 
 class ghostcell;
 class met_source;
+class met_file;
 
 /*--------------------------------------------------------------------
 REEF3D atmospheric forcing (W 200): the met provider of the rank.
@@ -70,6 +71,10 @@ public:
 
     // checks of the W 200 input, from the driver for every model
     static void check(lexer*, ghostcell*);
+
+    // the file of W 200 2 (a device evaluates it itself: sflow_device::met_ini), nullptr for the other sources
+    met_file* file() const;
+    double now() const {return tnow;}
 
     double tref = 0.0;      // absolute time of model time 0 [s since 1970]
     met_frame frame;

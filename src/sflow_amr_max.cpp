@@ -82,7 +82,10 @@ void sflow_amr::max_update(lexer *p)
     if(!max_on(p) || p->simtime<p->P113)
     return;
 
-    // N 60: the devices keep the fields of the water; the host the largest wind and the lowest air pressure (W 200)
+    // N 60: the devices keep the fields of the water; the host the largest wind and the lowest air pressure (W 200),
+    // unless the devices evaluate W 200 themselves (max_device_wp: they keep those too)
+    if(max_device && max_device_wp)
+    return;
     if(max_device)
     {
         for(int id : lev[0])
@@ -214,6 +217,11 @@ void sflow_amr::max_set(int id, long q, const double *v)
     return;
     for(int k=0; k<=CLASS; ++k)
     c->mx[k][q] = v[k];
+    if(max_device_wp && v[8]==v[8])
+    {
+        c->mx[WIND][q] = v[8];
+        c->mx[PA][q] = v[9];
+    }
     c->mxst = true;
 }
 

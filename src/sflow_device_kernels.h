@@ -180,6 +180,11 @@ struct sfl_par
     int gno, gnpad;      // curvilinear grid: the first normal of the single copies of the solid ghost cells in gn (SIA_GN)
     int mw, mwpad;       // W 200 (met_forcing): bit 0 the wind stress, bit 1 the air pressure gradient, from fc (SFA_FC: f,
                          // Tx, Ty, Gx, Gy per cell, set by the host at the start of every step: sflow_device::met_set)
+    int mev, mlaw;       // ... 1: evaluated on the device from the file of W 200 2 (sis_mcell, sis_mgrad); the drag law
+    int mnw, mcurv;      // ... the nodes of the window of a record; 1 the gradient on a curvilinear grid
+    sfr mtw, mra;        // ... the weight of the second record in time; the ramp times rho_a/rho_w (the stress)
+    sfr mrp, mcap;       // ... the ramp over rho_w (the pressure gradient); the cap of the drag (W 213)
+    sfr mflo, mfpad;     // ... the floor of the drag (W 214)
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)

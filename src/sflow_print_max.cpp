@@ -149,6 +149,13 @@ void sflow_print_max::device_set(long q, const double *v)
 {
     for(int k=0; k<=CLASS; ++k)
     mx[k]->V[q] = v[k];
+
+    // v[8], v[9]: the wind and the pressure (W 200 on the device), NaN otherwise
+    if(device_wp && v[8]==v[8])
+    {
+    mx[WIND]->V[q] = v[8];
+    mx[PA]->V[q] = v[9];
+    }
 }
 
 const char* sflow_print_max::field_name(int k)
@@ -192,7 +199,7 @@ void sflow_print_max::update(lexer *p, fdm2D *b, ghostcell *pgc)
     if(device)
     {
         met_forcing *m = b->met;
-        if(p->simtime<p->P113 || m==nullptr || (!m->wind && !m->pressure))
+        if(device_wp || p->simtime<p->P113 || m==nullptr || (!m->wind && !m->pressure))
         return;
 
         if(!wp_started)

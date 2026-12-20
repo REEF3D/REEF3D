@@ -574,8 +574,13 @@ void sflow_f::device_mb_met(lexer *p, ghostcell *pgc)
         fdm2D *pb = M.blk[k].b;
         if(pb->met==nullptr || !M.dev[k]->met_forcing_on())
         continue;
+        if(M.dev[k]->met_on_device())
+        M.dev[k]->met_step(pp);
+        else
+        {
         pb->met->update(pp,pgc);
         M.dev[k]->met_set(pp,pb);
+        }
     }
 }
 
