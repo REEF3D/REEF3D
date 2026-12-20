@@ -412,6 +412,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
 
     kgate=-1;
     kbatch=std::max(it,1);
+    nkq+=q;
     relres=(bn>0.0f)? (double)rn/(double)bn : 0.0;
     return it;
 }

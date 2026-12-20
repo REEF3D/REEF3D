@@ -1672,11 +1672,12 @@ std::string nhflow_device_mb::info() const
     {
     const double c = 1000.0/double(ksolves);
     s<<"; per correction: "<<c*ktp[0]<<" ms rows and residual in, "<<c*ktp[1]<<" ms coarsen, "<<c*ktp[2]<<" ms krylov_gpu ("
-     <<double(kmg->krylov_polls())/double(ksolves)<<" waits), "<<c*ktp[3]<<" ms d out";
+     <<double(kmg->krylov_polls())/double(ksolves)<<" waits, "<<double(kmg->krylov_queued())/double(ksolves)<<" iterations queued), "<<c*ktp[3]<<" ms d out";
     if(kmg->gpu_time()>0.0)
     s<<", "<<c*kmg->gpu_time()<<" ms GPU busy";
     s<<"; first corrections "<<double(kits-kits1)/double(std::max(ksolves-kn1,1L))<<" iterations, later ones "
-     <<double(kits1)/double(std::max(kn1,1L));
+     <<double(kits1)/double(std::max(kn1,1L))<<"; V-cycles "<<kpre<<"/"<<kpost<<" sweeps, the tail from level "
+     <<kmg->tail_level(klev)<<" of "<<klev;
     }
     const std::string kp = kmg->profile_report();
     if(!kp.empty())

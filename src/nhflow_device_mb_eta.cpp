@@ -32,6 +32,8 @@ Architect: Hans Bihs
 #include<algorithm>
 #include<cmath>
 #include<cstdlib>
+#include<cstdio>
+#include<string>
 
 // the eta system of the semi-implicit step of all level-0 grids on one REEFMG device (stage 6d of the NHFLOW device):
 // reefamr::rsi_solve hands the residual of the system (in double, from the host) to ksolve, which solves A d = r in
@@ -170,6 +172,16 @@ bool nhflow_device_mb::kbuild(lexer *p, std::string &err)
     if(getenv("REEFMG_DEVICE_TAIL")==nullptr)
     kmg->set_tail_columns(150);
 
+    if(const char *e = getenv("REEF3D_NHFLOW_DEVICE_KSWEEPS"))
+    {
+    int a=2, b=2;
+    if(sscanf(e,"%d,%d",&a,&b)==2 && a>=0 && b>=0 && a+b>0)
+    {
+    kpre = a;
+    kpost = b;
+    }
+    }
+
     klev = int(desc.size());
     const rmg_layout L(kNX,kNY,1,true,true,false,false,true);
     ksi = L.si;
@@ -256,6 +268,25 @@ bool nhflow_device_mb::kbuild(lexer *p, std::string &err)
     kmsg = "the eta system of the "+std::to_string(kg.size())+" level-0 grids on "+kmg->name()+" ("+std::to_string(kNX)+" x "
            +std::to_string(kNY)+" cells in "+std::to_string(klev)+" levels, "+std::to_string(kring)+" cells around the grids from other grids)";
     return true;
+}
+
+// the batch of krylov_gpu for a first (kind 0) or a later correction (kind 1)
+int nhflow_device_mb::kbatch_of(int kind) const
+{
+    static const int pol = [](){ const char *e = getenv("REEF3D_NHFLOW_DEVICE_KBATCH");
+                                 if(e==nullptr || std::string(e)=="min") return 0;
+                                 if(std::string(e)=="last") return -1;
+                                 return std::max(atoi(e),1); }();
+    if(pol>0)
+    return pol;
+    if(khn[kind]==0)
+    return kind==0 ? 4 : 1;
+    if(pol<0)
+    return khist[kind][(khn[kind]-1)%8];
+    int b = 1<<30;
+    for(int k=0; k<std::min(khn[kind],8); ++k)
+    b = std::min(b,khist[kind][k]);
+    return std::max(b,1);
 }
 
 // A d = r on the device: the rows of every grid into level 0 (rebuild: they changed), the residual of its own rows,
@@ -367,15 +398,16 @@ int nhflow_device_mb::ksolve(std::vector<reefamr::rsi_kgrid> &G, bool rebuild, d
         return 0;
     }
 
-    // a first correction takes about 8 iterations, a later one about 2: one batch count for each, so that neither
-    // makes the other wait for the device after every iteration
+    // a first correction takes about 6 iterations, a later one about 1: one batch for each, so that neither makes the
+    // other wait for the device after every iteration
     const int kb = rebuild ? 0 : 1;
-    kmg->set_batch(kbatch[kb]);
+    kmg->set_batch(kbatch_of(kb));
     rel = 1.0;
     const double t1 = kclock();
     ktp[0] += t1-t0-tcz;
-    const int it = kmg->krylov_gpu(klev,2,2,0,16,1,tol,std::max(maxit,1),rel);
-    kbatch[kb] = kmg->batch();
+    const int it = kmg->krylov_gpu(klev,kpre,kpost,0,16,1,tol,std::max(maxit,1),rel);
+    khist[kb][khn[kb]%8] = std::max(it,1);
+    ++khn[kb];
     const double t2 = kclock();
     ktp[2] += t2-t1;
 

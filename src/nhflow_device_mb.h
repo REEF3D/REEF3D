@@ -148,7 +148,14 @@ private:
     reefmg_device *kmg = nullptr;
     std::vector<kgrid> kg;                  // the level-0 grids in the device (n: the index of dev)
     int klev = 0, kNX = 0, kNY = 0, ky0 = 0;
-    int kbatch[2] = {2,2};                  // krylov_gpu: the iterations queued at first, of a first correction and of a later one
+    //  krylov_gpu queues a batch of iterations before it first waits for the device; the queued ones past convergence
+    //  still cost their launches (gated), a wait costs a round trip.  One record of the last 8 iteration counts for
+    //  the first and for the later corrections; the batch is their least (REEF3D_NHFLOW_DEVICE_KBATCH: min, the
+    //  default; last: the last count; a number: that many)
+    int khist[2][8] = {{0}};
+    int khn[2] = {0,0};
+    int kpre = 2, kpost = 2;                // the sweeps of the V-cycle (REEF3D_NHFLOW_DEVICE_KSWEEPS=pre,post)
+    int kbatch_of(int kind) const;
     long ksi = 0, khh = 0;
     long kring = 0, kopen = 0;              // the cells around the grids that read another grid; couplings to no cell
     long ksolves = 0, kits = 0, kfail = 0;

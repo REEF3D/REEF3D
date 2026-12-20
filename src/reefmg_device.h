@@ -215,6 +215,7 @@ public:
                    double tol,int maxit,double &relres);
     //  krylov_gpu's waits for the stop since the last reset_vcycles()
     long krylov_polls() const {return npoll;}
+    long krylov_queued() const {return nkq;}    // the iterations krylov_gpu queued (gated ones included)
     //  the iterations krylov_gpu queues before its first poll (the count of the last solve): a caller with two kinds
     //  of solve on one device (NHFLOW: the projection and the diffusion) keeps one count for each
     int batch() const {return kbatch;}
@@ -252,7 +253,7 @@ public:
 
     //  V-cycles run since the last reset (vcycle and krylov)
     long vcycles() const {return nvc;}
-    void reset_vcycles(){nvc=0; nouter=0; npoll=0;}
+    void reset_vcycles(){nvc=0; nouter=0; npoll=0; nkq=0;}
 
     int levels() const {return (int)desc.size();}
     const rmg_level_desc& level(int l) const {return desc[l];}
@@ -357,6 +358,7 @@ protected:
     long nvc=0;                 // see vcycles()
     long nouter=0;              // see outer_iterations()
     long npoll=0;               // see krylov_polls()
+    long nkq=0;                 // see krylov_queued()
     int kbatch=2;               // krylov_gpu: the iterations queued at first (the last solve's)
     int dfg=RMG_DOTG;           // work items of the outer_df kernels (REEFMG_DF_ITEMS)
 };
