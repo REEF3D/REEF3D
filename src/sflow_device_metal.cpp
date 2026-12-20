@@ -1907,7 +1907,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
                 b[n]=own[n]!=nullptr ? static_cast<sflow_device_metal*>(own[n])->buf : buf;
                 o[n]=(nsuint)aoff[n];
             }
-            encode(H,L,b,o);
+            encode(H,L,b,o,true);
         }
 
         //  the launches of this backend into the command buffers of lead (one queue: in order with the other grids)
@@ -1918,64 +1918,133 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
             sflow_device_metal *m=static_cast<sflow_device_metal*>(l);
             if(m==this || m==nullptr)
             return;
+            //  the lead's next command buffer starts with a concurrent encoder (all launches so far waited for)
+            m->sync(e);
             lead=m;
             m->fol.push_back(this);
+            qi=(int)m->fol.size();
+            m->pq.resize(m->fol.size()+1);
         }
 
-        void encode(const sfl_host_par &H,const sfl_launch &L,const obj *b,const nsuint *o)
+        //  Several grids in one stream (the lead with followers): the launches of every grid are collected and put into a
+        //  concurrent encoder in rounds - the next launch of every grid, then a barrier - so that the grids run side by side
+        //  and every grid still runs its own launches in order. A launch with the arrays of other grids (launch_x) waits
+        //  for all before it and the ones after it wait for it. Without followers a serial encoder, as before
+        //  (REEF3D_SFLOW_DEVICE_MBCONC=0: also with them).
+        struct pend
         {
-            if(lead)
+            obj pipe;
+            sfk32::sfl_par Q;
+            int na;
+            obj b[32];
+            nsuint o[32];
+            long gx, gy;
+            int one;
+        };
+
+        void encode(const sfl_host_par &H,const sfl_launch &L,const obj *b,const nsuint *o,bool cross=false)
+        {
+            pend r;
+            r.pipe=ps[L.k];
+            sfl_par_from<sfk32::sfl_par,float>(r.Q,H);
+            r.na=L.na;
+            for(int n=0;n<L.na;++n)
             {
-                lead->encode_with(H,L,b,o,ps[L.k]);
+                r.b[n]=b[n];
+                r.o[n]=o[n];
+            }
+            sfl_grid(L.k,H.nx,H.ny,H.rb,r.gx,r.gy);
+            if(L.k>=SFK_N)
+            {
+                r.gx=L.gx;
+                r.gy=L.gy;
+            }
+            r.one=L.one;
+
+            sflow_device_metal &S=lead ? *lead : *this;
+            if(S.fol.empty() || !S.conc)
+            {
+                S.emit(r);
                 return;
             }
-            encode_with(H,L,b,o,ps[L.k]);
+            if(cross)
+            {
+                S.drain();
+                S.emit(r);
+                S.barrier();
+                return;
+            }
+            S.pq[lead ? qi : 0].push_back(r);
         }
 
-        void encode_with(const sfl_host_par &H,const sfl_launch &L,const obj *b,const nsuint *o,obj pipe)
+        void begin()
         {
-            sfk32::sfl_par Q;
-            sfl_par_from<sfk32::sfl_par,float>(Q,H);
-
             if(!enc)
             {
                 pool p;
                 cb=retain(msg<obj>(queue,SFL_SEL("commandBuffer")));
+                if(fol.empty() || !conc)
                 enc=retain(msg<obj>(cb,SFL_SEL("computeCommandEncoder")));
+                else
+                enc=retain(msg<obj>(cb,SFL_SEL("computeCommandEncoderWithDispatchType:"),(nsuint)1));
             }
-            msg<void>(enc,SFL_SEL("setComputePipelineState:"),pipe);
-            msg<void>(enc,SFL_SEL("setBytes:length:atIndex:"),(const void*)&Q,(nsuint)sizeof(Q),(nsuint)0);
+        }
 
-            const ns_range r={(nsuint)1,(nsuint)L.na};
-            msg<void>(enc,SFL_SEL("setBuffers:offsets:withRange:"),b,o,r);
+        void barrier()
+        {
+            if(enc)
+            msg<void>(enc,SFL_SEL("memoryBarrierWithScope:"),(nsuint)1);
+        }
 
-            //  groups of up to 64 along the fast, contiguous, index and 256 work items in all
-            long gx,gy;
-            sfl_grid(L.k,H.nx,H.ny,H.rb,gx,gy);
-            if(L.k>=SFK_N)
+        //  the collected launches in rounds, a barrier after each
+        void drain()
+        {
+            size_t n=0;
+            for(auto &v : pq)
+            n=std::max(n,v.size());
+            for(size_t i=0;i<n;++i)
             {
-                gx=L.gx;
-                gy=L.gy;
+                for(auto &v : pq)
+                if(i<v.size())
+                emit(v[i]);
+                barrier();
             }
-            nsuint w=msg<nsuint>(pipe,SFL_SEL("maxTotalThreadsPerThreadgroup"));
+            for(auto &v : pq)
+            v.clear();
+        }
+
+        void emit(pend &r)
+        {
+            begin();
+            msg<void>(enc,SFL_SEL("setComputePipelineState:"),r.pipe);
+
+            const ns_range rg={(nsuint)1,(nsuint)r.na};
+            msg<void>(enc,SFL_SEL("setBuffers:offsets:withRange:"),(const obj*)r.b,(const nsuint*)r.o,rg);
+
+            nsuint w=msg<nsuint>(r.pipe,SFL_SEL("maxTotalThreadsPerThreadgroup"));
 
             //  one group of work items (sfl_launch::one): as many as the kernel allows, up to gx; the kernel learns
             //  their number from P.tg
-            if(L.one!=0)
+            if(r.one!=0)
             {
-                nsuint t=(nsuint)gx<w ? (nsuint)gx : w;
+                nsuint t=(nsuint)r.gx<w ? (nsuint)r.gx : w;
                 if(t<1) t=1;
-                Q.tg=(int)t;
-                msg<void>(enc,SFL_SEL("setBytes:length:atIndex:"),(const void*)&Q,(nsuint)sizeof(Q),(nsuint)0);
+                r.Q.tg=(int)t;
+                msg<void>(enc,SFL_SEL("setBytes:length:atIndex:"),(const void*)&r.Q,(nsuint)sizeof(r.Q),(nsuint)0);
                 const mtl_size grid={t,1,1}, group={t,1,1};
                 msg<void>(enc,SFL_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
                 return;
             }
 
+            msg<void>(enc,SFL_SEL("setBytes:length:atIndex:"),(const void*)&r.Q,(nsuint)sizeof(r.Q),(nsuint)0);
+
+            //  groups of up to 64 along the fast, contiguous, index and 256 work items in all
             if(w>256) w=256;
-            nsuint tx=(nsuint)(gx<64? gx : 64);
-            nsuint ty=w/tx; if(ty<1) ty=1; if(ty>(nsuint)gy) ty=(nsuint)gy;
-            const mtl_size grid={(nsuint)gx,(nsuint)gy,1}, group={tx,ty,1};
+            nsuint tx=(nsuint)(r.gx<64? r.gx : 64);
+            if(tx<1) tx=1;
+            nsuint ty=w/tx; if(ty<1) ty=1; if(ty>(nsuint)r.gy) ty=(nsuint)r.gy;
+            if(ty<1) ty=1;
+            const mtl_size grid={(nsuint)r.gx,(nsuint)r.gy,1}, group={tx,ty,1};
             msg<void>(enc,SFL_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
         }
 
@@ -1988,6 +2057,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
                 lead->flush();
                 return;
             }
+            drain();
             if(enc)
             {
                 pool p;
@@ -2051,6 +2121,10 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         std::vector<obj> done;      //  committed command buffers not waited for yet (flush)
         sflow_device_metal *lead=nullptr;           //  the backend whose command stream this one uses (share)
         std::vector<sflow_device_metal*> fol;       //  the backends that use this one's
+        std::vector<std::vector<pend>> pq=std::vector<std::vector<pend>>(1);//  the lead: the launches collected per grid (0 its own, k follower k)
+        int qi=0;                                   //  a follower: its list in the lead's pq
+        //  the grids side by side (REEF3D_SFLOW_DEVICE_MBCONC=0: one after the other in a serial encoder)
+        const bool conc=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_MBCONC"); return e==nullptr || atoi(e)>0;}();
         obj ps[SIK_N]={};
         bool good=false, fast=false, failed=false;
         const bool spin=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_SPIN"); return e==nullptr || atoi(e)>0;}();
