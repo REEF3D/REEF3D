@@ -54,6 +54,7 @@ namespace coral
         Vec3 n = Vec3::Zero(); // unit normal into the fluid
         double area = 0.0;
         double size = 0.0;     // largest distance from the centroid to a vertex
+        double warp = 0.0;     // largest distance a vertex was moved onto the plane (a waterline vertex is off z = 0 by up to that)
         int body = 0;
         bool lid = false;      // a lid panel inside the waterline (against irregular frequencies), not body surface
         bool damp = false;     // a panel of a damping patch just below the free surface outside the bodies (lid too)
@@ -72,7 +73,7 @@ namespace coral
     {
     public:
         // a panel from 3 or 4 vertices; degenerate panels (area < 1e-12 of the size squared) are skipped
-        void add(const std::vector<Vec3> &v, int body, bool lid=false);
+        void add(const std::vector<Vec3> &v, int body, bool lid=false, double warp=0.0);
         // all panels of m, scaled, rotated about z by rotz [rad] and moved by shift, for body
         void append(const panel_mesh &m, int body, double scale=1.0, double rotz=0.0, const Vec3 &shift=Vec3::Zero());
 
@@ -125,6 +126,14 @@ namespace coral
     // ASCII VTK polydata of panels with fields as cell data (ParaView; title: the file's second line, at most 255 characters)
     void write_panel_fields(const std::string &file, const std::string &title, const std::vector<panel> &p,
                             const std::vector<panel_field> &f);
+    // whether the edge from v[k] to the next vertex lies in the still water plane: both ends within tol of z = 0, tol
+    // widened by the panel's warp (a warped panel's vertices were moved onto its plane: KCS, 220 stations, up to 5e-5 m
+    // under the stern counter, where 35 of 218 waterline edges failed a test without it)
+    inline bool waterline_edge(const panel &q, int k, double tol)
+    {
+        const double t = tol + q.warp;
+        return std::fabs(q.v[k](2)) < t && std::fabs(q.v[(k + 1)%q.nv](2)) < t;
+    }
     // the mirror image of a panel about y = 0 (the normal still into the fluid, the vertices still counter-clockwise)
     panel mirrored_y(const panel &q);
 }

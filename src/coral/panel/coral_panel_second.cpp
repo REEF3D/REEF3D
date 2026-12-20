@@ -353,7 +353,7 @@ void panel_solver::fs_setup()
         {
             const Vec3 &a = q.v[k], &c = q.v[(k + 1) % q.nv];
             x0 = std::min({x0, a(0)}); x1 = std::max({x1, a(0)}); y0 = std::min({y0, a(1)}); y1 = std::max({y1, a(1)});
-            if(std::fabs(a(2)) < tol && std::fabs(c(2)) < tol && (c - a).norm() > tol) seg.push_back({a(0), a(1), c(0), c(1)});
+            if(waterline_edge(q, k, tol) && (c - a).norm() > tol) seg.push_back({a(0), a(1), c(0), c(1)});
         }
     }
     fs_c = Vec3(0.5*(x0 + x1), 0.5*(y0 + y1), 0.0);

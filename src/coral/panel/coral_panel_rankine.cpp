@@ -153,7 +153,7 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
                 {
                     std::vector<Vec3> v;
                     for(int k = 0; k < q.nv; ++k) v.push_back(q.v[k] - Vec3(0.0, o.ships[b].ref(1), 0.0));
-                    c.add(v, 0);
+                    c.add(v, 0, false, q.warp);
                 }
             wls.push_back(waterline(c));
         }
@@ -599,8 +599,7 @@ MatX rankine_seakeeping::steady_restoring(double U) const
         for(int k = 0; k < h.nv; ++k)
         {
             const Vec3 &a = h.v[k], &c = h.v[(k + 1)%h.nv];
-            const double tz = 1.0e-3*h.size;
-            if(std::fabs(a(2)) < tz && std::fabs(c(2)) < tz)
+            if(waterline_edge(h, k, 1.0e-3*h.size))
                 add(Vec3(0.5*(a(0) + c(0)), 0.5*(a(1) + c(1)), 0.0), h.n, 2.0*(c - a).norm()/nh, nullptr, -o.rho*q(i), true);
         }
     }
@@ -1142,9 +1141,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         for(int k = 0; k < h.nv; ++k)
         {
             const Vec3 &a = h.v[k], &c = h.v[(k + 1)%h.nv];
-            const double tz = 1.0e-3*h.size;
             const double nh = std::hypot(h.n(0), h.n(1));
-            if(std::fabs(a(2)) < tz && std::fabs(c(2)) < tz && nh > 0.0)
+            if(waterline_edge(h, k, 1.0e-3*h.size) && nh > 0.0)
             {
                 wl_p.push_back(i);
                 wl_a.push_back(Vec3(a(0), a(1), 0.0));

@@ -35,7 +35,7 @@ Architect: Hans Bihs
 namespace coral
 {
 
-void panel_mesh::add(const std::vector<Vec3> &vin, int body, bool lid)
+void panel_mesh::add(const std::vector<Vec3> &vin, int body, bool lid, double warp)
 {
     // consecutive duplicate vertices (a triangle written as a quadrilateral) removed
     std::vector<Vec3> v;
@@ -61,8 +61,12 @@ void panel_mesh::add(const std::vector<Vec3> &vin, int body, bool lid)
     Vec3 m = Vec3::Zero();
     for(const Vec3 &x : v) m += x;
     m /= (double)v.size();
+    q.warp = warp;             // of a panel added again (moved, mirrored): what it was moved by before
     for(int i=0; i<q.nv; ++i)
+    {
         q.v[i] = v[i] - (v[i] - m).dot(q.n)*q.n;
+        q.warp = std::max(q.warp, warp + std::fabs((v[i] - m).dot(q.n)));
+    }
     // area and centroid from the triangle fan
     double A = 0.0;
     Vec3 c = Vec3::Zero();
@@ -92,7 +96,7 @@ void panel_mesh::append(const panel_mesh &m, int body, double scale, double rotz
             const Vec3 x = scale*q.v[i];
             v.push_back(Vec3(c*x(0) - s*x(1), s*x(0) + c*x(1), x(2)) + shift);
         }
-        add(v, body, q.lid);
+        add(v, body, q.lid, scale*q.warp);
     }
 }
 
@@ -127,7 +131,7 @@ namespace
             const panel q = m.p[k];
             std::vector<Vec3> v;
             for(int i=q.nv-1; i>=0; --i) {Vec3 x = q.v[i]; x(ax) = -x(ax); v.push_back(x);}
-            m.add(v, q.body);
+            m.add(v, q.body, false, q.warp);
         }
     }
 }
@@ -593,7 +597,7 @@ int panel_mesh::add_lid(double z, double h)
             for(int k = 0; k < q.nv; ++k)
             {
                 const Vec3 &a = q.v[k], &c = q.v[(k + 1) % q.nv];
-                if(std::fabs(a(2)) < tol && std::fabs(c(2)) < tol && (c - a).norm() > tol)
+                if(waterline_edge(q, k, tol) && (c - a).norm() > tol)
                 {
                     seg.push_back({a(0), a(1), c(0), c(1)});
                     len += (c - a).norm();
@@ -671,7 +675,7 @@ int panel_mesh::add_damping(double x0, double x1, double y0, double y1, double h
         for(int k = 0; k < q.nv; ++k)
         {
             const Vec3 &a = q.v[k], &c = q.v[(k + 1) % q.nv];
-            if(std::fabs(a(2)) < tol && std::fabs(c(2)) < tol && (c - a).norm() > tol)
+            if(waterline_edge(q, k, tol) && (c - a).norm() > tol)
                 seg.push_back({a(0), a(1), c(0), c(1)});
         }
     }

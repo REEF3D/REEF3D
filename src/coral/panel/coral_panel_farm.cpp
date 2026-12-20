@@ -166,7 +166,7 @@ void panel_solver::solve_interaction(hydro_db &db)
         for(int e = 0; e < q.nv; ++e)
         {
             const Vec3 &va = q.v[e], &vb = q.v[(e + 1) % q.nv];
-            if(std::fabs(va(2)) > tol || std::fabs(vb(2)) > tol || (vb - va).norm() < tol) continue;
+            if(!waterline_edge(q, e, tol) || (vb - va).norm() < tol) continue;
             if(std::hypot(q.n(0), q.n(1)) < 1e-9) continue;
             wl0.push_back({i, 0.5*(va + vb) + 1e-3*q.size*q.n - Vec3(0.0, 0.0, 1e-3*q.size), (vb - va).norm()});
         }

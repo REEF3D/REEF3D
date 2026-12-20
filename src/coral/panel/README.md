@@ -917,7 +917,48 @@ longer than two panels (lambda/L 1.5, held fixed: 5.4 / 11.5 / 20.0 at m_range 5
 near field 1.85), the same for the faded, the unfaded and the uniform base flow. The default stays off. The cause there is the hull
 mesh too, chiefly the panels of the flat stern counter just under the water (no decay of exp(kappa z) over them; one
 value of the potential per panel): held fixed at m_range 5 the far field is 6.53 / 5.18 / 3.17 / 2.04 on 160 / 220 /
-320 / 440 stations against the near field's 1.86, and no cut of the integral gives a plateau. Not repaired.
+320 / 440 stations against the near field's 1.86, and no cut of the integral gives a plateau. (That reading was
+wrong: the waterline edges under the counter were missing from the integral, see the next section; repaired in
+coral 208, held fixed at m_range 5 now 0.98 / 1.00 / 1.10 / 1.25.)
+
+### Waterline edges of warped panels (coral 208)
+
+A panel of four vertices that do not lie in one plane is made planar when it is added (the mean plane through the
+vertex average), so a vertex given at z = 0 ends up to `panel::warp` off it. The tests "both ends of the edge at
+z = 0" (1e-3 of the panel's size in the Rankine method and the wave resistance, 1e-6 in the zero-speed solver, the lid
+and the second-order waterline terms) then dropped the edge, and with it its part of every waterline integral. Now all
+of them use `waterline_edge(panel, k, tol)` (coral_panel_mesh.h), whose tolerance is widened by the panel's own warp;
+`panel_mesh::add` records it, and `append` and the mirrors pass it on. Panels that are planar as given (the Wigley
+hulls here: 240 of 240 edges before and after) do not change.
+
+Edges found on the ship meshes of the validation folders (whole hull; before -> now):
+
+| mesh | Rankine (1e-3 size) | zero speed (1e-6): edges, length |
+|---|---|---|
+| KCS 160 / 220 / 320 / 440 stations | 266 -> 306, 374 -> 420, 552 -> 604, 794 -> 842 | 144 -> 296, 238 -> 408 (9.57 -> 15.33 m), 432 -> 592, 704 -> 814 |
+| KCS 60 x 12 / 100 x 16 | 86 -> 110, 156 -> 178 | 36 -> 106 (6.80 -> 15.41 m), 68 -> 176 |
+| KVLCC2 100 / 160 / 220 stations | 160 -> 188, 284 -> 302, 408 -> 414 | 104 -> 188, 206 -> 302 (7.65 -> 10.10 m), 308 -> 414 |
+| RIOS bulker 160 / 220 | 262 -> 298, 388 -> 408 | 226 -> 296 (4.12 -> 5.00 m), 322 -> 406 |
+
+On the KCS the lost edges lie under the stern counter (x -3.78 to -2.78 m of L 7.28 m on 220 stations: 35 of the half hull's 218,
+0.70 m of 7.73 m, the waterline's vertices 2e-5 to 5e-5 m off z = 0 against the test's 1.5e-5), where the waterline
+turns in and n_x is largest. This was the far field's growth with m_range on that hull (validation/13_kcs, "The far
+field on the KCS"): uniform stream, lambda/L 1.5, Fn 0.26, sigma of the ship held fixed at m_range 5 on 160 / 220 /
+320 / 440 stations 6.53 / 5.18 / 3.17 / 2.04 before, 0.98 / 1.00 / 1.10 / 1.25 now (near field 1.82 - 1.85); free
+8.77 / 7.36 / 5.56 / 5.31 before, 4.55 / 4.71 / 4.77 / 5.22 now (near field 4.92 / 4.87 / 4.83 / 4.82). The motions
+change in the third digit (pitch 0.660 -> 0.661 on 220 stations; the free-surface grid follows the waterline), the
+near field by up to 3 % on the KCS (it leaves out the edges under a counter, `wl_min_nh`) and 0.5 to 4 % on the
+KVLCC2 at 2 knots (validation/24). Not measured: the zero-speed near-field drift, the lid and the second-order
+terms on these hulls (they lost a quarter to a half of the waterline before).
+
+`add_lid` changes with it: `panel_mesh::wigley` hulls placed with `append` had 8 of 100 waterline edges (30 x 6 and
+20 x 6 side by side; vertices 7e-6 m off z = 0 against 1e-6), so no lid panel was added at all; now 64. The default
+lid (one cell per waterline edge) is coarse in a slender waterline: two-body B39 at lambda = L 151.07 with it against
+147.20 without, and 148.64 / 148.11 / 147.71 with lids of 384 / 1476 / 5828 panels (`add_lid(0, h)`). Two unit tests
+that compared the Rankine method at zero speed with "the exact Green function, lids" therefore had no lid before;
+they now ask for none (far below the first irregular frequency), with the numbers they had. Unit test `test_waterline_warped`: a
+side whose flare changes along the length, 30 x 6 panels: 30 of 30 edges found (3 without the warp; vertices off
+z = 0 by up to 0.0074 of the panel), the same after `append` with a scale and a rotation.
 
 ### The free-surface grid's width at low frequency (`fs_wave <f>`; coral 200)
 

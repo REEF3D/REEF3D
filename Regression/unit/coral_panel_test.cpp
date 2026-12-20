@@ -1377,16 +1377,16 @@ static void test_rankine_seakeeping()
     sl.w0 = {1.0};
     try {rankine_seakeeping(pm, ru).solve(sl);} catch(const std::exception &) {thrown = true;}
     check(thrown, "Rankine seakeeping: the upwind radiation condition refuses tau < 1/4 (waves ahead of the ship)");
-    // damping zones: at zero speed the zero-speed solution (exact Green function, lid against irregular frequencies)
+    // damping zones: at zero speed the zero-speed solution (exact Green function; no lid: far below the first irregular
+    // frequency, and the default lid of this slender waterline costs a few per cent. Before coral 208 add_lid found too
+    // few waterline edges of these warped panels and added none)
     seakeeping_options s0 = so;
     s0.U = 0.0;
     s0.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
     const seakeeping_result z = rs.solve(s0)[0];
-    panel_mesh pl = pm;
-    pl.add_lid();
     panel_options po;
     po.rho = rho; po.g = g; po.w = s0.w0; po.beta = {M_PI}; po.verbose = false;
-    const seakeeping_result e = panel_solver(pl, po).seakeeping(s0)[0];
+    const seakeeping_result e = panel_solver(pm, po).seakeeping(s0)[0];
     double d = 0.0;
     d = std::max(d, std::fabs(z.A(2,2) - e.A(2,2))/e.A(2,2));
     d = std::max(d, std::fabs(z.B(2,2) - e.B(2,2))/e.B(2,2));
@@ -2883,7 +2883,11 @@ static void test_rankine_ships_offset()
         check(em < 1e-5 && en < 1e-3 && std::fabs(a.raw/b.raw - 1.0) < 1e-4, t);
     }
     // at zero speed (damping zones), heading 150 deg, lambda = L: the two bodies of the zero-speed solver (exact Green
-    // function, lids), with the coupling between the ships (3-9: heave force on the long ship by the heave of the short)
+    // function), with the coupling between the ships (3-9: heave force on the long ship by the heave of the short).
+    // No lids: the wave is far below the first irregular frequency, and the default lid (one cell per waterline edge,
+    // 64 panels in these slender waterlines) moves the solution by 4 % (B39 151.07 against 147.20 without; lids of
+    // 384 / 1476 / 5828 panels: 148.64 / 148.11 / 147.71). Before coral 208 add_lid found 8 of the 100 waterline edges
+    // of these warped panels and added no lid at all.
     {
         seakeeping_options s0 = so;
         s0.U = 0.0; s0.beta = 150.0*M_PI/180.0;
@@ -2892,12 +2896,10 @@ static void test_rankine_ships_offset()
         rankine_options r0 = opt2(i1, 0.0, i2, xs, 0.3);
         rankine_seakeeping y(two, r0);
         const seakeeping_result z = y.solve(s0)[0];
-        panel_mesh pl = two;
-        pl.add_lid();
         panel_options po;
         po.rho = rho; po.g = g; po.w = s0.w0; po.beta = {s0.beta}; po.verbose = false; po.ainf = false;
         po.ref = {Vec3(0.0, 0.3, 0.0), Vec3(xs, -0.3, 0.0)};
-        const hydro_db db = panel_solver(pl, po).solve();
+        const hydro_db db = panel_solver(two, po).solve();
         double ea = 0.0, eb = 0.0, ex = 0.0;
         const int pr[][2] = {{2, 2}, {8, 8}, {4, 4}, {10, 10}};
         for(auto &q : pr)
@@ -2943,6 +2945,52 @@ static void test_rankine_m_panel()
                   a5.raw_fixed, a40.raw_fixed, b10.raw_near);
     check(std::fabs(b40.raw/b10.raw - 1.0) < 1e-3 && std::fabs(b40.raw_fixed/b10.raw_fixed - 1.0) < 1e-3 && a40.raw > 1.5*a5.raw
           && std::fabs(b10.raw/a5.raw - 1.0) < 0.05 && std::abs(b10.xi(2) - a5.xi(2)) == 0.0, t);
+}
+
+static void test_waterline_warped()
+{
+    // waterline edges of warped panels (coral 208): a side whose flare changes along the length, so that its panels are
+    // warped and their waterline vertices leave z = 0 when the panels are made planar
+    const double L = 3.0, B = 0.3, T = 0.2;
+    const int nx = 30, nz = 6;
+    auto pt = [&](int i, int j)
+    {
+        const double x = -0.5*L + L*i/nx, z = -T*j/nz, s = 2.0*x/L;
+        return Vec3(x, 0.5*B*(1.0 - 0.9*s*s)*(1.0 - z*z/(T*T)) - z*(0.5 + 0.3*std::sin(4.0*x)), z);
+    };
+    panel_mesh m;
+    for(int i = 0; i < nx; ++i)
+        for(int j = 0; j < nz; ++j) m.add({pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1)}, 0);
+    int n1 = 0, n0 = 0;
+    double dy = 0.0, zmax = 0.0, wmax = 0.0, len = 0.0;
+    for(const panel &q : m.p)
+        for(int k = 0; k < q.nv; ++k)
+        {
+            const Vec3 &a = q.v[k], &c = q.v[(k + 1)%q.nv];
+            const double tz = 1.0e-3*q.size;
+            if(std::fabs(a(2)) < tz && std::fabs(c(2)) < tz) ++n0;          // the test without the warp
+            if(waterline_edge(q, k, tz))
+            {
+                ++n1;
+                dy += c(1) - a(1);
+                len += std::hypot(c(0) - a(0), c(1) - a(1));
+                zmax = std::max(zmax, std::max(std::fabs(a(2)), std::fabs(c(2)))/q.size);
+                wmax = std::max(wmax, q.warp/q.size);
+            }
+        }
+    // the same panels scaled, turned and moved keep their warp (the planar vertices shift y a little: sum dy)
+    panel_mesh m2;
+    m2.append(m, 0, 2.0, 0.3, Vec3(1.0, 2.0, 0.0));
+    int n2 = 0;
+    for(const panel &q : m2.p)
+        for(int k = 0; k < q.nv; ++k) if(waterline_edge(q, k, 1.0e-3*q.size)) ++n2;
+    const hull_waterline w = waterline(m);
+    char t[300];
+    std::snprintf(t, sizeof(t), "waterline edges of warped panels: %d of %d found (%d without the warp; vertices off z = 0 by up to %.2g of the "
+                  "panel, warp %.2g), sum dy %.1e, length %.4f; scaled and turned %d; %d waterline points", n1, nx, n0, zmax, wmax, dy, len, n2,
+                  (int)w.x.size());
+    check(n1 == nx && n0 < nx/2 && zmax > 1.0e-3 && zmax <= wmax && std::fabs(dy) < 5e-3 && n2 == nx && std::abs((int)w.x.size() - nx) <= 1
+          && std::fabs(w.xb - 0.5*L) < 1e-3 && std::fabs(w.xs + 0.5*L) < 1e-3, t);
 }
 
 static void test_rankine_control()
@@ -3289,6 +3337,7 @@ int main()
     test_rankine_ships();
     test_rankine_ships_offset();
     test_rankine_m_panel();
+    test_waterline_warped();
     test_rankine_control();
     test_rankine_fs_wave();
     test_qtf();

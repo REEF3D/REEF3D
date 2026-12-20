@@ -227,8 +227,7 @@ hull_waterline waterline(const panel_mesh &m)
         {
             const Vec3 &a = q.v[k], &b = q.v[(k + 1)%q.nv];
             // a waterline edge: both ends at z = 0 (to a thousandth of the panel; warped panels are made planar)
-            const double tz = std::max(tol, 1.0e-3*q.size);
-            if(std::fabs(a(2)) < tz && std::fabs(b(2)) < tz)
+            if(waterline_edge(q, k, std::max(tol, 1.0e-3*q.size)))
                 for(const Vec3 *v : {&a, &b})
                     if((*v)(1) >= -tol) pts.push_back({(*v)(0), std::fabs((*v)(1))});
         }
@@ -373,8 +372,7 @@ dawson_solver::dawson_solver(const panel_mesh &m, const resistance_options &opt)
         for(int k=0; k<q.nv; ++k)
         {
             const Vec3 &a = q.v[k], &c = q.v[(k + 1)%q.nv];
-            const double tz = std::max(tol, 1.0e-3*q.size);
-            if(std::fabs(a(2)) < tz && std::fabs(c(2)) < tz)
+            if(waterline_edge(q, k, std::max(tol, 1.0e-3*q.size)))
             {
                 wl_p.push_back(i);
                 wl_mid.push_back(0.5*(a + c));
