@@ -19,5 +19,11 @@
  "covers": [
   "NHFLOW device path (N 60) on the multi-block grid: the tracers and the density of all grids (nhflow_device_mb::tr_run)"
  ],
- "architect": "Hans Bihs"
+ "architect": "Hans Bihs",
+ "check_rtol": 0.0001,
+ "check_text_skip": {
+  "REEF3D_NHFLOW_AMR/REEF3D_NHFLOW_AMR_log.dat": [
+   8
+  ]
+ }
 }

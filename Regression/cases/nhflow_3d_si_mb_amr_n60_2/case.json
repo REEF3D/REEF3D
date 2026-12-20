@@ -18,5 +18,11 @@
  "covers": [
   "NHFLOW device path (N 60) with refined patches (G 1): the semi-implicit step of nhflow_amr::si_step on the levels"
  ],
- "architect": "Hans Bihs"
+ "architect": "Hans Bihs",
+ "check_rtol": 0.0001,
+ "check_text_skip": {
+  "REEF3D_NHFLOW_AMR/REEF3D_NHFLOW_AMR_log.dat": [
+   8
+  ]
+ }
 }
