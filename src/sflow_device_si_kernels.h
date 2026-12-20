@@ -3866,6 +3866,39 @@ SFL_INL void sil_xsum(const sfl_par P, int j, int i, device sfr *s0, device sfr 
     }
 }
 
+//  multi-block grids with the GPU alone: sil_ap with the mask of the rows (sil_ap, then sil_mask, in one launch)
+SFL_INL void sil_apm(const sfl_par P, int j, int i, const device sfr *p, const device sfr *ax, const device sfr *ay,
+                     const device sfr *dg, device sfr *ap, const device sfl_u8 *m)
+{
+    const int q = sil_q(i,j,P.lj,P.lg);
+    ap[q] = m[q]!=0 ? dg[q]*p[q] - ax[q]*p[q+P.lj] - ax[q-P.lj]*p[q-P.lj] - ay[q]*p[q+1] - ay[q-1]*p[q-1] : 0.0f;
+}
+
+//  ... the two sums of si_dots in one launch of one group (sil_sums twice, the same numbers): slot P.slot and slot 1
+SFL_INL void sil_sums2(const sfl_par P, int t, int u, const device sfr *part, device sfr *row, const device sfr *part2,
+                       device sfr *row2, device sfr *sc)
+{
+    for(int i=t; i<P.lx; i+=P.tg)
+    {
+        sil_sum1(P,i,part,row);
+        sil_sum1(P,i,part2,row2);
+    }
+    SFL_BARRIER();
+    for(int b=t; b<64; b+=P.tg)
+    {
+        sil_sum2a(P,b,row);
+        sil_sum2a(P,b,row2);
+    }
+    SFL_BARRIER();
+    if(t==0)
+    {
+        sil_sum2(P,row,sc);
+        sfl_par Q = P;
+        Q.slot = 1;
+        sil_sum2(Q,row2,sc);
+    }
+}
+
 //  multi-block grids: the cells that are no rows of this grid (around it, the ring) out of a vector of the eta system
 SFL_INL void sil_mask(const sfl_par P, int j, int i, device sfr *v, const device sfl_u8 *m)
 {
@@ -4954,7 +4987,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
                     SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, NHK_PACK, NHK_SMOOTH_P, SFK_SGHOST_E, SFK_SGHOST_EP, SFK_OUTLV, SFK_RLXE, SFK_RLXM,
-                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SFK_GENE, SFK_GENM, SIK_GENE, SIK_GENM, SFK_OUTRS, NHK_CVEC, SIK_COARSE, SIK_SUMS, NHK_COARSE, SIK_WDBACK, SIK_MBMASK, SIK_PUPDM, SIK_MAX, SIK_MCELL, SIK_MGRAD, SIK_XCP, SIK_XCPB, SIK_XFPP, SIK_XSUM, SIK_N};
+                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SFK_GENE, SFK_GENM, SIK_GENE, SIK_GENM, SFK_OUTRS, NHK_CVEC, SIK_COARSE, SIK_SUMS, NHK_COARSE, SIK_WDBACK, SIK_MBMASK, SIK_PUPDM, SIK_MAX, SIK_MCELL, SIK_MGRAD, SIK_XCP, SIK_XCPB, SIK_XFPP, SIK_XSUM, SIK_APM, SIK_SUMS2, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -5101,6 +5134,8 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_XCPB,sil_xcpb(P,x,y,f[0],f[1],b[2],b[3],b[4],b[5])) \
     SFL_SI_LOOP(SIK_XFPP,sil_xfpp(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(SIK_XSUM,sil_xsum(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15])) \
+    SFL_SI_LOOP(SIK_APM,sil_apm(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5])) \
+    SFL_SI_LOOP(SIK_SUMS2,sil_sums2(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
     SFL_SI_LOOP(NHK_CVEC,nhs_cvec(P,x,y,f[0],f[1],f[2],f[3],b[4],f[5],f[6],f[7],f[8],b[9],f[10],f[11],f[12],f[13],f[14])) \
 }
 
@@ -5120,6 +5155,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
                                                    "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb","k_nhs_pack","k_nhs_smooth_p","k_sfl_solid_ghost_e","k_sfl_solid_ghost_ep","k_sfl_outlevel","k_sfl_relax_eta","k_sfl_relax_mom",
-                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom","k_sfl_outrestore","k_nhs_cvec","k_sil_coarse","k_sil_sums","k_nhs_coarse","k_sis_wd_back","k_sil_mask","k_sil_pupdm","k_sis_max","k_sis_mcell","k_sis_mgrad","k_sil_xcp","k_sil_xcpb","k_sil_xfpp","k_sil_xsum"};
+                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom","k_sfl_outrestore","k_nhs_cvec","k_sil_coarse","k_sil_sums","k_nhs_coarse","k_sis_wd_back","k_sil_mask","k_sil_pupdm","k_sis_max","k_sis_mcell","k_sis_mgrad","k_sil_xcp","k_sil_xcpb","k_sil_xfpp","k_sil_xsum","k_sil_apm","k_sil_sums2"};
 
 #endif

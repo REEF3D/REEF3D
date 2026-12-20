@@ -757,6 +757,24 @@ kernel void k_sil_xsum(constant sfl_par &P [[buffer(0)]],
     sil_xsum(P,int(g.x),int(g.y),s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15);
 }
 
+kernel void k_sil_apm(constant sfl_par &P [[buffer(0)]],
+                  const device float *p [[buffer(1)]], const device float *ax [[buffer(2)]],
+                  const device float *ay [[buffer(3)]], const device float *dg [[buffer(4)]],
+                  device float *ap [[buffer(5)]], const device uchar *m [[buffer(6)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_apm(P,int(g.x),int(g.y),p,ax,ay,dg,ap,m);
+}
+
+kernel void k_sil_sums2(constant sfl_par &P [[buffer(0)]],
+                  const device float *part [[buffer(1)]], device float *row [[buffer(2)]],
+                  const device float *part2 [[buffer(3)]], device float *row2 [[buffer(4)]],
+                  device float *sc [[buffer(5)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_sums2(P,int(g.x),int(g.y),part,row,part2,row2,sc);
+}
+
 kernel void k_sis_max(constant sfl_par &P [[buffer(0)]],
                   const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
                   const device float *dep [[buffer(3)]], const device float *U [[buffer(4)]],
@@ -1969,8 +1987,25 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
             }
             if(cross)
             {
+                //  copies between the grids one after the other (sil_xcp, sil_xcpb, sil_xfpp: each writes the cells around
+                //  its target grid and reads cells of its source grid that no copy writes) run side by side, one barrier
+                //  after the last
+                const bool grp=(L.k==SIK_XCP || L.k==SIK_XCPB || L.k==SIK_XFPP);
+                bool empty=true;
+                for(auto &v : S.pq)
+                empty=empty && v.empty();
+                if(grp && S.xopen && empty)
+                {
+                    S.emit(r);
+                    return;
+                }
                 S.drain();
                 S.emit(r);
+                if(grp)
+                {
+                    S.xopen=true;
+                    return;
+                }
                 S.barrier();
                 //  the launches so far start on the GPU while the host queues the next ones (REEF3D_SFLOW_DEVICE_MBCOMMIT:
                 //  after at least this many launches, default 64; 0 only at the waits)
@@ -2003,6 +2038,11 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         //  the collected launches in rounds, a barrier after each
         void drain()
         {
+            if(xopen)
+            {
+                barrier();
+                xopen=false;
+            }
             size_t n=0;
             for(auto &v : pq)
             n=std::max(n,v.size());
@@ -2069,6 +2109,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         void commit()
         {
             nenc=0;
+            xopen=false;
             if(enc)
             {
                 pool p;
@@ -2135,6 +2176,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         std::vector<std::vector<pend>> pq=std::vector<std::vector<pend>>(1);//  the lead: the launches collected per grid (0 its own, k follower k)
         int qi=0;                                   //  a follower: its list in the lead's pq
         long nenc=0;                                //  launches put into the command buffer since the last commit
+        bool xopen=false;                           //  copies between the grids put in without the barrier after them yet
         const long ncommit=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_MBCOMMIT"); return e==nullptr ? 64L : atol(e);}();
         //  the grids side by side (REEF3D_SFLOW_DEVICE_MBCONC=0: one after the other in a serial encoder)
         const bool conc=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_MBCONC"); return e==nullptr || atoi(e)>0;}();

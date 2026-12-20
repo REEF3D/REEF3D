@@ -401,6 +401,8 @@ public:
     static void mb_xsum(const std::vector<sflow_device*> &D,int s0,int s1);
     void mb_cgini(double r0);
     void mb_xr_tol(int slot,double ctol);
+    //  the eta solve of the multi-block grids with fewer launches (sil_apm, sil_sums2, z unmasked; the same numbers)
+    void mb_fuse(bool f) {xfuse=f;}
     //  mb_cells in two parts: the cell velocities and the wet flags as they are now kept on the device (queued), then read
     //  by the host after a later wait
     void mb_cells_keep();
@@ -547,6 +549,7 @@ private:
     bool cfuse=true;         // the coarse levels of the V cycles and the sums of the dot products in launches of one group
     long cmax=8192;          // of work items (REEF3D_SFLOW_DEVICE_CFUSE 0: off); from the first level of at most cmax cells
                              // (REEF3D_SFLOW_DEVICE_CMAX)
+    bool xfuse=false;        // mb_fuse
     bool nhgs=true;          // its scalars on the device, one wait per cycle (REEF3D_SFLOW_DEVICE_NHSYNC 1: a wait per step)
     int nhpred=4, nhpad=0, spred=4;   // ... the steps queued without a wait: the ones of the last solve plus nhpad (REEF3D_SFLOW_DEVICE_NHPAD)
     long nhmore=0;           // ... steps after the wait of a cycle (the prediction too low)

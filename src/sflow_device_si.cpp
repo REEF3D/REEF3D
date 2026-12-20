@@ -340,11 +340,18 @@ void sflow_device::si_sums(int part,int row,int slot)
     {const int a[2]={row,SIA_SC}; launch(SIK_SUM2,a,2,1,1);}
 }
 
-//  a0.a1 -> slot, a0.a0 -> 1
+//  a0.a1 -> slot, a0.a0 -> 1 (multi-block on the GPU alone, mb_fuse: the two sums in one launch, sil_sums2)
 void sflow_device::si_dots(int a0,int a1,int slot)
 {
     si_level(0);
     {const int a[4]={a0,a1,SIA_PART1,SIA_PART2}; launch(SIK_DOT2,a,4,snb,nx);}
+    if(xfuse && cfuse)
+    {
+        P.slot=slot;
+        const int a[5]={SIA_PART1,SIA_ROW1,SIA_PART2,SIA_ROW2,SIA_SC};
+        launch_one(SIK_SUMS2,a,5,1024);
+        return;
+    }
     si_sums(SIA_PART1,SIA_ROW1,slot);
     si_sums(SIA_PART2,SIA_ROW2,1);
 }
@@ -1206,6 +1213,9 @@ void sflow_device::mb_prec_dot(int slot)
 {
     si_vcycle();
     si_level(0);
+    //  mb_fuse: z not masked - the V cycle starts from zero (sil_smooth0 sets every cell), r is zero outside the rows (so
+    //  are their terms of r.z), the update of p and the copies of the directions take z on rows only
+    if(!xfuse)
     {const int a[2]={SIA_Z,SIA_MBM}; launch(SIK_MBMASK,a,2,ny,nx);}
     si_dots(SIA_R,SIA_Z,slot);
 }
@@ -1222,8 +1232,13 @@ void sflow_device::mb_pupd(int col,int slot)
 void sflow_device::mb_ap_dot()
 {
     si_level(0);
+    if(xfuse)
+    {const int a[6]={SIA_PP,SIA_AXS,SIA_AYS,SIA_DG,SIA_AP,SIA_MBM}; launch(SIK_APM,a,6,ny,nx);}
+    else
+    {
     {const int a[5]={SIA_PP,SIA_AXS,SIA_AYS,SIA_DG,SIA_AP}; launch(SIK_AP,a,5,ny,nx);}
     {const int a[2]={SIA_AP,SIA_MBM}; launch(SIK_MBMASK,a,2,ny,nx);}
+    }
     {const int a[3]={SIA_PP,SIA_AP,SIA_PART1}; launch(SIK_DOT,a,3,snb,nx);}
     si_sums(SIA_PART1,SIA_ROW1,0);
 }

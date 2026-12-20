@@ -356,10 +356,43 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
         if(M.gres)
         {
+            // the copies run side by side on Metal: no copy may read a cell that another one writes
+            {
+                std::map<int,std::vector<char>> tgt;
+                for(auto &c : M.cp)
+                {
+                    auto &t = tgt[c.d];
+                    t.resize(size_t((c.d<0 ? pdev : M.dev[c.d])->cells()),0);
+                    for(long q : c.dq)
+                    t[q] = 1;
+                }
+                long both = 0;
+                for(auto &c : M.cp)
+                if(tgt.count(c.s))
+                for(long q : c.sq)
+                both += tgt[c.s][q];
+                if(both>0)
+                {
+                    M.gres = false;
+                    if(p->mpirank==0)
+                    cout<<"SFLOW device: "<<both<<" cells of the copies between the grids are copied from cells that are copied themselves: the step with the host"<<endl;
+                }
+            }
+        }
+
+        if(M.gres)
+        {
             for(auto &c : M.cp)
             (c.d<0 ? pdev : M.dev[c.d])->mb_xlist(c.dq,c.sq,c.at);
             for(auto d : M.dev)
             d->mb_share(*pdev);
+            // fewer launches in the eta solve (REEF3D_SFLOW_DEVICE_MBFUSE=0: as 0062)
+            bool fuse = true;
+            if(const char *e=getenv("REEF3D_SFLOW_DEVICE_MBFUSE"))
+            fuse = atoi(e)!=0;
+            pdev->mb_fuse(fuse);
+            for(auto d : M.dev)
+            d->mb_fuse(fuse);
             M.pred.assign(std::max(pdev->si_wdmax(),1),6);
         }
     }
