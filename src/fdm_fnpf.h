@@ -60,7 +60,7 @@ public:
     
     slice4 Fx,Fy;
     slice4 Ex,Ey;
-    slice4 Exu,Eyu;  // eta gradient for the kinematic FSBC, equal to Ex,Ey
+    slice4 Exu,Eyu;  // symmetric eta gradient: |grad eta|^2 of both FSBCs (Ex,Ey upwind: transport, sigma)
     slice4 Exx,Eyy;
     slice4 Bx,By;
     slice4 Bxx,Byy;

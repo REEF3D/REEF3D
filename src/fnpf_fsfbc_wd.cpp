@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"fnpf_fsfbc_terms.h"
 #include "fnpf_fsfbc_wd.h"
 #include "lexer.h"
 #include "fdm_fnpf.h"
@@ -126,8 +127,9 @@ void fnpf_fsfbc_wd::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, s
 
     pgc->gcsl_start4(p,c->WL,50);
 
-    // Ex,Ey upwinded by the sign of Fx,Fy (zero gradient at zero speed) and used everywhere, also in the kinematic
-    // FSBC (Exu = Ex, Eyu = Ey).
+    // Ex,Ey upwinded by the sign of Fx,Fy (zero gradient at zero speed): the transport term -Fx Ex - Fy Ey of the
+    // kinematic FSBC, the sigma metrics, breaking. Exu,Eyu symmetric (mean of both biases): the slope in
+    // Fz(1+|grad eta|^2) and 0.5 Fz^2 (1+|grad eta|^2) (see fnpf_fsfbc::fsfdisc).
     // A316==1: WENO5 Fx,Fy fall back to a first-order gradient from wet neighbours where the
     //          stencil is not fully wet (A316==0: zero).
     // bed curvature Bxx,Byy updated together with Bx,By.
@@ -151,7 +153,7 @@ void fnpf_fsfbc_wd::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, s
                 c->Fx(i,j) = conv.dswenox_dq_wd(*dqF,uvel,zerosym,fallback);
 
                 c->Ex(i,j) = pconeta->dswenox_dq(*dqE,uvel);
-                c->Exu(i,j) = c->Ex(i,j);
+                c->Exu(i,j) = pconeta->dswenox_dq_sym(*dqE);
 
                 c->Exx(i,j) = ddx.sxx(p,eta);
 
@@ -174,7 +176,7 @@ void fnpf_fsfbc_wd::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, s
                     c->Fy(i,j) = conv.dswenoy_dq_wd(*dqF,vvel,zerosym,fallback);
 
                     c->Ey(i,j) = pconeta->dswenoy_dq(*dqE,vvel);
-                    c->Eyu(i,j) = c->Ey(i,j);
+                    c->Eyu(i,j) = pconeta->dswenoy_dq_sym(*dqE);
 
                     c->Eyy(i,j) = ddx.syy(p,eta);
 
@@ -199,7 +201,7 @@ void fnpf_fsfbc_wd::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, s
 
                 c->Fx(i,j) = conv.sx(p,Fifsf,ivel);
                 c->Ex(i,j) = conv.sx(p,eta,ivel);
-                c->Exu(i,j) = c->Ex(i,j);
+                c->Exu(i,j) = sxs(eta);
 
                 c->Exx(i,j) = ddx.sxx(p,eta);
 
@@ -214,7 +216,7 @@ void fnpf_fsfbc_wd::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, s
 
                     c->Fy(i,j) = conv.sy(p,Fifsf,jvel);
                     c->Ey(i,j) = conv.sy(p,eta,jvel);
-                    c->Eyu(i,j) = c->Ey(i,j);
+                    c->Eyu(i,j) = sys(eta);
 
                     c->Eyy(i,j) = ddx.syy(p,eta);
 
@@ -293,7 +295,7 @@ void fnpf_fsfbc_wd::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, s
             const double gf = fw ? (eta(i+1,j)-eta(i,j))/p->DXP[IP] : 0.0;
 
             c->Ex(i,j) = onesided(bw,fw,gb,gf, c->Fx(i,j));
-            c->Exu(i,j) = c->Ex(i,j);
+            c->Exu(i,j) = onesided(bw,fw,gb,gf, 0.0);   // symmetric: mean of the wet sides
             
             // no surface curvature in the sigma metrics at the front: the film
             // depth W jumps between columns there and Exx/W (sigxx) turned 2dx
@@ -309,7 +311,7 @@ void fnpf_fsfbc_wd::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, s
                 const double hf = fs ? (eta(i,j+1)-eta(i,j))/p->DYP[JP] : 0.0;
 
                 c->Ey(i,j) = onesided(bs,fs,hb,hf, c->Fy(i,j));
-                c->Eyu(i,j) = c->Ey(i,j);
+                c->Eyu(i,j) = onesided(bs,fs,hb,hf, 0.0);
                 
                 c->Eyy(i,j) = 0.0;
             }
@@ -409,9 +411,8 @@ void fnpf_fsfbc_wd::kfsfbc(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         SLICELOOP4
         {
             if(p->wet[IJ]==1)
-                // Exu,Eyu: the eta gradient of the kinematic FSBC (equal to Ex,Ey)
-                c->K(i,j) = - c->Fx(i,j)*c->Exu(i,j) - c->Fy(i,j)*c->Eyu(i,j)
-                            + c->Fz(i,j)*(1.0 + pow(c->Exu(i,j),2.0) + pow(c->Eyu(i,j),2.0));
+                // transport with the upwind Ex,Ey; |grad eta|^2 with the symmetric Exu,Eyu
+                c->K(i,j) = fnpf_kfsfbc_term(c->Fx(i,j),c->Fy(i,j),c->Fz(i,j),c->Ex(i,j),c->Ey(i,j),c->Exu(i,j),c->Eyu(i,j));
             else if(p->wet[IJ]==0)
                 c->K(i,j) = 0.0;
         }
@@ -440,9 +441,7 @@ void fnpf_fsfbc_wd::dfsfbc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta)
         SLICELOOP4
         {
             if(p->wet[IJ]==1)
-                c->K(i,j) = - 0.5*c->Fx(i,j)*c->Fx(i,j) - 0.5*c->Fy(i,j)*c->Fy(i,j)
-                            + 0.5*pow(c->Fz(i,j),2.0)*(1.0 + pow(c->Ex(i,j),2.0) + pow(c->Ey(i,j),2.0))
-                            - fabs(p->W22)*eta(i,j);
+                c->K(i,j) = fnpf_dfsfbc_term(c->Fx(i,j),c->Fy(i,j),c->Fz(i,j),c->Exu(i,j),c->Eyu(i,j),fabs(p->W22),eta(i,j));
             else if(p->wet[IJ]==0)
                 c->K(i,j) = 0.0;
         }

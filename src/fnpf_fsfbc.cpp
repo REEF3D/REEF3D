@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"fnpf_fsfbc_terms.h"
 #include "fnpf_fsfbc.h"
 #include "lexer.h"
 #include "fdm_fnpf.h"
@@ -95,8 +96,10 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
 
     pgc->gcsl_start4(p,c->WL,50);
 
-    // Ex,Ey upwinded by the sign of Fx,Fy (zero gradient at zero speed) and used everywhere, also in the kinematic
-    // FSBC (Exu = Ex, Eyu = Ey).
+    // Ex,Ey upwinded by the sign of Fx,Fy (zero gradient at zero speed): the transport term -Fx Ex - Fy Ey of the
+    // kinematic FSBC, the sigma metrics, breaking. Exu,Eyu symmetric (mean of both biases): the slope in
+    // Fz(1+|grad eta|^2) and 0.5 Fz^2 (1+|grad eta|^2). An upwind slope there takes the steep flank of a crest,
+    // |grad eta|^2 > 0 at every crest, and Fz|grad eta|^2 lifts the crest further (OC5 heave plate, 2026-12-19).
     std::visit([&](auto &conv, auto &ddx)
     {
         // WENO5: face divided differences once per field and direction, inlined stencils
@@ -111,7 +114,7 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
 
                 c->Fx(i,j) = conv.dswenox_dq(*dqF,uvel);
                 c->Ex(i,j) = conv.dswenox_dq(*dqE,uvel);
-                c->Exu(i,j) = c->Ex(i,j);
+                c->Exu(i,j) = conv.dswenox_dq_sym(*dqE);
 
                 c->Exx(i,j) = ddx.sxx(p,eta);
             }
@@ -128,7 +131,7 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
 
                     c->Fy(i,j) = conv.dswenoy_dq(*dqF,vvel);
                     c->Ey(i,j) = conv.dswenoy_dq(*dqE,vvel);
-                    c->Eyu(i,j) = c->Ey(i,j);
+                    c->Eyu(i,j) = conv.dswenoy_dq_sym(*dqE);
 
                     c->Eyy(i,j) = ddx.syy(p,eta);
                 }
@@ -148,7 +151,7 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
 
                 c->Fx(i,j) = conv.sx(p,Fifsf,ivel);
                 c->Ex(i,j) = conv.sx(p,eta,ivel);
-                c->Exu(i,j) = c->Ex(i,j);
+                c->Exu(i,j) = sxs(eta);
 
                 c->Exx(i,j) = ddx.sxx(p,eta);
 
@@ -159,7 +162,7 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
 
                     c->Fy(i,j) = conv.sy(p,Fifsf,jvel);
                     c->Ey(i,j) = conv.sy(p,eta,jvel);
-                    c->Eyu(i,j) = c->Ey(i,j);
+                    c->Eyu(i,j) = sys(eta);
 
                     c->Eyy(i,j) = ddx.syy(p,eta);
                 }
@@ -237,10 +240,9 @@ void fnpf_fsfbc::kfsfbc(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     }
     else if(p->A314==2)
     {
-        // Exu,Eyu: the eta gradient of the kinematic FSBC (equal to Ex,Ey)
+        // transport with the upwind Ex,Ey; |grad eta|^2 with the symmetric Exu,Eyu
         SLICELOOP4
-        c->K(i,j) =  - c->Fx(i,j)*c->Exu(i,j) - c->Fy(i,j)*c->Eyu(i,j)
-                    + c->Fz(i,j)*(1.0 + pow(c->Exu(i,j),2.0) + pow(c->Eyu(i,j),2.0));
+        c->K(i,j) = fnpf_kfsfbc_term(c->Fx(i,j),c->Fy(i,j),c->Fz(i,j),c->Ex(i,j),c->Ey(i,j),c->Exu(i,j),c->Eyu(i,j));
     }
 }
 
@@ -258,8 +260,7 @@ void fnpf_fsfbc::dfsfbc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta)
     else if(p->A314==2)
     {
         SLICELOOP4
-        c->K(i,j) =  - 0.5*c->Fx(i,j)*c->Fx(i,j) - 0.5*c->Fy(i,j)*c->Fy(i,j)
-                    + 0.5*pow(c->Fz(i,j),2.0)*(1.0 + pow(c->Ex(i,j),2.0) + pow(c->Ey(i,j),2.0)) - fabs(p->W22)*eta(i,j);
+        c->K(i,j) = fnpf_dfsfbc_term(c->Fx(i,j),c->Fy(i,j),c->Fz(i,j),c->Exu(i,j),c->Eyu(i,j),fabs(p->W22),eta(i,j));
     }
 
     // Wind
