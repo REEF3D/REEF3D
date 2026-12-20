@@ -62,7 +62,7 @@ public:
 private:
     void pvtp(lexer*,int);
     float node_wet(lexer*,fdm_seastate*,slice&);
-    void write_scalar(lexer*,fdm_seastate*,slice&,ofstream&);
+    void write_scalar(lexer*,fdm_seastate*,slice&,std::vector<char>&);
 
     char name[200];
 
