@@ -3315,6 +3315,44 @@ static void test_rankine_steady_wave()
     }
 }
 
+// fs_dawson: the term (W . grad W) . grad phi in the Rankine free-surface condition (Dawson's operator); the dense and the
+// iterative solver must agree with it, it must change the motions about the double body and nothing about the uniform stream
+static void test_rankine_fs_dawson()
+{
+    const double L = 3.0, g = 9.81, rho = 999.1;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    auto motions = [&](bool fd, int solver, bool db, double lam, double &za, double &th)
+    {
+        rankine_options ro;
+        ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false; ro.fs_dawson = fd; ro.solver = solver; ro.double_body = db;
+        seakeeping_options so;
+        so.U = 0.3*std::sqrt(g*L);
+        so.cog = Vec3(0.0, 0.0, -0.0175);
+        so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+        so.free = {2, 4};
+        so.w0 = {std::sqrt(g*2.0*M_PI/(lam*L))};
+        const seakeeping_result r = rankine_seakeeping(pm, ro).solve(so)[0];
+        za = std::abs(r.xi(2)); th = std::abs(r.xi(4))*L/(2.0*M_PI);
+    };
+    double z0, t0, z1, t1, z2, t2, z3, t3, z4, t4, z5, t5;
+    motions(false, 0, true, 1.5, z0, t0);
+    motions(true, 0, true, 1.5, z1, t1);
+    motions(true, 1, true, 1.5, z2, t2);
+    motions(false, 0, false, 1.5, z3, t3);
+    motions(true, 0, false, 1.5, z4, t4);
+    const double dch = std::max(std::fabs(z1/z0 - 1.0), std::fabs(t1/t0 - 1.0));
+    const double dsv = std::max(std::fabs(z2/z1 - 1.0), std::fabs(t2/t1 - 1.0));
+    check(dch > 1e-3, fmt("fs_dawson, Wigley III Fn 0.3 lambda/L 1.5: heave %.4f -> %.4f, pitch %.4f -> %.4f (measured heave 1.03)",
+                          z0, z1, t0, t1));
+    check(dsv < 2e-3, fmt("fs_dawson: dense and iterative solver agree within %.1e", dsv));
+    check(z4 == z3 && t4 == t3, "fs_dawson: about the uniform stream (no double body) nothing changes");
+    motions(false, 0, true, 1.0, z5, t5);
+    motions(true, 0, true, 1.0, z2, t2);
+    check(std::fabs(z2/0.97 - 1.0) < 0.15 && std::fabs(z1/1.03 - 1.0) < 0.15,
+          fmt("fs_dawson: heave %.3f at lambda/L 1.0 (without %.3f, measured 0.97), %.3f at 1.5 (measured 1.03)", z2, z5, z1));
+}
+
 int main()
 {
     test_special();
@@ -3365,6 +3403,7 @@ int main()
     test_flex_geometric();
     test_rankine_flex();
     test_rankine_steady_wave();
+    test_rankine_fs_dawson();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

@@ -1096,6 +1096,24 @@ sinkage 13.6 mm and trim 0.149 deg bow down (measured 13.9 mm, 0.169 deg). It do
 The unfaded wave part makes the near field mesh-dependent (the bulb and the stern end, as the unfaded double body);
 with `sw_fade` everything stays within 1 - 3 % of the run without it. An option for studies, not the default.
 
+### Dawson's operator in the free-surface condition (`fs_dawson`; coral 209)
+
+`seakeeping ... method rankine fs_dawson`: linearising the free-surface condition about the double body W gives,
+besides -w^2 phi - 2 i w W . grad phi + W . grad (W . grad phi) + g phi_z, the term (W . grad W) . grad phi
+(= 1/2 grad |W|^2 . grad phi on z = 0), which the solver left out. With it the operator along a streamline is
+Dawson's, d/dl (Phi_l^2 phi_l) + g phi_z, and the zero-frequency radiation problem is the hull-displacement
+derivative of Dawson's linear problem. The term goes into the dense and the iterative operator (and the near-field
+preconditioner), twice W . grad W into the incident wave's forcing, and into the Kochin data. Off by default.
+
+Unit test (Wigley III 30 x 6, Fn 0.3): head waves λ/L 1.5 heave 1.008 -> 1.020, pitch 1.175 -> 1.178 (measured heave
+1.03); λ/L 1.0 heave 0.894 -> 0.899 (0.97); dense and iterative within 4.6e-7; about the uniform stream nothing
+changes.
+
+KCS (IIHR model, Fn 0.26, 220 stations, faded flow; validation/26_fs_dawson): head waves heave +1 to +2 %, pitch
+unchanged, σ +1 to +11 %; following waves λ/L 1.25 / 1.5 / 2.0 pitch 0.352 / 0.493 / 0.757 -> 0.353 / 0.494 / 0.758
+(measured 0.23 / 0.33 / 0.54), A33 and A55 near τ = 1/4 within 1 %. A correction of the linearisation, not the cause
+of the following-wave pitch.
+
 ## Accuracy and cost
 
 - Against Capytaine 3.0 on the same meshes: 1e-4 – 5e-4 (hemisphere, truncated cylinder, OC3 spar), with and without lid.

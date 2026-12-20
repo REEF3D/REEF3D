@@ -129,6 +129,12 @@ namespace coral
         double sw_fs_per_wave = 24.0;
         int sw_points = 3;
         bool sw_fade = false;
+        // fs_dawson: the free-surface condition with the term (W . grad W) . grad phi = 1/2 grad |W|^2 . grad phi of the
+        // linearisation about W (on z = 0 W_z = 0 and d|W|^2/dz = 0), -w^2 phi - 2 i w W . grad phi + W . grad (W . grad phi)
+        // + (W . grad W) . grad phi + g phi_z; along a streamline Phi_l^2 phi_ll + 2 Phi_l Phi_ll phi_l + g phi_z, Dawson's
+        // operator (coral_panel_resistance.h), which without the term has Phi_l Phi_ll phi_l once. In the operator, the
+        // incident wave's forcing and the Kochin data. Off: the condition as before (coral 207 and earlier)
+        bool fs_dawson = false;
         // near_fade: two flows in one call. The motions, A, B and the wave forces from this flow as it is (near field
         // off); the added resistance (near and far field) and the waterline's relative motion from a second solve with
         // these fades and fade_potential, which is given the motions of the first. For hulls whose motions want the

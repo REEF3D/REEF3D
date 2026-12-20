@@ -1333,6 +1333,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     Gy(k, j) = gv(1);
                     const cplx d = -I*weq + nu[k];
                     M(a, j) = d*d*f4*s + g*gv(2);
+                    if(o.fs_dawson) M(a, j) += WgW[k](0)*gv(0) + WgW[k](1)*gv(1);
                 }
             }
         }
@@ -1370,7 +1371,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         // (D + nu)^2 G sigma + g G_z sigma + B T sigma with T = (W . grad G)/P_l and the sparse B = 2 (-i w + nu) P_l
         // + P_l d/dl P_l (the line's difference weights), as the dense assembly above
         Eigen::SparseMatrix<cplx> Bfs;
-        Eigen::VectorXd tlx, tly;
+        Eigen::VectorXd tlx, tly, gwx, gwy;     // gwx, gwy: W . grad W with fs_dawson (else zero)
         Eigen::VectorXcd d2;
         Eigen::SparseLU<Eigen::SparseMatrix<cplx>, Eigen::COLAMDOrdering<int>> plu;
         cplx_block_operator Aop, Pop;
@@ -1378,6 +1379,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         {
             std::vector<Eigen::Triplet<cplx>> bt;
             tlx.resize(nF); tly.resize(nF); d2.resize(nF);
+            gwx = Eigen::VectorXd::Zero(nF); gwy = Eigen::VectorXd::Zero(nF);
+            if(o.fs_dawson) for(int k = 0; k < nF; ++k) {gwx(k) = WgW[k](0); gwy(k) = WgW[k](1);}
             for(int k = 0; k < nF; ++k)
             {
                 bt.push_back({k, k, 2.0*(-I*weq + nu[k])*Pl[k]});
@@ -1397,6 +1400,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 for(int i = 0; i < nH; ++i) Y.row(i) = hull[i].n(0)*h[0].row(i) + hull[i].n(1)*h[1].row(i) + hull[i].n(2)*h[2].row(i);
                 const Eigen::MatrixXcd tl = tlx.cast<cplx>().asDiagonal()*f[1] + tly.cast<cplx>().asDiagonal()*f[2];
                 Y.bottomRows(nF) = d2.asDiagonal()*f[0] + g*f[3] + Bfs*tl;
+                if(o.fs_dawson) Y.bottomRows(nF) += gwx.cast<cplx>().asDiagonal()*f[1] + gwy.cast<cplx>().asDiagonal()*f[2];
             };
             // the near field (the dense blocks) of the same operator, factorised
             const double tp = secs();
@@ -1405,7 +1409,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             HH->near_field([&](int i, int j, const double *k)
                            {mt.push_back({i, j, cplx(hull[i].n(0)*k[1] + hull[i].n(1)*k[2] + hull[i].n(2)*k[3])});});
             HF->near_field([&](int i, int j, const double *k)
-                           {ft.push_back({i, j, d2(i)*k[0] + g*k[3]}); tt.push_back({i, j, tlx(i)*k[1] + tly(i)*k[2]});});
+                           {ft.push_back({i, j, d2(i)*k[0] + g*k[3] + gwx(i)*k[1] + gwy(i)*k[2]}); tt.push_back({i, j, tlx(i)*k[1] + tly(i)*k[2]});});
             Eigen::SparseMatrix<cplx> MF(nF, N);
             MF.setFromTriplets(ft.begin(), ft.end());
             Eigen::SparseMatrix<double> TL(nF, N);
@@ -1475,7 +1479,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     {
                         const cplx aW = ak(0)*W(0) + ak(1)*W(1), aU = ak(0)*U0(0);
                         const cplx aG = ak(0)*G(0) + ak(1)*G(1);
-                        return phiI(w0, x)*(-2.0*I*we*(aW - aU) + aW*aW - aU*aU + aG);
+                        return phiI(w0, x)*(-2.0*I*we*(aW - aU) + aW*aW - aU*aU + (o.fs_dawson ? 2.0 : 1.0)*aG);
                     };
                     const Vec3 &x = fs[k].c;
                     const cplx F = forcing(x, Wf[k], WgW[k]);
@@ -1668,7 +1672,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                         {
                             const Vec3 dW = U0 - Wf[k];
                             d.q(k, c) = -2.0*I*we*(dW(0)*px[k] + dW(1)*py[k]) + (U*U - Pl[k]*Pl[k])*pll[k]
-                                        - (WgW[k](0)*px[k] + WgW[k](1)*py[k]);
+                                        - (o.fs_dawson ? 2.0 : 1.0)*(WgW[k](0)*px[k] + WgW[k](1)*py[k]);
                         }
                     }
                 d.pw.resize(nW, nr + 1);

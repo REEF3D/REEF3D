@@ -3238,6 +3238,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.sw_points = (int)it.get("sw_points", (double)rk.sw_points);
                 if(rk.sw_points < 2 || rk.sw_points > 8) it.fail("sw_points <n>: 2 to 8");
                 rk.sw_fade = it.has("sw_fade");
+                rk.fs_dawson = it.has("fs_dawson");
+                if(rk.fs_dawson && !rankine) it.fail("fs_dawson: method rankine");
                 // generalized modes (coral_panel_modes.h): 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or
                 // 'mode bending <n> <x0> <x1> [axis <z>]'; their structure (modal mass, stiffness, damping) from
                 // 'modal <name>', a modal structure defined before, else the mass and frequency of the shapes' file
