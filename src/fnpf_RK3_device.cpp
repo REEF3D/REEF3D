@@ -216,6 +216,11 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     exit(1);
     }
 
+    // B 98 3, 4: ZSN of the inflow columns as the last sigma_update of the step leaves them (the wave theory of the
+    // next step, fnpf_precalc_dirichlet, reads them)
+    if(pdev->has_inflow())
+    pdev->inflow_zsn(p);
+
     const double t1 = pgc->timer();
 
     // the state stays on the device: the host takes eta, the slices of the state or the potential when something
@@ -357,6 +362,10 @@ void fnpf_RK3::device_summary(lexer *p)
 
     if(pdev->has_breaking())
     cout<<"FNPF device: breaking (A 350 "<<p->A350<<(p->A350>=4 ? ", the crest tracking on the host" : (p->A350>=2 ? ", the model on the host" : ""))<<(p->A352>=1 && p->A352<=3 ? ", the filter of A 352 on the host" : "")<<"), "<<pdev->damp_fields()<<" damped fields, "<<setprecision(4)<<pdev->damp_sweeps()<<" sweeps per field"<<endl;
+
+    if(pdev->has_inflow())
+    cout<<"FNPF device: the wave generation at the inflow face (B 98 "<<p->B98<<") on the host, "<<setprecision(4)
+        <<1000.0*pdev->inflow_time()/n<<" ms per step"<<endl;
 
     if(pdev->dynamic_coast())
     cout<<"FNPF device: wetting and drying (A 343 2): "<<pdev->flag_updates()<<" flag updates ("<<pdev->quiet_updates()

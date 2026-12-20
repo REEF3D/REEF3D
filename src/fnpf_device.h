@@ -112,10 +112,14 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                                                 // every column that may be dry)
                 FA_WCN,                         // ... A 343 2: per row the cells whose flag can change in the step
                 FA_PA,                          // A 350 5: the coefficient of the absorbing pressure (absorb)
+                FA_UIN, FA_UIO,                 // B 98 3, 4: Uin of the inflow face (planes k = 0 .. knoz of the
+                                                // slice), of the stage and of the stage before
+                FA_MSB,                         // ... the south coupling of the bed row at the inflow face
                 FA_N};
 
 //  arrays of bytes
-enum fnf_byte {FB_WALL=0,                       // the walls of the columns: 1 i-1, 2 i+1, 4 j-1, 8 j+1
+enum fnf_byte {FB_WALL=0,                       // the walls of the columns: 1 i-1, 2 i+1, 4 j-1, 8 j+1; 16 the
+                                                // wall i-1 is the inflow face of B 98 3, 4
                FB_RMG,                          // level 0 of the REEFMG device hierarchy (N 60 1/2)
                FB_WD,                           // the coastline (A 343 1, 2): the cells (fnk_wdb)
                FB_WD2,                          // ... A 343 2: 1 may wet and dry (wetcoast), 2 wet at the start of the step
@@ -253,6 +257,10 @@ public:
     void break_info();
     long breaking_cells() const {return nbrk;}
     bool has_breaking() const {return brk;}
+    bool has_inflow() const {return inflow;}
+    double inflow_time() const {return tinflow;}
+    //  B 98 3, 4: ZSN of the inflow columns from WL of the last fsfdisc (the wave theory of the step reads them)
+    void inflow_zsn(lexer*);
     //  ... the sweeps of the damping per damped field, and the damped fields
     double damp_sweeps() const {return ndamp>0 ? double(nsweep)/double(ndamp) : 0.0;}
     long damp_fields() const {return ndamp;}
@@ -345,6 +353,12 @@ private:
     //  the filters A 352 1 to 3 of A 350 1 on the host (filter_host: the few breaking cells, in the order of the CPU)
     bool hbrk=false;
     slice *hbe=nullptr, *hbf=nullptr, *hbn=nullptr;
+
+    //  B 98 3, 4: the wave generation at the inflow face (iowave::inflow_fnpf) on the host in every stage
+    bool inflow=false;
+    slice *hie=nullptr, *hif=nullptr;
+    double tinflow=0.0;
+    void inflow_host(lexer*,int Eo,int Fo);
     void breaking_host(lexer*,int s,int Eo);
     void filter_host(lexer*,int Eo);
     void filter_cell(lexer*,int f,int i,int j);

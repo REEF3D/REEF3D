@@ -916,6 +916,11 @@ FNK_INL void fnk_col(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
     me += -mb*2.0f*zb[1]*by/(denom*dyc);
     mt += mb;
 
+    //  B 98 3, 4: the south coupling of the bed row at the inflow face, before it goes to the diagonal (the
+    //  right-hand side takes ms Uin dx, fnpf_laplace_cds2::start)
+    if(P.a[17]>=0 && (wall&16)!=0)
+    F[P.a[17]+q] = ms;
+
     //  a wall: the coupling goes to the diagonal
     if((wall&1)!=0) ms = 0.0f;
     if((wall&2)!=0) mn = 0.0f;
@@ -964,9 +969,14 @@ FNK_INL void fnk_bedg(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     const int wall = B[P.a[8]+q];
 
     const fnk_df fn = fnk_ld(X,fnk_rq(P,fnk_in(wall,i),j,0));
-    const fnk_df fs = fnk_ld(X,fnk_rq(P,fnk_is(wall,i),j,0));
+    fnk_df fs = fnk_ld(X,fnk_rq(P,fnk_is(wall,i),j,0));
     const fnk_df fw = fnk_ld(X,fnk_rq(P,i,fnk_jw(wall,j),0));
     const fnk_df fe = fnk_ld(X,fnk_rq(P,i,fnk_je(wall,j),0));
+
+    //  B 98 3, 4: the ghost column of the inflow is Fi - Uin dx (ghostcell::fivec), with Uin of the stage before (the
+    //  ghost nodes are those of the last start7V when bedbc_sig runs)
+    if(P.a[10]>=0 && (wall&16)!=0)
+    fs = fnk_df_sub(fs,fnk_dfv(F[P.a[10]+q]*F[P.a[6]+(i+2)*FNK_TW+36],0.0f));
 
     const sfr bx = F[P.a[1]+q], by = F[P.a[2]+q];
     const device sfr *zb = F + P.a[9];
@@ -1040,8 +1050,22 @@ FNK_INL void fnk_rhs(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
         dy = fnk_df_sub(dy,fnk_node(P,X,fs,bg,i,jw,k-1));
         dy = fnk_df_add(dy,fnk_node(P,X,fs,bg,i,je,k-1));
 
-        const sfr rv = 2.0f*sx*fnk_val(dx)/(dxc*dzc)
-                     + 2.0f*sy*fnk_val(dy)/(dyc*dzc)*P.ydir;
+        sfr rv = 2.0f*sx*fnk_val(dx)/(dxc*dzc)
+               + 2.0f*sy*fnk_val(dy)/(dyc*dzc)*P.ydir;
+
+        //  B 98 3, 4: the inflow face (fnpf_laplace_cds2::start, A 329 1): the ghost column is Fi - Uin dx
+        //  (ghostcell::fivec; at the node below the bed the mirror), and ms Uin dx with the south coupling of the
+        //  row (the bed row with its KBEDBC part, fnk_col)
+        if(P.a[13]>=0 && (wall&16)!=0)
+        {
+            const device sfr *U = F + P.a[13];
+            const sfr dxm = F[P.a[9]+(i+2)*FNK_TW+36];
+            const sfr ms = k==0 ? F[P.a[14]+q] : -1.0f/(dxm*F[P.a[9]+(i+3)*FNK_TW+37]);
+            const sfr um = U[(k>0 ? k-1 : 0)*P.ns+q];
+
+            rv += 2.0f*sx*dxm*(U[(k+1)*P.ns+q] - um)/(dxc*dzc);
+            rv += ms*U[k*P.ns+q]*dxm;
+        }
 
         fnk_df b = fnk_dfv(rv,0.0f);
 
@@ -1157,6 +1181,10 @@ FNK_INL void fnk_vels(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
 
     sfr u = fnk_dif(fnk_ld(fs,fnk_s(P,fnk_in(wall,i),j)),fnk_ld(fs,fnk_s(P,fnk_is(wall,i),j)))/F[P.a[7]+(i+3)*FNK_TW+38]
           + sgx*dz;
+
+    //  B 98 3, 4: the ghost column of the inflow is Fi - Uin dx (ghostcell::fivec)
+    if(P.a[11]>=0 && (wall&16)!=0)
+    u += F[P.a[11]+P.knoz*P.ns+q]*F[P.a[7]+(i+2)*FNK_TW+36]/F[P.a[7]+(i+3)*FNK_TW+38];
 
     sfr v = fnk_dif(fnk_ld(fs,fnk_s(P,i,fnk_jw(wall,j))),fnk_ld(fs,fnk_s(P,i,fnk_je(wall,j))))/F[P.a[8]+(j+3)*FNK_TW+38]
           + sgy*dz;

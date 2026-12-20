@@ -152,7 +152,9 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->A370>0,"wind (A 370)");
     no(p->A380>0 || c->ice!=nullptr,"ice (A 380)");
     no(p->B95!=0.0,"relaxation targets at the stage times (B 95)");
-    no(p->B98>2,"a wave generation other than the relaxation zone (B 98 2)");
+    no(p->B98>4,"a wave generation other than the relaxation zone (B 98 2) and the inflow face (B 98 3, 4)");
+    no((p->B98==3 || p->B98==4) && p->A329!=1,"the second-order wave maker condition (A 329 2)");
+    no((p->B98==3 || p->B98==4) && c->Uin==nullptr,"the inflow face without Uin");
     no(p->B99>2,"a beach other than the relaxation zone (B 99 1, 2)");
     no(p->X10>0,"resolved bodies (X 10)");
     no(p->G1>0 || p->geo_mb>0,"mesh refinement and blocks (G 1, G 50 1)");
@@ -722,6 +724,90 @@ void fnpf_device::breaking_host(lexer *p, int s, int Eo)
     H.n = H.knox;
     H.a[0] = int(offF[FA_BRK]); H.a[1] = int(offF[FA_VB]); H.a[2] = int(offF[FA_RM]);
     run(FNK_brow,H);
+}
+
+// B 98 3, 4: iowave::inflow_fnpf on the host with the stage values of the device at the inflow columns: the ghost cells of
+// eta and Fifsf in front of them and Uin of the face (the wave theory or the wave maker, active absorption with B 98 4
+// from eta of the stage); ZSN of the columns from WL of the last fsfdisc, as sigma_update left them for the CPU
+void fnpf_device::inflow_host(lexer *p, int Eo, int Fo)
+{
+    if(pfl==nullptr || !sync())
+    return;
+
+    const double t0 = pgcc->timer();
+
+    if(hie==nullptr)
+    {
+    hie = new slice4(p);
+    hif = new slice4(p);
+    }
+
+    int i,j,k;
+    const int nz = p->knoz;
+    slice &e = *hie;
+    slice &f = *hif;
+
+    inflow_zsn(p);
+
+    for(int n=0; n<p->gcslin_count; ++n)
+    {
+        i = p->gcslin[n][0];
+        j = p->gcslin[n][1];
+
+        for(int m=-3; m<=1; ++m)
+        {
+        const long q = long(i+m-p->imin)*p->jmax + (j-p->jmin);
+        e.V[q] = vald(Eo,q);
+        f.V[q] = vald(Fo,q);
+        }
+
+        // Uin of the stage before (bedbc_sig reads the ghost nodes of the last start7V)
+        const long q = IJ;
+        for(k=0; k<=nz; ++k)
+        set(FA_UIO,long(k)*NS+q,val(FA_UIN,long(k)*NS+q));
+    }
+
+    pfl->inflow_fnpf(p,cc,pgcc,cc->Fi,cc->Uin,f,e);
+
+    for(int n=0; n<p->gcslin_count; ++n)
+    {
+        i = p->gcslin[n][0];
+        j = p->gcslin[n][1];
+
+        for(int m=-3; m<=-1; ++m)
+        {
+        const long q = long(i+m-p->imin)*p->jmax + (j-p->jmin);
+        setd(Eo,q,e.V[q]);
+        setd(Fo,q,f.V[q]);
+        }
+
+        const long q = IJ;
+        for(k=0; k<=nz; ++k)
+        set(FA_UIN,long(k)*NS+q,p->flag7[FIJK]>0 ? cc->Uin[FIm1JK] : 0.0);
+    }
+
+    tinflow += pgcc->timer()-t0;
+}
+
+void fnpf_device::inflow_zsn(lexer *p)
+{
+    if(p->ZSN==nullptr || !sync())
+    return;
+
+    int i,j,k;
+    const int marge = p->marge;
+
+    for(int n=0; n<p->gcslin_count; ++n)
+    {
+        i = p->gcslin[n][0];
+        j = p->gcslin[n][1];
+
+        const double wl = val(FA_WL,IJ), bd = cc->bed(i,j);
+
+        for(k=0; k<=p->knoz; ++k)
+        if(p->flag7[FIJK]>0)
+        p->ZSN[FIJK] = p->ZN[KP]*wl + bd;
+    }
 }
 
 void fnpf_device::break_info()
@@ -1455,6 +1541,9 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_WDK] = wd ? 7 : 0;
     len[FA_WCN] = dyn ? nx : 0;
     len[FA_PA] = p->A350==5 ? NS : 0;
+    inflow = (p->B98==3 || p->B98==4);
+    len[FA_UIN] = len[FA_UIO] = inflow ? NS*long(nz+1) : 0;
+    len[FA_MSB] = inflow ? NS : 0;
     len[FA_DL] = len[FA_NW] = len[FA_CF] = wd ? NS : 0;
     len[FA_CR] = wd ? 3*NS : 0;
     len[FA_DV] = len[FA_DFF] = wd ? 2*NS : 0;
@@ -1811,6 +1900,19 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
         couplings(p,i,j);
     }
 
+    // B 98 3, 4: the columns of the inflow face (ghostcell::fivec: bc 1 at i-1 next to a wall)
+    if(inflow)
+    for(int n=0; n<p->gcslin_count; ++n)
+    {
+        i = p->gcslin[n][0];
+        j = p->gcslin[n][1];
+
+        const long q = IJ;
+
+        if((B[offB[FB_WALL]+q]&1)!=0 && c->bc(i-1,j)==1)
+        B[offB[FB_WALL]+q] |= 16;
+    }
+
     // the static coastline (A 343 1, fnpf_fsfbc_wd): the bytes of the cells (fnk_wdb), the factors of the coastline
     // band and of the dry cells (coastline_eta, _fi, _Fz, _vel_sl), the constants of the clamp, the low parts of the depth
     if(wd)
@@ -2001,6 +2103,8 @@ fnpf_device::~fnpf_device()
     delete hbe;
     delete hbf;
     delete hbn;
+    delete hie;
+    delete hif;
 }
 
 void fnpf_device::set_fsf(lexer *p, fnpf_fsf *f)
@@ -2133,7 +2237,7 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
 
     // per array of numbers: the largest difference and the number of numbers that differ
     static const char *const anames[FA_N] = {"E0","E1","E2","F0","F1","F2","KE","KF","FX","FY","EX","EY","EXX","EYY","FZ","WL","DEP",
-        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK","EN","BRK","KX","KY","KD","VB","RM","J0","J1","VM","WDK","DL","CR","DV","NW","DFF","CF","XD","WCN","PA"};
+        "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK","EN","BRK","KX","KY","KD","VB","RM","J0","J1","VM","WDK","DL","CR","DV","NW","DFF","CF","XD","WCN","PA","UIN","UIO","MSB"};
     const float *fd = (const float*)F, *fc = (const float*)shF.data();
 
     for(int a=0; a<FA_N; ++a)
@@ -2438,6 +2542,10 @@ void fnpf_device::stage(lexer *p, int s)
     if(brk)
     breaking(p,s,Eo);
 
+    // B 98 3, 4: the wave generation at the inflow face (stage_surface: inflow_fnpf before fsfdisc)
+    if(inflow)
+    inflow_host(p,Eo,Fo);
+
     // fsfdisc
     a[0] = int(offF[Eo]); a[1] = int(offF[Fo]); a[2] = int(offF[FA_WL]); a[3] = int(offF[FA_DEP]);
     a[4] = int(offF[FA_FX]); a[5] = int(offF[FA_EX]); a[6] = int(offF[FA_EXX]);
@@ -2467,18 +2575,20 @@ void fnpf_device::stage(lexer *p, int s)
     a[9] = int(offF[FA_SGZ]); a[10] = int(offF[FA_CS]);
     a[11] = l0(RMG_MC,FA_MC); a[12] = l0(RMG_MCL,FA_MC);
     a[13] = int(offF[FA_TX]); a[14] = int(offF[FA_TY]); a[15] = int(offB[FB_WALL]); a[16] = int(offF[FA_ZB]);
+    a[17] = inflow ? int(offF[FA_MSB]) : -1;
     run(FNK_col,H);
 
     // the ghost nodes below the bed (bedbc_sig), from Fi of the last solve
     a[0] = l0(RMG_DX,FA_X); a[1] = int(offF[FA_BX]); a[2] = int(offF[FA_BY]); a[3] = int(offF[FA_SGZ]);
     a[4] = int(offF[FA_CS]); a[5] = int(offF[FA_BG]); a[6] = int(offF[FA_TX]); a[7] = int(offF[FA_TY]);
-    a[8] = int(offB[FB_WALL]); a[9] = int(offF[FA_ZB]);
+    a[8] = int(offB[FB_WALL]); a[9] = int(offF[FA_ZB]); a[10] = inflow ? int(offF[FA_UIO]) : -1;
     run(FNK_bedg,H);
 
     // the right-hand side
     a[0] = l0(RMG_DX,FA_X); a[1] = l0(RMG_DB,FA_R); a[2] = int(offF[Fo]); a[3] = int(offF[FA_BG]); a[4] = int(offF[FA_CS]);
     a[5] = l0(RMG_MC,FA_MC); a[6] = l0(RMG_MCL,FA_MC); a[7] = l0(RMG_ML,FA_ML); a[8] = l0(RMG_MLL,FA_ML);
     a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]); a[12] = int(offF[FA_ZK]);
+    a[13] = inflow ? int(offF[FA_UIN]) : -1; a[14] = inflow ? int(offF[FA_MSB]) : -1;
     run(FNK_rhs,H);
 
     // A 321: the start value of the solve (fnpf_laplace_cds2::start_value: stage 1 extrapolated from the last step,
@@ -2596,6 +2706,7 @@ void fnpf_device::velocities(lexer *p)
     a[0] = l0(RMG_DX,FA_X); a[1] = int(offF[FA_F0]); a[2] = int(offF[FA_CS]); a[3] = int(offF[FA_FZ]);
     a[4] = int(offF[FA_US]); a[5] = int(offF[FA_VS]); a[6] = int(offF[FA_WS]);
     a[7] = int(offF[FA_TX]); a[8] = int(offF[FA_TY]); a[9] = int(offB[FB_WALL]); a[10] = int(offF[FA_ZT]);
+    a[11] = inflow ? int(offF[FA_UIN]) : -1;
     run(FNK_vels,H);
 
     // their largest values per row, for the time step
