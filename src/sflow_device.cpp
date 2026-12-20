@@ -92,6 +92,20 @@ namespace
 
         bool sync(std::string&) override {return true;}
 
+        //  the arrays of other grids (multi-block): their offsets from this memory
+        void launch_x(const sfl_host_par &H,const sfl_launch &L,const long *aoff,sflow_device_backend *const *own) override
+        {
+            sfl_launch M=L;
+            long o[32];
+            for(int n=0;n<L.na;++n)
+            {
+                const char *b=own[n]!=nullptr ? static_cast<const sfl_reference*>(own[n])->mem : mem;
+                o[n]=(long)(b-mem)+aoff[n];
+                M.a[n]=n;
+            }
+            launch(H,M,o);
+        }
+
     private:
         char *mem=nullptr;
     };
@@ -771,6 +785,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
             if(a==SIA_MUV) n=mev ? 3L*N*w : w;
             if(a==SIA_MR0 || a==SIA_MR1) n=mev ? 3L*std::max(mnw,1L)*w : w;
+            if(a==SIA_XQD || a==SIA_XQS) n=w;
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             o+=(n+255)/256*256;
@@ -837,6 +852,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
             if(a==SIA_MUV) n=mev ? 3L*N*w : w;
             if(a==SIA_MR0 || a==SIA_MR1) n=mev ? 3L*std::max(mnw,1L)*w : w;
+            if(a==SIA_XQD || a==SIA_XQS) n=N*w;
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;

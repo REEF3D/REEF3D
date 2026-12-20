@@ -122,6 +122,8 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                                                     //     (curvilinear: xe ye xn yn det; else the two widths at 0 and 3),
                                                     //     u10, v10, pa of the cell
                    SIA_MR0, SIA_MR1,                // ... the two records of the file around the time (u10, v10, pa of the window)
+                   SIA_XQD, SIA_XQS,                // multi-block grid, the step on the GPU alone: the cells of the copies into this
+                                                    //     grid and the cells they copy in the source grids, as numbers
                    SIA_OL,                          // the explicit step: the cells of the outflow sides with the level of F 50 2/3
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
@@ -229,6 +231,13 @@ public:
     //  seconds the device was busy (Metal: GPU start to end of every command
     //  buffer); 0 where not measured
     virtual double busy() const {return 0.0;}
+
+    //  Several grids of a multi-block grid on one device (sflow_f_device_mb.cpp): share - the launches of this backend go
+    //  into the command stream of lead (one queue, in order; flush and sync are those of lead), launch_x - a kernel whose
+    //  arrays are in the memory of other backends of the same kind: aoff the byte offset of argument n in the memory of
+    //  own[n] (nullptr: this backend)
+    virtual void share(sflow_device_backend *lead) {}
+    virtual void launch_x(const sfl_host_par &P,const sfl_launch &L,const long *aoff,sflow_device_backend *const *own)=0;
 };
 
 //  The Metal backend (sflow_device_metal.cpp) is part of every macOS build;
@@ -377,6 +386,20 @@ public:
     void mb_xr(int slot);                   // x += alpha p, r -= alpha Ap
     double mb_sc(int k) const {return get(SIA_SC,k);}
 
+    //  ... with the GPU alone (no host between the iterations): mb_share - the launches of this grid in the command stream
+    //  of lead; mb_xlist - the cells dq of this grid and sq of a source grid as the copy list from position at; mb_xcopy -
+    //  the arrays a and ab of the cells of the list (at, n) from src, queued; mb_xfill_pp - mb_fill_pp, queued;
+    //  mb_xsum - the scalars s0 (and s1 >= 0) summed over the grids D (at most 16) into every one, queued; mb_cgini -
+    //  r0.r0 (sc 6; r0 < 0: sc 1) and the count of the iterations (sc 8); mb_xr_tol - mb_xr that stops changing x and r once
+    //  sc 1 <= ctol sc 6
+    void mb_share(sflow_device &lead);
+    void mb_xlist(const std::vector<long> &dq,const std::vector<long> &sq,long at);
+    void mb_xcopy(const sflow_device &src,const std::vector<int> &a,const std::vector<int> &ab,long at,long n);
+    void mb_xfill_pp(const sflow_device &src,long at,long n,int col,int slot);
+    static void mb_xsum(const std::vector<sflow_device*> &D,int s0,int s1);
+    void mb_cgini(double r0);
+    void mb_xr_tol(int slot,double ctol);
+
     //  the maxima of the run (P 112, P 115) on the device: after a step from P 113 on (t the time, dtw the part of the
     //  step in the window, start: the first step of the window); to the host when it writes: f(q, v) for every cell
     //  of the grid, q its lexer index, v the fields max_eta .. class (sflow_print_max::device_set, sflow_amr::max_set)
@@ -428,6 +451,7 @@ private:
     void si_ini(lexer*,fdm2D*);
     void curv_cg(lexer*);
     void launch_one(int k,const int *a,int na,int gx);
+    void xlaunch(int k,int na,const sflow_device *const *dv,const int *arr,int gx,int gy);
     template<class R> void pull_range(lexer*,fdm2D*,int i0,int i1,int j0,int j1,bool pre);
     void si_push(lexer*,fdm2D*);
     void si_level(int l);

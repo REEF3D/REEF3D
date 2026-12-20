@@ -1332,6 +1332,151 @@ long sflow_device::mb_changed(const std::vector<long> &rows) const
     return n;
 }
 
+//  ------------------------------------------------- multi-block grids with the GPU alone
+//  a launch whose arguments n are the arrays arr[n] of the grids dv[n] (one command stream, sflow_device_backend::share)
+void sflow_device::xlaunch(int k,int na,const sflow_device *const *dv,const int *arr,int gx,int gy)
+{
+    sfl_launch L;
+    L.k=k;
+    L.na=na;
+    L.gx=gx;
+    L.gy=gy;
+    long ao[32];
+    sflow_device_backend *own[32];
+    for(int n=0;n<na;++n)
+    {
+        ao[n]=dv[n]->off[arr[n]];
+        own[n]=dv[n]==this ? nullptr : dv[n]->be;
+        L.a[n]=n;
+    }
+
+    const double t0=si_now();
+    be->launch_x(P,L,ao,own);
+    if(prof)
+    {
+        std::string e;
+        const double g0=be->busy();
+        be->sync(e);
+        const double g1=be->busy();
+        ktime[k]+=(g1>0.0) ? g1-g0 : si_now()-t0;
+        ++kcnt[k];
+    }
+    tlaunch+=si_now()-t0;
+    ++nlaunch;
+}
+
+void sflow_device::mb_share(sflow_device &lead)
+{
+    if(&lead!=this)
+    be->share(lead.be);
+}
+
+void sflow_device::mb_xlist(const std::vector<long> &dq,const std::vector<long> &sq,long at)
+{
+    for(size_t m=0;m<dq.size();++m)
+    {
+        set(SIA_XQD,at+(long)m,(double)dq[m]);
+        set(SIA_XQS,at+(long)m,(double)sq[m]);
+    }
+}
+
+void sflow_device::mb_xcopy(const sflow_device &src,const std::vector<int> &a,const std::vector<int> &ab,long at,long n)
+{
+    if(n<=0)
+    return;
+
+    const int lx=P.lx, ly=P.ly, col=P.col;
+    P.lx=(int)at;
+    P.ly=(int)n;
+
+    for(size_t k0=0;k0<a.size();k0+=6)
+    {
+        const int m=(int)std::min<size_t>(6,a.size()-k0);
+        const sflow_device *dv[14];
+        int arr[14];
+        dv[0]=this; arr[0]=SIA_XQD;
+        dv[1]=this; arr[1]=SIA_XQS;
+        for(int r=0;r<6;++r)
+        {
+            const int k=a[k0+(r<m ? r : 0)];
+            dv[2+2*r]=this; arr[2+2*r]=k;
+            dv[3+2*r]=&src; arr[3+2*r]=k;
+        }
+        P.col=m;
+        xlaunch(SIK_XCP,14,dv,arr,(int)n,1);
+    }
+
+    for(size_t k0=0;k0<ab.size();k0+=2)
+    {
+        const int m=(int)std::min<size_t>(2,ab.size()-k0);
+        const sflow_device *dv[6];
+        int arr[6];
+        dv[0]=this; arr[0]=SIA_XQD;
+        dv[1]=this; arr[1]=SIA_XQS;
+        for(int r=0;r<2;++r)
+        {
+            const int k=ab[k0+(r<m ? r : 0)];
+            dv[2+2*r]=this; arr[2+2*r]=k;
+            dv[3+2*r]=&src; arr[3+2*r]=k;
+        }
+        P.col=m;
+        xlaunch(SIK_XCPB,6,dv,arr,(int)n,1);
+    }
+
+    P.lx=lx; P.ly=ly; P.col=col;
+}
+
+void sflow_device::mb_xfill_pp(const sflow_device &src,long at,long n,int col,int slot)
+{
+    if(n<=0)
+    return;
+
+    const int lx=P.lx, ly=P.ly, c0=P.col, s0=P.slot;
+    P.lx=(int)at;
+    P.ly=(int)n;
+    P.col=col;
+    P.slot=slot;
+    const sflow_device *dv[6]={this,this,this,&src,&src,&src};
+    const int arr[6]={SIA_XQD,SIA_XQS,SIA_PP,SIA_PP,SIA_Z,SIA_SC};
+    xlaunch(SIK_XFPP,6,dv,arr,(int)n,1);
+    P.lx=lx; P.ly=ly; P.col=c0; P.slot=s0;
+}
+
+void sflow_device::mb_xsum(const std::vector<sflow_device*> &D,int s0,int s1)
+{
+    sflow_device &d=*D[0];
+    const int lx=d.P.lx, col=d.P.col, slot=d.P.slot;
+    const sflow_device *dv[16];
+    int arr[16];
+    for(int n=0;n<16;++n)
+    {
+        dv[n]=D[n<(int)D.size() ? n : 0];
+        arr[n]=SIA_SC;
+    }
+    d.P.lx=(int)D.size();
+    d.P.slot=s0;
+    d.P.col=s1;
+    d.xlaunch(SIK_XSUM,16,dv,arr,1,1);
+    d.P.lx=lx; d.P.col=col; d.P.slot=slot;
+}
+
+void sflow_device::mb_cgini(double r0)
+{
+    const double c=P.c;
+    P.c=r0>=0.0 ? r0 : -1.0;
+    {const int a[1]={SIA_SC}; launch(XK_CGINI,a,1,1,1);}
+    P.c=c;
+}
+
+void sflow_device::mb_xr_tol(int slot,double ctol)
+{
+    si_level(0);
+    P.ctol=ctol;
+    P.slot=slot;
+    {const int a[5]={SIA_SC,SIA_PP,SIA_AP,SIA_D,SIA_R}; launch(SIK_XR,a,5,ny,nx);}
+    P.ctol=0.0;
+}
+
 void sflow_device::mb_copy_arrays(const sflow_device &src,const std::vector<int> &a,const std::vector<int> &ab,
                                   const std::vector<long> &dq,const std::vector<long> &sq)
 {

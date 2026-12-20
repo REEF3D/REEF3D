@@ -53,6 +53,7 @@ Architect: Hans Bihs
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <algorithm>
 
 namespace
 {
@@ -709,6 +710,51 @@ kernel void k_sis_mgrad(constant sfl_par &P [[buffer(0)]],
                   uint2 g [[thread_position_in_grid]])
 {
     sis_mgrad(P,int(g.x),int(g.y),gg,muv,fc);
+}
+
+kernel void k_sil_xcp(constant sfl_par &P [[buffer(0)]],
+                  const device float *qd [[buffer(1)]], const device float *qs [[buffer(2)]],
+                  device float *d0 [[buffer(3)]], const device float *s0 [[buffer(4)]],
+                  device float *d1 [[buffer(5)]], const device float *s1 [[buffer(6)]],
+                  device float *d2 [[buffer(7)]], const device float *s2 [[buffer(8)]],
+                  device float *d3 [[buffer(9)]], const device float *s3 [[buffer(10)]],
+                  device float *d4 [[buffer(11)]], const device float *s4 [[buffer(12)]],
+                  device float *d5 [[buffer(13)]], const device float *s5 [[buffer(14)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_xcp(P,int(g.x),int(g.y),qd,qs,d0,s0,d1,s1,d2,s2,d3,s3,d4,s4,d5,s5);
+}
+
+kernel void k_sil_xcpb(constant sfl_par &P [[buffer(0)]],
+                  const device float *qd [[buffer(1)]], const device float *qs [[buffer(2)]],
+                  device uchar *d0 [[buffer(3)]], const device uchar *s0 [[buffer(4)]],
+                  device uchar *d1 [[buffer(5)]], const device uchar *s1 [[buffer(6)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_xcpb(P,int(g.x),int(g.y),qd,qs,d0,s0,d1,s1);
+}
+
+kernel void k_sil_xfpp(constant sfl_par &P [[buffer(0)]],
+                  const device float *qd [[buffer(1)]], const device float *qs [[buffer(2)]],
+                  device float *p [[buffer(3)]], const device float *ps [[buffer(4)]],
+                  const device float *zs [[buffer(5)]], const device float *scs [[buffer(6)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_xfpp(P,int(g.x),int(g.y),qd,qs,p,ps,zs,scs);
+}
+
+kernel void k_sil_xsum(constant sfl_par &P [[buffer(0)]],
+                  device float *s0 [[buffer(1)]], device float *s1 [[buffer(2)]],
+                  device float *s2 [[buffer(3)]], device float *s3 [[buffer(4)]],
+                  device float *s4 [[buffer(5)]], device float *s5 [[buffer(6)]],
+                  device float *s6 [[buffer(7)]], device float *s7 [[buffer(8)]],
+                  device float *s8 [[buffer(9)]], device float *s9 [[buffer(10)]],
+                  device float *s10 [[buffer(11)]], device float *s11 [[buffer(12)]],
+                  device float *s12 [[buffer(13)]], device float *s13 [[buffer(14)]],
+                  device float *s14 [[buffer(15)]], device float *s15 [[buffer(16)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_xsum(P,int(g.x),int(g.y),s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15);
 }
 
 kernel void k_sis_max(constant sfl_par &P [[buffer(0)]],
@@ -1802,6 +1848,14 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         {
             std::string e;
             if(good) sync(e);
+            //  a grid of a shared stream: out of its lead's list; the lead: its grids back on their own queues
+            if(lead)
+            {
+                auto &f=lead->fol;
+                f.erase(std::remove(f.begin(),f.end(),this),f.end());
+            }
+            for(sflow_device_metal *m : fol)
+            m->lead=nullptr;
             release(buf);
         }
 
@@ -1833,6 +1887,53 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
 
         void launch(const sfl_host_par &H,const sfl_launch &L,const long *off) override
         {
+            obj b[32];
+            nsuint o[32];
+            for(int n=0;n<L.na;++n)
+            {
+                b[n]=buf;
+                o[n]=(nsuint)off[L.a[n]];
+            }
+            encode(H,L,b,o);
+        }
+
+        //  the arrays of other grids (multi-block): the memory of their backends (of the same stream)
+        void launch_x(const sfl_host_par &H,const sfl_launch &L,const long *aoff,sflow_device_backend *const *own) override
+        {
+            obj b[32];
+            nsuint o[32];
+            for(int n=0;n<L.na;++n)
+            {
+                b[n]=own[n]!=nullptr ? static_cast<sflow_device_metal*>(own[n])->buf : buf;
+                o[n]=(nsuint)aoff[n];
+            }
+            encode(H,L,b,o);
+        }
+
+        //  the launches of this backend into the command buffers of lead (one queue: in order with the other grids)
+        void share(sflow_device_backend *l) override
+        {
+            std::string e;
+            sync(e);
+            sflow_device_metal *m=static_cast<sflow_device_metal*>(l);
+            if(m==this || m==nullptr)
+            return;
+            lead=m;
+            m->fol.push_back(this);
+        }
+
+        void encode(const sfl_host_par &H,const sfl_launch &L,const obj *b,const nsuint *o)
+        {
+            if(lead)
+            {
+                lead->encode_with(H,L,b,o,ps[L.k]);
+                return;
+            }
+            encode_with(H,L,b,o,ps[L.k]);
+        }
+
+        void encode_with(const sfl_host_par &H,const sfl_launch &L,const obj *b,const nsuint *o,obj pipe)
+        {
             sfk32::sfl_par Q;
             sfl_par_from<sfk32::sfl_par,float>(Q,H);
 
@@ -1842,18 +1943,11 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
                 cb=retain(msg<obj>(queue,SFL_SEL("commandBuffer")));
                 enc=retain(msg<obj>(cb,SFL_SEL("computeCommandEncoder")));
             }
-            msg<void>(enc,SFL_SEL("setComputePipelineState:"),ps[L.k]);
+            msg<void>(enc,SFL_SEL("setComputePipelineState:"),pipe);
             msg<void>(enc,SFL_SEL("setBytes:length:atIndex:"),(const void*)&Q,(nsuint)sizeof(Q),(nsuint)0);
 
-            obj b[32];
-            nsuint o[32];
-            for(int n=0;n<L.na;++n)
-            {
-                b[n]=buf;
-                o[n]=(nsuint)off[L.a[n]];
-            }
             const ns_range r={(nsuint)1,(nsuint)L.na};
-            msg<void>(enc,SFL_SEL("setBuffers:offsets:withRange:"),(const obj*)b,(const nsuint*)o,r);
+            msg<void>(enc,SFL_SEL("setBuffers:offsets:withRange:"),b,o,r);
 
             //  groups of up to 64 along the fast, contiguous, index and 256 work items in all
             long gx,gy;
@@ -1863,7 +1957,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
                 gx=L.gx;
                 gy=L.gy;
             }
-            nsuint w=msg<nsuint>(ps[L.k],SFL_SEL("maxTotalThreadsPerThreadgroup"));
+            nsuint w=msg<nsuint>(pipe,SFL_SEL("maxTotalThreadsPerThreadgroup"));
 
             //  one group of work items (sfl_launch::one): as many as the kernel allows, up to gx; the kernel learns
             //  their number from P.tg
@@ -1889,6 +1983,11 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         //  them in order)
         void flush() override
         {
+            if(lead)
+            {
+                lead->flush();
+                return;
+            }
             if(enc)
             {
                 pool p;
@@ -1903,6 +2002,9 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
 
         bool sync(std::string &e) override
         {
+            if(lead)
+            return lead->sync(e);
+
             flush();
 
             if(!done.empty())
@@ -1942,11 +2044,13 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
             return true;
         }
 
-        double busy() const override {return gpu;}
+        double busy() const override {return lead ? lead->gpu : gpu;}
 
     private:
         obj dev=nullptr, queue=nullptr, buf=nullptr, cb=nullptr, enc=nullptr;
         std::vector<obj> done;      //  committed command buffers not waited for yet (flush)
+        sflow_device_metal *lead=nullptr;           //  the backend whose command stream this one uses (share)
+        std::vector<sflow_device_metal*> fol;       //  the backends that use this one's
         obj ps[SIK_N]={};
         bool good=false, fast=false, failed=false;
         const bool spin=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_SPIN"); return e==nullptr || atoi(e)>0;}();

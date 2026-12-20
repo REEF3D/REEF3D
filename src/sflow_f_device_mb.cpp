@@ -48,7 +48,7 @@ struct sflow_f::device_mb
 {
     std::vector<sflow_amr::dev_block> blk;
     std::vector<sflow_device*> dev;             // the device of blk[k]
-    struct grp { int d, s; std::vector<long> dq, sq; };
+    struct grp { int d, s; std::vector<long> dq, sq; long at = 0; };   // at: the position of the copies in the list of the target
     std::vector<grp> cp;                        // the copies: target grid, source grid (-1 the native grid, else k)
     struct out { int d; std::vector<long> dq; std::vector<double> eta; };
     std::vector<out> outside;
@@ -69,6 +69,11 @@ struct sflow_f::device_mb
     // around the grids copied after the update of p)
     bool serial = false;
     int cgw = 2;
+    // the semi-implicit step with the GPU alone between the waits (REEF3D_SFLOW_DEVICE_MBGPU, default 1): all grids in one
+    // command stream, the copies and the scalars of the eta solve on the device, the iterations of a solve queued at once
+    // (as many as the last solve of the pass needed, then two by two); the iterations a solve needed per pass
+    bool gres = false;
+    std::vector<int> pred;
     // the host time of the parts of the step (s), the rounds of waits
     double tfill = 0.0, tedge = 0.0, tlaunch = 0.0, tsolve = 0.0, twd = 0.0, tpull = 0.0, tts = 0.0;
     long rounds = 0, steps = 0, itot = 0;
@@ -327,6 +332,37 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         rows_of(int(k),M.blk[k].pp,M.dev[k],M.rows[k]);
     }
 
+    // the semi-implicit step with the GPU alone: the copy lists of every grid, all grids in the command stream of pdev
+    if(pdev->semi_implicit())
+    {
+        M.gres = M.cgw==2 && !M.serial && 1+M.dev.size()<=16;
+        if(const char *e=getenv("REEF3D_SFLOW_DEVICE_MBGPU"))
+        M.gres = M.gres && atoi(e)!=0;
+
+        if(M.gres)
+        {
+            std::vector<long> used(1+M.dev.size(),0);
+            for(auto &c : M.cp)
+            {
+                const int k = c.d<0 ? 0 : c.d+1;
+                c.at = used[k];
+                used[k] += long(c.dq.size());
+            }
+            for(size_t k=0; k<used.size(); ++k)
+            if(used[k]>(k==0 ? pdev : M.dev[k-1])->cells() || (k==0 ? pdev : M.dev[k-1])->cells()>(1L<<24))
+            M.gres = false;
+        }
+
+        if(M.gres)
+        {
+            for(auto &c : M.cp)
+            (c.d<0 ? pdev : M.dev[c.d])->mb_xlist(c.dq,c.sq,c.at);
+            for(auto d : M.dev)
+            d->mb_share(*pdev);
+            M.pred.assign(std::max(pdev->si_wdmax(),1),6);
+        }
+    }
+
     // the outputs of sflow_amr::print without the fields on the host
     {
         std::vector<long> q0;
@@ -387,6 +423,9 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         if(ne>0)
         cout<<", "<<ne<<" open faces (B 522)";
         cout<<endl;
+        if(pdev->semi_implicit())
+        cout<<"SFLOW device: the step of all grids "<<(M.gres ? "in one command stream, the copies and the eta solve on the device between the waits (REEF3D_SFLOW_DEVICE_MBGPU=0: with the host)"
+                                                       : "with the host between the iterations of the eta solve and for the copies")<<endl;
         if(lost>0)
         cout<<"!!! SFLOW device: "<<lost<<" cells of the fills beyond the open faces of the blocks left out !!!"<<endl;
         // the CPU carries the water column of such a cell from the cell it copies and the still water depth of its own
@@ -674,6 +713,17 @@ void sflow_f::device_mb_end(lexer *p)
 bool sflow_f::device_mb_fill_arrays(const std::vector<int> &a, const std::vector<int> &ab)
 {
     device_mb &M = *pdmb;
+
+    // the GPU alone: the copies queued in the stream of all grids, no wait
+    if(M.gres)
+    {
+        const double t0 = mb_now();
+        for(auto &c : M.cp)
+        (c.d<0 ? pdev : M.dev[c.d])->mb_xcopy(*(c.s<0 ? pdev : M.dev[c.s]),a,ab,c.at,long(c.dq.size()));
+        M.tfill += mb_now()-t0;
+        return true;
+    }
+
     std::vector<sflow_device*> D(1,pdev);
     D.insert(D.end(),M.dev.begin(),M.dev.end());
     const double t0 = mb_now();
@@ -707,9 +757,21 @@ void sflow_f::device_mb_si_step(lexer *p, ghostcell *pgc)
     device_mb_fill_arrays(st,wb);
 
     // the open faces of the blocks (B 522): the boundary faces of the step from the cells along them, as the native
-    // grid's (sflow_momentum_SI::device_edges; sflow_amr::si_step: bc_setup of every grid in si_begin)
+    // grid's (sflow_momentum_SI::device_edges; sflow_amr::si_step: bc_setup of every grid in si_begin); the GPU alone:
+    // the copies done first (the host reads the cells along the faces)
     {
         const double t0 = mb_now();
+        if(M.gres)
+        {
+            bool any = false;
+            for(size_t k=0; k<M.dev.size(); ++k)
+            any = any || (M.blk[k].open && M.blk[k].psim!=nullptr);
+            if(any)
+            {
+                ++M.rounds;
+                pdev->wait();
+            }
+        }
         reefamr_comms_off guard(pgc);
         for(size_t k=0; k<M.dev.size(); ++k)
         if(M.blk[k].open && M.blk[k].psim!=nullptr)
@@ -792,6 +854,11 @@ void sflow_f::device_mb_si_step(lexer *p, ghostcell *pgc)
 void sflow_f::device_mb_si_solve()
 {
     device_mb &M = *pdmb;
+    if(M.gres)
+    {
+        device_mb_si_solve_gpu();
+        return;
+    }
     const double t00 = mb_now(), tf00 = M.tfill;
     std::vector<sflow_device*> D(1,pdev);
     for(auto d : M.dev)
@@ -898,6 +965,128 @@ void sflow_f::device_mb_si_solve()
         if(!M.serial)
         for(auto d : D)
         d->flush();
+        pdev->mb_wd_end();
+        change += pdev->mb_changed(M.rows0);
+        for(size_t k=0; k<M.dev.size(); ++k)
+        {
+        M.dev[k]->mb_wd_end();
+        change += M.dev[k]->mb_changed(M.rows[k]);
+        }
+        M.twd += mb_now()-tw;
+
+        if(change==0)
+        break;
+    }
+
+    pdev->mb_set_counts(M.iter,M.passes);
+    M.itot += M.iter;
+    M.tsolve += (mb_now()-t00) - (M.tfill-tf00);
+}
+
+// the eta system over all grids with the GPU alone between the waits (M.gres): the same conjugate gradients as
+// device_mb_si_solve, the scalars summed over the grids on the device (mb_xsum), the directions of the cells around the
+// grids copied on the device (mb_xfill_pp); the iterations of a solve queued at once, as many as the last solve of this pass
+// of the wetting and drying iteration needed, the device stops changing x and r once converged (sil_xr with ctol); then
+// one wait, and two more iterations at a time until converged; the wet pattern as before (a wait per pass)
+void sflow_f::device_mb_si_solve_gpu()
+{
+    device_mb &M = *pdmb;
+    const double t00 = mb_now(), tf00 = M.tfill;
+    std::vector<sflow_device*> D(1,pdev);
+    for(auto d : M.dev)
+    D.push_back(d);
+
+    auto wait_all = [&]() { ++M.rounds; return pdev->wait(); };
+    auto dv = [&](int k) { return k<0 ? pdev : M.dev[k]; };
+
+    const int wdmax = pdev->si_wdmax();
+    const double tol = pdev->si_tol();
+    const double ctol = tol*tol;
+    const int maxit = 200;
+    double r00 = -1.0;
+    M.iter = 0;
+    M.passes = 0;
+
+    for(int pass=0; pass<wdmax; ++pass)
+    {
+        int cur = 2;
+
+        for(auto d : D)
+        {
+        d->mb_si_rows(pass>0 ? 1 : 0);
+        d->mb_prec_dot(cur);
+        }
+
+        sflow_device::mb_xsum(D,cur,1);
+
+        for(auto d : D)
+        d->mb_cgini(r00);
+
+        for(auto &c : M.cp)
+        dv(c.d)->mb_xfill_pp(*dv(c.s),c.at,long(c.dq.size()),1,cur);
+        for(auto d : D)
+        d->mb_pupd_rows(1,cur);
+
+        auto iter = [&]()
+        {
+            for(auto d : D)
+            d->mb_ap_dot();
+            sflow_device::mb_xsum(D,0,-1);
+
+            for(auto d : D)
+            {
+            d->mb_xr_tol(cur,ctol);
+            d->mb_prec_dot(5-cur);
+            }
+            sflow_device::mb_xsum(D,5-cur,1);
+
+            for(auto &c : M.cp)
+            dv(c.d)->mb_xfill_pp(*dv(c.s),c.at,long(c.dq.size()),0,cur);
+            for(auto d : D)
+            d->mb_pupd_rows(0,cur);
+
+            cur = 5-cur;
+        };
+
+        const int pk = std::min(pass,int(M.pred.size())-1);
+        int queued = 0;
+        for(int k=0; k<M.pred[pk]; ++k, ++queued)
+        iter();
+
+        int used = 0;
+        for(;;)
+        {
+            const bool good = wait_all();
+            const double rr = pdev->mb_sc(1), r0 = pdev->mb_sc(6);
+            used = int(pdev->mb_sc(8)+0.5);
+
+            if(!good || !(rr>ctol*r0) || queued>=maxit || !std::isfinite(rr))
+            {
+                if(r00<0.0)
+                r00 = r0;
+                break;
+            }
+
+            iter();
+            iter();
+            queued += 2;
+        }
+
+        M.pred[pk] = std::max(used,1);
+        M.iter += used;
+        ++M.passes;
+
+        // the increments of the cells around the grids and the ring from the cells they stand for
+        device_mb_fill_arrays({SIA_D},{});
+
+        if(wdmax==1)
+        break;
+
+        // the new wet pattern on all grids (the host waits)
+        const double tw = mb_now();
+        long change = 0;
+        for(auto d : D)
+        d->mb_wd_begin();
         pdev->mb_wd_end();
         change += pdev->mb_changed(M.rows0);
         for(size_t k=0; k<M.dev.size(); ++k)

@@ -120,6 +120,7 @@ private:
     bool device_mb_fill_arrays(const std::vector<int>&, const std::vector<int>&);
     void device_mb_si_step(lexer*, ghostcell*);
     void device_mb_si_solve();
+    void device_mb_si_solve_gpu();
     bool device_mb_si_timestep(lexer*, ghostcell*);
     bool device_mb_outputs(lexer*, fdm2D*, ghostcell*);
     bool device_mb_max_active() const;                  // the maxima of the run on the devices of the blocks
