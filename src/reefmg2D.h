@@ -99,6 +99,8 @@ public:
 
     //  sweeps of the coarsest level of vcycle() (default 16)
     void set_coarse_sweeps(int n) { mg.set_coarse_sweeps(n); }
+    //  the parallel loop of the single-layer kernels (reefmg_core::set_par)
+    void set_par(std::function<void(int,const std::function<void(int)>&)> f) { mg.set_par(std::move(f)); }
 
     //  exact fine operator for the Krylov iteration in fp32 mode (sc_operator)
     void fine_apply(const sc_level &L,const double *x,double *y) override;

@@ -1051,6 +1051,13 @@ protected:
     void rsi_rows0(int x, int y);               // y = A x on the own rows of the level-0 grids (level-0 fill)
     void rsi_ras(int, int);
     void rsi_grids_par(bool lev0, const std::function<void(rsi_g*)>&);   // the grids in threads (reefamr_si.cpp)
+    // the rows of the grids (own or leaf) in pieces of a fixed size, in threads: f(grid, first, end) of the row list
+    void rsi_rows_par(bool lev0, bool leaf, const std::function<void(rsi_g*,size_t,size_t)>&);
+    // the 2x2 blocks of the level-l patches with their parent on this rank, in threads (one rank only: false with
+    // several, the callers then use block_down / block_up): f(patch, id, block)
+    bool rsi_blocks_par(int l, const std::function<void(reefamr_patch*,int,int)>&);
+    // n jobs in threads
+    void rsi_jobs_par(int n, const std::function<void(int)>&);
     void rsi_cs_build();
     void rsi_cs_correct(int, int);
     void rsi_pmg();                             // the patch multigrids of this pass

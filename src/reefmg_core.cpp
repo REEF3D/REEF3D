@@ -780,8 +780,59 @@ void reefmg_core::factor_lines_t(int l0, int l1)
 //  Symmetric sweep; the tridiagonal solve in k is exact, so vertical
 //  stretching costs nothing.  Identity rows sit in the system harmlessly
 //  as diag 1, sub and super 0.
+void reefmg_core::pfor(long n,long chunk,const std::function<void(long,long)> &f) const
+{
+    if(!parf || n<2*chunk)
+    {
+        f(0,n);
+        return;
+    }
+
+    const int nc=(int)((n+chunk-1)/chunk);
+    parf(nc,[&](int c){ f((long)c*chunk,std::min(n,(long)(c+1)*chunk)); });
+}
+
+//  Single layer, red-black: the point sweep of line_zebra_t without the batches (the same sums in the same order:
+//  bit-identical), the cells of one colour in pieces (pfor)
+template<class C>
+void reefmg_core::point_zebra_t(sc_level &L,int sweeps,int dir)
+{
+    const sc_view<C> V=coef<C>(L);
+    const long sx=(long)(L.ny+2);
+
+    const double *f=&L.f[0];
+    double *u=&L.u[0];
+
+    for(int sw=0;sw<sweeps;++sw)
+    for(int h=0;h<2;++h)
+    {
+        const int colour=(dir==1)? 1-h : h;
+        const std::vector<long> &cols=L.zcol[colour];
+
+        halo(L);
+
+        pfor((long)cols.size(),4096,[&](long c0,long c1)
+        {
+            for(long c=c0;c<c1;++c)
+            {
+                const long q=cols[c];
+                double r=f[q]-V.n[q]*u[q+sx]-V.s[q]*u[q-sx]-V.w[q]*u[q+1]-V.e[q]*u[q-1];
+                r*=V.ti[q];
+                u[q]=r;
+            }
+        });
+    }
+}
+
 void reefmg_core::line_gs(sc_level &L,int l,int sweeps,int dir)
 {
+    if(ordering==1 && L.nz==1)
+    {
+        if(pcbits==32) point_zebra_t<float >(L,sweeps,dir);
+        else           point_zebra_t<double>(L,sweeps,dir);
+        return;
+    }
+
     if(ordering==1)
     {
         if(pcbits==32) line_zebra_t<float >(L,sweeps,dir);
@@ -1050,11 +1101,15 @@ void reefmg_core::residual_t(sc_level &L)
         const double *u=&L.u[0], *f=&L.f[0];
         double *r=&L.r[0];
 
-        for(const long q : L.aoff)
+        pfor((long)L.aoff.size(),4096,[&](long a0,long a1)
         {
-            const double y=V.p[q]*u[q]+V.n[q]*u[q+sx]+V.s[q]*u[q-sx]+V.w[q]*u[q+1]+V.e[q]*u[q-1];
-            r[q]=f[q]-y;
-        }
+            for(long a=a0;a<a1;++a)
+            {
+                const long q=L.aoff[a];
+                const double y=V.p[q]*u[q]+V.n[q]*u[q+sx]+V.s[q]*u[q-sx]+V.w[q]*u[q+1]+V.e[q]*u[q-1];
+                r[q]=f[q]-y;
+            }
+        });
         return;
     }
 
@@ -1084,8 +1139,11 @@ void reefmg_core::restrict_xy(sc_level &F,sc_level &C)
     //  single layer: children addressed directly, same sums in the same order
     if(nz==1)
     {
-        for(const int c : C.acol)
+        pfor((long)C.acol.size(),2048,[&](long a0,long a1)
         {
+        for(long a=a0;a<a1;++a)
+        {
+            const int c=C.acol[a];
             const int I=c/C.ny, J=c%C.ny;
             const int i0=C.rx*I, i1=(C.rx==2 && i0+1<F.nx)? i0+1 : -1;
             const double *r0=&F.r[F.idx(i0,0,0)];
@@ -1106,6 +1164,7 @@ void reefmg_core::restrict_xy(sc_level &F,sc_level &C)
                 cf[J]=r0[j0];
             }
         }
+        });
         return;
     }
 
@@ -1165,7 +1224,9 @@ void reefmg_core::prolong_xy(const sc_level &C,sc_level &F)
             pj[j]=J; pja[j]=Ja; pwy[j]=wy;
         }
 
-        for(int i=0;i<F.nx;++i)
+        pfor((long)F.nx,std::max(1L,8192L/std::max(1,F.ny)),[&](long i0,long i1)
+        {
+        for(int i=(int)i0;i<(int)i1;++i)
         {
             const int I=i/C.rx;
             int Ia=I;
@@ -1189,6 +1250,7 @@ void reefmg_core::prolong_xy(const sc_level &C,sc_level &F)
                 F.u[q0+j]+=(w00*cI[J]+w10*cIa[J]+w01*cI[Ja]+w11*cIa[Ja])*double(F.act[q0+j]);
             }
         }
+        });
         return;
     }
 

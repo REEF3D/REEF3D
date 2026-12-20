@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"reefamr.h"
+#include<chrono>
 #include"reef3d_mpmd.h"
 #include"reefamr_krylov.h"
 #include"reefamr_xzlu.h"
@@ -112,18 +113,35 @@ struct reefamr::rsi_csi
 namespace
 {
 // the vector space of the composite eta solve for reefamr_bicgstab
+// REEF3D_SI_PROFILE: where the time of the eta solve goes (the parts summed over the solves, printed every P 12 steps)
+enum {RP_ROWS, RP_SETUP, RP_APPLY, RP_DOT, RP_OPS, RP_RESTRICT, RP_RAS, RP_PROLONG, RP_LFILL, RP_LVC, RP_FILL, RP_WD, RP_N};
+struct rsi_prof
+{
+    bool on = getenv("REEF3D_SI_PROFILE")!=nullptr;
+    double t[RP_N] = {0}, total = 0.0;
+    long solves = 0, precs = 0;
+    static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+};
+rsi_prof &rprof() { static rsi_prof P; return P; }
+struct rsi_tick
+{
+    int k; double t0; bool on;
+    explicit rsi_tick(int k_) : k(k_), t0(0.0), on(rprof().on) { if(on) t0 = rsi_prof::now(); }
+    ~rsi_tick() { if(on) rprof().t[k] += rsi_prof::now()-t0; }
+};
+
 struct rsi_space
 {
     reefamr *a;
     static const int B=VB, R=VR, RH=VRH, PV=VPV, VV=VVV, S=VS, T=VT, PH=VPH, SH=VSH;
-    void apply(int x, int y) { a->rsi_apply(x,y); }
-    void prec(int r, int z) { a->rsi_prec(r,z); }
-    double dot(int x, int y) { return a->rsi_dot(x,y); }
-    void op_start() { a->rsi_opstart(); }
-    void op_p(double beta, double om) { a->rsi_op_p(beta,om); }
-    void op_s(double alp) { a->rsi_op_s(alp); }
-    void op_x(double alp, double om) { a->rsi_op_x(alp,om); }
-    void op_restart() { a->rsi_restart(); }
+    void apply(int x, int y) { rsi_tick k(RP_APPLY); a->rsi_apply(x,y); }
+    void prec(int r, int z) { if(rprof().on) ++rprof().precs; a->rsi_prec(r,z); }
+    double dot(int x, int y) { rsi_tick k(RP_DOT); return a->rsi_dot(x,y); }
+    void op_start() { rsi_tick k(RP_OPS); a->rsi_opstart(); }
+    void op_p(double beta, double om) { rsi_tick k(RP_OPS); a->rsi_op_p(beta,om); }
+    void op_s(double alp) { rsi_tick k(RP_OPS); a->rsi_op_s(alp); }
+    void op_x(double alp, double om) { rsi_tick k(RP_OPS); a->rsi_op_x(alp,om); }
+    void op_restart() { rsi_tick k(RP_OPS); a->rsi_restart(); }
 };
 }
 
@@ -260,9 +278,12 @@ int rsi_tshown = 0;
 
 // jobs 0 .. n-1 in nt threads (the calling one included), or one after the other for nt < 2; the jobs write
 // disjoint data, so the result is the same for any number of threads
+thread_local int rsi_inpar = 0;
+
 void rsi_par(int n, int nt, int rank, const std::function<void(int)> &f)
 {
-    if(nt<2 || n<2)
+    // jobs within a job (a grid's work asking for threads itself) run in the thread of the job
+    if(nt<2 || n<2 || rsi_inpar>0)
     {
         for(int k=0; k<n; ++k)
         f(k);
@@ -279,7 +300,8 @@ void rsi_par(int n, int nt, int rank, const std::function<void(int)> &f)
         rsi_tshown = 1;
     }
 
-    rsi_tpool->run(n,f);
+    const std::function<void(int)> g = [&](int k){ ++rsi_inpar; f(k); --rsi_inpar; };
+    rsi_tpool->run(n,g);
 }
 }
 
@@ -293,6 +315,62 @@ void reefamr::rsi_grids_par(bool lev0, const std::function<void(rsi_g*)> &f)
 
     const int nt = rsi_threads((int)G.size(),p0->mpi_size);
     rsi_par((int)G.size(),nt,p0->mpirank,[&](int k){ f(G[k]); });
+}
+
+// the rows of the grids in pieces of a fixed size (not of the number of threads: every row is computed alone, so the
+// result is the same for any number of threads)
+void reefamr::rsi_rows_par(bool lev0, bool leaf, const std::function<void(rsi_g*,size_t,size_t)> &f)
+{
+    const size_t CH = 3*4096;
+    struct J { rsi_g *c; size_t q0, q1; };
+    std::vector<J> jobs;
+
+    for(auto c : rsg)
+    {
+        if(lev0 && c->lev>0)
+        continue;
+        const vector<int> &w = leaf ? c->leaf : c->own;
+        for(size_t q=0; q<w.size(); q+=CH)
+        jobs.push_back(J{c,q,std::min(q+CH,w.size())});
+    }
+
+    const int nt = rsi_threads((int)jobs.size(),p0->mpi_size);
+    rsi_par((int)jobs.size(),nt,p0->mpirank,[&](int k){ f(jobs[k].c,jobs[k].q0,jobs[k].q1); });
+}
+
+void reefamr::rsi_jobs_par(int n, const std::function<void(int)> &f)
+{
+    rsi_par(n,rsi_threads(n,p0->mpi_size),p0->mpirank,f);
+}
+
+bool reefamr::rsi_blocks_par(int l, const std::function<void(reefamr_patch*,int,int)> &f)
+{
+    if(p0->mpi_size>1)
+    return false;
+
+    const int CH = 2048;
+    std::vector<int> B;
+    for(int id : lev[l])
+    {
+        if(skipped(id))
+        continue;
+        reefamr_patch *c = P[id];
+        for(size_t k=0; k<c->rgrid.size(); ++k)
+        if(c->rgrid[k]>=-1)
+        {
+        B.push_back(id);
+        B.push_back((int)k);
+        }
+    }
+
+    const int nb = (int)B.size()/2;
+    const int nj = (nb+CH-1)/CH;
+    rsi_jobs_par(nj,[&](int j)
+    {
+        for(int b=j*CH; b<std::min(nb,(j+1)*CH); ++b)
+        f(P[B[2*b]],B[2*b],B[2*b+1]);
+    });
+    return true;
 }
 
 // ------------------------------------------------------------------------------------------- grids
@@ -439,6 +517,10 @@ void reefamr::rsi_setup()
             // V-cycles after the first copy the right-hand side only (the same values as a full copy)
             c->mg->set_keep_matrix(true);
 
+            // the kernels of its levels in the threads of the solve (a V-cycle that is itself one of several jobs
+            // runs them in its own thread: rsi_par)
+            c->mg->set_par([this](int n, const std::function<void(int)> &f){ rsi_jobs_par(n,f); });
+
             c->rv = new vec2D(q,max(c->nrow,1));
             c->z = new slice4(q);
         }
@@ -471,8 +553,8 @@ void reefamr::rsi_setup()
 void reefamr::rsi_restrict(int tag, const std::function<slice&(int)> &F)
 {
     for(int l=maxlev; l>=1; --l)
-    block_up(l,1,tag+l,
-             [&](reefamr_patch *c, int id, int k, double *v)
+    {
+    auto compute = [&](reefamr_patch *c, int id, int k, double *v)
              {
                  lexer *pp = c->pp;
                  slice &x = F(id);
@@ -524,11 +606,23 @@ void reefamr::rsi_restrict(int tag, const std::function<slice&(int)> &F)
                  }
 
                  v[0] = (sy==0) ? 0.5*(x(i0,j0)+x(i0+1,j0)) : 0.25*(x(i0,j0)+x(i0+1,j0)+x(i0,j0+1)+x(i0+1,j0+1));
-             },
+             };
+
+    // one rank: the blocks in threads (every parent cell has its own block)
+    if(rsi_blocks_par(l,[&](reefamr_patch *c, int id, int k)
+       {
+           double v;
+           compute(c,id,k,&v);
+           F(c->rgrid[k])(c->ric[k],c->rjc[k]) = v;
+       }))
+    continue;
+
+    block_up(l,1,tag+l,compute,
              [&](const reefamr_block &B, int key, const double *v)
              {
                  F(B.g)(B.ic,B.jc) = v[0];
              });
+    }
 }
 
 // linear interpolation of the coarse cell (ic,jc) of grid g into its child in quadrant (ox,oy) (central slopes,
@@ -624,15 +718,15 @@ void reefamr::rsi_rows0(int x, int y)
 {
     rsi_fillv(x,!rsi_lev ? true : false);
 
-    // the rows of the grids in threads (rsi_grids_par)
-    rsi_grids_par(true,[&](rsi_g *c)
+    // the rows of the grids in threads (in pieces: rsi_rows_par)
+    rsi_rows_par(true,false,[&](rsi_g *c, size_t q0, size_t q1)
     {
         const matrix2D &M = c->R.e->mat();
         slice &X = *c->v[x];
         slice &Y = *c->v[y];
         const vector<int> &r = c->own;
 
-        for(size_t q=0; q<r.size(); q+=3)
+        for(size_t q=q0; q<q1; q+=3)
         {
             const int ii=r[q], jj=r[q+1], n=r[q+2];
 
@@ -652,25 +746,29 @@ void reefamr::rsi_apply(int x, int y)
 
     rsi_fillv(x,true);
 
-    // the leaf rows; the covered rows are 0
-    for(auto c : rsg)
+    // the leaf rows; the covered rows are 0 (the rows in threads, in pieces)
+    rsi_rows_par(false,false,[&](rsi_g *c, size_t q0, size_t q1)
+    {
+        slice &Y = *c->v[y];
+        for(size_t q=q0; q<q1; q+=3)
+        Y(c->own[q],c->own[q+1]) = 0.0;
+    });
+
+    rsi_rows_par(false,true,[&](rsi_g *c, size_t q0, size_t q1)
     {
         const matrix2D &M = c->R.e->mat();
         slice &X = *c->v[x];
         slice &Y = *c->v[y];
         const vector<int> &r = c->leaf;
 
-        for(size_t q=0; q<c->own.size(); q+=3)
-        Y(c->own[q],c->own[q+1]) = 0.0;
-
-        for(size_t q=0; q<r.size(); q+=3)
+        for(size_t q=q0; q<q1; q+=3)
         {
             const int ii=r[q], jj=r[q+1], n=r[q+2];
 
             Y(ii,jj) = M.p[n]*X(ii,jj) + M.n[n]*X(ii+1,jj) + M.s[n]*X(ii-1,jj)
                      + M.w[n]*X(ii,jj+1) + M.e[n]*X(ii,jj-1);
         }
-    }
+    });
 
     // the coarse faces next to the patches: the mean of the fine a-fluxes a_f (x_R - x_L) instead of the coarse one
     rsm_begin(1);
@@ -780,10 +878,10 @@ double reefamr::rsi_dot(int a, int b)
 // the vector operations of reefamr_bicgstab over the leaf cells
 void reefamr::rsi_opstart()
 {
-    rsi_grids_par(false,[&](rsi_g *c)
+    rsi_rows_par(false,true,[&](rsi_g *c, size_t q0, size_t q1)
     {
         const vector<int> &w = c->leaf;
-        for(size_t q=0; q<w.size(); q+=3)
+        for(size_t q=q0; q<q1; q+=3)
         {
             const int ii=w[q], jj=w[q+1];
             const double r = (*c->v[VB])(ii,jj) - (*c->v[VVV])(ii,jj);
@@ -797,10 +895,10 @@ void reefamr::rsi_opstart()
 
 void reefamr::rsi_op_p(double beta, double om)
 {
-    rsi_grids_par(false,[&](rsi_g *c)
+    rsi_rows_par(false,true,[&](rsi_g *c, size_t q0, size_t q1)
     {
         const vector<int> &w = c->leaf;
-        for(size_t q=0; q<w.size(); q+=3)
+        for(size_t q=q0; q<q1; q+=3)
         {
             const int ii=w[q], jj=w[q+1];
             (*c->v[VPV])(ii,jj) = (*c->v[VR])(ii,jj) + beta*((*c->v[VPV])(ii,jj) - om*(*c->v[VVV])(ii,jj));
@@ -810,10 +908,10 @@ void reefamr::rsi_op_p(double beta, double om)
 
 void reefamr::rsi_op_s(double alp)
 {
-    rsi_grids_par(false,[&](rsi_g *c)
+    rsi_rows_par(false,true,[&](rsi_g *c, size_t q0, size_t q1)
     {
         const vector<int> &w = c->leaf;
-        for(size_t q=0; q<w.size(); q+=3)
+        for(size_t q=q0; q<q1; q+=3)
         {
             const int ii=w[q], jj=w[q+1];
             (*c->v[VS])(ii,jj) = (*c->v[VR])(ii,jj) - alp*(*c->v[VVV])(ii,jj);
@@ -823,10 +921,10 @@ void reefamr::rsi_op_s(double alp)
 
 void reefamr::rsi_op_x(double alp, double om)
 {
-    rsi_grids_par(false,[&](rsi_g *c)
+    rsi_rows_par(false,true,[&](rsi_g *c, size_t q0, size_t q1)
     {
         const vector<int> &w = c->leaf;
-        for(size_t q=0; q<w.size(); q+=3)
+        for(size_t q=q0; q<q1; q+=3)
         {
             const int ii=w[q], jj=w[q+1];
             (*c->v[VX])(ii,jj) += alp*(*c->v[VPH])(ii,jj) + om*(*c->v[VSH])(ii,jj);
@@ -837,10 +935,10 @@ void reefamr::rsi_op_x(double alp, double om)
 
 void reefamr::rsi_restart()
 {
-    rsi_grids_par(false,[&](rsi_g *c)
+    rsi_rows_par(false,true,[&](rsi_g *c, size_t q0, size_t q1)
     {
         const vector<int> &w = c->leaf;
-        for(size_t q=0; q<w.size(); q+=3)
+        for(size_t q=q0; q<q1; q+=3)
         {
             const int ii=w[q], jj=w[q+1];
             (*c->v[VRH])(ii,jj) = (*c->v[VR])(ii,jj);
@@ -857,10 +955,16 @@ void reefamr::rsi_restart()
 void reefamr::rsi_prec(int r, int z)
 {
     if(rsi_lev)
+    {
+    rsi_tick k(RP_RESTRICT);
     rsi_restrict(8610,[&](int g) -> slice& { for(auto c : rsg) if(c->g==g) return *c->v[r]; return *rsg[0]->v[r]; });
+    }
 
     if(rsics_n<=0)
+    {
+    rsi_tick k(RP_RAS);
     rsi_ras(r,z);
+    }
 
     else
     {
@@ -901,11 +1005,17 @@ void reefamr::rsi_prec(int r, int z)
     auto Zf = [&](int g) -> slice& { for(auto c : rsg) if(c->g==g) return *c->v[z]; return *rsg[0]->v[z]; };
 
     // the level-0 correction around the level-0 grids
+    {
+    rsi_tick k(RP_LFILL);
     xslice(1,8620,[&](int g, int k) -> slice* { return &Zf(g); });
+    }
 
     for(int l=1; l<=maxlev; ++l)
     {
+        {
+        rsi_tick k(RP_PROLONG);
         rsi_prolong(l,z);
+        }
 
         auto fill_l = [&]()
         {
@@ -922,13 +1032,21 @@ void reefamr::rsi_prec(int r, int z)
                      [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w) { Zf(id)(f.di,f.dj) = w[0]; });
         };
 
+        {
+        rsi_tick k(RP_LFILL);
         fill_l();
+        }
 
         const int npass = (l<(int)nlevg.size() && nlevg[l]>1) ? RSPASS : 1;
         for(int pass=0; pass<npass; ++pass)
         {
             if(pass>0)
+            {
+            rsi_tick k(RP_LFILL);
             fill_l();
+            }
+
+            rsi_tick kv(RP_LVC);
 
             for(auto c : rsg)
             {
@@ -942,7 +1060,13 @@ void reefamr::rsi_prec(int r, int z)
                 slice &R = *c->v[r];
                 sc_level &L = c->pmg->fine();
 
-                for(int ii=EXT; ii<EXT+P0->nx; ++ii)
+                // the rows of the patch in threads, in pieces of about 16 000 cells (every cell alone)
+                const int rch = std::max(16,16384/std::max(P0->ny,1));
+                const int nch = (P0->nx+rch-1)/rch;
+
+                rsi_jobs_par(nch,[&](int ch)
+                {
+                for(int ii=EXT+rch*ch; ii<std::min(EXT+P0->nx,EXT+rch*ch+rch); ++ii)
                 for(int jj=EY; jj<EY+P0->ny; ++jj)
                 {
                     const long qd = L.idx(ii-EXT,jj-EY,0);
@@ -956,19 +1080,23 @@ void reefamr::rsi_prec(int r, int z)
                     const double az = M.p[n]*Z(ii,jj) + M.n[n]*Z(ii+1,jj) + M.s[n]*Z(ii-1,jj) + M.w[n]*Z(ii,jj+1) + M.e[n]*Z(ii,jj-1);
                     L.f[qd] = R(ii,jj) - az;
                 }
+                });
 
                 if(sy==0)
                 c->xz.solve(L,L.f,L.u);
                 else
                 c->pmg->vcycle(0,1,1);
 
-                for(int ii=EXT; ii<EXT+P0->nx; ++ii)
+                rsi_jobs_par(nch,[&](int ch)
+                {
+                for(int ii=EXT+rch*ch; ii<std::min(EXT+P0->nx,EXT+rch*ch+rch); ++ii)
                 for(int jj=EY; jj<EY+P0->ny; ++jj)
                 {
                     const long qd = L.idx(ii-EXT,jj-EY,0);
                     if(L.act[qd])
                     Z(ii,jj) += L.u[qd];
                 }
+                });
             }
         }
     }
@@ -1085,6 +1213,24 @@ void reefamr::rsi_prolong(int l, int v)
         x(ii,jj) = 0.0;
     }
 
+    // one rank: the blocks in threads (every block its own children)
+    if(rsi_blocks_par(l,[&](reefamr_patch *q, int n, int kb)
+       {
+           const int g = q->rgrid[kb], ic = q->ric[kb], jc = q->rjc[kb];
+           slice &xc = Vf(g);
+           slice &x = Vf(n);
+           const int nby = q->ny>>sy;
+           const int bi = kb/nby, bj = kb%nby;
+           double w[4];
+           for(int a=0;a<2;++a)
+           for(int d=0;d<=sy;++d)
+           w[2*a+d] = rsi_interp(g,xc,ic,jc,a==0 ? -1 : 1,(sy==0) ? 0 : (d==0 ? -1 : 1));
+           for(int a=0;a<2;++a)
+           for(int d=0;d<=sy;++d)
+           x(EXT+2*bi+a,EY+ychild(bj)+d) = w[2*a+d];
+       }))
+    return;
+
     block_down(l,4,8660+l,
                [&](const reefamr_block &B, int key, double *w)
                {
@@ -1120,6 +1266,9 @@ void reefamr::rsi_pmg()
         {
             c->pmg = new reefmg_core;
             c->pmg->set_precision(64);
+            // the ordering of the sweeps as the V-cycles of level 0 (N 12 2: red-black, in threads)
+            c->pmg->set_ordering(p0->N12==2 ? 1 : 0);
+            c->pmg->set_par([this](int n, const std::function<void(int)> &f){ rsi_jobs_par(n,f); });
             if(!c->pmg->setup(MPI_COMM_SELF,P0->nx,P0->ny,1,P0->nx,P0->ny,0,pp->DXN+marge+EXT-1,pp->DYN+marge+EY-1))
             cout<<"REEFAMR semi-implicit: patch multigrid "<<c->pmg->err()<<endl;
         }
@@ -1417,9 +1566,12 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
 
     auto etaF = [&](int g) -> slice& { for(auto c : rsg) if(c->g==g) return *c->R.etaI; return *rsg[0]->R.etaI; };
 
+    const double tp0 = rprof().on ? rsi_prof::now() : 0.0;
+
     for(int it=0; it<itmax; ++it)
     {
         // the rows of every grid, the right-hand side and the initial guess (the grids in threads)
+        double tq = rprof().on ? rsi_prof::now() : 0.0;
         rsi_grids_par(false,[&](rsi_g *c)
         {
             lexer *q = c->q;
@@ -1442,10 +1594,14 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
         for(auto c : rsg)
         c->rebuild = 1;
 
+        if(rprof().on) { const double t1 = rsi_prof::now(); rprof().t[RP_ROWS] += t1-tq; tq = t1; }
+
         // G 57: the coarse operator of this pass; the patch multigrids
         rsi_cs_build();
         if(rsi_lev)
         rsi_pmg();
+
+        if(rprof().on) rprof().t[RP_SETUP] += rsi_prof::now()-tq;
 
         rsi_apply(VX,VVV);
 
@@ -1464,8 +1620,11 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
             (*c->R.etaI)(w[k],w[k+1]) = (*c->v[VX])(w[k],w[k+1]);
         }
 
+        {
+        rsi_tick k(RP_FILL);
         rsi_fill(7630,etaF);
         rsi_bound();
+        }
 
         ++it_done;
 
@@ -1478,6 +1637,7 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
         // bed of level 0, wet at the start of the iteration, changed in every step and forced a second pass for
         // nothing: sflow_2d_si_amr_finebed)
         // (the grids in threads, their counts summed afterwards)
+        rsi_tick kwd(RP_WD);
         std::vector<int> chg(rsg.size(),0);
         rsi_grids_par(false,[&](rsi_g *c)
         {
@@ -1536,6 +1696,23 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
     res.wd_iter = it_done;
     res.dry = alldry;
     res.time = pgc->timer()-t0;
+
+    // REEF3D_SI_PROFILE: the parts of the solve, ms per solve
+    if(rprof().on)
+    {
+        rsi_prof &P = rprof();
+        P.total += rsi_prof::now()-tp0;
+        ++P.solves;
+        if(p->mpirank==0 && p->count%p->P12==0)
+        {
+            const double f = 1000.0/double(P.solves);
+            const char *nm[RP_N] = {"rows","setup","apply","dot","ops","restrict","ras","prolong","lfill","lvcycle","fill","wd"};
+            cout<<"SI eta profile ("<<P.solves<<" solves, "<<double(P.precs)/double(P.solves)<<" prec each), ms per solve: total "<<P.total*f;
+            for(int k=0; k<RP_N; ++k)
+            cout<<"  "<<nm[k]<<" "<<P.t[k]*f;
+            cout<<endl;
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------- face matching
