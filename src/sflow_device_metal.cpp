@@ -1972,6 +1972,10 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
                 S.drain();
                 S.emit(r);
                 S.barrier();
+                //  the launches so far start on the GPU while the host queues the next ones (REEF3D_SFLOW_DEVICE_MBCOMMIT:
+                //  after at least this many launches, default 64; 0 only at the waits)
+                if(S.ncommit>0 && S.nenc>=S.ncommit)
+                S.commit();
                 return;
             }
             S.pq[lead ? qi : 0].push_back(r);
@@ -2016,6 +2020,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         void emit(pend &r)
         {
             begin();
+            ++nenc;
             msg<void>(enc,SFL_SEL("setComputePipelineState:"),r.pipe);
 
             const ns_range rg={(nsuint)1,(nsuint)r.na};
@@ -2058,6 +2063,12 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
                 return;
             }
             drain();
+            commit();
+        }
+
+        void commit()
+        {
+            nenc=0;
             if(enc)
             {
                 pool p;
@@ -2123,6 +2134,8 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         std::vector<sflow_device_metal*> fol;       //  the backends that use this one's
         std::vector<std::vector<pend>> pq=std::vector<std::vector<pend>>(1);//  the lead: the launches collected per grid (0 its own, k follower k)
         int qi=0;                                   //  a follower: its list in the lead's pq
+        long nenc=0;                                //  launches put into the command buffer since the last commit
+        const long ncommit=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_MBCOMMIT"); return e==nullptr ? 64L : atol(e);}();
         //  the grids side by side (REEF3D_SFLOW_DEVICE_MBCONC=0: one after the other in a serial encoder)
         const bool conc=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_MBCONC"); return e==nullptr || atoi(e)>0;}();
         obj ps[SIK_N]={};

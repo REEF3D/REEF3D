@@ -74,6 +74,7 @@ struct sflow_f::device_mb
     // (as many as the last solve of the pass needed, then two by two); the iterations a solve needed per pass
     bool gres = false;
     std::vector<int> pred;
+    bool kept = false;                          // the ring cells of the step kept on the device (mb_cells_keep)
     // the host time of the parts of the step (s), the rounds of waits
     double tfill = 0.0, tedge = 0.0, tlaunch = 0.0, tsolve = 0.0, twd = 0.0, tpull = 0.0, tts = 0.0;
     long rounds = 0, steps = 0, itot = 0;
@@ -754,30 +755,24 @@ void sflow_f::device_mb_si_step(lexer *p, ghostcell *pgc)
     static const std::vector<int> wb = {SFA_WET0,SFA_WET1};
     static const std::vector<int> none;
 
+    // the GPU alone: the open faces first, without a wait (below); the copies only change the cells around the grids,
+    // the host reads and sets the cells along the open faces, which no launch since the wait of the last time step touches
+    if(!M.gres)
     device_mb_fill_arrays(st,wb);
 
     // the open faces of the blocks (B 522): the boundary faces of the step from the cells along them, as the native
-    // grid's (sflow_momentum_SI::device_edges; sflow_amr::si_step: bc_setup of every grid in si_begin); the GPU alone:
-    // the copies done first (the host reads the cells along the faces)
+    // grid's (sflow_momentum_SI::device_edges; sflow_amr::si_step: bc_setup of every grid in si_begin)
     {
         const double t0 = mb_now();
-        if(M.gres)
-        {
-            bool any = false;
-            for(size_t k=0; k<M.dev.size(); ++k)
-            any = any || (M.blk[k].open && M.blk[k].psim!=nullptr);
-            if(any)
-            {
-                ++M.rounds;
-                pdev->wait();
-            }
-        }
         reefamr_comms_off guard(pgc);
         for(size_t k=0; k<M.dev.size(); ++k)
         if(M.blk[k].open && M.blk[k].psim!=nullptr)
         M.blk[k].psim->device_edges(M.blk[k].pp,M.blk[k].b,pgc,M.dev[k]);
         M.tedge += mb_now()-t0;
     }
+
+    if(M.gres)
+    device_mb_fill_arrays(st,wb);
 
     pdev->si_begin(p);
     for(size_t k=0; k<M.dev.size(); ++k)
@@ -832,12 +827,21 @@ void sflow_f::device_mb_si_step(lexer *p, ghostcell *pgc)
     for(auto d : M.dev)
     d->si_sweep();
 
-    // the face velocities of the ring as the CPU step leaves them (sflow_momentum_SI::cell_update before the fill)
-    if(!M.serial)
-    for(auto d : M.dev)
-    d->flush();
-    pdev->wait();
-    pdev->mb_cells(M.rq,M.ru,M.rv,M.rw);
+    // the face velocities of the ring as the CPU step leaves them (sflow_momentum_SI::cell_update before the fill); the GPU
+    // alone: kept on the device, read after the wait of the time step (device_mb_si_timestep)
+    if(M.gres)
+    {
+        pdev->mb_cells_keep();
+        M.kept = true;
+    }
+    else
+    {
+        if(!M.serial)
+        for(auto d : M.dev)
+        d->flush();
+        pdev->wait();
+        pdev->mb_cells(M.rq,M.ru,M.rv,M.rw);
+    }
 
     device_mb_fill_arrays(st,wb);
 
@@ -1112,6 +1116,13 @@ bool sflow_f::device_mb_si_timestep(lexer *p, ghostcell *pgc)
     struct add_on_exit { double &t; double t0; ~add_on_exit() { t += mb_now()-t0; } } ae{M.tts,mb_now()};
     bool good = true;
     reefamr_comms_off guard(pgc);
+
+    // the ring cells kept in the step (the wait of the native grid's time step has passed)
+    if(M.kept)
+    {
+        pdev->mb_cells_kept(M.rq,M.ru,M.rv,M.rw);
+        M.kept = false;
+    }
 
     for(size_t k=0; k<M.dev.size(); ++k)
     {

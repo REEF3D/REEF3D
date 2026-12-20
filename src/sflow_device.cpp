@@ -785,7 +785,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
             if(a==SIA_MUV) n=mev ? 3L*N*w : w;
             if(a==SIA_MR0 || a==SIA_MR1) n=mev ? 3L*std::max(mnw,1L)*w : w;
-            if(a==SIA_XQD || a==SIA_XQS) n=w;
+            if(a==SIA_XQD || a==SIA_XQS || a==SIA_RU || a==SIA_RV || a==SIA_RW) n=w;
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             o+=(n+255)/256*256;
@@ -852,7 +852,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
             if(a==SIA_MUV) n=mev ? 3L*N*w : w;
             if(a==SIA_MR0 || a==SIA_MR1) n=mev ? 3L*std::max(mnw,1L)*w : w;
-            if(a==SIA_XQD || a==SIA_XQS) n=N*w;
+            if(a==SIA_XQD || a==SIA_XQS || a==SIA_RU || a==SIA_RV) n=N*w;
+            if(a==SIA_RW) n=N;
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
@@ -1556,6 +1557,27 @@ void sflow_device::mb_cells(const std::vector<long> &q,std::vector<double> &u,st
     {
         u[m]=get(SFA_U,q[m]);
         v[m]=get(SFA_V,q[m]);
+        w[m]=wn[q[m]];
+    }
+}
+
+void sflow_device::mb_cells_keep()
+{
+    {const int a[2]={SFA_U,SIA_RU}; launch(XK_COPY,a,2,nj,ni);}
+    {const int a[2]={SFA_V,SIA_RV}; launch(XK_COPY,a,2,nj,ni);}
+    {const int a[2]={SFA_WET0+1-wc,SIA_RW}; launch(XK_COPYB,a,2,nj,ni);}
+}
+
+void sflow_device::mb_cells_kept(const std::vector<long> &q,std::vector<double> &u,std::vector<double> &v,std::vector<int> &w) const
+{
+    const unsigned char *wn=(const unsigned char*)(base+off[SIA_RW]);
+    u.resize(q.size());
+    v.resize(q.size());
+    w.resize(q.size());
+    for(size_t m=0;m<q.size();++m)
+    {
+        u[m]=get(SIA_RU,q[m]);
+        v[m]=get(SIA_RV,q[m]);
         w[m]=wn[q[m]];
     }
 }

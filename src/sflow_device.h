@@ -124,6 +124,8 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_MR0, SIA_MR1,                // ... the two records of the file around the time (u10, v10, pa of the window)
                    SIA_XQD, SIA_XQS,                // multi-block grid, the step on the GPU alone: the cells of the copies into this
                                                     //     grid and the cells they copy in the source grids, as numbers
+                   SIA_RU, SIA_RV, SIA_RW,          // ... the cell velocities and the wet flags of the native grid after the last
+                                                    //     stage, kept for the host until the end of the step (mb_cells_keep)
                    SIA_OL,                          // the explicit step: the cells of the outflow sides with the level of F 50 2/3
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
@@ -399,6 +401,10 @@ public:
     static void mb_xsum(const std::vector<sflow_device*> &D,int s0,int s1);
     void mb_cgini(double r0);
     void mb_xr_tol(int slot,double ctol);
+    //  mb_cells in two parts: the cell velocities and the wet flags as they are now kept on the device (queued), then read
+    //  by the host after a later wait
+    void mb_cells_keep();
+    void mb_cells_kept(const std::vector<long> &q,std::vector<double> &u,std::vector<double> &v,std::vector<int> &w) const;
 
     //  the maxima of the run (P 112, P 115) on the device: after a step from P 113 on (t the time, dtw the part of the
     //  step in the window, start: the first step of the window); to the host when it writes: f(q, v) for every cell
