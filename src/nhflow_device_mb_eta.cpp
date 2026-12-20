@@ -169,12 +169,14 @@ bool nhflow_device_mb::kbuild(lexer *p, std::string &err)
     return false;
     }
 
+    // the tail of the V-cycle from the first level of at most 2048 columns of one colour (the Tagus: level 3 of 7;
+    // with 1/1 sweeps 0.0310 s per step against 0.0325 for 2/2 and the tail from 150, validation 32)
     if(getenv("REEFMG_DEVICE_TAIL")==nullptr)
-    kmg->set_tail_columns(150);
+    kmg->set_tail_columns(2048);
 
     if(const char *e = getenv("REEF3D_NHFLOW_DEVICE_KSWEEPS"))
     {
-    int a=2, b=2;
+    int a=1, b=1;
     if(sscanf(e,"%d,%d",&a,&b)==2 && a>=0 && b>=0 && a+b>0)
     {
     kpre = a;

@@ -154,7 +154,7 @@ private:
     //  default; last: the last count; a number: that many)
     int khist[2][8] = {{0}};
     int khn[2] = {0,0};
-    int kpre = 2, kpost = 2;                // the sweeps of the V-cycle (REEF3D_NHFLOW_DEVICE_KSWEEPS=pre,post)
+    int kpre = 1, kpost = 1;                // the sweeps of the V-cycle (REEF3D_NHFLOW_DEVICE_KSWEEPS=pre,post; validation 32)
     int kbatch_of(int kind) const;
     long ksi = 0, khh = 0;
     long kring = 0, kopen = 0;              // the cells around the grids that read another grid; couplings to no cell
