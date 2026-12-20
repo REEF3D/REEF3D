@@ -1176,7 +1176,7 @@ sinkage 13.6 mm and trim 0.149 deg bow down (measured 13.9 mm, 0.169 deg). It do
 The unfaded wave part makes the near field mesh-dependent (the bulb and the stern end, as the unfaded double body);
 with `sw_fade` everything stays within 1 - 3 % of the run without it. An option for studies, not the default.
 
-### Dawson's operator in the free-surface condition (`fs_dawson`; coral 209)
+### Dawson's operator in the free-surface condition (`fs_dawson`; coral 210)
 
 `seakeeping ... method rankine fs_dawson`: linearising the free-surface condition about the double body W gives,
 besides -w^2 phi - 2 i w W . grad phi + W . grad (W . grad phi) + g phi_z, the term (W . grad W) . grad phi
