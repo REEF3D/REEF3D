@@ -103,6 +103,8 @@ TEXT_OUTPUT_GLOBS = [
     "REEF3D_FNPF_ProbePoint/*.dat",
     "REEF3D_FNPF_WSFLINE/*.dat",
     "REEF3D_FNPF_6DOF/*.dat",
+    "REEF3D_FNPF_Force_ALE/*.dat",      # ALE force gauges (P 85)
+    "REEF3D_FNPF_Runup/*.dat",          # run-up gauges (P 140)
     "REEF3D_SFLOW_WSF/*.dat",
     "REEF3D_SFLOW_ProbePoint/*.dat",
     "REEF3D_SFLOW_WSFLINE/*.dat",

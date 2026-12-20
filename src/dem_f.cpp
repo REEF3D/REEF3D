@@ -1645,6 +1645,8 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
     porinit = int(ckpt_global[4]);
     rkwarn = ckpt_global[5]>0.5;
     nsub = int(ckpt_global[6]);
+    // length of the last DEM step, for the warm start of the first step after the restart
+    core.cachedt = nsub>0 ? dt_old/double(nsub) : 0.0;
     maxiter_used = int(ckpt_global[7]);
 
     // the replicated particles after the set-up (tier 1 on this decomposition)

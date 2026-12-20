@@ -1,0 +1,24 @@
+{
+ "base": "fnpf_3d_dirichlet",
+ "ctrl_set": {
+  "B 98": "4",
+  "B 92": "31"
+ },
+ "steps": 400,
+ "description": "fnpf_3d_dirichlet with irregular waves (B 92 31, B 93 0.04 1.6, seed B 139 7) and active absorption at the inflow face (B 98 4: the deviation of eta from the target leaves as a shallow-water wave), 400 steps. The CPU run of the two device cases.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave"
+ ],
+ "covers": [
+  "FNPF B 98 4 with irregular waves: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs",
+ "ctrl_add": [
+  "B 93 0.04 1.6",
+  "B 139 7"
+ ]
+}

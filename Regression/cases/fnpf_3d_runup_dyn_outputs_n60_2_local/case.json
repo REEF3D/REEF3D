@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_runup_dyn_outputs_n60_2",
+ "env": {
+  "REEF3D_FNPF_DEVICE_STEPFILL": "0"
+ },
+ "same_as": "fnpf_3d_runup_dyn_outputs_n60_2",
+ "same_as_rtol": 0.0,
+ "description": "fnpf_3d_runup_dyn_outputs_n60_2 with the point outputs filling only the columns around their points (fdm_fnpf::vel3D_local, patch FNPF_device/0020): without the fields of every step for the regression dump (REEF3D_FNPF_DEVICE_STEPFILL=0), so that the steps of the probes, forces, kinematics and run-up take the local fill; the same final state and the same outputs as fnpf_3d_runup_dyn_outputs_n60_2 (the full fill), bit for bit.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "wetdry",
+  "output"
+ ],
+ "covers": [
+  "FNPF device (N 60 2): the point outputs fill only the columns around their points (bitwise as the full fill)"
+ ],
+ "architect": "Hans Bihs"
+}
