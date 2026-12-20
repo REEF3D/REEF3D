@@ -51,6 +51,10 @@ void fnpf_sigma::sigma_update(lexer *p, fdm_fnpf *c, ghostcell *pgc, fnpf_fsf *p
     ILOOP
     JLOOP
     {
+        // only the columns around the point outputs (fdm_fnpf::vel3D_local)
+        if(c->colmask!=nullptr && c->colmask[IJ]>6)
+        continue;
+
         const double W = WLVL;
         
         if(sigx!=nullptr)

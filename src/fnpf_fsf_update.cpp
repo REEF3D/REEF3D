@@ -55,6 +55,10 @@ void fnpf_fsf_update::fsfbc_sig(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &Fi
     // free surface boundary condition for Laplace equation
     FFILOOP4
     {
+        // only the columns around the point outputs (fdm_fnpf::vel3D_local)
+        if(c->colmask!=nullptr && c->colmask[IJ]>6)
+        continue;
+
         Fi[FIJK]   = Fifsf(i,j);
         Fi[FIJKp1] = Fifsf(i,j);
         Fi[FIJKp2] = Fifsf(i,j);  

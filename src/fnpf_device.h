@@ -217,6 +217,8 @@ public:
     //  the state of the device to fdm_fnpf: the slices of the time step and the gauges; all: the gradients of
     //  fsfdisc and Fi (the nodes below the free surface) as well
     void pull(lexer*,fdm_fnpf*,bool all);
+    // pull, all, only in the columns whose mask is at most r (fdm_fnpf::vel3D_local)
+    void pull_cols(lexer*,fdm_fnpf*,const signed char *mask,int r);
 
     //  N 60 3: the kernels of the Laplace equation against the CPU (after its stage solve): the bed ghost nodes,
     //  the right-hand side, the rows of the operator from the column data, Fz; the largest differences are kept

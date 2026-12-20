@@ -2826,6 +2826,58 @@ void fnpf_device::pull(lexer *p, fdm_fnpf *c, bool all)
     }
 }
 
+// pull with all, only in the columns around the point outputs (mask at most r)
+void fnpf_device::pull_cols(lexer *p, fdm_fnpf *c, const signed char *mask, int r)
+{
+    int i,j,k;
+
+    SLICELOOP4
+    {
+    const long q = IJ;
+
+    if(mask[q]>r)
+    continue;
+
+    c->eta.V[q] = vald(FA_E0,q);
+    c->Fifsf.V[q] = vald(FA_F0,q);
+    c->WL.V[q] = val(FA_WL,q);
+    c->Fz.V[q] = val(FA_FZ,q);
+    c->Us.V[q] = val(FA_US,q);
+    c->Vs.V[q] = val(FA_VS,q);
+    c->Ws.V[q] = val(FA_WS,q);
+
+    if(brk)
+    {
+    c->vb.V[q] = val(FA_VB,q);
+    c->breaking.V[q] = int(val(FA_BRK,q)+0.5);
+    c->breaklog.V[q] = c->breaking.V[q]>0 ? 1 : 0;
+    }
+
+    c->Fx.V[q] = val(FA_FX,q);
+    c->Fy.V[q] = val(FA_FY,q);
+    c->Ex.V[q] = val(FA_EX,q);
+    c->Ey.V[q] = val(FA_EY,q);
+    c->Exu.V[q] = c->Ex.V[q];
+    c->Eyu.V[q] = c->Ey.V[q];
+    c->Exx.V[q] = val(FA_EXX,q);
+    c->Eyy.V[q] = val(FA_EYY,q);
+    }
+
+    ILOOP
+    JLOOP
+    {
+        if(mask[IJ]>r)
+        continue;
+
+        const long qc = long(i+1)*si + ((i+j)&1)*hh + ((j+1)>>1);
+        k=0;
+        const int c0 = FIJK;
+
+        for(int kk=0; kk<p->knoz; ++kk)
+        c->Fi[c0+kk] = val0(RMG_DX,FA_X,long(kk)*sk+qc,true);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 
 void fnpf_device::note(const char *name, double d, double v)

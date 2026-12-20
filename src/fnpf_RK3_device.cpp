@@ -103,6 +103,8 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         // the potential for whoever asks for the 3D velocities
         const std::function<void(lexer*,ghostcell*)> fill = c->vel3D_fill;
 
+        c->vel3D_local = [this,c,fill](lexer *pp, ghostcell *pg){ return device_local(pp,c,pg,fill); };
+
         c->vel3D_fill = [this,c,fill](lexer *pp, ghostcell *pg)
         {
             device_state(pp,c,pg,2);
@@ -226,14 +228,19 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     // the state stays on the device: the host takes eta, the slices of the state or the potential when something
     // reads them (fdm_fnpf::state_fill, vel3D_fill; the time step takes its maxima from the device, step_max).
     // Every step: with the regression dump, a coupled receiver, the solve on the host (N 60 3)
-    dev_fi = dev_st = dev_eta = false;
+    dev_fi = dev_st = dev_eta = dev_loc = false;
 
     if(getenv("REEF3D_REGRESSION_DIR")!=nullptr || reefcouple::sender!=nullptr || pdev->host_solve())
     device_state(p,c,pgc,2);
 
     const bool last = (p->count>=p->N45 || p->simtime+p->dt>=p->N41);
 
-    if(getenv("REEF3D_REGRESSION_DIR")!=nullptr || last)
+    // REEF3D_FNPF_DEVICE_STEPFILL=0: the regression dump without the fields of every step (only the steps the
+    // outputs fill, e.g. the columns of the point outputs, and the last)
+    const char *sf = getenv("REEF3D_FNPF_DEVICE_STEPFILL");
+    const bool stepfill = getenv("REEF3D_REGRESSION_DIR")!=nullptr && !(sf!=nullptr && atoi(sf)==0);
+
+    if(stepfill || last)
     {
     device_state(p,c,pgc,2);
     device_fields(p,c,pgc);
@@ -321,6 +328,108 @@ void fnpf_RK3::device_state(lexer *p, fdm_fnpf *c, ghostcell *pgc, int level)
     dev_tpull += pgc->timer()-t1;
 }
 
+// the point outputs (P 65, P 85, P 88, P 140) read the 3D velocities and sigma metrics only in a few columns: the
+// slices and the potential of the columns within 7 of their points from the device, sigma_update, fsfbc_sig and
+// bedbc_sig within 6, velcalc_sig within 4 (its stencil reaches 2, the outputs interpolate and differentiate within 2),
+// the same routines of the CPU as the full fill with fdm_fnpf::colmask; false: the printer fills all
+bool fnpf_RK3::device_local(lexer *p, fdm_fnpf *c, ghostcell *pgc, const std::function<void(lexer*,ghostcell*)> &fill)
+{
+    if(pdev==nullptr || dev_off)
+    return false;
+
+    // the whole grid is on the host already (the slices and the potential): the full fill makes the velocities
+    if(dev_st && dev_fi)
+    return false;
+
+    if(dev_loc)
+    return true;
+
+    if(dev_mask_state==0)
+    {
+        dev_mask_state = -1;
+
+        const char *env = getenv("REEF3D_FNPF_LOCAL_FILL");
+        bool ok = !(env!=nullptr && atoi(env)==0) && p->mpi_size==1 && c->U!=nullptr;
+
+        std::vector<std::pair<double,double>> xy;
+        for(int n=0; n<p->P65; ++n)  xy.push_back({p->P65_x[n],p->P65_y[n]});
+        for(int n=0; n<p->P85; ++n)  xy.push_back({p->P85_x[n],p->P85_y[n]});
+        for(int n=0; n<p->P88; ++n)  xy.push_back({p->P88_x[n],p->P88_y[n]});
+        for(int n=0; n<p->P140; ++n) xy.push_back({p->P140_x[n],p->P140_y[n]});
+
+        // the slices with their ghost cells: IJ of i = imin .. imax-1, j = jmin .. jmax-1
+        dev_mask.assign(size_t(p->imax)*size_t(p->jmax),127);
+
+        for(const auto &x : xy)
+        {
+            const int ip = p->posc_i(x.first);
+            const int jp = p->j_dir==1 ? p->posc_j(x.second) : 0;
+
+            // next to the edge of the grid the ghost cells come in: the full fill
+            if(ip<8 || ip>p->knox-9 || (p->j_dir==1 && (jp<8 || jp>p->knoy-9)))
+            ok = false;
+
+            for(i=ip-7; i<=ip+7; ++i)
+            for(j=jp-7; j<=jp+7; ++j)
+            if(i>=0 && i<p->knox && j>=0 && j<p->knoy)
+            {
+                const int d = MAX(abs(i-ip),p->j_dir==1 ? abs(j-jp) : 0);
+                signed char &m = dev_mask[IJ];
+                m = MIN(int(m),d);
+            }
+        }
+
+        if(ok && !xy.empty())
+        dev_mask_state = 1;
+
+        if(p->mpirank==0)
+        cout<<"FNPF on a device: the point outputs "<<(dev_mask_state==1 ? "fill only the columns around their points" : "fill the whole grid")<<endl;
+    }
+
+    if(dev_mask_state!=1)
+    return false;
+
+    const double t0 = pgc->timer();
+
+    if(!pdev->sync())
+    return false;
+
+    pdev->pull_cols(p,c,dev_mask.data(),7);
+
+    c->colmask = dev_mask.data();
+
+    if(p->sigx!=nullptr)
+    {
+    pgc->gcsl_start4(p,c->Ex,1);
+    pgc->gcsl_start4(p,c->Ey,1);
+    }
+
+    pgc->gcsl_start4(p,c->WL,50);
+    sigma_update(p,c,pgc,pf,c->eta);
+
+    SLICELOOP4
+    c->eta_n(i,j) = c->eta(i,j);
+
+    pgc->gcsl_start4(p,c->eta_n,1);
+
+    c->vel_state = 2;
+
+    fsfbc_sig(p,c,pgc,c->Fifsf,c->Fi);
+    pgc->start7V(p,c->Fi,c->bc,gcval);
+    bedbc_sig(p,c,pgc,c->Fi,pf);
+
+    if(fill)
+    fill(p,pgc);
+
+    c->colmask = nullptr;
+
+    dev_loc = true;
+    ++dev_locals;
+    dev_tpull += pgc->timer()-t0;
+
+    return true;
+}
+
 // the fields the slices of a step do not hold: the gradients of fsfdisc and the potential with its ghost nodes, as
 // the CPU step leaves them
 void fnpf_RK3::device_fields(lexer *p, fdm_fnpf *c, ghostcell *pgc)
@@ -355,7 +464,7 @@ void fnpf_RK3::device_summary(lexer *p)
 
     cout<<"FNPF device: "<<dev_steps<<" steps on "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->launches())/n<<" launches and "
         <<double(pdev->syncs())/n<<" waits per step, "<<1000.0*dev_tstep/n<<" ms per step ("<<1000.0*pdev->wait_time()/n
-        <<" ms waiting for the device), "<<1000.0*dev_tpull/n<<" ms for the fields ("<<dev_states<<" times the slices of the state, "<<dev_fulls<<" times the potential), device busy "
+        <<" ms waiting for the device), "<<1000.0*dev_tpull/n<<" ms for the fields ("<<dev_states<<" times the slices of the state, "<<dev_fulls<<" times the potential, "<<dev_locals<<" times the columns of the point outputs), device busy "
         <<pdev->busy_time()<<" s"<<endl;
 
     cout<<"FNPF device: "<<pdev->solve_info()<<endl;

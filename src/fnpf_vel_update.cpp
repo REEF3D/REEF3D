@@ -154,6 +154,10 @@ void fnpf_fsf_update::velcalc_sig(lexer *p, fdm_fnpf *c, ghostcell *pgc, double 
     ILOOP
     JLOOP
     {
+        // only the columns around the point outputs (fdm_fnpf::vel3D_local)
+        if(c->colmask!=nullptr && c->colmask[IJ]>4)
+        continue;
+
         k=0;
         const int c0 = FIJK;
         
