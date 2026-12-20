@@ -133,17 +133,26 @@ struct rsi_space
 // the number of threads or on which thread runs a grid: bitwise the same as one after the other
 namespace
 {
+inline void rsi_relax()
+{
+#if defined(__aarch64__) || defined(__arm64__)
+    __asm__ __volatile__("yield");
+#elif defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#endif
+}
+
 struct rsi_pool
 {
     std::vector<std::thread> th;
     std::mutex m;
-    std::condition_variable go, done;
-    long gen = 0;
-    int busy = 0;
-    bool stop = false;
-    int njob = 0;
+    std::condition_variable go;
+    std::atomic<long> gen{0};
+    std::atomic<int> busy{0};
+    std::atomic<bool> stop{false};
+    std::atomic<int> njob{0};
     std::atomic<int> next{0};
-    const std::function<void(int)> *job = nullptr;
+    std::atomic<const std::function<void(int)>*> job{nullptr};
 
     explicit rsi_pool(int n)
     {
@@ -153,9 +162,9 @@ struct rsi_pool
 
     ~rsi_pool()
     {
+        stop.store(true);
         {
         std::lock_guard<std::mutex> l(m);
-        stop = true;
         }
         go.notify_all();
         for(std::thread &t : th)
@@ -164,51 +173,61 @@ struct rsi_pool
 
     void take()
     {
-        for(int k=next.fetch_add(1); k<njob; k=next.fetch_add(1))
-        (*job)(k);
+        const std::function<void(int)> *f = job.load(std::memory_order_acquire);
+        const int n = njob.load(std::memory_order_acquire);
+        for(int k=next.fetch_add(1); k<n; k=next.fetch_add(1))
+        (*f)(k);
     }
 
+    // a worker spins a while for the next jobs (the calls of a solve come every few tens of microseconds), then sleeps
     void work()
     {
         long seen = 0;
         for(;;)
         {
+            int spins = 0;
+            while(gen.load(std::memory_order_acquire)==seen && !stop.load())
             {
-            std::unique_lock<std::mutex> l(m);
-            go.wait(l,[&](){ return stop || gen!=seen; });
-            if(stop)
-            return;
-            seen = gen;
+                if(++spins<20000)
+                {
+                rsi_relax();
+                continue;
+                }
+
+                std::unique_lock<std::mutex> l(m);
+                go.wait(l,[&](){ return stop.load() || gen.load()!=seen; });
             }
+
+            if(stop.load())
+            return;
+
+            seen = gen.load(std::memory_order_acquire);
 
             take();
 
-            {
-            std::lock_guard<std::mutex> l(m);
-            if(--busy==0)
-            done.notify_one();
-            }
+            busy.fetch_sub(1,std::memory_order_acq_rel);
         }
     }
 
     // the jobs 0 .. n-1, the calling thread takes part
     void run(int n, const std::function<void(int)> &f)
     {
+        job.store(&f,std::memory_order_release);
+        njob.store(n,std::memory_order_release);
+        next.store(0);
+        busy.store((int)th.size(),std::memory_order_release);
+        gen.fetch_add(1,std::memory_order_acq_rel);
         {
         std::lock_guard<std::mutex> l(m);
-        job = &f;
-        njob = n;
-        next = 0;
-        busy = (int)th.size();
-        ++gen;
         }
         go.notify_all();
 
         take();
 
-        std::unique_lock<std::mutex> l(m);
-        done.wait(l,[&](){ return busy==0; });
-        job = nullptr;
+        while(busy.load(std::memory_order_acquire)>0)
+        rsi_relax();
+
+        job.store(nullptr);
     }
 };
 
@@ -234,6 +253,46 @@ int rsi_threads(int ngrids, int nranks)
     }
     return std::min(n,std::max(ngrids,1));
 }
+
+// the pool of the threads of the composite eta solve (one per process), made at the first use
+std::unique_ptr<rsi_pool> rsi_tpool;
+int rsi_tshown = 0;
+
+// jobs 0 .. n-1 in nt threads (the calling one included), or one after the other for nt < 2; the jobs write
+// disjoint data, so the result is the same for any number of threads
+void rsi_par(int n, int nt, int rank, const std::function<void(int)> &f)
+{
+    if(nt<2 || n<2)
+    {
+        for(int k=0; k<n; ++k)
+        f(k);
+        return;
+    }
+
+    if(!rsi_tpool || (int)rsi_tpool->th.size()<nt-1)
+    {
+        rsi_tpool.reset();
+        rsi_tpool.reset(new rsi_pool(nt-1));
+        if(!rsi_tshown && rank==0)
+        cout<<"semi-implicit, all grids: the V-cycles, the operator and the vector operations of the grids in "<<nt
+            <<" threads (REEF3D_SI_THREADS)"<<endl;
+        rsi_tshown = 1;
+    }
+
+    rsi_tpool->run(n,f);
+}
+}
+
+// the grids of the composite eta solve in threads (rsi_par), all grids or the level-0 grids only
+void reefamr::rsi_grids_par(bool lev0, const std::function<void(rsi_g*)> &f)
+{
+    std::vector<rsi_g*> G;
+    for(auto c : rsg)
+    if(!lev0 || c->lev==0)
+    G.push_back(c);
+
+    const int nt = rsi_threads((int)G.size(),p0->mpi_size);
+    rsi_par((int)G.size(),nt,p0->mpirank,[&](int k){ f(G[k]); });
 }
 
 // ------------------------------------------------------------------------------------------- grids
@@ -565,11 +624,9 @@ void reefamr::rsi_rows0(int x, int y)
 {
     rsi_fillv(x,!rsi_lev ? true : false);
 
-    for(auto c : rsg)
+    // the rows of the grids in threads (rsi_grids_par)
+    rsi_grids_par(true,[&](rsi_g *c)
     {
-        if(c->lev>0)
-        continue;
-
         const matrix2D &M = c->R.e->mat();
         slice &X = *c->v[x];
         slice &Y = *c->v[y];
@@ -582,7 +639,7 @@ void reefamr::rsi_rows0(int x, int y)
             Y(ii,jj) = M.p[n]*X(ii,jj) + M.n[n]*X(ii+1,jj) + M.s[n]*X(ii-1,jj)
                      + M.w[n]*X(ii,jj+1) + M.e[n]*X(ii,jj-1);
         }
-    }
+    });
 }
 
 void reefamr::rsi_apply(int x, int y)
@@ -691,17 +748,29 @@ void reefamr::rsi_apply(int x, int y)
 
 double reefamr::rsi_dot(int a, int b)
 {
-    double s=0.0;
+    // the sum of every grid (in threads), then the grids in their order: the same for any number of threads
+    std::vector<double> part(rsg.size(),0.0);
+    std::vector<int> at(rsg.size());
+    for(size_t k=0; k<rsg.size(); ++k)
+    at[k] = int(k);
 
-    for(auto c : rsg)
+    rsi_par((int)rsg.size(),rsi_threads((int)rsg.size(),p0->mpi_size),p0->mpirank,[&](int k)
     {
+        rsi_g *c = rsg[at[k]];
         slice &A = *c->v[a];
         slice &B = *c->v[b];
         const vector<int> &w = c->leaf;
+        double s=0.0;
 
         for(size_t q=0; q<w.size(); q+=3)
         s += A(w[q],w[q+1])*B(w[q],w[q+1]);
-    }
+
+        part[k] = s;
+    });
+
+    double s=0.0;
+    for(double v : part)
+    s += v;
 
     double r=0.0;
     MPI_Allreduce(&s,&r,1,MPI_DOUBLE,MPI_SUM,rsipgc->mpi_comm);
@@ -711,7 +780,7 @@ double reefamr::rsi_dot(int a, int b)
 // the vector operations of reefamr_bicgstab over the leaf cells
 void reefamr::rsi_opstart()
 {
-    for(auto c : rsg)
+    rsi_grids_par(false,[&](rsi_g *c)
     {
         const vector<int> &w = c->leaf;
         for(size_t q=0; q<w.size(); q+=3)
@@ -723,12 +792,12 @@ void reefamr::rsi_opstart()
             (*c->v[VPV])(ii,jj) = 0.0;
             (*c->v[VVV])(ii,jj) = 0.0;
         }
-    }
+    });
 }
 
 void reefamr::rsi_op_p(double beta, double om)
 {
-    for(auto c : rsg)
+    rsi_grids_par(false,[&](rsi_g *c)
     {
         const vector<int> &w = c->leaf;
         for(size_t q=0; q<w.size(); q+=3)
@@ -736,12 +805,12 @@ void reefamr::rsi_op_p(double beta, double om)
             const int ii=w[q], jj=w[q+1];
             (*c->v[VPV])(ii,jj) = (*c->v[VR])(ii,jj) + beta*((*c->v[VPV])(ii,jj) - om*(*c->v[VVV])(ii,jj));
         }
-    }
+    });
 }
 
 void reefamr::rsi_op_s(double alp)
 {
-    for(auto c : rsg)
+    rsi_grids_par(false,[&](rsi_g *c)
     {
         const vector<int> &w = c->leaf;
         for(size_t q=0; q<w.size(); q+=3)
@@ -749,12 +818,12 @@ void reefamr::rsi_op_s(double alp)
             const int ii=w[q], jj=w[q+1];
             (*c->v[VS])(ii,jj) = (*c->v[VR])(ii,jj) - alp*(*c->v[VVV])(ii,jj);
         }
-    }
+    });
 }
 
 void reefamr::rsi_op_x(double alp, double om)
 {
-    for(auto c : rsg)
+    rsi_grids_par(false,[&](rsi_g *c)
     {
         const vector<int> &w = c->leaf;
         for(size_t q=0; q<w.size(); q+=3)
@@ -763,12 +832,12 @@ void reefamr::rsi_op_x(double alp, double om)
             (*c->v[VX])(ii,jj) += alp*(*c->v[VPH])(ii,jj) + om*(*c->v[VSH])(ii,jj);
             (*c->v[VR])(ii,jj) = (*c->v[VS])(ii,jj) - om*(*c->v[VT])(ii,jj);
         }
-    }
+    });
 }
 
 void reefamr::rsi_restart()
 {
-    for(auto c : rsg)
+    rsi_grids_par(false,[&](rsi_g *c)
     {
         const vector<int> &w = c->leaf;
         for(size_t q=0; q<w.size(); q+=3)
@@ -778,7 +847,7 @@ void reefamr::rsi_restart()
             (*c->v[VPV])(ii,jj) = 0.0;
             (*c->v[VVV])(ii,jj) = 0.0;
         }
-    }
+    });
 }
 
 // ------------------------------------------------------------------------------------------- preconditioner
@@ -977,8 +1046,6 @@ void reefamr::rsi_ras(int r, int z)
 
     // the grids whose V-cycle makes no MPI call (no rebuild, no neighbour ranks: reefmg2D::cycle_local) in threads,
     // the others here, one after the other (a rebuild coarsens, with reductions)
-    static std::unique_ptr<rsi_pool> pool;
-    static int nthr = -1;
     std::vector<rsi_g*> par;
 
     for(auto c : rsg)
@@ -997,27 +1064,10 @@ void reefamr::rsi_ras(int r, int z)
 
     const int nt = rsi_threads((int)par.size(),p0->mpi_size);
 
-    if(nt<2 || par.size()<2)
-    {
-        for(auto c : par)
-        cycle(c,true);
-        return;
-    }
-
-    if(!pool || (int)pool->th.size()<nt-1)
-    {
-        pool.reset();
-        pool.reset(new rsi_pool(nt-1));
-        if(nthr<0 && p0->mpirank==0)
-        cout<<"semi-implicit, all grids: the V-cycles of the grids in "<<nt<<" threads (REEF3D_SI_THREADS)"<<endl;
-        nthr = nt;
-    }
-
     // the largest grid first (it bounds the time)
     std::stable_sort(par.begin(),par.end(),[](const rsi_g *a, const rsi_g *b){ return a->nrow>b->nrow; });
 
-    const std::function<void(int)> f = [&](int k){ cycle(par[k],true); };
-    pool->run((int)par.size(),f);
+    rsi_par((int)par.size(),nt,p0->mpirank,[&](int k){ cycle(par[k],true); });
 }
 
 // the coarse correction of vector v into the interior of the level-l patches (from the parent of every 2x2 block, on

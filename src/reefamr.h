@@ -1050,6 +1050,7 @@ protected:
     vector<int> rsi_ix;                         // [g+1]: the position of grid g in rsg, -1 none
     void rsi_rows0(int x, int y);               // y = A x on the own rows of the level-0 grids (level-0 fill)
     void rsi_ras(int, int);
+    void rsi_grids_par(bool lev0, const std::function<void(rsi_g*)>&);   // the grids in threads (reefamr_si.cpp)
     void rsi_cs_build();
     void rsi_cs_correct(int, int);
     void rsi_pmg();                             // the patch multigrids of this pass
