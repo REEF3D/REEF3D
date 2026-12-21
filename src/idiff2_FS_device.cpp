@@ -175,6 +175,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
 
     // all ranks take the result of the device or none does
     ok = pgc->globalsum(ok ? 0.0 : 1.0)<0.5;
+    lap(await);
 
     if(!ok)
     {
@@ -192,7 +193,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
     if(in[c][n])
     D.V[n] = keep[n];
 
-    lap(aput);
+    lap(aget);
 
     if(tm && c==2)
     {
@@ -200,9 +201,9 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
 
         if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
         {
-            cout<<"N 60 time explicit diffusion: per step "<<(aput+arun)/double(asteps)<<" = send and read "<<aput/double(asteps)
-                <<" + kernels "<<arun/double(asteps)<<" s"<<endl;
-            aput = arun = 0.0;
+            cout<<"N 60 time explicit diffusion: per step "<<(aput+arun+aget+await)/double(asteps)<<" = send "<<aput/double(asteps)
+                <<" + kernels "<<arun/double(asteps)<<" + read "<<aget/double(asteps)<<" + sums over the ranks "<<await/double(asteps)<<" s"<<endl;
+            aput = arun = aget = await = 0.0;
             asteps = 0;
         }
     }
@@ -389,7 +390,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     }
 
     const bool tm = cfd_device_clock::on();
-    double tput=0.0, trun=0.0, tgc=0.0;
+    double tput=0.0, trun=0.0, tgc=0.0, tget=0.0, twait=0.0;
     double t0 = tm ? cfd_device_clock::now() : 0.0;
     auto lap = [&](double &acc){if(tm){const double t=cfd_device_clock::now(); acc+=t-t0; t0=t;}};
 
@@ -458,6 +459,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
         // the residual of the iterate the sweep started from; a rank whose device failed stops all
         double res = ok ? dev->sum(oOUT,ncell) : 1.0e300;
         res = pgc->globalsum(res);
+        lap(twait);
 
         if(!(res<1.0e250))
         {
@@ -513,7 +515,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     if(in[c][n])
     diff.V[n] = keep[n];
 
-    lap(tput);
+    lap(tget);
     ghost();
     lap(tgc);
 
@@ -530,6 +532,8 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     clock.put += tput;
     clock.run += trun;
     clock.gc += tgc;
+    clock.get += tget;
+    clock.wait += twait;
     if(c==2)
     clock.step(p,"implicit diffusion",dev);
     }

@@ -156,11 +156,14 @@ void cfd_device_clock::step(lexer *p,const char *what,const cfd_device *dev)
 
     const double g = (dev!=nullptr) ? dev->gpu_time() : 0.0;
 
-    std::cout<<"N 60 time "<<what<<": per step "<<(put+run+get+gc)/double(n)<<" s = send "<<put/double(n)
+    std::cout<<"N 60 time "<<what<<": per step "<<(put+run+get+gc+wait)/double(n)<<" s = send "<<put/double(n)
              <<" + kernels "<<run/double(n)<<" + read "<<get/double(n)<<" + ghost cells "<<gc/double(n)
-             <<"  (GPU "<<(g-gpu0)/double(n)<<" s)"<<std::endl;
+             <<"  (GPU "<<(g-gpu0)/double(n)<<" s)";
+    if(wait>0.0)
+    std::cout<<" + sums over the ranks "<<wait/double(n);
+    std::cout<<std::endl;
 
-    put = run = get = gc = 0.0;
+    put = run = get = gc = wait = 0.0;
     gpu0 = g;
     n = 0;
 }

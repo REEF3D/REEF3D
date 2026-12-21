@@ -107,7 +107,7 @@ private:
 
     // the explicit evaluation (apply): REEF3D_CFD_DEVICE_APPLY=0 leaves it to idiff2_FS
     bool applyon = true, appsent = false;
-    double aput = 0.0, arun = 0.0;
+    double aput = 0.0, arun = 0.0, aget = 0.0, await = 0.0;
     long asteps = 0;
     const double *sU = nullptr, *sV = nullptr, *sW = nullptr;
 

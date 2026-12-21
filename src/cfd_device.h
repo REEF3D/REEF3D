@@ -103,6 +103,7 @@ class lexer;
 struct cfd_device_clock
 {
     double put=0.0, run=0.0, get=0.0, gc=0.0, gpu0=0.0;
+    double wait=0.0;    // in a sum over all ranks: the rank waits for the devices of the others
     long n=0;
 
     static bool on();

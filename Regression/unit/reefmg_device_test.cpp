@@ -595,6 +595,19 @@ static void suite_tile_one(const char *name,const problem &pr,const mfdata *md,b
     check(r1.it==r0.it && e1==0.0,nm+fmt(": skip = without, %g iterations, solution to %.1e",r1.it,e1));
     check(r2.it==r0.it && e2==0.0,nm+fmt(": tiled + skip = neither, %g iterations, solution to %.1e",r2.it,e2));
     check(r3.it==r0.it && e3==0.0,nm+fmt(": tiled = not tiled, %g iterations, solution to %.1e",r3.it,e3));
+    // the prolongation onto one colour only (the default) against every cell: the same bits; the residual of
+    // level 0 at one colour only (the default, N 27) against every cell: the same iterations, round-off
+    {
+        setenv("REEFMG_DEVICE_HALF_PROLONG","0",1);
+        setenv("REEFMG_DEVICE_HALF_RESIDUAL","0",1);
+        const result rf=run(pr,off);
+        unsetenv("REEFMG_DEVICE_HALF_PROLONG");
+        const result rp=run(pr,off);
+        unsetenv("REEFMG_DEVICE_HALF_RESIDUAL");
+        const double ep=maxdiff(pr,rf.u,rp.u), er=maxdiff(pr,rf.u,r0.u);
+        check(rp.it==rf.it && ep==0.0,nm+fmt(": the prolongation onto one colour = onto every cell, %g iterations, solution to %.1e",rp.it,ep));
+        check(r0.it==rf.it && er<1.0e-9,nm+fmt(": the residual of one colour of level 0 (N 27): %g iterations, solution to %.1e",r0.it,er));
+    }
     if(metal)
     {
         config g0=off; g0.device=(device==4)? 2 : 1; config g1=on; g1.device=g0.device;
