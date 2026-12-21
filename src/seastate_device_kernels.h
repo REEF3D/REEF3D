@@ -777,7 +777,7 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
     const int cl = col[m];
     const float spm = ust>0.0f ? P.grav/(28.0f*ust) : 0.0f;
     const float ta = P.alin/(P.grav*P.grav*2.0f*P.pi);
-    device float *kp = kept + cs[c]*2*P.nsig*P.width;
+    device float *kp = kept + long(cs[c])*long(2*P.nsig*P.width);
 
     for(int l=0; l<P.nsig; ++l)
     {
@@ -904,8 +904,8 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     const float cgN = cN>=0 ? 0.5f*(cgl + cg[cN*ns + l]) : cgl;
     const float A = P.refr!=0 ? Ar[s*ns + l] : 0.0f;
     const float ddx = dd[4*s], ddy = dd[4*s+1], rdx = dd[4*s+2], rdy = dd[4*s+3];
-    const device float *kp = kept + s*2*ns*P.width + l*P.width + P.col0;
-    const device float *kd = kept + s*2*ns*P.width + (ns + l)*P.width + P.col0;
+    const device float *kp = kept + long(s)*long(2*ns*P.width) + l*P.width + P.col0;
+    const device float *kd = kept + long(s)*long(2*ns*P.width) + (ns + l)*P.width + P.col0;
     const int bl = l*nd + P.ma;
     const float sg = tab[8*nd + l];
 
@@ -1073,7 +1073,7 @@ inline void sdt_add(const sdt_par P, int c, int m, const device int *cs, const d
     if(slot[c]<0 || cl<0)
     return;
 
-    device float *kp = kept + cs[c]*2*P.nsig*P.width;
+    device float *kp = kept + long(cs[c])*long(2*P.nsig*P.width);
 
     for(int l=0; l<P.nsig; ++l)
     {
@@ -1329,7 +1329,7 @@ inline void sdm_pass1(const sdk_par P, const sdt_par T, int c, int b, const devi
     const int cl = col[m];
 
     if(cl>=0)
-    kept[cs[c]*2*T.nsig*T.width + (T.nsig + l)*T.width + cl] += gl.lv;
+    kept[long(cs[c])*long(2*T.nsig*T.width) + (T.nsig + l)*T.width + cl] += gl.lv;
 }
 
 // the second pass of bin b of cell c: the gain into the kept terms (sdt_add)
@@ -1343,7 +1343,7 @@ inline void sdm_pass2(const sdk_par P, const sdt_par T, int c, int b, const devi
     return;
 
     const sdm_gl gl = sdm_gather(P,l,m,fr,tg,1);
-    kept[cs[c]*2*T.nsig*T.width + l*T.width + cl] += gl.g;
+    kept[long(cs[c])*long(2*T.nsig*T.width) + l*T.width + cl] += gl.g;
 }
 
 )
