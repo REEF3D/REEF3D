@@ -44,7 +44,8 @@ version 3 or later (see seastate_source.cpp).
 //  'constant' are the MSL address spaces (defined away, and const, in C++). These names are defined
 //  outside the text for both sides: sdk_sqrt, sdk_exp, sdk_max, sdk_min, sdk_tanh, sdk_pow, sdk_sinh, sdk_sin,
 //  sdk_log, sdk_cos, sdk_atan2, sdk_fabs, sdk_floor, and (0101) sdk_ssum, sdk_smax: the sum and the maximum over the
-//  lanes of a SIMD group (MSL simd_sum, simd_max, broadcast from the first lane; C++: the value, one lane).
+//  lanes of a SIMD group (MSL simd_sum, simd_max; C++: the value, one lane), sdk_sbar: a barrier of the SIMD group for
+//  the threadgroup memory.
 //
 //  Per cell: N[nbin] (direction fastest, as seastate_store), kc[nsig], depth. Directions periodic
 //  (per = 1) or a compact sector (A 717, per = 0: no energy and no interaction beyond its ends, as
@@ -128,6 +129,7 @@ namespace sdk_kern
     inline float sdk_floor(float x){return std::floor(x);}
     inline float sdk_ssum(float x){return x;}
     inline float sdk_smax(float x){return x;}
+    inline void sdk_sbar() {}
 }
 
 #define device
@@ -502,7 +504,7 @@ struct sdt_par
     float twm, twm1, twp, twp1;
     float dtheta, te1, te0, te2;
     float tek, padf0, padf1, padf2;
-    int pool, st4, padi1, padi2;            // pool 1: the spectra and N_old of a cell read from the pools (sdt_nb); 2 (0096):
+    int pool, st4, brkn, padi2;             // pool 1: the spectra and N_old of a cell read from the pools (sdt_nb); 2 (0096):
                                             // the spectra from the quadrant blocks of the sweeps (no N_old); st4 (0101): the
                                             // terms of ST4 (A 732 3, 4) on the device (sds_wind before sdt_cell, sdt_bins)
 };
@@ -765,7 +767,8 @@ inline void sdt_cell(const sdt_par P, int c, const device float *rows, const dev
     const float bb = 8.0f*etot/(Hm*Hm);
     const float qb = sdt_qb(sdk_sqrt(8.0f*etot),Hm);
     ws = (bb<1.0f) ? P.alpha/P.pi*qb*s01/bb : P.alpha/P.pi*s01;
-    sbrd = (bb<1.0f && bb-qb>1.0e-12f) ? ws*(1.0f-qb)/(bb-qb) : 0.0f;
+    // brkn (0103, A 767 1): above full breaking the slope of just below it (seastate_source::compute)
+    sbrd = (bb<1.0f && bb-qb>1.0e-12f) ? ws*(1.0f-qb)/(bb-qb) : (P.brkn!=0 ? 2.0f*ws : 0.0f);
     }
 
     // A 769 1: u* f_ref (0101, ST4: u* of sds_wind, f_ref the larger of its mean frequencies f_m and f_m,ws)
@@ -784,6 +787,7 @@ inline void sdt_cell(const sdt_par P, int c, const device float *rows, const dev
     q[5] = sbrd;
     q[6] = float(ismax);
     q[7] = etot>0.0f ? 1.0f : 0.0f;
+    q[15] = 1.0f;                           // 0103: 1 over the scaling to the maximum energy (sdc_unscale)
 
     if(P.mp!=0)
     slot[c] = (cap==0 && etot>0.0f) ? cs[c] : -1;
@@ -863,12 +867,12 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
         {
         // whitecapping
         dd += r[4*l];
-        p += r[4*l+1]*v;
+        p += q[15]*r[4*l+1]*v;
 
         // breaking
         dd += q[3];
         dd += q[4] + q[5];
-        p += q[5]*v;
+        p += q[15]*q[5]*v;
 
         // the DIA transfers (not A 769 2)
             if(P.dia!=0 && P.mp==0)
@@ -927,7 +931,13 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
 //   of the last time step; out 6 calm (no wind input), 8 u*, 9 z0, 10 tau_w, 11 its direction, 12 f_m, 13 f_m,ws, 14 the
 //   first frequency of the diagnostic tail (nsig: none), 15 the iterations of the fixed point; us[3c] = u* (the linear
 //   growth and A 769 1 of sdt_cell, sdt_bins); stail[slot] the first frequency of the tail (the sweeps)
-//   tg: 3 nsig floats per cell (the stress of the input per frequency, x and y, and the wind-sea sums)
+//   tg (sds_floats): 3 nsig floats per cell (the stress of the input per frequency, x and y, and the wind-sea sums), then
+//   the saturation of a frequency (ndir), its row with nsat directions more on both sides (ndir + 2 nsat) and the nsat+1
+//   weights of the saturation integral (the same for every direction)
+//   0103, no work where the terms are zero: the sums of the input over the downwind directions only (sds_win: one pass
+//   of 32 lanes for up to about 54 directions), none for a frequency without input in any direction (kappa/(u*/c + z_alp)
+//   + ln(k z0) >= 0) or without energy; no saturation integral where the energy of the frequency cannot reach the
+//   threshold; the direction of the sheltered stress by its components (no atan2, sin, cos per frequency)
 
 struct sds_par
 {
@@ -936,7 +946,8 @@ struct sds_par
     int tail, capchnk, maxit, nsat;
     int nw, nwgc, ofr, odir;
     int osat, ogc, oswt, ohf;
-    int wind, wa, wb, pad0;                 // wa, wb: the directions whose kept terms are written
+    int wind, wa, wb, full;                 // wa, wb: the directions whose kept terms are written; full: the whole circle
+    float satw, spad0, spad1, spad2;        // satw: the largest weight of the saturation integral
     float betamax, zalp, alpha, alphamin;
     float chnkmin_u, tauwshelter, swellf4, swellf7;
     float z0rat, z0tubmax, tailfactor, tailfactor_pm;
@@ -1252,20 +1263,64 @@ inline float sds_halphap(const sds_par S, const sdt_par T, const device float *s
     return 0.5f*sdk_min(alphap,S.alphapmax);
 }
 
-// the saturation of bin (l, m) (SDISSIP_ARD: k^3 c_g int E cos^2 over +-80 deg)
-inline float sds_bth(const sds_par S, const sdt_par T, const device float *st, const device float *Nc, const device float *qt,
-                     int l, int m, float facsat)
+// the threadgroup memory of a cell in floats
+inline int sds_floats(const sds_par S)
 {
-    const device float *ix = st + S.osat + m*S.nw;
-    const device float *wx = st + S.osat + S.ndir*S.nw + m*S.nw;
-    float s = 0.0f;
-    for(int j=0; j<S.nw; ++j)
+    return 3*S.nsig + 2*S.ndir + 3*S.nsat + 1;
+}
+
+// the weights of the saturation integral into the threadgroup memory (those of any direction: j = 0 .. nsat off it)
+inline void sds_satw(const sds_par S, const device float *st, threadgroup float *tg, int lane, int W)
+{
+    // the direction nsat of the table: its interval is whole on a sector too
+    const device float *wx = st + S.osat + S.ndir*S.nw + S.nsat*S.nw + S.nsat;
+    threadgroup float *w = tg + 3*S.nsig + 2*S.ndir + 2*S.nsat;
+    for(int j=lane; j<=S.nsat; j+=W)
+    w[j] = wx[j];
+}
+
+// the saturation of all directions of frequency l (SDISSIP_ARD: k^3 c_g int E cos^2 over +-80 deg) into the threadgroup
+// memory (tg 3 nsig + m, read again by the lane that wrote it); returns its largest value. 0 where the energy of the
+// frequency cannot bring any direction to the threshold (no whitecapping: sds_wc is 0 then)
+inline float sds_sat(const sds_par S, const sdt_par T, const device float *Nc, const device float *qt, float rowl, float facsat,
+                     int l, threadgroup float *tg, int lane, int W)
+{
+    const int nd = S.ndir, n = S.nsat;
+    threadgroup float *B = tg + 3*S.nsig;
+    threadgroup float *X = B + nd;
+    const threadgroup float *w = X + nd + 2*n;
+
+    if(!(1.001f*facsat*rowl*S.satw>S.ssdsc4*S.sdsbr))
     {
-    const int i = int(ix[j]);
-    if(i>=0)
-    s += wx[j]*sds_N(T,Nc,qt,l,i);
+    for(int m=lane; m<nd; m+=W)
+    B[m] = 0.0f;
+    return 0.0f;
     }
-    return s*facsat;
+
+    // the row with nsat directions more on both sides (the whole circle: periodic; a sector: 0)
+    for(int m=lane; m<nd; m+=W)
+    {
+    const float v = sds_N(T,Nc,qt,l,m);
+    X[n+m] = v;
+    if(m>=nd-n)
+    X[m-(nd-n)] = S.full!=0 ? v : 0.0f;
+    if(m<n)
+    X[n+nd+m] = S.full!=0 ? v : 0.0f;
+    }
+    sdk_sbar();
+
+    float b0 = 0.0f;
+    for(int m=lane; m<nd; m+=W)
+    {
+    const threadgroup float *x = X + n + m;
+    float v = w[0]*x[0];
+    for(int j=1; j<=n; ++j)
+    v += w[j]*(x[-j] + x[j]);
+    v *= facsat;
+    B[m] = v;
+    b0 = sdk_max(b0,v);
+    }
+    return sdk_smax(b0);
 }
 
 // the whitecapping rate (>= 0) of bin (l, m) with the largest saturation bth0 of its frequency
@@ -1276,18 +1331,6 @@ inline float sds_wc(const sds_par S, float sg, float bth, float bth0)
     const float a0 = sdk_max(0.0f,bth0*tmp03-S.ssdsc4);
     const float a = sdk_max(0.0f,bth*tmp03-S.ssdsc4);
     return -(c2*S.ssdsc6*a0*a0 + c2*(1.0f-S.ssdsc6)*a*a);
-}
-
-// the largest saturation of frequency l over all directions
-inline float sds_bth0(const sds_par S, const sdt_par T, const device float *st, const device float *Nc, const device float *qt,
-                      const device float *k, const device float *cg, int l, int lane, int W)
-{
-    const float kl = k[l];
-    const float facsat = kl*kl*kl*cg[l]*st[S.ofr + l];
-    float b0 = 0.0f;
-    for(int m=lane; m<S.ndir; m+=W)
-    b0 = sdk_max(b0,sds_bth(S,T,st,Nc,qt,l,m,facsat));
-    return sdk_smax(b0);
 }
 
 // the growth rate of Janssen (1991) of bin (l, m) (SINPUT_ARD): g the rate, w 1 where the bin takes wind input (the
@@ -1314,13 +1357,41 @@ inline sds_g sds_gm(float coslp, float ucn, float zcn, float ucnzalpd, float cns
     return r;
 }
 
+// the directions of the sums of the input: cnt from m0 on (periodic), a whole number of passes of the lanes about the
+// direction of the wind that holds every direction within 90 deg of a stress up to acos(cmin) off the wind; all
+// directions on a sector or where that is no less (cmin 2: always all)
+struct sds_wn
+{
+    int m0, cnt;
+    float cmin;
+};
+
+inline sds_wn sds_win(const sds_par S, const device float *st, float wdir, int W)
+{
+    sds_wn r;
+    r.m0 = 0;
+    r.cnt = S.ndir;
+    r.cmin = 2.0f;
+    const int need = S.ndir/2 + 7;              // the half circle and three directions on both sides
+    const int cnt = ((need + W - 1)/W)*W;
+    if(S.full==0 || cnt>=S.ndir)
+    return r;
+    const float x = (wdir - sdk_atan2(st[S.odir + S.ndir],st[S.odir]))/S.dtheta;      // the wind in directions from m = 0
+    int m = sds_nint(x) - cnt/2;
+    m -= S.ndir*int(sdk_floor(float(m)/float(S.ndir)));
+    r.m0 = m<0 ? m+S.ndir : (m>=S.ndir ? m-S.ndir : m);
+    r.cnt = cnt;
+    r.cmin = sdk_cos((float(cnt/2) - 1.5f)*S.dtheta - 0.5f*S.pi);
+    return r;
+}
+
 // SINPUT_ARD for all bins (seastate_st4::input): the stress of the input per frequency (tg 3l, 3l+1) and the wind-sea
 // sums (tg 3l+2); fin: the final evaluation, the terms P = gamma N and D = swell damping + whitecapping written into the
 // kept terms of the slot (kp, the directions wa .. wb with a column)
 inline void sds_input(const sds_par S, const sdt_par T, const device float *st, const device float *Nc, const device float *qt,
-                      const device float *k, const device float *cg, float us, float zz0, float wdir, float cw, float sw,
-                      int sneg, const sds_sw sw4, float rnfac, int fin, const device int *col, device float *kp,
-                      threadgroup float *tg, int lane, int W)
+                      const device float *k, const device float *cg, const device float *row, float us, float zz0, float cw,
+                      float sw, const sds_wn wn, int sneg, const sds_sw sw4, float rnfac, int fin, const device int *col,
+                      device float *kp, threadgroup float *tg, int lane, int W)
 {
     const int ns = S.nsig, nd = S.ndir;
     const device float *sig = st + S.ofr, *dfim = st + S.ofr + 2*ns;
@@ -1331,8 +1402,9 @@ inline void sds_input(const sds_par S, const sdt_par T, const device float *st, 
     const float fu = 0.022f, fud = -0.018f;
     const float taux = us*us*cw, tauy = us*us*sw;
     float xs = 0.0f, ys = 0.0f;
-    float ustp = us, udir = wdir;
+    float ustp = us, cl = cw, sl = sw;
     const float aird_pvisc = sw4.pvisc*S.raorw;
+    const float lz0 = sdk_log(zz0);
 
     for(int l=0; l<ns; ++l)
     {
@@ -1343,83 +1415,90 @@ inline void sds_input(const sds_par S, const sdt_par T, const device float *st, 
         if(S.shelter!=0)
         {
         const float taupx = taux - shelter*xs, taupy = tauy - shelter*ys;
-        udir = sdk_atan2(taupy,taupx);
-        ustp = sdk_pow(taupx*taupx + taupy*taupy,0.25f);
+        const float t = sdk_sqrt(taupx*taupx + taupy*taupy);
+        const float rt = t>0.0f ? 1.0f/t : 0.0f;
+        cl = t>0.0f ? taupx*rt : 1.0f;
+        sl = taupy*rt;
+        ustp = sdk_sqrt(t);
         constf = rogoroair*cinv*dfim[l];
         }
 
     const float ucn = ustp*cinv;
     const float ucnzalpd = 0.4f/(ucn + S.zalp);
-    const float zcn = sdk_log(kl*zz0);
+    const float zcn = sdk_log(kl) + lz0;
     const float cnsn = sg*const1*S.raorw;
-    const float cl = sdk_cos(udir), sl = sdk_sin(udir);
     const float fs = 2.0f*S.pi*sg;
-
-    float dstab1 = 0.0f, temp1 = 0.0f;
-        if(sneg!=0)
-        {
-        const float coef = -0.66f*16.0f*sg*sg/S.grav;
-        const float coef5 = -1.2f*2.0f*sdk_sqrt(2.0f*S.nu*sg);
-        dstab1 = coef5*aird_pvisc*kl;
-        temp1 = coef*S.raorw;
-        }
-
-    // the whitecapping of the frequency (the final evaluation)
-    const float facsat = kl*kl*kl*cg[l]*sg;
-    const float bth0 = fin!=0 ? sds_bth0(S,T,st,Nc,qt,k,cg,l,lane,W) : 0.0f;
 
     float gamn = 1.0f;
     float ws = 0.0f, sx = 0.0f, sy = 0.0f;
 
-        // Janssen and Bidlot (2023): the renormalisation of the growth rate by the slope of the waves of this
-        // frequency, (1 + N1)/(1 + N2), N1 from the crosswind part (LLNORMAGAM)
-        if(S.normagam!=0)
+        // no input in any direction (cos <= 1) or no energy: nothing to add up
+        const bool on = zcn+ucnzalpd<0.0f && row[l]>0.0f;
+        if(on)
         {
+        const bool win = cl*cw + sl*sw>=wn.cmin;
+        const int m0 = win ? wn.m0 : 0, cnt = win ? wn.cnt : nd;
         float sumf = 0.0f, sumfsin2 = 0.0f;
+            for(int j=lane; j<cnt; j+=W)
+            {
+            const int m = m0+j<nd ? m0+j : m0+j-nd;
+            const float cm = cs[m], sm = sn[m];
+            const float F = fs*sds_N(T,Nc,qt,l,m);
+            const sds_g gg = sds_gm(cm*cl + sm*sl,ucn,zcn,ucnzalpd,cnsn);
+            const float slp = gg.g*F;
+            ws += gg.w*F;
+            sx += slp*cm;
+            sy += slp*sm;
+                if(S.normagam!=0)
+                {
+                const float sd = sm*cw - cm*sw;
+                sumf += slp;
+                sumfsin2 += slp*sd*sd;
+                }
+            }
+        ws = sdk_ssum(ws);
+        sx = sdk_ssum(sx);
+        sy = sdk_ssum(sy);
+
+            // Janssen and Bidlot (2023): the renormalisation of the growth rate by the slope of the waves of this
+            // frequency, (1 + N1)/(1 + N2), N1 from the crosswind part (LLNORMAGAM)
+            if(S.normagam!=0)
+            {
+            sumf = sdk_ssum(sumf);
+            sumfsin2 = sdk_ssum(sumfsin2);
+            const float znz = S.constn*rnfac/S.raorw*kl*kl*cg[l]/sdk_max(ustp,1.0e-6f);
+            gamn = (1.0f + znz*sumfsin2)/(1.0f + znz*sumf);
+            sx *= gamn;
+            sy *= gamn;
+            }
+        }
+
+        // the final evaluation: the terms of the bins, with the whitecapping of the frequency
+        if(fin!=0)
+        {
+        float dstab1 = 0.0f, temp1 = 0.0f;
+            if(sneg!=0)
+            {
+            const float coef = -0.66f*16.0f*sg*sg/S.grav;
+            const float coef5 = -1.2f*2.0f*sdk_sqrt(2.0f*S.nu*sg);
+            dstab1 = coef5*aird_pvisc*kl;
+            temp1 = coef*S.raorw;
+            }
+        const threadgroup float *B = tg + 3*ns;
+        const float bth0 = sds_sat(S,T,Nc,qt,row[l],kl*kl*kl*cg[l]*sg,l,tg,lane,W);
+
             for(int m=lane; m<nd; m+=W)
+            if(m>=S.wa && m<=S.wb && col[m]>=0)
             {
             const float coslp = cs[m]*cl + sn[m]*sl;
-            const float F = fs*sds_N(T,Nc,qt,l,m);
-            const sds_g gg = sds_gm(coslp,ucn,zcn,ucnzalpd,cnsn);
-            const float gm = gg.g;
-            ws += gg.w*F;
-            const float sd = sn[m]*cw - cs[m]*sw;
-            sumf += gm*F;
-            sumfsin2 += gm*F*sd*sd;
-            }
-        sumf = sdk_ssum(sumf);
-        sumfsin2 = sdk_ssum(sumfsin2);
-        const float znz = S.constn*rnfac/S.raorw*kl*kl*cg[l]/sdk_max(ustp,1.0e-6f);
-        gamn = (1.0f + znz*sumfsin2)/(1.0f + znz*sumf);
-        }
-
-        for(int m=lane; m<nd; m+=W)
-        {
-        const float coslp = cs[m]*cl + sn[m]*sl;
-        const float v = sds_N(T,Nc,qt,l,m);
-        const float F = fs*v;
-        const sds_g gg = sds_gm(coslp,ucn,zcn,ucnzalpd,cnsn);
-        if(S.normagam==0)
-        ws += gg.w*F;
-        const float gm = gg.g*gamn;
-        const float slp = gm*F;
-        sx += slp*cs[m];
-        sy += slp*sn[m];
-
-            if(fin!=0 && m>=S.wa && m<=S.wb && col[m]>=0)
-            {
+            const float gm = on ? sds_gm(coslp,ucn,zcn,ucnzalpd,cnsn).g*gamn : 0.0f;
             const float dst = sneg!=0 ? -(dstab1 + sw4.pturb*temp1*(sw4.temp2 + (fu + fud*coslp)*ustp)) : 0.0f;
-            const float wc = sds_wc(S,sg,sds_bth(S,T,st,Nc,qt,l,m,facsat),bth0);
             const int cl0 = col[m], cn = col[nd + m];
-            kp[cl0 + l*cn] = gm*v;
-            kp[cl0 + (ns + l)*cn] = dst + wc;
+            kp[cl0 + l*cn] = gm*sds_N(T,Nc,qt,l,m);
+            kp[cl0 + (ns + l)*cn] = dst + sds_wc(S,sg,B[m],bth0);
             }
         }
 
-    if(S.normagam==0)
-    ws = sdk_ssum(ws);
-    sx = sdk_ssum(sx);
-    sy = sdk_ssum(sy);
     tg[3*l] = sx;
     tg[3*l+1] = sy;
     tg[3*l+2] = ws;
@@ -1478,7 +1557,7 @@ inline sds_cut sds_cutoff(const sds_par S, const device float *st, const device 
 
 // TAU_PHI_HF: the stress of the f^-5 tail above the cut-off m (seastate_st4::tau_hf); ust: u* of the sheltering
 inline float sds_tau_hf(const sds_par S, const sdt_par T, const device float *st, const device float *Nc, const device float *qt,
-                        int m, float us, float zz0, float wdir, float cw, float sw, float ust, float rnfac, int lane, int W)
+                        int m, float us, float zz0, float cw, float sw, float ust, float rnfac, int lane, int W)
 {
     const int ns = S.nsig;
     const device float *sig = st + S.ofr, *fr = st + S.ofr + ns;
@@ -1578,7 +1657,7 @@ struct sds_tw
 };
 
 inline sds_tw sds_stress(const sds_par S, const sdt_par T, const device float *st, const device float *Nc, const device float *qt,
-                         const device float *k, int lc, float us, float zz0, float wdir, float cw, float sw, float rnfac,
+                         const device float *k, int lc, float us, float zz0, float cw, float sw, float rnfac,
                          const threadgroup float *tg, int lane, int W)
 {
     const int ns = S.nsig;
@@ -1599,18 +1678,20 @@ inline sds_tw sds_stress(const sds_par S, const sdt_par T, const device float *s
     xs /= ra;
     ys /= ra;
 
-    float usdirp = wdir, ust = us;
+    float cu = cw, su = sw, ust = us;
     if(S.shelter!=0)
     {
     const float taupx = us*us*cw - S.tauwshelter*xs;
     const float taupy = us*us*sw - S.tauwshelter*ys;
-    usdirp = sdk_atan2(taupy,taupx);
-    ust = sdk_pow(taupx*taupx + taupy*taupy,0.25f);
+    const float t = sdk_sqrt(taupx*taupx + taupy*taupy);
+    cu = t>0.0f ? taupx/t : 1.0f;
+    su = t>0.0f ? taupy/t : 0.0f;
+    ust = sdk_sqrt(t);
     }
 
-    const float tauhf = sds_tau_hf(S,T,st,Nc,qt,lc,us,zz0,wdir,cw,sw,ust,rnfac,lane,W);
-    xs += tauhf*sdk_cos(usdirp);
-    ys += tauhf*sdk_sin(usdirp);
+    const float tauhf = sds_tau_hf(S,T,st,Nc,qt,lc,us,zz0,cw,sw,ust,rnfac,lane,W);
+    xs += tauhf*cu;
+    ys += tauhf*su;
     sds_tw r;
     r.tw = sdk_max(sdk_sqrt(xs*xs + ys*ys),0.0f);
     r.twd = sdk_atan2(ys,xs);
@@ -1680,23 +1761,23 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     const float cw = sdk_cos(wdir), sw = sdk_sin(wdir);
     const device float *sig = st + S.ofr;
 
+    sds_satw(S,st,tg,lane,W);
+    sdk_sbar();
+
     // no wind (or calm): the whitecapping alone where the cell holds energy, no tail
     if(!(S.wind!=0 && U10>0.0f))
     {
-    float e = 0.0f;
-    for(int l=0; l<ns; ++l)
-    e += row[l];
         for(int l=0; l<ns; ++l)
         {
         const float kl = k[l];
-        const float facsat = kl*kl*kl*cgc[l]*sig[l];
-        const float bth0 = e>0.0f ? sds_bth0(S,T,st,Nc,qt,k,cgc,l,lane,W) : 0.0f;
+        const threadgroup float *B = tg + 3*ns;
+        const float bth0 = sds_sat(S,T,Nc,qt,row[l],kl*kl*kl*cgc[l]*sig[l],l,tg,lane,W);
             for(int m=lane; m<nd; m+=W)
             if(m>=S.wa && m<=S.wb && col[m]>=0)
             {
             const int cl0 = col[m], cn = col[nd + m];
             kp[cl0 + l*cn] = 0.0f;
-            kp[cl0 + (ns + l)*cn] = e>0.0f ? sds_wc(S,sig[l],sds_bth(S,T,st,Nc,qt,l,m,facsat),bth0) : 0.0f;
+            kp[cl0 + (ns + l)*cn] = sds_wc(S,sig[l],B[m],bth0);
             }
         }
     q[6] = 1.0f;
@@ -1707,6 +1788,8 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     stail[cs[c]] = float(ns);
     return;
     }
+
+    const sds_wn wn = sds_win(S,st,wdir,W);
 
     // Janssen and Bidlot (2023): the factor of the renormalisation (strong winds) and the Phillips parameter of the
     // resolved spectrum for the gravity-capillary waves
@@ -1726,9 +1809,9 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     {
     // ecWAM (A 768 1): u* from tau_w of the last time step, the wave stress of the spectrum with it, u* from that stress
     tz = sds_taut(S,st,0,U10,wdir,q[3],q[4],q[5],halp,rnfac,lane,W);
-    sds_input(S,T,st,Nc,qt,k,cgc,tz.us,tz.z0,wdir,cw,sw,0,sw0,rnfac,0,col,kp,tg,lane,W);
+    sds_input(S,T,st,Nc,qt,k,cgc,row,tz.us,tz.z0,cw,sw,wn,0,sw0,rnfac,0,col,kp,tg,lane,W);
     cu = sds_cutoff(S,st,row,tg,tz.us);
-    tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,tz.us,tz.z0,wdir,cw,sw,rnfac,tg,lane,W);
+    tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,tz.us,tz.z0,cw,sw,rnfac,tg,lane,W);
     tw = tv.tw;
     twd = tv.twd;
     tz = sds_taut(S,st,1,U10,wdir,tw,twd,tz.us,halp,rnfac,lane,W);
@@ -1746,9 +1829,9 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
         for(it=0; it<S.maxit; ++it)
         {
         tz = sds_taut(S,st,it>0 ? 1 : 0,U10,wdir,tw,twd,tz.us,halp,rnfac,lane,W);
-        sds_input(S,T,st,Nc,qt,k,cgc,tz.us,tz.z0,wdir,cw,sw,0,sw0,rnfac,0,col,kp,tg,lane,W);
+        sds_input(S,T,st,Nc,qt,k,cgc,row,tz.us,tz.z0,cw,sw,wn,0,sw0,rnfac,0,col,kp,tg,lane,W);
         cu = sds_cutoff(S,st,row,tg,tz.us);
-        tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,tz.us,tz.z0,wdir,cw,sw,rnfac,tg,lane,W);
+        tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,tz.us,tz.z0,cw,sw,rnfac,tg,lane,W);
         const float h = tv.tw;
         const float gv = h-tw;
         twd = tv.twd;
@@ -1810,9 +1893,9 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     if(S.swell!=0)
     sw0 = sds_swell(S,st,row,us0,tz.z0);
 
-    sds_input(S,T,st,Nc,qt,k,cgc,us0,tz.z0,wdir,cw,sw,S.swell,sw0,rnfac,1,col,kp,tg,lane,W);
+    sds_input(S,T,st,Nc,qt,k,cgc,row,us0,tz.z0,cw,sw,wn,S.swell,sw0,rnfac,1,col,kp,tg,lane,W);
     cu = sds_cutoff(S,st,row,tg,us0);
-    tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,us0,tz.z0,wdir,cw,sw,rnfac,tg,lane,W);
+    tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,us0,tz.z0,cw,sw,rnfac,tg,lane,W);
 
     const int lt = (S.tail==0 || !(us0>0.0f)) ? ns : cu.lc+1;
     q[6] = 0.0f;
@@ -2229,6 +2312,13 @@ inline void sdc_factor(const sdt_par T, int c, const device float *depth, const 
     tg[T.nsig] = f;
     capE[0] = etot*f;
     capS[0] = (f<1.0f) ? 1 : 0;
+}
+
+// 0103 (A 767 1): the terms of the linearisations in P with the spectrum before the scaling, so that they cancel in the
+// converged state of a cell scaled in every iteration too: the factor f kept in cp (14), after sdt_cell 1/f in cp (15)
+inline void sdc_unscale(const sdt_par T, int c, device float *cp)
+{
+    cp[16*c+15] = (T.brkn!=0 && cp[16*c+14]>0.0f) ? 1.0f/cp[16*c+14] : 1.0f;
 }
 
 inline void sdc_scale(const sdw_par P, int s, int b, const device float *tab, device float *Nq, device float *Np,

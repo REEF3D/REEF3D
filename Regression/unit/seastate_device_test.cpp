@@ -406,7 +406,7 @@ namespace
         ok = run_terms((head+": Westh, A 769 2, A 737 1, field").c_str(),g,type,ncell,b,true) && ok;
 
         seastate_source_param c = a;            // van der Westhuysen without DIA, linear growth
-        c.westh = true; c.dia = false;
+        c.westh = true; c.dia = false; c.wc_newton = true; c.brk_newton = true;      // 0103: linearised (A 767 1)
         ok = run_terms((head+": Westh, no DIA, linear growth").c_str(),g,type,ncell,c,true) && ok;
 
         seastate_source_param e = a;            // Komen, A 769 1, Roelvink, Komen linearised

@@ -173,6 +173,7 @@ struct seastate_source_param
     bool dia_mp = false;                 // A 769 2: the DIA by dia_mp() (conservative modified Patankar), not into P and D
     double limiter = 0.1;                // action density limiter gamma with komen, 0: off
     int limiter_type = 0;                // 0 SWAN (Ris 1997), 1 Hersbach and Janssen (1999) as ecWAM (A 769 1)
+    bool brk_newton = false;             // Battjes-Janssen above full breaking linearised as just below it (A 767 1)
     bool wc_newton = false;              // whitecapping linearised with the degree q of the term in N (Phase 25)
     double flmax = 0.0;                  // A 732 1, 2: the upper bound of ecWAM FLMAX with this alpha_p,max (A 769 2: 0.031), 0 off
     double limiter_dt = 0.0;             // the time step [s] of the Hersbach-Janssen limiter
@@ -347,6 +348,7 @@ private:
     double twm, twm1, twp, twp1;
     std::vector<double> EL, SAL, TQ;
     std::vector<double> VE, VS, VQ;     // vegetation per frequency: E dsig, the integral over the height, S_u/E
+    mutable double capf = 1.0;          // the factor of the last cap()
     mutable std::vector<double> row;    // sums over the directions per frequency (rows)
     mutable bool rows_ready = false;
     double pw_smax = 0.0, pw_se0 = 0.0, pw_se1 = 0.0, pw_se2 = 0.0, pw_fachfr = 0.0;   // tail powers

@@ -152,7 +152,7 @@ namespace
             st4_tables(g,sp,&S4,st4t);
             S4.ncell = nslot;
             vstail.assign(nslot,float(g.nsig));
-            vtg4.assign(nt,std::vector<float>(3*size_t(g.nsig),0.0f));
+            vtg4.assign(nt,std::vector<float>(size_t(sds_floats(S4)),0.0f));
             bytes += 4.0*double(vs4.size()+vstail.size()+st4t.size());
             }
             else
@@ -342,20 +342,12 @@ namespace
             tkeep.push_back({x.slot,vstail[size_t(x.slot)]});
 
             const size_t de = (d1<0) ? st.size()-1 : std::min(st.size()-1,size_t(d1));
-            size_t ci = 0;
+            // 0094: the cells the maximum energy scales; 0103: all before the first diagonal: the scaling and the terms of a
+            // cell need its own spectrum alone, and the cells of the diagonals before it do not read it (upwind)
+            if(!capv.empty())
+            caps(0,int(capv.size()),Q.ma,Q.nq);
             for(size_t d=size_t(std::max(d0,0)); d<de; ++d)
             {
-                // 0094: the cells the maximum energy scales on this diagonal, before it
-                while(ci<capv.size() && (capv[ci].step<int(d) || capv[ci].q!=Q.q))
-                ++ci;
-                if(ci<capv.size() && capv[ci].step==int(d))
-                {
-                    size_t cj = ci;
-                    while(cj<capv.size() && capv[cj].step==int(d) && capv[cj].q==Q.q)
-                    ++cj;
-                    caps(int(ci),int(cj),Q.ma,Q.nq);
-                    ci = cj;
-                }
             const int a = st[d], n = st[d+1]-st[d];
             // 0099: with the frequency shift a work item per cell, its frequencies in order (k_sweepf); 0101: so with the
             // tail of ST4 (its rows after the solve of the others)
@@ -597,6 +589,7 @@ namespace
                 for(int l=0; l<K.nsig; ++l)
                 sdc_row(P,x.slot,l,wq.data(),wtab.data(),tg.data());
                 sdc_factor(Tn,x.cell,pd,tf.data(),tg.data(),&capE[size_t(e)],&capS[size_t(e)]);
+                pcp[x.cell*16+14] = tg[size_t(K.nsig)];
                 for(int b=0; b<K.nbin; ++b)
                 sdc_scale(P,x.slot,b,wtab.data(),wq.data(),wN,woff.data(),tg.data());
                 if(!(x.mode==3 || capS[size_t(e)]!=0))
@@ -612,11 +605,12 @@ namespace
                 Sc.wa = ma;
                 Sc.wb = ma+nq-1;
                 }
-                std::vector<float> tg4(3*size_t(K.nsig),0.0f);
+                std::vector<float> tg4(size_t(sds_floats(S4)),0.0f);
                 sds_wind(Sc,Tn,x.cell,0,1,st4t.data(),wN,pcs,woff.data(),wtab.data(),pk,pcg,vrows.data(),ps4,pus,vstail.data(),
                          col.data(),pkept,tg4.data());
                 }
                 sdt_cell(Tn,x.cell,vrows.data(),pk,pcg,pd,pus,pcs,tf.data(),pcp,vrc.data(),vSlot.data(),ps4);
+                sdc_unscale(Tn,x.cell,pcp);
                 pcp[x.cell*16+1] = float(int(pcp[x.cell*16+1]) | 1);
                 if(x.mode>=2)
                 whj[size_t(x.slot)] = pcp[x.cell*16+2];
@@ -1005,6 +999,7 @@ void seastate_device::terms_tables(const seastate_grid &g, const seastate_source
     T.st4 = sp.st4 ? 1 : 0;
     T.westh = sp.westh ? 1 : 0;
     T.wcn = sp.wc_newton ? 1 : 0;
+    T.brkn = sp.brk_newton ? 1 : 0;
     T.brk = sp.breaking ? sp.breaking_model : 0;
     T.emax = sp.emax ? 1 : 0;
     T.fric = sp.friction ? 1 : 0;
@@ -1092,6 +1087,10 @@ void seastate_device::st4_tables(const seastate_grid &g, const seastate_source_p
     S.wind = sp.wind ? 1 : 0;
     S.wa = 0;
     S.wb = nd-1;
+    S.full = g.periodic ? 1 : 0;
+    S.satw = 0.0f;
+    for(size_t i=0; i<w.satw.size(); ++i)
+    S.satw = std::max(S.satw,float(w.satw[i]));
     S.betamax = float(p.betamax);
     S.zalp = float(p.zalp);
     S.alpha = float(p.alpha);

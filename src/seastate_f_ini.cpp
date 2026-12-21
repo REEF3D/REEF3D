@@ -1071,6 +1071,14 @@ void seastate_f::sources(lexer *p, ghostcell *pgc)
     sp.flmax = 0.031;
     }
 
+    // A 767 1 (the source terms once per iteration, N 60) with the saturation-based whitecapping of van der Westhuysen
+    // (A 732 2): linearised with its degree in N as well. Its rate grows with up to the square of the energy and more, so
+    // taken as it is from the iteration before the energy of a cell goes up and down from iteration to iteration (Widar:
+    // 80 to 90 iterations against 12); the converged state is the same
+    if(p->A767==1 && p->A732==2)
+    sp.wc_newton = true;
+    sp.brk_newton = (p->A767==1);
+
     sp.breaking = (p->A740==1 || p->A740==2);
     sp.breaking_model = (p->A740==2) ? 2 : 1;
     sp.alpha    = p->A741_alpha;
