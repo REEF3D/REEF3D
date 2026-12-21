@@ -462,7 +462,7 @@ namespace
         }
 
         // the tables, FLMAX, the quadrants, the diagonals
-        std::vector<float> tab(size_t(8)*nd + 3*size_t(nsig));
+        std::vector<float> tab(size_t(10)*nd + 3*size_t(nsig));
         for(int m=0; m<nd; ++m)
         {
             tab[m] = float(g.costh[m]); tab[nd+m] = float(g.sinth[m]);
@@ -486,6 +486,14 @@ namespace
         int m0[4], m1[4];
         for(int q=0; q<4; ++q) {m0[q] = nd; m1[q] = -1;}
         for(int m=0; m<nd; ++m) {m0[g.quad[m]] = std::min(m0[g.quad[m]],m); m1[g.quad[m]] = std::max(m1[g.quad[m]],m);}
+
+        // the quadrant blocks of the spectra of the sweeps (0093): the block of quadrant q at m0[q]*nsig (col0 = ma)
+        for(int m=0; m<nd; ++m)
+        {
+            const int q = g.quad[m];
+            tab[8*nd+3*nsig+m] = float(m0[q]*nsig + m-m0[q]);
+            tab[9*nd+3*nsig+m] = float(m1[q]-m0[q]+1);
+        }
 
         std::vector<int> diag[4], start[4];
         for(int q=0; q<4; ++q)
@@ -547,6 +555,12 @@ namespace
         std::copy(need.begin(),need.end(),dv->sw_need());
         float *Bd = dv->sw_bnd(ny);
         std::copy(B.begin(),B.end(),Bd);
+        // the spectra and N_old into the quadrant blocks of the sweeps (0093); back after the sweeps
+        if(!dv->sweep_load(true,err))
+        {
+            std::printf("%-46s sweep_load: %s\n",label,err.c_str());
+            return false;
+        }
 
         // the reference: the same spectra, swept serially in double
         std::vector<float> ref(pool.begin(),pool.end());
@@ -700,6 +714,12 @@ namespace
                 Ead[4*size_t(s)+q] = e;
                 Etd[s] += de;
             }
+        }
+
+        if(!dv->sweep_store(err))
+        {
+            std::printf("%-46s sweep_store: %s\n",label,err.c_str());
+            return false;
         }
 
         // the spectra of all cells (relative to the largest value of the cell), the energies of the quadrants, and the

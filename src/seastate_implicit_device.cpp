@@ -118,6 +118,18 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     why = "more than 40 directions in a quadrant";
     return false;
     }
+    // 0093: the quadrant blocks of the spectra of the sweeps hold every direction once
+    {
+    int nqs = 0;
+    for(int q=0; q<4; ++q)
+    if(m1[q]>=m0[q])
+    nqs += m1[q]-m0[q]+1;
+        if(nqs!=ndir || c.width!=ndir)
+        {
+        why = "directions outside the quadrants";
+        return false;
+        }
+    }
     if(c.width<=0 || ns==0)
     {
     why = "no kept source terms";
@@ -156,7 +168,7 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     // once: the tables, the FLMAX bound, the cells of every quadrant in the order of its diagonals
     if(!dv.has_sweep())
     {
-    std::vector<float> tab(size_t(8)*nd + 3*size_t(nsg));
+    std::vector<float> tab(size_t(10)*nd + 3*size_t(nsg));
         for(int m=0; m<nd; ++m)
         {
         tab[m] = float(g.costh[m]);
@@ -176,6 +188,22 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
         tab[8*nd+l] = float(g.sig[l]);
         tab[8*nd+nsg+l] = float(g.dsig[l]);
         tab[8*nd+2*nsg+l] = float(g.sig[l]*g.dtheta*(g.dsig[l] + (l==nsg-1 ? tail : 0.0)));
+        }
+        // 0093: the quadrant blocks of the spectra of the sweeps: per direction the offset of its first frequency in
+        // a slot and the directions of its block (as the kept terms, without the factor 2); the same on the host
+        dsw.qm.assign(nd,0);
+        dsw.qw.assign(nd,1);
+        for(int q=0; q<4; ++q)
+        if(m0[q]<=m1[q])
+        for(int m=m0[q]; m<=m1[q]; ++m)
+        {
+        dsw.qm[m] = c.qoff[q]*nsg + m - m0[q];
+        dsw.qw[m] = m1[q]-m0[q]+1;
+        }
+        for(int m=0; m<nd; ++m)
+        {
+        tab[8*nd+3*nsg+m] = float(dsw.qm[m]);
+        tab[9*nd+3*nsg+m] = float(dsw.qw[m]);
         }
 
     std::vector<float> nup;
@@ -413,6 +441,7 @@ void seastate_implicit::device_sweep_prepare(lexer *p, fdm_seastate *e, const se
     const bool was = dsw.on;
     dsw.on = device_sweep_step(p,e,N0,Nb,side,fshift,why);
     dsw.key = key;
+    dsw.n0load = true;
     dsw.gen = -1;
         if(p->mpirank==0 && (!dsw.init || was!=dsw.on || (!dsw.on && why!=dsw.why)))
         {
@@ -468,6 +497,17 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         if(dsw.cap)
         dsw.et[s] = c.etot[s];
         }
+
+    // 0093: the spectra of this iteration into the quadrant blocks of the sweeps (N_old as well in the first iteration
+    // of a step); the pool holds them again after the last sweep of the iteration (device_sweep_out)
+    std::string el;
+        if(!dsw.qin && !dv.sweep_load(N0!=nullptr && dsw.n0load,el))
+        {
+        cout<<endl<<"SEASTATE device (N 60): "<<el<<endl<<endl;
+        MPI_Abort(reef3d_comm(),1);
+        }
+    dsw.n0load = false;
+    dsw.qin = true;
     }
 
     if(dsw.rest)
@@ -500,6 +540,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
 
     if(2*dsw.kq.size()>size_t(nneed))
     {
+    device_sweep_out();
     dsw.rest = true;
     ++dsw.rests;
     ++dsw.cpu;
@@ -646,6 +687,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
             }
 
         dsw.qgen = sgen;
+        device_sweep_out();
         ++dsw.sweeps;
         dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
         return true;
@@ -704,9 +746,77 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         }
     }
 
+    // the last quadrant of the iteration: the spectra back into the pool
+    int qlast = -1;
+    for(int qq=0; qq<4; ++qq)
+    if(m1[qq]>=m0[qq])
+    qlast = qq;
+    if(q==qlast)
+    device_sweep_out();
+
     ++dsw.sweeps;
     dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
     return true;
+}
+
+// 0093: the spectra of the sweeps back into the pool of the solver (after the last sweep of an iteration on the
+// device, or before the CPU sweeps the rest of it)
+void seastate_implicit::device_sweep_out()
+{
+    if(!dsw.qin)
+    return;
+    std::string err;
+        if(!sdev->sweep_store(err))
+        {
+        cout<<endl<<"SEASTATE device (N 60): "<<err<<endl<<endl;
+        MPI_Abort(reef3d_comm(),1);
+        }
+    dsw.qin = false;
+}
+
+// 0093: slots between the pool and the quadrant blocks of the sweeps (to: into the pool), by threads
+void seastate_implicit::device_sweep_sync(fdm_seastate *e, const std::vector<int> &slots, bool to)
+{
+    seastate_device &dv = *sdev;
+    float *pool = e->N->pool_data();
+    float *Q = dv.sw_q();
+    const int *off = dv.sw_off();
+    const int nd = ndir, nbin = nsig*ndir;
+    const int *qm = dsw.qm.data(), *qw = dsw.qw.data();
+    auto one = [&](int s)
+    {
+    float *Np = pool + off[s];
+    float *Nq = Q + size_t(s)*nbin;
+        for(int l=0; l<nsig; ++l)
+        for(int m=0; m<nd; ++m)
+        {
+        float &a = Np[l*nd + m];
+        float &b = Nq[qm[m] + l*qw[m]];
+        if(to)
+        a = b;
+        else
+        b = a;
+        }
+    };
+    const int n = int(slots.size());
+    const int nt = std::max(1,std::min(nthreads,n/4));
+    if(nt<=1)
+    {
+    for(int s : slots)
+    one(s);
+    return;
+    }
+    std::atomic<int> next(0);
+    run_threads(nt,[&](int)
+    {
+        for(;;)
+        {
+        const int k = next.fetch_add(1,std::memory_order_relaxed);
+        if(k>=n)
+        break;
+        one(slots[size_t(k)]);
+        }
+    });
 }
 
 // the cells the CPU solves at one diagonal (step) of a sweep of the device: quadrant after quadrant (in order, as
@@ -729,6 +839,30 @@ void seastate_implicit::device_sweep_cpu(lexer *p, fdm_seastate *e, const std::v
     while(b<L.size() && L[b].first==L[a].first)
     ++b;
     const int qq = L[a].first, n = int(b-a);
+
+    // 0093: the cells and the neighbours their solves read (next to them and two away) from the quadrant blocks of
+    // the sweeps into the pool, the cells back after their solves
+    {
+    const int nsl = int(scache->ci.size());
+    const int *nbv = sdev->sw_nb();
+    dsw.syn.clear();
+        for(size_t k=a; k<b; ++k)
+        {
+        const int sc = L[k].second;
+        dsw.syn.push_back(sc);
+        for(int f=0; f<4; ++f)
+        if(nbv[4*sc+f]>=0)
+        dsw.syn.push_back(nbv[4*sc+f]);
+        if(order2)
+        for(int f=0; f<8; ++f)
+        if(nbv[4*nsl + 8*sc + f]>=0)
+        dsw.syn.push_back(nbv[4*nsl + 8*sc + f]);
+        }
+    std::sort(dsw.syn.begin(),dsw.syn.end());
+    dsw.syn.erase(std::unique(dsw.syn.begin(),dsw.syn.end()),dsw.syn.end());
+    device_sweep_sync(e,dsw.syn,true);
+    }
+
     const int nt = std::min(nthreads,n);
 
         if(nt<=1)
@@ -774,6 +908,10 @@ void seastate_implicit::device_sweep_cpu(lexer *p, fdm_seastate *e, const std::v
                 }
             });
         }
+    dsw.syn.clear();
+    for(size_t k=a; k<b; ++k)
+    dsw.syn.push_back(L[k].second);
+    device_sweep_sync(e,dsw.syn,false);
     a = b;
     }
 }

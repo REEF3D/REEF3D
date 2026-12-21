@@ -165,7 +165,8 @@ public:
     // stage 3: the sweeps on the device, on the spectra of the solver (the pools of seastate_store, Npool and with
     // N_old N0pool, the same pointers as long as the pools are not built again). sweep_init: nslot cells (the slots of the
     // kept terms), the table of the directions and frequencies (cos, sin, of the upper and lower faces, rdth/wth and wth
-    // per direction; sig, dsig, the weight of a row in E_tot per frequency), the FLMAX bound per frequency (empty: none), per quadrant the slots in the
+    // per direction; sig, dsig, the weight of a row in E_tot per frequency; 0093: per direction the offset of its first
+    // frequency in the quadrant blocks of a slot, then the directions of its block), the FLMAX bound per frequency (empty: none), per quadrant the slots in the
     // order of its cell diagonals and the start of every diagonal (the last entry: the end). The arrays per slot
     // (sw_*) are written by the caller before a sweep; sweep(P,d0,d1) solves the diagonals d0 to d1-1 of quadrant P.q
     // and waits;
@@ -186,6 +187,13 @@ public:
     float *sw_hj() {return phj;}
     int *sw_need() {return pneed;}
     const float *sw_act() const {return pact;}
+    // 0093: the sweeps work on a copy of the spectra in quadrant blocks (sw_q(): per slot nbin floats, the block of a
+    // quadrant at qoff*nsig, nsig x nq, as the kept terms), so that a row of a quadrant is read whole: sweep_load
+    // copies the pool of N into it (n0: N_old as well into a copy of its own, where it is another pool), sweep_store
+    // back into the pool. Between them the pool of N is not the spectrum of the sweeps
+    virtual bool sweep_load(bool n0, std::string &err) = 0;
+    virtual bool sweep_store(std::string &err) = 0;
+    float *sw_q() {return pq;}
     // the diagonals d0 <= d < d1 of quadrant P.q (d1 < 0: to the last), one command buffer, then the wait
     virtual bool sweep(const seastate_sweep_par &P, int d0, int d1, std::string &err) = 0;
     // N 69 1: all quadrants qs[0..nq) at the same time, step k holding diagonal k of every quadrant; the solves of a
@@ -227,7 +235,7 @@ protected:
     int *pcs = nullptr;
     bool tset = false;
     int *poff = nullptr, *poff0 = nullptr, *pnb = nullptr, *pneed = nullptr;
-    float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr;
+    float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr, *pq = nullptr;
     bool sset = false, gather = false;
     int nslot = 0;
     bool mp = false;

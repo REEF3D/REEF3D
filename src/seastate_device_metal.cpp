@@ -259,7 +259,7 @@ kernel void k_sweep(constant sdw_par &P [[buffer(0)]], device float *Np [[buffer
     const int k = int(g)/P.nsig, l = int(g) - k*P.nsig;
     if(k>=P.cnt)
     return;
-    sdw_solve(P,dg[P.off + k],l,Np,N0p,off,off0,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act,N0p);   // P.snap 0: no Te
+    sdw_solve(P,dg[P.off + k],l,Np,N0p,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act,N0p);   // P.snap 0: no Te
 }
 
 struct sdw_step
@@ -284,17 +284,33 @@ kernel void k_sweepq(constant sdw_par *PP [[buffer(0)]], device float *Np [[buff
     if(k>=S.cnt)
     return;
     const int it = S.off + k, q = iq[it];
-    sdw_solve(PP[q],is[it],l,Np,N0p,off,off0,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act + q*S.astr,Te);
+    sdw_solve(PP[q],is[it],l,Np,N0p,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act + q*S.astr,Te);
 }
 
-kernel void k_snap(constant sdw_par &P [[buffer(0)]], const device float *Np [[buffer(1)]], const device int *off [[buffer(3)]],
+kernel void k_snap(constant sdw_par &P [[buffer(0)]], const device float *Np [[buffer(1)]], const device float *tab [[buffer(13)]],
                    const device int *need [[buffer(15)]], device float *Te [[buffer(18)]],
                    uint g [[thread_position_in_grid]])
 {
     const int s = int(g)/P.nsig, l = int(g) - s*P.nsig;
     if(s>=P.nslot)
     return;
-    sdw_snap(P,s,l,Np,off,need,Te);
+    sdw_snap(P,s,l,Np,tab,need,Te);
+}
+
+// 0093: the pool of the solver into the quadrant blocks of the sweeps (k_qload) and back (k_qstore), one bin per item
+// (a grid of bins x slots)
+kernel void k_qload(constant sdw_par &P [[buffer(0)]], const device float *Np [[buffer(1)]], const device int *off [[buffer(3)]],
+                    const device float *tab [[buffer(13)]], device float *Nq [[buffer(22)]],
+                    uint2 g [[thread_position_in_grid]])
+{
+    sdw_load(P,int(g.y),int(g.x),Np,off,tab,Nq);
+}
+
+kernel void k_qstore(constant sdw_par &P [[buffer(0)]], device float *Np [[buffer(1)]], const device int *off [[buffer(3)]],
+                     const device float *tab [[buffer(13)]], const device float *Nq [[buffer(22)]],
+                     uint2 g [[thread_position_in_grid]])
+{
+    sdw_store(P,int(g.y),int(g.x),Np,off,tab,Nq);
 }
 
 // stage 8: the DIA of A 769 2 of one cell per threadgroup (sdm_* of seastate_device_kernels.h), cells cell0 + the
@@ -346,9 +362,9 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
 
 )MSL";
 
-    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_MPCELL, PS_N};
+    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_MPCELL, PS_QLOAD, PS_QSTORE, PS_N};
     const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg","k_mpr","k_trows","k_tcell","k_tbins","k_tadd",
-                                  "k_sweep","k_tgather","k_sweepq","k_snap","k_mpcell"};
+                                  "k_sweep","k_tgather","k_sweepq","k_snap","k_mpcell","k_qload","k_qstore"};
 
     //  device, queue and kernels: once per process
     struct metal_ctx
@@ -660,9 +676,12 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             bnup = buffer(std::max<size_t>(1,nup.size())*4,err);
             for(int q=0; q<4; ++q)
             bdg[q] = buffer(std::max<size_t>(1,diag[q].size())*4,err);
+            //  0093: the spectra of the sweeps in quadrant blocks (and N_old where it is another pool: by sweep_load)
+            bNq = buffer(size_t(swn)*size_t(K.nbin)*4,err);
             if(!boff || !boff0 || !bnb || !bneed || !bscg || !bsk || !bar || !bdd || !bhj || !bact || !btab || !bnup
-               || !bdg[0] || !bdg[1] || !bdg[2] || !bdg[3])
+               || !bdg[0] || !bdg[1] || !bdg[2] || !bdg[3] || !bNq)
             return false;
+            pq = (float*)contents(bNq);
 
             std::memcpy(contents(btab),tab.data(),tab.size()*4);
             if(!nup.empty())
@@ -753,7 +772,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
                 obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
                 msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_SWEEP]);
-                bind(e,bpN,1); bind(e,bpN0,2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
+                bind(e,bNq,1); bind(e,n0q(),2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
                 bind(e,bsk,7); bind(e,bar,8); bind(e,bdd,9); bind(e,bnb,10); bind(e,bbnd,11); bind(e,bhj,12);
                 bind(e,btab,13); bind(e,bnup,14); bind(e,bneed,15); bind(e,bact,16); bind(e,bdg[Q.q],17);
 
@@ -860,7 +879,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 pool pl;
                 cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
                 obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
-                bind(e,bpN,1); bind(e,bpN0,2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
+                bind(e,bNq,1); bind(e,n0q(),2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
                 bind(e,bsk,7); bind(e,bar,8); bind(e,bdd,9); bind(e,bnb,10); bind(e,bbnd,11); bind(e,bhj,12);
                 bind(e,btab,13); bind(e,bnup,14); bind(e,bneed,15); bind(e,bact,16); bind(e,bTe,18); bind(e,biq,19);
                 bind(e,bis,20);
@@ -900,7 +919,64 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             return ok;
         }
 
+        //  0093: the pools into the quadrant blocks of the sweeps (n0: N_old as well, where it is another pool) and back
+        bool sweep_load(bool n0, std::string &err) override
+        {
+            if(!sset || !bpN)
+            {
+                err = "sweep_load before sweep_init and sweep_pools";
+                return false;
+            }
+            if(n0 && bpN0!=bpN && !bN0q)
+            {
+                bN0q = buffer(size_t(swn)*size_t(K.nbin)*4,err);
+                if(!bN0q)
+                return false;
+            }
+            return qcopy(PS_QLOAD,bpN,boff,bNq,err) && (!n0 || bpN0==bpN || qcopy(PS_QLOAD,bpN0,boff0,bN0q,err));
+        }
+
+        bool sweep_store(std::string &err) override
+        {
+            return qcopy(PS_QSTORE,bpN,boff,bNq,err);
+        }
+
     private:
+
+        obj bNq = nullptr, bN0q = nullptr;
+
+        //  N_old of the sweeps: its own quadrant blocks, or those of N (N_old is the spectrum itself: stationary)
+        obj n0q() const {return (bpN0!=bpN && bN0q) ? bN0q : bNq;}
+
+        bool qcopy(int k, obj pn, obj of, obj q, std::string &err)
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            if(pending)
+            {
+                if(!wait(pending,err))
+                return false;
+                pending = nullptr;
+            }
+            sdk_kern::sdw_par P;
+            std::memset(&P,0,sizeof(P));
+            P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
+            obj cb;
+            {
+                pool pl;
+                cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
+                obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
+                msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[k]);
+                msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&P,(nsuint)sizeof(P),(nsuint)0);
+                bind(e,pn,1); bind(e,of,3); bind(e,btab,13); bind(e,q,22);
+                dispatch2(e,k,K.nbin,swn);
+                msg<void>(e,SDK_SEL("endEncoding"));
+                msg<void>(cb,SDK_SEL("commit"));
+                msg<obj>(cb,SDK_SEL("retain"));
+            }
+            const bool ok = wait(cb,err);
+            sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+            return ok;
+        }
 
         obj bTe = nullptr, biq = nullptr, bis = nullptr;
         int qcmask = -1;

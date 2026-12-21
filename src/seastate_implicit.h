@@ -646,6 +646,11 @@ private:
     long qgen = -1;                             // N 69 1: the iteration whose quadrants are all swept
     std::vector<int> aidx;                      // per slot: its cell in the settled-cell arrays (A 782)
     std::vector<std::pair<int,int>> bsrc;       // the boundary spectra: (side or -1 for the single spectrum, row)
+    std::vector<int> qm, qw;                    // 0093: per direction its offset and the directions of its block in the
+                                                // quadrant blocks of the spectra of the sweeps (sw_q)
+    bool n0load = false;                        // ... N_old into them at the first sweep of the step
+    bool qin = false;                           // ... the spectra of the sweeps hold the iteration (the pool does not)
+    std::vector<int> syn;                       // ... the slots to bring into the pool for the cells of the CPU
     };
     device_sweep_state dsw;
     void device_sweep_prepare(lexer*, fdm_seastate*, const seastate_store *N0, const vector<float> &Nb, const int side[4],
@@ -658,6 +663,8 @@ private:
     // cells of a quadrant by threads (independent: no cell is a neighbour of another on its diagonal)
     void device_sweep_cpu(lexer*, fdm_seastate*, const std::vector<std::pair<int,int>> &L, const seastate_store *N0,
                           double rdt, const vector<float> &Nb, const int side[4], bool refraction, bool fshift);
+    void device_sweep_out();                                                            // 0093: the spectra back into the pool
+    void device_sweep_sync(fdm_seastate*, const std::vector<int> &slots, bool to);      // 0093: slots to/from the pool
     vector<int> wlo, whi;               // window of directions solved per frequency (quadrant index)
     vector<double> thr;                 // threshold per frequency (action density)
     // the active ranges are shared with the copies of the solver that work the threads (A 798)

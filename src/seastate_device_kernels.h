@@ -873,19 +873,44 @@ struct sdw_par
     float pi, pad3, pad4, pad5;
 };
 
-inline float sdw_nb(const sdw_par P, int code, int b, const device float *Npool, const device int *off, const device float *B)
+// 0093: the sweeps work on a copy of the spectra in quadrant blocks (Nq: per slot nbin floats, the block of quadrant q
+// at qoff*nsig, nsig x nq, as the kept terms): a work item reads its rows whole. tab holds after the 8 ndir + 3 nsig
+// entries of before, per direction m, the offset of its first frequency in a slot (qoff*nsig + m - ma) and the
+// directions of its block: bin (l, m) at sdw_qi
+inline int sdw_qi(const sdw_par P, const device float *tab, int l, int m)
+{
+    const int t = 8*P.ndir + 3*P.nsig;
+    return int(tab[t + m]) + l*int(tab[t + P.ndir + m]);
+}
+
+// the spectrum of a neighbour: a slot (its block, qb) or a boundary spectrum (rows of the solver, rb)
+inline float sdw_nb(const sdw_par P, int code, int qb, int rb, const device float *Nq, const device float *B)
 {
     if(code>=0)
-    return Npool[off[code] + b];
+    return Nq[long(code)*P.nbin + qb];
 
     if(code<=-3)
-    return B[(-3-code)*P.nbin + b];
+    return B[(-3-code)*P.nbin + rb];
 
     return 0.0f;
 }
 
-inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const device float *N0pool, const device int *off,
-                      const device int *off0, const device float *kept, const device float *cg, const device float *ks,
+// the copies between the pool of the solver (rows of ndir, at off[s]) and the quadrant blocks: bin b of slot s
+inline void sdw_load(const sdw_par P, int s, int b, const device float *Np, const device int *off, const device float *tab,
+                     device float *Nq)
+{
+    const int l = b/P.ndir, m = b - l*P.ndir;
+    Nq[long(s)*P.nbin + sdw_qi(P,tab,l,m)] = Np[off[s] + b];
+}
+
+inline void sdw_store(const sdw_par P, int s, int b, device float *Np, const device int *off, const device float *tab,
+                      const device float *Nq)
+{
+    const int l = b/P.ndir, m = b - l*P.ndir;
+    Np[off[s] + b] = Nq[long(s)*P.nbin + sdw_qi(P,tab,l,m)];
+}
+
+inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const device float *N0pool, const device float *kept, const device float *cg, const device float *ks,
                       const device float *Ar, const device float *dd, const device int *nb, const device float *B,
                       const device float *hj, const device float *tab, const device float *nup, const device int *need,
                       device float *act, const device float *Te)
@@ -894,8 +919,9 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     return;
 
     const int nd = P.ndir, ns = P.nsig;
-    device float *N = Npool + off[s];
-    const device float *N0 = N0pool + off0[s];
+    // Npool, N0pool: the quadrant blocks of the spectra (0093); N0pool is Npool when N_old is the spectrum itself
+    device float *N = Npool + long(s)*P.nbin;
+    const device float *N0 = N0pool + long(s)*P.nbin;
     const float cgl = cg[s*ns + l];
     const int cW = nb[4*s], cE = nb[4*s+1], cS = nb[4*s+2], cN = nb[4*s+3];
     const float cgW = cW>=0 ? 0.5f*(cgl + cg[cW*ns + l]) : cgl;
@@ -907,7 +933,8 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     // the kept terms of the quadrant: a block of the slot (P then D, nsig x nq each), so a row is read whole
     const device float *kp = kept + (long(s)*long(2*ns*P.width) + long(2*ns*P.col0 + l*P.nq));
     const device float *kd = kp + ns*P.nq;
-    const int bl = l*nd + P.ma;
+    const int bl = P.col0*ns + l*P.nq;        // the row of the quadrant in the blocks of N, N_old (and of the neighbours)
+    const int rl = l*nd + P.ma;               // ... in the rows of the boundary spectra
     const float sg = tab[8*nd + l];
 
     // the bound of the change per iteration: the SWAN limiter (1), Hersbach and Janssen (2, from u* f_ref)
@@ -948,8 +975,8 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     // the neighbours whose flux into the cell is zero (the downwind ones of the quadrant) are not read: their term
     // is +0 either way, so the result is the same, without their spectra from the main memory
     float rh = P.rdt*N0[bl+n] + kp[n]
-             + (pw!=0.0f ? pw*rdx*sdw_nb(P,cW,bl+n,Npool,off,B) : 0.0f) - (ne!=0.0f ? ne*rdx*sdw_nb(P,cE,bl+n,Npool,off,B) : 0.0f)
-             + (ps!=0.0f ? ps*rdy*sdw_nb(P,cS,bl+n,Npool,off,B) : 0.0f) - (nn!=0.0f ? nn*rdy*sdw_nb(P,cN,bl+n,Npool,off,B) : 0.0f);
+             + (pw!=0.0f ? pw*rdx*sdw_nb(P,cW,bl+n,rl+n,Npool,B) : 0.0f) - (ne!=0.0f ? ne*rdx*sdw_nb(P,cE,bl+n,rl+n,Npool,B) : 0.0f)
+             + (ps!=0.0f ? ps*rdy*sdw_nb(P,cS,bl+n,rl+n,Npool,B) : 0.0f) - (nn!=0.0f ? nn*rdy*sdw_nb(P,cN,bl+n,rl+n,Npool,B) : 0.0f);
     float la = -ptm*r;
     float up = ntp*r;
 
@@ -973,14 +1000,14 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
         {
         const device int *u = nb + 4*P.nslot + 8*s;
         float dd2 = 0.0f, rr2 = 0.0f;
-        if(cxe>0.0f && u[0]>=0)                {dd2 += 0.5f*cxe*rdx;  rr2 += 0.5f*cxe*rdx*Npool[off[u[0]] + bl+n];}
-        if(cxe<0.0f && u[1]>=0 && u[5]>=0)     {rr2 -= 0.5f*cxe*rdx*(Npool[off[u[1]] + bl+n] - Npool[off[u[5]] + bl+n]);}
-        if(cxw>0.0f && u[0]>=0 && u[4]>=0)     {rr2 += 0.5f*cxw*rdx*(Npool[off[u[0]] + bl+n] - Npool[off[u[4]] + bl+n]);}
-        if(cxw<0.0f && u[1]>=0)                {dd2 -= 0.5f*cxw*rdx;  rr2 -= 0.5f*cxw*rdx*Npool[off[u[1]] + bl+n];}
-        if(cyn>0.0f && u[2]>=0)                {dd2 += 0.5f*cyn*rdy;  rr2 += 0.5f*cyn*rdy*Npool[off[u[2]] + bl+n];}
-        if(cyn<0.0f && u[3]>=0 && u[7]>=0)     {rr2 -= 0.5f*cyn*rdy*(Npool[off[u[3]] + bl+n] - Npool[off[u[7]] + bl+n]);}
-        if(cys>0.0f && u[2]>=0 && u[6]>=0)     {rr2 += 0.5f*cys*rdy*(Npool[off[u[2]] + bl+n] - Npool[off[u[6]] + bl+n]);}
-        if(cys<0.0f && u[3]>=0)                {dd2 -= 0.5f*cys*rdy;  rr2 -= 0.5f*cys*rdy*Npool[off[u[3]] + bl+n];}
+        if(cxe>0.0f && u[0]>=0)                {dd2 += 0.5f*cxe*rdx;  rr2 += 0.5f*cxe*rdx*Npool[long(u[0])*P.nbin + bl+n];}
+        if(cxe<0.0f && u[1]>=0 && u[5]>=0)     {rr2 -= 0.5f*cxe*rdx*(Npool[long(u[1])*P.nbin + bl+n] - Npool[long(u[5])*P.nbin + bl+n]);}
+        if(cxw>0.0f && u[0]>=0 && u[4]>=0)     {rr2 += 0.5f*cxw*rdx*(Npool[long(u[0])*P.nbin + bl+n] - Npool[long(u[4])*P.nbin + bl+n]);}
+        if(cxw<0.0f && u[1]>=0)                {dd2 -= 0.5f*cxw*rdx;  rr2 -= 0.5f*cxw*rdx*Npool[long(u[1])*P.nbin + bl+n];}
+        if(cyn>0.0f && u[2]>=0)                {dd2 += 0.5f*cyn*rdy;  rr2 += 0.5f*cyn*rdy*Npool[long(u[2])*P.nbin + bl+n];}
+        if(cyn<0.0f && u[3]>=0 && u[7]>=0)     {rr2 -= 0.5f*cyn*rdy*(Npool[long(u[3])*P.nbin + bl+n] - Npool[long(u[7])*P.nbin + bl+n]);}
+        if(cys>0.0f && u[2]>=0 && u[6]>=0)     {rr2 += 0.5f*cys*rdy*(Npool[long(u[2])*P.nbin + bl+n] - Npool[long(u[6])*P.nbin + bl+n]);}
+        if(cys<0.0f && u[3]>=0)                {dd2 -= 0.5f*cys*rdy;  rr2 -= 0.5f*cys*rdy*Npool[long(u[3])*P.nbin + bl+n];}
         dg_ += dd2;
         rh += rr2;
         }
@@ -988,14 +1015,14 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
         if(n==0)
         {
         if(P.mlo>=0)
-        rh += ptm*r*(P.snap!=0 ? Te[((s*4 + P.q)*ns + l)*2] : N[l*nd + P.mlo]);
+        rh += ptm*r*(P.snap!=0 ? Te[((s*4 + P.q)*ns + l)*2] : N[sdw_qi(P,tab,l,P.mlo)]);
         la = 0.0f;
         }
 
         if(n==P.nq-1)
         {
         if(P.mhi>=0)
-        rh -= ntp*r*(P.snap!=0 ? Te[((s*4 + P.q)*ns + l)*2 + 1] : N[l*nd + P.mhi]);
+        rh -= ntp*r*(P.snap!=0 ? Te[((s*4 + P.q)*ns + l)*2 + 1] : N[sdw_qi(P,tab,l,P.mhi)]);
         up = 0.0f;
         }
 
@@ -1056,16 +1083,16 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
 }
 
 // N 69 1 (the quadrants at the same time): the spectrum at the theta ends of quadrant P.q of cell s before the sweep
-inline void sdw_snap(const sdw_par P, int s, int l, const device float *Npool, const device int *off, const device int *need,
+inline void sdw_snap(const sdw_par P, int s, int l, const device float *Npool, const device float *tab, const device int *need,
                      device float *Te)
 {
     if(need[s]==0)
     return;
 
-    const device float *N = Npool + off[s];
+    const device float *N = Npool + long(s)*P.nbin;
     const int i = ((s*4 + P.q)*P.nsig + l)*2;
-    Te[i] = P.mlo>=0 ? N[l*P.ndir + P.mlo] : 0.0f;
-    Te[i+1] = P.mhi>=0 ? N[l*P.ndir + P.mhi] : 0.0f;
+    Te[i] = P.mlo>=0 ? N[sdw_qi(P,tab,l,P.mlo)] : 0.0f;
+    Te[i+1] = P.mhi>=0 ? N[sdw_qi(P,tab,l,P.mhi)] : 0.0f;
 }
 
 inline void sdt_add(const sdt_par P, int c, int m, const device int *cs, const device int *col, const device int *slot,

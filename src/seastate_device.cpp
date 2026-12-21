@@ -279,9 +279,11 @@ namespace
             woff.assign(swn,0); woff0.assign(swn,0); wnb.assign(12*size_t(swn),-1); wneed.assign(swn,1);
             wcg.assign(swn*ns,0.0f); wk.assign(swn*ns,0.0f); war.assign(swn*ns,0.0f); wdd.assign(4*size_t(swn),0.0f);
             whj.assign(swn,0.0f); wact.assign(12*swn*ns,0.0f);
+            wq.assign(size_t(swn)*K.nbin,0.0f);
+            pq = wq.data();
             poff = woff.data(); poff0 = woff0.data(); pnb = wnb.data(); pneed = wneed.data();
             pscg = wcg.data(); psk = wk.data(); par = war.data(); pdd = wdd.data(); phj = whj.data(); pact = wact.data();
-            bytes += 4.0*double(woff.size()*2 + wnb.size() + wneed.size() + wcg.size()*3 + wdd.size() + whj.size() + wact.size());
+            bytes += 4.0*double(woff.size()*2 + wnb.size() + wneed.size() + wcg.size()*3 + wdd.size() + whj.size() + wact.size() + wq.size());
             sset = true;
             return true;
         }
@@ -325,7 +327,7 @@ namespace
                     if(x0>=nw)
                     break;
                     for(int x=x0; x<std::min(x0+64,nw); ++x)
-                    sdw_solve(P,dg[a + x/K.nsig],x%K.nsig,wN,wN0,woff.data(),woff0.data(),pkept,wcg.data(),wk.data(),
+                    sdw_solve(P,dg[a + x/K.nsig],x%K.nsig,wq.data(),n0q(),pkept,wcg.data(),wk.data(),
                               war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
                               wact.data(),nullptr);
                     }
@@ -400,7 +402,7 @@ namespace
             for(int k=0; k<nq; ++k)
             {
             const sdw_par &P = PP[qs[k]];
-            run(swn*K.nsig,[&](int x) {sdw_snap(P,x/K.nsig,x%K.nsig,wN,woff.data(),wneed.data(),wTe.data());});
+            run(swn*K.nsig,[&](int x) {sdw_snap(P,x/K.nsig,x%K.nsig,wq.data(),wtab.data(),wneed.data(),wTe.data());});
             }
 
             for(int k=std::max(k0,0); k<e1; ++k)
@@ -409,7 +411,7 @@ namespace
                 run(nw,[&](int x)
                 {
                 const int it = a + x/K.nsig, q = qcq[size_t(it)];
-                sdw_solve(PP[q],qcs[size_t(it)],x%K.nsig,wN,wN0,woff.data(),woff0.data(),pkept,wcg.data(),wk.data(),
+                sdw_solve(PP[q],qcs[size_t(it)],x%K.nsig,wq.data(),n0q(),pkept,wcg.data(),wk.data(),
                           war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
                           wact.data()+size_t(q)*astr,wTe.data());
                 });
@@ -418,9 +420,65 @@ namespace
             return true;
         }
 
+        // 0093: the pools into the quadrant blocks of the sweeps and back (threads over the slots)
+        bool sweep_load(bool n0, std::string &err) override
+        {
+            if(!sset || wN==nullptr)
+            {
+                err = "sweep_load before sweep_init and sweep_pools";
+                return false;
+            }
+            qcopy(true,wN,woff.data(),wq.data());
+            if(n0 && wN0!=wN)
+            {
+                if(wq0.size()!=wq.size())
+                wq0.assign(wq.size(),0.0f);
+                qcopy(true,const_cast<float*>(wN0),woff0.data(),wq0.data());
+            }
+            return true;
+        }
+
+        bool sweep_store(std::string&) override
+        {
+            qcopy(false,wN,woff.data(),wq.data());
+            return true;
+        }
+
     private:
 
-        std::vector<float> wTe;
+        std::vector<float> wTe, wq, wq0;
+
+        const float *n0q() const {return (wN0!=wN && !wq0.empty()) ? wq0.data() : wq.data();}
+
+        void qcopy(bool load, float *pool, const int *of, float *q)
+        {
+            using namespace sdk_kern;
+            sdw_par P;
+            std::memset(&P,0,sizeof(P));
+            P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin;
+            std::atomic<int> next(0);
+            auto work = [&](int)
+            {
+                for(;;)
+                {
+                const int s0 = next.fetch_add(64,std::memory_order_relaxed);
+                if(s0>=swn)
+                break;
+                for(int s=s0; s<std::min(s0+64,swn); ++s)
+                for(int b=0; b<K.nbin; ++b)
+                if(load)
+                sdw_load(P,s,b,pool,of,wtab.data(),q);
+                else
+                sdw_store(P,s,b,pool,of,wtab.data(),q);
+                }
+            };
+            std::vector<std::thread> th;
+            for(int t=1; t<nt && t*64<swn; ++t)
+            th.emplace_back(work,t);
+            work(0);
+            for(auto &x : th)
+            x.join();
+        }
         std::vector<int> qcq, qcs, qcst;
         int qcmask = -1;
 
