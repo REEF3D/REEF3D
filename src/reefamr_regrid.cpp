@@ -1255,15 +1255,18 @@ void reefamr::build_plans(ghostcell *pgc)
 
 // --------------------------------------------------------------------- placement (par.place 1)
 //  The marked tiles of every level are merged into rectangles over the whole domain (not cut at
-//  the rank boxes), the same on every rank.  Rectangles whose work is more than a quarter of the
-//  mean work of a rank are split along their longer side at tile edges (finer pieces balance
-//  better on few ranks, at the price of more patch edges).  The work of a rank is its level-0
-//  cells plus the cells of its patches (EXT cells and layers included).  The pieces are placed
-//  largest first: on the rank of the level-0 cell at their centre if it stays within 5 % of the
-//  mean work, else on the rank with the least work.  The previous placement is kept (kept boxes on
-//  their rank, new pieces placed as above) unless the new one lowers the predicted maximum work by
-//  more than par.rebalance.  Every rank computes the same placement and makes its own patches.
-//  A patch cell weighs G 41 level-0 cells (default 1).
+//  the rank boxes), the same on every rank.  Every rank computes the same placement and makes its
+//  own patches.  A patch cell weighs G 41 level-0 cells (default 1); the work of a piece is that of
+//  its cells with the EXT cells and layers.
+//  Fixed model (G 41 > 0), one block: every level is balanced by itself (level_balance below).  The
+//  rectangles of a level, in their order along the refined region, are cut into one share of equal
+//  work per rank, a rectangle only where a share ends inside it; a share goes to the rank with the
+//  most level-0 cells below it.  The total work of the ranks is then balanced as well.
+//  Multi-block grids: rectangles whose work is more than a quarter of the mean work of a rank are
+//  split along their longer side at tile edges, and the pieces are placed largest first: on the
+//  rank of the level-0 cell at their centre if it stays within 5 % of the mean work, else on the
+//  rank with the least work.  The previous placement is kept (kept boxes on their rank, new pieces
+//  placed as above) unless the new one lowers the predicted maximum work by more than par.rebalance.
 //  The measured cost model (G 41 0, reefamr_load.cpp): the work of a rank is its level-0 cells that
 //  are not solid, wp times the cells of its patches and ws times the parent cells it serves to
 //  patches on other ranks (pieces on another rank than the level-0 cells below them; levels above 1
@@ -1340,8 +1343,207 @@ void reefamr::place_patches(lexer *p, ghostcell *pgc, vector<vector<unsigned cha
     const double wmean = wtot/np;
     const double wmax = (par.place==2 ? 0.125 : 0.25)*wmean;
 
-    // split the large rectangles at tile edges, then cell boxes, only pieces with fluid
+    // rectangles at a body: whole (par.place_whole_zones)
+    auto whole_zone = [&](const piece &c)
+    {
+        if(!par.place_whole_zones)
+        return false;
+        int I0,I1,J0,J1;
+        box(c,I0,I1,J0,J1);
+        for(const reefamr_zone &z : zones)
+        {
+            const double x0 = gnode(0,c.lev,I0), x1 = gnode(0,c.lev,I1+1);
+            const double y0 = gnode(1,c.lev,J0), y1 = gnode(1,c.lev,J1+1);
+            if(x1>=z.bx0-par.zr && x0<=z.bx1+par.zr && (p->j_dir==0 || (y1>=z.by0-par.zr && y0<=z.by1+par.zr)))
+            return true;
+        }
+        return false;
+    };
+
+    // a piece (tile ranges) as cell box with its work into parts, if it holds fluid
     vector<piece> parts;
+    auto add_part = [&](piece q)
+    {
+        int a0,a1,b0,b1;
+        box(q,a0,a1,b0,b1);
+
+        int fluid=0;
+        for(int a=(a0>>q.lev); a<=(a1>>q.lev) && fluid==0; ++a)
+        for(int d=(b0>>ysh(q.lev)); d<=(b1>>ysh(q.lev)) && fluid==0; ++d)
+        if(flag0(a,d)>0)
+        fluid=1;
+        if(fluid==0)
+        return false;
+
+        q.I0=a0; q.I1=a1; q.J0=b0; q.J1=b1;
+        q.w = work(q.lev,a0,a1,b0,b1);
+        parts.push_back(q);
+        return true;
+    };
+
+    // Fixed model (G 41 > 0), one block: every level balanced by itself.  The ranks meet after the stage of every
+    // level (the fills, the fine fluxes, the restriction), so a step costs the slowest rank of every level, not
+    // the rank with the most work in all: with the total work balanced a rank still waited for the other ranks on
+    // every level it holds less of.  The rectangles of a level are taken in their order along the longer side of
+    // the refined region and cut into one share per rank, each rank the same work: a rectangle is cut (at a
+    // tile edge) only where a share ends inside it, so a level gets at most one piece more per rank than it has
+    // rectangles (the pieces compute cells around their boxes: quarters of the mean work, as below, cost a third
+    // more cells on two ranks).  A share goes to the rank that holds most of the level-0 cells below it.
+    const bool level_balance = (!newmodel && nblk==0 && np>1);
+    vector<int> prank;
+    if(level_balance)
+    for(int l=1; l<=maxlev; ++l)
+    {
+        vector<int> id;
+        int ta=1<<30, tb=-1, tc=1<<30, td=-1;
+        for(size_t k=0; k<pcs.size(); ++k)
+        if(pcs[k].lev==l)
+        {
+            id.push_back((int)k);
+            ta = MIN(ta,pcs[k].I0); tb = MAX(tb,pcs[k].I1);
+            tc = MIN(tc,pcs[k].J0); td = MAX(td,pcs[k].J1);
+        }
+        if(id.empty())
+        continue;
+
+        const bool swx = (tb-ta >= td-tc);
+        std::sort(id.begin(),id.end(),[&](int a, int b)
+        {
+            const piece &A = pcs[a], &B = pcs[b];
+            const int ca = swx ? A.I0+A.I1 : A.J0+A.J1, cb = swx ? B.I0+B.I1 : B.J0+B.J1;
+            if(ca!=cb) return ca<cb;
+            if(A.I0!=B.I0) return A.I0<B.I0;
+            return A.J0<B.J0;
+        });
+
+        auto wrect = [&](const piece &c)
+        {
+            int I0,I1,J0,J1;
+            box(c,I0,I1,J0,J1);
+            return work(c.lev,I0,I1,J0,J1);
+        };
+
+        double later = 0.0;
+        for(int a : id)
+        later += wrect(pcs[a]);
+
+        const size_t first = parts.size();
+        vector<int> share;              // of the pieces of this level
+        int k = 0;                      // the share that is filled
+        double cum = 0.0;               // its work
+
+        for(int a : id)
+        {
+            piece c = pcs[a];
+            later -= wrect(c);
+            const bool whole = whole_zone(c);
+
+            for(;;)
+            {
+                const double w = wrect(c);
+                const double tgt = (cum+w+later)/double(np-k);
+
+                // the last share, or the rectangle fits
+                if(k>=np-1 || cum+w<=1.02*tgt)
+                {
+                    if(add_part(c))
+                    {
+                        share.push_back(k);
+                        cum += w;
+                    }
+                    if(k<np-1 && cum>=0.98*tgt)
+                    {
+                        ++k;
+                        cum = 0.0;
+                    }
+                    break;
+                }
+
+                // the share ends in the rectangle: cut along the sweep, else across it; at least two tiles
+                // a piece where the rectangle has four
+                const int nti = c.I1-c.I0+1, ntj = c.J1-c.J0+1;
+                const bool cutx = swx ? (nti>=2) : !(ntj>=2);
+                const int nt = cutx ? nti : ntj;
+                const int mint = (nt>=4) ? 2 : 1;
+                const double want = (tgt-cum)/w*double(nt);     // tiles of it the share still takes
+                const bool cut = (!whole && nt>=2);
+
+                // less than half a piece wanted (not to cut: less than half of it): the share ends before the
+                // rectangle, unless it is empty
+                if(cum>0.0 && want<(cut ? 0.5*double(mint) : 0.5*double(nt)))
+                {
+                    ++k;
+                    cum = 0.0;
+                    continue;
+                }
+
+                // not to cut, or all but half a piece wanted: the share ends with the rectangle
+                if(!cut || want>double(nt)-0.5*double(mint))
+                {
+                    if(add_part(c))
+                    share.push_back(k);
+                    ++k;
+                    cum = 0.0;
+                    break;
+                }
+
+                const int take = MAX(mint,MIN(nt-mint,int(floor(want+0.5))));
+
+                piece q = c;
+                if(cutx)
+                {
+                    q.I1 = c.I0+take-1;
+                    c.I0 += take;
+                }
+                else
+                {
+                    q.J1 = c.J0+take-1;
+                    c.J0 += take;
+                }
+                if(add_part(q))
+                share.push_back(k);
+                ++k;
+                cum = 0.0;
+            }
+        }
+
+        // the rank of a share: the most level-0 cells below its pieces, largest overlap first
+        vector<double> ov((size_t)np*np,0.0);
+        for(size_t m=first; m<parts.size(); ++m)
+        {
+            const piece &c = parts[m];
+            for(int r=0; r<np; ++r)
+            {
+                const int a0 = MAX(c.I0,rbx0[r]<<l), a1 = MIN(c.I1,((rbx1[r]+1)<<l)-1);
+                const int b0 = MAX(c.J0,rby0[r]<<ysh(l)), b1 = MIN(c.J1,((rby1[r]+1)<<ysh(l))-1);
+                if(a0<=a1 && b0<=b1)
+                ov[(size_t)share[m-first]*np+r] += double(a1-a0+1)*double(b1-b0+1);
+            }
+        }
+        vector<int> rs(np,-1);
+        vector<char> used(np,0);
+        for(int n=0; n<np; ++n)
+        {
+            int bs=-1, br=-1;
+            double bo=-1.0;
+            for(int s=0; s<np; ++s)
+            if(rs[s]<0)
+            for(int r=0; r<np; ++r)
+            if(!used[r] && ov[(size_t)s*np+r]>bo)
+            {
+                bo = ov[(size_t)s*np+r];
+                bs = s;
+                br = r;
+            }
+            rs[bs] = br;
+            used[br] = 1;
+        }
+        for(size_t m=first; m<parts.size(); ++m)
+        prank.push_back(rs[share[m-first]]);
+    }
+
+    // (measured model, multi-block) split the large rectangles at tile edges, then cell boxes, only pieces with fluid
+    if(!level_balance)
     for(auto &c : pcs)
     {
         int I0,I1,J0,J1;
@@ -1351,14 +1553,8 @@ void reefamr::place_patches(lexer *p, ghostcell *pgc, vector<vector<unsigned cha
         int n = MAX(1,(int)ceil(w/wmax));
 
         // rectangles at a body: whole (par.place_whole_zones)
-        if(par.place_whole_zones)
-        for(const reefamr_zone &z : zones)
-        {
-            const double x0 = gnode(0,c.lev,I0), x1 = gnode(0,c.lev,I1+1);
-            const double y0 = gnode(1,c.lev,J0), y1 = gnode(1,c.lev,J1+1);
-            if(x1>=z.bx0-par.zr && x0<=z.bx1+par.zr && (p->j_dir==0 || (y1>=z.by0-par.zr && y0<=z.by1+par.zr)))
-            n = 1;
-        }
+        if(whole_zone(c))
+        n = 1;
         const bool alongx = (nti>=ntj);
         n = MIN(n,alongx ? nti : ntj);
 
@@ -1375,20 +1571,7 @@ void reefamr::place_patches(lexer *p, ghostcell *pgc, vector<vector<unsigned cha
                 q.J0 = c.J0 + (s*ntj)/n;
                 q.J1 = c.J0 + ((s+1)*ntj)/n - 1;
             }
-            int a0,a1,b0,b1;
-            box(q,a0,a1,b0,b1);
-
-            int fluid=0;
-            for(int a=(a0>>q.lev); a<=(a1>>q.lev) && fluid==0; ++a)
-            for(int d=(b0>>ysh(q.lev)); d<=(b1>>ysh(q.lev)) && fluid==0; ++d)
-            if(flag0(a,d)>0)
-            fluid=1;
-            if(fluid==0)
-            continue;
-
-            q.I0=a0; q.I1=a1; q.J0=b0; q.J1=b1;
-            q.w = work(q.lev,a0,a1,b0,b1);
-            parts.push_back(q);
+            add_part(q);
         }
     }
 
@@ -1417,7 +1600,32 @@ void reefamr::place_patches(lexer *p, ghostcell *pgc, vector<vector<unsigned cha
     bool anyold = false, fresh = true;
     double mold=0.0, mnew=0.0;
 
-    if(!newmodel)
+    if(level_balance)
+    {
+        // the shares above; a step costs the slowest rank of every level
+        vector<double> ld((size_t)(maxlev+1)*np,0.0);
+        for(size_t k=0; k<parts.size(); ++k)
+        {
+            rnew[k] = prank[k];
+            ld[(size_t)parts[k].lev*np+rnew[k]] += parts[k].w;
+        }
+        for(int r=0; r<np; ++r)
+        {
+            ld[r] = base[r];
+            mnew = MAX(mnew,base[r]);
+        }
+        mnew = 0.0;
+        for(int l=0; l<=maxlev; ++l)
+        {
+            double m=0.0;
+            for(int r=0; r<np; ++r)
+            m = MAX(m,ld[(size_t)l*np+r]);
+            mnew += m;
+        }
+        mold = mnew;
+        fresh = true;
+    }
+    else if(!newmodel)
     {
         auto least = [&](const vector<double> &ld)
         {
