@@ -100,6 +100,15 @@ struct seastate_sweep_par
     float rdt = 0.0f, limiter = 0.0f, limdt = 0.0f;
 };
 
+// 0094: a cell the maximum energy (A 737 1) scales within the sweeps of the device: its slot, its cell of the fill (the
+// order of cslot()), the diagonal of its quadrant (N 69 1: the step), the quadrant; mode 3: the terms of all directions
+// (the sweep of qfill, a cell the fill left), 2: of all directions where the cell is scaled (the sweep of qfill), 1: of
+// the directions of its quadrant where it is scaled
+struct seastate_cap
+{
+    int slot = 0, cell = 0, step = 0, q = 0, mode = 1;
+};
+
 class seastate_device
 {
 public:
@@ -194,6 +203,13 @@ public:
     virtual bool sweep_load(bool n0, std::string &err) = 0;
     virtual bool sweep_store(std::string &err) = 0;
     float *sw_q() {return pq;}
+    // 0094: the cells the maximum energy scales in the next sweep (sweep or sweep_qc), sorted by step and quadrant: the
+    // device scales them and evaluates their source terms (all of them on the device, no DIA, not the limiter of
+    // Hersbach and Janssen) before their diagonal, in the command buffer of the sweep, and solves them in it. After the
+    // sweep per entry: cap_e() E_tot after the scaling, cap_s() 1 where scaled; cell_par() of the cells evaluated
+    virtual bool cap_set(const std::vector<seastate_cap> &e, std::string &err) = 0;
+    const float *cap_e() const {return pcapE;}
+    const int *cap_s() const {return pcapS;}
     // the diagonals d0 <= d < d1 of quadrant P.q (d1 < 0: to the last), one command buffer, then the wait
     virtual bool sweep(const seastate_sweep_par &P, int d0, int d1, std::string &err) = 0;
     // N 69 1: all quadrants qs[0..nq) at the same time, step k holding diagonal k of every quadrant; the solves of a
@@ -236,6 +252,8 @@ protected:
     bool tset = false;
     int *poff = nullptr, *poff0 = nullptr, *pnb = nullptr, *pneed = nullptr;
     float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr, *pq = nullptr;
+    float *pcapE = nullptr;
+    int *pcapS = nullptr;
     bool sset = false, gather = false;
     int nslot = 0;
     bool mp = false;

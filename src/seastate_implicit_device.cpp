@@ -508,6 +508,11 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         }
     dsw.n0load = false;
     dsw.qin = true;
+
+    // 0094: per slot its cell of the fill of this iteration (-1: none)
+    dsw.fidx.assign(ns,-1);
+    for(size_t n=0; n<c.act.size(); ++n)
+    dsw.fidx[size_t(c.act[n])] = int(n);
     }
 
     if(dsw.rest)
@@ -538,15 +543,6 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     const std::vector<int> &dpos = dsw.dpos[q];
     std::sort(dsw.kq.begin(),dsw.kq.end(),[&](int a, int b) {return dpos[a]<dpos[b] || (dpos[a]==dpos[b] && a<b);});
 
-    if(2*dsw.kq.size()>size_t(nneed))
-    {
-    device_sweep_out();
-    dsw.rest = true;
-    ++dsw.rests;
-    ++dsw.cpu;
-    dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
-    return false;
-    }
 
     const seastate_grid &g = *e->grid;
     const seastate_source_param &sp = src->param();
@@ -570,6 +566,23 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     return R;
     };
     const seastate_sweep_par P = makeP(q);
+
+    // 0094: the cells the maximum energy scales on the device, in the sweep (all source terms on the device, no DIA, not
+    // the limiter of Hersbach and Janssen); else on the CPU within it, or the CPU sweeps the rest of the iteration
+    bool gcap = dsw.cap && device_terms() && !sp.dia && !sp.dia_mp && P.lim!=2;
+    for(int s : dsw.kq)
+    if(dsw.fidx[size_t(s)]<0)
+    gcap = false;
+
+    if(!gcap && 2*dsw.kq.size()>size_t(nneed))
+    {
+    device_sweep_out();
+    dsw.rest = true;
+    ++dsw.rests;
+    ++dsw.cpu;
+    dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
+    return false;
+    }
 
     // A 782: the change of every solved cell added up, its energy in the quadrant; A 737 1: its E_tot
     auto actsum = [&](int qq, const float *act)
@@ -611,6 +624,46 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         });
     };
 
+    // 0094: E_tot of a slot from the quadrant blocks (as from the pool for the cells of the CPU)
+    auto etq = [&](int sl) -> double
+    {
+    const seastate_grid &g3 = *e->grid;
+    const float *Nq = dv.sw_q() + size_t(sl)*size_t(nsig)*ndir;
+    double et = 0.0;
+        for(int l=0; l<nsig; ++l)
+        {
+        double r = 0.0;
+        for(int m=0; m<ndir; ++m)
+        r += double(Nq[dsw.qm[m] + l*dsw.qw[m]])*g3.wth[m];
+        et += r*dsw.we[l];
+        }
+    return et;
+    };
+    // 0094: after a sweep with cells the device scaled: what the sweep of qfill keeps of a cell it evaluates (as
+    // cell does), E_tot of the cells
+    auto capdone = [&](const std::vector<seastate_cap> &cv)
+    {
+    const float *cp = dv.cell_par();
+    const int *cs = dv.cap_s();
+        for(size_t i=0; i<cv.size(); ++i)
+        {
+        const seastate_cap &x = cv[i];
+            if(x.mode==3 || (x.mode==2 && cs[i]!=0))
+            {
+            const int n = x.cell;
+            c.etot[x.slot] = double(cp[16*n]);
+            c.tri[x.slot] = (int(cp[16*n+1])&2)!=0 ? 1 : 0;
+            c.tail[x.slot] = int16_t(nsig);
+            c.hj[x.slot] = cp[16*n+2];
+            c.gen[x.slot] = sgen;
+            c.dev[x.slot] = 1;
+            }
+        }
+        for(const seastate_cap &x : cv)
+        dsw.et[x.slot] = etq(x.slot);
+    dsw.gcells += long(cv.size());
+    };
+
     // N 69 1: all quadrants of the iteration at the same time, in the call of its first quadrant (the later calls find it
     // done). The cells for the CPU (dsw.kq) are solved by cellw in their place in every quadrant: the device solves
     // the steps up to theirs without them
@@ -634,6 +687,34 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     for(int qq : qs)
     brk.push_back({dsw.dpos[qq][s],qq,s});
     std::sort(brk.begin(),brk.end());
+
+        // 0094: the cells the maximum energy scales by the device, at their step
+        if(gcap)
+        {
+        std::string err2;
+        std::vector<seastate_cap> cv;
+            for(const auto &x : brk)
+            {
+            seastate_cap y;
+            y.slot = x[2]; y.cell = dsw.fidx[size_t(x[2])]; y.step = x[0]; y.q = x[1];
+            y.mode = (x[1]==c.qfill) ? (dsw.cpuc[size_t(x[2])]!=0 ? 3 : 2) : 1;
+            cv.push_back(y);
+            }
+            if(!dv.cap_set(cv,err2) || !dv.sweep_qc(PP.data(),qs.data(),int(qs.size()),0,-1,err2))
+            {
+            cout<<endl<<"SEASTATE device (N 60): "<<err2<<endl<<endl;
+            MPI_Abort(reef3d_comm(),1);
+            }
+            if(P.act!=0)
+            for(int qq : qs)
+            actsum(qq,dv.sw_act()+size_t(qq)*3*ns*nsig);
+        capdone(cv);
+        dsw.qgen = sgen;
+        device_sweep_out();
+        ++dsw.sweeps;
+        dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
+        return true;
+        }
 
         {
         std::string err2;
@@ -703,6 +784,40 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         MPI_Abort(reef3d_comm(),1);
         }
     };
+
+    // 0094: the cells the maximum energy scales by the device, at their diagonal, in one command buffer
+    if(gcap)
+    {
+    std::vector<seastate_cap> cv;
+        for(int s : dsw.kq)
+        {
+        seastate_cap y;
+        y.slot = s; y.cell = dsw.fidx[size_t(s)]; y.step = dpos[s]; y.q = q;
+        y.mode = (q==c.qfill) ? (dsw.cpuc[size_t(s)]!=0 ? 3 : 2) : 1;
+        cv.push_back(y);
+        }
+    std::stable_sort(cv.begin(),cv.end(),[](const seastate_cap &x, const seastate_cap &y){return x.step<y.step;});
+        if(!dv.cap_set(cv,err))
+        {
+        cout<<endl<<"SEASTATE device (N 60): "<<err<<endl<<endl;
+        MPI_Abort(reef3d_comm(),1);
+        }
+    gpu(0,-1);
+    if(P.act!=0)
+    actsum(q,dv.sw_act());
+    capdone(cv);
+
+    int qlast = -1;
+    for(int qq=0; qq<4; ++qq)
+    if(m1[qq]>=m0[qq])
+    qlast = qq;
+    if(q==qlast)
+    device_sweep_out();
+
+    ++dsw.sweeps;
+    dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
+    return true;
+    }
 
     for(int s : dsw.kq)
     need[s] = 0;

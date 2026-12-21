@@ -1082,6 +1082,73 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     }
 }
 
+// 0094: a cell the maximum energy (A 737 1) scales, within the sweeps of the device (one threadgroup per cell, before
+// the diagonal of the cell): as seastate_implicit::cell does on the CPU (seastate_source::cap, then the source terms of
+// the scaled spectrum). sdc_row: row l of slot s from the quadrant blocks into tg[l]; sdc_factor (one thread): E_tot as
+// sdt_cell from the rows (T: the constants of the terms, c: the cell of the fill), tg[nsig] the factor (gamma d)^2/4 /
+// E_tot where E_tot is above it, else 1; capE the E_tot after it, capS 1 where scaled; sdc_scale: bin b scaled in the
+// blocks and written into the pool (the terms read it there: sdt_rows, sdt_cell, sdt_bins with T.pool 1)
+inline void sdc_row(const sdw_par P, int s, int l, const device float *Nq, const device float *tab, threadgroup float *tg)
+{
+    const device float *N = Nq + long(s)*P.nbin;
+    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+    int m = 0;
+    for(; m+4<=P.ndir; m+=4)
+    {
+    s0 += N[sdw_qi(P,tab,l,m)];
+    s1 += N[sdw_qi(P,tab,l,m+1)];
+    s2 += N[sdw_qi(P,tab,l,m+2)];
+    s3 += N[sdw_qi(P,tab,l,m+3)];
+    }
+    for(; m<P.ndir; ++m)
+    s0 += N[sdw_qi(P,tab,l,m)];
+    tg[l] = (s0+s1)+(s2+s3);
+}
+
+inline void sdc_factor(const sdt_par T, int c, const device float *depth, const device float *tf, threadgroup float *tg,
+                       device float *capE, device int *capS)
+{
+    const device float *sig = tf + T.osig;
+    const device float *dsig = tf + T.odsig;
+    float etot = 0.0f, elast = 0.0f;
+    for(int l=0; l<T.nsig; ++l)
+    {
+    const float el = tg[l]*sig[l]*T.dtheta;
+    etot += el*dsig[l];
+    elast = el;
+    }
+    if(T.nsig>1)
+    etot += elast*T.te1;
+
+    const float d = depth[c];
+    float f = 1.0f;
+    if(T.emax!=0 && T.brk==1 && d>0.0f)
+    {
+    const float hm = T.gamma*d;
+    const float em = 0.25f*hm*hm;
+    if(etot>em)
+    f = em/etot;
+    }
+    tg[T.nsig] = f;
+    capE[0] = etot*f;
+    capS[0] = (f<1.0f) ? 1 : 0;
+}
+
+inline void sdc_scale(const sdw_par P, int s, int b, const device float *tab, device float *Nq, device float *Np,
+                      const device int *off, const threadgroup float *tg)
+{
+    const int l = b/P.ndir, m = b - l*P.ndir;
+    const float f = tg[P.nsig];
+    const long q = long(s)*P.nbin + sdw_qi(P,tab,l,m);
+    float v = Nq[q];
+    if(f<1.0f)
+    {
+    v *= f;
+    Nq[q] = v;
+    }
+    Np[off[s] + b] = v;
+}
+
 // N 69 1 (the quadrants at the same time): the spectrum at the theta ends of quadrant P.q of cell s before the sweep
 inline void sdw_snap(const sdw_par P, int s, int l, const device float *Npool, const device float *tab, const device int *need,
                      device float *Te)

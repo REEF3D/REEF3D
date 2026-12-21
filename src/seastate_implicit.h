@@ -353,6 +353,7 @@ public:
     long device_sweep_cpu_cells() const {return dsw.cpucells;}
     long device_sweep_breaks() const {return dsw.breaks;}
     long device_sweep_rests() const {return dsw.rests;}
+    long device_sweep_gpu_caps() const {return dsw.gcells;}
     const std::string &device_sweep_why() const {return dsw.why;}
 
     // threads per rank (A 798): the tiles of a quadrant sweep, a tile once its two upwind tiles are solved (Phase 13;
@@ -651,6 +652,8 @@ private:
     bool n0load = false;                        // ... N_old into them at the first sweep of the step
     bool qin = false;                           // ... the spectra of the sweeps hold the iteration (the pool does not)
     std::vector<int> syn;                       // ... the slots to bring into the pool for the cells of the CPU
+    std::vector<int> fidx;                      // 0094: per slot its cell of the fill of the iteration (-1: none)
+    long gcells = 0;                            // ... the cells the maximum energy scaled on the device in the sweeps
     };
     device_sweep_state dsw;
     void device_sweep_prepare(lexer*, fdm_seastate*, const seastate_store *N0, const vector<float> &Nb, const int side[4],

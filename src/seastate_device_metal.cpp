@@ -313,6 +313,83 @@ kernel void k_qstore(constant sdw_par &P [[buffer(0)]], device float *Np [[buffe
     sdw_store(P,int(g.y),int(g.x),Np,off,tab,Nq);
 }
 
+// 0094: the cells the maximum energy scales within a sweep (entries ce: slot, cell of the fill, step, quadrant, mode; the
+// entries G.off .. G.off+G.cnt-1 of one step and quadrant): scaled (one threadgroup per cell), then their source terms as
+// the fill evaluates them (k_crows, k_ccell, k_cbins), where the mode asks for them
+struct sdc_grp
+{
+    int off, cnt, ma, nq;
+};
+
+inline bool sdc_do(const device int *ce, const device int *capS, int e)
+{
+    return ce[5*e+4]==3 || capS[e]!=0;
+}
+
+kernel void k_cscale(constant sdw_par &P [[buffer(0)]], constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buffer(2)]],
+                     device float *Nq [[buffer(3)]], device float *Np [[buffer(4)]], const device int *off [[buffer(5)]],
+                     const device float *tab [[buffer(6)]], const device float *depth [[buffer(7)]],
+                     const device float *tf [[buffer(8)]], const device int *ce [[buffer(9)]],
+                     device float *capE [[buffer(10)]], device int *capS [[buffer(11)]],
+                     threadgroup float *tg [[threadgroup(0)]],
+                     uint i [[threadgroup_position_in_grid]], uint t [[thread_position_in_threadgroup]],
+                     uint nt [[threads_per_threadgroup]])
+{
+    const int e = G.off + int(i), s = ce[5*e], c = ce[5*e+1];
+    for(int l=int(t); l<P.nsig; l+=int(nt))
+    sdc_row(P,s,l,Nq,tab,tg);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if(t==0)
+    sdc_factor(T,c,depth,tf,tg,capE+e,capS+e);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(int b=int(t); b<P.nbin; b+=int(nt))
+    sdc_scale(P,s,b,tab,Nq,Np,off,tg);
+}
+
+kernel void k_crows(constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buffer(2)]], const device float *Np [[buffer(4)]],
+                    const device int *off [[buffer(5)]], const device int *ce [[buffer(9)]], const device int *capS [[buffer(11)]],
+                    const device int *cs [[buffer(12)]], device float *rows [[buffer(13)]],
+                    uint2 g [[thread_position_in_grid]])
+{
+    const int e = G.off + int(g.y);
+    if(int(g.y)>=G.cnt || !sdc_do(ce,capS,e))
+    return;
+    sdt_rows(T,ce[5*e+1],int(g.x),Np,cs,off,rows);
+}
+
+kernel void k_ccell(constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buffer(2)]], const device float *depth [[buffer(7)]],
+                    const device float *tf [[buffer(8)]], const device int *ce [[buffer(9)]], const device int *capS [[buffer(11)]],
+                    const device int *cs [[buffer(12)]], const device float *rows [[buffer(13)]], const device float *kc [[buffer(14)]],
+                    const device float *cg [[buffer(15)]], const device float *us [[buffer(16)]], device float *cp [[buffer(17)]],
+                    device float *rc [[buffer(18)]], device int *slot [[buffer(19)]], device float *hj [[buffer(20)]],
+                    uint g [[thread_position_in_grid]])
+{
+    const int e = G.off + int(g);
+    if(int(g)>=G.cnt || !sdc_do(ce,capS,e))
+    return;
+    const int c = ce[5*e+1];
+    sdt_cell(T,c,rows,kc,cg,depth,us,cs,tf,cp,rc,slot);
+    cp[c*16+1] = float(int(cp[c*16+1]) | 1);        // filled: the terms of the scaled spectrum are written
+    if(ce[5*e+4]>=2)
+    hj[ce[5*e]] = cp[c*16+2];
+}
+
+kernel void k_cbins(constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buffer(2)]], const device float *Np [[buffer(4)]],
+                    const device int *off [[buffer(5)]], const device float *tf [[buffer(8)]], const device int *ce [[buffer(9)]],
+                    const device int *capS [[buffer(11)]], const device int *cs [[buffer(12)]], const device float *kc [[buffer(14)]],
+                    const device float *us [[buffer(16)]], const device float *cp [[buffer(17)]], const device float *rc [[buffer(18)]],
+                    device float *kept [[buffer(21)]], const device int *col [[buffer(22)]], const device float *Sd [[buffer(23)]],
+                    const device float *Ld [[buffer(24)]], device float *A [[buffer(25)]], device float *B [[buffer(26)]],
+                    uint2 g [[thread_position_in_grid]])
+{
+    const int e = G.off + int(g.y), m = int(g.x);
+    if(int(g.y)>=G.cnt || m>=T.ndir || !sdc_do(ce,capS,e))
+    return;
+    if(ce[5*e+4]==1 && (m<G.ma || m>=G.ma+G.nq))
+    return;
+    sdt_bins(T,ce[5*e+1],m,Np,Np,off,off,kc,us,cs,tf,col,cp,rc,Sd,Ld,kept,A,B);
+}
+
 // stage 8: the DIA of A 769 2 of one cell per threadgroup (sdm_* of seastate_device_kernels.h), cells cell0 + the
 // threadgroup; the threadgroup memory: sdm_floats(P) floats
 kernel void k_mpcell(constant sdk_par &P [[buffer(0)]], const device float *N [[buffer(1)]],
@@ -362,9 +439,10 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
 
 )MSL";
 
-    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_MPCELL, PS_QLOAD, PS_QSTORE, PS_N};
+    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_MPCELL, PS_QLOAD, PS_QSTORE, PS_CSCALE, PS_CROWS, PS_CCELL, PS_CBINS, PS_N};
     const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg","k_mpr","k_trows","k_tcell","k_tbins","k_tadd",
-                                  "k_sweep","k_tgather","k_sweepq","k_snap","k_mpcell","k_qload","k_qstore"};
+                                  "k_sweep","k_tgather","k_sweepq","k_snap","k_mpcell","k_qload","k_qstore","k_cscale",
+                                  "k_crows","k_ccell","k_cbins"};
 
     //  device, queue and kernels: once per process
     struct metal_ctx
@@ -771,17 +849,34 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 pool pl;
                 cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
                 obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
-                msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_SWEEP]);
-                bind(e,bNq,1); bind(e,n0q(),2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
-                bind(e,bsk,7); bind(e,bar,8); bind(e,bdd,9); bind(e,bnb,10); bind(e,bbnd,11); bind(e,bhj,12);
-                bind(e,btab,13); bind(e,bnup,14); bind(e,bneed,15); bind(e,bact,16); bind(e,bdg[Q.q],17);
+                auto bind_sweep = [&]()
+                {
+                    msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_SWEEP]);
+                    bind(e,bNq,1); bind(e,n0q(),2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
+                    bind(e,bsk,7); bind(e,bar,8); bind(e,bdd,9); bind(e,bnb,10); bind(e,bbnd,11); bind(e,bhj,12);
+                    bind(e,btab,13); bind(e,bnup,14); bind(e,bneed,15); bind(e,bact,16); bind(e,bdg[Q.q],17);
+                };
+                bind_sweep();
 
                 nsuint w = msg<nsuint>(ctx.ps[PS_SWEEP],SDK_SEL("maxTotalThreadsPerThreadgroup"));
                 if(w>256) w = 256;
                 const std::vector<int> &st = wds[Q.q];
                 const size_t de = (d1<0) ? st.size()-1 : std::min(st.size()-1,size_t(d1));
+                size_t ci = 0;
                 for(size_t d=size_t(std::max(d0,0)); d<de; ++d)
                 {
+                    // 0094: the cells the maximum energy scales on this diagonal, before it
+                    while(ci<capv.size() && (capv[ci].step<int(d) || capv[ci].q!=Q.q))
+                    ++ci;
+                    if(ci<capv.size() && capv[ci].step==int(d))
+                    {
+                        size_t cj = ci;
+                        while(cj<capv.size() && capv[cj].step==int(d) && capv[cj].q==Q.q)
+                        ++cj;
+                        encode_caps(e,int(ci),int(cj),Q.ma,Q.nq);
+                        ci = cj;
+                        bind_sweep();
+                    }
                     P.off = st[d];
                     P.cnt = st[d+1]-st[d];
                     msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&P,(nsuint)sizeof(P),(nsuint)0);
@@ -794,6 +889,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 msg<obj>(cb,SDK_SEL("retain"));
             }
             const bool ok = wait(cb,err);
+            capv.clear();
             sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
             return ok;
         }
@@ -900,8 +996,30 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
 
                 msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_SWEEPQ]);
                 msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)PP,(nsuint)sizeof(PP),(nsuint)0);
+                size_t ci = 0;
                 for(int k=std::max(k0,0); k<e1; ++k)
                 {
+                    // 0094: the cells the maximum energy scales at this step, quadrant after quadrant, before it
+                    while(ci<capv.size() && capv[ci].step<k)
+                    ++ci;
+                    if(ci<capv.size() && capv[ci].step==k)
+                    {
+                        while(ci<capv.size() && capv[ci].step==k)
+                        {
+                            size_t cj = ci;
+                            const int qq = capv[ci].q;
+                            while(cj<capv.size() && capv[cj].step==k && capv[cj].q==qq)
+                            ++cj;
+                            encode_caps(e,int(ci),int(cj),Q[qq].ma,Q[qq].nq);
+                            ci = cj;
+                        }
+                        bind(e,bNq,1); bind(e,n0q(),2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
+                        bind(e,bsk,7); bind(e,bar,8); bind(e,bdd,9); bind(e,bnb,10); bind(e,bbnd,11); bind(e,bhj,12);
+                        bind(e,btab,13); bind(e,bnup,14); bind(e,bneed,15); bind(e,bact,16); bind(e,bTe,18); bind(e,biq,19);
+                        bind(e,bis,20);
+                        msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_SWEEPQ]);
+                        msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)PP,(nsuint)sizeof(PP),(nsuint)0);
+                    }
                     struct {int off, cnt, astr, pad;} S = {qcst[size_t(k)],qcst[size_t(k)+1]-qcst[size_t(k)],3*swn*K.nsig,0};
                     if(S.cnt<=0)
                     continue;
@@ -915,8 +1033,37 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 msg<obj>(cb,SDK_SEL("retain"));
             }
             const bool ok = wait(cb,err);
+            capv.clear();
             sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
             return ok;
+        }
+
+        //  0094: the cells the maximum energy scales in the next sweep
+        bool cap_set(const std::vector<seastate_cap> &v, std::string &err) override
+        {
+            capv = v;
+            if(v.empty())
+            return true;
+            if(!bce || nce<v.size())
+            {
+                const size_t n = std::max<size_t>(v.size(),size_t(1024));
+                bce = buffer(5*n*4,err);
+                bcapE = buffer(n*4,err);
+                bcapS = buffer(n*4,err);
+                if(!bce || !bcapE || !bcapS)
+                return false;
+                nce = n;
+                pcapE = (float*)contents(bcapE);
+                pcapS = (int*)contents(bcapS);
+            }
+            int *ce = (int*)contents(bce);
+            for(size_t i=0; i<v.size(); ++i)
+            {
+                ce[5*i] = v[i].slot; ce[5*i+1] = v[i].cell; ce[5*i+2] = v[i].step; ce[5*i+3] = v[i].q; ce[5*i+4] = v[i].mode;
+                pcapE[i] = 0.0f;
+                pcapS[i] = 0;
+            }
+            return true;
         }
 
         //  0093: the pools into the quadrant blocks of the sweeps (n0: N_old as well, where it is another pool) and back
@@ -976,6 +1123,46 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             const bool ok = wait(cb,err);
             sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
             return ok;
+        }
+
+        std::vector<seastate_cap> capv;
+        obj bce = nullptr, bcapE = nullptr, bcapS = nullptr;
+        size_t nce = 0;
+
+        //  0094: the entries a .. b-1 (one step and quadrant: directions ma .. ma+nq-1): scaled, then their terms
+        void encode_caps(obj e, int a, int b, int ma, int nq)
+        {
+            const int cnt = b-a;
+            if(cnt<=0)
+            return;
+            sdk_kern::sdw_par P;
+            std::memset(&P,0,sizeof(P));
+            P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
+            sdk_kern::sdt_par Tn = T;
+            Tn.pool = 1;
+            struct {int off, cnt, ma, nq;} G = {a,cnt,ma,nq};
+            msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&P,(nsuint)sizeof(P),(nsuint)0);
+            msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&Tn,(nsuint)sizeof(Tn),(nsuint)1);
+            msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&G,(nsuint)sizeof(G),(nsuint)2);
+            bind(e,bNq,3); bind(e,bpN,4); bind(e,boff,5); bind(e,btab,6); bind(e,bd,7); bind(e,btf,8); bind(e,bce,9);
+            bind(e,bcapE,10); bind(e,bcapS,11); bind(e,bcs,12); bind(e,brows,13); bind(e,bk,14); bind(e,bcg,15);
+            bind(e,bus,16); bind(e,bcp,17); bind(e,brc,18); bind(e,orb(bSl),19); bind(e,bhj,20); bind(e,bkept,21);
+            bind(e,bcol,22); bind(e,bdum,23); bind(e,bdum,24); bind(e,bdum,25); bind(e,bdum,26);
+
+            msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_CSCALE]);
+            const nsuint tgb = nsuint(((size_t(K.nsig)+1)*4 + 15)/16*16);
+            msg<void>(e,SDK_SEL("setThreadgroupMemoryLength:atIndex:"),tgb,(nsuint)0);
+            nsuint w = msg<nsuint>(ctx.ps[PS_CSCALE],SDK_SEL("maxTotalThreadsPerThreadgroup"));
+            if(w>256) w = 256;
+            const mtl_size grid = {(nsuint)cnt,1,1}, group = {w,1,1};
+            msg<void>(e,SDK_SEL("dispatchThreadgroups:threadsPerThreadgroup:"),grid,group);
+
+            msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_CROWS]);
+            dispatch2(e,PS_CROWS,K.nsig,cnt);
+            msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_CCELL]);
+            dispatch1(e,PS_CCELL,cnt);
+            msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_CBINS]);
+            dispatch2(e,PS_CBINS,K.ndir,cnt);
         }
 
         obj bTe = nullptr, biq = nullptr, bis = nullptr;

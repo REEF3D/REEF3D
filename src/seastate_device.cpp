@@ -313,8 +313,20 @@ namespace
             if(wB.empty()) sw_bnd(1);
 
             const size_t de = (d1<0) ? st.size()-1 : std::min(st.size()-1,size_t(d1));
+            size_t ci = 0;
             for(size_t d=size_t(std::max(d0,0)); d<de; ++d)
             {
+                // 0094: the cells the maximum energy scales on this diagonal, before it
+                while(ci<capv.size() && (capv[ci].step<int(d) || capv[ci].q!=Q.q))
+                ++ci;
+                if(ci<capv.size() && capv[ci].step==int(d))
+                {
+                    size_t cj = ci;
+                    while(cj<capv.size() && capv[cj].step==int(d) && capv[cj].q==Q.q)
+                    ++cj;
+                    caps(int(ci),int(cj),Q.ma,Q.nq);
+                    ci = cj;
+                }
             const int a = st[d], n = st[d+1]-st[d];
             const int nw = n*K.nsig;
             const int nth = std::min(nt,std::max(1,nw/256));
@@ -344,6 +356,7 @@ namespace
                 x.join();
                 }
             }
+            capv.clear();
             sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
             return true;
         }
@@ -405,8 +418,21 @@ namespace
             run(swn*K.nsig,[&](int x) {sdw_snap(P,x/K.nsig,x%K.nsig,wq.data(),wtab.data(),wneed.data(),wTe.data());});
             }
 
+            size_t ci = 0;
             for(int k=std::max(k0,0); k<e1; ++k)
             {
+                // 0094: the cells the maximum energy scales at this step, quadrant after quadrant, before it
+                while(ci<capv.size() && capv[ci].step<k)
+                ++ci;
+                while(ci<capv.size() && capv[ci].step==k)
+                {
+                    size_t cj = ci;
+                    const int qq = capv[ci].q;
+                    while(cj<capv.size() && capv[cj].step==k && capv[cj].q==qq)
+                    ++cj;
+                    caps(int(ci),int(cj),Q[qq].ma,Q[qq].nq);
+                    ci = cj;
+                }
             const int a = st[k], nw = (st[k+1]-st[k])*K.nsig;
                 run(nw,[&](int x)
                 {
@@ -416,7 +442,19 @@ namespace
                           wact.data()+size_t(q)*astr,wTe.data());
                 });
             }
+            capv.clear();
             sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+            return true;
+        }
+
+        // 0094: the cells the maximum energy scales in the next sweep
+        bool cap_set(const std::vector<seastate_cap> &v, std::string&) override
+        {
+            capv = v;
+            capE.assign(std::max<size_t>(1,v.size()),0.0f);
+            capS.assign(std::max<size_t>(1,v.size()),0);
+            pcapE = capE.data();
+            pcapS = capS.data();
             return true;
         }
 
@@ -447,6 +485,61 @@ namespace
     private:
 
         std::vector<float> wTe, wq, wq0;
+        std::vector<seastate_cap> capv;
+        std::vector<float> capE;
+        std::vector<int> capS;
+
+        // 0094: the entries a .. b-1 (one step and quadrant: directions ma .. ma+nq-1) as the kernels of the GPU do
+        // them: scaled (k_cscale), then their terms (k_crows, k_ccell, k_cbins); the cells of a step are independent
+        void caps(int a, int b, int ma, int nq)
+        {
+            using namespace sdk_kern;
+            sdw_par P;
+            std::memset(&P,0,sizeof(P));
+            P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
+            sdt_par Tn = T;
+            Tn.pool = 1;
+            std::vector<float> dum(1,0.0f);
+            auto one = [&](int e)
+            {
+                const seastate_cap &x = capv[size_t(e)];
+                std::vector<float> tg(size_t(K.nsig)+1,0.0f);
+                for(int l=0; l<K.nsig; ++l)
+                sdc_row(P,x.slot,l,wq.data(),wtab.data(),tg.data());
+                sdc_factor(Tn,x.cell,pd,tf.data(),tg.data(),&capE[size_t(e)],&capS[size_t(e)]);
+                for(int b=0; b<K.nbin; ++b)
+                sdc_scale(P,x.slot,b,wtab.data(),wq.data(),wN,woff.data(),tg.data());
+                if(!(x.mode==3 || capS[size_t(e)]!=0))
+                return;
+                for(int l=0; l<K.nsig; ++l)
+                sdt_rows(Tn,x.cell,l,wN,pcs,woff.data(),vrows.data());
+                sdt_cell(Tn,x.cell,vrows.data(),pk,pcg,pd,pus,pcs,tf.data(),pcp,vrc.data(),vSlot.data());
+                pcp[x.cell*16+1] = float(int(pcp[x.cell*16+1]) | 1);
+                if(x.mode>=2)
+                whj[size_t(x.slot)] = pcp[x.cell*16+2];
+                for(int m=0; m<K.ndir; ++m)
+                if(x.mode>=2 || (m>=ma && m<ma+nq))
+                sdt_bins(Tn,x.cell,m,wN,wN,woff.data(),woff.data(),pk,pus,pcs,tf.data(),col.data(),pcp,vrc.data(),
+                         dum.data(),dum.data(),pkept,dum.data(),dum.data());
+            };
+            std::atomic<int> next(a);
+            auto work = [&](int)
+            {
+                for(;;)
+                {
+                const int e = next.fetch_add(1,std::memory_order_relaxed);
+                if(e>=b)
+                break;
+                one(e);
+                }
+            };
+            std::vector<std::thread> th;
+            for(int t=1; t<nt && t<b-a; ++t)
+            th.emplace_back(work,t);
+            work(0);
+            for(auto &x : th)
+            x.join();
+        }
 
         const float *n0q() const {return (wN0!=wN && !wq0.empty()) ? wq0.data() : wq.data();}
 
