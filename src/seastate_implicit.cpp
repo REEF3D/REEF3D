@@ -367,6 +367,8 @@ void seastate_implicit::sweep(lexer *p, fdm_seastate *e, int q, const seastate_s
     // N 60, stage 3: the sweep on the device (from N 62 wet cells on, where it covers the case)
     if(device_sweep(p,e,q,N0,rdt,Nb,side,refraction,fshift))
     return;
+    // 0096: the CPU sweeps the pool
+    device_sweep_out();
     }
 
     // Phase 14: pipelined across the ranks
@@ -1170,6 +1172,7 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
     // pools of the solver, only the depth, the wind and the slots are copied
     const bool pools = dsw.on;
     dv.fill_from_pools(pools);
+    dv.fill_from_blocks(pools && dsw.keep && dsw.qin);     // 0096: the quadrant blocks hold the iteration
 
         cells([&](int, int n)
         {

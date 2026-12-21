@@ -213,9 +213,10 @@ kernel void k_tgather(constant sdt_par &T [[buffer(0)]], device float *N [[buffe
 kernel void k_trows(constant sdt_par &T [[buffer(0)]], const device float *N [[buffer(1)]],
                     const device int *cs [[buffer(16)]], device float *rows [[buffer(21)]],
                     const device float *Np [[buffer(24)]], const device int *off [[buffer(26)]],
+                    const device float *qt [[buffer(30)]],
                     uint2 g [[thread_position_in_grid]])
 {
-    sdt_rows(T,int(g.y),int(g.x),T.pool!=0 ? Np : N,cs,off,rows);
+    sdt_rows(T,int(g.y),int(g.x),T.pool!=0 ? Np : N,cs,off,qt,rows);
 }
 
 kernel void k_tcell(constant sdt_par &T [[buffer(0)]], const device float *kc [[buffer(3)]],
@@ -238,9 +239,10 @@ kernel void k_tbins(constant sdt_par &T [[buffer(0)]], const device float *N [[b
                     device float *kept [[buffer(22)]], const device int *col [[buffer(23)]],
                     const device float *Np [[buffer(24)]], const device float *N0p [[buffer(25)]],
                     const device int *off [[buffer(26)]], const device int *off0 [[buffer(27)]],
+                    const device float *qt [[buffer(30)]],
                     uint2 g [[thread_position_in_grid]])
 {
-    sdt_bins(T,int(g.y),int(g.x),T.pool!=0 ? Np : N,T.pool!=0 ? N0p : N0,off,off0,kc,us,cs,tf,col,cp,rc,Sd,Ld,kept,A,B);
+    sdt_bins(T,int(g.y),int(g.x),T.pool!=0 ? Np : N,T.pool!=0 ? N0p : N0,off,off0,kc,us,cs,tf,col,cp,rc,Sd,Ld,qt,kept,A,B);
 }
 
 kernel void k_sweep(constant sdw_par &P [[buffer(0)]], device float *Np [[buffer(1)]], const device float *N0p [[buffer(2)]],
@@ -349,12 +351,13 @@ kernel void k_cscale(constant sdw_par &P [[buffer(0)]], constant sdt_par &T [[bu
 kernel void k_crows(constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buffer(2)]], const device float *Np [[buffer(4)]],
                     const device int *off [[buffer(5)]], const device int *ce [[buffer(9)]], const device int *capS [[buffer(11)]],
                     const device int *cs [[buffer(12)]], device float *rows [[buffer(13)]],
+                    const device float *tab [[buffer(6)]],
                     uint2 g [[thread_position_in_grid]])
 {
     const int e = G.off + int(g.y);
     if(int(g.y)>=G.cnt || !sdc_do(ce,capS,e))
     return;
-    sdt_rows(T,ce[5*e+1],int(g.x),Np,cs,off,rows);
+    sdt_rows(T,ce[5*e+1],int(g.x),Np,cs,off,tab,rows);
 }
 
 kernel void k_ccell(constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buffer(2)]], const device float *depth [[buffer(7)]],
@@ -380,6 +383,7 @@ kernel void k_cbins(constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buf
                     const device float *us [[buffer(16)]], const device float *cp [[buffer(17)]], const device float *rc [[buffer(18)]],
                     device float *kept [[buffer(21)]], const device int *col [[buffer(22)]], const device float *Sd [[buffer(23)]],
                     const device float *Ld [[buffer(24)]], device float *A [[buffer(25)]], device float *B [[buffer(26)]],
+                    const device float *tab [[buffer(6)]],
                     uint2 g [[thread_position_in_grid]])
 {
     const int e = G.off + int(g.y), m = int(g.x);
@@ -387,7 +391,7 @@ kernel void k_cbins(constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buf
     return;
     if(ce[5*e+4]==1 && (m<G.ma || m>=G.ma+G.nq))
     return;
-    sdt_bins(T,ce[5*e+1],m,Np,Np,off,off,kc,us,cs,tf,col,cp,rc,Sd,Ld,kept,A,B);
+    sdt_bins(T,ce[5*e+1],m,Np,Np,off,off,kc,us,cs,tf,col,cp,rc,Sd,Ld,tab,kept,A,B);
 }
 
 // stage 8: the DIA of A 769 2 of one cell per threadgroup (sdm_* of seastate_device_kernels.h), cells cell0 + the
@@ -1225,6 +1229,8 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             Tn.ncell = n;
             Tn.rdt = rdt;
             Tn.pool = pool_read() ? 1 : 0;
+            if(Tn.pool==1 && qread && !mp && bNq && btab)
+            Tn.pool = 2;                            // 0096: the spectra from the quadrant blocks of the sweeps
             const bool fromp = gather && sset && bpN;
             obj cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
             obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
@@ -1238,13 +1244,15 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             // stage 3: the spectra, N_old, k and c_g from the pools and the sweep arrays
             if(fromp)
             {
-                bind(e,bpN,24); bind(e,bpN0,25); bind(e,boff,26); bind(e,boff0,27); bind(e,bsk,28); bind(e,bscg,29);
+                bind(e,Tn.pool==2 ? bNq : bpN,24); bind(e,bpN0,25); bind(e,boff,26); bind(e,boff0,27); bind(e,bsk,28); bind(e,bscg,29);
+                bind(e,btab ? btab : bdum,30);
                 kernel_t(e,PS_TGATHER,Tn);
                 dispatch2(e,PS_TGATHER,Tn.pool!=0 ? T.nsig : T.nbin,n);
             }
             else
             {
                 bind(e,orb(bN),24); bind(e,bn0,25); bind(e,bcs,26); bind(e,bcs,27);   // not read (Tn.pool 0)
+                bind(e,bdum,30);
             }
 
             kernel_t(e,PS_TROWS,Tn);

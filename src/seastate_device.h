@@ -225,6 +225,9 @@ public:
     // stage 3: fill() takes N (A 769 2: N_old), k and c_g of the cells (slots of cslot()) from the pools and the sweep
     // arrays on the device, the caller copies only the depth, the wind and the slots
     void fill_from_pools(bool on) {gather = on;}
+    // 0096: the fill reads the spectra from the quadrant blocks of the sweeps (they hold the iteration, the pool not;
+    // with fill_from_pools, no DIA, not A 769 2)
+    void fill_from_blocks(bool on) {qread = on;}
 
     // the constants of the terms (sdk_kern::sdt_par in T) and the tables per frequency and direction
     static void terms_tables(const seastate_grid &g, const seastate_source_param &sp, bool mp, int width, void *T,
@@ -254,7 +257,7 @@ protected:
     float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr, *pq = nullptr;
     float *pcapE = nullptr;
     int *pcapS = nullptr;
-    bool sset = false, gather = false;
+    bool sset = false, gather = false, qread = false;
     int nslot = 0;
     bool mp = false;
     double bytes = 0.0;

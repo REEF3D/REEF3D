@@ -200,7 +200,11 @@ void seastate_f::transport(lexer *p, ghostcell *pgc)
 
             if(settle)
             {
-            double hmax = pgc->globalmax(hs_cells(p,e,*e->grid,hs,nth));
+            // 0096: from the quadrant blocks of the device where they hold the iteration
+            double hmax = 0.0;
+            if(!psolv->device_hs(p,e,hs,nth,hmax))
+            hmax = hs_cells(p,e,*e->grid,hs,nth);
+            hmax = pgc->globalmax(hmax);
             const double floor = std::max(0.01*hmax,1.0e-6);
             double cmax = 0.0, nok = 0.0, nall = 0.0;
                 SLICELOOP4
@@ -229,8 +233,14 @@ void seastate_f::transport(lexer *p, ghostcell *pgc)
 
         // Phase 12: FAS on the uniform grid (A 758), within the step but not after its last iteration
         if(pfas!=nullptr && iter_done%p->A758_n==0 && it<iter_max-1)
+        {
+        psolv->device_spectra_out();
         pfas->correct(p,pgc,N0,rdt,Nb,side,refraction,fshift,p->A758_m);
         }
+        }
+
+        // 0096: the spectra of the device back into the pool after the iterations of the step
+        psolv->device_spectra_out();
 
         // Phase 27: the iterations of every step with A 779 (rank 0): REEF3D_SEASTATE_Log/REEF3D_SEASTATE_convergence.dat
         if(settle && p->mpirank==0)
@@ -287,13 +297,17 @@ void seastate_f::transport(lexer *p, ghostcell *pgc)
     // Phase 12: FAS on the uniform grid (A 758)
     if(pfas!=nullptr && iter_done%p->A758_n==0)
     {
+    psolv->device_spectra_out();
     pfas->correct(p,pgc,nullptr,rdt,Nb,side,refraction,fshift,p->A758_m);
     if(p->mpirank==0)
     cout<<"SEASTATE FAS: iteration "<<iter_done<<", "<<p->A758_m<<" coarse iterations, largest relative change of the coarse cells "<<pfas->last()<<endl;
     }
 
     std::vector<double> hs(size_t(p->knox)*p->knoy,0.0);
-    double hmax = hs_cells(p,e,g,hs,nth);
+    // 0096: from the quadrant blocks of the device where they hold the iteration
+    double hmax = 0.0;
+    if(!psolv->device_hs(p,e,hs,nth,hmax))
+    hmax = hs_cells(p,e,g,hs,nth);
 
     hmax = pgc->globalmax(hmax);
 
@@ -349,6 +363,9 @@ void seastate_f::transport(lexer *p, ghostcell *pgc)
     // Phase 18: checkpoint (P 48) and rebalance (G 46) every so many iterations
     ckpt_iteration(p,iter_done);
     }
+
+    // 0096: the spectra of the device back into the pool after the iterations of the step
+    psolv->device_spectra_out();
 
     // Phase 15: the iterations ran out with cells whose peak lies within a factor 1.5 of the highest frequency: the
     // young wind sea of the first cells of fetch at the upwind shores of fine grids, whose high frequencies the grid

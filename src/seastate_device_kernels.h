@@ -491,13 +491,28 @@ struct sdt_par
     float twm, twm1, twp, twp1;
     float dtheta, te1, te0, te2;
     float tek, padf0, padf1, padf2;
-    int pool, padi0, padi1, padi2;          // 1: the spectra and N_old of a cell read from the pools (sdt_nb)
+    int pool, padi0, padi1, padi2;          // 1: the spectra and N_old of a cell read from the pools (sdt_nb); 2 (0096):
+                                            // the spectra from the quadrant blocks of the sweeps (no N_old)
 };
 
-// the spectrum of cell c: in the pools (off[cs[c]], with P.pool) or in the fill arrays (c nbin)
-inline int sdt_nb(const sdt_par P, int c, const device int *cs, const device int *off)
+// the spectrum of cell c: in the pools (off[cs[c]], with P.pool) or in the fill arrays (c nbin); 0096: in the quadrant
+// blocks of the sweeps (P.pool 2: slot cs[c], nbin floats a slot)
+inline long sdt_nb(const sdt_par P, int c, const device int *cs, const device int *off)
 {
-    return P.pool!=0 ? off[cs[c]] : c*P.nbin;
+    return P.pool==2 ? long(cs[c])*long(P.nbin) : (P.pool!=0 ? long(off[cs[c]]) : long(c)*long(P.nbin));
+}
+
+// 0096: bin (l,m) of a spectrum the fill reads is at sdt_i0 + l sdt_st: rows of ndir, or (P.pool 2) the quadrant blocks
+// of the sweeps (tab of the sweeps: after its 8 ndir + 3 nsig entries per direction the offset of its first frequency
+// and the width of its quadrant, as sdw_qi)
+inline int sdt_i0(const sdt_par P, const device float *qt, int m)
+{
+    return P.pool==2 ? int(qt[8*P.ndir + 3*P.nsig + m]) : m;
+}
+
+inline int sdt_st(const sdt_par P, const device float *qt, int m)
+{
+    return P.pool==2 ? int(qt[9*P.ndir + 3*P.nsig + m]) : P.ndir;
 }
 
 // stage 3: the inputs of the fill of cell c (slot cs[c]) taken on the device from the pools of the solver and the
@@ -521,12 +536,29 @@ inline void sdt_gather(const sdt_par P, int c, int b, const device int *cs, cons
 }
 
 inline void sdt_rows(const sdt_par P, int c, int l, const device float *Nall, const device int *cs, const device int *off,
-                     device float *rows)
+                     const device float *qt, device float *rows)
 {
-    const device float *Nl = Nall + sdt_nb(P,c,cs,off) + l*P.ndir;
     float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
     int m = 0;
 
+    // 0096: from the quadrant blocks (the same sums in the same order)
+    if(P.pool==2)
+    {
+    const device float *Nc = Nall + sdt_nb(P,c,cs,off);
+        for(; m+4<=P.ndir; m+=4)
+        {
+        s0 += Nc[sdt_i0(P,qt,m) + l*sdt_st(P,qt,m)];
+        s1 += Nc[sdt_i0(P,qt,m+1) + l*sdt_st(P,qt,m+1)];
+        s2 += Nc[sdt_i0(P,qt,m+2) + l*sdt_st(P,qt,m+2)];
+        s3 += Nc[sdt_i0(P,qt,m+3) + l*sdt_st(P,qt,m+3)];
+        }
+        for(; m<P.ndir; ++m)
+        s0 += Nc[sdt_i0(P,qt,m) + l*sdt_st(P,qt,m)];
+    rows[c*P.nsig + l] = (s0+s1)+(s2+s3);
+    return;
+    }
+
+    const device float *Nl = Nall + sdt_nb(P,c,cs,off) + l*P.ndir;
     for(; m+4<=P.ndir; m+=4)
     {
     s0 += Nl[m];
@@ -746,13 +778,13 @@ inline void sdt_cell(const sdt_par P, int c, const device float *rows, const dev
 }
 
 inline float sdt_sal(const sdt_par P, int l, int ismax, const device float *N, const device float *sig,
-                     const device float *r, int m)
+                     const device float *r, int i0, int st)
 {
     if(l>ismax || l+P.tsm1<0 || l>=P.nsig)
     return 0.0f;
 
-    const float e0 = 2.0f*P.pi*sig[l]*N[l*P.ndir+m];
-    const float em = P.twm*2.0f*P.pi*sig[l+P.tsm1]*N[(l+P.tsm1)*P.ndir+m] + P.twm1*2.0f*P.pi*sig[l+P.tsm]*N[(l+P.tsm)*P.ndir+m];
+    const float e0 = 2.0f*P.pi*sig[l]*N[i0 + l*st];
+    const float em = P.twm*2.0f*P.pi*sig[l+P.tsm1]*N[i0 + (l+P.tsm1)*st] + P.twm1*2.0f*P.pi*sig[l+P.tsm]*N[i0 + (l+P.tsm)*st];
 
     return sdk_max(0.0f,r[4*l+3]*(em*(em-e0) - e0*em));
 }
@@ -761,10 +793,10 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
                      const device int *off, const device int *off0,
                      const device float *kc, const device float *us, const device int *cs, const device float *tf,
                      const device int *col, const device float *cp, const device float *rc, const device float *Sd,
-                     const device float *Ld, device float *kept, device float *A, device float *B)
+                     const device float *Ld, const device float *qt, device float *kept, device float *A, device float *B)
 {
     const device float *N = Nall + sdt_nb(P,c,cs,off);
-    const device float *N0 = N0all + (P.pool!=0 ? off0[cs[c]] : c*P.nbin);
+    const device float *N0 = N0all + (P.pool==2 ? 0L : (P.pool!=0 ? long(off0[cs[c]]) : long(c)*long(P.nbin)));
     const device float *k = kc + c*P.nsig;
     const device float *sig = tf + P.osig;
     const device float *q = cp + c*16;
@@ -779,10 +811,11 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
     const float ta = P.alin/(P.grav*P.grav*2.0f*P.pi);
     device float *kp = kept + long(cs[c])*long(2*P.nsig*P.width);
 
+    const int i0 = sdt_i0(P,qt,m), st = sdt_st(P,qt,m);
     for(int l=0; l<P.nsig; ++l)
     {
     const int b = l*P.ndir + m;
-    const float v = N[b], sg = sig[l];
+    const float v = N[i0 + l*st], sg = sig[l];
     float p = 0.0f, dd = 0.0f, s = 0.0f, lv = 0.0f;
 
         // wind input
@@ -832,8 +865,8 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
             // triads
             if(ismax>=0)
             {
-            const float stri = sdt_sal(P,l,ismax,N,sig,r,m) - 2.0f*(P.twp*sdt_sal(P,l+P.tsp1,ismax,N,sig,r,m)
-                             + P.twp1*sdt_sal(P,l+P.tsp,ismax,N,sig,r,m));
+            const float stri = sdt_sal(P,l,ismax,N,sig,r,i0,st) - 2.0f*(P.twp*sdt_sal(P,l+P.tsp1,ismax,N,sig,r,i0,st)
+                             + P.twp1*sdt_sal(P,l+P.tsp,ismax,N,sig,r,i0,st));
             s += stri/(2.0f*P.pi*sg);
             }
         }

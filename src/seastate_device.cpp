@@ -160,9 +160,11 @@ namespace
             // the kernels read the spectra and N_old from the pools (the gather only k and c_g): with k_mpcell, and
             // without the DIA (the other source terms alone)
             Tn.pool = (gather && (mp ? mpcell : T.dia==0)) ? 1 : 0;
+            if(Tn.pool==1 && qread && !mp && !wq.empty())
+            Tn.pool = 2;
             if(Tn.pool==0 || T.dia!=0 || mp)
             cell_arrays(err);
-            const float *rN = Tn.pool!=0 ? wN : pN;
+            const float *rN = Tn.pool==2 ? wq.data() : (Tn.pool!=0 ? wN : pN);
             const float *rN0 = Tn.pool!=0 ? wN0 : pn0;
 
             auto work = [&](int t)
@@ -187,7 +189,7 @@ namespace
                     Kc.cell0 = c;
 
                     for(int l=0; l<T.nsig; ++l)
-                    sdt_rows(Tn,c,l,rN,pcs,woff.data(),vrows.data());
+                    sdt_rows(Tn,c,l,rN,pcs,woff.data(),wtab.data(),vrows.data());
 
                     sdt_cell(Tn,c,vrows.data(),pk,pcg,pd,pus,pcs,tf.data(),pcp,vrc.data(),vSlot.data());
 
@@ -203,7 +205,7 @@ namespace
                         }
 
                     for(int m=0; m<T.ndir; ++m)
-                    sdt_bins(Tn,c,m,rN,rN0,woff.data(),woff0.data(),pk,pus,pcs,tf.data(),col.data(),pcp,vrc.data(),vA.data(),vB.data(),pkept,
+                    sdt_bins(Tn,c,m,rN,rN0,woff.data(),woff0.data(),pk,pus,pcs,tf.data(),col.data(),pcp,vrc.data(),vA.data(),vB.data(),wtab.data(),pkept,
                              vSA.data(),vSB.data());
 
                         if(mp && mpcell)
@@ -512,7 +514,7 @@ namespace
                 if(!(x.mode==3 || capS[size_t(e)]!=0))
                 return;
                 for(int l=0; l<K.nsig; ++l)
-                sdt_rows(Tn,x.cell,l,wN,pcs,woff.data(),vrows.data());
+                sdt_rows(Tn,x.cell,l,wN,pcs,woff.data(),wtab.data(),vrows.data());
                 sdt_cell(Tn,x.cell,vrows.data(),pk,pcg,pd,pus,pcs,tf.data(),pcp,vrc.data(),vSlot.data());
                 pcp[x.cell*16+1] = float(int(pcp[x.cell*16+1]) | 1);
                 if(x.mode>=2)
@@ -520,7 +522,7 @@ namespace
                 for(int m=0; m<K.ndir; ++m)
                 if(x.mode>=2 || (m>=ma && m<ma+nq))
                 sdt_bins(Tn,x.cell,m,wN,wN,woff.data(),woff.data(),pk,pus,pcs,tf.data(),col.data(),pcp,vrc.data(),
-                         dum.data(),dum.data(),pkept,dum.data(),dum.data());
+                         dum.data(),dum.data(),wtab.data(),pkept,dum.data(),dum.data());
             };
             std::atomic<int> next(a);
             auto work = [&](int)

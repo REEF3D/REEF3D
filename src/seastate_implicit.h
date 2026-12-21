@@ -354,6 +354,14 @@ public:
     long device_sweep_breaks() const {return dsw.breaks;}
     long device_sweep_rests() const {return dsw.rests;}
     long device_sweep_gpu_caps() const {return dsw.gcells;}
+    long device_sweep_loads() const {return dsw.loads;}
+    long device_sweep_stores() const {return dsw.stores;}
+    // 0096: the spectra of the sweeps of the device back into the pool (where the quadrant blocks hold the iteration):
+    // before anything reads the pool after the iterations of a step (parameters, output, a checkpoint)
+    void device_spectra_out() {device_sweep_out();}
+    // 0096: Hs of every wet cell of the rank (as seastate_param::hs) from the quadrant blocks of the sweeps, where they
+    // hold the iteration: false where they do not (the pool holds it)
+    bool device_hs(lexer*, fdm_seastate*, std::vector<double> &hs, int nt, double &hmax);
     const std::string &device_sweep_why() const {return dsw.why;}
 
     // threads per rank (A 798): the tiles of a quadrant sweep, a tile once its two upwind tiles are solved (Phase 13;
@@ -654,6 +662,9 @@ private:
     std::vector<int> syn;                       // ... the slots to bring into the pool for the cells of the CPU
     std::vector<int> fidx;                      // 0094: per slot its cell of the fill of the iteration (-1: none)
     long gcells = 0;                            // ... the cells the maximum energy scaled on the device in the sweeps
+    bool keep = false;                          // 0096: the quadrant blocks kept from iteration to iteration (the fill
+                                                // reads them, the pool only at the end of the iterations of a step)
+    long loads = 0, stores = 0;                 // ... the copies into the quadrant blocks and back into the pool
     };
     device_sweep_state dsw;
     void device_sweep_prepare(lexer*, fdm_seastate*, const seastate_store *N0, const vector<float> &Nb, const int side[4],
@@ -667,6 +678,7 @@ private:
     void device_sweep_cpu(lexer*, fdm_seastate*, const std::vector<std::pair<int,int>> &L, const seastate_store *N0,
                           double rdt, const vector<float> &Nb, const int side[4], bool refraction, bool fshift);
     void device_sweep_out();                                                            // 0093: the spectra back into the pool
+    void device_sweep_end();                    // 0096: after the last sweep of an iteration: back into the pool unless kept
     void device_sweep_sync(fdm_seastate*, const std::vector<int> &slots, bool to);      // 0093: slots to/from the pool
     vector<int> wlo, whi;               // window of directions solved per frequency (quadrant index)
     vector<double> thr;                 // threshold per frequency (action density)

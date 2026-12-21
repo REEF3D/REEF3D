@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"seastate_dispersion.h"
 #include"seastate_source.h"
 #include"seastate_device.h"
+#include"seastate_param.h"
 #include"reef3d_mpmd.h"
 #include"fdm_seastate.h"
 #include"sliceint.h"
@@ -437,9 +438,16 @@ void seastate_implicit::device_sweep_prepare(lexer *p, fdm_seastate *e, const se
     const double key = p->simtime + 1.0e-9*double(p->count);
     if(!dsw.init || key!=dsw.key)
     {
+    device_sweep_out();         // 0096: the blocks of the last step (the transport has brought them back already)
     std::string why;
     const bool was = dsw.on;
     dsw.on = device_sweep_step(p,e,N0,Nb,side,fshift,why);
+    // 0096: the quadrant blocks kept from iteration to iteration where the fill can read them (all source terms on the
+    // device, no DIA, not A 769 2)
+    {
+    const seastate_source_param &sk = src->param();
+    dsw.keep = dsw.on && device_terms() && !sk.dia && !sk.dia_mp;
+    }
     dsw.key = key;
     dsw.n0load = true;
     dsw.gen = -1;
@@ -484,7 +492,10 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     float *hj = dv.sw_hj();
     const shared_active *A = sact->on ? sact.get() : nullptr;
     dsw.cpuc.assign(ns,0);
-        for(int s=0; s<ns; ++s)
+    // 0096: by threads (the slots are independent)
+    auto slots = [&](int s0, int s1)
+    {
+        for(int s=s0; s<s1; ++s)
         {
         const int ci = c.ci[s], cj = c.cj[s];
         int nd = (e->wet(ci,cj)==1) ? 1 : 0;
@@ -497,14 +508,24 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         if(dsw.cap)
         dsw.et[s] = c.etot[s];
         }
+    };
+    const int nts = std::max(1,std::min(nthreads,ns/4096));
+    if(nts<=1)
+    slots(0,ns);
+    else
+    run_threads(nts,[&](int t) {slots(int(long(ns)*t/nts),int(long(ns)*(t+1)/nts));});
 
     // 0093: the spectra of this iteration into the quadrant blocks of the sweeps (N_old as well in the first iteration
     // of a step); the pool holds them again after the last sweep of the iteration (device_sweep_out)
     std::string el;
-        if(!dsw.qin && !dv.sweep_load(N0!=nullptr && dsw.n0load,el))
+        if(!dsw.qin)
         {
-        cout<<endl<<"SEASTATE device (N 60): "<<el<<endl<<endl;
-        MPI_Abort(reef3d_comm(),1);
+            if(!dv.sweep_load(N0!=nullptr && dsw.n0load,el))
+            {
+            cout<<endl<<"SEASTATE device (N 60): "<<el<<endl<<endl;
+            MPI_Abort(reef3d_comm(),1);
+            }
+        ++dsw.loads;
         }
     dsw.n0load = false;
     dsw.qin = true;
@@ -710,7 +731,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
             actsum(qq,dv.sw_act()+size_t(qq)*3*ns*nsig);
         capdone(cv);
         dsw.qgen = sgen;
-        device_sweep_out();
+        device_sweep_end();
         ++dsw.sweeps;
         dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
         return true;
@@ -768,7 +789,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
             }
 
         dsw.qgen = sgen;
-        device_sweep_out();
+        device_sweep_end();
         ++dsw.sweeps;
         dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
         return true;
@@ -812,7 +833,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     if(m1[qq]>=m0[qq])
     qlast = qq;
     if(q==qlast)
-    device_sweep_out();
+    device_sweep_end();
 
     ++dsw.sweeps;
     dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
@@ -867,7 +888,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     if(m1[qq]>=m0[qq])
     qlast = qq;
     if(q==qlast)
-    device_sweep_out();
+    device_sweep_end();
 
     ++dsw.sweeps;
     dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
@@ -887,6 +908,73 @@ void seastate_implicit::device_sweep_out()
         MPI_Abort(reef3d_comm(),1);
         }
     dsw.qin = false;
+    ++dsw.stores;
+}
+
+// 0096: after the last sweep of an iteration on the device: the spectra stay in the quadrant blocks where the fill of
+// the next iteration reads them (dsw.keep), else back into the pool
+void seastate_implicit::device_sweep_end()
+{
+    if(!dsw.keep)
+    device_sweep_out();
+}
+
+// 0096: Hs of every wet cell of the rank from the quadrant blocks (hs_cells of the transport from the pool): the
+// spectrum of a slot back into rows of ndir, then seastate_param::hs, so the same numbers
+bool seastate_implicit::device_hs(lexer *p, fdm_seastate *e, std::vector<double> &hs, int nt, double &hmax)
+{
+    if(!dsw.qin || sdev==nullptr || !scache)
+    return false;
+
+    const source_cache &c = *scache;
+    const seastate_grid &g = *e->grid;
+    const int ns = int(c.ci.size()), nbin = nsig*ndir;
+    const float *Q = sdev->sw_q();
+    const int *qm = dsw.qm.data(), *qw = dsw.qw.data();
+    auto counted = [&](int i, int j) -> bool
+    {
+        return p->flagslice4[(i-p->imin)*p->jmax + (j-p->jmin)]>0 && e->wet(i,j)==1;
+    };
+
+    // every wet cell has a slot (device_sweep_step); else from the pool
+    long nw = 0, nsw = 0;
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    if(counted(i,j))
+    ++nw;
+    for(int s=0; s<ns; ++s)
+    if(counted(c.ci[s],c.cj[s]))
+    ++nsw;
+    if(nsw!=nw)
+    {
+    device_sweep_out();
+    return false;
+    }
+
+    nt = std::max(1,std::min(nt,ns/1024));
+    std::vector<double> hm(size_t(nt),0.0);
+    run_threads(nt,[&](int t)
+    {
+        std::vector<float> row(static_cast<size_t>(nbin),0.0f);
+        double m = 0.0;
+        const int s0 = int(long(ns)*t/nt), s1 = int(long(ns)*(t+1)/nt);
+        for(int s=s0; s<s1; ++s)
+        {
+        const int i = c.ci[s], j = c.cj[s];
+        if(!counted(i,j))
+        continue;
+        const float *Nq = Q + size_t(s)*nbin;
+            for(int l=0; l<nsig; ++l)
+            for(int k=0; k<ndir; ++k)
+            row[size_t(l*ndir+k)] = Nq[qm[k] + l*qw[k]];
+        const double h = seastate_param::hs(g,row.data());
+        hs[size_t(i)*p->knoy+j] = h;
+        m = std::max(m,h);
+        }
+    hm[size_t(t)] = m;
+    });
+    hmax = *std::max_element(hm.begin(),hm.end());
+    return true;
 }
 
 // 0093: slots between the pool and the quadrant blocks of the sweeps (to: into the pool), by threads
