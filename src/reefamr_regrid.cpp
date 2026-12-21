@@ -1423,11 +1423,19 @@ void reefamr::place_patches(lexer *p, ghostcell *pgc, vector<vector<unsigned cha
             return work(c.lev,I0,I1,J0,J1);
         };
 
+        // twice: pieces of two tiles or more where a rectangle has four, and pieces down to one tile.  The
+        // thinner pieces compute more cells around their boxes, but on many ranks a small level only reaches all
+        // ranks with them: they are taken where the largest share (its work with these cells) is lower by 5 %
+        const size_t first = parts.size();
+        vector<piece> tparts[2];
+        vector<int> tshare[2];
+        double tmax[2] = {0.0,0.0};
+        for(int trial=0; trial<2; ++trial)
+        {
         double later = 0.0;
         for(int a : id)
         later += wrect(pcs[a]);
 
-        const size_t first = parts.size();
         vector<int> share;              // of the pieces of this level
         int k = 0;                      // the share that is filled
         double cum = 0.0;               // its work
@@ -1464,7 +1472,7 @@ void reefamr::place_patches(lexer *p, ghostcell *pgc, vector<vector<unsigned cha
                 const int nti = c.I1-c.I0+1, ntj = c.J1-c.J0+1;
                 const bool cutx = swx ? (nti>=2) : !(ntj>=2);
                 const int nt = cutx ? nti : ntj;
-                const int mint = (nt>=4) ? 2 : 1;
+                const int mint = (trial==0 && nt>=4) ? 2 : 1;
                 const double want = (tgt-cum)/w*double(nt);     // tiles of it the share still takes
                 const bool cut = (!whole && nt>=2);
 
@@ -1506,6 +1514,19 @@ void reefamr::place_patches(lexer *p, ghostcell *pgc, vector<vector<unsigned cha
                 cum = 0.0;
             }
         }
+
+        vector<double> sw(np,0.0);
+        for(size_t m=first; m<parts.size(); ++m)
+        sw[share[m-first]] += parts[m].w;
+        for(int r=0; r<np; ++r)
+        tmax[trial] = MAX(tmax[trial],sw[r]);
+        tparts[trial].assign(parts.begin()+first,parts.end());
+        tshare[trial] = share;
+        parts.resize(first);
+        }
+        const int pick = (tmax[1]<0.95*tmax[0]) ? 1 : 0;
+        parts.insert(parts.end(),tparts[pick].begin(),tparts[pick].end());
+        const vector<int> &share = tshare[pick];
 
         // the rank of a share: the most level-0 cells below its pieces, largest overlap first
         vector<double> ov((size_t)np*np,0.0);
