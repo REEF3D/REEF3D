@@ -395,11 +395,11 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     cfd_device *gv = nullptr;
     long gun=0, gconv=0, gfl=0;
 
-    // the convection kept on the device of the rank, the same one (REEF3D_CFD_DEVICE_SHARED)
+    // the convection kept on the device of the rank, the same one (REEF3D_CFD_DEVICE_SHARED). Each
+    // rank on its own: the solve that follows makes the same calls between the ranks either way
     const bool here = g->arrays(c,gv,gun,gconv,gfl) && gv!=nullptr && gv->root()==dev->root() && dev->root()!=dev;
 
-    // all ranks the same way
-    if(pgc->globalsum(here ? 0.0 : 1.0)>0.5)
+    if(!here)
     return false;
 
     const bool tm = cfd_device_clock::on();
@@ -427,23 +427,10 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     H.first=(D!=nullptr) ? 1 : 0;
     H.dtu=dt;
 
+    // no wait here: the first sweep of the solve follows on the same device, and its wait for the
+    // device and the sum over the ranks see a failure of this kernel too
     cfd_device *r = dev->root();
     r->launch(CFK_mpred,H);
-
-    std::string err;
-    bool ok = r->sync(err);
-
-    // all ranks take the predictor of the device or none does
-    ok = pgc->globalsum(ok ? 0.0 : 1.0)<0.5;
-
-    if(!ok)
-    {
-        if(p->mpirank==0)
-        cout<<"N 60: "<<(err.empty() ? std::string("the device of another rank failed") : err)<<" - the diffusion of the momentum runs on the CPU"<<endl;
-
-        failed = true;
-        return false;
-    }
 
     x0dev[c] = true;
 
@@ -460,7 +447,7 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
             if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
             {
                 cout<<"N 60 time predictor: per step "<<(ppred+rpred)/double(npred)<<" = send "<<ppred/double(npred)
-                    <<" + kernels "<<rpred/double(npred)<<" s"<<endl;
+                    <<" + kernels "<<rpred/double(npred)<<" s (launch only: the kernels run with the sweeps)"<<endl;
                 ppred = rpred = 0.0;
                 npred = 0;
             }
