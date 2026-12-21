@@ -52,7 +52,9 @@ using namespace std;
 // The result differs from that of the host solver within the tolerance N 43 (another solver); with N 43
 // at round-off the two agree to round-off (Regression, *_diff_n60_3).
 //
-// Everything else is idiff2_FS (held here): the scalars, apply_u, v, w, and, with the reason printed by
+// apply_u, v, w (the explicit part of D 23 2 at the end of a step) run the same kernel with dapp 1.
+//
+// Everything else is idiff2_FS (held here): the scalars, and, with the reason printed by
 // use(), D 22 other than 1, D 24 > 0, a porous medium, the mesh refinement; a system that the sweeps do
 // not solve in SWEEPMAX sweeps goes to the solver of the host.
 class idiff2_FS_device final : public diffusion, public increment
@@ -81,6 +83,8 @@ private:
     enum {SWEEPMAX=30};
 
     bool solve(lexer*, fdm*, ghostcell*, int c, field &diff, field &u, field &v, field &w, double alpha);
+    bool apply(lexer*, fdm*, ghostcell*, int c, field &D, field &u, field &v, field &w);
+    void refresh(lexer*, int c);
     void build(lexer*, fdm*, ghostcell*);
     void masks(lexer*, int c);
 
@@ -100,6 +104,11 @@ private:
     std::vector<double> keep;
 
     long sentcount = -1;
+
+    // the explicit evaluation (apply): REEF3D_CFD_DEVICE_APPLY=0 leaves it to idiff2_FS
+    bool applyon = true, appsent = false;
+    double aput = 0.0, arun = 0.0;
+    long asteps = 0;
     const double *sU = nullptr, *sV = nullptr, *sW = nullptr;
 
     cfd_device_clock clock;

@@ -37,6 +37,9 @@ Architect: Hans Bihs
 idiff2_FS_device::idiff2_FS_device(lexer *p)
 {
     cpu = new idiff2_FS(p);
+
+    if(const char *e=getenv("REEF3D_CFD_DEVICE_APPLY"))
+    applyon = (atoi(e)!=0);
 }
 
 idiff2_FS_device::~idiff2_FS_device()
@@ -94,17 +97,117 @@ void idiff2_FS_device::idiff_scalar(lexer *p, fdm *a, ghostcell *pgc, solver *ps
 
 void idiff2_FS_device::apply_u(lexer *p, fdm *a, ghostcell *pgc, field &D, field &u, field &v, field &w)
 {
+    if(!apply(p,a,pgc,0,D,u,v,w))
     cpu->apply_u(p,a,pgc,D,u,v,w);
 }
 
 void idiff2_FS_device::apply_v(lexer *p, fdm *a, ghostcell *pgc, field &D, field &u, field &v, field &w)
 {
+    if(!apply(p,a,pgc,1,D,u,v,w))
     cpu->apply_v(p,a,pgc,D,u,v,w);
 }
 
 void idiff2_FS_device::apply_w(lexer *p, fdm *a, ghostcell *pgc, field &D, field &u, field &v, field &w)
 {
+    if(!apply(p,a,pgc,2,D,u,v,w))
     cpu->apply_w(p,a,pgc,D,u,v,w);
+}
+
+// the operator at the velocities u, v, w for component c (idiff2_FS::apply_u, _v, _w; the explicit
+// part of D 23 2 at the end of a step): the kernel of the sweeps with dapp 1, the component read where
+// it lies among the velocities of the cross terms. The velocities and the viscosities go out with the
+// first component (they are those after the projection and the update of the density and viscosity),
+// the result comes back per component. The ghost cells are those the host has set, as for idiff2_FS.
+bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, field &u, field &v, field &w)
+{
+    if(failed || !applyon)
+    return false;
+
+    if(dev==nullptr)
+    {
+        build(p,a,pgc);
+
+        if(failed)
+        return false;
+    }
+
+    const bool tm = cfd_device_clock::on();
+    double t0 = tm ? cfd_device_clock::now() : 0.0;
+    auto lap = [&](double &acc){if(tm){const double t=cfd_device_clock::now(); acc+=t-t0; t0=t;}};
+
+    refresh(p,c);
+
+    if(c==0 || !appsent || sU!=u.V || sV!=v.V || sW!=w.V)
+    {
+    dev->put(oU,u.V,ncell);
+    dev->put(oV,v.V,ncell);
+    dev->put(oW,w.V,ncell);
+    dev->put(oVI,a->visc.V,ncell);
+    dev->put(oED,a->eddyv.V,ncell);
+    sU = u.V; sV = v.V; sW = w.V;
+    appsent = true;
+    }
+
+    // the sweeps of the next solve send their own velocities
+    sentcount = -1;
+
+    cfd_host_par H;
+    H.imin=p->imin; H.jmin=p->jmin; H.kmin=p->kmin;
+    H.imax=p->imax; H.jmax=p->jmax; H.kmax=p->kmax;
+    H.si=p->jmax*p->kmax; H.sj=p->kmax;
+    H.knox=p->knox; H.knoy=p->knoy; H.knoz=p->knoz;
+    H.jdir=p->j_dir; H.mg=marge; H.ipol=c+1;
+    H.aU=int(oU); H.aV=int(oV); H.aW=int(oW); H.aVI=int(oVI); H.aED=int(oED);
+    H.aX0=int(oX0); H.aOUT=int(oOUT); H.bM=int(long(c)*ncell);
+    H.aN0=int(oDN[0]); H.aN1=int(oDN[1]); H.aN2=int(oDN[2]);
+    H.aP0=int(oDP[0]); H.aP1=int(oDP[1]); H.aP2=int(oDP[2]);
+    H.aXI=int(c==0 ? oU : (c==1 ? oV : oW)); H.aYO=int(oXA);
+    H.dapp=1;
+    H.rdt=0.0;
+
+    lap(aput);
+
+    dev->launch(CFK_djac,H);
+
+    std::string err;
+    bool ok = dev->sync(err);
+    lap(arun);
+
+    // all ranks take the result of the device or none does
+    ok = pgc->globalsum(ok ? 0.0 : 1.0)<0.5;
+
+    if(!ok)
+    {
+        if(p->mpirank==0)
+        cout<<"N 60: "<<(err.empty() ? std::string("the device of another rank failed") : err)<<" - the diffusion of the momentum runs on the CPU"<<endl;
+
+        failed = true;
+        return false;
+    }
+
+    keep.resize(size_t(ncell));
+    dev->get(oXA,keep.data(),ncell);
+
+    for(long n=0; n<ncell; ++n)
+    if(in[c][n])
+    D.V[n] = keep[n];
+
+    lap(aput);
+
+    if(tm && c==2)
+    {
+        ++asteps;
+
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+        {
+            cout<<"N 60 time explicit diffusion: per step "<<(aput+arun)/double(asteps)<<" = send and read "<<aput/double(asteps)
+                <<" + kernels "<<arun/double(asteps)<<" s"<<endl;
+            aput = arun = 0.0;
+            asteps = 0;
+        }
+    }
+
+    return true;
 }
 
 void idiff2_FS_device::diff_u(lexer *p, fdm *a, ghostcell *pgc, solver *psolv, field &diff, field &u_in, field &u, field &v, field &w, double alpha)
@@ -245,6 +348,33 @@ void idiff2_FS_device::masks(lexer *p, int c)
     cell();
 }
 
+// the cells of the loop with their cut faces and the lists that follow them: made again only when
+// the flags they come from have changed (a moving body, the bed; the flags DF after the first step)
+void idiff2_FS_device::refresh(lexer *p, int c)
+{
+    const int *fl = (c==0) ? p->flag1 : ((c==1) ? p->flag2 : p->flag3);
+    const int *DF = (c==0) ? p->DF1 : ((c==1) ? p->DF2 : p->DF3);
+    const size_t nb = size_t(ncell)*sizeof(int);
+
+    if(long(sfl[c].size())!=ncell || memcmp(sfl[c].data(),fl,nb)!=0 || memcmp(sdf[c].data(),DF,nb)!=0)
+    {
+    sfl[c].assign(fl,fl+ncell);
+    sdf[c].assign(DF,DF+ncell);
+
+    masks(p,c);
+
+    in[c].assign(size_t(ncell),0);
+    for(long n=0; n<ncell; ++n)
+    in[c][n] = mask[c][n]>=128 ? 1 : 0;
+
+    cfd_shell_lists(in[c],p->imax,p->jmax,p->kmax,-1,4,3,pull[c],push[c]);
+
+    unsigned char *fb = dev->bytes() + long(c)*ncell;
+    for(long n=0; n<ncell; ++n)
+    fb[n] = mask[c][n];
+    }
+}
+
 bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &diff, field &u, field &v, field &w, double alpha)
 {
     if(failed)
@@ -275,31 +405,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     ghost();
     lap(tgc);
 
-    // the cells of the loop with their cut faces and the lists that follow them: made again only when
-    // the flags they come from have changed (a moving body, the bed; the flags DF after the first step)
-    {
-    const int *fl = (c==0) ? p->flag1 : ((c==1) ? p->flag2 : p->flag3);
-    const int *DF = (c==0) ? p->DF1 : ((c==1) ? p->DF2 : p->DF3);
-    const size_t nb = size_t(ncell)*sizeof(int);
-
-    if(long(sfl[c].size())!=ncell || memcmp(sfl[c].data(),fl,nb)!=0 || memcmp(sdf[c].data(),DF,nb)!=0)
-    {
-    sfl[c].assign(fl,fl+ncell);
-    sdf[c].assign(DF,DF+ncell);
-
-    masks(p,c);
-
-    in[c].assign(size_t(ncell),0);
-    for(long n=0; n<ncell; ++n)
-    in[c][n] = mask[c][n]>=128 ? 1 : 0;
-
-    cfd_shell_lists(in[c],p->imax,p->jmax,p->kmax,-1,4,3,pull[c],push[c]);
-
-    unsigned char *fb = dev->bytes() + long(c)*ncell;
-    for(long n=0; n<ncell; ++n)
-    fb[n] = mask[c][n];
-    }
-    }
+    refresh(p,c);
 
     // the velocities of the cross terms and the viscosities: once per step
     if(sentcount!=p->count || sU!=u.V || sV!=v.V || sW!=w.V)
