@@ -437,11 +437,13 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
                    device float *cf [[buffer(22)]], device float *cu [[buffer(23)]],
                    constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                    threadgroup float *U [[threadgroup(0)]],
-                   uint2 gid [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
-                   uint tg [[threads_per_threadgroup]])
+                   uint2 gid [[threadgroup_position_in_grid]], uint2 tid [[thread_position_in_threadgroup]],
+                   uint2 tg [[threads_per_threadgroup]])
 {
+    //  the position attributes all of one vector type (the Metal compiler takes no mix of uint and uint2);
+    //  the threadgroup is one-dimensional
     if(gate>=0 && ks[gate]==0.0f) return;
-    rmg_tile_run(X,int(gid.x),int(gid.y),tid,tg,U,f,u,uo,an,as,aw,ae,ab,hc,cti,act,
+    rmg_tile_run(X,int(gid.x),int(gid.y),tid.x,tg.x,U,f,u,uo,an,as,aw,ae,ab,hc,cti,act,
                  cp,cn,cs,cw,ce,ct,cb,ctc,mc,ml,cf,cu);
 }
 

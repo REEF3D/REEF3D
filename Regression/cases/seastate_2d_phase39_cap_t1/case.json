@@ -1,0 +1,16 @@
+{
+ "base": "seastate_2d_phase39_cap",
+ "ctrl_set": {
+  "A 798": "1"
+ },
+ "same_as": "seastate_2d_phase39_cap",
+ "description": "seastate_2d_phase39_cap with one thread; bitwise the same as with 2 threads",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "the threads of the reference device do not change the result"
+ ]
+}

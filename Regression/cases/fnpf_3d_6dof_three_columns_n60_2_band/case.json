@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_6dof_three_columns_n60_2",
+ "env": {
+  "REEF3D_FNPF_DEVICE_STEPFILL": "0"
+ },
+ "same_as": "fnpf_3d_6dof_three_columns_n60_2",
+ "same_as_rtol": 0.0,
+ "description": "fnpf_3d_6dof_three_columns_n60_2 without the fields of every step for the regression dump (REEF3D_FNPF_DEVICE_STEPFILL=0): the host keeps the state of the body only in the band of 8 columns around it (fdm_fnpf::colmask), the whole grid only at the end; the same final state and 6DOF outputs as fnpf_3d_6dof_three_columns_n60_2, bit for bit.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "6dof",
+  "floating"
+ ],
+ "covers": [
+  "FNPF device (N 60 2): resolved bodies (X 10), the host state of the body in its band only"
+ ],
+ "architect": "Hans Bihs"
+}
