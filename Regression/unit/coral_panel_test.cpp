@@ -3494,6 +3494,133 @@ static void test_rankine_steady_surface()
           fmt("steady_surface, Wigley III Fn 0.3 lambda/L 1.5: heave %.4f (on z = 0 %.4f), pitch %.4f (%.4f)", z3, z2, t3, t2));
 }
 
+// the Wigley hull with wall-sided freeboard rows up to z = F (nf rows), below z = 0 as panel_mesh::wigley
+static panel_mesh wigley_freeboard(double L, double B, double T, int nx, int nz, double a2, double F, int nf)
+{
+    panel_mesh m = panel_mesh::wigley(L, B, T, nx, nz, a2);
+    auto y0 = [&](double x) {const double q = 4.0*x*x/(L*L); return 0.5*B*(1.0 - q)*(1.0 + a2*q);};
+    for(int sg : {-1, 1})
+        for(int i = 0; i < nx; ++i)
+            for(int k = 0; k < nf; ++k)
+            {
+                const double xa = -0.5*L + L*i/nx, xb = -0.5*L + L*(i + 1)/nx, za = F*k/nf, zb = F*(k + 1)/nf;
+                std::vector<Vec3> v = {Vec3(xa, sg*y0(xa), za), Vec3(xb, sg*y0(xb), za), Vec3(xb, sg*y0(xb), zb), Vec3(xa, sg*y0(xa), zb)};
+                panel_mesh t;
+                t.add(v, 0);
+                if(t.p.empty()) continue;
+                if(t.p[0].n(1)*sg < 0.0) {std::reverse(v.begin(), v.end()); t.p.clear(); t.add(v, 0);}
+                m.p.push_back(t.p[0]);
+            }
+    return m;
+}
+
+static void test_hull_cut()
+{
+    // a flared side y = b + sl z, rows of 0.03 m from z = -0.15 to +0.06, cut at zeta(x) between the rows: the vertices on
+    // the side and not above zeta, the area that of the side up to the chords between the cut points, one waterline
+    // edge per column with its ends on zeta; zeta within snap of a row: that row's vertices put on it, no slivers
+    {
+        const double b = 0.2, sl = 0.3;
+        panel_mesh pm;
+        for(int i = 0; i < 10; ++i)
+            for(int k = -2; k < 5; ++k)
+            {
+                const double xa = 0.1*i, xb = 0.1*(i + 1), za = -0.03*k, zc = -0.03*(k + 1);
+                pm.add({Vec3(xa, b + sl*za, za), Vec3(xb, b + sl*za, za), Vec3(xb, b + sl*zc, zc), Vec3(xa, b + sl*zc, zc)}, 0);
+            }
+        auto zeta = [](double x) {return 0.01 + 0.005*std::cos(3.0*x);};
+        std::vector<int> mask;
+        std::vector<Vec3> wp;
+        const std::vector<panel> h = hull_cut(pm.p, zeta, 1.0e-4, &mask, &wp);
+        double eplane = 0.0, eabove = 0.0, ewl = 0.0, A = 0.0, A0 = 0.0;
+        int nwl = 0;
+        for(size_t i = 0; i < h.size(); ++i)
+        {
+            A += h[i].area;
+            for(int k = 0; k < h[i].nv; ++k)
+            {
+                const Vec3 &v = h[i].v[k];
+                eplane = std::max(eplane, std::fabs(v(1) - (b + sl*v(2))));
+                eabove = std::max(eabove, v(2) - zeta(v(0)));
+                if((mask[i] >> k) & 1)
+                {
+                    ++nwl;
+                    const Vec3 &c = h[i].v[(k + 1)%h[i].nv];
+                    ewl = std::max({ewl, std::fabs(v(2) - zeta(v(0))), std::fabs(c(2) - zeta(c(0)))});
+                }
+            }
+        }
+        for(int i = 0; i < 10; ++i) A0 += 0.1*(0.15 + 0.5*(zeta(0.1*i) + zeta(0.1*(i + 1))))*std::sqrt(1.0 + sl*sl);
+        check(eplane < 1e-12 && eabove < 1e-12 && ewl < 1e-12 && std::fabs(A/A0 - 1.0) < 1e-12 && nwl == 10 && wp.size() == 20 &&
+              h.size() == 60 && mask.size() == h.size(),
+              fmt("hull_cut: flared side, on its plane, none above zeta, the waterline on zeta (largest error %.1e), %.0f waterline "
+                  "edges, the area %.10f / %.10f", std::max({eplane, eabove, ewl}), nwl, A, A0));
+        auto zs = [](double x) {return 0.03 + 0.5e-4*std::cos(3.0*x);};
+        const std::vector<panel> hs = hull_cut(pm.p, zs, 1.0e-4, &mask, &wp);
+        double amin = 1e300, ez = 0.0;
+        for(const panel &q : hs) {amin = std::min(amin, q.area); for(int k = 0; k < q.nv; ++k) ez = std::max(ez, q.v[k](2) - zs(q.v[k](0)));}
+        check(hs.size() == 60 && amin > 0.5*0.1*0.03 && ez < 1e-4,      // (the panels' planes through the vertices on zeta)
+              fmt("hull_cut: zeta within snap of a row: %.0f panels, the smallest %.2e m^2 (no slivers)", (double)hs.size(), amin));
+    }
+    // dry_transom: a box's aft face (x = 0, facing -x) taken out with its masks, the bottom and the sides kept (also the
+    // sides' panels at x = 0 .. 0.1, whose vertices are not all in the aft plane)
+    {
+        panel_mesh pm;
+        pm.add({Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.1, 0.0), Vec3(0.0, 0.1, -0.1), Vec3(0.0, 0.0, -0.1)}, 0);      // aft face, n -x
+        pm.add({Vec3(0.0, 0.1, 0.0), Vec3(0.0, 0.2, 0.0), Vec3(0.0, 0.2, -0.1), Vec3(0.0, 0.1, -0.1)}, 0);
+        pm.add({Vec3(0.0, 0.2, -0.1), Vec3(0.1, 0.2, -0.1), Vec3(0.1, 0.2, 0.0), Vec3(0.0, 0.2, 0.0)}, 0);      // side
+        pm.add({Vec3(0.0, 0.0, -0.1), Vec3(0.1, 0.0, -0.1), Vec3(0.1, 0.2, -0.1), Vec3(0.0, 0.2, -0.1)}, 0);    // bottom, n -z
+        std::vector<panel> h = pm.p;
+        std::vector<int> mask = {1, 2, 3, 4};
+        const double nx0 = h[0].n(0);
+        const int nd = dry_transom(h, &mask);
+        check(nx0 < -0.99 && nd == 2 && h.size() == 2 && mask.size() == 2 && mask[0] == 3 && mask[1] == 4 && std::fabs(h[0].n(1)) > 0.99,
+              fmt("dry_transom: the aft face's %.0f panels taken out (n_x %.2f), %.0f left with their masks", nd, nx0, (double)h.size()));
+    }
+    // the nonlinear steady flow of the Wigley hull with its freeboard cut at the wave against the band (Fn 0.3, 80 x 16):
+    // within 3 % in Cw; Dawson's linear solution the same (below z = 0 the same panels)
+    const double L = 3.0, g = 9.81, rho = 999.1;
+    {
+        resistance_options o;
+        o.rho = rho; o.g = g; o.L = L; o.U = {0.3*std::sqrt(g*L)}; o.michell = false; o.nonlinear = 15; o.nl_raise = 1.5;
+        o.fs_points = 3; o.verbose = false;
+        const auto rb = ship_resistance(panel_mesh::wigley(L, 0.3, 0.1875, 80, 16, 0.0), o);
+        const auto rc = ship_resistance(wigley_freeboard(L, 0.3, 0.1875, 80, 16, 0.0, 0.1, 6), o);
+        const double cb = rb[0].cw(rb[0].nl_R, rho), cc = rc[0].cw(rc[0].nl_R, rho);
+        check(rb[0].nl_converged && rc[0].nl_converged && std::fabs(cc/cb - 1.0) < 0.03 &&
+              std::fabs(rc[0].dawson_p/rb[0].dawson_p - 1.0) < 1e-6,
+              fmt("nonlinear steady flow, Wigley Fn 0.3: the hull with its freeboard cut at the wave Cw %.4e (%.0f steps), the band %.4e "
+                  "(%.0f steps)", cc, rc[0].nl_steps, cb, rb[0].nl_steps));
+    }
+    // steady_surface on Wigley III (Fn 0.3, lambda/L 1.5, the mesh of test_rankine_steady_surface): ss_freeboard against the
+    // band, heave and pitch within 2 %
+    {
+        const panel_mesh pm = panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2);
+        const double U = 0.3*std::sqrt(g*L);
+        auto motions = [&](bool cut, double &za, double &th)
+        {
+            rankine_options ro;
+            ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false;
+            ro.steady_wave = U; ro.steady_surface = true;
+            if(cut) ro.ss_freeboard = wigley_freeboard(L, 0.3, 0.1875, 30, 6, 0.2, 0.06, 3);
+            seakeeping_options so;
+            so.U = U;
+            so.cog = Vec3(0.0, 0.0, -0.0175);
+            so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+            so.free = {2, 4};
+            so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+            const seakeeping_result r = rankine_seakeeping(pm, ro).solve(so)[0];
+            za = std::abs(r.xi(2)); th = std::abs(r.xi(4))*L/(2.0*M_PI);
+        };
+        double zb, tb, zc, tc;
+        motions(false, zb, tb);
+        motions(true, zc, tc);
+        check(std::fabs(zc/zb - 1.0) < 0.02 && std::fabs(tc/tb - 1.0) < 0.02,
+              fmt("steady_surface, Wigley III: the hull with its freeboard cut at zeta_s heave %.4f, pitch %.4f; the band %.4f, %.4f",
+                  zc, tc, zb, tb));
+    }
+}
+
 int main()
 {
     test_special();
@@ -3548,6 +3675,7 @@ int main()
     test_rankine_fs_dawson();
     test_rankine_fs_phizz();
     test_rankine_steady_surface();
+    test_hull_cut();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

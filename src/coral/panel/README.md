@@ -1226,6 +1226,25 @@ within 0.1 % (Wigley III Fn 0.3 λ/L 1.5); dense and iterative within 7e-7. Wigl
 validation/27_steady_surface): following waves λ/L 1.25 / 1.5 / 2.0 pitch 0.356 / 0.479 / 0.697 -> 0.348 / 0.479 / 0.702
 (measured 0.23 / 0.33 / 0.54); head waves λ/L 1.25 pitch +3 %, σ 11.2 -> 8.2 (measured 9.4).
 
+`ss_freeboard <mesh>` (the hull meshed above the still water level too): the hull cut at zeta_s (`hull_cut`: vertices
+within 2 % of the waterline panels' size put on the surface, edges cut where they cross it, per panel the mask of its
+waterline edges) instead of the band; the double body stays on the hull at rest, the base flow on every cut panel as
+on a moved one; the Kochin function on the cut panels lowered to z = 0. With `steady_nonlinear` (and in resistance with
+a freeboard mesh and `nonlinear`) the nonlinear steady flow cuts it at its wave each step, and Dawson's grid follows the
+cut waterline. Unit test: a flared side cut to round-off (area, waterline edges, no slivers at the snap); Wigley Fn 0.3
+nonlinear Cw 1.579e-3 cut, 1.604e-3 band; Wigley III steady_surface heave 1.087 / 1.084, pitch 1.188 / 1.191 (cut /
+band). KCS following waves λ/L 1.5 on Dawson's wave: pitch 0.489 cut, 0.480 band.
+
+The dry transom (`solve_nonlinear` on the cut hull): the aft-most plane's panels facing aft taken out (`dry_transom`);
+where the hull ends at an open edge below the wave, the grid's column boundary moved onto it, the lines behind not
+shifted, and per line a transom point behind the edge (elevation z_t, Bernoulli's row, the line's differences starting
+there); the wave at the hull ahead of the transom taken beside it. The transom's lines are fixed by the geometry (behind
+the transom's plane), z_t = min(the edge's z, the wave beside the transom). `nl_tol` of the Rankine input. Unit test: a box's aft
+face taken out with its masks. KCS (nl_relax 0.5): the change falls to 1.3e-3 m in 8 steps (as on the band's hull), then
+grows by about 1.8 per step and breaks at step 15 (not converged to nl_tol 1e-4; the motions below are from step 8 with
+nl_tol 4e-4); R 6 - 12 N (band 26 N). Pitch in following waves λ/L 1.25 / 1.5 / 2.0 on that flow 0.349 / 0.487 / 0.711 (linear wave 0.348 /
+0.479 / 0.702, band 0.425 / 0.604 / 0.925, measured 0.23 / 0.33 / 0.54).
+
 ## Accuracy and cost
 
 - Against Capytaine 3.0 on the same meshes: 1e-4 – 5e-4 (hemisphere, truncated cylinder, OC3 spar), with and without lid.

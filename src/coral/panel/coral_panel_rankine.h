@@ -156,9 +156,17 @@ namespace coral
         // the double-body flow. Includes fs_dawson and fs_phizz (their terms are in the condition). The near and far
         // field added resistance keep the waterline at z = 0 (not consistent with it yet)
         bool steady_surface = false;
-        double ss_band = 0.0;              // the band's depth [m] (0: four times the largest |zeta_s| at the waterline, at
-                                           // least a quarter of the draft)
+        double ss_band = 0.0;              // the band's depth [m] (0: four times the deepest trough of zeta_s at the
+                                           // waterline, at least a quarter of the draft, at most 0.6 of it)
         double ss_scale = 1.0;             // zeta_s and the steady wave in the free-surface condition times this (tests)
+        // ss_freeboard: the hull with its freeboard (both sides; below z = 0 the hull of the mesh given, not necessarily
+        // its panels): steady_surface cuts it at zeta_s (hull_cut) instead of moving the band (ss_band unused), and
+        // steady_nonlinear cuts it at its wave
+        panel_mesh ss_freeboard;
+        // steady_nonlinear > 0: the steady wave of steady_surface from the nonlinear steady flow (dawson_solver::
+        // solve_nonlinear, at most this many steps; nl_raise, nl_relax, nl_tol as resistance_options) instead of Dawson's linear one
+        int steady_nonlinear = 0;
+        double nl_raise = 1.5, nl_relax = 1.0, nl_tol = 1.0e-4;
         // near_fade: two flows in one call. The motions, A, B and the wave forces from this flow as it is (near field
         // off); the added resistance (near and far field) and the waterline's relative motion from a second solve with
         // these fades and fade_potential, which is given the motions of the first. For hulls whose motions want the
@@ -270,13 +278,6 @@ namespace coral
         bool verbose = true;
     };
 
-    // the hull's panels with the waterline moved to z = delta(x) (rankine_options::steady_surface): a vertex at depth z
-    // above -zb moves up by dz = delta(x) (1 + z/zb) along the hull's section, dy = -(n_z/n_y) dz with the mean normal of
-    // the panels at that vertex (|dy/dz| at most 3), x kept; the rest unchanged. dyw: per waterline vertex (z = 0) its
-    // x and dy (the waterline's shift), sorted in x
-    std::vector<panel> hull_band(const std::vector<panel> &h, const std::function<double(double)> &delta, double zb,
-                                 std::vector<std::pair<double, double>> *dyw = nullptr);
-
     class rankine_seakeeping
     {
     public:
@@ -345,6 +346,10 @@ namespace coral
         // waterline's shift in y (x, dy sorted), the steady surface at (x, y) faded (ss_zeta) and the waterline's height
         std::vector<panel> hull0;
         std::vector<std::pair<double, double>> wl_dy;
+        // ss_freeboard: per hull panel its edges on zeta_s (bit k: v[k] to the next vertex); whether edge k of panel i is
+        // on the waterline (at rest, the band's at rest, the cut's on zeta_s)
+        std::vector<int> wl_mask;
+        bool wl_edge(int i, int k) const;
         double ss_zeta(double x, double y) const;
         double wl_shift(double x) const;
         Vec3 fs_steady(const Vec3 &x) const;   // the base flow's velocity at a free-surface point per U = 1 (before base_flow)

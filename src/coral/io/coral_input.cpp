@@ -3012,6 +3012,18 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             ro.fs_points = (int)it.get("fs_points", (double)ro.fs_points);
             if(ro.fs_points < 2 || ro.fs_points > 8) it.fail("fs_points <n>: 2 to 8 points of the upwind difference (Dawson: 4)");
             if(it.has("free_surface")) ro.fs_out = path(it.word("free_surface"));
+            // nonlinear <n> [nl_raise <x>] [nl_relax <x>] [nl_tol <x>]: the nonlinear steady flow (Raven's iteration)
+            if(k=="resistance" && it.has("nonlinear"))
+            {
+                ro.nonlinear = (int)it.get("nonlinear", 0.0);
+                if(ro.nonlinear < 1) it.fail("nonlinear <n>: at least one step");
+                if(ro.running_trim) it.fail("nonlinear: not with running_trim (fixed sinkage and trim)");
+                if(!ro.dawson) it.fail("nonlinear: Dawson's method");
+            }
+            ro.nl_raise = it.get("nl_raise", ro.nl_raise);
+            ro.nl_relax = it.get("nl_relax", ro.nl_relax);
+            ro.nl_tol = it.get("nl_tol", ro.nl_tol);
+            if(!(ro.nl_raise > 0.0) || !(ro.nl_relax > 0.0 && ro.nl_relax <= 1.0) || !(ro.nl_tol > 0.0)) it.fail("nl_raise > 0, 0 < nl_relax <= 1, nl_tol > 0");
             if(k=="resistance" && it.has("hull_pressure"))
             {
                 if(!ro.dawson) it.fail("hull_pressure <prefix>: Dawson's method");
@@ -3247,8 +3259,29 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.steady_surface = it.has("steady_surface");
                 if(rk.steady_surface && !(rk.steady_wave > 0.0)) it.fail("steady_surface: with steady_wave");
                 rk.ss_band = it.get("ss_band", rk.ss_band);
+                // steady_nonlinear <n>: the steady wave of steady_surface from the nonlinear steady flow (nl_raise, nl_relax,
+                // nl_tol)
+                if(it.has("steady_nonlinear"))
+                {
+                    rk.steady_nonlinear = (int)it.get("steady_nonlinear", 0.0);
+                    if(rk.steady_nonlinear < 1 || !rk.steady_surface) it.fail("steady_nonlinear <n>: at least one step, with steady_surface");
+                }
+                rk.nl_raise = it.get("nl_raise", rk.nl_raise);
+                rk.nl_relax = it.get("nl_relax", rk.nl_relax);
+                rk.nl_tol = it.get("nl_tol", rk.nl_tol);
+                if(!(rk.nl_tol > 0.0)) it.fail("nl_tol > 0");
                 rk.ss_scale = it.get("ss_scale", rk.ss_scale);
                 if(rk.ss_band < 0.0) it.fail("ss_band <m>: not negative");
+                // ss_freeboard <mesh>: the hull with its freeboard (as the panel mesh: its scale, rotz, at), cut at the steady
+                // wave instead of the band
+                if(it.has("ss_freeboard"))
+                {
+                    if(!rk.steady_surface) it.fail("ss_freeboard <mesh>: with steady_surface");
+                    panel_mesh f;
+                    try {f = panel_mesh::read(path(it.word("ss_freeboard")));}
+                    catch(const std::exception &e) {it.fail(e.what());}
+                    rk.ss_freeboard.append(f, 0, sc, rz, at);
+                }
                 // generalized modes (coral_panel_modes.h): 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or
                 // 'mode bending <n> <x0> <x1> [axis <z>]'; their structure (modal mass, stiffness, damping) from
                 // 'modal <name>', a modal structure defined before, else the mass and frequency of the shapes' file

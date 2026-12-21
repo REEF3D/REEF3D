@@ -67,6 +67,7 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_mesh.h"
 #include<string>
 #include<complex>
+#include<functional>
 #include<memory>
 #include<vector>
 
@@ -112,6 +113,17 @@ namespace coral
         double gmres_tol = 1.0e-10;        //   relative residual
         int gmres_restart = 100;
         int gmres_maxit = 3000;
+        // nonlinear > 0: after Dawson's solution the nonlinear steady flow by Raven's iteration (solve_nonlinear), at most
+        // this many steps: the free surface and the hull's waterline on the last elevation, sources raised nl_raise panel
+        // sizes above it, the combined condition linearised about the last flow; until the elevation changes by less than
+        // nl_tol of the transverse wave 2 pi U^2/g; nl_relax the share of each step's change of the elevation. Near the
+        // grid's downstream and outer edges (the last 15 %) the elevation is held at the first step's (Dawson's), where
+        // the truncated grid lets the steps grow. Dense LU, fixed sinkage and trim. nl_raise 1.5: with 1 and 0.6 the
+        // Wigley hull at Fn 0.3 diverged, with 1.5 and 2 it converged
+        int nonlinear = 0;
+        double nl_raise = 1.5;
+        double nl_tol = 1.0e-4;
+        double nl_relax = 1.0;
         bool verbose = true;
     };
 
@@ -139,6 +151,13 @@ namespace coral
         double S_run = 0.0;                //   the wetted surface at the running position (cw is per S, at rest)
         double res_fz = 0.0, res_my = 0.0; //   what is left of the balance [N, N m]
         int n_hull = 0, n_fs = 0;          //   panels (half the hull, half the free surface)
+        // nonlinear: the steps taken, the last change of the elevation [m], converged, the resistance by the pressure
+        // (hydrostatic and dynamic) on the hull wetted up to the wave [N], its vertical force [N] and the largest |zeta| at
+        // the hull [m]
+        int nl_steps = 0;
+        double nl_eta = 0.0;
+        bool nl_converged = false;
+        double nl_R = 0.0, nl_fz = 0.0, nl_zwl = 0.0;
         double cw(double R, double rho) const {return R/(0.5*rho*U*U*S);}
     };
 
@@ -154,6 +173,20 @@ namespace coral
     std::complex<double> panel_exp_integral(const panel &q, const Eigen::Vector3cd &a);
 
     hull_waterline waterline(const panel_mesh &m);
+    // the hull's panels with the waterline moved to z = delta(x) (rankine_options::steady_surface, dawson_solver::solve_nonlinear): a vertex at depth z
+    // above -zb moves up by dz = delta(x) (1 + z/zb) along the hull's section, dy = -(n_z/n_y) dz with the mean normal of
+    // the panels at that vertex (|dy/dz| at most 3), x kept; the rest unchanged. dyw: per waterline vertex (z = 0) its
+    // x and dy (the waterline's shift), sorted in x
+    std::vector<panel> hull_band(const std::vector<panel> &h, const std::function<double(double)> &delta, double zb,
+                                 std::vector<std::pair<double, double>> *dyw = nullptr);
+    // the hull wetted up to z = zeta(x): the panels of a mesh with its freeboard cut at that surface (a pentagon as a
+    // quadrilateral and a triangle; vertices within snap of the surface moved onto it, no slivers), per panel the mask of
+    // its edges on the surface (bit k: v[k] to the next vertex) and the ends of those edges (pairs)
+    // a dry transom: the panels of the cut hull's aft-most plane facing aft (n_x < -0.9, every vertex at its least x) taken
+    // out (with their masks); returns how many
+    int dry_transom(std::vector<panel> &h, std::vector<int> *mask = nullptr);
+    std::vector<panel> hull_cut(const std::vector<panel> &h, const std::function<double(double)> &zeta, double snap,
+                                std::vector<int> *wl_mask = nullptr, std::vector<Vec3> *wl_pts = nullptr);
 
     // Michell's wave resistance [N] of the hull at speed U
     double michell_resistance(const panel_mesh &m, double U, const resistance_options &o);
@@ -195,6 +228,17 @@ namespace coral
         // at (x, y), interpolated and faded as fs_wave_velocity (zero upstream of the grid; |y| by symmetry: V_y, H_xy,
         // H_yz, T_xy, T_yz odd in y) [m, m/s, 1/s, 1/(m s)]
         void surface_at(double x, double y, double &zeta, Vec3 &V, double H[6], double T[6]) const;
+        // the nonlinear steady flow after solve and wave_field (resistance_options::nonlinear, validation/27_steady_surface
+        // DESIGN.md): fills nl_* of r; then fs_zeta, the wave's fields (wave_velocity, fs_wave_velocity, surface_at,
+        // hull_wave) are those of the nonlinear flow less the double body, on its surface (surface_field keeps them)
+        void solve_nonlinear(double U, resistance_result &r);
+        bool nonlinear() const {return nl;}
+        // the hull with its freeboard (both sides, the same hull as m below z = 0): solve_nonlinear cuts it at the wave
+        // (hull_cut) instead of moving the hull at rest's band (hull_band)
+        void set_freeboard(const panel_mesh &mf);
+        // the steady wave's velocity on a panel of a hull wetted up to the wave: wave_velocity just off the panel, its
+        // tangential part
+        Vec3 wave_on(const panel &q) const;
         std::vector<Vec3> hull_wave;       // grad phi at the hull centroids (half y > 0) of the last solve
         int n_hull() const {return nH;}
     private:
@@ -216,6 +260,19 @@ namespace coral
         std::vector<double> geta;
         std::vector<Vec3> fs_wv, fs_wv3;           // the wave's velocity at the centroids: horizontal part, all of it
         std::vector<Eigen::Matrix<double, 13, 1>> sf;   // surface_field: zeta, H (6), T (6)
+        // the nonlinear flow: its hull (cut at the wave), raised free-surface sources, strengths, speed; the double body's
+        // velocity per U = 1 at x, the nonlinear flow's (self: a hull panel's own centroid)
+        bool nl = false;
+        std::vector<panel> nl_hull, nl_src, full;   // (full: set_freeboard's half y > 0)
+        Eigen::VectorXd nl_sig;
+        double nl_U = 0.0;
+        Vec3 db_at(const Vec3 &x) const;
+        Vec3 nl_at(const Vec3 &x, int self = -1) const;
+        // the nonlinear flow on the hull with its freeboard: the cut waterline's shift in y (x, dy; sorted, one per x), the
+        // free-surface grid's lines moved with it (nl_shift: beyond the waterline's ends falling to 0 over one column)
+        std::vector<std::pair<double, double>> nl_dy;
+        bool nl_transom = false;                   // (the hull ends open at its aft end: no shift aft of it)
+        double nl_shift(double x) const;
         // the cell of the grid's centroids at (x, y): corner (i0, j0), weights a, b, the fade s, the sign of y; false
         // upstream of the grid
         bool grid_cell(double x, double y, int &i0, int &j0, double &a, double &b, double &s, double &sg) const;
