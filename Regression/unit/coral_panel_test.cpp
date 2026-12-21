@@ -3427,6 +3427,73 @@ static void test_rankine_fs_phizz()
     check(z4 == z3 && t4 == t3 && r4 == r3, "fs_phizz: about the uniform stream (no double body) nothing changes");
 }
 
+// steady_surface (rankine_options::steady_surface): the hull's band on a flared side (planar, y = b + s z: the moved
+// vertices stay on the plane, the waterline at delta(x), the waterline's shift s delta); the condition about the double
+// body's surface z = 0 (without steady_wave) against fs_dawson + fs_phizz (the same terms, other differences); Wigley III
+// with Dawson's steady wave: dense and iterative agree, the motions near those on z = 0
+static void test_rankine_steady_surface()
+{
+    {
+        const double b = 0.2, sl = 0.3, zb = 0.1;
+        std::vector<panel> side;
+        panel_mesh pm;
+        for(int i = 0; i < 10; ++i)
+            for(int k = 0; k < 5; ++k)
+            {
+                const double xa = 0.1*i, xb = 0.1*(i + 1), za = -0.03*k, zc = -0.03*(k + 1);
+                pm.add({Vec3(xa, b + sl*za, za), Vec3(xb, b + sl*za, za), Vec3(xb, b + sl*zc, zc), Vec3(xa, b + sl*zc, zc)}, 0);   // n_y > 0
+            }
+        auto delta = [](double x) {return 0.02*std::cos(3.0*x);};
+        std::vector<std::pair<double, double>> dyw;
+        const std::vector<panel> h = hull_band(pm.p, delta, zb, &dyw);
+        double eplane = 0.0, ewl = 0.0, eshift = 0.0, emoved = 0.0;
+        for(size_t i = 0; i < h.size(); ++i)
+            for(int k = 0; k < h[i].nv; ++k)
+            {
+                const Vec3 &v = h[i].v[k], &v0 = pm.p[i].v[k];
+                eplane = std::max(eplane, std::fabs(v(1) - (b + sl*v(2))));
+                if(std::fabs(v0(2)) < 1e-12) ewl = std::max(ewl, std::fabs(v(2) - delta(v(0))));
+                const double dz = v0(2) > -zb ? delta(v0(0))*(1.0 + v0(2)/zb) : 0.0;
+                emoved = std::max(emoved, std::fabs(v(2) - v0(2) - dz) + std::fabs(v(0) - v0(0)));
+            }
+        for(const auto &d : dyw) eshift = std::max(eshift, std::fabs(d.second - sl*delta(d.first)));
+        check(eplane < 1e-12 && ewl < 1e-12 && emoved < 1e-12 && eshift < 1e-12 && dyw.size() == 20,
+              fmt("hull_band: flared side, the moved vertices on its plane (%.1e), the waterline at delta (%.1e), dz (%.1e), the "
+                  "waterline's shift (%.1e)", eplane, ewl, emoved, eshift));
+    }
+    const double L = 3.0, g = 9.81, rho = 999.1;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    const double U = 0.3*std::sqrt(g*L);
+    auto motions = [&](bool sw, bool ss, int solver, double &za, double &th, double &rn)
+    {
+        rankine_options ro;
+        ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false; ro.solver = solver;
+        ro.steady_wave = sw ? U : 0.0; ro.steady_surface = ss; ro.fs_dawson = !ss; ro.fs_phizz = !ss;
+        seakeeping_options so;
+        so.U = U;
+        so.cog = Vec3(0.0, 0.0, -0.0175);
+        so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+        so.free = {2, 4};
+        so.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+        const seakeeping_result r = rankine_seakeeping(pm, ro).solve(so)[0];
+        za = std::abs(r.xi(2)); th = std::abs(r.xi(4))*L/(2.0*M_PI); rn = r.raw_near;
+    };
+    double z0, t0, r0, z1, t1, r1, z2, t2, r2, z3, t3, r3, z4, t4, r4;
+    motions(false, false, 0, z0, t0, r0);
+    motions(false, true, 0, z1, t1, r1);
+    motions(true, false, 0, z2, t2, r2);
+    motions(true, true, 0, z3, t3, r3);
+    motions(true, true, 1, z4, t4, r4);
+    const double d0 = std::max(std::fabs(z1/z0 - 1.0), std::fabs(t1/t0 - 1.0));
+    check(d0 < 3e-3, fmt("steady_surface on z = 0 (no steady wave) against fs_dawson + fs_phizz: heave %.4f / %.4f, pitch %.4f / %.4f",
+                         z1, z0, t1, t0));
+    const double dsv = std::max({std::fabs(z4/z3 - 1.0), std::fabs(t4/t3 - 1.0), std::fabs(r4/r3 - 1.0)});
+    check(dsv < 2e-3, fmt("steady_surface: dense and iterative solver agree within %.1e", dsv));
+    check(std::fabs(z3/z2 - 1.0) < 0.05 && std::fabs(t3/t2 - 1.0) < 0.05,
+          fmt("steady_surface, Wigley III Fn 0.3 lambda/L 1.5: heave %.4f (on z = 0 %.4f), pitch %.4f (%.4f)", z3, z2, t3, t2));
+}
+
 int main()
 {
     test_special();
@@ -3480,6 +3547,7 @@ int main()
     test_rankine_steady_wave();
     test_rankine_fs_dawson();
     test_rankine_fs_phizz();
+    test_rankine_steady_surface();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

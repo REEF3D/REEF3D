@@ -185,6 +185,16 @@ namespace coral
         Vec3 wave_velocity(const Vec3 &x) const;
         void wave_field();
         Vec3 fs_wave_velocity(double x, double y) const;
+        // the steady surface for the Rankine seakeeping (rankine_options::steady_surface), once after wave_field:
+        // per free-surface centroid the elevation zeta (double body and wave), the wave's velocity V (all three
+        // components, on the water's side of the sources), its derivatives H_ij = phi_ij and T_ij = phi_ijz on z = 0:
+        // the horizontal ones by a least-squares quadratic over the 3 x 3 neighbours in the grid, the vertical ones from
+        // Laplace's equation and curl V = 0 (phi_zz = -phi_xx - phi_yy, phi_xz = d/dx phi_z, ...). The order of H and T:
+        // xx, yy, zz, xy, xz, yz
+        void surface_field();
+        // at (x, y), interpolated and faded as fs_wave_velocity (zero upstream of the grid; |y| by symmetry: V_y, H_xy,
+        // H_yz, T_xy, T_yz odd in y) [m, m/s, 1/s, 1/(m s)]
+        void surface_at(double x, double y, double &zeta, Vec3 &V, double H[6], double T[6]) const;
         std::vector<Vec3> hull_wave;       // grad phi at the hull centroids (half y > 0) of the last solve
         int n_hull() const {return nH;}
     private:
@@ -204,7 +214,11 @@ namespace coral
         int gx = 0, gy = 0;
         double gx0 = 0.0, gdx = 0.0, gW = 0.0;
         std::vector<double> geta;
-        std::vector<Vec3> fs_wv;
+        std::vector<Vec3> fs_wv, fs_wv3;           // the wave's velocity at the centroids: horizontal part, all of it
+        std::vector<Eigen::Matrix<double, 13, 1>> sf;   // surface_field: zeta, H (6), T (6)
+        // the cell of the grid's centroids at (x, y): corner (i0, j0), weights a, b, the fade s, the sign of y; false
+        // upstream of the grid
+        bool grid_cell(double x, double y, int &i0, int &j0, double &a, double &b, double &s, double &sg) const;
     };
 
     // Michell and / or Dawson at the speeds of o

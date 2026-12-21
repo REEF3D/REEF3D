@@ -87,6 +87,7 @@ Architect: Hans Bihs
 
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_resistance.h"
+#include<functional>
 #include<memory>
 #include<vector>
 
@@ -142,6 +143,22 @@ namespace coral
         // fs_dawson the condition is Nakos and Sclavounos's (1990) double-body linearisation. In the operator (dense,
         // iterative, the preconditioner), the incident wave's forcing and the Kochin data. Off: as before (coral 211)
         bool fs_phizz = false;
+        // steady_surface (with steady_wave): the linearisation on the steady wave surface z = zeta_s (Dawson's elevation,
+        // double body and wave) instead of z = 0 (Bunnik 1999, validation/27_steady_surface). The free-surface panels
+        // raised to zeta_s; on them Newman's combined condition about the steady flow Phi (Bunnik eq. 1.12), all
+        // derivatives three-dimensional:
+        //   D^2 phi + (grad Phi . grad grad Phi) . grad phi + g phi_z - (dq/dz)/g* D phi = 0,  D = -i w + grad Phi . grad,
+        //   q = grad Phi . grad (|grad Phi|^2/2) + g Phi_z,  g* = g + d/dz |grad Phi|^2/2,
+        // grad Phi = the double body (differences at the point) + the steady wave (surface_field of Dawson's solver: on
+        // z = 0, its vertical derivatives by Laplace). The hull wetted up to zeta_s: the vertices within ss_band of the
+        // waterline moved along the hull's sections (hull_band), the base flow there from the hull at rest. The steady
+        // wave (zeta_s and its velocity in the free-surface condition) is faded with the fades (fade, uniform_fade) as
+        // the double-body flow. Includes fs_dawson and fs_phizz (their terms are in the condition). The near and far
+        // field added resistance keep the waterline at z = 0 (not consistent with it yet)
+        bool steady_surface = false;
+        double ss_band = 0.0;              // the band's depth [m] (0: four times the largest |zeta_s| at the waterline, at
+                                           // least a quarter of the draft)
+        double ss_scale = 1.0;             // zeta_s and the steady wave in the free-surface condition times this (tests)
         // near_fade: two flows in one call. The motions, A, B and the wave forces from this flow as it is (near field
         // off); the added resistance (near and far field) and the waterline's relative motion from a second solve with
         // these fades and fade_potential, which is given the motions of the first. For hulls whose motions want the
@@ -253,6 +270,13 @@ namespace coral
         bool verbose = true;
     };
 
+    // the hull's panels with the waterline moved to z = delta(x) (rankine_options::steady_surface): a vertex at depth z
+    // above -zb moves up by dz = delta(x) (1 + z/zb) along the hull's section, dy = -(n_z/n_y) dz with the mean normal of
+    // the panels at that vertex (|dy/dz| at most 3), x kept; the rest unchanged. dyw: per waterline vertex (z = 0) its
+    // x and dy (the waterline's shift), sorted in x
+    std::vector<panel> hull_band(const std::vector<panel> &h, const std::function<double(double)> &delta, double zb,
+                                 std::vector<std::pair<double, double>> *dyw = nullptr);
+
     class rankine_seakeeping
     {
     public:
@@ -317,6 +341,12 @@ namespace coral
         // steady_wave: Dawson's solution (its options must outlive it); the wave part is in db_v, db_v1, db_v2 (per U = 1)
         resistance_options sw_ro;
         std::shared_ptr<dawson_solver> sw;
+        // steady_surface: the hull at rest (the double-body sources lie on it; hull is wetted up to zeta_s), the
+        // waterline's shift in y (x, dy sorted), the steady surface at (x, y) faded (ss_zeta) and the waterline's height
+        std::vector<panel> hull0;
+        std::vector<std::pair<double, double>> wl_dy;
+        double ss_zeta(double x, double y) const;
+        double wl_shift(double x) const;
         Vec3 fs_steady(const Vec3 &x) const;   // the base flow's velocity at a free-surface point per U = 1 (before base_flow)
         // the tangential gradient on the hull by least squares: per panel the neighbours (index, mirrored about y = 0)
         // and the weights of f_j - f_i for the components along t1, t2

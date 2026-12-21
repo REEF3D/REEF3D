@@ -1194,7 +1194,7 @@ unchanged, σ +1 to +11 %; following waves λ/L 1.25 / 1.5 / 2.0 pitch 0.352 / 0
 (measured 0.23 / 0.33 / 0.54), A33 and A55 near τ = 1/4 within 1 %. A correction of the linearisation, not the cause
 of the following-wave pitch.
 
-### The transfer term on z = 0 (`fs_phizz`; 2026-12-21, not yet committed)
+### The transfer term on z = 0 (`fs_phizz`; coral 212)
 
 `seakeeping ... method rankine fs_phizz`: the linearisation about a steady flow Phi transfers the kinematic condition to
 the steady surface with the term eta d/dz (Phi_x zeta_x + Phi_y zeta_y - Phi_z); about the double body on z = 0 this is
@@ -1210,6 +1210,21 @@ Unit test (Wigley III 30 x 6, Fn 0.3, λ/L 1.5): heave 1.008 -> 1.070 (measured 
 KCS (IIHR model, Fn 0.26, 220 stations, faded flow; fnpf-coral validation/27_steady_surface): following waves λ/L
 1.25 / 1.5 / 2.0 pitch 0.352 / 0.493 / 0.757 -> 0.367 / 0.501 / 0.727 (measured 0.23 / 0.33 / 0.54), heave +24 / +13 / +5 %;
 head waves λ/L 1.25 heave unchanged, pitch +3 %, σ +8 %.
+
+### The linearisation on the steady wave surface (`steady_surface`; 2026-12-21, not yet committed)
+
+`seakeeping ... method rankine steady_wave steady_surface`: the free-surface panels on Dawson's elevation zeta_s and
+Newman's combined condition about the steady flow there (Bunnik 1999, eq. 1.12; three-dimensional derivatives: the
+double body by central differences, the steady wave from `dawson_solver::surface_field` with Laplace for the vertical
+ones; contains fs_dawson and fs_phizz); the hull wetted up to zeta_s (`hull_band`: vertices within `ss_band` of the
+waterline moved along the sections), the base flow there from the hull at rest. Not yet consistent: the far field on the
+hull at rest and z = 0, the near field's strip at z = 0.
+
+Unit test: the band on a flared plane side to round-off; with zeta_s = 0 (no steady wave) it gives fs_dawson + fs_phizz
+within 0.1 % (Wigley III Fn 0.3 λ/L 1.5); dense and iterative within 7e-7. Wigley III with the steady wave: heave 1.095
+-> 1.083, pitch 1.169 -> 1.184 (measured 1.03, 1.19 - 1.23). KCS (Fn 0.26, task17 setting; fnpf-coral
+validation/27_steady_surface): following waves λ/L 1.25 / 1.5 / 2.0 pitch 0.356 / 0.479 / 0.697 -> 0.348 / 0.479 / 0.702
+(measured 0.23 / 0.33 / 0.54); head waves λ/L 1.25 pitch +3 %, σ 11.2 -> 8.2 (measured 9.4).
 
 ## Accuracy and cost
 

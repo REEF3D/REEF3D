@@ -398,6 +398,7 @@ void dawson_solver::wave_field()
     if(sol_w.size() != nH + nF) throw std::runtime_error("resistance (Dawson): the steady wave before a solution");
     const double f = -1.0/(4.0*M_PI);
     fs_wv.assign(nF, Vec3::Zero());
+    fs_wv3.assign(nF, Vec3::Zero());
 #pragma omp parallel for schedule(dynamic, 16)
     for(int k=0; k<nF; ++k)
     {
@@ -405,18 +406,19 @@ void dawson_solver::wave_field()
         Vec3 v = Vec3::Zero();
         for(int j=0; j<nH; ++j) v += f*sol_w(j)*grad_images(hull[j], c, false, true);
         for(int j=0; j<nF; ++j) v += f*sol_w(nH + j)*grad_images(fsp[j], c, j == k, false);
+        fs_wv3[k] = v;
         v(2) = 0.0;
         fs_wv[k] = v;
     }
 }
 
-Vec3 dawson_solver::fs_wave_velocity(double x, double y) const
+bool dawson_solver::grid_cell(double x, double y, int &i0, int &j0, double &a, double &b, double &s, double &sg) const
 {
-    if((int)fs_wv.size() != gx*gy || gx < 2 || gy < 2) throw std::runtime_error("resistance (Dawson): wave_field before fs_wave_velocity");
-    const double ya = std::fabs(y), sg = y < 0.0 ? -1.0 : 1.0;
+    const double ya = std::fabs(y);
+    sg = y < 0.0 ? -1.0 : 1.0;
     // the column: centroid i at x0 - (i + 1/2) dx
     const double fi = (gx0 - x)/gdx - 0.5;
-    if(fi < -0.5) return Vec3::Zero();                    // upstream of the grid
+    if(fi < -0.5) return false;                           // upstream of the grid
     const double yw = wl.half_breadth(x), et = (ya - yw)/std::max(gW - yw, 1e-12);
     // the row: centroid j at the mean of eta[j], eta[j+1]
     double fj = gy - 1.0;
@@ -426,16 +428,84 @@ Vec3 dawson_solver::fs_wave_velocity(double x, double y) const
         if(et < eb) {fj = j + (et - ea)/(eb - ea); break;}
     }
     const double ci = std::min(std::max(fi, 0.0), gx - 1.0), cj = std::min(std::max(fj, 0.0), gy - 1.0);
-    const int i0 = std::min((int)ci, gx - 2), j0 = std::min((int)cj, gy - 2);
-    const double a = ci - i0, b = cj - j0;
-    auto at = [&](int i, int j) {return fs_wv[j*gx + i];};
-    Vec3 v = (1.0 - a)*(1.0 - b)*at(i0, j0) + a*(1.0 - b)*at(i0 + 1, j0) + (1.0 - a)*b*at(i0, j0 + 1) + a*b*at(i0 + 1, j0 + 1);
+    i0 = std::min((int)ci, gx - 2); j0 = std::min((int)cj, gy - 2);
+    a = ci - i0; b = cj - j0;
     // faded over the last tenth of the length (downstream) and of the width, zero beyond
     auto ramp = [](double t) {t = std::min(1.0, std::max(0.0, t)); return t*t*(3.0 - 2.0*t);};
-    const double s = ramp((gx - 0.5 - fi)/(0.1*gx))*ramp((1.0 - et)/0.1);
+    s = ramp((gx - 0.5 - fi)/(0.1*gx))*ramp((1.0 - et)/0.1);
+    return true;
+}
+
+Vec3 dawson_solver::fs_wave_velocity(double x, double y) const
+{
+    if((int)fs_wv.size() != gx*gy || gx < 2 || gy < 2) throw std::runtime_error("resistance (Dawson): wave_field before fs_wave_velocity");
+    int i0, j0;
+    double a, b, s, sg;
+    if(!grid_cell(x, y, i0, j0, a, b, s, sg)) return Vec3::Zero();
+    auto at = [&](int i, int j) {return fs_wv[j*gx + i];};
+    Vec3 v = (1.0 - a)*(1.0 - b)*at(i0, j0) + a*(1.0 - b)*at(i0 + 1, j0) + (1.0 - a)*b*at(i0, j0 + 1) + a*b*at(i0 + 1, j0 + 1);
     v *= s;
     v(1) *= sg;
     return v;
+}
+
+void dawson_solver::surface_field()
+{
+    if((int)fs_wv3.size() != gx*gy || gx < 3 || gy < 3) throw std::runtime_error("resistance (Dawson): wave_field before surface_field");
+    sf.assign(gx*gy, Eigen::Matrix<double, 13, 1>::Zero());
+#pragma omp parallel for schedule(static)
+    for(int k=0; k<gx*gy; ++k)
+    {
+        const int i = k%gx, j = k/gx;
+        const int ia = std::min(std::max(i - 1, 0), gx - 3), ja = std::min(std::max(j - 1, 0), gy - 3);
+        // f = f0 + fx dx + fy dy + fxx dx^2/2 + fxy dx dy + fyy dy^2/2 over the 3 x 3 centroids, per component of V
+        Eigen::Matrix<double, 9, 6> A;
+        Eigen::Matrix<double, 9, 3> R;
+        int r = 0;
+        for(int jj=ja; jj<ja+3; ++jj)
+            for(int ii=ia; ii<ia+3; ++ii, ++r)
+            {
+                const int m = jj*gx + ii;
+                const double dx = fsp[m].c(0) - fsp[k].c(0), dy = fsp[m].c(1) - fsp[k].c(1);
+                A.row(r) << 1.0, dx, dy, 0.5*dx*dx, dx*dy, 0.5*dy*dy;
+                R.row(r) = fs_wv3[m].transpose();
+            }
+        const Eigen::Matrix<double, 6, 3> C = A.colPivHouseholderQr().solve(R);
+        // C(d, c): the d-th coefficient (1 x, 2 y, 3 xx, 4 xy, 5 yy) of component c
+        Eigen::Matrix<double, 13, 1> &q = sf[k];
+        q(0) = fs_zeta[k];
+        const double hxx = C(1, 0), hyy = C(2, 1);
+        q(1) = hxx; q(2) = hyy; q(3) = -hxx - hyy;
+        q(4) = 0.5*(C(2, 0) + C(1, 1));
+        q(5) = C(1, 2); q(6) = C(2, 2);
+        const double txx = C(3, 2), tyy = C(5, 2);
+        q(7) = txx; q(8) = tyy; q(9) = -txx - tyy;
+        q(10) = C(4, 2);
+        q(11) = -(C(3, 0) + C(4, 1));
+        q(12) = -(C(4, 0) + C(5, 1));
+    }
+}
+
+void dawson_solver::surface_at(double x, double y, double &zeta, Vec3 &V, double H[6], double T[6]) const
+{
+    if((int)sf.size() != gx*gy) throw std::runtime_error("resistance (Dawson): surface_field before surface_at");
+    int i0, j0;
+    double a, b, s, sg;
+    zeta = 0.0;
+    V.setZero();
+    for(int d=0; d<6; ++d) H[d] = T[d] = 0.0;
+    if(!grid_cell(x, y, i0, j0, a, b, s, sg)) return;
+    const int k[4] = {j0*gx + i0, j0*gx + i0 + 1, (j0 + 1)*gx + i0, (j0 + 1)*gx + i0 + 1};
+    const double w[4] = {(1.0 - a)*(1.0 - b), a*(1.0 - b), (1.0 - a)*b, a*b};
+    Eigen::Matrix<double, 13, 1> q = Eigen::Matrix<double, 13, 1>::Zero();
+    for(int m=0; m<4; ++m) {q += w[m]*sf[k[m]]; V += w[m]*fs_wv3[k[m]];}
+    q *= s;
+    V *= s;
+    zeta = q(0);
+    for(int d=0; d<6; ++d) {H[d] = q(1 + d); T[d] = q(7 + d);}
+    // odd in y: V_y, the xy and yz entries
+    V(1) *= sg;
+    H[3] *= sg; H[5] *= sg; T[3] *= sg; T[5] *= sg;
 }
 
 void dawson_solver::solve(double U, resistance_result &r)
@@ -670,6 +740,8 @@ void dawson_solver::solve(double U, resistance_result &r)
     sol_w = sol;
     gx = nx; gy = ny; gx0 = x0; gdx = dx; gW = W; geta = eta;
     fs_wv.clear();
+    fs_wv3.clear();
+    sf.clear();
     hull_wave.resize(nH);
     for(int i=0; i<nH; ++i) hull_wave[i] = Vec3(vh(i, 0), vh(i, 1), vh(i, 2));
     // the elevation on the free-surface grid
