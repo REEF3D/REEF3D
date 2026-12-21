@@ -1194,6 +1194,23 @@ unchanged, σ +1 to +11 %; following waves λ/L 1.25 / 1.5 / 2.0 pitch 0.352 / 0
 (measured 0.23 / 0.33 / 0.54), A33 and A55 near τ = 1/4 within 1 %. A correction of the linearisation, not the cause
 of the following-wave pitch.
 
+### The transfer term on z = 0 (`fs_phizz`; 2026-12-21, not yet committed)
+
+`seakeeping ... method rankine fs_phizz`: the linearisation about a steady flow Phi transfers the kinematic condition to
+the steady surface with the term eta d/dz (Phi_x zeta_x + Phi_y zeta_y - Phi_z); about the double body on z = 0 this is
+-Phi_zz eta, and with eta = -(-i w + W . grad) phi/g the condition gains -Phi_zz (-i w + W . grad) phi (Bunnik 1999,
+eq. 1.12, "transfer term"; with `fs_dawson` the condition is Nakos and Sclavounos's double-body linearisation).
+-Phi_zz = div_h W, taken as -W_z(x, y, h)/h (W_z is odd in z; h 1e-3 of the panel's size); zero about the uniform
+stream. In the dense and the iterative operator, the preconditioner, the incident wave's forcing and the Kochin data.
+Off by default.
+
+Unit test (Wigley III 30 x 6, Fn 0.3, λ/L 1.5): heave 1.008 -> 1.070 (measured 1.03), pitch 1.175 -> 1.165, Raw 1561 ->
+1283; dense and iterative within 4e-7; about the uniform stream nothing changes.
+
+KCS (IIHR model, Fn 0.26, 220 stations, faded flow; fnpf-coral validation/27_steady_surface): following waves λ/L
+1.25 / 1.5 / 2.0 pitch 0.352 / 0.493 / 0.757 -> 0.367 / 0.501 / 0.727 (measured 0.23 / 0.33 / 0.54), heave +24 / +13 / +5 %;
+head waves λ/L 1.25 heave unchanged, pitch +3 %, σ +8 %.
+
 ## Accuracy and cost
 
 - Against Capytaine 3.0 on the same meshes: 1e-4 – 5e-4 (hemisphere, truncated cylinder, OC3 spar), with and without lid.

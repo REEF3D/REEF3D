@@ -1009,6 +1009,16 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         Pl[k] = v.norm();
         if(!beach && Pl[k] < 1.0e-6*U) throw std::runtime_error("seakeeping (Rankine): stagnation point on the free-surface grid");
     }
+    // fs_phizz: -Phi_zz = div_h W at the free-surface points (about the double body; -W_z(x, y, h)/h, W_z odd in z)
+    std::vector<double> af(nF, 0.0);
+    if(o.fs_phizz && o.double_body)
+#pragma omp parallel for schedule(dynamic, 64)
+        for(int k = 0; k < nF; ++k)
+        {
+            const double h = 1.0e-3*fs[k].size;
+            const Vec3 x = fs[k].c + Vec3(0.0, 0.0, h);
+            af[k] = -U*base_flow(db_velocity(x, -1), x(0))(2)/h;
+        }
     // the damping nu = strength w_e r^2, r from 0 to 1 across the zones (upstream, downstream, outer side)
     std::vector<double> nu(nF, 0.0);
     if(beach)
@@ -1383,7 +1393,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         const double weq = so.w0[0] - so.w0[0]*so.w0[0]/g*U*cbv[0];
         const bool iter = o.solver == 1;
         Eigen::MatrixXcd M;
-        Eigen::MatrixXd Sh, Tl, Gx, Gy, Wx(nW, N);
+        Eigen::MatrixXd Sh, Tl, Gx, Gy, Sf, Wx(nW, N);   // Sf: phi on the free surface (fs_phizz, dense)
         Eigen::MatrixXd Gh[3];
         // iterative: the influence as hierarchical matrices, components f4 S, f4 grad S (x, y, z) at the hull and at the
         // free-surface points
@@ -1412,6 +1422,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         {
         M.resize(N, N);
         Sh.resize(nH, N); Tl.resize(nF, N); Gx.resize(nF, N); Gy.resize(nF, N);
+        if(o.fs_phizz) Sf.resize(nF, N);
         if(near || direct) for(int d = 0; d < 3; ++d) Gh[d].resize(nH, N);
         for(int a = 0; a < N; ++a)
         {
@@ -1432,8 +1443,9 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     Tl(k, j) = Pl[k] > 0.0 ? (Wf[k](0)*gv(0) + Wf[k](1)*gv(1))/Pl[k] : 0.0;
                     Gx(k, j) = gv(0);
                     Gy(k, j) = gv(1);
+                    if(o.fs_phizz) Sf(k, j) = f4*s;
                     const cplx d = -I*weq + nu[k];
-                    M(a, j) = d*d*f4*s + g*gv(2);
+                    M(a, j) = (d*d + af[k]*d)*f4*s + g*gv(2);
                     if(o.fs_dawson) M(a, j) += WgW[k](0)*gv(0) + WgW[k](1)*gv(1);
                 }
             }
@@ -1441,7 +1453,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         // the free surface: (D + nu)^2 phi + g phi_z, D = -i w + W . grad: 2 (-i w + nu) P_l T + P_l d/dl (P_l T)
         for(int k = 0; k < nF; ++k)
         {
-            M.row(nH + k) += (2.0*(-I*weq + nu[k])*Pl[k])*Tl.row(k).cast<cplx>();
+            M.row(nH + k) += ((2.0*(-I*weq + nu[k]) + af[k])*Pl[k])*Tl.row(k).cast<cplx>();
             for(const auto &e : fdw[k]) M.row(nH + k) += (Pl[k]*e.second*Pl[e.first])*Tl.row(e.first).cast<cplx>();
         }
         Tl.resize(0, 0);
@@ -1493,12 +1505,12 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             if(o.fs_dawson) for(int k = 0; k < nF; ++k) {gwx(k) = WgW[k](0); gwy(k) = WgW[k](1);}
             for(int k = 0; k < nF; ++k)
             {
-                bt.push_back({k, k, 2.0*(-I*weq + nu[k])*Pl[k]});
+                bt.push_back({k, k, (2.0*(-I*weq + nu[k]) + af[k])*Pl[k]});
                 for(const auto &e : fdw[k]) bt.push_back({k, e.first, cplx(Pl[k]*e.second*Pl[e.first])});
                 tlx(k) = Pl[k] > 0.0 ? Wf[k](0)/Pl[k] : 0.0;
                 tly(k) = Pl[k] > 0.0 ? Wf[k](1)/Pl[k] : 0.0;
                 const cplx dk = -I*weq + nu[k];
-                d2(k) = dk*dk;
+                d2(k) = dk*dk + af[k]*dk;
             }
             Bfs.resize(nF, nF);
             Bfs.setFromTriplets(bt.begin(), bt.end());
@@ -1550,6 +1562,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             for(int d = 0; d < 3; ++d) r.push_back(Gh[d].cast<cplx>()*s);
             return r;
         };
+        auto mul_Sf = [&](const Eigen::MatrixXcd &s) -> Eigen::MatrixXcd {return iter ? HF->apply(0, s) : Eigen::MatrixXcd(Sf.cast<cplx>()*s);};
         auto mul_Gf = [&](const Eigen::MatrixXcd &s)
         {
             if(iter) return HF->apply(std::vector<int>{1, 2}, s);
@@ -1589,7 +1602,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     {
                         const cplx aW = ak(0)*W(0) + ak(1)*W(1), aU = ak(0)*U0(0);
                         const cplx aG = ak(0)*G(0) + ak(1)*G(1);
-                        return phiI(w0, x)*(-2.0*I*we*(aW - aU) + aW*aW - aU*aU + (o.fs_dawson ? 2.0 : 1.0)*aG);
+                        return phiI(w0, x)*(-2.0*I*we*(aW - aU) + aW*aW - aU*aU + (o.fs_dawson ? 2.0 : 1.0)*aG
+                                            + af[k]*(-I*we + aW));
                     };
                     const Vec3 &x = fs[k].c;
                     const cplx F = forcing(x, Wf[k], WgW[k]);
@@ -1618,6 +1632,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         const Eigen::MatrixXcd phA = mul_S(sigA), pwxA = Wx.cast<cplx>()*sigA;
         const Eigen::MatrixXcd kfA = Kf.cast<cplx>()*sigA, kxA = Kx.cast<cplx>()*sigA, kzA = Kz.cast<cplx>()*sigA;
         const std::vector<Eigen::MatrixXcd> gfA = mul_Gf(sigA);
+        const Eigen::MatrixXcd pfA = o.fs_phizz && o.double_body ? mul_Sf(sigA) : Eigen::MatrixXcd();
         std::vector<Eigen::MatrixXcd> ghA;
         if(direct || near) ghA = mul_Gh(sigA);
         std::vector<Eigen::Matrix<cplx, 3, Eigen::Dynamic>> goff[2];
@@ -1755,21 +1770,24 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 d.pn = rhs.topRows(nH);
                 const auto gf = selv(gfA, iw);
                 const Eigen::MatrixXcd &gx = gf[0], &gy = gf[1];
+                const Eigen::MatrixXcd pf = pfA.size() ? sel(pfA, iw) : Eigen::MatrixXcd();
                 d.q = Eigen::MatrixXcd::Zero(nF, nr + 1);
                 if(o.double_body)
                     for(int c = 0; c <= nr; ++c)
                     {
                         // the diffraction column with the incident wave (its part of parity p)
-                        std::vector<cplx> px(nF), py(nF), pl(nF), pll(nF, 0.0);
+                        std::vector<cplx> px(nF), py(nF), pl(nF), pll(nF, 0.0), pp(nF, 0.0);
                         for(int k = 0; k < nF; ++k)
                         {
                             px[k] = gx(k, c); py[k] = gy(k, c);
+                            if(pf.size()) pp[k] = pf(k, c);
                             if(c == nr)
                             {
                                 const Vec3 &x = fs[k].c;
                                 const cplx a1 = phiI(w0, x), a2 = phiI(w0, Vec3(x(0), -x(1), x(2)));
                                 px[k] += hf*(ak(0)*a1 + double(p)*ak(0)*a2);
                                 py[k] += hf*(ak(1)*a1 - double(p)*ak(1)*a2);
+                                pp[k] += hf*(a1 + double(p)*a2);
                             }
                             pl[k] = Pl[k] > 0.0 ? (Wf[k](0)*px[k] + Wf[k](1)*py[k])/Pl[k] : cplx(0.0);
                         }
@@ -1783,7 +1801,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                         {
                             const Vec3 dW = U0 - Wf[k];
                             d.q(k, c) = -2.0*I*we*(dW(0)*px[k] + dW(1)*py[k]) + (U*U - Pl[k]*Pl[k])*pll[k]
-                                        - (o.fs_dawson ? 2.0 : 1.0)*(WgW[k](0)*px[k] + WgW[k](1)*py[k]);
+                                        - (o.fs_dawson ? 2.0 : 1.0)*(WgW[k](0)*px[k] + WgW[k](1)*py[k])
+                                        - af[k]*(-I*we*pp[k] + Wf[k](0)*px[k] + Wf[k](1)*py[k]);
                         }
                     }
                 d.pw.resize(nW, nr + 1);

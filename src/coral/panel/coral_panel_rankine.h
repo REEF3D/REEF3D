@@ -135,6 +135,13 @@ namespace coral
         // operator (coral_panel_resistance.h), which without the term has Phi_l Phi_ll phi_l once. In the operator, the
         // incident wave's forcing and the Kochin data. Off: the condition as before (coral 207 and earlier)
         bool fs_dawson = false;
+        // fs_phizz: the term -Phi_zz (-i w + W . grad) phi of the linearisation about the steady flow (the kinematic
+        // condition's Taylor term about z = 0: eta d/dz (Phi_x zeta_x + Phi_y zeta_y - Phi_z) = -Phi_zz eta, with
+        // eta = -(-i w + W . grad) phi/g), which the condition left out. About the double body -Phi_zz = div_h W on z = 0,
+        // taken as -W_z(x, y, h)/h (W_z odd in z, h 1e-3 of the panel's size); zero about the uniform stream. With
+        // fs_dawson the condition is Nakos and Sclavounos's (1990) double-body linearisation. In the operator (dense,
+        // iterative, the preconditioner), the incident wave's forcing and the Kochin data. Off: as before (coral 211)
+        bool fs_phizz = false;
         // near_fade: two flows in one call. The motions, A, B and the wave forces from this flow as it is (near field
         // off); the added resistance (near and far field) and the waterline's relative motion from a second solve with
         // these fades and fade_potential, which is given the motions of the first. For hulls whose motions want the

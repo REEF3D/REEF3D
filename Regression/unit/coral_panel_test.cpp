@@ -3387,6 +3387,46 @@ static void test_rankine_fs_dawson()
           fmt("fs_dawson: heave %.3f at lambda/L 1.0 (without %.3f, measured 0.97), %.3f at 1.5 (measured 1.03)", z2, z5, z1));
 }
 
+// fs_phizz: the term -Phi_zz (-i w + W . grad) phi in the Rankine free-surface condition (the kinematic condition's Taylor
+// term); the dense and the iterative solver must agree with it, it must change the motions about the double body and
+// nothing about the uniform stream (Phi_zz = 0)
+static void test_rankine_fs_phizz()
+{
+    const double L = 3.0, g = 9.81, rho = 999.1;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    auto motions = [&](bool fz, bool fd, int solver, bool db, double lam, double &za, double &th, double &ra)
+    {
+        rankine_options ro;
+        ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.verbose = false; ro.fs_phizz = fz; ro.fs_dawson = fd;
+        ro.solver = solver; ro.double_body = db;
+        seakeeping_options so;
+        so.U = 0.3*std::sqrt(g*L);
+        so.cog = Vec3(0.0, 0.0, -0.0175);
+        so.inertia = (rho*pm.hydrostatics(0).volume*0.75*0.75)*Mat3::Identity();
+        so.free = {2, 4};
+        so.w0 = {std::sqrt(g*2.0*M_PI/(lam*L))};
+        const seakeeping_result r = rankine_seakeeping(pm, ro).solve(so)[0];
+        za = std::abs(r.xi(2)); th = std::abs(r.xi(4))*L/(2.0*M_PI); ra = r.raw;
+    };
+    double z0, t0, r0, z1, t1, r1, z2, t2, r2, z3, t3, r3, z4, t4, r4, z5, t5, r5, z6, t6, r6;
+    motions(false, false, 0, true, 1.5, z0, t0, r0);
+    motions(true, false, 0, true, 1.5, z1, t1, r1);
+    motions(true, false, 1, true, 1.5, z2, t2, r2);
+    motions(false, false, 0, false, 1.5, z3, t3, r3);
+    motions(true, false, 0, false, 1.5, z4, t4, r4);
+    motions(true, true, 0, true, 1.5, z5, t5, r5);
+    motions(true, true, 1, true, 1.5, z6, t6, r6);
+    const double dch = std::max(std::fabs(z1/z0 - 1.0), std::fabs(t1/t0 - 1.0));
+    const double dsv = std::max({std::fabs(z2/z1 - 1.0), std::fabs(t2/t1 - 1.0), std::fabs(r2/r1 - 1.0),
+                                 std::fabs(z6/z5 - 1.0), std::fabs(t6/t5 - 1.0), std::fabs(r6/r5 - 1.0)});
+    check(dch > 1e-3, fmt("fs_phizz, Wigley III Fn 0.3 lambda/L 1.5: heave %.4f -> %.4f, pitch %.4f -> %.4f (measured heave 1.03)",
+                          z0, z1, t0, t1));
+    check(dch > 1e-3, fmt("fs_phizz: Raw %.4g -> %.4g; with fs_dawson heave %.4f, pitch %.4f", r0, r1, z5, t5));
+    check(dsv < 2e-3, fmt("fs_phizz: dense and iterative solver agree within %.1e (motions and Raw)", dsv));
+    check(z4 == z3 && t4 == t3 && r4 == r3, "fs_phizz: about the uniform stream (no double body) nothing changes");
+}
+
 int main()
 {
     test_special();
@@ -3439,6 +3479,7 @@ int main()
     test_rankine_flex();
     test_rankine_steady_wave();
     test_rankine_fs_dawson();
+    test_rankine_fs_phizz();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
