@@ -127,7 +127,7 @@ namespace
 
             terms_tables(g,sp,mp,width,&T,tf);
             T.ncell = nslot;
-            col.assign(col_,col_+g.ndir);
+            col.assign(col_,col_+2*g.ndir);
             vcg.assign(size_t(nslot)*g.nsig,0.0f);
             vus.assign(3*size_t(nslot),0.0f);
             vcs.assign(nslot,0);

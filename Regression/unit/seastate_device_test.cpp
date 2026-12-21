@@ -267,9 +267,12 @@ namespace
 
         std::string err;
         std::unique_ptr<seastate_device> dv(seastate_device::create(type,2,err));
-        std::vector<int> col(g.ndir);
+        std::vector<int> col(2*g.ndir);
         for(int m=0; m<g.ndir; ++m)
-        col[m] = m;
+        {
+        col[m] = m;                 // one block of all directions: P of frequency l at l*ndir + m, D at (nsig+l)*ndir + m
+        col[g.ndir+m] = g.ndir;
+        }
         if(!dv || !dv->setup(g,ncell,mp,err) || !dv->terms(g,prm,g.ndir,col.data(),err) || !dv->cell_arrays(err))
         {
             std::printf("%-44s %s\n",label,err.c_str());
@@ -505,9 +508,12 @@ namespace
         prm.wind = true; prm.komen = true; prm.dia = false;
         std::string err;
         std::unique_ptr<seastate_device> dv(seastate_device::create(type,2,err));
-        std::vector<int> col(nd);
+        std::vector<int> col(2*nd);
         for(int m=0; m<nd; ++m)
+        {
         col[m] = m;
+        col[nd+m] = nd;
+        }
         if(!dv || !dv->setup(g,ns,false,err) || !dv->terms(g,prm,nd,col.data(),err)
            || !dv->sweep_init(ns,nd,tab,nup,diag,start,err) || !dv->sweep_pools(pool.data(),pool.size(),pool0.data(),pool0.size(),err))
         {
@@ -523,8 +529,11 @@ namespace
             for(int l=0; l<nsig; ++l)
             for(int m=0; m<nd; ++m)
             {
-                kept[(size_t(s)*2*nsig + l)*nd + m] = float(rdt*double(Nc[g.bin(l,m)])*0.3*r());
-                kept[(size_t(s)*2*nsig + nsig + l)*nd + m] = float(rdt*0.5*r());
+                // the block of the quadrant of m (as the sweeps read it: col0 = ma, nq directions)
+                const int q = g.quad[m], ma = m0[q], nq = m1[q]-m0[q]+1;
+                float *kq = kept + size_t(s)*2*nsig*nd + size_t(ma)*2*nsig;
+                kq[size_t(l)*nq + m-ma] = float(rdt*double(Nc[g.bin(l,m)])*0.3*r());
+                kq[size_t(nsig + l)*nq + m-ma] = float(rdt*0.5*r());
             }
         }
         std::copy(off.begin(),off.end(),dv->sw_off());
@@ -580,7 +589,8 @@ namespace
                     const double ddx = dd[4*s], ddy = dd[4*s+1];
                     auto pos = [](double a) {return a>0.0 ? a : 0.0;};
                     auto neg = [](double a) {return a<0.0 ? a : 0.0;};
-                    const float *kp = kept + (size_t(s)*2*nsig + l)*nd + ma, *kd = kept + (size_t(s)*2*nsig + nsig + l)*nd + ma;
+                    const float *kp = kept + size_t(s)*2*nsig*nd + size_t(ma)*2*nsig + size_t(l)*nq;
+                    const float *kd = kp + size_t(nsig)*nq;
                     double ctm0 = 0.0, ctp1 = 0.0;
                     for(int n=0; n<nq; ++n)
                     {

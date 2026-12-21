@@ -774,7 +774,7 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
     const int filled = (int(q[1])&1)!=0 ? 1 : 0;
     const int energy = q[7]>0.0f ? 1 : 0;
     const int ismax = int(q[6]);
-    const int cl = col[m];
+    const int cl = col[m], cn = col[P.ndir + m];
     const float spm = ust>0.0f ? P.grav/(28.0f*ust) : 0.0f;
     const float ta = P.alin/(P.grav*P.grav*2.0f*P.pi);
     device float *kp = kept + long(cs[c])*long(2*P.nsig*P.width);
@@ -849,8 +849,8 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
 
         if(filled!=0 && cl>=0)
         {
-        kp[l*P.width + cl] = p;
-        kp[(P.nsig + l)*P.width + cl] = dd;
+        kp[cl + l*cn] = p;
+        kp[cl + (P.nsig + l)*cn] = dd;
         }
 
         if(P.mp!=0)
@@ -904,8 +904,9 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     const float cgN = cN>=0 ? 0.5f*(cgl + cg[cN*ns + l]) : cgl;
     const float A = P.refr!=0 ? Ar[s*ns + l] : 0.0f;
     const float ddx = dd[4*s], ddy = dd[4*s+1], rdx = dd[4*s+2], rdy = dd[4*s+3];
-    const device float *kp = kept + long(s)*long(2*ns*P.width) + l*P.width + P.col0;
-    const device float *kd = kept + long(s)*long(2*ns*P.width) + (ns + l)*P.width + P.col0;
+    // the kept terms of the quadrant: a block of the slot (P then D, nsig x nq each), so a row is read whole
+    const device float *kp = kept + (long(s)*long(2*ns*P.width) + long(2*ns*P.col0 + l*P.nq));
+    const device float *kd = kp + ns*P.nq;
     const int bl = l*nd + P.ma;
     const float sg = tab[8*nd + l];
 
@@ -944,9 +945,11 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     const float di = P.rdt + ((cxe>0.0f ? cxe : 0.0f) - (cxw<0.0f ? cxw : 0.0f))*rdx
                    + ((cyn>0.0f ? cyn : 0.0f) - (cys<0.0f ? cys : 0.0f))*rdy + kd[n] + (ptp - ntm)*r;
 
+    // the neighbours whose flux into the cell is zero (the downwind ones of the quadrant) are not read: their term
+    // is +0 either way, so the result is the same, without their spectra from the main memory
     float rh = P.rdt*N0[bl+n] + kp[n]
-             + pw*rdx*sdw_nb(P,cW,bl+n,Npool,off,B) - ne*rdx*sdw_nb(P,cE,bl+n,Npool,off,B)
-             + ps*rdy*sdw_nb(P,cS,bl+n,Npool,off,B) - nn*rdy*sdw_nb(P,cN,bl+n,Npool,off,B);
+             + (pw!=0.0f ? pw*rdx*sdw_nb(P,cW,bl+n,Npool,off,B) : 0.0f) - (ne!=0.0f ? ne*rdx*sdw_nb(P,cE,bl+n,Npool,off,B) : 0.0f)
+             + (ps!=0.0f ? ps*rdy*sdw_nb(P,cS,bl+n,Npool,off,B) : 0.0f) - (nn!=0.0f ? nn*rdy*sdw_nb(P,cN,bl+n,Npool,off,B) : 0.0f);
     float la = -ptm*r;
     float up = ntp*r;
 
@@ -1068,7 +1071,7 @@ inline void sdw_snap(const sdw_par P, int s, int l, const device float *Npool, c
 inline void sdt_add(const sdt_par P, int c, int m, const device int *cs, const device int *col, const device int *slot,
                     const device float *G, const device float *L, device float *kept)
 {
-    const int cl = col[m];
+    const int cl = col[m], cw = col[P.ndir + m];
 
     if(slot[c]<0 || cl<0)
     return;
@@ -1078,8 +1081,8 @@ inline void sdt_add(const sdt_par P, int c, int m, const device int *cs, const d
     for(int l=0; l<P.nsig; ++l)
     {
     const int qb = c*P.nbin + l*P.ndir + m;
-    kp[l*P.width + cl] += G[qb];
-    kp[(P.nsig + l)*P.width + cl] += L[qb];
+    kp[cl + l*cw] += G[qb];
+    kp[cl + (P.nsig + l)*cw] += L[qb];
     }
 }
 
@@ -1329,7 +1332,7 @@ inline void sdm_pass1(const sdk_par P, const sdt_par T, int c, int b, const devi
     const int cl = col[m];
 
     if(cl>=0)
-    kept[long(cs[c])*long(2*T.nsig*T.width) + (T.nsig + l)*T.width + cl] += gl.lv;
+    kept[long(cs[c])*long(2*T.nsig*T.width) + cl + (T.nsig + l)*col[P.ndir + m]] += gl.lv;
 }
 
 // the second pass of bin b of cell c: the gain into the kept terms (sdt_add)
@@ -1343,7 +1346,7 @@ inline void sdm_pass2(const sdk_par P, const sdt_par T, int c, int b, const devi
     return;
 
     const sdm_gl gl = sdm_gather(P,l,m,fr,tg,1);
-    kept[long(cs[c])*long(2*T.nsig*T.width) + l*T.width + cl] += gl.g;
+    kept[long(cs[c])*long(2*T.nsig*T.width) + cl + l*col[P.ndir + m]] += gl.g;
 }
 
 )

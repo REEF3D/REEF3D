@@ -146,7 +146,10 @@ public:
     // stage 2: the source terms the device covers (not ST4, not vegetation); false: why
     static bool terms_supported(const seastate_source_param &sp, std::string &why);
     // stage 2: after setup, the other source terms on the device as well: the physics, the kept terms of width
-    // directions per frequency, col[m] the column of direction m in a kept row (-1: not kept); false: err
+    // directions per frequency; col (2 ndir): col[m] the offset of P of direction m at the first frequency in the
+    // kept terms of a slot (-1: not kept), col[ndir+m] the directions of its block (the rows of P and D of a block
+    // follow each other: P of frequency l at col[m] + l*col[ndir+m], D at col[m] + (nsig+l)*col[ndir+m]); the sweeps
+    // take the blocks of the quadrants (qoff*2*nsig, nsig x nq of P then of D); false: err
     virtual bool terms(const seastate_grid &g, const seastate_source_param &sp, int width, const int *col, std::string &err) = 0;
     bool has_terms() const {return tset;}
     // stage 2 inputs per cell: cg (nsig), u* cos sin of the wind (3), the slot of the kept terms, A 769 2: N_old (nbin)

@@ -1036,11 +1036,14 @@ void seastate_implicit::device_setup(fdm_seastate *e)
         // the column of every direction in a kept row
         if(terms)
         {
-        std::vector<int> col(ndir,-1);
+        std::vector<int> col(2*ndir,-1);
             for(int qq=0; qq<4; ++qq)
             if(c.qoff[qq]>=0)
             for(int m=m0[qq]; m<=m1[qq]; ++m)
-            col[m] = c.qoff[qq] + m - m0[qq];
+            {
+            col[m] = c.qoff[qq]*2*nsig + m - m0[qq];
+            col[ndir+m] = m1[qq]-m0[qq]+1;
+            }
 
         if(!dv.terms(g,src->param(),c.width,col.data(),err))
         stop(err);
@@ -1338,17 +1341,14 @@ void seastate_implicit::device_cell(lexer *p, fdm_seastate *e, int cslot, int dc
         }
     }
 
-    const size_t w = size_t(c.width);
-    float *cP = c.pd + size_t(cslot)*2*nsig*w, *cD = cP + size_t(nsig)*w;
-
     for(int qq=0; qq<4; ++qq)
     if(c.qoff[qq]>=0)
     {
-    const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1, oq = c.qoff[qq];
+    const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1;
         for(int l=0; l<nsig; ++l)
         {
         const double *Pl = P.data() + g.bin(l,mq), *Dl = D.data() + g.bin(l,mq);
-        float *pl = cP + size_t(l)*w + oq, *dl = cD + size_t(l)*w + oq;
+        float *pl = c.kp(cslot,qq,l,nsig,nqq), *dl = c.kd(cslot,qq,l,nsig,nqq);
             for(int n=0; n<nqq; ++n)
             {
             pl[n] = float(Pl[n]);
@@ -1371,17 +1371,14 @@ void seastate_implicit::device_add(fdm_seastate *e, int cslot, int dcell)
     const seastate_grid &g = *e->grid;
     const size_t o = size_t(dcell)*g.nbin;
     const float *G = sdev->a()+o, *Lr = sdev->b()+o;
-    const size_t w = size_t(c.width);
-    float *cP = c.pd + size_t(cslot)*2*nsig*w, *cD = cP + size_t(nsig)*w;
-
     for(int qq=0; qq<4; ++qq)
     if(c.qoff[qq]>=0)
     {
-    const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1, oq = c.qoff[qq];
+    const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1;
         for(int l=0; l<nsig; ++l)
         {
         const float *Gl = G + g.bin(l,mq), *Ll = Lr + g.bin(l,mq);
-        float *pl = cP + size_t(l)*w + oq, *dl = cD + size_t(l)*w + oq;
+        float *pl = c.kp(cslot,qq,l,nsig,nqq), *dl = c.kd(cslot,qq,l,nsig,nqq);
             for(int n=0; n<nqq; ++n)
             {
             pl[n] += Gl[n];
@@ -2341,13 +2338,10 @@ void seastate_implicit::cell(lexer *p, fdm_seastate *e, int q, int ci, int cj, c
         if(skept && !capped)
         {
         const source_cache &c = *scache;
-        const size_t w = size_t(c.width);
-        const float *cP = c.pd + size_t(cslot)*2*nsig*w, *cD = cP + size_t(nsig)*w;
-        const int o = c.qoff[q];
 
             for(int l=0; l<nsig; ++l)
             {
-            const float *pl = cP + size_t(l)*w + o, *dl = cD + size_t(l)*w + o;
+            const float *pl = c.kp(cslot,q,l,nsig,nq), *dl = c.kd(cslot,q,l,nsig,nq);
             double *Pl = P.data() + g.bin(l,ma), *Dl = D.data() + g.bin(l,ma);
                 for(int n=0; n<nq; ++n)
                 {
@@ -2421,17 +2415,14 @@ void seastate_implicit::cell(lexer *p, fdm_seastate *e, int q, int ci, int cj, c
                 }
             mponce = true;
 
-            const size_t w = size_t(c.width);
-            float *cP = c.pd + size_t(cslot)*2*nsig*w, *cD = cP + size_t(nsig)*w;
-
                 for(int qq=0; qq<4; ++qq)
                 if(c.qoff[qq]>=0)
                 {
-                const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1, o = c.qoff[qq];
+                const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1;
                     for(int l=0; l<nsig; ++l)
                     {
                     const double *Pl = P.data() + g.bin(l,mq), *Dl = D.data() + g.bin(l,mq);
-                    float *pl = cP + size_t(l)*w + o, *dl = cD + size_t(l)*w + o;
+                    float *pl = c.kp(cslot,qq,l,nsig,nqq), *dl = c.kd(cslot,qq,l,nsig,nqq);
                         for(int n=0; n<nqq; ++n)
                         {
                         pl[n] = float(Pl[n]);

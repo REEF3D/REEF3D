@@ -595,12 +595,12 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             brc = buffer(4*size_t(nslot)*g.nsig*4,err);
             brows = buffer(size_t(nslot)*g.nsig*4,err);
             bkept = buffer(size_t(nslot)*2*g.nsig*size_t(width)*4,err);
-            bcol = buffer(size_t(g.ndir)*4,err);
+            bcol = buffer(2*size_t(g.ndir)*4,err);
             if(!bcg || !bus || !bcs || !bn0 || !btf || !bcp || !brc || !brows || !bkept || !bcol)
             return false;
 
             std::memcpy(contents(btf),tf.data(),tf.size()*4);
-            std::memcpy(contents(bcol),col,size_t(g.ndir)*4);
+            std::memcpy(contents(bcol),col,2*size_t(g.ndir)*4);
             pcg = (float*)contents(bcg);
             pus = (float*)contents(bus);
             pcs = (int*)contents(bcs);

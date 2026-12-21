@@ -569,10 +569,10 @@ private:
     int qfill = -1;                     // the quadrant whose sweep evaluates the terms
     int wa = 0, wb = -1;                // the directions evaluated (all quadrants)
     int width = 0;                      // directions kept per frequency (the quadrants other than qfill)
-    int qoff[4] = {-1,-1,-1,-1};        // offset of quadrant q in a kept row, -1: not kept
+    int qoff[4] = {-1,-1,-1,-1};        // offset of quadrant q in the directions kept, -1: not kept (its block: kp)
     int imin = 0, jmin = 0, ni = 0, nj = 0;
     std::vector<int> slot;              // per cell: its slot, -1 none (dry at the allocation, or not managed)
-    std::vector<float> PD;              // per slot: P then D, nsig x width each
+    std::vector<float> PD;              // per slot: 2 nsig width, a block per kept quadrant (kp, kd)
     float *pd = nullptr;                // ... where they are kept: PD, or (N 60, stage 2) the kept terms of the device
     std::vector<double> etot;           // per slot: E_tot of the evaluation (threshold of the spectral sparsity)
     std::vector<uint8_t> tri;           // per slot: the triads acted
@@ -587,6 +587,16 @@ private:
     bool all = false;
     std::vector<uint8_t> dev;
     std::vector<int> ci, cj, act;
+    // the kept terms of slot s, quadrant q (nq directions), frequency l: P, D (a block per quadrant, qoff*2*nsig in
+    // the slot, nsig x nq of P then of D: a row of a quadrant is whole, for the sweeps of the device)
+    float *kp(int s, int q, int l, int nsig, int nq) const
+    {
+    return pd + size_t(s)*2*nsig*width + size_t(qoff[q])*2*nsig + size_t(l)*nq;
+    }
+    float *kd(int s, int q, int l, int nsig, int nq) const
+    {
+    return kp(s,q,l,nsig,nq) + size_t(nsig)*nq;
+    }
     int slot_of(int ci, int cj) const
     {
     if(!ready || ci<imin || ci>=imin+ni || cj<jmin || cj>=jmin+nj)
