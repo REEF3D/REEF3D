@@ -1032,7 +1032,8 @@ void seastate_implicit::device_setup(fdm_seastate *e)
         std::vector<float>().swap(c.ns);
         }
 
-        // stage 2: the kept terms are the array of the device; the column of every direction in a kept row
+        // stage 2: the kept terms are the array of the device (cleared; scache_alloc keeps none on the host for it);
+        // the column of every direction in a kept row
         if(terms)
         {
         std::vector<int> col(ndir,-1);
@@ -1044,6 +1045,7 @@ void seastate_implicit::device_setup(fdm_seastate *e)
         if(!dv.terms(g,src->param(),c.width,col.data(),err))
         stop(err);
 
+        if(!c.PD.empty())
         std::copy(c.PD.begin(),c.PD.end(),dv.kept());
         c.pd = dv.kept();
         std::vector<float>().swap(c.PD);
@@ -1144,6 +1146,10 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
             }
         });
     };
+
+    // the spectra per cell for the device: not where its fill takes them from the pools (stage 3)
+    if(!(terms && dsw.on) && !dv.cell_arrays(err))
+    stop(err);
 
     float *dN = dv.N(), *dk = dv.k(), *dd = dv.depth();
     const size_t nbin = size_t(g.nbin);
@@ -1439,8 +1445,18 @@ void seastate_implicit::scache_alloc(lexer *p, fdm_seastate *e)
         }
     }
 
+    // N 60 stage 2: the kept terms are an array of the device from device_setup on, not first one of the host (Widar
+    // 250 m: 10.7 GB written twice and copied)
+    if(c.all && device_terms())
+    {
+    std::vector<float>().swap(c.PD);
+    c.pd = nullptr;
+    }
+    else
+    {
     c.PD.assign(size_t(ns)*2*nsig*c.width,0.0f);
     c.pd = c.PD.data();
+    }
     c.etot.assign(ns,0.0);
     c.tri.assign(ns,0);
     c.tail.assign(ns,int16_t(nsig));

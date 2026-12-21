@@ -125,7 +125,7 @@ namespace
         {
             std::string err;
             std::unique_ptr<seastate_device> dv(seastate_device::create(type,2,err));
-            if(!dv || !dv->setup(g,ncell,mp==1,err))
+            if(!dv || !dv->setup(g,ncell,mp==1,err) || !dv->cell_arrays(err))
             {
                 std::printf("%-34s %s: %s\n",label,mp ? "A 769 2" : "DIA    ",err.c_str());
                 return false;
@@ -270,7 +270,7 @@ namespace
         std::vector<int> col(g.ndir);
         for(int m=0; m<g.ndir; ++m)
         col[m] = m;
-        if(!dv || !dv->setup(g,ncell,mp,err) || !dv->terms(g,prm,g.ndir,col.data(),err))
+        if(!dv || !dv->setup(g,ncell,mp,err) || !dv->terms(g,prm,g.ndir,col.data(),err) || !dv->cell_arrays(err))
         {
             std::printf("%-44s %s\n",label,err.c_str());
             return false;

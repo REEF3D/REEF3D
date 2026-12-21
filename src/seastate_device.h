@@ -113,7 +113,11 @@ public:
     // the spectral grid, the most cells of an evaluation and the kind of DIA; allocates the arrays. false: err
     virtual bool setup(const seastate_grid &g, int ncell, bool mp, std::string &err) = 0;
 
-    // input per cell: N (nbin), k (nsig), depth
+    // the arrays per cell and bin (N, the results a and b, the scratch of the DIA), allocated by their first use: the
+    // caller before it writes N(), evaluate, start and fill where the kernels need them; false: err
+    virtual bool cell_arrays(std::string &err) = 0;
+
+    // input per cell: N (nbin; after cell_arrays), k (nsig), depth
     float *N() {return pN;}
     float *k() {return pk;}
     float *depth() {return pd;}

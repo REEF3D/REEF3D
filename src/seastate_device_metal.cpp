@@ -472,30 +472,28 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                   && tgbytes<=size_t(msg<nsuint>(ctx.device,SDK_SEL("maxThreadgroupMemoryLength")));
 
             const size_t nb = size_t(ns)*g.nbin;
-            bN = buffer(nb*4,err);
+            //  N, the DIA results (S and L, A 769 2: G and L) per cell and bin and the scratch of the interactions from
+            //  their first use on (cell_arrays): the fill that reads the spectra from the pools without the DIA needs
+            //  none of them (Widar 250 m: 16 GB)
             bk = buffer(size_t(ns)*g.nsig*4,err);
             bd = buffer(size_t(ns)*4,err);
             bc = buffer(size_t(ns)*4,err);
-            bA = buffer(nb*4,err);
-            bB = buffer(nb*4,err);
+            bdum = buffer(16,err);
             bR = buffer(mp ? nb*4 : 16,err);
             bSA = buffer(mp ? nb*4 : 16,err);
             bSB = buffer(mp ? nb*4 : 16,err);
             bNS = buffer(mp ? nb*4 : 16,err);
             bSl = buffer(mp ? size_t(ns)*4 : 16,err);
             //  the scratch of the interactions (mpc, mpg): not with k_mpcell, unless the DIA alone is evaluated (wbuf)
-            bW = buffer(mpcell ? 16 : size_t(nbatch)*K.nrow*K.ndir*size_t(nf)*4,err);
-            wfull = !mpcell;
+            bW = buffer(16,err);
+            wfull = false;
             bfr = buffer(fr.size()*4,err);
-            if(!bN || !bk || !bd || !bc || !bA || !bB || !bR || !bSA || !bSB || !bNS || !bSl || !bW || !bfr)
+            if(!bk || !bd || !bc || !bdum || !bR || !bSA || !bSB || !bNS || !bSl || !bW || !bfr)
             return false;
 
             std::memcpy(contents(bfr),fr.data(),fr.size()*4);
-            pN = (float*)contents(bN);
             pk = (float*)contents(bk);
             pd = (float*)contents(bd);
-            pA = (float*)contents(bA);
-            pB = (float*)contents(bB);
             if(mp)
             {
                 pSA = (float*)contents(bSA);
@@ -510,8 +508,27 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             return true;
         }
 
+        bool cell_arrays(std::string &err) override
+        {
+            if(bN!=nullptr)
+            return true;
+            const size_t nb = size_t(nslot)*size_t(K.nbin);
+            bN = buffer(nb*4,err);
+            bA = buffer(nb*4,err);
+            bB = buffer(nb*4,err);
+            if(!bN || !bA || !bB)
+            return false;
+            pN = (float*)contents(bN);
+            pA = (float*)contents(bA);
+            pB = (float*)contents(bB);
+            return mpcell || wbuf(err);
+        }
+
         bool evaluate(int n, std::string &err) override
         {
+            if(!cell_arrays(err))
+            return false;
+
             if(mp)
             return start(n,err) && finish(n,err);
 
@@ -529,7 +546,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
         {
             if(!mp || n<=0)
             return true;
-            if(!wbuf(err))
+            if(!cell_arrays(err) || !wbuf(err))
             return false;
 
             const auto t0 = std::chrono::steady_clock::now();
@@ -607,6 +624,9 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 ok = wait(pending,err);
                 pending = nullptr;
             }
+            //  the arrays per cell and bin where the kernels take the spectra from them or evaluate the DIA
+            if(ok && (!pool_read() || T.dia!=0 || mp))
+            ok = cell_arrays(err);
             if(ok)
             ok = wait(encode_terms(n,rdt),err);
             seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
@@ -941,14 +961,13 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             sdk_kern::sdt_par Tn = T;
             Tn.ncell = n;
             Tn.rdt = rdt;
-            //  with k_mpcell the kernels read the spectra and N_old from the pools (the gather only k and c_g)
+            Tn.pool = pool_read() ? 1 : 0;
             const bool fromp = gather && sset && bpN;
-            Tn.pool = (fromp && mp && mpcell) ? 1 : 0;
             obj cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
             obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
 
-            bind(e,bN,1); bind(e,bfr,2); bind(e,bk,3); bind(e,bd,4); bind(e,bc,5);
-            bind(e,bA,6); bind(e,bB,7); bind(e,bW,8); bind(e,bR,9);
+            bind(e,orb(bN),1); bind(e,bfr,2); bind(e,bk,3); bind(e,bd,4); bind(e,bc,5);
+            bind(e,orb(bA),6); bind(e,orb(bB),7); bind(e,bW,8); bind(e,bR,9);
             bind(e,bSA,10); bind(e,bSB,11); bind(e,bSl,12); bind(e,bNS,13);
             bind(e,bcg,14); bind(e,bus,15); bind(e,bcs,16); bind(e,bn0,17); bind(e,btf,18);
             bind(e,bcp,19); bind(e,brc,20); bind(e,brows,21); bind(e,bkept,22); bind(e,bcol,23);
@@ -962,7 +981,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             }
             else
             {
-                bind(e,bN,24); bind(e,bn0,25); bind(e,bcs,26); bind(e,bcs,27);   // not read (Tn.pool 0)
+                bind(e,orb(bN),24); bind(e,bn0,25); bind(e,bcs,26); bind(e,bcs,27);   // not read (Tn.pool 0)
             }
 
             kernel_t(e,PS_TROWS,Tn);
@@ -1048,6 +1067,16 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             msg<void>(e,SDK_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
         }
 
+        //  the kernels of the fill read the spectra and N_old from the pools (the gather only k and c_g): with k_mpcell,
+        //  and without the DIA (the other source terms alone)
+        bool pool_read() const
+        {
+            return gather && sset && bpN && (mp ? mpcell : T.dia==0);
+        }
+
+        //  an array not allocated (not read by the kernels bound to it): a buffer of 16 bytes in its place
+        obj orb(obj b) const {return b!=nullptr ? b : bdum;}
+
         obj buffer(size_t n, std::string &err)
         {
             n = std::max<size_t>(n,16);
@@ -1057,7 +1086,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 err = "Metal buffer allocation of "+std::to_string(n)+" bytes failed";
                 return nullptr;
             }
-            std::memset(contents(b),0,n);
+            //  (cleared with zeros by Metal: newBufferWithLength:options:)
             bufs.push_back(b);
             bytes += double(n);
             return b;
@@ -1183,7 +1212,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
         bool mpcell = false;                // stage 8: the DIA of A 769 2 per cell (k_mpcell)
         bool wfull = false;                 // bW holds the scratch of the interactions
         size_t tgbytes = 0;
-        obj bN = nullptr, bk = nullptr, bd = nullptr, bc = nullptr, bA = nullptr, bB = nullptr, bR = nullptr, bW = nullptr, bfr = nullptr;
+        obj bdum = nullptr, bN = nullptr, bk = nullptr, bd = nullptr, bc = nullptr, bA = nullptr, bB = nullptr, bR = nullptr, bW = nullptr, bfr = nullptr;
         obj bSA = nullptr, bSB = nullptr, bNS = nullptr, bSl = nullptr;
         obj bcg = nullptr, bus = nullptr, bcs = nullptr, bn0 = nullptr, btf = nullptr, bcp = nullptr, brc = nullptr;
         obj brows = nullptr, bkept = nullptr, bcol = nullptr;

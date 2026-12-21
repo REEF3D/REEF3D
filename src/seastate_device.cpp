@@ -58,12 +58,10 @@ namespace
             K.ncell = ns;
 
             const size_t nb = size_t(ns)*g.nbin;
-            vN.assign(nb,0.0f);
+            // N and the DIA results per cell and bin from their first use on (cell_arrays)
             vk.assign(size_t(ns)*g.nsig,0.0f);
             vd.assign(ns,0.0f);
             vc.assign(ns,0.0f);
-            vA.assign(nb,0.0f);
-            vB.assign(nb,0.0f);
             if(mp)
             {
             vR.assign(nb,1.0f);
@@ -76,23 +74,37 @@ namespace
             mpcell = mp && sdk_kern::sdm_fits(K)!=0;
             vtg.assign(nt,std::vector<float>(mpcell ? size_t(sdk_kern::sdm_floats(K)) : 1,0.0f));
 
-            pN = vN.data(); pk = vk.data(); pd = vd.data();
-            pA = vA.data(); pB = vB.data();
+            pk = vk.data(); pd = vd.data();
             pSA = mp ? vSA.data() : nullptr; pSB = mp ? vSB.data() : nullptr; pNS = mp ? vNS.data() : nullptr;
             pSlot = mp ? vSlot.data() : nullptr;
-            bytes = 4.0*(double(nb)*(mp ? 7.0 : 3.0) + double(ns)*(g.nsig+3) + double(nt)*double(W[0].size()));
+            bytes = 4.0*(double(nb)*(mp ? 4.0 : 0.0) + double(ns)*(g.nsig+3) + double(nt)*double(W[0].size()));
             return true;
         }
 
-        bool evaluate(int n, std::string&) override
+        bool cell_arrays(std::string&) override
         {
+            if(!vN.empty())
+            return true;
+            const size_t nb = size_t(nslot)*size_t(K.nbin);
+            vN.assign(nb,0.0f);
+            vA.assign(nb,0.0f);
+            vB.assign(nb,0.0f);
+            pN = vN.data(); pA = vA.data(); pB = vB.data();
+            bytes += 4.0*3.0*double(nb);
+            return true;
+        }
+
+        bool evaluate(int n, std::string &err) override
+        {
+            cell_arrays(err);
             run(std::min(n,nslot),mp ? 3 : 0);
             ++calls;
             return true;
         }
 
-        bool start(int n, std::string&) override
+        bool start(int n, std::string &err) override
         {
+            cell_arrays(err);
             if(mp)
             run(std::min(n,nslot),1);
             return true;
@@ -136,7 +148,7 @@ namespace
             return true;
         }
 
-        bool fill(int n, float rdt, std::string&) override
+        bool fill(int n, float rdt, std::string &err) override
         {
             using namespace sdk_kern;
             n = std::min(n,nslot);
@@ -145,8 +157,11 @@ namespace
             sdt_par Tn = T;
             Tn.ncell = n;
             Tn.rdt = rdt;
-            // with k_mpcell the kernels read the spectra and N_old from the pools (the gather only k and c_g)
-            Tn.pool = (gather && mp && mpcell) ? 1 : 0;
+            // the kernels read the spectra and N_old from the pools (the gather only k and c_g): with k_mpcell, and
+            // without the DIA (the other source terms alone)
+            Tn.pool = (gather && (mp ? mpcell : T.dia==0)) ? 1 : 0;
+            if(Tn.pool==0 || T.dia!=0 || mp)
+            cell_arrays(err);
             const float *rN = Tn.pool!=0 ? wN : pN;
             const float *rN0 = Tn.pool!=0 ? wN0 : pn0;
 
