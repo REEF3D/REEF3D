@@ -1581,7 +1581,15 @@ inline void rmg_df_step(constant rmg_dfk &K, unsigned tid, unsigned tg, const de
         rmg_dfs_set(s,RMG_DFS_RN2,d1);
         rmg_dfs_set(s,RMG_DFS_RHO1,d2);
         if(s[RMG_DFS_OMEGA]==0.0f)
-        s[RMG_DFS_DONE] = 2.0f;
+        {
+            s[RMG_DFS_DONE] = 2.0f;
+            return;
+        }
+        // the stop test of the next BEGIN, here: the host sees a converged solve at the sync after the
+        // iteration that converged it, and the iterations queued after it are gated from their start
+        if(!(rmg_df_gt(rmg_df_div(d1,rmg_dfs_get(s,RMG_DFS_BN2)),rmg_dfs_get(s,RMG_DFS_TOL2))
+             && s[RMG_DFS_IT]<s[RMG_DFS_MAXIT]))
+        s[RMG_DFS_DONE] = 1.0f;
     }
 }
 
