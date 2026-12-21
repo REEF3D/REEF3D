@@ -283,8 +283,14 @@ void sflow_device::si_vcycle()
 
         si_level(l);
         P.col=0;
+        //  mb_fuse: sil_smooth0 and the half sweep of colour 1 in one launch (sil_smooth01, the same numbers)
+        if(xfuse)
+        {const int a[5]={si_la(l,4),si_la(l,5),si_la(l,0),si_la(l,1),si_la(l,3)}; launch(SIK_SMOOTH01,a,5,sly[l],slx[l]);}
+        else
+        {
         {const int a[3]={si_la(l,4),si_la(l,5),si_la(l,3)}; launch(SIK_SMOOTH0,a,3,sly[l],slx[l]);}
         si_half(l,1);
+        }
 
         if(l==L-1)
         {

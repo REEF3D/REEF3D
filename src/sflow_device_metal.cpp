@@ -775,6 +775,15 @@ kernel void k_sil_sums2(constant sfl_par &P [[buffer(0)]],
     sil_sums2(P,int(g.x),int(g.y),part,row,part2,row2,sc);
 }
 
+kernel void k_sil_smooth01(constant sfl_par &P [[buffer(0)]],
+                  device float *x [[buffer(1)]], const device float *b [[buffer(2)]],
+                  const device float *ax [[buffer(3)]], const device float *ay [[buffer(4)]],
+                  const device float *dg [[buffer(5)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sil_smooth01(P,int(g.x),int(g.y),x,b,ax,ay,dg);
+}
+
 kernel void k_sis_max(constant sfl_par &P [[buffer(0)]],
                   const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
                   const device float *dep [[buffer(3)]], const device float *U [[buffer(4)]],
