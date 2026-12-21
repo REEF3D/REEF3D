@@ -211,6 +211,16 @@ bool godunov_device::arrays(int c, cfd_device *&view, long &oun, long &oconv, lo
     return true;
 }
 
+bool godunov_device::velocities(const double *u, const double *v, const double *w, cfd_device *&view, long &ou, long &ov, long &ow) const
+{
+    if(failed || dev==nullptr || !holding || !held || plex==nullptr || plex->j_dir==0 || hU!=u || hV!=v || hW!=w)
+    return false;
+
+    view = dev;
+    ou = oU; ov = oV; ow = oW;
+    return true;
+}
+
 void godunov_device::fetch(lexer *p, fdm *a, int ipol)
 {
     if(!result_kept())

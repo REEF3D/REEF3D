@@ -78,6 +78,11 @@ public:
     bool arrays(int c, cfd_device *&view, long &oun, long &oconv, long &bflag) const;
     void fetch(lexer*, fdm*, int ipol);
 
+    // the advecting velocities held on the device for the components of this step (hold): where they
+    // lie, if they are the fields u, v, w - for a kernel of another scheme that reads the same
+    // velocities (the cross terms of the diffusion)
+    bool velocities(const double *u, const double *v, const double *w, cfd_device *&view, long &ou, long &ov, long &ow) const;
+
     // N 59: as godunov
     // kept here for the kernels and handed on to the CPU scheme, which takes over if the device fails
     void consistent_set(field *phi, double dtu) override;

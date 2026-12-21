@@ -351,6 +351,18 @@ CFK_KERNELS(CFK_NAME)
             base[idx[m]]=double(s[idx[m]]);
         }
 
+        void get_where(long off,const unsigned char *in,long n,double *base) override
+        {
+            if(enc)
+            commit_and_wait();
+            if(!F)
+            return;
+            const float *s=F+off;
+            for(long m=0;m<n;++m)
+            if(in[m])
+            base[m]=double(s[m]);
+        }
+
         double sum(long off,long n) override
         {
             if(enc)

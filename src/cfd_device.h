@@ -92,6 +92,9 @@ public:
     virtual void put_list(long off,const int *idx,long n,const double *base)=0;
     virtual void get_list(long off,const int *idx,long n,double *base)=0;
 
+    //  the entries off .. off+n-1 into base where in is not 0 (the cells of a loop), in one pass
+    virtual void get_where(long off,const unsigned char *in,long n,double *base)=0;
+
     //  the sum of n numbers from off, in double
     virtual double sum(long off,long n)=0;
 

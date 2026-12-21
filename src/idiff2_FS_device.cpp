@@ -41,6 +41,8 @@ idiff2_FS_device::idiff2_FS_device(lexer *p)
 
     if(const char *e=getenv("REEF3D_CFD_DEVICE_APPLY"))
     applyon = (atoi(e)!=0);
+    if(const char *e=getenv("REEF3D_CFD_DEVICE_VELSHARE"))
+    velshare = (atoi(e)!=0);
 }
 
 idiff2_FS_device::~idiff2_FS_device()
@@ -147,6 +149,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
     dev->put(oED,a->eddyv.V,ncell);
     sU = u.V; sV = v.V; sW = w.V;
     appsent = true;
+    velown = -1;
     }
 
     // the sweeps of the next solve send their own velocities
@@ -187,12 +190,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
         return false;
     }
 
-    keep.resize(size_t(ncell));
-    dev->get(oXA,keep.data(),ncell);
-
-    for(long n=0; n<ncell; ++n)
-    if(in[c][n])
-    D.V[n] = keep[n];
+    dev->get_where(oXA,in[c].data(),ncell,D.V);
 
     lap(aget);
 
@@ -544,12 +542,34 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     lap(tgc);
     }
 
-    // the velocities of the cross terms and the viscosities: once per step
-    if(sentcount!=p->count || sU!=u.V || sV!=v.V || sW!=w.V)
+    // the velocities of the cross terms: those the Godunov convection holds on the device of the rank
+    // for this step, if they are these fields; else the copy of this scheme, sent once per step
+    cfd_device *gv = nullptr;
+    long gu=0, gvv=0, gw=0;
+    const bool shared = velshare && gpart!=nullptr && dev->root()!=dev && gpart->velocities(u.V,v.V,w.V,gv,gu,gvv,gw)
+                        && gv!=nullptr && gv->root()==dev->root()
+                        && dev->view_base()+oDP[2]+ncell<long(INT_MAX) && gv->view_base()+gw+ncell<long(INT_MAX)
+                        && dev->view_bytes()+3*ncell<long(INT_MAX);
+
+    if(shared)
+    {
+        static bool said = false;
+        if(p->mpirank==0 && !said)
+        cout<<"N 60 "<<p->N60<<": the diffusion reads the velocities of its cross terms where the Godunov convection holds them on the device"<<endl;
+        said = true;
+    }
+
+    if(!shared && (velown!=p->count || sU!=u.V || sV!=v.V || sW!=w.V))
     {
     dev->put(oU,u.V,ncell);
     dev->put(oV,v.V,ncell);
     dev->put(oW,w.V,ncell);
+    velown = p->count;
+    }
+
+    // the viscosities: once per step
+    if(sentcount!=p->count || sU!=u.V || sV!=v.V || sW!=w.V)
+    {
     dev->put(oVI,a->visc.V,ncell);
     dev->put(oED,a->eddyv.V,ncell);
     sentcount = p->count;
@@ -576,6 +596,21 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     H.aP0=int(oDP[0]); H.aP1=int(oDP[1]); H.aP2=int(oDP[2]);
     H.rdt=1.0/(alpha*p->dt);
 
+    // with the velocities of the other scheme the kernel runs on the device of the rank, all its
+    // arrays counted from the start of that device
+    const long db = shared ? dev->view_base() : 0;
+    cfd_device *ldev = shared ? dev->root() : dev;
+
+    if(shared)
+    {
+    const long gb = gv->view_base();
+    H.aU=int(gb+gu); H.aV=int(gb+gvv); H.aW=int(gb+gw);
+    H.aVI+=int(db); H.aED+=int(db); H.aX0+=int(db); H.aOUT+=int(db);
+    H.aN0+=int(db); H.aN1+=int(db); H.aN2+=int(db);
+    H.aP0+=int(db); H.aP1+=int(db); H.aP2+=int(db);
+    H.bM+=int(dev->view_bytes());
+    }
+
     lap(tput);
 
     // the first sweep starts from x0 where it lies
@@ -586,8 +621,8 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
 
     while(sweeps<SWEEPMAX)
     {
-        H.aXI=int(oi); H.aYO=int(oo);
-        dev->launch(CFK_djac,H);
+        H.aXI=int(db+oi); H.aYO=int(db+oo);
+        ldev->launch(CFK_djac,H);
         ++sweeps;
 
         const bool ok = dev->sync(err);
@@ -650,12 +685,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
 
             if(!devfail)
             {
-            keep.resize(size_t(ncell));
-            dev->get(oX0,keep.data(),ncell);
-
-            for(long n=0; n<ncell; ++n)
-            if(in[c][n])
-            diff.V[n] = keep[n];
+            dev->get_where(oX0,in[c].data(),ncell,diff.V);
 
             ghost();
             }
@@ -665,12 +695,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     }
 
     // the solution in the cells of the loop; the ghost cells as idiff2_FS sets them
-    keep.resize(size_t(ncell));
-    dev->get(oi,keep.data(),ncell);
-
-    for(long n=0; n<ncell; ++n)
-    if(in[c][n])
-    diff.V[n] = keep[n];
+    dev->get_where(oi,in[c].data(),ncell,diff.V);
 
     lap(tget);
     ghost();

@@ -101,7 +101,14 @@ public:
     // predict() gets
     void predict_send(lexer*, fdm*, ghostcell*, int c, field &F, field *D);
 
+    // the Godunov convection of the momentum, if it is on the device: the sweeps read the velocities
+    // of the cross terms where it holds them for the step (godunov_device::velocities, the device of
+    // the rank) and the solve sends only the viscosities. REEF3D_CFD_DEVICE_VELSHARE=0: its own copy
+    void partner(godunov_device *g) {gpart = g;}
 private:
+    godunov_device *gpart = nullptr;
+    long velown = -1;       // the step whose velocities are in the arrays of this scheme
+    bool velshare = true;
     void refresh(lexer*, int c);
     void build(lexer*, fdm*, ghostcell*);
     void masks(lexer*, int c);

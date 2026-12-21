@@ -97,6 +97,13 @@ public:
         base[idx[m]] = double(s[idx[m]]);
     }
 
+    void get_where(long off,const unsigned char *in,long n,double *base) override
+    {
+        const REAL *s = F.data()+off;
+        for(long m=0;m<n;++m)
+        if(in[m])
+        base[m] = double(s[m]);
+    }
     double sum(long off,long n) override
     {
         const REAL *s = F.data()+off;
@@ -142,6 +149,7 @@ public:
     void get(long off,double *dst,long n) override {root_->get(rb+off,dst,n);}
     void put_list(long off,const int *idx,long n,const double *base) override {root_->put_list(rb+off,idx,n,base);}
     void get_list(long off,const int *idx,long n,double *base) override {root_->get_list(rb+off,idx,n,base);}
+    void get_where(long off,const unsigned char *in,long n,double *base) override {root_->get_where(rb+off,in,n,base);}
     double sum(long off,long n) override {return root_->sum(rb+off,n);}
     unsigned char* bytes() override {return root_->bytes()+bbs;}
 

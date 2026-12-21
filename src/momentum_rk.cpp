@@ -1276,6 +1276,11 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
         if(dd==nullptr)
         gd = nullptr;
 
+        // the sweeps of the diffusion read the velocities the convection holds on the device
+        if(c==0)
+        if(idiff2_FS_device *dp = dynamic_cast<idiff2_FS_device*>(pdiff))
+        dp->partner(dynamic_cast<godunov_device*>(pconvec));
+
         // F and D of the predictor go out before the kernels of the convection are launched: the
         // convection kept on the device adds nothing to F, and sending waits for the queue
         if(gd!=nullptr)
