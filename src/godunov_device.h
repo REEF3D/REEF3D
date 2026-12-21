@@ -69,7 +69,10 @@ public:
 
     // the result of the next calls stays on the device (no read back, nothing added to F, G, H):
     // result_kept() says whether the last call kept it, arrays() where it lies with the transported
-    // velocity of component c and the flags of its loop, fetch() reads it back and adds it as start()
+    // velocity of component c and the flags of its loop, fetch() reads it back and adds it as start().
+    // A kept result is not waited for: its kernels stay in the queue of the device for the kernel that
+    // reads it (the predictor) and the first wait after that; a device that failed is seen there, or
+    // by fetch(), which then lets the CPU scheme make the term
     void keep_result(bool k) {keepres = k;}
     bool result_kept() const {return kept && !failed && dev!=nullptr;}
     bool arrays(int c, cfd_device *&view, long &oun, long &oconv, long &bflag) const;
@@ -106,8 +109,14 @@ private:
     field *cphi = nullptr;          // N 59: consistent_set
     double cdt = 0.0;
 
-    // the flags of the four loops as bytes
+    // the flags of the four loops as bytes, and the flags they were made from: written again only when
+    // these change (writing the bytes waits for the kernels in the queue)
     long bF[4]={};
+    std::vector<int> sfl[4];
+
+    // the call whose result was kept without a wait: for the CPU scheme if the device turns out to
+    // have failed when the result is fetched
+    field *kf = nullptr, *kU = nullptr, *kV = nullptr, *kW = nullptr;
 };
 
 #endif

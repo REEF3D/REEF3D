@@ -95,6 +95,12 @@ public:
     // nothing done, the host makes the predictor as before
     bool predict(lexer*, fdm*, ghostcell*, int c, godunov_device *g, field &F, field *D, double dt);
 
+    // F and D of the predictor of component c sent ahead, before the Godunov kernels of the component
+    // are launched: predict() then sends nothing, and the kernels of the convection and the predictor
+    // are one queue with one wait (sending waits for what is in the queue). F and D must be those
+    // predict() gets
+    void predict_send(lexer*, fdm*, ghostcell*, int c, field &F, field *D);
+
 private:
     void refresh(lexer*, int c);
     void build(lexer*, fdm*, ghostcell*);
@@ -120,6 +126,7 @@ private:
     // predict(): the arrays of F and D, and the components whose x0 is on the device
     long oFH = 0, oDD = 0;
     bool x0dev[3] = {false,false,false};
+    bool fsent[3] = {false,false,false};    // predict_send: F and D of the component are on the device
     double ppred = 0.0, rpred = 0.0;
     long npred = 0;
 

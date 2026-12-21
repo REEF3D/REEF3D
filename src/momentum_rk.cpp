@@ -1276,8 +1276,13 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
         if(dd==nullptr)
         gd = nullptr;
 
+        // F and D of the predictor go out before the kernels of the convection are launched: the
+        // convection kept on the device adds nothing to F, and sending waits for the queue
         if(gd!=nullptr)
+        {
+        dd->predict_send(p,a,pgc,c,F,(imex && imex_use[s]) ? &DC(c) : nullptr);
         gd->keep_result(true);
+        }
 
         convection_start(p,a,c,uin,U,V,W);
 

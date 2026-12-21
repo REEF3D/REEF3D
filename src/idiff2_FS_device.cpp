@@ -379,8 +379,44 @@ void idiff2_FS_device::refresh(lexer *p, int c)
     }
 }
 
+void idiff2_FS_device::predict_send(lexer *p, fdm *a, ghostcell *pgc, int c, field &F, field *D)
+{
+    fsent[c] = false;
+
+    if(failed || !cfd_device::nowait())
+    return;
+
+    if(dev==nullptr)
+    {
+        build(p,a,pgc);
+
+        if(failed)
+        return;
+    }
+
+    // only on the device of the rank, where predict() can read the convection
+    if(dev->root()==dev)
+    return;
+
+    const bool tm = cfd_device_clock::on();
+    const double t0 = tm ? cfd_device_clock::now() : 0.0;
+
+    dev->put(oFH,F.V,ncell);
+
+    if(D!=nullptr)
+    dev->put(oDD,D->V,ncell);
+
+    fsent[c] = true;
+
+    if(tm)
+    ppred += cfd_device_clock::now()-t0;
+}
+
 bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_device *g, field &F, field *D, double dt)
 {
+    const bool sent = fsent[c];
+    fsent[c] = false;
+
     if(failed || g==nullptr)
     return false;
 
@@ -405,10 +441,13 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     const bool tm = cfd_device_clock::on();
     double t0 = tm ? cfd_device_clock::now() : 0.0;
 
+    if(!sent)
+    {
     dev->put(oFH,F.V,ncell);
 
     if(D!=nullptr)
     dev->put(oDD,D->V,ncell);
+    }
 
     const double t1 = tm ? cfd_device_clock::now() : 0.0;
 

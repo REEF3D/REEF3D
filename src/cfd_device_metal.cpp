@@ -34,7 +34,10 @@ Architect: Hans Bihs
 //  The arrays are two MTLBuffers in shared storage, the block of numbers in
 //  single precision and the block of bytes.  Kernels are queued into one
 //  compute encoder of serial dispatch type and committed at sync(), or before
-//  the host reads or writes the block of numbers.
+//  the host reads or writes the block of numbers.  A wait polls the status of
+//  the command buffer for up to 0.2 s before it sleeps in waitUntilCompleted
+//  (REEF3D_CFD_DEVICE_SPIN=0: it sleeps at once): a host that sleeps wakes
+//  late (SFLOW patch 0034, REEFMG).
 
 #include "cfd_device.h"
 
@@ -43,6 +46,7 @@ Architect: Hans Bihs
 #include "cfd_device_kernels.h"
 
 #include <dlfcn.h>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -86,6 +90,7 @@ CFK_KERNELS(CFK_NAME)
     struct mtl_size {nsuint w, h, d;}; // MTLSize
 
     const nsuint MTL_STORAGE_SHARED=0;     // MTLResourceStorageModeShared
+    const long   MTL_CB_STATUS_COMPLETED=4; // MTLCommandBufferStatusCompleted
     const long   MTL_CB_STATUS_ERROR=5;    // MTLCommandBufferStatusError
 
     struct objc_rt
@@ -432,14 +437,16 @@ CFK_KERNELS(CFK_NAME)
             launch_at(kernel,H,0,0,0);
         }
 
-        //  the kernels of one view in a command buffer; another view starts a new one, so that the GPU
-        //  seconds are those of the view
+        //  The kernels of all views queue in one command buffer until the host waits or reads: a change
+        //  of the view is no wait. REEF3D_CFD_DEVICE_NOWAIT=0 or REEF3D_CFD_DEVICE_TIME=2: the kernels of
+        //  one view in a command buffer and another view starts a new one, so that the GPU seconds are
+        //  those of the view
         void launch_at(int kernel,const cfd_host_par &H,long rbase,long bbase,int owner) override
         {
             if(failed)
             return;
 
-            if(enc && owner!=encowner)
+            if(enc && owner!=encowner && !cfd_device::nowait())
             commit_and_wait();
 
             if(failed)
@@ -494,6 +501,15 @@ CFK_KERNELS(CFK_NAME)
             pool p;
             msg<void>(enc,CFK_SEL("endEncoding"));
             msg<void>(cb,CFK_SEL("commit"));
+            //  poll the status for up to 0.2 s before sleeping in waitUntilCompleted
+            static const bool spin=!(getenv("REEF3D_CFD_DEVICE_SPIN") && getenv("REEF3D_CFD_DEVICE_SPIN")[0]=='0');
+            if(spin)
+            {
+                const auto t0=std::chrono::steady_clock::now();
+                while(msg<long>(cb,CFK_SEL("status"))<MTL_CB_STATUS_COMPLETED)
+                if(std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count()>0.2)
+                break;
+            }
             msg<void>(cb,CFK_SEL("waitUntilCompleted"));
             const double g=msg<double>(cb,CFK_SEL("GPUEndTime"))-msg<double>(cb,CFK_SEL("GPUStartTime"));
             gpu+=g;

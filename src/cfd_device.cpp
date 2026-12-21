@@ -160,6 +160,12 @@ private:
 };
 }
 
+bool cfd_device::nowait()
+{
+    static const bool v = [](){const char *e=getenv("REEF3D_CFD_DEVICE_NOWAIT"); return !(e!=nullptr && e[0]=='0');}();
+    return v && !cfd_device_clock::split();
+}
+
 cfd_device* cfd_device::shared(int kind,std::string &err)
 {
     static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_SHARED"); return !(e!=nullptr && e[0]=='0');}();
@@ -214,7 +220,13 @@ cfd_device* cfd_device::create(int kind,std::string &err)
 
 bool cfd_device_clock::on()
 {
-    static const bool v = [](){const char *e=getenv("REEF3D_CFD_DEVICE_TIME"); return e!=nullptr && e[0]=='1';}();
+    static const bool v = [](){const char *e=getenv("REEF3D_CFD_DEVICE_TIME"); return e!=nullptr && (e[0]=='1' || e[0]=='2');}();
+    return v;
+}
+
+bool cfd_device_clock::split()
+{
+    static const bool v = [](){const char *e=getenv("REEF3D_CFD_DEVICE_TIME"); return e!=nullptr && e[0]=='2';}();
     return v;
 }
 

@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include<climits>
+#include<cstring>
 #include<algorithm>
 #include<iostream>
 
@@ -218,6 +219,21 @@ void godunov_device::fetch(lexer *p, fdm *a, int ipol)
     const bool tm = cfd_device_clock::on();
     const double t0 = tm ? cfd_device_clock::now() : 0.0;
 
+    // the kernels of the kept result were not waited for
+    std::string err;
+    if(!dev->sync(err))
+    {
+        if(p->mpirank==0)
+        cout<<"N 60: "<<err<<" - the Godunov convection runs on the CPU from here on"<<endl;
+        failed = true;
+        kept = false;
+        cpu = new godunov(p);
+        cpu->consistent_set(cphi,cdt);
+        if(kf!=nullptr)
+        cpu->start(p,a,*kf,ipol,*kU,*kV,*kW);
+        return;
+    }
+
     buf.resize(size_t(ncell));
     dev->get(oOUT,buf.data(),ncell);
 
@@ -301,10 +317,17 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     hU = U.V; hV = V.V; hW = W.V;
     }
 
+    // the bytes of the loop: written when its flags have changed (a moving body, the bed)
     const int *flag = (ipol==1) ? p->flag1 : ((ipol==2) ? p->flag2 : ((ipol==3) ? p->flag3 : p->flag4));
+    std::vector<int> &sf = sfl[ipol-1];
+
+    if(long(sf.size())!=ncell || memcmp(sf.data(),flag,size_t(ncell)*sizeof(int))!=0)
+    {
+    sf.assign(flag,flag+ncell);
     unsigned char *fb = dev->bytes() + bF[ipol-1];
     for(long n=0; n<ncell; ++n)
     fb[n] = flag[n]>0 ? 1 : 0;
+    }
 
     cfd_host_par H;
     H.imin=p->imin; H.jmin=p->jmin; H.kmin=p->kmin;
@@ -365,8 +388,12 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     else
     dev->launch(CFK_gterm,H);
 
+    // a result that stays on the device for the predictor (momentum_rk, idiff2_FS_device::predict) is
+    // not waited for: its kernels queue in front of the predictor (cfd_device::nowait)
+    const bool nowait = keepres && ipol<=3 && cfd_device::nowait();
+
     std::string err;
-    if(!dev->sync(err))
+    if(!nowait && !dev->sync(err))
     {
         if(p->mpirank==0)
         cout<<"N 60: "<<err<<" - the Godunov convection runs on the CPU from here on"<<endl;
@@ -383,6 +410,7 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     if(keepres && ipol<=3)
     {
         kept = true;
+        kf = &f; kU = &U; kV = &V; kW = &W;
 
         if(tm)
         {
