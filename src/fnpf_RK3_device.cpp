@@ -89,6 +89,36 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         if(p->A430>0.0 && !pdev->host_solve())
         cout<<"FNPF on a device: A 430 is not used, the solves stop at N 44"<<endl;
 
+        // X 10 (N 60 3): the bodies on the host, as fnpf_rk calls them, from the state of the host (the solve of every
+        // stage is on the host): stage() with the tendencies of the device after its tendencies, surface() on the
+        // stage values of the device before its fsfdisc (the stage values over the footprints back to the device)
+        if(pbody->present())
+        {
+        cout<<"FNPF on a device: resolved bodies (X 10) on the host, the stage solves and the psi solves of their loads "
+            <<"by the CPU's solver"<<endl;
+
+        pdev->body_hook = [this,p,c,pgc,psolv](int s, int phase)
+        {
+            if(phase==0)
+            {
+            pdev->slice_to_host(FA_KE,false,ek);
+            pdev->slice_to_host(FA_KF,false,fk);
+            pdev->slice_to_host(FA_FZ,false,c->Fz);
+            pbody->stage(p,c,pgc,psolv,pf,ek,fk,s);
+            return;
+            }
+
+            slice &e = s==0 ? static_cast<slice&>(erk1) : (s==1 ? static_cast<slice&>(erk2) : static_cast<slice&>(c->eta));
+            slice &f = s==0 ? static_cast<slice&>(frk1) : (s==1 ? static_cast<slice&>(frk2) : static_cast<slice&>(c->Fifsf));
+
+            pdev->slice_to_host(fnpf_device::stage_e(s),true,e);
+            pdev->slice_to_host(fnpf_device::stage_f(s),true,f);
+            pbody->surface(p,c,pgc,e,f,gcval_eta,gcval_fifsf);
+            pdev->slice_to_device(fnpf_device::stage_e(s),true,e);
+            pdev->slice_to_device(fnpf_device::stage_f(s),true,f);
+        };
+        }
+
         // the state for whoever reads it on the host, the maxima of the step for the time step
         c->state_fill = [this,c](lexer *pp, ghostcell *pg, int level){ device_state(pp,c,pg,level); };
         c->step_max = [this](lexer *pp, double *m)
@@ -207,6 +237,10 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     if(pdev->has_breaking() && p->mpirank==0 && (p->count%p->P12==0))
     cout<<"breaking: "<<pdev->breaking_cells()<<endl;
 
+    // X 10: the velocities of the end of the step on the host (fnpf_rk::step_velocity: the body nodes, the loads of
+    // the next stage and the body output read them)
+    const bool bodies = pbody->present();
+
     fnpf_laplace_cds2::stage_tol = false;
 
     pdev->velocities(p);
@@ -232,6 +266,9 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
 
     if(getenv("REEF3D_REGRESSION_DIR")!=nullptr || reefcouple::sender!=nullptr || pdev->host_solve())
     device_state(p,c,pgc,2);
+
+    if(bodies)
+    step_velocity(p,c,pgc);
 
     const bool last = (p->count>=p->N45 || p->simtime+p->dt>=p->N41);
 
@@ -446,6 +483,11 @@ void fnpf_RK3::device_fields(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 
     fsfbc_sig(p,c,pgc,c->Fifsf,c->Fi);
     pgc->start7V(p,c->Fi,c->bc,gcval);
+
+    // X 10: the body nodes as the last solve left them (fsfbc_sig set the free-surface nodes of the footprints)
+    if(pbody->present())
+    pbody->solve_post(p,c,pgc,c->Fi);
+
     bedbc_sig(p,c,pgc,c->Fi,pf);
 
     dev_fi = true;

@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include <map>
 #include <vector>
 #include <utility>
+#include <functional>
 
 class lexer;
 class fdm_fnpf;
@@ -211,6 +212,17 @@ public:
 
     //  wait for the device
     bool sync();
+
+    //  resolved bodies (X 10): called by stage() after a sync, phase 0 after the tendencies (FA_KE, FA_KF) and before the
+    //  stage values, phase 1 after the stage values (their zones and ghost cells) and before breaking and fsfdisc
+    //  (fnpf_RK3_device.cpp: the hooks of fnpf_body, stage() and surface())
+    std::function<void(int s,int phase)> body_hook;
+    //  the arrays of the stage values of stage s, and of the tendencies
+    static int stage_e(int s) {return s==0 ? FA_E1 : (s==1 ? FA_E2 : FA_E0);}
+    static int stage_f(int s) {return s==0 ? FA_F1 : (s==1 ? FA_F2 : FA_F0);}
+    //  a slice of the device (every entry, the ghost cells too) to the host and back; df: the state in double-float
+    void slice_to_host(int a,bool df,slice &f) const;
+    void slice_to_device(int a,bool df,const slice &f);
 
     //  the stage values of stage s to slices of the host, and the fields of fsfdisc to fdm_fnpf (N 60 3)
     void pull_stage(lexer*,fdm_fnpf*,int s,slice &e,slice &f);

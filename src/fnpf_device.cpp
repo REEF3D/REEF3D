@@ -156,7 +156,7 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no((p->B98==3 || p->B98==4) && p->A329!=1,"the second-order wave maker condition (A 329 2)");
     no((p->B98==3 || p->B98==4) && c->Uin==nullptr,"the inflow face without Uin");
     no(p->B99>2,"a beach other than the relaxation zone (B 99 1, 2)");
-    no(p->X10>0,"resolved bodies (X 10)");
+    no(p->X10>0 && p->N60!=3,"resolved bodies (X 10) and the solve on the device (N 60 3 has them)");
     no(p->G1>0 || p->geo_mb>0,"mesh refinement and blocks (G 1, G 50 1)");
     no(p->Z30>0 || p->Z40>0,"FEM structures and CORAL (Z 30, Z 40)");
     no(p->periodic1>0 || p->periodic2>0 || p->periodic3>0,"periodic boundaries");
@@ -2492,6 +2492,13 @@ void fnpf_device::stage(lexer *p, int s)
     a[8] = p->A350==5 ? int(offF[FA_PA]) : -1;
     run(FNK_tend,H);
 
+    // X 10: the loads and the motion of the bodies from the tendencies of the stage (fnpf_body::stage)
+    if(body_hook)
+    {
+    sync();
+    body_hook(s,0);
+    }
+
     // the stage values: stage 1 x + dt K, stage 2 3/4 x + 1/4 x1 + 1/4 dt K, stage 3 1/3 x + 2/3 x2 + 2/3 dt K
     H.ca = s==0 ? 0.0 : (s==1 ? 0.75 : 1.0/3.0);
     H.cdt = s==0 ? p->dt : (s==1 ? 0.25*p->dt : (2.0/3.0)*p->dt);
@@ -2539,6 +2546,13 @@ void fnpf_device::stage(lexer *p, int s)
     a[0] = int(offF[Fo]); a[1] = int(offF[FA_ZTF]); a[2] = int(offF[FA_ZWF]); a[3] = int(offI[FI_ZF]);
     run(FNK_relax,H);
     ghost(Fo,FI_GF);
+
+    // X 10: the stage values over the footprints of the bodies (fnpf_body::surface)
+    if(body_hook)
+    {
+    sync();
+    body_hook(s,1);
+    }
 
     if(brk)
     breaking(p,s,Eo);
@@ -2729,6 +2743,21 @@ void fnpf_device::step_max(lexer *p, double *m)
     m[3] = brk ? vbmax : 0.0;
 }
 
+void fnpf_device::slice_to_host(int a, bool df, slice &f) const
+{
+    for(long q=0; q<NS; ++q)
+    f.V[q] = df ? vald(a,q) : val(a,q);
+}
+
+void fnpf_device::slice_to_device(int a, bool df, const slice &f)
+{
+    for(long q=0; q<NS; ++q)
+    if(df)
+    setd(a,q,f.V[q]);
+    else
+    set(a,q,f.V[q]);
+}
+
 void fnpf_device::pull_eta(fdm_fnpf *c)
 {
     for(long q=0; q<NS; ++q)
@@ -2910,6 +2939,11 @@ void fnpf_device::check(lexer *p, fdm_fnpf *c)
     const bool rows = true;
     int n=0;
 
+    // X 10: the columns with a body node and their neighbours have the rows and the right-hand side of the body
+    // (fnpf_laplace_body_bc), which the column data of the device do not hold
+    const bool bod = p->X10>0 && c->FBF!=nullptr;
+    const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
+
     ILOOP
     JLOOP
     {
@@ -2917,6 +2951,22 @@ void fnpf_device::check(lexer *p, fdm_fnpf *c)
         const long qc = long(i+1)*si + ((i+j)&1)*hh + ((j+1)>>1);
         k=0;
         const int c0 = FIJK;
+
+        if(bod)
+        {
+        bool near = false;
+        for(int kk=0; kk<=nz && !near; ++kk)
+        {
+            const int r = c0 + kk;
+            near = c->FBF[r]>0.5 || c->FBF[r-sI]>0.5 || c->FBF[r+sI]>0.5 || c->FBF[r-sJ]>0.5 || c->FBF[r+sJ]>0.5;
+        }
+
+        if(near)
+        {
+        n += nz;
+        continue;
+        }
+        }
 
         // sigz
         dz = MAX(dz,fabs(val(FA_SGZ,q)-p->sigz[IJ]));
@@ -3003,9 +3053,19 @@ void fnpf_device::check_fz(lexer *p, fdm_fnpf *c)
     int i,j;
     double df=0.0, vf=0.0;
 
+    // X 10: the CPU takes Fz of a footprint column from the free-surface node of Fi, a body node there (fnpf_6DOF
+    // extrapolate), the device from Fifsf (the extension of the footprint); the footprint values are discarded
+    // (fnpf_6DOF::footprint), so these columns are left out
+    const bool bod = p->X10>0 && c->FBF!=nullptr;
+    int k = p->knoz;
+
     SLICELOOP4
     {
         const long q = IJ;
+
+        if(bod && c->FBF[FIJK]>0.5)
+        continue;
+
         df = MAX(df,fabs(val(FA_FZ,q)-c->Fz.V[q]));
         vf = MAX(vf,fabs(c->Fz.V[q]));
     }
