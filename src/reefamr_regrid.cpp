@@ -904,6 +904,26 @@ void reefamr::build_plans(ghostcell *pgc)
             }
         }
 
+        // G 40 1, 2: the value fill_aux of a served cell (SFLOW: the depth of the fine cell) is that of the
+        // patch that takes it.  The serving rank holds the source patch, not always the level-0 cells
+        // below: its own value (serve_aux, from its level-0 bed) is then that of the nearest cell of its
+        // rank box, and the cells around a patch prolonged from a parent on another rank got a water level
+        // for a wrong bed (not well balanced, the result depended on the placement)
+        if(par.place>0 && np>1)
+        {
+            X.rbuf.resize(X.rpeer.size());
+            for(size_t kp=0; kp<X.rpeer.size(); ++kp)
+            X.rbuf[kp].assign(X.rcount[kp],0.0);
+            for(const reefamr_fill *f : grecv[l])
+            X.rbuf[f->si][f->slot] = f->aux;
+
+            xrun_rev(X,1,7090+l);
+
+            for(size_t kp=0; kp<X.speer.size(); ++kp)
+            for(size_t m=0; m<X.sitem[kp].size(); ++m)
+            gserve[l][X.sitem[kp][m]].aux = X.sbuf[kp][m];
+        }
+
         // ---- restriction targets: the parent cell of every 2x2 block, on this rank or (-3) on
         //      the rank that holds it, through the block plans
         vector<vector<int>> breq(np), bsrq, bdst(np);
