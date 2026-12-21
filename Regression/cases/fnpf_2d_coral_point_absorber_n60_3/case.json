@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_2d_coral_point_absorber",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_2d_coral_point_absorber",
+ "same_as_rtol": 1e-08,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_2d_coral_point_absorber on the reference device in double (N 60 3, a 2D grid): CORAL and the fluid bodies on the host, the stage solves on the host, the whole grid on the host for CORAL's sampler; same_as the CPU run within 1e-8 (state, CORAL and 6DOF outputs).",
+ "tags": [
+  "2d",
+  "fnpf",
+  "coral",
+  "device"
+ ],
+ "covers": [
+  "FNPF device (N 60 3): CORAL (Z 40) on a 2D grid"
+ ],
+ "architect": "Hans Bihs"
+}

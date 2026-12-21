@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_2d_coral_drive",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_2d_coral_drive",
+ "same_as_rtol": 0.0001,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_2d_coral_drive on the reference device in double (N 60 3, a 2D grid): CORAL and the fluid bodies on the host, the stage solves on the host, the whole grid on the host for CORAL's sampler; same_as the CPU run within 1e-4 (state, CORAL and 6DOF outputs). The tolerance 1e-4: the stage solves of the host converge to their tolerance and the device's tendencies differ from the CPU's in the order of the arithmetic, so the run departs from the CPU at about 4e-10 from the first steps; the body and its PTO in CORAL amplify it over the 200 steps (fnpf_2d_coral_fluid_body: 4e-5 of the PTO force at 2.2 s; the CPU on two ranks 2e-6). The 3D cases (fnpf_3d_coral_*_n60_3) agree within 1e-8 over their 20 steps.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "coral",
+  "device"
+ ],
+ "covers": [
+  "FNPF device (N 60 3): CORAL (Z 40) on a 2D grid"
+ ],
+ "architect": "Hans Bihs"
+}

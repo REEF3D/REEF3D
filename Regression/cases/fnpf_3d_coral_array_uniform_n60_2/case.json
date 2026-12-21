@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_coral_array_uniform",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_3d_coral_array_uniform",
+ "same_as_rtol": 0.0001,
+ "same_as_atol": 5e-06,
+ "description": "fnpf_3d_coral_array_uniform on the reference device in single precision with the state in double-float (N 60 2): the phi and psi solves of the three bodies on the device (the psi slots of every body and mode), the bodies and CORAL on the host; same_as the CPU run within 1e-4. same_as_atol 5e-6: V on the symmetry plane of the array (y = 1 m) is round-off of about 5e-7 m/s with either sign.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "6dof",
+  "floating",
+  "coral"
+ ],
+ "covers": [
+  "FNPF device (N 60 2): CORAL (Z 40) with several fluid bodies, their psi solves on the device"
+ ],
+ "architect": "Hans Bihs"
+}

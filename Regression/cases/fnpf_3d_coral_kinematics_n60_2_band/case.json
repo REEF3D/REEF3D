@@ -1,0 +1,19 @@
+{
+ "base": "fnpf_3d_coral_kinematics_n60_2",
+ "env": {
+  "REEF3D_FNPF_DEVICE_STEPFILL": "0"
+ },
+ "same_as": "fnpf_3d_coral_kinematics_n60_2",
+ "same_as_rtol": 0.0,
+ "description": "fnpf_3d_coral_kinematics_n60_2 without the fields of every step for the regression dump (REEF3D_FNPF_DEVICE_STEPFILL=0): the host holds only the columns around CORAL's points (device_points) until the end; the same final state, CORAL and gauge outputs as fnpf_3d_coral_kinematics_n60_2, bit for bit.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "coral"
+ ],
+ "covers": [
+  "FNPF device (N 60 2): CORAL's sampled kinematics from the columns around its points, against the whole grid"
+ ],
+ "architect": "Hans Bihs"
+}

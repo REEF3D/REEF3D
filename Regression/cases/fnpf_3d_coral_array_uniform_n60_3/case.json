@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_coral_array_uniform",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_coral_array_uniform",
+ "same_as_rtol": 1e-08,
+ "same_as_atol": 5e-06,
+ "description": "fnpf_3d_coral_array_uniform on the reference device in double (N 60 3): the bodies and CORAL on the host, the stage and psi solves by the CPU's solver; same_as the CPU run within 1e-8 (state, 6DOF and CORAL outputs). same_as_atol 5e-6: V on the symmetry plane of the array (y = 1 m) is round-off of about 5e-7 m/s with either sign.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "6dof",
+  "floating",
+  "coral"
+ ],
+ "covers": [
+  "FNPF device (N 60 3): CORAL (Z 40) with several fluid bodies"
+ ],
+ "architect": "Hans Bihs"
+}
