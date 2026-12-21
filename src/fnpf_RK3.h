@@ -70,12 +70,19 @@ private:
     // the bodies is kept within bod_r of them), body_band from c->FBF
     std::vector<signed char> bod_mask;
     static const int bod_r = 8;
+    // the mask is exact up to bod_far (beyond: 127); the columns of mask at most 1 (fdm_fnpf::colband)
+    static const int bod_far = bod_r+2;
+    std::vector<int> bod_list, bod_dist;
+    std::vector<unsigned char> bod_col;
     void body_band(lexer*,fdm_fnpf*);
     int dev_mask_state = 0;
     bool dev_loc = false;        // the columns of the point outputs are filled in this step
     long dev_locals = 0;
     bool device_local(lexer*,fdm_fnpf*,ghostcell*,const std::function<void(lexer*,ghostcell*)>&);
     double dev_tstep = 0.0, dev_tpull = 0.0, dev_t0 = 0.0;
+    // X 10 with the solve on the device: the time of the host's parts of the bodies [s] (device_summary)
+    enum {BT_VEL, BT_STAGE, BT_PSIA, BT_PSID, BT_SURF, BT_PHIH, BT_GEO, BT_ASM, BT_SOLVE, BT_POST, BT_END, BT_N};
+    double bod_t[BT_N] = {};
 };
 
 #endif

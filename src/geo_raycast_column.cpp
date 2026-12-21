@@ -99,16 +99,44 @@ void geo_raycast::column_hits(lexer *p, double **tri_x, double **tri_y, double *
             continue;
         }
         
-        ILOOP
+        // the columns under the bounding box of the triangle (XP, YP increase with i, j): bisection for the first
+        // column at or after its lower bound, the loops stop past its upper bound (the same columns in the same
+        // order as the loops over the whole grid)
+        auto first = [&](const double *X, int n, double e, double lo) -> int
+        {
+            int a=0, b=n;
+            while(a<b)
+            {
+                const int m = (a+b)/2;
+                if(X[m] + e < lo)
+                a = m+1;
+                else
+                b = m;
+            }
+            return a;
+        };
+        
+        i=0;
+        const int i0 = first(&p->XP[IP],p->knox,ex,txmin);
+        j=0;
+        const int j0 = (p->j_dir==0) ? 0 : first(&p->YP[JP],p->knoy,ey,tymin);
+        
+        for(i=i0; i<p->knox; ++i)
         {
             const double xr = p->XP[IP] + ex;
             
-            if(xr<txmin || xr>txmax)
+            if(xr>txmax)
+            break;
+            
+            if(xr<txmin)
             continue;
             
-            JLOOP
+            for(j=j0; j<p->knoy; ++j)
             {
                 const double yr = ((p->j_dir==0) ? ymid : p->YP[JP]) + ey;
+                
+                if(p->j_dir==1 && yr>tymax)
+                break;
                 
                 if(yr<tymin || yr>tymax)
                 continue;

@@ -56,6 +56,10 @@ class fnpf_body
 public:
     static fnpf_body* create(lexer*, fdm_fnpf*, ghostcell*);
     
+    // FNPF on a device (fnpf_RK3_device.cpp): the host keeps the state of the bodies within band_r columns of the
+    // columns with a body node (fdm_fnpf::colmask)
+    static const int band_r = 8;
+    
     virtual ~fnpf_body(){}
     
     // once at t = 0 after the initial sigma grid, before the initial output

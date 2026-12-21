@@ -91,6 +91,33 @@ void fnpf_laplace_cds2::picard_bc(lexer *p, fdm_fnpf *c, ghostcell *pgc, double 
     pgc->start7V(p,f,c->bc,gcval);
 }
 
+// the first row of every column (the flags of the nodes do not change while a device runs resolved bodies: no
+// dynamic wetting and drying, A 343 2)
+void fnpf_laplace_cds2::band_rows(lexer *p)
+{
+    const size_t ncol = size_t(p->knox)*size_t(p->knoy);
+    
+    if(colrow.size()==ncol+1)
+    return;
+    
+    colrow.assign(ncol+1,0);
+    
+    int r=0;
+    size_t ic=0;
+    
+    ILOOP
+    JLOOP
+    {
+        colrow[ic++] = r;
+        
+        KLOOP
+        if(p->flag4[IJK]>0)
+        ++r;
+    }
+    
+    colrow[ncol] = r;
+}
+
 void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_fsf *pf, double *f, slice &Fifsf)
 {
     p->poissoniter=0;
@@ -209,11 +236,40 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
     }
     
 	n=0;
-    ILOOP
-    JLOOP
+    
+    // FNPF on a device with resolved bodies (fnpf_RK3_device.cpp), assemble_only: only the columns at a body, from the
+    // list of them (fdm_fnpf::colband), each column starting at its first row; otherwise all columns in the order
+    // of ILOOP JLOOP
+    const bool bandonly = (assemble_only && c->colmask!=nullptr && c->colband!=nullptr);
+    
+    if(bandonly)
+    band_rows(p);
+    
+    const int ncl = bandonly ? c->ncolband : p->knox*p->knoy;
+    int ci=0, cj=-1;
+    
+    for(int cl=0; cl<ncl; ++cl)
     {
-        // FNPF on a device with resolved bodies (fnpf_RK3_device.cpp): only the columns at a body (fdm_fnpf::colmask
-        // at most 1), assemble_only
+        if(bandonly)
+        {
+        i = c->colband[2*cl];
+        j = c->colband[2*cl+1];
+        n = colrow[size_t(i)*size_t(p->knoy) + size_t(j)];
+        }
+        
+        else
+        {
+        if(++cj==p->knoy)
+        {
+        cj = 0;
+        ++ci;
+        }
+        
+        i = ci;
+        j = cj;
+        }
+        
+        // only the columns at a body (fdm_fnpf::colmask at most 1), assemble_only, without the list
         if(assemble_only && c->colmask!=nullptr && c->colmask[IJ]>1)
         {
         KLOOP
@@ -685,6 +741,9 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
         }
         }
     }
+    
+    if(bandonly)
+    n = colrow.back();
     
     if(mfon)
     mf.on = true;

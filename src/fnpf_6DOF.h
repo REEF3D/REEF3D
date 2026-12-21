@@ -212,7 +212,16 @@ private:
     // start value of the rotation mode m (3-5) of body nb on grid G: its last solution moved to the new
     // centre of gravity with the translation modes tr of this refresh (d: c now - c of the last one)
     void mode_shift(fnpf_6DOF_grid&, int nb, int m, double *const *tr, const Eigen::Vector3d &d);
-    void zero_face(fnpf_6DOF_grid&);
+    void zero_face(fnpf_6DOF_grid&, int lim=-1);
+    // FNPF on a device with resolved bodies (fnpf_RK3_device.cpp): the device's column mask (fdm_fnpf::colmask: the
+    // Chebyshev distance in columns from the columns with a body node of the last geometry, set while the device
+    // calls the body). While it is set the loops over the grid visit only the columns within lim of the body: the
+    // body nodes (mask 0) and their neighbours; nullptr (the CPU, a patch): the whole grid
+    const signed char* band(const fnpf_6DOF_grid &G) const;
+    // a body moves less than band_geo columns between two geometries; geometry() checks it (geo_full: the last ray
+    // cast found a body column beyond it, the loops of that geometry over the whole grid)
+    static const int band_geo = band_r/2;
+    bool geo_full = false;
     void exchange_face(fnpf_6DOF_grid&, ghostcell*);
     void free_grid(fnpf_6DOF_grid&);
     void amr_fresh(ghostcell*);

@@ -117,6 +117,11 @@ public:
     // farther than their radius from those points (the Chebyshev distance in columns, 127 for far)
     std::function<bool(lexer*,ghostcell*)> vel3D_local;
     const signed char *colmask = nullptr;
+    // FNPF on a device with resolved bodies (fnpf_RK3_device.cpp): the columns of colmask at most 1 (i, j pairs in the
+    // order of ILOOP JLOOP), ncolband of them; the assembly of the body columns (fnpf_laplace_cds2, assemble_only)
+    // visits only these while colmask is set
+    const int *colband = nullptr;
+    int ncolband = 0;
     bool vel3D_make(lexer*,ghostcell*);
     void vel3D_free(lexer*);
 };
