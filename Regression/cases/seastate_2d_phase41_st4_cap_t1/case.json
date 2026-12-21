@@ -1,0 +1,17 @@
+{
+  "base": "seastate_2d_phase41_st4_cap",
+  "ctrl_set": {
+    "A 798": "1"
+  },
+  "description": "seastate_2d_phase41_st4_cap with one thread (A 798 1): the threads of the reference device do not change the result (bitwise).",
+  "same_as": "seastate_2d_phase41_st4_cap",
+  "same_as_rtol": 0.0,
+  "tags": [
+    "quick",
+    "2d",
+    "seastate"
+  ],
+  "covers": [
+    "0101: sds_wind on the threads of the reference device"
+  ]
+}

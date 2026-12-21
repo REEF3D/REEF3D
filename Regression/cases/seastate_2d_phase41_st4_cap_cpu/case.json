@@ -1,0 +1,16 @@
+{
+  "base": "seastate_2d_phase39_cap_cpu",
+  "ctrl_set": {
+    "A 732": "3",
+    "A 731": "12.0 45.0"
+  },
+  "description": "seastate_2d_phase39_cap_cpu (a diagonal shore, many cells scaled to the maximum energy, A 737 1, Battjes-Janssen) with A 732 3 at 12 m/s on the CPU: the reference of seastate_2d_phase41_st4_cap. (At 10 m/s the converged state of this case flips between two states in some cells for a change of U10 of 1e-5, by 3 % in Hs, on the CPU alone: not a case to compare a device with.)",
+  "tags": [
+    "quick",
+    "2d",
+    "seastate"
+  ],
+  "covers": [
+    "A 732 3 with A 737 1 (CPU)"
+  ]
+}

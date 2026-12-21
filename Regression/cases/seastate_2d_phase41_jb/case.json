@@ -1,0 +1,18 @@
+{
+  "base": "seastate_2d_phase24_jb_once",
+  "ctrl_add": [
+    "N 60 2",
+    "N 62 0"
+  ],
+  "description": "seastate_2d_phase24_jb_once (Janssen and Bidlot 2023, A 732 4: the gravity-capillary roughness and the renormalised growth rate) on the reference device (N 60 2), against the CPU within 1e-2 (2.1e-6 found).",
+  "same_as": "seastate_2d_phase24_jb_once",
+  "same_as_rtol": 0.01,
+  "tags": [
+    "quick",
+    "2d",
+    "seastate"
+  ],
+  "covers": [
+    "0101: A 732 4 on the device (sds_taut_gc, sds_stress_gc, sds_halphap, the renormalisation)"
+  ]
+}

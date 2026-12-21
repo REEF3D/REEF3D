@@ -1,0 +1,18 @@
+{
+  "base": "seastate_2d_phase24_st4_once",
+  "ctrl_add": [
+    "N 60 2",
+    "N 62 0"
+  ],
+  "description": "seastate_2d_phase24_st4_once (stationary fetch-limited growth, Ardhuin et al. 2010, A 732 3, A 767 1) on the reference device (N 60 2): the source terms of ST4 in the fill of the device (sds_wind, single precision) and the diagnostic tail in its sweeps (sdw_tail), against the CPU within 1e-2 (1.7e-6 found). The Metal GPU runs it in the kit of stage 28 (Dropbox SEASTATE/Metal/stage28).",
+  "same_as": "seastate_2d_phase24_st4_once",
+  "same_as_rtol": 0.01,
+  "tags": [
+    "quick",
+    "2d",
+    "seastate"
+  ],
+  "covers": [
+    "0101: ST4 (A 732 3) on the device: sds_wind, the kept terms, the tail of the sweeps"
+  ]
+}

@@ -5,8 +5,8 @@
   "A 721": "0.0 -0.5 0.0 800.0"
  },
  "same_as": "seastate_2d_phase40_cur_cpu",
- "same_as_rtol": 0.0001,
- "description": "seastate_2d_phase40_cur_cpu with all source terms and the sweeps on the reference device (N 60 2, N 62 0, 2 threads): the currents in the face velocities and the refraction by the current shear, the frequency shift c_sigma with the frequencies of a cell in order (0099, k_sweepf)",
+ "same_as_rtol": 0.01,
+ "description": "seastate_2d_phase40_cur_cpu with all source terms and the sweeps on the reference device (N 60 2, N 62 0, 2 threads): the currents in the face velocities, the refraction by the current shear and the frequency shift c_sigma in the sweeps of the device (0099, k_sweepf). The device takes the inflows from the frequencies l-1 and l+1 of a cell at their values before its solve (Jacobi in the frequencies within a sweep; the CPU: l-1 just solved): the same fixed point, but here 40 iterations (A 707) against 35 on the CPU, so within 1e-2 per bin of the CPU run (3.7e-3 found; the mean energy and Hs within 1.4e-6)",
  "tags": [
   "quick",
   "2d",

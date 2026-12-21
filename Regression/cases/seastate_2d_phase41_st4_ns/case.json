@@ -1,0 +1,18 @@
+{
+  "base": "seastate_2d_phase24_st4_once_ns",
+  "ctrl_add": [
+    "N 60 2",
+    "N 62 0"
+  ],
+  "description": "seastate_2d_phase24_st4_once_ns (nonstationary growth from rest, A 732 3 with u* from the wave stress of the last time step, A 768 1) on the reference device (N 60 2): the state of the last time step of a cell into the device and back (seastate_implicit::device_fill), against the CPU within 1e-2 (6.7e-7 found).",
+  "same_as": "seastate_2d_phase24_st4_once_ns",
+  "same_as_rtol": 0.01,
+  "tags": [
+    "quick",
+    "2d",
+    "seastate"
+  ],
+  "covers": [
+    "0101: A 768 1 with ST4 on the device (the lag state per cell through seastate_device::st4)"
+  ]
+}
