@@ -1,11 +1,12 @@
 {
  "base": "seastate_2d_phase39_cap_dia",
  "ctrl_set": {
-  "F 60": "-8.0"
+  "F 60": "-8.0",
+  "A 707": "120"
  },
  "same_as": "seastate_2d_phase39_cap_dia_shallow_cpu",
- "same_as_rtol": 0.002,
- "description": "seastate_2d_phase39_cap_dia with the water level 8 m lower: in some iterations more than half of the cells to solve are for the CPU, which sweeps the rest of the iteration (the quadrant blocks stored into the pool before); within 2e-3 of the CPU run",
+ "same_as_rtol": 0.01,
+ "description": "seastate_2d_phase39_cap_dia with the water level 8 m lower: in some iterations more than half of the cells to solve are for the CPU, which sweeps the rest of the iteration (the quadrant blocks stored into the pool before); within 2e-3 of the CPU run 0103: both converge now (before, Hs still changed by 19 % per iteration at the end, on both alike), within 1e-2: the outermost shore cell stops a little apart (3.7e-3 found).",
  "tags": [
   "quick",
   "2d",

@@ -441,6 +441,12 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
 {
     const char *msg = nullptr;
 
+    // A 767 not given: 1 with the device of the source terms (N 60 > 0), which needs the source terms once per
+    // iteration, else 0
+    a767auto = (p->A767<0);
+    if(p->A767<0)
+    p->A767 = (p->N60>0) ? 1 : 0;
+
     if(p->A700!=1 && p->A700!=2)
     msg = "A 700: mode must be 1 (nonstationary) or 2 (stationary)";
     else if(p->A704<1)
@@ -719,7 +725,7 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
         if(!dia && !others)
         dev_why = "the device needs the DIA quadruplets (A 732 >= 1 with A 733 1), or wind input (A 730) with source terms it covers (not A 732 3, 4, not A 754)";
         else if(p->A767!=1)
-        dev_why = "the device needs the source terms once per iteration (A 767 1)";
+        dev_why = "the device needs the source terms once per iteration (A 767 1, the default with N 60; here A 767 0 is set)";
         else if(p->mpi_size>1 || g1>0 || coupled)
         dev_why = "the device is for stand-alone runs on one rank (M 10 1, threads with A 798) without mesh refinement (G 1)";
         else if(p->A770==1 || p->A795>0.0 || p->A758_n>0 || (p->A700==2 && p->A738>1))
@@ -957,7 +963,7 @@ void seastate_f::storage(lexer *p, ghostcell *pgc)
     if(p->A767==1)
     {
     const bool ws = (p->A730==1 || p->A730==2 || (p->A732>=1 && p->A733==1));
-    cout<<"SEASTATE solver (Phase 21b): the source terms of a cell once per iteration (A 767 1)";
+    cout<<"SEASTATE solver (Phase 21b): the source terms of a cell once per iteration (A 767 1"<<(a767auto ? ", the default with N 60" : "")<<")";
     if(ws) cout<<", evaluated in the sweep of the first quadrant and kept for the others (floats, the bins of the other quadrants per wet cell)";
     else cout<<", not used: no wind input or DIA";
     if(p->A770==1) cout<<", not with surfbeat";

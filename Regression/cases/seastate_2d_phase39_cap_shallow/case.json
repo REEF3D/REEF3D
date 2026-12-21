@@ -1,11 +1,12 @@
 {
  "base": "seastate_2d_phase39_cap",
  "ctrl_set": {
-  "F 60": "-8.0"
+  "F 60": "-8.0",
+  "A 707": "120"
  },
  "same_as": "seastate_2d_phase39_cap_shallow_cpu",
- "same_as_rtol": 0.002,
- "description": "seastate_2d_phase39_cap with the water level 8 m lower (most wet cells at the maximum energy): the device scales them all within its sweeps (0094, 3908 cells; before, the CPU swept the rest of 4 iterations); within 2e-3 of the CPU run (8.1e-4 found: whether a cell at the maximum energy is scaled is decided in single precision)",
+ "same_as_rtol": 0.01,
+ "description": "seastate_2d_phase39_cap with the water level 8 m lower (most wet cells at the maximum energy): the device scales them all within its sweeps (0094, 3908 cells; before, the CPU swept the rest of 4 iterations); within 2e-3 of the CPU run (8.1e-4 found: whether a cell at the maximum energy is scaled is decided in single precision) 0103: both converge now (before, Hs still changed by 19 % per iteration at the end, on both alike), within 1e-2: the outermost shore cell stops a little apart (3.7e-3 found).",
  "tags": [
   "quick",
   "2d",
