@@ -739,6 +739,13 @@ void momentum_rk::amr_stage_end(lexer *p, fdm *a, ghostcell *pgc, int s)
 {
     const bool final = (s==stages-1);
 
+    // REEF3D_CFD_DEVICE_TIME=1: where the time of the stage end goes (rank 0, per step)
+    static double tse[4] = {0.0,0.0,0.0,0.0};
+    static long nse = 0;
+    const bool tm = cfd_device_clock::on();
+    double t0 = tm ? cfd_device_clock::now() : 0.0;
+    auto lap = [&](int q){if(tm){const double t=cfd_device_clock::now(); tse[q]+=t-t0; t0=t;}};
+
     if(conservative)
     clear_FGH(p,a);
 
@@ -748,12 +755,36 @@ void momentum_rk::amr_stage_end(lexer *p, fdm *a, ghostcell *pgc, int s)
 
         LOOP
         a->phi(i,j,k) = fout(i,j,k);
+        lap(0);
 
         pgc->start4(p,a->phi,gcval_phi);
+        lap(1);
+
         pupdate->start(p,a,pgc,velout(a,0,s),velout(a,1,s),velout(a,2,s));
+        lap(2);
     }
 
     imex_accumulate(p,a,pgc,s,velout(a,0,s),velout(a,1,s),velout(a,2,s));
+    lap(3);
+
+    if(tm && final)
+    {
+        ++nse;
+
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+        {
+            const double n = double(nse);
+
+            cout<<"N 60 time stage end: per step level set copy "<<tse[0]/n<<" + ghost cells of the level set "<<tse[1]/n
+                <<" + density and viscosity "<<tse[2]/n<<" (loop "<<fluid_update_fsf::tloop/n<<", volume sums "<<fluid_update_fsf::tsum/n
+                <<", ghost cells "<<fluid_update_fsf::tgc/n<<") + velocities of the implicit part "<<tse[3]/n<<" s"<<endl;
+
+            for(int q=0; q<4; ++q)
+            tse[q] = 0.0;
+            fluid_update_fsf::tloop = fluid_update_fsf::tsum = fluid_update_fsf::tgc = 0.0;
+            nse = 0;
+        }
+    }
 }
 
 field& momentum_rk::amr_vel(fdm *a, int c, int s)
