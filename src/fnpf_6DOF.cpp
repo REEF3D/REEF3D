@@ -937,12 +937,22 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
         // the footprint columns in SLICELOOP4 order: the sweeps visit only them
         vector<int> &fl = G.todo;
         fl.clear();
+        int b0=p->knox, b1=-1, b2=p->knoy, b3=-1;
         SLICELOOP4
         if(foot(i,j)>0.5)
         {
         fl.push_back(i);
         fl.push_back(j);
+        b0 = MIN(b0,i); b1 = MAX(b1,i);
+        b2 = MIN(b2,j); b3 = MAX(b3,j);
         }
+        
+        // the ghost cells within the iteration: only those of the boundary cells near the footprint can change (their
+        // values come from the cells within the ghost depth of the boundary, gcsl_start4_box); the others keep the
+        // values of the full update above, and the full update after the iteration leaves every ghost cell as the
+        // full update after each colour would
+        const int bm_ = 6;
+        b0 -= bm_; b1 += bm_+1; b2 -= bm_; b3 += bm_+1;
         
         for(int it=0; it<1000; ++it)
         {
@@ -982,8 +992,8 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
                     dmax = MAX(dmax,fabs(de));
                 }
                 
-                pgc->gcsl_start4(p,eta,gcval_eta);
-                pgc->gcsl_start4(p,Fifsf,gcval_fifsf);
+                pgc->gcsl_start4_box(p,eta,gcval_eta,b0,b1,b2,b3);
+                pgc->gcsl_start4_box(p,Fifsf,gcval_fifsf,b0,b1,b2,b3);
             }
             
             if(G.l0)
@@ -992,6 +1002,9 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
             if(dmax<tol)
             break;
         }
+        
+        pgc->gcsl_start4(p,eta,gcval_eta);
+        pgc->gcsl_start4(p,Fifsf,gcval_fifsf);
         
         // X 17 w: relaxation of eta in the free-surface columns next to the footprint,
         //     eta = (1 - w) eta + w (mean of the 4 neighbours),
