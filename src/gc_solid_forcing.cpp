@@ -24,10 +24,96 @@ Authors: Hans Bihs, Tobias Martin, Ahmet Soydan
 #include"lexer.h"
 #include"fdm.h"
 #include"forcing_share.h"
+#include<vector>
+#include<cstring>
+#include<cstdlib>
+
+// what ghostcell::solid_forcing keeps from its last call (REEF3D_SOLID_FORCING_KEEP=0: nothing)
+namespace
+{
+struct solid_forcing_keep
+{
+    bool on = true, valid = false;
+    int miss = 0;
+    const fdm *owner = nullptr;
+    std::vector<double> solid, topo, h1, h2, h3, h4, h5, w1, w2, w3;
+    std::vector<int> l1, l2, l3;
+
+    solid_forcing_keep()
+    {
+        if(const char *e=getenv("REEF3D_SOLID_FORCING_KEEP"))
+        on = (atoi(e)!=0);
+    }
+};
+
+solid_forcing_keep sfc;
+}
 
 void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field &vvel, field& wvel,
                               field& fx, field &fy, field &fz)
 {
+    // The Heaviside fields and the weights of the forcing depend on the level sets of the solids and of
+    // the bed and on the grid alone: while these two fields are those of the last call, the values kept
+    // from it are written back and the forcing runs over the cells with a weight only. The ghost cells
+    // are set as always. Not on the patches of the mesh refinement (they share this object).
+    const long ncell = long(p->imax)*p->jmax*p->kmax;
+    const bool cache = sfc.on && do_comms && p->G1==0;
+
+    if(cache && sfc.valid && sfc.owner==a && long(sfc.solid.size())==ncell
+       && memcmp(sfc.solid.data(),a->solid.V,size_t(ncell)*sizeof(double))==0
+       && memcmp(sfc.topo.data(),a->topo.V,size_t(ncell)*sizeof(double))==0)
+    {
+        sfc.miss = 0;
+
+        ULOOP
+        a->fbh1(i,j,k) = sfc.h1[IJK];
+
+        VLOOP
+        a->fbh2(i,j,k) = sfc.h2[IJK];
+
+        WLOOP
+        a->fbh3(i,j,k) = sfc.h3[IJK];
+
+        LOOP
+        a->fbh4(i,j,k) = sfc.h4[IJK];
+
+        if(p->B21==0 || p->B21==1)
+        LOOP
+        a->fbh5(i,j,k) = sfc.h5[IJK];
+
+        const double adt = alpha*p->dt;
+
+        for(const int n : sfc.l1)
+        fx.V[n] += sfc.w1[n]*(0.0 - uvel.V[n])/adt;
+
+        for(const int n : sfc.l2)
+        fy.V[n] += sfc.w2[n]*(0.0 - vvel.V[n])/adt;
+
+        for(const int n : sfc.l3)
+        fz.V[n] += sfc.w3[n]*(0.0 - wvel.V[n])/adt;
+
+        start1(p,a->fbh1,10);
+        start2(p,a->fbh2,11);
+        start3(p,a->fbh3,12);
+        start4(p,a->fbh4,40);
+        return;
+    }
+
+    // a moving bed or solid: after three calls in a row with new level sets nothing is kept any more
+    const bool rec = cache && sfc.miss<3;
+
+    if(cache)
+    {
+        sfc.valid = false;
+        ++sfc.miss;
+    }
+
+    if(rec)
+    {
+        sfc.w1.assign(size_t(ncell),0.0);
+        sfc.w2.assign(size_t(ncell),0.0);
+        sfc.w3.assign(size_t(ncell),0.0);
+    }
     
      // Reset heaviside field
     ULOOP
@@ -88,7 +174,7 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         H = Hsolidface(p,a,1,0,0);
        
         if(!walls)
-        fx(i,j,k) += H*(uf - uvel(i,j,k))/(alpha*p->dt);   
+        {const double wgt = H; fx(i,j,k) += wgt*(uf - uvel(i,j,k))/(alpha*p->dt); if(rec) sfc.w1[IJK] = wgt;}   
         a->fbh1(i,j,k) = min(a->fbh1(i,j,k) + H, 1.0); 
     }
     
@@ -98,7 +184,7 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         H = Hsolidface(p,a,0,1,0);
        
         if(!walls)
-        fy(i,j,k) += H*(vf - vvel(i,j,k))/(alpha*p->dt);
+        {const double wgt = H; fy(i,j,k) += wgt*(vf - vvel(i,j,k))/(alpha*p->dt); if(rec) sfc.w2[IJK] = wgt;}
         a->fbh2(i,j,k) = min(a->fbh2(i,j,k) + H, 1.0); 
     }
     
@@ -108,7 +194,7 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         H = Hsolidface(p,a,0,0,1);
 
         if(!walls)
-        fz(i,j,k) += H*(wf - wvel(i,j,k))/(alpha*p->dt);
+        {const double wgt = H; fz(i,j,k) += wgt*(wf - wvel(i,j,k))/(alpha*p->dt); if(rec) sfc.w3[IJK] = wgt;}
         a->fbh3(i,j,k) = min(a->fbh3(i,j,k) + H, 1.0); 
     }
     
@@ -178,13 +264,13 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         {
 		// X 46 2: the share continuous across the surface (forcing_share.h)
 		if(p->X46==2)
-		fx(i,j,k) += forcing_weight_smooth(H,fabs(nx),phival_sf,forcing_psi(p,i,j,k))*(uf - uvel(i,j,k))/(alpha*p->dt);
+		{const double wgt = forcing_weight_smooth(H,fabs(nx),phival_sf,forcing_psi(p,i,j,k)); fx(i,j,k) += wgt*(uf - uvel(i,j,k))/(alpha*p->dt); if(rec) sfc.w1[IJK] = wgt;}
 
 		if(p->X46!=2 && phival_sf<0.0)
-		fx(i,j,k) += H*(uf - uvel(i,j,k))/(alpha*p->dt); 
+		{const double wgt = H; fx(i,j,k) += wgt*(uf - uvel(i,j,k))/(alpha*p->dt); if(rec) sfc.w1[IJK] = wgt;} 
 
 		if(p->X46!=2 && phival_sf>=0.0)
-		fx(i,j,k) +=   fabs(nx)*H*(uf - uvel(i,j,k))/(alpha*p->dt);
+		{const double wgt = fabs(nx)*H; fx(i,j,k) += wgt*(uf - uvel(i,j,k))/(alpha*p->dt); if(rec) sfc.w1[IJK] = wgt;}
         }
 
 
@@ -229,13 +315,13 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         {
 		// X 46 2: the share continuous across the surface (forcing_share.h)
 		if(p->X46==2)
-		fy(i,j,k) += forcing_weight_smooth(H,fabs(ny),phival_sf,forcing_psi(p,i,j,k))*(vf - vvel(i,j,k))/(alpha*p->dt);
+		{const double wgt = forcing_weight_smooth(H,fabs(ny),phival_sf,forcing_psi(p,i,j,k)); fy(i,j,k) += wgt*(vf - vvel(i,j,k))/(alpha*p->dt); if(rec) sfc.w2[IJK] = wgt;}
 
 		if(p->X46!=2 && phival_sf<0.0)
-		fy(i,j,k) += H*(vf - vvel(i,j,k))/(alpha*p->dt); 
+		{const double wgt = H; fy(i,j,k) += wgt*(vf - vvel(i,j,k))/(alpha*p->dt); if(rec) sfc.w2[IJK] = wgt;} 
 
 		if(p->X46!=2 && phival_sf>=0.0)
-		fy(i,j,k) +=   fabs(ny)*H*(vf - vvel(i,j,k))/(alpha*p->dt);
+		{const double wgt = fabs(ny)*H; fy(i,j,k) += wgt*(vf - vvel(i,j,k))/(alpha*p->dt); if(rec) sfc.w2[IJK] = wgt;}
         }
 
 	  
@@ -281,13 +367,13 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         {
 		// X 46 2: the share continuous across the surface (forcing_share.h)
 		if(p->X46==2)
-		fz(i,j,k) += forcing_weight_smooth(H,fabs(nz),phival_sf,forcing_psi(p,i,j,k))*(wf - wvel(i,j,k))/(alpha*p->dt);
+		{const double wgt = forcing_weight_smooth(H,fabs(nz),phival_sf,forcing_psi(p,i,j,k)); fz(i,j,k) += wgt*(wf - wvel(i,j,k))/(alpha*p->dt); if(rec) sfc.w3[IJK] = wgt;}
 
 		if(p->X46!=2 && phival_sf<0.0)
-		fz(i,j,k) += H*(wf - wvel(i,j,k))/(alpha*p->dt); 
+		{const double wgt = H; fz(i,j,k) += wgt*(wf - wvel(i,j,k))/(alpha*p->dt); if(rec) sfc.w3[IJK] = wgt;} 
 
 		if(p->X46!=2 && phival_sf>=0.0)
-		fz(i,j,k) +=   fabs(nz)*H*(wf - wvel(i,j,k))/(alpha*p->dt);
+		{const double wgt = fabs(nz)*H; fz(i,j,k) += wgt*(wf - wvel(i,j,k))/(alpha*p->dt); if(rec) sfc.w3[IJK] = wgt;}
         }
 	
     
@@ -323,6 +409,34 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
     
 
 
+
+    if(rec)
+    {
+        sfc.h1.assign(a->fbh1.V,a->fbh1.V+ncell);
+        sfc.h2.assign(a->fbh2.V,a->fbh2.V+ncell);
+        sfc.h3.assign(a->fbh3.V,a->fbh3.V+ncell);
+        sfc.h4.assign(a->fbh4.V,a->fbh4.V+ncell);
+        sfc.h5.assign(a->fbh5.V,a->fbh5.V+ncell);
+        sfc.solid.assign(a->solid.V,a->solid.V+ncell);
+        sfc.topo.assign(a->topo.V,a->topo.V+ncell);
+
+        sfc.l1.clear(); sfc.l2.clear(); sfc.l3.clear();
+
+        ULOOP
+        if(sfc.w1[IJK]!=0.0)
+        sfc.l1.push_back(IJK);
+
+        VLOOP
+        if(sfc.w2[IJK]!=0.0)
+        sfc.l2.push_back(IJK);
+
+        WLOOP
+        if(sfc.w3[IJK]!=0.0)
+        sfc.l3.push_back(IJK);
+
+        sfc.owner = a;
+        sfc.valid = true;
+    }
 
     start1(p,a->fbh1,10);
     start2(p,a->fbh2,11);
