@@ -34,7 +34,23 @@ void nhflow_force::print_force(lexer* p, fdm_nhf *d, ghostcell *pgc)
     fout<<setprecision(9)<<p->simtime<<"\t";
     fout<<Fx<<" \t ";
     fout<<Fy<<" \t ";
-	fout<<Fz;
+	fout<<Fz<<" \t ";
+    
+    fout<<Fxv<<" \t ";
+    fout<<Fyv<<" \t ";
+	fout<<Fzv;
+    
+    // rod trees: the loads through the roots in the box and the total load
+    if(p->Z20>0)
+    {
+    fout<<" \t "<<Fxr<<" \t ";
+    fout<<Fyr<<" \t ";
+	fout<<Fzr<<" \t ";
+    
+    fout<<Fx+Fxr<<" \t ";
+    fout<<Fy+Fyr<<" \t ";
+	fout<<Fz+Fzr;
+    }
 
     fout<<endl;
 }
@@ -57,7 +73,12 @@ void nhflow_force::print_ini(lexer* p, fdm_nhf *d, ghostcell *pgc)
     fout<<p->Xout(p->P81_xs[ID],p->P81_ys[ID])<<" "<<p->Xout(p->P81_xe[ID],p->P81_xe[ID])<<" . "<<p->Yout(p->P81_xs[ID],p->P81_ys[ID])<<" "<<p->Yout(p->P81_xe[ID],p->P81_ye[ID])<<" . "<<p->P81_zs[ID]<<" "<<p->P81_ze[ID]<<endl;
     fout<<endl<<endl;
     
-    fout<<"it \t time \t Fx \t Fy \t Fz ";
+    // Fx, Fy, Fz: pressure + wall shear on the solid surface; Fx_visc ..: the wall shear part;
+    // with rod trees (Z 20): Fx_rod ..: the loads of the colonies rooted in the box, Fx_tot = Fx + Fx_rod
+    fout<<"it \t time \t Fx \t Fy \t Fz \t Fx_visc \t Fy_visc \t Fz_visc ";
+    
+    if(p->Z20>0)
+    fout<<"\t Fx_rod \t Fy_rod \t Fz_rod \t Fx_tot \t Fy_tot \t Fz_tot ";
 
     fout<<endl;
 	}

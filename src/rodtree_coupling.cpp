@@ -34,6 +34,8 @@ Author: Hans Bihs
 #include<sys/types.h>
 #include"runlog.h"
 
+const rodtree_coupling* rodtree_coupling::act = nullptr;
+
 rodtree_coupling::rodtree_coupling(lexer *p, ghostcell *pgc) : npts(0), amr_sampled(false), tprev(0.0), have_prev(false), printtime(0.0), printcount(0)
 {
     // rank 0 reads rodtree.dat, everybody parses the broadcast content
@@ -88,6 +90,8 @@ rodtree_coupling::rodtree_coupling(lexer *p, ghostcell *pgc) : npts(0), amr_samp
 
     ufprev.assign(rt.nelem(),Eigen::Vector3d::Zero());
 
+    act = this;
+
     outdir = "./REEF3D_RodTree";
 
     if(p->mpirank==0)
@@ -112,6 +116,40 @@ rodtree_coupling::rodtree_coupling(lexer *p, ghostcell *pgc) : npts(0), amr_samp
 
 rodtree_coupling::~rodtree_coupling()
 {
+    if(act==this)
+    act = nullptr;
+}
+
+int rodtree_coupling::root_force_box(double xs, double xe, double ys, double ye, double zs, double ze, double *F) const
+{
+    int nr = 0;
+
+    F[0] = F[1] = F[2] = 0.0;
+
+    for(int c=0; c<rt.ncolony(); ++c)
+    {
+        const double w = rt.colony(c).weight;
+
+        for(int jn : rt.colony(c).roots)
+        {
+            const rodtree::joint &J = rt.jnt(jn);
+
+            // root joint (a = -1): pa is the attachment point in the world frame
+            const Eigen::Vector3d &x = J.pa;
+
+            if(x(0)<xs || x(0)>xe || x(1)<ys || x(1)>ye || x(2)<zs || x(2)>ze)
+            continue;
+
+            // J.F: force on the root element, the colony acts with -F on its support
+            F[0] -= w*J.F(0);
+            F[1] -= w*J.F(1);
+            F[2] -= w*J.F(2);
+
+            ++nr;
+        }
+    }
+
+    return nr;
 }
 
 void rodtree_coupling::ini_points(lexer *p, ghostcell *pgc)

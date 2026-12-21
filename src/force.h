@@ -102,8 +102,14 @@ private:
 	int forceprintcount;
     int gcval_press;
     
-    // force
+    // force: pressure + wall shear on the solid surface in the box
     double Fx,Fy,Fz;
+    
+    // rod trees (Z 20): the loads of the colonies rooted in the box (rodtree_coupling::root_force_box)
+    double Fxr,Fyr,Fzr;
+    int nroot;
+    bool rodmsg;
+    void rod_force(lexer*);
     double A_tot,A;
     
     double x1,x2,x3,x4,y1,y2,y3,y4,z1,z2,z3,z4;

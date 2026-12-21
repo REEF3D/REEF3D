@@ -662,6 +662,23 @@ static void suite_df_one(const char *name,const problem &pr,const mfdata *md,boo
     const double e=maxdiff(pr,r0.u,ro.u);
     check(e<1.0e-8,fmt("solution = CPU fp64 to %.1e",e));
 
+    // the scalars on the device (outer_df_gpu, the default) against those on the host (REEFMG_DF_GPU=0, outer_df):
+    // the same iteration, the scalars in double-float instead of double
+    for(int d: {3,1})
+    {
+        if(d==1 && !metal) continue;
+        config a=dfo; a.device=d;
+        setenv("REEFMG_DF_GPU","0",1);
+        const result rh=run(pr,a);
+        unsetenv("REEFMG_DF_GPU");
+        const result rg=run(pr,a);
+        const double eh=maxdiff(pr,rh.u,rg.u), tg=true_residual(pr,rg.u);
+        check(rg.on_device && rg.outer && rg.it==rh.it && eh<1.0e-12 && tg<=2.0e-10,
+              std::string(d==1? "Metal" : "reference")+
+              fmt(" scalars on the device: %g iterations (on the host %g), solutions differ by %.1e",rg.it,rh.it,eh)+
+              fmt(", true residual %.2e",tg));
+    }
+
     // from the solution: no iteration, x as given (double-float holds it to about 2^-48)
     {
         config w=dfo; w.u0=&r0.u;

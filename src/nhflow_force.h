@@ -47,7 +47,8 @@ public:
     // mesh refinement (NHFLOW AMR): every piece of the surface is integrated on the finest grid at
     // its centre.  amr: the refinement, grid: nullptr for level 0, the patch for the force objects
     // of a patch (made without output files, out false); patch_sum adds the part of the patch in
-    // the box to F (Fx, Fy, Fz, Ax, Ay, Az, area), without the sums over the ranks
+    // the box to F (Fx, Fy, Fz, Ax, Ay, Az, area, Fx_visc, Fy_visc, Fz_visc: 10 values), without
+    // the sums over the ranks
     void amr_attach(const amr_column_lookup *a, const void *grid) { amr=a; amr_grid=grid; }
     void patch_sum(lexer*,fdm_nhf*,ghostcell*,double*);
 
@@ -96,8 +97,16 @@ private:
 	int forceprintcount;
     int gcval_press;
     
-    // force
+    // force: Fx, Fy, Fz pressure + wall shear, Fxv, Fyv, Fzv the wall shear part
     double Fx,Fy,Fz;
+    double Fxv,Fyv,Fzv;
+    double dn,un;
+    
+    // rod trees (Z 20): the loads of the colonies rooted in the box (rodtree_coupling::root_force_box)
+    double Fxr,Fyr,Fzr;
+    int nroot;
+    bool rodmsg;
+    void rod_force(lexer*);
     double A_tot,A;
     
     double x1,x2,x3,x4,y1,y2,y3,y4,z1,z2,z3,z4;

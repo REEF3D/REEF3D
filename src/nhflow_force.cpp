@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"ioflow.h"
+#include"rodtree_coupling.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -36,6 +37,11 @@ nhflow_force::nhflow_force(lexer* p, fdm_nhf *d, ghostcell *pgc, int qn, bool ou
 	mkdir("./REEF3D_NHFLOW_SOLID",0777);
 	
     forceprintcount=0;
+    
+    Fx=Fy=Fz=Fxv=Fyv=Fzv=0.0;
+    Fxr=Fyr=Fzr=0.0;
+    nroot=0;
+    rodmsg=false;
     
     p->Darray(eta,p->imax*p->jmax*(p->kmax+2));
     p->Iarray(vertice,p->imax*p->jmax*(p->kmax+2));
@@ -90,6 +96,7 @@ void nhflow_force::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
     triangulation(p,d,pgc);
 	reconstruct(p,d);
     force_calc(p,d,pgc);
+    rod_force(p);
 
         if(p->mpirank==0)
         {
@@ -117,6 +124,35 @@ void nhflow_force::patch_sum(lexer *p, fdm_nhf *d, ghostcell *pgc, double *F)
     F[4] += Ay;
     F[5] += Az;
     F[6] += A_tot;
+    F[7] += Fxv;
+    F[8] += Fyv;
+    F[9] += Fzv;
     
     deallocate(p,d,pgc);
+}
+
+// rod trees (Z 20): the loads of the colonies whose roots lie in the box, e.g. marine growth on a pile.
+// They reach the pile through the root joints, not through the pressure on its surface.
+void nhflow_force::rod_force(lexer *p)
+{
+    Fxr=Fyr=Fzr=0.0;
+    nroot=0;
+    
+    const rodtree_coupling *rc = rodtree_coupling::active();
+    
+    if(p->Z20==0 || rc==nullptr)
+    return;
+    
+    double F[3];
+    nroot = rc->root_force_box(xs,xe,ys,ye,zs,ze,F);
+    
+    Fxr = F[0];
+    Fyr = F[1];
+    Fzr = F[2];
+    
+    if(p->mpirank==0 && !rodmsg)
+    {
+    cout<<"P 81 "<<ID+1<<": "<<nroot<<" rod-tree root(s) in the force box"<<endl;
+    rodmsg=true;
+    }
 }
