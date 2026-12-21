@@ -104,6 +104,10 @@ const int RMG_KSN=640;
 //  work items of the outer_df kernels: RMG_DOTG unless REEFMG_DF_ITEMS (environment) sets
 //  another number, up to RMG_DFGMAX (the size of RMG_DD)
 const int RMG_DFGMAX=65536;
+//  floats after the partial sums in RMG_DD: the scalars of outer_df_gpu (rmg_kern::RMG_DFS_*)
+const int RMG_DFSN=64;
+//  the threadgroup of k_df_step (outer_df_gpu)
+const unsigned RMG_DFSTEP_TG=256;
 
 //  Byte offsets of the arrays of one level in a single block of memory, each
 //  aligned to 256 bytes; floats, except RMG_ACT (one byte per cell) and the
@@ -147,7 +151,7 @@ struct rmg_layout
             if(a==RMG_MLL) n=(df && mf)? 4L*nz*4 : 0;
             if(a>=RMG_DX && a<=RMG_DT) n=df? N*8 : 0;
             if(a>=RMG_DP && a<=RMG_DZ) n=df? N*4 : 0;
-            if(a==RMG_DD) n=df? 2L*RMG_DFGMAX*8 : 0;
+            if(a==RMG_DD) n=df? 2L*RMG_DFGMAX*8 + RMG_DFSN*4L : 0;
             if(a==RMG_RS) n=ring? N*4 : 0;
             o+=(n+255)/256*256;
         }
@@ -234,6 +238,14 @@ public:
     //  -1 if the device failed (the caller's sync reports it).  Needs rmg_level_desc::df.
     int outer_df(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
                  double tol,int maxit,double &relres,double &bn);
+    //  outer_df() with the scalars and the stop on the device, as krylov_gpu for krylov(): the sums of the partial
+    //  sums and the scalar arithmetic of every step in one kernel (k_df_step, double-float, in the scalar area
+    //  after the partial sums of RMG_DD), the kernels of an iteration after the stop gated (kgate on that area),
+    //  the update kernels reading their scalars there (dfp's sc). The host queues a batch of iterations (as many
+    //  as the last solve needed) and waits once instead of at every dot product. The same iteration as outer_df
+    //  but for the scalars in double-float (about 48 bits) instead of double. Same arguments and results.
+    int outer_df_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
+                     double tol,int maxit,double &relres,double &bn);
     int df_items() const {return dfg;}
     //  outer_df's iterations since the last reset_vcycles()
     long outer_iterations() const {return nouter;}
@@ -340,8 +352,16 @@ protected:
     virtual void k_df_supd(double alpha)=0;
     virtual void k_df_xr(double alpha,double omega,int mode)=0;
     virtual void k_df_p(double beta,double omega)=0;
-    //  the scalars of an outer_df kernel: alpha, omega (or beta, omega) in double-float
+    //  the scalars of an outer_df kernel: alpha, omega (or beta, omega) in double-float; with dfsc set
+    //  (outer_df_gpu) the kernels read them from the scalar area instead
     rmg_kern::rmg_dfp dfp(int mode,double a,double b) const;
+    int dfsc=0;
+    //  outer_df_gpu: the sum of the partial sums of the last kernel and one step of the scalars (one
+    //  threadgroup; never gated)
+    virtual void k_df_step(int op,int first,double tol,int tolrel,int maxit)=0;
+    //  the scalar area of outer_df_gpu, and the area the gate reads: RMG_KD's (krylov_gpu) or RMG_DD's
+    float* df_scalars(){return (float*)arr(0,RMG_DD)+4L*RMG_DFGMAX;}
+    int gsel=0;
     //  sync, then the partial sums of RMG_DD in double
     bool dfdots(double &d1,double &d2);
 
@@ -402,6 +422,7 @@ protected:
     long npoll=0;               // see krylov_polls()
     long nkq=0;                 // see krylov_queued()
     int kbatch=2;               // krylov_gpu: the iterations queued at first (the last solve's)
+    int dfbatch=2;              // outer_df_gpu: the same
     int dfg=RMG_DOTG;           // work items of the outer_df kernels (REEFMG_DF_ITEMS)
 };
 

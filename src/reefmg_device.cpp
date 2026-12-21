@@ -420,7 +420,7 @@ bool reefmg_device::gated()
 {
     if(kgate<0)
     return false;
-    const float *ks=(const float*)arr(0,RMG_KD)+2*RMG_DOTG;
+    const float *ks=(gsel==1)? df_scalars() : (const float*)arr(0,RMG_KD)+2*RMG_DOTG;
     return ks[kgate]==0.0f;
 }
 
@@ -535,7 +535,108 @@ rmg_kern::rmg_dfp reefmg_device::dfp(int mode,double a,double b) const
     P.mode=mode;
     P.ah=(float)a; P.al=(float)(a-(double)P.ah);
     P.bh=(float)b; P.bl=(float)(b-(double)P.bh);
+    P.sc=dfsc;
+    P.pad=0;
     return P;
+}
+
+int reefmg_device::outer_df_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
+                                double tol,int maxit,double &relres,double &bn)
+{
+    using namespace rmg_kern;
+    relres=1.0;
+    bn=0.0;
+
+    gsel=1;
+    kgate=-1;
+    dfsc=1;
+    k_df_resid();
+    k_df_step(RMG_DFOP_INIT,0,std::fabs(tol),tol<0.0? 1 : 0,maxit);
+
+    const float *s=df_scalars();
+    int q=0;
+    int nb=std::max(dfbatch,1);
+    int it=0;
+    bool ok=true;
+
+    while(true)
+    {
+        for(int b=0;b<nb && q<maxit;++b,++q)
+        {
+            const int first=(q==0)? 1 : 0;
+
+            //  p = r at the start (k_df_resid wrote it), then r + beta (p - omega v)
+            kgate=-1;
+            k_df_step(RMG_DFOP_BEGIN,first,0.0,0,0);
+            kgate=RMG_DFS_RUN;
+            if(!first)
+            k_df_p(0.0,0.0);
+
+            //  y = V p, v = A y, alpha = rho / (rhat, v)
+            kprecond(RMG_DP,RMG_DY,nuse,pre,post,sweepstyle,coarse_sweeps,ncycle);
+            k_df_apply(RMG_DY,RMG_DV,0);
+            kgate=-1;
+            k_df_step(RMG_DFOP_ALPHA,first,0.0,0,0);
+
+            //  s = r - alpha v, |s|^2
+            kgate=RMG_DFS_RUN;
+            k_df_supd(0.0);
+            kgate=-1;
+            k_df_step(RMG_DFOP_S,first,0.0,0,0);
+
+            //  z = V s, t = A z, omega = (t,s) / (t,t)
+            kgate=RMG_DFS_RUN2;
+            kprecond(RMG_DS,RMG_DZ,nuse,pre,post,sweepstyle,coarse_sweeps,ncycle);
+            k_df_apply(RMG_DZ,RMG_DT,1);
+            kgate=-1;
+            k_df_step(RMG_DFOP_OMEGA,first,0.0,0,0);
+
+            //  x += alpha y + omega z, r = s - omega t, |r|^2, (rhat, r) (x += alpha y where s converged)
+            kgate=RMG_DFS_RUN;
+            k_df_xr(0.0,0.0,1);
+            kgate=-1;
+            k_df_step(RMG_DFOP_R,first,0.0,0,0);
+        }
+
+        std::string err;
+        ++npoll;
+        if(!sync(err))
+        {
+            ok=false;
+            break;
+        }
+
+        it=(int)s[RMG_DFS_IT];
+        const float done=s[RMG_DFS_DONE];
+
+        if(done!=0.0f || it>=maxit || q>=maxit)
+        break;
+
+        nb=1;
+    }
+
+    kgate=-1;
+    dfsc=0;
+    gsel=0;
+
+    if(!ok)
+    return -1;
+
+    const double bb=(double)s[RMG_DFS_BN2]+(double)s[RMG_DFS_BN2+1];
+    const double rr=(double)s[RMG_DFS_RN2]+(double)s[RMG_DFS_RN2+1];
+
+    if(!(bb>0.0))
+    {
+        relres=0.0;
+        return 0;
+    }
+
+    bn=std::sqrt(bb);
+    relres=std::sqrt(std::max(rr,0.0)/bb);
+    dfbatch=std::max(it,1);
+    nkq+=q;
+    nouter+=it;
+    return it;
 }
 
 bool reefmg_device::dfdots(double &d1,double &d2)
@@ -934,6 +1035,7 @@ namespace
 
         void k_df_apply(int u,int y,int mode) override
         {
+            if(gated()) return;
             const rmg_kern::rmg_dfp P=dfp(mode,0.0,0.0);
             for(int t=0;t<P.g;++t)
             rmg_kern::rmg_df_apply(P,(unsigned)t,F(0,u),D(y),F(0,RMG_DH),D(RMG_DR),A(0),
@@ -944,23 +1046,40 @@ namespace
 
         void k_df_supd(double alpha) override
         {
+            if(gated()) return;
             const rmg_kern::rmg_dfp P=dfp(0,alpha,0.0);
             for(int t=0;t<P.g;++t)
-            rmg_kern::rmg_df_supd(P,(unsigned)t,D(RMG_DR),D(RMG_DV),F(0,RMG_DS),D(RMG_DD));
+            rmg_kern::rmg_df_supd(P,(unsigned)t,D(RMG_DR),D(RMG_DV),F(0,RMG_DS),D(RMG_DD),df_scalars());
         }
 
         void k_df_xr(double alpha,double omega,int mode) override
         {
+            if(gated()) return;
             const rmg_kern::rmg_dfp P=dfp(mode,alpha,omega);
             for(int t=0;t<P.g;++t)
-            rmg_kern::rmg_df_xr(P,(unsigned)t,D(RMG_DX),F(0,RMG_DY),F(0,RMG_DZ),D(RMG_DR),D(RMG_DT),F(0,RMG_DH),D(RMG_DD));
+            rmg_kern::rmg_df_xr(P,(unsigned)t,D(RMG_DX),F(0,RMG_DY),F(0,RMG_DZ),D(RMG_DR),D(RMG_DT),F(0,RMG_DH),D(RMG_DD),
+                                df_scalars());
         }
 
         void k_df_p(double beta,double omega) override
         {
+            if(gated()) return;
             const rmg_kern::rmg_dfp P=dfp(0,beta,omega);
             for(int t=0;t<P.g;++t)
-            rmg_kern::rmg_df_p(P,(unsigned)t,F(0,RMG_DP),D(RMG_DR),D(RMG_DV));
+            rmg_kern::rmg_df_p(P,(unsigned)t,F(0,RMG_DP),D(RMG_DR),D(RMG_DV),df_scalars());
+        }
+
+        //  the 256 work items of Metal's threadgroup one after the other, work item 0 last (it sums what the others
+        //  left in the threadgroup memory): the same arithmetic as the GPU
+        void k_df_step(int op,int first,double tol,int tolrel,int maxit) override
+        {
+            rmg_kern::rmg_dfk K;
+            K.op=op; K.first=first; K.g=dfg; K.tolrel=tolrel;
+            K.th=(float)tol; K.tl=(float)(tol-(double)K.th); K.maxit=(float)maxit; K.pad=0.0f;
+            const unsigned tg=RMG_DFSTEP_TG;
+            std::vector<rmg_kern::rmg_df> sh(2*tg);
+            for(int t=(int)tg-1;t>=0;--t)
+            rmg_kern::rmg_df_step(K,(unsigned)t,tg,D(RMG_DD),df_scalars(),sh.data());
         }
 
     private:

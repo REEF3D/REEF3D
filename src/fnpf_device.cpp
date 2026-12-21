@@ -2178,6 +2178,12 @@ std::string fnpf_device::solve_info() const
      <<double(rmg->vcycles())/double(MAX(solves,1L))<<" V-cycles per solve, the largest residual reduction left "<<worst
      <<rmg->tile_info();
 
+    if(rmg->krylov_polls()>0)
+    o<<"; the scalars of the outer BiCGStab on the device: "<<double(rmg->krylov_polls())/double(MAX(solves,1L))
+     <<" waits and "<<double(rmg->krylov_queued())/double(MAX(solves,1L))<<" iterations queued per solve";
+    else
+    o<<"; the scalars of the outer BiCGStab on the host (REEFMG_DF_GPU=0)";
+
     return o.str();
 }
 
@@ -2681,8 +2687,13 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     const int ncyc = p->N17>0 ? p->N17 : 2;
     double rel = 1.0, bn = 0.0;
 
+    // the scalars of the outer BiCGStab on the device, one wait per solve (REEFMG_DF_GPU=0: on the host, a wait at
+    // every dot product)
+    const char *eg = getenv("REEFMG_DF_GPU");
+    const bool dfgpu = !(eg!=nullptr && atoi(eg)==0);
     const double t0 = wtime();
-    const int it = rmg->outer_df(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,p->N44,p->N46,rel,bn);
+    const int it = dfgpu ? rmg->outer_df_gpu(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,p->N44,p->N46,rel,bn)
+                         : rmg->outer_df(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,p->N44,p->N46,rel,bn);
 
     std::string err;
     const bool good = rmg->sync(err);

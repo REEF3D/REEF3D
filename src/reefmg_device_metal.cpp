@@ -115,17 +115,21 @@ kernel void k_df_apply(constant rmg_dfp &P [[buffer(0)]],
                        const device float *mc [[buffer(20)]], const device float *mcl [[buffer(21)]],
                        const device float *ml [[buffer(22)]], const device float *mll [[buffer(23)]],
                        device rmg_df *part [[buffer(24)]],
+                       constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                        uint t [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_df_apply(P,t,u,y,h,s,act,cp,cn,cs,cw,ce,ct,cb,lp,ln,ls,lw,le,lt,lb,mc,mcl,ml,mll,part);
 }
 
 kernel void k_df_supd(constant rmg_dfp &P [[buffer(0)]],
                       device rmg_df *r [[buffer(1)]], const device rmg_df *v [[buffer(2)]],
                       device float *s1 [[buffer(3)]], device rmg_df *part [[buffer(4)]],
+                      constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                       uint t [[thread_position_in_grid]])
 {
-    rmg_df_supd(P,t,r,v,s1,part);
+    if(gate>=0 && ks[gate]==0.0f) return;
+    rmg_df_supd(P,t,r,v,s1,part,ks);
 }
 
 kernel void k_df_xr(constant rmg_dfp &P [[buffer(0)]],
@@ -133,17 +137,30 @@ kernel void k_df_xr(constant rmg_dfp &P [[buffer(0)]],
                     const device float *z [[buffer(3)]], device rmg_df *r [[buffer(4)]],
                     const device rmg_df *tv [[buffer(5)]], const device float *h [[buffer(6)]],
                     device rmg_df *part [[buffer(7)]],
+                    constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                     uint t [[thread_position_in_grid]])
 {
-    rmg_df_xr(P,t,x,y,z,r,tv,h,part);
+    if(gate>=0 && ks[gate]==0.0f) return;
+    rmg_df_xr(P,t,x,y,z,r,tv,h,part,ks);
 }
 
 kernel void k_df_p(constant rmg_dfp &P [[buffer(0)]],
                    device float *p [[buffer(1)]], const device rmg_df *r [[buffer(2)]],
                    const device rmg_df *v [[buffer(3)]],
+                   constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                    uint t [[thread_position_in_grid]])
 {
-    rmg_df_p(P,t,p,r,v);
+    if(gate>=0 && ks[gate]==0.0f) return;
+    rmg_df_p(P,t,p,r,v,ks);
+}
+
+//  outer_df_gpu: the sums and the scalars of one step, one threadgroup (never gated; s is the scalar area)
+kernel void k_df_step(constant rmg_dfk &K [[buffer(0)]], const device rmg_df *part [[buffer(1)]],
+                      device float *s [[buffer(2)]],
+                      uint tid [[thread_position_in_threadgroup]], uint tg [[threads_per_threadgroup]])
+{
+    threadgroup rmg_df sh[512];
+    rmg_df_step(K,tid,tg,part,s,sh);
 }
 
 )MSL";
@@ -454,7 +471,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
           PS_SMOOTH_MF, PS_RESTRICT_MF, PS_APPLY_MF, PS_RESTRICT_MFC,
           PS_KSUM, PS_KSTEP, PS_AXPY3K, PS_AXPY3K_DOT, PS_APPLY_RING,
           PS_N1,                                        // the kernels of the first library
-          PS_DF_RESID=PS_N1, PS_DF_APPLY, PS_DF_SUPD, PS_DF_XR, PS_DF_P,
+          PS_DF_RESID=PS_N1, PS_DF_APPLY, PS_DF_SUPD, PS_DF_XR, PS_DF_P, PS_DF_STEP,
           PS_N2,                                        // the double-float library ends, the tile's begins
           PS_TILE=PS_N2, PS_N};
     const char *ps_names[PS_N]={"k_smooth","k_smooth_h","k_tail","k_restrict","k_prolong",
@@ -462,7 +479,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
                                 "k_apply","k_axpy3","k_dot2","k_axpy3_dot",
                                 "k_smooth_mf","k_restrict_mf","k_apply_mf","k_restrict_mfc",
                                 "k_ksum","k_kstep","k_axpy3k","k_axpy3k_dot","k_apply_ring",
-                                "k_df_resid","k_df_apply","k_df_supd","k_df_xr","k_df_p","k_tile"};
+                                "k_df_resid","k_df_apply","k_df_supd","k_df_xr","k_df_p","k_df_step","k_tile"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
     typedef void* obj;                 // id
@@ -1207,6 +1224,22 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             dispatch1(e,PS_DF_P,P.g);
         }
 
+        void k_df_step(int op,int first,double tol,int tolrel,int maxit) override
+        {
+            rmg_kern::rmg_dfk K;
+            K.op=op; K.first=first; K.g=dfg; K.tolrel=tolrel;
+            K.th=(float)tol; K.tl=(float)(tol-(double)K.th); K.maxit=(float)maxit; K.pad=0.0f;
+            obj e=begin(PS_DF_STEP,0);
+            bytes_at(e,&K,sizeof(K),0);
+            const int v[]={RMG_DD};
+            bind(e,0,v,1,1);
+            msg<void>(e,RMG_SEL("setBuffer:offset:atIndex:"),buf[0],
+                      (nsuint)(lbase[0]+lay[0].off[RMG_DD]+2L*RMG_DFGMAX*8),(nsuint)2);
+            const mtl_size grid={1,1,1}, group={(nsuint)RMG_DFSTEP_TG,1,1};
+            msg<void>(e,RMG_SEL("dispatchThreadgroups:threadsPerThreadgroup:"),grid,group);
+            if(profile) flush_profile(PS_DF_STEP);
+        }
+
     private:
 
         static void* contents(obj b)
@@ -1251,8 +1284,11 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             //  takes them does nothing where the scalar kgate is 0
             const int gate=kgate;
             bytes_at(enc,&gate,sizeof(gate),29);
-            const nsuint ko=(desc[0].kry && !lay.empty())?
-                            (nsuint)(lbase[0]+lay[0].off[RMG_KD]+2L*RMG_DOTG*4) : (nsuint)lbase[0];
+            //  outer_df_gpu (gsel 1): the scalar area after the partial sums of RMG_DD
+            const nsuint ko=(gsel==1 && desc[0].df && !lay.empty())?
+                            (nsuint)(lbase[0]+lay[0].off[RMG_DD]+2L*RMG_DFGMAX*8) :
+                            ((desc[0].kry && !lay.empty())?
+                            (nsuint)(lbase[0]+lay[0].off[RMG_KD]+2L*RMG_DOTG*4) : (nsuint)lbase[0]);
             msg<void>(enc,RMG_SEL("setBuffer:offset:atIndex:"),buf[0],ko,(nsuint)30);
             return enc;
         }

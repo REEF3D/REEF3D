@@ -1326,6 +1326,8 @@ struct rmg_dfp
     int mode;
     float ah, al;     // the scalars of the update: alpha (or beta) ...
     float bh, bl;     // ... and omega, in double-float
+    int sc;           // 1: the scalars (and the mode of rmg_df_xr) from the scalar area of outer_df_gpu instead
+    int pad;
 };
 
 inline rmg_df rmg_dfv(float h, float l)
@@ -1397,6 +1399,190 @@ inline rmg_df rmg_df_acc(const rmg_df s, float a, float b)
     const rmg_df p = rmg_two_prod(a,b);
     const rmg_df t = rmg_two_sum(s.h,p.h);
     return rmg_dfv(t.h,s.l + (t.l + p.l));
+}
+
+//  a / b: the quotient of the leading parts, corrected once by the remainder
+inline rmg_df rmg_df_div(const rmg_df a, const rmg_df b)
+{
+    const float q1 = a.h/b.h;
+    const rmg_df r = rmg_df_sub(a,rmg_df_mulf(b,q1));
+    const float q2 = r.h/b.h;
+    return rmg_quick_two_sum(q1,q2);
+}
+
+//  a > b
+inline bool rmg_df_gt(const rmg_df a, const rmg_df b)
+{
+    return a.h>b.h || (a.h==b.h && a.l>b.l);
+}
+
+//  ---------------------------------------- the outer BiCGStab with its scalars on the device
+//  reefmg_device::outer_df_gpu: the scalars of reefmg_device::outer_df in double-float (pairs h, l) and the state
+//  of the iteration in a scalar area after the partial sums of RMG_DD; the gate of the kernels of the iteration
+//  (RMG_DFS_RUN while it goes on, RMG_DFS_RUN2 while its second half does) as in krylov_gpu. rmg_df_step: one
+//  threadgroup; the partial sums of the last kernel (part[t] and part[g+t]) summed, then one step of the scalar
+//  arithmetic of outer_df (op). The stop test |r| / |b| > tol as |r|^2 / |b|^2 > tol^2.
+enum {RMG_DFS_RUN=0, RMG_DFS_RUN2, RMG_DFS_DONE, RMG_DFS_IT, RMG_DFS_HALF, RMG_DFS_MAXIT,
+      RMG_DFS_RHO=8, RMG_DFS_RHO1=10, RMG_DFS_ALPHA=12, RMG_DFS_OMEGA=14, RMG_DFS_BETA=16, RMG_DFS_BN2=18,
+      RMG_DFS_RN2=20, RMG_DFS_SN2=22, RMG_DFS_TOL2=24, RMG_DFS_N=32};
+enum {RMG_DFOP_INIT=0, RMG_DFOP_BEGIN, RMG_DFOP_ALPHA, RMG_DFOP_S, RMG_DFOP_OMEGA, RMG_DFOP_R};
+
+struct rmg_dfk
+{
+    int op, first, g, tolrel;   // tolrel: the tolerance relative to the first residual (outer_df's tol < 0)
+    float th, tl, maxit, pad;   // the tolerance in double-float
+};
+
+inline rmg_df rmg_dfs_get(const device float *s, int k)
+{
+    return rmg_dfv(s[k],s[k+1]);
+}
+
+inline void rmg_dfs_set(device float *s, int k, const rmg_df v)
+{
+    s[k] = v.h;
+    s[k+1] = v.l;
+}
+
+inline void rmg_df_step(constant rmg_dfk &K, unsigned tid, unsigned tg, const device rmg_df *part, device float *s,
+                        threadgroup rmg_df *sh)
+{
+    const rmg_df z = rmg_dfv(0.0f,0.0f);
+    rmg_df d1 = z, d2 = z;
+
+    if(K.op!=RMG_DFOP_BEGIN)
+    {
+        rmg_df a1 = z, a2 = z;
+        for(int t=int(tid); t<K.g; t+=int(tg))
+        {
+            a1 = rmg_df_add(a1,part[t]);
+            a2 = rmg_df_add(a2,part[K.g+t]);
+        }
+        sh[tid] = a1;
+        sh[tg+tid] = a2;
+        rmg_tbarrier();
+        if(tid!=0u)
+        return;
+        for(int t=0; t<int(tg); ++t)
+        {
+            d1 = rmg_df_add(d1,sh[t]);
+            d2 = rmg_df_add(d2,sh[int(tg)+t]);
+        }
+    }
+    else
+    if(tid!=0u)
+    return;
+
+    const rmg_df one = rmg_dfv(1.0f,0.0f);
+
+    if(K.op==RMG_DFOP_INIT)
+    {
+        // d1 = (b,b), d2 = (r,r) of rmg_df_resid
+        rmg_dfs_set(s,RMG_DFS_BN2,d1);
+        rmg_dfs_set(s,RMG_DFS_RN2,d2);
+        rmg_dfs_set(s,RMG_DFS_RHO,one);
+        rmg_dfs_set(s,RMG_DFS_RHO1,d2);
+        rmg_dfs_set(s,RMG_DFS_ALPHA,one);
+        rmg_dfs_set(s,RMG_DFS_OMEGA,one);
+        rmg_dfs_set(s,RMG_DFS_BETA,z);
+        rmg_dfs_set(s,RMG_DFS_SN2,z);
+        const rmg_df tol = rmg_dfv(K.th,K.tl);
+        rmg_df t2 = rmg_df_mul(tol,tol);
+        if(K.tolrel!=0 && d1.h>0.0f)
+        t2 = rmg_df_mul(t2,rmg_df_div(d2,d1));
+        rmg_dfs_set(s,RMG_DFS_TOL2,t2);
+        s[RMG_DFS_IT] = 0.0f;
+        s[RMG_DFS_MAXIT] = K.maxit;
+        s[RMG_DFS_HALF] = 0.0f;
+        s[RMG_DFS_RUN] = 0.0f;
+        s[RMG_DFS_RUN2] = 0.0f;
+        s[RMG_DFS_DONE] = d1.h>0.0f ? 0.0f : 3.0f;
+        return;
+    }
+
+    if(K.op==RMG_DFOP_BEGIN)
+    {
+        s[RMG_DFS_RUN] = 0.0f;
+        s[RMG_DFS_RUN2] = 0.0f;
+        if(s[RMG_DFS_DONE]!=0.0f)
+        return;
+        const rmg_df q = rmg_df_div(rmg_dfs_get(s,RMG_DFS_RN2),rmg_dfs_get(s,RMG_DFS_BN2));
+        if(!(rmg_df_gt(q,rmg_dfs_get(s,RMG_DFS_TOL2)) && s[RMG_DFS_IT]<s[RMG_DFS_MAXIT]))
+        {
+            s[RMG_DFS_DONE] = 1.0f;
+            return;
+        }
+        const rmg_df rho1 = rmg_dfs_get(s,RMG_DFS_RHO1);
+        if(rho1.h==0.0f)
+        {
+            s[RMG_DFS_DONE] = 2.0f;
+            return;
+        }
+        if(K.first==0)
+        {
+            const rmg_df beta = rmg_df_mul(rmg_df_div(rho1,rmg_dfs_get(s,RMG_DFS_RHO)),
+                                           rmg_df_div(rmg_dfs_get(s,RMG_DFS_ALPHA),rmg_dfs_get(s,RMG_DFS_OMEGA)));
+            rmg_dfs_set(s,RMG_DFS_BETA,beta);
+        }
+        rmg_dfs_set(s,RMG_DFS_RHO,rho1);
+        s[RMG_DFS_HALF] = 0.0f;
+        s[RMG_DFS_RUN] = 1.0f;
+        s[RMG_DFS_RUN2] = 1.0f;
+        return;
+    }
+
+    if(s[RMG_DFS_RUN]==0.0f)
+    return;
+
+    if(K.op==RMG_DFOP_ALPHA)
+    {
+        // d1 = (rhat, v)
+        if(d1.h==0.0f)
+        {
+            s[RMG_DFS_DONE] = 2.0f;
+            s[RMG_DFS_RUN] = 0.0f;
+            s[RMG_DFS_RUN2] = 0.0f;
+            return;
+        }
+        rmg_dfs_set(s,RMG_DFS_ALPHA,rmg_df_div(rmg_dfs_get(s,RMG_DFS_RHO),d1));
+        return;
+    }
+
+    if(K.op==RMG_DFOP_S)
+    {
+        // d1 = (s,s): converged with s, the second half is left out and x += alpha y only
+        rmg_dfs_set(s,RMG_DFS_SN2,d1);
+        if(!rmg_df_gt(rmg_df_div(d1,rmg_dfs_get(s,RMG_DFS_BN2)),rmg_dfs_get(s,RMG_DFS_TOL2)))
+        {
+            s[RMG_DFS_HALF] = 1.0f;
+            s[RMG_DFS_RUN2] = 0.0f;
+        }
+        return;
+    }
+
+    if(K.op==RMG_DFOP_OMEGA)
+    {
+        // d1 = (t,t), d2 = (t,s)
+        if(s[RMG_DFS_HALF]==0.0f)
+        rmg_dfs_set(s,RMG_DFS_OMEGA,d1.h>0.0f ? rmg_df_div(d2,d1) : z);
+        return;
+    }
+
+    if(K.op==RMG_DFOP_R)
+    {
+        // d1 = (r,r), d2 = (rhat, r)
+        s[RMG_DFS_IT] += 1.0f;
+        if(s[RMG_DFS_HALF]!=0.0f)
+        {
+            rmg_dfs_set(s,RMG_DFS_RN2,rmg_dfs_get(s,RMG_DFS_SN2));
+            s[RMG_DFS_DONE] = 1.0f;
+            return;
+        }
+        rmg_dfs_set(s,RMG_DFS_RN2,d1);
+        rmg_dfs_set(s,RMG_DFS_RHO1,d2);
+        if(s[RMG_DFS_OMEGA]==0.0f)
+        s[RMG_DFS_DONE] = 2.0f;
+    }
 }
 
 //  the same cheap arithmetic for the rows of rmg_df_cellrow: a + b and a b with one
@@ -1730,9 +1916,9 @@ inline void rmg_df_apply(const rmg_dfp P, unsigned t,
 //  s = r - alpha v in place of r, its single-precision copy s1; partial sum of (s,s)
 inline void rmg_df_supd(const rmg_dfp P, unsigned t,
                         device rmg_df *r, const device rmg_df *v, device float *s1,
-                        device rmg_df *part)
+                        device rmg_df *part, const device float *ks)
 {
-    const rmg_df al = rmg_dfv(P.ah,P.al);
+    const rmg_df al = P.sc!=0 ? rmg_dfs_get(ks,RMG_DFS_ALPHA) : rmg_dfv(P.ah,P.al);
     rmg_df a1 = rmg_dfv(0.0f,0.0f);
     for(int q=int(t); q<P.n; q+=P.g)
     {
@@ -1750,14 +1936,17 @@ inline void rmg_df_supd(const rmg_dfp P, unsigned t,
 inline void rmg_df_xr(const rmg_dfp P, unsigned t,
                       device rmg_df *x, const device float *y, const device float *z,
                       device rmg_df *r, const device rmg_df *tv, const device float *h,
-                      device rmg_df *part)
+                      device rmg_df *part, const device float *ks)
 {
-    const rmg_df al = rmg_dfv(P.ah,P.al), om = rmg_dfv(P.bh,P.bl);
+    // outer_df_gpu: the scalars and the mode (0 where s converged) from the scalar area
+    const rmg_df al = P.sc!=0 ? rmg_dfs_get(ks,RMG_DFS_ALPHA) : rmg_dfv(P.ah,P.al);
+    const rmg_df om = P.sc!=0 ? rmg_dfs_get(ks,RMG_DFS_OMEGA) : rmg_dfv(P.bh,P.bl);
+    const int mode = P.sc!=0 ? (ks[RMG_DFS_HALF]!=0.0f ? 0 : 1) : P.mode;
     rmg_df a1 = rmg_dfv(0.0f,0.0f), a2 = rmg_dfv(0.0f,0.0f);
     for(int q=int(t); q<P.n; q+=P.g)
     {
         rmg_df xq = rmg_df_add(x[q],rmg_df_mulf(al,y[q]));
-        if(P.mode!=0)
+        if(mode!=0)
         {
             xq = rmg_df_add(xq,rmg_df_mulf(om,z[q]));
             const rmg_df rq = rmg_df_sub(r[q],rmg_df_mul(om,tv[q]));
@@ -1774,10 +1963,12 @@ inline void rmg_df_xr(const rmg_dfp P, unsigned t,
 //  p = r + beta (p - omega v), single precision from the leading parts
 //  (beta in ah, omega in bh)
 inline void rmg_df_p(const rmg_dfp P, unsigned t,
-                     device float *p, const device rmg_df *r, const device rmg_df *v)
+                     device float *p, const device rmg_df *r, const device rmg_df *v, const device float *ks)
 {
+    const float beta = P.sc!=0 ? ks[RMG_DFS_BETA] : P.ah;
+    const float omega = P.sc!=0 ? ks[RMG_DFS_OMEGA] : P.bh;
     for(int q=int(t); q<P.n; q+=P.g)
-    p[q] = r[q].h + P.ah*(p[q] - P.bh*v[q].h);
+    p[q] = r[q].h + beta*(p[q] - omega*v[q].h);
 }
 
 //  ------------------------------------------------------ the tiled smoothing
