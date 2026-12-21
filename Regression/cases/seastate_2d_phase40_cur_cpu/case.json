@@ -1,0 +1,16 @@
+{
+ "base": "seastate_2d_phase39_cap_cpu",
+ "ctrl_set": {
+  "A 720": "1",
+  "A 721": "0.0 -0.5 0.0 800.0"
+ },
+ "description": "seastate_2d_phase39_cap_cpu with an opposing current growing linearly in x to -0.5 m/s (A 720 1, A 721 0 -0.5 0 800): the CPU case of seastate_2d_phase40_cur",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "currents with the frequency shift (CPU)"
+ ]
+}

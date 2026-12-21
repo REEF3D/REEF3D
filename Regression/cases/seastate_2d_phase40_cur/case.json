@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_phase39_cap",
+ "ctrl_set": {
+  "A 720": "1",
+  "A 721": "0.0 -0.5 0.0 800.0"
+ },
+ "same_as": "seastate_2d_phase40_cur_cpu",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase40_cur_cpu with all source terms and the sweeps on the reference device (N 60 2, N 62 0, 2 threads): the currents in the face velocities and the refraction by the current shear, the frequency shift c_sigma with the frequencies of a cell in order (0099, k_sweepf)",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "0099: currents and the frequency shift in the sweeps of the device"
+ ]
+}
