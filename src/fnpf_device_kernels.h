@@ -78,7 +78,7 @@ Architect: Hans Bihs
 //                cross-derivatives of the current Fi and the free-surface
 //                value in the top row
 //    fnk_sv      the start value of the solve (A 321): Fi += svb (Fn - Fi),
-//                and Fn = Fi of the time level
+//                and Fn = Fi of the time level; X 10: Fi = Fn (sv 4)
 //    fnk_fz      fnpf_fsfbc::fsfwvel: Fz at the free surface (fnpf_sz_weights)
 //    fnk_vels    fnpf_fsf_update::velcalc_sig, the surface values Us, Vs, Ws
 
@@ -116,7 +116,7 @@ struct fnk_par
     int hh, si, sk;              // the layout of level 0 (rmg_layout)
     int l0b;                     // the arrays of level 0 lie in the byte block (the REEFMG device) or in the numbers (0)
     int npt;                     // fnk_fz: the points of the stencil
-    int sv;                      // fnk_sv: 1 the start value, 2 Fn is stored
+    int sv;                      // fnk_sv: 1 the start value, 2 Fn is stored, 4 Fi = Fn
     int wt;                      // WENO weights: 0 JS, 1 Z (A 318)
     int icl;                     // fnk_vels: the columns i <= icl are limited to N 61
     int l0o;                     // with l0b: the byte offset of level 0 in the byte block
@@ -1134,6 +1134,10 @@ FNK_INL void fnk_sv(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, dev
 
         if((P.sv&2)!=0)
         fnk_st(N,q,f);
+
+        //  X 10: Fi = N (the potential put back after a psi solve, the start value of a psi solve)
+        if((P.sv&4)!=0)
+        fnk_st(X,q,fnk_ld(N,q));
     }
 }
 

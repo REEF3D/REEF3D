@@ -1389,6 +1389,9 @@ void fnpf_6DOF::solve_psi(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, 
     solver_print_quiet() = true;
     {
     fnpf_psi_tol tol(p);
+    if(devpsi)
+    devpsi(p,c,pgc,f,D);
+    else
     plap->start(p,c,pgc,psolv,pf,f,D);
     }
     solver_print_quiet() = false;

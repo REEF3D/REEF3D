@@ -89,13 +89,49 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         if(p->A430>0.0 && !pdev->host_solve())
         cout<<"FNPF on a device: A 430 is not used, the solves stop at N 44"<<endl;
 
-        // X 10 (N 60 3): the bodies on the host, as fnpf_rk calls them, from the state of the host (the solve of every
-        // stage is on the host): stage() with the tendencies of the device after its tendencies, surface() on the
-        // stage values of the device before its fsfdisc (the stage values over the footprints back to the device)
+        // X 10: the bodies on the host, as fnpf_rk calls them: stage() with the tendencies of the device after its
+        // tendencies, surface() on the stage values of the device before its fsfdisc (the stage values over the
+        // footprints back to the device). N 60 3: the state of the host and the solves of the host. N 60 1, 2: the
+        // solves on the device, the host state in the band of the body (bod_mask, colmask)
         if(pbody->present())
         {
+        if(pdev->host_solve())
         cout<<"FNPF on a device: resolved bodies (X 10) on the host, the stage solves and the psi solves of their loads "
             <<"by the CPU's solver"<<endl;
+        else
+        {
+        cout<<"FNPF on a device: resolved bodies (X 10) on the host with its state in the band of "<<int(bod_r)
+            <<" columns around them; the phi and psi solves on the device, the columns at a body with the rows of the host"<<endl;
+
+        // the psi solves of the loads on the device: the rows and the right-hand side of the body columns from the
+        // host assembly (the face data of the solve), then the potential of the device back
+        // the operator of the initial state with the rows of its body columns (the psi solves of the first stage
+        // come before the first stage's own operator)
+        body_band(p,c);
+        pdev->operator_init(p);
+        pgc->start7V(p,c->Fi,c->bc,gcval);
+        c->colmask = bod_mask.data();
+        plap0->assemble_only = true;
+        plap0->start(p,c,pgc,psolv,pf,c->Fi,c->Fifsf);
+        plap0->assemble_only = false;
+        c->colmask = nullptr;
+        pdev->body_rows(p,c);
+        pdev->coarsen();
+
+        pbody->set_psi_solver([this,psolv](lexer *pp, fdm_fnpf *cc, ghostcell *pg, double *f, slice &D)
+        {
+            plap0->assemble_only = true;
+            plap0->start(pp,cc,pg,psolv,pf,f,D);
+            plap0->assemble_only = false;
+
+            if(!pdev->psi_solve(pp,cc,f,D,bod_mask.data(),bod_r))
+            {
+            cout<<"!!! FNPF on a device (N 60 "<<pp->N60<<"): "<<pdev->failure()<<" (a psi solve, step "<<pp->count<<") !!!"<<endl;
+            pg->final(true);
+            exit(1);
+            }
+        });
+        }
 
         pdev->body_hook = [this,p,c,pgc,psolv](int s, int phase)
         {
@@ -104,7 +140,19 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             pdev->slice_to_host(FA_KE,false,ek);
             pdev->slice_to_host(FA_KF,false,fk);
             pdev->slice_to_host(FA_FZ,false,c->Fz);
+
+            // with the solve on the device the host state of the bodies is that of the band (velcalc_sig, the
+            // assembly of the psi solves)
+            if(!pdev->host_solve())
+            {
+            // the velocities of the free-surface nodes outside the band from the device (chi_fsf reads them on the
+            // whole free surface); velcalc_sig of the body makes those of the band
+            pdev->surface_vel(p,s,c,bod_mask.data(),4);
+            c->colmask = bod_mask.data();
+            }
+
             pbody->stage(p,c,pgc,psolv,pf,ek,fk,s);
+            c->colmask = nullptr;
             return;
             }
 
@@ -222,11 +270,53 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
 
         else
         {
+            // X 10: the sigma grid and the boundary conditions of Fi on the host, the body geometry, the rows and
+            // the right-hand side of the body columns (fnpf_laplace_6DOF::start without the solve)
+            const bool bodies = pdev->bodies();
+
+            if(bodies)
+            {
+            slice &e = s==0 ? static_cast<slice&>(erk1) : (s==1 ? static_cast<slice&>(erk2) : static_cast<slice&>(c->eta));
+            slice &f = s==0 ? static_cast<slice&>(frk1) : (s==1 ? static_cast<slice&>(frk2) : static_cast<slice&>(c->Fifsf));
+
+            pdev->sync();
+            pdev->pull_stage(p,c,s,e,f);
+            pgc->gcsl_start4(p,c->WL,50);
+            pgc->gcsl_start4(p,c->Ex,1);
+            pgc->gcsl_start4(p,c->Ey,1);
+
+            // the band of the last geometry (the body moves less than a few columns in a stage)
+            c->colmask = bod_mask.data();
+            sigma_update(p,c,pgc,pf,e);
+            fsfbc_sig(p,c,pgc,f,c->Fi);
+            bedbc_sig(p,c,pgc,c->Fi,pf);
+            pgc->start7V(p,c->Fi,c->bc,gcval);
+
+            pbody->solve_pre(p,c,pgc);
+
+            // the band of the new geometry: the rows of its body columns
+            body_band(p,c);
+            c->colmask = bod_mask.data();
+            plap0->assemble_only = true;
+            plap0->start(p,c,pgc,psolv,pf,c->Fi,f);
+            plap0->assemble_only = false;
+            c->colmask = nullptr;
+            pdev->body_rows(p,c);
+            }
+
             if(!pdev->solve(p,s))
             {
             cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"): "<<pdev->failure()<<" (step "<<p->count<<") !!!"<<endl;
             pgc->final(true);
             exit(1);
+            }
+
+            // the body band (fnpf_6DOF::post_solve) on the host, the body nodes back
+            if(bodies)
+            {
+            pdev->x_to_host(p,c->Fi,bod_mask.data(),bod_r);
+            pbody->solve_post(p,c,pgc,c->Fi);
+            pdev->x_from_host(p,c->Fi,bod_mask.data(),1);
             }
 
             pdev->break_info();
@@ -264,11 +354,16 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     // Every step: with the regression dump, a coupled receiver, the solve on the host (N 60 3)
     dev_fi = dev_st = dev_eta = dev_loc = false;
 
-    if(getenv("REEF3D_REGRESSION_DIR")!=nullptr || reefcouple::sender!=nullptr || pdev->host_solve())
+    if(getenv("REEF3D_REGRESSION_DIR")!=nullptr || reefcouple::sender!=nullptr || pdev->host_solve() || bodies)
     device_state(p,c,pgc,2);
 
     if(bodies)
+    {
+    if(!pdev->host_solve())
+    c->colmask = bod_mask.data();
     step_velocity(p,c,pgc);
+    c->colmask = nullptr;
+    }
 
     const bool last = (p->count>=p->N45 || p->simtime+p->dt>=p->N41);
 
@@ -386,7 +481,7 @@ bool fnpf_RK3::device_local(lexer *p, fdm_fnpf *c, ghostcell *pgc, const std::fu
         dev_mask_state = -1;
 
         const char *env = getenv("REEF3D_FNPF_LOCAL_FILL");
-        bool ok = !(env!=nullptr && atoi(env)==0) && p->mpi_size==1 && c->U!=nullptr;
+        bool ok = !(env!=nullptr && atoi(env)==0) && p->mpi_size==1 && c->U!=nullptr && p->X10==0;
 
         std::vector<std::pair<double,double>> xy;
         for(int n=0; n<p->P65; ++n)  xy.push_back({p->P65_x[n],p->P65_y[n]});
@@ -490,6 +585,10 @@ void fnpf_RK3::device_fields(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 
     bedbc_sig(p,c,pgc,c->Fi,pf);
 
+    // ... with the solve on the device the velocities of the step were made in the band of the bodies: all of them
+    if(pbody->present() && !pdev->host_solve())
+    step_velocity(p,c,pgc);
+
     dev_fi = true;
     ++dev_fulls;
     dev_tpull += pgc->timer()-t0;
@@ -531,4 +630,55 @@ void fnpf_RK3::device_summary(lexer *p)
     const std::string prof = pdev->profile_report(n);
     if(!prof.empty())
     cout<<"FNPF device: the GPU time per kernel (REEF3D_FNPF_DEVICE_PROFILE)"<<endl<<prof;
+}
+
+// X 10: the Chebyshev distance in columns from the columns with a body node (the free-surface node too), at most 127
+void fnpf_RK3::body_band(lexer *p, fdm_fnpf *c)
+{
+    const int nx = p->knox, ny = p->knoy, nz = p->knoz;
+    bod_mask.assign(size_t(p->imax)*size_t(p->jmax),127);
+
+    if(c->FBF==nullptr)
+    return;
+
+    std::vector<int> d(size_t(nx)*size_t(ny),127);
+
+    ILOOP
+    JLOOP
+    {
+        k=0;
+        const int c0 = FIJK;
+
+        for(int kk=0; kk<=nz; ++kk)
+        if(c->FBF[c0+kk]>0.5)
+        {
+        d[size_t(i)*ny+j] = 0;
+        break;
+        }
+    }
+
+    // two passes of the 8-neighbour distance (exact for the Chebyshev distance)
+    for(int ii=0; ii<nx; ++ii)
+    for(int jj=0; jj<ny; ++jj)
+    {
+        int &v = d[size_t(ii)*ny+jj];
+        for(int di=-1; di<=0; ++di)
+        for(int dj=-1; dj<=1; ++dj)
+        if((di<0 || dj<0) && ii+di>=0 && jj+dj>=0 && jj+dj<ny)
+        v = MIN(v,d[size_t(ii+di)*ny+jj+dj]+1);
+    }
+
+    for(int ii=nx-1; ii>=0; --ii)
+    for(int jj=ny-1; jj>=0; --jj)
+    {
+        int &v = d[size_t(ii)*ny+jj];
+        for(int di=0; di<=1; ++di)
+        for(int dj=-1; dj<=1; ++dj)
+        if((di>0 || dj>0) && ii+di<nx && jj+dj>=0 && jj+dj<ny)
+        v = MIN(v,d[size_t(ii+di)*ny+jj+dj]+1);
+    }
+
+    ILOOP
+    JLOOP
+    bod_mask[IJ] = (signed char)MIN(d[size_t(i)*ny+j],127);
 }

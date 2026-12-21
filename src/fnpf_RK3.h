@@ -66,6 +66,11 @@ private:
     // the columns around the point outputs (fdm_fnpf::vel3D_local): the mask (distance in columns), 0 not built,
     // 1 built, -1 not used (a point next to the edge of the grid, REEF3D_FNPF_LOCAL_FILL=0)
     std::vector<signed char> dev_mask;
+    // X 10 with the solve on the device: the distance in columns from the columns with a body node (the host state of
+    // the bodies is kept within bod_r of them), body_band from c->FBF
+    std::vector<signed char> bod_mask;
+    static const int bod_r = 8;
+    void body_band(lexer*,fdm_fnpf*);
     int dev_mask_state = 0;
     bool dev_loc = false;        // the columns of the point outputs are filled in this step
     long dev_locals = 0;

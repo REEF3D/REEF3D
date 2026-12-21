@@ -64,6 +64,10 @@ public:
     virtual void stage(lexer*, fdm_fnpf*, ghostcell*, solver*, fnpf_fsf*, slice&, slice&, int){}
     virtual void surface(lexer*, fdm_fnpf*, ghostcell*, slice&, slice&, int, int){}
     virtual fnpf_laplace* laplace(fnpf_laplace *plap){return plap;}
+    // FNPF on a device (N 60 1, 2): the psi solves of the loads by the device instead of the Laplace solver (f the
+    // start value and the solution, D the free-surface value; the face data of the solve set)
+    typedef std::function<void(lexer*,fdm_fnpf*,ghostcell*,double*,slice&)> psi_solver;
+    virtual void set_psi_solver(const psi_solver&){}
     // theta-Robin (A 310 5, fnpf_theta), which assembles and solves its Robin system itself instead of
     // calling the Laplace solver: the body geometry on the current sigma grid before the assembly, the
     // body-band extrapolation of Fi after the solve, and the footprint columns (foot > 0.5: the free-surface

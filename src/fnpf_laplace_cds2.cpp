@@ -212,6 +212,16 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
     ILOOP
     JLOOP
     {
+        // FNPF on a device with resolved bodies (fnpf_RK3_device.cpp): only the columns at a body (fdm_fnpf::colmask
+        // at most 1), assemble_only
+        if(assemble_only && c->colmask!=nullptr && c->colmask[IJ]>1)
+        {
+        KLOOP
+        if(p->flag4[IJK]>0)
+        ++n;
+        continue;
+        }
+
         k=0;
         const int c0 = FIJK;
         
