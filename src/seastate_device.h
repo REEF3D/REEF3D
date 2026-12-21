@@ -96,7 +96,7 @@ seastate_device_test.cpp).
 // stage 3: the constants of one sweep (sdk_kern::sdw_par without the sizes and the dispatch)
 struct seastate_sweep_par
 {
-    int q = 0, ma = 0, nq = 0, mlo = -1, mhi = -1, col0 = 0, refr = 0, lim = 0, hasnup = 0, act = 0;
+    int q = 0, ma = 0, nq = 0, mlo = -1, mhi = -1, col0 = 0, refr = 0, lim = 0, hasnup = 0, act = 0, so = 0;
     float rdt = 0.0f, limiter = 0.0f, limdt = 0.0f;
 };
 

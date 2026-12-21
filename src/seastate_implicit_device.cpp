@@ -97,11 +97,6 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     why = "more than one rank";
     return false;
     }
-    if(order2)
-    {
-    why = "second-order fluxes (A 796 2)";
-    return false;
-    }
     if(pob!=nullptr)
     {
     why = "obstacles (A 722)";
@@ -245,6 +240,7 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     }
 
     int *off = dv.sw_off(), *off0 = dv.sw_off0(), *nb = dv.sw_nb();
+    bool so_miss = false;
     float *cg = dv.sw_cg(), *kk = dv.sw_k(), *ar = dv.sw_ar(), *dd = dv.sw_dd();
 
     // the boundary spectra (A 711): the single spectrum (-1) or the rows of a side, numbered as they are met
@@ -311,6 +307,26 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     nb[4*s+1] = code(ci+1,cj);
     nb[4*s+2] = code(ci,cj-1);
     nb[4*s+3] = code(ci,cj+1);
+
+        // A 796 2: the cells next to it and two away whose spectra the second-order fluxes take (usable: wet, in
+        // the solved area), as slots; such a cell without a slot keeps the sweeps on the CPU
+        if(order2)
+        {
+        static const int di_[8] = {-1,1,0,0,-2,2,0,0}, dj_[8] = {0,0,-1,1,0,0,-2,2};
+            for(int k=0; k<8; ++k)
+            {
+            const int ni = ci + di_[k], nj = cj + dj_[k];
+            const int sl = usable(p,e,ni,nj)!=nullptr ? c.slot_of(ni,nj) : -1;
+            if(usable(p,e,ni,nj)!=nullptr && sl<0)
+            so_miss = true;
+            nb[4*size_t(ns) + 8*size_t(s) + k] = sl;
+            }
+        }
+    }
+    if(so_miss)
+    {
+    why = "second-order fluxes (A 796 2) with cells outside the sweep";
+    return false;
     }
 
     // k, c_g, the refraction factor sig/sinh(2kd), the depth gradients, the mesh widths (threads)
@@ -505,6 +521,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     R.rdt = float(rdt);
     R.limiter = float(sp.limiter);
     R.limdt = float(sp.limiter_dt);
+    R.so = order2 ? 1 : 0;
     return R;
     };
     const seastate_sweep_par P = makeP(q);

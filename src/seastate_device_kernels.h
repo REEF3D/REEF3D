@@ -868,7 +868,7 @@ struct sdw_par
     int width, q, ma, nq;
     int mlo, mhi, col0, refr;
     int lim, hasnup, cnt, off;
-    int act, snap, pad1, pad2;
+    int act, snap, so, pad2;                // so: second-order geographic fluxes (A 796 2)
     float rdt, limiter, limdt, grav;
     float pi, pad3, pad4, pad5;
 };
@@ -963,6 +963,25 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
         rh += asf*N[bl+n];
         }
 
+        // second-order upwind geographic fluxes (A 796 2, as seastate_implicit::cell, SWAN SORDUP): the face value
+        // from the two upwind cells, F = c (3/2 N_up - 1/2 N_upup), with the wet cells next to the cell (nb[4 nslot +
+        // 8 s + 0..3]: W, E, S, N) and two away (4..7: WW, EE, SS, NN); faces without them stay first order
+        if(P.so!=0)
+        {
+        const device int *u = nb + 4*P.nslot + 8*s;
+        float dd2 = 0.0f, rr2 = 0.0f;
+        if(cxe>0.0f && u[0]>=0)                {dd2 += 0.5f*cxe*rdx;  rr2 += 0.5f*cxe*rdx*Npool[off[u[0]] + bl+n];}
+        if(cxe<0.0f && u[1]>=0 && u[5]>=0)     {rr2 -= 0.5f*cxe*rdx*(Npool[off[u[1]] + bl+n] - Npool[off[u[5]] + bl+n]);}
+        if(cxw>0.0f && u[0]>=0 && u[4]>=0)     {rr2 += 0.5f*cxw*rdx*(Npool[off[u[0]] + bl+n] - Npool[off[u[4]] + bl+n]);}
+        if(cxw<0.0f && u[1]>=0)                {dd2 -= 0.5f*cxw*rdx;  rr2 -= 0.5f*cxw*rdx*Npool[off[u[1]] + bl+n];}
+        if(cyn>0.0f && u[2]>=0)                {dd2 += 0.5f*cyn*rdy;  rr2 += 0.5f*cyn*rdy*Npool[off[u[2]] + bl+n];}
+        if(cyn<0.0f && u[3]>=0 && u[7]>=0)     {rr2 -= 0.5f*cyn*rdy*(Npool[off[u[3]] + bl+n] - Npool[off[u[7]] + bl+n]);}
+        if(cys>0.0f && u[2]>=0 && u[6]>=0)     {rr2 += 0.5f*cys*rdy*(Npool[off[u[2]] + bl+n] - Npool[off[u[6]] + bl+n]);}
+        if(cys<0.0f && u[3]>=0)                {dd2 -= 0.5f*cys*rdy;  rr2 -= 0.5f*cys*rdy*Npool[off[u[3]] + bl+n];}
+        dg_ += dd2;
+        rh += rr2;
+        }
+
         if(n==0)
         {
         if(P.mlo>=0)
@@ -1006,6 +1025,10 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
 
     if(dmax>=0.0f)
     v = sdk_min(sdk_max(v,o-dmax),o+dmax);
+
+    // A 796 2: not monotone, the solution clipped at zero (as seastate_implicit::store)
+    if(P.so!=0)
+    v = sdk_max(v,0.0f);
 
     if(up_>=0.0f)
     v = sdk_min(v,up_);

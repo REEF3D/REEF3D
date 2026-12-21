@@ -261,7 +261,7 @@ namespace
             wds[q] = dstart[q];
             }
             const size_t ns = size_t(K.nsig);
-            woff.assign(swn,0); woff0.assign(swn,0); wnb.assign(4*size_t(swn),-1); wneed.assign(swn,1);
+            woff.assign(swn,0); woff0.assign(swn,0); wnb.assign(12*size_t(swn),-1); wneed.assign(swn,1);
             wcg.assign(swn*ns,0.0f); wk.assign(swn*ns,0.0f); war.assign(swn*ns,0.0f); wdd.assign(4*size_t(swn),0.0f);
             whj.assign(swn,0.0f); wact.assign(12*swn*ns,0.0f);
             poff = woff.data(); poff0 = woff0.data(); pnb = wnb.data(); pneed = wneed.data();
@@ -446,7 +446,7 @@ namespace
             std::memset(&P,0,sizeof(P));
             P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
             P.q = Q.q; P.ma = Q.ma; P.nq = Q.nq; P.mlo = Q.mlo; P.mhi = Q.mhi; P.col0 = Q.col0; P.refr = Q.refr;
-            P.lim = Q.lim; P.hasnup = Q.hasnup; P.act = Q.act;
+            P.lim = Q.lim; P.hasnup = Q.hasnup; P.act = Q.act; P.so = Q.so;
             P.rdt = Q.rdt; P.limiter = Q.limiter; P.limdt = Q.limdt;
             P.grav = float(grav); P.pi = float(pi);
             return P;
