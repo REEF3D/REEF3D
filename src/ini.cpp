@@ -942,6 +942,7 @@ void control::ini_default()
     G26=0.0;    // double CFD mesh refinement: flag the cells with a vorticity above this value [1/s]; 0 off
     G27=0.0;    // double CFD mesh refinement with CPM: flag the cells near the bed where it is mobile, the bed shear stress above this many times the critical one or the bed moved by a cell of the grid of CPM; 0 off
     G28=0;      // int CFD mesh refinement: the half width of the smoothed interface of the density and the viscosity (the Heaviside of F 45): 0 (default) F 45 times the cell size of every level, 1 one width on all levels, that of level 0 (F 45 times its spacing, as without refinement), 2 one width on all levels, that of the finest level G 1, 3 one width on all levels, F 45 times the arithmetic mean of the cell sizes of the levels 0 to G 1 (kept for the whole run)
+    G32=0;      // int CFD mesh refinement with solids of the grid file: 1 the solids on level 0 with the exact distance to their triangles within five cells, as the patches take it (in place of the distance along the grid lines and its reinitialisation): the surface of a solid then lies at the same place on level 0 and on a patch, and the force P 81 on a solid with a patch edge through it has no gap (the topography and the bed stay); 0 (default) the field of the grid file
     G29=0;      // int CFD mesh refinement with the level set: 1 the pressure of the cells under a patch restricted relative to the discrete hydrostatic pressure of each grid (p = h_coarse + mean of p - h_fine over the children; h: the sum of g rho dz of the face densities of the grid down from the top of the patch, as pr_hydro), so that the coarse cells under a patch keep the hydrostatic pressure of the coarse grid across the free surface (every level smears the free surface over F 45 of its own cells); with G 7 0 (with G 7 1 the pressure is not restricted); 0 (default) the mean of the children
     G30=0;      // int NHFLOW and FNPF mesh refinement: 1 patches may cover dry and shallow cells (wetting and drying in the patches; FNPF: the static coastline A 343 1 or the moving one A 343 2, 3), 0 they keep 4 level-0 cells away
     G31=1;      // int NHFLOW mesh refinement with A 512 2: 1 one implicit diffusion solve over the leaf cells of all grids (composite), 0 every grid solves its own
@@ -1291,6 +1292,7 @@ void control::ini_default()
     E34=0.2;            // double unresolved: lift coefficient of the bed-grain lift (E 32 2)
     E37=0.01;           // double max displacement by the acceleration of a particle without contact per DEM step (a dt^2/2), fraction of its bounding radius; 0 off
     E36=1;              // int unresolved (CFD, NHFLOW with E 26 0): the particle's own disturbance removed from the fluid velocity at the particle (Balachandar et al. 2019), 0 off 1 on
+    E38=1;              // int contact margin: 1 per pair from the velocity bounds of the particles, 0 one for the step from the fastest particle
 
     // Particles
     R10=0;              // int HYDRO rain: 0 off, 1 constant R 11, 2 time series rain.dat, 3 raster series rain_series.dat
