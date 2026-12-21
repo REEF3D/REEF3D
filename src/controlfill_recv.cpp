@@ -2583,6 +2583,8 @@ void control::ctrlrecv()
     ii++;
     E36 = ictrl[ii];
     ii++;
+    E38 = ictrl[ii];
+    ii++;
     E23 = dctrl[dd];
     dd++;
     E24 = dctrl[dd];

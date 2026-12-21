@@ -1246,6 +1246,38 @@ static void test_changing_step()
     check(std::fabs(dz)<1.0e-5 && side<1.0e-5, "top box moved "+str(dz*1000.0,3)+" mm in z, largest sideways motion "+str(side*1000.0,3)+" mm (0.01 mm)");
 }
 
+// contact margin per pair (marginmode 1): a layer of 25 spheres at rest, 1 mm apart, and one sphere falling
+// onto it at 3 m/s from far above. With one margin from the fastest particle every pair of neighbours in the
+// layer is a contact (72 pairs that cannot touch); with the margin per pair only the 25 contacts with the
+// floor remain until the sphere is within reach. The impact itself has the same depth in both.
+static void test_pair_margin()
+{
+    std::cout<<"25 spheres (r = 10 mm) at rest on the floor, 1 mm apart, one sphere falling at 3 m/s from 0.5 m, dt = 2 ms"<<std::endl;
+    int nc[2]; double pen[2], vout[2];
+    for(int mode=1; mode>=0; --mode)
+    {
+        dem_core c;
+        c.marginmode = mode;
+        material(c,2500.0,0.5,0.2);
+        floor_plane(c);
+        int s=sphere(c,0.01);
+        for(int i=0; i<5; ++i)
+        for(int j=0; j<5; ++j)
+        add(c,s,dem_vec(0.021*(i-2),0.021*(j-2),0.01));
+        add(c,s,dem_vec(0.003,0.002,0.5),dem_vec(0.0,0.0,-3.0));
+        c.initialize();
+        run(c,2.0e-3,20);
+        nc[mode] = c.contacts.size();
+        pen[mode] = 0.0;
+        for(int n=0; n<200; ++n) {c.step(2.0e-3,nullptr); pen[mode] = std::max(pen[mode],c.maxpen);}
+        vout[mode] = 0.0;
+        for(auto &B : c.bodies) vout[mode] = std::max(vout[mode],B.v.norm());
+    }
+    check(nc[1]==25 && nc[0]==97, "contacts while the sphere is far away: "+str(nc[1])+" (25), with one margin for the step "+str(nc[0])+" (97)");
+    check(pen[1]<2.0e-4 && pen[0]<2.0e-4, "largest penetration during and after the impact: "+str(pen[1]*1000.0,3)+" mm, with one margin "+str(pen[0]*1000.0,3)+" mm (0.2 mm)");
+    check(std::fabs(vout[1]-vout[0])<0.05*vout[0], "fastest sphere 0.4 s later: "+str(vout[1],3)+" m/s, with one margin "+str(vout[0],3)+" m/s (within 5 %)");
+}
+
 // a box resting on its face with a step larger than the box: the manifold reduction takes the points
 // that touch first (the gravity of a step of 50 ms closes 21 mm, the nodes on the sides took the places
 // of two corners and the box tipped over: +45 % velocity)
@@ -1285,6 +1317,7 @@ int main()
     test_stack();
     test_tall_stacks();
     test_changing_step();
+    test_pair_margin();
     test_large_steps();
     test_tunnelling();
     test_overlap();

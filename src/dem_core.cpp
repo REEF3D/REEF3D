@@ -144,6 +144,9 @@ void dem_core::step(double dt, const wallfunc &walls, const dem_hooks *hooks)
 
     dtstep = dt;
     marginstep = margin;
+    vmaxstep = vm;
+    if(marginmode==0)
+    vbound.clear();
     contacts.clear();
     detect(margin);
     planes_contacts(margin);
