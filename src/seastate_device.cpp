@@ -478,6 +478,40 @@ namespace
             return true;
         }
 
+        bool sweep_hs(const std::vector<float> &hw, std::string&) override
+        {
+            using namespace sdk_kern;
+            sdw_par P;
+            std::memset(&P,0,sizeof(P));
+            P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin;
+            whpart.resize(size_t(swn)*K.nsig);
+            whs.resize(size_t(std::max(swn,1)));
+            phs = whs.data();
+            std::atomic<int> next(0);
+            auto work = [&](int)
+            {
+                for(;;)
+                {
+                const int s0 = next.fetch_add(64,std::memory_order_relaxed);
+                if(s0>=swn)
+                break;
+                for(int s=s0; s<std::min(s0+64,swn); ++s)
+                {
+                for(int l=0; l<K.nsig; ++l)
+                sdh_row(P,s,l,wq.data(),wtab.data(),hw.data(),whpart.data());
+                sdh_slot(P,s,whpart.data(),whs.data());
+                }
+                }
+            };
+            std::vector<std::thread> th;
+            for(int t=1; t<nt && t*64<swn; ++t)
+            th.emplace_back(work,t);
+            work(0);
+            for(auto &x : th)
+            x.join();
+            return true;
+        }
+
         bool sweep_store(std::string&) override
         {
             qcopy(false,wN,woff.data(),wq.data());
@@ -486,7 +520,7 @@ namespace
 
     private:
 
-        std::vector<float> wTe, wq, wq0;
+        std::vector<float> wTe, wq, wq0, whpart, whs;
         std::vector<seastate_cap> capv;
         std::vector<float> capE;
         std::vector<int> capS;

@@ -926,10 +926,8 @@ void seastate_implicit::device_sweep_end()
     device_sweep_out();
 }
 
-// 0096: Hs of every wet cell of the rank from the quadrant blocks (hs_cells of the transport from the pool), the same
-// numbers as seastate_param::hs (the same sums in the same order). 0097: straight from the blocks, the slots in chunks
-// to the threads (contiguous ranges left most wet cells to a few threads: twice the time of hs_cells), the check that
-// every wet cell has a slot once per step
+// 0096: Hs of every wet cell of the rank from the quadrant blocks (hs_cells of the transport from the pool). 0097: the
+// check that every wet cell has a slot once per step. 0098: Hs of the slots on the device (sweep_hs, single precision)
 bool seastate_implicit::device_hs(lexer *p, fdm_seastate *e, std::vector<double> &hs, int nt, double &hmax)
 {
     if(!dsw.qin || sdev==nullptr || !scache)
@@ -937,9 +935,7 @@ bool seastate_implicit::device_hs(lexer *p, fdm_seastate *e, std::vector<double>
 
     const source_cache &c = *scache;
     const seastate_grid &g = *e->grid;
-    const int ns = int(c.ci.size()), nbin = nsig*ndir;
-    const float *Q = sdev->sw_q();
-    const int *qm = dsw.qm.data(), *qw = dsw.qw.data();
+    const int ns = int(c.ci.size());
     auto counted = [&](int i, int j) -> bool
     {
         return p->flagslice4[(i-p->imin)*p->jmax + (j-p->jmin)]>0 && e->wet(i,j)==1;
@@ -965,43 +961,40 @@ bool seastate_implicit::device_hs(lexer *p, fdm_seastate *e, std::vector<double>
     return false;
     }
 
-    nt = std::max(1,std::min(nt,ns/1024));
+    // 0098: Hs of every slot on the device (seastate_param::hs in single precision: the host read 4.6 GB a pass at
+    // Widar 250 m, 65 ms an iteration), the wet cells of the rank taken from it
+    {
+    std::vector<float> hw(size_t(2*nsig+ndir+1));
+    for(int l=0; l<nsig; ++l)
+    {
+    hw[size_t(l)] = float(g.sig[l]);
+    hw[size_t(nsig+l)] = float(g.dsig[l]);
+    }
+    for(int m=0; m<ndir; ++m)
+    hw[size_t(2*nsig+m)] = float(g.wth[m]);
+    hw[size_t(2*nsig+ndir)] = float(g.dtheta);
+    std::string err;
+        if(!sdev->sweep_hs(hw,err))
+        {
+        cout<<endl<<"SEASTATE device (N 60): "<<err<<endl<<endl;
+        MPI_Abort(reef3d_comm(),1);
+        }
+    }
+    const float *hd = sdev->sw_hs();
+    nt = std::max(1,std::min(nt,ns/4096));
     std::vector<double> hm(size_t(nt),0.0);
-    std::atomic<int> next(0);
-    const int chunk = 256;
     run_threads(nt,[&](int t)
     {
         double mx = 0.0;
-        for(;;)
+        const int s0 = int(long(ns)*t/nt), s1 = int(long(ns)*(t+1)/nt);
+        for(int s=s0; s<s1; ++s)
         {
-        const int s0 = next.fetch_add(chunk,std::memory_order_relaxed);
-        if(s0>=ns)
-        break;
-        const int s1 = std::min(s0+chunk,ns);
-            for(int s=s0; s<s1; ++s)
-            {
-            const int i = c.ci[s], j = c.cj[s];
-            if(!counted(i,j))
-            continue;
-            const float *Nq = Q + size_t(s)*nbin;
-            // seastate_param::hs
-            double m0 = 0.0;
-                for(int l=0; l<g.nsig; ++l)
-                {
-                const double sig = g.sig[l];
-                double e1 = 0.0;
-                    for(int m=0; m<g.ndir; ++m)
-                    {
-                    const double E = sig*double(Nq[qm[m] + l*qw[m]])*g.wth[m];
-                    e1 += E;
-                    }
-                e1 *= g.dtheta;
-                m0 += e1*g.dsig[l];
-                }
-            const double h = (m0>0.0) ? 4.0*std::sqrt(m0) : 0.0;
-            hs[size_t(i)*p->knoy+j] = h;
-            mx = std::max(mx,h);
-            }
+        const int i = c.ci[s], j = c.cj[s];
+        if(!counted(i,j))
+        continue;
+        const double h = double(hd[s]);
+        hs[size_t(i)*p->knoy+j] = h;
+        mx = std::max(mx,h);
         }
     hm[size_t(t)] = mx;
     });

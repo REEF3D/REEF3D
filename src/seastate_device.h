@@ -203,6 +203,10 @@ public:
     virtual bool sweep_load(bool n0, std::string &err) = 0;
     virtual bool sweep_store(std::string &err) = 0;
     float *sw_q() {return pq;}
+    // 0098: Hs of every slot from the quadrant blocks (seastate_param::hs in single precision; hw: sig, dsig, the
+    // direction weights, dtheta), into sw_hs()
+    virtual bool sweep_hs(const std::vector<float> &hw, std::string &err) = 0;
+    const float *sw_hs() const {return phs;}
     // 0094: the cells the maximum energy scales in the next sweep (sweep or sweep_qc), sorted by step and quadrant: the
     // device scales them and evaluates their source terms (all of them on the device, no DIA, not the limiter of
     // Hersbach and Janssen) before their diagonal, in the command buffer of the sweep, and solves them in it. After the
@@ -254,7 +258,7 @@ protected:
     int *pcs = nullptr;
     bool tset = false;
     int *poff = nullptr, *poff0 = nullptr, *pnb = nullptr, *pneed = nullptr;
-    float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr, *pq = nullptr;
+    float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr, *pq = nullptr, *phs = nullptr;
     float *pcapE = nullptr;
     int *pcapS = nullptr;
     bool sset = false, gather = false, qread = false;

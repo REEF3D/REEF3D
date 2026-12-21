@@ -315,6 +315,20 @@ kernel void k_qstore(constant sdw_par &P [[buffer(0)]], device float *Np [[buffe
     sdw_store(P,int(g.y),int(g.x),Np,off,tab,Nq);
 }
 
+// 0098: Hs of the slots from the quadrant blocks: per slot and frequency (a grid of nsig x slots), then per slot
+kernel void k_hrow(constant sdw_par &P [[buffer(0)]], const device float *Nq [[buffer(1)]], const device float *tab [[buffer(2)]],
+                   const device float *hw [[buffer(3)]], device float *part [[buffer(4)]],
+                   uint2 g [[thread_position_in_grid]])
+{
+    sdh_row(P,int(g.y),int(g.x),Nq,tab,hw,part);
+}
+
+kernel void k_hslot(constant sdw_par &P [[buffer(0)]], const device float *part [[buffer(4)]], device float *hs [[buffer(5)]],
+                    uint g [[thread_position_in_grid]])
+{
+    sdh_slot(P,int(g),part,hs);
+}
+
 // 0094: the cells the maximum energy scales within a sweep (entries ce: slot, cell of the fill, step, quadrant, mode; the
 // entries G.off .. G.off+G.cnt-1 of one step and quadrant): scaled (one threadgroup per cell), then their source terms as
 // the fill evaluates them (k_crows, k_ccell, k_cbins), where the mode asks for them
@@ -443,10 +457,10 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
 
 )MSL";
 
-    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_MPCELL, PS_QLOAD, PS_QSTORE, PS_CSCALE, PS_CROWS, PS_CCELL, PS_CBINS, PS_N};
+    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_MPCELL, PS_QLOAD, PS_QSTORE, PS_CSCALE, PS_CROWS, PS_CCELL, PS_CBINS, PS_HROW, PS_HSLOT, PS_N};
     const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg","k_mpr","k_trows","k_tcell","k_tbins","k_tadd",
                                   "k_sweep","k_tgather","k_sweepq","k_snap","k_mpcell","k_qload","k_qstore","k_cscale",
-                                  "k_crows","k_ccell","k_cbins"};
+                                  "k_crows","k_ccell","k_cbins","k_hrow","k_hslot"};
 
     //  device, queue and kernels: once per process
     struct metal_ctx
@@ -1092,9 +1106,64 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             return qcopy(PS_QSTORE,bpN,boff,bNq,err);
         }
 
+        // 0098: Hs of every slot from the quadrant blocks (k_hrow, k_hslot), into sw_hs()
+        bool sweep_hs(const std::vector<float> &hw, std::string &err) override
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            if(pending)
+            {
+                if(!wait(pending,err))
+                return false;
+                pending = nullptr;
+            }
+            if(!bNq || !btab)
+            {
+                err = "sweep_hs: no quadrant blocks";
+                return false;
+            }
+            if(nhs!=swn || !bhw || !bhpart || !bhs)
+            {
+                bhw = buffer(hw.size()*4,err);
+                bhpart = buffer(size_t(swn)*size_t(K.nsig)*4,err);
+                bhs = buffer(size_t(std::max(swn,1))*4,err);
+                if(!bhw || !bhpart || !bhs)
+                {
+                    if(err.empty())
+                    err = "sweep_hs: buffers";
+                    return false;
+                }
+                nhs = swn;
+                phs = (float*)contents(bhs);
+            }
+            std::memcpy(contents(bhw),hw.data(),hw.size()*4);
+            sdk_kern::sdw_par P;
+            std::memset(&P,0,sizeof(P));
+            P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
+            obj cb;
+            {
+                pool pl;
+                cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
+                obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
+                msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&P,(nsuint)sizeof(P),(nsuint)0);
+                bind(e,bNq,1); bind(e,btab,2); bind(e,bhw,3); bind(e,bhpart,4); bind(e,bhs,5);
+                msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_HROW]);
+                dispatch2(e,PS_HROW,K.nsig,swn);
+                msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_HSLOT]);
+                dispatch1(e,PS_HSLOT,swn);
+                msg<void>(e,SDK_SEL("endEncoding"));
+                msg<void>(cb,SDK_SEL("commit"));
+                msg<obj>(cb,SDK_SEL("retain"));
+            }
+            const bool ok = wait(cb,err);
+            sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+            return ok;
+        }
+
     private:
 
         obj bNq = nullptr, bN0q = nullptr;
+        obj bhw = nullptr, bhpart = nullptr, bhs = nullptr;     // 0098: Hs of the slots
+        int nhs = -1;
 
         //  N_old of the sweeps: its own quadrant blocks, or those of N (N_old is the spectrum itself: stationary)
         obj n0q() const {return (bpN0!=bpN && bN0q) ? bN0q : bNq;}

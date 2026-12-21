@@ -916,6 +916,33 @@ inline int sdw_qi(const sdw_par P, const device float *tab, int l, int m)
     return int(tab[t + m]) + l*int(tab[t + P.ndir + m]);
 }
 
+// 0098: Hs of the slots from the quadrant blocks of the sweeps (seastate_param::hs in single precision; the grid weights
+// hw: sig (nsig), dsig (nsig), the direction weights wth (ndir), dtheta): per slot and frequency the sum over the
+// directions (sdh_row, in the order of the directions), then per slot over the frequencies (sdh_slot)
+inline void sdh_row(const sdw_par P, int s, int l, const device float *Nq, const device float *tab, const device float *hw,
+                    device float *part)
+{
+    if(s>=P.nslot || l>=P.nsig)
+    return;
+    const device float *N = Nq + long(s)*long(P.nbin);
+    const float sg = hw[l];
+    float e1 = 0.0f;
+    for(int m=0; m<P.ndir; ++m)
+    e1 += sg*N[sdw_qi(P,tab,l,m)]*hw[2*P.nsig + m];
+    e1 *= hw[2*P.nsig + P.ndir];
+    part[long(s)*long(P.nsig) + l] = e1*hw[P.nsig + l];
+}
+
+inline void sdh_slot(const sdw_par P, int s, const device float *part, device float *hs)
+{
+    if(s>=P.nslot)
+    return;
+    float m0 = 0.0f;
+    for(int l=0; l<P.nsig; ++l)
+    m0 += part[long(s)*long(P.nsig) + l];
+    hs[s] = m0>0.0f ? 4.0f*sdk_sqrt(m0) : 0.0f;
+}
+
 // the spectrum of a neighbour: a slot (its block, qb) or a boundary spectrum (rows of the solver, rb)
 inline float sdw_nb(const sdw_par P, int code, int qb, int rb, const device float *Nq, const device float *B)
 {
