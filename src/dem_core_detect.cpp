@@ -635,6 +635,8 @@ void dem_core::narrow(int a, int b, double margin)
                 dem_vec n = Bl.R*Sl.sdf_grad(y);
                 if(curved && !Sn.node_contact(q,Bn.R.transpose()*n))
                 continue;
+                if((Sn.type==DEM_BOX || Sn.type==DEM_CYLINDER) && !Sn.node_normal(q,Bn.R.transpose()*n))
+                continue;
                 dem_vec xw = Bn.x + Bn.R*Sn.nodes[q];
                 add(na,nb,int(q) | (side<<23),xw - 0.5*phi*n,n,phi);
             }

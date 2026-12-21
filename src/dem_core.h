@@ -111,6 +111,7 @@ public:
     // Between two particles the nodes stay: there they also keep the bodies apart where the support
     // iteration misses (penetration of a cylinder dropped on a box 0.7 -> 1.3 mm without them).
     bool node_contact(size_t q, const dem_vec &n, bool plane=false) const;
+    bool node_normal(size_t q, const dem_vec &n) const;
 
     int type = DEM_SPHERE;
     dem_vec dim = dem_vec::Zero();      // sphere: (r,-,-) box: half extents, cylinder: (r,r,half length), ellipsoid: semi axes
