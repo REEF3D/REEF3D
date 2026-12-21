@@ -57,6 +57,8 @@ using namespace std;
 // Everything else is idiff2_FS (held here): the scalars, and, with the reason printed by
 // use(), D 22 other than 1, D 24 > 0, a porous medium, the mesh refinement; a system that the sweeps do
 // not solve in SWEEPMAX sweeps goes to the solver of the host.
+class godunov_device;
+
 class idiff2_FS_device final : public diffusion, public increment
 {
 public:
@@ -84,6 +86,16 @@ private:
 
     bool solve(lexer*, fdm*, ghostcell*, int c, field &diff, field &u, field &v, field &w, double alpha);
     bool apply(lexer*, fdm*, ghostcell*, int c, field &D, field &u, field &v, field &w);
+
+public:
+    // the predictor of the momentum of the one-step scheme on the device, from the convection the
+    // Godunov kernels kept there: x0 = u(n) + dt (F + C) [+ dt D] (cfk_mpred), the first iterate of
+    // the next solve of component c, which then sends no x0. F the terms of the host (sources,
+    // pressure gradient, gravity), D the explicit diffusion of the step before or nullptr. false:
+    // nothing done, the host makes the predictor as before
+    bool predict(lexer*, fdm*, ghostcell*, int c, godunov_device *g, field &F, field *D, double dt);
+
+private:
     void refresh(lexer*, int c);
     void build(lexer*, fdm*, ghostcell*);
     void masks(lexer*, int c);
@@ -104,6 +116,12 @@ private:
     std::vector<double> keep;
 
     long sentcount = -1;
+
+    // predict(): the arrays of F and D, and the components whose x0 is on the device
+    long oFH = 0, oDD = 0;
+    bool x0dev[3] = {false,false,false};
+    double ppred = 0.0, rpred = 0.0;
+    long npred = 0;
 
     // the explicit evaluation (apply): REEF3D_CFD_DEVICE_APPLY=0 leaves it to idiff2_FS
     bool applyon = true, appsent = false;

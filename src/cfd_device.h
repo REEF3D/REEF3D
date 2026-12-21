@@ -59,6 +59,7 @@ public:
     //  as create() makes it.
     static cfd_device* shared(int kind,std::string &err);
     virtual long view_base() const {return 0;}
+    virtual cfd_device* root() {return this;}
     virtual long view_bytes() const {return 0;}
 
     //  for the views: two more blocks at the end of those there are (the entries so far keep their

@@ -131,29 +131,30 @@ namespace
 class cfd_device_view final : public cfd_device
 {
 public:
-    cfd_device_view(cfd_device *r,int n) : root(r), id(n) {}
+    cfd_device_view(cfd_device *r,int n) : root_(r), id(n) {}
 
-    std::string name() const override {return root->name();}
-    int precision() const override {return root->precision();}
+    std::string name() const override {return root_->name();}
+    int precision() const override {return root_->precision();}
 
-    void build(long nreal,long nbyte) override {root->grow(nreal,nbyte,rb,bbs);}
+    void build(long nreal,long nbyte) override {root_->grow(nreal,nbyte,rb,bbs);}
 
-    void put(long off,const double *src,long n) override {root->put(rb+off,src,n);}
-    void get(long off,double *dst,long n) override {root->get(rb+off,dst,n);}
-    void put_list(long off,const int *idx,long n,const double *base) override {root->put_list(rb+off,idx,n,base);}
-    void get_list(long off,const int *idx,long n,double *base) override {root->get_list(rb+off,idx,n,base);}
-    double sum(long off,long n) override {return root->sum(rb+off,n);}
-    unsigned char* bytes() override {return root->bytes()+bbs;}
+    void put(long off,const double *src,long n) override {root_->put(rb+off,src,n);}
+    void get(long off,double *dst,long n) override {root_->get(rb+off,dst,n);}
+    void put_list(long off,const int *idx,long n,const double *base) override {root_->put_list(rb+off,idx,n,base);}
+    void get_list(long off,const int *idx,long n,double *base) override {root_->get_list(rb+off,idx,n,base);}
+    double sum(long off,long n) override {return root_->sum(rb+off,n);}
+    unsigned char* bytes() override {return root_->bytes()+bbs;}
 
-    void launch(int kernel,const cfd_host_par &H) override {root->launch_at(kernel,H,rb,bbs,id);}
-    bool sync(std::string &err) override {return root->sync(err);}
-    double gpu_time() const override {return root->gpu_time_of(id);}
+    void launch(int kernel,const cfd_host_par &H) override {root_->launch_at(kernel,H,rb,bbs,id);}
+    bool sync(std::string &err) override {return root_->sync(err);}
+    double gpu_time() const override {return root_->gpu_time_of(id);}
 
     long view_base() const override {return rb;}
+    cfd_device* root() override {return root_;}
     long view_bytes() const override {return bbs;}
 
 private:
-    cfd_device *root;
+    cfd_device *root_;
     int id;
     long rb=0, bbs=0;
 };

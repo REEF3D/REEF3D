@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"idiff2_FS_device.h"
+#include"godunov_device.h"
 #include"idiff2_FS.h"
 #include"cfd_device_kernels.h"
 #include"lexer.h"
@@ -250,6 +251,8 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
     oVI = o; o += ncell;
     oED = o; o += ncell;
     oOUT = o; o += ncell;
+    oFH = o; o += ncell;
+    oDD = o; o += ncell;
     for(int d=0; d<3; ++d)
     {
     oDN[d] = o; o += len[d];
@@ -376,6 +379,97 @@ void idiff2_FS_device::refresh(lexer *p, int c)
     }
 }
 
+bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_device *g, field &F, field *D, double dt)
+{
+    if(failed || g==nullptr)
+    return false;
+
+    if(dev==nullptr)
+    {
+        build(p,a,pgc);
+
+        if(failed)
+        return false;
+    }
+
+    cfd_device *gv = nullptr;
+    long gun=0, gconv=0, gfl=0;
+
+    // the convection kept on the device of the rank, the same one (REEF3D_CFD_DEVICE_SHARED)
+    const bool here = g->arrays(c,gv,gun,gconv,gfl) && gv!=nullptr && gv->root()==dev->root() && dev->root()!=dev;
+
+    // all ranks the same way
+    if(pgc->globalsum(here ? 0.0 : 1.0)>0.5)
+    return false;
+
+    const bool tm = cfd_device_clock::on();
+    double t0 = tm ? cfd_device_clock::now() : 0.0;
+
+    dev->put(oFH,F.V,ncell);
+
+    if(D!=nullptr)
+    dev->put(oDD,D->V,ncell);
+
+    const double t1 = tm ? cfd_device_clock::now() : 0.0;
+
+    // the offsets from the start of the device of the rank: the arrays of two views
+    const long gb = gv->view_base(), db = dev->view_base();
+
+    cfd_host_par H;
+    H.imin=p->imin; H.jmin=p->jmin; H.kmin=p->kmin;
+    H.imax=p->imax; H.jmax=p->jmax; H.kmax=p->kmax;
+    H.si=p->jmax*p->kmax; H.sj=p->kmax;
+    H.knox=p->knox; H.knoy=p->knoy; H.knoz=p->knoz;
+    H.ulast=p->ulast; H.vlast=p->vlast; H.wlast=p->wlast;
+    H.jdir=p->j_dir; H.mg=marge; H.ipol=c+1;
+    H.aU=int(gb+gun); H.aOUT=int(gb+gconv); H.bFLAG=int(gv->view_bytes()+gfl);
+    H.aF=int(db+oFH); H.aRK=int(db+oDD); H.aX0=int(db+oX0);
+    H.first=(D!=nullptr) ? 1 : 0;
+    H.dtu=dt;
+
+    cfd_device *r = dev->root();
+    r->launch(CFK_mpred,H);
+
+    std::string err;
+    bool ok = r->sync(err);
+
+    // all ranks take the predictor of the device or none does
+    ok = pgc->globalsum(ok ? 0.0 : 1.0)<0.5;
+
+    if(!ok)
+    {
+        if(p->mpirank==0)
+        cout<<"N 60: "<<(err.empty() ? std::string("the device of another rank failed") : err)<<" - the diffusion of the momentum runs on the CPU"<<endl;
+
+        failed = true;
+        return false;
+    }
+
+    x0dev[c] = true;
+
+    if(tm)
+    {
+        const double t2 = cfd_device_clock::now();
+        ppred += t1-t0;
+        rpred += t2-t1;
+
+        if(c==2)
+        {
+            ++npred;
+
+            if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+            {
+                cout<<"N 60 time predictor: per step "<<(ppred+rpred)/double(npred)<<" = send "<<ppred/double(npred)
+                    <<" + kernels "<<rpred/double(npred)<<" s"<<endl;
+                ppred = rpred = 0.0;
+                npred = 0;
+            }
+        }
+    }
+
+    return true;
+}
+
 bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &diff, field &u, field &v, field &w, double alpha)
 {
     if(failed)
@@ -402,11 +496,27 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
         if(c==2) pgc->start3(p,diff,gcv);
     };
 
-    // the first iterate with its ghost cells, as idiff2_FS
+    refresh(p,c);
+
+    // the first iterate: from predict() on the device, its ghost cells from the host; else from the
+    // host, with its ghost cells, as idiff2_FS
+    const bool xdev = x0dev[c];
+    x0dev[c] = false;
+
+    if(xdev)
+    {
+    dev->get_list(oX0,pull[c].data(),long(pull[c].size()),diff.V);
+    lap(tget);
     ghost();
     lap(tgc);
-
-    refresh(p,c);
+    dev->put_list(oX0,push[c].data(),long(push[c].size()),diff.V);
+    lap(tput);
+    }
+    else
+    {
+    ghost();
+    lap(tgc);
+    }
 
     // the velocities of the cross terms and the viscosities: once per step
     if(sentcount!=p->count || sU!=u.V || sV!=v.V || sW!=w.V)
@@ -420,6 +530,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     sU = u.V; sV = v.V; sW = w.V;
     }
 
+    if(!xdev)
     dev->put(oX0,diff.V,ncell);
 
     // the values the sweeps overwrite on the host, for the solver of the host if the sweeps fail
@@ -503,6 +614,26 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
 
         for(size_t n=0; n<pull[c].size(); ++n)
         diff.V[pull[c][n]] = keep[n];
+
+        // x0 of predict(): the solver of the host needs it in all cells; a device that failed
+        // returns no values, and the host makes the predictor no more
+        if(xdev)
+        {
+            if(devfail && p->mpirank==0)
+            cout<<"N 60: the predictor of this step stayed on the failed device - component "<<c+1<<" starts from u(n)"<<endl;
+
+            if(!devfail)
+            {
+            keep.resize(size_t(ncell));
+            dev->get(oX0,keep.data(),ncell);
+
+            for(long n=0; n<ncell; ++n)
+            if(in[c][n])
+            diff.V[n] = keep[n];
+
+            ghost();
+            }
+        }
 
         return false;
     }

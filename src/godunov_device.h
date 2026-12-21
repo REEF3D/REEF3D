@@ -67,6 +67,14 @@ public:
     // N 60 asks for the device and the run is one it covers; if not, the reason once on rank 0
     static bool use(lexer*);
 
+    // the result of the next calls stays on the device (no read back, nothing added to F, G, H):
+    // result_kept() says whether the last call kept it, arrays() where it lies with the transported
+    // velocity of component c and the flags of its loop, fetch() reads it back and adds it as start()
+    void keep_result(bool k) {keepres = k;}
+    bool result_kept() const {return kept && !failed && dev!=nullptr;}
+    bool arrays(int c, cfd_device *&view, long &oun, long &oconv, long &bflag) const;
+    void fetch(lexer*, fdm*, int ipol);
+
     // N 59: as godunov
     // kept here for the kernels and handed on to the CPU scheme, which takes over if the device fails
     void consistent_set(field *phi, double dtu) override;
@@ -92,6 +100,7 @@ private:
     cfd_device_clock clock;
     lexer *plex = nullptr;
     bool holding = false, held = false;
+    bool keepres = false, kept = false;
     const double *hU = nullptr, *hV = nullptr, *hW = nullptr;
 
     field *cphi = nullptr;          // N 59: consistent_set

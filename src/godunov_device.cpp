@@ -198,6 +198,47 @@ void godunov_device::build(lexer *p)
     said = true;
 }
 
+bool godunov_device::arrays(int c, cfd_device *&view, long &oun, long &oconv, long &bflag) const
+{
+    if(!result_kept() || c<0 || c>2)
+    return false;
+
+    view = dev;
+    oun = (c==0) ? oU : ((c==1) ? oV : oW);
+    oconv = oOUT;
+    bflag = bF[c];
+    return true;
+}
+
+void godunov_device::fetch(lexer *p, fdm *a, int ipol)
+{
+    if(!result_kept())
+    return;
+
+    const bool tm = cfd_device_clock::on();
+    const double t0 = tm ? cfd_device_clock::now() : 0.0;
+
+    buf.resize(size_t(ncell));
+    dev->get(oOUT,buf.data(),ncell);
+
+    if(ipol==1)
+    ULOOP
+    a->F(i,j,k) += buf[IJK];
+
+    if(ipol==2)
+    VLOOP
+    a->G(i,j,k) += buf[IJK];
+
+    if(ipol==3)
+    WLOOP
+    a->H(i,j,k) += buf[IJK];
+
+    kept = false;
+
+    if(tm)
+    clock.get += cfd_device_clock::now()-t0;
+}
+
 void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, field &W)
 {
     if(ipol==2 && p->j_dir==0)
@@ -205,6 +246,8 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
 
     if(ipol<1 || ipol>4)
     return;
+
+    kept = false;
 
     if(dev==nullptr && !failed)
     build(p);
@@ -335,6 +378,25 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     }
 
     const double t2 = tm ? cfd_device_clock::now() : 0.0;
+
+    // the result stays on the device for the predictor (momentum_rk, idiff2_FS_device::predict)
+    if(keepres && ipol<=3)
+    {
+        kept = true;
+
+        if(tm)
+        {
+        clock.put += t1-t0;
+        clock.run += t2-t1;
+
+        if(!holding)
+        clock.step(p,"Godunov convection",dev);
+        }
+
+        return;
+    }
+
+    kept = false;
 
     buf.resize(size_t(ncell));
     dev->get(oOUT,buf.data(),ncell);

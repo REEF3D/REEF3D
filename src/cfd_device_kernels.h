@@ -90,6 +90,8 @@ Architect: Hans Bihs
 //                 _w worked out in the cell (no matrix is stored): the new iterate and the
 //                 square of the residual of the old one; with dapp 1 the operator itself,
 //                 cross terms - L x (idiff2_FS::apply_u, _v, _w)
+//    cfk_mpred    the predictor of the momentum (one-step scheme) into the first iterate of the
+//                 diffusion: u(n) + dt (F + convection) [+ dt D], on the device of the rank
 //
 //  The spacings come from the host in double, one array of differences of the
 //  positions and one of widths per direction, for the staggered and for the
@@ -881,6 +883,33 @@ CFK_INL void cfk_lscomb(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 }
 
 
+// the predictor of the momentum of the one-step scheme for component ipol: x0 = u(n) + dt (F + C)
+// [+ dt D], F the terms of the host, C the convection the Godunov kernels left in OUT, D (first 1)
+// the explicit diffusion of the step before (momentum_rk::imex_pre); u(n) where the loop does not
+// update, as momentum_rk leaves the velocity there
+CFK_INL void cfk_mpred(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
+{
+    const int k = g%P.knoz;
+    const int j = (g/P.knoz)%P.knoy;
+    const int i = g/(P.knoz*P.knoy);
+    const int q = cfk_q(P,i,j,k);
+
+    const sfr un = F[P.aU + q];
+
+    if(cfk_inloop(P,i,j,k,q,B)==0)
+    {
+    F[P.aX0 + q] = un;
+    return;
+    }
+
+    sfr x = un + P.dtu*(F[P.aF + q] + F[P.aOUT + q]);
+
+    if(P.first==1)
+    x = x + P.dtu*F[P.aRK + q];
+
+    F[P.aX0 + q] = x;
+}
+
 CFK_INL sfr cfk_dnu(CFK_TP P, const device sfr *F, int q)
 {
     return F[P.aVI + q] + F[P.aED + q];
@@ -1001,7 +1030,7 @@ CFK_INL void cfk_djac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 #undef device
 
 //  the kernels: name
-#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac)
+#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred)
 
 enum cfk_kernel {
 #define CFK_ENUM(name) CFK_##name,
@@ -1089,6 +1118,7 @@ inline void cfk_run(int kernel,const cfk_par &P,sfr *F,const cfk_u8 *B,long g0,l
     case CFK_lshj:   for(long g=g0;g<g1;++g) cfk_lshj(P,int(g),F,B); break;                  \
     case CFK_lscomb: for(long g=g0;g<g1;++g) cfk_lscomb(P,int(g),F,B); break;                \
     case CFK_djac:   for(long g=g0;g<g1;++g) cfk_djac(P,int(g),F,B); break;                  \
+    case CFK_mpred:  for(long g=g0;g<g1;++g) cfk_mpred(P,int(g),F,B); break;                 \
     default: break;                                                                          \
     }                                                                                        \
 }
