@@ -159,7 +159,7 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->X10>0 && p->N60!=3 && (p->B98==3 || p->B98==4),"resolved bodies (X 10) with the inflow face (B 98 3, 4) and the solve on the device");
     no(p->X10>0 && p->N60!=3 && p->A343==2,"resolved bodies (X 10) with dynamic wetting and drying (A 343 2) and the solve on the device");
     no(p->G1>0 || p->geo_mb>0,"mesh refinement and blocks (G 1, G 50 1)");
-    no(p->Z30>0 || p->Z40>0,"FEM structures and CORAL (Z 30, Z 40)");
+    no(p->Z30>0,"FEM structures (Z 30)");
     no(p->periodic1>0 || p->periodic2>0 || p->periodic3>0,"periodic boundaries");
     no(p->knoz<2,"fewer than two layers");
 

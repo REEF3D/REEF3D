@@ -199,14 +199,18 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
 
         c->vel3D_local = [this,c,fill](lexer *pp, ghostcell *pg){ return device_local(pp,c,pg,fill); };
 
+        // CORAL's sampled kinematics (Z 40, fluid_kinematics)
+        c->points_fill = [this,c,fill](lexer *pp, ghostcell *pg, const std::vector<double> &xyz){ device_points(pp,c,pg,fill,xyz); };
+
         c->vel3D_fill = [this,c,fill](lexer *pp, ghostcell *pg)
         {
             device_state(pp,c,pg,2);
             device_fields(pp,c,pg);
 
             // the 3D velocities only where they are kept (fdm_fnpf::vel3D_make; the printer asks without them, e.g.
-            // for the breaking log P 59)
-            if(fill && c->U!=nullptr)
+            // for the breaking log P 59); with resolved bodies those of the step with the body nodes (the solve on the
+            // device: device_fields, step_velocity of the whole grid; on the host: the end of the step)
+            if(fill && c->U!=nullptr && !pbody->present())
             fill(pp,pg);
         };
 
@@ -410,6 +414,11 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     {
     device_state(p,c,pgc,2);
     device_fields(p,c,pgc);
+
+    // the 3D velocities where they are kept (fnpf_memory.h; e.g. for CORAL's sampler, Z 40), of the whole grid as
+    // the CPU step leaves them (with resolved bodies device_fields made them)
+    if(c->U!=nullptr && !bodies && c->vel3D_fill)
+    c->vel3D_fill(p,pgc);
     }
 
     dev_tstep += t1-t0;
@@ -596,6 +605,127 @@ bool fnpf_RK3::device_local(lexer *p, fdm_fnpf *c, ghostcell *pgc, const std::fu
     return true;
 }
 
+// CORAL's sampled kinematics (Z 40 fluid_kinematics, coral_sampler_fnpf, fdm_fnpf::points_fill): the slices, the
+// potential and the 3D velocities around the points as the CPU step leaves them. The points move with the lines and
+// members: the mask is made at every call, the columns within 7 of the points from the device, then the routines of
+// the CPU as for the point outputs (device_local); with resolved bodies the velocities of their band again
+// (fsfbc_sig set the free-surface nodes of the footprints: the extrapolation into the body nodes again, then
+// step_velocity in the band). The full fill: with the solves on the host (N 60 3), a point within
+// 8 columns of the edge of the grid or outside it, REEF3D_FNPF_LOCAL_FILL=0
+void fnpf_RK3::device_points(lexer *p, fdm_fnpf *c, ghostcell *pgc, const std::function<void(lexer*,ghostcell*)> &fill, const std::vector<double> &xyz)
+{
+    if(pdev==nullptr || dev_off || c->U==nullptr)
+    return;
+
+    // with fluid bodies CORAL samples within the device's stage (the loads of its first stage, fnpf_6DOF_external),
+    // where the band of the bodies is the column mask: given back at the end
+    const signed char *const cm0 = c->colmask;
+    const double t0 = pgc->timer();
+    const bool bodies = pbody->present();
+    const char *env = getenv("REEF3D_FNPF_LOCAL_FILL");
+    bool local = !(env!=nullptr && atoi(env)==0) && p->mpi_size==1 && !pdev->host_solve();
+
+    if(local)
+    {
+        pts_mask.assign(size_t(p->imax)*size_t(p->jmax),127);
+        const int np = int(xyz.size()/3);
+
+        for(int n=0; n<np && local; ++n)
+        {
+            const double x = xyz[3*n], y = xyz[3*n+1];
+
+            // outside the grid (one rank: its nodes XN, YN)
+            if(x<p->XN[marge] || x>p->XN[p->knox+marge] || (p->j_dir==1 && (y<p->YN[marge] || y>p->YN[p->knoy+marge])))
+            {
+            local = false;
+            break;
+            }
+
+            const int ip = p->posc_i(x);
+            const int jp = p->j_dir==1 ? p->posc_j(y) : 0;
+
+            if(ip<8 || ip>p->knox-9 || (p->j_dir==1 && (jp<8 || jp>p->knoy-9)))
+            {
+            local = false;
+            break;
+            }
+
+            for(i=ip-7; i<=ip+7; ++i)
+            for(j=jp-7; j<=jp+7; ++j)
+            {
+                const int d = MAX(abs(i-ip),abs(j-jp));
+                signed char &m = pts_mask[IJ];
+                m = MIN(int(m),d);
+            }
+        }
+    }
+
+    if(!local)
+    {
+        // the whole grid; with bodies the velocities of the whole grid come with the potential (device_fields), the
+        // solve on the host left them at the end of the step
+        c->colmask = nullptr;
+        device_state(p,c,pgc,2);
+        device_fields(p,c,pgc);
+
+        if(!bodies && fill)
+        fill(p,pgc);
+
+        c->colmask = cm0;
+        ++dev_points_full;
+        dev_tpull += pgc->timer()-t0;
+        return;
+    }
+
+    if(!pdev->sync())
+    {
+    c->colmask = cm0;
+    return;
+    }
+
+    pdev->pull_cols(p,c,pts_mask.data(),7);
+
+    c->colmask = pts_mask.data();
+
+    if(p->sigx!=nullptr)
+    {
+    pgc->gcsl_start4(p,c->Ex,1);
+    pgc->gcsl_start4(p,c->Ey,1);
+    }
+
+    pgc->gcsl_start4(p,c->WL,50);
+    sigma_update(p,c,pgc,pf,c->eta);
+
+    SLICELOOP4
+    c->eta_n(i,j) = c->eta(i,j);
+
+    pgc->gcsl_start4(p,c->eta_n,1);
+
+    c->vel_state = 2;
+
+    fsfbc_sig(p,c,pgc,c->Fifsf,c->Fi);
+    pgc->start7V(p,c->Fi,c->bc,gcval);
+    bedbc_sig(p,c,pgc,c->Fi,pf);
+
+    if(fill)
+    fill(p,pgc);
+
+    c->colmask = nullptr;
+
+    // the band of the bodies as the step left it: the body nodes
+    if(bodies)
+    {
+    c->colmask = bod_mask.data();
+    pbody->solve_post(p,c,pgc,c->Fi);
+    step_velocity(p,c,pgc);
+    }
+
+    c->colmask = cm0;
+
+    ++dev_points;
+    dev_tpull += pgc->timer()-t0;
+}
+
 // the fields the slices of a step do not hold: the gradients of fsfdisc and the potential with its ghost nodes, as
 // the CPU step leaves them
 void fnpf_RK3::device_fields(lexer *p, fdm_fnpf *c, ghostcell *pgc)
@@ -639,7 +769,7 @@ void fnpf_RK3::device_summary(lexer *p)
 
     cout<<"FNPF device: "<<dev_steps<<" steps on "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->launches())/n<<" launches and "
         <<double(pdev->syncs())/n<<" waits per step, "<<1000.0*dev_tstep/n<<" ms per step ("<<1000.0*pdev->wait_time()/n
-        <<" ms waiting for the device), "<<1000.0*dev_tpull/n<<" ms for the fields ("<<dev_states<<" times the slices of the state, "<<dev_fulls<<" times the potential, "<<dev_locals<<" times the columns of the point outputs), device busy "
+        <<" ms waiting for the device), "<<1000.0*dev_tpull/n<<" ms for the fields ("<<dev_states<<" times the slices of the state, "<<dev_fulls<<" times the potential, "<<dev_locals<<" times the columns of the point outputs"<<(dev_points+dev_points_full>0 ? ", "+std::to_string(dev_points)+" times the columns of CORAL's points, "+std::to_string(dev_points_full)+" times for them the whole grid" : std::string(""))<<"), device busy "
         <<pdev->busy_time()<<" s"<<endl;
 
     cout<<"FNPF device: "<<pdev->solve_info()<<endl;
