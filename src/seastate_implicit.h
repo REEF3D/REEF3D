@@ -665,6 +665,8 @@ private:
     bool keep = false;                          // 0096: the quadrant blocks kept from iteration to iteration (the fill
                                                 // reads them, the pool only at the end of the iterations of a step)
     long loads = 0, stores = 0;                 // ... the copies into the quadrant blocks and back into the pool
+    double hskey = -1.0;                        // 0097: the step whose wet cells all have a slot (hsok) was checked
+    bool hsok = false;
     };
     device_sweep_state dsw;
     void device_sweep_prepare(lexer*, fdm_seastate*, const seastate_store *N0, const vector<float> &Nb, const int side[4],

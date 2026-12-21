@@ -532,8 +532,15 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
 
     // 0094: per slot its cell of the fill of this iteration (-1: none)
     dsw.fidx.assign(ns,-1);
-    for(size_t n=0; n<c.act.size(); ++n)
-    dsw.fidx[size_t(c.act[n])] = int(n);
+    {
+    const int na = int(c.act.size());
+    auto fx = [&](int n0, int n1) {for(int n=n0; n<n1; ++n) dsw.fidx[size_t(c.act[size_t(n)])] = n;};
+    const int ntf = std::max(1,std::min(nthreads,na/4096));
+    if(ntf<=1)
+    fx(0,na);
+    else
+    run_threads(ntf,[&](int t) {fx(int(long(na)*t/ntf),int(long(na)*(t+1)/ntf));});
+    }
     }
 
     if(dsw.rest)
@@ -919,8 +926,10 @@ void seastate_implicit::device_sweep_end()
     device_sweep_out();
 }
 
-// 0096: Hs of every wet cell of the rank from the quadrant blocks (hs_cells of the transport from the pool): the
-// spectrum of a slot back into rows of ndir, then seastate_param::hs, so the same numbers
+// 0096: Hs of every wet cell of the rank from the quadrant blocks (hs_cells of the transport from the pool), the same
+// numbers as seastate_param::hs (the same sums in the same order). 0097: straight from the blocks, the slots in chunks
+// to the threads (contiguous ranges left most wet cells to a few threads: twice the time of hs_cells), the check that
+// every wet cell has a slot once per step
 bool seastate_implicit::device_hs(lexer *p, fdm_seastate *e, std::vector<double> &hs, int nt, double &hmax)
 {
     if(!dsw.qin || sdev==nullptr || !scache)
@@ -936,7 +945,9 @@ bool seastate_implicit::device_hs(lexer *p, fdm_seastate *e, std::vector<double>
         return p->flagslice4[(i-p->imin)*p->jmax + (j-p->jmin)]>0 && e->wet(i,j)==1;
     };
 
-    // every wet cell has a slot (device_sweep_step); else from the pool
+    // every wet cell has a slot (device_sweep_step); else from the pool. Once per step (dsw.key)
+    if(dsw.hskey!=dsw.key)
+    {
     long nw = 0, nsw = 0;
     for(int i=0; i<p->knox; ++i)
     for(int j=0; j<p->knoy; ++j)
@@ -945,7 +956,10 @@ bool seastate_implicit::device_hs(lexer *p, fdm_seastate *e, std::vector<double>
     for(int s=0; s<ns; ++s)
     if(counted(c.ci[s],c.cj[s]))
     ++nsw;
-    if(nsw!=nw)
+    dsw.hsok = (nsw==nw);
+    dsw.hskey = dsw.key;
+    }
+    if(!dsw.hsok)
     {
     device_sweep_out();
     return false;
@@ -953,25 +967,43 @@ bool seastate_implicit::device_hs(lexer *p, fdm_seastate *e, std::vector<double>
 
     nt = std::max(1,std::min(nt,ns/1024));
     std::vector<double> hm(size_t(nt),0.0);
+    std::atomic<int> next(0);
+    const int chunk = 256;
     run_threads(nt,[&](int t)
     {
-        std::vector<float> row(static_cast<size_t>(nbin),0.0f);
-        double m = 0.0;
-        const int s0 = int(long(ns)*t/nt), s1 = int(long(ns)*(t+1)/nt);
-        for(int s=s0; s<s1; ++s)
+        double mx = 0.0;
+        for(;;)
         {
-        const int i = c.ci[s], j = c.cj[s];
-        if(!counted(i,j))
-        continue;
-        const float *Nq = Q + size_t(s)*nbin;
-            for(int l=0; l<nsig; ++l)
-            for(int k=0; k<ndir; ++k)
-            row[size_t(l*ndir+k)] = Nq[qm[k] + l*qw[k]];
-        const double h = seastate_param::hs(g,row.data());
-        hs[size_t(i)*p->knoy+j] = h;
-        m = std::max(m,h);
+        const int s0 = next.fetch_add(chunk,std::memory_order_relaxed);
+        if(s0>=ns)
+        break;
+        const int s1 = std::min(s0+chunk,ns);
+            for(int s=s0; s<s1; ++s)
+            {
+            const int i = c.ci[s], j = c.cj[s];
+            if(!counted(i,j))
+            continue;
+            const float *Nq = Q + size_t(s)*nbin;
+            // seastate_param::hs
+            double m0 = 0.0;
+                for(int l=0; l<g.nsig; ++l)
+                {
+                const double sig = g.sig[l];
+                double e1 = 0.0;
+                    for(int m=0; m<g.ndir; ++m)
+                    {
+                    const double E = sig*double(Nq[qm[m] + l*qw[m]])*g.wth[m];
+                    e1 += E;
+                    }
+                e1 *= g.dtheta;
+                m0 += e1*g.dsig[l];
+                }
+            const double h = (m0>0.0) ? 4.0*std::sqrt(m0) : 0.0;
+            hs[size_t(i)*p->knoy+j] = h;
+            mx = std::max(mx,h);
+            }
         }
-    hm[size_t(t)] = m;
+    hm[size_t(t)] = mx;
     });
     hmax = *std::max_element(hm.begin(),hm.end());
     return true;
