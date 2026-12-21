@@ -351,6 +351,8 @@ public:
     long device_sweeps() const {return dsw.sweeps;}
     long device_sweeps_cpu() const {return dsw.cpu;}
     long device_sweep_cpu_cells() const {return dsw.cpucells;}
+    long device_sweep_breaks() const {return dsw.breaks;}
+    long device_sweep_rests() const {return dsw.rests;}
     const std::string &device_sweep_why() const {return dsw.why;}
 
     // threads per rank (A 798): the tiles of a quadrant sweep, a tile once its two upwind tiles are solved (Phase 13;
@@ -623,14 +625,15 @@ private:
     bool qc = false;                            // N 69 1: all quadrants at the same time
     bool rest = false;                          // the CPU sweeps the rest of this iteration (too many cells for it)
     long cpucells = 0;                          // the cells the CPU solved within the sweeps on the device
+    long breaks = 0;                            // ... the waits of the device for them (the diagonals or steps with them)
+    long rests = 0;                             // the iterations whose rest the CPU swept (too many cells for it)
     std::vector<double> emx, et, we;            // per slot: the maximum energy (gamma d)^2/4, E_tot now; the weight of a
                                                 // row in E_tot per frequency
     std::vector<char> cpuc;                     // per slot: not filled by the device in this iteration
     std::vector<int> kq;                        // the cells the CPU solves in this sweep
     std::vector<int> dpos[4];                   // per quadrant and slot: its diagonal
     int ndiag[4] = {0,0,0,0};
-    long qgen = -1, qone = -1;                  // N 69 1: the iteration whose quadrants are all swept; the iteration that
-                                                // goes one quadrant after the other (too many cells for the CPU)
+    long qgen = -1;                             // N 69 1: the iteration whose quadrants are all swept
     std::vector<int> aidx;                      // per slot: its cell in the settled-cell arrays (A 782)
     std::vector<std::pair<int,int>> bsrc;       // the boundary spectra: (side or -1 for the single spectrum, row)
     };
@@ -641,6 +644,10 @@ private:
                       const int side[4], bool refraction, bool fshift);
     bool device_sweep_step(lexer*, fdm_seastate*, const seastate_store *N0, const vector<float> &Nb, const int side[4],
                            bool fshift, std::string &why);
+    // the cells the CPU solves within a sweep of the device at one diagonal (or step, N 69 1): (quadrant, slot), the
+    // cells of a quadrant by threads (independent: no cell is a neighbour of another on its diagonal)
+    void device_sweep_cpu(lexer*, fdm_seastate*, const std::vector<std::pair<int,int>> &L, const seastate_store *N0,
+                          double rdt, const vector<float> &Nb, const int side[4], bool refraction, bool fshift);
     vector<int> wlo, whi;               // window of directions solved per frequency (quadrant index)
     vector<double> thr;                 // threshold per frequency (action density)
     // the active ranges are shared with the copies of the solver that work the threads (A 798)

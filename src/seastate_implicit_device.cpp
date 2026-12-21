@@ -480,24 +480,28 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     // the cells the CPU solves in this sweep: not filled by the device, or (A 737 1) above the maximum energy by their
     // E_tot after the sweeps of this iteration so far (a little below the maximum to be safe: cell() decides). Their
     // solve depends only on their own spectrum and the upwind neighbours, so the device solves the diagonals up to
-    // theirs (without them), the CPU solves them (cellw, as its sweep would), the device goes on. Too many diagonals
-    // with such cells: the CPU sweeps the rest of the iteration
+    // theirs (without them), the CPU solves them (cellw, as its sweep would; the cells of a diagonal by threads), the
+    // device goes on. A diagonal with such cells costs a wait of the device (Widar 250 m, a quarter of the diagonals:
+    // about 0.1 s for a sweep; the CPU sweep of the quadrant 0.8 s, the device 0.16 s), so the diagonals are not
+    // limited; more than half of the cells to solve for the CPU: the CPU sweeps the rest of the iteration
     int *need = dv.sw_need();
     dsw.kq.clear();
+    int nneed = 0;
     for(int s=0; s<ns; ++s)
-    if(need[s]!=0 && (dsw.cpuc[s]!=0 || (dsw.cap && dsw.et[s]>(1.0-1.0e-4)*dsw.emx[s])))
+    if(need[s]!=0)
+    {
+    ++nneed;
+    if(dsw.cpuc[s]!=0 || (dsw.cap && dsw.et[s]>(1.0-1.0e-4)*dsw.emx[s]))
     dsw.kq.push_back(s);
+    }
 
     const std::vector<int> &dpos = dsw.dpos[q];
     std::sort(dsw.kq.begin(),dsw.kq.end(),[&](int a, int b) {return dpos[a]<dpos[b] || (dpos[a]==dpos[b] && a<b);});
-    int nkd = 0;
-    for(size_t k=0; k<dsw.kq.size(); ++k)
-    if(k==0 || dpos[dsw.kq[k]]!=dpos[dsw.kq[k-1]])
-    ++nkd;
 
-    if(nkd>std::max(32,dsw.ndiag[q]/4))
+    if(2*dsw.kq.size()>size_t(nneed))
     {
     dsw.rest = true;
+    ++dsw.rests;
     ++dsw.cpu;
     dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
     return false;
@@ -568,8 +572,8 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
 
     // N 69 1: all quadrants of the iteration at the same time, in the call of its first quadrant (the later calls find it
     // done). The cells for the CPU (dsw.kq) are solved by cellw in their place in every quadrant: the device solves
-    // the steps up to theirs without them. Too many steps with such cells: one quadrant after the other in this iteration
-    if(dsw.qc && dsw.qone!=sgen)
+    // the steps up to theirs without them
+    if(dsw.qc)
     {
         if(dsw.qgen==sgen)
         {
@@ -578,25 +582,18 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         }
     std::vector<seastate_sweep_par> PP(4);
     std::vector<int> qs;
-    int nst = 0;
         for(int qq=0; qq<4; ++qq)
         if(m1[qq]>=m0[qq])
         {
         PP[qq] = makeP(qq);
         qs.push_back(qq);
-        nst = std::max(nst,dsw.ndiag[qq]);
         }
     std::vector<std::array<int,3>> brk;      // (step, quadrant, slot)
     for(int s : dsw.kq)
     for(int qq : qs)
     brk.push_back({dsw.dpos[qq][s],qq,s});
     std::sort(brk.begin(),brk.end());
-    int nbs = 0;
-    for(size_t k=0; k<brk.size(); ++k)
-    if(k==0 || brk[k][0]!=brk[k-1][0])
-    ++nbs;
 
-        if(nbs<=std::max(32,nst/4))
         {
         std::string err2;
         auto gpu = [&](int k0, int k1)
@@ -610,19 +607,20 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         for(int s : dsw.kq)
         need[s] = 0;
         int k0 = 0;
+        std::vector<std::pair<int,int>> L;
             for(size_t k=0; k<brk.size(); )
             {
             const int st = brk[k][0];
             gpu(k0,st+1);
-                for(; k<brk.size() && brk[k][0]==st; ++k)
-                {
-                const int qq = brk[k][1], s = brk[k][2], ci = c.ci[s], cj = c.cj[s];
-                cellw(p,e,qq,ci,cj,N0!=nullptr ? N0->spec(ci,cj) : nullptr,rdt,Nb,side,refraction,fshift);
-                }
+            L.clear();
+            for(; k<brk.size() && brk[k][0]==st; ++k)
+            L.push_back({brk[k][1],brk[k][2]});
+            device_sweep_cpu(p,e,L,N0,rdt,Nb,side,refraction,fshift);
+            ++dsw.breaks;
             k0 = st+1;
             }
         gpu(k0,-1);
-        dsw.cpucells += long(dsw.kq.size());
+        dsw.cpucells += long(brk.size());
 
             if(P.act!=0)
             for(int qq : qs)
@@ -652,7 +650,6 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
         return true;
         }
-    dsw.qone = sgen;
     }
 
     std::string err;
@@ -669,15 +666,16 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     need[s] = 0;
 
     int d0 = 0;
+    std::vector<std::pair<int,int>> L;
     for(size_t k=0; k<dsw.kq.size(); )
     {
     const int d = dpos[dsw.kq[k]];
     gpu(d0,d+1);
-        for(; k<dsw.kq.size() && dpos[dsw.kq[k]]==d; ++k)
-        {
-        const int s = dsw.kq[k], ci = c.ci[s], cj = c.cj[s];
-        cellw(p,e,q,ci,cj,N0!=nullptr ? N0->spec(ci,cj) : nullptr,rdt,Nb,side,refraction,fshift);
-        }
+    L.clear();
+    for(; k<dsw.kq.size() && dpos[dsw.kq[k]]==d; ++k)
+    L.push_back({q,dsw.kq[k]});
+    device_sweep_cpu(p,e,L,N0,rdt,Nb,side,refraction,fshift);
+    ++dsw.breaks;
     d0 = d+1;
     }
     gpu(d0,-1);
@@ -709,4 +707,73 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     ++dsw.sweeps;
     dsw.wall += std::chrono::duration<double>(dsw_clk::now()-t0).count();
     return true;
+}
+
+// the cells the CPU solves at one diagonal (step) of a sweep of the device: quadrant after quadrant (in order, as
+// before), the cells of a quadrant by threads with the copies of the solver (as sweep_threads); no cell of a diagonal
+// is a neighbour of another (A 796 2: nor two away), so the result is that of one cell after the other
+void seastate_implicit::device_sweep_cpu(lexer *p, fdm_seastate *e, const std::vector<std::pair<int,int>> &L,
+                                         const seastate_store *N0, double rdt, const vector<float> &Nb, const int side[4],
+                                         bool refraction, bool fshift)
+{
+    const source_cache &c = *scache;
+    auto one = [&](seastate_implicit *sv, int qq, int s)
+    {
+    const int ci = c.ci[s], cj = c.cj[s];
+    sv->cellw(p,e,qq,ci,cj,N0!=nullptr ? N0->spec(ci,cj) : nullptr,rdt,Nb,side,refraction,fshift);
+    };
+
+    for(size_t a=0; a<L.size(); )
+    {
+    size_t b = a;
+    while(b<L.size() && L[b].first==L[a].first)
+    ++b;
+    const int qq = L[a].first, n = int(b-a);
+    const int nt = std::min(nthreads,n);
+
+        if(nt<=1)
+        for(size_t k=a; k<b; ++k)
+        one(this,qq,L[k].second);
+        else
+        {
+        // the copies of the solver and of the source terms for the threads 1..nt-1 (made once, Phase 12)
+        worker_cache &W = workers;
+        if(W.from!=src)
+        {
+        W.wk.clear();
+        W.ws.clear();
+        W.from = src;
+        }
+        while(int(W.wk.size())<nt)
+        {
+        W.wk.push_back(std::make_shared<seastate_implicit>(*this));
+        W.ws.push_back(src!=nullptr ? std::make_shared<seastate_source>(*src) : nullptr);
+        }
+        std::vector<seastate_implicit*> sol(nt,this);
+            for(int t=1; t<nt; ++t)
+            {
+            seastate_implicit *w = W.wk[t].get();
+            w->copy_config(*this);
+                if(src!=nullptr)
+                {
+                W.ws[t]->sync_param(*src);
+                w->src = W.ws[t].get();
+                }
+            sol[t] = w;
+            }
+
+        std::atomic<size_t> next(a);
+            run_threads(nt,[&](int t)
+            {
+                for(;;)
+                {
+                const size_t k = next.fetch_add(1,std::memory_order_relaxed);
+                if(k>=b)
+                break;
+                one(sol[t],qq,L[k].second);
+                }
+            });
+        }
+    a = b;
+    }
 }
