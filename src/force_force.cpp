@@ -160,9 +160,25 @@ void force::force_sum(lexer* p, fdm *a, double *F)
             zp2 = z3-z1;
         
             
-            nx=fabs(yp1*zp2 - zp1*yp2);
-            ny=fabs(zp1*xp2 - xp1*zp2);
-            nz=fabs(xp1*yp2 - yp1*xp2);
+            nx = yp1*zp2 - zp1*yp2;
+            ny = zp1*xp2 - xp1*zp2;
+            nz = xp1*yp2 - yp1*xp2;
+            
+            // a piece of four points: the normal of both of its triangles (1,2,3) and (1,3,4).  Where the
+            // surface runs through grid nodes (the level set of a node 0: a box on the grid lines) points of
+            // a piece coincide, the first triangle alone has no area and no normal, and the piece, with the
+            // area of its second triangle, took no pressure: a symmetric box got a net force
+            if(numpt[n]==4)
+            {
+                const double xp3 = x4-x1, yp3 = y4-y1, zp3 = z4-z1;
+                nx += yp2*zp3 - zp2*yp3;
+                ny += zp2*xp3 - xp2*zp3;
+                nz += xp2*yp3 - yp2*xp3;
+            }
+            
+            nx = fabs(nx);
+            ny = fabs(ny);
+            nz = fabs(nz);
             
             norm = sqrt(nx*nx + ny*ny + nz*nz);
             
