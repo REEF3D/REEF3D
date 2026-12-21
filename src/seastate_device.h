@@ -74,7 +74,7 @@ copy to the GPU), calls evaluate(n) and reads the results of these n:
 
 Stage 2 (Dropbox Metal GPU/HANDOFF_11_SEASTATE_device.md): the other
 source terms on the device as well (terms(), fill()). seastate_source::
-compute without ST4 (A 732 3, 4) and vegetation (A 754): the wind input
+compute without vegetation (A 754): the wind input
 (linear, Komen, Yan), the whitecapping (Komen, van der Westhuysen, with
 the linearisation of A 769 2), the breaking (Battjes-Janssen,
 Roelvink), the friction, the LTA triads, the DIA (A 733 1, also without
@@ -89,6 +89,16 @@ rates added). Per cell the device returns cell_par(): 0 E_tot, 1 flags
 the spectrum, the cell is left to its solve; 2 the triads acted), 2 u*
 f_ref of the limiter of A 769 1.
 
+0101: the source terms of Ardhuin et al. (2010) and Janssen and Bidlot
+(2023) (A 732 3, 4, seastate_st4) as well: per cell (st4(), 16 floats) the
+caller writes U10 and the direction of the wind (0, 1) and, with the
+state of the last time step of A 768 1, 1 and tau_w, its direction, u*
+(2 .. 5); the device evaluates them (sds_wind, single precision) before
+the other terms and returns the state of the cell (6 calm, 8 u*, 9 z0,
+10 tau_w, 11 its direction, 12 f_m, 13 f_m,ws, 14 the first frequency of
+the diagnostic tail, 15 the iterations of the fixed point); the sweeps
+of the device set the tail after the solve of a cell (P.tail).
+
 No lexer or MPI dependency (unit test Regression/unit/
 seastate_device_test.cpp).
 --------------------------------------------------------------------*/
@@ -98,6 +108,8 @@ struct seastate_sweep_par
 {
     int q = 0, ma = 0, nq = 0, mlo = -1, mhi = -1, col0 = 0, refr = 0, lim = 0, hasnup = 0, act = 0, so = 0;
     int cur = 0, fs = 0;            // 0099: currents (sw_cu), the frequency shift (the frequencies of a cell in order)
+    int tail = 0;                   // 0101: the diagnostic tail of ST4 after the solve of a cell (the first frequency per slot
+                                    // from the last fill, sds_wind)
     float rdt = 0.0f, limiter = 0.0f, limdt = 0.0f;
 };
 
@@ -153,7 +165,7 @@ public:
     // dia false: the other terms alone (uniform directions, more than one frequency)
     static bool supported(const seastate_grid &g, std::string &why, bool dia = true);
 
-    // stage 2: the source terms the device covers (not ST4, not vegetation); false: why
+    // stage 2: the source terms the device covers (not vegetation); false: why
     static bool terms_supported(const seastate_source_param &sp, std::string &why);
     // stage 2: after setup, the other source terms on the device as well: the physics, the kept terms of width
     // directions per frequency; col (2 ndir): col[m] the offset of P of direction m at the first frequency in the
@@ -169,6 +181,8 @@ public:
     float *n0() {return pn0;}
     // ... results: the kept terms (per slot of setup), per cell E_tot, flags, u* f_ref (16 floats)
     float *kept() {return pkept;}
+    // 0101 (ST4): per cell 16 floats, the inputs and the state of the cell (see above)
+    float *st4() {return ps4;}
     const float *cell_par() const {return pcp;}
     // stage 2: all source terms of the first n cells into kept() (rdt = 1/dt; A 769 2: state() updated); false: err
     virtual bool fill(int n, float rdt, std::string &err) = 0;
@@ -239,6 +253,8 @@ public:
     // the constants of the terms (sdk_kern::sdt_par in T) and the tables per frequency and direction
     static void terms_tables(const seastate_grid &g, const seastate_source_param &sp, bool mp, int width, void *T,
                              std::vector<float> &tf);
+    // 0101: the constants of ST4 (sdk_kern::sds_par in S, from seastate_st4::init) and its tables
+    static void st4_tables(const seastate_grid &g, const seastate_source_param &sp, void *S, std::vector<float> &st);
 
     int cells() const {return nslot;}
     double megabytes() const {return bytes/1048576.0;}
@@ -257,7 +273,7 @@ protected:
     float *pN = nullptr, *pk = nullptr, *pd = nullptr, *pA = nullptr, *pB = nullptr;
     float *pSA = nullptr, *pSB = nullptr, *pNS = nullptr;
     int *pSlot = nullptr;
-    float *pcg = nullptr, *pus = nullptr, *pn0 = nullptr, *pkept = nullptr, *pcp = nullptr;
+    float *pcg = nullptr, *pus = nullptr, *pn0 = nullptr, *pkept = nullptr, *pcp = nullptr, *ps4 = nullptr;
     int *pcs = nullptr;
     bool tset = false;
     int *poff = nullptr, *poff0 = nullptr, *pnb = nullptr, *pneed = nullptr;

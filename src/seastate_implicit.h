@@ -258,8 +258,8 @@ energy scales is evaluated by its solve as without the device. One rank,
 uniform grid, no spectral sparsity, FAS or source iterations
 (seastate_f::check_keys). Without N 60 nothing changes.
 Stage 2 of the device (N 60, Dropbox Metal GPU/HANDOFF_11_SEASTATE_device.md):
-where the device covers the source terms (not ST4, A 732 3, 4, not
-vegetation, A 754) it computes all of them, the DIA (if any) and the
+where the device covers the source terms (not vegetation, A 754; 0101:
+ST4, A 732 3, 4, as well) it computes all of them, the DIA (if any) and the
 split into P and D included, and writes them straight into the kept
 terms (source_cache::pd is its array); the threads only copy the
 spectra in. Also without the DIA (A 733 0) with the wind input. A cell

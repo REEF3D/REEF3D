@@ -404,6 +404,12 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
 
     dsw.cur = ncur.load()>0;
     dsw.fs = nfs.load()>0;
+    // 0099, 0101: k_sweepf holds the frequencies of a cell in one threadgroup (with the frequency shift, the tail of ST4)
+    if((dsw.fs || (src->param().st4 && src->param().st4p.tail)) && nsig>256)
+    {
+    why = "the frequency shift or the tail of ST4 with more than 256 frequencies";
+    return false;
+    }
     // 0099: k_sweepf keeps the rows of the quadrant of a cell in the threadgroup memory
     if(dsw.fs)
     for(int m=0; m<nd; ++m)
@@ -614,6 +620,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     R.so = order2 ? 1 : 0;
     R.cur = dsw.cur ? 1 : 0;
     R.fs = dsw.fs ? 1 : 0;
+    R.tail = (sp.st4 && sp.st4p.tail && sp.wind) ? 1 : 0;      // 0101: the diagnostic tail of ST4 (sdw_tail)
     return R;
     };
     const seastate_sweep_par P = makeP(q);
@@ -704,7 +711,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
             const int n = x.cell;
             c.etot[x.slot] = double(cp[16*n]);
             c.tri[x.slot] = (int(cp[16*n+1])&2)!=0 ? 1 : 0;
-            c.tail[x.slot] = int16_t(nsig);
+            c.tail[x.slot] = int16_t(sp.st4 ? int(dv.st4()[16*n+14]) : nsig);       // 0101: the tail of ST4
             c.hj[x.slot] = cp[16*n+2];
             c.gen[x.slot] = sgen;
             c.dev[x.slot] = 1;
@@ -717,8 +724,9 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
 
     // N 69 1: all quadrants of the iteration at the same time, in the call of its first quadrant (the later calls find it
     // done). The cells for the CPU (dsw.kq) are solved by cellw in their place in every quadrant: the device solves
-    // the steps up to theirs without them. 0099: not with the frequency shift (the quadrants one after the other)
-    if(dsw.qc && !dsw.fs)
+    // the steps up to theirs without them. 0099: not with the frequency shift (the quadrants one after the other); 0101:
+    // nor with the tail of ST4
+    if(dsw.qc && !dsw.fs && !(sp.st4 && sp.st4p.tail && sp.wind))
     {
         if(dsw.qgen==sgen)
         {

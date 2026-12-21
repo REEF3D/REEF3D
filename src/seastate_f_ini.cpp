@@ -219,9 +219,10 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
         if(p->N69==1 && p->mpirank==0)
         cout<<"SEASTATE solver (N 69 1): the sweeps on the device with all quadrants of an iteration at the same time"<<endl;
 
-        // the device covers the other terms too (seastate_device::terms_supported; the source object comes later)
-        const bool all = !(p->A732==3 || p->A732==4) && p->A754==0;
-        const std::string why = (p->A732==3 || p->A732==4) ? "A 732 3, 4" : "vegetation, A 754";
+        // the device covers the other terms too (seastate_device::terms_supported; the source object comes later; 0101:
+        // ST4, A 732 3, 4, as well)
+        const bool all = p->A754==0;
+        const std::string why = "vegetation, A 754";
 
         if(p->mpirank==0 && all)
         cout<<"SEASTATE solver (N 60 "<<p->N60<<"): the source terms of all cells on the "<<pdev->name()
@@ -714,16 +715,16 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     }
 
     // N 60: what the device of the source terms needs; a run without it stays on the CPU (ini). Stage 2: also without
-    // the DIA where the device covers the other terms (not ST4, not vegetation) and there is wind input (A 767 1
+    // the DIA where the device covers the other terms (not vegetation; 0101: ST4 too) and there is wind input (A 767 1
     // keeps the terms of a cell only with wind input or DIA)
     dev_why.clear();
     if(p->N60>0)
     {
     const bool dia = (p->A732>=1 && p->A733==1);
-    const bool others = !(p->A732==3 || p->A732==4) && p->A754==0 && (p->A730==1 || p->A730==2);
+    const bool others = p->A754==0 && (p->A730==1 || p->A730==2);
 
         if(!dia && !others)
-        dev_why = "the device needs the DIA quadruplets (A 732 >= 1 with A 733 1), or wind input (A 730) with source terms it covers (not A 732 3, 4, not A 754)";
+        dev_why = "the device needs the DIA quadruplets (A 732 >= 1 with A 733 1), or wind input (A 730) with source terms it covers (not A 754)";
         else if(p->A767!=1)
         dev_why = "the device needs the source terms once per iteration (A 767 1, the default with N 60; here A 767 0 is set)";
         else if(p->mpi_size>1 || g1>0 || coupled)

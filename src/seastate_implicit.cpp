@@ -1187,10 +1187,30 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
         dd[n] = float(e->depth(ci,cj));
         const double U10 = (wU!=nullptr) ? double((*wU)(ci,cj)) : sp.U10;
         const double wd = (wD!=nullptr) ? double((*wD)(ci,cj)) : sp.wdir;
-        dw[3*n] = (sp.wind && U10>0.0) ? float(src->ustar_of(U10)) : 0.0f;
+        dw[3*n] = (sp.wind && U10>0.0 && !sp.st4) ? float(src->ustar_of(U10)) : 0.0f;
         dw[3*n+1] = float(std::cos(wd));
         dw[3*n+2] = float(std::sin(wd));
         dcs[n] = s;
+            // 0101: ST4, U10 and the direction of the wind (u* from the device), A 768 1: the state of the last time
+            // step of the cell (as lag_start)
+            if(sp.st4)
+            {
+            float *q4 = dv.st4() + 16*size_t(n);
+            q4[0] = sp.wind ? float(U10) : 0.0f;
+            q4[1] = float(wd);
+            q4[2] = 0.0f;
+                if(lagon && src->lags())
+                {
+                const long lc = lag_cell(p,ci,cj);
+                    if(lc>=0)
+                    {
+                    q4[2] = 1.0f;
+                    q4[3] = float(slag->tw[lc]);
+                    q4[4] = float(slag->twd[lc]);
+                    q4[5] = float(slag->us[lc]);
+                    }
+                }
+            }
             if(mp && !pools)
             {
             const float *No = (N0!=nullptr) ? N0->spec(ci,cj) : Nc;
@@ -1202,17 +1222,30 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
     stop(err);
 
     const float *cp = dv.cell_par();
+    const float *q4 = dv.st4();
     double nc = 0.0;
         for(int n=0; n<na; ++n)
         {
         const int s = c.act[n];
         const int fl = int(cp[16*n+1]);
+            // 0101: ST4, A 768 1: the state the cell leaves for the next time step (as lag_end)
+            if(sp.st4 && lagon && src->lags())
+            {
+            const long lc = lag_cell(p,c.ci[s],c.cj[s]);
+                if(lc>=0)
+                {
+                const bool w = q4[16*n]>0.0f && q4[16*n+6]<0.5f;
+                slag->nw[lc] = w ? double(q4[16*n+10]) : 0.0;
+                slag->nwd[lc] = w ? double(q4[16*n+11]) : 0.0;
+                slag->nus[lc] = w ? double(q4[16*n+8]) : 0.0;
+                }
+            }
             if((fl&1)!=0)
             {
             c.dev[s] = 1;
             c.etot[s] = double(cp[16*n]);
             c.tri[s] = (fl&2)!=0 ? 1 : 0;
-            c.tail[s] = int16_t(nsig);
+            c.tail[s] = int16_t(sp.st4 ? int(q4[16*n+14]) : nsig);
             c.hj[s] = cp[16*n+2];
             c.gen[s] = sgen;
             nc += 1.0;
