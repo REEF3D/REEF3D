@@ -165,6 +165,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = G29;
     ii++;
+    ictrl[ii] = G32;
+    ii++;
     dctrl[dd] = G26;
     dd++;
     dctrl[dd] = G27;
