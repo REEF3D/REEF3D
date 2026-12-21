@@ -137,7 +137,7 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     return false;
     }
 
-    // the wet cells: all with a slot of the kept terms, no current
+    // the wet cells: all with a slot of the kept terms (0099: currents and a depth changing in time on the device)
     int nwet = 0;
     for(int ci=0; ci<p->knox; ++ci)
     for(int cj=0; cj<p->knoy; ++cj)
@@ -146,12 +146,6 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
         if(c.slot_of(ci,cj)<0)
         {
         why = "a wet cell without kept source terms (wetted after the start)";
-        return false;
-        }
-        if(e->U(ci,cj)!=0.0 || e->V(ci,cj)!=0.0 || e->dUdx(ci,cj)!=0.0 || e->dUdy(ci,cj)!=0.0 || e->dVdx(ci,cj)!=0.0
-           || e->dVdy(ci,cj)!=0.0 || (fshift && e->dddt(ci,cj)!=0.0))
-        {
-        why = "currents or a depth changing in time";
         return false;
         }
     ++nwet;
@@ -358,8 +352,10 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     return false;
     }
 
-    // k, c_g, the refraction factor sig/sinh(2kd), the depth gradients, the mesh widths (threads)
-    std::atomic<int> next(0);
+    // k, c_g, the refraction factor sig/sinh(2kd), the depth gradients, the mesh widths; 0099: the currents, their
+    // gradients, dd/dt + U dd/dx + V dd/dy and whether the cell refracts and shifts the frequency (threads)
+    float *cu = dv.sw_cu();
+    std::atomic<int> next(0), ncur(0), nfs(0);
     run_threads(std::max(1,std::min(nthreads,ns/1024)),[&](int)
     {
     for(;;)
@@ -388,9 +384,34 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     dd[4*s+1] = float(e->ddy(ci,cj));
     dd[4*s+2] = float(1.0/p->DXN[IP]);
     dd[4*s+3] = float(1.0/p->DYN[JP]);
+
+    // 0099: as seastate_implicit::cell
+    const double U = e->U(ci,cj), V = e->V(ci,cj);
+    const double dUdx = e->dUdx(ci,cj), dUdy = e->dUdy(ci,cj), dVdx = e->dVdx(ci,cj), dVdy = e->dVdy(ci,cj);
+    const double dep = e->dddt(ci,cj) + U*e->ddx(ci,cj) + V*e->ddy(ci,cj);
+    const bool fsc = fshift && kin && (dep!=0.0 || dUdx!=0.0 || dUdy!=0.0 || dVdx!=0.0 || dVdy!=0.0);
+    float *u = cu + 8*size_t(s);
+    u[0] = float(U); u[1] = float(V); u[2] = float(dUdx); u[3] = float(dUdy); u[4] = float(dVdx); u[5] = float(dVdy);
+    u[6] = float(dep);
+    u[7] = float((kin ? 1 : 0) | (fsc ? 2 : 0));
+    if(U!=0.0 || V!=0.0 || dUdx!=0.0 || dUdy!=0.0 || dVdx!=0.0 || dVdy!=0.0)
+    ncur.fetch_add(1,std::memory_order_relaxed);
+    if(fsc)
+    nfs.fetch_add(1,std::memory_order_relaxed);
     }
     }
     });
+
+    dsw.cur = ncur.load()>0;
+    dsw.fs = nfs.load()>0;
+    // 0099: k_sweepf keeps the rows of the quadrant of a cell in the threadgroup memory
+    if(dsw.fs)
+    for(int m=0; m<nd; ++m)
+    if(dsw.qw[m]>24)    // the threadgroup memory of k_sweepf
+    {
+    why = "the frequency shift with more than 24 directions in a quadrant";
+    return false;
+    }
 
     // the boundary spectra
     float *B = dv.sw_bnd(int(dsw.bsrc.size()));
@@ -591,6 +612,8 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     R.limiter = float(sp.limiter);
     R.limdt = float(sp.limiter_dt);
     R.so = order2 ? 1 : 0;
+    R.cur = dsw.cur ? 1 : 0;
+    R.fs = dsw.fs ? 1 : 0;
     return R;
     };
     const seastate_sweep_par P = makeP(q);
@@ -694,8 +717,8 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
 
     // N 69 1: all quadrants of the iteration at the same time, in the call of its first quadrant (the later calls find it
     // done). The cells for the CPU (dsw.kq) are solved by cellw in their place in every quadrant: the device solves
-    // the steps up to theirs without them
-    if(dsw.qc)
+    // the steps up to theirs without them. 0099: not with the frequency shift (the quadrants one after the other)
+    if(dsw.qc && !dsw.fs)
     {
         if(dsw.qgen==sgen)
         {

@@ -280,11 +280,13 @@ namespace
             const size_t ns = size_t(K.nsig);
             woff.assign(swn,0); woff0.assign(swn,0); wnb.assign(12*size_t(swn),-1); wneed.assign(swn,1);
             wcg.assign(swn*ns,0.0f); wk.assign(swn*ns,0.0f); war.assign(swn*ns,0.0f); wdd.assign(4*size_t(swn),0.0f);
+            wcu.assign(8*size_t(swn),0.0f);
             whj.assign(swn,0.0f); wact.assign(12*swn*ns,0.0f);
             wq.assign(size_t(swn)*K.nbin,0.0f);
             pq = wq.data();
             poff = woff.data(); poff0 = woff0.data(); pnb = wnb.data(); pneed = wneed.data();
             pscg = wcg.data(); psk = wk.data(); par = war.data(); pdd = wdd.data(); phj = whj.data(); pact = wact.data();
+            pcu = wcu.data();
             bytes += 4.0*double(woff.size()*2 + wnb.size() + wneed.size() + wcg.size()*3 + wdd.size() + whj.size() + wact.size() + wq.size());
             sset = true;
             return true;
@@ -330,7 +332,8 @@ namespace
                     ci = cj;
                 }
             const int a = st[d], n = st[d+1]-st[d];
-            const int nw = n*K.nsig;
+            // 0099: with the frequency shift a work item per cell, its frequencies in order (k_sweepf)
+            const int nw = P.fs!=0 ? n : n*K.nsig;
             const int nth = std::min(nt,std::max(1,nw/256));
             std::atomic<int> next(0);
                 auto work = [&](int)
@@ -341,9 +344,22 @@ namespace
                     if(x0>=nw)
                     break;
                     for(int x=x0; x<std::min(x0+64,nw); ++x)
+                    if(P.fs!=0)
+                    {
+                        // 0099: as k_sweepf, the rows of the quadrant of the cell before its solve
+                        const int s0 = dg[a + x];
+                        std::vector<float> X(size_t(K.nsig)*size_t(P.nq));
+                        const float *Nr = wq.data() + size_t(s0)*K.nbin + size_t(P.col0)*K.nsig;
+                        std::copy(Nr,Nr + X.size(),X.begin());
+                        for(int l=0; l<K.nsig; ++l)
+                        sdw_solve(P,s0,l,wq.data(),n0q(),pkept,wcg.data(),wk.data(),
+                                  war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
+                                  wact.data(),nullptr,wcu.data(),X.data());
+                    }
+                    else
                     sdw_solve(P,dg[a + x/K.nsig],x%K.nsig,wq.data(),n0q(),pkept,wcg.data(),wk.data(),
                               war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
-                              wact.data(),nullptr);
+                              wact.data(),nullptr,wcu.data(),nullptr);
                     }
                 };
                 if(nth<=1)
@@ -441,7 +457,7 @@ namespace
                 const int it = a + x/K.nsig, q = qcq[size_t(it)];
                 sdw_solve(PP[q],qcs[size_t(it)],x%K.nsig,wq.data(),n0q(),pkept,wcg.data(),wk.data(),
                           war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
-                          wact.data()+size_t(q)*astr,wTe.data());
+                          wact.data()+size_t(q)*astr,wTe.data(),wcu.data(),nullptr);
                 });
             }
             capv.clear();
@@ -648,14 +664,14 @@ namespace
             std::memset(&P,0,sizeof(P));
             P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
             P.q = Q.q; P.ma = Q.ma; P.nq = Q.nq; P.mlo = Q.mlo; P.mhi = Q.mhi; P.col0 = Q.col0; P.refr = Q.refr;
-            P.lim = Q.lim; P.hasnup = Q.hasnup; P.act = Q.act; P.so = Q.so;
+            P.lim = Q.lim; P.hasnup = Q.hasnup; P.act = Q.act; P.so = Q.so; P.cur = Q.cur; P.fs = Q.fs;
             P.rdt = Q.rdt; P.limiter = Q.limiter; P.limdt = Q.limdt;
             P.grav = float(grav); P.pi = float(pi);
             return P;
         }
 
         int swn = 0, swidth = 0;
-        std::vector<float> wtab, wnup, wB, wcg, wk, war, wdd, whj, wact;
+        std::vector<float> wtab, wnup, wB, wcg, wk, war, wdd, whj, wact, wcu;
         std::vector<int> wdiag[4], wds[4], woff, woff0, wnb, wneed;
         float *wN = nullptr;
         const float *wN0 = nullptr;

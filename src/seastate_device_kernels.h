@@ -904,6 +904,7 @@ struct sdw_par
     int act, snap, so, pad2;                // so: second-order geographic fluxes (A 796 2)
     float rdt, limiter, limdt, grav;
     float pi, pad3, pad4, pad5;
+    int cur, fs, pad6, pad7;                // 0099: currents (cu read), the frequency shift (c_sigma, l in order)
 };
 
 // 0093: the sweeps work on a copy of the spectra in quadrant blocks (Nq: per slot nbin floats, the block of quadrant q
@@ -970,10 +971,32 @@ inline void sdw_store(const sdw_par P, int s, int b, device float *Np, const dev
     Np[off[s] + b] = Nq[long(s)*P.nbin + sdw_qi(P,tab,l,m)];
 }
 
+// 0099: currents and a depth changing in time (as seastate_implicit::cell). cu per slot: U, V, dU/dx, dU/dy, dV/dx,
+// dV/dy, dep = dd/dt + U dd/dx + V dd/dy, flags (1: refraction of the cell, kin; 2: frequency shift in the cell). With
+// P.cur the face velocities cg cos + U, cg sin + V (U, V of the faces: the mean of the cell and the wet neighbour) and
+// the refraction by the current shear (tC of the theta faces); with P.fs c_sigma = k Ar dep - cg k (cos^2 dU/dx + sin
+// cos (dU/dy + dV/dx) + sin^2 dV/dy) at the sigma faces (the mean of the frequencies): the outflow on the diagonal, the
+// inflow from l+1 (its value before the solve of the cell) and from l-1 (its value just solved: the frequencies of a
+// cell in order, k_sweepf)
+inline float sdw_csig(const sdw_par P, int s, int l, int m, const device float *cg, const device float *ks,
+                      const device float *Ar, const device float *cu, const device float *tab)
+{
+    const int nd = P.ndir, ns = P.nsig;
+    const float cs = tab[m], sn = tab[nd+m];
+    const device float *u = cu + 8*s;
+    const float cr = cs*cs*u[2] + sn*cs*(u[3]+u[4]) + sn*sn*u[5];
+    const float kl = ks[s*ns + l];
+    return kl*Ar[s*ns + l]*u[6] - cg[s*ns + l]*kl*cr;
+}
+
+// 0099: with the frequency shift (P.fs, k_sweepf) the inflows from l-1 and l+1 take their values before the sweep of
+// the cell (Jacobi in the frequencies within a sweep of the device; Gauss-Seidel on the CPU, the same fixed point): Nsg
+// the rows of the quadrant of the cell before its solve (nq floats a frequency, the threadgroup memory of k_sweepf).
+// Without it the rows of the blocks (the CPU order where the frequencies of a cell are solved in order)
 inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const device float *N0pool, const device float *kept, const device float *cg, const device float *ks,
                       const device float *Ar, const device float *dd, const device int *nb, const device float *B,
                       const device float *hj, const device float *tab, const device float *nup, const device int *need,
-                      device float *act, const device float *Te)
+                      device float *act, const device float *Te, const device float *cu, const threadgroup float *Nsg)
 {
     if(need[s]==0)
     return;
@@ -990,6 +1013,20 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     const float cgN = cN>=0 ? 0.5f*(cgl + cg[cN*ns + l]) : cgl;
     const float A = P.refr!=0 ? Ar[s*ns + l] : 0.0f;
     const float ddx = dd[4*s], ddy = dd[4*s+1], rdx = dd[4*s+2], rdy = dd[4*s+3];
+    // 0099: the currents of the faces, the current shear, the frequency shift of the cell
+    float UW = 0.0f, UE = 0.0f, VS = 0.0f, VN = 0.0f;
+    int cfl = 0;
+    if(P.cur!=0)
+    {
+    const device float *u = cu + 8*s;
+    UW = cW>=0 ? 0.5f*(u[0] + cu[8*cW]) : u[0];
+    UE = cE>=0 ? 0.5f*(u[0] + cu[8*cE]) : u[0];
+    VS = cS>=0 ? 0.5f*(u[1] + cu[8*cS + 1]) : u[1];
+    VN = cN>=0 ? 0.5f*(u[1] + cu[8*cN + 1]) : u[1];
+    cfl = int(u[7]);
+    }
+    const bool fsc = P.fs!=0 && (cfl & 2)!=0;
+    const float rdsig = 1.0f/tab[8*nd + ns + l];
     // the kept terms of the quadrant: a block of the slot (P then D, nsig x nq each), so a row is read whole
     const device float *kp = kept + (long(s)*long(2*ns*P.width) + long(2*ns*P.col0 + l*P.nq));
     const device float *kd = kp + ns*P.nq;
@@ -1020,23 +1057,51 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     {
     const int m = P.ma + n;
     const float cs = tab[m], sn = tab[nd+m];
-    const float ctp = A*(tab[3*nd+m]*ddx - tab[2*nd+m]*ddy);
-    const float ctm = A*(tab[5*nd+m]*ddx - tab[4*nd+m]*ddy);
+    float ctp = A*(tab[3*nd+m]*ddx - tab[2*nd+m]*ddy);
+    float ctm = A*(tab[5*nd+m]*ddx - tab[4*nd+m]*ddy);
+        // 0099: the refraction by the current shear (where the cell refracts)
+        if(P.cur!=0 && P.refr!=0 && (cfl & 1)!=0)
+        {
+        const device float *u = cu + 8*s;
+        const float spf = tab[3*nd+m], cpf = tab[2*nd+m], sml = tab[5*nd+m], cml = tab[4*nd+m];
+        ctp += spf*cpf*(u[2]-u[5]) + spf*spf*u[4] - cpf*cpf*u[3];
+        ctm += sml*cml*(u[2]-u[5]) + sml*sml*u[4] - cml*cml*u[3];
+        }
     const float r = tab[6*nd+m];
-    const float cxw = cgW*cs, cxe = cgE*cs, cys = cgS*sn, cyn = cgN*sn;
+    float cxw = cgW*cs, cxe = cgE*cs, cys = cgS*sn, cyn = cgN*sn;
+        if(P.cur!=0)
+        {
+        cxw += UW; cxe += UE; cys += VS; cyn += VN;
+        }
     const float pw = cxw>0.0f ? cxw : 0.0f, ne = cxe<0.0f ? cxe : 0.0f;
     const float ps = cys>0.0f ? cys : 0.0f, nn = cyn<0.0f ? cyn : 0.0f;
     const float ptp = ctp>0.0f ? ctp : 0.0f, ntp = ctp<0.0f ? ctp : 0.0f;
     const float ptm = ctm>0.0f ? ctm : 0.0f, ntm = ctm<0.0f ? ctm : 0.0f;
 
+    // 0099: the frequency shift: c_sigma at the faces l+1/2, l-1/2 (at the ends of the frequency range the cell's own):
+    // the outflow on the diagonal, the inflow from l+1 (before the solve) and from l-1 (just solved: k_sweepf)
+    float dsg = 0.0f, rsg = 0.0f;
+        if(fsc)
+        {
+        const float csc = sdw_csig(P,s,l,m,cg,ks,Ar,cu,tab);
+        const float csu = l<ns-1 ? 0.5f*(csc + sdw_csig(P,s,l+1,m,cg,ks,Ar,cu,tab)) : csc;
+        const float csl = l>0 ? 0.5f*(csc + sdw_csig(P,s,l-1,m,cg,ks,Ar,cu,tab)) : csc;
+        dsg = ((csu>0.0f ? csu : 0.0f) - (csl<0.0f ? csl : 0.0f))*rdsig;
+        if(l<ns-1)
+        rsg -= (csu<0.0f ? csu : 0.0f)*rdsig*(Nsg ? Nsg[(l+1)*P.nq + n] : N[bl + P.nq + n]);
+        if(l>0)
+        rsg += (csl>0.0f ? csl : 0.0f)*rdsig*(Nsg ? Nsg[(l-1)*P.nq + n] : N[bl - P.nq + n]);
+        }
+
     const float di = P.rdt + ((cxe>0.0f ? cxe : 0.0f) - (cxw<0.0f ? cxw : 0.0f))*rdx
-                   + ((cyn>0.0f ? cyn : 0.0f) - (cys<0.0f ? cys : 0.0f))*rdy + kd[n] + (ptp - ntm)*r;
+                   + ((cyn>0.0f ? cyn : 0.0f) - (cys<0.0f ? cys : 0.0f))*rdy + kd[n] + (ptp - ntm)*r + dsg;
 
     // the neighbours whose flux into the cell is zero (the downwind ones of the quadrant) are not read: their term
     // is +0 either way, so the result is the same, without their spectra from the main memory
     float rh = P.rdt*N0[bl+n] + kp[n]
              + (pw!=0.0f ? pw*rdx*sdw_nb(P,cW,bl+n,rl+n,Npool,B) : 0.0f) - (ne!=0.0f ? ne*rdx*sdw_nb(P,cE,bl+n,rl+n,Npool,B) : 0.0f)
              + (ps!=0.0f ? ps*rdy*sdw_nb(P,cS,bl+n,rl+n,Npool,B) : 0.0f) - (nn!=0.0f ? nn*rdy*sdw_nb(P,cN,bl+n,rl+n,Npool,B) : 0.0f);
+    rh += rsg;
     float la = -ptm*r;
     float up = ntp*r;
 

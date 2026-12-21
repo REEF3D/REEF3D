@@ -97,6 +97,7 @@ seastate_device_test.cpp).
 struct seastate_sweep_par
 {
     int q = 0, ma = 0, nq = 0, mlo = -1, mhi = -1, col0 = 0, refr = 0, lim = 0, hasnup = 0, act = 0, so = 0;
+    int cur = 0, fs = 0;            // 0099: currents (sw_cu), the frequency shift (the frequencies of a cell in order)
     float rdt = 0.0f, limiter = 0.0f, limdt = 0.0f;
 };
 
@@ -192,6 +193,8 @@ public:
     float *sw_k() {return psk;}
     float *sw_ar() {return par;}
     float *sw_dd() {return pdd;}
+    // 0099: per slot U, V, dU/dx, dU/dy, dV/dx, dV/dy, dd/dt + U dd/dx + V dd/dy, flags (1 refraction, 2 frequency shift)
+    float *sw_cu() {return pcu;}
     int *sw_nb() {return pnb;}
     float *sw_hj() {return phj;}
     int *sw_need() {return pneed;}
@@ -258,7 +261,7 @@ protected:
     int *pcs = nullptr;
     bool tset = false;
     int *poff = nullptr, *poff0 = nullptr, *pnb = nullptr, *pneed = nullptr;
-    float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr, *pq = nullptr, *phs = nullptr;
+    float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr, *pq = nullptr, *phs = nullptr, *pcu = nullptr;
     float *pcapE = nullptr;
     int *pcapS = nullptr;
     bool sset = false, gather = false, qread = false;
