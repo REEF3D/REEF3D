@@ -279,8 +279,12 @@ public:
     //  one launch and the prolongation with the post-smoothing another, instead of one launch per half-sweep:
     //  each tile of columns does every half-sweep in threadgroup memory with a halo of its neighbours, so the
     //  level is read and written once per launch. The same arithmetic per column; u ends in the other one of
-    //  U and U2 after each launch (two per level and V-cycle: back in U). REEFMG_DEVICE_TILE=0 (or
-    //  set_tile(0)) switches it off, REEFMG_DEVICE_TILE_MIN sets tile_min (default 4096).
+    //  U and U2 after each launch (two per level and V-cycle: back in U). Off by default: on the M3 Max the
+    //  tiles (18 x 18 columns in 32 kB) are slower than the half-sweeps one launch each (FNPF basin 1200 x 1200
+    //  x 12: level 0 3.3 ms per launch against 3.0 ms for the ten launches it replaces, the coarse levels 1.5 to
+    //  2 times slower), the smoother reads its couplings again in every half-sweep either way.
+    //  REEFMG_DEVICE_TILE=1 (or set_tile(1)) switches it on, REEFMG_DEVICE_TILE_MIN sets tile_min (default
+    //  4096).
     //  Skip (REEFMG_DEVICE_SKIP, default 1): the second and later V-cycles of vcycle() leave out their first
     //  half-sweep on level 0 when it smooths the colour the last half-sweep of the previous V-cycle smoothed
     //  (f unchanged): red-black line smoothing does not read the old values of the colour it smooths, so it
@@ -389,7 +393,7 @@ protected:
     bool h16=false;
     long tailcols=2048;
     int tail0=-1;               // tail of the V-cycle being queued
-    int tile=1;                 // see set_tile
+    int tile=0;                 // see set_tile
     int skip=1;                 // see set_skip
     long tilemin=4096;
     std::vector<int> tside;     // see tile_side
