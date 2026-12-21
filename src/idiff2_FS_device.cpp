@@ -269,7 +269,7 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
     else if(por>0.0)
     err = "a porous medium is not on the device";
     else
-    dev = cfd_device::create(p->N60,err);
+    dev = cfd_device::shared(p->N60,err);
 
     const double bad = pgc->globalsum(dev==nullptr ? 1.0 : 0.0);
 

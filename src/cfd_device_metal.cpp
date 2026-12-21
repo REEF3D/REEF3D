@@ -298,6 +298,8 @@ CFK_KERNELS(CFK_NAME)
             B=(unsigned char*)msg<void*>(bb,CFK_SEL("contents"));
             std::memset(F,0,(size_t)(4*nf));
             std::memset(B,0,(size_t)nb);
+            nfu=nreal>0? nreal : 0;
+            nbu=nbyte>0? nbyte : 0;
         }
 
         void put(long off,const double *src,long n) override
@@ -365,8 +367,81 @@ CFK_KERNELS(CFK_NAME)
             return B;
         }
 
+        //  two more blocks behind those there are: new buffers with the old entries copied. The blocks of
+        //  bytes start at multiples of 256 (the offset of a buffer binding)
+        bool grow(long nreal,long nbyte,long &rbase,long &bbase) override
+        {
+            if(enc)
+            commit_and_wait();
+
+            rbase=nfu;
+            bbase=((nbu+255)/256)*256;
+            const long nf=rbase+(nreal>0? nreal : 1);
+            const long nb=bbase+(nbyte>0? nbyte : 1);
+
+            if(failed)
+            {
+                hostb.resize((size_t)nb,0);
+                B=hostb.data();
+                nfu=nf; nbu=nb;
+                return false;
+            }
+
+            obj nbf=msg<obj>(ctx.device,CFK_SEL("newBufferWithLength:options:"),(nsuint)(4*nf),MTL_STORAGE_SHARED);
+            obj nbb=msg<obj>(ctx.device,CFK_SEL("newBufferWithLength:options:"),(nsuint)nb,MTL_STORAGE_SHARED);
+            if(!nbf || !nbb)
+            {
+                release(nbf);
+                release(nbb);
+                fail="Metal buffer allocation of "+std::to_string(4*nf+nb)+" bytes failed";
+                failed=true;
+                hostb.assign((size_t)nb,0);
+                if(B && nbu>0)
+                std::memcpy(hostb.data(),B,(size_t)nbu);
+                release(bf);
+                release(bb);
+                bf=bb=nullptr;
+                F=nullptr;
+                B=hostb.data();
+                nfu=nf; nbu=nb;
+                return false;
+            }
+            float *F2=(float*)msg<void*>(nbf,CFK_SEL("contents"));
+            unsigned char *B2=(unsigned char*)msg<void*>(nbb,CFK_SEL("contents"));
+            std::memset(F2,0,(size_t)(4*nf));
+            std::memset(B2,0,(size_t)nb);
+            if(F && nfu>0)
+            std::memcpy(F2,F,(size_t)(4*nfu));
+            if(B && nbu>0)
+            std::memcpy(B2,B,(size_t)nbu);
+            release(bf);
+            release(bb);
+            bf=nbf; bb=nbb;
+            F=F2; B=B2;
+            nfu=nf; nbu=nb;
+            return true;
+        }
+
+        double gpu_time_of(int owner) const override
+        {
+            return (owner>=0 && owner<(int)gpuby.size())? gpuby[(size_t)owner] : 0.0;
+        }
+
         void launch(int kernel,const cfd_host_par &H) override
         {
+            launch_at(kernel,H,0,0,0);
+        }
+
+        //  the kernels of one view in a command buffer; another view starts a new one, so that the GPU
+        //  seconds are those of the view
+        void launch_at(int kernel,const cfd_host_par &H,long rbase,long bbase,int owner) override
+        {
+            if(failed)
+            return;
+
+            if(enc && owner!=encowner)
+            commit_and_wait();
+
             if(failed)
             return;
 
@@ -382,9 +457,10 @@ CFK_KERNELS(CFK_NAME)
                 pool p;
                 cb=retain(msg<obj>(ctx.queue,CFK_SEL("commandBuffer")));
                 enc=retain(msg<obj>(cb,CFK_SEL("computeCommandEncoder")));
-                msg<void>(enc,CFK_SEL("setBuffer:offset:atIndex:"),bf,(nsuint)0,(nsuint)1);
-                msg<void>(enc,CFK_SEL("setBuffer:offset:atIndex:"),bb,(nsuint)0,(nsuint)2);
+                encowner=owner;
             }
+            msg<void>(enc,CFK_SEL("setBuffer:offset:atIndex:"),bf,(nsuint)(4*rbase),(nsuint)1);
+            msg<void>(enc,CFK_SEL("setBuffer:offset:atIndex:"),bb,(nsuint)bbase,(nsuint)2);
             msg<void>(enc,CFK_SEL("setComputePipelineState:"),ctx.ps[kernel]);
             msg<void>(enc,CFK_SEL("setBytes:length:atIndex:"),(const void*)&Q,(nsuint)sizeof(Q),(nsuint)0);
 
@@ -419,7 +495,14 @@ CFK_KERNELS(CFK_NAME)
             msg<void>(enc,CFK_SEL("endEncoding"));
             msg<void>(cb,CFK_SEL("commit"));
             msg<void>(cb,CFK_SEL("waitUntilCompleted"));
-            gpu+=msg<double>(cb,CFK_SEL("GPUEndTime"))-msg<double>(cb,CFK_SEL("GPUStartTime"));
+            const double g=msg<double>(cb,CFK_SEL("GPUEndTime"))-msg<double>(cb,CFK_SEL("GPUStartTime"));
+            gpu+=g;
+            if(encowner>=0)
+            {
+                if((int)gpuby.size()<=encowner)
+                gpuby.resize((size_t)encowner+1,0.0);
+                gpuby[(size_t)encowner]+=g;
+            }
 
             if(msg<long>(cb,CFK_SEL("status"))==MTL_CB_STATUS_ERROR)
             {
@@ -441,6 +524,9 @@ CFK_KERNELS(CFK_NAME)
         bool failed=false;
         std::string fail;
         double gpu=0.0;
+        std::vector<double> gpuby;            // the GPU seconds by view
+        int encowner=0;                       // the view of the open command buffer
+        long nfu=0, nbu=0;                    // the entries and bytes in use
     };
 
     #undef CFK_SEL

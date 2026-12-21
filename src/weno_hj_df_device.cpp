@@ -107,7 +107,7 @@ void weno_hj_df_device::build(lexer *p)
     if(o>=long(INT_MAX) || 2*ncell>=long(INT_MAX))
     err = "the grid of the rank is too large for the offsets of the kernels";
     else
-    dev = cfd_device::create(p->N60,err);
+    dev = cfd_device::shared(p->N60,err);
 
     if(dev==nullptr)
     {

@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"cfd_device.h"
 #include"cfd_device_kernels.h"
 #include <vector>
+#include <cstdlib>
 
 //  The reference devices of REEF3D::CFD on a device (N 60 2, 3): the kernels of
 //  cfd_device_kernels.h in loops on the CPU, on arrays of the precision of the
@@ -50,6 +51,22 @@ public:
     {
         F.assign(size_t(nreal),REAL(0));
         B.assign(size_t(nbyte),0);
+    }
+
+    bool grow(long nreal,long nbyte,long &rbase,long &bbase) override
+    {
+        rbase = long(F.size());
+        bbase = long(B.size());
+        F.resize(F.size()+size_t(nreal>0 ? nreal : 0),REAL(0));
+        B.resize(B.size()+size_t(nbyte>0 ? nbyte : 0),0);
+        return true;
+    }
+
+    void launch_at(int kernel,const cfd_host_par &H,long rbase,long bbase,int) override
+    {
+        PAR P;
+        cfk_par_from<PAR,REAL>(P,H);
+        run(kernel,P,F.data()+rbase,B.data()+bbase,0,cfk_items(kernel,H));
     }
 
     void put(long off,const double *src,long n) override
@@ -106,6 +123,64 @@ private:
     std::vector<unsigned char> B;
 };
 
+}
+
+//  a view of the device of the rank: the entries of a scheme from where its blocks start
+namespace
+{
+class cfd_device_view final : public cfd_device
+{
+public:
+    cfd_device_view(cfd_device *r,int n) : root(r), id(n) {}
+
+    std::string name() const override {return root->name();}
+    int precision() const override {return root->precision();}
+
+    void build(long nreal,long nbyte) override {root->grow(nreal,nbyte,rb,bbs);}
+
+    void put(long off,const double *src,long n) override {root->put(rb+off,src,n);}
+    void get(long off,double *dst,long n) override {root->get(rb+off,dst,n);}
+    void put_list(long off,const int *idx,long n,const double *base) override {root->put_list(rb+off,idx,n,base);}
+    void get_list(long off,const int *idx,long n,double *base) override {root->get_list(rb+off,idx,n,base);}
+    double sum(long off,long n) override {return root->sum(rb+off,n);}
+    unsigned char* bytes() override {return root->bytes()+bbs;}
+
+    void launch(int kernel,const cfd_host_par &H) override {root->launch_at(kernel,H,rb,bbs,id);}
+    bool sync(std::string &err) override {return root->sync(err);}
+    double gpu_time() const override {return root->gpu_time_of(id);}
+
+    long view_base() const override {return rb;}
+    long view_bytes() const override {return bbs;}
+
+private:
+    cfd_device *root;
+    int id;
+    long rb=0, bbs=0;
+};
+}
+
+cfd_device* cfd_device::shared(int kind,std::string &err)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_SHARED"); return !(e!=nullptr && e[0]=='0');}();
+
+    if(!on || kind<1 || kind>3)
+    return create(kind,err);
+
+    // one device per kind for the life of the process; the views count from 1
+    static cfd_device *root[4] = {nullptr,nullptr,nullptr,nullptr};
+    static int views = 0;
+
+    if(root[kind]==nullptr)
+    {
+        root[kind] = create(kind,err);
+
+        if(root[kind]==nullptr)
+        return nullptr;
+
+        root[kind]->build(0,0);
+    }
+
+    return new cfd_device_view(root[kind],++views);
 }
 
 cfd_device* cfd_device::create(int kind,std::string &err)

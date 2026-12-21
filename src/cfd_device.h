@@ -52,6 +52,22 @@ public:
     //  N 60 1, 2 and 3; nullptr with a message for a kind that is not available
     static cfd_device* create(int kind,std::string &err);
 
+    //  The device of the rank for all schemes: a view of one device of this kind, made at the first call.
+    //  build() of a view adds its two blocks to that device and the view counts its entries from there, so
+    //  a scheme is written as for a device of its own; view_base() gives where its blocks start, for a
+    //  kernel that reads the arrays of another scheme. REEF3D_CFD_DEVICE_SHARED=0: a device of its own
+    //  as create() makes it.
+    static cfd_device* shared(int kind,std::string &err);
+    virtual long view_base() const {return 0;}
+    virtual long view_bytes() const {return 0;}
+
+    //  for the views: two more blocks at the end of those there are (the entries so far keep their
+    //  numbers and values), a kernel on the blocks from rbase, bbase for the view owner, and the GPU
+    //  seconds of the kernels of this view
+    virtual bool grow(long,long,long&,long&) {return false;}
+    virtual void launch_at(int kernel,const cfd_host_par &H,long,long,int) {launch(kernel,H);}
+    virtual double gpu_time_of(int) const {return gpu_time();}
+
     //  "reference (CPU, single precision)"
     virtual std::string name() const=0;
 
