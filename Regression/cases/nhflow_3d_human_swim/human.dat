@@ -1,0 +1,4 @@
+person swims  2.0 1.2 0 height 1.80 mass 80 task walk 20
+person floats 5.0 3.0 0 height 1.65 mass 60 female task free
+print 0
+log 0.02

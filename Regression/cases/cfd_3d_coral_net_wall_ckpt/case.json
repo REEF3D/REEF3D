@@ -1,0 +1,21 @@
+{
+ "base": "cfd_3d_coral_net_wall",
+ "np": 2,
+ "steps": 30,
+ "ctrl_set": {
+  "P 48": "10",
+  "P 49": "0"
+ },
+ "description": "cfd_3d_coral_net_wall with a checkpoint every 10 steps: the uninterrupted run of cfd_3d_coral_net_wall_restart.",
+ "tags": [
+  "3d",
+  "net",
+  "coral",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "coral_farm_link::ckpt_state",
+  "net_system::save_state"
+ ]
+}

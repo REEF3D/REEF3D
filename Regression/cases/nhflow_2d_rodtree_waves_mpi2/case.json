@@ -1,0 +1,20 @@
+{
+ "description": "Rod trees (Z 20) in NHFLOW: two branching fans with polyps that retract in the current, 0.8 m tall, in Stokes waves (H 1 m, T 4.5 s, 4 m depth), two-way; 2 MPI ranks, the second fan at the cut. Solver src/coral/structure/coral_rodtree, coupling coral_rodtree_nhflow.",
+ "files": [
+  "rodtree.dat"
+ ],
+ "tags": [
+  "2d",
+  "rodtree",
+  "coral",
+  "waves",
+  "mpi"
+ ],
+ "covers": [
+  "coral_rodtree_link::start_nhflow",
+  "coral::rodtree (implicit, tree solver, polyps)"
+ ],
+ "np": 2,
+ "steps": 150,
+ "architect": "Hans Bihs"
+}

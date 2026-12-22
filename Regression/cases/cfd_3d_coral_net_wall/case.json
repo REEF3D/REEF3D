@@ -1,0 +1,22 @@
+{
+ "description": "The flexible wall net of coral.txt (Z 40 1) in the channel of cfd_3d_net_wall: hung on its upper edge, sinkers along the lower one, 10 x 6 panels; the net takes the velocity and the surface of the CFD (coral_sampler_cfd), its mean force of each step goes into the momentum of the next one (coral_farm_link, momentum_sink), 2 MPI ranks across the net.",
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "3d",
+  "net",
+  "coral",
+  "levelset",
+  "mpi"
+ ],
+ "covers": [
+  "coral_sampler_cfd",
+  "coral_farm_link",
+  "momentum_sink::cfd",
+  "coral/aqua net_system in the coupled run"
+ ],
+ "np": 2,
+ "steps": 30,
+ "architect": "Hans Bihs"
+}

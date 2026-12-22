@@ -1,0 +1,21 @@
+{
+ "description": "nhflow_3d_human_channel_mpi2 with the hydrostatic semi-implicit step (A 510 12): no stages with a forcing, the water acts on the persons, not the persons on the water (one-way).",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 100,
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "si",
+  "human",
+  "mpi"
+ ],
+ "covers": [
+  "human_coupling: one-way with A 510 11-13"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "human.dat"
+ ]
+}

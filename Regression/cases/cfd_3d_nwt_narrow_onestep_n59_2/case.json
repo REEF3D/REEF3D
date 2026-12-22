@@ -1,0 +1,21 @@
+{
+ "base": "cfd_3d_nwt_narrow",
+ "np": 1,
+ "ctrl_set": {
+  "N 40": "5"
+ },
+ "ctrl_add": [
+  "N 59 2",
+  "N 63 3"
+ ],
+ "description": "`cfd_3d_nwt_narrow` (3D wave flume 400 x 4 x 20, relaxation generation and beach, a closed domain) with the one-step scheme N 40 5, N 59 2 and N 63 3 on one rank; the base of `cfd_3d_nwt_narrow_onestep_n59_2_proj_n60_2`",
+ "tags": [
+  "3d",
+  "waves",
+  "levelset",
+  "onestep"
+ ],
+ "covers": [
+  "N 40 5 with N 59 2 and N 63 3 in a 3D wave flume on one rank"
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase41_st4",
+ "env": {
+  "REEF3D_SEASTATE_ST4_COLD": "1"
+ },
+ "same_as": "seastate_2d_phase41_st4",
+ "same_as_rtol": 0.001,
+ "description": "seastate_2d_phase41_st4 (A 732 3 on the reference device, N 60 2) with every fixed point from 0 (REEF3D_SEASTATE_ST4_COLD: q4[3] < 0 in the fill): the device with the fixed points from the root of the last evaluation (sds_wind, q4[3], q4[4]) is the same within 1e-3 per bin (1.4e-4 found)",
+ "covers": [
+  "0109: sds_wind from the root of the last evaluation against the fixed point from 0"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ]
+}

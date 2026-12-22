@@ -1,0 +1,8 @@
+{
+ "base": "sflow_2d_coral_berth",
+ "np": 2,
+ "description": "sflow_2d_coral_berth on 2 ranks: the stations of the moored ship on both sides of the partition edge, the water at them gathered over the ranks.",
+ "tags": ["2d", "sflow", "ship", "coral", "mpi", "lagoon"],
+ "covers": ["coral_sampler_sflow on several ranks"],
+ "architect": "Hans Bihs"
+}

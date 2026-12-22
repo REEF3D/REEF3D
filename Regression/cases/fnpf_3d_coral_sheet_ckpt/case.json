@@ -1,0 +1,7 @@
+{
+ "base": "fnpf_3d_coral_sheet",
+ "ctrl_set": {"P 48": "50", "P 49": "3", "B 101": "1 1.0"},
+ "description": "fnpf_3d_coral_sheet with a checkpoint every 50 steps (P 48 50): the uninterrupted run of the restart case. The ramp of the waves is given (B 101 1): without it FNPF ramps a run from rest, but not a restart.",
+ "tags": ["3d", "fnpf", "waves", "floating", "coral", "checkpoint"],
+ "covers": ["the state of a sheet on the water in the checkpoints (sheet_fluid::save_state)"]
+}

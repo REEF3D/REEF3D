@@ -3,7 +3,7 @@
  "ctrl_set": {
   "N 40": "5"
  },
- "description": "cfd_3d_6dof_net_sheet_collar_amr_twoproj (the OF1 set-up in small: collar, net sheet, four catenary lines, the refinement zone of the body, G 7 0) with the one-step scheme N 40 5.",
+ "description": "cfd_3d_6dof_net_sheet_collar_amr_twoproj (the OF1 set-up in small: collar, net sheet, four catenary lines, the refinement zone of the body, G 7 0) with the one-step scheme N 40 5. The nets and lines of X 320 and X 310 are those of REEF3D::CORAL (patch CORAL/0202 on).",
  "tags": [
   "3d",
   "6dof",
@@ -15,7 +15,7 @@
   "adaptive"
  ],
  "covers": [
-  "cfd_amr::step_comp: N 40 5 with floating bodies, cfd_amr::net_forces once per step",
-  "mooring_Catenary with N 40 5"
+  "cfd_amr::step_comp: N 40 5 with floating bodies, momentum_sink::cfd_patch once per step",
+  "coral_sixdof_mooring with N 40 5"
  ]
 }

@@ -1,0 +1,25 @@
+{
+ "description": "A net pen of coral.txt with the fish inside (keyword fish): their forces (X 340 1, fish_forces.dat) and their oxygen (C 30, fish_oxygen.dat) move and deform with the pen, whose drag and the fish act on the water (momentum_sink with two sets); passive concentration, single phase, 2 MPI ranks.",
+ "np": 2,
+ "steps": 30,
+ "files": [
+  "coral.txt",
+  "fish_forces.dat",
+  "fish_oxygen.dat"
+ ],
+ "tags": [
+  "3d",
+  "net",
+  "coral",
+  "fish",
+  "concentration",
+  "inflow",
+  "mpi"
+ ],
+ "covers": [
+  "coral_cages::carry",
+  "fish_forcing::update",
+  "concentration_io::source_spread"
+ ],
+ "architect": "Hans Bihs"
+}

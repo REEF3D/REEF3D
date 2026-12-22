@@ -1,0 +1,12 @@
+# a flexible wall net with sinkers, its lower edge held by a rope
+# Architect: Hans Bihs
+gravity 0 0 -9.81
+rho 998.2
+fluid_coupling origin 0 0 0.5
+fluid_kinematics
+net_type t d 0.002 l 0.02 Sn 0.25 EA 1160 k2 32.155
+rope_type r d 0.004 mass 0.02 EA 5e3
+net wall type t sheet 2.0 0.2 -0.15 0 0.6 0 0 0 -0.3 n 10 6
+sinkers bar net wall n 11 mass 0.1 volume 1e-5 CdA 2e-4
+rope back type r a wall:bottom.5 b ground 1.0 0.5 -0.48 n 4 L 1.02
+time dt 0.02 end 100

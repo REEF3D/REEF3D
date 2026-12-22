@@ -1,0 +1,10 @@
+# REEF3D::CORAL model for sflow_2d_coral_ship: the barge free in the horizontal plane, a tow force, a spring in sway
+# Architect: Hans Bihs
+time dt 0.01 end 1000
+output dt 0.05 file ship.dat
+body ship mass 497.888 inertia 10 700 700 cog 6 1.2 0.4
+joint plane planar ground ship point 6 1.2 0.4 axis 0 0 1
+force tow body ship point 7 1.2 0.4 F 300 0 0
+linear6 guide body ship point 6 1.2 0.4 k 0 2000 0 0 0 0 c 0 200 0 0 0 0
+fluid_body ship
+fluid_coupling order 1 no_predictor

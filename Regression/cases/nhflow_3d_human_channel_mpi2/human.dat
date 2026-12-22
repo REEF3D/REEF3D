@@ -1,0 +1,5 @@
+# one stands in the current, facing it, one wades against it
+person stands 2.0 0.8 180 height 1.70 mass 68 task stand
+person wades  4.0 2.2 180 height 1.82 mass 80 task walk 180 speed 0.8
+print 0
+log 0.02

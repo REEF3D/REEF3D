@@ -1,0 +1,20 @@
+{
+ "description": "People in deep water (Z 50 1): 2.5 m of water at rest, one person swims, one treads water without a task; the thrust of the hands, arms, legs and feet on the water and the drag of the body go to the momentum of NHFLOW.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 200,
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "human"
+ ],
+ "covers": [
+  "human_motor::stroke, play",
+  "human_coupling::forcing_nhflow below the surface"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "human.dat"
+ ]
+}

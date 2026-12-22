@@ -1,0 +1,11 @@
+# a pen of 0.3 m diameter under its fixed ring
+# Architect: Hans Bihs
+gravity 0 0 -9.81
+rho 998.2
+fluid_coupling origin 0 0 0.4
+fluid_kinematics
+net_type t d 0.002 l 0.02 Sn 0.2 EA 1160 k2 32.155
+net pen type t circular 0.65 0.5 R 0.15 top -0.05 depth 0.2 cone 0.05 2 n 12 4
+sinkers s net pen n 6 mass 0.002 volume 2e-7 CdA 4e-5
+fish pen
+time dt 0.02 end 100

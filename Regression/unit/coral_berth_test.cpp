@@ -1,0 +1,661 @@
+// Standalone tests of REEF3D::CORAL for a ship moored at a berth (src/coral/): no MPI, no REEF3D.
+// Build and run: ./coral_tests.sh (or as described in coral_test.cpp, with all folders except reef3d/ and app/)
+//
+// Tests: hawsers (coral_hawser): line and tail in series, pretension, a slipping brake, a constant-tension winch (dead
+// band, drum speeds), parting, restart; fenders (coral_fender): the cone curve, berthing energy, the share lost on the way
+// back, friction (stick, slide), a warning; ship sections (coral_ship_sections); the flow of a passing ship
+// (coral_passing_ship): sources and sinks, the two-dimensional far field, walls, accelerations against time differences, the
+// slender-body theory of Wang (1975) in deep water; the long-wave loads (coral_hull_flow) against the panel solver's
+// excitation; a hull beside a quay (coral_panel_quay): the radiated energy against Haskind's relation, the wall far away
+// from the body; the input keywords.
+// Architect: Hans Bihs
+#include"coral/core/coral_model.h"
+#include"coral/core/coral_timeint.h"
+#include"coral/core/coral_gravity.h"
+#include"coral/core/coral_force.h"
+#include"coral/core/coral_state.h"
+#include"coral/hydro/coral_hull_flow.h"
+#include"coral/hydro/coral_hydro_load.h"
+#include"coral/hydro/coral_passing_ship.h"
+#include"coral/hydro/coral_radiation.h"
+#include"coral/hydro/coral_waves.h"
+#include"coral/io/coral_input.h"
+#include"coral/panel/coral_panel_quay.h"
+#include"coral/panel/coral_panel_solver.h"
+#include"coral/structure/coral_fender.h"
+#include"coral/structure/coral_hawser.h"
+#include<algorithm>
+#include<cmath>
+#include<cstdio>
+#include<functional>
+#include<iostream>
+#include<sstream>
+
+using namespace coral;
+
+static int nfail = 0;
+static void check(bool ok, const std::string &what)
+{
+    std::cout<<(ok ? "  PASS  " : "  FAIL  ")<<what<<std::endl;
+    if(!ok) ++nfail;
+}
+static std::string fmt(const char *f, double a, double b=0.0, double c=0.0, double d=0.0)
+{
+    char s[300];
+    std::snprintf(s, sizeof(s), f, a, b, c, d);
+    return s;
+}
+static rigid_body body(double mass, const Vec3 &x, const Vec3 &v=Vec3::Zero())
+{
+    rigid_body b;
+    b.name = "ship";
+    b.mass = mass;
+    b.inertia = mass*Mat3::Identity();
+    b.x = x;
+    b.v = v;
+    return b;
+}
+static void run(model &m, double t0, double t1, double h, const std::function<void(double)> &each)
+{
+    timeint ti;
+    ti.initialize(m, t0);
+    const int n = (int)std::lround((t1 - t0)/h);
+    for(int i=0; i<n; ++i)
+    {
+        if(!ti.step(m, t0 + i*h, h)) {check(false, "step failed"); return;}
+        each(t0 + (i + 1)*h);
+    }
+}
+
+static void test_hawser()
+{
+    std::cout<<"hawsers"<<std::endl;
+    // wire of 40 m, EA 60 MN, with a tail of 10 m, piecewise linear: in series
+    hawser_settings s;
+    s.line = rope_curve::linear(60.0e6);
+    s.L_tail = 10.0;
+    s.tail.e = {0.05, 0.15};
+    s.tail.T = {0.1e6, 0.6e6};
+    s.T_pre = 0.2e6;
+    model m;
+    m.gravity.setZero();
+    m.add_body(body(1.0e12, Vec3::Zero()));
+    hawser h(m, 0, Vec3::Zero(), -1, Vec3(50.0, 0.0, 0.0), s, "h");
+    const double Lw = h.unstretched() - 10.0;
+    double err = 0.0;
+    for(double T : {0.02e6, 0.1e6, 0.35e6, 0.6e6, 0.9e6})
+    {
+        const double et = T <= 0.1e6 ? 0.05*T/0.1e6 : 0.05 + (T - 0.1e6)*0.1/0.5e6;
+        const double L = Lw*(1.0 + T/60.0e6) + 10.0*(1.0 + et);
+        err = std::max(err, std::fabs(h.elastic(L, Lw) - T)/T);
+    }
+    check(err < 1.0e-9 && std::fabs(h.tension(m, 0.0) - 0.2e6) < 1.0 && h.elastic(Lw + 9.99, Lw) == 0.0,
+          fmt("line and tail in series: the tension of a length to %.0e, pretension %.0f N, slack below the unstretched length", err, h.tension(m, 0.0)));
+
+    // a ship drifting off at 0.1 m/s (its mass so large that the line does not stop it): the brake renders at 0.5 MN
+    {
+        model q;
+        q.gravity.setZero();
+        q.add_body(body(1.0e14, Vec3::Zero(), Vec3(-0.1, 0.0, 0.0)));
+        hawser_settings b = s;
+        b.T_brake = 0.5e6;
+        auto &l = static_cast<hawser&>(q.add_load(std::make_unique<hawser>(q, 0, Vec3::Zero(), -1, Vec3(50.0, 0.0, 0.0), b, "b")));
+        double Tmax = 0.0;
+        run(q, 0.0, 40.0, 0.1, [&](double t) {Tmax = std::max(Tmax, l.tension(q, t));});
+        const double e = l.unstretched_for(54.0, 0.5e6) - l.unstretched_for(50.0, 0.2e6);
+        check(std::fabs(Tmax - 0.5e6) < 1.0 && std::fabs(l.payout() - e) < 1.0e-5,
+              fmt("the brake slips at %.0f N; %.4f m paid out after 4 m of drift (exact %.4f m)", Tmax, l.payout(), e));
+        // and back by 1 m: the line paid out stays out, the tension falls along the elastic curve
+        q.bodies[0].v = Vec3(0.1, 0.0, 0.0);
+        run(q, 40.0, 50.0, 0.1, [](double) {});
+        const double T = l.tension(q, 50.0), Te = l.elastic(53.0, l.unstretched() - 10.0);
+        check(std::fabs(l.payout() - e) < 1.0e-5 && std::fabs(T - Te) < 50.0 && T < 0.4e6,
+              fmt("moving back 1 m the drum holds and the tension falls to %.0f N", T));
+        // restart in the middle
+        std::vector<double> v;
+        l.save_state(v);
+        hawser l2(q, 0, Vec3::Zero(), -1, Vec3(50.0, 0.0, 0.0), b, "b");
+        size_t k = 0;
+        const bool ok = l2.load_state(v, k);
+        check(ok && k == v.size() && l2.payout() == l.payout(), "the state of a hawser in a checkpoint");
+    }
+    // constant tension 0.2 MN +-10 %, drum 0.15 m/s in, 0.3 m/s out
+    {
+        hawser_settings c = s;
+        c.T_set = 0.2e6;
+        c.v_in = 0.15;
+        c.v_out = 0.3;
+        for(double V : {0.1, 0.5})
+        {
+            model q;
+            q.gravity.setZero();
+            q.add_body(body(1.0e14, Vec3::Zero(), Vec3(-V, 0.0, 0.0)));
+            auto &l = static_cast<hawser&>(q.add_load(std::make_unique<hawser>(q, 0, Vec3::Zero(), -1, Vec3(50.0, 0.0, 0.0), c, "c")));
+            double Tlast = 0.0, p0 = 0.0, p1 = 0.0;
+            run(q, 0.0, 10.0, 0.05, [&](double t) {Tlast = l.tension(q, t); if(std::fabs(t - 5.0) < 0.01) p0 = l.payout(); p1 = l.payout();});
+            const double rate = (p1 - p0)/5.0;
+            if(V < 0.3)
+                check(std::fabs(Tlast - 0.22e6) < 1.0 && std::fabs(rate - V) < 0.01*V,
+                      fmt("constant tension: a ship moving off at %.1f m/s is followed at the upper edge of the band, %.0f N", V, Tlast));
+            else
+                check(Tlast > 0.3e6 && std::fabs(rate - 0.3) < 1.0e-9,
+                      fmt("at %.1f m/s the drum pays out at its %.2f m/s and the tension rises (%.0f N)", V, rate, Tlast));
+            q.bodies[0].v = Vec3(0.1, 0.0, 0.0);
+            run(q, 10.0, 60.0, 0.05, [&](double t) {Tlast = l.tension(q, t);});
+            if(V < 0.3)
+                check(std::fabs(Tlast - 0.18e6) < 1.0, fmt("coming back it heaves in at the lower edge, %.0f N", Tlast));
+        }
+    }
+    // parting
+    {
+        model q;
+        std::ostringstream log;
+        q.msg = &log;
+        q.gravity.setZero();
+        q.add_body(body(1.0e14, Vec3::Zero(), Vec3(-0.5, 0.0, 0.0)));
+        hawser_settings b = s;
+        b.T_break = 0.7e6;
+        auto &l = static_cast<hawser&>(q.add_load(std::make_unique<hawser>(q, 0, Vec3::Zero(), -1, Vec3(50.0, 0.0, 0.0), b, "p")));
+        double Tb = 0.0;
+        run(q, 0.0, 10.0, 0.01, [&](double t) {if(!l.broken()) Tb = l.tension(q, t);});
+        const double te = (l.unstretched_for(50.0, 0.2e6)*(1.0 + 0.7/60.0) + 10.0*(1.0 + 0.15 + 0.02) - 50.0)/0.5;
+        check(l.broken() && std::fabs(l.time_broken() - te) < 0.011 && l.tension(q, 10.0) == 0.0 && log.str().find("p parted") != std::string::npos,
+              fmt("it parts at its breaking load, t = %.2f s (exact %.3f s), last tension %.0f N", l.time_broken(), te, Tb));
+    }
+    bool threw = false;
+    try {hawser_settings b = s; b.T_brake = 0.1e6; hawser x(m, 0, Vec3::Zero(), -1, Vec3(50.0, 0.0, 0.0), b, "x");}
+    catch(const std::exception&) {threw = true;}
+    check(threw, "a pretension above the brake's is refused");
+}
+
+static void test_fender()
+{
+    std::cout<<"fenders"<<std::endl;
+    fender_settings s;
+    s.height = 1.2;
+    s.cone(1.5e6);
+    const double Er = s.energy(s.d_rated);
+    check(std::fabs(s.reaction(s.d_rated) - 1.5e6) < 1.0 && std::fabs(Er/(1.5e6*1.2) - 0.5314) < 1.0e-3,
+          fmt("the generic cone: rated reaction %.0f N at %.3f m, energy %.4f R H", s.reaction(s.d_rated), s.d_rated, Er/(1.5e6*1.2)));
+
+    // berthing: 30 000 t at 0.2 m/s on two fenders 40 m apart
+    for(double loss : {0.0, 0.3})
+    {
+        s.loss = loss;
+        model m;
+        m.gravity.setZero();
+        m.add_body(body(3.0e7, Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.15, 0.0)));
+        fender *f[2];
+        for(int i=0; i<2; ++i)
+            f[i] = &static_cast<fender&>(m.add_load(std::make_unique<fender>(m, -1, Vec3(i ? 20.0 : -20.0, 10.0 + 1.2 + 0.3, 0.0), Vec3(0.0, -1.0, 0.0),
+                                                    0, Vec3(0.0, 10.0, 0.0), s, "f")));
+        double dmax = 0.0;
+        run(m, 0.0, 40.0, 0.01, [&](double) {dmax = std::max(dmax, f[0]->evaluate(m).defl);});
+        const double E = 0.25*3.0e7*0.15*0.15;                  // per fender
+        const double v1 = -m.bodies[0].v(1);
+        check(std::fabs(s.energy(dmax)/E - 1.0) < 5.0e-3 && std::fabs(v1/(0.15*std::sqrt(1.0 - loss)) - 1.0) < 1.0e-2,
+              fmt("berthing with loss %.1f: deflection %.3f m, energy taken %.4f of the ship's, thrown back at %.4f m/s", loss, dmax, s.energy(dmax)/E, v1));
+    }
+    // friction: the ship pressed on by 1 MN and pulled along the quay
+    s.loss = 0.0;
+    s.mu = 0.3;
+    s.k_shear = 2.0e6;
+    for(double Fx : {0.2e6, 0.5e6})
+    {
+        model m;
+        std::ostringstream log;
+        m.msg = &log;
+        m.gravity.setZero();
+        m.add_body(body(1.0e7, Vec3::Zero()));
+        auto &f = static_cast<fender&>(m.add_load(std::make_unique<fender>(m, -1, Vec3(0.0, 11.2, 0.0), Vec3(0.0, -1.0, 0.0), 0, Vec3(0.0, 10.0, 0.0), s, "f")));
+        // damping for the settling
+        class push : public load
+        {
+        public:
+            double Fx;
+            explicit push(double F) : Fx(F) {}
+            std::string name() const override {return "push";}
+            void eval(const model &q, double t, VecX &r) const override
+            {
+                const double a = std::min(1.0, t/20.0), b = t < 40.0 ? 0.0 : std::min(1.0, (t - 40.0)/20.0);
+                q.add_force(r, 0, q.body(0).x + Vec3(0.0, 10.0, 0.0), Vec3(b*Fx, 1.0e6*a, 0.0) - 8.0e6*q.body(0).v);
+                q.add_moment(r, 0, -1.0e9*q.body(0).omega_global() - 1.0e12*Vec3(0.0, 0.0, q.body(0).R(1,0)));
+            }
+        };
+        m.add_load(std::make_unique<push>(Fx));
+        double x60 = 0.0, x100 = 0.0;
+        run(m, 0.0, 140.0, 0.02, [&](double t) {if(std::fabs(t - 100.0) < 0.01) x60 = m.bodies[0].x(0); x100 = m.bodies[0].x(0);});
+        const double R = f.evaluate(m).R, Ft = f.evaluate(m).Ft.norm(), v = m.bodies[0].v(0);
+        if(Fx < 0.3e6)
+            check(std::fabs(x100 - Fx/2.0e6) < 1.0e-3 && std::fabs(x100 - x60) < 1.0e-4,
+                  fmt("below mu R the ship's side sticks: %.4f m of shear (F/k_s %.4f m)", x100, Fx/2.0e6));
+        else
+            check(std::fabs(Ft - 0.3*R) < 1.0 && std::fabs(v - (Fx - 0.3*R)/8.0e6) < 2.0e-4,
+                  fmt("above it slides: friction %.0f N = mu R, %.4f m/s along the quay", Ft, v));
+    }
+    // too fast: the warning once, and the state
+    {
+        model m;
+        std::ostringstream log;
+        m.msg = &log;
+        m.gravity.setZero();
+        m.add_body(body(3.0e7, Vec3::Zero(), Vec3(0.0, 0.4, 0.0)));
+        auto &f = static_cast<fender&>(m.add_load(std::make_unique<fender>(m, -1, Vec3(0.0, 11.2, 0.0), Vec3(0.0, -1.0, 0.0), 0, Vec3(0.0, 10.0, 0.0), s, "hard")));
+        run(m, 0.0, 6.0, 0.01, [](double) {});
+        const std::string l = log.str();
+        std::vector<double> v;
+        f.save_state(v);
+        fender g(m, -1, Vec3(0.0, 11.2, 0.0), Vec3(0.0, -1.0, 0.0), 0, Vec3(0.0, 10.0, 0.0), s, "hard");
+        size_t k = 0;
+        const bool ok = g.load_state(v, k);
+        check(l.find("hard beyond its rated deflection") != std::string::npos && l.find("beyond", l.find("beyond") + 6) == std::string::npos
+              && ok && k == v.size() && g.max_deflection() == f.max_deflection(), "beyond the rated deflection: one warning; the state in a checkpoint");
+    }
+}
+
+static void test_passing()
+{
+    std::cout<<"passing ships"<<std::endl;
+    const ship_sections h1 = ship_sections::simple(200.0, 30.0, 10.0, 0.8, 40), h2 = ship_sections::simple(200.0, 30.0, 10.0, 0.55, 80);
+    check(std::fabs(h1.volume()/(0.8*200.0*30.0*10.0) - 1.0) < 1.0e-12 && std::fabs(h2.volume()/(0.55*200.0*30.0*10.0) - 1.0) < 1.0e-12,
+          "sections from the main dimensions: the volume is Cb L B T");
+
+    const double g = 9.81, h = 15.0, V = 4.0;
+    passing_ship s;
+    s.name = "p";
+    s.hull = h1;
+    s.heading = 0.3;
+    s.speed = V;
+    passing_ship_flow f(h, g);
+    f.add_ship(s);
+    // the flux of the depth-averaged flow through a circle around the bow only: the water the bow pushes aside, V S_max
+    Vec3 c = f.position(0, 0.0) + 100.0*Vec3(std::cos(0.3), std::sin(0.3), 0.0);
+    double Q = 0.0;
+    const double beta = std::sqrt(1.0 - V*V/(g*h));
+    for(int i=0; i<720; ++i)
+    {
+        const double a = 2.0*M_PI*(i + 0.5)/720.0;
+        const Vec3 n(std::cos(a), std::sin(a), 0.0);
+        for(int k=0; k<30; ++k)
+        {
+            const double z = -h*(k + 0.5)/30.0;
+            Vec3 u, du;
+            double p;
+            f.kinematics(c + 95.0*n + Vec3(0.0, 0.0, z), 0.0, u, du, p);
+            // the mass balance of the long wave: div(h u) = -d eta/dt; without it (rigid lid) the flux of beta^2 u_s, u_r
+            const Vec3 t(std::cos(0.3), std::sin(0.3), 0.0);
+            const Vec3 w = u - (1.0 - beta*beta)*u.dot(t)*t;
+            Q += w.dot(n)*95.0*2.0*M_PI/720.0*h/30.0;
+        }
+    }
+    check(std::fabs(Q/(V*300.0) - 1.0) < 0.01, fmt("the flow out of the bow region: %.1f m3/s of V S = %.1f", Q, V*300.0));
+    // accelerations and elevation against differences in time and Bernoulli
+    double ea = 0.0, amax = 0.0;
+    for(double x : {-150.0, 0.0, 80.0, 190.0})
+        for(double y : {40.0, -90.0})
+        {
+            Vec3 u, du, u1, u2, d;
+            double p;
+            f.kinematics(Vec3(x, y, -5.0), 3.0, u, du, p);
+            f.kinematics(Vec3(x, y, -5.0), 3.01, u2, d, p);
+            f.kinematics(Vec3(x, y, -5.0), 2.99, u1, d, p);
+            ea = std::max(ea, (du - (u2 - u1)/0.02).norm());
+            amax = std::max(amax, du.norm());
+        }
+    check(ea < 1.0e-5*amax, fmt("the acceleration is the time derivative of the velocity (%.1e)", ea/amax));
+    // a quay: no flow through it, the elevation there twice the open water's to first order
+    {
+        passing_ship_flow w(h, g), w2(h, g), o(h, g);
+        passing_ship q = s;
+        q.heading = 0.0;
+        w.add_ship(q); w2.add_ship(q); o.add_ship(q);
+        flow_wall a;
+        a.p = Vec3(0.0, 80.0, 0.0);
+        w.add_wall(a);
+        w2.add_wall(a);
+        flow_wall b;
+        b.p = Vec3(0.0, -120.0, 0.0);
+        w2.add_wall(b);
+        double vn = 0.0, vn2 = 0.0, umax = 0.0;
+        for(double x : {-120.0, -30.0, 60.0, 140.0})
+        {
+            Vec3 u, du;
+            double p;
+            w.kinematics(Vec3(x, 80.0, -5.0), 0.0, u, du, p);
+            vn = std::max(vn, std::fabs(u(1)));
+            umax = std::max(umax, u.norm());
+            w2.kinematics(Vec3(x, 80.0, -5.0), 0.0, u, du, p);
+            vn2 = std::max(vn2, std::fabs(u(1)));
+            w2.kinematics(Vec3(x, -120.0, -5.0), 0.0, u, du, p);
+            vn2 = std::max(vn2, std::fabs(u(1)));
+        }
+        const double r = w.elevation(0.0, 80.0, 0.0)/o.elevation(0.0, 80.0, 0.0);
+        check(vn < 1.0e-12 && vn2 < 0.02*umax && r > 1.9 && r < 2.3,
+              fmt("a quay: no flow through it (two parallel walls: %.1e of the flow), the drawdown there %.2f times the open water's", vn2/umax, r));
+    }
+    // Wang's slender-body theory in deep water, circular sections (c22 = 1): the surge and sway forces on the moored ship
+    // X = rho V^2/(2 pi) int S1' int S2' (x2 - x1 + xi)/[(x2 - x1 + xi)^2 + eta^2]^(3/2),
+    // Y = rho V^2 eta/pi int S1' int S2' /[..]^(3/2)      (xi: the passing ship's position, eta the distance)
+    {
+        const double L = 200.0, T = 4.0, B = 12.0, eta = 100.0, V2 = 1.0;
+        ship_sections a = ship_sections::simple(L, B, T, 0.8, 100);
+        passing_ship q;
+        q.hull = a;
+        q.name = "w";
+        q.speed = V2;
+        q.p0 = Vec3(0.0, eta, 0.0);
+        auto fl = std::make_shared<passing_ship_flow>(4000.0, g);
+        fl->add_ship(q);
+        model m;
+        m.add_body(body(1.0e7, Vec3::Zero()));
+        hull_flow_settings hs;
+        hs.c22 = 1.0;
+        hull_flow lf(m, 0, a, Vec3::Zero(), 0.0, fl, hs, "f");
+        std::vector<double> x(101), dS(101);
+        for(int i=0; i<=100; ++i)
+        {
+            x[i] = -100.0 + 2.0*i;
+            dS[i] = (i < 100 ? a.S[i] : 0.0) - (i > 0 ? a.S[i-1] : 0.0);
+        }
+        double ex = 0.0, ey = 0.0, Xm = 0.0, Ym = 0.0;
+        for(double xi = -400.0; xi <= 400.0; xi += 20.0)
+        {
+            double X = 0.0, Y = 0.0;
+            for(int i=0; i<=100; ++i)
+                for(int j=0; j<=100; ++j)
+                {
+                    const double d = x[j] - x[i] + xi, r3 = std::pow(d*d + eta*eta, 1.5);
+                    X += dS[i]*dS[j]*d/r3;
+                    Y += dS[i]*dS[j]*eta/r3;
+                }
+            X *= 1025.0*V2*V2/(2.0*M_PI);
+            Y *= 1025.0*V2*V2/M_PI;
+            const Vec6 F = lf.wave_load(xi/V2);
+            ex = std::max(ex, std::fabs(F(0) - X));
+            ey = std::max(ey, std::fabs(F(1) - Y));
+            Xm = std::max(Xm, std::fabs(X));
+            Ym = std::max(Ym, std::fabs(Y));
+        }
+        check(ex < 0.02*Xm && ey < 0.03*Ym,
+              fmt("Wang's theory in deep water over the whole passage: surge within %.1f %%, sway within %.1f %% of the peaks (%.0f, %.0f N)",
+                  100.0*ex/Xm, 100.0*ey/Ym, Xm, Ym));
+    }
+    bool threw = false;
+    try {passing_ship q = s; q.speed = 12.0; passing_ship_flow x(h, g); x.add_ship(q);}
+    catch(const std::exception&) {threw = true;}
+    check(threw, "a critical speed is refused");
+}
+
+static void test_hull_flow()
+{
+    std::cout<<"long-wave loads on a hull"<<std::endl;
+    // a box hull 120 x 16 x 6 m in 9 m of water: the strips against the panel solver's excitation, waves of 1 to 6 lengths
+    const double L = 120.0, B = 16.0, T = 6.0, h = 9.0;
+    panel_mesh pm;
+    pm.append(panel_mesh::box(L, B, T, 30, 6, 4), 0);
+    panel_options po;
+    po.depth = h;
+    po.verbose = false;
+    po.ainf = false;
+    std::vector<double> lam = {720.0, 360.0, 180.0};
+    for(double l : lam)
+    {
+        const double k = 2.0*M_PI/l;
+        po.w.push_back(std::sqrt(9.81*k*std::tanh(k*h)));
+    }
+    std::sort(po.w.begin(), po.w.end());
+    po.beta = {0.0, 45.0*M_PI/180.0, 90.0*M_PI/180.0};
+    const hydro_db db = panel_solver(pm, po).solve();
+    const double V = L*B*T;
+    hull_flow_settings s;                                   // the added mass of the longest wave
+    s.c22 = db.A[0](1,1)/(1025.0*V);
+    s.c11 = db.A[0](0,0)/(1025.0*V);
+    s.c66 = db.A[0](5,5)/(1025.0*V*L*L/12.0);
+    s.z22 = -db.A[0](3,1)/db.A[0](1,1);
+    ship_sections hull = ship_sections::simple(L, B, T, 1.0, 40);
+    model m;
+    m.add_body(body(1.0e7, Vec3::Zero()));
+    const char *dof[] = {"surge", "sway", "heave", "roll", "pitch", "yaw"};
+    double worst[2][6] = {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}};          // wave length >= 3 L, 1.5 L
+    for(size_t k=0; k<po.w.size(); ++k)
+        for(size_t j=0; j<po.beta.size(); ++j)
+        {
+            auto w = std::make_shared<wave_field>(h);
+            w->add_component(1.0, po.w[k], po.beta[j]);
+            hull_flow f(m, 0, hull, Vec3::Zero(), 0.0, w, s, "f");
+            const Vec6 a = f.wave_load(0.0), b = f.wave_load(0.5*M_PI/po.w[k]);
+            for(int d=0; d<6; ++d)
+            {
+                double ref = 0.0;                   // the largest of this mode over the headings
+                for(size_t q=0; q<po.beta.size(); ++q)
+                    ref = std::max(ref, std::abs(db.X[k][q](d)));
+                double &e = worst[k < 2 ? 0 : 1][d];
+                e = std::max(e, std::abs(std::complex<double>(a(d), -b(d)) - db.X[k][j](d))/ref);
+            }
+        }
+    for(int r=0; r<2; ++r)
+    {
+        std::string t = std::string("waves of ") + (r ? "1.5 L" : "3 and 6 L") + ", 0, 45, 90 deg, against the panel solver (amplitude and phase):";
+        bool ok = true;
+        for(int d=0; d<6; ++d)
+        {
+            t += fmt(" %.0f %%", 100.0*worst[r][d]) + " " + dof[d];
+            ok = ok && worst[r][d] < (r ? 0.5 : (d == 3 ? 0.35 : 0.2));
+        }
+        check(ok, t);
+    }
+
+    // a steady current across and along: the drag, and the damping of the ship's own motion
+    class steady : public wave_kinematics
+    {
+    public:
+        double elevation(double, double, double) const override {return 0.0;}
+        void kinematics(const Vec3&, double, Vec3 &u, Vec3 &du, double &p) const override {u = Vec3(1.0, 0.5, 0.0); du.setZero(); p = 0.0;}
+    };
+    hull_flow f(m, 0, hull, Vec3::Zero(), 0.5*M_PI, std::make_shared<steady>(), s, "f");       // bow along +y
+    const Vec6 F = f.viscous_load(m, 0.0);
+    const double Fy = -0.5*1025.0*1.0*T*L, Fx = 0.5*1025.0*0.004*(B + 2.0*T)*L*0.25;
+    VecX g = VecX::Zero(6);
+    f.eval(m, 0.0, g);
+    m.bodies[0].v = Vec3(1.0, 0.5, 0.0);
+    const Vec6 F0 = f.viscous_load(m, 0.0);
+    check(std::fabs(F(1)/Fy - 1.0) < 1.0e-12 && std::fabs(F(0)/Fx - 1.0) < 1.0e-12 && std::fabs(g(0) + Fy) < 1.0e-6 && std::fabs(g(1) - Fx) < 1.0e-6
+          && F0.norm() < 1.0e-9, fmt("a current on a ship across it: %.0f N across, %.0f N along; none when she drifts with it", -F(1), F(0)));
+}
+
+static void test_quay()
+{
+    std::cout<<"a hull beside a quay (panel solver)"<<std::endl;
+    const double h = 20.0;
+    panel_options po;
+    po.depth = h;
+    po.verbose = false;
+    po.ainf = false;
+    po.w = {0.3, 0.6};
+    const int nb = 36;
+    for(int i=0; i<nb; ++i) po.beta.push_back(M_PI*(i + 0.5)/nb);         // the waves come from the water side
+    // the radiated energy of a hemisphere of 10 m radius, 5 m off the quay: B_ii = k/(8 pi rho g cg) int_0^pi |X_i|^2 dbeta
+    // over the half plane of the waves
+    {
+        panel_mesh ps;
+        ps.append(panel_mesh::sphere(10.0, 0.0, 36, 9), 0);
+        const hydro_db d = solve_beside_quay(ps, po, 15.0, false);
+        double worst = 0.0;
+        for(size_t k=0; k<po.w.size(); ++k)
+            for(int i=0; i<3; ++i)
+            {
+                const double w = po.w[k], kw = wave_field::wavenumber(w, h, 9.81), cg = 0.5*w/kw*(1.0 + 2.0*kw*h/std::sinh(2.0*kw*h));
+                double I = 0.0;
+                for(int j=0; j<nb; ++j) I += std::norm(d.X[k][j](i))*M_PI/nb;
+                worst = std::max(worst, std::fabs(kw/(8.0*M_PI*1025.0*9.81*cg)*I/d.B[k](i,i) - 1.0));
+            }
+        check(worst < 0.05, fmt("a hemisphere: damping against Haskind's relation over the half plane within %.1f %% (surge, sway, heave)", 100.0*worst));
+    }
+    panel_mesh pm;
+    pm.append(panel_mesh::box(80.0, 14.0, 6.0, 16, 4, 3), 0);
+    po.w = {0.2};
+    po.depth = 12.0;
+    po.beta = {0.5*M_PI, 0.0};
+    const hydro_db d = solve_beside_quay(pm, po, 11.0, false);
+    // a long wave onto the quay: the standing wave lifts the ship twice as much as the incident wave's height says
+    const double lift = std::abs(d.X[0][0](2))/(1025.0*9.81*80.0*14.0);
+    check(lift > 1.6 && lift < 2.05, fmt("a long wave onto the quay lifts her with %.2f rho g a A_wp (2: the standing wave)", lift));
+    // symmetry of A and B, and the sway added mass beside the quay against open water
+    const hydro_db o = panel_solver(pm, po).solve();
+    const double as = (d.A[0] - d.A[0].transpose()).norm()/d.A[0].norm();
+    check(as < 0.02 && std::fabs(d.C(2,2)/o.C(2,2) - 1.0) < 1.0e-9 && d.A[0](1,1) > 1.05*o.A[0](1,1),
+          fmt("A symmetric (%.1e); sway added mass %.2f of open water's 4 m off the quay", as, d.A[0](1,1)/o.A[0](1,1)));
+    bool threw = false;
+    try {solve_beside_quay(pm, po, 3.0, false);}
+    catch(const std::exception&) {threw = true;}
+    check(threw, "a quay through the hull is refused");
+}
+
+static void test_input()
+{
+    std::cout<<"input"<<std::endl;
+    const std::string base =
+        "rho 1025\nwaves depth 12\n"
+        "body ship mass 2.46e7 inertia 1e9 2e10 2e10 cog 0 0 -1\n"
+        "hydro h panel box 100 24 10 10 3 2 frequencies 0.1 0.5 2 bodies ship no_excitation\n";
+    coral_case c;
+    std::ostringstream log;
+    c.msg_out = &log;
+    c.read_string(base +
+        "time dt 0.1 end 60\n"
+        "passing_ship p length 150 beam 25 draft 9 cb 0.8 from -300 80 speed 5\n"
+        "flow_wall 0 -14 normal 0 1\n"
+        "hull_flow flow body ship length 100 beam 24 draft 10 cb 1 hydro h\n"
+        "hawser bow a ship 45 12 8 b ground 70 -20 4 EA 3e7 MBL 1.1e6 tail 11 tail_EA 6e6 pretension 1e5 brake 6.6e5\n"
+        "hawser auto a ship -45 12 8 b ground -70 -20 4 EA 3e7 constant_tension 1e5 band 0.2 winch_speed 0.1 0.2\n"
+        "fender f1 at 30 -13.2 2 direction 0 1 0 height 1.2 ship ship cone 1.2e6 loss 0.2 friction 0.2\n"
+        "fender f2 at -30 -13.2 2 direction 0 1 0 height 1.2 ship ship linear 2e6\n");
+    const hawser *hb = nullptr, *ha = nullptr;
+    const fender *f1 = nullptr;
+    const hull_flow *hf = nullptr;
+    for(const auto &l : c.m.load_list)
+    {
+        if(l->name() == "bow") hb = dynamic_cast<const hawser*>(l.get());
+        if(l->name() == "auto") ha = dynamic_cast<const hawser*>(l.get());
+        if(l->name() == "f1") f1 = dynamic_cast<const fender*>(l.get());
+        if(l->name() == "flow") hf = dynamic_cast<const hull_flow*>(l.get());
+    }
+    check(hb && ha && f1 && hf && hb->settings().T_break == 1.1e6 && hb->settings().L_tail == 11.0 && hb->settings().T_brake == 6.6e5
+          && std::fabs(hb->tension(c.m, 0.0) - 1.0e5) < 1.0e-3 && ha->settings().T_set == 1.0e5 && ha->settings().v_out == 0.2
+          && ha->settings().T_break == 0.0 && f1->settings().mu == 0.2 && std::fabs(f1->settings().k_shear - 0.2*0.19*1.2e6/0.06) < 1.0
+          && log.str().find("added mass coefficients") != std::string::npos, "hawser, fender, passing_ship, flow_wall and hull_flow with their numbers");
+    // the moored ship while the other one passes: she stays at her berth
+    timeint ti;
+    ti.initialize(c.m, 0.0);
+    double ymax = 0.0, Fmax = 0.0;
+    bool ok = true;
+    for(int i=0; i<600 && ok; ++i)
+    {
+        ok = ti.step(c.m, 0.1*i, 0.1);
+        ymax = std::max(ymax, c.m.bodies[0].x.head<2>().norm());
+        Fmax = std::max(Fmax, std::fabs(hf->wave_load(0.1*(i + 1))(0)));
+    }
+    check(ok && ymax > 1.0e-3 && ymax < 5.0 && Fmax > 1.0e4, fmt("a passage: %.0f kN of surge force, the ship moves %.2f m", 1.0e-3*Fmax, ymax));
+    auto refused = [&](const std::string &line, const std::string &word)
+    {
+        coral_case q;
+        std::ostringstream l;
+        q.msg_out = &l;
+        q.check_only = true;
+        try {q.read_string(base + line + "\n");}
+        catch(const std::exception &e) {const std::string w = e.what(); return w.find("line 5") != std::string::npos && w.find(word) != std::string::npos;}
+        return false;
+    };
+    check(refused("hawser x a ship 0 0 0 b ground 10 0 0", "EA") && refused("hawser x a ship 0 0 0 b ground 10 0 0 EA 1e6 L0 9 pretension 1", "both")
+          && refused("fender x at 0 -13 0 direction 0 1 0 height 1 ship ship", "one of") && refused("fender x at 0 -13 0 direction 0 1 0 height 1 ship boat linear 1", "boat")
+          && refused("hull_flow x body ship length 100 beam 24 draft 10 added_mass 2", "needs") && refused("passing_ship x length 100 beam 20 draft 8 speed 3", "from")
+          && refused("flow_wall 0 0 normal 0 1", "passing_ship"), "errors that name the line");
+}
+
+static void test_memory()
+{
+    std::cout<<"memory of the sway and of the radiation"<<std::endl;
+    // beam seas on a box hull 120 x 16 x 6 m in 18 m of water, waves of 1.5 and 1 ship lengths: the sway force with the
+    // memory against the panel solver's excitation
+    std::string db;
+    double err[2][2];
+    double phase = 0.0;
+    for(int q=0; q<2; ++q)
+        for(int mem=0; mem<2; ++mem)
+        {
+            const double k = 2.0*M_PI/(q ? 120.0 : 180.0), w = std::sqrt(9.81*k*std::tanh(k*18.0)), T = 2.0*M_PI/w;
+            const int np = 50;
+            char b[1200];
+            std::snprintf(b, sizeof(b), "rho 1025\nwaves depth 18\nwaves component a 1 w %.12g direction 90\ntime dt %.12g end 1\n"
+                          "body ship mass 1.18e7 inertia 1e9 1e10 1e10\nhydro h %s bodies ship no_excitation\n"
+                          "hull_flow f body ship length 120 beam 16 draft 6 cb 1 hydro h Cd 0 Cf 0 %s\n", w, T/np,
+                          db.empty() ? "panel box 120 16 6 20 4 3 frequencies 0.1 1.6 16 headings 90 save coral_berth_test.db" : ("file " + db).c_str(),
+                          mem ? "" : "no_memory");
+            coral_case c;
+            std::ostringstream log;
+            c.msg_out = &log;
+            c.read_string(b);
+            db = "coral_berth_test.db";
+            hull_flow *f = nullptr;
+            const hydro_load *hl = nullptr;
+            for(const auto &l : c.m.load_list)
+            {
+                if(l->name() == "f") f = dynamic_cast<hull_flow*>(l.get());
+                if(dynamic_cast<const hydro_load*>(l.get())) hl = dynamic_cast<const hydro_load*>(l.get());
+            }
+            f->initialize(c.m, 0.0);
+            std::complex<double> A = 0.0;
+            for(int i=1; i<=12*np; ++i)
+            {
+                const double t = i*T/np;
+                if(i > 11*np) A += f->wave_load(t)(1)*std::exp(std::complex<double>(0.0, -w*t))*(2.0/np);
+                f->commit(c.m, t, T/np);
+            }
+            const std::complex<double> r = A/hl->database().excitation(w, 0.5*M_PI)(1);
+            err[q][mem] = std::abs(r - 1.0);
+            if(mem) phase = std::max(phase, std::fabs(std::arg(r))*180.0/M_PI);
+        }
+    std::remove("coral_berth_test.db");
+    check(err[0][1] < 0.06 && err[1][1] < 0.12 && err[0][0] > 0.15 && err[1][0] > 0.25 && phase < 5.0,
+          fmt("sway in waves of 1.5 L: %.1f %% off (%.0f %% without the memory)", 100.0*err[0][1], 100.0*err[0][0])
+          + fmt(", of 1 L: %.1f %% (%.0f %%)", 100.0*err[1][1], 100.0*err[1][0]));
+
+    // a database that ends at its largest damping: B = b w up to 1 rad/s. The damping of the cut memory, int K cos, has
+    // ripples below zero above 1 rad/s, that of the tapered one has none
+    hydro_db d;
+    d.resize(1, 10, 1);
+    for(int i=0; i<10; ++i)
+    {
+        d.w[i] = 0.1*(i + 1);
+        d.B[i] = d.w[i]*MatX::Identity(6, 6);
+        d.A[i] = MatX::Identity(6, 6);
+    }
+    double lowest[2] = {0.0, 0.0};
+    for(int k=0; k<2; ++k)
+    {
+        retardation K;
+        K.compute(d, 60.0, 0.05);
+        if(k) K.taper();
+        for(double w=0.02; w<3.0; w+=0.02)
+        {
+            double B = 0.0;
+            for(int i=0; i<K.nsample(); ++i)
+                B += (i == 0 || i == K.nsample() - 1 ? 0.5 : 1.0)*K.sample(i)(0,0)*std::cos(w*0.05*i)*0.05;
+            lowest[k] = std::min(lowest[k], B);
+        }
+    }
+    check(lowest[0] < -0.02 && lowest[1] > -1.0e-3, fmt("lowest damping of a memory cut at 60 s %.3f, tapered (hydro ... taper) %.5f", lowest[0], lowest[1]));
+}
+
+int main()
+{
+    test_hawser();
+    test_fender();
+    test_passing();
+    test_hull_flow();
+    test_memory();
+    test_quay();
+    test_input();
+    std::cout<<(nfail==0 ? "all passed" : "FAILED: " + std::to_string(nfail))<<std::endl;
+    return nfail==0 ? 0 : 1;
+}

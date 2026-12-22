@@ -6,7 +6,7 @@
   "P 48": "10",
   "P 49": "0"
  },
- "description": "cfd_3d_net_wall with a checkpoint every 10 steps, all kept (P 48 10, P 49 0): the uninterrupted run of cfd_3d_net_wall_restart.",
+ "description": "cfd_3d_net_wall with a checkpoint every 10 steps, all kept (P 48 10, P 49 0): the uninterrupted run of cfd_3d_net_wall_restart. The nets and lines of X 320 and X 310 are those of REEF3D::CORAL (patch CORAL/0202 on).",
  "tags": [
   "3d",
   "net",
@@ -15,6 +15,6 @@
  ],
  "covers": [
   "sixdof_void::ckpt_state (fixed nets)",
-  "net_barQuasiStatic::ckpt_state"
+  "coral_sixdof_net::ckpt_state"
  ]
 }
