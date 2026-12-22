@@ -189,6 +189,7 @@ struct rmg_tp
     int cnx, cny, chh, csi, csk;
     int rx, ry;
     int perx, pery;
+    int pc;           // rmg_prolong: only the cells of this colour (-1: every cell), see reefmg_device::cycle
 };
 
 inline int rmg_q(int i, int j, int k, int hh, int si, int sk)
@@ -416,7 +417,9 @@ inline void rmg_restrict_residual(const rmg_tp T, const rmg_lp F, int M, int R, 
 }
 
 //  Fine cell: u += cell-centred bilinear interpolation of the coarse u in
-//  the plane, identity in z (reefmg_core::prolong_xy), masked by act.  The
+//  the plane, identity in z (reefmg_core::prolong_xy), masked by act.  T.pc:
+//  only the cells of that colour (the other colour is the one the first
+//  post-smoothing half-sweep writes without reading it).  The
 //  coarse places: J and Ja = J -+ 1 are of the other parity, so the four
 //  coarse values are at place (J+1)/2 and (Ja+1)/2 of their halves.
 inline void rmg_prolong(const rmg_tp T, int m, int r, int k,
@@ -427,6 +430,8 @@ inline void rmg_prolong(const rmg_tp T, int m, int r, int k,
     return;
     const rmg_ijk x = rmg_cell(m,r,k,T.fny);
     if(!x.ok || x.i>=T.fnx)
+    return;
+    if(T.pc>=0 && x.c!=T.pc)
     return;
     const int i = x.i, j = x.j;
 
@@ -2322,7 +2327,7 @@ struct rmg_tlv
 
 struct rmg_tail
 {
-    int nlev, pre, post, dpre, dpost, csweeps, pad0, pad1;
+    int nlev, pre, post, dpre, dpost, csweeps, pcol, pad1;
     rmg_tlv L[12];
 };
 
@@ -2409,9 +2414,12 @@ inline void rmg_tail_run(constant rmg_tail &X, device char *B, unsigned tid, uns
 
     rmg_tail_smooth(X.L[nl-1],B,X.csweeps,2,tid,tg);
 
+    //  the prolongation only onto the colour the first post-smoothing half-sweep reads (X.pcol, see
+    //  reefmg_device::cycle)
     for(int l=nl-2; l>=0; --l)
     {
-        const rmg_tp T = X.L[l].T;
+        rmg_tp T = X.L[l].T;
+        T.pc = X.pcol;
         const int nr = 2*T.fnx;
         const int n = T.fhh*nr*T.nz;
         for(int t=int(tid); t<n; t+=int(tg))

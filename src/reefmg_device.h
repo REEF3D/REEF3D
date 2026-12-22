@@ -304,6 +304,11 @@ public:
     void set_tile(int t){tile=t;}
     int tile_mode() const {return tile;}
     void set_skip(int s){skip=s;}
+    //  Half prolongation (REEFMG_DEVICE_HALF_PROLONG, default 1): red-black line smoothing writes the colour of
+    //  a half-sweep without reading its old values, so the coarse correction added to the colour of the first
+    //  post-smoothing half-sweep is never read: rmg_prolong writes the other colour only (rmg_tp::pc). The same
+    //  u after that half-sweep, bit for bit; every level, the tail too.
+    void set_half_prolong(int s){halfpro=s;}
     //  the tile side of level l (0: not tiled), from the last V-cycle queued
     int tile_side(int l) const {return (l>=0 && l<(int)tside.size())? tside[l] : 0;}
     //  "  tiled smoothing: levels 0-2 (18 x 18 columns)" or "" (none tiled)
@@ -415,6 +420,9 @@ protected:
     int tail0=-1;               // tail of the V-cycle being queued
     int tile=0;                 // see set_tile
     int skip=1;                 // see set_skip
+    int halfpro=1;              // see set_half_prolong
+    int pcol=-1;                // the colour of tp() while cycle() queues the prolongation
+    int prolong_colour(int post,int dpost) const;
     long tilemin=4096;
     std::vector<int> tside;     // see tile_side
     long nvc=0;                 // see vcycles()
