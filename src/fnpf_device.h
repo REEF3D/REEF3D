@@ -98,6 +98,7 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_ZTE, FA_ZWE,                 // the zones of eta: targets (double-float), weights 1 - A
                 FA_ZTF, FA_ZWF,                 // ... of Fifsf
                 FA_FN,                          // Fi of the time level (A 321; the layout of level 0, double-float)
+                FA_SH,                          // A 321: the solutions of each stage in the steps before (start_history)
                 FA_X, FA_R, FA_MC, FA_ML,       // N 60 3: Fi, the right-hand side, the column data, the layers
                 FA_WC, FA_WT,                   // the wave theory on the device (fnk_wave): the constants of the components,
                 FA_WCS, FA_WSS, FA_WK,          // cos, sin of - w t - e; cos, sin of the phases; the factors of the columns
@@ -451,6 +452,22 @@ private:
 
     //  the start value of the solves (fnpf_laplace_cds2::start_value)
     double sv_dt=0.0;
+
+    // A 321 on the device: the start value of a stage solve from the solutions kept of the stages in the steps
+    // before (svh + 1 per stage; 0: none kept, the start values of the CPU step from Fn), see start_history. Each
+    // stage keeps its solutions in single precision less a constant (the value at one cell, so that a mean of the
+    // potential that grows in time costs no digits), in FA_SH: slot, stage, cell of level 0. sh_slot: the slots of
+    // a stage, the newest first. sh_form: the form in use per stage, sh_use: that of the solve under way (-1: none),
+    // sh_r0, sh_rn: the mean of log10 |r0|/|b| per stage and form, sh_k: the solves of a stage, sh_nf: per form
+    int svh=0;
+    int sh_n[3]={0,0,0}, sh_slot[3][4]={{0,1,2,3},{0,1,2,3},{0,1,2,3}};
+    double sh_c[3][4]={}, sh_t[3][4]={};
+    long sh_q0=0;
+    int sh_form[3]={0,0,0}, sh_use[3]={-1,-1,-1}, sh_rn[3][2]={};
+    long sh_k[3]={0,0,0}, sh_nf[2]={0,0};
+    double sh_r0[3][2]={};
+    bool start_history(lexer*,int s);
+    void store_history(lexer*,int s);
 
     std::vector<double> hst;      // the horizontal couplings of the columns (planes 0 .. 4 of the column data)
     std::vector<diff> dif;
