@@ -632,6 +632,7 @@ void control::ini_default()
     B123=0.0;       // double flap AWA hinge location
     B125=0;         // int take 2D slice input for HDC
     B125_y=0.0;     // double 2D slice y-coor input for HDC
+    B124=0;         // int wavemaker time series B 92 20 (eta at the inlet): inflow velocity 0 linear long wave sqrt(g/d) eta, 1 permanent-form long wave c eta/(d+eta) with c = sqrt(g (d + eta_max)) of the series (the linear velocity carries 12 % too much flux at eta/d = 0.25: a solitary wave grows)
     B127=0;         // int turn of y-dir velociteis for HDC 
     B130=0;         // int directional spreading for irregular waves
     B131=0.0;       // double main direction for multidirectional irregular waves
