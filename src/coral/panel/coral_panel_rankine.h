@@ -270,6 +270,13 @@ namespace coral
         double gmres_tol = 1.0e-8;         // relative residual
         int gmres_restart = 100;
         int gmres_maxit = 3000;
+        // solver iterative: the near-field preconditioner's LU on blocks of at most precond_block unknowns (the free
+        // surface in slabs along x, each widened by precond_overlap grid steps on both sides, the hull with the slabs it
+        // lies in; restricted additive Schwarz). One block (the whole near field) up to precond_block: the factors' fill
+        // grows much faster than the unknowns (KCS following waves: 68k unknowns 3.6e8 entries, 78k 5.4e8; at 661k the
+        // single LU passed 2^31 entries in 4.7 h at 210 GB)
+        int precond_block = 100000;
+        double precond_overlap = 40.0;
         // generalized modes (coral_panel_modes.h) after the six rigid ones, each symmetric or antisymmetric about y = 0
         // (flex_mode::parity; body ignored): n_j = u_j . n and m_j = n . [(W . grad) u_j - (u_j . grad) W] at the centroids
         std::vector<flex_mode> modes;

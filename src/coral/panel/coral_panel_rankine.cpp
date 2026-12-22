@@ -1681,7 +1681,14 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         Eigen::SparseMatrix<cplx> Bfs;
         Eigen::VectorXd tlx, tly, tlz, gwx, gwy, gwz;     // gw: W . grad W with fs_dawson (else zero); z: steady_surface
         Eigen::VectorXcd d2;
-        Eigen::SparseLU<Eigen::SparseMatrix<cplx>, Eigen::COLAMDOrdering<int>> plu;
+        // 64-bit indices: the factors' fill passes 2^31 entries on large free surfaces (KCS following waves lambda/L 0.5,
+        // 661k unknowns: Eigen's int index overflowed in copy_to_ucol, a segfault at 210 GB)
+        using sp_matrix_l = Eigen::SparseMatrix<cplx, Eigen::ColMajor, std::int64_t>;
+        using sp_lu = Eigen::SparseLU<sp_matrix_l, Eigen::COLAMDOrdering<std::int64_t>>;
+        std::vector<std::unique_ptr<sp_lu>> plu;           // per block
+        std::vector<std::vector<int>> pblk;                // per block its unknowns (ascending)
+        std::vector<int> powner;                           // per unknown the block that owns it
+        std::vector<Eigen::SparseMatrix<cplx, Eigen::RowMajor, std::int64_t>> prow;   // per block its rows of the near field
         cplx_block_operator Aop, Pop;
         if(iter)
         {
@@ -1731,17 +1738,107 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             for(int k = 0; k < MF.outerSize(); ++k)
                 for(Eigen::SparseMatrix<cplx>::InnerIterator itr(MF, k); itr; ++itr)
                     mt.push_back({nH + (int)itr.row(), (int)itr.col(), itr.value()});
-            Eigen::SparseMatrix<cplx> Mn(N, N);
+            sp_matrix_l Mn(N, N);
             Mn.setFromTriplets(mt.begin(), mt.end());
             mt.clear();
-            plu.analyzePattern(Mn);
-            plu.factorize(Mn);
-            if(plu.info() != Eigen::Success) throw std::runtime_error("seakeeping (Rankine): the near-field preconditioner is singular");
-            Pop = [&](const Eigen::MatrixXcd &X, Eigen::MatrixXcd &Y) {Y = plu.solve(X);};
+            // the blocks: the free surface cut along x into nb slabs of equal counts, each slab's own unknowns those
+            // with x in [xb_s, xb_s+1) and its block those within precond_overlap dx of it; the hull's unknowns by the
+            // x of their centroids alike
+            const int nb = std::max(1, (int)std::ceil((double)N/o.precond_block));
+            pblk.assign(nb, {});
+            powner.assign(N, 0);
+            if(nb == 1)
+            {
+                pblk[0].resize(N);
+                for(int j = 0; j < N; ++j) pblk[0][j] = j;
+            }
+            else
+            {
+                std::vector<double> xs(nF);
+                for(int k = 0; k < nF; ++k) xs[k] = fs[k].c(0);
+                std::sort(xs.begin(), xs.end());
+                std::vector<double> xb(nb + 1);
+                xb[0] = -1.0e300; xb[nb] = 1.0e300;
+                for(int s = 1; s < nb; ++s) xb[s] = xs[(size_t)s*nF/nb];
+                const double ov = o.precond_overlap*dx;
+                for(int j = 0; j < N; ++j)
+                {
+                    const double x = j < nH ? hull[j].c(0) : fs[j - nH].c(0);
+                    for(int s = 0; s < nb; ++s)
+                    {
+                        if(x >= xb[s] && x < xb[s + 1]) powner[j] = s;
+                        if(x >= xb[s] - ov && x < xb[s + 1] + ov) pblk[s].push_back(j);
+                    }
+                }
+            }
+            plu.resize(nb);
+            if(nb > 1) prow.resize(nb);
+            std::vector<int> ok(nb, 1);
+            long nzl = 0, nzu = 0;
+            size_t nmax = 0;
+            for(int s = 0; s < nb; ++s) nmax = std::max(nmax, pblk[s].size());
+            #pragma omp parallel for schedule(dynamic) reduction(+:nzl, nzu)
+            for(int s = 0; s < nb; ++s)
+            {
+                plu[s] = std::make_unique<sp_lu>();
+                if(nb == 1)
+                {
+                    plu[s]->analyzePattern(Mn);
+                    plu[s]->factorize(Mn);
+                }
+                else
+                {
+                    std::vector<int> loc(N, -1);
+                    for(int a = 0; a < (int)pblk[s].size(); ++a) loc[pblk[s][a]] = a;
+                    std::vector<Eigen::Triplet<cplx, std::int64_t>> bt;
+                    for(int a = 0; a < (int)pblk[s].size(); ++a)
+                        for(sp_matrix_l::InnerIterator itr(Mn, pblk[s][a]); itr; ++itr)
+                            if(loc[itr.row()] >= 0) bt.push_back({loc[itr.row()], a, itr.value()});
+                    sp_matrix_l Mb(pblk[s].size(), pblk[s].size());
+                    Mb.setFromTriplets(bt.begin(), bt.end());
+                    bt.clear();
+                    for(int j = 0; j < N; ++j)
+                        for(sp_matrix_l::InnerIterator itr(Mn, j); itr; ++itr)
+                            if(loc[itr.row()] >= 0) bt.push_back({loc[itr.row()], j, itr.value()});
+                    prow[s].resize(pblk[s].size(), N);
+                    prow[s].setFromTriplets(bt.begin(), bt.end());
+                    bt.clear(); bt.shrink_to_fit();
+                    plu[s]->analyzePattern(Mb);
+                    plu[s]->factorize(Mb);
+                }
+                ok[s] = plu[s]->info() == Eigen::Success;
+                nzl += (long)plu[s]->nnzL(); nzu += (long)plu[s]->nnzU();
+            }
+            for(int s = 0; s < nb; ++s)
+                if(!ok[s]) throw std::runtime_error("seakeeping (Rankine): the near-field preconditioner is singular");
+            const long nzM = (long)Mn.nonZeros();
+            Mn = sp_matrix_l();
+            // several blocks: multiplicative Schwarz, the blocks swept along x and back (symmetric block Gauss-Seidel,
+            // each block's residual with the near field's rows); the blocks solved independently (additive) left the
+            // free surface's transport along x to GMRES: KCS lambda/L 1.5 in 4 blocks, residual 4e-6 after 3000
+            // iterations against 64 with one block
+            Pop = [&, nb](const Eigen::MatrixXcd &X, Eigen::MatrixXcd &Y)
+            {
+                if(nb == 1) {Y = plu[0]->solve(X); return;}
+                Y = Eigen::MatrixXcd::Zero(X.rows(), X.cols());
+                for(int pass = 0; pass < 2; ++pass)
+                    for(int q = 0; q < nb; ++q)
+                    {
+                        const int s = pass == 0 ? q : nb - 1 - q;
+                        if(pass == 1 && q == 0) continue;           // the last block of the first sweep: already solved
+                        const std::vector<int> &b = pblk[s];
+                        Eigen::MatrixXcd R = prow[s]*Y;
+                        #pragma omp parallel for
+                        for(int a = 0; a < (int)b.size(); ++a) R.row(a) = X.row(b[a]) - R.row(a);
+                        const Eigen::MatrixXcd D = plu[s]->solve(R);
+                        for(int a = 0; a < (int)b.size(); ++a) Y.row(b[a]) += D.row(a);
+                    }
+            };
             if(o.verbose)
                 std::printf("seakeeping (Rankine): H-matrix stored %.3f (hull rows) %.3f (free surface) of dense, max rank %d; "
-                            "preconditioner %ld near entries, %.1f s\n",
-                            HH->ratio(), HF->ratio(), std::max(HH->max_rank(), HF->max_rank()), (long)Mn.nonZeros(), secs() - tp);
+                            "preconditioner %ld near entries, %d block%s (largest %ld unknowns), its LU %ld + %ld, %.1f s\n",
+                            HH->ratio(), HF->ratio(), std::max(HH->max_rank(), HF->max_rank()), nzM, nb, nb == 1 ? "" : "s",
+                            (long)nmax, nzl, nzu, secs() - tp);
         }
         // the products of the influence with the sources: phi (f4 S), grad phi at the hull; grad phi (x, y) on the free surface
         auto mul_S = [&](const Eigen::MatrixXcd &s) -> Eigen::MatrixXcd {return iter ? HH->apply(0, s) : Eigen::MatrixXcd(Sh.cast<cplx>()*s);};

@@ -254,7 +254,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
            [pair <d> [whole]] [ship2 <mesh> [scale <s>] at <x> <y> <z> gyration2 <kxx> <kyy> <kzz> [mass2 <m>] [cog2 <x> <y> <z>]] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
-           [gmres_maxit <n>]
+           [gmres_maxit <n>] [precond_block <n>] [precond_overlap <grid steps>]
 ```
 
 `panel_solver::seakeeping` (coral_panel_forward.cpp), one body, deep water, the ship advancing along +x. The radiation
@@ -713,7 +713,23 @@ of the near field (the dense blocks with the same operator). Unit test: Wigley I
 damping zones) A, B, X, xi and both added resistances within 1e-6 of the dense LU. KCS 100 x 16 at Fn 0.26 (1884 + 5874
 half panels, N = 7758, one thread): the H-matrices 17 % of the dense storage (largest rank 32), built in 1.0 s, the
 preconditioner 2.1 s, GMRES 53 iterations in 4.4 s: 8.3 s per parity instead of 23.5 s, 1.8 GB instead of 3.9 GB,
-heave, pitch and both added resistances the same to the digits printed. Maruo's far-field integral evaluates the exponential
+heave, pitch and both added resistances the same to the digits printed.
+
+The preconditioner on blocks (`precond_block` 100000 unknowns, `precond_overlap` 40 grid steps): above precond_block
+unknowns the near field is factorised in nb = ceil(N / precond_block) blocks, the free surface cut along x into slabs of
+equal counts, each widened by precond_overlap dx on both sides, the hull's panels with the slabs their centroids lie in;
+the blocks are factorised in parallel and swept along x and back (multiplicative Schwarz: symmetric block Gauss-Seidel,
+each block's residual from its rows of the near field). At most precond_block unknowns: one block, the whole near field,
+as before (KCS lambda/L 1.5: the same to the digits printed). The sparse LU has 64-bit indices. Why: the factors' fill grows much faster than N (KCS
+following waves, COLAMD: 68k unknowns 3.6e8 entries, 78k 5.4e8; Eigen's AMD and natural orderings worse); at lambda/L 0.5
+(tau 0.07, 6200 + 654784 unknowns) the single LU passed 2^31 entries and Eigen's int index overflowed (a segfault in
+copy_to_ucol after 4.7 h at 210 GB, jobs 3301, 2799, 2801). KCS following lambda/L 1.5 (67820 unknowns, 4 blocks of
+20000): the same heave and pitch to 7 digits; GMRES iterations 64 (one block), 481 (overlap 10 dx), 99 (40 dx), 93
+(80 dx), 351 (2 blocks, 10 dx). Tried and dropped: the blocks solved independently (additive Schwarz: residual 4e-6 after
+3000 iterations, the free surface's transport along x lost) and the near field cut at 3 dx (residual 0.32 after 3000).
+Unit test: Wigley III head waves on 2 blocks of 1000, overlap 4 and 40 dx, = dense LU within 5e-7.
+
+Maruo's far-field integral evaluates the exponential
 integral of each panel and its mirror image once per m and sign of n for both passes (held fixed, free) and every parity
 together (before: once per combination, pass and sign, 8 times as often): KCS 100 x 16, two frequencies, 59.8 s in all
 before, 28.3 s now, the results the same to the last digit. Without OpenMP (Apple clang

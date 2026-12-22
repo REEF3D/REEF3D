@@ -3363,6 +3363,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(!(rk.aca_eps > 0.0) || !(rk.aca_eta > 0.0) || rk.aca_leaf < 1 || !(rk.gmres_tol > 0.0) || rk.gmres_restart < 1
                    || rk.gmres_maxit < 1)
                     it.fail("aca_eps, aca_eta, gmres_tol: positive; aca_leaf, gmres_restart, gmres_maxit: at least 1");
+                rk.precond_block = (int)it.get("precond_block", (double)rk.precond_block);
+                rk.precond_overlap = it.get("precond_overlap", rk.precond_overlap);
+                if(rk.precond_block < 1000 || !(rk.precond_overlap >= 0.0))
+                    it.fail("precond_block <n>: at least 1000; precond_overlap <grid steps>: not negative");
                 if(check_only) continue;  // read, not computed
                 try
                 {

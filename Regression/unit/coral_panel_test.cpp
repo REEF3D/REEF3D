@@ -1608,6 +1608,20 @@ static void test_rankine_iterative()
         std::snprintf(msg, sizeof(msg), "Rankine iterative (H-matrix, GMRES) = dense LU, %s: A, B within %.1e, %.1e; X, xi %.1e, %.1e; "
                       "raw far %.1e near %.1e", name, eA, eB, eX, ex, er, en);
         check(std::max({eA, eB, eX, ex}) < 1e-5 && er < 1e-4 && en < 1e-4, msg);
+        if(cs != 0) continue;
+        // the preconditioner on blocks (precond_block; multiplicative Schwarz along x): the same solution
+        for(const double ov : {4.0, 40.0})
+        {
+            rankine_options rb = ri;
+            rb.precond_block = 1000; rb.precond_overlap = ov;
+            rb.verbose = getenv("CORAL_TEST_VERBOSE") != nullptr;
+            const seakeeping_result c = rankine_seakeeping(pm, rb).solve(sc)[0];
+            const double fA = relm(c.A.cast<std::complex<double>>(), a.A.cast<std::complex<double>>()), fB = relm(c.B.cast<std::complex<double>>(), a.B.cast<std::complex<double>>());
+            const double fX = relm(c.X, a.X), fx = relm(c.xi, a.xi), fr = std::fabs(c.raw - a.raw)/std::fabs(a.raw);
+            check(std::max({fA, fB, fX, fx}) < 1e-5 && fr < 1e-4,
+                  fmt("Rankine iterative, the preconditioner on blocks of 1000 unknowns, overlap %.0f dx = dense LU: A, B within %.1e, %.1e; "
+                      "xi %.1e, raw far %.1e", ov, std::max(fA, fB), std::max(fX, fx), fr));
+        }
     }
     // several headings at one encounter frequency solved together (one system, a diffraction column per heading) = each
     // alone: 120, 150 and 180 deg (oblique: both parities), the wave frequency of each from w_e; dense and iterative
