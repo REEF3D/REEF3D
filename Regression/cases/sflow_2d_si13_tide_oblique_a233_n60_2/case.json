@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_si13_tide_oblique",
+ "ctrl_add": [
+  "N 60 2",
+  "A 233 1"
+ ],
+ "same_as": "sflow_2d_si13_tide_oblique_n60_3",
+ "same_as_rtol": 0.0001,
+ "description": "sflow_2d_si13_tide_oblique on the reference device in single precision (N 60 2) with A 233 1; within 1e-4 of the device in double from the zero start (needs patch Metal GPU/SFLOW/0067).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "tide",
+  "device",
+  "solver"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): A 233 1, the start value of the hydrostatic eta solve (sflow_device_si.cpp si_begin sis_guess, si_rows_guess, sis_wd_rows pass 2, sfx_cgini sc 19)"
+ ],
+ "architect": "Hans Bihs"
+}
