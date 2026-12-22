@@ -363,7 +363,7 @@ public:
     int pseudoiter = 50;        // split-impulse iterations
     double sor = 1.0;           // relaxation factor of the Gauss-Seidel updates
     int inner = 2;              // passes over the contacts of one body pair within a sweep
-    int marginmode = 1;         // contact margin: 1 per pair from velocity bounds of the particles, 0 one for the step from the fastest particle
+    int marginmode = 1;         // contact margin per pair from velocity bounds of the particles (0, for the unit test: one for the step from the fastest particle)
     int idleskip = 8;           // contacts without impulse are visited in every n-th sweep only (0: in all)
     int polishstart = 20;       // resting contacts: sweeps before the first exact solve of the sticking contacts (polish)
     int polishevery = 40;       // sweeps to the next attempt, doubled after each (0: no polish)
