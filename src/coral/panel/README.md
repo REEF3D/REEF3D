@@ -948,8 +948,15 @@ field on the KCS"): uniform stream, lambda/L 1.5, Fn 0.26, sigma of the ship hel
 8.77 / 7.36 / 5.56 / 5.31 before, 4.55 / 4.71 / 4.77 / 5.22 now (near field 4.92 / 4.87 / 4.83 / 4.82). The motions
 change in the third digit (pitch 0.660 -> 0.661 on 220 stations; the free-surface grid follows the waterline), the
 near field by up to 3 % on the KCS (it leaves out the edges under a counter, `wl_min_nh`) and 0.5 to 4 % on the
-KVLCC2 at 2 knots (validation/24). Not measured: the zero-speed near-field drift, the lid and the second-order
-terms on these hulls (they lost a quarter to a half of the waterline before).
+KVLCC2 at 2 knots (validation/24). The zero-speed near-field drift on these hulls (they lost a quarter to a half of
+the waterline before) was wrong and is repaired by it (fnpf-coral validation/28_drift_208; CORAL 192 -> 211, N/m2,
+far field and control surface unchanged): KCS 220 stations, free, head waves, surge at w 3 / 4 / 5 rad/s near field
+99 / 140 / 396 -> -755 / -2031 / -1412 against the far field's -807 / -2072 / -1425; beam waves, sway 2020 / 9568 ->
+14621 / 31603 at w 4 / 5 against 13330 / 30414; KVLCC2 160 stations, head waves, w 4 / 5 / 6: 6 / -414 / -378 ->
+-2365 / -2381 / -1728 against -2128 / -2341 / -1692. Now the near field is within 1 - 3 % of the far field in surge on
+the KCS above w 3.5 and 2 - 11 % on the KVLCC2, 2 - 10 % in sway. The quadratic QTF's diagonal is this near field. With
+`lid` the far field moves by up to 9 % at single frequencies on the KCS with 160 stations (-2132 -> -1946 at w 4.5; 220
+stations 2 %): the default lid is coarse in a slender waterline, as above.
 
 `add_lid` changes with it: `panel_mesh::wigley` hulls placed with `append` had 8 of 100 waterline edges (30 x 6 and
 20 x 6 side by side; vertices 7e-6 m off z = 0 against 1e-6), so no lid panel was added at all; now 64. The default
