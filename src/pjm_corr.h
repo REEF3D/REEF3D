@@ -31,6 +31,7 @@ Author: Hans Bihs
 class heat;
 class concentration;
 class density;
+class pjm_corr_device;
 
 using namespace std;
 
@@ -74,6 +75,11 @@ private:
 	
     
     density *pd;
+
+    // N 60: the projection on the device (pjm_corr_device.h); false: the projection of the host
+    bool device_start(fdm*,lexer*,poisson*,ghostcell*,field&,field&,field&,double);
+    pjm_corr_device *pdev = nullptr;
+    bool pdevoff = false;
 };
 
 

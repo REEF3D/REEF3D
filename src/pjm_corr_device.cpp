@@ -1,0 +1,682 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"pjm_corr_device.h"
+#include"cfd_device_kernels.h"
+#include"reefmg_device.h"
+#include"lexer.h"
+#include"fdm.h"
+#include"ghostcell.h"
+#include"density_f.h"
+#include"bc_noflux.h"
+#include"pic_gfm.h"
+#include"solid_closed.h"
+#include"CPM.h"
+#include"rheology_cfd_3phase.h"
+#include<climits>
+#include<cstring>
+#include<cstdlib>
+#include<cmath>
+#include<unistd.h>
+
+pjm_corr_device::pjm_corr_device(lexer *p)
+{
+    if(const char *e=getenv("REEF3D_CFD_DEVICE_PCHECK"))
+    chk = (e[0]=='1');
+
+    ptol = MAX(p->N44,1.0e-6);
+
+    if(const char *e=getenv("REEF3D_CFD_DEVICE_PTOL"))
+    if(atof(e)>0.0)
+    ptol = atof(e);
+
+    sweeps = p->N19>0 ? p->N19 : 2;
+}
+
+pjm_corr_device::~pjm_corr_device()
+{
+    delete rmg;
+    delete dev;
+}
+
+bool pjm_corr_device::use(lexer *p, density *pd)
+{
+    if(p->N60<=0)
+    return false;
+
+    const char *e = getenv("REEF3D_CFD_DEVICE_PROJECTION");
+
+    if(e!=nullptr && e[0]=='0')
+    return false;
+
+    // the reference device in double keeps the numbers of the CPU code: the solve of the host
+    if(p->N60==3 && !(e!=nullptr && e[0]=='1'))
+    return false;
+
+    const char *why = nullptr;
+
+    if(p->M10>1)
+    why = "more than one rank";
+    else if(p->j_dir==0)
+    why = "a 2D grid";
+    else if(p->G1>0 || p->amr_patch>0)
+    why = "the mesh refinement (G 1)";
+    else if(p->periodic1>0 || p->periodic2>0 || p->periodic3>0)
+    why = "periodic sides";
+    else if(dynamic_cast<density_f*>(pd)==nullptr)
+    why = "another density than the two-phase density of the level set";
+    else if(p->W30>0 || p->W32>0)
+    why = "compressible air (W 30, W 32)";
+    else if(gfm_single(p))
+    why = "the single phase of PIC (F 81)";
+    else if(p->X49>0)
+    why = "the share of the direct forcing in the faces (X 49)";
+    else if(solid_walls(p))
+    why = "closed faces in solids and the bed (D 32, D 1 2)";
+    else if(CPM::coupled!=nullptr)
+    why = "the two-way coupling of CPM";
+    else if(rheology_cfd_3phase::self!=nullptr)
+    why = "the three-phase slide";
+
+    if(why!=nullptr)
+    {
+        static bool said = false;
+        if(!said && p->mpirank==0)
+        cout<<"N 60: "<<why<<" is not in the projection of the device - the projection runs on the CPU"<<endl;
+        said = true;
+        return false;
+    }
+
+    return true;
+}
+
+void pjm_corr_device::off(lexer *p, const char *why)
+{
+    failed = true;
+
+    if(p->mpirank==0)
+    cout<<"N 60: "<<why<<" - the projection runs on the CPU"<<endl;
+}
+
+// the levels of the hierarchy of the whole grid, as reefmg_core::device_setup makes them for one rank
+static void pjm_rmg_levels(lexer *p, std::vector<rmg_level_desc> &rdesc, std::vector<std::vector<double> > &rhx,
+                           std::vector<std::vector<double> > &rhy)
+{
+    const int gx0 = p->knox, gy0 = p->knoy, nz = p->knoz;
+    std::vector<double> gx(gx0+2,1.0), gy(gy0+2,1.0);
+
+    for(int ii=0; ii<gx0+2; ++ii)
+    gx[ii] = p->DXN[p->marge-1+ii];
+    for(int jj=0; jj<gy0+2; ++jj)
+    gy[jj] = p->DYN[p->marge-1+jj];
+    gx[0] = gx[1]; gx[gx0+1] = gx[gx0];
+    gy[0] = gy[1]; gy[gy0+1] = gy[gy0];
+
+    double Hx=0.0, Hy=0.0;
+    for(int ii=0; ii<gx0; ++ii) Hx += gx[ii+1];
+    for(int jj=0; jj<gy0; ++jj) Hy += gy[jj+1];
+    Hx /= MAX(gx0,1);
+    Hy /= MAX(gy0,1);
+
+    rmg_level_desc d0 = {gx0,gy0,nz,1,1,1};
+    rdesc.push_back(d0);
+    rhx.push_back(gx);
+    rhy.push_back(gy);
+
+    int ax=gx0, ay=gy0;
+
+    while(true)
+    {
+        const bool cx = ax>=8 || (ax>=2 && ay>=8);
+        const bool cy = ay>=8 || (ay>=2 && ax>=8);
+        int rx = cx ? 2 : 1, ry = cy ? 2 : 1;
+
+        if(cx && cy)
+        {
+        const double r = Hx/Hy;
+        if(r> 1.41421356) rx=1;
+        if(r< 0.70710678) ry=1;
+        }
+
+        if(rx==1 && ry==1)
+        break;
+
+        const int bx = (rx==2) ? (ax+1)/2 : ax;
+        const int by = (ry==2) ? (ay+1)/2 : ay;
+        if(rx==2) Hx *= 2.0;
+        if(ry==2) Hy *= 2.0;
+
+        const std::vector<double> px = rhx.back(), py = rhy.back();
+        std::vector<double> cxw(bx+2,1.0), cyw(by+2,1.0);
+
+        for(int I0=0; I0<bx; ++I0)
+        {
+            double w=0.0;
+            for(int q=0; q<rx; ++q) if(rx*I0+q<ax) w += px[rx*I0+q+1];
+            cxw[I0+1] = (w>0.0 ? w : 1.0);
+        }
+
+        for(int J0=0; J0<by; ++J0)
+        {
+            double w=0.0;
+            for(int q=0; q<ry; ++q) if(ry*J0+q<ay) w += py[ry*J0+q+1];
+            cyw[J0+1] = (w>0.0 ? w : 1.0);
+        }
+
+        cxw[0] = cxw[1]; cxw[bx+1] = cxw[bx];
+        cyw[0] = cyw[1]; cyw[by+1] = cyw[by];
+
+        rmg_level_desc d = {bx,by,nz,rx,ry,0};
+        rdesc.push_back(d);
+        rhx.push_back(cxw);
+        rhy.push_back(cyw);
+        ax = bx;
+        ay = by;
+    }
+}
+
+bool pjm_corr_device::build(lexer *p, fdm *a)
+{
+    ncell = long(p->imax)*p->jmax*p->kmax;
+    nbox = long(p->knox)*p->knoy*p->knoz;
+
+    const int kno[3] = {p->knox, p->knoy, p->knoz};
+    long len[3];
+    for(int d=0; d<3; ++d)
+    len[d] = kno[d] + 2*marge;
+
+    long o = 0;
+    oU = o;   o += ncell;
+    oV = o;   o += ncell;
+    oW = o;   o += ncell;
+    oPHI = o; o += ncell;
+    oPR = o;  o += ncell;
+    for(int d=0; d<3; ++d)
+    {
+    oN[d] = o; o += len[d];
+    oP[d] = o; o += len[d];
+    oS[d] = o; o += len[d];
+    }
+
+    // level 0 of the hierarchy: the smoother's couplings in half precision unless N 21 32, the vectors of
+    // the Krylov solve
+    const bool h16 = (p->N21!=32);
+    std::vector<rmg_level_desc> rdesc;
+    std::vector<std::vector<double> > rhx, rhy;
+    pjm_rmg_levels(p,rdesc,rhx,rhy);
+
+    const rmg_layout lay(p->knox,p->knoy,p->knoz,h16,true);
+    const long page = sysconf(_SC_PAGESIZE)>0 ? sysconf(_SC_PAGESIZE) : 16384;
+
+    rsk = lay.sk; rsi = lay.si; rhh = lay.hh;
+    rP = lay.off[RMG_P]/4;
+    rD = (lay.off[RMG_N]-lay.off[RMG_P])/4;
+    rF = lay.off[RMG_F]/4;
+    rU = lay.off[RMG_U]/4;
+    rA = lay.off[RMG_ACT];
+    bM = ((lay.bytes+page-1)/page)*page;
+
+    bool even = (lay.off[RMG_N]-lay.off[RMG_P])%4==0 && lay.off[RMG_P]%4==0 && lay.off[RMG_F]%4==0 && lay.off[RMG_U]%4==0;
+    for(int m=1; m<7; ++m)
+    if(lay.off[RMG_P+m]-lay.off[RMG_P] != m*(lay.off[RMG_N]-lay.off[RMG_P]))
+    even = false;
+
+    std::string err;
+
+    if(o>=long(INT_MAX) || bM+3*nbox>=long(INT_MAX) || lay.sk*long(p->knoz)>=long(INT_MAX))
+    err = "the grid is too large for the offsets of the kernels";
+    else if(!even)
+    err = "the rows of the REEFMG level are not evenly spaced";
+    else
+    dev = cfd_device::shared(p->N60,err);
+
+    if(dev==nullptr)
+    {
+        off(p,err.c_str());
+        return false;
+    }
+
+    dev->build(o,16);
+
+    fx = dev->fixed(bM+3*nbox);
+
+    if(fx==nullptr)
+    {
+        off(p,"the device has no block of memory to share with the REEFMG device");
+        return false;
+    }
+
+    rmg = reefmg_device_create(p->N60==1 ? 1 : 2,err);
+
+    if(rmg!=nullptr && !rmg->build(rdesc,0,0,h16,fx,err))
+    {
+    delete rmg;
+    rmg = nullptr;
+    }
+
+    if(rmg==nullptr)
+    {
+        err = "the REEFMG device: "+err;
+        off(p,err.c_str());
+        return false;
+    }
+
+    nlev = int(rdesc.size());
+
+    for(int l=0; l<nlev; ++l)
+    {
+    float *hx = (float*)rmg->arr(l,RMG_HX), *hy = (float*)rmg->arr(l,RMG_HY);
+    for(int ii=0; ii<rdesc[l].nx+2; ++ii) hx[ii] = float(rhx[l][ii]);
+    for(int jj=0; jj<rdesc[l].ny+2; ++jj) hy[jj] = float(rhy[l][jj]);
+    }
+
+    // the spacings, entry idx + marge: DXN[IP], DXP[IP], and DXP[IP] + DXP[IM1] (interface_width.h)
+    double *DN[3] = {p->DXN, p->DYN, p->DZN};
+    double *DP[3] = {p->DXP, p->DYP, p->DZP};
+
+    for(int d=0; d<3; ++d)
+    {
+        std::vector<double> dn(len[d],0.0), dp(len[d],0.0), sp(len[d],0.0);
+
+        for(int idx=-marge; idx<kno[d]+marge; ++idx)
+        {
+        dn[idx+marge] = DN[d][idx+marge];
+        dp[idx+marge] = DP[d][idx+marge];
+        }
+
+        for(int idx=-marge+1; idx<kno[d]+marge; ++idx)
+        sp[idx+marge] = DP[d][idx+marge] + DP[d][idx-1+marge];
+
+        dev->put(oN[d],dn.data(),len[d]);
+        dev->put(oP[d],dp.data(),len[d]);
+        dev->put(oS[d],sp.data(),len[d]);
+    }
+
+    if(p->mpirank==0)
+    cout<<"N 60 "<<p->N60<<": the projection on the device: "<<dev->name()<<" - the rows from the level set by a kernel, "
+        <<nlev<<" levels of REEFMG on "<<rmg->name()<<", BiCGStab in single precision to "<<ptol
+        <<", the correction of the pressure and the velocities by a kernel"<<endl;
+
+    return true;
+}
+
+// The bytes of the kernels from the flags, as poisson_pcorr::start treats the faces of a cell: byte 0 the
+// faces with a zero normal gradient (the coupling leaves the diagonal), byte 1 the faces with the correction
+// 0 outside (the coupling stays in the diagonal), byte 2 the loops of the cell. Bit of a face: 0 x+, 1 x-,
+// 2 y+, 3 y-, 4 z+, 5 z-. false with the reason printed: a grid the kernels do not cover
+bool pjm_corr_device::masks(lexer *p, fdm *a)
+{
+    const int *fl[4] = {p->flag4, p->flag1, p->flag2, p->flag3};
+
+    for(int m=0; m<4; ++m)
+    {
+    sf[m].assign(fl[m],fl[m]+ncell);
+    in[m].assign(size_t(ncell),0);
+    }
+
+    std::vector<int> noflux, outlet;
+    bc_noflux_mask(p,noflux,BC_NOFLUX_WALLS|BC_NOFLUX_INFLOW);
+    bc_noflux_mask(p,outlet,BC_PATCH_OUTLET);
+
+    // the sides in the order of the bits; cs the side of bc_noflux_mask (1 x-, 2 y+, 3 y-, 4 x+, 5 z-, 6 z+)
+    const int di[6] = {1,-1,0,0,0,0};
+    const int dj[6] = {0,0,1,-1,0,0};
+    const int dk[6] = {0,0,0,0,1,-1};
+    const int cs[6] = {4,1,2,3,6,5};
+
+    // outflow_pressure.h gives another value than the pressure of the cell
+    const bool pfix = ((p->B77==1 || p->B77==3 || p->B77==4) && (p->F50==2 || p->F50==3) && !(p->B90>0 && (p->B99==1 || p->B99==2)))
+                      || p->B77==10;
+
+    unsigned char *M = fx + bM;
+    std::memset(M,0,size_t(3*nbox));
+
+    const char *why = nullptr;
+    long ndirichlet = 0;
+    long pin_g = -1, top_g = -1;
+    int pin_bit = 0, pin_side = 0, top_bit = 0;
+
+    LOOP
+    {
+        const long g = (long(i)*p->knoy + j)*p->knoz + k;
+        int mn = 0, md = 0;
+
+        if(outlet[IJK]!=0)
+        why = "a patch outlet";
+
+        if(a->porosity(i,j,k)!=1.0)
+        why = "a porous medium";
+
+        for(int q=0; q<6; ++q)
+        {
+            const int nb = p->flag4[(i+di[q]-p->imin)*p->jmax*p->kmax + (j+dj[q]-p->jmin)*p->kmax + k+dk[q]-p->kmin];
+
+            if(a->porosity(i+di[q],j+dj[q],k+dk[q])!=1.0)
+            why = "a porous medium";
+
+            if(nb>0)
+            continue;
+
+            if(nb==0)
+            {
+            why = "a cell without a flag next to the fluid";
+            continue;
+            }
+
+            if(noflux[IJK] & (1<<(cs[q]-1)))
+            {
+                mn |= 1<<q;
+
+                // the face that keeps the correction 0 in a closed domain, as poisson_pcorr chooses it: the
+                // first face z+ in the order of the loop, without one the first face (the sides 1 to 6
+                // of a cell)
+                if(pin_g<0 || (pin_g==g && cs[q]<pin_side))
+                {
+                pin_g = g;
+                pin_bit = q;
+                pin_side = cs[q];
+                }
+
+                if(cs[q]==6 && top_g<0)
+                {
+                top_g = g;
+                top_bit = q;
+                }
+            }
+
+            else
+            {
+            md |= 1<<q;
+            ++ndirichlet;
+
+            // an outflow face whose pressure is not that of the cell: the value of the correction there
+            // is outflow_pressure() - p, not 0
+            if(q==0 && p->IO[Ip1JK]==2 && pfix)
+            why = "an outflow with a fixed pressure (B 77)";
+            }
+        }
+
+        M[3*g] = (unsigned char)mn;
+        M[3*g+1] = (unsigned char)md;
+        M[3*g+2] = 1;
+        in[0][IJK] = 1;
+    }
+
+    // a closed domain: one face keeps the fixed value as the level of the pressure
+    if(ndirichlet==0)
+    {
+        if(pin_g<0)
+        why = "a domain without a boundary face";
+        else
+        {
+        if(top_g>=0)
+        {
+        pin_g = top_g;
+        pin_bit = top_bit;
+        }
+
+        M[3*pin_g] = (unsigned char)(M[3*pin_g] & ~(1<<pin_bit));
+        M[3*pin_g+1] = (unsigned char)(M[3*pin_g+1] | (1<<pin_bit));
+        }
+    }
+
+    // the velocities of the loops: both cells of the face are cells of the level
+    ULOOP
+    {
+        if(p->flag4[IJK]<=0 || p->flag4[Ip1JK]<=0)
+        why = "a velocity of the loop at a cell outside the fluid";
+
+        fx[bM + 3*((long(i)*p->knoy + j)*p->knoz + k) + 2] |= 2;
+        in[1][IJK] = 1;
+    }
+
+    VLOOP
+    {
+        if(p->flag4[IJK]<=0 || p->flag4[IJp1K]<=0)
+        why = "a velocity of the loop at a cell outside the fluid";
+
+        fx[bM + 3*((long(i)*p->knoy + j)*p->knoz + k) + 2] |= 4;
+        in[2][IJK] = 1;
+    }
+
+    WLOOP
+    {
+        if(p->flag4[IJK]<=0 || p->flag4[IJKp1]<=0)
+        why = "a velocity of the loop at a cell outside the fluid";
+
+        fx[bM + 3*((long(i)*p->knoy + j)*p->knoz + k) + 2] |= 8;
+        in[3][IJK] = 1;
+    }
+
+    if(why!=nullptr)
+    {
+        std::string s = std::string(why)+" is not in the projection of the device";
+        off(p,s.c_str());
+        return false;
+    }
+
+    return true;
+}
+
+void pjm_corr_device::par(lexer *p, cfd_host_par &H, double alpha) const
+{
+    H.imin=p->imin; H.jmin=p->jmin; H.kmin=p->kmin;
+    H.imax=p->imax; H.jmax=p->jmax; H.kmax=p->kmax;
+    H.si=p->jmax*p->kmax; H.sj=p->kmax;
+    H.knox=p->knox; H.knoy=p->knoy; H.knoz=p->knoz;
+    H.ulast=p->ulast; H.vlast=p->vlast; H.wlast=p->wlast;
+    H.jdir=p->j_dir; H.mg=marge;
+
+    H.aU=int(oU); H.aV=int(oV); H.aW=int(oW); H.aPHI=int(oPHI); H.aPG=int(oPR);
+    H.aN0=int(oN[0]); H.aN1=int(oN[1]); H.aN2=int(oN[2]);
+    H.aP0=int(oP[0]); H.aP1=int(oP[1]); H.aP2=int(oP[2]);
+    H.aNX=int(oN[0]); H.aNY=int(oN[1]); H.aNZ=int(oN[2]);
+    H.aPX=int(oS[0]); H.aPY=int(oS[1]); H.aPZ=int(oS[2]);
+
+    H.psirho=p->psi_rho;
+    H.f45=p->F45;
+    H.w1=p->W1;
+    H.w3=p->W3;
+    H.pi=PI;
+
+    H.dtu=alpha*p->dt;
+    H.rdt=1.0/(alpha*p->dt);
+
+    H.bM=int(bM);
+    H.rP=int(rP); H.rD=int(rD); H.rF=int(rF); H.rU=int(rU); H.rA=int(rA);
+    H.rsk=int(rsk); H.rsi=int(rsi); H.rhh=int(rhh);
+}
+
+bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w, double alpha)
+{
+    if(failed)
+    return false;
+
+    const bool tm = cfd_device_clock::on();
+    t0 = tm ? cfd_device_clock::now() : 0.0;
+
+    if(dev==nullptr && !build(p,a))
+    return false;
+
+    // the bytes again when a flag changed
+    const int *fl[4] = {p->flag4, p->flag1, p->flag2, p->flag3};
+    bool same = (long(sf[0].size())==ncell);
+
+    for(int m=0; m<4 && same; ++m)
+    same = memcmp(sf[m].data(),fl[m],size_t(ncell)*sizeof(int))==0;
+
+    std::string err;
+
+    if(!same)
+    {
+        // nothing of the devices is at work on the block
+        dev->sync(err);
+
+        if(!masks(p,a))
+        return false;
+    }
+
+    const double t1 = tm ? cfd_device_clock::now() : 0.0;
+
+    dev->put(oU,u.V,ncell);
+    dev->put(oV,v.V,ncell);
+    dev->put(oW,w.V,ncell);
+    dev->put(oPHI,a->phi.V,ncell);
+    dev->put(oPR,a->press.V,ncell);
+
+    const double t2 = tm ? cfd_device_clock::now() : 0.0;
+
+    cfd_host_par H;
+    par(p,H,alpha);
+    dev->launch_fixed(CFK_prow,H);
+
+    // the REEFMG device works on level 0 next
+    if(!dev->sync(err))
+    {
+        err = "the device failed ("+err+")";
+        off(p,err.c_str());
+        return false;
+    }
+
+    if(tm)
+    {
+    const double t3 = cfd_device_clock::now();
+    tmask += t1-t0;
+    tput += t2-t1;
+    trow += t3-t2;
+    t0 = t3;
+    }
+
+    return true;
+}
+
+void pjm_corr_device::compare(lexer *p, fdm *a)
+{
+    const float *G = (const float*)fx;
+    const unsigned char *A = fx + rA;
+    double dmax[8] = {}, vmax[8] = {};
+    long nact = 0;
+
+    n=0;
+    LOOP
+    {
+        const long r = long(k)*rsk + long(i+1)*rsi + ((i+j)&1)*rhh + ((j+1)>>1);
+        const double hm[8] = {a->M.p[n], a->M.n[n], a->M.s[n], a->M.w[n], a->M.e[n], a->M.t[n], a->M.b[n], a->rhsvec.V[n]};
+
+        for(int m=0; m<8; ++m)
+        {
+        const double d = double(m<7 ? G[rP + m*rD + r] : G[rF + r]);
+        dmax[m] = MAX(dmax[m],fabs(d-hm[m]));
+        vmax[m] = MAX(vmax[m],fabs(hm[m]));
+        }
+
+        nact += A[r];
+        ++n;
+    }
+
+    if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+    {
+        const char *nm[8] = {"p","n","s","w","e","t","b","rhs"};
+        cout<<"N 60 projection check: the rows of the kernel against the matrix of the host, largest difference / largest value:";
+        for(int m=0; m<8; ++m)
+        cout<<" "<<nm[m]<<" "<<dmax[m]<<" / "<<vmax[m];
+        cout<<"; "<<nact<<" of "<<n<<" rows active"<<endl;
+    }
+}
+
+bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w, double alpha, int &iter, double &relres)
+{
+    const bool tm = cfd_device_clock::on();
+    std::string err;
+
+    if(tm)
+    t0 = cfd_device_clock::now();
+
+    rmg->coarsen(nlev);
+    rmg->set_batch(batch);
+    double rel = 1.0;
+    const int it = rmg->krylov_gpu(nlev,sweeps,sweeps,0,16,1,ptol,MIN(MAX(p->N46,1),PMAXIT),rel);
+    batch = rmg->batch();
+
+    if(!rmg->sync(err))
+    {
+        err = "the REEFMG device failed ("+err+")";
+        off(p,err.c_str());
+        return false;
+    }
+
+    if(!(rel==rel))
+    p->solver_error = 1;
+
+    iter = it;
+    relres = rel;
+
+    const double t1 = tm ? cfd_device_clock::now() : 0.0;
+
+    cfd_host_par H;
+    par(p,H,alpha);
+    dev->launch_fixed(CFK_pvel,H);
+
+    if(!dev->sync(err))
+    {
+        err = "the device failed ("+err+")";
+        off(p,err.c_str());
+        return false;
+    }
+
+    const double t2 = tm ? cfd_device_clock::now() : 0.0;
+
+    dev->get_where(oU,in[1].data(),ncell,u.V);
+    dev->get_where(oV,in[2].data(),ncell,v.V);
+    dev->get_where(oW,in[3].data(),ncell,w.V);
+    dev->get_where(oPR,in[0].data(),ncell,a->press.V);
+
+    ++nstep;
+    niter += it;
+    worst = MAX(worst,rel);
+
+    if(tm)
+    {
+        const double t3 = cfd_device_clock::now();
+        tsol += t1-t0;
+        tvel += t2-t1;
+        tget += t3-t2;
+
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+        {
+            const double g = dev->gpu_time(), rg = rmg->gpu_time();
+            const double s = double(nstep);
+            cout<<"N 60 time projection on the device: per step "<<(tmask+tput+trow+tsol+tvel+tget)/s<<" s = flags "<<tmask/s
+                <<" + send "<<tput/s<<" + rows "<<trow/s<<" + solve "<<tsol/s<<" + correction "<<tvel/s<<" + read "<<tget/s
+                <<"  (GPU "<<(g-gpu0+rg-rgpu0)/s<<" s: kernels "<<(g-gpu0)/s<<", solve "<<(rg-rgpu0)/s<<"; "<<double(niter)/s<<" iterations, "
+                <<double(rmg->vcycles())/s<<" V-cycles per step, the worst residual reduction "<<worst<<")"<<endl;
+            tmask = tput = trow = tsol = tvel = tget = 0.0;
+            gpu0 = g;
+            rgpu0 = rg;
+            nstep = niter = 0;
+            worst = 0.0;
+            rmg->reset_vcycles();
+        }
+    }
+
+    return true;
+}
