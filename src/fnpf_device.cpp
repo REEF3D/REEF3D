@@ -2185,6 +2185,16 @@ std::string fnpf_device::solve_info() const
     else
     o<<"; the scalars of the outer BiCGStab on the host (REEFMG_DF_GPU=0)";
 
+    // the start values (A 321): what they leave of the residual, and what each stage solve needs
+    if(st_n[0]+st_n[1]+st_n[2]>0)
+    {
+    o<<"; by stage, the start residual |r0|/|b| (geometric mean) and the V-cycles needed per solve:";
+
+    for(int s=0; s<3; ++s)
+    if(st_n[s]>0)
+    o<<" stage "<<s+1<<" "<<std::setprecision(3)<<pow(10.0,st_log[s]/double(st_n[s]))<<", "<<double(st_vc[s])/double(st_n[s])<<(s<2 ? ";" : "");
+    }
+
     return o.str();
 }
 
@@ -2658,7 +2668,10 @@ bool fnpf_device::solve(lexer *p, int s)
 {
     // A 321 2: the coarse levels of the first stage solve kept for the other stages of the step (not with bodies: the
     // rows of their columns change with every stage)
-    return solve_x(p,s==0 || p->A321<2 || bod);
+    st_cur = s;
+    const bool good = solve_x(p,s==0 || p->A321<2 || bod);
+    st_cur = -1;
+    return good;
 }
 
 bool fnpf_device::solve_x(lexer *p, bool coarsen)
@@ -2728,6 +2741,15 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     ++solves;
     iters += it;
     worst = MAX(worst,rel);
+
+    // per stage: the start residual |r0| / |b| (its logarithm summed: the geometric mean) and the V-cycles
+    // the solve needed
+    if(st_cur>=0 && st_cur<3 && bn>0.0)
+    {
+    ++st_n[st_cur];
+    st_log[st_cur] += log10(MAX(rmg->start_residual(),1.0e-30));
+    st_vc[st_cur] += long(ncyc)*long(rmg->applications());
+    }
 
     p->solveriter = it;
     p->poissoniter = it;

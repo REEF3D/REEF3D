@@ -1435,7 +1435,7 @@ inline bool rmg_df_gt(const rmg_df a, const rmg_df b)
 //  arithmetic of outer_df (op). The stop test |r| / |b| > tol as |r|^2 / |b|^2 > tol^2.
 enum {RMG_DFS_RUN=0, RMG_DFS_RUN2, RMG_DFS_DONE, RMG_DFS_IT, RMG_DFS_HALF, RMG_DFS_MAXIT,
       RMG_DFS_RHO=8, RMG_DFS_RHO1=10, RMG_DFS_ALPHA=12, RMG_DFS_OMEGA=14, RMG_DFS_BETA=16, RMG_DFS_BN2=18,
-      RMG_DFS_RN2=20, RMG_DFS_SN2=22, RMG_DFS_TOL2=24, RMG_DFS_N=32};
+      RMG_DFS_RN2=20, RMG_DFS_SN2=22, RMG_DFS_TOL2=24, RMG_DFS_R02=26, RMG_DFS_N=32};
 enum {RMG_DFOP_INIT=0, RMG_DFOP_BEGIN, RMG_DFOP_ALPHA, RMG_DFOP_S, RMG_DFOP_OMEGA, RMG_DFOP_R};
 
 struct rmg_dfk
@@ -1491,6 +1491,7 @@ inline void rmg_df_step(constant rmg_dfk &K, unsigned tid, unsigned tg, const de
         // d1 = (b,b), d2 = (r,r) of rmg_df_resid
         rmg_dfs_set(s,RMG_DFS_BN2,d1);
         rmg_dfs_set(s,RMG_DFS_RN2,d2);
+        rmg_dfs_set(s,RMG_DFS_R02,d2);
         rmg_dfs_set(s,RMG_DFS_RHO,one);
         rmg_dfs_set(s,RMG_DFS_RHO1,d2);
         rmg_dfs_set(s,RMG_DFS_ALPHA,one);

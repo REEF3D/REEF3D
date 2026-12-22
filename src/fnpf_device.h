@@ -362,6 +362,10 @@ private:
     long rmgoff=0;
     long rmgaoff[64]={0};         // the arrays of level 0, in numbers from its start
     long solves=0, iters=0;
+    // per stage (solve_info): solves, the sum of log10 |r0|/|b|, the V-cycles needed
+    long st_n[3]={0,0,0}, st_vc[3]={0,0,0};
+    double st_log[3]={0.0,0.0,0.0};
+    int st_cur=-1;      // the stage of the solve under way (-1: a solve of the bodies)
     double worst=0.0;
     std::string rmgmsg;
 

@@ -247,6 +247,11 @@ public:
     int outer_df_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
                      double tol,int maxit,double &relres,double &bn);
     int df_items() const {return dfg;}
+    //  the last outer_df / outer_df_gpu solve: |r0| / |b| of its start value, and the applications of the
+    //  preconditioner it needed (two per iteration, one in an iteration that stopped at s; without the gated ones
+    //  that vcycles() counts with the scalars on the device)
+    double start_residual() const {return r0rel;}
+    int applications() const {return lastapp;}
     //  outer_df's iterations since the last reset_vcycles()
     long outer_iterations() const {return nouter;}
 
@@ -446,6 +451,8 @@ protected:
     int kbatch=2;               // krylov_gpu: the iterations queued at first (the last solve's)
     int vflush=1;               // see flush()
     int dfbatch=2;              // outer_df_gpu: the same
+    double r0rel=0.0;           // see start_residual()
+    int lastapp=0;              // see applications()
     int dfg=RMG_DOTG;           // work items of the outer_df kernels (REEFMG_DF_ITEMS)
 };
 

@@ -662,6 +662,8 @@ int reefmg_device::outer_df_gpu(int nuse,int pre,int post,int sweepstyle,int coa
 
     bn=std::sqrt(bb);
     relres=std::sqrt(std::max(rr,0.0)/bb);
+    r0rel=std::sqrt(std::max((double)s[RMG_DFS_R02]+(double)s[RMG_DFS_R02+1],0.0)/bb);
+    lastapp=2*it-((s[RMG_DFS_HALF]!=0.0f && it>0)? 1 : 0);
     dfbatch=std::max(it,1);
     nkq+=q;
     nouter+=it;
@@ -718,6 +720,8 @@ int reefmg_device::outer_df(int nuse,int pre,int post,int sweepstyle,int coarse_
 
     double rn=std::sqrt(std::max(rr,0.0));
     if(tol<0.0) tol=-tol*rn/bn;
+    r0rel=rn/bn;
+    lastapp=0;
 
     double rho=1.0,alpha=1.0,omega=1.0,rho1=rr;
     int it=0;
@@ -743,6 +747,7 @@ int reefmg_device::outer_df(int nuse,int pre,int post,int sweepstyle,int coarse_
         double ss;
         if(!dfdots(ss,dum)) return -1;
         const double sn=std::sqrt(std::max(ss,0.0));
+        ++lastapp;
         if(sn/bn<=tol)
         {
             k_df_xr(alpha,0.0,0);
@@ -752,6 +757,7 @@ int reefmg_device::outer_df(int nuse,int pre,int post,int sweepstyle,int coarse_
         }
 
         kprecond(RMG_DS,RMG_DZ,nuse,pre,post,sweepstyle,coarse_sweeps,ncycle);
+        ++lastapp;
         k_df_apply(RMG_DZ,RMG_DT,1);
         double tt,ts;
         if(!dfdots(tt,ts)) return -1;
