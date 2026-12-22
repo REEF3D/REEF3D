@@ -1,0 +1,23 @@
+{
+ "base": "fnpf_3d_coral_tlp_pretension",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_3d_coral_tlp_pretension",
+ "same_as_rtol": 0.0001,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_3d_coral_tlp_pretension on the reference device in single precision with the state in double-float (N 60 2): the phi and psi solves on the device, the body and CORAL on the host, the sampled kinematics of the tendons from the columns around their points (fdm_fnpf::points_fill); same_as the CPU run within 1e-4.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "6dof",
+  "floating",
+  "coral",
+  "mooring"
+ ],
+ "covers": [
+  "FNPF device (N 60 2): CORAL (Z 40) with a fluid body, the sampled kinematics from the columns around the points"
+ ],
+ "architect": "Hans Bihs"
+}

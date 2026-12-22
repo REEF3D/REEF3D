@@ -88,7 +88,10 @@ Architect: Hans Bihs
 //    cfk_djac     one Jacobi sweep of (1/(alpha dt) + L) x = cross terms + x0/(alpha dt)
 //                 for one velocity component, the coefficients of idiff2_FS::assemble_u, _v,
 //                 _w worked out in the cell (no matrix is stored): the new iterate and the
-//                 square of the residual of the old one
+//                 square of the residual of the old one; with dapp 1 the operator itself,
+//                 cross terms - L x (idiff2_FS::apply_u, _v, _w)
+//    cfk_mpred    the predictor of the momentum (one-step scheme) into the first iterate of the
+//                 diffusion: u(n) + dt (F + convection) [+ dt D], on the device of the rank
 //
 //  The spacings come from the host in double, one array of differences of the
 //  positions and one of widths per direction, for the staggered and for the
@@ -165,6 +168,7 @@ struct cfk_par
     sfr bk;
     int aX0, aXI, aYO, aVI, aED, bM;
     int aN0, aN1, aN2, aP0, aP1, aP2;
+    int dapp;
     sfr rdt;
 };
 
@@ -879,6 +883,33 @@ CFK_INL void cfk_lscomb(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 }
 
 
+// the predictor of the momentum of the one-step scheme for component ipol: x0 = u(n) + dt (F + C)
+// [+ dt D], F the terms of the host, C the convection the Godunov kernels left in OUT, D (first 1)
+// the explicit diffusion of the step before (momentum_rk::imex_pre); u(n) where the loop does not
+// update, as momentum_rk leaves the velocity there
+CFK_INL void cfk_mpred(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
+{
+    const int k = g%P.knoz;
+    const int j = (g/P.knoz)%P.knoy;
+    const int i = g/(P.knoz*P.knoy);
+    const int q = cfk_q(P,i,j,k);
+
+    const sfr un = F[P.aU + q];
+
+    if(cfk_inloop(P,i,j,k,q,B)==0)
+    {
+    F[P.aX0 + q] = un;
+    return;
+    }
+
+    sfr x = un + P.dtu*(F[P.aF + q] + F[P.aOUT + q]);
+
+    if(P.first==1)
+    x = x + P.dtu*F[P.aRK + q];
+
+    F[P.aX0 + q] = x;
+}
+
 CFK_INL sfr cfk_dnu(CFK_TP P, const device sfr *F, int q)
 {
     return F[P.aVI + q] + F[P.aED + q];
@@ -903,7 +934,7 @@ CFK_INL void cfk_djac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 
     if((m/64)%2==1)
     {
-    F[P.aYO + q] = 0;
+    F[P.aYO + q] = (P.dapp==1) ? -x : 0;
     F[P.aOUT + q] = x*x;
     return;
     }
@@ -952,11 +983,30 @@ CFK_INL void cfk_djac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     const device sfr *T1 = F + aT1 + q;
     const device sfr *T2 = F + aT2 + q;
 
-    const sfr rhs = ((T1[sd]-T1[0])*n1p - (T1[sd-s1]-T1[-s1])*n1m)/(F[oPd]*F[oN1])
-                  + ((T2[sd]-T2[0])*n2p - (T2[sd-s2]-T2[-s2])*n2m)/(F[oPd]*F[oN2])
-                  + P.rdt*F[P.aX0 + q];
+    const sfr cross = ((T1[sd]-T1[0])*n1p - (T1[sd-s1]-T1[-s1])*n1m)/(F[oPd]*F[oN1])
+                    + ((T2[sd]-T2[0])*n2p - (T2[sd-s2]-T2[-s2])*n2m)/(F[oPd]*F[oN2]);
 
     const device sfr *X = F + P.aXI + q;
+
+    // the operator at x (idiff2_FS::apply_u, _v, _w: the residual of the system with x0 = x, in which
+    // the terms with 1/dt cancel): the cross terms and the differences to the neighbours, so that
+    // single precision keeps the digits of the differences
+    if(P.dapp==1)
+    {
+    sfr d = 0;
+
+    if((m/bd)%2==0)     d += adm*(X[-sd]-x);
+    if((m/(2*bd))%2==0) d += adp*(X[sd]-x);
+    if((m/b1)%2==0)     d += a1m*(X[-s1]-x);
+    if((m/(2*b1))%2==0) d += a1p*(X[s1]-x);
+    if((m/b2)%2==0)     d += a2m*(X[-s2]-x);
+    if((m/(2*b2))%2==0) d += a2p*(X[s2]-x);
+
+    F[P.aYO + q] = cross + d;
+    return;
+    }
+
+    const sfr rhs = cross + P.rdt*F[P.aX0 + q];
 
     // a face cut by a wall or a body (D 22 1) leaves the matrix
     sfr p = P.rdt;
@@ -980,7 +1030,7 @@ CFK_INL void cfk_djac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 #undef device
 
 //  the kernels: name
-#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac)
+#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred)
 
 enum cfk_kernel {
 #define CFK_ENUM(name) CFK_##name,
@@ -1010,6 +1060,7 @@ struct cfd_host_par
     double ak=0.0, bk=0.0;
     int aX0=0, aXI=0, aYO=0, aVI=0, aED=0, bM=0;
     int aN0=0, aN1=0, aN2=0, aP0=0, aP1=0, aP2=0;
+    int dapp=0;
     double rdt=0.0;
     double hdt=0.0, vn56=0.0;
     double psirho=0.0, f45=0.0, w1=0.0, w3=0.0, pi=0.0, dtu=0.0, rmin=0.0;
@@ -1041,7 +1092,7 @@ template<class PAR,class REAL> void cfk_par_from(PAR &Q,const cfd_host_par &H)
     Q.aRK=H.aRK; Q.first=H.first; Q.ak=REAL(H.ak); Q.bk=REAL(H.bk);
     Q.aX0=H.aX0; Q.aXI=H.aXI; Q.aYO=H.aYO; Q.aVI=H.aVI; Q.aED=H.aED; Q.bM=H.bM;
     Q.aN0=H.aN0; Q.aN1=H.aN1; Q.aN2=H.aN2; Q.aP0=H.aP0; Q.aP1=H.aP1; Q.aP2=H.aP2;
-    Q.rdt=REAL(H.rdt);
+    Q.rdt=REAL(H.rdt); Q.dapp=H.dapp;
 }
 
 //  the work items of a launch
@@ -1067,6 +1118,7 @@ inline void cfk_run(int kernel,const cfk_par &P,sfr *F,const cfk_u8 *B,long g0,l
     case CFK_lshj:   for(long g=g0;g<g1;++g) cfk_lshj(P,int(g),F,B); break;                  \
     case CFK_lscomb: for(long g=g0;g<g1;++g) cfk_lscomb(P,int(g),F,B); break;                \
     case CFK_djac:   for(long g=g0;g<g1;++g) cfk_djac(P,int(g),F,B); break;                  \
+    case CFK_mpred:  for(long g=g0;g<g1;++g) cfk_mpred(P,int(g),F,B); break;                 \
     default: break;                                                                          \
     }                                                                                        \
 }

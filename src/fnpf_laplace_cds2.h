@@ -74,6 +74,10 @@ private:
     int gcval;
     
     std::vector<double> fold;
+    // the first row of every column (ILOOP JLOOP order, the rows of the flag4 nodes), the last entry all rows: the
+    // assembly of the band columns (fdm_fnpf::colband) starts each column at its row
+    std::vector<int> colrow;
+    void band_rows(lexer*);
     
     // A 320 2: the horizontal derivatives of the Laplace equation of fourth order, as a correction of the
     // right-hand side (fnpf_laplace_cds2_o4.cpp)

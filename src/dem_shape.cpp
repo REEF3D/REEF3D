@@ -945,6 +945,51 @@ bool dem_shape::node_contact(size_t q, const dem_vec &n, bool plane) const
     return n(2)*n(2) >= 0.5*n.squaredNorm();
 }
 
+// A node in a flat face of a box, or in an end face of a cylinder, against the level set of another body
+// with the gradient n there (body frame of the node body, pointing from the other body to this one): a
+// contact only if -n lies between the outward normals of the faces the node is in. A node inside a face
+// has one normal; next to another body that lies or slides on this face its level set points sideways,
+// at the side of that body, and the node was a contact the sliding body ran into (a box on a 35 deg slope
+// of a larger box: 43 % of the acceleration, lifted by 1.3 mm; a cylinder on its end: 54 %).
+bool dem_shape::node_normal(size_t q, const dem_vec &n) const
+{
+    const double tol = 0.5;     // 30 deg
+    double nn = n.norm();
+    if(nn<=0.0 || q>=nodes.size())
+    return true;
+
+    if(type==DEM_BOX)
+    {
+        for(int k=0; k<3; ++k)
+        {
+            double d = -n(k)/nn;
+            double c = nodes[q](k);
+            if(fabs(c-dim(k)) < 1.0e-9*rbound)
+            {
+                if(d < -tol)
+                return false;
+            }
+            else if(fabs(c+dim(k)) < 1.0e-9*rbound)
+            {
+                if(d > tol)
+                return false;
+            }
+            else if(fabs(d) > tol)
+            return false;
+        }
+        return true;
+    }
+
+    // cylinder: the nodes inside its end faces
+    if(type==DEM_CYLINDER && q<nodeside.size() && nodeside[q]==0)
+    {
+        double dz = -n(2)/nn*(nodes[q](2)>0.0 ? 1.0 : -1.0);
+        return dz > sqrt(1.0-tol*tol);
+    }
+
+    return true;
+}
+
 int dem_shape::support(const dem_vec &d, dem_vec y[2], int feature[2]) const
 {
     if(type==DEM_CYLINDER)

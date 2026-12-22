@@ -66,6 +66,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     core.tol = p->E14;
     core.beta = p->E19;
     core.manifold = p->E21;
+    core.marginmode = p->E38==0 ? 0 : 1;
 
     Sx = nullptr;
     Sy = nullptr;

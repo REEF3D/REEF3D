@@ -27,6 +27,8 @@ Architect: Hans Bihs
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <cstdio>
+#include <string>
 
 //  ----------------------------------------------- V-cycle, every device
 
@@ -36,11 +38,19 @@ reefmg_device::reefmg_device()
     if(e && e[0]) tailcols=std::atol(e);
     const char *g=std::getenv("REEFMG_DF_ITEMS");
     if(g && g[0]) dfg=std::max(256,std::min(RMG_DFGMAX,std::atoi(g)));
+    const char *t=std::getenv("REEFMG_DEVICE_TILE");
+    if(t && t[0]) tile=std::atoi(t);
+    const char *tm=std::getenv("REEFMG_DEVICE_TILE_MIN");
+    if(tm && tm[0]) tilemin=std::atol(tm);
+    const char *sk=std::getenv("REEFMG_DEVICE_SKIP");
+    if(sk && sk[0]) skip=std::atoi(sk);
 }
 
 long reefmg_device::plan_levels(const std::vector<rmg_level_desc> &lv,int px,int py,bool half16)
 {
     desc=lv; perx=px; pery=py; h16=half16;
+    ualt.assign(lv.size(),0);
+    tside.assign(lv.size(),0);
     lay.clear();
     lbase.assign(lv.size(),0);
     long o=0;
@@ -130,12 +140,14 @@ void reefmg_device::coarsen(int nuse)
 //  before every half-sweep (the exchange of reefmg_core::halo).  from_zero:
 //  u is to be taken as zero - the first half-sweep neither reads nor needs
 //  the other colour and sets it to zero.
-void reefmg_device::smooth(int l,int sweeps,int dir,bool from_zero)
+void reefmg_device::smooth(int l,int sweeps,int dir,bool from_zero,bool skip_first)
 {
     const bool per=(perx || pery);
     for(int sw=0;sw<sweeps;++sw)
     for(int h=0;h<2;++h)
     {
+        if(skip_first && sw==0 && h==0)
+        continue;
         const bool z=(from_zero && sw==0 && h==0);
         if(per && !z) k_wrap(l,RMG_U);
         k_smooth(l,(dir==1)? 1-h : h,z? 1 : 0);
@@ -151,9 +163,68 @@ void reefmg_device::k_tail(int lt,int nuse,int pre,int post,int sweepstyle,int c
     tail0=t;
 }
 
+//  The tiled smoothing (see set_tile): the halo H of a tile is what its last half-sweep and the residual need
+//  (half-sweep s of n is done up to the distance n-1-s from the tile, +1 in mode 0 for the residual; the first
+//  reads one column further unless it starts from zero); the region of W x W columns, every layer, in 32 kB of
+//  threadgroup memory and at most 1024 work items; the tile side even (2 x 2 fine columns per coarse one).
+bool reefmg_device::tile_plan(int l,int nuse,int n,int col,bool zero,int mode,rmg_kern::rmg_tile &X) const
+{
+    if(tile==0 || n<=0 || l+1>=nuse || perx || pery || kgate>=0)
+    return false;
+    const rmg_level_desc &d=desc[l], &c=desc[l+1];
+    if(c.rx!=2 || c.ry!=2 || (long)d.nx*d.ny<tilemin)
+    return false;
+    const int H=(mode==0)? (zero? n : n+1) : n;
+    int W=(int)std::sqrt(32768.0/(4.0*d.nz));
+    if(W>32) W=32;
+    const int TT=(W-2*H)&~1;
+    if(TT<8)
+    return false;
+    std::memset(&X,0,sizeof(X));
+    X.P=lp(l);
+    X.T=tp(l);
+    X.TT=TT;
+    X.H=H;
+    X.W=TT+2*H;
+    X.n=n;
+    X.col=col;
+    X.zero=zero? 1 : 0;
+    X.mode=mode;
+    X.mf=(l==0)? desc[0].mf : 0;
+    return true;
+}
+
+std::string reefmg_device::tile_info() const
+{
+    int l0=-1, l1=-1;
+    std::string sides;
+    for(int l=0;l<(int)tside.size();++l)
+    if(tside[l]>0)
+    {
+        if(l0<0) l0=l;
+        l1=l;
+        sides+=(sides.empty()? "" : ", ")+std::to_string(tside[l]);
+    }
+    if(l0<0)
+    return "";
+    char b[160];
+    std::snprintf(b,sizeof(b),"  tiled smoothing: level%s %d%s%s (tiles of %s columns a side)",l1>l0? "s" : "",l0,
+                  l1>l0? "-" : "",l1>l0? std::to_string(l1).c_str() : "",sides.c_str());
+    return b;
+}
+
+void reefmg_device::tile_run(int l,const rmg_kern::rmg_tile &X)
+{
+    const int cur=amap(l,RMG_U);
+    const int base=(l==0)? ua : RMG_U;
+    k_tile(l,X,cur,cur==RMG_U2? base : RMG_U2);
+    ualt[l]^=1;
+}
+
 //  The residual is computed inside the restriction (k_restrict), so it is
 //  never stored; the periodic halo of u first.
-void reefmg_device::cycle(int l,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,bool from_zero)
+void reefmg_device::cycle(int l,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,bool from_zero,
+                          bool skip_first)
 {
     if(l==tail0 && l>0)
     {
@@ -170,8 +241,38 @@ void reefmg_device::cycle(int l,int nuse,int pre,int post,int sweepstyle,int coa
     const int dpre =(sweepstyle==1)?2:0;
     const int dpost=(sweepstyle==1)?2:1;
 
+    //  tiled: both launches or neither (u back in its own array after the V-cycle). The pre-smoothing of a
+    //  coarse level starts from the u = 0 of the restriction: from zero as well.
+    int npre=0, cpre=0, npost=0, cpost=0;
+    for(int sw=0;sw<pre;++sw)
+    for(int h=0;h<2;++h)
+    if(!(skip_first && sw==0 && h==0))
+    {
+        cpre|=((dpre==1)? 1-h : h)<<npre;
+        ++npre;
+    }
+    for(int sw=0;sw<post;++sw)
+    for(int h=0;h<2;++h)
+    {
+        cpost|=((dpost==1)? 1-h : h)<<npost;
+        ++npost;
+    }
+    rmg_kern::rmg_tile X0, X1;
+    const bool zero=(from_zero || l>0) && !skip_first;
+    const bool tiled=(npre<=30 && npost<=30 && ualt[l]==0
+                      && tile_plan(l,nuse,npre,cpre,zero,0,X0) && tile_plan(l,nuse,npost,cpost,false,1,X1));
+    tside[l]=tiled? X0.TT : 0;
+
+    if(tiled)
+    {
+        tile_run(l,X0);
+        cycle(l+1,nuse,pre,post,sweepstyle,coarse_sweeps);
+        tile_run(l,X1);
+        return;
+    }
+
     if(from_zero && pre==0) k_zero(l,RMG_U);
-    smooth(l,pre,dpre,from_zero && pre>0);
+    smooth(l,pre,dpre,from_zero && pre>0,skip_first);
     if(perx || pery) k_wrap(l,RMG_U);
     k_restrict(l);
     cycle(l+1,nuse,pre,post,sweepstyle,coarse_sweeps);
@@ -184,8 +285,13 @@ void reefmg_device::cycle(int l,int nuse,int pre,int post,int sweepstyle,int coa
 void reefmg_device::vcycle(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle)
 {
     tail0=tail_level(nuse);
+    //  see set_skip: the last post-smoothing half-sweep of level 0 and the first pre-smoothing one
+    const int dpre =(sweepstyle==1)?2:0;
+    const int dpost=(sweepstyle==1)?2:1;
+    const int lastpost=(dpost==1)? 0 : 1, firstpre=(dpre==1)? 1 : 0;
+    const bool sk=(skip!=0 && pre>0 && post>0 && nuse>1 && tail0!=0 && lastpost==firstpre);
     for(int c=0;c<std::max(ncycle,1);++c)
-    cycle(0,nuse,pre,post,sweepstyle,coarse_sweeps,c==0);
+    cycle(0,nuse,pre,post,sweepstyle,coarse_sweeps,c==0,c>0 && sk);
     tail0=-1;
     nvc+=std::max(ncycle,1);
 }
@@ -314,7 +420,7 @@ bool reefmg_device::gated()
 {
     if(kgate<0)
     return false;
-    const float *ks=(const float*)arr(0,RMG_KD)+2*RMG_DOTG;
+    const float *ks=(gsel==1)? df_scalars() : (const float*)arr(0,RMG_KD)+2*RMG_DOTG;
     return ks[kgate]==0.0f;
 }
 
@@ -429,7 +535,108 @@ rmg_kern::rmg_dfp reefmg_device::dfp(int mode,double a,double b) const
     P.mode=mode;
     P.ah=(float)a; P.al=(float)(a-(double)P.ah);
     P.bh=(float)b; P.bl=(float)(b-(double)P.bh);
+    P.sc=dfsc;
+    P.pad=0;
     return P;
+}
+
+int reefmg_device::outer_df_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
+                                double tol,int maxit,double &relres,double &bn)
+{
+    using namespace rmg_kern;
+    relres=1.0;
+    bn=0.0;
+
+    gsel=1;
+    kgate=-1;
+    dfsc=1;
+    k_df_resid();
+    k_df_step(RMG_DFOP_INIT,0,std::fabs(tol),tol<0.0? 1 : 0,maxit);
+
+    const float *s=df_scalars();
+    int q=0;
+    int nb=std::max(dfbatch,1);
+    int it=0;
+    bool ok=true;
+
+    while(true)
+    {
+        for(int b=0;b<nb && q<maxit;++b,++q)
+        {
+            const int first=(q==0)? 1 : 0;
+
+            //  p = r at the start (k_df_resid wrote it), then r + beta (p - omega v)
+            kgate=-1;
+            k_df_step(RMG_DFOP_BEGIN,first,0.0,0,0);
+            kgate=RMG_DFS_RUN;
+            if(!first)
+            k_df_p(0.0,0.0);
+
+            //  y = V p, v = A y, alpha = rho / (rhat, v)
+            kprecond(RMG_DP,RMG_DY,nuse,pre,post,sweepstyle,coarse_sweeps,ncycle);
+            k_df_apply(RMG_DY,RMG_DV,0);
+            kgate=-1;
+            k_df_step(RMG_DFOP_ALPHA,first,0.0,0,0);
+
+            //  s = r - alpha v, |s|^2
+            kgate=RMG_DFS_RUN;
+            k_df_supd(0.0);
+            kgate=-1;
+            k_df_step(RMG_DFOP_S,first,0.0,0,0);
+
+            //  z = V s, t = A z, omega = (t,s) / (t,t)
+            kgate=RMG_DFS_RUN2;
+            kprecond(RMG_DS,RMG_DZ,nuse,pre,post,sweepstyle,coarse_sweeps,ncycle);
+            k_df_apply(RMG_DZ,RMG_DT,1);
+            kgate=-1;
+            k_df_step(RMG_DFOP_OMEGA,first,0.0,0,0);
+
+            //  x += alpha y + omega z, r = s - omega t, |r|^2, (rhat, r) (x += alpha y where s converged)
+            kgate=RMG_DFS_RUN;
+            k_df_xr(0.0,0.0,1);
+            kgate=-1;
+            k_df_step(RMG_DFOP_R,first,0.0,0,0);
+        }
+
+        std::string err;
+        ++npoll;
+        if(!sync(err))
+        {
+            ok=false;
+            break;
+        }
+
+        it=(int)s[RMG_DFS_IT];
+        const float done=s[RMG_DFS_DONE];
+
+        if(done!=0.0f || it>=maxit || q>=maxit)
+        break;
+
+        nb=1;
+    }
+
+    kgate=-1;
+    dfsc=0;
+    gsel=0;
+
+    if(!ok)
+    return -1;
+
+    const double bb=(double)s[RMG_DFS_BN2]+(double)s[RMG_DFS_BN2+1];
+    const double rr=(double)s[RMG_DFS_RN2]+(double)s[RMG_DFS_RN2+1];
+
+    if(!(bb>0.0))
+    {
+        relres=0.0;
+        return 0;
+    }
+
+    bn=std::sqrt(bb);
+    relres=std::sqrt(std::max(rr,0.0)/bb);
+    dfbatch=std::max(it,1);
+    nkq+=q;
+    nouter+=it;
+    return it;
 }
 
 bool reefmg_device::dfdots(double &d1,double &d2)
@@ -626,6 +833,22 @@ namespace
                                  F(l,RMG_W),F(l,RMG_E),F(l,RMG_B),F(l,RMG_TC),F(l,RMG_TI),A(l));
         }
 
+        //  rmg_tile_run, one work item per tile doing all of it, the tiles one after the other
+        void k_tile(int l,const rmg_kern::rmg_tile &X,int uin,int uout) override
+        {
+            if(gated()) return;
+            const int ntx=(X.P.nx+X.TT-1)/X.TT, nty=(X.P.ny+X.TT-1)/X.TT;
+            std::vector<float> U((size_t)X.W*X.W*X.P.nz);
+            const bool mf=(l==0 && desc[0].mf);
+            float *mc=F(l,mf? RMG_MC : RMG_P), *ml=F(l,mf? RMG_ML : RMG_P);
+            for(int gy=0;gy<nty;++gy)
+            for(int gx=0;gx<ntx;++gx)
+            rmg_kern::rmg_tile_run(X,gx,gy,0u,1u,U.data(),F(l,RMG_F),(float*)arr(l,uin),(float*)arr(l,uout),
+                                   H(l,RMG_HN),H(l,RMG_HS),H(l,RMG_HW),H(l,RMG_HE),H(l,RMG_HB),H(l,RMG_HC),
+                                   F(l,RMG_TI),A(l),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),F(l,RMG_W),F(l,RMG_E),
+                                   F(l,RMG_T),F(l,RMG_B),F(l,RMG_TC),mc,ml,F(l+1,RMG_F),F(l+1,RMG_U));
+        }
+
         //  the tail kernel's code, one work item doing all of it
         void k_tail(int lt,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps) override
         {
@@ -812,6 +1035,7 @@ namespace
 
         void k_df_apply(int u,int y,int mode) override
         {
+            if(gated()) return;
             const rmg_kern::rmg_dfp P=dfp(mode,0.0,0.0);
             for(int t=0;t<P.g;++t)
             rmg_kern::rmg_df_apply(P,(unsigned)t,F(0,u),D(y),F(0,RMG_DH),D(RMG_DR),A(0),
@@ -822,23 +1046,40 @@ namespace
 
         void k_df_supd(double alpha) override
         {
+            if(gated()) return;
             const rmg_kern::rmg_dfp P=dfp(0,alpha,0.0);
             for(int t=0;t<P.g;++t)
-            rmg_kern::rmg_df_supd(P,(unsigned)t,D(RMG_DR),D(RMG_DV),F(0,RMG_DS),D(RMG_DD));
+            rmg_kern::rmg_df_supd(P,(unsigned)t,D(RMG_DR),D(RMG_DV),F(0,RMG_DS),D(RMG_DD),df_scalars());
         }
 
         void k_df_xr(double alpha,double omega,int mode) override
         {
+            if(gated()) return;
             const rmg_kern::rmg_dfp P=dfp(mode,alpha,omega);
             for(int t=0;t<P.g;++t)
-            rmg_kern::rmg_df_xr(P,(unsigned)t,D(RMG_DX),F(0,RMG_DY),F(0,RMG_DZ),D(RMG_DR),D(RMG_DT),F(0,RMG_DH),D(RMG_DD));
+            rmg_kern::rmg_df_xr(P,(unsigned)t,D(RMG_DX),F(0,RMG_DY),F(0,RMG_DZ),D(RMG_DR),D(RMG_DT),F(0,RMG_DH),D(RMG_DD),
+                                df_scalars());
         }
 
         void k_df_p(double beta,double omega) override
         {
+            if(gated()) return;
             const rmg_kern::rmg_dfp P=dfp(0,beta,omega);
             for(int t=0;t<P.g;++t)
-            rmg_kern::rmg_df_p(P,(unsigned)t,F(0,RMG_DP),D(RMG_DR),D(RMG_DV));
+            rmg_kern::rmg_df_p(P,(unsigned)t,F(0,RMG_DP),D(RMG_DR),D(RMG_DV),df_scalars());
+        }
+
+        //  the 256 work items of Metal's threadgroup one after the other, work item 0 last (it sums what the others
+        //  left in the threadgroup memory): the same arithmetic as the GPU
+        void k_df_step(int op,int first,double tol,int tolrel,int maxit) override
+        {
+            rmg_kern::rmg_dfk K;
+            K.op=op; K.first=first; K.g=dfg; K.tolrel=tolrel;
+            K.th=(float)tol; K.tl=(float)(tol-(double)K.th); K.maxit=(float)maxit; K.pad=0.0f;
+            const unsigned tg=RMG_DFSTEP_TG;
+            std::vector<rmg_kern::rmg_df> sh(2*tg);
+            for(int t=(int)tg-1;t>=0;--t)
+            rmg_kern::rmg_df_step(K,(unsigned)t,tg,D(RMG_DD),df_scalars(),sh.data());
         }
 
     private:

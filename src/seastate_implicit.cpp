@@ -367,6 +367,8 @@ void seastate_implicit::sweep(lexer *p, fdm_seastate *e, int q, const seastate_s
     // N 60, stage 3: the sweep on the device (from N 62 wet cells on, where it covers the case)
     if(device_sweep(p,e,q,N0,rdt,Nb,side,refraction,fshift))
     return;
+    // 0096: the CPU sweeps the pool
+    device_sweep_out();
     }
 
     // Phase 14: pipelined across the ranks
@@ -1032,18 +1034,23 @@ void seastate_implicit::device_setup(fdm_seastate *e)
         std::vector<float>().swap(c.ns);
         }
 
-        // stage 2: the kept terms are the array of the device; the column of every direction in a kept row
+        // stage 2: the kept terms are the array of the device (cleared; scache_alloc keeps none on the host for it);
+        // the column of every direction in a kept row
         if(terms)
         {
-        std::vector<int> col(ndir,-1);
+        std::vector<int> col(2*ndir,-1);
             for(int qq=0; qq<4; ++qq)
             if(c.qoff[qq]>=0)
             for(int m=m0[qq]; m<=m1[qq]; ++m)
-            col[m] = c.qoff[qq] + m - m0[qq];
+            {
+            col[m] = c.qoff[qq]*2*nsig + m - m0[qq];
+            col[ndir+m] = m1[qq]-m0[qq]+1;
+            }
 
         if(!dv.terms(g,src->param(),c.width,col.data(),err))
         stop(err);
 
+        if(!c.PD.empty())
         std::copy(c.PD.begin(),c.PD.end(),dv.kept());
         c.pd = dv.kept();
         std::vector<float>().swap(c.PD);
@@ -1145,6 +1152,10 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
         });
     };
 
+    // the spectra per cell for the device: not where its fill takes them from the pools (stage 3)
+    if(!(terms && dsw.on) && !dv.cell_arrays(err))
+    stop(err);
+
     float *dN = dv.N(), *dk = dv.k(), *dd = dv.depth();
     const size_t nbin = size_t(g.nbin);
 
@@ -1161,6 +1172,7 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
     // pools of the solver, only the depth, the wind and the slots are copied
     const bool pools = dsw.on;
     dv.fill_from_pools(pools);
+    dv.fill_from_blocks(pools && dsw.keep && dsw.qin);     // 0096: the quadrant blocks hold the iteration
 
         cells([&](int, int n)
         {
@@ -1175,10 +1187,30 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
         dd[n] = float(e->depth(ci,cj));
         const double U10 = (wU!=nullptr) ? double((*wU)(ci,cj)) : sp.U10;
         const double wd = (wD!=nullptr) ? double((*wD)(ci,cj)) : sp.wdir;
-        dw[3*n] = (sp.wind && U10>0.0) ? float(src->ustar_of(U10)) : 0.0f;
+        dw[3*n] = (sp.wind && U10>0.0 && !sp.st4) ? float(src->ustar_of(U10)) : 0.0f;
         dw[3*n+1] = float(std::cos(wd));
         dw[3*n+2] = float(std::sin(wd));
         dcs[n] = s;
+            // 0101: ST4, U10 and the direction of the wind (u* from the device), A 768 1: the state of the last time
+            // step of the cell (as lag_start)
+            if(sp.st4)
+            {
+            float *q4 = dv.st4() + 16*size_t(n);
+            q4[0] = sp.wind ? float(U10) : 0.0f;
+            q4[1] = float(wd);
+            q4[2] = 0.0f;
+                if(lagon && src->lags())
+                {
+                const long lc = lag_cell(p,ci,cj);
+                    if(lc>=0)
+                    {
+                    q4[2] = 1.0f;
+                    q4[3] = float(slag->tw[lc]);
+                    q4[4] = float(slag->twd[lc]);
+                    q4[5] = float(slag->us[lc]);
+                    }
+                }
+            }
             if(mp && !pools)
             {
             const float *No = (N0!=nullptr) ? N0->spec(ci,cj) : Nc;
@@ -1190,17 +1222,30 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
     stop(err);
 
     const float *cp = dv.cell_par();
+    const float *q4 = dv.st4();
     double nc = 0.0;
         for(int n=0; n<na; ++n)
         {
         const int s = c.act[n];
         const int fl = int(cp[16*n+1]);
+            // 0101: ST4, A 768 1: the state the cell leaves for the next time step (as lag_end)
+            if(sp.st4 && lagon && src->lags())
+            {
+            const long lc = lag_cell(p,c.ci[s],c.cj[s]);
+                if(lc>=0)
+                {
+                const bool w = q4[16*n]>0.0f && q4[16*n+6]<0.5f;
+                slag->nw[lc] = w ? double(q4[16*n+10]) : 0.0;
+                slag->nwd[lc] = w ? double(q4[16*n+11]) : 0.0;
+                slag->nus[lc] = w ? double(q4[16*n+8]) : 0.0;
+                }
+            }
             if((fl&1)!=0)
             {
             c.dev[s] = 1;
             c.etot[s] = double(cp[16*n]);
             c.tri[s] = (fl&2)!=0 ? 1 : 0;
-            c.tail[s] = int16_t(nsig);
+            c.tail[s] = int16_t(sp.st4 ? int(q4[16*n+14]) : nsig);
             c.hj[s] = cp[16*n+2];
             c.gen[s] = sgen;
             nc += 1.0;
@@ -1332,17 +1377,14 @@ void seastate_implicit::device_cell(lexer *p, fdm_seastate *e, int cslot, int dc
         }
     }
 
-    const size_t w = size_t(c.width);
-    float *cP = c.pd + size_t(cslot)*2*nsig*w, *cD = cP + size_t(nsig)*w;
-
     for(int qq=0; qq<4; ++qq)
     if(c.qoff[qq]>=0)
     {
-    const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1, oq = c.qoff[qq];
+    const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1;
         for(int l=0; l<nsig; ++l)
         {
         const double *Pl = P.data() + g.bin(l,mq), *Dl = D.data() + g.bin(l,mq);
-        float *pl = cP + size_t(l)*w + oq, *dl = cD + size_t(l)*w + oq;
+        float *pl = c.kp(cslot,qq,l,nsig,nqq), *dl = c.kd(cslot,qq,l,nsig,nqq);
             for(int n=0; n<nqq; ++n)
             {
             pl[n] = float(Pl[n]);
@@ -1365,17 +1407,14 @@ void seastate_implicit::device_add(fdm_seastate *e, int cslot, int dcell)
     const seastate_grid &g = *e->grid;
     const size_t o = size_t(dcell)*g.nbin;
     const float *G = sdev->a()+o, *Lr = sdev->b()+o;
-    const size_t w = size_t(c.width);
-    float *cP = c.pd + size_t(cslot)*2*nsig*w, *cD = cP + size_t(nsig)*w;
-
     for(int qq=0; qq<4; ++qq)
     if(c.qoff[qq]>=0)
     {
-    const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1, oq = c.qoff[qq];
+    const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1;
         for(int l=0; l<nsig; ++l)
         {
         const float *Gl = G + g.bin(l,mq), *Ll = Lr + g.bin(l,mq);
-        float *pl = cP + size_t(l)*w + oq, *dl = cD + size_t(l)*w + oq;
+        float *pl = c.kp(cslot,qq,l,nsig,nqq), *dl = c.kd(cslot,qq,l,nsig,nqq);
             for(int n=0; n<nqq; ++n)
             {
             pl[n] += Gl[n];
@@ -1439,8 +1478,18 @@ void seastate_implicit::scache_alloc(lexer *p, fdm_seastate *e)
         }
     }
 
+    // N 60 stage 2: the kept terms are an array of the device from device_setup on, not first one of the host (Widar
+    // 250 m: 10.7 GB written twice and copied)
+    if(c.all && device_terms())
+    {
+    std::vector<float>().swap(c.PD);
+    c.pd = nullptr;
+    }
+    else
+    {
     c.PD.assign(size_t(ns)*2*nsig*c.width,0.0f);
     c.pd = c.PD.data();
+    }
     c.etot.assign(ns,0.0);
     c.tri.assign(ns,0);
     c.tail.assign(ns,int16_t(nsig));
@@ -2325,13 +2374,10 @@ void seastate_implicit::cell(lexer *p, fdm_seastate *e, int q, int ci, int cj, c
         if(skept && !capped)
         {
         const source_cache &c = *scache;
-        const size_t w = size_t(c.width);
-        const float *cP = c.pd + size_t(cslot)*2*nsig*w, *cD = cP + size_t(nsig)*w;
-        const int o = c.qoff[q];
 
             for(int l=0; l<nsig; ++l)
             {
-            const float *pl = cP + size_t(l)*w + o, *dl = cD + size_t(l)*w + o;
+            const float *pl = c.kp(cslot,q,l,nsig,nq), *dl = c.kd(cslot,q,l,nsig,nq);
             double *Pl = P.data() + g.bin(l,ma), *Dl = D.data() + g.bin(l,ma);
                 for(int n=0; n<nq; ++n)
                 {
@@ -2405,17 +2451,14 @@ void seastate_implicit::cell(lexer *p, fdm_seastate *e, int q, int ci, int cj, c
                 }
             mponce = true;
 
-            const size_t w = size_t(c.width);
-            float *cP = c.pd + size_t(cslot)*2*nsig*w, *cD = cP + size_t(nsig)*w;
-
                 for(int qq=0; qq<4; ++qq)
                 if(c.qoff[qq]>=0)
                 {
-                const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1, o = c.qoff[qq];
+                const int mq = m0[qq], nqq = m1[qq]-m0[qq]+1;
                     for(int l=0; l<nsig; ++l)
                     {
                     const double *Pl = P.data() + g.bin(l,mq), *Dl = D.data() + g.bin(l,mq);
-                    float *pl = cP + size_t(l)*w + o, *dl = cD + size_t(l)*w + o;
+                    float *pl = c.kp(cslot,qq,l,nsig,nqq), *dl = c.kd(cslot,qq,l,nsig,nqq);
                         for(int n=0; n<nqq; ++n)
                         {
                         pl[n] = float(Pl[n]);

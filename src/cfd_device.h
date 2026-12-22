@@ -52,6 +52,28 @@ public:
     //  N 60 1, 2 and 3; nullptr with a message for a kind that is not available
     static cfd_device* create(int kind,std::string &err);
 
+    //  The device of the rank for all schemes: a view of one device of this kind, made at the first call.
+    //  build() of a view adds its two blocks to that device and the view counts its entries from there, so
+    //  a scheme is written as for a device of its own; view_base() gives where its blocks start, for a
+    //  kernel that reads the arrays of another scheme. REEF3D_CFD_DEVICE_SHARED=0: a device of its own
+    //  as create() makes it.
+    static cfd_device* shared(int kind,std::string &err);
+    //  The kernels of a step queue on the device of the rank without a wait until the host reads a
+    //  result (the Godunov convection kept for the predictor, the predictor, the change from one
+    //  scheme to the next). REEF3D_CFD_DEVICE_NOWAIT=0: a wait after the kernels of each scheme, as
+    //  before; REEF3D_CFD_DEVICE_TIME=2 does the same for its timers
+    static bool nowait();
+    virtual long view_base() const {return 0;}
+    virtual cfd_device* root() {return this;}
+    virtual long view_bytes() const {return 0;}
+
+    //  for the views: two more blocks at the end of those there are (the entries so far keep their
+    //  numbers and values), a kernel on the blocks from rbase, bbase for the view owner, and the GPU
+    //  seconds of the kernels of this view
+    virtual bool grow(long,long,long&,long&) {return false;}
+    virtual void launch_at(int kernel,const cfd_host_par &H,long,long,int) {launch(kernel,H);}
+    virtual double gpu_time_of(int) const {return gpu_time();}
+
     //  "reference (CPU, single precision)"
     virtual std::string name() const=0;
 
@@ -69,6 +91,9 @@ public:
     //  the cells of a list only (a shell of ghost cells, the cells next to it): base[idx[m]] <-> number off + idx[m]
     virtual void put_list(long off,const int *idx,long n,const double *base)=0;
     virtual void get_list(long off,const int *idx,long n,double *base)=0;
+
+    //  the entries off .. off+n-1 into base where in is not 0 (the cells of a loop), in one pass
+    virtual void get_where(long off,const unsigned char *in,long n,double *base)=0;
 
     //  the sum of n numbers from off, in double
     virtual double sum(long off,long n)=0;
@@ -97,15 +122,22 @@ void cfd_shell_lists(const std::vector<unsigned char> &in,long nx,long ny,long n
 //  REEF3D_CFD_DEVICE_TIME=1: the time of a scheme on a device, on rank 0 at the steps the log is
 //  written (P 12): per step the seconds of sending the fields, of the kernels (with the wait for
 //  them), of reading the result back, and of the ghost cells set on the host in between; the GPU
-//  seconds of the kernels on Metal
+//  seconds of the kernels on Metal. Kernels that are launched without a wait (the Godunov convection
+//  kept for the predictor) show their launch only, and the wait is in the time of the scheme that
+//  reads next; the GPU seconds are then those of the scheme that opened the command buffer.
 class lexer;
 
 struct cfd_device_clock
 {
     double put=0.0, run=0.0, get=0.0, gc=0.0, gpu0=0.0;
+    double wait=0.0;    // in a sum over all ranks: the rank waits for the devices of the others
     long n=0;
 
     static bool on();
+    //  REEF3D_CFD_DEVICE_TIME=2: the timers, and the kernels of each scheme in a command buffer of their
+    //  own with a wait after them, so that the GPU seconds and the kernel times are those of the scheme
+    //  (more waits than a run without the timers has; 1 leaves the waits as they are)
+    static bool split();
     static double now();
 
     //  one more step done; prints and starts again at the steps of P 12

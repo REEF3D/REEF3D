@@ -42,6 +42,12 @@ public:
 
 private:
     static int iocheck,iter;
+
+public:
+    // REEF3D_CFD_DEVICE_TIME=1: the seconds of the loop, of the two volume sums and of the ghost cells
+    static double tloop,tsum,tgc;
+
+private:
     int gcval_ro,gcval_visc;
 	const double visc_air,visc_water,ro_air,ro_water;
 

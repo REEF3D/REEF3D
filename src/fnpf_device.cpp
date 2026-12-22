@@ -156,9 +156,10 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no((p->B98==3 || p->B98==4) && p->A329!=1,"the second-order wave maker condition (A 329 2)");
     no((p->B98==3 || p->B98==4) && c->Uin==nullptr,"the inflow face without Uin");
     no(p->B99>2,"a beach other than the relaxation zone (B 99 1, 2)");
-    no(p->X10>0,"resolved bodies (X 10)");
+    no(p->X10>0 && p->N60!=3 && (p->B98==3 || p->B98==4),"resolved bodies (X 10) with the inflow face (B 98 3, 4) and the solve on the device");
+    no(p->X10>0 && p->N60!=3 && p->A343==2,"resolved bodies (X 10) with dynamic wetting and drying (A 343 2) and the solve on the device");
     no(p->G1>0 || p->geo_mb>0,"mesh refinement and blocks (G 1, G 50 1)");
-    no(p->Z30>0 || p->Z40>0,"FEM structures and CORAL (Z 30, Z 40)");
+    no(p->Z30>0,"FEM structures (Z 30)");
     no(p->periodic1>0 || p->periodic2>0 || p->periodic3>0,"periodic boundaries");
     no(p->knoz<2,"fewer than two layers");
 
@@ -1547,6 +1548,12 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_DL] = len[FA_NW] = len[FA_CF] = wd ? NS : 0;
     len[FA_CR] = wd ? 3*NS : 0;
     len[FA_DV] = len[FA_DFF] = wd ? 2*NS : 0;
+    bod = (p->X10>0 && p->N60!=3);
+    len[FA_PD] = bod ? 2*NS : 0;
+    len[FA_PB] = bod ? 2*n0 : 0;
+    npsi = bod ? 1 + 6*long(MAX(1,p->X20)) : 0;
+    len[FA_PS] = 2*n0*npsi;
+    n0x = n0;
 
     offF[0]=0;
     for(int a=0; a<FA_N; ++a)
@@ -2157,13 +2164,25 @@ std::string fnpf_device::solve_info() const
     return o.str();
     }
 
-    o<<"the Laplace equation solved on "<<rmg->name()<<": "<<rmglev<<" levels, every column from its column data, the outer BiCGStab in double-float";
+    o<<"the Laplace equation solved on "<<rmg->name()<<": "<<rmglev<<" levels, "
+     <<(bod ? "the columns at a body (X 10) with the rows of the host, the others from their column data" : "every column from its column data")
+     <<", the outer BiCGStab in double-float";
+
+    if(bod && solves>0)
+    o<<"; "<<bcol.size()/2<<" columns with rows of the host at the end";
 
     if(solves==0)
     return o.str();
 
     o<<"; "<<solves<<" solves, "<<std::setprecision(4)<<double(iters)/double(MAX(solves,1L))<<" iterations and "
-     <<double(rmg->vcycles())/double(MAX(solves,1L))<<" V-cycles per solve, the largest residual reduction left "<<worst;
+     <<double(rmg->vcycles())/double(MAX(solves,1L))<<" V-cycles per solve, the largest residual reduction left "<<worst
+     <<rmg->tile_info();
+
+    if(rmg->krylov_polls()>0)
+    o<<"; the scalars of the outer BiCGStab on the device: "<<double(rmg->krylov_polls())/double(MAX(solves,1L))
+     <<" waits and "<<double(rmg->krylov_queued())/double(MAX(solves,1L))<<" iterations queued per solve";
+    else
+    o<<"; the scalars of the outer BiCGStab on the host (REEFMG_DF_GPU=0)";
 
     return o.str();
 }
@@ -2491,6 +2510,13 @@ void fnpf_device::stage(lexer *p, int s)
     a[8] = p->A350==5 ? int(offF[FA_PA]) : -1;
     run(FNK_tend,H);
 
+    // X 10: the loads and the motion of the bodies from the tendencies of the stage (fnpf_body::stage)
+    if(body_hook)
+    {
+    sync();
+    body_hook(s,0);
+    }
+
     // the stage values: stage 1 x + dt K, stage 2 3/4 x + 1/4 x1 + 1/4 dt K, stage 3 1/3 x + 2/3 x2 + 2/3 dt K
     H.ca = s==0 ? 0.0 : (s==1 ? 0.75 : 1.0/3.0);
     H.cdt = s==0 ? p->dt : (s==1 ? 0.25*p->dt : (2.0/3.0)*p->dt);
@@ -2538,6 +2564,13 @@ void fnpf_device::stage(lexer *p, int s)
     a[0] = int(offF[Fo]); a[1] = int(offF[FA_ZTF]); a[2] = int(offF[FA_ZWF]); a[3] = int(offI[FI_ZF]);
     run(FNK_relax,H);
     ghost(Fo,FI_GF);
+
+    // X 10: the stage values over the footprints of the bodies (fnpf_body::surface)
+    if(body_hook)
+    {
+    sync();
+    body_hook(s,1);
+    }
 
     if(brk)
     breaking(p,s,Eo);
@@ -2593,7 +2626,7 @@ void fnpf_device::stage(lexer *p, int s)
 
     // A 321: the start value of the solve (fnpf_laplace_cds2::start_value: stage 1 extrapolated from the last step,
     // stage 2 the mean of the two time levels, stage 3 2 f - fn), Fn stored in stage 1
-    if(p->A321>=1)
+    if(p->A321>=1 && !bod)
     {
         if(s==0)
         {
@@ -2622,14 +2655,20 @@ void fnpf_device::stage(lexer *p, int s)
 
 bool fnpf_device::solve(lexer *p, int s)
 {
+    // A 321 2: the coarse levels of the first stage solve kept for the other stages of the step (not with bodies: the
+    // rows of their columns change with every stage)
+    return solve_x(p,s==0 || p->A321<2 || bod);
+}
+
+bool fnpf_device::solve_x(lexer *p, bool coarsen)
+{
     if(rmg==nullptr)
     return false;
 
     if(!sync())
     return false;
 
-    // A 321 2: the coarse levels of the first stage solve kept for the other stages of the step
-    if(s==0 || p->A321<2)
+    if(coarsen)
     rmg->coarsen(rmglev);
 
     // the dry columns are no unknowns: 0 in the solve (reefmg::fine_vectors), their potential back after it
@@ -2648,8 +2687,13 @@ bool fnpf_device::solve(lexer *p, int s)
     const int ncyc = p->N17>0 ? p->N17 : 2;
     double rel = 1.0, bn = 0.0;
 
+    // the scalars of the outer BiCGStab on the device, one wait per solve (REEFMG_DF_GPU=0: on the host, a wait at
+    // every dot product)
+    const char *eg = getenv("REEFMG_DF_GPU");
+    const bool dfgpu = !(eg!=nullptr && atoi(eg)==0);
     const double t0 = wtime();
-    const int it = rmg->outer_df(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,p->N44,p->N46,rel,bn);
+    const int it = dfgpu ? rmg->outer_df_gpu(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,p->N44,p->N46,rel,bn)
+                         : rmg->outer_df(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,p->N44,p->N46,rel,bn);
 
     std::string err;
     const bool good = rmg->sync(err);
@@ -2726,6 +2770,293 @@ void fnpf_device::step_max(lexer *p, double *m)
     m[n] = MAX(m[n],val(FA_VM,3L*i+n));
 
     m[3] = brk ? vbmax : 0.0;
+}
+
+void fnpf_device::x_to_host(lexer *p, double *f, const signed char *mask, int r)
+{
+    int i,j,k;
+
+    ILOOP
+    JLOOP
+    {
+        if(mask!=nullptr && mask[IJ]>r)
+        continue;
+
+        const long qc = long(i+1)*si + ((i+j)&1)*hh + ((j+1)>>1);
+        k=0;
+        const int c0 = FIJK;
+
+        for(int kk=0; kk<p->knoz; ++kk)
+        f[c0+kk] = val0(RMG_DX,FA_X,long(kk)*sk+qc,true);
+    }
+}
+
+void fnpf_device::x_from_host(lexer *p, const double *f, const signed char *mask, int r)
+{
+    int i,j,k;
+
+    ILOOP
+    JLOOP
+    {
+        if(mask!=nullptr && mask[IJ]>r)
+        continue;
+
+        const long qc = long(i+1)*si + ((i+j)&1)*hh + ((j+1)>>1);
+        k=0;
+        const int c0 = FIJK;
+
+        for(int kk=0; kk<p->knoz; ++kk)
+        set0(RMG_DX,FA_X,long(kk)*sk+qc,f[c0+kk],true);
+    }
+}
+
+// the columns at a body: a node of the column (the free-surface node too) or of a neighbour column inside a body
+// (fnpf_laplace_body_bc: identity rows, faces); their rows of the host assembly (c->M, every node of a column a row,
+// n = (i ny + j) nz + k) and the low parts for the outer iteration in double-float (N 28), the column irregular (hxy 0)
+// with every node active (1); a column of the last call that is not at a body any more regular again (couplings)
+void fnpf_device::body_rows(lexer *p, fdm_fnpf *c)
+{
+    if(rmg==nullptr || c->FBF==nullptr)
+    return;
+
+    int i,j,k;
+    const int nz = p->knoz, ny = p->knoy;
+    const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
+    float *mc = (float*)(B+rmgoff) + rmgaoff[RMG_MC], *mcl = (float*)(B+rmgoff) + rmgaoff[RMG_MCL];
+    unsigned char *act = (unsigned char*)(B+rmgoff) + actb;
+
+    // the columns of the last call regular again
+    for(size_t m=0; m+1<bcol.size(); m+=2)
+    {
+        i = bcol[m];
+        j = bcol[m+1];
+        const long qc = long(i+1)*si + ((i+j)&1)*hh + ((j+1)>>1);
+        const double h4 = hst[(size_t(i)*size_t(ny)+size_t(j))*5+4];
+        mc[4L*sk+qc] = float(h4);
+        mcl[4L*sk+qc] = float(h4-double(float(h4)));
+
+        for(int kk=0; kk<nz; ++kk)
+        act[long(kk)*sk+qc] = 2;
+    }
+
+    bcol.clear();
+
+    ILOOP
+    JLOOP
+    {
+        k=0;
+        const int c0 = FIJK;
+        bool at = false;
+
+        for(int kk=0; kk<=nz && !at; ++kk)
+        {
+            const int r = c0 + kk;
+            at = c->FBF[r]>0.5 || c->FBF[r-sI]>0.5 || c->FBF[r+sI]>0.5 || c->FBF[r-sJ]>0.5 || c->FBF[r+sJ]>0.5;
+        }
+
+        if(at)
+        {
+        bcol.push_back(i);
+        bcol.push_back(j);
+        }
+    }
+
+    const int ra[7] = {RMG_P,RMG_N,RMG_S,RMG_W,RMG_E,RMG_T,RMG_B};
+    const int rl[7] = {RMG_PL,RMG_NL,RMG_SL,RMG_WL,RMG_EL,RMG_TL,RMG_BL};
+    const double *rows[7] = {c->M.p.data(),c->M.n.data(),c->M.s.data(),c->M.w.data(),c->M.e.data(),c->M.t.data(),c->M.b.data()};
+
+    for(size_t m=0; m+1<bcol.size(); m+=2)
+    {
+        i = bcol[m];
+        j = bcol[m+1];
+        const long qc = long(i+1)*si + ((i+j)&1)*hh + ((j+1)>>1);
+        const long n0 = (long(i)*long(ny)+long(j))*long(nz);
+
+        mc[4L*sk+qc] = 0.0f;
+        mcl[4L*sk+qc] = 0.0f;
+
+        for(int kk=0; kk<nz; ++kk)
+        {
+            const long q = long(kk)*sk + qc;
+            act[q] = 1;
+
+            for(int r=0; r<7; ++r)
+            {
+            const double v = rows[r][n0+kk];
+            float *G = (float*)(B+rmgoff) + rmgaoff[ra[r]];
+            float *L = (float*)(B+rmgoff) + rmgaoff[rl[r]];
+            G[q] = float(v);
+            L[q] = float(v-double(float(v)));
+            }
+        }
+    }
+
+    body_rhs(p,c);
+}
+
+void fnpf_device::body_rhs(lexer *p, fdm_fnpf *c)
+{
+    const int nz = p->knoz, ny = p->knoy;
+    const double *rhs = c->rhsvec.V.data();
+
+    for(size_t m=0; m+1<bcol.size(); m+=2)
+    {
+        const int i = bcol[m], j = bcol[m+1];
+        const long qc = long(i+1)*si + ((i+j)&1)*hh + ((j+1)>>1);
+        const long n0 = (long(i)*long(ny)+long(j))*long(nz);
+
+        for(int kk=0; kk<nz; ++kk)
+        set0(RMG_DB,FA_R,long(kk)*sk+qc,rhs[n0+kk],true);
+    }
+}
+
+void fnpf_device::operator_init(lexer *p)
+{
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+    a[0] = int(offF[FA_WL]); a[1] = int(offF[FA_EX]); a[2] = int(offF[FA_EY]); a[3] = int(offF[FA_EXX]); a[4] = int(offF[FA_EYY]);
+    a[5] = int(offF[FA_BX]); a[6] = int(offF[FA_BY]); a[7] = int(offF[FA_BXX]); a[8] = int(offF[FA_BYY]);
+    a[9] = int(offF[FA_SGZ]); a[10] = int(offF[FA_CS]);
+    a[11] = l0(RMG_MC,FA_MC); a[12] = l0(RMG_MCL,FA_MC);
+    a[13] = int(offF[FA_TX]); a[14] = int(offF[FA_TY]); a[15] = int(offB[FB_WALL]); a[16] = int(offF[FA_ZB]);
+    a[17] = inflow ? int(offF[FA_MSB]) : -1;
+    run(FNK_col,H);
+    sync();
+}
+
+void fnpf_device::surface_vel(lexer *p, int s, fdm_fnpf *c, const signed char *mask, int r)
+{
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+
+    a[0] = l0(RMG_DX,FA_X); a[1] = int(offF[s==0 ? FA_F0 : (s==1 ? FA_F1 : FA_F2)]); a[2] = int(offF[FA_CS]); a[3] = int(offF[FA_FZ]);
+    a[4] = int(offF[FA_US]); a[5] = int(offF[FA_VS]); a[6] = int(offF[FA_WS]);
+    a[7] = int(offF[FA_TX]); a[8] = int(offF[FA_TY]); a[9] = int(offB[FB_WALL]); a[10] = int(offF[FA_ZT]);
+    a[11] = -1;
+    run(FNK_vels,H);
+    sync();
+
+    int i,j;
+    int k = p->knoz;
+
+    SLICELOOP4
+    {
+        const long q = IJ;
+
+        if(mask!=nullptr && mask[q]<=r)
+        continue;
+
+        c->U[FIJK] = val(FA_US,q);
+        c->V[FIJK] = val(FA_VS,q);
+        c->W[FIJK] = val(FA_WS,q);
+    }
+}
+
+void fnpf_device::coarsen()
+{
+    if(rmg==nullptr)
+    return;
+
+    sync();
+    rmg->coarsen(rmglev);
+}
+
+void fnpf_device::svcopy(int sv, int a)
+{
+    fnk_host_par H = *H0;
+    columns(H);
+    H.sv = sv;
+    H.svb = 0.0;
+    H.a[0] = l0(RMG_DX,FA_X);
+    H.a[1] = a;
+    run(FNK_sv,H);
+}
+
+bool fnpf_device::psi_solve(lexer *p, fdm_fnpf *c, double *f, const slice &D, const signed char *mask, int r)
+{
+    if(rmg==nullptr)
+    return false;
+
+    // the kind of the solve: its last solution as the start value outside the columns of the host
+    long slot = -1;
+    {
+        auto it = pslot.find(f);
+        if(it!=pslot.end())
+        slot = it->second;
+        else
+        if(long(pslot.size())<npsi)
+        {
+        slot = long(pslot.size());
+        pslot[f] = slot;
+        }
+    }
+    const int as = slot>=0 ? int(offF[FA_PS] + 2*n0x*slot) : -1;
+
+    // Fi kept, the start value: the last solution of the kind, in the columns of the host f
+    svcopy(2,int(offF[FA_PB]));
+    if(as>=0)
+    svcopy(4,as);
+
+    if(!sync())
+    return false;
+
+    x_from_host(p,f,mask,r);
+    slice_to_device(FA_PD,true,D);
+
+    // the ghost nodes below the bed and the right-hand side of the regular columns from f (fnpf_6DOF::solve_psi:
+    // bedbc_sig of f, fnpf_laplace_cds2::start with the free-surface value D)
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+
+    a[0] = l0(RMG_DX,FA_X); a[1] = int(offF[FA_BX]); a[2] = int(offF[FA_BY]); a[3] = int(offF[FA_SGZ]);
+    a[4] = int(offF[FA_CS]); a[5] = int(offF[FA_BG]); a[6] = int(offF[FA_TX]); a[7] = int(offF[FA_TY]);
+    a[8] = int(offB[FB_WALL]); a[9] = int(offF[FA_ZB]); a[10] = -1;
+    run(FNK_bedg,H);
+
+    for(int m=0; m<32; ++m)
+    a[m] = 0;
+
+    a[0] = l0(RMG_DX,FA_X); a[1] = l0(RMG_DB,FA_R); a[2] = int(offF[FA_PD]); a[3] = int(offF[FA_BG]); a[4] = int(offF[FA_CS]);
+    a[5] = l0(RMG_MC,FA_MC); a[6] = l0(RMG_MCL,FA_MC); a[7] = l0(RMG_ML,FA_ML); a[8] = l0(RMG_MLL,FA_ML);
+    a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]); a[12] = int(offF[FA_ZK]);
+    a[13] = -1; a[14] = -1;
+    run(FNK_rhs,H);
+
+    if(!sync())
+    return false;
+
+    body_rhs(p,c);
+
+    // the rows and the coarse levels of the last phi solve
+    if(!solve_x(p,false))
+    return false;
+
+    x_to_host(p,f,mask,r);
+
+    // the solution kept for the next solve of the kind, Fi back
+    if(as>=0)
+    svcopy(2,as);
+    svcopy(4,int(offF[FA_PB]));
+
+    return sync();
+}
+
+void fnpf_device::slice_to_host(int a, bool df, slice &f) const
+{
+    for(long q=0; q<NS; ++q)
+    f.V[q] = df ? vald(a,q) : val(a,q);
+}
+
+void fnpf_device::slice_to_device(int a, bool df, const slice &f)
+{
+    for(long q=0; q<NS; ++q)
+    if(df)
+    setd(a,q,f.V[q]);
+    else
+    set(a,q,f.V[q]);
 }
 
 void fnpf_device::pull_eta(fdm_fnpf *c)
@@ -2909,6 +3240,11 @@ void fnpf_device::check(lexer *p, fdm_fnpf *c)
     const bool rows = true;
     int n=0;
 
+    // X 10: the columns with a body node and their neighbours have the rows and the right-hand side of the body
+    // (fnpf_laplace_body_bc), which the column data of the device do not hold
+    const bool bod = p->X10>0 && c->FBF!=nullptr;
+    const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
+
     ILOOP
     JLOOP
     {
@@ -2916,6 +3252,22 @@ void fnpf_device::check(lexer *p, fdm_fnpf *c)
         const long qc = long(i+1)*si + ((i+j)&1)*hh + ((j+1)>>1);
         k=0;
         const int c0 = FIJK;
+
+        if(bod)
+        {
+        bool near = false;
+        for(int kk=0; kk<=nz && !near; ++kk)
+        {
+            const int r = c0 + kk;
+            near = c->FBF[r]>0.5 || c->FBF[r-sI]>0.5 || c->FBF[r+sI]>0.5 || c->FBF[r-sJ]>0.5 || c->FBF[r+sJ]>0.5;
+        }
+
+        if(near)
+        {
+        n += nz;
+        continue;
+        }
+        }
 
         // sigz
         dz = MAX(dz,fabs(val(FA_SGZ,q)-p->sigz[IJ]));
@@ -3002,9 +3354,19 @@ void fnpf_device::check_fz(lexer *p, fdm_fnpf *c)
     int i,j;
     double df=0.0, vf=0.0;
 
+    // X 10: the CPU takes Fz of a footprint column from the free-surface node of Fi, a body node there (fnpf_6DOF
+    // extrapolate), the device from Fifsf (the extension of the footprint); the footprint values are discarded
+    // (fnpf_6DOF::footprint), so these columns are left out
+    const bool bod = p->X10>0 && c->FBF!=nullptr;
+    int k = p->knoz;
+
     SLICELOOP4
     {
         const long q = IJ;
+
+        if(bod && c->FBF[FIJK]>0.5)
+        continue;
+
         df = MAX(df,fabs(val(FA_FZ,q)-c->Fz.V[q]));
         vf = MAX(vf,fabs(c->Fz.V[q]));
     }

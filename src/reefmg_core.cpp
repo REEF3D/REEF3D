@@ -2925,8 +2925,14 @@ int reefmg_core::device_solve(double tol,int maxiter,double &relres,int pre,int 
         }
         const int sw=(devsweeps>0)? devsweeps : 2;
         double rel=1.0,bn=0.0;
-        const int it=dev->outer_df(device_levels(),sw,sw,sweepstyle,coarse_sweeps,(devcycles>0)? devcycles : 2,
-                                   tol,maxiter,rel,bn);
+        //  the scalars on the device (one wait per solve) unless REEFMG_DF_GPU=0 (the host's scalars in double,
+        //  a wait at every dot product)
+        const char *eg=std::getenv("REEFMG_DF_GPU");
+        const bool dfgpu=!(eg!=nullptr && std::atoi(eg)==0);
+        const int it=dfgpu? dev->outer_df_gpu(device_levels(),sw,sw,sweepstyle,coarse_sweeps,(devcycles>0)? devcycles : 2,
+                                              tol,maxiter,rel,bn)
+                          : dev->outer_df(device_levels(),sw,sw,sweepstyle,coarse_sweeps,(devcycles>0)? devcycles : 2,
+                                          tol,maxiter,rel,bn);
         device_sync();
         if(it<0)
         {
@@ -3002,6 +3008,7 @@ std::string reefmg_core::device_timing() const
     {
         snprintf(s,sizeof(s),"  V-cycles %ld",dev->vcycles());
         r+=s;
+        r+=dev->tile_info();
     }
     if(devkry && devksolves>0)
     {
@@ -3012,6 +3019,11 @@ std::string reefmg_core::device_timing() const
     {
         snprintf(s,sizeof(s),"  outer BiCGStab on the device (N 28): %ld iterations",devoit);
         r+=s;
+        if(dev && dev->krylov_polls()>0)
+        {
+            snprintf(s,sizeof(s),", its scalars on the device: %ld waits, %ld iterations queued",dev->krylov_polls(),dev->krylov_queued());
+            r+=s;
+        }
     }
     return r;
 }

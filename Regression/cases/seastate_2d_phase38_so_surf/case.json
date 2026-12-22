@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase36_sweep_surf",
+ "ctrl_add": [
+  "A 796 2"
+ ],
+ "same_as": "seastate_2d_phase38_so_surf_cpu",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase36_sweep_surf with A 796 2: the cells the CPU solves within the sweeps of the device (A 737 1) and the second-order fluxes; within 1e-4 of the CPU run",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "device_sweep with A 796 2 and cells for the CPU"
+ ]
+}

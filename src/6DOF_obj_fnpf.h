@@ -67,8 +67,10 @@ public:
     // loads frozen (6DOF_obj_amr.cpp)
     void amr_predict_fnpf(lexer*, ghostcell*, int);
     void print_fnpf(lexer*, ghostcell*, int);
-    void ray_cast_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, slice&);
-    void face_data_fnpf(lexer*, fdm_fnpf*, ghostcell*, int, double*, double*, double*, double*);
+    // lim >= 0 (FNPF on a device, fnpf_6DOF::band): ray_cast_fnpf returns the number of columns with a body node whose
+    // column mask (fdm_fnpf::colmask) is larger than lim; face_data_fnpf visits only the columns with a mask up to lim
+    int ray_cast_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, slice&, int lim=-1);
+    void face_data_fnpf(lexer*, fdm_fnpf*, ghostcell*, int, double*, double*, double*, double*, int lim=-1);
     void forces_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, double**, bool);
     // body-following time derivative chi = phi_t + V.grad(phi) (V = u_c + w x r): free-surface
     // Dirichlet data of the psi_0 solve, chi = phi_t + V.grad(phi) outside the footprint

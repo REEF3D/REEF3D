@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"cfd_device.h"
 #include"cfd_device_kernels.h"
 #include <vector>
+#include <cstdlib>
 
 //  The reference devices of REEF3D::CFD on a device (N 60 2, 3): the kernels of
 //  cfd_device_kernels.h in loops on the CPU, on arrays of the precision of the
@@ -50,6 +51,22 @@ public:
     {
         F.assign(size_t(nreal),REAL(0));
         B.assign(size_t(nbyte),0);
+    }
+
+    bool grow(long nreal,long nbyte,long &rbase,long &bbase) override
+    {
+        rbase = long(F.size());
+        bbase = long(B.size());
+        F.resize(F.size()+size_t(nreal>0 ? nreal : 0),REAL(0));
+        B.resize(B.size()+size_t(nbyte>0 ? nbyte : 0),0);
+        return true;
+    }
+
+    void launch_at(int kernel,const cfd_host_par &H,long rbase,long bbase,int) override
+    {
+        PAR P;
+        cfk_par_from<PAR,REAL>(P,H);
+        run(kernel,P,F.data()+rbase,B.data()+bbase,0,cfk_items(kernel,H));
     }
 
     void put(long off,const double *src,long n) override
@@ -80,6 +97,13 @@ public:
         base[idx[m]] = double(s[idx[m]]);
     }
 
+    void get_where(long off,const unsigned char *in,long n,double *base) override
+    {
+        const REAL *s = F.data()+off;
+        for(long m=0;m<n;++m)
+        if(in[m])
+        base[m] = double(s[m]);
+    }
     double sum(long off,long n) override
     {
         const REAL *s = F.data()+off;
@@ -106,6 +130,72 @@ private:
     std::vector<unsigned char> B;
 };
 
+}
+
+//  a view of the device of the rank: the entries of a scheme from where its blocks start
+namespace
+{
+class cfd_device_view final : public cfd_device
+{
+public:
+    cfd_device_view(cfd_device *r,int n) : root_(r), id(n) {}
+
+    std::string name() const override {return root_->name();}
+    int precision() const override {return root_->precision();}
+
+    void build(long nreal,long nbyte) override {root_->grow(nreal,nbyte,rb,bbs);}
+
+    void put(long off,const double *src,long n) override {root_->put(rb+off,src,n);}
+    void get(long off,double *dst,long n) override {root_->get(rb+off,dst,n);}
+    void put_list(long off,const int *idx,long n,const double *base) override {root_->put_list(rb+off,idx,n,base);}
+    void get_list(long off,const int *idx,long n,double *base) override {root_->get_list(rb+off,idx,n,base);}
+    void get_where(long off,const unsigned char *in,long n,double *base) override {root_->get_where(rb+off,in,n,base);}
+    double sum(long off,long n) override {return root_->sum(rb+off,n);}
+    unsigned char* bytes() override {return root_->bytes()+bbs;}
+
+    void launch(int kernel,const cfd_host_par &H) override {root_->launch_at(kernel,H,rb,bbs,id);}
+    bool sync(std::string &err) override {return root_->sync(err);}
+    double gpu_time() const override {return root_->gpu_time_of(id);}
+
+    long view_base() const override {return rb;}
+    cfd_device* root() override {return root_;}
+    long view_bytes() const override {return bbs;}
+
+private:
+    cfd_device *root_;
+    int id;
+    long rb=0, bbs=0;
+};
+}
+
+bool cfd_device::nowait()
+{
+    static const bool v = [](){const char *e=getenv("REEF3D_CFD_DEVICE_NOWAIT"); return !(e!=nullptr && e[0]=='0');}();
+    return v && !cfd_device_clock::split();
+}
+
+cfd_device* cfd_device::shared(int kind,std::string &err)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_SHARED"); return !(e!=nullptr && e[0]=='0');}();
+
+    if(!on || kind<1 || kind>3)
+    return create(kind,err);
+
+    // one device per kind for the life of the process; the views count from 1
+    static cfd_device *root[4] = {nullptr,nullptr,nullptr,nullptr};
+    static int views = 0;
+
+    if(root[kind]==nullptr)
+    {
+        root[kind] = create(kind,err);
+
+        if(root[kind]==nullptr)
+        return nullptr;
+
+        root[kind]->build(0,0);
+    }
+
+    return new cfd_device_view(root[kind],++views);
 }
 
 cfd_device* cfd_device::create(int kind,std::string &err)
@@ -138,7 +228,13 @@ cfd_device* cfd_device::create(int kind,std::string &err)
 
 bool cfd_device_clock::on()
 {
-    static const bool v = [](){const char *e=getenv("REEF3D_CFD_DEVICE_TIME"); return e!=nullptr && e[0]=='1';}();
+    static const bool v = [](){const char *e=getenv("REEF3D_CFD_DEVICE_TIME"); return e!=nullptr && (e[0]=='1' || e[0]=='2');}();
+    return v;
+}
+
+bool cfd_device_clock::split()
+{
+    static const bool v = [](){const char *e=getenv("REEF3D_CFD_DEVICE_TIME"); return e!=nullptr && e[0]=='2';}();
     return v;
 }
 
@@ -156,11 +252,14 @@ void cfd_device_clock::step(lexer *p,const char *what,const cfd_device *dev)
 
     const double g = (dev!=nullptr) ? dev->gpu_time() : 0.0;
 
-    std::cout<<"N 60 time "<<what<<": per step "<<(put+run+get+gc)/double(n)<<" s = send "<<put/double(n)
+    std::cout<<"N 60 time "<<what<<": per step "<<(put+run+get+gc+wait)/double(n)<<" s = send "<<put/double(n)
              <<" + kernels "<<run/double(n)<<" + read "<<get/double(n)<<" + ghost cells "<<gc/double(n)
-             <<"  (GPU "<<(g-gpu0)/double(n)<<" s)"<<std::endl;
+             <<"  (GPU "<<(g-gpu0)/double(n)<<" s)";
+    if(wait>0.0)
+    std::cout<<" + sums over the ranks "<<wait/double(n);
+    std::cout<<std::endl;
 
-    put = run = get = gc = 0.0;
+    put = run = get = gc = wait = 0.0;
     gpu0 = g;
     n = 0;
 }

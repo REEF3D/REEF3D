@@ -1,0 +1,16 @@
+{
+ "base": "seastate_2d_phase39_cap_dia_cpu",
+ "ctrl_set": {
+  "F 60": "-8.0",
+  "A 707": "120"
+ },
+ "description": "seastate_2d_phase39_cap_dia_cpu with the water level 8 m lower: the CPU case of seastate_2d_phase39_cap_dia_shallow",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "A 737 1 in most cells, with the DIA (CPU)"
+ ]
+}

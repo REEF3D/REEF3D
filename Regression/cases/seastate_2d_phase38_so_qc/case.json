@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase38_so",
+ "ctrl_add": [
+  "N 69 1"
+ ],
+ "same_as": "seastate_2d_phase38_so",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase38_so with the quadrants at the same time (N 69 1); within 1e-4 of the quadrants one after the other",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "sweep_qc with A 796 2"
+ ]
+}

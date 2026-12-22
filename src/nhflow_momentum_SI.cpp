@@ -2105,7 +2105,13 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
         f.ug[k] = d->U[g0];
         f.vg[k] = d->V[g0]*p->y_dir;
-        f.wg[k] = d->W[g0];
+        // the vertical velocity carried in through a fixed-discharge inflow (bc_flux): zero gradient, w of the boundary
+        // column. With the ghost w (0 at an ioflow inflow), the advection of w through the face took the w of the
+        // column out at the rate u (w_0 - 0)/dx, which the non-hydrostatic constraint answered with a suction phi:
+        // under a surface that slopes down from the inflow, w_0 < 0, phi < 0 held the level up, the slope stayed
+        // and with it w_0 (self-sustaining; Szydlowski 2011 bridge piers, dx 1 cm: +0.11 m at the inflow, Hi 0.37
+        // against 0.26 m, after the start-up surge reached the inflow; the explicit NHFLOW and dx 2 cm relax)
+        f.wg[k] = f.type==bc_flux ? d->W[c0] : d->W[g0];
 
         ung += p->DZN[KP]*f.s*(d->U[g0]*f.nx + d->V[g0]*f.ny);
         uni += p->DZN[KP]*f.s*(d->U[c0]*f.nx + d->V[c0]*f.ny);

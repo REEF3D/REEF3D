@@ -10,10 +10,13 @@
 //  - a two-node pocket across the rank boundary is closed on both ranks,
 //  - a channel across the rank boundary that reaches the free surface on rank 1 only stays open on both,
 //  - a channel to the edge of the grid stays open, a pocket larger than maxp stays open,
-//  - the body id of a closed pocket is the one of the body next to it.
+//  - the body id of a closed pocket is the one of the body next to it,
+//  - with a start filter (block::start, the device's band in fnpf_6DOF::close_pockets) a pocket in a column
+//    outside it stays fluid, one inside is closed, also where it reaches outside; no filter = every column.
 // Architect: Hans Bihs
 
 #include<cstdio>
+#include<functional>
 #include<vector>
 #include"fnpf_pockets.h"
 
@@ -57,6 +60,9 @@ struct grid
     }
 };
 
+// start columns of a search in global (i,j); empty: every column
+std::function<bool(int,int)> start_cols;
+
 rank_block make(grid &g, int i0, int nx, bool newrule)
 {
     rank_block r;
@@ -69,6 +75,8 @@ rank_block make(grid &g, int i0, int nx, bool newrule)
     const bool lo = i0>0, hi = i0+nx<NX;
     r.B.edge[0] = (newrule && lo) ? 1 : 0;
     r.B.edge[1] = (newrule && hi) ? 1 : 0;
+    if(start_cols)
+    r.B.start = [i0](int i, int j) {return start_cols(i0+i,j);};
     // interior and ghost nodes along i from the global marker (the exchange of FBF before the search)
     for(int i=-G;i<nx+G;++i) for(int j=0;j<NY;++j) for(int k=0;k<=NZ;++k)
     {
@@ -204,6 +212,21 @@ int main()
         g.box(3,5,4,4,0,1,1.0);
         grid o = run(g,true);
         check(o.at(3,1,1)==1.0 && o.at(4,3,1)==0.0, "enclosed node closed, fluid next to another hull part left");
+    }
+
+    {
+        // start filter: columns j <= 4 only (the device's band); pockets at j = 2 and j = 8, and one over j = 4..5
+        grid g = shell(1,1,2,2,2,2,1.0);
+        g.box(0,2,7,9,1,3,1.0); g.at(1,8,2)=0.0;
+        grid h = shell(2,2,4,5,2,2,1.0);
+        start_cols = [](int, int j) {return j<=4;};
+        grid o = run(g,true);
+        grid oh = run(h,true);
+        start_cols = nullptr;
+        check(o.at(1,2,2)==1.0 && o.at(1,8,2)==0.0, "start filter: pocket in a start column closed, one outside left fluid");
+        check(oh.at(2,4,2)==1.0 && oh.at(2,5,2)==1.0, "start filter: pocket started inside, reaching outside: closed whole");
+        grid oa = run(g,true);
+        check(oa.at(1,2,2)==1.0 && oa.at(1,8,2)==1.0, "no filter: both pockets closed");
     }
 
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);

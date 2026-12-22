@@ -26,7 +26,9 @@ Architect: Hans Bihs
 // on full-circle directions and on a compact sector (A 717). Stage 2 (0079): all source terms on the device
 // (seastate_device::terms, fill) against seastate_source::compute (Komen and van der Westhuysen, A 769 1 and 2, the
 // maximum energy A 737 1, breaking, friction, triads, a wind field, without the DIA); the terms pass below 1e-4. Stage 3
-// (0080): the sweeps of the device (cell diagonals) against the serial first-order sweep in double (run_sweep).
+// (0080): the sweeps of the device (cell diagonals) against the serial first-order sweep in double (run_sweep). 0101:
+// the source terms of ST4 (A 732 3, 4) on the device against seastate_source::compute, within 1e-3 (the fixed point of u*
+// and the wave stress in single precision).
 //
 // Build:  g++ -O2 -std=c++20 -I../../src seastate_device_test.cpp ../../src/seastate_device.cpp ../../src/seastate_device_metal.cpp ../../src/seastate_source.cpp ../../src/seastate_st4.cpp ../../src/seastate_grid.cpp ../../src/seastate_dispersion.cpp -o seastate_device_test -pthread
 // Run:    ./seastate_device_test            (on a Mac also with Metal: ./seastate_device_test metal)
@@ -125,7 +127,7 @@ namespace
         {
             std::string err;
             std::unique_ptr<seastate_device> dv(seastate_device::create(type,2,err));
-            if(!dv || !dv->setup(g,ncell,mp==1,err))
+            if(!dv || !dv->setup(g,ncell,mp==1,err) || !dv->cell_arrays(err))
             {
                 std::printf("%-34s %s: %s\n",label,mp ? "A 769 2" : "DIA    ",err.c_str());
                 return false;
@@ -254,6 +256,8 @@ namespace
             }
             U10[c] = field ? 25.0*r() : prm.U10;
             wd[c] = field ? 2.0*pi*r() : prm.wdir;
+            if(field && prm.st4 && c%11==7)
+            U10[c] = 0.0;                       // 0101: a calm cell (the whitecapping of ST4 alone)
             if(c%17==3)
             continue;
             const double tp = 2.5 + 7.5*r();
@@ -267,10 +271,13 @@ namespace
 
         std::string err;
         std::unique_ptr<seastate_device> dv(seastate_device::create(type,2,err));
-        std::vector<int> col(g.ndir);
+        std::vector<int> col(2*g.ndir);
         for(int m=0; m<g.ndir; ++m)
-        col[m] = m;
-        if(!dv || !dv->setup(g,ncell,mp,err) || !dv->terms(g,prm,g.ndir,col.data(),err))
+        {
+        col[m] = m;                 // one block of all directions: P of frequency l at l*ndir + m, D at (nsig+l)*ndir + m
+        col[g.ndir+m] = g.ndir;
+        }
+        if(!dv || !dv->setup(g,ncell,mp,err) || !dv->terms(g,prm,g.ndir,col.data(),err) || !dv->cell_arrays(err))
         {
             std::printf("%-44s %s\n",label,err.c_str());
             return false;
@@ -284,12 +291,25 @@ namespace
         std::memcpy(dv->cg(),cg.data(),cg.size()*4);
         if(mp)
         std::memcpy(dv->n0(),N0.data(),N0.size()*4);
+        // 0101 (ST4): with the wind field every third cell from the state of a last time step (A 768 1)
+        auto lagged = [&](int c) {return prm.st4 && field && c%3==0;};
+        auto lagtw = [&](int c) {return 0.002*U10[c]*U10[c]*(0.3+0.4*double(c%5)/4.0);};
         for(int c=0; c<ncell; ++c)
         {
-            dv->wind()[3*c] = (prm.wind && U10[c]>0.0) ? float(src.ustar_of(U10[c])) : 0.0f;
+            dv->wind()[3*c] = (prm.wind && U10[c]>0.0 && !prm.st4) ? float(src.ustar_of(U10[c])) : 0.0f;
             dv->wind()[3*c+1] = float(std::cos(wd[c]));
             dv->wind()[3*c+2] = float(std::sin(wd[c]));
             dv->cslot()[c] = ncell-1-c;
+            if(prm.st4)
+            {
+                float *q4 = dv->st4() + 16*c;
+                q4[0] = float(U10[c]);
+                q4[1] = float(wd[c]);
+                q4[2] = lagged(c) ? 1.0f : 0.0f;
+                q4[3] = float(lagtw(c));
+                q4[4] = float(wd[c]+0.1);
+                q4[5] = float(0.04*U10[c]);
+            }
         }
         if(!dv->fill(ncell,float(rdt),err))
         {
@@ -298,8 +318,8 @@ namespace
         }
 
         std::vector<double> P(nbin), D(nbin), G(nbin), G2(nbin), L(nbin), R(nbin);
-        double ep = 0.0, ed = 0.0, ee = 0.0;
-        int bad = 0, capped = 0, tri = 0;
+        double ep = 0.0, ed = 0.0, ee = 0.0, es = 0.0;
+        int bad = 0, capped = 0, tri = 0, tails = 0;
         const float *cp = dv->cell_par();
         for(int c=0; c<ncell; ++c)
         {
@@ -315,7 +335,20 @@ namespace
             }
             src.drop_rows();
             src.set_wind(U10[c],wd[c]);
+            if(lagged(c))
+            src.lag(lagtw(c),wd[c]+double(float(0.1)),double(float(0.04*U10[c])));
             src.compute(Nc,d,&kc[size_t(c)*nsig],&cg[size_t(c)*nsig],P.data(),D.data());
+            // 0101: u*, the wave stress and the first frequency of the tail of ST4
+            if(prm.st4)
+            {
+                const float *q4 = dv->st4() + 16*c;
+                const seastate_st4 &w = src.st4();
+                const bool calm = !(U10[c]>0.0);
+                es = std::max(es,std::fabs(double(q4[8])-(calm ? 0.0 : w.ust))/std::max(w.ust,1.0e-3));
+                es = std::max(es,std::fabs(double(q4[10])-(calm ? 0.0 : w.tauw))/std::max(w.tauw,1.0e-4));
+                if(int(q4[14])!=src.tail_from())
+                ++tails;
+            }
 
             if(mp && src.Etot>0.0)
             {
@@ -345,13 +378,17 @@ namespace
             ++bad;
             if(src.triads_active())
             ++tri;
-            if(prm.limiter_type==1 && std::fabs(double(cp[16*c+2])-src.hj_scale())>1.0e-5*std::max(src.hj_scale(),1.0e-30))
+            if(prm.limiter_type==1 && std::fabs(double(cp[16*c+2])-src.hj_scale())>(prm.st4 ? 1.0e-3 : 1.0e-5)*std::max(src.hj_scale(),1.0e-30))
             ++bad;
         }
 
-        const bool pass = ep<1.0e-4 && ed<1.0e-4 && ee<1.0e-5 && bad==0;
+        // ST4 (0101): the fixed point of u* and tau_w in single precision
+        const double tol = prm.st4 ? 1.0e-3 : 1.0e-4;
+        const bool pass = ep<tol && ed<tol && ee<1.0e-5 && bad==0 && es<tol && tails==0;
         std::printf("%-46s P %.1e  D %.1e  E %.1e  capped %2d  triads %2d  wrong flags %d  %s\n",label,ep,ed,ee,capped,tri,bad,
                     pass ? "ok" : "FAIL");
+        if(prm.st4)
+        std::printf("%-46s u*, tau_w %.1e  other tails %d\n","",es,tails);
         return pass;
     }
 
@@ -369,12 +406,21 @@ namespace
         ok = run_terms((head+": Westh, A 769 2, A 737 1, field").c_str(),g,type,ncell,b,true) && ok;
 
         seastate_source_param c = a;            // van der Westhuysen without DIA, linear growth
-        c.westh = true; c.dia = false;
+        c.westh = true; c.dia = false; c.wc_newton = true; c.brk_newton = true;      // 0103: linearised (A 767 1)
         ok = run_terms((head+": Westh, no DIA, linear growth").c_str(),g,type,ncell,c,true) && ok;
 
         seastate_source_param e = a;            // Komen, A 769 1, Roelvink, Komen linearised
         e.limiter_type = 1; e.limiter_dt = 600.0; e.breaking_model = 2; e.wc_newton = true; e.triads = false;
         ok = run_terms((head+": Komen, A 769 1, Roelvink").c_str(),g,type,ncell,e,false) && ok;
+
+        // 0101: Ardhuin et al. (A 732 3) with the DIA, A 769 1, a wind field with calm cells and the state of a last time
+        // step; Janssen and Bidlot (A 732 4) without the DIA
+        seastate_source_param f = a;
+        f.st4 = true; f.limiter_type = 1; f.limiter_dt = 600.0; f.triads = false;
+        ok = run_terms((head+": ST4, DIA, A 769 1, field, lag").c_str(),g,type,ncell,f,true) && ok;
+        seastate_source_param h = a;
+        h.st4 = true; h.st4p = seastate_st4_param::jb2023(); h.dia = false; h.breaking = false;
+        ok = run_terms((head+": JB 2023, no DIA").c_str(),g,type,ncell,h,false) && ok;
         return ok;
     }
 
@@ -459,7 +505,7 @@ namespace
         }
 
         // the tables, FLMAX, the quadrants, the diagonals
-        std::vector<float> tab(size_t(8)*nd + 3*size_t(nsig));
+        std::vector<float> tab(size_t(10)*nd + 3*size_t(nsig));
         for(int m=0; m<nd; ++m)
         {
             tab[m] = float(g.costh[m]); tab[nd+m] = float(g.sinth[m]);
@@ -484,6 +530,14 @@ namespace
         for(int q=0; q<4; ++q) {m0[q] = nd; m1[q] = -1;}
         for(int m=0; m<nd; ++m) {m0[g.quad[m]] = std::min(m0[g.quad[m]],m); m1[g.quad[m]] = std::max(m1[g.quad[m]],m);}
 
+        // the quadrant blocks of the spectra of the sweeps (0093): the block of quadrant q at m0[q]*nsig (col0 = ma)
+        for(int m=0; m<nd; ++m)
+        {
+            const int q = g.quad[m];
+            tab[8*nd+3*nsig+m] = float(m0[q]*nsig + m-m0[q]);
+            tab[9*nd+3*nsig+m] = float(m1[q]-m0[q]+1);
+        }
+
         std::vector<int> diag[4], start[4];
         for(int q=0; q<4; ++q)
         {
@@ -505,9 +559,12 @@ namespace
         prm.wind = true; prm.komen = true; prm.dia = false;
         std::string err;
         std::unique_ptr<seastate_device> dv(seastate_device::create(type,2,err));
-        std::vector<int> col(nd);
+        std::vector<int> col(2*nd);
         for(int m=0; m<nd; ++m)
+        {
         col[m] = m;
+        col[nd+m] = nd;
+        }
         if(!dv || !dv->setup(g,ns,false,err) || !dv->terms(g,prm,nd,col.data(),err)
            || !dv->sweep_init(ns,nd,tab,nup,diag,start,err) || !dv->sweep_pools(pool.data(),pool.size(),pool0.data(),pool0.size(),err))
         {
@@ -523,8 +580,11 @@ namespace
             for(int l=0; l<nsig; ++l)
             for(int m=0; m<nd; ++m)
             {
-                kept[(size_t(s)*2*nsig + l)*nd + m] = float(rdt*double(Nc[g.bin(l,m)])*0.3*r());
-                kept[(size_t(s)*2*nsig + nsig + l)*nd + m] = float(rdt*0.5*r());
+                // the block of the quadrant of m (as the sweeps read it: col0 = ma, nq directions)
+                const int q = g.quad[m], ma = m0[q], nq = m1[q]-m0[q]+1;
+                float *kq = kept + size_t(s)*2*nsig*nd + size_t(ma)*2*nsig;
+                kq[size_t(l)*nq + m-ma] = float(rdt*double(Nc[g.bin(l,m)])*0.3*r());
+                kq[size_t(nsig + l)*nq + m-ma] = float(rdt*0.5*r());
             }
         }
         std::copy(off.begin(),off.end(),dv->sw_off());
@@ -538,6 +598,12 @@ namespace
         std::copy(need.begin(),need.end(),dv->sw_need());
         float *Bd = dv->sw_bnd(ny);
         std::copy(B.begin(),B.end(),Bd);
+        // the spectra and N_old into the quadrant blocks of the sweeps (0093); back after the sweeps
+        if(!dv->sweep_load(true,err))
+        {
+            std::printf("%-46s sweep_load: %s\n",label,err.c_str());
+            return false;
+        }
 
         // the reference: the same spectra, swept serially in double
         std::vector<float> ref(pool.begin(),pool.end());
@@ -580,7 +646,8 @@ namespace
                     const double ddx = dd[4*s], ddy = dd[4*s+1];
                     auto pos = [](double a) {return a>0.0 ? a : 0.0;};
                     auto neg = [](double a) {return a<0.0 ? a : 0.0;};
-                    const float *kp = kept + (size_t(s)*2*nsig + l)*nd + ma, *kd = kept + (size_t(s)*2*nsig + nsig + l)*nd + ma;
+                    const float *kp = kept + size_t(s)*2*nsig*nd + size_t(ma)*2*nsig + size_t(l)*nq;
+                    const float *kd = kp + size_t(nsig)*nq;
                     double ctm0 = 0.0, ctp1 = 0.0;
                     for(int n=0; n<nq; ++n)
                     {
@@ -690,6 +757,12 @@ namespace
                 Ead[4*size_t(s)+q] = e;
                 Etd[s] += de;
             }
+        }
+
+        if(!dv->sweep_store(err))
+        {
+            std::printf("%-46s sweep_store: %s\n",label,err.c_str());
+            return false;
         }
 
         // the spectra of all cells (relative to the largest value of the cell), the energies of the quadrants, and the

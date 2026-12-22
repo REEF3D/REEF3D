@@ -283,8 +283,14 @@ void sflow_device::si_vcycle()
 
         si_level(l);
         P.col=0;
+        //  mb_fuse: sil_smooth0 and the half sweep of colour 1 in one launch (sil_smooth01, the same numbers)
+        if(xfuse)
+        {const int a[5]={si_la(l,4),si_la(l,5),si_la(l,0),si_la(l,1),si_la(l,3)}; launch(SIK_SMOOTH01,a,5,sly[l],slx[l]);}
+        else
+        {
         {const int a[3]={si_la(l,4),si_la(l,5),si_la(l,3)}; launch(SIK_SMOOTH0,a,3,sly[l],slx[l]);}
         si_half(l,1);
+        }
 
         if(l==L-1)
         {
@@ -1338,13 +1344,23 @@ void sflow_device::mb_wd_end()
     si_islands(sdry);
 }
 
-long sflow_device::mb_changed(const std::vector<long> &rows) const
+namespace
 {
+template<class R> long mb_changed_r(const char *base,long pw,long pw0,const std::vector<long> &rows)
+{
+    const R *a=(const R*)(base+pw), *b=(const R*)(base+pw0);
     long n=0;
     for(long q : rows)
-    if((get(SIA_PW,q)>0.5) != (get(SIA_PW0,q)>0.5))
-    ++n;
+    n+=((a[q]>R(0.5)) != (b[q]>R(0.5))) ? 1 : 0;
     return n;
+}
+}
+
+long sflow_device::mb_changed(const std::vector<long> &rows) const
+{
+    if(bits==32)
+    return mb_changed_r<float>(base,off[SIA_PW],off[SIA_PW0],rows);
+    return mb_changed_r<double>(base,off[SIA_PW],off[SIA_PW0],rows);
 }
 
 //  ------------------------------------------------- multi-block grids with the GPU alone

@@ -78,6 +78,8 @@ struct sflow_f::device_mb
     // the host time of the parts of the step (s), the rounds of waits
     double tfill = 0.0, tedge = 0.0, tlaunch = 0.0, tsolve = 0.0, twd = 0.0, tpull = 0.0, tts = 0.0;
     long rounds = 0, steps = 0, itot = 0;
+    long qtot = 0, ptot = 0, wsolve = 0;      // the GPU alone: iterations queued, passes of the solve, waits in the solve
+    long wwd = 0;                               // ... waits of the native grid for the wet patterns
     // the outputs of sflow_amr::print without the fields on the host: the cells and areas of its mass per device (0 the
     // native grid, 1.. the blocks, device indices), the gauges (device, cell); gfull: a gauge within two cells of the
     // edge of its grid, the fields every step as before
@@ -738,6 +740,10 @@ void sflow_f::device_mb_end(lexer *p)
         <<"), fields to the host "<<1000.0*M.tpull/st<<" (mass and gauges from the devices in "<<M.nout<<" steps, "
         <<(M.nout>0 ? 1000.0*M.tout/double(M.nout) : 0.0)<<" ms each), time step "<<1000.0*M.tts/st<<"; "<<double(M.rounds)/st<<" rounds of waits, "
         <<double(M.itot)/st<<" iterations per step"<<endl;
+    if(M.gres)
+    cout<<"SFLOW device: the eta solve on the GPU alone, per step: "<<double(M.ptot)/st<<" passes (wetting and drying), "
+        <<double(M.qtot)/st<<" iterations queued for "<<double(M.itot)/st<<" needed, "<<double(M.wsolve)/st<<" waits in the solve, "
+        <<double(M.wwd)/st<<" waits for the wet patterns"<<endl;
     }
     }
 }
@@ -1093,6 +1099,7 @@ void sflow_f::device_mb_si_solve_gpu()
         int used = 0;
         for(;;)
         {
+            ++M.wsolve;
             const bool good = wait_all();
             const double rr = pdev->mb_sc(1), r0 = pdev->mb_sc(6);
             used = int(pdev->mb_sc(8)+0.5);
@@ -1111,6 +1118,8 @@ void sflow_f::device_mb_si_solve_gpu()
 
         M.pred[pk] = std::max(used,1);
         M.iter += used;
+        M.qtot += queued;
+        ++M.ptot;
         ++M.passes;
 
         // the increments of the cells around the grids and the ring from the cells they stand for
@@ -1121,6 +1130,7 @@ void sflow_f::device_mb_si_solve_gpu()
 
         // the new wet pattern on all grids (the host waits)
         const double tw = mb_now();
+        const long s0 = pdev->syncs();
         long change = 0;
         for(auto d : D)
         d->mb_wd_begin();
@@ -1131,6 +1141,7 @@ void sflow_f::device_mb_si_solve_gpu()
         M.dev[k]->mb_wd_end();
         change += M.dev[k]->mb_changed(M.rows[k]);
         }
+        M.wwd += pdev->syncs() - s0;
         M.twd += mb_now()-tw;
 
         if(change==0)

@@ -1,0 +1,18 @@
+{
+ "description": "a plane beach along x + y (bathymetry raster A 790 1, 10 m deep at the corner (0,0), a few cm at the far corner) on 40 x 40 cells of 20 m, JONSWAP Hs 2 m Tp 8 s from 45 deg (boundary spectrum on x- and y-), wind 10 m/s along the waves (Komen), Battjes-Janssen breaking with the maximum energy (A 737 1), friction, triads, A 767 1, the pseudo time step A 706 1e8: the cells near the shore are scaled to the maximum energy, many of them on one cell diagonal of the sweeps of quadrant 0; on the CPU (2 threads): the CPU case of seastate_2d_phase39_cap",
+ "solver": "seastate",
+ "np": 1,
+ "steps": 1,
+ "time": 1.0,
+ "files": [
+  "seastate-bathy.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "A 737 1 scaling many cells along a diagonal shore (CPU)"
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_phase39_cap_cpu",
+ "ctrl_add": [
+  "N 60 2",
+  "N 62 0"
+ ],
+ "same_as": "seastate_2d_phase39_cap_cpu",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase39_cap_cpu with all source terms and the sweeps on the reference device (N 60 2, N 62 0, 2 threads): the cells the maximum energy scales (1593) are scaled and evaluated by the device at their diagonal, in the command buffer of the sweep (0094: k_cscale, k_crows, k_ccell, k_cbins; before, 0089: solved by the CPU within the sweep); within 1e-4 of the CPU run (9.1e-7 found)",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_device::cap_set, the cells the maximum energy scales on the device (0094)"
+ ]
+}

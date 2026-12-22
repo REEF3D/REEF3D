@@ -212,8 +212,26 @@ void cfd_amr::patch_geometry(int id)
     return;
 
     cfd_amr_patch *c = CP(id);
-    lexer *pp = c->pp;
-    fdm *fa = c->a;
+    grid_geometry(c->pp,c->a,c);
+}
+
+// the solids on level 0 as on the patches: the exact distance to the triangles of the entities within the band,
+// in place of the distance along the grid lines of the grid file and its reinitialisation (c = nullptr: the
+// solids only, the bed and the topography stay).  The surface of a solid then lies at the same place on
+// level 0 and on a patch, and the surface the force (P 81) stitches from both closes at a patch edge
+void cfd_amr::level0_geometry(ghostcell *pgc)
+{
+    if(geo_role[0]==0)
+    return;
+
+    grid_geometry(p0,a0,nullptr);
+    pgc->start4a(p0,a0->solid,150);
+    pgc->solid_forcing_flag_update(p0,a0);
+    pgc->solid_forcing_ini(p0,a0);
+}
+
+void cfd_amr::grid_geometry(lexer *pp, fdm *fa, cfd_amr_patch *c)
+{
     const geo_mesh &G = *pp->gridgeo;
     const int m = marge;
     const int nf = pp->imax*pp->jmax*pp->kmax;
@@ -256,11 +274,11 @@ void cfd_amr::patch_geometry(int id)
 
     for(int r=0; r<2; ++r)
     {
-        if(geo_role[r]==0)
+        if(geo_role[r]==0 || (c==nullptr && r==1))
         continue;
 
         const bool obj = geo_grid_solids_io(pp,roles[r],g,IO);
-        if(!obj && geo_bed[r]==0)
+        if(!obj && (geo_bed[r]==0 || c==nullptr))
         continue;
 
         // inside/outside on the cells around the patch as well, for the faces between two entities
@@ -424,7 +442,7 @@ void cfd_amr::patch_geometry(int id)
         }
 
         // the geodat bed
-        if(geo_bed[r]==1)
+        if(geo_bed[r]==1 && c!=nullptr)
         patch_bed(c,band,phi);
 
         // the field: the distance in the band, the prolonged one (at least the band width) outside it

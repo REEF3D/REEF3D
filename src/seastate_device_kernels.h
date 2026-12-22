@@ -42,7 +42,10 @@ version 3 or later (see seastate_source.cpp).
 //  The text stays inside the common subset of C++ and MSL: int, float, structs of them, no double (Apple
 //  GPUs have no fp64), no library calls, no preprocessor directives, no string literals. 'device' and
 //  'constant' are the MSL address spaces (defined away, and const, in C++). These names are defined
-//  outside the text for both sides: sdk_sqrt, sdk_exp, sdk_max, sdk_min, sdk_tanh, sdk_pow, sdk_sinh, sdk_sin.
+//  outside the text for both sides: sdk_sqrt, sdk_exp, sdk_max, sdk_min, sdk_tanh, sdk_pow, sdk_sinh, sdk_sin,
+//  sdk_log, sdk_cos, sdk_atan2, sdk_fabs, sdk_floor, and (0101) sdk_ssum, sdk_smax: the sum and the maximum over the
+//  lanes of a SIMD group (MSL simd_sum, simd_max; C++: the value, one lane), sdk_sbar: a barrier of the SIMD group for
+//  the threadgroup memory.
 //
 //  Per cell: N[nbin] (direction fastest, as seastate_store), kc[nsig], depth. Directions periodic
 //  (per = 1) or a compact sector (A 717, per = 0: no energy and no interaction beyond its ends, as
@@ -71,7 +74,7 @@ version 3 or later (see seastate_source.cpp).
 //                factor within 1/4 .. 4; N* is kept per slot of the solver (NS); a cell with slot -1 is left out
 //
 //  The other source terms (stage 2 of Dropbox Metal GPU/HANDOFF_11_SEASTATE_device.md; seastate_source::compute
-//  without ST4 and vegetation), with sdt_par and the tables of seastate_device::terms:
+//  without vegetation; ST4 in sds_wind, 0101), with sdt_par and the tables of seastate_device::terms:
 //  sdt_rows      the row sum of a frequency of a cell (the sum over the directions, uniform directions)
 //  sdt_cell      the integral parameters of a cell from its rows (seastate_source::moments, with the sig^-4 tail),
 //                the maximum energy test (A 737 1), and per frequency the coefficients of the whitecapping (Komen,
@@ -117,6 +120,16 @@ namespace sdk_kern
     inline float sdk_pow(float x, float y){return std::pow(x,y);}
     inline float sdk_sinh(float x){return std::sinh(x);}
     inline float sdk_sin(float x){return std::sin(x);}
+    // 0101 (ST4 on the device): the reference device runs a SIMD group as one lane over all directions (sdk_ssum and
+    // sdk_smax the value itself)
+    inline float sdk_log(float x){return std::log(x);}
+    inline float sdk_cos(float x){return std::cos(x);}
+    inline float sdk_atan2(float y, float x){return std::atan2(y,x);}
+    inline float sdk_fabs(float x){return std::fabs(x);}
+    inline float sdk_floor(float x){return std::floor(x);}
+    inline float sdk_ssum(float x){return x;}
+    inline float sdk_smax(float x){return x;}
+    inline void sdk_sbar() {}
 }
 
 #define device
@@ -491,13 +504,29 @@ struct sdt_par
     float twm, twm1, twp, twp1;
     float dtheta, te1, te0, te2;
     float tek, padf0, padf1, padf2;
-    int pool, padi0, padi1, padi2;          // 1: the spectra and N_old of a cell read from the pools (sdt_nb)
+    int pool, st4, brkn, padi2;             // pool 1: the spectra and N_old of a cell read from the pools (sdt_nb); 2 (0096):
+                                            // the spectra from the quadrant blocks of the sweeps (no N_old); st4 (0101): the
+                                            // terms of ST4 (A 732 3, 4) on the device (sds_wind before sdt_cell, sdt_bins)
 };
 
-// the spectrum of cell c: in the pools (off[cs[c]], with P.pool) or in the fill arrays (c nbin)
-inline int sdt_nb(const sdt_par P, int c, const device int *cs, const device int *off)
+// the spectrum of cell c: in the pools (off[cs[c]], with P.pool) or in the fill arrays (c nbin); 0096: in the quadrant
+// blocks of the sweeps (P.pool 2: slot cs[c], nbin floats a slot)
+inline long sdt_nb(const sdt_par P, int c, const device int *cs, const device int *off)
 {
-    return P.pool!=0 ? off[cs[c]] : c*P.nbin;
+    return P.pool==2 ? long(cs[c])*long(P.nbin) : (P.pool!=0 ? long(off[cs[c]]) : long(c)*long(P.nbin));
+}
+
+// 0096: bin (l,m) of a spectrum the fill reads is at sdt_i0 + l sdt_st: rows of ndir, or (P.pool 2) the quadrant blocks
+// of the sweeps (tab of the sweeps: after its 8 ndir + 3 nsig entries per direction the offset of its first frequency
+// and the width of its quadrant, as sdw_qi)
+inline int sdt_i0(const sdt_par P, const device float *qt, int m)
+{
+    return P.pool==2 ? int(qt[8*P.ndir + 3*P.nsig + m]) : m;
+}
+
+inline int sdt_st(const sdt_par P, const device float *qt, int m)
+{
+    return P.pool==2 ? int(qt[9*P.ndir + 3*P.nsig + m]) : P.ndir;
 }
 
 // stage 3: the inputs of the fill of cell c (slot cs[c]) taken on the device from the pools of the solver and the
@@ -521,12 +550,29 @@ inline void sdt_gather(const sdt_par P, int c, int b, const device int *cs, cons
 }
 
 inline void sdt_rows(const sdt_par P, int c, int l, const device float *Nall, const device int *cs, const device int *off,
-                     device float *rows)
+                     const device float *qt, device float *rows)
 {
-    const device float *Nl = Nall + sdt_nb(P,c,cs,off) + l*P.ndir;
     float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
     int m = 0;
 
+    // 0096: from the quadrant blocks (the same sums in the same order)
+    if(P.pool==2)
+    {
+    const device float *Nc = Nall + sdt_nb(P,c,cs,off);
+        for(; m+4<=P.ndir; m+=4)
+        {
+        s0 += Nc[sdt_i0(P,qt,m) + l*sdt_st(P,qt,m)];
+        s1 += Nc[sdt_i0(P,qt,m+1) + l*sdt_st(P,qt,m+1)];
+        s2 += Nc[sdt_i0(P,qt,m+2) + l*sdt_st(P,qt,m+2)];
+        s3 += Nc[sdt_i0(P,qt,m+3) + l*sdt_st(P,qt,m+3)];
+        }
+        for(; m<P.ndir; ++m)
+        s0 += Nc[sdt_i0(P,qt,m) + l*sdt_st(P,qt,m)];
+    rows[c*P.nsig + l] = (s0+s1)+(s2+s3);
+    return;
+    }
+
+    const device float *Nl = Nall + sdt_nb(P,c,cs,off) + l*P.ndir;
     for(; m+4<=P.ndir; m+=4)
     {
     s0 += Nl[m];
@@ -559,7 +605,7 @@ inline float sdt_qb(float Hrms, float Hm)
 
 inline void sdt_cell(const sdt_par P, int c, const device float *rows, const device float *kc, const device float *cg,
                      const device float *depth, const device float *us, const device int *cs, const device float *tf,
-                     device float *cp, device float *rc, device int *slot)
+                     device float *cp, device float *rc, device int *slot, const device float *s4)
 {
     const device float *row = rows + c*P.nsig;
     const device float *k = kc + c*P.nsig;
@@ -721,14 +767,15 @@ inline void sdt_cell(const sdt_par P, int c, const device float *rows, const dev
     const float bb = 8.0f*etot/(Hm*Hm);
     const float qb = sdt_qb(sdk_sqrt(8.0f*etot),Hm);
     ws = (bb<1.0f) ? P.alpha/P.pi*qb*s01/bb : P.alpha/P.pi*s01;
-    sbrd = (bb<1.0f && bb-qb>1.0e-12f) ? ws*(1.0f-qb)/(bb-qb) : 0.0f;
+    // brkn (0103, A 767 1): above full breaking the slope of just below it (seastate_source::compute)
+    sbrd = (bb<1.0f && bb-qb>1.0e-12f) ? ws*(1.0f-qb)/(bb-qb) : (P.brkn!=0 ? 2.0f*ws : 0.0f);
     }
 
-    // A 769 1: u* f_ref
+    // A 769 1: u* f_ref (0101, ST4: u* of sds_wind, f_ref the larger of its mean frequencies f_m and f_m,ws)
     float hj = 0.0f;
     if(P.lim1!=0)
     {
-    const float fref = s_10/(2.0f*P.pi);
+    const float fref = P.st4!=0 ? sdk_max(s4[16*c+12],s4[16*c+13]) : s_10/(2.0f*P.pi);
     hj = (ust>0.0f && fref>0.0f) ? ust*fref : 0.0f;
     }
 
@@ -740,19 +787,20 @@ inline void sdt_cell(const sdt_par P, int c, const device float *rows, const dev
     q[5] = sbrd;
     q[6] = float(ismax);
     q[7] = etot>0.0f ? 1.0f : 0.0f;
+    q[15] = 1.0f;                           // 0103: 1 over the scaling to the maximum energy (sdc_unscale)
 
     if(P.mp!=0)
     slot[c] = (cap==0 && etot>0.0f) ? cs[c] : -1;
 }
 
 inline float sdt_sal(const sdt_par P, int l, int ismax, const device float *N, const device float *sig,
-                     const device float *r, int m)
+                     const device float *r, int i0, int st)
 {
     if(l>ismax || l+P.tsm1<0 || l>=P.nsig)
     return 0.0f;
 
-    const float e0 = 2.0f*P.pi*sig[l]*N[l*P.ndir+m];
-    const float em = P.twm*2.0f*P.pi*sig[l+P.tsm1]*N[(l+P.tsm1)*P.ndir+m] + P.twm1*2.0f*P.pi*sig[l+P.tsm]*N[(l+P.tsm)*P.ndir+m];
+    const float e0 = 2.0f*P.pi*sig[l]*N[i0 + l*st];
+    const float em = P.twm*2.0f*P.pi*sig[l+P.tsm1]*N[i0 + (l+P.tsm1)*st] + P.twm1*2.0f*P.pi*sig[l+P.tsm]*N[i0 + (l+P.tsm)*st];
 
     return sdk_max(0.0f,r[4*l+3]*(em*(em-e0) - e0*em));
 }
@@ -761,10 +809,10 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
                      const device int *off, const device int *off0,
                      const device float *kc, const device float *us, const device int *cs, const device float *tf,
                      const device int *col, const device float *cp, const device float *rc, const device float *Sd,
-                     const device float *Ld, device float *kept, device float *A, device float *B)
+                     const device float *Ld, const device float *qt, device float *kept, device float *A, device float *B)
 {
     const device float *N = Nall + sdt_nb(P,c,cs,off);
-    const device float *N0 = N0all + (P.pool!=0 ? off0[cs[c]] : c*P.nbin);
+    const device float *N0 = N0all + (P.pool==2 ? 0L : (P.pool!=0 ? long(off0[cs[c]]) : long(c)*long(P.nbin)));
     const device float *k = kc + c*P.nsig;
     const device float *sig = tf + P.osig;
     const device float *q = cp + c*16;
@@ -774,16 +822,20 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
     const int filled = (int(q[1])&1)!=0 ? 1 : 0;
     const int energy = q[7]>0.0f ? 1 : 0;
     const int ismax = int(q[6]);
-    const int cl = col[m];
+    const int cl = col[m], cn = col[P.ndir + m];
     const float spm = ust>0.0f ? P.grav/(28.0f*ust) : 0.0f;
     const float ta = P.alin/(P.grav*P.grav*2.0f*P.pi);
-    device float *kp = kept + cs[c]*2*P.nsig*P.width;
+    device float *kp = kept + long(cs[c])*long(2*P.nsig*P.width);
 
+    const int i0 = sdt_i0(P,qt,m), st = sdt_st(P,qt,m);
     for(int l=0; l<P.nsig; ++l)
     {
     const int b = l*P.ndir + m;
-    const float v = N[b], sg = sig[l];
-    float p = 0.0f, dd = 0.0f, s = 0.0f, lv = 0.0f;
+    const float v = N[i0 + l*st], sg = sig[l];
+    // 0101: the terms of ST4 (wind input, swell damping, whitecapping) are in the kept terms already (sds_wind)
+    float p = (P.st4!=0 && cl>=0) ? kp[cl + l*cn] : 0.0f;
+    float dd = (P.st4!=0 && cl>=0) ? kp[cl + (P.nsig + l)*cn] : 0.0f;
+    float s = 0.0f, lv = 0.0f;
 
         // wind input
         if(P.wind!=0 && ust>0.0f)
@@ -815,12 +867,12 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
         {
         // whitecapping
         dd += r[4*l];
-        p += r[4*l+1]*v;
+        p += q[15]*r[4*l+1]*v;
 
         // breaking
         dd += q[3];
         dd += q[4] + q[5];
-        p += q[5]*v;
+        p += q[15]*q[5]*v;
 
         // the DIA transfers (not A 769 2)
             if(P.dia!=0 && P.mp==0)
@@ -832,8 +884,8 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
             // triads
             if(ismax>=0)
             {
-            const float stri = sdt_sal(P,l,ismax,N,sig,r,m) - 2.0f*(P.twp*sdt_sal(P,l+P.tsp1,ismax,N,sig,r,m)
-                             + P.twp1*sdt_sal(P,l+P.tsp,ismax,N,sig,r,m));
+            const float stri = sdt_sal(P,l,ismax,N,sig,r,i0,st) - 2.0f*(P.twp*sdt_sal(P,l+P.tsp1,ismax,N,sig,r,i0,st)
+                             + P.twp1*sdt_sal(P,l+P.tsp,ismax,N,sig,r,i0,st));
             s += stri/(2.0f*P.pi*sg);
             }
         }
@@ -849,8 +901,8 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
 
         if(filled!=0 && cl>=0)
         {
-        kp[l*P.width + cl] = p;
-        kp[(P.nsig + l)*P.width + cl] = dd;
+        kp[cl + l*cn] = p;
+        kp[cl + (P.nsig + l)*cn] = dd;
         }
 
         if(P.mp!=0)
@@ -862,40 +914,1114 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
     }
 }
 
+// 0101: the source terms of Ardhuin et al. (2010) and Janssen and Bidlot (2023) (A 732 3, 4; seastate_st4, ecWAM IPHYS
+// 1) on the device: sds_wind evaluates one cell as seastate_st4::wind and add do (u* and the wave stress from the fixed
+// point or, A 768 1, from the state of the last time step; the growth rates with the sheltering, the swell damping,
+// the saturation-based whitecapping) and writes the terms into the kept terms of the slot (P = gamma N, D = swell
+// damping + whitecapping), before sdt_cell and sdt_bins add the other terms. One SIMD group per cell: the lanes share
+// the directions (m = lane, lane + W, ...), the sums over the directions are sdk_ssum (the same value on every lane),
+// the scalar parts (TAUT_Z0, the tail stress, the frequency loop of the sheltering) run on every lane alike. On the
+// reference device one lane (W = 1) does it all, in the order of seastate_st4. Single precision.
+//   S: the constants (sds_par, seastate_device::st4_tables), st the tables: per frequency (ofr) sig, f, DFIM,
+//   RHOWG_DFIM; per direction (odir) cos, sin; the saturation integral (osat): per direction nw indices (as floats, -1
+//   none) then nw weights; the gravity-capillary waves (ogc, A 732 4): xk, 1/xk, omega, 1/c, omega/xk^3, c^2/sqrt(vg),
+//   (1/xk)/(c^2/sqrt(vg)), omega^3/(g xk), DELKCC_GC_NS, DELKCC_OMXKM3_GC (nwgc each); SWELLFT (oswt, 0..200); the
+//   weights of TAU_PHI_HF (ohf, 19)
+//   per cell s4 (16 floats): in 0 U10, 1 the direction of the wind, 2 lagged (A 768 1), 3 tau_w, 4 its direction, 5 u*
+//   of the last time step; out 6 calm (no wind input), 8 u*, 9 z0, 10 tau_w, 11 its direction, 12 f_m, 13 f_m,ws, 14 the
+//   first frequency of the diagnostic tail (nsig: none), 15 the iterations of the fixed point; us[3c] = u* (the linear
+//   growth and A 769 1 of sdt_cell, sdt_bins); stail[slot] the first frequency of the tail (the sweeps)
+//   tg (sds_floats): 3 nsig floats per cell (the stress of the input per frequency, x and y, and the wind-sea sums), then
+//   the saturation of a frequency (ndir), its row with nsat directions more on both sides (ndir + 2 nsat) and the nsat+1
+//   weights of the saturation integral (the same for every direction)
+//   0103, no work where the terms are zero: the sums of the input over the downwind directions only (sds_win: one pass
+//   of 32 lanes for up to about 54 directions), none for a frequency without input in any direction (kappa/(u*/c + z_alp)
+//   + ln(k z0) >= 0) or without energy; no saturation integral where the energy of the frequency cannot reach the
+//   threshold; the direction of the sheltered stress by its components (no atan2, sin, cos per frequency)
+
+struct sds_par
+{
+    int ncell, nsig, ndir, nbin;
+    int gc, normagam, shelter, swell;
+    int tail, capchnk, maxit, nsat;
+    int nw, nwgc, ofr, odir;
+    int osat, ogc, oswt, ohf;
+    int wind, wa, wb, full;                 // wa, wb: the directions whose kept terms are written; full: the whole circle
+    float satw, spad0, spad1, spad2;        // satw: the largest weight of the saturation integral
+    float betamax, zalp, alpha, alphamin;
+    float chnkmin_u, tauwshelter, swellf4, swellf7;
+    float z0rat, z0tubmax, tailfactor, tailfactor_pm;
+    float rhoa, rhow, nu, sdsbr;
+    float ssdsc2, ssdsc4, ssdsc6, dthrn_a;
+    float dthrn_u, rn1_rn, delta_theta_rn, ang_gc_a;
+    float ang_gc_b, ang_gc_c, tol, alphapmax;
+    float grav, rnum, raorw, constn;
+    float bmaxokap, gamnconst, x0tauhf, sqrtgosurft;
+    float xlogkratiom1_gc, dtheta, lratio, pi;
+};
+
+struct sds_tz
+{
+    float us, z0, z0b, chr;
+};
+
+struct sds_sw
+{
+    float temp2, pturb, pvisc, pad;
+};
+
+inline int sds_nint(float x)
+{
+    return x>=0.0f ? int(sdk_floor(x+0.5f)) : -int(sdk_floor(-x+0.5f));
+}
+
+inline float sds_N(const sdt_par T, const device float *Nc, const device float *qt, int l, int m)
+{
+    return Nc[sdt_i0(T,qt,m) + l*sdt_st(T,qt,m)];
+}
+
+inline float sds_chnkmin(const sds_par S, float u10)
+{
+    return S.alphamin + (S.alpha-S.alphamin)*0.5f*(1.0f - sdk_tanh(u10-S.chnkmin_u));
+}
+
+inline float sds_cdm(float u)
+{
+    return sdk_max(sdk_min(0.0006f+0.00008f*u,0.001f+0.0018f*sdk_exp(-0.05f*(u-33.0f))),0.001f);
+}
+
+// NS_GC
+inline int sds_ns_gc(const sds_par S, const device float *st, float ustar)
+{
+    const float xks = S.sqrtgosurft/(1.48f + 2.05f*ustar);
+    const int i = int(sdk_log(sdk_max(xks*st[S.ogc + S.nwgc],1.0f))*S.xlogkratiom1_gc) + 1;
+    return i<S.nwgc-1 ? i : S.nwgc-1;
+}
+
+// STRESS_GC (the gravity-capillary wave numbers shared by the lanes)
+inline float sds_stress_gc(const sds_par S, const device float *st, float ang, float ustar, float zz0, float z0min, float hp,
+                           float rf, int lane, int W)
+{
+    const int ns = sds_ns_gc(S,st,ustar);
+    const int n = S.nwgc;
+    const device float *xk = st + S.ogc, *cm = st + S.ogc + 3*n, *omxkm3 = st + S.ogc + 4*n, *c2v = st + S.ogc + 5*n;
+    const device float *xkv = st + S.ogc + 6*n, *om3 = st + S.ogc + 7*n, *dns = st + S.ogc + 8*n, *dom = st + S.ogc + 9*n;
+    const float r = (ustar*(z0min/zz0));
+    const float tauwcg_min = r*r;
+    const float u2 = ustar*ustar;
+    const float xlambda = 1.0f + 0.25f*sdk_tanh(4.0f*u2*u2);
+    const float bk2 = S.betamax/(0.4f*0.4f);
+    const float zabhrc = ang*bk2*hp*c2v[ns-1];
+    const float cst = S.normagam!=0 ? rf*S.bmaxokap*hp*c2v[ns-1]/sdk_max(ustar,1.0e-6f) : 0.0f;
+    const float llam = sdk_log(xlambda);
+    float tauwcg = 0.0f;
+
+    for(int i=ns-1+lane; i<n; i+=W)
+    {
+    const float x = ustar*cm[i];
+    const float xlog = sdk_log(xk[i]*zz0) + 0.4f/(x + S.zalp);
+    const float zlog = sdk_min(xlog-llam,0.0f);
+    const float zlog2x = zlog*zlog*x;
+    const float gw = zlog2x*zlog2x*sdk_exp(xlog)*om3[i];
+    const float zn = cst*xkv[i]*gw;
+    const float gn = (1.0f + S.rn1_rn*zn)/(1.0f + zn);
+    tauwcg += (i==ns-1) ? gw*dns[i]*omxkm3[i]*gn : gw*dom[i]*gn;
+    }
+    tauwcg = sdk_ssum(tauwcg);
+
+    return sdk_max(zabhrc*tauwcg,tauwcg_min);
+}
+
+// TAUT_Z0 with the gravity-capillary model (LLGCBZ0)
+inline sds_tz sds_taut_gc(const sds_par S, const device float *st, int iusfg, float utop, float tauwact, int llcosdiff,
+                          float ustar, float halp, float rnfac, int lane, int W)
+{
+    const int niter = 18;
+    const float pmax = 0.99f, z0min = 0.000001f;
+    const float gm1 = 1.0f/S.grav;
+    const float rnukappam1 = 0.04f*S.nu/0.4f;
+    const float pce_gc = iusfg!=0 ? 0.001f : 0.005f;
+    const float alphaog = S.capchnk!=0 ? sds_chnkmin(S,utop)*gm1 : 0.0f;
+    const float usmax = sdk_max(-0.21339f + 0.093698f*utop - 0.0020944f*utop*utop + 5.5091e-5f*utop*utop*utop,0.03f);
+    const float tauweff = sdk_min(tauwact*(1.0f + 0.00001f),usmax*usmax);
+    sds_tz r;
+    r.us = ustar; r.z0 = 0.0f; r.z0b = 0.0f; r.chr = 0.0f;
+
+    if(iusfg==0)
+    {
+    float cdfg;
+        if(utop<1.0f)
+        cdfg = 0.002f;
+        else if(llcosdiff!=0)
+        {
+        const float ue = sdk_max(r.us,1.0e-6f);
+        const float x = sdk_min(tauwact/(ue*ue),pmax);
+        float zchar = sdk_min(S.alpha*gm1*r.us*r.us/sdk_sqrt(1.0f-x),0.05f*sdk_exp(-0.05f*(utop-35.0f)));
+        zchar = sdk_min(zchar,0.11f);
+        cdfg = 0.0008f + 0.00047f*sdk_sqrt(zchar)*utop;
+        }
+        else
+        cdfg = sds_cdm(utop);
+    r.us = utop*sdk_sqrt(cdfg);
+    }
+
+    const float w1 = 0.85f - 0.05f*(sdk_tanh(10.0f*(utop-5.0f)) + 1.0f);
+    const float xkutop = 0.4f*utop;
+    float ustold = r.us, tauold = ustold*ustold, tauunr = 0.0f;
+    int it;
+
+    for(it=1; it<=niter; ++it)
+    {
+    r.z0 = sdk_max(10.0f/(sdk_exp(sdk_min(xkutop/ustold,50.0f))-1.0f),z0min);
+    const float tauv = rnukappam1*ustold/r.z0;
+    const float ang = S.ang_gc_a + S.ang_gc_b*sdk_tanh(S.ang_gc_c*tauold);
+    tauunr = sds_stress_gc(S,st,ang,r.us,r.z0,z0min,halp,rnfac,lane,W);
+    const float taunew = tauweff + tauv + tauunr;
+    const float ustnew = sdk_sqrt(taunew);
+    r.us = w1*ustold + (1.0f-w1)*ustnew;
+    const float del = r.us-ustold;
+    if(sdk_fabs(del)<pce_gc*r.us)
+    break;
+    tauold = r.us*r.us;
+    ustold = r.us;
+    }
+
+    float x = tauweff/tauold;
+    if(it>niter && x>=pmax)
+    {
+    r.us = utop*sdk_sqrt(sds_cdm(utop));
+    const float z0minrst = r.us*r.us*S.alpha*gm1;
+    r.z0 = sdk_max(10.0f/(sdk_exp(xkutop/r.us)-1.0f),z0minrst);
+    r.z0b = z0minrst;
+    }
+    else
+    {
+    r.z0 = sdk_max(10.0f/(sdk_exp(xkutop/r.us)-1.0f),z0min);
+    r.z0b = r.z0*sdk_sqrt(tauunr/tauold);
+    }
+
+    if(x<pmax)
+    {
+    const float usnrf = r.us, z0nrf = r.z0, z0bnrf = r.z0b;
+    ustold = r.us;
+    tauold = sdk_max(ustold*ustold,tauweff);
+    const float alpog = sdk_max(sdk_min(r.z0b/tauold,0.11f),alphaog);
+    float ustm1 = 0.0f;
+        for(it=1; it<=niter; ++it)
+        {
+        x = sdk_min(tauweff/tauold,pmax);
+        ustm1 = 1.0f/sdk_max(ustold,1.0e-6f);
+        const float z0vis = S.rnum*ustm1;
+        const float hz = 0.5f*z0vis/(1.0f-x);
+        r.z0b = alpog*tauold;
+        r.z0 = hz + sdk_sqrt(hz*hz + r.z0b*r.z0b/(1.0f-x));
+        const float xologz0 = 1.0f/sdk_log(10.0f/r.z0+1.0f);
+        const float f = ustold - xkutop*xologz0;
+        const float zz = 2.0f*ustm1*(3.0f*r.z0b*r.z0b + 0.5f*z0vis*r.z0 - r.z0*r.z0)/(2.0f*r.z0*r.z0*(1.0f-x) - z0vis*r.z0);
+        const float delf = 1.0f - xkutop*xologz0*xologz0*zz;
+        if(delf!=0.0f)
+        r.us = ustold - f/delf;
+        const float taunew = sdk_max(r.us*r.us,tauweff);
+        r.us = sdk_sqrt(taunew);
+        const float del = taunew-tauold;
+        if(sdk_fabs(del)<pce_gc*tauold)
+        break;
+        tauold = taunew;
+        ustold = r.us;
+        }
+        if(it>niter)
+        {
+        r.us = usnrf;
+        r.z0 = z0nrf;
+        r.z0b = z0bnrf;
+        ustm1 = 1.0f/sdk_max(r.us,1.0e-6f);
+        r.chr = sdk_max(S.grav*(r.z0-S.rnum*ustm1)*ustm1*ustm1,S.alphamin);
+        }
+        else
+        {
+        const float ue = sdk_max(r.us,1.0e-6f);
+        r.chr = sdk_max(S.grav*(r.z0b/sdk_sqrt(1.0f-x))/(ue*ue),S.alphamin);
+        }
+    }
+    else
+    {
+    const float ustm1 = 1.0f/sdk_max(r.us,1.0e-6f);
+    r.chr = sdk_max(S.grav*(r.z0-S.rnum*ustm1)*ustm1*ustm1,S.alphamin);
+    }
+    return r;
+}
+
+// TAUT_Z0 (seastate_st4::taut_z0); ustar: u* of before (iusfg 1)
+inline sds_tz sds_taut(const sds_par S, const device float *st, int iusfg, float utop, float udir, float tw, float twdir,
+                       float ustar, float halp, float rnfac, int lane, int W)
+{
+    const float cosdiff = sdk_cos(udir-twdir);
+    const float tauwact = sdk_max(tw*cosdiff,1.0e-33f);
+
+    if(S.gc!=0)
+    return sds_taut_gc(S,st,iusfg,utop,tauwact,cosdiff>0.9f ? 1 : 0,ustar,halp,rnfac,lane,W);
+
+    const int niter = 18;
+    const float tauweff = tauwact*(1.0f + 0.00001f);
+    const float gm1 = 1.0f/S.grav;
+    float xmin, alphaog;
+    if(S.capchnk!=0)
+    {
+    const float cm = sds_chnkmin(S,utop);
+    xmin = 0.15f*(S.alpha-cm);
+    alphaog = cm*gm1;
+    }
+    else
+    {
+    xmin = 0.0f;
+    alphaog = S.alpha*gm1;
+    }
+
+    const float xkutop = 0.4f*utop;
+    const float xlogxl = sdk_log(10.0f);
+    const float ustold = iusfg!=0 ? ustar : utop*sdk_sqrt(sdk_min(8.0e-4f + 8.0e-5f*utop,0.0025f));
+    float tauold = sdk_max(ustold*ustold,tauweff);
+    sds_tz r;
+    r.us = sdk_sqrt(tauold);
+    float ustm1 = 1.0f/sdk_max(r.us,1.0e-6f);
+    float z0ch = 0.0f;
+
+    for(int it=0; it<niter; ++it)
+    {
+    const float x = sdk_max(tauwact/tauold,xmin);
+    z0ch = alphaog*tauold/sdk_sqrt(1.0f-x);
+    const float z0vis = S.rnum*ustm1;
+    const float z0tot = z0ch + z0vis;
+    const float xologz0 = 1.0f/(xlogxl - sdk_log(z0tot));
+    const float f = r.us - xkutop*xologz0;
+    const float zz = ustm1*(z0ch*(2.0f-3.0f*x)/(1.0f-x) - z0vis)/z0tot;
+    const float delf = 1.0f - xkutop*xologz0*xologz0*zz;
+    if(delf!=0.0f)
+    r.us = r.us - f/delf;
+    const float taunew = sdk_max(r.us*r.us,tauweff);
+    r.us = sdk_sqrt(taunew);
+    if(taunew==tauold)
+    break;
+    ustm1 = 1.0f/sdk_max(r.us,1.0e-6f);
+    tauold = taunew;
+    }
+
+    r.z0 = z0ch;
+    r.z0b = alphaog*tauold;
+    r.chr = sdk_max(S.grav*r.z0*ustm1*ustm1,S.alphamin);
+    return r;
+}
+
+// HALPHAP: 1/2 the Phillips parameter of the downwind half of the spectrum (MEANSQS_LF, FEMEAN)
+inline float sds_halphap(const sds_par S, const sdt_par T, const device float *st, const device float *Nc,
+                         const device float *qt, const device float *k, float cw, float sw, int lane, int W)
+{
+    const int ns = S.nsig;
+    const device float *sig = st + S.ofr, *fr = st + S.ofr + ns, *dfim = st + S.ofr + 2*ns;
+    const device float *cs = st + S.odir, *sn = st + S.odir + S.ndir;
+    float xmss = 0.0f, em = 0.0f, fmv = 0.0f, temp2 = 0.0f, f1d = 0.0f;
+
+    for(int l=0; l<ns; ++l)
+    {
+    const float fs = 2.0f*S.pi*sig[l];
+    float s = 0.0f, t = 0.0f;
+        for(int m=lane; m<S.ndir; m+=W)
+        {
+        const float c = cs[m]*cw + sn[m]*sw;
+        const float F = (c>=0.0f) ? fs*sds_N(T,Nc,qt,l,m) : 0.0f;
+        s += F;
+        t += sdk_max(F,1.0e-33f);
+        }
+    s = sdk_ssum(s);
+    t = sdk_ssum(t);
+    xmss += dfim[l]*k[l]*k[l]*s;
+    temp2 = t;
+    em += t*dfim[l];
+    fmv += dfim[l]/fr[l]*t;
+    if(l==ns-1)
+    f1d = s*S.dtheta;
+    }
+
+    em += 0.25f*fr[ns-1]*S.dtheta*temp2;
+    fmv += 0.2f*S.dtheta*temp2;
+    const float fmean = sdk_max(em/fmv,fr[0]);
+    const float fl = fr[ns-1];
+    const float fr5 = fl*fl*fl*fl*fl;
+    const float zpi2 = 4.0f*S.pi*S.pi;
+    const float zpi4gm2 = zpi2*zpi2/(S.grav*S.grav);
+    float alphap;
+
+    if(em>0.0f && ns>=3 && fmean<fr[ns-3])
+    {
+    alphap = xmss/(sdk_log(fr[ns-1]) - sdk_log(fmean));
+    if(alphap>S.alphapmax)
+    alphap = zpi4gm2*fr5*f1d;
+    }
+    else
+    alphap = zpi4gm2*fr5*f1d;
+
+    return 0.5f*sdk_min(alphap,S.alphapmax);
+}
+
+// the threadgroup memory of a cell in floats
+inline int sds_floats(const sds_par S)
+{
+    return 3*S.nsig + 2*S.ndir + 3*S.nsat + 1;
+}
+
+// the weights of the saturation integral into the threadgroup memory (those of any direction: j = 0 .. nsat off it)
+inline void sds_satw(const sds_par S, const device float *st, threadgroup float *tg, int lane, int W)
+{
+    // the direction nsat of the table: its interval is whole on a sector too
+    const device float *wx = st + S.osat + S.ndir*S.nw + S.nsat*S.nw + S.nsat;
+    threadgroup float *w = tg + 3*S.nsig + 2*S.ndir + 2*S.nsat;
+    for(int j=lane; j<=S.nsat; j+=W)
+    w[j] = wx[j];
+}
+
+// the saturation of all directions of frequency l (SDISSIP_ARD: k^3 c_g int E cos^2 over +-80 deg) into the threadgroup
+// memory (tg 3 nsig + m, read again by the lane that wrote it); returns its largest value. 0 where the energy of the
+// frequency cannot bring any direction to the threshold (no whitecapping: sds_wc is 0 then)
+inline float sds_sat(const sds_par S, const sdt_par T, const device float *Nc, const device float *qt, float rowl, float facsat,
+                     int l, threadgroup float *tg, int lane, int W)
+{
+    const int nd = S.ndir, n = S.nsat;
+    threadgroup float *B = tg + 3*S.nsig;
+    threadgroup float *X = B + nd;
+    const threadgroup float *w = X + nd + 2*n;
+
+    if(!(1.001f*facsat*rowl*S.satw>S.ssdsc4*S.sdsbr))
+    {
+    for(int m=lane; m<nd; m+=W)
+    B[m] = 0.0f;
+    return 0.0f;
+    }
+
+    // the row with nsat directions more on both sides (the whole circle: periodic; a sector: 0)
+    for(int m=lane; m<nd; m+=W)
+    {
+    const float v = sds_N(T,Nc,qt,l,m);
+    X[n+m] = v;
+    if(m>=nd-n)
+    X[m-(nd-n)] = S.full!=0 ? v : 0.0f;
+    if(m<n)
+    X[n+nd+m] = S.full!=0 ? v : 0.0f;
+    }
+    sdk_sbar();
+
+    float b0 = 0.0f;
+    for(int m=lane; m<nd; m+=W)
+    {
+    const threadgroup float *x = X + n + m;
+    float v = w[0]*x[0];
+    for(int j=1; j<=n; ++j)
+    v += w[j]*(x[-j] + x[j]);
+    v *= facsat;
+    B[m] = v;
+    b0 = sdk_max(b0,v);
+    }
+    return sdk_smax(b0);
+}
+
+// the whitecapping rate (>= 0) of bin (l, m) with the largest saturation bth0 of its frequency
+inline float sds_wc(const sds_par S, float sg, float bth, float bth0)
+{
+    const float tmp03 = 1.0f/S.sdsbr;
+    const float c2 = S.ssdsc2*sg;
+    const float a0 = sdk_max(0.0f,bth0*tmp03-S.ssdsc4);
+    const float a = sdk_max(0.0f,bth*tmp03-S.ssdsc4);
+    return -(c2*S.ssdsc6*a0*a0 + c2*(1.0f-S.ssdsc6)*a*a);
+}
+
+// the growth rate of Janssen (1991) of bin (l, m) (SINPUT_ARD): g the rate, w 1 where the bin takes wind input (the
+// wind-sea sums)
+struct sds_g
+{
+    float g, w;
+};
+
+inline sds_g sds_gm(float coslp, float ucn, float zcn, float ucnzalpd, float cnsn)
+{
+    sds_g r;
+    r.g = 0.0f;
+    r.w = 0.0f;
+    if(!(coslp>0.01f))
+    return r;
+    const float x = coslp*ucn;
+    const float zlog = zcn + ucnzalpd/coslp;
+    if(!(zlog<0.0f))
+    return r;
+    const float zlog2x = zlog*zlog*x;
+    r.g = sdk_exp(zlog)*zlog2x*zlog2x*cnsn;
+    r.w = 1.0f;
+    return r;
+}
+
+// the directions of the sums of the input: cnt from m0 on (periodic), a whole number of passes of the lanes about the
+// direction of the wind that holds every direction within 90 deg of a stress up to acos(cmin) off the wind; all
+// directions on a sector or where that is no less (cmin 2: always all)
+struct sds_wn
+{
+    int m0, cnt;
+    float cmin;
+};
+
+inline sds_wn sds_win(const sds_par S, const device float *st, float wdir, int W)
+{
+    sds_wn r;
+    r.m0 = 0;
+    r.cnt = S.ndir;
+    r.cmin = 2.0f;
+    const int need = S.ndir/2 + 7;              // the half circle and three directions on both sides
+    const int cnt = ((need + W - 1)/W)*W;
+    if(S.full==0 || cnt>=S.ndir)
+    return r;
+    const float x = (wdir - sdk_atan2(st[S.odir + S.ndir],st[S.odir]))/S.dtheta;      // the wind in directions from m = 0
+    int m = sds_nint(x) - cnt/2;
+    m -= S.ndir*int(sdk_floor(float(m)/float(S.ndir)));
+    r.m0 = m<0 ? m+S.ndir : (m>=S.ndir ? m-S.ndir : m);
+    r.cnt = cnt;
+    r.cmin = sdk_cos((float(cnt/2) - 1.5f)*S.dtheta - 0.5f*S.pi);
+    return r;
+}
+
+// SINPUT_ARD for all bins (seastate_st4::input): the stress of the input per frequency (tg 3l, 3l+1) and the wind-sea
+// sums (tg 3l+2); fin: the final evaluation, the terms P = gamma N and D = swell damping + whitecapping written into the
+// kept terms of the slot (kp, the directions wa .. wb with a column)
+inline void sds_input(const sds_par S, const sdt_par T, const device float *st, const device float *Nc, const device float *qt,
+                      const device float *k, const device float *cg, const device float *row, float us, float zz0, float cw,
+                      float sw, const sds_wn wn, int sneg, const sds_sw sw4, float rnfac, int fin, const device int *col,
+                      device float *kp, threadgroup float *tg, int lane, int W)
+{
+    const int ns = S.nsig, nd = S.ndir;
+    const device float *sig = st + S.ofr, *dfim = st + S.ofr + 2*ns;
+    const device float *cs = st + S.odir, *sn = st + S.odir + nd;
+    const float shelter = sdk_fabs(S.tauwshelter);
+    const float const1 = S.betamax/(0.4f*0.4f);
+    const float rogoroair = S.grav/S.raorw;
+    const float fu = 0.022f, fud = -0.018f;
+    const float taux = us*us*cw, tauy = us*us*sw;
+    float xs = 0.0f, ys = 0.0f;
+    float ustp = us, cl = cw, sl = sw;
+    const float aird_pvisc = sw4.pvisc*S.raorw;
+    const float lz0 = sdk_log(zz0);
+
+    for(int l=0; l<ns; ++l)
+    {
+    const float sg = sig[l], kl = k[l];
+    const float cinv = kl/sg;
+    float constf = 0.0f;
+
+        if(S.shelter!=0)
+        {
+        const float taupx = taux - shelter*xs, taupy = tauy - shelter*ys;
+        const float t = sdk_sqrt(taupx*taupx + taupy*taupy);
+        const float rt = t>0.0f ? 1.0f/t : 0.0f;
+        cl = t>0.0f ? taupx*rt : 1.0f;
+        sl = taupy*rt;
+        ustp = sdk_sqrt(t);
+        constf = rogoroair*cinv*dfim[l];
+        }
+
+    const float ucn = ustp*cinv;
+    const float ucnzalpd = 0.4f/(ucn + S.zalp);
+    const float zcn = sdk_log(kl) + lz0;
+    const float cnsn = sg*const1*S.raorw;
+    const float fs = 2.0f*S.pi*sg;
+
+    float gamn = 1.0f;
+    float ws = 0.0f, sx = 0.0f, sy = 0.0f;
+
+        // no input in any direction (cos <= 1) or no energy: nothing to add up
+        const bool on = zcn+ucnzalpd<0.0f && row[l]>0.0f;
+        if(on)
+        {
+        const bool win = cl*cw + sl*sw>=wn.cmin;
+        const int m0 = win ? wn.m0 : 0, cnt = win ? wn.cnt : nd;
+        float sumf = 0.0f, sumfsin2 = 0.0f;
+            for(int j=lane; j<cnt; j+=W)
+            {
+            const int m = m0+j<nd ? m0+j : m0+j-nd;
+            const float cm = cs[m], sm = sn[m];
+            const float F = fs*sds_N(T,Nc,qt,l,m);
+            const sds_g gg = sds_gm(cm*cl + sm*sl,ucn,zcn,ucnzalpd,cnsn);
+            const float slp = gg.g*F;
+            ws += gg.w*F;
+            sx += slp*cm;
+            sy += slp*sm;
+                if(S.normagam!=0)
+                {
+                const float sd = sm*cw - cm*sw;
+                sumf += slp;
+                sumfsin2 += slp*sd*sd;
+                }
+            }
+        ws = sdk_ssum(ws);
+        sx = sdk_ssum(sx);
+        sy = sdk_ssum(sy);
+
+            // Janssen and Bidlot (2023): the renormalisation of the growth rate by the slope of the waves of this
+            // frequency, (1 + N1)/(1 + N2), N1 from the crosswind part (LLNORMAGAM)
+            if(S.normagam!=0)
+            {
+            sumf = sdk_ssum(sumf);
+            sumfsin2 = sdk_ssum(sumfsin2);
+            const float znz = S.constn*rnfac/S.raorw*kl*kl*cg[l]/sdk_max(ustp,1.0e-6f);
+            gamn = (1.0f + znz*sumfsin2)/(1.0f + znz*sumf);
+            sx *= gamn;
+            sy *= gamn;
+            }
+        }
+
+        // the final evaluation: the terms of the bins, with the whitecapping of the frequency
+        if(fin!=0)
+        {
+        float dstab1 = 0.0f, temp1 = 0.0f;
+            if(sneg!=0)
+            {
+            const float coef = -0.66f*16.0f*sg*sg/S.grav;
+            const float coef5 = -1.2f*2.0f*sdk_sqrt(2.0f*S.nu*sg);
+            dstab1 = coef5*aird_pvisc*kl;
+            temp1 = coef*S.raorw;
+            }
+        const threadgroup float *B = tg + 3*ns;
+        const float bth0 = sds_sat(S,T,Nc,qt,row[l],kl*kl*kl*cg[l]*sg,l,tg,lane,W);
+
+            for(int m=lane; m<nd; m+=W)
+            if(m>=S.wa && m<=S.wb && col[m]>=0)
+            {
+            const float coslp = cs[m]*cl + sn[m]*sl;
+            const float gm = on ? sds_gm(coslp,ucn,zcn,ucnzalpd,cnsn).g*gamn : 0.0f;
+            const float dst = sneg!=0 ? -(dstab1 + sw4.pturb*temp1*(sw4.temp2 + (fu + fud*coslp)*ustp)) : 0.0f;
+            const int cl0 = col[m], cn = col[nd + m];
+            kp[cl0 + l*cn] = gm*sds_N(T,Nc,qt,l,m);
+            kp[cl0 + (ns + l)*cn] = dst + sds_wc(S,sg,B[m],bth0);
+            }
+        }
+
+    tg[3*l] = sx;
+    tg[3*l+1] = sy;
+    tg[3*l+2] = ws;
+
+        if(S.shelter!=0)
+        {
+        xs += sx*constf;
+        ys += sy*constf;
+        }
+    }
+}
+
+// FKMEAN (FM1) and FEMEANWS with the tails of ecWAM, FRCUTINDEX: the mean frequencies and the cut-off frequency lc
+struct sds_cut
+{
+    float fm, fmws;
+    int lc, pad;
+};
+
+inline sds_cut sds_cutoff(const sds_par S, const device float *st, const device float *row, const threadgroup float *tg, float us)
+{
+    const int ns = S.nsig;
+    const device float *sig = st + S.ofr, *fr = st + S.ofr + ns, *dfim = st + S.ofr + 2*ns;
+    float em = 1.0e-33f, fmv = 1.0e-33f, ew = 1.0e-33f, fw = 1.0e-33f, temp = 0.0f, tw = 0.0f;
+
+    for(int l=0; l<ns; ++l)
+    {
+    temp = 2.0f*S.pi*sig[l]*row[l];
+    tw = tg[3*l+2];
+    em += dfim[l]*temp;
+    fmv += dfim[l]/fr[l]*temp;
+    ew += dfim[l]*tw;
+    fw += dfim[l]/fr[l]*tw;
+    }
+
+    const float delt25 = 0.25f*fr[ns-1]*S.dtheta, delt2 = 0.2f*S.dtheta;
+    em += delt25*temp;
+    fmv += delt2*temp;
+    ew += delt25*tw;
+    fw += delt2*tw;
+    sds_cut r;
+    r.fm = em/fmv;
+    r.fmws = ew/fw;
+    r.pad = 0;
+
+    const float fpmh = S.tailfactor/fr[0];
+    const float fppm = S.tailfactor_pm*S.grav/(28.0f*sig[0]);
+    const float fm2 = sdk_max(r.fmws,r.fm)*fpmh;
+    const float fpm = fppm/sdk_max(us,1.0e-33f);
+    const float fpm4 = sdk_max(fm2,fpm);
+    int mij = sds_nint(sdk_log(fpm4)/S.lratio) + 1;
+    mij = mij<1 ? 1 : (mij>ns ? ns : mij);
+    r.lc = mij-1;
+    return r;
+}
+
+// TAU_PHI_HF: the stress of the f^-5 tail above the cut-off m (seastate_st4::tau_hf); ust: u* of the sheltering
+inline float sds_tau_hf(const sds_par S, const sdt_par T, const device float *st, const device float *Nc, const device float *qt,
+                        int m, float us, float zz0, float cw, float sw, float ust, float rnfac, int lane, int W)
+{
+    const int ns = S.nsig;
+    const device float *sig = st + S.ofr, *fr = st + S.ofr + ns;
+    const device float *cs = st + S.odir, *sn = st + S.odir + S.ndir;
+    const float gm1 = 1.0f/S.grav;
+    const float x0g = S.x0tauhf*S.grav;
+    const float xloggz0 = sdk_log(S.grav*zz0);
+    const float omegacc = sdk_max(sig[m],x0g/ust);
+    const float sqrtz0og = sdk_sqrt(zz0*gm1);
+    const float sqrtgz0 = 1.0f/sqrtz0og;
+    const float yc = omegacc*sqrtz0og;
+    const float zinf = sdk_log(yc);
+    const float fm = fr[m];
+    const float fr5 = fm*fm*fm*fm*fm;
+    const float zpi2 = 4.0f*S.pi*S.pi;
+    const float consttau = zpi2*zpi2*gm1*gm1*fr5;
+    const float fs = 2.0f*S.pi*sig[m];
+
+    float f1dcos3 = 0.0f, f1dsin2 = 0.0f, f1d = 0.0f;
+    for(int k=lane; k<S.ndir; k+=W)
+    {
+    const float F = fs*sds_N(T,Nc,qt,m,k);
+    const float cosw = sdk_max(cs[k]*cw + sn[k]*sw,0.0f);
+    f1dcos3 += F*cosw*cosw*cosw;
+        if(S.normagam!=0)
+        {
+        const float sd = sn[k]*cw - cs[k]*sw;
+        f1dsin2 += F*sd*sd;
+        f1d += F;
+        }
+    }
+    f1dcos3 = sdk_ssum(f1dcos3)*S.dtheta;
+
+    // LLNORMAGAM: the renormalisation of the growth rate in the tail (CONST1, CONST2), LLGCBZ0: the tail ends at the
+    // gravity-capillary cut-off (OMEGAGC)
+    float c1 = 0.0f, c2 = 0.0f;
+    if(S.normagam!=0)
+    {
+    f1dsin2 = sdk_ssum(f1dsin2);
+    f1d = sdk_ssum(f1d);
+    const float confg = S.gamnconst*fr5*rnfac*sqrtgz0;
+    c1 = confg*f1dsin2*S.dtheta;
+    c2 = confg*f1d*S.dtheta;
+    }
+    const float zsup = S.gc!=0 ? sdk_min(sdk_log(st[S.ogc + 2*S.nwgc + sds_ns_gc(S,st,us)-1]*sqrtz0og),0.0f) : 0.0f;
+
+    float taul = ust*ust;
+    const float delz = sdk_max((zsup-zinf)/18.0f,0.0f);
+    const device float *wt = st + S.ohf;
+    float tauhf = 0.0f;
+    float u = ust;
+
+    if(S.shelter!=0)
+    {
+        for(int j=0; j<19; ++j)
+        {
+        const float y = sdk_exp(zinf + float(j)*delz);
+        const float omega = y*sqrtgz0;
+        const float cm1 = omega*gm1;
+        const float zx = u*cm1 + S.zalp;
+        const float zarg = 0.4f/zx;
+        const float zlog = sdk_min(xloggz0 + 2.0f*sdk_log(cm1) + zarg,0.0f);
+        const float zbeta = zlog*zlog*zlog*zlog*sdk_exp(zlog);
+        const float znz = zbeta*u*y;
+        const float gn = (1.0f + c1*znz)/(1.0f + c2*znz);
+        const float fnc2 = f1dcos3*consttau*zbeta*taul*wt[j]*delz*gn;
+        taul = sdk_max(taul - S.tauwshelter*fnc2,0.0f);
+        u = sdk_sqrt(taul);
+        tauhf += fnc2;
+        }
+    }
+    else
+    {
+        for(int j=0; j<19; ++j)
+        {
+        const float y = sdk_exp(zinf + float(j)*delz);
+        const float omega = y*sqrtgz0;
+        const float cm1 = omega*gm1;
+        const float zx = u*cm1 + S.zalp;
+        const float zarg = 0.4f/zx;
+        const float zlog = sdk_min(xloggz0 + 2.0f*sdk_log(cm1) + zarg,0.0f);
+        const float zbeta = zlog*zlog*zlog*zlog*sdk_exp(zlog);
+        const float znz = zbeta*u*y;
+        tauhf += zbeta*wt[j]*((1.0f + c1*znz)/(1.0f + c2*znz));
+        }
+    tauhf = f1dcos3*consttau*taul*tauhf*delz;
+    }
+
+    return tauhf;
+}
+
+// STRESSO: the wave stress of the prognostic part (up to the cut-off lc, half there) and of the tail: tau_w, its
+// direction
+struct sds_tw
+{
+    float tw, twd;
+};
+
+inline sds_tw sds_stress(const sds_par S, const sdt_par T, const device float *st, const device float *Nc, const device float *qt,
+                         const device float *k, int lc, float us, float zz0, float cw, float sw, float rnfac,
+                         const threadgroup float *tg, int lane, int W)
+{
+    const int ns = S.nsig;
+    const device float *sig = st + S.ofr, *rhowg = st + S.ofr + 3*ns;
+    float xs = 0.0f, ys = 0.0f;
+
+    for(int l=0; l<=lc; ++l)
+    {
+    float w = rhowg[l];
+    if(l==lc && lc!=ns-1)
+    w *= 0.5f;
+    const float c = w*k[l]/sig[l];
+    xs += c*tg[3*l];
+    ys += c*tg[3*l+1];
+    }
+
+    const float ra = sdk_max(S.rhoa,1.0f);
+    xs /= ra;
+    ys /= ra;
+
+    float cu = cw, su = sw, ust = us;
+    if(S.shelter!=0)
+    {
+    const float taupx = us*us*cw - S.tauwshelter*xs;
+    const float taupy = us*us*sw - S.tauwshelter*ys;
+    const float t = sdk_sqrt(taupx*taupx + taupy*taupy);
+    cu = t>0.0f ? taupx/t : 1.0f;
+    su = t>0.0f ? taupy/t : 0.0f;
+    ust = sdk_sqrt(t);
+    }
+
+    const float tauhf = sds_tau_hf(S,T,st,Nc,qt,lc,us,zz0,cw,sw,ust,rnfac,lane,W);
+    xs += tauhf*cu;
+    ys += tauhf*su;
+    sds_tw r;
+    r.tw = sdk_max(sdk_sqrt(xs*xs + ys*ys),0.0f);
+    r.twd = sdk_atan2(ys,xs);
+    if(S.gc==0)
+    r.tw = sdk_min(r.tw,us*us/(1.0f+0.00001f));
+    return r;
+}
+
+// the swell damping of the cell (SINPUT_ARD with LLSNEG): from the orbital velocity, amplitude and Reynolds number
+inline sds_sw sds_swell(const sds_par S, const device float *st, const device float *row, float us, float zz0)
+{
+    const int ns = S.nsig;
+    const device float *sig = st + S.ofr, *dfim = st + S.ofr + 2*ns;
+    float uorbt = 1.0e-33f, aorb = 1.0e-33f;
+    for(int l=0; l<ns; ++l)
+    {
+    const float sg = sig[l];
+    const float temp = 2.0f*S.pi*sg*row[l];
+    uorbt += dfim[l]*sg*sg*temp;
+    aorb += dfim[l]*temp;
+    }
+    uorbt = 2.0f*sdk_sqrt(uorbt);
+    aorb = 2.0f*sdk_sqrt(aorb);
+    const float re = 4.0f/S.nu*uorbt*aorb;
+    const float z0vis = S.rnum/sdk_max(us,0.0001f);
+    const float z0tub = S.z0rat*sdk_min(S.z0tubmax,zz0);
+    const float z0noz = sdk_max(z0vis,z0tub);
+    const float zorb = aorb/z0noz;
+    const float delabm1 = 200.0f/(8.0f-0.3f);
+    const float xi = (sdk_log(sdk_max(zorb,3.0f))/sdk_log(10.0f) - 0.3f)*delabm1;
+    // (as seastate_st4: a spectrum that is not finite gives xi = NaN: the first entry)
+    const int ind = (xi>=0.0f) ? (int(sdk_min(xi,200.0f))<199 ? int(sdk_min(xi,200.0f)) : 199) : 0;
+    const float deli1 = sdk_min(1.0f,xi-float(ind)), deli2 = 1.0f-deli1;
+    const float fww = st[S.oswt + ind]*deli2 + st[S.oswt + ind + 1]*deli1;
+    sds_sw r;
+    r.temp2 = fww*uorbt;
+    r.pad = 0.0f;
+    const float re_c = S.swellf4;
+    if(S.swellf7>0.0f)
+    {
+    const float smooth = 0.5f*sdk_tanh((re-re_c)/S.swellf7);
+    r.pturb = 0.5f + smooth;
+    r.pvisc = 0.5f - smooth;
+    }
+    else
+    {
+    r.pturb = (re<=re_c) ? 0.0f : 0.5f;
+    r.pvisc = (re<=re_c) ? 0.5f : 0.0f;
+    }
+    return r;
+}
+
+// one cell c of the fill (seastate_st4::wind, add): u* and the wave stress, the terms into the kept terms of its slot
+inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, const device float *st, const device float *Nall,
+                     const device int *cs, const device int *off, const device float *qt, const device float *kc,
+                     const device float *cg, const device float *rows, device float *s4, device float *us,
+                     device float *stail, const device int *col, device float *kept, threadgroup float *tg)
+{
+    const int ns = S.nsig, nd = S.ndir;
+    const device float *Nc = Nall + sdt_nb(T,c,cs,off);
+    const device float *k = kc + c*ns;
+    const device float *cgc = cg + c*ns;
+    const device float *row = rows + c*ns;
+    device float *q = s4 + 16*c;
+    device float *kp = kept + long(cs[c])*long(2*ns*T.width);
+    const float U10 = q[0], wdir = q[1];
+    const float cw = sdk_cos(wdir), sw = sdk_sin(wdir);
+    const device float *sig = st + S.ofr;
+
+    sds_satw(S,st,tg,lane,W);
+    sdk_sbar();
+
+    // no wind (or calm): the whitecapping alone where the cell holds energy, no tail
+    if(!(S.wind!=0 && U10>0.0f))
+    {
+        for(int l=0; l<ns; ++l)
+        {
+        const float kl = k[l];
+        const threadgroup float *B = tg + 3*ns;
+        const float bth0 = sds_sat(S,T,Nc,qt,row[l],kl*kl*kl*cgc[l]*sig[l],l,tg,lane,W);
+            for(int m=lane; m<nd; m+=W)
+            if(m>=S.wa && m<=S.wb && col[m]>=0)
+            {
+            const int cl0 = col[m], cn = col[nd + m];
+            kp[cl0 + l*cn] = 0.0f;
+            kp[cl0 + (ns + l)*cn] = sds_wc(S,sig[l],B[m],bth0);
+            }
+        }
+    q[6] = 1.0f;
+    q[8] = 0.0f; q[9] = 0.0f; q[10] = 0.0f; q[11] = 0.0f; q[12] = 0.0f; q[13] = 0.0f;
+    q[14] = float(ns);
+    q[15] = 0.0f;
+    us[3*c] = 0.0f;
+    stail[cs[c]] = float(ns);
+    return;
+    }
+
+    const sds_wn wn = sds_win(S,st,wdir,W);
+
+    // Janssen and Bidlot (2023): the factor of the renormalisation (strong winds) and the Phillips parameter of the
+    // resolved spectrum for the gravity-capillary waves
+    const float rnfac = (S.normagam!=0 && S.capchnk!=0) ? 1.0f + S.dthrn_a*(1.0f + sdk_tanh(U10-S.dthrn_u)) : 1.0f;
+    const float halp = S.gc!=0 ? sds_halphap(S,T,st,Nc,qt,k,cw,sw,lane,W) : 0.0f;
+
+    sds_sw sw0;
+    sw0.temp2 = 0.0f; sw0.pturb = 0.0f; sw0.pvisc = 0.0f; sw0.pad = 0.0f;
+    float tw = 0.0f, twd = wdir, us0 = 0.0f;
+    sds_tz tz;
+    tz.us = 0.0f; tz.z0 = 0.0f; tz.z0b = 0.0f; tz.chr = 0.0f;
+    sds_cut cu;
+    sds_tw tv;
+    int it = 0;
+
+    if(q[2]>0.5f)
+    {
+    // ecWAM (A 768 1): u* from tau_w of the last time step, the wave stress of the spectrum with it, u* from that stress
+    tz = sds_taut(S,st,0,U10,wdir,q[3],q[4],q[5],halp,rnfac,lane,W);
+    sds_input(S,T,st,Nc,qt,k,cgc,row,tz.us,tz.z0,cw,sw,wn,0,sw0,rnfac,0,col,kp,tg,lane,W);
+    cu = sds_cutoff(S,st,row,tg,tz.us);
+    tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,tz.us,tz.z0,cw,sw,rnfac,tg,lane,W);
+    tw = tv.tw;
+    twd = tv.twd;
+    tz = sds_taut(S,st,1,U10,wdir,tw,twd,tz.us,halp,rnfac,lane,W);
+    it = 2;
+    }
+    else
+    {
+    // the fixed point tau_w = H(tau_w) (seastate_st4::wind): secant steps upwards from 0, then regula falsi
+    // (Illinois) in the bracket
+    float tlo = 0.0f, glo = 0.0f, thi = -1.0f, ghi = 0.0f;
+    float tp = 0.0f, gp = 0.0f;
+    int kside = 0;                  // Illinois: +1 the lower end kept last, -1 the upper end
+    int conv = 0;
+
+        for(it=0; it<S.maxit; ++it)
+        {
+        tz = sds_taut(S,st,it>0 ? 1 : 0,U10,wdir,tw,twd,tz.us,halp,rnfac,lane,W);
+        sds_input(S,T,st,Nc,qt,k,cgc,row,tz.us,tz.z0,cw,sw,wn,0,sw0,rnfac,0,col,kp,tg,lane,W);
+        cu = sds_cutoff(S,st,row,tg,tz.us);
+        tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,tz.us,tz.z0,cw,sw,rnfac,tg,lane,W);
+        const float h = tv.tw;
+        const float gv = h-tw;
+        twd = tv.twd;
+
+            if(sdk_fabs(gv)<=S.tol*sdk_max(tz.us*tz.us,1.0e-12f))
+            {
+            conv = 1;
+            ++it;
+            break;
+            }
+
+            if(gv>0.0f)
+            {
+            tlo = tw; glo = gv;
+            if(kside==1 && thi>=0.0f) ghi *= 0.5f;
+            kside = 1;
+            }
+            else
+            {
+            thi = tw; ghi = gv;
+            if(kside==-1) glo *= 0.5f;
+            kside = -1;
+            }
+
+        float tn;
+            if(thi<0.0f)
+            {
+            tn = tw+gv;
+                if(it>0)
+                {
+                if(gv<gp)
+                tn = sdk_max(tn,tw - gv*(tw-tp)/(gv-gp));
+                if(gv>0.5f*gp)
+                tn = sdk_max(tn,tw + 2.0f*(tw-tp));
+                }
+            }
+            else
+            {
+            tn = (tlo*ghi - thi*glo)/(ghi-glo);
+            if(!(tn>tlo && tn<thi))
+            tn = 0.5f*(tlo+thi);
+                if(thi-tlo<=S.tol*thi)
+                {
+                tw = tn;
+                ++it;
+                break;
+                }
+            }
+        tp = tw;
+        gp = gv;
+        tw = tn;
+        }
+
+    if(conv==0)
+    tz = sds_taut(S,st,1,U10,wdir,tw,twd,tz.us,halp,rnfac,lane,W);
+    }
+    us0 = tz.us;
+
+    if(S.swell!=0)
+    sw0 = sds_swell(S,st,row,us0,tz.z0);
+
+    sds_input(S,T,st,Nc,qt,k,cgc,row,us0,tz.z0,cw,sw,wn,S.swell,sw0,rnfac,1,col,kp,tg,lane,W);
+    cu = sds_cutoff(S,st,row,tg,us0);
+    tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,us0,tz.z0,cw,sw,rnfac,tg,lane,W);
+
+    const int lt = (S.tail==0 || !(us0>0.0f)) ? ns : cu.lc+1;
+    q[6] = 0.0f;
+    q[8] = us0;
+    q[9] = tz.z0;
+    q[10] = tv.tw;
+    q[11] = tv.twd;
+    q[12] = cu.fm;
+    q[13] = cu.fmws;
+    q[14] = float(lt);
+    q[15] = float(it);
+    us[3*c] = us0;
+    stail[cs[c]] = float(lt);
+}
+
 struct sdw_par
 {
     int nslot, nsig, ndir, nbin;
     int width, q, ma, nq;
     int mlo, mhi, col0, refr;
     int lim, hasnup, cnt, off;
-    int act, snap, pad1, pad2;
+    int act, snap, so, pad2;                // so: second-order geographic fluxes (A 796 2)
     float rdt, limiter, limdt, grav;
     float pi, pad3, pad4, pad5;
+    int cur, fs, tail, pad7;                // 0099: currents (cu read), the frequency shift (c_sigma, l in order); 0101:
+                                            // the diagnostic tail of ST4 (sdw_tail, the first frequency per slot)
 };
 
-inline float sdw_nb(const sdw_par P, int code, int b, const device float *Npool, const device int *off, const device float *B)
+// 0093: the sweeps work on a copy of the spectra in quadrant blocks (Nq: per slot nbin floats, the block of quadrant q
+// at qoff*nsig, nsig x nq, as the kept terms): a work item reads its rows whole. tab holds after the 8 ndir + 3 nsig
+// entries of before, per direction m, the offset of its first frequency in a slot (qoff*nsig + m - ma) and the
+// directions of its block: bin (l, m) at sdw_qi
+inline int sdw_qi(const sdw_par P, const device float *tab, int l, int m)
+{
+    const int t = 8*P.ndir + 3*P.nsig;
+    return int(tab[t + m]) + l*int(tab[t + P.ndir + m]);
+}
+
+// 0098: Hs of the slots from the quadrant blocks of the sweeps (seastate_param::hs in single precision; the grid weights
+// hw: sig (nsig), dsig (nsig), the direction weights wth (ndir), dtheta): per slot and frequency the sum over the
+// directions (sdh_row, in the order of the directions), then per slot over the frequencies (sdh_slot)
+inline void sdh_row(const sdw_par P, int s, int l, const device float *Nq, const device float *tab, const device float *hw,
+                    device float *part)
+{
+    if(s>=P.nslot || l>=P.nsig)
+    return;
+    const device float *N = Nq + long(s)*long(P.nbin);
+    const float sg = hw[l];
+    float e1 = 0.0f;
+    for(int m=0; m<P.ndir; ++m)
+    e1 += sg*N[sdw_qi(P,tab,l,m)]*hw[2*P.nsig + m];
+    e1 *= hw[2*P.nsig + P.ndir];
+    part[long(s)*long(P.nsig) + l] = e1*hw[P.nsig + l];
+}
+
+inline void sdh_slot(const sdw_par P, int s, const device float *part, device float *hs)
+{
+    if(s>=P.nslot)
+    return;
+    float m0 = 0.0f;
+    for(int l=0; l<P.nsig; ++l)
+    m0 += part[long(s)*long(P.nsig) + l];
+    hs[s] = m0>0.0f ? 4.0f*sdk_sqrt(m0) : 0.0f;
+}
+
+// the spectrum of a neighbour: a slot (its block, qb) or a boundary spectrum (rows of the solver, rb)
+inline float sdw_nb(const sdw_par P, int code, int qb, int rb, const device float *Nq, const device float *B)
 {
     if(code>=0)
-    return Npool[off[code] + b];
+    return Nq[long(code)*P.nbin + qb];
 
     if(code<=-3)
-    return B[(-3-code)*P.nbin + b];
+    return B[(-3-code)*P.nbin + rb];
 
     return 0.0f;
 }
 
-inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const device float *N0pool, const device int *off,
-                      const device int *off0, const device float *kept, const device float *cg, const device float *ks,
+// the copies between the pool of the solver (rows of ndir, at off[s]) and the quadrant blocks: bin b of slot s
+inline void sdw_load(const sdw_par P, int s, int b, const device float *Np, const device int *off, const device float *tab,
+                     device float *Nq)
+{
+    const int l = b/P.ndir, m = b - l*P.ndir;
+    Nq[long(s)*P.nbin + sdw_qi(P,tab,l,m)] = Np[off[s] + b];
+}
+
+inline void sdw_store(const sdw_par P, int s, int b, device float *Np, const device int *off, const device float *tab,
+                      const device float *Nq)
+{
+    const int l = b/P.ndir, m = b - l*P.ndir;
+    Np[off[s] + b] = Nq[long(s)*P.nbin + sdw_qi(P,tab,l,m)];
+}
+
+// 0099: currents and a depth changing in time (as seastate_implicit::cell). cu per slot: U, V, dU/dx, dU/dy, dV/dx,
+// dV/dy, dep = dd/dt + U dd/dx + V dd/dy, flags (1: refraction of the cell, kin; 2: frequency shift in the cell). With
+// P.cur the face velocities cg cos + U, cg sin + V (U, V of the faces: the mean of the cell and the wet neighbour) and
+// the refraction by the current shear (tC of the theta faces); with P.fs c_sigma = k Ar dep - cg k (cos^2 dU/dx + sin
+// cos (dU/dy + dV/dx) + sin^2 dV/dy) at the sigma faces (the mean of the frequencies): the outflow on the diagonal, the
+// inflow from l+1 (its value before the solve of the cell) and from l-1 (its value just solved: the frequencies of a
+// cell in order, k_sweepf)
+inline float sdw_csig(const sdw_par P, int s, int l, int m, const device float *cg, const device float *ks,
+                      const device float *Ar, const device float *cu, const device float *tab)
+{
+    const int nd = P.ndir, ns = P.nsig;
+    const float cs = tab[m], sn = tab[nd+m];
+    const device float *u = cu + 8*s;
+    const float cr = cs*cs*u[2] + sn*cs*(u[3]+u[4]) + sn*sn*u[5];
+    const float kl = ks[s*ns + l];
+    return kl*Ar[s*ns + l]*u[6] - cg[s*ns + l]*kl*cr;
+}
+
+// 0099: with the frequency shift (P.fs, k_sweepf) the inflows from l-1 and l+1 take their values before the sweep of
+// the cell (Jacobi in the frequencies within a sweep of the device; Gauss-Seidel on the CPU, the same fixed point): Nsg
+// the rows of the quadrant of the cell before its solve (nq floats a frequency, the threadgroup memory of k_sweepf).
+// Without it the rows of the blocks (the CPU order where the frequencies of a cell are solved in order)
+inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const device float *N0pool, const device float *kept, const device float *cg, const device float *ks,
                       const device float *Ar, const device float *dd, const device int *nb, const device float *B,
                       const device float *hj, const device float *tab, const device float *nup, const device int *need,
-                      device float *act, const device float *Te)
+                      device float *act, const device float *Te, const device float *cu, const threadgroup float *Nsg)
 {
     if(need[s]==0)
     return;
 
     const int nd = P.ndir, ns = P.nsig;
-    device float *N = Npool + off[s];
-    const device float *N0 = N0pool + off0[s];
+    // Npool, N0pool: the quadrant blocks of the spectra (0093); N0pool is Npool when N_old is the spectrum itself
+    device float *N = Npool + long(s)*P.nbin;
+    const device float *N0 = N0pool + long(s)*P.nbin;
     const float cgl = cg[s*ns + l];
     const int cW = nb[4*s], cE = nb[4*s+1], cS = nb[4*s+2], cN = nb[4*s+3];
     const float cgW = cW>=0 ? 0.5f*(cgl + cg[cW*ns + l]) : cgl;
@@ -904,9 +2030,25 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     const float cgN = cN>=0 ? 0.5f*(cgl + cg[cN*ns + l]) : cgl;
     const float A = P.refr!=0 ? Ar[s*ns + l] : 0.0f;
     const float ddx = dd[4*s], ddy = dd[4*s+1], rdx = dd[4*s+2], rdy = dd[4*s+3];
-    const device float *kp = kept + s*2*ns*P.width + l*P.width + P.col0;
-    const device float *kd = kept + s*2*ns*P.width + (ns + l)*P.width + P.col0;
-    const int bl = l*nd + P.ma;
+    // 0099: the currents of the faces, the current shear, the frequency shift of the cell
+    float UW = 0.0f, UE = 0.0f, VS = 0.0f, VN = 0.0f;
+    int cfl = 0;
+    if(P.cur!=0)
+    {
+    const device float *u = cu + 8*s;
+    UW = cW>=0 ? 0.5f*(u[0] + cu[8*cW]) : u[0];
+    UE = cE>=0 ? 0.5f*(u[0] + cu[8*cE]) : u[0];
+    VS = cS>=0 ? 0.5f*(u[1] + cu[8*cS + 1]) : u[1];
+    VN = cN>=0 ? 0.5f*(u[1] + cu[8*cN + 1]) : u[1];
+    cfl = int(u[7]);
+    }
+    const bool fsc = P.fs!=0 && (cfl & 2)!=0;
+    const float rdsig = 1.0f/tab[8*nd + ns + l];
+    // the kept terms of the quadrant: a block of the slot (P then D, nsig x nq each), so a row is read whole
+    const device float *kp = kept + (long(s)*long(2*ns*P.width) + long(2*ns*P.col0 + l*P.nq));
+    const device float *kd = kp + ns*P.nq;
+    const int bl = P.col0*ns + l*P.nq;        // the row of the quadrant in the blocks of N, N_old (and of the neighbours)
+    const int rl = l*nd + P.ma;               // ... in the rows of the boundary spectra
     const float sg = tab[8*nd + l];
 
     // the bound of the change per iteration: the SWAN limiter (1), Hersbach and Janssen (2, from u* f_ref)
@@ -932,21 +2074,51 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     {
     const int m = P.ma + n;
     const float cs = tab[m], sn = tab[nd+m];
-    const float ctp = A*(tab[3*nd+m]*ddx - tab[2*nd+m]*ddy);
-    const float ctm = A*(tab[5*nd+m]*ddx - tab[4*nd+m]*ddy);
+    float ctp = A*(tab[3*nd+m]*ddx - tab[2*nd+m]*ddy);
+    float ctm = A*(tab[5*nd+m]*ddx - tab[4*nd+m]*ddy);
+        // 0099: the refraction by the current shear (where the cell refracts)
+        if(P.cur!=0 && P.refr!=0 && (cfl & 1)!=0)
+        {
+        const device float *u = cu + 8*s;
+        const float spf = tab[3*nd+m], cpf = tab[2*nd+m], sml = tab[5*nd+m], cml = tab[4*nd+m];
+        ctp += spf*cpf*(u[2]-u[5]) + spf*spf*u[4] - cpf*cpf*u[3];
+        ctm += sml*cml*(u[2]-u[5]) + sml*sml*u[4] - cml*cml*u[3];
+        }
     const float r = tab[6*nd+m];
-    const float cxw = cgW*cs, cxe = cgE*cs, cys = cgS*sn, cyn = cgN*sn;
+    float cxw = cgW*cs, cxe = cgE*cs, cys = cgS*sn, cyn = cgN*sn;
+        if(P.cur!=0)
+        {
+        cxw += UW; cxe += UE; cys += VS; cyn += VN;
+        }
     const float pw = cxw>0.0f ? cxw : 0.0f, ne = cxe<0.0f ? cxe : 0.0f;
     const float ps = cys>0.0f ? cys : 0.0f, nn = cyn<0.0f ? cyn : 0.0f;
     const float ptp = ctp>0.0f ? ctp : 0.0f, ntp = ctp<0.0f ? ctp : 0.0f;
     const float ptm = ctm>0.0f ? ctm : 0.0f, ntm = ctm<0.0f ? ctm : 0.0f;
 
-    const float di = P.rdt + ((cxe>0.0f ? cxe : 0.0f) - (cxw<0.0f ? cxw : 0.0f))*rdx
-                   + ((cyn>0.0f ? cyn : 0.0f) - (cys<0.0f ? cys : 0.0f))*rdy + kd[n] + (ptp - ntm)*r;
+    // 0099: the frequency shift: c_sigma at the faces l+1/2, l-1/2 (at the ends of the frequency range the cell's own):
+    // the outflow on the diagonal, the inflow from l+1 (before the solve) and from l-1 (just solved: k_sweepf)
+    float dsg = 0.0f, rsg = 0.0f;
+        if(fsc)
+        {
+        const float csc = sdw_csig(P,s,l,m,cg,ks,Ar,cu,tab);
+        const float csu = l<ns-1 ? 0.5f*(csc + sdw_csig(P,s,l+1,m,cg,ks,Ar,cu,tab)) : csc;
+        const float csl = l>0 ? 0.5f*(csc + sdw_csig(P,s,l-1,m,cg,ks,Ar,cu,tab)) : csc;
+        dsg = ((csu>0.0f ? csu : 0.0f) - (csl<0.0f ? csl : 0.0f))*rdsig;
+        if(l<ns-1)
+        rsg -= (csu<0.0f ? csu : 0.0f)*rdsig*(Nsg ? Nsg[(l+1)*P.nq + n] : N[bl + P.nq + n]);
+        if(l>0)
+        rsg += (csl>0.0f ? csl : 0.0f)*rdsig*(Nsg ? Nsg[(l-1)*P.nq + n] : N[bl - P.nq + n]);
+        }
 
+    const float di = P.rdt + ((cxe>0.0f ? cxe : 0.0f) - (cxw<0.0f ? cxw : 0.0f))*rdx
+                   + ((cyn>0.0f ? cyn : 0.0f) - (cys<0.0f ? cys : 0.0f))*rdy + kd[n] + (ptp - ntm)*r + dsg;
+
+    // the neighbours whose flux into the cell is zero (the downwind ones of the quadrant) are not read: their term
+    // is +0 either way, so the result is the same, without their spectra from the main memory
     float rh = P.rdt*N0[bl+n] + kp[n]
-             + pw*rdx*sdw_nb(P,cW,bl+n,Npool,off,B) - ne*rdx*sdw_nb(P,cE,bl+n,Npool,off,B)
-             + ps*rdy*sdw_nb(P,cS,bl+n,Npool,off,B) - nn*rdy*sdw_nb(P,cN,bl+n,Npool,off,B);
+             + (pw!=0.0f ? pw*rdx*sdw_nb(P,cW,bl+n,rl+n,Npool,B) : 0.0f) - (ne!=0.0f ? ne*rdx*sdw_nb(P,cE,bl+n,rl+n,Npool,B) : 0.0f)
+             + (ps!=0.0f ? ps*rdy*sdw_nb(P,cS,bl+n,rl+n,Npool,B) : 0.0f) - (nn!=0.0f ? nn*rdy*sdw_nb(P,cN,bl+n,rl+n,Npool,B) : 0.0f);
+    rh += rsg;
     float la = -ptm*r;
     float up = ntp*r;
 
@@ -963,17 +2135,36 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
         rh += asf*N[bl+n];
         }
 
+        // second-order upwind geographic fluxes (A 796 2, as seastate_implicit::cell, SWAN SORDUP): the face value
+        // from the two upwind cells, F = c (3/2 N_up - 1/2 N_upup), with the wet cells next to the cell (nb[4 nslot +
+        // 8 s + 0..3]: W, E, S, N) and two away (4..7: WW, EE, SS, NN); faces without them stay first order
+        if(P.so!=0)
+        {
+        const device int *u = nb + 4*P.nslot + 8*s;
+        float dd2 = 0.0f, rr2 = 0.0f;
+        if(cxe>0.0f && u[0]>=0)                {dd2 += 0.5f*cxe*rdx;  rr2 += 0.5f*cxe*rdx*Npool[long(u[0])*P.nbin + bl+n];}
+        if(cxe<0.0f && u[1]>=0 && u[5]>=0)     {rr2 -= 0.5f*cxe*rdx*(Npool[long(u[1])*P.nbin + bl+n] - Npool[long(u[5])*P.nbin + bl+n]);}
+        if(cxw>0.0f && u[0]>=0 && u[4]>=0)     {rr2 += 0.5f*cxw*rdx*(Npool[long(u[0])*P.nbin + bl+n] - Npool[long(u[4])*P.nbin + bl+n]);}
+        if(cxw<0.0f && u[1]>=0)                {dd2 -= 0.5f*cxw*rdx;  rr2 -= 0.5f*cxw*rdx*Npool[long(u[1])*P.nbin + bl+n];}
+        if(cyn>0.0f && u[2]>=0)                {dd2 += 0.5f*cyn*rdy;  rr2 += 0.5f*cyn*rdy*Npool[long(u[2])*P.nbin + bl+n];}
+        if(cyn<0.0f && u[3]>=0 && u[7]>=0)     {rr2 -= 0.5f*cyn*rdy*(Npool[long(u[3])*P.nbin + bl+n] - Npool[long(u[7])*P.nbin + bl+n]);}
+        if(cys>0.0f && u[2]>=0 && u[6]>=0)     {rr2 += 0.5f*cys*rdy*(Npool[long(u[2])*P.nbin + bl+n] - Npool[long(u[6])*P.nbin + bl+n]);}
+        if(cys<0.0f && u[3]>=0)                {dd2 -= 0.5f*cys*rdy;  rr2 -= 0.5f*cys*rdy*Npool[long(u[3])*P.nbin + bl+n];}
+        dg_ += dd2;
+        rh += rr2;
+        }
+
         if(n==0)
         {
         if(P.mlo>=0)
-        rh += ptm*r*(P.snap!=0 ? Te[((s*4 + P.q)*ns + l)*2] : N[l*nd + P.mlo]);
+        rh += ptm*r*(P.snap!=0 ? Te[((s*4 + P.q)*ns + l)*2] : N[sdw_qi(P,tab,l,P.mlo)]);
         la = 0.0f;
         }
 
         if(n==P.nq-1)
         {
         if(P.mhi>=0)
-        rh -= ntp*r*(P.snap!=0 ? Te[((s*4 + P.q)*ns + l)*2 + 1] : N[l*nd + P.mhi]);
+        rh -= ntp*r*(P.snap!=0 ? Te[((s*4 + P.q)*ns + l)*2 + 1] : N[sdw_qi(P,tab,l,P.mhi)]);
         up = 0.0f;
         }
 
@@ -1007,6 +2198,10 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     if(dmax>=0.0f)
     v = sdk_min(sdk_max(v,o-dmax),o+dmax);
 
+    // A 796 2: not monotone, the solution clipped at zero (as seastate_implicit::store)
+    if(P.so!=0)
+    v = sdk_max(v,0.0f);
+
     if(up_>=0.0f)
     v = sdk_min(v,up_);
 
@@ -1029,34 +2224,146 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     }
 }
 
+// 0101: the diagnostic tail of ST4 (A 732 3, 4) after the solve of a cell, as seastate_st4::project: the rows of the
+// quadrant from the first frequency of the tail lt on (that of the terms of the cell, sds_wind) are set to the
+// saturation of the cut-off lt-1, F(f) = F(f_c) k_c^3 c_g,c / (k^3 c_g); these rows are not solved (their solve would be
+// replaced; with the frequency shift the rows below take the values of before the solve from l+1 either way). The
+// change and the energy of the row (act) as sdw_solve
+inline void sdw_tail(const sdw_par P, int s, int l, int lt, device float *Npool, const device float *cg, const device float *ks,
+                     const device float *tab, const device int *need, device float *act)
+{
+    if(need[s]==0 || l<lt || lt<1 || lt>=P.nsig)
+    return;
+
+    const int nd = P.ndir, ns = P.nsig, lc = lt-1;
+    device float *N = Npool + long(s)*P.nbin;
+    const float kc = ks[s*ns + lc], kl = ks[s*ns + l];
+    const float r = kc*kc*kc*cg[s*ns + lc]/(kl*kl*kl*cg[s*ns + l])*(tab[8*nd + lc]/tab[8*nd + l]);
+    const int bl = P.col0*ns + l*P.nq, bc = P.col0*ns + lc*P.nq;
+    float da = 0.0f, ea = 0.0f, de = 0.0f;
+
+    for(int n=0; n<P.nq; ++n)
+    {
+    const float o = N[bl+n];
+    const float v = r*N[bc+n];
+    N[bl+n] = v;
+    const float wt = tab[7*nd + P.ma + n];
+    da += (v>o ? v-o : o-v)*wt;
+    ea += v*wt;
+    de += (v-o)*wt;
+    }
+
+    if(P.act!=0)
+    {
+    const float w = tab[8*nd + l]*tab[8*nd + ns + l];
+    act[(s*ns + l)*3] = da*w;
+    act[(s*ns + l)*3 + 1] = ea*w;
+    act[(s*ns + l)*3 + 2] = de*tab[8*nd + 2*ns + l];
+    }
+}
+
+// 0094: a cell the maximum energy (A 737 1) scales, within the sweeps of the device (one threadgroup per cell, before
+// the diagonal of the cell): as seastate_implicit::cell does on the CPU (seastate_source::cap, then the source terms of
+// the scaled spectrum). sdc_row: row l of slot s from the quadrant blocks into tg[l]; sdc_factor (one thread): E_tot as
+// sdt_cell from the rows (T: the constants of the terms, c: the cell of the fill), tg[nsig] the factor (gamma d)^2/4 /
+// E_tot where E_tot is above it, else 1; capE the E_tot after it, capS 1 where scaled; sdc_scale: bin b scaled in the
+// blocks and written into the pool (the terms read it there: sdt_rows, sdt_cell, sdt_bins with T.pool 1)
+inline void sdc_row(const sdw_par P, int s, int l, const device float *Nq, const device float *tab, threadgroup float *tg)
+{
+    const device float *N = Nq + long(s)*P.nbin;
+    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+    int m = 0;
+    for(; m+4<=P.ndir; m+=4)
+    {
+    s0 += N[sdw_qi(P,tab,l,m)];
+    s1 += N[sdw_qi(P,tab,l,m+1)];
+    s2 += N[sdw_qi(P,tab,l,m+2)];
+    s3 += N[sdw_qi(P,tab,l,m+3)];
+    }
+    for(; m<P.ndir; ++m)
+    s0 += N[sdw_qi(P,tab,l,m)];
+    tg[l] = (s0+s1)+(s2+s3);
+}
+
+inline void sdc_factor(const sdt_par T, int c, const device float *depth, const device float *tf, threadgroup float *tg,
+                       device float *capE, device int *capS)
+{
+    const device float *sig = tf + T.osig;
+    const device float *dsig = tf + T.odsig;
+    float etot = 0.0f, elast = 0.0f;
+    for(int l=0; l<T.nsig; ++l)
+    {
+    const float el = tg[l]*sig[l]*T.dtheta;
+    etot += el*dsig[l];
+    elast = el;
+    }
+    if(T.nsig>1)
+    etot += elast*T.te1;
+
+    const float d = depth[c];
+    float f = 1.0f;
+    if(T.emax!=0 && T.brk==1 && d>0.0f)
+    {
+    const float hm = T.gamma*d;
+    const float em = 0.25f*hm*hm;
+    if(etot>em)
+    f = em/etot;
+    }
+    tg[T.nsig] = f;
+    capE[0] = etot*f;
+    capS[0] = (f<1.0f) ? 1 : 0;
+}
+
+// 0103 (A 767 1): the terms of the linearisations in P with the spectrum before the scaling, so that they cancel in the
+// converged state of a cell scaled in every iteration too: the factor f kept in cp (14), after sdt_cell 1/f in cp (15)
+inline void sdc_unscale(const sdt_par T, int c, device float *cp)
+{
+    cp[16*c+15] = (T.brkn!=0 && cp[16*c+14]>0.0f) ? 1.0f/cp[16*c+14] : 1.0f;
+}
+
+inline void sdc_scale(const sdw_par P, int s, int b, const device float *tab, device float *Nq, device float *Np,
+                      const device int *off, const threadgroup float *tg)
+{
+    const int l = b/P.ndir, m = b - l*P.ndir;
+    const float f = tg[P.nsig];
+    const long q = long(s)*P.nbin + sdw_qi(P,tab,l,m);
+    float v = Nq[q];
+    if(f<1.0f)
+    {
+    v *= f;
+    Nq[q] = v;
+    }
+    Np[off[s] + b] = v;
+}
+
 // N 69 1 (the quadrants at the same time): the spectrum at the theta ends of quadrant P.q of cell s before the sweep
-inline void sdw_snap(const sdw_par P, int s, int l, const device float *Npool, const device int *off, const device int *need,
+inline void sdw_snap(const sdw_par P, int s, int l, const device float *Npool, const device float *tab, const device int *need,
                      device float *Te)
 {
     if(need[s]==0)
     return;
 
-    const device float *N = Npool + off[s];
+    const device float *N = Npool + long(s)*P.nbin;
     const int i = ((s*4 + P.q)*P.nsig + l)*2;
-    Te[i] = P.mlo>=0 ? N[l*P.ndir + P.mlo] : 0.0f;
-    Te[i+1] = P.mhi>=0 ? N[l*P.ndir + P.mhi] : 0.0f;
+    Te[i] = P.mlo>=0 ? N[sdw_qi(P,tab,l,P.mlo)] : 0.0f;
+    Te[i+1] = P.mhi>=0 ? N[sdw_qi(P,tab,l,P.mhi)] : 0.0f;
 }
 
 inline void sdt_add(const sdt_par P, int c, int m, const device int *cs, const device int *col, const device int *slot,
                     const device float *G, const device float *L, device float *kept)
 {
-    const int cl = col[m];
+    const int cl = col[m], cw = col[P.ndir + m];
 
     if(slot[c]<0 || cl<0)
     return;
 
-    device float *kp = kept + cs[c]*2*P.nsig*P.width;
+    device float *kp = kept + long(cs[c])*long(2*P.nsig*P.width);
 
     for(int l=0; l<P.nsig; ++l)
     {
     const int qb = c*P.nbin + l*P.ndir + m;
-    kp[l*P.width + cl] += G[qb];
-    kp[(P.nsig + l)*P.width + cl] += L[qb];
+    kp[cl + l*cw] += G[qb];
+    kp[cl + (P.nsig + l)*cw] += L[qb];
     }
 }
 
@@ -1306,7 +2613,7 @@ inline void sdm_pass1(const sdk_par P, const sdt_par T, int c, int b, const devi
     const int cl = col[m];
 
     if(cl>=0)
-    kept[cs[c]*2*T.nsig*T.width + (T.nsig + l)*T.width + cl] += gl.lv;
+    kept[long(cs[c])*long(2*T.nsig*T.width) + cl + (T.nsig + l)*col[P.ndir + m]] += gl.lv;
 }
 
 // the second pass of bin b of cell c: the gain into the kept terms (sdt_add)
@@ -1320,7 +2627,7 @@ inline void sdm_pass2(const sdk_par P, const sdt_par T, int c, int b, const devi
     return;
 
     const sdm_gl gl = sdm_gather(P,l,m,fr,tg,1);
-    kept[cs[c]*2*T.nsig*T.width + l*T.width + cl] += gl.g;
+    kept[long(cs[c])*long(2*T.nsig*T.width) + cl + l*col[P.ndir + m]] += gl.g;
 }
 
 )

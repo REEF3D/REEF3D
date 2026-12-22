@@ -182,6 +182,7 @@ public:
     static void kerkei(double x, double &ker, double &kei);
 
 private:
+    friend class seastate_device;               // 0101: its tables for the device (seastate_device::st4_tables)
     void taut_z0(int iusfg, double U, double udir, double tw, double twdir, double &us, double &zz0, double &zz0b, double &chr) const;
     void input(const float *N, const float *k, const float *cg, double us, double zz0, double wdir, bool sneg);
     double tau_hf(int m, bool shelter, double us, double zz0, double wdir, const float *N, double ustp) const;

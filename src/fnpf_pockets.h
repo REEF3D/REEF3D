@@ -23,6 +23,7 @@ Author: Hans Bihs
 #ifndef FNPF_POCKETS_H_
 #define FNPF_POCKETS_H_
 
+#include<functional>
 #include<vector>
 
 // Core of fnpf_6DOF::close_pockets, free of the solver classes (Regression/unit/fnpf_pockets_test.cpp).
@@ -48,6 +49,9 @@ struct block
     bool jdir=true;             // false: 2D (x-z), the j-faces are left out
     int edge[4] = {0,0,0,0};    // per side 0: edge of the grid or patch (open), 1: neighbour rank
     int maxp=64;                // larger searches count as open
+    // columns where a search may start (empty: every column). A search started inside may walk outside;
+    // fnpf_6DOF::close_pockets restricts the starts to the device's band (columns near the body)
+    std::function<bool(int,int)> start;
 };
 
 struct undecided
@@ -83,6 +87,7 @@ int local_pass(const block &B, Idx idx, Fluid fluid, Fbf fbf, Set set, std::vect
 
     for(int ii=0; ii<B.nx; ++ii)
     for(int jj=0; jj<B.ny; ++jj)
+    if(!B.start || B.start(ii,jj))
     for(int kk=0; kk<B.nz; ++kk)
     {
         const int q0 = idx(ii,jj,kk);

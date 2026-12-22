@@ -74,7 +74,7 @@ copy to the GPU), calls evaluate(n) and reads the results of these n:
 
 Stage 2 (Dropbox Metal GPU/HANDOFF_11_SEASTATE_device.md): the other
 source terms on the device as well (terms(), fill()). seastate_source::
-compute without ST4 (A 732 3, 4) and vegetation (A 754): the wind input
+compute without vegetation (A 754): the wind input
 (linear, Komen, Yan), the whitecapping (Komen, van der Westhuysen, with
 the linearisation of A 769 2), the breaking (Battjes-Janssen,
 Roelvink), the friction, the LTA triads, the DIA (A 733 1, also without
@@ -89,6 +89,16 @@ rates added). Per cell the device returns cell_par(): 0 E_tot, 1 flags
 the spectrum, the cell is left to its solve; 2 the triads acted), 2 u*
 f_ref of the limiter of A 769 1.
 
+0101: the source terms of Ardhuin et al. (2010) and Janssen and Bidlot
+(2023) (A 732 3, 4, seastate_st4) as well: per cell (st4(), 16 floats) the
+caller writes U10 and the direction of the wind (0, 1) and, with the
+state of the last time step of A 768 1, 1 and tau_w, its direction, u*
+(2 .. 5); the device evaluates them (sds_wind, single precision) before
+the other terms and returns the state of the cell (6 calm, 8 u*, 9 z0,
+10 tau_w, 11 its direction, 12 f_m, 13 f_m,ws, 14 the first frequency of
+the diagnostic tail, 15 the iterations of the fixed point); the sweeps
+of the device set the tail after the solve of a cell (P.tail).
+
 No lexer or MPI dependency (unit test Regression/unit/
 seastate_device_test.cpp).
 --------------------------------------------------------------------*/
@@ -96,8 +106,20 @@ seastate_device_test.cpp).
 // stage 3: the constants of one sweep (sdk_kern::sdw_par without the sizes and the dispatch)
 struct seastate_sweep_par
 {
-    int q = 0, ma = 0, nq = 0, mlo = -1, mhi = -1, col0 = 0, refr = 0, lim = 0, hasnup = 0, act = 0;
+    int q = 0, ma = 0, nq = 0, mlo = -1, mhi = -1, col0 = 0, refr = 0, lim = 0, hasnup = 0, act = 0, so = 0;
+    int cur = 0, fs = 0;            // 0099: currents (sw_cu), the frequency shift (the frequencies of a cell in order)
+    int tail = 0;                   // 0101: the diagnostic tail of ST4 after the solve of a cell (the first frequency per slot
+                                    // from the last fill, sds_wind)
     float rdt = 0.0f, limiter = 0.0f, limdt = 0.0f;
+};
+
+// 0094: a cell the maximum energy (A 737 1) scales within the sweeps of the device: its slot, its cell of the fill (the
+// order of cslot()), the diagonal of its quadrant (N 69 1: the step), the quadrant; mode 3: the terms of all directions
+// (the sweep of qfill, a cell the fill left), 2: of all directions where the cell is scaled (the sweep of qfill), 1: of
+// the directions of its quadrant where it is scaled
+struct seastate_cap
+{
+    int slot = 0, cell = 0, step = 0, q = 0, mode = 1;
 };
 
 class seastate_device
@@ -113,7 +135,11 @@ public:
     // the spectral grid, the most cells of an evaluation and the kind of DIA; allocates the arrays. false: err
     virtual bool setup(const seastate_grid &g, int ncell, bool mp, std::string &err) = 0;
 
-    // input per cell: N (nbin), k (nsig), depth
+    // the arrays per cell and bin (N, the results a and b, the scratch of the DIA), allocated by their first use: the
+    // caller before it writes N(), evaluate, start and fill where the kernels need them; false: err
+    virtual bool cell_arrays(std::string &err) = 0;
+
+    // input per cell: N (nbin; after cell_arrays), k (nsig), depth
     float *N() {return pN;}
     float *k() {return pk;}
     float *depth() {return pd;}
@@ -139,10 +165,13 @@ public:
     // dia false: the other terms alone (uniform directions, more than one frequency)
     static bool supported(const seastate_grid &g, std::string &why, bool dia = true);
 
-    // stage 2: the source terms the device covers (not ST4, not vegetation); false: why
+    // stage 2: the source terms the device covers (not vegetation); false: why
     static bool terms_supported(const seastate_source_param &sp, std::string &why);
     // stage 2: after setup, the other source terms on the device as well: the physics, the kept terms of width
-    // directions per frequency, col[m] the column of direction m in a kept row (-1: not kept); false: err
+    // directions per frequency; col (2 ndir): col[m] the offset of P of direction m at the first frequency in the
+    // kept terms of a slot (-1: not kept), col[ndir+m] the directions of its block (the rows of P and D of a block
+    // follow each other: P of frequency l at col[m] + l*col[ndir+m], D at col[m] + (nsig+l)*col[ndir+m]); the sweeps
+    // take the blocks of the quadrants (qoff*2*nsig, nsig x nq of P then of D); false: err
     virtual bool terms(const seastate_grid &g, const seastate_source_param &sp, int width, const int *col, std::string &err) = 0;
     bool has_terms() const {return tset;}
     // stage 2 inputs per cell: cg (nsig), u* cos sin of the wind (3), the slot of the kept terms, A 769 2: N_old (nbin)
@@ -152,13 +181,16 @@ public:
     float *n0() {return pn0;}
     // ... results: the kept terms (per slot of setup), per cell E_tot, flags, u* f_ref (16 floats)
     float *kept() {return pkept;}
+    // 0101 (ST4): per cell 16 floats, the inputs and the state of the cell (see above)
+    float *st4() {return ps4;}
     const float *cell_par() const {return pcp;}
     // stage 2: all source terms of the first n cells into kept() (rdt = 1/dt; A 769 2: state() updated); false: err
     virtual bool fill(int n, float rdt, std::string &err) = 0;
     // stage 3: the sweeps on the device, on the spectra of the solver (the pools of seastate_store, Npool and with
     // N_old N0pool, the same pointers as long as the pools are not built again). sweep_init: nslot cells (the slots of the
     // kept terms), the table of the directions and frequencies (cos, sin, of the upper and lower faces, rdth/wth and wth
-    // per direction; sig, dsig, the weight of a row in E_tot per frequency), the FLMAX bound per frequency (empty: none), per quadrant the slots in the
+    // per direction; sig, dsig, the weight of a row in E_tot per frequency; 0093: per direction the offset of its first
+    // frequency in the quadrant blocks of a slot, then the directions of its block), the FLMAX bound per frequency (empty: none), per quadrant the slots in the
     // order of its cell diagonals and the start of every diagonal (the last entry: the end). The arrays per slot
     // (sw_*) are written by the caller before a sweep; sweep(P,d0,d1) solves the diagonals d0 to d1-1 of quadrant P.q
     // and waits;
@@ -175,10 +207,30 @@ public:
     float *sw_k() {return psk;}
     float *sw_ar() {return par;}
     float *sw_dd() {return pdd;}
+    // 0099: per slot U, V, dU/dx, dU/dy, dV/dx, dV/dy, dd/dt + U dd/dx + V dd/dy, flags (1 refraction, 2 frequency shift)
+    float *sw_cu() {return pcu;}
     int *sw_nb() {return pnb;}
     float *sw_hj() {return phj;}
     int *sw_need() {return pneed;}
     const float *sw_act() const {return pact;}
+    // 0093: the sweeps work on a copy of the spectra in quadrant blocks (sw_q(): per slot nbin floats, the block of a
+    // quadrant at qoff*nsig, nsig x nq, as the kept terms), so that a row of a quadrant is read whole: sweep_load
+    // copies the pool of N into it (n0: N_old as well into a copy of its own, where it is another pool), sweep_store
+    // back into the pool. Between them the pool of N is not the spectrum of the sweeps
+    virtual bool sweep_load(bool n0, std::string &err) = 0;
+    virtual bool sweep_store(std::string &err) = 0;
+    float *sw_q() {return pq;}
+    // 0098: Hs of every slot from the quadrant blocks (seastate_param::hs in single precision; hw: sig, dsig, the
+    // direction weights, dtheta), into sw_hs()
+    virtual bool sweep_hs(const std::vector<float> &hw, std::string &err) = 0;
+    const float *sw_hs() const {return phs;}
+    // 0094: the cells the maximum energy scales in the next sweep (sweep or sweep_qc), sorted by step and quadrant: the
+    // device scales them and evaluates their source terms (all of them on the device, no DIA, not the limiter of
+    // Hersbach and Janssen) before their diagonal, in the command buffer of the sweep, and solves them in it. After the
+    // sweep per entry: cap_e() E_tot after the scaling, cap_s() 1 where scaled; cell_par() of the cells evaluated
+    virtual bool cap_set(const std::vector<seastate_cap> &e, std::string &err) = 0;
+    const float *cap_e() const {return pcapE;}
+    const int *cap_s() const {return pcapS;}
     // the diagonals d0 <= d < d1 of quadrant P.q (d1 < 0: to the last), one command buffer, then the wait
     virtual bool sweep(const seastate_sweep_par &P, int d0, int d1, std::string &err) = 0;
     // N 69 1: all quadrants qs[0..nq) at the same time, step k holding diagonal k of every quadrant; the solves of a
@@ -194,10 +246,15 @@ public:
     // stage 3: fill() takes N (A 769 2: N_old), k and c_g of the cells (slots of cslot()) from the pools and the sweep
     // arrays on the device, the caller copies only the depth, the wind and the slots
     void fill_from_pools(bool on) {gather = on;}
+    // 0096: the fill reads the spectra from the quadrant blocks of the sweeps (they hold the iteration, the pool not;
+    // with fill_from_pools, no DIA, not A 769 2)
+    void fill_from_blocks(bool on) {qread = on;}
 
     // the constants of the terms (sdk_kern::sdt_par in T) and the tables per frequency and direction
     static void terms_tables(const seastate_grid &g, const seastate_source_param &sp, bool mp, int width, void *T,
                              std::vector<float> &tf);
+    // 0101: the constants of ST4 (sdk_kern::sds_par in S, from seastate_st4::init) and its tables
+    static void st4_tables(const seastate_grid &g, const seastate_source_param &sp, void *S, std::vector<float> &st);
 
     int cells() const {return nslot;}
     double megabytes() const {return bytes/1048576.0;}
@@ -216,12 +273,14 @@ protected:
     float *pN = nullptr, *pk = nullptr, *pd = nullptr, *pA = nullptr, *pB = nullptr;
     float *pSA = nullptr, *pSB = nullptr, *pNS = nullptr;
     int *pSlot = nullptr;
-    float *pcg = nullptr, *pus = nullptr, *pn0 = nullptr, *pkept = nullptr, *pcp = nullptr;
+    float *pcg = nullptr, *pus = nullptr, *pn0 = nullptr, *pkept = nullptr, *pcp = nullptr, *ps4 = nullptr;
     int *pcs = nullptr;
     bool tset = false;
     int *poff = nullptr, *poff0 = nullptr, *pnb = nullptr, *pneed = nullptr;
-    float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr;
-    bool sset = false, gather = false;
+    float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr, *pq = nullptr, *phs = nullptr, *pcu = nullptr;
+    float *pcapE = nullptr;
+    int *pcapS = nullptr;
+    bool sset = false, gather = false, qread = false;
     int nslot = 0;
     bool mp = false;
     double bytes = 0.0;

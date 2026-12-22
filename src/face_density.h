@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include<vector>
+#include<cstring>
 
 // The density at the faces of the cells for one projection, worked out once. The matrix of the
 // pressure correction (poisson_pcorr::start) took it for all six faces of a cell, every face from
@@ -42,8 +43,8 @@ Architect: Hans Bihs
 // mean of the two interface widths), so the values are those of the calls they replace. Any other
 // density: not filled, the calls stay.
 //
-// pjm_corr fills it before the matrix and drops it after the velocity correction; the level set
-// does not change in between. current: the one of the projection that is running, for poisson_pcorr.
+// pjm_corr takes it before the matrix (ensure, then valid for the projection) and drops it after the
+// velocity correction; the level set does not change in between. current: the one of the projection that is running, for poisson_pcorr.
 class face_density : public increment
 {
 public:
@@ -51,12 +52,47 @@ public:
     bool valid = false;
     const fdm *owner = nullptr;      // the grid the arrays belong to
 
+    // the level set the arrays were made from, with its ghost cells, and its grid: the pressure
+    // gradient of the momentum step (pjm_corr::upgrad, vpgrad, wpgrad) and the projection after it
+    // work with the same level set (N 67 0), so the arrays are made once per step, by the first of
+    // them, and taken again as long as the level set is this one in every entry
+    std::vector<double> phimade;
+    const fdm *madefor = nullptr;
+    bool ymade = false;              // ry is filled (a grid with a y-direction)
+
+    bool made(lexer *p, const fdm *a) const
+    {
+        const size_t nc = size_t(p->imax)*size_t(p->jmax)*size_t(p->kmax);
+        return madefor==a && a!=nullptr && phimade.size()==nc && rx.size()==nc
+            && memcmp(phimade.data(),a->phi.V,nc*sizeof(double))==0;
+    }
+
+    // the arrays for the level set a->phi holds now: those there are, or new ones; false if there
+    // are none for this density or grid (the calls stay)
+    bool ensure(lexer *p, fdm *a, density *pd)
+    {
+        if(dynamic_cast<density_f*>(pd)==nullptr || p->G1>0)
+        {
+        madefor = nullptr;
+        return false;
+        }
+
+        if(made(p,a))
+        return true;
+
+        fill(p,a,pd);
+        valid = false;
+        owner = nullptr;
+        return madefor==a;
+    }
+
     static const face_density *current;
 
     void fill(lexer *p, fdm *a, density *pd)
     {
         valid = false;
         owner = nullptr;
+        madefor = nullptr;
 
         // the mesh refinement prepares several grids before it solves: the calls stay
         if(dynamic_cast<density_f*>(pd)==nullptr || p->G1>0)
@@ -68,6 +104,7 @@ public:
         rz.resize(nc);
 
         const bool ydir = (p->y_dir!=0.0);
+        ymade = ydir;
 
         LOOP
         {
@@ -79,6 +116,9 @@ public:
 
         valid = true;
         owner = a;
+
+        phimade.assign(a->phi.V,a->phi.V+nc);
+        madefor = a;
     }
 
     // filled for this grid

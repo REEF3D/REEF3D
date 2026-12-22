@@ -52,9 +52,13 @@ using namespace std;
 // The result differs from that of the host solver within the tolerance N 43 (another solver); with N 43
 // at round-off the two agree to round-off (Regression, *_diff_n60_3).
 //
-// Everything else is idiff2_FS (held here): the scalars, apply_u, v, w, and, with the reason printed by
+// apply_u, v, w (the explicit part of D 23 2 at the end of a step) run the same kernel with dapp 1.
+//
+// Everything else is idiff2_FS (held here): the scalars, and, with the reason printed by
 // use(), D 22 other than 1, D 24 > 0, a porous medium, the mesh refinement; a system that the sweeps do
 // not solve in SWEEPMAX sweeps goes to the solver of the host.
+class godunov_device;
+
 class idiff2_FS_device final : public diffusion, public increment
 {
 public:
@@ -81,6 +85,31 @@ private:
     enum {SWEEPMAX=30};
 
     bool solve(lexer*, fdm*, ghostcell*, int c, field &diff, field &u, field &v, field &w, double alpha);
+    bool apply(lexer*, fdm*, ghostcell*, int c, field &D, field &u, field &v, field &w);
+
+public:
+    // the predictor of the momentum of the one-step scheme on the device, from the convection the
+    // Godunov kernels kept there: x0 = u(n) + dt (F + C) [+ dt D] (cfk_mpred), the first iterate of
+    // the next solve of component c, which then sends no x0. F the terms of the host (sources,
+    // pressure gradient, gravity), D the explicit diffusion of the step before or nullptr. false:
+    // nothing done, the host makes the predictor as before
+    bool predict(lexer*, fdm*, ghostcell*, int c, godunov_device *g, field &F, field *D, double dt);
+
+    // F and D of the predictor of component c sent ahead, before the Godunov kernels of the component
+    // are launched: predict() then sends nothing, and the kernels of the convection and the predictor
+    // are one queue with one wait (sending waits for what is in the queue). F and D must be those
+    // predict() gets
+    void predict_send(lexer*, fdm*, ghostcell*, int c, field &F, field *D);
+
+    // the Godunov convection of the momentum, if it is on the device: the sweeps read the velocities
+    // of the cross terms where it holds them for the step (godunov_device::velocities, the device of
+    // the rank) and the solve sends only the viscosities. REEF3D_CFD_DEVICE_VELSHARE=0: its own copy
+    void partner(godunov_device *g) {gpart = g;}
+private:
+    godunov_device *gpart = nullptr;
+    long velown = -1;       // the step whose velocities are in the arrays of this scheme
+    bool velshare = true;
+    void refresh(lexer*, int c);
     void build(lexer*, fdm*, ghostcell*);
     void masks(lexer*, int c);
 
@@ -100,6 +129,18 @@ private:
     std::vector<double> keep;
 
     long sentcount = -1;
+
+    // predict(): the arrays of F and D, and the components whose x0 is on the device
+    long oFH = 0, oDD = 0;
+    bool x0dev[3] = {false,false,false};
+    bool fsent[3] = {false,false,false};    // predict_send: F and D of the component are on the device
+    double ppred = 0.0, rpred = 0.0;
+    long npred = 0;
+
+    // the explicit evaluation (apply): REEF3D_CFD_DEVICE_APPLY=0 leaves it to idiff2_FS
+    bool applyon = true, appsent = false;
+    double aput = 0.0, arun = 0.0, aget = 0.0, await = 0.0;
+    long asteps = 0;
     const double *sU = nullptr, *sV = nullptr, *sW = nullptr;
 
     cfd_device_clock clock;

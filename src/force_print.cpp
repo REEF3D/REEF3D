@@ -38,6 +38,17 @@ void force::print_force(lexer* p, fdm *a, ghostcell *pgc)
     fout<<Fy<<" \t ";
 	fout<<Fz;
     
+    // rod trees: the loads through the roots in the box and the total load
+    if(p->Z20>0)
+    {
+    fout<<" \t "<<Fxr<<" \t ";
+    fout<<Fyr<<" \t ";
+	fout<<Fzr<<" \t ";
+    
+    fout<<Fx+Fxr<<" \t ";
+    fout<<Fy+Fyr<<" \t ";
+	fout<<Fz+Fzr;
+    }
 
     fout<<endl;
 }
@@ -61,7 +72,12 @@ void force::print_ini(lexer* p, fdm *a, ghostcell *pgc)
     fout<<endl<<endl;
     
  
+    // Fx, Fy, Fz: pressure + wall shear on the solid surface; with rod trees (Z 20): Fx_rod ..: the loads
+    // of the colonies rooted in the box, Fx_tot = Fx + Fx_rod
     fout<<"it \t time \t Fx \t Fy \t Fz ";
+    
+    if(p->Z20>0)
+    fout<<"\t Fx_rod \t Fy_rod \t Fz_rod \t Fx_tot \t Fy_tot \t Fz_tot ";
     
 
     fout<<endl;

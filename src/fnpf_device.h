@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include <map>
 #include <vector>
 #include <utility>
+#include <functional>
 
 class lexer;
 class fdm_fnpf;
@@ -115,6 +116,9 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_UIN, FA_UIO,                 // B 98 3, 4: Uin of the inflow face (planes k = 0 .. knoz of the
                                                 // slice), of the stage and of the stage before
                 FA_MSB,                         // ... the south coupling of the bed row at the inflow face
+                FA_PD,                          // X 10: the free-surface value of a psi solve (double-float slice),
+                FA_PB,                          // ... Fi kept during the psi solves (the layout of level 0, double-float),
+                FA_PS,                          // ... the last solution of every kind of psi solve (1 + 6 per body)
                 FA_N};
 
 //  arrays of bytes
@@ -204,6 +208,8 @@ public:
     void stage(lexer*,int s);
     //  the solve of the stage on the device; false with failure()
     bool solve(lexer*,int s);
+    //  ... with or without the coarse levels set up first
+    bool solve_x(lexer*,bool coarsen);
     //  Fz of the stage values from the solved Fi (queued)
     void fz(int s);
     //  the surface velocities at the end of the step (queued)
@@ -211,6 +217,44 @@ public:
 
     //  wait for the device
     bool sync();
+
+    //  resolved bodies (X 10): called by stage() after a sync, phase 0 after the tendencies (FA_KE, FA_KF) and before the
+    //  stage values, phase 1 after the stage values (their zones and ghost cells) and before breaking and fsfdisc
+    //  (fnpf_RK3_device.cpp: the hooks of fnpf_body, stage() and surface())
+    std::function<void(int s,int phase)> body_hook;
+    //  the arrays of the stage values of stage s, and of the tendencies
+    static int stage_e(int s) {return s==0 ? FA_E1 : (s==1 ? FA_E2 : FA_E0);}
+    static int stage_f(int s) {return s==0 ? FA_F1 : (s==1 ? FA_F2 : FA_F0);}
+    //  a slice of the device (every entry, the ghost cells too) to the host and back; df: the state in double-float
+    void slice_to_host(int a,bool df,slice &f) const;
+    void slice_to_device(int a,bool df,const slice &f);
+
+    //  X 10 with the solve on the device (N 60 1, 2): the bodies (fnpf_6DOF) stay on the host with its state over
+    //  the whole grid; a column with a body node or a body face is an irregular column of level 0 whose rows and
+    //  right-hand side come from the assembly of the host (fnpf_laplace_cds2 with assemble_only, c->M and c->rhsvec)
+    bool bodies() const {return bod;}
+    //  the columns at a body from c->FBF (a node of the column or of a neighbour column inside a body): their rows and
+    //  right-hand side to level 0 (the columns that are no longer at a body regular again); with the solve of the stage
+    void body_rows(lexer*,fdm_fnpf*);
+    //  ... the right-hand side alone (the psi solves: the rows of the stage are those of its phi solve)
+    void body_rhs(lexer*,fdm_fnpf*);
+    //  Fi of the device (the nodes below the free surface) to f of the host, and f to the device; mask: only the
+    //  columns whose mask is at most r
+    void x_to_host(lexer*,double *f,const signed char *mask=nullptr,int r=0);
+    void x_from_host(lexer*,const double *f,const signed char *mask=nullptr,int r=0);
+    //  a psi solve of fnpf_6DOF on the device: start value f, the free-surface value D (outside the footprints), the
+    //  rows of the last phi solve, the right-hand side of the regular columns by the device (fnk_bedg, fnk_rhs on f),
+    //  that of the body columns from c->rhsvec; the solution to f. The potential of the device is f afterwards (the
+    //  caller puts Fi back, x_from_host). False with failure()
+    bool psi_solve(lexer*,fdm_fnpf*,double *f,const slice &D,const signed char *mask=nullptr,int r=0);
+    //  the operator of the state as pushed (the column data, fnk_col) and its coarse levels after body_rows: the psi
+    //  solves of the first stage come before the first stage's own (fnpf_body::stage after the tendencies)
+    void operator_init(lexer*);
+    void coarsen();
+    //  the velocities at the free-surface node (fnk_vels into Us, Vs, Ws) of the input of stage s and to the host: U, V,
+    //  W of the free-surface nodes of the columns whose mask is larger than r (fnpf_6DOF reads them on the whole free
+    //  surface, sixdof_obj_fnpf::chi_fsf)
+    void surface_vel(lexer*,int s,fdm_fnpf*,const signed char *mask,int r);
 
     //  the stage values of stage s to slices of the host, and the fields of fsfdisc to fdm_fnpf (N 60 3)
     void pull_stage(lexer*,fdm_fnpf*,int s,slice &e,slice &f);
@@ -358,6 +402,12 @@ private:
 
     //  B 98 3, 4: the wave generation at the inflow face (iowave::inflow_fnpf) on the host in every stage
     bool inflow=false;
+    bool bod=false;               // X 10 (N 60 1, 2)
+    std::vector<int> bcol;        // ... the columns at a body (i, j) of the last body_rows
+    long npsi=0;                  // ... the room for psi solutions (FA_PS), and the kinds of psi solve in it
+    std::map<const double*,long> pslot;
+    long n0x=0;                   // ... the entries of level 0 (Fi)
+    void svcopy(int sv,int a);    // fnk_sv: 2 array a = Fi, 4 Fi = array a (element offset)
     slice *hie=nullptr, *hif=nullptr;
     double tinflow=0.0;
     void inflow_host(lexer*,int Eo,int Fo);

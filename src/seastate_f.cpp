@@ -225,8 +225,12 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
         if(psolv->device_sweeps()>0)
         cout<<"SEASTATE device (N 60, stage 3): "<<psolv->device_sweeps()<<" sweeps on the device, "<<setprecision(4)
             <<psolv->device_sweep_seconds()<<" s ("<<100.0*psolv->device_sweep_seconds()/T<<" % of the run), of that "
-            <<pdev->sweep_seconds<<" s in the device; "<<psolv->device_sweep_cpu_cells()<<" cells solved by the CPU within them; "
-            <<psolv->device_sweeps_cpu()<<" sweeps on the CPU"<<setprecision(6)<<endl;
+            <<pdev->sweep_seconds<<" s in the device; "<<psolv->device_sweep_cpu_cells()<<" cells solved by the CPU within them ("
+            <<psolv->device_sweep_breaks()<<" waits of the device for them); "<<psolv->device_sweep_gpu_caps()
+            <<" cells the maximum energy scaled on the device within them; "<<psolv->device_sweeps_cpu()<<" sweeps on the CPU ("
+            <<psolv->device_sweep_rests()<<" times the rest of an iteration: more than half of the cells for the CPU); "
+            <<psolv->device_sweep_loads()<<" copies of the spectra into the quadrant blocks, "<<psolv->device_sweep_stores()
+            <<" back into the pool"<<setprecision(6)<<endl;
     }
 
     // Phase 29 (A 782): the share of the cell solves that the settled cells saved

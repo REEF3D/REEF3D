@@ -1,0 +1,23 @@
+{
+ "base": "cfd_3d_dambreak_obstacle",
+ "np": 2,
+ "ctrl_set": {
+  "N 40": "5"
+ },
+ "ctrl_add": [
+  "N 59 2",
+  "N 63 3"
+ ],
+ "description": "`cfd_3d_dambreak_obstacle` (3D dam break against a box, a DIVEMesh solid) with the one-step scheme N 40 5, N 59 2 and N 63 3 on 2 ranks: the settings Hans runs N 40 5 with, with a solid in the flow; the base of `cfd_3d_dambreak_obstacle_onestep_n59_2_diff_n60_3`",
+ "tags": [
+  "3d",
+  "dambreak",
+  "levelset",
+  "mpi",
+  "solid",
+  "onestep"
+ ],
+ "covers": [
+  "N 40 5 with N 59 2 and N 63 3 around a solid in 3D"
+ ]
+}

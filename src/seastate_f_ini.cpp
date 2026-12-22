@@ -219,9 +219,10 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
         if(p->N69==1 && p->mpirank==0)
         cout<<"SEASTATE solver (N 69 1): the sweeps on the device with all quadrants of an iteration at the same time"<<endl;
 
-        // the device covers the other terms too (seastate_device::terms_supported; the source object comes later)
-        const bool all = !(p->A732==3 || p->A732==4) && p->A754==0;
-        const std::string why = (p->A732==3 || p->A732==4) ? "A 732 3, 4" : "vegetation, A 754";
+        // the device covers the other terms too (seastate_device::terms_supported; the source object comes later; 0101:
+        // ST4, A 732 3, 4, as well)
+        const bool all = p->A754==0;
+        const std::string why = "vegetation, A 754";
 
         if(p->mpirank==0 && all)
         cout<<"SEASTATE solver (N 60 "<<p->N60<<"): the source terms of all cells on the "<<pdev->name()
@@ -440,6 +441,12 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
 void seastate_f::check_keys(lexer *p, ghostcell *pgc)
 {
     const char *msg = nullptr;
+
+    // A 767 not given: 1 with the device of the source terms (N 60 > 0), which needs the source terms once per
+    // iteration, else 0
+    a767auto = (p->A767<0);
+    if(p->A767<0)
+    p->A767 = (p->N60>0) ? 1 : 0;
 
     if(p->A700!=1 && p->A700!=2)
     msg = "A 700: mode must be 1 (nonstationary) or 2 (stationary)";
@@ -708,18 +715,18 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     }
 
     // N 60: what the device of the source terms needs; a run without it stays on the CPU (ini). Stage 2: also without
-    // the DIA where the device covers the other terms (not ST4, not vegetation) and there is wind input (A 767 1
+    // the DIA where the device covers the other terms (not vegetation; 0101: ST4 too) and there is wind input (A 767 1
     // keeps the terms of a cell only with wind input or DIA)
     dev_why.clear();
     if(p->N60>0)
     {
     const bool dia = (p->A732>=1 && p->A733==1);
-    const bool others = !(p->A732==3 || p->A732==4) && p->A754==0 && (p->A730==1 || p->A730==2);
+    const bool others = p->A754==0 && (p->A730==1 || p->A730==2);
 
         if(!dia && !others)
-        dev_why = "the device needs the DIA quadruplets (A 732 >= 1 with A 733 1), or wind input (A 730) with source terms it covers (not A 732 3, 4, not A 754)";
+        dev_why = "the device needs the DIA quadruplets (A 732 >= 1 with A 733 1), or wind input (A 730) with source terms it covers (not A 754)";
         else if(p->A767!=1)
-        dev_why = "the device needs the source terms once per iteration (A 767 1)";
+        dev_why = "the device needs the source terms once per iteration (A 767 1, the default with N 60; here A 767 0 is set)";
         else if(p->mpi_size>1 || g1>0 || coupled)
         dev_why = "the device is for stand-alone runs on one rank (M 10 1, threads with A 798) without mesh refinement (G 1)";
         else if(p->A770==1 || p->A795>0.0 || p->A758_n>0 || (p->A700==2 && p->A738>1))
@@ -957,7 +964,7 @@ void seastate_f::storage(lexer *p, ghostcell *pgc)
     if(p->A767==1)
     {
     const bool ws = (p->A730==1 || p->A730==2 || (p->A732>=1 && p->A733==1));
-    cout<<"SEASTATE solver (Phase 21b): the source terms of a cell once per iteration (A 767 1)";
+    cout<<"SEASTATE solver (Phase 21b): the source terms of a cell once per iteration (A 767 1"<<(a767auto ? ", the default with N 60" : "")<<")";
     if(ws) cout<<", evaluated in the sweep of the first quadrant and kept for the others (floats, the bins of the other quadrants per wet cell)";
     else cout<<", not used: no wind input or DIA";
     if(p->A770==1) cout<<", not with surfbeat";
@@ -1063,6 +1070,14 @@ void seastate_f::sources(lexer *p, ghostcell *pgc)
     // 900 s, from rest, the input of the high frequencies explicit and the whitecapping still weak (validation 81)
     sp.flmax = 0.031;
     }
+
+    // A 767 1 (the source terms once per iteration, N 60) with the saturation-based whitecapping of van der Westhuysen
+    // (A 732 2): linearised with its degree in N as well. Its rate grows with up to the square of the energy and more, so
+    // taken as it is from the iteration before the energy of a cell goes up and down from iteration to iteration (Widar:
+    // 80 to 90 iterations against 12); the converged state is the same
+    if(p->A767==1 && p->A732==2)
+    sp.wc_newton = true;
+    sp.brk_newton = (p->A767==1);
 
     sp.breaking = (p->A740==1 || p->A740==2);
     sp.breaking_model = (p->A740==2) ? 2 : 1;

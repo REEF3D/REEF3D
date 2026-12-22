@@ -1,0 +1,12 @@
+{
+ "base": "seastate_2d_phase35_surf",
+ "ctrl_add": [
+  "A 796 2"
+ ],
+ "description": "seastate_2d_phase35_surf (beach, Battjes-Janssen with A 737 1, wind, DIA) with A 796 2 on the CPU: the reference of seastate_2d_phase38_so_surf",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ]
+}

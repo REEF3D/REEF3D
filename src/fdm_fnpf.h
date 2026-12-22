@@ -116,7 +116,15 @@ public:
     // colmask: while set, the column loops of sigma_update, fsfbc_sig, bedbc_sig and velcalc_sig skip the columns
     // farther than their radius from those points (the Chebyshev distance in columns, 127 for far)
     std::function<bool(lexer*,ghostcell*)> vel3D_local;
+    // while a device holds the state: the slices, the potential and the 3D velocities around points (x, y, z
+    // triples) before a sampler reads them (CORAL's sampled kinematics, coral_sampler_fnpf); unset on the CPU
+    std::function<void(lexer*,ghostcell*,const std::vector<double>&)> points_fill;
     const signed char *colmask = nullptr;
+    // FNPF on a device with resolved bodies (fnpf_RK3_device.cpp): the columns of colmask at most 1 (i, j pairs in the
+    // order of ILOOP JLOOP), ncolband of them; the assembly of the body columns (fnpf_laplace_cds2, assemble_only)
+    // visits only these while colmask is set
+    const int *colband = nullptr;
+    int ncolband = 0;
     bool vel3D_make(lexer*,ghostcell*);
     void vel3D_free(lexer*);
 };

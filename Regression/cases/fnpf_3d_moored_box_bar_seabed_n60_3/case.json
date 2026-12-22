@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_3d_moored_box_bar_seabed",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_moored_box_bar_seabed",
+ "same_as_rtol": 1e-08,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_3d_moored_box_bar_seabed on the reference device in double (N 60 3): the bodies (X 10) on the host from the state of the device, their stage and psi solves by the CPU's solver; same_as the CPU run within 1e-08.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "6dof",
+  "floating"
+ ],
+ "covers": [
+  "FNPF device (N 60 3): resolved bodies (X 10), the hooks of fnpf_body in the stages of the device"
+ ],
+ "architect": "Hans Bihs"
+}

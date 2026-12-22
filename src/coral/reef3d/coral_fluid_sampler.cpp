@@ -97,6 +97,10 @@ namespace
 
 void coral_sampler_fnpf::sample(const std::vector<double> &xyz, std::vector<double> &out)
 {
+    // FNPF on a device (N 60): the state around the points from the device first
+    if(c_->points_fill)
+        c_->points_fill(p_, pgc_, xyz);
+
     // the sigma heights of the ghost columns at the present free surface (as fnpf_6DOF for the hull loads)
     if(p_->ZSN != nullptr)
         pgc_->gcparax7(p_, p_->ZSN, 7);

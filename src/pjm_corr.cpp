@@ -185,7 +185,12 @@ void pjm_corr::amr_prepare(lexer *p, fdm *a, poisson *ppois, ghostcell *pgc, fie
     prj_lap(PT_RHS);
 
     // the density of the faces once for the matrix and the velocity correction
-    facedens.fill(p,a,pd);
+    // the arrays of the pressure gradient of this step if the level set is still that one
+    if(facedens.ensure(p,a,pd))
+    {
+    facedens.valid = true;
+    facedens.owner = a;
+    }
     face_density::current = &facedens;
     
     ppois->start(p,a,pcorr);
@@ -429,8 +434,11 @@ void pjm_corr::upgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
     return;
     }
 
+    // the face densities once per step: made here, taken again by vpgrad, wpgrad and the projection
+    const bool fd = facedens.ensure(p,a,pd);
+
     ULOOP
-    a->F(i,j,k) -= PORVAL1*(a->press(i+1,j,k)-a->press(i,j,k))/(p->DXP[IP]*pd->roface(p,a,1,0,0));
+    a->F(i,j,k) -= PORVAL1*(a->press(i+1,j,k)-a->press(i,j,k))/(p->DXP[IP]*((fd && face_density::has(p,i,j,k)) ? facedens.rx[IJK] : pd->roface(p,a,1,0,0)));
 }
 
 void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
@@ -445,9 +453,11 @@ void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
     return;
     }
 
+    const bool fd = (p->j_dir==1) && facedens.ensure(p,a,pd) && facedens.ymade;
+
     if(p->j_dir==1)
     VLOOP
-    a->G(i,j,k) -= PORVAL2*(a->press(i,j+1,k)-a->press(i,j,k))/(p->DYP[JP]*pd->roface(p,a,0,1,0));
+    a->G(i,j,k) -= PORVAL2*(a->press(i,j+1,k)-a->press(i,j,k))/(p->DYP[JP]*((fd && face_density::has(p,i,j,k)) ? facedens.ry[IJK] : pd->roface(p,a,0,1,0)));
 }
 
 void pjm_corr::wpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
@@ -461,8 +471,10 @@ void pjm_corr::wpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
     return;
     }
 
+    const bool fd = facedens.ensure(p,a,pd);
+
     WLOOP
-    a->H(i,j,k) -= PORVAL3*(a->press(i,j,k+1)-a->press(i,j,k))/(p->DZP[KP]*pd->roface(p,a,0,0,1));
+    a->H(i,j,k) -= PORVAL3*(a->press(i,j,k+1)-a->press(i,j,k))/(p->DZP[KP]*((fd && face_density::has(p,i,j,k)) ? facedens.rz[IJK] : pd->roface(p,a,0,0,1)));
 }
 
 void pjm_corr::ini(lexer*p,fdm* a, ghostcell *pgc)
