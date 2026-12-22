@@ -73,6 +73,15 @@ double wave_lib_piston_eta::wave_horzvel(lexer *p, double x, double y, double z)
 	if(p->wavetime>eta[timecount+1][0])
 	++timecount;
 	
+    // B 124 1: permanent-form long wave u = c eta/(d+eta), c = sqrt(g (d + eta_max)) (exact depth mean of a solitary
+    // wave); B 124 0: linear long wave sqrt(g/d) eta (12 % more flux at eta/d = 0.25)
+    if(p->B124==1)
+    {
+    const double e = wave_eta(p,x,y);
+    const double g = fabs(p->W22)>0.0 ? fabs(p->W22) : 9.81;
+    vel = sqrt(g*(wdt + etamax)) * e/MAX(wdt + e, 1.0e-6);
+    }
+    else
 	vel = sqrt(9.81/wdt) * wave_eta(p,x,y);
     
     if(p->B110==1)
@@ -168,6 +177,10 @@ void wave_lib_piston_eta::read(lexer *p, ghostcell* pgc)
 	}
 	}
 	
+    etamax = 0.0;
+    for(int n=0; n<ptnum; ++n)
+    etamax = MAX(etamax, eta[n][1]);
+    
 	ts = eta[0][0];
 	te = eta[ptnum-1][0];
 	
