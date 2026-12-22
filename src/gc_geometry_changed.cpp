@@ -20,6 +20,9 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include<cstring>
+#include<cstdlib>
+#include<vector>
 #include"ghostcell.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -31,12 +34,26 @@ Author: Hans Bihs
 bool ghostcell::geometry_changed(lexer *p, fdm *a)
 {
     // the patches of the mesh refinement (rank-local work, comms off) share this ghostcell: no
-    // signature per grid, always rebuild
-    if(!do_comms)
+    // signature per grid, always rebuild. A run on one rank has the exchanges off as well
+    // (do_comms) and is no patch: with the signature, as on several ranks (until now it made the
+    // flags again at every step)
+    if(p->G1>0 || p->amr_patch!=0 || (!do_comms && p->mpi_size>1))
     return true;
 
     const int size = p->imax*p->jmax*p->kmax;
     int changed = 0;
+
+    // The three level sets are, bit for bit, those of the last call: so are their signs, and the loop
+    // over the cells is not needed (it was a tenth of a CFD step on one rank for a geometry that does
+    // not move). REEF3D_GEOMETRY_KEEP=0: the loop at every call
+    static const bool keepon = [](){const char *e=getenv("REEF3D_GEOMETRY_KEEP"); return !(e!=nullptr && e[0]=='0');}();
+    static std::vector<double> ks, kt, kf;
+    static const fdm *kowner = nullptr;
+    const size_t nb = size_t(size)*sizeof(double);
+
+    if(keepon && kowner==a && (int)geo_sig.size()==size && (int)ks.size()==size
+       && memcmp(ks.data(),a->solid.V,nb)==0 && memcmp(kt.data(),a->topo.V,nb)==0 && memcmp(kf.data(),a->fb.V,nb)==0)
+    return globalimax(changed)>0;
 
     if((int)geo_sig.size()!=size)
     {
@@ -67,6 +84,14 @@ bool ghostcell::geometry_changed(lexer *p, fdm *a)
     geo_sig[IJK]=sig;
     changed=1;
     }
+    }
+
+    if(keepon)
+    {
+    ks.assign(a->solid.V,a->solid.V+size);
+    kt.assign(a->topo.V,a->topo.V+size);
+    kf.assign(a->fb.V,a->fb.V+size);
+    kowner = a;
     }
 
     return globalimax(changed)>0;
