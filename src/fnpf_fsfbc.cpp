@@ -100,6 +100,9 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
     // kinematic FSBC, the sigma metrics, breaking. Exu,Eyu symmetric (mean of both biases): the slope in
     // Fz(1+|grad eta|^2) and 0.5 Fz^2 (1+|grad eta|^2). An upwind slope there takes the steep flank of a crest,
     // |grad eta|^2 > 0 at every crest, and Fz|grad eta|^2 lifts the crest further (OC5 heave plate, 2026-12-19).
+    // Fx,Fy: Godunov gradient of Fifsf from both biases (fnpf_godunov_grad): the upwind gradient where Fifsf is
+    // monotone, 0 at a Fifsf dip. Ex,Ey upwinded by the sign of this Fx,Fy; where it is 0, by the sign of the
+    // central difference of Fifsf as before.
     std::visit([&](auto &conv, auto &ddx)
     {
         // WENO5: face divided differences once per field and direction, inlined stencils
@@ -112,8 +115,8 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
             {
                 const double uvel = (Fifsf(i+1,j) - Fifsf(i-1,j))/(p->DXP[IP]+p->DXP[IM1]);
 
-                c->Fx(i,j) = conv.dswenox_dq(*dqF,uvel);
-                c->Ex(i,j) = conv.dswenox_dq(*dqE,uvel);
+                c->Fx(i,j) = fnpf_godunov_grad(conv.dswenox_dq(*dqF,1.0),conv.dswenox_dq(*dqF,-1.0));
+                c->Ex(i,j) = conv.dswenox_dq(*dqE,c->Fx(i,j)!=0.0 ? c->Fx(i,j) : uvel);
                 c->Exu(i,j) = conv.dswenox_dq_sym(*dqE);
 
                 c->Exx(i,j) = ddx.sxx(p,eta);
@@ -129,8 +132,8 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
                 {
                     const double vvel = (Fifsf(i,j+1) - Fifsf(i,j-1))/(p->DYP[JP]+p->DYP[JM1]);
 
-                    c->Fy(i,j) = conv.dswenoy_dq(*dqF,vvel);
-                    c->Ey(i,j) = conv.dswenoy_dq(*dqE,vvel);
+                    c->Fy(i,j) = fnpf_godunov_grad(conv.dswenoy_dq(*dqF,1.0),conv.dswenoy_dq(*dqF,-1.0));
+                    c->Ey(i,j) = conv.dswenoy_dq(*dqE,c->Fy(i,j)!=0.0 ? c->Fy(i,j) : vvel);
                     c->Eyu(i,j) = conv.dswenoy_dq_sym(*dqE);
 
                     c->Eyy(i,j) = ddx.syy(p,eta);
@@ -149,8 +152,8 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
             {
                 ivel = (Fifsf(i+1,j) - Fifsf(i-1,j))/(p->DXP[IP]+p->DXP[IM1]);
 
-                c->Fx(i,j) = conv.sx(p,Fifsf,ivel);
-                c->Ex(i,j) = conv.sx(p,eta,ivel);
+                c->Fx(i,j) = fnpf_godunov_grad(conv.sx(p,Fifsf,1.0),conv.sx(p,Fifsf,-1.0));
+                c->Ex(i,j) = conv.sx(p,eta,c->Fx(i,j)!=0.0 ? c->Fx(i,j) : ivel);
                 c->Exu(i,j) = sxs(eta);
 
                 c->Exx(i,j) = ddx.sxx(p,eta);
@@ -160,8 +163,8 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
                 {
                     jvel = (Fifsf(i,j+1) - Fifsf(i,j-1))/(p->DYP[JP]+p->DYP[JM1]);
 
-                    c->Fy(i,j) = conv.sy(p,Fifsf,jvel);
-                    c->Ey(i,j) = conv.sy(p,eta,jvel);
+                    c->Fy(i,j) = fnpf_godunov_grad(conv.sy(p,Fifsf,1.0),conv.sy(p,Fifsf,-1.0));
+                    c->Ey(i,j) = conv.sy(p,eta,c->Fy(i,j)!=0.0 ? c->Fy(i,j) : jvel);
                     c->Eyu(i,j) = sys(eta);
 
                     c->Eyy(i,j) = ddx.syy(p,eta);

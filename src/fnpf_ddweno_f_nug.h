@@ -25,6 +25,7 @@ Author: Hans Bihs
 
 #include "increment.h"
 #include "weno_nug_func.h"
+#include "fnpf_fsfbc_terms.h"
 
 class field;
 class slice;
@@ -149,6 +150,29 @@ public:
             return fallback_x(dq,uvel);
 
         return 0.0;
+    }
+
+    // Godunov gradient (fnpf_godunov_grad) where both WENO5 stencils are wet, else dswenox_dq_wd.
+    inline double dswenox_dq_wd_god(slice &dq, double uvel, int zerosym, int fallback)
+    {
+        const bool wl = p->wet[Im3J]>0 && p->wet[Im2J]>0 && p->wet[Im1J]>0 && p->wet[IJ]>0 && p->wet[Ip1J]>0 && p->wet[Ip2J]>0;
+        const bool wr = p->wet[Im2J]>0 && p->wet[Im1J]>0 && p->wet[IJ]>0 && p->wet[Ip1J]>0 && p->wet[Ip2J]>0 && p->wet[Ip3J]>0;
+
+        if(wl && wr)
+            return fnpf_godunov_grad(wmin_x(dq),wmax_x(dq));
+
+        return dswenox_dq_wd(dq,uvel,zerosym,fallback);
+    }
+
+    inline double dswenoy_dq_wd_god(slice &dq, double vvel, int zerosym, int fallback)
+    {
+        const bool wl = p->wet[IJm3]>0 && p->wet[IJm2]>0 && p->wet[IJm1]>0 && p->wet[IJ]>0 && p->wet[IJp1]>0 && p->wet[IJp2]>0;
+        const bool wr = p->wet[IJm2]>0 && p->wet[IJm1]>0 && p->wet[IJ]>0 && p->wet[IJp1]>0 && p->wet[IJp2]>0 && p->wet[IJp3]>0;
+
+        if(wl && wr)
+            return fnpf_godunov_grad(wmin_y(dq),wmax_y(dq));
+
+        return dswenoy_dq_wd(dq,vvel,zerosym,fallback);
     }
 
     inline double dswenoy_dq_wd(slice &dq, double vvel, int zerosym, int fallback)
