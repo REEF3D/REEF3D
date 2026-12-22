@@ -1259,23 +1259,42 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     const double as=ssp_a[s];
     const double bs=ssp_b[s];
 
+    // N 60: the convection stays on the device and the predictor is made there, into the first
+    // iterate of the diffusion (idiff2_FS_device::predict); the host does nothing of it
+    godunov_device *gd = (!conservative && devpred_ok(p,pvrans,s)) ? dynamic_cast<godunov_device*>(pconvec) : nullptr;
+    idiff2_FS_device *dd = (gd!=nullptr) ? dynamic_cast<idiff2_FS_device*>(pdiff) : nullptr;
+
+    if(dd==nullptr)
+    gd = nullptr;
+
+    // the pressure gradient in that predictor too: the pressure and the face densities go out, and
+    // sources() leaves the gradient out of F (the face densities of the level set sources() takes)
+    pgskip = false;
+
+    if(gd!=nullptr)
+    {
+        const bool pold = (pgold && phiold_valid>0.5);
+        const double *rx=nullptr, *ry=nullptr, *rz=nullptr;
+
+        if(pold) std::swap(a->phi.V,frk1->V);
+        const bool have = ppress->pgrad_arrays(p,a,rx,ry,rz);
+        if(pold) std::swap(a->phi.V,frk1->V);
+
+        pgskip = have && dd->pgrad_send(p,a,pgc,c,a->press.V,rx,ry,rz);
+    }
+
+    const bool pgdevice = pgskip;
+
 	sources(p,a,pgc,pvrans,c,uin);
+    pgskip = false;
 	rhs(p,a,c);
     mom_lap(MT_RHS);
 
 	// combine the explicit terms first, then solve the implicit diffusion with the stage weight
-    // N 60: the convection stays on the device and the predictor is made there, into the first
-    // iterate of the diffusion (idiff2_FS_device::predict); the host does nothing of it
     bool devpred = false;
 
     if(!conservative)
     {
-        godunov_device *gd = devpred_ok(p,pvrans,s) ? dynamic_cast<godunov_device*>(pconvec) : nullptr;
-        idiff2_FS_device *dd = (gd!=nullptr) ? dynamic_cast<idiff2_FS_device*>(pdiff) : nullptr;
-
-        if(dd==nullptr)
-        gd = nullptr;
-
         // the sweeps of the diffusion read the velocities the convection holds on the device
         if(c==0)
         if(idiff2_FS_device *dp = dynamic_cast<idiff2_FS_device*>(pdiff))
@@ -1301,7 +1320,21 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
             devpred = dd->predict(p,a,pgc,c,gd,F,(imex && imex_use[s]) ? &DC(c) : nullptr,p->dt);
 
             if(!devpred)
-            gd->fetch(p,a,c+1);
+            {
+                // the predictor of the host: with the gradient the device was to make
+                if(pgdevice)
+                {
+                    const bool pold = (pgold && phiold_valid>0.5);
+
+                    if(pold) std::swap(a->phi.V,frk1->V);
+                    if(c==0) ppress->upgrad(p,a,a->eta,a->eta_n);
+                    if(c==1) ppress->vpgrad(p,a,a->eta,a->eta_n);
+                    if(c==2) ppress->wpgrad(p,a,a->eta,a->eta_n);
+                    if(pold) std::swap(a->phi.V,frk1->V);
+                }
+
+                gd->fetch(p,a,c+1);
+            }
         }
 
         if(!devpred && s==0)
@@ -1690,9 +1723,12 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
 	pflow->isource(p,a,pgc,pvrans);
 	bcmom_start(a,p,pgc,pturb,ust,gcval_u);
 	mom_lap(MT_SRC);
+	if(!pgskip)
+	{
 	pswap();
 	ppress->upgrad(p,a,a->eta,a->eta_n);
 	pswap();
+	}
 	mom_lap(MT_PGRAD);
     }
 
@@ -1702,9 +1738,12 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
 	pflow->jsource(p,a,pgc,pvrans);
 	bcmom_start(a,p,pgc,pturb,ust,gcval_v);
 	mom_lap(MT_SRC);
+	if(!pgskip)
+	{
 	pswap();
 	ppress->vpgrad(p,a,a->eta,a->eta_n);
 	pswap();
+	}
 	mom_lap(MT_PGRAD);
     }
 
@@ -1714,9 +1753,12 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
 	pflow->ksource(p,a,pgc,pvrans);
 	bcmom_start(a,p,pgc,pturb,ust,gcval_w);
 	mom_lap(MT_SRC);
+	if(!pgskip)
+	{
 	pswap();
 	ppress->wpgrad(p,a,a->eta,a->eta_n);
 	pswap();
+	}
 	mom_lap(MT_PGRAD);
     }
 }

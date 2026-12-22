@@ -43,6 +43,8 @@ idiff2_FS_device::idiff2_FS_device(lexer *p)
     applyon = (atoi(e)!=0);
     if(const char *e=getenv("REEF3D_CFD_DEVICE_VELSHARE"))
     velshare = (atoi(e)!=0);
+    if(const char *e=getenv("REEF3D_CFD_DEVICE_PGRAD"))
+    pgon = (atoi(e)!=0);
 }
 
 idiff2_FS_device::~idiff2_FS_device()
@@ -251,6 +253,11 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
     oOUT = o; o += ncell;
     oFH = o; o += ncell;
     oDD = o; o += ncell;
+    oPR = o; o += ncell;
+    for(int d=0; d<3; ++d)
+    {
+    oRF[d] = o; o += ncell;
+    }
     for(int d=0; d<3; ++d)
     {
     oDN[d] = o; o += len[d];
@@ -377,6 +384,72 @@ void idiff2_FS_device::refresh(lexer *p, int c)
     }
 }
 
+bool idiff2_FS_device::pgrad_send(lexer *p, fdm *a, ghostcell *pgc, int c, const double *press, const double *rx, const double *ry, const double *rz)
+{
+    pgdev[c] = false;
+
+    if(failed || !pgon || !cfd_device::nowait())
+    return false;
+
+    if(dev==nullptr)
+    {
+        build(p,a,pgc);
+
+        if(failed)
+        return false;
+    }
+
+    // only on the device of the rank, where predict() runs
+    if(dev->root()==dev || dev->view_base()+oRF[2]+ncell>=long(INT_MAX))
+    return false;
+
+    // every cell of the loop of the component is a cell of the level set loop
+    refresh(p,c);
+
+    const size_t nb = size_t(ncell)*sizeof(int);
+    if(long(sf4.size())!=ncell || memcmp(sf4.data(),p->flag4,nb)!=0)
+    {
+    sf4.assign(p->flag4,p->flag4+ncell);
+    allhas[0] = allhas[1] = allhas[2] = -1;
+    }
+
+    if(allhas[c]<0 || long(in[c].size())!=ncell)
+    {
+        allhas[c] = 1;
+        const long sj = p->kmax, si = long(p->jmax)*p->kmax;
+
+        for(long n=0; n<ncell && allhas[c]==1; ++n)
+        if(in[c][n])
+        {
+        const long ii = n/si + p->imin, jj = (n/sj)%p->jmax + p->jmin, kk = n%p->kmax + p->kmin;
+
+        if(!(ii>=0 && ii<p->knox && jj>=0 && jj<p->knoy && kk>=0 && kk<p->knoz && p->flag4[n]>0))
+        allhas[c] = 0;
+        }
+    }
+
+    // refresh() of another component may have made the lists again: found once more then
+    if(allhas[c]!=1)
+    return false;
+
+    if(pgcount!=p->count || c==0)
+    {
+    dev->put(oPR,press,ncell);
+    dev->put(oRF[0],rx,ncell);
+    dev->put(oRF[1],ry,ncell);
+    dev->put(oRF[2],rz,ncell);
+    pgcount = p->count;
+    }
+
+    static bool said = false;
+    if(p->mpirank==0 && !said)
+    cout<<"N 60 "<<p->N60<<": the pressure gradient of the momentum in the predictor of the device"<<endl;
+    said = true;
+
+    pgdev[c] = true;
+    return true;
+}
+
 void idiff2_FS_device::predict_send(lexer *p, fdm *a, ghostcell *pgc, int c, field &F, field *D)
 {
     fsent[c] = false;
@@ -414,6 +487,8 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
 {
     const bool sent = fsent[c];
     fsent[c] = false;
+    const bool pg = pgdev[c];
+    pgdev[c] = false;
 
     if(failed || g==nullptr)
     return false;
@@ -461,6 +536,12 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     H.jdir=p->j_dir; H.mg=marge; H.ipol=c+1;
     H.aU=int(gb+gun); H.aOUT=int(gb+gconv); H.bFLAG=int(gv->view_bytes()+gfl);
     H.aF=int(db+oFH); H.aRK=int(db+oDD); H.aX0=int(db+oX0);
+    if(pg)
+    {
+    H.pgr=1;
+    H.aPG=int(db+oPR); H.aPGR=int(db+oRF[c]);
+    H.aP0=int(db+oDP[0]); H.aP1=int(db+oDP[1]); H.aP2=int(db+oDP[2]);
+    }
     H.first=(D!=nullptr) ? 1 : 0;
     H.dtu=dt;
 

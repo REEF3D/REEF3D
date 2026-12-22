@@ -170,6 +170,7 @@ struct cfk_par
     int aN0, aN1, aN2, aP0, aP1, aP2;
     int dapp;
     sfr rdt;
+    int pgr, aPG, aPGR;
 };
 
 struct cfk_pair
@@ -886,7 +887,9 @@ CFK_INL void cfk_lscomb(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 // the predictor of the momentum of the one-step scheme for component ipol: x0 = u(n) + dt (F + C)
 // [+ dt D], F the terms of the host, C the convection the Godunov kernels left in OUT, D (first 1)
 // the explicit diffusion of the step before (momentum_rk::imex_pre); u(n) where the loop does not
-// update, as momentum_rk leaves the velocity there
+// update, as momentum_rk leaves the velocity there. pgr 1: F of the host is without the pressure
+// gradient and the kernel takes it off, (p(+1) - p)/(DXP rho_face) with the pressure in PG and the
+// density of the face of the component in PGR (pjm_corr::upgrad, vpgrad, wpgrad)
 CFK_INL void cfk_mpred(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 {
     const int k = g%P.knoz;
@@ -902,7 +905,29 @@ CFK_INL void cfk_mpred(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     return;
     }
 
-    sfr x = un + P.dtu*(F[P.aF + q] + F[P.aOUT + q]);
+    sfr f = F[P.aF + q];
+
+    if(P.pgr==1)
+    {
+    int sd = 1;
+    int oPd = P.aP2 + k;
+
+    if(P.ipol==1)
+    {
+    sd = P.si;
+    oPd = P.aP0 + i;
+    }
+
+    if(P.ipol==2)
+    {
+    sd = P.sj;
+    oPd = P.aP1 + j;
+    }
+
+    f = f - (F[P.aPG + q + sd] - F[P.aPG + q])/(F[oPd + P.mg]*F[P.aPGR + q]);
+    }
+
+    sfr x = un + P.dtu*(f + F[P.aOUT + q]);
 
     if(P.first==1)
     x = x + P.dtu*F[P.aRK + q];
@@ -1062,6 +1087,7 @@ struct cfd_host_par
     int aN0=0, aN1=0, aN2=0, aP0=0, aP1=0, aP2=0;
     int dapp=0;
     double rdt=0.0;
+    int pgr=0, aPG=0, aPGR=0;
     double hdt=0.0, vn56=0.0;
     double psirho=0.0, f45=0.0, w1=0.0, w3=0.0, pi=0.0, dtu=0.0, rmin=0.0;
 };
@@ -1093,6 +1119,7 @@ template<class PAR,class REAL> void cfk_par_from(PAR &Q,const cfd_host_par &H)
     Q.aX0=H.aX0; Q.aXI=H.aXI; Q.aYO=H.aYO; Q.aVI=H.aVI; Q.aED=H.aED; Q.bM=H.bM;
     Q.aN0=H.aN0; Q.aN1=H.aN1; Q.aN2=H.aN2; Q.aP0=H.aP0; Q.aP1=H.aP1; Q.aP2=H.aP2;
     Q.rdt=REAL(H.rdt); Q.dapp=H.dapp;
+    Q.pgr=H.pgr; Q.aPG=H.aPG; Q.aPGR=H.aPGR;
 }
 
 //  the work items of a launch

@@ -441,6 +441,23 @@ void pjm_corr::upgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
     a->F(i,j,k) -= PORVAL1*(a->press(i+1,j,k)-a->press(i,j,k))/(p->DXP[IP]*((fd && face_density::has(p,i,j,k)) ? facedens.rx[IJK] : pd->roface(p,a,1,0,0)));
 }
 
+// the face densities of upgrad, vpgrad, wpgrad for a kernel that makes the gradient (N 60): the arrays
+// of facedens for the level set of a->phi, as the three make or take them. Not with the gradient of
+// the ghost fluid method, another density or the mesh refinement, or in 2D
+bool pjm_corr::pgrad_arrays(lexer *p, fdm *a, const double *&rx, const double *&ry, const double *&rz)
+{
+    if(gfm_single(p) || p->j_dir==0)
+    return false;
+
+    if(!facedens.ensure(p,a,pd) || !facedens.ymade)
+    return false;
+
+    rx = facedens.rx.data();
+    ry = facedens.ry.data();
+    rz = facedens.rz.data();
+    return true;
+}
+
 void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
 {
     // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface, as in

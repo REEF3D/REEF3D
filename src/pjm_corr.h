@@ -53,6 +53,7 @@ public:
 	void vcorr(lexer*p,fdm*,field&,double) override final;
 	void wcorr(lexer*p,fdm*,field&,double) override final;
 	void upgrad(lexer*,fdm*,slice&,slice&) override final;
+    bool pgrad_arrays(lexer*,fdm*,const double*&,const double*&,const double*&) override final;
 	void vpgrad(lexer*,fdm*,slice&,slice&) override final;
     void wpgrad(lexer*,fdm*,slice&,slice&) override final;
 
