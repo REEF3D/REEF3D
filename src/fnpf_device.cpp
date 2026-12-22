@@ -1551,6 +1551,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     bod = (p->X10>0 && p->N60!=3);
     len[FA_PD] = bod ? 2*NS : 0;
     len[FA_PB] = bod ? 2*n0 : 0;
+    len[FA_PV] = bod ? 2*(4 + 2*long(nx) + 2*long(ny)) : 0;
     npsi = bod ? 1 + 6*long(MAX(1,p->X20)) : 0;
     len[FA_PS] = 2*n0*npsi;
     n0x = n0;
@@ -2954,6 +2955,70 @@ void fnpf_device::surface_vel(lexer *p, int s, fdm_fnpf *c, const signed char *m
     }
 }
 
+void fnpf_device::psi_data(lexer *p, int s, slice &D, const double *v, const signed char *mask, int rh, int r)
+{
+    int i,j;
+    const int marge = p->marge;
+
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+
+    if(v!=nullptr)
+    {
+    // the velocities at the free surface of the input of the stage
+    a[0] = l0(RMG_DX,FA_X); a[1] = int(offF[s==0 ? FA_F0 : (s==1 ? FA_F1 : FA_F2)]); a[2] = int(offF[FA_CS]); a[3] = int(offF[FA_FZ]);
+    a[4] = int(offF[FA_US]); a[5] = int(offF[FA_VS]); a[6] = int(offF[FA_WS]);
+    a[7] = int(offF[FA_TX]); a[8] = int(offF[FA_TY]); a[9] = int(offB[FB_WALL]); a[10] = int(offF[FA_ZT]);
+    a[11] = -1;
+    run(FNK_vels,H);
+
+    // the last launch that reads the table is done (the solves since)
+    const double *u=v, *w=v+3, *c0=v+6;
+
+    setd(FA_PV,0,u[1]);
+    setd(FA_PV,1,w[0]);
+    setd(FA_PV,2,w[1]);
+    setd(FA_PV,3,p->wd-c0[2]);
+
+    ILOOP
+    {
+    const double rx = p->XP[IP]-c0[0];
+    setd(FA_PV,4+2*long(i),w[2]*rx);
+    setd(FA_PV,5+2*long(i),u[2]-w[1]*rx);
+    }
+
+    JLOOP
+    {
+    const double ry = p->YP[JP]-c0[1];
+    setd(FA_PV,4+2*long(p->knox)+2*long(j),u[0]-w[2]*ry);
+    setd(FA_PV,5+2*long(p->knox)+2*long(j),w[0]*ry);
+    }
+    }
+
+    a[0] = int(offF[FA_PD]); a[1] = int(offF[FA_KE]); a[2] = int(offF[FA_KF]); a[3] = int(offF[FA_FZ]);
+    a[4] = int(offF[s==0 ? FA_E0 : (s==1 ? FA_E1 : FA_E2)]);
+    a[5] = int(offF[FA_US]); a[6] = int(offF[FA_VS]); a[7] = int(offF[FA_WS]);
+    a[8] = v!=nullptr ? int(offF[FA_PV]) : -1;
+    run(FNK_psid,H);
+    sync();
+
+    ILOOP
+    JLOOP
+    {
+        const long q = IJ;
+
+        if(mask[q]>r)
+        continue;
+
+        if(mask[q]<=rh)
+        setd(FA_PD,q,D.V[q]);
+
+        else
+        D.V[q] = vald(FA_PD,q);
+    }
+}
+
 void fnpf_device::coarsen()
 {
     if(rmg==nullptr)
@@ -2974,7 +3039,7 @@ void fnpf_device::svcopy(int sv, int a)
     run(FNK_sv,H);
 }
 
-bool fnpf_device::psi_solve(lexer *p, fdm_fnpf *c, double *f, const slice &D, const signed char *mask, int r)
+bool fnpf_device::psi_solve(lexer *p, fdm_fnpf *c, double *f, const slice &D, const signed char *mask, int r, int data)
 {
     if(rmg==nullptr)
     return false;
@@ -2999,10 +3064,23 @@ bool fnpf_device::psi_solve(lexer *p, fdm_fnpf *c, double *f, const slice &D, co
     if(as>=0)
     svcopy(4,as);
 
+    // the unit modes: no free-surface value
+    if(data==2)
+    {
+    fnk_host_par Z = *H0;
+    columns(Z);
+    Z.a[0] = int(offF[FA_PD]);
+    for(int m=1; m<9; ++m)
+    Z.a[m] = -1;
+    run(FNK_psid,Z);
+    }
+
     if(!sync())
     return false;
 
     x_from_host(p,f,mask,r);
+
+    if(data==0)
     slice_to_device(FA_PD,true,D);
 
     // the ghost nodes below the bed and the right-hand side of the regular columns from f (fnpf_6DOF::solve_psi:

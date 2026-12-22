@@ -726,11 +726,26 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
 
     // psi_0: phi_t at fixed z on the free surface, phi_t|z = dFifsf/dt - Fz*deta/dt
     // (one body: + V.grad(phi), the body-following derivative chi, see face_data_fnpf)
+    // the device (devdata) makes it on the whole free surface, the host in its band; X 18 needs all of it on the host
+    const signed char *bm = band(g0);
+    dev_D = (devdata && bm!=nullptr && !(nbody==1 && p->X18>0.0));
+    
+    if(!dev_D)
+    bm = nullptr;
+    
     SLICELOOP4
+    if(bm==nullptr || bm[IJ]<=band_v)
     psiD(i,j) = Kfi(i,j) - c->Fz(i,j)*Keta(i,j);
     
     if(nbody==1)
-    fb_obj[0]->chi_fsf(p,c,psiD,foot);
+    fb_obj[0]->chi_fsf(p,c,psiD,foot,bm,band_v);
+    
+    if(dev_D)
+    {
+    double v[9];
+    fb_obj[0]->chi_velocity(v);
+    devdata(p,psiD,nbody==1 ? v : nullptr,iter);
+    }
     
     pgc->gcsl_start4(p,psiD,50);
     
@@ -1470,7 +1485,7 @@ void fnpf_6DOF::solve_psi(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, 
     {
     fnpf_psi_tol tol(p);
     if(devpsi)
-    devpsi(p,c,pgc,f,D);
+    devpsi(p,c,pgc,f,D,&D==&zeroslice ? 2 : (dev_D ? 1 : 0));
     else
     plap->start(p,c,pgc,psolv,pf,f,D);
     }

@@ -118,7 +118,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         pdev->body_rows(p,c);
         pdev->coarsen();
 
-        pbody->set_psi_solver([this,psolv](lexer *pp, fdm_fnpf *cc, ghostcell *pg, double *f, slice &D)
+        pbody->set_psi_solver([this,psolv](lexer *pp, fdm_fnpf *cc, ghostcell *pg, double *f, slice &D, int data)
         {
             const double ta = pg->timer();
             plap0->assemble_only = true;
@@ -127,7 +127,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             const double tb = pg->timer();
             bod_t[BT_PSIA] += tb-ta;
 
-            const bool ok = pdev->psi_solve(pp,cc,f,D,bod_mask.data(),bod_r);
+            const bool ok = pdev->psi_solve(pp,cc,f,D,bod_mask.data(),bod_r,data);
             bod_t[BT_PSID] += pg->timer()-tb;
 
             if(!ok)
@@ -136,6 +136,14 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             pg->final(true);
             exit(1);
             }
+        },
+        [this](lexer *pp, slice &D, const double *v, int s)
+        {
+            const double ta = MPI_Wtime();
+            pdev->psi_data(pp,s,D,v,bod_mask.data(),fnpf_body::band_v,bod_r);
+            const double tb = MPI_Wtime()-ta;
+            bod_t[BT_VEL] += tb;
+            bod_t[BT_STAGE] -= tb;
         });
         }
 
@@ -153,9 +161,11 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
 
             if(!pdev->host_solve())
             {
-            // the velocities of the free-surface nodes outside the band from the device (chi_fsf reads them on the
-            // whole free surface); velcalc_sig of the body makes those of the band
-            pdev->surface_vel(p,s,c,bod_mask.data(),4);
+            // X 18 (the free-surface value of psi_0 on the host): the velocities of the free-surface nodes outside the
+            // band from the device; velcalc_sig of the body makes those of the band
+            if(p->X18>0.0)
+            pdev->surface_vel(p,s,c,bod_mask.data(),fnpf_body::band_v);
+
             c->colmask = bod_mask.data();
             }
 
@@ -778,7 +788,7 @@ void fnpf_RK3::device_summary(lexer *p)
     {
     const double *b = bod_t;
     cout<<"FNPF device: the bodies (X 10), ms per step: loads "<<setprecision(4)<<1000.0*(b[BT_VEL]+b[BT_STAGE])/n
-        <<" (surface velocities "<<1000.0*b[BT_VEL]/n<<", psi assembly "<<1000.0*b[BT_PSIA]/n<<", psi solves "<<1000.0*b[BT_PSID]/n
+        <<" (free-surface value of psi_0 "<<1000.0*b[BT_VEL]/n<<", psi assembly "<<1000.0*b[BT_PSIA]/n<<", psi solves "<<1000.0*b[BT_PSID]/n
         <<", rest of the loads and motion "<<1000.0*(b[BT_STAGE]-b[BT_PSIA]-b[BT_PSID])/n<<"), footprint extension "<<1000.0*b[BT_SURF]/n
         <<", phi solves: host before "<<1000.0*b[BT_PHIH]/n<<", geometry "<<1000.0*b[BT_GEO]/n<<", assembly and rows "<<1000.0*b[BT_ASM]/n
         <<", solve "<<1000.0*b[BT_SOLVE]/n<<", extrapolation "<<1000.0*b[BT_POST]/n<<"; end of the step "<<1000.0*b[BT_END]/n<<endl;

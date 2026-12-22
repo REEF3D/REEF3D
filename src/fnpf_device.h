@@ -118,6 +118,7 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_MSB,                         // ... the south coupling of the bed row at the inflow face
                 FA_PD,                          // X 10: the free-surface value of a psi solve (double-float slice),
                 FA_PB,                          // ... Fi kept during the psi solves (the layout of level 0, double-float),
+                FA_PV,                          // ... the velocity of the body for that value (fnk_psid, double-float),
                 FA_PS,                          // ... the last solution of every kind of psi solve (1 + 6 per body)
                 FA_N};
 
@@ -245,8 +246,12 @@ public:
     //  a psi solve of fnpf_6DOF on the device: start value f, the free-surface value D (outside the footprints), the
     //  rows of the last phi solve, the right-hand side of the regular columns by the device (fnk_bedg, fnk_rhs on f),
     //  that of the body columns from c->rhsvec; the solution to f. The potential of the device is f afterwards (the
-    //  caller puts Fi back, x_from_host). False with failure()
-    bool psi_solve(lexer*,fdm_fnpf*,double *f,const slice &D,const signed char *mask=nullptr,int r=0);
+    //  caller puts Fi back, x_from_host). data: 0 D of the host, 1 D of psi_data, 2 D is 0. False with failure()
+    bool psi_solve(lexer*,fdm_fnpf*,double *f,const slice &D,const signed char *mask=nullptr,int r=0,int data=0);
+    //  the free-surface value of the psi_0 solve of stage s on the device (fnk_psid): v the velocity of the body, its
+    //  rotation rate and its centre (nullptr: several bodies, without V . grad phi). D of the host is that of the
+    //  columns whose mask is at most rh and goes to the device, the columns with rh < mask <= r take that of the device
+    void psi_data(lexer*,int s,slice &D,const double *v,const signed char *mask,int rh,int r);
     //  the operator of the state as pushed (the column data, fnk_col) and its coarse levels after body_rows: the psi
     //  solves of the first stage come before the first stage's own (fnpf_body::stage after the tendencies)
     void operator_init(lexer*);

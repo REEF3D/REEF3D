@@ -81,6 +81,8 @@ Architect: Hans Bihs
 //                and Fn = Fi of the time level; X 10: Fi = Fn (sv 4)
 //    fnk_fz      fnpf_fsfbc::fsfwvel: Fz at the free surface (fnpf_sz_weights)
 //    fnk_vels    fnpf_fsf_update::velcalc_sig, the surface values Us, Vs, Ws
+//    fnk_psid    X 10: the free-surface value of a psi solve (fnpf_6DOF::forces,
+//                sixdof_obj_fnpf::chi_fsf), or 0 (the unit modes)
 
 #define FNK_INL inline __attribute__((always_inline))
 
@@ -1631,6 +1633,43 @@ FNK_INL void fnk_brow(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     F[P.a[2]+2*g+1] = nb;
 }
 
+//  the free-surface value of a psi solve: Kf - Fz Ke + V . (Us, Vs, Ws), V = uc + w x r the velocity of the body at the
+//  free-surface node, r from its centre: a: [0] out (double-float slice), [1] Ke, [2] Kf, [3] Fz, [4] eta (double-float),
+//  [5] .. [7] Us, Vs, Ws, [8] V (double-float: three numbers, the parts of x, y, z; -1: without V), its entries 0 uc_y,
+//  1 w_x, 2 w_y, 3 wd - c_z, then per row i w_z r_x, uc_z - w_y r_x, then per j uc_x - w_z r_y, w_x r_y.
+//  a[1] < 0: the value 0
+FNK_INL void fnk_psid(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+
+    if(P.a[1]<0)
+    {
+    fnk_st(F+P.a[0],q,fnk_dfv(0.0f,0.0f));
+    return;
+    }
+
+    fnk_df d = fnk_df_add(fnk_dfv(F[P.a[2]+q],0.0f),fnk_two_prod(-F[P.a[3]+q],F[P.a[1]+q]));
+
+    if(P.a[8]>=0)
+    {
+    const device sfr *t = F + P.a[8];
+    const int ti = 4 + 2*i, tj = 4 + 2*P.knox + 2*j;
+
+    const fnk_df rz = fnk_df_add(fnk_ld(F+P.a[4],q),fnk_ld(t,3));
+    const fnk_df vx = fnk_df_add(fnk_ld(t,tj),fnk_df_mul(fnk_ld(t,2),rz));
+    const fnk_df wr = fnk_df_mul(fnk_ld(t,1),rz);
+    const fnk_df vy = fnk_df_sub(fnk_df_add(fnk_ld(t,0),fnk_ld(t,ti)),wr);
+    const fnk_df vz = fnk_df_add(fnk_ld(t,ti+1),fnk_ld(t,tj+1));
+
+    d = fnk_df_add(d,fnk_df_mul(vx,fnk_dfv(F[P.a[5]+q],0.0f)));
+    d = fnk_df_add(d,fnk_df_mul(vy,fnk_dfv(F[P.a[6]+q],0.0f)));
+    d = fnk_df_add(d,fnk_df_mul(vz,fnk_dfv(F[P.a[7]+q],0.0f)));
+    }
+
+    fnk_st(F+P.a[0],q,d);
+}
+
 //  per row i of the grid the largest |Us|, |Vs|, |Ws| (for the time step, fnpf_timestep): list of the knox rows:
 //  a: [0] Us, [1] Vs, [2] Ws, [3] out (3 per row)
 FNK_INL void fnk_vrow(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
@@ -1802,7 +1841,7 @@ FNK_INL void fnk_damp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
 #define FNK_KERNELS(X) \
     X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2) X(wave,1) \
     X(copyd,2) X(copya,1) X(ghosts,1) X(brk1,2) X(brk2,2) X(vb,2) X(brow,1) X(damp,2) X(vrow,1) X(wdc,1) \
-    X(cmul,2) X(wd1,2) X(wd2,2) X(dryx,1)
+    X(cmul,2) X(wd1,2) X(wd2,2) X(dryx,1) X(psid,2)
 
 enum fnk_kernel {
 #define FNK_ENUM(name,kind) FNK_##name,
@@ -1870,6 +1909,7 @@ inline void fnk_run(int kernel,const fnk_par &P,sfr *F,fnk_u8 *B,int *I,long g0,
     case FNK_wd1:     for(long g=g0;g<g1;++g) fnk_wd1(P,int(g),F,B,I); break; \
     case FNK_wd2:     for(long g=g0;g<g1;++g) fnk_wd2(P,int(g),F,B,I); break; \
     case FNK_dryx:    for(long g=g0;g<g1;++g) fnk_dryx(P,int(g),F,B,I); break; \
+    case FNK_psid:    for(long g=g0;g<g1;++g) fnk_psid(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

@@ -74,7 +74,7 @@ public:
     void forces_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, double**, bool);
     // body-following time derivative chi = phi_t + V.grad(phi) (V = u_c + w x r): free-surface
     // Dirichlet data of the psi_0 solve, chi = phi_t + V.grad(phi) outside the footprint
-    void chi_fsf(lexer*, fdm_fnpf*, slice&, slice&);
+    void chi_fsf(lexer*, fdm_fnpf*, slice&, slice&, const signed char *mask=nullptr, int lim=0);
     // X 18 tau: remove the running mean (time constant tau) of chi at body-fixed points from the
     // free-surface data next to the body (the time mean of the exact chi, the derivative of phi
     // following a body point, vanishes in any statistically steady state)
@@ -93,6 +93,8 @@ public:
     // X 28 > 1 (added mass every X 28 steps): the pose the added mass was computed at (X 29), and the
     // added mass of a checkpoint
     Eigen::Vector3d fnpf_cog() const {return c_;}
+    // the velocity of chi_fsf: u_fb (translation, rotation rate) and the centre
+    void chi_velocity(double *v) const {for(int n=0; n<6; ++n) v[n] = u_fb(n); for(int n=0; n<3; ++n) v[6+n] = c_(n);}
     Eigen::Vector3d fnpf_angles() const {return Eigen::Vector3d(phi,theta,psi);}
     void fnpf_added_mass_restore(const Eigen::Matrix<double,6,6> &A) {Aadd_ = A; am_on_ = true;}
     bool fnpf_fixed(lexer*);
