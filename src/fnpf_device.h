@@ -467,14 +467,15 @@ private:
     // stage keeps its solutions in single precision less a constant (the value at one cell, so that a mean of the
     // potential that grows in time costs no digits), in FA_SH: slot, stage, cell of level 0. sh_slot: the slots of
     // a stage, the newest first. sh_form: the form in use per stage, sh_use: that of the solve under way (-1: none),
-    // sh_r0, sh_rn: the mean of log10 |r0|/|b| per stage and form, sh_k: the solves of a stage, sh_nf: per form
+    // sh_r0, sh_vc, sh_rn: the running means of log10 |r0|/|b| and of the V-cycles needed per stage and form and
+    // their number, sh_k: the solves of a stage, sh_nf: per form
     int svh=0;
     int sh_n[3]={0,0,0}, sh_slot[3][4]={{0,1,2,3},{0,1,2,3},{0,1,2,3}};
     double sh_c[3][4]={}, sh_t[3][4]={};
     long sh_q0=0;
     int sh_form[3]={0,0,0}, sh_use[3]={-1,-1,-1}, sh_rn[3][2]={};
     long sh_k[3]={0,0,0}, sh_nf[2]={0,0};
-    double sh_r0[3][2]={};
+    double sh_r0[3][2]={}, sh_vc[3][2]={};
     bool start_history(lexer*,int s);
     void store_history(lexer*,int s);
 

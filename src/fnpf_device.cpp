@@ -2734,8 +2734,11 @@ static double fnpf_stage_time(lexer *p, int s)
 //      levels, stage 2 the mean of the time level and Fi, stage 3 2 Fi - the time level), the time levels being the
 //      solutions kept of stage 3.
 // Form 0 is of higher order and leaves less of the residual where the time step resolves the waves; with few steps
-// per period form 1 can be the better one. Each stage uses the form whose start residual was the smaller one: every
-// 32nd of its solves is done with the other form, and the means of log10 |r0|/|b| (solve_x) decide.
+// per period form 1 can be the better one. Each stage uses the form whose solves needed fewer V-cycles, and where
+// these are within 0.1 of each other the form whose start residual was the smaller one: every 32nd of its solves is
+// done with the other form, and the running means of the V-cycles needed and of log10 |r0|/|b| (solve_x) decide.
+// The V-cycles come first: with breaking waves (A 350) both forms leave about the same of the residual, but what
+// form 0 leaves is local to the breaking cells and costs fewer V-cycles than the smooth error of form 1.
 // false: not enough solutions kept yet
 bool fnpf_device::start_history(lexer *p, int s)
 {
@@ -2961,12 +2964,21 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     {
     const int u = sh_use[st_cur];
     const double v = log10(MAX(r0,1.0e-30));
-    sh_r0[st_cur][u] = sh_rn[st_cur][u]>0 ? 0.5*(sh_r0[st_cur][u]+v) : v;
+    const double w = sh_rn[st_cur][u]==0 ? 1.0 : (u==sh_form[st_cur] ? 0.125 : 0.5);
+    sh_r0[st_cur][u] += w*(v-sh_r0[st_cur][u]);
+    sh_vc[st_cur][u] += w*(double(vc)-sh_vc[st_cur][u]);
     ++sh_rn[st_cur][u];
     sh_nf[u] += 1;
 
     if(sh_rn[st_cur][0]>0 && sh_rn[st_cur][1]>0)
+    {
+    const double d = sh_vc[st_cur][1]-sh_vc[st_cur][0];
+
+    if(fabs(d)>0.1)
+    sh_form[st_cur] = d<0.0 ? 1 : 0;
+    else
     sh_form[st_cur] = sh_r0[st_cur][1]<sh_r0[st_cur][0] ? 1 : 0;
+    }
 
     sh_use[st_cur] = -1;
     }
