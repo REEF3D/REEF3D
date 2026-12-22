@@ -107,7 +107,10 @@ public:
     // predict() then returns false the host adds the gradient itself. Not when a cell of the loop of
     // the component is none of the level set loop (its face density is not in the arrays).
     // REEF3D_CFD_DEVICE_PGRAD=0: the gradient of the host
-    bool pgrad_send(lexer*, fdm*, ghostcell*, int c, const double *press, const double *rx, const double *ry, const double *rz);
+    // phi: the level set of those face densities instead of the three arrays (rx, ry, rz not read): the kernel
+    // works the density of a face out as density_f::roface does, and the host makes no face densities
+    bool pgrad_send(lexer*, fdm*, ghostcell*, int c, const double *press, const double *rx, const double *ry, const double *rz,
+                    const double *phi=nullptr);
 
     // the Godunov convection of the momentum, if it is on the device: the sweeps read the velocities
     // of the cross terms where it holds them for the step (godunov_device::velocities, the device of
@@ -146,6 +149,8 @@ private:
     // components whose gradient the kernel makes, and whether every cell of the loop of a component
     // has its face density in the arrays (with the flags of the level set loop it was found for)
     long oPR = 0, oRF[3] = {0,0,0};
+    long oPH = 0, oSP[3] = {0,0,0};        // the level set of the face densities, the sums of the spacings
+    bool pgls = false;                     // the face densities from the level set in the kernel
     long pgcount = -1;
     bool pgdev[3] = {false,false,false};
     bool pgon = true;

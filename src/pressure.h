@@ -50,6 +50,9 @@ public:
     // cells of the loop), if the gradient is the plain one over these densities: the device then
     // makes the gradient. false: only upgrad, vpgrad, wpgrad make it
     virtual bool pgrad_arrays(lexer*,fdm*,const double*&,const double*&,const double*&) {return false;}
+    // the face densities of upgrad, vpgrad, wpgrad are those of density_f::roface for the level set (a kernel can
+    // work them out, cfk_pfr): the case of pgrad_arrays, without making the arrays
+    virtual bool pgrad_level_set(lexer*) {return false;}
     virtual void ucorr(lexer*p,fdm*,field&,double)=0;
 	virtual void vcorr(lexer*p,fdm*,field&,double)=0;
 	virtual void wcorr(lexer*p,fdm*,field&,double)=0;

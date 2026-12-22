@@ -91,7 +91,9 @@ Architect: Hans Bihs
 //                 square of the residual of the old one; with dapp 1 the operator itself,
 //                 cross terms - L x (idiff2_FS::apply_u, _v, _w)
 //    cfk_mpred    the predictor of the momentum (one-step scheme) into the first iterate of the
-//                 diffusion: u(n) + dt (F + convection) [+ dt D], on the device of the rank
+//                 diffusion: u(n) + dt (F + convection) [+ dt D], on the device of the rank; pgr 1:
+//                 with the pressure gradient, the density of the face from an array of the host,
+//                 pgr 2: from the level set in the kernel (cfk_pfr: density_f::roface)
 //
 //  The projection (pjm_corr with poisson_pcorr, pjm_corr_device.h). These two take the fixed block of
 //  bytes of the device (cfd_device::fixed) as B: level 0 of the REEFMG device hierarchy of the solve at its
@@ -528,6 +530,15 @@ CFK_INL sfr cfk_rho(CFK_TP P, sfr H)
     return P.w1*H + P.w3*(1-H);
 }
 
+CFK_INL sfr cfk_pfr(CFK_TP P, const device sfr *F, int i, int j, int k, int aa, int bb, int cc)
+{
+    const device sfr *f = F + P.aPHI;
+    const int q = cfk_q(P,i,j,k);
+    const sfr x = P.hlf*(f[q] + f[q + aa*P.si + bb*P.sj + cc]);
+
+    return cfk_rho(P,cfk_hface(P,F,f,x,i,j,k,aa,bb,cc));
+}
+
 CFK_INL void cfk_grho(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 {
     const int kk = P.k0 + g%P.nk;
@@ -919,24 +930,38 @@ CFK_INL void cfk_mpred(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 
     sfr f = F[P.aF + q];
 
-    if(P.pgr==1)
+    if(P.pgr>0)
     {
     int sd = 1;
     int oPd = P.aP2 + k;
+    int aa = 0;
+    int bb = 0;
+    int cc = 1;
 
     if(P.ipol==1)
     {
     sd = P.si;
     oPd = P.aP0 + i;
+    aa = 1;
+    cc = 0;
     }
 
     if(P.ipol==2)
     {
     sd = P.sj;
     oPd = P.aP1 + j;
+    bb = 1;
+    cc = 0;
     }
 
-    f = f - (F[P.aPG + q + sd] - F[P.aPG + q])/(F[oPd + P.mg]*F[P.aPGR + q]);
+    sfr rf = 0;
+
+    if(P.pgr==2)
+    rf = cfk_pfr(P,F,i,j,k,aa,bb,cc);
+    else
+    rf = F[P.aPGR + q];
+
+    f = f - (F[P.aPG + q + sd] - F[P.aPG + q])/(F[oPd + P.mg]*rf);
     }
 
     sfr x = un + P.dtu*(f + F[P.aOUT + q]);
@@ -1062,15 +1087,6 @@ CFK_INL void cfk_djac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     F[P.aOUT + q] = r*r;
 }
 
-
-CFK_INL sfr cfk_pfr(CFK_TP P, const device sfr *F, int i, int j, int k, int aa, int bb, int cc)
-{
-    const device sfr *f = F + P.aPHI;
-    const int q = cfk_q(P,i,j,k);
-    const sfr x = P.hlf*(f[q] + f[q + aa*P.si + bb*P.sj + cc]);
-
-    return cfk_rho(P,cfk_hface(P,F,f,x,i,j,k,aa,bb,cc));
-}
 
 CFK_INL int cfk_prm(CFK_TP P, int i, int j, int k)
 {

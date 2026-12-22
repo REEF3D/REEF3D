@@ -533,6 +533,11 @@ bool pjm_corr::pgrad_arrays(lexer *p, fdm *a, const double *&rx, const double *&
     return true;
 }
 
+bool pjm_corr::pgrad_level_set(lexer *p)
+{
+    return !gfm_single(p) && p->j_dir==1 && p->G1==0 && dynamic_cast<density_f*>(pd)!=nullptr;
+}
+
 void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
 {
     // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface, as in

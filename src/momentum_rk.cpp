@@ -1276,11 +1276,21 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
         const bool pold = (pgold && phiold_valid>0.5);
         const double *rx=nullptr, *ry=nullptr, *rz=nullptr;
 
+        // the density of the faces from the level set in the kernel: no arrays of the host
+        // (REEF3D_CFD_DEVICE_PGRAD_LS=0: the arrays)
+        static const bool pgls = [](){const char *e=getenv("REEF3D_CFD_DEVICE_PGRAD_LS"); return !(e!=nullptr && e[0]=='0');}();
+
+        if(pgls && ppress->pgrad_level_set(p))
+        pgskip = dd->pgrad_send(p,a,pgc,c,a->press.V,nullptr,nullptr,nullptr,pold ? frk1->V : a->phi.V);
+
+        else
+        {
         if(pold) std::swap(a->phi.V,frk1->V);
         const bool have = ppress->pgrad_arrays(p,a,rx,ry,rz);
         if(pold) std::swap(a->phi.V,frk1->V);
 
         pgskip = have && dd->pgrad_send(p,a,pgc,c,a->press.V,rx,ry,rz);
+        }
     }
 
     const bool pgdevice = pgskip;
