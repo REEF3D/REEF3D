@@ -1,0 +1,15 @@
+{
+ "base": "seastate_2d_phase39_cap_cpu",
+ "ctrl_set": {
+  "A 733": "1"
+ },
+ "description": "seastate_2d_phase39_cap_cpu with the DIA (A 733 1): the CPU case of seastate_2d_phase39_cap_dia",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "A 737 1 with the DIA (CPU)"
+ ]
+}

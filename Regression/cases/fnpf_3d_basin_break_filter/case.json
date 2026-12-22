@@ -1,0 +1,18 @@
+{
+ "base": "fnpf_3d_basin_break",
+ "ctrl_add": [
+  "A 352 3"
+ ],
+ "description": "fnpf_3d_basin_break with the breaking filter A 352 3 of A 350 1 (fnpf_breaking::filter of eta and Fifsf in every breaking cell, in place in the order of the loop). The CPU run of the two device cases.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF breaking A 350 1 with the filter A 352 3: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

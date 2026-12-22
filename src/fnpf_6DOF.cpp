@@ -481,6 +481,19 @@ void fnpf_6DOF::body_velocities(fnpf_6DOF_grid &G, ghostcell *pgc)
     const int sI = p->jmax*p->kmaxF;
     const int sJ = p->kmaxF;
     
+    // the device's band: the body nodes, the only ones whose mark is set and read, are in the columns of mask 0
+    const signed char *bm = band(G);
+    
+    if(bm!=nullptr)
+    {
+        ILOOP
+        JLOOP
+        if(bm[IJ]==0)
+        FKLOOP
+        mark[FIJK]=0;
+    }
+    
+    else
     for(int n=0; n<size; ++n)
     mark[n]=0;
     
@@ -542,6 +555,7 @@ void fnpf_6DOF::body_velocities(fnpf_6DOF_grid &G, ghostcell *pgc)
         {
             ILOOP
             JLOOP
+            if(bm==nullptr || bm[IJ]==0)
             FKLOOP
             if(p->flag7[FIJK]>0 && FBF[FIJK]>0.5 && mark[FIJK]==0)
             if(!node())
@@ -724,9 +738,10 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
     if(nbody==1)
     fb_obj[0]->chi_mean(p,pgc,psiD,foot);
     
-    zero_face(g0);
+    // the device's band (zero_face): the body nodes of the current geometry are in the columns of mask 0
+    zero_face(g0,1);
     for(int nb=0; nb<nbody; ++nb)
-    fb_obj[nb]->face_data_fnpf(p,c,pgc,-2,c->FBF,c->FBu,c->FBv,c->FBw);
+    fb_obj[nb]->face_data_fnpf(p,c,pgc,-2,c->FBF,c->FBu,c->FBv,c->FBw,band(g0)!=nullptr ? 1 : -1);
     exchange_face(g0,pgc);
     
     solve_psi(p,c,pgc,psolv,plap,pf,psi0,psiD,psi_slot(-1,iter,false));
@@ -760,8 +775,8 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
             if(c_known)
             mode_shift(g0,nb,m,pm,fb_obj[nb]->fnpf_cog()-c_last[nb]);
             
-            zero_face(g0);
-            fb_obj[nb]->face_data_fnpf(p,c,pgc,m,c->FBF,c->FBu,c->FBv,c->FBw);
+            zero_face(g0,1);
+            fb_obj[nb]->face_data_fnpf(p,c,pgc,m,c->FBF,c->FBu,c->FBv,c->FBw,band(g0)!=nullptr ? 1 : -1);
             exchange_face(g0,pgc);
             
             solve_psi(p,c,pgc,psolv,plap,pf,pm[m],zeroslice,psi_slot(m,iter,false,nb));
@@ -884,6 +899,13 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
     slice4 &eta_ext = *G.eta_ext;
     slice4 &fi_ext = *G.fi_ext;
     
+    // the device's band: the footprint columns are body columns (mask 0); the loops below visit the columns they
+    // read and write (X 17: the neighbours of the footprint, X 47: within X47_n of it, the stencil 2 more), the
+    // clean state is kept within 2 band_geo of the body columns (the footprint of the next stage lies within
+    // band_geo of them)
+    const signed char *bm = band(G);
+    auto within = [&](int lim) -> bool {return bm==nullptr || bm[IJ]<=lim;};
+    
     if(!G.ext_ini)
     {
         SLICELOOP4
@@ -915,12 +937,22 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
         // the footprint columns in SLICELOOP4 order: the sweeps visit only them
         vector<int> &fl = G.todo;
         fl.clear();
+        int b0=p->knox, b1=-1, b2=p->knoy, b3=-1;
         SLICELOOP4
         if(foot(i,j)>0.5)
         {
         fl.push_back(i);
         fl.push_back(j);
+        b0 = MIN(b0,i); b1 = MAX(b1,i);
+        b2 = MIN(b2,j); b3 = MAX(b3,j);
         }
+        
+        // the ghost cells within the iteration: only those of the boundary cells near the footprint can change (their
+        // values come from the cells within the ghost depth of the boundary, gcsl_start4_box); the others keep the
+        // values of the full update above, and the full update after the iteration leaves every ghost cell as the
+        // full update after each colour would
+        const int bm_ = 6;
+        b0 -= bm_; b1 += bm_+1; b2 -= bm_; b3 += bm_+1;
         
         for(int it=0; it<1000; ++it)
         {
@@ -960,8 +992,8 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
                     dmax = MAX(dmax,fabs(de));
                 }
                 
-                pgc->gcsl_start4(p,eta,gcval_eta);
-                pgc->gcsl_start4(p,Fifsf,gcval_fifsf);
+                pgc->gcsl_start4_box(p,eta,gcval_eta,b0,b1,b2,b3);
+                pgc->gcsl_start4_box(p,Fifsf,gcval_fifsf,b0,b1,b2,b3);
             }
             
             if(G.l0)
@@ -970,6 +1002,9 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
             if(dmax<tol)
             break;
         }
+        
+        pgc->gcsl_start4(p,eta,gcval_eta);
+        pgc->gcsl_start4(p,Fifsf,gcval_fifsf);
         
         // X 17 w: relaxation of eta in the free-surface columns next to the footprint,
         //     eta = (1 - w) eta + w (mean of the 4 neighbours),
@@ -986,12 +1021,13 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
             const double w = MIN(p->X17,1.0);
             
             SLICELOOP4
+            if(within(2))
             eta_ext(i,j) = eta(i,j);
             
             pgc->gcsl_start4(p,eta_ext,gcval_eta);
             
             SLICELOOP4
-            if(foot(i,j)<0.5 && (foot(i-1,j)>0.5 || foot(i+1,j)>0.5 || (p->j_dir==1 && (foot(i,j-1)>0.5 || foot(i,j+1)>0.5))))
+            if(within(1) && foot(i,j)<0.5 && (foot(i-1,j)>0.5 || foot(i+1,j)>0.5 || (p->j_dir==1 && (foot(i,j-1)>0.5 || foot(i,j+1)>0.5))))
             {
                 double se = eta_ext(i-1,j) + eta_ext(i+1,j);
                 double nn = 2.0;
@@ -1042,12 +1078,13 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
             auto filter = [&](slice &f, slice4 &src, int gcv, bool ydir)
             {
                 SLICELOOP4
+                if(within(nb+2))
                 src(i,j) = f(i,j);
 
                 pgc->gcsl_start4(p,src,gcv);
 
                 SLICELOOP4
-                if(band(i,j))
+                if(within(nb) && band(i,j))
                 {
                     const double F = ydir ? (-src(i,j-2) + 4.0*src(i,j-1) + 10.0*src(i,j) + 4.0*src(i,j+1) - src(i,j+2))/16.0
                                           : (-src(i-2,j) + 4.0*src(i-1,j) + 10.0*src(i,j) + 4.0*src(i+1,j) - src(i+2,j))/16.0;
@@ -1071,6 +1108,7 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
 
     // remember the clean state: extension in the footprint, free surface elsewhere
     SLICELOOP4
+    if(within(2*band_geo))
     {
     eta_ext(i,j) = eta(i,j);
     fi_ext(i,j)  = Fifsf(i,j);
@@ -1093,14 +1131,33 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
     
     const int size = p->imax*p->jmax*(p->kmax+2);
     
+    // the device's band: the mask of the last geometry; its body nodes (the pockets closed included) are in the
+    // columns of mask 0, so only those hold an FBF to clear. The new body columns lie within band_geo of them as
+    // long as no body moves farther between two geometries: the ray cast counts those beyond, and with any the
+    // loops of this geometry (pockets, face data) visit the whole grid
+    const signed char *bm = band(G);
+    
+    if(bm!=nullptr)
+    {
+        ILOOP
+        JLOOP
+        if(bm[IJ]==0)
+        FKLOOP
+        c->FBF[FIJK] = 0.0;
+    }
+    
+    else
     for(int n=0; n<size; ++n)
     c->FBF[n] = 0.0;
     
     SLICELOOP4
     foot(i,j) = 0.0;
     
+    int outside = 0;
     for(int nb=0; nb<nbody; ++nb)
-    fb_obj[nb]->ray_cast_fnpf(p,c,pgc,c->FBF,foot);
+    outside += fb_obj[nb]->ray_cast_fnpf(p,c,pgc,c->FBF,foot,bm!=nullptr ? band_geo : -1);
+    
+    geo_full = (bm==nullptr || outside>0);
     
     close_pockets(G,c->FBF);
     
@@ -1115,10 +1172,11 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
     
     G.footcount = G.l0 ? pgc->globalisum(count) : count;
 
-        // Neumann data for phi: rigid-body velocity
-    zero_face(G);
+        // Neumann data for phi: rigid-body velocity (the device's band: the old body nodes in the columns of mask 0,
+    // the new ones within band_geo)
+    zero_face(G,geo_full ? -1 : 0);
     for(int nb=0; nb<nbody; ++nb)
-    fb_obj[nb]->face_data_fnpf(p,c,pgc,-1,c->FBF,c->FBu,c->FBv,c->FBw);
+    fb_obj[nb]->face_data_fnpf(p,c,pgc,-1,c->FBF,c->FBu,c->FBv,c->FBw,geo_full ? -1 : band_geo);
     exchange_face(G,pgc);
 }
 
@@ -1154,8 +1212,13 @@ void fnpf_6DOF::close_pockets(fnpf_6DOF_grid &G, double *FBF)
     std::vector<int> cells;
     int closed=0;
     
+    // the device's band (geometry): a search starts next to a body node, i.e. in a column within one of the new body
+    // columns, which lie within band_geo of the old ones
+    const signed char *bm = geo_full ? nullptr : band(G);
+    
     for(int ii=0; ii<p->knox; ++ii)
     for(int jj=0; jj<p->knoy; ++jj)
+    if(bm==nullptr || bm[(ii-p->imin)*p->jmax + (jj-p->jmin)]<=band_geo+1)
     for(int kk=0; kk<p->knoz; ++kk)
     {
         const int q0 = idx(ii,jj,kk);
@@ -1250,6 +1313,19 @@ void fnpf_6DOF::extrapolate(fnpf_6DOF_grid &G, ghostcell *pgc, double *f)
     const double *FBw = c->FBw;
     const double *ZSN = p->ZSN;
     
+    // the device's band: the body nodes, the only ones whose mark is set and read, are in the columns of mask 0
+    const signed char *bm = band(G);
+    
+    if(bm!=nullptr)
+    {
+        ILOOP
+        JLOOP
+        if(bm[IJ]==0)
+        FKLOOP
+        mark[FIJK]=0;
+    }
+    
+    else
     for(int n=0; n<size; ++n)
     mark[n]=0;
     
@@ -1317,6 +1393,7 @@ void fnpf_6DOF::extrapolate(fnpf_6DOF_grid &G, ghostcell *pgc, double *f)
         {
             ILOOP
             JLOOP
+            if(bm==nullptr || bm[IJ]==0)
             FKLOOP
             if(p->flag7[FIJK]>0 && FBF[FIJK]>0.5 && mark[FIJK]==0)
             if(!node())
@@ -1369,9 +1446,12 @@ void fnpf_6DOF::solve_psi(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, 
     
     psi_guess(g0,slot,f,ts);
 
-    // Dirichlet on the free surface outside the footprint
+    // Dirichlet on the free surface outside the footprint (the device's band: the device takes f of the columns within
+    // band_r from the host, the top values of the others from D, fnpf_device::psi_solve)
+    const signed char *bm = band(g0);
+    
     FFILOOP4
-    if(foot(i,j)<0.5)
+    if(foot(i,j)<0.5 && (bm==nullptr || bm[IJ]<=band_r))
     {
         f[FIJK]   = D(i,j);
         f[FIJKp1] = D(i,j);
@@ -1389,6 +1469,9 @@ void fnpf_6DOF::solve_psi(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, 
     solver_print_quiet() = true;
     {
     fnpf_psi_tol tol(p);
+    if(devpsi)
+    devpsi(p,c,pgc,f,D);
+    else
     plap->start(p,c,pgc,psolv,pf,f,D);
     }
     solver_print_quiet() = false;
@@ -1406,11 +1489,36 @@ void fnpf_6DOF::solve_psi(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, 
     t_psi += MPI_Wtime()-t0;
 }
 
-void fnpf_6DOF::zero_face(fnpf_6DOF_grid &G)
+const signed char* fnpf_6DOF::band(const fnpf_6DOF_grid &G) const
+{
+    return G.l0 ? G.c->colmask : nullptr;
+}
+
+void fnpf_6DOF::zero_face(fnpf_6DOF_grid &G, int lim)
 {
     lexer *p = G.p;
     fdm_fnpf *c = G.c;
     const int size = p->imax*p->jmax*(p->kmax+2);
+    
+    // the device's band: the face data are written at the body nodes only (face_data_fnpf), which lie in the columns
+    // of mask 0 of the geometry they belong to
+    const signed char *bm = (lim>=0) ? band(G) : nullptr;
+    
+    if(bm!=nullptr)
+    {
+        ILOOP
+        JLOOP
+        if(bm[IJ]<=lim)
+        FKLOOP
+        {
+        const int q = FIJK;
+        c->FBu[q] = 0.0;
+        c->FBv[q] = 0.0;
+        c->FBw[q] = 0.0;
+        }
+        
+        return;
+    }
     
     for(int n=0; n<size; ++n)
     {

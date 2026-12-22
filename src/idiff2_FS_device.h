@@ -1,0 +1,149 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#ifndef IDIFF2_FS_DEVICE_H_
+#define IDIFF2_FS_DEVICE_H_
+
+#include"diffusion.h"
+#include"increment.h"
+#include"cfd_device.h"
+#include<vector>
+
+class idiff2_FS;
+struct cfd_host_par;
+
+using namespace std;
+
+// The implicit diffusion of the momentum (D 20 2 in 3D, idiff2_FS) on a device (N 60 1 Metal, 2 and 3
+// the reference device): the system of idiff2_FS for one velocity component,
+//
+//     (1/(alpha dt) + L) x = cross terms + x0/(alpha dt),
+//
+// solved with Jacobi sweeps (kernel cfk_djac) in place of the BiCGStab of the host. The diagonal of the
+// system is 1/(alpha dt) plus the sum of the others, and with the viscosities and time steps of a wave
+// simulation the others are small against it: the host solver needs one iteration, a sweep takes the
+// residual down by their share of the diagonal. The stopping criterion is that of the host solver (N 43,
+// the norm of the residual over the number of cells). No matrix is stored: a sweep works out the
+// coefficients in the cell.
+//
+// The velocities and the viscosities go to the device once per step, the component goes out and comes
+// back once; between two sweeps the cells next to ghost cells come back, the host sets the ghost cells
+// (ghostcell::start1, 2, 3: the exchange between the ranks, periodic copies) and they go out.
+//
+// The result differs from that of the host solver within the tolerance N 43 (another solver); with N 43
+// at round-off the two agree to round-off (Regression, *_diff_n60_3).
+//
+// apply_u, v, w (the explicit part of D 23 2 at the end of a step) run the same kernel with dapp 1.
+//
+// Everything else is idiff2_FS (held here): the scalars, and, with the reason printed by
+// use(), D 22 other than 1, D 24 > 0, a porous medium, the mesh refinement; a system that the sweeps do
+// not solve in SWEEPMAX sweeps goes to the solver of the host.
+class godunov_device;
+
+class idiff2_FS_device final : public diffusion, public increment
+{
+public:
+	idiff2_FS_device(lexer*);
+	virtual ~idiff2_FS_device();
+
+	void diff_scalar(lexer*, fdm*, ghostcell*, solver*, field&, field&, field&, double, double) override final;
+	void diff_scalar(lexer*, fdm*, ghostcell*, solver*, field&, field&, field&, field&, double, double) override final;
+    void idiff_scalar(lexer*, fdm*, ghostcell*, solver*, field&, field&, double, double) override final;
+
+    void diff_u(lexer*, fdm*, ghostcell*, solver*, field&, field&, field&, field&, field&, double) override final;
+	void diff_v(lexer*, fdm*, ghostcell*, solver*, field&, field&, field&, field&, field&, double) override final;
+	void diff_w(lexer*, fdm*, ghostcell*, solver*, field&, field&, field&, field&, field&, double) override final;
+
+    bool apply_available() override final {return true;}
+    void apply_u(lexer*, fdm*, ghostcell*, field&, field&, field&, field&) override final;
+    void apply_v(lexer*, fdm*, ghostcell*, field&, field&, field&, field&) override final;
+    void apply_w(lexer*, fdm*, ghostcell*, field&, field&, field&, field&) override final;
+
+    // N 60 asks for the device and the run is one the kernel covers; if not, the reason once on rank 0
+    static bool use(lexer*);
+
+private:
+    enum {SWEEPMAX=30};
+
+    bool solve(lexer*, fdm*, ghostcell*, int c, field &diff, field &u, field &v, field &w, double alpha);
+    bool apply(lexer*, fdm*, ghostcell*, int c, field &D, field &u, field &v, field &w);
+
+public:
+    // the predictor of the momentum of the one-step scheme on the device, from the convection the
+    // Godunov kernels kept there: x0 = u(n) + dt (F + C) [+ dt D] (cfk_mpred), the first iterate of
+    // the next solve of component c, which then sends no x0. F the terms of the host (sources,
+    // pressure gradient, gravity), D the explicit diffusion of the step before or nullptr. false:
+    // nothing done, the host makes the predictor as before
+    bool predict(lexer*, fdm*, ghostcell*, int c, godunov_device *g, field &F, field *D, double dt);
+
+    // F and D of the predictor of component c sent ahead, before the Godunov kernels of the component
+    // are launched: predict() then sends nothing, and the kernels of the convection and the predictor
+    // are one queue with one wait (sending waits for what is in the queue). F and D must be those
+    // predict() gets
+    void predict_send(lexer*, fdm*, ghostcell*, int c, field &F, field *D);
+
+    // the Godunov convection of the momentum, if it is on the device: the sweeps read the velocities
+    // of the cross terms where it holds them for the step (godunov_device::velocities, the device of
+    // the rank) and the solve sends only the viscosities. REEF3D_CFD_DEVICE_VELSHARE=0: its own copy
+    void partner(godunov_device *g) {gpart = g;}
+private:
+    godunov_device *gpart = nullptr;
+    long velown = -1;       // the step whose velocities are in the arrays of this scheme
+    bool velshare = true;
+    void refresh(lexer*, int c);
+    void build(lexer*, fdm*, ghostcell*);
+    void masks(lexer*, int c);
+
+    idiff2_FS *cpu = nullptr;
+    cfd_device *dev = nullptr;
+    bool failed = false;
+    long ncell = 0;
+
+    long oX0=0, oXA=0, oXB=0, oU=0, oV=0, oW=0, oVI=0, oED=0, oOUT=0;
+    long oDN[3]={}, oDP[3]={};
+
+    // per component: the cells of the loop with their cut faces (the byte of the kernel), the cells that
+    // go back and forth, the flags the two were made from
+    std::vector<unsigned char> mask[3], in[3];
+    std::vector<int> sfl[3], sdf[3];      // the flags the byte was made from: made again when they change
+    std::vector<int> pull[3], push[3];
+    std::vector<double> keep;
+
+    long sentcount = -1;
+
+    // predict(): the arrays of F and D, and the components whose x0 is on the device
+    long oFH = 0, oDD = 0;
+    bool x0dev[3] = {false,false,false};
+    bool fsent[3] = {false,false,false};    // predict_send: F and D of the component are on the device
+    double ppred = 0.0, rpred = 0.0;
+    long npred = 0;
+
+    // the explicit evaluation (apply): REEF3D_CFD_DEVICE_APPLY=0 leaves it to idiff2_FS
+    bool applyon = true, appsent = false;
+    double aput = 0.0, arun = 0.0, aget = 0.0, await = 0.0;
+    long asteps = 0;
+    const double *sU = nullptr, *sV = nullptr, *sW = nullptr;
+
+    cfd_device_clock clock;
+};
+
+#endif

@@ -32,9 +32,94 @@ Author: Hans Bihs
 // contact detection
 // ---------------------------------------------------------------------------------------------
 
+// contact margin of a particle velocity bound
+double dem_core::margin_of(double vb) const
+{
+    return 1.5*vb*dtstep + gravity.norm()*dtstep*dtstep + 2.0*slop;
+}
+
+// margin of the contacts of a pair, of a particle with a wall plane (b = -2-plane); other walls: the
+// margin of the step
+double dem_core::pair_margin(int a, int b) const
+{
+    if(marginmode==0 || vbound.size()!=bodies.size() || b==-1)
+    return marginstep;
+    return margin_of(b>=0 ? std::max(vbound[a],vbound[b]) : vbound[a]);
+}
+
 void dem_core::detect(double margin)
 {
     int N = bodies.size();
+
+    // contact margin per pair (marginmode 1). The margin has to cover what two particles can close in this
+    // step, with the velocities after the impulses of the step. One margin from the fastest particle of the
+    // case does that for all pairs, but a single falling stone then gives every pair of a pile at rest the
+    // margin of its fall, and most contacts of the step are pairs that cannot touch. Here each particle has a
+    // velocity bound: its own velocity, and what a neighbour within reach can pass on to it in a collision,
+    // (1+e) m_a/(m_a+m_b) of the bound of the neighbour (the velocity change of b in a central impact; all of
+    // it for e = 1 and equal masses, so a row of elastic spheres has the bound of the striker throughout,
+    // and it falls from neighbour to neighbour otherwise). The pairs come from the broad phase with the
+    // margin of the step; a pair is within reach if its bounding spheres are closer than its margin.
+    if(marginmode==1 && !pairlist)
+    {
+        vbound.assign(N,0.0);
+        // distributed: a ghost or replicated particle may have been reached on another rank
+        for(int n=0; n<N; ++n)
+        {
+            const dem_body &B = bodies[n];
+            if(!B.active)
+            continue;
+            vbound[n] = B.fixed ? 0.0 : B.v.norm() + shapes[B.shape].rbound*B.w.norm();
+            if(hk && (B.ghost || B.tier==1))
+            vbound[n] = std::max(vbound[n],vmaxstep);
+        }
+
+        if(N<2)
+        return;
+
+        pairs.clear();
+        pairlist = true;
+        detect(margin);
+        pairlist = false;
+
+        const size_t np = pairs.size();
+        vector<double> sg(np), fab(np), fba(np);
+        for(size_t k=0; k<np; ++k)
+        {
+            const dem_body &A = bodies[pairs[k].first], &B = bodies[pairs[k].second];
+            sg[k] = (A.x-B.x).norm() - shapes[A.shape].rbound - shapes[B.shape].rbound;
+            double e = 0.5*(mats[A.mat].restitution + mats[B.mat].restitution);
+            // share of the bound of a that b can get, and of b that a can get
+            fab[k] = B.fixed ? 0.0 : (A.fixed ? 0.0 : (1.0+e)*A.m/(A.m+B.m));
+            fba[k] = A.fixed ? 0.0 : (B.fixed ? 0.0 : (1.0+e)*B.m/(A.m+B.m));
+            fab[k] = std::min(fab[k],1.0);
+            fba[k] = std::min(fba[k],1.0);
+        }
+        for(int it=0; it<1000; ++it)
+        {
+            bool changed = false;
+            for(size_t k=0; k<np; ++k)
+            {
+                int a = pairs[k].first, b = pairs[k].second;
+                if(sg[k] >= margin_of(std::max(vbound[a],vbound[b])))
+                continue;
+                if(fab[k]*vbound[a] > vbound[b]*(1.0+1.0e-12)) {vbound[b] = fab[k]*vbound[a]; changed = true;}
+                if(fba[k]*vbound[b] > vbound[a]*(1.0+1.0e-12)) {vbound[a] = fba[k]*vbound[b]; changed = true;}
+            }
+            if(!changed)
+            break;
+        }
+
+        for(size_t k=0; k<np; ++k)
+        {
+            int a = pairs[k].first, b = pairs[k].second;
+            double pm = pair_margin(a,b);
+            if(sg[k] < pm)
+            narrow(a,b,pm);
+        }
+        return;
+    }
+
     if(N<2)
     return;
 
@@ -54,7 +139,12 @@ void dem_core::detect(double margin)
         return;
         double rs = shapes[A.shape].rbound + shapes[Bb.shape].rbound + margin;
         if((A.x-Bb.x).squaredNorm() < rs*rs)
-        narrow(a,b,margin);
+        {
+            if(pairlist)
+            pairs.push_back({a,b});
+            else
+            narrow(a,b,margin);
+        }
     };
 
     if(N<=64 || broadphase==0)
@@ -545,6 +635,8 @@ void dem_core::narrow(int a, int b, double margin)
                 dem_vec n = Bl.R*Sl.sdf_grad(y);
                 if(curved && !Sn.node_contact(q,Bn.R.transpose()*n))
                 continue;
+                if((Sn.type==DEM_BOX || Sn.type==DEM_CYLINDER) && !Sn.node_normal(q,Bn.R.transpose()*n))
+                continue;
                 dem_vec xw = Bn.x + Bn.R*Sn.nodes[q];
                 add(na,nb,int(q) | (side<<23),xw - 0.5*phi*n,n,phi);
             }
@@ -910,7 +1002,7 @@ void dem_core::narrow(int a, int b, double margin)
     }
 }
 
-void dem_core::planes_contacts(double margin)
+void dem_core::planes_contacts(double marginall)
 {
     for(size_t pl=0; pl<planes.size(); ++pl)
     {
@@ -924,6 +1016,7 @@ void dem_core::planes_contacts(double margin)
             if(B.tier==1 && myrank!=0)
             continue;
 
+            const double margin = pair_margin(nb,-2-int(pl));
             const dem_shape &S = shapes[B.shape];
             double dc = P.n.dot(B.x) - P.d;
             if(dc > S.rbound + margin)
@@ -1142,7 +1235,7 @@ void dem_core::reduce()
             for(size_t m=0; m<mem.size(); ++m)
             {
                 const dem_contact &C = contacts[mem[m]];
-                if(pgap[m] <= 0.0 || C.gap <= marginstep/3.0)
+                if(pgap[m] <= 0.0 || C.gap <= pair_margin(C.a,C.b)/3.0)
                 near.push_back(mem[m]);
                 if(C.gap <= gmin + band || pgap[m] <= pmin + band)
                 touch.push_back(mem[m]);

@@ -1,0 +1,7 @@
+# force output of fixed resolved particles in NHFLOW (E 11 2), still water of 0.16 m: a sphere of 40 mm under
+# water (buoyancy rho g V = 0.329 N) and one with its centre at the water level (0.164 N)
+material 1 2650 0.6 0.1
+wall_material 0.6 0.1
+shape 1 sphere 0.02
+fixed 1 1  0.12 0.06 0.08
+fixed 1 1  0.28 0.06 0.16

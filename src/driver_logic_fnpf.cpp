@@ -130,5 +130,8 @@ void driver::logic_fnpf()
 //  Two-layer internal waves: a separate model with its own sigma grids,
 //  replaces the single-layer time stepping
     if(p->A450>0)
+    {
     piw = new fnpf_iwave(p,c,pgc);
+    pprint->attach_iwave(piw);
+    }
 }

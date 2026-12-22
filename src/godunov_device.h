@@ -26,6 +26,7 @@ Architect: Hans Bihs
 
 #include"increment.h"
 #include"convection.h"
+#include"cfd_device.h"
 #include<vector>
 #include<string>
 
@@ -46,15 +47,15 @@ using namespace std;
 // does. The operations and their order are those of godunov::start: in double the result is the
 // one of godunov.
 //
-// This is the harness that checks the kernels against the CPU code, not the fast path: the fields
-// are converted in and out at every call. The time is won when the step stays on the device.
+// The velocities and the level sets go to the device once for the three components of a step
+// (hold), the result comes back per component; the rest of the step is on the CPU.
 //
 // N 59 1, 2 (the momentum carried with the mass flux): the density of the control volumes
 // (cfk_grho), its slopes (cfk_grslope) and the update with the mass flux (cfk_gtermc); N 59 2 with
 // the density of the level set at the half step of its transport on the faces, as godunov.
 //
 // Not on the device (use() says no, with the reason; godunov is taken): N 59 3, N 65 (the
-// semi-Lagrangian air), the mesh refinement (G 1), N 60 1 (Metal).
+// semi-Lagrangian air), the mesh refinement (G 1).
 class godunov_device final : public convection, public increment
 {
 public:
@@ -66,9 +67,29 @@ public:
     // N 60 asks for the device and the run is one it covers; if not, the reason once on rank 0
     static bool use(lexer*);
 
+    // the result of the next calls stays on the device (no read back, nothing added to F, G, H):
+    // result_kept() says whether the last call kept it, arrays() where it lies with the transported
+    // velocity of component c and the flags of its loop, fetch() reads it back and adds it as start().
+    // A kept result is not waited for: its kernels stay in the queue of the device for the kernel that
+    // reads it (the predictor) and the first wait after that; a device that failed is seen there, or
+    // by fetch(), which then lets the CPU scheme make the term
+    void keep_result(bool k) {keepres = k;}
+    bool result_kept() const {return kept && !failed && dev!=nullptr;}
+    bool arrays(int c, cfd_device *&view, long &oun, long &oconv, long &bflag) const;
+    void fetch(lexer*, fdm*, int ipol);
+
+    // the advecting velocities held on the device for the components of this step (hold): where they
+    // lie, if they are the fields u, v, w - for a kernel of another scheme that reads the same
+    // velocities (the cross terms of the diffusion)
+    bool velocities(const double *u, const double *v, const double *w, cfd_device *&view, long &ou, long &ov, long &ow) const;
+
     // N 59: as godunov
-    void consistent_set(field *phi, double dtu) override {cphi=phi; cdt=dtu;}
+    // kept here for the kernels and handed on to the CPU scheme, which takes over if the device fails
+    void consistent_set(field *phi, double dtu) override;
     bool consistent() const override {return true;}
+
+    // the fields of the calls in between are sent once
+    void hold(bool on) override;
 
 private:
     void build(lexer*);
@@ -84,11 +105,23 @@ private:
     long oD[3][2]={}, oWd[3][2]={};
     long oN[3]={}, oP[3]={};        // the cell sizes DXN and the sums DXP(i) + DXP(i-1) of interface_width.h
 
+    cfd_device_clock clock;
+    lexer *plex = nullptr;
+    bool holding = false, held = false;
+    bool keepres = false, kept = false;
+    const double *hU = nullptr, *hV = nullptr, *hW = nullptr;
+
     field *cphi = nullptr;          // N 59: consistent_set
     double cdt = 0.0;
 
-    // the flags of the four loops as bytes
+    // the flags of the four loops as bytes, and the flags they were made from: written again only when
+    // these change (writing the bytes waits for the kernels in the queue)
     long bF[4]={};
+    std::vector<int> sfl[4];
+
+    // the call whose result was kept without a wait: for the CPU scheme if the device turns out to
+    // have failed when the result is fetched
+    field *kf = nullptr, *kU = nullptr, *kV = nullptr, *kW = nullptr;
 };
 
 #endif

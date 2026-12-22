@@ -20,6 +20,10 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"godunov_device.h"
+#include"idiff2_FS_device.h"
+#include"vrans_f.h"
+#include<cstdlib>
 #include"momentum_rk.h"
 #include"lexer.h"
 #include"ckpt_registry.h"
@@ -58,6 +62,7 @@ Author: Hans Bihs
 #include"heat.h"
 #include"concentration.h"
 #include"density_f.h"
+#include"cfd_device.h"
 #include"density_df.h"
 #include"density_comp.h"
 #include"density_conc.h"
@@ -361,16 +366,23 @@ void momentum_rk::step_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixd
     // step, with the mean of u(n) and the predicted u* it amplifies the waves; both were tried.
     if(stages==1)
     {
+        cfd_step_clock::lap(cfd_step_clock::BEGIN);
+
         amr_momentum(p,a,pgc,pvrans,p6dof,0,1);
+        cfd_step_clock::lap(cfd_step_clock::MOMENTUM);
 
         projection(p,a,pgc,a->u,a->v,a->w,1.0);
+        cfd_step_clock::lap(cfd_step_clock::PROJECTION);
 
         amr_ls_transport(p,a,pgc,0);
+        cfd_step_clock::lap(cfd_step_clock::LSTRANSPORT);
 
         if(levelset)
         amr_ls_finish(p,a,pgc,0,true,-1);
+        cfd_step_clock::lap(cfd_step_clock::LSFINISH);
 
         amr_stage_end(p,a,pgc,0);
+        cfd_step_clock::lap(cfd_step_clock::STAGEEND);
 
         return;
     }
@@ -461,8 +473,10 @@ void momentum_rk::amr_twoproj_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *
             pgod->consistent_set(nullptr,0.5*p->dt);
         }
 
+        pconvec->hold(true);
         for(int c=0; c<3; ++c)
         component_onestep(p,a,pgc,pvrans,c,comp(a,urk1,vrk1,wrk1,c),urk1,vrk1,wrk1,comp(a,urk2,vrk2,wrk2,c),0.5,false);
+        pconvec->hold(false);
 
         if(pgod!=nullptr)
         pgod->consistent_set(nullptr,0.0);
@@ -488,8 +502,10 @@ void momentum_rk::amr_twoproj_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *
     if(pgod!=nullptr)
     pgod->consistent_set(frk1,p->dt);
 
+    pconvec->hold(true);
     for(int c=0; c<3; ++c)
     component_onestep(p,a,pgc,pvrans,c,comp(a,urk1,vrk1,wrk1,c),urk2,vrk2,wrk2,comp(a,a->u,a->v,a->w,c),1.0,cn);
+    pconvec->hold(false);
 
     if(pgod!=nullptr)
     pgod->consistent_set(nullptr,0.0);
@@ -663,8 +679,11 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
     if(pgod!=nullptr)
     pgod->consistent_set(frk1,0.0);
 
+    // the velocities of the stage and the level sets are the same for the three components
+    pconvec->hold(true);
     for(int c=0; c<3; ++c)
     component_ssp(p,a,pgc,pvrans,c,s);
+    pconvec->hold(false);
 
     if(pgod!=nullptr)
     pgod->consistent_set(nullptr,0.0);
@@ -724,6 +743,13 @@ void momentum_rk::amr_stage_end(lexer *p, fdm *a, ghostcell *pgc, int s)
 {
     const bool final = (s==stages-1);
 
+    // REEF3D_CFD_DEVICE_TIME=1: where the time of the stage end goes (rank 0, per step)
+    static double tse[4] = {0.0,0.0,0.0,0.0};
+    static long nse = 0;
+    const bool tm = cfd_device_clock::on();
+    double t0 = tm ? cfd_device_clock::now() : 0.0;
+    auto lap = [&](int q){if(tm){const double t=cfd_device_clock::now(); tse[q]+=t-t0; t0=t;}};
+
     if(conservative)
     clear_FGH(p,a);
 
@@ -733,12 +759,36 @@ void momentum_rk::amr_stage_end(lexer *p, fdm *a, ghostcell *pgc, int s)
 
         LOOP
         a->phi(i,j,k) = fout(i,j,k);
+        lap(0);
 
         pgc->start4(p,a->phi,gcval_phi);
+        lap(1);
+
         pupdate->start(p,a,pgc,velout(a,0,s),velout(a,1,s),velout(a,2,s));
+        lap(2);
     }
 
     imex_accumulate(p,a,pgc,s,velout(a,0,s),velout(a,1,s),velout(a,2,s));
+    lap(3);
+
+    if(tm && final)
+    {
+        ++nse;
+
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+        {
+            const double n = double(nse);
+
+            cout<<"N 60 time stage end: per step level set copy "<<tse[0]/n<<" + ghost cells of the level set "<<tse[1]/n
+                <<" + density and viscosity "<<tse[2]/n<<" (loop "<<fluid_update_fsf::tloop/n<<", volume sums "<<fluid_update_fsf::tsum/n
+                <<", ghost cells "<<fluid_update_fsf::tgc/n<<") + velocities of the implicit part "<<tse[3]/n<<" s"<<endl;
+
+            for(int q=0; q<4; ++q)
+            tse[q] = 0.0;
+            fluid_update_fsf::tloop = fluid_update_fsf::tsum = fluid_update_fsf::tgc = 0.0;
+            nse = 0;
+        }
+    }
 }
 
 field& momentum_rk::amr_vel(fdm *a, int c, int s)
@@ -842,6 +892,20 @@ void momentum_rk::ls_rk_ghost(lexer *p, ghostcell *pgc)
 void momentum_rk::ls_rk_all(lexer *p, fdm *a, ghostcell *pgc, field &U, field &V, field &W)
 {
     ls_rk_begin(p,a);
+
+    // N 60: the stages with the level set kept on the device (convection::ls_stages)
+    if(p->N60>0)
+    {
+    ls_band_begin(p,*ls);
+    if(lsband_w>0.0)
+    levelset_band_active = lsband.data();
+    const bool done = pfsfdisc->ls_stages(p,a,pgc,*ls,U,V,W,lsrk_n,gcval_phi);
+    levelset_band_active = nullptr;
+
+    if(done)
+    return;
+    }
+
     for(int st=0; st<lsrk_n; ++st)
     {
         if(st>0)
@@ -948,7 +1012,9 @@ void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool 
     p->reini_iter = final ? p->F44 : MAX(p->F44-1,1);
     if(iters>0)
     p->reini_iter = iters;
+    cfd_step_clock::lap(cfd_step_clock::LSFINISH);
     preini->start(a,p,fout,pgc,pflow);
+    cfd_step_clock::lap(cfd_step_clock::REINI);
     
     // F 69: the local volume correction, after the reinitialisation of the step
     if(final && p->F69>0 && p->G1==0 && !lvc_h.empty())
@@ -1157,9 +1223,30 @@ void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field 
     pgc->start4(p,f,gcval_phi);
 }
 
+// REEF3D_CFD_DEVICE_TIME=1: where the time of the momentum of a step goes (rank 0, at the steps of P 12)
+namespace
+{
+    enum {MT_SRC, MT_PGRAD, MT_RHS, MT_CONV, MT_UPD, MT_DRAG, MT_DIFF, MT_N};
+    double momt[MT_N] = {};
+    long momn = 0;
+    double momt0 = 0.0;
+
+    inline void mom_lap(int k)
+    {
+        if(!cfd_device_clock::on())
+        return;
+
+        const double t = cfd_device_clock::now();
+        momt[k] += t-momt0;
+        momt0 = t;
+    }
+}
+
 void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c, int s)
 {
 	starttime=pgc->timer();
+    if(cfd_device_clock::on())
+    momt0 = cfd_device_clock::now();
 
     field &un  = comp(a,a->u,a->v,a->w,c);     // u(n)
     field &uin = vel(a,c,s);                    // u(s)
@@ -1174,18 +1261,55 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
 
 	sources(p,a,pgc,pvrans,c,uin);
 	rhs(p,a,c);
+    mom_lap(MT_RHS);
 
 	// combine the explicit terms first, then solve the implicit diffusion with the stage weight
+    // N 60: the convection stays on the device and the predictor is made there, into the first
+    // iterate of the diffusion (idiff2_FS_device::predict); the host does nothing of it
+    bool devpred = false;
+
     if(!conservative)
     {
+        godunov_device *gd = devpred_ok(p,pvrans,s) ? dynamic_cast<godunov_device*>(pconvec) : nullptr;
+        idiff2_FS_device *dd = (gd!=nullptr) ? dynamic_cast<idiff2_FS_device*>(pdiff) : nullptr;
+
+        if(dd==nullptr)
+        gd = nullptr;
+
+        // the sweeps of the diffusion read the velocities the convection holds on the device
+        if(c==0)
+        if(idiff2_FS_device *dp = dynamic_cast<idiff2_FS_device*>(pdiff))
+        dp->partner(dynamic_cast<godunov_device*>(pconvec));
+
+        // F and D of the predictor go out before the kernels of the convection are launched: the
+        // convection kept on the device adds nothing to F, and sending waits for the queue
+        if(gd!=nullptr)
+        {
+        dd->predict_send(p,a,pgc,c,F,(imex && imex_use[s]) ? &DC(c) : nullptr);
+        gd->keep_result(true);
+        }
+
         convection_start(p,a,c,uin,U,V,W);
 
-        if(s==0)
+        if(gd!=nullptr)
+        gd->keep_result(false);
+
+        mom_lap(MT_CONV);
+
+        if(gd!=nullptr)
+        {
+            devpred = dd->predict(p,a,pgc,c,gd,F,(imex && imex_use[s]) ? &DC(c) : nullptr,p->dt);
+
+            if(!devpred)
+            gd->fetch(p,a,c+1);
+        }
+
+        if(!devpred && s==0)
         {
         MOMRK_LOOP(c, out(i,j,k) = un(i,j,k) + p->dt*cpor*F(i,j,k); )
         }
 
-        if(s>0)
+        if(!devpred && s>0)
         {
         MOMRK_LOOP(c, out(i,j,k) = as*un(i,j,k) + bs*uin(i,j,k) + bs*p->dt*cpor*F(i,j,k); )
         }
@@ -1207,13 +1331,28 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
         }
     }
 
+    mom_lap(MT_UPD);
+
     // VRANS resistance, point-implicit with the stage weight (B 268 1)
     pvrans->implicit_drag(p,a,c,bs,out,U,V,W);
     if(pwall!=nullptr)
     pwall->implicit(p,a,c,bs,out,U,V,W);
 
     MOMRK_LOOP(c, F(i,j,k) = 0.0; )
+    mom_lap(MT_DRAG);
 
+    // with the predictor of the device, D is in it: cleared only
+    if(devpred && imex && imex_use[s])
+    {
+    field &D = DC(c);
+
+    ILOOP
+    JLOOP
+    KLOOP
+    D(i,j,k) = 0.0;
+    }
+
+    if(!devpred)
     imex_pre(p,a,c,s,out);
     diffusion_start(p,a,pgc,c,out,U,V,W,imex ? imex_g[s] : bs);
 
@@ -1226,6 +1365,25 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     if(s>0)
     {
     MOMRK_LOOP(c, out(i,j,k) += bs*p->dt*cpor*F(i,j,k); )
+    }
+
+    mom_lap(MT_DIFF);
+
+    if(cfd_device_clock::on() && c==2 && s==stages-1)
+    {
+        ++momn;
+
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+        {
+            cout<<"N 60 time momentum: per step sources "<<momt[MT_SRC]/double(momn)<<" + pressure gradient "<<momt[MT_PGRAD]/double(momn)
+                <<" + gravity and rhs "<<momt[MT_RHS]/double(momn)<<" + convection "<<momt[MT_CONV]/double(momn)
+                <<" + update "<<momt[MT_UPD]/double(momn)<<" + drag and wall "<<momt[MT_DRAG]/double(momn)
+                <<" + diffusion "<<momt[MT_DIFF]/double(momn)<<" s"<<endl;
+
+            for(int q=0; q<MT_N; ++q)
+            momt[q] = 0.0;
+            momn = 0;
+        }
     }
 
     double &t = (c==0) ? p->utime : ((c==1) ? p->vtime : p->wtime);
@@ -1531,9 +1689,11 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
 	pturb->isource(p,a);
 	pflow->isource(p,a,pgc,pvrans);
 	bcmom_start(a,p,pgc,pturb,ust,gcval_u);
+	mom_lap(MT_SRC);
 	pswap();
 	ppress->upgrad(p,a,a->eta,a->eta_n);
 	pswap();
+	mom_lap(MT_PGRAD);
     }
 
     if(c==1)
@@ -1541,9 +1701,11 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
 	pturb->jsource(p,a);
 	pflow->jsource(p,a,pgc,pvrans);
 	bcmom_start(a,p,pgc,pturb,ust,gcval_v);
+	mom_lap(MT_SRC);
 	pswap();
 	ppress->vpgrad(p,a,a->eta,a->eta_n);
 	pswap();
+	mom_lap(MT_PGRAD);
     }
 
     if(c==2)
@@ -1551,9 +1713,11 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
 	pturb->ksource(p,a);
 	pflow->ksource(p,a,pgc,pvrans);
 	bcmom_start(a,p,pgc,pturb,ust,gcval_w);
+	mom_lap(MT_SRC);
 	pswap();
 	ppress->wpgrad(p,a,a->eta,a->eta_n);
 	pswap();
+	mom_lap(MT_PGRAD);
     }
 }
 
@@ -1806,6 +1970,17 @@ void momentum_rk::imex_accumulate(lexer *p, fdm *a, ghostcell *pgc, int s, field
 
     MOMRK_LOOP(c, D(i,j,k) += ws*T(i,j,k); )
     }
+}
+
+// N 60: the predictor of the one-step scheme on the device covers the run: no implicit drag or wall,
+// no particles that change the convection (F 81 single phase, FLIP), the convective form. REEF3D_CFD_DEVICE_PREDICTOR=0: on the host
+bool momentum_rk::devpred_ok(lexer *p, vrans *pv, int s)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_PREDICTOR"); return !(e!=nullptr && e[0]=='0');}();
+
+    return on && p->N60>0 && stages==1 && s==0 && !conservative && pwall==nullptr
+        && (ppic==nullptr || (!ppic->singlephase() && !ppic->flip()))
+        && dynamic_cast<vrans_f*>(pv)==nullptr;
 }
 
 field& momentum_rk::DC(int c)

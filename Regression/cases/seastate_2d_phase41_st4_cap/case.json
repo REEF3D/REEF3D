@@ -1,0 +1,18 @@
+{
+  "base": "seastate_2d_phase41_st4_cap_cpu",
+  "ctrl_add": [
+    "N 60 2",
+    "N 62 0"
+  ],
+  "description": "seastate_2d_phase41_st4_cap_cpu on the reference device (N 60 2): the cells scaled to the maximum energy within the sweeps evaluate ST4 again (k_cswind), a cell scaled in a later quadrant takes the tail of its new terms in that sweep only; against the CPU within 1e-2.",
+  "same_as": "seastate_2d_phase41_st4_cap_cpu",
+  "same_as_rtol": 0.01,
+  "tags": [
+    "quick",
+    "2d",
+    "seastate"
+  ],
+  "covers": [
+    "0101: ST4 of the cells the maximum energy scales on the device; the tail of mode 1 for one sweep"
+  ]
+}

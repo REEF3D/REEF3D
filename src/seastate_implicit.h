@@ -28,6 +28,8 @@ Architect: Hans Bihs
 #include<functional>
 #include<memory>
 #include<cstdint>
+#include<string>
+#include<utility>
 
 class lexer;
 class ghostcell;
@@ -255,6 +257,13 @@ cell, the gains with them from the device again. A cell that the maximum
 energy scales is evaluated by its solve as without the device. One rank,
 uniform grid, no spectral sparsity, FAS or source iterations
 (seastate_f::check_keys). Without N 60 nothing changes.
+Stage 2 of the device (N 60, Dropbox Metal GPU/HANDOFF_11_SEASTATE_device.md):
+where the device covers the source terms (not vegetation, A 754; 0101:
+ST4, A 732 3, 4, as well) it computes all of them, the DIA (if any) and the
+split into P and D included, and writes them straight into the kept
+terms (source_cache::pd is its array); the threads only copy the
+spectra in. Also without the DIA (A 733 0) with the wind input. A cell
+that the maximum energy (A 737 1) would scale is left to its solve.
 Phase 6 (seastate_obstacle): faces blocked by obstacles, structures or
 reflecting coasts transmit Kt^2 of the inflow (per frequency for the
 structures of A 725) and return Kr^2 of the outflow into the mirrored
@@ -331,6 +340,29 @@ public:
     double device_fill_seconds() const {return dvs.wall;}
     long device_fills() const {return dvs.fills;}
     double device_cells() const {return dvs.cells;}
+    // N 60, stage 3: the sweeps on the device from n wet cells on (N 62), first order, one rank, without currents,
+    // obstacles and diffraction; the cells, their order and the result are those of the sweep of the CPU (the cells of
+    // a diagonal of the quadrant on the device at the same time, in single precision); a cell the maximum energy
+    // scales (A 737 1) is solved by the CPU in its place in the sweep. The time of the sweeps on the device [s], their number, why the CPU sweeps (empty: it
+    // does not, or it was not asked)
+    void device_sweep_from(int n) {dsw.from = n;}
+    void device_sweep_qc(bool on) {dsw.qc = on;}
+    double device_sweep_seconds() const {return dsw.wall;}
+    long device_sweeps() const {return dsw.sweeps;}
+    long device_sweeps_cpu() const {return dsw.cpu;}
+    long device_sweep_cpu_cells() const {return dsw.cpucells;}
+    long device_sweep_breaks() const {return dsw.breaks;}
+    long device_sweep_rests() const {return dsw.rests;}
+    long device_sweep_gpu_caps() const {return dsw.gcells;}
+    long device_sweep_loads() const {return dsw.loads;}
+    long device_sweep_stores() const {return dsw.stores;}
+    // 0096: the spectra of the sweeps of the device back into the pool (where the quadrant blocks hold the iteration):
+    // before anything reads the pool after the iterations of a step (parameters, output, a checkpoint)
+    void device_spectra_out() {device_sweep_out();}
+    // 0096: Hs of every wet cell of the rank (as seastate_param::hs) from the quadrant blocks of the sweeps, where they
+    // hold the iteration: false where they do not (the pool holds it)
+    bool device_hs(lexer*, fdm_seastate*, std::vector<double> &hs, int nt, double &hmax);
+    const std::string &device_sweep_why() const {return dsw.why;}
 
     // threads per rank (A 798): the tiles of a quadrant sweep, a tile once its two upwind tiles are solved (Phase 13;
     // Phase 7b: the cells of one diagonal i+j = const at the same time); not the surfbeat model
@@ -546,10 +578,11 @@ private:
     int qfill = -1;                     // the quadrant whose sweep evaluates the terms
     int wa = 0, wb = -1;                // the directions evaluated (all quadrants)
     int width = 0;                      // directions kept per frequency (the quadrants other than qfill)
-    int qoff[4] = {-1,-1,-1,-1};        // offset of quadrant q in a kept row, -1: not kept
+    int qoff[4] = {-1,-1,-1,-1};        // offset of quadrant q in the directions kept, -1: not kept (its block: kp)
     int imin = 0, jmin = 0, ni = 0, nj = 0;
     std::vector<int> slot;              // per cell: its slot, -1 none (dry at the allocation, or not managed)
-    std::vector<float> PD;              // per slot: P then D, nsig x width each
+    std::vector<float> PD;              // per slot: 2 nsig width, a block per kept quadrant (kp, kd)
+    float *pd = nullptr;                // ... where they are kept: PD, or (N 60, stage 2) the kept terms of the device
     std::vector<double> etot;           // per slot: E_tot of the evaluation (threshold of the spectral sparsity)
     std::vector<uint8_t> tri;           // per slot: the triads acted
     std::vector<int16_t> tail;          // per slot: the first bin of the diagnostic tail (A 732 3, 4), nsig none
@@ -563,6 +596,16 @@ private:
     bool all = false;
     std::vector<uint8_t> dev;
     std::vector<int> ci, cj, act;
+    // the kept terms of slot s, quadrant q (nq directions), frequency l: P, D (a block per quadrant, qoff*2*nsig in
+    // the slot, nsig x nq of P then of D: a row of a quadrant is whole, for the sweeps of the device)
+    float *kp(int s, int q, int l, int nsig, int nq) const
+    {
+    return pd + size_t(s)*2*nsig*width + size_t(qoff[q])*2*nsig + size_t(l)*nq;
+    }
+    float *kd(int s, int q, int l, int nsig, int nq) const
+    {
+    return kp(s,q,l,nsig,nq) + size_t(nsig)*nq;
+    }
     int slot_of(int ci, int cj) const
     {
     if(!ready || ci<imin || ci>=imin+ni || cj<jmin || cj>=jmin+nj)
@@ -580,9 +623,66 @@ private:
     struct device_stats {double wall = 0.0, cells = 0.0; long fills = 0;};
     device_stats dvs;
     bool device_on() const;
+    bool device_terms() const;          // N 60, stage 2: all source terms on the device (seastate_device::terms)
+    void device_setup(fdm_seastate*);       // the arrays of the device (once, or when the cells change)
     void device_fill(lexer*, fdm_seastate*, const seastate_store *N0, double rdt);
     void device_cell(lexer*, fdm_seastate*, int cslot, int dcell, const float *N0c, double rdt);
     void device_add(fdm_seastate*, int cslot, int dcell);
+    // N 60, stage 3: the state of the sweeps on the device. Per time step (key): whether the case is covered (on, why),
+    // the arrays of the cells (k, c_g, refraction, the depth gradients, the neighbours), the boundary spectra; per
+    // iteration (gen): the cells to solve, u* f_ref of the limiter
+    struct device_sweep_state
+    {
+    int from = 40000;
+    bool init = false, on = false;
+    double key = -1.0e300;
+    long gen = -1;
+    std::string why;
+    double wall = 0.0;
+    long sweeps = 0, cpu = 0;
+    bool cap = false;                           // A 737 1: the cells to scale are found before every sweep
+    bool qc = false;                            // N 69 1: all quadrants at the same time
+    bool rest = false;                          // the CPU sweeps the rest of this iteration (too many cells for it)
+    long cpucells = 0;                          // the cells the CPU solved within the sweeps on the device
+    long breaks = 0;                            // ... the waits of the device for them (the diagonals or steps with them)
+    long rests = 0;                             // the iterations whose rest the CPU swept (too many cells for it)
+    std::vector<double> emx, et, we;            // per slot: the maximum energy (gamma d)^2/4, E_tot now; the weight of a
+                                                // row in E_tot per frequency
+    std::vector<char> cpuc;                     // per slot: not filled by the device in this iteration
+    std::vector<int> kq;                        // the cells the CPU solves in this sweep
+    std::vector<int> dpos[4];                   // per quadrant and slot: its diagonal
+    int ndiag[4] = {0,0,0,0};
+    long qgen = -1;                             // N 69 1: the iteration whose quadrants are all swept
+    std::vector<int> aidx;                      // per slot: its cell in the settled-cell arrays (A 782)
+    std::vector<std::pair<int,int>> bsrc;       // the boundary spectra: (side or -1 for the single spectrum, row)
+    std::vector<int> qm, qw;                    // 0093: per direction its offset and the directions of its block in the
+                                                // quadrant blocks of the spectra of the sweeps (sw_q)
+    bool n0load = false;                        // ... N_old into them at the first sweep of the step
+    bool qin = false;                           // ... the spectra of the sweeps hold the iteration (the pool does not)
+    std::vector<int> syn;                       // ... the slots to bring into the pool for the cells of the CPU
+    std::vector<int> fidx;                      // 0094: per slot its cell of the fill of the iteration (-1: none)
+    long gcells = 0;                            // ... the cells the maximum energy scaled on the device in the sweeps
+    bool keep = false;                          // 0096: the quadrant blocks kept from iteration to iteration (the fill
+                                                // reads them, the pool only at the end of the iterations of a step)
+    long loads = 0, stores = 0;                 // ... the copies into the quadrant blocks and back into the pool
+    bool cur = false, fs = false;               // 0099: currents in a wet cell, the frequency shift in a wet cell
+    double hskey = -1.0;                        // 0097: the step whose wet cells all have a slot (hsok) was checked
+    bool hsok = false;
+    };
+    device_sweep_state dsw;
+    void device_sweep_prepare(lexer*, fdm_seastate*, const seastate_store *N0, const vector<float> &Nb, const int side[4],
+                              bool fshift);
+    bool device_sweep(lexer*, fdm_seastate*, int q, const seastate_store *N0, double rdt, const vector<float> &Nb,
+                      const int side[4], bool refraction, bool fshift);
+    bool device_sweep_step(lexer*, fdm_seastate*, const seastate_store *N0, const vector<float> &Nb, const int side[4],
+                           bool fshift, std::string &why);
+    // the cells the CPU solves within a sweep of the device at one diagonal (or step, N 69 1): (quadrant, slot), the
+    // cells of a quadrant by threads (independent: no cell is a neighbour of another on its diagonal)
+    void device_sweep_cpu(lexer*, fdm_seastate*, const std::vector<std::pair<int,int>> &L, const seastate_store *N0,
+                          double rdt, const vector<float> &Nb, const int side[4], bool refraction, bool fshift);
+    void device_sweep_out();                                                            // 0093: the spectra back into the pool
+    void device_sweep_end();                    // 0096: after the last sweep of an iteration: back into the pool unless kept
+    void device_sweep_sync(fdm_seastate*, const std::vector<int> &slots, bool to);      // 0093: slots to/from the pool
     vector<int> wlo, whi;               // window of directions solved per frequency (quadrant index)
     vector<double> thr;                 // threshold per frequency (action density)
     // the active ranges are shared with the copies of the solver that work the threads (A 798)

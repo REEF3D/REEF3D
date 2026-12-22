@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_coral_tlp_pretension_n60_2",
+ "env": {
+  "REEF3D_FNPF_DEVICE_STEPFILL": "0"
+ },
+ "same_as": "fnpf_3d_coral_tlp_pretension_n60_2",
+ "same_as_rtol": 0.0,
+ "description": "fnpf_3d_coral_tlp_pretension_n60_2 without the fields of every step for the regression dump (REEF3D_FNPF_DEVICE_STEPFILL=0): the host holds the band of the body and the columns around CORAL's points only (device_points); the same final state, 6DOF and CORAL outputs as fnpf_3d_coral_tlp_pretension_n60_2, bit for bit.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "6dof",
+  "floating",
+  "coral",
+  "mooring"
+ ],
+ "covers": [
+  "FNPF device (N 60 2): CORAL's sampled kinematics from the columns around its points, against the whole grid"
+ ],
+ "architect": "Hans Bihs"
+}

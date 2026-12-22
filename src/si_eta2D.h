@@ -110,7 +110,7 @@ public:
     slice *stor = nullptr;
 
 private:
-    void assemble(lexer*, slice&, slice&, slice&, slice&, double);
+    void assemble(lexer*, slice&, slice&, slice&, slice&, double, int i, int j, int n);   // row n of (i,j): its own indices
     void run(lexer*, ghostcell*, solver2D*, slice&);
 
     matrix2D M;

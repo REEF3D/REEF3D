@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_break_crest",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_break_crest",
+ "same_as_rtol": 1e-05,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_3d_break_crest on the reference device in double (N 60 3): the crest tracking and the viscosity of A 350 4 by the CPU's routine on the host with the stage values of the device, the damping on the device; same_as the CPU run within 1e-5; same_as_atol for the cross-flow V of the flume, which is only round-off.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF device breaking A 350 4 (N 60 3)"
+ ],
+ "architect": "Hans Bihs"
+}

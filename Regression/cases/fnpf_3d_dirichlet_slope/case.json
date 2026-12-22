@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_dirichlet",
+ "control_add": [
+  "G 10 1"
+ ],
+ "files": [
+  "geo.dat"
+ ],
+ "description": "fnpf_3d_dirichlet over a bed that slopes up by 1 % from the inflow face (geo.dat): the bed row of the Laplace equation at the inflow face with its KBEDBC part and the ghost node below the bed of the inflow ghost column (patch FNPF_device/0018). The CPU run of the two device cases.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave",
+  "geodat"
+ ],
+ "covers": [
+  "FNPF B 98 3 with a sloping bed at the inflow face: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

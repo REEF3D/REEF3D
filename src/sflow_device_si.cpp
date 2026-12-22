@@ -283,8 +283,14 @@ void sflow_device::si_vcycle()
 
         si_level(l);
         P.col=0;
+        //  mb_fuse: sil_smooth0 and the half sweep of colour 1 in one launch (sil_smooth01, the same numbers)
+        if(xfuse)
+        {const int a[5]={si_la(l,4),si_la(l,5),si_la(l,0),si_la(l,1),si_la(l,3)}; launch(SIK_SMOOTH01,a,5,sly[l],slx[l]);}
+        else
+        {
         {const int a[3]={si_la(l,4),si_la(l,5),si_la(l,3)}; launch(SIK_SMOOTH0,a,3,sly[l],slx[l]);}
         si_half(l,1);
+        }
 
         if(l==L-1)
         {
@@ -340,11 +346,18 @@ void sflow_device::si_sums(int part,int row,int slot)
     {const int a[2]={row,SIA_SC}; launch(SIK_SUM2,a,2,1,1);}
 }
 
-//  a0.a1 -> slot, a0.a0 -> 1
+//  a0.a1 -> slot, a0.a0 -> 1 (multi-block on the GPU alone, mb_fuse: the two sums in one launch, sil_sums2)
 void sflow_device::si_dots(int a0,int a1,int slot)
 {
     si_level(0);
     {const int a[4]={a0,a1,SIA_PART1,SIA_PART2}; launch(SIK_DOT2,a,4,snb,nx);}
+    if(xfuse && cfuse)
+    {
+        P.slot=slot;
+        const int a[5]={SIA_PART1,SIA_ROW1,SIA_PART2,SIA_ROW2,SIA_SC};
+        launch_one(SIK_SUMS2,a,5,1024);
+        return;
+    }
     si_sums(SIA_PART1,SIA_ROW1,slot);
     si_sums(SIA_PART2,SIA_ROW2,1);
 }
@@ -790,9 +803,9 @@ void sflow_device::si_stage_b(int s)
             diffusion(p,E,L,W,SFA_UH0,SFA_VH0);
         }
 
-        {const int a[19]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
-                          idiff ? SIA_UHD : SFA_UH0,idiff ? SIA_VHD : SFA_VH0,SFA_MET};
-         launch(SIK_PRED,a,19,ny,nx);}
+        {const int a[22]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
+                          idiff ? SIA_UHD : SFA_UH0,idiff ? SIA_VHD : SFA_VH0,SFA_MET,E,L,SFA_DEP};
+         launch(SIK_PRED,a,22,ny,nx);}
 
         return;
     }
@@ -837,9 +850,9 @@ void sflow_device::si_stage_f(int s)
     if(idiff)
     diffusion(p,E,L,W,UHs,VHs);
 
-    {const int a[19]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
-                      idiff ? SIA_UHD : UHs,idiff ? SIA_VHD : VHs,SFA_MET};
-     launch(SIK_PRED,a,19,ny,nx);}
+    {const int a[22]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
+                      idiff ? SIA_UHD : UHs,idiff ? SIA_VHD : VHs,SFA_MET,E,L,SFA_DEP};
+     launch(SIK_PRED,a,22,ny,nx);}
 }
 
 //  4.-6. face predictor and the eta system for the increment of the level
@@ -1088,8 +1101,13 @@ void sflow_device::si_sweep()
 //  --------------------------------------------------------- the time step
 //  sflow_timestep_SI: dt = min( 2 N 47/max(flowfac (|u|/dx + |v|/dy)), cap ), the cap A 228 in seconds or the
 //  gravity wave Courant number (10; A 228 < 0: -A 228) over the wet cells
-bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
+//  the launches of the reduction of si_timestep (several devices: all start, then each finishes its time step)
+void sflow_device::si_timestep_launch()
 {
+    if(tslaunched)
+    return;
+    tslaunched=true;
+
     //  F 50 2/3: the time step of the CPU sees the wet cells of the outflow sides at the level of the outflow
     //  (sflow_eta::depth_update sets it before sflow_timestep_SI, for the cells wet before its sweep: the flags before
     //  the sweep at the end of the step); the level of these cells is restored after the reduction
@@ -1104,6 +1122,12 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
 
     if(nout>0)
     {const int a[4]={SIA_OL,SFA_ETA0+le,SFA_EL0+le,SIA_OLV}; launch(SFK_OUTRS,a,4,nout,1);}
+}
+
+bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
+{
+    si_timestep_launch();
+    tslaunched=false;
 
     const double t0=si_now();
     const bool good=be->sync(fail);
@@ -1195,6 +1219,9 @@ void sflow_device::mb_prec_dot(int slot)
 {
     si_vcycle();
     si_level(0);
+    //  mb_fuse: z not masked - the V cycle starts from zero (sil_smooth0 sets every cell), r is zero outside the rows (so
+    //  are their terms of r.z), the update of p and the copies of the directions take z on rows only
+    if(!xfuse)
     {const int a[2]={SIA_Z,SIA_MBM}; launch(SIK_MBMASK,a,2,ny,nx);}
     si_dots(SIA_R,SIA_Z,slot);
 }
@@ -1211,8 +1238,13 @@ void sflow_device::mb_pupd(int col,int slot)
 void sflow_device::mb_ap_dot()
 {
     si_level(0);
+    if(xfuse)
+    {const int a[6]={SIA_PP,SIA_AXS,SIA_AYS,SIA_DG,SIA_AP,SIA_MBM}; launch(SIK_APM,a,6,ny,nx);}
+    else
+    {
     {const int a[5]={SIA_PP,SIA_AXS,SIA_AYS,SIA_DG,SIA_AP}; launch(SIK_AP,a,5,ny,nx);}
     {const int a[2]={SIA_AP,SIA_MBM}; launch(SIK_MBMASK,a,2,ny,nx);}
+    }
     {const int a[3]={SIA_PP,SIA_AP,SIA_PART1}; launch(SIK_DOT,a,3,snb,nx);}
     si_sums(SIA_PART1,SIA_ROW1,0);
 }
@@ -1312,13 +1344,168 @@ void sflow_device::mb_wd_end()
     si_islands(sdry);
 }
 
-long sflow_device::mb_changed(const std::vector<long> &rows) const
+namespace
 {
+template<class R> long mb_changed_r(const char *base,long pw,long pw0,const std::vector<long> &rows)
+{
+    const R *a=(const R*)(base+pw), *b=(const R*)(base+pw0);
     long n=0;
     for(long q : rows)
-    if((get(SIA_PW,q)>0.5) != (get(SIA_PW0,q)>0.5))
-    ++n;
+    n+=((a[q]>R(0.5)) != (b[q]>R(0.5))) ? 1 : 0;
     return n;
+}
+}
+
+long sflow_device::mb_changed(const std::vector<long> &rows) const
+{
+    if(bits==32)
+    return mb_changed_r<float>(base,off[SIA_PW],off[SIA_PW0],rows);
+    return mb_changed_r<double>(base,off[SIA_PW],off[SIA_PW0],rows);
+}
+
+//  ------------------------------------------------- multi-block grids with the GPU alone
+//  a launch whose arguments n are the arrays arr[n] of the grids dv[n] (one command stream, sflow_device_backend::share)
+void sflow_device::xlaunch(int k,int na,const sflow_device *const *dv,const int *arr,int gx,int gy)
+{
+    sfl_launch L;
+    L.k=k;
+    L.na=na;
+    L.gx=gx;
+    L.gy=gy;
+    long ao[32];
+    sflow_device_backend *own[32];
+    for(int n=0;n<na;++n)
+    {
+        ao[n]=dv[n]->off[arr[n]];
+        own[n]=dv[n]==this ? nullptr : dv[n]->be;
+        L.a[n]=n;
+    }
+
+    const double t0=si_now();
+    be->launch_x(P,L,ao,own);
+    if(prof)
+    {
+        std::string e;
+        const double g0=be->busy();
+        be->sync(e);
+        const double g1=be->busy();
+        ktime[k]+=(g1>0.0) ? g1-g0 : si_now()-t0;
+        ++kcnt[k];
+    }
+    tlaunch+=si_now()-t0;
+    ++nlaunch;
+}
+
+void sflow_device::mb_share(sflow_device &lead)
+{
+    if(&lead!=this)
+    be->share(lead.be);
+}
+
+void sflow_device::mb_xlist(const std::vector<long> &dq,const std::vector<long> &sq,long at)
+{
+    for(size_t m=0;m<dq.size();++m)
+    {
+        set(SIA_XQD,at+(long)m,(double)dq[m]);
+        set(SIA_XQS,at+(long)m,(double)sq[m]);
+    }
+}
+
+void sflow_device::mb_xcopy(const sflow_device &src,const std::vector<int> &a,const std::vector<int> &ab,long at,long n)
+{
+    if(n<=0)
+    return;
+
+    const int lx=P.lx, ly=P.ly, col=P.col;
+    P.lx=(int)at;
+    P.ly=(int)n;
+
+    for(size_t k0=0;k0<a.size();k0+=6)
+    {
+        const int m=(int)std::min<size_t>(6,a.size()-k0);
+        const sflow_device *dv[14];
+        int arr[14];
+        dv[0]=this; arr[0]=SIA_XQD;
+        dv[1]=this; arr[1]=SIA_XQS;
+        for(int r=0;r<6;++r)
+        {
+            const int k=a[k0+(r<m ? r : 0)];
+            dv[2+2*r]=this; arr[2+2*r]=k;
+            dv[3+2*r]=&src; arr[3+2*r]=k;
+        }
+        P.col=m;
+        xlaunch(SIK_XCP,14,dv,arr,(int)n,1);
+    }
+
+    for(size_t k0=0;k0<ab.size();k0+=2)
+    {
+        const int m=(int)std::min<size_t>(2,ab.size()-k0);
+        const sflow_device *dv[6];
+        int arr[6];
+        dv[0]=this; arr[0]=SIA_XQD;
+        dv[1]=this; arr[1]=SIA_XQS;
+        for(int r=0;r<2;++r)
+        {
+            const int k=ab[k0+(r<m ? r : 0)];
+            dv[2+2*r]=this; arr[2+2*r]=k;
+            dv[3+2*r]=&src; arr[3+2*r]=k;
+        }
+        P.col=m;
+        xlaunch(SIK_XCPB,6,dv,arr,(int)n,1);
+    }
+
+    P.lx=lx; P.ly=ly; P.col=col;
+}
+
+void sflow_device::mb_xfill_pp(const sflow_device &src,long at,long n,int col,int slot)
+{
+    if(n<=0)
+    return;
+
+    const int lx=P.lx, ly=P.ly, c0=P.col, s0=P.slot;
+    P.lx=(int)at;
+    P.ly=(int)n;
+    P.col=col;
+    P.slot=slot;
+    const sflow_device *dv[6]={this,this,this,&src,&src,&src};
+    const int arr[6]={SIA_XQD,SIA_XQS,SIA_PP,SIA_PP,SIA_Z,SIA_SC};
+    xlaunch(SIK_XFPP,6,dv,arr,(int)n,1);
+    P.lx=lx; P.ly=ly; P.col=c0; P.slot=s0;
+}
+
+void sflow_device::mb_xsum(const std::vector<sflow_device*> &D,int s0,int s1)
+{
+    sflow_device &d=*D[0];
+    const int lx=d.P.lx, col=d.P.col, slot=d.P.slot;
+    const sflow_device *dv[16];
+    int arr[16];
+    for(int n=0;n<16;++n)
+    {
+        dv[n]=D[n<(int)D.size() ? n : 0];
+        arr[n]=SIA_SC;
+    }
+    d.P.lx=(int)D.size();
+    d.P.slot=s0;
+    d.P.col=s1;
+    d.xlaunch(SIK_XSUM,16,dv,arr,1,1);
+    d.P.lx=lx; d.P.col=col; d.P.slot=slot;
+}
+
+void sflow_device::mb_cgini(double r0)
+{
+    const double c=P.c;
+    P.c=r0>=0.0 ? r0 : -1.0;
+    {const int a[1]={SIA_SC}; launch(XK_CGINI,a,1,1,1);}
+    P.c=c;
+}
+
+void sflow_device::mb_xr_tol(int slot,double ctol)
+{
+    si_level(0);
+    P.ctol=ctol;
+    P.slot=slot;
+    {const int a[5]={SIA_SC,SIA_PP,SIA_AP,SIA_D,SIA_R}; launch(SIK_XR,a,5,ny,nx);}
+    P.ctol=0.0;
 }
 
 void sflow_device::mb_copy_arrays(const sflow_device &src,const std::vector<int> &a,const std::vector<int> &ab,

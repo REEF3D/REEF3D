@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_phase35_surf",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "seastate_2d_phase35_surf",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase35_surf with all source terms on the reference device (N 60 2, stage 2 of Dropbox Metal GPU/HANDOFF_11_SEASTATE_device.md): wind input, whitecapping, the DIA, Battjes-Janssen breaking, friction, triads and the split into P and D in single precision, written into the kept terms; the cells the maximum energy would scale left to their solve; within 1e-4 of the CPU run (regression.py ranks)",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_device stage 2: sdt_rows, sdt_cell, sdt_bins (breaking, friction, triads, A 737 1)",
+  "seastate_implicit::device_fill with the terms"
+ ]
+}

@@ -76,15 +76,23 @@ float seastate_vtp::node_wet(lexer *p, fdm_seastate *e, slice &f)
     return count>0 ? float(sum/double(count)) : 0.0f;
 }
 
-void seastate_vtp::write_scalar(lexer *p, fdm_seastate *e, slice &f, ofstream &result)
+// the appended data go into one buffer, written to the file at once (a write of every value took about 50 ms per
+// print of 90 000 cells)
+static inline void vtp_put(std::vector<char> &buf, const void *x, size_t n)
+{
+    const char *c = (const char*)x;
+    buf.insert(buf.end(),c,c+n);
+}
+
+void seastate_vtp::write_scalar(lexer *p, fdm_seastate *e, slice &f, std::vector<char> &buf)
 {
     iin=sizeof(float)*p->pointnum2D;
-    result.write((char*)&iin, sizeof(int));
+    vtp_put(buf,&iin,sizeof(int));
 
     TPSLICELOOP
     {
     ffn=node_wet(p,e,f);
-    result.write((char*)&ffn, sizeof(float));
+    vtp_put(buf,&ffn,sizeof(float));
     }
 }
 
@@ -162,83 +170,89 @@ void seastate_vtp::print2D(lexer *p, fdm_seastate *e, ghostcell *pgc)
 
     //----------------------------------------------------------------------------
 
+    std::vector<char> buf;
+    const size_t nsc = size_t(nscalar) + xfield.size();
+    buf.reserve(4*size_t(p->pointnum2D)*(3 + nsc) + 16*size_t(p->polygon_sum) + 4*(4 + nsc));
+
     // XYZ: still water level
     iin=sizeof(float)*p->pointnum2D*3;
-    result.write((char*)&iin, sizeof(int));
+    vtp_put(buf,&iin,sizeof(int));
     TPSLICELOOP
     {
     ffn=p->XN[IP1];
-    result.write((char*)&ffn, sizeof(float));
+    vtp_put(buf,&ffn,sizeof(float));
 
     ffn=p->YN[JP1];
-    result.write((char*)&ffn, sizeof(float));
+    vtp_put(buf,&ffn,sizeof(float));
 
     ffn=p->wd;
-    result.write((char*)&ffn, sizeof(float));
+    vtp_put(buf,&ffn,sizeof(float));
     }
 
-    write_scalar(p,e,e->Hs,result);
-    write_scalar(p,e,e->Tm01,result);
-    write_scalar(p,e,e->Tm10,result);
-    write_scalar(p,e,e->Tp,result);
-    write_scalar(p,e,e->dir,result);
-    write_scalar(p,e,e->spread,result);
+    write_scalar(p,e,e->Hs,buf);
+    write_scalar(p,e,e->Tm01,buf);
+    write_scalar(p,e,e->Tm10,buf);
+    write_scalar(p,e,e->Tp,buf);
+    write_scalar(p,e,e->dir,buf);
+    write_scalar(p,e,e->spread,buf);
 
     // depth: all fluid cells (sl_ipol4)
     iin=sizeof(float)*p->pointnum2D;
-    result.write((char*)&iin, sizeof(int));
+    vtp_put(buf,&iin,sizeof(int));
     TPSLICELOOP
     {
     ffn=float(p->sl_ipol4(e->depth));
-    result.write((char*)&ffn, sizeof(float));
+    vtp_put(buf,&ffn,sizeof(float));
     }
 
     // wet: fraction of active neighbour cells
     iin=sizeof(float)*p->pointnum2D;
-    result.write((char*)&iin, sizeof(int));
+    vtp_put(buf,&iin,sizeof(int));
     TPSLICELOOP
     {
     ffn=0.25f*float(e->wet(i,j)+e->wet(i+1,j)+e->wet(i,j+1)+e->wet(i+1,j+1));
-    result.write((char*)&ffn, sizeof(float));
+    vtp_put(buf,&ffn,sizeof(float));
     }
 
     for(size_t q=0; q<xfield.size(); ++q)
-    write_scalar(p,e,*xfield[q],result);
+    write_scalar(p,e,*xfield[q],buf);
 
     // connectivity
     iin=sizeof(int)*p->polygon_sum*3;
-    result.write((char*)&iin, sizeof(int));
+    vtp_put(buf,&iin,sizeof(int));
     SLICEBASELOOP
     {
     // triangle 1
     iin=int(e->nodeval(i-1,j-1))-1;
-    result.write((char*)&iin, sizeof(int));
+    vtp_put(buf,&iin,sizeof(int));
 
     iin=int(e->nodeval(i,j-1))-1;
-    result.write((char*)&iin, sizeof(int));
+    vtp_put(buf,&iin,sizeof(int));
 
     iin=int(e->nodeval(i,j))-1;
-    result.write((char*)&iin, sizeof(int));
+    vtp_put(buf,&iin,sizeof(int));
 
     // triangle 2
     iin=int(e->nodeval(i-1,j-1))-1;
-    result.write((char*)&iin, sizeof(int));
+    vtp_put(buf,&iin,sizeof(int));
 
     iin=int(e->nodeval(i,j))-1;
-    result.write((char*)&iin, sizeof(int));
+    vtp_put(buf,&iin,sizeof(int));
 
     iin=int(e->nodeval(i-1,j))-1;
-    result.write((char*)&iin, sizeof(int));
+    vtp_put(buf,&iin,sizeof(int));
     }
 
     // offset of connectivity
     iin=sizeof(int)*p->polygon_sum;
-    result.write((char*)&iin, sizeof(int));
+    vtp_put(buf,&iin,sizeof(int));
     for(n=0;n<p->polygon_sum;++n)
     {
     iin=(n+1)*3;
-    result.write((char*)&iin, sizeof(int));
+    vtp_put(buf,&iin,sizeof(int));
     }
+
+    result.write(buf.data(),std::streamsize(buf.size()));
 
     vtp3D::footer(result);
 

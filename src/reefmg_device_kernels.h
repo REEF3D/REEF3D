@@ -158,6 +158,7 @@ namespace rmg_kern
     }
 
     inline void rmg_barrier(){}
+    inline void rmg_tbarrier(){}
 
     inline float rmg_sqrt(float x){return std::sqrt(x);}
 }
@@ -168,6 +169,7 @@ namespace rmg_kern
 
 #define device
 #define constant const
+#define threadgroup
 
 RMG_DEVICE_SOURCE(
 
@@ -806,6 +808,37 @@ inline void rmg_apply(const rmg_lp P, int m, int r, int k, int mode,
     y[q] = (mode!=0) ? f[q] - a : a;
 }
 
+//  rmg_apply on a level 0 of several grids (RMG_RS): a neighbour that stands for a cell of another grid takes the
+//  value of that cell
+inline float rmg_ring_u(const device float *u, const device int *rs, int q)
+{
+    const int s = rs[q];
+    return (s>=0) ? u[s] : u[q];
+}
+
+inline void rmg_apply_ring(const rmg_lp P, int m, int r, int k, int mode,
+                           const device float *f, const device float *u, device float *y,
+                           const device float *cp, const device float *cn,
+                           const device float *cs, const device float *cw,
+                           const device float *ce, const device float *ct,
+                           const device float *cb, const device int *rs)
+{
+    if(m>=P.hh)
+    return;
+    const rmg_ijk x = rmg_cell(m,r,k,P.ny);
+    if(!x.ok || x.i>=P.nx)
+    return;
+    const int q = rmg_q(x.i,x.j,x.k,P.hh,P.si,P.sk);
+    const int o = (1-2*x.c)*P.hh;
+    float a = cp[q]*u[q] + cn[q]*rmg_ring_u(u,rs,q+P.si+o) + cs[q]*rmg_ring_u(u,rs,q-P.si+o)
+                         + cw[q]*rmg_ring_u(u,rs,q+o+x.b) + ce[q]*rmg_ring_u(u,rs,q+o+x.b-1);
+    if(x.k<P.nz-1)
+    a += ct[q]*u[q+P.sk];
+    if(x.k>0)
+    a += cb[q]*u[q-P.sk];
+    y[q] = (mode!=0) ? f[q] - a : a;
+}
+
 //  ------------------------------------ level 0 without its stored rows (N 27)
 //  FNPF (matrix_diag::fnpf_columns, written by reefmg_core::device_upload):
 //  mc holds 16 planes of one layer each, plane c at c*sk, the column (i,j) at
@@ -1293,6 +1326,8 @@ struct rmg_dfp
     int mode;
     float ah, al;     // the scalars of the update: alpha (or beta) ...
     float bh, bl;     // ... and omega, in double-float
+    int sc;           // 1: the scalars (and the mode of rmg_df_xr) from the scalar area of outer_df_gpu instead
+    int pad;
 };
 
 inline rmg_df rmg_dfv(float h, float l)
@@ -1364,6 +1399,198 @@ inline rmg_df rmg_df_acc(const rmg_df s, float a, float b)
     const rmg_df p = rmg_two_prod(a,b);
     const rmg_df t = rmg_two_sum(s.h,p.h);
     return rmg_dfv(t.h,s.l + (t.l + p.l));
+}
+
+//  a / b: the quotient of the leading parts, corrected once by the remainder
+inline rmg_df rmg_df_div(const rmg_df a, const rmg_df b)
+{
+    const float q1 = a.h/b.h;
+    const rmg_df r = rmg_df_sub(a,rmg_df_mulf(b,q1));
+    const float q2 = r.h/b.h;
+    return rmg_quick_two_sum(q1,q2);
+}
+
+//  a > b
+inline bool rmg_df_gt(const rmg_df a, const rmg_df b)
+{
+    return a.h>b.h || (a.h==b.h && a.l>b.l);
+}
+
+//  ---------------------------------------- the outer BiCGStab with its scalars on the device
+//  reefmg_device::outer_df_gpu: the scalars of reefmg_device::outer_df in double-float (pairs h, l) and the state
+//  of the iteration in a scalar area after the partial sums of RMG_DD; the gate of the kernels of the iteration
+//  (RMG_DFS_RUN while it goes on, RMG_DFS_RUN2 while its second half does) as in krylov_gpu. rmg_df_step: one
+//  threadgroup; the partial sums of the last kernel (part[t] and part[g+t]) summed, then one step of the scalar
+//  arithmetic of outer_df (op). The stop test |r| / |b| > tol as |r|^2 / |b|^2 > tol^2.
+enum {RMG_DFS_RUN=0, RMG_DFS_RUN2, RMG_DFS_DONE, RMG_DFS_IT, RMG_DFS_HALF, RMG_DFS_MAXIT,
+      RMG_DFS_RHO=8, RMG_DFS_RHO1=10, RMG_DFS_ALPHA=12, RMG_DFS_OMEGA=14, RMG_DFS_BETA=16, RMG_DFS_BN2=18,
+      RMG_DFS_RN2=20, RMG_DFS_SN2=22, RMG_DFS_TOL2=24, RMG_DFS_N=32};
+enum {RMG_DFOP_INIT=0, RMG_DFOP_BEGIN, RMG_DFOP_ALPHA, RMG_DFOP_S, RMG_DFOP_OMEGA, RMG_DFOP_R};
+
+struct rmg_dfk
+{
+    int op, first, g, tolrel;   // tolrel: the tolerance relative to the first residual (outer_df's tol < 0)
+    float th, tl, maxit, pad;   // the tolerance in double-float
+};
+
+inline rmg_df rmg_dfs_get(const device float *s, int k)
+{
+    return rmg_dfv(s[k],s[k+1]);
+}
+
+inline void rmg_dfs_set(device float *s, int k, const rmg_df v)
+{
+    s[k] = v.h;
+    s[k+1] = v.l;
+}
+
+inline void rmg_df_step(constant rmg_dfk &K, unsigned tid, unsigned tg, const device rmg_df *part, device float *s,
+                        threadgroup rmg_df *sh)
+{
+    const rmg_df z = rmg_dfv(0.0f,0.0f);
+    rmg_df d1 = z, d2 = z;
+
+    if(K.op!=RMG_DFOP_BEGIN)
+    {
+        rmg_df a1 = z, a2 = z;
+        for(int t=int(tid); t<K.g; t+=int(tg))
+        {
+            a1 = rmg_df_add(a1,part[t]);
+            a2 = rmg_df_add(a2,part[K.g+t]);
+        }
+        sh[tid] = a1;
+        sh[tg+tid] = a2;
+        rmg_tbarrier();
+        if(tid!=0u)
+        return;
+        for(int t=0; t<int(tg); ++t)
+        {
+            d1 = rmg_df_add(d1,sh[t]);
+            d2 = rmg_df_add(d2,sh[int(tg)+t]);
+        }
+    }
+    else
+    if(tid!=0u)
+    return;
+
+    const rmg_df one = rmg_dfv(1.0f,0.0f);
+
+    if(K.op==RMG_DFOP_INIT)
+    {
+        // d1 = (b,b), d2 = (r,r) of rmg_df_resid
+        rmg_dfs_set(s,RMG_DFS_BN2,d1);
+        rmg_dfs_set(s,RMG_DFS_RN2,d2);
+        rmg_dfs_set(s,RMG_DFS_RHO,one);
+        rmg_dfs_set(s,RMG_DFS_RHO1,d2);
+        rmg_dfs_set(s,RMG_DFS_ALPHA,one);
+        rmg_dfs_set(s,RMG_DFS_OMEGA,one);
+        rmg_dfs_set(s,RMG_DFS_BETA,z);
+        rmg_dfs_set(s,RMG_DFS_SN2,z);
+        const rmg_df tol = rmg_dfv(K.th,K.tl);
+        rmg_df t2 = rmg_df_mul(tol,tol);
+        if(K.tolrel!=0 && d1.h>0.0f)
+        t2 = rmg_df_mul(t2,rmg_df_div(d2,d1));
+        rmg_dfs_set(s,RMG_DFS_TOL2,t2);
+        s[RMG_DFS_IT] = 0.0f;
+        s[RMG_DFS_MAXIT] = K.maxit;
+        s[RMG_DFS_HALF] = 0.0f;
+        s[RMG_DFS_RUN] = 0.0f;
+        s[RMG_DFS_RUN2] = 0.0f;
+        s[RMG_DFS_DONE] = d1.h>0.0f ? 0.0f : 3.0f;
+        return;
+    }
+
+    if(K.op==RMG_DFOP_BEGIN)
+    {
+        s[RMG_DFS_RUN] = 0.0f;
+        s[RMG_DFS_RUN2] = 0.0f;
+        if(s[RMG_DFS_DONE]!=0.0f)
+        return;
+        const rmg_df q = rmg_df_div(rmg_dfs_get(s,RMG_DFS_RN2),rmg_dfs_get(s,RMG_DFS_BN2));
+        if(!(rmg_df_gt(q,rmg_dfs_get(s,RMG_DFS_TOL2)) && s[RMG_DFS_IT]<s[RMG_DFS_MAXIT]))
+        {
+            s[RMG_DFS_DONE] = 1.0f;
+            return;
+        }
+        const rmg_df rho1 = rmg_dfs_get(s,RMG_DFS_RHO1);
+        if(rho1.h==0.0f)
+        {
+            s[RMG_DFS_DONE] = 2.0f;
+            return;
+        }
+        if(K.first==0)
+        {
+            const rmg_df beta = rmg_df_mul(rmg_df_div(rho1,rmg_dfs_get(s,RMG_DFS_RHO)),
+                                           rmg_df_div(rmg_dfs_get(s,RMG_DFS_ALPHA),rmg_dfs_get(s,RMG_DFS_OMEGA)));
+            rmg_dfs_set(s,RMG_DFS_BETA,beta);
+        }
+        rmg_dfs_set(s,RMG_DFS_RHO,rho1);
+        s[RMG_DFS_HALF] = 0.0f;
+        s[RMG_DFS_RUN] = 1.0f;
+        s[RMG_DFS_RUN2] = 1.0f;
+        return;
+    }
+
+    if(s[RMG_DFS_RUN]==0.0f)
+    return;
+
+    if(K.op==RMG_DFOP_ALPHA)
+    {
+        // d1 = (rhat, v)
+        if(d1.h==0.0f)
+        {
+            s[RMG_DFS_DONE] = 2.0f;
+            s[RMG_DFS_RUN] = 0.0f;
+            s[RMG_DFS_RUN2] = 0.0f;
+            return;
+        }
+        rmg_dfs_set(s,RMG_DFS_ALPHA,rmg_df_div(rmg_dfs_get(s,RMG_DFS_RHO),d1));
+        return;
+    }
+
+    if(K.op==RMG_DFOP_S)
+    {
+        // d1 = (s,s): converged with s, the second half is left out and x += alpha y only
+        rmg_dfs_set(s,RMG_DFS_SN2,d1);
+        if(!rmg_df_gt(rmg_df_div(d1,rmg_dfs_get(s,RMG_DFS_BN2)),rmg_dfs_get(s,RMG_DFS_TOL2)))
+        {
+            s[RMG_DFS_HALF] = 1.0f;
+            s[RMG_DFS_RUN2] = 0.0f;
+        }
+        return;
+    }
+
+    if(K.op==RMG_DFOP_OMEGA)
+    {
+        // d1 = (t,t), d2 = (t,s)
+        if(s[RMG_DFS_HALF]==0.0f)
+        rmg_dfs_set(s,RMG_DFS_OMEGA,d1.h>0.0f ? rmg_df_div(d2,d1) : z);
+        return;
+    }
+
+    if(K.op==RMG_DFOP_R)
+    {
+        // d1 = (r,r), d2 = (rhat, r)
+        s[RMG_DFS_IT] += 1.0f;
+        if(s[RMG_DFS_HALF]!=0.0f)
+        {
+            rmg_dfs_set(s,RMG_DFS_RN2,rmg_dfs_get(s,RMG_DFS_SN2));
+            s[RMG_DFS_DONE] = 1.0f;
+            return;
+        }
+        rmg_dfs_set(s,RMG_DFS_RN2,d1);
+        rmg_dfs_set(s,RMG_DFS_RHO1,d2);
+        if(s[RMG_DFS_OMEGA]==0.0f)
+        {
+            s[RMG_DFS_DONE] = 2.0f;
+            return;
+        }
+        // the stop test of the next BEGIN, here: the host sees a converged solve at the sync after the
+        // iteration that converged it, and the iterations queued after it are gated from their start
+        if(!(rmg_df_gt(rmg_df_div(d1,rmg_dfs_get(s,RMG_DFS_BN2)),rmg_dfs_get(s,RMG_DFS_TOL2))
+             && s[RMG_DFS_IT]<s[RMG_DFS_MAXIT]))
+        s[RMG_DFS_DONE] = 1.0f;
+    }
 }
 
 //  the same cheap arithmetic for the rows of rmg_df_cellrow: a + b and a b with one
@@ -1697,9 +1924,9 @@ inline void rmg_df_apply(const rmg_dfp P, unsigned t,
 //  s = r - alpha v in place of r, its single-precision copy s1; partial sum of (s,s)
 inline void rmg_df_supd(const rmg_dfp P, unsigned t,
                         device rmg_df *r, const device rmg_df *v, device float *s1,
-                        device rmg_df *part)
+                        device rmg_df *part, const device float *ks)
 {
-    const rmg_df al = rmg_dfv(P.ah,P.al);
+    const rmg_df al = P.sc!=0 ? rmg_dfs_get(ks,RMG_DFS_ALPHA) : rmg_dfv(P.ah,P.al);
     rmg_df a1 = rmg_dfv(0.0f,0.0f);
     for(int q=int(t); q<P.n; q+=P.g)
     {
@@ -1717,14 +1944,17 @@ inline void rmg_df_supd(const rmg_dfp P, unsigned t,
 inline void rmg_df_xr(const rmg_dfp P, unsigned t,
                       device rmg_df *x, const device float *y, const device float *z,
                       device rmg_df *r, const device rmg_df *tv, const device float *h,
-                      device rmg_df *part)
+                      device rmg_df *part, const device float *ks)
 {
-    const rmg_df al = rmg_dfv(P.ah,P.al), om = rmg_dfv(P.bh,P.bl);
+    // outer_df_gpu: the scalars and the mode (0 where s converged) from the scalar area
+    const rmg_df al = P.sc!=0 ? rmg_dfs_get(ks,RMG_DFS_ALPHA) : rmg_dfv(P.ah,P.al);
+    const rmg_df om = P.sc!=0 ? rmg_dfs_get(ks,RMG_DFS_OMEGA) : rmg_dfv(P.bh,P.bl);
+    const int mode = P.sc!=0 ? (ks[RMG_DFS_HALF]!=0.0f ? 0 : 1) : P.mode;
     rmg_df a1 = rmg_dfv(0.0f,0.0f), a2 = rmg_dfv(0.0f,0.0f);
     for(int q=int(t); q<P.n; q+=P.g)
     {
         rmg_df xq = rmg_df_add(x[q],rmg_df_mulf(al,y[q]));
-        if(P.mode!=0)
+        if(mode!=0)
         {
             xq = rmg_df_add(xq,rmg_df_mulf(om,z[q]));
             const rmg_df rq = rmg_df_sub(r[q],rmg_df_mul(om,tv[q]));
@@ -1741,10 +1971,342 @@ inline void rmg_df_xr(const rmg_dfp P, unsigned t,
 //  p = r + beta (p - omega v), single precision from the leading parts
 //  (beta in ah, omega in bh)
 inline void rmg_df_p(const rmg_dfp P, unsigned t,
-                     device float *p, const device rmg_df *r, const device rmg_df *v)
+                     device float *p, const device rmg_df *r, const device rmg_df *v, const device float *ks)
 {
+    const float beta = P.sc!=0 ? ks[RMG_DFS_BETA] : P.ah;
+    const float omega = P.sc!=0 ? ks[RMG_DFS_OMEGA] : P.bh;
     for(int q=int(t); q<P.n; q+=P.g)
-    p[q] = r[q].h + P.ah*(p[q] - P.bh*v[q].h);
+    p[q] = r[q].h + beta*(p[q] - omega*v[q].h);
+}
+
+//  ------------------------------------------------------ the tiled smoothing
+//  reefmg_device::cycle on one level with rx = ry = 2 in two launches instead of one per half-sweep:
+//    mode 0  the pre-smoothing and the residual-restriction to the next level (k_smooth .. k_restrict)
+//    mode 1  the prolongation and the post-smoothing (k_prolong, k_smooth ..)
+//  One threadgroup per tile of TT x TT columns. Its threadgroup memory holds u of the tile and a halo of H
+//  columns (W = TT + 2 H per side, every layer); every half-sweep is done in it, each on the columns whose
+//  distance from the tile (|di| + |dj|) still lets the later half-sweeps and the residual see correct values
+//  (half-sweep s of n: up to n-1-s, plus 1 for the residual), so the tile's own columns end as the sweeps
+//  over the whole level leave them. The level is read from memory once and the tile written once, instead
+//  of once per half-sweep. The same arithmetic per column as rmg_smooth_mf, rmg_smooth_h, rmg_smooth,
+//  rmg_restrict_residual(_mf) and rmg_prolong: red-black line Gauss-Seidel does not read the old values of
+//  the colour it smooths, so the order of the columns does not matter.
+//  zero (mode 0): from u = 0 as reefmg_device::smooth's first half-sweep: the colour of half-sweep 0 keeps
+//  the old u of the columns it does not smooth, the other colour (the j-halo too) is zero. The tile writes its
+//  own columns (and in zero mode the zeroed j-halo at the ends of its rows) into another array than the one
+//  it reads; the halo rows and columns of that array are not written (finite, and not coupled).
+struct rmg_tile
+{
+    rmg_lp P;       // the level
+    rmg_tp T;       // the level and the next coarser one
+    int W, TT, H;   // region side, tile side, halo
+    int n;          // half-sweeps
+    int col;        // bit s: the colour of half-sweep s
+    int zero;
+    int mode;
+    int mf;         // level 0, N 27: 1 the regular columns smoothed from their column data, 2 their residual too
+};
+
+//  the bilinear correction of rmg_prolong at fine cell (i,j,k)
+inline float rmg_prolong_at(const rmg_tp T, int i, int j, int k, const device float *cu)
+{
+    int I = i, Ia = i, J = j, Ja = j;
+    float wx = 1.0f, wy = 1.0f;
+
+    if(T.rx==2)
+    {
+        I = i >> 1;
+        Ia = (i&1) ? I+1 : I-1;
+        wx = 0.75f;
+    }
+    if(T.ry==2)
+    {
+        J = j >> 1;
+        Ja = (j&1) ? J+1 : J-1;
+        wy = 0.75f;
+    }
+    Ia = Ia<0 ? 0 : (Ia>T.cnx-1 ? T.cnx-1 : Ia);
+    Ja = Ja<0 ? 0 : (Ja>T.cny-1 ? T.cny-1 : Ja);
+
+    const float w00 = wx*wy, w10 = (1.0f-wx)*wy, w01 = wx*(1.0f-wy), w11 = (1.0f-wx)*(1.0f-wy);
+
+    const int bI  = k*T.csk + (I +1)*T.csi;
+    const int bIa = k*T.csk + (Ia+1)*T.csi;
+    const int pJ  = (J +1)>>1, pJa = (Ja+1)>>1;
+
+    const float c00 = cu[bI  + ((I +J )&1)*T.chh + pJ ];
+    const float c10 = cu[bIa + ((Ia+J )&1)*T.chh + pJ ];
+    const float c01 = cu[bI  + ((I +Ja)&1)*T.chh + pJa];
+    const float c11 = cu[bIa + ((Ia+Ja)&1)*T.chh + pJa];
+
+    return w00*c00 + w10*c10 + w01*c01 + w11*c11;
+}
+
+//  the distance |di| + |dj| of column (i,j) from the tile at (i0,j0)
+inline int rmg_tile_dist(int i, int j, int i0, int j0, int tt)
+{
+    const int di = i<i0 ? i0-i : (i>i0+tt-1 ? i-(i0+tt-1) : 0);
+    const int dj = j<j0 ? j0-j : (j>j0+tt-1 ? j-(j0+tt-1) : 0);
+    return di + dj;
+}
+
+//  one column (i,j) at place t0 of the region, the smoothing of rmg_smooth_mf / _h / rmg_smooth on U;
+//  the neighbours i+1, i-1, j+1, j-1 at t0+W, t0-W, t0+1, t0-1
+inline void rmg_tile_column(constant rmg_tile &X, int i, int j, int t0, int zero,
+                            threadgroup float *U, const device float *f,
+                            const device rmg_h *an, const device rmg_h *as,
+                            const device rmg_h *aw, const device rmg_h *ae,
+                            const device rmg_h *ab, const device rmg_h *hc,
+                            const device float *cti, const device unsigned char *act,
+                            const device float *cn, const device float *cs,
+                            const device float *cw, const device float *ce,
+                            const device float *cb, const device float *ctc,
+                            const device float *mc, const device float *ml)
+{
+    const rmg_lp P = X.P;
+    const int sk = P.sk, nz = P.nz, W = X.W, R = X.W*X.W;
+    const int q0 = rmg_q(i,j,0,P.hh,P.si,sk);
+
+    if(X.mf!=0 && nz<=64 && mc[4*sk+q0]>0.0f)
+    {
+        float tc[64];
+        float tcp = 0.0f, prev = 0.0f;
+        for(int k=0; k<nz; ++k)
+        {
+            const int q = q0 + k*sk, t = t0 + k*R;
+            const rmg_c7 c = rmg_mf_row(mc,ml,q0,sk,k,nz);
+            const float inv = (k==0) ? 1.0f/c.p : 1.0f/(c.p - c.b*tcp);
+            tcp = c.t*inv;
+            tc[k] = tcp;
+            float r = f[q];
+            if(zero==0)
+            r -= c.n*U[t+W] + c.s*U[t-W] + c.w*U[t+1] + c.e*U[t-1];
+            if(k>0)
+            r -= c.b*prev;
+            r *= inv;
+            U[t] = r;
+            prev = r;
+        }
+
+        for(int k=nz-2; k>=0; --k)
+        {
+            const int t = t0 + k*R;
+            U[t] -= tc[k]*U[t+R];
+        }
+        return;
+    }
+
+    bool any = false;
+    for(int k=0; k<nz; ++k)
+    if(act[q0+k*sk]!=0)
+    {
+        any = true;
+        break;
+    }
+    if(!any)
+    return;
+
+    float prev = 0.0f;
+    if(P.h16!=0)
+    {
+        for(int k=0; k<nz; ++k)
+        {
+            const int q = q0 + k*sk, t = t0 + k*R;
+            float r = f[q]*cti[q];
+            if(zero==0)
+            r -= rmg_hf(an[q])*U[t+W] + rmg_hf(as[q])*U[t-W] + rmg_hf(aw[q])*U[t+1] + rmg_hf(ae[q])*U[t-1];
+            if(k>0)
+            r -= rmg_hf(ab[q])*prev;
+            U[t] = r;
+            prev = r;
+        }
+
+        for(int k=nz-2; k>=0; --k)
+        {
+            const int q = q0 + k*sk, t = t0 + k*R;
+            U[t] -= rmg_hf(hc[q])*U[t+R];
+        }
+        return;
+    }
+
+    for(int k=0; k<nz; ++k)
+    {
+        const int q = q0 + k*sk, t = t0 + k*R;
+        float r = f[q];
+        if(zero==0)
+        r -= cn[q]*U[t+W] + cs[q]*U[t-W] + cw[q]*U[t+1] + ce[q]*U[t-1];
+        if(k>0)
+        r -= cb[q]*prev;
+        r *= cti[q];
+        U[t] = r;
+        prev = r;
+    }
+
+    for(int k=nz-2; k>=0; --k)
+    {
+        const int q = q0 + k*sk, t = t0 + k*R;
+        U[t] -= ctc[q]*U[t+R];
+    }
+}
+
+//  f - A u at fine cell (i,j,k), place t of the region: rmg_resid_at / rmg_resid_at_mf on U
+inline float rmg_tile_resid(constant rmg_tile &X, int i, int j, int k, int t,
+                            threadgroup float *U, const device float *f,
+                            const device float *cp, const device float *cn,
+                            const device float *cs, const device float *cw,
+                            const device float *ce, const device float *ct,
+                            const device float *cb,
+                            const device float *mc, const device float *ml)
+{
+    const rmg_lp P = X.P;
+    const int W = X.W, R = X.W*X.W;
+    const int qc = rmg_q(i,j,0,P.hh,P.si,P.sk);
+    const int q = qc + k*P.sk;
+    if(X.mf==2 && mc[4*P.sk+qc]>0.0f)
+    {
+        const rmg_c7 c = rmg_mf_row(mc,ml,qc,P.sk,k,P.nz);
+        float y = c.p*U[t] + c.n*U[t+W] + c.s*U[t-W] + c.w*U[t+1] + c.e*U[t-1];
+        if(k<P.nz-1)
+        y += c.t*U[t+R];
+        if(k>0)
+        y += c.b*U[t-R];
+        return f[q] - y;
+    }
+    float y = cp[q]*U[t] + cn[q]*U[t+W] + cs[q]*U[t-W] + cw[q]*U[t+1] + ce[q]*U[t-1];
+    if(k<P.nz-1)
+    y += ct[q]*U[t+R];
+    if(k>0)
+    y += cb[q]*U[t-R];
+    return f[q] - y;
+}
+
+//  tile (gx,gy); work item tid of tg does every tg-th column of every step. u is read from u and written to
+//  uo, another array: the tiles read the halos of their neighbours as they were before the launch
+inline void rmg_tile_run(constant rmg_tile &X, int gx, int gy, unsigned tid, unsigned tg,
+                         threadgroup float *U,
+                         const device float *f, const device float *u, device float *uo,
+                         const device rmg_h *an, const device rmg_h *as,
+                         const device rmg_h *aw, const device rmg_h *ae,
+                         const device rmg_h *ab, const device rmg_h *hc,
+                         const device float *cti, const device unsigned char *act,
+                         const device float *cp, const device float *cn,
+                         const device float *cs, const device float *cw,
+                         const device float *ce, const device float *ct,
+                         const device float *cb, const device float *ctc,
+                         const device float *mc, const device float *ml,
+                         device float *cf, device float *cu)
+{
+    const rmg_lp P = X.P;
+    const int W = X.W, R = X.W*X.W, nz = P.nz;
+    const int i0 = gx*X.TT, j0 = gy*X.TT;
+    const int ia = i0 - X.H, ja = j0 - X.H;
+    const int zc = 1 - (X.col&1);    // zero: the colour set to zero
+
+    //  1. u of the region (mode 1 with the prolongation)
+    for(int c=int(tid); c<R; c+=int(tg))
+    {
+        const int a = c / W, b = c - a*W;
+        const int i = ia + a, j = ja + b;
+        const bool inlay = (i>=-1 && i<=P.nx && j>=-1 && j<=P.ny);
+        if(!inlay || rmg_tile_dist(i,j,i0,j0,X.TT)>X.H)
+        {
+            for(int k=0; k<nz; ++k)
+            U[c+k*R] = 0.0f;
+            continue;
+        }
+        const bool inner = (i>=0 && i<P.nx && j>=0 && j<P.ny);
+        const int q0 = rmg_q(i,j,0,P.hh,P.si,P.sk);
+        const bool zc0 = (X.zero!=0 && i>=0 && i<P.nx && ((i+j)&1)==zc);
+        for(int k=0; k<nz; ++k)
+        {
+            const int q = q0 + k*P.sk;
+            float v = zc0 ? 0.0f : u[q];
+            if(X.mode==1 && inner && act[q]!=0)
+            v = u[q] + rmg_prolong_at(X.T,i,j,k,cu);
+            U[c+k*R] = v;
+        }
+    }
+    rmg_tbarrier();
+
+    //  2. the half-sweeps
+    for(int s=0; s<X.n; ++s)
+    {
+        const int colour = (X.col>>s)&1;
+        const int dmax = X.n-1-s + (X.mode==0 ? 1 : 0);
+        const int zs = (X.zero!=0 && s==0) ? 1 : 0;
+        for(int c=int(tid); c<R; c+=int(tg))
+        {
+            const int a = c / W, b = c - a*W;
+            const int i = ia + a, j = ja + b;
+            if(i<0 || i>=P.nx || j<0 || j>=P.ny || ((i+j)&1)!=colour)
+            continue;
+            if(rmg_tile_dist(i,j,i0,j0,X.TT)>dmax)
+            continue;
+            rmg_tile_column(X,i,j,c,zs,U,f,an,as,aw,ae,ab,hc,cti,act,cn,cs,cw,ce,cb,ctc,mc,ml);
+        }
+        rmg_tbarrier();
+    }
+
+    //  3. mode 0: the residual-restriction of the tile's coarse columns (rmg_restrict_residual)
+    if(X.mode==0)
+    {
+        const rmg_tp T = X.T;
+        const int h = X.TT/2;
+        for(int c=int(tid); c<h*h; c+=int(tg))
+        {
+            const int A = c / h, B = c - A*h;
+            const int I = gx*h + A, J = gy*h + B;
+            if(I>=T.cnx || J>=T.cny)
+            continue;
+
+            const int f0 = 2*I, g0 = 2*J;
+            const int f1 = (f0+1<T.fnx) ? f0+1 : -1;
+            const int g1 = (g0+1<T.fny) ? g0+1 : -1;
+            const int t00 = (f0-ia)*W + (g0-ja);
+
+            for(int k=0; k<nz; ++k)
+            {
+                const int t = t00 + k*R;
+                const float r00 = rmg_tile_resid(X,f0,g0,k,t,U,f,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+                float sm = r00;
+
+                if(f1>=0 && g1>=0)
+                {
+                    const float r01 = rmg_tile_resid(X,f0,g1,k,t+1,U,f,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+                    const float r10 = rmg_tile_resid(X,f1,g0,k,t+W,U,f,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+                    const float r11 = rmg_tile_resid(X,f1,g1,k,t+W+1,U,f,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+                    sm = (((r00 + r01) + r10) + r11)*0.25f;
+                }
+                else if(f1>=0)
+                sm = (r00 + rmg_tile_resid(X,f1,g0,k,t+W,U,f,cp,cn,cs,cw,ce,ct,cb,mc,ml))*0.5f;
+                else if(g1>=0)
+                sm = (r00 + rmg_tile_resid(X,f0,g1,k,t+1,U,f,cp,cn,cs,cw,ce,ct,cb,mc,ml))*0.5f;
+
+                const int qc = rmg_q(I,J,k,T.chh,T.csi,T.csk);
+                cf[qc] = sm;
+                cu[qc] = 0.0f;
+            }
+        }
+    }
+
+    //  4. the tile's columns back (zero: the j-halo of the zeroed colour at the ends of its rows as well)
+    for(int c=int(tid); c<X.TT*(X.TT+2); c+=int(tg))
+    {
+        const int a = c / (X.TT+2), b = c - a*(X.TT+2) - 1;
+        const int i = i0 + a, j = j0 + b;
+        if(i>=P.nx)
+        continue;
+        const int q0 = rmg_q(i,j,0,P.hh,P.si,P.sk);
+        if(b>=0 && b<X.TT && j<P.ny)
+        {
+            const int t0 = (i-ia)*W + (j-ja);
+            for(int k=0; k<nz; ++k)
+            uo[q0+k*P.sk] = U[t0+k*R];
+        }
+        else if(X.zero!=0 && ((i+j)&1)==zc && ((j==-1) || (j==P.ny && j0+X.TT>=P.ny)))
+        for(int k=0; k<nz; ++k)
+        uo[q0+k*P.sk] = 0.0f;
+    }
 }
 
 //  ------------------------------------------------------------ the tail
@@ -1866,5 +2428,6 @@ inline void rmg_tail_run(constant rmg_tail &X, device char *B, unsigned tid, uns
 
 #undef device
 #undef constant
+#undef threadgroup
 
 #endif

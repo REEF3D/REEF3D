@@ -27,7 +27,7 @@ Architect: Hans Bihs
 #include <vector>
 #include <algorithm>
 
-namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail; struct rmg_dfp;}
+namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail; struct rmg_dfp; struct rmg_tile;}
 
 //  The REEFMG preconditioner on a device (N 16).
 //
@@ -70,7 +70,10 @@ enum rmg_array {RMG_P=0, RMG_N, RMG_S, RMG_W, RMG_E, RMG_T, RMG_B, RMG_TC, RMG_T
                 RMG_KR, RMG_KP, RMG_KV, RMG_KY, RMG_KZ, RMG_KT, RMG_KD, RMG_MC, RMG_ML,
                 RMG_PL, RMG_NL, RMG_SL, RMG_WL, RMG_EL, RMG_TL, RMG_BL, RMG_MCL, RMG_MLL,
                 RMG_DX, RMG_DB, RMG_DR, RMG_DV, RMG_DT,
-                RMG_DP, RMG_DH, RMG_DS, RMG_DY, RMG_DZ, RMG_DD, RMG_NARRAY};
+                RMG_DP, RMG_DH, RMG_DS, RMG_DY, RMG_DZ, RMG_DD, RMG_RS, RMG_U2, RMG_NARRAY};
+
+//  RMG_U2: the second u of a level for the tiled smoothing (k_tile), which writes u into the other one of
+//  U and U2 (its tiles read the halos of their neighbours)
 
 //  RMG_MC, RMG_ML: level 0 without its stored rows (N 27, FNPF): RMG_MCN planes of one
 //  layer of per-column data, and the per-layer factors (4 nz floats), see rmg_mf_row in
@@ -90,6 +93,10 @@ const int RMG_MCN=16;
 //  RMG_DX, RMG_DB, RMG_DR, RMG_DV, RMG_DT; the single ones p, the shadow residual, s, y = V p,
 //  z = V s: RMG_DP, RMG_DH, RMG_DS, RMG_DY, RMG_DZ; RMG_DD the partial sums (2 RMG_DOTG pairs)
 
+//  RMG_RS: level 0 of several grids in one hierarchy (rmg_level_desc::ring, NHFLOW multi-block eta system on a
+//  device): for every place of the level the place whose value the operator of the Krylov solve (k_apply) reads
+//  there instead of its own, -1 none; the cells around a grid that stand for cells of another grid.  The V-cycle
+//  does not read it (the grids are uncoupled there: one V-cycle of every grid at once)
 //  work items of a dot product, each summing every RMG_DOTG-th entry
 const int RMG_DOTG=16384;
 //  floats after the partial sums in RMG_KD: the scalars of krylov_gpu (rmg_kern::RMG_KS_*) and the sums of k_ksum
@@ -97,6 +104,10 @@ const int RMG_KSN=640;
 //  work items of the outer_df kernels: RMG_DOTG unless REEFMG_DF_ITEMS (environment) sets
 //  another number, up to RMG_DFGMAX (the size of RMG_DD)
 const int RMG_DFGMAX=65536;
+//  floats after the partial sums in RMG_DD: the scalars of outer_df_gpu (rmg_kern::RMG_DFS_*)
+const int RMG_DFSN=64;
+//  the threadgroup of k_df_step (outer_df_gpu)
+const unsigned RMG_DFSTEP_TG=256;
 
 //  Byte offsets of the arrays of one level in a single block of memory, each
 //  aligned to 256 bytes; floats, except RMG_ACT (one byte per cell) and the
@@ -114,7 +125,7 @@ struct rmg_layout
     int hh,si;   // entries per colour of a row, row length (see reefmg_device_kernels.h)
     long sk;     // plane
 
-    rmg_layout(int nx,int ny,int nz,bool h16,bool kry=false,bool mf=false,bool df=false)
+    rmg_layout(int nx,int ny,int nz,bool h16,bool kry=false,bool mf=false,bool df=false,bool ring=false)
     {
         hh=(ny+3)/2;
         si=2*hh;
@@ -140,7 +151,8 @@ struct rmg_layout
             if(a==RMG_MLL) n=(df && mf)? 4L*nz*4 : 0;
             if(a>=RMG_DX && a<=RMG_DT) n=df? N*8 : 0;
             if(a>=RMG_DP && a<=RMG_DZ) n=df? N*4 : 0;
-            if(a==RMG_DD) n=df? 2L*RMG_DFGMAX*8 : 0;
+            if(a==RMG_DD) n=df? 2L*RMG_DFGMAX*8 + RMG_DFSN*4L : 0;
+            if(a==RMG_RS) n=ring? N*4 : 0;
             o+=(n+255)/256*256;
         }
         bytes=o;
@@ -154,6 +166,7 @@ struct rmg_level_desc
     int kry;        // level 0: the vectors of the Krylov solve (krylov()), 0 or 1
     int mf=0;       // level 0: the per-column data of N 27 (RMG_MC, RMG_ML): 0, 1 or 2, see RMG_MCN
     int df=0;       // level 0: the arrays of the outer iteration in double-float (N 28, outer_df())
+    int ring=0;     // level 0: the ring sources of the Krylov operator (RMG_RS)
 };
 
 class reefmg_device
@@ -209,6 +222,7 @@ public:
                    double tol,int maxit,double &relres);
     //  krylov_gpu's waits for the stop since the last reset_vcycles()
     long krylov_polls() const {return npoll;}
+    long krylov_queued() const {return nkq;}    // the iterations krylov_gpu queued (gated ones included)
     //  the iterations krylov_gpu queues before its first poll (the count of the last solve): a caller with two kinds
     //  of solve on one device (NHFLOW: the projection and the diffusion) keeps one count for each
     int batch() const {return kbatch;}
@@ -224,6 +238,14 @@ public:
     //  -1 if the device failed (the caller's sync reports it).  Needs rmg_level_desc::df.
     int outer_df(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
                  double tol,int maxit,double &relres,double &bn);
+    //  outer_df() with the scalars and the stop on the device, as krylov_gpu for krylov(): the sums of the partial
+    //  sums and the scalar arithmetic of every step in one kernel (k_df_step, double-float, in the scalar area
+    //  after the partial sums of RMG_DD), the kernels of an iteration after the stop gated (kgate on that area),
+    //  the update kernels reading their scalars there (dfp's sc). The host queues a batch of iterations (as many
+    //  as the last solve needed) and waits once instead of at every dot product. The same iteration as outer_df
+    //  but for the scalars in double-float (about 48 bits) instead of double. Same arguments and results.
+    int outer_df_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
+                     double tol,int maxit,double &relres,double &bn);
     int df_items() const {return dfg;}
     //  outer_df's iterations since the last reset_vcycles()
     long outer_iterations() const {return nouter;}
@@ -246,7 +268,7 @@ public:
 
     //  V-cycles run since the last reset (vcycle and krylov)
     long vcycles() const {return nvc;}
-    void reset_vcycles(){nvc=0; nouter=0; npoll=0;}
+    void reset_vcycles(){nvc=0; nouter=0; npoll=0; nkq=0;}
 
     int levels() const {return (int)desc.size();}
     const rmg_level_desc& level(int l) const {return desc[l];}
@@ -263,6 +285,29 @@ public:
     //  tail, every step its own dispatch).
     void set_tail_columns(long c){tailcols=c;}
     long tail_columns() const {return tailcols;}
+
+    //  The tiled smoothing (rmg_tile_run): on a level of at least tile_min columns (nx ny) that is coarsened
+    //  by 2 in x and y, not periodic and above the tail, the pre-smoothing with the residual-restriction is
+    //  one launch and the prolongation with the post-smoothing another, instead of one launch per half-sweep:
+    //  each tile of columns does every half-sweep in threadgroup memory with a halo of its neighbours, so the
+    //  level is read and written once per launch. The same arithmetic per column; u ends in the other one of
+    //  U and U2 after each launch (two per level and V-cycle: back in U). Off by default: on the M3 Max the
+    //  tiles (18 x 18 columns in 32 kB) are slower than the half-sweeps one launch each (FNPF basin 1200 x 1200
+    //  x 12: level 0 3.3 ms per launch against 3.0 ms for the ten launches it replaces, the coarse levels 1.5 to
+    //  2 times slower), the smoother reads its couplings again in every half-sweep either way.
+    //  REEFMG_DEVICE_TILE=1 (or set_tile(1)) switches it on, REEFMG_DEVICE_TILE_MIN sets tile_min (default
+    //  4096).
+    //  Skip (REEFMG_DEVICE_SKIP, default 1): the second and later V-cycles of vcycle() leave out their first
+    //  half-sweep on level 0 when it smooths the colour the last half-sweep of the previous V-cycle smoothed
+    //  (f unchanged): red-black line smoothing does not read the old values of the colour it smooths, so it
+    //  would give the same values again.
+    void set_tile(int t){tile=t;}
+    int tile_mode() const {return tile;}
+    void set_skip(int s){skip=s;}
+    //  the tile side of level l (0: not tiled), from the last V-cycle queued
+    int tile_side(int l) const {return (l>=0 && l<(int)tside.size())? tside[l] : 0;}
+    //  "  tiled smoothing: levels 0-2 (18 x 18 columns)" or "" (none tiled)
+    std::string tile_info() const;
     //  first level of the tail of a hierarchy of nuse levels; nuse if none
     int tail_level(int nuse) const;
 
@@ -276,6 +321,8 @@ protected:
     virtual void k_factor(int l)=0;
     virtual void k_wrap(int l,int a)=0;      // periodic halo of array a of level l
     virtual void k_zero(int l,int a)=0;
+    //  every tile of level l (rmg_tile_run): u from array uin, into array uout (both as they are, no amap)
+    virtual void k_tile(int l,const rmg_kern::rmg_tile &X,int uin,int uout)=0;
     //  the Krylov solve, level 0 (arrays of level l):
     //  y = A u (f < 0) or y = f - A u, at every cell of the level
     virtual void k_apply(int l,int f,int u,int y)=0;
@@ -305,8 +352,16 @@ protected:
     virtual void k_df_supd(double alpha)=0;
     virtual void k_df_xr(double alpha,double omega,int mode)=0;
     virtual void k_df_p(double beta,double omega)=0;
-    //  the scalars of an outer_df kernel: alpha, omega (or beta, omega) in double-float
+    //  the scalars of an outer_df kernel: alpha, omega (or beta, omega) in double-float; with dfsc set
+    //  (outer_df_gpu) the kernels read them from the scalar area instead
     rmg_kern::rmg_dfp dfp(int mode,double a,double b) const;
+    int dfsc=0;
+    //  outer_df_gpu: the sum of the partial sums of the last kernel and one step of the scalars (one
+    //  threadgroup; never gated)
+    virtual void k_df_step(int op,int first,double tol,int tolrel,int maxit)=0;
+    //  the scalar area of outer_df_gpu, and the area the gate reads: RMG_KD's (krylov_gpu) or RMG_DD's
+    float* df_scalars(){return (float*)arr(0,RMG_DD)+4L*RMG_DFGMAX;}
+    int gsel=0;
     //  sync, then the partial sums of RMG_DD in double
     bool dfdots(double &d1,double &d2);
 
@@ -320,18 +375,28 @@ protected:
     int fa=RMG_F, ua=RMG_U;
     int amap(int l,int a) const
     {
+        if(a==RMG_U && l<(int)ualt.size() && ualt[l]) return RMG_U2;
         if(l==0 && a==RMG_F) return fa;
         if(l==0 && a==RMG_U) return ua;
         return a;
     }
+    //  k_tile: u of level l in RMG_U2 (between the two tiled launches of a V-cycle)
+    std::vector<char> ualt;
+    //  k_tile's parameters for n half-sweeps of the colours col (bit s), mode 0 (pre-smoothing, zero: from
+    //  u = 0) or 1 (post-smoothing); false if level l is not tiled
+    bool tile_plan(int l,int nuse,int n,int col,bool zero,int mode,rmg_kern::rmg_tile &X) const;
+    //  the tiled launch: u from the current array into the other one
+    void tile_run(int l,const rmg_kern::rmg_tile &X);
 
     //  krylov(): y = V(x) with the V-cycle of vcycle(), and the two dot
     //  products queued last (sync, then the partial sums in double)
     void kprecond(int x,int y,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle);
     bool kdots(double &d1,double &d2);
 
-    void smooth(int l,int sweeps,int dir,bool from_zero=false);
-    void cycle(int l,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,bool from_zero=false);
+    //  skip_first: leave out the first half-sweep (see set_skip)
+    void smooth(int l,int sweeps,int dir,bool from_zero=false,bool skip_first=false);
+    void cycle(int l,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,bool from_zero=false,
+               bool skip_first=false);
 
     //  build(): the layouts, and the byte offset of every level from 1 on
     //  in the block of the coarse levels; returns the block's size
@@ -348,10 +413,16 @@ protected:
     bool h16=false;
     long tailcols=2048;
     int tail0=-1;               // tail of the V-cycle being queued
+    int tile=0;                 // see set_tile
+    int skip=1;                 // see set_skip
+    long tilemin=4096;
+    std::vector<int> tside;     // see tile_side
     long nvc=0;                 // see vcycles()
     long nouter=0;              // see outer_iterations()
     long npoll=0;               // see krylov_polls()
+    long nkq=0;                 // see krylov_queued()
     int kbatch=2;               // krylov_gpu: the iterations queued at first (the last solve's)
+    int dfbatch=2;              // outer_df_gpu: the same
     int dfg=RMG_DOTG;           // work items of the outer_df kernels (REEFMG_DF_ITEMS)
 };
 

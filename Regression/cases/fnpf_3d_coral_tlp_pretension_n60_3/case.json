@@ -1,0 +1,23 @@
+{
+ "base": "fnpf_3d_coral_tlp_pretension",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_coral_tlp_pretension",
+ "same_as_rtol": 1e-08,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_3d_coral_tlp_pretension on the reference device in double (N 60 3): CORAL's TLP with dynamic tendons on the sampled kinematics (fluid_kinematics) and the body (X 10) on the host, the stage and psi solves by the CPU's solver, the whole grid on the host for the sampler; same_as the CPU run within 1e-8 (state, 6DOF and CORAL outputs).",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "6dof",
+  "floating",
+  "coral",
+  "mooring"
+ ],
+ "covers": [
+  "FNPF device (N 60 3): CORAL (Z 40) with a fluid body and sampled kinematics"
+ ],
+ "architect": "Hans Bihs"
+}

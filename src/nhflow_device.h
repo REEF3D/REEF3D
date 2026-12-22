@@ -182,6 +182,8 @@ enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
                NB_WETN,                         // ... WETN of the columns (0, 1; 2 for -1) ...
                NB_TFLAG,                        // ... a column was wetted (nhk_tpk, nhk_twet) ...
                NB_TSOL,                         // ... the horizontal faces of a cell at solids (nhflow_turb_solid)
+               NB_TRMK,                         // the tracers on the multi-block grid: the fluid mask, also around a block
+               NB_TROWN,                        // ... the own cells of the log (not the ring of the native grid)
                NB_N};
 
 //  arrays of integers
@@ -467,8 +469,12 @@ public:
     void si_corrector(lexer*);
     void si_stage_vel(lexer*,int pass,int s);
     void si_stage_rhs(lexer*,int s);
+    void si_stage_flux(lexer*,int s);       // si_stage_rhs in two: the fluxes of the faces ...
+    void si_stage_div(lexer*,int s);        // ... their divergence and the stage update (the refined patches between them)
     void si_pend(lexer*,int pass);
     void si_assemble(lexer*);
+    void si_asm_faces(lexer*);              // si_assemble in two: the faces ...
+    void si_asm_rhs(lexer*);                // ... the right-hand side (the refined patches between them)
     void si_faces(lexer*);
     void si_end(lexer*);
     void si_reduce(lexer*);
@@ -506,6 +512,18 @@ private:
     void tr_step(lexer*,const nhf_host_par &H,int phase);
     void tr_density(lexer*,const nhf_host_par &H);
     void tr_log(lexer*);
+    //  the parts of tr_step and tr_density, for the grids of the multi-block grid in lockstep (nhflow_device_mb::tr_run)
+    void tr_prep(lexer*,const nhf_host_par &K,int phase);     // the step before the substeps (launches)
+    double tr_ratio(lexer*);                                    // ... its largest ratio (after a wait)
+    void tr_flush(lexer*,const nhf_host_par &K,int s,int ns);  // a substep: the start values, the flushed layers
+    void tr_sub(lexer*,const nhf_host_par &K,int s,int ns);    // ... the ranges, the face values, the update
+    void tr_fin(lexer*,const nhf_host_par &K,int phase);       // the ghost values; the log sums, the gauges (phase 0)
+    void tr_dens_a(lexer*,const nhf_host_par &H);              // tr_density before the tracer predictor ...
+    void tr_dens_b(lexer*,const nhf_host_par &H);              // ... and after it
+    nhf_host_par tr_host(lexer*,int phase);                    // the parameters of the step of the tracers
+    //  the multi-block grid: the tracer parts of si_pend, si_end and si_reduce run from nhflow_device_mb
+    bool tr_mb=false;
+    long tr_mask=-1, tr_own=-1;   // the byte arrays NB_TRMK, NB_TROWN (-1: the single grid)
     long nz=0;                    // the zone columns (0: no relaxation zones)
     std::vector<double> irrwe;    // an irregular wave of the zones: w, e of the components (the time of the targets)
     int wsw=0;                    // the switches of the zones (nhf_par::wsw without the time window)

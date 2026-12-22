@@ -628,6 +628,8 @@ private:
     vector<double> gbed0;
     void geom_setup(lexer*);
     void patch_geometry(int id);
+    void grid_geometry(lexer*, fdm*, cfd_amr_patch*);
+    void level0_geometry(ghostcell*);
     void patch_bed(cfd_amr_patch*, double band, vector<double> &phi);
     void patch_forces(int ID, double *F);   // the forces on the solids: the part of the patches of this rank
     void force_objects(cfd_amr_patch*);     // the force objects of a new patch

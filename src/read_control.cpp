@@ -226,9 +226,8 @@ void control::read_control(lexer* p)
                 case 264: control>>A264;
                          clear(c,numint);
                          break;
-                case 300: control>>A300;
-                         clear(c,numint);
-                         break;
+                case 300: cout<<endl<<"!!! A 300 is no longer a key: N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double) !!!"<<endl<<endl;
+                         exit(1);
                 case 305: control>>A305;
                          clear(c,numint);
                          break;
@@ -2174,6 +2173,9 @@ void control::read_control(lexer* p)
                 case 37: control>>E37;
                          clear(c,numint);
                          break;
+                case 38: control>>E38;
+                         clear(c,numint);
+                         break;
                 }
                 break;
 
@@ -2597,6 +2599,9 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 29: control>>G29;
+                         clear(c,numint);
+                         break;
+                case 32: control>>G32;
                          clear(c,numint);
                          break;
                 case 28: control>>G28;
@@ -3054,6 +3059,12 @@ void control::read_control(lexer* p)
                              <<"(0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double)"<<endl;
                          N60=0;
                          }
+                         clear(c,numint);
+                         break;
+                case 69: control>>N69;
+                         clear(c,numint);
+                         break;
+                case 62: control>>N62;
                          clear(c,numint);
                          break;
                 case 63: control>>N63;
@@ -4687,6 +4698,12 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 164: control>>W164;
+                         clear(c,numint);
+                         break;
+                case 170: control>>W170;
+                         clear(c,numint);
+                         break;
+                case 171: control>>W171_A>>W171_L>>W171_xi;
                          clear(c,numint);
                          break;
                 case 160: control>>W160_u>>W160_v;

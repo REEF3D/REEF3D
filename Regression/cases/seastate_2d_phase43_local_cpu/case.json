@@ -1,0 +1,20 @@
+{
+ "base": "seastate_2d_phase39_cap_cpu",
+ "ctrl_set": {
+  "A 732": "2",
+  "A 744": "0",
+  "A 707": "80"
+ },
+ "ctrl_add": [
+  "A 796 2"
+ ],
+ "description": "seastate_2d_phase39_cap_cpu (plane beach, cells scaled to the maximum energy A 737 1) with the source terms of the Widar set-up: van der Westhuysen with Yan (A 732 2), no quadruplets, no triads, second-order fluxes (A 796 2), on the CPU: the CPU case of seastate_2d_phase43_local",
+ "covers": [
+  "local source terms (no DIA, no triads) with A 737 1 and A 796 2 (CPU)"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ]
+}

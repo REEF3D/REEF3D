@@ -41,6 +41,9 @@ Author: Hans Bihs
 #include"pic_gfm.h"
 #include"solid_closed.h"
 #include"forcing_share.h"
+#include"face_density.h"
+
+const face_density *face_density::current = nullptr;
 
 poisson_pcorr::poisson_pcorr(lexer *p, heat *&pheat, concentration *&pconc) 
 {
@@ -91,14 +94,16 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
     // interface band, the interface width and the smoothed step); 2D: the y faces not at all, their
     // coefficients are -0.0 as before (the product with y_dir = 0)
     const bool ydir = (p->y_dir!=0.0);
+    const face_density *fd = (face_density::current!=nullptr && face_density::current->ok(a)) ? face_density::current : nullptr;
 
     n=0;
     LOOP
 	{
-    const double ron = pd->roface(p,a,1,0,0);
-    const double ros = pd->roface(p,a,-1,0,0);
-    const double rot = pd->roface(p,a,0,0,1);
-    const double rob = pd->roface(p,a,0,0,-1);
+    // the face densities of the projection where they are at hand (face_density.h), else the call
+    const double ron = fd!=nullptr ? fd->rx[IJK] : pd->roface(p,a,1,0,0);
+    const double ros = (fd!=nullptr && face_density::has(p,i-1,j,k)) ? fd->rx[Im1JK] : pd->roface(p,a,-1,0,0);
+    const double rot = fd!=nullptr ? fd->rz[IJK] : pd->roface(p,a,0,0,1);
+    const double rob = (fd!=nullptr && face_density::has(p,i,j,k-1)) ? fd->rz[IJKm1] : pd->roface(p,a,0,0,-1);
 
     const double cn = (CPOR1*PORVAL1)/(ron*p->DXP[IP]*p->DXN[IP]);
     const double cs = (CPOR1m*PORVAL1m)/(ros*p->DXP[IM1]*p->DXN[IP]);
@@ -108,8 +113,8 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
     double cw = 0.0, ce = 0.0;
     if(ydir)
     {
-    const double row = pd->roface(p,a,0,1,0);
-    const double roe = pd->roface(p,a,0,-1,0);
+    const double row = fd!=nullptr ? fd->ry[IJK] : pd->roface(p,a,0,1,0);
+    const double roe = (fd!=nullptr && face_density::has(p,i,j-1,k)) ? fd->ry[IJm1K] : pd->roface(p,a,0,-1,0);
     cw = (CPOR2*PORVAL2)/(row*p->DYP[JP]*p->DYN[JP])*p->y_dir;
     ce = (CPOR2m*PORVAL2m)/(roe*p->DYP[JM1]*p->DYN[JP])*p->y_dir;
     }

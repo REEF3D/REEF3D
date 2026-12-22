@@ -209,9 +209,15 @@ void driver::logic_cfd()
 
 	if(p->F35==5)
     {
-    weno_hj_df_nug *pweno = new weno_hj_df_nug(p);
-    pweno->set_weno_weights(p->F37,p->F38);
-	pfsfdisc=pweno;
+        // N 60 2, 3 with N 40 5, 6 and N 63 1-3: its loop over the cells as a kernel on a device
+        if(weno_hj_df_device::use(p))
+        pfsfdisc=new weno_hj_df_device(p);
+        else
+        {
+        weno_hj_df_nug *pweno = new weno_hj_df_nug(p);
+        pweno->set_weno_weights(p->F37,p->F38);
+        pfsfdisc=pweno;
+        }
     }
 
     if(p->F35==6)
@@ -423,7 +429,7 @@ void driver::logic_cfd()
 	pdiff=new ediff2_2D(p);
 
 	if(p->D20==2 && p->j_dir==1)
-	pdiff=new idiff2_FS(p);
+	pdiff=idiff2_FS_device::use(p) ? static_cast<diffusion*>(new idiff2_FS_device(p)) : static_cast<diffusion*>(new idiff2_FS(p));
 
 	if(p->D20==3 && p->j_dir==1)
 	pdiff=new idiff2_CN(p);

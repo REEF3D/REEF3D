@@ -265,6 +265,12 @@ void driver::driver_ini_cfd()
     pturb->etimesave(p,a,pgc);
     }
 
+    // the flags of the direct forcing (DF, DF1-3) before the first step: momentum_forcing_start sets
+    // them after the first diffusion, and until then the implicit diffusion (D 22 1) found DF = 0, did
+    // not cut the wall faces and did not treat the cells of a solid - the first step differed from all
+    // others
+    pgc->solid_forcing_flag_update(p,a);
+
     p->gctime=0.0;
     p->xtime=0.0;
 	p->reinitime=0.0;

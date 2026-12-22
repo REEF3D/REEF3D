@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_3d_coast_clamp",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_coast_clamp",
+ "same_as_rtol": 1e-08,
+ "description": "fnpf_3d_coast_clamp on the reference device in double precision (N 60 3): the clamp, the redistribution, the coastline factors and the dry columns of the device step against the CPU, within 1e-8.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "device",
+  "coast",
+  "wetdry"
+ ],
+ "covers": [
+  "FNPF device static coastline with clamps (N 60 3)"
+ ],
+ "architect": "Hans Bihs"
+}

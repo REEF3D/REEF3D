@@ -66,6 +66,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     core.tol = p->E14;
     core.beta = p->E19;
     core.manifold = p->E21;
+    core.marginmode = p->E38==0 ? 0 : 1;
 
     Sx = nullptr;
     Sy = nullptr;
@@ -1542,6 +1543,16 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
         continue;
         dem_vec ap = (B.v - B.cpl.vprev)/p->dt;
         B.cpl.Fhyd = B.F + B.K*(B.uf - B.v) + B.madd*(B.af - ap);
+
+        // a fixed resolved particle takes no load in set_loads; its output is the force of the fluid on it,
+        // with the terms of a moving resolved particle: forcing integral, rate of change of the fluid
+        // momentum inside the indicator, CFD: gravity on the forced fluid, NHFLOW: buoyancy
+        if(B.fixed && B.active && B.mode==1 && coupling!=0 && coupling!=1)
+        {
+            B.cpl.Fhyd = B.cpl.Fibm + (solver==6 ? dem_vec(-B.cpl.mfl*core.gravity) : B.cpl.Fb);
+            if(B.cpl.Ifl_valid && dt_old>0.0)
+            B.cpl.Fhyd += (B.cpl.Ifl - B.cpl.Ifl_old)/dt_old;
+        }
     }
 
     sync(p,pgc);
@@ -1635,6 +1646,8 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
     porinit = int(ckpt_global[4]);
     rkwarn = ckpt_global[5]>0.5;
     nsub = int(ckpt_global[6]);
+    // length of the last DEM step, for the warm start of the first step after the restart
+    core.cachedt = nsub>0 ? dt_old/double(nsub) : 0.0;
     maxiter_used = int(ckpt_global[7]);
 
     // the replicated particles after the set-up (tier 1 on this decomposition)

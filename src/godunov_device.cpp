@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include<climits>
+#include<cstring>
 #include<algorithm>
 #include<iostream>
 
@@ -41,6 +42,25 @@ godunov_device::~godunov_device()
     delete cpu;
 }
 
+void godunov_device::consistent_set(field *phi, double dtu)
+{
+    cphi = phi;
+    cdt = dtu;
+
+    if(cpu!=nullptr)
+    cpu->consistent_set(phi,dtu);
+}
+
+void godunov_device::hold(bool on)
+{
+    // the end of the three components of a step
+    if(!on && holding && held && cfd_device_clock::on() && plex!=nullptr)
+    clock.step(plex,"Godunov convection",dev);
+
+    holding = on;
+    held = false;
+}
+
 bool godunov_device::use(lexer *p)
 {
     if(p->N60<=0 || !(p->N40==5 || p->N40==6))
@@ -48,9 +68,7 @@ bool godunov_device::use(lexer *p)
 
     const char *why = nullptr;
 
-    if(p->N60==1)
-    why = "the Metal GPU is not built for REEF3D::CFD yet (N 60 2, 3: the reference device)";
-    else if(p->N60>3)
+    if(p->N60>3)
     why = "N 60 is 0 (CPU), 2 (reference device, single precision) or 3 (reference device, double precision)";
     else if(p->N59>=3 && p->F30>0)
     why = "N 59 3 (the momentum flux with the density of the upwind control volume) is not on the device";
@@ -108,7 +126,7 @@ void godunov_device::build(lexer *p)
     if(o>=long(INT_MAX) || 4*ncell>=long(INT_MAX))
     err = "the grid of the rank is too large for the offsets of the kernels";
     else
-    dev = cfd_device::create(p->N60,err);
+    dev = cfd_device::shared(p->N60,err);
 
     if(dev==nullptr)
     {
@@ -116,6 +134,7 @@ void godunov_device::build(lexer *p)
         cout<<"N 60: "<<err<<" - the Godunov convection runs on the CPU"<<endl;
         failed = true;
         cpu = new godunov(p);
+        cpu->consistent_set(cphi,cdt);
         return;
     }
 
@@ -175,9 +194,75 @@ void godunov_device::build(lexer *p)
 
     if(p->mpirank==0 && !said)
     cout<<"N 60 "<<p->N60<<": the Godunov convection of the one-step scheme on the device: "<<dev->name()
-        <<" - the two loops of godunov as kernels, the fields converted in and out at every call"<<endl;
+        <<" - the two loops of godunov as kernels, the velocities and the level sets sent once per step, the result read back per component"<<endl;
 
     said = true;
+}
+
+bool godunov_device::arrays(int c, cfd_device *&view, long &oun, long &oconv, long &bflag) const
+{
+    if(!result_kept() || c<0 || c>2)
+    return false;
+
+    view = dev;
+    oun = (c==0) ? oU : ((c==1) ? oV : oW);
+    oconv = oOUT;
+    bflag = bF[c];
+    return true;
+}
+
+bool godunov_device::velocities(const double *u, const double *v, const double *w, cfd_device *&view, long &ou, long &ov, long &ow) const
+{
+    if(failed || dev==nullptr || !holding || !held || plex==nullptr || plex->j_dir==0 || hU!=u || hV!=v || hW!=w)
+    return false;
+
+    view = dev;
+    ou = oU; ov = oV; ow = oW;
+    return true;
+}
+
+void godunov_device::fetch(lexer *p, fdm *a, int ipol)
+{
+    if(!result_kept())
+    return;
+
+    const bool tm = cfd_device_clock::on();
+    const double t0 = tm ? cfd_device_clock::now() : 0.0;
+
+    // the kernels of the kept result were not waited for
+    std::string err;
+    if(!dev->sync(err))
+    {
+        if(p->mpirank==0)
+        cout<<"N 60: "<<err<<" - the Godunov convection runs on the CPU from here on"<<endl;
+        failed = true;
+        kept = false;
+        cpu = new godunov(p);
+        cpu->consistent_set(cphi,cdt);
+        if(kf!=nullptr)
+        cpu->start(p,a,*kf,ipol,*kU,*kV,*kW);
+        return;
+    }
+
+    buf.resize(size_t(ncell));
+    dev->get(oOUT,buf.data(),ncell);
+
+    if(ipol==1)
+    ULOOP
+    a->F(i,j,k) += buf[IJK];
+
+    if(ipol==2)
+    VLOOP
+    a->G(i,j,k) += buf[IJK];
+
+    if(ipol==3)
+    WLOOP
+    a->H(i,j,k) += buf[IJK];
+
+    kept = false;
+
+    if(tm)
+    clock.get += cfd_device_clock::now()-t0;
 }
 
 void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, field &W)
@@ -187,6 +272,8 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
 
     if(ipol<1 || ipol>4)
     return;
+
+    kept = false;
 
     if(dev==nullptr && !failed)
     build(p);
@@ -206,8 +293,27 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     const bool cons = (ipol<=3 && p->N59>0 && p->F30>0);
     const bool hls = cons && p->N59>=2 && cphi!=nullptr;
 
-    // the fields with their ghost cells, the flags of the loop
+    plex = p;
+    const bool tm = cfd_device_clock::on();
+    const double t0 = tm ? cfd_device_clock::now() : 0.0;
+
+    // the fields with their ghost cells, the flags of the loop; hold(): the velocities and the level
+    // sets are those of the call before, and a transported field that is one of the velocities is
+    // read where it is
+    const bool reuse = holding && held && ipol<=3 && hU==U.V && hV==V.V && hW==W.V;
+
+    long oFf = oF;
+    if(f.V==U.V)
+    oFf = oU;
+    else if(f.V==V.V && ydir)
+    oFf = oV;
+    else if(f.V==W.V)
+    oFf = oW;
+    else
     dev->put(oF,f.V,ncell);
+
+    if(!reuse)
+    {
     dev->put(oU,U.V,ncell);
     if(ydir)
     dev->put(oV,V.V,ncell);
@@ -217,10 +323,21 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     if(cons && cphi!=nullptr)
     dev->put(oCPH,cphi->V,ncell);
 
+    held = holding && ipol<=3;
+    hU = U.V; hV = V.V; hW = W.V;
+    }
+
+    // the bytes of the loop: written when its flags have changed (a moving body, the bed)
     const int *flag = (ipol==1) ? p->flag1 : ((ipol==2) ? p->flag2 : ((ipol==3) ? p->flag3 : p->flag4));
+    std::vector<int> &sf = sfl[ipol-1];
+
+    if(long(sf.size())!=ncell || memcmp(sf.data(),flag,size_t(ncell)*sizeof(int))!=0)
+    {
+    sf.assign(flag,flag+ncell);
     unsigned char *fb = dev->bytes() + bF[ipol-1];
     for(long n=0; n<ncell; ++n)
     fb[n] = flag[n]>0 ? 1 : 0;
+    }
 
     cfd_host_par H;
     H.imin=p->imin; H.jmin=p->jmin; H.kmin=p->kmin;
@@ -239,7 +356,7 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     H.vn56=p->N56;
     H.hdt=0.5*p->dt;
 
-    H.aF=int(oF); H.aU=int(oU); H.aV=int(oV); H.aW=int(oW); H.aPHI=int(oPHI);
+    H.aF=int(oFf); H.aU=int(oU); H.aV=int(oV); H.aW=int(oW); H.aPHI=int(oPHI);
     H.aSX=int(oS);           H.aSY=int(oS+ncell);   H.aSZ=int(oS+2*ncell);
     H.aUC=int(oS+3*ncell);   H.aVC=int(oS+4*ncell); H.aWC=int(oS+5*ncell);
     H.aTX=int(oS+6*ncell);   H.aTY=int(oS+7*ncell); H.aTZ=int(oS+8*ncell);
@@ -268,6 +385,8 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     H.rmin=0.5*std::min(p->W1,p->W3);
     }
 
+    const double t1 = tm ? cfd_device_clock::now() : 0.0;
+
     dev->launch(CFK_gslope,H);
 
     if(cons)
@@ -279,16 +398,43 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     else
     dev->launch(CFK_gterm,H);
 
+    // a result that stays on the device for the predictor (momentum_rk, idiff2_FS_device::predict) is
+    // not waited for: its kernels queue in front of the predictor (cfd_device::nowait)
+    const bool nowait = keepres && ipol<=3 && cfd_device::nowait();
+
     std::string err;
-    if(!dev->sync(err))
+    if(!nowait && !dev->sync(err))
     {
         if(p->mpirank==0)
         cout<<"N 60: "<<err<<" - the Godunov convection runs on the CPU from here on"<<endl;
         failed = true;
         cpu = new godunov(p);
+        cpu->consistent_set(cphi,cdt);
         cpu->start(p,a,f,ipol,U,V,W);
         return;
     }
+
+    const double t2 = tm ? cfd_device_clock::now() : 0.0;
+
+    // the result stays on the device for the predictor (momentum_rk, idiff2_FS_device::predict)
+    if(keepres && ipol<=3)
+    {
+        kept = true;
+        kf = &f; kU = &U; kV = &V; kW = &W;
+
+        if(tm)
+        {
+        clock.put += t1-t0;
+        clock.run += t2-t1;
+
+        if(!holding)
+        clock.step(p,"Godunov convection",dev);
+        }
+
+        return;
+    }
+
+    kept = false;
 
     buf.resize(size_t(ncell));
     dev->get(oOUT,buf.data(),ncell);
@@ -308,4 +454,15 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     if(ipol==4)
     LOOP
     a->L(i,j,k) += buf[IJK];
+
+    if(tm)
+    {
+    const double t3 = cfd_device_clock::now();
+    clock.put += t1-t0;
+    clock.run += t2-t1;
+    clock.get += t3-t2;
+
+    if(!holding)
+    clock.step(p,"Godunov convection",dev);
+    }
 }

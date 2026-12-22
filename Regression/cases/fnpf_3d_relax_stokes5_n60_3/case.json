@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_3d_relax_stokes5",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_relax_stokes5",
+ "same_as_rtol": 1e-08,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_3d_relax_stokes5 on the reference device in double (N 60 3): the targets of the generation zone from the CPU (the harmonics of the device agree with them within 1e-7, not within the 1e-10 of 64 bits); same_as the CPU run within 1e-08.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "waves",
+  "iowave"
+ ],
+ "covers": [
+  "FNPF device (N 60 3): fifth-order Stokes waves after Fenton (B 92 5, H 0.08 m, T 2 s) in the generation zone"
+ ],
+ "architect": "Hans Bihs"
+}

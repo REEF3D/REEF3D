@@ -98,25 +98,25 @@ void seastate_f::boundary_spectrum(lexer *p, ghostcell *pgc, const seastate_grid
     }
 }
 
-// Phase 13: Hs of every wet cell, the rows shared out to nt threads (each with its own seastate_param); returns the
+// Phase 13: Hs of every wet cell, the rows shared out to nt threads (seastate_param::hs); returns the
 // largest Hs of the rank
 static double hs_cells(lexer *p, fdm_seastate *e, const seastate_grid &g, std::vector<double> &hs, int nt)
 {
     nt = std::max(1,std::min(nt,p->knox));
     std::vector<double> hm(nt,0.0);
 
+    // Hs alone (seastate_param::hs: the number of seastate_param::compute, without the other parameters)
     const std::function<void(int)> job = [&](int t)
     {
-        seastate_param sp;
         double m = 0.0;
 
         for(int ii=t; ii<p->knox; ii+=nt)
         for(int jj=0; jj<p->knoy; ++jj)
         if(p->flagslice4[(ii-p->imin)*p->jmax + (jj-p->jmin)]>0 && e->wet(ii,jj)==1)
         {
-        sp.compute(g,e->N->spec(ii,jj));
-        hs[size_t(ii)*p->knoy+jj] = sp.Hs;
-        m = std::max(m,sp.Hs);
+        const double h = seastate_param::hs(g,e->N->spec(ii,jj));
+        hs[size_t(ii)*p->knoy+jj] = h;
+        m = std::max(m,h);
         }
     hm[t] = m;
     };
@@ -168,7 +168,7 @@ void seastate_f::transport(lexer *p, ghostcell *pgc)
     if(!stationary)
     {
         if(N0!=nullptr)
-        N0->copy_from(*e->N);
+        N0->copy_from(*e->N,psolv->thread_count());
 
         // A 776 3 (Phase 26): the old time level of the age, M + dt N
         if(p->A776==3)
@@ -200,7 +200,11 @@ void seastate_f::transport(lexer *p, ghostcell *pgc)
 
             if(settle)
             {
-            double hmax = pgc->globalmax(hs_cells(p,e,*e->grid,hs,nth));
+            // 0096: from the quadrant blocks of the device where they hold the iteration
+            double hmax = 0.0;
+            if(!psolv->device_hs(p,e,hs,nth,hmax))
+            hmax = hs_cells(p,e,*e->grid,hs,nth);
+            hmax = pgc->globalmax(hmax);
             const double floor = std::max(0.01*hmax,1.0e-6);
             double cmax = 0.0, nok = 0.0, nall = 0.0;
                 SLICELOOP4
@@ -229,8 +233,14 @@ void seastate_f::transport(lexer *p, ghostcell *pgc)
 
         // Phase 12: FAS on the uniform grid (A 758), within the step but not after its last iteration
         if(pfas!=nullptr && iter_done%p->A758_n==0 && it<iter_max-1)
+        {
+        psolv->device_spectra_out();
         pfas->correct(p,pgc,N0,rdt,Nb,side,refraction,fshift,p->A758_m);
         }
+        }
+
+        // 0096: the spectra of the device back into the pool after the iterations of the step
+        psolv->device_spectra_out();
 
         // Phase 27: the iterations of every step with A 779 (rank 0): REEF3D_SEASTATE_Log/REEF3D_SEASTATE_convergence.dat
         if(settle && p->mpirank==0)
@@ -287,13 +297,17 @@ void seastate_f::transport(lexer *p, ghostcell *pgc)
     // Phase 12: FAS on the uniform grid (A 758)
     if(pfas!=nullptr && iter_done%p->A758_n==0)
     {
+    psolv->device_spectra_out();
     pfas->correct(p,pgc,nullptr,rdt,Nb,side,refraction,fshift,p->A758_m);
     if(p->mpirank==0)
     cout<<"SEASTATE FAS: iteration "<<iter_done<<", "<<p->A758_m<<" coarse iterations, largest relative change of the coarse cells "<<pfas->last()<<endl;
     }
 
     std::vector<double> hs(size_t(p->knox)*p->knoy,0.0);
-    double hmax = hs_cells(p,e,g,hs,nth);
+    // 0096: from the quadrant blocks of the device where they hold the iteration
+    double hmax = 0.0;
+    if(!psolv->device_hs(p,e,hs,nth,hmax))
+    hmax = hs_cells(p,e,g,hs,nth);
 
     hmax = pgc->globalmax(hmax);
 
@@ -350,6 +364,9 @@ void seastate_f::transport(lexer *p, ghostcell *pgc)
     ckpt_iteration(p,iter_done);
     }
 
+    // 0096: the spectra of the device back into the pool after the iterations of the step
+    psolv->device_spectra_out();
+
     // Phase 15: the iterations ran out with cells whose peak lies within a factor 1.5 of the highest frequency: the
     // young wind sea of the first cells of fetch at the upwind shores of fine grids, whose high frequencies the grid
     // cuts, goes back and forth by some percent per iteration without settling (validation 63: with A 702 up to 2 Hz
@@ -391,7 +408,7 @@ void seastate_f::transport_amr(lexer *p, ghostcell *pgc)
     if(!stationary)
     {
         if(N0!=nullptr)
-        N0->copy_from(*e->N);
+        N0->copy_from(*e->N,psolv->thread_count());
 
         pamr->step_begin();
         pamr->active_reset();       // Phase 30 (A 782): the first iteration of a step solves all cells

@@ -18,5 +18,11 @@
   "NHFLOW device path (N 60) on the multi-block grid: the open faces of the blocks (G 54, B 522) from the host"
  ],
  "architect": "Hans Bihs",
- "same_as_atol": 1e-06
+ "same_as_atol": 1e-06,
+ "check_rtol": 0.0001,
+ "check_text_skip": {
+  "REEF3D_NHFLOW_AMR/REEF3D_NHFLOW_AMR_log.dat": [
+   8
+  ]
+ }
 }

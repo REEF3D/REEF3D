@@ -69,7 +69,11 @@ reefmg2D::reefmg2D(lexer *p, ghostcell *pgc)
     topology(p,pgc);
 }
 
-reefmg2D::reefmg2D(lexer *p, ghostcell *pgc, bool loc)
+reefmg2D::reefmg2D(lexer *p, ghostcell *pgc, bool loc) : reefmg2D(p,pgc,loc,false)
+{
+}
+
+reefmg2D::reefmg2D(lexer *p, ghostcell *pgc, bool loc, bool host)
 {
     solve_mode = 1;
 
@@ -79,8 +83,13 @@ reefmg2D::reefmg2D(lexer *p, ghostcell *pgc, bool loc)
     mg.set_sweepstyle(p->N12==1 ? 1 : 0);
     mg.set_ordering(p->N12==2 ? 1 : 0);
     mg.set_precision(p->N14==32 ? 32 : 64);
-    mg.set_agglomeration(0);
-    mg.set_device(reefmg_core::device_key(p->N16,-1));   // N 16, see reefmg.cpp; the default N 16 1 leaves the 2D solver on the CPU
+    mg.set_agglomeration(loc ? 0 : (p->N15==1 ? 1 : 0));   // (not local: as reefmg2D(p,pgc))
+    // N 16, see reefmg.cpp; the default N 16 1 leaves the 2D solver on the CPU. host: not on the Metal GPU (N 16 1, 2, 5;
+    // N 60 1 sets N 16 5); the reference devices of N 16 3 and 4 stay (the regression cases *_n16_3, *_n16_4)
+    int dk = reefmg_core::device_key(p->N16,-1);
+    if(host && (dk==1 || dk==2 || dk==5))
+    dk = 0;
+    mg.set_device(dk);
     mg.set_device_cycle(p->N17,p->N19);
     mg.set_device_precision(p->N21);
 
@@ -280,8 +289,11 @@ void reefmg2D::start(lexer *p, ghostcell *pgc, slice &f, matrix2D &M, vec2D &xve
 
 void reefmg2D::vcycle(lexer *p, ghostcell *pgc, slice &z, matrix2D &M, vec2D &r, bool rebuild)
 {
-    SLICELOOP4
-    z(i,j)=0.0;
+    // local indices, not the static i, j of increment: grids of a rank may cycle in threads (reefamr::rsi_ras)
+    for(int ii=0; ii<p->knox; ++ii)
+    for(int jj=0; jj<p->knoy; ++jj)
+    if(p->flagslice4[(ii-p->imin)*p->jmax + (jj-p->jmin)]>0)
+    z(ii,jj)=0.0;
 
     bool singular=false;
     double ldx=0.0;
@@ -533,12 +545,13 @@ void reefmg2D::fill_rhs(lexer *p, ghostcell *pgc, reefmg_core &core, slice &f, m
 
     int err=0;
 
+    // (local indices: see vcycle)
     if(drow.empty())
     {
-    ILOOP
-    JLOOP
-    if(dflag[L.idx(i,j,0)])
-    drow.push_back((long)i*p->knoy + j);
+    for(int ii=0; ii<p->knox; ++ii)
+    for(int jj=0; jj<p->knoy; ++jj)
+    if(dflag[L.idx(ii,jj,0)])
+    drow.push_back((long)ii*p->knoy + jj);
     drow.push_back(-1);     // the list is built
     }
 
@@ -547,9 +560,9 @@ void reefmg2D::fill_rhs(lexer *p, ghostcell *pgc, reefmg_core &core, slice &f, m
         if(ij<0)
         break;
 
-        i=(int)(ij/p->knoy); j=(int)(ij%p->knoy);
-        const long q=L.idx(i,j,0);
-        const int r=cval[IJ];
+        const int ii=(int)(ij/p->knoy), jj=(int)(ij%p->knoy);
+        const long q=L.idx(ii,jj,0);
+        const int r=cval[(ii-p->imin)*p->jmax + (jj-p->jmin)];
         const double v=rhs.V[r]/M.p[r];
         dval[q]=dhalo[q]=v;
 
@@ -579,16 +592,17 @@ void reefmg2D::fillback(lexer *p, reefmg_core &core, slice &f)
 {
     sc_level &L=core.fine();
 
-    ILOOP
-    JLOOP
+    // (local indices: see vcycle)
+    for(int ii=0; ii<p->knox; ++ii)
+    for(int jj=0; jj<p->knoy; ++jj)
     {
-        const long q=L.idx(i,j,0);
+        const long q=L.idx(ii,jj,0);
 
         if(L.act[q])
-        f(i,j)=L.u[q];
+        f(ii,jj)=L.u[q];
 
         else if(dflag[q])
-        f(i,j)=dval[q];
+        f(ii,jj)=dval[q];
     }
 }
 

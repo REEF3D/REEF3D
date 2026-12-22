@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_runup_dyn_kennedy",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_runup_dyn_kennedy",
+ "same_as_rtol": 1e-05,
+ "description": "fnpf_3d_runup_dyn_kennedy on the reference device in double (N 60 3): the model A 350 2 on the host every stage with the stage values of the device, the damping on the device (patch FNPF_device/0016); same_as the CPU run within 1e-05.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "breaking",
+  "wetdry"
+ ],
+ "covers": [
+  "FNPF device breaking A 350 2 (N 60 3) with A 343 2"
+ ],
+ "architect": "Hans Bihs"
+}

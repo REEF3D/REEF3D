@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase43_nodia_ns",
+ "env": {
+  "REEF3D_SEASTATE_KEPT": "1"
+ },
+ "same_as": "seastate_2d_phase43_nodia_ns",
+ "same_as_rtol": 0.0,
+ "description": "seastate_2d_phase43_nodia_ns with the kept terms as before 0107 (REEF3D_SEASTATE_KEPT in the environment): bitwise the same (no scaled cells)",
+ "covers": [
+  "0107: the terms of a row from the parameters of its cell, the operations of sdt_bins"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ]
+}

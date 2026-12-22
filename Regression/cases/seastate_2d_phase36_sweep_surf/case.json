@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase35_surf_n60_2",
+ "ctrl_add": [
+  "N 62 0"
+ ],
+ "same_as": "seastate_2d_phase35_surf",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase35_surf_n60_2 (a sloping beach with Battjes-Janssen breaking and the maximum energy A 737 1, friction, triads, wind, all source terms on the reference device N 60 2) with the sweeps on the device (N 62 0): the iterations in which a cell is to be scaled to the maximum energy (found by E_tot of the fill and the changes of the sweeps so far) are swept by the CPU from that quadrant on, the others by the device; within 1e-4 of the CPU run",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_implicit::device_sweep with A 737 1 (E_tot tracked, the CPU for the rest of an iteration)"
+ ]
+}

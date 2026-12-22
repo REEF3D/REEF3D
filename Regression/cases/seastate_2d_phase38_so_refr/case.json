@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_phase37_refr_n60_2",
+ "ctrl_add": [
+  "N 62 0",
+  "A 796 2"
+ ],
+ "same_as": "seastate_2d_phase38_so_refr_cpu",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase37_refr_n60_2 with the sweeps on the reference device (N 62 0) and A 796 2; within 1e-4 of the CPU run",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "sdw_solve with P.so and refraction"
+ ]
+}

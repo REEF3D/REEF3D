@@ -1,0 +1,18 @@
+{
+ "base": "fnpf_3d_basin_break_n60_3",
+ "ctrl_add": [
+  "P 48 40"
+ ],
+ "description": "fnpf_3d_basin_break_n60_3 with a checkpoint every 40 steps (P 48 40): the state of the device on the host before it is written (driver_ckpt.cpp). The uninterrupted run of fnpf_3d_basin_break_ckpt_n60_3_restart.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "breaking",
+  "checkpoint"
+ ],
+ "covers": [
+  "FNPF device (N 60 3): checkpoints P 48"
+ ],
+ "architect": "Hans Bihs"
+}

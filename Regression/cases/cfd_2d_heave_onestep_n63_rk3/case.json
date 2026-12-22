@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_heave_onestep",
+ "ctrl_add": [
+  "N 59 2",
+  "N 63 3"
+ ],
+ "description": "`cfd_2d_heave_onestep` (floating box, N 40 5) with N 59 2 and N 63 3: the base of the device case with a moving body",
+ "tags": [
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "onestep"
+ ],
+ "covers": [
+  "the base of cfd_2d_heave_onestep_n63_rk3_n60_3"
+ ]
+}

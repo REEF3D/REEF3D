@@ -292,6 +292,8 @@ void seastate_source::rows(const float *N) const
 
 bool seastate_source::cap(float *N, double depth) const
 {
+    capf = 1.0;
+
     if(!prm.emax || !prm.breaking || prm.breaking_model!=1 || !(depth>0.0))
     return false;
 
@@ -326,6 +328,7 @@ bool seastate_source::cap(float *N, double depth) const
     return false;
 
     const float f = float(emax/etot);
+    capf = double(f);
 
     for(int b=0; b<nbin; ++b)
     N[b] *= f;
@@ -397,6 +400,7 @@ void seastate_source::hj_limits(int la, int lb)
 
 void seastate_source::compute(const float *N, double depth, const float *k, const float *cg, double *P, double *D, int ma, int mb, int la, int lb)
 {
+    const double pf = prm.brk_newton ? 1.0/capf : 1.0;        // the scaling of cap taken back
     if(prm.st4)
     st4s.untake();
 
@@ -514,7 +518,7 @@ void seastate_source::compute(const float *N, double depth, const float *k, cons
             {
             const int b = g.bin(l,m);
             D[b] += w + wq;
-            P[b] += wq*double(N[b]);
+            P[b] += wq*pf*double(N[b]);
             }
             }
         }
@@ -573,15 +577,19 @@ void seastate_source::compute(const float *N, double depth, const float *k, cons
         const double ws = (bb<1.0) ? prm.alpha/pi*Qb*sigm01/bb : prm.alpha/pi*sigm01;
 
         // Newton linearisation of -ws(E) N around the latest spectrum (SWAN SSURF, SbrD):
-        // P += sbrd N, D += ws + sbrd with sbrd = ws (1 - Qb)/(bb - Qb) >= 0
-        const double sbrd = (bb<1.0 && bb-Qb>1.0e-12) ? ws*(1.0-Qb)/(bb-Qb) : 0.0;
+        // P += sbrd N, D += ws + sbrd with sbrd = ws (1 - Qb)/(bb - Qb) >= 0. Above full breaking (bb >= 1) SWAN has
+        // no such term; with the terms once per iteration (A 767 1, brk_newton) a cell at the shore then falls far
+        // below its solution, does not break in the next iteration, fills up again and so on: there the limit of sbrd
+        // from below, 2 ws. The converged state is the same, also of a cell the maximum energy (A 737 1) scales in every
+        // iteration: the terms of the linearisation in P with its spectrum before the scaling (pf)
+        const double sbrd = (bb<1.0 && bb-Qb>1.0e-12) ? ws*(1.0-Qb)/(bb-Qb) : (prm.brk_newton ? 2.0*ws : 0.0);
 
             for(int l=fa; l<=fb; ++l)
             for(int m=wa; m<=wb; ++m)
             {
             const int b = g.bin(l,m);
             D[b] += ws + sbrd;
-            P[b] += sbrd*double(N[b]);
+            P[b] += sbrd*pf*double(N[b]);
             }
         }
 

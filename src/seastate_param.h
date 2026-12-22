@@ -47,6 +47,10 @@ struct seastate_param
     int lpeak = -1;
 
     void compute(const seastate_grid &g, const float *N);
+
+    // Hs alone, the same number as compute() gives (the same sums in the same order), for the stop test of the
+    // iterations (A 779) after every iteration: the directional moments and the peak are left out
+    static double hs(const seastate_grid &g, const float *N);
 };
 
 #endif

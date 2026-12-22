@@ -126,6 +126,13 @@ void driver::loop_fnpf()
         pfamr->print(p,c,pgc);
         
         // runtime coupling: the state at the new time to the receivers
+        if(reefcouple::sender!=nullptr && c->state_fill)
+        {
+        c->state_fill(p,pgc,2);
+        if(c->vel3D_fill)
+        c->vel3D_fill(p,pgc);
+        }
+
         if(reefcouple::sender!=nullptr)
         reefcouple::sender->send(p,c,pgc);
         

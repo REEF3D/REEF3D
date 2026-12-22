@@ -111,6 +111,7 @@ public:
     // Between two particles the nodes stay: there they also keep the bodies apart where the support
     // iteration misses (penetration of a cylinder dropped on a box 0.7 -> 1.3 mm without them).
     bool node_contact(size_t q, const dem_vec &n, bool plane=false) const;
+    bool node_normal(size_t q, const dem_vec &n) const;
 
     int type = DEM_SPHERE;
     dem_vec dim = dem_vec::Zero();      // sphere: (r,-,-) box: half extents, cylinder: (r,r,half length), ellipsoid: semi axes
@@ -327,6 +328,7 @@ public:
     bool mine(int a, int b) const;
     int myrank = 0;
     double vref_ext = 0.0;      // global velocity scale for the residual (0: local)
+    double cachedt = 0.0;       // length of the last step, of the warm-start impulses (0: none yet; set after a restart)
     double vmax_ext = 0.0;      // global max particle velocity (distributed contact margin)
 
     double kinetic_energy() const;
@@ -361,6 +363,7 @@ public:
     int pseudoiter = 50;        // split-impulse iterations
     double sor = 1.0;           // relaxation factor of the Gauss-Seidel updates
     int inner = 2;              // passes over the contacts of one body pair within a sweep
+    int marginmode = 1;         // contact margin: 1 per pair from velocity bounds of the particles, 0 one for the step from the fastest particle
     int idleskip = 8;           // contacts without impulse are visited in every n-th sweep only (0: in all)
     int polishstart = 20;       // resting contacts: sweeps before the first exact solve of the sticking contacts (polish)
     int polishevery = 40;       // sweeps to the next attempt, doubled after each (0: no polish)
@@ -430,6 +433,12 @@ private:
     double sweep(const vector<int> &idx, bool reverse, bool full=true);
     double sweep_pseudo(const vector<int> &idx, bool reverse);
     bool polish(const vector<int> &idx, double vtol);
+    double margin_of(double vb) const;
+    double pair_margin(int a, int b) const;
+    vector<double> vbound;                      // velocity bound of each particle in this step (marginmode 1)
+    vector<std::pair<int,int>> pairs;           // pairs of the broad phase
+    bool pairlist = false;
+    double vmaxstep = 0.0;
     inline dem_vec relvel(const dem_contact &C) const
     {
         const dem_body &A = bodies[C.a];

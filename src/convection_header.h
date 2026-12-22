@@ -42,6 +42,7 @@ Author: Hans Bihs
 #include"ediff2_2D.h"
 #include"idiff2.h"
 #include"idiff2_FS.h"
+#include"idiff2_FS_device.h"
 #include"idiff2_CN.h"
 #include"idiff2_FS_2D.h"
 #include"idiff2_PLIC_2D.h"
@@ -50,6 +51,7 @@ Author: Hans Bihs
 #include"hires.h"
 #include"godunov.h"
 #include"godunov_device.h"
+#include"weno_hj_df_device.h"
 
 
 #endif

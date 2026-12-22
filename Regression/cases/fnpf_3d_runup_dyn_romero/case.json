@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_runup_dyn_break",
+ "ctrl_set": {
+  "A 350": "3"
+ },
+ "description": "fnpf_3d_runup_dyn_break with A 350 3: many breaking cells on the beach next to the dry cells of A 343 2. The model is sensitive here: with N 44 3e-14 instead of 1e-14 the CPU's own state moves by 2e-3 (relative). The CPU run of the two device cases.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "wetdry",
+  "runup",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF breaking A 350 3 with wetting and drying A 343 2: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

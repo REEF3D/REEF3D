@@ -85,6 +85,7 @@ nhf_host_par nhflow_device::tr_par(lexer *p, const nhf_host_par &H, int phase)
     a[44]=offF[NA_TRBX]; a[45]=offF[NA_TRBY]; a[46]=offF[NA_TRZB]; a[47]=offF[NA_U]; a[48]=offF[NA_V]; a[49]=offF[NA_TRN2];
     a[50]=offF[NA_TRSV0]; a[51]=offF[NA_TRSV1]; a[52]=offF[NA_TRBIN]; a[53]=offF[NA_TRCLP]; a[54]=offF[NA_TRVIO];
     a[55]=offF[NA_TRST]; a[56]=offF[NA_TRGV]; a[57]=offI[NI_TRG]; a[58]=offB[NB_FSN]; a[59]=offI[NI_TRC];
+    a[60]=int(tr_mask); a[61]=int(tr_own);   // the multi-block grid: the fluid mask, the own cells (-1: the single grid)
 
     int *t = K.ti;
     t[0] = p->A609;
@@ -280,6 +281,30 @@ void nhflow_device::tr_n2(lexer *p, const nhf_host_par &H)
 void nhflow_device::tr_step(lexer *p, const nhf_host_par &H, int phase)
 {
     nhf_host_par K = tr_par(p,H,phase);
+
+    tr_prep(p,K,phase);
+
+    const double rmax = tr_ratio(p);
+    const int ns = nhflow_tracer_SI::substeps(p,rmax);
+
+    if(phase==0)
+    {
+    trmax = rmax;
+    tnsub = ns;
+    }
+
+    for(int s=0; s<ns; ++s)
+    {
+    tr_flush(p,K,s,ns);
+    tr_sub(p,K,s,ns);
+    }
+
+    tr_fin(p,K,phase);
+}
+
+// the step before the substeps: the predictor of the transport, the depths, omega, the boundary values, the ratios
+void nhflow_device::tr_prep(lexer *p, const nhf_host_par &K, int phase)
+{
     const int Kz = p->knoz;
 
     // the predictor: (1 - theta) Q^n
@@ -318,12 +343,16 @@ void nhflow_device::tr_step(lexer *p, const nhf_host_par &H, int phase)
         run(NHK_tbv,Q);
     }
 
-    // the substeps: the largest ratio (a wait)
+    // the substeps: the ratio per part of a row
     {
         nhf_host_par Q = K;
         run(NHK_tred,Q);
     }
+}
 
+// the largest ratio of tr_prep (a wait)
+double nhflow_device::tr_ratio(lexer *p)
+{
     std::string err;
     be->sync(err);
     ++nsync;
@@ -337,16 +366,12 @@ void nhflow_device::tr_step(lexer *p, const nhf_host_par &H, int phase)
         rmax = std::max(rmax,r[q]);
     }
 
-    const int ns = nhflow_tracer_SI::substeps(p,rmax);
+    return rmax;
+}
 
-    if(phase==0)
-    {
-    trmax = rmax;
-    tnsub = ns;
-    }
-
-    for(int s=0; s<ns; ++s)
-    {
+// substep s of ns, nhflow_tracer_SI::flushed: the values at its start, the flushed layers
+void nhflow_device::tr_flush(lexer *p, const nhf_host_par &K, int s, int ns)
+{
         nhf_host_par Q = K;
         Q.r[15] = p->dt/double(ns);
         Q.r[16] = double(s)/double(ns);
@@ -363,6 +388,16 @@ void nhflow_device::tr_step(lexer *p, const nhf_host_par &H, int phase)
         columns(R);
         run(NHK_tfl,R);
         }
+}
+
+// substep s of ns, nhflow_tracer_SI::substep: the ranges of the columns, the face values, the update
+void nhflow_device::tr_sub(lexer *p, const nhf_host_par &K, int s, int ns)
+{
+        const int Kz = p->knoz;
+        nhf_host_par Q = K;
+        Q.r[15] = p->dt/double(ns);
+        Q.r[16] = double(s)/double(ns);
+        Q.r[17] = double(s+1)/double(ns);
 
         {
         nhf_host_par R = Q;
@@ -389,8 +424,11 @@ void nhflow_device::tr_step(lexer *p, const nhf_host_par &H, int phase)
         columns(R);
         run(NHK_tsub,R);
         }
-    }
+}
 
+// after the substeps: the ghost values (nhflow_tracer_SI::ghosts); phase 0 the sums of the log and the gauges
+void nhflow_device::tr_fin(lexer *p, const nhf_host_par &K, int phase)
+{
     // the ghost values (output, the density of the outer columns)
     {
         nhf_host_par Q = K;
@@ -416,6 +454,14 @@ void nhflow_device::tr_step(lexer *p, const nhf_host_par &H, int phase)
 // A 620 in the last pass, before the faces: si_old_closed, the predictor of the tracers, the density and its pressure gradient
 // (density, baroclinic), the tracers back
 void nhflow_device::tr_density(lexer *p, const nhf_host_par &H)
+{
+    tr_dens_a(p,H);
+    tr_step(p,H,1);
+    tr_dens_b(p,H);
+}
+
+// tr_density before the predictor of the tracers: si_old_closed, the tracers saved
+void nhflow_device::tr_dens_a(lexer *p, const nhf_host_par &H)
 {
     nhf_host_par K = tr_par(p,H,1);
 
@@ -455,8 +501,23 @@ void nhflow_device::tr_density(lexer *p, const nhf_host_par &H)
     copy(NA_TRSV0,NA_TRC0);
     if(tnt>1)
     copy(NA_TRSV1,NA_TRC1);
+}
 
-    tr_step(p,H,1);
+// tr_density after the predictor of the tracers: the density, its pressure gradient, the tracers back
+void nhflow_device::tr_dens_b(lexer *p, const nhf_host_par &H)
+{
+    nhf_host_par K = tr_par(p,H,1);
+
+    auto copy = [&](int dst, int src)
+    {
+        nhf_host_par Q = H;
+        Q.n = int(N);
+        Q.form = 0;
+        Q.a[0] = 1;
+        Q.a[1] = int(offF[dst]);
+        Q.a[2] = int(offF[src]);
+        run(NHK_scopy,Q);
+    };
 
     {
         nhf_host_par Q = K;

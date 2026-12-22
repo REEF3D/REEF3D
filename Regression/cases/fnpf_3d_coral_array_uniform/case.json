@@ -1,0 +1,18 @@
+{
+ "base": "fnpf_3d_coral_array",
+ "ctrl_add": [
+  "G 1 0"
+ ],
+ "description": "fnpf_3d_coral_array without the mesh refinement (G 1 0, the 0.08 m grid): REEF3D::CORAL drives three FNPF point absorbers 1 m apart (X 20 3, three fluid_body on heave joints with PTO dampers), the loads and the added mass with the cross terms to CORAL, its poses back; the base of the device variants (N 60 refuses G 1).",
+ "tags": [
+  "3d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "coral"
+ ],
+ "covers": [
+  "fnpf_6DOF external dynamics with several bodies on one grid"
+ ],
+ "architect": "Hans Bihs"
+}

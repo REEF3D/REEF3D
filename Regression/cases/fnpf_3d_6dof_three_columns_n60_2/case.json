@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_3d_6dof_three_columns",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_3d_6dof_three_columns",
+ "same_as_rtol": 0.0001,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_3d_6dof_three_columns on the reference device in single precision with the state in double-float (N 60 2): the phi and psi solves on the device, the body (X 10) on the host, the columns at the body with the rows of the host assembly; same_as the CPU run within 1e-4.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "6dof",
+  "floating"
+ ],
+ "covers": [
+  "FNPF device (N 60 2): resolved bodies (X 10), the solves on the device with the body columns as irregular columns of level 0"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,24 @@
+{
+ "base": "fnpf_3d_runup_dyn",
+ "ctrl_add": [
+  "A 350 1",
+  "A 351 3",
+  "A 352 5",
+  "A 354 0.02",
+  "A 355 0.03"
+ ],
+ "description": "fnpf_3d_runup_dyn with wave breaking A 350 1 (A 351 3, the zone viscosity A 352 5) at low thresholds (A 354 0.02, A 355 0.03): breaking cells on the beach next to dry cells, the zone viscosity only in wet cells and only from wet breaking cells. The CPU run of the two device cases.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "wetdry",
+  "runup",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF breaking A 350 1 with A 343 2: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

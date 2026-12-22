@@ -36,15 +36,17 @@ class ioflow;
 class nhflow_device;
 class nhflow_momentum_SI;
 class nhflow_device_backend;
+class reefmg_device;
 struct nhf_arena;
 struct nhflow_stage_obj;
 
-//  NHFLOW on a device (N 60) on the multi-block grid (G 50 1 with the blocks of DIVEMesh R 20 1): the hydrostatic
-//  semi-implicit step (A 510 12/13) of nhflow_amr::si_step on one rank, without patches.  Every grid (the native grid and
-//  the blocks 1..) has its own nhflow_device, all in one memory (nhf_arena), so that the cells around the blocks and the
-//  ring of the native grid take the values of the cells they stand for on the device (nhk_mbfill).  The parts of the step
-//  run on every grid in the order of nhflow_amr::si_step; the eta system of all grids is one, solved by the host
-//  (nhflow_amr::si_solve with the rows of the devices).
+//  NHFLOW on a device (N 60) on the multi-block grid (G 50 1 with the blocks of DIVEMesh R 20 1) and with refined patches
+//  (G 1, static boxes G 10): the hydrostatic semi-implicit step (A 510 12/13) of nhflow_amr::si_step on one rank.  Every grid
+//  (the native grid, the blocks 1.., the patches of the levels 1..) has its own nhflow_device, all in one memory (nhf_arena),
+//  so that the cells around the blocks and the ring of the native grid take the values of the cells they stand for on the
+//  device (nhk_mbfill), and the patches their cells around them, the coarse faces next to them and the covered cells
+//  (nhk_lvfill, nhk_lvmatch, nhk_lvrest).  The parts of the step run on every grid in the order of nhflow_amr::si_step; the
+//  eta system of all grids and levels is one, solved by the host (nhflow_amr::si_solve with the rows of the devices).
 class nhflow_device_mb
 {
 public:
@@ -71,6 +73,7 @@ public:
     std::string info() const;
     double dxmin() const {return dxm;}
     bool vcycles_on() const {return vdev;}
+    bool ksolve_on() const {return kmg!=nullptr;}
     std::string failure() const;
 
 private:
@@ -87,10 +90,46 @@ private:
     double dxm = 1.0e20;
 
     // the fills (nhk_mbfill)
-    enum {S_E0, S_WL, S_U, S_V, S_W, S_UH, S_VH, S_WH, S_P, S_OMF, S_SUD, S_SVD, S_WET, S_DEEP, S_N};
+    enum {S_E0, S_WL, S_U, S_V, S_W, S_UH, S_VH, S_WH, S_P, S_OMF, S_SUD, S_SVD, S_WET, S_DEEP,
+          // the refined patches: the flags, the depth, deta/dt, the fluxes, the faces of the eta system, the layer transport
+          S_FS4, S_DEP, S_DET, S_FXU, S_FXV, S_FXW, S_FYU, S_FYV, S_FYW,
+          S_SQXE, S_SQYE, S_SQXNS, S_SQYNS, S_SGX0, S_SGY0, S_SQX, S_SQY, S_STX, S_STY, S_SQXS, S_SQYS,
+          S_TC0, S_TC1, S_TX0, S_TX1, S_N};
     long nfill=0, offL=0, offT=0;
     bool hasP=false;                        // the pressure array (the projection)
+    //  the tracers (A 600) and the density (A 620) of all grids in lockstep, as nhflow_amr::si_tracer: the substeps of
+    //  the largest ratio of all grids, the cells around the blocks and the ring filled before the flushed layers, before
+    //  the update and at the end; the log over the own cells of all grids, the gauges in the grid of their nearest cell
+    int tnt = 0;
+    int tnsub = 1;
+    double trmax = 0.0;
+    std::vector<int> tgown;                 // the gauges: the grid of each (-1: none)
+    std::vector<double> tgdist;
+    void tr_setup();
+    void tr_fill(bool flushed);
+    void tr_run(lexer*,int phase);
+    void tr_log(lexer*);
     void fill(std::initializer_list<int> slots);
+    void mbrun(long off, long n, std::initializer_list<int> slots);
+
+    //  the refined patches (G 1, static boxes; nhflow_amr::si_step with patches): every patch a grid after the blocks, coarse
+    //  to fine.  The cells around the patches of a level (fill_stage, si_fill3, si_fillF: nhk_lvfill), the coarse faces next
+    //  to the patches (si_hooks, si_match_faces, si_match_layers: nhk_lvmatch), the covered cells (restrict_surface,
+    //  restrict_momentum: nhk_lvrest), the cells filled from a sibling at the end of the step (fill_out: nhk_mbfill)
+    struct lvlist { long off=0, n=0, w=0; };
+    std::vector<int> glev;                  // the level of every grid
+    int maxlev = 0;
+    std::vector<lvlist> lvf, lvo, lvr;      // per level 1 .. maxlev
+    lvlist lvm;
+    long offW = 0;                          // the weights of the children of the covered cells (F)
+    bool lv_lists(const std::vector<int> &didx, std::vector<int> &LV, std::vector<int> &LO, std::vector<int> &LM,
+                  std::vector<int> &LR, std::vector<double> &LW, std::string &err);
+    void lv_fill(int l, int mode, std::initializer_list<int> slots);
+    void lv_stage();                        // fill_stage of all levels, the ghost cells of the patches (bc_patch)
+    void lv_match(int what);                // 0 the fluxes, 1 the faces of the eta system, 2 the layer transport
+    void lv_restrict();                     // the covered cells, the ghost cells of the native grid (halo0)
+    void lv_out();
+    bool lv_on() const {return maxlev>0;}
     void fill_state();                      // nhflow_amr::fill_level0 with bc_patch, and si_fillF
     void solve(lexer*,ghostcell*);          // the eta system of all grids (the host)
     //  single precision (N 60 1, 2): the V-cycles of the preconditioner of the eta system (reefamr::rsi_ras) on the
@@ -99,6 +138,34 @@ private:
     bool vcycles(std::vector<reefamr::rsi_vjob>&);
     long nvc = 0, nvcrows = 0;
     double tvc = 0.0;
+
+    //  single precision (N 60 1, 2), without patches: the whole eta system of all level-0 grids on ONE REEFMG device
+    //  (reefamr::rsi_kdev): the grids side by side in one level 0, apart by at least the coarsening of the hierarchy so
+    //  that no coarse cell holds two grids (one V-cycle is the V-cycles of all grids: the preconditioner of rsi_ras),
+    //  the cells around a grid that stand for cells of another grid read those in the operator of the Krylov solve
+    //  (RMG_RS); BiCGStab with the scalars on the device (krylov_gpu).  REEF3D_NHFLOW_DEVICE_HOSTSOLVE: the host's
+    struct kgrid { int n=0, x0=0, nx=0, ny=0; };
+    reefmg_device *kmg = nullptr;
+    std::vector<kgrid> kg;                  // the level-0 grids in the device (n: the index of dev)
+    int klev = 0, kNX = 0, kNY = 0, ky0 = 0;
+    //  krylov_gpu queues a batch of iterations before it first waits for the device; the queued ones past convergence
+    //  still cost their launches (gated), a wait costs a round trip.  One record of the last 8 iteration counts for
+    //  the first and for the later corrections; the batch is their least (REEF3D_NHFLOW_DEVICE_KBATCH: min, the
+    //  default; last: the last count; a number: that many)
+    int khist[2][8] = {{0}};
+    int khn[2] = {0,0};
+    int kpre = 1, kpost = 1;                // the sweeps of the V-cycle (REEF3D_NHFLOW_DEVICE_KSWEEPS=pre,post; validation 32)
+    int kbatch_of(int kind) const;
+    long ksi = 0, khh = 0;
+    long kring = 0, kopen = 0;              // the cells around the grids that read another grid; couplings to no cell
+    long ksolves = 0, kits = 0, kfail = 0;
+    double kt = 0.0, kworst = 0.0;
+    double ktp[4] = {0.0,0.0,0.0,0.0};        // the rows and the residual into the device, coarsen, krylov_gpu, d out
+    long kits1 = 0, kn1 = 0;                // the iterations and the number of the later corrections
+    std::string kmsg;
+    long kq(int X, int Y) const {return (X+1)*ksi + ((X+Y)&1)*khh + ((Y+1)>>1);}
+    bool kbuild(lexer*, std::string &err);
+    int ksolve(std::vector<reefamr::rsi_kgrid>&, bool rebuild, double tol, int maxit, double &rel);
 
     // the blocks with open faces (G 54, B 522: ioflow_amr_block): their boundary values from the host (nhflow_device::hbc)
     struct hostbc

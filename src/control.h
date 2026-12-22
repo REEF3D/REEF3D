@@ -61,7 +61,6 @@ public:
     int A226,A229;          // SFLOW semi-implicit free surface (A226: from A 210 12 / 13, A229: from A 243; not read from ctrl.txt)
     double A227,A228,A231,A232,A235;
     int A236;               // SFLOW semi-implicit, RK predictors: stage state of fast flow (ini.cpp)
-    int A300;               // FNPF on a device: 0 CPU, 1 Metal GPU, 2 reference device, 3 reference in double (ini.cpp)
 
     // FNPF
     int A302,A306,A309,A310,A311,A312,A313,A314,A316,A318,A320,A324,A328,A329,A330,A332,A334,A336,A337,A338,A339,A343,A347,A348,A358;
@@ -438,6 +437,7 @@ public:
     int G19;                     // CFD mesh refinement with F 41: 1 the faces around a patch in the air take the extended velocities of the coarser level before the extension of the patch
     int G18;                     // CFD mesh refinement with F 41 1: 1 the coarse value at a fine cell of a patch edge from the water cells, with the ghost values of the ghost fluid method for its neighbours in the air
     int G28;                     // CFD mesh refinement: one interface width of the fluid properties on all levels (1 that of level 0, 2 that of the finest level, 3 the mean of the levels)
+    int G32;                     // CFD mesh refinement: 1 the solids on level 0 with the exact distance to their triangles, as on the patches
     int G29;                     // CFD mesh refinement: 1 the pressure under the patches restricted relative to the discrete hydrostatic pressure of each grid
     double G24,G26,G27,G41,G42,G44,G46;
     int G56;                     // multi-block grid: G 56 a dz given (load-balanced placement of the blocks, the cut of G 55 by load)
@@ -482,7 +482,7 @@ public:
     double N56;
 
     // Numerical Options
-    int N10,N11,N12,N13,N14,N15,N16,N17,N18,N19,N40,N45,N46,N48,N59,N60,N63,N64,N65,N67;
+    int N10,N11,N12,N13,N14,N15,N16,N17,N18,N19,N40,N45,N46,N48,N59,N60,N62,N63,N69,N64,N65,N67;
     int N20,N21,N22,N23,N25,N26,N27,N28;
     double N41,N43,N44,N47,N49,N50,N52,N53,N54,N55,N57,N58,N61,N66;
 
@@ -578,7 +578,7 @@ public:
     double *P352_x,*P352_y;
 
     // DEM
-    int E10,E11,E13,E16,E21,E22,E26,E27,E28,E29,E32,E33,E35,E36;
+    int E10,E11,E13,E16,E21,E22,E26,E27,E28,E29,E32,E33,E35,E36,E38;
     double E12,E14,E15,E17,E18,E19,E20,E23,E24,E25,E30,E34,E37;
 
     // REEF3D::HYDRO, SFLOW (A 10 2): rain-on-grid, point sources, evaporation, infiltration, roughness raster
@@ -728,11 +728,12 @@ public:
     double *W148_x1,*W148_z1,*W148_x2,*W148_z2,*W148_x3,*W148_z3;
     int W149;
     // two-layer landslide: depth-averaged slide layer under the water (SFLOW, slide2D)
-    int W150,W151,W152,W153,W159,W161,W163;
+    int W150,W151,W152,W153,W159,W161,W163,W170;
     double *W151_xs,*W151_xe,*W151_ys,*W151_ye,*W151_z;
     double *W152_xs,*W152_xe,*W152_ys,*W152_ye,*W152_d;
     double *W153_xc,*W153_yc,*W153_Lx,*W153_Ly,*W153_T;
     double W154,W155,W156,W157,W158,W160_u,W160_v,W162,W164;
+    double W171_A,W171_L,W171_xi;
     // atmospheric forcing (met_provider, met_forcing)
     int W200,W205,W207,W208,W210,W211,W215,W218,W219,W220_n,W220_v,W222,W223,W225,W226,W227,W229;
     double W201_u,W201_dir,W202,W203,W204,W205_lon,W205_lat,W205_rot,W206_x,W206_y,W209,W212,W213,W214,W216,W217,W228;

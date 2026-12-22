@@ -97,6 +97,15 @@ public:
     void rec_origin(int q, double &ox, double &oy) const {ox = rec[q].xr0;  oy = rec[q].yr0;}
     void at_record(int q, double x, double y, double &u, double &v, double &pa) const {space(rec[q],x,y,u,v,pa);}
     double time_weight(double t) const {return weight(t);}
+    // a device (SFLOW N 60, sflow_device::met_ini): the nodes and weights of space() at (x,y) in the window of the loaded
+    // records (both alike: not moving), indices into a record's arrays; the arrays of record q (var 0 u10, 1 v10, 2 pa)
+    // and its number
+    bool device_ok() const {return moving==0 && rec[0].n>=0 && rec[0].i0==rec[1].i0 && rec[0].i1==rec[1].i1
+                                   && rec[0].j0==rec[1].j0 && rec[0].j1==rec[1].j1;}
+    int window_nodes() const {return (rec[0].i1-rec[0].i0+1)*(rec[0].j1-rec[0].j0+1);}
+    void stencil(double x, double y, int &a, int &ai, int &aj, int &aij, double &wx, double &wy) const;
+    const std::vector<float>& rec_field(int q, int var) const {return var==0 ? rec[q].u : (var==1 ? rec[q].v : rec[q].pa);}
+    int rec_number(int q) const {return rec[q].n;}
 
     double time(int n) const {return times[n];}
 

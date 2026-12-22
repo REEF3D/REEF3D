@@ -24,18 +24,21 @@ Architect: Hans Bihs
 #define FNPF_DEVICE_H_
 
 #include <string>
+#include <map>
 #include <vector>
 #include <utility>
+#include <functional>
 
 class lexer;
 class fdm_fnpf;
 class ghostcell;
 class ioflow;
 class slice;
+class fnpf_fsf;
 class reefmg_device;
 struct fnk_host_par;
 
-//  FNPF on a device (A 300): the RK3 time step of a plain wave basin on one
+//  FNPF on a device (N 60): the RK3 time step of a plain wave basin on one
 //  rank - the free-surface conditions, the relaxation zones, the sigma grid,
 //  the Laplace equation and its solve - on the GPU.
 //
@@ -53,12 +56,12 @@ struct fnk_host_par;
 //  (pull): the wave gauges, the free-surface outputs and the time step read
 //  them; the potential when an output of the fields is due.
 //
-//    A 300 1  Metal - the GPU of an Apple Silicon Mac (fnpf_device_metal.cpp,
+//    N 60 1  Metal - the GPU of an Apple Silicon Mac (fnpf_device_metal.cpp,
 //             in every macOS build)
-//    A 300 2  reference - the same kernels in loops on the CPU, single
+//    N 60 2  reference - the same kernels in loops on the CPU, single
 //             precision and the REEFMG reference device; for testing the
 //             device path on any machine
-//    A 300 3  reference in double - the CPU step to round-off, the Laplace
+//    N 60 3  reference in double - the CPU step to round-off, the Laplace
 //             equation solved on the host by the solver of the CPU step; the
 //             kernels of the Laplace equation are compared with the assembly
 //             of the CPU in every stage (the largest differences in the
@@ -95,17 +98,43 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_ZTE, FA_ZWE,                 // the zones of eta: targets (double-float), weights 1 - A
                 FA_ZTF, FA_ZWF,                 // ... of Fifsf
                 FA_FN,                          // Fi of the time level (A 321; the layout of level 0, double-float)
-                FA_X, FA_R, FA_MC, FA_ML,       // A 300 3: Fi, the right-hand side, the column data, the layers
+                FA_X, FA_R, FA_MC, FA_ML,       // N 60 3: Fi, the right-hand side, the column data, the layers
+                FA_WC, FA_WT,                   // the wave theory on the device (fnk_wave): the constants of the components,
+                FA_WCS, FA_WSS, FA_WK,          // cos, sin of - w t - e; cos, sin of the phases; the factors of the columns
+                FA_EN,                          // breaking (A 350 1): eta of the time level (double-float),
+                FA_BRK, FA_KX, FA_KY, FA_KD,    // the flags breaking, steepness x, y, depth (numbers, slices),
+                FA_VB, FA_RM,                   // the breaking viscosity; per row its largest value and the breaking cells
+                FA_J0, FA_J1,                   // the sweeps of the damping (double-float slices)
+                FA_VM,                          // per row the largest |Us|, |Vs|, |Ws| (the time step)
+                FA_WDK, FA_DL, FA_CR,           // the static coastline (A 343 1): A 344, 1.1 A 344 (double-float), the low
+                                                // parts of the depth, the factors of the coastline (eta, Fifsf, Fz and u)
+                FA_DV, FA_NW, FA_DFF, FA_CF,    // ... the clamp of wetdry: the volume, the donors, Fifsf, 1 where clamped
+                FA_XD,                          // ... the potential of the dry columns (double-float; A 343 2: room for
+                                                // every column that may be dry)
+                FA_WCN,                         // ... A 343 2: per row the cells whose flag can change in the step
+                FA_PA,                          // A 350 5: the coefficient of the absorbing pressure (absorb)
+                FA_UIN, FA_UIO,                 // B 98 3, 4: Uin of the inflow face (planes k = 0 .. knoz of the
+                                                // slice), of the stage and of the stage before
+                FA_MSB,                         // ... the south coupling of the bed row at the inflow face
+                FA_PD,                          // X 10: the free-surface value of a psi solve (double-float slice),
+                FA_PB,                          // ... Fi kept during the psi solves (the layout of level 0, double-float),
+                FA_PS,                          // ... the last solution of every kind of psi solve (1 + 6 per body)
                 FA_N};
 
 //  arrays of bytes
-enum fnf_byte {FB_WALL=0,                       // the walls of the columns: 1 i-1, 2 i+1, 4 j-1, 8 j+1
-               FB_RMG,                          // level 0 of the REEFMG device hierarchy (A 300 1/2)
+enum fnf_byte {FB_WALL=0,                       // the walls of the columns: 1 i-1, 2 i+1, 4 j-1, 8 j+1; 16 the
+                                                // wall i-1 is the inflow face of B 98 3, 4
+               FB_RMG,                          // level 0 of the REEFMG device hierarchy (N 60 1/2)
+               FB_WD,                           // the coastline (A 343 1, 2): the cells (fnk_wdb)
+               FB_WD2,                          // ... A 343 2: 1 may wet and dry (wetcoast), 2 wet at the start of the step
                FB_N};
 
 //  arrays of integers
 enum fnf_int {FI_GE=0, FI_GF,                   // the ghost cell lists of eta and Fifsf (target, source)
               FI_ZE, FI_ZF,                     // the cells of the zone columns of eta and of Fifsf
+              FI_WS,                            // the places of the columns of the wave among the targets (eta, Fifsf)
+              FI_GZ, FI_G1,                     // the ghost cell lists of the flags (gcsl 50) and of vb (gcsl 1)
+              FI_DRY,                           // the dry columns (A 343 1): i, j
               FI_N};
 
 class fnpf_device_backend
@@ -145,24 +174,28 @@ fnpf_device_backend* fnpf_device_metal_create(std::string &err);
 #define REEF3D_FNPF_METAL 0
 #endif
 
+struct fnpf_device_waves;
+
 class fnpf_device
 {
 public:
-    //  why A 300 cannot run this case; empty if it can.  After the initialisation of FNPF
+    //  why N 60 cannot run this case; empty if it can.  After the initialisation of FNPF
     static std::string unsupported(lexer*,fdm_fnpf*);
 
-    //  the backend of A 300, the arrays, the static fields, the ghost cell lists and the zones; err if not available
+    //  the backend of N 60, the arrays, the static fields, the ghost cell lists and the zones; err if not available
     fnpf_device(lexer*,fdm_fnpf*,ghostcell*,ioflow*,std::string &err);
     ~fnpf_device();
 
     bool ok() const {return be!=nullptr;}
     std::string name() const;
-    //  A 300 3: the Laplace equation is solved on the host
+    //  the text of fsfdisc in use: 0 the stride of y a literal, 1 from the parameters
+    int disc_text() const {return dvar;}
+    //  N 60 3: the Laplace equation is solved on the host
     bool host_solve() const {return rmg==nullptr;}
 
     //  the state of fdm_fnpf to the device: eta, Fifsf, the gradients of fsfdisc, Fz, Fi
     void push(lexer*,fdm_fnpf*);
-    //  Fi of fdm_fnpf to the device (A 300 3: after the solve of the host)
+    //  Fi of fdm_fnpf to the device (N 60 3: after the solve of the host)
     void push_fi(lexer*,fdm_fnpf*);
 
     //  the relaxation zones of this step from the routines of the CPU (after its wave generation of the step);
@@ -175,6 +208,8 @@ public:
     void stage(lexer*,int s);
     //  the solve of the stage on the device; false with failure()
     bool solve(lexer*,int s);
+    //  ... with or without the coarse levels set up first
+    bool solve_x(lexer*,bool coarsen);
     //  Fz of the stage values from the solved Fi (queued)
     void fz(int s);
     //  the surface velocities at the end of the step (queued)
@@ -183,13 +218,53 @@ public:
     //  wait for the device
     bool sync();
 
-    //  the stage values of stage s to slices of the host, and the fields of fsfdisc to fdm_fnpf (A 300 3)
+    //  resolved bodies (X 10): called by stage() after a sync, phase 0 after the tendencies (FA_KE, FA_KF) and before the
+    //  stage values, phase 1 after the stage values (their zones and ghost cells) and before breaking and fsfdisc
+    //  (fnpf_RK3_device.cpp: the hooks of fnpf_body, stage() and surface())
+    std::function<void(int s,int phase)> body_hook;
+    //  the arrays of the stage values of stage s, and of the tendencies
+    static int stage_e(int s) {return s==0 ? FA_E1 : (s==1 ? FA_E2 : FA_E0);}
+    static int stage_f(int s) {return s==0 ? FA_F1 : (s==1 ? FA_F2 : FA_F0);}
+    //  a slice of the device (every entry, the ghost cells too) to the host and back; df: the state in double-float
+    void slice_to_host(int a,bool df,slice &f) const;
+    void slice_to_device(int a,bool df,const slice &f);
+
+    //  X 10 with the solve on the device (N 60 1, 2): the bodies (fnpf_6DOF) stay on the host with its state over
+    //  the whole grid; a column with a body node or a body face is an irregular column of level 0 whose rows and
+    //  right-hand side come from the assembly of the host (fnpf_laplace_cds2 with assemble_only, c->M and c->rhsvec)
+    bool bodies() const {return bod;}
+    //  the columns at a body from c->FBF (a node of the column or of a neighbour column inside a body): their rows and
+    //  right-hand side to level 0 (the columns that are no longer at a body regular again); with the solve of the stage
+    void body_rows(lexer*,fdm_fnpf*);
+    //  ... the right-hand side alone (the psi solves: the rows of the stage are those of its phi solve)
+    void body_rhs(lexer*,fdm_fnpf*);
+    //  Fi of the device (the nodes below the free surface) to f of the host, and f to the device; mask: only the
+    //  columns whose mask is at most r
+    void x_to_host(lexer*,double *f,const signed char *mask=nullptr,int r=0);
+    void x_from_host(lexer*,const double *f,const signed char *mask=nullptr,int r=0);
+    //  a psi solve of fnpf_6DOF on the device: start value f, the free-surface value D (outside the footprints), the
+    //  rows of the last phi solve, the right-hand side of the regular columns by the device (fnk_bedg, fnk_rhs on f),
+    //  that of the body columns from c->rhsvec; the solution to f. The potential of the device is f afterwards (the
+    //  caller puts Fi back, x_from_host). False with failure()
+    bool psi_solve(lexer*,fdm_fnpf*,double *f,const slice &D,const signed char *mask=nullptr,int r=0);
+    //  the operator of the state as pushed (the column data, fnk_col) and its coarse levels after body_rows: the psi
+    //  solves of the first stage come before the first stage's own (fnpf_body::stage after the tendencies)
+    void operator_init(lexer*);
+    void coarsen();
+    //  the velocities at the free-surface node (fnk_vels into Us, Vs, Ws) of the input of stage s and to the host: U, V,
+    //  W of the free-surface nodes of the columns whose mask is larger than r (fnpf_6DOF reads them on the whole free
+    //  surface, sixdof_obj_fnpf::chi_fsf)
+    void surface_vel(lexer*,int s,fdm_fnpf*,const signed char *mask,int r);
+
+    //  the stage values of stage s to slices of the host, and the fields of fsfdisc to fdm_fnpf (N 60 3)
     void pull_stage(lexer*,fdm_fnpf*,int s,slice &e,slice &f);
     //  the state of the device to fdm_fnpf: the slices of the time step and the gauges; all: the gradients of
     //  fsfdisc and Fi (the nodes below the free surface) as well
     void pull(lexer*,fdm_fnpf*,bool all);
+    // pull, all, only in the columns whose mask is at most r (fdm_fnpf::vel3D_local)
+    void pull_cols(lexer*,fdm_fnpf*,const signed char *mask,int r);
 
-    //  A 300 3: the kernels of the Laplace equation against the CPU (after its stage solve): the bed ghost nodes,
+    //  N 60 3: the kernels of the Laplace equation against the CPU (after its stage solve): the bed ghost nodes,
     //  the right-hand side, the rows of the operator from the column data, Fz; the largest differences are kept
     void check(lexer*,fdm_fnpf*);
     void check_bed(lexer*,fdm_fnpf*);
@@ -197,6 +272,7 @@ public:
     //  ... name, largest difference, the largest value it is compared with
     struct diff {std::string name; double d, v;};
     const std::vector<diff>& differences() const {return dif;}
+    std::string details() const {std::string r; for(const auto &x : dets) if(!x.second.second.empty()) r += "FNPF device check detail: "+x.second.second+"\n"; return r;}
 
     double busy_time() const;
     std::string profile_report(double steps) const;
@@ -206,6 +282,36 @@ public:
     long syncs() const {return nsync;}
     long memory_bytes() const {return bytes;}
     long zone_columns() const {return nze + nzf;}
+    //  the static coastline: the dry columns, the cells of the coastline band
+    long dry_columns() const {return ndry;}
+    long coast_cells() const {return ncoast;}
+    bool static_coast() const {return wd;}
+    //  dynamic wetting and drying (A 343 2): the flags of the step by the routine of the CPU (fnpf_fsf::wd_flags)
+    bool dynamic_coast() const {return dyn;}
+    void set_fsf(lexer*,fnpf_fsf*);
+    long flag_changes() const {return nchg;}
+    long flag_updates() const {return nflag;}
+    long quiet_updates() const {return nquiet;}
+    double wd_host_time() const {return twd;}
+    //  after the wait at the end of a step: umax, vmax, wmax (as fnpf_timestep takes them) and viscmax
+    void step_max(lexer*,double *m);
+    //  eta alone to the host
+    void pull_eta(fdm_fnpf*);
+    //  the wave theory of the generation zone: what was decided about it since the last call (to print), empty if nothing
+    std::string wave_note() {std::string s; s.swap(wnote); return s;}
+    //  breaking: after a wait, the largest viscosity and the number of breaking cells of the last call
+    void break_info();
+    long breaking_cells() const {return nbrk;}
+    bool has_breaking() const {return brk;}
+    bool has_inflow() const {return inflow;}
+    double inflow_time() const {return tinflow;}
+    //  B 98 3, 4: ZSN of the inflow columns from WL of the last fsfdisc (the wave theory of the step reads them)
+    void inflow_zsn(lexer*);
+    //  ... the sweeps of the damping per damped field, and the damped fields
+    double damp_sweeps() const {return ndamp>0 ? double(nsweep)/double(ndamp) : 0.0;}
+    long damp_fields() const {return ndamp;}
+    //  ... back to the CPU (the device is given up)
+    void waves_off();
     const std::string& failure() const {return fail;}
 
 private:
@@ -226,7 +332,7 @@ private:
     double val(int a,long q) const;
     void setd(int a,long q,double v);
     double vald(int a,long q) const;
-    //  ... of an array of level 0 (the REEFMG array, or the array of the numbers with A 300 3)
+    //  ... of an array of level 0 (the REEFMG array, or the array of the numbers with N 60 3)
     void set0(int ra,int fa,long q,double v,bool df);
     double val0(int ra,int fa,long q,bool df) const;
 
@@ -244,7 +350,7 @@ private:
     int hh=0, si=0, sk=0;
     long n0=0;                    // entries of a field of level 0
 
-    //  the solve on the device (A 300 1/2): a REEFMG device hierarchy (reefmg_device.h) whose level 0 lies in B at
+    //  the solve on the device (N 60 1/2): a REEFMG device hierarchy (reefmg_device.h) whose level 0 lies in B at
     //  rmgoff (page aligned): the V-cycles in single precision, the outer BiCGStab in double-float (N 28)
     reefmg_device *rmg=nullptr;
     int rmglev=0;
@@ -257,6 +363,81 @@ private:
     //  the ghost cell lists and the zones
     long nge=0, ngf=0, nze=0, nzf=0;
     std::vector<int> zce, zcf;    // the cells of the zone columns
+
+    //  the wave theory of the generation zone on the device (fnpf_device_waves.h, fnk_wave): wmode 0 the targets from
+    //  the CPU (the probes of zones), 1 from the device.  It starts with the CPU; at the first step with the ramp above
+    //  1e-6 the targets of the device are compared with those of the CPU and taken from then on if they agree
+    ::fnpf_device_waves *wv=nullptr;
+    ioflow *pfl=nullptr;
+    long ngw=0;
+    int wmode=0;
+    bool wtried=false;
+    std::string wnote;
+    void wave_try(lexer*,ghostcell*,ioflow*);
+
+    //  breaking (A 350 1, fnpf_breaking::breaking_baquet_wd) and the implicit damping (fnpf_fsfbc::damping) on the device.
+    //  vbmax, nbrk: the largest viscosity and the breaking cells of the last breaking call, read after a wait
+    bool brk=false;
+    long ngz=0, ng1=0;
+    double vbmax=0.0, cgeo=0.0, wdc=0.0;
+    long nbrk=0, nsweep=0, ndamp=0;
+    void breaking(lexer*,int s,int Eo);
+    void damping(lexer*,int f,double alpha,double alpha_eta);
+    void wave_launch(lexer*,ioflow*);
+
+    //  the static coastline (A 343 1, fnpf_fsfbc_wd): the wet mask of the run does not change; dry columns are
+    //  not solved, a dry neighbour is a wall
+    bool wd=false;
+    long ndry=0, ncoast=0;
+    void wetdry(lexer*,int Eo,int Fo,bool host);
+
+    //  dynamic wetting and drying (A 343 2): the flag update of the first stage of a step on the host by the CPU's
+    //  own routine (fnpf_fsf::wd_flags) from the stage values of the device, the cells it changed back to the device;
+    //  after a change of the flags the masks of the device again (wd_mask). cap: the room of the dry list
+    //  breaking A 350 4, 5 (crest tracking): the CPU's breaking on the host every stage, from the stage values of the
+    //  device, the viscosity, the flags, the filtered stage values (and the pressure of A 350 5) back (breaking_host);
+    //  the filters A 352 1 to 3 of A 350 1 on the host (filter_host: the few breaking cells, in the order of the CPU)
+    bool hbrk=false;
+    slice *hbe=nullptr, *hbf=nullptr, *hbn=nullptr;
+
+    //  B 98 3, 4: the wave generation at the inflow face (iowave::inflow_fnpf) on the host in every stage
+    bool inflow=false;
+    bool bod=false;               // X 10 (N 60 1, 2)
+    std::vector<int> bcol;        // ... the columns at a body (i, j) of the last body_rows
+    long npsi=0;                  // ... the room for psi solutions (FA_PS), and the kinds of psi solve in it
+    std::map<const double*,long> pslot;
+    long n0x=0;                   // ... the entries of level 0 (Fi)
+    void svcopy(int sv,int a);    // fnk_sv: 2 array a = Fi, 4 Fi = array a (element offset)
+    slice *hie=nullptr, *hif=nullptr;
+    double tinflow=0.0;
+    void inflow_host(lexer*,int Eo,int Fo);
+    void breaking_host(lexer*,int s,int Eo);
+    void filter_host(lexer*,int Eo);
+    void filter_cell(lexer*,int f,int i,int j);
+
+    bool dyn=false;
+    long cap=0, actb=-1, nchg=0, nflag=0, nquiet=0;
+    double twd=0.0;                 // the time of wd_update
+    int lastchg=0;
+    std::vector<int> chg;           // i, j of the cells whose flag changed in the last flag update
+    fdm_fnpf *cc=nullptr;
+    ghostcell *pgcc=nullptr;
+    fnpf_fsf *pfs=nullptr;
+    slice *we=nullptr, *wf=nullptr;
+    std::vector<double> bxr, byr;  // the bed curvature without the coast rule
+    bool wd_update(lexer*,int Eo,int Fo);
+    //  the bytes of the cells, the dry list, the walls, the couplings and the activity of the columns from p->wet;
+    //  wd_local: after a flag update only around the cells it changed (now) and those of the one before (last)
+    void wd_mask(lexer*,bool cols);
+    void wd_local(lexer*,const std::vector<int> &now,const std::vector<int> &last);
+    void wd_bytes0(lexer*);
+    void wd_bytes(lexer*,int i,int j);
+    void wd_bytes2(lexer*,int i,int j);
+    void wd_bed(lexer*,int i,int j);
+    void wd_drylist(lexer*);
+    //  A 343 2 in double-float: the cells whose flag the flag update of this step can change (a superset)
+    long wd_candidates(lexer*,int Eo);
+    void couplings(lexer*,int i,int j);
     slice *z0=nullptr, *z1=nullptr;
 
     //  the start value of the solves (fnpf_laplace_cds2::start_value)
@@ -267,6 +448,17 @@ private:
     double twait=0.0;
     long nlaunch=0, nsync=0;
     std::string fail;
+
+    // REEF3D_FNPF_DEVICE_CHECK=1 (N 60 1/2, small cases): every launch is repeated by the kernels in loops on the
+    // CPU from a copy of the arrays taken before it, and the arrays are compared after it (the largest difference per
+    // kernel); after every solve the residual of the equations of the device is formed on the host in double
+    bool chk=false;
+    bool chkvar=false;
+    int dvar=0;
+    std::map<std::string,std::pair<double,std::string> > dets;
+    long rmgbytes=0;
+    std::vector<unsigned char> shF, shB;
+    void check_solve();
 };
 
 #endif

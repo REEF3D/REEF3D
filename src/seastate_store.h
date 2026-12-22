@@ -29,9 +29,14 @@ Architect: Hans Bihs
 #include<new>
 #include<utility>
 #include<vector>
+#ifndef _WIN32
+#include<sys/mman.h>
+#endif
 
 // Phase 13: the pool of the spectra comes zeroed from calloc and is not written on allocation, so that its pages
-// are first touched by the threads that fill or solve the cells (the serial zero fill took about 1 s per 2 GB)
+// are first touched by the threads that fill or solve the cells (the serial zero fill took about 1 s per 2 GB).
+// N 60, stage 3: from 64 kB on from mmap (zeroed and touched lazily as well), page-aligned, so that the Metal GPU can
+// take the pool of the spectra as it is (newBufferWithBytesNoCopy) and sweep it in place
 template<class T>
 struct seastate_calloc_allocator
 {
@@ -39,14 +44,36 @@ struct seastate_calloc_allocator
     seastate_calloc_allocator() = default;
     template<class U> seastate_calloc_allocator(const seastate_calloc_allocator<U>&) {}
 
+    static constexpr size_t mapped = size_t(1)<<16;
+
     T *allocate(size_t n)
     {
+        const size_t b = (n ? n : 1)*sizeof(T);
+#ifndef _WIN32
+        if(b>=mapped)
+        {
+            void *m = mmap(nullptr,b,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+            if(m==MAP_FAILED)
+            throw std::bad_alloc();
+            return static_cast<T*>(m);
+        }
+#endif
         void *m = std::calloc(n ? n : 1,sizeof(T));
         if(m==nullptr)
         throw std::bad_alloc();
         return static_cast<T*>(m);
     }
-    void deallocate(T *m, size_t) {std::free(m);}
+    void deallocate(T *m, size_t n)
+    {
+#ifndef _WIN32
+        if((n ? n : 1)*sizeof(T)>=mapped)
+        {
+            munmap(static_cast<void*>(m),(n ? n : 1)*sizeof(T));
+            return;
+        }
+#endif
+        std::free(m);
+    }
 
     // value initialisation (resize) leaves the zeros of calloc; with a value: placement new
     template<class U> void construct(U*) {}
@@ -85,7 +112,8 @@ public:
 
     void build(const int *mask);
     void fill(float val, int nt=1);   // nt threads (rows shared out), Phase 13
-    bool copy_from(const seastate_store&);      // same layout only (same index range, tiles and mask)
+    bool copy_from(const seastate_store&, int nth=1);   // same layout only (same index range, tiles and mask);
+                                                        // nth threads for a pool of more than 64 MB
 
     float *spec(int i, int j)
     {
@@ -114,6 +142,11 @@ public:
     long cells_active() const {return ncell_active;}
     size_t bytes() const {return pool.size()*sizeof(float) + toff.size()*(sizeof(int)+sizeof(long)) + act.size();}
     size_t bytes_dense() const {return size_t(ni)*nj*nbin*sizeof(float);}
+
+    // N 60, stage 3: the pool of all spectra (spec(i,j) points into it), for a device that sweeps them in place
+    float *pool_data() {return pool.data();}
+    const float *pool_data() const {return pool.data();}
+    size_t pool_floats() const {return pool.size();}
 
 private:
     long offset(int i, int j) const

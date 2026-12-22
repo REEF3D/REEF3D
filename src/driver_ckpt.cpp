@@ -112,6 +112,15 @@ reefrun_ckpt& driver::ckpt()
 
         if(p->A10==3)
         {
+            // a device holds the state (N 60): the slices of the state, the potential and the 3D velocities on the
+            // host first, as the CPU step leaves them
+            if(c->state_fill)
+            {
+            c->state_fill(p,pgc,2);
+            if(c->vel3D_fill)
+            c->vel3D_fill(p,pgc);
+            }
+
             fnpf_ckpt_fields(p,c,wd,wi);
             if(ppfsg->body()!=nullptr)
             ppfsg->body()->ckpt_fields(wd,wi);

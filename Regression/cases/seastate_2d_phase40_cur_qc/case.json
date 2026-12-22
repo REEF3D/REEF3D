@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase40_cur",
+ "ctrl_set": {
+  "N 69": "1"
+ },
+ "same_as": "seastate_2d_phase40_cur",
+ "same_as_rtol": 0.0,
+ "description": "seastate_2d_phase40_cur with N 69 1: with the frequency shift the quadrants one after the other, bitwise the same",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "0099: N 69 1 falls back to the quadrants in order with the frequency shift"
+ ]
+}

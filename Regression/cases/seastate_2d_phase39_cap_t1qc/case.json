@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase39_cap_qc",
+ "ctrl_set": {
+  "A 798": "1"
+ },
+ "same_as": "seastate_2d_phase39_cap_cpu",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase39_cap_qc with one thread; within 1e-4 of the CPU run",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "N 69 1 with A 737 1"
+ ]
+}

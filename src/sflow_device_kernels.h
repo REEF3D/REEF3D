@@ -178,6 +178,13 @@ struct sfl_par
     int nnu, nnc;        // ... the sweeps of the multigrid of the coupled solve before and after a coarser level, and
                          // on its coarsest level
     int gno, gnpad;      // curvilinear grid: the first normal of the single copies of the solid ghost cells in gn (SIA_GN)
+    int mw, mwpad;       // W 200 (met_forcing): bit 0 the wind stress, bit 1 the air pressure gradient, from fc (SFA_FC: f,
+                         // Tx, Ty, Gx, Gy per cell, set by the host at the start of every step: sflow_device::met_set)
+    int mev, mlaw;       // ... 1: evaluated on the device from the file of W 200 2 (sis_mcell, sis_mgrad); the drag law
+    int mnw, mcurv;      // ... the nodes of the window of a record; 1 the gradient on a curvilinear grid
+    sfr mtw, mra;        // ... the weight of the second record in time; the ramp times rho_a/rho_w (the stress)
+    sfr mrp, mcap;       // ... the ramp over rho_w (the pressure gradient); the cap of the drag (W 213)
+    sfr mflo, mfpad;     // ... the floor of the drag (W 214)
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)
@@ -766,9 +773,21 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
     F += (P.nh!=0 || P.xfd!=0) ? fdx[q] : 0.0f;
     G += (P.nh!=0 || P.xfd!=0) ? fdy[q] : 0.0f;
 
-    //  Coriolis force (met_forcing::source_sflow): f VH, -f UH of the stage state
-    F += P.cor!=0 ? fc[q]*vhs[q] : 0.0f;
-    G -= P.cor!=0 ? fc[q]*uhs[q] : 0.0f;
+    //  wind stress and air pressure gradient (W 200, met_forcing::source_sflow): Tx - WL Gx with the depth of the
+    //  stage state; the Coriolis force: f VH, -f UH of the stage state
+    if((P.mw & 1)!=0)
+    {
+        F += fc[5*q+1];
+        G += fc[5*q+2];
+    }
+    if((P.mw & 2)!=0)
+    {
+        const sfr hw = sfl_wl(etas[q],els[q],d);
+        F -= hw*fc[5*q+3];
+        G -= hw*fc[5*q+4];
+    }
+    F += P.cor!=0 ? fc[5*q]*vhs[q] : 0.0f;
+    G -= P.cor!=0 ? fc[5*q]*uhs[q] : 0.0f;
 
     F = w==1 ? F : 0.0f;
     G = w==1 ? G : 0.0f;

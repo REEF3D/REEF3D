@@ -199,6 +199,10 @@ void seastate_f::ckpt_iteration(lexer *p, int k)
     if(rck==nullptr || (p->P48<=0 && p->G46<=0.0))
     return;
 
+    // 0096: the spectra of the device into the pool (a checkpoint or a rebalance reads them)
+    if(psolv!=nullptr)
+    psolv->device_spectra_out();
+
     // not after the last iteration of the step: the step ends with it
     rck->sub = k;
     k_now = k;

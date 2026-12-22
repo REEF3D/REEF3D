@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_runup_dyn_outputs",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_3d_runup_dyn_outputs",
+ "same_as_rtol": 0.0001,
+ "description": "fnpf_3d_runup_dyn_outputs on the reference device in single precision with the state in double-float (N 60 2): the 3D velocities and sigma metrics stored (patch FNPF_device/0017), filled on the host from the state and the potential of the device in the steps an output reads them (the gradients of fsfdisc first, for sigma_update), the checkpoints from the same state; same_as the CPU run within 0.0001, the final state and the probes, forces, kinematics, run-up and wave gauges.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "wetdry",
+  "output"
+ ],
+ "covers": [
+  "FNPF device (N 60 2): P 40, P 48, P 65, P 85, P 88, P 140"
+ ],
+ "architect": "Hans Bihs"
+}

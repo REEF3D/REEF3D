@@ -34,7 +34,7 @@ void nhflow_force::force_calc(lexer* p, fdm_nhf *d, ghostcell *pgc)
     // mesh refinement: the pieces on the patches of this rank
     if(amr!=nullptr)
     {
-        double F[7] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0};
+        double F[10] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0};
         amr->solid_forces(ID,F);
         Fx += F[0];
         Fy += F[1];
@@ -43,11 +43,18 @@ void nhflow_force::force_calc(lexer* p, fdm_nhf *d, ghostcell *pgc)
         Ay += F[4];
         Az += F[5];
         A_tot += F[6];
+        Fxv += F[7];
+        Fyv += F[8];
+        Fzv += F[9];
     }
     
     Fx = pgc->globalsum(Fx);
     Fy = pgc->globalsum(Fy);
     Fz = pgc->globalsum(Fz);
+    
+    Fxv = pgc->globalsum(Fxv);
+    Fyv = pgc->globalsum(Fyv);
+    Fzv = pgc->globalsum(Fzv);
     
     Ax = pgc->globalsum(Ax);
     Ay = pgc->globalsum(Ay);
@@ -63,6 +70,7 @@ void nhflow_force::force_local(lexer* p, fdm_nhf *d, ghostcell *pgc)
     Az=0.0;
     
     Fx=Fy=Fz=0.0;
+    Fxv=Fyv=Fzv=0.0;
     A_tot=0.0;
     
     for(n=0;n<polygon_num;++n)
@@ -157,12 +165,31 @@ void nhflow_force::add_triangle(lexer* p, fdm_nhf *d, int q1, int q2, int q3)
             etaval = p->ccslipol4(d->eta,xc,yc);  
             hspval = (p->wd + etaval - zc)*p->W1*fabs(p->W22);
             
+            // wall shear tau = rho nu u_t/dn (as REEF3D::CFD, force_force.cpp): the tangential velocity at the
+            // sample point one cell along the normal (u = 0 on the fixed wall) over its distance from the wall;
+            // nu + nu_t with P 82 1
+            uval = p->ccipol4V(d->U, d->WL, d->bed, xlocvel, ylocvel, zlocvel);
+            vval = p->ccipol4V(d->V, d->WL, d->bed, xlocvel, ylocvel, zlocvel)*double(p->j_dir);
+            wval = p->ccipol4V(d->W, d->WL, d->bed, xlocvel, ylocvel, zlocvel);
+            
+            dn = sqrt(pow(nx*p->DXP[IP],2.0) + pow(ny*p->DYP[JP],2.0) + pow(nz*p->DZP[KP]*d->WL(i,j),2.0));
+            dn = dn>1.0e-20?dn:1.0e20;
+            un = uval*nx + vval*ny + wval*nz;
+            
+            du = density*viscosity*A*(uval - un*nx)/dn;
+            dv = density*viscosity*A*(vval - un*ny)/dn;
+            dw = density*viscosity*A*(wval - un*nz)/dn;
+            
             // Force
-            Fx += -(pval + hspval)*A*nx;
+            Fx += -(pval + hspval)*A*nx + du;
                        
-            Fy += -(pval + hspval)*A*ny;
+            Fy += -(pval + hspval)*A*ny + dv;
                     
-            Fz += -(pval + hspval)*A*nz;
+            Fz += -(pval + hspval)*A*nz + dw;
+            
+            Fxv += du;
+            Fyv += dv;
+            Fzv += dw;
                       
     Ax+=fabs(A*nx);    
     Ay+=A*ny;

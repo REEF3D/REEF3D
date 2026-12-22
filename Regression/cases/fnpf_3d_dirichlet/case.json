@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_2d_dirichlet",
+ "control_set": {
+  "B 2": "400 4 10",
+  "B 10": "0.0 40.0 0.0 0.4 0.0 2.0"
+ },
+ "ctrl_add": [
+  "N 44 1e-14"
+ ],
+ "description": "fnpf_2d_dirichlet as a 3D flume (400 x 4 x 10 cells, 0.4 m wide): regular waves generated at the inflow face (B 98 3: Uin of the wave theory in the Laplace equation, the ghost cells of eta and Fifsf), N 44 1e-14, 300 steps. The CPU run of the two device cases.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave"
+ ],
+ "covers": [
+  "FNPF Dirichlet wave generation B 98 3 in 3D: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

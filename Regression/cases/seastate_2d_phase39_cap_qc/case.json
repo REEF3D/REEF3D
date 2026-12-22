@@ -1,0 +1,16 @@
+{
+ "base": "seastate_2d_phase39_cap",
+ "ctrl_add": [
+  "N 69 1"
+ ],
+ "same_as": "seastate_2d_phase39_cap_t1qc",
+ "description": "seastate_2d_phase39_cap with all quadrants of an iteration at the same time (N 69 1): the cells the maximum energy scales at a step quadrant after quadrant, before the step; bitwise the same as with one thread (seastate_2d_phase39_cap_t1qc)",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "0094 with N 69 1"
+ ]
+}

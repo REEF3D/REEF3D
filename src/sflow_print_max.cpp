@@ -52,11 +52,8 @@ namespace
 
 sflow_print_max::sflow_print_max(lexer *p, fdm2D *b, ghostcell *pgc)
 {
-    fname[ETA]="max_eta";            fname[TETA]="time_max_eta";
-    fname[DEPTH]="max_depth";        fname[SPEED]="max_speed";
-    fname[TSPEED]="time_max_speed";  fname[DUR]="flood_duration";
-    fname[FIRST]="first_flood_time"; fname[CLASS]="inundation";
-    fname[WIND]="max_wind10";        fname[PA]="min_air_pressure";
+    for(int k=0; k<nfield; ++k)
+    fname[k] = field_name(k);
 
     // all fields, also without wind and pressure: the same checkpoint for every W 200
     for(int k=0; k<nfield; ++k)
@@ -65,18 +62,53 @@ sflow_print_max::sflow_print_max(lexer *p, fdm2D *b, ghostcell *pgc)
     if(p->mpirank==0)
     mkdir("./REEF3D_SFLOW_MAX",0777);
 
-    // P 115: the cell of each point (a fluid cell of this rank)
+    // P 115: the cell of each point (a fluid cell of this rank); a curvilinear grid: the cell whose quadrilateral
+    // holds it
     p->Iarray(ploc,MAX(p->P115,1));
+    p->Iarray(pli,MAX(p->P115,1));
+    p->Iarray(plj,MAX(p->P115,1));
 
     for(int n=0; n<p->P115; ++n)
     {
     ploc[n] = 0;
-    i = p->posc_i(p->P115_x[n]);
-    j = p->j_dir==1 ? p->posc_j(p->P115_y[n]) : 0;
+
+        if(p->geo_curv==1 && p->XN2D!=nullptr)
+        {
+        i = j = -1;
+        const double x = p->P115_x[n], y = p->P115_y[n];
+        const int o[5][2] = {{0,0},{1,0},{1,1},{0,1},{0,0}};
+
+            for(int a=0; a<p->knox && i<0; ++a)
+            for(int d=0; d<p->knoy; ++d)
+            {
+            bool in = true;
+                for(int k=0; k<4 && in; ++k)
+                {
+                const int n0 = p->nij(a+o[k][0],d+o[k][1]), n1 = p->nij(a+o[k+1][0],d+o[k+1][1]);
+                const double ex = p->XN2D[n1]-p->XN2D[n0], ey = p->YN2D[n1]-p->YN2D[n0];
+                in = ex*(y-p->YN2D[n0]) - ey*(x-p->XN2D[n0]) >= 0.0;
+                }
+                if(in)
+                {
+                i = a;
+                j = d;
+                break;
+                }
+            }
+        }
+
+        else
+        {
+        i = p->posc_i(p->P115_x[n]);
+        j = p->j_dir==1 ? p->posc_j(p->P115_y[n]) : 0;
+        }
 
         if(i>=0 && i<p->knox && j>=0 && j<p->knoy)
         if(p->flagslice4[IJ]>0)
         ploc[n] = 1;
+
+    pli[n] = i;
+    plj[n] = j;
     }
 
     if(p->mpirank==0)
@@ -113,8 +145,84 @@ void sflow_print_max::start_window(lexer *p, fdm2D *b, ghostcell *pgc)
     started = true;
 }
 
+void sflow_print_max::device_set(long q, const double *v)
+{
+    for(int k=0; k<=CLASS; ++k)
+    mx[k]->V[q] = v[k];
+
+    // v[8], v[9]: the wind and the pressure (W 200 on the device), NaN otherwise
+    if(device_wp && v[8]==v[8])
+    {
+    mx[WIND]->V[q] = v[8];
+    mx[PA]->V[q] = v[9];
+    }
+}
+
+const char* sflow_print_max::field_name(int k)
+{
+    static const char *n[nfield] = {"max_eta","time_max_eta","max_depth","max_speed","time_max_speed","flood_duration",
+                                    "first_flood_time","inundation","max_wind10","min_air_pressure"};
+    return n[k];
+}
+
+void sflow_print_max::outvalues(const double *m, bool st, double *v)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double c = m[CLASS];
+
+    for(int k=0; k<nfield; ++k)
+    {
+        if(!st)
+        v[k] = nan;
+
+        else
+        if(k==CLASS)
+        v[k] = c<1.5 ? 0.0 : (c<2.5 ? 1.0 : 2.0);
+
+        else
+        if(k==PA)
+        v[k] = m[PA]>=-0.5*unset_value ? nan : m[PA];
+
+        else
+        if((k==DEPTH || k==SPEED) && c<1.5)
+        v[k] = nan;
+
+        else
+        v[k] = out(m[k]);
+    }
+}
+
 void sflow_print_max::update(lexer *p, fdm2D *b, ghostcell *pgc)
 {
+    // N 60: the device keeps the fields of the water; the host the largest wind and the lowest air pressure (its
+    // met_forcing has them, W 200)
+    if(device)
+    {
+        met_forcing *m = b->met;
+        if(device_wp || p->simtime<p->P113 || m==nullptr || (!m->wind && !m->pressure))
+        return;
+
+        if(!wp_started)
+        {
+            SLICEBASELOOP
+            {
+            (*mx[WIND])(i,j) = 0.0;
+            (*mx[PA])(i,j) = -unset_value;
+            }
+            wp_started = true;
+        }
+
+        SLICELOOP4
+        {
+            if(m->wind)
+            (*mx[WIND])(i,j) = MAX((*mx[WIND])(i,j), sqrt(m->U10(i,j)*m->U10(i,j) + m->V10(i,j)*m->V10(i,j)));
+
+            if(m->pressure)
+            (*mx[PA])(i,j) = MIN((*mx[PA])(i,j), m->Pa(i,j));
+        }
+        return;
+    }
+
     // a continued run (I 45): the window may have started before (the fields of the checkpoint)
     if(!checked)
     {
@@ -182,28 +290,13 @@ void sflow_print_max::update(lexer *p, fdm2D *b, ghostcell *pgc)
 
 void sflow_print_max::cellvalues(lexer *p, fdm2D *b, int k, double *v)
 {
-    // the output value of field k in the cell (i,j); v[0] the value
-    if(p->flagslice4[IJ]<0 || !started)
-    {
-    v[0] = std::numeric_limits<double>::quiet_NaN();
-    return;
-    }
+    // the output value of field k in the cell (i,j); v[0] the value (the ring of a multi-block native grid: NaN)
+    double m[nfield], w[nfield];
+    for(int n=0; n<nfield; ++n)
+    m[n] = (*mx[n])(i,j);
 
-    const double c = (*mx[CLASS])(i,j);
-
-    if(k==CLASS)
-    v[0] = c<1.5 ? 0.0 : (c<2.5 ? 1.0 : 2.0);
-
-    else
-    if(k==PA)
-    v[0] = (*mx[PA])(i,j)>=-0.5*unset_value ? std::numeric_limits<double>::quiet_NaN() : (*mx[PA])(i,j);
-
-    else
-    if((k==DEPTH || k==SPEED) && c<1.5)
-    v[0] = std::numeric_limits<double>::quiet_NaN();
-
-    else
-    v[0] = out((*mx[k])(i,j));
+    outvalues(m, started && p->flagslice4[IJ]>0 && (hide==nullptr || hide[IJ]!=1), w);
+    v[0] = w[k];
 }
 
 void sflow_print_max::write(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -219,6 +312,9 @@ void sflow_print_max::write(lexer *p, fdm2D *b, ghostcell *pgc)
 
         if(p->mpirank==0)
         write_pvtp(p);
+
+        if(also_write)
+        also_write(p,pgc,has_wind,has_pressure);
     }
 
     if(p->P115>0)
@@ -228,13 +324,16 @@ void sflow_print_max::write(lexer *p, fdm2D *b, ghostcell *pgc)
     double emax=unset_value, xm=0.0, ym=0.0, tm=0.0;
     if(started)
     SLICELOOP4
-    if((*mx[ETA])(i,j)>emax)
+    if((*mx[ETA])(i,j)>emax && (hide==nullptr || hide[IJ]!=1))
     {
     emax = (*mx[ETA])(i,j);
     xm = p->XP[IP];
     ym = p->YP[JP];
     tm = (*mx[TETA])(i,j);
     }
+
+    if(also_emax)
+    also_emax(emax,xm,ym,tm);
 
     const double gmax = pgc->globalmax(emax);
     if(emax<gmax)
@@ -415,8 +514,8 @@ void sflow_print_max::write_points(lexer *p, fdm2D *b, ghostcell *pgc)
 
         if(ploc[n]==1)
         {
-        i = p->posc_i(p->P115_x[n]);
-        j = p->j_dir==1 ? p->posc_j(p->P115_y[n]) : 0;
+        i = pli[n];
+        j = plj[n];
 
         val[0] = b->bed(i,j) - p->wd;
             for(int k=0; k<nfield; ++k)
@@ -426,6 +525,12 @@ void sflow_print_max::write_points(lexer *p, fdm2D *b, ghostcell *pgc)
             val[k+1] = std::isnan(v[0]) ? -0.5e20 : v[0];
             }
         }
+
+        // a multi-block grid: a point in a block (the blocks before the native grid, whose ring holds copies)
+        double bv[nfield+1];
+        if(also_point && also_point(p->P115_x[n],p->P115_y[n],bv))
+        for(int k=0; k<=nfield; ++k)
+        val[k] = std::isnan(bv[k]) ? -0.5e20 : bv[k];
 
         for(int k=0; k<=nfield; ++k)
         val[k] = pgc->globalmax(val[k]);

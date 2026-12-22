@@ -1,0 +1,17 @@
+{
+ "base": "nhflow_3d_si_amr_basin",
+ "ctrl_set": {
+  "G 1": "2"
+ },
+ "description": "nhflow_3d_si_amr_basin with two levels (G 1 2): the patches of level 2 inside those of level 1 in the composite eta system, the CPU run of the device cases `_n60_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr"
+ ],
+ "covers": [
+  "nhflow_amr_si si_step on two levels"
+ ],
+ "architect": "Hans Bihs"
+}

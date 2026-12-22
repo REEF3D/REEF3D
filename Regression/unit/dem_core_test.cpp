@@ -1214,6 +1214,108 @@ static void test_tall_stacks()
     }
 }
 
+// steps of changing length (adaptive time step of the flow solver, changing number of substeps): the warm
+// start is the force of the last step over the new step, not its impulse. Before: a stack at rest was
+// solved in every step for an impulse error of the size of the change of the step (6 boxes, steps changing
+// by 10 to 30 %: 305 sweeps per step with the sweeps alone, now 15)
+static void test_changing_step()
+{
+    std::cout<<"stack of 6 boxes 0.04 x 0.04 x 0.02 m, mu = 0.5, steps of 0.8, 1.0, 1.2, 0.9, 1.1 ms in turn, 0.2 s"<<std::endl;
+    dem_core c;
+    material(c,2500.0,0.5,0.0);
+    floor_plane(c);
+    int s=box(c,0.04,0.04,0.02);
+    for(int n=0; n<6; ++n) add(c,s,dem_vec(0.0,0.0,0.01+0.02*n));
+    c.polishevery = 0;      // the sweeps alone: the exact solve of resting contacts would hide the warm start
+    c.initialize();
+    const double f[5] = {0.8,1.0,1.2,0.9,1.1};
+    int ncap=0, nsteps=0;
+    double itsum=0.0;
+    for(double t=0.0; t<0.2; ++nsteps)
+    {
+        double dt = 1.0e-3*f[nsteps%5];
+        c.step(dt,nullptr);
+        t += dt;
+        itsum += c.iterations;
+        if(c.iterations>=c.maxiter) ++ncap;
+    }
+    double side=0.0;
+    for(auto &B : c.bodies) side = std::max(side,B.x.head<2>().norm());
+    double dz = c.bodies.back().x(2) - 0.11;
+    check(ncap<=nsteps/10 && itsum/nsteps<100.0, "iterations: mean "+str(itsum/nsteps,3)+" (100), steps at the limit "+str(ncap)+" of "+str(nsteps)+" (10 %)");
+    check(std::fabs(dz)<1.0e-5 && side<1.0e-5, "top box moved "+str(dz*1000.0,3)+" mm in z, largest sideways motion "+str(side*1000.0,3)+" mm (0.01 mm)");
+}
+
+// contact margin per pair (marginmode 1): a layer of 25 spheres at rest, 1 mm apart, and one sphere falling
+// onto it at 3 m/s from far above. With one margin from the fastest particle every pair of neighbours in the
+// layer is a contact (72 pairs that cannot touch); with the margin per pair only the 25 contacts with the
+// floor remain until the sphere is within reach. The impact itself has the same depth in both.
+static void test_pair_margin()
+{
+    std::cout<<"25 spheres (r = 10 mm) at rest on the floor, 1 mm apart, one sphere falling at 3 m/s from 0.5 m, dt = 2 ms"<<std::endl;
+    int nc[2]; double pen[2], vout[2];
+    for(int mode=1; mode>=0; --mode)
+    {
+        dem_core c;
+        c.marginmode = mode;
+        material(c,2500.0,0.5,0.2);
+        floor_plane(c);
+        int s=sphere(c,0.01);
+        for(int i=0; i<5; ++i)
+        for(int j=0; j<5; ++j)
+        add(c,s,dem_vec(0.021*(i-2),0.021*(j-2),0.01));
+        add(c,s,dem_vec(0.003,0.002,0.5),dem_vec(0.0,0.0,-3.0));
+        c.initialize();
+        run(c,2.0e-3,20);
+        nc[mode] = c.contacts.size();
+        pen[mode] = 0.0;
+        for(int n=0; n<200; ++n) {c.step(2.0e-3,nullptr); pen[mode] = std::max(pen[mode],c.maxpen);}
+        vout[mode] = 0.0;
+        for(auto &B : c.bodies) vout[mode] = std::max(vout[mode],B.v.norm());
+    }
+    check(nc[1]==25 && nc[0]==97, "contacts while the sphere is far away: "+str(nc[1])+" (25), with one margin for the step "+str(nc[0])+" (97)");
+    check(pen[1]<2.0e-4 && pen[0]<2.0e-4, "largest penetration during and after the impact: "+str(pen[1]*1000.0,3)+" mm, with one margin "+str(pen[0]*1000.0,3)+" mm (0.2 mm)");
+    check(std::fabs(vout[1]-vout[0])<0.05*vout[0], "fastest sphere 0.4 s later: "+str(vout[1],3)+" m/s, with one margin "+str(vout[0],3)+" m/s (within 5 %)");
+}
+
+// flat on flat, sliding: a = g (sin - mu cos) whatever the two bodies are. A node inside a face of the lower
+// body, in front of the sliding one, lies in the plane of its bottom face; the level set of the sliding body
+// points sideways there, and the node was a contact it ran into (dem_shape::node_normal). Before: box on a
+// box slab 43 % of the acceleration, STL cube on a box slab 85 %, cylinder on its end 54 %
+static void test_sliding_on_faces()
+{
+    const double deg = 35.0, th = deg*PI/180.0, exact = 9.81*(sin(th)-0.5*cos(th));
+    std::cout<<"sliding down a 35 deg slope, mu = 0.5, on a fixed slab 1.2 x 0.4 x 0.1 m: a = g (sin - mu cos) = "<<exact<<" m/s2"<<std::endl;
+    write_box_stl("dem_core_test_slab.stl",1.2,0.4,0.1,0.0,dem_vec::Zero());
+    write_box_stl("dem_core_test_cube40.stl",0.04,0.04,0.04,0.0,dem_vec::Zero());
+    const char *ln[2] = {"box slab","STL slab"}, *un[3] = {"box 40 x 40 x 20 mm","STL cube of 40 mm","cylinder on its end (r 30, h 50 mm)"};
+    for(int lo=0; lo<2; ++lo)
+    for(int up=0; up<3; ++up)
+    {
+        dem_core c;
+        material(c,2650.0,0.5,0.0);
+        incline(c,th);
+        int sl;
+        if(lo==0) sl = box(c,1.2,0.4,0.1);
+        else {dem_shape S; S.build_mesh("dem_core_test_slab.stl",1.0,32,0.0); sl = add_shape(c,S);}
+        dem_body &P = add(c,sl,dem_vec(0.4,0.0,-0.05));
+        P.fixed = true;
+        int su;
+        double h;
+        if(up==0) {su = box(c,0.04,0.04,0.02); h = 0.01;}
+        else if(up==1) {dem_shape S; S.build_mesh("dem_core_test_cube40.stl",1.0,32,0.0); su = add_shape(c,S); h = 0.02;}
+        else {su = cylinder(c,0.03,0.05); h = 0.025;}
+        add(c,su,dem_vec(0.0,0.0,h));
+        c.initialize();
+        double rise = 0.0;
+        for(int n=0; n<400; ++n) {c.step(1.0e-3,nullptr); rise = std::max(rise,std::fabs(c.bodies[1].x(2)-h));}
+        double a = c.bodies[1].v(0)/0.4;
+        check(std::fabs(a/exact-1.0)<1.0e-3 && rise<1.0e-6, std::string(un[up])+" on the "+ln[lo]+": a = "+str(a,5)+" m/s2 (0.1 %), moved "+str(rise*1000.0,2)+" mm off the face (0.001)");
+    }
+    std::remove("dem_core_test_slab.stl");
+    std::remove("dem_core_test_cube40.stl");
+}
+
 // a box resting on its face with a step larger than the box: the manifold reduction takes the points
 // that touch first (the gravity of a step of 50 ms closes 21 mm, the nodes on the sides took the places
 // of two corners and the box tipped over: +45 % velocity)
@@ -1252,6 +1354,8 @@ int main()
     test_collisions();
     test_stack();
     test_tall_stacks();
+    test_changing_step();
+    test_pair_margin();
     test_large_steps();
     test_tunnelling();
     test_overlap();
@@ -1269,6 +1373,7 @@ int main()
     test_wet_restitution();
     test_stl_orientation();
     test_stl_nodes();
+    test_sliding_on_faces();
 
     if(nfail)
     std::cout<<"FAILED: "<<nfail<<std::endl;

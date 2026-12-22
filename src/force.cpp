@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"amr_grid_lookup.h"
+#include"rodtree_coupling.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -37,6 +38,11 @@ force::force(lexer* p, fdm *a, ghostcell *pgc, int qn, bool out):vertice(p),node
 	mkdir("./REEF3D_SOLID",0777);
 	
     forceprintcount=0;
+    
+    Fx=Fy=Fz=0.0;
+    Fxr=Fyr=Fzr=0.0;
+    nroot=0;
+    rodmsg=false;
     
     tri = facet = nullptr;
     pt = ccpt = nullptr;
@@ -152,12 +158,39 @@ void force::ini(lexer *p, fdm *a, ghostcell *pgc, bool printvtp)
     }
 } 
 
+// rod trees (Z 20): the loads of the colonies whose roots lie in the box, e.g. marine growth on a pile.
+// They reach the pile through the root joints, not through the pressure and shear on its surface.
+void force::rod_force(lexer *p)
+{
+    Fxr=Fyr=Fzr=0.0;
+    nroot=0;
+    
+    const rodtree_coupling *rc = rodtree_coupling::active();
+    
+    if(p->Z20==0 || rc==nullptr)
+    return;
+    
+    double F[3];
+    nroot = rc->root_force_box(xs,xe,ys,ye,zs,ze,F);
+    
+    Fxr = F[0];
+    Fyr = F[1];
+    Fzr = F[2];
+    
+    if(p->mpirank==0 && !rodmsg)
+    {
+    cout<<"P 81 "<<ID+1<<": "<<nroot<<" rod-tree root(s) in the force box"<<endl;
+    rodmsg=true;
+    }
+}
+
 void force::start(lexer *p, fdm *a, ghostcell *pgc)
 {
     pgc->start4(p,a->press,gcval_press);
 
 	// forcecalc
     force_calc(p,a,pgc);
+    rod_force(p);
     
         if(p->mpirank==0)
         {
