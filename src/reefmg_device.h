@@ -252,6 +252,13 @@ public:
 
     //  wait for everything queued; false with a message if the device failed
     virtual bool sync(std::string &err)=0;
+    //  what is queued so far starts on the device, without a wait (Metal: the command buffer is committed and
+    //  the next kernel opens a new one). vcycle() does it after every V-cycle unless REEFMG_DEVICE_FLUSH=0, so
+    //  the device works while the host queues the next one. Only the device's own kernels are ordered by this:
+    //  a caller with kernels of its own on the same memory through other buffers (fnpf_device) has to wait
+    //  (sync) where the work goes from one to the other - Metal orders command buffers by the buffers they
+    //  use, and ran such launches and the solve out of order without the wait (18_wave_passes, run 1).
+    virtual void flush(){}
 
     //  bytes held by the device (without an external level 0)
     virtual long memory_bytes() const=0;
@@ -437,6 +444,7 @@ protected:
     long npoll=0;               // see krylov_polls()
     long nkq=0;                 // see krylov_queued()
     int kbatch=2;               // krylov_gpu: the iterations queued at first (the last solve's)
+    int vflush=1;               // see flush()
     int dfbatch=2;              // outer_df_gpu: the same
     int dfg=RMG_DOTG;           // work items of the outer_df kernels (REEFMG_DF_ITEMS)
 };

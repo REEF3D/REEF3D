@@ -34,6 +34,8 @@ Architect: Hans Bihs
 
 reefmg_device::reefmg_device()
 {
+    const char *vf=std::getenv("REEFMG_DEVICE_FLUSH");
+    if(vf && vf[0]) vflush=std::atoi(vf);
     const char *e=std::getenv("REEFMG_DEVICE_TAIL");
     if(e && e[0]) tailcols=std::atol(e);
     const char *g=std::getenv("REEFMG_DF_ITEMS");
@@ -320,6 +322,7 @@ void reefmg_device::vcycle(int nuse,int pre,int post,int sweepstyle,int coarse_s
     cycle(0,nuse,pre,post,sweepstyle,coarse_sweeps,c==0,c>0 && sk);
     tail0=-1;
     nvc+=std::max(ncycle,1);
+    if(vflush!=0) flush();
 }
 
 //  ------------------------------------------- Krylov solve, every device

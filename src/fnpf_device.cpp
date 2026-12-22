@@ -2682,6 +2682,11 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     H.a[2] = int(offF[FA_XD]);
     H.a[3] = 2;
     run(FNK_dryx,H);
+
+    // done before the solve starts: the solve is committed by the REEFMG device, in another command buffer
+    // on other buffers, and without this wait the launch ran after it
+    if(!sync())
+    return false;
     }
 
     const int sw = p->N19>0 ? p->N19 : 2;

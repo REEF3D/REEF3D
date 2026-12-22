@@ -41,8 +41,9 @@ Architect: Hans Bihs
 //    offsets of rmg_layout; it can be the caller's memory (the MPI shared
 //    window of reefmg_core), wrapped without a copy.  The coarse levels are
 //    one more buffer, every level at its offset in it.
-//  - Kernels are queued into one compute encoder of serial dispatch type and
-//    committed at sync(): one V-cycle is one command buffer and one wait.
+//  - Kernels are queued into one compute encoder of serial dispatch type; the
+//    command buffer is committed without a wait at flush() (after every
+//    V-cycle, reefmg_device::vcycle) and waited for at sync().
 //    The small coarse levels at the bottom of the V-cycle run as one
 //    dispatch of one threadgroup (k_tail, see reefmg_device::tail_level).
 
@@ -800,7 +801,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
                 err=fail;
                 return false;
             }
-            if(!enc) return true;
+            if(!enc && done.empty()) return true;
 
             commit_and_wait();
 
@@ -1333,35 +1334,53 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             if(profile) flush_profile(k);
         }
 
-        //  end the encoder, commit, wait; the GPU time and an error of the buffer
-        double commit_and_wait()
+        //  The command buffer so far is committed without waiting, the next kernel starts a new one: the queue
+        //  runs them in the order of their commits, so the GPU works on a V-cycle while the host encodes the next
+        //  (reefmg_device::vcycle). sync() waits for all of them.
+        void flush() override
         {
+            if(!enc) return;
             pool p;
             msg<void>(enc,RMG_SEL("endEncoding"));
             msg<void>(cb,RMG_SEL("commit"));
+            release(enc);
+            done.push_back(cb);
+            enc=nullptr;
+            cb=nullptr;
+        }
+
+        //  commit what is queued and wait for every command buffer not waited for yet; their GPU time and an
+        //  error of one of them
+        double commit_and_wait()
+        {
+            flush();
+            if(done.empty()) return 0.0;
+            pool p;
             //  poll the status for up to 0.2 s before sleeping in waitUntilCompleted: a host that sleeps wakes late,
             //  and the Krylov solve on the device waits at every dot product (REEFMG_DEVICE_SPIN=0: sleep at once)
             static const bool spin=!(getenv("REEFMG_DEVICE_SPIN") && getenv("REEFMG_DEVICE_SPIN")[0]=='0');
             if(spin && !profile)
             {
                 const auto t0=std::chrono::steady_clock::now();
-                while(msg<long>(cb,RMG_SEL("status"))<MTL_CB_STATUS_COMPLETED)
+                while(msg<long>(done.back(),RMG_SEL("status"))<MTL_CB_STATUS_COMPLETED)
                 if(std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count()>0.2)
                 break;
             }
-            msg<void>(cb,RMG_SEL("waitUntilCompleted"));
-            const double t=msg<double>(cb,RMG_SEL("GPUEndTime"))-msg<double>(cb,RMG_SEL("GPUStartTime"));
-            gpu+=t;
-
-            if(msg<long>(cb,RMG_SEL("status"))==MTL_CB_STATUS_ERROR)
+            double t=0.0;
+            for(obj c : done)
             {
-                fail="command buffer failed: "+describe(msg<obj>(cb,RMG_SEL("error")));
-                failed=true;
+                msg<void>(c,RMG_SEL("waitUntilCompleted"));
+                t+=msg<double>(c,RMG_SEL("GPUEndTime"))-msg<double>(c,RMG_SEL("GPUStartTime"));
+
+                if(msg<long>(c,RMG_SEL("status"))==MTL_CB_STATUS_ERROR && !failed)
+                {
+                    fail="command buffer failed: "+describe(msg<obj>(c,RMG_SEL("error")));
+                    failed=true;
+                }
+                release(c);
             }
-            release(enc);
-            release(cb);
-            enc=nullptr;
-            cb=nullptr;
+            done.clear();
+            gpu+=t;
             return t;
         }
 
@@ -1380,6 +1399,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
         obj blk=nullptr;           // the coarse levels
         obj cb=nullptr;
         obj enc=nullptr;
+        std::vector<obj> done;     // committed command buffers not waited for yet (flush)
         long bytes=0;
         bool failed=false;
         std::string fail;
