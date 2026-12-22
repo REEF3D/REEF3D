@@ -894,67 +894,24 @@ void driver::logic_cfd()
         p->D1=1;
     }
 
+    // one interface width of the fluid properties on all levels (the former G 28): not used
     p->psi_rho=0.0;
-    if(p->G28!=0)
-    {
-        if(p->G28<0 || p->G28>3 || p->F30<=0 || p->F80>0 || !cfd_amr::scope(p,pgc))
-        {
-            if(p->mpirank==0)
-            cout<<"G 28 "<<p->G28<<" (one interface width on all levels: 1 that of level 0, 2 that of the finest level, 3 the mean of the levels) needs the CFD mesh refinement (G 1) with the level set (F 30): not used"<<endl;
-            p->G28=0;
-        }
-        else
-        {
-            const double h0 = (p->j_dir==0) ? 0.5*(p->DXM+p->DZM) : (1.0/3.0)*(p->DXM+p->DYM+p->DZM);
-            p->psi_rho = p->F45*h0;
-            if(p->G28==2)
-            p->psi_rho /= pow(2.0,p->G1);
 
-            // G 28 3: the arithmetic mean of the cell sizes of the levels 0 to G 1 (h0/2^l), kept
-            // for the whole run
-            if(p->G28==3)
-            {
-                double hm = 0.0;
-                for(int l=0; l<=p->G1; ++l)
-                hm += h0/pow(2.0,l);
-                p->psi_rho = p->F45*hm/double(p->G1+1);
-            }
-
-            if(p->mpirank==0)
-            cout<<"G 28 "<<p->G28<<": the density and the viscosity with one interface half width on all levels, "<<p->psi_rho
-                <<" m ("<<p->psi_rho/h0<<" cells of level 0, "<<p->psi_rho/(h0/pow(2.0,p->G1))<<" cells of level "<<p->G1<<")"<<endl;
-        }
-    }
-
-    // G 9: the density of the faces of a patch edge with the interface width of both levels
+    // The CFD mesh refinement with the free surface at a patch edge. Not keys: what the code does.
+    // G8: the coarse value at a fine cell of a patch edge from the level set of the coarse column
+    // G17: the hydrostatic columns of a patch edge start at the coarse cell above the patch
+    // G9: the density of the faces of a patch edge with the mean of the interface widths of the two levels
     // (cfd_amr::pr_weights): two-phase level set
-    if(p->G9!=0 && (p->G9<0 || p->G9>2 || p->F30<=0 || p->F80>0 || p->F41>0 || !cfd_amr::scope(p,pgc)))
-    {
-        if(p->mpirank==0)
-        cout<<"G 9 "<<p->G9<<" (the density of the faces of a patch edge with the interface width of both levels: 1 the mean, 2 that of the coarse level) needs the CFD mesh refinement (G 1) with the two-phase level set (F 30, not F 41): not used"<<endl;
-        p->G9=0;
-    }
-    if(p->G9!=0 && p->G28!=0)
-    {
-        if(p->mpirank==0)
-        cout<<"G 9: with one interface width on all levels (G 28 "<<p->G28<<") the two widths are the same: not used"<<endl;
-        p->G9=0;
-    }
-
-    // G 29: the pressure under the patches restricted relative to the hydrostatic pressure of each
-    // grid (cfd_amr::restrict_press_hydro): two-phase level set, gravity along z
-    if(p->G29!=0 && (p->G29!=1 || p->F30<=0 || p->F80>0 || p->F41>0 || p->W20!=0.0 || p->W21!=0.0 || p->W22==0.0 || !cfd_amr::scope(p,pgc)))
-    {
-        if(p->mpirank==0)
-        cout<<"G 29 "<<p->G29<<" (the pressure under the patches relative to the hydrostatic pressure of each grid) needs the CFD mesh refinement (G 1) with the two-phase level set (F 30, not F 41) and gravity along z: not used"<<endl;
-        p->G29=0;
-    }
-    if(p->G29==1 && p->G7!=0)
-    {
-        if(p->mpirank==0)
-        cout<<"G 29: with the subcycling (G 7 1) the cells under the patches keep the pressure of their own level (it is not restricted): not used"<<endl;
-        p->G29=0;
-    }
+    // G29: the pressure under the patches restricted relative to the hydrostatic pressure of each grid
+    // (cfd_amr::restrict_press_hydro): two-phase level set, gravity along z, one time step for all levels
+    p->G8 = 1;
+    p->G17 = 1;
+    p->G9 = 1;
+    p->G29 = 1;
+    if(p->F30<=0 || p->F80>0 || p->F41>0 || !cfd_amr::scope(p,pgc))
+    p->G9 = p->G29 = 0;
+    if(p->W20!=0.0 || p->W21!=0.0 || p->W22==0.0 || p->G7!=0)
+    p->G29 = 0;
 
     // F 48 (the narrow band of the level set, levelset_band.h): the reinitialisation reini_RK3 (F 40 3)
     // and the transport of the level set of momentum_rk with F 35 5.  At least the cells that read
