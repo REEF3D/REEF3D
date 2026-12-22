@@ -437,7 +437,6 @@ public:
     int G19;                     // CFD mesh refinement with F 41: 1 the faces around a patch in the air take the extended velocities of the coarser level before the extension of the patch
     int G18;                     // CFD mesh refinement with F 41 1: 1 the coarse value at a fine cell of a patch edge from the water cells, with the ghost values of the ghost fluid method for its neighbours in the air
     int G28;                     // CFD mesh refinement: one interface width of the fluid properties on all levels (1 that of level 0, 2 that of the finest level, 3 the mean of the levels)
-    int G32;                     // CFD mesh refinement: 1 the solids on level 0 with the exact distance to their triangles, as on the patches
     int G29;                     // CFD mesh refinement: 1 the pressure under the patches restricted relative to the discrete hydrostatic pressure of each grid
     double G24,G26,G27,G41,G42,G44,G46;
     int G56;                     // multi-block grid: G 56 a dz given (load-balanced placement of the blocks, the cut of G 55 by load)
