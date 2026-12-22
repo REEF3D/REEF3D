@@ -1373,6 +1373,8 @@ void control::ctrlrecv()
     ii++;
     B125_y = dctrl[dd];
     dd++;
+    B124 = ictrl[ii];
+    ii++;
     B127 = ictrl[ii];
     ii++;
     B130 = ictrl[ii];
@@ -2584,8 +2586,6 @@ void control::ctrlrecv()
     E35 = ictrl[ii];
     ii++;
     E36 = ictrl[ii];
-    ii++;
-    E38 = ictrl[ii];
     ii++;
     E23 = dctrl[dd];
     dd++;

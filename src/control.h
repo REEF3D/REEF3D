@@ -246,7 +246,7 @@ public:
     double B110_zs,B110_ze;
     double B111_zs,B111_ze;
     double B112_zs,B112_z2,B112_ze;
-    int B113,B113_J,B115,B116,B119,B125,B127;
+    int B113,B113_J,B115,B116,B119,B124,B125,B127;
     double B114_fmin,B114_fmax,B114_f2min;
     double B120,B123,B125_y;
     int B130,B133;
@@ -578,7 +578,7 @@ public:
     double *P352_x,*P352_y;
 
     // DEM
-    int E10,E11,E13,E16,E21,E22,E26,E27,E28,E29,E32,E33,E35,E36,E38;
+    int E10,E11,E13,E16,E21,E22,E26,E27,E28,E29,E32,E33,E35,E36;
     double E12,E14,E15,E17,E18,E19,E20,E23,E24,E25,E30,E34,E37;
 
     // REEF3D::HYDRO, SFLOW (A 10 2): rain-on-grid, point sources, evaporation, infiltration, roughness raster

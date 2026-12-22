@@ -1690,6 +1690,9 @@ void control::read_control(lexer* p)
                          B125=1;
                          clear(c,numint);
                          break;
+               case 124: control>>B124;
+                         clear(c,numint);
+                         break;
                case 127: control>>B127;
                          clear(c,numint);
                          break;
@@ -2168,9 +2171,6 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 37: control>>E37;
-                         clear(c,numint);
-                         break;
-                case 38: control>>E38;
                          clear(c,numint);
                          break;
                 }

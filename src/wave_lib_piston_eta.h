@@ -58,7 +58,7 @@ private:
 	
 	double **eta;
 	
-	double ts,te,val;
+	double ts,te,val,etamax;
 	int timecount,timecount_old;
     double singamma,cosgamma;
 };
