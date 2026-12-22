@@ -308,7 +308,13 @@ public:
     //  a half-sweep without reading its old values, so the coarse correction added to the colour of the first
     //  post-smoothing half-sweep is never read: rmg_prolong writes the other colour only (rmg_tp::pc). The same
     //  u after that half-sweep, bit for bit; every level, the tail too.
+    //  Half residual (REEFMG_DEVICE_HALF_RESIDUAL, default 1): after the last pre-smoothing half-sweep the
+    //  residual of its colour is the round-off of the column solves where smoother and residual use the same
+    //  couplings: the regular columns of level 0 with N 27 (rmg_smooth_mf, rmg_resid_at_mf). The restriction
+    //  takes it as zero there and reads nothing of those columns (rmg_tp::rc); every other column and level as
+    //  before (their smoother has the couplings in half precision). Changes the correction by round-off.
     void set_half_prolong(int s){halfpro=s;}
+    void set_half_residual(int s){halfres=s;}
     //  the tile side of level l (0: not tiled), from the last V-cycle queued
     int tile_side(int l) const {return (l>=0 && l<(int)tside.size())? tside[l] : 0;}
     //  "  tiled smoothing: levels 0-2 (18 x 18 columns)" or "" (none tiled)
@@ -421,7 +427,8 @@ protected:
     int tile=0;                 // see set_tile
     int skip=1;                 // see set_skip
     int halfpro=1;              // see set_half_prolong
-    int pcol=-1;                // the colour of tp() while cycle() queues the prolongation
+    int halfres=1;              // see set_half_residual
+    int pcol=-1, rcol=-1;       // the colours of tp() while cycle() queues the prolongation, the restriction
     int prolong_colour(int post,int dpost) const;
     long tilemin=4096;
     std::vector<int> tside;     // see tile_side

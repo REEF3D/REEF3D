@@ -190,6 +190,7 @@ struct rmg_tp
     int rx, ry;
     int perx, pery;
     int pc;           // rmg_prolong: only the cells of this colour (-1: every cell), see reefmg_device::cycle
+    int rc;           // rmg_resid_at_mf: no residual in the regular columns of this colour (-1: every cell)
 };
 
 inline int rmg_q(int i, int j, int k, int hh, int si, int sk)
@@ -919,7 +920,10 @@ inline void rmg_smooth_mf(const rmg_lp P, int colour, int m, int i, int zero,
 }
 
 //  rmg_resid_at with the couplings of a regular column from mc
-inline float rmg_resid_at_mf(const rmg_lp P, const rmg_ijk x,
+//  rc: the colour the last half-sweep before the restriction smoothed (-1: none).  A regular
+//  column of that colour was solved with these very couplings (rmg_smooth_mf), its residual
+//  is the round-off of that solve: taken as zero, nothing of the column is read.
+inline float rmg_resid_at_mf(const rmg_lp P, const rmg_ijk x, int rc,
                              const device float *f, const device float *u,
                              const device float *cp, const device float *cn,
                              const device float *cs, const device float *cw,
@@ -930,6 +934,8 @@ inline float rmg_resid_at_mf(const rmg_lp P, const rmg_ijk x,
     const int qc = rmg_q(x.i,x.j,0,P.hh,P.si,P.sk);
     if(mc[4*P.sk+qc]<=0.0f)
     return rmg_resid_at(P,x,f,u,cp,cn,cs,cw,ce,ct,cb);
+    if(x.c==rc && P.nz<=64)
+    return 0.0f;
 
     const int q = qc + x.k*P.sk;
     const int o = (1-2*x.c)*P.hh;
@@ -968,28 +974,28 @@ inline void rmg_restrict_residual_mf(const rmg_tp T, const rmg_lp F, int M, int 
     y.k = k; y.ok = true;
 
     y.i = i0; y.j = j0; y.c = (i0+j0)&1; y.b = (j0+1)&1;
-    const float r00 = rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+    const float r00 = rmg_resid_at_mf(F,y,T.rc,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
     float s = r00;
 
     if(i1>=0 && j1>=0)
     {
         y.i = i0; y.j = j1; y.c = (i0+j1)&1; y.b = (j1+1)&1;
-        const float r01 = rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+        const float r01 = rmg_resid_at_mf(F,y,T.rc,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
         y.i = i1; y.j = j0; y.c = (i1+j0)&1; y.b = (j0+1)&1;
-        const float r10 = rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+        const float r10 = rmg_resid_at_mf(F,y,T.rc,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
         y.i = i1; y.j = j1; y.c = (i1+j1)&1; y.b = (j1+1)&1;
-        const float r11 = rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+        const float r11 = rmg_resid_at_mf(F,y,T.rc,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
         s = (((r00 + r01) + r10) + r11)*0.25f;
     }
     else if(i1>=0)
     {
         y.i = i1; y.j = j0; y.c = (i1+j0)&1; y.b = (j0+1)&1;
-        s = (r00 + rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml))*0.5f;
+        s = (r00 + rmg_resid_at_mf(F,y,T.rc,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml))*0.5f;
     }
     else if(j1>=0)
     {
         y.i = i0; y.j = j1; y.c = (i0+j1)&1; y.b = (j1+1)&1;
-        s = (r00 + rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml))*0.5f;
+        s = (r00 + rmg_resid_at_mf(F,y,T.rc,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml))*0.5f;
     }
 
     const int qc = rmg_q(I,J,k,T.chh,T.csi,T.csk);
@@ -2169,6 +2175,9 @@ inline float rmg_tile_resid(constant rmg_tile &X, int i, int j, int k, int t,
     const int q = qc + k*P.sk;
     if(X.mf==2 && mc[4*P.sk+qc]>0.0f)
     {
+        //  as rmg_resid_at_mf: the colour smoothed last
+        if(((i+j)&1)==X.T.rc && P.nz<=64)
+        return 0.0f;
         const rmg_c7 c = rmg_mf_row(mc,ml,qc,P.sk,k,P.nz);
         float y = c.p*U[t] + c.n*U[t+W] + c.s*U[t-W] + c.w*U[t+1] + c.e*U[t-1];
         if(k<P.nz-1)

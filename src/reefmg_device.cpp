@@ -46,6 +46,8 @@ reefmg_device::reefmg_device()
     if(sk && sk[0]) skip=std::atoi(sk);
     const char *hp=std::getenv("REEFMG_DEVICE_HALF_PROLONG");
     if(hp && hp[0]) halfpro=std::atoi(hp);
+    const char *hr=std::getenv("REEFMG_DEVICE_HALF_RESIDUAL");
+    if(hr && hr[0]) halfres=std::atoi(hr);
 }
 
 long reefmg_device::plan_levels(const std::vector<rmg_level_desc> &lv,int px,int py,bool half16)
@@ -85,7 +87,7 @@ rmg_kern::rmg_tp reefmg_device::tp(int l) const
     T.fnx=f.nx; T.fny=f.ny; T.nz=f.nz; T.fhh=lay[l].hh; T.fsi=lay[l].si; T.fsk=(int)lay[l].sk;
     T.cnx=c.nx; T.cny=c.ny; T.chh=lay[l+1].hh; T.csi=lay[l+1].si; T.csk=(int)lay[l+1].sk;
     T.rx=c.rx; T.ry=c.ry; T.perx=perx; T.pery=pery;
-    T.pc=pcol;
+    T.pc=pcol; T.rc=(l==0)? rcol : -1;
     return T;
 }
 
@@ -269,6 +271,9 @@ void reefmg_device::cycle(int l,int nuse,int pre,int post,int sweepstyle,int coa
 
     if(tiled)
     {
+        //  the half residual of the plain path below (the tiles prolong at every cell: their one launch reads u
+        //  once in any case)
+        X0.T.rc=(halfres!=0 && l==0 && npre>0)? ((cpre>>(npre-1))&1) : -1;
         tile_run(l,X0);
         cycle(l+1,nuse,pre,post,sweepstyle,coarse_sweeps);
         tile_run(l,X1);
@@ -278,7 +283,11 @@ void reefmg_device::cycle(int l,int nuse,int pre,int post,int sweepstyle,int coa
     if(from_zero && pre==0) k_zero(l,RMG_U);
     smooth(l,pre,dpre,from_zero && pre>0,skip_first);
     if(perx || pery) k_wrap(l,RMG_U);
+    //  the residual of the colour smoothed last is the round-off of its column solves: the regular columns of
+    //  level 0 (N 27, the same couplings in the smoother and in the residual) leave it out (set_half_residual)
+    rcol=(halfres!=0 && l==0 && npre>0)? ((dpre==1)? 0 : 1) : -1;
     k_restrict(l);
+    rcol=-1;
     cycle(l+1,nuse,pre,post,sweepstyle,coarse_sweeps);
     //  the first post-smoothing half-sweep writes its colour without reading it: the correction is prolonged
     //  onto the other colour only (set_half_prolong; the same u after the half-sweep, bit for bit)
