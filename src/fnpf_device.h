@@ -99,6 +99,7 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_ZTF, FA_ZWF,                 // ... of Fifsf
                 FA_FN,                          // Fi of the time level (A 321; the layout of level 0, double-float)
                 FA_SH,                          // A 321: the solutions of each stage in the steps before (start_history)
+                FA_BS, FA_BR,                   // A 430: the sums of fnk_rhs per column (6), of fnk_bsum per row (6)
                 FA_X, FA_R, FA_MC, FA_ML,       // N 60 3: Fi, the right-hand side, the column data, the layers
                 FA_WC, FA_WT,                   // the wave theory on the device (fnk_wave): the constants of the components,
                 FA_WCS, FA_WSS, FA_WK,          // cos, sin of - w t - e; cos, sin of the phases; the factors of the columns
@@ -367,6 +368,14 @@ private:
     long st_n[3]={0,0,0}, st_vc[3]={0,0,0};
     double st_log[3]={0.0,0.0,0.0};
     int st_cur=-1;      // the stage of the solve under way (-1: a solve of the bodies)
+
+    // A 430: the stage solves stop at |r| <= A 430 |bm|, bm the right-hand side without the mean fm of the surface
+    // potential (fnpf_laplace_cds2). a430: in use; bs_ref: the constant of the sums of fnk_rhs (the last fm);
+    // tol_n, tol_log: the solves with it and the sum of log10 of their tolerance relative to |b|
+    bool a430=false;
+    double bs_ref=0.0, tol_log=0.0;
+    long tol_n=0;
+    double stage_tolerance(lexer*);
     double worst=0.0;
     std::string rmgmsg;
 

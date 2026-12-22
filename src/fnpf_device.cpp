@@ -1525,6 +1525,11 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     svh = MAX(0,MIN(3,atoi(e1)));
     }
     len[FA_SH] = svh>0 ? 3L*long(svh+1)*n0 : 0;
+
+    // A 430: the tolerance of the stage solves (not with resolved bodies: the rows of their columns are the host's)
+    a430 = (p->A430>0.0 && p->N60!=3 && p->X10==0);
+    len[FA_BS] = a430 ? 6*NS : 0;
+    len[FA_BR] = a430 ? 6L*nx : 0;
     sh_q0 = long(nz-1)*lay.sk + long(nx/2+1)*lay.si + (((nx/2)+(ny/2))&1)*lay.hh + ((ny/2+1)>>1);
     len[FA_X] = len[FA_R] = l0b ? 0 : 2*n0;
     len[FA_MC] = l0b ? 0 : long(RMG_MCN)*lay.sk;
@@ -2197,6 +2202,10 @@ std::string fnpf_device::solve_info() const
     else
     o<<"; the scalars of the outer BiCGStab on the host (REEFMG_DF_GPU=0)";
 
+    if(tol_n>0)
+    o<<"; A 430: "<<tol_n<<" stage solves to |r| <= "<<std::setprecision(3)<<pow(10.0,tol_log/double(tol_n))
+     <<" |b| (geometric mean)";
+
     if(svh>0)
     o<<"; start values from the solutions kept: "<<sh_nf[0]<<" solves from those of the stage (degree "<<svh<<"), "
      <<sh_nf[1]<<" as the CPU step";
@@ -2649,7 +2658,19 @@ void fnpf_device::stage(lexer *p, int s)
     a[5] = l0(RMG_MC,FA_MC); a[6] = l0(RMG_MCL,FA_MC); a[7] = l0(RMG_ML,FA_ML); a[8] = l0(RMG_MLL,FA_ML);
     a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]); a[12] = int(offF[FA_ZK]);
     a[13] = inflow ? int(offF[FA_UIN]) : -1; a[14] = inflow ? int(offF[FA_MSB]) : -1;
+    a[15] = a430 ? int(offF[FA_BS]) : -1;
+    H.svc = bs_ref;
     run(FNK_rhs,H);
+
+    // A 430: the sums of the right-hand side per row, for stage_tolerance
+    if(a430)
+    {
+    fnk_host_par Hb = *H0;
+    Hb.n = p->knox;
+    Hb.a[0] = int(offF[FA_BS]);
+    Hb.a[1] = int(offF[FA_BR]);
+    run(FNK_bsum,Hb);
+    }
 
     // A 321: the start value of the solve (fnpf_laplace_cds2::start_value: stage 1 extrapolated from the last step,
     // stage 2 the mean of the two time levels, stage 3 2 f - fn), Fn stored in stage 1
@@ -2831,6 +2852,30 @@ void fnpf_device::store_history(lexer *p, int s)
     run(FNK_sv,H);
 }
 
+// A 430: the tolerance of this stage solve relative to |b|, A 430 |bm| / |b| (fnpf_laplace_cds2::start), from the
+// sums of fnk_rhs and fnk_bsum (after a sync). With fm = bs_ref + d, d the mean of Fifsf - bs_ref over the wet
+// columns: |bm|^2 = sum e^2 - 2 d sum e mt' + d^2 sum mt'^2
+double fnpf_device::stage_tolerance(lexer *p)
+{
+    double S[6] = {0.0,0.0,0.0,0.0,0.0,0.0};
+
+    for(int i=0; i<p->knox; ++i)
+    for(int m=0; m<6; ++m)
+    S[m] += val(FA_BR,6L*i+m);
+
+    const double d = S[5]>0.0 ? S[4]/S[5] : 0.0;
+    const double sbm = MAX(S[1] - 2.0*d*S[2] + d*d*S[3], 0.0);
+    bs_ref += d;
+
+    if(!(S[0]>0.0))
+    return p->N44;
+
+    const double tol = MAX(p->A430*sqrt(sbm/S[0]), 1.0e-12);
+    ++tol_n;
+    tol_log += log10(tol);
+    return tol;
+}
+
 bool fnpf_device::solve_x(lexer *p, bool coarsen)
 {
     if(rmg==nullptr)
@@ -2838,6 +2883,8 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
 
     if(!sync())
     return false;
+
+    const double tol = (a430 && st_cur>=0) ? stage_tolerance(p) : p->N44;
 
     if(coarsen)
     rmg->coarsen(rmglev);
@@ -2868,8 +2915,8 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     const char *eg = getenv("REEFMG_DF_GPU");
     const bool dfgpu = !(eg!=nullptr && atoi(eg)==0);
     const double t0 = wtime();
-    const int it = dfgpu ? rmg->outer_df_gpu(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,p->N44,p->N46,rel,bn)
-                         : rmg->outer_df(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,p->N44,p->N46,rel,bn);
+    const int it = dfgpu ? rmg->outer_df_gpu(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,tol,p->N46,rel,bn)
+                         : rmg->outer_df(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,tol,p->N46,rel,bn);
     const double r0 = rmg->start_residual();
     const long vc = long(ncyc)*long(rmg->applications());
 
@@ -3301,7 +3348,7 @@ bool fnpf_device::psi_solve(lexer *p, fdm_fnpf *c, double *f, const slice &D, co
     a[0] = l0(RMG_DX,FA_X); a[1] = l0(RMG_DB,FA_R); a[2] = int(offF[FA_PD]); a[3] = int(offF[FA_BG]); a[4] = int(offF[FA_CS]);
     a[5] = l0(RMG_MC,FA_MC); a[6] = l0(RMG_MCL,FA_MC); a[7] = l0(RMG_ML,FA_ML); a[8] = l0(RMG_MLL,FA_ML);
     a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]); a[12] = int(offF[FA_ZK]);
-    a[13] = -1; a[14] = -1;
+    a[13] = -1; a[14] = -1; a[15] = -1;
     run(FNK_rhs,H);
 
     if(!sync())

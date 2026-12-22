@@ -86,8 +86,8 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         cout<<"FNPF on a device: dynamic wetting and drying (A 343 2): the flag update by the CPU on the host"
             <<(p->N60==3 ? ", every step with wetdry of the first stage" : " in the steps in which a cell can change its flag")<<endl;
 
-        if(p->A430>0.0 && !pdev->host_solve())
-        cout<<"FNPF on a device: A 430 is not used, the solves stop at N 44"<<endl;
+        if(p->A430>0.0 && !pdev->host_solve() && p->X10>0)
+        cout<<"FNPF on a device: A 430 is not used with resolved bodies (X 10), the solves stop at N 44"<<endl;
 
         // X 10: the bodies on the host, as fnpf_rk calls them: stage() with the tendencies of the device after its
         // tendencies, surface() on the stage values of the device before its fsfdisc (the stage values over the

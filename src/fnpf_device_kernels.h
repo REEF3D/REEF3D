@@ -1012,6 +1012,10 @@ FNK_INL fnk_df fnk_node(const fnk_par P, const device sfr *X, const device sfr *
 //  a: [0] Fi (level 0), [2] Fifsf (double-float slice), [3] the bed ghost increments (fnk_bedg), [4] the metrics of
 //  the columns, [5] RMG_MC, [6] RMG_MCL, [7] RMG_ML, [8] RMG_MLL of level 0, [9] the table of x, [10] of y, [11] the
 //  walls (bytes), [12] per layer ZN and DZN + DZN below; out: [1] the right-hand side (level 0, double-float)
+//  A 430 (fnpf_laplace_cds2: the tolerance of the solve relative to the right-hand side without the mean fm of the
+//  surface potential, bm = b + mt fm in the top rows): [15] > 0, six numbers per column for the sums of the host,
+//  made with a constant cref near fm (svch, svcl) so that they do not cancel: the sum of b^2, the sum of e^2 with
+//  e = b + mt cref in the top row and b below, e mt' and mt'^2 of the top row (mt' = - mt), Fifsf - cref, 1
 FNK_INL void fnk_rhs(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
 {
     const int i = fnk_ci(P,g), j = fnk_cj(P,g);
@@ -1033,11 +1037,19 @@ FNK_INL void fnk_rhs(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
     for(int k=0; k<nz; ++k)
     fnk_st(R,fnk_rq(P,i,j,k),fnk_dfv(0.0f,0.0f));
 
+    if(P.a[15]>0)
+    for(int m=0; m<6; ++m)
+    F[P.a[15]+6*q+m] = 0.0f;
+
     return;
     }
 
     const sfr dxc = F[P.a[9]+(i+3)*FNK_TW+38];
     const sfr dyc = F[P.a[10]+(j+3)*FNK_TW+38];
+
+    //  A 430 (a[15], see there): the sums of the column
+    const fnk_df cref = fnk_dfv(P.svch,P.svcl);
+    sfr sb = 0.0f, se = 0.0f, sem = 0.0f, smm = 0.0f;
 
     for(int k=0; k<nz; ++k)
     {
@@ -1116,9 +1128,48 @@ FNK_INL void fnk_rhs(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
 
             b = fnk_df_add(b,fnk_df_mul(fnk_df_add(s2A,sC),fnk_ld(fs,q)));
 
+            //  the row without the constant cref of the potential: b - (s2A + sC) cref
+            const fnk_df mt = fnk_df_add(s2A,sC);
+            const sfr e = fnk_val(fnk_df_sub(b,fnk_df_mul(mt,cref)));
+            const sfr bv = fnk_val(b);
+            sb += bv*bv;
+            se += e*e;
+            sem += e*fnk_val(mt);
+            smm += fnk_val(mt)*fnk_val(mt);
+        }
+        else
+        {
+            const sfr bv = fnk_val(b);
+            sb += bv*bv;
+            se += bv*bv;
         }
 
         fnk_st(R,fnk_rq(P,i,j,k),b);
+    }
+
+    if(P.a[15]>0)
+    {
+        F[P.a[15]+6*q] = sb;
+        F[P.a[15]+6*q+1] = se;
+        F[P.a[15]+6*q+2] = sem;
+        F[P.a[15]+6*q+3] = smm;
+        F[P.a[15]+6*q+4] = fnk_dif(fnk_ld(fs,q),cref);
+        F[P.a[15]+6*q+5] = 1.0f;
+    }
+}
+
+//  A 430: the sums of fnk_rhs per row i of the grid (list of the knox rows); a: [0] the six numbers of the columns,
+//  [1] out, six per row
+FNK_INL void fnk_bsum(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    for(int m=0; m<6; ++m)
+    {
+        sfr v = 0.0f;
+
+        for(int j=0; j<P.knoy; ++j)
+        v += F[P.a[0]+6*fnk_s(P,g,j)+m];
+
+        F[P.a[1]+6*g+m] = v;
     }
 }
 
@@ -1874,7 +1925,7 @@ FNK_INL void fnk_damp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
 #define FNK_KERNELS(X) \
     X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2) X(wave,1) \
     X(copyd,2) X(copya,1) X(ghosts,1) X(brk1,2) X(brk2,2) X(vb,2) X(brow,1) X(damp,2) X(vrow,1) X(wdc,1) \
-    X(cmul,2) X(wd1,2) X(wd2,2) X(dryx,1) X(psid,2)
+    X(cmul,2) X(wd1,2) X(wd2,2) X(dryx,1) X(psid,2) X(bsum,1)
 
 enum fnk_kernel {
 #define FNK_ENUM(name,kind) FNK_##name,
@@ -1907,7 +1958,7 @@ template<class PAR,class REAL> void fnk_par_from(PAR &Q,const fnk_host_par &H)
 //  the work items of a launch
 inline long fnk_items(int kernel,const fnk_host_par &H)
 {
-    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave || kernel==FNK_copya || kernel==FNK_ghosts || kernel==FNK_brow || kernel==FNK_vrow || kernel==FNK_wdc || kernel==FNK_dryx)
+    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave || kernel==FNK_copya || kernel==FNK_ghosts || kernel==FNK_brow || kernel==FNK_vrow || kernel==FNK_wdc || kernel==FNK_dryx || kernel==FNK_bsum)
     return H.n;
 
     return long(H.ni)*H.nj;
@@ -1929,6 +1980,7 @@ inline void fnk_run(int kernel,const fnk_par &P,sfr *F,fnk_u8 *B,int *I,long g0,
     case FNK_bedg:   for(long g=g0;g<g1;++g) fnk_bedg(P,int(g),F,B,I); break;                                 \
     case FNK_rhs:    for(long g=g0;g<g1;++g) fnk_rhs(P,int(g),F,B,I); break;                                  \
     case FNK_sv:     for(long g=g0;g<g1;++g) fnk_sv(P,int(g),F,B,I); break;                                   \
+    case FNK_bsum:   for(long g=g0;g<g1;++g) fnk_bsum(P,int(g),F,B,I); break;                                 \
     case FNK_fz:     for(long g=g0;g<g1;++g) fnk_fz(P,int(g),F,B,I); break;                                   \
     case FNK_vels:   for(long g=g0;g<g1;++g) fnk_vels(P,int(g),F,B,I); break;                                 \
     case FNK_copyd:   for(long g=g0;g<g1;++g) fnk_copyd(P,int(g),F,B,I); break; \
