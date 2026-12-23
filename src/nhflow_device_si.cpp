@@ -1014,6 +1014,28 @@ void nhflow_device::si_faces(lexer *p)
 void nhflow_device::si_solve(lexer *p)
 {
     std::string err;
+
+    // the whole solve on the GPU (si_gsolve); the host's rows if it cannot run or fails
+    if(srmg!=nullptr && sgstate==0)
+    si_glists(p);
+
+    if(sgstate==1)
+    {
+        const double tg = si_now();
+        int dry = 0, passes = 0;
+        if(si_gsolve(p,p->A537==1 ? 20 : 1,dry,passes))
+        {
+        ++ssolves;
+        swd += passes;
+        ssolve_t += si_now()-tg;
+        return;
+        }
+
+        sgstate = -1;
+        if(p->mpirank==0)
+        cout<<"NHFLOW device: the eta solve on the GPU alone stopped, the rows on the host from now on: "<<sgmsg<<endl;
+    }
+
     be->sync(err);
     ++nsync;
 
@@ -1047,6 +1069,207 @@ void nhflow_device::si_solve(lexer *p)
     ++ssolves;
     swd += it;
     ssolve_t += si_now()-t0;
+}
+
+// the lists of si_gsolve: the cells of the slice (SLICELOOP4) with their place in level 0 of srmg, the faces towards
+// cells outside the domain, the face factors of si_eta2D::assemble; the table of nhk_krows (one grid)
+bool nhflow_device::si_glists(lexer *p)
+{
+    sgstate = -1;
+
+    if(const char *g = getenv("REEF3D_NHFLOW_DEVICE_GSOLVE"))
+    if(atoi(g)==0)
+    {
+    sgmsg = "REEF3D_NHFLOW_DEVICE_GSOLVE=0";
+    return false;
+    }
+
+    if(!sgalloc || srmg==nullptr || bits!=32 || offF[NA_SGF+1]-offF[NA_SGF]<4*NS || offI[NI_SGE+1]-offI[NI_SGE]<4*NS+8)
+    {
+    sgmsg = "no memory for the lists";
+    return false;
+    }
+
+    if(si->psi->stor!=nullptr)
+    {
+    sgmsg = "the storage coefficient of VRANS";
+    return false;
+    }
+
+    float *Ff = (float*)F;
+    int *E = I + offI[NI_SGE];
+    unsigned char *A = (unsigned char*)srmg->arr(0,RMG_ACT);
+    int i,j;
+    sgn = 0;
+
+    auto lij = [&](int a, int b){ return (a-p->imin)*p->jmax + (b-p->jmin); };
+
+    SLICELOOP4
+    {
+        const int c = lij(i,j);
+        const long rr = (i+1)*srmgsi + ((i+j)&1)*srmghh + ((j+1)>>1);
+        int mask = 0;
+        if(p->flagslice4[lij(i+1,j)]<0) mask |= 1;
+        if(p->flagslice4[lij(i-1,j)]<0) mask |= 2;
+        if(p->flagslice4[lij(i,j+1)]<0) mask |= 4;
+        if(p->flagslice4[lij(i,j-1)]<0) mask |= 8;
+
+        E[4*sgn]   = 0;
+        E[4*sgn+1] = c;
+        E[4*sgn+2] = int(rr);
+        E[4*sgn+3] = mask;
+
+        double fn, fs, fw=0.0, fe=0.0;
+        fn = fs = 1.0/p->DXN[i+p->marge];
+        if(p->j_dir==1)
+        fw = fe = 1.0/p->DYN[j+p->marge];
+
+        if(p->geo_curv==1)
+        {
+        const double a = p->AREA2D[c];
+        fn = p->LEN1[c]/a;
+        fs = p->LEN1[lij(i-1,j)]/a;
+        fw = p->LEN2[c]/a;
+        fe = p->LEN2[lij(i,j-1)]/a;
+        }
+
+        float *f = Ff + offF[NA_SGF] + 4*sgn;
+        f[0] = float(fn);
+        f[1] = float(fs);
+        f[2] = float(fw);
+        f[3] = float(fe);
+        Ff[offF[NA_SGW]+sgn] = 1.0f;
+        A[rr] = 1;
+        ++sgn;
+    }
+
+    int *t = E + 4*NS;
+    t[0] = int(offF[NA_SETI]);
+    t[1] = int(offF[NA_SAX]);
+    t[2] = int(offF[NA_SAY]);
+    t[3] = int(offF[NA_SBD]);
+    t[4] = int(offF[NA_SRW]);
+    t[5] = int(offF[NA_DEP]);
+    t[6] = p->jmax;
+    t[7] = 0;
+
+    sgstate = 1;
+    return true;
+}
+
+// si_wetdry on the GPU alone: every pass the rows and the residual of the start (nhk_krows), the hierarchy coarsened, the
+// Krylov solve to stol (as si_rmgsolve), eta += the correction (nhk_kupd); with the wetting and drying iteration the host
+// waits after each pass, reads eta and sets the new wet pattern (si_eta2D::wd_update with the dry islands), which the rows of
+// the next pass read.  false: the solve failed before it changed eta in this pass (the host's solve takes over)
+bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
+{
+    si_eta2D *ps = si->psi;
+    float *Ff = (float*)F;
+    const int *E = I + offI[NI_SGE];
+    std::string err;
+    int i,j;
+
+    auto boff = [&](int a){ return int((char*)srmg->arr(0,a) - (char*)B); };
+
+    if(itmax>1)
+    ps->wd_start(p);
+
+    passes = 0;
+    long its = 0;
+
+    for(int pass=0; pass<itmax; ++pass)
+    {
+        {
+        nhf_host_par K = *H0;
+        K.n = int(sgn);
+        int *a = K.a;
+        a[0] = int(offI[NI_SGE]);
+        a[1] = int(offF[NA_SGF]);
+        a[2] = int(offF[NA_SGW]);
+        a[3] = int(offI[NI_SGE] + 4*NS);
+        for(int c=0; c<5; ++c)
+        a[4+c] = boff(RMG_P+c);
+        a[9] = boff(RMG_F);
+        a[10] = boff(RMG_KT);
+        K.ti[0] = pass==0 ? 1 : 0;
+        run(NHK_krows,K);
+        }
+
+        be->sync(err);
+        ++nsync;
+
+        srmg->coarsen(srmglev);
+        srmg->set_batch(int(sdbatch));
+        double rel = 1.0;
+        const int it = srmg->krylov_gpu(srmglev,2,2,0,16,1,stol,200,rel);
+        sdbatch = srmg->batch();
+
+        if(!srmg->sync(err) || !(rel==rel) || std::isinf(rel))
+        {
+        ++sgfail;
+        sgmsg = "the Krylov solve failed ("+(err.empty() ? std::string("not finite") : err)+")";
+        return false;
+        }
+
+        ++sdsolves;
+        sditers += it;
+        siters += it;
+        its += it;
+        sdworst = MAX(sdworst,rel);
+
+        {
+        nhf_host_par K = *H0;
+        K.n = int(sgn);
+        int *a = K.a;
+        a[0] = int(offI[NI_SGE]);
+        a[3] = int(offI[NI_SGE] + 4*NS);
+        a[4] = boff(RMG_U);
+        run(NHK_kupd,K);
+        }
+
+        ++passes;
+        ++sgpasses;
+
+        if(itmax==1)
+        break;
+
+        // the new wet pattern
+        be->sync(err);
+        ++nsync;
+
+        if(pass==0)
+        {
+        get<float>(NA_SAX,si->ax.V,NS);
+        get<float>(NA_SAY,si->ay.V,NS);
+        get<float>(NA_SBD,si->bdiag.V,NS);
+        get_rhsw(si->rhsW.V,sd->depth.V);
+        ps->wd_rows(p,si->rhsW,sd->depth,si->bdiag,0.0);
+        }
+
+        get<float>(NA_SETI,si->etaI.V,NS);
+
+        const int change = ps->wd_update(p,si->ax,si->ay,si->bdiag,si->etaI,sd->depth);
+
+        long e = 0;
+        SLICELOOP4
+        {
+        Ff[offF[NA_SGW]+e] = float(ps->wd_pattern(i,j));
+        ++e;
+        }
+
+        if(change==0)
+        break;
+    }
+
+    (void)E;
+    dry = 0;
+    if(itmax>1)
+    SLICELOOP4
+    if(ps->wd_pattern(i,j)<0.5)
+    ++dry;
+
+    ++sgsolves;
+    return true;
 }
 
 // si_eta2D::solve_wetdry with the linear solves on the device: the wet pattern, its rows and the dry islands on the host
@@ -1183,6 +1406,11 @@ std::string nhflow_device::si_info() const
     std::ostringstream s;
     s<<"semi-implicit step: "<<ssolves<<" eta solves "<<(srmg!=nullptr ? "(the Newton iteration on the host, the linear solves on "+srmg->name()+", BiCGStab with V-cycles in single precision to "+std::to_string(stol)+", the worst "+std::to_string(sdworst)+")" : "on the host")<<", "<<double(siters)/double(ssolves)<<" iterations and "
      <<double(swd)/double(ssolves)<<" wetting and drying iterations each, "<<1000.0*ssolve_t/double(ssolves)<<" ms each";
+    if(sgsolves>0)
+    s<<"; "<<sgsolves<<" of the solves on the GPU alone (the rows on the device, "<<double(sgpasses)/double(sgsolves)<<" passes each, "
+     <<sgn<<" cells)";
+    if(sgstate<0 && !sgmsg.empty() && srmg!=nullptr)
+    s<<"; the solve on the GPU alone off: "<<sgmsg;
     return s.str();
 }
 

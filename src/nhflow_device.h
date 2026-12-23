@@ -144,6 +144,7 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_SGE,                         // ... the geometry of the columns (NHF_SG per column)
                 NA_SRED,                        // ... the time step: per part of a row the maxima and limits (nhk_sred)
                 NA_SBF, NA_SBN, NA_SBQ,         // ... the boundary faces: their geometry, the numbers of the step, its layers
+                NA_SGF, NA_SGW,                 // ... the eta system on the GPU alone (si_gsolve): the face factors, the wet pattern
                 // the tracers and the density of the semi-implicit step (A 600, A 620; nhflow_device_tr.cpp): ...
                 NA_TRC0, NA_TRC1,               // ... salinity, temperature ...
                 NA_TRCO0, NA_TRCO1, NA_TRCX0, NA_TRCX1,     // ... the values at the start of a substep, of the flushed layers ...
@@ -199,6 +200,7 @@ enum nhf_int {NI_TOPK=0, NI_BEDK, NI_GL, NI_GW,
               NI_TRF,                           // the tracers: the boundary face of an x-, y-face of a slice ...
               NI_TRG,                           // ... the cells of the gauges P 51 ...
               NI_TRC,                           // ... the boundary cells and their faces (5 numbers each)
+              NI_SGE,                           // the eta system on the GPU alone (si_gsolve): the cells (nhk_krows), the table
               NI_N};
 
 //  the ghost cell lists: the routine of the CPU and its gcval
@@ -487,6 +489,17 @@ private:
     long sdsolves=0, sditers=0, sdbatch=1;
     double sdworst=0.0;
     int si_wetdry(lexer*,int itmax,int &dry);
+    //  the eta system on the GPU alone (as nhflow_device_mb::gsolve): the rows of the cells into level 0 of srmg
+    //  (nhk_krows), the Krylov solve, the correction added to eta (nhk_kupd), all queued; with the wetting and drying
+    //  iteration the host waits after each pass for the new wet pattern (si_eta2D::wd_update).  REEF3D_NHFLOW_DEVICE_GSOLVE=0:
+    //  the rows on the host as before (si_wetdry)
+    bool sgalloc=false;                 // the lists have memory (single precision, srmg, one grid)
+    int sgstate=0;                      // 0 the lists not made, 1 si_gsolve, -1 off
+    long sgn=0;                         // cells
+    long sgsolves=0, sgpasses=0, sgfail=0;
+    std::string sgmsg;
+    bool si_glists(lexer*);
+    bool si_gsolve(lexer*,int itmax,int &dry,int &passes);
     void si_rmgsolve(lexer*,slice &rhs,slice &eta,slice &r);
     bool sqini=false;
     bool svisc=false;

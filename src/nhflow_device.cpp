@@ -627,6 +627,11 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_SBF] = len[NA_SBN] = 5*sbw;
     len[NA_SBQ] = 5L*p->knoz*sbw;
 
+    // the eta system on the GPU alone (si_gsolve): as the REEFMG device of the eta system below (one grid)
+    sgalloc = sion && bits==32 && ar==nullptr && getenv("REEF3D_NHFLOW_DEVICE_HOSTSOLVE")==nullptr;
+    len[NA_SGF] = sgalloc ? 4*NS : 0;
+    len[NA_SGW] = sgalloc ? NS : 0;
+
     // the tracers and the density
     const bool tron = sion && p->A600>0;
     const bool two = tron && p->A600>=2;
@@ -762,6 +767,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     li[NI_SBC] = 6*sbw;
     li[NI_TRF] = (p->A534==1 && p->A600>0) ? 2*NS : 0;
     li[NI_TRG] = (p->A534==1 && p->A600>0) ? std::max(p->P51,0) : 0;
+    li[NI_SGE] = sgalloc ? 4*NS + 8 : 0;
     li[NI_TRC] = (p->A534==1 && p->A600>0) ? 5*sbw : 0;
 
     offI[0]=0;
