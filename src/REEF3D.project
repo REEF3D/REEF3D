@@ -903,6 +903,7 @@
           <File Name="coral/core/coral_fdjac.h"/>
           <File Name="coral/core/coral_force.h"/>
           <File Name="coral/core/coral_gravity.h"/>
+          <File Name="coral/core/coral_interface_qn.h"/>
           <File Name="coral/core/coral_linsolve.h"/>
           <File Name="coral/core/coral_load.h"/>
           <File Name="coral/core/coral_model.h"/>
@@ -976,6 +977,8 @@
           <File Name="coral/hydro/coral_radiation.h"/>
           <File Name="coral/hydro/coral_roll_damping.h"/>
           <File Name="coral/hydro/coral_sampled_kinematics.h"/>
+          <File Name="coral/hydro/coral_sheet_flow.h"/>
+          <File Name="coral/hydro/coral_sheet_fluid.h"/>
           <File Name="coral/hydro/coral_waves.h"/>
           <File Name="coral/hydro/coral_strip_hydro.h"/>
         </VirtualDirectory>
@@ -2706,6 +2709,7 @@
           <File Name="coral/core/coral_constraint.cpp"/>
           <File Name="coral/core/coral_force.cpp"/>
           <File Name="coral/core/coral_gravity.cpp"/>
+          <File Name="coral/core/coral_interface_qn.cpp"/>
           <File Name="coral/core/coral_linsolve.cpp"/>
           <File Name="coral/core/coral_model.cpp"/>
           <File Name="coral/core/coral_points.cpp"/>
@@ -2769,6 +2773,8 @@
           <File Name="coral/hydro/coral_radiation.cpp"/>
           <File Name="coral/hydro/coral_roll_damping.cpp"/>
           <File Name="coral/hydro/coral_sampled_kinematics.cpp"/>
+          <File Name="coral/hydro/coral_sheet_flow.cpp"/>
+          <File Name="coral/hydro/coral_sheet_fluid.cpp"/>
           <File Name="coral/hydro/coral_waves.cpp"/>
           <File Name="coral/hydro/coral_strip_hydro.cpp"/>
         </VirtualDirectory>

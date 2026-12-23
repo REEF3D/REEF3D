@@ -462,6 +462,13 @@ Architect: Hans Bihs
 //        displacements only, attach: they belong to a rigid body; a bound '*' of a box is open; node: the node nearest
 //        to the point gets the name, as a body for mooring lines, springs and forces (the others are <shell>:<i>); clamp,
 //        support, attach, node and sensor can be repeated; channels <name>_vonMises_max, <name>_<sensor>_x _y _z)
+//   fluid_sheet <name> shell <s1> [<s2> ...] [offset <d>] [tol <x>] [passes <n>]
+//        (the shells float on the water, coral_sheet_fluid.h: with REEF3D::FNPF coupled two ways with the free surface, the
+//        fluid step repeated until the water and the shells are at the same height, within tol (1e-4) of their
+//        deflection, at most n (12) times; stable for any ratio of structural to added mass; the density is the fluid's
+//        (W 1), the facets have to be 1.5 to 2 cells wide or more, 'static' starts the shells at rest; without REEF3D
+//        hydrostatic pressure and added mass; offset: the underside below the nodes (t/2); channels <name>_Fz _p_max
+//        _p_min _z_mean)
 //   superelement <name> members <m1> [<m2> ...] [modes <n>] [zeta <z>] [beta <b>]
 //        (the listed members form a Craig-Bampton superelement instead of frame members: ends on the
 //        ground clamped, ends on bodies are the interface; n fixed-interface modes (10), modal damping
@@ -670,6 +677,7 @@ namespace coral
     class fluid_load;
     class sampled_kinematics;
     class member_fluid_load;
+    class sheet_fluid;
     class shell;
 
     struct run_settings
@@ -736,6 +744,9 @@ namespace coral
         struct fluid_member_spec {member_fluid_load *load = nullptr; int n = 0;};
         std::vector<fluid_member_spec> fluid_members;       // fluid_member
         std::map<std::string, shell*> shells;               // shell <name>
+        sheet_fluid *sheet = nullptr;                       // fluid_sheet: the shells on the water
+        double sheet_tol = 1.0e-4;
+        int sheet_passes = 12;
         Vec3 fluid_origin = Vec3::Zero();
         std::string fluid_record;                           // fluid_coupling record <file>
         int fluid_order = 2;

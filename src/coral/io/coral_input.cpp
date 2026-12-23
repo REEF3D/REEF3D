@@ -71,6 +71,7 @@ Architect: Hans Bihs
 #include"coral/structure/coral_beam.h"
 #include"coral/structure/coral_shell.h"
 #include"coral/structure/coral_shell_mesh.h"
+#include"coral/hydro/coral_sheet_fluid.h"
 #include"coral/aero/coral_rotor.h"
 #include"coral/aero/coral_rotor_tune.h"
 #include"coral/control/coral_turbine_controller.h"
@@ -198,7 +199,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "contact", "winch", "transfer", "linear6", "force", "drag", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
         "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam",
-        "shell"};
+        "shell", "fluid_sheet"};
     for(const auto &l : lines)
     {
         items.push_back(item{l.first, l.second});
@@ -224,6 +225,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     std::vector<std::pair<mooring_system*, double>> settles;
     std::map<std::string, beam_section> sections;
     bool gravity_on = true;
+    bool tol_given = false;
     int fluid_kin_order = -1;            // fluid_kinematics: order of the time polynomial, -1: not used
     double wdepth = -1.0, wramp = 0.0;
     std::vector<item> wave_items, wind_items;
@@ -262,6 +264,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             run.t_start = it.get("start", 0.0);
             run.ti.rho_inf = it.get("rho_inf", run.ti.rho_inf);
             run.ti.tol = it.get("tol", run.ti.tol);
+            tol_given = it.has("tol");
             run.ti.full_newton = it.has("full_newton");
         }
         else if(k=="output")
@@ -599,7 +602,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             catch(const std::exception &e) {it.fail(e.what());}
         }
-        // shells and plates (their nodes are bodies)
+        // shells and plates (their nodes are bodies), and the water under them
         for(const item &it : items)
         {
             if(it.t[0] != "shell") continue;
@@ -686,6 +689,40 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(std::string(e.what()).rfind("CORAL input", 0)==0) throw;
                 it.fail(e.what());
             }
+        }
+        for(const item &it : items)
+        {
+            if(it.t[0] != "fluid_sheet") continue;
+            if(sheet) it.fail("one fluid_sheet (it can hold several shells)");
+            const int i0 = it.find("shell");
+            if(i0 < 0) it.fail("'shell' is required");
+            std::vector<sheet_fluid::facet> fc;
+            double off = 0.0;
+            std::set<std::string> used;
+            for(int i=i0+1; i<(int)it.t.size() && it.t[i]!="offset" && it.t[i]!="tol" && it.t[i]!="passes"; ++i)
+            {
+                if(!shells.count(it.t[i])) it.fail("unknown shell '" + it.t[i] + "'");
+                if(!used.insert(it.t[i]).second) it.fail("shell '" + it.t[i] + "' given twice");
+                const shell &s = *shells[it.t[i]];
+                for(int c=0; c<s.ncell(); ++c)
+                {
+                    sheet_fluid::facet f;
+                    for(int q : s.cell(c)) f.push_back({s.node(q).body, s.node(q).s});
+                    fc.push_back(f);
+                }
+                off = std::max(off, 0.5*s.section().t);
+            }
+            sheet_tol = it.get("tol", sheet_tol);
+            sheet_passes = (int)it.get("passes", sheet_passes);
+            if(sheet_tol <= 0.0 || sheet_passes < 1) it.fail("tol > 0 and passes >= 1 needed");
+            try
+            {
+                sheet = &static_cast<sheet_fluid&>(m.add_load(std::make_unique<sheet_fluid>(m, fc, rho, it.get("offset", off), wdepth, false, it.word(1))));
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
+            // the heights agree with the water to sheet_tol only: no need for Newton to go to round-off in every pass
+            if(!tol_given)
+                run.ti.tol = 1.0e-10;
         }
         for(const item &it : items)
         {
@@ -3782,7 +3819,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 && k!="section" && k!="member" && k!="point_mass" && k!="static" && k!="modes"
                 && k!="superelement" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
                 && k!="point" && k!="line_type" && k!="bathymetry" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake"
-                && k!="shell")
+                && k!="shell" && k!="fluid_sheet")
             it.fail("unknown keyword");
     }
     // all hydro loads with excitation fluid and no lag of their own follow the fluid by the same lag, the largest they

@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/structure/coral_beam.h"
 #include"coral/structure/coral_shell.h"
+#include"coral/hydro/coral_sheet_fluid.h"
 #include"coral/structure/coral_superelement.h"
 #include"coral/mooring/coral_mooring.h"
 #include<fstream>
@@ -81,10 +82,10 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
         }
     }
     // shells: their cells as polygons (kind 4) with the displacement of the nodes, the largest von Mises stress and the
-    // normal forces and moments of the cells
+    // normal forces and moments of the cells, and the pressure of the water under them (fluid_sheet)
     std::vector<std::vector<int>> polys;
     std::vector<Vec3> disp(pts.size(), Vec3::Zero());
-    std::vector<double> vm;
+    std::vector<double> vm, pr;
     std::vector<shell_resultants> res;
     for(int i=0; i<nverts; ++i)
         disp[i] = m.bodies[i].x - m.bodies[i].x0;
@@ -107,6 +108,12 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
                 vm.push_back(r[c].von_mises(sh->section().t));
             }
         }
+    pr.assign(polys.size(), 0.0);
+    for(const auto &l : m.load_list)
+        if(const auto *sf = dynamic_cast<const sheet_fluid*>(l.get()))
+            if(sf->pressure().size()==(index)polys.size())
+                for(size_t c=0; c<polys.size(); ++c)
+                    pr[c] = sf->pressure()(c);
     std::ofstream out(file);
     if(!out)
         return false;
@@ -152,6 +159,7 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
             out<<"</DataArray>\n";
         };
         scalar("von_Mises", vm);
+        scalar("pressure", pr);
         vector("membrane_force_xx_yy_xy", &shell_resultants::N);
         vector("moment_xx_yy_xy", &shell_resultants::M);
     }
