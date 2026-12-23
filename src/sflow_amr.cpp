@@ -353,6 +353,10 @@ void sflow_amr::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     if(p->G60==1 || p->G60==2)
     fbed_read(p,pgc);
 
+    // G 60 2: the solid flags of the refined levels from the geometry (before the first patches)
+    if(p->G60==2)
+    fsolid_build(p,pgc);
+
     // bed and still water depth in the level-0 halo (the fine bed is prolonged from it)
     pgc->gcslparax(p,b->bed,4);
     pgc->gcslparax(p,b->depth,4);
@@ -913,7 +917,7 @@ double sflow_amr::bed_at(int l, int I, int J)
     // fine bed (G 60 1): the parent plus the deviation of the cell's sample mean from the mean of its
     // siblings, where the tiles resolve all children of the parent: the children average to the parent
     // (a lake at rest stays at rest), the detail below the parent comes from the tile
-    if(!fbed.empty() && flag0(fsh(I,l),fsh(J,ysh(l)))>=0)
+    if(!fbed.empty() && flagl(l,I,J)>=0)
     {
         double zs[4], zm=0.0, zself=0.0;
         int n=0;
@@ -946,14 +950,14 @@ double sflow_amr::bed_at(int l, int I, int J)
         }
     }
 
-    if(flag0(fsh(I,l),fsh(J,ysh(l)))<0)
+    if(flagl(l,I,J)<0)
     {
         bedmemo[key]=bc;
         return bc;
     }
 
     const int lc = l-1;
-    auto fl = [&](int a, int d) { return flag0(fsh(a,lc),fsh(d,ysh(lc))); };
+    auto fl = [&](int a, int d) { return flagl(lc,a,d); };
 
     double sx=0.0, sy=0.0;
     if(fl(Ic+1,Jc)>0 && fl(Ic-1,Jc)>0)
@@ -1221,10 +1225,30 @@ void sflow_amr::ini_patch_defaults(sflow_amr_patch &c)
     c.blkold.assign((size_t)(c.nx/2)*(c.ny>>sy),0);
 }
 
-// a solid block (its first cell) keeps the defaults
+// a solid block keeps the defaults: all its cells solid (with the level-0 flags, flagl, the four children of a block
+// share the flag of their parent; with G 60 2 a block at the edge of a solid holds solid and fluid cells)
 bool sflow_amr::block_solid(sflow_amr_patch &c, int bi, int bj)
 {
-    return c.pp->flagslice4[lij(c.pp,EXT+2*bi,EY+ychild(bj))]<0;
+    const int i0 = EXT+2*bi, j0 = EY+ychild(bj);
+    for(int a=0;a<2;++a)
+    for(int d=0;d<=sy;++d)
+    if(c.pp->flagslice4[lij(c.pp,i0+a,j0+d)]>=0)
+    return false;
+    return true;
+}
+
+// G 60 2 (fsolid_build): the solid and fluid flags of cell (I,J) of level l, from the geometry where the level has
+// them, otherwise of its level-0 cell
+int sflow_amr::flagl(int l, int I, int J)
+{
+    if(l>=1 && l<(int)fsol.size() && !fsol[l].empty())
+    {
+        const uint64_t key = (uint64_t(uint32_t(I))<<32) | uint64_t(uint32_t(J));
+        auto it = fsol[l].find(key);
+        if(it!=fsol[l].end())
+        return it->second;
+    }
+    return flag0(fsh(I,l),fsh(J,ysh(l)));
 }
 
 // the cells of the fresh level-l patches that an old patch held (all four cells of a block lie in
@@ -1441,6 +1465,18 @@ void sflow_amr::ini_block(sflow_amr_patch &c, int bi, int bj, const double *pv)
             b->WH(i0+a,j0+d) += b->WL(i0+a,j0+d)/sw*dw;
             b->WL(i0+a,j0+d) *= fw;
         }
+    }
+
+    // G 60 2: the solid children of a block at the edge of a solid hold no water (the fluid ones the parent's)
+    for(int a=0;a<2;++a)
+    for(int d=0;d<=sy;++d)
+    if(pp->flagslice4[lij(pp,i0+a,j0+d)]<0)
+    {
+        b->WL(i0+a,j0+d) = wd;
+        b->UH(i0+a,j0+d) = b->VH(i0+a,j0+d) = b->WH(i0+a,j0+d) = 0.0;
+        if(bous==1)
+        b->UA(i0+a,j0+d) = b->VA(i0+a,j0+d) = b->MX(i0+a,j0+d) = b->MY(i0+a,j0+d) = 0.0;
+        pp->wet[lij(pp,i0+a,j0+d)] = 0;
     }
 
     for(int a=0;a<2;++a)
@@ -2595,6 +2631,33 @@ void sflow_amr::restrict_level(lexer *p, int l, int s)
                  v[7] = avg(b->MY);
                  }
                  return;
+                 }
+
+                 // G 60 2: a block at the edge of a solid (flagl): the mean of its fluid cells, as the parent stands for
+                 // the water of the block (its solid cells hold none)
+                 {
+                 lexer *pp = c.pp;
+                 int nfl = 0;
+                 for(int a=0;a<2;++a)
+                 for(int d=0;d<=sy;++d)
+                 if(pp->flagslice4[lij(pp,i0+a,j0+d)]>0)
+                 ++nfl;
+                 if(nfl>0 && nfl<(2<<sy))
+                 {
+                 auto fmean = [&](slice &f) { double s=0.0; for(int a=0;a<2;++a) for(int d=0;d<=sy;++d) if(pp->flagslice4[lij(pp,i0+a,j0+d)]>0) s += f(i0+a,j0+d); return s/double(nfl); };
+                 v[0] = fmean(*WLo);
+                 v[1] = fmean(*UHo);
+                 v[2] = fmean(*VHo);
+                 v[3] = fmean(*WHo);
+                 if(bous==1)
+                 {
+                 v[4] = fmean(b->UA);
+                 v[5] = fmean(b->VA);
+                 v[6] = fmean(b->MX);
+                 v[7] = fmean(b->MY);
+                 }
+                 return;
+                 }
                  }
 
                  v[0] = (sy==0) ? 0.5*((*WLo)(i0,j0)+(*WLo)(i0+1,j0)) : 0.25*((*WLo)(i0,j0)+(*WLo)(i0+1,j0)+(*WLo)(i0,j0+1)+(*WLo)(i0+1,j0+1));

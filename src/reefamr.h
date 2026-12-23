@@ -305,6 +305,9 @@ protected:
     // of the step when the outputs read them (the module fills them then)
     virtual bool fills_current() const {return false;}
     int flag0(int, int);                    // level-0 flagslice4 of the global cell (I,J), from the rank box + halo
+    // flagslice4 of cell (I,J) of level l: that of its level-0 cell; a module may take it from a finer geometry
+    // (sflow_amr, G 60 2: the solids that reach the top of the domain at the cell centre of the level)
+    virtual int flagl(int, int, int);
     void goff(int, int&, int&);             // grid id: local index = global index - offset
     lexer* glex(int);                       // grid id: lexer
     void tag_cell(int, int, int, int, vector<unsigned char>&);   // level lf, coarse cell I,J of level lf-1, buffer
