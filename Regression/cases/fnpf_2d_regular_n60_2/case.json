@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_2d_regular",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_2d_regular",
+ "same_as_rtol": 0.0001,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_2d_regular on the reference device in single precision with the state in double-float (N 60 2): a 2D flume (one cell in y), regular waves in the generation zone; the Laplace equation on the REEFMG device with every coarsening in x only (patch FNPF_device/0040); same_as the CPU run within 0.0001.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "device",
+  "waves"
+ ],
+ "covers": [
+  "FNPF device (N 60 2), 2D grid: regular waves in the generation zone"
+ ],
+ "architect": "Hans Bihs"
+}
