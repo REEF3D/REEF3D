@@ -152,10 +152,11 @@ double lifting_surface::mean_chord() const
 
 // ---- vortices
 
-Vec3 horseshoe_velocity(const Vec3 &p, const Vec3 &a, const Vec3 &b, const Vec3 &ua, const Vec3 &ub, double core, double core_bound)
+Vec3 horseshoe_velocity(const Vec3 &p, const Vec3 &a, const Vec3 &b, const Vec3 &ua, const Vec3 &ub, double core, double core_bound,
+                        double wa, double wb)
 {
     const double c2 = core*core, b2 = core_bound*core_bound;
-    Vec3 v = leg(p, b, ub, c2) - leg(p, a, ua, c2);
+    Vec3 v = wb*leg(p, b, ub, c2) - wa*leg(p, a, ua, c2);
     const Vec3 r1 = p - a, r2 = p - b;
     const double R1 = r1.norm(), R2 = r2.norm(), L2 = (b - a).squaredNorm();
     const Vec3 c = r1.cross(r2);
@@ -306,7 +307,7 @@ void lifting_system::solve(const model &m, double t, result &r) const
     r.converged = true;
 
     // geometry and undisturbed flow
-    struct elem {Vec3 P, Q, a, b, ua, ub, s, xc, yc, V0; double c, L, f, omega, rc, rb; int is; bool rotor, whole; const lifting_section *sec; double nu;};
+    struct elem {Vec3 P, Q, a, b, ua, ub, s, xc, yc, V0; double c, L, f, omega, rc, rb, wa, wb; int is; bool rotor, whole; const lifting_section *sec; double nu;};
     std::vector<elem> E(N);
     double side = 0.0;      // the side of the plane the surfaces are on: that of the largest part of their area
     if(plane_ != image_plane::none)
@@ -354,14 +355,45 @@ void lifting_system::solve(const model &m, double t, result &r) const
             // the filament runs from the upper to the lower node (vorticity against s: lift along s x V)
             const int hi = s.sgn > 0.0 ? j + 1 : j, lo = s.sgn > 0.0 ? j : j + 1;
             e.a = nd[hi]; e.b = nd[lo]; e.ua = ul[hi]; e.ub = ul[lo];
-            e.f = 1.0;
+            e.f = e.wa = e.wb = 1.0;
             if(plane_ != image_plane::none)
             {
+                // an element that crosses the plane is cut there: a node beyond it would put its leg's image on the
+                // points of the neighbours
                 const double h1 = below(e.a), h2 = below(e.b);
-                e.f = (h1 >= 0.0 && h2 >= 0.0) ? 1.0 : (h1 <= 0.0 && h2 <= 0.0) ? 0.0 : std::max(h1, h2)/std::fabs(h1 - h2);
+                const double f = (h1 >= 0.0 && h2 >= 0.0) ? 1.0 : (h1 <= 0.0 && h2 <= 0.0) ? 0.0 : std::max(h1, h2)/std::fabs(h1 - h2);
+                if(f < 0.03) e.f = 0.0;
+                else if(f < 1.0)
+                {
+                    if(h1 < 0.0) e.a = e.b + f*(e.a - e.b);
+                    else e.b = e.a + f*(e.b - e.a);
+                    e.L *= f;
+                    e.P = 0.5*(e.a + e.b);
+                    e.Q = e.rotor ? e.P : Vec3(e.P + 0.5*e.c*e.xc);
+                }
             }
-            e.V0 = rel(s.mid[j]);
+            e.V0 = rel(b.to_body(e.P));
             Vmax = std::max(Vmax, e.V0.norm());
+        }
+        if(plane_ != image_plane::none)
+        {
+            // the end of the surface at the plane: its gap closes over 0.15 chord (the leg of that end fades out, at the
+            // plane it and its image cancel), not within the last millimetres as in the inviscid lifting line
+            int top = -1;
+            double h = 1.0e30;
+            for(int j=0; j<s.d.n; ++j)
+            {
+                const elem &e = E[s.i0 + j];
+                const double q = std::min(below(e.a), below(e.b));
+                if(e.f > 0.0 && q < h) {h = q; top = s.i0 + j;}
+            }
+            if(top >= 0)
+            {
+                elem &e = E[top];
+                const double x = std::clamp(h/(0.15*std::max(e.c, 1.0e-9)), 0.0, 1.0), w = x*x*(3.0 - 2.0*x);
+                const double ha = below(e.a), hb = below(e.b);
+                if(ha != hb) (ha < hb ? e.wa : e.wb) = w;
+            }
         }
         r.s[k].U = rel(s.centre);
     }
@@ -374,10 +406,11 @@ void lifting_system::solve(const model &m, double t, result &r) const
     const double im = plane_==image_plane::none ? 0.0 : (plane_==image_plane::wall ? 1.0 : -1.0);
     auto w = [&](const Vec3 &p, const elem &e, double core, double cb) -> Vec3
     {
-        Vec3 v = horseshoe_velocity(p, e.a, e.b, e.ua, e.ub, core, cb);
+        Vec3 v = horseshoe_velocity(p, e.a, e.b, e.ua, e.ub, core, cb, e.wa, e.wb);
         if(im != 0.0)
         {
-            const Vec3 q = horseshoe_velocity(Vec3(p.x(), p.y(), 2.0*zp_ - p.z()), e.a, e.b, e.ua, e.ub, core, cb);
+            // (a heeled surface meets its image at an angle: the image's bound part with its core for the own surface too)
+            const Vec3 q = horseshoe_velocity(Vec3(p.x(), p.y(), 2.0*zp_ - p.z()), e.a, e.b, e.ua, e.ub, core, e.rb, e.wa, e.wb);
             v += im*Vec3(q.x(), q.y(), -q.z());
         }
         return v;

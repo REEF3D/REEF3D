@@ -54,6 +54,7 @@ Architect: Hans Bihs
 // changes its camber with the tack (cl odd, cd even in alpha).
 // Plane z = z_p: the water surface or a deck as a wall (images of the horseshoes), a free surface at high Froude
 // number (images of the opposite sign, for foils close below it), or none. Legs then leave horizontally.
+// A surface that crosses the plane is cut there; the gap between its end and the plane closes over 0.15 chord.
 // Controls (once per converged step, held during it): a fixed angle or one from a table; incidence: the sail trimmed
 // to a given angle to the apparent wind at its area centre, on the side that drives the body forwards (its sign: the
 // side it drives to); helm: an autopilot on the body's heading; a rotor's speed, or its spin ratio to the apparent
@@ -119,9 +120,10 @@ namespace coral
     enum class image_plane {none, wall, free_surface};
 
     // the velocity induced at p by a horseshoe of unit circulation: from infinity to a, a to b, b to infinity, the legs
-    // along the unit vectors ua and ub; core, core_bound: radii of the cores of the legs and of the bound part (0: none)
+    // along the unit vectors ua and ub; core, core_bound: radii of the cores of the legs and of the bound part (0: none);
+    // wa, wb: weights of the legs
     Vec3 horseshoe_velocity(const Vec3 &p, const Vec3 &a, const Vec3 &b, const Vec3 &ua, const Vec3 &ub, double core,
-                           double core_bound=0.0);
+                           double core_bound=0.0, double wa=1.0, double wb=1.0);
 
     class lifting_system : public load
     {

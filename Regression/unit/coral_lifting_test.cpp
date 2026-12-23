@@ -451,6 +451,21 @@ static void test_controls()
     z.m.bodies[0].x.z() = 3.0;
     const double F2 = run(z, o).s[0].F.norm();
     check(F1 < 0.6*F0 && F1 > 0.2*F0 && F2==0.0, fmt("out of the water: %.0f N, half out %.0f N, out %.0f N", F0, F1, F2));
+    // heeled and lifted through the surface in small steps: the load changes smoothly, the lifting line converges
+    double jump = 0.0, last = 0.0, Fmax = 0.0;
+    bool conv = true;
+    z.m.bodies[0].R = matrix_from_euler(Vec3(25.0*D2R, 0, 0));
+    for(int i=0; i<=1500; ++i)
+    {
+        z.m.bodies[0].x.z() = -0.2 + 0.002*i;
+        const auto q = run(z, o);
+        const double F = q.s[0].F.norm();
+        conv = conv && q.converged;
+        if(i > 0) jump = std::max(jump, std::fabs(F - last));
+        Fmax = std::max(Fmax, F);
+        last = F;
+    }
+    check(conv && jump < 0.02*Fmax && last==0.0, fmt("heeled 25 deg, lifted out by 2 mm steps: largest change per step %.2f %% of %.0f N", 100.0*jump/Fmax, Fmax));
 }
 
 static void test_hull()
