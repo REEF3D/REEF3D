@@ -131,13 +131,13 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     q.ring = true;
 
     // cells computed beyond the patch box: the wet-dry step of a stage needs the new state
-    // two cells further out, the discharge limiter (B 60) three
+    // two cells further out, the discharge limiter (B 60, G 54) three
     // (non-hydrostatic without the shallow-water switch A 221: the deep flag needs the
     // wet state three cells further out; the dispersion correction of A 220 3 two more:
     // without them a patch cut at a partition edge sees a 4e-4 relative difference to the serial run)
     // (Boussinesq A 220 4: the dispersive operators reach three cells, the flux M five through the
     // reconstruction; u_a is solved on the leaf cells of all levels together, bous_solve)
-    q.ext = (p->B60>=1) ? 3 : 2;
+    q.ext = (p->B60>=1 || p->G54>0) ? 3 : 2;
     if(p->A220>=1 && p->A220<=3 && p->A221==0)
     q.ext = 4;
     if(p->A220==3 && p->A224>1.0)
@@ -536,6 +536,11 @@ void sflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
         pp->gridgeo = p0->gridgeo;
     }
     const bool eopen = zin>=0 || zout>=0 || zjm>=0 || zjp>=0;
+    // the G 54 faces of a block are open whatever B 60 of the native grid is (as nhflow_amr): with B 60 0 the
+    // explicit step (sflow_momentum_func, inflow_flag, outflow_flag) and the semi-implicit step
+    // (sflow_momentum_SI::bc_setup) had kept them closed, no discharge in and no water level out
+    if(c->blk>0 && c->lev==0 && (bopen[0][c->blk]>=0 || bopen[1][c->blk]>=0) && pp->B60<1)
+    pp->B60 = 1;
     if(c->blk>0 && c->lev==0 && (bopen[0][c->blk]>=0 || bopen[1][c->blk]>=0 || eopen || rin>=0 || rout>=0 || rjm>=0 || rjp>=0))
     {
         c->pio = new ioflow_amr_block(pp,pgc,pBC);
