@@ -203,6 +203,12 @@ namespace coral
         // by default: the strip's own error is of first order in the grid, and at low speed, where the waterline's
         // integral is small, it is the larger one (KVLCC2 at 2 knots)
         bool kochin_strip = false;
+        // kochin_strip_all (with kochin_strip): the strip along the whole waterline, no line integral on it. In the
+        // double-body flow the m-terms go with depth^-1/2 to the waterline of a section flared by 30 degrees, so phi_x has
+        // no finite value there and the line integral, which takes it at the centre of the top panel, grows with the
+        // hull mesh (KCS, the bow: Raw/1405 4.28 -> 7.51 on 160 -> 440 stations, with this 5.08 -> 5.17). The
+        // free-surface grid has to resolve the strip: 24 panels per wave or more
+        bool kochin_strip_all = false;
         // the square of the unsteady velocity (near field) is left out on the panels of such an overhang (|n_h| <
         // wl_min_nh, facing down) that lie within k0 |z| < wl_max_kz of the free surface: in the thin wedge of water
         // between a counter and the free surface the linear solution's velocity is singular (RIOS bulk carrier, lambda/L

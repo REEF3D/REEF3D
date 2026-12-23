@@ -252,7 +252,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]
   rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
            [pair <d> [whole]] [ship2 <mesh> [scale <s>] at <x> <y> <z> gyration2 <kxx> <kyy> <kzz> [mass2 <m>] [cog2 <x> <y> <z>]] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
-           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip]
+           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip [all]]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>] [precond_block <n>] [precond_overlap <grid steps>]
 ```
@@ -1071,6 +1071,33 @@ Unit test `test_rankine_kochin_strip` (Wigley 30 x 6, Fn 0.3, uniform stream, la
 0.991 amidships and 1 at the ends): with `wl_min_nh` 0.7 no panel is flat and Raw is the waterline's to the last
 digit (1181.7); with 0.995 the strip runs along the middle half: 1230.6 against 1181.7 on 8 per wave, 1166.5 against
 1150.3 on 16; with 1.5 all along: 1997.5 and 1401.4 (on 24 per wave 1227 against 1135).
+
+#### The strip along the whole waterline (`kochin_strip all`; coral 218)
+
+S along every waterline edge, whatever its |n_h|: no line integral is left on the hull. Off by default, `kochin_strip` alone is unchanged.
+It is for a far field that grows with the hull mesh. In the double-body flow (faded or not) the m-terms go to the waterline of a flared
+section as a power of the depth, and with them phi_x on the hull; the line integral takes phi_x at the centre of the top panel, nearer to
+the waterline on every finer mesh. On the KCS's bow shoulder (flare 30 degrees: hull and image make 120 degrees of water, theory
+depth^-1/2) the m-terms grow as depth^-0.51. KCS, Fn 0.26, head waves, lambda/L 1.15, faded flow, 3 points, sigma far
+(fnpf-coral validation/13_kcs, `task23_station_growth`):
+
+| stations, per wave | `kochin_strip` | `kochin_strip all` | near field |
+|---|---|---|---|
+| 160, 12 | 4.28 | 5.08 | 8.90 |
+| 220, 12 | 4.82 | 5.10 | 9.66 |
+| 320, 12 | 5.46 | 5.15 | 9.67 |
+| 440, 12 | 7.51 | 5.17 | 9.75 |
+| 160, 24 / 36 | 4.28 / - | 3.97 / 3.81 | 8.94 / 8.91 |
+
+- The dependence on the hull mesh is gone (75 % -> 1.8 %), one on the free-surface grid takes its place: the strip's error is of first
+  order in dx. Use 24 panels per wave or more, and check it with a second grid.
+- It is not the better one on every hull. V sections (L 3 m, B 0.3 m, T 0.1875 m, flare 39 degrees amidships, Fn 0.3, lambda/L 1.5, double body), Raw on
+  10 / 20 / 30 / 40 per wave: strip 1825 / 1148 / 987 / 892, line integral 771 / 770 / 758 / 757, which moves by 5 % only when the top panel goes from
+  8.3 to 0.13 mm. The strip comes down to the line integral there. Use `all` where the far field grows with the stations.
+- Near field and motions do not change. The far field stays 0.4 of the near field on the KCS; this does not explain that.
+
+Unit test `test_rankine_kochin_strip_all` (Wigley 30 x 6, Fn 0.3, double body): Raw 2579.2 as with `wl_min_nh` 1.5, near field 1377.9 as without the
+strip (`wl_min_nh` 1.5 spoils it: -2090.9); without `kochin_strip` the option does nothing (1535.3).
 
 ### The upwind difference along the grid lines (`fs_points <n>`, 2 - 4, default 3; coral 217)
 

@@ -1331,8 +1331,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     }
     const int nW = (int)wl_p.size();
     // --- the Kochin function next to flat waterline panels (rankine_options::kochin_strip): the free-surface panels along
-    // the waterline edges of hull panels with |n_h| < wl_min_nh; the edges between them and the other free-surface panels
-    // with n_x dl (n out of the strip); per waterline edge the parts (of 0 .. 1) that keep the line integral
+    // the waterline edges of hull panels with |n_h| < wl_min_nh (kochin_strip_all: of all of them); the edges between them
+    // and the other free-surface panels with n_x dl (n out of the strip); per waterline edge the parts (of 0 .. 1) that keep the line integral
     struct kedge {Vec3 a, b; int p1, p2; double w;};      // p1 (in the strip), p2: indices in ks_pt
     std::vector<int> ks_k, ks_pt;                         // the strip's panels; the panels whose phi, phi_x, phi_z count (the strip's first)
     std::vector<kedge> ks_e;
@@ -1383,7 +1383,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 const double r = (x - wl_a[e] - t*d).norm();
                 if(r < dm) {dm = r; best = e;}
             }
-            if(best >= 0 && std::hypot(hull[wl_p[best]].n(0), hull[wl_p[best]].n(1)) < o.wl_min_nh) in[b.k[0]] = 1;
+            if(best >= 0 && (o.kochin_strip_all || std::hypot(hull[wl_p[best]].n(0), hull[wl_p[best]].n(1)) < o.wl_min_nh)) in[b.k[0]] = 1;
         }
         for(int k = 0; k < nF; ++k) if(in[k]) ks_k.push_back(k);
         if(!ks_k.empty())
@@ -1423,8 +1423,9 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 ks_e.push_back({f.a, f.b, idx[k1], idx[k2], d(1)*mid(0) - d(0)*mid(1) < 0.0 ? -d(1) : d(1)});
             }
             if(o.verbose)
-                std::printf("seakeeping (Rankine): Kochin function: %d of %d waterline edges (panels with |n_h| < %.3g) replaced by %d "
-                            "free-surface panels with %d edges\n", nrep, nW, o.wl_min_nh, (int)ks_k.size(), (int)ks_e.size());
+                std::printf("seakeeping (Rankine): Kochin function: %d of %d waterline edges (%s%.3g) replaced by %d "
+                            "free-surface panels with %d edges\n", nrep, nW, o.kochin_strip_all ? "all panels, |n_h| <= " : "panels with |n_h| < ",
+                            o.kochin_strip_all ? 1.0 : o.wl_min_nh, (int)ks_k.size(), (int)ks_e.size());
         }
     }
     const int nKS = (int)ks_k.size(), nKP = (int)ks_pt.size();
