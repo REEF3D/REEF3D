@@ -220,7 +220,7 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
             }
 
             if(p->mpirank==0)
-            cout<<"NHF_LOAD_HYB: "<<(hyb ? "surface reading at x - x_CoG = " : "IGNORED (needs a,b with a != b) ")<<hyba<<", parabola from "<<hybb<<endl;
+            cout<<"NHF_LOAD_HYB: "<<(hyb ? "surface reading at x - x_CoG = " : "IGNORED (needs a,b with a != b) ")<<hyba<<", parabola from "<<hybb<<(getenv("NHF_LOAD_HYB_SYM")!=nullptr && atoi(getenv("NHF_LOAD_HYB_SYM"))==1 ? ", mirrored about x_CoG (NHF_LOAD_HYB_SYM)" : "")<<endl;
         }
     }
 
@@ -235,6 +235,14 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     // as the parabola's and nothing jumps; updated once per step (finalize). Record REEF3D_6DOF_hybmean_<n>.dat.
     static const double hybt = getenv("NHF_LOAD_HYB_T")!=nullptr ? atof(getenv("NHF_LOAD_HYB_T")) : 0.0;
     const bool hybm = hyb && lsrc && lpar && hybt>0.0;
+
+    // NHF_LOAD_HYB_SYM=1 (20 Dec 2026, with NHF_LOAD_HYB): the same weight mirrored about x_CoG, so the surface reading is
+    // used at both ends and the reading is symmetric fore and aft. Why: Wigley III forced at zero speed (Cases/WIGLEY
+    // oh00s500, op00s193, 19 Dec 2026): the one-sided hybrid gives b53' = -0.012 and b35' = -0.013 where symmetry asks
+    // for 0, each single reading and the box give 0; at Fn 0.20 this is the excess of b53. Offline with the surface reading
+    // in the bow and stern quarter (RESULTS_2026-12-19_oh20s500s.txt, _op20s500s.txt): b53' -0.087, b35' 0.086 without
+    // NHF_LOAD_COR (Journee -0.089, 0.089), b33' 1.228 (1.254). At Fn 0.40 b55' is 17 % high; no gain in free waves.
+    static const bool hybsym = getenv("NHF_LOAD_HYB_SYM")!=nullptr && atoi(getenv("NHF_LOAD_HYB_SYM"))==1;
 
     // NHF_LOAD_COR=1 (14 Dec 2026, with NHF_LOAD_D): the layer of NHF_LOAD_D carries the normal pressure gradient of a slip
     // wall in full, dp/dn = -rho [a_b.n + 2 (Omega x u_r).n - kappa u_r^2], not only its acceleration part: the Coriolis term
@@ -254,7 +262,12 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
         if(!(hyb && lsrc && lpar))
         return 0.0;
 
-        return MAX(0.0, MIN(1.0, (x - c_(0) - hybb)/(hyba - hybb)));
+        const double w = MAX(0.0, MIN(1.0, (x - c_(0) - hybb)/(hyba - hybb)));
+
+        if(!hybsym)
+        return w;
+
+        return MAX(w, MAX(0.0, MIN(1.0, (c_(0) - x - hybb)/(hyba - hybb))));
     };
     
     // NHF_LOAD_PROBE="d1,d2,..." (metres, at most 8; 3 Dec 2026): the loads of the non-hydrostatic pressure taken at these

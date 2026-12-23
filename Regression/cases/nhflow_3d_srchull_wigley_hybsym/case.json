@@ -1,0 +1,11 @@
+{
+ "base": "nhflow_3d_srchull_wigley_hyb",
+ "description": "nhflow_3d_srchull_wigley_hyb with the hybrid reading mirrored about x_CoG (NHF_LOAD_HYB_SYM=1): surface reading over the bow and the stern quarter, parabola between.",
+ "env": {
+  "NHF_LOAD_HYB_SYM": "1"
+ },
+ "covers": [
+  "NHF_LOAD_HYB_SYM"
+ ],
+ "architect": "Ahmet Soydan"
+}
