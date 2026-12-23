@@ -87,6 +87,20 @@ inline float nhf_acos(float x){return precise::acos(x);}
         return s;
     }
 
+    //  the entry of a batch (nhflow_device_backend::launch_batch): the launches m of several grids in one dispatch, launch m
+    //  with the parameters P[m] and the work items st[m] .. st[m+1]-1
+    std::string nhf_metal_entry_batch(const char *name)
+    {
+        std::string s = "kernel void kb_";
+        s += name;
+        s += "(constant nhf_par *P [[buffer(0)]], device float *F [[buffer(1)]], device uchar *B [[buffer(2)]],\n"
+             "      device int *I [[buffer(3)]], constant int *st [[buffer(4)]], uint g [[thread_position_in_grid]])\n{\n"
+             "    const int G = int(g);\n    int m = 0;\n    while(G>=st[m+1]) ++m;\n    nhk_";
+        s += name;
+        s += "(P[m],G-st[m],F,B,I);\n}\n";
+        return s;
+    }
+
     const char *nhf_kernel_names[NHK_N] = {
 #define NHF_NAME(name,kind) #name,
 NHF_KERNELS(NHF_NAME)
@@ -222,6 +236,9 @@ NHF_KERNELS(NHF_NAME)
             for(int k=0;k<NHK_N;++k)
             src+=nhf_metal_entry(nhf_kernel_names[k]);
 
+            for(int k=0;k<NHK_N;++k)
+            src+=nhf_metal_entry_batch(nhf_kernel_names[k]);
+
             obj opts=msg<obj>(msg<obj>(r.get_class("MTLCompileOptions"),NHF_SEL("alloc")),NHF_SEL("init"));
             const char *fm=getenv("REEF3D_NHFLOW_DEVICE_FASTMATH");
             fast=(fm && fm[0]=='1');
@@ -255,6 +272,18 @@ NHF_KERNELS(NHF_NAME)
                     good=false;
                 }
             }
+
+            //  the batch entries (launch_batch); a missing one: one dispatch per launch
+            for(int k=0;k<NHK_N && good;++k)
+            {
+                const std::string fname=std::string("kb_")+nhf_kernel_names[k];
+                obj fn=msg<obj>(lib,NHF_SEL("newFunctionWithName:"),nsstring(fname.c_str()));
+                if(!fn)
+                continue;
+                obj pe=nullptr;
+                psb[k]=msg<obj>(dev,NHF_SEL("newComputePipelineStateWithFunction:error:"),fn,&pe);
+                release(fn);
+            }
             release(lib);
 
             const char *sp=getenv("REEF3D_NHFLOW_DEVICE_SPIN");
@@ -267,7 +296,8 @@ NHF_KERNELS(NHF_NAME)
         ~nhflow_device_metal() override
         {
             std::string e;
-            if(good) sync(e);
+            if(good) waitall(e);
+            release(pb);
             release(bf);
             release(bb);
             if(bmap!=nullptr) munmap(bmap,bmaplen);
@@ -353,6 +383,7 @@ NHF_KERNELS(NHF_NAME)
             if((long)w>n) w=(nsuint)n;
             const mtl_size grid={(nsuint)n,1,1}, group={w,1,1};
             msg<void>(enc,NHF_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+            ++ndisp;
 
             //  REEF3D_NHFLOW_DEVICE_PROFILE=1: this launch alone, timed on the GPU
             if(profile)
@@ -400,9 +431,88 @@ NHF_KERNELS(NHF_NAME)
             return r;
         }
 
+        //  several launches of one kernel in one dispatch (kb_ entries): their parameters in the ring pb (a part is used
+        //  again only after a sync: then the device has run every dispatch that reads it), their first work items in st;
+        //  up to 16 launches per dispatch
+        void launch_batch(int kernel,const nhf_host_par *const *H,int n) override
+        {
+            if(n<=1 || profile || psb[kernel]==nullptr)
+            {
+                for(int m=0;m<n;++m)
+                launch(kernel,*H[m]);
+                return;
+            }
+
+            const size_t qs=sizeof(nhk32::nhf_par);
+
+            for(int m0=0;m0<n;m0+=16)
+            {
+                const int nn=n-m0<16? n-m0 : 16;
+                size_t off=(pof+255)/256*256;
+
+                if(!pb || off+qs*nn>pcap)
+                {
+                    std::string e;
+                    waitall(e);
+                    off=0;
+                    if(!pb)
+                    {
+                        pool p;
+                        pcap=size_t(8)<<20;
+                        pb=msg<obj>(dev,NHF_SEL("newBufferWithLength:options:"),(nsuint)pcap,MTL_STORAGE_SHARED);
+                        pmem=pb? msg<void*>(pb,NHF_SEL("contents")) : nullptr;
+                    }
+                    if(!pb || !pmem)
+                    {
+                        for(int m=m0;m<n;++m)
+                        launch(kernel,*H[m]);
+                        return;
+                    }
+                }
+
+                nhk32::nhf_par *Q=(nhk32::nhf_par*)((char*)pmem+off);
+                int st[17];
+                st[0]=0;
+                for(int m=0;m<nn;++m)
+                {
+                    nhf_par_from<nhk32::nhf_par,float>(Q[m],*H[m0+m]);
+                    st[m+1]=st[m]+int(nhf_items(kernel,*H[m0+m]));
+                }
+                pof=off+qs*nn;
+
+                if(!enc)
+                {
+                    pool p;
+                    cb=retain(msg<obj>(queue,NHF_SEL("commandBuffer")));
+                    enc=retain(msg<obj>(cb,NHF_SEL("computeCommandEncoder")));
+                    msg<void>(enc,NHF_SEL("setBuffer:offset:atIndex:"),bf,(nsuint)0,(nsuint)1);
+                    msg<void>(enc,NHF_SEL("setBuffer:offset:atIndex:"),bb,(nsuint)0,(nsuint)2);
+                    msg<void>(enc,NHF_SEL("setBuffer:offset:atIndex:"),bi,(nsuint)0,(nsuint)3);
+                }
+                msg<void>(enc,NHF_SEL("setComputePipelineState:"),psb[kernel]);
+                msg<void>(enc,NHF_SEL("setBuffer:offset:atIndex:"),pb,(nsuint)off,(nsuint)0);
+                msg<void>(enc,NHF_SEL("setBytes:length:atIndex:"),(const void*)st,(nsuint)(4*(nn+1)),(nsuint)4);
+
+                const long tot=st[nn];
+                nsuint w=msg<nsuint>(psb[kernel],NHF_SEL("maxTotalThreadsPerThreadgroup"));
+                if(w>256) w=256;
+                if((long)w>tot) w=(nsuint)tot;
+                const mtl_size grid={(nsuint)tot,1,1}, group={w,1,1};
+                msg<void>(enc,NHF_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+                ++ndisp;
+            }
+        }
+
         //  the command buffer so far is committed without waiting; the next launch starts a new one (the queue runs
         //  them in order)
         void flush() override
+        {
+            if(pre)
+            pre();
+            commit();
+        }
+
+        void commit()
         {
             if(enc)
             {
@@ -418,7 +528,15 @@ NHF_KERNELS(NHF_NAME)
 
         bool sync(std::string &e) override
         {
-            flush();
+            if(pre)
+            pre();
+            return waitall(e);
+        }
+
+        //  every committed command buffer done (sync without the launches held back by nhf_rec)
+        bool waitall(std::string &e)
+        {
+            commit();
 
             if(!done.empty())
             {
@@ -447,6 +565,7 @@ NHF_KERNELS(NHF_NAME)
 
                 done.clear();
             }
+            pof=0;
             if(failed)
             {
                 e=fail;
@@ -463,6 +582,10 @@ NHF_KERNELS(NHF_NAME)
         size_t bmaplen=0;
         std::vector<obj> done;      //  committed command buffers not waited for yet (flush)
         obj ps[NHK_N]={};
+        obj psb[NHK_N]={};           //  the batch entries kb_ (launch_batch)
+        obj pb=nullptr;              //  the ring of the parameters of the batches
+        void *pmem=nullptr;
+        size_t pcap=0, pof=0;
         bool good=false, fast=false, failed=false, spin=true, profile=false;
         double prof[NHK_N]={};
         long profn[NHK_N]={};

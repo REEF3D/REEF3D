@@ -440,6 +440,18 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
     for(nhflow_device *x : m->dev)
     m->vdev = m->vdev && x->srmg!=nullptr;
 
+    // the launches of the grids in batches (nhf_rec)
+    m->batch = getenv("REEF3D_NHFLOW_DEVICE_NOBATCH")==nullptr;
+    m->rec.be = m->be;
+    m->rec.qk.assign(m->dev.size(),{});
+    m->rec.qp.assign(m->dev.size(),{});
+    for(size_t n=0; n<m->dev.size(); ++n)
+    {
+    m->dev[n]->rec = &m->rec;
+    m->dev[n]->lane = int(n);
+    }
+    m->be->pre = [m](){ m->rec.flush(); };
+
     // single precision without patches: the whole eta system on one REEFMG device (kbuild); with REEF3D_NHFLOW_DEVICE_HOSTSOLVE
     // or where it cannot be made the host's
     if(m->dev[0]->bits==32 && p->A534==1 && !m->lv_on() && getenv("REEF3D_NHFLOW_DEVICE_HOSTSOLVE")==nullptr)
@@ -464,6 +476,9 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
 
 nhflow_device_mb::~nhflow_device_mb()
 {
+    if(be!=nullptr)
+    be->pre = nullptr;
+
     for(nhflow_device *x : dev)
     delete x;
 
@@ -1038,6 +1053,33 @@ bool nhflow_device_mb::vcycles(std::vector<reefamr::rsi_vjob> &jobs)
     return ok;
 }
 
+long nhflow_device_mb::nlaunch_all() const
+{
+    long n = 0;
+    for(const nhflow_device *x : dev)
+    n += x->launches();
+    return n;
+}
+
+// f(n) for every grid n, their launches held back and sent as one dispatch per kernel (nhf_rec::flush)
+void nhflow_device_mb::grids(const std::function<void(int)> &f)
+{
+    const int ng = int(dev.size());
+
+    if(!batch || ng<2)
+    {
+    for(int n=0; n<ng; ++n)
+    f(n);
+    return;
+    }
+
+    rec.on = true;
+    for(int n=0; n<ng; ++n)
+    f(n);
+    rec.on = false;
+    rec.flush();
+}
+
 void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
 {
     pgc = pgc_;
@@ -1067,14 +1109,12 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
     lv_fill(l,1,{S_OMF});
     }
 
-    for(int n=0; n<ng; ++n)
-    dev[n]->si_begin(lx[n]);
+    grids([&](int n){ dev[n]->si_begin(lx[n]); });
 
     for(int pass=0; pass<2; ++pass)
     {
         if(pass>0)
-        for(int n=0; n<ng; ++n)
-        dev[n]->si_corrector(lx[n]);
+        grids([&](int n){ dev[n]->si_corrector(lx[n]); });
 
         const int ns = dev[0]->si_stages();
 
@@ -1082,8 +1122,7 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
         // them take the fine fluxes (si_hooks) before the divergence
         for(int s=0; s<ns; ++s)
         {
-            for(int n=0; n<ng; ++n)
-            dev[n]->si_stage_vel(lx[n],pass,s);
+            grids([&](int n){ dev[n]->si_stage_vel(lx[n],pass,s); });
 
             fill({S_U,S_V,S_W});
 
@@ -1092,22 +1131,18 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
                 for(int l=1; l<=maxlev; ++l)
                 lv_fill(l,0,{S_U,S_V,S_W});
 
-                for(int n=0; n<ng; ++n)
-                dev[n]->si_stage_flux(lx[n],s);
+                grids([&](int n){ dev[n]->si_stage_flux(lx[n],s); });
 
                 lv_match(0);
 
-                for(int n=0; n<ng; ++n)
-                dev[n]->si_stage_div(lx[n],s);
+                grids([&](int n){ dev[n]->si_stage_div(lx[n],s); });
             }
             else
-            for(int n=0; n<ng; ++n)
-            dev[n]->si_stage_rhs(lx[n],s);
+            grids([&](int n){ dev[n]->si_stage_rhs(lx[n],s); });
         }
 
         // the cell predictor around the grids, then the face coefficients and the eta system of every grid
-        for(int n=0; n<ng; ++n)
-        dev[n]->si_pend(lx[n],pass);
+        grids([&](int n){ dev[n]->si_pend(lx[n],pass); });
 
         fill({S_SUD,S_SVD});
 
@@ -1118,42 +1153,35 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
         // A 620 (the last pass): the density from the predictor of the tracers of all grids, as nhflow_amr::si_step
         if(pass>0 && tnt>0 && p->A620>0)
         {
-            for(int n=0; n<ng; ++n)
-            dev[n]->tr_dens_a(lx[n],dev[n]->tr_host(lx[n],1));
+            grids([&](int n){ dev[n]->tr_dens_a(lx[n],dev[n]->tr_host(lx[n],1)); });
 
             tr_run(p,1);
 
-            for(int n=0; n<ng; ++n)
-            dev[n]->tr_dens_b(lx[n],dev[n]->tr_host(lx[n],1));
+            grids([&](int n){ dev[n]->tr_dens_b(lx[n],dev[n]->tr_host(lx[n],1)); });
         }
 
         if(lv)
         {
-            for(int n=0; n<ng; ++n)
-            dev[n]->si_asm_faces(lx[n]);
+            grids([&](int n){ dev[n]->si_asm_faces(lx[n]); });
 
             lv_match(1);
 
-            for(int n=0; n<ng; ++n)
-            dev[n]->si_asm_rhs(lx[n]);
+            grids([&](int n){ dev[n]->si_asm_rhs(lx[n]); });
         }
         else
-        for(int n=0; n<ng; ++n)
-        dev[n]->si_assemble(lx[n]);
+        grids([&](int n){ dev[n]->si_assemble(lx[n]); });
 
         solve(p,pgc);
 
         // the face discharges (the estimate: the transport of the step; the last pass: si_end_faces), the coarse faces next
         // to the patches from the fine ones (si_match_layers)
-        for(int n=0; n<ng; ++n)
-        dev[n]->si_faces(lx[n]);
+        grids([&](int n){ dev[n]->si_faces(lx[n]); });
 
         if(lv)
         lv_match(2);
     }
 
-    for(int n=0; n<ng; ++n)
-    dev[n]->si_end(lx[n]);
+    grids([&](int n){ dev[n]->si_end(lx[n]); });
 
     // the covered cells: the mean of their children
     if(lv)
@@ -1174,8 +1202,7 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
     if(tnt>0)
     tr_run(p,0);
 
-    for(int n=0; n<ng; ++n)
-    dev[n]->si_reduce(lx[n]);
+    grids([&](int n){ dev[n]->si_reduce(lx[n]); });
 
     if(tnt>0)
     tr_log(p);
@@ -1307,11 +1334,11 @@ void nhflow_device_mb::tr_run(lexer *p, int phase)
     const int ng = int(dev.size());
     std::vector<nhf_host_par> K(ng);
 
-    for(int n=0; n<ng; ++n)
+    grids([&](int n)
     {
     K[n] = dev[n]->tr_par(lx[n],dev[n]->tr_host(lx[n],phase),phase);
     dev[n]->tr_prep(lx[n],K[n],phase);
-    }
+    });
 
     double r = 0.0;
     for(int n=0; n<ng; ++n)
@@ -1329,13 +1356,11 @@ void nhflow_device_mb::tr_run(lexer *p, int phase)
     {
         tr_fill(false);
 
-        for(int n=0; n<ng; ++n)
-        dev[n]->tr_flush(lx[n],K[n],s,ns);
+        grids([&](int n){ dev[n]->tr_flush(lx[n],K[n],s,ns); });
 
         tr_fill(true);
 
-        for(int n=0; n<ng; ++n)
-        dev[n]->tr_sub(lx[n],K[n],s,ns);
+        grids([&](int n){ dev[n]->tr_sub(lx[n],K[n],s,ns); });
     }
 
     tr_fill(false);
@@ -1656,6 +1681,8 @@ std::string nhflow_device_mb::info() const
     ++npt;
     for(size_t l=1; l<lvf.size(); ++l)
     nlf += lvf[l].n;
+    if(batch)
+    s<<"launches of the grids in batches: "<<rec.batches<<" dispatches for "<<nlaunch_all()<<" launches; ";
     s<<"multi-block semi-implicit step: "<<dev.size()<<" grids, "<<nfill<<" filled columns, "<<ssolves<<" eta solves of all grids"
      <<(kmg!=nullptr ? "" : " on the host")<<", "<<1000.0*ssolve_t/double(ssolves)<<" ms each";
     if(!kmsg.empty())

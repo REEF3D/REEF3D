@@ -231,6 +231,20 @@ public:
     //  queue a kernel
     virtual void launch(int kernel,const nhf_host_par &P)=0;
 
+    //  queue n launches of one kernel as one (the grids of the multi-block grid, every one its parameters and work items;
+    //  nhf_rec): by default one by one; Metal runs them in one dispatch (the kb_ entries)
+    virtual void launch_batch(int kernel,const nhf_host_par *const *P,int n)
+    {
+        for(int m=0; m<n; ++m)
+        launch(kernel,*P[m]);
+    }
+
+    //  called first by sync() and flush(): the launches nhf_rec holds back go to the device before
+    std::function<void()> pre;
+
+    //  the dispatches the device ran (a batch of launches counts once)
+    long dispatches() const {return ndisp;}
+
     //  wait for everything queued; false with a message if the device failed
     virtual bool sync(std::string &err)=0;
     //  the launches so far start on the device, without waiting for them
@@ -242,6 +256,25 @@ public:
     //  Metal with REEF3D_NHFLOW_DEVICE_PROFILE=1: every launch committed and timed on its own (slow, for analysis
     //  only); the GPU time per kernel, per step of steps steps
     virtual std::string profile_report(double steps) const {return "";}
+
+protected:
+    long ndisp=0;
+};
+
+//  the launches of the grids of the multi-block grid held back while every grid queues the same part of the step
+//  (nhflow_device_mb::grids): then the launches of one kernel of all grids go to the device as one (launch_batch), every
+//  grid's launches in their order.  Within such a part a grid reads and writes only its own arrays (the fills between the
+//  grids come after it), so the order between the grids does not matter.  A sync or flush of the device first sends what
+//  is held back (nhflow_device_backend::pre).  One dispatch per kernel instead of one per kernel and grid: the
+//  dispatches of a small grid cost more than its work (the Tagus: 1300 of about 8 us per step, validation 35)
+struct nhf_rec
+{
+    bool on=false;
+    nhflow_device_backend *be=nullptr;
+    std::vector<std::vector<int>> qk;               // per grid: the kernels held back,
+    std::vector<std::vector<double>> qp;            // their parameters (nhf_host_par, as numbers: it is incomplete here)
+    long batches=0, held=0;
+    void flush();
 };
 
 #if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
@@ -307,6 +340,9 @@ public:
     std::string profile_report(double steps) const;
     double wait_time() const {return twait;}
     long launches() const {return nlaunch;}
+    //  the multi-block grid: the launches of this grid held back by rec (on) as lane lane
+    nhf_rec *rec=nullptr;
+    int lane=0;
     long syncs() const {return nsync;}
     long memory_bytes() const {return bytes;}
     int ghost_entries() const;

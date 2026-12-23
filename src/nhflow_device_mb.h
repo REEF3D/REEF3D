@@ -25,6 +25,7 @@ Architect: Hans Bihs
 
 #include<string>
 #include"reefamr.h"
+#include"nhflow_device.h"
 #include<vector>
 #include<utility>
 
@@ -165,6 +166,13 @@ private:
     std::string kmsg;
     long kq(int X, int Y) const {return (X+1)*ksi + ((X+Y)&1)*khh + ((Y+1)>>1);}
     bool kbuild(lexer*, std::string &err);
+
+    //  the launches of every grid in one part of the step as one dispatch per kernel (nhf_rec; REEF3D_NHFLOW_DEVICE_NOBATCH:
+    //  one per kernel and grid, as before)
+    nhf_rec rec;
+    bool batch = true;
+    void grids(const std::function<void(int)> &f);
+    long nlaunch_all() const;
     int ksolve(std::vector<reefamr::rsi_kgrid>&, bool rebuild, double tol, int maxit, double &rel);
 
     // the blocks with open faces (G 54, B 522: ioflow_amr_block): their boundary values from the host (nhflow_device::hbc)

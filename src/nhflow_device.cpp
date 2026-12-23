@@ -101,6 +101,7 @@ public:
     void launch(int kernel,const nhf_host_par &H) override
     {
         const long n = nhf_items(kernel,H);
+        ++ndisp;
 
         if(sizeof(R)==8)
         {
@@ -116,7 +117,25 @@ public:
         }
     }
 
-    bool sync(std::string &err) override {return true;}
+    bool sync(std::string &err) override
+    {
+    if(pre)
+    pre();
+    return true;
+    }
+
+    void flush() override
+    {
+    if(pre)
+    pre();
+    }
+
+    void launch_batch(int kernel,const nhf_host_par *const *P,int n) override
+    {
+        for(int m=0; m<n; ++m)
+        launch(kernel,*P[m]);
+        ndisp -= n-1;
+    }
 
 private:
     R *F=nullptr;
@@ -2131,8 +2150,82 @@ void nhflow_device::run(int kernel, nhf_host_par &H)
     if(nhf_items(kernel,H)<=0)
     return;
 
-    be->launch(kernel,H);
     ++nlaunch;
+
+    if(rec!=nullptr && rec->on)
+    {
+    rec->qk[lane].push_back(kernel);
+    {
+    static_assert(sizeof(nhf_host_par)%sizeof(double)==0,"nhf_host_par in doubles");
+    std::vector<double> &v = rec->qp[lane];
+    const size_t o = v.size();
+    v.resize(o+sizeof(nhf_host_par)/sizeof(double));
+    std::memcpy(v.data()+o,&H,sizeof(nhf_host_par));
+    }
+    ++rec->held;
+    return;
+    }
+
+    be->launch(kernel,H);
+}
+
+// the launches held back: every round the kernel next in line for the most grids, one batch of it for those grids; every
+// grid's launches stay in their order
+void nhf_rec::flush()
+{
+    if(held==0 || be==nullptr)
+    return;
+
+    const bool was = on;
+    on = false;
+
+    const int L = int(qk.size());
+    std::vector<size_t> pos(L,0);
+    std::vector<const nhf_host_par*> P;
+    P.reserve(L);
+
+    while(true)
+    {
+        int best = -1, bn = 0;
+
+        for(int l=0; l<L; ++l)
+        if(pos[l]<qk[l].size())
+        {
+            const int k = qk[l][pos[l]];
+            if(k==best)
+            continue;
+            int c = 0;
+            for(int m=0; m<L; ++m)
+            if(pos[m]<qk[m].size() && qk[m][pos[m]]==k)
+            ++c;
+            if(c>bn)
+            {
+            bn = c;
+            best = k;
+            }
+        }
+
+        if(best<0)
+        break;
+
+        P.clear();
+        for(int l=0; l<L; ++l)
+        if(pos[l]<qk[l].size() && qk[l][pos[l]]==best)
+        {
+        P.push_back(reinterpret_cast<const nhf_host_par*>(qp[l].data()+pos[l]*(sizeof(nhf_host_par)/sizeof(double))));
+        ++pos[l];
+        }
+
+        be->launch_batch(best,P.data(),int(P.size()));
+        ++batches;
+    }
+
+    for(auto &v : qk)
+    v.clear();
+    for(auto &v : qp)
+    v.clear();
+    held = 0;
+    on = was;
 }
 
 void nhflow_device::cells(nhf_host_par &H, int i0, int i1, int j0, int j1, int k0, int k1)
