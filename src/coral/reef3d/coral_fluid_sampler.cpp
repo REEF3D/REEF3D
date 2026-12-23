@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"increment.h"
 #include"ghostcell.h"
 #include"fdm_fnpf.h"
+#include"fdm2D.h"
 #include"fdm_nhf.h"
 #include"amr_grid_lookup.h"
 #include<algorithm>
@@ -173,6 +174,65 @@ void coral_sampler_nhflow::sample(const std::vector<double> &xyz, std::vector<do
         u = p->ccipol4V(d->U, d->WL, d->bed, x, y, z);
         v = p->ccipol4V(d->V, d->WL, d->bed, x, y, z);
         w = p->ccipol4V(d->W, d->WL, d->bed, x, y, z);
+    },
+    [](double, double) {return false;},
+    [](double, double, double, double&) {return false;});
+}
+
+void coral_sampler_sflow::sample(const std::vector<double> &xyz, std::vector<double> &out)
+{
+    if(fill_)
+        fill_(xyz);
+
+    // the points of this rank's grid; with mesh refinement or several blocks the finest grid of each (collective)
+    const int n = (int)xyz.size()/3;
+    std::vector<int> flag(n);
+    for(int q=0; q<n; ++q)
+    {
+        const double x = xyz[3*q], y = xyz[3*q+1];
+        if(p_->geo_curv==1 && p_->geo_mb==0)
+        {
+            int a = 0, c = 0;
+            flag[q] = p_->geo_cell(x, y, a, c) ? 1 : 0;
+        }
+        else
+            flag[q] = own(p_, x, y) ? 1 : 0;
+    }
+    amr_points ap;
+    if(amr_ != nullptr)
+    {
+        std::vector<double> xs(n), ys(n);
+        for(int q=0; q<n; ++q)
+        {
+            xs[q] = xyz[3*q];
+            ys[q] = xyz[3*q+1];
+        }
+        ap.find(amr_, p_, n, xs.data(), ys.data(), flag.data());
+    }
+
+    lexer *p = p_;
+    fdm2D *b = b_;
+    sample_points(xyz, out, [&](int q, double, double, lexer *&g, slice *&WL, slice *&bed)
+    {
+        p = p_;
+        b = b_;
+        if(amr_ == nullptr ? flag[q] == 0 : ap.mine[q] == 0)
+            return false;
+        if(amr_ != nullptr && ap.f[q] != nullptr)
+        {
+            p = ap.q[q];
+            b = static_cast<fdm2D*>(ap.f[q]);
+        }
+        g = p;
+        WL = &b->WL;
+        bed = &b->bed;
+        return true;
+    },
+    [&](double x, double y, double, double &u, double &v, double &w)
+    {
+        u = p->ccslipol4(b->U, x, y);
+        v = p->ccslipol4(b->V, x, y);
+        w = 0.0;
     },
     [](double, double) {return false;},
     [](double, double, double, double&) {return false;});

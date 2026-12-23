@@ -4,7 +4,7 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
 
 ## Content
 
-* `coral_reef3d.h/.cpp`: (a thin wrapper around `coral/io/coral_coupling`, which does all the coupling work and can record it) REEF3D runs the CORAL model of `coral.txt` alongside the fluid solver (ctrl.txt `Z 40 1`; CFD, NHFLOW, FNPF): rank 0 reads and broadcasts the input, every rank advances the same model in step with the fluid time (its input from the fluid, loads, strips and sampled kinematics, broadcast from rank 0, so that the ranks stay bit for bit the same; the state of the model is compared over the ranks after each step and a difference is reported); a warning when REEF3D's still water level (F 60) is not at CORAL's z = 0 while dynamic mooring lines or Morison members do not sample the fluid (`fluid_kinematics`) (CORAL steps of at most the dt of `coral.txt` per fluid step), rank 0 writes the time series to `REEF3D_CORAL/`; the static equilibrium and the linear analysis (`modes.dat`, `mode_shapes.dat`) run before the first fluid step when `coral.txt` asks for them; in REEF3D checkpoints (P 48, restart I 45 1, rebalance G 46) the state of the model is a blob of the checkpoint (`ckpt_state`: the bodies, joint coordinates, the integrator with its Jacobian, every load with its history, the sampled kinematics, the tracks of the fluid bodies; `coral/core/coral_state.h`), set after the set-up of the restart, which skips the static equilibrium, the modes and the first output and continues the time series and the journal
+* `coral_reef3d.h/.cpp`: (a thin wrapper around `coral/io/coral_coupling`, which does all the coupling work and can record it) REEF3D runs the CORAL model of `coral.txt` alongside the fluid solver (ctrl.txt `Z 40 1`; CFD, NHFLOW, FNPF, SFLOW): rank 0 reads and broadcasts the input, every rank advances the same model in step with the fluid time (its input from the fluid, loads, strips and sampled kinematics, broadcast from rank 0, so that the ranks stay bit for bit the same; the state of the model is compared over the ranks after each step and a difference is reported); a warning when REEF3D's still water level (F 60) is not at CORAL's z = 0 while dynamic mooring lines or Morison members do not sample the fluid (`fluid_kinematics`) (CORAL steps of at most the dt of `coral.txt` per fluid step), rank 0 writes the time series to `REEF3D_CORAL/`; the static equilibrium and the linear analysis (`modes.dat`, `mode_shapes.dat`) run before the first fluid step when `coral.txt` asks for them; in REEF3D checkpoints (P 48, restart I 45 1, rebalance G 46) the state of the model is a blob of the checkpoint (`ckpt_state`: the bodies, joint coordinates, the integrator with its Jacobian, every load with its history, the sampled kinematics, the tracks of the fluid bodies; `coral/core/coral_state.h`), set after the set-up of the restart, which skips the static equilibrium, the modes and the first output and continues the time series and the journal
 * fluid bodies (`fluid_body` in `coral.txt`): `coral_reef3d` is the external dynamics of the REEF3D 6DOF
   bodies (`6DOF_external.h`; FNPF: `fnpf_6DOF_external.cpp`, NHFLOW: `6DOF_nhflow_external.cpp`, CFD:
   `6DOF_cfd_external.cpp`): the fluid hands over the loads of
@@ -39,7 +39,13 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   repeated from its start until both agree (2 - 3 passes, so 2 - 3 times the cost of the fluid step). A 310 3 and 4, 2D and
   3D, checkpoints; not with G 1, X 10, A 380 or on the device (N 60 falls back to the CPU). Facets of 1.5 to 2
   cells or more, draft below half a cell. No slamming, no water on the shells, no drag. `output vtp <dt>`: `REEF3D_CORAL/coral_shell_<n>.vtp`
-* resolved kinematics (`fluid_kinematics`, FNPF and NHFLOW): `coral_fluid_sampler.h/.cpp` interpolate
+* SFLOW (`sflow_f_coral.cpp`): one-way, `fluid_kinematics` only (no fluid bodies): the depth-averaged velocity and the
+  free surface at CORAL's points after every step, with mesh refinement and multi-block grids from the finest grid at the
+  point, on curvilinear grids too, in checkpoints; on a device (`N 60`) only the cells around the points come to the host.
+  SFLOW's own bodies stay SFLOW's: a passing ship as a pressure patch (`X 10 3`) and a ship moored in CORAL (`hull_flow`).
+  The water under the patch is shallow water of the depth under her keel: from about 0.6 sqrt(g (h - T)) on it runs
+  critical under the hull and the ship's waves come out too high (validation 66); a deep hull at speed belongs to NHFLOW
+* resolved kinematics (`fluid_kinematics`, FNPF, NHFLOW and SFLOW): `coral_fluid_sampler.h/.cpp` interpolate
   velocity and free surface of the fluid grid at the CORAL points (FNPF: sigma grid, the top cell
   sampled just below the surface; NHFLOW: cell centres), once per fluid step, reduced over the ranks.
   FNPF with mesh refinement (G 1): a point reads the finest patch that holds it two cells inside its
@@ -59,11 +65,12 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
 * record and replay: `fluid_coupling record <file>` writes every fluid input into
   `REEF3D_CORAL/<file>`; the standalone `CORAL` replays it without the fluid (a changed structure
   with the same fluid points and strips: a tower, an RNA, a controller study on the same loads)
-* LAGOON store (`P 18`): the mooring lines (`particles/coral_mooring`, role mooring, `Tension` at the points, each segment a line cell with its line number) and the
+* LAGOON store (`P 18`): the mooring lines (`particles/coral_mooring`, role mooring, hawsers too, `Tension` at the points, each segment a line cell with its line number) and the
   shape of the structure (`particles/coral_structure`, role structure, triangles: `coral/io/coral_shape.h`; the CORAL
   body of each point, the part of each triangle: 1 hulls and members, 2 beam elements, 3 blades, 4 hub and nacelle),
-  and the bodies with a shape (`shape <body> stl ...`) as rigid bodies (`bodies/nhflow_body` etc., the set LAGOON plays as floating bodies; `bodies/coral_body` beside
-  the fluid solver's own 6DOF bodies, which LAGOON then does not play: the mesh once, the motion
+  and the bodies with a shape (`shape <body> stl ...`) as rigid bodies (`bodies/nhflow_body` etc., the set LAGOON plays as floating bodies; beside
+  the fluid solver's own 6DOF bodies in the same set, numbered after them, at their outputs; in `bodies/coral_body`, which
+  LAGOON then does not play, when CORAL's bodies follow the fluid by a lag: the mesh once, the motion
   per output; in the time of the fluid an output is written once CORAL is the lag past it, so the last lag seconds of a
   run have none; not continued after a restart)
   in the store of the fluid solver, in its frame (`fluid_coupling origin`), at the outputs of the 6DOF bodies; without

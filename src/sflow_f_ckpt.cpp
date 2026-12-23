@@ -55,6 +55,7 @@ Author: Hans Bihs
 #include"slide2D.h"
 #include"sflow_device.h"
 #include"hydro_couple.h"
+#include"coral/reef3d/coral_reef3d.h"
 
 using namespace std;
 
@@ -126,6 +127,15 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             ck.blob("sixdof",sd);
             if(p6dof->ckpt_slice()!=nullptr)
             ck.put_S("sixdof_slice",p6dof->ckpt_slice());
+        }
+
+        // REEF3D::CORAL (Z 40): the state of the model, the same on all ranks
+        if(pcoral!=nullptr)
+        {
+            vector<double> cs;
+            pcoral->ckpt_state(cs);
+            ck.blob("coral",cs);
+            pcoral->flush();
         }
 
         // sediment (S 10): the registry of the grid (the slices of the sediment objects), the scalars, those
@@ -213,6 +223,17 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             }
         }
 
+        // REEF3D::CORAL: its state for coral_ini (the model is set up after the fluid)
+        if(p->Z40>0)
+        {
+            if(!ck.has("coral"))
+            {
+                msg = "the checkpoint has no CORAL state (Z 40)";
+                return false;
+            }
+            coral_ckpt = ck.get_blob("coral");
+        }
+
         // sediment (S 10)
         if(p->S10>0)
         {
@@ -277,6 +298,8 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
         pamr->flush_outputs();
         if(pcpl!=nullptr)
         pcpl->flush();
+        if(pcoral!=nullptr)
+        pcoral->flush();
         mainlogout.flush();
     };
 

@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include<Eigen/Dense>
 
 class lexer;
+class lagoon_bodies;
 
 //  External rigid-body dynamics of the 6DOF bodies (REEF3D::CORAL, coral/reef3d, coral.txt fluid_body).
 //
@@ -84,6 +85,11 @@ public:
     
     static sixdof_external* instance();
     static void attach(sixdof_external*);
+
+    // P 18 (LAGOON store): the solver whose objects go with the outputs of the bodies (store_output): the one attached, or
+    // one that drives no body of the grid and only writes its objects (REEF3D::CORAL beside a passing ship, X 10)
+    static sixdof_external* store();
+    static void attach_store(sixdof_external*);
     
     // body n is driven by the external solver (two-way), or only its loads go there (one_way)
     virtual bool drives(int n) const = 0;
@@ -112,5 +118,8 @@ public:
     // store, at the outputs of the bodies (rank 0 of the fluid solver, with the bodies' time and output number)
     virtual void store_output(lexer*, double, long long) {}
 };
+
+// the writer of the 6DOF bodies of this run in the LAGOON store (P 18, rank 0; 6DOF_obj_print_vtp.cpp), one for all bodies
+lagoon_bodies *sixdof_lagoon_bodies(lexer*);
 
 #endif

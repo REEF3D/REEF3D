@@ -40,6 +40,7 @@ Architect: Hans Bihs
 #include<iostream>
 #include<iomanip>
 #include"reefrun_ckpt.h"
+#include"coral/reef3d/coral_reef3d.h"
 
 namespace
 {
@@ -691,6 +692,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     if(pdmb!=nullptr)
     device_mb_outputs(p,b,pgc);
     }
+
+    // REEF3D::CORAL (Z 40): structural model to the end of the step (simtime), the water at its points from the device
+    if(pcoral!=nullptr)
+    pcoral->step_to(p,p->simtime);
 
     // printer
     double printstart=pgc->timer();

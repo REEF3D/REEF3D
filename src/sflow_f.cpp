@@ -53,6 +53,7 @@ Author: Hans Bihs
 #include"sflow_level_file.h"
 #include"sflow_memory.h"
 #include"nhflow_rankprof.h"
+#include"coral/reef3d/coral_reef3d.h"
 
 sflow_f::sflow_f(lexer *p, fdm2D *b, ghostcell* pgc, patchBC_interface *ppBC)
 {
@@ -63,6 +64,7 @@ sflow_f::sflow_f(lexer *p, fdm2D *b, ghostcell* pgc, patchBC_interface *ppBC)
 
 sflow_f::~sflow_f()
 {
+    delete pcoral;
 }
 
 void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
@@ -96,6 +98,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
     // SFLOW on a device (N 60): the state goes to the device, which runs the steps
     if(p->N60>0)
     device_ini(p,b,pgc);
+
+    // REEF3D::CORAL (Z 40 1): the CORAL model of coral.txt, in step with the fluid time
+    if(p->Z40>0)
+    coral_ini(p,b,pgc);
 
     // the memory the set-up has freed back to the system (sflow_memory.h)
     sflow_malloc_trim();
@@ -186,6 +192,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
         // timesave
         pturb->ktimesave(p,b,pgc);
         pturb->etimesave(p,b,pgc);
+
+        // REEF3D::CORAL (Z 40): structural model from simtime to simtime + dt
+        if(pcoral!=nullptr)
+        pcoral->step(p,pgc);
 		
         p->simtime+=p->dt;
 

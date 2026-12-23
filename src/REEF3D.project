@@ -1623,6 +1623,7 @@
         <File Name="sflow_amr_ckpt.cpp"/>
         <File Name="sflow_amr_max.cpp"/>
         <File Name="sflow_f_ckpt.cpp"/>
+        <File Name="sflow_f_coral.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="FNPF">
         <File Name="fnpf_6DOF_sub.cpp"/>
