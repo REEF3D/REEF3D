@@ -28,6 +28,10 @@ Architect: Hans Bihs
 #include"reefmg_device.h"
 #include"matrix2D.h"
 #include"slice.h"
+#include"nhflow_device_kernels.h"
+#include"nhflow_momentum_SI.h"
+#include"si_eta2D.h"
+#include"fdm_nhf.h"
 #include<chrono>
 #include<algorithm>
 #include<cmath>
@@ -54,10 +58,13 @@ namespace
 // a grid are active (rsi_own; the cells of a block that overlap another grid and the ring are not): its coefficients
 // towards the other cells stay in its rows, the V-cycle reads 0 there, and the operator of the Krylov solve reads the
 // cell of the other grid that such a cell stands for (the fills of the blocks, nhk_mbfill, kind 0)
-bool nhflow_device_mb::kbuild(lexer *p, std::string &err)
+// the layout of the hierarchy before the memory of the grids is given out (level 0 in B, stage 6e): the grids, their boxes,
+// the coarsening; the bytes of level 0 (0: no level-0 grid)
+long nhflow_device_mb::klayout(lexer *p)
 {
     kg.clear();
-    for(size_t n=0; n<dev.size(); ++n)
+    krat.clear();
+    for(size_t n=0; n<lx.size(); ++n)
     if(glev[n]==0)
     {
         kgrid k;
@@ -68,10 +75,7 @@ bool nhflow_device_mb::kbuild(lexer *p, std::string &err)
     }
 
     if(kg.empty())
-    {
-    err = "no level-0 grid";
-    return false;
-    }
+    return 0;
 
     // the coarsening, as nhf_rmg_levels with the extents of all grids and their mean aspect ratio of the cells
     double lr = 0.0, wr = 0.0;
@@ -99,7 +103,6 @@ bool nhflow_device_mb::kbuild(lexer *p, std::string &err)
     ay.push_back(k.ny);
     }
 
-    std::vector<std::pair<int,int>> rat;
     int Rx = 1, Ry = 1;
 
     while(true)
@@ -131,7 +134,7 @@ bool nhflow_device_mb::kbuild(lexer *p, std::string &err)
         if(ry==2) Hy *= 2.0;
         Rx *= rx;
         Ry *= ry;
-        rat.push_back(std::make_pair(rx,ry));
+        krat.push_back(std::make_pair(rx,ry));
     }
 
     // the boxes
@@ -147,11 +150,23 @@ bool nhflow_device_mb::kbuild(lexer *p, std::string &err)
     kNX = x - kup(2,Rx) + kup(1,Rx);
     kNY = kup(ky0+ny+1,Ry);
 
+    const rmg_layout L(kNX,kNY,1,true,true,false,false,true);
+    return L.bytes;
+}
+
+bool nhflow_device_mb::kbuild(lexer *p, void *ext0, std::string &err)
+{
+    if(kg.empty() && klayout(p)==0)
+    {
+    err = "no level-0 grid";
+    return false;
+    }
+
     std::vector<rmg_level_desc> desc;
     rmg_level_desc d0 = {kNX,kNY,1,1,1,1};
     d0.ring = 1;
     desc.push_back(d0);
-    for(auto &r : rat)
+    for(auto &r : krat)
     {
         const rmg_level_desc &f = desc.back();
         rmg_level_desc c = {f.nx/r.first,f.ny/r.second,1,r.first,r.second,0};
@@ -162,7 +177,17 @@ bool nhflow_device_mb::kbuild(lexer *p, std::string &err)
     if(kmg==nullptr)
     return false;
 
-    if(!kmg->build(desc,0,0,true,nullptr,err))
+    // level 0 in B (the rows of nhk_krows), or in memory of its own (the solve on the host's rows only)
+    kinb = false;
+    if(ext0!=nullptr)
+    {
+        std::string e;
+        kinb = kmg->build(desc,0,0,true,ext0,e);
+        if(!kinb)
+        kbmsg = e;
+    }
+
+    if(!kinb && !kmg->build(desc,0,0,true,nullptr,err))
     {
     delete kmg;
     kmg = nullptr;
@@ -188,6 +213,7 @@ bool nhflow_device_mb::kbuild(lexer *p, std::string &err)
     const rmg_layout L(kNX,kNY,1,true,true,false,false,true);
     ksi = L.si;
     khh = L.hh;
+    ksk = L.sk;
 
     // the cell widths: 1 on level 0 (the rows hold the geometry; on a grid of equal cells the coarse rows do not depend
     // on the widths), the coarsening above
@@ -229,12 +255,12 @@ bool nhflow_device_mb::kbuild(lexer *p, std::string &err)
     }
 
     // the ring sources: the cells next to a grid filled from a cell of another level-0 grid
-    std::vector<int> kof(dev.size(),-1);
+    std::vector<int> kof(lx.size(),-1);
     for(size_t m=0; m<kg.size(); ++m)
     kof[kg[m].n] = int(m);
 
     std::vector<int> didx(amr->P.size()+1,-1);
-    for(size_t n=0; n<dev.size(); ++n)
+    for(size_t n=0; n<lx.size(); ++n)
     didx[gid[n]+1] = int(n);
 
     int *RS = (int*)kmg->arr(0,RMG_RS);
@@ -301,6 +327,18 @@ int nhflow_device_mb::ksolve(std::vector<reefamr::rsi_kgrid> &G, bool rebuild, d
     const double t0 = kclock();
     std::string err;
     be->sync(err);
+
+    // the lists of the solve on the GPU alone from the own cells of this one (the next solves: gsolve)
+    if(gstate==0 && rebuild)
+    {
+    if(kinb)
+    glists(G);
+    else
+    {
+    gstate = -1;
+    gmsg = "level 0 of the hierarchy not in the memory of the grids ("+kbmsg+")";
+    }
+    }
 
     std::vector<int> kof(dev.size(),-1);
     for(size_t m=0; m<kg.size(); ++m)
@@ -449,4 +487,335 @@ int nhflow_device_mb::ksolve(std::vector<reefamr::rsi_kgrid> &G, bool rebuild, d
     kworst = std::max(kworst,rel/std::max(tol,1.0e-30));
     kt += kclock()-t0;
     return it;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// the eta system of all level-0 grids on the GPU alone (stage 6e of the NHFLOW device, as the semi-implicit SFLOW on the
+// device): reefamr::rsi_solve without the host's rows, residuals and corrections
+// ---------------------------------------------------------------------------------------------------------------------
+
+// the lists of nhk_krows, nhk_kupd and nhk_kbcl from the own cells of the first solve (the host's), the face factors of
+// si_eta2D::assemble, the faces towards cells outside the domain (flagslice4 < 0)
+void nhflow_device_mb::glists(std::vector<reefamr::rsi_kgrid> &G)
+{
+    gstate = -1;
+
+    for(nhflow_momentum_SI *m : sm)
+    if(m!=nullptr && m->psi!=nullptr && m->psi->stor!=nullptr)
+    {
+    gmsg = "the storage coefficient of VRANS";
+    return;
+    }
+
+    std::vector<int> kof(dev.size(),-1);
+    for(size_t m=0; m<kg.size(); ++m)
+    kof[kg[m].n] = int(m);
+
+    int *I = ar->I;
+    float *F = (float*)ar->F;
+    gown.assign(dev.size(),{});
+    gbc.clear();
+    gn = 0;
+    gnb = 0;
+
+    for(size_t m=0; m<G.size(); ++m)
+    {
+        int n = -1;
+        for(size_t d=0; d<gid.size(); ++d)
+        if(gid[d]==G[m].g && kof[d]>=0)
+        n = int(d);
+
+        if(n<0)
+        {
+        gmsg = "a grid of the solve without its place in the hierarchy";
+        return;
+        }
+
+        const kgrid &k = kg[kof[n]];
+        lexer *p = lx[n];
+        const std::vector<int> &w = *G[m].own;
+        auto lij = [&](int i, int j){ return (i-p->imin)*p->jmax + (j-p->jmin); };
+
+        for(size_t q=0; q<w.size(); q+=3)
+        {
+            if(gn>=gcap)
+            {
+            gmsg = "more own cells than the room of the lists";
+            return;
+            }
+
+            const int i = w[q], j = w[q+1];
+            const int c = lij(i,j);
+            int mask = 0;
+            if(p->flagslice4[lij(i+1,j)]<0) mask |= 1;
+            if(p->flagslice4[lij(i-1,j)]<0) mask |= 2;
+            if(p->flagslice4[lij(i,j+1)]<0) mask |= 4;
+            if(p->flagslice4[lij(i,j-1)]<0) mask |= 8;
+
+            I[gI+4*gn]   = n;
+            I[gI+4*gn+1] = c;
+            I[gI+4*gn+2] = int(kq(k.x0+i,ky0+j));
+            I[gI+4*gn+3] = mask;
+
+            double fn, fs, fw=0.0, fe=0.0;
+            fn = fs = 1.0/p->DXN[i+p->marge];
+            if(p->j_dir==1)
+            fw = fe = 1.0/p->DYN[j+p->marge];
+
+            if(p->geo_curv==1)
+            {
+            const double A = p->AREA2D[c];
+            fn = p->LEN1[c]/A;
+            fs = p->LEN1[lij(i-1,j)]/A;
+            fw = p->LEN2[c]/A;
+            fe = p->LEN2[lij(i,j-1)]/A;
+            }
+
+            F[gF+4*gn]   = float(fn);
+            F[gF+4*gn+1] = float(fs);
+            F[gF+4*gn+2] = float(fw);
+            F[gF+4*gn+3] = float(fe);
+            F[gW+gn] = 1.0f;
+
+            gown[n].push_back(i);
+            gown[n].push_back(j);
+            gown[n].push_back(int(gn));
+            ++gn;
+        }
+    }
+
+    // the table of the grids
+    for(size_t n=0; n<dev.size(); ++n)
+    {
+        nhflow_device *x = dev[n];
+        int *t = I + gT + 8*n;
+        t[0] = int(x->offF[NA_SETI]);
+        t[1] = int(x->offF[NA_SAX]);
+        t[2] = int(x->offF[NA_SAY]);
+        t[3] = int(x->offF[NA_SBD]);
+        t[4] = int(x->offF[NA_SRW]);
+        t[5] = int(x->offF[NA_DEP]);
+        t[6] = lx[n]->jmax;
+        t[7] = 0;
+    }
+
+    // the ghost cells of the faces of the open water level of the grids (nhflow_amr::rsi_bound)
+    for(size_t n=0; n<dev.size(); ++n)
+    if(kof[n]>=0 && sm[n]!=nullptr)
+    for(const auto &f : sm[n]->bcf)
+    if(f.type==nhflow_momentum_SI::bc_level)
+    {
+        if(gnb>=gbcap)
+        {
+        gmsg = "more ghost cells of the open water level than the room of the lists";
+        return;
+        }
+
+        lexer *p = lx[n];
+        I[gBI+2*gnb]   = int(dev[n]->offF[NA_SETI]) + (f.gi-p->imin)*p->jmax + (f.gj-p->jmin);
+        I[gBI+2*gnb+1] = int(gBV+gnb);
+        gbc.push_back(gbcell{int(n),f.gi,f.gj});
+        ++gnb;
+    }
+
+    // every own row of level 0 active (krows writes their coefficients; ksolve the same rows)
+    gstate = 1;
+}
+
+// the new wet pattern of the own cells after a pass (si_eta2D::wd_update with the dry islands, as reefamr::rsi_solve) from the
+// device's arrays; the changes per grid in chg
+void nhflow_device_mb::gwet(lexer *p, int pass, std::vector<int> &chg)
+{
+    float *F = (float*)ar->F;
+    chg.assign(dev.size(),0);
+
+    for(size_t n=0; n<dev.size(); ++n)
+    {
+        if(gown[n].empty())
+        continue;
+
+        nhflow_device *x = dev[n];
+        nhflow_momentum_SI *m = sm[n];
+        si_eta2D *e = m->psi;
+        lexer *q = lx[n];
+        const long ns = x->NS;
+        const std::vector<int> &w = gown[n];
+
+        // the coefficients and the right-hand side of this solve (the water of the dry islands: si_eta2D::wd_rows)
+        if(pass==0)
+        {
+        x->get<float>(NA_SAX,m->ax.V,ns);
+        x->get<float>(NA_SAY,m->ay.V,ns);
+        x->get<float>(NA_SBD,m->bdiag.V,ns);
+        x->get_rhsw(m->rhsW.V,fd[n]->depth.V);
+        e->wd_rows(q,m->rhsW,fd[n]->depth,m->bdiag);
+        }
+
+        x->get<float>(NA_SETI,m->etaI.V,ns);
+
+        std::vector<char> wl(w.size()/3);
+        for(size_t k=0; k<w.size(); k+=3)
+        wl[k/3] = e->wd_pattern(w[k],w[k+1])>0.5;
+
+        e->wd_update(q,m->ax,m->ay,m->bdiag,m->etaI,fd[n]->depth,true);
+
+        int ch = 0;
+        for(size_t k=0; k<w.size(); k+=3)
+        {
+            const double pw = e->wd_pattern(w[k],w[k+1]);
+            if(wl[k/3] != (pw>0.5))
+            ++ch;
+            F[gW+w[k+2]] = float(pw);
+        }
+        chg[n] = ch;
+    }
+}
+
+// the solve
+bool nhflow_device_mb::gsolve(lexer *p)
+{
+    static const double ktol = [](){ const char *e = getenv("REEF3D_SI_KTOL"); return (e && atof(e)>0.0) ? atof(e) : 1.0e-6; }();
+
+    const double t0 = kclock();
+    const int itmax = p->A537==1 ? 20 : 1;
+    std::string err;
+    float *Fa = (float*)ar->F;
+    nhflow_device *x0 = dev[0];
+    const long b0 = (char*)kmg->arr(0,RMG_P) - (char*)ar->B;
+    const long bU = (char*)kmg->arr(0,RMG_U) - (char*)ar->B;
+    const long bF = (char*)kmg->arr(0,RMG_F) - (char*)ar->B;
+    const long bT = (char*)kmg->arr(0,RMG_KT) - (char*)ar->B;
+
+    for(size_t n=0; n<dev.size(); ++n)
+    if(!gown[n].empty())
+    sm[n]->psi->wd_start(lx[n]);
+
+    auto launch = [&](int kernel, long items, int pass)
+    {
+        nhf_host_par K = *x0->H0;
+        K.n = int(items);
+        int *a = K.a;
+        a[0] = int(kernel==NHK_kbcl ? gBI : gI);
+        a[1] = int(gF);
+        a[2] = int(gW);
+        a[3] = int(gT);
+        if(kernel==NHK_krows)
+        {
+        for(int c=0; c<5; ++c)
+        a[4+c] = int((char*)kmg->arr(0,RMG_P+c) - (char*)ar->B);
+        a[9] = int(bF);
+        a[10] = int(bT);
+        }
+        else
+        if(kernel==NHK_kbz)
+        {
+        a[5] = int((char*)kmg->arr(0,RMG_ACT) - (char*)ar->B);
+        a[10] = int(bT);
+        }
+        else
+        a[4] = int(bU);
+        K.ti[0] = pass==0 ? 1 : 0;
+        x0->run(kernel,K);
+    };
+    (void)b0;
+
+    int done = 0, iters = 0;
+    std::vector<int> chg;
+
+    for(int pass=0; pass<itmax; ++pass)
+    {
+        // the rows and the residual (the cells around the grids hold the level of the cells they stand for)
+        double ta = kclock();
+        if(pass==0)
+        fill({S_ETI});
+        launch(NHK_kbz,ksk,pass);
+        launch(NHK_krows,gn,pass);
+        be->sync(err);
+        double tb = kclock();
+        gtp[0] += tb-ta;
+
+        if(pass==0)
+        for(long b=0; b<gnb; ++b)
+        Fa[gBV+b] = float(sm[gbc[b].n]->etaB(gbc[b].i,gbc[b].j));
+        ta = tb;
+        tb = kclock();
+        gtp[1] += tb-ta;
+
+        // the correction from 0 to the reduction of the host's first correction, max(ktol, N 44 |b| / |r|): one correction, the
+        // device keeps eta in single precision
+        kmg->coarsen(klev);
+        kmg->set_batch(kbatch_of(0));
+        double rel = 1.0;
+        kmg->set_floor(float(p->N44),RMG_KT);
+        const int it = kmg->krylov_gpu(klev,kpre,kpost,0,16,1,ktol,std::max(std::min(p->N46,1000),1),rel);
+        kmg->set_floor(0.0f);
+        khist[0][khn[0]%8] = std::max(it,1);
+        ++khn[0];
+        const bool good = kmg->sync(err) && rel==rel && !std::isinf(rel);
+        ta = tb;
+        tb = kclock();
+        gtp[2] += tb-ta;
+
+        if(!good)
+        {
+        ++gfail;
+        gmsg = "the Krylov solve failed ("+(err.empty() ? std::string("not finite") : err)+")";
+        return false;
+        }
+
+        iters += it;
+        kworst = std::max(kworst,rel/ktol);
+
+        // eta += the correction, the cells around the grids, the ghost cells of the open water level
+        launch(NHK_kupd,gn,pass);
+        fill({S_ETI});
+        if(gnb>0)
+        launch(NHK_kbcl,gnb,pass);
+        ++done;
+
+        ta = tb;
+        tb = kclock();
+        gtp[3] += tb-ta;
+
+        if(itmax==1)
+        break;
+
+        // the new wet pattern
+        be->sync(err);
+        gwet(p,pass,chg);
+        int change = 0;
+        for(int c : chg)
+        change += c;
+        gtp[4] += kclock()-tb;
+
+        if(change==0)
+        break;
+    }
+
+    int dry = 0;
+    if(itmax>1)
+    for(size_t n=0; n<dev.size(); ++n)
+    {
+        const std::vector<int> &w = gown[n];
+        for(size_t k=0; k<w.size(); k+=3)
+        if(sm[n]->psi->wd_pattern(w[k],w[k+1])<0.5)
+        ++dry;
+    }
+
+    const double t = kclock()-t0;
+    for(size_t n=0; n<dev.size(); ++n)
+    if(!gown[n].empty())
+    {
+        nhflow_momentum_SI *m = sm[n];
+        m->psi_iter = iters;
+        m->psi_time = t;
+        m->wd_iter = done;
+        m->wd_cells = dry;
+    }
+
+    ++gsolves;
+    gits += iters;
+    gpasses += done;
+    gt += t;
+    return true;
 }

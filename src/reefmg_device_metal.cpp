@@ -1121,6 +1121,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
         {
             rmg_kern::rmg_kp K;
             K.op=op; K.first=first; K.g=RMG_DOTG; K.pad=0; K.tol=tol; K.maxit=maxit; K.pad2=K.pad3=0.0f;
+            if(op==rmg_kern::RMG_KOP_INIT) K.pad2=kfloor;
             obj e=begin(PS_KSTEP,0);
             bytes_at(e,&K,sizeof(K),0);
             const int v[]={RMG_KD};

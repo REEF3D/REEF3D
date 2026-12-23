@@ -227,6 +227,10 @@ public:
     //  of solve on one device (NHFLOW: the projection and the diffusion) keeps one count for each
     int batch() const {return kbatch;}
     void set_batch(int b){kbatch=std::max(b,1);}
+    //  krylov_gpu stops at the reduction max(tol, floor |b| / |f(0)|), |b| the norm of array a of level 0 (the right-hand
+    //  side of the system of which f(0) is the residual; 0 elsewhere): the residual of the system below floor |b| (as
+    //  N 44 of the host's solves).  0: tol alone (the default)
+    void set_floor(float floor,int a=RMG_KT){kfloor=floor; kfarr=a;}
 
     //  N 28, the outer iteration on the device: x = A^-1 b with the exact operator (the stored
     //  rows and the column data of level 0 in double-float, see RMG_PL), by BiCGStab of
@@ -364,6 +368,8 @@ protected:
     //  the gate of krylov_gpu: kernels queued while kgate >= 0 do nothing where the scalar kgate is 0
     //  (k_ksum and k_kstep are never gated); true where the reference device skips such a kernel now
     int kgate=-1;
+    float kfloor=0.0f;   //  set_floor
+    int kfarr=RMG_KT;
     bool gated();
     //  outer_df() on level 0 (rmg_kern::rmg_df_resid ..): r = b - A x (x, b, r of RMG_DX, RMG_DB,
     //  RMG_DR; RMG_DH, RMG_DP = r single); y = A u of a single u into the double-float y, with the

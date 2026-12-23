@@ -467,7 +467,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
 
     kgate=-1;
     k_axpy3(0,RMG_U,0.0f,RMG_F,0.0f,RMG_F,0.0f);
-    k_dot2(0,RMG_F,RMG_F,RMG_F,RMG_F);
+    k_dot2(0,RMG_F,RMG_F,kfloor>0.0f ? kfarr : RMG_F,kfloor>0.0f ? kfarr : RMG_F);
     k_ksum();
     k_kstep(RMG_KOP_INIT,0,(float)tol,(float)maxit);
 
@@ -1021,6 +1021,7 @@ namespace
         {
             rmg_kern::rmg_kp K;
             K.op=op; K.first=first; K.g=RMG_DOTG; K.pad=0; K.tol=tol; K.maxit=maxit; K.pad2=K.pad3=0.0f;
+            if(op==rmg_kern::RMG_KOP_INIT) K.pad2=kfloor;
             rmg_kern::rmg_kstep(K,F(0,RMG_KD)+2*RMG_DOTG);
         }
 
