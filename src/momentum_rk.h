@@ -247,6 +247,7 @@ private:
     void imex_accumulate(lexer*, fdm*, ghostcell*, int, field&, field&, field&);
     field& DC(int c);
     bool devpred_ok(lexer*, vrans*, int s);
+    bool pgskip = false;    // N 60: the device makes the pressure gradient of this component, sources() leaves it out
 
     // stage fields
     field& vel(fdm*, int c, int s);         // input velocity component c of SSP stage s

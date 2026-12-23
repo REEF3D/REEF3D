@@ -5,7 +5,7 @@
  "ctrl_set": {
   "N 40": "5"
  },
- "description": "cfd_3d_6dof_net_sheet_collar (floating collar with a net sheet, 2 ranks) with the one-step scheme N 40 5: the net forces once per step; the fluid acceleration at the knots starts with the difference between the second and the third step (the predicted velocity of the first step holds the imbalance of the initial pressure).",
+ "description": "cfd_3d_6dof_net_sheet_collar (floating collar with a net sheet, 2 ranks) with the one-step scheme N 40 5: the net forces once per step; the fluid acceleration at the knots starts with the difference between the second and the third step (the predicted velocity of the first step holds the imbalance of the initial pressure). The nets and lines of X 320 and X 310 are those of REEF3D::CORAL (patch CORAL/0202 on).",
  "tags": [
   "3d",
   "6dof",
@@ -14,7 +14,7 @@
   "mpi"
  ],
  "covers": [
-  "net_sheet::updateFluidAcc with N 40 5",
+  "coral_sixdof_net with N 40 5",
   "net_interface::netForces_cfd with one stage per step",
   "sixdof_rigidbody::step_symplectic in 3D (surge, heave, pitch)"
  ]

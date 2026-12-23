@@ -76,6 +76,7 @@ public:
     bool sflow_press_step(lexer*, slice&) override final;
     bool sflow_window(lexer*, bool) override final;
     bool sflow_press_window(lexer*, int&, int&, int&, int&, std::vector<double>&) override final;
+    void sflow_step_end(lexer*, fdm2D*, ghostcell*) override final;
 
     // checkpoints (P 48, I 45): the bodies one after the other, each with its length; the pressure
     // patch of the ship waves as a slice

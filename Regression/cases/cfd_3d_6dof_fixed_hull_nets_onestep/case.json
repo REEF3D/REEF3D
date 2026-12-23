@@ -3,7 +3,7 @@
  "ctrl_set": {
   "N 40": "5"
  },
- "description": "cfd_3d_6dof_fixed_hull_nets with the one-step scheme (N 40 5): the fixed hull and the nets with one stage per step.",
+ "description": "cfd_3d_6dof_fixed_hull_nets with the one-step scheme (N 40 5): the fixed hull and the nets with one stage per step. The nets and lines of X 320 and X 310 are those of REEF3D::CORAL (patch CORAL/0202 on).",
  "np": 2,
  "steps": 30,
  "tags": [
@@ -16,6 +16,6 @@
  ],
  "covers": [
   "sixdof_obj_cfd::update_trimesh_3D fixed body with N 40 5",
-  "net_barQuasiStatic with N 40 5"
+  "coral_sixdof_net with N 40 5"
  ]
 }

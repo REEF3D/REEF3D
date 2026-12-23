@@ -1514,6 +1514,23 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_ZTF] = 2*nzf;
     len[FA_ZWF] = nzf;
     len[FA_FN] = 2*n0;
+
+    // A 321: the start values from the solutions kept (REEF3D_FNPF_DEVICE_SV=<degree>, 0: those of the CPU step)
+    svh = 0;
+    if(p->A321>=1 && p->N60!=3 && p->X10==0)
+    {
+    svh = 3;
+    const char *e1 = getenv("REEF3D_FNPF_DEVICE_SV");
+    if(e1!=nullptr && e1[0]!=0)
+    svh = MAX(0,MIN(3,atoi(e1)));
+    }
+    len[FA_SH] = svh>0 ? 3L*long(svh+1)*n0 : 0;
+
+    // A 430: the tolerance of the stage solves (not with resolved bodies: the rows of their columns are the host's)
+    a430 = (p->A430>0.0 && p->N60!=3 && p->X10==0);
+    len[FA_BS] = a430 ? 6*NS : 0;
+    len[FA_BR] = a430 ? 6L*nx : 0;
+    sh_q0 = long(nz-1)*lay.sk + long(nx/2+1)*lay.si + (((nx/2)+(ny/2))&1)*lay.hh + ((ny/2+1)>>1);
     len[FA_X] = len[FA_R] = l0b ? 0 : 2*n0;
     len[FA_MC] = l0b ? 0 : long(RMG_MCN)*lay.sk;
     len[FA_ML] = l0b ? 0 : 4*nz;
@@ -1551,6 +1568,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     bod = (p->X10>0 && p->N60!=3);
     len[FA_PD] = bod ? 2*NS : 0;
     len[FA_PB] = bod ? 2*n0 : 0;
+    len[FA_PV] = bod ? 2*(4 + 2*long(nx) + 2*long(ny)) : 0;
     npsi = bod ? 1 + 6*long(MAX(1,p->X20)) : 0;
     len[FA_PS] = 2*n0*npsi;
     n0x = n0;
@@ -2184,6 +2202,24 @@ std::string fnpf_device::solve_info() const
     else
     o<<"; the scalars of the outer BiCGStab on the host (REEFMG_DF_GPU=0)";
 
+    if(tol_n>0)
+    o<<"; A 430: "<<tol_n<<" stage solves to |r| <= "<<std::setprecision(3)<<pow(10.0,tol_log/double(tol_n))
+     <<" |b| (geometric mean)";
+
+    if(svh>0)
+    o<<"; start values from the solutions kept: "<<sh_nf[0]<<" solves from those of the stage (degree "<<svh<<"), "
+     <<sh_nf[1]<<" as the CPU step";
+
+    // the start values (A 321): what they leave of the residual, and what each stage solve needs
+    if(st_n[0]+st_n[1]+st_n[2]>0)
+    {
+    o<<"; by stage, the start residual |r0|/|b| (geometric mean) and the V-cycles needed per solve:";
+
+    for(int s=0; s<3; ++s)
+    if(st_n[s]>0)
+    o<<" stage "<<s+1<<" "<<std::setprecision(3)<<pow(10.0,st_log[s]/double(st_n[s]))<<", "<<double(st_vc[s])/double(st_n[s])<<(s<2 ? ";" : "");
+    }
+
     return o.str();
 }
 
@@ -2622,10 +2658,27 @@ void fnpf_device::stage(lexer *p, int s)
     a[5] = l0(RMG_MC,FA_MC); a[6] = l0(RMG_MCL,FA_MC); a[7] = l0(RMG_ML,FA_ML); a[8] = l0(RMG_MLL,FA_ML);
     a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]); a[12] = int(offF[FA_ZK]);
     a[13] = inflow ? int(offF[FA_UIN]) : -1; a[14] = inflow ? int(offF[FA_MSB]) : -1;
+    a[15] = a430 ? int(offF[FA_BS]) : -1;
+    H.svc = bs_ref;
     run(FNK_rhs,H);
+
+    // A 430: the sums of the right-hand side per row, for stage_tolerance
+    if(a430)
+    {
+    fnk_host_par Hb = *H0;
+    Hb.n = p->knox;
+    Hb.a[0] = int(offF[FA_BS]);
+    Hb.a[1] = int(offF[FA_BR]);
+    run(FNK_bsum,Hb);
+    }
 
     // A 321: the start value of the solve (fnpf_laplace_cds2::start_value: stage 1 extrapolated from the last step,
     // stage 2 the mean of the two time levels, stage 3 2 f - fn), Fn stored in stage 1
+    if(p->A321>=1 && !bod && start_history(p,s))
+    {
+    }
+
+    else
     if(p->A321>=1 && !bod)
     {
         if(s==0)
@@ -2657,7 +2710,173 @@ bool fnpf_device::solve(lexer *p, int s)
 {
     // A 321 2: the coarse levels of the first stage solve kept for the other stages of the step (not with bodies: the
     // rows of their columns change with every stage)
-    return solve_x(p,s==0 || p->A321<2 || bod);
+    st_cur = s;
+    const bool good = solve_x(p,s==0 || p->A321<2 || bod);
+    st_cur = -1;
+
+    if(good)
+    store_history(p,s);
+
+    return good;
+}
+
+// The time of the stage solve s of this step, to a constant: the stages of the RK3 scheme are at t + dt, t + dt/2
+// and t + dt
+static double fnpf_stage_time(lexer *p, int s)
+{
+    return p->simtime + (s==1 ? 0.5 : 1.0)*p->dt;
+}
+
+// A 321 on the device: the start value of the stage solve s from the solutions kept. Two forms:
+//   0  the polynomial through the svh + 1 solutions of this stage in the steps before, at the time of this stage
+//      (Lagrange weights: the time step may change);
+//   1  the start value of the CPU step (fnpf_laplace_cds2::start_value: stage 1 extrapolated from the last two time
+//      levels, stage 2 the mean of the time level and Fi, stage 3 2 Fi - the time level), the time levels being the
+//      solutions kept of stage 3.
+// Form 0 is of higher order and leaves less of the residual where the time step resolves the waves; with few steps
+// per period form 1 can be the better one. Each stage uses the form whose solves needed fewer V-cycles, and where
+// these are within 0.1 of each other the form whose start residual was the smaller one: every 32nd of its solves is
+// done with the other form, and the running means of the V-cycles needed and of log10 |r0|/|b| (solve_x) decide.
+// The V-cycles come first: with breaking waves (A 350) both forms leave about the same of the residual, but what
+// form 0 leaves is local to the breaking cells and costs fewer V-cycles than the smooth error of form 1.
+// false: not enough solutions kept yet
+bool fnpf_device::start_history(lexer *p, int s)
+{
+    const int m = svh+1;
+
+    if(svh<=0 || sh_n[0]<m || sh_n[1]<m || sh_n[2]<m)
+    return false;
+
+    ++sh_k[s];
+    sh_use[s] = (sh_k[s]%32==8) ? 1-sh_form[s] : sh_form[s];
+
+    double w[4] = {0.0,0.0,0.0,0.0}, cs = 0.0, xb = 0.0;
+    int from = s;
+
+    if(sh_use[s]==0)
+    {
+        const double t = fnpf_stage_time(p,s);
+
+        for(int a=0; a<m; ++a)
+        {
+            double l = 1.0;
+
+            for(int b=0; b<m; ++b)
+            if(b!=a)
+            {
+                const double d = sh_t[s][a]-sh_t[s][b];
+
+                if(!(fabs(d)>0.0))
+                {
+                sh_use[s] = -1;
+                return false;
+                }
+
+                l *= (t-sh_t[s][b])/d;
+            }
+
+            w[a] = l;
+        }
+    }
+
+    else
+    {
+        from = 2;
+
+        if(s==0)
+        {
+        const double d = sh_t[2][0]-sh_t[2][1];
+        const double r = d>0.0 ? p->dt/d : 0.0;
+        w[0] = 1.0+r;
+        w[1] = -r;
+        }
+
+        if(s==1)
+        {
+        xb = 0.5;
+        w[0] = 0.5;
+        }
+
+        if(s==2)
+        {
+        xb = 2.0;
+        w[0] = -1.0;
+        }
+    }
+
+    for(int a=0; a<m; ++a)
+    cs += w[a]*sh_c[from][a];
+
+    fnk_host_par H = *H0;
+    columns(H);
+    H.sv = 16;
+    H.svb = xb;
+    H.svc = cs;
+    H.a[0] = l0(RMG_DX,FA_X);
+
+    for(int a=0; a<4; ++a)
+    {
+    H.svw[a] = a<m ? w[a] : 0.0;
+    H.a[2+a] = int(offF[FA_SH] + (3L*long(sh_slot[from][a<m ? a : 0]) + from)*n0);
+    }
+
+    run(FNK_sv,H);
+    return true;
+}
+
+// ... and the solution of this stage kept for the next steps, in the oldest slot of the stage (after the solve: the
+// host reads the constant from the potential)
+void fnpf_device::store_history(lexer *p, int s)
+{
+    if(svh<=0 || bod || s<0 || s>2)
+    return;
+
+    const int m = svh+1;
+    const int old = sh_slot[s][m-1];
+
+    for(int a=m-1; a>0; --a)
+    {
+    sh_slot[s][a] = sh_slot[s][a-1];
+    sh_c[s][a] = sh_c[s][a-1];
+    sh_t[s][a] = sh_t[s][a-1];
+    }
+
+    sh_slot[s][0] = old;
+    sh_c[s][0] = val0(RMG_DX,FA_X,sh_q0,true);
+    sh_t[s][0] = fnpf_stage_time(p,s);
+    sh_n[s] = MIN(sh_n[s]+1,m);
+
+    fnk_host_par H = *H0;
+    columns(H);
+    H.sv = 8;
+    H.svc = sh_c[s][0];
+    H.a[0] = l0(RMG_DX,FA_X);
+    H.a[2] = int(offF[FA_SH] + (3L*long(old) + s)*n0);
+    run(FNK_sv,H);
+}
+
+// A 430: the tolerance of this stage solve relative to |b|, A 430 |bm| / |b| (fnpf_laplace_cds2::start), from the
+// sums of fnk_rhs and fnk_bsum (after a sync). With fm = bs_ref + d, d the mean of Fifsf - bs_ref over the wet
+// columns: |bm|^2 = sum e^2 - 2 d sum e mt' + d^2 sum mt'^2
+double fnpf_device::stage_tolerance(lexer *p)
+{
+    double S[6] = {0.0,0.0,0.0,0.0,0.0,0.0};
+
+    for(int i=0; i<p->knox; ++i)
+    for(int m=0; m<6; ++m)
+    S[m] += val(FA_BR,6L*i+m);
+
+    const double d = S[5]>0.0 ? S[4]/S[5] : 0.0;
+    const double sbm = MAX(S[1] - 2.0*d*S[2] + d*d*S[3], 0.0);
+    bs_ref += d;
+
+    if(!(S[0]>0.0))
+    return p->N44;
+
+    const double tol = MAX(p->A430*sqrt(sbm/S[0]), 1.0e-12);
+    ++tol_n;
+    tol_log += log10(tol);
+    return tol;
 }
 
 bool fnpf_device::solve_x(lexer *p, bool coarsen)
@@ -2667,6 +2886,8 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
 
     if(!sync())
     return false;
+
+    const double tol = (a430 && st_cur>=0) ? stage_tolerance(p) : p->N44;
 
     if(coarsen)
     rmg->coarsen(rmglev);
@@ -2681,6 +2902,11 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     H.a[2] = int(offF[FA_XD]);
     H.a[3] = 2;
     run(FNK_dryx,H);
+
+    // done before the solve starts: the solve is committed by the REEFMG device, in another command buffer
+    // on other buffers, and without this wait the launch ran after it
+    if(!sync())
+    return false;
     }
 
     const int sw = p->N19>0 ? p->N19 : 2;
@@ -2692,8 +2918,10 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     const char *eg = getenv("REEFMG_DF_GPU");
     const bool dfgpu = !(eg!=nullptr && atoi(eg)==0);
     const double t0 = wtime();
-    const int it = dfgpu ? rmg->outer_df_gpu(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,p->N44,p->N46,rel,bn)
-                         : rmg->outer_df(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,p->N44,p->N46,rel,bn);
+    const int it = dfgpu ? rmg->outer_df_gpu(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,tol,p->N46,rel,bn)
+                         : rmg->outer_df(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,tol,p->N46,rel,bn);
+    const double r0 = rmg->start_residual();
+    const long vc = long(ncyc)*long(rmg->applications());
 
     std::string err;
     const bool good = rmg->sync(err);
@@ -2722,6 +2950,39 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     ++solves;
     iters += it;
     worst = MAX(worst,rel);
+
+    // per stage: the start residual |r0| / |b| (its logarithm summed: the geometric mean) and the V-cycles
+    // the solve needed
+    if(st_cur>=0 && st_cur<3 && bn>0.0)
+    {
+    ++st_n[st_cur];
+    st_log[st_cur] += log10(MAX(r0,1.0e-30));
+    st_vc[st_cur] += vc;
+
+    // A 321 on the device: the form of the start value of this stage by its start residual (start_history)
+    if(sh_use[st_cur]>=0)
+    {
+    const int u = sh_use[st_cur];
+    const double v = log10(MAX(r0,1.0e-30));
+    const double w = sh_rn[st_cur][u]==0 ? 1.0 : (u==sh_form[st_cur] ? 0.125 : 0.5);
+    sh_r0[st_cur][u] += w*(v-sh_r0[st_cur][u]);
+    sh_vc[st_cur][u] += w*(double(vc)-sh_vc[st_cur][u]);
+    ++sh_rn[st_cur][u];
+    sh_nf[u] += 1;
+
+    if(sh_rn[st_cur][0]>0 && sh_rn[st_cur][1]>0)
+    {
+    const double d = sh_vc[st_cur][1]-sh_vc[st_cur][0];
+
+    if(fabs(d)>0.1)
+    sh_form[st_cur] = d<0.0 ? 1 : 0;
+    else
+    sh_form[st_cur] = sh_r0[st_cur][1]<sh_r0[st_cur][0] ? 1 : 0;
+    }
+
+    sh_use[st_cur] = -1;
+    }
+    }
 
     p->solveriter = it;
     p->poissoniter = it;
@@ -2954,6 +3215,70 @@ void fnpf_device::surface_vel(lexer *p, int s, fdm_fnpf *c, const signed char *m
     }
 }
 
+void fnpf_device::psi_data(lexer *p, int s, slice &D, const double *v, const signed char *mask, int rh, int r)
+{
+    int i,j;
+    const int marge = p->marge;
+
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+
+    if(v!=nullptr)
+    {
+    // the velocities at the free surface of the input of the stage
+    a[0] = l0(RMG_DX,FA_X); a[1] = int(offF[s==0 ? FA_F0 : (s==1 ? FA_F1 : FA_F2)]); a[2] = int(offF[FA_CS]); a[3] = int(offF[FA_FZ]);
+    a[4] = int(offF[FA_US]); a[5] = int(offF[FA_VS]); a[6] = int(offF[FA_WS]);
+    a[7] = int(offF[FA_TX]); a[8] = int(offF[FA_TY]); a[9] = int(offB[FB_WALL]); a[10] = int(offF[FA_ZT]);
+    a[11] = -1;
+    run(FNK_vels,H);
+
+    // the last launch that reads the table is done (the solves since)
+    const double *u=v, *w=v+3, *c0=v+6;
+
+    setd(FA_PV,0,u[1]);
+    setd(FA_PV,1,w[0]);
+    setd(FA_PV,2,w[1]);
+    setd(FA_PV,3,p->wd-c0[2]);
+
+    ILOOP
+    {
+    const double rx = p->XP[IP]-c0[0];
+    setd(FA_PV,4+2*long(i),w[2]*rx);
+    setd(FA_PV,5+2*long(i),u[2]-w[1]*rx);
+    }
+
+    JLOOP
+    {
+    const double ry = p->YP[JP]-c0[1];
+    setd(FA_PV,4+2*long(p->knox)+2*long(j),u[0]-w[2]*ry);
+    setd(FA_PV,5+2*long(p->knox)+2*long(j),w[0]*ry);
+    }
+    }
+
+    a[0] = int(offF[FA_PD]); a[1] = int(offF[FA_KE]); a[2] = int(offF[FA_KF]); a[3] = int(offF[FA_FZ]);
+    a[4] = int(offF[s==0 ? FA_E0 : (s==1 ? FA_E1 : FA_E2)]);
+    a[5] = int(offF[FA_US]); a[6] = int(offF[FA_VS]); a[7] = int(offF[FA_WS]);
+    a[8] = v!=nullptr ? int(offF[FA_PV]) : -1;
+    run(FNK_psid,H);
+    sync();
+
+    ILOOP
+    JLOOP
+    {
+        const long q = IJ;
+
+        if(mask[q]>r)
+        continue;
+
+        if(mask[q]<=rh)
+        setd(FA_PD,q,D.V[q]);
+
+        else
+        D.V[q] = vald(FA_PD,q);
+    }
+}
+
 void fnpf_device::coarsen()
 {
     if(rmg==nullptr)
@@ -2974,7 +3299,7 @@ void fnpf_device::svcopy(int sv, int a)
     run(FNK_sv,H);
 }
 
-bool fnpf_device::psi_solve(lexer *p, fdm_fnpf *c, double *f, const slice &D, const signed char *mask, int r)
+bool fnpf_device::psi_solve(lexer *p, fdm_fnpf *c, double *f, const slice &D, const signed char *mask, int r, int data)
 {
     if(rmg==nullptr)
     return false;
@@ -2999,10 +3324,23 @@ bool fnpf_device::psi_solve(lexer *p, fdm_fnpf *c, double *f, const slice &D, co
     if(as>=0)
     svcopy(4,as);
 
+    // the unit modes: no free-surface value
+    if(data==2)
+    {
+    fnk_host_par Z = *H0;
+    columns(Z);
+    Z.a[0] = int(offF[FA_PD]);
+    for(int m=1; m<9; ++m)
+    Z.a[m] = -1;
+    run(FNK_psid,Z);
+    }
+
     if(!sync())
     return false;
 
     x_from_host(p,f,mask,r);
+
+    if(data==0)
     slice_to_device(FA_PD,true,D);
 
     // the ghost nodes below the bed and the right-hand side of the regular columns from f (fnpf_6DOF::solve_psi:
@@ -3022,7 +3360,7 @@ bool fnpf_device::psi_solve(lexer *p, fdm_fnpf *c, double *f, const slice &D, co
     a[0] = l0(RMG_DX,FA_X); a[1] = l0(RMG_DB,FA_R); a[2] = int(offF[FA_PD]); a[3] = int(offF[FA_BG]); a[4] = int(offF[FA_CS]);
     a[5] = l0(RMG_MC,FA_MC); a[6] = l0(RMG_MCL,FA_MC); a[7] = l0(RMG_ML,FA_ML); a[8] = l0(RMG_MLL,FA_ML);
     a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]); a[12] = int(offF[FA_ZK]);
-    a[13] = -1; a[14] = -1;
+    a[13] = -1; a[14] = -1; a[15] = -1;
     run(FNK_rhs,H);
 
     if(!sync())

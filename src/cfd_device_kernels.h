@@ -91,7 +91,20 @@ Architect: Hans Bihs
 //                 square of the residual of the old one; with dapp 1 the operator itself,
 //                 cross terms - L x (idiff2_FS::apply_u, _v, _w)
 //    cfk_mpred    the predictor of the momentum (one-step scheme) into the first iterate of the
-//                 diffusion: u(n) + dt (F + convection) [+ dt D], on the device of the rank
+//                 diffusion: u(n) + dt (F + convection) [+ dt D], on the device of the rank; pgr 1:
+//                 with the pressure gradient, the density of the face from an array of the host,
+//                 pgr 2: from the level set in the kernel (cfk_pfr: density_f::roface)
+//
+//  The projection (pjm_corr with poisson_pcorr, pjm_corr_device.h). These two take the fixed block of
+//  bytes of the device (cfd_device::fixed) as B: level 0 of the REEFMG device hierarchy of the solve at its
+//  start (rows rP + m rD, right-hand side rF, solution rU as floats, the activity rA as bytes, the place
+//  of a cell from rsk, rsi, rhh as in reefmg_device_kernels.h) and three bytes per cell at bM: the faces
+//  with a zero normal gradient of the correction, the faces with the correction 0 outside (bit 0 x+, 1 x-,
+//  2 y+, 3 y-, 4 z+, 5 z-), and the loops the cell is in (bit 0 LOOP, 1 ULOOP, 2 VLOOP, 3 WLOOP).
+//    cfk_prow     one cell: the row of poisson_pcorr from the density of its six faces (the level set, as
+//                 density_f::roface) and the right-hand side -div(u*)/(alpha dt), into level 0
+//    cfk_pvel     one cell: p += pcorr, and the correction of the three velocities of the cell,
+//                 u -= alpha dt (pcorr(i+1) - pcorr)/(DXP rho_face)
 //
 //  The spacings come from the host in double, one array of differences of the
 //  positions and one of widths per direction, for the staggered and for the
@@ -170,6 +183,8 @@ struct cfk_par
     int aN0, aN1, aN2, aP0, aP1, aP2;
     int dapp;
     sfr rdt;
+    int pgr, aPG, aPGR;
+    int rP, rD, rF, rU, rA, rsk, rsi, rhh;
 };
 
 struct cfk_pair
@@ -513,6 +528,15 @@ CFK_INL sfr cfk_hface(CFK_TP P, const device sfr *F, const device sfr *f, sfr x,
 CFK_INL sfr cfk_rho(CFK_TP P, sfr H)
 {
     return P.w1*H + P.w3*(1-H);
+}
+
+CFK_INL sfr cfk_pfr(CFK_TP P, const device sfr *F, int i, int j, int k, int aa, int bb, int cc)
+{
+    const device sfr *f = F + P.aPHI;
+    const int q = cfk_q(P,i,j,k);
+    const sfr x = P.hlf*(f[q] + f[q + aa*P.si + bb*P.sj + cc]);
+
+    return cfk_rho(P,cfk_hface(P,F,f,x,i,j,k,aa,bb,cc));
 }
 
 CFK_INL void cfk_grho(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
@@ -886,7 +910,9 @@ CFK_INL void cfk_lscomb(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 // the predictor of the momentum of the one-step scheme for component ipol: x0 = u(n) + dt (F + C)
 // [+ dt D], F the terms of the host, C the convection the Godunov kernels left in OUT, D (first 1)
 // the explicit diffusion of the step before (momentum_rk::imex_pre); u(n) where the loop does not
-// update, as momentum_rk leaves the velocity there
+// update, as momentum_rk leaves the velocity there. pgr 1: F of the host is without the pressure
+// gradient and the kernel takes it off, (p(+1) - p)/(DXP rho_face) with the pressure in PG and the
+// density of the face of the component in PGR (pjm_corr::upgrad, vpgrad, wpgrad)
 CFK_INL void cfk_mpred(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 {
     const int k = g%P.knoz;
@@ -902,7 +928,43 @@ CFK_INL void cfk_mpred(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     return;
     }
 
-    sfr x = un + P.dtu*(F[P.aF + q] + F[P.aOUT + q]);
+    sfr f = F[P.aF + q];
+
+    if(P.pgr>0)
+    {
+    int sd = 1;
+    int oPd = P.aP2 + k;
+    int aa = 0;
+    int bb = 0;
+    int cc = 1;
+
+    if(P.ipol==1)
+    {
+    sd = P.si;
+    oPd = P.aP0 + i;
+    aa = 1;
+    cc = 0;
+    }
+
+    if(P.ipol==2)
+    {
+    sd = P.sj;
+    oPd = P.aP1 + j;
+    bb = 1;
+    cc = 0;
+    }
+
+    sfr rf = 0;
+
+    if(P.pgr==2)
+    rf = cfk_pfr(P,F,i,j,k,aa,bb,cc);
+    else
+    rf = F[P.aPGR + q];
+
+    f = f - (F[P.aPG + q + sd] - F[P.aPG + q])/(F[oPd + P.mg]*rf);
+    }
+
+    sfr x = un + P.dtu*(f + F[P.aOUT + q]);
 
     if(P.first==1)
     x = x + P.dtu*F[P.aRK + q];
@@ -1025,12 +1087,115 @@ CFK_INL void cfk_djac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     F[P.aOUT + q] = r*r;
 }
 
+
+CFK_INL int cfk_prm(CFK_TP P, int i, int j, int k)
+{
+    return k*P.rsk + (i+1)*P.rsi + ((i+j)&1)*P.rhh + ((j+1)>>1);
+}
+
+CFK_INL void cfk_prow(CFK_TP P, int g, device sfr *F, device cfk_u8 *B)
+{
+    const int k = g%P.knoz;
+    const int j = (g/P.knoz)%P.knoy;
+    const int i = g/(P.knoz*P.knoy);
+    const int q = cfk_q(P,i,j,k);
+    const int r = cfk_prm(P,i,j,k);
+
+    device float *G = (device float*)(B);
+    device cfk_u8 *A = B + P.rA;
+
+    const int mn = B[P.bM + 3*g];
+    const int md = B[P.bM + 3*g + 1];
+    const int mc = B[P.bM + 3*g + 2];
+
+    if((mc&1)==0)
+    {
+    G[P.rP + r] = 1;
+    for(int m=1; m<7; ++m)
+    G[P.rP + m*P.rD + r] = 0;
+    G[P.rF + r] = 0;
+    A[r] = 0;
+    return;
+    }
+
+    const sfr dxn = F[P.aN0 + i+P.mg];
+    const sfr dyn = F[P.aN1 + j+P.mg];
+    const sfr dzn = F[P.aN2 + k+P.mg];
+
+    sfr c[6];
+    c[0] = 1/(cfk_pfr(P,F,i,j,k,1,0,0)*F[P.aP0 + i+P.mg]*dxn);
+    c[1] = 1/(cfk_pfr(P,F,i,j,k,-1,0,0)*F[P.aP0 + i-1+P.mg]*dxn);
+    c[2] = 1/(cfk_pfr(P,F,i,j,k,0,1,0)*F[P.aP1 + j+P.mg]*dyn);
+    c[3] = 1/(cfk_pfr(P,F,i,j,k,0,-1,0)*F[P.aP1 + j-1+P.mg]*dyn);
+    c[4] = 1/(cfk_pfr(P,F,i,j,k,0,0,1)*F[P.aP2 + k+P.mg]*dzn);
+    c[5] = 1/(cfk_pfr(P,F,i,j,k,0,0,-1)*F[P.aP2 + k-1+P.mg]*dzn);
+
+    sfr d = c[0] + c[1] + c[2] + c[3] + c[4] + c[5];
+
+    for(int m=0; m<6; ++m)
+    {
+        if(((mn>>m)&1)==1)
+        {
+        d = d - c[m];
+        c[m] = 0;
+        }
+
+        if(((md>>m)&1)==1)
+        c[m] = 0;
+    }
+
+    G[P.rP + r] = float(d);
+    for(int m=0; m<6; ++m)
+    G[P.rP + (m+1)*P.rD + r] = float(-c[m]);
+
+    const sfr dv = (F[P.aU + q] - F[P.aU + q-P.si])/dxn + (F[P.aV + q] - F[P.aV + q-P.sj])/dyn + (F[P.aW + q] - F[P.aW + q-1])/dzn;
+
+    G[P.rF + r] = float(-dv*P.rdt);
+    A[r] = 1;
+}
+
+CFK_INL void cfk_pvel(CFK_TP P, int g, device sfr *F, device cfk_u8 *B)
+{
+    const int k = g%P.knoz;
+    const int j = (g/P.knoz)%P.knoy;
+    const int i = g/(P.knoz*P.knoy);
+    const int q = cfk_q(P,i,j,k);
+
+    const device float *G = (const device float*)(B);
+    const int mc = B[P.bM + 3*g + 2];
+
+    sfr pc = 0;
+
+    if((mc&1)==1)
+    {
+    pc = G[P.rU + cfk_prm(P,i,j,k)];
+    F[P.aPG + q] = F[P.aPG + q] + pc;
+    }
+
+    if((mc&2)==2)
+    {
+    const sfr pe = G[P.rU + cfk_prm(P,i+1,j,k)];
+    F[P.aU + q] = F[P.aU + q] - P.dtu*(pe-pc)/(F[P.aP0 + i+P.mg]*cfk_pfr(P,F,i,j,k,1,0,0));
+    }
+
+    if((mc&4)==4)
+    {
+    const sfr pe = G[P.rU + cfk_prm(P,i,j+1,k)];
+    F[P.aV + q] = F[P.aV + q] - P.dtu*(pe-pc)/(F[P.aP1 + j+P.mg]*cfk_pfr(P,F,i,j,k,0,1,0));
+    }
+
+    if((mc&8)==8)
+    {
+    const sfr pe = G[P.rU + cfk_prm(P,i,j,k+1)];
+    F[P.aW + q] = F[P.aW + q] - P.dtu*(pe-pc)/(F[P.aP2 + k+P.mg]*cfk_pfr(P,F,i,j,k,0,0,1));
+    }
+}
 )
 
 #undef device
 
 //  the kernels: name
-#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred)
+#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pvel)
 
 enum cfk_kernel {
 #define CFK_ENUM(name) CFK_##name,
@@ -1062,6 +1227,8 @@ struct cfd_host_par
     int aN0=0, aN1=0, aN2=0, aP0=0, aP1=0, aP2=0;
     int dapp=0;
     double rdt=0.0;
+    int pgr=0, aPG=0, aPGR=0;
+    int rP=0, rD=0, rF=0, rU=0, rA=0, rsk=0, rsi=0, rhh=0;
     double hdt=0.0, vn56=0.0;
     double psirho=0.0, f45=0.0, w1=0.0, w3=0.0, pi=0.0, dtu=0.0, rmin=0.0;
 };
@@ -1093,6 +1260,8 @@ template<class PAR,class REAL> void cfk_par_from(PAR &Q,const cfd_host_par &H)
     Q.aX0=H.aX0; Q.aXI=H.aXI; Q.aYO=H.aYO; Q.aVI=H.aVI; Q.aED=H.aED; Q.bM=H.bM;
     Q.aN0=H.aN0; Q.aN1=H.aN1; Q.aN2=H.aN2; Q.aP0=H.aP0; Q.aP1=H.aP1; Q.aP2=H.aP2;
     Q.rdt=REAL(H.rdt); Q.dapp=H.dapp;
+    Q.pgr=H.pgr; Q.aPG=H.aPG; Q.aPGR=H.aPGR;
+    Q.rP=H.rP; Q.rD=H.rD; Q.rF=H.rF; Q.rU=H.rU; Q.rA=H.rA; Q.rsk=H.rsk; Q.rsi=H.rsi; Q.rhh=H.rhh;
 }
 
 //  the work items of a launch
@@ -1106,7 +1275,7 @@ inline long cfk_items(int kernel,const cfd_host_par &H)
 
 //  the kernels in loops on the CPU (the reference device), in both precisions: work items g0 .. g1-1
 #define CFK_HOST_LOOPS                                                                       \
-inline void cfk_run(int kernel,const cfk_par &P,sfr *F,const cfk_u8 *B,long g0,long g1)      \
+inline void cfk_run(int kernel,const cfk_par &P,sfr *F,cfk_u8 *B,long g0,long g1)            \
 {                                                                                            \
     switch(kernel)                                                                           \
     {                                                                                        \
@@ -1119,6 +1288,8 @@ inline void cfk_run(int kernel,const cfk_par &P,sfr *F,const cfk_u8 *B,long g0,l
     case CFK_lscomb: for(long g=g0;g<g1;++g) cfk_lscomb(P,int(g),F,B); break;                \
     case CFK_djac:   for(long g=g0;g<g1;++g) cfk_djac(P,int(g),F,B); break;                  \
     case CFK_mpred:  for(long g=g0;g<g1;++g) cfk_mpred(P,int(g),F,B); break;                 \
+    case CFK_prow:   for(long g=g0;g<g1;++g) cfk_prow(P,int(g),F,B); break;                  \
+    case CFK_pvel:   for(long g=g0;g<g1;++g) cfk_pvel(P,int(g),F,B); break;                  \
     default: break;                                                                          \
     }                                                                                        \
 }

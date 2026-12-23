@@ -507,7 +507,14 @@ struct sdt_par
     int pool, st4, brkn, padi2;             // pool 1: the spectra and N_old of a cell read from the pools (sdt_nb); 2 (0096):
                                             // the spectra from the quadrant blocks of the sweeps (no N_old); st4 (0101): the
                                             // terms of ST4 (A 732 3, 4) on the device (sds_wind before sdt_cell, sdt_bins)
+    int wa, wn, padw0, padw1;               // 0104: wn > 0: only the kept terms of the directions wa .. wa + wn - 1 written
+                                            // (a cell scaled in a later quadrant, the DIA of A 769 2 over all directions)
 };
+
+inline bool sdt_kw(const sdt_par P, int m)
+{
+    return P.wn<=0 || (m>=P.wa && m<P.wa+P.wn);
+}
 
 // the spectrum of cell c: in the pools (off[cs[c]], with P.pool) or in the fill arrays (c nbin); 0096: in the quadrant
 // blocks of the sweeps (P.pool 2: slot cs[c], nbin floats a slot)
@@ -812,7 +819,7 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
                      const device float *Ld, const device float *qt, device float *kept, device float *A, device float *B)
 {
     const device float *N = Nall + sdt_nb(P,c,cs,off);
-    const device float *N0 = N0all + (P.pool==2 ? 0L : (P.pool!=0 ? long(off0[cs[c]]) : long(c)*long(P.nbin)));
+    const device float *N0 = N0all + (P.pool==2 ? long(cs[c])*long(P.nbin) : (P.pool!=0 ? long(off0[cs[c]]) : long(c)*long(P.nbin)));
     const device float *k = kc + c*P.nsig;
     const device float *sig = tf + P.osig;
     const device float *q = cp + c*16;
@@ -899,7 +906,7 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
     p += (s>0.0f ? s : 0.0f) - ln*v;
     dd += neg - ln;
 
-        if(filled!=0 && cl>=0)
+        if(filled!=0 && cl>=0 && sdt_kw(P,m))
         {
         kp[cl + l*cn] = p;
         kp[cl + (P.nsig + l)*cn] = dd;
@@ -908,7 +915,7 @@ inline void sdt_bins(const sdt_par P, int c, int m, const device float *Nall, co
         if(P.mp!=0)
         {
         const int qb = c*P.nbin + b;
-        A[qb] = cl>=0 ? P.rdt*N0[b] + p : 0.0f;
+        A[qb] = cl>=0 ? P.rdt*N0[i0 + l*st] + p : 0.0f;
         B[qb] = cl>=0 ? P.rdt + dd : 1.0f;
         }
     }
@@ -2417,9 +2424,11 @@ inline float sdm_em(const sdk_par P, const threadgroup float *N, const device fl
          + P.awg[6]*sdm_e(P,N,fr,l+P.ism,b1)  + P.awg[7]*sdm_e(P,N,fr,l+P.ism,b0);
 }
 
-inline void sdm_load(int b, const device float *Nc, threadgroup float *tg)
+// (0104: Nc in rows or, T.pool 2, in the quadrant blocks of the sweeps)
+inline void sdm_load(const sdt_par T, int b, const device float *Nc, const device float *qt, threadgroup float *tg)
 {
-    tg[b] = Nc[b];
+    const int l = b/T.ndir, m = b - l*T.ndir;
+    tg[b] = Nc[sdt_i0(T,qt,m) + l*sdt_st(T,qt,m)];
 }
 
 inline void sdm_row(const sdk_par P, int l, const device float *fr, threadgroup float *tg)
@@ -2612,7 +2621,7 @@ inline void sdm_pass1(const sdk_par P, const sdt_par T, int c, int b, const devi
 
     const int cl = col[m];
 
-    if(cl>=0)
+    if(cl>=0 && sdt_kw(T,m))
     kept[long(cs[c])*long(2*T.nsig*T.width) + cl + (T.nsig + l)*col[P.ndir + m]] += gl.lv;
 }
 
@@ -2623,7 +2632,7 @@ inline void sdm_pass2(const sdk_par P, const sdt_par T, int c, int b, const devi
     const int l = b/P.ndir, m = b - l*P.ndir;
     const int cl = col[m];
 
-    if(cl<0)
+    if(cl<0 || !sdt_kw(T,m))
     return;
 
     const sdm_gl gl = sdm_gather(P,l,m,fr,tg,1);

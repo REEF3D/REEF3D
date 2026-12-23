@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_ship_squat",
+ "description": "The barge of sflow_2d_ship_squat driven by REEF3D::CORAL (Z 40 1, fluid_body, two-way): free in the horizontal plane (planar joint), a tow force of 300 N and a mooring spring in sway; CORAL steps once per SFLOW step with the loads of the patch (6DOF_sflow_external.cpp); REEF3D_SFLOW_6DOF and REEF3D_CORAL compared. mpi2: the same on two ranks.",
+ "ctrl_add": [
+  "Z 40 1"
+ ],
+ "files": [
+  "floating.stl",
+  "coral.txt"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "coral"
+ ],
+ "covers": [
+  "6DOF_sflow_external two-way",
+  "coral_reef3d fluid bodies with SFLOW"
+ ],
+ "architect": "Hans Bihs"
+}

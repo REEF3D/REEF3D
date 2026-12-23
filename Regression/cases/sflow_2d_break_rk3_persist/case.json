@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_break_rk3_nh",
+ "ctrl_set": {
+  "A 246": "2",
+  "A 220": "3"
+ },
+ "ctrl_add": [
+  "A 248 1",
+  "A 249 0.1",
+  "A 355 0.3"
+ ],
+ "description": "sflow_2d_break_rk3_nh with A 220 3, also the slope of the level (A 246 2, A 355 0.3) and persistence (A 248 1, A 249 0.1): a breaking cell stays hydrostatic as long as its level rises faster than 0.1 sqrt(g h) over the step.",
+ "tags": [
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "breaking"
+ ],
+ "covers": [
+  "sflow_eta::breaking_persist with the explicit step",
+  "sflow_eta::breaking: the slope of the level (A 246 2)"
+ ],
+ "architect": "Hans Bihs"
+}

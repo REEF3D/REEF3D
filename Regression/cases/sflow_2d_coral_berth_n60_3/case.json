@@ -1,0 +1,10 @@
+{
+ "base": "sflow_2d_coral_berth",
+ "ctrl_add": ["N 60 3"],
+ "same_as": "sflow_2d_coral_berth",
+ "same_as_rtol": 1e-08,
+ "description": "sflow_2d_coral_berth on the reference device in double (N 60 3): only the cells around CORAL's points come to the host after a step (sflow_f::device_points); within 1e-08 of the CPU run.",
+ "tags": ["quick", "2d", "sflow", "ship", "coral", "device"],
+ "covers": ["sflow_f::device_points: CORAL's samples from the device"],
+ "architect": "Hans Bihs"
+}

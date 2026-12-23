@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_3d_basin_break_theta_robin",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_basin_break_theta_robin",
+ "same_as_rtol": 0.0001,
+ "description": "fnpf_3d_basin_break_theta_robin with the free surface of the theta-Robin step on the reference device in double (N 60 3): the breaking (with eta > gamma h) and its damping on the device. same_as the CPU run within 1e-4 (the damping of the device is solved to round-off, that of the CPU to 1e-6).",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "breaking",
+  "device"
+ ],
+ "covers": [
+  "FNPF device path (N 60 3) with A 310 5 and breaking A 350 1"
+ ],
+ "architect": "Hans Bihs"
+}

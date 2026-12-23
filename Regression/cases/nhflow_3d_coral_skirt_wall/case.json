@@ -1,0 +1,25 @@
+{
+ "description": "lice skirt of coral.txt as a wall of the water in NHFLOW (skirt ... wall) on the upper part of a net pen with sinkers, in a current from a hydrograph: open below, the links end at the edge of the skirt; the net below acts through its drag.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 40,
+ "files": [
+  "coral.txt",
+  "hydrograph.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "coral",
+  "skirt",
+  "net",
+  "wall",
+  "current"
+ ],
+ "covers": [
+  "coral_thin_wall::beyond",
+  "coral_cage_wall",
+  "coral_farm_link"
+ ],
+ "architect": "Hans Bihs"
+}

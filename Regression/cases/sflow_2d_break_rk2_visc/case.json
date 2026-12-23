@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_break_rk3_nh",
+ "ctrl_set": {
+  "A 246": "2",
+  "A 210": "2"
+ },
+ "ctrl_add": [
+  "A 212 2",
+  "A 250 0.05"
+ ],
+ "description": "sflow_2d_break_rk3_nh with A 210 2 and the viscosity of the breaking cells (A 246 2, A 250 0.05) in the implicit diffusion A 212 2.",
+ "tags": [
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "breaking"
+ ],
+ "covers": [
+  "sflow_dflux::nu with the viscosity of breaking (A 246 2) in the implicit diffusion, explicit step"
+ ],
+ "architect": "Hans Bihs"
+}

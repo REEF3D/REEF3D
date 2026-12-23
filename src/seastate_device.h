@@ -179,6 +179,9 @@ public:
     float *wind() {return pus;}
     int *cslot() {return pcs;}
     float *n0() {return pn0;}
+    // 0104: the DIA of A 769 2 per cell (sdm_*), so that the fill reads the quadrant blocks and the sweeps evaluate the
+    // cells they scale
+    bool mp_cells() const {return mpdia;}
     // ... results: the kept terms (per slot of setup), per cell E_tot, flags, u* f_ref (16 floats)
     float *kept() {return pkept;}
     // 0101 (ST4): per cell 16 floats, the inputs and the state of the cell (see above)
@@ -280,6 +283,7 @@ protected:
     float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr, *pq = nullptr, *phs = nullptr, *pcu = nullptr;
     float *pcapE = nullptr;
     int *pcapS = nullptr;
+    bool mpdia = false;
     bool sset = false, gather = false, qread = false;
     int nslot = 0;
     bool mp = false;

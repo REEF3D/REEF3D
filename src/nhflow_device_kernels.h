@@ -1580,6 +1580,76 @@ NHF_INL void nhk_rmgback(const nhf_par P, int g, device sfr *F, device nhf_u8 *B
     F[P.a[0]+f+1] = 0.0f;
 }
 
+//  the solution back into the correction and P += PCORR in one pass (nhk_rmgback, then nhk_padd of the node; the top
+//  node k = knoz with the last cell): a as nhk_rmgback, [1] P, b: [2] flag7, [3] wet, [4] deep
+NHF_INL void nhk_rmgbadd(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int k = g%P.nk + P.k0;
+    const int j = (g/P.nk)%P.nj + P.j0;
+    const int i = g/(P.nk*P.nj) + P.i0;
+    const int f = nhf_f(P,i,j,k);
+    const int q = nhf_s(P,i,j);
+    const int r = k*P.a[20] + (i+1)*P.a[21] + ((i+j)&1)*P.a[22] + ((j+1)>>1);
+    const device float *G = (const device float*)(B + P.a[10]);
+    const device nhf_u8 *A = B + P.a[10] + P.a[19];
+    const bool col = B[P.a[3]+q]==1 && B[P.a[4]+q]==1;
+    const sfr pc = A[r]!=0 ? sfr(G[P.a[11]+r]) : 0.0f;
+
+    F[P.a[0]+f] = pc;
+
+    if(B[P.a[2]+f]>0 && col)
+    F[P.a[1]+f] += pc;
+
+    if(k==P.knoz-1)
+    {
+    F[P.a[0]+f+1] = 0.0f;
+
+    if(B[P.a[2]+f+1]>0 && col)
+    F[P.a[1]+f+1] += 0.0f;
+    }
+}
+
+//  up to six ghost cell lists of different arrays in one launch (nhk_ghost of each; one-pass lists): list t has its
+//  array, list, constants and number of entries in a[4t .. 4t+3]; the lists are picked with constant indices
+NHF_INL void nhk_ghostm(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    int l = e;
+    int fo = P.a[0], lo = P.a[1], co = P.a[2];
+
+    if(l>=P.a[3])
+    {
+    l -= P.a[3]; fo = P.a[4]; lo = P.a[5]; co = P.a[6];
+
+    if(l>=P.a[7])
+    {
+    l -= P.a[7]; fo = P.a[8]; lo = P.a[9]; co = P.a[10];
+
+    if(l>=P.a[11])
+    {
+    l -= P.a[11]; fo = P.a[12]; lo = P.a[13]; co = P.a[14];
+
+    if(l>=P.a[15])
+    {
+    l -= P.a[15]; fo = P.a[16]; lo = P.a[17]; co = P.a[18];
+
+    if(l>=P.a[19])
+    {
+    l -= P.a[19]; fo = P.a[20]; lo = P.a[21]; co = P.a[22];
+    }
+    }
+    }
+    }
+    }
+
+    device sfr *f = F + fo;
+    const int gg = I[lo+2*l];
+    const int s = I[lo+2*l+1];
+    const sfr c0 = F[co+2*l];
+    const sfr c1 = F[co+2*l+1];
+
+    f[gg] = s>=0 ? c0 + c1*f[s] : c0;
+}
+
 //  omega of a column (nhflow_sigma::omega_update): i 0..knox-1, j 0..knoy-1
 //  a: omegaF, FXE, FYE, detadt, DXN, DYN, DZN; b: flag4, flag7, wet; i: the k of the top and of the bed entry of the
 //  column in the boundary list (gcb4 side 6 type 3, side 5 type 21), -10000 none
@@ -2395,25 +2465,28 @@ NHF_INL void nhf_limit(thread sfr &uh, thread sfr &vh, thread sfr &wh, sfr lim)
     wh = nhf_max(nhf_min(wh, lim), -lim);
 }
 
-NHF_INL void nhk_vel(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+//  velcalc of a cell with the offsets of its arrays as arguments (the callers pass them with constant indices, so that no
+//  index into the parameters is formed at run time): UH, VH, WH (in, out), U, V, W (out), WL; bytes: flag4, wet, deep
+NHF_INL void nhf_velc(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, int a0, int a1, int a2, int a3, int a4,
+                      int a5, int a6, int a7, int a8, int a9)
 {
     const int k = g%P.nk + P.k0;
     const int j = (g/P.nk)%P.nj + P.j0;
     const int i = g/(P.nk*P.nj) + P.i0;
     const int n = nhf_c(P,i,j,k);
 
-    if(B[P.a[7]+n]==0)
+    if(B[a7+n]==0)
     return;
 
     const int q = nhf_s(P,i,j);
-    const int wet = B[P.a[8]+q];
-    const sfr wl = F[P.a[6]+q];
+    const int wet = B[a8+q];
+    const sfr wl = F[a6+q];
 
-    sfr uh = F[P.a[0]+n];
-    sfr vh = F[P.a[1]+n];
-    sfr wh = F[P.a[2]+n];
+    sfr uh = F[a0+n];
+    sfr vh = F[a1+n];
+    sfr wh = F[a2+n];
 
-    if(wet==1 && (P.a532==1 || (P.a532==2 && B[P.a[9]+q]==0)))
+    if(wet==1 && (P.a532==1 || (P.a532==2 && B[a9+q]==0)))
     {
     const sfr lim = P.a531*wl*nhf_sqrt(P.g981*wl);
     nhf_limit(uh,vh,wh,lim);
@@ -2424,7 +2497,7 @@ NHF_INL void nhk_vel(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     // B 60 1 (the river faces of a block, G 54): the limit per component next to dry cells and in shallow cells,
     // ti[11] on, r[55] 0.1 A 531 (velcalc)
     if(P.ti[11]==1)
-    if(B[P.a[8]+q+P.jmax]==0 || B[P.a[8]+q-P.jmax]==0 || B[P.a[8]+q+1]==0 || B[P.a[8]+q-1]==0 || B[P.a[9]+q]==0)
+    if(B[a8+q+P.jmax]==0 || B[a8+q-P.jmax]==0 || B[a8+q+1]==0 || B[a8+q-1]==0 || B[a9+q]==0)
     {
     const sfr lim = P.r[55]*wl*nhf_sqrt(P.g981*wl);
     uh = nhf_max(nhf_min(uh, lim), -lim);
@@ -2432,25 +2505,46 @@ NHF_INL void nhk_vel(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     wh = nhf_max(nhf_min(wh, lim), -lim);
     }
 
-    F[P.a[0]+n] = uh;
-    F[P.a[1]+n] = vh;
-    F[P.a[2]+n] = wh;
+    F[a0+n] = uh;
+    F[a1+n] = vh;
+    F[a2+n] = wh;
 
     if(wet==1)
     {
     const sfr w = nhf_abs(wl)>P.wdc ? wl : 1.0e20f;       // WLVL of nhflow_momentum_func.cpp: A 544 + 1e-6
 
-    F[P.a[3]+n] = uh/w;
-    F[P.a[4]+n] = vh/w;
-    F[P.a[5]+n] = wh/w;
+    F[a3+n] = uh/w;
+    F[a4+n] = vh/w;
+    F[a5+n] = wh/w;
     }
 
     else
     {
-    F[P.a[3]+n] = 0.0f;
-    F[P.a[4]+n] = 0.0f;
-    F[P.a[5]+n] = 0.0f;
+    F[a3+n] = 0.0f;
+    F[a4+n] = 0.0f;
+    F[a5+n] = 0.0f;
     }
+}
+
+NHF_INL void nhk_vel(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    nhf_velc(P,g,F,B,P.a[0],P.a[1],P.a[2],P.a[3],P.a[4],P.a[5],P.a[6],P.a[7],P.a[8],P.a[9]);
+}
+
+//  the momenta of the stage and their velocities in one pass (nhk_mom, then velcalc with its arrays in a[50..59]): a
+//  cell reads only its own momenta, which nhk_mom has just written; not with the implicit diffusion (A 512 2)
+NHF_INL void nhk_momv(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    nhk_mom(P,g,F,B,I);
+    nhf_velc(P,g,F,B,P.a[50],P.a[51],P.a[52],P.a[53],P.a[54],P.a[55],P.a[56],P.a[57],P.a[58],P.a[59]);
+}
+
+//  the corrections of the momenta and the velocities after the projection in one pass (nhk_pvel, then velcalc with its
+//  arrays in a[20..29])
+NHF_INL void nhk_pvelv(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    nhk_pvel(P,g,F,B,I);
+    nhf_velc(P,g,F,B,P.a[20],P.a[21],P.a[22],P.a[23],P.a[24],P.a[25],P.a[26],P.a[27],P.a[28],P.a[29]);
 }
 
 //  ---------------------------------------------------------------------------------------------- wetting and drying
@@ -2940,6 +3034,7 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(etaface,2) X(xface,3) X(yface,3) X(fzero,3) X(level,2) X(omega,2) X(fz,3) X(mom,3) X(vel,3) \
     X(ghost,1) X(ghost_a,1) X(ghost_b,1) X(wallp,1) X(reduce,1) X(wtarget,3) X(wrelax,3) \
     X(efcopy,3) X(sgf,3) X(sgw,3) X(sigma,3) X(prhs,3) X(pmat,3) X(padd,3) X(pvel,3) X(rmgrows,3) X(rmgback,3) \
+    X(momv,3) X(pvelv,3) X(rmgbadd,3) X(ghostm,1) \
     X(wd1,2) X(wdcopy,2) X(wd3,2) X(wd5,2) X(wdfx,2) X(wdfy,2) X(wd6,2) X(ghostb,1) \
     X(dmat,3) X(dback,3) X(mupd,3) \
     X(tpk,3) X(twet,1) X(tmat,3) X(tpost,3) X(tev,3) X(trelax,3) X(thles,3) X(tqcr,3) \
@@ -2947,7 +3042,9 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(sfdep,2) X(sqini,2) X(sfric,2) X(smlf,2) X(sbc,1) X(scopy,1) X(svel,3) X(sadvx,3) X(sadvy,3) X(srhs,3) X(spend,3) \
     X(sasm,2) X(srhsw,2) X(sfup,2) X(seta,2) X(scell,2) X(sred,1) X(swet,2) X(sev,3) X(sadvbc,1) X(sasmbc,1) X(sbcd,1) X(sfupbc,1) X(slg,1) \
     X(tw,3) X(tq1,1) X(tw1,2) X(tom,2) X(tbv,1) X(tred,1) X(tco,1) X(tfl,2) X(trg,3) X(tfvk,3) X(tsub,2) X(trho,3) \
-    X(tbcf,2) X(tbcc,2) X(tn2,3) X(tgh,3) X(tsold,2) X(tst,1) X(tgv,1) X(mbfill,1) X(rivout,1) X(lvfill,1) X(lvmatch,1) X(lvrest,1)
+    X(tbcf,2) X(tbcc,2) X(tn2,3) X(tgh,3) X(tsold,2) X(tst,1) X(tgv,1) X(mbfill,1) X(rivout,1) X(lvfill,1) X(lvmatch,1) X(lvrest,1) \
+    X(krows,1) X(kupd,1) X(kbcl,1) X(kbz,1) X(kwd,1) X(kseed,1) X(kreach,1) X(kcnt,1) X(ksum,1) \
+    X(hdface,1) X(hdini,1) X(hdapl,1) X(hdr0,1) X(hdpart,1) X(hdsum,1) X(hdfin,1) X(hdupd,1) X(hdpupd,1) X(hdend,1)
 
 enum nhf_kernel {
 #define NHF_ENUM(name,kind) NHK_##name,
@@ -2991,11 +3088,15 @@ template<class PAR,class REAL> void nhf_par_from(PAR &Q,const nhf_host_par &H)
 //  the work items of a launch
 inline long nhf_items(int kernel,const nhf_host_par &H)
 {
-    if(kernel==NHK_ghost || kernel==NHK_ghost_a || kernel==NHK_ghost_b || kernel==NHK_wallp || kernel==NHK_ghostb || kernel==NHK_twet
+    if(kernel==NHK_ghost || kernel==NHK_ghostm || kernel==NHK_ghost_a || kernel==NHK_ghost_b || kernel==NHK_wallp || kernel==NHK_ghostb || kernel==NHK_twet
        || kernel==NHK_edge || kernel==NHK_edgewl || kernel==NHK_oflux || kernel==NHK_pair || kernel==NHK_sbc || kernel==NHK_scopy
        || kernel==NHK_sadvbc || kernel==NHK_sasmbc || kernel==NHK_sbcd || kernel==NHK_sfupbc || kernel==NHK_slg
        || kernel==NHK_tq1 || kernel==NHK_tbv || kernel==NHK_tco || kernel==NHK_tgv || kernel==NHK_mbfill || kernel==NHK_rivout
-       || kernel==NHK_lvfill || kernel==NHK_lvmatch || kernel==NHK_lvrest)
+       || kernel==NHK_lvfill || kernel==NHK_lvmatch || kernel==NHK_lvrest || kernel==NHK_krows || kernel==NHK_kupd
+       || kernel==NHK_kbcl || kernel==NHK_kbz || kernel==NHK_kwd || kernel==NHK_kseed
+       || kernel==NHK_kreach || kernel==NHK_kcnt || kernel==NHK_ksum || kernel==NHK_hdface || kernel==NHK_hdini
+       || kernel==NHK_hdapl || kernel==NHK_hdr0 || kernel==NHK_hdpart || kernel==NHK_hdsum || kernel==NHK_hdfin || kernel==NHK_hdupd
+       || kernel==NHK_hdpupd || kernel==NHK_hdend)
     return H.n;
     if(kernel==NHK_reduce || kernel==NHK_sred || kernel==NHK_tred || kernel==NHK_tst)
     return long(H.knox)*NHF_RED;
@@ -3041,6 +3142,10 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_pvel: for(long g=g0;g<g1;++g) nhk_pvel(P,int(g),F,B,I); break; \
     case NHK_rmgrows: for(long g=g0;g<g1;++g) nhk_rmgrows(P,int(g),F,B,I); break; \
     case NHK_rmgback: for(long g=g0;g<g1;++g) nhk_rmgback(P,int(g),F,B,I); break; \
+    case NHK_momv: for(long g=g0;g<g1;++g) nhk_momv(P,int(g),F,B,I); break; \
+    case NHK_pvelv: for(long g=g0;g<g1;++g) nhk_pvelv(P,int(g),F,B,I); break; \
+    case NHK_rmgbadd: for(long g=g0;g<g1;++g) nhk_rmgbadd(P,int(g),F,B,I); break; \
+    case NHK_ghostm: for(long g=g0;g<g1;++g) nhk_ghostm(P,int(g),F,B,I); break; \
     case NHK_wd1: for(long g=g0;g<g1;++g) nhk_wd1(P,int(g),F,B,I); break; \
     case NHK_wdcopy: for(long g=g0;g<g1;++g) nhk_wdcopy(P,int(g),F,B,I); break; \
     case NHK_wd3: for(long g=g0;g<g1;++g) nhk_wd3(P,int(g),F,B,I); break; \
@@ -3112,6 +3217,25 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_lvfill: for(long g=g0;g<g1;++g) nhk_lvfill(P,int(g),F,B,I); break; \
     case NHK_lvmatch: for(long g=g0;g<g1;++g) nhk_lvmatch(P,int(g),F,B,I); break; \
     case NHK_lvrest: for(long g=g0;g<g1;++g) nhk_lvrest(P,int(g),F,B,I); break; \
+    case NHK_krows: for(long g=g0;g<g1;++g) nhk_krows(P,int(g),F,B,I); break; \
+    case NHK_kupd: for(long g=g0;g<g1;++g) nhk_kupd(P,int(g),F,B,I); break; \
+    case NHK_kbcl: for(long g=g0;g<g1;++g) nhk_kbcl(P,int(g),F,B,I); break; \
+    case NHK_kbz: for(long g=g0;g<g1;++g) nhk_kbz(P,int(g),F,B,I); break; \
+    case NHK_kwd: for(long g=g0;g<g1;++g) nhk_kwd(P,int(g),F,B,I); break; \
+    case NHK_kseed: for(long g=g0;g<g1;++g) nhk_kseed(P,int(g),F,B,I); break; \
+    case NHK_kreach: for(long g=g0;g<g1;++g) nhk_kreach(P,int(g),F,B,I); break; \
+    case NHK_kcnt: for(long g=g0;g<g1;++g) nhk_kcnt(P,int(g),F,B,I); break; \
+    case NHK_ksum: for(long g=g0;g<g1;++g) nhk_ksum(P,int(g),F,B,I); break; \
+    case NHK_hdface: for(long g=g0;g<g1;++g) nhk_hdface(P,int(g),F,B,I); break; \
+    case NHK_hdini: for(long g=g0;g<g1;++g) nhk_hdini(P,int(g),F,B,I); break; \
+    case NHK_hdapl: for(long g=g0;g<g1;++g) nhk_hdapl(P,int(g),F,B,I); break; \
+    case NHK_hdr0: for(long g=g0;g<g1;++g) nhk_hdr0(P,int(g),F,B,I); break; \
+    case NHK_hdpart: for(long g=g0;g<g1;++g) nhk_hdpart(P,int(g),F,B,I); break; \
+    case NHK_hdsum: for(long g=g0;g<g1;++g) nhk_hdsum(P,int(g),F,B,I); break; \
+    case NHK_hdfin: for(long g=g0;g<g1;++g) nhk_hdfin(P,int(g),F,B,I); break; \
+    case NHK_hdupd: for(long g=g0;g<g1;++g) nhk_hdupd(P,int(g),F,B,I); break; \
+    case NHK_hdpupd: for(long g=g0;g<g1;++g) nhk_hdpupd(P,int(g),F,B,I); break; \
+    case NHK_hdend: for(long g=g0;g<g1;++g) nhk_hdend(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

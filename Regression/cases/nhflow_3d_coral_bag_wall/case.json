@@ -1,0 +1,27 @@
+{
+ "description": "closed bag of coral.txt as a wall of the water in NHFLOW (Z 40 1, bag ... wall): a cylinder on a cone hung from the ground, a tenth of its water pumped out, in a current from a hydrograph; the projection of every stage iterated with CORAL's step, A 520 2 switched to 1.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 60,
+ "files": [
+  "coral.txt",
+  "hydrograph.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "coral",
+  "bag",
+  "wall",
+  "current",
+  "mpi"
+ ],
+ "covers": [
+  "coral_cage_wall",
+  "coral_thin_wall",
+  "coupling::wall_solve, wall_accept",
+  "net_system::set_wall (coral_net_wall.cpp)",
+  "nhflow_moving_wall"
+ ],
+ "architect": "Hans Bihs"
+}

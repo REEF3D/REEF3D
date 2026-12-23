@@ -1,0 +1,17 @@
+{
+ "description": "Wave breaking with the explicit step (A 210 3) and the non-hydrostatic pressure A 220 2: a solitary wave (H 0.2 m on 0.5 m of water) that breaks on a 1:8 slope onto a shelf with a 2 cm step over half of its width, 220 x 20 cells; A 246 1 (a cell the level of which rises faster than 0.6 sqrt(g h) in a stage is hydrostatic to the end of the step), about 80 breaking cells in 180 of the 900 steps. The CPU run of the device cases.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 900,
+ "tags": [
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "breaking"
+ ],
+ "covers": [
+  "sflow_eta::breaking with the explicit step (A 246 1)"
+ ],
+ "architect": "Hans Bihs"
+}

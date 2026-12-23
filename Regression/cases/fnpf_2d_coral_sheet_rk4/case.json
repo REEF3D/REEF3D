@@ -1,0 +1,7 @@
+{
+ "base": "fnpf_2d_coral_sheet",
+ "ctrl_set": {"A 310": "4"},
+ "description": "fnpf_2d_coral_sheet with the classical RK4 (A 310 4): the pressure of the strip at the stage times 0, 1/2, 1/2, 1.",
+ "tags": ["2d", "fnpf", "waves", "floating", "coral"],
+ "covers": ["the RK4 stage times of fdm_fnpf::lidt (fnpf_rk::stage_tendency)"]
+}

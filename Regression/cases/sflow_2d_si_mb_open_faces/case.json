@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_mb_open_faces",
+ "ctrl_add": [
+  "A 210 11",
+  "A 227 0.55",
+  "B 60 0"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "river",
+  "quick"
+ ],
+ "description": "sflow_2d_mb_open_faces semi-implicit (A 210 11) and without an in- or outflow of the native grid (B 60 0): the discharge through the -i face of block 1 and the water level at the +i face of block 2 (G 54) as boundary faces of the eta system; before, SFLOW (explicit and semi-implicit) kept them closed with B 60 0 (Qin and Qout 0 in REEF3D_SFLOW_SI.dat); the same solution as with B 60 1 to round-off.",
+ "covers": [
+  "sflow_amr::patch_objects: B 60 of a block with G 54 faces",
+  "sflow_momentum_SI::bc_setup: in- and outflow faces of the blocks"
+ ],
+ "architect": "Hans Bihs"
+}

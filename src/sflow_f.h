@@ -121,6 +121,7 @@ private:
     void device_mb_si_step(lexer*, ghostcell*);
     void device_mb_si_solve();
     void device_mb_si_solve_gpu();
+    bool device_mb_si_guess(const std::vector<class sflow_device*>&);
     bool device_mb_si_timestep(lexer*, ghostcell*);
     bool device_mb_outputs(lexer*, fdm2D*, ghostcell*);
     bool device_mb_max_active() const;                  // the maxima of the run on the devices of the blocks

@@ -8,7 +8,7 @@
  },
  "same_as": "nhflow_3d_si_blockform_skew",
  "same_as_rtol": 0.0002,
- "description": "nhflow_3d_si_blockform_skew on the reference device in single precision (N 60 2): the hydrostatic semi-implicit step of the device (nhflow_device_si.cpp, nhflow_device_kernels_si.h; the eta system solved by the host).",
+ "description": "nhflow_3d_si_blockform_skew on the reference device in single precision (N 60 2): the hydrostatic semi-implicit step of the device (nhflow_device_si.cpp, nhflow_device_kernels_si.h; the eta system on the device: its rows, the Krylov solve and the update on the GPU, the wet pattern by the host).",
  "tags": [
   "3d",
   "nhflow",
@@ -19,5 +19,6 @@
  "covers": [
   "NHFLOW device path (N 60): the semi-implicit step, single precision"
  ],
- "architect": "Hans Bihs"
+ "architect": "Hans Bihs",
+ "check_rtol": 0.0001
 }

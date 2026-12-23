@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase41_st4_cap",
+ "env": {
+  "REEF3D_SEASTATE_ST4_COLD": "1"
+ },
+ "same_as": "seastate_2d_phase41_st4_cap",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase41_st4_cap (A 732 3 with cells of the maximum energy on the reference device: the second evaluation of a scaled cell, k_cswind, from the root of the fill) with every fixed point from 0 (REEF3D_SEASTATE_ST4_COLD): the same within 1e-4 per bin (1.7e-6 found)",
+ "covers": [
+  "0109: the second evaluation of a scaled cell from the root the fill left in q4[3], q4[4]"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ]
+}

@@ -22,5 +22,6 @@
  "covers": [
   "NHFLOW device path (N 60): the tracers and the density of the semi-implicit step"
  ],
- "architect": "Hans Bihs"
+ "architect": "Hans Bihs",
+ "check_rtol": 0.0001
 }

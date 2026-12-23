@@ -4,7 +4,7 @@
 # The kernel text of REEF3D::CFD on a device (src/cfd_device_kernels.h) as the Metal compiler gets it
 # (src/cfd_device_metal.cpp: prelude + cfd_kernel_source + one entry per kernel), checked on any machine:
 # the text is compiled as C++ with the words of the Metal Shading Language mapped to C++ (constant, device,
-# kernel, uchar, precise::sin, the [[buffer(n)]] attributes) and the warnings for a double sneaking into
+# kernel, uchar, precise::sin, cos and exp, the [[buffer(n)]] attributes) and the warnings for a double sneaking into
 # the single precision arithmetic turned into errors. This is not the Metal compiler: it catches a text
 # that does not survive the stringification, a name the prelude does not define, a double literal and a name
 # that is a type or keyword of the Metal Shading Language (a parameter called half).
@@ -49,7 +49,8 @@ with tempfile.TemporaryDirectory() as tmp:
 #include <cmath>
 typedef unsigned char uchar;
 typedef unsigned int uint;
-namespace precise { inline float sin(float x){return std::sin(x);} }
+namespace precise { inline float sin(float x){return std::sin(x);} inline float cos(float x){return std::cos(x);}
+                    inline float exp(float x){return std::exp(x);} }
 using std::sqrt;
 #define constant const
 #define device
@@ -57,7 +58,7 @@ using std::sqrt;
 '''
     entries = ""
     for n in names:
-        entries += ("kernel void k_%s(constant cfk_par &P, device float *F, const device uchar *B, uint g)\n"
+        entries += ("kernel void k_%s(constant cfk_par &P, device float *F, device uchar *B, uint g)\n"
                     "{\n    cfk_%s(P,int(g),F,B);\n}\n" % (n, n))
     full = emu + prelude + "\n" + text + "\n" + entries
     t = os.path.join(tmp, "msl_as_cpp.cpp")

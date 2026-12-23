@@ -25,6 +25,8 @@ Architect: Hans Bihs
 #include"cfd_device_kernels.h"
 #include <vector>
 #include <cstdlib>
+#include <cstring>
+#include <unistd.h>
 
 //  The reference devices of REEF3D::CFD on a device (N 60 2, 3): the kernels of
 //  cfd_device_kernels.h in loops on the CPU, on arrays of the precision of the
@@ -36,7 +38,7 @@ namespace
 template<class REAL,class PAR> class cfd_device_ref final : public cfd_device
 {
 public:
-    typedef void (*runner)(int,const PAR&,REAL*,const unsigned char*,long,long);
+    typedef void (*runner)(int,const PAR&,REAL*,unsigned char*,long,long);
 
     explicit cfd_device_ref(runner r) : run(r) {}
 
@@ -67,6 +69,36 @@ public:
         PAR P;
         cfk_par_from<PAR,REAL>(P,H);
         run(kernel,P,F.data()+rbase,B.data()+bbase,0,cfk_items(kernel,H));
+    }
+
+    ~cfd_device_ref() override
+    {
+        std::free(fx);
+    }
+
+    unsigned char* fixed(long nbyte) override
+    {
+        if(fx!=nullptr)
+        return nbyte<=fxn ? fx : nullptr;
+
+        const long page = sysconf(_SC_PAGESIZE)>0 ? sysconf(_SC_PAGESIZE) : 16384;
+        const long len = ((nbyte>0 ? nbyte : 16)+page-1)/page*page;
+        void *m = nullptr;
+        if(posix_memalign(&m,size_t(page),size_t(len))!=0)
+        return nullptr;
+        fx = static_cast<unsigned char*>(m);
+        fxn = len;
+        std::memset(fx,0,size_t(len));
+        return fx;
+    }
+
+    void launch_fixed_at(int kernel,const cfd_host_par &H,long rbase,int) override
+    {
+        if(fx==nullptr)
+        return;
+        PAR P;
+        cfk_par_from<PAR,REAL>(P,H);
+        run(kernel,P,F.data()+rbase,fx,0,cfk_items(kernel,H));
     }
 
     void put(long off,const double *src,long n) override
@@ -128,6 +160,8 @@ private:
     runner run;
     std::vector<REAL> F;
     std::vector<unsigned char> B;
+    unsigned char *fx = nullptr;      // the fixed block
+    long fxn = 0;
 };
 
 }
@@ -160,6 +194,8 @@ public:
     long view_base() const override {return rb;}
     cfd_device* root() override {return root_;}
     long view_bytes() const override {return bbs;}
+    unsigned char* fixed(long nbyte) override {return root_->fixed(nbyte);}
+    void launch_fixed(int kernel,const cfd_host_par &H) override {root_->launch_fixed_at(kernel,H,rb,id);}
 
 private:
     cfd_device *root_;

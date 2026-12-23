@@ -1,0 +1,7 @@
+{
+ "base": "fnpf_3d_coral_sheet",
+ "np": 2,
+ "description": "fnpf_3d_coral_sheet on 2 ranks, the cut across the mat: the heights under the facets summed over the ranks, the copies of the model bit for bit the same.",
+ "tags": ["3d", "fnpf", "waves", "floating", "coral", "mpi"],
+ "covers": ["coral_sheet_fnpf::match and heights over a rank boundary"]
+}

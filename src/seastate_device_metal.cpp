@@ -465,6 +465,8 @@ kernel void k_ccell(constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buf
     const int c = ce[5*e+1];
     sdt_cell(T,c,rows,kc,cg,depth,us,cs,tf,cp,rc,slot,s4);
     sdc_unscale(T,c,cp);
+    if(T.mp!=0)
+    slot[c] = cp[c*16]>0.0f ? cs[c] : -1;           // 0104: scaled to the maximum, its DIA evaluated (k_cmpcell)
     cp[c*16+1] = float(int(cp[c*16+1]) | 1);        // filled: the terms of the scaled spectrum are written
     if(ce[5*e+4]>=2)
     hj[ce[5*e]] = cp[c*16+2];
@@ -495,6 +497,7 @@ kernel void k_cswind(constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[bu
 }
 
 kernel void k_cbins(constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buffer(2)]], const device float *Np [[buffer(4)]],
+                    const device float *N0p [[buffer(0)]], const device int *off0 [[buffer(10)]],
                     const device int *off [[buffer(5)]], const device float *tf [[buffer(8)]], const device int *ce [[buffer(9)]],
                     const device int *capS [[buffer(11)]], const device int *cs [[buffer(12)]], const device float *kc [[buffer(14)]],
                     const device float *us [[buffer(16)]], const device float *cp [[buffer(17)]], const device float *rc [[buffer(18)]],
@@ -506,9 +509,13 @@ kernel void k_cbins(constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buf
     const int e = G.off + int(g.y), m = int(g.x);
     if(int(g.y)>=G.cnt || m>=T.ndir || !sdc_do(ce,capS,e))
     return;
-    if(ce[5*e+4]==1 && (m<G.ma || m>=G.ma+G.nq))
+    // 0104: with the DIA of A 769 2 the terms of all directions (A, B), those of the quadrant kept (mode 1)
+    sdt_par Tc = T;
+    Tc.wa = G.ma;
+    Tc.wn = ce[5*e+4]>=2 ? 0 : G.nq;
+    if(T.mp==0 && !sdt_kw(Tc,m))
     return;
-    sdt_bins(T,ce[5*e+1],m,Np,Np,off,off,kc,us,cs,tf,col,cp,rc,Sd,Ld,tab,kept,A,B);
+    sdt_bins(Tc,ce[5*e+1],m,Np,T.mp!=0 ? N0p : Np,off,T.mp!=0 ? off0 : off,kc,us,cs,tf,col,cp,rc,Sd,Ld,tab,kept,A,B);
 }
 
 // stage 8: the DIA of A 769 2 of one cell per threadgroup (sdm_* of seastate_device_kernels.h), cells cell0 + the
@@ -520,6 +527,7 @@ kernel void k_mpcell(constant sdk_par &P [[buffer(0)]], const device float *N [[
                      device float *NS [[buffer(13)]], const device int *cs [[buffer(16)]],
                      device float *kept [[buffer(22)]], const device int *col [[buffer(23)]],
                      const device float *Np [[buffer(24)]], const device int *off [[buffer(26)]],
+                     const device float *qt [[buffer(29)]],
                      constant sdt_par &T [[buffer(30)]], threadgroup float *tg [[threadgroup(0)]],
                      uint gc [[threadgroup_position_in_grid]], uint t [[thread_position_in_threadgroup]],
                      uint nt [[threads_per_threadgroup]])
@@ -531,7 +539,7 @@ kernel void k_mpcell(constant sdk_par &P [[buffer(0)]], const device float *N [[
     const int it = int(t), nth = int(nt);
     const device float *Nc = (T.pool!=0 ? Np : N) + sdt_nb(T,c,cs,off);
     for(int b=it; b<P.nbin; b+=nth)
-    sdm_load(b,Nc,tg);
+    sdm_load(T,b,Nc,qt,tg);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for(int l=it; l<P.nsig; l+=nth)
     sdm_row(P,l,fr,tg);
@@ -549,6 +557,45 @@ kernel void k_mpcell(constant sdk_par &P [[buffer(0)]], const device float *N [[
     sdm_pass2(P,T,c,b,fr,cs,col,kept,tg);
 }
 
+// 0104: k_mpcell of the cells the maximum energy scales within the sweeps (after k_cbins): the spectra from the pool
+kernel void k_cmpcell(constant sdk_par &P [[buffer(0)]], constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buffer(2)]],
+                      const device float *Np [[buffer(4)]], const device int *off [[buffer(5)]], const device float *tab [[buffer(6)]],
+                      const device float *depth [[buffer(7)]], const device int *ce [[buffer(9)]], const device int *capS [[buffer(11)]],
+                      const device int *cs [[buffer(12)]], const device float *kc [[buffer(14)]], const device int *slot [[buffer(19)]],
+                      device float *kept [[buffer(21)]], const device int *col [[buffer(22)]], const device float *fr [[buffer(23)]],
+                      device float *NS [[buffer(24)]], const device float *A [[buffer(25)]], const device float *B [[buffer(26)]],
+                      threadgroup float *tg [[threadgroup(0)]],
+                      uint i [[threadgroup_position_in_grid]], uint t [[thread_position_in_threadgroup]],
+                      uint nt [[threads_per_threadgroup]])
+{
+    const int e = G.off + int(i), c = ce[5*e+1];
+    if(!sdc_do(ce,capS,e) || slot[c]<0)
+    return;
+
+    sdt_par Tc = T;
+    Tc.wa = G.ma;
+    Tc.wn = ce[5*e+4]>=2 ? 0 : G.nq;
+    const int it = int(t), nth = int(nt);
+    const device float *Nc = Np + sdt_nb(T,c,cs,off);
+    for(int b=it; b<P.nbin; b+=nth)
+    sdm_load(Tc,b,Nc,tab,tg);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(int l=it; l<P.nsig; l+=nth)
+    sdm_row(P,l,fr,tg);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if(it==0)
+    sdm_cons(P,c,kc,depth,tg);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(int k=it; k<P.nrow*P.ndir; k+=nth)
+    sdm_s(P,k,fr,tg);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(int b=it; b<P.nbin; b+=nth)
+    sdm_pass1(P,Tc,c,b,fr,A,B,slot,NS,cs,col,kept,tg);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(int b=it; b<P.nbin; b+=nth)
+    sdm_pass2(P,Tc,c,b,fr,cs,col,kept,tg);
+}
+
 kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[buffer(6)]],
                    const device float *L [[buffer(7)]], const device int *slot [[buffer(12)]],
                    const device int *cs [[buffer(16)]], device float *kept [[buffer(22)]],
@@ -560,10 +607,10 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
 
 )MSL";
 
-    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_MPCELL, PS_QLOAD, PS_QSTORE, PS_CSCALE, PS_CROWS, PS_CCELL, PS_CBINS, PS_HROW, PS_HSLOT, PS_SWEEPF, PS_SWIND, PS_CSWIND, PS_N};
+    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_MPCELL, PS_QLOAD, PS_QSTORE, PS_CSCALE, PS_CROWS, PS_CCELL, PS_CBINS, PS_HROW, PS_HSLOT, PS_SWEEPF, PS_SWIND, PS_CSWIND, PS_CMPCELL, PS_N};
     const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg","k_mpr","k_trows","k_tcell","k_tbins","k_tadd",
                                   "k_sweep","k_tgather","k_sweepq","k_snap","k_mpcell","k_qload","k_qstore","k_cscale",
-                                  "k_crows","k_ccell","k_cbins","k_hrow","k_hslot","k_sweepf","k_swind","k_cswind"};
+                                  "k_crows","k_ccell","k_cbins","k_hrow","k_hslot","k_sweepf","k_swind","k_cswind","k_cmpcell"};
 
     //  device, queue and kernels: once per process
     struct metal_ctx
@@ -685,6 +732,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             tgbytes = ((size_t(sdk_kern::sdm_floats(K))*4 + 15)/16)*16;
             mpcell = mp && sdk_kern::sdm_fits(K)!=0
                   && tgbytes<=size_t(msg<nsuint>(ctx.device,SDK_SEL("maxThreadgroupMemoryLength")));
+            mpdia = mpcell;
 
             const size_t nb = size_t(ns)*g.nbin;
             //  N, the DIA results (S and L, A 769 2: G and L) per cell and bin and the scratch of the interactions from
@@ -1011,7 +1059,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 // 0094: the cells the maximum energy scales; 0103: all before the first diagonal: the scaling and the terms of
                 // a cell need its own spectrum alone, and the cells of the diagonals before it do not read it (upwind)
                 if(!capv.empty())
-                encode_caps(e,0,int(capv.size()),Q.ma,Q.nq);
+                encode_caps(e,0,int(capv.size()),Q.ma,Q.nq,P.rdt);
                 bind_sweep();
 
                 nsuint w = msg<nsuint>(ctx.ps[kps],SDK_SEL("maxTotalThreadsPerThreadgroup"));
@@ -1166,7 +1214,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                             const int qq = capv[ci].q;
                             while(cj<capv.size() && capv[cj].step==k && capv[cj].q==qq)
                             ++cj;
-                            encode_caps(e,int(ci),int(cj),Q[qq].ma,Q[qq].nq);
+                            encode_caps(e,int(ci),int(cj),Q[qq].ma,Q[qq].nq,Q[qq].rdt);
                             ci = cj;
                         }
                         bind(e,bNq,1); bind(e,n0q(),2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
@@ -1341,7 +1389,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
         size_t nce = 0;
 
         //  0094: the entries a .. b-1 (one step and quadrant: directions ma .. ma+nq-1): scaled, then their terms
-        void encode_caps(obj e, int a, int b, int ma, int nq)
+        void encode_caps(obj e, int a, int b, int ma, int nq, float rdt)
         {
             const int cnt = b-a;
             if(cnt<=0)
@@ -1351,6 +1399,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
             sdk_kern::sdt_par Tn = T;
             Tn.pool = 1;
+            Tn.rdt = rdt;
             struct {int off, cnt, ma, nq;} G = {a,cnt,ma,nq};
             msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&P,(nsuint)sizeof(P),(nsuint)0);
             msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&Tn,(nsuint)sizeof(Tn),(nsuint)1);
@@ -1380,8 +1429,29 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             }
             msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_CCELL]);
             dispatch1(e,PS_CCELL,cnt);
+            // 0104: N_old for A of A 769 2 (k_cbins), then its DIA of the scaled cells, one threadgroup per cell
+            const bool dmp = mp && mpcell;
+            if(dmp)
+            {
+                bind(e,bpN0,0); bind(e,boff0,10); bind(e,bSA,25); bind(e,bSB,26);
+            }
+            else
+            {
+                bind(e,bpN,0); bind(e,boff,10);
+            }
             msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_CBINS]);
             dispatch2(e,PS_CBINS,K.ndir,cnt);
+            if(dmp)
+            {
+                msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_CMPCELL]);
+                msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&K,(nsuint)sizeof(K),(nsuint)0);
+                bind(e,bfr,23); bind(e,bNS,24);
+                msg<void>(e,SDK_SEL("setThreadgroupMemoryLength:atIndex:"),(nsuint)tgbytes,(nsuint)0);
+                nsuint wm = msg<nsuint>(ctx.ps[PS_CMPCELL],SDK_SEL("maxTotalThreadsPerThreadgroup"));
+                if(wm>1024) wm = 1024;
+                const mtl_size gridm = {(nsuint)cnt,1,1}, groupm = {wm,1,1};
+                msg<void>(e,SDK_SEL("dispatchThreadgroups:threadsPerThreadgroup:"),gridm,groupm);
+            }
         }
 
         obj bTe = nullptr, biq = nullptr, bis = nullptr;
@@ -1444,7 +1514,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             Tn.ncell = n;
             Tn.rdt = rdt;
             Tn.pool = pool_read() ? 1 : 0;
-            if(Tn.pool==1 && qread && !mp && bNq && btab)
+            if(Tn.pool==1 && qread && (!mp || mpcell) && bNq && btab)
             Tn.pool = 2;                            // 0096: the spectra from the quadrant blocks of the sweeps
             const bool fromp = gather && sset && bpN;
             obj cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
@@ -1459,7 +1529,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             // stage 3: the spectra, N_old, k and c_g from the pools and the sweep arrays
             if(fromp)
             {
-                bind(e,Tn.pool==2 ? bNq : bpN,24); bind(e,bpN0,25); bind(e,boff,26); bind(e,boff0,27); bind(e,bsk,28); bind(e,bscg,29);
+                bind(e,Tn.pool==2 ? bNq : bpN,24); bind(e,Tn.pool==2 ? n0q() : bpN0,25); bind(e,boff,26); bind(e,boff0,27); bind(e,bsk,28); bind(e,bscg,29);
                 bind(e,btab ? btab : bdum,30);
                 kernel_t(e,PS_TGATHER,Tn);
                 dispatch2(e,PS_TGATHER,Tn.pool!=0 ? T.nsig : T.nbin,n);
@@ -1514,6 +1584,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             if(mp && mpcell)
             {
                 //  stage 8: one threadgroup per cell, the moments, both passes, the ratios and the add in it
+                bind(e,btab ? btab : bdum,29);
                 kernel(e,PS_MPCELL,Kn);
                 msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&Tn,(nsuint)sizeof(Tn),(nsuint)30);
                 msg<void>(e,SDK_SEL("setThreadgroupMemoryLength:atIndex:"),(nsuint)tgbytes,(nsuint)0);

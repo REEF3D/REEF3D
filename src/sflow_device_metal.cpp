@@ -800,6 +800,15 @@ kernel void k_sis_max(constant sfl_par &P [[buffer(0)]],
     sis_max(P,int(g.x),int(g.y),eta,el,dep,U,V,wet,fl,sc,me,mte,mh,mu,mtu,md,mdl,mf,mc,muv,mw,mpa);
 }
 
+kernel void k_sis_guess(constant sfl_par &P [[buffer(0)]],
+                  device float *d [[buffer(1)]], const device float *eta [[buffer(2)]],
+                  const device float *el [[buffer(3)]], const device float *dep [[buffer(4)]],
+                  const device uchar *wet [[buffer(5)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_guess(P,int(g.x),int(g.y),d,eta,el,dep,wet);
+}
+
 kernel void k_sis_wd_back(constant sfl_par &P [[buffer(0)]],
                   device float *pw [[buffer(1)]], const device float *pw0 [[buffer(2)]],
                   uint2 g [[thread_position_in_grid]])

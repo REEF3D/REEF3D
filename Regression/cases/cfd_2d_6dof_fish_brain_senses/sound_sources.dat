@@ -1,0 +1,4 @@
+# an infrasound ahead of the fish
+water 1500 1000
+grid -4 8 0 0.02 -4 5 0.25
+tone 4.0 0.0 0.75 12 400 0.3 1.5

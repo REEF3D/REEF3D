@@ -1,7 +1,7 @@
 // Standalone check of the brain of a deforming 6DOF body (X 193, src/6DOF_brain.cpp) in closed loop with a
 // kinematic swimmer: no MPI, no REEF3D solver.
 // Build:  g++ -O2 -std=c++17 -I../../src -I../../ThirdParty/eigen-5.0.0 -DEIGEN_MPL2_ONLY brain_test.cpp -o brain_test
-// Run:    ./brain_test
+// Run:    ./brain_test          (./brain_test --dump file: the senses and decisions for fish_senses_check.py)
 // The swimmer (L = 1 m, f0 = 1 Hz, in the x-z plane): the gait follows the targets of the brain with
 // critically damped dynamics, the speed of the gait f a L with 0.8 s, the speed through the water s U_g
 // (s = 0.48 L per beat as the 2D swimmer of validation 08; a gliding body slows down with 2.5 s), the turn
@@ -19,6 +19,7 @@
 // while gliding).
 // Architect: Hans Bihs
 #include"../../src/6DOF_brain.cpp"
+#include"../../src/6DOF_brain_net.cpp"
 
 #include<cstdio>
 #include<iostream>
@@ -29,6 +30,7 @@
 #include<algorithm>
 
 static int nfail = 0, npass = 0;
+static const double pi_ = 3.14159265358979323846;
 static void check(bool ok, const std::string &what)
 {
     if(ok) ++npass;
@@ -57,6 +59,7 @@ struct swimmer
     std::vector<sixdof_brain::record> rec;      // the record of the brain at each decision
     std::vector<std::array<double,4> > track;   // t, x, z, h
     int nesc = 0;
+    std::function<void(sixdof_brain&, const swimmer&, double)> cue;     // what the ear hears and the nose smells, before a decision
 
     void target(const sixdof_brain::decision &d, bool two)
     {
@@ -146,6 +149,8 @@ struct swimmer
             sixdof_brain::decision e = B.reflex(t, g[0], g[1], g[2]);
             if(e.on || B.due(t))
             {
+                if(cue && !e.on)
+                cue(B, *this, t);
                 sixdof_brain::decision d = e.on ? e : B.decide(t, g[0], g[1], g[2], vis.empty() ? nullptr : &vis);
                 if(d.on)
                 {
@@ -185,8 +190,67 @@ static double mean_dist(const swimmer &S, double t0, std::function<std::array<do
     return n>0 ? sum/n : 0.0;
 }
 
-int main()
+// what the brain perceived and decided at each decision, a line of JSON as over the link of X 191, for the check of the Python
+// form of the brain (fish_senses_check.py): a fish that smells and hears
+static int dump(const char *file)
 {
+    FILE *f = std::fopen(file,"w");
+    if(!f)
+    return 1;
+    for(int c=0; c<3; ++c)
+    {
+        swimmer S; S.cx = 0.2; S.cz = c==1 ? 0.05 : 0.0; S.x = 9.0; S.z = 4.5; S.h = 2.0; S.probes = (c==1);
+        std::vector<sixdof_brain::target_point> tp;
+        if(c==2) tp.push_back({0.0, 6.0, 0.0, 5.5});
+        sixdof_brain B = brain(0.5, 0.0, tp);
+        B.set_nose(0.02);
+        B.set_ear(0.01, 0.5);
+        std::fprintf(f,"{\"hello\":1,\"L\":1.0,\"f0\":1.0,\"rho\":1000.0,\"U_des\":0.5,\"b_max\":1.0,\"D\":0.0,\"th_esc\":0.0,\"twoD\":1,\"kappa\":%d,\"c_th\":0.02,\"flee_lo\":0.01,\"flee_hi\":0.5}\n",c==1 ? 1 : 0);
+        double cp = 0.0, cm = 0.0, lo = 0.0, hi = 0.0;
+        Eigen::Vector3d d = Eigen::Vector3d::Zero();
+        S.cue = [&](sixdof_brain &b, const swimmer &q, double t)
+        {
+            const double y = q.z - 3.0 - 0.4*std::sin(0.3*q.x - 0.1*t), s = 0.4, k = q.x>0.0 ? 0.1*std::exp(-0.5*y*y/s/s) : 0.0;
+            cp = k*(1.0 - 0.06*y/s/s*std::cos(q.h)); cm = k*(1.0 + 0.06*y/s/s*std::cos(q.h));
+            lo = (t>25.0 && t<27.0) ? 0.02 : 0.001; hi = (t>40.0 && t<41.0) ? 0.8 : 0.1;
+            d = Eigen::Vector3d(1.0, 0.0, 0.5).normalized();
+            b.smell(0.1, cp, cm);
+            b.hear(lo, hi, d);
+        };
+        double t = 0.0;
+        while(t<60.0)
+        {
+            const size_t n = S.rec.size();
+            S.run(B, t, t + 0.01);
+            if(S.rec.size()==n)
+            continue;
+            const sixdof_brain::perception &q = B.perceived();
+            const sixdof_brain::record &r = B.last();
+            std::fprintf(f,"{\"t\":%.17g,\"f\":%.17g,\"a\":%.17g,\"b\":%.17g,\"pos\":[%.17g,0.0,%.17g],\"axis\":[%.17g,0.0,%.17g],\"lat\":[%.17g,0.0,%.17g],\"U\":%.17g,",
+                         r.t,S.g[0],S.g[1],S.g[2],q.c(0),q.c(2),q.ex(0),q.ex(2),q.el(0),q.el(2),q.U);
+            if(q.target)
+            std::fprintf(f,"\"target\":[%.17g,0.0,%.17g],",q.T(0),q.T(2));
+            for(int w=0; w<4; ++w)
+            {
+                std::fprintf(f,"\"%s\":[",w==0 ? "ll_p" : (w==1 ? "ll_s" : (w==2 ? "ll_side" : "ll_ua")));
+                const size_t m = (w==3) ? q.llua.size() : q.llp.size();
+                for(size_t k=0; k<m; ++k)
+                std::fprintf(f,"%.17g%s",w==0 ? q.llp[k] : (w==1 ? B.ll_s()[k] : (w==2 ? double(B.ll_side()[k]) : q.llua[k])),k+1<m ? "," : "");
+                std::fprintf(f,"],");
+            }
+            std::fprintf(f,"\"c_p\":%.17g,\"c_m\":%.17g,\"a_lo\":%.17g,\"a_hi\":%.17g,\"sound_dir\":[%.17g,0.0,%.17g],\"own\":{\"f\":%.17g,\"a\":%.17g,\"b\":%.17g,\"mode\":%d}}\n",
+                         q.cp,q.cm,q.hlo,q.hhi,q.hdir(0),q.hdir(2),r.Ff,r.Fa,r.Fb,r.mode);
+        }
+    }
+    std::fclose(f);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if(argc>2 && std::string(argv[1])=="--dump")
+    return dump(argv[2]);
+
     // 1. station in a current of 0.2 m/s along x: the estimate and the station
     {
         swimmer S; S.cx = 0.2;
@@ -678,6 +742,153 @@ int main()
         check(S.nesc==1 && tesc>=15.0/fs && tesc<=15.1/fs + 1.0e-9, "a short stimulus (L "+std::to_string(Ls)+" m, f0 "+std::to_string(fs)+" Hz): "+std::to_string(S.nesc)+" escape, "+std::to_string((tesc - 15.0/fs)*1000.0)+" ms after its start (within 0.1 T)");
     }
 
+    // 5b. hearing (W 60): at a station in a current, a source 6 m upstream sounds from 20 s to 24 s: infrasound of
+    // 0.03 m/s2 drives the fish away downstream and it comes back; a sound of 1 m/s2 at 20-380 Hz it only hears (the third run: silent)
+    {
+        double away[3], back[3], hi = 0.0, xe[3];
+        int nfl[3] = {0, 0, 0};
+        for(int c=0; c<3; ++c)
+        {
+            swimmer S; S.cx = 0.1; S.x = 6.0;
+            sixdof_brain B = brain(0.5, 0.0, {{0.0, 6.0, 0.0, 3.0}});
+            B.set_ear(0.01, 0.0);
+            S.cue = [&](sixdof_brain &b, const swimmer &q, double t)
+            {
+                const Eigen::Vector3d d = Eigen::Vector3d(q.x, 0.0, q.z - 3.0).normalized();
+                const bool on = t>20.0 && t<24.0;
+                b.hear(on && c==0 ? 0.03 : 0.0, on && c==1 ? 1.0 : 0.0, on ? d : Eigen::Vector3d::Zero());
+            };
+            double t = 0.0;
+            S.run(B, t, 60.0);
+            away[c] = 0.0; back[c] = 0.0; xe[c] = S.x + S.z;
+            for(const auto &p : S.track)
+            {
+                if(p[0]>20.0 && p[0]<35.0) away[c] = std::max(away[c], p[1] - 6.0);
+                if(p[0]>50.0) back[c] = std::max(back[c], std::hypot(p[1] - 6.0, p[2] - 3.0));
+            }
+            for(const auto &r : S.rec)
+            {
+                if(r.mode==7) ++nfl[c];
+                hi = std::max(hi, r.hhi);
+            }
+        }
+        check(away[0]>2.5 && nfl[0]>8 && back[0]<0.6, "hearing: from an infrasound of 0.03 m/s2 it flees "+std::to_string(away[0])+" m away from the source and is back at its station ("+std::to_string(back[0])+" m)");
+        check(nfl[1]==0 && hi==1.0 && xe[1]==xe[2], "hearing: a sound of 1 m/s2 in 20-380 Hz is heard and not fled from (the track of a silent run, bitwise)");
+    }
+
+    // 5c. smell (X 212): a plume from a source at (0, 3) in a current of 0.2 m/s along x, its width 0.15 x^0.5 + 0.1, its
+    // centre meandering by 0.4 m; the fish starts 14 m downstream and 1.5 m to its side with no target: it casts,
+    // finds the plume and swims up it to the source; the same without a scent
+    {
+        auto plume = [](double x, double z, double t, double mea)
+        {
+            if(x<=0.05) return 0.0;
+            const double sg = 0.15*std::sqrt(x) + 0.1, zc = 3.0 + mea*std::sin(0.35*(x - 0.2*t))*std::min(1.0, x/4.0);
+            return 0.1/sg*std::exp(-0.5*std::pow((z - zc)/sg, 2.0));
+        };
+        for(int c=0; c<2; ++c)
+        {
+            int found = 0;
+            double tm = 0.0, off = 0.0;
+            int no = 0;
+            for(int k=0; k<8; ++k)
+            {
+                swimmer S; S.cx = 0.2; S.x = 14.0; S.z = 3.0 + (k%2 ? 1.0 : -1.0)*(0.5 + 0.25*k); S.h = pi_ + 0.3*(k - 4); S.probes = true;
+                sixdof_brain B = brain(0.5, 0.0, {}, 0.0, 0.0, 1.0);
+                B.set_nose(0.02);
+                double tf = -1.0;
+                S.cue = [&](sixdof_brain &b, const swimmer &q, double t)
+                {
+                    // the nostrils, 0.06 L to both sides of the snout
+                    const double ex = std::cos(q.h), ez = std::sin(q.h), hx = q.x + 0.52*ex, hz = q.z + 0.52*ez;
+                    double cp = plume(hx - 0.06*ez, hz + 0.06*ex, t, 0.4), cm = plume(hx + 0.06*ez, hz - 0.06*ex, t, 0.4);
+                    if(c==1) {cp = cm = 0.0;}
+                    b.smell(0.1, cp, cm);
+                    if(tf<0.0 && std::hypot(q.x, q.z - 3.0)<0.75) tf = t;
+                    if(tf<0.0 && t>30.0) {off += std::fabs(q.z - 3.0); ++no;}
+                };
+                double t = 0.0;
+                S.run(B, t, 120.0);
+                if(tf>0.0) {++found; tm += tf;}
+            }
+            if(c==0) check(found>=7, "smell: "+std::to_string(found)+" of 8 fish swim up the meandering plume to its source, 14 m, in "+std::to_string(found>0 ? tm/found : 0.0)+" s on average");
+            else check(found<=1, "smell: without a scent "+std::to_string(found)+" of 8 pass the source by chance");
+        }
+        // a restart while it casts
+        swimmer S; S.cx = 0.2; S.x = 14.0; S.z = 5.0; S.h = pi_;
+        auto cue = [&](sixdof_brain &b, const swimmer &q, double t) {const double y = plume(q.x, q.z, t, 0.4); b.smell(0.1, y, 0.9*y);};
+        S.cue = cue;
+        sixdof_brain B = brain(0.5, 0.0, {}); B.set_nose(0.02);
+        double t = 0.0;
+        S.run(B, t, 21.3);
+        std::vector<double> v;
+        B.ckpt_state(v);
+        swimmer S2 = S;
+        sixdof_brain B2 = brain(0.5, 0.0, {}); B2.set_nose(0.02);
+        const bool rd = B2.ckpt_restore(v);
+        double t2 = t;
+        S.run(B, t, 50.0); S2.run(B2, t2, 50.0);
+        check(rd && S.x==S2.x && S.z==S2.z, "smell: a restart while it casts continues bitwise");
+    }
+
+    // 5d. a learnt goal (X 213): the network with weights set by hand to swim against the current that the brain reads
+    // (the turn in proportion to the angle upstream), its file, a restart while it learns, the learning itself
+    {
+        std::vector<double> g(sixdof_brain_net::n_genes, 0.0), g2;
+        const int nx = sixdof_brain_net::nx, nh = sixdof_brain_net::nh;
+        g[0*nx + 5] = -2.0;                              // neuron 0: the current across the axis (upstream is on the other side)
+        g[1*nx + 4] = 2.0;                               // neuron 1: the current along it (from behind: turn round)
+        double *C = &g[nh*nx + nh*nh];
+        C[0] = 1.9; C[1] = 0.16;
+        C[(nh + 1) + nh] = -0.3;                         // the speed
+        const std::string fn = "/tmp/fish_brain_test.dat";
+        std::string msg;
+        const bool io = sixdof_brain_net::write(fn, g, "a test") && sixdof_brain_net::read(fn, g2, msg);
+        check(io && g==g2, "a learnt goal: its file is read back to the bit");
+
+        swimmer S; S.cx = 0.2; S.x = 0.0; S.h = 2.0; S.probes = true;
+        sixdof_brain B = brain(0.5, 0.0, {}, 0.0, 0.0, 1.0);
+        B.set_net(g, false, 1);
+        double t = 0.0;
+        S.run(B, t, 40.0);
+        const double e = std::fabs(std::remainder(S.h - pi_, 2.0*pi_));
+        check(e<0.2 && B.last().mode==10 && S.x<-3.0, "a learnt goal: weights for swimming upstream do it (heading "+std::to_string(e)+" rad off, x "+std::to_string(S.x)+" m)");
+
+        // a restart in the middle of the learning
+        g[sixdof_brain_net::n_weights] = 2.0; g[sixdof_brain_net::n_weights+1] = 1.0;
+        auto make = [&]() {sixdof_brain b = brain(0.5, 0.0, {}, 0.0, 0.0, 1.0); b.set_nose(0.02); b.set_net(g, true, 7); return b;};
+        auto cue = [&](sixdof_brain &b, const swimmer &q, double) {b.smell(0.1, 0.05*std::exp(-0.05*q.x), 0.05*std::exp(-0.05*q.x));};
+        swimmer S1; S1.cx = 0.2; S1.x = 5.0; S1.h = 2.0; S1.cue = cue;
+        sixdof_brain B1 = make();
+        t = 0.0;
+        S1.run(B1, t, 21.3);
+        std::vector<double> v;
+        B1.ckpt_state(v);
+        swimmer S2 = S1;
+        sixdof_brain B2 = make();
+        const bool rd = B2.ckpt_restore(v);
+        double t2 = t;
+        S1.run(B1, t, 50.0); S2.run(B2, t2, 50.0);
+        check(rd && S1.x==S2.x && S1.z==S2.z && B1.net().learnt()>0.0, "a learnt goal: a restart while it learns continues bitwise (the change of the weights "+std::to_string(B1.net().learnt())+")");
+
+        // the learning alone: rewarded for the turn 0.5 rad, the outputs go there from 0
+        std::vector<double> q(sixdof_brain_net::n_genes, 0.0);
+        q[sixdof_brain_net::n_weights] = 0.0; q[sixdof_brain_net::n_weights+1] = 0.0; q[sixdof_brain_net::n_weights+2] = -8.0;
+        sixdof_brain_net N; N.set(q, true, 3);
+        double x[sixdof_brain_net::nx] = {}; x[nx-1] = 1.0;
+        double tr = 0.0, sp = 0.0, rw = 0.0, m0 = 0.0, m1 = 0.0;
+        for(int k=0; k<4000; ++k)
+        {
+            N.decide(x, rw, tr, sp);
+            rw = -std::fabs(tr - 0.5);
+            if(k>=3900) m1 += rw/100.0;
+        }
+        sixdof_brain_net M; M.set(q, false, 3);
+        M.decide(x, 0.0, tr, sp);
+        m0 = -std::fabs(tr - 0.5);
+        check(m1>0.4*m0, "a learnt goal: rewarded for a turn of 0.5 rad it learns it (reward "+std::to_string(m0)+" without learning, "+std::to_string(m1)+" after 3900 decisions)");
+    }
+
     // 6. restart: the brain from its checkpoint continues exactly
     {
         swimmer S; S.cx = 0.2;
@@ -698,7 +909,9 @@ int main()
         check(same && S.x==S2.x && S.z==S2.z, "restart: the same decisions and track, bitwise ("+std::to_string(S.log.size())+" decisions)");
         // a checkpoint of version 6 (patches 0031-0035) is still read: version 8 ends with the slip (wset, beta, 7
         // covariances) and the probe flows (their number, the values), version 7 before it with the window of the escape
-        // (its number, the entries)
+        // (its number, the entries); after them the 4 values of version 9 (the flight from a sound) 15 of version
+        // 10 (the smell) and 7 of version 11 (the learnt goal, none)
+        v.resize(v.size() - 26);
         auto tail = [](const std::vector<double> &w) -> size_t
         {
             for(size_t m=w.size(); m-->56; )
@@ -719,7 +932,7 @@ int main()
             }
         }
         sixdof_brain B3 = brain(0.5, 1.5, {{0.0, 3.5, 0.0, 3.0}});
-        check(v.front()==8.0 && !v6.empty() && B3.ckpt_restore(v6), "restart: a checkpoint of version 6 is still read (version 8 now)");
+        check(v.front()==11.0 && !v6.empty() && B3.ckpt_restore(v6), "restart: a checkpoint of version 6 is still read (version 11 now)");
     }
 
     // 6c. restart in the start with X 202 (the water that passed the body at the start still felt)

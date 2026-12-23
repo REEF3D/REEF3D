@@ -1,0 +1,30 @@
+{
+ "base": "nhflow_3d_human_dambreak_ckpt",
+ "np": 2,
+ "steps": 300,
+ "same_as": "nhflow_3d_human_dambreak_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_3d_human_dambreak_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_Human"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "200"
+ },
+ "description": "the restart of nhflow_3d_human_dambreak_ckpt from its checkpoint at step 200 (I 45 200), with its logs copied in (cut back to step 200 and continued): the persons with their bodies, motor control and brains (the map of the flood each has seen); regression.py ranks: the final state and the text outputs bitwise those of the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "human",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "human_coupling::ckpt_restore / ckpt_apply",
+  "human_body, human_motor, human_brain: pack, unpack"
+ ]
+}

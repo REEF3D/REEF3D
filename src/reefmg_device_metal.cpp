@@ -41,8 +41,9 @@ Architect: Hans Bihs
 //    offsets of rmg_layout; it can be the caller's memory (the MPI shared
 //    window of reefmg_core), wrapped without a copy.  The coarse levels are
 //    one more buffer, every level at its offset in it.
-//  - Kernels are queued into one compute encoder of serial dispatch type and
-//    committed at sync(): one V-cycle is one command buffer and one wait.
+//  - Kernels are queued into one compute encoder of serial dispatch type; the
+//    command buffer is committed without a wait at flush() (after every
+//    V-cycle, reefmg_device::vcycle) and waited for at sync().
 //    The small coarse levels at the bottom of the V-cycle run as one
 //    dispatch of one threadgroup (k_tail, see reefmg_device::tail_level).
 
@@ -414,6 +415,17 @@ kernel void k_kstep(constant rmg_kp &K [[buffer(0)]], device float *part [[buffe
     rmg_kstep(K,part+2*K.g);
 }
 
+//  k_ksum and k_kstep in one launch: one threadgroup of 256 threads, the sums of the threads before the barrier, the step of
+//  the first thread after it (K.pad 1: and the start of the next iteration)
+kernel void k_kred(constant rmg_kp &K [[buffer(0)]], device float *part [[buffer(2)]],
+                   uint t [[thread_index_in_threadgroup]])
+{
+    rmg_ksum(K,t,part,part+2*K.g);
+    threadgroup_barrier(mem_flags::mem_device);
+    if(t==0)
+    rmg_kstep2(K,part+2*K.g);
+}
+
 kernel void k_axpy3k(constant rmg_vp &V [[buffer(0)]], device float *w [[buffer(2)]],
                      const device float *a [[buffer(3)]], const device float *b [[buffer(4)]],
                      constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
@@ -469,7 +481,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
     enum {PS_SMOOTH=0, PS_SMOOTH_H, PS_TAIL, PS_RESTRICT, PS_PROLONG, PS_COARSEN, PS_FACTOR, PS_FACTOR_H,
           PS_WRAP, PS_ZERO, PS_APPLY, PS_AXPY3, PS_DOT2, PS_AXPY3_DOT,
           PS_SMOOTH_MF, PS_RESTRICT_MF, PS_APPLY_MF, PS_RESTRICT_MFC,
-          PS_KSUM, PS_KSTEP, PS_AXPY3K, PS_AXPY3K_DOT, PS_APPLY_RING,
+          PS_KSUM, PS_KSTEP, PS_AXPY3K, PS_AXPY3K_DOT, PS_APPLY_RING, PS_KRED,
           PS_N1,                                        // the kernels of the first library
           PS_DF_RESID=PS_N1, PS_DF_APPLY, PS_DF_SUPD, PS_DF_XR, PS_DF_P, PS_DF_STEP,
           PS_N2,                                        // the double-float library ends, the tile's begins
@@ -478,7 +490,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
                                 "k_coarsen","k_factor","k_factor_h","k_wrap","k_zero",
                                 "k_apply","k_axpy3","k_dot2","k_axpy3_dot",
                                 "k_smooth_mf","k_restrict_mf","k_apply_mf","k_restrict_mfc",
-                                "k_ksum","k_kstep","k_axpy3k","k_axpy3k_dot","k_apply_ring",
+                                "k_ksum","k_kstep","k_axpy3k","k_axpy3k_dot","k_apply_ring","k_kred",
                                 "k_df_resid","k_df_apply","k_df_supd","k_df_xr","k_df_p","k_df_step","k_tile"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
@@ -800,7 +812,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
                 err=fail;
                 return false;
             }
-            if(!enc) return true;
+            if(!enc && done.empty()) return true;
 
             commit_and_wait();
 
@@ -1120,11 +1132,33 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
         {
             rmg_kern::rmg_kp K;
             K.op=op; K.first=first; K.g=RMG_DOTG; K.pad=0; K.tol=tol; K.maxit=maxit; K.pad2=K.pad3=0.0f;
+            if(op==rmg_kern::RMG_KOP_INIT) {K.pad2=kfloor; K.pad3=ktarget;}
             obj e=begin(PS_KSTEP,0);
             bytes_at(e,&K,sizeof(K),0);
             const int v[]={RMG_KD};
             bind(e,0,v,1,2);
             dispatch1(e,PS_KSTEP,1);
+        }
+
+        //  one threadgroup of 256 threads (REEFMG_DEVICE_KRED=0, or fewer threads in a group: k_ksum and k_kstep)
+        void k_kred(int op,int first,float tol,float maxit,bool begin_next) override
+        {
+            static const bool on=!(getenv("REEFMG_DEVICE_KRED") && getenv("REEFMG_DEVICE_KRED")[0]=='0');
+            if(!on || max_threads(ctx.ps[PS_KRED])<256)
+            {
+                reefmg_device::k_kred(op,first,tol,maxit,begin_next);
+                return;
+            }
+            rmg_kern::rmg_kp K;
+            K.op=op; K.first=first; K.g=RMG_DOTG; K.pad=begin_next? 1 : 0; K.tol=tol; K.maxit=maxit; K.pad2=K.pad3=0.0f;
+            if(op==rmg_kern::RMG_KOP_INIT) {K.pad2=kfloor; K.pad3=ktarget;}
+            obj e=begin(PS_KRED,0);
+            bytes_at(e,&K,sizeof(K),0);
+            const int v[]={RMG_KD};
+            bind(e,0,v,1,2);
+            const mtl_size grid={1,1,1}, group={256,1,1};
+            msg<void>(e,RMG_SEL("dispatchThreadgroups:threadsPerThreadgroup:"),grid,group);
+            if(profile) flush_profile(PS_KRED);
         }
 
         void k_axpy3k(int l,int w,int a,int b,int ks) override
@@ -1333,35 +1367,53 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             if(profile) flush_profile(k);
         }
 
-        //  end the encoder, commit, wait; the GPU time and an error of the buffer
-        double commit_and_wait()
+        //  The command buffer so far is committed without waiting, the next kernel starts a new one: the queue
+        //  runs them in the order of their commits, so the GPU works on a V-cycle while the host encodes the next
+        //  (reefmg_device::vcycle). sync() waits for all of them.
+        void flush() override
         {
+            if(!enc) return;
             pool p;
             msg<void>(enc,RMG_SEL("endEncoding"));
             msg<void>(cb,RMG_SEL("commit"));
+            release(enc);
+            done.push_back(cb);
+            enc=nullptr;
+            cb=nullptr;
+        }
+
+        //  commit what is queued and wait for every command buffer not waited for yet; their GPU time and an
+        //  error of one of them
+        double commit_and_wait()
+        {
+            flush();
+            if(done.empty()) return 0.0;
+            pool p;
             //  poll the status for up to 0.2 s before sleeping in waitUntilCompleted: a host that sleeps wakes late,
             //  and the Krylov solve on the device waits at every dot product (REEFMG_DEVICE_SPIN=0: sleep at once)
             static const bool spin=!(getenv("REEFMG_DEVICE_SPIN") && getenv("REEFMG_DEVICE_SPIN")[0]=='0');
             if(spin && !profile)
             {
                 const auto t0=std::chrono::steady_clock::now();
-                while(msg<long>(cb,RMG_SEL("status"))<MTL_CB_STATUS_COMPLETED)
+                while(msg<long>(done.back(),RMG_SEL("status"))<MTL_CB_STATUS_COMPLETED)
                 if(std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count()>0.2)
                 break;
             }
-            msg<void>(cb,RMG_SEL("waitUntilCompleted"));
-            const double t=msg<double>(cb,RMG_SEL("GPUEndTime"))-msg<double>(cb,RMG_SEL("GPUStartTime"));
-            gpu+=t;
-
-            if(msg<long>(cb,RMG_SEL("status"))==MTL_CB_STATUS_ERROR)
+            double t=0.0;
+            for(obj c : done)
             {
-                fail="command buffer failed: "+describe(msg<obj>(cb,RMG_SEL("error")));
-                failed=true;
+                msg<void>(c,RMG_SEL("waitUntilCompleted"));
+                t+=msg<double>(c,RMG_SEL("GPUEndTime"))-msg<double>(c,RMG_SEL("GPUStartTime"));
+
+                if(msg<long>(c,RMG_SEL("status"))==MTL_CB_STATUS_ERROR && !failed)
+                {
+                    fail="command buffer failed: "+describe(msg<obj>(c,RMG_SEL("error")));
+                    failed=true;
+                }
+                release(c);
             }
-            release(enc);
-            release(cb);
-            enc=nullptr;
-            cb=nullptr;
+            done.clear();
+            gpu+=t;
             return t;
         }
 
@@ -1380,6 +1432,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
         obj blk=nullptr;           // the coarse levels
         obj cb=nullptr;
         obj enc=nullptr;
+        std::vector<obj> done;     // committed command buffers not waited for yet (flush)
         long bytes=0;
         bool failed=false;
         std::string fail;
@@ -1394,6 +1447,16 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
     };
 
     #undef RMG_SEL
+}
+
+bool reefmg_device_metal_shared(void *&device,void *&queue)
+{
+    metal_ctx &c=context();
+    if(!c.ok)
+    return false;
+    device=c.device;
+    queue=c.queue;
+    return device!=nullptr && queue!=nullptr;
 }
 
 reefmg_device* reefmg_device_metal_create(std::string &err)

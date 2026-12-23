@@ -34,6 +34,8 @@ Architect: Hans Bihs
 
 reefmg_device::reefmg_device()
 {
+    const char *vf=std::getenv("REEFMG_DEVICE_FLUSH");
+    if(vf && vf[0]) vflush=std::atoi(vf);
     const char *e=std::getenv("REEFMG_DEVICE_TAIL");
     if(e && e[0]) tailcols=std::atol(e);
     const char *g=std::getenv("REEFMG_DF_ITEMS");
@@ -44,6 +46,10 @@ reefmg_device::reefmg_device()
     if(tm && tm[0]) tilemin=std::atol(tm);
     const char *sk=std::getenv("REEFMG_DEVICE_SKIP");
     if(sk && sk[0]) skip=std::atoi(sk);
+    const char *hp=std::getenv("REEFMG_DEVICE_HALF_PROLONG");
+    if(hp && hp[0]) halfpro=std::atoi(hp);
+    const char *hr=std::getenv("REEFMG_DEVICE_HALF_RESIDUAL");
+    if(hr && hr[0]) halfres=std::atoi(hr);
 }
 
 long reefmg_device::plan_levels(const std::vector<rmg_level_desc> &lv,int px,int py,bool half16)
@@ -83,6 +89,7 @@ rmg_kern::rmg_tp reefmg_device::tp(int l) const
     T.fnx=f.nx; T.fny=f.ny; T.nz=f.nz; T.fhh=lay[l].hh; T.fsi=lay[l].si; T.fsk=(int)lay[l].sk;
     T.cnx=c.nx; T.cny=c.ny; T.chh=lay[l+1].hh; T.csi=lay[l+1].si; T.csk=(int)lay[l+1].sk;
     T.rx=c.rx; T.ry=c.ry; T.perx=perx; T.pery=pery;
+    T.pc=pcol; T.rc=(l==0)? rcol : -1;
     return T;
 }
 
@@ -111,6 +118,7 @@ void reefmg_device::tail_params(int lt,int nuse,int pre,int post,int sweepstyle,
     X.dpre =(sweepstyle==1)?2:0;
     X.dpost=(sweepstyle==1)?2:1;
     X.csweeps=coarse_sweeps;
+    X.pcol=prolong_colour(post,X.dpost);
     for(int l=lt;l<nuse;++l)
     {
         rmg_kern::rmg_tlv &V=X.L[l-lt];
@@ -265,6 +273,9 @@ void reefmg_device::cycle(int l,int nuse,int pre,int post,int sweepstyle,int coa
 
     if(tiled)
     {
+        //  the half residual of the plain path below (the tiles prolong at every cell: their one launch reads u
+        //  once in any case)
+        X0.T.rc=(halfres!=0 && l==0 && npre>0)? ((cpre>>(npre-1))&1) : -1;
         tile_run(l,X0);
         cycle(l+1,nuse,pre,post,sweepstyle,coarse_sweeps);
         tile_run(l,X1);
@@ -274,10 +285,27 @@ void reefmg_device::cycle(int l,int nuse,int pre,int post,int sweepstyle,int coa
     if(from_zero && pre==0) k_zero(l,RMG_U);
     smooth(l,pre,dpre,from_zero && pre>0,skip_first);
     if(perx || pery) k_wrap(l,RMG_U);
+    //  the residual of the colour smoothed last is the round-off of its column solves: the regular columns of
+    //  level 0 (N 27, the same couplings in the smoother and in the residual) leave it out (set_half_residual)
+    rcol=(halfres!=0 && l==0 && npre>0)? ((dpre==1)? 0 : 1) : -1;
     k_restrict(l);
+    rcol=-1;
     cycle(l+1,nuse,pre,post,sweepstyle,coarse_sweeps);
+    //  the first post-smoothing half-sweep writes its colour without reading it: the correction is prolonged
+    //  onto the other colour only (set_half_prolong; the same u after the half-sweep, bit for bit)
+    pcol=prolong_colour(post,dpost);
     k_prolong(l);
+    pcol=-1;
     smooth(l,post,dpost);
+}
+
+//  the colour rmg_prolong writes: the one the first post-smoothing half-sweep (colour 1 with dpost 1, else 0)
+//  reads; -1 every cell (no post-smoothing, or switched off)
+int reefmg_device::prolong_colour(int post,int dpost) const
+{
+    if(halfpro==0 || post<=0)
+    return -1;
+    return (dpost==1)? 0 : 1;
 }
 
 //  u(0) from zero: the first pre-smoothing half-sweep starts from u = 0 and
@@ -294,6 +322,7 @@ void reefmg_device::vcycle(int nuse,int pre,int post,int sweepstyle,int coarse_s
     cycle(0,nuse,pre,post,sweepstyle,coarse_sweeps,c==0,c>0 && sk);
     tail0=-1;
     nvc+=std::max(ncycle,1);
+    if(vflush!=0) flush();
 }
 
 //  ------------------------------------------- Krylov solve, every device
@@ -426,6 +455,13 @@ bool reefmg_device::gated()
 
 //  krylov() with the scalars and the stop on the device (see reefmg_device.h): x in RMG_U, s and r in RMG_KR,
 //  the shadow residual RMG_F
+double reefmg_device::start_residual()
+{
+    if(desc.empty() || !desc[0].kry)
+    return 0.0;
+    return (double)((const float*)arr(0,RMG_KD))[2*RMG_DOTG+rmg_kern::RMG_KS_BN];
+}
+
 int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
                               double tol,int maxit,double &relres)
 {
@@ -438,9 +474,8 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
 
     kgate=-1;
     k_axpy3(0,RMG_U,0.0f,RMG_F,0.0f,RMG_F,0.0f);
-    k_dot2(0,RMG_F,RMG_F,RMG_F,RMG_F);
-    k_ksum();
-    k_kstep(RMG_KOP_INIT,0,(float)tol,(float)maxit);
+    k_dot2(0,RMG_F,RMG_F,kfloor>0.0f ? kfarr : RMG_F,kfloor>0.0f ? kfarr : RMG_F);
+    k_kred(RMG_KOP_INIT,1,(float)tol,(float)maxit,true);
 
     const float *ks=(const float*)arr(0,RMG_KD)+2*RMG_DOTG;
     int q=0;
@@ -454,9 +489,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
         {
             const int first=(q==0)? 1 : 0;
 
-            //  p = r, or r + beta (p - omega v)
-            kgate=-1;
-            k_kstep(RMG_KOP_BEGIN,first,0.0f,0.0f);
+            //  p = r, or r + beta (p - omega v) (beta from RMG_KOP_BEGIN after RMG_KOP_INIT or RMG_KOP_R)
             kgate=RMG_KS_RUN;
             if(first)
             k_axpy3k(0,P,RMG_F,RMG_F,RMG_KS_CP);
@@ -468,8 +501,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
             k_apply(0,-1,Y,V);
             k_dot2(0,H,V,H,V);
             kgate=-1;
-            k_ksum();
-            k_kstep(RMG_KOP_ALPHA,first,0.0f,0.0f);
+            k_kred(RMG_KOP_ALPHA,first,0.0f,0.0f,false);
 
             //  s = r - alpha v, |s|^2
             kgate=RMG_KS_RUN;
@@ -478,8 +510,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
             else
             k_axpy3k_dot(0,R,V,V,R,RMG_KS_CS);
             kgate=-1;
-            k_ksum();
-            k_kstep(RMG_KOP_S,first,0.0f,0.0f);
+            k_kred(RMG_KOP_S,first,0.0f,0.0f,false);
 
             //  z = V s, t = A z, omega = (t,s) / (t,t)
             kgate=RMG_KS_RUN2;
@@ -487,8 +518,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
             k_apply(0,-1,Z,T);
             k_dot2(0,T,T,T,R);
             kgate=-1;
-            k_ksum();
-            k_kstep(RMG_KOP_OMEGA,first,0.0f,0.0f);
+            k_kred(RMG_KOP_OMEGA,first,0.0f,0.0f,false);
 
             //  x += alpha y + omega z; r = s - omega t, |r|^2, (rhat, r)
             kgate=RMG_KS_RUN;
@@ -496,8 +526,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
             kgate=RMG_KS_RUN2;
             k_axpy3k_dot(0,R,T,T,H,RMG_KS_CR);
             kgate=-1;
-            k_ksum();
-            k_kstep(RMG_KOP_R,first,0.0f,0.0f);
+            k_kred(RMG_KOP_R,0,0.0f,0.0f,true);
         }
 
         std::string err;
@@ -633,6 +662,8 @@ int reefmg_device::outer_df_gpu(int nuse,int pre,int post,int sweepstyle,int coa
 
     bn=std::sqrt(bb);
     relres=std::sqrt(std::max(rr,0.0)/bb);
+    r0rel=std::sqrt(std::max((double)s[RMG_DFS_R02]+(double)s[RMG_DFS_R02+1],0.0)/bb);
+    lastapp=2*it-((s[RMG_DFS_HALF]!=0.0f && it>0)? 1 : 0);
     dfbatch=std::max(it,1);
     nkq+=q;
     nouter+=it;
@@ -689,6 +720,8 @@ int reefmg_device::outer_df(int nuse,int pre,int post,int sweepstyle,int coarse_
 
     double rn=std::sqrt(std::max(rr,0.0));
     if(tol<0.0) tol=-tol*rn/bn;
+    r0rel=rn/bn;
+    lastapp=0;
 
     double rho=1.0,alpha=1.0,omega=1.0,rho1=rr;
     int it=0;
@@ -714,6 +747,7 @@ int reefmg_device::outer_df(int nuse,int pre,int post,int sweepstyle,int coarse_
         double ss;
         if(!dfdots(ss,dum)) return -1;
         const double sn=std::sqrt(std::max(ss,0.0));
+        ++lastapp;
         if(sn/bn<=tol)
         {
             k_df_xr(alpha,0.0,0);
@@ -723,6 +757,7 @@ int reefmg_device::outer_df(int nuse,int pre,int post,int sweepstyle,int coarse_
         }
 
         kprecond(RMG_DS,RMG_DZ,nuse,pre,post,sweepstyle,coarse_sweeps,ncycle);
+        ++lastapp;
         k_df_apply(RMG_DZ,RMG_DT,1);
         double tt,ts;
         if(!dfdots(tt,ts)) return -1;
@@ -986,6 +1021,7 @@ namespace
         {
             rmg_kern::rmg_kp K;
             K.op=op; K.first=first; K.g=RMG_DOTG; K.pad=0; K.tol=tol; K.maxit=maxit; K.pad2=K.pad3=0.0f;
+            if(op==rmg_kern::RMG_KOP_INIT) {K.pad2=kfloor; K.pad3=ktarget;}
             rmg_kern::rmg_kstep(K,F(0,RMG_KD)+2*RMG_DOTG);
         }
 

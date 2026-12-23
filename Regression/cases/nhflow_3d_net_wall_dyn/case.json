@@ -5,7 +5,7 @@
  },
  "np": 2,
  "steps": 30,
- "description": "nhflow_3d_net_wall with the dynamic bar net (X 320 13, net_barDyn wall): the knots with the third-order time history, the tensions by Newton; the header of its force file in REEF3D_CFD_6DOF, where print() writes it.",
+ "description": "nhflow_3d_net_wall with the dynamic bar net (X 320 13, coral_sixdof_net wall): the knots with the third-order time history, the tensions by Newton; the header of its force file in REEF3D_CFD_6DOF, where print() writes it. The nets and lines of X 320 and X 310 are those of REEF3D::CORAL (patch CORAL/0202 on).",
  "tags": [
   "3d",
   "net",
@@ -13,6 +13,6 @@
   "mpi"
  ],
  "covers": [
-  "net_barDyn wall net with NHFLOW"
+  "coral_sixdof_net wall net with NHFLOW"
  ]
 }

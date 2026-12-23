@@ -1,0 +1,24 @@
+{
+ "description": "People in the flood (Z 50 1): a dam break of 1.3 m runs down a dry street with a house (dry cells, T 10) and a slope at its end, three persons (one a child) see the water, find the way to the refuge, and the bore hits them: the impact on the segments (d(Ma)/dt), a fall, the body in the water and on the ground; 2 ranks.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 300,
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "human",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "human_brain: sight, route, front, pace",
+  "human_map: ground, walls",
+  "human_motor: walking, turning, falling, lying",
+  "human_body: impact, contacts of the body"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "human.dat"
+ ]
+}

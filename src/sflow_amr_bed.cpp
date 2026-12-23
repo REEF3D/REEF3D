@@ -489,3 +489,128 @@ void sflow_amr::fbed_geometry(lexer *p, ghostcell *pgc, vector<fbed_tile> &fb)
     cache.push_back(std::move(t));
     fb = cache;
 }
+
+// G 60 2: the solid flags of the refined levels from the geometry of the grid file.  The patches took the flag of their
+// level-0 cell (reefamr::flagl), so a solid stood on every level as the staircase of the level-0 cells: in the rotated
+// city of Soares-Frazao & Zech (blocks turned by 22.5 degrees, 0.10 m streets, 0.05 m level-0 cells) the 0.0125 m
+// level carried the 0.05 m staircase, the streets were partly closed and the bore reached the gauges in the city late
+// and lower than on a uniform 0.0125 m grid.  Here each level takes, around the solids (S keys of DIVEMesh), the flag a
+// uniform grid of its spacing gets from DIVEMesh (slice.cpp, B 7 2): a column is solid where the centres of all its
+// layers lie inside a solid and the solid reaches the top of the domain (a surface below the top is a bed, G 60 2
+// takes it into the fine bed).  The test is the parity of the crossings of the vertical ray above each layer centre,
+// per object (objects may overlap), with the shift psi of fbed_geometry; the cells within one level-0 cell of the
+// bounding box of a solid are tested, the others keep the flag of their level-0 cell.  The topography (T keys) is left
+// at the level-0 flags.
+// Architect: Hans Bihs
+void sflow_amr::fsolid_build(lexer *p, ghostcell *pgc)
+{
+    fsol.assign(maxlev+1,unordered_map<uint64_t,signed char>());
+
+    geo_mesh *G = p->gridgeo;
+
+    if(fbed.empty() || G==nullptr || nblk>0 || p->geo_curv==1 || maxlev<1)
+    return;
+
+    const bool onerow = (p->j_dir==0);
+    const double dxm = (p->global_xmax - p->global_xmin)/double(p->gknox);
+    const double gdx = (G->dxm>0.0) ? G->dxm : dxm;
+    const double psi = 1.0e-8*gdx, ext = 10.0*gdx;
+    const double zs = p->global_zmin - ext, ze = p->global_zmax + ext;
+
+    // the test heights: the layer centres of the grid (at most 63) and just below the top of the domain
+    vector<double> zt;
+    const int nk = p->knoz;
+    const int kst = MAX(1,(nk+62)/63);
+    for(int k=0; k<nk; k+=kst)
+    zt.push_back(p->ZP[k+marge]);
+    const double ztop = p->global_zmax;
+    zt.push_back(ztop - 1.0e-9*MAX(fabs(ztop),1.0));
+    const int nt = (int)zt.size();
+    const uint64_t full = (nt>=64) ? ~uint64_t(0) : ((uint64_t(1)<<nt)-1);
+
+    long nsolid = 0, nfluid = 0, ntest = 0;
+
+    for(int l=1; l<=maxlev; ++l)
+    {
+        const double dl = dxm/double(1<<l);
+        const int NXl = GNX<<l, NYl = onerow ? 1 : (GNY<<ysh(l));
+        const double ymid = 0.5*(p->global_ymin + p->global_ymax);
+        auto xc = [&](int I){ return p->global_xmin + (I+0.5)*dl; };
+        auto yc = [&](int J){ return onerow ? ymid : p->global_ymin + (J+0.5)*dl; };
+
+        unordered_map<uint64_t,uint64_t> inside;
+
+        for(const geo_object &ob : G->obj)
+        {
+            if(ob.role!=geo_mesh::role_solid || ob.te<=ob.ts)
+            continue;
+
+            double xa=1.0e30, xb=-1.0e30, ya=1.0e30, yb=-1.0e30;
+            for(int n=ob.ts; n<ob.te; ++n)
+            for(int v=0; v<3; ++v)
+            {
+                xa = MIN(xa,G->tri_x[n][v]); xb = MAX(xb,G->tri_x[n][v]);
+                ya = MIN(ya,G->tri_y[n][v]); yb = MAX(yb,G->tri_y[n][v]);
+            }
+
+            const int i0 = MAX(0,(int)floor((xa - dxm - p->global_xmin)/dl));
+            const int i1 = MIN(NXl-1,(int)ceil((xb + dxm - p->global_xmin)/dl));
+            const int j0 = onerow ? 0 : MAX(0,(int)floor((ya - dxm - p->global_ymin)/dl));
+            const int j1 = onerow ? 0 : MIN(NYl-1,(int)ceil((yb + dxm - p->global_ymin)/dl));
+
+            if(i1<i0 || j1<j0)
+            continue;
+
+            const int ni = i1-i0+1, nj = j1-j0+1;
+            vector<uint64_t> par((size_t)ni*nj,0);
+
+            for(int n=ob.ts; n<ob.te; ++n)
+            {
+                const double Ax=G->tri_x[n][0], Ay=G->tri_y[n][0], Az=G->tri_z[n][0];
+                const double Bx=G->tri_x[n][1], By=G->tri_y[n][1], Bz=G->tri_z[n][1];
+                const double Cx=G->tri_x[n][2], Cy=G->tri_y[n][2], Cz=G->tri_z[n][2];
+
+                const double txa = MIN(Ax,MIN(Bx,Cx)), txb = MAX(Ax,MAX(Bx,Cx));
+                const double tya = MIN(Ay,MIN(By,Cy)), tyb = MAX(Ay,MAX(By,Cy));
+
+                const int a0 = MAX(i0,(int)floor((txa - psi - p->global_xmin)/dl - 0.5));
+                const int a1 = MIN(i1,(int)ceil((txb - psi - p->global_xmin)/dl - 0.5));
+                const int b0 = onerow ? 0 : MAX(j0,(int)floor((tya - psi - p->global_ymin)/dl - 0.5));
+                const int b1 = onerow ? 0 : MIN(j1,(int)ceil((tyb - psi - p->global_ymin)/dl - 0.5));
+
+                for(int I=a0; I<=a1; ++I)
+                for(int J=b0; J<=b1; ++J)
+                {
+                    double z;
+                    if(vcross(xc(I)+psi,yc(J)+psi,zs,ze,Ax,Ay,Az,Bx,By,Bz,Cx,Cy,Cz,z))
+                    {
+                        uint64_t m = 0;
+                        for(int k=0; k<nt; ++k)
+                        if(z>zt[k])
+                        m |= uint64_t(1)<<k;
+                        par[(size_t)(I-i0)*nj + (J-j0)] ^= m;
+                    }
+                }
+            }
+
+            for(int I=i0; I<=i1; ++I)
+            for(int J=j0; J<=j1; ++J)
+            inside[(uint64_t(uint32_t(I))<<32) | uint64_t(uint32_t(J))] |= par[(size_t)(I-i0)*nj + (J-j0)];
+        }
+
+        for(const auto &e : inside)
+        {
+            const bool solid = (e.second & full)==full;
+            fsol[l][e.first] = solid ? -10 : 1;
+            ++ntest;
+            if(solid)
+            ++nsolid;
+            else
+            ++nfluid;
+        }
+    }
+
+    if(p->mpirank==0)
+    cout<<"SFLOW AMR solids (G 60 2): the flags of "<<ntest<<" refined cells around the solids from the geometry, "
+        <<nsolid<<" solid, "<<nfluid<<" fluid ("<<nt-1<<" layer centres)"<<endl;
+}

@@ -176,6 +176,11 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
     //  wetting and drying iteration of the eta system (A 229; si_eta2D::solve_wetdry)
     wdmax=(p->A229==1) ? 20 : 1;
 
+    //  A 233 1 (sflow_momentum_SI::eta_guess): the hydrostatic eta solve starts from the level extrapolated from the
+    //  last two steps.  The solver itself is the device's own with or without it
+    sguess=(p->A233==1 && !nh);
+    sguse=false;
+
     le=0;
     sfirst=true;
 
@@ -389,6 +394,46 @@ void sflow_device::si_rows(int pass,double pdry)
     si_level(0);
 }
 
+//  A 233 1: the rows of the first solve of a step that starts from the extrapolated level.  The tolerance of the solve
+//  stays relative to the residual of the zero start: its r.r (the right-hand side of the all-wet pattern, on a
+//  multi-block grid of the rows of this grid) into sc 19, then the rows with r = r1 - A d (sis_wd_rows, pass 2)
+void sflow_device::si_rows_guess(bool mask)
+{
+    const int E=SFA_ETA0+le, L=SFA_EL0+le;
+
+    si_level(0);
+
+    //  a multi-block grid: the rows of the zero start (pass 0) without the cells that are no rows of this grid; one
+    //  grid: the right-hand side as it is
+    if(mask)
+    {
+        P.pass=0;
+        P.a=0.0;
+        {const int a[15]={E,L,SFA_DEP,SIA_R1,SIA_RR1,SIA_BD,SIA_PW,SIA_D,SIA_AXS,SIA_AYS,SIA_R,SIA_RR,SFA_RDX,SFA_RDY,SFA_MET};
+         launch(SIK_WDROWS,a,15,ny,nx);}
+        {const int a[2]={SIA_R,SIA_MBM}; launch(SIK_MBMASK,a,2,ny,nx);}
+        {const int a[3]={SIA_R,SIA_R,SIA_PART1}; launch(SIK_DOT,a,3,snb,nx);}
+    }
+    else
+    {const int a[3]={SIA_R1,SIA_R1,SIA_PART1}; launch(SIK_DOT,a,3,snb,nx);}
+    si_sums(SIA_PART1,SIA_ROW1,19);
+
+    si_rows(2,0.0);
+}
+
+//  ... from zero after all: the increment zero, the rows of the first solve as without A 233
+void sflow_device::si_guess_off()
+{
+    if(!sguse)
+    return;
+
+    sguse=false;
+    const double r=P.r;
+    P.r=0.0;
+    {const int a[5]={SIA_D,SFA_ETA0+le,SFA_EL0+le,SFA_DEP,SFA_WET0+wc}; launch(SIK_GUESS,a,5,ny,nx);}
+    P.r=r;
+}
+
 //  Conjugate gradients with one V cycle as preconditioner on the increment SIA_D and its residual SIA_R.  rr0: the
 //  squared residual the tolerance is relative to, the first one of the step (< 0: not set yet).  Returns false
 //  when the solve broke down (not finite, or far from converged at the last iteration).
@@ -431,7 +476,7 @@ bool sflow_device::si_cg(double &rr0,int mode)
 
         if(mode!=2)
         {
-            P.c=rr0>=0.0 ? rr0 : -1.0;
+            P.c=rr0>=0.0 ? rr0 : (sguse ? -2.0 : -1.0);
             {const int a[1]={SIA_SC}; launch(XK_CGINI,a,1,1,1);}
             P.c=0.0;
             P.ctol=stol*stol;
@@ -488,7 +533,7 @@ bool sflow_device::si_cg(double &rr0,int mode)
     const double rr=get(SIA_SC,1);
 
     if(rr0<0.0)
-    rr0=rr;
+    rr0=si_rr_zero(rr);
 
     if(good && rr0>0.0)
     rel=sqrt(rr/rr0);
@@ -725,9 +770,16 @@ void sflow_device::si_begin(lexer *p)
     P.first=sfirst ? 1 : 0;
     P.nb=snb;
 
-    //  the device has been waited for (timestep, edges): the increment and the scalars start at zero
+    //  the device has been waited for (timestep, edges): the increment and the scalars start at zero.  A 233 1: the
+    //  increment starts from the one of the last step, scaled with the ratio of the time steps (sis_guess); not in the
+    //  first step (also of a run from the host's fields; a restart from a checkpoint has the increment and goes on as
+    //  the run it continues) and not when the time step changed by more than a factor of 5
+    sguse=sguess && !sfirst && P.r>0.2 && P.r<5.0;
+    if(!sguse)
     std::memset(base+off[SIA_D],0,(size_t)(N*w));
     std::memset(base+off[SIA_SC],0,(size_t)(20*w));
+    if(sguse)
+    {const int a[5]={SIA_D,E,L,SFA_DEP,W}; launch(SIK_GUESS,a,5,ny,nx);}
 
     //  a cell the sweep after the last step dried has no momentum (sflow_eta::wetdry)
     {const int a[5]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,W}; launch(SFK_DRY,a,5);}
@@ -889,6 +941,9 @@ void sflow_device::si_solve()
 
     for(int it=0;it<wdmax;++it)
     {
+        if(it==0 && pdry==0.0 && sguse)
+        si_rows_guess(false);
+        else
         si_rows((it>0 || pdry>0.0) ? 1 : 0,pdry);
 
         //  a pattern with dry rows connected only among themselves and no water to speak of is singular: when
@@ -1210,6 +1265,10 @@ void sflow_device::mb_mask(const std::vector<char> &row)
 
 void sflow_device::mb_si_rows(int pass)
 {
+    //  A 233 1: the first solve from the extrapolated level (the cells around the grid filled by the host before)
+    if(pass==0 && sguse)
+    si_rows_guess(true);
+    else
     si_rows(pass,0.0);
     si_level(0);
     {const int a[2]={SIA_R,SIA_MBM}; launch(SIK_MBMASK,a,2,ny,nx);}
@@ -1494,7 +1553,7 @@ void sflow_device::mb_xsum(const std::vector<sflow_device*> &D,int s0,int s1)
 void sflow_device::mb_cgini(double r0)
 {
     const double c=P.c;
-    P.c=r0>=0.0 ? r0 : -1.0;
+    P.c=r0>=0.0 ? r0 : (sguse ? -2.0 : -1.0);
     {const int a[1]={SIA_SC}; launch(XK_CGINI,a,1,1,1);}
     P.c=c;
 }

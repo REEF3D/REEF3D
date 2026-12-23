@@ -1,0 +1,29 @@
+{
+ "base": "cfd_2d_6dof_fish_brain_learnt",
+ "same_as": "cfd_2d_6dof_fish_brain_learnt",
+ "chain": [
+  {
+   "case": "cfd_2d_6dof_fish_brain_learnt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_6DOF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "160"
+ },
+ "tags": [
+  "2d",
+  "6dof",
+  "floating",
+  "deform",
+  "singlephase",
+  "checkpoint",
+  "concentration"
+ ],
+ "description": "The restart of cfd_2d_6dof_fish_brain_learnt from step 160: the brain with its learnt goal, what it has learnt so far, its trials and its nose continue; regression.py ranks: bitwise the uninterrupted run.",
+ "covers": [
+  "sixdof_brain::ckpt_state, ckpt_restore version 11, sixdof_brain_net::state, restore"
+ ]
+}

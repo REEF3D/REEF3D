@@ -1,0 +1,22 @@
+{
+ "description": "People in the flood (Z 50 1, human.dat): two persons in a channel, 0.7 m deep, 0.6 m/s, one stands facing the current, one wades against it at up to 0.8 m/s, on 2 ranks (one person per rank). The water at the 57 elements of each body from the sigma grid, the own disturbance added again, the articulated bodies with their balance and gait in sub-steps of 1 ms, their force spread on the momentum of both RK stages.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 200,
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "human",
+  "mpi"
+ ],
+ "covers": [
+  "human_coupling: read, ini, sample, advance, share, forcing_nhflow",
+  "human_body::step (drag, buoyancy, added mass, contacts, strength limits)",
+  "human_motor: standing, walking"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "human.dat"
+ ]
+}

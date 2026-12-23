@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
+#include"6DOF.h"
 #include"iowave.h"
 #ifdef REEF3D_USE_HYPRE
 #include"hypre_struct2D.h"
@@ -187,6 +188,9 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
         pturb->etimesave(p,b,pgc);
 		
         p->simtime+=p->dt;
+
+        // ship waves (X 10 3): the loads on the hull and its squat
+        p6dof->sflow_step_end(p,b,pgc);
 
         // REEF3D::HYDRO: volume budget at the end of the step
         if(b->hydro!=nullptr)

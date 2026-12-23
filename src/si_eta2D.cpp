@@ -241,12 +241,23 @@ void si_eta2D::wd_start(lexer *p)
     // rows in threads (reefamr::rsi_solve)
     int i=0, j=0, n=0, k=0, h=0;
     (void)n; (void)k; (void)h;
+    if(wd_warm && wd_have)
+    {
+        SLICELOOP4
+        {
+        pw0(i,j) = pw(i,j);
+        pr(i,j) = 0.0;
+        }
+        return;
+    }
+
     SLICELOOP4
     {
     pw(i,j) = 1.0;
     pw0(i,j) = 1.0;
     pr(i,j) = 0.0;
     }
+    wd_have = true;
 }
 
 void si_eta2D::wd_rows(lexer *p, slice &rhsW, slice &depth, slice &bdiag, double pdry)

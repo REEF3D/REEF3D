@@ -74,6 +74,16 @@ public:
     virtual void launch_at(int kernel,const cfd_host_par &H,long,long,int) {launch(kernel,H);}
     virtual double gpu_time_of(int) const {return gpu_time();}
 
+    //  A block of bytes of its own that stays where it is (page aligned, zeroed; the blocks of build() and
+    //  grow() move when a scheme adds its arrays): memory that another device works on as well, level 0 of
+    //  the REEFMG device hierarchy of the projection, and the bytes of the kernels that write there. One
+    //  per device of the rank, made at the first call (a later call gives the same block if it is large
+    //  enough, else nullptr); nullptr if the device cannot make it.
+    virtual unsigned char* fixed(long) {return nullptr;}
+    //  a kernel with the fixed block in place of the block of bytes (its B), on the numbers of the view
+    virtual void launch_fixed(int kernel,const cfd_host_par &H) {launch_fixed_at(kernel,H,0,0);}
+    virtual void launch_fixed_at(int,const cfd_host_par&,long,int) {}
+
     //  "reference (CPU, single precision)"
     virtual std::string name() const=0;
 
