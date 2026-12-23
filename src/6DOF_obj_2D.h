@@ -25,6 +25,7 @@ Authors: Hans Bihs, Tobias Martin
 
 #include"6DOF_obj.h"
 #include<functional>
+#include<fstream>
 #include<vector>
 
 //  6DOF body on a horizontal (2D) grid: level set of the waterline section and the pressure
@@ -47,6 +48,8 @@ public:
     void solve_eqmotion_sflow(lexer*,ghostcell*,int,bool);
     void solve_eqmotion_oneway_sflow(lexer*,ghostcell*,int,bool);
     slice& amr_fs() {return fs;}
+    // ship waves of SFLOW (X 10 3): the loads on the hull and its squat (6DOF_obj_2D_squat.cpp)
+    void squat_sflow(lexer*, fdm2D*, ghostcell*, slice&);
     // checkpoints (P 48, I 45): the slices of the body on the grid (level set of the waterline
     // section, draft, pressure patch, their stage values), name with the prefix
     void ckpt_2D_fields(const char*, const std::function<void(const char*,char,double*)>&, const std::function<void(const char*,char,int*)>&);
@@ -101,6 +104,8 @@ protected:
     bool wfirst = false;        // the window has just been switched on: the cells outside it far from the hull
     bool wcopy = false;         // ... and the level set of the whole grid to the copy of the SFLOW grid (fsglobal)
     int wi0 = 0, wi1 = 0, wj0 = 0, wj1 = 0;
+    std::ofstream printsquat;
+    bool squat_ini = false;
     bool wgfull = true;         // wgcsl: all boundary cells
     int wg0 = 0, wg1 = 0, wg2 = 0, wg3 = 0;     // ... else the ones in these cells
 };

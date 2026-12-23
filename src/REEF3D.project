@@ -3267,6 +3267,7 @@
           <VirtualDirectory Name="6DOF Equations">
             <File Name="6DOF_obj_update_pos_nhflow.cpp"/>
             <File Name="6DOF_obj_update_pos_2D.cpp"/>
+            <File Name="6DOF_obj_2D_squat.cpp"/>
             <File Name="6DOF_obj_update_pos.cpp"/>
             <File Name="6DOF_obj_trans_matrices.cpp"/>
             <File Name="6DOF_obj_solve.cpp"/>
