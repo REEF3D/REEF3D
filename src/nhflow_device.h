@@ -249,6 +249,10 @@ public:
     //  the dispatches the device ran (a batch of launches counts once)
     long dispatches() const {return ndisp;}
 
+    //  the launches from now on in the queue of the REEFMG devices, in the order of the commits of both: a solve then
+    //  needs a flush() before it, no sync().  false: the device keeps its own queue (sync() before a solve)
+    virtual bool share_queue() {return false;}
+
     //  wait for everything queued; false with a message if the device failed
     virtual bool sync(std::string &err)=0;
     //  the launches so far start on the device, without waiting for them
@@ -471,10 +475,23 @@ private:
     // fused launches of the explicit step (several ghost cell lists, nhk_mom + nhk_vel, nhk_pvel + nhk_vel, nhk_rmgback +
     // nhk_padd); REEF3D_NHFLOW_DEVICE_UNFUSED=1: one launch each, as before (timing; the same numbers)
     bool fuse = getenv("REEF3D_NHFLOW_DEVICE_UNFUSED")==nullptr;
-    // REEF3D_NHFLOW_DEVICE_PLAG=1 (trial, off): the coarse levels and factorisations of the pressure hierarchy from the
-    // first stage of the step in its later stages, while no column is dry (with wetting and drying the active rows
-    // change between the stages and the solve misses its tolerance); BiCGStab keeps the rows of the stage
-    bool plag = getenv("REEF3D_NHFLOW_DEVICE_PLAG")!=nullptr;
+    // the coarse levels and factorisations of the pressure hierarchy from the first stage of the step in its later
+    // stages, while no column is dry (with wetting and drying the active rows change between the stages); BiCGStab
+    // keeps the rows of the stage; a solve that misses its tolerance is done again with a new hierarchy, and one that
+    // needs over one iteration more than the solve of the first stage turns the lag off for the next 20 steps; not
+    // while the diffusion or the turbulence model solve on the same device in between
+    // (REEF3D_NHFLOW_DEVICE_PLAG=0: a new hierarchy at every solve, as before)
+    bool plag = getenv("REEF3D_NHFLOW_DEVICE_PLAG")==nullptr || atoi(getenv("REEF3D_NHFLOW_DEVICE_PLAG"))!=0;
+    long plagre=0;          // solves done again with a new hierarchy
+    bool rmgother=true;     // the REEFMG device holds the factorisation of another system (diffusion, turbulence model)
+    int plagit=0;           // the iterations of the solve of the first stage
+    int plagwait=0;         // steps without the lag after a solve that needed more iterations with it
+    // trial, off (REEF3D_NHFLOW_DEVICE_ONEQUEUE=1): the launches of the step in the queue of the REEFMG device, no wait
+    // before a solve. On the Metal GPU this gave a state that is not finite after 60 to 100 steps (validation 52): the
+    // rows of the solve are written through the buffer of this device and read through the one REEFMG wraps around the
+    // same memory, two buffers to Metal, so the order of the commits does not keep the launches apart
+    bool qshare=false;
+    void before_solve();    // the launches so far on their way before a REEFMG solve
     bool anydry=true;       // a dry column at the end of the step before (reduce)
     int pstage=0;           // the stage of the step
     bool rmgfuse=false;     // nhk_pmat writes the rows into level 0 of the hierarchy (no nhk_rmgrows)

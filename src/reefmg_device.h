@@ -483,6 +483,10 @@ reefmg_device* reefmg_device_create(int kind,std::string &err);
 #if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
 #define REEF3D_METAL 1
 reefmg_device* reefmg_device_metal_create(std::string &err);
+//  the MTLDevice and the MTLCommandQueue of all REEFMG devices of the process (ids), for a device path that puts its
+//  own launches on the same queue: a queue runs its command buffers in the order of their commits, so a solve needs
+//  no wait for the launches before it.  false if there is no Metal GPU
+bool reefmg_device_metal_shared(void *&device,void *&queue);
 #else
 #define REEF3D_METAL 0
 #endif

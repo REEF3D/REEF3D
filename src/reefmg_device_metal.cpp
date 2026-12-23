@@ -1449,6 +1449,16 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
     #undef RMG_SEL
 }
 
+bool reefmg_device_metal_shared(void *&device,void *&queue)
+{
+    metal_ctx &c=context();
+    if(!c.ok)
+    return false;
+    device=c.device;
+    queue=c.queue;
+    return device!=nullptr && queue!=nullptr;
+}
+
 reefmg_device* reefmg_device_metal_create(std::string &err)
 {
     metal_ctx &c=context();

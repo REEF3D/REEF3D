@@ -124,6 +124,9 @@ public:
     return true;
     }
 
+    //  the launches run at once, so they are in order with the reference REEFMG device
+    bool share_queue() override {return true;}
+
     void flush() override
     {
     if(pre)
@@ -862,6 +865,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         for(int ii=0; ii<rdesc[l].nx+2; ++ii) hx[ii] = float(rhx[l][ii]);
         for(int jj=0; jj<rdesc[l].ny+2; ++jj) hy[jj] = float(rhy[l][jj]);
         }
+
+        if(getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE")!=nullptr)
+        qshare = be->share_queue();
         }
     }
 
@@ -2371,6 +2377,21 @@ void nhflow_device::ghosts(const int *g, const int *a, int m)
     send();
 }
 
+// before a solve on the REEFMG device: with one queue for both the launches so far are committed and the solve follows
+// them; with two queues the host waits for them
+void nhflow_device::before_solve()
+{
+    if(qshare)
+    {
+    be->flush();
+    return;
+    }
+
+    std::string err;
+    be->sync(err);
+    ++nsync;
+}
+
 void nhflow_device::vel_arrays(int *a, int UHo, int VHo, int WHo) const
 {
     a[0]=offF[UHo]; a[1]=offF[VHo]; a[2]=offF[WHo]; a[3]=offF[NA_U]; a[4]=offF[NA_V]; a[5]=offF[NA_W];
@@ -2926,14 +2947,14 @@ void nhflow_device::diffuse(lexer *p, const nhf_host_par &H, int UHi, int VHi, i
     if(ondev)
     {
     std::string err;
-    be->sync(err);
-    ++nsync;
+    before_solve();
 
     // the fine level alone (nuse 1): the system is close to the identity (dt nu over the square of the spacing small
     // but for thin cells, where the vertical coupling dominates), so BiCGStab preconditioned by dsweeps zebra
     // sweeps of vertical lines (exact in the vertical) converges in one or two iterations, without the hierarchy of
     // the projection (its coarsening at every solve was most of the cost)
     rmg->coarsen(1);
+    rmgother = true;
     rmg->set_batch(dbatch);
     double rel = 1.0;
     const int it = khost ? rmg->krylov(1,0,0,0,dsweeps,1,ptol,pmaxit,rel)
@@ -3183,12 +3204,19 @@ void nhflow_device::tsolve(lexer *p, const nhf_host_par &H, int c)
     run(NHK_tmat,K);
 
     std::string err;
+
+    if(ondev)
+    before_solve();
+    else
+    {
     be->sync(err);
     ++nsync;
+    }
 
     if(ondev)
     {
     rmg->coarsen(1);
+    rmgother = true;
     rmg->set_batch(tbatch);
     double rel = 1.0;
     const int it = khost ? rmg->krylov(1,0,0,0,dsweeps,1,ttol,pmaxit,rel)
@@ -3371,15 +3399,38 @@ void nhflow_device::device_solve(lexer *p)
     run(NHK_rmgrows,K);
 
     std::string err;
-    be->sync(err);
-    ++nsync;
+    before_solve();
 
-    if(!plag || anydry || pstage==0)
+    if(pstage==0 && plagwait>0)
+    --plagwait;
+
+    const bool lag = plag && !anydry && pstage>0 && !rmgother && plagwait==0;
+
+    if(!lag)
+    {
     rmg->coarsen(rmglev);
+    rmgother = false;
+    }
     rmg->set_batch(pbatch);
     double rel = 1.0;
-    const int it = khost ? rmg->krylov(rmglev,2,2,0,16,1,ptol,pmaxit,rel)
-                         : rmg->krylov_gpu(rmglev,2,2,0,16,1,ptol,pmaxit,rel);
+    int it = khost ? rmg->krylov(rmglev,2,2,0,16,1,ptol,pmaxit,rel)
+                   : rmg->krylov_gpu(rmglev,2,2,0,16,1,ptol,pmaxit,rel);
+
+    // the hierarchy of the first stage did not do: a new one, the solve again
+    if(lag && !(rel<=ptol))
+    {
+    rmg->coarsen(rmglev);
+    it += khost ? rmg->krylov(rmglev,2,2,0,16,1,ptol,pmaxit,rel)
+                : rmg->krylov_gpu(rmglev,2,2,0,16,1,ptol,pmaxit,rel);
+    ++plagre;
+    }
+
+    if(pstage==0)
+    plagit = it;
+
+    if(lag && it>plagit+1)
+    plagwait = 20;
+
     pbatch = rmg->batch();
 
     if(!rmg->sync(err))
@@ -3434,7 +3485,9 @@ std::string nhflow_device::solve_info() const
      <<", "<<setprecision(3)<<(psolves>0 ? double(piters)/double(psolves) : 0.0)<<" iterations per solve, the worst "
      <<pworst<<", "<<psolves<<" solves, GPU busy "<<rmg->gpu_time()<<" s, "
      <<(khost ? std::string("the scalars on the host (REEF3D_NHFLOW_DEVICE_HOSTKRYLOV)")
-              : "the scalars and the stop on the device, "+std::to_string(rmg->krylov_polls())+" waits");
+              : "the scalars and the stop on the device, "+std::to_string(rmg->krylov_polls())+" waits")
+     <<(qshare ? ", one queue with the step" : "")
+     <<(plag ? ", the hierarchy once per step while all columns are wet ("+std::to_string(plagre)+" solves again)" : "");
     return o.str()+dline;
 }
 

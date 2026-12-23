@@ -44,6 +44,7 @@ Architect: Hans Bihs
 #if REEF3D_NHFLOW_METAL
 
 #include "nhflow_device_kernels.h"
+#include "reefmg_device.h"
 
 #include <dlfcn.h>
 #include <unistd.h>
@@ -575,6 +576,21 @@ NHF_KERNELS(NHF_NAME)
         }
 
         double busy() const override {return gpu;}
+
+        //  the queue of the REEFMG devices in place of the own one, if both are on the same MTLDevice: the command
+        //  buffers of the step and of a solve then run in the order of their commits
+        bool share_queue() override
+        {
+            void *d=nullptr, *q=nullptr;
+            if(!reefmg_device_metal_shared(d,q) || d!=dev || q==queue)
+            return q!=nullptr && q==queue;
+
+            std::string e;
+            waitall(e);
+            release(queue);
+            queue=retain(q);
+            return true;
+        }
 
     private:
         obj dev=nullptr, queue=nullptr, bf=nullptr, bb=nullptr, bi=nullptr, cb=nullptr, enc=nullptr;
