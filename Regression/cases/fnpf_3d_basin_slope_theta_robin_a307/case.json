@@ -1,0 +1,18 @@
+{
+ "base": "fnpf_3d_basin_slope_theta_robin",
+ "ctrl_add": [
+  "A 307 0.0"
+ ],
+ "description": "fnpf_3d_basin_slope_theta_robin with every pass solved to N 44 (A 307 0, no inexact solves). The CPU partner of fnpf_3d_basin_slope_theta_robin_a307_n60_2.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave"
+ ],
+ "covers": [
+  "FNPF theta-Robin (A 310 5) with exact solves of the passes (A 307 0)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,27 @@
+{
+ "base": "seastate_sflow_vortex_remote_vf",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "seastate_sflow_vortex_remote_vf",
+ "same_as_rtol": 1e-06,
+ "remote": {
+  "case": "seastate_remote_waves_vortex_vf",
+  "dir": "waves"
+ },
+ "np": 1,
+ "description": "seastate_sflow_vortex_remote_vf with SFLOW on the reference device in double (N 60 3): the vortex force and the Stokes mass source in the explicit step; within 1e-06 of the CPU run (needs the patch Metal GPU/SFLOW/0079).",
+ "tags": [
+  "2d",
+  "sflow",
+  "seastate",
+  "mpmd",
+  "met",
+  "vortex",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): REEF3D::SEASTATE (A 750), the vortex force and the Stokes mass source in the explicit step"
+ ],
+ "architect": "Hans Bihs"
+}

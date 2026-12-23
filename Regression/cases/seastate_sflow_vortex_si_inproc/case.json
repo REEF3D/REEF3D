@@ -1,0 +1,24 @@
+{
+ "base": "seastate_sflow_vortex_si_mpi2",
+ "np": 1,
+ "ctrl_add": [
+  "A 220 0",
+  "A 210 13",
+  "A 227 0.55",
+  "A 228 600.0",
+  "A 767 1"
+ ],
+ "description": "seastate_sflow_vortex_si_mpi2 on one rank with the source terms of SEASTATE evaluated once per iteration as on its device (A 767 1): the CPU run of _n60_2.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "seastate",
+  "met",
+  "vortex"
+ ],
+ "covers": [
+  "in-process SEASTATE (A 750 1) with A 767 1"
+ ],
+ "architect": "Hans Bihs"
+}
