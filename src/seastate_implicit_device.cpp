@@ -470,10 +470,11 @@ void seastate_implicit::device_sweep_prepare(lexer *p, fdm_seastate *e, const se
     const bool was = dsw.on;
     dsw.on = device_sweep_step(p,e,N0,Nb,side,fshift,why);
     // 0096: the quadrant blocks kept from iteration to iteration where the fill can read them (all source terms on the
-    // device, no DIA, not A 769 2)
+    // device)
     {
     const seastate_source_param &sk = src->param();
-    dsw.keep = dsw.on && device_terms() && !sk.dia && !sk.dia_mp;
+    // 0104: with A 769 2 as well (k_mpcell); the DIA of A 769 0, 1 takes the spectra from the pool
+    dsw.keep = dsw.on && device_terms() && (sk.dia_mp ? dv.mp_cells() : !sk.dia);
     }
     dsw.key = key;
     dsw.n0load = true;
@@ -625,9 +626,9 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     };
     const seastate_sweep_par P = makeP(q);
 
-    // 0094: the cells the maximum energy scales on the device, in the sweep (all source terms on the device, no DIA, not
-    // the limiter of Hersbach and Janssen); else on the CPU within it, or the CPU sweeps the rest of the iteration
-    bool gcap = dsw.cap && device_terms() && !sp.dia && !sp.dia_mp && P.lim!=2;
+    // 0094: the cells the maximum energy scales on the device, in the sweep (all source terms on the device, no DIA or
+    // (0104) that of A 769 2, not the limiter of Hersbach and Janssen); else on the CPU within it, or the CPU sweeps the rest of the iteration
+    bool gcap = dsw.cap && device_terms() && (sp.dia_mp ? dv.mp_cells() : !sp.dia) && P.lim!=2;
     for(int s : dsw.kq)
     if(dsw.fidx[size_t(s)]<0)
     gcap = false;

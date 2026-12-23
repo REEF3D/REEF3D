@@ -72,6 +72,7 @@ namespace
             }
             W.assign(nt,std::vector<float>(size_t(K.nrow)*K.ndir*(mp ? 6 : 8),0.0f));
             mpcell = mp && sdk_kern::sdm_fits(K)!=0;
+            mpdia = mpcell;
             vtg.assign(nt,std::vector<float>(mpcell ? size_t(sdk_kern::sdm_floats(K)) : 1,0.0f));
 
             pk = vk.data(); pd = vd.data();
@@ -173,12 +174,12 @@ namespace
             // the kernels read the spectra and N_old from the pools (the gather only k and c_g): with k_mpcell, and
             // without the DIA (the other source terms alone)
             Tn.pool = (gather && (mp ? mpcell : T.dia==0)) ? 1 : 0;
-            if(Tn.pool==1 && qread && !mp && !wq.empty())
+            if(Tn.pool==1 && qread && (!mp || mpcell) && !wq.empty())
             Tn.pool = 2;
             if(Tn.pool==0 || T.dia!=0 || mp)
             cell_arrays(err);
             const float *rN = Tn.pool==2 ? wq.data() : (Tn.pool!=0 ? wN : pN);
-            const float *rN0 = Tn.pool!=0 ? wN0 : pn0;
+            const float *rN0 = Tn.pool==2 ? n0q() : (Tn.pool!=0 ? wN0 : pn0);
 
             auto work = [&](int t)
             {
@@ -233,7 +234,7 @@ namespace
                         if(vSlot[c]>=0)
                         {
                         for(int b=0; b<K.nbin; ++b)
-                        sdm_load(b,rN + sdt_nb(Tn,c,pcs,woff.data()),tg);
+                        sdm_load(Tn,b,rN + sdt_nb(Tn,c,pcs,woff.data()),wtab.data(),tg);
                         for(int l=0; l<K.nsig; ++l)
                         sdm_row(K,l,fr.data(),tg);
                         sdm_cons(K,c,pk,pd,tg);
@@ -345,7 +346,7 @@ namespace
             // 0094: the cells the maximum energy scales; 0103: all before the first diagonal: the scaling and the terms of a
             // cell need its own spectrum alone, and the cells of the diagonals before it do not read it (upwind)
             if(!capv.empty())
-            caps(0,int(capv.size()),Q.ma,Q.nq);
+            caps(0,int(capv.size()),Q.ma,Q.nq,P.rdt);
             for(size_t d=size_t(std::max(d0,0)); d<de; ++d)
             {
             const int a = st[d], n = st[d+1]-st[d];
@@ -478,7 +479,7 @@ namespace
                     const int qq = capv[ci].q;
                     while(cj<capv.size() && capv[cj].step==k && capv[cj].q==qq)
                     ++cj;
-                    caps(int(ci),int(cj),Q[qq].ma,Q[qq].nq);
+                    caps(int(ci),int(cj),Q[qq].ma,Q[qq].nq,Q[qq].rdt);
                     ci = cj;
                 }
             const int a = st[k], nw = (st[k+1]-st[k])*K.nsig;
@@ -573,7 +574,7 @@ namespace
 
         // 0094: the entries a .. b-1 (one step and quadrant: directions ma .. ma+nq-1) as the kernels of the GPU do
         // them: scaled (k_cscale), then their terms (k_crows, k_ccell, k_cbins); the cells of a step are independent
-        void caps(int a, int b, int ma, int nq)
+        void caps(int a, int b, int ma, int nq, float rdt)
         {
             using namespace sdk_kern;
             sdw_par P;
@@ -581,6 +582,7 @@ namespace
             P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
             sdt_par Tn = T;
             Tn.pool = 1;
+            Tn.rdt = rdt;
             std::vector<float> dum(1,0.0f);
             auto one = [&](int e)
             {
@@ -614,10 +616,34 @@ namespace
                 pcp[x.cell*16+1] = float(int(pcp[x.cell*16+1]) | 1);
                 if(x.mode>=2)
                 whj[size_t(x.slot)] = pcp[x.cell*16+2];
+                // 0104: with the DIA of A 769 2 the terms of all directions, those of the quadrant kept (mode 1)
+                const bool dmp = mp && mpcell;
+                sdt_par Tc = Tn;
+                Tc.wa = ma;
+                Tc.wn = x.mode>=2 ? 0 : nq;
+                if(dmp)
+                vSlot[size_t(x.cell)] = pcp[x.cell*16]>0.0f ? x.slot : -1;
                 for(int m=0; m<K.ndir; ++m)
-                if(x.mode>=2 || (m>=ma && m<ma+nq))
-                sdt_bins(Tn,x.cell,m,wN,wN,woff.data(),woff.data(),pk,pus,pcs,tf.data(),col.data(),pcp,vrc.data(),
-                         dum.data(),dum.data(),wtab.data(),pkept,dum.data(),dum.data());
+                if(dmp || sdt_kw(Tc,m))
+                sdt_bins(Tc,x.cell,m,wN,dmp ? wN0 : wN,woff.data(),dmp ? woff0.data() : woff.data(),pk,pus,pcs,tf.data(),
+                         col.data(),pcp,vrc.data(),dum.data(),dum.data(),wtab.data(),pkept,dmp ? vSA.data() : dum.data(),
+                         dmp ? vSB.data() : dum.data());
+                if(dmp && vSlot[size_t(x.cell)]>=0)
+                {
+                    std::vector<float> tm(size_t(sdm_floats(K)),0.0f);
+                    float *tgm = tm.data();
+                    for(int b=0; b<K.nbin; ++b)
+                    sdm_load(Tc,b,wN + sdt_nb(Tc,x.cell,pcs,woff.data()),wtab.data(),tgm);
+                    for(int l=0; l<K.nsig; ++l)
+                    sdm_row(K,l,fr.data(),tgm);
+                    sdm_cons(K,x.cell,pk,pd,tgm);
+                    for(int i=0; i<K.nrow*K.ndir; ++i)
+                    sdm_s(K,i,fr.data(),tgm);
+                    for(int b=0; b<K.nbin; ++b)
+                    sdm_pass1(K,Tc,x.cell,b,fr.data(),vSA.data(),vSB.data(),vSlot.data(),vNS.data(),pcs,col.data(),pkept,tgm);
+                    for(int b=0; b<K.nbin; ++b)
+                    sdm_pass2(K,Tc,x.cell,b,fr.data(),pcs,col.data(),pkept,tgm);
+                }
             };
             std::atomic<int> next(a);
             auto work = [&](int)
