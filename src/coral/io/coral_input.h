@@ -35,8 +35,8 @@ Architect: Hans Bihs
 //        output is in the time of the fluid: t = CORAL's time - lag, from the start on (the common lag rounded up to a
 //        multiple of the output interval, or of the step); model_time: CORAL's own time
 //   shape <body> stl <file> [at <x y z>] [rotz <deg>] [scale <s>]
-//        the surface of a body for the output of REEF3D (P 18: the LAGOON store, bodies/<solver>_body, or coral_body beside
-//        the fluid solver's 6DOF bodies: the mesh once and the
+//        the surface of a body for the output of REEF3D (P 18: the LAGOON store, bodies/<solver>_body, numbered
+//        after the fluid solver's own 6DOF bodies; coral_body beside those with excitation fluid's lag: the mesh once and the
 //        rigid motion per output, in the time of the fluid): the STL (all its triangles) scaled, turned by rotz about z,
 //        then moved by at, in the configuration of the input (the same placement as a hull's database: hydro ... at ...
 //        rotz ...); each STL file read once
@@ -62,8 +62,11 @@ Architect: Hans Bihs
 //                                                 phases as without spread)
 //   waves depth <d> | ramp <t>                    (apply to all components; depth <= 0: infinite)
 //   hydro <name> <file <db> | wamit <root> ulen <L> | panel ...> bodies <b1> [<b2> ...] [state_space]
-//        [memory <T> <dt>] [no_radiation] [no_excitation] [no_hydrostatics] [no_buoyancy]
+//        [memory <T> <dt>] [taper] [no_radiation] [no_excitation] [no_hydrostatics] [no_buoyancy]
 //        [damping <mode> <value>] [drag <mode> <value>] [volume <i> <V>] [ref <i> <x y z>]
+//        (memory: length and sampling of the retardation functions, 20 s and 0.01 s: a ship needs more, e.g. memory 120 0.1;
+//        taper: K(t) (1 - t/T) and A_inf fitted to the database's A: the damping is nowhere negative, for a database that ends
+//        where the damping is not small, e.g. beside a quay below the resonance of the gap)
 //        (modes 1..6N of the database; damping linear, drag quadratic, diagonal entries)
 //        [excitation fluid [harmonics <1|2> | heading <deg>] [lag <s>] [sample_depth <z>] [stencil <d>]
 //          [kernel_dt <s>] [kernel_tol <x>] [kernel_modes <1-6> ...] [kernel_wmax <w>] [drift_tau <s>] [course <deg>]]
@@ -92,8 +95,10 @@ Architect: Hans Bihs
 //        panel: the database from CORAL's panel solver (coral/panel/coral_panel_solver.h), one 'panel' per body:
 //          panel <mesh.gdf | mesh.dat | mesh.stl | sphere <R> <n> <m> | cylinder <R> <draft> <n> <m> <nr>
 //                | box <Lx> <Ly> <draft> <nx> <ny> <nz> | wigley <L> <B> <T> <nx> <nz>> [scale <s>] [rotz <deg>] [at <x y z>]
-//          frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [save <db>] [vtk <file>]
+//          frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [quay <y>] [save <db>] [vtk <file>]
 //          [gap_lid <x0> <x1> <y0> <y1> <epsilon> [<nx> <ny>]] ... [gap_elevation <file>]
+//          (quay: beside a solid vertical wall along x at y, by the bodies' mirror images; X with the reflected wave, per
+//          unit incident amplitude; first order only; coral/panel/coral_panel_quay.h)
 //          [drift <fixed|free> [drift_method <far|near|both|control|all>] [drift_control <factor>]
 //                 [drift_stiffness <mode> <k>] [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>] [qtf | qtf_potential
 //                 [qtf_dw <dw>] [qtf_fs <factor> <ds>] [qtf_fs_direct]] [qtf_sum <s_max>] [qtf_band <dw>]
@@ -273,6 +278,47 @@ Architect: Hans Bihs
 //   transfer <name> from <body|ground> [<x y z>] to <body|ground> [<x y z>] (mass <m> [start <t>] duration <T> | file <t m table>)
 //        (mass moved in time between points of two bodies, weight and inertia: cargo from ship to ship, ballast; ground: from or
 //        to outside, no point; channel <name>_mass; coral/structure/coral_mass_transfer.h)
+//   hawser <name> a <body> <x y z> b <body|ground> <x y z> (EA <EA> | curve <file> [relative]) [MBL <T>] [no_break]
+//        [tail <L> (tail_EA <EA> | tail_curve <file>)] [inboard <L>] [pretension <T> | L0 <L>] [c <c>]
+//        [brake <T>] [constant_tension <T> [band <b>] [winch_speed <in> <out>]]
+//        (a mooring line of a berthed ship from its chock (a) to a bollard (b): straight, only pulling, its stiffness EA or
+//        a load-elongation curve (a file of strain and tension [N], per MBL with relative), in series a tail (pennant) of
+//        the unstretched length L with its own; inboard: the length from the drum to the chock; pretension: the tension in
+//        the configuration of the input (or the whole unstretched length L0); parts for good at MBL unless no_break;
+//        brake: the winch's drum slips at this tension; constant_tension: an automatic winch that pays out above
+//        (1 + band) T and heaves in below (1 - band) T (band 0.1) at most at the drum speeds (in 0.2, out 0.5 m/s);
+//        for hoisting and heave compensation: winch, a plain hawser: spring ... EA_curve;
+//        channels <name>_length, _tension, _payout (with a winch), _broken (with MBL); structure/coral_hawser.h)
+//   fender <name> [on <body>] at <x y z> direction <nx ny nz> height <H> ship <body> [side <x y z>]
+//        (cone <R> | curve <file> | linear <k>) [rated_deflection <d>] [loss <l>] [friction <mu> [shear <k>]] [diameter <D>]
+//        (a fender on the quay (or on a body) at the point 'at', H long along 'direction' towards the ship, against the
+//        plane side of the ship (through 'side', across the direction; default: just touching the fender); the reaction
+//        of a generic cone fender with the rated reaction R at 72 % deflection, a performance curve (a file of deflection
+//        [m] and reaction [N]) or k d; loss: the share of the reaction lost on the way back; friction along the
+//        ship's side through the shear stiffness k (default a fifth of the initial stiffness); a warning beyond the rated
+//        deflection; channels <name>_deflection, _R, _friction; structure/coral_fender.h;
+//        between two ships: contact)
+//   passing_ship <name> (length <L> beam <B> draft <T> [cb <Cb>] | mesh <file> [scale <s>]) from <x> <y> [heading <deg>]
+//        speed <V> [t0 <t>] [depth <h>] [stations <n>]
+//        (the potential flow of a slender ship passing at constant speed, amidships at 'from' at t0 (the start), for the
+//        hull_flow loads without a fluid grid; subcritical, without its waves; the depth of all of them from one 'depth' or
+//        'waves depth'; hydro/coral_passing_ship.h)
+//   flow_wall <x> <y> normal <nx> <ny>
+//        (a vertical wall, a quay, that reflects the passing ships' flow: the point on it and its normal; at most two,
+//        parallel)
+//   hull_flow <name> body <b> (length <L> beam <B> draft <T> [cb <Cb>] | mesh <file> [scale <s>]) [at <x> <y>]
+//        [heading <deg>] [stations <n>] (hydro <hydro> | added_mass <c22> [added_mass_surge <c11>]) [Cd <c>] [Cf <c>]
+//        [with_waves] [memory <T> | no_memory]
+//        (the loads of long waves, passing ships and currents on a moored ship, strip by strip along the hull (40): the
+//        water from the resolved fluid (fluid_kinematics: SFLOW, NHFLOW, FNPF, the ship not in it), else from the
+//        passing_ships (with_waves: and the waves of the case), else from the waves; the hull with its bow along heading
+//        (default: the body's), amidships at 'at' (default: the body's cog); added mass coefficients A11/(rho V) and
+//        A22/(rho V) of a hydro line above at its lowest frequency, or given; a database of five frequencies or more: the
+//        ship's own disturbance of the sway follows the frequency through its damping, memory T (60 s), for waves down to
+//        about the ship's length (no_memory: not); cross-flow drag Cd (1) and skin friction Cf
+//        (0.004) on the velocity relative to the ship; beside 'hydro ... no_excitation' for the ship's own hydrostatics,
+//        added mass and damping; channels <name>_Fx .. _Mz (ship's axes, about amidships at the water line), _eta
+//        (amidships); hydro/coral_hull_flow.h)
 //   linear6 <name> body <b> point <x y z> [k <k1..k6>] [c <c1..c6>]       (diagonal stiffness, damping)
 //        [K <36 values>] [C <36 values>]           (full 6x6 matrices, row by row, e.g. coupled springs)
 //   force <name> body <b> [point <x y z>] [F <fx fy fz>] [M <mx my mz>] [ramp <t>] [until <t>]
@@ -506,7 +552,7 @@ Architect: Hans Bihs
 //        element) and applied along it; order of the time polynomial (2); excitation: without the loads of
 //        the start; see coral/hydro/coral_member_fluid_load.h)
 //   fluid_kinematics [order <0|1|2>]
-//        (REEF3D with Z 40 1, FNPF or NHFLOW: the Morison members (on bodies and frame/superelement members)
+//        (REEF3D with Z 40 1, FNPF, NHFLOW or SFLOW: the hull_flow stations, the Morison members (on bodies and frame/superelement members)
 //        and the dynamic mooring lines take the velocity, acceleration and free surface of the resolved
 //        fluid, sampled at their points once per fluid step and interpolated in time with this order
 //        (default 2); the waves of coral.txt act outside the fluid domain and before the first sample)
