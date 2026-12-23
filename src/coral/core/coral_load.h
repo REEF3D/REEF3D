@@ -101,6 +101,12 @@ namespace coral
         virtual void tangent(const model&, double /*t*/, double /*cK*/, double /*cC*/, double /*cM*/,
                              std::vector<triplet>&) const {}
 
+        // thin shells: the solvers try a damped Newton after a full one that failed. newton_mode(true) before the Newton
+        // iterations of a step or of the static equilibrium, false after them: tangent() may then depend on the state of
+        // its last call (a better search direction; the forces and so the solution do not change), else it is exact
+        virtual bool damped_newton() const {return false;}
+        virtual void newton_mode(bool /*on*/) const {}
+
         // points at which the load takes the wave kinematics from source (a wave_kinematics, see
         // hydro/coral_waves.h), at their current positions, in the order of the indices of its requests;
         // nothing if the load does not use that source

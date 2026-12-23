@@ -311,28 +311,84 @@ bool timeint::stagnated(const model &m, double ddnu, double h) const
 
 bool timeint::step(model &m, double t, double h)
 {
+    if(!solve(m, t, h))
+        return false;
+    accept(m, t, h);
+    return true;
+}
+
+void timeint::retry(model &m)
+{
+    restore(m);
+    warm_ = true;
+}
+
+void timeint::accept(model &m, double t, double h)
+{
+    const int n = m.ndof(), nc = m.ncon();
+    const VecX dnu1 = u_.head(n);
+    an_ = ((1.0 - af_)*dnu1 + af_*dnun_ - am_*an_)/(1.0 - am_);
+    dnun_ = dnu1;
+    lam_ = scale_*u_.tail(nc);
+    for(auto &b : m.bodies)
+        b.R = orthonormalize(b.R);
+    store(m);
+    m.commit(t + h, h);
+    ++stats.steps;
+    if(nc)
+    {
+        m.constraints(g_, G_);
+        stats.max_constraint = std::max(stats.max_constraint, g_.cwiseAbs().maxCoeff());
+    }
+}
+
+bool timeint::solve(model &m, double t, double h)
+{
     const int n = m.ndof(), nc = m.ncon();
     const double t1 = t + h;
     const VecX c;
     VecX u(n + nc), r, du;
 
-    if(jac_h_!=h)
-        jac_ok_ = false;
     fail_.clear();
 
-    // attempt 0: modified Newton (Jacobian kept while it converges fast), attempt 1: full Newton
-    for(int attempt=0; attempt<2; ++attempt)
+    // attempt 0: modified Newton (Jacobian kept while it converges fast), attempt 1: full Newton, attempt 2 (models that
+    // ask for it, load::damped_newton: thin shells, whose membrane is far stiffer than their bending): full Newton with
+    // the steps shortened by Deuflhard's natural monotonicity test, as the static equilibrium
+    bool damp = false;
+    for(const auto &l : m.load_list)
+        damp = damp || l->damped_newton();
+    // the Jacobian belongs to its step size; the many unknowns of shells in step with a fluid whose step changes a little
+    // every time: kept within 5 % (Newton then converges with a factor of the same size, or it is built anew)
+    if(damp ? std::fabs(h - jac_h_) > 0.05*h : jac_h_!=h)
+        jac_ok_ = false;
+    struct newton_scope
     {
-        const bool full = set_.full_newton || attempt==1;
-        if(attempt==1)
+        const model &m;
+        explicit newton_scope(const model &q) : m(q) {for(const auto &l : m.load_list) l->newton_mode(true);}
+        ~newton_scope() {for(const auto &l : m.load_list) l->newton_mode(false);}
+    } scope(m);
+    for(int attempt=0; attempt<(damp ? 3 : 2); ++attempt)
+    {
+        const bool full = set_.full_newton || attempt>=1;
+        if(attempt>=1)
         {
-            if(set_.full_newton) break;
+            if(set_.full_newton && attempt==1) continue;
             restore(m);
             jac_ok_ = false;
             ++stats.retries;
+            for(const auto &l : m.load_list) l->newton_mode(true);      // forgets the iterates of the failed attempt
         }
-        u.head(n) = dnun_;
-        if(nc) u.tail(nc) = lam_/scale_;
+        if(attempt==0 && warm_ && u_.size()==n + nc)
+            u = u_;
+        else
+        {
+            // start: the accelerations of the last step; thin shells: those that keep the smoother a of the scheme, as the
+            // accelerations of a light sheet can alternate from step to step
+            u.head(n) = dnun_;
+            if(damp) u.head(n) = (an_ - af_*dnun_)/(1.0 - af_);
+            if(nc) u.tail(nc) = lam_/scale_;
+        }
+        warm_ = false;
 
         bool conv = false;
         double dprev = 0.0;
@@ -340,7 +396,7 @@ bool timeint::step(model &m, double t, double h)
         std::vector<double> hist;
         const char *why = nullptr;
         int bad = -1;
-        for(int it=0; it<set_.max_iter; ++it)
+        for(int it=0; it<(attempt==2 ? 2 : 1)*set_.max_iter; ++it)
         {
             residual(m, t1, h, u, r);
             if(!r.allFinite())
@@ -359,6 +415,20 @@ bool timeint::step(model &m, double t, double h)
                 why = "non-finite increment (singular Jacobian)";
                 break;
             }
+            if(attempt==2)
+            {
+                // the simplified correction at the shortened step must be smaller than the correction itself
+                const double d0 = m.increment_norm(du.head(n));
+                double a = 1.0;
+                VecX r1;
+                for(int k=0; k<12; ++k, a*=0.5)
+                {
+                    residual(m, t1, h, u + a*du, r1);
+                    if(r1.allFinite() && m.increment_norm(VecX(lu_.solve(r1)).head(n)) <= (1.0 - 0.25*a)*d0)
+                        break;
+                }
+                du *= a;
+            }
             u += du;
             ++stats.iterations;
             const double dn = m.increment_norm(du.head(n));
@@ -376,7 +446,8 @@ bool timeint::step(model &m, double t, double h)
                 break;
             }
             // slow convergence with an old Jacobian: rebuild it in the next iteration
-            if(it>0 && dn > 0.25*dprev)
+            // (thin shells: judged over two iterations, whose increments fall by turns, as a new factorization is dear)
+            if(damp ? (it>0 && dn > dprev) || (it>1 && dn > 0.1*hist[it-2]) : it>0 && dn > 0.25*dprev)
                 jac_ok_ = false;
             dprev = dn;
         }
@@ -393,7 +464,7 @@ bool timeint::step(model &m, double t, double h)
             const double dconv = std::min(set_.tol*(1.0 + xmax)/(beta_*h*h*cf), set_.tol*(1.0 + vmax)/(gam_*h*cf));
             const double dstag = 1.0e-9*(1.0 + xmax)/(beta_*h*h*cf);
             char b[256];
-            std::snprintf(b, sizeof(b), "    attempt %d (%s Newton): %d iterations, ", attempt+1, full ? "full" : "modified",
+            std::snprintf(b, sizeof(b), "    attempt %d (%s Newton): %d iterations, ", attempt+1, attempt==2 ? "damped" : full ? "full" : "modified",
                           (int)hist.size());
             fail_ += b;
             if(why)
@@ -420,20 +491,7 @@ bool timeint::step(model &m, double t, double h)
         }
 
         trial(m, u.head(n), h);
-        const VecX dnu1 = u.head(n);
-        an_ = ((1.0 - af_)*dnu1 + af_*dnun_ - am_*an_)/(1.0 - am_);
-        dnun_ = dnu1;
-        lam_ = scale_*u.tail(nc);
-        for(auto &b : m.bodies)
-            b.R = orthonormalize(b.R);
-        store(m);
-        m.commit(t1, h);
-        ++stats.steps;
-        if(nc)
-        {
-            m.constraints(g_, G_);
-            stats.max_constraint = std::max(stats.max_constraint, g_.cwiseAbs().maxCoeff());
-        }
+        u_ = u;
         fail_.clear();
         return true;
     }

@@ -68,7 +68,18 @@ static bool newton(model &m, double t, const static_settings &s, bool damped, do
     const bool tang = m.has_tangents();
     const VecX zero = VecX::Zero(n);
     residual(m, t, scale, mu, r, f, g, G);
-    double d0 = -1.0;
+    double d0 = -1.0, dprev = 0.0;
+    // thin shells: free on the water, nothing but round-off decides their place on it, and the round-off of the membrane
+    // forces keeps the corrections from falling to tol; accepted when they stop falling below 1e-6 of the size
+    bool shells = false;
+    for(const auto &l : m.load_list)
+        shells = shells || l->damped_newton();
+    struct newton_scope
+    {
+        const model &m;
+        explicit newton_scope(const model &q) : m(q) {for(const auto &l : m.load_list) l->newton_mode(true);}
+        ~newton_scope() {for(const auto &l : m.load_list) l->newton_mode(false);}
+    } scope(m);
     for(int it=0; it<s.max_iter; ++it)
     {
         // Jacobian: analytic tangents of the loads that have one, the configuration columns of the rest
@@ -122,8 +133,12 @@ static bool newton(model &m, double t, const static_settings &s, bool damped, do
         ++res.iterations;
         double xmax = 0.0;
         for(const auto &b : m.bodies) xmax = std::max(xmax, b.x.cwiseAbs().maxCoeff());
-        if(a*m.increment_norm(d.head(n)) <= s.tol*(1.0 + xmax))
+        const double di = a*m.increment_norm(d.head(n));
+        if(di <= s.tol*(1.0 + xmax))
             return true;
+        if(shells && it >= 3 && di > 0.5*dprev && di <= 1.0e-6*(1.0 + xmax))
+            return true;
+        dprev = di;
     }
     return false;
 }
