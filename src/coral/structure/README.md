@@ -4,7 +4,11 @@ Structural elements.
 
 ## Content
 
-* `coral_spring.h/.cpp`: spring-damper between two points (tether: tension-only, pretension; a rope that breaks at its break tension; an end on the ground that moves on its own, `core/coral_anchor.h`, e.g. a cleat on a floating pontoon); the rigid body itself is in `core/`
+* `coral_spring.h/.cpp`: spring-damper between two points (tether: tension-only, pretension; a rope that breaks at its break tension; an end on the ground that moves on its own, `core/coral_anchor.h`, e.g. a cleat on a floating pontoon; with `EA_curve` a hawser from its table of strain and tension; released at `break_time`); the rigid body itself is in `core/`
+* `coral_curve.h`: a force curve from a table or a power law, with its work in closed form (fenders, hawsers)
+* `coral_contact.h/.cpp`: unilateral contact of a point of one body with a surface of another (`contact`): a plane or a rectangle of it (fenders between ships, deck supports, grillages, sway fenders) or a cone with a seat (leg mating units, guides); normal force from a table or k d^p with the dissipation of Hunt and Crossley (no jump at touch-down, no tension), friction with stick and slip (a tangential spring anchored in both bodies up to mu N, no creep), lift-off and landing; both bodies loaded at the same point
+* `coral_winch.h/.cpp`: a wire on a winch (`winch`): hoisting by speed intervals with ramps or a table, stiffness with the wire out and the crane's in series, constant tension solved within the step up to the winch's speed, heave compensation of the tip or relative to a point of another body, break tension, quick release
+* `coral_mass_transfer.h/.cpp`: mass moved in time between points of two bodies (`transfer`): cargo from ship to ship, ballast from the sea; weight and inertia (not the momentum of the mass on its way, no free surfaces)
 * `coral_linear6.h/.cpp`: linear 6x6 stiffness and damping against the ground about a reference point (linearized mooring, foundation matrix)
 * `coral_beam.h/.cpp`: co-rotational 3D beam element between two bodies (frame nodes or rigid bodies, with offsets): element frame from the chord and the mean of the end triads, local Timoshenko stiffness (EA, EI about both axes, GJ, shear GA; GA = 0 gives Euler-Bernoulli), stiffness-proportional damping β; strain matrix B analytic (spin of the element frame, inverse left Jacobian of SO(3)), analytic tangent (material and geometric stiffness by differences of -Bᵀf, damping -β BᵀKB); `beam_section` with `tube()` (thin-walled κ = 0.5) and `blend()` for tapered members; `beam_sensor`: the section loads at end a of an element as output channels, with the weight and inertia of the half element lumped at that end (`beam_sensor` keyword)
 * `coral_frame.h/.cpp`: members of n elements between two points, tapered or not; nodes are 6-DOF bodies named `<member>:<i>` and shared between members that meet; ends on the ground or on a rigid body (its half element becomes a point mass of the body); lumped mass (translation and rotary inertia per node)
@@ -15,9 +19,27 @@ Structural elements.
 * `coral_pitch_actuator.h/.cpp`: blade pitch actuators: second-order drives of the pitch joints to a command (constant, a table in time, or per blade from a controller), stiffness and damping from the blade's pitch inertia, natural frequency and damping ratio
 * `coral_blade_table.h/.cpp`: distributed structural properties of a blade (fraction of the span, pitch axis, structural twist, mass per length, flap and edge stiffness) from ElastoDyn's blade file (the columns by the header's names: with or without PitchAxis) or a plain table
 
+## Operations with several bodies
+
+Ship-to-ship transfer, float-over and crane lifts are set up from `contact`, `winch`, `spring ... EA_curve` and `transfer`
+on bodies with one common hydrodynamic database (`hydro ... panel ... panel ... bodies a b`, with `gap_lid` for the water between
+the hulls, panel/README.md) or on the bodies of the resolved fluid (`fluid_body`). A fender between two ships, a deck
+support, a leg mating unit, a crane wire and ballast:
+
+```
+contact f1 a mother 40 24 1.5 b daughter plane 40 28.5 1 normal 0 -1 0 size 120 10 along 1 0 0 radius 4.5 curve fender.dat mu 0.15
+contact d1 a deck -30 -12 20 b barge plane -30 -12 20 normal 0 0 1 k 3e8 chi 2 mu 0.2
+contact l1 a deck -35 -25 18 b ground cone -35 -25 16.4 seat_radius 0.4 angle 30 height 1.2 radius 0.3 k 2e8 seat_k 4e8 chi 2
+winch   h  a vessel 0 40 75 b hook 0 40 31 EA 2e9 k_a 4e7 T0 2e5 hoist 0.1 from 100 until 400 ramp 5 compensate 0.9 until 150 to barge 0 40 3
+transfer b from ground to barge 0 0 -3 mass 2.4e7 start 100 duration 3600
+```
+
+Time step: the contact's (k/m)^(1/2) h of about 0.3 or less (a deck of 8000 t on supports of 1.2e9 N/m: 0.02 s). Unit test
+`Regression/unit/coral_multibody_test.cpp`; validations 60 - 63 (Dropbox, CORAL/validation).
+
 ## Planned
 
-* nonlinear springs and dampers
+* contact between surfaces of general shape (two hulls), wires over sheaves on several bodies
 * full 6x6 cross-section stiffness and mass (composite blades, bend–twist coupling), consistent mass
 * superelements in a floating frame of reference (floating substructures, fast blades and towers); `modal` is the modal body with the hydrodynamics of a database, without inertial coupling to large rotations
 

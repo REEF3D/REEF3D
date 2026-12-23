@@ -40,7 +40,7 @@ the last tension of a stress-strain table beyond it (CORAL: the last slope).
 
 ## Planned
 
-* winches and line length changes
+* line length changes of the dynamic lines (a massless wire on a winch: `winch`, structure/)
 * geometrically exact rods (torsion, shear) for risers and umbilicals in `structure/`
 
 ## May include from

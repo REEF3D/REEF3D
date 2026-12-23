@@ -15,7 +15,7 @@ Architect: Hans Bihs
 | folder | content |
 |---|---|
 | `core/` | types, rotations, the multibody model (bodies, nodes, DOF numbering), constraints and joints, assembly, time integration (generalized-α), linear solvers |
-| `structure/` | structural elements: rigid body, point mass, spring/damper, nonlinear beam, linear frame, modal body, Craig-Bampton superelement, drivetrain |
+| `structure/` | structural elements: rigid body, point mass, spring/damper, contact (fenders, supports, mating cones), winch, mass transfer, nonlinear beam, linear frame, modal body, Craig-Bampton superelement, drivetrain |
 | `linear/` | eigenanalysis, linearisation about an operating point, Campbell diagrams, multi-blade coordinate transform |
 | `wind/` | wind fields: steady and sheared inflow, IEC gusts and direction changes, turbulence generation (Kaimal, Mann), field interpolation |
 | `aero/` | airfoil polars, blade element momentum with corrections, dynamic inflow, dynamic stall, tower and nacelle influence; later vortex wake |
@@ -100,4 +100,5 @@ runs as before.
 3. Wind, aerodynamics and the native controller. Checks: OC3, OC4, IEA 15 MW (fixed and floating).
 4. Coupling with the resolved fluid: CORAL drives the 6DOF bodies (FNPF first, then NHFLOW and CFD),
    PTO and mooring in CORAL, resolved kinematics for members and lines, flexible immersed geometry.
-5. Load cases and post-processing; vortex wake, wind farms, marine operations.
+5. Load cases and post-processing; vortex wake, wind farms; marine operations with several bodies (contact, winches, mass
+   transfer, damping lid in the gap: structure/README.md, panel/README.md).

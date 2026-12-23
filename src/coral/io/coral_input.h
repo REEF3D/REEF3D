@@ -234,8 +234,10 @@ Architect: Hans Bihs
 //   jforce <name> joint <joint> file <t F table> [scale <s>] [ramp <t>] [periodic] [rotational]
 //        (prescribed force along the joint axis, or torque about it, interpolated in the table, 0 outside
 //        it unless periodic; system identification with a multisine or chirp force, coral/pto/coral_joint_force.h)
-//   spring <name> a <body> <x y z> b <body> <x y z> k <k> [c <c>] [L0 <L>] [T0 <T>] [tension_only]
-//        [break_tension <T>]                      (break_tension: lets go for good when the tension reaches T, e.g. a
+//   spring <name> a <body> <x y z> b <body> <x y z> (k <k> [T0 <T>] [tension_only] | EA_curve <file>) [c <c>] [L0 <L>]
+//        [break_time <t>] [break_tension <T>]
+//                                                 (EA_curve: a rope or hawser by its table of strain and tension, as the mooring
+//                                                 lines', slack below L0; break_time: released at that time)                      (break_tension: lets go for good when the tension reaches T, e.g. a
 //                                                 mooring rope at its breaking load; the time is printed, channel
 //                                                 <name>_broken)
 //        [float [follow <T>]]                     (float: end b on the ground rides on the water surface, a cleat on a
@@ -244,6 +246,29 @@ Architect: Hans Bihs
 //                                                 the bodies with excitation fluid (the lag; at least 0.05 s); follow:
 //                                                 the pontoon follows like a critically damped oscillator of period T
 //                                                 (0: exactly); channel <name>_float_z)
+//   contact <name> a <body> <x y z> b <body> (plane <x y z> normal <nx ny nz> [size <l> <w> along <ax ay az>]
+//          | cone <x y z> [axis <ax ay az>] seat_radius <R> angle <deg> height <H> [seat_k <k> | seat_curve <file>])
+//        [radius <r>] (k <k> [exponent <p>] | curve <file>) [chi <s/m>] [mu <mu> [kt <kt>] [ct <ct>]]
+//        (a point of body a against a surface of body b, pushing only: fenders between ships, deck supports and grillages, the
+//        mating cones of a float-over; coral/structure/coral_contact.h. plane: normal towards a; size: only a rectangle
+//        about the point, l along 'along', w across; cone: a receptor, its seat's centre, the axis out of the mouth (0 0 1),
+//        half angle from the axis; radius: the free height of the fender in front of a's point, or the radius of the pin's
+//        round tip about it; force k d^p or a table of compression [m] and reaction [N], times (1 + chi d'); mu: friction with
+//        stick and slip (kt, ct: tangential stiffness and damping while it sticks); channels <name>_gap (< 0: compressed), _N,
+//        _Ft, plane: _E (energy absorbed on the curve), cone: _seat_gap, _seat_N, _offset, _in (1: the pin inside))
+//   winch <name> a <body> <x y z> b <body> <x y z> EA <EA> [k_a <k>] [c <c>] [L0 <L> | T0 <T>]
+//        [hoist <v> [from <t>] [until <t>] [ramp <s>]] ... [hoist file <t h table>]
+//        [tension <T> [from <t>] [until <t>]] [compensate <eta> [from <t>] [until <t>] [tau <s>] [to <body> <x y z>]]
+//        [v_max <v>] [break_tension <T>] [break_time <t>]
+//        (a wire from the winch or crane tip at a to the hook at b, pulling only, its stiffness with the length out, k_a in
+//        series (the crane); L0: the unstretched wire out at the start, or T0: from this tension (0) in the configuration of
+//        the input; hoist: speed (> 0 up) within an interval, may repeat, or a table of the length hoisted; tension: a
+//        constant-tension winch (exact up to the speed v_max); compensate: pays out eta times the vertical velocity
+//        of a (heave compensation), or of a relative to a point of another body (landing on a moving deck);
+//        break_time: a quick release; channels <name>_length, _wire (unstretched, out), _tension; coral/structure/coral_winch.h)
+//   transfer <name> from <body|ground> [<x y z>] to <body|ground> [<x y z>] (mass <m> [start <t>] duration <T> | file <t m table>)
+//        (mass moved in time between points of two bodies, weight and inertia: cargo from ship to ship, ballast; ground: from or
+//        to outside, no point; channel <name>_mass; coral/structure/coral_mass_transfer.h)
 //   linear6 <name> body <b> point <x y z> [k <k1..k6>] [c <c1..c6>]       (diagonal stiffness, damping)
 //        [K <36 values>] [C <36 values>]           (full 6x6 matrices, row by row, e.g. coupled springs)
 //   force <name> body <b> [point <x y z>] [F <fx fy fz>] [M <mx my mz>] [ramp <t>] [until <t>]

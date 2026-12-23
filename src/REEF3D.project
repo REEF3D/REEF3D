@@ -921,7 +921,11 @@
           <File Name="coral/structure/coral_frame.h"/>
           <File Name="coral/structure/coral_linear6.h"/>
           <File Name="coral/structure/coral_modal.h"/>
+          <File Name="coral/structure/coral_contact.h"/>
+          <File Name="coral/structure/coral_curve.h"/>
+          <File Name="coral/structure/coral_mass_transfer.h"/>
           <File Name="coral/structure/coral_spring.h"/>
+          <File Name="coral/structure/coral_winch.h"/>
           <File Name="coral/structure/coral_superelement.h"/>
           <File Name="coral/structure/coral_blade_table.h"/>
           <File Name="coral/structure/coral_drivetrain.h"/>
@@ -2712,7 +2716,10 @@
           <File Name="coral/structure/coral_frame.cpp"/>
           <File Name="coral/structure/coral_linear6.cpp"/>
           <File Name="coral/structure/coral_modal.cpp"/>
+          <File Name="coral/structure/coral_contact.cpp"/>
+          <File Name="coral/structure/coral_mass_transfer.cpp"/>
           <File Name="coral/structure/coral_spring.cpp"/>
+          <File Name="coral/structure/coral_winch.cpp"/>
           <File Name="coral/structure/coral_superelement.cpp"/>
           <File Name="coral/structure/coral_blade_table.cpp"/>
           <File Name="coral/structure/coral_drivetrain.cpp"/>
