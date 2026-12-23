@@ -291,6 +291,57 @@ int main()
         check(R.act()==human_brain::ARRIVED && ymax>14.8 && tin<1.0,"around the flood instead of through it: " + num(n*r.h,"%.1f") + " s, of these in the fast water " + num(tin,"%.1f") + " s");
     }
 
+    // set down in deep water with a current across, facing each way: swims where it wants to go (90 degrees)
+    for(double d : {1.3,2.0})
+    {
+        double way = 1.0e20;
+        for(int k=0; k<4; ++k)
+        {
+            sim s(1.75,72.0,false,0.5*3.14159265*k);
+            human_map g; g.size(300,300); g.x0 = g.y0 = -30.0; g.dx = g.dy = 0.2;
+            for(size_t c=0; c<g.zg.size(); ++c) {g.zs[c] = d; g.wet[c] = 1; g.u[c] = 0.3;}
+            human_brain B; B.task = human_brain::WALK; B.wdir = 0.5*3.14159265; B.hvmax = 0.0045*s.b.H*s.b.M; B.setup(&s.b,&s.m,&g);
+            for(int n=0; n<25000; ++n) {s.water(d,vec(0.3,0.0,0.0)); B.decide(n*s.h,s.h,s.m); s.step();}
+            way = std::min(way,s.b.com(1));
+        }
+        check(way>2.5,"set down in "+num(d)+" m of water, facing four ways: at least "+num(way)+" m on the way in 25 s");
+    }
+
+    // waves of 4 s, 0.5 m high, over 0.65 m of water (and 0.80 m for the taller one): up again on the own feet, no swimming
+    for(int k=0; k<3; ++k)
+    {
+        sim s(k!=1 ? 1.80 : 1.65,k!=1 ? 80.0 : 62.0,k==1,3.14159265);
+        const double d0 = k==2 ? 0.80 : 0.65;
+        human_map g; g.size(600,40); g.x0 = -30.0; g.y0 = -2.0; g.dx = g.dy = 0.1;
+        human_brain B; B.task = human_brain::STAND; B.hvmax = 0.0045*s.b.H*s.b.M; B.setup(&s.b,&s.m,&g);
+        double up = 0.0, sw = 0.0; int back = 0; bool off = false;
+        for(int n=0; n<30000; ++n)
+        {
+            const double t = n*s.h;
+            // a steep front that runs along x at 3 m/s, falling off behind it
+            auto wave = [&](double x) {const double a = t-3.0-x/3.0, r = a<0.0 ? 4.0 : std::fmod(a,4.0); return r<0.25 ? r/0.25 : (r<1.6 ? 1.0-(r-0.25)/1.35 : 0.0);};
+            auto dep = [&](double x) {return d0+0.50*wave(x);};
+            auto vel = [&](double x) {return -0.35+1.55*wave(x);};
+            if(n%50==0)
+            for(int i=0; i<g.nx; ++i)
+            for(int j=0; j<g.ny; ++j)
+            {
+                const size_t c = g.id(i,j); const double x = g.x0+(i+0.5)*g.dx;
+                g.wet[c] = 1; g.zs[c] = dep(x); g.u[c] = vel(x);
+            }
+            for(auto &e : s.b.elem) {e.w.wet = true; e.w.zb = 0.0; e.w.zs = dep(e.xw(0)); e.w.u = vec(vel(e.xw(0)),0.0,0.0);}
+            B.decide(t,s.h,s.m);
+            s.step();
+            const int m = s.m.mode();
+            const bool on = m==human_motor::STAND || m==human_motor::WALK;
+            if(!on) off = true;
+            else if(off && s.m.since()>0.5) {++back; off = false;}
+            if(t>5.0 && s.b.seg[human_body::THORAX].R(2,2)>0.8) up += s.h/25.0;
+            if(m==human_motor::SWIM) sw += s.h;
+        }
+        check(up>0.55 && sw<0.5,std::string("in waves, ")+(k!=1 ? "man" : "woman")+" in "+num(d0)+" m: upright "+num(100.0*up)+" % of the time, back on the feet "+std::to_string(back)+" times, swims "+num(sw)+" s");
+    }
+
     std::printf("\n%d passed, %d failed\n",npass,nfail);
     return nfail>0 ? 1 : 0;
 }

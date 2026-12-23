@@ -214,6 +214,67 @@ static void test_tangent()
     check(worst < 1e-6, fmt("hydrostatic, added mass and coupled step against finite differences: %.1e", worst));
 }
 
+// the water beside the free edges: with other pressures on the facets than in still water the horizontal force of a level sheet
+// is the sum of (p^2 - p0^2)/(2 rho g) over its edges, towards the sheet; none without a coupled fluid
+static void test_edges()
+{
+    std::cout<<"edges"<<std::endl;
+    for(int strip=0; strip<2; ++strip)
+    {
+        model m;
+        shell_spec sp;
+        sp.name = "s";
+        sp.mesh = shell_mesh::plate(Vec3(0, 0, -0.03), Vec3(2, 0, 0), Vec3(0, 1, 0), 4, 2 - strip);
+        sp.section = shell_section::isotropic(1e6, 0.3, 0.1, 300.0);
+        const shell &sh = add_shell(m, sp);
+        std::vector<sheet_fluid::facet> fc;
+        for(int c=0; c<sh.ncell(); ++c)
+        {
+            sheet_fluid::facet f;
+            for(int q : sh.cell(c)) f.push_back({sh.node(q).body, sh.node(q).s});
+            fc.push_back(f);
+        }
+        sheet_fluid s(m, fc, 1000.0, 0.0, 2.0, strip==1);
+        auto sum = [&](Vec3 &F)
+        {
+            VecX f = VecX::Zero(m.ndof());
+            s.eval(m, 0.0, f);
+            F.setZero();
+            for(int b=0; b<m.nbody(); ++b) F += f.segment<3>(6*b);
+        };
+        Vec3 F0, F1, F2, E = Vec3::Zero();
+        sum(F0);
+        s.couple(m, 0.0, 0.0, 0.5, 0.25);
+        sum(F1);
+        const double p0 = 1000.0*9.81*0.03;
+        // a step with pressures that grow to the right and to the back
+        s.begin(0.1);
+        VecX P(fc.size());
+        const auto x = s.corners(m);
+        for(size_t i=0; i<fc.size(); ++i)
+        {
+            Vec3 c = Vec3::Zero();
+            for(const Vec3 &q : x[i]) c += q/4.0;
+            P(i) = 200.0 + 300.0*c(0) + 500.0*c(1);
+        }
+        s.pass(P, s.heights(m));
+        s.commit(m, 0.0, 0.1);
+        const VecX pm = s.pressure();
+        for(size_t i=0; i<fc.size(); ++i)
+        {
+            Vec3 c = Vec3::Zero();
+            for(const Vec3 &q : x[i]) c += q/4.0;
+            const double q = (pm(i)*pm(i) - p0*p0)/(2.0*1000.0*9.81);
+            if(c(0) < 0.5) E(0) += q/(2 - strip);
+            if(c(0) > 1.5) E(0) -= q/(2 - strip);
+            if(strip==0) E(1) += (c(1) < 0.5 ? 0.5 : -0.5)*q;
+        }
+        sum(F2);
+        check(F0.head<2>().norm() + F1.head<2>().norm() < 1e-9 && E.norm() > 1.0 && (F2 - E).head<2>().norm() < 1e-9*E.norm(),
+              fmt(strip ? "2D flow: %.3f N along the waves, %.1e N across" : "still water: none; else %.3f and %.3f N, as given by the pressures", F2(0), F2(1)));
+    }
+}
+
 // ---- the model fluid: eta_t = S phi, phi_t = -g eta - p/rho on a periodic line, S = k tanh(k h)
 
 struct line_fluid
@@ -333,8 +394,9 @@ static void test_coupled()
     bool ok = true;
     double most = 0.0;
     // the mass from a thousandth of the added mass to ten times of it, the bending stiffness from a cover of foil (0.05 N m;
-    // light sheets only) to a rigid plate; the step is the longest the fluid takes (omega dt = 1), half of it for the foil
-    struct {double mu, d, dt;} cases[] = {{1e-3, 1e-4, 0.045}, {1e-2, 1e-4, 0.045}, {1e-1, 1e-4, 0.045}, {1e-3, 1.0, 0.09}, {1e-1, 1.0, 0.09},
+    // light sheets only) to a rigid plate; the step is the longest the fluid takes (omega dt = 1), half of it for the foil,
+    // a quarter for the lightest (0.5 kg/m^2, 0.05 N m: the pressure on its edges folds it otherwise)
+    struct {double mu, d, dt;} cases[] = {{1e-3, 1e-4, 0.0225}, {1e-2, 1e-4, 0.045}, {1e-1, 1e-4, 0.045}, {1e-3, 1.0, 0.09}, {1e-1, 1.0, 0.09},
                                           {10.0, 1.0, 0.09}, {1e-3, 1e4, 0.09}, {1e-1, 1e4, 0.09}, {10.0, 1e4, 0.09}};
     for(const auto &q : cases)
     {
@@ -460,6 +522,7 @@ int main()
     test_flow();
     test_alone();
     test_tangent();
+    test_edges();
     test_input();
     test_restart();
     test_coupled();
