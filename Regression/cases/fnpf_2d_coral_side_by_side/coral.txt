@@ -1,0 +1,17 @@
+# CORAL model of two boxes side by side, 0.3 m apart, in beam waves: fenders and hawsers between them, a constant-tension winch, a
+# wire that hoists, ballast from the sea into the second box
+# Architect: Hans Bihs
+time dt 0.005 end 100
+output dt 0.01 file ops.dat
+body weather mass 4.0 cog 6.0 0.025 0.5
+body lee mass 4.0 cog 7.1 0.025 0.5
+joint pw planar ground weather point 6.0 0.025 0.5 axis 0 1 0
+joint pl planar ground lee point 7.1 0.025 0.5 axis 0 1 0
+fluid_body weather n 0
+fluid_body lee n 1
+contact fender a weather 6.4 0.025 0.55 b lee plane 6.7 0.025 0.55 normal -1 0 0 size 0.2 0.05 along 0 0 1 radius 0.32 curve fender.dat chi 0.5 mu 0.2 kt 50
+spring hawser a weather 6.0 0.025 0.6 b lee 7.1 0.025 0.6 EA_curve hawser.dat L0 1.05 c 0.5
+spring moor a ground 3.0 0.025 0.8 b weather 5.6 0.025 0.6 k 20 T0 1.0 tension_only
+winch tug a ground 11.0 0.025 0.8 b lee 7.5 0.025 0.6 EA 500 T0 1.0 tension 1.0 v_max 0.5
+winch hoist a ground 7.1 0.025 1.6 b lee 7.1 0.025 0.6 EA 200 L0 1.02 hoist 0.1 from 0.2 until 0.8 ramp 0.1
+transfer ballast from ground to lee 7.2 0.025 0.45 mass 0.4 start 0.2 duration 1.0
