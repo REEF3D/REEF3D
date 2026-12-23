@@ -145,6 +145,8 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_SRED,                        // ... the time step: per part of a row the maxima and limits (nhk_sred)
                 NA_SBF, NA_SBN, NA_SBQ,         // ... the boundary faces: their geometry, the numbers of the step, its layers
                 NA_SGF, NA_SGW,                 // ... the eta system on the GPU alone (si_gsolve): the face factors, the wet pattern
+                NA_HDX, NA_HDR, NA_HDP, NA_HDA, // ... the implicit horizontal diffusion of one grid (A 512 2, si_hdiff): the
+                NA_HDF, NA_HDD, NA_HDS, NA_HDPS,    // vectors of the CG, the face coefficients, the diagonal, the scalars, the sums
                 // the tracers and the density of the semi-implicit step (A 600, A 620; nhflow_device_tr.cpp): ...
                 NA_TRC0, NA_TRC1,               // ... salinity, temperature ...
                 NA_TRCO0, NA_TRCO1, NA_TRCX0, NA_TRCX1,     // ... the values at the start of a substep, of the flushed layers ...
@@ -500,6 +502,12 @@ private:
     std::string sgmsg;
     bool si_glists(lexer*);
     bool si_gsolve(lexer*,int itmax,int &dry,int &passes);
+    //  A 512 2 on one grid: the implicit horizontal diffusion of the predictor (nhflow_momentum_SI::hdiffusion_implicit)
+    bool hdon=false;
+    int hdnc=0, hdns=0, hdnblk=0, hdbatch=2;
+    bool hdzero=false;
+    long hdcalls=0, hdits=0, hdsyncs=0;
+    void si_hdiff(lexer*);
     void si_rmgsolve(lexer*,slice &rhs,slice &eta,slice &r);
     bool sqini=false;
     bool svisc=false;

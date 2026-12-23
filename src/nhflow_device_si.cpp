@@ -72,8 +72,10 @@ std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d, bool mb)
     no(p->A510==1,"the one-step predictor (A 510 11; the device has A 510 12, 13)");
     no(p->A520!=0,"the non-hydrostatic pressure in the semi-implicit step (A 520 > 0)");
     no(p->A549!=0,"the semi-Lagrangian advection (A 549)");
-    no(p->A512!=0,"the momentum diffusion (A 512) in the semi-implicit step");
-    no(p->A560!=0,"a turbulence model in the semi-implicit step (A 560)");
+    // the momentum diffusion: A 512 2 on one grid implicit along the layers (si_hdiff), on the blocks explicit (hdiffusion);
+    // the turbulence models of the explicit step (nhflow_device::turbulence), on one grid
+    no(p->A560>0 && mb,"a turbulence model (A 560) on blocks or patches");
+    no(p->A560>0 && p->A627_c>0.0,"the floor of the eddy viscosity of a turbulence model (A 627)");
     no(p->A519!=0 && p->A519!=1,"the wall friction A 519 2");
     no(p->A505==1,"the implicit relaxation zones (A 505 1)");
     no(p->B98==2 || p->B99==1 || p->B99==2 || p->B95!=0.0,"relaxation zones in the semi-implicit step");
@@ -419,6 +421,11 @@ void nhflow_device::si_copy(lexer *p, long n, std::initializer_list<int> pairs)
 // parts with the fills between the grids (nhflow_device_mb.cpp)
 void nhflow_device::si_step(lexer *p)
 {
+    // the turbulence model at the start of the step (driver_loop_nhflow: nhflow_turbulence::start before the momentum, with
+    // the sigma grid of the level of the state: nhflow_momentum_SI::step_single updates it at its end with A 560)
+    if(tm>0)
+    turbulence(p);
+
     si_begin(p);
 
     for(int pass=0; pass<2; ++pass)
@@ -858,6 +865,9 @@ void nhflow_device::si_stage_div(lexer *p, int s)
     cells(K,0,H.knox,0,H.knoy,0,H.knoz);
     K.sa = a;
     K.sal = 1.0-a;
+    // A 512 2 on one grid: the horizontal diffusion implicit after the predictor (si_hdiff), not here
+    if(hdon)
+    K.si &= ~2;
     K.n = int(N);
     int *k = K.a;
     k[0]=offF[NA_FXU]; k[1]=offF[NA_FXV]; k[2]=offF[NA_FXW]; k[3]=offF[NA_FYU]; k[4]=offF[NA_FYV]; k[5]=offF[NA_FYW];
@@ -866,6 +876,16 @@ void nhflow_device::si_stage_div(lexer *p, int s)
     k[18]=offF[NA_SGE]; k[19]=offF[NA_U]; k[20]=offF[NA_V]; k[21]=offF[NA_W]; k[22]=offF[NA_VISC]; k[23]=offF[NA_EV];
     k[24]=offF[NA_DXP]; k[25]=offF[NA_DYP]; k[26] = fcon ? int(offF[NA_FC]) : -1;
     k[27]=offB[NB_F4]; k[28]=offB[NB_WET]; k[29]=offB[NB_FS4];
+    // the HLES split (A 561): the horizontal diffusion with EVH
+    if(offF[NA_EVH+1]>offF[NA_EVH])
+    k[23]=offF[NA_EVH];
+    // the turbulence model (isource, jsource, ksource of si_stage_rhs): [30] KIN (T 33 1, else -1), [31] the extra
+    // stresses TQ (-1 none), [32] the constants, the sigma metrics of t^n, the spacings, d->WL (t^n), ks
+    k[30] = (tm>0 && p->T33==1) ? int(offF[NA_KIN]) : -1;
+    k[31] = tqon ? int(offF[NA_TQ]) : -1;
+    k[32] = tm>0 ? int(offF[NA_TC]) : 0;
+    k[33]=offF[NA_SGX]; k[34]=offF[NA_SGY]; k[35]=offF[NA_SGZ]; k[36]=offF[NA_DZP]; k[37]=offF[NA_DZN]; k[38]=offF[NA_WL];
+    k[39]=offF[NA_KS];
     run(NHK_srhs,K);
     }
 }
@@ -876,7 +896,11 @@ void nhflow_device::si_pend(lexer *p, int pass)
     nhf_host_par H = si_par(p);
     H.si |= 1;
 
-    // si_predictor_end
+    // si_predictor_end: A 512 2, the implicit horizontal diffusion
+    if(hdon && svisc)
+    si_hdiff(p);
+
+    // the cell predictor to the faces
     {
     nhf_host_par K = H;
     cells(K,0,H.knox,0,H.knoy,0,H.knoz);
@@ -1459,6 +1483,9 @@ std::string nhflow_device::si_info() const
      <<sgn<<" cells, the wet pattern on the device, "<<sgwdhost<<" passes whose dry islands the host settled)";
     if(sgstate<0 && !sgmsg.empty() && srmg!=nullptr)
     s<<"; the solve on the GPU alone off: "<<sgmsg;
+    if(hdcalls>0)
+    s<<"; the implicit horizontal diffusion (A 512 2) on the device: "<<hdcalls<<" solves, "<<double(hdits)/double(hdcalls)
+     <<" CG iterations and "<<double(hdsyncs)/double(hdcalls)<<" waits each";
     return s.str();
 }
 
@@ -1603,6 +1630,16 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
     cmp3s("Tx",NA_STX,si->Tx,iu,p->knoy);
     cmp3s("Ty",NA_STY,si->Ty,p->knox,jv);
 
+    // the turbulence model
+    if(tm>0)
+    {
+    cmp3("KIN",NA_KIN,tkin,p->knox,p->knoy);
+    cmp3("EPS",NA_EPS,teps,p->knox,p->knoy);
+    cmp3("EV",NA_EV,d->EV,p->knox,p->knoy);
+    if(d->EVH!=nullptr && offF[NA_EVH+1]>offF[NA_EVH])
+    cmp3("EVH",NA_EVH,d->EVH,p->knox,p->knoy);
+    }
+
     // the tracers and the density
     if(tnt>0)
     {
@@ -1629,4 +1666,110 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
     cmp3("KV",NA_TRKV,si->KV,p->knox,p->knoy);
     cmp3("EV",NA_EV,d->EV,p->knox,p->knoy);
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A 512 2 on one grid (nhflow_momentum_SI::hdiffusion_implicit): the horizontal diffusion of the predictor along the layers,
+// one system per component and layer, Jacobi-preconditioned CG with the scalars of every system on the device.  The
+// iterations go in batches (the length of the last solve), each followed by one wait for the stop flags of the systems; a
+// system that has stopped makes no more changes, so the iterations past the stop of all only cost their launches
+// ---------------------------------------------------------------------------------------------------------------------
+
+void nhflow_device::si_hdiff(lexer *p)
+{
+    nhf_host_par H = si_par(p);
+    const int K = p->knoz;
+    const long nc = long(p->knox)*p->knoy;
+
+    // the ghost cells of the vectors stay 0 (the CPU's arrays outside SLICELOOP4)
+    if(!hdzero)
+    {
+    si_copy(p,3*N,{NA_HDX,-1, NA_HDP,-1, NA_HDR,-1, NA_HDA,-1});
+    si_copy(p,2*N,{NA_HDF,-1});
+    hdzero = true;
+    }
+
+    int *a = H.a;
+    a[0]=offF[NA_HDX]; a[1]=offF[NA_HDR]; a[2]=offF[NA_HDP]; a[3]=offF[NA_HDA]; a[4]=offF[NA_HDF]; a[5]=offF[NA_HDD];
+    a[6]=offF[NA_HDS]; a[7]=offF[NA_HDPS]; a[8]=offF[NA_SGE]; a[9]=offF[NA_SWL0]; a[10]=offF[NA_VISC];
+    a[11] = offF[NA_EVH+1]>offF[NA_EVH] ? int(offF[NA_EVH]) : int(offF[NA_EV]);
+    a[12]=offF[NA_SUP]; a[13]=offF[NA_SVP]; a[14]=offF[NA_SWP];
+    a[16]=offB[NB_FS4]; a[17]=offB[NB_WET]; a[18]=offB[NB_FS1]; a[19]=offB[NB_FS2];
+    a[20]=int(N); a[21]=hdnc; a[22]=hdns; a[23]=hdnblk;
+    H.r[0] = p->N44*p->N44;
+
+    auto cellsrun = [&](int kernel, int mode)
+    {
+        nhf_host_par Q = H;
+        Q.n = int(nc*K);
+        Q.a[25] = mode;
+        run(kernel,Q);
+    };
+
+    auto sums = [&](int mode)
+    {
+        nhf_host_par Q = H;
+        Q.a[24] = mode;
+        Q.n = hdns*hdnblk;
+        run(NHK_hdpart,Q);
+        Q.n = hdns;
+        run(NHK_hdfin,Q);
+    };
+
+    {
+    nhf_host_par Q = H;
+    Q.n = int(long(p->knox+1)*(p->knoy+1)*K);
+    run(NHK_hdface,Q);
+    }
+
+    cellsrun(NHK_hdini,0);
+    cellsrun(NHK_hdapl,0);
+    cellsrun(NHK_hdr0,0);
+    sums(0);
+
+    // the iterations (at most N 46)
+    std::vector<double> S(8L*hdns);
+    std::string err;
+    int done = 0;
+
+    auto any = [&]()
+    {
+        be->sync(err);
+        ++hdsyncs;
+        if(bits==64) get<double>(NA_HDS,S.data(),8L*hdns); else get<float>(NA_HDS,S.data(),8L*hdns);
+        for(int s=0; s<hdns; ++s)
+        if(S[8*s+4]>0.5)
+        return true;
+        return false;
+    };
+
+    bool on = any();
+
+    while(on && done<p->N46)
+    {
+        const int nb = std::min(std::max(hdbatch,1),p->N46-done);
+
+        for(int it=0; it<nb; ++it)
+        {
+        cellsrun(NHK_hdapl,1);
+        sums(1);
+        cellsrun(NHK_hdupd,0);
+        sums(2);
+        cellsrun(NHK_hdpupd,0);
+        }
+
+        done += nb;
+        on = any();
+    }
+
+    // the iterations of the solve: the most of any system
+    int its = 0;
+    for(int s=0; s<hdns; ++s)
+    its = std::max(its,int(S[8*s+6]+0.5));
+
+    hdbatch = std::max(its,1);
+    ++hdcalls;
+    hdits += its;
+
+    cellsrun(NHK_hdend,0);
 }

@@ -222,7 +222,8 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     // the curvilinear grid (G 50): the explicit hydrostatic step on one block
     no(p->geo_curv==1 && p->A520!=0,"the non-hydrostatic pressure on the curvilinear grid (A 520 2; A 520 0 is)");
     no(p->geo_curv==1 && p->A560>0,"the turbulence models on the curvilinear grid");
-    no(p->geo_curv==1 && p->A512!=0,"the momentum diffusion on the curvilinear grid (A 512)");
+    // (the semi-implicit step has the diffusion on the curvilinear grid: the compact Laplacian, nhflow_device_si.cpp)
+    no(p->geo_curv==1 && p->A512!=0 && p->A534!=1,"the momentum diffusion on the curvilinear grid (A 512) in the explicit step");
     no(p->geo_curv==1 && (p->B98==2 || p->B99==1 || p->B99==2),"relaxation zones on the curvilinear grid (B 98 2, B 99 1, 2)");
     no(p->geo_curv==1 && p->j_dir!=1,"the curvilinear grid with one cell in y");
     no(p->S10>0,"sediment (S 10)");
@@ -631,6 +632,17 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     sgalloc = sion && bits==32 && ar==nullptr && getenv("REEF3D_NHFLOW_DEVICE_HOSTSOLVE")==nullptr;
     len[NA_SGF] = sgalloc ? 4*NS : 0;
     len[NA_SGW] = sgalloc ? 2*NS + 2*(NS/256+2) + 8 : 0;   // the pattern, the one before, the partial counts, the counts
+
+    // A 512 2 on one grid: the implicit horizontal diffusion along the layers (nhflow_momentum_SI::hdiff_implicit)
+    hdon = sion && ar==nullptr && p->A512==2 && p->geo_mb==0 && p->G1==0 && !(p->A550==1 || p->A550>=3);
+    hdnc = p->j_dir==1 ? 3 : 2;
+    hdns = hdnc*p->knoz;
+    hdnblk = (p->knox*p->knoy + 255)/256;
+    len[NA_HDX] = len[NA_HDR] = len[NA_HDP] = len[NA_HDA] = hdon ? 3*N : 0;
+    len[NA_HDF] = hdon ? 2*N : 0;
+    len[NA_HDD] = hdon ? N : 0;
+    len[NA_HDS] = hdon ? 8L*hdns + 8 : 0;
+    len[NA_HDPS] = hdon ? 3L*hdns*hdnblk : 0;
 
     // the tracers and the density
     const bool tron = sion && p->A600>0;

@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_si_blockform_island",
+ "ctrl_set": {
+  "A 560": "1",
+  "N 43": "1.0e-12"
+ },
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "steps": 120,
+ "description": "nhflow_3d_si_blockform_island with the k-epsilon model (A 560 1) in place of the algebraic eddy viscosity of A 547: the hydrostatic semi-implicit step in the form of the blocks on one grid (REEF3D_NHFLOW_SI_BLOCKFORM=1), A 510 12, wetting and drying around the island. The eddy viscosity of the model in the column operator (vertical) and in the implicit horizontal diffusion along the layers (A 512 2, which the model sets), T 33 1 in the momentum. N 43 1e-12: the solves of k and epsilon/omega of the CPU converged (with the default 1e-5, the norm of the residual per cell, they stop after a step or none where k is small, and the device solves them to 1e-6 of the residual).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "turbulence",
+  "wetdry"
+ ],
+ "covers": [
+  "nhflow_momentum_SI with a turbulence model on one grid in the form of the blocks"
+ ],
+ "architect": "Hans Bihs"
+}
