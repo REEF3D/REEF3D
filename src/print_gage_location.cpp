@@ -27,6 +27,11 @@ Author: Alexander Hanke
 
 void print_gage_location::print_wsf_gage_location(lexer *p)
 {
+    // written by rank 0 only: every rank opened, truncated and wrote the same file before, which can hang the client of a
+    // parallel file system (Lustre: ranks stuck in setattr, then killed by a bus error)
+    if(p->mpirank>0)
+    return;
+    
     char name[100];
     int iin,offset[100];
     float ffn;
