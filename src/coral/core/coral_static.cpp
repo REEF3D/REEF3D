@@ -128,6 +128,76 @@ static bool newton(model &m, double t, const static_settings &s, bool damped, do
     return false;
 }
 
+// pseudo-transient continuation, for models that both Newton iterations cannot start (contacts just touching, slack lines and
+// ropes at their unstretched length: the stiffness jumps at the start itself): implicit steps of a motion with inertia but no
+// speed, (K + s M) d = -r, the shift s falling with the residual (switched evolution relaxation), so that the first steps are
+// small and the last ones nearly Newton's. The small shift left also settles what no load holds (the yaw of a hook on its
+// wire), where Newton's matrix is singular. True when the residual has fallen by 1e-8
+static bool continuation(model &m, double t, const static_settings &s, double scale, VecX &mu, static_result &res)
+{
+    const int n = m.ndof(), nc = m.ncon(), N = n + nc, nb = m.nbody();
+    VecX r, f, g;
+    MatX G;
+    std::vector<triplet> T;
+    linear_solver lu;
+    lu.dense_max = s.dense_max;
+    const bool tang = m.has_tangents();
+    const VecX zero = VecX::Zero(n);
+    VecX M = VecX::Constant(n, 1.0);
+    for(int i=0; i<nb; ++i)
+        for(int k=0; k<3; ++k)
+        {
+            const rigid_body &b = m.bodies[i];
+            M(6*i + k) = std::max(b.mass, 1.0e-6*scale);
+            M(6*i + 3 + k) = std::max(b.inertia(k,k), 1.0e-6*scale);
+        }
+    config c = save(m);
+    residual(m, t, scale, mu, r, f, g, G);
+    auto size = [&](const VecX &q) {return (q.head(n).array()/M.array().sqrt()).matrix().norm() + (nc ? q.tail(nc).norm()/std::sqrt(scale) : 0.0);};
+    const double r0 = size(r);
+    double rn = r0, shift = 100.0;                 // [1/s^2]
+    if(!(r0 > 0.0)) return true;
+    for(int it=0; it<20*s.max_iter; ++it)
+    {
+        T.clear();
+        VecX dq = zero;
+        fd_jacobian(m, T, r,
+            [&](int col, double e) {dq(col) = e;},
+            [&](VecX &rr) {set(m, c, dq, 1.0); VecX ff, gg; MatX GG; residual(m, t, scale, mu, rr, ff, gg, GG, tang);},
+            [&](int col) {return s.fd_eps*(col < 6*nb ? ((col%6) < 3 ? std::max(1.0, std::fabs(c.x[col/6](col%6))) : 1.0)
+                                                      : std::max(1.0, std::fabs(c.cq(col - 6*nb))));},
+            true, tang);
+        set(m, c, zero, 1.0);
+        residual(m, t, scale, mu, r, f, g, G);
+        if(tang)
+            m.tangents(t, -1.0, 0.0, 0.0, T);
+        for(int j=0; j<nc; ++j)
+            for(int i=0; i<n; ++i)
+                if(G(j, i) != 0.0)
+                    T.emplace_back(i, n + j, scale*G(j, i));
+        for(int i=0; i<n; ++i)
+            T.emplace_back(i, i, shift*M(i));
+        lu.compute(N, T);
+        const VecX d = -lu.solve(r);
+        if(!d.allFinite())
+            return false;
+        set(m, c, d.head(n), 1.0);
+        mu += d.tail(nc);
+        for(auto &b : m.bodies) b.R = orthonormalize(b.R);
+        c = save(m);
+        residual(m, t, scale, mu, r, f, g, G);
+        ++res.iterations;
+        const double r1 = size(r);
+        if(!std::isfinite(r1) || r1 > 1.0e6*r0)
+            return false;
+        if(r1 <= 1.0e-8*r0)
+            return true;
+        shift = std::min(std::max(shift*std::min(std::max(r1/rn, 0.3), 2.0), 1.0e-6), 1.0e4);
+        rn = r1;
+    }
+    return false;
+}
+
 static_result static_solve(model &m, double t, const static_settings &s)
 {
     static_result res;
@@ -163,6 +233,19 @@ static_result static_solve(model &m, double t, const static_settings &s)
         set(m, c0, VecX::Zero(n), 1.0);
         mu.setZero();
         res.converged = newton(m, t, s, true, scale, mu, res);
+    }
+    if(!res.converged)
+    {
+        const config c1 = save(m);
+        const VecX mu1 = mu;
+        set(m, c0, VecX::Zero(n), 1.0);
+        mu.setZero();
+        res.converged = continuation(m, t, s, scale, mu, res);
+        if(!res.converged)
+        {
+            set(m, c1, VecX::Zero(n), 1.0);
+            mu = mu1;
+        }
     }
     VecX r, f, g;
     MatX G;

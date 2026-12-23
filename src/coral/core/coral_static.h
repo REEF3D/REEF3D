@@ -64,6 +64,9 @@ namespace coral
         double residual = 0.0;      // max |r| of the force rows at the end
     };
 
+    // Newton with full steps, then with damped ones; if both fail, pseudo-transient continuation: implicit steps with an inertia term
+    // that falls with the residual (contacts just touching and lines at their unstretched length at the start, degrees of
+    // freedom that nothing holds)
     static_result static_solve(model&, double t, const static_settings& = static_settings());
 }
 
