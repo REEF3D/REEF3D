@@ -11,7 +11,9 @@
 // in-line vibration (lock-in, the in-line vibration at twice the frequency, the mean drag, a cable that its floater carries
 // along, restart), fatigue from tension and
 // curvature (a cantilever in a current that turns: the damage of N equal cycles in closed form, the place around the
-// cross-section, tension alone, restart, the table and the sum over sea states, the keywords).
+// cross-section, tension alone, restart, the table and the sum over sea states, the keywords), stick and slip of the armour (a bending bench: the
+// closed form of a layer of helical wires, loops and their energy, restart, sections, a bench that turns, bending that goes
+// around, the limit over the tension, its stress in the fatigue, the keywords).
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_timeint.h"
@@ -24,6 +26,7 @@
 #include<algorithm>
 #include<cmath>
 #include<cstdio>
+#include<functional>
 #include<iostream>
 #include<memory>
 #include<stdexcept>
@@ -489,6 +492,252 @@ static void test_fatigue()
     }
 }
 
+// a specimen of cable (1 m, ten segments, or two sections of half of it) in a bending bench: its ends clamped to two bodies that
+// are led along the arc of the curvature k (a vector across the cable) while the whole bench turns with Q
+struct bench
+{
+    model m;
+    std::unique_ptr<mooring_system> s;
+    int foot, head;
+    double t = 0.0;
+    static constexpr double L = 1.0, EI = 4.0e4, K = 3.0e6, Mf = 1.0e4;
+    static mooring_props props(double len, double M_T=0.0)
+    {
+        mooring_props q;
+        q.L = len; q.d = 0.15; q.mass = 60.0; q.EA = 2.0e7; q.BA = -0.5; q.rho = 0.0; q.Cdn = q.Cdt = 0.0; q.kb = q.cb = 0.0;
+        q.EI = EI; q.EI_stick = EI + K; q.M_slip = M_T > 0.0 ? 0.0 : Mf; q.M_slip_T = M_T;
+        return q;
+    }
+    explicit bench(bool sections=false, const std::string &name="umb")
+    {
+        m.gravity = Vec3::Zero();
+        rigid_body b;
+        b.mass = 1.0e4; b.inertia = 1.0e4*Mat3::Identity();
+        b.name = "foot"; foot = m.add_body(b);
+        b.name = "head"; b.x = Vec3(L, 0.0, 0.0); head = m.add_body(b);
+        s = std::make_unique<mooring_system>(m, nullptr, Vec3::Zero(), name);
+        mooring_end a, c;
+        a.body = foot;
+        c.body = head; c.p = Vec3(L, 0.0, 0.0);
+        if(!sections)
+            s->add_line(m, name, a, c, props(L), 10);
+        else
+        {
+            mooring_end p;
+            p.point = s->add_point("p", Vec3(0.5*L, 0.0, 0.0), mooring_point_props());
+            s->add_line(m, name + ".1", a, p, props(0.5*L), 5);
+            s->add_line(m, name + ".2", p, c, props(0.5*L), 5);
+            s->set_bend_joint(0, 1, 1, 0);
+        }
+        s->set_clamp(0, 0, m, Vec3::UnitX());
+        s->set_clamp(s->nlines()-1, 1, m, -Vec3::UnitX());
+        s->initialize(m, 0.0);
+    }
+    template<class F> void pose(double tt, F path)          // path(t, k, Q)
+    {
+        Vec3 k;
+        Mat3 Q;
+        path(tt, k, Q);
+        const double kn = k.norm(), l = 0.1*L;
+        const Vec3 n = kn > 0.0 ? Vec3(k/kn) : Vec3::UnitY();
+        double x = 0.0, y = 0.0;
+        for(int j=0; j<10; ++j) {x += l*std::cos(kn*l*(j + 0.5)); y += l*std::sin(kn*l*(j + 0.5));}
+        rigid_body &A = m.bodies[foot], &B = m.bodies[head];
+        A.x = Vec3::Zero();
+        A.R = Q;
+        B.x = Q*(x*Vec3::UnitX() + y*n);
+        B.R = Q*Eigen::AngleAxisd(kn*L, Vec3::UnitX().cross(n)).toRotationMatrix();
+    }
+    template<class F> void go(double t1, double dt, F path, const std::function<void()> &each=nullptr)
+    {
+        while(t < t1 - 0.5*dt)
+        {
+            const double h = 1.0e-5;
+            pose(t + dt - h, path);
+            const Vec3 a0 = m.body(foot).x, b0 = m.body(head).x;
+            pose(t + dt + h, path);
+            const Vec3 va = (m.body(foot).x - a0)/(2.0*h), vb = (m.body(head).x - b0)/(2.0*h);
+            pose(t + dt, path);
+            m.bodies[foot].v = va;
+            m.bodies[head].v = vb;
+            t += dt;
+            s->commit(m, t, dt);
+            if(each) each();
+        }
+    }
+    Vec3 mid() const {return s->line_friction_moment(0)[5];}
+};
+
+static void test_armour()
+{
+    std::cout<<"stick and slip of the armour"<<std::endl;
+    const double K = bench::K, Mf = bench::Mf, ccr = 0.25*M_PI*Mf/K;
+    // the closed form of a layer of helical wires: the moment over its limit at s times the curvature of the first slip
+    auto layer = [](double s)
+    {
+        if(s <= 1.0) return 0.25*M_PI*s;
+        const double V = std::acos(1.0/s), S = std::sin(V), C = std::cos(V);
+        return S + s*(0.5*(0.5*M_PI - V + S*C) - S*C);
+    };
+    auto ease = [](double f) {f = std::clamp(f, 0.0, 1.0); return f*f*(3.0 - 2.0*f);};
+    const double ka = 0.03, dt = 2.0e-3;
+    // 0 -> ka in 1 s, then to and fro between ka and -ka, 2 s each way
+    auto fro = [&](double t, Vec3 &k, Mat3 &Q)
+    {
+        double c;
+        if(t <= 1.0) c = ka*ease(t);
+        else {const double q = 0.5*(t - 1.0); const int n = (int)std::floor(q); const double f = 1.0 - 2.0*ease(q - n); c = n%2 ? -ka*f : ka*f;}
+        k = Vec3(0.0, c, 0.0);
+        Q.setIdentity();
+    };
+    std::vector<double> state;
+    double tsave = 0.0, err = 0.0, E = 0.0, c0 = 0.0, m0 = 0.0, mlast = 0.0;
+    std::vector<double> at5;
+    {
+        bench b;
+        b.go(1.0, dt, fro, [&]()
+        {
+            const double c = b.s->line_curvature(0)[5];
+            err = std::max(err, std::fabs(b.mid()(1)/Mf - layer(c/ccr)));
+        });
+        check(err < 0.017, fmt("first bending: within %.2f %% of the friction limit of the closed form of a helical layer", 100.0*err));
+        const double top = b.mid()(1);
+        bool first = true;
+        auto work = [&]()
+        {
+            std::vector<Vec3> dir;
+            const double c = b.s->line_curvature(0, &dir)[5]*(dir[5](1) < 0.0 ? -1.0 : 1.0), M = b.mid()(1);
+            if(!first) E += 0.5*(M + m0)*(c - c0);
+            first = false;
+            c0 = c;
+            m0 = M;
+        };
+        work();
+        b.go(3.0, dt, fro, work);
+        const double low = b.mid()(1);
+        b.s->save_state(state);
+        tsave = b.t;
+        b.go(5.0, dt, fro, work);
+        for(const Vec3 &x : b.s->line_nodes(0)) at5.push_back(x(1));
+        mlast = b.mid()(1);
+        // three sliders: E = sum 4 y (ka - slip); y, slip = 0.7684 .. of the fit
+        const double w[3] = {0.7684, 0.1945, 0.0371}, s[3] = {1.0727, 1.6313, (4.0/M_PI - 0.7684*1.0727 - 0.1945*1.6313)/0.0371};
+        double Ex = 0.0;
+        for(int j=0; j<3; ++j) Ex += 4.0*w[j]*s[j]*0.25*M_PI*Mf*(ka - s[j]*ccr);
+        check(std::fabs(low + top) < 1.0e-4*Mf && std::fabs(b.mid()(1) - top) < 1.0e-4*Mf, fmt("bent to and fro: a closed loop, %.1f and %.1f N m", top, low));
+        check(std::fabs(E/Ex - 1.0) < 2.0e-3, fmt("its energy %.1f J/m, closed form %.1f J/m", E, Ex));
+    }
+    {
+        // from the checkpoint at 3 s on
+        bench b;
+        size_t k = 0;
+        const bool ok = b.s->load_state(state, k) && k == state.size();
+        b.t = tsave;
+        b.go(5.0, dt, fro);
+        bool same = ok && b.mid()(1) == mlast;
+        const auto x = b.s->line_nodes(0);
+        for(size_t i=0; same && i<x.size(); ++i) same = x[i](1) == at5[i];
+        check(same, "restart in the loop: the same bit for bit");
+    }
+    {
+        // two sections as one line
+        bench a(false), b(true);
+        double d = 0.0;
+        auto cmp = [&]() {};
+        a.go(2.0, dt, fro, cmp);
+        b.go(2.0, dt, fro, cmp);
+        const auto ma = a.s->line_friction_moment(0), m1 = b.s->line_friction_moment(0), m2 = b.s->line_friction_moment(1);
+        for(int i=0; i<=5; ++i) d = std::max({d, (ma[i] - m1[i]).norm(), (ma[5+i] - m2[i]).norm()});
+        check(d < 1.0e-6*Mf && ma[5].norm() > 0.1*Mf, fmt("through the junction of two sections: as one line (%.1e of the limit)", d/Mf));
+    }
+    {
+        // bent in the plane y, then the bench turned by 100 deg about an axis across it: the moment turns with the cable (a turn about
+        // its own axis is none for the line, it does not roll)
+        const Vec3 ax = Vec3(-std::sin(0.5*ka), std::cos(0.5*ka), 1.0).normalized();      // across the tangent at the middle
+        auto turn = [&](double t, Vec3 &k, Mat3 &Q)
+        {
+            k = Vec3(0.0, ka*ease(t), 0.0);
+            Q = Eigen::AngleAxisd(100.0*M_PI/180.0*ease(0.25*(t - 1.0)), ax).toRotationMatrix();
+        };
+        bench b;
+        b.go(1.0, dt, turn);
+        const Vec3 m1 = b.mid();
+        b.go(5.2, dt, turn);
+        const Mat3 Q = Eigen::AngleAxisd(100.0*M_PI/180.0, ax).toRotationMatrix();
+        check((b.mid() - Q*m1).norm() < 0.02*Mf && m1.norm() > 0.95*Mf, fmt("the bench turned: the moment with it (off by %.2f %%)", 100.0*(b.mid() - Q*m1).norm()/Mf));
+    }
+    {
+        // the direction of the bending goes around: the friction moment stays at its limit and follows the way of the curvature
+        auto around = [&](double t, Vec3 &k, Mat3 &Q)
+        {
+            const double p = 2.0*M_PI*ease(0.125*(t - 1.0));
+            k = ka*ease(t)*Vec3(0.0, std::cos(p), std::sin(p));
+            Q.setIdentity();
+        };
+        bench b;
+        double mx = 0.0;
+        b.go(5.0, dt, around, [&]() {mx = std::max(mx, b.mid().norm());});
+        // at 5 s, half way: the curvature at -y moving towards -z
+        const Vec3 u = b.mid()/Mf;
+        check(mx < (1.0 + 1.0e-9)*Mf && u(2) < -0.97 && std::fabs(u(1)) < 0.2, fmt("bending that goes around: friction moment (%.3f, %.3f) of the limit across the curvature", u(1), u(2)));
+    }
+    {
+        // the limit grows with the tension: a taut line whose clamp turns, the moment at the clamp
+        const double c = 5.0e-2;
+        model m;
+        rigid_body h;
+        m.gravity = Vec3::Zero();
+        h.mass = 1.0e4; h.inertia = 1.0e4*Mat3::Identity(); h.name = "head"; h.x = Vec3::Zero();
+        const int ib = m.add_body(h);
+        mooring_system s(m, nullptr, Vec3::Zero(), "umb");
+        mooring_end a, b;
+        a.body = ib;
+        const double T = 1.0e5, EA = 2.0e7;
+        b.p = Vec3(10.0*(1.0 + T/EA), 0.0, 0.0);
+        mooring_props p = bench::props(10.0, c);
+        p.rho = 1000.0; p.Cdn = 20.0; p.M_slip = 500.0;
+        s.add_line(m, "umb", a, b, p, 40, -1.0e30);
+        s.set_clamp(0, 0, m, Vec3::UnitX());
+        s.initialize(m, 0.0);
+        double t = 0.0, mx = 0.0;
+        while(t < 2.0 - 1.0e-9)
+        {
+            t += 5.0e-3;
+            m.bodies[ib].R = Eigen::AngleAxisd(0.3*ease(t/2.0), Vec3::UnitZ()).toRotationMatrix();
+            s.commit(m, t, 5.0e-3);
+            mx = std::max(mx, s.line_friction_moment(0)[0].norm()/(500.0 + c*s.line_tension(0, 0)));
+        }
+        check(mx > 0.995 && mx < 1.005 && s.line_tension(0, 0) > 0.99*T, fmt("a taut line at a turned clamp: the friction moment reaches %.4f (M_slip + M_slip_T T), T %.0f kN", mx, s.line_tension(0, 0)/1.0e3));
+    }
+    {
+        // the stress of the friction moment in the fatigue: the range 2 M_f kM of the loop
+        cable_component k;
+        k.lines = "umb"; k.name = "armour"; k.kM = 1.0e4; k.sn.a = 1.0e15; k.sn.m = 4.0; k.sn.ref = 1.0e6; k.n = 16;
+        bench b;
+        b.m.load_list.push_back(std::move(b.s));
+        mooring_system *s = dynamic_cast<mooring_system*>(b.m.load_list.back().get());
+        b.s.reset(s);
+        cable_fatigue f;
+        f.open("none", b.m, {k}, 0.99, 600.0, 0.0);
+        b.go(9.0, dt, fro, [&]() {f.sample(b.m, b.t);});
+        const double R = 2.0*b.mid().norm()*1.0e4/1.0e6, D = 2.0*std::pow(R, 4.0)/1.0e15;
+        const auto r = f.results();
+        check(std::fabs(r[5].damage/D - 1.0) < 1.0e-3, fmt("fatigue with kM alone: damage %.4e, two cycles of %.1f MPa %.4e", r[5].damage, R, D));
+        b.s.release();
+    }
+    auto err_of = [](const std::string &l)
+    {
+        std::string c = lazy_wave;
+        const size_t p = c.find("EI 2.0e4 MBR");
+        c.insert(p + 9, l + " ");
+        try {coral_case q; q.read_string(c, ".");}
+        catch(const std::exception &e) {return std::string(e.what());}
+        return std::string();
+    };
+    check(err_of("EI_stick 2.0e6 M_slip 500 M_slip_T 0.01").empty() && !err_of("EI_stick 1.0e4 M_slip 500").empty() && !err_of("EI_stick 2.0e6").empty()
+          && !err_of("M_slip 500").empty(), "keywords EI_stick, M_slip, M_slip_T: a stick stiffness below EI, one without the other refused");
+}
+
 int main()
 {
     test_joint();
@@ -498,6 +747,7 @@ int main()
     test_phases();
     test_coupled();
     test_fatigue();
+    test_armour();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

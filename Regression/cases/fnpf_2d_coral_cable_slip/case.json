@@ -1,0 +1,19 @@
+{
+ "description": "The cable of fnpf_2d_coral_cable with stick and slip of its armour (EI_stick, M_slip, M_slip_T: friction moment between stick and slip stiffness at the nodes, the clamp with the bend stiffener and the junctions of the sections); REEF3D_FNPF_6DOF and REEF3D_CORAL (line forces, positions, curvatures, bending moments, MBR, VIV amplitudes) compared; cable_fatigue with kM runs along (closed forms: unit test coral_cable_test).",
+ "base": "fnpf_2d_coral_mooring",
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "mooring",
+  "coral"
+ ],
+ "covers": [
+  "CORAL cables: stick and slip of the armour (moment-curvature loops) at nodes, clamp and junctions, bending moments (outputs m)",
+  "cable_fatigue with kM in a coupled run"
+ ]
+}
