@@ -132,7 +132,22 @@ static_result static_solve(model &m, double t, const static_settings &s)
 {
     static_result res;
     const int n = m.ndof(), nc = m.ncon();
+    // the rates of a turning rotor, given back after the solve (and kept throughout with keep_rates_during)
+    std::vector<std::pair<Vec3,Vec3>> kept;
+    for(int b : s.keep_rates)
+        kept.emplace_back(m.bodies[b].v, m.bodies[b].w);
+    auto give_back = [&]()
+    {
+        for(size_t k=0; k<s.keep_rates.size(); ++k)
+        {
+            rigid_body &b = m.bodies[s.keep_rates[k]];
+            b.v = kept[k].first; b.w = kept[k].second;
+            b.vd.setZero(); b.wd.setZero();
+        }
+    };
     m.zero_rates();
+    if(s.keep_rates_during)
+        give_back();
     // loads with a state of their own (dynamic mooring lines) follow the trial configurations in their equilibrium
     m.static_begin(t);
     double msum = 0.0;
@@ -154,6 +169,7 @@ static_result static_solve(model &m, double t, const static_settings &s)
     residual(m, t, scale, mu, r, f, g, G);
     res.residual = n ? r.head(n).cwiseAbs().maxCoeff() : 0.0;
     m.static_end(t);
+    give_back();
     return res;
 }
 

@@ -290,7 +290,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
         }
         else if(k=="static")
+        {
             run.static_ini = true;
+            run.static_thrust = it.t.size() > 1 && it.t[1]=="thrust";
+            if(it.t.size() > 1 && it.t[1]!="thrust")
+                it.fail("static takes nothing or thrust");
+        }
         else if(k=="modes")
         {
             run.modes = (int)it.num(1);
@@ -3468,6 +3473,29 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         }
     for(const auto &st : settles)
         st.first->settle(m, st.second);
+}
+
+static_settings coral_case::static_settings_for(std::vector<std::string> *held)
+{
+    static_settings s;
+    for(auto &[name, h] : rotors)
+    {
+        if(h.hub < 0 || !h.drive || m.body(h.hub).w.norm() == 0.0)
+            continue;
+        h.drive->hold_in_static = true;
+        if(h.aero)
+            h.aero->static_loads = run.static_thrust;
+        s.keep_rates.push_back(h.hub);
+        if(h.gen >= 0) s.keep_rates.push_back(h.gen);
+        for(int b : h.pitch_bodies) s.keep_rates.push_back(b);
+        for(const auto &blade : h.blade_nodes)
+            for(int b : blade) s.keep_rates.push_back(b);
+        s.keep_rates_during = run.static_thrust;
+        if(held) held->push_back(name);
+    }
+    std::sort(s.keep_rates.begin(), s.keep_rates.end());
+    s.keep_rates.erase(std::unique(s.keep_rates.begin(), s.keep_rates.end()), s.keep_rates.end());
+    return s;
 }
 
 }

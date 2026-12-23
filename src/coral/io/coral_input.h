@@ -570,7 +570,11 @@ Architect: Hans Bihs
 //        model; with tune from CORAL's BEM at U_float, 1.25 U_rated by default, else float_A and float_B given;
 //        float_gain 1); channels <name>_wf (rpm), _T, _pitch (deg), _region, floating: _wplat (rpm), _vnac (m/s);
 //        coral/control/coral_turbine_controller.h)
-//   static                                       static equilibrium before the time integration
+//   static [thrust]                              static equilibrium before the time integration; a rotor turning at
+//                                                its rpm is held by its drivetrain (a brake, no generator torque) and
+//                                                keeps its speed: without its aerodynamic loads (the structure settled
+//                                                under gravity and buoyancy, as OpenFAST starts), with thrust: with its
+//                                                loads at the initial speed and wind (the mean thrust: a shorter start)
 //   modes <n> [damped]                           linear analysis: the first n modes (modes.dat, mode_shapes.dat)
 //   output vtp <dt>                              VTP of the structure (coral_vtp/)
 
@@ -579,6 +583,7 @@ Architect: Hans Bihs
 
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_timeint.h"
+#include"coral/core/coral_static.h"
 #include"coral/hydro/coral_waves.h"
 #include"coral/wind/coral_wind.h"
 #include"coral/aero/coral_rotor.h"
@@ -612,6 +617,7 @@ namespace coral
         std::vector<std::string> stats_only;
         double vtp_dt = -1.0;         // < 0: no VTP output of the structure
         bool static_ini = false;      // static equilibrium before the time integration
+        bool static_thrust = false;   // static thrust: a turning rotor's aerodynamic loads at its initial speed in it
         int modes = 0;                // number of modes of the linear analysis (0: none)
         bool modes_damped = false;
         timeint_settings ti;
@@ -640,6 +646,10 @@ namespace coral
         std::shared_ptr<wind_inflow> wind;
         std::shared_ptr<wake_field> wakes;
         std::map<std::string, rotor_handles> rotors;       // rotor <name>
+        // the settings of the static equilibrium (static): a turning rotor (initial rpm) held by its drivetrain, its
+        // rates kept, its aerodynamic loads off (static) or at the initial speed (static thrust); the rotors held are
+        // said in held (names)
+        static_settings static_settings_for(std::vector<std::string> *held=nullptr);
         double rho_air = 1.225;
         std::map<std::string, joint*> joints;
         double rho = 1025.0;

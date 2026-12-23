@@ -121,7 +121,12 @@ void coupling::ini(double t0, const std::string &dir)
     // a restart: the state follows (load_state), no static equilibrium and no modes
     if(c_.run.static_ini && !restart_)
     {
-        const static_result sr = static_solve(c_.m, t_);
+        std::vector<std::string> held;
+        const static_settings ss = c_.static_settings_for(&held);
+        for(const auto &n : held)
+            log_<<"CORAL static equilibrium: rotor "<<n<<" held at its speed, "
+                <<(c_.run.static_thrust ? "with its aerodynamic loads at the initial speed" : "without its aerodynamic loads")<<std::endl;
+        const static_result sr = static_solve(c_.m, t_, ss);
         log_<<"CORAL static equilibrium: "<<(sr.converged ? "converged" : "NOT converged")<<" after "<<sr.iterations<<" iterations"<<std::endl;
     }
     if(c_.run.modes > 0 && !restart_)

@@ -96,7 +96,12 @@ int main(int argc, char **argv)
         const auto w0 = std::chrono::steady_clock::now();
         if(r.static_ini)
         {
-            const static_result sr = static_solve(c.m, r.t_start);
+            std::vector<std::string> held;
+            const static_settings ss = c.static_settings_for(&held);
+            for(const auto &n : held)
+                std::printf("static equilibrium: rotor %s held at its speed, %s\n", n.c_str(),
+                            r.static_thrust ? "with its aerodynamic loads at the initial speed" : "without its aerodynamic loads");
+            const static_result sr = static_solve(c.m, r.t_start, ss);
             std::printf("static equilibrium: %s after %d iterations, max |residual| %.2e\n",
                         sr.converged ? "converged" : "NOT converged", sr.iterations, sr.residual);
         }
