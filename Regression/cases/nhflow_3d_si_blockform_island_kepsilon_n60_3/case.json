@@ -19,5 +19,6 @@
  ],
  "architect": "Hans Bihs",
  "same_as": "nhflow_3d_si_blockform_island_kepsilon",
- "same_as_rtol": 1e-06
+ "same_as_rtol": 1e-06,
+ "steps": 60
 }

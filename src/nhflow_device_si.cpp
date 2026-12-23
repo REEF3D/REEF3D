@@ -775,6 +775,8 @@ void nhflow_device::si_maxima(double &um, double &vm, double &wm, double &hm, do
 // one pass: the predictor, the face columns, the eta system, its solve, the face discharges and the transport
 void nhflow_device::si_pass(lexer *p, int pass)
 {
+    sipass = pass;
+
     for(int s=0; s<srk; ++s)
     {
     phase(2);
@@ -1033,6 +1035,7 @@ void nhflow_device::si_asm_rhs(lexer *p)
     k[6]=offF[NA_SETI]; k[7]=offF[NA_SE0]; k[8]=offF[NA_DXN]; k[9]=offF[NA_DYN]; k[10]=offF[NA_SGE]; k[11]=offB[NB_FS4];
     k[12]=offF[NA_DEP];
     K.ti[10] = bits==32 ? 1 : 0;
+    K.ti[11] = (sipass>0 && si->eta_warm) ? 1 : 0;
     K.r[54] = 1.0e-6;
     run(NHK_srhsw,K);
     }
@@ -1289,13 +1292,22 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
         ++nsync;
 
         srmg->coarsen(srmglev);
-        srmg->set_batch(int(sdbatch));
+        const int kb = pass>0 ? 2 : ((sipass>0 && si->eta_warm) ? 1 : 0);
+        srmg->set_batch(int(sdbatch[kb]));
         double rel = 1.0;
         // the stop: the residual of the start reduced to stol, or N 44 |b| (the CPU's stop) if that is more
+        // the second pass of the step and the later passes of the wetting and drying start closer to their solution: they
+        // stop at the residual of the first solve of the step
+        const bool first = pass==0 && (sipass==0 || !si->eta_warm);
         srmg->set_floor(sgfloor ? float(p->N44) : 0.0f,RMG_KT);
+        srmg->set_target(first || !si->eta_warm ? 0.0f : float(stol*sgr0));
         const int it = srmg->krylov_gpu(srmglev,spre,spost,0,16,1,stol,200,rel);
         srmg->set_floor(0.0f);
-        sdbatch = srmg->batch();
+        srmg->set_target(0.0f);
+        sdbatch[kb] = srmg->batch();
+        const double r0 = srmg->start_residual();
+        if(first)
+        sgr0 = r0;
 
         if(!srmg->sync(err) || !(rel==rel) || std::isinf(rel))
         {
@@ -1308,7 +1320,8 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
         sditers += it;
         siters += it;
         its += it;
-        sdworst = MAX(sdworst,rel);
+        // (relative to the start of the first solve of the step)
+        sdworst = MAX(sdworst,(sgr0>0.0 && r0<sgr0) ? rel*r0/sgr0 : rel);
 
         // every cell was wet and the lowest water depth with the lowest correction stays above 1 mm: the pattern does not change,
         // no kernels of the pattern and no wait for them (eta and the correction are in the memory of the host as well)
@@ -1558,11 +1571,11 @@ void nhflow_device::si_rmgsolve(lexer *p, slice &rhs, slice &eta, slice &r)
 
     std::string err;
     srmg->coarsen(srmglev);
-    srmg->set_batch(int(sdbatch));
+    srmg->set_batch(int(sdbatch[0]));
     double rel = 1.0;
     const double tl = sgfloor && rn>0.0 ? MAX(stol,p->N44*sqrt(bb/rn)) : stol;
     const int it = srmg->krylov_gpu(srmglev,spre,spost,0,16,1,tl,200,rel);
-    sdbatch = srmg->batch();
+    sdbatch[0] = srmg->batch();
 
     if(!srmg->sync(err))
     cout<<"NHFLOW device: the eta solve failed: "<<err<<endl;

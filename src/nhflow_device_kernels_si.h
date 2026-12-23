@@ -1722,6 +1722,8 @@ NHF_INL void nhk_srhsw(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     else
     F[P.a[0]+q] = F[P.a[1]+q] - d;
 
+    // the start of the solve: eta^n; the second pass (ti[11] 1) the level of the estimate, already there
+    if(P.ti[11]==0)
     F[P.a[6]+q] = F[P.a[7]+q];
 }
 

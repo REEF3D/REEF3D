@@ -455,6 +455,13 @@ bool reefmg_device::gated()
 
 //  krylov() with the scalars and the stop on the device (see reefmg_device.h): x in RMG_U, s and r in RMG_KR,
 //  the shadow residual RMG_F
+double reefmg_device::start_residual()
+{
+    if(desc.empty() || !desc[0].kry)
+    return 0.0;
+    return (double)((const float*)arr(0,RMG_KD))[2*RMG_DOTG+rmg_kern::RMG_KS_BN];
+}
+
 int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
                               double tol,int maxit,double &relres)
 {
@@ -1014,7 +1021,7 @@ namespace
         {
             rmg_kern::rmg_kp K;
             K.op=op; K.first=first; K.g=RMG_DOTG; K.pad=0; K.tol=tol; K.maxit=maxit; K.pad2=K.pad3=0.0f;
-            if(op==rmg_kern::RMG_KOP_INIT) K.pad2=kfloor;
+            if(op==rmg_kern::RMG_KOP_INIT) {K.pad2=kfloor; K.pad3=ktarget;}
             rmg_kern::rmg_kstep(K,F(0,RMG_KD)+2*RMG_DOTG);
         }
 

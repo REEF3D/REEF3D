@@ -1181,6 +1181,8 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
 
     for(int pass=0; pass<2; ++pass)
     {
+        grids([&](int n){ dev[n]->sipass = pass; });
+
         if(pass>0)
         grids([&](int n){ dev[n]->si_corrector(lx[n]); });
 

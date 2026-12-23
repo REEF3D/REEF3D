@@ -298,7 +298,7 @@ bool nhflow_device_mb::kbuild(lexer *p, void *ext0, std::string &err)
     return true;
 }
 
-// the batch of krylov_gpu for a first (kind 0) or a later correction (kind 1)
+// the batch of krylov_gpu for a kind of solve (khist): a first (0) or a later correction (1) ..
 int nhflow_device_mb::kbatch_of(int kind) const
 {
     static const int pol = [](){ const char *e = getenv("REEF3D_NHFLOW_DEVICE_KBATCH");
@@ -767,13 +767,20 @@ bool nhflow_device_mb::gsolve(lexer *p)
         // the correction from 0 to the reduction of the host's first correction, max(ktol, N 44 |b| / |r|): one correction, the
         // device keeps eta in single precision
         kmg->coarsen(klev);
-        kmg->set_batch(kbatch_of(0));
+        const int kb = pass>0 ? 3 : ((dev[0]->sipass>0 && sm[0]->eta_warm) ? 2 : 0);
+        kmg->set_batch(kbatch_of(kb));
         double rel = 1.0;
         kmg->set_floor(float(p->N44),RMG_KT);
+        // the second pass of the step and the later passes of the wetting and drying start closer to their solution: they stop
+        // at the residual of the first solve of the step
+        const bool ewarm = sm[0]->eta_warm;
+        const bool first = pass==0 && (dev[0]->sipass==0 || !ewarm);
+        kmg->set_target(first || !ewarm ? 0.0f : float(ktol*gr0));
         const int it = kmg->krylov_gpu(klev,kpre,kpost,0,16,1,ktol,std::max(std::min(p->N46,1000),1),rel);
         kmg->set_floor(0.0f);
-        khist[0][khn[0]%8] = std::max(it,1);
-        ++khn[0];
+        kmg->set_target(0.0f);
+        khist[kb][khn[kb]%8] = std::max(it,1);
+        ++khn[kb];
         const bool good = kmg->sync(err) && rel==rel && !std::isinf(rel);
         ta = tb;
         tb = kclock();
@@ -787,7 +794,12 @@ bool nhflow_device_mb::gsolve(lexer *p)
         }
 
         iters += it;
-        kworst = std::max(kworst,rel/ktol);
+        {
+        const double r0 = kmg->start_residual();
+        if(first)
+        gr0 = r0;
+        kworst = std::max(kworst,((gr0>0.0 && r0<gr0) ? rel*r0/gr0 : rel)/ktol);
+        }
 
         // eta += the correction, the cells around the grids, the ghost cells of the open water level
         launch(NHK_kupd,gn,pass);

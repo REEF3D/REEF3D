@@ -1117,7 +1117,7 @@ enum {RMG_KOP_INIT=0, RMG_KOP_BEGIN, RMG_KOP_ALPHA, RMG_KOP_S, RMG_KOP_OMEGA, RM
 struct rmg_kp
 {
     int op, first, g, pad;
-    float tol, maxit, pad2, pad3;   // pad2: RMG_KOP_INIT, the floor of the reduction (reefmg_device::set_floor)
+    float tol, maxit, pad2, pad3;   // RMG_KOP_INIT: pad2 the floor of the reduction (reefmg_device::set_floor), pad3 the residual to reach (set_target)
 };
 
 //  work item t of 256: the sums of the partial sums g/256 t .. g/256 (t+1) - 1 of both products
@@ -1163,6 +1163,12 @@ inline void rmg_kstep(const rmg_kp K, device float *ks)
         if(K.pad2>0.0f && d1>0.0f && d2>0.0f)
         {
             const float f = K.pad2*rmg_sqrt(d2)/rmg_sqrt(d1);
+            if(f>tl) tl = f;
+        }
+        //  the residual the caller wants (reefmg_device::set_target), whatever the start
+        if(K.pad3>0.0f && d1>0.0f)
+        {
+            const float f = K.pad3/rmg_sqrt(d1);
             if(f>tl) tl = f;
         }
         ks[RMG_KS_TOL] = tl;

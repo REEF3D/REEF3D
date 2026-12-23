@@ -3754,7 +3754,8 @@ void nhflow_momentum_SI::si_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(vr)
     vr_rhs(p,d);
 
-    // initial guess eta^n
+    // initial guess eta^n; the second pass of the hydrostatic step: eta of the estimate (eta_warm)
+    if(si_pass==0 || nh || !eta_warm)
     SLICELOOP4
     etaI(i,j) = eta0(i,j);
 }

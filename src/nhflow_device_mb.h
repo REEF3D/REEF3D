@@ -155,8 +155,10 @@ private:
     //  still cost their launches (gated), a wait costs a round trip.  One record of the last 8 iteration counts for
     //  the first and for the later corrections; the batch is their least (REEF3D_NHFLOW_DEVICE_KBATCH: min, the
     //  default; last: the last count; a number: that many)
-    int khist[2][8] = {{0}};
-    int khn[2] = {0,0};
+    //  the kinds: the first and the later corrections (ksolve), gsolve: 0 the first pass of the step, 2 the second, 3 the later
+    //  passes of the wetting and drying
+    int khist[4][8] = {{0}};
+    int khn[4] = {0,0,0,0};
     int kpre = 1, kpost = 1;                // the sweeps of the V-cycle (REEF3D_NHFLOW_DEVICE_KSWEEPS=pre,post; validation 32)
     int kbatch_of(int kind) const;
     long ksi = 0, khh = 0, ksk = 0;
@@ -198,6 +200,7 @@ private:
     long gsolves = 0, gits = 0, gpasses = 0, gfail = 0;
     double gt = 0.0;
     double gtp[5] = {0.0,0.0,0.0,0.0,0.0}; // the rows queued and the wait, the levels of the ghost cells, krylov_gpu, the update, the wet pattern
+    double gr0 = 0.0;                      // the residual of the start of the first solve of the step
     std::string gmsg;
 
     //  the launches of every grid in one part of the step as one dispatch per kernel (nhf_rec; REEF3D_NHFLOW_DEVICE_NOBATCH:

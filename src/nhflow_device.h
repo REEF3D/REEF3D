@@ -489,7 +489,8 @@ private:
     std::string srmgmsg;
     double stol=1.0e-6;
     long sdsolves=0, sditers=0;
-    long sdbatch=1;
+    long sdbatch[3]={1,1,1};            // the iterations queued before the first wait: the first pass of the step, the second, a later
+                                        // pass of the wetting and drying (as many as the last solve of the kind needed)
     double sdworst=0.0;
     int si_wetdry(lexer*,int itmax,int &dry);
     //  the eta system on the GPU alone (as nhflow_device_mb::gsolve): the rows of the cells into level 0 of srmg
@@ -501,6 +502,8 @@ private:
     long sgn=0;                         // cells
     long sgsolves=0, sgpasses=0, sgfail=0, sgwdhost=0;
     int spre=1, spost=1;                // the sweeps of the V-cycle (REEF3D_NHFLOW_DEVICE_KSWEEPS=pre,post, as the blocks)
+    int sipass=0;                       // the pass of the step (0 the estimate)
+    double sgr0=0.0;                    // the residual of the start of the first solve of the step
     bool sgfloor=true;                  // the stop at N 44 |b| (REEF3D_NHFLOW_DEVICE_SFLOOR=0: stol of the start only)
     bool sgallwet=false;                // every cell wet in the pattern of the last solve
     long sgquick=0;                     // passes whose pattern the host found all wet without the kernels of the pattern
