@@ -642,7 +642,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_HDF] = hdon ? 2*N : 0;
     len[NA_HDD] = hdon ? N : 0;
     len[NA_HDS] = hdon ? 8L*hdns + 8 : 0;
-    len[NA_HDPS] = hdon ? 3L*hdns*hdnblk : 0;
+    len[NA_HDPS] = hdon ? 3L*hdns*hdnblk + 3L*32*hdns : 0;
 
     // the tracers and the density
     const bool tron = sion && p->A600>0;

@@ -1767,6 +1767,8 @@ void nhflow_device::si_hdiff(lexer *p)
         Q.a[24] = mode;
         Q.n = hdns*hdnblk;
         run(NHK_hdpart,Q);
+        Q.n = hdns*32;
+        run(NHK_hdsum,Q);
         Q.n = hdns;
         run(NHK_hdfin,Q);
     };

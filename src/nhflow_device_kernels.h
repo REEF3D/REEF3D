@@ -2949,7 +2949,7 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(tw,3) X(tq1,1) X(tw1,2) X(tom,2) X(tbv,1) X(tred,1) X(tco,1) X(tfl,2) X(trg,3) X(tfvk,3) X(tsub,2) X(trho,3) \
     X(tbcf,2) X(tbcc,2) X(tn2,3) X(tgh,3) X(tsold,2) X(tst,1) X(tgv,1) X(mbfill,1) X(rivout,1) X(lvfill,1) X(lvmatch,1) X(lvrest,1) \
     X(krows,1) X(kupd,1) X(kbcl,1) X(kbz,1) X(kwd,1) X(kseed,1) X(kreach,1) X(kcnt,1) X(ksum,1) \
-    X(hdface,1) X(hdini,1) X(hdapl,1) X(hdr0,1) X(hdpart,1) X(hdfin,1) X(hdupd,1) X(hdpupd,1) X(hdend,1)
+    X(hdface,1) X(hdini,1) X(hdapl,1) X(hdr0,1) X(hdpart,1) X(hdsum,1) X(hdfin,1) X(hdupd,1) X(hdpupd,1) X(hdend,1)
 
 enum nhf_kernel {
 #define NHF_ENUM(name,kind) NHK_##name,
@@ -3000,7 +3000,7 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
        || kernel==NHK_lvfill || kernel==NHK_lvmatch || kernel==NHK_lvrest || kernel==NHK_krows || kernel==NHK_kupd
        || kernel==NHK_kbcl || kernel==NHK_kbz || kernel==NHK_kwd || kernel==NHK_kseed
        || kernel==NHK_kreach || kernel==NHK_kcnt || kernel==NHK_ksum || kernel==NHK_hdface || kernel==NHK_hdini
-       || kernel==NHK_hdapl || kernel==NHK_hdr0 || kernel==NHK_hdpart || kernel==NHK_hdfin || kernel==NHK_hdupd
+       || kernel==NHK_hdapl || kernel==NHK_hdr0 || kernel==NHK_hdpart || kernel==NHK_hdsum || kernel==NHK_hdfin || kernel==NHK_hdupd
        || kernel==NHK_hdpupd || kernel==NHK_hdend)
     return H.n;
     if(kernel==NHK_reduce || kernel==NHK_sred || kernel==NHK_tred || kernel==NHK_tst)
@@ -3132,6 +3132,7 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_hdapl: for(long g=g0;g<g1;++g) nhk_hdapl(P,int(g),F,B,I); break; \
     case NHK_hdr0: for(long g=g0;g<g1;++g) nhk_hdr0(P,int(g),F,B,I); break; \
     case NHK_hdpart: for(long g=g0;g<g1;++g) nhk_hdpart(P,int(g),F,B,I); break; \
+    case NHK_hdsum: for(long g=g0;g<g1;++g) nhk_hdsum(P,int(g),F,B,I); break; \
     case NHK_hdfin: for(long g=g0;g<g1;++g) nhk_hdfin(P,int(g),F,B,I); break; \
     case NHK_hdupd: for(long g=g0;g<g1;++g) nhk_hdupd(P,int(g),F,B,I); break; \
     case NHK_hdpupd: for(long g=g0;g<g1;++g) nhk_hdpupd(P,int(g),F,B,I); break; \

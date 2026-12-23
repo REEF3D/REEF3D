@@ -1178,7 +1178,8 @@ NHF_INL void nhk_srhs(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 //  = W u* with c_f = dt L_f / dn_f nu_f; Jacobi-preconditioned CG per system, each with its own scalars and its own stop
 //  (|r|^2 <= N 44^2 |b|^2); then UH += WL0 (u - u*).  All list launches (n work items); the arrays:
 //  [0] X, [1] R, [2] P, [3] A = M p (3 N each: component a at a N), [4] the face coefficients FX, FY (2 N), [5] the diagonal,
-//  [6] the scalars of the systems (8 each: bb, rz, alpha, beta, on, -, iterations), [7] the partial sums (3 ns nblk),
+//  [6] the scalars of the systems (8 each: bb, rz, alpha, beta, on, -, iterations), [7] the partial sums (3 ns nblk, then
+//  3 ns 32 of nhk_hdsum),
 //  [8] the geometry of the columns, [9] WL0, [10] VISC, [11] EV (EVH with A 561), [12] UHp, [13] VHp, [14] WHp;
 //  b: [16] flagslice4, [17] wet, [18] flagslice1, [19] flagslice2; [20] N, [21] the components, [22] the systems, [23] the
 //  parts of the columns (256 each), [24] the mode, [25] the vector of nhk_hdapl (0 X, 1 P); r[0] N 44^2
@@ -1192,11 +1193,13 @@ NHF_INL sfr nhf_hdvel(const nhf_par P, sfr uh, sfr h)
     return nhf_sqrt(sfr(2.0f))*h/nhf_sqrt(h*h*h*h + h4)*uh;
 }
 
-// the input array of component a (0 u, 1 v, 2 w; without v: 0 u, 1 w)
+// the input array of component a (0 u, 1 v, 2 w; without v: 0 u, 1 w); P.a only with constant indices (an index that
+// is not known when compiling keeps the whole parameter block in the memory of the thread on the GPU: the kernels with
+// it took ten times as long)
 NHF_INL int nhf_hdcomp(const nhf_par P, int a)
 {
     const int c = P.a[21]==3 ? a : (a==0 ? 0 : 2);
-    return P.a[12+c];
+    return c==0 ? P.a[12] : (c==1 ? P.a[13] : P.a[14]);
 }
 
 // the face coefficients: x-face (i,j)-(i+1,j) and y-face (i,j)-(i,j+1) of every layer, of the columns -1 .. knox-1
@@ -1347,8 +1350,8 @@ NHF_INL void nhk_hdpart(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
 {
     const int nblk = P.a[23];
     const int ns = P.a[22];
-    const int s = g/nblk;
-    const int b = g%nblk;
+    const int s = g%ns;
+    const int b = g/ns;
     const int K = P.knoz;
     const int a = s/K;
     const int k = s%K;
@@ -1394,9 +1397,33 @@ NHF_INL void nhk_hdpart(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     }
 
     device sfr *PS = F + P.a[7];
-    PS[s*nblk + b] = s0;
-    PS[(ns + s)*nblk + b] = s1;
-    PS[(2*ns + s)*nblk + b] = s2;
+    PS[b*ns + s] = s0;
+    PS[(nblk + b)*ns + s] = s1;
+    PS[(2*nblk + b)*ns + s] = s2;
+}
+
+// the partial sums of a system over the parts b = j, j + 32, ..: 32 sums per system and kind (the work items: the systems
+// fastest, then j); out at PS + 3 nblk ns
+NHF_INL void nhk_hdsum(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int nblk = P.a[23];
+    const int ns = P.a[22];
+    const int s = g%ns;
+    const int jj = g/ns;
+    device sfr *PS = F + P.a[7];
+    sfr s0 = 0.0f, s1 = 0.0f, s2 = 0.0f;
+
+    for(int b=jj; b<nblk; b+=32)
+    {
+    s0 += PS[b*ns + s];
+    s1 += PS[(nblk + b)*ns + s];
+    s2 += PS[(2*nblk + b)*ns + s];
+    }
+
+    device sfr *Q = PS + 3*nblk*ns;
+    Q[jj*ns + s] = s0;
+    Q[(32 + jj)*ns + s] = s1;
+    Q[(64 + jj)*ns + s] = s2;
 }
 
 // the scalars of a system from its partial sums ([24] the mode of nhk_hdpart)
@@ -1406,15 +1433,15 @@ NHF_INL void nhk_hdfin(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     const int ns = P.a[22];
     const int s = g;
     const int mode = P.a[24];
-    const device sfr *PS = F + P.a[7];
+    const device sfr *Q = F + P.a[7] + 3*nblk*ns;
     device sfr *S = F + P.a[6] + 8*s;
     sfr s0 = 0.0f, s1 = 0.0f, s2 = 0.0f;
 
-    for(int b=0; b<nblk; ++b)
+    for(int jj=0; jj<32; ++jj)
     {
-    s0 += PS[s*nblk + b];
-    s1 += PS[(ns + s)*nblk + b];
-    s2 += PS[(2*ns + s)*nblk + b];
+    s0 += Q[jj*ns + s];
+    s1 += Q[(32 + jj)*ns + s];
+    s2 += Q[(64 + jj)*ns + s];
     }
 
     const sfr tol2 = P.r[0];
