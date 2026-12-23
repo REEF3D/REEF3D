@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_2d_hdc",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_2d_hdc",
+ "same_as_rtol": 0.0001,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_2d_hdc on the reference device in single precision with the state in double-float (N 60 2): a 2D flume (one cell in y), the waves from the state files of another FNPF run (hydrodynamic coupling); the Laplace equation on the REEFMG device with every coarsening in x only (patch FNPF_device/0040); same_as the CPU run within 0.0001.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "device",
+  "waves"
+ ],
+ "covers": [
+  "FNPF device (N 60 2), 2D grid: the waves from the state files of another FNPF run (hydrodynamic coupling)"
+ ],
+ "architect": "Hans Bihs"
+}

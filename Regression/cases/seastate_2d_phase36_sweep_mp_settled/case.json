@@ -1,7 +1,8 @@
 {
  "base": "seastate_2d_phase34_device_mp_settled",
  "ctrl_add": [
-  "N 62 0"
+  "N 62 0",
+  "N 69 0"
  ],
  "same_as": "seastate_2d_phase29_all",
  "same_as_rtol": 0.0001,

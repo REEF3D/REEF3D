@@ -2,7 +2,8 @@
  "base": "seastate_2d_phase42_mp_cap_cpu",
  "ctrl_add": [
   "N 60 2",
-  "N 62 0"
+  "N 62 0",
+  "N 69 0"
  ],
  "description": "seastate_2d_phase42_mp_cap_cpu on the reference device (N 60 2): the cells the maximum energy scales evaluated by the device with the conservative DIA (k_cmpcell), the spectra and N_old read from the quadrant blocks kept from iteration to iteration.",
  "same_as": "seastate_2d_phase42_mp_cap_cpu",
