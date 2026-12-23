@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"coral/io/coral_input.h"
 #include"coral/structure/coral_beam.h"
 #include"coral/aero/coral_rotor_aero.h"
+#include"coral/aero/coral_lifting.h"
 #include<algorithm>
 #include<cmath>
 #include<map>
@@ -173,6 +174,32 @@ void structure_shape(const model &m, double t, shape_mesh &o, int sides)
         for(const tube_shape &s : tubes)
             add_tube(o, s, be ? shape_mesh::beam : shape_mesh::hull, sides);
     }
+
+    // sails and foils as their planform (rotor sails are tubes)
+    for(const auto &l : m.load_list)
+        if(const auto *ls = dynamic_cast<const lifting_system*>(l.get()))
+            for(int i=0; i<ls->size(); ++i)
+            {
+                const lifting_system::planform p = ls->shape(m, i);
+                if(p.rotor)
+                    continue;
+                const int i0 = (int)o.points.size();
+                for(size_t k=0; k<p.node.size(); ++k)
+                {
+                    o.points.push_back(p.node[k] + 0.25*p.c[k]*p.chord[k]);
+                    o.points.push_back(p.node[k] - 0.75*p.c[k]*p.chord[k]);
+                    o.body.push_back(p.body);
+                    o.body.push_back(p.body);
+                }
+                for(int k=0; k+1<(int)p.node.size(); ++k)
+                {
+                    const int a = i0 + 2*k;
+                    o.tri.push_back({a, a + 1, a + 3});
+                    o.tri.push_back({a, a + 3, a + 2});
+                    o.part.push_back(shape_mesh::blade);
+                    o.part.push_back(shape_mesh::blade);
+                }
+            }
 
     // the rotors: blades, hub, nacelle
     for(const rotor_shape &r : rotors)

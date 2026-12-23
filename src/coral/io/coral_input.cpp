@@ -66,6 +66,8 @@ Architect: Hans Bihs
 #include"coral/wind/coral_wind_grid.h"
 #include"coral/wind/coral_wind_probe.h"
 #include"coral/aero/coral_wake.h"
+#include"coral/aero/coral_lifting.h"
+#include"coral/hydro/coral_hull_calm.h"
 #include"coral/structure/coral_beam.h"
 #include"coral/aero/coral_rotor.h"
 #include"coral/aero/coral_rotor_tune.h"
@@ -197,7 +199,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     for(const auto &l : lines)
     {
         items.push_back(item{l.first, l.second});
-        if(!l.second.empty() && named.count(l.second[0]))
+        const std::string w0 = l.second.empty() ? std::string() : l.second[0];
+        if(named.count(w0) || w0=="lift_section" || w0=="sail" || w0=="foil" || w0=="hull_calm")
             items.back().first = 2;
     }
     auto path = [&](const std::string &f) {return (f.empty() || f[0]=='/') ? f : dir + "/" + f;};
@@ -1135,6 +1138,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     // pass 3: loads in file order
     std::map<std::string, const hydro_load*> hydros;
     std::map<std::string, std::shared_ptr<const hydro_db>> db_files;   // each database file read once (many boats, one hull)
+    std::map<std::string, lifting_section> lift_sections;
+    lifting_system *lifting[2] = {nullptr, nullptr};                     // the sails in the air, the foils in the water
     std::map<std::string, const modal_structure*> modals;               // the modal structures by name
     // the generalized modes of a line: 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or 'mode bending <n> <x0> <x1>
     // [axis <z>]' (coral_panel_modes.h; as in the database), the coordinates of 'modal <name>': returns the first
@@ -3067,6 +3072,159 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(!wind) it.fail("wind_probe needs a wind inflow (wind ...)");
             const int b = it.has("body") ? body_of(it, it.word("body")) : -1;
             m.add_load(std::make_unique<wind_probe>(m, wakes ? wakes->inflow(-1) : wind, b, it.vec(2), it.word(1)));
+        }
+        else if(k=="lift_section")
+        {
+            // the section (or the whole surface) of sails and foils (coral_lifting.h)
+            lifting_section s;
+            s.name = it.word(1);
+            if(lift_sections.count(s.name)) it.fail("lift_section '" + s.name + "' defined twice");
+            std::string msg;
+            if(it.has("rotor"))
+            {
+                if(!lifting_section::read_rotor(path(it.word("rotor")), s, msg)) it.fail(msg);
+                if(it.has("flip")) it.fail("flip is for polars");
+            }
+            else if(!airfoil::read(path(it.word("polar")), s.af, msg)) it.fail(msg);
+            s.whole = it.has("whole");
+            s.flip = it.has("flip");
+            lift_sections[s.name] = s;
+        }
+        else if(k=="sail" || k=="foil")
+        {
+            // a lifting surface in the wind (sail) or in the water (foil); all of one medium in one lifting line system
+            const bool air = k=="sail";
+            if(air && !wind) it.fail("sail needs a wind inflow (wind ...)");
+            lifting_surface d;
+            d.name = it.word(1);
+            d.body = body_of(it, it.word("body"));
+            const std::string sec = it.word("section");
+            if(!lift_sections.count(sec)) it.fail("unknown lift_section '" + sec + "' (its line must come first)");
+            d.section = lift_sections[sec];
+            const bool rot = d.section.rotor;
+            d.root = it.need_vec("root");
+            d.tip = it.need_vec("tip");
+            d.n = (int)it.get("elements", 20.0);
+            d.nu = air ? 1.5e-5 : 1.19e-6;
+            if(it.has("planform"))
+            {
+                // rows: fraction of the span from the root, chord, [twist deg]
+                std::ifstream in(path(it.word("planform")));
+                if(!in) it.fail("cannot open " + it.word("planform"));
+                std::string raw;
+                while(std::getline(in, raw))
+                {
+                    raw = raw.substr(0, raw.find('#'));
+                    std::istringstream ws(raw);
+                    double e, c, w = 0.0;
+                    if(!(ws >> e)) continue;
+                    if(!(ws >> c)) it.fail("planform: rows of fraction, chord [, twist]");
+                    ws >> w;
+                    d.eta.push_back(e); d.chord.push_back(c); d.twist.push_back(w*deg);
+                }
+            }
+            else
+            {
+                const int ic = it.find("chord");
+                if(ic < 0) it.fail("'chord <root> [<tip>]' (rotor: the diameter) or 'planform <file>' is required");
+                const double cr = it.num(ic+1);
+                double ct = cr;
+                if(ic+2 < (int)it.t.size()) {try {size_t n; const double v = std::stod(it.t[ic+2], &n); if(n==it.t[ic+2].size()) ct = v;} catch(...) {}}
+                d.eta = {0.0, 1.0}; d.chord = {cr, ct}; d.twist = {0.0, it.get("twist", 0.0)*deg};
+            }
+            lifting_control &c = d.control;
+            const double unit = rot ? M_PI/30.0 : deg;
+            int nc = 0;
+            for(const char *q : {"angle", "rpm", "control_file", "incidence", "spin", "helm"})
+                if(it.has(q)) ++nc;
+            if(nc > 1) it.fail("one control: angle, incidence, helm (rotor: rpm, spin) or control_file");
+            if(rot && (it.has("angle") || it.has("incidence") || it.has("helm"))) it.fail("a rotor takes rpm, spin or control_file");
+            if(!rot && (it.has("rpm") || it.has("spin"))) it.fail("rpm and spin are for rotors");
+            if(it.has("control_file"))
+            {
+                c.kind = lifting_control::table;
+                std::string msg;
+                if(!joint_force::read_table(path(it.word("control_file")), c.t, c.v, msg)) it.fail(msg);
+                for(double &x : c.v) x *= unit;
+            }
+            else if(it.has("incidence")) {c.kind = lifting_control::incidence; c.value = it.need("incidence")*deg;}
+            else if(it.has("spin")) {c.kind = lifting_control::spin; c.value = it.need("spin");}
+            else if(it.has("helm"))
+            {
+                const int ih = it.find("helm");
+                c.kind = lifting_control::helm;
+                c.value = it.num(ih+1)*deg;
+                c.Kp = it.num(ih+2);
+                c.Kd = it.num(ih+3);
+                c.Ki = it.get("Ki", 0.0);
+            }
+            else c.value = it.get(rot ? "rpm" : "angle", 0.0)*unit;
+            c.rate = it.get("rate", 0.0)*unit;
+            c.limit = it.get("limit", 0.0)*unit;
+            if(c.rate < 0.0 || c.limit < 0.0) it.fail("rate and limit must not be negative");
+            lifting_system *&sys = lifting[air ? 0 : 1];
+            if(!sys)
+            {
+                // the plane of the medium: 'lift_plane air|water ...', default the still water level as a wall
+                image_plane pl = image_plane::wall;
+                double zp = 0.0;
+                for(const item &o : items)
+                    if(o.t[0]=="lift_plane" && o.word(1)==(air ? "air" : "water"))
+                    {
+                        const std::string w = o.word(2);
+                        if(w=="none") pl = image_plane::none;
+                        else if(w=="wall") pl = image_plane::wall;
+                        else if(w=="free_surface") pl = image_plane::free_surface;
+                        else o.fail("lift_plane <air|water> <wall|free_surface|none> [<z>]");
+                        if(o.t.size() > 3) zp = o.num(3);
+                    }
+                std::shared_ptr<const wind_inflow> flow = wakes ? wakes->inflow(-1) : wind;
+                if(!air)
+                {
+                    Vec3 U = Vec3::Zero();
+                    for(const item &o : items)
+                        if(o.t[0]=="foil" && o.has("current"))
+                        {
+                            const int iu = o.find("current");
+                            U = Vec3(o.num(iu+1), o.num(iu+2), 0.0);
+                        }
+                    flow = std::make_shared<uniform_inflow>(U);
+                }
+                sys = &static_cast<lifting_system&>(m.add_load(std::make_unique<lifting_system>(flow, air ? rho_air : rho, pl, zp,
+                                                                                                 air ? "sails" : "foils")));
+            }
+            try {sys->add(m, d);}
+            catch(const std::exception &e) {it.fail(e.what());}
+        }
+        else if(k=="lift_plane")
+        {
+            if(it.word(1)!="air" && it.word(1)!="water") it.fail("lift_plane <air|water> <wall|free_surface|none> [<z>]");
+            it.word(2);
+        }
+        else if(k=="hull_calm")
+        {
+            // resistance, cross-flow drag and Munk moment of a travelling hull (coral_hull_calm.h)
+            const int b = body_of(it, it.word("body"));
+            if(b < 0) it.fail("the ground does not travel");
+            hull_calm_settings s;
+            s.point = it.vec("point", m.body(b).x);
+            s.rho = rho;
+            if(it.has("resistance"))
+            {
+                std::string msg;
+                if(!joint_force::read_table(path(it.word("resistance")), s.U, s.R, msg)) it.fail(msg);
+                if(s.U.empty() || s.U.front() < 0.0) it.fail("resistance: rows U R with U >= 0");
+            }
+            const int ix = it.find("crossflow");
+            if(ix >= 0)
+            {
+                s.Cd = it.num(ix+1); s.draught = it.num(ix+2); s.x0 = it.num(ix+3); s.x1 = it.num(ix+4);
+                if(s.x1 <= s.x0) it.fail("crossflow <Cd> <draught> <x0> <x1>, x0 < x1");
+            }
+            s.dm = it.get("munk", 0.0);
+            const int iu = it.find("current");
+            if(iu >= 0) s.current = Vec3(it.num(iu+1), it.num(iu+2), 0.0);
+            m.add_load(std::make_unique<hull_calm>(m, b, s, it.word(1)));
         }
         else if(k=="resistance" || k=="seakeeping")
         {

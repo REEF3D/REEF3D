@@ -1,0 +1,17 @@
+{
+ "description": "FNPF: short-crested irregular waves (B 92 31, 40 frequencies x 7 directions) in the whole 3D tank from the start with the exposure masks (I 30 2) and the B 89 decomposition: the start of eta, Fifsf and Fi, and 40 steps after it (needs patch Floating Bridge/0002: the potential summed with the sine of the phase, eta with the cosine; before, half of the energy ran backwards); tank 320 m x 160 m, 20 m deep, 5 m cells, no land, so the state agrees with I 30 1.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 40,
+ "tags": [
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave",
+  "irregular"
+ ],
+ "covers": [
+  "iowave::full_initialize_fnpf_masked, decomposition"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,7 +1,19 @@
 {
- "description": "REEF3D::CORAL cable on an FNPF body (Z 40 1, fluid_body): the moored box of fnpf_2d_coral_mooring with a lazy-wave cable of three sections with bending stiffness (bending through the junctions, clamped to the box with a bend stiffener) and coupled cross-flow and in-line vortex-induced vibration in a current across the flume (viv coupled); REEF3D_FNPF_6DOF and REEF3D_CORAL (line forces, positions, curvatures, MBR, VIV amplitudes) compared.",
+ "description": "REEF3D::CORAL cable on an FNPF body (Z 40 1, fluid_body): the moored box of fnpf_2d_coral_mooring with a lazy-wave cable of three sections with bending stiffness (bending through the junctions, clamped to the box with a bend stiffener) and coupled cross-flow and in-line vortex-induced vibration in a current across the flume (viv coupled); REEF3D_FNPF_6DOF and REEF3D_CORAL (line forces, positions, curvatures, MBR, VIV amplitudes) compared; cable_fatigue runs along (its table has names in its columns and is not compared: unit test coral_cable_test).",
  "base": "fnpf_2d_coral_mooring",
- "files": ["coral.txt"],
- "tags": ["2d", "fnpf", "6dof", "floating", "mooring", "coral"],
- "covers": ["CORAL cables: bending joints of sections, bend stiffener, curvature and MBR outputs, coupled VIV, static start by continuation"]
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "mooring",
+  "coral"
+ ],
+ "covers": [
+  "CORAL cables: bending joints of sections, bend stiffener, curvature and MBR outputs, coupled VIV, static start by continuation",
+  "cable_fatigue in a coupled run"
+ ]
 }

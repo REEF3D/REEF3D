@@ -8,12 +8,19 @@
 // cantilever against the integral of beam theory), the curvature, a lazy-wave power cable with buoyancy modules (static
 // start: the run begins at rest; the moment is continuous at the junctions), the keywords (bend_stiffener_b, MBR,
 // outputs c and v, viv coupled), the shedding phases kept in runs of the time integrator, the coupled cross-flow and
-// in-line vibration (lock-in, the in-line vibration at twice the frequency, the mean drag, restart).
+// in-line vibration (lock-in, the in-line vibration at twice the frequency, the mean drag, a cable that its floater carries
+// along, restart), fatigue from tension and
+// curvature (a cantilever in a current that turns: the damage of N equal cycles in closed form, the place around the
+// cross-section, tension alone, restart, the table and the sum over sea states, the keywords).
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_timeint.h"
 #include"coral/io/coral_input.h"
+#include"coral/core/coral_state.h"
+#include"coral/io/coral_cable_fatigue.h"
+#include"coral/io/coral_output.h"
 #include"coral/mooring/coral_mooring.h"
+#include"coral/post/coral_fatigue.h"
 #include<algorithm>
 #include<cmath>
 #include<cstdio>
@@ -203,6 +210,17 @@ static void test_input()
           "bend_stiffener_b, MBR, outputs ptcv, viv coupled Cl_il");
     check(err(l + "EI 1e3 bend_stiffener_b 2 0.3 0.12 1e8").find("clamped") != std::string::npos, "bend stiffener at an end without clamp_b refused");
     check(err(l + "clamp_b bend_stiffener_b 2 0.3 0.12 1e8").find("EI") != std::string::npos, "bend stiffener without EI refused");
+    {
+        coral_case c;
+        c.read_string(std::string(lazy_wave) + "\nmooring two dynamic a ground 260 50 -200 b plat 30 50 -14 section cable 200 20 section buoys 150 15 viv coupled MBR 5\n");
+        bool ok = false;
+        for(const auto &q : c.m.load_list)
+            if(auto *s = dynamic_cast<mooring_system*>(q.get()))
+                if(s->line_name(0) == "two.1")
+                    ok = s->nlines()==2 && s->line_props(0).viv_coupled && s->line_props(1).viv_coupled && s->line_props(0).MBR == 5.0
+                         && s->line_props(0).d != s->line_props(1).d;
+        check(ok, "properties on a line of sections (viv coupled, MBR) go over those of the types in all its sections");
+    }
     check(!err(l + "viv oscillator").empty() && !err(l + "Cl 0.7 Cl_il 0.5").empty() && !err(l + "outputs x").empty(), "unknown viv, Cl_il without it, unknown output refused");
 }
 
@@ -302,7 +320,173 @@ static void test_coupled()
     // with the sine of the mode 1.8
     check(a.ym/n.ym > 1.5 && a.ym/n.ym < 2.2, fmt("mean drag: deflection %.3f D, %.2f times that without vibration", a.ym, a.ym/n.ym));
     check(o.A < 0.25*a.A, fmt("beyond the synchronization (U 0.9 m/s): %.3f D", o.A));
+    // a taut cable carried to and fro across a very weak current by its floater (0.2 m, 8 s): not a vibration, though its
+    // velocity over the slow shedding is that of one of many diameters
+    {
+        coral_case c;
+        c.read_string("rho 1000\nwaves depth 50\ntime dt 0.02 end 24\nbody car mass 1e4 cog 0 0 -5 inertia 1e4 1e4 1e4\n"
+                      "joint j prismatic ground car point 0 0 -5 axis 0 1 0\ndrive dy joint j sine 0.2 8 ramp 4 k 1e9 c 1e7\n"
+                      "line_type cable d 0.1 mass 15 EA 1e7 EI 1e3 BA -0.5 Cdn 1.2 Can 1.0\n"
+                      "mooring up dynamic a car 0 0 -30 b car 0 0 -5 type cable L 24.99 nseg 20 current 0.03 0 0 no_seabed viv coupled outputs v\n");
+        timeint ti(c.run.ti);
+        ti.initialize(c.m, 0.0);
+        std::vector<std::string> ch;
+        std::vector<double> x;
+        const mooring_system *s = nullptr;
+        for(const auto &l : c.m.load_list)
+            if(auto *q = dynamic_cast<const mooring_system*>(l.get())) s = q;
+        s->channel_names(ch);
+        const size_t iy = std::find(ch.begin(), ch.end(), "up_ay") - ch.begin(), ix = std::find(ch.begin(), ch.end(), "up_ax") - ch.begin();
+        double ay = 0.0, ax = 0.0;
+        bool ok = iy < ch.size() && ix < ch.size();
+        for(int i=0; i<1200 && ok; ++i)
+        {
+            ok = ti.step(c.m, 0.02*i, 0.02);
+            x.clear();
+            s->channel_values(c.m, 0.02*(i+1), x);
+            if(i > 800) {ay = std::max(ay, x[iy]); ax = std::max(ax, x[ix]);}
+        }
+        check(ok && ay < 0.1 && ax <= 1.2, fmt("carried across a weak current by its floater: %.2f d across it, %.2f d along it at most", ay, ax));
+    }
     check(r.r==a.r && r.A==a.A && r.B==a.B, fmt("restart at 10 s: the run continues bit for bit (node 3 at z %.6f m)", a.r(2)));
+}
+
+// a 10 m cantilever hanging from a fixed end in the current U: the static shapes, one after the other
+struct hanging
+{
+    model m;
+    mooring_system *s;
+    static constexpr double EI = 1.0e6, U = 1.0, d = 0.1;
+    hanging()
+    {
+        auto l = std::make_unique<mooring_system>(m);
+        s = l.get();
+        mooring_props q;
+        q.L = 10.0; q.d = d; q.rho = 1000.0; q.mass = 1.5*q.rho*0.25*M_PI*d*d; q.EA = 1.0e8; q.Cdn = 1.0; q.Cdt = 0.0; q.EI = EI;
+        mooring_end a, b;
+        a.p = Vec3(0.0, 0.0, -10.0);
+        b.point = s->add_point("tip", Vec3(0.0, 0.0, -20.0), mooring_point_props());
+        s->add_line(m, "umb", a, b, q, 20);
+        s->set_clamp(0, 0, m, -Vec3::UnitZ());
+        m.add_load(std::move(l));
+    }
+    bool current(const Vec3 &u) {s->set_current_profile({-20.0, 0.0}, {u, u}); return s->equilibrium(m, 0.0);}
+};
+
+static void test_fatigue()
+{
+    std::cout<<"fatigue from tension and curvature"<<std::endl;
+    cable_component cu;
+    cu.lines = "umb"; cu.name = "conductor"; cu.kT = 2.0e2; cu.kC = 3.6e8;
+    cu.sn.a = std::pow(10.0, 19.785); cu.sn.m = 6.238; cu.sn.ref = 1.0e6; cu.n = 16;
+    const double U = hanging::U, k0 = 0.5*1000.0*hanging::d*U*U*50.0/hanging::EI;       // the curvature at the foot, w L^2/(2 EI)
+    const std::string f1 = "coral_cable_fatigue_1.dat", f2 = "coral_cable_fatigue_2.dat";
+    const int N = 20;
+    double Dx;
+    {
+        // the current back and forth along x: N equal cycles
+        hanging c;
+        cable_fatigue f, g;
+        f.open(f1, c.m, {cu}, 0.0, 600.0, 0.0);
+        g.open(f1, c.m, {cu}, 0.0, 600.0, 0.0);
+        bool ok = true;
+        for(int i=0; i<=2*N; ++i)
+        {
+            ok = c.current(Vec3(i%2 ? -U : U, 0.0, 0.0)) && ok;
+            f.sample(c.m, i);
+            if(i < N) g.sample(c.m, i);
+            if(i == N)
+            {
+                // from here on restarted from a checkpoint
+                std::vector<double> v;
+                cable_fatigue h;
+                g.save_state(v);
+                h.open(f1, c.m, {cu}, 0.0, 600.0, 0.0);
+                size_t k = 0;
+                ok = h.load_state(v, k) && k == v.size() && ok;
+                g = h;
+            }
+            if(i >= N) g.sample(c.m, i);
+        }
+        const auto r = f.results(), q = g.results();
+        const double R = 2.0*3.6e2*k0, D = N*std::pow(R, 6.238)/cu.sn.a;
+        Dx = r[0].damage;
+        check(ok && r.size() == 21 && std::fabs(r[0].damage/D - 1.0) < 0.04 && r[0].node == 0,
+              fmt("a cantilever in a current back and forth: damage %.4e, closed form %.4e (%.0f cycles of %.1f MPa)", r[0].damage, D, N, R));
+        check(std::fabs(r[0].theta - 90.0) < 1.0e-9 || std::fabs(r[0].theta - 270.0) < 1.0e-9, fmt("at the sides in the plane of the bending (theta %.0f deg)", r[0].theta));
+        check(r[0].rate[0] < 1.0e-9*r[0].rate[4] && std::fabs(r[0].rate[4]/r[0].rate[12] - 1.0) < 1.0e-6
+              && std::fabs(r[0].rate[2]/r[0].rate[4]/std::pow(std::sqrt(0.5), 6.238) - 1.0) < 1.0e-6, "the damage around the cross-section: (cos)^m of the bending");
+        check(r[20].damage == 0.0 && r[10].damage < r[5].damage && r[5].damage < r[0].damage && std::fabs(r[10].s - 5.0) < 1.0e-12, "less towards the free end, none there");
+        bool same = q.size() == r.size();
+        for(size_t i=0; same && i<r.size(); ++i) same = q[i].damage == r[i].damage && q[i].sig_std == r[i].sig_std && q[i].T_mean == r[i].T_mean;
+        check(same, "restart in the middle: the same damage bit for bit");
+        f.write();
+    }
+    {
+        // the current from x to y and back: the largest range at 45 deg, sqrt(2) times the curvature
+        hanging c;
+        cable_fatigue f;
+        f.open(f2, c.m, {cu}, 0.0, 600.0, 0.0);
+        c.current(Vec3(U, 0.0, 0.0));
+        const std::vector<double> k = c.s->line_curvature(0);
+        std::vector<Vec3> dir, tan;
+        c.s->line_curvature(0, &dir, &tan);
+        check(dir[0].dot(Vec3::UnitX()) > 0.99 && dir[10].dot(Vec3::UnitX()) > 0.99 && tan[0](2) < -0.99, "the curvature points to the side it bends to");
+        for(int i=0; i<=2*N; ++i)
+        {
+            c.current(i%2 ? Vec3(0.0, U, 0.0) : Vec3(U, 0.0, 0.0));
+            f.sample(c.m, i);
+        }
+        const auto r = f.results();
+        const double D = N*std::pow(std::sqrt(2.0)*3.6e2*k[0], 6.238)/cu.sn.a;
+        check(std::fabs(r[0].damage/D - 1.0) < 0.03, fmt("a current that turns by 90 deg: damage %.4e, closed form %.4e (theta %.0f deg)", r[0].damage, D, r[0].theta));
+        // side x: tension where the cable is stretched, opposite to the side it bends to: w = t x u = x at theta 90
+        check(r[0].sig_max > 0.0 && std::fmod(r[0].theta + 45.0, 90.0) < 1.0e-9, "between the two planes");
+        f.write();
+        const auto a = sum_cable_damage({{f1, 0.25}, {f2, 0.75}});
+        double Dm = 0.0;
+        const auto x = sum_cable_damage({{f1, 1.0}});
+        const double year = 365.25*86400.0, T = 2.0*N;
+        for(int j=0; j<16; ++j)
+        {
+            const double th = 2.0*M_PI*j/16.0;
+            Dm = std::max(Dm, 0.25*Dx*std::pow(std::fabs(std::sin(th)), 6.238) + 0.75*r[0].rate[j]*T/year);
+        }
+        check(a.size() == 1 && std::fabs(a[0].life*Dm*year/T - 1.0) < 1.0e-4 && std::fabs(a[0].share[0] + a[0].share[1] - 1.0) < 1.0e-12
+              && std::fabs(x[0].life*Dx*year/T - 1.0) < 1.0e-4, fmt("two sea states: life %.4g years, shares of the damage %.3f, %.3f", a[0].life, a[0].share[0], a[0].share[1]));
+        std::remove(f1.c_str());
+        std::remove(f2.c_str());
+    }
+    {
+        // tension alone on a cable of four sections, under one name, the arc length and the nodes counted through
+        coral_case c;
+        c.read_string(std::string(lazy_wave) + "\ncable_fatigue umb armour kT 489 kC 0 log_a 14.917 m 4 m2 5 N_knee 1e6 points 8\n");
+        mooring_system *s = nullptr;
+        for(const auto &l : c.m.load_list)
+            if(auto *q = dynamic_cast<mooring_system*>(l.get())) s = q;
+        cable_fatigue f;
+        f.open("none", c.m, c.run.fatigue, 0.0, 600.0, 0.0);
+        s->initialize(c.m, 0.0);
+        f.sample(c.m, 0.0);
+        const auto r = f.results();
+        double L = 0.0;
+        int n = 0;
+        for(int k=0; k<s->nlines(); ++k) {L += s->line_length(k); n += s->line_nseg(k) + 1;}
+        check((int)r.size() == n && r.back().line == "umb" && std::fabs(r.back().s - L) < 1.0e-9 && r.back().node == n - 1
+              && std::fabs(r.back().sig_mean/(489.0*s->line_tension(s->nlines()-1, s->line_nseg(s->nlines()-1)-1)) - 1.0) < 1.0e-12,
+              fmt("four sections as one cable: %.0f m, top stress %.1f MPa from the tension", L, r.back().sig_mean/1.0e6));
+        auto err = [](const std::string &l)
+        {
+            try {coral_case q; q.read_string(std::string(lazy_wave) + "\n" + l + "\n");}
+            catch(const std::exception &e) {return std::string(e.what());}
+            return std::string();
+        };
+        check(err("cable_fatigue umb cu kT 232 kC 3.6e8 log_a 19.785 m 6.238\ncable_fatigue_output file a.dat from 10 every 100").empty()
+              && err("cable_fatigue umb.* cu kT 232 kC 3.6e8 log_a 19.785 m 6.238").empty(), "keywords cable_fatigue, cable_fatigue_output");
+        check(err("cable_fatigue other cu kT 232 kC 3.6e8 log_a 19.785 m 6.238").find("no dynamic line") != std::string::npos
+              && !err("cable_fatigue umb cu kT 232 kC 3.6e8 m 6.238").empty() && !err("cable_fatigue umb cu kT 232 kC 3.6e8 log_a 14 m 4 m2 5").empty(),
+              "an unknown line, no log_a, m2 without N_knee refused");
+    }
 }
 
 int main()
@@ -313,6 +497,7 @@ int main()
     test_input();
     test_phases();
     test_coupled();
+    test_fatigue();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
