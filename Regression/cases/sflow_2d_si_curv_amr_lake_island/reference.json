@@ -3,16 +3,16 @@
  "fields": {
   "P": {
    "n": 3540,
-   "sum": -0.033678978459492394,
-   "l1": 0.6956651201541375,
-   "l2": 0.3747341830394454,
+   "sum": -0.1717732499236656,
+   "l1": 0.8337593916183107,
+   "l2": 0.44306386470649456,
    "linf": 0.3284777625763119
   },
   "Q": {
    "n": 3540,
-   "sum": 0.1295642094876519,
-   "l1": 0.7875353437632553,
-   "l2": 0.395169902114565,
+   "sum": 0.02853413021005158,
+   "l1": 0.8885654230408556,
+   "l2": 0.43151757422222237,
    "linf": 0.34210728622287
   },
   "eta": {
@@ -153,7 +153,7 @@
   0.5,
   0.5
  ],
- "blessed_from": "/home/claude/reef3d_reg/ref/REEF3D",
- "date": "2026-12-06",
- "note": "re-blessed on hans_dev 5c56413ba, reproducible build (build_reef3d.sh): the references of 12 Nov no longer matched the code"
+ "blessed_from": "/home/claude/reef3d_reg/REEF3D_a531_10",
+ "date": "2026-12-22",
+ "note": "A 531 default 10 (3 before): the Froude limiter"
 }
