@@ -46,6 +46,8 @@ Architect: Hans Bihs
 #include "cfd_device_kernels.h"
 
 #include <dlfcn.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -70,7 +72,7 @@ inline float cfk_sin(float x){return precise::sin(x);}
     {
         std::string s = "kernel void k_";
         s += name;
-        s += "(constant cfk_par &P [[buffer(0)]], device float *F [[buffer(1)]], const device uchar *B [[buffer(2)]],\n"
+        s += "(constant cfk_par &P [[buffer(0)]], device float *F [[buffer(1)]], device uchar *B [[buffer(2)]],\n"
              "      uint g [[thread_position_in_grid]])\n{\n    cfk_";
         s += name;
         s += "(P,int(g),F,B);\n}\n";
@@ -272,6 +274,9 @@ CFK_KERNELS(CFK_NAME)
             commit_and_wait();
             release(bf);
             release(bb);
+            release(bx);
+            if(fmap!=nullptr)
+            munmap(fmap,fmaplen);
         }
 
         std::string name() const override
@@ -455,6 +460,47 @@ CFK_KERNELS(CFK_NAME)
         //  those of the view
         void launch_at(int kernel,const cfd_host_par &H,long rbase,long bbase,int owner) override
         {
+            enqueue(kernel,H,rbase,bb,bbase,owner);
+        }
+
+        //  The fixed block: page-aligned memory of our own, wrapped without a copy. The REEFMG device of
+        //  the projection wraps its level 0, which lies at the start of it, the same way
+        //  (reefmg_device::build with ext0; as the bytes of nhflow_device_metal.cpp)
+        unsigned char* fixed(long nbyte) override
+        {
+            if(fmap!=nullptr)
+            return nbyte<=(long)fmaplen ? (unsigned char*)fmap : nullptr;
+
+            if(failed)
+            return nullptr;
+
+            const long page=sysconf(_SC_PAGESIZE)>0? sysconf(_SC_PAGESIZE) : 16384;
+            const size_t len=(size_t)(((nbyte>0? nbyte : 16)+page-1)/page*page);
+            void *m=mmap(nullptr,len,PROT_READ|PROT_WRITE,MAP_ANON|MAP_PRIVATE,-1,0);
+            if(m==MAP_FAILED)
+            return nullptr;
+
+            bx=msg<obj>(ctx.device,CFK_SEL("newBufferWithBytesNoCopy:length:options:deallocator:"),m,(nsuint)len,
+                        MTL_STORAGE_SHARED,(void*)nullptr);
+            if(!bx)
+            {
+                munmap(m,len);
+                return nullptr;
+            }
+            fmap=m;
+            fmaplen=len;
+            return (unsigned char*)fmap;
+        }
+
+        void launch_fixed_at(int kernel,const cfd_host_par &H,long rbase,int owner) override
+        {
+            if(bx)
+            enqueue(kernel,H,rbase,bx,0,owner);
+        }
+
+        //  a kernel on the numbers from rbase and the bytes of buffer bytebuf from bbase
+        void enqueue(int kernel,const cfd_host_par &H,long rbase,obj bytebuf,long bbase,int owner)
+        {
             if(failed)
             return;
 
@@ -479,7 +525,7 @@ CFK_KERNELS(CFK_NAME)
                 encowner=owner;
             }
             msg<void>(enc,CFK_SEL("setBuffer:offset:atIndex:"),bf,(nsuint)(4*rbase),(nsuint)1);
-            msg<void>(enc,CFK_SEL("setBuffer:offset:atIndex:"),bb,(nsuint)bbase,(nsuint)2);
+            msg<void>(enc,CFK_SEL("setBuffer:offset:atIndex:"),bytebuf,(nsuint)bbase,(nsuint)2);
             msg<void>(enc,CFK_SEL("setComputePipelineState:"),ctx.ps[kernel]);
             msg<void>(enc,CFK_SEL("setBytes:length:atIndex:"),(const void*)&Q,(nsuint)sizeof(Q),(nsuint)0);
 
@@ -545,6 +591,9 @@ CFK_KERNELS(CFK_NAME)
 
         metal_ctx &ctx;
         obj bf=nullptr, bb=nullptr;
+        obj bx=nullptr;                       // the fixed block (fixed())
+        void *fmap=nullptr;                   // its memory (mmap)
+        size_t fmaplen=0;
         obj cb=nullptr, enc=nullptr;
         float *F=nullptr;
         std::vector<unsigned char> hostb;     // the bytes of the host if the buffers could not be made

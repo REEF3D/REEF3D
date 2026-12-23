@@ -130,7 +130,7 @@ public:
     void solve_pre(lexer *p, fdm_fnpf *c, ghostcell *pgc) override {pre_solve(p,c,pgc);}
     void solve_post(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f) override {post_solve(p,c,pgc,f);}
     slice* footprint_mask() override;
-    void set_psi_solver(const psi_solver &ps) override {devpsi = ps;}
+    void set_psi_solver(const psi_solver &ps, const psi_data &pd) override {devpsi = ps; devdata = pd;}
     
     // mesh refinement (fnpf_amr)
     bool present() const override {return true;}
@@ -170,6 +170,8 @@ public:
     
 private:
     psi_solver devpsi;      // N 60 1, 2: the psi solves on the device (solve_psi)
+    psi_data devdata;       // ... the free-surface value of psi_0 (forces)
+    bool dev_D = false;     // ... made by devdata for the solve
     void geometry(fnpf_6DOF_grid&, ghostcell*);
     void extrapolate(fnpf_6DOF_grid&, ghostcell*, double*);
     void close_pockets(fnpf_6DOF_grid&, ghostcell*, double *FBF);

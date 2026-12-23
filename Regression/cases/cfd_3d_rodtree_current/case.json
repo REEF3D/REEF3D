@@ -1,0 +1,20 @@
+{
+ "description": "Rod trees (Z 20) in CFD without mesh refinement: two small soft branching colonies in an open-channel current of 0.5 m/s, level set, k-omega, N 40 3, two-way. Solver src/coral/structure/coral_rodtree, coupling coral_rodtree_cfd.",
+ "files": [
+  "rodtree.dat"
+ ],
+ "tags": [
+  "3d",
+  "rodtree",
+  "coral",
+  "levelset",
+  "current"
+ ],
+ "covers": [
+  "coral_rodtree_link::start_cfd",
+  "coral::rodtree (implicit, sub-steps, tree solver)"
+ ],
+ "np": 1,
+ "steps": 25,
+ "architect": "Hans Bihs"
+}

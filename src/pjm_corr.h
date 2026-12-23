@@ -31,6 +31,7 @@ Author: Hans Bihs
 class heat;
 class concentration;
 class density;
+class pjm_corr_device;
 
 using namespace std;
 
@@ -53,6 +54,8 @@ public:
 	void vcorr(lexer*p,fdm*,field&,double) override final;
 	void wcorr(lexer*p,fdm*,field&,double) override final;
 	void upgrad(lexer*,fdm*,slice&,slice&) override final;
+    bool pgrad_arrays(lexer*,fdm*,const double*&,const double*&,const double*&) override final;
+    bool pgrad_level_set(lexer*) override final;
 	void vpgrad(lexer*,fdm*,slice&,slice&) override final;
     void wpgrad(lexer*,fdm*,slice&,slice&) override final;
 
@@ -73,6 +76,11 @@ private:
 	
     
     density *pd;
+
+    // N 60: the projection on the device (pjm_corr_device.h); false: the projection of the host
+    bool device_start(fdm*,lexer*,poisson*,ghostcell*,field&,field&,field&,double);
+    pjm_corr_device *pdev = nullptr;
+    bool pdevoff = false;
 };
 
 

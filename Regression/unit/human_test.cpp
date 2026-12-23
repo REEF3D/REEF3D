@@ -1,0 +1,278 @@
+// Standalone check of the people in the flood (Z 50: src/human_body.cpp, human_motor.cpp, human_map.cpp,
+// human_brain.cpp): no MPI, no REEF3D solver, the water is given.
+// Build:  g++ -O2 -std=c++20 -I../../src -I../../ThirdParty/eigen-5.0.0 -DEIGEN_MPL2_ONLY human_test.cpp \
+//         ../../src/human_body.cpp ../../src/human_motor.cpp ../../src/human_map.cpp ../../src/human_brain.cpp -o human_test
+// Run:    ./human_test
+// Checks: body mass, volume and height; free flight keeps the momentum and the angular momentum; afloat without muscles the
+// body hangs upright with ~98 % of its volume in the water; standing; walking at the wanted speed; wading; a push while
+// standing and while walking; a child; getting up from the front and from the back; swimming with the head up from an
+// upright start; the critical velocity of standing against the flume tests of Karvonen et al. (2000) and Jonkman &
+// Penning-Rowsell (2008); the state from a checkpoint continues bitwise; walls and steps of the map; the way of the brain
+// around a wall, and out of the way of the water.
+// Architect: Hans Bihs
+
+#include"human_body.h"
+#include"human_motor.h"
+#include"human_map.h"
+#include"human_brain.h"
+
+#include<cstdio>
+#include<string>
+#include<vector>
+#include<array>
+
+typedef human_body::vec vec;
+typedef human_motor::vec2 vec2;
+
+static int nfail = 0, npass = 0;
+static void check(bool ok, const std::string &what)
+{
+    std::printf("%s  %s\n",ok ? "ok    " : "FAILED",what.c_str());
+    if(ok) ++npass; else ++nfail;
+}
+static std::string num(double v, const char *f = "%.3f") {char b[64]; std::snprintf(b,64,f,v); return b;}
+
+struct sim
+{
+    human_body b; human_motor m;
+    double h = 1.0e-3;
+    sim(double H, double M, bool f, double head = 0.0, const human_map *g = nullptr)
+    {
+        b.setup(H,M,f,0.98,1000.0,9.81,1.1,0.012);
+        b.place(0.0,0.0,0.0,head);
+        m.setup(&b,[g](double x, double y) {return g ? g->ground(x,y) : 0.0;});
+        m.place(head);
+        for(auto &c : b.cp) c.g.p = vec::Zero();
+    }
+    void water(double d, vec u, bool shear = false)
+    {
+        for(auto &e : b.elem)
+        {
+            e.w.wet = d>0.0; e.w.zs = d; e.w.zb = 0.0;
+            e.w.u = shear ? vec(u*(8.0/7.0)*std::pow(std::min(1.0,std::max(0.0,e.xw(2))/d),1.0/7.0)) : u;
+        }
+    }
+    void step() {m.control(h); b.step(h);}
+};
+
+static double critical(double H, double M, double d)
+{
+    sim s(H,M,false,3.14159265);
+    double U = 0.0;
+    const double x0 = s.b.com(0);
+    for(int n=0; n<90000; ++n)
+    {
+        U = std::max(0.0,n*s.h-1.0)*0.1;
+        s.water(d,vec(U,0.0,0.0),true);
+        s.step();
+        if(s.m.falls()>0 || s.b.com(0)-x0>1.0) break;
+    }
+    return U;
+}
+
+int main()
+{
+    {
+        human_body b;
+        b.setup(1.75,75.0,false,0.98,1000.0,9.81,1.1,0.012);
+        double V = 0.0, M = 0.0;
+        for(auto &e : b.elem) V += e.V;
+        for(auto &s : b.seg) M += s.m;
+        check(std::fabs(M-75.0)<1e-9 && std::fabs(V-75.0/980.0)<1e-9,"mass " + num(M) + " kg, volume " + num(1000.0*V) + " l");
+
+        b.place(0.0,0.0,100.0,0.3);
+        for(auto &c : b.cp) c.g.p = vec(0.0,0.0,-1000.0);
+        for(auto &j : b.jnt) {j.lo = -100.0; j.hi = 100.0;}
+        for(int k=0; k<human_body::NJ; ++k) b.qd(k) = 2.0*std::sin(1.7*k);
+        b.om = vec(0.5,-1.0,2.0); b.vel = vec(1.0,0.0,3.0); b.kinematics();
+        const vec v0 = b.vcom, L0 = b.hang;
+        for(int n=0; n<500; ++n) b.step(1.0e-3);
+        check((b.vcom-v0-vec(0.0,0.0,-9.81*0.5)).norm()<2.0e-3,"free flight: momentum, error " + num((b.vcom-v0-vec(0.0,0.0,-4.905)).norm(),"%.1e") + " m/s");
+        check((b.hang-L0).norm()<0.01*L0.norm(),"free flight: angular momentum, error " + num(100.0*(b.hang-L0).norm()/L0.norm()) + " %");
+    }
+    {
+        human_body b;
+        b.setup(1.75,75.0,false,0.98,1000.0,9.81,1.1,0.012);
+        b.place(0.0,0.0,1.6,0.0);
+        for(auto &c : b.cp) c.g.p = vec(0.0,0.0,-10.0);
+        for(int k=0; k<human_body::NJ; ++k) {b.kp(k) = 5.0; b.kd(k) = 1.0;}
+        for(int n=0; n<20000; ++n) {for(auto &e : b.elem) {e.w.wet = true; e.w.zs = 3.0;} b.step(1.0e-3);}
+        check(std::fabs(b.subm-0.98)<0.01 && b.seg[human_body::THORAX].R(2,2)>0.5,"afloat without muscles: submerged " + num(b.subm) + ", trunk upright " + num(b.seg[human_body::THORAX].R(2,2)));
+    }
+
+    struct walkcase {const char *what; double H, M; bool f; double v, d, vmin, vmax;};
+    for(const walkcase &w : std::vector<walkcase>{{"stands",1.80,82.0,false,0.0,0.0,-0.02,0.02},{"walks 1.2 m/s",1.80,82.0,false,1.2,0.0,1.0,1.4},{"walks 1.2 m/s, woman",1.62,58.0,true,1.2,0.0,1.0,1.4},
+         {"walks 0.8 m/s, child",1.35,32.0,false,0.8,0.0,0.6,1.0},{"wades 0.8 m/s in 0.45 m",1.80,82.0,false,0.8,0.45,0.6,1.0},{"wades 0.5 m/s in 0.9 m",1.62,58.0,true,0.5,0.9,0.25,0.65}})
+    {
+        sim s(w.H,w.M,w.f);
+        double x0 = 0.0;
+        for(int n=0; n<10000; ++n)
+        {
+            const double t = n*s.h;
+            s.water(w.d,vec::Zero());
+            s.m.vwant = vec2(t>1.0 ? w.v*std::min(1.0,(t-1.0)/1.5) : 0.0,0.0);
+            if(n==5000) x0 = s.b.com(0);
+            s.step();
+        }
+        const double v = (s.b.com(0)-x0)/5.0;
+        check(s.m.falls()==0 && v>w.vmin && v<w.vmax,std::string(w.what) + ": " + num(v) + " m/s, " + std::to_string(s.m.steps()) + " steps, " + std::to_string(s.m.falls()) + " falls");
+    }
+    for(int k=0; k<4; ++k)
+    {
+        sim s(1.80,82.0,false);
+        const double v = k<2 ? 0.0 : 1.0, F = (k%2==0) ? 220.0 : 180.0, a = (k%2==0) ? 0.0 : 1.57;
+        for(int n=0; n<9000; ++n)
+        {
+            const double t = n*s.h;
+            s.m.vwant = vec2(t>1.0 ? v*std::min(1.0,(t-1.0)/1.5) : 0.0,0.0);
+            s.b.Fext = t>4.0 && t<4.2 ? vec(F*std::cos(a),F*std::sin(a),0.0) : vec(vec::Zero());
+            s.b.xext = vec(0.0,0.0,0.25);
+            s.step();
+        }
+        check(s.m.falls()==0,"a push of " + num(0.2*F,"%.0f") + " Ns " + (k%2==0 ? "from behind" : "from the side") + (k<2 ? ", standing" : ", walking") + ": " + std::to_string(s.m.steps()) + " steps");
+    }
+    for(int k=0; k<2; ++k)
+    {
+        sim s(1.75,75.0,false);
+        s.b.q.setZero(); s.b.qd.setZero();
+        s.b.quat = Eigen::Quaterniond(Eigen::AngleAxisd(k==0 ? 1.5 : -1.5,vec::UnitY()));
+        s.b.pos = vec(0.0,0.0,0.25);
+        s.b.kinematics();
+        s.m.place(0.0);
+        s.m.force(human_motor::DOWN);
+        double t = -1.0;
+        for(int n=0; n<15000 && t<0.0; ++n)
+        {
+            s.step();
+            if(s.m.mode()==human_motor::STAND && s.m.since()>1.0 && s.b.com(2)>0.8) t = n*s.h;
+        }
+        check(t>0.0,std::string("gets up from the ") + (k==0 ? "front" : "back") + " in " + num(t,"%.1f") + " s");
+    }
+    {
+        sim s(1.80,80.0,false);
+        s.b.pos(2) += 0.95; s.b.kinematics();
+        s.m.place(0.0);
+        s.m.swim = true; s.m.vwant = vec2(1.0,0.0); s.m.hwant = 0.6;
+        vec x0; double air = 0.0;
+        for(int n=0; n<20000; ++n)
+        {
+            s.water(2.5,vec::Zero());
+            if(n==10000) x0 = s.b.com;
+            if(n>10000 && s.b.airway()(2)<2.5) air += s.h;
+            s.step();
+        }
+        const vec d = s.b.com-x0;
+        const double v = d.head<2>().norm()/10.0, a = std::atan2(d(1),d(0));
+        check(v>0.3 && std::fabs(a-0.6)<0.35,"swims " + num(v) + " m/s, direction " + num(a) + " (wanted 0.600), the mouth in the water " + num(10.0*air,"%.0f") + " % of the time");
+    }
+    {
+        // depth, height, mass, critical velocity measured
+        const std::vector<std::array<double,4>> E = {{0.60,1.95,100.0,2.00},{0.90,1.95,100.0,1.40},{1.05,1.95,100.0,1.00},{0.80,1.62,57.0,1.10},{0.60,1.82,94.0,1.90},{1.07,1.82,94.0,1.00},{0.33,1.70,68.2,2.60}};
+        double mean = 0.0, worst = 0.0;
+        for(const auto &e : E)
+        {
+            const double U = critical(e[1],e[2],e[0]), r = U/e[3]-1.0;
+            mean += r/E.size(); worst = std::max(worst,std::fabs(r));
+            std::printf("        depth %.2f m, %.2f m, %5.1f kg: loses the footing at %.2f m/s, measured %.2f\n",e[0],e[1],e[2],U,e[3]);
+        }
+        check(std::fabs(mean)<0.25 && worst<0.40,"critical velocity against 7 flume tests: mean " + num(100.0*mean,"%+.0f") + " %, largest deviation " + num(100.0*worst,"%.0f") + " %");
+    }
+    {
+        // walking off at once in 0.9 m of water: the weight goes over to the standing leg, the body does not fall back
+        sim s(1.75,70.0,false);
+        double back = 0.0;
+        for(int n=0; n<12000; ++n) {s.water(0.9,vec::Zero()); s.m.vwant = vec2(0.6,0.0); s.step(); back = std::min(back,s.b.com(0));}
+        check(s.m.falls()==0 && back>-0.05 && s.b.com(0)>2.5,"walks off in 0.9 m: " + num(s.b.com(0)/12.0) + " m/s, back at most " + num(-back) + " m");
+    }
+    // a slope of 0.2: up, across, down
+    for(int k=0; k<3; ++k)
+    {
+        human_map g; g.size(120,120); g.dx = g.dy = 0.25;
+        for(int j=0; j<120; ++j) for(int i=0; i<120; ++i) g.zg[g.id(i,j)] = 0.2*(i+0.5)*0.25;
+        const double hd = k*0.5*3.14159265358979;
+        sim s(1.75,75.0,false,hd,&g);
+        s.b.pos += vec(15.0,15.0,g.ground(15.0,15.0)); s.b.kinematics(); s.m.place(hd);
+        for(int n=0; n<12000; ++n)
+        {
+            for(auto &c : s.b.cp) g.contact(c.xw,c.g);
+            s.m.vwant = (n<1000 ? 0.0 : 1.2)*vec2(std::cos(hd),std::sin(hd));
+            s.step();
+        }
+        const double v = ((s.b.com(0)-15.0)*std::cos(hd)+(s.b.com(1)-15.0)*std::sin(hd))/11.0;
+        check(s.m.falls()==0 && v>0.5,std::string("a slope of 0.2, ") + (k==0 ? "up" : k==1 ? "across" : "down") + ": " + num(v) + " m/s, " + std::to_string(s.m.falls()) + " falls");
+    }
+    // thrown down in water that flows: up again where a person can stand, not where the current is too strong
+    for(int k=0; k<2; ++k)
+    {
+        const double d = 0.45, u = k==0 ? 0.7 : 2.6;
+        sim s(1.75,75.0,false);
+        s.b.quat = Eigen::Quaterniond(Eigen::AngleAxisd(1.5,vec::UnitY()))*Eigen::Quaterniond(Eigen::AngleAxisd(0.8,vec::UnitZ()));
+        s.b.pos = vec(0.0,0.0,0.4); s.b.kinematics(); s.m.place(0.0); s.m.force(human_motor::DOWN);
+        double t = -1.0;
+        for(int n=0; n<12000 && t<0.0; ++n)
+        {
+            s.water(d,vec(u,0.0,0.0)); s.m.hwant = s.m.head(); s.step();
+            if(s.m.mode()==human_motor::STAND && s.m.since()>2.0 && s.b.com(2)>0.8) t = n*s.h;
+        }
+        check(k==0 ? t>0.0 : t<0.0,k==0 ? "up again in 0.45 m, 0.7 m/s in " + num(t,"%.1f") + " s" : std::string("does not get up in 0.45 m, 2.6 m/s"));
+    }
+    {
+        // a restart in the middle of a walk through a current
+        sim a(1.75,75.0,false);
+        auto run = [](sim &s, int n0, int n1) {for(int n=n0; n<n1; ++n) {s.water(0.5,vec(0.0,0.5,0.0)); s.m.vwant = vec2(0.7,0.0); s.step();}};
+        run(a,0,4321);
+        std::vector<double> v; a.b.pack(v); a.m.pack(v);
+        sim c(1.75,75.0,false);
+        const double *p = v.data(); c.b.unpack(p); c.m.unpack(p);
+        run(a,4321,7000); run(c,4321,7000);
+        check(p==v.data()+v.size() && (a.b.pos-c.b.pos).norm()==0.0 && (a.b.q-c.b.q).norm()==0.0,"restart: difference " + num((a.b.pos-c.b.pos).norm() + (a.b.q-c.b.q).norm(),"%.1e"));
+    }
+    {
+        human_map g; g.size(60,40); g.dx = g.dy = 0.5;
+        // a wall 2.5 m high with a gap at the top, a kerb of 0.15 m
+        for(int j=0; j<32; ++j) for(int i=30; i<32; ++i) g.zg[g.id(i,j)] = 2.5;
+        for(int j=0; j<40; ++j) for(int i=50; i<60; ++i) g.zg[g.id(i,j)] = 0.15;
+        human_body::ground q;
+        g.contact(vec(14.9,5.0,1.0),q);
+        check(std::fabs(q.dw-0.1)<1e-12 && q.nw(0)==-1.0,"wall 0.1 m ahead: distance " + num(q.dw));
+        g.contact(vec(15.1,5.0,1.0),q);
+        check(std::fabs(q.dw+0.1)<1e-12 && q.nw(0)==-1.0 && q.p(2)<0.01,"0.1 m in the wall: distance " + num(q.dw));
+        g.contact(vec(25.0,5.0,0.1),q);
+        check(q.dw>1.0 && std::fabs(q.p(2)-0.075)<1e-12,"kerb: a step, not a wall");
+
+        sim s(1.75,75.0,false,0.0,&g);
+        s.b.pos += vec(5.0,3.0,0.0); s.b.kinematics(); s.m.place(0.0);
+        human_brain B; B.refuges = {{27.0,3.0,1.0}}; B.warned = 0.0; B.setup(&s.b,&s.m,&g);
+        double ymax = 0.0; int n = 0;
+        for(; n<60000 && B.act()!=human_brain::ARRIVED; ++n)
+        {
+            for(auto &c : s.b.cp) g.contact(c.xw,c.g);
+            B.decide(n*s.h,s.h,s.m);
+            s.step();
+            ymax = std::max(ymax,s.b.com(1));
+        }
+        check(B.act()==human_brain::ARRIVED && s.m.falls()==0 && ymax>15.9,"to a refuge around a wall and over a kerb in " + num(n*s.h,"%.1f") + " s, " + std::to_string(s.m.falls()) + " falls");
+
+        // the direct way through deep fast water, a longer one dry: once it is seen, the person goes around
+        human_map w; w.size(60,40); w.dx = w.dy = 0.5;
+        for(int j=0; j<30; ++j) for(int i=24; i<34; ++i) {w.wet[w.id(i,j)] = 1; w.zs[w.id(i,j)] = 0.8; w.v[w.id(i,j)] = -2.0;}
+        sim r(1.75,75.0,false,0.0,&w);
+        r.b.pos += vec(5.0,3.0,0.0); r.b.kinematics(); r.m.place(0.0);
+        human_brain R; R.refuges = {{27.0,3.0,1.0}}; R.warned = 0.0; R.setup(&r.b,&r.m,&w);
+        ymax = 0.0;
+        double tin = 0.0;
+        for(n=0; n<60000 && R.act()!=human_brain::ARRIVED; ++n)
+        {
+            for(auto &c : r.b.cp) w.contact(c.xw,c.g);
+            R.decide(n*r.h,r.h,r.m);
+            r.step();
+            ymax = std::max(ymax,r.b.com(1));
+            const size_t a = w.at(r.b.com(0),r.b.com(1));
+            if(w.depth(a)>0.1) tin += r.h;
+        }
+        check(R.act()==human_brain::ARRIVED && ymax>14.8 && tin<1.0,"around the flood instead of through it: " + num(n*r.h,"%.1f") + " s, of these in the fast water " + num(tin,"%.1f") + " s");
+    }
+
+    std::printf("\n%d passed, %d failed\n",npass,nfail);
+    return nfail>0 ? 1 : 0;
+}

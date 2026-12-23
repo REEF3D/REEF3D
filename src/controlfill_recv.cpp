@@ -157,11 +157,7 @@ void control::ctrlrecv()
     dd++;
     G25 = ictrl[ii];
     ii++;
-    G28 = ictrl[ii];
-    ii++;
     G29 = ictrl[ii];
-    ii++;
-    G32 = ictrl[ii];
     ii++;
     G26 = dctrl[dd];
     dd++;

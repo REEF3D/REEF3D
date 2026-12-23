@@ -1,0 +1,10 @@
+# underwater sound (W 60): a pile driver beside a small channel
+water 1500 1000
+grid -4 5 -3 4 -4 0.5 0.25
+surface 0.5
+bed -3 1900 1650
+#    x  y  z0 z1  zh  R    w0     tau   cp   t0    dt  n  r
+pile -2 0.5 -4 0 3 0.4 1.0e-4 0.004 5000 0.022 0.06 2 -0.5
+tone 3 0.5 -1 200 100 0.0 0.03
+probe 0.7 0.5 0.2
+probe 3 0.5 -2

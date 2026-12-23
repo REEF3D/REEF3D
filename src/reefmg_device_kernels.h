@@ -189,6 +189,8 @@ struct rmg_tp
     int cnx, cny, chh, csi, csk;
     int rx, ry;
     int perx, pery;
+    int pc;           // rmg_prolong: only the cells of this colour (-1: every cell), see reefmg_device::cycle
+    int rc;           // rmg_resid_at_mf: no residual in the regular columns of this colour (-1: every cell)
 };
 
 inline int rmg_q(int i, int j, int k, int hh, int si, int sk)
@@ -416,7 +418,9 @@ inline void rmg_restrict_residual(const rmg_tp T, const rmg_lp F, int M, int R, 
 }
 
 //  Fine cell: u += cell-centred bilinear interpolation of the coarse u in
-//  the plane, identity in z (reefmg_core::prolong_xy), masked by act.  The
+//  the plane, identity in z (reefmg_core::prolong_xy), masked by act.  T.pc:
+//  only the cells of that colour (the other colour is the one the first
+//  post-smoothing half-sweep writes without reading it).  The
 //  coarse places: J and Ja = J -+ 1 are of the other parity, so the four
 //  coarse values are at place (J+1)/2 and (Ja+1)/2 of their halves.
 inline void rmg_prolong(const rmg_tp T, int m, int r, int k,
@@ -427,6 +431,8 @@ inline void rmg_prolong(const rmg_tp T, int m, int r, int k,
     return;
     const rmg_ijk x = rmg_cell(m,r,k,T.fny);
     if(!x.ok || x.i>=T.fnx)
+    return;
+    if(T.pc>=0 && x.c!=T.pc)
     return;
     const int i = x.i, j = x.j;
 
@@ -914,7 +920,10 @@ inline void rmg_smooth_mf(const rmg_lp P, int colour, int m, int i, int zero,
 }
 
 //  rmg_resid_at with the couplings of a regular column from mc
-inline float rmg_resid_at_mf(const rmg_lp P, const rmg_ijk x,
+//  rc: the colour the last half-sweep before the restriction smoothed (-1: none).  A regular
+//  column of that colour was solved with these very couplings (rmg_smooth_mf), its residual
+//  is the round-off of that solve: taken as zero, nothing of the column is read.
+inline float rmg_resid_at_mf(const rmg_lp P, const rmg_ijk x, int rc,
                              const device float *f, const device float *u,
                              const device float *cp, const device float *cn,
                              const device float *cs, const device float *cw,
@@ -925,6 +934,8 @@ inline float rmg_resid_at_mf(const rmg_lp P, const rmg_ijk x,
     const int qc = rmg_q(x.i,x.j,0,P.hh,P.si,P.sk);
     if(mc[4*P.sk+qc]<=0.0f)
     return rmg_resid_at(P,x,f,u,cp,cn,cs,cw,ce,ct,cb);
+    if(x.c==rc && P.nz<=64)
+    return 0.0f;
 
     const int q = qc + x.k*P.sk;
     const int o = (1-2*x.c)*P.hh;
@@ -963,28 +974,28 @@ inline void rmg_restrict_residual_mf(const rmg_tp T, const rmg_lp F, int M, int 
     y.k = k; y.ok = true;
 
     y.i = i0; y.j = j0; y.c = (i0+j0)&1; y.b = (j0+1)&1;
-    const float r00 = rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+    const float r00 = rmg_resid_at_mf(F,y,T.rc,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
     float s = r00;
 
     if(i1>=0 && j1>=0)
     {
         y.i = i0; y.j = j1; y.c = (i0+j1)&1; y.b = (j1+1)&1;
-        const float r01 = rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+        const float r01 = rmg_resid_at_mf(F,y,T.rc,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
         y.i = i1; y.j = j0; y.c = (i1+j0)&1; y.b = (j0+1)&1;
-        const float r10 = rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+        const float r10 = rmg_resid_at_mf(F,y,T.rc,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
         y.i = i1; y.j = j1; y.c = (i1+j1)&1; y.b = (j1+1)&1;
-        const float r11 = rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
+        const float r11 = rmg_resid_at_mf(F,y,T.rc,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml);
         s = (((r00 + r01) + r10) + r11)*0.25f;
     }
     else if(i1>=0)
     {
         y.i = i1; y.j = j0; y.c = (i1+j0)&1; y.b = (j0+1)&1;
-        s = (r00 + rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml))*0.5f;
+        s = (r00 + rmg_resid_at_mf(F,y,T.rc,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml))*0.5f;
     }
     else if(j1>=0)
     {
         y.i = i0; y.j = j1; y.c = (i0+j1)&1; y.b = (j1+1)&1;
-        s = (r00 + rmg_resid_at_mf(F,y,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml))*0.5f;
+        s = (r00 + rmg_resid_at_mf(F,y,T.rc,f,u,cp,cn,cs,cw,ce,ct,cb,mc,ml))*0.5f;
     }
 
     const int qc = rmg_q(I,J,k,T.chh,T.csi,T.csk);
@@ -1424,7 +1435,7 @@ inline bool rmg_df_gt(const rmg_df a, const rmg_df b)
 //  arithmetic of outer_df (op). The stop test |r| / |b| > tol as |r|^2 / |b|^2 > tol^2.
 enum {RMG_DFS_RUN=0, RMG_DFS_RUN2, RMG_DFS_DONE, RMG_DFS_IT, RMG_DFS_HALF, RMG_DFS_MAXIT,
       RMG_DFS_RHO=8, RMG_DFS_RHO1=10, RMG_DFS_ALPHA=12, RMG_DFS_OMEGA=14, RMG_DFS_BETA=16, RMG_DFS_BN2=18,
-      RMG_DFS_RN2=20, RMG_DFS_SN2=22, RMG_DFS_TOL2=24, RMG_DFS_N=32};
+      RMG_DFS_RN2=20, RMG_DFS_SN2=22, RMG_DFS_TOL2=24, RMG_DFS_R02=26, RMG_DFS_N=32};
 enum {RMG_DFOP_INIT=0, RMG_DFOP_BEGIN, RMG_DFOP_ALPHA, RMG_DFOP_S, RMG_DFOP_OMEGA, RMG_DFOP_R};
 
 struct rmg_dfk
@@ -1480,6 +1491,7 @@ inline void rmg_df_step(constant rmg_dfk &K, unsigned tid, unsigned tg, const de
         // d1 = (b,b), d2 = (r,r) of rmg_df_resid
         rmg_dfs_set(s,RMG_DFS_BN2,d1);
         rmg_dfs_set(s,RMG_DFS_RN2,d2);
+        rmg_dfs_set(s,RMG_DFS_R02,d2);
         rmg_dfs_set(s,RMG_DFS_RHO,one);
         rmg_dfs_set(s,RMG_DFS_RHO1,d2);
         rmg_dfs_set(s,RMG_DFS_ALPHA,one);
@@ -2164,6 +2176,9 @@ inline float rmg_tile_resid(constant rmg_tile &X, int i, int j, int k, int t,
     const int q = qc + k*P.sk;
     if(X.mf==2 && mc[4*P.sk+qc]>0.0f)
     {
+        //  as rmg_resid_at_mf: the colour smoothed last
+        if(((i+j)&1)==X.T.rc && P.nz<=64)
+        return 0.0f;
         const rmg_c7 c = rmg_mf_row(mc,ml,qc,P.sk,k,P.nz);
         float y = c.p*U[t] + c.n*U[t+W] + c.s*U[t-W] + c.w*U[t+1] + c.e*U[t-1];
         if(k<P.nz-1)
@@ -2322,7 +2337,7 @@ struct rmg_tlv
 
 struct rmg_tail
 {
-    int nlev, pre, post, dpre, dpost, csweeps, pad0, pad1;
+    int nlev, pre, post, dpre, dpost, csweeps, pcol, pad1;
     rmg_tlv L[12];
 };
 
@@ -2409,9 +2424,12 @@ inline void rmg_tail_run(constant rmg_tail &X, device char *B, unsigned tid, uns
 
     rmg_tail_smooth(X.L[nl-1],B,X.csweeps,2,tid,tg);
 
+    //  the prolongation only onto the colour the first post-smoothing half-sweep reads (X.pcol, see
+    //  reefmg_device::cycle)
     for(int l=nl-2; l>=0; --l)
     {
-        const rmg_tp T = X.L[l].T;
+        rmg_tp T = X.L[l].T;
+        T.pc = X.pcol;
         const int nr = 2*T.fnx;
         const int n = T.fhh*nr*T.nz;
         for(int t=int(tid); t<n; t+=int(tg))

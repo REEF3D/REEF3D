@@ -57,7 +57,7 @@ using std::sqrt;
 '''
     entries = ""
     for n in names:
-        entries += ("kernel void k_%s(constant cfk_par &P, device float *F, const device uchar *B, uint g)\n"
+        entries += ("kernel void k_%s(constant cfk_par &P, device float *F, device uchar *B, uint g)\n"
                     "{\n    cfk_%s(P,int(g),F,B);\n}\n" % (n, n))
     full = emu + prelude + "\n" + text + "\n" + entries
     t = os.path.join(tmp, "msl_as_cpp.cpp")

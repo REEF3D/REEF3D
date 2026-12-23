@@ -728,6 +728,12 @@ private:
     bool press_step = false;            // G 7 1: false until the end of the first level-0 step (the initial pressure is not that of a step)
     double pr_res_last = 0.0;
     long pr_it_total = 0, pr_solves = 0;
+    // the solution of the composite solve of the last step (its start in the next), one set per stage: the boxes of the
+    // grids of this rank (level, first cell in the index of the level, cells) with their leaf values
+    struct ws_box { int lev; int lo[3]; int n[3]; std::vector<double> v; };
+    std::vector<ws_box> ws_old[4];
+    bool ws_restore(int s);
+    void ws_save(int s, bool ok);
     bool pr_ready = false;
 
     // G 40, the placement of the units (cfd_amr_place.cpp): the copy plans between level 0 and the

@@ -6,7 +6,7 @@
   "P 48": "10",
   "P 49": "0"
  },
- "description": "nhflow_3d_net_wall_dyn with a checkpoint every 10 steps, all kept (P 48 10, P 49 0): the uninterrupted run of nhflow_3d_net_wall_dyn_restart.",
+ "description": "nhflow_3d_net_wall_dyn with a checkpoint every 10 steps, all kept (P 48 10, P 49 0): the uninterrupted run of nhflow_3d_net_wall_dyn_restart. The nets and lines of X 320 and X 310 are those of REEF3D::CORAL (patch CORAL/0202 on).",
  "tags": [
   "3d",
   "net",
@@ -15,6 +15,6 @@
   "checkpoint"
  ],
  "covers": [
-  "net_barDyn::ckpt_state"
+  "coral_sixdof_net::ckpt_state"
  ]
 }

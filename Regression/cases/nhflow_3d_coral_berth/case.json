@@ -1,0 +1,10 @@
+{
+ "description": "sflow_2d_coral_berth with NHFLOW: the box moves through the resolved water (X 10 1) past the ship moored in CORAL; the water at the stations of hull_flow from NHFLOW (fluid_kinematics).",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 60,
+ "files": ["coral.txt", "berth_ship.stl"],
+ "tags": ["quick", "3d", "nhflow", "ship", "6dof", "coral"],
+ "covers": ["coral::hull_flow on NHFLOW's water", "coral_sampler_nhflow with stations along a quay"],
+ "architect": "Hans Bihs"
+}

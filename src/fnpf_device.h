@@ -98,6 +98,8 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_ZTE, FA_ZWE,                 // the zones of eta: targets (double-float), weights 1 - A
                 FA_ZTF, FA_ZWF,                 // ... of Fifsf
                 FA_FN,                          // Fi of the time level (A 321; the layout of level 0, double-float)
+                FA_SH,                          // A 321: the solutions of each stage in the steps before (start_history)
+                FA_BS, FA_BR,                   // A 430: the sums of fnk_rhs per column (6), of fnk_bsum per row (6)
                 FA_X, FA_R, FA_MC, FA_ML,       // N 60 3: Fi, the right-hand side, the column data, the layers
                 FA_WC, FA_WT,                   // the wave theory on the device (fnk_wave): the constants of the components,
                 FA_WCS, FA_WSS, FA_WK,          // cos, sin of - w t - e; cos, sin of the phases; the factors of the columns
@@ -118,6 +120,7 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_MSB,                         // ... the south coupling of the bed row at the inflow face
                 FA_PD,                          // X 10: the free-surface value of a psi solve (double-float slice),
                 FA_PB,                          // ... Fi kept during the psi solves (the layout of level 0, double-float),
+                FA_PV,                          // ... the velocity of the body for that value (fnk_psid, double-float),
                 FA_PS,                          // ... the last solution of every kind of psi solve (1 + 6 per body)
                 FA_N};
 
@@ -245,8 +248,12 @@ public:
     //  a psi solve of fnpf_6DOF on the device: start value f, the free-surface value D (outside the footprints), the
     //  rows of the last phi solve, the right-hand side of the regular columns by the device (fnk_bedg, fnk_rhs on f),
     //  that of the body columns from c->rhsvec; the solution to f. The potential of the device is f afterwards (the
-    //  caller puts Fi back, x_from_host). False with failure()
-    bool psi_solve(lexer*,fdm_fnpf*,double *f,const slice &D,const signed char *mask=nullptr,int r=0);
+    //  caller puts Fi back, x_from_host). data: 0 D of the host, 1 D of psi_data, 2 D is 0. False with failure()
+    bool psi_solve(lexer*,fdm_fnpf*,double *f,const slice &D,const signed char *mask=nullptr,int r=0,int data=0);
+    //  the free-surface value of the psi_0 solve of stage s on the device (fnk_psid): v the velocity of the body, its
+    //  rotation rate and its centre (nullptr: several bodies, without V . grad phi). D of the host is that of the
+    //  columns whose mask is at most rh and goes to the device, the columns with rh < mask <= r take that of the device
+    void psi_data(lexer*,int s,slice &D,const double *v,const signed char *mask,int rh,int r);
     //  the operator of the state as pushed (the column data, fnk_col) and its coarse levels after body_rows: the psi
     //  solves of the first stage come before the first stage's own (fnpf_body::stage after the tendencies)
     void operator_init(lexer*);
@@ -357,6 +364,18 @@ private:
     long rmgoff=0;
     long rmgaoff[64]={0};         // the arrays of level 0, in numbers from its start
     long solves=0, iters=0;
+    // per stage (solve_info): solves, the sum of log10 |r0|/|b|, the V-cycles needed
+    long st_n[3]={0,0,0}, st_vc[3]={0,0,0};
+    double st_log[3]={0.0,0.0,0.0};
+    int st_cur=-1;      // the stage of the solve under way (-1: a solve of the bodies)
+
+    // A 430: the stage solves stop at |r| <= A 430 |bm|, bm the right-hand side without the mean fm of the surface
+    // potential (fnpf_laplace_cds2). a430: in use; bs_ref: the constant of the sums of fnk_rhs (the last fm);
+    // tol_n, tol_log: the solves with it and the sum of log10 of their tolerance relative to |b|
+    bool a430=false;
+    double bs_ref=0.0, tol_log=0.0;
+    long tol_n=0;
+    double stage_tolerance(lexer*);
     double worst=0.0;
     std::string rmgmsg;
 
@@ -442,6 +461,23 @@ private:
 
     //  the start value of the solves (fnpf_laplace_cds2::start_value)
     double sv_dt=0.0;
+
+    // A 321 on the device: the start value of a stage solve from the solutions kept of the stages in the steps
+    // before (svh + 1 per stage; 0: none kept, the start values of the CPU step from Fn), see start_history. Each
+    // stage keeps its solutions in single precision less a constant (the value at one cell, so that a mean of the
+    // potential that grows in time costs no digits), in FA_SH: slot, stage, cell of level 0. sh_slot: the slots of
+    // a stage, the newest first. sh_form: the form in use per stage, sh_use: that of the solve under way (-1: none),
+    // sh_r0, sh_vc, sh_rn: the running means of log10 |r0|/|b| and of the V-cycles needed per stage and form and
+    // their number, sh_k: the solves of a stage, sh_nf: per form
+    int svh=0;
+    int sh_n[3]={0,0,0}, sh_slot[3][4]={{0,1,2,3},{0,1,2,3},{0,1,2,3}};
+    double sh_c[3][4]={}, sh_t[3][4]={};
+    long sh_q0=0;
+    int sh_form[3]={0,0,0}, sh_use[3]={-1,-1,-1}, sh_rn[3][2]={};
+    long sh_k[3]={0,0,0}, sh_nf[2]={0,0};
+    double sh_r0[3][2]={}, sh_vc[3][2]={};
+    bool start_history(lexer*,int s);
+    void store_history(lexer*,int s);
 
     std::vector<double> hst;      // the horizontal couplings of the columns (planes 0 .. 4 of the column data)
     std::vector<diff> dif;

@@ -183,7 +183,7 @@ void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int 
 
 bool sixdof_obj_fnpf::chi_on = false;
 
-void sixdof_obj_fnpf::chi_fsf(lexer *p, fdm_fnpf *c, slice &D, slice &foot)
+void sixdof_obj_fnpf::chi_fsf(lexer *p, fdm_fnpf *c, slice &D, slice &foot, const signed char *mask, int lim)
 {
     if(!chi_on)
     return;
@@ -192,7 +192,7 @@ void sixdof_obj_fnpf::chi_fsf(lexer *p, fdm_fnpf *c, slice &D, slice &foot)
     const Eigen::Vector3d uc(u_fb(0),u_fb(1),u_fb(2));
     
     FFILOOP4
-    if(foot(i,j)<0.5)
+    if((mask==nullptr || mask[IJ]<=lim) && foot(i,j)<0.5)
     {
         const Eigen::Vector3d r(p->XP[IP]-c_(0), p->YP[JP]-c_(1), p->ZSN[FIJK]-c_(2));
         const Eigen::Vector3d V = uc + w.cross(r);

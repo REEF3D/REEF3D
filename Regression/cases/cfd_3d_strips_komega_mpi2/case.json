@@ -1,0 +1,9 @@
+{
+ "description": "Two flexible strips (Z 10 1, Z 11) in a single-phase channel with the k-omega model: clamped blades of 0.4 x 0.2 m and 0.3 x 0.15 m bent by the current, on the beams of REEF3D::CORAL (coral_strips); structural damping Z 12, omega at the strips (T 10 2), low-storage Runge-Kutta scheme (N 40 4), 2 MPI ranks with the first strip at the cut.",
+ "files": [],
+ "tags": ["3d", "fsi", "coral", "turbulence", "mpi"],
+ "covers": ["coral_strips", "coral/structure/coral_strip", "beam_element::set_damping", "timeint::jump"],
+ "np": 2,
+ "steps": 25,
+ "architect": "Hans Bihs"
+}

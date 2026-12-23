@@ -254,6 +254,7 @@
           <File Name="pressure.h"/>
           <File Name="pjm_hydrostatic.h"/>
           <File Name="pjm_corr.h"/>
+          <File Name="pjm_corr_device.h"/>
           <File Name="solid_closed.h"/>
           <File Name="forcing_share.h"/>
           <File Name="solid_aperture.h"/>
@@ -2041,6 +2042,7 @@
           <File Name="pressure_void.cpp"/>
           <File Name="pjm_hydrostatic.cpp"/>
           <File Name="pjm_corr.cpp"/>
+          <File Name="pjm_corr_device.cpp"/>
           <VirtualDirectory Name="Reference">
             <File Name="pressure_reference_ini.cpp"/>
             <File Name="pressure_reference_gage.cpp"/>

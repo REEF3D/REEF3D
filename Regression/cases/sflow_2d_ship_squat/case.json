@@ -1,0 +1,21 @@
+{
+ "description": "A barge (STL hull, X 180, 4 x 0.6 x 0.25 m) towed at 0.7 m/s off the centreline of a canal 3 m wide and 0.4 m deep (SFLOW ship waves, X 10 3, X 400 10, hydrostatic A 220 0): the loads on the hull (REEF3D_6DOF_forces), the surge and sway force and the yaw moment in the axes of the ship, sinkage, trim, heel and the least depth under the hull (REEF3D_6DOF_squat).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 200,
+ "files": [
+  "floating.stl"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat"
+ ],
+ "covers": [
+  "sixdof_obj_2D::squat_sflow",
+  "X 400 10 with X 41, X 411 1"
+ ],
+ "architect": "Hans Bihs"
+}

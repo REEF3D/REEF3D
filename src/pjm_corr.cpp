@@ -47,6 +47,7 @@ Author: Hans Bihs
 #include"rheology_cfd_3phase.h"
 #include"cfd_device.h"
 #include"face_density.h"
+#include"pjm_corr_device.h"
 
 namespace
 {
@@ -131,12 +132,18 @@ void pjm_corr::start(fdm* a,lexer*p, poisson* ppois,solver* psolv, ghostcell* pg
     if(cfd_device_clock::on())
     prjt0 = cfd_device_clock::now();
 
+    // N 60: rows, solve and correction on the device
+    const bool ondev = device_start(a,p,ppois,pgc,uvel,vvel,wvel,alpha);
+
+    if(!ondev)
+    {
     amr_prepare(p,a,ppois,pgc,uvel,vvel,wvel,alpha);
 
     psolv->start(p,a,pgc,pcorr,a->rhsvec,5);
     prj_lap(PT_SOLVE);
 
     amr_finish(p,a,pgc,uvel,vvel,wvel,alpha);
+    }
 
     p->poissoniter=p->solveriter;
 
@@ -162,6 +169,74 @@ void pjm_corr::start(fdm* a,lexer*p, poisson* ppois,solver* psolv, ghostcell* pg
 
 	if(p->mpirank==0 && (p->count%p->P12==0))
 	cout<<"piter: "<<p->solveriter<<"  ptime: "<<setprecision(3)<<ptime<<endl;
+}
+
+// The projection on the device (pjm_corr_device.h): the host sets the ghost cells of the velocities
+// before, and the reference of the pressure with its ghost cells after. false: nothing is changed but
+// the ghost cells of the velocities, and the projection of the host runs
+bool pjm_corr::device_start(fdm *a, lexer *p, poisson *ppois, ghostcell *pgc, field &uvel, field &vvel, field &wvel, double alpha)
+{
+    if(pdevoff)
+    return false;
+
+    if(pdev==nullptr)
+    {
+        if(!pjm_corr_device::use(p,pd))
+        {
+        pdevoff = true;
+        return false;
+        }
+
+        pdev = new pjm_corr_device(p);
+    }
+
+    vel_setup(p,a,pgc,uvel,vvel,wvel,alpha);
+    prj_lap(PT_SETUP);
+
+    if(!pdev->rows(p,a,pgc,uvel,vvel,wvel,alpha))
+    {
+    pdevoff = true;
+    return false;
+    }
+    prj_lap(PT_MATRIX);
+
+    // REEF3D_CFD_DEVICE_PCHECK=1: the matrix and the right-hand side of the host against the rows
+    if(pdev->check())
+    {
+        rhs(p,a,pgc,uvel,vvel,wvel,alpha);
+
+        if(facedens.ensure(p,a,pd))
+        {
+        facedens.valid = true;
+        facedens.owner = a;
+        }
+        face_density::current = &facedens;
+        ppois->start(p,a,pcorr);
+        facedens.drop();
+        face_density::current = nullptr;
+
+        pdev->compare(p,a);
+        prj_lap(PT_RHS);
+    }
+
+    int it = 0;
+    double rel = 1.0;
+
+    if(!pdev->solve(p,a,pgc,uvel,vvel,wvel,alpha,it,rel))
+    {
+    pdevoff = true;
+    return false;
+    }
+    prj_lap(PT_SOLVE);
+
+    p->solveriter = it;
+    p->final_res = rel;
+
+    reference_start(p,a,pgc);
+	pgc->start4(p,a->press,gcval_press);
+    prj_lap(PT_PRESS);
+
+    return true;
 }
 
 // the parts of start before and after the solve (mesh refinement, cfd_amr: the composite solve of
@@ -439,6 +514,28 @@ void pjm_corr::upgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
 
     ULOOP
     a->F(i,j,k) -= PORVAL1*(a->press(i+1,j,k)-a->press(i,j,k))/(p->DXP[IP]*((fd && face_density::has(p,i,j,k)) ? facedens.rx[IJK] : pd->roface(p,a,1,0,0)));
+}
+
+// the face densities of upgrad, vpgrad, wpgrad for a kernel that makes the gradient (N 60): the arrays
+// of facedens for the level set of a->phi, as the three make or take them. Not with the gradient of
+// the ghost fluid method, another density or the mesh refinement, or in 2D
+bool pjm_corr::pgrad_arrays(lexer *p, fdm *a, const double *&rx, const double *&ry, const double *&rz)
+{
+    if(gfm_single(p) || p->j_dir==0)
+    return false;
+
+    if(!facedens.ensure(p,a,pd) || !facedens.ymade)
+    return false;
+
+    rx = facedens.rx.data();
+    ry = facedens.ry.data();
+    rz = facedens.rz.data();
+    return true;
+}
+
+bool pjm_corr::pgrad_level_set(lexer *p)
+{
+    return !gfm_single(p) && p->j_dir==1 && p->G1==0 && dynamic_cast<density_f*>(pd)!=nullptr;
 }
 
 void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)

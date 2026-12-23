@@ -1580,8 +1580,9 @@ void cfd_amr::ini(lexer *p, fdm *a, ghostcell *pgc)
     // the time step of level 0 leaves the printout of umax, vmax, wmax to velmax
     p0->amr_cfd = 1;
 
-    // G 32 1: the solids of level 0 with the exact distance, as the patches take it (cfd_amr_geom.cpp)
-    if(solids && p->G32==1)
+    // the solids of level 0 with the exact distance, as the patches take it (cfd_amr_geom.cpp): one surface of
+    // a solid on all levels
+    if(solids)
     level0_geometry(pgc);
 
     for(int id=0; id<npat; ++id)

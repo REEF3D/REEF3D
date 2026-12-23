@@ -3396,6 +3396,88 @@ void cfd_amr::pr_correct(int s)
     }
 }
 
+// The composite solve starts from the solution of the same stage of the last step: the right-hand side of a
+// stage changes little from step to step, and from zero the solver needed 5.1 BiCGStab iterations where it
+// needs 3.6 from there (deep wave tank, one level; adaptive dam break 5.8 -> 5.0).  The values are kept by
+// the place of the cells (level and index), so they outlast a regrid: a leaf cell takes the value the cell
+// at its place had, zero where there was none on this rank (a new patch, a patch that came from another
+// rank).  Any start is a valid one: the solve ends at the same tolerance N 44, relative to the right-hand
+// side.  Not for the level projections of G 7 1
+void cfd_amr::ws_save(int s, bool ok)
+{
+    if(s<0 || s>=4)
+    return;
+    std::vector<ws_box> &W = ws_old[s];
+    W.clear();
+    if(!ok)
+    return;
+    W.resize(npat+1);
+    for(int g=-1; g<npat; ++g)
+    {
+        lexer *q = glex(g);
+        ws_box &B = W[g+1];
+        int og[3];
+        goff(g,og);
+        B.lev = glevel(g);
+        B.n[0] = q->knox; B.n[1] = q->knoy; B.n[2] = q->knoz;
+        for(int d=0; d<3; ++d)
+        B.lo[d] = og[d];
+        B.v.assign((size_t)B.n[0]*B.n[1]*B.n[2],0.0);
+
+        // the leaf cells of the grid (lq: their indices as cell_index)
+        const double *x = pvec(g,-1);
+        const int sI = q->jmax*q->kmax, sJ = q->kmax;
+        for(int qq : lq[g+1])
+        {
+            const int i = qq/sI + q->imin, j = (qq%sI)/sJ + q->jmin, k = qq%sJ + q->kmin;
+            if(i<0 || i>=B.n[0] || j<0 || j>=B.n[1] || k<0 || k>=B.n[2])
+            continue;
+            B.v[((size_t)i*B.n[1]+j)*B.n[2]+k] = x[qq];
+        }
+    }
+}
+
+bool cfd_amr::ws_restore(int s)
+{
+    if(s<0 || s>=4 || ws_old[s].empty())
+    return false;
+    const std::vector<ws_box> &W = ws_old[s];
+    for(int g=-1; g<npat; ++g)
+    {
+        lexer *q = glex(g);
+        int og[3];
+        goff(g,og);
+        const int lv = glevel(g);
+        double *x = pvec(g,-1);
+        const int sI = q->jmax*q->kmax, sJ = q->kmax;
+        int last = -1;
+        for(int qq : lq[g+1])
+        {
+            const int G[3] = {qq/sI + q->imin + og[0], (qq%sI)/sJ + q->jmin + og[1], qq%sJ + q->kmin + og[2]};
+            auto holds = [&](int b)
+            {
+                const ws_box &B = W[b];
+                return B.lev==lv && G[0]>=B.lo[0] && G[0]<B.lo[0]+B.n[0] && G[1]>=B.lo[1] && G[1]<B.lo[1]+B.n[1]
+                                 && G[2]>=B.lo[2] && G[2]<B.lo[2]+B.n[2];
+            };
+            int b = (last>=0 && holds(last)) ? last : -1;
+            if(b<0)
+            for(int c=0; c<(int)W.size(); ++c)
+            if(holds(c))
+            {
+                b = c;
+                break;
+            }
+            if(b<0)
+            continue;
+            last = b;
+            const ws_box &B = W[b];
+            x[qq] = B.v[((size_t)(G[0]-B.lo[0])*B.n[1]+(G[1]-B.lo[1]))*B.n[2]+(G[2]-B.lo[2])];
+        }
+    }
+    return true;
+}
+
 // the projection of stage s on all grids
 void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
 {
@@ -3476,7 +3558,37 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
         b[qq] = 0.0;
     }
 
+    // x0: the solution of this stage in the last step (ws_restore)
+    const bool ws_x0 = ws_restore(s);
+
     pr_apply(-1,NVV);
+
+    // (a start that leaves a larger residual than zero does: from zero)
+    if(ws_x0)
+    {
+        double sb=0.0, sr=0.0;
+        for(int g=-1; g<npat; ++g)
+        {
+            const double *vb = pvec(g,NS), *vv = pvec(g,NVV);
+            for(int qq : lq[g+1])
+            {
+                sb += vb[qq]*vb[qq];
+                sr += (vb[qq]-vv[qq])*(vb[qq]-vv[qq]);
+            }
+        }
+        sb = pgc->globalsum(sb);
+        sr = pgc->globalsum(sr);
+        if(!(sr<sb))
+        for(int g=-1; g<npat; ++g)
+        {
+            double *x = pvec(g,-1), *vv = pvec(g,NVV);
+            for(int qq : lq[g+1])
+            {
+                x[qq] = 0.0;
+                vv[qq] = 0.0;
+            }
+        }
+    }
 
     double bn, rn;
     pr_space sp{this};
@@ -3485,6 +3597,7 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
         PRS pk_(prc,PR_KRYLOV);
         it = reefamr_bicgstab(sp,p->N44,p->N46,bn,rn,&tm[5],&tm[6],nullptr,0.0,nullptr,p->G48==2);
     }
+    ws_save(s,std::isfinite(rn) && std::isfinite(bn));
 
     pr_warn(p,"composite projection",it,p->N44,bn,rn);
     pr_it_last = it;

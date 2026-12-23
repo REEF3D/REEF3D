@@ -101,6 +101,17 @@ public:
     // predict() gets
     void predict_send(lexer*, fdm*, ghostcell*, int c, field &F, field *D);
 
+    // The pressure gradient of component c in the predictor of the device: the pressure and the
+    // densities of the faces (pressure::pgrad_arrays) go out once per step, with component 0. true:
+    // the kernel of predict() takes the gradient off and F of the host must be without it; if
+    // predict() then returns false the host adds the gradient itself. Not when a cell of the loop of
+    // the component is none of the level set loop (its face density is not in the arrays).
+    // REEF3D_CFD_DEVICE_PGRAD=0: the gradient of the host
+    // phi: the level set of those face densities instead of the three arrays (rx, ry, rz not read): the kernel
+    // works the density of a face out as density_f::roface does, and the host makes no face densities
+    bool pgrad_send(lexer*, fdm*, ghostcell*, int c, const double *press, const double *rx, const double *ry, const double *rz,
+                    const double *phi=nullptr);
+
     // the Godunov convection of the momentum, if it is on the device: the sweeps read the velocities
     // of the cross terms where it holds them for the step (godunov_device::velocities, the device of
     // the rank) and the solve sends only the viscosities. REEF3D_CFD_DEVICE_VELSHARE=0: its own copy
@@ -134,6 +145,17 @@ private:
     long oFH = 0, oDD = 0;
     bool x0dev[3] = {false,false,false};
     bool fsent[3] = {false,false,false};    // predict_send: F and D of the component are on the device
+    // pgrad_send: the arrays of the pressure and the three face densities, the step they hold, the
+    // components whose gradient the kernel makes, and whether every cell of the loop of a component
+    // has its face density in the arrays (with the flags of the level set loop it was found for)
+    long oPR = 0, oRF[3] = {0,0,0};
+    long oPH = 0, oSP[3] = {0,0,0};        // the level set of the face densities, the sums of the spacings
+    bool pgls = false;                     // the face densities from the level set in the kernel
+    long pgcount = -1;
+    bool pgdev[3] = {false,false,false};
+    bool pgon = true;
+    int allhas[3] = {-1,-1,-1};
+    std::vector<int> sf4;
     double ppred = 0.0, rpred = 0.0;
     long npred = 0;
 

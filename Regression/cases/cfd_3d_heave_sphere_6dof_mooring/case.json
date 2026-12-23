@@ -9,7 +9,7 @@
   "X 312 5.0 3.0 5.0 3.0 0.0 2.2 50.0 5.0",
   "X 25 0.1 0.1 0.1"
  ],
- "description": "as cfd_3d_heave_sphere_6dof with two spring mooring lines (X310=4, X312), all six DOFs free and rotational damping X25.",
+ "description": "as cfd_3d_heave_sphere_6dof with two spring mooring lines (X310=4, X312), all six DOFs free and rotational damping X25. The nets and lines of X 320 and X 310 are those of REEF3D::CORAL (patch CORAL/0202 on).",
  "tags": [
   "3d",
   "6dof",
@@ -19,7 +19,7 @@
  ],
  "covers": [
   "mooringForces",
-  "mooring_Spring",
+  "coral_sixdof_mooring",
   "externalForces_cfd",
   "6DOF rkls3 6 DOF"
  ],

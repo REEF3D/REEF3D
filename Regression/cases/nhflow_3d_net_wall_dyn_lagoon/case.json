@@ -3,6 +3,6 @@
  "ctrl_set": {"P 18": "1", "P 20": "10"},
  "keep_keys": ["P 20"],
  "tags": ["3d", "net", "nhflow", "mpi", "lagoon"],
- "description": "as nhflow_3d_net_wall_dyn, the dynamic bar net (X 320 13) written to the LAGOON store (P 18 1) every 10 steps: REEF3D_NHFLOW.lagoon with the particle set nhflow_net, the knots with Tension, Velocity and Acceleration (net_barDyn::print writes its .vtk files to REEF3D_CFD_6DOF_Net, which an NHFLOW run does not make: its nets were seen only through the store). The solution is that of the case without the store.",
- "covers": ["lagoon_nets with a dynamic net (net_barDyn::print: Velocity, Acceleration)"]
+ "description": "as nhflow_3d_net_wall_dyn, the dynamic bar net (X 320 13) written to the LAGOON store (P 18 1) every 10 steps: REEF3D_NHFLOW.lagoon with the particle set nhflow_net, the knots with Tension, Velocity and Acceleration (coral_sixdof_net::print writes its .vtk files to REEF3D_CFD_6DOF_Net, which an NHFLOW run does not make: its nets were seen only through the store). The solution is that of the case without the store. The nets and lines of X 320 and X 310 are those of REEF3D::CORAL (patch CORAL/0202 on).",
+ "covers": ["lagoon_nets with a dynamic net (coral_sixdof_net::print: Velocity, Acceleration)"]
 }

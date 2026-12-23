@@ -34,6 +34,7 @@ namespace
 struct solid_forcing_keep
 {
     bool on = true, valid = false;
+    bool fin = false;       // h1 .. h5 are the whole fields as the last call left them, ghost cells included
     int miss = 0;
     const fdm *owner = nullptr;
     std::vector<double> solid, topo, h1, h2, h3, h4, h5, w1, w2, w3;
@@ -57,13 +58,36 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
     // from it are written back and the forcing runs over the cells with a weight only. The ghost cells
     // are set as always. Not on the patches of the mesh refinement (they share this object).
     const long ncell = long(p->imax)*p->jmax*p->kmax;
-    const bool cache = sfc.on && do_comms && p->G1==0;
+    // (a run on one rank has the exchanges off, do_comms, and is no patch)
+    const bool cache = sfc.on && p->G1==0 && p->amr_patch==0 && (do_comms || p->mpi_size==1);
 
     if(cache && sfc.valid && sfc.owner==a && long(sfc.solid.size())==ncell
        && memcmp(sfc.solid.data(),a->solid.V,size_t(ncell)*sizeof(double))==0
        && memcmp(sfc.topo.data(),a->topo.V,size_t(ncell)*sizeof(double))==0)
     {
         sfc.miss = 0;
+
+        const double adt = alpha*p->dt;
+        const size_t nb = size_t(ncell)*sizeof(double);
+
+        // the Heaviside fields are still what the last call left, ghost cells included (no body or
+        // structure has written into them since): nothing to write and no ghost cells to set
+        if(sfc.fin
+           && memcmp(sfc.h1.data(),a->fbh1.V,nb)==0 && memcmp(sfc.h2.data(),a->fbh2.V,nb)==0
+           && memcmp(sfc.h3.data(),a->fbh3.V,nb)==0 && memcmp(sfc.h4.data(),a->fbh4.V,nb)==0
+           && memcmp(sfc.h5.data(),a->fbh5.V,nb)==0)
+        {
+            for(const int n : sfc.l1)
+            fx.V[n] += sfc.w1[n]*(0.0 - uvel.V[n])/adt;
+
+            for(const int n : sfc.l2)
+            fy.V[n] += sfc.w2[n]*(0.0 - vvel.V[n])/adt;
+
+            for(const int n : sfc.l3)
+            fz.V[n] += sfc.w3[n]*(0.0 - wvel.V[n])/adt;
+
+            return;
+        }
 
         ULOOP
         a->fbh1(i,j,k) = sfc.h1[IJK];
@@ -81,8 +105,6 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         LOOP
         a->fbh5(i,j,k) = sfc.h5[IJK];
 
-        const double adt = alpha*p->dt;
-
         for(const int n : sfc.l1)
         fx.V[n] += sfc.w1[n]*(0.0 - uvel.V[n])/adt;
 
@@ -96,6 +118,15 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         start2(p,a->fbh2,11);
         start3(p,a->fbh3,12);
         start4(p,a->fbh4,40);
+
+        // the fields as they are now, for the comparison of the next call (their values in the
+        // cells of the loops are those kept so far)
+        sfc.h1.assign(a->fbh1.V,a->fbh1.V+ncell);
+        sfc.h2.assign(a->fbh2.V,a->fbh2.V+ncell);
+        sfc.h3.assign(a->fbh3.V,a->fbh3.V+ncell);
+        sfc.h4.assign(a->fbh4.V,a->fbh4.V+ncell);
+        sfc.h5.assign(a->fbh5.V,a->fbh5.V+ncell);
+        sfc.fin = true;
         return;
     }
 
@@ -105,6 +136,7 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
     if(cache)
     {
         sfc.valid = false;
+        sfc.fin = false;
         ++sfc.miss;
     }
 
