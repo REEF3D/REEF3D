@@ -8,6 +8,9 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 * `coral_hydro_db.h/.cpp`: hydrodynamic database (C, A(w), B(w), A_inf, X(w, beta), mean drift D(w, beta), reference points, volume): CORAL text format (read/write), WAMIT reader (.1, .3, .hst, .12d: the difference-frequency QTF for pairs of headings and its diagonal, the mean drift); the QTF T(w1, w2, beta1, beta2); the excitation and the QTFs interpolated in frequency and heading with the incident wave's phase at each body's reference point taken out and put back (bodies away from the origin, farms); headings around the full circle interpolated periodically; `placed`: a database turned about z and moved (one hull's database for many boats, `hydro ... file <db> at <x y z> rotz <deg>`); forward speed (a ship's database from coral_panel_rankine: encounter frequencies, `speed`, `damping_inf` B_inf, `restoring_speed` C_speed; `omega0(we, beta)` the wave's own frequency, the reference phase with its wave number; headings of a sector taken to its nearer end)
 * `coral_radiation.h/.cpp`: retardation function K(t) (exact for B piecewise linear), A_inf from Ogilvie's relation, state-space realization of K (eigensystem realization, diagonal form, exact step for a linear velocity); with forward speed K from B - B_inf and Ogilvie's A_inf with the C_speed/w^2 part; `ogilvie_fit`: A_inf and C_speed together by least squares over tau = U w/g > tau_min
 * `coral_fluid_excitation.h/.cpp`: the excitation of a database's bodies from a wave field known at points (the resolved fluid sampled at the bodies, one-way): X(w, beta) expanded in the heading harmonics |n| <= 2 and driven by five channels at the body (elevation, horizontal velocity, the velocity gradients u_x - v_y and u_y + v_x from a stencil), so no wave direction is needed (standing and short-crested waves); or one heading with the elevation alone. Impulse-response kernels, not causal: the force follows the fluid by a lag of tau_c + dt (`hydro ... excitation fluid`). With `slow_drift newman` also the slowly varying drift from the same channels: the database's mean drift D(w, beta) split as r(w) times D/r, two filtered signals and their Hilbert transforms, Re(Z+ conj Z-) (Newman's approximation, exact mean drift, no sum-frequency part; `drift_tau` cuts the drift kernels); a forward-speed database: the channels at the points moving with the ship at its speed along `course` (the encounter frequency of the database), turned into the ship's frame; one heading: the elevation alone, X at it; several headings (`seakeeping ... encounter ... headings`, any sector between head and beam seas on both sides): the channel coefficients fitted in least squares over the headings with each channel's transfer at the wave's own frequency w0(we, beta) (short-crested seas at speed)
+* `coral_hull_flow.h/.cpp`: long waves on a moored ship (`hull_flow`): the primary wave of a passing ship, harbour oscillations, infragravity waves, currents, strip by strip along the hull from the undisturbed water (the resolved fluid without the ship in it, passing ships, waves); see "Moored ships" below
+* `coral_passing_ship.h/.cpp`: the flow of ships passing at constant speed without a fluid grid (`passing_ship`): slender-body theory in water of finite depth, subcritical, with quays as mirror images (`flow_wall`)
+* `coral_ship_sections.h/.cpp`: section areas, breadths and centroids of a hull along its length, from a mesh or from length, beam, draft and block coefficient
 * `coral_float_point.h/.cpp`: a point riding on the water surface at fixed x, y (a cleat on a floating pontoon) for the moving end of a spring: the elevation from the sampled fluid or CORAL's waves, as late as the bodies with `excitation fluid`, exactly or followed like a critically damped oscillator (`float [follow <T>]`)
 * `coral_hydro_load.h/.cpp`: Cummins equation for the database bodies: buoyancy, hydrostatics, excitation (from the wave components or, `excitation fluid`, from the sampled fluid), radiation (convolution or state-space), linear and quadratic damping, mean and slowly varying drift (`slow_drift`: Newman's approximation, the full QTF, the QTF with the database's mean drift on its diagonal), wave drift damping by Aranha's formula (`drift_damping`); forward speed: the frame moves with the ship (the components arrive at w - k U cos beta), -B_inf xi' - C_speed xi, A_inf fitted to the database, C_speed fitted with it over tau = U w/g > 0.5 (`fit_restoring <tau_min>` changes the limit, `fit_restoring 0` keeps the database's C_speed; the model's A(w) then within 1 - 8 % of the database's instead of 8 - 45 %; KCS and Wigley time-domain motions within 3 % of the frequency domain, validation/14_kcs_time_domain), the added resistance as the mean (or Newman's) drift (`seakeeping ... drift far|near|uniform` chooses which, coral/panel/README.md)
 * `coral_morison.h/.cpp`: Morison members on rigid bodies (strip theory, relative velocity, current, added mass of the member)
@@ -27,6 +30,7 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 
 ## Planned
 
+* moored ships: wind and current coefficients (OCIMF), the ship's own disturbance in heave and surge by frequency
 * `excitation fluid`: the bodies acting back on the fluid (a surface pressure patch per body, or a porous drag zone); the drift damping and a QTF beyond Newman's approximation from the sampled field
 * full difference- and sum-frequency QTFs (the mean drift and Newman's approximation are in `hydro_db` and `hydro_load`)
 * MacCamy–Fuchs correction, marine growth
@@ -38,6 +42,36 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 ## May include from
 
 `core`
+
+## Moored ships (`hull_flow`, `passing_ship`)
+
+```
+hydro h panel <hull> ... quay <y> frequencies 0.05 0.74 10 depth <h> bodies ship no_excitation memory 120 0.1 taper     (added mass, damping, hydrostatics)
+passing_ship <name> length <L> beam <B> draft <T> cb <Cb> from <x> <y> heading <deg> speed <V> depth <h>     (or: fluid_kinematics)
+flow_wall <x> <y> normal <nx> <ny>
+hull_flow <name> body ship mesh <hull> hydro h [Cd <c>] [Cf <c>]
+hawser <name> a ship <chock> b ground <bollard> curve <file> relative MBL <T> pretension <T> brake <T>
+fender <name> at <x y z> direction <n> height <H> ship ship cone <R> loss <l> friction <mu>
+```
+
+The loads (formulas in `coral_hull_flow.h`): the undisturbed pressure on the sections, plus the ship's own disturbance as the
+radiation force of the ship moving against the water (relative motion), with the added mass at the lowest frequency of the
+database and, for a database of five frequencies or more, its damping (memory). Needs waves long against the beam;
+everything is linear in the wave but the drag. Roll is the weakest (constant A42: 25 - 30 % low, 25 - 40 deg early from
+1.5 L down). The surge and heave disturbance is not frequency dependent; no loads from
+the ship's position (the stations stay at the berth), no wind.
+
+The database: give the radiation a memory of the ship's scale (`hydro ... memory 120 0.1`; the default 20 s is cut off in the
+middle of a 230 m ship's memory and its ripples drive the heave unstable). Beside a solid quay (`quay <y>`) the water in the gap
+resonates (KCS, 1.3 m off the quay in 17 m: 0.8 rad/s, added mass of both signs): end the frequencies below the resonance and
+add `taper` (K(t) (1 - t/T), damping nowhere negative, A_inf fitted).
+
+Measured (unit test `coral_berth_test`; CORAL validation 66 - 68):
+
+| check | result |
+|---|---|
+| box hull, L/B 7.5, depth/draft 1.5, against the panel solver's excitation, amplitude and phase | waves of 3 and 6 L: surge, heave, pitch, yaw, sway within 15 %, roll 30 %; sway with the memory within 9 % and 2 deg down to 1.5 L, 6 - 28 % at 1 L (without it 41 - 71 % and 32 - 41 deg) |
+| passing ship in deep water against Wang's (1975) integrals over the whole passage | surge and sway within 0.3 % of the peaks |
 
 ## Generalized (flexible) modes
 

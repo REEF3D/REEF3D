@@ -966,6 +966,9 @@
           <File Name="coral/hydro/coral_fluid_excitation.h"/>
           <File Name="coral/hydro/coral_fk_load.h"/>
           <File Name="coral/hydro/coral_float_point.h"/>
+          <File Name="coral/hydro/coral_ship_sections.h"/>
+          <File Name="coral/hydro/coral_passing_ship.h"/>
+          <File Name="coral/hydro/coral_hull_flow.h"/>
           <File Name="coral/hydro/coral_fluid_load.h"/>
           <File Name="coral/hydro/coral_hydro_db.h"/>
           <File Name="coral/hydro/coral_hull_slam.h"/>
@@ -2765,6 +2768,9 @@
           <File Name="coral/hydro/coral_fluid_excitation.cpp"/>
           <File Name="coral/hydro/coral_fk_load.cpp"/>
           <File Name="coral/hydro/coral_float_point.cpp"/>
+          <File Name="coral/hydro/coral_ship_sections.cpp"/>
+          <File Name="coral/hydro/coral_passing_ship.cpp"/>
+          <File Name="coral/hydro/coral_hull_flow.cpp"/>
           <File Name="coral/hydro/coral_fluid_load.cpp"/>
           <File Name="coral/hydro/coral_hydro_db.cpp"/>
           <File Name="coral/hydro/coral_hull_slam.cpp"/>
