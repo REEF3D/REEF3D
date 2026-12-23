@@ -3182,6 +3182,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.fs_per_wave = it.get("fs_per_wave", rk.fs_per_wave);
                 rk.fs_dx_max = it.get("fs_dx_max", rk.fs_dx_max);
                 rk.fs_growth = it.get("fs_growth", rk.fs_growth);
+                rk.fs_points = (int)it.get("fs_points", (double)rk.fs_points);
+                if(rk.fs_points < 2 || rk.fs_points > 4) it.fail("fs_points <n>: 2 to 4 points of the upwind difference (default 3)");
                 rk.double_body = !it.has("neumann_kelvin");
                 rk.steady_restoring = it.has("steady_restoring");
                 rk.hull_flux = it.has("hull_flux");

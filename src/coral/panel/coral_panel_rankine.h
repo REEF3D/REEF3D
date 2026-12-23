@@ -27,7 +27,7 @@ Architect: Hans Bihs
 // Rankine sources on the hull and on a free-surface grid (Dawson's, coral_panel_resistance.h), the unsteady potential
 // linearised about the double-body flow W = grad Phi:
 //   free surface z = 0:  -w^2 phi - 2 i w W . grad phi + W . grad (W . grad phi) + g phi_z = forcing (exp(-i w t), w the
-//                        encounter frequency), W . grad along the grid lines with Dawson's upwind 4-point difference (the
+//                        encounter frequency), W . grad along the grid lines with an upwind difference of fs_points points (the
 //                        radiation condition for tau = U w/g > 1/4: no waves ahead of the ship), or for any tau
 //                        damping zones about the grid ((D + nu)^2 phi + g phi_z, D = -i w + W . grad) with a central
 //                        difference; U = 0 allowed there
@@ -105,6 +105,10 @@ namespace coral
         double fs_per_wave = 10.0;         // panels per the shortest wave (the k1-wave of Kashiwagi, behind the ship)
         double fs_dx_max = 0.03;           // [L]
         double fs_growth = 1.05;           // lateral growth of the panels
+        // points of the upwind difference along the grid lines (2 - 4). 3: Re D = (1 - c)^2/dx, c = cos(k dx), never negative.
+        // 4 (Dawson's, the only one up to coral 216): Re D = (1 - c)^2 (1 - 4 c)/(3 dx), negative for waves longer than 4.77
+        // panels, which grow downstream (validation/29: held at Fn 0.2 the far field 0.65 -> 4.65 from 12 to 18 per wave)
+        int fs_points = 3;
         bool double_body = true;           // false: the uniform stream (Neumann-Kelvin) in the m-terms and the free surface
         // the double-body flow faded to the uniform stream along x: W = -U e_x + s(x) (W_db + U e_x); per entry (x0, x1) of
         // fade a smooth step from 0 at x0 to 1 at x1 (x0 < x1 fades toward the stern, x0 > x1 toward the bow), s their

@@ -252,7 +252,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]
   rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
            [pair <d> [whole]] [ship2 <mesh> [scale <s>] at <x> <y> <z> gyration2 <kxx> <kyy> <kzz> [mass2 <m>] [cog2 <x> <y> <z>]] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
-           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip]
+           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>] [precond_block <n>] [precond_overlap <grid steps>]
 ```
@@ -285,7 +285,7 @@ coefficients. The Rankine method below has the double-body m-terms and the forwa
 grid with the images about y = 0 of parity +1 (modes 1, 3, 5) and -1 (2, 4, 6; oblique waves only), the grid made per
 frequency (its panels from the shortest wave, Kashiwagi's k1-wave behind the ship). The unsteady potential is linearised
 about the double-body flow W: on z = 0, -w^2 phi - 2 i w W.grad phi + W.grad(W.grad phi) + g phi_z = 0 with the outer
-derivative by Dawson's upwind 4-point difference along the grid lines (the radiation condition; tau = U w_e/g > 1/4, no
+derivative by an upwind difference of `fs_points` (3) points along the grid lines (the radiation condition; tau = U w_e/g > 1/4, no
 waves ahead), the incident wave forcing it by the difference of the conditions about W and about -U e_x; the body
 condition with the m-terms of W, dW/dn from surface derivatives (W.n = 0 and curl W = 0 on the hull give
 dW/dn = -(div_S W) n - sum_a (W.dn/dt_a) t_a, the tangential derivatives by least squares over the neighbouring panels,
@@ -1062,6 +1062,34 @@ Unit test `test_rankine_kochin_strip` (Wigley 30 x 6, Fn 0.3, uniform stream, la
 0.991 amidships and 1 at the ends): with `wl_min_nh` 0.7 no panel is flat and Raw is the waterline's to the last
 digit (1181.7); with 0.995 the strip runs along the middle half: 1230.6 against 1181.7 on 8 per wave, 1166.5 against
 1150.3 on 16; with 1.5 all along: 1997.5 and 1401.4 (on 24 per wave 1227 against 1135).
+
+### The upwind difference along the grid lines (`fs_points <n>`, 2 - 4, default 3; coral 217)
+
+Up to coral 216 W . grad along the grid lines took Dawson's 4 points upstream. The symbol of that difference has
+Re D = (1 - c)^2 (1 - 4 c)/(3 dx), c = cos(k dx): negative for every wave longer than 4.77 panels, which it feeds on the way
+downstream. With 3 points Re D = (1 - c)^2/dx, never negative. `fs_points 4` gives the former results. The damping zones keep
+their central difference; the steady solver's `fs_points` (default 4) is a separate option.
+- Modified Wigley held fixed (fnpf-coral validation/29_fixed_modified_wigley, slender model, Fn 0.2, lambda/L 1.1), max |phi|
+  next to the hull and the centre plane, bow to the end of the grid: 4 points 0.46 -> 10.1, 3 points 0.45 -> 0.65.
+- Its added resistance R/(rho g A^2 B^2/L), far / near, 12, 15, 18 panels per wave: 4 points 0.65 / 0.73, 1.21 / 0.62, 4.65 / -0.26;
+  3 points 0.41 / 0.82, 0.42 / 0.83, 0.42 / 0.83 (blunt model 0.89 / 1.01 ... 1.60 / 0.73 -> 0.40 / 1.20 ... 0.41 / 1.21). Measured
+  (dynamometer) 1.1 - 1.4 and 1.6 - 1.8: the near field is 25 - 40 % low, the far field 60 - 80 %.
+- KCS, Fn 0.26, head waves, faded flow, 220 stations, 12 per wave, `kochin_strip`, sigma, 4 -> 3 points:
+
+| lambda/L | near field, free | near, held | far field, free | far, held | heave | pitch/kA |
+|---|---|---|---|---|---|---|
+| 0.65 | 1.90 -> 1.85 | 1.61 -> 1.57 | 0.89 -> 0.69 | 0.88 -> 0.57 | 0.070 -> 0.071 | 0.040 -> 0.039 |
+| 0.85 | 4.65 -> 4.46 | 1.69 -> 1.66 | 2.71 -> 2.09 | 0.70 -> 0.63 | 0.263 -> 0.260 | 0.258 -> 0.263 |
+| 1.15 | 9.90 -> 9.66 (measured 11.05) | 1.78 -> 1.76 | 6.97 -> 4.82 | 0.74 -> 0.70 | 1.032 -> 1.033 | 0.509 -> 0.518 |
+| 1.37 | 7.93 -> 7.78 | 1.80 -> 1.80 | 5.31 -> 4.49 | 0.78 -> 0.71 | 1.163 -> 1.168 | 0.573 -> 0.591 |
+| 1.95 | 2.41 -> 2.30 | 1.88 -> 1.88 | 1.73 -> 1.57 | 0.70 -> 0.68 | 1.014 -> 1.013 | 0.444 -> 0.447 |
+
+  So the near field moves by 2 - 5 %, heave by up to 1.4 %, pitch by up to 3 %, the far field by 9 - 31 %. At lambda/L 1.15 the far field
+  is the same on 12, 18 and 24 per wave (4.82, 4.77, 4.83; before 6.97, 6.16, 5.87), but still grows with the hull's
+  stations (160 - 440: 4.28 -> 7.51): another cause, not found.
+- The numbers elsewhere in this README and in fnpf-coral validation from before coral 217 are with 4 points.
+- Unit test (Wigley 40 x 6 held, Fn 0.2, a narrow grid, 10 and 16 per wave): 3 points 547.1 / 282.5 and 556.4 / 288.7, 4 points
+  757.6 / 192.8 and 2336.4 / -540.5; 5 points refused.
 
 ### The free-surface grid's width at low frequency (`fs_wave <f>`; coral 200)
 

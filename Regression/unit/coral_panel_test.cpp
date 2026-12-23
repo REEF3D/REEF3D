@@ -2961,6 +2961,38 @@ static void test_rankine_m_panel()
           && std::fabs(b10.raw/a5.raw - 1.0) < 0.05 && std::abs(b10.xi(2) - a5.xi(2)) == 0.0, t);
 }
 
+static void test_rankine_fs_points()
+{
+    // fs_points: the upwind difference with 3 points (default) damps every wave along the grid lines, Dawson's 4 points let
+    // waves longer than 4.77 panels grow downstream. Wigley held fixed at Fn 0.2: far and near field over the grid
+    const double L = 2.0, g = 9.81, rho = 1000.0;
+    panel_mesh pm;
+    pm.append(panel_mesh::wigley(L, 0.3, 0.125, 40, 6, 0.2), 0);
+    seakeeping_options so;
+    so.U = 0.2*std::sqrt(g*L);
+    so.cog = Vec3(0.0, 0.0, -0.04);
+    so.inertia = (rho*pm.hydrostatics(0).volume*0.5*0.5)*Mat3::Identity();
+    so.free = {2, 4};
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.1*L))};
+    auto run = [&](int points, int per_wave)
+    {
+        rankine_options ro;
+        ro.rho = rho; ro.g = g; ro.verbose = false; ro.solver = 1; ro.fs_per_wave = per_wave; ro.fs_width = 0.25; ro.fs_wave = 0.0;
+        ro.fs_growth = 1.2;
+        if(points > 0) ro.fs_points = points;
+        return rankine_seakeeping(pm, ro).solve(so)[0];
+    };
+    const seakeeping_result d = run(0, 10), a3 = run(3, 10), b3 = run(3, 16), a4 = run(4, 10), b4 = run(4, 16);
+    char t[400];
+    std::snprintf(t, sizeof(t), "Rankine, fs_points (Wigley 40 x 6 held, Fn 0.2), far / near on 10 and 16 per wave: 3 points %.1f / %.1f and "
+                  "%.1f / %.1f, 4 points %.1f / %.1f and %.1f / %.1f", a3.raw_fixed, a3.raw_near_fixed, b3.raw_fixed, b3.raw_near_fixed,
+                  a4.raw_fixed, a4.raw_near_fixed, b4.raw_fixed, b4.raw_near_fixed);
+    const double e3 = std::fabs(b3.raw_fixed/a3.raw_fixed - 1.0), e4 = std::fabs(b4.raw_fixed/a4.raw_fixed - 1.0);
+    bool thrown = false;
+    try {run(5, 10);} catch(const std::exception &) {thrown = true;}
+    check(std::fabs(d.raw_fixed/a3.raw_fixed - 1.0) < 1e-9 && e3 < 0.1 && std::fabs(b3.raw_near_fixed/a3.raw_near_fixed - 1.0) < 0.05 && e4 > 3.0*e3 && thrown, t);
+}
+
 static void test_rankine_kochin_strip()
 {
     // kochin_strip (coral 211): the free-surface panels next to waterline panels with |n_h| < wl_min_nh taken directly in
@@ -3657,6 +3689,7 @@ int main()
     test_rankine_ships();
     test_rankine_ships_offset();
     test_rankine_m_panel();
+    test_rankine_fs_points();
     test_waterline_warped();
     test_rankine_kochin_strip();
     test_rankine_control();

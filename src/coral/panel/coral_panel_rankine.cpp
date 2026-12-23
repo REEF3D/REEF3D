@@ -118,6 +118,7 @@ namespace
 
 rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_options &opt) : o(opt), mesh(m)
 {
+    if(o.fs_points < 2 || o.fs_points > 4) throw std::runtime_error("seakeeping (Rankine): fs_points: 2 to 4 points of the upwind difference");
     whole = !o.ships.empty();
     nsh = whole ? (int)o.ships.size() : 1;
     if(m.nbody() != nsh) throw std::runtime_error(whole ? "seakeeping (Rankine): ships: one body of the mesh per ship" : "seakeeping (Rankine): one body only");
@@ -1193,7 +1194,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             if(whole) r = std::max(r, ((o.ships[nsh - 1].ref(1) - Wd + bw) - c(1))/bw);
             nu[k] = o.beach_strength*we1*std::min(r, 1.0)*std::min(r, 1.0);
         }
-    // grid lines: arc length, the weights of d/dl: upwind 4-point (ghost points upstream: no disturbance) or, with the
+    // grid lines: arc length, the weights of d/dl: upwind fs_points-point (ghost points upstream: no disturbance) or, with the
     // damping zones, central 3-point (one-sided at the ends)
     std::vector<std::vector<std::pair<int, double>>> fdw(nF);
     for(int j = 0; j < nyt; ++j)
@@ -1214,9 +1215,9 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             else
             {
                 double t[4], w[4];
-                for(int m = 0; m < 4; ++m) t[m] = i - m >= 0 ? s[i - m] : (i - m)*ds0;
-                fd_weights(t, 4, w);
-                for(int m = 0; m < 4; ++m)
+                for(int m = 0; m < o.fs_points; ++m) t[m] = i - m >= 0 ? s[i - m] : (i - m)*ds0;
+                fd_weights(t, o.fs_points, w);
+                for(int m = 0; m < o.fs_points; ++m)
                     if(i - m >= 0) fdw[k].push_back({k - m, w[m]});
             }
             // W . grad W by the central difference along the line (one-sided at the ends; steady_surface: above)
