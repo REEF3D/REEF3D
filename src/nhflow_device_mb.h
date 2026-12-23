@@ -185,6 +185,9 @@ private:
     long gI = 0, gT = 0, gBI = 0;           // in I: the entries (4 each), the table of the grids (8 each), the ghost cells (2)
     long gF = 0, gW = 0, gBV = 0;           // in F: the face factors (4 each), the wet pattern, the levels of the ghost cells
     long gn = 0, gnb = 0;                   // own cells, ghost cells
+    long gN = 0, gR = 0;                    // in I: the neighbours of the entries (4 each), the reach of the dry islands
+    long gW0 = 0, gP = 0, gS = 0;           // in F: the pattern of the pass before, the partial counts, the counts
+    long gwdhost = 0;                       // passes whose dry islands the host settled (not all dry rows reached)
     int gstate = 0;                         // 0 the lists not made, 1 gsolve, -1 off
     std::vector<std::vector<int>> gown;     // per grid (index of dev): its own cells, i j and the entry
     struct gbcell { int n, i, j; };

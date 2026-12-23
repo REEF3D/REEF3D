@@ -584,6 +584,28 @@ void nhflow_device_mb::glists(std::vector<reefamr::rsi_kgrid> &G)
         }
     }
 
+    // the neighbours of every entry (the dry islands on the device): the own cells of the same grid, else -1
+    for(size_t n=0; n<dev.size(); ++n)
+    {
+        const std::vector<int> &w = gown[n];
+        if(w.empty())
+        continue;
+        const int nx = lx[n]->knox, ny = lx[n]->knoy;
+        std::vector<int> map(size_t(nx)*ny,-1);
+        for(size_t k=0; k<w.size(); k+=3)
+        if(w[k]>=0 && w[k]<nx && w[k+1]>=0 && w[k+1]<ny)
+        map[size_t(w[k])*ny + w[k+1]] = w[k+2];
+        auto at = [&](int i, int j){ return (i>=0 && i<nx && j>=0 && j<ny) ? map[size_t(i)*ny + j] : -1; };
+        for(size_t k=0; k<w.size(); k+=3)
+        {
+            int *nb = I + gN + 4L*w[k+2];
+            nb[0] = at(w[k]+1,w[k+1]);
+            nb[1] = at(w[k]-1,w[k+1]);
+            nb[2] = at(w[k],w[k+1]+1);
+            nb[3] = at(w[k],w[k+1]-1);
+        }
+    }
+
     // the table of the grids
     for(size_t n=0; n<dev.size(); ++n)
     {
@@ -626,6 +648,7 @@ void nhflow_device_mb::glists(std::vector<reefamr::rsi_kgrid> &G)
 // device's arrays; the changes per grid in chg
 void nhflow_device_mb::gwet(lexer *p, int pass, std::vector<int> &chg)
 {
+    // pass: the arrays of the solve already on the host (0: get them)
     float *F = (float*)ar->F;
     chg.assign(dev.size(),0);
 
@@ -652,18 +675,14 @@ void nhflow_device_mb::gwet(lexer *p, int pass, std::vector<int> &chg)
         }
 
         x->get<float>(NA_SETI,m->etaI.V,ns);
-
-        std::vector<char> wl(w.size()/3);
-        for(size_t k=0; k<w.size(); k+=3)
-        wl[k/3] = e->wd_pattern(w[k],w[k+1])>0.5;
-
         e->wd_update(q,m->ax,m->ay,m->bdiag,m->etaI,fd[n]->depth,true);
 
+        // the changes against the pattern of the pass before (the device's, nhk_kwd kept it)
         int ch = 0;
         for(size_t k=0; k<w.size(); k+=3)
         {
             const double pw = e->wd_pattern(w[k],w[k+1]);
-            if(wl[k/3] != (pw>0.5))
+            if((F[gW0+w[k+2]]>0.5f) != (pw>0.5))
             ++ch;
             F[gW+w[k+2]] = float(pw);
         }
@@ -686,9 +705,6 @@ bool nhflow_device_mb::gsolve(lexer *p)
     const long bF = (char*)kmg->arr(0,RMG_F) - (char*)ar->B;
     const long bT = (char*)kmg->arr(0,RMG_KT) - (char*)ar->B;
 
-    for(size_t n=0; n<dev.size(); ++n)
-    if(!gown[n].empty())
-    sm[n]->psi->wd_start(lx[n]);
 
     auto launch = [&](int kernel, long items, int pass)
     {
@@ -721,6 +737,7 @@ bool nhflow_device_mb::gsolve(lexer *p)
 
     int done = 0, iters = 0;
     std::vector<int> chg;
+    bool whost = false;                     // the host has the arrays of this solve (gwet)
 
     for(int pass=0; pass<itmax; ++pass)
     {
@@ -780,12 +797,41 @@ bool nhflow_device_mb::gsolve(lexer *p)
         if(itmax==1)
         break;
 
-        // the new wet pattern
+        // the new wet pattern on the device (nhk_kwd), the dry islands reached from their exits (nhk_kseed, nhk_kreach), the
+        // counts; the host waits for the counts and settles the dry islands itself where a dry row was not reached
+        {
+            const int nps = int((gn+255)/256);
+            nhf_host_par K = *x0->H0;
+            K.n = int(gn);
+            int *a = K.a;
+            a[0] = int(gI); a[2] = int(gW); a[3] = int(gT); a[11] = int(gW0); a[12] = int(gN); a[13] = int(gR);
+            a[14] = int(gP); a[15] = 256; a[16] = int(gn); a[17] = int(gS); a[18] = nps;
+            x0->run(NHK_kwd,K);
+            x0->run(NHK_kseed,K);
+            for(int sw=0; sw<8; ++sw)
+            x0->run(NHK_kreach,K);
+            K.n = nps;
+            x0->run(NHK_kcnt,K);
+            K.n = 1;
+            x0->run(NHK_ksum,K);
+        }
         be->sync(err);
-        gwet(p,pass,chg);
-        int change = 0;
-        for(int c : chg)
-        change += c;
+
+        int change = int(Fa[gS]+0.5f);
+        static const bool wdhost = getenv("REEF3D_NHFLOW_DEVICE_WDHOST")!=nullptr;   // the pattern of every pass by the host (a check)
+        if(Fa[gS+1]>0.5f || wdhost)
+        {
+            if(!whost)
+            for(size_t n=0; n<dev.size(); ++n)
+            if(!gown[n].empty())
+            sm[n]->psi->wd_start(lx[n]);
+            gwet(p,whost ? 1 : 0,chg);
+            whost = true;
+            ++gwdhost;
+            change = 0;
+            for(int c : chg)
+            change += c;
+        }
         gtp[4] += kclock()-tb;
 
         if(change==0)
@@ -794,13 +840,9 @@ bool nhflow_device_mb::gsolve(lexer *p)
 
     int dry = 0;
     if(itmax>1)
-    for(size_t n=0; n<dev.size(); ++n)
-    {
-        const std::vector<int> &w = gown[n];
-        for(size_t k=0; k<w.size(); k+=3)
-        if(sm[n]->psi->wd_pattern(w[k],w[k+1])<0.5)
-        ++dry;
-    }
+    for(long k=0; k<gn; ++k)
+    if(Fa[gW+k]<0.5f)
+    ++dry;
 
     const double t = kclock()-t0;
     for(size_t n=0; n<dev.size(); ++n)

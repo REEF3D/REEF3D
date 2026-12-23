@@ -2948,7 +2948,7 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(sasm,2) X(srhsw,2) X(sfup,2) X(seta,2) X(scell,2) X(sred,1) X(swet,2) X(sev,3) X(sadvbc,1) X(sasmbc,1) X(sbcd,1) X(sfupbc,1) X(slg,1) \
     X(tw,3) X(tq1,1) X(tw1,2) X(tom,2) X(tbv,1) X(tred,1) X(tco,1) X(tfl,2) X(trg,3) X(tfvk,3) X(tsub,2) X(trho,3) \
     X(tbcf,2) X(tbcc,2) X(tn2,3) X(tgh,3) X(tsold,2) X(tst,1) X(tgv,1) X(mbfill,1) X(rivout,1) X(lvfill,1) X(lvmatch,1) X(lvrest,1) \
-    X(krows,1) X(kupd,1) X(kbcl,1) X(kbz,1)
+    X(krows,1) X(kupd,1) X(kbcl,1) X(kbz,1) X(kwd,1) X(kseed,1) X(kreach,1) X(kcnt,1) X(ksum,1)
 
 enum nhf_kernel {
 #define NHF_ENUM(name,kind) NHK_##name,
@@ -2997,7 +2997,8 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
        || kernel==NHK_sadvbc || kernel==NHK_sasmbc || kernel==NHK_sbcd || kernel==NHK_sfupbc || kernel==NHK_slg
        || kernel==NHK_tq1 || kernel==NHK_tbv || kernel==NHK_tco || kernel==NHK_tgv || kernel==NHK_mbfill || kernel==NHK_rivout
        || kernel==NHK_lvfill || kernel==NHK_lvmatch || kernel==NHK_lvrest || kernel==NHK_krows || kernel==NHK_kupd
-       || kernel==NHK_kbcl || kernel==NHK_kbz)
+       || kernel==NHK_kbcl || kernel==NHK_kbz || kernel==NHK_kwd || kernel==NHK_kseed
+       || kernel==NHK_kreach || kernel==NHK_kcnt || kernel==NHK_ksum)
     return H.n;
     if(kernel==NHK_reduce || kernel==NHK_sred || kernel==NHK_tred || kernel==NHK_tst)
     return long(H.knox)*NHF_RED;
@@ -3118,6 +3119,11 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_kupd: for(long g=g0;g<g1;++g) nhk_kupd(P,int(g),F,B,I); break; \
     case NHK_kbcl: for(long g=g0;g<g1;++g) nhk_kbcl(P,int(g),F,B,I); break; \
     case NHK_kbz: for(long g=g0;g<g1;++g) nhk_kbz(P,int(g),F,B,I); break; \
+    case NHK_kwd: for(long g=g0;g<g1;++g) nhk_kwd(P,int(g),F,B,I); break; \
+    case NHK_kseed: for(long g=g0;g<g1;++g) nhk_kseed(P,int(g),F,B,I); break; \
+    case NHK_kreach: for(long g=g0;g<g1;++g) nhk_kreach(P,int(g),F,B,I); break; \
+    case NHK_kcnt: for(long g=g0;g<g1;++g) nhk_kcnt(P,int(g),F,B,I); break; \
+    case NHK_ksum: for(long g=g0;g<g1;++g) nhk_ksum(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

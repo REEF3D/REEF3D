@@ -397,6 +397,8 @@ NHF_INL void nhk_krows(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device 
     const sfr ce = ay[q-1]*fc[3];
 
     const sfr pw = P.ti[0]==1 ? 1.0f : F[P.a[2]+g];
+    if(P.ti[0]==1)
+    F[P.a[2]+g] = 1.0f;
     const bool wet = pw>0.5f;
     const sfr react = (wet ? pw : 0.0f) + F[t[3]+q];
     const sfr rhs = wet ? F[t[4]+q] + (1.0f-pw)*F[t[5]+q] : F[t[4]+q] + F[t[5]+q];
@@ -449,6 +451,113 @@ NHF_INL void nhk_kupd(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device i
     const device int *e = I + P.a[0] + 4*g;
     const device int *t = I + P.a[3] + 8*e[0];
     F[t[0]+e[1]] += sfr(((const device float*)(B + P.a[4]))[e[2]]);
+}
+
+//  ... the wet pattern of the next pass on the device (si_eta2D::wd_update): pw = 1 where eta + depth > 0 or the cell is not
+//  coupled (no open face, no bdiag), else 0; the pattern of the pass before kept at a[11] in F (the entries and the table as
+//  nhk_krows: a[0], a[3]; the pattern a[2])
+NHF_INL void nhk_kwd(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const device int *e = I + P.a[0] + 4*g;
+    const device int *t = I + P.a[3] + 8*e[0];
+    const int q = e[1], st = t[6];
+    const device sfr *ax = F + t[1];
+    const device sfr *ay = F + t[2];
+    const sfr bd = F[t[3]+q];
+
+    const bool coupled = ax[q]>0.0f || ax[q-st]>0.0f || bd>0.0f || (P.jdir==1 && (ay[q]>0.0f || ay[q-1]>0.0f));
+    const sfr pn = (F[t[0]+q] + F[t[5]+q]>0.0f || !coupled) ? 1.0f : 0.0f;
+
+    F[P.a[11]+g] = F[P.a[2]+g];
+    F[P.a[2]+g] = pn;
+}
+
+//  ... the dry islands (si_eta2D::wd_islands): a dry row reaches an exit if it has bdiag > 0 or an open face towards a wet row,
+//  a cell that is no own cell of its grid (outside it, another grid, no cell) ...  The neighbours at a[12] in I (4 per entry:
+//  the entries of i+1, i-1, j+1, j-1, -1 none), the reach at a[13] in I (2 wet, 1 reached, 0 not yet)
+NHF_INL bool nhf_kopen(NHF_TP P, const device sfr *ax, const device sfr *ay, int q, int st, int d)
+{
+    if(d==0) return ax[q]>0.0f;
+    if(d==1) return ax[q-st]>0.0f;
+    if(P.jdir!=1) return false;
+    if(d==2) return ay[q]>0.0f;
+    return ay[q-1]>0.0f;
+}
+
+NHF_INL void nhk_kseed(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    device int *R = I + P.a[13];
+    if(F[P.a[2]+g]>0.5f)
+    {
+    R[g] = 2;
+    return;
+    }
+
+    const device int *e = I + P.a[0] + 4*g;
+    const device int *t = I + P.a[3] + 8*e[0];
+    const device int *nb = I + P.a[12] + 4*g;
+    const int q = e[1], st = t[6];
+    const device sfr *ax = F + t[1];
+    const device sfr *ay = F + t[2];
+
+    bool ex = F[t[3]+q]>0.0f;
+    for(int d=0; d<4; ++d)
+    if(nhf_kopen(P,ax,ay,q,st,d) && (nb[d]<0 || F[P.a[2]+nb[d]]>0.5f))
+    ex = true;
+
+    R[g] = ex ? 1 : 0;
+}
+
+//  ... one sweep of the reach through the open faces between dry rows
+NHF_INL void nhk_kreach(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    device int *R = I + P.a[13];
+    if(R[g]!=0)
+    return;
+
+    const device int *e = I + P.a[0] + 4*g;
+    const device int *t = I + P.a[3] + 8*e[0];
+    const device int *nb = I + P.a[12] + 4*g;
+    const int q = e[1], st = t[6];
+    const device sfr *ax = F + t[1];
+    const device sfr *ay = F + t[2];
+
+    for(int d=0; d<4; ++d)
+    if(nb[d]>=0 && R[nb[d]]==1 && nhf_kopen(P,ax,ay,q,st,d))
+    {
+    R[g] = 1;
+    return;
+    }
+}
+
+//  ... the rows whose pattern changed and the dry rows not reached: partial sums over a[15] entries each (P.n entries in all,
+//  a[16] of them), into a[14] in F (2 per work item)
+NHF_INL void nhk_kcnt(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const device int *R = I + P.a[13];
+    const int b = P.a[15];
+    const int e1 = (g+1)*b < P.a[16] ? (g+1)*b : P.a[16];
+    sfr c = 0.0f, u = 0.0f;
+    for(int m=g*b; m<e1; ++m)
+    {
+    if((F[P.a[2]+m]>0.5f) != (F[P.a[11]+m]>0.5f)) c += 1.0f;
+    if(R[m]==0) u += 1.0f;
+    }
+    F[P.a[14]+2*g] = c;
+    F[P.a[14]+2*g+1] = u;
+}
+
+//  ... their sums (one work item) into a[17] in F
+NHF_INL void nhk_ksum(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    sfr c = 0.0f, u = 0.0f;
+    for(int m=0; m<P.a[18]; ++m)
+    {
+    c += F[P.a[14]+2*m];
+    u += F[P.a[14]+2*m+1];
+    }
+    F[P.a[17]] = c;
+    F[P.a[17]+1] = u;
 }
 
 //  ... the ghost cells of the faces of the open water level take their level (nhflow_amr::rsi_bound): two numbers per cell

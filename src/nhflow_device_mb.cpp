@@ -278,8 +278,8 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
             m->gcap = no;
             m->gbcap = nb;
             kxB = m->klay0 + 2*page;
-            kxF = 5*no + nb + 16;
-            kxI = 4*no + 8L*ng + 2*nb + 16;
+            kxF = 6*no + nb + 2*(no/256+2) + 32;
+            kxI = 9*no + 8L*ng + 2*nb + 16;
         }
     }
 
@@ -468,6 +468,11 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
             m->gF = ((m->offW+long(LW.size())+3)/4)*4;
             m->gW = m->gF + 4*m->gcap;
             m->gBV = m->gW + m->gcap;
+            m->gW0 = m->gBV + m->gbcap;
+            m->gP = m->gW0 + m->gcap;
+            m->gS = m->gP + 2*(m->gcap/256+2);
+            m->gN = m->gBI + 2*m->gbcap;
+            m->gR = m->gN + 4*m->gcap;
             const uintptr_t at = (uintptr_t)(m->ar->B + m->ar->nB + 64);
             m->kB0 = m->ar->nB + 64 + long((page - long(at%uintptr_t(page)))%page);
             std::memset(m->ar->B + m->kB0,0,size_t(m->klay0));
@@ -1776,7 +1781,7 @@ std::string nhflow_device_mb::info() const
     s<<"; the solves on the GPU alone (from the second on): "<<gsolves<<", "<<double(gpasses)/double(gsolves)<<" passes and "
      <<double(gits)/double(std::max(gpasses,1L))<<" iterations per pass, "<<c*gt<<" ms each: "<<c*gtp[0]<<" ms the rows and the wait, "
      <<c*gtp[1]<<" ms the open water levels, "<<c*gtp[2]<<" ms krylov_gpu, "<<c*gtp[3]<<" ms the update queued, "<<c*gtp[4]
-     <<" ms the wait and the wet pattern; "<<gn<<" own cells, "<<gnb<<" ghost cells of the open water level";
+     <<" ms the wait and the wet pattern (on the device; "<<gwdhost<<" passes whose dry islands the host settled); "<<gn<<" own cells, "<<gnb<<" ghost cells of the open water level";
     }
     if(gstate<0 && !gmsg.empty())
     s<<"; the solve on the GPU alone off: "<<gmsg;

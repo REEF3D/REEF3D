@@ -496,7 +496,7 @@ private:
     bool sgalloc=false;                 // the lists have memory (single precision, srmg, one grid)
     int sgstate=0;                      // 0 the lists not made, 1 si_gsolve, -1 off
     long sgn=0;                         // cells
-    long sgsolves=0, sgpasses=0, sgfail=0;
+    long sgsolves=0, sgpasses=0, sgfail=0, sgwdhost=0;
     std::string sgmsg;
     bool si_glists(lexer*);
     bool si_gsolve(lexer*,int itmax,int &dry,int &passes);

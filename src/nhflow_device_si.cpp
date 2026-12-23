@@ -1084,7 +1084,7 @@ bool nhflow_device::si_glists(lexer *p)
     return false;
     }
 
-    if(!sgalloc || srmg==nullptr || bits!=32 || offF[NA_SGF+1]-offF[NA_SGF]<4*NS || offI[NI_SGE+1]-offI[NI_SGE]<4*NS+8)
+    if(!sgalloc || srmg==nullptr || bits!=32 || offF[NA_SGF+1]-offF[NA_SGF]<4*NS || offI[NI_SGE+1]-offI[NI_SGE]<9*NS+8)
     {
     sgmsg = "no memory for the lists";
     return false;
@@ -1143,6 +1143,24 @@ bool nhflow_device::si_glists(lexer *p)
         ++sgn;
     }
 
+    // the neighbours of every cell among the cells (the dry islands on the device), -1 none
+    {
+        std::vector<int> map(size_t(NS),-1);
+        long e = 0;
+        SLICELOOP4
+        map[lij(i,j)] = int(e++);
+        int *nb = E + 4*NS + 8;
+        e = 0;
+        SLICELOOP4
+        {
+        nb[4*e]   = map[lij(i+1,j)];
+        nb[4*e+1] = map[lij(i-1,j)];
+        nb[4*e+2] = p->j_dir==1 ? map[lij(i,j+1)] : -1;
+        nb[4*e+3] = p->j_dir==1 ? map[lij(i,j-1)] : -1;
+        ++e;
+        }
+    }
+
     int *t = E + 4*NS;
     t[0] = int(offF[NA_SETI]);
     t[1] = int(offF[NA_SAX]);
@@ -1171,11 +1189,9 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
 
     auto boff = [&](int a){ return int((char*)srmg->arr(0,a) - (char*)B); };
 
-    if(itmax>1)
-    ps->wd_start(p);
-
     passes = 0;
     long its = 0;
+    bool whost = false;                     // the host has the arrays of this solve (the dry islands on the host)
 
     for(int pass=0; pass<itmax; ++pass)
     {
@@ -1233,28 +1249,60 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
         if(itmax==1)
         break;
 
-        // the new wet pattern
+        // the new wet pattern on the device (nhk_kwd), the dry islands reached from their exits (nhk_kseed, nhk_kreach), the
+        // counts; the host waits for the counts and settles the dry islands itself where a dry row was not reached
+        const long pw = offF[NA_SGW], pw0 = pw + NS, pp = pw + 2*NS, pc = pp + 2*(NS/256+2);
+        {
+            const int nps = int((sgn+255)/256);
+            nhf_host_par K = *H0;
+            K.n = int(sgn);
+            int *a = K.a;
+            a[0] = int(offI[NI_SGE]); a[2] = int(pw); a[3] = int(offI[NI_SGE] + 4*NS); a[11] = int(pw0);
+            a[12] = int(offI[NI_SGE] + 4*NS + 8); a[13] = int(offI[NI_SGE] + 8*NS + 8);
+            a[14] = int(pp); a[15] = 256; a[16] = int(sgn); a[17] = int(pc); a[18] = nps;
+            run(NHK_kwd,K);
+            run(NHK_kseed,K);
+            for(int sw=0; sw<8; ++sw)
+            run(NHK_kreach,K);
+            K.n = nps;
+            run(NHK_kcnt,K);
+            K.n = 1;
+            run(NHK_ksum,K);
+        }
         be->sync(err);
         ++nsync;
 
-        if(pass==0)
+        int change = int(Ff[pc]+0.5f);
+
+        static const bool wdhost = getenv("REEF3D_NHFLOW_DEVICE_WDHOST")!=nullptr;   // the pattern of every pass by the host (a check)
+        if(Ff[pc+1]>0.5f || wdhost)
         {
-        get<float>(NA_SAX,si->ax.V,NS);
-        get<float>(NA_SAY,si->ay.V,NS);
-        get<float>(NA_SBD,si->bdiag.V,NS);
-        get_rhsw(si->rhsW.V,sd->depth.V);
-        ps->wd_rows(p,si->rhsW,sd->depth,si->bdiag,0.0);
-        }
+            // the host's wd_update with the dry islands, the changes against the device's pattern of the pass before
+            if(!whost)
+            {
+            ps->wd_start(p);
+            get<float>(NA_SAX,si->ax.V,NS);
+            get<float>(NA_SAY,si->ay.V,NS);
+            get<float>(NA_SBD,si->bdiag.V,NS);
+            get_rhsw(si->rhsW.V,sd->depth.V);
+            ps->wd_rows(p,si->rhsW,sd->depth,si->bdiag,0.0);
+            whost = true;
+            }
 
-        get<float>(NA_SETI,si->etaI.V,NS);
+            get<float>(NA_SETI,si->etaI.V,NS);
+            ps->wd_update(p,si->ax,si->ay,si->bdiag,si->etaI,sd->depth);
+            ++sgwdhost;
 
-        const int change = ps->wd_update(p,si->ax,si->ay,si->bdiag,si->etaI,sd->depth);
-
-        long e = 0;
-        SLICELOOP4
-        {
-        Ff[offF[NA_SGW]+e] = float(ps->wd_pattern(i,j));
-        ++e;
+            change = 0;
+            long e = 0;
+            SLICELOOP4
+            {
+            const double v = ps->wd_pattern(i,j);
+            if((Ff[pw0+e]>0.5f) != (v>0.5))
+            ++change;
+            Ff[pw+e] = float(v);
+            ++e;
+            }
         }
 
         if(change==0)
@@ -1264,8 +1312,8 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
     (void)E;
     dry = 0;
     if(itmax>1)
-    SLICELOOP4
-    if(ps->wd_pattern(i,j)<0.5)
+    for(long e=0; e<sgn; ++e)
+    if(Ff[offF[NA_SGW]+e]<0.5f)
     ++dry;
 
     ++sgsolves;
@@ -1408,7 +1456,7 @@ std::string nhflow_device::si_info() const
      <<double(swd)/double(ssolves)<<" wetting and drying iterations each, "<<1000.0*ssolve_t/double(ssolves)<<" ms each";
     if(sgsolves>0)
     s<<"; "<<sgsolves<<" of the solves on the GPU alone (the rows on the device, "<<double(sgpasses)/double(sgsolves)<<" passes each, "
-     <<sgn<<" cells)";
+     <<sgn<<" cells, the wet pattern on the device, "<<sgwdhost<<" passes whose dry islands the host settled)";
     if(sgstate<0 && !sgmsg.empty() && srmg!=nullptr)
     s<<"; the solve on the GPU alone off: "<<sgmsg;
     return s.str();
