@@ -22,11 +22,13 @@ Architect: Hans Bihs
 
 #include"coral/reef3d/coral_reef3d.h"
 #include"coral/reef3d/coral_fluid_sampler.h"
+#include"coral/reef3d/coral_sheet_fnpf.h"
 #include"coral/io/coral_coupling.h"
 #include"coral/io/coral_input.h"
 #include"coral/core/coral_version.h"
 #include"coral/io/coral_shape.h"
 #include"coral/mooring/coral_mooring.h"
+#include"coral/structure/coral_hawser.h"
 #include"coral/hydro/coral_morison.h"
 #include"coral/hydro/coral_member_morison.h"
 #include"lexer.h"
@@ -132,6 +134,8 @@ coral_reef3d::~coral_reef3d()
 {
     if(sixdof_external::instance()==this)
         sixdof_external::attach(nullptr);
+    if(sixdof_external::store()==this)
+        sixdof_external::attach_store(nullptr);
 }
 
 void coral_reef3d::fail(const std::string &msg)
@@ -145,6 +149,38 @@ void coral_reef3d::set_sampler(coral_fluid_sampler *s)
     sampler_.reset(s);
 }
 
+void coral_reef3d::set_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    if(!cp_->sheet())
+        return;
+    cf_ = c;
+    try
+    {
+        sheet_ = std::make_unique<coral_sheet_fnpf>(p, c, pgc, *case_, *cp_);
+    }
+    catch(const std::exception &e)
+    {
+        fail(e.what());
+    }
+}
+
+void coral_reef3d::sheet_step(lexer *p, ghostcell *pgc, const std::function<void()> &fluid)
+{
+    try
+    {
+        sheet_->step(p, cf_, pgc, fluid);
+        // the fluid at the end of its step for the mooring lines and members of the next one
+        sample_kinematics(p->simtime + p->dt);
+        check_ranks("sheet_step");
+    }
+    catch(const std::exception &e)
+    {
+        fail(e.what());
+    }
+    if(p->P18>0 && p->X10==0 && store_due(p, p->simtime + p->dt))
+        store_output(p, p->simtime + p->dt, p->P15==2 ? (long long)p->count : ++store_count_);
+}
+
 void coral_reef3d::sample_kinematics(double t)
 {
     if(!cp_->has_kinematics())
@@ -152,7 +188,7 @@ void coral_reef3d::sample_kinematics(double t)
     if(!sampler_)
     {
         if(!sampler_told_ && p_->mpirank==0)
-            std::cout<<"CORAL: WARNING fluid_kinematics needs FNPF or NHFLOW, the waves of coral.txt are used"<<std::endl;
+            std::cout<<"CORAL: WARNING fluid_kinematics needs FNPF, NHFLOW or SFLOW, the waves of coral.txt are used"<<std::endl;
         sampler_told_ = true;
         return;
     }
@@ -205,6 +241,9 @@ void coral_reef3d::sample_kinematics(double t)
 
 void coral_reef3d::ini(lexer *p, ghostcell*)
 {
+    // P 18 with 6DOF bodies in the grid that CORAL does not drive (a passing ship): CORAL's objects go with their outputs
+    if(p->P18>0 && p->X10>0 && sixdof_external::instance()==nullptr)
+        sixdof_external::attach_store(this);
     // the outputs of CORAL (rank 0 writes them): their sizes go with every checkpoint; a restart cuts them
     // back to the checkpoint, so that the rows the stopped run wrote after it do not come twice
     if(p->mpirank==0)
@@ -221,6 +260,9 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
             cp_->set_restart();
             cp_->record("./REEF3D_CORAL");
             cp_->ini(p->simtime, "./REEF3D_CORAL");
+            // the shells coupled before their state is taken; the match and the pressures after it
+            if(sheet_)
+                cp_->sheet_start();
             ok = load_state(restart_state_);
         }
         catch(const std::exception &e)
@@ -229,6 +271,11 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
         }
         if(!ok)
             fail("I 45: the CORAL state of the checkpoint does not fit coral.txt");
+        if(sheet_)
+        {
+            try {sheet_->ini(p, cf_, pgc_, true);}
+            catch(const std::exception &e) {fail(e.what());}
+        }
         if(p->P18>0 && p->mpirank==0 && !case_->body_shapes.empty())
             std::cout<<"CORAL: the bodies with a shape are not written to the LAGOON store after a restart"<<std::endl;
         restart_state_.clear();
@@ -244,6 +291,10 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
         cp_->record("./REEF3D_CORAL");
         sample_kinematics(p->simtime);
         cp_->ini(p->simtime, "./REEF3D_CORAL");
+        if(sheet_)
+            sheet_changed_ = sheet_->ini(p, cf_, pgc_, false);
+        else if(cp_->sheet() && p->mpirank==0)
+            std::cout<<"CORAL: WARNING fluid_sheet is coupled with FNPF only: hydrostatic pressure and added mass here"<<std::endl;
     }
     catch(const std::exception &e)
     {
@@ -256,12 +307,25 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
         // use it themselves when there are any (X 10 1), then coral_body
         {
             std::string lower = p->A10==6 ? "cfd" : p->A10==3 ? "fnpf" : p->A10==2 ? "sflow" : "nhflow";
-            body_set_ = p->X10>0 ? std::string("coral_body") : lower + "_body";
+            // (the same set, numbered after them, unless CORAL's bodies follow the fluid by a lag: the outputs of the last
+            // lag seconds would be missing there)
+            const bool beside = p->X10>0 && case_->run.out_shift > 0.0;
+            body_set_ = beside ? std::string("coral_body") : lower + "_body";
+            if(p->X10>0 && !beside)
+                body_first_ = std::max(1, p->X20);
         }
         body_out_ = std::make_unique<coral::body_motion_output>(*case_,
             [this](int body, int points, const double *x0, const double *x, const double R[9], const double c[3], double time,
                    long long step)
             {
+                if(body_first_ > 0)
+                {
+                    // the writer of the fluid solver's 6DOF bodies
+                    if(sixdof_lagoon_bodies(p_)->output(body_first_ + body, points, x0, x, R, c, time, step))
+                        return true;
+                    std::cout<<"CORAL: WARNING the bodies could not be written to the LAGOON store, no more outputs of them"<<std::endl;
+                    return false;
+                }
                 if(!lagoon_bodies_)
                 {
                     const std::string solver = p_->A10==6 ? "CFD" : p_->A10==3 ? "FNPF" : p_->A10==2 ? "SFLOW" : "NHFLOW";
@@ -282,7 +346,7 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
         if(case_->run.out_shift > 0.0)
             std::cout<<", each output written "<<case_->run.out_shift<<" s later (the lag of the bodies)";
         std::cout<<std::endl;
-        if(p->X10>0)
+        if(p->X10>0 && body_first_ == 0)
             std::cout<<"CORAL: NOTE the 6DOF bodies use bodies/"<<(p->A10==6 ? "cfd" : p->A10==3 ? "fnpf" : p->A10==2 ? "sflow" : "nhflow")
                      <<"_body; LAGOON plays only that set"<<std::endl;
     }
@@ -295,7 +359,11 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
 
 void coral_reef3d::step(lexer *p, ghostcell*)
 {
-    const double t1 = p->simtime + p->dt;
+    step_to(p, p->simtime + p->dt);
+}
+
+void coral_reef3d::step_to(lexer *p, double t1)
+{
     // the fluid bodies have already advanced CORAL within the fluid step
     if(t1 <= cp_->time() + 1.0e-12*std::max(1.0, std::fabs(t1)))
         return;
@@ -509,7 +577,16 @@ void coral_reef3d::store_mooring(lexer *p, double t, long long step)
     };
     for(const auto &l : m.load_list)
     {
-        if(const auto *ms = dynamic_cast<const coral::mooring_system*>(l.get()))
+        if(const auto *hw = dynamic_cast<const coral::hawser*>(l.get()))
+        {
+            // a berthed ship's line from its chock to the bollard; once parted a point at the bollard
+            std::vector<coral::Vec3> x(2);
+            hw->ends(m, x[0], x[1]);
+            if(hw->broken()) x[0] = x[1];
+            const double T = hw->tension(m, cp_->time());
+            add(x, {T, T});
+        }
+        else if(const auto *ms = dynamic_cast<const coral::mooring_system*>(l.get()))
             for(int k=0; k<ms->nlines(); ++k)
             {
                 const std::vector<coral::Vec3> x = ms->line_nodes(k);

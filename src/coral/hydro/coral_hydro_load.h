@@ -59,6 +59,7 @@ namespace coral
         bool state_space = false;     // radiation memory as states (default: convolution)
         double t_memory = 20.0;       // length of the radiation memory [s]
         double dt_memory = 0.01;      // sampling of K(t) [s]
+        bool taper_memory = false;    // K(t) tapered linearly to zero at t_memory, A_inf fitted to the database's A with it
         double fit_restoring = 0.5;   // forward speed: C_speed fitted with A_inf to the database over tau > this (0: the database's C_speed)
         bool fit_restoring_required = false;   // set by the input: fail (rather than keep the database's C_speed) with fewer than three frequencies above it
         double ss_tol = 1.0e-4;       // state-space: discarded Hankel singular values

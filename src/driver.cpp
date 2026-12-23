@@ -28,6 +28,7 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"fdm2D.h"
 #include"fdm_fnpf.h"
+#include"fnpf.h"
 #include"fdm_nhf.h"
 #include"lexer.h"
 #include"waves_header.h"
@@ -355,6 +356,10 @@ void driver::coral_ini()
         if(p->A10==5)
         pcoral->set_sampler(new coral_sampler_nhflow(p,d));
         
+        // shells on the free surface (fluid_sheet)
+        if(p->A10==3)
+        pcoral->set_fnpf(p,c,pgc);
+        
         // restart from a checkpoint (I 45 1): the state of CORAL read with the fluid
         if(p->I45==1)
         {
@@ -363,6 +368,10 @@ void driver::coral_ini()
         }
         
         pcoral->ini(p,pgc);
+
+        // the free surface lowered by the draft of the shells: sigma grid and boundary values again
+        if(pcoral->sheet_changed())
+        ppfsg->inidisc_step2(p,c,pgc,pflow,psolv);
     }
 }
 

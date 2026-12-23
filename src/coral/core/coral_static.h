@@ -29,11 +29,16 @@ Architect: Hans Bihs
 // Converged when the increments are below the tolerance. Strongly nonlinear problems (large rotations)
 // are solved in load steps by the caller (change the load, solve again). The loads are in their static mode
 // (load::static_mode): dynamic mooring lines are in the equilibrium of their nodes at every trial configuration.
+// A turning rotor (static_settings::keep_rates, coral_case::static_settings_for): its drivetrain holds the rotor
+// (a stiff brake between the generator side and the nacelle, no generator torque), so that the rotor's azimuth is
+// not free; without its aerodynamic loads (the structure settled under gravity and buoyancy, OpenFAST's start) or with
+// them at the initial speed (keep_rates_during: the mean thrust); the rotor's speed is given back afterwards.
 
 #ifndef CORAL_STATIC_H_
 #define CORAL_STATIC_H_
 
 #include"coral/core/coral_types.h"
+#include<vector>
 
 namespace coral
 {
@@ -45,6 +50,11 @@ namespace coral
         double tol = 1.0e-9;        // increments of positions and rotations <= tol (1 + max |x|)
         double fd_eps = 1.0e-7;
         int dense_max = 400;        // dense LU up to this many unknowns, sparse LU above
+        // bodies whose rates (velocity, angular velocity) are given back after the solve: a turning rotor's hub,
+        // generator, pitch bodies and blade nodes keep their initial speed; with keep_rates_during they keep them
+        // throughout, so that the loads see the rotor turning (its mean aerodynamic loads)
+        std::vector<int> keep_rates;
+        bool keep_rates_during = false;
     };
 
     struct static_result
@@ -54,6 +64,9 @@ namespace coral
         double residual = 0.0;      // max |r| of the force rows at the end
     };
 
+    // Newton with full steps, then with damped ones; if both fail, pseudo-transient continuation: implicit steps with an inertia term
+    // that falls with the residual (contacts just touching and lines at their unstretched length at the start, degrees of
+    // freedom that nothing holds)
     static_result static_solve(model&, double t, const static_settings& = static_settings());
 }
 

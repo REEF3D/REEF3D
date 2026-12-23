@@ -4501,6 +4501,9 @@ void control::read_control(lexer* p)
                 case 36: control>>W36;
                          clear(c,numint);
                          break;
+                case 60: control>>W60;
+                         clear(c,numint);
+                         break;
                 case 41: ++W41;
                          clear(c,numint);
                          break;
@@ -5061,6 +5064,12 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case  209: ++X209;
+                         clear(c,numint);
+                         break;
+                case  212: ++X212;
+                         clear(c,numint);
+                         break;
+                case  213: ++X213;
                          clear(c,numint);
                          break;
                 case  194: ++X194;
@@ -6235,6 +6244,10 @@ void control::read_control(lexer* p)
     
     Iarray(X209_id,X209);
     Darray(X209_c,X209);
+    Iarray(X212_id,X212);
+    Darray(X212_c,X212);
+    Iarray(X213_id,X213);
+    Darray(X213_l,X213);
     
     Iarray(X194_id,X194);
     Iarray(X194_n,X194);
@@ -6556,6 +6569,8 @@ void control::read_control(lexer* p)
     int countX204=0;
     int countX208=0;
     int countX209=0;
+    int countX212=0;
+    int countX213=0;
     int countX194=0;
     int countX199=0;
     int countX163=0;
@@ -7508,6 +7523,14 @@ void control::read_control(lexer* p)
                          ++countX209;
                          clear(c,numint);
                          break;
+                case 212: control>>X212_id[countX212]>>X212_c[countX212];
+                         ++countX212;
+                         clear(c,numint);
+                         break;
+                case 213: control>>X213_id[countX213]>>X213_l[countX213];
+                         ++countX213;
+                         clear(c,numint);
+                         break;
                 case 194: control>>X194_id[countX194]>>X194_n[countX194]>>X194_d[countX194];
                          ++countX194;
                          clear(c,numint);
@@ -7620,9 +7643,10 @@ void control::read_control(lexer* p)
     // B 101 not given: FNPF wave generation from rest is switched on over B 102 wave periods (as B 101 1). The full sea at
     // t = 0 in the relaxation zones is a shock: a directional JONSWAP sea (Hs 10.4 m, Tp 17.7 s) next to a beach zone
     // stopped the run within 0.4-1.5 s (RK3 and theta-Robin, at any time step; validation FNPF Breaking/05). An explicit
-    // B 101 0 keeps the impulsive start; an initialised field or a restart starts without a ramp.
+    // B 101 0 keeps the impulsive start; an initialised field starts without a ramp. A restart (I 45) goes on with the ramp
+    // of its run, which counts in the simulated time: without it one inside the ramp jumped to the full waves.
     if(B101==-1)
-    B101 = (A10==3 && B90>0 && I12==0 && I30==0 && I40==0 && I45==0) ? 1 : 0;
+    B101 = (A10==3 && B90>0 && I12==0 && I30==0 && I40==0) ? 1 : 0;
 
     // G 14 not given: SFLOW with mesh refinement decides in sflow_amr, all other models and SFLOW without refinement
     // keep the patches row by row

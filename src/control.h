@@ -671,6 +671,7 @@ public:
     double W1,W2,W3,W4,W5,W6,W7,W10,W_fb;
     int W11,W12,W13,W14,W15,W16;
     double W11_u,W11_v,W11_w,W12_u,W12_v,W12_w,W13_u,W13_v,W13_w,W14_u,W14_v,W14_w,W15_u,W15_v,W15_w,W16_u,W16_v,W16_w;
+    int W60;
     double W20,W21,W22,W31,W33,W34,W35,W36,W29_x,W29_y,W29_z;
     int W30,W32;
     int W41;
@@ -816,6 +817,10 @@ public:
     double *X208_k;
     int X209,*X209_id;
     double *X209_c;
+    int X212,*X212_id;
+    double *X212_c;
+    int X213,*X213_id;
+    double *X213_l;
     int X194;
     int *X194_id,*X194_n;
     double *X194_d;

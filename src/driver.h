@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"increment.h"
 
 class field;
+class sound_cfd;
 class rheology_cfd_3phase;
 class printer;
 class initialize;
@@ -200,6 +201,7 @@ public:
     coral_reef3d *pcoral = nullptr;   // REEF3D::CORAL structural solver (Z 40)
     soil_stress *psoil = nullptr;     // REEF3D::CFD soil stress model (S 200)
     rheology_cfd_3phase *p3ph = nullptr;   // REEF3D::CFD three-phase slide model (W 140)
+    sound_cfd *psound = nullptr;           // REEF3D::CFD underwater sound (W 60)
     std::vector<double> coral_ckpt;   // its state from the checkpoint (I 45 1), until coral_ini
     nhflow_amr *pnhfamr = nullptr;
     nhflow_longrun *plongrun = nullptr;

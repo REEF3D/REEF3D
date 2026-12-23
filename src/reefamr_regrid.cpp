@@ -941,7 +941,7 @@ void reefamr::build_plans(ghostcell *pgc)
             {
                 int k = bi*nby+bj;
                 int Ic = (c->I0>>1)+bi, Jc = (c->J0>>sy)+bj;
-                if(flag0(fsh(Ic,l-1),fsh(Jc,ysh(l-1)))<0)
+                if(flagl(l-1,Ic,Jc)<0)
                 continue;
                 int o = holder(l-1,Ic,Jc);
                 if(o>=0 && o!=me)
@@ -1054,7 +1054,7 @@ void reefamr::build_plans(ghostcell *pgc)
                     if(nblk>0 && !block_face_map(l-1,c->blk,side,Ic,Jc,Ii,Ji,side2,sgn))
                     continue;
 
-                    if(flag0(fsh(Ic,l-1),fsh(Jc,ysh(l-1)))<0 || flag0(fsh(Ii,l-1),fsh(Ji,ysh(l-1)))<0)
+                    if(flagl(l-1,Ic,Jc)<0 || flagl(l-1,Ii,Ji)<0)
                     continue;
 
                     int o = holder(l-1,Ic,Jc);

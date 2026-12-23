@@ -62,11 +62,12 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
     if(set_.radiation)
     {
         K_.compute(*db_, set_.t_memory, set_.dt_memory);
+        if(set_.taper_memory) K_.taper();
         // forward speed: A_inf fitted to the database (Ogilvie, with the C_speed/w^2 part) rather than the exact limit: K from
         // B on the finite range of frequencies then gives the database's A(w) where the waves are (heave and pitch of a
         // Wigley hull at Fn 0.3 within 5 - 6 % of the frequency domain at the encounter frequencies of the waves, the exact
         // limit 8 - 22 %)
-        Ainf_ = db_->has_ainf && !db_->has_speed() ? db_->Ainf : ogilvie_ainf(*db_, K_);
+        Ainf_ = db_->has_ainf && !db_->has_speed() && !set_.taper_memory ? db_->Ainf : ogilvie_ainf(*db_, K_);
         if(db_->has_speed())
         {
             Cspeed_ = db_->Cspeed;

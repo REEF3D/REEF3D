@@ -72,9 +72,25 @@ double drivetrain::shaft_torque(const model &m) const
     return settings.k*d + settings.c*(shaft_->rotation_rate(m) - gen_->rotation_rate(m));
 }
 
+void drivetrain::static_mode(const model &m, double, bool on)
+{
+    static_ = on && hold_in_static;
+    if(static_)
+        ref_ = (gen_ ? gen_ : shaft_)->rotation_coordinate(m);
+}
+
+double drivetrain::brake_torque(const model &m) const
+{
+    if(!static_)
+        return 0.0;
+    const double kb = settings.k > 0.0 ? 100.0*settings.k : 1.0e10;
+    return -kb*std::remainder((gen_ ? gen_ : shaft_)->rotation_coordinate(m) - ref_, 2.0*M_PI);
+}
+
 void drivetrain::eval(const model &m, double, VecX &f) const
 {
-    const double Tl = -settings.N*generator_torque(m);
+    // held in the static equilibrium: the brake instead of the generator
+    const double Tl = static_ ? brake_torque(m) : -settings.N*generator_torque(m);
     if(gen_)
     {
         const double Ts = shaft_torque(m);

@@ -25,6 +25,7 @@ Architect: Hans Bihs
 
 #include<vector>
 #include<Eigen/Dense>
+#include"6DOF_brain_net.h"
 
 //  The brain of a deforming 6DOF body (X 193): closes the loop between the senses of the fish and the
 //  gait control (X 199). Once per half tail beat (the decision times) it reads what the body sensed
@@ -72,6 +73,21 @@ Architect: Hans Bihs
 //  So the current no longer rests on the model of the speed (X 201, X 202) or on the prior of the stride; while gliding
 //  straight it is read the same way.
 //
+//  Hearing (W 60, patch 0059): the ear at the head (sound_ear) gives the largest particle acceleration since the last
+//  decision below 20 Hz and in 20-380 Hz, and the direction in which the sound travels (its intensity). A salmon hears both, but
+//  it flees only from the infrasound, above 0.01 m/s^2 (Knudsen et al. 1992, 1994: 10 Hz; no avoidance at 150 Hz), so
+//  the noise of a pile, most of it at 100-1000 Hz, is heard far away and fled from only near it (Harding et al. 2016
+//  saw no clear reaction to a playback); "ear" in sound_sources.dat sets other levels.
+//
+//  Smell (X 212 id c_th, patch 0059): two nostrils ahead of the snout read the scent (the concentration C 10). A salmon
+//  finds its home river so: it swims upstream while it smells the water of the river and falls back downstream when it
+//  has lost it (Johnsen and Hasler 1980). The mean of both over the time since the last decision above c_th is a smell.
+//
+//  A learnt goal (X 213 id l, patch 0059; mode 10): the network of 6DOF_brain_net sets the wanted velocity through the water
+//  in the place of 2b, 2c and 3 (and of the glide); its senses are listed at net_goal. The reward of the learning while it
+//  swims (l 1) is what the fish itself can feel: the scent getting stronger (with a nose), or else the target getting closer;
+//  less a sound above the level that it flees from, less the effort.
+//
 //  Behaviours, by priority:
 //   1. escape (th_esc > 0): a reflex, tested every time step (patch 0036) on the means over the last 0.1 T
 //      (above 2 th_esc: a brief strong stimulus) and the last 0.5 T (above th_esc) of a
@@ -88,7 +104,18 @@ Architect: Hans Bihs
 //   2. avoidance (D > 0): the threat w = (1 - d/D)^2 of the closest ray; a turn to the side with the
 //      longer rays (kept while the threat lasts), the bias blended from the target's to +-b_max (with the
 //      sign of the turn rate k, so that a body that turns away from its bias also turns away) with
-//      min(1, w/0.25), the frequency times 1 - 0.3 min(1, w/0.25)
+//      min(1, w/0.25), the frequency times 1 - 0.3 min(1, w/0.25); for the goals of 2b, 2c and a learnt one only the rays
+//      within 90 deg of the wanted heading count
+//   2b. flight from a sound (mode 7): above the level of the ear it swims with 1.5 f0 s L over the ground in the
+//      direction of the sound, away from its source, and on for 4 T after the last sound above it; then back to the target
+//   2c. the scent (X 212), before the target once it has smelled it:
+//      surge (mode 8): smelling it, over the ground with U_des against the current that it reads (its own estimate; in water
+//      it reads as still, along its axis), turned towards the nostril that smells more, by 5 rad times
+//      (c+ - c-)/(c+ + c-), at most 60 deg
+//      cast (mode 9): for 1 T after the last smell it swims on, then to and fro across the current, first to the side
+//      that smelled more, 0.75 L from where it lost the scent and 0.75 L further each time, from the third time also
+//      falling back downstream with 0.3 U_des; it turns round at an obstacle that it sees. A fish that has not smelled it yet
+//      swims to its target, without one it casts
 //   3. the target (X 192 id t x y z, linear in t): the wanted velocity over the ground is U_des towards
 //      the target (slower within 1.5 L; beyond, U_des/cos of the angle between axis and target up to
 //      60 deg, the closing speed on a detour) plus the velocity of the target as seen; the fish swims
@@ -136,6 +163,22 @@ public:
                const Eigen::Vector3d &U, const std::vector<double> *ll_p, const std::vector<double> &ll_s,
                const std::vector<int> &ll_side, const std::vector<double> *ll_ua = nullptr);
 
+    // hearing: the levels it flees from [m/s^2] (0: never); what the ear heard since the last decision, before decide
+    void set_ear(double flee_lo, double flee_hi) {flo_ = flee_lo; fhi_ = flee_hi; ear_ = true;}
+    void hear(double lo, double hi, const Eigen::Vector3d &dir) {hlo_ = lo; hhi_ = hi; hdir_ = dir;}
+    bool has_ear() const {return ear_;}
+
+    // smell: the scent it takes for a smell; what its nostrils read in a time step (cp: on the side of the lateral axis)
+    void set_nose(double c_th) {cth_ = c_th;}
+    void smell(double dt, double cp, double cm) {nT_ += dt; ncp_ += dt*cp; ncm_ += dt*cm;}
+    bool has_nose() const {return cth_>0.0;}
+    double nose_level() const {return cth_;}
+
+    // a learnt goal: its genes (6DOF_brain_net), learning on while it swims, the seed of its trials
+    void set_net(const std::vector<double> &genes, bool learn, unsigned long long seed) {net_.set(genes,learn,seed);}
+    bool has_net() const {return net_.on();}
+    const sixdof_brain_net &net() const {return net_;}
+
     // a decision at time t (current gait: frequency f, amplitude factor a, bias b): new targets
     struct decision {bool on = false; double t, f, a, b, ts; bool second = false; double t2, f2, a2, b2, ts2;};
     bool due(double t) const {return t>=t_start_ && t>=next_;}
@@ -149,7 +192,7 @@ public:
     static const std::vector<double> &rays();
 
     // the log line of the last decision
-    struct record {double t, tx, ty, tz, dist, psi, U, Ff, Fa, Fb, dpl, phd, dvis, s, cx, cy, cz, Uw; int mode; double wa = 0.0, slip = 0.0;};
+    struct record {double t, tx, ty, tz, dist, psi, U, Ff, Fa, Fb, dpl, phd, dvis, s, cx, cy, cz, Uw; int mode; double wa = 0.0, slip = 0.0; double hlo = 0.0, hhi = 0.0; double cp = 0.0, cm = 0.0;};
     const record &last() const {return rec_;}
     
     // what the brain perceived at the last decision (for an external brain, X 191): the mean axes in
@@ -162,6 +205,9 @@ public:
         bool target = false;
         std::vector<double> llp, rays, llua;
         double wa = 0.0, slip = 0.0;    // B1: the speed through the water from the probes, the slip
+        double hlo = 0.0, hhi = 0.0;    // the ear: the particle acceleration below 20 Hz and in 20-380 Hz [m/s^2]
+        Eigen::Vector3d hdir = Eigen::Vector3d::Zero();     // ... the direction of the sound
+        double cp = 0.0, cm = 0.0;      // the nostrils: the scent on both sides (+: the lateral axis)
     };
     const perception &perceived() const {return perc_;}
     const std::vector<double> &ll_s() const {return lls_;}
@@ -242,6 +288,27 @@ private:
 
     std::vector<double> lls_;
     std::vector<int> llside_;
+
+    // hearing: the levels, the last sound, the direction and the end of the flight
+    bool ear_ = false;
+    double flo_ = 0.0, fhi_ = 0.0, hlo_ = 0.0, hhi_ = 0.0, fend_ = -1.0e30;
+    Eigen::Vector3d hdir_ = Eigen::Vector3d::Zero(), fdir_ = Eigen::Vector3d::Zero();
+
+    // smell: the threshold, the scent read since the last decision, the time of the last smell (-1e30: never), the side that
+    // smelled more, the cast: its number, side, time of the last turn, the place where the scent was lost; the wanted
+    // velocity of the last surge, the threat of the last decision
+    double cth_ = 0.0, nT_ = 0.0, ncp_ = 0.0, ncm_ = 0.0, tsm_ = -1.0e30, ssd2_ = 1.0, cside_ = 0.0, tflip_ = -1.0e30, thr_ = 0.0;
+    int ncast_ = 0;
+    Eigen::Vector3d clost_ = Eigen::Vector3d::Zero(), vsurge_ = Eigen::Vector3d::Zero();
+    int scent_goal(double t, double s, const Eigen::Vector3d &ex, const Eigen::Vector3d &el, const Eigen::Vector3d &cur, int p0, int p1,
+                   bool has_t, double cp, double cm, Eigen::Vector3d &vw);
+
+    // the learnt goal: the network, the scent level of the last decision, the way to the target then, the free space seen
+    // at the last decision (ahead, to both sides, over D)
+    sixdof_brain_net net_;
+    double nl_ = -1.0, ndist_ = -1.0, nspd_ = 0.0, free_[3] = {1.0, 1.0, 1.0};
+    void net_goal(double t, double s, double Uw, const Eigen::Vector3d &ex, const Eigen::Vector3d &el, const Eigen::Vector3d &cur, int p0, int p1,
+                  bool has_t, const Eigen::Vector3d &r, double dist, double cp, double cm, Eigen::Vector3d &w);
 
     // the escape: the pressures, the axis and the velocity of the last step and its time step, the window of the
     // head signals (dt, dp+-/q, p_head/q per step; q through the water now)

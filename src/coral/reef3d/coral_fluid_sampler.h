@@ -25,14 +25,16 @@ Architect: Hans Bihs
 // ranks. Per point (REEF3D frame): u, v, w, z of the free surface, 1 if the point was sampled (0
 // elsewhere), z of the bed, 1 if the fluid flags breaking in the point's column (FNPF's breaking model, A 350;
 // 0 elsewhere), the velocity potential and 1 if the fluid has one (FNPF: Fi, for the dynamic pressure in CORAL; 0 for
-// NHFLOW). Above the free surface the velocity and the potential of the surface are taken, below the bed zero.
+// NHFLOW and SFLOW). Above the free surface the velocity and the potential of the surface are taken, below the bed zero.
 
 #ifndef CORAL_FLUID_SAMPLER_H_
 #define CORAL_FLUID_SAMPLER_H_
 
+#include<functional>
 #include<vector>
 
 class lexer;
+class fdm2D;
 class fdm_fnpf;
 class fdm_nhf;
 class ghostcell;
@@ -82,6 +84,25 @@ public:
 private:
     lexer *p_;
     fdm_nhf *d_;
+};
+
+// SFLOW: the depth-averaged velocities of the cells (U, V, the same at every height, W = 0), free surface WL + bed. With
+// mesh refinement or a multi-block grid (amr: the sflow_amr of the run) a point reads the finest grid that holds it, on a
+// curvilinear grid the quadrilateral of cell centres around it. fill: SFLOW on a device (N 60) brings the cells around the
+// points to the host first
+class coral_sampler_sflow : public coral_fluid_sampler
+{
+public:
+    using filler = std::function<void(const std::vector<double> &xyz)>;
+    coral_sampler_sflow(lexer *p, fdm2D *b, const amr_column_lookup *amr = nullptr, filler fill = nullptr)
+        : p_(p), b_(b), amr_(amr), fill_(std::move(fill)) {}
+    void sample(const std::vector<double>&, std::vector<double>&) override;
+    const char* name() const override {return "SFLOW";}
+private:
+    lexer *p_;
+    fdm2D *b_;
+    const amr_column_lookup *amr_;
+    filler fill_;
 };
 
 #endif

@@ -82,6 +82,12 @@ namespace coral
         // advance from t to t+h; on return the model holds the state at t+h.
         // false if Newton did not converge (the model is then back at t).
         bool step(model&, double t, double h);
+        // the same step in two parts, for a coupling that repeats it with other loads: solve() leaves the model at the
+        // solution at t+h without committing it; then accept() commits the step (step() = solve() and accept()), or
+        // retry() puts the model back to t, the next solve() starting from this solution and its Jacobian
+        bool solve(model&, double t, double h);
+        void accept(model&, double t, double h);
+        void retry(model&);
         // why the last step failed (empty after a step that converged): per Newton attempt the iterations,
         // the increments of the accelerations against the thresholds, and the reason (no convergence,
         // non-finite residual with its degree of freedom, non-finite increment)
@@ -128,6 +134,8 @@ namespace coral
         bool jac_ok_ = false;
         double jac_h_ = 0.0;
 
+        VecX u_;                       // the solution of solve() (accelerations, multipliers)
+        bool warm_ = false;            // the next solve() starts from u_
         VecX f_, in_, g_;
         MatX G_;
         std::string fail_;

@@ -1,0 +1,20 @@
+{
+ "description": "REEF3D::CORAL one-way in 3D (Z 40 1): the excitation and the slow drift (Newman) of a body longer than the waves (a bridge pontoon 53 m long, waves of 47 m, turned by 30 degrees) from the elevation and velocity of FNPF at 7 points along it (hydro ... excitation fluid line, needs patch Floating Bridge/0001); tank 240 m x 80 m, 20 m deep, 5 m cells, the waves everywhere from the start (I 30 1); REEF3D_CORAL/pontoon.dat compared.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 250,
+ "files": [
+  "coral.txt",
+  "pontoon.db"
+ ],
+ "tags": [
+  "3d",
+  "fnpf",
+  "coral"
+ ],
+ "covers": [
+  "hydro ... excitation fluid line",
+  "coral_sampler_fnpf: points along a body"
+ ],
+ "architect": "Hans Bihs"
+}

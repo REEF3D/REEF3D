@@ -1,0 +1,221 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+// REEF3D::CORAL: lifting surfaces: sails, wing sails and rotor sails in the wind, keels, rudders, daggerboards and
+// hydrofoils in the water; the loads by a nonlinear lifting line, all surfaces of one medium solved together.
+//
+// A surface is a straight quarter-chord line from its root to its tip on a body, cut in n elements (cosine spacing),
+// with a chord, a twist and a section. s: the unit vector along the line, turned upwards (s_z >= 0). The section
+// turns about it by the control angle delta (positive counterclockwise seen against s, for a mast: from above) from
+// the body's forward direction. Per element, with the velocity V of the medium relative to the element, normal to s:
+//   x_c the chord line towards the trailing edge, y_c = s x x_c,  alpha = atan2(V.y_c, V.x_c)
+//   lift along s x V, drag along V
+// Each element carries a horseshoe vortex: bound along the quarter-chord line, its two legs leaving the nodes along
+// the undisturbed relative flow (to infinity). Circulation (positive for a lift along s x V) from the section:
+//   Gamma = 1/2 |V| c cl(alpha, Re)      (rotor: 1/2 |V| D cl(k), k = |omega| R/|V|, its sign from the sense of rotation)
+//   V = V_inf - v_body + the velocities induced by all horseshoes
+// solved by Newton's method for all elements at once (from the last step's circulation; at the start from the
+// attached flow, cl held at its largest value; where Newton jumps or fails, by an implicit relaxation from the same
+// start). The surface's own legs are taken at the quarter-chord line, the horseshoes of the other surfaces for alpha
+// at the three-quarter chord point (the curvature of their flow over the chord: Pistolesi), and for the direction of
+// the force at the quarter-chord line (Kutta-Joukowski, so that the interaction itself makes no drag). At other
+// surfaces the bound vortex has a core of 0.1 chord and the legs one of the longest element of their surface (at
+// least 0.1 chord): the sheet behind a sail stays smooth where it passes another one. Force per length: rho Gamma s x
+// V + 1/2 rho c cd |V| V.
+// Behind stall (d cl/d alpha < 0) a lifting line with local sections has many solutions, with jumps from element to
+// element. The separation of a wing is not local: the loss of lift behind stall, cl_max - cl(alpha), is taken at the
+// angle of attack averaged along the surface with a Gaussian of one chord (and so are cd and cm where it acts).
+// It removes the jumps, does not depend on the number of elements and leaves the attached flow as it is; polars that
+// drop by more than about 0.1 per degree may still give stall cells of a few chords. In deep stall (a sail across the
+// wind, or in reversed flow) there is no lifting wake: the strength of the vortices fades from the section's
+// circulation at 30 deg of incidence to zero at 55 deg, the forces stay those of the polar. In time both follow with
+// Oye's lag, 6 c/(2 V) (coral_unsteady_aero.h).
+// Sections (lift_section): polars (coral_airfoil.h); rotor tables cl, cd [, cp] against the spin ratio; 'whole': the
+// coefficients are those of the whole surface (a wind tunnel's, a full-scale rotor's), with its induced drag and tip
+// loss in them: the surface then does not feel its own horseshoes, only those of the others; 'flip': a sail that
+// changes its camber with the tack (cl odd, cd even in alpha).
+// Plane z = z_p: the water surface or a deck as a wall (images of the horseshoes), a free surface at high Froude
+// number (images of the opposite sign, for foils close below it), or none. Legs then leave horizontally.
+// A surface that crosses the plane is cut there; the gap between its end and the plane closes over 0.15 chord.
+// Controls (once per converged step, held during it): a fixed angle or one from a table; incidence: the sail trimmed
+// to a given angle to the apparent wind at its area centre, on the side that drives the body forwards (its sign: the
+// side it drives to); helm: an autopilot on the body's heading; a rotor's speed, or its spin ratio to the apparent
+// wind (sense of rotation: driving forwards). rate and limits apply to them.
+// Quasi-steady but for the separation: the lag of the circulation and of the wake behind a change of the flow is left
+// out, as are the viscous wake of one surface on another, the hull's or superstructure's effect on the wind, and the
+// aeroelastic shape of soft sails (their section polars belong to a trimmed shape).
+// The medium is a wind_inflow: CORAL's wind for sails, a current for foils; later the resolved air of REEF3D.
+
+#ifndef CORAL_LIFTING_H_
+#define CORAL_LIFTING_H_
+
+#include"coral/core/coral_load.h"
+#include"coral/core/coral_body.h"
+#include"coral/aero/coral_airfoil.h"
+#include"coral/wind/coral_wind.h"
+#include<memory>
+#include<string>
+#include<vector>
+
+namespace coral
+{
+    struct lifting_section
+    {
+        std::string name;
+        bool rotor = false;                 // a rotating cylinder: k, cl, cd, cp below; else the polars of af
+        bool whole = false;                 // coefficients of the whole surface, not of a section
+        bool flip = false;                  // camber changes with the tack
+        airfoil af;
+        std::vector<double> k, kl, kd, kp;  // spin ratio (increasing), cl, cd, cp = P/(1/2 rho D L V^3)
+
+        // rows k cl cd [cp]; '#' and '!' start comments
+        static bool read_rotor(const std::string &file, lifting_section&, std::string &msg);
+        // coefficients (cp in cm for a rotor)
+        airfoil_coef coef(double x, double re) const;
+        double a_min = -3.2, a_max = 3.2;   // the angles of the largest negative and positive cl below 35 deg
+        void find_stall();
+    };
+
+    struct lifting_control
+    {
+        enum kind_t {fixed, table, incidence, helm, spin} kind = fixed;
+        double value = 0.0;                 // angle [rad] or speed [rad/s] (fixed), incidence [rad], heading [rad], spin ratio
+        std::vector<double> t, v;           // table: angle [rad] or speed [rad/s]
+        double Kp = 0.0, Kd = 0.0, Ki = 0.0;     // helm: delta = Kp (psi - psi_ref) + Kd r + Ki int
+        double rate = 0.0;                  // largest change per second, 0: none
+        double limit = 0.0;                 // largest |angle| or |speed|, 0: none
+    };
+
+    struct lifting_surface
+    {
+        std::string name;
+        int body = -1;
+        Vec3 root = Vec3::Zero(), tip = Vec3::UnitZ();       // quarter-chord line, global at the set-up
+        std::vector<double> eta, chord, twist;               // stations along it (0 .. 1), linear in between; twist [rad]
+        int n = 20;
+        double nu = 1.5e-5;                                  // for the Reynolds number of the polars
+        lifting_section section;
+        lifting_control control;
+        double mean_chord() const;
+    };
+
+    enum class image_plane {none, wall, free_surface};
+
+    // the velocity induced at p by a horseshoe of unit circulation: from infinity to a, a to b, b to infinity, the legs
+    // along the unit vectors ua and ub; core, core_bound: radii of the cores of the legs and of the bound part (0: none);
+    // wa, wb: weights of the legs
+    Vec3 horseshoe_velocity(const Vec3 &p, const Vec3 &a, const Vec3 &b, const Vec3 &ua, const Vec3 &ub, double core,
+                           double core_bound=0.0, double wa=1.0, double wb=1.0);
+
+    class lifting_system : public load
+    {
+    public:
+        lifting_system(std::shared_ptr<const wind_inflow>, double rho, image_plane, double z_plane, const std::string &name);
+        void add(const model&, const lifting_surface&);
+        int size() const {return (int)sf_.size();}
+
+        std::string name() const override {return name_;}
+        coupling_kind coupling() const override {return coupling_kind::local;}
+        void coupled_bodies(std::vector<int>&) const override;
+        void initialize(const model&, double t0) override;
+        void static_mode(const model&, double t, bool on) override;
+        void eval(const model&, double t, VecX &f) const override;
+        void commit(const model&, double t, double dt) override;
+        void channel_names(std::vector<std::string>&) const override;
+        void channel_values(const model&, double t, std::vector<double>&) const override;
+        void save_state(std::vector<double>&) const override;
+        bool load_state(const std::vector<double>&, size_t &k) override;
+        void tubes(const model&, std::vector<tube_shape>&) const override;
+
+        struct surface_result
+        {
+            Vec3 F = Vec3::Zero(), M = Vec3::Zero();         // global; the moment about the body's centre of gravity
+            Vec3 U = Vec3::Zero();                           // undisturbed relative flow, area mean
+            double CL = 0.0, CD = 0.0;                       // F across and along U (normal to the span) over 1/2 rho U^2 S
+            double P = 0.0;                                  // rotor: shaft power
+            double alpha = 0.0;                              // the chord's angle to U at the area centre [rad]
+        };
+        struct result
+        {
+            std::vector<surface_result> s;
+            VecX gamma;                                      // strength of the horseshoes, per element, surface by surface
+            std::vector<Vec3> F, M, P;                       // per element: force, moment, its point
+            std::vector<double> alpha;                       // effective angle of attack (rotor: spin ratio)
+            std::vector<double> drop;                        // loss of lift behind stall
+            std::vector<double> wake;                        // vortex strength over the section's circulation
+            int iterations = 0;
+            double residual = 0.0;                           // largest |residual| / largest |Gamma|
+            bool converged = true;
+        };
+        void solve(const model&, double t, result&) const;
+
+        double control(int i) const {return u_[i];}
+        void set_control(int i, double u) {u_[i] = u;}
+        const lifting_surface &surface(int i) const {return sf_[i].d;}
+        // elements for the output (coral_shape.h): the quarter-chord nodes, chord direction (leading edge) and chord
+        struct planform {std::vector<Vec3> node, chord; std::vector<double> c; int body; bool rotor;};
+        planform shape(const model&, int i) const;
+        long failed() const {return nfail_;}
+
+    private:
+        struct surf
+        {
+            lifting_surface d;
+            int i0 = 0;                          // first element
+            std::vector<Vec3> node, mid;         // body frame
+            std::vector<double> c, cn, tw, w;    // chord and twist at the mid points, chord at the nodes, element length
+            Vec3 s, x0;                          // span (upwards) and the chord direction at angle 0 (leading edge), body frame
+            double sgn = 1.0;                    // +1: root to tip along s
+            double area = 0.0;
+            Vec3 centre;                         // area centre, body frame
+        };
+        double target(const model&, const surf&, int i, double t, double dt) const;
+        Vec3 chord_dir(const surf&, const Mat3 &R, double angle) const;
+
+        std::shared_ptr<const wind_inflow> flow_;
+        double rho_;
+        image_plane plane_;
+        double zp_;
+        std::string name_;
+        std::vector<surf> sf_;
+        int n_ = 0;
+        std::vector<double> u_, integ_;          // control value per surface, the autopilot's integral
+        VecX gam_;                               // committed circulation: the start of the iteration
+        std::vector<double> drop_, wake_;        // committed loss of lift behind stall and part of the lifting wake
+        double tc_ = 0.0;                        // time of the committed state
+        bool started_ = false;                   // after initialize; before it steady
+        mutable long nfail_ = 0;
+    };
+
+    // a uniform stream (a current): the medium of foils
+    class uniform_inflow : public wind_inflow
+    {
+    public:
+        explicit uniform_inflow(const Vec3 &U) : U_(U) {}
+        Vec3 velocity(const Vec3&, double) const override {return U_;}
+        double hub_speed(double) const override {return U_.norm();}
+
+    private:
+        Vec3 U_;
+    };
+}
+
+#endif

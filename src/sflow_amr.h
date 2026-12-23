@@ -518,6 +518,13 @@ private:
     vector<fbed_tile> fbed;
     void fbed_read(lexer*, ghostcell*);
     bool fbed_mean(int, int, int, double&);
+    // G 60 2: the solid flags of the refined levels from the geometry of the grid file (sflow_amr_bed.cpp,
+    // fsolid_build): per level, the cells around the solids with the flag a uniform grid of that spacing has
+    // (DIVEMesh slice.cpp: solid where the centres of all its layers lie in a solid and the solid reaches the
+    // top of the domain); the other cells take the flag of their level-0 cell (flagl)
+    vector<unordered_map<uint64_t,signed char>> fsol;
+    void fsolid_build(lexer*, ghostcell*);
+    int flagl(int, int, int) override;
     void ini_patch_defaults(sflow_amr_patch&);
     // S 10 (sflow_amr_sed.cpp)
     sediment_f *sed0 = nullptr;

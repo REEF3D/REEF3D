@@ -47,6 +47,9 @@ namespace coral
     public:
         // samples K(k dt), k = 0 .. tmax/dt
         void compute(const hydro_db&, double tmax, double dt);
+        // K(t) (1 - t/tmax): the damping in the time domain is the database's smoothed by Fejer's kernel, nowhere negative,
+        // where a cut of the memory or of B at the highest frequency leaves ripples of both signs
+        void taper();
         MatX at(double t) const;      // linear interpolation, zero beyond tmax
         double dt() const {return dt_;}
         double tmax() const {return tmax_;}

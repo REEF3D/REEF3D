@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_break_si12_persist",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_break_si12_persist",
+ "same_as_rtol": 0.0001,
+ "description": "sflow_2d_break_si12_persist on the reference device in double (N 60 3): the semi-implicit step, A 246 1, A 248 1, within 0.0001 of the CPU run (needs the patches Metal GPU/SFLOW/0073 and 0074).",
+ "tags": [
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "breaking",
+  "semi_implicit",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): wave breaking (A 246) with the non-hydrostatic pressure, the semi-implicit step, A 246 1, A 248 1"
+ ],
+ "architect": "Hans Bihs"
+}

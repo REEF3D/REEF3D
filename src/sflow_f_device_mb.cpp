@@ -890,6 +890,25 @@ void sflow_f::device_mb_si_step(lexer *p, ghostcell *pgc)
     M.tlaunch += (mb_now()-ts0) - (M.tfill-tf0) - (M.tsolve-tv0) - (M.tedge-te0);
 }
 
+// A 233 1: the eta solve over all grids from the level extrapolated from the last two steps, when every grid has its
+// start value (si_begin); the cells around the grids and the ring from the cells they stand for. Otherwise all from zero
+bool sflow_f::device_mb_si_guess(const std::vector<sflow_device*> &D)
+{
+    bool guess = true;
+    for(auto d : D)
+    guess = guess && d->si_guess();
+
+    if(!guess)
+    {
+        for(auto d : D)
+        d->si_guess_off();
+        return false;
+    }
+
+    device_mb_fill_arrays({SIA_D},{});
+    return true;
+}
+
 // one eta system over all grids (reefamr::rsi_solve): CG on the increment of the level of the rows of all grids, the
 // scalars summed over the devices, the directions of the cells around a grid from the grids that hold them before every
 // matrix-vector product, the V-cycle of every grid with the cells around it out of the vectors (additive Schwarz); the
@@ -927,6 +946,8 @@ void sflow_f::device_mb_si_solve()
     M.iter = 0;
     M.passes = 0;
 
+    const bool guess = device_mb_si_guess(D);
+
     for(int pass=0; pass<wdmax; ++pass)
     {
         int cur = 2;
@@ -940,8 +961,9 @@ void sflow_f::device_mb_si_solve()
         wait_all();
         double rz = sum(cur), rr = sum(1);
 
+        // A 233 1: the tolerance relative to the residual of the zero start (sc 19 of the grids)
         if(r00<0.0)
-        r00 = rr;
+        r00 = (guess && sum(19)>0.0) ? sum(19) : rr;
 
         set(cur,rz);
 
@@ -1050,6 +1072,8 @@ void sflow_f::device_mb_si_solve_gpu()
     M.iter = 0;
     M.passes = 0;
 
+    const bool guess = device_mb_si_guess(D);
+
     for(int pass=0; pass<wdmax; ++pass)
     {
         int cur = 2;
@@ -1061,6 +1085,9 @@ void sflow_f::device_mb_si_solve_gpu()
         }
 
         sflow_device::mb_xsum(D,cur,1);
+        // A 233 1: the residual of the zero start over all grids (sc 19, for mb_cgini)
+        if(pass==0 && guess)
+        sflow_device::mb_xsum(D,19,-1);
 
         for(auto d : D)
         d->mb_cgini(r00);

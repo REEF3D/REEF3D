@@ -684,6 +684,86 @@ static void test_idle()
     check(r1.a == r0.a && r1.ap == r0.ap && r1.a > 0.05, fmt("operating element (Vy/Vx = 1): the inductions unchanged (a %.4f)", r1.a));
 }
 
+// static equilibrium of a turning rotor (static, static thrust): the drivetrain holds the rotor, its speed is kept; without
+// its aerodynamic loads the tower stays straight, with them it leans by the thrust's deflection; a parked rotor as before
+static void test_static_turning()
+{
+    std::cout<<"static equilibrium with a turning rotor"<<std::endl;
+    {
+        std::ofstream f("rotor_st_af.dat");
+        f<<"! plain polar\n";
+        const airfoil af = thin();
+        for(size_t i=0; i<af.tables[0].alpha.size(); ++i)
+            f<<af.tables[0].alpha[i]/deg<<" "<<af.tables[0].cl[i]<<" "<<af.tables[0].cd[i]<<" "<<af.tables[0].cm[i]<<"\n";
+        std::ofstream b("rotor_st_blade.dat");
+        const rotor_spec sp = design(10);
+        b<<"------- AERODYN v15.00.* BLADE DEFINITION INPUT FILE ----\ntest\n====== Blade Properties ====\n"
+         <<sp.stations.size()<<"   NumBlNds\nBlSpn BlCrvAC BlSwpAC BlCrvAng BlTwist BlChord BlAFID\n(m) (m) (m) (deg) (deg) (m) (-)\n";
+        for(const blade_station &s : sp.stations)
+            b<<s.r - 2.0<<" 0 0 0 "<<s.twist/deg<<" "<<s.chord<<" 1\n";
+    }
+    const double EI = 5.0e11, L = 88.0, zh = 90.0;
+    auto make = [&](coral_case &c, double rpm, const std::string &st)
+    {
+        char rp[32];
+        std::snprintf(rp, sizeof(rp), "%.6f", rpm);
+        c.read_string("time dt 0.05 end 1\n"
+                      "gravity 0 0 -9.81\n"
+                      "wind steady U 10 z_ref 90\n"
+                      "section s EA 1e12 EIy 5e11 EIz 5e11 GJ 4e11 m 1\n"
+                      "member t p1 0 0 0 p2 0 0 88 n 8 section s orient 1 0 0 end1 ground\n"
+                      "body nacelle mass 1000 cog 0 0 90\n"
+                      "joint top fixed t:8 nacelle point 0 0 88\n"
+                      "rotor rotor hub 0 0 90 axis 1 0 0 R_hub 2 blade rotor_st_blade.dat airfoils 1 rotor_st_af.dat \\\n"
+                      "   hub_mass 50000 hub_inertia 1e5 nacelle nacelle rpm " + std::string(rp) + " gearbox 50 gen_inertia 20 \\\n"
+                      "   shaft 1e9 1e6 generator k_omega2 0.1\n" + st + "\n", ".");
+    };
+    auto run = [&](coral_case &c, std::vector<std::string> &held)
+    {
+        const static_settings ss = c.static_settings_for(&held);
+        return static_solve(c.m, 0.0, ss);
+    };
+    const double om = OM*30.0/M_PI;
+    // static: no aerodynamic loads, the rotor held and still turning afterwards
+    coral_case a;
+    make(a, om, "static");
+    const int hub = a.m.find_body("rotor_hub"), top = a.m.find_body("t:8");
+    const Vec3 w0 = a.m.body(hub).w;
+    std::vector<std::string> held;
+    const static_result ra = run(a, held);
+    check(ra.converged && held.size()==1 && (a.m.body(hub).w - w0).norm() < 1e-12*w0.norm()
+          && std::fabs(a.m.body(top).x(0)) < 1e-6,
+          fmt("static: converged (%.0f iterations), the rotor held and turning at %.3f rpm after it, the tower straight (top %.1e m)",
+              ra.iterations, a.m.body(hub).w.norm()*30.0/M_PI, a.m.body(top).x(0)));
+    // static thrust: the thrust at the initial speed leans the tower
+    coral_case b;
+    make(b, om, "static thrust");
+    held.clear();
+    const double wb = b.m.body(hub).w.norm();
+    const static_result rb = run(b, held);
+    const rotor_spec sp = design(10);
+    const rotor_result rs = rotor_steady(steady_def(sp), U0, OM, 0.0, 1.225);
+    const double e = zh - L, u = rs.T*(L*L*L/3.0 + e*L*L/2.0)/EI;
+    const double x = b.m.body(top).x(0);
+    check(rb.converged && std::fabs(x/u - 1.0) < 0.03 && std::fabs(b.m.body(hub).w.norm() - wb) < 1e-12*wb,
+          fmt("static thrust: tower top %.4f m against T (L^3/3 + e L^2/2)/EI = %.4f m (thrust %.0f kN), still %.3f rpm",
+              x, u, rs.T/1e3, b.m.body(hub).w.norm()*30.0/M_PI));
+    // a parked rotor: not held, the loads at rest as before
+    coral_case p;
+    make(p, 0.0, "static");
+    held.clear();
+    p.static_settings_for(&held);
+    check(held.empty(), "a parked rotor is not held (static as before)");
+    // the input
+    auto err = [&](const std::string &st)
+    {
+        try {coral_case k; make(k, om, st);} catch(const std::exception &e) {return std::string(e.what());}
+        return std::string();
+    };
+    check(err("static warm").find("static takes nothing or thrust") != std::string::npos, "static warm: error");
+    std::remove("rotor_st_af.dat"); std::remove("rotor_st_blade.dat");
+}
+
 int main()
 {
     test_steady();
@@ -696,6 +776,7 @@ int main()
     test_gyroscopic();
     test_idle();
     test_input();
+    test_static_turning();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

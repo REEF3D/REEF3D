@@ -217,7 +217,8 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
         psolv->device_sweep_from(p->N62);
         psolv->device_sweep_qc(p->N69==1);
         if(p->N69==1 && p->mpirank==0)
-        cout<<"SEASTATE solver (N 69 1): the sweeps on the device with all quadrants of an iteration at the same time"<<endl;
+        cout<<"SEASTATE solver (N 69 1): the sweeps on the device with all quadrants of an iteration at the same time"
+            <<(n69auto ? " (the default with A 769 2)" : "")<<endl;
 
         // the device covers the other terms too (seastate_device::terms_supported; the source object comes later; 0101:
         // ST4, A 732 3, 4, as well)
@@ -447,6 +448,12 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     a767auto = (p->A767<0);
     if(p->A767<0)
     p->A767 = (p->N60>0) ? 1 : 0;
+
+    // N 69 not given: the quadrants at the same time on the device with the conservative DIA (A 769 2), where it was the
+    // faster order in the cases measured (stages 31 and 35 of handoff 11), else one after the other
+    n69auto = (p->N69<0);
+    if(p->N69<0)
+    p->N69 = (p->N60>0 && p->A769==2) ? 1 : 0;
 
     if(p->A700!=1 && p->A700!=2)
     msg = "A 700: mode must be 1 (nonstationary) or 2 (stationary)";

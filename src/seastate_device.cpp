@@ -39,6 +39,35 @@ namespace
     const double dia_lambda = 0.25, dia_C = 3.0e7;      // as seastate_source.cpp
     const double tail_p = 4.0;
 
+    // the DIA of A 769 2 of a cell (slot >= 0) as one threadgroup of the GPU computes it (k_mpcell, k_cmpcell): the
+    // phases of its items one after the other
+    void sdm_cell(const sdk_kern::sdk_par &K, const sdk_kern::sdt_par &T, int c, const float *Nc, const float *qt,
+                  const float *fr, const float *cp, const float *A, const float *B, const int *slot, float *NS, const int *cs,
+                  const int *col, float *kept, float *tg)
+    {
+        using namespace sdk_kern;
+        const int nj = sdm_nj(K), n = 2*nj*K.ndir;
+        std::vector<sdm_own> own;
+        own.resize(size_t(n));
+        std::vector<sdm_col> cl;
+        cl.resize(size_t(K.ndir));
+
+        for(int m=0; m<K.ndir; ++m)
+        {
+        cl[m] = sdm_cols(K,m);
+            for(int j=0; j<nj; ++j)
+            sdm_load(K,T,j,m,Nc,qt,fr,tg);
+        }
+        for(int i=0; i<n; ++i)
+        own[i] = sdm_inter(K,cl[i%K.ndir],i/K.ndir,i%K.ndir,cp[16*c+8],fr,tg);
+        for(int i=0; i<n; ++i)
+        own[i] = sdm_pass1(K,T,cl[i%K.ndir],c,i/K.ndir,i%K.ndir,fr,A,B,slot[c],NS,cs,col,kept,tg,own[i]);
+        for(int i=0; i<n; ++i)
+        sdm_fold(K,i/K.ndir,i%K.ndir,own[i],tg);
+        for(int i=0; i<n; ++i)
+        sdm_pass2(K,T,cl[i%K.ndir],c,i/K.ndir,i%K.ndir,fr,cs,col,kept,tg,own[i]);
+    }
+
     // the reference device (N 60 2): the kernels in loops, the cells shared out to threads
     class seastate_device_reference final : public seastate_device
     {
@@ -72,6 +101,7 @@ namespace
             }
             W.assign(nt,std::vector<float>(size_t(K.nrow)*K.ndir*(mp ? 6 : 8),0.0f));
             mpcell = mp && sdk_kern::sdm_fits(K)!=0;
+            mpdia = mpcell;
             vtg.assign(nt,std::vector<float>(mpcell ? size_t(sdk_kern::sdm_floats(K)) : 1,0.0f));
 
             pk = vk.data(); pd = vd.data();
@@ -132,7 +162,11 @@ namespace
             vus.assign(3*size_t(nslot),0.0f);
             vcs.assign(nslot,0);
             vn0.assign(mp ? size_t(nslot)*g.nbin : 1,0.0f);
-            vkept.assign(size_t(nslot)*2*g.nsig*width,0.0f);
+            // 0107: the kept terms from the first fill that keeps them (kept_alloc)
+            nkept = size_t(nslot)*2*g.nsig*width;
+            vkept.clear();
+            pkept = nullptr;
+            tlocal = (T.dia==0 && !mp && T.tri==0 && T.st4==0);
             vcp.assign(16*size_t(nslot),0.0f);
             vrc.assign(4*size_t(nslot)*g.nsig,0.0f);
             vrows.assign(size_t(nslot)*g.nsig,0.0f);
@@ -142,7 +176,7 @@ namespace
             vSB.assign(1,0.0f);
             vSlot.assign(1,-1);
             }
-            pcg = vcg.data(); pus = vus.data(); pcs = vcs.data(); pn0 = vn0.data(); pkept = vkept.data(); pcp = vcp.data();
+            pcg = vcg.data(); pus = vus.data(); pcs = vcs.data(); pn0 = vn0.data(); pcp = vcp.data();
             bytes += 4.0*(double(vcg.size()+vus.size()+vcs.size()+vn0.size()+vkept.size()+vcp.size()+vrc.size()+vrows.size()));
             // 0101: ST4, the state per cell, the first frequency of the tail per slot, the scratch of sds_wind per thread
             vs4.assign(16*size_t(nslot),0.0f);
@@ -170,15 +204,19 @@ namespace
             sdt_par Tn = T;
             Tn.ncell = n;
             Tn.rdt = rdt;
+            // 0107: no kept terms where the sweeps evaluate them (jit); else kept from here on
+            Tn.jit = jit ? 1 : 0;
+            if(!jit)
+            kept_alloc();
             // the kernels read the spectra and N_old from the pools (the gather only k and c_g): with k_mpcell, and
             // without the DIA (the other source terms alone)
             Tn.pool = (gather && (mp ? mpcell : T.dia==0)) ? 1 : 0;
-            if(Tn.pool==1 && qread && !mp && !wq.empty())
+            if(Tn.pool==1 && qread && (!mp || mpcell) && !wq.empty())
             Tn.pool = 2;
             if(Tn.pool==0 || T.dia!=0 || mp)
             cell_arrays(err);
             const float *rN = Tn.pool==2 ? wq.data() : (Tn.pool!=0 ? wN : pN);
-            const float *rN0 = Tn.pool!=0 ? wN0 : pn0;
+            const float *rN0 = Tn.pool==2 ? n0q() : (Tn.pool!=0 ? wN0 : pn0);
 
             auto work = [&](int t)
             {
@@ -201,7 +239,11 @@ namespace
                     {
                     Kc.cell0 = c;
 
+                    // 0106: from the quadrant blocks the rows are the sums the sweeps keep
                     for(int l=0; l<T.nsig; ++l)
+                    if(Tn.pool==2 && rsload)
+                    sdt_rsrows(Tn,c,l,pcs,wrs.data(),vrows.data());
+                    else
                     sdt_rows(Tn,c,l,rN,pcs,woff.data(),wtab.data(),vrows.data());
 
                     // 0101: ST4 before the other terms (one lane, the order of seastate_st4)
@@ -222,6 +264,7 @@ namespace
                         sdk_gather(Kc,m,l,0,fr.data(),w,vA.data(),vB.data());
                         }
 
+                    if(Tn.jit==0)
                     for(int m=0; m<T.ndir; ++m)
                     sdt_bins(Tn,c,m,rN,rN0,woff.data(),woff0.data(),pk,pus,pcs,tf.data(),col.data(),pcp,vrc.data(),vA.data(),vB.data(),wtab.data(),pkept,
                              vSA.data(),vSB.data());
@@ -231,19 +274,8 @@ namespace
                         // stage 8: the DIA of A 769 2 of the cell as one threadgroup of the GPU computes it
                         float *tg = vtg[t].data();
                         if(vSlot[c]>=0)
-                        {
-                        for(int b=0; b<K.nbin; ++b)
-                        sdm_load(b,rN + sdt_nb(Tn,c,pcs,woff.data()),tg);
-                        for(int l=0; l<K.nsig; ++l)
-                        sdm_row(K,l,fr.data(),tg);
-                        sdm_cons(K,c,pk,pd,tg);
-                        for(int i=0; i<K.nrow*K.ndir; ++i)
-                        sdm_s(K,i,fr.data(),tg);
-                        for(int b=0; b<K.nbin; ++b)
-                        sdm_pass1(K,Tn,c,b,fr.data(),vSA.data(),vSB.data(),vSlot.data(),vNS.data(),pcs,col.data(),pkept,tg);
-                        for(int b=0; b<K.nbin; ++b)
-                        sdm_pass2(K,Tn,c,b,fr.data(),pcs,col.data(),pkept,tg);
-                        }
+                        sdm_cell(K,Tn,c,rN + sdt_nb(Tn,c,pcs,woff.data()),wtab.data(),fr.data(),pcp,vSA.data(),vSB.data(),vSlot.data(),
+                                 vNS.data(),pcs,col.data(),pkept,tg);
                         }
                         else if(mp)
                         {
@@ -302,10 +334,23 @@ namespace
             whj.assign(swn,0.0f); wact.assign(12*swn*ns,0.0f);
             wq.assign(size_t(swn)*K.nbin,0.0f);
             pq = wq.data();
+            // 0106: the sums of the rows per quadrant, act summed per slot (4 quadrants, N 69 1)
+            // 0107: per slot the cell of the fill and the marks of the scaled cells, the factor of the scaling
+            wjx.assign(5*size_t(swn),0);
+            for(int s=0; s<swn; ++s)
+            wjx[5*size_t(s)] = -1;
+            wsc.assign(swn,1.0f);
+            pjx = wjx.data();
+            psc = wsc.data();
+            wrs.assign(4*swn*ns,0.0f);
+            wasum.assign(12*size_t(swn),0.0f);
+            prs = wrs.data();
+            pasum = wasum.data();
             poff = woff.data(); poff0 = woff0.data(); pnb = wnb.data(); pneed = wneed.data();
             pscg = wcg.data(); psk = wk.data(); par = war.data(); pdd = wdd.data(); phj = whj.data(); pact = wact.data();
             pcu = wcu.data();
-            bytes += 4.0*double(woff.size()*2 + wnb.size() + wneed.size() + wcg.size()*3 + wdd.size() + whj.size() + wact.size() + wq.size());
+            bytes += 4.0*double(woff.size()*2 + wnb.size() + wneed.size() + wcg.size()*3 + wdd.size() + whj.size() + wact.size() + wq.size()
+                                + wrs.size() + wasum.size());
             sset = true;
             return true;
         }
@@ -331,6 +376,7 @@ namespace
             using namespace sdk_kern;
             const auto t0 = std::chrono::steady_clock::now();
             sdw_par P = sweep_par(Q);
+            const sdt_par Tj = T;           // 0107: the constants of the terms for the rows (P.jit)
             const std::vector<int> &dg = wdiag[Q.q], &st = wds[Q.q];
             if(wB.empty()) sw_bnd(1);
             // 0101: a cell scaled in a quadrant after the first (mode 1) takes the tail of ST4 of its new terms in this
@@ -345,7 +391,7 @@ namespace
             // 0094: the cells the maximum energy scales; 0103: all before the first diagonal: the scaling and the terms of a
             // cell need its own spectrum alone, and the cells of the diagonals before it do not read it (upwind)
             if(!capv.empty())
-            caps(0,int(capv.size()),Q.ma,Q.nq);
+            caps(0,int(capv.size()),Q.ma,Q.nq,P.rdt);
             for(size_t d=size_t(std::max(d0,0)); d<de; ++d)
             {
             const int a = st[d], n = st[d+1]-st[d];
@@ -378,16 +424,16 @@ namespace
                         if(l<lt)
                         sdw_solve(P,s0,l,wq.data(),n0q(),pkept,wcg.data(),wk.data(),
                                   war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
-                                  wact.data(),nullptr,wcu.data(),P.fs!=0 ? X.data() : nullptr);
+                                  wact.data(),nullptr,wcu.data(),P.fs!=0 ? X.data() : nullptr,wrs.data(),Tj,tf.data(),pcp,vrc.data(),pus,wjx.data(),wsc.data(),vcp2.data(),vrc2.data());
                         // 0101: the diagnostic tail of ST4 (k_sweepf after its barrier)
                         if(P.tail!=0)
                         for(int l=lt; l<K.nsig; ++l)
-                        sdw_tail(P,s0,l,lt,wq.data(),wcg.data(),wk.data(),wtab.data(),wneed.data(),wact.data());
+                        sdw_tail(P,s0,l,lt,wq.data(),wcg.data(),wk.data(),wtab.data(),wneed.data(),wact.data(),wrs.data());
                     }
                     else
                     sdw_solve(P,dg[a + x/K.nsig],x%K.nsig,wq.data(),n0q(),pkept,wcg.data(),wk.data(),
                               war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
-                              wact.data(),nullptr,wcu.data(),nullptr);
+                              wact.data(),nullptr,wcu.data(),nullptr,wrs.data(),Tj,tf.data(),pcp,vrc.data(),pus,wjx.data(),wsc.data(),vcp2.data(),vrc2.data());
                     }
                 };
                 if(nth<=1)
@@ -405,6 +451,9 @@ namespace
             capv.clear();
             for(const auto &x : tkeep)
             vstail[size_t(x.first)] = x.second;
+            // 0106: act summed per slot after the last diagonal
+            if(P.act!=0 && d1<0)
+            asums(P,wact.data(),wasum.data());
             sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
             return true;
         }
@@ -421,6 +470,7 @@ namespace
             wTe.assign(size_t(swn)*4*ns*2,0.0f);
             const size_t astr = size_t(3)*swn*K.nsig;
             const std::vector<int> &st = qc_lists(qs,nq);
+            const sdt_par Tj = T;
             const int nst = int(st.size())-1;
             const int e1 = (k1<0) ? nst : std::min(nst,k1);
 
@@ -478,7 +528,7 @@ namespace
                     const int qq = capv[ci].q;
                     while(cj<capv.size() && capv[cj].step==k && capv[cj].q==qq)
                     ++cj;
-                    caps(int(ci),int(cj),Q[qq].ma,Q[qq].nq);
+                    caps(int(ci),int(cj),Q[qq].ma,Q[qq].nq,Q[qq].rdt);
                     ci = cj;
                 }
             const int a = st[k], nw = (st[k+1]-st[k])*K.nsig;
@@ -487,10 +537,14 @@ namespace
                 const int it = a + x/K.nsig, q = qcq[size_t(it)];
                 sdw_solve(PP[q],qcs[size_t(it)],x%K.nsig,wq.data(),n0q(),pkept,wcg.data(),wk.data(),
                           war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
-                          wact.data()+size_t(q)*astr,wTe.data(),wcu.data(),nullptr);
+                          wact.data()+size_t(q)*astr,wTe.data(),wcu.data(),nullptr,wrs.data(),Tj,tf.data(),pcp,vrc.data(),pus,wjx.data(),wsc.data(),vcp2.data(),vrc2.data());
                 });
             }
             capv.clear();
+            if(k1<0)
+            for(int k=0; k<nq; ++k)
+            if(PP[qs[k]].act!=0)
+            asums(PP[qs[k]],wact.data()+size_t(qs[k])*astr,wasum.data()+size_t(qs[k])*3*swn);
             sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
             return true;
         }
@@ -499,6 +553,12 @@ namespace
         bool cap_set(const std::vector<seastate_cap> &v, std::string&) override
         {
             capv = v;
+            // 0107: the parameters of a cell scaled for one quadrant alone
+            if(jit)
+            {
+            vcp2.assign(16*std::max<size_t>(1,v.size()),0.0f);
+            vrc2.assign(4*size_t(K.nsig)*std::max<size_t>(1,v.size()),0.0f);
+            }
             capE.assign(std::max<size_t>(1,v.size()),0.0f);
             capS.assign(std::max<size_t>(1,v.size()),0);
             pcapE = capE.data();
@@ -520,6 +580,15 @@ namespace
                 if(wq0.size()!=wq.size())
                 wq0.assign(wq.size(),0.0f);
                 qcopy(true,const_cast<float*>(wN0),woff0.data(),wq0.data());
+            }
+            // 0106: the sums of the rows of the blocks just loaded
+            if(rsload)
+            {
+                using namespace sdk_kern;
+                sdw_par P;
+                std::memset(&P,0,sizeof(P));
+                P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin;
+                slots([&](int s) {for(int l=0; l<K.nsig; ++l) sdw_rsum(P,s,l,wq.data(),wtab.data(),wrs.data());});
             }
             return true;
         }
@@ -544,6 +613,9 @@ namespace
                 for(int s=s0; s<std::min(s0+64,swn); ++s)
                 {
                 for(int l=0; l<K.nsig; ++l)
+                if(rsload)
+                sdh_rs(P,s,l,wrs.data(),hw.data(),whpart.data());
+                else
                 sdh_row(P,s,l,wq.data(),wtab.data(),hw.data(),whpart.data());
                 sdh_slot(P,s,whpart.data(),whs.data());
                 }
@@ -566,14 +638,57 @@ namespace
 
     private:
 
-        std::vector<float> wTe, wq, wq0, whpart, whs;
+        std::vector<float> wTe, wq, wq0, whpart, whs, wrs, wasum, wsc, vcp2, vrc2;
+        std::vector<int> wjx;
+        size_t nkept = 0;
+
+        void kept_make() override {kept_alloc();}
+
+        // 0107: the kept terms, from the first fill that keeps them
+        void kept_alloc()
+        {
+            if(!vkept.empty() || nkept==0)
+            return;
+            vkept.assign(nkept,0.0f);
+            pkept = vkept.data();
+            bytes += 4.0*double(nkept);
+        }
+
+        // f(slot) for all slots on the threads
+        void slots(const std::function<void(int)> &f)
+        {
+            std::atomic<int> next(0);
+            auto work = [&](int)
+            {
+                for(;;)
+                {
+                const int s0 = next.fetch_add(64,std::memory_order_relaxed);
+                if(s0>=swn)
+                break;
+                for(int s=s0; s<std::min(s0+64,swn); ++s)
+                f(s);
+                }
+            };
+            std::vector<std::thread> th;
+            for(int t=1; t<nt && t*64<swn; ++t)
+            th.emplace_back(work,t);
+            work(0);
+            for(auto &x : th)
+            x.join();
+        }
+
+        // 0106: act of a sweep summed per slot (k_asum)
+        void asums(const sdk_kern::sdw_par &P, const float *act, float *asum)
+        {
+            slots([&](int s) {sdk_kern::sdw_asum(P,s,act,asum);});
+        }
         std::vector<seastate_cap> capv;
         std::vector<float> capE;
         std::vector<int> capS;
 
         // 0094: the entries a .. b-1 (one step and quadrant: directions ma .. ma+nq-1) as the kernels of the GPU do
         // them: scaled (k_cscale), then their terms (k_crows, k_ccell, k_cbins); the cells of a step are independent
-        void caps(int a, int b, int ma, int nq)
+        void caps(int a, int b, int ma, int nq, float rdt)
         {
             using namespace sdk_kern;
             sdw_par P;
@@ -581,6 +696,8 @@ namespace
             P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
             sdt_par Tn = T;
             Tn.pool = 1;
+            Tn.rdt = rdt;
+            Tn.jit = jit ? 1 : 0;
             std::vector<float> dum(1,0.0f);
             auto one = [&](int e)
             {
@@ -592,6 +709,11 @@ namespace
                 pcp[x.cell*16+14] = tg[size_t(K.nsig)];
                 for(int b=0; b<K.nbin; ++b)
                 sdc_scale(P,x.slot,b,wtab.data(),wq.data(),wN,woff.data(),tg.data());
+                for(int l=0; l<K.nsig; ++l)
+                sdc_rs(P,x.slot,l,tg[size_t(K.nsig)],wrs.data());
+                // 0107: the factor that scaled the spectrum since the parameters of the cell were written
+                if(tg[size_t(K.nsig)]<1.0f)
+                wsc[size_t(x.slot)] *= tg[size_t(K.nsig)];
                 if(!(x.mode==3 || capS[size_t(e)]!=0))
                 return;
                 for(int l=0; l<K.nsig; ++l)
@@ -609,15 +731,43 @@ namespace
                 sds_wind(Sc,Tn,x.cell,0,1,st4t.data(),wN,pcs,woff.data(),wtab.data(),pk,pcg,vrows.data(),ps4,pus,vstail.data(),
                          col.data(),pkept,tg4.data());
                 }
+                // 0107 (no kept terms): scaled for this quadrant alone, the parameters for its sweep beside those of the cell
+                if(Tn.jit!=0 && x.mode<2)
+                {
+                sdc_cellalt(Tn,e,x.slot,x.cell,x.q,vrows.data(),pk,pcg,pd,pus,pcs,tf.data(),pcp,vSlot.data(),ps4,wjx.data(),
+                            vcp2.data(),vrc2.data());
+                return;
+                }
                 sdt_cell(Tn,x.cell,vrows.data(),pk,pcg,pd,pus,pcs,tf.data(),pcp,vrc.data(),vSlot.data(),ps4);
                 sdc_unscale(Tn,x.cell,pcp);
                 pcp[x.cell*16+1] = float(int(pcp[x.cell*16+1]) | 1);
                 if(x.mode>=2)
                 whj[size_t(x.slot)] = pcp[x.cell*16+2];
+                // 0107: the parameters of the cell are those of the scaled spectrum now
+                if(Tn.jit!=0)
+                {
+                wsc[size_t(x.slot)] = 1.0f;
+                return;
+                }
+                // 0104: with the DIA of A 769 2 the terms of all directions, those of the quadrant kept (mode 1)
+                const bool dmp = mp && mpcell;
+                sdt_par Tc = Tn;
+                Tc.wa = ma;
+                Tc.wn = x.mode>=2 ? 0 : nq;
+                if(dmp)
+                vSlot[size_t(x.cell)] = pcp[x.cell*16]>0.0f ? x.slot : -1;
                 for(int m=0; m<K.ndir; ++m)
-                if(x.mode>=2 || (m>=ma && m<ma+nq))
-                sdt_bins(Tn,x.cell,m,wN,wN,woff.data(),woff.data(),pk,pus,pcs,tf.data(),col.data(),pcp,vrc.data(),
-                         dum.data(),dum.data(),wtab.data(),pkept,dum.data(),dum.data());
+                if(dmp || sdt_kw(Tc,m))
+                sdt_bins(Tc,x.cell,m,wN,dmp ? wN0 : wN,woff.data(),dmp ? woff0.data() : woff.data(),pk,pus,pcs,tf.data(),
+                         col.data(),pcp,vrc.data(),dum.data(),dum.data(),wtab.data(),pkept,dmp ? vSA.data() : dum.data(),
+                         dmp ? vSB.data() : dum.data());
+                if(dmp && vSlot[size_t(x.cell)]>=0)
+                {
+                    std::vector<float> tm(size_t(sdm_floats(K)),0.0f);
+                    float *tgm = tm.data();
+                    sdm_cell(K,Tc,x.cell,wN + sdt_nb(Tc,x.cell,pcs,woff.data()),wtab.data(),fr.data(),pcp,vSA.data(),vSB.data(),
+                             vSlot.data(),vNS.data(),pcs,col.data(),pkept,tgm);
+                }
             };
             std::atomic<int> next(a);
             auto work = [&](int)
@@ -711,6 +861,7 @@ namespace
             P.q = Q.q; P.ma = Q.ma; P.nq = Q.nq; P.mlo = Q.mlo; P.mhi = Q.mhi; P.col0 = Q.col0; P.refr = Q.refr;
             P.lim = Q.lim; P.hasnup = Q.hasnup; P.act = Q.act; P.so = Q.so; P.cur = Q.cur; P.fs = Q.fs;
             P.tail = (Q.tail!=0 && T.st4!=0) ? 1 : 0;
+            P.jit = jit ? 1 : 0;
             P.rdt = Q.rdt; P.limiter = Q.limiter; P.limdt = Q.limdt;
             P.grav = float(grav); P.pi = float(pi);
             return P;
@@ -917,7 +1068,7 @@ void seastate_device::tables(const seastate_grid &g, void *Kv, std::vector<float
     K.ors = K.otps + lhi + 1;
     K.oaf = K.ors + g.nsig;
     K.omp = K.oaf + K.nrow;
-    fr.assign(size_t(K.omp + 16*K.nrow),0.0f);
+    fr.assign(size_t(K.omp + 17*K.nrow),0.0f);
 
     const double smax = g.sig[g.nsig-1], se = smax*std::sqrt(g.ratio);
     const double fachfr = std::pow(g.ratio,-tail_p);
@@ -960,6 +1111,7 @@ void seastate_device::tables(const seastate_grid &g, void *Kv, std::vector<float
         fr[K.omp+16*l+k] = float(cg2*c[k]);
         fr[K.omp+16*l+8+k] = float(h[k]);
         }
+    fr[K.omp+16*K.nrow+l] = float(cg2);
     }
 
     // the tail of the moments, as factors of el dsig of the last frequency (seastate_source::moments)

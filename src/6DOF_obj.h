@@ -539,6 +539,8 @@ protected:
                       const std::vector<double>* =nullptr);
     sixdof_brain_link *brain_link_ = nullptr;        // external brain (X 191), rank 0
     bool brain_due(lexer*) const;
+    int ear_n_ = -1;                                 // its ear in the underwater sound (W 60)
+    void ear_place();
     ofstream printbrain;
 };
 

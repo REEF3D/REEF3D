@@ -431,6 +431,11 @@ public:
     void mb_wd_end();
     long mb_changed(const std::vector<long> &rows) const;   // rows whose pattern changed in the last pass
     double si_tol() const {return stol;}
+    //  A 233 1: the eta solve of this step starts from the extrapolated level (si_begin); si_guess_off: from zero after
+    //  all (multi-block: every grid starts the same way); the residual of the zero start (sc 19) after si_rows_guess
+    bool si_guess() const {return sguse;}
+    void si_guess_off();
+    double si_rr_zero(double rr) const {const double z=get(SIA_SC,19); return (sguse && z>0.0) ? z : rr;}
     int si_wdmax() const {return wdmax;}
     void mb_set_counts(int it,int wd) {siter=it; swd=wd;}   // the iterations and passes of the solve over all blocks
     //  the cells dq take the arrays a (numbers) and ab (bytes) of the cells sq of src
@@ -497,6 +502,9 @@ private:
     long bytes=0;
     bool si=false;           // the semi-implicit step
     bool sfirst=true;        // its first step
+    bool sguess=false;       // A 233 1: the eta solve (hydrostatic) starts from the level extrapolated from the last two steps
+    bool sguse=false;        // ... in this step (not the first step, the time step within 0.2 to 5 times the last one)
+    void si_rows_guess(bool mask);   // ... the rows of the first solve: r.r of the zero start into sc 19, then r = r1 - A d
     int le=0;                // the arrays of the level of the current state (the semi-implicit step: 0 and 1 in turn)
     std::vector<int> slx, sly;   // cells of the levels of the eta solve
     int snb=0;               // partial sums per row

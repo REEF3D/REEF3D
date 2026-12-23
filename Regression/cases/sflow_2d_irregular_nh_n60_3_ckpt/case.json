@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_irregular_nh_n60_3",
+ "ctrl_add": [
+  "P 48 120",
+  "P 49 0"
+ ],
+ "description": "sflow_2d_irregular_nh_n60_3 with a checkpoint at step 120: the uninterrupted run of sflow_2d_irregular_nh_n60_3_restart.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "device",
+  "checkpoint"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): checkpoints with irregular waves on the device"
+ ],
+ "architect": "Hans Bihs"
+}

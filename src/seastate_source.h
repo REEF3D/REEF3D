@@ -282,6 +282,8 @@ public:
     // (ecWAM); lag_tauw(), lag_tauwdir(), lag_ustar(): the state after compute() for the next time step (0 without wind)
     bool lags() const {return prm.st4 && prm.wind;}
     void lag(double tw, double twd, double us) {if(prm.st4) st4s.lag(tw,twd,us);}
+    // 0109: the start of the fixed point of ST4 in the next compute() (seastate_st4::warm)
+    void warm(double tw, double twd) {if(prm.st4) st4s.warm(tw,twd);}
     double lag_tauw() const {return (prm.st4 && prm.wind && prm.U10>0.0 && !st4s.calmed) ? st4s.tauw : 0.0;}
     double lag_tauwdir() const {return (prm.st4 && prm.wind && prm.U10>0.0 && !st4s.calmed) ? st4s.tauwdir : 0.0;}
     double lag_ustar() const {return (prm.st4 && prm.wind && prm.U10>0.0 && !st4s.calmed) ? st4s.ust : 0.0;}

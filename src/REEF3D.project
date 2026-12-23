@@ -91,6 +91,8 @@
       </VirtualDirectory>
       <VirtualDirectory Name="Stationary">
         <File Name="solver_void.h"/>
+        <File Name="sound_cfd.h"/>
+        <File Name="sound_field.h"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Sparse Matrix">
         <File Name="matrix_diag_hash.h"/>
@@ -903,6 +905,7 @@
           <File Name="coral/core/coral_fdjac.h"/>
           <File Name="coral/core/coral_force.h"/>
           <File Name="coral/core/coral_gravity.h"/>
+          <File Name="coral/core/coral_interface_qn.h"/>
           <File Name="coral/core/coral_linsolve.h"/>
           <File Name="coral/core/coral_load.h"/>
           <File Name="coral/core/coral_model.h"/>
@@ -921,7 +924,15 @@
           <File Name="coral/structure/coral_frame.h"/>
           <File Name="coral/structure/coral_linear6.h"/>
           <File Name="coral/structure/coral_modal.h"/>
+          <File Name="coral/structure/coral_contact.h"/>
+          <File Name="coral/structure/coral_curve.h"/>
+          <File Name="coral/structure/coral_mass_transfer.h"/>
           <File Name="coral/structure/coral_spring.h"/>
+          <File Name="coral/structure/coral_winch.h"/>
+          <File Name="coral/structure/coral_shell.h"/>
+          <File Name="coral/structure/coral_shell_mesh.h"/>
+          <File Name="coral/structure/coral_hawser.h"/>
+          <File Name="coral/structure/coral_fender.h"/>
           <File Name="coral/structure/coral_superelement.h"/>
           <File Name="coral/structure/coral_blade_table.h"/>
           <File Name="coral/structure/coral_drivetrain.h"/>
@@ -945,6 +956,7 @@
           <File Name="coral/aero/coral_rotor_aero.h"/>
           <File Name="coral/aero/coral_rotor_tune.h"/>
           <File Name="coral/aero/coral_wake.h"/>
+          <File Name="coral/aero/coral_lifting.h"/>
           <File Name="coral/aero/coral_unsteady_aero.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Control">
@@ -956,9 +968,13 @@
           <File Name="coral/hydro/coral_fluid_excitation.h"/>
           <File Name="coral/hydro/coral_fk_load.h"/>
           <File Name="coral/hydro/coral_float_point.h"/>
+          <File Name="coral/hydro/coral_ship_sections.h"/>
+          <File Name="coral/hydro/coral_passing_ship.h"/>
+          <File Name="coral/hydro/coral_hull_flow.h"/>
           <File Name="coral/hydro/coral_fluid_load.h"/>
           <File Name="coral/hydro/coral_hydro_db.h"/>
           <File Name="coral/hydro/coral_hull_slam.h"/>
+          <File Name="coral/hydro/coral_hull_calm.h"/>
           <File Name="coral/hydro/coral_hydro_load.h"/>
           <File Name="coral/hydro/coral_member_fluid_load.h"/>
           <File Name="coral/hydro/coral_member_morison.h"/>
@@ -968,6 +984,8 @@
           <File Name="coral/hydro/coral_radiation.h"/>
           <File Name="coral/hydro/coral_roll_damping.h"/>
           <File Name="coral/hydro/coral_sampled_kinematics.h"/>
+          <File Name="coral/hydro/coral_sheet_flow.h"/>
+          <File Name="coral/hydro/coral_sheet_fluid.h"/>
           <File Name="coral/hydro/coral_waves.h"/>
           <File Name="coral/hydro/coral_strip_hydro.h"/>
         </VirtualDirectory>
@@ -980,6 +998,7 @@
           <File Name="coral/panel/coral_panel_rankine.h"/>
           <File Name="coral/panel/coral_panel_resistance.h"/>
           <File Name="coral/panel/coral_panel_solver.h"/>
+          <File Name="coral/panel/coral_panel_quay.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Mooring">
           <File Name="coral/mooring/README.md"/>
@@ -1026,6 +1045,7 @@
           <File Name="coral/reef3d/README.md"/>
           <File Name="coral/reef3d/coral_fluid_sampler.h"/>
           <File Name="coral/reef3d/coral_reef3d.h"/>
+          <File Name="coral/reef3d/coral_sheet_fnpf.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="App">
           <File Name="coral/app/README.md"/>
@@ -1255,6 +1275,7 @@
           <File Name="6DOF_deform.h"/>
           <File Name="6DOF_brain.h"/>
           <File Name="6DOF_brain_link.h"/>
+          <File Name="6DOF_brain_net.h"/>
           <File Name="6DOF_load.h"/>
           <File Name="6DOF_external.h"/>
         </VirtualDirectory>
@@ -1605,6 +1626,7 @@
         <File Name="sflow_amr_ckpt.cpp"/>
         <File Name="sflow_amr_max.cpp"/>
         <File Name="sflow_f_ckpt.cpp"/>
+        <File Name="sflow_f_coral.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="FNPF">
         <File Name="fnpf_6DOF_sub.cpp"/>
@@ -1665,6 +1687,8 @@
       </VirtualDirectory>
       <VirtualDirectory Name="Stationary">
         <File Name="solver_void.cpp"/>
+        <File Name="sound_cfd.cpp"/>
+        <File Name="sound_field.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Sparse Matrix">
         <File Name="vec.cpp"/>
@@ -2698,6 +2722,7 @@
           <File Name="coral/core/coral_constraint.cpp"/>
           <File Name="coral/core/coral_force.cpp"/>
           <File Name="coral/core/coral_gravity.cpp"/>
+          <File Name="coral/core/coral_interface_qn.cpp"/>
           <File Name="coral/core/coral_linsolve.cpp"/>
           <File Name="coral/core/coral_model.cpp"/>
           <File Name="coral/core/coral_points.cpp"/>
@@ -2712,7 +2737,14 @@
           <File Name="coral/structure/coral_frame.cpp"/>
           <File Name="coral/structure/coral_linear6.cpp"/>
           <File Name="coral/structure/coral_modal.cpp"/>
+          <File Name="coral/structure/coral_contact.cpp"/>
+          <File Name="coral/structure/coral_mass_transfer.cpp"/>
           <File Name="coral/structure/coral_spring.cpp"/>
+          <File Name="coral/structure/coral_winch.cpp"/>
+          <File Name="coral/structure/coral_shell.cpp"/>
+          <File Name="coral/structure/coral_shell_mesh.cpp"/>
+          <File Name="coral/structure/coral_hawser.cpp"/>
+          <File Name="coral/structure/coral_fender.cpp"/>
           <File Name="coral/structure/coral_superelement.cpp"/>
           <File Name="coral/structure/coral_blade_table.cpp"/>
           <File Name="coral/structure/coral_drivetrain.cpp"/>
@@ -2733,6 +2765,7 @@
           <File Name="coral/aero/coral_rotor_aero.cpp"/>
           <File Name="coral/aero/coral_rotor_tune.cpp"/>
           <File Name="coral/aero/coral_wake.cpp"/>
+          <File Name="coral/aero/coral_lifting.cpp"/>
           <File Name="coral/aero/coral_unsteady_aero.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Control">
@@ -2742,9 +2775,13 @@
           <File Name="coral/hydro/coral_fluid_excitation.cpp"/>
           <File Name="coral/hydro/coral_fk_load.cpp"/>
           <File Name="coral/hydro/coral_float_point.cpp"/>
+          <File Name="coral/hydro/coral_ship_sections.cpp"/>
+          <File Name="coral/hydro/coral_passing_ship.cpp"/>
+          <File Name="coral/hydro/coral_hull_flow.cpp"/>
           <File Name="coral/hydro/coral_fluid_load.cpp"/>
           <File Name="coral/hydro/coral_hydro_db.cpp"/>
           <File Name="coral/hydro/coral_hull_slam.cpp"/>
+          <File Name="coral/hydro/coral_hull_calm.cpp"/>
           <File Name="coral/hydro/coral_hydro_load.cpp"/>
           <File Name="coral/hydro/coral_member_fluid_load.cpp"/>
           <File Name="coral/hydro/coral_member_morison.cpp"/>
@@ -2754,6 +2791,8 @@
           <File Name="coral/hydro/coral_radiation.cpp"/>
           <File Name="coral/hydro/coral_roll_damping.cpp"/>
           <File Name="coral/hydro/coral_sampled_kinematics.cpp"/>
+          <File Name="coral/hydro/coral_sheet_flow.cpp"/>
+          <File Name="coral/hydro/coral_sheet_fluid.cpp"/>
           <File Name="coral/hydro/coral_waves.cpp"/>
           <File Name="coral/hydro/coral_strip_hydro.cpp"/>
         </VirtualDirectory>
@@ -2768,6 +2807,7 @@
           <File Name="coral/panel/coral_panel_forward.cpp"/>
           <File Name="coral/panel/coral_panel_second.cpp"/>
           <File Name="coral/panel/coral_panel_solver.cpp"/>
+          <File Name="coral/panel/coral_panel_quay.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Mooring">
           <File Name="coral/mooring/coral_catenary.cpp"/>
@@ -2807,6 +2847,7 @@
           <File Name="coral/reef3d/coral_fluid_sampler.cpp"/>
           <File Name="coral/reef3d/coral_reef3d.cpp"/>
           <File Name="coral/reef3d/coral_sixdof_pto.cpp"/>
+          <File Name="coral/reef3d/coral_sheet_fnpf.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="App"/>
       </VirtualDirectory>
@@ -3187,6 +3228,7 @@
             <File Name="6DOF_obj_lateralline.cpp"/>
             <File Name="6DOF_brain.cpp"/>
             <File Name="6DOF_brain_link.cpp"/>
+            <File Name="6DOF_brain_net.cpp"/>
             <File Name="6DOF_obj_cfd_momentum.cpp"/>
           </VirtualDirectory>
         </VirtualDirectory>
@@ -3267,6 +3309,7 @@
           <VirtualDirectory Name="6DOF Equations">
             <File Name="6DOF_obj_update_pos_nhflow.cpp"/>
             <File Name="6DOF_obj_update_pos_2D.cpp"/>
+            <File Name="6DOF_obj_2D_squat.cpp"/>
             <File Name="6DOF_obj_update_pos.cpp"/>
             <File Name="6DOF_obj_trans_matrices.cpp"/>
             <File Name="6DOF_obj_solve.cpp"/>

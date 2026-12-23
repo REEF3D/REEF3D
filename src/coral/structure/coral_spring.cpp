@@ -100,6 +100,8 @@ double spring_damper::tension(const model &m, double t) const
         return 0.0;
     const Vec3 e = d/L;
     const double Ld = (vb - va).dot(e);
+    if(curved_)
+        return L > L0_ ? std::max(curve_((L - L0_)/L0_) + c_*Ld, 0.0) : 0.0;
     double T = T0_ + k_*(L - L0_) + c_*Ld;
     if(tension_only_)
         T = std::max(T, 0.0);
@@ -128,6 +130,8 @@ double spring_damper::potential(const model &m) const
     if(broken_)
         return 0.0;
     const double s = length(m, t_) - L0_;
+    if(curved_)
+        return L0_*curve_.work(s/L0_);
     if(tension_only_)
     {
         if(k_ <= 0.0)
@@ -144,7 +148,7 @@ void spring_damper::channel_names(std::vector<std::string> &c) const
 {
     c.push_back(name_ + "_length");
     c.push_back(name_ + "_tension");
-    if(T_break_ > 0.0)
+    if(breaks())
         c.push_back(name_ + "_broken");
 }
 
@@ -152,17 +156,23 @@ void spring_damper::channel_values(const model &m, double t, std::vector<double>
 {
     v.push_back(length(m, t));
     v.push_back(tension(m, t));
-    if(T_break_ > 0.0)
+    if(breaks())
         v.push_back(broken_ ? 1.0 : 0.0);
 }
 
 void spring_damper::commit(const model &m, double t, double)
 {
     t_ = t;
-    if(T_break_ <= 0.0 || broken_)
+    if(!breaks() || broken_)
         return;
     const double T = tension(m, t);
-    if(T >= T_break_)
+    if(t >= t_release_ - 1.0e-9)
+    {
+        broken_ = true;
+        t_broken_ = t;
+        (*m.msg) << "CORAL: spring " << name_ << " released at t = " << t << " s (tension " << T << " N)" << std::endl;
+    }
+    else if(T_break_ > 0.0 && T >= T_break_)
     {
         broken_ = true;
         t_broken_ = t;

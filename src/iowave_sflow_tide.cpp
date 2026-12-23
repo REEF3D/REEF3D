@@ -229,7 +229,14 @@ void iowave::sflow_open_edges(lexer *p, fdm2D *b, ghostcell *pgc, slice &U, slic
             else
             if(z->method==bc_method::clamp_level)
             {
-                hg = fmax(h0+eb,1.0e-6);
+                // inflow: the prescribed level is the total head of the water outside, the level at the edge is lower
+                // by the velocity head of an inflow faster than the background current (Bernoulli). With the full level and
+                // the velocity of the interior, the inflow gained energy with its own speed: jets at the edge that grew
+                // over hours until the run failed
+                const double ubi = fmax(unb,0.0);
+                const double vh = uni>ubi ? fmin((uni*uni - ubi*ubi)/(2.0*g), 0.5*fmax(h0+eb,0.0)) : 0.0;
+
+                hg = fmax(h0+eb-vh,1.0e-6);
                 ung = uni;
             }
             else

@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_fluid_load.h"
 #include"coral/hydro/coral_sampled_kinematics.h"
 #include"coral/hydro/coral_member_fluid_load.h"
+#include"coral/hydro/coral_sheet_fluid.h"
 #include<algorithm>
 #include<cmath>
 #include<cstdint>
@@ -121,7 +122,12 @@ void coupling::ini(double t0, const std::string &dir)
     // a restart: the state follows (load_state), no static equilibrium and no modes
     if(c_.run.static_ini && !restart_)
     {
-        const static_result sr = static_solve(c_.m, t_);
+        std::vector<std::string> held;
+        const static_settings ss = c_.static_settings_for(&held);
+        for(const auto &n : held)
+            log_<<"CORAL static equilibrium: rotor "<<n<<" held at its speed, "
+                <<(c_.run.static_thrust ? "with its aerodynamic loads at the initial speed" : "without its aerodynamic loads")<<std::endl;
+        const static_result sr = static_solve(c_.m, t_, ss);
         log_<<"CORAL static equilibrium: "<<(sr.converged ? "converged" : "NOT converged")<<" after "<<sr.iterations<<" iterations"<<std::endl;
     }
     if(c_.run.modes > 0 && !restart_)
@@ -234,30 +240,95 @@ void coupling::advance_to(double t1)
                                          " before this one in the log)");
             }
         }
-        ++nstep_;
-        track_.record(c_.m, t + h);
-        if(after_step)
-            after_step(t + h);
-        if(stats_)
-        {
-            stats_->sample(c_.m, t + h);
-            if(stats_->due(t + h))
-            {
-                if(out_on_) stats_->write();
-                stats_->written(t + h);
-            }
-        }
-        if(out_ && (c_.run.out_dt <= 0.0 || t + h >= next_out_ - 1.0e-9*h))
-        {
-            out_->write(c_.m, t + h);
-            if(c_.run.out_dt > 0.0)
-                while(next_out_ <= t + h + 1.0e-9*h)
-                    next_out_ += c_.run.out_dt;
-        }
+        finish_step(t + h, h);
     }
     t_ = t1;
     if(jout_.is_open())
         jout_.flush();
+}
+
+void coupling::finish_step(double t, double h)
+{
+    ++nstep_;
+    track_.record(c_.m, t);
+    if(after_step)
+        after_step(t);
+    if(stats_)
+    {
+        stats_->sample(c_.m, t);
+        if(stats_->due(t))
+        {
+            if(out_on_) stats_->write();
+            stats_->written(t);
+        }
+    }
+    if(out_ && (c_.run.out_dt <= 0.0 || t >= next_out_ - 1.0e-9*h))
+    {
+        out_->write(c_.m, t);
+        if(c_.run.out_dt > 0.0)
+            while(next_out_ <= t + 1.0e-9*h)
+                next_out_ += c_.run.out_dt;
+    }
+}
+
+// ---- shells on the water
+
+void coupling::sheet_start()
+{
+    c_.sheet->couple(c_.m, ti_->alpha_m(), ti_->alpha_f(), ti_->gamma(), ti_->beta());
+}
+
+void coupling::sheet_level(const VecX &eta)
+{
+    sh_off_ = c_.sheet->heights(c_.m) - eta;
+}
+
+VecX coupling::sheet_begin(double t0, double t1)
+{
+    if(std::fabs(t0 - t_) > 1.0e-9*std::max(1.0, std::fabs(t0)))
+        log_<<"CORAL: WARNING fluid step from "<<t0<<" s, CORAL is at "<<t_<<" s"<<std::endl;
+    sh_t1_ = t1;
+    sh_pass_ = 0;
+    track_.clear();
+    track_.record(c_.m, t_);
+    sh_qn_.begin(t1 - t_);
+    return c_.sheet->begin(t1 - t_);
+}
+
+bool coupling::sheet_pass(VecX &P1, const VecX &eta)
+{
+    const double h = sh_t1_ - t_;
+    if(sh_pass_ > 0)
+        ti_->retry(c_.m);
+    ++sh_pass_;
+    c_.sheet->pass(P1, sh_off_.size()==eta.size() ? VecX(eta + sh_off_) : eta);
+    if(!eta.allFinite() || !ti_->solve(c_.m, t_, h))
+    {
+        diagnose(t_, h, 0, 1, sh_t1_, eta.allFinite() ? ti_->failure() : "    the heights of the fluid under the shells are not finite\n",
+                 "none (a step with shells on the water is not divided)\n");
+        throw std::runtime_error("time step failed at t = " + std::to_string(t_) + " s (the reason: CORAL's message"
+                                 " before this one in the log)");
+    }
+    const VecX d = c_.sheet->distance(c_.m), z = c_.sheet->heights(c_.m);
+    sh_dist_ = d.cwiseAbs().maxCoeff();
+    // the size of the motion: the range of the heights over the facets and since the start, at least 1e-6 of the area's side
+    const double z0 = z.mean();
+    if(nstep_ == 0 && sh_pass_ == 1)
+        sh_z0_ = z0;
+    const double scale = std::max({z.maxCoeff() - z.minCoeff(), std::fabs(z0 - sh_z0_), 1.0e-3*c_.sheet->size()});
+    if(sh_dist_ <= c_.sheet_tol*scale)
+        return true;
+    P1 = sh_qn_.next(c_.sheet->pressure_end(c_.m), d);
+    return false;
+}
+
+void coupling::sheet_accept()
+{
+    const double h = sh_t1_ - t_;
+    ti_->accept(c_.m, t_, h);
+    sh_qn_.end();
+    finish_step(sh_t1_, h);
+    t_ = sh_t1_;
 }
 
 // ---- messages
@@ -783,6 +854,14 @@ void coupling::save_state(std::vector<double> &v) const
     o2.b(stats_ != nullptr);
     if(stats_)
         stats_->save_state(v);
+    // shells on the water: the quasi-Newton columns and the height of the start
+    if(c_.sheet)
+    {
+        state_out o3{v};
+        o3.d(sh_z0_);
+        o3.m(sh_off_);
+        sh_qn_.save_state(v);
+    }
 }
 
 bool coupling::load_state(const std::vector<double> &v)
@@ -824,6 +903,15 @@ bool coupling::load_state(const std::vector<double> &v)
             out_->set_start(out_t0_);
         // the statistics of the checkpoint (a checkpoint without them: they start again here)
         if(st && stats_ && !stats_->load_state(v, k))
+            return false;
+    }
+    if(c_.sheet)
+    {
+        state_in in4{v, k};
+        in4.d(sh_z0_);
+        in4.m(sh_off_);
+        k = in4.k;
+        if(!in4.ok || !sh_qn_.load_state(v, k))
             return false;
     }
     return true;

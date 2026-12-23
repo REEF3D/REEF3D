@@ -353,6 +353,8 @@ void rotor_aero::station_loads(const model &m, double t, std::vector<station_loa
 
 void rotor_aero::eval(const model &m, double t, VecX &f) const
 {
+    if(static_ && !static_loads)
+        return;
     std::vector<station_load> L;
     station_loads(m, t, L);
     for(size_t i=0; i<st_.size(); ++i)
@@ -364,7 +366,7 @@ void rotor_aero::eval(const model &m, double t, VecX &f) const
 
 void rotor_aero::tangent(const model &m, double t, double cK, double cC, double, std::vector<triplet> &T) const
 {
-    if(cC==0.0 && cK==0.0)
+    if((cC==0.0 && cK==0.0) || (static_ && !static_loads))
         return;
     const hub_state h = hub(m, t);
     // the generalized force of one station on its body: [F (global); M about the CoG (body frame)]

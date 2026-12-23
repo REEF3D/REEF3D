@@ -20,7 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 // REEF3D::CORAL inside REEF3D (Z 40 1): runs the CORAL model of coral.txt in the case folder alongside the
-// fluid solver (CFD, NHFLOW, FNPF), in step with the fluid time: each fluid step from simtime to
+// fluid solver (CFD, NHFLOW, FNPF, SFLOW), in step with the fluid time: each fluid step from simtime to
 // simtime + dt is covered by CORAL steps of at most the dt of coral.txt. Every rank holds the same model
 // and computes the same motion; rank 0 reads coral.txt and broadcasts it, and writes the time series to
 // REEF3D_CORAL/. The CORAL side of the coupling is coral::coupling (coral/io/coral_coupling.h); this
@@ -29,12 +29,14 @@ Architect: Hans Bihs
 //   and NHFLOW one-way); two-way, the CORAL step of a fluid step happens inside the fluid step
 // * fluid_member: the hull loads of a one-way 6DOF body in strips along a CORAL member
 // * fluid_kinematics: the Morison members and mooring lines of coral.txt take the velocity and free
-//   surface of the resolved fluid (FNPF, NHFLOW), sampled at their points at every fluid time level
+//   surface of the resolved fluid (FNPF, NHFLOW, SFLOW), sampled at their points at every fluid time level
 //   (after the fluid step, or at its first stage with two-way bodies)
 // * fluid_coupling record: a journal of all of it for the standalone CORAL (replay)
 // * P 18: the mooring lines and the structure's shape to the LAGOON store with every output; the bodies with a shape
-//   (shape <body> stl ...) as rigid bodies (bodies/<solver>_body, the set LAGOON plays as floating bodies; coral_body
-//   beside the fluid solver's own 6DOF bodies: their mesh once, the motion per output). In the time
+//   (shape <body> stl ...) as rigid bodies (bodies/<solver>_body, the set LAGOON plays as floating bodies; beside the
+//   fluid solver's own 6DOF bodies in the same set, numbered after them, so that a passing ship of the grid and the
+//   ships moored in CORAL play together; in coral_body when they follow the fluid by a lag: their mesh once, the motion
+//   per output). In the time
 //   of the fluid (excitation fluid: CORAL's time - the lag) the bodies of an output are written once CORAL is that lag
 //   past it, with the output's time and step (between two CORAL steps interpolated); the outputs of the last lag
 //   seconds of a run have none. Not continued after a restart.
@@ -43,6 +45,7 @@ Architect: Hans Bihs
 #define CORAL_REEF3D_H_
 
 #include"6DOF_external.h"
+#include<functional>
 #include<memory>
 #include<string>
 #include<vector>
@@ -50,6 +53,8 @@ Architect: Hans Bihs
 class lexer;
 class ghostcell;
 class coral_fluid_sampler;
+class coral_sheet_fnpf;
+class fdm_fnpf;
 class lagoon_particles;
 class lagoon_bodies;
 
@@ -70,8 +75,17 @@ public:
     void ini(lexer*, ghostcell*);
     // advance from p->simtime to p->simtime + p->dt (nothing to do when the fluid bodies already did)
     void step(lexer*, ghostcell*);
-    // sampling of the fluid for fluid_kinematics (set by the driver before ini, FNPF and NHFLOW)
+    // the same to the time t1, the end of a fluid step that is already in p->simtime (SFLOW on a device)
+    void step_to(lexer*, double t1);
+    // sampling of the fluid for fluid_kinematics (set by the driver before ini: FNPF, NHFLOW, SFLOW)
     void set_sampler(coral_fluid_sampler*);
+    // shells on the free surface of FNPF (fluid_sheet, coral_sheet_fnpf.h): set_fnpf by the driver before ini; true from
+    // sheet_changed after ini when the free surface was lowered by the draft of the shells (the driver then renews the
+    // discretisation); sheet_step: the fluid step (the call that makes it) with the shells
+    void set_fnpf(lexer*, fdm_fnpf*, ghostcell*);
+    bool has_sheet() const {return sheet_ != nullptr;}
+    bool sheet_changed() const {return sheet_changed_;}
+    void sheet_step(lexer*, ghostcell*, const std::function<void()> &fluid);
 
     // checkpoints (P 48, I 45): the state of CORAL, the same on all ranks (that of rank 0 is written);
     // restart before ini: ini continues the outputs and takes the state instead of setting up
@@ -127,6 +141,9 @@ private:
     std::unique_ptr<coral::coupling> cp_;
     std::unique_ptr<coral_fluid_sampler> sampler_;
     bool sampler_told_ = false;
+    std::unique_ptr<coral_sheet_fnpf> sheet_;
+    fdm_fnpf *cf_ = nullptr;
+    bool sheet_changed_ = false;
     std::vector<double> restart_state_;
     bool restart_ = false;
     std::unique_ptr<lagoon_particles> lagoon_mooring_;
@@ -137,6 +154,7 @@ private:
     std::unique_ptr<lagoon_bodies> lagoon_bodies_;
     std::unique_ptr<coral::body_motion_output> body_out_;
     std::string body_set_;
+    int body_first_ = 0;                // the number of CORAL's first body in the set (after the fluid solver's)
 };
 
 #endif

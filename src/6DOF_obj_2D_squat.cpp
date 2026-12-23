@@ -1,0 +1,201 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+
+#include"6DOF_obj_2D.h"
+#include"6DOF_sflow.h"
+#include"lexer.h"
+#include"fdm2D.h"
+#include"ghostcell.h"
+#include"reefckpt.h"
+#include"output_folder.h"
+#include<iomanip>
+
+// Ship waves of SFLOW (X 10 3): the loads on the hull and its squat.
+//
+// The hull is a pressure on the water surface, p = rho g d, d the draft of the hull at the cell (X 400 10: of the STL).
+// At rest the surface lies at -d. Under way it lies at eta = -d + zeta, zeta the level the moving hull floats at,
+// the drawdown of the return flow.
+//
+// Loads: the force on the surface element n dA = (d eta/dx, d eta/dy, -1) dx dy of the hull is -p n,
+//     Fx = - int p d eta/dx dA,   Fy = - int p d eta/dy dA,   Fz = int p dA,
+// the moments about the centre of gravity. The part of the draft itself, int d d(d)/dx dA, is zero, so zeta takes the
+// place of eta (no rounding from the steep sides of the hull). A dry or solid neighbour (bank, quay, lock wall) takes
+// the value of the cell. The pressure and the level are those of the end of the step.
+//
+// Squat: the pressure carries the weight of the ship, whatever the shape of the surface below it. The rigid hull floats
+// where its hydrostatic force and moments are those of zeta, rho g int (zeta - z_hull) (1, x, y) dA = 0 over the
+// waterplane: z_hull = s + a x + b y, the least-squares plane of zeta, x forward and y to port from the centre of
+// gravity. Sinkage -s, trim atan(a) (bow up), heel atan(b) (port side up).
+
+void sixdof_sflow::sflow_step_end(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(p->X10!=3 || (p->X400!=2 && p->X400!=10))
+    return;
+
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->squat_sflow(p,b,pgc,press);
+}
+
+void sixdof_obj_2D::squat_sflow(lexer *p, fdm2D *b, ghostcell *pgc, slice &press)
+{
+    const double rg = p->W1*fabs(p->W22);
+
+    // heading of the ship, x forward and y to port
+    const double hx = R_(0,0), hy = R_(1,0);
+    const double hn = sqrt(hx*hx + hy*hy);
+    const double cs = hn>1.0e-10 ? hx/hn : 1.0;
+    const double sn = hn>1.0e-10 ? hy/hn : 0.0;
+
+    // draft and level relative to the hull at rest
+    auto dr = [&](int ii, int jj) {return -press(ii,jj)/rg;};
+
+    auto zt = [&](int ii, int jj, double zc)
+    {
+        const int q = (ii-p->imin)*p->jmax + (jj-p->jmin);
+        return (p->flagslice4[q]>0 && p->wet[q]==1) ? b->eta(ii,jj) + dr(ii,jj) : zc;
+    };
+
+    // sums over the hull: loads 0-5; waterplane 6-11 (A, x, y, xx, xy, yy), zeta 12-14
+    double s[15];
+    for(int q=0; q<15; ++q)
+    s[q] = 0.0;
+
+    double hmin = 1.0e20;
+
+    SLICELOOP4
+    WETDRY
+    {
+        const double d = dr(i,j);
+        const double H = Hsolidface_2D(p,0,0);
+
+        if(d<=0.0 && H<=0.0)
+        continue;
+
+        const double dA = p->cellarea(i,j);
+        const double rx = p->pos_x() - c_(0);
+        const double ry = p->pos_y() - c_(1);
+        const double z0 = b->eta(i,j) + d;
+        const double zE = zt(i+1,j,z0), zW = zt(i-1,j,z0), zN = zt(i,j+1,z0), zS = zt(i,j-1,z0);
+
+        double gx,gy;
+        if(p->geo_curv==1)
+        p->geo_grad(i,j,zE,zW,zN,zS,gx,gy);
+
+        else
+        {
+        gx = (zE - zW)/(p->DXP[IP] + p->DXP[IM1]);
+        gy = (zN - zS)/(p->DYP[JP] + p->DYP[JM1])*p->y_dir;
+        }
+
+        const double fz = rg*d*dA;
+        const double fx = -fz*gx;
+        const double fy = -fz*gy;
+        const double rz = b->eta(i,j) + p->wd - c_(2);
+
+        s[0] += fx;
+        s[1] += fy;
+        s[2] += fz;
+        s[3] += ry*fz - rz*fy;
+        s[4] += rz*fx - rx*fz;
+        s[5] += rx*fy - ry*fx;
+
+        // waterplane
+        const double xs =  cs*rx + sn*ry;
+        const double ys = -sn*rx + cs*ry;
+        const double w = H*dA;
+
+        s[6]  += w;
+        s[7]  += w*xs;
+        s[8]  += w*ys;
+        s[9]  += w*xs*xs;
+        s[10] += w*xs*ys;
+        s[11] += w*ys*ys;
+        s[12] += w*z0;
+        s[13] += w*xs*z0;
+        s[14] += w*ys*z0;
+
+        if(H>0.5)
+        hmin = MIN(hmin,b->WL(i,j));
+    }
+
+    for(int q=0; q<15; ++q)
+    s[q] = pgc->globalsum(s[q]);
+
+    hmin = pgc->globalmin(hmin);
+
+    Xe = s[0];
+    Ye = s[1];
+    Ze = s[2];
+    Ke = s[3];
+    Me = s[4];
+    Ne = s[5];
+
+    // the plane of the waterplane; 2D: no heel
+    double sink=0.0, slope=0.0, side=0.0;
+
+    if(s[6]>0.0)
+    {
+        Eigen::Matrix3d M;
+        Eigen::Vector3d r(s[12],s[13],s[14]);
+        M << s[6],s[7],s[8], s[7],s[9],s[10], s[8],s[10],s[11];
+
+        if(p->j_dir==0)
+        {
+        M(0,2) = M(2,0) = M(1,2) = M(2,1) = 0.0;
+        M(2,2) = 1.0;
+        r(2) = 0.0;
+        }
+
+        const Eigen::Vector3d c = M.fullPivLu().solve(r);
+        sink = -c(0);
+        slope = c(1);
+        side = c(2);
+    }
+
+    if(p->mpirank!=0 || p->count%p->X19!=0)
+    return;
+
+    // the force file has the columns of the other solvers, weight included in Fz
+    if(!squat_ini)
+    {
+        char str[200];
+        snprintf(str,sizeof(str),"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_squat_%i.dat",n6DOF);
+        output_folder_of(str);
+
+        if(reefckpt_open(printsquat,str,p->I45))
+        printsquat<<"time \t u [m/s] \t v [m/s] \t X [N] \t Y [N] \t N [Nm] \t sinkage [m] \t trim [deg] \t heel [deg] \t h_min [m]"<<endl;
+
+        squat_ini = true;
+    }
+
+    const double t = p->simtime;
+
+    if(printforce.is_open())
+    printforce<<t<<" \t "<<Xe<<" \t "<<Ye<<" \t "<<0.0<<" \t "<<Ke<<" \t "<<Me<<" \t "<<Ne
+    <<" \t "<<Xe<<" \t "<<Ye<<" \t "<<Ze<<" \t "<<0.0<<" \t "<<0.0<<" \t "<<0.0<<endl;
+
+    // speed: that of the body, free or prescribed
+    printsquat<<t<<" \t "<<cs*u_fb(0) + sn*u_fb(1)<<" \t "<<-sn*u_fb(0) + cs*u_fb(1)
+    <<" \t "<<cs*Xe + sn*Ye<<" \t "<<-sn*Xe + cs*Ye<<" \t "<<Ne
+    <<" \t "<<sink<<" \t "<<atan(slope)*(180.0/PI)<<" \t "<<atan(side)*(180.0/PI)<<" \t "<<hmin<<endl;
+}

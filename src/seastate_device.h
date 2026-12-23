@@ -179,8 +179,13 @@ public:
     float *wind() {return pus;}
     int *cslot() {return pcs;}
     float *n0() {return pn0;}
-    // ... results: the kept terms (per slot of setup), per cell E_tot, flags, u* f_ref (16 floats)
-    float *kept() {return pkept;}
+    // 0104: the DIA of A 769 2 per cell (sdm_*), so that the fill reads the quadrant blocks and the sweeps evaluate the
+    // cells they scale
+    bool mp_cells() const {return mpdia;}
+    // ... results: the kept terms (per slot of setup; allocated by the first fill that keeps them, 0107), per cell E_tot,
+    // flags, u* f_ref (16 floats)
+    float *kept() {if(pkept==nullptr) kept_make(); return pkept;}
+    bool has_kept() const {return pkept!=nullptr;}
     // 0101 (ST4): per cell 16 floats, the inputs and the state of the cell (see above)
     float *st4() {return ps4;}
     const float *cell_par() const {return pcp;}
@@ -213,6 +218,28 @@ public:
     float *sw_hj() {return phj;}
     int *sw_need() {return pneed;}
     const float *sw_act() const {return pact;}
+    // 0106: act summed over the frequencies per slot by the device after the last diagonal of a sweep (3 floats per
+    // slot: the change, the energy of the quadrant, the change of E_tot; N 69 1: of quadrant q at 3 q nslot)
+    const float *sw_asum() const {return pasum;}
+    // 0106: per slot and frequency the sum of the spectrum over the directions of each quadrant (4 floats), kept by the
+    // device with the quadrant blocks (sweep_load, the sweeps, the scaled cells); the host updates the rows of the slots
+    // it writes itself. The fill takes its rows from them and sweep_hs Hs, without another pass over the spectra; tab of
+    // sweep_init holds per direction its quadrant after the entries of the blocks
+    float *sw_rs() {return prs;}
+    // ... sweep_sums(true): sweep_load computes them (the blocks are kept through the iterations of a step and read by
+    // the fill and sweep_hs); false: not (the blocks are loaded for every iteration, the sums are not used)
+    void sweep_sums(bool on) {rsload = on;}
+    // 0107: no kept terms. Where the terms are local (terms_local: no DIA, no triads, no ST4) and sweep_jit(true) is set,
+    // fill() evaluates the parameters of the cells alone and the sweeps evaluate P and D of their rows from them
+    // (sdw_jrow); kept() is then not written (it is allocated by the first fill that keeps the terms, or when the caller
+    // first asks for it: has_kept()). The caller writes before the sweeps of an iteration, per slot: sw_jx() 5 ints (the cell of the fill, -1:
+    // none; then 0 per quadrant: the device marks there a cell it scaled for that quadrant alone) and sw_sc() 1 (the
+    // device keeps the factor that scaled the spectrum since the fill). Not with N 69 1 and scaled cells
+    bool terms_local() const {return tlocal;}
+    void sweep_jit(bool on) {jit = on && tlocal;}
+    bool sweep_jit() const {return jit;}
+    int *sw_jx() {return pjx;}
+    float *sw_sc() {return psc;}
     // 0093: the sweeps work on a copy of the spectra in quadrant blocks (sw_q(): per slot nbin floats, the block of a
     // quadrant at qoff*nsig, nsig x nq, as the kept terms), so that a row of a quadrant is read whole: sweep_load
     // copies the pool of N into it (n0: N_old as well into a copy of its own, where it is another pool), sweep_store
@@ -270,6 +297,7 @@ public:
     static int batch(int nrow, int ndir, int nf, int ncell, double budget = 1024.0e6);
 
 protected:
+    virtual void kept_make() {}         // 0107: the kept terms, allocated when first asked for
     float *pN = nullptr, *pk = nullptr, *pd = nullptr, *pA = nullptr, *pB = nullptr;
     float *pSA = nullptr, *pSB = nullptr, *pNS = nullptr;
     int *pSlot = nullptr;
@@ -278,8 +306,12 @@ protected:
     bool tset = false;
     int *poff = nullptr, *poff0 = nullptr, *pnb = nullptr, *pneed = nullptr;
     float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr, *pq = nullptr, *phs = nullptr, *pcu = nullptr;
+    float *prs = nullptr, *pasum = nullptr, *psc = nullptr;
+    int *pjx = nullptr;
+    bool tlocal = false, jit = false, rsload = true;
     float *pcapE = nullptr;
     int *pcapS = nullptr;
+    bool mpdia = false;
     bool sset = false, gather = false, qread = false;
     int nslot = 0;
     bool mp = false;

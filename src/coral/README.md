@@ -5,7 +5,7 @@ offshore wind (fixed and floating) and wave energy, built natively in REEF3D.
 
 CORAL holds everything that moves, deforms or carries a load: rigid and flexible bodies, joints,
 mooring lines, power take-offs, controllers, foundations, and the aerodynamic and engineering
-hydrodynamic loads on them. The fluid comes from REEF3D's own solvers (CFD, NHFLOW, FNPF) or,
+hydrodynamic loads on them. The fluid comes from REEF3D's own solvers (CFD, NHFLOW, FNPF, SFLOW) or,
 without a fluid grid, from CORAL's own wave and wind kinematics.
 
 Architect: Hans Bihs
@@ -15,12 +15,12 @@ Architect: Hans Bihs
 | folder | content |
 |---|---|
 | `core/` | types, rotations, the multibody model (bodies, nodes, DOF numbering), constraints and joints, assembly, time integration (generalized-α), linear solvers |
-| `structure/` | structural elements: rigid body, point mass, spring/damper, nonlinear beam, linear frame, modal body, Craig-Bampton superelement, drivetrain |
+| `structure/` | structural elements: rigid body, point mass, spring/damper, contact (fenders, supports, mating cones), winch, mass transfer, berthed ship's mooring lines on winches and fenders, nonlinear beam, linear frame, thin shells and plates, modal body, Craig-Bampton superelement, drivetrain |
 | `linear/` | eigenanalysis, linearisation about an operating point, Campbell diagrams, multi-blade coordinate transform |
 | `wind/` | wind fields: steady and sheared inflow, IEC gusts and direction changes, turbulence generation (Kaimal, Mann), field interpolation |
 | `aero/` | airfoil polars, blade element momentum with corrections, dynamic inflow, dynamic stall, tower and nacelle influence; later vortex wake |
 | `control/` | wind turbine controller (torque, pitch, peak shaving, floating feedback, individual pitch), pitch and yaw actuators, brakes, faults, tuned mass dampers, wave energy controllers |
-| `hydro/` | engineering hydrodynamics: hydrostatics, Cummins equation and radiation state-space models, wave excitation, drift forces, Morison, MacCamy–Fuchs, slamming, nonlinear Froude–Krylov loads, the hydrodynamic database |
+| `hydro/` | engineering hydrodynamics: hydrostatics, Cummins equation and radiation state-space models, wave excitation, drift forces, Morison, MacCamy–Fuchs, slamming, nonlinear Froude–Krylov loads, long waves and passing ships on a moored hull, the hydrodynamic database |
 | `panel/` | linear radiation/diffraction panel solver that writes the hydrodynamic database (alternative to computing it with REEF3D's wave solvers) |
 | `mooring/` | quasi-static and dynamic lines, seabed contact and friction, buoys, clump weights, anchors, winches |
 | `pto/` | power take-offs in joints or between two points: linear, Coulomb, end stops, losses, hydraulic (cylinder, valves, accumulators, motor), electrical generator (gear, efficiency map, permanent-magnet machine), wave energy controllers (latching, declutching, tuned, gain schedule, user library, MPC), prescribed joint motion and force |
@@ -83,7 +83,8 @@ lines (`mooring_*`) and the 6DOF force integration on the body surface (`6DOF_ob
 through adapters in `reef3d/` until they are moved into CORAL. The 6DOF bodies of FNPF and NHFLOW can be
 driven by CORAL (`fluid_body`): REEF3D keeps the geometry and the loads, CORAL the equations of motion
 (for NHFLOW, which has no instantaneous added mass, with an artificial added mass for light bodies).
-One-way, FNPF and NHFLOW hand their body loads (`fluid_body ... one_way`, `fluid_member`) and the
+SFLOW hands the depth-averaged velocity and the surface to CORAL's points (`fluid_kinematics`, one-way), e.g. the
+water along a moored ship while another one passes on the grid (`hull_flow`). One-way, FNPF and NHFLOW hand their body loads (`fluid_body ... one_way`, `fluid_member`) and the
 resolved velocity and surface at CORAL's points (`fluid_kinematics`) to CORAL, and a journal of
 this input replays a run without the fluid (`fluid_coupling record`, `CORAL coral.txt replay`). Moved so far: the PTO joint,
 elements and controllers of the 6DOF bodies (formerly `6DOF_pto_*`, now `pto/coral_pto_*`; the
@@ -100,4 +101,5 @@ runs as before.
 3. Wind, aerodynamics and the native controller. Checks: OC3, OC4, IEA 15 MW (fixed and floating).
 4. Coupling with the resolved fluid: CORAL drives the 6DOF bodies (FNPF first, then NHFLOW and CFD),
    PTO and mooring in CORAL, resolved kinematics for members and lines, flexible immersed geometry.
-5. Load cases and post-processing; vortex wake, wind farms, marine operations.
+5. Load cases and post-processing; vortex wake, wind farms; marine operations with several bodies (contact, winches, mass
+   transfer, damping lid in the gap: structure/README.md, panel/README.md).

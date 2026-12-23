@@ -455,5 +455,11 @@ void fnpf_fsfbc_wd::dfsfbc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta)
     // Ice floes: compliant-lid pressure, dFi/dt = ... - p_ice/rho_w
     if(c->ice!=nullptr)
     c->ice->lid_forcing(p,c,c->K,eta);
+
+    // shells on the water (REEF3D::CORAL): their pressure, dFi/dt = ... - p/rho_w
+    if(c->lidp!=nullptr)
+    SLICELOOP4
+    if(p->wet[IJ]==1)
+    c->K(i,j) -= (c->lidp[IJ] + c->lidt*c->lidq[IJ])/p->W1;
 }
 

@@ -93,6 +93,9 @@ void fnpf_rk::stage_tendency(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     SLICELOOP4
     ek(i,j) = c->K(i,j);
 
+    // the time of the stage in the step for a pressure on the free surface that changes over it (shells, fdm_fnpf::lidp)
+    c->lidt = s==0 ? 0.0 : p->A310==4 ? (s==3 ? 1.0 : 0.5) : (s==1 ? 1.0 : 0.5);
+
     // fsf Fi (dfsfbc only uses the eta passed to it)
     {fnpf_prof::scope ps_(fnpf_prof::fsfbc); pf->dfsfbc(p,c,pgc,eta);}
     SLICELOOP4

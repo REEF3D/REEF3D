@@ -1,0 +1,31 @@
+{
+ "base": "sflow_2d_irregular_nh_n60_3_ckpt",
+ "same_as": "sflow_2d_irregular_nh_n60_3_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_irregular_nh_n60_3_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_WSF",
+    "REEF3D_SFLOW_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "120"
+ },
+ "description": "the restart of sflow_2d_irregular_nh_n60_3_ckpt from its checkpoint at step 120 (I 45 120): the phases of the components are formed again, not stored; bitwise the uninterrupted run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "device",
+  "checkpoint"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): restart with irregular waves on the device"
+ ],
+ "architect": "Hans Bihs"
+}
