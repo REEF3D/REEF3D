@@ -1390,10 +1390,31 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     po.mode_mass = it.num(i+1); po.mode_zg = it.num(i+2);
                     if(!(po.mode_mass > 0.0) || po.modes.empty()) it.fail("mode_weight <mass> <zg>: a positive mass, with modes");
                 }
+                // the damping lids between the hulls: 'gap_lid <x0> <x1> <y0> <y1> <epsilon> [<nx> <ny>]'
+                struct gap_rect {double r[5]; int nx = 0, ny = 0;};
+                std::vector<gap_rect> gaps;
+                for(int i=it.find("gap_lid"); i>=0; i=it.find("gap_lid", i+1))
+                {
+                    gap_rect q;
+                    for(int j=0; j<5; ++j) q.r[j] = it.num(i+1+j);
+                    if(isnum(i+6)) {q.nx = (int)it.num(i+6); q.ny = (int)it.num(i+7);}
+                    gaps.push_back(q);
+                }
+                if(!gaps.empty() && po.drift > 0 && !it.has("drift_method") && map.size() > 1)
+                    po.drift_method = 1;            // the control surface cuts the lid
+                if(it.has("gap_elevation") && gaps.empty()) it.fail("gap_elevation needs a gap_lid (epsilon 0: no damping)");
                 if(check_only) continue;  // the mesh read; no database solved, no hydro load
-                if(it.has("lid")) pm.add_lid();
-                if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
-                try {*db = panel_solver(pm, po).solve();}
+                try
+                {
+                    if(it.has("lid")) pm.add_lid();
+                    for(const gap_rect &q : gaps)
+                        if(pm.add_gap_lid(q.r[0], q.r[1], q.r[2], q.r[3], q.r[4], q.nx, q.ny) == 0)
+                            throw std::runtime_error("gap_lid: no free surface in this rectangle");
+                    if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
+                    panel_solver ps(pm, po);
+                    *db = ps.solve();
+                    if(it.has("gap_elevation")) ps.write_gap(path(it.word("gap_elevation")));
+                }
                 catch(const std::exception &e) {it.fail(e.what());}
                 if(it.has("save")) db->write(path(it.word("save")));
             }

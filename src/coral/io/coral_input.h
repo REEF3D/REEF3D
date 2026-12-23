@@ -93,12 +93,16 @@ Architect: Hans Bihs
 //          panel <mesh.gdf | mesh.dat | mesh.stl | sphere <R> <n> <m> | cylinder <R> <draft> <n> <m> <nr>
 //                | box <Lx> <Ly> <draft> <nx> <ny> <nz> | wigley <L> <B> <T> <nx> <nz>> [scale <s>] [rotz <deg>] [at <x y z>]
 //          frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [save <db>] [vtk <file>]
+//          [gap_lid <x0> <x1> <y0> <y1> <epsilon> [<nx> <ny>]] ... [gap_elevation <file>]
 //          [drift <fixed|free> [drift_method <far|near|both|control|all>] [drift_control <factor>]
 //                 [drift_stiffness <mode> <k>] [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>] [qtf | qtf_potential
 //                 [qtf_dw <dw>] [qtf_fs <factor> <ds>] [qtf_fs_direct]] [qtf_sum <s_max>] [qtf_band <dw>]
 //                 [qtf_heading_band <deg>]] [interaction [interaction_dw <dw>]]
 //          (the mesh in the global frame at equilibrium, still water level z = 0; references default to the bodies'
-//          positions; lid: panels inside the waterlines against irregular frequencies; save writes the database
+//          positions; gap_lid: a damping lid on the free surface between the hulls (this rectangle outside of the waterlines,
+//          nx x ny cells; dphi/dz = w^2/g (1 + i epsilon) phi): the gap resonance of side-by-side hulls or a moonpool, which potential flow
+//          overpredicts; 0: no damping, the elevation only; gap_elevation: amplitude there per frequency and heading:
+//          mean, largest, at the middle (hulls held; with drift free also moving); lid: panels inside the waterlines against irregular frequencies; save writes the database
 //          in CORAL's format for 'file'; depth from 'depth' or 'waves depth', <= 0 infinite; drift: the mean drift
 //          forces and moments, the body held fixed or free with its mass, cog and inertia from the model (or
 //          drift_mass: those of the whole system, inertia about its cog), the
