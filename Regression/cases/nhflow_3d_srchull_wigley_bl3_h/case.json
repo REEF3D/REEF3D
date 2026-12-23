@@ -1,0 +1,15 @@
+{
+ "base": "nhflow_3d_srchull_wigley_bl3",
+ "description": "nhflow_3d_srchull_wigley_bl3 with the ship boundary layer over a flat bottom at 0.40 m (NHF_BL_H; draft 0.25 m, the tank itself stays 4 m deep), sample points from the displacement body.",
+ "steps": 20,
+ "env": {
+  "NHF_BL_H": "0.40",
+  "NHF_BL_T": "0.25",
+  "NHF_BL_DNBODY": "1"
+ },
+ "covers": [
+  "NHF_BL_H: double body between two rigid walls, sample points at most half way between the band and the bottom",
+  "NHF_BL_HMAX (default 2.7 with NHF_BL_H)"
+ ],
+ "architect": "Ahmet Soydan"
+}

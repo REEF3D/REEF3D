@@ -50,6 +50,36 @@ double interp(double x, const vec &xp, const vec &fp)
     return fp[j-1] + (x-xp[j-1])/(xp[j]-xp[j-1])*(fp[j]-fp[j-1]);
 }
 
+// Point sources of equal strength in a column, at the distances 2 m h (m = all integers) below each other: the sum of r/|r|^3,
+// r = (dx, dy, dz - 2 m h), i.e. 4 pi x the velocity of a source of unit strength between a rigid bottom and a rigid surface
+// (with its mirror image, a second column). Far from the column (3 h) a line source, the rest falls off as exp(-pi r/h); near
+// it five sources and the integral over the others. Relative error below 1e-3. own: without the source m = 0
+inline void column(double dx, double dy, double dz, double h, bool own, double *o)
+{
+    const double rh2 = dx*dx + dy*dy;
+    if(rh2>9.0*h*h)
+    {
+        const double w = 1.0/(h*rh2);
+        o[0]=dx*w; o[1]=dy*w; o[2]=0.0;
+        return;
+    }
+    dz -= 2.0*h*std::round(dz/(2.0*h));
+    double wh=0.0, oz=0.0;
+    for(int m=-2; m<=2; ++m)
+    {
+        if(m==0 && own)
+        continue;
+        const double z = dz - 2.0*double(m)*h, r2 = std::max(rh2 + z*z,1.0e-30), w = 1.0/(r2*sqrt(r2));
+        wh += w;
+        oz += z*w;
+    }
+    const double w1 = 5.0*h-dz, w2 = 5.0*h+dz, r1 = sqrt(rh2 + w1*w1), r2 = sqrt(rh2 + w2*w2);
+    const double a1 = 1.0/(r1*r1*r1), a2 = 1.0/(r2*r2*r2), b1 = 3.0*w1*a1/(r1*r1), b2 = 3.0*w2*a2/(r2*r2);
+    wh += (1.0/(r1*(r1+w1)) + 1.0/(r2*(r2+w2)))/(2.0*h) - h/12.0*(b1 + b2);          // integral, first term of Euler-Maclaurin
+    oz += (1.0/r2 - 1.0/r1)/(2.0*h) + h/12.0*((a2 - w2*b2) - (a1 - w1*b1));
+    o[0]=dx*wh; o[1]=dy*wh; o[2]=oz;
+}
+
 // closed section polygons (y, z) of the surface at x = x0
 void slice_x(const std::vector<tri3> &tri, double x0, std::vector<curve> &loops)
 {
@@ -365,7 +395,7 @@ void smooth(vec &f, int ns, int nz, int n)
 }
 }
 
-nhflow_shipbl::nhflow_shipbl() : L(1.0),T(0.0),B(0.0),U(1.0),nu(1.0e-6),x_fp(0.0),y_c(0.0),z_w(0.0),
+nhflow_shipbl::nhflow_shipbl() : L(1.0),T(0.0),B(0.0),U(1.0),nu(1.0e-6),x_fp(0.0),y_c(0.0),z_w(0.0),depth(0.0),hsep(0.0),
                                  xtr(0.05),cwake(0.3),cdiff(0.04),fsw(true),ds(0.00625),s_end(1.9),nz(24),
                                  CF(0.0),CV(0.0),Sw(0.0),xmin(0.0),xmax(0.0),ns(0)
 {
@@ -638,13 +668,20 @@ void nhflow_shipbl::double_body()
             double acc=0.0;
             for(int im=0; im<4; ++im)
             {
-                if(im==0 && i==j)
+                if(im==0 && i==j && depth<=0.0)
                 continue;
                 for(int q=0; q<4; ++q)
                 {
                     const double dx = cen[3*i]   - sub[12*j+3*q]*img[im][0];
                     const double dy = cen[3*i+1] - sub[12*j+3*q+1]*img[im][1];
                     const double dz = cen[3*i+2] - sub[12*j+3*q+2]*img[im][2];
+                    if(depth>0.0)
+                    {
+                        double c[3];
+                        column(dx,dy,dz,depth,im==0 && i==j,c);
+                        acc += (c[0]*pnx[i] + c[1]*pny[i] + c[2]*pnz[i])/(4.0*PI);
+                        continue;
+                    }
                     const double r2 = std::max(dx*dx + dy*dy + dz*dz,1.0e-30);
                     acc += (dx*pnx[i] + dy*pny[i] + dz*pnz[i])/(4.0*PI*r2*sqrt(r2));
                 }
@@ -665,13 +702,20 @@ void nhflow_shipbl::double_body()
             const double qj = 0.25*sig(j)*A[j]/(4.0*PI);
             for(int im=0; im<4; ++im)
             {
-                if(im==0 && j==skip)
+                if(im==0 && j==skip && depth<=0.0)
                 continue;
                 for(int q=0; q<4; ++q)
                 {
                     const double dx = px - sub[12*j+3*q]*img[im][0];
                     const double dy = py - sub[12*j+3*q+1]*img[im][1];
                     const double dz = pz - sub[12*j+3*q+2]*img[im][2];
+                    if(depth>0.0)
+                    {
+                        double c[3];
+                        column(dx,dy,dz,depth,im==0 && j==skip,c);
+                        ox += qj*c[0]; oy += qj*c[1]; oz += qj*c[2];
+                        continue;
+                    }
                     const double r2 = std::max(dx*dx + dy*dy + dz*dz,1.0e-30);
                     const double w = qj/(r2*sqrt(r2));
                     ox += dx*w; oy += dy*w; oz += dz*w;
@@ -715,6 +759,8 @@ void nhflow_shipbl::double_body()
     }
     say("  double body: %d panels (port side), wetted area %.4f m^2, sum of the sources %.2e, largest normal velocity at the centroids %.1e",
         N,2.0*asum,ssum,vnmax);
+    if(depth>0.0)
+    say("  double body: over a flat bottom at the depth %.4f m (h/T %.3f)",depth,T>0.0 ? depth/T : 0.0);
     dump("Vx",Vx);
     dump("Vy",Vy);
     dump("Vz",Vz);
@@ -739,6 +785,13 @@ void nhflow_shipbl::db_vel(double px, double py, double pz, double *out) const
         const double dx = px - db_sub[12*j+3*q]*img[im][0];
         const double dy = py - db_sub[12*j+3*q+1]*img[im][1];
         const double dz = pz - db_sub[12*j+3*q+2]*img[im][2];
+        if(depth>0.0)
+        {
+            double c[3];
+            column(dx,dy,dz,depth,false,c);
+            ox += db_q[j]*c[0]; oy += db_q[j]*c[1]; oz += db_q[j]*c[2];
+            continue;
+        }
         const double r2 = std::max(dx*dx + dy*dy + dz*dz,1.0e-30);
         const double w = db_q[j]/(r2*sqrt(r2));
         ox += dx*w; oy += dy*w; oz += dz*w;
@@ -1036,13 +1089,19 @@ void nhflow_shipbl::solve()
 
     dstar.resize(M);
     dplane.resize(M);
+    double asep=0.0, ssep=1.0e30;
     for(int i=0; i<ns; ++i)
     {
         const double tp = taper(s[i],te);
         for(int k=0; k<nz; ++k)
         {
             const int m = i*nz+k;
-            dstar[m] = H[m]*th[m];
+            dstar[m] = (hsep>0.0 ? std::min(H[m],hsep) : H[m])*th[m];
+            if(hsep>0.0 && wall[m] && H[m]>hsep)
+            {
+                asep += 2.0*J[m]*dx*dt_;
+                ssep = std::min(ssep,s[i]);
+            }
             dplane[m] = dstar[m]*std::min(J[m]/h2[m],3.0)*tp;          // displacement in the section plane
         }
         Ds[i] = std::max(Ds[i],0.0)*tp;
@@ -1052,6 +1111,13 @@ void nhflow_shipbl::solve()
         1.0e4*msw,1.0e4*(thi+msw),1.0e4*Ds[dte]);
     say("  wetted surface of the grid %.4f m^2; C_F = %.3f e-3 (ITTC-57 %.3f); C_V from the wake %.3f e-3 -> C_V / C_F = %.3f, C_V / C_F,ITTC = %.3f",
         Sw,1.0e3*CF,1.0e3*cfi,1.0e3*CV,CV/CF,CV/cfi);
+    if(hsep>0.0)
+    {
+        if(asep>0.0)
+        say("  shape factor above %.2f (about to separate, limited in the displacement thickness) on %.4f m^2 of the wetted surface, from s = %.3f on",hsep,asep,ssep);
+        else
+        say("  shape factor below %.2f on the whole hull (no separation)",hsep);
+    }
     dump("theta",th);
     dump("H",H);
     dump("dstar",dstar);

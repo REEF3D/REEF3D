@@ -65,6 +65,12 @@ Author: Ahmet Soydan
 //                     NHF_SRC_PSI and NHF_BL_DN (NHF_BL_DNBODY=1)
 //   NHF_BL_TRANSFER   1 (default): the double-body transfer of the velocity to the wall starts at the sample point as it
 //                     was moved (NHF_BL_DNBODY=1); 0: at NHF_BL_DN from the wall (runs of 25 Nov 2026, stern end 8 % thinner)
+//   NHF_BL_H          water depth [m]                     default 0 = deep water (23 Dec 2026): the double-body flow over a
+//                     flat bottom at that depth, and below the hull the sample points not further off than half way between
+//                     the band and the bottom (at the sinkage of the hull at the time the points are set). The layer itself
+//                     is that of a hull in open flow: it does not know when it fills the gap under the keel
+//   NHF_BL_HMAX       largest shape factor H in the displacement thickness   default 2.7 with NHF_BL_H, else 0 = no limit:
+//                     over a shallow bottom the layer comes close to separation at the stern, where the method does not hold
 //   NHF_BL_DUMP=1     writes REEF3D_NHFLOW_6DOF/NHF_BL_dispbody.stl (NHF_BL=2, 3: NHF_BL_dispbody2.stl and the mean
 //                     velocity at the sample points, NHF_BL_edge.bin, at NHF_BL_T1)
 //
@@ -107,7 +113,7 @@ namespace
         // triangle the distance to the displacement body along the normal; swapped: the solver runs with the body
         int loads = 1;
         bool swapped = false, lstill = true;
-        double L = 0.0;
+        double L = 0.0, h = 0.0;            // h: water depth (NHF_BL_H), 0 deep
         std::vector<double> hull, hoff;
         Eigen::Matrix3d lR = Eigen::Matrix3d::Identity();
         Eigen::Vector3d lc = Eigen::Vector3d::Zero();
@@ -399,9 +405,18 @@ namespace
         rb.build(buf.data(),int(buf.size()/9),0.25*dmax);
         bs.pt.resize(3*M);
         const double psi = envd("NHF_SRC_PSI",0.0);
-        const double clear = envd("NHF_BL_CLEAR",psi + 0.5*(bs.dn-psi));
+        const double clear0 = envd("NHF_BL_CLEAR",psi + 0.5*(bs.dn-psi));
         const double down[3] = {0.0137/1.000119,0.0071/1.000119,-1.0/1.000119};
-        double esum=0.0, emax=0.0, pmax=0.0;
+        double esum=0.0, emax=0.0, pmax=0.0, gmin=1.0e30;
+        int nshal=0;
+        // height of a point of the start pose above the bottom, with the hull where it is now
+        auto above = [&](double x, double y, double z)
+        {
+            if(!bs.moved)
+            return z - (bs.zw-bs.h);
+            const Eigen::Vector3d r = bs.R*bs.R0.transpose()*(Eigen::Vector3d(x,y,z) - bs.c0) + bs.c;
+            return r(2) - (bs.zw-bs.h);
+        };
         int nmoved=0, nband=0, npush=0, nclose=0;
         for(int m=0; m<M; ++m)
         {
@@ -423,6 +438,23 @@ namespace
             bs.pt[3*m]   = q[0] + e*dv[0];
             bs.pt[3*m+1] = bs.ph[3*m+1] + e*dv[1];
             bs.pt[3*m+2] = q[2] + e*dv[2];
+
+            // shallow water: half way between the band and the bottom at most
+            double clear = clear0;
+            if(bs.h>0.0 && dv[2]<-0.05)
+            {
+                const double g = std::max(above(o[0]+e*dv[0],o[1]+e*dv[1],o[2]+e*dv[2]),0.0)/(-dv[2]);
+                const double dl = g>psi ? psi + 0.5*(g-psi) : 0.9*g;
+                gmin = std::min(gmin,g);
+                if(dl<len)
+                {
+                    bs.pt[3*m]   = o[0] + (e+dl)*dv[0];
+                    bs.pt[3*m+1] = o[1]-bs.yc + (e+dl)*dv[1];
+                    bs.pt[3*m+2] = o[2] + (e+dl)*dv[2];
+                    clear = std::min(clear0,g>psi ? psi + 0.5*(dl-psi) : 0.5*dl);
+                    ++nshal;
+                }
+            }
 
             if(frombody && clear>0.0)
             {
@@ -466,7 +498,10 @@ namespace
         if(log && frombody)
         std::cout<<"NHF_BL: the sample points are "<<bs.dn<<" m from the displacement body: "<<nmoved<<" of "<<M<<" moved outwards by more than "<<0.1*bs.L
                  <<" mm, mean "<<1.0e3*esum/std::max(M,1)<<" mm, largest "<<1.0e3*emax<<" mm; "<<nband<<" would lie in the band of the body or inside it at that distance from the wall. "
-                 <<npush<<" moved away from the body to "<<clear<<" m from it (by up to "<<1.0e3*pmax<<" mm), "<<nclose<<" of them still closer or inside"<<std::endl;
+                 <<npush<<" moved away from the body to "<<clear0<<" m from it (by up to "<<1.0e3*pmax<<" mm), "<<nclose<<" of them still closer or inside"<<std::endl;
+        if(log && bs.h>0.0)
+        std::cout<<"NHF_BL: water depth "<<bs.h<<" m, "<<nshal<<" sample points below the hull closer to it than NHF_BL_DN, smallest distance from the "
+                 <<(frombody ? "displacement body" : "hull")<<" to the bottom along the normal "<<1.0e3*gmin<<" mm"<<std::endl;
     }
 
     void write_stl(const char *name, const std::vector<double> &buf)
@@ -527,6 +562,7 @@ void nhflow_shipbl_apply(lexer *p, ghostcell *pgc, double **&tri_x, double **&tr
     bs.xm = xfp + 0.5*L;
     bs.L = L;
     bs.loads = int(envd("NHF_BL_LOADS",1.0));
+    bs.h = envd("NHF_BL_H",0.0);
     bs.ct = cos(trim);
     bs.st = sin(trim);
     bs.ts = ts;
@@ -535,6 +571,13 @@ void nhflow_shipbl_apply(lexer *p, ghostcell *pgc, double **&tri_x, double **&tr
     bs.nup = std::max(int(envd("NHF_BL_NUP",1.0)),1);
     bs.w = bs.t1-bs.t0;
     bs.dn = envd("NHF_BL_DN",envd("NHF_SRC_PSI",-1.0e20) + 0.01*L);
+
+    if(bs.h>0.0 && bs.h<=envd("NHF_BL_T",0.0)+bs.sink)
+    {
+        if(p->mpirank==0)
+        std::cout<<"NHF_BL: the water depth NHF_BL_H = "<<bs.h<<" m is not larger than the draft"<<std::endl;
+        pgc->final(true);
+    }
 
     if(mode>=2 && (bs.t1<=bs.t0 || bs.t0<0.0 || bs.dn<=0.0))
     {
@@ -599,6 +642,8 @@ void nhflow_shipbl_apply(lexer *p, ghostcell *pgc, double **&tri_x, double **&tr
         bl.z_w = zw;
         bl.xtr = envd("NHF_BL_XTR",0.05);
         bl.fsw = int(envd("NHF_BL_FSW",1.0))!=0;
+        bl.depth = bs.h;
+        bl.hsep = envd("NHF_BL_HMAX",bs.h>0.0 ? 2.7 : 0.0);
         bs.yc = bl.y_c;
 
         bl.set_hull(hull);
@@ -883,7 +928,7 @@ void sixdof_obj_nhflow::shipbl_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
         // the double-body transfer to the wall starts where the velocity was read
         std::vector<double> pe(bs.ph);
-        if(int(envd("NHF_BL_DNBODY",1.0))!=0 && int(envd("NHF_BL_TRANSFER",1.0))!=0)
+        if((int(envd("NHF_BL_DNBODY",1.0))!=0 || bs.h>0.0) && int(envd("NHF_BL_TRANSFER",1.0))!=0)
         for(int m=0; m<M; ++m)
         {
             from_tank(bs.pt[3*m],bs.pt[3*m+2],pe[3*m],pe[3*m+2]);

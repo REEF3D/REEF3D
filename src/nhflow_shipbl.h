@@ -36,7 +36,8 @@ Author: Ahmet Soydan
 //   build_grid   surface grid (s, t): stations s = x/L every ds, nz cells of equal arc length along the wetted port
 //                half of the section from the centre plane at the depth z_env(x) to the still water line (where
 //                there is no hull: the centre plane itself, i.e. the wake)
-//   double_body  Hess & Smith source panels of the double model (port unknowns, three images) -> velocity at the wall
+//   double_body  Hess & Smith source panels of the double model (port unknowns, three images) -> velocity at the wall;
+//                depth > 0: over a flat bottom at that depth (the images in the bottom and the surface, all of them)
 //   solve        Thwaites to the trip, then Head + Ludwieg-Tillmann along the outer streamlines with their
 //                convergence, cross transport and girthwise diffusion; wake with cf = 0; surface wake = the layer
 //                that leaves through the still water line (model assumption, fsw)
@@ -59,6 +60,9 @@ public:
     double L,T,B;               // length between perpendiculars, draft, beam [m]
     double U,nu;                // speed [m/s], kinematic viscosity [m^2/s]
     double x_fp,y_c,z_w;        // forward perpendicular, centre plane, still water level in the tank frame [m]
+    double depth;               // water depth below the still water level [m], 0: deep water
+    double hsep;                // largest shape factor in the displacement thickness (0: none): the entrainment closure does
+                                // not hold where the layer separates (H = 2.7: Kline, Bardina & Strawn 1983)
     double xtr,cwake,cdiff;     // trip at s = xtr; relaxation of the wake shape factor; girthwise diffusion
     bool fsw;                   // surface wake in the displacement body
     double ds,s_end;            // station spacing / L, last station / L
