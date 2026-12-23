@@ -31,6 +31,8 @@ Author: Hans Bihs
 // Exs,Eys: the symmetric eta slope (mean of both biases) of the slope-squared terms. These have no
 // transport direction: with an upwind slope |grad eta|^2 takes the steep flank of every crest and
 // Fz |grad eta|^2 lifts it further (OC5 heave plate, 2026-12-19). Unit test: Regression/unit/fnpf_fsfbc_slope_test.cpp
+// The device (N 60) has its own copy of this file and of fsfdisc: fnk_god, fnk_tend, fnk_disc of fnpf_device_kernels.h.
+// Change both; Regression/unit/fnpf_device_fsfbc_test.cpp compares them.
 
 // Godunov gradient of Fi for the Hamiltonian H(p) = p^2/2 of dFi/dt = -Fx^2/2 - ... (Osher-Sethian), from the
 // left-biased gradient pm and the right-biased gradient pp:

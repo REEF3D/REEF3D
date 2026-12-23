@@ -61,14 +61,14 @@ Architect: Hans Bihs
 //  Fifsf.
 //
 //  A work item is a column (i,j) of the launch, or an entry of a list:
-//    fnk_tend    fnpf_fsfbc::kfsfbc and dfsfbc (A 314 2): the tendencies of
-//                eta and Fifsf
+//    fnk_tend    fnpf_fsfbc::kfsfbc and dfsfbc (A 314 2, the terms of
+//                fnpf_fsfbc_terms.h): the tendencies of eta and Fifsf
 //    fnk_rk      the stage values of fnpf_RK3: out = in + ca (x0 - in) + cdt K
 //    fnk_relax   the relaxation zones (iowave::eta_relax, fifsf_relax) as
 //                f += w (target - f) at the columns of the zones
 //    fnk_ghostd  a ghost cell list of a double-float slice, f[t] = f[s]
-//    fnk_disc    fnpf_fsfbc::fsfdisc with WENO5 (A 311 4, 5): WL, Fx, Ex, Exx,
-//                Fy, Ey, Eyy
+//    fnk_disc    fnpf_fsfbc::fsfdisc with WENO5 (A 311 4, 5): WL, Fx, Ex, Exu,
+//                Exx, Fy, Ey, Eyu, Eyy
 //    fnk_col     fnpf_sigma_col and the column data of the Laplace operator
 //                (matrix_diag::fnpf_columns, fnpf_laplace_cds2): sigz, the
 //                metrics of the column, planes 5 .. 15 of RMG_MC
@@ -344,15 +344,21 @@ FNK_INL sfr fnk_weno(const device sfr *T, int r, sfr q1, sfr q2, sfr q3, sfr q4,
          + w3*(q2 + T[m+4]*(q3-q2) - T[m+5]*(q1-q2));
 }
 
-//  the upwinded gradient of fnpf_fsfbc::fsfdisc in one direction: f a double-float slice, q the cell, st the
-//  stride of the direction, T the table of the direction with the row of the cell at T, vel the sign of the
-//  speed (0: no gradient); d2: the face differences next to the cell, for the second derivative
+//  the WENO gradients of fnpf_fsfbc::fsfdisc in one direction: f a double-float slice, q the cell, st the
+//  stride of the direction, T the table of the direction with the row of the cell at T; gm, gp the gradients
+//  biased to the left and to the right; dm, dp the face differences next to the cell, for the second derivative
+struct fnk_bias
+{
+    sfr gm, gp, dm, dp;
+};
+
+//  a speed and the face differences next to the cell (fnk_fbd)
 struct fnk_grad
 {
     sfr g, dm, dp;
 };
 
-FNK_INL fnk_grad fnk_dweno(const fnk_par P, const device sfr *f, const device sfr *T, int q, int st, sfr vel)
+FNK_INL fnk_bias fnk_dweno(const fnk_par P, const device sfr *f, const device sfr *T, int q, int st)
 {
     const fnk_df v0 = fnk_ld(f,q-3*st);
     const fnk_df v1 = fnk_ld(f,q-2*st);
@@ -370,18 +376,29 @@ FNK_INL fnk_grad fnk_dweno(const fnk_par P, const device sfr *f, const device sf
     const sfr d4 = fnk_dif(v5,v4)/T[36+FNK_TW];
     const sfr d5 = fnk_dif(v6,v5)/T[36+2*FNK_TW];
 
-    fnk_grad G;
-    G.g = 0.0f;
+    fnk_bias G;
+    G.gm = fnk_weno(T,0,d0,d1,d2,d3,d4,P.psi,P.eps,P.wt);
+    G.gp = fnk_weno(T,3,d1,d2,d3,d4,d5,P.psi,P.eps,P.wt);
     G.dm = d2;
     G.dp = d3;
 
-    if(vel>0.0f)
-    G.g = fnk_weno(T,0,d0,d1,d2,d3,d4,P.psi,P.eps,P.wt);
-
-    if(vel<0.0f)
-    G.g = fnk_weno(T,3,d1,d2,d3,d4,d5,P.psi,P.eps,P.wt);
-
     return G;
+}
+
+//  the gradient upwinded by vel, 0 at zero speed
+FNK_INL sfr fnk_up(const fnk_bias G, sfr vel)
+{
+    return vel>0.0f ? G.gm : (vel<0.0f ? G.gp : 0.0f);
+}
+
+//  fnpf_godunov_grad (fnpf_fsfbc_terms.h): the Godunov gradient of Fifsf from its left-biased gradient pm and its
+//  right-biased gradient pp, 0 at a dip, the larger one at a peak
+FNK_INL sfr fnk_god(sfr pm, sfr pp)
+{
+    if(pm<=pp)
+    return pm>=0.0f ? pm : (pp<=0.0f ? pp : 0.0f);
+
+    return pm*pm>=pp*pp ? pm : pp;
 }
 
 //  REEF3D_FNPF_DEVICE_CHECK: the numbers inside fnk_weno (the Jiang-Shu weights) and fnk_dweno, one of them per launch:
@@ -484,7 +501,8 @@ FNK_INL sfr fnk_dweno_dbg(const fnk_par P, const device sfr *f, const device sfr
 FNK_INL int fnk_ci(const fnk_par P, int g){return P.i0 + g/P.nj;}
 FNK_INL int fnk_cj(const fnk_par P, int g){return P.j0 + g - (g/P.nj)*P.nj;}
 
-//  a: Fx, Fy, Ex, Ey, Fz, eta of the stage input (double-float); out: [6] K of eta, [7] K of Fifsf
+//  a: Fx, Fy, Ex, Ey, Fz, eta of the stage input (double-float), [9] Exu, [10] Eyu; out: [6] K of eta, [7] K of Fifsf
+//  (fnpf_kfsfbc_term, fnpf_dfsfbc_term: the transport with the upwinded slope, the squares with the symmetric one)
 FNK_INL void fnk_tend(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
 {
     const int q = fnk_s(P,fnk_ci(P,g),fnk_cj(P,g));
@@ -495,10 +513,12 @@ FNK_INL void fnk_tend(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     const sfr ey = F[P.a[3]+q];
     const sfr fz = F[P.a[4]+q];
     const sfr eta = fnk_val(fnk_ld(F+P.a[5],q));
+    const sfr exu = F[P.a[9]+q];
+    const sfr eyu = F[P.a[10]+q];
 
-    F[P.a[6]+q] = - fx*ex - fy*ey + fz*(1.0f + ex*ex + ey*ey);
+    F[P.a[6]+q] = - fx*ex - fy*ey + fz*(1.0f + exu*exu + eyu*eyu);
 
-    F[P.a[7]+q] = - 0.5f*fx*fx - 0.5f*fy*fy + 0.5f*(fz*fz)*(1.0f + ex*ex + ey*ey) - P.g*eta;
+    F[P.a[7]+q] = - 0.5f*fx*fx - 0.5f*fy*fy + 0.5f*fz*fz*(1.0f + exu*exu + eyu*eyu) - P.g*eta;
 
     //  the static coastline (A 343 1): no tendency in a dry cell (fnpf_fsfbc_wd::kfsfbc, dfsfbc)
     if((fnk_wdb(P,B,q)&1)==0)
@@ -632,7 +652,7 @@ FNK_INL sfr fnk_fb(sfr dm, sfr dp, bool bw, bool fw, sfr vel)
 //  parts (a rewetted cell takes Fifsf of its neighbour: the front of A 336 then takes the mean of both sides as the CPU
 //  does); in double-float a difference below 1e-13 of Fifsf is 0
 FNK_INL fnk_grad fnk_fbd(const fnk_par P, const device sfr *F, const device sfr *f, const device sfr *T, int q, int st,
-                         const fnk_grad gf, sfr vel)
+                         const fnk_bias gf, sfr vel)
 {
     fnk_grad G;
     G.g = vel; G.dm = gf.dm; G.dp = gf.dp;
@@ -662,7 +682,9 @@ FNK_INL fnk_grad fnk_fbd(const fnk_par P, const device sfr *F, const device sfr 
 }
 
 //  a: [0] eta, [1] Fifsf (double-float, with their ghost cells), [3] the still water depth, [10] the table of x,
-//  [11] of y, [12] 1: A 316 1; out: [2] WL, [4] Fx, [5] Ex, [6] Exx, [7] Fy, [8] Ey, [9] Eyy
+//  [11] of y, [12] 1: A 316 1; out: [2] WL, [4] Fx, [5] Ex, [6] Exx, [7] Fy, [8] Ey, [9] Eyy, [13] Exu, [14] Eyu.
+//  Fx, Fy: the Godunov gradient of Fifsf; Ex, Ey upwinded by it, where it is 0 by the central difference of Fifsf; Exu,
+//  Eyu the mean of both biases
 FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
 {
     const int i = fnk_ci(P,g), j = fnk_cj(P,g);
@@ -673,8 +695,9 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     const sfr wl = fnk_val(fnk_df_add(fnk_ld(e,q),fnk_dfv(F[P.a[3]+q],0.0f)));
 
     //  the static coastline (A 343 1, P.wd, P.wk; WL not below A 344): a dry cell keeps
-    //  its gradients (fnpf_fsfbc_wd::fsfdisc, WETDRY), Fx, Fy of an upwind stencil that is not wet are 0 (A 316 0;
-    //  Ex, Ey are the plain WENO of eta, as on the CPU), and at the front of A 336 Ex, Ey from the wet neighbours
+    //  its gradients (fnpf_fsfbc_wd::fsfdisc, WETDRY); the Godunov gradient needs both stencils wet, with one of them the
+    //  gradient upwinded by the central difference, and Fx, Fy of an upwind stencil that is not wet are 0 (A 316 0;
+    //  Ex, Ey are the plain WENO of eta, as on the CPU); at the front of A 336 Ex, Ey, Exu, Eyu from the wet neighbours
     //  with Exx = Eyy = 0
     const sfr wmn = P.wk>=0 ? F[P.wk] : 0.0f;
     F[P.a[2]+q] = wl>wmn ? wl : wmn;
@@ -687,20 +710,21 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     {
     const device sfr *T = F + P.a[10] + (i+3)*FNK_TW;
     const sfr vel = fnk_dif(fnk_ld(f,q+P.jmax),fnk_ld(f,q-P.jmax));
-    const fnk_grad gf = fnk_dweno(P,f,T,q,P.jmax,vel);
-    const fnk_grad ge = fnk_dweno(P,e,T,q,P.jmax,vel);
+    const fnk_bias gf = fnk_dweno(P,f,T,q,P.jmax);
+    const fnk_bias ge = fnk_dweno(P,e,T,q,P.jmax);
 
-    const fnk_grad dx_ = fnk_fbd(P,F,f,T,q,P.jmax,gf,vel);
-    const bool up = (dx_.g>0.0f && (b&8)!=0) || (dx_.g<0.0f && (b&16)!=0);
+    const fnk_grad d = fnk_fbd(P,F,f,T,q,P.jmax,gf,vel);
+    const bool wl = (b&8)!=0;
+    const bool wr = (b&16)!=0;
 
-    if(up)
-    F[P.a[4]+q] = gf.g;
-    else
-    {
-    const fnk_grad d = dx_;
-    F[P.a[4]+q] = P.a[12]==1 ? fnk_fb(d.dm,d.dp,(fnk_wdb(P,B,q-P.jmax)&1)!=0,(fnk_wdb(P,B,q+P.jmax)&1)!=0,d.g) : 0.0f;
-    }
-    F[P.a[5]+q] = ge.g;
+    sfr fx = 0.0f;
+    if(wl && wr) fx = fnk_god(gf.gm,gf.gp);
+    else if((d.g>0.0f && wl) || (d.g<0.0f && wr)) fx = fnk_up(gf,vel);
+    else if(P.a[12]==1) fx = fnk_fb(d.dm,d.dp,(fnk_wdb(P,B,q-P.jmax)&1)!=0,(fnk_wdb(P,B,q+P.jmax)&1)!=0,d.g);
+
+    F[P.a[4]+q] = fx;
+    F[P.a[5]+q] = fnk_up(ge,fx!=0.0f ? fx : vel);
+    F[P.a[13]+q] = 0.5f*(ge.gm + ge.gp);
     F[P.a[6]+q] = (ge.dp - ge.dm)/T[37];
 
     if((b&2)!=0)
@@ -709,7 +733,6 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     const bool fw = (fnk_wdb(P,B,q+P.jmax)&1)!=0;
     const sfr gb = bw ? fnk_dif(fnk_ld(e,q),fnk_ld(e,q-P.jmax))/T[36-FNK_TW] : 0.0f;
     const sfr gw = fw ? fnk_dif(fnk_ld(e,q+P.jmax),fnk_ld(e,q))/T[36] : 0.0f;
-    const sfr fx = F[P.a[4]+q];
 
     sfr ex = 0.0f;
     if(fx>0.0f && bw) ex = gb;
@@ -719,6 +742,7 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     else if(fw) ex = gw;
 
     F[P.a[5]+q] = ex;
+    F[P.a[13]+q] = bw && fw ? 0.5f*(gb+gw) : gb+gw;
     F[P.a[6]+q] = 0.0f;
     }
     }
@@ -729,20 +753,21 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     {
     const device sfr *T = F + P.a[11] + (j+3)*FNK_TW;
     const sfr vel = fnk_dif(fnk_ld(f,q+1),fnk_ld(f,q-1));
-    const fnk_grad gf = fnk_dweno(P,f,T,q,1,vel);
-    const fnk_grad ge = fnk_dweno(P,e,T,q,1,vel);
+    const fnk_bias gf = fnk_dweno(P,f,T,q,1);
+    const fnk_bias ge = fnk_dweno(P,e,T,q,1);
 
-    const fnk_grad dy_ = fnk_fbd(P,F,f,T,q,1,gf,vel);
-    const bool up = (dy_.g>0.0f && (b&32)!=0) || (dy_.g<0.0f && (b&64)!=0);
+    const fnk_grad d = fnk_fbd(P,F,f,T,q,1,gf,vel);
+    const bool wl = (b&32)!=0;
+    const bool wr = (b&64)!=0;
 
-    if(up)
-    F[P.a[7]+q] = gf.g;
-    else
-    {
-    const fnk_grad d = dy_;
-    F[P.a[7]+q] = P.a[12]==1 ? fnk_fb(d.dm,d.dp,(fnk_wdb(P,B,q-1)&1)!=0,(fnk_wdb(P,B,q+1)&1)!=0,d.g) : 0.0f;
-    }
-    F[P.a[8]+q] = ge.g;
+    sfr fy = 0.0f;
+    if(wl && wr) fy = fnk_god(gf.gm,gf.gp);
+    else if((d.g>0.0f && wl) || (d.g<0.0f && wr)) fy = fnk_up(gf,vel);
+    else if(P.a[12]==1) fy = fnk_fb(d.dm,d.dp,(fnk_wdb(P,B,q-1)&1)!=0,(fnk_wdb(P,B,q+1)&1)!=0,d.g);
+
+    F[P.a[7]+q] = fy;
+    F[P.a[8]+q] = fnk_up(ge,fy!=0.0f ? fy : vel);
+    F[P.a[14]+q] = 0.5f*(ge.gm + ge.gp);
     F[P.a[9]+q] = (ge.dp - ge.dm)/T[37];
 
     if((b&2)!=0)
@@ -751,7 +776,6 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     const bool fw = (fnk_wdb(P,B,q+1)&1)!=0;
     const sfr gb = bw ? fnk_dif(fnk_ld(e,q),fnk_ld(e,q-1))/T[36-FNK_TW] : 0.0f;
     const sfr gw = fw ? fnk_dif(fnk_ld(e,q+1),fnk_ld(e,q))/T[36] : 0.0f;
-    const sfr fy = F[P.a[7]+q];
 
     sfr ey = 0.0f;
     if(fy>0.0f && bw) ey = gb;
@@ -761,6 +785,7 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     else if(fw) ey = gw;
 
     F[P.a[8]+q] = ey;
+    F[P.a[14]+q] = bw && fw ? 0.5f*(gb+gw) : gb+gw;
     F[P.a[9]+q] = 0.0f;
     }
     }
@@ -770,20 +795,21 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     const int sy = P.a[30];
     const device sfr *T = F + P.a[11] + (j+3)*FNK_TW;
     const sfr vel = fnk_dif(fnk_ld(f,q+sy),fnk_ld(f,q-sy));
-    const fnk_grad gf = fnk_dweno(P,f,T,q,sy,vel);
-    const fnk_grad ge = fnk_dweno(P,e,T,q,sy,vel);
+    const fnk_bias gf = fnk_dweno(P,f,T,q,sy);
+    const fnk_bias ge = fnk_dweno(P,e,T,q,sy);
 
-    const fnk_grad dy_ = fnk_fbd(P,F,f,T,q,sy,gf,vel);
-    const bool up = (dy_.g>0.0f && (b&32)!=0) || (dy_.g<0.0f && (b&64)!=0);
+    const fnk_grad d = fnk_fbd(P,F,f,T,q,sy,gf,vel);
+    const bool wl = (b&32)!=0;
+    const bool wr = (b&64)!=0;
 
-    if(up)
-    F[P.a[7]+q] = gf.g;
-    else
-    {
-    const fnk_grad d = dy_;
-    F[P.a[7]+q] = P.a[12]==1 ? fnk_fb(d.dm,d.dp,(fnk_wdb(P,B,q-sy)&1)!=0,(fnk_wdb(P,B,q+sy)&1)!=0,d.g) : 0.0f;
-    }
-    F[P.a[8]+q] = ge.g;
+    sfr fy = 0.0f;
+    if(wl && wr) fy = fnk_god(gf.gm,gf.gp);
+    else if((d.g>0.0f && wl) || (d.g<0.0f && wr)) fy = fnk_up(gf,vel);
+    else if(P.a[12]==1) fy = fnk_fb(d.dm,d.dp,(fnk_wdb(P,B,q-sy)&1)!=0,(fnk_wdb(P,B,q+sy)&1)!=0,d.g);
+
+    F[P.a[7]+q] = fy;
+    F[P.a[8]+q] = fnk_up(ge,fy!=0.0f ? fy : vel);
+    F[P.a[14]+q] = 0.5f*(ge.gm + ge.gp);
     F[P.a[9]+q] = (ge.dp - ge.dm)/T[37];
 
     if((b&2)!=0)
@@ -792,7 +818,6 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     const bool fw = (fnk_wdb(P,B,q+sy)&1)!=0;
     const sfr gb = bw ? fnk_dif(fnk_ld(e,q),fnk_ld(e,q-sy))/T[36-FNK_TW] : 0.0f;
     const sfr gw = fw ? fnk_dif(fnk_ld(e,q+sy),fnk_ld(e,q))/T[36] : 0.0f;
-    const sfr fy = F[P.a[7]+q];
 
     sfr ey = 0.0f;
     if(fy>0.0f && bw) ey = gb;
@@ -802,6 +827,7 @@ FNK_INL void fnk_disc(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     else if(fw) ey = gw;
 
     F[P.a[8]+q] = ey;
+    F[P.a[14]+q] = bw && fw ? 0.5f*(gb+gw) : gb+gw;
     F[P.a[9]+q] = 0.0f;
     }
     }

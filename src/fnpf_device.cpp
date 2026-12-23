@@ -2062,6 +2062,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
         a[4] = int(offF[FA_FX]); a[5] = int(offF[FA_EX]); a[6] = int(offF[FA_EXX]);
         a[7] = int(offF[FA_FY]); a[8] = int(offF[FA_EY]); a[9] = int(offF[FA_EYY]);
         a[10] = int(offF[FA_TX]); a[11] = int(offF[FA_TY]); a[12] = (wd && p->A316!=0) ? 1 : 0;
+        a[13] = int(offF[FA_EXU]); a[14] = int(offF[FA_EYU]);
         a[30] = 1;
 
         fnk32::fnk_par P;
@@ -2079,10 +2080,10 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
             fnk32::fnk_run(FNK_disc,P,(float*)sh.data(),B,I,0,fnk_items(FNK_disc,H));
 
             const float *fc = (const float*)sh.data();
-            const int out[7] = {FA_WL,FA_FX,FA_EX,FA_EXX,FA_FY,FA_EY,FA_EYY};
+            const int out[9] = {FA_WL,FA_FX,FA_EX,FA_EXU,FA_EXX,FA_FY,FA_EY,FA_EYU,FA_EYY};
             bool same = good;
 
-            for(int m=0; m<7; ++m)
+            for(int m=0; m<9; ++m)
             {
                 double d=0.0, v=0.0;
                 for(long q=offF[out[m]]; q<offF[out[m]+1]; ++q)
@@ -2292,7 +2293,7 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
     note((kname+": the device against the same kernel on the CPU").c_str(),d,v);
 
     // per array of numbers: the largest difference and the number of numbers that differ
-    static const char *const anames[FA_N] = {"E0","E1","E2","F0","F1","F2","KE","KF","FX","FY","EX","EY","EXX","EYY","FZ","WL","DEP",
+    static const char *const anames[FA_N] = {"E0","E1","E2","F0","F1","F2","KE","KF","FX","FY","EX","EY","EXX","EYY","EXU","EYU","FZ","WL","DEP",
         "BX","BY","BXX","BYY","SGZ","CS","BG","US","VS","WS","TX","TY","ZB","ZT","ZK","SZW","ZTE","ZWE","ZTF","ZWF","FN","X","R","MC","ML","WC","WT","WCS","WSS","WK","EN","BRK","KX","KY","KD","VB","RM","J0","J1","VM","WDK","DL","CR","DV","NW","DFF","CF","XD","WCN","PA","UIN","UIO","MSB"};
     const float *fd = (const float*)F, *fc = (const float*)shF.data();
 
@@ -2325,7 +2326,7 @@ void fnpf_device::run(int kernel, fnk_host_par &H)
         x.v += double(na);
 
         // fsfdisc: per array the cell of the largest difference of the run with what the kernel reads there
-        const bool gx = a==FA_FX || a==FA_EX || a==FA_EXX, gy = a==FA_FY || a==FA_EY || a==FA_EYY;
+        const bool gx = a==FA_FX || a==FA_EX || a==FA_EXU || a==FA_EXX, gy = a==FA_FY || a==FA_EY || a==FA_EYU || a==FA_EYY;
 
         std::pair<double,std::string> &det = dets[nm];
 
@@ -2469,6 +2470,8 @@ void fnpf_device::push(lexer *p, fdm_fnpf *c)
     set(FA_FY,q,c->Fy.V[q]);
     set(FA_EX,q,c->Ex.V[q]);
     set(FA_EY,q,c->Ey.V[q]);
+    set(FA_EXU,q,c->Exu.V[q]);
+    set(FA_EYU,q,c->Eyu.V[q]);
     set(FA_EXX,q,c->Exx.V[q]);
     set(FA_EYY,q,c->Eyy.V[q]);
     set(FA_FZ,q,c->Fz.V[q]);
@@ -2544,7 +2547,7 @@ void fnpf_device::stage(lexer *p, int s)
     // the tendencies (kfsfbc, dfsfbc with eta of the stage input)
     a[0] = int(offF[FA_FX]); a[1] = int(offF[FA_FY]); a[2] = int(offF[FA_EX]); a[3] = int(offF[FA_EY]);
     a[4] = int(offF[FA_FZ]); a[5] = int(offF[Ei]); a[6] = int(offF[FA_KE]); a[7] = int(offF[FA_KF]);
-    a[8] = p->A350==5 ? int(offF[FA_PA]) : -1;
+    a[8] = p->A350==5 ? int(offF[FA_PA]) : -1; a[9] = int(offF[FA_EXU]); a[10] = int(offF[FA_EYU]);
     run(FNK_tend,H);
 
     // X 10: the loads and the motion of the bodies from the tendencies of the stage (fnpf_body::stage)
@@ -2621,6 +2624,7 @@ void fnpf_device::stage(lexer *p, int s)
     a[4] = int(offF[FA_FX]); a[5] = int(offF[FA_EX]); a[6] = int(offF[FA_EXX]);
     a[7] = int(offF[FA_FY]); a[8] = int(offF[FA_EY]); a[9] = int(offF[FA_EYY]);
     a[10] = int(offF[FA_TX]); a[11] = int(offF[FA_TY]); a[12] = (wd && p->A316!=0) ? 1 : 0;
+    a[13] = int(offF[FA_EXU]); a[14] = int(offF[FA_EYU]);
     a[30] = 1; a[31] = dvar;
     run(FNK_disc,H);
 
@@ -3427,8 +3431,8 @@ void fnpf_device::pull_stage(lexer *p, fdm_fnpf *c, int s, slice &e, slice &f)
     c->Fy.V[q] = val(FA_FY,q);
     c->Ex.V[q] = val(FA_EX,q);
     c->Ey.V[q] = val(FA_EY,q);
-    c->Exu.V[q] = c->Ex.V[q];
-    c->Eyu.V[q] = c->Ey.V[q];
+    c->Exu.V[q] = val(FA_EXU,q);
+    c->Eyu.V[q] = val(FA_EYU,q);
     c->Exx.V[q] = val(FA_EXX,q);
     c->Eyy.V[q] = val(FA_EYY,q);
 
@@ -3478,8 +3482,8 @@ void fnpf_device::pull(lexer *p, fdm_fnpf *c, bool all)
     c->Fy.V[q] = val(FA_FY,q);
     c->Ex.V[q] = val(FA_EX,q);
     c->Ey.V[q] = val(FA_EY,q);
-    c->Exu.V[q] = c->Ex.V[q];
-    c->Eyu.V[q] = c->Ey.V[q];
+    c->Exu.V[q] = val(FA_EXU,q);
+    c->Eyu.V[q] = val(FA_EYU,q);
     c->Exx.V[q] = val(FA_EXX,q);
     c->Eyy.V[q] = val(FA_EYY,q);
     }
@@ -3527,8 +3531,8 @@ void fnpf_device::pull_cols(lexer *p, fdm_fnpf *c, const signed char *mask, int 
     c->Fy.V[q] = val(FA_FY,q);
     c->Ex.V[q] = val(FA_EX,q);
     c->Ey.V[q] = val(FA_EY,q);
-    c->Exu.V[q] = c->Ex.V[q];
-    c->Eyu.V[q] = c->Ey.V[q];
+    c->Exu.V[q] = val(FA_EXU,q);
+    c->Eyu.V[q] = val(FA_EYU,q);
     c->Exx.V[q] = val(FA_EXX,q);
     c->Eyy.V[q] = val(FA_EYY,q);
     }

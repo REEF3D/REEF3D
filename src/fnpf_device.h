@@ -84,6 +84,7 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_F0, FA_F1, FA_F2,            // Fifsf
                 FA_KE, FA_KF,                   // the tendencies of the stage
                 FA_FX, FA_FY, FA_EX, FA_EY, FA_EXX, FA_EYY,
+                FA_EXU, FA_EYU,                 // the symmetric slope of eta, of |grad eta|^2 in the tendencies
                 FA_FZ, FA_WL,
                 FA_DEP,                         // the still water depth wd - bed
                 FA_BX, FA_BY, FA_BXX, FA_BYY,
