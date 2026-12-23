@@ -56,6 +56,10 @@ class fnpf_body
 public:
     static fnpf_body* create(lexer*, fdm_fnpf*, ghostcell*);
     
+    // FNPF on a device (fnpf_RK3_device.cpp): the host keeps the state of the bodies within band_r columns of the
+    // columns with a body node (fdm_fnpf::colmask)
+    static const int band_r = 8;
+    
     virtual ~fnpf_body(){}
     
     // once at t = 0 after the initial sigma grid, before the initial output
@@ -64,6 +68,16 @@ public:
     virtual void stage(lexer*, fdm_fnpf*, ghostcell*, solver*, fnpf_fsf*, slice&, slice&, int){}
     virtual void surface(lexer*, fdm_fnpf*, ghostcell*, slice&, slice&, int, int){}
     virtual fnpf_laplace* laplace(fnpf_laplace *plap){return plap;}
+    // FNPF on a device (N 60 1, 2): the psi solves of the loads by the device instead of the Laplace solver (f the
+    // start value and the solution, D the free-surface value; the face data of the solve set). data: 0 D of the host,
+    // 1 D was made on the device (psi_data), 2 D is 0 (the unit modes)
+    typedef std::function<void(lexer*,fdm_fnpf*,ghostcell*,double*,slice&,int data)> psi_solver;
+    // ... and the free-surface value of psi_0 (stage iter): the device makes it on the whole free surface, from the
+    // velocity of the body, its rotation rate and its centre v (nullptr: without V . grad phi); the host's D is that of
+    // the columns within band_v, the rest of the band takes that of the device
+    typedef std::function<void(lexer*,slice&,const double *v,int iter)> psi_data;
+    static const int band_v = 4;
+    virtual void set_psi_solver(const psi_solver&, const psi_data&){}
     // theta-Robin (A 310 5, fnpf_theta), which assembles and solves its Robin system itself instead of
     // calling the Laplace solver: the body geometry on the current sigma grid before the assembly, the
     // body-band extrapolation of Fi after the solve, and the footprint columns (foot > 0.5: the free-surface

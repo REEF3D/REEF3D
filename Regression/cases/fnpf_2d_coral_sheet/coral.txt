@@ -1,0 +1,12 @@
+# REEF3D::CORAL model for fnpf_2d_coral_sheet: a floating elastic strip of 4 m (10 kg/m2, about 2 % of the added mass of
+# the waves; D 83 N m) on the free surface of FNPF, held by a soft spring at its bow.
+# Architect: Hans Bihs
+rho 1000
+time dt 0.05 end 1000
+static
+output dt 0.05 file strip.dat only sea mat_ bow_ stern_ mat:*_z
+shell mat plate 6 0 0 size 4 0.1 cells 20 1 E 1e9 nu 0 t 0.01 rho 1000 support y * * * * * * \
+  node bow 6 0 0 node stern 10 0 0 sensor mid 8 0.05 0
+spring moor a bow 6 0 0 b ground 1 0 0 k 10
+fluid_sheet sea shell mat
+fluid_coupling origin 0 0 1.0

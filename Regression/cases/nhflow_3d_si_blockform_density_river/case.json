@@ -1,0 +1,32 @@
+{
+ "base": "nhflow_3d_si_blockform_curv_river",
+ "ctrl_set": {
+  "A 600": "1",
+  "A 601": "25.0 15.0",
+  "A 606": "0.0 15.0",
+  "A 607": "30.0 15.0",
+  "A 608": "600.0",
+  "A 620": "1",
+  "A 622": "1",
+  "A 547": "0.5 1.0e-4",
+  "P 51": "1000.0 500.0"
+ },
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "steps": 100,
+ "description": "nhflow_3d_si_blockform_curv_river with salinity and density: the river (B 520 6) brings fresh water (A 606 0 psu), the clamped level edge the sea water (A 607 30 psu, Thatcher-Harleman A 608 600 s), 25 psu at the start, the linear equation of state (A 620 1) on the curvilinear grid turned by 30 degrees: the CPU run of the device cases `_n60_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "river",
+  "tracer",
+  "density"
+ ],
+ "covers": [
+  "the tracer boundary values of discharge and level edges, Thatcher-Harleman, the baroclinic cell vector of a curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

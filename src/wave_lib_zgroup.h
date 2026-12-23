@@ -77,9 +77,10 @@ struct wave_lib_zgroup
     static constexpr int Jmax = 64;
 
     // groups of the points x, y for the wave directions (cosb, sinb) of the M components;
-    // kz_ the largest vertical wave number of the profiles, h_ the depth
+    // kz_ the largest vertical wave number of the profiles, h_ the depth; tag: points with different
+    // tags (the ranks of the points, iowave's spread wave generation) in different groups
     void build(const std::vector<double> &x, const std::vector<double> &y, int M, const double *cosb, const double *sinb,
-               double kz_, double h_)
+               double kz_, double h_, const std::vector<int> *tag=nullptr)
     {
         kz = kz_;
         h = h_;
@@ -101,13 +102,17 @@ struct wave_lib_zgroup
 
         const int N = int(x.size());
         std::map<std::vector<double>,int> id;
-        std::vector<double> key(dir.size());
+        const bool tg = tag!=nullptr && int(tag->size())==N;
+        std::vector<double> key(dir.size() + (tg ? 1 : 0));
         gq.assign(N,0);
 
         for(int q=0; q<N; ++q)
         {
             for(size_t d=0; d<dir.size(); ++d)
             key[d] = dir[d].first*x[q] + dir[d].second*y[q];
+            
+            if(tg)
+            key.back() = double((*tag)[q]);
 
             auto it = id.find(key);
             if(it==id.end())

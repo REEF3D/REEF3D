@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_3d_coral_array_uniform_n60_2",
+ "env": {
+  "REEF3D_FNPF_DEVICE_STEPFILL": "0"
+ },
+ "same_as": "fnpf_3d_coral_array_uniform_n60_2",
+ "same_as_rtol": 0.0,
+ "description": "fnpf_3d_coral_array_uniform_n60_2 without the fields of every step for the regression dump (REEF3D_FNPF_DEVICE_STEPFILL=0): the host holds the band of the three bodies only; bit for bit fnpf_3d_coral_array_uniform_n60_2.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "6dof",
+  "floating",
+  "coral"
+ ],
+ "covers": [
+  "FNPF device (N 60 2): the band of several bodies"
+ ],
+ "architect": "Hans Bihs"
+}

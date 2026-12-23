@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_momentum_SI.h"
@@ -248,6 +248,10 @@ void nhflow_momentum_SI::baroclinic(lexer *p, fdm_nhf *d)
     for(int q=0; q<N; ++q)
     BFx[q] = BFy[q] = Bx[q] = By[q] = 0.0;
 
+    // the open boundary sides of the cells (wall)
+    if(tl2)
+    wall_sides(p);
+
     // faces (dir 1: ii from -1 so that every own cell has both x faces)
     for(int ii=-1; ii<p->knox; ++ii)
     for(int jj=0; jj<p->knoy; ++jj)
@@ -285,6 +289,14 @@ void nhflow_momentum_SI::baroclinic(lexer *p, fdm_nhf *d)
         if(na==0 && nb==0)
         continue;
 
+        // with the second-order time levels (tl2) a wall side counts as a face without force, as in the gravity term
+        // (cell_update) and in the phi face terms (nh_cell_faces): the cell next to a wall gets half of its open face.
+        // With the force of the open face alone, the baroclinic shear of the wall cells was twice that of the phi
+        // terms that balance it, and with A 520 > 0 a grid-scale mode grew at the walls (internal seiche, 100 x 50,
+        // e-folding about 9 s against a period of 15 s)
+        const double wa = (tl2 && na>0) ? wall(p,ii,jj,1) + wall(p,ii,jj,2) : 0.0;
+        const double wbn = (tl2 && nb>0 && p->j_dir==1) ? wall(p,ii,jj,3) + wall(p,ii,jj,4) : 0.0;
+
         // the mean normals per index direction (curvilinear: unit normals of the faces)
         double ax=1.0, ay=0.0, bx=0.0, by=1.0;
 
@@ -306,8 +318,8 @@ void nhflow_momentum_SI::baroclinic(lexer *p, fdm_nhf *d)
 
         for(int k=0; k<K; ++k)
         {
-            const double ga = na>0 ? ((oe?BFx[c3(ii,jj,k)]:0.0) + (ow?BFx[c3(ii-1,jj,k)]:0.0))/double(na) : 0.0;
-            const double gb = nb>0 ? ((on?BFy[c3(ii,jj,k)]:0.0) + (os?BFy[c3(ii,jj-1,k)]:0.0))/double(nb) : 0.0;
+            const double ga = na>0 ? ((oe?BFx[c3(ii,jj,k)]:0.0) + (ow?BFx[c3(ii-1,jj,k)]:0.0))/(double(na)+wa) : 0.0;
+            const double gb = nb>0 ? ((on?BFy[c3(ii,jj,k)]:0.0) + (os?BFy[c3(ii,jj-1,k)]:0.0))/(double(nb)+wbn) : 0.0;
             double gx=0.0, gy=0.0;
 
             if(na>0 && nb>0 && fabs(det)>1.0e-3)

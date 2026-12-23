@@ -25,8 +25,9 @@ Architect: Hans Bihs
 
 #include <string>
 #include <vector>
+#include <algorithm>
 
-namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail;}
+namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail; struct rmg_dfp; struct rmg_tile;}
 
 //  The REEFMG preconditioner on a device (N 16).
 //
@@ -44,6 +45,9 @@ namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail;}
 //  Work is queued in order and completed at sync(); the arrays returned by
 //  arr() are host-visible (unified memory on Apple Silicon) and may be used
 //  by the host only between sync() and the next queued kernel.
+//
+//  With N 28 the outer BiCGStab runs on the device as well, in double-float
+//  (outer_df()): the ranks write b and x once per solve and read x back.
 //
 //  Devices (reefmg_device_create; N 16 1 and 2 the first, 3 and 4 the
 //  second - 2 and 4 with the Krylov solve on the device, krylov()):
@@ -63,10 +67,47 @@ namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail;}
 enum rmg_array {RMG_P=0, RMG_N, RMG_S, RMG_W, RMG_E, RMG_T, RMG_B, RMG_TC, RMG_TI,
                 RMG_U, RMG_F, RMG_R, RMG_ACT, RMG_HX, RMG_HY,
                 RMG_HN, RMG_HS, RMG_HW, RMG_HE, RMG_HB, RMG_HC,
-                RMG_KR, RMG_KP, RMG_KV, RMG_KY, RMG_KZ, RMG_KT, RMG_KD, RMG_NARRAY};
+                RMG_KR, RMG_KP, RMG_KV, RMG_KY, RMG_KZ, RMG_KT, RMG_KD, RMG_MC, RMG_ML,
+                RMG_PL, RMG_NL, RMG_SL, RMG_WL, RMG_EL, RMG_TL, RMG_BL, RMG_MCL, RMG_MLL,
+                RMG_DX, RMG_DB, RMG_DR, RMG_DV, RMG_DT,
+                RMG_DP, RMG_DH, RMG_DS, RMG_DY, RMG_DZ, RMG_DD, RMG_RS, RMG_U2, RMG_NARRAY};
 
+//  RMG_U2: the second u of a level for the tiled smoothing (k_tile), which writes u into the other one of
+//  U and U2 (its tiles read the halos of their neighbours)
+
+//  RMG_MC, RMG_ML: level 0 without its stored rows (N 27, FNPF): RMG_MCN planes of one
+//  layer of per-column data, and the per-layer factors (4 nz floats), see rmg_mf_row in
+//  reefmg_device_kernels.h
+const int RMG_MCN=16;
+
+//  N 27 on level 0 (rmg_level_desc::mf): 1 the regular columns are smoothed from their column data
+//  (rmg_smooth_mf) and not factored, their rows are still uploaded and read by the restriction, the
+//  coarsening and the Krylov products; 2 their rows are not uploaded at all: the restriction
+//  (rmg_restrict_residual_mfc, one thread per coarse column), the coarsening and the Krylov products
+//  (rmg_apply_mf) take their couplings from the column data too. A regular column has act 2.
+
+//  The outer iteration on the device in double-float (N 28, outer_df()), level 0 only:
+//  RMG_PL..RMG_BL the low parts of the stored rows (row = RMG_P.. + RMG_PL.., float(d) and
+//  float(d - float(d)) of the double row), RMG_MCL, RMG_MLL those of RMG_MC, RMG_ML; the
+//  double-float vectors (two floats per entry, rmg_kern::rmg_df) x, b, r (and s), A y, A z:
+//  RMG_DX, RMG_DB, RMG_DR, RMG_DV, RMG_DT; the single ones p, the shadow residual, s, y = V p,
+//  z = V s: RMG_DP, RMG_DH, RMG_DS, RMG_DY, RMG_DZ; RMG_DD the partial sums (2 RMG_DOTG pairs)
+
+//  RMG_RS: level 0 of several grids in one hierarchy (rmg_level_desc::ring, NHFLOW multi-block eta system on a
+//  device): for every place of the level the place whose value the operator of the Krylov solve (k_apply) reads
+//  there instead of its own, -1 none; the cells around a grid that stand for cells of another grid.  The V-cycle
+//  does not read it (the grids are uncoupled there: one V-cycle of every grid at once)
 //  work items of a dot product, each summing every RMG_DOTG-th entry
 const int RMG_DOTG=16384;
+//  floats after the partial sums in RMG_KD: the scalars of krylov_gpu (rmg_kern::RMG_KS_*) and the sums of k_ksum
+const int RMG_KSN=640;
+//  work items of the outer_df kernels: RMG_DOTG unless REEFMG_DF_ITEMS (environment) sets
+//  another number, up to RMG_DFGMAX (the size of RMG_DD)
+const int RMG_DFGMAX=65536;
+//  floats after the partial sums in RMG_DD: the scalars of outer_df_gpu (rmg_kern::RMG_DFS_*)
+const int RMG_DFSN=64;
+//  the threadgroup of k_df_step (outer_df_gpu)
+const unsigned RMG_DFSTEP_TG=256;
 
 //  Byte offsets of the arrays of one level in a single block of memory, each
 //  aligned to 256 bytes; floats, except RMG_ACT (one byte per cell) and the
@@ -84,7 +125,7 @@ struct rmg_layout
     int hh,si;   // entries per colour of a row, row length (see reefmg_device_kernels.h)
     long sk;     // plane
 
-    rmg_layout(int nx,int ny,int nz,bool h16,bool kry=false)
+    rmg_layout(int nx,int ny,int nz,bool h16,bool kry=false,bool mf=false,bool df=false,bool ring=false)
     {
         hh=(ny+3)/2;
         si=2*hh;
@@ -102,7 +143,16 @@ struct rmg_layout
             if(a==RMG_TC && h16) n=0;
             if(a>=RMG_HN && a<=RMG_HC) n=h16? N*2 : 0;
             if(a>=RMG_KR && a<=RMG_KT) n=kry? N*4 : 0;
-            if(a==RMG_KD) n=kry? 2L*RMG_DOTG*4 : 0;
+            if(a==RMG_KD) n=kry? 2L*RMG_DOTG*4 + RMG_KSN*4L : 0;
+            if(a==RMG_MC) n=mf? (long)RMG_MCN*sk*4 : 0;
+            if(a==RMG_ML) n=mf? 4L*nz*4 : 0;
+            if(a>=RMG_PL && a<=RMG_BL) n=df? N*4 : 0;
+            if(a==RMG_MCL) n=(df && mf)? (long)RMG_MCN*sk*4 : 0;
+            if(a==RMG_MLL) n=(df && mf)? 4L*nz*4 : 0;
+            if(a>=RMG_DX && a<=RMG_DT) n=df? N*8 : 0;
+            if(a>=RMG_DP && a<=RMG_DZ) n=df? N*4 : 0;
+            if(a==RMG_DD) n=df? 2L*RMG_DFGMAX*8 + RMG_DFSN*4L : 0;
+            if(a==RMG_RS) n=ring? N*4 : 0;
             o+=(n+255)/256*256;
         }
         bytes=o;
@@ -114,6 +164,9 @@ struct rmg_level_desc
     int nx,ny,nz;   // extent
     int rx,ry;      // coarsening ratio from the level above (1 or 2), ignored for level 0
     int kry;        // level 0: the vectors of the Krylov solve (krylov()), 0 or 1
+    int mf=0;       // level 0: the per-column data of N 27 (RMG_MC, RMG_ML): 0, 1 or 2, see RMG_MCN
+    int df=0;       // level 0: the arrays of the outer iteration in double-float (N 28, outer_df())
+    int ring=0;     // level 0: the ring sources of the Krylov operator (RMG_RS)
 };
 
 class reefmg_device
@@ -159,8 +212,66 @@ public:
     int krylov(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
                double tol,int maxit,double &relres);
 
+    //  krylov() with the scalars and the stop on the device: the sums of the dot products and the scalars of
+    //  BiCGStab are kernels (k_ksum, k_kstep: single precision, in RMG_KD after the partial sums), and every
+    //  kernel of an iteration after the stop does nothing (the gate, kgate). The host queues a batch of
+    //  iterations (as many as the last solve needed, at least 1) and waits once; if the iteration has not
+    //  stopped, one more at a time (polls). The same iteration as krylov() but for the scalars in single
+    //  precision; x starts as 0. Not with the column data of N 27 or periodic levels (krylov() then).
+    int krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
+                   double tol,int maxit,double &relres);
+    //  krylov_gpu's waits for the stop since the last reset_vcycles()
+    long krylov_polls() const {return npoll;}
+    long krylov_queued() const {return nkq;}    // the iterations krylov_gpu queued (gated ones included)
+    //  the iterations krylov_gpu queues before its first poll (the count of the last solve): a caller with two kinds
+    //  of solve on one device (NHFLOW: the projection and the diffusion) keeps one count for each
+    int batch() const {return kbatch;}
+    void set_batch(int b){kbatch=std::max(b,1);}
+    //  krylov_gpu stops at the reduction max(tol, floor |b| / |f(0)|), |b| the norm of array a of level 0 (the right-hand
+    //  side of the system of which f(0) is the residual; 0 elsewhere): the residual of the system below floor |b| (as
+    //  N 44 of the host's solves).  0: tol alone (the default)
+    void set_floor(float floor,int a=RMG_KT){kfloor=floor; kfarr=a;}
+    //  krylov_gpu stops at the residual target (2-norm of the rows of level 0) as well, however small the residual of
+    //  the start is (0: off); start_residual: that of the start of the last krylov_gpu (after its wait)
+    void set_target(float target){ktarget=target;}
+    double start_residual();
+
+    //  N 28, the outer iteration on the device: x = A^-1 b with the exact operator (the stored
+    //  rows and the column data of level 0 in double-float, see RMG_PL), by BiCGStab of
+    //  reefmg_core::solve, right-preconditioned by ncycle V-cycles (as vcycle), from x in RMG_DX,
+    //  b in RMG_DB, until |r| <= tol |b| (tol < 0: |r| <= -tol |r0|) or maxit iterations; x
+    //  (RMG_DX) holds the solution.  The scalars are summed and kept in double on the host,
+    //  which waits for the device at every dot product.  Returns the iterations, relres the
+    //  residual reduction |r| / |b| of the recurrence, bn |b| (0: b = 0, x is not changed);
+    //  -1 if the device failed (the caller's sync reports it).  Needs rmg_level_desc::df.
+    int outer_df(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
+                 double tol,int maxit,double &relres,double &bn);
+    //  outer_df() with the scalars and the stop on the device, as krylov_gpu for krylov(): the sums of the partial
+    //  sums and the scalar arithmetic of every step in one kernel (k_df_step, double-float, in the scalar area
+    //  after the partial sums of RMG_DD), the kernels of an iteration after the stop gated (kgate on that area),
+    //  the update kernels reading their scalars there (dfp's sc). The host queues a batch of iterations (as many
+    //  as the last solve needed) and waits once instead of at every dot product. The same iteration as outer_df
+    //  but for the scalars in double-float (about 48 bits) instead of double. Same arguments and results.
+    int outer_df_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
+                     double tol,int maxit,double &relres,double &bn);
+    int df_items() const {return dfg;}
+    //  the last outer_df / outer_df_gpu solve: |r0| / |b| of its start value, and the applications of the
+    //  preconditioner it needed (two per iteration, one in an iteration that stopped at s; without the gated ones
+    //  that vcycles() counts with the scalars on the device)
+    double start_residual() const {return r0rel;}
+    int applications() const {return lastapp;}
+    //  outer_df's iterations since the last reset_vcycles()
+    long outer_iterations() const {return nouter;}
+
     //  wait for everything queued; false with a message if the device failed
     virtual bool sync(std::string &err)=0;
+    //  what is queued so far starts on the device, without a wait (Metal: the command buffer is committed and
+    //  the next kernel opens a new one). vcycle() does it after every V-cycle unless REEFMG_DEVICE_FLUSH=0, so
+    //  the device works while the host queues the next one. Only the device's own kernels are ordered by this:
+    //  a caller with kernels of its own on the same memory through other buffers (fnpf_device) has to wait
+    //  (sync) where the work goes from one to the other - Metal orders command buffers by the buffers they
+    //  use, and ran such launches and the solve out of order without the wait (18_wave_passes, run 1).
+    virtual void flush(){}
 
     //  bytes held by the device (without an external level 0)
     virtual long memory_bytes() const=0;
@@ -177,7 +288,7 @@ public:
 
     //  V-cycles run since the last reset (vcycle and krylov)
     long vcycles() const {return nvc;}
-    void reset_vcycles(){nvc=0;}
+    void reset_vcycles(){nvc=0; nouter=0; npoll=0; nkq=0;}
 
     int levels() const {return (int)desc.size();}
     const rmg_level_desc& level(int l) const {return desc[l];}
@@ -194,6 +305,40 @@ public:
     //  tail, every step its own dispatch).
     void set_tail_columns(long c){tailcols=c;}
     long tail_columns() const {return tailcols;}
+
+    //  The tiled smoothing (rmg_tile_run): on a level of at least tile_min columns (nx ny) that is coarsened
+    //  by 2 in x and y, not periodic and above the tail, the pre-smoothing with the residual-restriction is
+    //  one launch and the prolongation with the post-smoothing another, instead of one launch per half-sweep:
+    //  each tile of columns does every half-sweep in threadgroup memory with a halo of its neighbours, so the
+    //  level is read and written once per launch. The same arithmetic per column; u ends in the other one of
+    //  U and U2 after each launch (two per level and V-cycle: back in U). Off by default: on the M3 Max the
+    //  tiles (18 x 18 columns in 32 kB) are slower than the half-sweeps one launch each (FNPF basin 1200 x 1200
+    //  x 12: level 0 3.3 ms per launch against 3.0 ms for the ten launches it replaces, the coarse levels 1.5 to
+    //  2 times slower), the smoother reads its couplings again in every half-sweep either way.
+    //  REEFMG_DEVICE_TILE=1 (or set_tile(1)) switches it on, REEFMG_DEVICE_TILE_MIN sets tile_min (default
+    //  4096).
+    //  Skip (REEFMG_DEVICE_SKIP, default 1): the second and later V-cycles of vcycle() leave out their first
+    //  half-sweep on level 0 when it smooths the colour the last half-sweep of the previous V-cycle smoothed
+    //  (f unchanged): red-black line smoothing does not read the old values of the colour it smooths, so it
+    //  would give the same values again.
+    void set_tile(int t){tile=t;}
+    int tile_mode() const {return tile;}
+    void set_skip(int s){skip=s;}
+    //  Half prolongation (REEFMG_DEVICE_HALF_PROLONG, default 1): red-black line smoothing writes the colour of
+    //  a half-sweep without reading its old values, so the coarse correction added to the colour of the first
+    //  post-smoothing half-sweep is never read: rmg_prolong writes the other colour only (rmg_tp::pc). The same
+    //  u after that half-sweep, bit for bit; every level, the tail too.
+    //  Half residual (REEFMG_DEVICE_HALF_RESIDUAL, default 1): after the last pre-smoothing half-sweep the
+    //  residual of its colour is the round-off of the column solves where smoother and residual use the same
+    //  couplings: the regular columns of level 0 with N 27 (rmg_smooth_mf, rmg_resid_at_mf). The restriction
+    //  takes it as zero there and reads nothing of those columns (rmg_tp::rc); every other column and level as
+    //  before (their smoother has the couplings in half precision). Changes the correction by round-off.
+    void set_half_prolong(int s){halfpro=s;}
+    void set_half_residual(int s){halfres=s;}
+    //  the tile side of level l (0: not tiled), from the last V-cycle queued
+    int tile_side(int l) const {return (l>=0 && l<(int)tside.size())? tside[l] : 0;}
+    //  "  tiled smoothing: levels 0-2 (18 x 18 columns)" or "" (none tiled)
+    std::string tile_info() const;
     //  first level of the tail of a hierarchy of nuse levels; nuse if none
     int tail_level(int nuse) const;
 
@@ -207,6 +352,8 @@ protected:
     virtual void k_factor(int l)=0;
     virtual void k_wrap(int l,int a)=0;      // periodic halo of array a of level l
     virtual void k_zero(int l,int a)=0;
+    //  every tile of level l (rmg_tile_run): u from array uin, into array uout (both as they are, no amap)
+    virtual void k_tile(int l,const rmg_kern::rmg_tile &X,int uin,int uout)=0;
     //  the Krylov solve, level 0 (arrays of level l):
     //  y = A u (f < 0) or y = f - A u, at every cell of the level
     virtual void k_apply(int l,int f,int u,int y)=0;
@@ -216,6 +363,49 @@ protected:
     virtual void k_dot2(int l,int a,int b,int c,int d)=0;
     //  k_axpy3, and the partial sums of (w,w) and (w,h) of the new w into RMG_KD
     virtual void k_axpy3_dot(int l,int w,float c0,int a,float c1,int b,float c2,int h)=0;
+    //  krylov_gpu: the sums of the partial sums of RMG_KD (256 work items), and one step of the scalars
+    //  (rmg_kern::rmg_kstep, one work item); k_axpy3 and k_axpy3_dot with c0, c1, c2 from the scalars at ks
+    virtual void k_ksum()=0;
+    virtual void k_kstep(int op,int first,float tol,float maxit)=0;
+    //  k_ksum and k_kstep in one launch; begin: with the start of the next iteration (RMG_KOP_BEGIN) after the step
+    virtual void k_kred(int op,int first,float tol,float maxit,bool begin)
+    {
+        k_ksum();
+        k_kstep(op,first,tol,maxit);
+        if(begin) k_kstep(1,first,0.0f,0.0f);    // rmg_kern::RMG_KOP_BEGIN
+    }
+    virtual void k_axpy3k(int l,int w,int a,int b,int ks)=0;
+    virtual void k_axpy3k_dot(int l,int w,int a,int b,int h,int ks)=0;
+    //  the gate of krylov_gpu: kernels queued while kgate >= 0 do nothing where the scalar kgate is 0
+    //  (k_ksum and k_kstep are never gated); true where the reference device skips such a kernel now
+    int kgate=-1;
+    float kfloor=0.0f;   //  set_floor
+    float ktarget=0.0f;  //  set_target
+    int kfarr=RMG_KT;
+    bool gated();
+    //  outer_df() on level 0 (rmg_kern::rmg_df_resid ..): r = b - A x (x, b, r of RMG_DX, RMG_DB,
+    //  RMG_DR; RMG_DH, RMG_DP = r single); y = A u of a single u into the double-float y, with the
+    //  partial sums of (y,h) (mode 0, h = RMG_DH) or (y,y) and (y,s) (mode 1, s = RMG_DR); s = r -
+    //  alpha v (RMG_DR, RMG_DV), its single copy RMG_DS; x += alpha y + omega z, r -= omega t
+    //  (mode 1; mode 0 x += alpha y); p = r + beta (p - omega v)
+    virtual void k_df_resid()=0;
+    virtual void k_df_apply(int u,int y,int mode)=0;
+    virtual void k_df_supd(double alpha)=0;
+    virtual void k_df_xr(double alpha,double omega,int mode)=0;
+    virtual void k_df_p(double beta,double omega)=0;
+    //  the scalars of an outer_df kernel: alpha, omega (or beta, omega) in double-float; with dfsc set
+    //  (outer_df_gpu) the kernels read them from the scalar area instead
+    rmg_kern::rmg_dfp dfp(int mode,double a,double b) const;
+    int dfsc=0;
+    //  outer_df_gpu: the sum of the partial sums of the last kernel and one step of the scalars (one
+    //  threadgroup; never gated)
+    virtual void k_df_step(int op,int first,double tol,int tolrel,int maxit)=0;
+    //  the scalar area of outer_df_gpu, and the area the gate reads: RMG_KD's (krylov_gpu) or RMG_DD's
+    float* df_scalars(){return (float*)arr(0,RMG_DD)+4L*RMG_DFGMAX;}
+    int gsel=0;
+    //  sync, then the partial sums of RMG_DD in double
+    bool dfdots(double &d1,double &d2);
+
     //  the V-cycle of levels lt .. nuse-1 (lt >= 1) as one unit of work,
     //  from the parameters of tail_params; by default step by step
     virtual void k_tail(int lt,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps);
@@ -226,18 +416,28 @@ protected:
     int fa=RMG_F, ua=RMG_U;
     int amap(int l,int a) const
     {
+        if(a==RMG_U && l<(int)ualt.size() && ualt[l]) return RMG_U2;
         if(l==0 && a==RMG_F) return fa;
         if(l==0 && a==RMG_U) return ua;
         return a;
     }
+    //  k_tile: u of level l in RMG_U2 (between the two tiled launches of a V-cycle)
+    std::vector<char> ualt;
+    //  k_tile's parameters for n half-sweeps of the colours col (bit s), mode 0 (pre-smoothing, zero: from
+    //  u = 0) or 1 (post-smoothing); false if level l is not tiled
+    bool tile_plan(int l,int nuse,int n,int col,bool zero,int mode,rmg_kern::rmg_tile &X) const;
+    //  the tiled launch: u from the current array into the other one
+    void tile_run(int l,const rmg_kern::rmg_tile &X);
 
     //  krylov(): y = V(x) with the V-cycle of vcycle(), and the two dot
     //  products queued last (sync, then the partial sums in double)
     void kprecond(int x,int y,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle);
     bool kdots(double &d1,double &d2);
 
-    void smooth(int l,int sweeps,int dir,bool from_zero=false);
-    void cycle(int l,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,bool from_zero=false);
+    //  skip_first: leave out the first half-sweep (see set_skip)
+    void smooth(int l,int sweeps,int dir,bool from_zero=false,bool skip_first=false);
+    void cycle(int l,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,bool from_zero=false,
+               bool skip_first=false);
 
     //  build(): the layouts, and the byte offset of every level from 1 on
     //  in the block of the coarse levels; returns the block's size
@@ -254,7 +454,24 @@ protected:
     bool h16=false;
     long tailcols=2048;
     int tail0=-1;               // tail of the V-cycle being queued
+    int tile=0;                 // see set_tile
+    int skip=1;                 // see set_skip
+    int halfpro=1;              // see set_half_prolong
+    int halfres=1;              // see set_half_residual
+    int pcol=-1, rcol=-1;       // the colours of tp() while cycle() queues the prolongation, the restriction
+    int prolong_colour(int post,int dpost) const;
+    long tilemin=4096;
+    std::vector<int> tside;     // see tile_side
     long nvc=0;                 // see vcycles()
+    long nouter=0;              // see outer_iterations()
+    long npoll=0;               // see krylov_polls()
+    long nkq=0;                 // see krylov_queued()
+    int kbatch=2;               // krylov_gpu: the iterations queued at first (the last solve's)
+    int vflush=1;               // see flush()
+    int dfbatch=2;              // outer_df_gpu: the same
+    double r0rel=0.0;           // see start_residual()
+    int lastapp=0;              // see applications()
+    int dfg=RMG_DOTG;           // work items of the outer_df kernels (REEFMG_DF_ITEMS)
 };
 
 //  kind 1 Metal, 2 reference.  Returns 0 with a message in err if the kind
@@ -266,6 +483,10 @@ reefmg_device* reefmg_device_create(int kind,std::string &err);
 #if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
 #define REEF3D_METAL 1
 reefmg_device* reefmg_device_metal_create(std::string &err);
+//  the MTLDevice and the MTLCommandQueue of all REEFMG devices of the process (ids), for a device path that puts its
+//  own launches on the same queue: a queue runs its command buffers in the order of their commits, so a solve needs
+//  no wait for the launches before it.  false if there is no Metal GPU
+bool reefmg_device_metal_shared(void *&device,void *&queue);
 #else
 #define REEF3D_METAL 0
 #endif

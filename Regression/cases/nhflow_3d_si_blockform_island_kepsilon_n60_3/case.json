@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_si_blockform_island_kepsilon",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "description": "nhflow_3d_si_blockform_island_kepsilon on the reference device in double precision (N 60 3): the turbulence model of the device (nhflow_device::turbulence) before the semi-implicit step, its sources in the right-hand side (nhk_srhs), the eddy viscosity in the column operator and the horizontal diffusion. Within 1e-6: the eddy viscosity of the cells at the shoreline differs from the CPU by up to 2e-7 of its largest value (round-off amplified by the wetting and drying of the turbulence model).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "turbulence",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): a turbulence model in the semi-implicit step"
+ ],
+ "architect": "Hans Bihs",
+ "same_as": "nhflow_3d_si_blockform_island_kepsilon",
+ "same_as_rtol": 1e-06,
+ "steps": 60
+}

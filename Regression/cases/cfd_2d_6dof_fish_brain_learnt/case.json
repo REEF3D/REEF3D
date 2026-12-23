@@ -1,0 +1,39 @@
+{
+ "base": "cfd_2d_6dof_fish_brain_ckpt",
+ "np": 1,
+ "files": [
+  "fish_brain_0.dat",
+  "scent_sources.dat"
+ ],
+ "ctrl_set": {
+  "X 192": null
+ },
+ "ctrl_add": [
+  "C 1 0.0",
+  "C 2 0.0",
+  "C 3 0.0",
+  "C 4 0.0",
+  "C 10 3",
+  "C 50 1.0 0.0",
+  "C 51 1.3",
+  "C 53 0.85",
+  "C 56 1.15",
+  "X 212 0 0.05",
+  "X 213 0 1"
+ ],
+ "description": "cfd_2d_6dof_fish_brain_ckpt with a learnt goal in place of the target (X 213 0 1, the genes of fish_brain_0.dat, evolved with tools/fish_learning, it goes on learning while it swims) and a nose (X 212); the uninterrupted run of cfd_2d_6dof_fish_brain_learnt_restart.",
+ "tags": [
+  "2d",
+  "6dof",
+  "floating",
+  "deform",
+  "singlephase",
+  "checkpoint",
+  "concentration"
+ ],
+ "covers": [
+  "sixdof_brain_net",
+  "sixdof_brain::net_goal",
+  "control: X 213 read, sent, received"
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_phase42_mp_cap",
+ "ctrl_set": {
+  "N 69": "1"
+ },
+ "description": "seastate_2d_phase42_mp_cap with all quadrants at the same time (N 69 1), against the CPU case.",
+ "same_as": "seastate_2d_phase42_mp_cap_cpu",
+ "same_as_rtol": 0.01,
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "0104: N 69 1 with A 769 2 and scaled cells"
+ ],
+ "steps": 4
+}

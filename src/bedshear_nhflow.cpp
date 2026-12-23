@@ -62,6 +62,61 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         // the first-cell velocity unless an option below sets another one
         double dir_x = d->U[IJK];
         double dir_y = p->j_dir==1 ? d->V[IJK] : 0.0;
+        
+        // speed of the log laws: |u| of the first cell, S 69 1 only its bed-parallel part (the component
+        // normal to the bed, n = (-dzb/dx, -dzb/dy, 1)/|.|, does not shear the bed)
+        auto speed = [&](double Uc, double Vc, double Wc)
+        {
+            const double u2 = Uc*Uc + Vc*Vc + Wc*Wc;
+            
+            if(p->S69!=1)
+            return sqrt(u2);
+            
+            const double sx = (s->bedzh(i+1,j) - s->bedzh(i-1,j))/(p->DXP[IP] + p->DXP[IM1]);
+            const double sy = p->j_dir==1 ? (s->bedzh(i,j+1) - s->bedzh(i,j-1))/(p->DYP[JP] + p->DYP[JM1]) : 0.0;
+            const double un = (-sx*Uc - sy*Vc + Wc)/sqrt(1.0 + sx*sx + sy*sy);
+            
+            return sqrt(MAX(0.0, u2 - un*un));
+        };
+
+        // S 70 > 0 (S 16 1): the log law takes the velocity at the fixed height S 70 [m] above the bed, the same
+        // height in every column and at every time, in place of the first cell centre: linear in ln z between the
+        // cell centres around it (as a log profile), at most half the water depth; at or below the first cell
+        // centre the first cell; zc in: the height of the first cell centre, out: the height of the sample
+        auto refheight = [&](double &Uc, double &Vc, double &Wc, double &zc)
+        {
+            const double wl = d->WL(i,j);
+            const double zref = MIN(p->S70, 0.5*wl);
+
+            if(p->S70<=0.0 || zref<=zc)
+            return;
+
+            int kr = 0;
+            while(kr+1<p->knoz && p->ZP[kr+1+marge]*wl<=zref)
+            ++kr;
+
+            if(kr+1>=p->knoz)
+            return;
+
+            const double z0 = p->ZP[kr+marge]*wl, z1 = p->ZP[kr+1+marge]*wl;
+            const double f = log(zref/z0)/log(z1/z0);
+            const int kc = k;
+
+            k=kr;
+            const double u0 = d->U[IJK], v0 = d->V[IJK], w0 = d->W[IJK];
+            k=kr+1;
+            const double u1 = d->U[IJK], v1 = d->V[IJK], w1 = d->W[IJK];
+            k=kc;
+
+            Uc = (1.0-f)*u0 + f*u1;
+            Vc = (1.0-f)*v0 + f*v1;
+            Wc = (1.0-f)*w0 + f*w1;
+            zc = zref;
+
+            // the signed output follows the sample
+            dir_x = Uc;
+            dir_y = p->j_dir==1 ? Vc : 0.0;
+        };
 
         if(p->S16==1 && p->B22==1)
         {
@@ -79,7 +134,11 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         
         dist = 0.5*p->DZN[KP]*d->WL(i,j);
         
-        uabs = sqrt(U*U + V*V + W*W);
+        // S 70: the velocity at the fixed reference height (not with the phase-lead velocity of S 37 2)
+        if(!(p->S37==2 && p->geo_curv==0))
+        refheight(U,V,W,dist);
+        
+        uabs = speed(U,V,W);
         
         u_plus = uplus(dist,s->ks_eff(i,j));
 
@@ -114,7 +173,11 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         
         dist = 0.5*p->DZN[KP]*d->WL(i,j);
         
-        uabs = sqrt(U*U + V*V + W*W);
+        // S 70: the velocity at the fixed reference height, S 16 1 only (not with the phase-lead velocity of S 37 2)
+        if(p->S16==1 && !(p->S37==2 && p->geo_curv==0))
+        refheight(U,V,W,dist);
+        
+        uabs = speed(U,V,W);
         
         u_plus = uplus(dist,s->ks_eff(i,j));
 
@@ -153,7 +216,7 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         
         dist = 0.5*p->DZN[KP]*d->WL(i,j);
         
-        uabs = sqrt(U*U + V*V + W*W);
+        uabs = speed(U,V,W);
         
         u_plus = uplus(dist,s->ks_eff(i,j));
 
@@ -187,7 +250,7 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         
         dist = 0.5*p->DZN[KP]*d->WL(i,j);
         
-        uabs = sqrt(U*U + V*V + W*W);
+        uabs = speed(U,V,W);
     
         tau_eff = density*(v_d + v_t)*(uabs/dist);
         }
@@ -232,7 +295,7 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         
         dist = 0.5*p->DZN[KP]*d->WL(i,j);
         
-        uabs = sqrt(U*U + V*V + W*W);
+        uabs = speed(U,V,W);
         
         u_plus = uplus(dist,s->ks(i,j));
 

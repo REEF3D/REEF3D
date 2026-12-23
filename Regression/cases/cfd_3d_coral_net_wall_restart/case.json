@@ -1,0 +1,32 @@
+{
+ "base": "cfd_3d_coral_net_wall_ckpt",
+ "np": 2,
+ "steps": 30,
+ "same_as": "cfd_3d_coral_net_wall_ckpt",
+ "chain": [
+  {
+   "case": "cfd_3d_coral_net_wall_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CORAL",
+    "REEF3D_CFD_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "20"
+ },
+ "description": "the restart of cfd_3d_coral_net_wall_ckpt from step 20 (I 45 20): net, integrator, samples and the forces on the water from the checkpoint; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "3d",
+  "net",
+  "coral",
+  "mpi",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "coral_farm_link::restart",
+  "net_system::load_state"
+ ]
+}

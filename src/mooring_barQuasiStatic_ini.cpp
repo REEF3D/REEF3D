@@ -69,7 +69,7 @@ void mooring_barQuasiStatic::initialize(lexer *p, ghostcell *pgc)
         
 		output_folder_of(str);
 		if(reefckpt_open(eTout,str,p->I45))   // I 45: continued
-		eTout<<"time \t T"<<endl;
+		eTout<<"time \t T \t T_anchor"<<endl;
 	}		
 	printtime = 0.0;
 	
@@ -125,5 +125,8 @@ void mooring_barQuasiStatic::initialize(lexer *p, ghostcell *pgc)
 
     // the first output (not on a restart from a checkpoint, I 45 1: printed already)
     if(p->I45!=1)
+    {
+    shape(p,pgc);
     print(p,pgc);
+    }
 }

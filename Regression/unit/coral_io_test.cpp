@@ -736,9 +736,59 @@ static void test_body_shape_output()
     check(eshape < 1e-12 && order && bm.waiting()==1 && ec < 1e-12 && eR < 1e-12 && ex < 1e-12 && ex0 < 1e-12, msg);
 }
 
+// the read-only check (CORAL <file> check, LAGOON's parts editor): the model built, the panel solver's work left out, the
+// errors with their lines as in a run
+static void test_check_only()
+{
+    std::cout<<"check only: the input read without the panel solver's work"<<std::endl;
+    const std::string text = "body b mass 4000 cog 0 0 0\n"
+                             "hydro h panel sphere 1 8 4 bodies b frequencies 1 2 2\n"
+                             "time dt 0.01 end 1\n";
+    coral_case full, quick;
+    quick.check_only = true;
+    bool ok = true;
+    try {full.read_string(text); quick.read_string(text);}
+    catch(const std::exception &e) {std::cout<<"  "<<e.what()<<std::endl; ok = false;}
+    check(ok && full.m.load_list.size() == quick.m.load_list.size() + 1 && quick.m.nbody() == 1,
+          "the hydro load of the panel database left out, the body there (" + std::to_string(full.m.load_list.size()) + " vs "
+          + std::to_string(quick.m.load_list.size()) + " loads)");
+    auto msg = [](const std::string &t)
+    {
+        try {coral_case c; c.check_only = true; c.read_string(t);} catch(const std::exception &e) {return std::string(e.what());}
+        return std::string();
+    };
+    std::string e = msg("body b mass 1\nhydro h panel sphere 1 8 4 bodies c frequencies 1 2 2\n");
+    check(e.find("line 2")!=std::string::npos, "an unknown body of the panel database, line 2: " + e);
+    e = msg("body b mass 1\nseakeeping s panel wigley 10 1 0.5 8 4\n");
+    check(e.find("line 2")!=std::string::npos, "seakeeping without speeds is still said: " + e);
+    e = msg("body b mass 1\nresistance r panel wigley 10 1 0.5 8 4 froude 0.3\ntime dt 0.01 end 1\n");
+    check(e.empty(), "resistance read, not computed" + (e.empty() ? std::string() : ": " + e));
+}
+
+// initial_pose moves every body: refused when beam elements are clamped to the ground (their elements there would start
+// strained), allowed on a floating frame
+static void test_initial_pose_ground()
+{
+    std::cout<<"initial_pose with beams on the ground"<<std::endl;
+    const std::string beam = "section s tube D 1 t 0.02 E 2.1e11 G 8.1e10 rho 7850\n";
+    auto msg = [](const std::string &t)
+    {
+        try {coral_case c; c.read_string(t);} catch(const std::exception &e) {return std::string(e.what());}
+        return std::string();
+    };
+    std::string e = msg(beam + "member m p1 0 0 0 p2 0 0 10 n 4 section s end1 ground\ninitial_pose offset 0 0 -0.01\ntime dt 0.01 end 0.1\n");
+    check(e.find("initial_pose")!=std::string::npos && e.find("ground")!=std::string::npos, "a member clamped to the ground refused: " + e);
+    e = msg(beam + "member m p1 0 0 0 p2 0 0 10 n 4 section s end1 ground\ninitial_pose offset 0 0 0\ntime dt 0.01 end 0.1\n");
+    check(e.empty(), "a zero pose allowed" + (e.empty() ? std::string() : ": " + e));
+    e = msg(beam + "member m p1 0 0 0 p2 0 0 10 n 4 section s\ninitial_pose offset 1 0 0 rpy 0 5 0\ntime dt 0.01 end 0.1\n");
+    check(e.empty(), "a free member moved" + (e.empty() ? std::string() : ": " + e));
+}
+
 int main()
 {
     test_full_model();
+    test_check_only();
+    test_initial_pose_ground();
     test_errors();
     test_same_as_code();
     test_structure();

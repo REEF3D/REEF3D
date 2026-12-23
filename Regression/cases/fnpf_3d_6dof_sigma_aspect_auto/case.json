@@ -1,0 +1,18 @@
+{
+ "description": "FNPF: the three columns of fnpf_3d_6dof_three_columns with the sigma focus at mid-depth (B 116 1.0, 10 layers, B 113 3): the top sigma layer at the bodies is 0.27 m, 5.3 times the 0.05 m cell. With X 47 not given, fnpf_6DOF::sigma_aspect switches the sawtooth filter at the footprint on (X 47 1.0 2, above a ratio of 2.5) and warns (above 5). Such a vertical grid made the OC4 semi blow up in the first wave periods on every horizontal grid (patch FNPF AMR Floating/0002).",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 20,
+ "files": [
+  "floating.stl"
+ ],
+ "tags": [
+  "3d",
+  "fnpf",
+  "6dof",
+  "floating"
+ ],
+ "covers": [
+  "fnpf_6DOF::sigma_aspect: X 47 switched on by the ratio of the top sigma layer to the cell at the bodies"
+ ]
+}

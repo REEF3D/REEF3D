@@ -1,0 +1,9 @@
+{
+ "base": "nhflow_3d_irregular_rows_mpi4",
+ "env": {"REEF3D_WAVEGEN_LOCAL": "1"},
+ "same_as": "nhflow_3d_irregular_rows_mpi4",
+ "description": "nhflow_3d_irregular_rows_mpi4 with REEF3D_WAVEGEN_LOCAL=1 (case.json \"env\"): each rank evaluates its own generation-zone columns; ranks: bitwise the run with the wave theory spread over the ranks (NHFLOW Wave Generation Spread patches 0002-0004)",
+ "tags": ["3d", "nhflow", "waves", "iowave", "irregular", "mpi"],
+ "covers": ["REEF3D_WAVEGEN_LOCAL: the local evaluation, the reference of the spread"],
+ "architect": "Hans Bihs"
+}

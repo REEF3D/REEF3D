@@ -44,12 +44,12 @@ void net_barDyn::fillNonLinSystem(lexer *p, ghostcell *pgc)
         neighKnot = Ni[barI];        
         
         // Masses lumped at knots
-        mass_i = mass_knot(ownerKnot) + added_mass(ownerKnot);
-        mass_j = mass_knot(neighKnot) + added_mass(neighKnot);
+        mass_i = mK(ownerKnot);
+        mass_j = mK(neighKnot);
 
         // Forces lumped at knots
-        F_i = forces_knot.row(ownerKnot);
-        F_j = forces_knot.row(neighKnot);
+        F_i = fK(ownerKnot);
+        F_j = fK(neighKnot);
         
         // Bar difference vector
         x_ij = x_.row(neighKnot) - x_.row(ownerKnot);
@@ -77,7 +77,7 @@ void net_barDyn::fillNonLinSystem(lexer *p, ghostcell *pgc)
         if (mass_j > 0.0) A_ij += F_j/mass_j;
         // X 326 1: the prescribed acceleration of a knot without mass (the floater) as in fillNonLinRhs, so that the
         // Jacobian is that of the function it solves for
-        if (p->X326 == 1)
+        if (p->X326 >= 1)
         {
             if (mass_i <= 0.0) A_ij -= xdotdot_.row(ownerKnot);
             if (mass_j <= 0.0) A_ij += xdotdot_.row(neighKnot);
@@ -292,12 +292,12 @@ void net_barDyn::fillNonLinRhs(lexer *p, ghostcell *pgc)
         neighKnot = Ni[barI];         
         
         // Masses lumped at knots
-        mass_i = mass_knot(ownerKnot) + added_mass(ownerKnot);
-        mass_j = mass_knot(neighKnot) + added_mass(neighKnot);     
+        mass_i = mK(ownerKnot);
+        mass_j = mK(neighKnot);     
         
          // Forces lumped at knots
-        F_i = forces_knot.row(ownerKnot);
-        F_j = forces_knot.row(neighKnot);         
+        F_i = fK(ownerKnot);
+        F_j = fK(neighKnot);         
 
         // Bar difference vector
         x_ij = x_.row(neighKnot) - x_.row(ownerKnot);

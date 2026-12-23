@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_human_dambreak_mpi2",
+ "np": 2,
+ "steps": 300,
+ "ctrl_set": {
+  "P 48": "100",
+  "P 49": "0"
+ },
+ "description": "nhflow_3d_human_dambreak_mpi2 with a checkpoint every 100 steps, all kept (P 48 100, P 49 0): the uninterrupted run of nhflow_3d_human_dambreak_restart.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "human",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "human_coupling::ckpt_state"
+ ]
+}

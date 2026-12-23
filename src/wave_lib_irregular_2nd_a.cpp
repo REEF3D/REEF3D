@@ -198,7 +198,7 @@ void wave_lib_irregular_2nd_a::wave_cache_points(lexer *p, const std::vector<dou
     
     // points with the same phases (the cells across the crests of a unidirectional sea); the profiles
     // exp(+-K z) of the terms have K <= 2 kmax
-    zg.build(x,y,Nw,cosbeta,sinbeta,2.0*tt.kmax,wdt);
+    zg.build(x,y,Nw,cosbeta,sinbeta,2.0*tt.kmax,wdt,cache_tag);
 }
 
 // cached points: eta and the potential once per group of points with the same phases, u, v, w

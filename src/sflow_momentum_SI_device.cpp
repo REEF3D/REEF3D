@@ -27,8 +27,9 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"ioflow.h"
 #include<vector>
+#include<cmath>
 
-// SFLOW on a device (A 270), semi-implicit step: the open boundaries of a step.
+// SFLOW on a device (N 60), semi-implicit step: the open boundaries of a step.
 //
 // On the CPU, si_begin sets the ghost cells of the open edges (inflow: ioflow, iowave) and bc_setup turns them into
 // the boundary faces of the step: a discharge, a level, or a radiating condition q_in = A - B eta^{n+1}. Both read
@@ -46,8 +47,8 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
 
         for(int m=0; m<pdev->edge_cells(side); ++m)
         {
-        i = side==1 ? 0 : side==2 ? p->knox-1 : m;
-        j = side==3 ? 0 : side==4 ? p->knoy-1 : m;
+        // the cell of the lexer (a block with an open face: the device's grid begins at the face, sflow_device tlo)
+        pdev->edge_lij(side,m,i,j);
 
         double eta,wl,u,v,uh,vh,q;
         int wet;
@@ -81,6 +82,53 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
     const bool first = pdev->si_first();
     qini = !first;
 
+    // the ghost cells of the open edges as the CPU has them at the start of the step, from the cells along the edges
+    // (the state of the end of the step before): the velocities of velcalc in cell_update (vel_bc: zero gradient, on a
+    // curvilinear grid the outflow clipped along the outward normal), the level of sflow_eta::depth_update in the main
+    // loop (gcsl_start4 with the wet cells of the outflow sides at the level of the outflow, F 50 2/3). Without it the
+    // ghost cells kept the values of the last pull of the fields (an output, the regression dump): the inflow discharge
+    // of the ghost depth and the ghost velocities of the reconstruction depended on how often the host read the fields
+    ghost_velocities(p,b,pgc);
+
+    {
+    std::vector<double> keep;
+
+        if(p->F50==2 || p->F50==3)
+        {
+        double wsfout = p->phimean;
+
+            if(p->F62>-1.0e20)
+            {
+            const double f = (p->F64>0 && p->count<p->F64) ? 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5 : 1.0;
+            wsfout = p->F64>0 ? f*p->F62 + (1.0-f)*p->F60 : p->F62;
+            }
+
+            for(n=0; n<p->gcslout_count; ++n)
+            {
+            i = p->gcslout[n][0];
+            j = p->gcslout[n][1];
+            const int cs = p->gcslout[n][3];
+            keep.push_back(b->eta(i,j));
+
+                if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
+                continue;
+
+                if(p->wet[IJ]==1)
+                b->eta(i,j) = wsfout - p->wd;
+            }
+        }
+
+    pgc->gcsl_start4(p,b->eta,gcval_eta);
+
+        for(n=0; n<int(keep.size()); ++n)
+        b->eta(p->gcslout[n][0],p->gcslout[n][1]) = keep[n];
+    }
+
+    // in- and outflow (B 60, ioflow_f): the depth of the ghost cells of the inflow side as the CPU holds it (hp, of zero
+    // gradient), from which Qin2D takes the discharge
+    if(p->B60>=1)
+    pgc->gcsl_start4(p,b->hp,50 + p->F50);
+
     // ghost cells of the open edges (si_begin: inflow), the boundary faces (bc_setup)
     pflow->device_background(p);
     pflow->discharge2D(p,b,pgc);
@@ -107,7 +155,7 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
     auto entry = [&](const bc_face &f) -> double*
     {
         const int side = f.cs==1 ? 1 : (f.cs==4 ? 2 : (f.cs==3 ? 3 : 4));
-        const int m = (f.cs==1 || f.cs==4) ? f.j : f.i;
+        const int m = (f.cs==1 || f.cs==4) ? f.j : pdev->dev_i(f.i);
         return &E[side][size_t(14*m)];
     };
 
@@ -155,8 +203,8 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
     pdev->si_edge_set(side,m,&E[side][size_t(14*m)]);
 
     // the velocities of the ghost cells (the reconstruction of the SSP-RK predictors reads them)
-    const int ci = side==1 ? 0 : side==2 ? p->knox-1 : m;
-    const int cj = side==3 ? 0 : side==4 ? p->knoy-1 : m;
+    int ci, cj;
+    pdev->edge_lij(side,m,ci,cj);
     const int di = side==1 ? -1 : side==2 ? 1 : 0;
     const int dj = side==3 ? -1 : side==4 ? 1 : 0;
 

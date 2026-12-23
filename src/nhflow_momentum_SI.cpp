@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_momentum_SI.h"
@@ -147,6 +147,8 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     }
 
     psi = new si_eta2D(p);
+    // the wetting and drying iteration of every solve from the pattern of the solve before (si_eta2D::wd_warm)
+    psi->wd_warm = getenv("REEF3D_SI_WD_COLD")==nullptr;
 
     // tracers (A 600), density and its pressure gradient (A 620)
     if(p->A600>0)
@@ -221,7 +223,7 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     cvN = false;
 
     if(p->geo_curv==1)
-    cvN = (p->geo_mb==0 && p->G1==0 && !block) ? curv_nonorth(p,pgc) : p->A539>=1;
+    cvN = (p->geo_mb==0 && p->G1==0 && !block && !blockform()) ? curv_nonorth(p,pgc) : p->A539>=1;
 
     // non-hydrostatic pressure (A 520 > 0): the coupled eta-phi system (nhflow_momentum_SI_nh.cpp)
     nh_ini(p);
@@ -261,7 +263,7 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     // vectors of the cells, so they are used as they are; the wall sides of the cell terms as in the Cartesian branch
     // (cell_update, nh_cell_faces_curv). Without them a dam break on a turned grid was 13 % off its Cartesian twin in
     // the sum of eta^2 after 30 steps (1 % with them), a sloshing wave 6e-4 (3e-6)
-    tl2 = elm_mode(p)==0 && p->geo_mb==0 && p->G1==0 && !patch;
+    tl2 = elm_mode(p)==0 && p->geo_mb==0 && p->G1==0 && !patch && !blockform();
     // the estimate pass of the advecting transport also where tl2 is not available (multi-block and refined
     // grids, not A 549 1): advected with the transport of the step before (one pass) the short waves in a current grew
     // from about theta - 1/2 < Fr (flume, h 0.109 m, U 0.42 m/s, theta 0.55, 0.5 - 4 % per step from flow Courant
@@ -284,7 +286,7 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     // - Without the part (the former default A 539 0) a grid sheared by 22 deg gave a wave speed 4.6 % off.
     // Multi-block and refined grids: as before, explicit and only with the former key A 539 1 in the ctrl file (the
     // blocks decide rank by rank otherwise); the key is not documented any more
-    cvE = p->geo_curv==1 && cvN && p->geo_mb==0 && p->G1==0 && !block && (tl2 || tp2);
+    cvE = p->geo_curv==1 && cvN && p->geo_mb==0 && p->G1==0 && !block && !blockform() && (tl2 || tp2);
     cvE_n = cvE ? 1 : 0;
     nhco_n = cvE ? 2 : 1;
 
@@ -531,18 +533,30 @@ void nhflow_momentum_SI::check(lexer *p)
 
     // the non-hydrostatic pressure (A 520 > 0): the coupled eta-phi system after Popinet 2020 (nhflow_momentum_SI_nh.cpp),
     // Cartesian, one grid
+    // - with the density (A 620): p = g rho0 (eta - z) + p' + q, the baroclinic part p' hydrostatic as without A 520 (the
+    //   force of nhflow_momentum_SI_density.cpp in the face predictor and the cell update, both before the coupled
+    //   solve); the buoyancy of the vertical momentum is balanced by dp'/dz, so W sees q only. Lab-scale lock exchange
+    //   (0.8 x 0.1 m, 400 x 50): fronts at 0.98 of 1/2 sqrt(g'H), Kelvin-Helmholtz billows; on the field-scale lock of
+    //   P12b (4 km x 10 m) the fronts of the hydrostatic run
     if(p->A520!=0)
     {
-        // (one curvilinear grid, G 50 2: nhflow_momentum_SI_nhcurv.cpp)
-        if(p->geo_mb>0 || p->G1>0)
-        msg("the non-hydrostatic pressure (A 520 > 0) on multi-block or refined grids is");
+        // (one curvilinear grid, G 50 2: nhflow_momentum_SI_nhcurv.cpp; the level-0 grids of a multi-block grid, G 50 1:
+        // nhflow_amr::si_nh_solve)
+        if(p->G1>0)
+        msg("the non-hydrostatic pressure (A 520 > 0) on refined grids (G 1) is");
 
         if(elm_mode(p)>0)
         msg("the non-hydrostatic pressure (A 520 > 0) with the semi-Lagrangian advection (A 549 1) is");
 
-        if(p->A620>0)
-        msg("the non-hydrostatic pressure (A 520 > 0) with the density (A 620) is");
     }
+
+    // A 630 (the regions of the non-hydrostatic pressure): with A 520 > 0
+    if(p->A630>0 && p->A520==0)
+    msg("A 630 (the regions of the non-hydrostatic pressure) without A 520 > 0 is");
+
+    for(int n=0; n<p->A630; ++n)
+    if(p->A630_l[n]<0.0 || p->A630_x2[n]<p->A630_x1[n] || (p->j_dir==1 && p->A630_y2[n]<p->A630_y1[n]))
+    msg("A 630 x1 x2 y1 y2 l with x2 < x1, y2 < y1 or l < 0 is");
 
     // patch boundary conditions (B 411-422 on B 440-442): one Cartesian grid (bc_setup, patch_ghosts; the wetted area
     // of patchBC_2D with the Cartesian face widths)
@@ -826,7 +840,7 @@ void nhflow_momentum_SI::step_single(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflo
     // that is a turned uniform grid of rectangles (ho_turned): the cells of the stencils. Second order stays on other
     // curvilinear grids, on multi-block and refined grids and with the semi-Lagrangian advection (A 549 1: with the
     // fourth-order operators at Courant 2 the Thacker basin went unstable).
-    if(p->geo_mb==0 && p->G1==0 && elm_mode(p)==0)
+    if(p->geo_mb==0 && p->G1==0 && elm_mode(p)==0 && !blockform())
     ho_begin(p,d,pgc);
 
     // tl2: two passes. The first (the estimate) advects with the transport of the step before and solves the
@@ -2093,7 +2107,13 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
         f.ug[k] = d->U[g0];
         f.vg[k] = d->V[g0]*p->y_dir;
-        f.wg[k] = d->W[g0];
+        // the vertical velocity carried in through a fixed-discharge inflow (bc_flux): zero gradient, w of the boundary
+        // column. With the ghost w (0 at an ioflow inflow), the advection of w through the face took the w of the
+        // column out at the rate u (w_0 - 0)/dx, which the non-hydrostatic constraint answered with a suction phi:
+        // under a surface that slopes down from the inflow, w_0 < 0, phi < 0 held the level up, the slope stayed
+        // and with it w_0 (self-sustaining; Szydlowski 2011 bridge piers, dx 1 cm: +0.11 m at the inflow, Hi 0.37
+        // against 0.26 m, after the start-up surge reached the inflow; the explicit NHFLOW and dx 2 cm relax)
+        f.wg[k] = f.type==bc_flux ? d->W[c0] : d->W[g0];
 
         ung += p->DZN[KP]*f.s*(d->U[g0]*f.nx + d->V[g0]*f.ny);
         uni += p->DZN[KP]*f.s*(d->U[c0]*f.nx + d->V[c0]*f.ny);
@@ -2437,6 +2457,27 @@ void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
         VHo[PIJK] = 0.0;
         WHo[PIJK] = 0.0;
         }
+    }
+
+    // Coriolis force (W 211) with one stage (A 510 11, A 549 1): Crank-Nicolson in the predictor, f x (UH^n + UH*)/2
+    // in place of f x UH^n of F and G. With a_u, a_v the other explicit increments of the cell, c = f dt/2:
+    //     UH* = UH^n + (a_u + c a_v + 2 c (VH^n - c UH^n))/(1 + c^2),  VH* = VH^n + (a_v - c a_u - 2 c (UH^n + c VH^n))/(1 + c^2)
+    // (without a_u, a_v a rotation by 2 atan(c)). The forward step grew an inertial oscillation by sqrt(1 + (f dt)^2)
+    // per step, also in the second pass of tl2 (both passes take the sources of t^n): f-plane, flat bed, 48 x 48,
+    // f dt 0.18, the kinetic energy e-folding in about a day; the seamount at rest of Beckmann and Haidvogel grew
+    // its spurious currents with e-folding 5 days (f dt 0.056). With several stages (A 510 12, 13) the Runge-Kutta
+    // steps take the force as before, and so does VRANS (vr_predictor: the inertia factor of the cell).
+    if(pmet!=nullptr && pmet->coriolis && rk==1 && p->j_dir==1 && !vr)
+    LOOP
+    if(p->wet[IJ]==1)
+    {
+        const double fc = pmet->Fc(i,j), c = 0.5*p->dt*fc;
+        const double U0 = UHs[PIJK], V0 = VHs[PIJK];
+        const double au = UHo[PIJK] - U0 - p->dt*fc*V0;
+        const double av = VHo[PIJK] - V0 + p->dt*fc*U0;
+        const double r = 1.0/(1.0 + c*c);
+        UHo[PIJK] = U0 + (au + c*av + 2.0*c*(V0 - c*U0))*r;
+        VHo[PIJK] = V0 + (av - c*au - 2.0*c*(U0 + c*V0))*r;
     }
 
     // VRANS: the explicit terms times the inertia factor
@@ -3713,7 +3754,8 @@ void nhflow_momentum_SI::si_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(vr)
     vr_rhs(p,d);
 
-    // initial guess eta^n
+    // initial guess eta^n; the second pass of the hydrostatic step: eta of the estimate (eta_warm)
+    if(si_pass==0 || nh || !eta_warm)
     SLICELOOP4
     etaI(i,j) = eta0(i,j);
 }

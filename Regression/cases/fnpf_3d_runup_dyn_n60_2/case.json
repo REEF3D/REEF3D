@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_runup_dyn",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_3d_runup_dyn",
+ "same_as_rtol": 0.0001,
+ "description": "fnpf_3d_runup_dyn on the reference device in single precision with the state in double-float (N 60 2), the arithmetic of the Metal GPU, the Laplace equation solved on the device: within 1e-4 of the CPU.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "device",
+  "wetdry",
+  "runup"
+ ],
+ "covers": [
+  "FNPF device dynamic wetting and drying A 343 2 (N 60 2)"
+ ],
+ "architect": "Hans Bihs"
+}

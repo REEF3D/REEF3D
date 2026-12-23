@@ -1,0 +1,26 @@
+{
+ "base": "fnpf_3d_basin_slope",
+ "ctrl_set": {
+  "A 350": "1",
+  "A 351": "3",
+  "A 354": "0.02",
+  "A 355": "0.03",
+  "A 352": "5",
+  "N 44": "1.0e-13",
+  "N 46": "500"
+ },
+ "description": "fnpf_3d_basin_slope with wave breaking A 350 1 (the steepness and the depth criterion, A 351 3) and the zone viscosity A 352 5; the thresholds A 354 0.02 and A 355 0.03 are far below their defaults so that cells break in this small basin (up to 25 at a time) and the implicit damping of eta and Fifsf runs in most stages. N 44 1e-13: the 2D solve of the damping and the Laplace solve to round-off, so the device cases fnpf_3d_basin_break_n60_3 and _n60_2 can be compared with it.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave",
+  "irregular",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF breaking A 350 1: the criteria, the breaking viscosity, the zone viscosity A 352 5, the implicit damping (fnpf_fsfbc::damping)"
+ ],
+ "architect": "Hans Bihs"
+}

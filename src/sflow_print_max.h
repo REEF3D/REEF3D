@@ -56,7 +56,9 @@ updated every time step from P 113 on (after the spin-up):
 A cell is wet when the solver has it wet (the wet/dry flag) and its water
 depth exceeds P 114 (default 0.05 m): dry cells hold the depth A 244 and a
 film of water does not flood a cell.  Values that do not exist (max_eta of
-a cell never wet) are NaN.  Level 0 of the mesh refinement.
+a cell never wet) are NaN.  Level 0 of the mesh refinement; on a
+multi-block grid (G 50 1) all blocks (sflow_amr_max.cpp: the blocks 1.. in
+REEF3D-SFLOW-MAX-B-<rank>-<grid>.vts, all grids in REEF3D-SFLOW-MAX.vtm).
 
 Output, overwritten at every print of the free surface (P 181/P 182), at an
 emergency stop and at the end of the run:
@@ -86,6 +88,29 @@ public:
 
     void ckpt_fields(const std::function<void(const char*, char, double*)>&, const std::function<void(const char*, char, int*)>&);
 
+    // N 60: the maxima are kept on the device (sflow_device::max_step); update does nothing, the device sets the
+    // fields of a cell (q its lexer index; v: max_eta .. class, as the fields 0..7) before every write
+    bool device = false;
+    bool device_wp = false;     // ... and the largest wind and the lowest pressure too (W 200 evaluated on the device)
+    void device_set(long q, const double *v);
+    void device_started() {started = true; checked = true;}
+
+    // a multi-block grid (G 50 1): the blocks keep their maxima in sflow_amr (sflow_amr_max.cpp). The native grid
+    // leaves out the cells of its ring (hide, by lexer index: 1 a ring cell, a copy of a block cell); the blocks write
+    // their grids with it (also_write), give the points of P 115 outside the native grid (also_point: val[0] the bed
+    // below the still water level, val[1..] the output values, NaN none) and the highest level of the rank (also_emax:
+    // e, x, y, t)
+    const char *hide = nullptr;
+    std::function<void(lexer*, ghostcell*, bool, bool)> also_write;      // the wind and pressure fields written
+    std::function<bool(double, double, double*)> also_point;
+    std::function<void(double&, double&, double&, double&)> also_emax;
+
+    // the fields of the state and their output: m the 10 fields of a cell, v the 10 output values (NaN: none)
+    static const int nfield = 10;
+    static const char* field_name(int k);
+    static void outvalues(const double *m, bool started, double *v);
+    static double unset() {return -1.0e30;}
+
 private:
     void start_window(lexer*, fdm2D*, ghostcell*);
     void cellvalues(lexer*, fdm2D*, int, double*);
@@ -94,7 +119,6 @@ private:
     void write_points(lexer*, fdm2D*, ghostcell*);
     bool wet(lexer*, fdm2D*);
 
-    static const int nfield = 10;
     int nout;                   // fields written (8, + wind, + pressure)
     const char *fname[nfield];
 
@@ -104,8 +128,10 @@ private:
     slice4 *mx[nfield];
 
     bool started = false, checked = false;
+    bool wp_started = false;    // N 60: the host has started the wind and pressure fields
     bool has_wind = false, has_pressure = false;
     int *ploc;                  // P 115: the point is in a fluid cell of this rank
+    int *pli, *plj;             // ... its cell
     char name[250];
 };
 

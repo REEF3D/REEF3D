@@ -41,6 +41,7 @@
 #include"coral/io/coral_input.h"
 #include"coral/structure/coral_linear6.h"
 #include"coral/hydro/coral_sampled_kinematics.h"
+#include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_member_fluid_load.h"
 #include"coral/io/coral_coupling.h"
 #include<filesystem>
@@ -762,6 +763,56 @@ static void test_failed_step()
     }
 }
 
+static void test_moving_points()
+{
+    std::cout<<"a ship advancing through the sampled fluid"<<std::endl;
+    // a point entering the fluid domain: its earlier levels (outside, no fluid) do not enter the time interpolation
+    {
+        coral_case c;
+        c.read_string("rho 1025\nwaves regular H 4 T 8\nwaves depth 20\n"
+                      "section pile tube D 6 t 0.06 E 2.1e11 G 8.08e10 rho 7850\n"
+                      "member mp p1 0 0 -20 p2 0 0 10 n 10 section pile orient 1 0 0 end1 ground\n"
+                      "morison wave member mp Cd 1.0 Ca 1.0 n 4\nfluid_kinematics order 2\n");
+        member_morison *mb = find_member_morison(c.m);
+        std::vector<Vec3> pts;
+        c.fluid_kin->collect(c.m, pts, 2.0);
+        const int n = (int)pts.size();
+        std::vector<Vec3> u(n, Vec3::Zero());
+        for(int k = 0; k < 3; ++k)
+        {
+            const bool in = k == 2;
+            c.fluid_kin->add_sample(0.1*k, u, std::vector<double>(n, in ? 0.25 : -20.0), std::vector<int>(n, in ? 1 : 0));
+        }
+        const double e = c.fluid_kin->elevation_at(mb, 3, pts[3], 0.2);
+        check(std::fabs(e - 0.25) < 1.0e-12 && c.fluid_kin->collect_time() == 2.0,
+              fmt("a point just inside the fluid: elevation %.4g (0.25, not mixed with the levels outside)", e));
+    }
+    // a forward-speed database: the sampling point at the reference point moves with the ship along its course
+    {
+        const double U = 1.5;
+        hydro_db db;
+        db.resize(1, 2, 1);
+        db.rho = 1025.0; db.g = 9.81;
+        db.beta[0] = M_PI;
+        db.w = {2.0, 4.0};
+        db.body[0].name = "ship"; db.body[0].volume = 1.0;
+        db.C(2,2) = 1.0e4; db.C(4,4) = 1.0e4;
+        for(int k = 0; k < 2; ++k) {db.A[k] = MatX::Identity(6, 6); db.B[k] = MatX::Identity(6, 6); db.X[k][0](2) = 1.0e3;}
+        db.Ainf = MatX::Identity(6, 6); db.has_ainf = true;
+        db.speed = U; db.Binf = MatX::Zero(6, 6); db.Cspeed = MatX::Zero(6, 6);
+        db.write("coral_fluid_test_speed.db");
+        coral_case c;
+        c.read_string("rho 1025\nbody ship mass 1025 inertia 100 100 100 cog 0 0 0\nfluid_kinematics\n"
+                      "hydro h file coral_fluid_test_speed.db bodies ship excitation fluid course 180 kernel_dt 0.05\n");
+        std::remove("coral_fluid_test_speed.db");
+        std::vector<Vec3> p0, p1;
+        c.fluid_kin->collect(c.m, p0, 0.0);
+        c.fluid_kin->collect(c.m, p1, 10.0);
+        check(p0.size() == 1 && p1.size() == 1 && std::fabs(p1[0](0) - p0[0](0) + 10.0*U) < 1e-12 && std::fabs(p1[0](1) - p0[0](1)) < 1e-12,
+              fmt("the sampling point moves with the ship: x %.4g at t 0, %.4g at t 10 (course 180, U %.3g)", p0[0](0), p1[0](0), U));
+    }
+}
+
 int main()
 {
     test_track();
@@ -770,6 +821,7 @@ int main()
     test_artificial_added_mass();
     test_input();
     test_sampled();
+    test_moving_points();
     test_one_way();
     test_replay();
     test_failed_step();

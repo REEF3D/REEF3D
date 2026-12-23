@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_curv.h"
@@ -145,6 +145,14 @@ void driver::logic_nhflow()
         exit(1);
     }
 
+    // displaced initial profiles (A 614): need A 611 or A 612
+    if(p->A614!=0 && (p->A614<0 || p->A614>2 || p->A614_l<=0.0 || (p->A611==0 && p->A612==0)))
+    {
+        if(p->mpirank==0)
+        cout<<"!!! NHFLOW A 614 m a l x0: m 1 (cosine) or 2 (step), l > 0, with the profiles A 611 or A 612 !!!"<<endl;
+        exit(1);
+    }
+
     // mixing damped by the stratification (A 623): needs the density; A 547 or k-epsilon
     if(p->A623>0 && p->A620==0)
     {
@@ -173,6 +181,14 @@ void driver::logic_nhflow()
     {
         if(p->mpirank==0)
         cout<<"!!! NHFLOW eddy viscosity floor (A 627): with the hydrostatic semi-implicit free surface (A 510 11/12/13) and a turbulence model (A 560 > 0) only !!!"<<endl;
+        exit(1);
+    }
+
+    // the regions of the non-hydrostatic pressure (A 630): the semi-implicit path only
+    if(p->A630>0 && p->A534!=1)
+    {
+        if(p->mpirank==0)
+        cout<<"!!! NHFLOW A 630 (the regions of the non-hydrostatic pressure) needs the semi-implicit free surface (A 510 11/12/13) !!!"<<endl;
         exit(1);
     }
 

@@ -252,7 +252,13 @@ void komega_func_PLIC::epssource(lexer *p, fdm* a, vrans* pvrans, field &kin)
         // from a small value, k had no dissipation and grew at the rate T31 S (free surface, start from rest)
         const double pk0 = pk(p,a,eddyv0);
 
+        // (where omega was not above 0 when nu_t0 was taken, nu_t0 is 0 and pk0/nu_t0 0/0: the production
+        // alpha S^2 itself. With the quotient the right-hand side was not a number and the solve of omega
+        // left omega as it was: the weir of validation CFD AMR speed/31, a level-1 cell next to the sill)
+        if(eddyv0(i,j,k)>0.0)
         a->rhsvec.V[count] +=  kw_alpha * pk0/eddyv0(i,j,k);
+        else
+        a->rhsvec.V[count] +=  kw_alpha * Sij2(p,a);
         ++count;
         }
 

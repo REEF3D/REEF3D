@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_3d_runup_dyn",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_runup_dyn",
+ "same_as_rtol": 1e-05,
+ "description": "fnpf_3d_runup_dyn on the reference device in double (N 60 3): the flag update and wetdry of the first stage of every step by the CPU's own routine on the device's stage values, the constraints of the other stages, the masks (walls, couplings, activity, front, stencils, bed curvature) after every change of the flags, the rewetted columns, the A 316 1 fallback of the Fifsf gradient. same_as the CPU run within 1e-5 (the thin films: the CPU's own tolerance moves them by as much).",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "device",
+  "wetdry",
+  "runup"
+ ],
+ "covers": [
+  "FNPF device dynamic wetting and drying A 343 2 (N 60 3)"
+ ],
+ "architect": "Hans Bihs"
+}

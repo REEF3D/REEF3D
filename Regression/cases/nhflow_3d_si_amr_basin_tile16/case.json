@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_3d_si_amr_basin",
+ "env": {
+  "REEF3D_SI_TILE": "16"
+ },
+ "same_as": "nhflow_3d_si_amr_basin",
+ "same_as_rtol": 2e-06,
+ "description": "nhflow_3d_si_amr_basin with the V-cycles of the eta preconditioner in tiles of 16 x 16 cells (REEF3D_SI_TILE 16, overlap 2): the native grid (80 x 40) in 5 x 3 tiles for the restricted additive Schwarz, the patch (72 x 48) in 5 x 3 tiles for the FAC sweep; `same_as` the run without tiles within the tolerance of the solve. (4e-7 relative after 60 steps; 7 to 10 BiCGStab iterations against 5: tiles of 16 are small)",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr"
+ ],
+ "covers": [
+  "reefamr::rsi_tiles, the tiled V-cycles of the eta preconditioner"
+ ],
+ "architect": "Hans Bihs"
+}

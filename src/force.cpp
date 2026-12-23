@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"amr_grid_lookup.h"
+#include"rodtree_coupling.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -37,6 +38,11 @@ force::force(lexer* p, fdm *a, ghostcell *pgc, int qn, bool out):vertice(p),node
 	mkdir("./REEF3D_SOLID",0777);
 	
     forceprintcount=0;
+    
+    Fx=Fy=Fz=0.0;
+    Fxr=Fyr=Fzr=0.0;
+    nroot=0;
+    rodmsg=false;
     
     tri = facet = nullptr;
     pt = ccpt = nullptr;
@@ -111,6 +117,12 @@ void force::amr_patch(const amr_grid_lookup *pamr, int lev, const double *box)
     amr_box[q] = box[q];
 }
 
+// P 93 1: the reference pressure needs gravity along z and a still water level
+bool force::hyd_on(lexer *p) const
+{
+    return p->P93==1 && fabs(p->W22)>0.0 && fabs(p->W20)==0.0 && fabs(p->W21)==0.0 && p->phimean>-1.0e19;
+}
+
 // the piece of the surface with its centre at (x,y,z) belongs to this grid: the finest grid there
 bool force::amr_own(double x, double y, double z) const
 {
@@ -125,6 +137,7 @@ bool force::amr_own(double x, double y, double z) const
 // a patch: its pieces, added to F (Fx, Fy, Fz, area, Ax, Ay, Px), rank-local
 void force::patch_sum(lexer *p, fdm *a, double *F)
 {
+    hyd = hyd_on(p) ? 1 : 0;
     force_sum(p,a,F);
 }
 
@@ -145,12 +158,39 @@ void force::ini(lexer *p, fdm *a, ghostcell *pgc, bool printvtp)
     }
 } 
 
+// rod trees (Z 20): the loads of the colonies whose roots lie in the box, e.g. marine growth on a pile.
+// They reach the pile through the root joints, not through the pressure and shear on its surface.
+void force::rod_force(lexer *p)
+{
+    Fxr=Fyr=Fzr=0.0;
+    nroot=0;
+    
+    const rodtree_coupling *rc = rodtree_coupling::active();
+    
+    if(p->Z20==0 || rc==nullptr)
+    return;
+    
+    double F[3];
+    nroot = rc->root_force_box(xs,xe,ys,ye,zs,ze,F);
+    
+    Fxr = F[0];
+    Fyr = F[1];
+    Fzr = F[2];
+    
+    if(p->mpirank==0 && !rodmsg)
+    {
+    cout<<"P 81 "<<ID+1<<": "<<nroot<<" rod-tree root(s) in the force box"<<endl;
+    rodmsg=true;
+    }
+}
+
 void force::start(lexer *p, fdm *a, ghostcell *pgc)
 {
     pgc->start4(p,a->press,gcval_press);
 
 	// forcecalc
     force_calc(p,a,pgc);
+    rod_force(p);
     
         if(p->mpirank==0)
         {

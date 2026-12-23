@@ -87,6 +87,11 @@ public:
     // reaction and right-hand side of the pattern wd_rows, the new pattern wd_update: local changes)
     void build(lexer*, slice &ax, slice &ay, slice &rhs, slice &eta, slice &r);
     void wd_start(lexer*);
+    //  wd_warm: every solve starts the wetting and drying iteration from the final pattern of the solve before
+    //  (wd_have: there is one), not from all wet; the second pass then comes only where the shoreline moved.
+    //  Set by the semi-implicit NHFLOW (REEF3D_SI_WD_COLD=1: all wet as before); SFLOW starts all wet.
+    bool wd_warm = false;
+    bool wd_have = false;
     void wd_rows(lexer*, slice &rhsW, slice &depth, slice &bdiag, double pdry=0.0);
     // islands: the search for dry islands (wd_islands); off for the composite system with refined patches, where a
     // grid alone does not see the couplings through the patches (rsi_couple) and its covered cells
@@ -110,7 +115,7 @@ public:
     slice *stor = nullptr;
 
 private:
-    void assemble(lexer*, slice&, slice&, slice&, slice&, double);
+    void assemble(lexer*, slice&, slice&, slice&, slice&, double, int i, int j, int n);   // row n of (i,j): its own indices
     void run(lexer*, ghostcell*, solver2D*, slice&);
 
     matrix2D M;

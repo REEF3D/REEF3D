@@ -1,0 +1,25 @@
+{
+ "description": "A ship model moored at a quay in CORAL (Z 40 1) while a box barge passes on the grid of SFLOW (X 10 3, the draft of its STL as a pressure, X 400 10): the water of SFLOW at the stations of hull_flow (fluid_kinematics: the depth-averaged velocities and the surface), the added mass and the memory of the sway from the panel solver with the quay's mirror image, four hawsers (with a tail, a slipping brake, a constant-tension winch), two cone fenders with friction, the moored ship numbered after the passing one in the LAGOON store (bodies/sflow_body), her hawsers in particles/coral_mooring.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 100,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "ship",
+  "coral",
+  "lagoon"
+ ],
+ "covers": [
+  "sflow_f::coral_ini, coral_sampler_sflow::sample",
+  "coral::hull_flow with a memory, coral::hawser, coral::fender, solve_beside_quay",
+  "coral_reef3d: bodies with a shape beside the 6DOF bodies of the grid (sixdof_external::store, sixdof_lagoon_bodies)"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "coral.txt",
+  "berth_ship.stl",
+  "floating.stl"
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "base": "cfd_3d_fish_oxygen",
+ "np": 2,
+ "steps": 16,
+ "files": [
+  "sound_sources.dat"
+ ],
+ "ctrl_set": {
+  "C 30": null,
+  "C 10": null,
+  "C 15": null,
+  "C 50": null,
+  "N 47": "0.02"
+ },
+ "ctrl_add": [
+  "W 60 1"
+ ],
+ "tags": [
+  "3d",
+  "sound",
+  "mpi"
+ ],
+ "description": "Underwater sound (W 60 1, sound_sources.dat) beside the channel of cfd_3d_fish_oxygen, on a grid of its own (36 x 28 x 18 cells of 0.25 m and its matched layers) on 2 ranks: the blows of a pile driver, a tone, a free surface, a sea bed, two hydrophones, one of them in the channel; the traces, the levels and the map.",
+ "covers": [
+  "sound_field::advance, step, add_sources, set_cells, write_map",
+  "sound_cfd::step, geometry, levels, finish",
+  "control: W 60 read, sent, received"
+ ]
+}

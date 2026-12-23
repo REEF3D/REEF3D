@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase39_cap",
+ "ctrl_set": {
+  "A 733": "1"
+ },
+ "same_as": "seastate_2d_phase39_cap_dia_cpu",
+ "same_as_rtol": 0.01,
+ "description": "seastate_2d_phase39_cap with the DIA (A 733 1): the cells the maximum energy scales are solved by the CPU within the sweeps of the device (0094 scales them on the device only without the DIA), the cells and their neighbours taken from the quadrant blocks of the sweeps into the pool and back (0093). Not converged within the 40 iterations (residual 6e-3), so the order of the cells shows: the cells within 1e-2 of the CPU run (8.3e-3, the same before 0094), the integral parameters within 5e-7",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "device_sweep_cpu, device_sweep_sync (0093)"
+ ]
+}

@@ -1,0 +1,9 @@
+{
+ "description": "A flexible strip (Z 10 1, Z 11) through the free surface of an open channel, on the beams of REEF3D::CORAL (coral_strips): level set, the averaging Runge-Kutta scheme N 40 3 (the strip starts every stage from the start of the step), no moments of the fluid (Y 2 1).",
+ "files": [],
+ "tags": ["3d", "fsi", "coral", "levelset"],
+ "covers": ["coral_strips", "coral/structure/coral_strip"],
+ "np": 1,
+ "steps": 25,
+ "architect": "Hans Bihs"
+}

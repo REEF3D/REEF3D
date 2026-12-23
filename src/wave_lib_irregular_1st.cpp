@@ -464,7 +464,7 @@ void wave_lib_irregular_1st::wave_cache_points(lexer *p, const std::vector<doubl
     group_k();
     
     // points with the same phases (the cells across the crests of a unidirectional sea)
-    zg.build(x,y,M,cosbeta,sinbeta,uKmax,wdt);
+    zg.build(x,y,M,cosbeta,sinbeta,uKmax,wdt,cache_tag);
 
     cache_t=-1.0e300;
     ph_q=-1;
@@ -880,5 +880,26 @@ bool wave_lib_irregular_1st::wave_mass_flux(lexer *p, double &Mx, double &My)
     My *= singamma;
     }
     
+    return true;
+}
+
+// the components for the NHFLOW device (wave_irr, nhflow_device_waves.h); not while the components change in time
+// (waves on a background, B 530)
+bool wave_lib_irregular_1st::wave_irregular(wave_irr &h) const
+{
+    if(bg_used)
+    return false;
+
+    h.M = Nw;
+    h.d = wdt;
+    h.mu = B130v==0 ? cosgamma : 1.0;
+    h.mv = B130v==0 ? singamma : 1.0;
+    h.k.assign(ki,ki+Nw);
+    h.w.assign(wi,wi+Nw);
+    h.e.assign(ei,ei+Nw);
+    h.A.assign(Ai,Ai+Nw);
+    h.cb.assign(cosbeta,cosbeta+Nw);
+    h.sb.assign(sinbeta,sinbeta+Nw);
+
     return true;
 }

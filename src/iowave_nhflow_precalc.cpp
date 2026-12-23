@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"lexer.h"
 #include"ghostcell.h"
+#include"nhflow_rankprof.h"
 
 void iowave::wavegen_precalc_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
@@ -48,7 +49,8 @@ void iowave::wavegen_precalc_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     if(p->B89==0)
     {
-        if(p->B98==2 && !si_stage)
+        // the NHFLOW device (N 60) computes the targets itself (nhflow_device_waves)
+        if(p->B98==2 && !si_stage && !nhf_dev_targets)
         nhflow_precalc_relax(p,d,pgc);
                 
         if(p->B98==3 || p->B98==4)
@@ -81,9 +83,13 @@ void iowave::wavegen_precalc_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         }
     }
     
-    p->wavecalctime+=pgc->timer()-starttime;
+    const double tw = pgc->timer();
+    p->wavecalctime+=tw-starttime;
+    nhflow_rankprof::t[nhflow_rankprof::precalc] += tw-starttime;
     
     pgc->gcsync();
+    
+    nhflow_rankprof::t[nhflow_rankprof::precalc_wait] += pgc->timer()-tw;
 }
 
 void iowave::wavegen_precalc_ini_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)

@@ -551,6 +551,13 @@ private:
     void volume_edge(lexer*);           // REEF3D_AMR_VOLEDGE=1: the volume through the patch edges, fine against coarse (a diagnostic)
     void rovisc_all();
     double vol_step = 0.0, vol_net = 0.0;
+
+    // F 69 (cfd_amr_lvc.cpp): the local volume correction of the level set over the leaf cells of all
+    // grids: H(phi) of every grid at the start of the step, the correction at its end
+    void lvc_begin(lexer*);
+    void lvc_correct(lexer*, ghostcell*);
+    vector<vector<double>> lvc_hn;      // [g+1] H(phi) at the start of the step (the interior and one cell around)
+    double lvc_time = 0.0;              // the time of F 69 (REEF3D_AMR_LVC=1: written per step)
     bool vol_ini = false;
 
     // composite projection (cfd_amr_press.cpp)
@@ -621,6 +628,8 @@ private:
     vector<double> gbed0;
     void geom_setup(lexer*);
     void patch_geometry(int id);
+    void grid_geometry(lexer*, fdm*, cfd_amr_patch*);
+    void level0_geometry(ghostcell*);
     void patch_bed(cfd_amr_patch*, double band, vector<double> &phi);
     void patch_forces(int ID, double *F);   // the forces on the solids: the part of the patches of this rank
     void force_objects(cfd_amr_patch*);     // the force objects of a new patch
@@ -719,6 +728,12 @@ private:
     bool press_step = false;            // G 7 1: false until the end of the first level-0 step (the initial pressure is not that of a step)
     double pr_res_last = 0.0;
     long pr_it_total = 0, pr_solves = 0;
+    // the solution of the composite solve of the last step (its start in the next), one set per stage: the boxes of the
+    // grids of this rank (level, first cell in the index of the level, cells) with their leaf values
+    struct ws_box { int lev; int lo[3]; int n[3]; std::vector<double> v; };
+    std::vector<ws_box> ws_old[4];
+    bool ws_restore(int s);
+    void ws_save(int s, bool ok);
     bool pr_ready = false;
 
     // G 40, the placement of the units (cfd_amr_place.cpp): the copy plans between level 0 and the

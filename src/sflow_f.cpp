@@ -51,6 +51,7 @@ Author: Hans Bihs
 #include"slide2D.h"
 #include"sflow_level_file.h"
 #include"sflow_memory.h"
+#include"nhflow_rankprof.h"
 
 sflow_f::sflow_f(lexer *p, fdm2D *b, ghostcell* pgc, patchBC_interface *ppBC)
 {
@@ -91,8 +92,8 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 	regression_dump rdump(p);
 	rdump.sflow_ini(p,b,pgc);
 
-    // SFLOW on a device (A 270): the state goes to the device, which runs the steps
-    if(p->A270>0)
+    // SFLOW on a device (N 60): the state goes to the device, which runs the steps
+    if(p->N60>0)
     device_ini(p,b,pgc);
 
     // the memory the set-up has freed back to the system (sflow_memory.h)
@@ -101,12 +102,14 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 	// Mainloop
     if(p->mpirank==0)
     cout<<"starting mainloop.SFLOW"<<endl;
-    
-    
+
+    // wave generation by rank: the main loop only (not the initialisation)
+    nhflow_rankprof::reset();
+
 //-----------MAINLOOP SFLOW----------------------------
 	while(p->count<p->N45 && p->simtime<p->N41 && p->sedtime<p->S19)
 	{		
-        // SFLOW on a device (A 270): the step of the device (sflow_f_device.cpp)
+        // SFLOW on a device (N 60): the step of the device (sflow_f_device.cpp)
         if(pdev!=nullptr)
         {
         device_step(p,b,pgc,rdump);
@@ -212,6 +215,9 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 		
 		p->printouttime=pgc->timer()-printstart;
 
+        // the step and the wave generation of this rank (screen_timing resets wavecalctime)
+        nhflow_rankprof::step_end(pgc->timer()-starttime,p->wavecalctime);
+
         screen_timing(p,pgc,mtime);
 
         emergency_stop(p,b,pgc);
@@ -221,7 +227,7 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
         ckpt(p,b,pgc).step();
 	}
 
-    // SFLOW on a device (A 270): where the time went
+    // SFLOW on a device (N 60): where the time went
     if(pdev!=nullptr)
     device_end(p);
 
@@ -250,6 +256,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 	cout << endl;
 	}
     
+    // the wave generation by rank (relaxation zone, B 98 2): collective
+    if(pdev==nullptr && p->B90>0 && p->B98==2 && p->mpi_size>1)
+    nhflow_rankprof::report(p,pgc,"SFLOW");
+
     rdump.sflow_final(p,b,pgc);
 
     if(pcpl!=nullptr)

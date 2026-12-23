@@ -1,0 +1,25 @@
+{
+ "np": 2,
+ "steps": 60,
+ "files": [
+  "dem.txt",
+  "stone1.stl",
+  "stone2.stl",
+  "stone3.stl",
+  "stone4.stl",
+  "stone5.stl",
+  "stone6.stl"
+ ],
+ "description": "The DEM tutorial 7 for 60 steps: a column of 213 STL stones (six shapes of 20 to 25 mm, friction 0.4) as it settled in a cylinder of 110 mm radius, across the boundary of the two ranks, collapsing dry (E 11 0) with the fixed step of 2 ms (N 48 0, N 49 0.002), E 13 100 and the DEM elements in the store (P 18 1). STL particles placed with the angles of dem.txt, contacts between STL shapes (corners and edges on the level set of the other stone) in a dense pile on 2 ranks. The full run of the tutorial gives the deposit of the DEM core alone within the scatter between runs (dem_review/validation/V4_V5_stones_reef3d). DEM state file and DEM log line (P 12) as text.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem",
+  "mpi"
+ ],
+ "covers": [
+  "dem_core::narrow: two STL shapes (corners, edges, box tests) in a pile of 213 on 2 ranks",
+  "dem_f::read_input: 213 STL particles with angles",
+  "contact solver at the iteration limit E 13 100"
+ ]
+}

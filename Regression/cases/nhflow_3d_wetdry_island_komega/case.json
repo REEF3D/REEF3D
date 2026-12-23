@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_wetdry_island",
+ "ctrl_add": [
+  "A 560 2",
+  "A 564 1",
+  "A 541 1",
+  "N 43 1.0e-12"
+ ],
+ "description": "nhflow_3d_wetdry_island with k-omega (A 560 2, A 564 1): newly wetted columns (wetting_ini), the wet/dry front of the k and omega systems, dry land above the water of a deep column as a wall for the wall functions (A 541 1); the systems to N 43 1e-12. The CPU run of the device cases `_n60_*`.",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "wetdry",
+  "nonhydrostatic",
+  "turbulence"
+ ],
+ "covers": [
+  "NHFLOW k-omega with wetting and drying"
+ ],
+ "architect": "Hans Bihs"
+}

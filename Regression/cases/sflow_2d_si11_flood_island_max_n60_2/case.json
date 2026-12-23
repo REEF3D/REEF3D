@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si11_flood_island_max",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "description": "sflow_2d_si11_flood_island_max on the reference device in single precision (N 60 2): the maxima of the run at a flood front kept on the device in float (the flood duration summed in two numbers) and written from it.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "wetdry",
+  "flood",
+  "maxima",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60 2): the maxima of the run on the device in single precision"
+ ],
+ "architect": "Hans Bihs"
+}

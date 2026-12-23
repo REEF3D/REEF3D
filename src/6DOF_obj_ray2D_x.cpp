@@ -47,8 +47,9 @@ void sixdof_obj_2D::ray_cast_2D_x(lexer *p, ghostcell *pgc, int ts, int te)
     int checkin;
 	double psi = 1.0e-8*p->DXM;
 
-	for(int n=ts; n<te; ++n)
+	for(int kk=ts; kk<te; ++kk)
 	{
+	const int n = rl!=nullptr ? (*rl)[kk] : kk;
 	Ax = tri_x[n][0];
 	Ay = tri_y[n][0];
 	Az = tri_z[n][0];

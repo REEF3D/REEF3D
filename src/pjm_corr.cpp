@@ -45,6 +45,34 @@ Author: Hans Bihs
 #include"density_pst.h"
 #include"CPM.h"
 #include"rheology_cfd_3phase.h"
+#include"cfd_device.h"
+#include"face_density.h"
+#include"pjm_corr_device.h"
+
+namespace
+{
+    // the face densities of the projection that is running (one projection at a time)
+    face_density facedens;
+}
+
+// REEF3D_CFD_DEVICE_TIME=1: where the time of the projection goes (rank 0, at the steps of P 12)
+namespace
+{
+    enum {PT_SETUP, PT_RHS, PT_MATRIX, PT_SOLVE, PT_PRESS, PT_VEL, PT_N};
+    double prjt[PT_N] = {};
+    double prjt0 = 0.0;
+    long prjn = 0;
+
+    inline void prj_lap(int k)
+    {
+        if(!cfd_device_clock::on())
+        return;
+
+        const double t = cfd_device_clock::now();
+        prjt[k] += t-prjt0;
+        prjt0 = t;
+    }
+}
  
 pjm_corr::pjm_corr(lexer* p, fdm *a, ghostcell *pgc, heat *&pheat, concentration *&pconc) : pcorr(p), pn(p), pressure_reference(p)
 {
@@ -101,12 +129,21 @@ void pjm_corr::start(fdm* a,lexer*p, poisson* ppois,solver* psolv, ghostcell* pg
     cout<<".";
     
     starttime=pgc->timer();
-    
+    if(cfd_device_clock::on())
+    prjt0 = cfd_device_clock::now();
+
+    // N 60: rows, solve and correction on the device
+    const bool ondev = device_start(a,p,ppois,pgc,uvel,vvel,wvel,alpha);
+
+    if(!ondev)
+    {
     amr_prepare(p,a,ppois,pgc,uvel,vvel,wvel,alpha);
 
     psolv->start(p,a,pgc,pcorr,a->rhsvec,5);
+    prj_lap(PT_SOLVE);
 
     amr_finish(p,a,pgc,uvel,vvel,wvel,alpha);
+    }
 
     p->poissoniter=p->solveriter;
 
@@ -114,8 +151,92 @@ void pjm_corr::start(fdm* a,lexer*p, poisson* ppois,solver* psolv, ghostcell* pg
     const double ptime=pgc->timer()-starttime;
 	p->poissontime+=ptime;
 
+    if(cfd_device_clock::on())
+    {
+        ++prjn;
+
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+        {
+            cout<<"N 60 time projection: per step velocity setup "<<prjt[PT_SETUP]/double(prjn)<<" + right-hand side "<<prjt[PT_RHS]/double(prjn)
+                <<" + matrix "<<prjt[PT_MATRIX]/double(prjn)<<" + solve "<<prjt[PT_SOLVE]/double(prjn)
+                <<" + pressure update "<<prjt[PT_PRESS]/double(prjn)<<" + velocity correction "<<prjt[PT_VEL]/double(prjn)<<" s"<<endl;
+
+            for(int q=0; q<PT_N; ++q)
+            prjt[q] = 0.0;
+            prjn = 0;
+        }
+    }
+
 	if(p->mpirank==0 && (p->count%p->P12==0))
 	cout<<"piter: "<<p->solveriter<<"  ptime: "<<setprecision(3)<<ptime<<endl;
+}
+
+// The projection on the device (pjm_corr_device.h): the host sets the ghost cells of the velocities
+// before, and the reference of the pressure with its ghost cells after. false: nothing is changed but
+// the ghost cells of the velocities, and the projection of the host runs
+bool pjm_corr::device_start(fdm *a, lexer *p, poisson *ppois, ghostcell *pgc, field &uvel, field &vvel, field &wvel, double alpha)
+{
+    if(pdevoff)
+    return false;
+
+    if(pdev==nullptr)
+    {
+        if(!pjm_corr_device::use(p,pd))
+        {
+        pdevoff = true;
+        return false;
+        }
+
+        pdev = new pjm_corr_device(p);
+    }
+
+    vel_setup(p,a,pgc,uvel,vvel,wvel,alpha);
+    prj_lap(PT_SETUP);
+
+    if(!pdev->rows(p,a,pgc,uvel,vvel,wvel,alpha))
+    {
+    pdevoff = true;
+    return false;
+    }
+    prj_lap(PT_MATRIX);
+
+    // REEF3D_CFD_DEVICE_PCHECK=1: the matrix and the right-hand side of the host against the rows
+    if(pdev->check())
+    {
+        rhs(p,a,pgc,uvel,vvel,wvel,alpha);
+
+        if(facedens.ensure(p,a,pd))
+        {
+        facedens.valid = true;
+        facedens.owner = a;
+        }
+        face_density::current = &facedens;
+        ppois->start(p,a,pcorr);
+        facedens.drop();
+        face_density::current = nullptr;
+
+        pdev->compare(p,a);
+        prj_lap(PT_RHS);
+    }
+
+    int it = 0;
+    double rel = 1.0;
+
+    if(!pdev->solve(p,a,pgc,uvel,vvel,wvel,alpha,it,rel))
+    {
+    pdevoff = true;
+    return false;
+    }
+    prj_lap(PT_SOLVE);
+
+    p->solveriter = it;
+    p->final_res = rel;
+
+    reference_start(p,a,pgc);
+	pgc->start4(p,a->press,gcval_press);
+    prj_lap(PT_PRESS);
+
+    return true;
 }
 
 // the parts of start before and after the solve (mesh refinement, cfd_amr: the composite solve of
@@ -133,13 +254,25 @@ void pjm_corr::amr_prepare(lexer *p, fdm *a, poisson *ppois, ghostcell *pgc, fie
 
     // D 1 2: the open fractions of the faces at the solids and the bed
     solid_aperture_update(p,a,pgc);
+    prj_lap(PT_SETUP);
 
     rhs(p,a,pgc,uvel,vvel,wvel,alpha);
+    prj_lap(PT_RHS);
+
+    // the density of the faces once for the matrix and the velocity correction
+    // the arrays of the pressure gradient of this step if the level set is still that one
+    if(facedens.ensure(p,a,pd))
+    {
+    facedens.valid = true;
+    facedens.owner = a;
+    }
+    face_density::current = &facedens;
     
     ppois->start(p,a,pcorr);
 
     if(p->W32>0)
     comp_terms(p,a,uvel,vvel,wvel,alpha);
+    prj_lap(PT_MATRIX);
 }
 
 void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &vvel, field &wvel, double alpha)
@@ -154,10 +287,15 @@ void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &
 
     // D 1 2: the pressure of the cells inside the solids from the fluid
     solid_press_extend(p,a,pgc,a->press,gcval_press);
+    prj_lap(PT_PRESS);
     
 	ucorr(p,a,uvel,alpha);
 	vcorr(p,a,vvel,alpha);
 	wcorr(p,a,wvel,alpha);
+
+    facedens.drop();
+    face_density::current = nullptr;
+    prj_lap(PT_VEL);
 }
 
 void pjm_corr::ucorr(lexer* p, fdm* a, field& uvel,double alpha)
@@ -177,14 +315,14 @@ void pjm_corr::ucorr(lexer* p, fdm* a, field& uvel,double alpha)
     ULOOP
     if(!solid_face_closed(p,a,i,j,k,1,0,0))
 	uvel(i,j,k) -= forcing_open_face(p,a,i,j,k,0)*alpha*p->dt*CPOR1*PORVAL1*((pcorr(i+1,j,k)-pcorr(i,j,k))
-	/(p->DXP[IP]*pd->roface(p,a,1,0,0)));
+	/(p->DXP[IP]*((facedens.ok(a) && face_density::has(p,i,j,k)) ? facedens.rx[IJK] : pd->roface(p,a,1,0,0))));
     return;
     }
 
 	ULOOP
     if(!solid_face_closed(p,a,i,j,k,1,0,0))
 	uvel(i,j,k) -= alpha*p->dt*CPOR1*PORVAL1*((pcorr(i+1,j,k)-pcorr(i,j,k))
-	/(p->DXP[IP]*pd->roface(p,a,1,0,0)));
+	/(p->DXP[IP]*((facedens.ok(a) && face_density::has(p,i,j,k)) ? facedens.rx[IJK] : pd->roface(p,a,1,0,0))));
 }
 
 void pjm_corr::vcorr(lexer* p, fdm* a, field& vvel,double alpha)
@@ -204,7 +342,7 @@ void pjm_corr::vcorr(lexer* p, fdm* a, field& vvel,double alpha)
 	VLOOP
     if(!solid_face_closed(p,a,i,j,k,0,1,0))
 	vvel(i,j,k) -= forcing_open_face(p,a,i,j,k,1)*alpha*p->dt*CPOR2*PORVAL2*((pcorr(i,j+1,k)-pcorr(i,j,k))
-	/(p->DYP[JP]*pd->roface(p,a,0,1,0)));
+	/(p->DYP[JP]*((facedens.ok(a) && face_density::has(p,i,j,k)) ? facedens.ry[IJK] : pd->roface(p,a,0,1,0))));
     return;
     }
 
@@ -212,7 +350,7 @@ void pjm_corr::vcorr(lexer* p, fdm* a, field& vvel,double alpha)
 	VLOOP
     if(!solid_face_closed(p,a,i,j,k,0,1,0))
 	vvel(i,j,k) -= alpha*p->dt*CPOR2*PORVAL2*((pcorr(i,j+1,k)-pcorr(i,j,k))
-	/(p->DYP[JP]*pd->roface(p,a,0,1,0)));
+	/(p->DYP[JP]*((facedens.ok(a) && face_density::has(p,i,j,k)) ? facedens.ry[IJK] : pd->roface(p,a,0,1,0))));
 }
 
 void pjm_corr::wcorr(lexer* p, fdm* a, field& wvel,double alpha)
@@ -230,14 +368,14 @@ void pjm_corr::wcorr(lexer* p, fdm* a, field& wvel,double alpha)
     WLOOP
     if(!solid_face_closed(p,a,i,j,k,0,0,1))
 	wvel(i,j,k) -= forcing_open_face(p,a,i,j,k,2)*alpha*p->dt*CPOR3*PORVAL3*((pcorr(i,j,k+1)-pcorr(i,j,k))
-	/(p->DZP[KP]*pd->roface(p,a,0,0,1)));
+	/(p->DZP[KP]*((facedens.ok(a) && face_density::has(p,i,j,k)) ? facedens.rz[IJK] : pd->roface(p,a,0,0,1))));
     return;
     }
 
 	WLOOP
     if(!solid_face_closed(p,a,i,j,k,0,0,1))
 	wvel(i,j,k) -= alpha*p->dt*CPOR3*PORVAL3*((pcorr(i,j,k+1)-pcorr(i,j,k))
-	/(p->DZP[KP]*pd->roface(p,a,0,0,1)));
+	/(p->DZP[KP]*((facedens.ok(a) && face_density::has(p,i,j,k)) ? facedens.rz[IJK] : pd->roface(p,a,0,0,1))));
 }
 
 void pjm_corr::presscorr(lexer* p, fdm* a, field& uvel, field& vvel, field& wvel, field& pcorr, double alpha)
@@ -371,8 +509,33 @@ void pjm_corr::upgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
     return;
     }
 
+    // the face densities once per step: made here, taken again by vpgrad, wpgrad and the projection
+    const bool fd = facedens.ensure(p,a,pd);
+
     ULOOP
-    a->F(i,j,k) -= PORVAL1*(a->press(i+1,j,k)-a->press(i,j,k))/(p->DXP[IP]*pd->roface(p,a,1,0,0));
+    a->F(i,j,k) -= PORVAL1*(a->press(i+1,j,k)-a->press(i,j,k))/(p->DXP[IP]*((fd && face_density::has(p,i,j,k)) ? facedens.rx[IJK] : pd->roface(p,a,1,0,0)));
+}
+
+// the face densities of upgrad, vpgrad, wpgrad for a kernel that makes the gradient (N 60): the arrays
+// of facedens for the level set of a->phi, as the three make or take them. Not with the gradient of
+// the ghost fluid method, another density or the mesh refinement, or in 2D
+bool pjm_corr::pgrad_arrays(lexer *p, fdm *a, const double *&rx, const double *&ry, const double *&rz)
+{
+    if(gfm_single(p) || p->j_dir==0)
+    return false;
+
+    if(!facedens.ensure(p,a,pd) || !facedens.ymade)
+    return false;
+
+    rx = facedens.rx.data();
+    ry = facedens.ry.data();
+    rz = facedens.rz.data();
+    return true;
+}
+
+bool pjm_corr::pgrad_level_set(lexer *p)
+{
+    return !gfm_single(p) && p->j_dir==1 && p->G1==0 && dynamic_cast<density_f*>(pd)!=nullptr;
 }
 
 void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
@@ -387,9 +550,11 @@ void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
     return;
     }
 
+    const bool fd = (p->j_dir==1) && facedens.ensure(p,a,pd) && facedens.ymade;
+
     if(p->j_dir==1)
     VLOOP
-    a->G(i,j,k) -= PORVAL2*(a->press(i,j+1,k)-a->press(i,j,k))/(p->DYP[JP]*pd->roface(p,a,0,1,0));
+    a->G(i,j,k) -= PORVAL2*(a->press(i,j+1,k)-a->press(i,j,k))/(p->DYP[JP]*((fd && face_density::has(p,i,j,k)) ? facedens.ry[IJK] : pd->roface(p,a,0,1,0)));
 }
 
 void pjm_corr::wpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
@@ -403,8 +568,10 @@ void pjm_corr::wpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
     return;
     }
 
+    const bool fd = facedens.ensure(p,a,pd);
+
     WLOOP
-    a->H(i,j,k) -= PORVAL3*(a->press(i,j,k+1)-a->press(i,j,k))/(p->DZP[KP]*pd->roface(p,a,0,0,1));
+    a->H(i,j,k) -= PORVAL3*(a->press(i,j,k+1)-a->press(i,j,k))/(p->DZP[KP]*((fd && face_density::has(p,i,j,k)) ? facedens.rz[IJK] : pd->roface(p,a,0,0,1)));
 }
 
 void pjm_corr::ini(lexer*p,fdm* a, ghostcell *pgc)

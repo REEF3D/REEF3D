@@ -61,6 +61,8 @@ class nhflow_stage_runner
 {
 public:
     virtual void step(lexer*, fdm_nhf*, ghostcell*, nhflow_momentum_func*, nhflow_stage_obj&) = 0;
+    // the step of the turbulence model at the start of the time step (nhflow_momentum::device_turb)
+    virtual bool turb_step(lexer*, fdm_nhf*, ghostcell*, solver*, solver*) {return false;}
 };
 
 class nhflow_momentum_func : public nhflow_momentum, public nhflow_bcmom, public nhflow_sigma
@@ -105,6 +107,10 @@ public:
     virtual double stage_alpha(int) const = 0;
     
     void attach_runner(nhflow_stage_runner *a) override { prun = a; }
+    bool device_turb(lexer *p, fdm_nhf *d, ghostcell *pgc, solver *ps, solver *pp) override
+    {
+        return prun!=nullptr && prun->turb_step(p,d,pgc,ps,pp);
+    }
     nhflow_stage_runner *prun = nullptr;
     
     // membranes (X 330, membrane.dat 'coupling iterated'): phase_P repeats the projection (nhflow_forcing::projection)

@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"ghostcell.h"
 void gcbl_reset_all(lexer*);
+void gc_flag_periodic(lexer*,int*);
 #include"lexer.h"
 #include"fdm.h"
 #include"fieldint4.h"
@@ -87,6 +88,12 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     }
     
     flagx(p,p->flagsf4);
+
+    // a periodic face inside the rank (serial periodic direction): the image of the flags on the other side.
+    // Without it a solid at or across the face had no wall there (the direct-forcing lists below: no wall law of
+    // the momentum and of k-omega on that side): a periodic channel with a plate at the face, U_b+ 4.06 on one
+    // rank against 23.20 with the face as a rank boundary
+    gc_flag_periodic(p,p->flagsf4);
     
     // a patch of the mesh refinement (no partition neighbours: flagx leaves its margin as it is):
     // the margin cells in the domain take the flag from their own fields, the solid, the
@@ -133,6 +140,10 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     flagx(p,p->flagsf1);
     flagx(p,p->flagsf2);
     flagx(p,p->flagsf3);
+
+    gc_flag_periodic(p,p->flagsf1);
+    gc_flag_periodic(p,p->flagsf2);
+    gc_flag_periodic(p,p->flagsf3);
     
     
     if(!do_comms)

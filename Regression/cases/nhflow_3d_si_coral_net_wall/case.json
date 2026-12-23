@@ -1,0 +1,24 @@
+{
+ "description": "nhflow_3d_si_net_wall with the net in coral.txt (Z 40 1), flexible with sinkers, and a rope that holds its lower edge back: the semi-implicit step (A 510 11) with the forces of CORAL's nets (nhflow_momentum_SI::sink_step), 2 MPI ranks.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 40,
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "net",
+  "coral",
+  "current",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::sink_step",
+  "momentum_sink::nhflow",
+  "coral_farm_link"
+ ],
+ "architect": "Hans Bihs"
+}

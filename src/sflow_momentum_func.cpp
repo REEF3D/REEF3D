@@ -193,13 +193,14 @@ void sflow_momentum_func::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     velcalc(p,b,pgc,b->UH,b->VH,b->WH,b->WL,2);
 }
 
-// SFLOW on a device (A 270): the cells hold the state of the device; the ghost cells of the momenta and the
+// SFLOW on a device (N 60): the cells hold the state of the device; the ghost cells of the momenta and the
 // velocities, and the staggered diagnostics of the output
 void sflow_momentum_func::device_fields(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     // semi-implicit step: the velocities of the cells as the device left them (the numerical beach relaxes them after
     // the momenta, sflow_momentum_SI::relax), the face diagnostics from them (sflow_momentum_SI::cell_update)
-    if(p->A226==1)
+    // (curvilinear grid: velcalc scales the momenta on their magnitude, not exactly: the interior kept as well)
+    if(p->A226==1 || p->geo_curv==1)
     {
         slice4 tU(p), tV(p), tUH(p), tVH(p), tWL(p);
 
@@ -391,6 +392,11 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     
     // update FSF: WL, eta, wetdry
     pfsf->update(p,b,pgc,pflow,WLo,b->WL,WLs,a);
+    
+    // mesh refinement: the mass fluxes of the patch edges as the cells took them, after the positivity limiter
+    // of the update (A 243)
+    if(phll->amr!=nullptr)
+    phll->amr->mass_hook(p,b,phll->amr_id);
     pfsf->breaking(p,b,pgc,b->eta,etaS,alpha);
     
     // update momentum; the bed friction (A 218 1) implicit in the Euler step of the stage: fric = 1/(1 + dt gamma)
@@ -896,6 +902,11 @@ void sflow_momentum_func::mpi4(lexer *p, ghostcell *pgc, slice &f)
     pgc->gcslparax(p,f,4);
     pgc->gcslparacox(p,f,gcval_u);
     }
+}
+
+void sflow_momentum_func::ghost_velocities(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    vel_bc(p,b,pgc,b->U,b->V,b->W);
 }
 
 void sflow_momentum_func::vel_bc(lexer *p, fdm2D *b, ghostcell *pgc, slice &u, slice &v, slice &w)

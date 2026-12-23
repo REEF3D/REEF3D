@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_si_mb_edges_dt",
+ "ctrl_set": {
+  "A 210": "13"
+ },
+ "description": "sflow_2d_si_mb_edges_dt with the SSP-RK3 predictor (A 210 13); the CPU run of _n60_3.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "tide"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_method / bc_setup on the blocks 1.. (B 522), SSP-RK3 predictor"
+ ],
+ "architect": "Hans Bihs"
+}

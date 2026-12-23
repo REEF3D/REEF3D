@@ -19,7 +19,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
-// REEF3D::CORAL: hydrodynamic database of linear potential flow for N bodies (6N modes):
+// REEF3D::CORAL: hydrodynamic database of linear potential flow for N bodies (6N modes, and M generalized modes after them):
 // hydrostatic restoring C, added mass A(w), radiation damping B(w), infinite-frequency added mass,
 // wave excitation X(w, beta) per unit wave amplitude, about one reference point per body, in the
 // global frame at equilibrium, time convention exp(i w t) (F = Re{a X exp(i (w t + phase))}).
@@ -32,6 +32,8 @@ Architect: Hans Bihs
 //   rho <rho>  g <g>  depth <d>                       (d <= 0: infinite depth)
 //   bodies <N>
 //   body <i> name <name> ref <x y z> [volume <V>] [cob <x y z>]      (i = 1..N)
+//   [modes <M>]                                        (generalized modes: the matrices are (6N + M) x (6N + M))
+//   [mode <j> name <name> body <i> [frequency <Hz>] [mass <modal mass>]]     (j = 1..M)
 //   hydrostatics <6N x 6N>
 //   frequencies <n> <w_1 .. w_n>                       (rad/s, ascending)
 //   headings <m> <beta_1 .. beta_m>                    (degrees)
@@ -67,12 +69,13 @@ namespace coral
         };
 
         int nbody() const {return (int)body.size();}
-        int ndof() const {return 6*nbody();}
+        int ndof() const {return 6*nbody() + nmode();}
+        int nmode() const {return (int)mode.size();}
         int nfreq() const {return (int)w.size();}
         int nheading() const {return (int)beta.size();}
 
-        // set up empty arrays for N bodies, n frequencies, m headings
-        void resize(int N, int n, int m);
+        // set up empty arrays for N bodies, n frequencies, m headings, and nm generalized modes
+        void resize(int N, int n, int m, int nm=0);
 
         MatX added_mass(double omega) const;
         MatX damping(double omega) const;
@@ -80,9 +83,14 @@ namespace coral
         // taken out (ref_phase) and put back at (omega, heading): a body away from the origin (a farm) keeps its phase
         VecXc excitation(double omega, double heading) const;
         // the incident wave's phase at body b's reference point, exp(-i k (x cos heading + y sin heading)) (exp(i w t),
-        // k from the database's depth and g): the excitation of the body turns with it, the QTF with ref_phase(w1, b1)
-        // conj ref_phase(w2, b2) (difference) or ref_phase(w1, b1) ref_phase(w2, b2) (sum)
+        // k from the database's depth and g; forward speed: k of the wave's own frequency omega0(omega, heading)): the
+        // excitation of the body turns with it, the QTF with ref_phase(w1, b1) conj ref_phase(w2, b2) (difference) or
+        // ref_phase(w1, b1) ref_phase(w2, b2) (sum)
         std::complex<double> ref_phase(int b, double omega, double heading) const;
+        // the wave's own frequency of the encounter frequency we at heading [rad] (we itself without speed): we = w0 - k(w0)
+        // U cos(heading), deep water; for cos(heading) > 0 the root below the critical w0 = g/(2 U cos) (tau < 1/4), NaN
+        // above its encounter frequency g/(4 U cos)
+        double omega0(double we, double heading) const;
         VecX drift(double omega, double heading) const;         // zero without drift coefficients
         // the difference-frequency QTF at (w1, w2), heading [rad]: F(t) = Re sum_ij A_i conj(A_j) T(w_i, w_j)
         // exp(i (w_i - w_j) t) (WAMIT's convention, A_i = a_i exp(i phase_i)); bilinear on the frequency grid, zero outside,
@@ -130,12 +138,28 @@ namespace coral
         double g = 9.81;
         double depth = -1.0;
         std::vector<body_info> body;
+        // generalized (flexible) modes after the 6 per body (panel solver, coral_panel_modes.h): rows and columns
+        // 6 nbody + j of C, A, B, A_inf and X; each on the surface of one body (the incident wave's phase at that body's
+        // reference point); frequency [Hz] and modal mass of the dry mode where known (0: not)
+        struct mode_info
+        {
+            std::string name;
+            int body = 0;
+            double frequency = 0.0, mass = 0.0;
+        };
+        std::vector<mode_info> mode;
         MatX C;                          // hydrostatic restoring
         std::vector<double> w;           // rad/s, ascending
         std::vector<double> beta;        // rad
         std::vector<MatX> A, B;          // per frequency
         MatX Ainf;
         bool has_ainf = false;
+        // forward speed (a ship's seakeeping database, coral_panel_rankine): the frequencies are encounter frequencies of a
+        // body advancing at speed along +x through waves of the headings (180 deg: head waves); the radiation force
+        // -A_inf xi'' - B_inf xi' - C_speed xi - int K (B - B_inf) xi', T(w) -> w^2 A_inf + i w B_inf - C_speed for large w
+        double speed = 0.0;
+        MatX Binf, Cspeed;               // empty without forward speed
+        bool has_speed() const {return speed > 0.0;}
         std::vector<std::vector<VecXc>> X;    // [frequency][heading]
         // mean drift forces per unit wave amplitude squared [frequency][heading] (the diagonal of the difference-frequency
         // QTF), global frame at the reference points

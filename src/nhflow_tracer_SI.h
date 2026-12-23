@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #ifndef NHFLOW_TRACER_SI_H_
@@ -150,6 +150,7 @@ public:
 
 private:
     double bvalue(int m, int type, double thc, double tht) const;
+    double displacement(lexer*, int, int) const;
     double face_value(lexer*, int mm, int dir, int ii, int jj, int kk, double T);
     double lim(double a, double b) const;
     int cidx(lexer*, int, int, int) const;

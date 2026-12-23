@@ -126,6 +126,10 @@ private:
     void set_loads(lexer*, ghostcell*);
     void sync(lexer*, ghostcell*);
     void deactivate(lexer*);
+    // release times of dem.txt (by particle id, 0: from the start): a particle with a release time
+    // waits inactive at its place and takes part from the first step that starts at or after that time
+    void release(lexer*, ghostcell*);
+    vector<double> trelease;
     int substeps(lexer*, ghostcell*);
 
     // point ownership in the domain decomposition
@@ -161,7 +165,7 @@ private:
     double sync_solver(ghostcell*, int, double, bool);
     void mass_split(ghostcell*);
     void route_walls(lexer*, ghostcell*, const vector<double>&, vector<dem_contact>&);
-    void global_stats(ghostcell*, double&, double&);
+    void global_stats(ghostcell*, double&, double&, double&);
     void gather_output(ghostcell*, vector<dem_body>&);
     void run_step(lexer*, ghostcell*, const dem_core::wallfunc&);
 
@@ -188,7 +192,10 @@ private:
     void cellrange(lexer*, int, double, int&, int&, int&, int&, int&, int&);
 
     // output
-    void print(lexer*, ghostcell*);
+    void print(lexer*, ghostcell*, bool);
+    // time of the particle state: the DEM step of a fluid step is taken before the fluid time
+    // advances, so after it the state is that of simtime + dt
+    double tstate = 0.0;
     void print_vtp(lexer*, const vector<dem_body>&);
     void print_state(lexer*, const vector<dem_body>&);
     void print_contact(lexer*, ghostcell*);
@@ -258,8 +265,22 @@ private:
     double liftcoef;
     dem_vec upvec;
 
+    // unresolved particles (CFD, E 36): the particle's own disturbance removed from the fluid velocity
+    // sampled at the centroid
+    dem_vec undisturbed(int, const dem_vec&);
+    bool selfcorrected(const dem_body&) const;
+    dem_vec quasi_reaction(const dem_body&) const;
+    double selflimit(const dem_body&, double, double, double, double) const;
+    const dem_vec& ufluid(int n) const {return selfcorrected(core.bodies[n]) ? core.bodies[n].cpl.uund : core.bodies[n].cpl.ufl;}
+    dem_vec self_convective(int, const dem_vec&);
+    double selfwidth(int);              // of a shape
+    static double oseen_factor(double);
+    void self_tables();
+    int selfcorr;
+    vector<vector<double>> selftab;     // per shape: Re_s I_h and Re_s J_h at log-spaced Re_s (self_tables)
+
     // parameters
-    double hybrid_ratio, Ca, hs_factor, travel, kernel_cells, void_factor;
+    double hybrid_ratio, Ca, hs_factor, travel, kernel_cells, void_factor, flight;
     int fluidacc;
     int minsub, nsub;
 

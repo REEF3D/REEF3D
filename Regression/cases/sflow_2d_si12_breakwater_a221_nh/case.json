@@ -23,7 +23,7 @@
   "C 13": "21",
   "C 14": "21"
  },
- "description": "sflow_2d_si_breakwater_a221_mpi2 on one rank with the SSP-RK2 predictor (A 210 12), without the wave generation (walls on all sides; the waves from a block of water 1 m above the level) and without breaking, 60 steps: the dry breakwater next to 10 m of water as a wall (A 221 2) with the non-hydrostatic pressure A 220 3. The CPU run of the device cases sflow_2d_si12_breakwater_a221_nh_a270_*.",
+ "description": "sflow_2d_si_breakwater_a221_mpi2 on one rank with the SSP-RK2 predictor (A 210 12), without the wave generation (walls on all sides; the waves from a block of water 1 m above the level) and without breaking, 60 steps: the dry breakwater next to 10 m of water as a wall (A 221 2) with the non-hydrostatic pressure A 220 3. The CPU run of the device cases sflow_2d_si12_breakwater_a221_nh_n60_*.",
  "tags": [
   "quick",
   "2d",

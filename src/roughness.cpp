@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"slice.h"
 
 roughness::roughness(lexer *p) 
 {
@@ -64,7 +65,13 @@ double roughness::ks_val(lexer *p, fdm* a,int ii,int jj, int kk, int cs, int bc)
     ks=p->S20;
     
     if(p->S10>0 && p->S28==1 && (a->topo(ii-1,jj,kk)<0.0 || a->topo(ii+1,jj,kk)<0.0 || a->topo(ii,jj-1,kk)<0.0 || a->topo(ii,jj+1,kk)<0.0 || a->topo(ii,jj,kk-1)<0.0))
+    {
     ks=p->S21*p->S20;
+    
+    // the roughness of the bed column of the sediment model (S 56 > 0), as its bed shear stress
+    if(bed_ks!=nullptr && (*bed_ks)(ii,jj)>0.0)
+    ks=(*bed_ks)(ii,jj);
+    }
     
     if(ks<=0.0)
     ks=0.0001;

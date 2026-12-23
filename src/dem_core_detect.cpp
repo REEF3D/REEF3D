@@ -32,9 +32,94 @@ Author: Hans Bihs
 // contact detection
 // ---------------------------------------------------------------------------------------------
 
+// contact margin of a particle velocity bound
+double dem_core::margin_of(double vb) const
+{
+    return 1.5*vb*dtstep + gravity.norm()*dtstep*dtstep + 2.0*slop;
+}
+
+// margin of the contacts of a pair, of a particle with a wall plane (b = -2-plane); other walls: the
+// margin of the step
+double dem_core::pair_margin(int a, int b) const
+{
+    if(marginmode==0 || vbound.size()!=bodies.size() || b==-1)
+    return marginstep;
+    return margin_of(b>=0 ? std::max(vbound[a],vbound[b]) : vbound[a]);
+}
+
 void dem_core::detect(double margin)
 {
     int N = bodies.size();
+
+    // contact margin per pair (marginmode 1). The margin has to cover what two particles can close in this
+    // step, with the velocities after the impulses of the step. One margin from the fastest particle of the
+    // case does that for all pairs, but a single falling stone then gives every pair of a pile at rest the
+    // margin of its fall, and most contacts of the step are pairs that cannot touch. Here each particle has a
+    // velocity bound: its own velocity, and what a neighbour within reach can pass on to it in a collision,
+    // (1+e) m_a/(m_a+m_b) of the bound of the neighbour (the velocity change of b in a central impact; all of
+    // it for e = 1 and equal masses, so a row of elastic spheres has the bound of the striker throughout,
+    // and it falls from neighbour to neighbour otherwise). The pairs come from the broad phase with the
+    // margin of the step; a pair is within reach if its bounding spheres are closer than its margin.
+    if(marginmode==1 && !pairlist)
+    {
+        vbound.assign(N,0.0);
+        // distributed: a ghost or replicated particle may have been reached on another rank
+        for(int n=0; n<N; ++n)
+        {
+            const dem_body &B = bodies[n];
+            if(!B.active)
+            continue;
+            vbound[n] = B.fixed ? 0.0 : B.v.norm() + shapes[B.shape].rbound*B.w.norm();
+            if(hk && (B.ghost || B.tier==1))
+            vbound[n] = std::max(vbound[n],vmaxstep);
+        }
+
+        if(N<2)
+        return;
+
+        pairs.clear();
+        pairlist = true;
+        detect(margin);
+        pairlist = false;
+
+        const size_t np = pairs.size();
+        vector<double> sg(np), fab(np), fba(np);
+        for(size_t k=0; k<np; ++k)
+        {
+            const dem_body &A = bodies[pairs[k].first], &B = bodies[pairs[k].second];
+            sg[k] = (A.x-B.x).norm() - shapes[A.shape].rbound - shapes[B.shape].rbound;
+            double e = 0.5*(mats[A.mat].restitution + mats[B.mat].restitution);
+            // share of the bound of a that b can get, and of b that a can get
+            fab[k] = B.fixed ? 0.0 : (A.fixed ? 0.0 : (1.0+e)*A.m/(A.m+B.m));
+            fba[k] = A.fixed ? 0.0 : (B.fixed ? 0.0 : (1.0+e)*B.m/(A.m+B.m));
+            fab[k] = std::min(fab[k],1.0);
+            fba[k] = std::min(fba[k],1.0);
+        }
+        for(int it=0; it<1000; ++it)
+        {
+            bool changed = false;
+            for(size_t k=0; k<np; ++k)
+            {
+                int a = pairs[k].first, b = pairs[k].second;
+                if(sg[k] >= margin_of(std::max(vbound[a],vbound[b])))
+                continue;
+                if(fab[k]*vbound[a] > vbound[b]*(1.0+1.0e-12)) {vbound[b] = fab[k]*vbound[a]; changed = true;}
+                if(fba[k]*vbound[b] > vbound[a]*(1.0+1.0e-12)) {vbound[a] = fba[k]*vbound[b]; changed = true;}
+            }
+            if(!changed)
+            break;
+        }
+
+        for(size_t k=0; k<np; ++k)
+        {
+            int a = pairs[k].first, b = pairs[k].second;
+            double pm = pair_margin(a,b);
+            if(sg[k] < pm)
+            narrow(a,b,pm);
+        }
+        return;
+    }
+
     if(N<2)
     return;
 
@@ -54,7 +139,12 @@ void dem_core::detect(double margin)
         return;
         double rs = shapes[A.shape].rbound + shapes[Bb.shape].rbound + margin;
         if((A.x-Bb.x).squaredNorm() < rs*rs)
-        narrow(a,b,margin);
+        {
+            if(pairlist)
+            pairs.push_back({a,b});
+            else
+            narrow(a,b,margin);
+        }
     };
 
     if(N<=64 || broadphase==0)
@@ -383,11 +473,17 @@ void dem_core::narrow(int a, int b, double margin)
             for(int v=0; v<4; ++v)
             poly.push_back({dem_vec(Ob.x + so*SO.dim(ko)*Ob.R.col(ko) + sp[v]*SO.dim(po)*Ob.R.col(po) + sq[v]*SO.dim(qo)*Ob.R.col(qo)),v});
 
+            // the sides of the reference face are moved out by a thousandth of its half widths: the
+            // corners of an incident face of the same size (stacked boxes) lie on them, and a drift of
+            // 1e-9 m to either side swapped a corner for two clipped points with other feature numbers
+            // in every other step, so that the warm start missed half of the contacts (a stack of 40
+            // boxes drifted 0.3 mm sideways in 0.2 s)
             int ax[2] = {(kr+1)%3,(kr+2)%3};
+            double cliptol = 1.0e-3*std::min(SR.dim(ax[0]),SR.dim(ax[1]));
             for(int pl=0; pl<4 && !poly.empty(); ++pl)
             {
                 dem_vec np = (pl%2==0 ? 1.0 : -1.0)*Rb.R.col(ax[pl/2]);
-                double hp = SR.dim(ax[pl/2]);
+                double hp = SR.dim(ax[pl/2]) + cliptol;
                 tmp.clear();
                 int nv = poly.size();
                 for(int v=0; v<nv; ++v)
@@ -538,6 +634,8 @@ void dem_core::narrow(int a, int b, double margin)
             {
                 dem_vec n = Bl.R*Sl.sdf_grad(y);
                 if(curved && !Sn.node_contact(q,Bn.R.transpose()*n))
+                continue;
+                if((Sn.type==DEM_BOX || Sn.type==DEM_CYLINDER) && !Sn.node_normal(q,Bn.R.transpose()*n))
                 continue;
                 dem_vec xw = Bn.x + Bn.R*Sn.nodes[q];
                 add(na,nb,int(q) | (side<<23),xw - 0.5*phi*n,n,phi);
@@ -904,7 +1002,7 @@ void dem_core::narrow(int a, int b, double margin)
     }
 }
 
-void dem_core::planes_contacts(double margin)
+void dem_core::planes_contacts(double marginall)
 {
     for(size_t pl=0; pl<planes.size(); ++pl)
     {
@@ -918,6 +1016,7 @@ void dem_core::planes_contacts(double margin)
             if(B.tier==1 && myrank!=0)
             continue;
 
+            const double margin = pair_margin(nb,-2-int(pl));
             const dem_shape &S = shapes[B.shape];
             double dc = P.n.dot(B.x) - P.d;
             if(dc > S.rbound + margin)
@@ -1108,18 +1207,38 @@ void dem_core::reduce()
             // those within a third of the contact margin, which the impulses of the step can still
             // close. A corner next to a face must not lose its place to points that are farther out
             // but several millimetres away. A patch at rest has all its points in this set.
-            vector<size_t> near;
-            for(size_t c : mem)
+            // Before them the points that touch: those within a small band above the smallest gap,
+            // now or at the end of the step with the velocities before the contacts. With a large
+            // step the margin and the closing distance (gravity) reach beyond the particle, and the
+            // nodes on the sides of a box resting on its face took the places of the corners of that
+            // face (a box on an incline tipped over with steps of 50 ms)
+            vector<size_t> near, touch;
+            vector<double> pgap(mem.size());
+            double gmin = 1.0e30, pmin = 1.0e30;
+            for(size_t m=0; m<mem.size(); ++m)
             {
-                const dem_contact &C = contacts[c];
+                const dem_contact &C = contacts[mem[m]];
                 const dem_body &A = bodies[C.a];
                 dem_vec u = A.v + A.w.cross(C.x - A.x);
                 if(C.b>=0)
                 u -= bodies[C.b].v + bodies[C.b].w.cross(C.x - bodies[C.b].x);
                 else
                 u -= C.vwall;
-                if(C.gap + dtstep*C.n.dot(u) <= 0.0 || C.gap <= marginstep/3.0)
-                near.push_back(c);
+                pgap[m] = C.gap + dtstep*C.n.dot(u);
+                gmin = std::min(gmin,C.gap);
+                pmin = std::min(pmin,pgap[m]);
+            }
+            double rb = shapes[bodies[contacts[mem[0]].a].shape].rbound;
+            if(contacts[mem[0]].b>=0)
+            rb = std::min(rb,shapes[bodies[contacts[mem[0]].b].shape].rbound);
+            double band = std::max(2.0*slop,1.0e-3*rb);
+            for(size_t m=0; m<mem.size(); ++m)
+            {
+                const dem_contact &C = contacts[mem[m]];
+                if(pgap[m] <= 0.0 || C.gap <= pair_margin(C.a,C.b)/3.0)
+                near.push_back(mem[m]);
+                if(C.gap <= gmin + band || pgap[m] <= pmin + band)
+                touch.push_back(mem[m]);
             }
 
             // farthest point sampling started from the point farthest from the centroid of the set
@@ -1191,17 +1310,22 @@ void dem_core::reduce()
 
             for(int side=0; side<2; ++side)
             {
-                vector<size_t> smem, snear;
+                vector<size_t> smem, snear, stouch;
                 for(size_t c : mem)
                 if((contacts[c].a==lo(contacts[c])) == (side==0))
                 smem.push_back(c);
                 for(size_t c : near)
                 if((contacts[c].a==lo(contacts[c])) == (side==0))
                 snear.push_back(c);
+                for(size_t c : touch)
+                if((contacts[c].a==lo(contacts[c])) == (side==0))
+                stouch.push_back(c);
                 if(smem.empty())
                 continue;
 
                 sel.clear();
+                if(stouch.size()<snear.size())
+                sample(stouch);
                 if(snear.size()<smem.size())
                 sample(snear);
                 sample(smem);

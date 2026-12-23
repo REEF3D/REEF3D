@@ -27,6 +27,7 @@ class lexer;
 class fdm;
 class fieldint;
 class field;
+class ghostcell;
 
 using namespace std;
 
@@ -37,6 +38,21 @@ public:
 
 
 virtual void start(lexer*,fdm*,field&,int,field&,field&,field&)=0;
+
+    // N 59 (godunov, godunov_device): the level set of the density at the start of the update (nullptr:
+    // a->phi) and the time of the update (<= 0: dt); consistent(): the scheme carries the momentum with
+    // the mass flux and takes these
+    virtual void consistent_set(field*, double) {}
+    virtual bool consistent() const {return false;}
+
+    // a scheme on a device (N 60). hold(true) .. hold(false): the velocities U, V, W of the calls of
+    // start() in between, the level set a->phi and that of consistent_set do not change, a device
+    // sends them once. ls_stages: the n SSP-RK stages of the level set of momentum_rk::ls_rk_all (phi(n)
+    // in ls and lsrk, the mask of F 48 set) with the level set kept on the device, only the ghost cells
+    // (ghostcell::start4 with gcv on the host) and the cells next to them going back and forth between
+    // the stages; false: nothing done, the stages of the host run.
+    virtual void hold(bool) {}
+    virtual bool ls_stages(lexer*, fdm*, ghostcell*, field&, field&, field&, field&, int, int) {return false;}
 
 };
 

@@ -1,0 +1,15 @@
+{
+ "base": "sflow_2d_coral_berth_ckpt",
+ "same_as": "sflow_2d_coral_berth_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_coral_berth_ckpt",
+   "copy": ["REEF3D_Checkpoint", "REEF3D_CORAL", "REEF3D_SFLOW_WSF", "REEF3D_SFLOW_6DOF"]
+  }
+ ],
+ "ctrl_set": {"I 45": "50"},
+ "description": "the restart of sflow_2d_coral_berth_ckpt from step 50 (I 45 50) with its outputs copied in: the ship, the winches' payout, the fenders' friction and history and the memory of hull_flow continue from the checkpoint; regression.py ranks: the final state and the text outputs bitwise those of the uninterrupted run.",
+ "tags": ["2d", "sflow", "ship", "coral", "checkpoint"],
+ "covers": ["the bitwise restart of SFLOW + CORAL: hawser, fender and hull_flow save_state/load_state"],
+ "architect": "Hans Bihs"
+}

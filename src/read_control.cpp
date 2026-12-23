@@ -175,9 +175,8 @@ void control::read_control(lexer* p)
                 case 236: control>>A236;
                          clear(c,numint);
                          break;
-                case 270: control>>A270;
-                         clear(c,numint);
-                         break;
+                case 270: cout<<endl<<"!!! A 270 is no longer a key: N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double) !!!"<<endl<<endl;
+                         exit(1);
                 case 240: control>>A240;
                          clear(c,numint);
                          break;
@@ -227,6 +226,8 @@ void control::read_control(lexer* p)
                 case 264: control>>A264;
                          clear(c,numint);
                          break;
+                case 300: cout<<endl<<"!!! A 300 is no longer a key: N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double) !!!"<<endl<<endl;
+                         exit(1);
                 case 305: control>>A305;
                          clear(c,numint);
                          break;
@@ -816,7 +817,13 @@ void control::read_control(lexer* p)
                 case 611: ++A611;
                          clear(c,numint);
                          break;
+                case 630: ++A630;
+                         clear(c,numint);
+                         break;
                 case 612: ++A612;
+                         clear(c,numint);
+                         break;
+                case 614: control>>A614>>A614_a>>A614_l>>A614_x0;
                          clear(c,numint);
                          break;
                 case 613: control>>A613;
@@ -864,6 +871,8 @@ void control::read_control(lexer* p)
                 case 545: control>>A545;
                          clear(c,numint);
                          break;
+                case 500: cout<<endl<<"!!! A 500 is no longer a key: N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double) !!!"<<endl<<endl;
+                         exit(1);
                 case 501: control>>A501;
                          clear(c,numint);
                          break;
@@ -979,6 +988,12 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 596: control>>A596;
+                         clear(c,numint);
+                         break;
+                case 597: control>>A597;
+                         clear(c,numint);
+                         break;
+                case 598: control>>A598;
                          clear(c,numint);
                          break;
                 case 581: ++A581;
@@ -1295,9 +1310,8 @@ void control::read_control(lexer* p)
                 case 779: control>>A779;
                          clear(c,numint);
                          break;
-                case 759: control>>A759;
-                         clear(c,numint);
-                         break;
+                case 759: cout<<endl<<"!!! A 759 is no longer a key: N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double) !!!"<<endl<<endl;
+                         exit(1);
                 case 758: control>>A758_n>>A758_m;
                          clear(c,numint);
                          break;
@@ -1676,6 +1690,9 @@ void control::read_control(lexer* p)
                          B125=1;
                          clear(c,numint);
                          break;
+               case 124: control>>B124;
+                         clear(c,numint);
+                         break;
                case 127: control>>B127;
                          clear(c,numint);
                          break;
@@ -1698,6 +1715,9 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                case 136: control>>B136;
+                         clear(c,numint);
+                         break;
+               case 137: control>>B137;
                          clear(c,numint);
                          break;
                case 138: control>>B138_1>>B138_2;
@@ -2147,6 +2167,12 @@ void control::read_control(lexer* p)
                 case 35: control>>E35;
                          clear(c,numint);
                          break;
+                case 36: control>>E36;
+                         clear(c,numint);
+                         break;
+                case 37: control>>E37;
+                         clear(c,numint);
+                         break;
                 }
                 break;
 
@@ -2205,6 +2231,9 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 67: control>>F67;
+                         clear(c,numint);
+                         break;
+                case 69: control>>F69;
                          clear(c,numint);
                          break;
                 case 46: control>>F46;
@@ -2499,12 +2528,6 @@ void control::read_control(lexer* p)
                 case 7: control>>G7;
                          clear(c,numint);
                          break;
-                case 9: control>>G9;
-                         clear(c,numint);
-                         break;
-                case 17: control>>G17;
-                         clear(c,numint);
-                         break;
                 case 18: control>>G18;
                          clear(c,numint);
                          break;
@@ -2512,9 +2535,6 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 14: control>>G14;
-                         clear(c,numint);
-                         break;
-                case 8: control>>G8;
                          clear(c,numint);
                          break;
                 case 61: control>>G61;
@@ -2564,12 +2584,6 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 26: control>>G26;
-                         clear(c,numint);
-                         break;
-                case 29: control>>G29;
-                         clear(c,numint);
-                         break;
-                case 28: control>>G28;
                          clear(c,numint);
                          break;
                 case 27: control>>G27;
@@ -2954,6 +2968,12 @@ void control::read_control(lexer* p)
                 case 21: control>>N21;
                          clear(c,numint);
                          break;
+                case 27: control>>N27;
+                         clear(c,numint);
+                         break;
+                case 28: control>>N28;
+                         clear(c,numint);
+                         break;
                 case 22: control>>N22;
                          clear(c,numint);
                          break;
@@ -3008,6 +3028,24 @@ void control::read_control(lexer* p)
                 case 59: control>>N59;
                          clear(c,numint);
                          break;
+                case 60: control>>N60;
+                         // until October 2026 N 60 was the maximum number of pressure correction iterations
+                         // (default 10), then a key that was read and ignored: a value that is no device is ignored
+                         if(N60<0 || N60>3)
+                         {
+                         if(p->mpirank==0)
+                         cout<<"ctrl.txt: N 60 "<<N60<<" is ignored: N 60 is the switch between the CPU and a device "
+                             <<"(0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double)"<<endl;
+                         N60=0;
+                         }
+                         clear(c,numint);
+                         break;
+                case 69: control>>N69;
+                         clear(c,numint);
+                         break;
+                case 62: control>>N62;
+                         clear(c,numint);
+                         break;
                 case 63: control>>N63;
                          clear(c,numint);
                          break;
@@ -3023,6 +3061,8 @@ void control::read_control(lexer* p)
                 case 67: control>>N67;
                          clear(c,numint);
                          break;
+                case 68: cout<<endl<<"!!! N 68 is no longer a key: N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double) !!!"<<endl<<endl;
+                         exit(1);
                 case 56: control>>N56;
                          clear(c,numint);
                          break;
@@ -3042,9 +3082,6 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 58: control>>N58;
-                         clear(c,numint);
-                         break;
-                case 60: retired_key(control,p,c,numint);
                          clear(c,numint);
                          break;
                 case 61: control>>N61;
@@ -3296,6 +3333,9 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 92: control>>P92;
+                         clear(c,numint);
+                         break;
+                case 93: control>>P93;
                          clear(c,numint);
                          break;
                 case 99: retired_key(control,p,c,numint);
@@ -3660,6 +3700,9 @@ void control::read_control(lexer* p)
                 case 91: control>>Q91;
                          clear(c,numint);
                          break;
+                case 92: control>>Q92;
+                         clear(c,numint);
+                         break;
                 case 75: control>>Q75;
                          clear(c,numint);
                          break;
@@ -3988,7 +4031,13 @@ void control::read_control(lexer* p)
                 case 63: control>>S63;
                          clear(c,numint);
                          break;
+                case 70: control>>S70;
+                         clear(c,numint);
+                         break;
                 case 66: retired_key(control,p,c,numint);
+                         clear(c,numint);
+                         break;
+                case 69: control>>S69;
                          clear(c,numint);
                          break;
                 case 68: control>>S68;
@@ -4187,6 +4236,12 @@ void control::read_control(lexer* p)
                 case 146: control>>S146;
                          clear(c,numint);
                          break;
+                case 147: control>>S147;
+                         clear(c,numint);
+                         break;
+                case 148: control>>S148;
+                         clear(c,numint);
+                         break;
                 case 135: control>>S135;
                          clear(c,numint);
                          break;
@@ -4215,6 +4270,36 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 141: control>>S141;
+                         clear(c,numint);
+                         break;
+                case 150: control>>S150;
+                         clear(c,numint);
+                         break;
+                case 151: control>>S151;
+                         clear(c,numint);
+                         break;
+                case 152: control>>S152;
+                         clear(c,numint);
+                         break;
+                case 153: control>>S153;
+                         clear(c,numint);
+                         break;
+                case 154: control>>S154;
+                         clear(c,numint);
+                         break;
+                case 155: control>>S155;
+                         clear(c,numint);
+                         break;
+                case 156: control>>S156;
+                         clear(c,numint);
+                         break;
+                case 157: control>>S157;
+                         clear(c,numint);
+                         break;
+                case 158: control>>S158;
+                         clear(c,numint);
+                         break;
+                case 159: control>>S159;
                          clear(c,numint);
                          break;
                 case 200: control>>S200;
@@ -4592,6 +4677,12 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 164: control>>W164;
+                         clear(c,numint);
+                         break;
+                case 170: control>>W170;
+                         clear(c,numint);
+                         break;
+                case 171: control>>W171_A>>W171_L>>W171_xi;
                          clear(c,numint);
                          break;
                 case 160: control>>W160_u>>W160_v;
@@ -5205,6 +5296,18 @@ void control::read_control(lexer* p)
     control.close();
     control.clear();
 
+    // N 60 1, the Metal GPU for the model: the parts of a CPU step that have a device go to the GPU as well,
+    // whatever the size of the grid - the reinitialisation of the level set (F 49 3) and the REEFMG
+    // preconditioner (N 16 5); the reference devices asked for (F 49 2, N 16 3, 4) and N 16 2 stay
+    if(N60==1)
+    {
+        if(F49!=2)
+        F49=3;
+
+        if(N16<2)
+        N16=5;
+    }
+
     // re-read
 
     // L
@@ -5630,6 +5733,11 @@ void control::read_control(lexer* p)
 
     Darray(A611_z,A611);
     Darray(A611_c,A611);
+    Darray(A630_x1,A630);
+    Darray(A630_x2,A630);
+    Darray(A630_y1,A630);
+    Darray(A630_y2,A630);
+    Darray(A630_l,A630);
     Darray(A612_z,A612);
     Darray(A612_c,A612);
 
@@ -6348,6 +6456,7 @@ void control::read_control(lexer* p)
     int countG16=0;
     int countA760=0;
     int countA611=0;
+    int countA630=0;
     int countA612=0;
     int countA722=0;
     int countA725=0;
@@ -6480,6 +6589,10 @@ void control::read_control(lexer* p)
                 {
                 case 611: control>>A611_z[countA611]>>A611_c[countA611];
                          ++countA611;
+                         clear(c,numint);
+                         break;
+                case 630: control>>A630_x1[countA630]>>A630_x2[countA630]>>A630_y1[countA630]>>A630_y2[countA630]>>A630_l[countA630];
+                         ++countA630;
                          clear(c,numint);
                          break;
                 case 612: control>>A612_z[countA612]>>A612_c[countA612];
@@ -7511,12 +7624,10 @@ void control::read_control(lexer* p)
     if(B101==-1)
     B101 = (A10==3 && B90>0 && I12==0 && I30==0 && I40==0 && I45==0) ? 1 : 0;
 
-    // G 7, G 14 not given: SFLOW with mesh refinement decides in sflow_amr (it knows the multi-block grid), all other
-    // models and SFLOW without refinement keep one time step for all levels and the patches row by row
+    // G 14 not given: SFLOW with mesh refinement decides in sflow_amr, all other models and SFLOW without refinement
+    // keep the patches row by row
     if(!(A10==2 && G1>0))
     {
-        if(G7<0)
-        G7 = 0;
         if(G14<0)
         G14 = 0;
     }

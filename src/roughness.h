@@ -28,6 +28,7 @@ Author: Hans Bihs
 class fdm;
 class lexer;
 class ghostcell;
+class slice;
 
 using namespace std;
 
@@ -38,6 +39,12 @@ public:
 	virtual ~roughness();
 
 	double ks_val(lexer*, fdm*,int,int,int,int,int);
+
+    // grain roughness of a sediment bed per bed column where it is not S 21 S 20 everywhere: the mixture with
+    // S 56 > 0 (ks = S 21 times d50, dm or d90 of the bed surface). Set by the sediment model (Eulerian mixture,
+    // CPM), read by the wall laws of the fluid at the bed (S 28 1), so that the fluid and the bed shear stress
+    // of the sediment see the same bed
+    inline static slice *bed_ks = nullptr;
 
 private:
 	double ks;

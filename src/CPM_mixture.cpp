@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"CPM.h"
 #include"lexer.h"
 #include"ghostcell.h"
+#include"roughness.h"
 #include<algorithm>
 #include<fstream>
 #include<sys/stat.h>
@@ -95,6 +96,17 @@ void CPM::mixture_ini(lexer *p)
     mx_d50_0 = d50;
     mx_dm_0 = dm;
     mx_d90_0 = d90;
+    
+    // S 56 > 0: the grain roughness of the bed columns, for the bed shear stress of the layer and for the wall laws
+    // of the fluid at the bed (roughness::ks_val, S 28 1). Until the first sediment step that of the seeded mixture
+    if(p->S56>0)
+    {
+        for(int ii=-1;ii<p->knox+1;++ii)
+        for(int jj=-1;jj<p->knoy+1;++jj)
+        ksbed(ii,jj) = mixture_ks(p,ii,jj);
+        
+        roughness::bed_ks = &ksbed;
+    }
     
     // hybrid suspension (Q 58 3 and 4): concentration per fraction
     if(p->Q58>=3 && p->S10==1)

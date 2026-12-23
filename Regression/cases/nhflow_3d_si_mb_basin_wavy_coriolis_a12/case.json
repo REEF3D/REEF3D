@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_si_mb_basin_wavy_coriolis",
+ "ctrl_set": {
+  "A 510": "12"
+ },
+ "description": "nhflow_3d_si_mb_basin_wavy_coriolis with the hydrostatic semi-implicit step A 510 12 (SSP-RK2 predictor, estimate pass) of nhflow_amr::si_step: the CPU run of the device cases `_n60_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock"
+ ],
+ "covers": [
+  "nhflow_amr::si_step with A 510 12 (the CPU run of the multi-block device cases)"
+ ],
+ "architect": "Hans Bihs"
+}

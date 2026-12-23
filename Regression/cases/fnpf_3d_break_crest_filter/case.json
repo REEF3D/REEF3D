@@ -1,0 +1,18 @@
+{
+ "base": "fnpf_3d_break_crest",
+ "ctrl_set": {
+  "A 352": "3"
+ },
+ "description": "fnpf_3d_break_crest with the filter A 352 3 of the breaking zones and of the cells of the depth criterion shoreward of the deepest onset (bt_filter). The CPU run of the two device cases.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "waves",
+  "breaking",
+  "coastline"
+ ],
+ "covers": [
+  "FNPF breaking A 350 4 with A 352 3: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

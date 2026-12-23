@@ -214,14 +214,23 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
     if(!kba && pgc->globalmax(double(psolv->thread_used()))>1.0)
     thread_report(p,pgc);
 
-    // A 759: the time of the device
+    // N 60: the time of the device
     if(pdev!=nullptr && p->mpirank==0 && psolv->device_fills()>0)
     {
     const double T = p->totaltime>0.0 ? p->totaltime : 1.0;
-    cout<<"SEASTATE device (A 759 "<<p->A759<<", "<<pdev->name()<<"): "<<psolv->device_fills()<<" fills of the source terms before the sweeps, "
+    cout<<"SEASTATE device (N 60 "<<p->N60<<", "<<pdev->name()<<"): "<<psolv->device_fills()<<" fills of the source terms before the sweeps, "
         <<setprecision(4)<<psolv->device_cells()/double(psolv->device_fills())<<" cells each; "<<psolv->device_fill_seconds()<<" s ("
         <<100.0*psolv->device_fill_seconds()/T<<" % of the run), of that "<<pdev->seconds<<" s in the device; "
         <<pdev->megabytes()<<" MB"<<setprecision(6)<<endl;
+        if(psolv->device_sweeps()>0)
+        cout<<"SEASTATE device (N 60, stage 3): "<<psolv->device_sweeps()<<" sweeps on the device, "<<setprecision(4)
+            <<psolv->device_sweep_seconds()<<" s ("<<100.0*psolv->device_sweep_seconds()/T<<" % of the run), of that "
+            <<pdev->sweep_seconds<<" s in the device; "<<psolv->device_sweep_cpu_cells()<<" cells solved by the CPU within them ("
+            <<psolv->device_sweep_breaks()<<" waits of the device for them); "<<psolv->device_sweep_gpu_caps()
+            <<" cells the maximum energy scaled on the device within them; "<<psolv->device_sweeps_cpu()<<" sweeps on the CPU ("
+            <<psolv->device_sweep_rests()<<" times the rest of an iteration: more than half of the cells for the CPU); "
+            <<psolv->device_sweep_loads()<<" copies of the spectra into the quadrant blocks, "<<psolv->device_sweep_stores()
+            <<" back into the pool"<<setprecision(6)<<endl;
     }
 
     // Phase 29 (A 782): the share of the cell solves that the settled cells saved

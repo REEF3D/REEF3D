@@ -1,0 +1,9 @@
+{
+ "base": "cfd_2d_cpm_bedload_layer",
+ "control_set": {"B 10": "0.0 0.1 0.0 0.005 0.0 0.08"},
+ "ctrl_set": {"W 20": "0.0981", "W 22": "-9.8095", "F 60": "0.05"},
+ "steps": 200,
+ "tags": ["quick", "2d", "cpm"],
+ "description": "the periodic channel of cfd_2d_cpm_bedload_layer as an open channel on a slope: gravity tilted by 0.01 (W 20 0.0981, W 22 -9.8095), 3 cm of water (F 60 0.05) under 3 cm of air. No D 24 card: the dynamic form of the implicit momentum diffusion (D 24 2) is chosen, so that the air above does not drive the water",
+ "covers": ["lexer_read: D 24 2 by default for W 20/W 21 with F 60 below the top of the grid", "idiff2_FS with diff_dynamic in a two-phase channel with a tilted gravity", "CPM bedload layer under a free surface"]
+}

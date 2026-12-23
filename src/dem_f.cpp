@@ -53,8 +53,9 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
 
     hybrid_ratio = p->E12;
     Ca = p->E17;
-    hs_factor = std::max(p->E18,0.1);
+    hs_factor = p->E18>0.0 ? std::max(p->E18,0.1) : -1.0;   // E 18 -1: set by the flow solver at start
     travel = std::max(p->E20,0.01);
+    flight = std::max(p->E37,0.0);
     fluidacc = p->E22;
     kernel_cells = p->E23;
     void_factor = std::max(p->E25,0.0);
@@ -80,6 +81,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     magnus = p->E33;
     liftcoef = p->E34;
     core.wetrest = p->E35==1;
+    selfcorr = p->E36;
     {
         dem_vec g(p->W20,p->W21,p->W22);
         upvec = g.norm()>1.0e-12 ? dem_vec(-g/g.norm()) : dem_vec(dem_vec::UnitZ());
@@ -142,6 +144,19 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
     map<int,int> shapeindex, matindex;
     vector<dem_body> bodies;
     vector<int> bshape, bmat, brandom;
+    // release <t0> [<dt> [<n>]]: the particles of the following lines wait until t0, in groups of n
+    // (in the order of the lines and of a block) every dt
+    vector<double> brelease;
+    double rel_t0=0.0, rel_dt=0.0;
+    int rel_n=1, rel_count=0;
+    auto release_time = [&](bool fixed)
+    {
+        if(fixed)
+        return 0.0;
+        double t = rel_t0 + rel_dt*double(rel_count/std::max(rel_n,1));
+        ++rel_count;
+        return std::max(t,0.0);
+    };
 
     mt19937 rng(12345);
     uniform_real_distribution<double> uni(0.0,1.0);
@@ -259,10 +274,21 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
             }
             B.q = rotation(rx,ry,rz);
             B.fixed = (key=="fixed");
+            brelease.push_back(release_time(B.fixed));
             bodies.push_back(B);
             brandom.push_back(0);
             bshape.push_back(sid);
             bmat.push_back(mid);
+        }
+        else if(key=="release")
+        {
+            rel_t0 = 0.0;
+            rel_dt = 0.0;
+            rel_n = 1;
+            rel_count = 0;
+            if(ss>>rel_t0)
+            if(ss>>rel_dt)
+            ss>>rel_n;
         }
         else if(key=="block")
         {
@@ -283,6 +309,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
                 dem_body B;
                 B.x = x0 + dem_vec(i*dx(0),j*dx(1),k*dx(2));
                 B.q = randrot ? random_rotation() : dem_quat::Identity();
+                brelease.push_back(release_time(false));
                 bodies.push_back(B);
                 brandom.push_back(randrot ? 1 : 0);
                 bshape.push_back(sid);
@@ -360,7 +387,9 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         bodies[n].q = (bodies[n].q*dem_quat(core.shapes[bodies[n].shape].frame)).normalized();
         bodies[n].mat = matindex[bmat[n]];
         bodies[n].id = n;
+        bodies[n].active = !(brelease[n]>0.0);
     }
+    trelease = brelease;
 
     core.bodies = bodies;
 
@@ -430,6 +459,12 @@ void dem_f::contact_loads()
 
 void dem_f::ini(lexer *p, ghostcell *pgc)
 {
+    // E 18 -1: Heaviside half width of the resolved forcing. CFD 0.75 cells: resolved settling at
+    // d/dx 4.8 within 2 % of experiment at Re 4, 1.5 cells is 16 % slow (docs/DEM.md). NHFLOW keeps 1.5
+    // (floating bodies on sigma layers, not re-validated)
+    if(hs_factor<0.0)
+    hs_factor = solver==6 ? 0.75 : 1.5;
+
     // grid length scale: CFD mean cell size; NHFLOW horizontal cell size only
     if(solver==6)
     dxs = p->DXM;
@@ -561,7 +596,7 @@ void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
         if(ckpt_pending)
         ckpt_apply(p,pgc);
         else
-        print(p,pgc);
+        print(p,pgc,false);
     }
 
     double starttime = pgc->timer();
@@ -588,7 +623,7 @@ void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
     dt_old = p->dt;
 
     steptime = pgc->timer()-starttime;
-    print(p,pgc);
+    print(p,pgc,true);
 }
 
 void dem_f::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -603,7 +638,7 @@ void dem_f::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(ckpt_pending)
         ckpt_apply(p,pgc);
         else
-        print(p,pgc);
+        print(p,pgc,false);
     }
 
     double starttime = pgc->timer();
@@ -630,7 +665,7 @@ void dem_f::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     dt_old = p->dt;
 
     steptime = pgc->timer()-starttime;
-    print(p,pgc);
+    print(p,pgc,true);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -759,7 +794,7 @@ void dem_f::drag(lexer *p, int n, double rho, double nu, double eps)
 
     // the REEF3D flow equations carry no porosity, so the fluid velocity is a superficial velocity;
     // the drag law (Di Felice) is written for the interstitial velocity u/eps
-    dem_vec ui = core.bodies[n].cpl.ufl/eps;
+    dem_vec ui = ufluid(n)/eps;
     double ur = (ui-B.v).norm();
     double Re = eps*ur*d/nu;
 
@@ -785,6 +820,256 @@ void dem_f::drag(lexer *p, int n, double rho, double nu, double eps)
     B.K  = 0.5*rho*A*pow(eps,2.0-chi)*cdu;
     B.Kr = pi*rho*nu*d*d*d;
     B.uf = ui;
+}
+
+// ---------------------------------------------------------------------------------------------
+// the particle's own disturbance in the fluid velocity at an unresolved particle (CFD, E 36)
+//
+// The reaction F' of the particle (drag, added mass, lift), spread to the fluid with the kernel
+// k(r) = (1 - r^2/R^2)^2, drags the fluid at the particle along. The velocity sampled at the centroid is
+// the undisturbed velocity plus this self-induced velocity, which reduces the slip: a particle that is
+// not small against the cells settles too fast (sphere of ten Cate et al. 2002, Re 32: +3 % at d/dx 0.6,
+// +10 % at 1.2, +31 to 37 % at 2.4 to 4.8, without E 22).
+// The self-induced velocity at the centre of a Gaussian force of width s in steady Oseen flow
+// (Balachandar, Liu & Lakhote 2019, J. Comput. Phys. 376, 160-185):
+//     u_s = F'/(6 pi mu s) sqrt(2/pi) Psi(Re_s),   Re_s = s |u/eps - v|/nu
+//     Psi = 3/(sqrt(2 pi) Re_s^3) [pi - sqrt(2 pi) Re_s + pi/2 Re_s^2 - pi exp(Re_s^2/2) erfc(Re_s/sqrt(2))]
+// Psi is 1 in Stokes flow and about 1.88/Re_s for Re_s >> 1, where the disturbance is carried away.
+// The kernel of the DEM (R the kernel radius, kradius) gives the velocity of a Gaussian with
+// s = 96 R/(105 sqrt(2 pi)) = 0.365 R at its centre in Stokes flow, and with s = 0.378 R for Re_s >> 1
+// (the same integral of the force along the stream line). In the computed flow the disturbance at the
+// particle is larger (the numerical diffusion of the grid keeps it there longer than the Oseen flow
+// does), and on coarse grids the interpolation smooths it: s^2 = (0.30 R)^2 + 0.25 dx^2 in CFD, fitted to
+// the settling sphere at d/dx 0.6 to 4.8 and Re 1.6 to 32 (ten Cate et al. 2002, cases 1 to 4), and
+// s^2 = (0.21 R)^2 + 1.43 dx^2 in NHFLOW (exchange at the centroid, E 26 0), fitted at d/dx 1.2 to 3.75
+// (validation in dem_review/validation/01_settling_self_disturbance).
+// The undisturbed velocity (cpl.uund) is the sampled one (cpl.ufl) minus u_s, with the quasi-steady part
+// of F' of the last fluid step (drag and lift, quasi_reaction; zero at the first step), Re_s from the
+// corrected slip (fixed point, a few iterations) and the gain limit of selflimit. It is used by the
+// drag and the lift. (The same fixed point solved implicitly with the drag coefficient, slip/(1 - g),
+// amplifies every error of the model where g is near 1: +51 % at Re 4, d/dx 2.4; the reaction, which
+// balances the weight, keeps the error of u_s an absolute one.) The fluid
+// acceleration of E 22 keeps the change of the sampled velocity along the path: u_s is a steady
+// estimate and jumps where the reaction does (a sphere landing on the floor was thrown up again and
+// again); its convective part is corrected (self_convective).
+// ---------------------------------------------------------------------------------------------
+
+double dem_f::oseen_factor(double re)
+{
+    if(re<1.0e-3)
+    return 1.0;
+
+    const double pi = 3.14159265358979323846;
+    double x = re/sqrt(2.0);
+    double ex;      // exp(x^2) erfc(x), asymptotic series where exp(x^2) would overflow
+    if(x<20.0)
+    ex = exp(x*x)*erfc(x);
+    else
+    {
+        double x2 = x*x;
+        ex = (1.0 - 0.5/x2 + 0.75/(x2*x2) - 1.875/(x2*x2*x2))/(x*sqrt(pi));
+    }
+    double br = pi - sqrt(2.0*pi)*re + 0.5*pi*re*re - pi*ex;
+    return std::max(0.0,std::min(1.0,3.0*br/(sqrt(2.0*pi)*re*re*re)));
+}
+
+// the quasi-steady part of the reaction of the last step (drag and lift): without the added mass
+// reaction of the change of the particle velocity, which spikes at a contact
+dem_vec dem_f::quasi_reaction(const dem_body &B) const
+{
+    dem_vec Fq = B.cpl.Ffp;
+    if(dt_old>0.0)
+    Fq += B.madd*(B.af - (B.v - B.cpl.vprev)/dt_old);
+    return Fq;
+}
+
+bool dem_f::selfcorrected(const dem_body &B) const
+{
+    // CFD; NHFLOW with the exchange at the centroid (E 26 0: the same kernel; at the quadrature points
+    // the reaction is spread with the Peskin kernel instead), two-way coupled particles only
+    if(selfcorr!=1 || (coupling!=1 && coupling!=3) || B.mode!=0 || !B.active || B.fixed)
+    return false;
+    if(solver==6)
+    return true;
+    return solver==5 && multipoint==0 && fluidcoupled(B);
+}
+
+// width s of the Gaussian for the disturbance of a particle of the shape sh: s^2 = (a R)^2 + b dx^2,
+// fitted per flow solver (validation/01): CFD a = 0.30, b = 0.25; NHFLOW a = 0.21, b = 1.43 (the
+// disturbance on the sigma grid is smoothed more on coarse grids, less on fine ones)
+double dem_f::selfwidth(int sh)
+{
+    double R = std::max(core.shapes[sh].deq,kernel_cells*dxs);    // kradius
+    if(solver==5)
+    return sqrt(0.0441*R*R + 1.43*dxs*dxs);
+    return sqrt(0.09*R*R + 0.25*dxs*dxs);
+}
+
+dem_vec dem_f::undisturbed(int n, const dem_vec &u)
+{
+    const dem_body &B = core.bodies[n];
+    const dem_cpl &c = B.cpl;
+    const double pi = 3.14159265358979323846;
+
+    double nu = std::max(c.nuf,1.0e-12);
+    double mu = c.rhof*nu;
+    if(mu<=0.0)
+    return u;
+
+    double eps = std::max(0.2,std::min(1.0,c.epsf));
+    double s = selfwidth(B.shape);
+
+    dem_vec us = sqrt(2.0/pi)/(6.0*pi*mu*s)*quasi_reaction(B);
+
+    dem_vec uc = u;
+    for(int it=0; it<4; ++it)
+    uc = u - selflimit(B,s*(uc/eps - B.v).norm()/nu,s,mu,eps)*us;
+
+    return uc;
+}
+
+// Oseen factor, limited by the gain of the feedback. The disturbance comes from the reaction of the
+// last step, F' = -K (u/eps - v) for the drag, so the corrected slip of the next step is the sampled one
+// plus g times the last corrected one, g = Psi sqrt(2/pi)/(6 pi mu s) K/eps. The sampled slip is (1 - g)
+// times the true one, so g < 1 in the computed flow (about 0.9 at Re 1.6, d/dx 2.4); where the model
+// gives g >= 1 (Stokes flow, s small against d: 1.5 at Re 1.6, d/dx 3.75) there is no fixed point and the
+// settling velocity swung between 0.024 and 0.053 m/s. g is limited to 0.9.
+double dem_f::selflimit(const dem_body &B, double re, double s, double mu, double eps) const
+{
+    const double pi = 3.14159265358979323846;
+    double psi = oseen_factor(re);
+    double g = psi*sqrt(2.0/pi)/(6.0*pi*mu*s)*B.K/eps;
+    return g>0.9 ? psi*0.9/g : psi;
+}
+
+// The convective part of the fluid acceleration (E 22), (u - v).grad u, is sampled with central
+// differences over h = d/2 at the centroid (velgrad), inside the particle's own disturbance. Its Oseen
+// wake makes the gradient along the slip U = u - v one-sided: the sphere above got a force along its
+// own drag reaction of a quarter of its submerged weight, and settled 43 % too fast at d/dx 2.4 even
+// with the velocity corrected. The part of the disturbance is, for the Gaussian of width s in Oseen
+// flow (the Fourier integral of the regularised Oseenlet, central difference over h along U):
+//     a_s = |U| (F'_par I_h(Re_s) + F'_perp J_h(Re_s)) Re_s/(mu s^2)
+//     Re_s I_h = Re_s/(4 pi^2) int_-1^1 dc (1 - c^2)       int_0^inf k c sin(k c h/s)/(h/s) exp(-k^2/2)/(k^2 + Re_s^2 c^2) dk
+//     Re_s J_h = Re_s/(4 pi^2) int_-1^1 dc (1 + c^2)/2     (same inner integral)
+// with F'_par the component of F' along U (I) and F'_perp the rest (J); a_s is taken off the sample.
+// Both integrals depend on Re_s and h/s only, which is fixed per shape: tables of Re_s I_h and Re_s J_h
+// at 8 points per decade from Re_s = 1e-3 to 1e4 (Gauss-Legendre in c and k), made once.
+void dem_f::self_tables()
+{
+    const double pi = 3.14159265358979323846;
+
+    // Gauss-Legendre nodes and weights on [0,1]
+    auto gauss = [&](int m, vector<double> &x, vector<double> &w)
+    {
+        x.assign(m,0.0);
+        w.assign(m,0.0);
+        for(int i=0; i<m; ++i)
+        {
+            double z = cos(pi*(i+0.75)/(m+0.5)), pp = 0.0;
+            for(int it=0; it<100; ++it)
+            {
+                double p1 = 1.0, p2 = 0.0;
+                for(int j=0; j<m; ++j)
+                {
+                    double p3 = p2;
+                    p2 = p1;
+                    p1 = ((2.0*j+1.0)*z*p2 - j*p3)/(j+1.0);
+                }
+                pp = m*(z*p1 - p2)/(z*z - 1.0);
+                double z1 = z;
+                z = z1 - p1/pp;
+                if(fabs(z-z1)<1.0e-15)
+                break;
+            }
+            x[i] = 0.5*(1.0 - z);
+            w[i] = 1.0/((1.0 - z*z)*pp*pp);
+        }
+    };
+
+    vector<double> xc, wc, xk, wk;
+    gauss(32,xc,wc);
+    gauss(96,xk,wk);
+    const double kmax = 10.0;
+
+    selftab.assign(core.shapes.size(),vector<double>());
+    for(size_t sh=0; sh<core.shapes.size(); ++sh)
+    {
+        double s = selfwidth(sh);
+        double h = std::max(0.5*core.shapes[sh].deq,0.01*dxs);
+        double eta = h/s;
+
+        vector<double> &t = selftab[sh];
+        for(int i=0; i<=56; ++i)
+        {
+            double re = pow(10.0,-3.0 + i/8.0);
+            double si = 0.0, sj = 0.0;
+            for(size_t a=0; a<xc.size(); ++a)
+            {
+                double c = xc[a];
+                double in = 0.0;
+                for(size_t b=0; b<xk.size(); ++b)
+                {
+                    double k = kmax*xk[b];
+                    in += kmax*wk[b]*k*c*sin(k*c*eta)/eta*exp(-0.5*k*k)/(k*k + re*re*c*c);
+                }
+                si += wc[a]*(1.0 - c*c)*in;
+                sj += wc[a]*0.5*(1.0 + c*c)*in;
+            }
+            // c over [-1,1]: twice the half
+            t.push_back(2.0*re*si/(4.0*pi*pi));
+            t.push_back(2.0*re*sj/(4.0*pi*pi));
+        }
+    }
+}
+
+dem_vec dem_f::self_convective(int n, const dem_vec &U)
+{
+    const dem_body &B = core.bodies[n];
+    const dem_cpl &c = B.cpl;
+
+    if(selftab.empty())
+    self_tables();
+
+    const vector<double> &t = selftab[B.shape];
+    double nu = std::max(c.nuf,1.0e-12);
+    double mu = c.rhof*nu;
+    double un = U.norm();
+    if(t.empty() || mu<=0.0 || un<1.0e-12)
+    return dem_vec::Zero();
+
+    double s = selfwidth(B.shape);
+    double re = s*un/nu;
+
+    // Re_s I_h and Re_s J_h: linear in log10 Re_s between the table points, proportional to Re_s below
+    // and to 1/Re_s above the table
+    double vi, vj;
+    double lr = log10(std::max(re,1.0e-300));
+    if(lr<=-3.0)
+    {
+        vi = t[0]*re/1.0e-3;
+        vj = t[1]*re/1.0e-3;
+    }
+    else if(lr>=4.0)
+    {
+        vi = t[2*56]*1.0e4/re;
+        vj = t[2*56+1]*1.0e4/re;
+    }
+    else
+    {
+        double f = (lr + 3.0)*8.0;
+        int i = std::min(55,int(f));
+        double w = f - i;
+        vi = (1.0-w)*t[2*i] + w*t[2*i+2];
+        vj = (1.0-w)*t[2*i+1] + w*t[2*i+3];
+    }
+
+    dem_vec e = U/un;
+    dem_vec Fq = quasi_reaction(B);
+    dem_vec Fpar = e.dot(Fq)*e;
+    dem_vec a = un*(vi*Fpar + vj*(Fq - Fpar))/(mu*s*s);
+    if(core.plane2D)
+    a(1) = 0.0;
+    return a;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -919,7 +1204,7 @@ dem_vec dem_f::lift(int n)
     double eps = std::max(0.2,std::min(1.0,c.epsf));
 
     dem_vec F = dem_vec::Zero();
-    dem_vec ur = c.ufl/eps - B.v;
+    dem_vec ur = ufluid(n)/eps - B.v;
     dem_vec w = c.wfl/eps;
     double urn = ur.norm();
     double Rep = urn*d/nu;
@@ -988,6 +1273,42 @@ bool dem_f::owns(lexer *p, double x, double y, double z)
     return false;
 
     return true;
+}
+
+void dem_f::release(lexer *p, ghostcell *pgc)
+{
+    // the particles whose release time (dem.txt) has come. A waiting particle lies inside the domain
+    // (one that left it was deactivated there and stays so), so the flag and the place tell, also
+    // after a restart
+    double count = 0.0;
+    for(auto &B : core.bodies)
+    {
+        if(B.active || B.ghost || B.fixed || B.id<0 || size_t(B.id)>=trelease.size())
+        continue;
+        if(!(trelease[B.id]>0.0) || trelease[B.id]>p->simtime+1.0e-9*std::max(p->dt,1.0e-12))
+        continue;
+
+        double r = 2.0*core.shapes[B.shape].rbound;
+        bool out = B.x(0)<p->global_xmin-r || B.x(0)>p->global_xmax+r;
+        if(solver==6)
+        out = out || B.x(2)<p->global_zmin-r || B.x(2)>p->global_zmax+r;
+        if(p->j_dir==1)
+        out = out || B.x(1)<p->global_ymin-r || B.x(1)>p->global_ymax+r;
+        if(out)
+        continue;
+
+        B.active = true;
+        B.vold = B.v;
+        B.wold = B.w;
+        B.cpl.vprev = B.v;
+        B.cpl.wprev = B.w;
+        if(B.tier==0 || p->mpirank==0)
+        count += 1.0;
+    }
+
+    count = pgc->globalsum(count);
+    if(count>0.5 && p->mpirank==0)
+    cout<<"DEM: "<<int(count+0.5)<<" particles released at "<<p->simtime<<" s"<<endl;
 }
 
 void dem_f::deactivate(lexer *p)
@@ -1150,12 +1471,22 @@ void dem_f::combine_stages(lexer *p, ghostcell *pgc, int iter, double alpha)
 int dem_f::substeps(lexer *p, ghostcell *pgc)
 {
     // particles must not travel more than a fraction of their size per DEM step (contact detection)
-    double vmax, rmin;
-    global_stats(pgc,vmax,rmin);
+    double vmax, rmin, aflight;
+    global_stats(pgc,vmax,rmin,aflight);
     // distributed: global residual scale and contact margin; single rank: as before (local)
     core.vref_ext = nproc>1 ? std::max(vmax,1.0e-3) : 0.0;
     core.vmax_ext = nproc>1 ? vmax : 0.0;
     double ns = rmin<1.0e19 ? ceil(vmax*p->dt/(travel*rmin)) : 1.0;
+
+    // free flight (E 37): the position update of the DEM step (x += dt v at the end of the step) leaves
+    // out a dt^2/2 of the acceleration a of a particle without contact, so that a parabola comes out too
+    // low by g dt t/2 after the time t. The step is limited to a dt^2/2 <= E 37 r_bound with the free
+    // acceleration of the particle (gravity, loads, drag; global_stats). A sphere of 10 mm radius dropped
+    // by 0.2 m with restitution 0.5, apex of the rebound: -4 % with fluid steps of 10 ms, -7.5 % with
+    // 50 ms; with E 37 0.01 (DEM steps up to 4.5 ms) -2 % and -0.7 %. Particles in contact are not
+    // limited by it: their acceleration is taken by the contact impulses.
+    if(flight>0.0 && aflight>0.0)
+    ns = std::max(ns,ceil(p->dt*sqrt(aflight/(2.0*flight))));
     int n = std::max(minsub,int(std::min(ns,1.0e6)));
 
     if(n>1000)
@@ -1189,6 +1520,8 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
         hk.split = [&](dem_core &c) {mass_split(pgc);};
     }
 
+    release(p,pgc);
+
     nsub = substeps(p,pgc);
     maxiter_used = 0;
     std::fill(cload.begin(),cload.end(),0.0);
@@ -1209,6 +1542,16 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
         continue;
         dem_vec ap = (B.v - B.cpl.vprev)/p->dt;
         B.cpl.Fhyd = B.F + B.K*(B.uf - B.v) + B.madd*(B.af - ap);
+
+        // a fixed resolved particle takes no load in set_loads; its output is the force of the fluid on it,
+        // with the terms of a moving resolved particle: forcing integral, rate of change of the fluid
+        // momentum inside the indicator, CFD: gravity on the forced fluid, NHFLOW: buoyancy
+        if(B.fixed && B.active && B.mode==1 && coupling!=0 && coupling!=1)
+        {
+            B.cpl.Fhyd = B.cpl.Fibm + (solver==6 ? dem_vec(-B.cpl.mfl*core.gravity) : B.cpl.Fb);
+            if(B.cpl.Ifl_valid && dt_old>0.0)
+            B.cpl.Fhyd += (B.cpl.Ifl - B.cpl.Ifl_old)/dt_old;
+        }
     }
 
     sync(p,pgc);
@@ -1302,6 +1645,8 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
     porinit = int(ckpt_global[4]);
     rkwarn = ckpt_global[5]>0.5;
     nsub = int(ckpt_global[6]);
+    // length of the last DEM step, for the warm start of the first step after the restart
+    core.cachedt = nsub>0 ? dt_old/double(nsub) : 0.0;
     maxiter_used = int(ckpt_global[7]);
 
     // the replicated particles after the set-up (tier 1 on this decomposition)

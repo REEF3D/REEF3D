@@ -51,6 +51,8 @@ Author: Hans Bihs
 #include"soil_stress.h"
 #include"rheology_cfd_3phase.h"
 #include"step_repeat.h"
+#include"6DOF_prof.h"
+#include"cfd_device.h"
 
 
 namespace
@@ -99,6 +101,7 @@ void driver::loop_cfd(fdm* a)
 	{		
         ++p->count;
         starttime=pgc->timer();
+        cfd_step_clock::start();
         p->poissontime=0.0;     // the projections of the step add their time (pjm_corr, cfd_amr)
         
         if(p->mpirank==0 && (p->count%p->P12==0))
@@ -148,6 +151,7 @@ void driver::loop_cfd(fdm* a)
         reefcouple::recv->feedback(p,pgc,p6dof,a);
         
         pflow->wavegen_precalc(p,pgc);
+        cfd_step_clock::lap(cfd_step_clock::WAVEGEN);
 
 		    
             // three-phase slide model (W 140): the slide fraction and the pore pressure over the step
@@ -155,7 +159,9 @@ void driver::loop_cfd(fdm* a)
             p3ph->start(p,a,pgc,psolv);
 
             pfsf->start(a,p, pfsfdisc,psolv,pgc,pflow,preini,a->phi);
+            cfd_step_clock::lap(cfd_step_clock::LSSOLVER);
             pturb->start(a,p,pturbdisc,pturbdiff,psolv,pgc,pflow,pvrans);
+            cfd_step_clock::lap(cfd_step_clock::TURB);
             // with the mesh refinement it transports heat and concentration on all grids
             if(pcfdamr==nullptr || !pcfdamr->scalars())
             {
@@ -169,18 +175,23 @@ void driver::loop_cfd(fdm* a)
         if(pcfdamr!=nullptr)
         pcfdamr->cpm_step(p,a,pgc);
         
+        cfd_step_clock::lap(cfd_step_clock::TRANSPORT);
         pflow->u_relax(p,a,pgc,a->u);
         pflow->v_relax(p,a,pgc,a->v);
         pflow->w_relax(p,a,pgc,a->w);
+        cfd_step_clock::lap(cfd_step_clock::RELAX);
         pfsf->update(p,a,pgc,a->phi);
+        cfd_step_clock::lap(cfd_step_clock::FLUID);
         pdem->start_cfd(p,a,pgc);
         ppic->step_begin(p,a,pgc);   // PIC (F 81 2): the particle velocities to the water faces
         // F 41 2: the pressures of the closed air pockets from their volumes (cfd_pocket.h)
         cfd_pocket_update(p,a,pgc,pmom,pcfdamr);
+        cfd_step_clock::lap(cfd_step_clock::PARTICLES);
         if(pcfdamr!=nullptr)
         pcfdamr->step(p,a,pgc,pvrans,p6dof);
         else
         pmom->start(p,a,pgc,pvrans,p6dof); 
+        cfd_step_clock::lap(cfd_step_clock::MOMOTHER);
         pbench->start(p,a,pgc,pconvec);
 		
         //save previous timestep
@@ -203,7 +214,9 @@ void driver::loop_cfd(fdm* a)
         if(psoil!=nullptr)
         psoil->step(p,a,pgc);
 
+        cfd_step_clock::lap(cfd_step_clock::SAVE);
         ptstep->start(a,p,pgc,pturb);
+        cfd_step_clock::lap(cfd_step_clock::TIMESTEP);
 
         // floating bodies with free DOFs and the one-step scheme (N 40 5): the loads of p(n) answer
         // the velocity change of the body over the last step, divided by the new step. A step much
@@ -223,7 +236,13 @@ void driver::loop_cfd(fdm* a)
         pprint->start(p,a,pgc,pturb,pheat,pflow,pdata,pconc,pmp,psed);
         lagoon_output::poll_all(p,pgc);  // outputs of the LAGOON store written by now (P 18)
         preg->cfd_step(p,a,pgc,pturb,pconc);
+        cfd_step_clock::lap(cfd_step_clock::OUTPUT);
+        cfd_step_clock::step(p);
 
+        // 6DOF step profile: the step time of this rank (handoff 6 of Metal GPU, phase 0)
+        if(p->X10>0)
+        sixdof_prof::step_end(pgc->timer()-starttime);
+        
         // Shell-Printout
         if(p->mpirank==0)
         {
@@ -265,6 +284,10 @@ void driver::loop_cfd(fdm* a)
 	p->field4time=0.0;
     
     pgc->gcparax(p,a->press,4);
+    
+    // 6DOF step profile every 100 steps (collective: every rank has the same count)
+    if(p->X10>0 && p->count%100==0)
+    sixdof_prof::report(p,pgc,false);
 
     // checkpoint on any decomposition (P 48), rebalance on the measured load (G 46)
     ckpt().step();
@@ -272,6 +295,10 @@ void driver::loop_cfd(fdm* a)
     stop(p,a,pgc);
 	}
 
+	// 6DOF step profile: the steps since the last report
+	if(p->X10>0)
+	sixdof_prof::report(p,pgc,true);
+	
 	// the state at the end of the run (N 45, N 41, S 19), unless the last step wrote it: before the
 	// checkpoint, which keeps the output counters
 	pprint->print_end(p,a,pgc,pturb,pheat,pflow,pdata,pconc,pmp,psed);

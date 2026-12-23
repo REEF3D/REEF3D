@@ -1,0 +1,22 @@
+{
+ "base": "cfd_2d_dambreak_amr_adapt_singlephase_f67",
+ "np": 1,
+ "steps": 120,
+ "ctrl_add": [
+  "F 69 1"
+ ],
+ "description": "cfd_2d_dambreak_amr_adapt_singlephase_f67 with the local volume correction F 69 1 over the leaf cells of all grids (cfd_amr::lvc_correct): the conservative transport of H(phi) with the fluxes of the fine faces at the patch edges, the correction where the surface is curved on level 0 and the patches, the covered cells restricted (validation CFD AMR speed/33).",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset",
+  "amr",
+  "adaptive",
+  "singlephase"
+ ],
+ "covers": [
+  "cfd_amr::lvc_begin, lvc_correct (F 69 with G 1): the leaf cells, the fine fluxes of cf, the patch relaxation (momentum_rk::lvc_pre_relax)"
+ ],
+ "architect": "Hans Bihs"
+}

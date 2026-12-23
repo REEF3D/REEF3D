@@ -1,0 +1,28 @@
+{
+ "base": "sflow_2d_wetdry_island_hs",
+ "ctrl_set": {
+  "P 112": "1",
+  "P 113": "2.0",
+  "P 114": "0.01",
+  "P 115": [
+   "36.0 40.0",
+   "92.0 98.0",
+   "98.0 98.0",
+   "104.0 80.0",
+   "118.0 120.0"
+  ]
+ },
+ "description": "sflow_2d_wetdry_island_hs with the maxima of the run from t = 2 s (P 112 1, P 113 2, P 114 0.01): the explicit step at the flood front onto the beach and around the island; the CPU run of sflow_2d_wetdry_island_hs_max_n60_3.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "wetdry",
+  "hydrostatic",
+  "maxima"
+ ],
+ "covers": [
+  "sflow_print_max with the explicit step at a flood front"
+ ],
+ "architect": "Hans Bihs"
+}

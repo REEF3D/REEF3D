@@ -57,6 +57,7 @@ Author: Hans Bihs
 #include"ioflow_void.h"
 #include"patchBC_void.h"
 #include"ioflow_amr_block.h"
+#include"geo_mesh.h"
 #include<cmath>
 #include<mpi.h>
 #include<iomanip>
@@ -92,13 +93,8 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     phll0 = pphll;
     pmom0 = ppmom;
 
-    // G 7, G 14 not given (-1): subcycling and the largest rectangles of marked tiles.  Subcycling for the hydrostatic and
-    // the Boussinesq model (A 220 0, 4): 15-50 % less time at the accuracy of one step for all levels in every case
-    // measured (validation 05 and 08 of SFLOW AMR speed); not with the non-hydrostatic pressure (A 220 1-3, where the
-    // level solves can cost more than they save), the semi-implicit water (A 210 11-13) and multi-block grids, which
-    // run without it.  G 14 2: the largest rectangles, merged where their box computes fewer cells (validation 09)
-    if(p->G7<0)
-    p->G7 = (p->G1>0 && (p->A220==0 || p->A220==4) && p->A226==0 && p->geo_mb==0) ? 1 : 0;
+    // G 7 defaults to 0 (one time step for all levels, as in the other models); subcycling only with an explicit G 7 1.
+    // G 14 not given (-1): 2, the largest rectangles, merged where their box computes fewer cells (validation 09)
     if(p->G14<0)
     p->G14 = 2;
 
@@ -533,6 +529,11 @@ void sflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
         pp->open_xp = (zout>=0) ? 1 : 0;
         pp->open_ym = (zjm>=0) ? 1 : 0;
         pp->open_yp = (zjp>=0) ? 1 : 0;
+        // the block of DIVEMesh (G 55: of the piece) and the blocks with their turns: the semi-implicit step finds the
+        // edge zones of its block with them (sflow_momentum_SI::bc_method, B 522), as nhflow_amr
+        if(c->lev==0)
+        pp->amr_block = p0->gridgeo->blk[c->blk].orig;
+        pp->gridgeo = p0->gridgeo;
     }
     const bool eopen = zin>=0 || zout>=0 || zjm>=0 || zjp>=0;
     if(c->blk>0 && c->lev==0 && (bopen[0][c->blk]>=0 || bopen[1][c->blk]>=0 || eopen || rin>=0 || rout>=0 || rjm>=0 || rjp>=0))
@@ -1702,6 +1703,129 @@ void sflow_amr::fill_level0(ghostcell *pgc, int s)
 
     // the ghost copies of the ring cells on the other ranks
     exchange_level0(p0,b0,pgc,s,true);
+}
+
+// SFLOW on a device (sflow_f_device_mb.cpp)
+void sflow_amr::device_blocks(vector<dev_block> &v)
+{
+    v.clear();
+    for(int id : lev[0])
+    {
+        sflow_amr_patch *c = SP(id);
+        dev_block d;
+        d.id = id;
+        d.pp = c->pp;
+        d.b = c->b;
+        d.pflow = pflow_of(c);
+        d.open = (c->pio!=nullptr);
+        d.psim = c->psim;
+        const int bk = c->blk;
+        const bool blk1 = bk>0 && bk<int(bzone[0].size());
+        d.tlo = (blk1 && bzone[0][bk]>=0) ? EXT : 0;
+        d.thi = (blk1 && bzone[1][bk]>=0) ? EXT : 0;
+        if(blk1 && (bopen[0][bk]>=0 || bopen[1][bk]>=0))
+        d.why = "the open faces of G 54";
+        else
+        if(blk1 && (bzr[0][bk]>=0 || bzr[1][bk]>=0 || bzr[2][bk]>=0 || bzr[3][bk]>=0))
+        d.why = "relaxation and beach zones on the faces of the blocks (B 522 with B 520 methods 1, 2)";
+        else
+        if(blk1 && (bzone[2][bk]>=0 || bzone[3][bk]>=0))
+        d.why = "edge zones on the j faces of the blocks (B 522)";
+        v.push_back(d);
+    }
+}
+
+// the gauges (sflow_amr::gauges): per gauge the grid (-1 level 0, else the patch, -2 none) and its cell
+void sflow_amr::device_gauges(lexer *p, vector<int> &g, vector<int> &gi, vector<int> &gj)
+{
+    if(p->P51>0 && (gk_gen!=plan_gen || int(gk_g.size())!=p->P51))
+    locate_gauges(p);
+    g.clear(); gi.clear(); gj.clear();
+    for(size_t k=0; k<gk_g.size(); ++k)
+    {
+        g.push_back(gk_g[k]);
+        gi.push_back(gk_i[k]);
+        gj.push_back(gk_j[k]);
+    }
+}
+
+// the cells of the mass of the log (sflow_amr::mass) and their areas, in the order of its sum: level 0 without the ring,
+// then the own cells of every block (its id in bid), in lexer indices
+void sflow_amr::device_mass_cells(lexer *p, vector<long> &q0, vector<double> &a0, vector<int> &bid, vector<vector<long>> &qb,
+                                  vector<vector<double>> &ab)
+{
+    q0.clear(); a0.clear(); bid.clear(); qb.clear(); ab.clear();
+    SLICELOOP4
+    if(nblk==0 || nring[IJ]==0)
+    {
+        q0.push_back(IJ);
+        a0.push_back((p->geo_curv==1) ? p->AREA2D[IJ] : p->DXN[IP]*p->DYN[JP]);
+    }
+    for(int n : lev[0])
+    {
+        sflow_amr_patch *c = SP(n);
+        lexer *pp = c->pp;
+        bid.push_back(n);
+        qb.push_back(vector<long>());
+        ab.push_back(vector<double>());
+        for(int ii=EXT; ii<EXT+c->nx; ++ii)
+        for(int jj=EY; jj<EY+c->ny; ++jj)
+        {
+            qb.back().push_back(lij(pp,ii,jj));
+            ab.back().push_back(pp->AREA2D[lij(pp,ii,jj)]);
+        }
+    }
+}
+
+void sflow_amr::device_mass(double m)
+{
+    dmass = m;
+    dmass_set = true;
+}
+
+void sflow_amr::device_fillmap(vector<double> &m)
+{
+    m.clear();
+    const double wd = p0->A244;
+    fill_run0(3,7098,
+              [&](const reefamr_fill &f, double *v)
+              {
+                  if(f.kind==0)
+                  {
+                      v[0] = f.g;
+                      v[1] = f.si;
+                      v[2] = f.sj;
+                  }
+                  else
+                  {
+                      v[0] = -9.0;
+                      v[1] = wd-f.aux;
+                      v[2] = 0.0;
+                  }
+              },
+              [&](reefamr_patch *c, int n, const reefamr_fill &f, const double *w)
+              {
+                  m.push_back(n); m.push_back(f.di); m.push_back(f.dj);
+                  m.push_back(w[0]); m.push_back(w[1]); m.push_back(w[2]);
+              },
+              [&](const reefamr_fill &f, const double *w)
+              {
+                  m.push_back(-1); m.push_back(f.di); m.push_back(f.dj);
+                  m.push_back(w[0]); m.push_back(w[1]); m.push_back(w[2]);
+              });
+}
+
+void sflow_amr::device_follow(lexer *p)
+{
+    for(int id : lev[0])
+    {
+        sflow_amr_patch *c = SP(id);
+        c->pp->dt = p->dt;
+        c->pp->dt_old = p->dt_old;
+        c->pp->simtime = p->simtime;
+        c->pp->count = p->count;
+        c->pp->amr_follow(*p);
+    }
 }
 
 // values of a ring cell into level 0 (stage input, as store_fill)
@@ -2927,6 +3051,31 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             }
         }
 
+        // G 7 1: the mass flux of a boundary face that is not between two wet cells is taken by neither of them
+        // (sflow_eta::update: a dry cell takes no flux): none in the fine register (mass_hook) either.  Two dry
+        // cells with different films (the restricted film of a covered cell) have a flux between them
+        if(sub==1 && ipol==4)
+        {
+            lexer *pp = c.pp;
+            auto wet2 = [&](int a, int d, int a2, int d2) { return pp->wet[lij(pp,a,d)]==1 && pp->wet[lij(pp,a2,d2)]==1; };
+
+            for(int r=0; r<c.ny; ++r)
+            {
+                if(!wet2(il,EY+r,il+1,EY+r))
+                Fx(il,EY+r) = 0.0;
+                if(!wet2(ih,EY+r,ih+1,EY+r))
+                Fx(ih,EY+r) = 0.0;
+            }
+            if(sy==1)
+            for(int r=0; r<c.nx; ++r)
+            {
+                if(!wet2(EXT+r,jl,EXT+r,jl+1))
+                Fy(EXT+r,jl) = 0.0;
+                if(!wet2(EXT+r,jh,EXT+r,jh+1))
+                Fy(EXT+r,jh) = 0.0;
+            }
+        }
+
         for(int r=0; r<c.ny; ++r)
         {
             c.rec[ipol][0][r] = Fx(il,EY+r);
@@ -2952,8 +3101,9 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             }
         }
 
-        // G 7 1: fine register, the face fluxes of this stage with its weight in the step
-        if(sub==1)
+        // G 7 1: fine register, the face fluxes of this stage with its weight in the step (the mass flux:
+        // mass_hook, after the positivity limiter)
+        if(sub==1 && ipol!=4)
         {
             const double wdt = (hstage==2 ? 2.0/3.0 : 1.0/6.0)*p->dt;
             for(int side=0; side<4; ++side)
@@ -2973,11 +3123,24 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
     {
         const double wdt = (hstage==2 ? 2.0/3.0 : 1.0/6.0)*p->dt;
 
+        // the mass flux of a coarse face that is not between two wet cells: none, as on the patches above
+        auto dryface = [&](const reefamr_match &m)
+        {
+            const int k1 = lij(p,m.fi,m.fj), k2 = (m.dir==0) ? lij(p,m.fi+1,m.fj) : lij(p,m.fi,m.fj+1);
+            if(p->wet[k1]==1 && p->wet[k2]==1)
+            return;
+            if(m.dir==0)
+            Fx(m.fi,m.fj) = 0.0;
+            else
+            Fy(m.fi,m.fj) = 0.0;
+        };
+
         for(size_t k=0; k<match[id].size(); ++k)
         {
             reefamr_match &m = match[id][k];
             if(ipol==4)
             {
+                dryface(m);
                 sflow_amr_patch &c = *SP(m.child);
                 double df = 0.5*(c.rec[0][m.side][m.r]+c.rec[0][m.side][m.r+fr1(m.side)]);
                 if(m.dir==0)
@@ -2985,6 +3148,7 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
                 else
                 b->dfy(m.fi,m.fj) = df;
             }
+            if(ipol!=4)
             cregL[id][5*k+ipol] += wdt*(m.dir==0 ? Fx(m.fi,m.fj) : Fy(m.fi,m.fj));
         }
 
@@ -2993,11 +3157,13 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             reefamr_match &m = rmatch[id][k];
             if(ipol==4)
             {
+                dryface(m);
                 if(m.dir==0)
                 b->dfx(m.fi,m.fj) = m.val[0];
                 else
                 b->dfy(m.fi,m.fj) = m.val[0];
             }
+            if(ipol!=4)
             cregR[id][5*k+ipol] += wdt*(m.dir==0 ? Fx(m.fi,m.fj) : Fy(m.fi,m.fj));
         }
 
@@ -3104,6 +3270,53 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             }
         }
     }
+}
+
+// G 7 1: the mass fluxes of the flux registers, as the cells took them.  hll_hook runs before the update of the
+// water level, which changes what a face moves: the positivity limiter (sflow_eta::positivity_limit, A 243) scales
+// the fluxes out of a cell that would drain below the film A 244, and a dry cell takes no flux at all.  With the
+// fluxes of hll_hook in the registers the refluxing took back or gave water the cells had never exchanged, where
+// a patch edge lies at a shoreline (Thacker bowl, shoreline patches G 22 on 2 levels: +7.0e-3 of the mass in 5
+// periods, against 1e-6 with one step for all levels, G 7 0)
+void sflow_amr::mass_hook(lexer *p, fdm2D *b, int id)
+{
+    if(sub!=1)
+    return;
+
+    const double wdt = (hstage==2 ? 2.0/3.0 : 1.0/6.0)*p->dt;
+
+    if(id>0)
+    {
+        sflow_amr_patch &c = *SP(id-1);
+        const int il = EXT-1, ih = EXT+c.nx-1;
+        const int jl = EY-1, jh = EY+c.ny-1;
+
+        for(int r=0; r<c.ny; ++r)
+        {
+            c.rec[4][0][r] = b->FEx(il,EY+r);
+            c.rec[4][1][r] = b->FEx(ih,EY+r);
+        }
+        for(int r=0; r<c.nx; ++r)
+        {
+            c.rec[4][2][r] = b->FEy(EXT+r,jl);
+            c.rec[4][3][r] = b->FEy(EXT+r,jh);
+        }
+
+        for(int side=0; side<4; ++side)
+        for(size_t r=0; r<c.rec[4][side].size(); ++r)
+        c.freg[4][side][r] += wdt*c.rec[4][side][r];
+    }
+
+    if(id>=(int)match.size())
+    return;
+
+    auto cflux = [&](const reefamr_match &m) { return (m.dir==0) ? b->FEx(m.fi,m.fj) : b->FEy(m.fi,m.fj); };
+
+    for(size_t k=0; k<match[id].size(); ++k)
+    cregL[id][5*k+4] += wdt*cflux(match[id][k]);
+
+    for(size_t k=0; k<rmatch[id].size(); ++k)
+    cregR[id][5*k+4] += wdt*cflux(rmatch[id][k]);
 }
 
 // --------------------------------------------------------------------- time step
@@ -3453,10 +3666,16 @@ void sflow_amr::print(lexer *p, fdm2D *b, ghostcell *pgc)
         printtime_amr += p->P182;
     }
 
-    double m = mass(p,b,pgc);
+    // the mass: from the devices (N 60: the fields are not on the host in every step), else from the fields
+    double m = dmass_set ? dmass : mass(p,b,pgc);
+    dmass_set = false;
 
     if(p->P51>0)
     gauges(p,b,pgc);
+
+    // multi-block: the maxima of the run on the blocks (as sflow_vtp_fsf::start for the native grid, after a step)
+    if(p->count>0)
+    max_update(p);
 
     if(p->mpirank==0 && (p->count%p->P12==0 || doprint))
     logout<<p->count<<" \t "<<setprecision(10)<<p->simtime<<" \t "<<p->dt<<" \t "<<patches_total<<" \t "<<cells_total<<" \t "
@@ -3532,16 +3751,10 @@ void sflow_amr::print(lexer *p, fdm2D *b, ghostcell *pgc)
     ++printcount_amr;
 }
 
-// surface elevation at the P 51 gauges from the finest grid that holds them (interpolated between
-// the cell centres, as the WSF file)
-void sflow_amr::gauges(lexer *p, fdm2D *b, ghostcell *pgc)
+// curvilinear grid: the cell whose quadrilateral holds the point (the ring of a multi-block native grid excluded)
+bool sflow_amr::find_cell(lexer *q, int i0, int i1, int j0, int j1, double x, double y, int &ii, int &jj)
 {
-    const int ng = p->P51;
-    vector<double> lv(ng,-1.0), val(ng,0.0);
-
-    // curvilinear grid: the cell whose quadrilateral holds the point (the ring of a multi-block
-    // native grid excluded)
-    auto inquad = [&](lexer *q, int a, int d, double x, double y)
+    auto inquad = [&](int a, int d)
     {
         const int o[5][2] = {{0,0},{1,0},{1,1},{0,1},{0,0}};
         for(int k=0; k<4; ++k)
@@ -3554,45 +3767,89 @@ void sflow_amr::gauges(lexer *p, fdm2D *b, ghostcell *pgc)
         return true;
     };
 
-    auto find = [&](lexer *q, int i0, int i1, int j0, int j1, double x, double y, int &ii, int &jj)
+    ii=-1; jj=-1;
+    if(q->geo_curv==1 && q->XN2D!=nullptr)
     {
-        ii=-1; jj=-1;
-        if(q->geo_curv==1 && q->XN2D!=nullptr)
-        {
-            for(int a=i0; a<=i1; ++a)
-            for(int d=j0; d<=j1; ++d)
-            {
-                if(q==p0 && nblk>0 && nring[lij(q,a,d)]==1)
-                continue;
-                if(inquad(q,a,d,x,y))
-                {
-                    ii=a; jj=d;
-                    return true;
-                }
-            }
-            return false;
-        }
         for(int a=i0; a<=i1; ++a)
-        if(x>=q->XN[a+marge] && x<q->XN[a+1+marge]) { ii=a; break; }
-        if(sy==0)
-        jj=j0;      // 2D grid: one cell in y
-        else
-        for(int a=j0; a<=j1; ++a)
-        if(y>=q->YN[a+marge] && y<q->YN[a+1+marge]) { jj=a; break; }
-        return ii>=0 && jj>=0;
-    };
+        for(int d=j0; d<=j1; ++d)
+        {
+            if(q==p0 && nblk>0 && nring[lij(q,a,d)]==1)
+            continue;
+            if(inquad(a,d))
+            {
+                ii=a; jj=d;
+                return true;
+            }
+        }
+        return false;
+    }
+    for(int a=i0; a<=i1; ++a)
+    if(x>=q->XN[a+marge] && x<q->XN[a+1+marge]) { ii=a; break; }
+    if(sy==0)
+    jj=j0;      // 2D grid: one cell in y
+    else
+    for(int a=j0; a<=j1; ++a)
+    if(y>=q->YN[a+marge] && y<q->YN[a+1+marge]) { jj=a; break; }
+    return ii>=0 && jj>=0;
+}
+
+// the finest grid of this rank whose cell holds the point: -1 level 0, else the patch, -2 none; its cell
+int sflow_amr::locate_point(lexer *p, double x, double y, int &gi, int &gj)
+{
+    int g=-2, ii, jj;
+    double l=-1.0;
+    gi=gj=-1;
+    if(find_cell(p,0,NX0-1,0,NY0-1,x,y,ii,jj))
+    {
+        l=0.0;
+        g=-1; gi=ii; gj=jj;
+    }
+    for(int n=0; n<int(P.size()); ++n)
+    {
+        reefamr_patch *c = P[n];
+        if(c->lev>l && find_cell(c->pp,EXT,EXT+c->nx-1,EY,EY+c->ny-1,x,y,ii,jj))
+        {
+            l=c->lev;
+            g=n; gi=ii; gj=jj;
+        }
+    }
+    return g;
+}
+
+// the grid and the cell of every gauge (P 51): the finest grid whose cell holds it, kept while the grids stay (the search
+// over all cells took ~2 ms per step with ten gauges on the full Oslofjord grid): gk_g -2 none, -1 level 0, else the patch
+void sflow_amr::locate_gauges(lexer *p)
+{
+    const int ng = p->P51;
+    gk_g.assign(ng,-2);
+    gk_i.assign(ng,-1);
+    gk_j.assign(ng,-1);
+    for(int k=0; k<ng; ++k)
+    gk_g[k] = locate_point(p,p->P51_x[k],p->P51_y[k],gk_i[k],gk_j[k]);
+    gk_gen = plan_gen;
+}
+
+// surface elevation at the P 51 gauges from the finest grid that holds them (interpolated between
+// the cell centres, as the WSF file)
+void sflow_amr::gauges(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    const int ng = p->P51;
+    vector<double> lv(ng,-1.0), val(ng,0.0);
+
+    if(gk_gen!=plan_gen || int(gk_g.size())!=ng)
+    locate_gauges(p);
 
     for(int k=0; k<ng; ++k)
     {
-        int ii,jj;
-        if(find(p,0,NX0-1,0,NY0-1,p->P51_x[k],p->P51_y[k],ii,jj))
+        if(gk_g[k]==-1)
         {
             lv[k]=0.0;
             val[k]=p->ccslipol4(b->eta,p->P51_x[k],p->P51_y[k]);
         }
-        for(auto c : P)
-        if(c->lev>lv[k] && find(c->pp,EXT,EXT+c->nx-1,EY,EY+c->ny-1,p->P51_x[k],p->P51_y[k],ii,jj))
+        else
+        if(gk_g[k]>=0)
         {
+            reefamr_patch *c = P[gk_g[k]];
             lv[k]=c->lev;
             val[k]=c->pp->ccslipol4(SP(c)->b->eta,p->P51_x[k],p->P51_y[k]);
         }

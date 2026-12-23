@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_mb_si_quadrants_wd_max",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_mb_si_quadrants_wd_max",
+ "same_as_rtol": 1e-10,
+ "description": "sflow_2d_mb_si_quadrants_wd_max on the reference device in double (N 60 3): the maxima of every block kept on its device (sflow_device::max_step, sflow_amr::max_set), the points P 115 within 1e-10 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "multiblock",
+  "semi_implicit",
+  "wetdry",
+  "maxima",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60), multi-block grid: the maxima of the run on the devices of the blocks"
+ ],
+ "architect": "Hans Bihs"
+}

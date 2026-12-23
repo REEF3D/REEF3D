@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_coast_static",
+ "ctrl_set": {
+  "B 93": "2.0 7.0",
+  "A 342": "0.0"
+ },
+ "steps": 70,
+ "description": "fnpf_3d_coast_static with 2 m waves and no coastline band (A 342 0): from step 45 on, wet cells at the shore fall to the criterion A 344 and are clamped (A 337 1: Fifsf from the wet neighbours, the added volume given back by A 334 1). The CPU run of the device cases fnpf_3d_coast_clamp_n60_3 and _n60_2. Longer runs of this case are chaotic (a clamp flips with the last digits: one rank against two differ by 2 cm at the gauges after 300 steps), so it stops at 70 steps.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave",
+  "coast",
+  "wetdry"
+ ],
+ "covers": [
+  "FNPF static coastline A 343 1, A 337 1, A 334 1: clamped cells on one rank, the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

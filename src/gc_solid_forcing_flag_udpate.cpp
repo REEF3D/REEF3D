@@ -26,6 +26,49 @@ Authors: Hans Bihs
 #include"solid_closed.h"
 #include"solid_aperture.h"
 
+// serial periodic directions (periodic = 1): the three ghost layers of a flag array, with the ghost cells of the
+// other directions, as ghostcell::gc_periodic does for fields.  The int exchanges (startintV, gcparaxintV, flagx)
+// cover the partition neighbours only, periodic ones included; a periodic face inside one rank got no image of the
+// flags (DF here, flagsf in gcdf_update).  On one rank the exchanges are off altogether (do_comms); the patches of
+// the mesh refinement have no periodic directions
+void gc_flag_periodic(lexer *p, int *f)
+{
+    int i,j,k,v1,v2,v3;
+
+    if(p->periodic1==1)
+    for(j=-3; j<p->knoy+3; ++j)
+    for(k=-3; k<p->knoz+3; ++k)
+    {
+        i=p->knox-1; v1=f[IJK]; v2=f[Im1JK]; v3=f[Im2JK];
+        i=0;         f[Im1JK]=v1; f[Im2JK]=v2; f[Im3JK]=v3;
+
+        i=0;         v1=f[IJK]; v2=f[Ip1JK]; v3=f[Ip2JK];
+        i=p->knox-1; f[Ip1JK]=v1; f[Ip2JK]=v2; f[Ip3JK]=v3;
+    }
+
+    if(p->periodic2==1)
+    for(i=-3; i<p->knox+3; ++i)
+    for(k=-3; k<p->knoz+3; ++k)
+    {
+        j=p->knoy-1; v1=f[IJK]; v2=f[IJm1K]; v3=f[IJm2K];
+        j=0;         f[IJm1K]=v1; f[IJm2K]=v2; f[IJm3K]=v3;
+
+        j=0;         v1=f[IJK]; v2=f[IJp1K]; v3=f[IJp2K];
+        j=p->knoy-1; f[IJp1K]=v1; f[IJp2K]=v2; f[IJp3K]=v3;
+    }
+
+    if(p->periodic3==1)
+    for(i=-3; i<p->knox+3; ++i)
+    for(j=-3; j<p->knoy+3; ++j)
+    {
+        k=p->knoz-1; v1=f[IJK]; v2=f[IJKm1]; v3=f[IJKm2];
+        k=0;         f[IJKm1]=v1; f[IJKm2]=v2; f[IJKm3]=v3;
+
+        k=0;         v1=f[IJK]; v2=f[IJKp1]; v3=f[IJKp2];
+        k=p->knoz-1; f[IJKp1]=v1; f[IJKp2]=v2; f[IJKp3]=v3;
+    }
+}
+
 void ghostcell::solid_forcing_flag_update(lexer *p, fdm *a)
 {   
     // Update DF
@@ -70,6 +113,11 @@ void ghostcell::solid_forcing_flag_update(lexer *p, fdm *a)
     }
 
     startintV(p,p->DF,1);
+
+    // a periodic face inside the rank (serial periodic direction): the image of the flags on the other side
+    // (the faces of DF1-3 on the periodic face read DF there; the implicit diffusion D 22 1 cuts the faces to
+    // the solid by DF1-3). Without it a solid at or across the face was a wall from one side only
+    gc_flag_periodic(p,p->DF);
 
     // a patch of the mesh refinement (no partition neighbours): the cells around it in the domain take the
     // flag from their own fields (filled from the next patch or the coarser level), as the direct forcing
@@ -162,5 +210,9 @@ void ghostcell::solid_forcing_flag_update(lexer *p, fdm *a)
     gcparaxintV(p, p->DF2, 1);
     gcparaxintV(p, p->DF3, 1);
     }
+
+    gc_flag_periodic(p, p->DF1);
+    gc_flag_periodic(p, p->DF2);
+    gc_flag_periodic(p, p->DF3);
 
 }

@@ -240,7 +240,7 @@ Eigen::Vector3d net_barDyn::screenForce(lexer *p, const double& rho, const Vecto
     // a folding mesh grew without bound as its area shrank (4.6 times that of the undeformed mesh as a model cage
     // at 0.52 m/s folded its meshes to a third of their area, 37 times on a cage of 12 m swept flat at 1 m/s); the
     // drag folded the meshes further, and the knots' explicit drag failed within one sub-step.
-    Sn = std::min(Sn, (p->X326 == 1) ? 0.45 : 0.9);
+    Sn = std::min(Sn, (p->X326 >= 1) ? 0.45 : 0.9);
 
 
     //- Angle between velocity and normal vector

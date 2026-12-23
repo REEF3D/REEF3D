@@ -33,10 +33,28 @@ void force::force_calc(lexer* p, fdm *a, ghostcell *pgc)
     // this rank's pieces of the surface; with the mesh refinement those of its patches
     double F[7] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0};
     
+    // P 93 1 with the mesh refinement: the surface is stitched from the surfaces of level 0 and the
+    // patches, cut by the centres of the pieces, so at a patch edge through a solid it has a gap or an
+    // overlap of up to a piece.  The full pressure times that gap is a force error that grows with the
+    // depth.  The pressure relative to p_h on the stitched surface (the gap then weighs with the
+    // dynamic pressure only) plus p_h over the closed surface of level 0
+    hyd = (amr!=nullptr && hyd_on(p)) ? 1 : 0;
+
     force_sum(p,a,F);
     
     if(amr!=nullptr)
     amr->solid_forces(ID,F);
+
+    if(hyd==1)
+    {
+        double G[7] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0};
+        hyd = 2;
+        force_sum(p,a,G);
+        hyd = 1;
+        F[0] += G[0];
+        F[1] += G[1];
+        F[2] += G[2];
+    }
     
     Fx = pgc->globalsum(F[0]);
     Fy = pgc->globalsum(F[1]);
@@ -130,7 +148,7 @@ void force::force_sum(lexer* p, fdm *a, double *F)
             }
             
             // the mesh refinement: the piece belongs to the finest grid at its centre
-            if(amr!=nullptr && !amr_own(xc,yc,zc))
+            if(amr!=nullptr && hyd!=2 && !amr_own(xc,yc,zc))
             continue;
             
             xp1 = x2-x1;
@@ -142,9 +160,25 @@ void force::force_sum(lexer* p, fdm *a, double *F)
             zp2 = z3-z1;
         
             
-            nx=fabs(yp1*zp2 - zp1*yp2);
-            ny=fabs(zp1*xp2 - xp1*zp2);
-            nz=fabs(xp1*yp2 - yp1*xp2);
+            nx = yp1*zp2 - zp1*yp2;
+            ny = zp1*xp2 - xp1*zp2;
+            nz = xp1*yp2 - yp1*xp2;
+            
+            // a piece of four points: the normal of both of its triangles (1,2,3) and (1,3,4).  Where the
+            // surface runs through grid nodes (the level set of a node 0: a box on the grid lines) points of
+            // a piece coincide, the first triangle alone has no area and no normal, and the piece, with the
+            // area of its second triangle, took no pressure: a symmetric box got a net force
+            if(numpt[n]==4)
+            {
+                const double xp3 = x4-x1, yp3 = y4-y1, zp3 = z4-z1;
+                nx += yp2*zp3 - zp2*yp3;
+                ny += zp2*xp3 - xp2*zp3;
+                nz += xp2*yp3 - yp2*xp3;
+            }
+            
+            nx = fabs(nx);
+            ny = fabs(ny);
+            nz = fabs(nz);
             
             norm = sqrt(nx*nx + ny*ny + nz*nz);
             
@@ -190,6 +224,20 @@ void force::force_sum(lexer* p, fdm *a, double *F)
             dw = (wval - un*nz)/dn;
             
             pval =      p->ccipol4a(a->press,xloc,yloc,zloc) - p->pressgage;
+
+            if(hyd>0)
+            {
+                // hyd 1: at the sample point of the pressure; hyd 2: on the surface itself
+                const double zh = (hyd==1) ? zloc : zc;
+                const double ph = zh<p->phimean ? p->W1*fabs(p->W22)*(p->phimean-zh) : 0.0;
+                if(hyd==1)
+                pval -= ph;
+                if(hyd==2)
+                {
+                    pval = ph;
+                    du = dv = dw = 0.0;
+                }
+            }
             density =   p->ccipol4a(a->ro,xloc,yloc,zloc);
             viscosity = p->ccipol4a(a->visc,xloc,yloc,zloc);
             phival =    p->ccipol4a(a->phi,xloc,yloc,zloc);

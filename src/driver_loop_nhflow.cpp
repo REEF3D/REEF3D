@@ -50,6 +50,8 @@ Author: Hans Bihs
 #include"reefrun_ckpt.h"
 #include"reefcouple.h"
 #include"wave_lib_fnpf_couple.h"
+#include"nhflow_rankprof.h"
+#include"6DOF_prof.h"
 
 void nhflow_shipbl_sample(lexer*, fdm_nhf*, ghostcell*);
 void nhflow_cvbox_sample(lexer*, fdm_nhf*, ghostcell*);
@@ -58,6 +60,9 @@ void driver::loop_nhflow()
 {
     if(p->mpirank==0)
     cout<<"starting mainloop.NHFLOW"<<endl;
+    
+    // wave generation by rank: the main loop only (not the initialisation)
+    nhflow_rankprof::reset();
     
 //-----------MAINLOOP NHFLOW----------------------------
 	while(p->count<p->N45 && p->simtime<p->N41  && p->sedtime<p->S19)
@@ -92,7 +97,9 @@ void driver::loop_nhflow()
         if(d->wave!=nullptr)
         d->wave->start(p,d,pgc);
 			
-        pnhfturb->start(p,d,pgc,pnhfscalarconvec,pnhfturbdiff,psolv,pflow,pnhfvrans);        
+        // NHFLOW on a device (N 60): the device takes the step of the turbulence model
+        if(!pnhfmom->device_turb(p,d,pgc,psolv,ppoissonsolv))
+        pnhfturb->start(p,d,pgc,pnhfscalarconvec,pnhfturbdiff,psolv,pflow,pnhfvrans);
         
 		// Sediment Computation
         psed->start_susp_nhflow(p,d,pgc,pflow,psolv);
@@ -155,6 +162,13 @@ void driver::loop_nhflow()
         if(pnhfamr!=nullptr)
         pnhfamr->print(p,d,pgc);
 
+        // the step and the wave generation of this rank, before the global maximum below
+        nhflow_rankprof::step_end(pgc->timer()-starttime,p->wavecalctime);
+
+        // 6DOF step profile: the step time of this rank (handoff 6 of Metal GPU, phase 0)
+        if(p->X10>0)
+        sixdof_prof::step_end(pgc->timer()-starttime);
+        
         // Shell-Printout
         p->wavecalctime = pgc->globalmax(p->wavecalctime);
         
@@ -200,6 +214,10 @@ void driver::loop_nhflow()
     p->fbtime=0.0;
     p->matrixtime=0.0;
     p->poissontime=0.0;
+    
+    // 6DOF step profile every 100 steps (collective: every rank has the same count)
+    if(p->X10>0 && p->count%100==0)
+    sixdof_prof::report(p,pgc,false);
 
     // checkpoint on any decomposition (P 48), rebalance on the measured load (G 46): after the logs of the
     // step, so that a restart cuts them back behind this step (reefckpt_open)
@@ -208,6 +226,10 @@ void driver::loop_nhflow()
     stop(p,a,pgc);
 	}
 
+	// 6DOF step profile: the steps since the last report
+	if(p->X10>0)
+	sixdof_prof::report(p,pgc,true);
+	
 	// the state at the end of the run (N 45, N 41, S 19), unless the last step wrote it: before the
 	// checkpoint, which keeps the output counters
 	pprint->print_end(p,d,pgc,pflow,pnhfturb,psed);
@@ -233,6 +255,10 @@ void driver::loop_nhflow()
     vollogout.close();
     solvlogout.close();
 	}
+
+    // the wave generation by rank (relaxation zone, B 98 2): collective
+    if(p->B90>0 && p->B98==2 && p->mpi_size>1)
+    nhflow_rankprof::report(p,pgc);
 
     preg->nhflow_final(p,d,pgc);
 

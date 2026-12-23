@@ -30,6 +30,30 @@ class fdm;
 class ghostcell;
 class field;
 
+//  a wave as a sum of harmonics of one phase theta = k x - omega t + phase0 (x the cached coordinate, the
+//  direction of the wave in cosg, sing), for an evaluation outside the library (the NHFLOW device, N 60):
+//      eta = sum_n E[n] cos(n theta)
+//      u_h = sum_n A[n] cosh(n k (depth + z))/cosh(n k depth) cos(n theta),   u = cosg u_h, v = sing u_h
+//      w   = sum_n A[n] sinh(n k (depth + z))/cosh(n k depth) sin(n theta)
+//  n = 1 .. nh
+struct wave_harm
+{
+    int nh = 0;
+    double k = 0.0, omega = 0.0, phase0 = 0.0, depth = 0.0, cosg = 1.0, sing = 0.0;
+    double E[5] = {0.0,0.0,0.0,0.0,0.0};
+    double A[5] = {0.0,0.0,0.0,0.0,0.0};
+};
+
+// a first-order irregular wave as its components (wave_lib_irregular_1st, the NHFLOW device: nhflow_device_waves.h):
+// eta = sum A cos(k (cosb x + sinb y) - w t - e), u, v, w with the cosh and sinh ratios of the depth d; the
+// velocities times mu, mv (cos and sin of the direction B 105 without spreading, B 130 0; else 1)
+struct wave_irr
+{
+    int M = 0;
+    double d = 0.0, mu = 1.0, mv = 1.0;
+    std::vector<double> k, w, e, A, cb, sb;
+};
+
 using namespace std;
 
 class wave_lib
@@ -100,6 +124,26 @@ public:
         cache_x=x;
         cache_y=y;
     }
+    
+    // points of several ranks in one cache (iowave: the wave generation spread over the ranks): the rank
+    // of each registered point, set by the caller around wave_cache_points (nullptr: one rank). Points of
+    // different ranks never share state (the groups of wave_lib_zgroup).
+    const std::vector<int> *cache_tag = nullptr;
+    
+    // the points of the cache that share state over the steps (a group: their results depend on the
+    // values asked for the other points of the group); default: none, every point its own group
+    virtual void wave_cache_groups(std::vector<int> &g) const
+    {
+        g.resize(cache_x.size());
+        for(size_t q=0; q<g.size(); ++q)
+        g[q] = int(q);
+    }
+
+    // the wave as harmonics (wave_harm); false if the library is not of this form
+    virtual bool wave_harmonics(wave_harm&) const {return false;}
+
+    // the wave as components of a first-order irregular sea (wave_irr); false if the library is not of this form
+    virtual bool wave_irregular(wave_irr&) const {return false;}
 
     virtual double wave_eta_c(lexer *p, int q) {return wave_eta(p,cache_x[q],cache_y[q]);}
     virtual double wave_fi_c(lexer *p, int q, double z) {return wave_fi(p,cache_x[q],cache_y[q],z);}

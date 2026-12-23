@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_si_blockform_curv_river",
+ "ctrl_set": {
+  "A 512": "2",
+  "A 547": "1.0 1.0e-3"
+ },
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "description": "nhflow_3d_si_blockform_curv_river with the momentum diffusion A 512 2 and the algebraic eddy viscosity A 547 on the curvilinear grid turned by 30 degrees: the horizontal diffusion of the predictor implicit along the layers on one grid (nhflow_momentum_SI_hdiff.cpp: the face coefficients with the face lengths and normal distances of the curvilinear grid, one CG per component and layer).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "diffusion"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::hdiffusion_implicit on the curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

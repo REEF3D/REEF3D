@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_rk3_waves_oblique_nh_komega_sst",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_rk3_waves_oblique_nh_komega_sst",
+ "same_as_rtol": 0.0001,
+ "description": "nhflow_3d_rk3_waves_oblique_nh_komega_sst on the reference device in single precision (N 60 2): k-omega with A 564 2, A 565 1, A 567 5, A 519 2 on the device, the k and epsilon / omega systems solved with REEFMG on the fine level for the increment, within 0.0001 of the CPU run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "nonhydrostatic",
+  "waves",
+  "turbulence",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): the turbulence models in single precision, k-omega with A 564 2, A 565 1, A 567 5, A 519 2"
+ ],
+ "architect": "Hans Bihs"
+}

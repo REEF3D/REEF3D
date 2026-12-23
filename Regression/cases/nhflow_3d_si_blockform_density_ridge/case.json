@@ -1,0 +1,35 @@
+{
+ "base": "nhflow_2d_si_density_ridge",
+ "control_set": {
+  "B 2": "80 6 12",
+  "B 10": "0.0 10000.0 0.0 3000.0 0.0 110.0"
+ },
+ "ctrl_set": {
+  "A 510": "12",
+  "A 600": "2",
+  "A 601": "30.0 12.0",
+  "A 603": "0.0 0.0 8.0 10000.0 3000.0 16.0",
+  "A 620": "2",
+  "A 622": "2",
+  "A 609": "3",
+  "A 604": "1.0",
+  "A 605": "0.7 1.0e-5",
+  "A 613": "1"
+ },
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "steps": 100,
+ "description": "nhflow_2d_si_density_ridge in 3D (10 km x 3 km, 80 x 6 x 12 sigma layers) with the hydrostatic semi-implicit step in the form of the blocks (REEF3D_NHFLOW_SI_BLOCKFORM=1), A 510 12: salinity of z (A 611) and temperature linear along the diagonal (A 603, 8 to 16 C), the equation of state of UNESCO 1981 (A 620 2), the two-term pressure gradient (A 622 2), the MC limiter (A 609 3), horizontal diffusion (A 604 1) and the vertical upwind step (A 613 1): the CPU run of the device cases `_n60_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "tracer",
+  "density"
+ ],
+ "covers": [
+  "two tracers, UNESCO, A 622 2, A 604, A 609 3, A 613 1 on one grid in the form of the blocks"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -46,11 +46,16 @@ std::string lagoon_run(lexer *p)
 }
 }
 
-void dem_f::print(lexer *p, ghostcell *pgc)
+void dem_f::print(lexer *p, ghostcell *pgc, bool stepped)
 {
+    // after a DEM step the particles are at the end of the fluid step (simtime + dt): the state, VTP,
+    // store and contact outputs carry that time (before, the time of the start of the step, so that a
+    // box on an incline seemed one step ahead: +2 % velocity at 10 ms)
+    tstate = p->simtime + (stepped ? p->dt : 0.0);
+
     print_log(p,pgc);
 
-    if(p->E15<=0.0 || p->simtime<printtime-1.0e-12)
+    if(p->E15<=0.0 || tstate<printtime-1.0e-12)
     return;
 
     // collective: owned particles are gathered on rank 0
@@ -101,7 +106,7 @@ void dem_f::print(lexer *p, ghostcell *pgc)
                 }
                 offset += int(S.vert.size());
             }
-            stored = writer->output(p->simtime, printcount, id.size(), xyz.data(),
+            stored = writer->output(tstate, printcount, id.size(), xyz.data(),
                                     {velocity.data(), id.data(), resolved.data()}, connectivity, offsets);
         }
         if(!(stored && p->P18==1))
@@ -166,7 +171,7 @@ void dem_f::print_vtp(lexer *p, const vector<dem_body> &bodies)
 
     out<<"<?xml version=\"1.0\"?>\n";
     out<<"<VTKFile type=\"PolyData\" version=\"0.1\" byte_order=\"LittleEndian\">\n<PolyData>\n";
-    out<<"<FieldData>\n<DataArray type=\"Float64\" Name=\"TimeValue\" NumberOfTuples=\"1\">"<<setprecision(12)<<p->simtime<<"</DataArray>\n</FieldData>\n";
+    out<<"<FieldData>\n<DataArray type=\"Float64\" Name=\"TimeValue\" NumberOfTuples=\"1\">"<<setprecision(12)<<tstate<<"</DataArray>\n</FieldData>\n";
     out<<"<Piece NumberOfPoints=\""<<np<<"\" NumberOfPolys=\""<<nt<<"\">\n";
 
     out<<setprecision(8);
@@ -247,7 +252,7 @@ void dem_f::print_state(lexer *p, const vector<dem_body> &bodies)
     out<<setprecision(10);
     for(auto &B : bodies)
     {
-        out<<p->simtime<<" "<<B.id<<" "<<B.x(0)<<" "<<B.x(1)<<" "<<B.x(2)<<" "
+        out<<tstate<<" "<<B.id<<" "<<B.x(0)<<" "<<B.x(1)<<" "<<B.x(2)<<" "
            <<B.q.w()<<" "<<B.q.x()<<" "<<B.q.y()<<" "<<B.q.z()<<" "
            <<B.v(0)<<" "<<B.v(1)<<" "<<B.v(2)<<" "<<B.w(0)<<" "<<B.w(1)<<" "<<B.w(2)<<" "
            <<(B.active?1:0)<<" "<<B.mode<<" "
@@ -306,7 +311,7 @@ void dem_f::print_contact(lexer *p, ghostcell *pgc)
         if(s>np && nf>100 && !load)
         continue;
 
-        out<<p->simtime<<" "<<(s<np ? 0 : (s==np ? 1 : 2))<<" "<<(s<np ? s+1 : (s==np ? 0 : fixedid[s-np-1]));
+        out<<tstate<<" "<<(s<np ? 0 : (s==np ? 1 : 2))<<" "<<(s<np ? s+1 : (s==np ? 0 : fixedid[s-np-1]));
         for(int k=0; k<6; ++k)
         out<<" "<<v[k]*dtinv;
         out<<"\n";

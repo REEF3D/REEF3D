@@ -37,6 +37,8 @@ Author: Hans Bihs
 #include"flowfile_in.h"
 #include"arc_sirw.h"
 #include"arc_paddle.h"
+#include"wavegen_spread.h"
+#include<functional>
 
 class vec;
 class fdm_fnpf;
@@ -205,6 +207,21 @@ public:
     void fsfinflow_flux_nhflow(lexer*,fdm_nhf*,ghostcell*) override final;
     void turb_relax_nhflow(lexer*,fdm_nhf*,ghostcell*,double*) override final;
     
+    // the NHFLOW device (N 60): the zones and the wave as it runs them (iowave_nhflow_device.cpp)
+    std::string nhflow_device_zones(lexer*,nhflow_device_waves*) override final;
+    void nhflow_device_zones_time(lexer*,double&,double&,int&) override final;
+    void nhflow_device_targets(bool on) override final {nhf_dev_targets = on;}
+    std::string nhflow_device_edges(lexer*,fdm_nhf*,nhflow_device_waves*) override final;
+    void nhflow_device_bg(lexer*,fdm_nhf*,nhflow_device_waves*) override final;
+    bool nhf_dev_targets=false;
+
+    // the FNPF device (N 60): the wave theory of the generation zone as it evaluates it (iowave_fnpf_device.cpp)
+    std::string fnpf_device_waves(lexer*,ghostcell*,::fnpf_device_waves*) override final;
+    void fnpf_device_probe(lexer*,ghostcell*,double) override final;
+    double fnpf_device_ramp(lexer*) override final;
+    void fnpf_device_targets(bool on) override final {fnpf_dev_targets = on;}
+    bool fnpf_dev_targets=false;
+    
     void nhflow_precalc_relax(lexer*,fdm_nhf*,ghostcell*);
     void nhflow_precalc_relax_ini(lexer*,fdm_nhf*,ghostcell*);
     void nhflow_paddle_setup(lexer*,fdm_nhf*,ghostcell*);
@@ -318,6 +335,24 @@ private:
     void zones_check(lexer*);
     std::vector<int> gen_idx;
     bool gen_built=false;
+
+    // the relaxation-zone wave theory spread over the ranks (iowave_gendist.cpp, wavegen_spread.h): the
+    // generation-zone columns of all ranks (gen_i, gen_j) evaluated in about equal shares by every rank
+    // and the values sent back to the rank of the column (FNPF: fnpf_precalc_relax, NHFLOW:
+    // nhflow_precalc_relax). gdist: 0 not decided, 1 on, -1 off (one rank, REEF3D_WAVEGEN_LOCAL=1, wave
+    // data of the rank: B 92 61 HDC, B 92 62 coupled FNPF, B 530 waves on the background)
+    void gdist_build(lexer*,ghostcell*,const std::vector<double>&,const std::function<void(int)>&);
+    bool gdist_worth(lexer*,ghostcell*,const std::vector<double>&,const std::function<void(int)>&);
+    void fnpf_precalc_relax_dist(lexer*,ghostcell*);
+    void nhflow_precalc_relax_dist(lexer*,fdm_nhf*,ghostcell*);
+    void sflow_precalc_relax_dist(lexer*,fdm2D*,ghostcell*,bool);
+    int gdist=0;
+    wavegen_spread gsp;
+    std::vector<const std::vector<int>*> gd_src;      // sources (B 524) of the columns I evaluate
+    std::vector<int> gd_tag;                          // owner of the columns I evaluate (wave_lib::cache_tag)
+    std::vector<double> gd_sbuf, gd_rbuf;             // values of an exchange: sent, received
+    std::vector<int> gd_scnt, gd_rcnt;
+    std::vector<int> gd_off;                          // my column q -> its values in the returned buffer
     bool nhf_stage_done=false;     // wavegen_stage_nhflow has given the relaxation targets of a step (NHFLOW SI)
     // wavegen_2D_precalc: the values of the last evaluation (time, grid, bed of the zone columns); the SI step
     // (A 210 12/13, B 95) evaluates t^{n+1} in its relaxation, the main loop of the next step the same time again
@@ -421,9 +456,11 @@ private:
     void sflow_open_edges(lexer*,fdm2D*,ghostcell*,slice&,slice&);
     void sflow_open_edges_eta(lexer*,fdm2D*,slice&);
 public:
-    // SFLOW on a device (A 270)
+    // SFLOW on a device (N 60)
     std::string device_unsupported(lexer*) override final;
     bool device_beach(lexer*) override final;
+    bool device_gen(lexer*,std::vector<int>&,std::vector<int>&,std::vector<double>&,int&) override final;
+    double device_gen_targets(lexer*,std::vector<double>&) override final;
     void device_background(lexer*) override final;
     bool device_edge_level(lexer*,int,int,int,double&) override final;
 private:

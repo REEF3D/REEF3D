@@ -338,6 +338,22 @@ void fnpf_timestep::start(fdm_fnpf *c, lexer *p,ghostcell *pgc)
     SLICELOOP4
 	depthmax=MAX(depthmax,c->depth(i,j));
 
+    // a device holds the state (N 60): the maxima of the step from it, or the slices of the state for the loops below
+    double dm[4] = {0.0,0.0,0.0,0.0};
+    const bool dev = (rule(p)==1 && c->step_max && c->step_max(p,dm));
+
+    if(!dev && c->state_fill)
+    c->state_fill(p,pgc,2);
+
+    if(dev)
+    {
+    p->umax = dm[0];
+    p->vmax = dm[1];
+    p->wmax = dm[2];
+    p->viscmax = dm[3];
+    }
+
+    if(!dev)
 	SLICELOOP4
     if(i+p->origin_i>=5 || p->j_dir==1)
     {
@@ -347,6 +363,7 @@ void fnpf_timestep::start(fdm_fnpf *c, lexer *p,ghostcell *pgc)
     p->wmax=MAX(p->wmax,fabs(c->W!=nullptr ? c->W[FIJK] : c->Ws(i,j)));
     }
     
+    if(!dev)
     SLICELOOP4
 	p->viscmax=MAX(p->viscmax, c->vb(i,j));
     
@@ -390,8 +407,10 @@ void fnpf_timestep::start(fdm_fnpf *c, lexer *p,ghostcell *pgc)
     continue;
     
     const int ydir = (p->j_dir==1 && p->knoy>1) ? 1 : 0;
-    const double kx2 = (2.0/p->DXP[IP] + 2.0/p->DXP[IM1])/p->DXN[IP];
-    const double ky2 = ydir==1 ? (2.0/p->DYP[JP] + 2.0/p->DYP[JM1])/p->DYN[JP] : 0.0;
+    // A 320 2: the fourth-order horizontal stencil has 4/3 of the cds2 symbol at the cut-off mode
+    const double o4 = (p->A320==2 && p->A310!=5 && p->X10==0 && p->G1==0 && p->amr_patch==0) ? 4.0/3.0 : 1.0;
+    const double kx2 = o4*(2.0/p->DXP[IP] + 2.0/p->DXP[IM1])/p->DXN[IP];
+    const double ky2 = ydir==1 ? o4*(2.0/p->DYP[JP] + 2.0/p->DYP[JM1])/p->DYN[JP] : 0.0;
     
     const double rate = omega_discrete(p,kx2+ky2,c->WL(i,j)) + PI*p->umax/p->DXN[IP] + (ydir==1 ? PI*p->vmax/p->DYN[JP] : 0.0);
     
@@ -524,8 +543,10 @@ void fnpf_timestep::ini(fdm_fnpf* c, lexer* p,ghostcell* pgc)
     if(rule(p)>=2)
     {
     const int ydir = (p->j_dir==1 && p->knoy>1) ? 1 : 0;
-    const double kx2 = (2.0/p->DXP[IP] + 2.0/p->DXP[IM1])/p->DXN[IP];
-    const double ky2 = ydir==1 ? (2.0/p->DYP[JP] + 2.0/p->DYP[JM1])/p->DYN[JP] : 0.0;
+    // A 320 2: the fourth-order horizontal stencil has 4/3 of the cds2 symbol at the cut-off mode
+    const double o4 = (p->A320==2 && p->A310!=5 && p->X10==0 && p->G1==0 && p->amr_patch==0) ? 4.0/3.0 : 1.0;
+    const double kx2 = o4*(2.0/p->DXP[IP] + 2.0/p->DXP[IM1])/p->DXN[IP];
+    const double ky2 = ydir==1 ? o4*(2.0/p->DYP[JP] + 2.0/p->DYP[JM1])/p->DYN[JP] : 0.0;
     
     const double rate = omega_discrete(p,kx2+ky2,p->wd-c->bed(i,j)) + PI*p->umax/p->DXN[IP] + (ydir==1 ? PI*p->vmax/p->DYN[JP] : 0.0);
     

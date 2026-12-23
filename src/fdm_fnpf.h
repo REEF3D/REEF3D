@@ -104,6 +104,27 @@ public:
     // and the coastline damping of the RK step); vel3D_fill is set by the RK scheme
     int vel_state = 0;
     std::function<void(lexer*,ghostcell*)> vel3D_fill;
+
+    // while a device holds the state (fnpf_device, N 60) the slices of the host are filled on demand:
+    // state_fill(p,pgc,1) eta, (p,pgc,2) the slices of the state with sigma as the CPU step leaves them;
+    // step_max: umax, vmax, wmax, viscmax of the step for the time step (false: not from a device)
+    std::function<void(lexer*,ghostcell*,int)> state_fill;
+    std::function<bool(lexer*,double*)> step_max;
+
+    // while a device holds the state: the slices, the potential and the 3D velocities only in the columns around
+    // the points of the point outputs (P 65, P 85, P 88, P 140); false when it cannot (the printer then fills all).
+    // colmask: while set, the column loops of sigma_update, fsfbc_sig, bedbc_sig and velcalc_sig skip the columns
+    // farther than their radius from those points (the Chebyshev distance in columns, 127 for far)
+    std::function<bool(lexer*,ghostcell*)> vel3D_local;
+    // while a device holds the state: the slices, the potential and the 3D velocities around points (x, y, z
+    // triples) before a sampler reads them (CORAL's sampled kinematics, coral_sampler_fnpf); unset on the CPU
+    std::function<void(lexer*,ghostcell*,const std::vector<double>&)> points_fill;
+    const signed char *colmask = nullptr;
+    // FNPF on a device with resolved bodies (fnpf_RK3_device.cpp): the columns of colmask at most 1 (i, j pairs in the
+    // order of ILOOP JLOOP), ncolband of them; the assembly of the body columns (fnpf_laplace_cds2, assemble_only)
+    // visits only these while colmask is set
+    const int *colband = nullptr;
+    int ncolband = 0;
     bool vel3D_make(lexer*,ghostcell*);
     void vel3D_free(lexer*);
 };

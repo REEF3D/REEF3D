@@ -14,7 +14,8 @@
 #     the fish held by the net are a sink (patch 0045); the oxygen they take (fish_oxygen.dat for C 30, patch 0046)
 #   * hypoxia: the scope left below o2_lim, the debt; the oxygen of a REEF3D field at each fish; the school moving to
 #     the better water (patch 0047); a series of REEF3D fields in time (patch 0049); the oxygen in time blocks (patch 0053);
-#     a series that grows while the fish swim, for the coupled run (patch 0054)
+#     a series that grows while the fish swim, for the coupled run (patch 0054); the level of the oxygen uptake by size and
+#     temperature (patch 0057)
 #   python3 fish_physiology_check.py        exit 1 on a failure
 # Architect: Hans Bihs
 import math, os, sys
@@ -264,6 +265,25 @@ with tempfile.TemporaryDirectory() as d:
 check(rows_a == rows_b and lines[0] == f3.track_header(rows_a[0]).strip() and lines[1:] == [f3.track_line(r).strip() for r in rows_a],
       "a series that grows while the fish swim: the same %d tracks as with the whole series (waited %.1f s), written live" %
       (len(rows_b), waited))
+
+# 13. the level of the oxygen uptake by size and temperature (patch 0057, physiology.mmr, "mmr_model"): "size" through the
+# measurements of post-smolts (511 at 0.3 kg, 13 C) and big salmon (404 at 4 kg, 9 C), held beyond them; "gs" the
+# SMR of Groettum & Sigholt (1998) over r_s; "fixed" 520. The agents with W and T take MO2 in proportion to MMR, and
+# their fatigue (in units of MMR) does not change
+mm = {m: float(ph.mmr(2500, 12, m)) for m in ("size", "gs", "fixed")}
+anchors = (float(ph.mmr(300, 13)), float(ph.mmr(4000, 9)), float(ph.mmr(100, 13)), float(ph.mmr(8000, 9)))
+gs0 = 61.6 * 2.5 ** -0.33 * 1.03 ** 12 / 0.25
+runs = {}
+for m in ("fixed", "size", "gs"):
+    c = dict(base, T=60.0, flow={"type": "uniform", "u": [0.05, 0.0, 0.0]}, physiology={"W": 2500, "T": 12, "mmr_model": m})
+    _, rows = f3.run(c)
+    Rm = np.array(rows)
+    runs[m] = (Rm[:, 13].mean(), Rm[:, 12].max())
+check(abs(anchors[0] - 511.0) < 1e-9 and abs(anchors[1] - 404.0) < 1e-9 and anchors[2] == anchors[0] and anchors[3] == anchors[1]
+      and abs(mm["gs"] - gs0) < 1e-9 and mm["fixed"] == 520.0 and 380.0 < mm["size"] < 450.0
+      and all(abs(runs[m][0] / runs["fixed"][0] - mm[m] / 520.0) < 1e-9 for m in mm) and all(runs[m][1] == runs["fixed"][1] for m in mm),
+      "MMR by size: %.0f / %.0f at the anchors, 2.5 kg at 12 C size %.0f, gs %.0f, fixed %.0f; the agents' MO2 %s, fatigue the same"
+      % (anchors[0], anchors[1], mm["size"], mm["gs"], mm["fixed"], " / ".join("%.0f" % runs[m][0] for m in ("size", "gs", "fixed"))))
 
 print("%d passed, %d failed" % (npass, nfail))
 sys.exit(1 if nfail else 0)

@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_mb_side_edges",
+ "ctrl_add": [
+  "A 210 11",
+  "A 227 0.55"
+ ],
+ "description": "sflow_2d_mb_side_edges semi-implicit (A 210 11): the Riemann edge at x = 0 and the Flather edges on the j faces of blocks 1 and 2 (B 522, two open faces of a block that are not opposite) as boundary faces of the eta system.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "tide"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_method / bc_setup on the blocks 1.. (B 522)"
+ ],
+ "architect": "Hans Bihs"
+}

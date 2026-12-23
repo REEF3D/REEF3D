@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"heaviside.h"
+#include"cfd_device.h"
 
 fluid_update_fsf::fluid_update_fsf(lexer *p, fdm* a, ghostcell* pgc) : visc_air(p->W4),visc_water(p->W2),
                                                                       ro_air(p->W3),ro_water(p->W1)
@@ -48,6 +49,9 @@ void fluid_update_fsf::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &
     iocheck=0;
 	iter=p->count;
     
+    const bool tm = cfd_device_clock::on();
+    const double t0 = tm ? cfd_device_clock::now() : 0.0;
+
 	BASELOOP
 	{    
 		H = heaviside(a->phi(i,j,k),interface_width(p,a->phi,i,j,k));
@@ -64,6 +68,8 @@ void fluid_update_fsf::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &
 	}
     
 
+    const double t1 = tm ? cfd_device_clock::now() : 0.0;
+
 	p->volume1 = pgc->globalsum(p->volume1);
 	p->volume2 = pgc->globalsum(p->volume2);
     
@@ -74,10 +80,21 @@ void fluid_update_fsf::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &
     }
     ++iocheck;
     
+    const double t2 = tm ? cfd_device_clock::now() : 0.0;
     
     pgc->start4(p,a->ro,gcval_ro);
 	pgc->start4(p,a->visc,gcval_visc);
+
+    if(tm)
+    {
+    tloop += t1-t0;
+    tsum += t2-t1;
+    tgc += cfd_device_clock::now()-t2;
+    }
 }
 
 int fluid_update_fsf::iocheck;
 int fluid_update_fsf::iter;
+double fluid_update_fsf::tloop = 0.0;
+double fluid_update_fsf::tsum = 0.0;
+double fluid_update_fsf::tgc = 0.0;

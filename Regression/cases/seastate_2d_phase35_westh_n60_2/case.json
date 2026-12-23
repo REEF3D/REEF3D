@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase21b_once_westh",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "seastate_2d_phase21b_once_westh",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase21b_once_westh (van der Westhuysen whitecapping and Yan wind input, A 732 2, A 767 1) with all source terms on the reference device (N 60 2, stage 2); within 1e-4 of the CPU run",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_device stage 2: van der Westhuysen whitecapping and Yan wind input"
+ ]
+}

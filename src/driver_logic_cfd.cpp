@@ -164,7 +164,11 @@ void driver::logic_cfd()
     if(p->N40==5 || p->N40==6)
     {
     delete pconvec;
-    pconvec=new godunov(p);
+        // N 60 2, 3: its two loops as kernels on a device
+        if(godunov_device::use(p))
+        pconvec=new godunov_device(p);
+        else
+        pconvec=new godunov(p);
     }
 
 
@@ -205,9 +209,15 @@ void driver::logic_cfd()
 
 	if(p->F35==5)
     {
-    weno_hj_df_nug *pweno = new weno_hj_df_nug(p);
-    pweno->set_weno_weights(p->F37,p->F38);
-	pfsfdisc=pweno;
+        // N 60 2, 3 with N 40 5, 6 and N 63 1-3: its loop over the cells as a kernel on a device
+        if(weno_hj_df_device::use(p))
+        pfsfdisc=new weno_hj_df_device(p);
+        else
+        {
+        weno_hj_df_nug *pweno = new weno_hj_df_nug(p);
+        pweno->set_weno_weights(p->F37,p->F38);
+        pfsfdisc=pweno;
+        }
     }
 
     if(p->F35==6)
@@ -232,7 +242,10 @@ void driver::logic_cfd()
     if((p->N40==5 || p->N40==6) && p->F30>0 && p->N63==0)
     {
     delete pfsfdisc;
-    pfsfdisc=new godunov(p);
+        if(godunov_device::use(p))
+        pfsfdisc=new godunov_device(p);
+        else
+        pfsfdisc=new godunov(p);
     }
   
 //  Convection Multiphase LSM
@@ -416,7 +429,7 @@ void driver::logic_cfd()
 	pdiff=new ediff2_2D(p);
 
 	if(p->D20==2 && p->j_dir==1)
-	pdiff=new idiff2_FS(p);
+	pdiff=idiff2_FS_device::use(p) ? static_cast<diffusion*>(new idiff2_FS_device(p)) : static_cast<diffusion*>(new idiff2_FS(p));
 
 	if(p->D20==3 && p->j_dir==1)
 	pdiff=new idiff2_CN(p);
@@ -745,6 +758,13 @@ void driver::logic_cfd()
     removed_option(p,pgc,p->F81==1 && (p->D30<1 || p->D30>3 || p->W32>0),"F 81 1: the single phase (p = 0 at the free surface) needs the incompressible projection (D 30 1, 2, 3, no W 32).");
     removed_option(p,pgc,picfsf && p->F46>0,"F 81 1/2: the volume correction of the level set (F 46) does not apply to the free surface from the particles.");
 
+// F 69: the local volume correction of the level set (momentum_rk::levelset_volume_local)
+    removed_option(p,pgc,p->F69<0 || p->F69>1,"F 69: the local volume correction of the level set is 0 or 1.");
+    removed_option(p,pgc,p->F69>0 && (p->F30<=0 || p->F80>0 || p->F81>0 || p->F300>0),"F 69 1: the local volume correction needs the level set (F 30), without VOF (F 80), PIC (F 81) or multiphase (F 300).");
+    removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G7!=0,"F 69 1: the local volume correction with the mesh refinement works with all levels in one step (G 7 0), not with subcycling (G 7 1) yet.");
+    removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G40>0,"F 69 1: the local volume correction with the mesh refinement works with the patches on the rank of the level-0 cells below (G 40 0), not with the placed patches (G 40 1, 2, 3) yet.");
+    removed_option(p,pgc,p->F69>0 && p->F46>0,"F 69 1: one volume correction at a time (F 46 or F 69).");
+
 // F 41 1: the single-phase level set (cfd_singlephase.h): the water only, p = 0 at the free surface
     if(p->F41!=0)
     {
@@ -874,67 +894,24 @@ void driver::logic_cfd()
         p->D1=1;
     }
 
+    // one interface width of the fluid properties on all levels (the former G 28): not used
     p->psi_rho=0.0;
-    if(p->G28!=0)
-    {
-        if(p->G28<0 || p->G28>3 || p->F30<=0 || p->F80>0 || !cfd_amr::scope(p,pgc))
-        {
-            if(p->mpirank==0)
-            cout<<"G 28 "<<p->G28<<" (one interface width on all levels: 1 that of level 0, 2 that of the finest level, 3 the mean of the levels) needs the CFD mesh refinement (G 1) with the level set (F 30): not used"<<endl;
-            p->G28=0;
-        }
-        else
-        {
-            const double h0 = (p->j_dir==0) ? 0.5*(p->DXM+p->DZM) : (1.0/3.0)*(p->DXM+p->DYM+p->DZM);
-            p->psi_rho = p->F45*h0;
-            if(p->G28==2)
-            p->psi_rho /= pow(2.0,p->G1);
 
-            // G 28 3: the arithmetic mean of the cell sizes of the levels 0 to G 1 (h0/2^l), kept
-            // for the whole run
-            if(p->G28==3)
-            {
-                double hm = 0.0;
-                for(int l=0; l<=p->G1; ++l)
-                hm += h0/pow(2.0,l);
-                p->psi_rho = p->F45*hm/double(p->G1+1);
-            }
-
-            if(p->mpirank==0)
-            cout<<"G 28 "<<p->G28<<": the density and the viscosity with one interface half width on all levels, "<<p->psi_rho
-                <<" m ("<<p->psi_rho/h0<<" cells of level 0, "<<p->psi_rho/(h0/pow(2.0,p->G1))<<" cells of level "<<p->G1<<")"<<endl;
-        }
-    }
-
-    // G 9: the density of the faces of a patch edge with the interface width of both levels
+    // The CFD mesh refinement with the free surface at a patch edge. Not keys: what the code does.
+    // G8: the coarse value at a fine cell of a patch edge from the level set of the coarse column
+    // G17: the hydrostatic columns of a patch edge start at the coarse cell above the patch
+    // G9: the density of the faces of a patch edge with the mean of the interface widths of the two levels
     // (cfd_amr::pr_weights): two-phase level set
-    if(p->G9!=0 && (p->G9<0 || p->G9>2 || p->F30<=0 || p->F80>0 || p->F41>0 || !cfd_amr::scope(p,pgc)))
-    {
-        if(p->mpirank==0)
-        cout<<"G 9 "<<p->G9<<" (the density of the faces of a patch edge with the interface width of both levels: 1 the mean, 2 that of the coarse level) needs the CFD mesh refinement (G 1) with the two-phase level set (F 30, not F 41): not used"<<endl;
-        p->G9=0;
-    }
-    if(p->G9!=0 && p->G28!=0)
-    {
-        if(p->mpirank==0)
-        cout<<"G 9: with one interface width on all levels (G 28 "<<p->G28<<") the two widths are the same: not used"<<endl;
-        p->G9=0;
-    }
-
-    // G 29: the pressure under the patches restricted relative to the hydrostatic pressure of each
-    // grid (cfd_amr::restrict_press_hydro): two-phase level set, gravity along z
-    if(p->G29!=0 && (p->G29!=1 || p->F30<=0 || p->F80>0 || p->F41>0 || p->W20!=0.0 || p->W21!=0.0 || p->W22==0.0 || !cfd_amr::scope(p,pgc)))
-    {
-        if(p->mpirank==0)
-        cout<<"G 29 "<<p->G29<<" (the pressure under the patches relative to the hydrostatic pressure of each grid) needs the CFD mesh refinement (G 1) with the two-phase level set (F 30, not F 41) and gravity along z: not used"<<endl;
-        p->G29=0;
-    }
-    if(p->G29==1 && p->G7!=0)
-    {
-        if(p->mpirank==0)
-        cout<<"G 29: with the subcycling (G 7 1) the cells under the patches keep the pressure of their own level (it is not restricted): not used"<<endl;
-        p->G29=0;
-    }
+    // G29: the pressure under the patches restricted relative to the hydrostatic pressure of each grid
+    // (cfd_amr::restrict_press_hydro): two-phase level set, gravity along z, one time step for all levels
+    p->G8 = 1;
+    p->G17 = 1;
+    p->G9 = 1;
+    p->G29 = 1;
+    if(p->F30<=0 || p->F80>0 || p->F41>0 || !cfd_amr::scope(p,pgc))
+    p->G9 = p->G29 = 0;
+    if(p->W20!=0.0 || p->W21!=0.0 || p->W22==0.0 || p->G7!=0)
+    p->G29 = 0;
 
     // F 48 (the narrow band of the level set, levelset_band.h): the reinitialisation reini_RK3 (F 40 3)
     // and the transport of the level set of momentum_rk with F 35 5.  At least the cells that read

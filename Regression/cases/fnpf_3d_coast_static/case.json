@@ -1,0 +1,24 @@
+{
+ "base": "fnpf_3d_coast_features_mpi2",
+ "np": 1,
+ "control_set": {
+  "M 10": "1"
+ },
+ "ctrl_set": {
+  "M 10": "1"
+ },
+ "description": "fnpf_3d_coast_features_mpi2 on one rank: the coast from geo.dat (a curved shore with a 1:15 beach, an island, a headland, a lagoon cut off by A 338) with the static coastline (A 343 1, A 344 0.5, the coastline band A 342 25), regular waves, 160 steps. The CPU run of the device cases fnpf_3d_coast_static_n60_3 and _n60_2.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave",
+  "coast",
+  "wetdry"
+ ],
+ "covers": [
+  "FNPF static coastline A 343 1 on one rank: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

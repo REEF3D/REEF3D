@@ -1,0 +1,8 @@
+{
+ "description": "NHFLOW hydrostatic semi-implicit (A 510 11, one stage) with the Coriolis force on an f-plane (W 211 1, f = 1e-4): a closed basin of 160 km, 5000 m deep, 24 x 24 x 5, a water level raised by 1 m over 40 x 40 km in the middle, f dt = 0.18. The force is Crank-Nicolson in the predictor (a rotation by 2 atan(f dt/2)): the kinetic energy decays as the gravity waves are damped by theta 0.55. With the forward force of t^n it grew from the third day with e-folding about a day.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 150,
+ "tags": ["3d", "nhflow", "semi_implicit", "coriolis"],
+ "covers": ["nhflow_momentum_SI::si_stage_rhs: the Coriolis force (W 211) Crank-Nicolson in the one-stage predictor"]
+}

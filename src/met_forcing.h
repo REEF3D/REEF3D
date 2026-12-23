@@ -110,6 +110,10 @@ public:
 
     bool wind = false, pressure = false, coriolis = false;
 
+    // a device that evaluates the forcing itself (SFLOW N 60, sflow_device::met_step): the provider, and the fields of
+    // the host only when it writes them (update stays as it is)
+    met_provider* provider() const {return pm;}
+
 private:
     met_provider *pm = nullptr;
     slice *wHs = nullptr, *wTp = nullptr, *wWL = nullptr;

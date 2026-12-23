@@ -93,7 +93,7 @@ private:
     reefrun_ckpt& ckpt(lexer*, fdm2D*, ghostcell*);
     reefrun_ckpt *rck = nullptr;
 
-    // SFLOW on a device (A 270, sflow_device.h): set-up, the time step of the main loop, the fields of fdm2D
+    // SFLOW on a device (N 60, sflow_device.h): set-up, the time step of the main loop, the fields of fdm2D
     // from the device when the host reads them (sflow_f_device.cpp)
     void device_ini(lexer*, fdm2D*, ghostcell*);
     void device_step(lexer*, fdm2D*, ghostcell*, regression_dump&);
@@ -103,10 +103,35 @@ private:
     void device_edges(lexer*, fdm2D*, ghostcell*);
     void device_ship(lexer*, fdm2D*, ghostcell*);       // X 10 3: the body to the end of the step, its pressure to the device
     bool device_probes_local(lexer*);                   // the depth-averaged probes (P 63) away from the edges of the grid
+    void device_max(lexer*, fdm2D*, bool);              // the maxima of the run (P 112, P 115) on the device
+    int dmax = -1;                                      // device_max: -1 not decided, 0 on the host, 1 on the device
+    bool dmax_started = false;                          // the window of the maxima on the device has started
     void device_probes(lexer*, fdm2D*, ghostcell*);     // ... their cells and staggered diagnostics in a step without device_pull
     void device_end(lexer*);
+    // ... on a multi-block grid (G 50 1, sflow_f_device_mb.cpp): the blocks 1.. on devices of their own
+    struct device_mb;
+    device_mb *pdmb = nullptr;
+    void device_mb_ini(lexer*, fdm2D*, ghostcell*);
+    bool device_mb_fill(bool last=false);
+    void device_mb_step(lexer*);
+    bool device_mb_timestep(lexer*, ghostcell*);
+    void device_mb_pull(lexer*, fdm2D*, ghostcell*);
+    void device_mb_end(lexer*);
+    bool device_mb_fill_arrays(const std::vector<int>&, const std::vector<int>&);
+    void device_mb_si_step(lexer*, ghostcell*);
+    void device_mb_si_solve();
+    void device_mb_si_solve_gpu();
+    bool device_mb_si_timestep(lexer*, ghostcell*);
+    bool device_mb_outputs(lexer*, fdm2D*, ghostcell*);
+    bool device_mb_max_active() const;                  // the maxima of the run on the devices of the blocks
+    void device_mb_met(lexer*, ghostcell*);             // W 200 on the devices of the blocks
+    void device_mb_max_step(lexer*, bool);
+    void device_mb_max_pull();
+    void device_mb_ts_launch();
+    bool device_mb_gauges_full() const;
     sflow_device *pdev = nullptr;
     int device_pulled = -1;     // the step the fields of fdm2D are from
+    std::vector<double> device_ckpt;   // the state of the device from the checkpoint of a restart (I 45), for device_ini
 
     void log_ini(lexer*);
     void mainlog(lexer*);

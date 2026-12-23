@@ -1,0 +1,23 @@
+{
+ "description": "sflow_2d_amr_bowl_shore subcycled (G 7 1) with two levels of patches following the shoreline (G 1 2): the edges of the patches lie at the shoreline, where the positivity limiter of the water level update (A 243) cuts mass fluxes and faces between dry cells carry none. The flux registers of the refluxing hold the mass fluxes the cells took (sflow_amr::mass_hook); with the fluxes before the limiter the bowl gained water at every step (the mass log of the case).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 140,
+ "tags": [
+  "2d",
+  "sflow",
+  "amr",
+  "wetdry",
+  "subcycling"
+ ],
+ "covers": [
+  "sflow_amr::mass_hook: the mass fluxes of the flux registers after the positivity limiter (G 7 1)",
+  "sflow_amr::hll_hook: no mass flux on register faces that are not between two wet cells"
+ ],
+ "base": "sflow_2d_amr_bowl_shore",
+ "ctrl_set": {
+  "G 1": "2",
+  "G 7": "1"
+ },
+ "architect": "Hans Bihs"
+}

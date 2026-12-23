@@ -45,6 +45,14 @@ public:
         V = nullptr;
     }
 
+    // a field the run makes again from its input at every start (a source read from a file): out of the
+    // checkpoints, so that a restart (I 45) takes the input as it is then, not as it was at the checkpoint
+    void ckpt_skip()
+    {
+        ckpt_registry::remove(ckid);
+        ckid = 0;
+    }
+
     field_base(const field_base&) = delete;
     field_base& operator=(const field_base&) = delete;
     field_base(field_base&&) = delete;

@@ -102,6 +102,10 @@ void sixdof_sflow::start_oneway(lexer *p, ghostcell *pgc, int iter, slice &fsglo
 
 void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsglobal, slice &P, slice&Q, slice &fx, slice &fy, slice &eta, bool finalize)
 {
+    if(win)
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->window_si(mid);
+
     // the semi-implicit step: the pressure of the start of the step, before the body moves to its end
     if(finalize==1 && mid)
     {
@@ -121,7 +125,11 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
         SLICELOOP4
         press_n(i,j) = press(i,j);
 
-    pgc->gcsl_start4(p,press_n,50);
+        if(win)
+        fb_obj[0]->wgcsl(p,pgc,press_n);
+
+        else
+        pgc->gcsl_start4(p,press_n,50);
     }
 
     if(finalize==1)
@@ -265,6 +273,10 @@ void sixdof_sflow::pressure_head(lexer *p, fdm2D *b, ghostcell *pgc)
     b->pbh(i,j) = 0.0;
     }
     
+    if(win)
+    fb_obj[0]->wgcsl(p,pgc,b->pbh);
+
+    else
     pgc->gcsl_start4(p,b->pbh,50);
 }
 

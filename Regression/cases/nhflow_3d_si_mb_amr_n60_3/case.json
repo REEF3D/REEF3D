@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_si_mb_amr",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_3d_si_mb_amr",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_3d_si_mb_amr on the reference device in double precision (N 60 3): blocks of the curvilinear multi-block grid and a patch across the block vertex. The patches are grids of the device next to the native grid and the blocks; the cells around them, the coarse faces next to them and the covered cells by the lists of nhflow_device_mb (nhk_lvfill, nhk_lvmatch, nhk_lvrest), the eta system of all grids and levels on the host.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "amr",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60) with refined patches (G 1): the semi-implicit step of nhflow_amr::si_step on the levels"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_bank_backflow_si12",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_bank_backflow_si12",
+ "same_as_rtol": 1e-09,
+ "same_as_atol": 1e-11,
+ "description": "sflow_2d_bank_backflow_si12 on the reference device in double (N 60 3): the semi-implicit step with in- and outflow (B 60): the momentum flux of a backflowing outflow face with the ghost velocity of the stage, the time step with the wet cells of the outflow side at the outflow level as the CPU's after sflow_eta::depth_update, within 1e-09 of the CPU run (atol 1e-11) (needs patches Metal GPU/SFLOW/0041, 0042).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): B 60 with the SSP-RK predictors, a backflowing outflow side"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_coast_static",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_3d_coast_static",
+ "same_as_rtol": 0.0001,
+ "description": "fnpf_3d_coast_static on the reference device in single precision (N 60 2), the arithmetic of the Metal GPU: the static coastline and the solve on the device, the dry columns inactive in the REEFMG device hierarchy. same_as the CPU run within 1e-4.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "device",
+  "coast",
+  "wetdry"
+ ],
+ "covers": [
+  "FNPF device path (N 60): the static coastline A 343 1 in single precision with the state in double-float, the dry columns out of the device solve"
+ ],
+ "architect": "Hans Bihs"
+}

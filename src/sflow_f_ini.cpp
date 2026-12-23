@@ -237,9 +237,9 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     ini_fsf_2(p,b,pgc);
     
     // 6DOF ini: ship-wave draft depresses eta (X 10 3, X 207 0); must precede ini_wl so WL, wet/dry and UH,VH follow
-    // SFLOW on a device (A 270) with the ship pressure (X 10 3): the body computes its level set, draft and pressure in
+    // SFLOW on a device (N 60) with the ship pressure (X 10 3): the body computes its level set, draft and pressure in
     // a window around the hull from the start (sixdof_obj_2D::ship_window)
-    if(p->A270>0 && p->X10==3)
+    if(p->N60>0 && p->X10==3)
     p6dof->sflow_window(p,true);
 
     p6dof->initialize(p, b, pgc);
@@ -289,6 +289,7 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     {
     pamr->ini(p,b,pgc);
     pprint->amr_columns(pamr);      // the wave gauges and probes on the finest grid
+    pamr->max_attach(p,pprint->maxima());   // multi-block: the maxima of the run on the blocks (P 112, P 115)
     pamr->sed_attach(psed);
     pamr->timestep(p,b,pgc);
     if(p->I45!=1)

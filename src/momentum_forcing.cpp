@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"cfd_device.h"
 #include"momentum_forcing.h"
 #include<algorithm>
 #include"6DOF.h"
@@ -51,14 +52,23 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
 {
 
 	starttime=pgc->timer();
+
+    // REEF3D_CFD_DEVICE_TIME=1: where the time of the forcing goes (rank 0, per step)
+    static double tfo[7] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0};
+    static long nfo = 0;
+    const bool tm = cfd_device_clock::on();
+    double t0 = tm ? cfd_device_clock::now() : 0.0;
+    auto lap = [&](int q){if(tm){const double t=cfd_device_clock::now(); tfo[q]+=t-t0; t0=t;}};
     
         // Forcing: zero everywhere, halos included (only the interior is applied to u/v/w below,
         // the forcing modules that spread into fx/fy/fz update the halos themselves)
         std::fill(fx.V, fx.V + p->imax*p->jmax*p->kmax, 0.0);
         std::fill(fy.V, fy.V + p->imax*p->jmax*p->kmax, 0.0);
         std::fill(fz.V, fz.V + p->imax*p->jmax*p->kmax, 0.0);
+        lap(0);
          
         pgc->solid_forcing(p,a,alpha,u,v,w,fx,fy,fz);         
+        lap(1);
         
         p6dof->start_cfd(p,a,pgc,iter,u,v,w,fx,fy,fz,final);
         
@@ -82,6 +92,7 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
 
             pfem->start_cfd(p,a,pgc,alpha,u,v,w,fx,fy,fz,final);
         }
+        lap(2);
  
         ULOOP
         {
@@ -114,6 +125,7 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         }
         
         p->fbtime+=pgc->timer()-starttime;
+        lap(3);
 
         // DEM: resolved particle forcing and unresolved momentum source
         if(pdem!=nullptr)
@@ -124,6 +136,7 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         psed->forcing_cfd(p,a,pgc,alpha,u,v,w);
         if(amr_psed)
         amr_psed(p,a,alpha,u,v,w);
+        lap(4);
         
         
     // ghostcell update: the flags depend on the geometry only (solid, topo, fb), rebuild when it changed
@@ -133,6 +146,7 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
     pgc->gcdf_update(p,a);
     pgc->gcb_velflagio(p,a);
     }
+    lap(5);
 
     // ghost cells of the forced velocities: the implicit diffusion (combine first, then solve)
     // sets the ghost cells of the stage velocities before the forcing, so the outflow/wall ghost
@@ -141,6 +155,24 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
     pgc->start1(p,u,gcval_u);
     pgc->start2(p,v,gcval_v);
     pgc->start3(p,w,gcval_w);
+    lap(6);
+
+    if(tm && final)
+    {
+        ++nfo;
+
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+        {
+            const double n = double(nfo);
+
+            cout<<"N 60 time forcing: per step zero the forces "<<tfo[0]/n<<" + solids "<<tfo[1]/n<<" + bodies and structures "<<tfo[2]/n
+                <<" + velocity update "<<tfo[3]/n<<" + particles "<<tfo[4]/n<<" + flags "<<tfo[5]/n<<" + ghost cells "<<tfo[6]/n<<" s"<<endl;
+
+            for(int q=0; q<7; ++q)
+            tfo[q] = 0.0;
+            nfo = 0;
+        }
+    }
 }
 
 

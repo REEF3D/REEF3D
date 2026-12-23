@@ -33,7 +33,7 @@ Author: Hans Bihs
 #include"ckpt_registry.h"
 #include"nhflow_breaking_profile.h"
 
-nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p)
+nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p),WEM(p),WEV(p),WUM(p),WUV(p),WVM(p),WVV(p),EWB(p),EWX(p),EWD(p)
 {
 	gcval_susp=60;
 
@@ -44,6 +44,10 @@ nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p)
     
     SLICEBASELOOP
     ED(i,j)=RT(i,j)=0.0;
+    
+    SLICEBASELOOP
+    WEM(i,j)=WEV(i,j)=WUM(i,j)=WUV(i,j)=WVM(i,j)=WVV(i,j)=EWB(i,j)=EWX(i,j)=EWD(i,j)=0.0;
+    wm_ini=0;
     
     acc[0]=acc[1]=0.0;
     ckid = ckpt_registry::add_raw(p,acc,2,false);
@@ -61,6 +65,7 @@ void nhflow_suspended_IM1::start(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_sc
     pconvec->wet_mask(WETS);
     drysave(p,d,s);
     clearrhs(p,d);
+    wavemix(p,d,pgc);
     fill_wvel(p,d,pgc,s);
     inflow_conc(p,d,s);
     pconvec->start(p,d,d->CONC,4,d->U,d->V,WVEL);
@@ -265,7 +270,7 @@ void nhflow_suspended_IM1::diffusion(lexer *p, fdm_nhf *d)
         return p->flag4[q]>0 && p->DF[q]>0 && WETS[c2(a,b)]==1;
     };
     
-    auto eps = [&](int a, int b, int c) { const int q = c3(a,b,c); return d->VISC[q] + d->EV0[q]; };
+    auto eps = [&](int a, int b, int c) { const int q = c3(a,b,c); return esed(p,d,a,b,c,d->VISC[q] + d->EV0[q]); };
     
     // S 135: the breaking viscosity vb (A 550) in the sediment diffusivity: along the layers (horizontal faces) in full,
     // on the sigma faces (vertical diffusion) with the share S 135; the mixed terms and the sigx, sigy parts of the
@@ -484,7 +489,7 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
     {
         if(p->DF[IJK]>0 && WETS[IJ]==1)
         {
-        const double epsP = d->VISC[IJK] + d->EV0[IJK];
+        const double epsP = esed(p,d,i,j,k,d->VISC[IJK] + d->EV0[IJK]);
         const double sz2 = p->sigz[IJ]*p->sigz[IJ];
         const double sxyz2 = pow(0.5*(p->sigx[FIJK]+p->sigx[FIJKp1]),2.0) + pow(0.5*(p->sigy[FIJK]+p->sigy[FIJKp1]),2.0) + sz2;
         const bool bedcell = p->DFBED[IJ]>0 && p->knoz>1;
@@ -497,7 +502,7 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
             const double zc = p->ZP[KP]*d->WL(i,j);
             const double dzs = p->DZP[KP];
             const double wface = fabs(WVEL[FIJKp1]);
-            eps = 0.5*(d->VISC[IJK] + d->EV0[IJK] + d->VISC[IJKp1] + d->EV0[IJKp1]);
+            eps = 0.5*(esed(p,d,i,j,k,d->VISC[IJK] + d->EV0[IJK]) + esed(p,d,i,j,k+1,d->VISC[IJKp1] + d->EV0[IJKp1]));
             // s^2 of this sigma face, the coefficient of diffusion(): the same from both cells (the cell value sxyz2
             // differs between them where the depth changes along x; curvilinear grid: nhflow_idiff, the cell value)
             const double sface2 = p->geo_curv==1 ? sxyz2 : pow(p->sigx[FIJKp1],2.0) + pow(p->sigy[FIJKp1],2.0) + sz2;
@@ -527,7 +532,7 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
             // face above
             if(k<p->knoz-1 && p->DF[IJKp1]>0 && !(bedcell && k==0))
             {
-            eps = 0.5*(epsP + d->VISC[IJKp1] + d->EV0[IJKp1]) + vbv2(k,k+1);
+            eps = 0.5*(epsP + esed(p,d,i,j,k+1,d->VISC[IJKp1] + d->EV0[IJKp1])) + vbv2(k,k+1);
             c = fit(eps, fabs(WVEL[FIJKp1])*p->DZP[KP]*d->WL(i,j))*sz2/(p->DZP[KP]*p->DZN[KP]);
             
             d->M.t[n] -= c;
@@ -537,7 +542,7 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
             // face below
             if(k>0 && p->DF[IJKm1]>0 && !(bedcell && k==1))
             {
-            eps = 0.5*(epsP + d->VISC[IJKm1] + d->EV0[IJKm1]) + vbv2(k,k-1);
+            eps = 0.5*(epsP + esed(p,d,i,j,k-1,d->VISC[IJKm1] + d->EV0[IJKm1])) + vbv2(k,k-1);
             c = fit(eps, fabs(WVEL[FIJK])*p->DZP[KM1]*d->WL(i,j))*sz2/(p->DZP[KM1]*p->DZN[KP]);
             
             d->M.b[n] -= c;
@@ -546,6 +551,128 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
         }
     ++n;
     }
+}
+
+void nhflow_suspended_IM1::wavemix(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    // S 147: wave-related mixing of the suspended load after van Rijn (2007, J. Hydraul. Eng. 133(6), 668-689):
+    // below delta_s the near-bed value, above 0.5 h the upper value, linear in between,
+    //     eps_bed = 0.018 gamma_br delta_s U_d,   eps_max = 0.035 gamma_br h H/T,
+    //     delta_s = 2 gamma_br delta_w (0.05 to 0.2 m),   delta_w = 0.36 A_d (A_d/k_s)^-0.25,   A_d = U_d T/(2 pi),
+    //     gamma_br = 1 + sqrt(H/h - 0.4) for H/h > 0.4, else 1,
+    // added to the k-omega (and breaking) diffusivity e0 as sqrt(e0^2 + (S 147 eps_w)^2) (van Rijn's combination of
+    // current- and wave-related mixing). The sigma grid resolves neither the wave boundary layer nor the wave-related
+    // mixing seaward of the breakpoint: there the k-omega diffusivity is ~1e-4 m^2/s at the bed and ~0 above (Baldock
+    // M_E, T32), the sand lifted at the bar settles within a metre, and the flux under the crests carries much of it back
+    // onshore. H = 2 sqrt(2) sigma_eta (the height of regular waves, H_rms of a spectrum) and U_d = sqrt(2) sigma_u of
+    // the bottom cell, running averages over S 148 wave periods T (B 93); k_s = S 21 d50. Sediment only: the momentum
+    // keeps its viscosity. Not in the checkpoint: after a restart the averages start again from the current state.
+    if(p->S147<=0.0)
+    return;
+    
+    const double T = p->B93_2;
+    
+    if(T<=0.0)
+    {
+        if(p->mpirank==0 && wm_ini==0)
+        cout<<"S 147 (v2): no wave period (B 93), the wave-related mixing is off"<<endl;
+        
+        wm_ini=1;
+        return;
+    }
+    
+    const double w = MIN(p->dt/(MAX(p->S148,0.1)*T), 1.0);
+    const double ks = MAX(p->S21*p->S20, 1.0e-6);
+    const double hmin = MAX(p->A544, 1.0e-3);
+    
+    // exponential running mean m and variance v of x
+    auto ema = [&](double &m, double &v, double x)
+    {
+        const double dx = x - m;
+        m += w*dx;
+        v = (1.0-w)*(v + w*dx*dx);
+    };
+    
+    SLICELOOP4
+    {
+        k=0;
+        const double ub = d->U[IJK];
+        const double vb = d->V[IJK];
+        
+        if(wm_ini==0)
+        {
+        WEM(i,j) = d->eta(i,j);
+        WUM(i,j) = ub;
+        WVM(i,j) = vb;
+        WEV(i,j) = WUV(i,j) = WVV(i,j) = 0.0;
+        }
+        
+        ema(WEM(i,j),WEV(i,j),d->eta(i,j));
+        ema(WUM(i,j),WUV(i,j),ub);
+        ema(WVM(i,j),WVV(i,j),vb);
+        
+        const double h = d->WL(i,j);
+        
+        if(p->wet[IJ]!=1 || h<=hmin)
+        {
+        EWB(i,j) = EWX(i,j) = EWD(i,j) = 0.0;
+        continue;
+        }
+        
+        const double H = 2.0*sqrt(2.0*MAX(WEV(i,j),0.0));
+        const double Ud = sqrt(2.0*MAX(WUV(i,j) + WVV(i,j),0.0));
+        // gamma_br with H/h up to 1 (1.77): in the swash H of the running average (wet and dry) is several times
+        // h, and gamma_br of 10-20 with delta_s >= 0.05 m in a few mm of water made the implicit suspended-load solve
+        // take 50-150 iterations (T40: 5 without S 147); delta_s at most h/2, so eps_w goes to 0 with h
+        const double gbr = H/h>0.4 ? 1.0 + sqrt(MIN(H/h,1.0) - 0.4) : 1.0;
+        const double Ad = Ud*T/(2.0*PI);
+        const double dw = Ad>1.0e-6 ? 0.36*Ad*pow(Ad/ks,-0.25) : 0.0;
+        const double dls = MIN(MIN(MAX(2.0*gbr*dw, 0.05), 0.2), 0.5*h);
+        
+        EWB(i,j) = 0.018*gbr*dls*Ud;
+        EWX(i,j) = 0.035*gbr*h*H/T;
+        EWD(i,j) = dls;
+    }
+    
+    wm_ini=1;
+    
+    pgc->gcsl_start4(p,EWB,1);
+    pgc->gcsl_start4(p,EWX,1);
+    pgc->gcsl_start4(p,EWD,1);
+}
+
+double nhflow_suspended_IM1::esed(lexer *p, fdm_nhf *d, int a, int b, int c, double e0)
+{
+    // the sediment diffusivity of a cell with the wave-related mixing of S 147: sqrt(e0^2 + (S 147 eps_w)^2)
+    if(p->S147<=0.0)
+    return e0;
+    
+    const double eb = EWB(a,b);
+    const double ex = EWX(a,b);
+    
+    if(eb<=0.0 && ex<=0.0)
+    return e0;
+    
+    const double h = MAX(d->WL(a,b),0.0);
+    const double z = MAX(p->ZP[c+marge],0.0)*h;
+    const double ds = EWD(a,b);
+    const double zh = 0.5*h;
+    
+    double ew;
+    
+    if(z<=ds || zh<=ds)
+    ew = eb;
+    
+    else
+    if(z>=zh)
+    ew = ex;
+    
+    else
+    ew = eb + (ex - eb)*(z - ds)/(zh - ds);
+    
+    ew *= p->S147;
+    
+    return sqrt(e0*e0 + ew*ew);
 }
 
 void nhflow_suspended_IM1::suspsource(lexer* p, fdm_nhf *d, double *CONC, sediment_fdm *s)

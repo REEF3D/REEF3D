@@ -98,7 +98,7 @@ void dem_f::fluid_cfd(lexer *p, fdm *a, ghostcell *pgc)
             lift_sample(n,uat,1.0e20,&b[14]);
 
             if(fluidacc==1 && B.mode==0 && core.bodies[n].cpl.fluidcount>0)
-            acc_sample(n,uat,core.bodies[n].cpl.ufl,1.0e20,&b[14+nlift]);
+            acc_sample(n,uat,selfcorrected(B) ? undisturbed(n,B.cpl.ufl) : B.cpl.ufl,1.0e20,&b[14+nlift]);
         }
 
         if(B.mode==0)
@@ -134,10 +134,18 @@ void dem_f::fluid_cfd(lexer *p, fdm *a, ghostcell *pgc)
 
         if(cnt>0)
         {
-            core.bodies[n].cpl.ufl = dem_vec(b[0],b[1],b[2])/double(cnt);
             core.bodies[n].cpl.rhof = b[3]/double(cnt);
             core.bodies[n].cpl.nuf = b[4]/double(cnt);
             core.bodies[n].cpl.epsf = std::max(0.0,std::min(1.0,b[5]/double(cnt)));
+
+            core.bodies[n].cpl.ufl = dem_vec(b[0],b[1],b[2])/double(cnt);
+
+            // unresolved: without the particle's own disturbance (E 36), for the drag and the lift of
+            // this step. The fluid acceleration of E 22 keeps the change of the sampled velocity: the
+            // estimate of the disturbance is steady and jumps with the reaction (a sphere landing on
+            // the floor was thrown up again and again)
+            if(selfcorrected(core.bodies[n]))
+            core.bodies[n].cpl.uund = undisturbed(n,core.bodies[n].cpl.ufl);
         }
         core.bodies[n].cpl.ufl_valid = wasvalid && cnt>0;
 
@@ -149,6 +157,11 @@ void dem_f::fluid_cfd(lexer *p, fdm *a, ghostcell *pgc)
         lift_store(n,&b[14],cnt);
 
         core.bodies[n].cpl.aconv = cnt>0 ? dem_vec(dem_vec(b[14+nlift],b[15+nlift],b[16+nlift])/double(cnt)) : dem_vec(dem_vec::Zero());
+
+        // E 36: without the particle's own disturbance
+        const dem_body &Bc = core.bodies[n];
+        if(cnt>0 && fluidacc==1 && selfcorrected(Bc))
+        core.bodies[n].cpl.aconv -= self_convective(n,Bc.cpl.uund - Bc.v);
     }
 }
 
@@ -535,7 +548,7 @@ void dem_f::internal_cfd(lexer *p, fdm *a, ghostcell *pgc)
     for(int n=0; n<nb; ++n)
     {
         const dem_body &B = core.bodies[n];
-        if(!B.active || B.mode!=1 || B.fixed)
+        if(!B.active || B.mode!=1)
         continue;
 
         const dem_shape &S = core.shapes[B.shape];
@@ -576,7 +589,7 @@ void dem_f::internal_cfd(lexer *p, fdm *a, ghostcell *pgc)
     for(int n=0; n<nb; ++n)
     {
         const dem_body &B = core.bodies[n];
-        if(B.ghost || !B.active || B.mode!=1 || B.fixed)
+        if(B.ghost || !B.active || B.mode!=1)
         continue;
 
         core.bodies[n].cpl.Ifl_old = core.bodies[n].cpl.Ifl;

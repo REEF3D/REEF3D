@@ -70,7 +70,7 @@ void fnpf_ice::derivative(const fnpf_ice_floe &fl, double *D) const
 
     // the overwash water moves with the floe: its mass is added to the translational inertia, its
     // weight (in the lid pressure) is balanced by the same gravity (A 414)
-    const double me = fl.mass + (owflag ? rhow*fl.Vo : 0.0);
+    const double me = fl.mass + (owflag ? rhow*fl.hoe*fl.area : 0.0);
     D[7] = fl.F[0]/me;
     D[8] = fl.F[1]/me;
     D[9] = fl.F[2]/me - g;

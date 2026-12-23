@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include<vector>
 #include<cmath>
 #include<cstdio>
+#include"6DOF_prof.h"
 
 namespace
 {
@@ -43,6 +44,8 @@ namespace
 void sixdof_obj_nhflow::update_forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, 
                              double *U, double *V, double *W, double *FX, double *FY, double *FZ, slice &WL, slice &fe, int iter)
 {
+    sixdof_prof::scope ps_(sixdof_prof::forcing);
+    
     // porous floating body: Darcy-Forchheimer resistance instead of rigid direct forcing
     if(p->X16==1)
     {
@@ -56,6 +59,8 @@ void sixdof_obj_nhflow::update_forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
 void sixdof_obj_nhflow::update_forcing_nhflow_wavemaker(lexer *p, fdm_nhf *d, ghostcell *pgc, 
                              double *U, double *V, double *W, double *FX, double *FY, double *FZ, slice &WL, slice &fe, int iter)
 {
+    sixdof_prof::scope ps_(sixdof_prof::forcing);
+    
     // wavemaker (X 10 4): the same direct forcing (X 15 0/1/2) as the floating body, with the
     // paddle velocity of the stage as the target
     forcing_kernel_nhflow(p,d,pgc,U,V,W,FX,FY,FZ,WL,iter,true);

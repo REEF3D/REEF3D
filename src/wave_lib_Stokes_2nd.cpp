@@ -128,3 +128,20 @@ bool wave_lib_Stokes_2nd::wave_mass_flux(lexer *p, double &Mx, double &My)
     My = singamma*M;
     return true;
 }
+
+// the wave as harmonics (wave_lib.h, wave_harm): the two harmonics of wave_eta, wave_horzvel and wave_w
+bool wave_lib_Stokes_2nd::wave_harmonics(wave_harm &h) const
+{
+    h.nh = 2;
+    h.k = wk;
+    h.omega = ww;
+    h.phase0 = pshift;
+    h.depth = wdt;
+    h.cosg = cosgamma;
+    h.sing = singamma;
+    h.E[0] = wa;
+    h.E[1] = 0.25*wk*wa*wa*(cosh(wk*wdt)/pow(sinh(wk*wdt),3.0))*(2.0 + cosh(2.0*wk*wdt));
+    h.A[0] = ww*wa*cosh(wk*wdt)/sinh(wk*wdt);
+    h.A[1] = 0.75*wk*ww*wa*wa*cosh(2.0*wk*wdt)/pow(sinh(wk*wdt),4.0);
+    return true;
+}

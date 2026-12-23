@@ -80,7 +80,7 @@ public:
     void topo_update(lexer*, fdm*, ghostcell*, sediment_fdm*);
     void bedzh_update(lexer*, fdm*, ghostcell*, sediment_fdm*);
     void topo_column(lexer*, fdm*, ghostcell*);
-    void topo_iso(lexer*, ghostcell*, field&);
+    void topo_iso(lexer*, fdm*, ghostcell*, field&);
     double ptopo(lexer*, fdm*, double, double, double);
     // ptopo at a parcel position, kept per parcel with the position and the step (the bed level sets do not
     // change during the sub-steps of a step, the grains at rest ask for the same positions every sub-step)
@@ -88,6 +88,7 @@ public:
     std::vector<double> tpX,tpY,tpZ,tpV;
     std::vector<int> tpS;
     slice4 zbf,blZb,zbt;
+    slice4 slX,slDx,slDy;   // sand slide (Q 75): exchange of the column values and of the rise beyond the sides
     int zbf_ini=0, zbl_ok=0;
     double zbl(sediment_fdm*, int, int);
     // change of the layer bed level by the sand slide (Q 75) since the bed levels were computed from the parcels
@@ -382,6 +383,7 @@ private:
     int nsub, zsplit, nrej_step, nclip_step, nit_step=0;
     int restored, logini;
     int open_side[6];
+    int out_side[6];
     double outvol;
     ofstream logout;
     double dtsub,cmax;
@@ -434,7 +436,7 @@ private:
     void bedload_column(lexer*, double, double, int&, int&, int=-1);
     double settling_velocity(lexer*, double);
     void bedload_occupancy(lexer*);
-    void bedload_slide(lexer*, fdm*, sediment_fdm*);
+    void bedload_slide(lexer*, fdm*, ghostcell*, sediment_fdm*);
     bool bedload_rest(lexer*, fdm*, int);
     bool bedload_settle(lexer*, fdm*, sediment_fdm*, int);
     bool bedload_nodisp(lexer*, fdm*, int);
@@ -442,6 +444,7 @@ private:
     int bl_nsleep=0, bl_nupd=0;
     double bedload_place(lexer*, fdm*, double, double, double, int, int, double, double, double);
     slice4 blTx,blTy,blGx,blGy,blH,blC,blCs;
+    slice4 ksbed;   // graded sediment with S 56 > 0: grain roughness per bed column, also for the wall laws of the fluid (roughness::bed_ks)
     // Q 90: one-sided bed slopes per column ((i+1)(knoy+2) + j+1) to the next column in +x, -x, +y, -y
     std::vector<double> blGxp,blGxm,blGyp,blGym;
     int bl_npick=0, bl_ndep=0, bl_nsus=0, bl_nset=0, bl_nslide=0;

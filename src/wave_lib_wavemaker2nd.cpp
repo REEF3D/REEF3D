@@ -960,18 +960,40 @@ void wave_lib_wavemaker2nd::make_Qtable_impl(lexer *p, ghostcell *pgc, double **
 }
 void wave_lib_wavemaker2nd::make_etatable(lexer *p, ghostcell *pgc, double **kin, int ptnum, double h, int shape, double zs, double ze, double x0)
 {
-    const double g = fabs(p->W22)>0.0 ? fabs(p->W22) : 9.81;
     std::vector<shape_t> shp(1,make_shape(shape,zs,ze));
-    std::vector<std::vector<double> > xu(1);
+    std::vector<int> col(1,1);
+    make_etatable_impl(p,pgc,kin,ptnum,h,shp,col,x0);
+}
 
-    const int nu = resample(kin,ptnum,1,Et0,Edt,xu[0]);
+void wave_lib_wavemaker2nd::make_etatable_double(lexer *p, ghostcell *pgc, double **kin, int ptnum, double h, double zs, double z2, double ze, double x0)
+{
+    std::vector<shape_t> shp;
+    shp.push_back(shape_flap(zs,z2));
+    shp.push_back(shape_flap(z2,ze));
+    std::vector<int> col;
+    col.push_back(1);
+    col.push_back(2);
+    make_etatable_impl(p,pgc,kin,ptnum,h,shp,col,x0);
+}
+
+void wave_lib_wavemaker2nd::make_etatable_impl(lexer *p, ghostcell *pgc, double **kin, int ptnum, double h,
+                      const std::vector<shape_t> &shp, const std::vector<int> &col, double x0)
+{
+    const double g = fabs(p->W22)>0.0 ? fabs(p->W22) : 9.81;
+    const int P = int(shp.size());
+    std::vector<std::vector<double> > xu(P);
+
+    int nu=0;
+    for(int c=0; c<P; ++c)
+    nu = resample(kin,ptnum,col[c],Et0,Edt,xu[c]);
     if(nu<8)
     return;
 
     // physical displacement B118*X (velocities are scaled by B118)
     const double sc = (fabs(p->B118)>1.0e-20) ? p->B118 : 1.0;
+    for(int c=0; c<P; ++c)
     for(int q=0; q<nu; ++q)
-    xu[0][q] *= sc;
+    xu[c][q] *= sc;
 
     const double starttime = pgc!=nullptr ? pgc->timer() : 0.0;
 
@@ -983,10 +1005,13 @@ void wave_lib_wavemaker2nd::make_etatable(lexer *p, ghostcell *pgc, double **kin
     for(int q=0; q<Ent; ++q)
     emax = std::max(emax,fabs(Etab[q]));
 
+    if(p->mpirank==0)
+    {
     std::cout<<"Wave_Lib: active absorption target (B 98 4/7) at x0 = "<<x0<<" m from the paddle, samples: "<<Ent
              <<"  evanescent modes: "<<p->B113_J<<"  max |eta_T|: "<<emax<<" m";
     if(pgc!=nullptr)
     std::cout<<"  time: "<<pgc->timer()-starttime<<" s";
     std::cout<<std::endl;
+    }
 }
 #endif

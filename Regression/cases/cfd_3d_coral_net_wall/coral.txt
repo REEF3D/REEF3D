@@ -1,0 +1,11 @@
+# the wall net of cfd_3d_net_wall in coral.txt
+# Architect: Hans Bihs
+gravity 0 0 -9.81
+rho 998.2
+water nu 1.004e-6
+fluid_coupling origin 0 0 0.2
+fluid_kinematics
+net_type t d 0.002 l 0.02 Sn 0.25 EA 1160 k2 32.155
+net wall type t sheet 0.6 0.2 -0.03 0 0.6 0 0 0 -0.15 n 10 6
+sinkers bar net wall n 11 mass 0.05 volume 5e-6 CdA 1e-4
+time dt 0.02 end 100

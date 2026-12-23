@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"fnpf_fsf.h"
 #include"fnpf_body.h"
 #include"fnpf_amr.h"
+#include"fnpf_device.h"
 
 fnpf_RK3::fnpf_RK3(lexer *p, fdm_fnpf *c, ghostcell *pgc) : fnpf_rk(p,c,pgc),
                                                       erk1(p),erk2(p),frk1(p),frk2(p),ek(p),fk(p)
@@ -37,10 +38,15 @@ fnpf_RK3::fnpf_RK3(lexer *p, fdm_fnpf *c, ghostcell *pgc) : fnpf_rk(p,c,pgc),
 
 fnpf_RK3::~fnpf_RK3()
 {
+    delete pdev;
 }
 
 void fnpf_RK3::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, convection *pconvec, ioflow *pflow, reini *preini)
 {
+    // N 60: the time step on a device (fnpf_RK3_device.cpp)
+    if(p->N60>0 && device_step(p,c,pgc,psolv,pflow))
+    return;
+
     // A 430: the tolerance of the stage solves (fnpf_laplace_cds2)
     fnpf_laplace_cds2::stage_tol = true;
 

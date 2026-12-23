@@ -26,9 +26,11 @@ Author: Tobias Martin
 #include"fdm.h"
 #include"ghostcell.h"
 #include"mooring.h"
+#include"6DOF_prof.h"
 
 void sixdof_obj_cfd::hydrodynamic_forces_cfd(lexer* p, fdm *a, ghostcell *pgc,field& uvel, field& vvel, field& wvel, int iter, bool finalize)
 {
+    sixdof_prof::scope ps_(sixdof_prof::forces);
     if(p->X60==1)
     forces_stl(p,a,pgc,uvel,vvel,wvel,iter,finalize);
     

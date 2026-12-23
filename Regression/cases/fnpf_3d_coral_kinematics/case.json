@@ -1,0 +1,18 @@
+{
+ "description": "REEF3D::CORAL one-way kinematics in 3D (Z 40 1, fluid_kinematics): Morison loads on a rigid and a flexible pile (those of fnpf_2d_coral_kinematics) at x = 10 m, y = 2 m in an FNPF 3D regular-wave tank (20 m x 4 m, 2 m deep, 0.2 m cells), no 6DOF body; the velocity and free surface sampled at the strip centres once per fluid step; REEF3D_CORAL/piles.dat compared. The base of the device variants (the sampled points far from any body and from the edges of the grid).",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 120,
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "3d",
+  "fnpf",
+  "coral"
+ ],
+ "covers": [
+  "coral_sampler_fnpf on a 3D grid"
+ ],
+ "architect": "Hans Bihs"
+}

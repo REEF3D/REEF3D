@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_si_onestep_wind_coriolis_curv_tight",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_si_onestep_wind_coriolis_curv_tight",
+ "same_as_rtol": 1e-10,
+ "description": "sflow_2d_si_onestep_wind_coriolis_curv_tight on the reference device in double (N 60 3): uniform wind (W 200 1) and the Coriolis force on a curvilinear grid on the device (the wind stress and the air pressure gradient of met_forcing set by the host every step, sflow_device::met_set; the sources in the predictor, sis_pred), within 1e-10 of the CPU run (with the default N 44 the two eta solves differ by 1e-7 of the momenta) (needs patch Metal GPU/SFLOW/0057).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "met",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60), semi-implicit step: uniform wind (W 200 1) and the Coriolis force on a curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

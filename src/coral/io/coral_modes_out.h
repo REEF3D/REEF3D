@@ -22,8 +22,9 @@ Architect: Hans Bihs
 // REEF3D::CORAL: output of the linear analysis. modes.dat: one line per mode with the frequency, the
 // period, the damping ratio and the split of the modal kinetic energy over the six global directions
 // (translation x y z, rotation about x y z), so that fore-aft, side-side, torsion and heave modes can
-// be told apart. mode_shapes.dat: per mode one line per body with its name, its position and the six
-// components of the shape (translation global, rotation global).
+// be told apart. mode_shapes.dat: per mode a comment line with its number, frequency and modal mass (shape^T M shape),
+// then one line per body with its name, its position and the six components of the shape (translation global,
+// rotation global).
 
 #ifndef CORAL_MODES_OUT_H_
 #define CORAL_MODES_OUT_H_

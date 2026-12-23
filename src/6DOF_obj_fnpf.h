@@ -67,12 +67,14 @@ public:
     // loads frozen (6DOF_obj_amr.cpp)
     void amr_predict_fnpf(lexer*, ghostcell*, int);
     void print_fnpf(lexer*, ghostcell*, int);
-    void ray_cast_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, slice&);
-    void face_data_fnpf(lexer*, fdm_fnpf*, ghostcell*, int, double*, double*, double*, double*);
+    // lim >= 0 (FNPF on a device, fnpf_6DOF::band): ray_cast_fnpf returns the number of columns with a body node whose
+    // column mask (fdm_fnpf::colmask) is larger than lim; face_data_fnpf visits only the columns with a mask up to lim
+    int ray_cast_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, slice&, int lim=-1);
+    void face_data_fnpf(lexer*, fdm_fnpf*, ghostcell*, int, double*, double*, double*, double*, int lim=-1);
     void forces_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, double**, bool);
     // body-following time derivative chi = phi_t + V.grad(phi) (V = u_c + w x r): free-surface
     // Dirichlet data of the psi_0 solve, chi = phi_t + V.grad(phi) outside the footprint
-    void chi_fsf(lexer*, fdm_fnpf*, slice&, slice&);
+    void chi_fsf(lexer*, fdm_fnpf*, slice&, slice&, const signed char *mask=nullptr, int lim=0);
     // X 18 tau: remove the running mean (time constant tau) of chi at body-fixed points from the
     // free-surface data next to the body (the time mean of the exact chi, the derivative of phi
     // following a body point, vanishes in any statistically steady state)
@@ -91,6 +93,8 @@ public:
     // X 28 > 1 (added mass every X 28 steps): the pose the added mass was computed at (X 29), and the
     // added mass of a checkpoint
     Eigen::Vector3d fnpf_cog() const {return c_;}
+    // the velocity of chi_fsf: u_fb (translation, rotation rate) and the centre
+    void chi_velocity(double *v) const {for(int n=0; n<6; ++n) v[n] = u_fb(n); for(int n=0; n<3; ++n) v[6+n] = c_(n);}
     Eigen::Vector3d fnpf_angles() const {return Eigen::Vector3d(phi,theta,psi);}
     void fnpf_added_mass_restore(const Eigen::Matrix<double,6,6> &A) {Aadd_ = A; am_on_ = true;}
     bool fnpf_fixed(lexer*);

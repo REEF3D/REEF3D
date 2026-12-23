@@ -191,10 +191,15 @@ void mooring_Catenary::getShape(lexer *p, ghostcell *pgc, double*& x_, double*& 
 	H = p->X311_H[line] + 2;
 	EA = p->X311_EA[line];
 	
+	// the arrays once (getShape is called every time step while the line touches the bed)
+	if(shapeH!=H)
+	{
 	p->Darray(x,H); 
 	p->Darray(y,H);
 	p->Darray(z,H); 
 	p->Darray(T,H);
+	shapeH = H;
+	}
 
     // Calculate force
          
@@ -210,11 +215,14 @@ void mooring_Catenary::getShape(lexer *p, ghostcell *pgc, double*& x_, double*& 
 
     calcForce(p, pgc);
 
-    // Return values
-    x_ = x;
-    y_ = y;
-    z_ = z;
-    T_ = T;
+    // Return values: copied into the caller's arrays (H points, as the bar line's sigma + 2)
+    for(int n=0; n<H; ++n)
+    {
+        x_[n] = x[n];
+        y_[n] = y[n];
+        z_[n] = z[n];
+        T_[n] = T[n];
+    }
 }
 
 

@@ -30,6 +30,8 @@ class fdm;
 class ghostcell;
 class wave_lib;
 class wave_field;
+struct wave_harm;
+struct wave_irr;
 
 using namespace std;
 
@@ -106,6 +108,11 @@ public:
     // all sources, n = 0 the B 92 wave, n >= 1 the B 500 ones: library, id, B 92 type, direction relative to B 105 [deg]
     int wave_nsources() const;
     wave_lib *wave_source_lib(int n, int &id, int &type, double &rot) const;
+
+    // the B 92 wave as harmonics (wave_lib::wave_harmonics) and the depth below which the velocities are those
+    // of its level (wave_uvw_c: z >= -wD); false if there are other sources or the theory is not of this form
+    bool wave_harmonics_c(wave_harm&, double &wdepth) const;
+    bool wave_irregular_c(wave_irr&, double &wdepth) const;
 
     double wave_paddle_Q(lexer*,ghostcell*,double);
     double wave_eta_arc(lexer*,ghostcell*,double);

@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_hydro_db.h"
 #include<algorithm>
 #include<cmath>
+#include<stdexcept>
 #include<complex>
 
 namespace coral
@@ -45,7 +46,8 @@ void retardation::compute(const hydro_db &db, double tmax, double dt)
     {
         if(db.w[k] <= 0.0) continue;
         ws.push_back(db.w[k]);
-        Bs.push_back(db.B[k]);
+        // forward speed: the memory of B - B_inf (B -> B_inf at w = 0 as at zero speed B -> 0)
+        Bs.push_back(db.has_speed() ? MatX(db.B[k] - db.Binf) : db.B[k]);
     }
     for(int s=0; s<ns; ++s)
     {
@@ -99,10 +101,39 @@ MatX ogilvie_ainf(const hydro_db &db, const retardation &rk)
             I += 0.5*rk.dt()*(rk.sample(s-1)*std::sin(w*t0) + rk.sample(s)*std::sin(w*t1));
         }
         sum += db.A[k];
+        if(db.has_speed()) sum += db.Cspeed/(w*w);     // A(w) = A_inf - C_speed/w^2 - (1/w) int K sin
         sum += I/w;
         ++cnt;
     }
     return cnt ? MatX(sum/cnt) : MatX::Zero(nd, nd);
+}
+
+bool ogilvie_fit(const hydro_db &db, const retardation &rk, double tau_min, MatX &Ainf, MatX &Cspeed)
+{
+    const int nd = db.ndof(), n = db.nfreq();
+    // normal equations of y_k = a - c x_k, x_k = 1/w_k^2, per entry
+    double s1 = 0.0, sx = 0.0, sxx = 0.0;
+    MatX sy = MatX::Zero(nd, nd), sxy = MatX::Zero(nd, nd);
+    for(int k=0; k<n; ++k)
+    {
+        const double w = db.w[k];
+        if(w <= 0.0 || !(db.speed*w/db.g > tau_min)) continue;
+        MatX I = MatX::Zero(nd, nd);
+        for(int s=1; s<rk.nsample(); ++s)
+        {
+            const double t0 = (s-1)*rk.dt(), t1 = s*rk.dt();
+            I += 0.5*rk.dt()*(rk.sample(s-1)*std::sin(w*t0) + rk.sample(s)*std::sin(w*t1));
+        }
+        const MatX y = db.A[k] + I/w;
+        const double x = 1.0/(w*w);
+        s1 += 1.0; sx += x; sxx += x*x;
+        sy += y; sxy += x*y;
+    }
+    const double det = s1*sxx - sx*sx;
+    if(s1 < 3.0 || !(det > 0.0)) return false;
+    Ainf = (sxx*sy - sx*sxy)/det;
+    Cspeed = (sx*sy - s1*sxy)/det;
+    return true;
 }
 
 // ---------------------------------------------------------------- state space

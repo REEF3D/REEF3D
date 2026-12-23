@@ -1,0 +1,16 @@
+{
+ "base": "nhflow_2d_bore_beach_kepsilon",
+ "ctrl_add": [
+  "N 43 1.0e-12"
+ ],
+ "description": "nhflow_2d_bore_beach_kepsilon with the systems solved to N 43 1e-12 (with the default 1e-5 of the residual per cell, differences of round-off in the input of the solves grow to 1e-9 over the run): the CPU run of the device case `_n60_3`.",
+ "tags": [
+  "nhflow",
+  "turbulence",
+  "wetdry"
+ ],
+ "covers": [
+  "the bore on a beach with k-epsilon (A 560 1) and wetting and drying"
+ ],
+ "architect": "Hans Bihs"
+}

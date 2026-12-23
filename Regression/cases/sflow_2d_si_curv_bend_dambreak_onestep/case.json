@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_si_curv_bend_dambreak",
+ "ctrl_set": {
+  "A 210": "11"
+ },
+ "description": "sflow_2d_si_curv_bend_dambreak with the one-step BCG predictor (A 210 11): the BCG face values with the normal velocities and the gradient of sflow_curv::grad5 on a curvilinear grid in a dry-bed bore.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_momentum_SI::advection_bcg on a curvilinear grid with wetting"
+ ],
+ "architect": "Hans Bihs"
+}

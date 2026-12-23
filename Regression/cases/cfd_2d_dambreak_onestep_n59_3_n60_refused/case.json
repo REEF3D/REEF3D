@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_dambreak_onestep_n59_3",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_2d_dambreak_onestep_n59_3",
+ "description": "cfd_2d_dambreak_onestep_n59_3 with N 60 3: N 59 3 is not on the device, the Godunov convection stays on the CPU (a message at the start); `same_as` cfd_2d_dambreak_onestep_n59_3 bit for bit",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "device"
+ ],
+ "covers": [
+  "godunov_device::use: N 60 refused with N 59 3"
+ ]
+}

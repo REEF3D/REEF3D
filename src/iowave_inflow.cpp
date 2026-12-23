@@ -36,8 +36,8 @@ void iowave::inflow(lexer *p, fdm* a, ghostcell* pgc, field& u, field& v, field&
     inflow_plain(p,a,pgc,u,v,w);
 
     
-    // B 100 1: the relaxation method with the wave flux through the inlet face
-    if(p->B98==2 && p->B100==1 && p->W10<=0.0)
+    // B 100 1|2: the relaxation method with the wave flux through the inlet face
+    if(p->B98==2 && (p->B100==1 || p->B100==2) && p->W10<=0.0)
     relax_inlet_flux(p,a,pgc,u);
 
 	if(p->B98==3)
@@ -121,6 +121,11 @@ void iowave::flowfile(lexer *p, fdm* a, ghostcell* pgc, turbulence *pturb)
 // Heaviside function as u_relax). The face in the air takes the uniform velocity that balances the
 // water flux, so that the net flux through the inlet is 0 in every step: the domain stays closed
 // for the projection (no reference pressure drift, no compression of the air with W 32).
+// B 100 2: the face in the air is closed (u = 0), the net flux through the inlet is the water flux.
+// For a domain with an open top (patch outlet B 441 + B 412), as in a flume open to the atmosphere:
+// the air displaced by the incoming wave leaves upwards through the top. With B 100 1 the same
+// volume of air has to leave backwards through the inlet face instead, as a stream of the order
+// c*eta/(air gap) over the crest towards the inlet, whether the top is open or not.
 void iowave::relax_inlet_flux(lexer *p, fdm *a, ghostcell *pgc, field &u)
 {
     const int nin = p->gcin_count;
@@ -165,7 +170,7 @@ void iowave::relax_inlet_flux(lexer *p, fdm *a, ghostcell *pgc, field &u)
     Qw = pgc->globalsum(Qw);
     Aa = pgc->globalsum(Aa);
 
-    const double ua = Aa>1.0e-12 ? -Qw/Aa : 0.0;
+    const double ua = (p->B100==1 && Aa>1.0e-12) ? -Qw/Aa : 0.0;
 
     for(n=0;n<nin;n++)
     {

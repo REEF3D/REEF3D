@@ -286,6 +286,7 @@ void fnpf_ice::footprint(lexer *p, fdm_fnpf *c)
         const double wr  = sqrt(Kxx/MAX(fl.Ib[0][0],1.0e-20));
         const double wp  = sqrt(Kyy/MAX(fl.Ib[1][1],1.0e-20));
         fl.omega = MAX(sqrt(Kz/MAX(fl.mass,1.0e-20)), is2D ? wp : MAX(wr,wp));
+        fl.Afp = scale[f]*S0;
     }
     
     for(auto &e : cell)
@@ -343,7 +344,7 @@ void fnpf_ice::footprint(lexer *p, fdm_fnpf *c)
 void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
 {
     // per floe: F[3], M[3], Awet, net overwash inflow
-    const int nv = 8;
+    const int nv = 10;
     vector<double> sum(nv*floe.size(),0.0);
     const double wrk = (stage<=nstage) ? rkweight() : 0.0;
     
@@ -357,8 +358,9 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         const fnpf_ice_floe &fl = floe[e.f];
         double *s = &sum[nv*e.f];
         
-        // overwash water on the top: its weight is carried by the lid like the floe weight
-        const double ho  = (owflag && fl.Vo>0.0 && fl.area>0.0) ? fl.Vo/fl.area : 0.0;
+        // overwash water on the top: its weight is carried by the lid like the floe weight, but only the
+        // part that stands above the surrounding sea (fl.hoe); water on an awash floe is part of the sea
+        const double ho  = owflag ? fl.hoe : 0.0;
         const double pwe = fl.pw + rhow*g*ho;
         
         // bottom plane of the stage floe state at the cell centre; in the edge taper and in cells shared
@@ -373,8 +375,16 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         // where the surface stands above the floe top (a pitching edge under a crest), the stiff lid
         // spring would otherwise press the surface down by k*(eta - z_b) >> rho_w*g*h and squeeze out a
         // spike in front of the edge; on fine grids this lifted the floe off (A 416, 0: no cap).
+        // The cap is the buoyancy of the whole floe spread over its loaded footprint: per projected area
+        // h/cos(tilt), and the full floe area over the part of the footprint inside the domain. Without
+        // the two factors a strongly tilted floe, or one cut by the domain side wall, could not carry its
+        // weight under the cap and sank (MIZ strip, floes drifted against the side walls).
         if(pcap>0.0)
-        arg = MIN(arg, pcap*rhow*g*(fl.h + ho));
+        {
+        const double cz   = MAX(fabs(fl.nb[2]), 0.3);
+        const double acut = (fl.Afp>0.0) ? MAX(1.0, fl.area/fl.Afp) : 1.0;
+        arg = MIN(arg, pcap*rhow*g*(fl.h/cz + ho)*acut);
+        }
         
         e.pl = MAX(arg,0.0);
         if(stage==1)
@@ -476,15 +486,16 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         const double zt = zbottom(fl,e.xc,e.yc) + fl.h;
         const double zo = wd + eta(i,j) + dtot(i,j);
         const double len = e.area/fl.tap;
-        const double dh = zo - (zt + ho);
+        const double hw = (fl.area>0.0) ? fl.Vo/fl.area : 0.0;   // water depth on the top
+        const double dh = zo - (zt + hw);
         double q = 0.0;
         
         if(dh>0.0)
         q = Cw*sqrt(2.0*g)*dh*sqrt(dh)*len;
         
-        if(dh<=0.0 && ho>0.0)
+        if(dh<=0.0 && hw>0.0)
         {
-        const double hd = MIN(ho, MAX(0.0, zt + ho - MAX(zo,zt)));
+        const double hd = MIN(hw, MAX(0.0, zt + hw - MAX(zo,zt)));
         q = -Cw*sqrt(2.0*g)*hd*sqrt(hd)*len;
         }
         
@@ -507,6 +518,8 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         }
         
         s[7] += q;
+        s[8] += len*zo;
+        s[9] += len;
         owr(i,j) += wrk*q/e.area;
         }
         
@@ -578,6 +591,22 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         }
         fl.Awet = s[6];
         fl.qo += wrk*s[7];
+        
+        // Overwash load: the water on the top loads the floe only where it stands above the surrounding sea
+        // (edge-mean outside level zo). Water above the top of an awash floe is part of the sea and is
+        // carried by the sea; counting it as dead weight sank thin floes in steep waves: the extra load
+        // pushed the floe down, more water flowed on, and the floe went under (McGovern b 2.5, lambda/L 4.7).
+        if(owflag && fl.type==0)
+        {
+        const double ho = (fl.area>0.0) ? fl.Vo/fl.area : 0.0;
+        if(s[9]>0.0)
+        {
+        const double zt = zbottom(fl,fl.x[0],fl.x[1]) + fl.h;
+        fl.hoe = MAX(0.0, MIN(ho, zt + ho - s[8]/s[9]));
+        }
+        else
+        fl.hoe = ho;
+        }
     }
 }
 

@@ -1,0 +1,12 @@
+{
+ "base": "seastate_2d_phase37_refr",
+ "ctrl_add": [
+  "A 796 2"
+ ],
+ "description": "seastate_2d_phase37_refr (refraction across the quadrant edges, wind, DIA, 15 iterations) with A 796 2 on the CPU",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ]
+}

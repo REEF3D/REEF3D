@@ -1,0 +1,17 @@
+# Architect: Hans Bihs
+# Regression: the bag of nhflow_3d_membrane_sharp_flex with a tenth of its water pumped out, tension-only fabric, the
+# iterated coupling without added mass (the default of mobility sharp)
+membrane cylcone 1 1.2 0.38 0.9 1.2 1.53
+name strand2013
+resistance 1.0e5 0
+projections 1
+print 0
+structure flexible
+mass 1.0
+density 1140
+stiffness 5.0e5
+damping 0.1
+compression 0
+filling 0.9
+drain 0.2
+mobility sharp

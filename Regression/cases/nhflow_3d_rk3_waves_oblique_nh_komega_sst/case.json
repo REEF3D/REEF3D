@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_rk3_waves_oblique_nh",
+ "ctrl_add": [
+  "A 560 2",
+  "A 564 2",
+  "A 519 2",
+  "A 565 1",
+  "A 567 5",
+  "N 43 1.0e-12"
+ ],
+ "description": "nhflow_3d_rk3_waves_oblique_nh with k-omega (A 560 2): the SST limiter (A 564 2) with the side wall distances (A 519 2: wall functions and wall friction at the side walls), the stabilisation of Larsen & Fuhrman (A 565 1), the free-surface omega of Naot & Rodi with the side walls (A 567 5); the systems to N 43 1e-12. The CPU run of the device cases `_n60_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "nonhydrostatic",
+  "waves",
+  "turbulence"
+ ],
+ "covers": [
+  "NHFLOW k-omega with A 564 2, A 565 1, A 567 5, A 519 2 in waves"
+ ],
+ "architect": "Hans Bihs"
+}

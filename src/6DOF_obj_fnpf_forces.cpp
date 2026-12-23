@@ -26,7 +26,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include<algorithm>
 
-void sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *FBF, slice &foot)
+int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *FBF, slice &foot, int lim)
 {
     // Vertical ray per sigma column: the z-crossings with the trimesh give an exact
     // inside/outside test (parity) for every sigma node of the column.
@@ -43,6 +43,9 @@ void sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, doubl
     
     georay.column_hits(p,tri_x,tri_y,tri_z,0,tricount,p->DXM,hits);
     
+    const signed char *bm = (lim>=0) ? c->colmask : nullptr;
+    int outside = 0;
+    
     ILOOP
     JLOOP
     {
@@ -50,6 +53,10 @@ void sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, doubl
         
         if(h.empty())
         continue;
+        
+        // a column beyond lim of the body columns of the last geometry that gets a body node (counted after the
+        // column is done, below)
+        const bool far = (bm!=nullptr && bm[IJ]>lim);
         
         FKLOOP
         if(p->flag7[FIJK]>0)
@@ -100,10 +107,20 @@ void sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, doubl
         k = p->knoz;
         if(fabs(FBF[FIJK]-id)<0.5)
         foot(i,j) = id;
+        
+        if(far)
+        FKLOOP
+        if(fabs(FBF[FIJK]-id)<0.5)
+        {
+        ++outside;
+        break;
+        }
     }
+    
+    return outside;
 }
 
-void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int mode, double *FBF, double *U, double *V, double *W)
+void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int mode, double *FBF, double *U, double *V, double *W, int lim)
 {
     // Neumann data of the staircase body faces, stored at the body nodes:
     // the Laplace assembly imposes d(f)/dx_face = (U,V,W).e_face on every
@@ -123,8 +140,11 @@ void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int 
     const Eigen::Vector3d w(u_fb(3),u_fb(4),u_fb(5));
     const Eigen::Vector3d uc(u_fb(0),u_fb(1),u_fb(2));
     
+    const signed char *bm = (lim>=0) ? c->colmask : nullptr;
+    
     ILOOP
     JLOOP
+    if(bm==nullptr || bm[IJ]<=lim)
     FKLOOP
     if(fabs(FBF[FIJK]-id)<0.5)
     {
@@ -163,7 +183,7 @@ void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int 
 
 bool sixdof_obj_fnpf::chi_on = false;
 
-void sixdof_obj_fnpf::chi_fsf(lexer *p, fdm_fnpf *c, slice &D, slice &foot)
+void sixdof_obj_fnpf::chi_fsf(lexer *p, fdm_fnpf *c, slice &D, slice &foot, const signed char *mask, int lim)
 {
     if(!chi_on)
     return;
@@ -172,7 +192,7 @@ void sixdof_obj_fnpf::chi_fsf(lexer *p, fdm_fnpf *c, slice &D, slice &foot)
     const Eigen::Vector3d uc(u_fb(0),u_fb(1),u_fb(2));
     
     FFILOOP4
-    if(foot(i,j)<0.5)
+    if((mask==nullptr || mask[IJ]<=lim) && foot(i,j)<0.5)
     {
         const Eigen::Vector3d r(p->XP[IP]-c_(0), p->YP[JP]-c_(1), p->ZSN[FIJK]-c_(2));
         const Eigen::Vector3d V = uc + w.cross(r);

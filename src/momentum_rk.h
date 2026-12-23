@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include"field3.h"
 #include"field4.h"
 #include<vector>
+#include<cmath>
 
 class convection;
 class diffusion;
@@ -203,6 +204,13 @@ public:
     // fields of the air pockets there (cfd_pocket.h)
     cfd_singlephase* single() { return psingle; }
 
+    // F 69 with the mesh refinement (cfd_amr::lvc_correct): the level set of the stage output before the
+    // relaxation of a patch (cfd_amr::patch_relax_phi, before amr_ls_finish), and whether the relaxation
+    // zones, the boundary values or the solids changed H(phi) of cell q of this grid in the last step
+    void lvc_pre_relax(lexer*, field&);
+    bool lvc_changed(int q) const { return q<(int)lvc_r0.size() && q<(int)lvc_r1.size() && fabs(lvc_r1[q]-lvc_r0[q])>1.0e-12; }
+    double lvc_dr(int q) const { return (q<(int)lvc_r0.size() && q<(int)lvc_r1.size()) ? lvc_r1[q]-lvc_r0[q] : 0.0; }
+
 private:
     enum {SSP=0, LOWSTORAGE=1};
 
@@ -215,6 +223,12 @@ private:
 
     void levelset_transport(lexer*, fdm*, ghostcell*, int);
     void levelset_finish(lexer*, fdm*, ghostcell*, int, bool, int);
+    void levelset_volume_local(lexer*, fdm*, ghostcell*, field&);   // F 69: the local volume correction
+    std::vector<double> lvc_h;   // F 69: H(phi) at the start of the step (all cells, with the margin)
+    std::vector<double> lvc_r0, lvc_r1;   // F 69: H(phi) before and after the relaxation, the boundary values and the solids
+    bool lvc_r0_set = false;     // F 69: lvc_r0 taken before the relaxation of the patch (lvc_pre_relax)
+    void levelset_h(lexer*, field&, std::vector<double>&);
+    double levelset_volume(lexer*, ghostcell*, field&);
     void levelset_lowstorage(lexer*, fdm*, ghostcell*, int);
 
     void component_ssp(lexer*, fdm*, ghostcell*, vrans*, int, int);
@@ -232,6 +246,8 @@ private:
     void imex_pre(lexer*, fdm*, int, int, field&);
     void imex_accumulate(lexer*, fdm*, ghostcell*, int, field&, field&, field&);
     field& DC(int c);
+    bool devpred_ok(lexer*, vrans*, int s);
+    bool pgskip = false;    // N 60: the device makes the pressure gradient of this component, sources() leaves it out
 
     // stage fields
     field& vel(fdm*, int c, int s);         // input velocity component c of SSP stage s

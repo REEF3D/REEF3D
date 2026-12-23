@@ -1,0 +1,26 @@
+# heap of 432 STL stones (six shapes, d = 20 to 25 mm) poured from a point, dry (E 11 0), friction 0.4:
+# four stones every 0.1 s from 0.16 m above the floor at x = y = 0.5 m, which is on the boundary of the two
+# ranks. Each block is 18 groups of 2 x 2 stones of one shape at the same place (dz = 0), released one group
+# every 0.6 s; the six shapes follow each other 0.1 s apart. The last stones fall at 10.7 s.
+# At rest after about 12.5 s: a heap 0.11 m high with flanks at about 33 degrees.
+material 1 2650 0.4 0.2
+wall_material 0.4 0.2
+shape 1 stl stone1.stl
+shape 2 stl stone2.stl
+shape 3 stl stone3.stl
+shape 4 stl stone4.stl
+shape 5 stl stone5.stl
+shape 6 stl stone6.stl
+wall 0 0 1  0 0 0
+release 0.0 0.6 4
+block 1 1  2 2 18  0.478 0.478 0.16  0.044 0.044 0.0  1 1
+release 0.1 0.6 4
+block 2 1  2 2 18  0.478 0.478 0.16  0.044 0.044 0.0  1 2
+release 0.2 0.6 4
+block 3 1  2 2 18  0.478 0.478 0.16  0.044 0.044 0.0  1 3
+release 0.3 0.6 4
+block 4 1  2 2 18  0.478 0.478 0.16  0.044 0.044 0.0  1 4
+release 0.4 0.6 4
+block 5 1  2 2 18  0.478 0.478 0.16  0.044 0.044 0.0  1 5
+release 0.5 0.6 4
+block 6 1  2 2 18  0.478 0.478 0.16  0.044 0.044 0.0  1 6

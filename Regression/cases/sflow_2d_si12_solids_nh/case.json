@@ -4,7 +4,7 @@
   "A 220": "3",
   "N 44": null
  },
- "description": "sflow_2d_si12_solids_hs with the non-hydrostatic pressure A 220 3. The CPU run of the device cases sflow_2d_si12_solids_nh_a270_*.",
+ "description": "sflow_2d_si12_solids_hs with the non-hydrostatic pressure A 220 3. The CPU run of the device cases sflow_2d_si12_solids_nh_n60_*.",
  "tags": [
   "quick",
   "2d",

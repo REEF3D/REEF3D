@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase34_device_sector",
+ "ctrl_add": [
+  "N 62 0"
+ ],
+ "same_as": "seastate_2d_phase21b_once_sector",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase34_device_sector (a compact directional sector A 717, N 60 2) with the sweeps on the device (N 62 0): the theta ends of the sector without inflow; within 1e-4 of the CPU run",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "sdw_solve on a compact sector (mlo, mhi -1)"
+ ]
+}

@@ -1,0 +1,14 @@
+# REEF3D::CORAL model for fnpf_3d_coral_sheet: a flexible mat of 3 m x 1.8 m (12 kg/m2, D 92 N m) on the free surface of
+# FNPF, off the middle of the tank and between the cells, moored by two soft springs, a small rigid float on it.
+# Architect: Hans Bihs
+rho 1000
+time dt 0.05 end 1000
+static
+output dt 0.05 file mat.dat only sea mat_ box_ luv_ lee_
+body box mass 5 cog 6 1.85 0.1 inertia 0.05 0.05 0.05
+shell mat plate 4.5 1.1 0 size 3 1.8 cells 10 6 E 1e9 nu 0.3 t 0.01 rho 1200 attach box 5.69 6.31 1.69 2.01 -1 1 \
+  node luv 4.5 2.0 0 node lee 7.5 2.0 0 sensor corner 7.5 2.9 0
+spring m1 a luv 4.5 2.0 0 b ground 1 2.0 0 k 40
+spring m2 a lee 7.5 2.0 0 b ground 11 2.0 0 k 40
+fluid_sheet sea shell mat
+fluid_coupling origin 0 0 1.0

@@ -1,0 +1,18 @@
+{
+ "description": "A channel with a current of 0.02 m/s on a grid stretched in x (DiveMESH B 101 11: 0.25 m over x 20-40 m, growing by 5 % per cell to 0.5 m) carrying a uniform concentration of 0.8 (C 10 3, C 50 0.8 0.8), no sources, with the default concentration convection (C 15 5 since Fish Swimming patch 0055, WENO5 in the non-conservative form): the concentration stays 0.8 everywhere. With the flux form (C 15 4, `cfd_3d_concentration_stretched_flux`) it does not: 0.69 from the inflow on and 0.86 where the cells grow (Fish Swimming validation 47).",
+ "np": 2,
+ "steps": 60,
+ "files": [
+  "hydrograph.dat"
+ ],
+ "tags": [
+  "3d",
+  "concentration",
+  "inflow",
+  "mpi",
+  "stretched"
+ ],
+ "covers": [
+  "lexer::ini C15 default 5, weno_hj_nug for the concentration on a stretched grid"
+ ]
+}

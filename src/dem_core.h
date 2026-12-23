@@ -111,6 +111,7 @@ public:
     // Between two particles the nodes stay: there they also keep the bodies apart where the support
     // iteration misses (penetration of a cylinder dropped on a box 0.7 -> 1.3 mm without them).
     bool node_contact(size_t q, const dem_vec &n, bool plane=false) const;
+    bool node_normal(size_t q, const dem_vec &n) const;
 
     int type = DEM_SPHERE;
     dem_vec dim = dem_vec::Zero();      // sphere: (r,-,-) box: half extents, cylinder: (r,r,half length), ellipsoid: semi axes
@@ -201,6 +202,10 @@ struct dem_cpl
     // fluid acceleration (E 22): (u - v).grad u at the centroid, the part of Du/Dt that the change of the
     // fluid velocity along the particle path does not contain
     dem_vec aconv = dem_vec::Zero();
+    // CFD unresolved (E 36): the fluid velocity at the particle without its own disturbance, made from
+    // ufl (the sampled velocity) at the start of each fluid step, used by the drag and the lift of that
+    // step (not sent with the particle: set again before it is used)
+    dem_vec uund = dem_vec::Zero();
 };
 
 struct dem_body
@@ -323,6 +328,7 @@ public:
     bool mine(int a, int b) const;
     int myrank = 0;
     double vref_ext = 0.0;      // global velocity scale for the residual (0: local)
+    double cachedt = 0.0;       // length of the last step, of the warm-start impulses (0: none yet; set after a restart)
     double vmax_ext = 0.0;      // global max particle velocity (distributed contact margin)
 
     double kinetic_energy() const;
@@ -346,7 +352,7 @@ public:
 
     // solver parameters
     int maxiter = 1000;
-    double tol = 1.0e-5;
+    double tol = 1.0e-4;
     double theta = 0.5;         // Moreau-Jean midpoint for contact activation
     double beta = 0.2;          // penetration stabilisation
     double slop = 1.0e-5;       // allowed penetration [m]
@@ -357,7 +363,10 @@ public:
     int pseudoiter = 50;        // split-impulse iterations
     double sor = 1.0;           // relaxation factor of the Gauss-Seidel updates
     int inner = 2;              // passes over the contacts of one body pair within a sweep
+    int marginmode = 1;         // contact margin per pair from velocity bounds of the particles (0, for the unit test: one for the step from the fastest particle)
     int idleskip = 8;           // contacts without impulse are visited in every n-th sweep only (0: in all)
+    int polishstart = 20;       // resting contacts: sweeps before the first exact solve of the sticking contacts (polish)
+    int polishevery = 40;       // sweeps to the next attempt, doubled after each (0: no polish)
 
     // statistics of the last step
     // restitution in water (E 35): e = e_dry exp(-35/St), St = m* u_n/(6 pi mu r*^2) with the reduced
@@ -370,6 +379,7 @@ public:
     int broadphase = 1;            // 0: all pairs are tested (reference for the test of the broad phase)
     int ncontacts = 0;
     int iterations = 0;
+    int polished = 0;           // accepted polish attempts
     double residual = 0.0;
     double maxpen = 0.0;
 
@@ -422,6 +432,13 @@ private:
     void apply_pseudo(int c, double Pn);
     double sweep(const vector<int> &idx, bool reverse, bool full=true);
     double sweep_pseudo(const vector<int> &idx, bool reverse);
+    bool polish(const vector<int> &idx, double vtol);
+    double margin_of(double vb) const;
+    double pair_margin(int a, int b) const;
+    vector<double> vbound;                      // velocity bound of each particle in this step (marginmode 1)
+    vector<std::pair<int,int>> pairs;           // pairs of the broad phase
+    bool pairlist = false;
+    double vmaxstep = 0.0;
     inline dem_vec relvel(const dem_contact &C) const
     {
         const dem_body &A = bodies[C.a];

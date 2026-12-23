@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_curv_tide_corner",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_3d_curv_tide_corner",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_3d_curv_tide_corner on the reference device in double precision (N 60 3): the explicit hydrostatic step on the curvilinear grid (G 50, nhflow_curv.h: the fluxes through the face normals, the divergence with the face lengths, the bed slope, the limited gradients of the sigma metrics, the widths of the time step); the tide in the bent channel of the curvilinear grid with the bed friction (A 519 1).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "curvilinear",
+  "tide",
+  "quick",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): the curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

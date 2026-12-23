@@ -332,9 +332,11 @@ void etimestep::ini(fdm* a, lexer* p,ghostcell* pgc)
 	p->dt=p->N47*cu*0.25;
 	p->dt_old=p->dt;
 
-    a->maxF = fabs(a->gi);
-    a->maxG = fabs(a->gj);
-    a->maxH = fabs(a->gk);
+    // the accelerations of the first step: gravity and the pressure gradient W 29 (from rest without gravity
+    // the criterion saw no force at all, and the first step diverged)
+    a->maxF = fabs(a->gi + p->W29_x);
+    a->maxG = fabs(a->gj + p->W29_y);
+    a->maxH = fabs(a->gk + p->W29_z);
 }
 
 double etimestep::max(double val1,double val2,double val3)

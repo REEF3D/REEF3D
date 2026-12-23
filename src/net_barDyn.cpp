@@ -26,6 +26,7 @@ Author: Tobias Martin
 #include"fdm_nhf.h"
 #include"ghostcell.h"	
 #include"ckpt_pack.h"
+#include<Eigen/SparseLU>
 
 net_barDyn::net_barDyn(int number, lexer *p):nNet(number)
 {
@@ -129,6 +130,7 @@ void net_barDyn::advanceNet(lexer *p, ghostcell *pgc, const Eigen::MatrixXd& uOl
     // drag of the last sub-step, quadratic in the relative velocity; m with the added mass): the sub-step is held
     // below 0.5/k. A light net in a fast current (a model cage of nylon at 0.52 m/s: k up to 500 1/s against
     // X 325 0.001 s) failed within one sub-step.
+    // X 326 2: the drag implicit, no such limit (implicitDrag)
     if (p->X326 == 1 && hydroInit_)
     {
         double kmax = 0.0;
@@ -184,6 +186,11 @@ void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
 
     //- Calculate force vector
     getForces(p);
+    
+    // X 326 2: the drag implicit in the knots' velocity
+    implicitDrag_ = (p->X326 == 2);
+    if (implicitDrag_)
+    implicitDrag(p);
 
     //- Solve dynamics
     if (p->count < 1 && iter==0)
@@ -203,7 +210,7 @@ void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
         iter = 1;
     }
 
-    else if (p->X326 == 1)
+    else if (p->X326 >= 1)
     {
         //- X 326 1: Newton on the tensions until the bars meet their lengths: the constraint error of each bar
         //  (constraintError) below 1e-10, each step halved until it lowers the error. The bars are stiff now (their
@@ -233,9 +240,27 @@ void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
                 Bs(barI) = 0.0;
             }
             
-            Eigen::PartialPivLU<MatrixXd> inv(A_);
-            
-            const VectorXd dT = inv.solve(Bs.transpose());     // VectorXd is a row here (net_barDyn.h)
+            // X 326 2: the Jacobian is sparse (a bar couples to the bars at its two knots, at most 7 entries a row):
+            // a sparse LU instead of the dense one, whose cost grows with the cube of the bars (a net of 1344 bars:
+            // 0.2 s a Newton step)
+            VectorXd dT;
+            if (p->X326 == 2)
+            {
+                const Eigen::SparseMatrix<double> As = A_.sparseView();
+                Eigen::SparseLU<Eigen::SparseMatrix<double>> slu;
+                slu.compute(As);
+                dT = slu.solve(Eigen::VectorXd(Bs.transpose()));     // VectorXd is a row here (net_barDyn.h)
+                if (slu.info() != Eigen::Success)
+                {
+                    Eigen::PartialPivLU<MatrixXd> inv(A_);
+                    dT = inv.solve(Bs.transpose());
+                }
+            }
+            else
+            {
+                Eigen::PartialPivLU<MatrixXd> inv(A_);
+                dT = inv.solve(Bs.transpose());     // VectorXd is a row here (net_barDyn.h)
+            }
             
             T_old = T_;
             
@@ -358,6 +383,9 @@ void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
     
     //- Calculate accelerations
     updateAcc(p, pgc); 
+    
+    // X 326 2: the drag the knots took over the sub-step, with the change of their velocity (for the fluid, X 327 1)
+    const MatrixXd xdotPrev = implicitDrag_ ? xdot_ : MatrixXd();
 
 
     //- Advance velocitie
@@ -371,6 +399,11 @@ void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
     {
         xdot_.col(1) *= 0.0;
     }
+    
+    if (implicitDrag_)
+    for (int i = 0; i < nK; i++)
+    if (kappa_(i) > 0.0)
+    hydro_.row(i) += kappa_(i)*(xdotPrev.row(i) - xdot_.row(i));
 
     x_ =         
         1.0/coeffs_(0)*
@@ -398,6 +431,47 @@ void net_barDyn::startLoop(lexer *p, ghostcell *pgc, int& iter)
     
 }
 
+
+// X 326 2: the drag stiffness of each inner knot with mass, kappa = 2 |F_drag|/|u - v| (the drag of getForces with the
+// knot's velocity at the start of the sub-step and the fluid's at its end), and the knot's mass and force for the
+// tension system with the drag's change over the sub-step taken implicitly
+void net_barDyn::implicitDrag(lexer *p)
+{
+    if (massEff_.size() != nK)
+    {
+        massEff_.resize(nK);
+        kappa_.resize(nK);
+        forcesEff_.resize(nK,3);
+    }
+    
+    const double c0 = coeffs_(0);
+    
+    for (int i = 0; i < nK; i++)
+    {
+        const double m = mass_knot(i) + added_mass(i);
+        double kap = 0.0;
+        
+        if (i >= nfK[0][0] && m > 0.0)
+        {
+            const Vector3d w(coupledField[i][0] - xdot_(i,0), coupledField[i][1] - xdot_(i,1), coupledField[i][2] - xdot_(i,2));
+            const double wm = w.norm();
+            
+            if (wm > 1.0e-6)
+            kap = 2.0*hydro_.row(i).norm()/wm;
+        }
+        
+        kappa_(i) = kap;
+        massEff_(i) = m + kap/c0;
+        forcesEff_.row(i) = forces_knot.row(i);
+        
+        if (kap > 0.0)
+        {
+            // V: the velocity history of the time weights, v^n+1 = (a + V)/c0
+            const Vector3d V = -(coeffs_(1)*xdot_.row(i) + coeffs_(2)*xdotn_.row(i) + coeffs_(3)*xdotnn_.row(i));
+            forcesEff_.row(i) += kap*(xdot_.row(i) - V/c0);
+        }
+    }
+}
 
 // the error of the bars' lengths after the step (B_ of fillNonLinRhs, |x_ij|^2 - l(T)^2 times the time weights,
 // over l0^2 times them): a bar in tension must have its length, a bar without tension may be shorter (slack)

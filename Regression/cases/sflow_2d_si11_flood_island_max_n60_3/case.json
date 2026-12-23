@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si11_flood_island_max",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_si11_flood_island_max",
+ "same_as_rtol": 1e-05,
+ "description": "sflow_2d_si11_flood_island_max on the reference device in double (N 60 3): the maxima of the run at a flood front kept on the device and written from it, within 1e-05 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "wetdry",
+  "flood",
+  "maxima",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): the maxima of the run on the device at a flood front, the window of P 113"
+ ],
+ "architect": "Hans Bihs"
+}

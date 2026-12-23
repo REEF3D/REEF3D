@@ -1,0 +1,27 @@
+{
+ "base": "nhflow_3d_si_blockform_island",
+ "ctrl_set": {
+  "A 600": "1",
+  "A 601": "10.0 15.0",
+  "A 602": "0.0 0.0 0.0 24.0 0.0 20.0",
+  "A 620": "1",
+  "A 622": "1"
+ },
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "steps": 120,
+ "description": "nhflow_3d_si_blockform_island with salinity and density (A 600 1, A 602 0 psu at x = 0 to 20 psu at x = 24 m, 20 psu beyond, so that the shores and the beach have uniform water, A 620 1): the tracers of wetting and drying columns (flushed layers, the bounds): the CPU run of the device cases `_n60_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "wetdry",
+  "tracer",
+  "density"
+ ],
+ "covers": [
+  "the tracer step with wetting and drying (flushed layers, clipping), the density at the shoreline"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,16 @@
+{
+ "base": "seastate_2d_phase39_cap_cpu",
+ "ctrl_set": {
+  "F 60": "-8.0",
+  "A 707": "120"
+ },
+ "description": "seastate_2d_phase39_cap_cpu with the water level 8 m lower (2 m deep at the corner (0,0), dry beyond x + y = 1240 m): most wet cells scaled to the maximum energy; the CPU case of seastate_2d_phase39_cap_shallow",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "A 737 1 in most cells (CPU)"
+ ]
+}

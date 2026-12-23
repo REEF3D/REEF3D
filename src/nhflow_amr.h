@@ -242,6 +242,7 @@ class reefckpt;
 
 class nhflow_amr : public reefamr, public amr_column_lookup, public nhflow_stage_runner, public nhflow_flux_hook, public nhflow_timestep_hook, public sediment_grids
 {
+    friend class nhflow_device_mb;     // the multi-block grid on a device (N 60): the grids, their fills
 public:
     // checkpoints (P 48, I 45; nhflow_amr_ckpt.cpp): the arrays of nhflow_ckpt_fields and of the
     // turbulence model per patch (reefamr_ckpt.cpp)
@@ -696,6 +697,7 @@ private:
     std::vector<int> sitr_cell, sitr_grid;
     bool sitr_mask = false;
     void si_solve(lexer*, ghostcell*);
+    void si_nh_solve(lexer*, ghostcell*);  // A 520 > 0: the coupled eta-phi system over the level-0 grids (nhflow_amr_si.cpp)
     void si_hooks(bool);                  // the advection hooks of the grids (face matching with patches)
     void si_match_faces();                // q^E, q^n of the coarse faces next to the patches
     void si_match_layers();               // Q, T, q after the face update

@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_phase42_mp_cap",
+ "ctrl_set": {
+  "A 798": "1"
+ },
+ "description": "seastate_2d_phase42_mp_cap with one thread: bitwise.",
+ "same_as": "seastate_2d_phase42_mp_cap",
+ "same_as_rtol": 0.0,
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "0104: threads"
+ ],
+ "steps": 4
+}

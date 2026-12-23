@@ -154,3 +154,18 @@ bool wave_lib_linear::wave_mass_flux(lexer *p, double &Mx, double &My)
     My = singamma*M;
     return true;
 }
+
+// the wave as harmonics (wave_lib.h, wave_harm): one harmonic, the orbital velocities of wave_horzvel and wave_w
+bool wave_lib_linear::wave_harmonics(wave_harm &h) const
+{
+    h.nh = 1;
+    h.k = wk;
+    h.omega = ww;
+    h.phase0 = pshift;
+    h.depth = wdt;
+    h.cosg = cosgamma;
+    h.sing = singamma;
+    h.E[0] = wa;
+    h.A[0] = wsig*wa*cosh(wk*wdt)/sinh(wk*wdk);
+    return true;
+}

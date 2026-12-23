@@ -108,7 +108,7 @@ void mooring_Catenary::print(lexer *p)
 		p->plog->written(p,num,sname,"mooring",name,0);
 		}
 
-		eTout<<p->simtime<<" \t "<<T[H-1]<<endl;	
+		eTout<<p->simtime<<" \t "<<T[H-1]<<" \t "<<T[0]<<endl;	
 	}
 }
 

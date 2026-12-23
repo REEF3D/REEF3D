@@ -9,6 +9,7 @@
 #include"coral/wind/coral_wind_probe.h"
 #include"coral/io/coral_input.h"
 #include<cmath>
+#include<limits>
 #include<complex>
 #include<cstdio>
 #include<fstream>
@@ -156,6 +157,12 @@ static void test_kaimal()
     wind_grid::kaimal_settings ks;
     ks.ny = 7; ks.nz = 7; ks.width = 120.0; ks.height = 120.0; ks.T = 3200.0; ks.dt = 0.2; ks.seed = 3;
     const wind_grid g = wind_grid::kaimal(tc, V, s1, ks);
+    {
+        // a diverged state's NaN point gives NaN (the integrator rejects the step), no index from it
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        check(!g.velocity(Vec3(nan, 0.0, 90.0), 1.0).allFinite() && !g.velocity(Vec3(0.0, 0.0, 90.0), nan).allFinite()
+              && g.velocity(Vec3(0.0, 0.0, 90.0), 1.0).allFinite(), "a NaN point or time gives NaN, a point in the grid a velocity");
+    }
     check(g.nt==16384 && g.periodic && !g.has_mean && std::fabs(g.dy - 20.0) < 1e-12 && std::fabs(g.z_bottom - 30.0) < 1e-12,
           fmt("grid 7 x 7, 20 m apart from z = 30 m, %.0f levels of 0.2 s (2^14, periodic)", g.nt));
     const int P = g.ny*g.nz, N = g.nt;

@@ -1,0 +1,26 @@
+{
+ "base": "nhflow_3d_si_blockform_density_lock",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "same_as": "nhflow_3d_si_blockform_density_lock",
+ "same_as_rtol": 0.0002,
+ "description": "nhflow_3d_si_blockform_density_lock on the reference device in single precision (N 60 2): the tracers and the density of the semi-implicit step of the device (nhflow_device_tr.cpp, nhflow_device_kernels_tr.h). The eddy viscosity of A 623 (stability functions of Ri) in the columns of nearly uniform salinity and nearly no shear depends on the round-off of N^2 and S^2: an absolute tolerance of 3e-4 (EV up to 1e-3).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "tracer",
+  "density",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): the tracers and the density of the semi-implicit step"
+ ],
+ "architect": "Hans Bihs",
+ "same_as_atol": 0.0003,
+ "check_rtol": 0.001
+}

@@ -9,7 +9,8 @@
 // beam; the first two frequencies of the cantilever with a tip mass against the Euler-Bernoulli
 // frequency equation with few modes; free vibration in the time domain (period, Newton iterations); a jacket-like
 // tripod reduced to a superelement (10 modes) under a frame tower against the same structure as a
-// full frame (four times finer, lumped mass).
+// full frame (four times finer, lumped mass); the member sensor: the section forces at the ends of a cantilever
+// (superelement and frame) against P, P L and the axial load, a tripod brace's end forces against the full frame.
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_gravity.h"
@@ -279,6 +280,185 @@ static void test_tripod()
     check(rf.ok && rs.ok && e < 4.0e-3, fmt("first six modes within %.2f%% (f1 %.4f Hz, f3 %.4f Hz); %.0f DOF in the superelement model", 100.0*e, rs.frequency(0), rs.frequency(2), ms.ndof()));
 }
 
+// the member sensor: section forces at a member's ends, of a superelement member and of a frame member
+static const beam_element *element_named(const model &m, const std::string &name)
+{
+    for(const auto &l : m.load_list)
+        if(l->name()==name)
+            if(const auto *be = dynamic_cast<const beam_element*>(l.get())) return be;
+    return nullptr;
+}
+
+static void test_member_sensor()
+{
+    std::cout<<"member sensor: section forces at the members' ends"<<std::endl;
+    const double L = 8.0, P = 1.0e4, Q = 2.0e5;
+    const beam_section s = beam_section::tube(0.5, 0.02, E, G, rho);
+    {
+        // cantilever superelement along x, the tip load P down and Q along it: at the root the shear P, the moment
+        // P L about y and the tension Q; at the tip the shear P, no moment
+        model m;
+        m.gravity = Vec3::Zero();
+        superelement &se = cantilever(m, L, 10, s, 5, 1.0, Vec3::Zero());
+        m.add_load(std::make_unique<point_load>(0, Vec3(Q, 0, -P)));
+        const std::vector<int> es = se.member_elements("c");
+        member_sensor root(se, es.front(), false, "root"), tip(se, es.back(), true, "tip");
+        const static_result r = static_solve(m, 0.0);
+        const auto a = root.section_forces(m), b = tip.section_forces(m);
+        // the member's y axis from the default orientation (0, 0, 1): the load (-P along y) lies in the section's
+        // shear, its moment about the root (-P L about z); the section forces are those of the part towards b
+        check(r.converged && es.size()==10 && std::fabs(a(0) - Q) < 1.0e-6*Q && std::fabs(a(1) + P) < 1.0e-6*P
+              && std::fabs(a(5) + P*L) < 1.0e-6*P*L && std::fabs(a(2)) + std::fabs(a(4)) < 1.0e-9*P*L,
+              fmt("superelement root: N %.6g N, Vy %.6g N, Mz %.6g N m (P L %.6g)", a(0), a(1), a(5), P*L));
+        check(std::fabs(b(0) - Q) < 1.0e-6*Q && std::fabs(b(1) + P) < 1.0e-6*P && std::fabs(b(5)) < 1.0e-6*P*L,
+              fmt("superelement tip: N %.6g N, Vy %.6g N, Mz %.3g N m", b(0), b(1), b(5)));
+        std::vector<std::string> names;
+        root.channel_names(names);
+        check(names.size()==6 && names[0]=="root_N" && names[4]=="root_My", "channels root_N .. root_Mz");
+    }
+    {
+        // the same cantilever as a frame member: the co-rotational elements (small deflection) agree
+        model m;
+        m.gravity = Vec3::Zero();
+        frame_builder fb(m);
+        member_spec ms;
+        ms.name = "c"; ms.p2 = Vec3(L, 0, 0); ms.n = 10; ms.s1 = s; ms.body1 = -1;
+        const std::vector<int> st = fb.add_member(ms);
+        fb.finish();
+        m.add_load(std::make_unique<point_load>(st.back(), Vec3(Q, 0, -P)));
+        member_sensor root(*element_named(m, "c.e0"), false, "root"), tip(*element_named(m, "c.e9"), true, "tip");
+        const static_result r = static_solve(m, 0.0);
+        const auto a = root.section_forces(m), b = tip.section_forces(m);
+        // the tension on the deflected beam (large rotations) takes Q w off the root moment: -(P L - Q w)
+        const double w = -m.bodies[st.back()].x(2), Mr = P*L - Q*w;
+        check(r.converged && std::fabs(a(0) - Q) < 1.0e-3*Q && std::fabs(a(5) + Mr) < 2.0e-3*P*L
+              && std::fabs(a(1) + P) < 1.0e-2*P && std::fabs(b(5)) < 2.0e-2*P*L/10.0,
+              fmt("frame root: N %.6g N, Vy %.6g N, Mz %.6g N m (P L - Q w %.6g)", a(0), a(1), a(5), Mr));
+    }
+    {
+        // the tripod pushed sideways at the tower top: a brace's end forces in the superelement as in the full frame
+        model mf, ms;
+        mf.gravity = ms.gravity = Vec3::Zero();
+        tripod(mf, false, 0, 4);
+        tripod(ms, true, 10, 1);
+        double s1[6], s2[6];
+        for(int k=0; k<2; ++k)
+        {
+            model &m = k ? ms : mf;
+            const int top = (int)m.bodies.size() - 1;
+            m.add_load(std::make_unique<point_load>(top, Vec3(5.0e5, 2.0e5, 0)));
+            std::unique_ptr<member_sensor> sn;
+            if(k)
+            {
+                const superelement *se = nullptr;
+                for(const auto &l : m.load_list)
+                    if((se = dynamic_cast<const superelement*>(l.get()))) break;
+                sn = std::make_unique<member_sensor>(*se, se->member_elements("br0").front(), false, "br0a");
+            }
+            else
+                sn = std::make_unique<member_sensor>(*element_named(m, "br0.e0"), false, "br0a");
+            static_solve(m, 0.0);
+            const auto f = sn->section_forces(m);
+            for(int i=0; i<6; ++i) (k ? s2 : s1)[i] = f(i);
+        }
+        // in stresses (the brace is bent much more than stretched): sigma_x = N/A against the bending M/W
+        const beam_section br = beam_section::tube(0.6, 0.02, E, G, rho);
+        const double A = br.EA/E, W = br.EIy/E/0.3;
+        const double Mf = std::hypot(s1[4], s1[5]), Ms = std::hypot(s2[4], s2[5]);
+        check(std::fabs(s2[0] - s1[0])/A < 0.01*Mf/W && std::fabs(Ms - Mf) < 0.02*Mf,
+              fmt("brace end against the full frame: N/A %.3g vs %.3g MPa, M/W %.4g vs %.4g MPa", s2[0]/A/1e6, s1[0]/A/1e6, Ms/W/1e6, Mf/W/1e6));
+    }
+}
+
+// the static correction of a superelement's interior: loads on the interior nodes (a brace under its own waves)
+class interior_loads : public load
+{
+public:
+    interior_loads(const superelement &se, std::vector<int> nodes, const Vec3 &F, double w)
+        : se_(se), nodes_(std::move(nodes)), F(F), w(w) {}
+    std::string name() const override {return "interior_loads";}
+    coupling_kind coupling() const override {return coupling_kind::local;}
+    void coupled_bodies(std::vector<int> &b) const override {se_.coupled_bodies(b);}
+    void coupled_coordinates(std::vector<int> &c) const override {se_.coupled_coordinates(c);}
+    void eval(const model &m, double t, VecX &f) const override
+    {
+        const double s = w > 0.0 ? std::sin(w*t) : 1.0;
+        for(int k : nodes_) se_.add_point_force(m, k, s*F, f);
+    }
+    const superelement &se_;
+    std::vector<int> nodes_;
+    Vec3 F;
+    double w;
+};
+
+static void test_static_correction()
+{
+    std::cout<<"static correction of the interior (loads between the interfaces)"<<std::endl;
+    const double L = 8.0, P = 1.0e3;
+    const int n = 10;
+    const beam_section s = beam_section::tube(0.5, 0.02, E, G, rho);
+    {
+        // P down on each interior node of the cantilever, one mode kept: the root's shear (n-1) P and moment
+        // sum P x_k, exact with the correction (statics: the residual flexibility completes K_II^-1)
+        model m;
+        m.gravity = Vec3::Zero();
+        superelement &se = cantilever(m, L, n, s, 1, 1.0, Vec3::Zero());
+        const std::vector<int> nd = se.member_nodes("c");
+        m.add_load(std::make_unique<interior_loads>(se, std::vector<int>(nd.begin() + 1, nd.end() - 1),
+                                                    Vec3(0, 0, -P), 0.0));
+        const int e0 = se.member_elements("c").front();
+        member_sensor on(se, e0, false, "on"), off(se, e0, false, "off", false);
+        const static_result r = static_solve(m, 0.0);
+        const auto a = on.section_forces(m, 0.0), b = off.section_forces(m, 0.0);
+        double M = 0.0;
+        for(int k=1; k<n; ++k) M += P*k*L/n;
+        check(r.converged && std::fabs(a(1) + (n-1)*P) < 1.0e-6*n*P && std::fabs(a(5) + M) < 1.0e-6*M,
+              fmt("root with the correction: Vy %.6g N (%.6g), Mz %.6g N m (%.6g)", a(1), -(n-1)*P, a(5), -M));
+        check(std::fabs(b(5) + M) > 1.0e-3*M,
+              fmt("without it (one mode): Mz %.6g N m, %.2f%% off", b(5), 100.0*std::fabs(b(5) + M)/M));
+        // a mid element: the local shear jumps at the loaded nodes, only the correction has them
+        const int em = se.member_elements("c")[5];
+        member_sensor mon(se, em, false, "mon"), moff(se, em, false, "moff", false);
+        const auto c = mon.section_forces(m, 0.0), d = moff.section_forces(m, 0.0);
+        check(std::fabs(c(1) + (n-6)*P) < 1.0e-6*n*P,
+              fmt("element 6: Vy %.6g N with the correction (%.6g), %.6g N without", c(1), -(n-6)*P, d(1)));
+    }
+    {
+        // harmonic loads on the interior below the first mode: 2 modes with the correction against all modes
+        double Mx[3] = {0.0, 0.0, 0.0}, err[2] = {0.0, 0.0};
+        std::vector<double> ref;
+        const int nall = 6*(n-1);
+        for(int run=0; run<3; ++run)
+        {
+            model m;
+            m.gravity = Vec3::Zero();
+            superelement &se = cantilever(m, L, n, s, run==0 ? nall : 2, 500.0, Vec3::Zero());
+            m.bodies[0].inertia = 1.0*Mat3::Identity();
+            const mode_result mr = modes(m, 0.0, 1);
+            const double w = 2.0*M_PI*0.4*mr.frequency(0), h = 2.0*M_PI/w/200.0;
+            const std::vector<int> nd = se.member_nodes("c");
+            m.add_load(std::make_unique<interior_loads>(se, std::vector<int>(nd.begin() + 1, nd.end() - 1),
+                                                        Vec3(0, 0, -P), w));
+            member_sensor sn(se, se.member_elements("c")[3], false, "sn", run!=2);
+            timeint ti;
+            ti.initialize(m, 0.0);
+            double t = 0.0;
+            for(int i=0; i<800; ++i)
+            {
+                ti.step(m, t, h);
+                t += h;
+                const double My = sn.section_forces(m, t)(5);
+                if(run==0) ref.push_back(My);
+                else err[run-1] = std::max(err[run-1], std::fabs(My - ref[i]));
+                Mx[run] = std::max(Mx[run], std::fabs(My));
+            }
+        }
+        check(err[0] < 0.01*Mx[0],
+              fmt("element 4, f = 0.4 f1: 2 modes with the correction within %.2f%% of all modes (%.0f N m peak); without it %.1f%%",
+                  100.0*err[0]/Mx[0], Mx[0], 100.0*err[1]/Mx[0]));
+    }
+}
+
 int main()
 {
     test_matrices();
@@ -286,6 +466,8 @@ int main()
     test_frequencies();
     test_dynamic();
     test_tripod();
+    test_member_sensor();
+    test_static_correction();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

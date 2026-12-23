@@ -4,7 +4,7 @@
   "A 246": "0",
   "A 248": "0"
  },
- "description": "sflow_2d_si_nh_ship without breaking (A 246 0, A 248 0): the box pressure with A 220 3. The CPU run of the device cases sflow_2d_si12_ship_box_nh_a270_*.",
+ "description": "sflow_2d_si_nh_ship without breaking (A 246 0, A 248 0): the box pressure with A 220 3. The CPU run of the device cases sflow_2d_si12_ship_box_nh_n60_*.",
  "tags": [
   "quick",
   "2d",

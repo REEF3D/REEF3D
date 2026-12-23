@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase24_jb_once",
+ "env": {
+  "REEF3D_SEASTATE_ST4_COLD": "1"
+ },
+ "same_as": "seastate_2d_phase24_jb_once",
+ "same_as_rtol": 0.01,
+ "description": "seastate_2d_phase24_jb_once (A 732 4, Janssen and Bidlot 2023) with every fixed point from 0 (REEF3D_SEASTATE_ST4_COLD): the same within 1e-2 per bin (1.2e-3 found; the renormalised growth rate is more sensitive to the wave stress within the tolerance of the fixed point than A 732 3)",
+ "covers": [
+  "0109: seastate_st4::warm against the fixed point from 0 (A 732 4)"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ]
+}

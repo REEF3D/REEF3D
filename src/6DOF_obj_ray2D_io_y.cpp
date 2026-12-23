@@ -52,8 +52,9 @@ void sixdof_obj_2D::ray_cast_2D_io_ycorr(lexer* p, ghostcell* pgc, int ts, int t
 	cr(i,j)=0;
 	}
 
-	for(int n=ts; n<te; ++n)
+	for(int kk=ts; kk<te; ++kk)
 	{
+	const int n = rl!=nullptr ? (*rl)[kk] : kk;
 	Ax = tri_x[n][0];
 	Ay = tri_y[n][0];
 	Az = tri_z[n][0];

@@ -1,0 +1,18 @@
+{
+ "base": "fnpf_3d_basin_break",
+ "ctrl_set": {
+  "A 350": "3"
+ },
+ "description": "fnpf_3d_basin_break with the breaking model A 350 3 (Romero et al. 2012: local wavenumber and steepness, the dissipation matched to b(S) c^5/(g L)); few cells break in this basin. The CPU run of the two device cases.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF breaking A 350 3: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

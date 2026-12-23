@@ -68,9 +68,9 @@ void net_barDyn::updateAcc(lexer *p, ghostcell *pgc)
             }
 
             xdotdot_.row(knotI) = 
-                (forces_knot.row(knotI) + T_knot)
+                (fK(knotI) + T_knot)
                 /
-                (mass_knot(knotI) + added_mass(knotI));
+                mK(knotI);
         }
         else    // rigid motion of top knots
         {

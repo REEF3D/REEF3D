@@ -4,7 +4,7 @@
   "A 212": "2",
   "W 2": "0.01"
  },
- "description": "sflow_2d_si12_beach_nh with the implicit horizontal diffusion (A 212 2, W 2 0.01 m2/s) and A 220 3. The CPU run of the device cases sflow_2d_si12_idiff_solids_nh_a270_*.",
+ "description": "sflow_2d_si12_beach_nh with the implicit horizontal diffusion (A 212 2, W 2 0.01 m2/s) and A 220 3. The CPU run of the device cases sflow_2d_si12_idiff_solids_nh_n60_*.",
  "tags": [
   "quick",
   "2d",

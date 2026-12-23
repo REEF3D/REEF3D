@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si13_tide_oblique_a233_n60_3",
+ "same_as": "sflow_2d_si13_tide_oblique_a233_n60_3",
+ "ctrl_set": {
+  "P 48": "100",
+  "P 49": "0"
+ },
+ "description": "sflow_2d_si13_tide_oblique_a233_n60_3 writing a checkpoint every 100 steps (P 48 100); the base of sflow_2d_si13_tide_oblique_a233_n60_3_restart; bitwise the run without checkpoints (needs patch Metal GPU/SFLOW/0067).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "tide",
+  "device",
+  "solver",
+  "checkpoint"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): A 233 1 with checkpoints (the increment of the last step is part of the state of the device)"
+ ],
+ "architect": "Hans Bihs"
+}

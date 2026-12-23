@@ -1,0 +1,19 @@
+{
+ "base": "seastate_2d_phase39_cap_cpu",
+ "ctrl_set": {
+  "A 720": "1",
+  "A 721": "0.0 -0.5 0.0 800.0",
+  "A 707": "120",
+  "A 744": "0",
+  "A 708": "1.0e-5"
+ },
+ "description": "seastate_2d_phase39_cap_cpu with an opposing current growing linearly in x to -0.5 m/s (A 720 1, A 721 0 -0.5 0 800): the CPU case of seastate_2d_phase40_cur Without triads (0103): at the Ursell number they start at (0.1) some shore cells have two converged states, with and without them, 1.6e-2 per bin apart.",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "currents with the frequency shift (CPU)"
+ ]
+}

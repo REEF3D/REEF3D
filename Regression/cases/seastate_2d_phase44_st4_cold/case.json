@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase24_st4_once",
+ "env": {
+  "REEF3D_SEASTATE_ST4_COLD": "1"
+ },
+ "same_as": "seastate_2d_phase24_st4_once",
+ "same_as_rtol": 0.001,
+ "description": "seastate_2d_phase24_st4_once (stationary fetch-limited growth, A 732 3) with every fixed point of u* and the wave stress from 0 as before 0109 (REEF3D_SEASTATE_ST4_COLD in the environment): the run with the fixed points from the root of the last evaluation of the cell is the same within the tolerance of the fixed point, 1e-3 per bin (1.4e-4 found)",
+ "covers": [
+  "0109: seastate_st4::warm against the fixed point from 0 (A 732 3)"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ]
+}

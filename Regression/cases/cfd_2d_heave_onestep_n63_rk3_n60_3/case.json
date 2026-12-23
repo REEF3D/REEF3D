@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_heave_onestep_n63_rk3",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_2d_heave_onestep_n63_rk3",
+ "description": "`cfd_2d_heave_onestep_n63_rk3` with N 60 3: the stages of the level set kept on the device (`weno_hj_df_device::ls_stages`) while the body moves, the lists of the cells that go back and forth made again when the flags change; `same_as` the CPU run bit for bit",
+ "tags": [
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "onestep",
+  "device"
+ ],
+ "covers": [
+  "weno_hj_df_device::ls_stages with a moving body (the shells follow flag4)",
+  "godunov_device::hold with a moving body"
+ ]
+}

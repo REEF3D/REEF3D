@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"seastate_implicit.h"
 #include<functional>
 #include<algorithm>
+#include<thread>
 
 seastate_store::seastate_store(int imin_, int jmin_, int ni_, int nj_, int nbin_, int tile_)
     : imin(imin_), jmin(jmin_), ni(ni_), nj(nj_), nbin(nbin_), tile(std::max(tile_,1)),
@@ -97,11 +98,29 @@ void seastate_store::fill(float val, int nt)
     seastate_implicit::run_threads(nt,job);
 }
 
-bool seastate_store::copy_from(const seastate_store &s)
+bool seastate_store::copy_from(const seastate_store &s, int nth)
 {
     if(s.ni!=ni || s.nj!=nj || s.nbin!=nbin || s.tile!=tile || s.tbase!=tbase || s.pool.size()!=pool.size())
     return false;
 
+    const size_t n = pool.size();
+    const int nt = (n*sizeof(float)>(size_t(64)<<20)) ? std::max(1,std::min(nth,16)) : 1;
+
+    if(nt==1)
     std::copy(s.pool.begin(),s.pool.end(),pool.begin());
+    else
+    {
+    // N_old of every step of a large grid (t50n: 0.4 GB, 12 ms on one thread)
+    std::vector<std::thread> th;
+    const size_t part = (n + size_t(nt) - 1)/size_t(nt);
+        for(int t=0; t<nt; ++t)
+        {
+        const size_t a = std::min(n,size_t(t)*part), b = std::min(n,a + part);
+        if(a<b)
+        th.emplace_back([&,a,b]() {std::copy(s.pool.begin()+a,s.pool.begin()+b,pool.begin()+a);});
+        }
+    for(auto &x : th)
+    x.join();
+    }
     return true;
 }

@@ -1,0 +1,25 @@
+{
+ "base": "nhflow_2d_paddle_beach",
+ "ctrl_set": {
+  "B 98": "9",
+  "P 48": "200",
+  "P 49": "0"
+ },
+ "ctrl_add": [
+  "B 538 0.25 2.0 0.0 1.0"
+ ],
+ "np": 1,
+ "steps": 600,
+ "description": "nhflow_2d_paddle_beach with paddle absorption at the wavemaker too (B 98 9, B 538 0.25 2) and a checkpoint every 200 steps, all kept: the uninterrupted run of nhflow_2d_paddle_restart. Both paddles with the moving face (arc_paddle::face, the low-passed discharge of the paddle).",
+ "tags": [
+  "2d",
+  "nhflow",
+  "waves",
+  "iowave",
+  "checkpoint"
+ ],
+ "covers": [
+  "arc_paddle::face, face_velocity (B 98 9, B 99 9)",
+  "iowave::ckpt_state version 4 (arc_paddle::ckpt_face_state)"
+ ]
+}

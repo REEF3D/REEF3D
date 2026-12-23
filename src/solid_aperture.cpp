@@ -275,6 +275,44 @@ void solid_aperture_update(lexer *p, fdm *a, ghostcell *pgc)
     std::vector<double> sd;
     const bool exact = solids && solid_distance(p,sd);
 
+    // a serial periodic direction (periodic = 1): the ghost cells beyond the periodic face take the distance of
+    // the cells on the other side.  The distance comes from the geometry of the grid file, which ends at the
+    // edge of the domain: a solid across the periodic face was fluid in the ghost cells, and the faces on the
+    // periodic face closed or opened wrongly (a plate along x, 0.3 dx off the cell faces, periodic in x on one
+    // rank: open fractions 0 and 0.32 at the periodic face, 0.3 and 0.7 inside; U_b+ 17.4 against 23.5)
+    if(exact)
+    {
+        auto q = [&](int ii, int jj, int kk) { return (ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin; };
+        const int ja0 = jd ? p->jmin : 0, ja1 = jd ? p->jmin+p->jmax : 1;
+
+        if(p->periodic1==1)
+        for(int jj=ja0; jj<ja1; ++jj)
+        for(int kk=p->kmin; kk<p->kmin+p->kmax; ++kk)
+        for(int n=1; n<=3; ++n)
+        {
+            sd[q(-n,jj,kk)] = sd[q(p->knox-n,jj,kk)];
+            sd[q(p->knox-1+n,jj,kk)] = sd[q(n-1,jj,kk)];
+        }
+
+        if(p->periodic2==1 && jd)
+        for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+        for(int kk=p->kmin; kk<p->kmin+p->kmax; ++kk)
+        for(int n=1; n<=3; ++n)
+        {
+            sd[q(ii,-n,kk)] = sd[q(ii,p->knoy-n,kk)];
+            sd[q(ii,p->knoy-1+n,kk)] = sd[q(ii,n-1,kk)];
+        }
+
+        if(p->periodic3==1)
+        for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+        for(int jj=ja0; jj<ja1; ++jj)
+        for(int n=1; n<=3; ++n)
+        {
+            sd[q(ii,jj,-n)] = sd[q(ii,jj,p->knoz-n)];
+            sd[q(ii,jj,p->knoz-1+n)] = sd[q(ii,jj,n-1)];
+        }
+    }
+
     // the cells of the domain (the ghost cells beyond its edges hold the boundary condition of the
     // level set: the cell next to the edge instead), within the arrays
     const int i0 = p->imin, i1 = p->imin+p->imax-1;

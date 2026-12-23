@@ -24,9 +24,11 @@ Authors: Tobias Martin, Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"6DOF_prof.h"
 
 void sixdof_obj_nhflow::update_position_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &fsglobal, bool finalize)
 {
+    sixdof_prof::scope ps_(sixdof_prof::motion);
     // Calculate new position
     rb.euler_angles();
     

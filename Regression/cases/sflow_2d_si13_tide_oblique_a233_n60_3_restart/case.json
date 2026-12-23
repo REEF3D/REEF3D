@@ -1,0 +1,32 @@
+{
+ "base": "sflow_2d_si13_tide_oblique_a233_n60_3_ckpt",
+ "same_as": "sflow_2d_si13_tide_oblique_a233_n60_3_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_si13_tide_oblique_a233_n60_3_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_WSF",
+    "REEF3D_SFLOW_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "100"
+ },
+ "description": "sflow_2d_si13_tide_oblique_a233_n60_3_ckpt restarted from its checkpoint of step 100 (I 45 100): the eta solve of the first step after the restart starts from the extrapolated level as in the run it continues, bitwise the same final state (needs patch Metal GPU/SFLOW/0067).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "tide",
+  "device",
+  "solver",
+  "checkpoint"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): A 233 1, a restart goes on as the run it continues (sflow_device::restore: the increment, the first-step flag)"
+ ],
+ "architect": "Hans Bihs"
+}

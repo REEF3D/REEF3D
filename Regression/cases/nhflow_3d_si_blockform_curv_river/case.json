@@ -1,0 +1,34 @@
+{
+ "base": "nhflow_3d_curv_tide_rot30",
+ "ctrl_set": {
+  "A 520": "0",
+  "A 510": "12",
+  "A 535": "0.55",
+  "A 536": "30.0",
+  "A 519": "1",
+  "B 50": "0.02",
+  "B 520": [
+   "1 6 0",
+   "3 5 0",
+   "2 4 0",
+   "4 4 0"
+  ],
+  "B 525": "1 2000.0 600.0"
+ },
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "steps": 100,
+ "description": "nhflow_3d_curv_tide_rot30 hydrostatic with the semi-implicit step in the form of the blocks (REEF3D_NHFLOW_SI_BLOCKFORM=1), A 510 12, on the grid turned by 30 degrees: a clamped discharge edge on x- (B 520 6, B 525 2000 m3/s with a 600 s ramp), a clamped level edge on x+ (B 520 5) with the tide of the background, Flather edges on y- and y+: the CPU run of the device cases `_n60_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "river"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::bc_setup: clamped discharge and clamped level edges on a curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

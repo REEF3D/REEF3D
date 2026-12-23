@@ -260,7 +260,8 @@ private:
     regression_dump *preg;
     seastate_exchange *pex;
     seastate_implicit *psolv;
-    seastate_device *pdev = nullptr;        // A 759: the device of the DIA quadruplets
+    seastate_device *pdev = nullptr;        // N 60: the device of the DIA quadruplets
+    std::string dev_why;                    // N 60: why this run stays on the CPU (check_keys)
     seastate_store *N0;
     seastate_store *gNs = nullptr;          // A 776: the spectra after the transport, the right-hand side of the GSE step
     seastate_store *gM = nullptr;           // A 776 3: the age-weighted action t_a N per bin
@@ -347,6 +348,7 @@ private:
     reefrun_ckpt *rck = nullptr;
     bool active = false;                // Phase 29: the settled cells (A 782) in use
     bool restart = false;                   // I 45 1: from a checkpoint
+    bool a767auto = false;                  // A 767 not given: set from N 60 (check_keys)
     int ss_resume = 0;                      // stationary: the iterations done in the step of the checkpoint (continued)
     std::vector<double> dprev;              // stationary: the last change of Hs of every leaf cell (A 799 1)
     std::string ckpt_unsupported(lexer*) const;

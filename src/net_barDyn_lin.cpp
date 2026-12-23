@@ -43,8 +43,8 @@ void net_barDyn::fillLinSystem(lexer *p, ghostcell *pgc)
         neighKnot = Ni[barI];        
         
         // Masses lumped at knots
-        mass_i = mass_knot(ownerKnot) + added_mass(ownerKnot);
-        mass_j = mass_knot(neighKnot) + added_mass(neighKnot);
+        mass_i = mK(ownerKnot);
+        mass_j = mK(neighKnot);
         
         // Bar vector
         x_ij = x_.row(neighKnot) - x_.row(ownerKnot);
@@ -169,12 +169,12 @@ void net_barDyn::fillLinRhs(lexer *p, ghostcell *pgc)
         neighKnot = Ni[barI];         
         
         // Masses lumped at knots
-        mass_i = mass_knot(ownerKnot) + added_mass(ownerKnot);
-        mass_j = mass_knot(neighKnot) + added_mass(neighKnot);     
+        mass_i = mK(ownerKnot);
+        mass_j = mK(neighKnot);     
         
          // Forces lumped at knots
-        F_i = forces_knot.row(ownerKnot);
-        F_j = forces_knot.row(neighKnot);         
+        F_i = fK(ownerKnot);
+        F_j = fK(neighKnot);         
 
         // Velocity difference vector
         v_ij = xdot_.row(neighKnot) - xdot_.row(ownerKnot);

@@ -1,0 +1,8 @@
+{
+ "base": "sflow_2d_coral_berth",
+ "ctrl_set": {"P 48": "25", "P 49": "0"},
+ "description": "sflow_2d_coral_berth with a checkpoint every 25 steps, all kept (P 48 25, P 49 0): the uninterrupted run of sflow_2d_coral_berth_restart.",
+ "tags": ["2d", "sflow", "ship", "coral", "checkpoint"],
+ "covers": ["sflow_f checkpoint: the state of CORAL (blob coral)"],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,19 @@
+{
+ "base": "seastate_2d_phase43_local_cpu",
+ "ctrl_add": [
+  "N 60 2",
+  "N 62 0"
+ ],
+ "same_as": "seastate_2d_phase43_local_cpu",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase43_local_cpu on the reference device (N 60 2, N 62 0): the terms are local, so no kept terms (0107): the fill evaluates the parameters of the cells alone, the sweeps P and D of their rows (sdw_jrow), the cells the maximum energy scales with the parameters of the scaled spectrum for the sweep of their quadrant; the rows of the fill and Hs from the sums of the rows of the sweeps (0106); within 1e-4 per bin of the CPU run",
+ "covers": [
+  "0107: sdw_solve with P.jit, sdc_cellalt",
+  "0106: sdt_rsrows, sdh_rs, sdw_asum"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ]
+}

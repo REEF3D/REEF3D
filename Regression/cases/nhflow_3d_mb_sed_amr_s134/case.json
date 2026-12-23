@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_3d_mb_sed_amr",
+ "ctrl_add": [
+  "S 134 1"
+ ],
+ "same_as": "nhflow_3d_mb_sed_amr",
+ "description": "nhflow_3d_mb_sed_amr with S 134 1: the grids of nhflow_amr (blocks 1.., patches) have a solid surface p->solidbed without solids (it was not allocated: a segmentation fault at the start in sediment_f::active_solid_nhflow). No solids in this case: the final state bitwise that of nhflow_3d_mb_sed_amr.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "multiblock",
+  "amr",
+  "curvilinear",
+  "sediment"
+ ],
+ "covers": [
+  "nhflow_amr::build_lexer3D: p->solidbed of the patches and blocks (S 134 1)"
+ ]
+}

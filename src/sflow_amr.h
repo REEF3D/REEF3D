@@ -54,6 +54,7 @@ class sflow_momentum_RK3;
 class sflow_momentum_SI;
 class sflow_pressure_nh;
 class reefmg_core;
+class sflow_print_max;
 class reefmg2D;
 class vec2D;
 class sixdof_sflow;
@@ -168,6 +169,12 @@ struct sflow_amr_patch : public reefamr_patch
     // multi-block: in- and outflow of a block 1.. through its open faces (G 54), nullptr: walls
     ioflow_amr_block *pio = nullptr;
 
+    // multi-block: the maxima of the run (P 112, P 115) on the block (sflow_amr_max.cpp), the fields of
+    // sflow_print_max by lexer index; mxst: the window of P 113 has started
+    vector<double> mx[10];
+    bool mxst = false;
+    bool mxwp = false;              // N 60: the host has started the wind and pressure fields of the block
+
     // its grid id (Boussinesq u_a, set by bq_setup)
     int bqid = -1;
 
@@ -239,6 +246,33 @@ public:
     // si_step fills the cells around the patches at the start of the step)
     bool fills_current() const override { return nblk==0 && si==0; }
 
+    // SFLOW on a device (N 60, sflow_f_device_mb.cpp): the blocks 1.. of a multi-block grid (lev[0]) with their lexer,
+    // fields and in- and outflow (open: open faces or zones of B 522); the cells around the blocks and the ring of the
+    // native grid as 6 numbers per cell: grid (-1 the native grid, else the block's id), i, j, then the grid, i, j of
+    // the cell it stands for, or -9, the level of the outside cell (eval_fill), 0
+    // a block for the device: open (G 54, B 522); for the edge zones of the i faces (B 522 methods 3-6) the cells of
+    // its grid beyond them left out (tlo, thi: EXT) and its semi-implicit step (the boundary faces of the step,
+    // sflow_momentum_SI::device_edges); why: what of the open faces the device has not
+    struct dev_block { int id; lexer *pp; fdm2D *b; ioflow *pflow; bool open; sflow_momentum_SI *psim; int tlo, thi; std::string why; };
+    void device_blocks(vector<dev_block>&);
+    void device_fillmap(vector<double>&);
+    // the outputs of print without the fields on the host: the cells of the gauges; the cells and areas of the mass
+    void device_gauges(lexer*, vector<int>&, vector<int>&, vector<int>&);
+    void device_mass_cells(lexer*, vector<long>&, vector<double>&, vector<int>&, vector<vector<long>>&, vector<vector<double>>&);
+    void device_mass(double);
+    // the lexers of the blocks follow the native one before a step (dt, time, count: step_begin)
+    void device_follow(lexer*);
+
+    // the maxima of the run (P 112, P 115) on the blocks 1.. of a multi-block grid (sflow_amr_max.cpp): max_attach
+    // gives the maxima of the native grid (sflow_print_max) its ring and the hooks for the blocks; max_update after a
+    // step (from P 113 on); on a device (max_device) the blocks keep them there and give them with max_set
+    bool max_on(lexer*) const;
+    void max_attach(lexer*, sflow_print_max*);
+    void max_update(lexer*);
+    bool max_device = false;
+    bool max_device_wp = false;
+    void max_set(int id, long q, const double *v);
+
     // S 10: sediment transport on all grids (sflow_amr_sed.cpp): the level-0 sediment_f hands its step over
     void sed_attach(sediment*);
     void sediment_step_sflow(lexer*, fdm2D*, ghostcell*, ioflow*, sediment_f*) override;
@@ -263,6 +297,10 @@ public:
 
     // called by sflow_HLL between flux_bc and the divergence (ipol 1-4)
     void hll_hook(lexer*, fdm2D*, int, int);
+
+    // called by sflow_momentum_func::stage after the update of the water level: the mass fluxes of the patch
+    // edges after the positivity limiter (A 243) for the flux registers (G 7 1)
+    void mass_hook(lexer*, fdm2D*, int);
 
     // semi-implicit free surface (A 210 12/13, sflow_amr_si.cpp): the level-0 object, the step of all grids with one eta
     // system over their leaf cells (reefamr_si.cpp)
@@ -605,6 +643,16 @@ private:
     void write_vtr0(lexer*, fdm2D*);
     bool print_lagoon(lexer*, fdm2D*, ghostcell*);
     void gauges(lexer*, fdm2D*, ghostcell*);
+    void locate_gauges(lexer*);
+    bool find_cell(lexer*, int, int, int, int, double, double, int&, int&);     // the cell of a point in a grid
+    int locate_point(lexer*, double, double, int&, int&);                       // ... in the finest grid: -1 level 0, patch, -2
+    void max_write(lexer*, ghostcell*, bool, bool);
+    bool max_point(lexer*, double, double, double*);
+    void max_emax(lexer*, double&, double&, double&, double&);
+    vector<int> gk_g, gk_i, gk_j;       // the grid and the cell of every gauge (locate_gauges)
+    long gk_gen = -1;
+    double dmass = 0.0;                 // the mass of the log from the devices (N 60: device_mass)
+    bool dmass_set = false;
     ofstream gaugeout;
 
     double tol_eta;

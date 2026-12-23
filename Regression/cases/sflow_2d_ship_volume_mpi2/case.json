@@ -1,0 +1,20 @@
+{
+ "description": "sflow_2d_ship_volume on 2 ranks: the elements of the hull give their volume across the rank border.",
+ "base": "sflow_2d_ship_volume",
+ "np": 2,
+ "files": [
+  "floating.stl"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "mpi"
+ ],
+ "covers": [
+  "sixdof_obj_2D::draft_volume over the ranks"
+ ],
+ "architect": "Hans Bihs"
+}

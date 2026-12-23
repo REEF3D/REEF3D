@@ -1,0 +1,14 @@
+{
+ "description": "A floating elastic strip (REEF3D::CORAL shell on the free surface, fluid_sheet) in regular waves in FNPF 2D (Z 40 1): 4 m of 10 kg/m2, 2 % of the added mass of the waves, D 83 N m, H 0.03 m, T 1.6 s, moored by a soft spring. The fluid step is repeated until the strip and the water are at the same height (2-3 passes); free surface, gauges and REEF3D_CORAL/strip.dat (heights of the nodes, pressures, stresses) compared.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 200,
+ "files": ["coral.txt"],
+ "tags": ["2d", "fnpf", "waves", "floating", "coral", "quick"],
+ "covers": [
+  "CORAL shell elements (coral_shell, coral_shell_mesh; input shell)",
+  "CORAL sheet_flow, sheet_fluid, interface_qn, coupling::sheet_* (input fluid_sheet)",
+  "coral_sheet_fnpf in 2D; fdm_fnpf::lidp in fnpf_fsfbc::dfsfbc; the RK3 stage times lidt",
+  "timeint::solve, accept, retry; the damped Newton and newton_mode of thin shells"
+ ]
+}

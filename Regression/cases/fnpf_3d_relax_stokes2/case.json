@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_dirichlet",
+ "ctrl_set": {
+  "B 98": "2",
+  "B 92": "4",
+  "B 91": "0.06 2.0"
+ },
+ "description": "fnpf_3d_dirichlet with second-order Stokes waves (B 92 4, H 0.06 m, T 2 s) generated in the relaxation zone (B 98 2, B 96 4 8) in place of the inflow face, 300 steps. The CPU run of the two device cases.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave"
+ ],
+ "covers": [
+  "FNPF relaxation zone with second-order Stokes waves (B 92 4, H 0.06 m, T 2 s): the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

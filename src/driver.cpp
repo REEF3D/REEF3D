@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"driver.h"
 #include"nhflow_memory.h"
+#include"nhflow_device_runner.h"
 #include"regression_dump.h"
 #include"ghostcell.h"
 #include"fdm.h"
@@ -40,6 +41,7 @@ Author: Hans Bihs
 #include"seastate_remote.h"
 #include"coral/reef3d/coral_reef3d.h"
 #include"coral/reef3d/coral_fluid_sampler.h"
+#include"fnpf_amr.h"
 
 driver::driver(int& argc, char **argv)
 {
@@ -49,7 +51,7 @@ driver::driver(int& argc, char **argv)
 	if(p->mpirank==0)
     {
     cout<<endl<<"REEF3D (c) 2008-2026 Hans Bihs"<<endl;
-    sprintf(version,"v_261207");
+    sprintf(version,"v_261220");
     cout<<endl<<":: Open-Source Hydrodynamics" <<endl;
     cout<<endl<<version<<endl;
     cout<<endl<<"github branch: "<<BRANCH<<endl;
@@ -282,6 +284,11 @@ void driver::nhflow_driver()
 
     coral_ini();
 
+    // NHFLOW on a device (N 60): the device takes the momentum step and the time step control (nhflow_device_runner.h);
+    // a case it cannot run stays on the CPU step
+    if(nhflow_device_runner::wanted(p))
+    nhflow_device_runner::create(p,d,pgc,pnhfmom,pnhfstep,pflow,preg,pnhfturb,pnhfamr);
+
     // the semi-implicit NHFLOW (A 510 11-13) after the initialisation: with the one-step predictor (A 510 11) on one
     // Cartesian grid, without mesh refinement, CORAL, floating bodies, sediment and DEM, the 3D flags only the grid
     // set-up reads are given back (lexer::flagfree_nhflow_si); always the zero pages of the fields (nhflow_memory.h)
@@ -343,7 +350,7 @@ void driver::coral_ini()
         
         // the fluid at points for CORAL's sampled wave kinematics (fluid_kinematics)
         if(p->A10==3)
-        pcoral->set_sampler(new coral_sampler_fnpf(p,c));
+        pcoral->set_sampler(new coral_sampler_fnpf(p,c,pgc,pfamr));
         
         if(p->A10==5)
         pcoral->set_sampler(new coral_sampler_nhflow(p,d));

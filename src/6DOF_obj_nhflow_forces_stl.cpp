@@ -34,6 +34,7 @@ Author: Hans Bihs
 #include"nhflow_fsf_hull.h"
 #include"nhflow_hullbody.h"
 #include"nhflow_thinbody.h"
+#include"6DOF_prof.h"
 
 bool nhflow_cvbox_load(double &fx, double &fz, double &my, double &x0, double &z0);   // nhflow_cvbox.cpp (NHF_LOAD_BOX)
 void nhflow_cvbox_load_noq(double &fz, double &my);                                     // the same without rho g int Q dt (=2)
@@ -44,6 +45,7 @@ void nhflow_shipbl_loadtri(int, double*, double*, double*, double&);
 
 void sixdof_obj_nhflow::hydrodynamic_forces_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL, bool finalize)
 {
+    sixdof_prof::scope ps_(sixdof_prof::forces);
 	// forcecalc
     // X 13 2: the hull is the top of the water columns, the loads are the column integrals
     if(d->hull!=nullptr)

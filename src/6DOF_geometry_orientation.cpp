@@ -284,13 +284,6 @@ void sixdof_geometry::orient(lexer *p, ghostcell *pgc)
             domdir=3;
         }
 
-        // Center of triangle
-		xc = (x0 + x1 + x2)/3.0;
-		yc = (y0 + y1 + y2)/3.0;
-		zc = (z0 + z1 + z2)/3.0;
-
-        cutnum=0;
-
         // no y-rays in 2D
         if(domdir==2 && p->y_dir==0)
         domdir=0;
@@ -298,6 +291,27 @@ void sixdof_geometry::orient(lexer *p, ghostcell *pgc)
         // degenerate triangle (zero normal): never counted a crossing before either
         if((domdir==1 && nx==0.0) || (domdir==2 && ny==0.0) || (domdir==3 && nz==0.0))
         domdir=0;
+
+        // Three rays from three points inside the triangle, the majority of their parities decides. A single ray
+        // from the centroid runs exactly through an edge or a vertex of another triangle where the surface repeats
+        // itself (the identical columns of a semi-submersible, an array of bodies in one STL, mirror-symmetric
+        // hulls): the triangles at that edge both reject the hit by round-off (or both count it), the parity is
+        // wrong and a triangle whose normal points outward is switched. Three cylinders of a semi in one STL: 114
+        // of 1920 triangles switched, a lateral force and a yaw moment in still water, the FNPF run blew up.
+        // The points are generic (no symmetry of the triangulation maps one onto an edge of another triangle).
+        int oddcount=0;
+
+        for(int sample=0; sample<3; ++sample)
+        {
+        const double b0 = sample==0 ? 0.5477 : (sample==1 ? 0.2133 : 0.2390);
+        const double b1 = sample==0 ? 0.2861 : (sample==1 ? 0.6138 : 0.1694);
+        const double b2 = 1.0 - b0 - b1;
+
+		xc = b0*x0 + b1*x1 + b2*x2;
+		yc = b0*y0 + b1*y1 + b2*y2;
+		zc = b0*z0 + b1*z1 + b2*z2;
+
+        cutnum=0;
 
         if(domdir>0)
         {
@@ -438,8 +452,11 @@ void sixdof_geometry::orient(lexer *p, ghostcell *pgc)
             } // ray cast loop end
         }
 
-        // odd number of crossings -> inside pointing -> switch
-        tri_switch_local[q-tricount_local_displ[p->mpirank]] = (cutnum%2!=0) ? 1 : 0;
+        oddcount += (cutnum%2!=0) ? 1 : 0;
+        } // sample loop end
+
+        // odd number of crossings for the majority of the rays -> inside pointing -> switch
+        tri_switch_local[q-tricount_local_displ[p->mpirank]] = (oddcount>=2) ? 1 : 0;
 	}
 
     pgc->allgatherv_int(tri_switch_local, tricount_local_list[p->mpirank], tri_switch, tricount_local_list, tricount_local_displ);

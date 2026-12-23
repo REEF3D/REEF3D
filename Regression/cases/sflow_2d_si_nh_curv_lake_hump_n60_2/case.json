@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si_nh_curv_lake_hump",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_si_nh_curv_lake_hump",
+ "same_as_rtol": 0.001,
+ "description": "sflow_2d_si_nh_curv_lake_hump on the reference device in single precision (N 60 2): the non-hydrostatic pressure (A 220 2) on the curvilinear grid with wetting and drying (the run-up on the island), within 0.001 of the CPU run (both solves of the coupled system to the relative tolerance 1e-6; solved to 1e-14 the runs agree to 1e-14 after 60 steps; beyond 30 steps the run-up front makes the solver tolerance visible, 5e-3 after 60 steps) (needs patch Metal GPU/SFLOW/0043).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): the non-hydrostatic pressure (A 220 2) on a curvilinear grid with wetting and drying"
+ ],
+ "architect": "Hans Bihs"
+}

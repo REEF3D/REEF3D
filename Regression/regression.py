@@ -78,7 +78,10 @@ TEXT_OUTPUT_GLOBS = [
     "REEF3D_CFD_6DOF/*.dat",
     "REEF3D_CFD_WSFLINE/*.dat",
     "REEF3D_CFD_CPM_Particle/*.dat",
+    "REEF3D_CFD_Beam/*.dat",            # flexible strips (Z 10)
     "REEF3D_CFD_Soil/*.dat",            # soil stress probes (S 216)
+    "REEF3D_CFD_Sound/*.dat",           # underwater sound (W 60): hydrophones, levels, map
+    "REEF3D_RodTree/*.dat",             # rod trees (Z 20)
     "REEF3D_FEM/*.dat",
     "REEF3D_NHFLOW_WSF/*.dat",
     "REEF3D_NHFLOW_ProbePoint/*.dat",
@@ -92,6 +95,7 @@ TEXT_OUTPUT_GLOBS = [
     "REEF3D_NHFLOW_Boom/*.dat",
     "REEF3D_NHFLOW_Log/REEF3D_NHFLOW_tracer*.dat",   # tracers (A 600): log and gauges
     "REEF3D_DEM/*.dat",
+    "REEF3D_NHFLOW_Human/*.dat",        # people in the flood (Z 50): logs and events
     "REEF3D_SFLOW_AMR/*.dat",
     "REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Budget.dat",   # REEF3D::HYDRO volume budget (R 10 - R 50)
     "REEF3D_HYDRO/REEF3D-HYDRO-Gauges.dat",             # REEF3D::HYDRO catchment model (R 100)
@@ -103,6 +107,8 @@ TEXT_OUTPUT_GLOBS = [
     "REEF3D_FNPF_ProbePoint/*.dat",
     "REEF3D_FNPF_WSFLINE/*.dat",
     "REEF3D_FNPF_6DOF/*.dat",
+    "REEF3D_FNPF_Force_ALE/*.dat",      # ALE force gauges (P 85)
+    "REEF3D_FNPF_Runup/*.dat",          # run-up gauges (P 140)
     "REEF3D_SFLOW_WSF/*.dat",
     "REEF3D_SFLOW_ProbePoint/*.dat",
     "REEF3D_SFLOW_WSFLINE/*.dat",
@@ -164,8 +170,9 @@ def load_case(name, _seen=None):
         control = list(b["control_lines"])
         ctrl = list(b["ctrl_lines"])
         files = list(b["files_abs"])
-        # "env": the environment of the base with this case's entries on top (null removes an entry)
-        env = dict(b.get("env", {}))
+        # "env": the NHF_* entries of the base with this case's entries on top (null removes an entry); other
+        # variables (REEF3D_*, e.g. the variant of a base case) are not inherited
+        env = {k: v for k, v in b.get("env", {}).items() if k.startswith("NHF_")}
         env.update(c.get("env", {}))
         c["env"] = {k: v for k, v in env.items() if v is not None}
         # inherit everything that is not specific to the base case's own files/overrides
@@ -173,7 +180,8 @@ def load_case(name, _seen=None):
             if k not in ("name", "dir", "base", "control_lines", "ctrl_lines", "files_abs", "files", "env",
                          "control_set", "ctrl_set", "control_add", "ctrl_add", "description", "covers", "same_as",
                          "same_as_rtol", "same_as_atol", "same_as_skip", "part_of", "remote", "folders_absent",
-                         "folders_present", "files_present", "no_empty_folders"):
+                         "folders_present", "files_present", "no_empty_folders", "check_rtol", "check_atol",
+                         "check_text_skip"):
                 c.setdefault(k, v)
     else:
         control = read_lines(os.path.join(cdir, "control.txt"))
@@ -339,8 +347,10 @@ def run_case(c, args, outroot):
             return finish_run(rundir, info, args)
         remote = (rc, os.path.abspath(rdir))
         info["remote_dir"] = os.path.relpath(rdir, rundir)
-    # the NHF_* test options of the ship branch (environment variables, read once by the solver) come only from the
-    # case's "env", never from the calling shell: a run is the same wherever it is started
+    # "env": {"NAME": "value"} in case.json: environment variables of this case's run. REEF3D_* and other names are
+    # not inherited by cases based on it, the NHF_* test options of the ship branch are (load_case). NHF_* come only
+    # from the case's "env", never from the calling shell (read once by the solver): a run is the same wherever it is
+    # started
     env = {k: v for k, v in os.environ.items() if not k.startswith("NHF_")}
     env.update(c["env"])
     env["REEF3D_REGRESSION_DIR"] = DUMP_DIR
@@ -1001,6 +1011,13 @@ def cmd_check(args):
             ref = json.load(f)
         new = summarize(os.path.join(args.run, n))
         msgs = []
+        # case.json: "check_rtol"/"check_atol" widen the tolerances of this case (single precision on a device: the
+        # round-off differs between builds and platforms; its real check is "same_as"), "check_text_skip":
+        # {"<text file>": [columns]} leaves out columns of noise (e.g. the relative change of the water volume)
+        cs = load_case(n)
+        rtol = max(args.rtol, float(cs.get("check_rtol", 0.0)))
+        atol = max(args.atol, float(cs.get("check_atol", 0.0)))
+        tskip = cs.get("check_text_skip", {})
         if ref["final_count"] != new["final_count"]:
             msgs.append("final step %d vs %d" % (ref["final_count"], new["final_count"]))
         for name, r in ref["fields"].items():
@@ -1011,7 +1028,7 @@ def cmd_check(args):
             scale = r["linf"] * max(r["n"], 1)
             for k in ("l1", "l2", "linf"):
                 sc = r["linf"] if k == "linf" else (r[k] if r[k] else scale)
-                if abs(m[k] - r[k]) > args.atol + args.rtol * max(abs(sc), abs(m[k])):
+                if abs(m[k] - r[k]) > atol + rtol * max(abs(sc), abs(m[k])):
                     msgs.append("%s.%s %.6g vs %.6g" % (name, k, m[k], r[k]))
         for fn, r in ref["text"].items():
             m = new["text"].get(fn)
@@ -1019,7 +1036,9 @@ def cmd_check(args):
                 msgs.append("%s: rows" % fn)
                 continue
             for i, (x, y) in enumerate(zip(r["colabs"], m["colabs"])):
-                if not rel_close(x, y, args.rtol, args.atol):
+                if i in tskip.get(fn, []):
+                    continue
+                if not rel_close(x, y, rtol, atol):
                     msgs.append("%s col %d" % (fn, i))
                     break
         print("%-40s %s" % (n, "ok" if not msgs else "DIFF: " + "; ".join(msgs[:6])))

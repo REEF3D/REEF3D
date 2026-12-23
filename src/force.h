@@ -82,6 +82,11 @@ private:
     int amr_lev = 0;
     double amr_box[6];
     bool amr_own(double,double,double) const;
+    // P 93 1 (with the mesh refinement): the pressure of a piece taken relative to a reference that is
+    // linear in z, p_h = rho_w g (still water level - z) below the still water level.  hyd 0: p,
+    // 1: p - p_h (the pieces of every grid), 2: p_h alone on all pieces of level 0 (its closed surface)
+    int hyd = 0;
+    bool hyd_on(lexer*) const;
     void free_arrays();
     
 	void print_force(lexer*,fdm*,ghostcell*);
@@ -97,8 +102,14 @@ private:
 	int forceprintcount;
     int gcval_press;
     
-    // force
+    // force: pressure + wall shear on the solid surface in the box
     double Fx,Fy,Fz;
+    
+    // rod trees (Z 20): the loads of the colonies rooted in the box (rodtree_coupling::root_force_box)
+    double Fxr,Fyr,Fzr;
+    int nroot;
+    bool rodmsg;
+    void rod_force(lexer*);
     double A_tot,A;
     
     double x1,x2,x3,x4,y1,y2,y3,y4,z1,z2,z3,z4;

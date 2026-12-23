@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si11_flood_island_max_n60_3",
+ "same_as": "sflow_2d_si11_flood_island_max_n60_3",
+ "ctrl_set": {
+  "P 48": "10",
+  "P 49": "0"
+ },
+ "description": "sflow_2d_si11_flood_island_max_n60_3 with a checkpoint every 10 steps (P 48 10, P 49 0): the maxima kept on the device go into the checkpoints (sflow_f::device_max before sflow_print_max::ckpt_fields); the same as the run without checkpoints, and the uninterrupted run of sflow_2d_si11_flood_island_max_n60_3_restart.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "wetdry",
+  "maxima",
+  "device",
+  "checkpoint"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): the maxima of the run on the device in the checkpoints"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_coral_ship",
+ "np": 2,
+ "description": "sflow_2d_coral_ship on two ranks: the sums of the loads and the plane of the squat over the ranks, the same CORAL model on both.",
+ "files": [
+  "floating.stl",
+  "coral.txt"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "coral",
+  "mpi"
+ ],
+ "covers": [
+  "squat_sflow over the ranks"
+ ],
+ "architect": "Hans Bihs"
+}

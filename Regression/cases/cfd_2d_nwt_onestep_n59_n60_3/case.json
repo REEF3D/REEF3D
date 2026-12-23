@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_nwt_onestep_n59",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_2d_nwt_onestep_n59",
+ "description": "cfd_2d_nwt_onestep_n59 (N 40 5 with N 59 1 in the wave tank) with the Godunov convection on the reference device in double (N 60 3): the density of the control volumes (cfk_grho), its slopes (cfk_grslope) and the update with the mass flux (cfk_gtermc), the Godunov state of the density on the faces; `same_as` the CPU run bit for bit",
+ "tags": [
+  "quick",
+  "2d",
+  "waves",
+  "levelset",
+  "device"
+ ],
+ "covers": [
+  "godunov_device with N 59 1: cfk_grho, cfk_grslope, cfk_gtermc",
+  "the face density of interface_width.h as a kernel (cfk_hface, cfk_iwidth)"
+ ]
+}

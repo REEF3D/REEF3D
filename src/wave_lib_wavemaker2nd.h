@@ -89,6 +89,8 @@ public:
     // signal (kin[q][1], as used, i.e. after a B113 correction) at distance x0 from the paddle, progressive and
     // J evanescent modes, all components in the band fmin..fmax (fmax<=0: automatic)
     void make_etatable(lexer*, ghostcell*, double **kin, int ptnum, double h, int shape, double zs, double ze, double x0);
+    // double flap: lower flap hinged at zs (kin[q][1]), upper flap hinged at z2 (kin[q][2], relative to the lower flap)
+    void make_etatable_double(lexer*, ghostcell*, double **kin, int ptnum, double h, double zs, double z2, double ze, double x0);
     double eta_target(double t) const;
     double eta_target_x0() const {return Ex0;}
     bool eta_target_ready() const {return Ent>1;}
@@ -143,6 +145,8 @@ private:
                       const std::vector<shape_t> &shp, const std::vector<int> &col);
     void make_Qtable_impl(lexer*, ghostcell*, double **kin, int ptnum, double h,
                       const std::vector<shape_t> &shp, const std::vector<int> &col);
+    void make_etatable_impl(lexer*, ghostcell*, double **kin, int ptnum, double h,
+                           const std::vector<shape_t> &shp, const std::vector<int> &col, double x0);
 
     std::vector<float> Qtab;
     std::vector<double> Etab;

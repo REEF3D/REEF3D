@@ -16,7 +16,7 @@
  "ctrl_set": {
   "I 45": "20"
  },
- "description": "the restart of cfd_3d_net_wall_ckpt from its checkpoint at step 20 (I 45 20), with its outputs copied in (cut back to step 20 and continued): the quasi-static wall net without a body (sixdof_void blob), its force file continued; regression.py ranks: the final state and the text outputs bitwise those of the uninterrupted run.",
+ "description": "the restart of cfd_3d_net_wall_ckpt from its checkpoint at step 20 (I 45 20), with its outputs copied in (cut back to step 20 and continued): the quasi-static wall net without a body (sixdof_void blob), its force file continued; regression.py ranks: the final state and the text outputs bitwise those of the uninterrupted run. The nets and lines of X 320 and X 310 are those of REEF3D::CORAL (patch CORAL/0202 on).",
  "tags": [
   "3d",
   "net",
@@ -25,6 +25,6 @@
  ],
  "covers": [
   "sixdof_void::ckpt_state (fixed nets)",
-  "net_barQuasiStatic::ckpt_state"
+  "coral_sixdof_net::ckpt_state"
  ]
 }

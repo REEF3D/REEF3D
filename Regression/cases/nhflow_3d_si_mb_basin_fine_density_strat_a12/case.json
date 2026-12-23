@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_si_mb_basin_fine_density_strat",
+ "ctrl_set": {
+  "A 510": "12"
+ },
+ "description": "nhflow_3d_si_mb_basin_fine_density_strat with the hydrostatic semi-implicit step A 510 12 (SSP-RK2 predictor, estimate pass) of nhflow_amr::si_step: the CPU run of the device cases `_n60_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "tracers",
+  "density"
+ ],
+ "covers": [
+  "the tracers and the density of the multi-block grid with A 510 12 (nhflow_amr::si_tracer)"
+ ],
+ "architect": "Hans Bihs"
+}

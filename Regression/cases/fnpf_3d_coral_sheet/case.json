@@ -1,0 +1,13 @@
+{
+ "description": "A flexible mat (REEF3D::CORAL shell on the free surface, fluid_sheet) in regular waves in FNPF 3D: 3 m x 1.8 m of 12 kg/m2, D 92 N m, with a rigid 5 kg float attached to it, moored by two springs, its facets not aligned with the cells; H 0.04 m, T 1.6 s. Free surface, gauges and REEF3D_CORAL/mat.dat compared.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 150,
+ "files": ["coral.txt"],
+ "tags": ["3d", "fnpf", "waves", "floating", "coral"],
+ "covers": [
+  "coral_sheet_fnpf in 3D: facets clipped by the cells",
+  "shell nodes on a rigid body (attach) with a sheet on the water",
+  "sheet_flow of polygons in finite depth"
+ ]
+}

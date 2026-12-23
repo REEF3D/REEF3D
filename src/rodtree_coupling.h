@@ -76,7 +76,19 @@ public:
     void amr_sample(lexer*, fdm*, const std::function<bool(const double*)> &mine);
     void amr_spread(lexer*, fdm*, const std::function<void(const double*,int*)> &width);
 
+    // loads of the rods on their supports, e.g. marine growth attached to a pile (P 81 in NHFLOW):
+    // the force of the colonies on their root joints (-F of the joint to the world frame, the same as
+    // base_force, times the colony weight of representative colonies), summed over the roots whose
+    // attachment point lies in the box xs..xe, ys..ye, zs..ze.  F: Fx, Fy, Fz.  Returns the number
+    // of roots in the box.  The structure is replicated on every rank: no sum over the ranks.
+    int root_force_box(double xs, double xe, double ys, double ye, double zs, double ze, double *F) const;
+
+    // the rod-tree coupling of this run (one per run, NHFLOW or CFD), nullptr without Z 20
+    static const rodtree_coupling* active() {return act;}
+
 private:
+    static const rodtree_coupling *act;
+
     void ini_points(lexer*, ghostcell*);
     void reduce_samples(ghostcell*);
     void apply_samples();

@@ -1,0 +1,26 @@
+{
+ "base": "nhflow_3d_si_mb_river_open_faces_a12_a512",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "description": "nhflow_3d_si_mb_river_open_faces_a12_a512 on the reference device in single precision (N 60 2): A 512 2 on the blocks of the device (the explicit horizontal diffusion of nhk_srhs, the vertical one in the column operator).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "multiblock",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): the semi-implicit step of the blocks with A 512 2"
+ ],
+ "architect": "Hans Bihs",
+ "same_as": "nhflow_3d_si_mb_river_open_faces_a12_a512",
+ "same_as_rtol": 0.0002,
+ "check_rtol": 0.0001,
+ "check_text_skip": {
+  "REEF3D_NHFLOW_AMR/REEF3D_NHFLOW_AMR_log.dat": [
+   8
+  ]
+ }
+}

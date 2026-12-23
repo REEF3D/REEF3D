@@ -71,6 +71,14 @@ private:
     double acc[2];
     unsigned long long ckid;
     
+    // S 147: wave-related mixing of the suspended load (van Rijn 2007), from running statistics of each column:
+    // mean and variance of eta and of the near-bed velocity (exponential average over S 148 wave periods);
+    // EWB the mixing near the bed (z < delta_s), EWX in the upper half of the column, EWD delta_s
+    void wavemix(lexer*, fdm_nhf*, ghostcell*);
+    double esed(lexer*, fdm_nhf*, int, int, int, double);
+    slice4 WEM,WEV,WUM,WUV,WVM,WVV,EWB,EWX,EWD;
+    int wm_ini;
+    
     int count;
 };
 
