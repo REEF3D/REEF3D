@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #ifndef CORAL_VTP_H_
 #define CORAL_VTP_H_
 
+#include"coral/core/coral_types.h"
 #include<string>
 
 namespace coral
@@ -33,7 +34,7 @@ namespace coral
     class model;
 
     // false if the file cannot be written
-    bool write_vtp(const model&, const std::string &file);
+    bool write_vtp(const model&, const std::string &file, const Vec3 &origin=Vec3::Zero());     // origin: added to the points
 }
 
 #endif

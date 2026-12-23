@@ -449,6 +449,19 @@ Architect: Hans Bihs
 //        below; members meeting at a point share the node; end1/end2 put an end on a body or the ground)
 //   point_mass <body> mass <m> [inertia <Ixx Iyy Izz>] [at <x y z>]
 //        (added to a body, e.g. a node; with at: rigidly attached at that global point)
+//   shell <name> plate <x0 y0 z0> size <Lx> <Ly> cells <nx> <ny> | cylinder <xc yc> radius <R> z <z0> <z1> cells <nc> <nz>
+//        [bottom <nr> [tip <z>]] | mesh <file> [scale <s>] [rotz <deg>] [at <x y z>]
+//        (E <E> nu <nu> t <t> rho <rho> | Cm <Cm> D <D> mass <m> [nu <nu>] [t <t>]) [fabric] [beta <b>]
+//        [clamp <x0 x1 y0 y1 z0 z1>] [support <x|y|z|xy|xz|yz|xyz> <box>] [attach <body> <box>] [node <name> <x y z>]
+//        [sensor <name> <x y z>]
+//        (thin shell or plate, coral_shell.h: a horizontal plate, a vertical cylinder, open or closed below by a flat or
+//        conical bottom of nr rings, or a mesh file (.obj lines v and f with 3 or 4 nodes, .stl); the material, or the
+//        membrane stiffness Cm = E t/(1 - nu^2) [N/m], the bending stiffness D [N m] and the mass per area; fabric: a
+//        constant-strain membrane for cloth and foil; beta:
+//        stiffness-proportional damping [s]; clamp: the nodes in the box are held on the ground, support: their
+//        displacements only, attach: they belong to a rigid body; a bound '*' of a box is open; node: the node nearest
+//        to the point gets the name, as a body for mooring lines, springs and forces (the others are <shell>:<i>); clamp,
+//        support, attach, node and sensor can be repeated; channels <name>_vonMises_max, <name>_<sensor>_x _y _z)
 //   superelement <name> members <m1> [<m2> ...] [modes <n>] [zeta <z>] [beta <b>]
 //        (the listed members form a Craig-Bampton superelement instead of frame members: ends on the
 //        ground clamped, ends on bodies are the interface; n fixed-interface modes (10), modal damping
@@ -657,6 +670,7 @@ namespace coral
     class fluid_load;
     class sampled_kinematics;
     class member_fluid_load;
+    class shell;
 
     struct run_settings
     {
@@ -721,6 +735,7 @@ namespace coral
         bool sample_bed = false;                            // the fluid's bed under the points (slam: the depth of the celerity)
         struct fluid_member_spec {member_fluid_load *load = nullptr; int n = 0;};
         std::vector<fluid_member_spec> fluid_members;       // fluid_member
+        std::map<std::string, shell*> shells;               // shell <name>
         Vec3 fluid_origin = Vec3::Zero();
         std::string fluid_record;                           // fluid_coupling record <file>
         int fluid_order = 2;

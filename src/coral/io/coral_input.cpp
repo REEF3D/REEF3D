@@ -69,6 +69,8 @@ Architect: Hans Bihs
 #include"coral/aero/coral_lifting.h"
 #include"coral/hydro/coral_hull_calm.h"
 #include"coral/structure/coral_beam.h"
+#include"coral/structure/coral_shell.h"
+#include"coral/structure/coral_shell_mesh.h"
 #include"coral/aero/coral_rotor.h"
 #include"coral/aero/coral_rotor_tune.h"
 #include"coral/control/coral_turbine_controller.h"
@@ -195,7 +197,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
     static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "contact", "winch", "transfer", "linear6", "force", "drag", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
-        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam"};
+        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam",
+        "shell"};
     for(const auto &l : lines)
     {
         items.push_back(item{l.first, l.second});
@@ -595,6 +598,94 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 m.add_load(std::move(se));
             }
             catch(const std::exception &e) {it.fail(e.what());}
+        }
+        // shells and plates (their nodes are bodies)
+        for(const item &it : items)
+        {
+            if(it.t[0] != "shell") continue;
+            shell_spec sp;
+            sp.name = it.word(1);
+            if(shells.count(sp.name)) it.fail("shell '" + sp.name + "' defined twice");
+            const std::string type = it.word(2);
+            const auto bound = [&](int i, double open) {return it.word(i)=="*" ? open : it.num(i);};
+            const auto box = [&](int i)
+            {
+                shell_box b;
+                for(int q=0; q<3; ++q)
+                {
+                    b.lo(q) = bound(i + 2*q, -1.0e30);
+                    b.hi(q) = bound(i + 2*q + 1, 1.0e30);
+                }
+                return b;
+            };
+            const auto after = [&](const char *key)
+            {
+                const int i = it.find(key);
+                if(i < 0) it.fail(std::string("'") + key + "' is required");
+                return i + 1;
+            };
+            std::vector<std::pair<std::string, Vec3>> sensors;
+            try
+            {
+                if(type=="plate")
+                {
+                    const int s = after("size"), c = after("cells");
+                    sp.mesh = shell_mesh::plate(it.vec(3), Vec3(it.num(s), 0.0, 0.0), Vec3(0.0, it.num(s+1), 0.0), (int)it.num(c), (int)it.num(c+1));
+                }
+                else if(type=="cylinder")
+                {
+                    const int z = after("z"), c = after("cells");
+                    const double z0 = it.num(z);
+                    const int nr = (int)it.get("bottom", 0.0);
+                    if(it.has("bottom") && nr < 1) it.fail("bottom <nr>: at least one ring");
+                    sp.mesh = shell_mesh::cylinder(it.num(3), it.num(4), it.need("radius"), z0, it.num(z+1), (int)it.num(c), (int)it.num(c+1), nr, it.get("tip", z0));
+                }
+                else if(type=="mesh")
+                {
+                    sp.mesh = shell_mesh::read(path(it.word(3)));
+                    sp.mesh.transform(it.get("scale", 1.0), matrix_from_euler(Vec3(0.0, 0.0, it.get("rotz", 0.0)*deg)), it.vec("at", Vec3::Zero()));
+                }
+                else
+                    it.fail("plate, cylinder or mesh expected");
+                if(it.has("E"))
+                {
+                    if(it.has("Cm") || it.has("D")) it.fail("either E, nu, t and rho, or Cm, D and mass");
+                    sp.section = shell_section::isotropic(it.need("E"), it.need("nu"), it.need("t"), it.need("rho"));
+                }
+                else
+                {
+                    sp.section.Cm = it.need("Cm");
+                    sp.section.D = it.need("D");
+                    sp.section.m = it.need("mass");
+                    sp.section.nu = it.get("nu", 0.3);
+                    sp.section.t = it.get("t", 0.0);
+                }
+                if(!(sp.section.Cm > 0.0) || !(sp.section.D > 0.0) || !(sp.section.m > 0.0) || sp.section.nu < 0.0 || sp.section.nu >= 0.5)
+                    it.fail("stiffnesses and mass > 0, 0 <= nu < 0.5 needed");
+                sp.section.fabric = it.has("fabric");
+                sp.beta = it.get("beta", 0.0);
+                for(int i=it.find("clamp"); i>=0; i=it.find("clamp", i+1))
+                    sp.clamp.push_back(box(i+1));
+                for(int i=it.find("support"); i>=0; i=it.find("support", i+1))
+                {
+                    const std::string d = it.word(i+1);
+                    if(d.empty() || d.find_first_not_of("xyz") != std::string::npos) it.fail("support: the displacements held, e.g. z or xyz");
+                    sp.support.push_back({box(i+2), {d.find('x')!=std::string::npos, d.find('y')!=std::string::npos, d.find('z')!=std::string::npos}});
+                }
+                for(int i=it.find("attach"); i>=0; i=it.find("attach", i+1))
+                    sp.attach.push_back({box(i+2), body_of(it, it.word(i+1))});
+                for(int i=it.find("node"); i>=0; i=it.find("node", i+1))
+                    sp.alias.emplace_back(it.word(i+1), it.vec(i+2));
+                shell &sh = add_shell(m, sp);
+                for(int i=it.find("sensor"); i>=0; i=it.find("sensor", i+1))
+                    sh.sensor(it.word(i+1), it.vec(i+2));
+                shells[sp.name] = &sh;
+            }
+            catch(const std::exception &e)
+            {
+                if(std::string(e.what()).rfind("CORAL input", 0)==0) throw;
+                it.fail(e.what());
+            }
         }
         for(const item &it : items)
         {
@@ -3690,7 +3781,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="statistics" && k!="waves" && k!="body" && k!="joint"
                 && k!="section" && k!="member" && k!="point_mass" && k!="static" && k!="modes"
                 && k!="superelement" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
-                && k!="point" && k!="line_type" && k!="bathymetry" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake")
+                && k!="point" && k!="line_type" && k!="bathymetry" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake"
+                && k!="shell")
             it.fail("unknown keyword");
     }
     // all hydro loads with excitation fluid and no lag of their own follow the fluid by the same lag, the largest they

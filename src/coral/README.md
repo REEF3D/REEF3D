@@ -15,7 +15,7 @@ Architect: Hans Bihs
 | folder | content |
 |---|---|
 | `core/` | types, rotations, the multibody model (bodies, nodes, DOF numbering), constraints and joints, assembly, time integration (generalized-α), linear solvers |
-| `structure/` | structural elements: rigid body, point mass, spring/damper, contact (fenders, supports, mating cones), winch, mass transfer, nonlinear beam, linear frame, modal body, Craig-Bampton superelement, drivetrain |
+| `structure/` | structural elements: rigid body, point mass, spring/damper, contact (fenders, supports, mating cones), winch, mass transfer, nonlinear beam, linear frame, thin shells and plates, modal body, Craig-Bampton superelement, drivetrain |
 | `linear/` | eigenanalysis, linearisation about an operating point, Campbell diagrams, multi-blade coordinate transform |
 | `wind/` | wind fields: steady and sheared inflow, IEC gusts and direction changes, turbulence generation (Kaimal, Mann), field interpolation |
 | `aero/` | airfoil polars, blade element momentum with corrections, dynamic inflow, dynamic stall, tower and nacelle influence; later vortex wake |

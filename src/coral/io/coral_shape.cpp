@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"coral/io/coral_shape.h"
 #include"coral/core/coral_model.h"
 #include"coral/io/coral_input.h"
+#include"coral/structure/coral_shell.h"
 #include"coral/structure/coral_beam.h"
 #include"coral/aero/coral_rotor_aero.h"
 #include"coral/aero/coral_lifting.h"
@@ -145,6 +146,26 @@ void structure_shape(const model &m, double t, shape_mesh &o, int sides)
     };
 
     // the members of the loads
+    // the shells: their cells as they are
+    for(const auto &l : m.load_list)
+        if(const auto *sh = dynamic_cast<const shell*>(l.get()))
+        {
+            const int i0 = (int)o.points.size();
+            for(int i=0; i<sh->nnode(); ++i)
+            {
+                o.points.push_back(sh->position(m, i));
+                o.body.push_back(sh->node(i).body);
+            }
+            for(int c=0; c<sh->ncell(); ++c)
+            {
+                const std::vector<int> &v = sh->cell(c);
+                for(size_t k=2; k<v.size(); ++k)
+                {
+                    o.tri.push_back({i0 + v[0], i0 + v[k-1], i0 + v[k]});
+                    o.part.push_back(shape_mesh::hull);
+                }
+            }
+        }
     std::vector<tube_shape> tubes;
     for(const auto &l : m.load_list)
     {
