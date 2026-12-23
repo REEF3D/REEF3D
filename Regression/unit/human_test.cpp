@@ -102,7 +102,7 @@ int main()
 
     struct walkcase {const char *what; double H, M; bool f; double v, d, vmin, vmax;};
     for(const walkcase &w : std::vector<walkcase>{{"stands",1.80,82.0,false,0.0,0.0,-0.02,0.02},{"walks 1.2 m/s",1.80,82.0,false,1.2,0.0,1.0,1.4},{"walks 1.2 m/s, woman",1.62,58.0,true,1.2,0.0,1.0,1.4},
-         {"walks 0.8 m/s, child",1.35,32.0,false,0.8,0.0,0.6,1.0},{"wades 0.8 m/s in 0.45 m",1.80,82.0,false,0.8,0.45,0.6,1.0},{"wades 0.5 m/s in 0.9 m",1.62,58.0,true,0.5,0.9,0.25,0.65}})
+         {"walks 0.8 m/s, child",1.35,32.0,false,0.8,0.0,0.6,1.0},{"wades 0.8 m/s in 0.45 m",1.80,82.0,false,0.8,0.45,0.6,1.0},{"wades 1.4 m/s in 0.1 m, woman",1.62,58.0,true,1.4,0.1,1.1,1.5},{"wades 0.5 m/s in 0.9 m",1.62,58.0,true,0.5,0.9,0.25,0.65}})
     {
         sim s(w.H,w.M,w.f);
         double x0 = 0.0;
@@ -183,6 +183,24 @@ int main()
         double back = 0.0;
         for(int n=0; n<12000; ++n) {s.water(0.9,vec::Zero()); s.m.vwant = vec2(0.6,0.0); s.step(); back = std::min(back,s.b.com(0));}
         check(s.m.falls()==0 && back>-0.05 && s.b.com(0)>2.5,"walks off in 0.9 m: " + num(s.b.com(0)/12.0) + " m/s, back at most " + num(-back) + " m");
+    }
+    {
+        // the gait at 1.3 m/s: long steps, both feet on the ground between them, the knee bends in the swing, the hip extends
+        sim s(1.75,75.0,false);
+        double x0 = 0.0, knee = 0.0, hip = 1.0, both = 0.0; int n0 = 0;
+        for(int n=0; n<10000; ++n)
+        {
+            s.m.vwant = vec2(n<300 ? 0.0 : 1.3,0.0); s.step();
+            if(n==4000) {x0 = s.b.com(0); n0 = s.m.steps();}
+            if(n>=4000)
+            {
+                knee = std::max(knee,s.b.q(human_body::KNEE_R)); hip = std::min(hip,s.b.q(human_body::HIP_R_P));
+                both += (s.b.footload[0]>15.0 && s.b.footload[1]>15.0)/6000.0;
+            }
+        }
+        const double L = (s.b.com(0)-x0)/std::max(1,s.m.steps()-n0);
+        check(s.m.falls()==0 && L>0.50 && knee>0.75 && hip<-0.08 && both>0.12 && both<0.30,"gait at 1.3 m/s: steps of " + num(L,"%.2f") + " m, both feet down "
+              + num(100.0*both,"%.0f") + " %, knee " + num(57.3*knee,"%.0f") + " deg in the swing, hip " + num(57.3*hip,"%.0f") + " deg at the end of the stance");
     }
     // a slope of 0.2: up, across, down
     for(int k=0; k<3; ++k)

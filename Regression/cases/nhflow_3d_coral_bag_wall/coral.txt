@@ -1,0 +1,9 @@
+# a closed bag as a wall of the water
+# Architect: Hans Bihs
+gravity 0 0 -9.81
+rho 1000
+fluid_coupling origin 0 0 1.5
+fluid_kinematics
+cloth_type fabric Et 5.0e5 mass 1.0 rho 1140
+bag cage type fabric circular 1 1.2 R 0.38 top 0.03 depth 0.3 cone 0.3 4 n 24 3 attach ground head 0 pump -0.05 0 0.3 wall
+time dt 1.0 end 100

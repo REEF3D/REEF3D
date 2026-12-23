@@ -1,0 +1,21 @@
+{
+ "description": "sflow_2d_ship_volume_amr on 2 ranks.",
+ "base": "sflow_2d_ship_volume_amr",
+ "np": 2,
+ "files": [
+  "floating.stl"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "mpi",
+  "amr"
+ ],
+ "covers": [
+  "sixdof_obj::hull_volume and sflow_amr::ship_loads over the ranks"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_membrane_sharp_flex",
+ "description": "NHFLOW 3D flexible membrane bag with 'mobility sharp' and the iterated coupling: the projection of each stage repeated until the velocities of the fabric the water sees agree, loads as the exact partner of the wall velocities, no added mass; filling 0.9, no stiffness in compression.",
+ "np": 2,
+ "steps": 60,
+ "files": [
+  "membrane.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "membrane",
+  "flexible",
+  "current",
+  "mpi"
+ ],
+ "covers": [
+  "coral_thin_wall (seen, sharp_walls, sharp_loads, smooth, sharp_robin)",
+  "nhflow_thinbody::link_work, refresh, lid potential of enclosed columns",
+  "nhflow_forcing::projection",
+  "coral_iqn_ils"
+ ],
+ "architect": "Hans Bihs"
+}

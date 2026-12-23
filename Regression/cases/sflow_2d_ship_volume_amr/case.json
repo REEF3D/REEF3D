@@ -1,0 +1,22 @@
+{
+ "description": "sflow_2d_ship_volume with one level of mesh refinement moving with the barge (A 210 3, G 1 1, G 12): the volume of the hull on the patch cells, and the loads and the squat on level 0 from the mean pressure of the patches.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 40,
+ "files": [
+  "floating.stl"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "amr"
+ ],
+ "covers": [
+  "sixdof_obj::hull_volume on the patches",
+  "sflow_amr::ship_loads"
+ ],
+ "architect": "Hans Bihs"
+}
