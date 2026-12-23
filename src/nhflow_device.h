@@ -362,6 +362,7 @@ private:
     void stage(lexer*,int s);
     void wave_targets(lexer*);
     void ghost(int g,int a,bool rest=false,long off=0);   // off: a sub-array of a (the extra stresses)
+    void ghosts(const int *g,const int *a,int m);         // the lists g[] on the arrays a[], up to six in one launch
     //  a byte slice (NB_WET, NB_DEEP) with the list NG_WET
     void ghostb(int b);
     //  nhflow_fsf_f::wetdry after the level of a stage (A 540 1): Eo the level of the output, UHi .. the momenta of the
@@ -451,6 +452,7 @@ private:
     bool chk_rows = getenv("REEF3D_NHFLOW_DEVICE_CHECK")!=nullptr;
     void sigma(lexer*,int Ei);    // the sigma metrics of the stage input
     void project(lexer*,int UHo,int VHo,int WHo,double alpha);
+    void vel_arrays(int *a,int UHo,int VHo,int WHo) const;  // the ten arrays of velcalc (nhk_vel, nhk_momv, nhk_pvelv)
     void host_solve(lexer*);
     void device_solve(lexer*);
 
@@ -466,6 +468,15 @@ private:
     //  the Krylov solve with the scalars on the host and a wait at every dot product (reefmg_device::krylov), not
     //  on the device (krylov_gpu)
     bool khost = getenv("REEF3D_NHFLOW_DEVICE_HOSTKRYLOV")!=nullptr;
+    // fused launches of the explicit step (several ghost cell lists, nhk_mom + nhk_vel, nhk_pvel + nhk_vel, nhk_rmgback +
+    // nhk_padd); REEF3D_NHFLOW_DEVICE_UNFUSED=1: one launch each, as before (timing; the same numbers)
+    bool fuse = getenv("REEF3D_NHFLOW_DEVICE_UNFUSED")==nullptr;
+    // REEF3D_NHFLOW_DEVICE_PLAG=1 (trial, off): the coarse levels and factorisations of the pressure hierarchy from the
+    // first stage of the step in its later stages, while no column is dry (with wetting and drying the active rows
+    // change between the stages and the solve misses its tolerance); BiCGStab keeps the rows of the stage
+    bool plag = getenv("REEF3D_NHFLOW_DEVICE_PLAG")!=nullptr;
+    bool anydry=true;       // a dry column at the end of the step before (reduce)
+    int pstage=0;           // the stage of the step
     bool rmgfuse=false;     // nhk_pmat writes the rows into level 0 of the hierarchy (no nhk_rmgrows)
     long psolves=0, piters=0;
     double pworst=0.0;

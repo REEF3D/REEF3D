@@ -2313,6 +2313,70 @@ void nhflow_device::ghost(int g, int a, bool rest, long off)
     run(NHK_ghost,H);
 }
 
+// the lists g[] of the step on the arrays a[] (different arrays: the order does not matter), the one-pass lists up to six
+// in one launch (nhk_ghostm)
+void nhflow_device::ghosts(const int *g, const int *a, int m)
+{
+    int fg[6], fa[6];
+    int nf = 0;
+
+    auto send = [&]()
+    {
+        if(nf==1)
+        ghost(fg[0],fa[0]);
+
+        if(nf>1)
+        {
+        nhf_host_par H = *H0;
+        long tot = 0;
+
+        for(int t=0; t<6; ++t)
+        {
+        const long n = t<nf ? (gfull ? gn[fg[t]] : gnt[fg[t]]) : 0;
+        H.a[4*t]   = t<nf ? int(offF[fa[t]]) : 0;
+        H.a[4*t+1] = t<nf ? int(offI[NI_GL] + gl[fg[t]]) : 0;
+        H.a[4*t+2] = t<nf ? int(offF[NA_GC] + gc[fg[t]]) : 0;
+        H.a[4*t+3] = int(n);
+        tot += n;
+        }
+
+        H.n = int(tot);
+        run(NHK_ghostm,H);
+        }
+
+        nf = 0;
+    };
+
+    for(int t=0; t<m; ++t)
+    {
+        const long n = gfull ? gn[g[t]] : gnt[g[t]];
+
+        if(n<=0)
+        continue;
+
+        if(!fuse || gtwo[g[t]])
+        {
+        ghost(g[t],a[t]);
+        continue;
+        }
+
+        fg[nf] = g[t];
+        fa[nf] = a[t];
+        ++nf;
+
+        if(nf==6)
+        send();
+    }
+
+    send();
+}
+
+void nhflow_device::vel_arrays(int *a, int UHo, int VHo, int WHo) const
+{
+    a[0]=offF[UHo]; a[1]=offF[VHo]; a[2]=offF[WHo]; a[3]=offF[NA_U]; a[4]=offF[NA_V]; a[5]=offF[NA_W];
+    a[6]=offF[NA_WL]; a[7]=offB[NB_F4]; a[8]=offB[NB_WET]; a[9]=offB[NB_DEEP];
+}
+
 // a byte slice (the wet and deep flags) with the list of gcsl_start4Vint 50
 void nhflow_device::ghostb(int b)
 {
@@ -2576,6 +2640,8 @@ void nhflow_device::stage(lexer *p, int s)
     form = 1;
     }
 
+    pstage = s;
+
     nhf_host_par H = *H0;
     H.dt = p->dt;
     H.c0 = c0;
@@ -2639,8 +2705,10 @@ void nhflow_device::stage(lexer *p, int s)
     run(NHK_fzero,K);
     }
 
-    ghost(NG_FXE,NA_FXE);
-    ghost(NG_FYE,NA_FYE);
+    {
+    const int gg[2] = {NG_FXE,NG_FYE}, ga[2] = {NA_FXE,NA_FYE};
+    ghosts(gg,ga,2);
+    }
 
     // the continuity fluxes of the boundary faces of the open edges (ghostcell::start1V 14, start2V 14)
     if(!ofl.empty())
@@ -2663,21 +2731,20 @@ void nhflow_device::stage(lexer *p, int s)
     if(ne>0)
     edgewl(Eo);
 
-    ghost(NG_ETA,NA_WL);
-    ghost(NG_ETA,Eo);
-    ghost(NG_DET,NA_DET);
+    {
+    const int gg[3] = {NG_ETA,NG_ETA,NG_DET}, ga[3] = {NA_WL,Eo,NA_DET};
+    ghosts(gg,ga,3);
+    }
 
     // wetting and drying (nhflow_fsf_f::wetdry at the end of rk2_step, rk3_step): the flags of the stage output
     wetdry(Eo,UHi,VHi,WHi);
 
     // the ghost faces of the momentum fluxes (aij_U, _V, _W of phase_M), of U and V at the walls with the pressure of
     // the level of the stage output, which the CPU step has in eta when it builds them
-    ghost(NG_FXV,NA_FXV);
-    ghost(NG_FXW,NA_FXW);
-    ghost(NG_FYU,NA_FYU);
-    ghost(NG_FYW,NA_FYW);
-    ghost(NG_FXU,NA_FXU);
-    ghost(NG_FYV,NA_FYV);
+    {
+    const int gg[6] = {NG_FXV,NG_FXW,NG_FYU,NG_FYW,NG_FXU,NG_FYV}, ga[6] = {NA_FXV,NA_FXW,NA_FYU,NA_FYW,NA_FXU,NA_FYV};
+    ghosts(gg,ga,6);
+    }
     wallp(NA_FXU,Eo,NA_DFXD,0,int(gwx.size()/3));
     wallp(NA_FYV,Eo,NA_DFYD,int(gwx.size()),int(gwy.size()/3));
 
@@ -2710,9 +2777,10 @@ void nhflow_device::stage(lexer *p, int s)
     run(NHK_fz,K);
     }
 
-    ghost(NG_FZU,NA_FZU);
-    ghost(NG_FZV,NA_FZV);
-    ghost(NG_FZW,NA_FZW);
+    {
+    const int gg[3] = {NG_FZU,NG_FZV,NG_FZW}, ga[3] = {NA_FZU,NA_FZV,NA_FZW};
+    ghosts(gg,ga,3);
+    }
 
     // the momenta of the stage
     {
@@ -2735,6 +2803,14 @@ void nhflow_device::stage(lexer *p, int s)
     a[44] = tm>0 ? int(offF[s==rk-1 ? NA_WL : NA_WLN]) : 0;
     a[45]=offF[NA_DZP]; a[46]=offF[NA_SGZ]; a[47] = tm>0 ? int(offF[NA_TC]) : 0;
     a[48] = fcon ? int(offF[NA_FC]) : -1;
+
+    // ... with the velocities in the same pass (nhk_momv), unless the implicit diffusion comes in between
+    if(fuse && !dif)
+    {
+    vel_arrays(a+50,UHo,VHo,WHo);
+    run(NHK_momv,K);
+    }
+    else
     run(NHK_mom,K);
     }
 
@@ -2743,36 +2819,35 @@ void nhflow_device::stage(lexer *p, int s)
     diffuse(p,H,UHi,VHi,WHi,UHo,VHo,WHo);
 
     // the velocities
+    if(!fuse || dif)
     {
     nhf_host_par K = H;
     cells(K,0,H.knox,0,H.knoy,0,H.knoz);
-    int *a = K.a;
-    a[0]=offF[UHo]; a[1]=offF[VHo]; a[2]=offF[WHo]; a[3]=offF[NA_U]; a[4]=offF[NA_V]; a[5]=offF[NA_W];
-    a[6]=offF[NA_WL]; a[7]=offB[NB_F4]; a[8]=offB[NB_WET]; a[9]=offB[NB_DEEP];
+    vel_arrays(K.a,UHo,VHo,WHo);
     run(NHK_vel,K);
     }
 
-    ghost(NG_U,NA_U);
-    ghost(NG_V,NA_V);
+    // (the ghost cells of W before the pairs of U and V: other arrays)
+    const int gvel[3] = {NG_U,NG_V,NG_W}, avel[3] = {NA_U,NA_V,NA_W};
+    ghosts(gvel,avel,3);
     pair(NA_U,NA_V);
-    ghost(NG_W,NA_W);
 
     // the projection (phase_P: velcalc, the projection, velcalc)
     if(nh)
     {
+    // (with the velocities in the pass of the corrections: nhk_pvelv)
     project(p,UHo,VHo,WHo,H.alf);
 
+    if(!fuse)
+    {
     nhf_host_par K = H;
     cells(K,0,H.knox,0,H.knoy,0,H.knoz);
-    int *a = K.a;
-    a[0]=offF[UHo]; a[1]=offF[VHo]; a[2]=offF[WHo]; a[3]=offF[NA_U]; a[4]=offF[NA_V]; a[5]=offF[NA_W];
-    a[6]=offF[NA_WL]; a[7]=offB[NB_F4]; a[8]=offB[NB_WET]; a[9]=offB[NB_DEEP];
+    vel_arrays(K.a,UHo,VHo,WHo);
     run(NHK_vel,K);
+    }
 
-    ghost(NG_U,NA_U);
-    ghost(NG_V,NA_V);
+    ghosts(gvel,avel,3);
     pair(NA_U,NA_V);
-    ghost(NG_W,NA_W);
     }
 
     // the relaxation zones on the stage output (phase_E: U_relax, V_relax, W_relax after the ghost cells of the
@@ -2793,10 +2868,11 @@ void nhflow_device::stage(lexer *p, int s)
     run(NHK_wrelax,K);
     }
 
-    ghost(NG_UH,UHo);
-    ghost(NG_VH,VHo);
+    {
+    const int gg[3] = {NG_UH,NG_VH,NG_WH}, ga[3] = {UHo,VHo,WHo};
+    ghosts(gg,ga,3);
+    }
     pair(UHo,VHo);
-    ghost(NG_WH,WHo);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -3243,17 +3319,32 @@ void nhflow_device::project(lexer *p, int UHo, int VHo, int WHo, double alpha)
     else
     host_solve(p);
 
+    // P += PCORR (the device solve has done it with the copy of the solution: nhk_rmgbadd)
+    if(rmg==nullptr || !fuse)
+    {
     cells(K,0,K.knox,0,K.knoy,0,K.knoz+1);
     a[0]=offF[NA_P]; a[1]=offF[NA_PC]; a[2]=offB[NB_F7]; a[3]=offB[NB_WET]; a[4]=offB[NB_DEEP];
     run(NHK_padd,K);
+    }
 
-    ghost(NG_P,NA_P);
-    ghost(NG_P,NA_PC);
+    {
+    const int gg[2] = {NG_P,NG_P}, ga[2] = {NA_P,NA_PC};
+    ghosts(gg,ga,2);
+    }
 
     cells(K,0,K.knox,0,K.knoy,0,K.knoz);
     a[0]=offF[NA_PC]; a[1]=offF[NA_SGX]; a[2]=offF[NA_SGY]; a[3]=offF[NA_DXP]; a[4]=offF[NA_DYP]; a[5]=offF[NA_DZN];
     a[6]=offF[NA_WL]; a[7]=offF[UHo]; a[8]=offF[VHo]; a[9]=offF[WHo];
     a[10]=offB[NB_F4]; a[11]=offB[NB_WET]; a[12]=offB[NB_DEEP]; a[13]=offB[NB_FS4];
+
+    // ... and the velocities of the corrected momenta in the same pass (the second velcalc of phase_P; nlim as in stage)
+    if(fuse)
+    {
+    K.nlim = 1;
+    vel_arrays(a+20,UHo,VHo,WHo);
+    run(NHK_pvelv,K);
+    }
+    else
     run(NHK_pvel,K);
 }
 
@@ -3283,6 +3374,7 @@ void nhflow_device::device_solve(lexer *p)
     be->sync(err);
     ++nsync;
 
+    if(!plag || anydry || pstage==0)
     rmg->coarsen(rmglev);
     rmg->set_batch(pbatch);
     double rel = 1.0;
@@ -3299,6 +3391,13 @@ void nhflow_device::device_solve(lexer *p)
 
     a[0] = offF[NA_PC];
     a[11] = int(rmgaoff[RMG_U]/4);
+
+    if(fuse)
+    {
+    a[1]=offF[NA_P]; a[2]=offB[NB_F7]; a[3]=offB[NB_WET]; a[4]=offB[NB_DEEP];
+    run(NHK_rmgbadd,K);
+    }
+    else
     run(NHK_rmgback,K);
 }
 
@@ -3658,6 +3757,8 @@ bool nhflow_device::reduce(double *mx, bool &dry, double &wlmin)
 
     if(bad)
     fail = "the state of the device is not finite";
+
+    anydry = dry;
 
     return !bad;
 }
