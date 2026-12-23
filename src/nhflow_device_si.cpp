@@ -423,22 +423,58 @@ void nhflow_device::si_step(lexer *p)
 {
     // the turbulence model at the start of the step (driver_loop_nhflow: nhflow_turbulence::start before the momentum, with
     // the sigma grid of the level of the state: nhflow_momentum_SI::step_single updates it at its end with A 560)
+    phase(0);
     if(tm>0)
     turbulence(p);
 
+    phase(1);
     si_begin(p);
 
     for(int pass=0; pass<2; ++pass)
     {
         // si_corrector: the face discharges back to t^n
         if(pass>0)
+        {
+        phase(9);
         si_corrector(p);
+        }
 
         si_pass(p,pass);
     }
 
+    phase(10);
     si_end(p);
+    phase(11);
     si_reduce(p);
+    phase(-1);
+}
+
+// REEF3D_NHFLOW_DEVICE_PHASES: the end of the part before, the start of part id (-1: none)
+void nhflow_device::phase(int id)
+{
+    if(phmode<=0)
+    return;
+
+    if(phmode>=2)
+    {
+    std::string err;
+    be->sync(err);
+    }
+
+    const double t = si_now();
+    const double b = be->busy();
+
+    if(phcur>=0)
+    {
+    pht[phcur] += t - phlast;
+    phb[phcur] += b - phbusy;
+    phs[phcur] += nsync - phsync;
+    }
+
+    phcur = id;
+    phlast = t;
+    phbusy = b;
+    phsync = nsync;
 }
 
 // si_begin: the boundary state of the step, t^n, the eddy viscosity, the face depths, the friction, the open faces, Q^n
@@ -741,13 +777,19 @@ void nhflow_device::si_pass(lexer *p, int pass)
 {
     for(int s=0; s<srk; ++s)
     {
+    phase(2);
     si_stage_vel(p,pass,s);
+    phase(3);
     si_stage_rhs(p,s);
     }
 
+    phase(5);
     si_pend(p,pass);
+    phase(6);
     si_assemble(p);
+    phase(7);
     si_solve(p);
+    phase(8);
     si_faces(p);
 }
 
@@ -898,7 +940,11 @@ void nhflow_device::si_pend(lexer *p, int pass)
 
     // si_predictor_end: A 512 2, the implicit horizontal diffusion
     if(hdon && svisc)
+    {
+    phase(4);
     si_hdiff(p);
+    phase(5);
+    }
 
     // the cell predictor to the faces
     {
@@ -1486,6 +1532,15 @@ std::string nhflow_device::si_info() const
     if(hdcalls>0)
     s<<"; the implicit horizontal diffusion (A 512 2) on the device: "<<hdcalls<<" solves, "<<double(hdits)/double(hdcalls)
      <<" CG iterations and "<<double(hdsyncs)/double(hdcalls)<<" waits each";
+    if(phmode>0)
+    {
+    static const char *const pn[12] = {"turbulence","si_begin","stage velocities","stage rhs","hdiff (A 512 2)","pend","assemble","eta solve","faces","corrector","si_end","reduce"};
+    const double ns = double(std::max(ssolves/2,1L));
+    s<<"\nNHFLOW device: the parts of the step (REEF3D_NHFLOW_DEVICE_PHASES "<<phmode<<(phmode>=2 ? ", a wait at every part" : ", the host's time")
+     <<"), ms per step (busy: the NHFLOW kernels, without the REEFMG solves), waits per step:";
+    for(int m=0; m<12; ++m)
+    s<<"\n    "<<pn[m]<<": "<<1000.0*pht[m]/ns<<" ms, busy "<<1000.0*phb[m]/ns<<" ms, "<<double(phs[m])/ns<<" waits";
+    }
     return s.str();
 }
 
@@ -1743,7 +1798,8 @@ void nhflow_device::si_hdiff(lexer *p)
         return false;
     };
 
-    bool on = any();
+    // (no wait before the first batch: with all systems stopped at the start it changes nothing)
+    bool on = true;
 
     while(on && done<p->N46)
     {

@@ -508,6 +508,15 @@ private:
     bool hdzero=false;
     long hdcalls=0, hdits=0, hdsyncs=0;
     void si_hdiff(lexer*);
+    //  REEF3D_NHFLOW_DEVICE_PHASES: the time of the parts of the semi-implicit step (1: the host's time between the marks, 2: a
+    //  wait at every mark, so the time of a part is its host and device time; the busy time of the device per part)
+    int phmode = getenv("REEF3D_NHFLOW_DEVICE_PHASES")!=nullptr ? atoi(getenv("REEF3D_NHFLOW_DEVICE_PHASES")) : 0;
+    int phcur = -1;
+    double phlast = 0.0, phbusy = 0.0;
+    long phsync = 0;
+    double pht[16] = {0.0}, phb[16] = {0.0};
+    long phs[16] = {0};
+    void phase(int id);
     void si_rmgsolve(lexer*,slice &rhs,slice &eta,slice &r);
     bool sqini=false;
     bool svisc=false;
