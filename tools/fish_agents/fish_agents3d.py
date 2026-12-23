@@ -43,7 +43,9 @@
 #    "flow": {..., "ramp": [[t, s], ...], "inside": 0.6}   (optional: the flow scaled by s(t), linear in t, and by
 #         "inside" within the nets: the current damped by the net and the fish, 20 % by a bare net, up to 50 % in a
 #         stocked cage, Hvas et al. 2021; 40 cm/s inside against 70 cm/s outside, Johansson et al. 2014)
-#    "physiology": {"W": 2500, "T": 12} or {"ucrit": 1.0}, and the constants of tools/fish_physiology/physiology.py
+#    "physiology": {"W": 2500, "T": 12} or {"ucrit": 1.0}, and the constants of tools/fish_physiology/physiology.py;
+#         with W and T the maximum metabolic rate MMR, and so the oxygen the fish take, by their size and temperature
+#         ("mmr_model": "size", the default; "gs" Groettum & Sigholt 1998; "fixed" 520, before patch 0057; or "MMR")
 #         (optional): the oxygen debt and the fatigue of each fish from its speed through the water; an exhausted fish
 #         swims no faster than its aerobic limit until it has recovered
 #    "stages": {"U_pref": [0.30, 0.08], "h": 0.1, "lead": 1.0, "burst_glide": 1, "u_bg": 0, "delta": 0.05,
@@ -675,10 +677,12 @@ def run(case):
     if "physiology" in case:
         pc = dict(case["physiology"])
         uc = pc.pop("ucrit", None)
+        Wp, Tp = pc.pop("W", None), pc.pop("T", None)
+        mm = pc.pop("mmr_model", "size")
         if uc is None:
-            uc = float(phy.ucrit(pc.pop("W", 1000.0), pc.pop("T", 10.0)))
-        else:
-            pc.pop("W", None); pc.pop("T", None)
+            uc = float(phy.ucrit(1000.0 if Wp is None else Wp, 10.0 if Tp is None else Tp))
+        if "MMR" not in pc and Wp is not None and Tp is not None:   # the level of the oxygen uptake by size (patch 0057)
+            pc["MMR"] = float(phy.mmr(Wp, Tp, mm, pc.get("r_s")))
         ph = phy.Physiology(n, uc, seed=case.get("seed", 1), **pc)
         if "stages" in case and school is not None:
             stg = dict({"U_pref": [0.3, 0.08], "h": 0.1, "lead": 1.0, "burst_glide": 1, "u_bg": None, "delta": 0.05,
