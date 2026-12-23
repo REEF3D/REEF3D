@@ -252,7 +252,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]
   rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
            [pair <d> [whole]] [ship2 <mesh> [scale <s>] at <x> <y> <z> gyration2 <kxx> <kyy> <kzz> [mass2 <m>] [cog2 <x> <y> <z>]] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
-           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip [all]]
+           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip [all]] [fs_dawson] [fs_phizz] [fs_cross]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>] [precond_block <n>] [precond_overlap <grid steps>]
 ```
@@ -1297,6 +1297,37 @@ Unit test (Wigley III 30 x 6, Fn 0.3, λ/L 1.5): heave 1.008 -> 1.070 (measured 
 KCS (IIHR model, Fn 0.26, 220 stations, faded flow; fnpf-coral validation/27_steady_surface): following waves λ/L
 1.25 / 1.5 / 2.0 pitch 0.352 / 0.493 / 0.757 -> 0.367 / 0.501 / 0.727 (measured 0.23 / 0.33 / 0.54), heave +24 / +13 / +5 %;
 head waves λ/L 1.25 heave unchanged, pitch +3 %, σ +8 %.
+
+Energy (2026-12-23, fnpf-coral validation/30_far_near_energy): with this term, and only with it, the condition about the double body
+conserves energy (D^2 phi + div_h W D phi + g phi_z = 0), and Maruo's formula for the far-field added resistance uses that balance in place
+of the interaction with the incident wave. Without it both fields of the held ship are too low: thin Wigley hull (B/L 0.0125, Fn 0.3) far / near
+3.45 / 5.82 -> 7.29 / 8.68 N/m2, the balance's error -2.5 -> -0.001 of 8.7; KCS σ (near field, faded flow, λ/L 0.5 / 1.15 / 1.33 / 1.5 / 2.0)
+1.72 / 9.66 / 8.49 / 5.77 / 2.12 -> 2.23 / 10.60 / 8.60 / 5.75 / 2.08 (measured 2.5 / 11.05 / 8.62 / 5.7 / 1.9). No gain on Wigley III against Journee.
+
+### W . grad along the stream (`fs_cross`; coral 219)
+
+`seakeeping ... method rankine fs_cross`: the free-surface condition has (W . grad)^2 phi. Without the option it is taken along the grid line,
+|W| d/dl (|W| phi_W), as if the stream followed the line (Dawson's). The lines are the waterline moved outwards; at a blunt bow the stream
+crosses them, an error that does not fall with the grid. With the option the difference's upstream points are where the line through the panel
+centre along W meets the grid's columns i - 1, i - 2 (`fs_points`), the values there interpolated between the rows (three-point, in the distance
+from that line). Where such a point is not on the water (more than half a cell inside the hull or outside the grid) the grid line as before
+(0 - 4 of 20000 points on the KVLCC2). With the damping zones the central difference the same way. Also W . grad W (the incident wave's forcing) and the
+Kochin data (there phi_xx along x). Uniform stream too. One ship; not with `pair`, `ships`, `steady_surface`. Off by default (then the results are
+the former ones to the last digit).
+
+Measured with `fs_phizz` (validation/30_far_near_energy), without -> with:
+- Kashiwagi's blunt modified Wigley, Fn 0.2, λ/L 1.1, R/(ρgA²B²/L): free, far / near 5.81 / 9.70 -> 9.16 / 9.26 (dynamometer 8.7 - 9.7), held 0.91 / 1.82
+  -> 1.41 / 1.74; the error of the energy balance -0.18 -> -0.03. Slender one: free 10.91 / 13.06 -> 11.65 / 12.85 (11.5 - 12).
+- KVLCC2, Fn 0.142, λ/L 0.7, unfaded: the balance's error -0.40 -> +0.03 of its |H|² part; near field σ 3.18 - 3.22 on hulls of 100 - 220 stations and 8 -
+  18 panels per wave (measured 3.00, 2.35 - 3.90).
+- KCS, Fn 0.26, faded flow: the near field moves by at most 1.4 % (λ/L 1.15: 10.60 -> 10.47), the far field comes up from 6.2 to 7.4 and no longer falls
+  with the grid (24 per wave: 4.9 -> 7.1).
+- Without `fs_phizz` it does little (KCS λ/L 1.15: 9.66 -> 9.56). Use the two together.
+- Where the ship moves (KVLCC2 λ/L 0.9 - 1.4, unfaded) σ stays 40 - 80 % above the measurement; there it grew with the hull mesh without the option
+  (with it only 160 stations were run): not this term.
+
+Unit test `test_rankine_fs_cross` (blunt hull 48 x 8, 10 per wave): free, far / near 5.48 / 9.90 -> 8.59 / 9.48; dense and iterative within 2e-6;
+Wigley III heave 1.069 -> 1.075, pitch unchanged; refused with `pair`.
 
 ### The linearisation on the steady wave surface (`steady_surface`; 2026-12-21, not yet committed)
 

@@ -147,6 +147,14 @@ namespace coral
         // fs_dawson the condition is Nakos and Sclavounos's (1990) double-body linearisation. In the operator (dense,
         // iterative, the preconditioner), the incident wave's forcing and the Kochin data. Off: as before (coral 211)
         bool fs_phizz = false;
+        // fs_cross: W . grad of the free-surface condition along the stream itself. Off: along the grid line, |W| d/dl, as if
+        // the stream followed the line (Dawson's); the lines are the waterline moved outwards and at a blunt bow the stream
+        // crosses them. On: the upstream points are those where the line through the point along W meets the grid's columns
+        // i - 1, i - 2 (fs_points), the values there interpolated between the rows (three-point); where that point is not on
+        // the water (more than half a cell inside the hull or outside the grid) the grid line as before. With the damping zones
+        // the central difference the same way. Also W . grad W and the Kochin data (there phi_xx along x instead of along the
+        // line). One ship; not with steady_surface
+        bool fs_cross = false;
         // steady_surface (with steady_wave): the linearisation on the steady wave surface z = zeta_s (Dawson's elevation,
         // double body and wave) instead of z = 0 (Bunnik 1999, validation/27_steady_surface). The free-surface panels
         // raised to zeta_s; on them Newman's combined condition about the steady flow Phi (Bunnik eq. 1.12), all

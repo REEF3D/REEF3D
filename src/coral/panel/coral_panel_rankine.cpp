@@ -127,6 +127,8 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
     par = {1, -1, 1, -1, 1, -1};
     for(const flex_mode &q : o.modes) par.push_back(q.parity());
     pair = o.pair > 0.0;
+    if(o.fs_cross && (pair || whole || o.steady_surface))
+        throw std::runtime_error("seakeeping (Rankine): fs_cross: one ship, not with steady_surface");
     yc = pair ? o.pair : 0.0;
     if(o.pair < 0.0) throw std::runtime_error("seakeeping (Rankine): pair: the offset of ship A's centre plane must be positive");
     if(pair)
@@ -1226,6 +1228,103 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         }
     }
 
+    // fs_cross: the differences along the stream (rankine_options::fs_cross), as weights of the derivative along a unit vector
+    std::vector<std::vector<std::pair<int, double>>> cdw, cdx;     // central, along W and along -x (the Kochin data)
+    if(o.fs_cross)
+    {
+        typedef std::vector<std::pair<int, double>> wlist;
+        // the point where the line through panel k's centre along d meets column i: its interpolation weights and its
+        // distance t along d; false: not on the water
+        auto meet = [&](int k, const Vec3 &d, int i, wlist &w, double &t)
+        {
+            const Vec3 &c = fs[k].c;
+            // the distance of the column's points from that line, with one sign along the column
+            auto off = [&](int j) {const Vec3 r = fs[j*nx + i].c - c; return r(0)*d(1) - r(1)*d(0);};
+            int j = std::min(k/nx, nyt - 2);
+            const double sg = off(j + 1) > off(j) ? 1.0 : -1.0;
+            while(j < nyt - 2 && sg*off(j + 1) < 0.0) ++j;
+            while(j > 0 && sg*off(j) > 0.0) --j;
+            const double e0 = sg*off(j), e1 = sg*off(j + 1);
+            if(!(e1 > e0) || e0 > 0.5*(e1 - e0) || -e1 > 0.5*(e1 - e0)) return false;
+            int a = j, n = 2;
+            if(nyt > 2)
+            {
+                n = 3;
+                if(j > 0 && (j == nyt - 2 || -e0 < e1)) a = j - 1;
+            }
+            double e[3];
+            for(int m = 0; m < n; ++m) e[m] = off(a + m);
+            w.clear();
+            t = 0.0;
+            for(int m = 0; m < n; ++m)
+            {
+                double f = 1.0;
+                for(int l = 0; l < n; ++l) if(l != m) f *= -e[l]/(e[m] - e[l]);
+                const int q = (a + m)*nx + i;
+                w.push_back({q, f});
+                t += f*(fs[q].c - c).dot(d);
+            }
+            return true;
+        };
+        auto diff = [&](int k, const std::vector<wlist> &p, const std::vector<double> &t)
+        {
+            // the derivative at t[0] = 0 (panel k) through the points p
+            double w[8];
+            fd_weights(t.data(), (int)t.size(), w);
+            wlist r = {{k, w[0]}};
+            for(size_t m = 1; m < t.size(); ++m) for(const auto &e : p[m]) r.push_back({e.first, w[m]*e.second});
+            return r;
+        };
+        auto central = [&](int k, const Vec3 &d)
+        {
+            const int i = k%nx, j = k/nx;
+            std::vector<wlist> p(1);
+            std::vector<double> t = {0.0};
+            for(int s = -1; s <= 1; s += 2)
+            {
+                wlist w; double tt;
+                if(i + s >= 0 && i + s < nx && meet(k, d, i + s, w, tt) && s*tt > 0.0) {p.push_back(w); t.push_back(tt);}
+            }
+            if(t.size() > 1) return diff(k, p, t);
+            // no such point: the gradient from the neighbours in the line and in the column
+            const int a = j*nx + std::max(0, i - 1), b = j*nx + std::min(nx - 1, i + 1);
+            const int c = std::max(0, j - 1)*nx + i, e = std::min(nyt - 1, j + 1)*nx + i;
+            const Vec3 l = fs[b].c - fs[a].c, m = fs[e].c - fs[c].c;
+            const double det = l(0)*m(1) - l(1)*m(0), fl = (d(0)*m(1) - d(1)*m(0))/det, fm = (d(1)*l(0) - d(0)*l(1))/det;
+            return wlist{{b, fl}, {a, -fl}, {e, fm}, {c, -fm}};
+        };
+        cdw.resize(nF); cdx.resize(nF);
+        int nline = 0;
+        for(int k = 0; k < nF; ++k)
+        {
+            cdx[k] = central(k, Vec3(-1.0, 0.0, 0.0));
+            cdw[k] = fdw[k];
+            if(!(Pl[k] > 1.0e-9*U) || !(Wf[k](0) < 0.0)) {++nline; continue;}
+            const Vec3 d = Wf[k]/Pl[k];
+            cdw[k] = central(k, d);
+            if(beach) {fdw[k] = cdw[k]; continue;}
+            const int i = k%nx;
+            if(i < o.fs_points - 1) continue;                  // the upstream end: the ghost points
+            std::vector<wlist> p(1);
+            std::vector<double> t = {0.0};
+            for(int m = 1; m < o.fs_points; ++m)
+            {
+                wlist w; double tt;
+                if(!meet(k, d, i - m, w, tt) || !(tt < t.back())) break;
+                p.push_back(w); t.push_back(tt);
+            }
+            if(t.size() > 1) fdw[k] = diff(k, p, t);
+            else ++nline;
+        }
+        if(o.double_body)
+            for(int k = 0; k < nF; ++k)
+            {
+                WgW[k].setZero();
+                for(const auto &e : cdw[k]) WgW[k] += Pl[k]*e.second*Wf[e.first];
+            }
+        if(o.verbose) std::printf("seakeeping (Rankine): fs_cross: differences along the stream, %d of %d points along the grid line\n", nline, nF);
+    }
+
     // --- the control surface (rankine_options::control): vertical lines under free-surface centroids, per box the lines
     // with their outward normal times the horizontal length they stand for (the polygon through the centroids, half of
     // each edge to its ends; an open path is closed to y = 0 at both ends, its mirror image the other half)
@@ -2108,6 +2207,21 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                                 const int k = j*nx + i, a = j*nx + std::max(0, i - 1), b = j*nx + std::min(nx - 1, i + 1);
                                 pll[k] = (pl[b] - pl[a])/(fs[a].c - fs[b].c).norm();
                             }
+                        if(o.fs_cross)
+                        {
+                            // U^2 phi_xx - W . grad (W . grad phi)
+                            for(int k = 0; k < nF; ++k)
+                            {
+                                cplx xx = 0.0, ww = 0.0;
+                                for(const auto &e : cdx[k]) xx -= e.second*px[e.first];
+                                for(const auto &e : cdw[k]) ww += Pl[k]*e.second*Pl[e.first]*pl[e.first];
+                                const Vec3 dW = U0 - Wf[k];
+                                d.q(k, c) = -2.0*I*we*(dW(0)*px[k] + dW(1)*py[k]) + U*U*xx - ww
+                                            - (o.fs_dawson ? 1.0 : 0.0)*(WgW[k](0)*px[k] + WgW[k](1)*py[k])
+                                            - af[k]*(-I*we*pp[k] + Wf[k](0)*px[k] + Wf[k](1)*py[k]);
+                            }
+                            continue;
+                        }
                         for(int k = 0; k < nF; ++k)
                         {
                             const Vec3 dW = U0 - Wf[k];

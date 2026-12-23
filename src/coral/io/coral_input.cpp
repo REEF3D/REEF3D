@@ -3258,6 +3258,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(rk.fs_dawson && !rankine) it.fail("fs_dawson: method rankine");
                 rk.fs_phizz = it.has("fs_phizz");
                 if(rk.fs_phizz && !rankine) it.fail("fs_phizz: method rankine");
+                rk.fs_cross = it.has("fs_cross");
+                if(rk.fs_cross && !rankine) it.fail("fs_cross: method rankine");
                 // steady_surface [ss_band <m>] [ss_scale <s>]: the linearisation on Dawson's steady wave surface
                 rk.steady_surface = it.has("steady_surface");
                 if(rk.steady_surface && !(rk.steady_wave > 0.0)) it.fail("steady_surface: with steady_wave");

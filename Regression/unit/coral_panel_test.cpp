@@ -3505,6 +3505,74 @@ static void test_rankine_fs_phizz()
     check(z4 == z3 && t4 == t3 && r4 == r3, "fs_phizz: about the uniform stream (no double body) nothing changes");
 }
 
+// fs_cross (rankine_options::fs_cross): W . grad of the free-surface condition along the stream, not along the grid line. A
+// blunt modified Wigley hull (Kashiwagi 2020: L 2.5, B 0.5, d 0.175 m), Fn 0.2, lambda/L 1.1, with fs_phizz: the condition
+// then conserves energy, on which Maruo's formula rests, and the far field of the free ship comes to the near field (measured
+// R/(rho g A^2 B^2/L) 8.7 - 9.7); dense and iterative agree; the slender Wigley III hardly changes; not with two ships
+static void test_rankine_fs_cross()
+{
+    const double g = 9.81, rho = 1000.0;
+    auto blunt = [](int nx, int nz)
+    {
+        const double L = 2.5, B = 0.5, d = 0.175;
+        auto P = [&](int i, int j)
+        {
+            const double x = -1.0 + 2.0*i/nx, z = -1.0*j/nz, c = 1.0 - x*x;
+            const double e = i == 0 || i == nx || j == nz ? 0.0 : (1.0 - z*z)*c*(1.0 + 0.6*x*x + std::pow(x, 4)) + z*z*(1.0 - std::pow(z, 8))*std::pow(c, 4);
+            return Vec3(0.5*L*x, 0.5*B*e, d*z);
+        };
+        panel_mesh h;
+        for(int i = 0; i < nx; ++i)
+            for(int j = 0; j < nz; ++j)
+            {
+                const Vec3 a = P(i, j), b = P(i + 1, j), c = P(i + 1, j + 1), e = P(i, j + 1);
+                auto m = [](const Vec3 &v) {return Vec3(v(0), -v(1), v(2));};
+                h.add({a, b, c, e}, 0);
+                h.add({m(e), m(c), m(b), m(a)}, 0);
+            }
+        return h;
+    };
+    auto run = [&](const panel_mesh &pm, double L, double Fn, double lam, double kyy, double zg, bool cross, int solver)
+    {
+        rankine_options ro;
+        ro.rho = rho; ro.g = g; ro.fs_per_wave = 10; ro.verbose = false; ro.fs_phizz = true; ro.fs_cross = cross; ro.solver = solver;
+        seakeeping_options so;
+        so.U = Fn*std::sqrt(g*L);
+        so.cog = Vec3(0.0, 0.0, zg);
+        so.inertia = (rho*pm.hydrostatics(0).volume*kyy*kyy)*Mat3::Identity();
+        so.free = {2, 4};
+        so.m_panel = 1.0;
+        so.w0 = {std::sqrt(g*2.0*M_PI/(lam*L))};
+        return rankine_seakeeping(pm, ro).solve(so)[0];
+    };
+    const panel_mesh pm = blunt(48, 8);
+    const double n = rho*g*0.5*0.5/2.5;
+    const seakeeping_result a = run(pm, 2.5, 0.2, 1.1, 0.59, -0.03, false, 1), b = run(pm, 2.5, 0.2, 1.1, 0.59, -0.03, true, 1),
+                            c = run(pm, 2.5, 0.2, 1.1, 0.59, -0.03, true, 0);
+    check(std::fabs(b.raw/b.raw_near - 1.0) < 0.12 && a.raw/a.raw_near < 0.75,
+          fmt("fs_cross, blunt hull, free: far / near %.2f / %.2f along the grid line, %.2f / %.2f along the stream (measured 8.7 - 9.7)",
+              a.raw/n, a.raw_near/n, b.raw/n, b.raw_near/n));
+    check(b.raw_fixed/b.raw_near_fixed > 1.3*a.raw_fixed/a.raw_near_fixed,
+          fmt("fs_cross, blunt hull, held: far / near %.2f / %.2f -> %.2f / %.2f", a.raw_fixed/n, a.raw_near_fixed/n, b.raw_fixed/n, b.raw_near_fixed/n));
+    const double ds = std::max({std::fabs(b.raw/c.raw - 1.0), std::fabs(b.raw_near/c.raw_near - 1.0), std::abs(b.xi(2) - c.xi(2))/std::abs(c.xi(2)),
+                                std::abs(b.xi(4) - c.xi(4))/std::abs(c.xi(4))});
+    check(ds < 3e-3, fmt("fs_cross: dense and iterative solver agree within %.1e (motions, far and near field)", ds));
+    panel_mesh w;
+    w.append(panel_mesh::wigley(3.0, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    const seakeeping_result e = run(w, 3.0, 0.3, 1.5, 0.75, -0.0175, false, 1), f = run(w, 3.0, 0.3, 1.5, 0.75, -0.0175, true, 1);
+    check(std::fabs(std::abs(f.xi(2))/std::abs(e.xi(2)) - 1.0) < 0.02 && std::fabs(std::abs(f.xi(4))/std::abs(e.xi(4)) - 1.0) < 0.02,
+          fmt("fs_cross, Wigley III: heave %.4f -> %.4f, pitch %.4f -> %.4f", std::abs(e.xi(2)), std::abs(f.xi(2)), std::abs(e.xi(4)), std::abs(f.xi(4))));
+    bool thrown = false;
+    try
+    {
+        rankine_options ro;
+        ro.fs_cross = true; ro.pair = 1.0;
+        rankine_seakeeping q(w, ro);
+    }
+    catch(const std::exception &) {thrown = true;}
+    check(thrown, "fs_cross: refused with pair");
+}
+
 // steady_surface (rankine_options::steady_surface): the hull's band on a flared side (planar, y = b + s z: the moved
 // vertices stay on the plane, the waterline at delta(x), the waterline's shift s delta); the condition about the double
 // body's surface z = 0 (without steady_wave) against fs_dawson + fs_phizz (the same terms, other differences); Wigley III
@@ -3754,6 +3822,7 @@ int main()
     test_rankine_steady_wave();
     test_rankine_fs_dawson();
     test_rankine_fs_phizz();
+    test_rankine_fs_cross();
     test_rankine_steady_surface();
     test_hull_cut();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
