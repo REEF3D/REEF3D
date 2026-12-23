@@ -1691,6 +1691,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         std::vector<int> powner;                           // per unknown the block that owns it
         std::vector<Eigen::SparseMatrix<cplx, Eigen::RowMajor, std::int64_t>> prow;   // per block its rows of the near field
         cplx_block_operator Aop, Pop;
+        double tPop = 0.0;          // the time in the preconditioner
         if(iter)
         {
             std::vector<Eigen::Triplet<cplx>> bt;
@@ -1820,20 +1821,28 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             // iterations against 64 with one block
             Pop = [&, nb](const Eigen::MatrixXcd &X, Eigen::MatrixXcd &Y)
             {
-                if(nb == 1) {Y = plu[0]->solve(X); return;}
-                Y = Eigen::MatrixXcd::Zero(X.rows(), X.cols());
-                for(int pass = 0; pass < 2; ++pass)
-                    for(int q = 0; q < nb; ++q)
+                const double t0 = secs();
+                const int q = (int)X.cols();
+                Y = Eigen::MatrixXcd::Zero(X.rows(), q);
+                // the columns on their own threads (Eigen's sparse triangular solves are serial)
+                #pragma omp parallel for schedule(static, 1)
+                for(int c = 0; c < q; ++c)
+                {
+                    const Eigen::VectorXcd x = X.col(c);
+                    if(nb == 1) {const Eigen::VectorXcd y = plu[0]->solve(x); Y.col(c) = y; continue;}
+                    Eigen::VectorXcd y = Eigen::VectorXcd::Zero(x.size());
+                    for(int e = 0; e < 2*nb - 1; ++e)               // the last block of the first sweep once
                     {
-                        const int s = pass == 0 ? q : nb - 1 - q;
-                        if(pass == 1 && q == 0) continue;           // the last block of the first sweep: already solved
+                        const int s = e < nb ? e : 2*nb - 2 - e;
                         const std::vector<int> &b = pblk[s];
-                        Eigen::MatrixXcd R = prow[s]*Y;
-                        #pragma omp parallel for
-                        for(int a = 0; a < (int)b.size(); ++a) R.row(a) = X.row(b[a]) - R.row(a);
-                        const Eigen::MatrixXcd D = plu[s]->solve(R);
-                        for(int a = 0; a < (int)b.size(); ++a) Y.row(b[a]) += D.row(a);
+                        Eigen::VectorXcd r = prow[s]*y;
+                        for(int a = 0; a < (int)b.size(); ++a) r(a) = x(b[a]) - r(a);
+                        const Eigen::VectorXcd d = plu[s]->solve(r);
+                        for(int a = 0; a < (int)b.size(); ++a) y(b[a]) += d(a);
                     }
+                    Y.col(c) = y;
+                }
+                tPop += secs() - t0;
             };
             if(o.verbose)
                 std::printf("seakeeping (Rankine): H-matrix stored %.3f (hull rows) %.3f (free surface) of dense, max rank %d; "
@@ -1905,7 +1914,18 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         {
             int its = 0;
             const double tg = secs();
-            const auto gr = gmres(Aop, Pop, rhsA, sigA, o.gmres_tol, o.gmres_restart, o.gmres_maxit);
+            gmres_progress pg;
+            if(o.verbose)
+                pg = [&](int st, int nc, double r)
+                {
+                    if(st % 50 == 0)
+                    {
+                        std::printf("seakeeping (Rankine): GMRES step %d: %d columns, residual %.2e, %.1f s (preconditioner %.1f s)\n",
+                                    st, nc, r, secs() - tg, tPop);
+                        std::fflush(stdout);
+                    }
+                };
+            const auto gr = gmres(Aop, Pop, rhsA, sigA, o.gmres_tol, o.gmres_restart, o.gmres_maxit, pg);
             for(const gmres_result &r1 : gr)
             {
                 if(!r1.converged)
@@ -1913,7 +1933,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                                              + " after " + std::to_string(r1.iterations) + " iterations)");
                 its = std::max(its, r1.iterations);
             }
-            if(o.verbose) std::printf("seakeeping (Rankine): GMRES at most %d iterations per column, %.1f s\n", its, secs() - tg);
+            if(o.verbose) std::printf("seakeeping (Rankine): GMRES at most %d iterations per column, %.1f s (preconditioner %.1f s)\n", its,
+                                      secs() - tg, tPop);
         }
         else sigA = Eigen::PartialPivLU<Eigen::MatrixXcd>(M).solve(rhsA);
         // the fields of every column at once: phi, grad phi at the hull, grad phi (x, y) on the free surface, phi_x at the

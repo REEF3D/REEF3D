@@ -116,8 +116,12 @@ namespace coral
     using cplx_block_operator = std::function<void(const Eigen::MatrixXcd &X, Eigen::MatrixXcd &Y)>;
     // several right-hand sides (the columns of B), each its own Krylov space, stepped together: A and P are applied to
     // the columns still iterating at once (one pass over a hierarchical matrix for all of them)
+    // progress (if given): called after every step with the steps so far, the columns still iterating and the largest of
+    // their residual estimates
+    using gmres_progress = std::function<void(int steps, int columns, double residual)>;
     std::vector<gmres_result> gmres(const cplx_block_operator &A, const cplx_block_operator &P, const Eigen::MatrixXcd &B,
-                                    Eigen::MatrixXcd &X, double tol, int restart, int maxit);
+                                    Eigen::MatrixXcd &X, double tol, int restart, int maxit,
+                                    const gmres_progress &progress = {});
     // A x = b with the right preconditioner P (y = P x approximates A^-1 x; empty: none), from the x given (resized to
     // zero if its size differs); restart: the Krylov space per cycle, maxit: the matrix-vector products in all
     gmres_result gmres(const cplx_operator &A, const cplx_operator &P, const Eigen::VectorXcd &b, Eigen::VectorXcd &x,

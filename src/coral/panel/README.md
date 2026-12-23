@@ -728,6 +728,15 @@ copy_to_ucol after 4.7 h at 210 GB, jobs 3301, 2799, 2801). KCS following lambda
 (80 dx), 351 (2 blocks, 10 dx). Tried and dropped: the blocks solved independently (additive Schwarz: residual 4e-6 after
 3000 iterations, the free surface's transport along x lost) and the near field cut at 3 dx (residual 0.32 after 3000).
 Unit test: Wigley III head waves on 2 blocks of 1000, overlap 4 and 40 dx, = dense LU within 5e-7.
+The blocks do not scale: the same case on 7 blocks (precond_block 10000) has residuals of 0.29 - 0.52 after 50 iterations
+(one block: 1.7e-5), and no other order of the sweep helps (odd and even blocks in turn 0.26 - 0.47, from
+the bow aft only 0.23 - 0.45): the waves crossing the cuts are left to GMRES. The 661k unknowns above on 12 blocks (job 2803) had no
+result after 19 h and were stopped. So a few blocks at most; at low tau narrower damping zones (`beach_width`) instead:
+the same case (longest wave 677 m) with zones 0.05 / 0.1 / 0.15 / 0.2 / 0.25 of it (26k - 133k unknowns, one block)
+converges in 16 - 25 iterations, heave within 2 % and pitch within 0.5 % of each other (validation/13_kcs).
+The preconditioner is applied to the right-hand sides in parallel (Eigen's sparse triangular solves are serial) and so is
+the orthogonalisation: KCS lambda/L 1.5, one block, GMRES 79 -> 26 s on 8 threads, the motions the same to 7 digits.
+Verbose: the residual every 50 iterations.
 
 Maruo's far-field integral evaluates the exponential
 integral of each panel and its mirror image once per m and sign of n for both passes (held fixed, free) and every parity

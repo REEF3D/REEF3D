@@ -464,9 +464,10 @@ std::size_t hmatrix::near_entries() const
 
 // ---------------------------------------------------------------------------------------------------------------------
 std::vector<gmres_result> gmres(const cplx_block_operator &A, const cplx_block_operator &P, const Eigen::MatrixXcd &B,
-                                Eigen::MatrixXcd &X, double tol, int restart, int maxit)
+                                Eigen::MatrixXcd &X, double tol, int restart, int maxit, const gmres_progress &progress)
 {
     const Eigen::Index n = B.rows();
+    int nstep = 0;
     const int q = (int)B.cols();
     std::vector<gmres_result> res(q);
     if(X.rows() != n || X.cols() != q) X = Eigen::MatrixXcd::Zero(n, q);
@@ -529,8 +530,10 @@ std::vector<gmres_result> gmres(const cplx_block_operator &A, const cplx_block_o
             for(std::size_t t = 0; t < run.size(); ++t) Z.col(t) = V[run[t]].col(j);
             if(P) {Eigen::MatrixXcd PZ; P(Z, PZ); Z = PZ;}
             A(Z, W);
-            std::vector<int> next;
-            for(std::size_t t = 0; t < run.size(); ++t)
+            std::vector<char> goes(run.size(), 0);
+            std::vector<double> ests(run.size(), 0.0);
+            #pragma omp parallel for schedule(static, 1)
+            for(int t = 0; t < (int)run.size(); ++t)
             {
                 const int k = run[t];
                 Eigen::VectorXcd w = W.col(t);
@@ -560,8 +563,13 @@ std::vector<gmres_result> gmres(const cplx_block_operator &A, const cplx_block_o
                 g[k](j) = cs[k][j]*g[k](j);
                 steps[k] = j + 1;
                 const double est = std::abs(g[k](j + 1))/bn[k];
-                if(!(est <= tol) && hn > 0.0 && res[k].iterations < maxit) next.push_back(k);
+                if(!(est <= tol) && hn > 0.0 && res[k].iterations < maxit) goes[t] = 1;
+                ests[t] = est;
             }
+            ++nstep;
+            if(progress) progress(nstep, (int)run.size(), *std::max_element(ests.begin(), ests.end()));
+            std::vector<int> next;
+            for(std::size_t t = 0; t < run.size(); ++t) if(goes[t]) next.push_back(run[t]);
             run = next;
         }
         // the update x += P V y of every column of the cycle (y from the triangular system), all at once
