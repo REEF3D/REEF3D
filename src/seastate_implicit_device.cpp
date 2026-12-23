@@ -36,6 +36,7 @@ Architect: Hans Bihs
 #include<atomic>
 #include<chrono>
 #include<cmath>
+#include<cstdlib>
 #include<map>
 #include<array>
 #include<thread>
@@ -482,6 +483,15 @@ void seastate_implicit::device_sweep_prepare(lexer *p, fdm_seastate *e, const se
     // 0104: with A 769 2 as well (k_mpcell); the DIA of A 769 0, 1 takes the spectra from the pool
     dsw.keep = dsw.on && device_terms() && (sk.dia_mp ? dv.mp_cells() : !sk.dia);
     dv.sweep_sums(dsw.keep);        // 0106: the sums of the rows with the blocks, where they are kept
+    // 0107: no kept terms where the terms are local (no DIA, no triads, no ST4): the sweeps of the device evaluate P
+    // and D of their rows. Every cell is then solved by the device: with the maximum energy (A 737 1) not with the
+    // limiter of Hersbach and Janssen (its scaled cells are solved by the CPU) nor with N 69 1
+    const bool lim2 = sk.komen && sk.limiter>0.0 && sk.limiter_type==1;
+    // (REEF3D_SEASTATE_KEPT in the environment: the kept terms as before, for a comparison)
+    static const bool keptenv = (std::getenv("REEF3D_SEASTATE_KEPT")!=nullptr);
+    dsw.jit = !keptenv && dsw.on && device_terms() && dv.terms_local() && (!dsw.cap || (!lim2 && !dsw.qc));
+    dv.sweep_jit(dsw.jit);
+    dsw.jit = dv.sweep_jit();
     }
     dsw.key = key;
     dsw.n0load = true;
@@ -489,7 +499,7 @@ void seastate_implicit::device_sweep_prepare(lexer *p, fdm_seastate *e, const se
         if(p->mpirank==0 && (!dsw.init || was!=dsw.on || (!dsw.on && why!=dsw.why)))
         {
         if(dsw.on)
-        cout<<"SEASTATE solver (N 60): the sweeps on the "<<dv.name()<<" (cell diagonals, first order)"<<endl;
+        cout<<"SEASTATE solver (N 60): the sweeps on the "<<dv.name()<<" (cell diagonals"<<(dsw.jit ? ", no kept source terms" : "")<<")"<<endl;
         else
         cout<<"SEASTATE solver (N 60): the sweeps on the CPU: "<<why<<endl;
         }
@@ -526,6 +536,8 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     int *need = dv.sw_need();
     float *hj = dv.sw_hj();
     const shared_active *A = sact->on ? sact.get() : nullptr;
+    int *jx = dv.sw_jx();
+    float *jsc = dv.sw_sc();
     dsw.cpuc.assign(ns,0);
     // 0096: by threads (the slots are independent)
     auto slots = [&](int s0, int s1)
@@ -542,6 +554,13 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         hj[s] = c.hj[s];
         if(dsw.cap)
         dsw.et[s] = c.etot[s];
+            // 0107: no cell of the fill yet, not scaled in this iteration
+            if(jx!=nullptr)
+            {
+            jx[5*size_t(s)] = -1;
+            jx[5*size_t(s)+1] = 0; jx[5*size_t(s)+2] = 0; jx[5*size_t(s)+3] = 0; jx[5*size_t(s)+4] = 0;
+            jsc[s] = 1.0f;
+            }
         }
     };
     const int nts = std::max(1,std::min(nthreads,ns/4096));
@@ -569,7 +588,15 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     dsw.fidx.assign(ns,-1);
     {
     const int na = int(c.act.size());
-    auto fx = [&](int n0, int n1) {for(int n=n0; n<n1; ++n) dsw.fidx[size_t(c.act[size_t(n)])] = n;};
+    auto fx = [&](int n0, int n1)
+    {
+        for(int n=n0; n<n1; ++n)
+        {
+        dsw.fidx[size_t(c.act[size_t(n)])] = n;
+        if(jx!=nullptr)
+        jx[5*size_t(c.act[size_t(n)])] = n;
+        }
+    };
     const int ntf = std::max(1,std::min(nthreads,na/4096));
     if(ntf<=1)
     fx(0,na);
@@ -639,6 +666,13 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     for(int s : dsw.kq)
     if(dsw.fidx[size_t(s)]<0)
     gcap = false;
+
+    // 0107: without kept terms the CPU cannot solve a cell of the sweep (its solve takes and keeps them)
+    if(dsw.jit && !gcap && !dsw.kq.empty())
+    {
+    cout<<endl<<"SEASTATE device (N 60): "<<dsw.kq.size()<<" cells to solve without source terms of the fill of this iteration"<<endl<<endl;
+    MPI_Abort(reef3d_comm(),1);
+    }
 
     if(!gcap && 2*dsw.kq.size()>size_t(nneed))
     {

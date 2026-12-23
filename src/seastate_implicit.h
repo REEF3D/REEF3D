@@ -662,6 +662,7 @@ private:
     std::vector<int> syn;                       // ... the slots to bring into the pool for the cells of the CPU
     std::vector<int> fidx;                      // 0094: per slot its cell of the fill of the iteration (-1: none)
     long gcells = 0;                            // ... the cells the maximum energy scaled on the device in the sweeps
+    bool jit = false;                           // 0107: no kept terms, the sweeps of the device evaluate P and D
     bool keep = false;                          // 0096: the quadrant blocks kept from iteration to iteration (the fill
                                                 // reads them, the pool only at the end of the iterations of a step)
     long loads = 0, stores = 0;                 // ... the copies into the quadrant blocks and back into the pool

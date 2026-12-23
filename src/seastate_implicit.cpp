@@ -1050,9 +1050,10 @@ void seastate_implicit::device_setup(fdm_seastate *e)
         if(!dv.terms(g,src->param(),c.width,col.data(),err))
         stop(err);
 
+        // (0107: the kept terms of the device from its first fill that keeps them, device_fill)
         if(!c.PD.empty())
         std::copy(c.PD.begin(),c.PD.end(),dv.kept());
-        c.pd = dv.kept();
+        c.pd = nullptr;
         std::vector<float>().swap(c.PD);
         }
     }
@@ -1220,6 +1221,8 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
 
     if(!dv.fill(na,float(rdt),err))
     stop(err);
+    // 0107: the kept terms are allocated by the first fill that keeps them (none where the sweeps evaluate the terms)
+    c.pd = dv.has_kept() ? dv.kept() : nullptr;
 
     const float *cp = dv.cell_par();
     const float *q4 = dv.st4();

@@ -507,8 +507,9 @@ struct sdt_par
     int pool, st4, brkn, padi2;             // pool 1: the spectra and N_old of a cell read from the pools (sdt_nb); 2 (0096):
                                             // the spectra from the quadrant blocks of the sweeps (no N_old); st4 (0101): the
                                             // terms of ST4 (A 732 3, 4) on the device (sds_wind before sdt_cell, sdt_bins)
-    int wa, wn, padw0, padw1;               // 0104: wn > 0: only the kept terms of the directions wa .. wa + wn - 1 written
+    int wa, wn, jit, padw1;                 // 0104: wn > 0: only the kept terms of the directions wa .. wa + wn - 1 written
                                             // (a cell scaled in a later quadrant, the DIA of A 769 2 over all directions)
+                                            // 0107: jit: no kept terms, the sweeps evaluate P and D of their rows (sdw_jrow)
 };
 
 inline bool sdt_kw(const sdt_par P, int m)
@@ -617,17 +618,16 @@ inline float sdt_qb(float Hrms, float Hm)
     return q0 - b2*(q0-z)/(b2-z);
 }
 
-inline void sdt_cell(const sdt_par P, int c, const device float *rows, const device float *kc, const device float *cg,
-                     const device float *depth, const device float *us, const device int *cs, const device float *tf,
-                     device float *cp, device float *rc, device int *slot, const device float *s4)
+// (0107: sdt_cellq writes the 16 floats of the cell to q and the 4 per frequency to r; sdt_cell to those of cell c)
+inline void sdt_cellq(const sdt_par P, int c, const device float *rows, const device float *kc, const device float *cg,
+                      const device float *depth, const device float *us, const device int *cs, const device float *tf,
+                      device float *q, device float *r, device int *slot, const device float *s4)
 {
     const device float *row = rows + c*P.nsig;
     const device float *k = kc + c*P.nsig;
     const device float *cgc = cg + c*P.nsig;
     const device float *sig = tf + P.osig;
     const device float *dsig = tf + P.odsig;
-    device float *q = cp + c*16;
-    device float *r = rc + c*P.nsig*4;
     const float d = depth[c];
     const float ust = us[3*c];
     float etot = 0.0f, actot = 0.0f, etot1 = 0.0f, edrk = 0.0f, elast = 0.0f;
@@ -805,6 +805,13 @@ inline void sdt_cell(const sdt_par P, int c, const device float *rows, const dev
 
     if(P.mp!=0)
     slot[c] = (cap==0 && etot>0.0f) ? cs[c] : -1;
+}
+
+inline void sdt_cell(const sdt_par P, int c, const device float *rows, const device float *kc, const device float *cg,
+                     const device float *depth, const device float *us, const device int *cs, const device float *tf,
+                     device float *cp, device float *rc, device int *slot, const device float *s4)
+{
+    sdt_cellq(P,c,rows,kc,cg,depth,us,cs,tf,cp + c*16,rc + c*P.nsig*4,slot,s4);
 }
 
 inline float sdt_sal(const sdt_par P, int l, int ismax, const device float *N, const device float *sig,
@@ -1931,7 +1938,8 @@ struct sdw_par
     int width, q, ma, nq;
     int mlo, mhi, col0, refr;
     int lim, hasnup, cnt, off;
-    int act, snap, so, pad2;                // so: second-order geographic fluxes (A 796 2)
+    int act, snap, so, jit;                 // so: second-order geographic fluxes (A 796 2); 0107: jit: P and D of the
+                                            // row from the parameters of its cell (sdw_jrow), no kept terms
     float rdt, limiter, limdt, grav;
     float pi, pad3, pad4, pad5;
     int cur, fs, tail, pad7;                // 0099: currents (cu read), the frequency shift (c_sigma, l in order); 0101:
@@ -2085,6 +2093,102 @@ inline float sdw_csig(const sdw_par P, int s, int l, int m, const device float *
     return kl*Ar[s*ns + l]*u[6] - cg[s*ns + l]*kl*cr;
 }
 
+// 0107: no kept terms. Without the DIA, the triads and ST4 the terms sdt_bins keeps for a bin are functions of the bin
+// itself, of the 4 floats of its frequency (rc) and the 16 of its cell (cp) from sdt_cell, u* and the direction of the
+// wind: D is the same for all directions of a row, P is linear in the bin plus the linear growth. A sweep reads the bins
+// of its quadrant before it solves them, and they are those the fill saw (only the sweep of the quadrant writes them),
+// so with P.jit sdw_solve evaluates P and D of its row as sdt_bins would have kept them (the same operations in the same
+// order) and the kept terms are not written, kept or read.
+//   jx per slot (5 ints): the cell of the fill of this iteration (-1: none), then per quadrant e + 1 where the maximum
+//   energy (A 737 1) scaled the cell for this quadrant alone (mode 1): the terms of that sweep from the parameters of the
+//   scaled spectrum (jcp2, jrc2: 16 and 4 nsig floats per entry e of the cells to scale), as sdt_bins wrote them for the
+//   directions of the quadrant; 0: the parameters of the cell (jcp, jrc);
+//   sc per slot: the product of the factors that scaled the spectrum since these parameters were written (1: none). The
+//   kept terms of a later quadrant were those of the spectrum before the scaling: the bin over sc gives them again.
+struct sdw_jit
+{
+    float d, a0, fil, cinv;
+    float yc, w1, w2, sg;
+    float cw, sw, ust, sc;
+    int wind, lin, en, pad;
+};
+
+inline sdw_jit sdw_jrow(const sdt_par T, int l, float kl, const device float *us3, const device float *q, const device float *r,
+                        const device float *tf, float sc, int on)
+{
+    sdw_jit J;
+    const float ust = us3[0];
+    const float sg = tf[T.osig + l];
+    J.d = 0.0f; J.a0 = 0.0f; J.fil = 0.0f; J.cinv = 0.0f; J.yc = 0.0f; J.w1 = 0.0f; J.w2 = 0.0f;
+    J.sg = sg; J.cw = us3[1]; J.sw = us3[2]; J.ust = ust; J.sc = sc;
+    J.wind = 0; J.lin = 0; J.en = 0; J.pad = 0;
+    if(on==0)
+    return J;
+
+        // wind input (as sdt_bins)
+        if(T.wind!=0 && ust>0.0f)
+        {
+        const float spm = T.grav/(28.0f*ust);
+        const float ta = T.alin/(T.grav*T.grav*2.0f*T.pi);
+        const float argu = sdk_min(2.0f,spm/sg);
+        const float freq = sg/(2.0f*T.pi);
+        const float reduc = (freq>1.0f) ? 1.0f/(freq*freq*freq) : 1.0f;
+        const float u = ust*(kl/sg);
+        J.wind = 1;
+        J.fil = sdk_exp(-argu*argu*argu*argu);
+        J.cinv = kl/sg;
+        J.lin = (T.alin>0.0f && sg>=0.7f*spm) ? 1 : 0;
+        J.a0 = reduc*ta/sg;
+        J.yc = 0.04f*u*u + 0.00552f*u + 0.000052f;
+        }
+
+    // whitecapping, breaking, friction
+    float dd = 0.0f;
+        if(q[7]>0.0f)
+        {
+        J.en = 1;
+        dd += r[0];
+        dd += q[3];
+        dd += q[4] + q[5];
+        J.w1 = q[15]*r[1];
+        J.w2 = q[15]*q[5];
+        }
+    dd += r[2];
+    J.d = dd;
+    return J;
+}
+
+// P of the bin v in direction m (cosdif: the cosine of its angle to the wind)
+inline float sdw_jp(const sdt_par T, const sdw_jit J, float cosdif, float vn)
+{
+    const float v = J.sc!=1.0f ? vn/J.sc : vn;
+    float p = 0.0f;
+        if(J.wind!=0)
+        {
+            if(J.lin!=0 && cosdif>0.0f)
+            {
+            const float t = J.ust*cosdif;
+            p += J.a0*t*t*t*t*J.fil;
+            }
+
+            if(T.komen!=0 && T.westh==0)
+            p += sdk_max(0.0f,0.25f*T.rho*(28.0f*J.ust*J.cinv*cosdif - 1.0f))*J.sg*v;
+
+            if(T.westh!=0)
+            {
+            const float yan = J.yc*cosdif - 0.000302f;
+            p += sdk_max(0.0f,yan*J.sg)*v;
+            }
+        }
+
+        if(J.en!=0)
+        {
+        p += J.w1*v;
+        p += J.w2*v;
+        }
+    return p;
+}
+
 // 0099: with the frequency shift (P.fs, k_sweepf) the inflows from l-1 and l+1 take their values before the sweep of
 // the cell (Jacobi in the frequencies within a sweep of the device; Gauss-Seidel on the CPU, the same fixed point): Nsg
 // the rows of the quadrant of the cell before its solve (nq floats a frequency, the threadgroup memory of k_sweepf).
@@ -2093,7 +2197,9 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
                       const device float *Ar, const device float *dd, const device int *nb, const device float *B,
                       const device float *hj, const device float *tab, const device float *nup, const device int *need,
                       device float *act, const device float *Te, const device float *cu, const threadgroup float *Nsg,
-                      device float *rs)
+                      device float *rs, const sdt_par T, const device float *tf, const device float *jcp,
+                      const device float *jrc, const device float *jus, const device int *jx, const device float *jsc,
+                      const device float *jcp2, const device float *jrc2)
 {
     if(need[s]==0)
     return;
@@ -2150,6 +2256,18 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     float cpp = 0.0f, dpp = 0.0f;
     int ok = 1;
 
+    // 0107: P and D of the row from the parameters of its cell (no kept terms)
+    sdw_jit J;
+    if(P.jit!=0)
+    {
+    const int c = jx[5*s], e = jx[5*s + 1 + P.q] - 1;
+    const int cc = c>=0 ? c : 0;
+        if(e>=0)
+        J = sdw_jrow(T,l,ks[s*ns + l],jus + 3*cc,jcp2 + 16*e,jrc2 + (e*ns + l)*4,tf,1.0f,c>=0 ? 1 : 0);
+        else
+        J = sdw_jrow(T,l,ks[s*ns + l],jus + 3*cc,jcp + 16*cc,jrc + (cc*ns + l)*4,tf,jsc[s],c>=0 ? 1 : 0);
+    }
+
     for(int n=0; n<P.nq; ++n)
     {
     const int m = P.ma + n;
@@ -2191,11 +2309,12 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
         }
 
     const float di = P.rdt + ((cxe>0.0f ? cxe : 0.0f) - (cxw<0.0f ? cxw : 0.0f))*rdx
-                   + ((cyn>0.0f ? cyn : 0.0f) - (cys<0.0f ? cys : 0.0f))*rdy + kd[n] + (ptp - ntm)*r + dsg;
+                   + ((cyn>0.0f ? cyn : 0.0f) - (cys<0.0f ? cys : 0.0f))*rdy + (P.jit!=0 ? J.d : kd[n]) + (ptp - ntm)*r + dsg;
 
     // the neighbours whose flux into the cell is zero (the downwind ones of the quadrant) are not read: their term
     // is +0 either way, so the result is the same, without their spectra from the main memory
-    float rh = P.rdt*N0[bl+n] + kp[n]
+    const float kpn = P.jit!=0 ? sdw_jp(T,J,tf[T.ocos+m]*J.cw + tf[T.osin+m]*J.sw,N[bl+n]) : kp[n];
+    float rh = P.rdt*N0[bl+n] + kpn
              + (pw!=0.0f ? pw*rdx*sdw_nb(P,cW,bl+n,rl+n,Npool,B) : 0.0f) - (ne!=0.0f ? ne*rdx*sdw_nb(P,cE,bl+n,rl+n,Npool,B) : 0.0f)
              + (ps!=0.0f ? ps*rdy*sdw_nb(P,cS,bl+n,rl+n,Npool,B) : 0.0f) - (nn!=0.0f ? nn*rdy*sdw_nb(P,cN,bl+n,rl+n,Npool,B) : 0.0f);
     rh += rsg;
@@ -2406,6 +2525,20 @@ inline void sdc_factor(const sdt_par T, int c, const device float *depth, const 
 inline void sdc_unscale(const sdt_par T, int c, device float *cp)
 {
     cp[16*c+15] = (T.brkn!=0 && cp[16*c+14]>0.0f) ? 1.0f/cp[16*c+14] : 1.0f;
+}
+
+// 0107 (no kept terms, T.jit): a cell scaled for the sweep of quadrant q alone (mode 1, entry e of the cells to scale):
+// the parameters of its scaled spectrum for that sweep (cp2, rc2 of the entry, marked in jx); those of the cell stay
+// for the later quadrants, as their kept terms did
+inline void sdc_cellalt(const sdt_par T, int e, int s, int c, int q, const device float *rows, const device float *kc,
+                        const device float *cg, const device float *depth, const device float *us, const device int *cs,
+                        const device float *tf, const device float *cp, device int *slot, const device float *s4,
+                        device int *jx, device float *cp2, device float *rc2)
+{
+    device float *a = cp2 + 16*e;
+    sdt_cellq(T,c,rows,kc,cg,depth,us,cs,tf,a,rc2 + e*T.nsig*4,slot,s4);
+    a[15] = (T.brkn!=0 && cp[16*c+14]>0.0f) ? 1.0f/cp[16*c+14] : 1.0f;
+    jx[5*s + 1 + q] = e + 1;
 }
 
 inline void sdc_scale(const sdw_par P, int s, int b, const device float *tab, device float *Nq, device float *Np,
