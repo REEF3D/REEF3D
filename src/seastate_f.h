@@ -349,6 +349,7 @@ private:
     bool active = false;                // Phase 29: the settled cells (A 782) in use
     bool restart = false;                   // I 45 1: from a checkpoint
     bool a767auto = false;                  // A 767 not given: set from N 60 (check_keys)
+    bool n69auto = false;                   // N 69 not given: set from A 769 (check_keys)
     int ss_resume = 0;                      // stationary: the iterations done in the step of the checkpoint (continued)
     std::vector<double> dprev;              // stationary: the last change of Hs of every leaf cell (A 799 1)
     std::string ckpt_unsupported(lexer*) const;
