@@ -73,7 +73,12 @@ double nhflow_ri(lexer *p, fdm_nhf *d, const double *N2, int a, int b, int k)
     const int K = p->knoz;
     const int mg = increment::marge;
     const double h = d->WL(a,gcsl_yrow(p,b));
-    const double n2 = N2[sc3(p,a,b,k)];
+    // the noise floors of Ri (as the device, nhk_sev): N^2 above 1e-8 1/s2 and S^2 at least 1e-8 1/s2.  A single-precision
+    // run resolves N^2 in a deep column only to about 1e-9 (the salinity at 35 psu to 4e-6 psu); without the floors Ri of
+    // nearly neutral, low-shear cells decided between damped and undamped mixing on round-off (the Tagus: KV 0.128 on the
+    // device against 0.0019 on the CPU); 1e-8 1/s2 is a buoyancy period of 17 h
+    const double n2 = N2[sc3(p,a,b,k)] - 1.0e-8;
+    const double s2f = 1.0e-8;
 
     if(K<2 || !(h>p->A544) || n2<=0.0)
     return 0.0;
@@ -84,7 +89,7 @@ double nhflow_ri(lexer *p, fdm_nhf *d, const double *N2, int a, int b, int k)
     const double dv = p->j_dir==1 ? (d->V[sc3(p,a,b,k1)] - d->V[sc3(p,a,b,k0)])/dz : 0.0;
     const double s2 = du*du + dv*dv;
 
-    return n2/(s2>1.0e-12 ? s2 : 1.0e-12);
+    return n2/(s2>s2f ? s2 : s2f);
 }
 
 double nhflow_fm(lexer *p, double Ri)

@@ -112,6 +112,7 @@ nhf_host_par nhflow_device::tr_par(lexer *p, const nhf_host_par &H, int phase)
     r[24] = 0.2; r[25] = 1.0/12.0; r[26] = 0.9;
     r[27] = bits==32 ? 4.0e-7 : 1.0e-9;          // the tolerance of the bounds (single precision: a few round-offs)
     r[28] = 1.0e-12; r[29] = 1.0e-6; r[30] = 1.0e-14; r[31] = 1.0e-3;
+    r[50] = 1.0e-8; r[51] = 1.0e-8;   // the noise floors of Ri, N^2 and S^2 (as nhflow_ri)
     r[32] = 1.0e-30;
     const double un[15] = {999.842594, 6.793952e-2, -9.095290e-3, 1.001685e-4, -1.120083e-6, 6.536332e-9,
                            8.24493e-1, -4.0899e-3, 7.6438e-5, -8.2467e-7, 5.3875e-9,

@@ -1775,7 +1775,7 @@ NHF_INL void nhk_sev(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
         else
         {
             const int K = P.knoz;
-            const sfr n2 = F[P.a[7]+c+k];
+            const sfr n2 = F[P.a[7]+c+k] - P.r[50];   // N^2 above its noise floor, r[51] the floor of S^2 (as nhflow_ri)
             sfr Ri = 0.0f;
 
             if(K>=2 && h>P.a544 && n2>0.0f)
@@ -1785,7 +1785,7 @@ NHF_INL void nhk_sev(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
             const sfr du = (F[P.a[1]+c+k1] - F[P.a[1]+c+k0])/dz;
             const sfr dv = P.jdir==1 ? (F[P.a[2]+c+k1] - F[P.a[2]+c+k0])/dz : 0.0f;
             const sfr s2 = du*du + dv*dv;
-            Ri = n2/(s2>P.r[28] ? s2 : P.r[28]);
+            Ri = n2/(s2>P.r[51] ? s2 : P.r[51]);
             }
 
             const sfr fm = Ri>0.0f ? nhf_pow(1.0f + P.r[18]*Ri,P.r[19]) : 1.0f;
