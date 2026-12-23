@@ -886,8 +886,23 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
         else
         {
+        // as the eta system of the blocks (nhflow_device_mb, validation 32): the levels of at most 2048 columns of one colour
+        // in one launch, 1/1 sweeps
         if(getenv("REEFMG_DEVICE_TAIL")==nullptr)
-        srmg->set_tail_columns(150);
+        srmg->set_tail_columns(2048);
+
+        if(const char *es = getenv("REEF3D_NHFLOW_DEVICE_KSWEEPS"))
+        {
+        int a1=1, b1=1;
+        if(sscanf(es,"%d,%d",&a1,&b1)==2 && a1>=0 && b1>=0 && a1+b1>0)
+        {
+        spre = a1;
+        spost = b1;
+        }
+        }
+
+        if(const char *es = getenv("REEF3D_NHFLOW_DEVICE_SFLOOR"))
+        sgfloor = atoi(es)!=0;
 
         srmglev = int(sdesc.size());
         for(int l=0; l<srmglev; ++l)
@@ -1524,6 +1539,13 @@ std::string nhflow_device::profile_report(double steps) const
     const std::string q = rmg->profile_report();
     if(!q.empty())
     r += "  the solve (REEFMG_DEVICE_PROFILE), all steps:\n"+q;
+    }
+
+    if(srmg!=nullptr)
+    {
+    const std::string q = srmg->profile_report();
+    if(!q.empty())
+    r += "  the eta solve (REEFMG_DEVICE_PROFILE), all steps:\n"+q;
     }
 
     return r;

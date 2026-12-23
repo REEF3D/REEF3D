@@ -468,8 +468,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
     kgate=-1;
     k_axpy3(0,RMG_U,0.0f,RMG_F,0.0f,RMG_F,0.0f);
     k_dot2(0,RMG_F,RMG_F,kfloor>0.0f ? kfarr : RMG_F,kfloor>0.0f ? kfarr : RMG_F);
-    k_ksum();
-    k_kstep(RMG_KOP_INIT,0,(float)tol,(float)maxit);
+    k_kred(RMG_KOP_INIT,1,(float)tol,(float)maxit,true);
 
     const float *ks=(const float*)arr(0,RMG_KD)+2*RMG_DOTG;
     int q=0;
@@ -483,9 +482,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
         {
             const int first=(q==0)? 1 : 0;
 
-            //  p = r, or r + beta (p - omega v)
-            kgate=-1;
-            k_kstep(RMG_KOP_BEGIN,first,0.0f,0.0f);
+            //  p = r, or r + beta (p - omega v) (beta from RMG_KOP_BEGIN after RMG_KOP_INIT or RMG_KOP_R)
             kgate=RMG_KS_RUN;
             if(first)
             k_axpy3k(0,P,RMG_F,RMG_F,RMG_KS_CP);
@@ -497,8 +494,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
             k_apply(0,-1,Y,V);
             k_dot2(0,H,V,H,V);
             kgate=-1;
-            k_ksum();
-            k_kstep(RMG_KOP_ALPHA,first,0.0f,0.0f);
+            k_kred(RMG_KOP_ALPHA,first,0.0f,0.0f,false);
 
             //  s = r - alpha v, |s|^2
             kgate=RMG_KS_RUN;
@@ -507,8 +503,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
             else
             k_axpy3k_dot(0,R,V,V,R,RMG_KS_CS);
             kgate=-1;
-            k_ksum();
-            k_kstep(RMG_KOP_S,first,0.0f,0.0f);
+            k_kred(RMG_KOP_S,first,0.0f,0.0f,false);
 
             //  z = V s, t = A z, omega = (t,s) / (t,t)
             kgate=RMG_KS_RUN2;
@@ -516,8 +511,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
             k_apply(0,-1,Z,T);
             k_dot2(0,T,T,T,R);
             kgate=-1;
-            k_ksum();
-            k_kstep(RMG_KOP_OMEGA,first,0.0f,0.0f);
+            k_kred(RMG_KOP_OMEGA,first,0.0f,0.0f,false);
 
             //  x += alpha y + omega z; r = s - omega t, |r|^2, (rhat, r)
             kgate=RMG_KS_RUN;
@@ -525,8 +519,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
             kgate=RMG_KS_RUN2;
             k_axpy3k_dot(0,R,T,T,H,RMG_KS_CR);
             kgate=-1;
-            k_ksum();
-            k_kstep(RMG_KOP_R,first,0.0f,0.0f);
+            k_kred(RMG_KOP_R,0,0.0f,0.0f,true);
         }
 
         std::string err;

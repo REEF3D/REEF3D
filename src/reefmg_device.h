@@ -363,6 +363,13 @@ protected:
     //  (rmg_kern::rmg_kstep, one work item); k_axpy3 and k_axpy3_dot with c0, c1, c2 from the scalars at ks
     virtual void k_ksum()=0;
     virtual void k_kstep(int op,int first,float tol,float maxit)=0;
+    //  k_ksum and k_kstep in one launch; begin: with the start of the next iteration (RMG_KOP_BEGIN) after the step
+    virtual void k_kred(int op,int first,float tol,float maxit,bool begin)
+    {
+        k_ksum();
+        k_kstep(op,first,tol,maxit);
+        if(begin) k_kstep(1,first,0.0f,0.0f);    // rmg_kern::RMG_KOP_BEGIN
+    }
     virtual void k_axpy3k(int l,int w,int a,int b,int ks)=0;
     virtual void k_axpy3k_dot(int l,int w,int a,int b,int h,int ks)=0;
     //  the gate of krylov_gpu: kernels queued while kgate >= 0 do nothing where the scalar kgate is 0

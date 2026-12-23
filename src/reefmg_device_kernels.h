@@ -1141,6 +1141,7 @@ inline void rmg_kstep(const rmg_kp K, device float *ks)
 {
     const float tiny = 1.0e-30f;
     float d1 = 0.0f, d2 = 0.0f;
+    if(K.op!=RMG_KOP_BEGIN)
     for(int t=0; t<256; ++t)
     {
         d1 += ks[RMG_KS_SUM+t];
@@ -1273,6 +1274,19 @@ inline void rmg_kstep(const rmg_kp K, device float *ks)
         if(rmg_kabs(ks[RMG_KS_OMEGA])<tiny)
         ks[RMG_KS_DONE] = 2.0f;
         return;
+    }
+}
+
+//  the step K.op and, with K.pad 1, the start of the next iteration (RMG_KOP_BEGIN) after it, in one work item (k_kred: the
+//  sums of rmg_ksum, a barrier and this in one launch)
+inline void rmg_kstep2(const rmg_kp K, device float *ks)
+{
+    rmg_kstep(K,ks);
+    if(K.pad==1)
+    {
+        rmg_kp Q = K;
+        Q.op = RMG_KOP_BEGIN;
+        rmg_kstep(Q,ks);
     }
 }
 

@@ -1262,6 +1262,10 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
     passes = 0;
     long its = 0;
     bool whost = false;                     // the host has the arrays of this solve (the dry islands on the host)
+    static const bool wdhost = getenv("REEF3D_NHFLOW_DEVICE_WDHOST")!=nullptr;   // the pattern of every pass by the host (a check)
+
+    // the first pass starts from an all wet pattern: the first solve and without the pattern of the solve before, or if that was
+    bool wetstart = !(ps->wd_warm && sgsolves>0) || sgallwet;
 
     for(int pass=0; pass<itmax; ++pass)
     {
@@ -1287,7 +1291,10 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
         srmg->coarsen(srmglev);
         srmg->set_batch(int(sdbatch));
         double rel = 1.0;
-        const int it = srmg->krylov_gpu(srmglev,2,2,0,16,1,stol,200,rel);
+        // the stop: the residual of the start reduced to stol, or N 44 |b| (the CPU's stop) if that is more
+        srmg->set_floor(sgfloor ? float(p->N44) : 0.0f,RMG_KT);
+        const int it = srmg->krylov_gpu(srmglev,spre,spost,0,16,1,stol,200,rel);
+        srmg->set_floor(0.0f);
         sdbatch = srmg->batch();
 
         if(!srmg->sync(err) || !(rel==rel) || std::isinf(rel))
@@ -1302,6 +1309,11 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
         siters += it;
         its += it;
         sdworst = MAX(sdworst,rel);
+
+        // every cell was wet and the lowest water depth with the lowest correction stays above 1 mm: the pattern does not change,
+        // no kernels of the pattern and no wait for them (eta and the correction are in the memory of the host as well)
+        const bool quick = itmax>1 && wetstart && !wdhost && si_allwet(boff(RMG_U));
+        wetstart = false;
 
         {
         nhf_host_par K = *H0;
@@ -1318,6 +1330,15 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
 
         if(itmax==1)
         break;
+
+        if(quick)
+        {
+        ++sgquick;
+        ++sgsolves;
+        dry = 0;
+        sgallwet = true;
+        return true;
+        }
 
         // the new wet pattern on the device (nhk_kwd), the dry islands reached from their exits (nhk_kseed, nhk_kreach), the
         // counts; the host waits for the counts and settles the dry islands itself where a dry row was not reached
@@ -1344,7 +1365,6 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
 
         int change = int(Ff[pc]+0.5f);
 
-        static const bool wdhost = getenv("REEF3D_NHFLOW_DEVICE_WDHOST")!=nullptr;   // the pattern of every pass by the host (a check)
         if(Ff[pc+1]>0.5f || wdhost)
         {
             // the host's wd_update with the dry islands, the changes against the device's pattern of the pass before
@@ -1386,8 +1406,48 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
     if(Ff[offF[NA_SGW]+e]<0.5f)
     ++dry;
 
+    sgallwet = itmax>1 && dry==0;
     ++sgsolves;
     return true;
+}
+
+// si_gsolve: eta + depth + the correction of the solve above 1 mm in every cell, from the least depth and the least correction
+// (byte offset ub in B, level 0; 0 at the places that are no cell)
+bool nhflow_device::si_allwet(long ub) const
+{
+    static const bool off = getenv("REEF3D_NHFLOW_DEVICE_QUICKWET")!=nullptr && atoi(getenv("REEF3D_NHFLOW_DEVICE_QUICKWET"))==0;
+    if(off)
+    return false;
+
+    const float *Ff = (const float*)F;
+    const float *U = (const float*)((const char*)B + ub);
+    const float *eta = Ff + offF[NA_SETI], *dep = Ff + offF[NA_DEP];
+    const int *E = I + offI[NI_SGE];
+
+    float hm = 1.0e30f;
+    for(long e=0; e<sgn; ++e)
+    {
+    const float h = eta[E[4*e+1]] + dep[E[4*e+1]];
+    hm = h<hm ? h : hm;
+    }
+
+    if(!(hm>1.0e-3f))
+    return false;
+
+    // the least correction, 8 lanes
+    float um[8] = {0.0f};
+    const long nu = srmgsk;
+    long r = 0;
+    for(; r+8<=nu; r+=8)
+    for(int m=0; m<8; ++m)
+    um[m] = U[r+m]<um[m] ? U[r+m] : um[m];
+    float u = 0.0f;
+    for(; r<nu; ++r)
+    u = U[r]<u ? U[r] : u;
+    for(int m=0; m<8; ++m)
+    u = um[m]<u ? um[m] : u;
+
+    return hm + u > 1.0e-3f;
 }
 
 // si_eta2D::solve_wetdry with the linear solves on the device: the wet pattern, its rows and the dry islands on the host
@@ -1470,7 +1530,7 @@ void nhflow_device::si_rmgsolve(lexer *p, slice &rhs, slice &eta, slice &r)
 
     int i,j;
     int n = 0;
-    double bn = 0.0;
+    double bn = 0.0, rn = 0.0, bb = 0.0;
 
     SLICELOOP4
     {
@@ -1487,6 +1547,8 @@ void nhflow_device::si_rmgsolve(lexer *p, slice &rhs, slice &eta, slice &r)
         Ff[rr] = float(res);
         A[rr] = 1;
         bn = MAX(bn,fabs(res));
+        rn += res*res;
+        bb += b.V[n]*b.V[n];
         ++n;
     }
 
@@ -1498,7 +1560,8 @@ void nhflow_device::si_rmgsolve(lexer *p, slice &rhs, slice &eta, slice &r)
     srmg->coarsen(srmglev);
     srmg->set_batch(int(sdbatch));
     double rel = 1.0;
-    const int it = srmg->krylov_gpu(srmglev,2,2,0,16,1,stol,200,rel);
+    const double tl = sgfloor && rn>0.0 ? MAX(stol,p->N44*sqrt(bb/rn)) : stol;
+    const int it = srmg->krylov_gpu(srmglev,spre,spost,0,16,1,tl,200,rel);
     sdbatch = srmg->batch();
 
     if(!srmg->sync(err))
@@ -1526,7 +1589,9 @@ std::string nhflow_device::si_info() const
      <<double(swd)/double(ssolves)<<" wetting and drying iterations each, "<<1000.0*ssolve_t/double(ssolves)<<" ms each";
     if(sgsolves>0)
     s<<"; "<<sgsolves<<" of the solves on the GPU alone (the rows on the device, "<<double(sgpasses)/double(sgsolves)<<" passes each, "
-     <<sgn<<" cells, the wet pattern on the device, "<<sgwdhost<<" passes whose dry islands the host settled)";
+     <<sgn<<" cells, "<<spre<<"/"<<spost<<" sweeps, the wet pattern on the device, "<<sgquick<<" passes all wet without it, "<<sgwdhost
+     <<" passes whose dry islands the host settled; "<<double(srmg->krylov_queued())/double(MAX(sdsolves,1L))<<" iterations queued and "
+     <<double(srmg->krylov_polls())/double(MAX(sdsolves,1L))<<" waits per Krylov solve)";
     if(sgstate<0 && !sgmsg.empty() && srmg!=nullptr)
     s<<"; the solve on the GPU alone off: "<<sgmsg;
     if(hdcalls>0)

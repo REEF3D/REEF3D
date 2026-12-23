@@ -488,7 +488,8 @@ private:
     long srmgaoff[64]={0};
     std::string srmgmsg;
     double stol=1.0e-6;
-    long sdsolves=0, sditers=0, sdbatch=1;
+    long sdsolves=0, sditers=0;
+    long sdbatch=1;
     double sdworst=0.0;
     int si_wetdry(lexer*,int itmax,int &dry);
     //  the eta system on the GPU alone (as nhflow_device_mb::gsolve): the rows of the cells into level 0 of srmg
@@ -499,9 +500,14 @@ private:
     int sgstate=0;                      // 0 the lists not made, 1 si_gsolve, -1 off
     long sgn=0;                         // cells
     long sgsolves=0, sgpasses=0, sgfail=0, sgwdhost=0;
+    int spre=1, spost=1;                // the sweeps of the V-cycle (REEF3D_NHFLOW_DEVICE_KSWEEPS=pre,post, as the blocks)
+    bool sgfloor=true;                  // the stop at N 44 |b| (REEF3D_NHFLOW_DEVICE_SFLOOR=0: stol of the start only)
+    bool sgallwet=false;                // every cell wet in the pattern of the last solve
+    long sgquick=0;                     // passes whose pattern the host found all wet without the kernels of the pattern
     std::string sgmsg;
     bool si_glists(lexer*);
     bool si_gsolve(lexer*,int itmax,int &dry,int &passes);
+    bool si_allwet(long ub) const;
     //  A 512 2 on one grid: the implicit horizontal diffusion of the predictor (nhflow_momentum_SI::hdiffusion_implicit)
     bool hdon=false;
     int hdnc=0, hdns=0, hdnblk=0, hdbatch=2;
