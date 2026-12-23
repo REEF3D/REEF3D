@@ -163,7 +163,7 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     // once: the tables, the FLMAX bound, the cells of every quadrant in the order of its diagonals
     if(!dv.has_sweep())
     {
-    std::vector<float> tab(size_t(10)*nd + 3*size_t(nsg));
+    std::vector<float> tab(size_t(11)*nd + 3*size_t(nsg));
         for(int m=0; m<nd; ++m)
         {
         tab[m] = float(g.costh[m]);
@@ -199,7 +199,13 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
         {
         tab[8*nd+3*nsg+m] = float(dsw.qm[m]);
         tab[9*nd+3*nsg+m] = float(dsw.qw[m]);
+        tab[10*nd+3*nsg+m] = -1.0f;
         }
+        // 0106: the quadrant of every direction (the sums of the rows per quadrant, sdw_rsum)
+        for(int q=0; q<4; ++q)
+        if(m0[q]<=m1[q])
+        for(int m=m0[q]; m<=m1[q]; ++m)
+        tab[10*nd+3*nsg+m] = float(q);
 
     std::vector<float> nup;
     const double *up = src->upper();
@@ -475,6 +481,7 @@ void seastate_implicit::device_sweep_prepare(lexer *p, fdm_seastate *e, const se
     const seastate_source_param &sk = src->param();
     // 0104: with A 769 2 as well (k_mpcell); the DIA of A 769 0, 1 takes the spectra from the pool
     dsw.keep = dsw.on && device_terms() && (sk.dia_mp ? dv.mp_cells() : !sk.dia);
+    dv.sweep_sums(dsw.keep);        // 0106: the sums of the rows with the blocks, where they are kept
     }
     dsw.key = key;
     dsw.n0load = true;
@@ -643,44 +650,33 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     return false;
     }
 
-    // A 782: the change of every solved cell added up, its energy in the quadrant; A 737 1: its E_tot
-    auto actsum = [&](int qq, const float *act)
+    // A 782: the change of every solved cell added up, its energy in the quadrant; A 737 1: its E_tot. 0106: summed
+    // over the frequencies by the device after the last diagonal (sw_asum: 3 floats per slot)
+    auto actsum = [&](int qq, const float *as)
     {
     shared_active &A = *sact;
     const bool am = sact->on;
     const int *needc = dv.sw_need();
-    const int nsg = nsig;
-    const int nt = std::max(1,std::min(nthreads,ns/2048));
-    std::atomic<int> next(0);
-        run_threads(nt,[&](int)
+    const int nt = std::max(1,std::min(nthreads,ns/16384));
+    auto part = [&](int s0, int s1)
+    {
+        for(int s=s0; s<s1; ++s)
+        if(needc[s]!=0)
         {
-            for(;;)
+            if(am)
             {
-            const int a = next.fetch_add(256,std::memory_order_relaxed);
-            if(a>=ns)
-            break;
-                for(int s=a; s<std::min(a+256,ns); ++s)
-                if(needc[s]!=0)
-                {
-                double dsum = 0.0, esum = 0.0, de = 0.0;
-                const float *x = act + size_t(s)*nsg*3;
-                    for(int l=0; l<nsg; ++l)
-                    {
-                    dsum += double(x[3*l]);
-                    esum += double(x[3*l+1]);
-                    de += double(x[3*l+2]);
-                    }
-                    if(am)
-                    {
-                    const size_t cc = size_t(dsw.aidx[s]);
-                    A.dE[cc] += float(dsum);
-                    A.Ea[cc*4+qq] = float(esum);
-                    }
-                if(dsw.cap)
-                dsw.et[s] += de;
-                }
+            const size_t cc = size_t(dsw.aidx[s]);
+            A.dE[cc] += as[3*size_t(s)];
+            A.Ea[cc*4+qq] = as[3*size_t(s)+1];
             }
-        });
+        if(dsw.cap)
+        dsw.et[s] += double(as[3*size_t(s)+2]);
+        }
+    };
+    if(nt<=1)
+    part(0,ns);
+    else
+    run_threads(nt,[&](int t) {part(int(long(ns)*t/nt),int(long(ns)*(t+1)/nt));});
     };
 
     // 0094: E_tot of a slot from the quadrant blocks (as from the pool for the cells of the CPU)
@@ -767,7 +763,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
             }
             if(P.act!=0)
             for(int qq : qs)
-            actsum(qq,dv.sw_act()+size_t(qq)*3*ns*nsig);
+            actsum(qq,dv.sw_asum()+size_t(qq)*3*ns);
         capdone(cv);
         dsw.qgen = sgen;
         device_sweep_end();
@@ -806,7 +802,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
 
             if(P.act!=0)
             for(int qq : qs)
-            actsum(qq,dv.sw_act()+size_t(qq)*3*ns*nsig);
+            actsum(qq,dv.sw_asum()+size_t(qq)*3*ns);
 
         const seastate_grid &g2 = *e->grid;
             for(int s : dsw.kq)
@@ -864,7 +860,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         }
     gpu(0,-1);
     if(P.act!=0)
-    actsum(q,dv.sw_act());
+    actsum(q,dv.sw_asum());
     capdone(cv);
 
     int qlast = -1;
@@ -899,7 +895,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     dsw.cpucells += long(dsw.kq.size());
 
     if(P.act!=0)
-    actsum(q,dv.sw_act());
+    actsum(q,dv.sw_asum());
 
     // the cells the CPU solved: back into the set, their E_tot as the CPU left it
     const seastate_grid &gg = *e->grid;
@@ -1040,6 +1036,7 @@ void seastate_implicit::device_sweep_sync(fdm_seastate *e, const std::vector<int
     seastate_device &dv = *sdev;
     float *pool = e->N->pool_data();
     float *Q = dv.sw_q();
+    float *rs = dv.sw_rs();
     const int *off = dv.sw_off();
     const int nd = ndir, nbin = nsig*ndir;
     const int *qm = dsw.qm.data(), *qw = dsw.qw.data();
@@ -1056,6 +1053,20 @@ void seastate_implicit::device_sweep_sync(fdm_seastate *e, const std::vector<int
         a = b;
         else
         b = a;
+        }
+        // 0106: the sums of the rows of a slot the host wrote into the blocks (as sdw_rsum)
+        if(!to && rs!=nullptr)
+        for(int l=0; l<nsig; ++l)
+        {
+        float *r = rs + (size_t(s)*nsig + l)*4;
+            for(int q=0; q<4; ++q)
+            {
+            float a = 0.0f;
+            if(m0[q]<=m1[q])
+            for(int m=m0[q]; m<=m1[q]; ++m)
+            a += Nq[qm[m] + l*qw[m]];
+            r[q] = a;
+            }
         }
     };
     const int n = int(slots.size());

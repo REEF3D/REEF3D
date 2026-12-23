@@ -216,6 +216,17 @@ public:
     float *sw_hj() {return phj;}
     int *sw_need() {return pneed;}
     const float *sw_act() const {return pact;}
+    // 0106: act summed over the frequencies per slot by the device after the last diagonal of a sweep (3 floats per
+    // slot: the change, the energy of the quadrant, the change of E_tot; N 69 1: of quadrant q at 3 q nslot)
+    const float *sw_asum() const {return pasum;}
+    // 0106: per slot and frequency the sum of the spectrum over the directions of each quadrant (4 floats), kept by the
+    // device with the quadrant blocks (sweep_load, the sweeps, the scaled cells); the host updates the rows of the slots
+    // it writes itself. The fill takes its rows from them and sweep_hs Hs, without another pass over the spectra; tab of
+    // sweep_init holds per direction its quadrant after the entries of the blocks
+    float *sw_rs() {return prs;}
+    // ... sweep_sums(true): sweep_load computes them (the blocks are kept through the iterations of a step and read by
+    // the fill and sweep_hs); false: not (the blocks are loaded for every iteration, the sums are not used)
+    void sweep_sums(bool on) {rsload = on;}
     // 0093: the sweeps work on a copy of the spectra in quadrant blocks (sw_q(): per slot nbin floats, the block of a
     // quadrant at qoff*nsig, nsig x nq, as the kept terms), so that a row of a quadrant is read whole: sweep_load
     // copies the pool of N into it (n0: N_old as well into a copy of its own, where it is another pool), sweep_store
@@ -281,6 +292,8 @@ protected:
     bool tset = false;
     int *poff = nullptr, *poff0 = nullptr, *pnb = nullptr, *pneed = nullptr;
     float *pscg = nullptr, *psk = nullptr, *par = nullptr, *pdd = nullptr, *phj = nullptr, *pact = nullptr, *pq = nullptr, *phs = nullptr, *pcu = nullptr;
+    float *prs = nullptr, *pasum = nullptr;
+    bool rsload = true;
     float *pcapE = nullptr;
     int *pcapS = nullptr;
     bool mpdia = false;

@@ -229,6 +229,14 @@ kernel void k_trows(constant sdt_par &T [[buffer(0)]], const device float *N [[b
     sdt_rows(T,int(g.y),int(g.x),T.pool!=0 ? Np : N,cs,off,qt,rows);
 }
 
+// 0106: the rows of the fill from the sums of the quadrant blocks (T.pool 2) in place of k_trows
+kernel void k_trsum(constant sdt_par &T [[buffer(0)]], const device int *cs [[buffer(16)]], device float *rows [[buffer(21)]],
+                    const device float *rs [[buffer(24)]],
+                    uint2 g [[thread_position_in_grid]])
+{
+    sdt_rsrows(T,int(g.y),int(g.x),cs,rs,rows);
+}
+
 kernel void k_tcell(constant sdt_par &T [[buffer(0)]], const device float *kc [[buffer(3)]],
                     const device float *depth [[buffer(4)]], const device float *s4 [[buffer(8)]],
                     device int *slot [[buffer(12)]],
@@ -285,6 +293,7 @@ kernel void k_sweep(constant sdw_par &P [[buffer(0)]], device float *Np [[buffer
                     const device float *tab [[buffer(13)]], const device float *nup [[buffer(14)]],
                     const device int *need [[buffer(15)]], device float *act [[buffer(16)]],
                     const device int *dg [[buffer(17)]], const device float *cu [[buffer(18)]],
+                    device float *rs [[buffer(20)]],
                     uint g [[thread_position_in_grid]])
 {
     // a 1D grid of the cells of the diagonal x the frequencies (the 2D grid, frequencies x cells in threadgroups of
@@ -292,7 +301,7 @@ kernel void k_sweep(constant sdw_par &P [[buffer(0)]], device float *Np [[buffer
     const int k = int(g)/P.nsig, l = int(g) - k*P.nsig;
     if(k>=P.cnt)
     return;
-    sdw_solve(P,dg[P.off + k],l,Np,N0p,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act,N0p,cu,nullptr);   // P.snap 0: no Te
+    sdw_solve(P,dg[P.off + k],l,Np,N0p,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act,N0p,cu,nullptr,rs);   // P.snap 0: no Te
 }
 
 // 0099: with the frequency shift (P.fs) the work items of a cell (its frequencies, in one threadgroup) take the rows of
@@ -307,7 +316,7 @@ kernel void k_sweepf(constant sdw_par &P [[buffer(0)]], device float *Np [[buffe
                      const device float *tab [[buffer(13)]], const device float *nup [[buffer(14)]],
                      const device int *need [[buffer(15)]], device float *act [[buffer(16)]],
                      const device int *dg [[buffer(17)]], const device float *cu [[buffer(18)]],
-                     const device float *stail [[buffer(19)]],
+                     const device float *stail [[buffer(19)]], device float *rs [[buffer(20)]],
                      threadgroup float *tg [[threadgroup(0)]],
                      uint g [[thread_position_in_grid]], uint tl [[thread_index_in_threadgroup]])
 {
@@ -328,12 +337,12 @@ kernel void k_sweepf(constant sdw_par &P [[buffer(0)]], device float *Np [[buffe
     // 0101: the rows from the first frequency of the tail of ST4 on are not solved but set after the others (barrier)
     const int lt = (P.tail!=0 && on) ? int(stail[s]) : P.nsig;
     if(on && l<lt)
-    sdw_solve(P,s,l,Np,N0p,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act,N0p,cu,P.fs!=0 ? X : nullptr);
+    sdw_solve(P,s,l,Np,N0p,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act,N0p,cu,P.fs!=0 ? X : nullptr,rs);
     if(P.tail!=0)
     {
         threadgroup_barrier(mem_flags::mem_device);
         if(on)
-        sdw_tail(P,s,l,lt,Np,cg,ks,tab,need,act);
+        sdw_tail(P,s,l,lt,Np,cg,ks,tab,need,act,rs);
     }
 }
 
@@ -352,7 +361,7 @@ kernel void k_sweepq(constant sdw_par *PP [[buffer(0)]], device float *Np [[buff
                      const device int *need [[buffer(15)]], device float *act [[buffer(16)]],
                      const device float *Te [[buffer(18)]], const device int *iq [[buffer(19)]],
                      const device int *is [[buffer(20)]], constant sdw_step &S [[buffer(21)]],
-                     const device float *cu [[buffer(22)]],
+                     const device float *cu [[buffer(22)]], device float *rs [[buffer(23)]],
                      uint g [[thread_position_in_grid]])
 {
     const int ns = PP[0].nsig;
@@ -360,7 +369,7 @@ kernel void k_sweepq(constant sdw_par *PP [[buffer(0)]], device float *Np [[buff
     if(k>=S.cnt)
     return;
     const int it = S.off + k, q = iq[it];
-    sdw_solve(PP[q],is[it],l,Np,N0p,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act + q*S.astr,Te,cu,nullptr);
+    sdw_solve(PP[q],is[it],l,Np,N0p,kept,cg,ks,Ar,dd,nb,B,hj,tab,nup,need,act + q*S.astr,Te,cu,nullptr,rs);
 }
 
 kernel void k_snap(constant sdw_par &P [[buffer(0)]], const device float *Np [[buffer(1)]], const device float *tab [[buffer(13)]],
@@ -387,6 +396,28 @@ kernel void k_qstore(constant sdw_par &P [[buffer(0)]], device float *Np [[buffe
                      uint2 g [[thread_position_in_grid]])
 {
     sdw_store(P,int(g.y),int(g.x),Np,off,tab,Nq);
+}
+
+// 0106: the sums of the rows of the quadrant blocks per quadrant after their load (a grid of nsig x slots); Hs of the
+// slots from them (k_hrs in place of k_hrow); act of a sweep summed over the frequencies per slot (k_asum)
+kernel void k_rsum(constant sdw_par &P [[buffer(0)]], const device float *Nq [[buffer(1)]], const device float *tab [[buffer(13)]],
+                   device float *rs [[buffer(20)]],
+                   uint2 g [[thread_position_in_grid]])
+{
+    sdw_rsum(P,int(g.y),int(g.x),Nq,tab,rs);
+}
+
+kernel void k_hrs(constant sdw_par &P [[buffer(0)]], const device float *rs [[buffer(1)]], const device float *hw [[buffer(3)]],
+                  device float *part [[buffer(4)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sdh_rs(P,int(g.y),int(g.x),rs,hw,part);
+}
+
+kernel void k_asum(constant sdw_par &P [[buffer(0)]], const device float *act [[buffer(16)]], device float *asum [[buffer(21)]],
+                   uint g [[thread_position_in_grid]])
+{
+    sdw_asum(P,int(g),act,asum);
 }
 
 // 0098: Hs of the slots from the quadrant blocks: per slot and frequency (a grid of nsig x slots), then per slot
@@ -421,6 +452,7 @@ kernel void k_cscale(constant sdw_par &P [[buffer(0)]], constant sdt_par &T [[bu
                      const device float *tab [[buffer(6)]], const device float *depth [[buffer(7)]],
                      const device float *tf [[buffer(8)]], const device int *ce [[buffer(9)]],
                      device float *capE [[buffer(10)]], device int *capS [[buffer(11)]], device float *cp [[buffer(17)]],
+                     device float *rs [[buffer(12)]],
                      threadgroup float *tg [[threadgroup(0)]],
                      uint i [[threadgroup_position_in_grid]], uint t [[thread_position_in_threadgroup]],
                      uint nt [[threads_per_threadgroup]])
@@ -437,6 +469,9 @@ kernel void k_cscale(constant sdw_par &P [[buffer(0)]], constant sdt_par &T [[bu
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for(int b=int(t); b<P.nbin; b+=int(nt))
     sdc_scale(P,s,b,tab,Nq,Np,off,tg);
+    // 0106: the sums of the rows of the scaled cell
+    for(int l=int(t); l<P.nsig; l+=int(nt))
+    sdc_rs(P,s,l,tg[P.nsig],rs);
 }
 
 kernel void k_crows(constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buffer(2)]], const device float *Np [[buffer(4)]],
@@ -607,10 +642,11 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
 
 )MSL";
 
-    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_MPCELL, PS_QLOAD, PS_QSTORE, PS_CSCALE, PS_CROWS, PS_CCELL, PS_CBINS, PS_HROW, PS_HSLOT, PS_SWEEPF, PS_SWIND, PS_CSWIND, PS_CMPCELL, PS_N};
+    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_MPCELL, PS_QLOAD, PS_QSTORE, PS_CSCALE, PS_CROWS, PS_CCELL, PS_CBINS, PS_HROW, PS_HSLOT, PS_SWEEPF, PS_SWIND, PS_CSWIND, PS_CMPCELL, PS_TRSUM, PS_RSUM, PS_HRS, PS_ASUM, PS_N};
     const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg","k_mpr","k_trows","k_tcell","k_tbins","k_tadd",
                                   "k_sweep","k_tgather","k_sweepq","k_snap","k_mpcell","k_qload","k_qstore","k_cscale",
-                                  "k_crows","k_ccell","k_cbins","k_hrow","k_hslot","k_sweepf","k_swind","k_cswind","k_cmpcell"};
+                                  "k_crows","k_ccell","k_cbins","k_hrow","k_hslot","k_sweepf","k_swind","k_cswind","k_cmpcell",
+                                  "k_trsum","k_rsum","k_hrs","k_asum"};
 
     //  device, queue and kernels: once per process
     struct metal_ctx
@@ -939,6 +975,9 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             bcu = buffer(8*size_t(swn)*4,err);
             bhj = buffer(size_t(swn)*4,err);
             bact = buffer(12*size_t(swn)*ns*4,err);
+            //  0106: the sums of the rows per quadrant, act summed per slot (4 quadrants, N 69 1)
+            brs = buffer(4*size_t(swn)*ns*4,err);
+            basum = buffer(12*size_t(swn)*4,err);
             btab = buffer(tab.size()*4,err);
             bnup = buffer(std::max<size_t>(1,nup.size())*4,err);
             for(int q=0; q<4; ++q)
@@ -946,8 +985,10 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             //  0093: the spectra of the sweeps in quadrant blocks (and N_old where it is another pool: by sweep_load)
             bNq = buffer(size_t(swn)*size_t(K.nbin)*4,err);
             if(!boff || !boff0 || !bnb || !bneed || !bscg || !bsk || !bar || !bdd || !bcu || !bhj || !bact || !btab || !bnup
-               || !bdg[0] || !bdg[1] || !bdg[2] || !bdg[3] || !bNq)
+               || !bdg[0] || !bdg[1] || !bdg[2] || !bdg[3] || !bNq || !brs || !basum)
             return false;
+            prs = (float*)contents(brs);
+            pasum = (float*)contents(basum);
             pq = (float*)contents(bNq);
             pcu = (float*)contents(bcu);
 
@@ -1012,9 +1053,10 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
         bool sweep(const seastate_sweep_par &Q, int d0, int d1, std::string &err) override
         {
             {
+                // (0106: not where act is still to be summed after the last diagonal)
                 const std::vector<int> &st = wds[Q.q];
                 const size_t de = (d1<0) ? st.size()-1 : std::min(st.size()-1,size_t(d1));
-                if(st.empty() || size_t(std::max(d0,0))>=de)
+                if((st.empty() || size_t(std::max(d0,0))>=de) && !(Q.act!=0 && d1<0 && !st.empty()))
                 return true;
             }
             const auto t0 = std::chrono::steady_clock::now();
@@ -1054,7 +1096,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                     bind(e,bNq,1); bind(e,n0q(),2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
                     bind(e,bsk,7); bind(e,bar,8); bind(e,bdd,9); bind(e,bnb,10); bind(e,bbnd,11); bind(e,bhj,12);
                     bind(e,btab,13); bind(e,bnup,14); bind(e,bneed,15); bind(e,bact,16); bind(e,bdg[Q.q],17);
-                    bind(e,bcu,18); bind(e,orb(bstail),19);
+                    bind(e,bcu,18); bind(e,orb(bstail),19); bind(e,brs,20);
                 };
                 // 0094: the cells the maximum energy scales; 0103: all before the first diagonal: the scaling and the terms of
                 // a cell need its own spectrum alone, and the cells of the diagonals before it do not read it (upwind)
@@ -1083,6 +1125,14 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                     }
                     const mtl_size grid = {n1,1,1}, group = {std::min(wf,n1),1,1};
                     msg<void>(e,SDK_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+                }
+                // 0106: act summed per slot after the last diagonal
+                if(P.act!=0 && d1<0)
+                {
+                    msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_ASUM]);
+                    msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&P,(nsuint)sizeof(P),(nsuint)0);
+                    bind(e,bact,16); bind(e,basum,21);
+                    dispatch1(e,PS_ASUM,swn);
                 }
                 msg<void>(e,SDK_SEL("endEncoding"));
                 msg<void>(cb,SDK_SEL("commit"));
@@ -1171,7 +1221,10 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
 
             const int nst = int(qcst.size())-1;
             const int e1 = (k1<0) ? nst : std::min(nst,k1);
-            if(std::max(k0,0)>=e1 && k0>0)
+            bool qact = false;                  // 0106: act still to be summed after the last step
+            for(int k=0; k<nq; ++k)
+            qact = qact || (k1<0 && PP[qs[k]].act!=0);
+            if(std::max(k0,0)>=e1 && k0>0 && !qact)
             return true;
 
             obj cb;
@@ -1181,7 +1234,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
                 bind(e,bNq,1); bind(e,n0q(),2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
                 bind(e,bsk,7); bind(e,bar,8); bind(e,bdd,9); bind(e,bnb,10); bind(e,bbnd,11); bind(e,bhj,12);
-                bind(e,btab,13); bind(e,bnup,14); bind(e,bneed,15); bind(e,bact,16); bind(e,bTe,18); bind(e,biq,19); bind(e,bcu,22);
+                bind(e,btab,13); bind(e,bnup,14); bind(e,bneed,15); bind(e,bact,16); bind(e,bTe,18); bind(e,biq,19); bind(e,bcu,22); bind(e,brs,23);
                 bind(e,bis,20);
                 const nsuint w1 = std::min<nsuint>(256,msg<nsuint>(ctx.ps[PS_SWEEPQ],SDK_SEL("maxTotalThreadsPerThreadgroup")));
                 const nsuint w2 = std::min<nsuint>(256,msg<nsuint>(ctx.ps[PS_SNAP],SDK_SEL("maxTotalThreadsPerThreadgroup")));
@@ -1219,7 +1272,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                         }
                         bind(e,bNq,1); bind(e,n0q(),2); bind(e,boff,3); bind(e,boff0,4); bind(e,bkept,5); bind(e,bscg,6);
                         bind(e,bsk,7); bind(e,bar,8); bind(e,bdd,9); bind(e,bnb,10); bind(e,bbnd,11); bind(e,bhj,12);
-                        bind(e,btab,13); bind(e,bnup,14); bind(e,bneed,15); bind(e,bact,16); bind(e,bTe,18); bind(e,biq,19); bind(e,bcu,22);
+                        bind(e,btab,13); bind(e,bnup,14); bind(e,bneed,15); bind(e,bact,16); bind(e,bTe,18); bind(e,biq,19); bind(e,bcu,22); bind(e,brs,23);
                         bind(e,bis,20);
                         msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_SWEEPQ]);
                         msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)PP,(nsuint)sizeof(PP),(nsuint)0);
@@ -1231,6 +1284,20 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                     const nsuint n1 = nsuint(S.cnt)*nsuint(K.nsig);
                     const mtl_size grid = {n1,1,1}, group = {std::min(w1,n1),1,1};
                     msg<void>(e,SDK_SEL("dispatchThreads:threadsPerThreadgroup:"),grid,group);
+                }
+                // 0106: act of every quadrant summed per slot after the last step
+                if(qact)
+                {
+                    msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_ASUM]);
+                    for(int k=0; k<nq; ++k)
+                    if(PP[qs[k]].act!=0)
+                    {
+                        const nsuint q = nsuint(qs[k]);
+                        msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&PP[qs[k]],(nsuint)sizeof(sdk_kern::sdw_par),(nsuint)0);
+                        msg<void>(e,SDK_SEL("setBuffer:offset:atIndex:"),bact,(nsuint)(q*nsuint(3)*nsuint(swn)*nsuint(K.nsig)*4),(nsuint)16);
+                        msg<void>(e,SDK_SEL("setBuffer:offset:atIndex:"),basum,(nsuint)(q*nsuint(3)*nsuint(swn)*4),(nsuint)21);
+                        dispatch1(e,PS_ASUM,swn);
+                    }
                 }
                 msg<void>(e,SDK_SEL("endEncoding"));
                 msg<void>(cb,SDK_SEL("commit"));
@@ -1331,9 +1398,10 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 cb = msg<obj>(ctx.queue,SDK_SEL("commandBuffer"));
                 obj e = msg<obj>(cb,SDK_SEL("computeCommandEncoder"));
                 msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&P,(nsuint)sizeof(P),(nsuint)0);
-                bind(e,bNq,1); bind(e,btab,2); bind(e,bhw,3); bind(e,bhpart,4); bind(e,bhs,5);
-                msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_HROW]);
-                dispatch2(e,PS_HROW,K.nsig,swn);
+                // 0106: from the sums of the rows (k_hrs) where they are kept, not the spectra (k_hrow)
+                bind(e,rsload ? brs : bNq,1); bind(e,btab,2); bind(e,bhw,3); bind(e,bhpart,4); bind(e,bhs,5);
+                msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[rsload ? PS_HRS : PS_HROW]);
+                dispatch2(e,rsload ? PS_HRS : PS_HROW,K.nsig,swn);
                 msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_HSLOT]);
                 dispatch1(e,PS_HSLOT,swn);
                 msg<void>(e,SDK_SEL("endEncoding"));
@@ -1375,6 +1443,13 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&P,(nsuint)sizeof(P),(nsuint)0);
                 bind(e,pn,1); bind(e,of,3); bind(e,btab,13); bind(e,q,22);
                 dispatch2(e,k,K.nbin,swn);
+                // 0106: the sums of the rows of the blocks of N just loaded
+                if(k==PS_QLOAD && q==bNq && rsload)
+                {
+                    msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_RSUM]);
+                    bind(e,bNq,1); bind(e,brs,20);
+                    dispatch2(e,PS_RSUM,K.nsig,swn);
+                }
                 msg<void>(e,SDK_SEL("endEncoding"));
                 msg<void>(cb,SDK_SEL("commit"));
                 msg<obj>(cb,SDK_SEL("retain"));
@@ -1417,7 +1492,9 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             nsuint w = msg<nsuint>(ctx.ps[PS_CSCALE],SDK_SEL("maxTotalThreadsPerThreadgroup"));
             if(w>256) w = 256;
             const mtl_size grid = {(nsuint)cnt,1,1}, group = {w,1,1};
+            bind(e,brs,12);                 // 0106: k_cscale, the sums of the rows of the scaled cells
             msg<void>(e,SDK_SEL("dispatchThreadgroups:threadsPerThreadgroup:"),grid,group);
+            bind(e,bcs,12);
 
             msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_CROWS]);
             dispatch2(e,PS_CROWS,K.nsig,cnt);
@@ -1478,6 +1555,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
         int swn = 0, swidth = 0;
         obj boff = nullptr, boff0 = nullptr, bnb = nullptr, bneed = nullptr, bscg = nullptr, bsk = nullptr, bar = nullptr;
         obj bdd = nullptr, bcu = nullptr, bhj = nullptr, bact = nullptr, btab = nullptr, bnup = nullptr, bbnd = nullptr;
+        obj brs = nullptr, basum = nullptr;     // 0106
         obj bdg[4] = {nullptr,nullptr,nullptr,nullptr};
         obj bpN = nullptr, bpN0 = nullptr;
         size_t nbnd = 0, wNn = 0, wN0n = 0;
@@ -1540,8 +1618,19 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 bind(e,bdum,30);
             }
 
-            kernel_t(e,PS_TROWS,Tn);
-            dispatch2(e,PS_TROWS,T.nsig,n);
+            // 0106: from the quadrant blocks the rows are the sums the sweeps keep (k_trsum)
+            if(Tn.pool==2 && brs && rsload)
+            {
+                bind(e,brs,24);
+                kernel_t(e,PS_TRSUM,Tn);
+                dispatch2(e,PS_TRSUM,T.nsig,n);
+                bind(e,bNq,24);
+            }
+            else
+            {
+                kernel_t(e,PS_TROWS,Tn);
+                dispatch2(e,PS_TROWS,T.nsig,n);
+            }
 
             // 0101: ST4 (A 732 3, 4) before the other terms: one SIMD group per cell; k_tcell takes its state (8), the
             // places of the DIA's scratch (8, 9, 13) and of A (10) bound back after it

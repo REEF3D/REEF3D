@@ -202,7 +202,11 @@ namespace
                     {
                     Kc.cell0 = c;
 
+                    // 0106: from the quadrant blocks the rows are the sums the sweeps keep
                     for(int l=0; l<T.nsig; ++l)
+                    if(Tn.pool==2 && rsload)
+                    sdt_rsrows(Tn,c,l,pcs,wrs.data(),vrows.data());
+                    else
                     sdt_rows(Tn,c,l,rN,pcs,woff.data(),wtab.data(),vrows.data());
 
                     // 0101: ST4 before the other terms (one lane, the order of seastate_st4)
@@ -303,10 +307,16 @@ namespace
             whj.assign(swn,0.0f); wact.assign(12*swn*ns,0.0f);
             wq.assign(size_t(swn)*K.nbin,0.0f);
             pq = wq.data();
+            // 0106: the sums of the rows per quadrant, act summed per slot (4 quadrants, N 69 1)
+            wrs.assign(4*swn*ns,0.0f);
+            wasum.assign(12*size_t(swn),0.0f);
+            prs = wrs.data();
+            pasum = wasum.data();
             poff = woff.data(); poff0 = woff0.data(); pnb = wnb.data(); pneed = wneed.data();
             pscg = wcg.data(); psk = wk.data(); par = war.data(); pdd = wdd.data(); phj = whj.data(); pact = wact.data();
             pcu = wcu.data();
-            bytes += 4.0*double(woff.size()*2 + wnb.size() + wneed.size() + wcg.size()*3 + wdd.size() + whj.size() + wact.size() + wq.size());
+            bytes += 4.0*double(woff.size()*2 + wnb.size() + wneed.size() + wcg.size()*3 + wdd.size() + whj.size() + wact.size() + wq.size()
+                                + wrs.size() + wasum.size());
             sset = true;
             return true;
         }
@@ -379,16 +389,16 @@ namespace
                         if(l<lt)
                         sdw_solve(P,s0,l,wq.data(),n0q(),pkept,wcg.data(),wk.data(),
                                   war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
-                                  wact.data(),nullptr,wcu.data(),P.fs!=0 ? X.data() : nullptr);
+                                  wact.data(),nullptr,wcu.data(),P.fs!=0 ? X.data() : nullptr,wrs.data());
                         // 0101: the diagnostic tail of ST4 (k_sweepf after its barrier)
                         if(P.tail!=0)
                         for(int l=lt; l<K.nsig; ++l)
-                        sdw_tail(P,s0,l,lt,wq.data(),wcg.data(),wk.data(),wtab.data(),wneed.data(),wact.data());
+                        sdw_tail(P,s0,l,lt,wq.data(),wcg.data(),wk.data(),wtab.data(),wneed.data(),wact.data(),wrs.data());
                     }
                     else
                     sdw_solve(P,dg[a + x/K.nsig],x%K.nsig,wq.data(),n0q(),pkept,wcg.data(),wk.data(),
                               war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
-                              wact.data(),nullptr,wcu.data(),nullptr);
+                              wact.data(),nullptr,wcu.data(),nullptr,wrs.data());
                     }
                 };
                 if(nth<=1)
@@ -406,6 +416,9 @@ namespace
             capv.clear();
             for(const auto &x : tkeep)
             vstail[size_t(x.first)] = x.second;
+            // 0106: act summed per slot after the last diagonal
+            if(P.act!=0 && d1<0)
+            asums(P,wact.data(),wasum.data());
             sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
             return true;
         }
@@ -488,10 +501,14 @@ namespace
                 const int it = a + x/K.nsig, q = qcq[size_t(it)];
                 sdw_solve(PP[q],qcs[size_t(it)],x%K.nsig,wq.data(),n0q(),pkept,wcg.data(),wk.data(),
                           war.data(),wdd.data(),wnb.data(),wB.data(),whj.data(),wtab.data(),wnup.data(),wneed.data(),
-                          wact.data()+size_t(q)*astr,wTe.data(),wcu.data(),nullptr);
+                          wact.data()+size_t(q)*astr,wTe.data(),wcu.data(),nullptr,wrs.data());
                 });
             }
             capv.clear();
+            if(k1<0)
+            for(int k=0; k<nq; ++k)
+            if(PP[qs[k]].act!=0)
+            asums(PP[qs[k]],wact.data()+size_t(qs[k])*astr,wasum.data()+size_t(qs[k])*3*swn);
             sweep_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
             return true;
         }
@@ -522,6 +539,15 @@ namespace
                 wq0.assign(wq.size(),0.0f);
                 qcopy(true,const_cast<float*>(wN0),woff0.data(),wq0.data());
             }
+            // 0106: the sums of the rows of the blocks just loaded
+            if(rsload)
+            {
+                using namespace sdk_kern;
+                sdw_par P;
+                std::memset(&P,0,sizeof(P));
+                P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin;
+                slots([&](int s) {for(int l=0; l<K.nsig; ++l) sdw_rsum(P,s,l,wq.data(),wtab.data(),wrs.data());});
+            }
             return true;
         }
 
@@ -545,6 +571,9 @@ namespace
                 for(int s=s0; s<std::min(s0+64,swn); ++s)
                 {
                 for(int l=0; l<K.nsig; ++l)
+                if(rsload)
+                sdh_rs(P,s,l,wrs.data(),hw.data(),whpart.data());
+                else
                 sdh_row(P,s,l,wq.data(),wtab.data(),hw.data(),whpart.data());
                 sdh_slot(P,s,whpart.data(),whs.data());
                 }
@@ -567,7 +596,36 @@ namespace
 
     private:
 
-        std::vector<float> wTe, wq, wq0, whpart, whs;
+        std::vector<float> wTe, wq, wq0, whpart, whs, wrs, wasum;
+
+        // f(slot) for all slots on the threads
+        void slots(const std::function<void(int)> &f)
+        {
+            std::atomic<int> next(0);
+            auto work = [&](int)
+            {
+                for(;;)
+                {
+                const int s0 = next.fetch_add(64,std::memory_order_relaxed);
+                if(s0>=swn)
+                break;
+                for(int s=s0; s<std::min(s0+64,swn); ++s)
+                f(s);
+                }
+            };
+            std::vector<std::thread> th;
+            for(int t=1; t<nt && t*64<swn; ++t)
+            th.emplace_back(work,t);
+            work(0);
+            for(auto &x : th)
+            x.join();
+        }
+
+        // 0106: act of a sweep summed per slot (k_asum)
+        void asums(const sdk_kern::sdw_par &P, const float *act, float *asum)
+        {
+            slots([&](int s) {sdk_kern::sdw_asum(P,s,act,asum);});
+        }
         std::vector<seastate_cap> capv;
         std::vector<float> capE;
         std::vector<int> capS;
@@ -594,6 +652,8 @@ namespace
                 pcp[x.cell*16+14] = tg[size_t(K.nsig)];
                 for(int b=0; b<K.nbin; ++b)
                 sdc_scale(P,x.slot,b,wtab.data(),wq.data(),wN,woff.data(),tg.data());
+                for(int l=0; l<K.nsig; ++l)
+                sdc_rs(P,x.slot,l,tg[size_t(K.nsig)],wrs.data());
                 if(!(x.mode==3 || capS[size_t(e)]!=0))
                 return;
                 for(int l=0; l<K.nsig; ++l)

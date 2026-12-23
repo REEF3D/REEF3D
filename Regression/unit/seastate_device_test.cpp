@@ -505,7 +505,7 @@ namespace
         }
 
         // the tables, FLMAX, the quadrants, the diagonals
-        std::vector<float> tab(size_t(10)*nd + 3*size_t(nsig));
+        std::vector<float> tab(size_t(11)*nd + 3*size_t(nsig));
         for(int m=0; m<nd; ++m)
         {
             tab[m] = float(g.costh[m]); tab[nd+m] = float(g.sinth[m]);
@@ -536,6 +536,7 @@ namespace
             const int q = g.quad[m];
             tab[8*nd+3*nsig+m] = float(m0[q]*nsig + m-m0[q]);
             tab[9*nd+3*nsig+m] = float(m1[q]-m0[q]+1);
+            tab[10*nd+3*nsig+m] = float(q);         // 0106: the quadrant of the direction (the sums of the rows)
         }
 
         std::vector<int> diag[4], start[4];
@@ -609,7 +610,7 @@ namespace
         std::vector<float> ref(pool.begin(),pool.end());
         std::vector<double> dEr(ns,0.0), Ear(4*size_t(ns),0.0), dEd(ns,0.0), Ead(4*size_t(ns),0.0), Etr(ns,0.0), Etd(ns,0.0);
         std::vector<double> di(nd), rh(nd), la(nd), up(nd), cp(nd), dp(nd), so(nd);
-        double eN = 0.0, eA = 0.0;
+        double eN = 0.0, eA = 0.0, eS = 0.0, eR = 0.0;
 
         for(int q=0; q<4; ++q)
         {
@@ -742,20 +743,25 @@ namespace
                 std::printf("%-46s sweep: %s\n",label,err.c_str());
                 return false;
             }
-            const float *act = dv->sw_act();
+            // 0106: act summed over the frequencies per slot by the device (sw_asum), against the sums of act here
+            const float *act = dv->sw_act(), *as = dv->sw_asum();
             for(int s=0; s<ns; ++s)
             if(need[s]!=0)
             {
-                double a = 0.0, e = 0.0, de = 0.0;
+                double a = 0.0, e = 0.0, de = 0.0, aa = 0.0;
                 for(int l=0; l<nsig; ++l)
                 {
                     a += act[(size_t(s)*nsig+l)*3];
                     e += act[(size_t(s)*nsig+l)*3+1];
                     de += act[(size_t(s)*nsig+l)*3+2];
+                    aa += std::fabs(double(act[(size_t(s)*nsig+l)*3+2]));
                 }
-                dEd[s] += a;
-                Ead[4*size_t(s)+q] = e;
-                Etd[s] += de;
+                eS = std::max(eS,std::fabs(a-double(as[3*size_t(s)]))/std::max(e,1.0e-30));
+                eS = std::max(eS,std::fabs(e-double(as[3*size_t(s)+1]))/std::max(e,1.0e-30));
+                eS = std::max(eS,std::fabs(de-double(as[3*size_t(s)+2]))/std::max(aa,1.0e-30));
+                dEd[s] += double(as[3*size_t(s)]);
+                Ead[4*size_t(s)+q] = double(as[3*size_t(s)+1]);
+                Etd[s] += double(as[3*size_t(s)+2]);
             }
         }
 
@@ -763,6 +769,23 @@ namespace
         {
             std::printf("%-46s sweep_store: %s\n",label,err.c_str());
             return false;
+        }
+
+        // 0106: the sums of the rows per quadrant the device keeps (sw_rs) against the spectra after the sweeps
+        {
+            const float *rs = dv->sw_rs();
+            for(int s=0; s<ns; ++s)
+            for(int l=0; l<nsig; ++l)
+            {
+                double sq[4] = {0.0,0.0,0.0,0.0}, tot = 0.0;
+                for(int m=0; m<nd; ++m)
+                {
+                    sq[g.quad[m]] += double(pool[size_t(off[s]) + size_t(g.bin(l,m))]);
+                    tot += std::fabs(double(pool[size_t(off[s]) + size_t(g.bin(l,m))]));
+                }
+                for(int q=0; q<4; ++q)
+                eR = std::max(eR,std::fabs(sq[q]-double(rs[(size_t(s)*nsig+l)*4+q]))/std::max(tot,1.0e-30));
+            }
         }
 
         // the spectra of all cells (relative to the largest value of the cell), the energies of the quadrants, and the
@@ -790,9 +813,9 @@ namespace
             eA = std::max(eA,std::fabs(Etd[s]-Etr[s])/std::max(et,1.0e-30));
         }
 
-        const bool pass = eN<2.0e-5 && eA<2.0e-5;
-        std::printf("%-46s N %.1e  A 782, E_tot %.1e  %d of %d cells solved, %d diagonals  %s\n",label,eN,eA,nsolved,ns,
-                    int(start[0].size())-1,pass ? "ok" : "FAIL");
+        const bool pass = eN<2.0e-5 && eA<2.0e-5 && eS<2.0e-5 && eR<2.0e-5;
+        std::printf("%-46s N %.1e  A 782, E_tot %.1e  sums of act %.1e, of the rows %.1e  %d of %d cells solved, %d diagonals  %s\n",
+                    label,eN,eA,eS,eR,nsolved,ns,int(start[0].size())-1,pass ? "ok" : "FAIL");
         return pass;
     }
 }

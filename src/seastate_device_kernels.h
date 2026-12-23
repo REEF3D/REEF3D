@@ -593,6 +593,13 @@ inline void sdt_rows(const sdt_par P, int c, int l, const device float *Nall, co
     rows[c*P.nsig + l] = (s0+s1)+(s2+s3);
 }
 
+// 0106: the rows of cell c from the sums of the quadrant blocks (sdw_rsum), with P.pool 2
+inline void sdt_rsrows(const sdt_par P, int c, int l, const device int *cs, const device float *rs, device float *rows)
+{
+    const device float *r = rs + (cs[c]*P.nsig + l)*4;
+    rows[c*P.nsig + l] = (r[0]+r[1])+(r[2]+r[3]);
+}
+
 inline float sdt_qb(float Hrms, float Hm)
 {
     const float b = (Hm>0.0f && Hrms>=0.0f) ? Hrms/Hm : 0.0f;
@@ -1995,6 +2002,71 @@ inline void sdw_store(const sdw_par P, int s, int b, device float *Np, const dev
     Np[off[s] + b] = Nq[long(s)*P.nbin + sdw_qi(P,tab,l,m)];
 }
 
+// 0106: the sums of the rows of the quadrant blocks. rs holds per slot and frequency the sum of the spectrum over the
+// directions of each quadrant (4 floats; an empty quadrant 0), kept up to date by whatever writes the blocks: sdw_rsum
+// after the load from the pool (tab: after the entries of sdw_qi per direction its quadrant), sdw_solve and sdw_tail
+// for the rows of their quadrant, sdc_rs for a scaled cell, the host for the cells it solves. From them, without
+// another pass over the spectra: the rows of the fill (sdt_rsrows for sdt_rows; the directions are uniform, weight 1)
+// and Hs of the convergence test (sdh_rs for sdh_row). They differ from the sums of sdt_rows and sdh_row in the order
+// of the additions (the last digits of single precision)
+inline void sdw_rsum(const sdw_par P, int s, int l, const device float *Nq, const device float *tab, device float *rs)
+{
+    if(s>=P.nslot || l>=P.nsig)
+    return;
+    const device float *N = Nq + long(s)*long(P.nbin);
+    const int t = 10*P.ndir + 3*P.nsig;
+    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+    for(int m=0; m<P.ndir; ++m)
+    {
+    const int q = int(tab[t + m]);
+    const float v = N[sdw_qi(P,tab,l,m)];
+    if(q==0) a0 += v;
+    else if(q==1) a1 += v;
+    else if(q==2) a2 += v;
+    else if(q==3) a3 += v;
+    }
+    device float *r = rs + (s*P.nsig + l)*4;
+    r[0] = a0; r[1] = a1; r[2] = a2; r[3] = a3;
+}
+
+inline void sdh_rs(const sdw_par P, int s, int l, const device float *rs, const device float *hw, device float *part)
+{
+    if(s>=P.nslot || l>=P.nsig)
+    return;
+    const device float *r = rs + (s*P.nsig + l)*4;
+    float e1 = hw[l]*((r[0]+r[1])+(r[2]+r[3]));
+    e1 *= hw[2*P.nsig + P.ndir];
+    part[long(s)*long(P.nsig) + l] = e1*hw[P.nsig + l];
+}
+
+// a cell the maximum energy scaled by f (sdc_scale): the sums of its row l
+inline void sdc_rs(const sdw_par P, int s, int l, float f, device float *rs)
+{
+    if(!(f<1.0f))
+    return;
+    device float *r = rs + (s*P.nsig + l)*4;
+    r[0] *= f; r[1] *= f; r[2] *= f; r[3] *= f;
+}
+
+// 0106: act of a sweep (sdw_solve, sdw_tail) summed over the frequencies of slot s on the device: asum 3 floats per
+// slot (the change, the energy of the quadrant, the change of E_tot), read by the host in place of act
+inline void sdw_asum(const sdw_par P, int s, const device float *act, device float *asum)
+{
+    if(s>=P.nslot)
+    return;
+    const device float *x = act + long(s)*long(P.nsig)*3;
+    float a = 0.0f, e = 0.0f, d = 0.0f;
+    for(int l=0; l<P.nsig; ++l)
+    {
+    a += x[3*l];
+    e += x[3*l+1];
+    d += x[3*l+2];
+    }
+    asum[3*s] = a;
+    asum[3*s+1] = e;
+    asum[3*s+2] = d;
+}
+
 // 0099: currents and a depth changing in time (as seastate_implicit::cell). cu per slot: U, V, dU/dx, dU/dy, dV/dx,
 // dV/dy, dep = dd/dt + U dd/dx + V dd/dy, flags (1: refraction of the cell, kin; 2: frequency shift in the cell). With
 // P.cur the face velocities cg cos + U, cg sin + V (U, V of the faces: the mean of the cell and the wet neighbour) and
@@ -2020,7 +2092,8 @@ inline float sdw_csig(const sdw_par P, int s, int l, int m, const device float *
 inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const device float *N0pool, const device float *kept, const device float *cg, const device float *ks,
                       const device float *Ar, const device float *dd, const device int *nb, const device float *B,
                       const device float *hj, const device float *tab, const device float *nup, const device int *need,
-                      device float *act, const device float *Te, const device float *cu, const threadgroup float *Nsg)
+                      device float *act, const device float *Te, const device float *cu, const threadgroup float *Nsg,
+                      device float *rs)
 {
     if(need[s]==0)
     return;
@@ -2194,7 +2267,7 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     dp[n] = dpp;
     }
 
-    float so = 0.0f, da = 0.0f, ea = 0.0f, de = 0.0f;
+    float so = 0.0f, da = 0.0f, ea = 0.0f, de = 0.0f, sn = 0.0f;
 
     for(int n=P.nq-1; n>=0; --n)
     {
@@ -2214,11 +2287,15 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
 
     v = ok!=0 ? v : 0.0f;
     N[bl+n] = v;
+    sn += v;
     const float wt = tab[7*nd + P.ma + n];
     da += (v>o ? v-o : o-v)*wt;
     ea += v*wt;
     de += (v-o)*wt;
     }
+
+    // 0106: the sum of the row over the directions of the quadrant (sdw_rsum)
+    rs[(s*ns + l)*4 + P.q] = sn;
 
     // A 782: the change and the energy of this frequency in the quadrant; A 737 1: the change of the total energy (the
     // weight of the frequency in E_tot, the tail included)
@@ -2237,7 +2314,7 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
 // replaced; with the frequency shift the rows below take the values of before the solve from l+1 either way). The
 // change and the energy of the row (act) as sdw_solve
 inline void sdw_tail(const sdw_par P, int s, int l, int lt, device float *Npool, const device float *cg, const device float *ks,
-                     const device float *tab, const device int *need, device float *act)
+                     const device float *tab, const device int *need, device float *act, device float *rs)
 {
     if(need[s]==0 || l<lt || lt<1 || lt>=P.nsig)
     return;
@@ -2247,18 +2324,21 @@ inline void sdw_tail(const sdw_par P, int s, int l, int lt, device float *Npool,
     const float kc = ks[s*ns + lc], kl = ks[s*ns + l];
     const float r = kc*kc*kc*cg[s*ns + lc]/(kl*kl*kl*cg[s*ns + l])*(tab[8*nd + lc]/tab[8*nd + l]);
     const int bl = P.col0*ns + l*P.nq, bc = P.col0*ns + lc*P.nq;
-    float da = 0.0f, ea = 0.0f, de = 0.0f;
+    float da = 0.0f, ea = 0.0f, de = 0.0f, sn = 0.0f;
 
     for(int n=0; n<P.nq; ++n)
     {
     const float o = N[bl+n];
     const float v = r*N[bc+n];
     N[bl+n] = v;
+    sn += v;
     const float wt = tab[7*nd + P.ma + n];
     da += (v>o ? v-o : o-v)*wt;
     ea += v*wt;
     de += (v-o)*wt;
     }
+
+    rs[(s*ns + l)*4 + P.q] = sn;
 
     if(P.act!=0)
     {
