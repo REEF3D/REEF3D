@@ -1037,6 +1037,7 @@
           <File Name="coral/reef3d/README.md"/>
           <File Name="coral/reef3d/coral_fluid_sampler.h"/>
           <File Name="coral/reef3d/coral_reef3d.h"/>
+          <File Name="coral/reef3d/coral_sheet_fnpf.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="App">
           <File Name="coral/app/README.md"/>
@@ -2828,6 +2829,7 @@
           <File Name="coral/reef3d/coral_fluid_sampler.cpp"/>
           <File Name="coral/reef3d/coral_reef3d.cpp"/>
           <File Name="coral/reef3d/coral_sixdof_pto.cpp"/>
+          <File Name="coral/reef3d/coral_sheet_fnpf.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="App"/>
       </VirtualDirectory>

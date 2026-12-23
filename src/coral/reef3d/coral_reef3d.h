@@ -43,6 +43,7 @@ Architect: Hans Bihs
 #define CORAL_REEF3D_H_
 
 #include"6DOF_external.h"
+#include<functional>
 #include<memory>
 #include<string>
 #include<vector>
@@ -50,6 +51,8 @@ Architect: Hans Bihs
 class lexer;
 class ghostcell;
 class coral_fluid_sampler;
+class coral_sheet_fnpf;
+class fdm_fnpf;
 class lagoon_particles;
 class lagoon_bodies;
 
@@ -72,6 +75,13 @@ public:
     void step(lexer*, ghostcell*);
     // sampling of the fluid for fluid_kinematics (set by the driver before ini, FNPF and NHFLOW)
     void set_sampler(coral_fluid_sampler*);
+    // shells on the free surface of FNPF (fluid_sheet, coral_sheet_fnpf.h): set_fnpf by the driver before ini; true from
+    // sheet_changed after ini when the free surface was lowered by the draft of the shells (the driver then renews the
+    // discretisation); sheet_step: the fluid step (the call that makes it) with the shells
+    void set_fnpf(lexer*, fdm_fnpf*, ghostcell*);
+    bool has_sheet() const {return sheet_ != nullptr;}
+    bool sheet_changed() const {return sheet_changed_;}
+    void sheet_step(lexer*, ghostcell*, const std::function<void()> &fluid);
 
     // checkpoints (P 48, I 45): the state of CORAL, the same on all ranks (that of rank 0 is written);
     // restart before ini: ini continues the outputs and takes the state instead of setting up
@@ -127,6 +137,9 @@ private:
     std::unique_ptr<coral::coupling> cp_;
     std::unique_ptr<coral_fluid_sampler> sampler_;
     bool sampler_told_ = false;
+    std::unique_ptr<coral_sheet_fnpf> sheet_;
+    fdm_fnpf *cf_ = nullptr;
+    bool sheet_changed_ = false;
     std::vector<double> restart_state_;
     bool restart_ = false;
     std::unique_ptr<lagoon_particles> lagoon_mooring_;

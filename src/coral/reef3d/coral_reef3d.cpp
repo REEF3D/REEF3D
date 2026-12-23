@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"coral/reef3d/coral_reef3d.h"
 #include"coral/reef3d/coral_fluid_sampler.h"
+#include"coral/reef3d/coral_sheet_fnpf.h"
 #include"coral/io/coral_coupling.h"
 #include"coral/io/coral_input.h"
 #include"coral/core/coral_version.h"
@@ -145,6 +146,38 @@ void coral_reef3d::set_sampler(coral_fluid_sampler *s)
     sampler_.reset(s);
 }
 
+void coral_reef3d::set_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    if(!cp_->sheet())
+        return;
+    cf_ = c;
+    try
+    {
+        sheet_ = std::make_unique<coral_sheet_fnpf>(p, c, pgc, *case_, *cp_);
+    }
+    catch(const std::exception &e)
+    {
+        fail(e.what());
+    }
+}
+
+void coral_reef3d::sheet_step(lexer *p, ghostcell *pgc, const std::function<void()> &fluid)
+{
+    try
+    {
+        sheet_->step(p, cf_, pgc, fluid);
+        // the fluid at the end of its step for the mooring lines and members of the next one
+        sample_kinematics(p->simtime + p->dt);
+        check_ranks("sheet_step");
+    }
+    catch(const std::exception &e)
+    {
+        fail(e.what());
+    }
+    if(p->P18>0 && p->X10==0 && store_due(p, p->simtime + p->dt))
+        store_output(p, p->simtime + p->dt, p->P15==2 ? (long long)p->count : ++store_count_);
+}
+
 void coral_reef3d::sample_kinematics(double t)
 {
     if(!cp_->has_kinematics())
@@ -221,6 +254,9 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
             cp_->set_restart();
             cp_->record("./REEF3D_CORAL");
             cp_->ini(p->simtime, "./REEF3D_CORAL");
+            // the shells coupled before their state is taken; the match and the pressures after it
+            if(sheet_)
+                cp_->sheet_start();
             ok = load_state(restart_state_);
         }
         catch(const std::exception &e)
@@ -229,6 +265,11 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
         }
         if(!ok)
             fail("I 45: the CORAL state of the checkpoint does not fit coral.txt");
+        if(sheet_)
+        {
+            try {sheet_->ini(p, cf_, pgc_, true);}
+            catch(const std::exception &e) {fail(e.what());}
+        }
         if(p->P18>0 && p->mpirank==0 && !case_->body_shapes.empty())
             std::cout<<"CORAL: the bodies with a shape are not written to the LAGOON store after a restart"<<std::endl;
         restart_state_.clear();
@@ -244,6 +285,10 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
         cp_->record("./REEF3D_CORAL");
         sample_kinematics(p->simtime);
         cp_->ini(p->simtime, "./REEF3D_CORAL");
+        if(sheet_)
+            sheet_changed_ = sheet_->ini(p, cf_, pgc_, false);
+        else if(cp_->sheet() && p->mpirank==0)
+            std::cout<<"CORAL: WARNING fluid_sheet is coupled with FNPF only: hydrostatic pressure and added mass here"<<std::endl;
     }
     catch(const std::exception &e)
     {

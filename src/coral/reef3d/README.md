@@ -33,6 +33,12 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   the parts of the triangle in each strip, so the strips do not depend on the size of the STL
   triangles), reduced over the ranks. FNPF delivers the loads of the first stage (t^n), so CORAL runs one fluid step behind; NHFLOW
   at the end of the step (`sixdof_nhflow::ext_loads`)
+* shells on the free surface (`fluid_sheet`, FNPF): `coral_sheet_fnpf.h/.cpp`: the facets of the shells matched with the
+  cells by their shared areas (the match follows a drifting mat), their pressure in the dynamic free-surface condition
+  (`fdm_fnpf::lidp`, `lidq`), the heights of the water under them summed over the ranks; the fluid step (`driver_loop_fnpf`)
+  repeated from its start until both agree (2 - 3 passes, so 2 - 3 times the cost of the fluid step). A 310 3 and 4, 2D and
+  3D, checkpoints; not with G 1, X 10, A 380 or on the device (N 60 falls back to the CPU). Facets of 1.5 to 2
+  cells or more, draft below half a cell. No slamming, no water on the shells, no drag. `output vtp <dt>`: `REEF3D_CORAL/coral_shell_<n>.vtp`
 * resolved kinematics (`fluid_kinematics`, FNPF and NHFLOW): `coral_fluid_sampler.h/.cpp` interpolate
   velocity and free surface of the fluid grid at the CORAL points (FNPF: sigma grid, the top cell
   sampled just below the surface; NHFLOW: cell centres), once per fluid step, reduced over the ranks.

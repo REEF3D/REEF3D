@@ -151,6 +151,7 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->A343>=1 && p->wetfix!=nullptr,"wet flags fixed from outside (mesh refinement)");
     no(p->A370>0,"wind (A 370)");
     no(p->A380>0 || c->ice!=nullptr,"ice (A 380)");
+    no(c->lidp!=nullptr,"shells on the water (Z 40, fluid_sheet)");
     no(p->B95!=0.0,"relaxation targets at the stage times (B 95)");
     no(p->B98>4,"a wave generation other than the relaxation zone (B 98 2) and the inflow face (B 98 3, 4)");
     no((p->B98==3 || p->B98==4) && p->A329!=1,"the second-order wave maker condition (A 329 2)");
