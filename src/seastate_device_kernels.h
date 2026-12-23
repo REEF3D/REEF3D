@@ -801,6 +801,9 @@ inline void sdt_cellq(const sdt_par P, int c, const device float *rows, const de
     q[5] = sbrd;
     q[6] = float(ismax);
     q[7] = etot>0.0f ? 1.0f : 0.0f;
+    // 0106: the factor of the interactions of the DIA of A 769 2 (as sdk_moments)
+    const float xk = sdk_max(0.75f*d*km,0.5f);
+    q[8] = (P.mp!=0 && km>0.0f) ? (1.0f + 5.5f/xk*(1.0f - 0.833f*xk)*sdk_exp(-1.25f*xk))/(P.grav*P.grav*P.grav*P.grav) : 0.0f;
     q[15] = 1.0f;                           // 0103: 1 over the scaling to the maximum energy (sdc_unscale)
 
     if(P.mp!=0)
@@ -2636,232 +2639,218 @@ inline void sdt_add(const sdt_par P, int c, int m, const device int *cs, const d
 }
 
 
-// stage 8: the conservative DIA of A 769 2 of one cell in one threadgroup (sdm_*), the same arithmetic as sdk_moments,
+// stage 8: the conservative DIA of A 769 2 of one cell in one threadgroup (sdm_*), the same scheme as sdk_moments,
 // sdk_mp_all, sdk_mp_gather (both passes), sdk_mp_ratio and sdt_add, without the arrays W, G, L and R in the main
-// memory. The threadgroup memory of a cell (sdm_floats): Nt the spectrum (nbin), Rt the ratios of the second pass
-// (nbin), St two floats per half of every centre (4 nrow ndir), Et the energy of every row and the factor of the
-// interactions (nsig + 1). A half with s > 0 needs only s, one with s < 0 only its rates |s|/E+ and |s|/E- (as
-// sdk_mp_half): St holds (s, 0) for s > 0 and (-|s|/E+, |s|/E-) else. The phases, with a barrier after each:
-//   sdm_load (per bin, from the spectrum Nc of the cell), sdm_row (per frequency), sdm_cons (one item), sdm_s (per
-//   centre), sdm_pass1 (per bin: the
-//   first pass, the ratio and the loss rate into the kept terms), sdm_pass2 (per bin: the gain into the kept terms).
-// A cell without the conservative DIA (slot -1) is left out as a whole.
+// memory. 0106: with a third of the operations:
+//   - the threadgroup memory (sdm_floats) holds E = 2 pi sig N in rows -1 .. nrow-1+isp1, the tail included, and of
+//     each half (h) of every centre two floats a and b (planes 2h and 2h+1, rows -1 .. nrow-1); row -1 is zero, and
+//     without periodic directions one more column, also zero: a bin beyond the spectrum is a load of zero, no test. The
+//     rows and the wrapped directions of the sides of an interaction are worked out once per item (sdm_cols, sdm_rows)
+//   - a half with s > 0: a = cg2 s (cg2: the row constant of seastate_source::dia_mp) and b = 0, its sides gain
+//     awg rsg a; with s < 0: a = -|s|/E+ and b = |s|/E-, the rates of its sides; what the centre gains from side k,
+//     rate h_k E_k, is rsg E_k rate, since dsig is proportional to sig (rsg = 1/(2 pi sig) of the bin that gains)
+//   - what a centre itself gains and loses in the first pass comes with its interaction (sdm_own, kept by the item)
+//   - before the second pass every bin takes its ratio into E and into its a > 0 (sdm_fold)
+// The integral parameters of the cell come from sdt_cell (cp[8], the factor of the interactions). An item owns the
+// centres (l,m) and (l+nj,m), l < nj = sdm_nj(P), m < ndir. The phases, with a barrier after each: sdm_load, sdm_inter,
+// sdm_pass1 (the first pass, the ratio, the loss rate into the kept terms), sdm_fold, sdm_pass2 (the gain into the kept
+// terms). A cell without the conservative DIA (slot -1) is left out as a whole.
+inline int sdm_width(const sdk_par P)
+{
+    return P.per!=0 ? P.ndir : P.ndir+1;
+}
+
+inline int sdm_nj(const sdk_par P)
+{
+    return (P.nrow+1)/2;
+}
+
 inline int sdm_floats(const sdk_par P)
 {
-    return 2*P.nbin + 4*P.nrow*P.ndir + P.nsig + 1;
+    return ((P.nrow + P.isp1 + 1) + 4*(P.nrow + 1))*sdm_width(P);
 }
 
-// the DIA of a cell fits into the threadgroup memory of the GPU (32 kB; the reference device takes the same limit)
+// the DIA of a cell fits into the threadgroup memory of the GPU (32 kB; the reference device takes the same limit) and
+// the items of a cell into a threadgroup
 inline int sdm_fits(const sdk_par P)
 {
-    return sdm_floats(P)<=8192 ? 1 : 0;
+    return (sdm_floats(P)<=8192 && sdm_nj(P)*P.ndir<=1024) ? 1 : 0;
 }
 
-inline float sdm_e(const sdk_par P, const threadgroup float *N, const device float *fr, int l, int m)
+struct sdm_own
 {
-    if(l<0)
-    return 0.0f;
-
-    const int mm = sdk_dir(P,m);
-
-    if(mm<0)
-    return 0.0f;
-
-    const int lr = l<P.nsig ? l : P.nsig-1;
-    return fr[P.otps+l]*N[lr*P.ndir + mm];
-}
-
-inline float sdm_ep(const sdk_par P, const threadgroup float *N, const device float *fr, int l, int m, int sg)
-{
-    const int a1 = m + sg*P.idp1, a0 = m + sg*P.idp;
-    return P.awg[0]*sdm_e(P,N,fr,l+P.isp1,a1) + P.awg[1]*sdm_e(P,N,fr,l+P.isp1,a0)
-         + P.awg[2]*sdm_e(P,N,fr,l+P.isp,a1)  + P.awg[3]*sdm_e(P,N,fr,l+P.isp,a0);
-}
-
-inline float sdm_em(const sdk_par P, const threadgroup float *N, const device float *fr, int l, int m, int sg)
-{
-    const int b1 = m - sg*P.idm1, b0 = m - sg*P.idm;
-    return P.awg[4]*sdm_e(P,N,fr,l+P.ism1,b1) + P.awg[5]*sdm_e(P,N,fr,l+P.ism1,b0)
-         + P.awg[6]*sdm_e(P,N,fr,l+P.ism,b1)  + P.awg[7]*sdm_e(P,N,fr,l+P.ism,b0);
-}
-
-// (0104: Nc in rows or, T.pool 2, in the quadrant blocks of the sweeps)
-inline void sdm_load(const sdt_par T, int b, const device float *Nc, const device float *qt, threadgroup float *tg)
-{
-    const int l = b/T.ndir, m = b - l*T.ndir;
-    tg[b] = Nc[sdt_i0(T,qt,m) + l*sdt_st(T,qt,m)];
-}
-
-inline void sdm_row(const sdk_par P, int l, const device float *fr, threadgroup float *tg)
-{
-    const threadgroup float *Nl = tg + l*P.ndir;
-    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
-    int m = 0;
-
-    for(; m+4<=P.ndir; m+=4)
-    {
-    s0 += Nl[m];
-    s1 += Nl[m+1];
-    s2 += Nl[m+2];
-    s3 += Nl[m+3];
-    }
-    for(; m<P.ndir; ++m)
-    s0 += Nl[m];
-
-    tg[2*P.nbin + 4*P.nrow*P.ndir + l] = ((s0+s1)+(s2+s3))*fr[l];
-}
-
-inline void sdm_cons(const sdk_par P, int c, const device float *kc, const device float *depth, threadgroup float *tg)
-{
-    const threadgroup float *Et = tg + 2*P.nbin + 4*P.nrow*P.ndir;
-    const device float *k = kc + c*P.nsig;
-    float etot = 0.0f, edrk = 0.0f, elast = 0.0f;
-
-    for(int l=0; l<P.nsig; ++l)
-    {
-    const float el = Et[l];
-    etot += el;
-    edrk += el/sdk_sqrt(sdk_max(k[l],1.0e-12f));
-    elast = el;
-    }
-
-    etot += elast*P.tail_e;
-    edrk += elast*P.tail_k/sdk_sqrt(sdk_max(k[P.nsig-1],1.0e-12f));
-
-    float cn = 0.0f;
-
-    if(etot>0.0f && edrk>0.0f)
-    {
-    const float km = (etot/edrk)*(etot/edrk);
-    const float x = sdk_max(0.75f*depth[c]*km,0.5f);
-    cn = P.grav4inv*(1.0f + P.cs1/x*(1.0f - P.cs2*x)*sdk_exp(P.cs3*x));
-    }
-
-    tg[2*P.nbin + 4*P.nrow*P.ndir + P.nsig] = cn;
-}
-
-// both halves of centre i = l ndir + m (l < nrow), as sdk_mp_half: (s, 0) for s > 0, (-|s|/E+, |s|/E-) else
-inline void sdm_s(const sdk_par P, int i, const device float *fr, threadgroup float *tg)
-{
-    const threadgroup float *N = tg;
-    const int l = i/P.ndir, m = i - l*P.ndir;
-    const float cons = tg[2*P.nbin + 4*P.nrow*P.ndir + P.nsig];
-    threadgroup float *St = tg + 2*P.nbin;
-
-    for(int h=0; h<2; ++h)
-    {
-    const int sg = 1 - 2*h;
-    float a = 0.0f, b = 0.0f;
-    const float e00 = sdm_e(P,N,fr,l,m);
-
-        if(e00>0.0f)
-        {
-        const float ca = cons*fr[P.oaf+l];
-        const float ep = sdm_ep(P,N,fr,l,m,sg);
-        const float em = sdm_em(P,N,fr,l,m,sg);
-        const float saa = e00*(ep*P.dal1 + em*P.dal2);
-        const float s = ca*e00*(saa - ep*em*P.dal3);
-
-            if(s>0.0f)
-            a = s;
-            else
-            {
-            const float dm = s<0.0f ? -s : 0.0f;
-            a = -(ep>0.0f ? dm/ep : 0.0f);
-            b = em>0.0f ? dm/em : 0.0f;
-            }
-        }
-
-    St[4*i + 2*h] = a;
-    St[4*i + 2*h + 1] = b;
-    }
-}
-
-struct sdm_gl
-{
-    float g, lv;
+    float e, g, lv, r;
+    float a0, b0, a1, b1;
 };
 
-// the gain (and with gonly = 0 the loss rate) of bin l ndir + m, as sdk_mp_gather; gonly = 1: the ratios Rt
-inline sdm_gl sdm_gather(const sdk_par P, int l, int m, const device float *fr, const threadgroup float *tg, int gonly)
+// the columns of the directions m + idp1, m + idp, m - idp1, m - idp, m + idm1, m + idm, m - idm1, m - idm
+struct sdm_col
 {
-    const threadgroup float *N = tg;
-    const threadgroup float *Rt = tg + P.nbin;
-    const threadgroup float *St = tg + 2*P.nbin;
-    const float ec = sdm_e(P,N,fr,l,m);
-    sdm_gl r;
-    r.g = 0.0f;
-    r.lv = 0.0f;
+    int p1, p0, q1, q0, u1, u0, v1, v0;
+};
 
-    for(int h=0; h<2; ++h)
+inline int sdm_wrap(const sdk_par P, int m)
+{
+    const int mm = sdk_dir(P,m);
+    return mm<0 ? P.ndir : mm;
+}
+
+inline sdm_col sdm_cols(const sdk_par P, int m)
+{
+    sdm_col c;
+    c.p1 = sdm_wrap(P,m+P.idp1);
+    c.p0 = sdm_wrap(P,m+P.idp);
+    c.q1 = sdm_wrap(P,m-P.idp1);
+    c.q0 = sdm_wrap(P,m-P.idp);
+    c.u1 = sdm_wrap(P,m+P.idm1);
+    c.u0 = sdm_wrap(P,m+P.idm);
+    c.v1 = sdm_wrap(P,m-P.idm1);
+    c.v0 = sdm_wrap(P,m-P.idm);
+    return c;
+}
+
+// the first float of row l of a plane (l < 0: the zero row)
+inline int sdm_rw(int w, int l)
+{
+    return (l<0 ? 0 : l+1)*w;
+}
+
+// E of the rows j, j + nj, ... in direction m (0104: Nc in rows or, T.pool 2, in the quadrant blocks of the sweeps)
+inline void sdm_load(const sdk_par P, const sdt_par T, int j, int m, const device float *Nc, const device float *qt,
+                     const device float *fr, threadgroup float *tg)
+{
+    const int w = sdm_width(P), nj = sdm_nj(P), ne = P.nrow + P.isp1;
+    const int i0 = sdt_i0(T,qt,m), st = sdt_st(T,qt,m);
+    const int S0 = (ne+1)*w, sp = (P.nrow+1)*w;
+
+    for(int l=j; l<ne; l+=nj)
     {
-    const int sg = 1 - 2*h;
-    const float a = St[4*(l*P.ndir + m) + 2*h];
-
-        if(gonly==0 && a>0.0f && ec>0.0f)
-        r.lv += 2.0f*a/ec;
-
-    const float rp = a>0.0f ? 0.0f : -a;
-    const float rm = a>0.0f ? 0.0f : St[4*(l*P.ndir + m) + 2*h + 1];
-
-        if(rp>0.0f || rm>0.0f)
+    tg[(l+1)*w + m] = fr[P.otps+l]*Nc[i0 + (l<P.nsig ? l : P.nsig-1)*st];
+        if(P.per==0 && m==0)
         {
-            for(int k=0; k<8; ++k)
-            {
-            const int ls = l + sdk_row(P,k);
-
-                if(ls>=0 && ls<P.nsig)
-                {
-                const int ms = sdk_dir(P,m + (k<4 ? sg : -sg)*sdk_off(P,k));
-
-                    if(ms>=0)
-                    r.g += (k<4 ? rp : rm)*fr[P.omp+16*l+8+k]*sdm_e(P,N,fr,ls,ms)*(gonly!=0 ? Rt[ls*P.ndir+ms] : 1.0f);
-                }
-            }
-        }
-
-        for(int k=0; k<8; ++k)
-        {
-        const int lc = l - sdk_row(P,k);
-
-            if(lc>=0)
-            {
-            const int mc = sdk_dir(P,m - (k<4 ? sg : -sg)*sdk_off(P,k));
-
-                if(mc>=0)
-                {
-                const float ac = St[4*(lc*P.ndir + mc) + 2*h];
-
-                    if(ac>0.0f)
-                    {
-                    if(lc<P.nsig)
-                    r.g += fr[P.omp+16*lc+k]*ac*(gonly!=0 ? Rt[lc*P.ndir+mc] : 1.0f);
-                    }
-                    else if(gonly==0)
-                    r.lv += k<4 ? -ac : St[4*(lc*P.ndir + mc) + 2*h + 1];
-                }
-            }
+        tg[(l+1)*w + P.ndir] = 0.0f;
+            if(l<P.nrow)
+            for(int k=0; k<4; ++k)
+            tg[S0 + k*sp + (l+1)*w + P.ndir] = 0.0f;
         }
     }
 
+    if(j==0)
+    {
+    tg[m] = 0.0f;
+        for(int k=0; k<4; ++k)
+        tg[S0 + k*sp + m] = 0.0f;
+        if(P.per==0 && m==0)
+        {
+        tg[P.ndir] = 0.0f;
+            for(int k=0; k<4; ++k)
+            tg[S0 + k*sp + P.ndir] = 0.0f;
+        }
+    }
+}
+
+struct sdm_h
+{
+    float a, b, g, lv;
+};
+
+// one half of an interaction from E of its centre and of its sides (e1 .. e8 in the order of awg)
+inline sdm_h sdm_half(const sdk_par P, float e00, float ca, float cg2, float v1, float v0, float e1, float e2, float e3,
+                      float e4, float e5, float e6, float e7, float e8)
+{
+    sdm_h r;
+    const float ep = P.awg[0]*e1 + P.awg[1]*e2 + P.awg[2]*e3 + P.awg[3]*e4;
+    const float em = P.awg[4]*e5 + P.awg[5]*e6 + P.awg[6]*e7 + P.awg[7]*e8;
+    const float x = ca*(e00*(ep*P.dal1 + em*P.dal2) - ep*em*P.dal3);        // s/E of the centre
+    const float s = e00*x;
+    const float dm = s<0.0f ? -s : 0.0f;
+    const float rp = ep>0.0f ? dm/ep : 0.0f, rm = em>0.0f ? dm/em : 0.0f;
+    r.a = s>0.0f ? cg2*s : -rp;
+    r.b = rm;
+    r.g = rp*(v1*(e1+e2) + v0*(e3+e4)) + rm*((e5+e6) + (e7+e8));
+    r.lv = s>0.0f ? 2.0f*x : 0.0f;
     return r;
 }
 
-// the first pass of bin b of cell c (slot >= 0), the ratio of the second pass (sdk_mp_ratio) into Rt, and the loss
-// rate into the kept terms (sdt_add)
-inline void sdm_pass1(const sdk_par P, const sdt_par T, int c, int b, const device float *fr, const device float *A,
-                      const device float *B, const device int *slot, device float *NS, const device int *cs,
-                      const device int *col, device float *kept, threadgroup float *tg)
+// both halves of centre (l,m)
+inline sdm_own sdm_inter(const sdk_par P, const sdm_col c, int l, int m, float cons, const device float *fr,
+                         threadgroup float *tg)
 {
-    const int l = b/P.ndir, m = b - l*P.ndir;
-    const sdm_gl gl = sdm_gather(P,l,m,fr,tg,0);
+    sdm_own o;
+    o.e = 0.0f; o.g = 0.0f; o.lv = 0.0f; o.r = 1.0f;
+    o.a0 = 0.0f; o.b0 = 0.0f; o.a1 = 0.0f; o.b1 = 0.0f;
+    if(l>=P.nrow)
+    return o;
+
+    const int w = sdm_width(P);
+    const threadgroup float *Up1 = tg + sdm_rw(w,l+P.isp1);
+    const threadgroup float *Up = tg + sdm_rw(w,l+P.isp);
+    const threadgroup float *Dn1 = tg + sdm_rw(w,l+P.ism1);
+    const threadgroup float *Dn = tg + sdm_rw(w,l+P.ism);
+    // the rows of the tail give nothing
+    const float v1 = l+P.isp1<P.nsig ? 1.0f : 0.0f, v0 = l+P.isp<P.nsig ? 1.0f : 0.0f;
+    const float e00 = tg[(l+1)*w + m];
+    const float ca = e00>0.0f ? cons*fr[P.oaf+l] : 0.0f, cg2 = fr[P.omp+16*P.nrow+l];
+
+    const sdm_h x = sdm_half(P,e00,ca,cg2,v1,v0,Up1[c.p1],Up1[c.p0],Up[c.p1],Up[c.p0],Dn1[c.v1],Dn1[c.v0],Dn[c.v1],Dn[c.v0]);
+    const sdm_h y = sdm_half(P,e00,ca,cg2,v1,v0,Up1[c.q1],Up1[c.q0],Up[c.q1],Up[c.q0],Dn1[c.u1],Dn1[c.u0],Dn[c.u1],Dn[c.u0]);
+
+    const int sp = (P.nrow+1)*w;
+    threadgroup float *S = tg + (P.nrow+P.isp1+1)*w + (l+1)*w + m;
+    S[0] = x.a;
+    S[sp] = x.b;
+    S[2*sp] = y.a;
+    S[3*sp] = y.b;
+
+    o.e = e00;
+    o.g = x.g + y.g;
+    o.lv = x.lv + y.lv;
+    o.a0 = x.a; o.b0 = x.b; o.a1 = y.a; o.b1 = y.b;
+    return o;
+}
+
+inline float sdm_pos(float a)
+{
+    return sdk_max(a,0.0f);
+}
+
+// the first pass of bin (l,m) of cell c (slot s >= 0), the ratio of the second pass (sdk_mp_ratio) as r of the result, and the
+// loss rate into the kept terms (sdt_add)
+inline sdm_own sdm_pass1(const sdk_par P, const sdt_par T, const sdm_col x, int c, int l, int m, const device float *fr,
+                         const device float *A, const device float *B, int s, device float *NS, const device int *cs,
+                         const device int *col, device float *kept, const threadgroup float *tg, sdm_own o)
+{
+    if(l>=P.nsig)
+    return o;
+
+    const int w = sdm_width(P), sp = (P.nrow+1)*w;
+    const threadgroup float *S = tg + (P.nrow+P.isp1+1)*w;
+    const threadgroup float *Up1 = S + sdm_rw(w,l-P.isp1);
+    const threadgroup float *Up = S + sdm_rw(w,l-P.isp);
+    const threadgroup float *Dn1 = S + sdm_rw(w,l-P.ism1);
+    const threadgroup float *Dn = S + sdm_rw(w,l-P.ism);
+
+    // the bin as side 0 .. 3 (its centres below) of both halves, then as side 4 .. 7 (its centres above)
+    const float a1 = Up1[x.q1], a2 = Up1[x.q0], a3 = Up[x.q1], a4 = Up[x.q0];
+    const float c1 = Up1[2*sp+x.p1], c2 = Up1[2*sp+x.p0], c3 = Up[2*sp+x.p1], c4 = Up[2*sp+x.p0];
+    float g = P.awg[0]*(sdm_pos(a1) + sdm_pos(c1)) + P.awg[1]*(sdm_pos(a2) + sdm_pos(c2))
+            + P.awg[2]*(sdm_pos(a3) + sdm_pos(c3)) + P.awg[3]*(sdm_pos(a4) + sdm_pos(c4));
+    float lv = ((sdm_pos(-a1) + sdm_pos(-c1)) + (sdm_pos(-a2) + sdm_pos(-c2)))
+             + ((sdm_pos(-a3) + sdm_pos(-c3)) + (sdm_pos(-a4) + sdm_pos(-c4)));
+    g += P.awg[4]*(sdm_pos(Dn1[x.u1]) + sdm_pos(Dn1[2*sp+x.v1])) + P.awg[5]*(sdm_pos(Dn1[x.u0]) + sdm_pos(Dn1[2*sp+x.v0]))
+       + P.awg[6]*(sdm_pos(Dn[x.u1]) + sdm_pos(Dn[2*sp+x.v1])) + P.awg[7]*(sdm_pos(Dn[x.u0]) + sdm_pos(Dn[2*sp+x.v0]));
+    lv += ((Dn1[sp+x.u1] + Dn1[3*sp+x.v1]) + (Dn1[sp+x.u0] + Dn1[3*sp+x.v0]))
+        + ((Dn[sp+x.u1] + Dn[3*sp+x.v1]) + (Dn[sp+x.u0] + Dn[3*sp+x.v0]));
+    lv += o.lv;
+    const float rs = fr[P.ors+l];
+    g = (g + o.g)*rs;
+
+    const int b = l*P.ndir + m;
     const int q = c*P.nbin + b;
-    const int s = slot[c];
-    const float n = tg[b];
-    const float den = B[q] + gl.lv;
-    const float nstar = den>0.0f ? (A[q] + gl.g)/den : n;
+    const float n = o.e*rs;
+    const float den = B[q] + lv;
+    const float nstar = den>0.0f ? (A[q] + g)/den : n;
     const int qs = s*P.nbin + b;
-    float r = 1.0f;
 
     if(n>0.0f)
     {
@@ -2874,30 +2863,64 @@ inline void sdm_pass1(const sdk_par P, const sdt_par T, int c, int b, const devi
         cf = cf<0.25f ? 0.25f : (cf>4.0f ? 4.0f : cf);
         }
 
-    r = cf*nstar/n;
+    o.r = cf*nstar/n;
     }
 
     NS[qs] = nstar;
-    tg[P.nbin + b] = r;
 
     const int cl = col[m];
 
     if(cl>=0 && sdt_kw(T,m))
-    kept[long(cs[c])*long(2*T.nsig*T.width) + cl + (T.nsig + l)*col[P.ndir + m]] += gl.lv;
+    kept[long(cs[c])*long(2*T.nsig*T.width) + cl + (T.nsig + l)*col[P.ndir + m]] += lv;
+
+    return o;
 }
 
-// the second pass of bin b of cell c: the gain into the kept terms (sdt_add)
-inline void sdm_pass2(const sdk_par P, const sdt_par T, int c, int b, const device float *fr, const device int *cs,
-                      const device int *col, device float *kept, const threadgroup float *tg)
+// the ratio of bin (l,m) into its E (the rows beyond the spectrum: 0) and into what its interactions give
+inline void sdm_fold(const sdk_par P, int l, int m, const sdm_own o, threadgroup float *tg)
 {
-    const int l = b/P.ndir, m = b - l*P.ndir;
-    const int cl = col[m];
-
-    if(cl<0 || !sdt_kw(T,m))
+    if(l>=P.nrow)
     return;
 
-    const sdm_gl gl = sdm_gather(P,l,m,fr,tg,1);
-    kept[long(cs[c])*long(2*T.nsig*T.width) + cl + l*col[P.ndir + m]] += gl.g;
+    const int w = sdm_width(P), i = (l+1)*w + m, S0 = (P.nrow+P.isp1+1)*w;
+    tg[i] = l<P.nsig ? o.e*o.r : 0.0f;
+    tg[S0 + i] = o.a0>0.0f ? o.a0*o.r : 0.0f;
+    tg[S0 + 2*(P.nrow+1)*w + i] = o.a1>0.0f ? o.a1*o.r : 0.0f;
+}
+
+// the second pass of bin (l,m) of cell c: the gain into the kept terms (sdt_add)
+inline void sdm_pass2(const sdk_par P, const sdt_par T, const sdm_col x, int c, int l, int m, const device float *fr,
+                      const device int *cs, const device int *col, device float *kept, const threadgroup float *tg,
+                      const sdm_own o)
+{
+    const int cl = col[m];
+
+    if(l>=P.nsig || cl<0 || !sdt_kw(T,m))
+    return;
+
+    const int w = sdm_width(P), s2 = 2*(P.nrow+1)*w;
+    const threadgroup float *S = tg + (P.nrow+P.isp1+1)*w;
+    const threadgroup float *Up1 = S + sdm_rw(w,l-P.isp1);
+    const threadgroup float *Up = S + sdm_rw(w,l-P.isp);
+    const threadgroup float *Dn1 = S + sdm_rw(w,l-P.ism1);
+    const threadgroup float *Dn = S + sdm_rw(w,l-P.ism);
+
+    float g = P.awg[0]*(Up1[x.q1] + Up1[s2+x.p1]) + P.awg[1]*(Up1[x.q0] + Up1[s2+x.p0])
+            + P.awg[2]*(Up[x.q1] + Up[s2+x.p1]) + P.awg[3]*(Up[x.q0] + Up[s2+x.p0])
+            + P.awg[4]*(Dn1[x.u1] + Dn1[s2+x.v1]) + P.awg[5]*(Dn1[x.u0] + Dn1[s2+x.v0])
+            + P.awg[6]*(Dn[x.u1] + Dn[s2+x.v1]) + P.awg[7]*(Dn[x.u0] + Dn[s2+x.v0]);
+
+    const threadgroup float *Eu1 = tg + sdm_rw(w,l+P.isp1);
+    const threadgroup float *Eu = tg + sdm_rw(w,l+P.isp);
+    const threadgroup float *Ed1 = tg + sdm_rw(w,l+P.ism1);
+    const threadgroup float *Ed = tg + sdm_rw(w,l+P.ism);
+
+    g += sdm_pos(-o.a0)*((Eu1[x.p1] + Eu1[x.p0]) + (Eu[x.p1] + Eu[x.p0]))
+       + o.b0*((Ed1[x.v1] + Ed1[x.v0]) + (Ed[x.v1] + Ed[x.v0]))
+       + sdm_pos(-o.a1)*((Eu1[x.q1] + Eu1[x.q0]) + (Eu[x.q1] + Eu[x.q0]))
+       + o.b1*((Ed1[x.u1] + Ed1[x.u0]) + (Ed[x.u1] + Ed[x.u0]));
+
+    kept[long(cs[c])*long(2*T.nsig*T.width) + cl + l*col[P.ndir + m]] += g*fr[P.ors+l];
 }
 
 )

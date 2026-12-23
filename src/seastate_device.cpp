@@ -39,6 +39,35 @@ namespace
     const double dia_lambda = 0.25, dia_C = 3.0e7;      // as seastate_source.cpp
     const double tail_p = 4.0;
 
+    // the DIA of A 769 2 of a cell (slot >= 0) as one threadgroup of the GPU computes it (k_mpcell, k_cmpcell): the
+    // phases of its items one after the other
+    void sdm_cell(const sdk_kern::sdk_par &K, const sdk_kern::sdt_par &T, int c, const float *Nc, const float *qt,
+                  const float *fr, const float *cp, const float *A, const float *B, const int *slot, float *NS, const int *cs,
+                  const int *col, float *kept, float *tg)
+    {
+        using namespace sdk_kern;
+        const int nj = sdm_nj(K), n = 2*nj*K.ndir;
+        std::vector<sdm_own> own;
+        own.resize(size_t(n));
+        std::vector<sdm_col> cl;
+        cl.resize(size_t(K.ndir));
+
+        for(int m=0; m<K.ndir; ++m)
+        {
+        cl[m] = sdm_cols(K,m);
+            for(int j=0; j<nj; ++j)
+            sdm_load(K,T,j,m,Nc,qt,fr,tg);
+        }
+        for(int i=0; i<n; ++i)
+        own[i] = sdm_inter(K,cl[i%K.ndir],i/K.ndir,i%K.ndir,cp[16*c+8],fr,tg);
+        for(int i=0; i<n; ++i)
+        own[i] = sdm_pass1(K,T,cl[i%K.ndir],c,i/K.ndir,i%K.ndir,fr,A,B,slot[c],NS,cs,col,kept,tg,own[i]);
+        for(int i=0; i<n; ++i)
+        sdm_fold(K,i/K.ndir,i%K.ndir,own[i],tg);
+        for(int i=0; i<n; ++i)
+        sdm_pass2(K,T,cl[i%K.ndir],c,i/K.ndir,i%K.ndir,fr,cs,col,kept,tg,own[i]);
+    }
+
     // the reference device (N 60 2): the kernels in loops, the cells shared out to threads
     class seastate_device_reference final : public seastate_device
     {
@@ -245,19 +274,8 @@ namespace
                         // stage 8: the DIA of A 769 2 of the cell as one threadgroup of the GPU computes it
                         float *tg = vtg[t].data();
                         if(vSlot[c]>=0)
-                        {
-                        for(int b=0; b<K.nbin; ++b)
-                        sdm_load(Tn,b,rN + sdt_nb(Tn,c,pcs,woff.data()),wtab.data(),tg);
-                        for(int l=0; l<K.nsig; ++l)
-                        sdm_row(K,l,fr.data(),tg);
-                        sdm_cons(K,c,pk,pd,tg);
-                        for(int i=0; i<K.nrow*K.ndir; ++i)
-                        sdm_s(K,i,fr.data(),tg);
-                        for(int b=0; b<K.nbin; ++b)
-                        sdm_pass1(K,Tn,c,b,fr.data(),vSA.data(),vSB.data(),vSlot.data(),vNS.data(),pcs,col.data(),pkept,tg);
-                        for(int b=0; b<K.nbin; ++b)
-                        sdm_pass2(K,Tn,c,b,fr.data(),pcs,col.data(),pkept,tg);
-                        }
+                        sdm_cell(K,Tn,c,rN + sdt_nb(Tn,c,pcs,woff.data()),wtab.data(),fr.data(),pcp,vSA.data(),vSB.data(),vSlot.data(),
+                                 vNS.data(),pcs,col.data(),pkept,tg);
                         }
                         else if(mp)
                         {
@@ -747,17 +765,8 @@ namespace
                 {
                     std::vector<float> tm(size_t(sdm_floats(K)),0.0f);
                     float *tgm = tm.data();
-                    for(int b=0; b<K.nbin; ++b)
-                    sdm_load(Tc,b,wN + sdt_nb(Tc,x.cell,pcs,woff.data()),wtab.data(),tgm);
-                    for(int l=0; l<K.nsig; ++l)
-                    sdm_row(K,l,fr.data(),tgm);
-                    sdm_cons(K,x.cell,pk,pd,tgm);
-                    for(int i=0; i<K.nrow*K.ndir; ++i)
-                    sdm_s(K,i,fr.data(),tgm);
-                    for(int b=0; b<K.nbin; ++b)
-                    sdm_pass1(K,Tc,x.cell,b,fr.data(),vSA.data(),vSB.data(),vSlot.data(),vNS.data(),pcs,col.data(),pkept,tgm);
-                    for(int b=0; b<K.nbin; ++b)
-                    sdm_pass2(K,Tc,x.cell,b,fr.data(),pcs,col.data(),pkept,tgm);
+                    sdm_cell(K,Tc,x.cell,wN + sdt_nb(Tc,x.cell,pcs,woff.data()),wtab.data(),fr.data(),pcp,vSA.data(),vSB.data(),
+                             vSlot.data(),vNS.data(),pcs,col.data(),pkept,tgm);
                 }
             };
             std::atomic<int> next(a);
@@ -1059,7 +1068,7 @@ void seastate_device::tables(const seastate_grid &g, void *Kv, std::vector<float
     K.ors = K.otps + lhi + 1;
     K.oaf = K.ors + g.nsig;
     K.omp = K.oaf + K.nrow;
-    fr.assign(size_t(K.omp + 16*K.nrow),0.0f);
+    fr.assign(size_t(K.omp + 17*K.nrow),0.0f);
 
     const double smax = g.sig[g.nsig-1], se = smax*std::sqrt(g.ratio);
     const double fachfr = std::pow(g.ratio,-tail_p);
@@ -1102,6 +1111,7 @@ void seastate_device::tables(const seastate_grid &g, void *Kv, std::vector<float
         fr[K.omp+16*l+k] = float(cg2*c[k]);
         fr[K.omp+16*l+8+k] = float(h[k]);
         }
+    fr[K.omp+16*K.nrow+l] = float(cg2);
     }
 
     // the tail of the moments, as factors of el dsig of the last frequency (seastate_source::moments)
