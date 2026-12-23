@@ -1207,7 +1207,7 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
         a[4+c] = boff(RMG_P+c);
         a[9] = boff(RMG_F);
         a[10] = boff(RMG_KT);
-        K.ti[0] = pass==0 ? 1 : 0;
+        K.ti[0] = (pass==0 && !(ps->wd_warm && sgsolves>0)) ? 1 : 0;
         run(NHK_krows,K);
         }
 

@@ -147,6 +147,8 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     }
 
     psi = new si_eta2D(p);
+    // the wetting and drying iteration of every solve from the pattern of the solve before (si_eta2D::wd_warm)
+    psi->wd_warm = getenv("REEF3D_SI_WD_COLD")==nullptr;
 
     // tracers (A 600), density and its pressure gradient (A 620)
     if(p->A600>0)

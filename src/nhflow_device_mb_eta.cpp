@@ -706,6 +706,12 @@ bool nhflow_device_mb::gsolve(lexer *p)
     const long bT = (char*)kmg->arr(0,RMG_KT) - (char*)ar->B;
 
 
+    // the first pass from the final pattern of the solve before (si_eta2D::wd_warm), else all wet
+    bool gwarm = gsolves>0;
+    for(size_t n=0; n<dev.size(); ++n)
+    if(!gown[n].empty() && !sm[n]->psi->wd_warm)
+    gwarm = false;
+
     auto launch = [&](int kernel, long items, int pass)
     {
         nhf_host_par K = *x0->H0;
@@ -730,7 +736,7 @@ bool nhflow_device_mb::gsolve(lexer *p)
         }
         else
         a[4] = int(bU);
-        K.ti[0] = pass==0 ? 1 : 0;
+        K.ti[0] = (pass==0 && !gwarm) ? 1 : 0;
         x0->run(kernel,K);
     };
     (void)b0;
