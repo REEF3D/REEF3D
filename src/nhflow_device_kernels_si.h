@@ -1066,6 +1066,19 @@ NHF_INL void nhk_srhs(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     fv -= fc*F[P.a[6]+n];
     }
 
+    // the turbulence model (isource, jsource, ksource): T 33 1 -(2/3) D grad k, the divergence of the extra stresses
+    if(P.a[30]>=0 || P.a[31]>=0)
+    {
+    const device sfr *tc = F + P.a[32];
+    const nhf_tgeo G = nhf_tgeo_of(P,F,B+P.a[27],i,j,k,P.a[33],P.a[34],P.a[35],P.a[24],P.a[25],P.a[36],P.a[37],P.a[38],P.a[39],tc);
+    sfr tu = 0.0f, tv = 0.0f, tw = 0.0f;
+    nhf_tsrc(P,F+(P.a[30]>=0 ? P.a[30] : 0),P.a[30]>=0 ? 1 : 0,F+(P.a[31]>=0 ? P.a[31] : 0),P.a[31]>=0 ? 1 : 0,
+             P.imax*P.sjk,G,1,0,G.wl,tc,tu,tv,tw);
+    fu += tu;
+    fv += tv;
+    fw += tw;
+    }
+
     fu -= nhf_sdiv(P,F,g0,F+P.a[0],F+P.a[3],n,q,dxn,dyn);
     if(P.jdir==1)
     fv -= nhf_sdiv(P,F,g0,F+P.a[1],F+P.a[4],n,q,dxn,dyn);
@@ -1156,6 +1169,388 @@ NHF_INL void nhk_srhs(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     F[P.a[9]+n] = 0.0f;
     F[P.a[10]+n] = 0.0f;
     F[P.a[11]+n] = 0.0f;
+    }
+}
+
+//  -------------------------------------------------------------------------------------------- hdiffusion_implicit
+//  A 512 2 on one grid (nhflow_momentum_SI_hdiff.cpp): the horizontal diffusion of the predictor along the layers, implicit
+//  for the velocity u = UH / WL0 (desingularised below A 546), one system per component and layer, W u - sum_f c_f (u_nb - u)
+//  = W u* with c_f = dt L_f / dn_f nu_f; Jacobi-preconditioned CG per system, each with its own scalars and its own stop
+//  (|r|^2 <= N 44^2 |b|^2); then UH += WL0 (u - u*).  All list launches (n work items); the arrays:
+//  [0] X, [1] R, [2] P, [3] A = M p (3 N each: component a at a N), [4] the face coefficients FX, FY (2 N), [5] the diagonal,
+//  [6] the scalars of the systems (8 each: bb, rz, alpha, beta, on, -, iterations), [7] the partial sums (3 ns nblk, then
+//  3 ns 32 of nhk_hdsum),
+//  [8] the geometry of the columns, [9] WL0, [10] VISC, [11] EV (EVH with A 561), [12] UHp, [13] VHp, [14] WHp;
+//  b: [16] flagslice4, [17] wet, [18] flagslice1, [19] flagslice2; [20] N, [21] the components, [22] the systems, [23] the
+//  parts of the columns (256 each), [24] the mode, [25] the vector of nhk_hdapl (0 X, 1 P); r[0] N 44^2
+
+NHF_INL sfr nhf_hdvel(const nhf_par P, sfr uh, sfr h)
+{
+    if(h>=P.a546)
+    return uh/h;
+
+    const sfr h4 = P.a546*P.a546*P.a546*P.a546;
+    return nhf_sqrt(sfr(2.0f))*h/nhf_sqrt(h*h*h*h + h4)*uh;
+}
+
+// the input array of component a (0 u, 1 v, 2 w; without v: 0 u, 1 w); P.a only with constant indices (an index that
+// is not known when compiling keeps the whole parameter block in the memory of the thread on the GPU: the kernels with
+// it took ten times as long)
+NHF_INL int nhf_hdcomp(const nhf_par P, int a)
+{
+    const int c = P.a[21]==3 ? a : (a==0 ? 0 : 2);
+    return c==0 ? P.a[12] : (c==1 ? P.a[13] : P.a[14]);
+}
+
+// the face coefficients: x-face (i,j)-(i+1,j) and y-face (i,j)-(i,j+1) of every layer, of the columns -1 .. knox-1
+NHF_INL void nhk_hdface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int K = P.knoz;
+    const int k = g%K;
+    const int c = g/K;
+    const int j = c%(P.knoy+1) - 1;
+    const int i = c/(P.knoy+1) - 1;
+    const int n = nhf_c(P,i,j,k);
+    const int q = nhf_s(P,i,j);
+    const device nhf_u8 *fs4 = B + P.a[16];
+    const device nhf_u8 *wet = B + P.a[17];
+    const device sfr *vis = F + P.a[10];
+    const device sfr *ev = F + P.a[11];
+    const int g0 = P.a[8];
+    device sfr *FX = F + P.a[4];
+    device sfr *FY = FX + P.a[20];
+
+    sfr fx = 0.0f, fy = 0.0f;
+
+    if(i>=0 && j>=0 && j<P.knoy && i<P.knox-P.ulast && B[P.a[18]+q]>0 && fs4[q]>0 && wet[q]==1 && fs4[q+P.jmax]>0 && wet[q+P.jmax]==1)
+    {
+    const sfr r = P.dt*nhf_sg(F,g0,q,2)/nhf_sg(F,g0,q,0);
+    const int m = n+P.sjk;
+    fx = r*sfr(0.5f)*(vis[n] + ev[n] + vis[m] + ev[m]);
+    }
+
+    if(P.jdir==1 && i>=0 && j>=0 && i<P.knox && j<P.knoy-P.vlast && B[P.a[19]+q]>0 && fs4[q]>0 && wet[q]==1 && fs4[q+1]>0 && wet[q+1]==1)
+    {
+    const sfr r = P.dt*nhf_sg(F,g0,q,3)/nhf_sg(F,g0,q,1);
+    const int m = n+P.kmax;
+    fy = r*sfr(0.5f)*(vis[n] + ev[n] + vis[m] + ev[m]);
+    }
+
+    FX[n] = fx;
+    FY[n] = fy;
+}
+
+// the cells: the diagonal, x0 = u* (0 in a cell that is not active: dry or at or below A 544)
+NHF_INL void nhk_hdini(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int K = P.knoz;
+    const int k = g%K;
+    const int c = g/K;
+    const int j = c%P.knoy;
+    const int i = c/P.knoy;
+    const int n = nhf_c(P,i,j,k);
+    const int q = nhf_s(P,i,j);
+    const int NN = P.a[20];
+    device sfr *X = F + P.a[0];
+    device sfr *R = F + P.a[1];
+    device sfr *Pv = F + P.a[2];
+    device sfr *A = F + P.a[3];
+    device sfr *D = F + P.a[5];
+
+    if(B[P.a[16]+q]==0)
+    {
+    for(int a=0; a<P.a[21]; ++a)
+    {
+    X[a*NN+n] = 0.0f;
+    R[a*NN+n] = 0.0f;
+    Pv[a*NN+n] = 0.0f;
+    A[a*NN+n] = 0.0f;
+    }
+    D[n] = 1.0f;
+    return;
+    }
+
+    const device sfr *FX = F + P.a[4];
+    const device sfr *FY = FX + NN;
+    const sfr W = nhf_sg(F,P.a[8],q,4);
+    D[n] = W + FX[n] + FX[n-P.sjk] + (P.jdir==1 ? FY[n] + FY[n-P.kmax] : sfr(0.0f));
+
+    const sfr h = F[P.a[9]+q];
+    const bool act = B[P.a[17]+q]==1 && h>P.a544;
+
+    for(int a=0; a<P.a[21]; ++a)
+    {
+    X[a*NN+n] = act ? nhf_hdvel(P,F[nhf_hdcomp(P,a)+n],h) : sfr(0.0f);
+    Pv[a*NN+n] = 0.0f;
+    }
+}
+
+// A x of every component: W x + sum_f c_f (x - x_nb) (x: [25] 0 X, 1 P)
+NHF_INL void nhk_hdapl(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int K = P.knoz;
+    const int k = g%K;
+    const int c = g/K;
+    const int j = c%P.knoy;
+    const int i = c/P.knoy;
+    const int q = nhf_s(P,i,j);
+
+    if(B[P.a[16]+q]==0)
+    return;
+
+    const int n = nhf_c(P,i,j,k);
+    const int NN = P.a[20];
+    const device sfr *FX = F + P.a[4];
+    const device sfr *FY = FX + NN;
+    const sfr d = F[P.a[5]+n];
+    const device sfr *x0 = F + (P.a[25]==0 ? P.a[0] : P.a[2]);
+    device sfr *A = F + P.a[3];
+
+    for(int a=0; a<P.a[21]; ++a)
+    {
+    const device sfr *x = x0 + a*NN;
+    sfr s = d*x[n] - FX[n]*x[n+P.sjk] - FX[n-P.sjk]*x[n-P.sjk];
+
+        if(P.jdir==1)
+        s -= FY[n]*x[n+P.kmax] + FY[n-P.kmax]*x[n-P.kmax];
+
+    A[a*NN+n] = s;
+    }
+}
+
+// r0 = W x0 - A x0, p0 = r0 / D
+NHF_INL void nhk_hdr0(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int K = P.knoz;
+    const int k = g%K;
+    const int c = g/K;
+    const int j = c%P.knoy;
+    const int i = c/P.knoy;
+    const int q = nhf_s(P,i,j);
+
+    if(B[P.a[16]+q]==0)
+    return;
+
+    const int n = nhf_c(P,i,j,k);
+    const int NN = P.a[20];
+    const sfr W = nhf_sg(F,P.a[8],q,4);
+    const sfr d = F[P.a[5]+n];
+
+    for(int a=0; a<P.a[21]; ++a)
+    {
+    const int m = a*NN+n;
+    const sfr r = W*F[P.a[0]+m] - F[P.a[3]+m];
+    F[P.a[1]+m] = r;
+    F[P.a[2]+m] = r/d;
+    }
+}
+
+// the partial sums of a system over a part of 256 columns: [24] 0 (b.b, r.r, r.r/D), 1 (p.Ap), 2 (r.r, r.r/D)
+NHF_INL void nhk_hdpart(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int nblk = P.a[23];
+    const int ns = P.a[22];
+    const int s = g%ns;
+    const int b = g/ns;
+    const int K = P.knoz;
+    const int a = s/K;
+    const int k = s%K;
+    const int NN = P.a[20];
+    const int nc = P.knox*P.knoy;
+    const int mode = P.a[24];
+    const int c1 = (b+1)*256 < nc ? (b+1)*256 : nc;
+    const device sfr *X = F + P.a[0] + a*NN;
+    const device sfr *R = F + P.a[1] + a*NN;
+    const device sfr *Pv = F + P.a[2] + a*NN;
+    const device sfr *A = F + P.a[3] + a*NN;
+    const device sfr *D = F + P.a[5];
+    sfr s0 = 0.0f, s1 = 0.0f, s2 = 0.0f;
+
+    for(int c=b*256; c<c1; ++c)
+    {
+    const int i = c/P.knoy;
+    const int j = c%P.knoy;
+    const int q = nhf_s(P,i,j);
+
+        if(B[P.a[16]+q]==0)
+        continue;
+
+    const int n = nhf_c(P,i,j,k);
+
+        if(mode==0)
+        {
+        const sfr bv = nhf_sg(F,P.a[8],q,4)*X[n];
+        s0 += bv*bv;
+        s1 += R[n]*R[n];
+        s2 += R[n]*R[n]/D[n];
+        }
+
+        else
+        if(mode==1)
+        s0 += Pv[n]*A[n];
+
+        else
+        {
+        s0 += R[n]*R[n];
+        s1 += R[n]*R[n]/D[n];
+        }
+    }
+
+    device sfr *PS = F + P.a[7];
+    PS[b*ns + s] = s0;
+    PS[(nblk + b)*ns + s] = s1;
+    PS[(2*nblk + b)*ns + s] = s2;
+}
+
+// the partial sums of a system over the parts b = j, j + 32, ..: 32 sums per system and kind (the work items: the systems
+// fastest, then j); out at PS + 3 nblk ns
+NHF_INL void nhk_hdsum(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int nblk = P.a[23];
+    const int ns = P.a[22];
+    const int s = g%ns;
+    const int jj = g/ns;
+    device sfr *PS = F + P.a[7];
+    sfr s0 = 0.0f, s1 = 0.0f, s2 = 0.0f;
+
+    for(int b=jj; b<nblk; b+=32)
+    {
+    s0 += PS[b*ns + s];
+    s1 += PS[(nblk + b)*ns + s];
+    s2 += PS[(2*nblk + b)*ns + s];
+    }
+
+    device sfr *Q = PS + 3*nblk*ns;
+    Q[jj*ns + s] = s0;
+    Q[(32 + jj)*ns + s] = s1;
+    Q[(64 + jj)*ns + s] = s2;
+}
+
+// the scalars of a system from its partial sums ([24] the mode of nhk_hdpart)
+NHF_INL void nhk_hdfin(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int nblk = P.a[23];
+    const int ns = P.a[22];
+    const int s = g;
+    const int mode = P.a[24];
+    const device sfr *Q = F + P.a[7] + 3*nblk*ns;
+    device sfr *S = F + P.a[6] + 8*s;
+    sfr s0 = 0.0f, s1 = 0.0f, s2 = 0.0f;
+
+    for(int jj=0; jj<32; ++jj)
+    {
+    s0 += Q[jj*ns + s];
+    s1 += Q[(32 + jj)*ns + s];
+    s2 += Q[(64 + jj)*ns + s];
+    }
+
+    const sfr tol2 = P.r[0];
+
+    if(mode==0)
+    {
+    S[0] = s0;
+    S[1] = s2;
+    S[2] = 0.0f;
+    S[3] = 0.0f;
+    S[4] = (s0>0.0f && s1>tol2*s0) ? 1.0f : 0.0f;
+    S[6] = 0.0f;
+    }
+
+    else
+    if(mode==1)
+    {
+    const bool on = S[4]>0.5f;
+    S[2] = (on && s0>0.0f) ? S[1]/s0 : sfr(0.0f);
+    if(on)
+    S[6] += 1.0f;
+    }
+
+    else
+    {
+    if(S[4]>0.5f && s0<=tol2*S[0])
+    S[4] = 0.0f;
+    S[3] = S[1]>0.0f ? s1/S[1] : sfr(0.0f);
+    S[1] = s1;
+    }
+}
+
+// x += alpha p, r -= alpha A p
+NHF_INL void nhk_hdupd(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int K = P.knoz;
+    const int k = g%K;
+    const int c = g/K;
+    const int j = c%P.knoy;
+    const int i = c/P.knoy;
+    const int q = nhf_s(P,i,j);
+
+    if(B[P.a[16]+q]==0)
+    return;
+
+    const int n = nhf_c(P,i,j,k);
+    const int NN = P.a[20];
+
+    for(int a=0; a<P.a[21]; ++a)
+    {
+    const sfr al = F[P.a[6] + 8*(a*K+k) + 2];
+    const int m = a*NN+n;
+    F[P.a[0]+m] += al*F[P.a[2]+m];
+    F[P.a[1]+m] = F[P.a[1]+m] - al*F[P.a[3]+m];
+    }
+}
+
+// p = r / D + beta p (a converged system: p = 0)
+NHF_INL void nhk_hdpupd(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int K = P.knoz;
+    const int k = g%K;
+    const int c = g/K;
+    const int j = c%P.knoy;
+    const int i = c/P.knoy;
+    const int q = nhf_s(P,i,j);
+
+    if(B[P.a[16]+q]==0)
+    return;
+
+    const int n = nhf_c(P,i,j,k);
+    const int NN = P.a[20];
+    const sfr d = F[P.a[5]+n];
+
+    for(int a=0; a<P.a[21]; ++a)
+    {
+    const device sfr *S = F + P.a[6] + 8*(a*K+k);
+    const int m = a*NN+n;
+
+        if(S[4]>0.5f)
+        F[P.a[2]+m] = F[P.a[1]+m]/d + S[3]*F[P.a[2]+m];
+
+        else
+        F[P.a[2]+m] = 0.0f;
+    }
+}
+
+// UH** = UH* + WL0 (u** - u*) in the active cells
+NHF_INL void nhk_hdend(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int K = P.knoz;
+    const int k = g%K;
+    const int c = g/K;
+    const int j = c%P.knoy;
+    const int i = c/P.knoy;
+    const int q = nhf_s(P,i,j);
+    const sfr h = F[P.a[9]+q];
+
+    if(B[P.a[16]+q]==0 || B[P.a[17]+q]!=1 || !(h>P.a544))
+    return;
+
+    const int n = nhf_c(P,i,j,k);
+    const int NN = P.a[20];
+
+    for(int a=0; a<P.a[21]; ++a)
+    {
+    device sfr *U = F + nhf_hdcomp(P,a);
+    const sfr u0 = nhf_hdvel(P,U[n],h);
+    U[n] += h*(F[P.a[0]+a*NN+n] - u0);
     }
 }
 
@@ -1327,6 +1722,8 @@ NHF_INL void nhk_srhsw(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     else
     F[P.a[0]+q] = F[P.a[1]+q] - d;
 
+    // the start of the solve: eta^n; the second pass (ti[11] 1) the level of the estimate, already there
+    if(P.ti[11]==0)
     F[P.a[6]+q] = F[P.a[7]+q];
 }
 
@@ -1775,7 +2172,7 @@ NHF_INL void nhk_sev(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
         else
         {
             const int K = P.knoz;
-            const sfr n2 = F[P.a[7]+c+k];
+            const sfr n2 = F[P.a[7]+c+k] - P.r[50];   // N^2 above its noise floor, r[51] the floor of S^2 (as nhflow_ri)
             sfr Ri = 0.0f;
 
             if(K>=2 && h>P.a544 && n2>0.0f)
@@ -1785,7 +2182,7 @@ NHF_INL void nhk_sev(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
             const sfr du = (F[P.a[1]+c+k1] - F[P.a[1]+c+k0])/dz;
             const sfr dv = P.jdir==1 ? (F[P.a[2]+c+k1] - F[P.a[2]+c+k0])/dz : 0.0f;
             const sfr s2 = du*du + dv*dv;
-            Ri = n2/(s2>P.r[28] ? s2 : P.r[28]);
+            Ri = n2/(s2>P.r[51] ? s2 : P.r[51]);
             }
 
             const sfr fm = Ri>0.0f ? nhf_pow(1.0f + P.r[18]*Ri,P.r[19]) : 1.0f;

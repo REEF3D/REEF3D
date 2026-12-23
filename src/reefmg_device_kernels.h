@@ -1117,7 +1117,7 @@ enum {RMG_KOP_INIT=0, RMG_KOP_BEGIN, RMG_KOP_ALPHA, RMG_KOP_S, RMG_KOP_OMEGA, RM
 struct rmg_kp
 {
     int op, first, g, pad;
-    float tol, maxit, pad2, pad3;
+    float tol, maxit, pad2, pad3;   // RMG_KOP_INIT: pad2 the floor of the reduction (reefmg_device::set_floor), pad3 the residual to reach (set_target)
 };
 
 //  work item t of 256: the sums of the partial sums g/256 t .. g/256 (t+1) - 1 of both products
@@ -1141,6 +1141,7 @@ inline void rmg_kstep(const rmg_kp K, device float *ks)
 {
     const float tiny = 1.0e-30f;
     float d1 = 0.0f, d2 = 0.0f;
+    if(K.op!=RMG_KOP_BEGIN)
     for(int t=0; t<256; ++t)
     {
         d1 += ks[RMG_KS_SUM+t];
@@ -1157,7 +1158,20 @@ inline void rmg_kstep(const rmg_kp K, device float *ks)
         ks[RMG_KS_RN] = ks[RMG_KS_BN];
         ks[RMG_KS_IT] = 0.0f;
         ks[RMG_KS_DONE] = d1>0.0f ? 0.0f : 3.0f;
-        ks[RMG_KS_TOL] = K.tol;
+        //  the floor: the residual below pad2 |b| (d2 = |b|^2, set_floor), not below tol
+        float tl = K.tol;
+        if(K.pad2>0.0f && d1>0.0f && d2>0.0f)
+        {
+            const float f = K.pad2*rmg_sqrt(d2)/rmg_sqrt(d1);
+            if(f>tl) tl = f;
+        }
+        //  the residual the caller wants (reefmg_device::set_target), whatever the start
+        if(K.pad3>0.0f && d1>0.0f)
+        {
+            const float f = K.pad3/rmg_sqrt(d1);
+            if(f>tl) tl = f;
+        }
+        ks[RMG_KS_TOL] = tl;
         ks[RMG_KS_MAXIT] = K.maxit;
         ks[RMG_KS_HALF] = 0.0f;
         ks[RMG_KS_RUN] = 0.0f;
@@ -1266,6 +1280,19 @@ inline void rmg_kstep(const rmg_kp K, device float *ks)
         if(rmg_kabs(ks[RMG_KS_OMEGA])<tiny)
         ks[RMG_KS_DONE] = 2.0f;
         return;
+    }
+}
+
+//  the step K.op and, with K.pad 1, the start of the next iteration (RMG_KOP_BEGIN) after it, in one work item (k_kred: the
+//  sums of rmg_ksum, a barrier and this in one launch)
+inline void rmg_kstep2(const rmg_kp K, device float *ks)
+{
+    rmg_kstep(K,ks);
+    if(K.pad==1)
+    {
+        rmg_kp Q = K;
+        Q.op = RMG_KOP_BEGIN;
+        rmg_kstep(Q,ks);
     }
 }
 

@@ -72,8 +72,10 @@ std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d, bool mb)
     no(p->A510==1,"the one-step predictor (A 510 11; the device has A 510 12, 13)");
     no(p->A520!=0,"the non-hydrostatic pressure in the semi-implicit step (A 520 > 0)");
     no(p->A549!=0,"the semi-Lagrangian advection (A 549)");
-    no(p->A512!=0,"the momentum diffusion (A 512) in the semi-implicit step");
-    no(p->A560!=0,"a turbulence model in the semi-implicit step (A 560)");
+    // the momentum diffusion: A 512 2 on one grid implicit along the layers (si_hdiff), on the blocks explicit (hdiffusion);
+    // the turbulence models of the explicit step (nhflow_device::turbulence), on one grid
+    no(p->A560>0 && mb,"a turbulence model (A 560) on blocks or patches");
+    no(p->A560>0 && p->A627_c>0.0,"the floor of the eddy viscosity of a turbulence model (A 627)");
     no(p->A519!=0 && p->A519!=1,"the wall friction A 519 2");
     no(p->A505==1,"the implicit relaxation zones (A 505 1)");
     no(p->B98==2 || p->B99==1 || p->B99==2 || p->B95!=0.0,"relaxation zones in the semi-implicit step");
@@ -419,19 +421,60 @@ void nhflow_device::si_copy(lexer *p, long n, std::initializer_list<int> pairs)
 // parts with the fills between the grids (nhflow_device_mb.cpp)
 void nhflow_device::si_step(lexer *p)
 {
+    // the turbulence model at the start of the step (driver_loop_nhflow: nhflow_turbulence::start before the momentum, with
+    // the sigma grid of the level of the state: nhflow_momentum_SI::step_single updates it at its end with A 560)
+    phase(0);
+    if(tm>0)
+    turbulence(p);
+
+    phase(1);
     si_begin(p);
 
     for(int pass=0; pass<2; ++pass)
     {
         // si_corrector: the face discharges back to t^n
         if(pass>0)
+        {
+        phase(9);
         si_corrector(p);
+        }
 
         si_pass(p,pass);
     }
 
+    phase(10);
     si_end(p);
+    phase(11);
     si_reduce(p);
+    phase(-1);
+}
+
+// REEF3D_NHFLOW_DEVICE_PHASES: the end of the part before, the start of part id (-1: none)
+void nhflow_device::phase(int id)
+{
+    if(phmode<=0)
+    return;
+
+    if(phmode>=2)
+    {
+    std::string err;
+    be->sync(err);
+    }
+
+    const double t = si_now();
+    const double b = be->busy();
+
+    if(phcur>=0)
+    {
+    pht[phcur] += t - phlast;
+    phb[phcur] += b - phbusy;
+    phs[phcur] += nsync - phsync;
+    }
+
+    phcur = id;
+    phlast = t;
+    phbusy = b;
+    phsync = nsync;
 }
 
 // si_begin: the boundary state of the step, t^n, the eddy viscosity, the face depths, the friction, the open faces, Q^n
@@ -732,15 +775,23 @@ void nhflow_device::si_maxima(double &um, double &vm, double &wm, double &hm, do
 // one pass: the predictor, the face columns, the eta system, its solve, the face discharges and the transport
 void nhflow_device::si_pass(lexer *p, int pass)
 {
+    sipass = pass;
+
     for(int s=0; s<srk; ++s)
     {
+    phase(2);
     si_stage_vel(p,pass,s);
+    phase(3);
     si_stage_rhs(p,s);
     }
 
+    phase(5);
     si_pend(p,pass);
+    phase(6);
     si_assemble(p);
+    phase(7);
     si_solve(p);
+    phase(8);
     si_faces(p);
 }
 
@@ -858,6 +909,9 @@ void nhflow_device::si_stage_div(lexer *p, int s)
     cells(K,0,H.knox,0,H.knoy,0,H.knoz);
     K.sa = a;
     K.sal = 1.0-a;
+    // A 512 2 on one grid: the horizontal diffusion implicit after the predictor (si_hdiff), not here
+    if(hdon)
+    K.si &= ~2;
     K.n = int(N);
     int *k = K.a;
     k[0]=offF[NA_FXU]; k[1]=offF[NA_FXV]; k[2]=offF[NA_FXW]; k[3]=offF[NA_FYU]; k[4]=offF[NA_FYV]; k[5]=offF[NA_FYW];
@@ -866,6 +920,16 @@ void nhflow_device::si_stage_div(lexer *p, int s)
     k[18]=offF[NA_SGE]; k[19]=offF[NA_U]; k[20]=offF[NA_V]; k[21]=offF[NA_W]; k[22]=offF[NA_VISC]; k[23]=offF[NA_EV];
     k[24]=offF[NA_DXP]; k[25]=offF[NA_DYP]; k[26] = fcon ? int(offF[NA_FC]) : -1;
     k[27]=offB[NB_F4]; k[28]=offB[NB_WET]; k[29]=offB[NB_FS4];
+    // the HLES split (A 561): the horizontal diffusion with EVH
+    if(offF[NA_EVH+1]>offF[NA_EVH])
+    k[23]=offF[NA_EVH];
+    // the turbulence model (isource, jsource, ksource of si_stage_rhs): [30] KIN (T 33 1, else -1), [31] the extra
+    // stresses TQ (-1 none), [32] the constants, the sigma metrics of t^n, the spacings, d->WL (t^n), ks
+    k[30] = (tm>0 && p->T33==1) ? int(offF[NA_KIN]) : -1;
+    k[31] = tqon ? int(offF[NA_TQ]) : -1;
+    k[32] = tm>0 ? int(offF[NA_TC]) : 0;
+    k[33]=offF[NA_SGX]; k[34]=offF[NA_SGY]; k[35]=offF[NA_SGZ]; k[36]=offF[NA_DZP]; k[37]=offF[NA_DZN]; k[38]=offF[NA_WL];
+    k[39]=offF[NA_KS];
     run(NHK_srhs,K);
     }
 }
@@ -876,7 +940,15 @@ void nhflow_device::si_pend(lexer *p, int pass)
     nhf_host_par H = si_par(p);
     H.si |= 1;
 
-    // si_predictor_end
+    // si_predictor_end: A 512 2, the implicit horizontal diffusion
+    if(hdon && svisc)
+    {
+    phase(4);
+    si_hdiff(p);
+    phase(5);
+    }
+
+    // the cell predictor to the faces
     {
     nhf_host_par K = H;
     cells(K,0,H.knox,0,H.knoy,0,H.knoz);
@@ -963,6 +1035,7 @@ void nhflow_device::si_asm_rhs(lexer *p)
     k[6]=offF[NA_SETI]; k[7]=offF[NA_SE0]; k[8]=offF[NA_DXN]; k[9]=offF[NA_DYN]; k[10]=offF[NA_SGE]; k[11]=offB[NB_FS4];
     k[12]=offF[NA_DEP];
     K.ti[10] = bits==32 ? 1 : 0;
+    K.ti[11] = (sipass>0 && si->eta_warm) ? 1 : 0;
     K.r[54] = 1.0e-6;
     run(NHK_srhsw,K);
     }
@@ -1014,6 +1087,28 @@ void nhflow_device::si_faces(lexer *p)
 void nhflow_device::si_solve(lexer *p)
 {
     std::string err;
+
+    // the whole solve on the GPU (si_gsolve); the host's rows if it cannot run or fails
+    if(srmg!=nullptr && sgstate==0)
+    si_glists(p);
+
+    if(sgstate==1)
+    {
+        const double tg = si_now();
+        int dry = 0, passes = 0;
+        if(si_gsolve(p,p->A537==1 ? 20 : 1,dry,passes))
+        {
+        ++ssolves;
+        swd += passes;
+        ssolve_t += si_now()-tg;
+        return;
+        }
+
+        sgstate = -1;
+        if(p->mpirank==0)
+        cout<<"NHFLOW device: the eta solve on the GPU alone stopped, the rows on the host from now on: "<<sgmsg<<endl;
+    }
+
     be->sync(err);
     ++nsync;
 
@@ -1047,6 +1142,325 @@ void nhflow_device::si_solve(lexer *p)
     ++ssolves;
     swd += it;
     ssolve_t += si_now()-t0;
+}
+
+// the lists of si_gsolve: the cells of the slice (SLICELOOP4) with their place in level 0 of srmg, the faces towards
+// cells outside the domain, the face factors of si_eta2D::assemble; the table of nhk_krows (one grid)
+bool nhflow_device::si_glists(lexer *p)
+{
+    sgstate = -1;
+
+    if(const char *g = getenv("REEF3D_NHFLOW_DEVICE_GSOLVE"))
+    if(atoi(g)==0)
+    {
+    sgmsg = "REEF3D_NHFLOW_DEVICE_GSOLVE=0";
+    return false;
+    }
+
+    if(!sgalloc || srmg==nullptr || bits!=32 || offF[NA_SGF+1]-offF[NA_SGF]<4*NS || offI[NI_SGE+1]-offI[NI_SGE]<9*NS+8)
+    {
+    sgmsg = "no memory for the lists";
+    return false;
+    }
+
+    if(si->psi->stor!=nullptr)
+    {
+    sgmsg = "the storage coefficient of VRANS";
+    return false;
+    }
+
+    float *Ff = (float*)F;
+    int *E = I + offI[NI_SGE];
+    unsigned char *A = (unsigned char*)srmg->arr(0,RMG_ACT);
+    int i,j;
+    sgn = 0;
+
+    auto lij = [&](int a, int b){ return (a-p->imin)*p->jmax + (b-p->jmin); };
+
+    SLICELOOP4
+    {
+        const int c = lij(i,j);
+        const long rr = (i+1)*srmgsi + ((i+j)&1)*srmghh + ((j+1)>>1);
+        int mask = 0;
+        if(p->flagslice4[lij(i+1,j)]<0) mask |= 1;
+        if(p->flagslice4[lij(i-1,j)]<0) mask |= 2;
+        if(p->flagslice4[lij(i,j+1)]<0) mask |= 4;
+        if(p->flagslice4[lij(i,j-1)]<0) mask |= 8;
+
+        E[4*sgn]   = 0;
+        E[4*sgn+1] = c;
+        E[4*sgn+2] = int(rr);
+        E[4*sgn+3] = mask;
+
+        double fn, fs, fw=0.0, fe=0.0;
+        fn = fs = 1.0/p->DXN[i+p->marge];
+        if(p->j_dir==1)
+        fw = fe = 1.0/p->DYN[j+p->marge];
+
+        if(p->geo_curv==1)
+        {
+        const double a = p->AREA2D[c];
+        fn = p->LEN1[c]/a;
+        fs = p->LEN1[lij(i-1,j)]/a;
+        fw = p->LEN2[c]/a;
+        fe = p->LEN2[lij(i,j-1)]/a;
+        }
+
+        float *f = Ff + offF[NA_SGF] + 4*sgn;
+        f[0] = float(fn);
+        f[1] = float(fs);
+        f[2] = float(fw);
+        f[3] = float(fe);
+        Ff[offF[NA_SGW]+sgn] = 1.0f;
+        A[rr] = 1;
+        ++sgn;
+    }
+
+    // the neighbours of every cell among the cells (the dry islands on the device), -1 none
+    {
+        std::vector<int> map(size_t(NS),-1);
+        long e = 0;
+        SLICELOOP4
+        map[lij(i,j)] = int(e++);
+        int *nb = E + 4*NS + 8;
+        e = 0;
+        SLICELOOP4
+        {
+        nb[4*e]   = map[lij(i+1,j)];
+        nb[4*e+1] = map[lij(i-1,j)];
+        nb[4*e+2] = p->j_dir==1 ? map[lij(i,j+1)] : -1;
+        nb[4*e+3] = p->j_dir==1 ? map[lij(i,j-1)] : -1;
+        ++e;
+        }
+    }
+
+    int *t = E + 4*NS;
+    t[0] = int(offF[NA_SETI]);
+    t[1] = int(offF[NA_SAX]);
+    t[2] = int(offF[NA_SAY]);
+    t[3] = int(offF[NA_SBD]);
+    t[4] = int(offF[NA_SRW]);
+    t[5] = int(offF[NA_DEP]);
+    t[6] = p->jmax;
+    t[7] = 0;
+
+    sgstate = 1;
+    return true;
+}
+
+// si_wetdry on the GPU alone: every pass the rows and the residual of the start (nhk_krows), the hierarchy coarsened, the
+// Krylov solve to stol (as si_rmgsolve), eta += the correction (nhk_kupd); with the wetting and drying iteration the host
+// waits after each pass, reads eta and sets the new wet pattern (si_eta2D::wd_update with the dry islands), which the rows of
+// the next pass read.  false: the solve failed before it changed eta in this pass (the host's solve takes over)
+bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
+{
+    si_eta2D *ps = si->psi;
+    float *Ff = (float*)F;
+    const int *E = I + offI[NI_SGE];
+    std::string err;
+    int i,j;
+
+    auto boff = [&](int a){ return int((char*)srmg->arr(0,a) - (char*)B); };
+
+    passes = 0;
+    long its = 0;
+    bool whost = false;                     // the host has the arrays of this solve (the dry islands on the host)
+    static const bool wdhost = getenv("REEF3D_NHFLOW_DEVICE_WDHOST")!=nullptr;   // the pattern of every pass by the host (a check)
+
+    // the first pass starts from an all wet pattern: the first solve and without the pattern of the solve before, or if that was
+    bool wetstart = !(ps->wd_warm && sgsolves>0) || sgallwet;
+
+    for(int pass=0; pass<itmax; ++pass)
+    {
+        {
+        nhf_host_par K = *H0;
+        K.n = int(sgn);
+        int *a = K.a;
+        a[0] = int(offI[NI_SGE]);
+        a[1] = int(offF[NA_SGF]);
+        a[2] = int(offF[NA_SGW]);
+        a[3] = int(offI[NI_SGE] + 4*NS);
+        for(int c=0; c<5; ++c)
+        a[4+c] = boff(RMG_P+c);
+        a[9] = boff(RMG_F);
+        a[10] = boff(RMG_KT);
+        K.ti[0] = (pass==0 && !(ps->wd_warm && sgsolves>0)) ? 1 : 0;
+        run(NHK_krows,K);
+        }
+
+        be->sync(err);
+        ++nsync;
+
+        srmg->coarsen(srmglev);
+        const int kb = pass>0 ? 2 : ((sipass>0 && si->eta_warm) ? 1 : 0);
+        srmg->set_batch(int(sdbatch[kb]));
+        double rel = 1.0;
+        // the stop: the residual of the start reduced to stol, or N 44 |b| (the CPU's stop) if that is more
+        // the second pass of the step and the later passes of the wetting and drying start closer to their solution: they
+        // stop at the residual of the first solve of the step
+        const bool first = pass==0 && (sipass==0 || !si->eta_warm);
+        srmg->set_floor(sgfloor ? float(p->N44) : 0.0f,RMG_KT);
+        srmg->set_target(first || !si->eta_warm ? 0.0f : float(stol*sgr0));
+        const int it = srmg->krylov_gpu(srmglev,spre,spost,0,16,1,stol,200,rel);
+        srmg->set_floor(0.0f);
+        srmg->set_target(0.0f);
+        sdbatch[kb] = srmg->batch();
+        const double r0 = srmg->start_residual();
+        if(first)
+        sgr0 = r0;
+
+        if(!srmg->sync(err) || !(rel==rel) || std::isinf(rel))
+        {
+        ++sgfail;
+        sgmsg = "the Krylov solve failed ("+(err.empty() ? std::string("not finite") : err)+")";
+        return false;
+        }
+
+        ++sdsolves;
+        sditers += it;
+        siters += it;
+        its += it;
+        // (relative to the start of the first solve of the step)
+        sdworst = MAX(sdworst,(sgr0>0.0 && r0<sgr0) ? rel*r0/sgr0 : rel);
+
+        // every cell was wet and the lowest water depth with the lowest correction stays above 1 mm: the pattern does not change,
+        // no kernels of the pattern and no wait for them (eta and the correction are in the memory of the host as well)
+        const bool quick = itmax>1 && wetstart && !wdhost && si_allwet(boff(RMG_U));
+        wetstart = false;
+
+        {
+        nhf_host_par K = *H0;
+        K.n = int(sgn);
+        int *a = K.a;
+        a[0] = int(offI[NI_SGE]);
+        a[3] = int(offI[NI_SGE] + 4*NS);
+        a[4] = boff(RMG_U);
+        run(NHK_kupd,K);
+        }
+
+        ++passes;
+        ++sgpasses;
+
+        if(itmax==1)
+        break;
+
+        if(quick)
+        {
+        ++sgquick;
+        ++sgsolves;
+        dry = 0;
+        sgallwet = true;
+        return true;
+        }
+
+        // the new wet pattern on the device (nhk_kwd), the dry islands reached from their exits (nhk_kseed, nhk_kreach), the
+        // counts; the host waits for the counts and settles the dry islands itself where a dry row was not reached
+        const long pw = offF[NA_SGW], pw0 = pw + NS, pp = pw + 2*NS, pc = pp + 2*(NS/256+2);
+        {
+            const int nps = int((sgn+255)/256);
+            nhf_host_par K = *H0;
+            K.n = int(sgn);
+            int *a = K.a;
+            a[0] = int(offI[NI_SGE]); a[2] = int(pw); a[3] = int(offI[NI_SGE] + 4*NS); a[11] = int(pw0);
+            a[12] = int(offI[NI_SGE] + 4*NS + 8); a[13] = int(offI[NI_SGE] + 8*NS + 8);
+            a[14] = int(pp); a[15] = 256; a[16] = int(sgn); a[17] = int(pc); a[18] = nps;
+            run(NHK_kwd,K);
+            run(NHK_kseed,K);
+            for(int sw=0; sw<8; ++sw)
+            run(NHK_kreach,K);
+            K.n = nps;
+            run(NHK_kcnt,K);
+            K.n = 1;
+            run(NHK_ksum,K);
+        }
+        be->sync(err);
+        ++nsync;
+
+        int change = int(Ff[pc]+0.5f);
+
+        if(Ff[pc+1]>0.5f || wdhost)
+        {
+            // the host's wd_update with the dry islands, the changes against the device's pattern of the pass before
+            if(!whost)
+            {
+            ps->wd_start(p);
+            get<float>(NA_SAX,si->ax.V,NS);
+            get<float>(NA_SAY,si->ay.V,NS);
+            get<float>(NA_SBD,si->bdiag.V,NS);
+            get_rhsw(si->rhsW.V,sd->depth.V);
+            ps->wd_rows(p,si->rhsW,sd->depth,si->bdiag,0.0);
+            whost = true;
+            }
+
+            get<float>(NA_SETI,si->etaI.V,NS);
+            ps->wd_update(p,si->ax,si->ay,si->bdiag,si->etaI,sd->depth);
+            ++sgwdhost;
+
+            change = 0;
+            long e = 0;
+            SLICELOOP4
+            {
+            const double v = ps->wd_pattern(i,j);
+            if((Ff[pw0+e]>0.5f) != (v>0.5))
+            ++change;
+            Ff[pw+e] = float(v);
+            ++e;
+            }
+        }
+
+        if(change==0)
+        break;
+    }
+
+    (void)E;
+    dry = 0;
+    if(itmax>1)
+    for(long e=0; e<sgn; ++e)
+    if(Ff[offF[NA_SGW]+e]<0.5f)
+    ++dry;
+
+    sgallwet = itmax>1 && dry==0;
+    ++sgsolves;
+    return true;
+}
+
+// si_gsolve: eta + depth + the correction of the solve above 1 mm in every cell, from the least depth and the least correction
+// (byte offset ub in B, level 0; 0 at the places that are no cell)
+bool nhflow_device::si_allwet(long ub) const
+{
+    static const bool off = getenv("REEF3D_NHFLOW_DEVICE_QUICKWET")!=nullptr && atoi(getenv("REEF3D_NHFLOW_DEVICE_QUICKWET"))==0;
+    if(off)
+    return false;
+
+    const float *Ff = (const float*)F;
+    const float *U = (const float*)((const char*)B + ub);
+    const float *eta = Ff + offF[NA_SETI], *dep = Ff + offF[NA_DEP];
+    const int *E = I + offI[NI_SGE];
+
+    float hm = 1.0e30f;
+    for(long e=0; e<sgn; ++e)
+    {
+    const float h = eta[E[4*e+1]] + dep[E[4*e+1]];
+    hm = h<hm ? h : hm;
+    }
+
+    if(!(hm>1.0e-3f))
+    return false;
+
+    // the least correction, 8 lanes
+    float um[8] = {0.0f};
+    const long nu = srmgsk;
+    long r = 0;
+    for(; r+8<=nu; r+=8)
+    for(int m=0; m<8; ++m)
+    um[m] = U[r+m]<um[m] ? U[r+m] : um[m];
+    float u = 0.0f;
+    for(; r<nu; ++r)
+    u = U[r]<u ? U[r] : u;
+    for(int m=0; m<8; ++m)
+    u = um[m]<u ? um[m] : u;
+
+    return hm + u > 1.0e-3f;
 }
 
 // si_eta2D::solve_wetdry with the linear solves on the device: the wet pattern, its rows and the dry islands on the host
@@ -1129,7 +1543,7 @@ void nhflow_device::si_rmgsolve(lexer *p, slice &rhs, slice &eta, slice &r)
 
     int i,j;
     int n = 0;
-    double bn = 0.0;
+    double bn = 0.0, rn = 0.0, bb = 0.0;
 
     SLICELOOP4
     {
@@ -1146,6 +1560,8 @@ void nhflow_device::si_rmgsolve(lexer *p, slice &rhs, slice &eta, slice &r)
         Ff[rr] = float(res);
         A[rr] = 1;
         bn = MAX(bn,fabs(res));
+        rn += res*res;
+        bb += b.V[n]*b.V[n];
         ++n;
     }
 
@@ -1155,10 +1571,11 @@ void nhflow_device::si_rmgsolve(lexer *p, slice &rhs, slice &eta, slice &r)
 
     std::string err;
     srmg->coarsen(srmglev);
-    srmg->set_batch(int(sdbatch));
+    srmg->set_batch(int(sdbatch[0]));
     double rel = 1.0;
-    const int it = srmg->krylov_gpu(srmglev,2,2,0,16,1,stol,200,rel);
-    sdbatch = srmg->batch();
+    const double tl = sgfloor && rn>0.0 ? MAX(stol,p->N44*sqrt(bb/rn)) : stol;
+    const int it = srmg->krylov_gpu(srmglev,spre,spost,0,16,1,tl,200,rel);
+    sdbatch[0] = srmg->batch();
 
     if(!srmg->sync(err))
     cout<<"NHFLOW device: the eta solve failed: "<<err<<endl;
@@ -1183,6 +1600,25 @@ std::string nhflow_device::si_info() const
     std::ostringstream s;
     s<<"semi-implicit step: "<<ssolves<<" eta solves "<<(srmg!=nullptr ? "(the Newton iteration on the host, the linear solves on "+srmg->name()+", BiCGStab with V-cycles in single precision to "+std::to_string(stol)+", the worst "+std::to_string(sdworst)+")" : "on the host")<<", "<<double(siters)/double(ssolves)<<" iterations and "
      <<double(swd)/double(ssolves)<<" wetting and drying iterations each, "<<1000.0*ssolve_t/double(ssolves)<<" ms each";
+    if(sgsolves>0)
+    s<<"; "<<sgsolves<<" of the solves on the GPU alone (the rows on the device, "<<double(sgpasses)/double(sgsolves)<<" passes each, "
+     <<sgn<<" cells, "<<spre<<"/"<<spost<<" sweeps, the wet pattern on the device, "<<sgquick<<" passes all wet without it, "<<sgwdhost
+     <<" passes whose dry islands the host settled; "<<double(srmg->krylov_queued())/double(MAX(sdsolves,1L))<<" iterations queued and "
+     <<double(srmg->krylov_polls())/double(MAX(sdsolves,1L))<<" waits per Krylov solve)";
+    if(sgstate<0 && !sgmsg.empty() && srmg!=nullptr)
+    s<<"; the solve on the GPU alone off: "<<sgmsg;
+    if(hdcalls>0)
+    s<<"; the implicit horizontal diffusion (A 512 2) on the device: "<<hdcalls<<" solves, "<<double(hdits)/double(hdcalls)
+     <<" CG iterations and "<<double(hdsyncs)/double(hdcalls)<<" waits each";
+    if(phmode>0)
+    {
+    static const char *const pn[12] = {"turbulence","si_begin","stage velocities","stage rhs","hdiff (A 512 2)","pend","assemble","eta solve","faces","corrector","si_end","reduce"};
+    const double ns = double(std::max(ssolves/2,1L));
+    s<<"\nNHFLOW device: the parts of the step (REEF3D_NHFLOW_DEVICE_PHASES "<<phmode<<(phmode>=2 ? ", a wait at every part" : ", the host's time")
+     <<"), ms per step (busy: the NHFLOW kernels, without the REEFMG solves), waits per step:";
+    for(int m=0; m<12; ++m)
+    s<<"\n    "<<pn[m]<<": "<<1000.0*pht[m]/ns<<" ms, busy "<<1000.0*phb[m]/ns<<" ms, "<<double(phs[m])/ns<<" waits";
+    }
     return s.str();
 }
 
@@ -1327,6 +1763,16 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
     cmp3s("Tx",NA_STX,si->Tx,iu,p->knoy);
     cmp3s("Ty",NA_STY,si->Ty,p->knox,jv);
 
+    // the turbulence model
+    if(tm>0)
+    {
+    cmp3("KIN",NA_KIN,tkin,p->knox,p->knoy);
+    cmp3("EPS",NA_EPS,teps,p->knox,p->knoy);
+    cmp3("EV",NA_EV,d->EV,p->knox,p->knoy);
+    if(d->EVH!=nullptr && offF[NA_EVH+1]>offF[NA_EVH])
+    cmp3("EVH",NA_EVH,d->EVH,p->knox,p->knoy);
+    }
+
     // the tracers and the density
     if(tnt>0)
     {
@@ -1353,4 +1799,113 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
     cmp3("KV",NA_TRKV,si->KV,p->knox,p->knoy);
     cmp3("EV",NA_EV,d->EV,p->knox,p->knoy);
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A 512 2 on one grid (nhflow_momentum_SI::hdiffusion_implicit): the horizontal diffusion of the predictor along the layers,
+// one system per component and layer, Jacobi-preconditioned CG with the scalars of every system on the device.  The
+// iterations go in batches (the length of the last solve), each followed by one wait for the stop flags of the systems; a
+// system that has stopped makes no more changes, so the iterations past the stop of all only cost their launches
+// ---------------------------------------------------------------------------------------------------------------------
+
+void nhflow_device::si_hdiff(lexer *p)
+{
+    nhf_host_par H = si_par(p);
+    const int K = p->knoz;
+    const long nc = long(p->knox)*p->knoy;
+
+    // the ghost cells of the vectors stay 0 (the CPU's arrays outside SLICELOOP4)
+    if(!hdzero)
+    {
+    si_copy(p,3*N,{NA_HDX,-1, NA_HDP,-1, NA_HDR,-1, NA_HDA,-1});
+    si_copy(p,2*N,{NA_HDF,-1});
+    hdzero = true;
+    }
+
+    int *a = H.a;
+    a[0]=offF[NA_HDX]; a[1]=offF[NA_HDR]; a[2]=offF[NA_HDP]; a[3]=offF[NA_HDA]; a[4]=offF[NA_HDF]; a[5]=offF[NA_HDD];
+    a[6]=offF[NA_HDS]; a[7]=offF[NA_HDPS]; a[8]=offF[NA_SGE]; a[9]=offF[NA_SWL0]; a[10]=offF[NA_VISC];
+    a[11] = offF[NA_EVH+1]>offF[NA_EVH] ? int(offF[NA_EVH]) : int(offF[NA_EV]);
+    a[12]=offF[NA_SUP]; a[13]=offF[NA_SVP]; a[14]=offF[NA_SWP];
+    a[16]=offB[NB_FS4]; a[17]=offB[NB_WET]; a[18]=offB[NB_FS1]; a[19]=offB[NB_FS2];
+    a[20]=int(N); a[21]=hdnc; a[22]=hdns; a[23]=hdnblk;
+    H.r[0] = p->N44*p->N44;
+
+    auto cellsrun = [&](int kernel, int mode)
+    {
+        nhf_host_par Q = H;
+        Q.n = int(nc*K);
+        Q.a[25] = mode;
+        run(kernel,Q);
+    };
+
+    auto sums = [&](int mode)
+    {
+        nhf_host_par Q = H;
+        Q.a[24] = mode;
+        Q.n = hdns*hdnblk;
+        run(NHK_hdpart,Q);
+        Q.n = hdns*32;
+        run(NHK_hdsum,Q);
+        Q.n = hdns;
+        run(NHK_hdfin,Q);
+    };
+
+    {
+    nhf_host_par Q = H;
+    Q.n = int(long(p->knox+1)*(p->knoy+1)*K);
+    run(NHK_hdface,Q);
+    }
+
+    cellsrun(NHK_hdini,0);
+    cellsrun(NHK_hdapl,0);
+    cellsrun(NHK_hdr0,0);
+    sums(0);
+
+    // the iterations (at most N 46)
+    std::vector<double> S(8L*hdns);
+    std::string err;
+    int done = 0;
+
+    auto any = [&]()
+    {
+        be->sync(err);
+        ++hdsyncs;
+        if(bits==64) get<double>(NA_HDS,S.data(),8L*hdns); else get<float>(NA_HDS,S.data(),8L*hdns);
+        for(int s=0; s<hdns; ++s)
+        if(S[8*s+4]>0.5)
+        return true;
+        return false;
+    };
+
+    // (no wait before the first batch: with all systems stopped at the start it changes nothing)
+    bool on = true;
+
+    while(on && done<p->N46)
+    {
+        const int nb = std::min(std::max(hdbatch,1),p->N46-done);
+
+        for(int it=0; it<nb; ++it)
+        {
+        cellsrun(NHK_hdapl,1);
+        sums(1);
+        cellsrun(NHK_hdupd,0);
+        sums(2);
+        cellsrun(NHK_hdpupd,0);
+        }
+
+        done += nb;
+        on = any();
+    }
+
+    // the iterations of the solve: the most of any system
+    int its = 0;
+    for(int s=0; s<hdns; ++s)
+    its = std::max(its,int(S[8*s+6]+0.5));
+
+    hdbatch = std::max(its,1);
+    ++hdcalls;
+    hdits += its;
+
+    cellsrun(NHK_hdend,0);
 }

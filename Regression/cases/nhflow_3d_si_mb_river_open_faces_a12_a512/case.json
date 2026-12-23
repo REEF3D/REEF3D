@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_3d_si_mb_river_open_faces_a12",
+ "ctrl_set": {
+  "A 512": "2",
+  "A 547": "1.0 1.0e-3"
+ },
+ "description": "nhflow_3d_si_mb_river_open_faces_a12 with the momentum diffusion A 512 2 and the algebraic eddy viscosity A 547: on the blocks the horizontal diffusion along the layers stays explicit (nhflow_momentum_SI::hdiffusion with the molecular and the eddy viscosity), the vertical one in the column operator.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "multiblock",
+  "diffusion"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::hdiffusion on the blocks with A 512 2"
+ ],
+ "architect": "Hans Bihs"
+}

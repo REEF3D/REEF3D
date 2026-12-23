@@ -148,7 +148,7 @@ static net_system *everything(model &m, bool bag=true)
     f.mass = 2.0; f.volume = 0.01; f.CdA = 0.05;
     s->add_weight(bu, f);
     cloth_props c;
-    c.Et = 2.0e4; c.mass = 0.8; c.beta = 0.002; c.Ca = 0.1;
+    c.Et = 2.0e4; c.mass = 0.8; c.beta = 0.002; c.Ca = 0.1; c.eta = 30.0;
     const net_mesh bg = net_mesh::circular(Vec3(6.0, 0.0, 0.0), 1.0, 0.9, 0.4, -1.2, -1.5, 8, 3, 2);
     const int kb = s->add_cloth(bg, c, "bag");
     const int b0 = s->find_node(bg.x[0], 1e-9);
@@ -588,6 +588,68 @@ static void test_restart()
     (void)pa; (void)pb;
 }
 
+static void test_wall()
+{
+    std::cout<<"fabric as a wall of the water"<<std::endl;
+    model m;
+    auto s = std::make_unique<net_system>(nullptr, 1000.0, 9.81, "w");
+    cloth_props c;
+    c.Et = 1.0e5; c.mass = 1.0; c.rho = 1000.0; c.Cdn = 1.0; c.Cdt = 0.1; c.beta = 0.0;
+    const net_mesh g = net_mesh::sheet(Vec3::Zero(), Vec3(1,0,0), Vec3(0,0,-1), 4, 4);
+    const int k = s->add_cloth(g, c, "w");
+    const int w = s->set_wall(k);
+    s->finish(m);
+    net_system *p = s.get();
+    m.add_load(std::move(s));
+    m.initialize(0.0);
+    // a pressure on it: the nodes take the forces given, with the part linear in the velocity and the mass
+    net_system::wall_load l;
+    const int n = (int)p->wall_nodes(w).size();
+    double A = 0.0;
+    std::vector<double> an(n, 0.0);
+    for(const auto &t : p->wall_triangles(w))
+    {
+        const Vec3 a = 0.5*(g.x[p->wall_nodes(w)[t[1]]] - g.x[p->wall_nodes(w)[t[0]]]).cross(g.x[p->wall_nodes(w)[t[2]]] - g.x[p->wall_nodes(w)[t[0]]]);
+        A += a.norm();
+        for(int i : t) an[i] += a.norm()/3.0;
+    }
+    const double pr = 50.0, C = 200.0, M = 30.0, v0 = 0.02, h = 0.01;
+    const Mat3 N = Vec3::UnitY()*Vec3::UnitY().transpose();
+    for(int i=0; i<n; ++i)
+    {
+        l.f.push_back(pr*an[i]*Vec3::UnitY());
+        l.C.push_back(C*an[i]*N);
+        l.M.push_back(M*an[i]*N);
+        l.v.push_back(v0*Vec3::UnitY());
+    }
+    p->set_wall_load(w, l);
+    timeint_settings ts;
+    ts.rho_inf = 0.0;
+    timeint ti(ts);
+    ti.initialize(m, 0.0);
+    double t = 0.0;
+    for(int i=0; i<400; ++i, t+=h) ti.step(m, t, h);
+    // all nodes alike: (m + M) dv/dt = p - C (v - v0), no drag of its own in 4 s
+    const double ve = v0 + pr/C, v = p->velocity(m, 0)(1);
+    check(near(A, 1.0, 1e-12) && near(v, ve, 1e-6), fmt("end velocity %.6f m/s, p/C + v0 = %.6f", v, ve));
+    check(near(p->part_force(m, t, k)(1), pr, 1e-9), fmt("force of the water %.4f N", p->part_force(m, t, k)(1)));
+    // the same step again after retry: the same state; other loads change it
+    std::vector<double> a, b;
+    ti.solve(m, t, h);
+    const double v1 = p->velocity(m, 5)(1);
+    ti.retry(m);
+    for(Vec3 &f : l.f) f *= 3.0;
+    p->set_wall_load(w, l);
+    ti.solve(m, t, h);
+    const double v2 = p->velocity(m, 5)(1);
+    ti.retry(m);
+    for(Vec3 &f : l.f) f /= 3.0;
+    p->set_wall_load(w, l);
+    ti.solve(m, t, h);
+    check(near(p->velocity(m, 5)(1), v1, 1e-9) && v2 > v1 + 0.01, fmt("repeated steps: %.6f, with three times the load %.6f m/s", v1, v2));
+}
+
+
 int main()
 {
     test_screen();
@@ -598,6 +660,7 @@ int main()
     test_drag();
     test_cloth();
     test_bag();
+    test_wall();
     test_contact();
     test_fouling();
     test_restart();

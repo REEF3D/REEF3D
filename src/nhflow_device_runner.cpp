@@ -221,6 +221,7 @@ bool nhflow_device_runner::turb_step(lexer *p, fdm_nhf *d, ghostcell *pgc, solve
     dev->set_solver(pgc,ppoissonsolv);
     dev->set_dsolver(psolv);
     dev->push(p,d);
+    dev->si_push(p);
     dev->step(p);
     predone = true;
 
@@ -259,9 +260,16 @@ void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     // the semi-implicit step: the device from the state of the CPU and of its object, then the CPU step
     if(dev->si_on())
     {
+    // (with a turbulence model the device has made its step in turb_step, from the state before the turbulence step of
+    // the CPU)
+    if(!predone)
+    {
     dev->push(p,d);
     dev->si_push(p);
     dev->step(p);
+    }
+
+    predone = false;
 
     dynamic_cast<nhflow_momentum_SI*>(mf)->step_single(p,d,pgc,S);
 

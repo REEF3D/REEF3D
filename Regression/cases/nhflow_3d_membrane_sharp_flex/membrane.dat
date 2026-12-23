@@ -16,3 +16,4 @@ compression 0.001
 filling 0.98
 drain 0.2
 mobility sharp
+coupling staggered

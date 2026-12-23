@@ -1,0 +1,12 @@
+# a net pen with a lice skirt that is a wall of the water, the net below it lets the water through
+# Architect: Hans Bihs
+gravity 0 0 -9.81
+rho 1000
+fluid_coupling origin 0 0 1.5
+fluid_kinematics
+net_type t d 0.002 l 0.02 Sn 0.2 EA 1160
+cloth_type fabric Et 5.0e5 mass 1.0 rho 1140
+net pen type t circular 1 1.2 R 0.38 top 0.03 depth 0.9 n 24 9 attach ground
+skirt lice type fabric net pen depth 0.5 wall
+sinkers s net pen n 24 mass 0.05 volume 1e-5 CdA 0
+time dt 1.0 end 100

@@ -227,6 +227,14 @@ public:
     //  of solve on one device (NHFLOW: the projection and the diffusion) keeps one count for each
     int batch() const {return kbatch;}
     void set_batch(int b){kbatch=std::max(b,1);}
+    //  krylov_gpu stops at the reduction max(tol, floor |b| / |f(0)|), |b| the norm of array a of level 0 (the right-hand
+    //  side of the system of which f(0) is the residual; 0 elsewhere): the residual of the system below floor |b| (as
+    //  N 44 of the host's solves).  0: tol alone (the default)
+    void set_floor(float floor,int a=RMG_KT){kfloor=floor; kfarr=a;}
+    //  krylov_gpu stops at the residual target (2-norm of the rows of level 0) as well, however small the residual of
+    //  the start is (0: off); start_residual: that of the start of the last krylov_gpu (after its wait)
+    void set_target(float target){ktarget=target;}
+    double start_residual();
 
     //  N 28, the outer iteration on the device: x = A^-1 b with the exact operator (the stored
     //  rows and the column data of level 0 in double-float, see RMG_PL), by BiCGStab of
@@ -359,11 +367,21 @@ protected:
     //  (rmg_kern::rmg_kstep, one work item); k_axpy3 and k_axpy3_dot with c0, c1, c2 from the scalars at ks
     virtual void k_ksum()=0;
     virtual void k_kstep(int op,int first,float tol,float maxit)=0;
+    //  k_ksum and k_kstep in one launch; begin: with the start of the next iteration (RMG_KOP_BEGIN) after the step
+    virtual void k_kred(int op,int first,float tol,float maxit,bool begin)
+    {
+        k_ksum();
+        k_kstep(op,first,tol,maxit);
+        if(begin) k_kstep(1,first,0.0f,0.0f);    // rmg_kern::RMG_KOP_BEGIN
+    }
     virtual void k_axpy3k(int l,int w,int a,int b,int ks)=0;
     virtual void k_axpy3k_dot(int l,int w,int a,int b,int h,int ks)=0;
     //  the gate of krylov_gpu: kernels queued while kgate >= 0 do nothing where the scalar kgate is 0
     //  (k_ksum and k_kstep are never gated); true where the reference device skips such a kernel now
     int kgate=-1;
+    float kfloor=0.0f;   //  set_floor
+    float ktarget=0.0f;  //  set_target
+    int kfarr=RMG_KT;
     bool gated();
     //  outer_df() on level 0 (rmg_kern::rmg_df_resid ..): r = b - A x (x, b, r of RMG_DX, RMG_DB,
     //  RMG_DR; RMG_DH, RMG_DP = r single); y = A u of a single u into the double-float y, with the
@@ -465,6 +483,10 @@ reefmg_device* reefmg_device_create(int kind,std::string &err);
 #if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
 #define REEF3D_METAL 1
 reefmg_device* reefmg_device_metal_create(std::string &err);
+//  the MTLDevice and the MTLCommandQueue of all REEFMG devices of the process (ids), for a device path that puts its
+//  own launches on the same queue: a queue runs its command buffers in the order of their commits, so a solve needs
+//  no wait for the launches before it.  false if there is no Metal GPU
+bool reefmg_device_metal_shared(void *&device,void *&queue);
 #else
 #define REEF3D_METAL 0
 #endif

@@ -744,6 +744,8 @@ private:
     // the pass of step_single (tl2: 0 the estimate, 1 the final pass); faces_set: face_update of the step done by the
     // coupled non-hydrostatic solve (nh_solve), si_end_faces skips it
     int si_pass=0;
+    // the eta solve of the second pass of the hydrostatic step starts from eta of the first (REEF3D_SI_ETA_COLD=1: from eta^n)
+    const bool eta_warm = getenv("REEF3D_SI_ETA_COLD")==nullptr;
     // wave breaking (A 550 1/3/4): the breaking viscosity vb of the columns from the water level of the step, used in the
     // next step (horizontal diffusion of the predictor, column operator); nbrk_lim: its cap for the explicit diffusion
     nhflow_breaking *pbrk = nullptr;

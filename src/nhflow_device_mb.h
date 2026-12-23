@@ -25,6 +25,7 @@ Architect: Hans Bihs
 
 #include<string>
 #include"reefamr.h"
+#include"nhflow_device.h"
 #include<vector>
 #include<utility>
 
@@ -94,6 +95,8 @@ private:
           // the refined patches: the flags, the depth, deta/dt, the fluxes, the faces of the eta system, the layer transport
           S_FS4, S_DEP, S_DET, S_FXU, S_FXV, S_FXW, S_FYU, S_FYV, S_FYW,
           S_SQXE, S_SQYE, S_SQXNS, S_SQYNS, S_SGX0, S_SGY0, S_SQX, S_SQY, S_STX, S_STY, S_SQXS, S_SQYS,
+          // eta of the eta system (the solve on the GPU alone, gsolve)
+          S_ETI,
           S_TC0, S_TC1, S_TX0, S_TX1, S_N};
     long nfill=0, offL=0, offT=0;
     bool hasP=false;                        // the pressure array (the projection)
@@ -152,11 +155,13 @@ private:
     //  still cost their launches (gated), a wait costs a round trip.  One record of the last 8 iteration counts for
     //  the first and for the later corrections; the batch is their least (REEF3D_NHFLOW_DEVICE_KBATCH: min, the
     //  default; last: the last count; a number: that many)
-    int khist[2][8] = {{0}};
-    int khn[2] = {0,0};
+    //  the kinds: the first and the later corrections (ksolve), gsolve: 0 the first pass of the step, 2 the second, 3 the later
+    //  passes of the wetting and drying
+    int khist[4][8] = {{0}};
+    int khn[4] = {0,0,0,0};
     int kpre = 1, kpost = 1;                // the sweeps of the V-cycle (REEF3D_NHFLOW_DEVICE_KSWEEPS=pre,post; validation 32)
     int kbatch_of(int kind) const;
-    long ksi = 0, khh = 0;
+    long ksi = 0, khh = 0, ksk = 0;
     long kring = 0, kopen = 0;              // the cells around the grids that read another grid; couplings to no cell
     long ksolves = 0, kits = 0, kfail = 0;
     double kt = 0.0, kworst = 0.0;
@@ -164,7 +169,46 @@ private:
     long kits1 = 0, kn1 = 0;                // the iterations and the number of the later corrections
     std::string kmsg;
     long kq(int X, int Y) const {return (X+1)*ksi + ((X+Y)&1)*khh + ((Y+1)>>1);}
-    bool kbuild(lexer*, std::string &err);
+    long klayout(lexer*);
+    bool kbuild(lexer*, void *ext0, std::string &err);
+    std::vector<std::pair<int,int>> krat;   // the coarsening of the levels (klayout)
+    long klay0 = 0;                         // the bytes of level 0, in B at kB0 (0: not in B)
+    long kB0 = 0;
+    bool kinb = false;                      // level 0 is in B
+    std::string kbmsg;
+
+    //  the eta system of all level-0 grids on the GPU alone (gsolve, single precision without patches): the rows of the own
+    //  cells from the arrays of the grids into level 0 (nhk_krows), the Krylov solve of kmg from the residual of the start,
+    //  the correction added to eta (nhk_kupd), the cells around the grids filled (S_ETI) and the ghost cells of the faces of
+    //  the open water level set (nhk_kbcl), all queued; the host waits for the device before the solve and, with the wetting
+    //  and drying iteration (A 537 1), after each pass for the new wet pattern.  Made from the own cells of the first solve
+    //  (the host's, glists); REEF3D_NHFLOW_DEVICE_GSOLVE=0: the host's solve with kmg as before
+    long gcap = 0, gbcap = 0;               // the room of the lists (create)
+    long gI = 0, gT = 0, gBI = 0;           // in I: the entries (4 each), the table of the grids (8 each), the ghost cells (2)
+    long gF = 0, gW = 0, gBV = 0;           // in F: the face factors (4 each), the wet pattern, the levels of the ghost cells
+    long gn = 0, gnb = 0;                   // own cells, ghost cells
+    long gN = 0, gR = 0;                    // in I: the neighbours of the entries (4 each), the reach of the dry islands
+    long gW0 = 0, gP = 0, gS = 0;           // in F: the pattern of the pass before, the partial counts, the counts
+    long gwdhost = 0;                       // passes whose dry islands the host settled (not all dry rows reached)
+    int gstate = 0;                         // 0 the lists not made, 1 gsolve, -1 off
+    std::vector<std::vector<int>> gown;     // per grid (index of dev): its own cells, i j and the entry
+    struct gbcell { int n, i, j; };
+    std::vector<gbcell> gbc;
+    void glists(std::vector<reefamr::rsi_kgrid>&);
+    bool gsolve(lexer*);
+    void gwet(lexer*, int pass, std::vector<int> &chg);
+    long gsolves = 0, gits = 0, gpasses = 0, gfail = 0;
+    double gt = 0.0;
+    double gtp[5] = {0.0,0.0,0.0,0.0,0.0}; // the rows queued and the wait, the levels of the ghost cells, krylov_gpu, the update, the wet pattern
+    double gr0 = 0.0;                      // the residual of the start of the first solve of the step
+    std::string gmsg;
+
+    //  the launches of every grid in one part of the step as one dispatch per kernel (nhf_rec; REEF3D_NHFLOW_DEVICE_NOBATCH:
+    //  one per kernel and grid, as before)
+    nhf_rec rec;
+    bool batch = true;
+    void grids(const std::function<void(int)> &f);
+    long nlaunch_all() const;
     int ksolve(std::vector<reefamr::rsi_kgrid>&, bool rebuild, double tol, int maxit, double &rel);
 
     // the blocks with open faces (G 54, B 522: ioflow_amr_block): their boundary values from the host (nhflow_device::hbc)

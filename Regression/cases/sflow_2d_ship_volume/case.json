@@ -1,5 +1,5 @@
 {
- "description": "sflow_2d_ship_squat with X 411 2: the draft of a cell is the volume of the hull on it over its area (quadratic B-spline weights), so the weight of the ship on the water is the same in every step and the hull sends out no waves when it passes the grid lines.",
+ "description": "sflow_2d_ship_squat with X 411 2, the default (no key): the draft of a cell is the volume of the hull on it over its area (quadratic B-spline weights), so the weight of the ship on the water is the same in every step and the hull sends out no waves when it passes the grid lines.",
  "solver": "sflow",
  "np": 1,
  "steps": 200,

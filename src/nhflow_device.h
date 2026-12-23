@@ -144,6 +144,9 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_SGE,                         // ... the geometry of the columns (NHF_SG per column)
                 NA_SRED,                        // ... the time step: per part of a row the maxima and limits (nhk_sred)
                 NA_SBF, NA_SBN, NA_SBQ,         // ... the boundary faces: their geometry, the numbers of the step, its layers
+                NA_SGF, NA_SGW,                 // ... the eta system on the GPU alone (si_gsolve): the face factors, the wet pattern
+                NA_HDX, NA_HDR, NA_HDP, NA_HDA, // ... the implicit horizontal diffusion of one grid (A 512 2, si_hdiff): the
+                NA_HDF, NA_HDD, NA_HDS, NA_HDPS,    // vectors of the CG, the face coefficients, the diagonal, the scalars, the sums
                 // the tracers and the density of the semi-implicit step (A 600, A 620; nhflow_device_tr.cpp): ...
                 NA_TRC0, NA_TRC1,               // ... salinity, temperature ...
                 NA_TRCO0, NA_TRCO1, NA_TRCX0, NA_TRCX1,     // ... the values at the start of a substep, of the flushed layers ...
@@ -199,6 +202,7 @@ enum nhf_int {NI_TOPK=0, NI_BEDK, NI_GL, NI_GW,
               NI_TRF,                           // the tracers: the boundary face of an x-, y-face of a slice ...
               NI_TRG,                           // ... the cells of the gauges P 51 ...
               NI_TRC,                           // ... the boundary cells and their faces (5 numbers each)
+              NI_SGE,                           // the eta system on the GPU alone (si_gsolve): the cells (nhk_krows), the table
               NI_N};
 
 //  the ghost cell lists: the routine of the CPU and its gcval
@@ -231,6 +235,24 @@ public:
     //  queue a kernel
     virtual void launch(int kernel,const nhf_host_par &P)=0;
 
+    //  queue n launches of one kernel as one (the grids of the multi-block grid, every one its parameters and work items;
+    //  nhf_rec): by default one by one; Metal runs them in one dispatch (the kb_ entries)
+    virtual void launch_batch(int kernel,const nhf_host_par *const *P,int n)
+    {
+        for(int m=0; m<n; ++m)
+        launch(kernel,*P[m]);
+    }
+
+    //  called first by sync() and flush(): the launches nhf_rec holds back go to the device before
+    std::function<void()> pre;
+
+    //  the dispatches the device ran (a batch of launches counts once)
+    long dispatches() const {return ndisp;}
+
+    //  the launches from now on in the queue of the REEFMG devices, in the order of the commits of both: a solve then
+    //  needs a flush() before it, no sync().  false: the device keeps its own queue (sync() before a solve)
+    virtual bool share_queue() {return false;}
+
     //  wait for everything queued; false with a message if the device failed
     virtual bool sync(std::string &err)=0;
     //  the launches so far start on the device, without waiting for them
@@ -242,6 +264,25 @@ public:
     //  Metal with REEF3D_NHFLOW_DEVICE_PROFILE=1: every launch committed and timed on its own (slow, for analysis
     //  only); the GPU time per kernel, per step of steps steps
     virtual std::string profile_report(double steps) const {return "";}
+
+protected:
+    long ndisp=0;
+};
+
+//  the launches of the grids of the multi-block grid held back while every grid queues the same part of the step
+//  (nhflow_device_mb::grids): then the launches of one kernel of all grids go to the device as one (launch_batch), every
+//  grid's launches in their order.  Within such a part a grid reads and writes only its own arrays (the fills between the
+//  grids come after it), so the order between the grids does not matter.  A sync or flush of the device first sends what
+//  is held back (nhflow_device_backend::pre).  One dispatch per kernel instead of one per kernel and grid: the
+//  dispatches of a small grid cost more than its work (the Tagus: 1300 of about 8 us per step, validation 35)
+struct nhf_rec
+{
+    bool on=false;
+    nhflow_device_backend *be=nullptr;
+    std::vector<std::vector<int>> qk;               // per grid: the kernels held back,
+    std::vector<std::vector<double>> qp;            // their parameters (nhf_host_par, as numbers: it is incomplete here)
+    long batches=0, held=0;
+    void flush();
 };
 
 #if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
@@ -307,6 +348,9 @@ public:
     std::string profile_report(double steps) const;
     double wait_time() const {return twait;}
     long launches() const {return nlaunch;}
+    //  the multi-block grid: the launches of this grid held back by rec (on) as lane lane
+    nhf_rec *rec=nullptr;
+    int lane=0;
     long syncs() const {return nsync;}
     long memory_bytes() const {return bytes;}
     int ghost_entries() const;
@@ -322,6 +366,7 @@ private:
     void stage(lexer*,int s);
     void wave_targets(lexer*);
     void ghost(int g,int a,bool rest=false,long off=0);   // off: a sub-array of a (the extra stresses)
+    void ghosts(const int *g,const int *a,int m);         // the lists g[] on the arrays a[], up to six in one launch
     //  a byte slice (NB_WET, NB_DEEP) with the list NG_WET
     void ghostb(int b);
     //  nhflow_fsf_f::wetdry after the level of a stage (A 540 1): Eo the level of the output, UHi .. the momenta of the
@@ -411,6 +456,7 @@ private:
     bool chk_rows = getenv("REEF3D_NHFLOW_DEVICE_CHECK")!=nullptr;
     void sigma(lexer*,int Ei);    // the sigma metrics of the stage input
     void project(lexer*,int UHo,int VHo,int WHo,double alpha);
+    void vel_arrays(int *a,int UHo,int VHo,int WHo) const;  // the ten arrays of velcalc (nhk_vel, nhk_momv, nhk_pvelv)
     void host_solve(lexer*);
     void device_solve(lexer*);
 
@@ -426,6 +472,28 @@ private:
     //  the Krylov solve with the scalars on the host and a wait at every dot product (reefmg_device::krylov), not
     //  on the device (krylov_gpu)
     bool khost = getenv("REEF3D_NHFLOW_DEVICE_HOSTKRYLOV")!=nullptr;
+    // fused launches of the explicit step (several ghost cell lists, nhk_mom + nhk_vel, nhk_pvel + nhk_vel, nhk_rmgback +
+    // nhk_padd); REEF3D_NHFLOW_DEVICE_UNFUSED=1: one launch each, as before (timing; the same numbers)
+    bool fuse = getenv("REEF3D_NHFLOW_DEVICE_UNFUSED")==nullptr;
+    // the coarse levels and factorisations of the pressure hierarchy from the first stage of the step in its later
+    // stages, while no column is dry (with wetting and drying the active rows change between the stages); BiCGStab
+    // keeps the rows of the stage; a solve that misses its tolerance is done again with a new hierarchy, and one that
+    // needs over one iteration more than the solve of the first stage turns the lag off for the next 20 steps; not
+    // while the diffusion or the turbulence model solve on the same device in between
+    // (REEF3D_NHFLOW_DEVICE_PLAG=0: a new hierarchy at every solve, as before)
+    bool plag = getenv("REEF3D_NHFLOW_DEVICE_PLAG")==nullptr || atoi(getenv("REEF3D_NHFLOW_DEVICE_PLAG"))!=0;
+    long plagre=0;          // solves done again with a new hierarchy
+    bool rmgother=true;     // the REEFMG device holds the factorisation of another system (diffusion, turbulence model)
+    int plagit=0;           // the iterations of the solve of the first stage
+    int plagwait=0;         // steps without the lag after a solve that needed more iterations with it
+    // trial, off (REEF3D_NHFLOW_DEVICE_ONEQUEUE=1): the launches of the step in the queue of the REEFMG device, no wait
+    // before a solve. On the Metal GPU this gave a state that is not finite after 60 to 100 steps (validation 52): the
+    // rows of the solve are written through the buffer of this device and read through the one REEFMG wraps around the
+    // same memory, two buffers to Metal, so the order of the commits does not keep the launches apart
+    bool qshare=false;
+    void before_solve();    // the launches so far on their way before a REEFMG solve
+    bool anydry=true;       // a dry column at the end of the step before (reduce)
+    int pstage=0;           // the stage of the step
     bool rmgfuse=false;     // nhk_pmat writes the rows into level 0 of the hierarchy (no nhk_rmgrows)
     long psolves=0, piters=0;
     double pworst=0.0;
@@ -448,9 +516,44 @@ private:
     long srmgaoff[64]={0};
     std::string srmgmsg;
     double stol=1.0e-6;
-    long sdsolves=0, sditers=0, sdbatch=1;
+    long sdsolves=0, sditers=0;
+    long sdbatch[3]={1,1,1};            // the iterations queued before the first wait: the first pass of the step, the second, a later
+                                        // pass of the wetting and drying (as many as the last solve of the kind needed)
     double sdworst=0.0;
     int si_wetdry(lexer*,int itmax,int &dry);
+    //  the eta system on the GPU alone (as nhflow_device_mb::gsolve): the rows of the cells into level 0 of srmg
+    //  (nhk_krows), the Krylov solve, the correction added to eta (nhk_kupd), all queued; with the wetting and drying
+    //  iteration the host waits after each pass for the new wet pattern (si_eta2D::wd_update).  REEF3D_NHFLOW_DEVICE_GSOLVE=0:
+    //  the rows on the host as before (si_wetdry)
+    bool sgalloc=false;                 // the lists have memory (single precision, srmg, one grid)
+    int sgstate=0;                      // 0 the lists not made, 1 si_gsolve, -1 off
+    long sgn=0;                         // cells
+    long sgsolves=0, sgpasses=0, sgfail=0, sgwdhost=0;
+    int spre=1, spost=1;                // the sweeps of the V-cycle (REEF3D_NHFLOW_DEVICE_KSWEEPS=pre,post, as the blocks)
+    int sipass=0;                       // the pass of the step (0 the estimate)
+    double sgr0=0.0;                    // the residual of the start of the first solve of the step
+    bool sgfloor=true;                  // the stop at N 44 |b| (REEF3D_NHFLOW_DEVICE_SFLOOR=0: stol of the start only)
+    bool sgallwet=false;                // every cell wet in the pattern of the last solve
+    long sgquick=0;                     // passes whose pattern the host found all wet without the kernels of the pattern
+    std::string sgmsg;
+    bool si_glists(lexer*);
+    bool si_gsolve(lexer*,int itmax,int &dry,int &passes);
+    bool si_allwet(long ub) const;
+    //  A 512 2 on one grid: the implicit horizontal diffusion of the predictor (nhflow_momentum_SI::hdiffusion_implicit)
+    bool hdon=false;
+    int hdnc=0, hdns=0, hdnblk=0, hdbatch=2;
+    bool hdzero=false;
+    long hdcalls=0, hdits=0, hdsyncs=0;
+    void si_hdiff(lexer*);
+    //  REEF3D_NHFLOW_DEVICE_PHASES: the time of the parts of the semi-implicit step (1: the host's time between the marks, 2: a
+    //  wait at every mark, so the time of a part is its host and device time; the busy time of the device per part)
+    int phmode = getenv("REEF3D_NHFLOW_DEVICE_PHASES")!=nullptr ? atoi(getenv("REEF3D_NHFLOW_DEVICE_PHASES")) : 0;
+    int phcur = -1;
+    double phlast = 0.0, phbusy = 0.0;
+    long phsync = 0;
+    double pht[16] = {0.0}, phb[16] = {0.0};
+    long phs[16] = {0};
+    void phase(int id);
     void si_rmgsolve(lexer*,slice &rhs,slice &eta,slice &r);
     bool sqini=false;
     bool svisc=false;
