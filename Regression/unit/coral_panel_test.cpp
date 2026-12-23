@@ -2816,6 +2816,79 @@ static void test_rankine_ships()
     }
 }
 
+static void test_ships_roll_damping()
+{
+    // viscous roll damping of two ships (roll_b44, roll_b44_b, solve_motions): each at the amplitude of its own roll, the
+    // two solved for together. First on a matrix of heave and roll of two ships coupled with each other
+    const std::complex<double> I(0.0, 1.0);
+    const std::vector<int> fr = {2, 3, 8, 9};
+    const double we = 1.3, a = 0.5;
+    Eigen::MatrixXcd Z(4, 4);
+    Z << 5.0 - 1.0*I, 0.2, 0.3 + 0.1*I, 0.1*I, 0.2, 0.3 - 0.05*I, 0.1*I, 0.08 + 0.06*I,
+         0.3 + 0.1*I, 0.1*I, 4.0 - 0.8*I, 0.1, 0.1*I, 0.08 + 0.06*I, 0.1, -0.2 - 0.03*I;
+    Eigen::VectorXcd b(4), s0, s1, s2, sw;
+    b << 1.0, 0.4*I, 0.8, 0.5 + 0.2*I;
+    auto f1 = [](double phi, double, double) {return 0.05 + 0.3*phi;};
+    auto f2 = [](double phi, double, double) {return 0.02 + 0.5*phi;};
+    seakeeping_options so;
+    double B2 = -1.0;
+    const double n0 = solve_motions(so, fr, Z, b, we, s0, &B2);
+    check(n0 == 0.0 && B2 == 0.0 && (Z*s0 - b).norm() < 1e-12, "two ships' roll damping: none given, the undamped solve");
+    so.roll_b44 = f1; so.roll_b44_b = f2; so.roll_wave_amp = a;
+    const double B1 = solve_motions(so, fr, Z, b, we, s1, &B2);
+    Eigen::MatrixXcd Zb = Z;
+    Zb(1, 1) -= I*we*B1; Zb(3, 3) -= I*we*B2;
+    const double e1 = std::fabs(B1 - f1(std::abs(s1(1))*a, we, 0.0))/B1, e2 = std::fabs(B2 - f2(std::abs(s1(3))*a, we, 0.0))/B2;
+    char t[360];
+    std::snprintf(t, sizeof(t), "two ships' roll damping: each at its own amplitude within %.1e, %.1e, the equation within %.1e; roll %.3f -> %.3f and %.3f -> %.3f",
+                  e1, e2, (Zb*s1 - b).norm(), std::abs(s0(1)), std::abs(s1(1)), std::abs(s0(3)), std::abs(s1(3)));
+    check(e1 < 1e-8 && e2 < 1e-8 && (Zb*s1 - b).norm() < 1e-12 && std::abs(s1(1)) < std::abs(s0(1)) && std::abs(s1(3)) < std::abs(s0(3)), t);
+    // the ships' numbers exchanged
+    Eigen::MatrixXcd Q = Eigen::MatrixXcd::Zero(4, 4);
+    Q(0, 2) = Q(1, 3) = Q(2, 0) = Q(3, 1) = 1.0;
+    so.roll_b44 = f2; so.roll_b44_b = f1;
+    double C2 = 0.0;
+    const double C1 = solve_motions(so, fr, Q*Z*Q, Q*b, we, sw, &C2);
+    check(std::fabs(C1/B2 - 1.0) < 1e-8 && std::fabs(C2/B1 - 1.0) < 1e-8 && (Q*sw - s1).norm() < 1e-8,
+          fmt("  the ships' numbers exchanged: the same dampings (%.1e, %.1e) and motions (%.1e)", std::fabs(C1/B2 - 1.0), std::fabs(C2/B1 - 1.0), (Q*sw - s1).norm()));
+    // two different ships 0.6 m apart in the Rankine method, heading 150 deg, heave, roll and pitch free: the motions fulfil
+    // the equation with each ship's damping on its own roll
+    const double L = 3.0, g = 9.81, rho = 1000.0, d = 0.3;
+    const panel_mesh w = panel_mesh::wigley(L, 0.3, 0.1875, 20, 4, 0.2), w2 = panel_mesh::wigley(L, 0.2, 0.15, 20, 4, 0.2);
+    panel_mesh two;
+    two.append(w, 0, 1.0, 0.0, Vec3(0.0, d, 0.0));
+    two.append(w2, 1, 1.0, 0.0, Vec3(0.0, -d, 0.0));
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 6; ro.verbose = false; ro.near_field = false;
+    auto in = [&](int k, double kx) {return Mat3((rho*two.hydrostatics(k).volume*Vec3(kx*kx, 0.5625, 0.5625)).asDiagonal());};
+    ro.ships.push_back({Vec3(0.0, d, 0.0), Vec3(0.0, d, -0.06), 0.0, in(0, 0.12)});
+    ro.ships.push_back({Vec3(0.0, -d, 0.0), Vec3(0.0, -d, -0.06), 0.0, in(1, 0.08)});
+    seakeeping_options sr;
+    sr.U = 0.3*std::sqrt(g*L); sr.beta = 150.0*M_PI/180.0; sr.free = {2, 3, 4}; sr.m_range = 5.0;
+    sr.cog = Vec3(0.0, 0.0, -0.06);
+    sr.w0 = {std::sqrt(g*2.0*M_PI/(1.5*L))};
+    rankine_seakeeping rs(two, ro);
+    const seakeeping_result u = rs.solve(sr)[0];
+    sr.roll_b44 = [](double, double, double) {return 4.0;};
+    sr.roll_b44_b = [](double, double, double) {return 1.5;};
+    sr.roll_amp = 1.0;
+    const seakeeping_result r = rs.solve(sr)[0];
+    double er = 0.0, xn = 0.0;
+    for(int q : {2, 3, 4, 8, 9, 10})
+    {
+        std::complex<double> v = -r.X(q);
+        for(int c : {2, 3, 4, 8, 9, 10}) v += (r.C(q, c) - r.we*r.we*(r.M(q, c) + r.A(q, c)) - I*r.we*r.B(q, c))*r.xi(c);
+        if(q == 3) v -= I*r.we*4.0*r.xi(3);
+        if(q == 9) v -= I*r.we*1.5*r.xi(9);
+        er = std::max(er, std::abs(v)/std::abs(r.X(q)));
+        xn = std::max(xn, std::abs(r.X(q)));
+    }
+    std::snprintf(t, sizeof(t), "  Rankine, two ships, heading 150 deg: the motions' equation with B44 4 and 1.5 N m s within %.1e; roll %.3f -> %.3f, %.3f -> %.3f rad/m",
+                  er, std::abs(u.xi(3)), std::abs(r.xi(3)), std::abs(u.xi(9)), std::abs(r.xi(9)));
+    check(xn > 0.0 && er < 1e-9 && r.b44_visc == 4.0 && r.b44_visc_b == 1.5 && u.b44_visc_b == 0.0
+          && std::abs(r.xi(3) - u.xi(3)) > 1e-4 && std::abs(r.xi(9) - u.xi(9)) > 1e-4, t);
+}
+
 static void test_rankine_ships_offset()
 {
     // ships of different length, one aft of the other (coral 203)
@@ -3788,6 +3861,7 @@ int main()
     test_rankine_pair();
     test_rankine_ships();
     test_rankine_ships_offset();
+    test_ships_roll_damping();
     test_rankine_m_panel();
     test_rankine_fs_points();
     test_waterline_warped();

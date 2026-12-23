@@ -145,38 +145,67 @@ double maruo_integral(double U, double we, double k0, double cb, double g, doubl
 }
 
 double solve_motions(const seakeeping_options &so, const std::vector<int> &fr, const Eigen::MatrixXcd &Z,
-                     const Eigen::VectorXcd &b, double we, Eigen::VectorXcd &s)
+                     const Eigen::VectorXcd &b, double we, Eigen::VectorXcd &s, double *b44_b)
 {
-    int ir = -1;
-    for(size_t a = 0; a < fr.size(); ++a) if(fr[a] == 3) ir = (int)a;
-    if(!so.roll_b44 || ir < 0) {s = Eigen::PartialPivLU<Eigen::MatrixXcd>(Z).solve(b); return 0.0;}
+    struct roll {int row; const std::function<double(double, double, double)> *f; double B;};
+    std::vector<roll> rl;
+    for(size_t a = 0; a < fr.size(); ++a)
+    {
+        if(fr[a] == 3 && so.roll_b44) rl.push_back({(int)a, &so.roll_b44, 0.0});
+        if(fr[a] == 9 && so.roll_b44_b) rl.push_back({(int)a, &so.roll_b44_b, 0.0});
+    }
+    if(b44_b) *b44_b = 0.0;
+    if(rl.empty()) {s = Eigen::PartialPivLU<Eigen::MatrixXcd>(Z).solve(b); return 0.0;}
     const std::complex<double> I(0.0, 1.0);
-    auto solve_b = [&](double B44)
+    auto solve_b = [&]()
     {
         Eigen::MatrixXcd Zb = Z;
-        Zb(ir, ir) -= I*we*B44;
+        for(const roll &r : rl) Zb(r.row, r.row) -= I*we*r.B;
         return Eigen::VectorXcd(Eigen::PartialPivLU<Eigen::MatrixXcd>(Zb).solve(b));
     };
-    double B44;
     if(!(so.roll_wave_amp > 0.0))
     {
         if(!(so.roll_amp > 0.0)) throw std::runtime_error("seakeeping: the viscous roll damping needs a roll amplitude or a wave amplitude");
-        B44 = so.roll_b44(so.roll_amp, we, so.U);
+        for(roll &r : rl) r.B = (*r.f)(so.roll_amp, we, so.U);
     }
     else
     {
         // phi = |xi4(B44(phi))| a: B44 does not fall with phi (Ikeda), |xi4| does not grow with B44, so the root lies in
         // [phi_min, |xi4(B44(phi_min))| a]
         const double a = so.roll_wave_amp, pmin = 1.0e-6;
-        double lo = pmin, hi = std::max(pmin, std::abs(solve_b(so.roll_b44(pmin, we, so.U))(ir))*a);
-        for(int k = 0; k < 100 && hi - lo > 1.0e-12*hi; ++k)
+        auto damping = [&](roll &r)
         {
-            const double p = 0.5*(lo + hi);
-            (std::abs(solve_b(so.roll_b44(p, we, so.U))(ir))*a > p ? lo : hi) = p;
+            auto amp = [&](double phi) {r.B = (*r.f)(phi, we, so.U); return std::abs(solve_b()(r.row))*a;};
+            double lo = pmin, hi = std::max(pmin, amp(pmin));
+            for(int k = 0; k < 100 && hi - lo > 1.0e-12*hi; ++k)
+            {
+                const double p = 0.5*(lo + hi);
+                (amp(p) > p ? lo : hi) = p;
+            }
+            r.B = (*r.f)(0.5*(lo + hi), we, so.U);
+        };
+        // two ships: one after the other with the other's damping held, until neither changes
+        for(roll &r : rl) damping(r);
+        for(int it = 0; rl.size() > 1; ++it)
+        {
+            double d = 0.0;
+            for(roll &r : rl)
+            {
+                const double B0 = r.B;
+                damping(r);
+                d = std::max(d, std::fabs(r.B - B0)/std::max(std::fabs(r.B), 1.0e-300));
+            }
+            if(d < 1.0e-9) break;
+            if(it == 200) throw std::runtime_error("seakeeping: the viscous roll damping of the two ships does not settle");
         }
-        B44 = so.roll_b44(0.5*(lo + hi), we, so.U);
     }
-    s = solve_b(B44);
+    s = solve_b();
+    double B44 = 0.0;
+    for(const roll &r : rl)
+    {
+        if(fr[r.row] == 3) B44 = r.B;
+        else if(b44_b) *b44_b = r.B;
+    }
     return B44;
 }
 

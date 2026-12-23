@@ -2379,7 +2379,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                             if(pair || whole ? (fr[a]%6 == dof[i] && fr[c]%6 == dof[j] && fr[a]/6 == fr[c]/6) : (fr[a] == dof[i] && fr[c] == dof[j])) Z(a, c) += l[i][j];
         }
         Eigen::VectorXcd s;
-        r.b44_visc = solve_motions(so, fr, Z, b, we, s);
+        r.b44_visc = solve_motions(so, fr, Z, b, we, s, &r.b44_visc_b);
         for(int a = 0; a < nf; ++a) r.xi(fr[a]) = s(a);
         if(!o.motions.empty())
         {

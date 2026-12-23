@@ -210,13 +210,15 @@ namespace coral
         // roll_b44(phi_a, we, U) [N m s], the equivalent linear coefficient at the roll amplitude phi_a [rad], the
         // encounter frequency and the speed. With roll_wave_amp > 0 phi_a = |xi4| roll_wave_amp, solved for (equivalent
         // linearization: |xi4(B44(phi))| a - phi falls with phi, bisection), else phi_a = roll_amp. Empty: none
-        std::function<double(double, double, double)> roll_b44;
+        // roll_b44_b: the second ship's (rankine_options::ships, its roll mode 9); both amplitudes are solved for together
+        std::function<double(double, double, double)> roll_b44, roll_b44_b;
         double roll_amp = 0.0, roll_wave_amp = 0.0;   // [rad], [m]
     };
     // the motions (C - we^2 (M + A) - i we B) xi = b on the free modes fr: Z s = b with so's viscous roll damping added to
-    // the roll row (fr holds 3); returns the B44 used (0: none)
+    // the roll row (fr holds 3), the second ship's to its own (fr holds 9); returns the B44 used (0: none), the second
+    // ship's in b44_b
     double solve_motions(const seakeeping_options &so, const std::vector<int> &fr, const Eigen::MatrixXcd &Z,
-                         const Eigen::VectorXcd &b, double we, Eigen::VectorXcd &s);
+                         const Eigen::VectorXcd &b, double we, Eigen::VectorXcd &s, double *b44_b = nullptr);
 
     struct seakeeping_result
     {
@@ -229,6 +231,7 @@ namespace coral
         double raw = 0.0;                  // added resistance per unit wave amplitude squared [N/m^2], free (moving) ship
         double raw_fixed = 0.0;            // the same held fixed (diffraction only)
         double b44_visc = 0.0;             // the viscous roll damping in the motions [N m s] (seakeeping_options::roll_b44)
+        double b44_visc_b = 0.0;           // the second ship's (roll_b44_b)
         // Rankine only: the added resistance by pressure integration on the hull (near field, coral_panel_rankine.h), free
         // and fixed, and its parts for the free ship: waterline, |grad phi|^2, motion through the pressure gradient, rotation
         double raw_near = 0.0, raw_near_fixed = 0.0;

@@ -249,7 +249,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
            [m_range <r>] [m_panel <c>] [lid]
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
            [roll_linear <B44>] [roll_ikeda [roll_stations <n>] [roll_og <OG>] [roll_bilge_keel <b> <x0> <x1>] [roll_nu <nu>]
-            (roll_amplitude <deg> | roll_wave_amplitude <a>)]
+            (roll_amplitude <deg> | roll_wave_amplitude <a>)]   with ship2: [roll_linear2 <B44>] [roll_og2 <OG>] [roll_bilge_keel2 <b> <x0> <x1>]
   rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
            [pair <d> [whole]] [ship2 <mesh> [scale <s>] at <x> <y> <z> gyration2 <kxx> <kyy> <kzz> [mass2 <m>] [cog2 <x> <y> <z>]] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip [all]] [fs_dawson] [fs_phizz] [fs_cross]
@@ -873,7 +873,18 @@ plane on y = 0, on the second's port side; the other arrangement by the heading 
 reference point is the first's moved by `at` (`ref cog`: its centre of gravity); the same modes are free on both.
 The output's row as with `pair`: the first ship's columns, then |xi|, arg xi of the second ship's six modes, its
 Raw_near and Raw_near_fixed, A39 and B39; Raw is the far field of both, lambda/L and Fn with the first ship's L.
-Not with pair, database, encounter, roll damping, drift, hull_lift, restoring_add, equations.
+Not with pair, database, encounter, drift, hull_lift, restoring_add, equations.
+
+Viscous roll damping of both ships (coral 220): with `roll_ikeda` each hull has Ikeda's coefficient from its own
+sections (`roll_stations`, `roll_nu` common; the second's roll axis `roll_og2`, default -cog2 z, and its bilge keels
+`roll_bilge_keel2 <b> <x0> <x1>`, x in its own coordinates); `roll_linear <B44>` needs `roll_linear2 <B44>` for the second
+ship (0: none). `roll_amplitude` holds for both; with `roll_wave_amplitude` each is taken at the amplitude of its own
+roll, the two solved for together (`solve_motions`: bisection for one ship with the other's damping held, in turn until
+neither changes by 1e-9). The second ship's coefficient is one more column after `B44_visc arg_xi4`. Before, `ship2`
+refused roll damping, and a free roll near its resonance had only the wave damping. Unit test (`test_ships_roll_damping`):
+on a coupled heave-roll matrix each coefficient at its own amplitude to 2e-13, the equation to 3e-16, the ships' numbers
+exchanged to 4e-13; two different Wigleys 0.6 m apart in the Rankine method at 150 deg: the motions' equation with B44 4
+and 1.5 N m s on the two rolls to 6e-16, roll 1.070 -> 0.797 and 5.137 -> 3.659 rad/m.
 
 Measured (Wigley L 3 m, B 0.3 m, T 0.1875 m, 30 x 6 panels per side, and a short one L 2 m, B 0.2 m, T 0.125 m,
 20 x 6, 0.4 m aft; Fn 0.3 of the long ship, lambda 4.5 m, fs_per_wave 8, m_range 5; unit test
@@ -894,8 +905,16 @@ Close ships at speed react strongly to the offset (validation/26_two_ships, sect
 apart, head waves, the second 0.3 m aft: pitch 3.11 of the first and 1.82 of the second against 2.37 abreast). The
 motions hold on a finer hull (60 x 12: 3.24 and 1.77) and a finer free surface (fs_per_wave 12: 3.04 and 1.74); the
 added resistance does not (far field 10700, 10700, 7400 N/m2; near field of the two 614 + 862, 569 + 616, 1114 + 124).
-No experiment with an offset has been compared: at speed the motions are unverified and the added resistance of
-close ships is not usable.
+The added resistance of close ships is not usable.
+
+Against model tests (coral 220, fnpf-coral validation/35_two_ships_mctaggart; McTaggart et al., from Li 2001): a supply ship of
+180 m and a frigate of 122 m, 30 m of water between them, head seas, 6.18 m/s, hulls rebuilt from the body plans. The
+frigate's heave, 0.2 to 1.7 times its heave alone in the tests: nine of ten points within 21 % or 0.03, abreast and with the
+frigate 45 m ahead (lambda 122 m, measured / CORAL: alone 0.35 / 0.34, abreast 0.51 / 0.59, ahead 0.11 / 0.09); the tenth in a
+dip that lies 8 % off in wave length. Pitch within 13 % in seven of ten. Its roll: abreast 3.05 / 3.00 k a at 183 m, 0.2 - 0.9 of the
+measured in most shorter waves; at resonance (244 m, 3.9) 17 with the wave damping alone, 9.9 with `roll_ikeda`, 4.3 with
+bilge keels of a guessed size. Below tau 0.6 use the damping zones (`radiation auto damping_tau 0.6 beach_width 0.25`): with the
+upwind condition at tau 0.42 the supply ship's pitch is 1.46 instead of 0.88 (measured 0.96).
 
 A side observation, the same for one ship: on the coarse 30 x 6 hull Maruo's integral grows with `m_range` (the
 next section). The unit tests' far-field numbers are at m_range 5.

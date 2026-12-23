@@ -3390,9 +3390,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     if(it.has("ship2"))
                     {
                         if(!rankine || it.has("pair") || ref0(1) != 0.0) it.fail("ship2: method rankine, not with pair, the first ship's reference point on y = 0");
-                        if(it.has("database") || encounter || so.roll_b44 || drift!="far" || it.has("hull_lift") || it.has("restoring_add")
+                        if(it.has("database") || encounter || drift!="far" || it.has("hull_lift") || it.has("restoring_add")
                            || it.has("equations"))
-                            it.fail("ship2: not with database, encounter, roll damping, drift, hull_lift, restoring_add or equations");
+                            it.fail("ship2: not with database, encounter, drift, hull_lift, restoring_add or equations");
                         const int i2 = it.find("ship2");
                         const std::string s2 = it.word(i2+1);
                         int j2 = i2+2;
@@ -3435,6 +3435,35 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                         else it.fail("ship2: 'gyration2 <kxx> <kyy> <kzz>' or 'inertia2 <Ixx> <Iyy> <Izz>' is required");
                         rk.ships.push_back({rk.ref, so.cog, so.mass, so.inertia});
                         rk.ships.push_back({it.has("ref") && it.word("ref")=="cog" ? c2 : Vec3(ref0 + at2), c2, m2, in2});
+                        // the second ship's roll damping: roll_linear2 <B44> and, with roll_ikeda, Ikeda's method on its own sections
+                        // (roll_og2, default -cog2 z; roll_bilge_keel2 <b> <x0> <x1>, x in its own coordinates); the amplitude
+                        // options (roll_amplitude, roll_wave_amplitude), roll_stations and roll_nu are common
+                        if(it.has("roll_linear") && !it.has("roll_linear2")) it.fail("ship2 with roll_linear <B44>: also roll_linear2 <B44>, the second ship's (0: none)");
+                        if(so.roll_b44)
+                        {
+                            const double b0 = it.get("roll_linear2", 0.0);
+                            if(b0 < 0.0) it.fail("roll_linear2 <B44>: B44 >= 0 [N m s]");
+                            std::shared_ptr<ikeda_hull> h;
+                            if(it.has("roll_ikeda"))
+                            {
+                                panel_mesh own;
+                                own.append(two, 0, sc2, 0.0, Vec3(0.0, 0.0, at2(2)));
+                                try {h = std::make_shared<ikeda_hull>(ikeda_from_sections(own.sections(0, (int)it.get("roll_stations", 40))));}
+                                catch(const std::exception &e) {it.fail(e.what());}
+                                h->OG = it.get("roll_og2", -c2(2));
+                                h->nu = it.get("roll_nu", h->nu);
+                                const int ik = it.find("roll_bilge_keel2");
+                                if(ik >= 0)
+                                {
+                                    h->bk_b = it.num(ik+1); h->bk_x0 = std::min(it.num(ik+2), it.num(ik+3)); h->bk_x1 = std::max(it.num(ik+2), it.num(ik+3));
+                                    if(h->bk_b <= 0.0 || h->bk_x1 <= h->bk_x0) it.fail("roll_bilge_keel2 <breadth> <x0> <x1>");
+                                }
+                                std::printf("seakeeping %s: roll_ikeda, second ship: L %.4g B %.4g d %.4g Cb %.3f Cm %.3f OG %.4g, %zu sections\n", name.c_str(),
+                                            h->L, h->B, h->d, h->Cb, h->Cm, h->OG, h->sec.size());
+                            }
+                            const double rr = ro.rho;
+                            so.roll_b44_b = [h, b0, rr](double phi, double we, double U) {return b0 + (h ? ikeda_damping(*h, rr, phi, we, U).total() : 0.0);};
+                        }
                         rs = std::make_unique<rankine_seakeeping>(pmp, rk);
                     }
                     else
@@ -3489,7 +3518,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                                  "Raw_near parts: waterline grad-phi^2 motion-through-grad-p1 rotation%s%s%s\n", L, so.beta*180.0/M_PI, ro.rho,
                                  rk.ref(0), rk.ref(1), rk.ref(2), it.has("pair") ? " (pair: the columns before are ship A's, at y = +d) |xi1| arg_xi1 .. |xi6| arg_xi6 of ship B, Raw_near Raw_near_fixed of ship B, A39 B39 (heave force on ship A by the heave of ship B)"
                                  : it.has("ship2") ? " (ship2: the columns before are the first ship's, Raw the far field of both; L the first ship's) |xi1| arg_xi1 .. |xi6| arg_xi6 of the second ship, Raw_near Raw_near_fixed of the second ship, A39 B39 (heave force on the first ship by the heave of the second)"
-                                 : rk.modes.empty() ? "" : " |q1| arg_q1 .. (generalized modes)", so.roll_b44 ? " B44_visc[N m s] arg_xi4" : "",
+                                 : rk.modes.empty() ? "" : " |q1| arg_q1 .. (generalized modes)", so.roll_b44_b ? " B44_visc[N m s] arg_xi4 B44_visc of the second ship" : so.roll_b44 ? " B44_visc[N m s] arg_xi4" : "",
                                  !it.has("control") ? "" : it.has("pair") ? " Raw_ctrl Raw_ctrl_fixed (control surface, ship A) the same of ship B, of the water between the ships" : " Raw_ctrl Raw_ctrl_fixed (control surface)");
                     if(it.has("database") && !rankine) it.fail("database: method rankine");
                     for(size_t iu = 0; iu < ro.U.size(); ++iu)
@@ -3619,6 +3648,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             for(int q=6; q<(int)r.xi.size(); ++q) std::fprintf(f, " %.6e %.4f", std::abs(r.xi(q)), std::arg(r.xi(q))*180.0/M_PI);
                             if(it.has("pair") || it.has("ship2")) std::fprintf(f, " %.6e %.6e %.6e %.6e", r.raw_near_b, r.raw_near_fixed_b, r.A(2,8), r.B(2,8));
                             if(so.roll_b44) std::fprintf(f, " %.6e %.4f", r.b44_visc, std::arg(r.xi(3))*180.0/M_PI);
+                            if(so.roll_b44_b) std::fprintf(f, " %.6e", r.b44_visc_b);
                             if(rk.control > 0.0) std::fprintf(f, " %.6e %.6e", r.raw_ctrl, r.raw_ctrl_fixed);
                             if(rk.control > 0.0 && it.has("pair"))
                                 std::fprintf(f, " %.6e %.6e %.6e %.6e", r.raw_ctrl_b, r.raw_ctrl_fixed_b, r.raw_ctrl_gap, r.raw_ctrl_fixed_gap);
