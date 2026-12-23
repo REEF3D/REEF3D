@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase43_local",
+ "ctrl_set": {
+  "A 798": "1"
+ },
+ "same_as": "seastate_2d_phase43_local",
+ "same_as_rtol": 0.0,
+ "description": "seastate_2d_phase43_local with one thread: bitwise the same",
+ "covers": [
+  "0107: the threads of the reference device do not change the result"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ]
+}

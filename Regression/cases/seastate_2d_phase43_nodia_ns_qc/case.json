@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase43_nodia_ns",
+ "ctrl_add": [
+  "N 69 1"
+ ],
+ "same_as": "seastate_2d_phase43_nodia_ns",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase43_nodia_ns with N 69 1 (the quadrants at the same time, k_sweepq with P.jit); within 1e-4 per bin",
+ "covers": [
+  "0107: sweep_qc with P.jit"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "base": "seastate_2d_phase43_nodia_ns_cpu",
+ "ctrl_add": [
+  "N 60 2",
+  "N 62 0"
+ ],
+ "same_as": "seastate_2d_phase43_nodia_ns_cpu",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase43_nodia_ns_cpu on the reference device (N 60 2, N 62 0): no kept terms (0107) with N_old and the settled cells of A 782, the sums of the rows kept over the iterations of a step and computed again after the load of every step (0106); within 1e-4 per bin of the CPU run",
+ "covers": [
+  "0107: P.jit nonstationary",
+  "0106: sdw_rsum per step"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ]
+}

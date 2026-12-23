@@ -631,6 +631,7 @@ void control::ini_default()
     B123=0.0;       // double flap AWA hinge location
     B125=0;         // int take 2D slice input for HDC
     B125_y=0.0;     // double 2D slice y-coor input for HDC
+    B124=0;         // int wavemaker time series B 92 20 (eta at the inlet): inflow velocity 0 linear long wave sqrt(g/d) eta, 1 permanent-form long wave c eta/(d+eta) with c = sqrt(g (d + eta_max)) of the series (the linear velocity carries 12 % too much flux at eta/d = 0.25: a solitary wave grows)
     B127=0;         // int turn of y-dir velociteis for HDC 
     B130=0;         // int directional spreading for irregular waves
     B131=0.0;       // double main direction for multidirectional irregular waves
@@ -1292,7 +1293,6 @@ void control::ini_default()
     E34=0.2;            // double unresolved: lift coefficient of the bed-grain lift (E 32 2)
     E37=0.01;           // double max displacement by the acceleration of a particle without contact per DEM step (a dt^2/2), fraction of its bounding radius; 0 off
     E36=1;              // int unresolved (CFD, NHFLOW with E 26 0): the particle's own disturbance removed from the fluid velocity at the particle (Balachandar et al. 2019), 0 off 1 on
-    E38=1;              // int contact margin: 1 per pair from the velocity bounds of the particles, 0 one for the step from the fastest particle
 
     // Particles
     R10=0;              // int HYDRO rain: 0 off, 1 constant R 11, 2 time series rain.dat, 3 raster series rain_series.dat

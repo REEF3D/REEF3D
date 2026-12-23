@@ -1,0 +1,22 @@
+{
+ "base": "seastate_2d_phase39_cap_cpu",
+ "ctrl_set": {
+  "A 700": "1",
+  "A 706": "900.0",
+  "A 733": "1",
+  "A 769": "2",
+  "A 744": "0",
+  "A 707": "60",
+  "A 708": "1.0e-5"
+ },
+ "description": "seastate_2d_phase39_cap_cpu nonstationary (4 steps of 900 s) with the conservative DIA (A 769 2), without triads (two converged states at their threshold): cells the maximum energy (A 737 1) scales with A 769 2 and A 767 1 on the CPU, the reference of seastate_2d_phase42_mp_cap.",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "A 769 2 with A 737 1 and A 767 1 (CPU)"
+ ],
+ "steps": 4
+}

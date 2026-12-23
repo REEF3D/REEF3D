@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase43_local",
+ "ctrl_add": [
+  "N 69 1"
+ ],
+ "same_as": "seastate_2d_phase43_local_cpu",
+ "same_as_rtol": 0.001,
+ "description": "seastate_2d_phase43_local with N 69 1 (the quadrants at the same time): with cells to scale the kept terms as before; within 1e-3 per bin of the CPU run",
+ "covers": [
+  "0107: N 69 1 with the maximum energy keeps the terms"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ]
+}
