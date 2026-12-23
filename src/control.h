@@ -817,6 +817,10 @@ public:
     double *X208_k;
     int X209,*X209_id;
     double *X209_c;
+    int X212,*X212_id;
+    double *X212_c;
+    int X213,*X213_id;
+    double *X213_l;
     int X194;
     int *X194_id,*X194_n;
     double *X194_d;

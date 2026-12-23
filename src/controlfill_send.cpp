@@ -3843,6 +3843,10 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = X209;
     ii++;
+    ictrl[ii] = X212;
+    ii++;
+    ictrl[ii] = X213;
+    ii++;
     ictrl[ii] = X194;
     ii++;
     ictrl[ii] = X199;
@@ -6084,6 +6088,20 @@ void control::ctrlsend()
         ictrl[ii] = X209_id[n];
         ii++;
         dctrl[dd] = X209_c[n];
+        dd++;
+    }
+    for(n=0;n<X212;++n)
+    {
+        ictrl[ii] = X212_id[n];
+        ii++;
+        dctrl[dd] = X212_c[n];
+        dd++;
+    }
+    for(n=0;n<X213;++n)
+    {
+        ictrl[ii] = X213_id[n];
+        ii++;
+        dctrl[dd] = X213_l[n];
         dd++;
     }
     

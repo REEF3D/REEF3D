@@ -37,7 +37,12 @@
 #    "brain": {"U_des": 0.5, "b_max": 1.0, "D": 1.5, "s0": 0.5, "k_turn": 1.3, "tau_u": 0.8, "tau_d": 0.8,
 #              "n_u": 0.0, "n_d": 0.0, "s_sd": 0.0, "tau_c": 0.0, "C_d": 0.0},   (C_d: X 209, the drag law of the glide)
 #    "flow": {"type": "uniform", "u": [0.2, 0.0]}  or  {"type": "reef3d", "run": "<dir>", "t0": 20, "t1": 40},
+#    "scent": {"c_th": 0.05} (with the scent C of a "reef3d" flow, C 10 and scent_sources.dat, or "plume": [x, z, c0,
+#              s0, D]: a steady plume along the uniform current from (x, z), c0 at its middle there, its variance s0^2 + 2 D t):
+#              the fish have a nose (X 212): two nostrils 0.06 L to both sides ahead of the snout; "target" is then optional
+#    "goal_line": [x0, z0, x1, z1] (optional): the time each fish first crosses it (the entrance of a fishway), summarise()
 #    "box": [0, 8, 0, 6], "walls": [0, 0, 1, 1], "cylinders": [[4.0, 3.0, 0.4]],
+#    "blocks": [[x0, x1, z0, z1], ...] (optional): solid blocks (walls, piers), seen and not swum through
 #    "shelter": {"R": 1.5, "step": 0.3, "every": 10, "measure": 5, "v": 0.05, "gain": 0, "forget": 0,
 #                "metric": "effort" | "current"},   (optional)
 #    "fish": [{"x": 1.6, "z": 3.0, "h": 0.0, "target": [3.5, 3.0]}, ...]
@@ -82,29 +87,40 @@ def _block(data, off, dtype):
     return np.frombuffer(data[off + 4:off + 4 + n], dtype=dtype)
 
 
-def read_vtu(path):
-    """time, points, velocity of one piece of a REEF3D CFD output (binary appended VTU)"""
+def read_vtu(path, scalar=None):
+    """time, points, velocity (and a scalar, e.g. the concentration "C") of one piece of a REEF3D CFD output (binary
+    appended VTU)"""
     head, data = _appended(open(path, "rb").read())
     t = float(re.search(r'Name="TimeValue"[^>]*>\s*([-0-9.eE+]+)', head).group(1))
     off_v = int(re.search(r'Name="velocity" NumberOfComponents="3" format="appended" offset="(\d+)"', head).group(1))
     off_p = int(re.search(r'<Points>\s*<DataArray type="Float32" NumberOfComponents="3" format="appended" offset="(\d+)"', head).group(1))
-    return t, _block(data, off_p, "<f4").reshape(-1, 3), _block(data, off_v, "<f4").reshape(-1, 3)
+    out = (t, _block(data, off_p, "<f4").reshape(-1, 3), _block(data, off_v, "<f4").reshape(-1, 3))
+    if scalar is None:
+        return out
+    m = re.search(r'Name="%s" format="appended" offset="(\d+)"' % scalar, head)
+    if m is None:
+        raise SystemExit("no field %s in %s" % (scalar, path))
+    return out + (_block(data, int(m.group(1)), "<f4"),)
 
 
 class Reef3dFlow:
     """the x-z velocity of a 2D REEF3D run on its grid, outputs between t0 and t1, looped in time"""
 
-    def __init__(self, run, t0=None, t1=None):
+    def __init__(self, run, t0=None, t1=None, scent=False):
         files = sorted(glob.glob(os.path.join(run, "REEF3D_CFD_VTU", "REEF3D-CFD-*.vtu")))
         byk = {}
         for f in files:
             k = int(re.search(r"REEF3D-CFD-(\d+)-\d+\.vtu$", f).group(1))
             byk.setdefault(k, []).append(f)
-        self.t, self.U, self.W = [], [], []
+        self.t, self.U, self.W, self.C = [], [], [], []
         for k in sorted(byk):
-            P, V, tk = [], [], 0.0
+            P, V, Q, tk = [], [], [], 0.0
             for f in byk[k]:
-                tk, p, v = read_vtu(f)
+                if scent:
+                    tk, p, v, q = read_vtu(f, "C")
+                    Q.append(q)
+                else:
+                    tk, p, v = read_vtu(f)
                 P.append(p); V.append(v)
             if (t0 is not None and tk < t0 - 1e-9) or (t1 is not None and tk > t1 + 1e-9):
                 continue
@@ -117,6 +133,10 @@ class Reef3dFlow:
             U[iz, ix] = V[:, 0]; W[iz, ix] = V[:, 2]
             self.xs, self.zs = xs, zs
             self.t.append(tk); self.U.append(U); self.W.append(W)
+            if scent:
+                C = np.zeros_like(U)
+                C[iz, ix] = np.concatenate(Q)[m]
+                self.C.append(C)
         if not self.t:
             raise SystemExit("no REEF3D output between t0 and t1 in " + run)
         self.t = np.array(self.t)
@@ -129,21 +149,71 @@ class Reef3dFlow:
         tx = np.clip((x - xs[i]) / (xs[i + 1] - xs[i]), 0, 1); tz = np.clip((z - zs[j]) / (zs[j + 1] - zs[j]), 0, 1)
         return (F[j, i] * (1 - tx) * (1 - tz) + F[j, i + 1] * tx * (1 - tz) + F[j + 1, i] * (1 - tx) * tz + F[j + 1, i + 1] * tx * tz)
 
-    def __call__(self, t, x, z):
-        if len(self.t) == 1:
-            return self._interp(self.U[0], x, z), self._interp(self.W[0], x, z)
+    def _bracket(self, t):
         tl = self.t[0] + (t % self.period)
         k = int(np.clip(np.searchsorted(self.t, tl) - 1, 0, len(self.t) - 1))
         k1 = (k + 1) % len(self.t)
         dtk = (self.t[k1] - self.t[k]) if k1 > k else (self.t[1] - self.t[0])
-        w = np.clip((tl - self.t[k]) / dtk, 0, 1)
+        return k, k1, np.clip((tl - self.t[k]) / dtk, 0, 1)
+
+    def scent(self, t, x, z):
+        if len(self.t) == 1:
+            return self._interp(self.C[0], x, z)
+        k, k1, w = self._bracket(t)
+        return (1 - w) * self._interp(self.C[k], x, z) + w * self._interp(self.C[k1], x, z)
+
+    def __call__(self, t, x, z):
+        if len(self.t) == 1:
+            return self._interp(self.U[0], x, z), self._interp(self.W[0], x, z)
+        k, k1, w = self._bracket(t)
         u = (1 - w) * self._interp(self.U[k], x, z) + w * self._interp(self.U[k1], x, z)
         v = (1 - w) * self._interp(self.W[k], x, z) + w * self._interp(self.W[k1], x, z)
         return u, v
 
 
+class Plume:
+    """a steady plume along a uniform current from (x, z): c0 at its middle there, its variance s0^2 + 2 D t"""
+
+    def __init__(self, p, u):
+        self.x, self.z, self.c0, self.s0, self.D = p
+        self.U = math.hypot(*u); self.e = (u[0] / self.U, u[1] / self.U)
+
+    def __call__(self, t, x, z):
+        a = (x - self.x) * self.e[0] + (z - self.z) * self.e[1]
+        n = -(x - self.x) * self.e[1] + (z - self.z) * self.e[0]
+        s2 = self.s0 ** 2 + 2.0 * self.D * np.maximum(a, 0.0) / self.U
+        return np.where(a > 0.0, self.c0 * self.s0 / np.sqrt(s2) * np.exp(-0.5 * n * n / s2), 0.0)
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # geometry: rays to the box, to the cylinders and to the other fish
+def ray_blocks(px, pz, dx, dz, blocks):
+    """the distance along (dx, dz) from (px, pz) to the first solid block (x0, x1, z0, z1)"""
+    best = math.inf
+    for x0, x1, z0, z1 in blocks:
+        ta, tb = -math.inf, math.inf
+        for lo, hi, p, d in ((x0, x1, px, dx), (z0, z1, pz, dz)):
+            if abs(d) < 1e-12:
+                if not lo <= p <= hi:
+                    ta = math.inf
+            else:
+                a, b = (lo - p) / d, (hi - p) / d
+                ta, tb = max(ta, min(a, b)), min(tb, max(a, b))
+        if ta <= tb and tb > 0.0:
+            best = min(best, max(ta, 0.0))
+    return best
+
+
+def out_of_blocks(x, z, blocks, gap=0.05):
+    """a point inside a block (with a gap round it) goes to its nearest side"""
+    for x0, x1, z0, z1 in blocks:
+        d = (x - (x0 - gap), (x1 + gap) - x, z - (z0 - gap), (z1 + gap) - z)
+        if min(d) > 0.0:
+            q = d.index(min(d))
+            x, z = ((x0 - gap, z), (x1 + gap, z), (x, z0 - gap), (x, z1 + gap))[q]
+    return x, z
+
+
 def ray_lengths(px, pz, dx, dz, box, circles, walls=(1, 1, 1, 1)):
     """the distance along (dx, dz) from (px, pz) to the box walls that are seen (walls: x0, x1, z0, z1; an
     inflow or outflow boundary is not seen) and to the first circle (cx, cz, r) hit"""
@@ -217,6 +287,9 @@ class Fish:
         # frequency) at the best offset so far, the effort summed since the last move
         self.off = [0.0, 0.0]; self.goal = [0.0, 0.0]; self.best = [0.0, 0.0]; self.Ebest = math.inf; self.dir = None
         self.acc_f = 0.0; self.acc_nf = 0; self.sh_next = None
+        self.nose = [0.0, 0.0, 0]             # the scent at the nostrils since the last decision (sums, samples)
+        self.t_goal = None                    # the time it crossed the goal line
+        self.effort = 0.0                     # the integral of (f a)^3
 
     def aim(self):
         return (self.target[0] + self.off[0], self.target[1] + self.off[1])
@@ -282,8 +355,12 @@ def run(case):
     box = case.get("box", [0, 8, 0, 6])
     walls = case.get("walls", [1, 1, 1, 1])                           # seen: x0, x1, z0, z1 (0 for inflow, outflow)
     cyl = np.array(case.get("cylinders", []), float).reshape(-1, 3)
+    blk = [list(b) for b in case.get("blocks", [])]
     fl = case.get("flow", {"type": "uniform", "u": [0.0, 0.0]})
-    flow = UniformFlow(fl["u"]) if fl["type"] == "uniform" else Reef3dFlow(fl["run"], fl.get("t0"), fl.get("t1"))
+    sn = case.get("scent")
+    flow = UniformFlow(fl["u"]) if fl["type"] == "uniform" else Reef3dFlow(fl["run"], fl.get("t0"), fl.get("t1"), sn is not None and "plume" not in sn)
+    scent = None if sn is None else (Plume(sn["plume"], fl["u"]) if "plume" in sn else flow.scent)
+    gl = case.get("goal_line")
     t_start = case.get("t_start", max(1.0, 0.5 / f0))                # the brain starts at the end of the ramp (1 s)
     sh = case.get("shelter")                                          # {"R": 1.5, "step": 0.3, "every": 5, "wait": 10}
     rsh = random.Random(case.get("seed", 1) + 7)
@@ -297,10 +374,13 @@ def run(case):
             for _ in range(1000):
                 x, z = rnd.uniform(x0, x1), rnd.uniform(z0, z1)
                 if all(math.hypot(x - c[0], z - c[1]) > c[2] + body["r_fish"] for c in cyl) and \
+                        out_of_blocks(x, z, blk) == (x, z) and \
                         all(math.hypot(x - f.x, z - f.z) > 2 * body["r_fish"] for f in fish):
                     break
-            tg = spec.get("target", "start")
-            if tg == "start":
+            tg = spec.get("target", "start" if sn is None else None)
+            if tg is None:
+                tgt = None
+            elif tg == "start":
                 tgt = (x, z)
             else:
                 sp = spec.get("spread", 0.0)
@@ -308,7 +388,10 @@ def run(case):
             fish.append(Fish(i, x, z, math.radians(rnd.uniform(h0, h1)), tgt, body, brain, t_start + rnd.uniform(0, 0.5 / f0)))
     else:
         for i, s in enumerate(spec):
-            fish.append(Fish(i, s["x"], s["z"], math.radians(s.get("h", 0.0)), tuple(s["target"]), body, brain, t_start))
+            fish.append(Fish(i, s["x"], s["z"], math.radians(s.get("h", 0.0)), tuple(s["target"]) if s.get("target") else None, body, brain, t_start))
+    if sn is not None:
+        for f in fish:
+            f.pr["c_th"] = sn["c_th"]
 
     rows = []
     t, t_out = 0.0, 0.0
@@ -360,14 +443,26 @@ def run(case):
                 nx, nz = f.x + dt * (Uw * ex + uf[k]), f.z + dt * (Uw * ez + wf[k])
             # held at the box and outside the solids
             nx = min(max(nx, box[0] + 0.05), box[1] - 0.05); nz = min(max(nz, box[2] + 0.05), box[3] - 0.05)
+            if gl is not None and f.t_goal is None and crosses(f.x, f.z, nx, nz, gl):
+                f.t_goal = t
             for c in cyl:
                 dd = math.hypot(nx - c[0], nz - c[1])
                 if dd < c[2] + 0.02:
                     s_ = (c[2] + 0.02) / max(dd, 1e-9)
                     nx, nz = c[0] + (nx - c[0]) * s_, c[1] + (nz - c[1]) * s_
+            if blk:
+                nx, nz = out_of_blocks(nx, nz, blk)
             f.acc_U += ((nx - f.x) * ex + (nz - f.z) * ez) / dt; f.acc_n += 1
             f.acc_W += Uw
+            f.effort += dt * (fg * ag) ** 3
             f.x, f.z = nx, nz
+        # the nostrils: 0.52 L ahead of the middle of the body, 0.06 L to both sides
+        if scent is not None:
+            hx = np.array([f.x + 0.52 * L * math.cos(f.h) for f in fish]); hz = np.array([f.z + 0.52 * L * math.sin(f.h) for f in fish])
+            lx = np.array([-0.06 * L * math.sin(f.h) for f in fish]); lz = np.array([0.06 * L * math.cos(f.h) for f in fish])
+            cp, cm = scent(t, hx + lx, hz + lz), scent(t, hx - lx, hz - lz)
+            for k, f in enumerate(fish):
+                f.nose[0] += float(cp[k]); f.nose[1] += float(cm[k]); f.nose[2] += 1
         # the bodies do not overlap: pairs closer than 2 r_fish are pushed apart (no brain involved)
         if n > 1 and body["r_fish"] > 0.0:
             P = np.array([[f.x, f.z] for f in fish])
@@ -394,10 +489,17 @@ def run(case):
                                and math.hypot(g.x - hx, g.z - hz) < body["D_fish"] + body["r_fish"]]).reshape(-1, 3)
             circles = np.vstack([cyl, others]) if len(others) else cyl
             rays = [ray_lengths(hx, hz, math.cos(f.h + an), math.sin(f.h + an), box, circles, walls) for an in ANG]
+            if blk:
+                rays = [min(q, ray_blocks(hx, hz, math.cos(f.h + an), math.sin(f.h + an), blk)) for q, an in zip(rays, ANG)]
             sv = {"t": t, "f": f.g["f"][0], "a": f.g["a"][0], "b": f.g["b"][0], "pos": [f.x, 0.0, f.z],
                   "axis": [ex, 0.0, ez], "lat": [-ez, 0.0, ex], "U": f.acc_U / max(1, f.acc_n),
-                  "stride": f.st.get("kx", [0.5])[0], "target": [f.aim()[0], 0.0, f.aim()[1]],
+                  "stride": f.st.get("kx", [0.5])[0],
                   "rays": rays, "ray_angles": ANG}
+            if f.target is not None:
+                sv["target"] = [f.aim()[0], 0.0, f.aim()[1]]
+            if scent is not None:
+                sv["c_p"], sv["c_m"] = (max(0.0, f.nose[q] / max(1, f.nose[2])) for q in (0, 1))
+                f.nose = [0.0, 0.0, 0]
             if body.get("probes", 0.0) > 0.0:
                 # a lateral line with a probe at the head on both sides (B1): the flow along the axis relative to the
                 # body there is kappa times its speed through the water (the mean over the interval)
@@ -415,13 +517,23 @@ def run(case):
         if t >= t_out - 1e-9:
             for f in fish:
                 rows.append((t, f.i, f.x, f.z, math.degrees(f.h), (f.Ug if m2 else body["s"] * f.Ug), f.g["f"][0], f.g["a"][0], f.g["b"][0], f.mode,
-                             f.aim()[0], f.aim()[1]))
+                             f.aim()[0] if f.target is not None else math.nan, f.aim()[1] if f.target is not None else math.nan))
             t_out += out_dt
     return fish, rows
 
 
+def crosses(ax, az, bx, bz, gl):
+    """the segment a-b crosses the goal line"""
+    def side(px, pz, qx, qz, rx, rz):
+        return (qx - px) * (rz - pz) - (qz - pz) * (rx - px)
+    x0, z0, x1, z1 = gl
+    return side(x0, z0, x1, z1, ax, az) * side(x0, z0, x1, z1, bx, bz) < 0.0 and side(ax, az, bx, bz, x0, z0) * side(ax, az, bx, bz, x1, z1) < 0.0
+
+
 def summarise(fish, rows, t0):
     out = []
+    if any(f.target is None for f in fish):
+        return [{"id": f.i, "t_goal": f.t_goal, "effort": f.effort, "mean": None, "within_0.5": None} for f in fish]
     R = np.array(rows)
     for f in fish:
         m = (R[:, 1] == f.i) & (R[:, 0] > t0)
@@ -449,6 +561,10 @@ def main():
         json.dump(s, open(a.summary, "w"), indent=1)
     md = [x["mean"] for x in s if x["mean"] is not None]
     wi = [x["within_0.5"] for x in s if x["within_0.5"] is not None]
+    if not md:
+        tg = [f.t_goal for f in fish if f.t_goal is not None]
+        print("%d fish, %.1f s: %d crossed the goal line%s" % (len(fish), case.get("T", 20.0), len(tg), ", after %.0f s on average" % np.mean(tg) if tg else ""))
+        return
     print("%d fish, %.1f s: mean distance to the target after %.0f s %.2f m, within 0.5 m %.0f %%" %
           (len(fish), case.get("T", 20.0), a.after, float(np.mean(md)), 100 * float(np.mean(wi))))
 

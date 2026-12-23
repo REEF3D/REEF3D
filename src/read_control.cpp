@@ -5066,6 +5066,12 @@ void control::read_control(lexer* p)
                 case  209: ++X209;
                          clear(c,numint);
                          break;
+                case  212: ++X212;
+                         clear(c,numint);
+                         break;
+                case  213: ++X213;
+                         clear(c,numint);
+                         break;
                 case  194: ++X194;
                          clear(c,numint);
                          break;
@@ -6238,6 +6244,10 @@ void control::read_control(lexer* p)
     
     Iarray(X209_id,X209);
     Darray(X209_c,X209);
+    Iarray(X212_id,X212);
+    Darray(X212_c,X212);
+    Iarray(X213_id,X213);
+    Darray(X213_l,X213);
     
     Iarray(X194_id,X194);
     Iarray(X194_n,X194);
@@ -6559,6 +6569,8 @@ void control::read_control(lexer* p)
     int countX204=0;
     int countX208=0;
     int countX209=0;
+    int countX212=0;
+    int countX213=0;
     int countX194=0;
     int countX199=0;
     int countX163=0;
@@ -7509,6 +7521,14 @@ void control::read_control(lexer* p)
                          break;
                 case 209: control>>X209_id[countX209]>>X209_c[countX209];
                          ++countX209;
+                         clear(c,numint);
+                         break;
+                case 212: control>>X212_id[countX212]>>X212_c[countX212];
+                         ++countX212;
+                         clear(c,numint);
+                         break;
+                case 213: control>>X213_id[countX213]>>X213_l[countX213];
+                         ++countX213;
                          clear(c,numint);
                          break;
                 case 194: control>>X194_id[countX194]>>X194_n[countX194]>>X194_d[countX194];

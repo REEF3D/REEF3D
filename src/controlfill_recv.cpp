@@ -3834,6 +3834,10 @@ void control::ctrlrecv()
     ii++;
     X209 = ictrl[ii];
     ii++;
+    X212 = ictrl[ii];
+    ii++;
+    X213 = ictrl[ii];
+    ii++;
     X194 = ictrl[ii];
     ii++;
     X199 = ictrl[ii];
@@ -5428,6 +5432,16 @@ void control::ctrlrecv()
     {
         Iarray(X209_id,X209);
         Darray(X209_c,X209);
+    }
+    if(X212>0)
+    {
+        Iarray(X212_id,X212);
+        Darray(X212_c,X212);
+    }
+    if(X213>0)
+    {
+        Iarray(X213_id,X213);
+        Darray(X213_l,X213);
     }
     
     if(X194>0)
@@ -7631,6 +7645,20 @@ void control::ctrlrecv()
         X209_id[n] = ictrl[ii];
         ii++;
         X209_c[n] = dctrl[dd];
+        dd++;
+    }
+    for(n=0;n<X212;++n)
+    {
+        X212_id[n] = ictrl[ii];
+        ii++;
+        X212_c[n] = dctrl[dd];
+        dd++;
+    }
+    for(n=0;n<X213;++n)
+    {
+        X213_id[n] = ictrl[ii];
+        ii++;
+        X213_l[n] = dctrl[dd];
         dd++;
     }
     

@@ -6,7 +6,7 @@
 # REEF3D (rank 0) connects to 127.0.0.1:port and sends one line of JSON per decision (once per half
 # tail beat); the server answers with one line of JSON:
 #
-#   hello  {"hello":1,"body":0,"L":..,"f0":..,"rho":..,"U_des":..,"b_max":..,"D":..,"th_esc":..,"t_start":..,"twoD":1,"s0":..,"k_turn":..,"tau_u":..,"tau_d":..,"n_u":..,"n_d":..,"s_sd":..,"tau_c":..,"kappa":..,"C_d":..}
+#   hello  {"hello":1,"body":0,"L":..,"f0":..,"rho":..,"U_des":..,"b_max":..,"D":..,"th_esc":..,"t_start":..,"twoD":1,"s0":..,"k_turn":..,"tau_u":..,"tau_d":..,"n_u":..,"n_d":..,"s_sd":..,"tau_c":..,"kappa":..,"C_d":..,"c_th":..,"flee_lo":..,"flee_hi":..}
 #          -> {"ok":1,"policy":"rules"}
 #   senses {"t":..,"f":..,"a":..,"b":..,            the time of the decision, the gait now
 #           "pos":[x,y,z],"axis":[..],"lat":[..],   the CoG, the mean body axis and lateral axis in the plane
@@ -16,6 +16,9 @@
 #           "rays":[..],"ray_angles":[..],          vision: distances [m] at the angles to the axis [rad]
 #           "ll_p":[..],"ll_s":[..],"ll_side":[..], lateral line: mean pressure, s/L, side of each probe
 #           "ll_ua":[..],                           ... the mean flow along the axis relative to the hull at each probe (B1)
+#           "c_p":..,"c_m":..,                      the nostrils (X 212): the scent on both sides (+: the lateral axis)
+#           "a_lo":..,"a_hi":..,"sound_dir":[..],   the ear (W 60): the largest particle acceleration [m/s2] below 20 Hz
+#                                                   and in 20-380 Hz since the last decision, the direction of the sound
 #           "own":{"f","a","b","ts","mode","second","t2","f2","a2","b2","ts2"}}   the decision of the own brain
 #          -> {"f":..,"a":..,"b":..,"ts":..}       the gait targets from now: frequency [Hz], amplitude
 #                                                   factor, curvature bias, settling time [s] (0: half a beat)
@@ -45,6 +48,9 @@ CSTART = (0.08, 0.15, 0.2, 0.4)                         # the C-start: bend in, 
 # B1 (patch 0039): the speed through the water from the head probes (s/L < SNOUT) of the lateral line: their noise, the
 # noise across the axis (the slip), the error of the model of the speed for the stride, the slip's prior and random walk
 SNOUT, PNOISE, SLIP, SMODEL, BETA0, BWALK = 0.1, 0.03, 0.06, 0.1, 0.2, 1.0e-3
+FLEE = (1.5, 4.0)                                        # the flight from a sound: its speed [f0 s L], on after the last sound for [T]
+SCENT = (5.0, 1.0472, 0.05)                              # smell: the turn towards the stronger nostril [rad], at most [rad]; a current it reads as one [L f0]
+CAST = (1.0, 0.75, 0.3, 2.0)                             # the cast: starts after [T], its width and growth [L], the fall back [U_des], no turn at an obstacle within [T] of the last
 
 
 def glide_speed(u0, dt, g, drag, L):
@@ -113,6 +119,46 @@ def _kf_update(st, H, y, R, dt):
             for j in range(3):
                 P[i][j] -= K[i] * Ph[j]
     x[0] = min(1.6 * st["s0"], max(0.5 * st["s0"], x[0]))
+
+
+def scent_goal(sv, st, pr, t, s, ex, el, cur, p0, p1, has_t, cp, cm):
+    """Up the scent and casting for it (sixdof_brain::scent_goal, X 212): the wanted velocity over the ground and the
+    mode, 8 or 9; -1: not smelled yet, the target goes on."""
+    L, f0 = pr["L"], pr["f0"]
+    tf, uf, c = 1.0 / f0, L * f0, sv["pos"]
+    cth = pr["c_th"]
+    U = pr["U_des"] if pr["U_des"] > 0.0 else f0 * s * L
+    ca = math.sqrt(cur[p0] ** 2 + cur[p1] ** 2)
+    flows = ca > SCENT[2] * uf
+    u, n = [0.0] * 3, [0.0] * 3
+    u[p0] = -cur[p0] / ca if flows else ex[p0]
+    u[p1] = -cur[p1] / ca if flows else ex[p1]
+    sg = 1.0 if ex[p0] * el[p1] - ex[p1] * el[p0] >= 0.0 else -1.0
+    n[p0], n[p1] = -sg * u[p1], sg * u[p0]
+    sm = st.setdefault("smell", {"t": -1.0e30, "side": 1.0, "cside": 0.0, "tflip": -1.0e30, "n": 0, "lost": [0.0] * 3, "v": [0.0] * 3})
+    if 0.5 * (cp + cm) > cth:
+        d = (cp - cm) / (cp + cm) * (el[p0] * n[p0] + el[p1] * n[p1])
+        th = max(-SCENT[1], min(SCENT[1], SCENT[0] * d))
+        if abs(d) > 0.01:
+            sm["side"] = 1.0 if d > 0.0 else -1.0
+        vw = [U * (math.cos(th) * u[k] + math.sin(th) * n[k]) for k in range(3)]
+        sm["v"], sm["t"], sm["n"], sm["lost"] = vw, t, 0, list(c)
+        return vw, 8
+    never = sm["t"] < -1.0e29
+    if never and has_t:
+        return None, -1
+    if not never and t < sm["t"] + CAST[0] * tf:
+        return sm["v"], 8
+    if sm["n"] == 0:
+        sm["n"], sm["cside"], sm["lost"], sm["tflip"] = 1, sm["side"], list(c), t
+    y = (c[p0] - sm["lost"][p0]) * n[p0] + (c[p1] - sm["lost"][p1]) * n[p1]
+    if sm["cside"] * y > CAST[1] * sm["n"] * L or (st.get("thr", 0.0) > 0.2 and t > sm["tflip"] + CAST[3] * tf
+                                                   and sm["cside"] * (ex[p0] * n[p0] + ex[p1] * n[p1]) > 0.0):
+        sm["cside"], sm["n"], sm["tflip"] = -sm["cside"], sm["n"] + 1, t
+    vw = [U * sm["cside"] * n[k] for k in range(3)]
+    if sm["n"] >= 3 and not never:
+        vw = [vw[k] - CAST[2] * U * u[k] for k in range(3)]
+    return vw, 9
 
 
 def rules(sv, st, pr):
@@ -268,6 +314,23 @@ def rules(sv, st, pr):
             if ca > 0.0:
                 sp = sp / max(ca, 0.5)
         vw = [st["vT"][k] + (sp * r[k] / dist if dist > 1.0e-9 else 0.0) for k in range(3)]
+    # the goals that come before the target: the scent (with a nose, pr["c_th"] > 0, X 212: sv["c_p"], sv["c_m"]), the
+    # flight from a sound (with an ear, pr["flee_lo"], pr["flee_hi"], W 60: sv["a_lo"], sv["a_hi"], sv["sound_dir"])
+    goal, gmode = has_t, -1
+    if pr.get("c_th", 0.0) > 0.0:
+        v_, gmode = scent_goal(sv, st, pr, t, s, ex, el, cur, p0, p1, has_t, sv.get("c_p", 0.0), sv.get("c_m", 0.0))
+        if gmode >= 0:
+            vw, goal = v_, True
+    if "a_lo" in sv:
+        hd = list(sv.get("sound_dir", [0.0, 0.0, 0.0]))
+        hd[nrm] = 0.0
+        hn = math.sqrt(hd[0] ** 2 + hd[1] ** 2 + hd[2] ** 2)
+        fl, fh = pr.get("flee_lo", 0.01), pr.get("flee_hi", 0.0)
+        if ((fl > 0.0 and sv["a_lo"] > fl) or (fh > 0.0 and sv.get("a_hi", 0.0) > fh)) and hn > 0.0:
+            st["fdir"], st["fend"] = [x / hn for x in hd], t + FLEE[1] * tf
+        if t < st.get("fend", -1.0e30):
+            sp = min(FLEE[0] * f0, fmx) * s * L
+            vw, goal, gmode = [sp * x for x in st["fdir"]], True, 7
     w = [vw[k] - cur[k] for k in range(3)]
     w[nrm] = 0.0
     Ureq = math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2])
@@ -275,12 +338,12 @@ def rules(sv, st, pr):
 
     # 3. the frequency from the speed through the water, at least what a turn-around needs; the bias
     ft, bt, mode = max(0.3 * f0, min(fmx, f)), 0.0, 0
-    if has_t:
+    if goal:
         Uturn = min(abs(psi) / (TFLOOR * tf) * L / (abs(kturn) * bmax), fmx * s * L) if abs(psi) > PSIFLOOR else 0.0
         Ucmd = max(Ureq, Uturn)
         ft = max(0.3 * f0, min(fmx, Ucmd / (s * L)))
         bt = (psi / (TAU * tf)) * L / (kturn * Uw)
-        mode = 3 if dist < ARRIVE * L else 0
+        mode = gmode if gmode >= 0 else (3 if dist < ARRIVE * L else 0)
     bt = max(-bmax, min(bmax, bt))
 
     # the lateral line at the head (s/L < 0.35), on q through the water, the signal of the own turn removed
@@ -309,7 +372,8 @@ def rules(sv, st, pr):
         fp = fm = 0.0
         for k in range(len(rays)):
             dk = min(rays[k], D)
-            threat = max(threat, (1.0 - dk / D) * (1.0 - dk / D))
+            if gmode < 0 or math.cos(ang[k] - psi) > 0.0:     # (not what lies behind the wanted heading of a scent or a flight)
+                threat = max(threat, (1.0 - dk / D) * (1.0 - dk / D))
             if ang[k] > 0.0:
                 fp += dk
             if ang[k] < 0.0:
@@ -338,7 +402,7 @@ def rules(sv, st, pr):
     cvar = st["kP"][1][1] + st["kP"][2][2] < (CKNOWN * uf) ** 2
     known = cvar and cm * tcoast < CDRIFT * L
     learnt = cvar and st.get("nkf", 0) >= NKNOWN
-    if not has_t or threat > 0.0 or not calm:
+    if not has_t or gmode >= 0 or threat > 0.0 or not calm:
         st["glide"] = False
     elif st.get("glide", False):
         # beyond BURST when the coast no longer reaches the target ahead; with the target behind it keeps
@@ -367,6 +431,7 @@ def rules(sv, st, pr):
         st["bside"] = 0.0
 
     st["tdec"], st["pdec"], st["bdec"], st["adec"] = t, list(c), bt, at
+    st["thr"] = threat
     st["est"] = (s, cur[0], cur[1], cur[2], Uw, st["tauc"])
 
     # 1. the escape is a reflex of REEF3D (sixdof_brain::reflex, every time step on the head signals of the last

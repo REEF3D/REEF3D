@@ -76,6 +76,8 @@ public:
     void lateral_line(lexer*, fdm*, ghostcell*);
     // vision of the brain (X 193): the distances along its rays to the walls of the domain and the solids
     std::vector<double> vision(lexer*, fdm*, ghostcell*);
+    // the nostrils of the brain (X 212): the scent (the concentration) at two points ahead of the snout
+    void nose(lexer*, ghostcell*);
     
     // X 198: fluid-momentum coupling (6DOF_obj_cfd_momentum.cpp): the rigid-body motion fitted to the
     // predicted velocity of the stage in the hull region gives the loads of the body
