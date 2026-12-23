@@ -1671,6 +1671,9 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 return false;
                 pending = nullptr;
             }
+            // 0111: out of the list of the buffers too: the destructor released it a second time (a crash at the end
+            // of a device that had evaluated the DIA alone or A 769 2 without k_mpcell)
+            bufs.erase(std::remove(bufs.begin(),bufs.end(),bW),bufs.end());
             release(bW);
             bW = buffer(size_t(nbatch)*K.nrow*K.ndir*size_t(nf)*4,err);
             wfull = bW!=nullptr;
