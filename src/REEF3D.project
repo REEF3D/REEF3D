@@ -91,6 +91,8 @@
       </VirtualDirectory>
       <VirtualDirectory Name="Stationary">
         <File Name="solver_void.h"/>
+        <File Name="sound_cfd.h"/>
+        <File Name="sound_field.h"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Sparse Matrix">
         <File Name="matrix_diag_hash.h"/>
@@ -1684,6 +1686,8 @@
       </VirtualDirectory>
       <VirtualDirectory Name="Stationary">
         <File Name="solver_void.cpp"/>
+        <File Name="sound_cfd.cpp"/>
+        <File Name="sound_field.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Sparse Matrix">
         <File Name="vec.cpp"/>

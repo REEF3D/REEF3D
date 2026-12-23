@@ -3230,6 +3230,8 @@ void control::ctrlsend()
     dd++;
     dctrl[dd] = W36;
     dd++;
+    ictrl[ii] = W60;
+    ii++;
     ictrl[ii] = W41;
     ii++;
     dctrl[dd] = W50;

@@ -1631,6 +1631,7 @@ void control::ini_default()
 	W35=-1.0;		// double compensation layer width
 	W36=101325.0;	// double reference pressure
     W41=0;         // int velocity source phase 1
+    W60=0;         // int underwater sound on/off (CFD): linear acoustics on a grid and with time steps of its own, the sources (tones, pulses, pile driving, forces of structures), the grid, the sea bed and the hydrophones in sound_sources.dat (sound_field.h); the bodies with a brain (X 193) hear it
     W50=0.0;        // double air inflow
     W50_air=0;      // int air inflow switch
     W90=0;           // int non-newtownian flow

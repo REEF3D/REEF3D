@@ -65,6 +65,7 @@ Author: Hans Bihs
 #include"dem.h"
 #include"sediment.h"
 #include"cfd_amr.h"
+#include"sound_cfd.h"
 #include"6DOF.h"
 #include"coral/reef3d/coral_reef3d.h"
 
@@ -216,6 +217,10 @@ reefrun_ckpt& driver::ckpt()
             ck.blob("dem",dg);
             ck.rank_blob("dem_rank",dr);
         }
+
+        // underwater sound (W 60)
+        if(psound!=nullptr)
+        psound->ckpt_write(ck);
 
         // the state of the boundary conditions (local to the rank)
         vector<double> io;
@@ -404,6 +409,11 @@ reefrun_ckpt& driver::ckpt()
         // the state of the boundary conditions: on the same decomposition (else they start again)
         if(ck.same_decomposition())
         pflow->ckpt_restore(p,ck.get_rank_blob("ioflow",p->mpirank));
+
+        // underwater sound (W 60)
+        if(psound!=nullptr)
+        psound->ckpt_read(p,ck);
+
         return ok;
     };
 

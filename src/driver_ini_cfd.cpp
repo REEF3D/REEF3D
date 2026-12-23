@@ -35,6 +35,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"field_header.h"
 #include"heat_header.h"
 #include"concentration_header.h"
+#include"sound_cfd.h"
 #include"benchmark_header.h"
 #include"6DOF_header.h"
 #include"FSI_header.h"
@@ -75,6 +76,10 @@ void driver::driver_ini_cfd()
     b6->object(nb)->amr_hfac = 1.0/double(1<<MAX(p->G1,0));
     b6->object(nb)->amr_vfac = b6->object(nb)->amr_hfac;
     }
+    
+    // underwater sound (W 60): before the bodies, whose brains hear it
+    if(p->W60>0)
+    psound = new sound_cfd(p,a,pgc);
     
     p6dof->initialize(p, a, pgc);
      

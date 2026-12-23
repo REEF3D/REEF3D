@@ -4501,6 +4501,9 @@ void control::read_control(lexer* p)
                 case 36: control>>W36;
                          clear(c,numint);
                          break;
+                case 60: control>>W60;
+                         clear(c,numint);
+                         break;
                 case 41: ++W41;
                          clear(c,numint);
                          break;
