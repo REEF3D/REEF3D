@@ -294,6 +294,9 @@ namespace
         // 0101 (ST4): with the wind field every third cell from the state of a last time step (A 768 1)
         auto lagged = [&](int c) {return prm.st4 && field && c%3==0;};
         auto lagtw = [&](int c) {return 0.002*U10[c]*U10[c]*(0.3+0.4*double(c%5)/4.0);};
+        // 0109 (ST4): every third cell with the fixed point from a root of before (seastate_st4::warm, q4[3], q4[4]),
+        // below and above the root of the cell; the others from 0
+        auto warmed = [&](int c) {return prm.st4 && c%3==1;};
         for(int c=0; c<ncell; ++c)
         {
             dv->wind()[3*c] = (prm.wind && U10[c]>0.0 && !prm.st4) ? float(src.ustar_of(U10[c])) : 0.0f;
@@ -306,8 +309,8 @@ namespace
                 q4[0] = float(U10[c]);
                 q4[1] = float(wd[c]);
                 q4[2] = lagged(c) ? 1.0f : 0.0f;
-                q4[3] = float(lagtw(c));
-                q4[4] = float(wd[c]+0.1);
+                q4[3] = (lagged(c) || warmed(c)) ? float(lagtw(c)) : 0.0f;
+                q4[4] = (lagged(c) || warmed(c)) ? float(wd[c]+0.1) : 0.0f;
                 q4[5] = float(0.04*U10[c]);
             }
         }
@@ -337,6 +340,8 @@ namespace
             src.set_wind(U10[c],wd[c]);
             if(lagged(c))
             src.lag(lagtw(c),wd[c]+double(float(0.1)),double(float(0.04*U10[c])));
+            if(warmed(c))
+            src.warm(double(float(lagtw(c))),double(float(wd[c]+0.1)));
             src.compute(Nc,d,&kc[size_t(c)*nsig],&cg[size_t(c)*nsig],P.data(),D.data());
             // 0101: u*, the wave stress and the first frequency of the tail of ST4
             if(prm.st4)
@@ -824,6 +829,7 @@ int main(int argc, char **argv)
 {
     const int type = (argc>1 && std::string(argv[1])=="metal") ? 1 : 2;
     bool ok = true;
+    std::setvbuf(stdout,nullptr,_IOLBF,0);      // 0109: the lines up to a crash are kept when the output goes to a file
 
     {
         seastate_grid g(32,0.04,1.0,36);

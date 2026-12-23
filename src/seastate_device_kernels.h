@@ -1287,7 +1287,7 @@ inline float sds_halphap(const sds_par S, const sdt_par T, const device float *s
 // the threadgroup memory of a cell in floats
 inline int sds_floats(const sds_par S)
 {
-    return 3*S.nsig + 2*S.ndir + 3*S.nsat + 1;
+    return 4*S.nsig + 2*S.ndir + 3*S.nsat + 1;         // 0109: + nsig, the renormalisation per frequency (sds_input)
 }
 
 // the weights of the saturation integral into the threadgroup memory (those of any direction: j = 0 .. nsat off it)
@@ -1412,8 +1412,11 @@ inline sds_wn sds_win(const sds_par S, const device float *st, float wdir, int W
 inline void sds_input(const sds_par S, const sdt_par T, const device float *st, const device float *Nc, const device float *qt,
                       const device float *k, const device float *cg, const device float *row, float us, float zz0, float cw,
                       float sw, const sds_wn wn, int sneg, const sds_sw sw4, float rnfac, int fin, const device int *col,
-                      device float *kp, threadgroup float *tg, int lane, int W)
+                      device float *kp, threadgroup float *tg, int lane, int W, int reuse)
 {
+    // 0109: reuse (with fin, after the fixed point has converged): u* and z0 are those of the pass before, so its sums
+    // over the directions (tg[3l..]) and its renormalisation (tgn[l]) are taken as they are, not added up again
+    threadgroup float *tgn = tg + 3*S.nsig + 2*S.ndir + 3*S.nsat + 1;
     const int ns = S.nsig, nd = S.ndir;
     const device float *sig = st + S.ofr, *dfim = st + S.ofr + 2*ns;
     const device float *cs = st + S.odir, *sn = st + S.odir + nd;
@@ -1455,7 +1458,14 @@ inline void sds_input(const sds_par S, const sdt_par T, const device float *st, 
 
         // no input in any direction (cos <= 1) or no energy: nothing to add up
         const bool on = zcn+ucnzalpd<0.0f && row[l]>0.0f;
-        if(on)
+        if(on && reuse!=0)
+        {
+        sx = tg[3*l];
+        sy = tg[3*l+1];
+        ws = tg[3*l+2];
+        gamn = tgn[l];
+        }
+        else if(on)
         {
         const bool win = cl*cw + sl*sw>=wn.cmin;
         const int m0 = win ? wn.m0 : 0, cnt = win ? wn.cnt : nd;
@@ -1523,6 +1533,7 @@ inline void sds_input(const sds_par S, const sdt_par T, const device float *st, 
     tg[3*l] = sx;
     tg[3*l+1] = sy;
     tg[3*l+2] = ws;
+    tgn[l] = gamn;
 
         if(S.shelter!=0)
         {
@@ -1771,6 +1782,9 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
                      const device float *cg, const device float *rows, device float *s4, device float *us,
                      device float *stail, const device int *col, device float *kept, threadgroup float *tg)
 {
+    // 0109: the fixed point starts from the root of the last evaluation of the cell in this time step (q[3], q[4]: tau_w
+    // and its direction, 0: none, < 0: never), as seastate_st4::wind after warm(), and leaves its root there for a
+    // second evaluation after the fill (a scaled cell). After it has converged the last pass is not repeated
     const int ns = S.nsig, nd = S.ndir;
     const device float *Nc = Nall + sdt_nb(T,c,cs,off);
     const device float *k = kc + c*ns;
@@ -1805,6 +1819,8 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     q[8] = 0.0f; q[9] = 0.0f; q[10] = 0.0f; q[11] = 0.0f; q[12] = 0.0f; q[13] = 0.0f;
     q[14] = float(ns);
     q[15] = 0.0f;
+    if(q[2]<0.5f && q[3]>0.0f)
+    q[3] = 0.0f;
     us[3*c] = 0.0f;
     stail[cs[c]] = float(ns);
     return;
@@ -1825,12 +1841,13 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     sds_cut cu;
     sds_tw tv;
     int it = 0;
+    int conv = 0;
 
     if(q[2]>0.5f)
     {
     // ecWAM (A 768 1): u* from tau_w of the last time step, the wave stress of the spectrum with it, u* from that stress
     tz = sds_taut(S,st,0,U10,wdir,q[3],q[4],q[5],halp,rnfac,lane,W);
-    sds_input(S,T,st,Nc,qt,k,cgc,row,tz.us,tz.z0,cw,sw,wn,0,sw0,rnfac,0,col,kp,tg,lane,W);
+    sds_input(S,T,st,Nc,qt,k,cgc,row,tz.us,tz.z0,cw,sw,wn,0,sw0,rnfac,0,col,kp,tg,lane,W,0);
     cu = sds_cutoff(S,st,row,tg,tz.us);
     tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,tz.us,tz.z0,cw,sw,rnfac,tg,lane,W);
     tw = tv.tw;
@@ -1845,12 +1862,19 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     float tlo = 0.0f, glo = 0.0f, thi = -1.0f, ghi = 0.0f;
     float tp = 0.0f, gp = 0.0f;
     int kside = 0;                  // Illinois: +1 the lower end kept last, -1 the upper end
-    int conv = 0;
+    int nlo = 0;                    // 0109: a point below the root is known (g > 0 there)
+
+    // 0109: the start
+        if(q[3]>0.0f)
+        {
+        tw = q[3];
+        twd = q[4];
+        }
 
         for(it=0; it<S.maxit; ++it)
         {
         tz = sds_taut(S,st,it>0 ? 1 : 0,U10,wdir,tw,twd,tz.us,halp,rnfac,lane,W);
-        sds_input(S,T,st,Nc,qt,k,cgc,row,tz.us,tz.z0,cw,sw,wn,0,sw0,rnfac,0,col,kp,tg,lane,W);
+        sds_input(S,T,st,Nc,qt,k,cgc,row,tz.us,tz.z0,cw,sw,wn,0,sw0,rnfac,0,col,kp,tg,lane,W,0);
         cu = sds_cutoff(S,st,row,tg,tz.us);
         tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,tz.us,tz.z0,cw,sw,rnfac,tg,lane,W);
         const float h = tv.tw;
@@ -1869,6 +1893,7 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
             tlo = tw; glo = gv;
             if(kside==1 && thi>=0.0f) ghi *= 0.5f;
             kside = 1;
+            nlo = 1;
             }
             else
             {
@@ -1888,6 +1913,19 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
                 if(gv>0.5f*gp)
                 tn = sdk_max(tn,tw + 2.0f*(tw-tp));
                 }
+            }
+            else if(nlo==0 && tw>0.0f)
+            {
+            // 0109: started above the root (g < 0, no point below it yet): downwards as upwards from 0, to 0 at the least
+            tn = tw+gv;
+                if(tp>tw)
+                {
+                if(gv>gp)
+                tn = sdk_min(tn,tw - gv*(tw-tp)/(gv-gp));
+                if(gv<0.5f*gp)
+                tn = sdk_min(tn,tw + 2.0f*(tw-tp));
+                }
+            tn = sdk_max(tn,0.0f);
             }
             else
             {
@@ -1914,9 +1952,13 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     if(S.swell!=0)
     sw0 = sds_swell(S,st,row,us0,tz.z0);
 
-    sds_input(S,T,st,Nc,qt,k,cgc,row,us0,tz.z0,cw,sw,wn,S.swell,sw0,rnfac,1,col,kp,tg,lane,W);
-    cu = sds_cutoff(S,st,row,tg,us0);
-    tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,us0,tz.z0,cw,sw,rnfac,tg,lane,W);
+    // 0109: converged: u* and z0 are those of the last pass: its sums, cut-off and stress stand
+    sds_input(S,T,st,Nc,qt,k,cgc,row,us0,tz.z0,cw,sw,wn,S.swell,sw0,rnfac,1,col,kp,tg,lane,W,conv);
+        if(conv==0)
+        {
+        cu = sds_cutoff(S,st,row,tg,us0);
+        tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,us0,tz.z0,cw,sw,rnfac,tg,lane,W);
+        }
 
     const int lt = (S.tail==0 || !(us0>0.0f)) ? ns : cu.lc+1;
     q[6] = 0.0f;
@@ -1928,6 +1970,12 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     q[13] = cu.fmws;
     q[14] = float(lt);
     q[15] = float(it);
+        // 0109: the root, for a second evaluation of the cell after the fill
+        if(q[2]<0.5f && q[3]>=0.0f)
+        {
+        q[3] = tv.tw;
+        q[4] = tv.twd;
+        }
     us[3*c] = us0;
     stail[cs[c]] = float(lt);
 }

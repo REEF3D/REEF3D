@@ -737,6 +737,19 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         for(size_t i=0; i<cv.size(); ++i)
         {
         const seastate_cap &x = cv[i];
+            // 0109: ST4, the root of the evaluation of a scaled cell (as lag_end)
+            if(sp.st4 && (x.mode==3 || cs[i]!=0))
+            {
+            const long wc = warm_cell(c.ci[size_t(x.slot)],c.cj[size_t(x.slot)]);
+            const float *q4 = dv.st4() + 16*size_t(x.cell);
+                if(wc>=0)
+                {
+                const bool w = q4[0]>0.0f && q4[6]<0.5f;
+                swarm->tw[wc] = w ? q4[10] : 0.0f;
+                swarm->twd[wc] = w ? q4[11] : 0.0f;
+                swarm->key[wc] = lag_key;
+                }
+            }
             if(x.mode==3 || (x.mode==2 && cs[i]!=0))
             {
             const int n = x.cell;
