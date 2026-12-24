@@ -131,6 +131,12 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
         throw std::runtime_error("seakeeping (Rankine): fs_cross: one ship, not with steady_surface");
     yc = pair ? o.pair : 0.0;
     if(o.pair < 0.0) throw std::runtime_error("seakeeping (Rankine): pair: the offset of ship A's centre plane must be positive");
+    // in the ship's axes the flow about the hull must be tangent to it (W . n = 0) and psi a potential
+    if(o.near_body && (whole || o.pair != 0.0 || !o.modes.empty()))
+        throw std::runtime_error("seakeeping (Rankine): near_body: one ship, rigid modes");
+    if(o.near_body && (!o.double_body || !o.fade.empty() || !o.near_fade.empty() || o.steady_wave > 0.0))
+        throw std::runtime_error("seakeeping (Rankine): near_body needs the double-body flow, tangent to the hull: not with neumann_kelvin, "
+                                 "uniform_fade, near_fade or steady_wave");
     if(pair)
     {
         if(nflex > 0 || !o.near_fade.empty() || o.steady_restoring || o.solver != 0 || !o.motions.empty())
@@ -2671,6 +2677,76 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     const Eigen::VectorXcd Fh = r.X + T*r.xi - C.cast<cplx>()*r.xi;
                     const Eigen::Vector3cd F1p = Fh.head<3>();
                     Frot += 0.5*std::real(al(1)*std::conj(F1p(2)) - al(2)*std::conj(F1p(1)));
+                }
+                if(o.near_body)
+                {
+                    // in the ship's axes (coral_panel_rankine.h): psi = phi + delta . W per parity of the half y > 0, the modes
+                    // 1, 3, 5 with parity +1 and 2, 4, 6 with -1; no m-terms and no second derivatives of phi in the force
+                    struct bcomb {int p; Eigen::VectorXcd pr; std::vector<Eigen::Vector3cd> gs, gp;};
+                    std::vector<bcomb> bs;
+                    for(const comb &c : cs)
+                    {
+                        const double e = c.p > 0 ? 1.0 : 0.0;
+                        const Eigen::Vector3cd xp(e*xt(0), (1.0 - e)*xt(1), e*xt(2)), ap((1.0 - e)*al(0), e*al(1), (1.0 - e)*al(2));
+                        bcomb b;
+                        b.p = c.p; b.pr.resize(nH);
+                        Eigen::VectorXcd ps(nH);
+                        std::vector<Eigen::Vector3cd> dl(nH);
+                        for(int i = 0; i < nH; ++i)
+                        {
+                            dl[i] = xp + ccross(ap, (hull[i].c - refp).cast<cplx>());
+                            ps(i) = c.phi(i) + Wh[i].cast<cplx>().dot(dl[i]);           // dot conjugates its first (real)
+                        }
+                        b.gs = hull_gradient(ps, ps, ps, c.p);                         // tangential
+                        for(int i = 0; i < nH; ++i)
+                        {
+                            const Eigen::Vector3cd n = hull[i].n.cast<cplx>(), W = Wh[i].cast<cplx>();
+                            b.gs[i] += -I*we*n.dot(dl[i])*n;                            // dpsi/dn = n . d(delta)/dt
+                            b.pr(i) = -rho*(-I*we*c.phi(i) + W.dot(b.gs[i]) + g*dl[i](2));
+                        }
+                        b.gp = hull_gradient(b.pr, b.pr, b.pr, c.p);
+                        bs.push_back(b);
+                    }
+                    auto total = [&](int i, int sh, cplx &pr, Eigen::Vector3cd &gs, Eigen::Vector3cd &gp)
+                    {
+                        pr = 0.0; gs.setZero(); gp.setZero();
+                        for(const bcomb &b : bs)
+                        {
+                            const double f = sh > 0 ? 1.0 : double(b.p);
+                            pr += f*b.pr(i); gs += f*b.gs[i]; gp += f*b.gp[i];
+                        }
+                        if(sh < 0) {gs(1) = -gs(1); gp(1) = -gp(1);}
+                    };
+                    Eigen::Vector3cd F1 = Eigen::Vector3cd::Zero();
+                    double Fq = 0.0, Fa = 0.0;
+                    Fwl = 0.0;
+                    for(int sh = 1; sh >= -1; sh -= 2)
+                    {
+                        auto mir = [&](const Vec3 &x) {return sh > 0 ? x : Vec3(x(0), -x(1), x(2));};
+                        cplx pr; Eigen::Vector3cd gs, gp;
+                        for(int i = 0; i < nH; ++i)
+                        {
+                            const panel &h = hull[i];
+                            total(i, sh, pr, gs, gp);
+                            const Eigen::Vector3cd dd = -I*we*delta(mir(h.c));
+                            Fq += rho*(0.25*gs.squaredNorm() - 0.5*std::real(dd.dot(gs)))*h.n(0)*h.area;
+                            Fa -= 0.5*rho*std::real(dd.dot(ccross(al, mir(Wh[i]).cast<cplx>())))*h.n(0)*h.area;
+                            F1 -= pr*h.area*mir(h.n).cast<cplx>();
+                        }
+                        for(int e = 0; e < nW; ++e)
+                        {
+                            const int i = wl_p[e];
+                            if(U > 0.0 && std::hypot(hull[i].n(0), hull[i].n(1)) < o.wl_min_nh) continue;
+                            total(i, sh, pr, gs, gp);
+                            const cplx P = pr + mir(Vec3(0.5*(wl_a[e] + wl_b[e]) - hull[i].c)).cast<cplx>().dot(gp);
+                            Fwl -= 0.25*rho*g*std::norm(P/(rho*g))*wl_w[e];
+                        }
+                    }
+                    // the force turned back: alpha x F1, its hydrostatic part -alpha x (0, 0, rho g V) cancelled by the second-order
+                    // rotation as above
+                    F1 += ccross(al, Eigen::Vector3cd(0.0, 0.0, rho*g*mesh.hydrostatics(0).volume));
+                    Fv2 = Fq; Fdp = Fa;
+                    Frot = 0.5*std::real(al(1)*std::conj(F1(2)) - al(2)*std::conj(F1(1)));
                 }
                 const double Rn = -(Fwl + Fv2 + Fdp + Frot);
                 if(fixed) r.raw_near_fixed = Rn;

@@ -339,7 +339,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]   with ship2: [roll_linear2 <B44>] [roll_og2 <OG>] [roll_bilge_keel2 <b> <x0> <x1>]
   rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
            [pair <d> [whole]] [ship2 <mesh> [scale <s>] at <x> <y> <z> gyration2 <kxx> <kyy> <kzz> [mass2 <m>] [cog2 <x> <y> <z>]] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
-           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip [all]] [fs_dawson] [no_fs_phizz] [fs_cross]
+           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>] [near_body] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip [all]] [fs_dawson] [no_fs_phizz] [fs_cross]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>] [precond_block <n>] [precond_overlap <grid steps>]
 ```
@@ -1282,6 +1282,53 @@ changes. With all modes free, Wigley hull 3 x 0.3 x 0.1875 m (40 x 8 panels but 
 The rest at the resonance (kxx 0.15 m: 0.80 of the far field; 0.81 on 40 x 8 and on 56 x 10) is the near field's own: the zero-speed
 solver's near field is 0.77 (40 x 8) and 0.79 (56 x 12) of its far field at its resonance (kxx 0.14 m). Unit test
 `test_rankine_near_roll` (one ship, `ships`, `pair`): the old term fails it (-1947 against the far field's 700).
+
+### The near field in the ship's axes (`near_body`; coral 228)
+
+Raw_near takes the motion through the first-order pressure, -delta . grad p1, on the mean hull; p1 has W . grad phi and phi carries
+the m-terms' gradient of W, so the term holds second derivatives, and at a full stern it grows with the hull mesh. With
+`near_body` the force is integrated at the points that move with the hull (formulas in `coral_panel_rankine.h`): the unknown is
+psi = phi + delta . W with dpsi/dn = n . d(delta)/dt, the waterline strip, |grad psi|^2/2 - d(delta)/dt . grad psi,
+d(delta)/dt . (alpha x W) and the rotation of the first-order force. The motions, A, B, X and the far field are untouched; Raw_near,
+Raw_near_fixed and the database with `drift near` take it. It needs W . n = 0 on the hull: refused with `neumann_kelvin`,
+`uniform_fade`, `near_fade`, `steady_wave`, and with `pair`, `ship2` and flexible modes. Off by default.
+
+KVLCC2, Fn 0.1423, head waves, unfaded, fs_phizz + fs_cross + steady_restoring, 12 per wave, sigma = R/(rho g a^2 B^2/L) on
+160 / 220 stations (fnpf-coral validation 31; measured: mean and range of the facilities):
+
+| lambda/L | Raw_near | near_body | far | measured |
+|---|---|---|---|---|
+| 1.0 | 8.58 / 9.62 | 7.64 / 7.82 | 6.73 / 5.94 | 6.20 (5.35 - 7.20) |
+| 1.2 | 11.62 / 12.33 | 10.98 / 10.99 | 8.53 / 7.84 | 7.50 (5.25 - 9.45) |
+| 1.4 | 7.96 / 9.06 | 7.80 / 8.08 | 7.19 / 6.18 | 4.40 (2.95 - 5.90) |
+| 2.0 | 2.52 / 3.21 | 1.55 / 1.53 | 1.51 / 0.98 | 0.70 (0.55 - 1.15) |
+
+(lambda/L 1.0 run again with the option: 11587 and 11854 N/m^2, the trial's digits; the rest from the trial.) So the growth with the mesh
+falls from 6 - 27 % to at most 4 %, but the converged value stays 26 - 84 % above the measurement at lambda/L 0.9 - 1.4: `near_body` is a
+mesh-independent near field, not a better agreement. On the KCS without a fade it does not converge either (11.1 / 23.2 / 8.0 on
+160 / 220 / 320 stations at lambda/L 1.15), one edge at the stem carries half of the 220-station value: there the fade stays needed,
+and with it Raw_near.
+
+The two are the same integral only at U = 0. At speed both leave out the mean second-order potential, W . grad phi_2 on the mean hull
+and W . grad psi_2 on the moving one, and these differ by the products of the motion and the first-order flow; Raw_near also leaves out
+the steady pressure's second derivatives. Measured on a Wigley hull with the beam growing 0.6 to 1.4 times from stern to bow, head
+waves, lambda/L 1.25, heave and pitch free [N/m^2]:
+
+| Fn | hull | far | Raw_near | near_body | difference |
+|---|---|---|---|---|---|
+| 0 | 24 x 5 / 40 x 8 / 56 x 12 | 46.9 / 48.2 / 48.6 | 43.2 / 46.6 / 47.1 | 38.7 / 43.7 / 45.1 | 4.5 / 2.9 / 2.0 |
+| 0.10 | 40 x 8 | (683.9) | 68.6 | 110.1 | 42 |
+| 0.18 | 40 x 8 | 1055 | 1069 | 1185 | 116 |
+| 0.25 | 24 x 5 / 56 x 12 | 3575 / 4159 | 3984 / 4422 | 4129 / 4939 | 144 / 517 |
+| 0.30 | 40 x 8 | 8533 | 9973 | 11099 | 1126 |
+
+At U = 0 the difference goes with the mesh, at speed it stays and grows with the speed: on this hull near_body is 12 - 30 % above the
+far field, Raw_near 1 - 17 %. (The far field at Fn 0.10 is not usable, held 688 against 392 of the near field: tau 0.27, close to 1/4.)
+
+Wigley III (60 x 12), Raw_near and near_body [N/m^2]: U 0, lambda/L 1.0 147.0 / 145.8; Fn 0.2, 1.108 2828 / 2829; Fn 0.3, 1.25
+8068 / 8413. Heading 150 deg, all modes free (40 x 8), Fn 0.2, lambda/L 1.25: roll 4.6 rad/m 675.7 / 673.6 (far 873.7), roll 9.9
+718.4 / 750.3 (far 796.6). Unit test `test_rankine_near_body` (the hull with the growing beam, all
+modes free, heading 150 deg: Fn 0 within 2 % of the held force, Fn 0.25 within 15 %; the refusals).
 
 ### The added resistance a third way: the control surface (`control <c>`; coral 197)
 

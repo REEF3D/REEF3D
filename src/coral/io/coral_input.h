@@ -170,6 +170,8 @@ Architect: Hans Bihs
 //        (W stays a potential flow; panel/README.md).
 //        waterline <file>: the relative wave elevation at the waterline edges per unit wave amplitude (the whole one and
 //        the incident wave's alone, less the vertical motion), a block per frequency; with the near field, one heading.
+//        near_body: the near-field added resistance (Raw_near) in the ship's axes, without the second derivatives of phi and of
+//        the steady flow on the hull (one ship, the double body without fades; panel/README.md).
 //        frequency_threads <n>: so many frequencies solved at once (default 1), the memory of n frequencies together.
 //        radiation: upwind (tau = U w_e/g > 1/4),
 //        damping (zones b longest waves wide about the grid, nu = s w_e r^2, a central difference; any tau, U = 0 too),

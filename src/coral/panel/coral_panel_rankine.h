@@ -84,6 +84,14 @@ Architect: Hans Bihs
 //             balance at the bulb's stagnation point and the stern counter); with the uniform stream (double_body false)
 //             converged on 100 x 16 panels (140 x 20 within 5 %, the free-surface grid within 5 %) and 5-25 % below the
 //             experiment (validation/13_kcs/README.md).
+//   near_body (rankine_options): raw_near in the ship's axes instead. psi = phi + delta . W is the unsteady potential at a point
+//             that moves with the hull; W . n = 0 and the m-terms give dpsi/dn = n . d(delta)/dt, and with d = d(delta)/dt
+//             F = -rho g/4 oint |p1'/(rho g)|^2 n_x/|n_h| dl + rho int mean[|grad psi|^2/2 - d . grad psi] n_x dS
+//                 - rho int mean[d . (alpha x W)] n_x dS + mean (alpha x F1)_x,
+//             p1' = -rho (-i w phi + W . grad psi + g delta_z), F1 = -int p1' n dS + alpha x (0, 0, rho g V). phi is this solution's
+//             (its m-terms are in it), but the force has neither the gradient of W . grad phi nor that of W on the hull,
+//             whose values at the stern grow with the mesh (KVLCC2, README.md). At U = 0 the same as raw_near but for the
+//             discretisation; at speed the terms left out differ (W . grad psi_2 of the mean second-order potential here). The parts (raw_near_parts): the waterline strip, the quadratic pressure, d . (alpha x W), the rotation
 
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_resistance.h"
@@ -199,6 +207,7 @@ namespace coral
         double beach_strength = 1.0;       // their damping at the outer edge in w_e (nu = strength w_e r^2)
         double beach_kd = 4.0;             // with the damping zones, waves with k draft > beach_kd not resolved
         bool near_field = true;            // the near-field added resistance (raw_near)
+        bool near_body = false;            // the near field in the ship's axes (above): one ship, rigid modes, the double body unfaded
         bool hull_pressure = false;        // with the near field: seakeeping_result::hull_p, the pressure on the hull panels
         double wl_min_nh = 0.7;            // near field at speed: the waterline edges of panels with |n_h| below this (a stern
                                            // counter meeting z = 0 at under 45 degrees) left out of the waterline strip (0: all kept;

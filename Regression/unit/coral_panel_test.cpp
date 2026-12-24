@@ -2854,6 +2854,59 @@ static void test_rankine_near_roll()
     check(std::fabs(c.raw_near/a.raw_near - 1.0) < 1e-6 && std::fabs((b.raw_near + b.raw_near_b)/b.raw - 1.0) < 0.35, t);
 }
 
+static void test_rankine_near_body()
+{
+    // near_body: the near field in the ship's axes against raw_near on the mean hull and the far field; all modes free, heading 150 deg.
+    // At U = 0 the two are the same integral; at speed they leave out different second-order terms (README.md), hence the 15 %
+    const double L = 3.0, g = 9.81, rho = 1000.0;
+    // the beam 0.6 to 1.4 of the Wigley hull's from stern to bow: with fore-and-aft symmetry most terms cancel along x
+    panel_mesh w;
+    for(const panel &q : panel_mesh::wigley(L, 0.3, 0.1875, 24, 5, 0.2).p)
+    {
+        std::vector<Vec3> v;
+        for(int k = 0; k < q.nv; ++k) v.push_back(Vec3(q.v[k](0), q.v[k](1)*(1.0 + 0.8*q.v[k](0)/L), q.v[k](2)));
+        w.add(v, 0);
+    }
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 8; ro.fs_phizz = true; ro.verbose = false;
+    seakeeping_options so;
+    so.cog = Vec3(0.0, 0.0, -0.08);
+    so.inertia = rho*w.hydrostatics(0).volume*Vec3(0.12*0.12, 0.5625, 0.5625).asDiagonal().toDenseMatrix();
+    so.free = {0, 1, 2, 3, 4, 5};
+    so.beta = 150.0*M_PI/180.0;
+    so.w0 = {std::sqrt(g*2.0*M_PI/(1.25*L))};
+    so.m_range = 5.0;
+    char t[300];
+    for(const double Fn : {0.0, 0.25})
+    {
+        so.U = Fn*std::sqrt(g*L);
+        rankine_options r1 = ro, r2 = ro;
+        r1.beach_width = r2.beach_width = 0.6;
+        r2.near_body = true;
+        rankine_seakeeping x(w, r1), y(w, r2);
+        const seakeeping_result a = x.solve(so)[0], b = y.solve(so)[0];
+        std::snprintf(t, sizeof(t), "Rankine near field in the ship's axes, Fn %.2f, heading 150 deg: free %.1f (mean hull %.1f, far %.1f), held %.1f (%.1f, %.1f); roll %.1f rad/m",
+                      Fn, b.raw_near, a.raw_near, a.raw, b.raw_near_fixed, a.raw_near_fixed, a.raw_fixed, std::abs(a.xi(3)));
+        check((a.xi - b.xi).norm() == 0.0 && a.raw == b.raw && std::fabs(b.raw_near - a.raw_near) < (Fn > 0.0 ? 0.15*a.raw_near : 0.02*a.raw_near_fixed)
+              && std::fabs(b.raw_near_fixed/a.raw_near_fixed - 1.0) < 0.05 && std::fabs(b.raw_near_parts.sum() - b.raw_near) < 1e-9*a.raw_near_fixed, t);
+    }
+    // refused where the flow is not tangent to the hull and for two ships
+    int refused = 0;
+    for(int k = 0; k < 4; ++k)
+    {
+        rankine_options r = ro;
+        r.near_body = true;
+        panel_mesh m = w;
+        if(k == 0) r.double_body = false;
+        if(k == 1) r.fade.push_back({1.5, 1.0});
+        if(k == 2) r.near_fade.push_back({1.5, 1.0});
+        if(k == 3) {r.pair = 0.3; r.ref = Vec3(0.0, 0.3, 0.0); m = panel_mesh(); m.append(w, 0, 1.0, 0.0, Vec3(0.0, 0.3, 0.0));}
+        try {rankine_seakeeping x(m, r);}
+        catch(const std::exception &e) {refused += std::string(e.what()).find("near_body") != std::string::npos;}
+    }
+    check(refused == 4, "  near_body refused with the uniform stream, a fade, near_fade and a pair");
+}
+
 static void test_ships_roll_damping()
 {
     // viscous roll damping of two ships (roll_b44, roll_b44_b, solve_motions): each at the amplitude of its own roll, the
@@ -4011,6 +4064,7 @@ int main()
     test_rankine_ships();
     test_rankine_ships_offset();
     test_rankine_near_roll();
+    test_rankine_near_body();
     test_ships_roll_damping();
     test_rankine_m_panel();
     test_rankine_fs_points();

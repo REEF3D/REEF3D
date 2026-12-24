@@ -3978,6 +3978,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.wl_min_nh = it.get("wl_min_nh", rk.wl_min_nh);
                 rk.wl_max_kz = it.get("wl_max_kz", rk.wl_max_kz);
                 rk.gp_on_panel = it.has("gp_on_panel");
+                rk.near_body = it.has("near_body");
+                if(rk.near_body && !rankine) it.fail("near_body: method rankine");
                 rk.kochin_strip = it.has("kochin_strip");
                 if(const int i=it.find("kochin_strip"); i>=0) rk.kochin_strip_all = i+1 < (int)it.t.size() && it.t[i+1] == "all";
                 rk.fs_wave = it.get("fs_wave", rk.fs_wave);
@@ -4258,8 +4260,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     std::fprintf(f, "# CORAL seakeeping: L %.6g m, heading %.6g deg, rho %.6g, reference point %.6g %.6g %.6g; per unit wave "
                                  "amplitude, exp(-i we t), phase against the wave at the origin [deg]\n# Fr lambda/L w0 we |xi1| |xi2| |xi3| |xi4| |xi5| |xi6| arg_xi3 arg_xi5 "
                                  "Raw[N/m2] Raw_fixed[N/m2] A33 B33 A55 B55 A35 B35 A53 B53 |X3| |X5| Raw_near Raw_near_fixed (Rankine: pressure integration) "
-                                 "Raw_near parts: waterline grad-phi^2 motion-through-grad-p1 rotation%s%s%s\n", L, so.beta*180.0/M_PI, ro.rho,
-                                 rk.ref(0), rk.ref(1), rk.ref(2), it.has("pair") ? " (pair: the columns before are ship A's, at y = +d) |xi1| arg_xi1 .. |xi6| arg_xi6 of ship B, Raw_near Raw_near_fixed of ship B, A39 B39 (heave force on ship A by the heave of ship B)"
+                                 "Raw_near parts: waterline %s rotation%s%s%s\n", L, so.beta*180.0/M_PI, ro.rho,
+                                 rk.ref(0), rk.ref(1), rk.ref(2),
+                                 rk.near_body ? "quadratic d.(alpha x W) (near_body: in the ship's axes)" : "grad-phi^2 motion-through-grad-p1", it.has("pair") ? " (pair: the columns before are ship A's, at y = +d) |xi1| arg_xi1 .. |xi6| arg_xi6 of ship B, Raw_near Raw_near_fixed of ship B, A39 B39 (heave force on ship A by the heave of ship B)"
                                  : it.has("ship2") ? " (ship2: the columns before are the first ship's, Raw the far field of both; L the first ship's) |xi1| arg_xi1 .. |xi6| arg_xi6 of the second ship, Raw_near Raw_near_fixed of the second ship, A39 B39 (heave force on the first ship by the heave of the second)"
                                  : rk.modes.empty() ? "" : " |q1| arg_q1 .. (generalized modes)", so.roll_b44_b ? " B44_visc[N m s] arg_xi4 B44_visc of the second ship" : so.roll_b44 ? " B44_visc[N m s] arg_xi4" : "",
                                  !it.has("control") ? "" : it.has("pair") ? " Raw_ctrl Raw_ctrl_fixed (control surface, ship A) the same of ship B, of the water between the ships" : " Raw_ctrl Raw_ctrl_fixed (control surface)");
