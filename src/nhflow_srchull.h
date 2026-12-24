@@ -98,7 +98,8 @@ Author: Ahmet Soydan
 //                              used for the moving hull (forced heave and pitch, free model in head waves, Cases/WIGLEY/wwave.py)
 //      NHF_SRC_WALL = 1..4     with NHF_SRC_FORCE=2 (experiment, 3 Dec 2026, off by default): the cells between the forced core and
 //                              the hull surface are held too, 4 = slip wall (all components, tangential part from the water
-//                              outside); NHF_SRC_WALLC = 1 only where the core lies below the cell, NHF_SRC_WALLD, NHF_SRC_WALLN
+//                              outside); NHF_SRC_WALLC = 1 only where the core lies below the cell, 2 = also over a shallow flat bottom
+//                              (no core there; shallow sterns), NHF_SRC_WALLD, NHF_SRC_WALLN
 //                              (see 6DOF_obj_forcing_nhflow.cpp). Needs a band of about 0.8 cells or more (0.56: unstable)
 //      NHF_SRC_PHELD = 1       (8 Dec 2026) with NHF_SRC_WALL=2..4: no source of pressure at the nodes that lie between held
 //                              cells only (every cell of the divergence of the node is held in all three components: the

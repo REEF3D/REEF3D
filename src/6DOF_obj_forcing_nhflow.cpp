@@ -788,6 +788,11 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
         // on the inward normal lies in the core). The thin ends of the hull (bow, stern, keel: no core) stay free as without
         // the wall. Why: with NHF_SRC_WALL=4 the cells of the thin ends are held to the stream of the hull at rest, and a jet
         // leaves the pointed stern (2D lens: u/U 1.3 half a chord behind it).
+        // NHF_SRC_WALLC=2 (24 Dec 2026): as 1, and also the cells above a flat bottom (outward normal down, n_z < -0.5) whose
+        // column is hull up to the water level, whatever the draft. Why: with 1 a column with less draft than the band half
+        // width and half a cell has no core and nothing is held there: the water level inside the hull follows the water
+        // outside (DTC stern in forced pitch, 11 mm of draft: 0.72 of the motion, 87 mm: 0.07), and the volume it takes
+        // leaves as waves on top of those of the hull (pitch damping +25 %, head waves at zero speed 0.35 off DIFFRAC).
         static const int wallc = getenv("NHF_SRC_WALLC")!=nullptr ? atoi(getenv("NHF_SRC_WALLC")) : 0;
         static const int wallh = getenv("NHF_SRC_WALLH")!=nullptr ? atoi(getenv("NHF_SRC_WALLH")) : 1;
         // NHF_SRC_WALLR=r (0 < r < 1; 7 Dec 2026, test; default 1 = off): the velocity of the probe point of a slip wall cell
@@ -1444,13 +1449,17 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                             double up = 0.0, vp = 0.0, wp = 0.0;
                             bool slip = false;
                             
-                            if(wallc==1)
+                            if(wallc==1 || wallc==2)
                             {
                                 const double dl = (p->j_dir==0) ? p->DXN[IP] : 0.5*(p->DXN[IP] + p->DYN[JP]);
                                 const double dc = psf + 0.5*dl - fbv;
                                 double fq = 0.0, d1 = 0.0, d2 = 0.0;
                                 
                                 wact = wprobe(p->XP[IP] - dc*nx, p->YP[JP] - dc*ny, wzc(i,j,k) - dc*nz, -1.0, fq, d1, d2) && (-fq>psf);
+                                
+                                // NHF_SRC_WALLC=2: a shallow bottom, the top layer of the column lies inside the hull too
+                                if(wallc==2 && !wact && nz<-0.5 && d->FB[IDX(i,j,p->knoz-1)]<0.0)
+                                wact = true;
                             }
                             
                             if(nwall==4 && nn>0.7 && wact)

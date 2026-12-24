@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "2D box (width 0.96 m, draft 0.055 m = one layer, dx 0.05 m) at the water line, heave forced from 6DOF_motion.dat (5 mm, T 0.8 s), no stream: a bottom with less draft than the band half width and half a cell, held by NHF_SRC_WALLC=2 (with NHF_SRC_WALLC=1 nothing is held there and the water level inside the hull follows the water outside).",
+ "files": [
+  "floating.stl",
+  "6DOF_motion.dat"
+ ],
+ "ctrl_set": {
+  "W 10": "0.0",
+  "X 22": "2.6353",
+  "X 23": "5.0 0.025 4.05"
+ },
+ "env": {
+  "NHF_SRC": "0.0",
+  "NHF_SRC_WALLC": "2"
+ },
+ "covers": [
+  "sixdof_obj_nhflow source band and slip wall NHF_SRC_WALLC=2"
+ ],
+ "architect": "Ahmet Soydan"
+}
