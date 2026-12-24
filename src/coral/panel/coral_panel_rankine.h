@@ -97,6 +97,7 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_resistance.h"
 #include<functional>
 #include<memory>
+#include<utility>
 #include<vector>
 
 namespace coral
@@ -158,10 +159,11 @@ namespace coral
         // fs_cross: W . grad of the free-surface condition along the stream itself. Off: along the grid line, |W| d/dl, as if
         // the stream followed the line (Dawson's); the lines are the waterline moved outwards and at a blunt bow the stream
         // crosses them. On: the upstream points are those where the line through the point along W meets the grid's columns
-        // i - 1, i - 2 (fs_points), the values there interpolated between the rows (three-point); where that point is not on
-        // the water (more than half a cell inside the hull or outside the grid) the grid line as before. With the damping zones
-        // the central difference the same way. Also W . grad W and the Kochin data (there phi_xx along x instead of along the
-        // line). One ship; not with steady_surface
+        // i - 1, i - 2 (fs_points), the values there interpolated between the rows (three-point); where one of these points is not
+        // on the water (more than half a cell inside the hull or outside the grid) the grid line as before (fs_stream_weights below).
+        // The upwind difference with the damping zones too, not their central one: that carries waves of two to three panels
+        // undamped and along the stream they grow (until coral 224: RIOS bulk carrier, tau < 0.6). Also W . grad W and the Kochin
+        // data (there phi_xx along x instead of along the line), central. One ship; not with steady_surface
         bool fs_cross = false;
         // steady_surface (with steady_wave): the linearisation on the steady wave surface z = zeta_s (Dawson's elevation,
         // double body and wave) instead of z = 0 (Bunnik 1999, validation/27_steady_surface). The free-surface panels
@@ -311,6 +313,13 @@ namespace coral
         double mode_mass = 0.0, mode_zg = 0.0;
         bool verbose = true;
     };
+
+    // fs_cross: the weights (point, weight) of the upwind derivative (points 2 - 4: columns i - 1 .. i - points + 1) along the stream W
+    // on a free-surface grid with the points c, k = j nx + i, i = 0 upstream, j = 0 next to the hull. w: on entry the weights along the
+    // grid line; replaced where the line through k along W meets all these columns on the water (at most half a cell inside the hull
+    // or outside the grid); otherwise kept, as at the grid's upstream end. Returns the number of points kept, without that end
+    typedef std::vector<std::pair<int, double>> fs_weights;
+    int fs_stream_weights(const std::vector<Vec3> &c, int nx, const std::vector<Vec3> &W, int points, std::vector<fs_weights> &w);
 
     class rankine_seakeeping
     {

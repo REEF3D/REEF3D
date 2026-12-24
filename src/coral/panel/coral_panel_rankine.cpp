@@ -92,6 +92,83 @@ namespace
         }
     }
 
+    // differences along a line through a point of the free-surface grid (fs_cross; the grid as fs_stream_weights)
+    struct stream_lines
+    {
+        const std::vector<Vec3> &c;
+        int nx, ny;
+        // the distance of point q from the line through k along d
+        double off(int k, const Vec3 &d, int q) const {const Vec3 r = c[q] - c[k]; return r(0)*d(1) - r(1)*d(0);}
+        // the row, with its fraction, where that line meets column i (outside the rows from the two next to it)
+        double row(int k, const Vec3 &d, int i) const
+        {
+            int j = std::min(k/nx, ny - 2);
+            const double sg = off(k, d, (j + 1)*nx + i) > off(k, d, j*nx + i) ? 1.0 : -1.0;
+            while(j < ny - 2 && sg*off(k, d, (j + 1)*nx + i) < 0.0) ++j;
+            while(j > 0 && sg*off(k, d, j*nx + i) > 0.0) --j;
+            const double e0 = off(k, d, j*nx + i), e1 = off(k, d, (j + 1)*nx + i);
+            return j - e0/(e1 - e0);
+        }
+        // the derivative at k along d from k and the points where the line meets the columns i + cols, interpolated between three
+        // rows; empty if one of them is not on the water. The middle rows j - m n of the columns i + m belong to one line of
+        // the grid (n: the rows the line crosses per column): with the rows nearest to each point instead, the columns jump at
+        // different places and the upwind difference lets a wave of two rows grow by up to 30 % per column
+        fs_weights along(int k, const Vec3 &d, const std::vector<int> &cols) const
+        {
+            const int i = k%nx, j = k/nx;
+            double n = 0.0;
+            for(int m : cols)
+            {
+                if(i + m < 0 || i + m >= nx) return {};
+                const double r = row(k, d, i + m);
+                if(!(r >= -0.5 && r <= ny - 0.5)) return {};
+                n += (j - r)/(m*(double)cols.size());
+            }
+            const int nc = (int)std::lround(n), nr = std::min(3, ny);
+            std::vector<double> t = {0.0}, w(cols.size() + 1);
+            std::vector<fs_weights> p(1);
+            for(int m : cols)
+            {
+                const int a = std::min(std::max(j - m*nc - 1, 0), ny - nr);
+                fs_weights q;
+                double s = 0.0;
+                for(int u = 0; u < nr; ++u)
+                {
+                    const int ku = (a + u)*nx + i + m;
+                    double f = 1.0;
+                    for(int l = 0; l < nr; ++l)
+                        if(l != u) {const double el = off(k, d, (a + l)*nx + i + m); f *= -el/(off(k, d, ku) - el);}
+                    q.push_back({ku, f});
+                    s += f*(c[ku] - c[k]).dot(d);
+                }
+                // downstream ahead of k, upstream behind it and behind the point before
+                if(m > 0 ? !(s > 0.0) : !(s < std::min(0.0, t.back()))) return {};
+                p.push_back(q);
+                t.push_back(s);
+            }
+            fd_weights(t.data(), (int)t.size(), w.data());
+            fs_weights r = {{k, w[0]}};
+            for(size_t m = 1; m < t.size(); ++m) for(const auto &e : p[m]) r.push_back({e.first, w[m]*e.second});
+            return r;
+        }
+        // for W . grad W and the data of the Kochin function, not for the condition: central; else from the side on the water; else the
+        // gradient from the neighbours in the line and in the column
+        fs_weights central(int k, const Vec3 &d) const
+        {
+            for(const std::vector<int> &m : {std::vector<int>{-1, 1}, std::vector<int>{-1}, std::vector<int>{1}})
+            {
+                const fs_weights r = along(k, d, m);
+                if(!r.empty()) return r;
+            }
+            const int i = k%nx, j = k/nx;
+            const int a = j*nx + std::max(0, i - 1), b = j*nx + std::min(nx - 1, i + 1);
+            const int e = std::max(0, j - 1)*nx + i, f = std::min(ny - 1, j + 1)*nx + i;
+            const Vec3 l = c[b] - c[a], m = c[f] - c[e];
+            const double det = l(0)*m(1) - l(1)*m(0), fl = (d(0)*m(1) - d(1)*m(0))/det, fm = (d(1)*l(0) - d(0)*l(1))/det;
+            return {{b, fl}, {a, -fl}, {f, fm}, {e, -fm}};
+        }
+    };
+
     panel mirrored(const panel &q)
     {
         panel r = q;
@@ -114,6 +191,24 @@ namespace
         r.tail<3>() = (c - ref).cross(n);
         return r;
     }
+}
+
+int fs_stream_weights(const std::vector<Vec3> &c, int nx, const std::vector<Vec3> &W, int points, std::vector<fs_weights> &w)
+{
+    const stream_lines sl{c, nx, (int)c.size()/nx};
+    std::vector<int> cols;
+    for(int m = 1; m < points; ++m) cols.push_back(-m);
+    int nline = 0;
+    for(size_t k = 0; k < c.size(); ++k)
+    {
+        if((int)k%nx < points - 1) continue;               // the upstream end: the ghost points
+        const double P = std::hypot(W[k](0), W[k](1));
+        fs_weights r;
+        if(P > 0.0 && W[k](0) < -1.0e-9*P) r = sl.along((int)k, Vec3(W[k](0)/P, W[k](1)/P, 0.0), cols);
+        if(r.empty()) ++nline;
+        else w[k] = r;
+    }
+    return nline;
 }
 
 rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_options &opt) : o(opt), mesh(m)
@@ -1203,8 +1298,9 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             nu[k] = o.beach_strength*we1*std::min(r, 1.0)*std::min(r, 1.0);
         }
     // grid lines: arc length, the weights of d/dl: upwind fs_points-point (ghost points upstream: no disturbance) or, with the
-    // damping zones, central 3-point (one-sided at the ends)
-    std::vector<std::vector<std::pair<int, double>>> fdw(nF);
+    // damping zones, central 3-point (one-sided at the ends). With fs_cross upwind there too: the central difference carries
+    // waves of two to three panels without damping, and along a stream that crosses the rows it is not quite neutral: they grow
+    std::vector<fs_weights> fdw(nF);
     for(int j = 0; j < nyt; ++j)
     {
         std::vector<double> s(nx, 0.0);
@@ -1213,7 +1309,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         for(int i = 0; i < nx; ++i)
         {
             const int k = j*nx + i;
-            if(beach)
+            if(beach && !o.fs_cross)
             {
                 const int ia = i == 0 ? 1 : (i == nx - 1 ? i - 1 : i - 1), ib = i == 0 ? 2 : (i == nx - 1 ? i - 2 : i + 1);
                 double t[3] = {s[i], s[ia], s[ib]}, w[3];
@@ -1235,92 +1331,19 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     }
 
     // fs_cross: the differences along the stream (rankine_options::fs_cross), as weights of the derivative along a unit vector
-    std::vector<std::vector<std::pair<int, double>>> cdw, cdx;     // central, along W and along -x (the Kochin data)
+    std::vector<fs_weights> cdw, cdx;     // central, along W and along -x (the Kochin data)
     if(o.fs_cross)
     {
-        typedef std::vector<std::pair<int, double>> wlist;
-        // the point where the line through panel k's centre along d meets column i: its interpolation weights and its
-        // distance t along d; false: not on the water
-        auto meet = [&](int k, const Vec3 &d, int i, wlist &w, double &t)
-        {
-            const Vec3 &c = fs[k].c;
-            // the distance of the column's points from that line, with one sign along the column
-            auto off = [&](int j) {const Vec3 r = fs[j*nx + i].c - c; return r(0)*d(1) - r(1)*d(0);};
-            int j = std::min(k/nx, nyt - 2);
-            const double sg = off(j + 1) > off(j) ? 1.0 : -1.0;
-            while(j < nyt - 2 && sg*off(j + 1) < 0.0) ++j;
-            while(j > 0 && sg*off(j) > 0.0) --j;
-            const double e0 = sg*off(j), e1 = sg*off(j + 1);
-            if(!(e1 > e0) || e0 > 0.5*(e1 - e0) || -e1 > 0.5*(e1 - e0)) return false;
-            int a = j, n = 2;
-            if(nyt > 2)
-            {
-                n = 3;
-                if(j > 0 && (j == nyt - 2 || -e0 < e1)) a = j - 1;
-            }
-            double e[3];
-            for(int m = 0; m < n; ++m) e[m] = off(a + m);
-            w.clear();
-            t = 0.0;
-            for(int m = 0; m < n; ++m)
-            {
-                double f = 1.0;
-                for(int l = 0; l < n; ++l) if(l != m) f *= -e[l]/(e[m] - e[l]);
-                const int q = (a + m)*nx + i;
-                w.push_back({q, f});
-                t += f*(fs[q].c - c).dot(d);
-            }
-            return true;
-        };
-        auto diff = [&](int k, const std::vector<wlist> &p, const std::vector<double> &t)
-        {
-            // the derivative at t[0] = 0 (panel k) through the points p
-            double w[8];
-            fd_weights(t.data(), (int)t.size(), w);
-            wlist r = {{k, w[0]}};
-            for(size_t m = 1; m < t.size(); ++m) for(const auto &e : p[m]) r.push_back({e.first, w[m]*e.second});
-            return r;
-        };
-        auto central = [&](int k, const Vec3 &d)
-        {
-            const int i = k%nx, j = k/nx;
-            std::vector<wlist> p(1);
-            std::vector<double> t = {0.0};
-            for(int s = -1; s <= 1; s += 2)
-            {
-                wlist w; double tt;
-                if(i + s >= 0 && i + s < nx && meet(k, d, i + s, w, tt) && s*tt > 0.0) {p.push_back(w); t.push_back(tt);}
-            }
-            if(t.size() > 1) return diff(k, p, t);
-            // no such point: the gradient from the neighbours in the line and in the column
-            const int a = j*nx + std::max(0, i - 1), b = j*nx + std::min(nx - 1, i + 1);
-            const int c = std::max(0, j - 1)*nx + i, e = std::min(nyt - 1, j + 1)*nx + i;
-            const Vec3 l = fs[b].c - fs[a].c, m = fs[e].c - fs[c].c;
-            const double det = l(0)*m(1) - l(1)*m(0), fl = (d(0)*m(1) - d(1)*m(0))/det, fm = (d(1)*l(0) - d(0)*l(1))/det;
-            return wlist{{b, fl}, {a, -fl}, {e, fm}, {c, -fm}};
-        };
-        cdw.resize(nF); cdx.resize(nF);
-        int nline = 0;
+        std::vector<Vec3> fc(nF);
+        for(int k = 0; k < nF; ++k) fc[k] = fs[k].c;
+        const int nline = fs_stream_weights(fc, nx, Wf, o.fs_points, fdw);
+        const stream_lines sl{fc, nx, nyt};
+        cdw = fdw;
+        cdx.resize(nF);
         for(int k = 0; k < nF; ++k)
         {
-            cdx[k] = central(k, Vec3(-1.0, 0.0, 0.0));
-            cdw[k] = fdw[k];
-            if(!(Pl[k] > 1.0e-9*U) || !(Wf[k](0) < 0.0)) {++nline; continue;}
-            const Vec3 d = Wf[k]/Pl[k];
-            cdw[k] = central(k, d);
-            if(beach) {fdw[k] = cdw[k]; continue;}
-            const int i = k%nx;
-            if(i < o.fs_points - 1) continue;                  // the upstream end: the ghost points
-            std::vector<wlist> p(1);
-            std::vector<double> t = {0.0};
-            for(int m = 1; m < o.fs_points; ++m)
-            {
-                wlist w; double tt;
-                if(!meet(k, d, i - m, w, tt) || !(tt < t.back())) break;
-                p.push_back(w); t.push_back(tt);
-            }
-            if(t.size() > 1) fdw[k] = diff(k, p, t);
-            else ++nline;
+            cdx[k] = sl.central(k, Vec3(-1.0, 0.0, 0.0));
+            if(Pl[k] > 1.0e-9*U && Wf[k](0) < 0.0) cdw[k] = sl.central(k, Wf[k]/Pl[k]);
         }
         if(o.double_body)
             for(int k = 0; k < nF; ++k)

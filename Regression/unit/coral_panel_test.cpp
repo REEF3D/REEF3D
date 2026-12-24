@@ -3779,10 +3779,79 @@ static void test_rankine_fs_phizz()
           fmt("fs_phizz is the default: heave %.4f, with the keyword %.4f, no_fs_phizz %.4f; both together fail", h0, h1, h2));
 }
 
+// fs_stream_weights (the differences of fs_cross) on a grid about a blunt waterline, the stream uniform and so through the hull at
+// both ends, as a base flow faded to the uniform stream (the RIOS bulk carrier, fnpf-coral validation/34_fs_defaults): along the
+// stream where all its upstream points are on the water, else along the grid line; and a wave of two rows must not grow where the
+// stream crosses the rows between two columns
+static void test_fs_stream_weights()
+{
+    const double dx = 0.05;
+    const int nx = 64, ny = 6;
+    std::vector<Vec3> c;
+    for(int j = 0; j < ny; ++j)
+        for(int i = 0; i < nx; ++i)
+        {
+            const double x = 1.6 - (i + 0.5)*dx, b = std::fabs(x) < 1.0 ? 0.3*(1.0 - std::pow(x, 4)) : 0.0;
+            c.push_back(Vec3(x, b + dx*(j + 0.5)*(1.0 + 0.05*j), 0.0));
+        }
+    // on entry the weights along the grid line, three points upwind
+    std::vector<fs_weights> w0(c.size());
+    for(int k = 0; k < nx*ny; ++k)
+        if(k%nx > 1) {const double h = (c[k] - c[k - 1]).norm(); w0[k] = {{k, 1.5/h}, {k - 1, -2.0/h}, {k - 2, 0.5/h}};}
+    std::vector<fs_weights> w = w0;
+    // the uniform stream: it enters the grid through its outer edge ahead of the bow and through the hull at the stern
+    const int kept = fs_stream_weights(c, nx, std::vector<Vec3>(c.size(), Vec3(-1.0, 0.0, 0.0)), 3, w);
+    int in = 0, wrong = 0;
+    double lin = 0.0;
+    for(int k = 0; k < nx*ny; ++k)
+    {
+        if(k%nx < 2) continue;
+        bool water = true;
+        for(int m = 1; m < 3; ++m)
+        {
+            auto y = [&](int j) {return c[j*nx + k%nx - m](1);};
+            water = water && c[k](1) >= 1.5*y(0) - 0.5*y(1) && c[k](1) <= 1.5*y(ny - 1) - 0.5*y(ny - 2);
+        }
+        if(!water) ++in;
+        if((w[k] == w0[k]) == water) ++wrong;
+        double d = 0.0;
+        for(const auto &e : w[k]) d += e.second*(2.0*c[e.first](0) - 3.0*c[e.first](1) + 1.0);
+        if(water) lin = std::max(lin, std::fabs(d + 2.0));
+    }
+    check(kept == in && wrong == 0 && in >= 8 && lin < 1e-10,
+          fmt("fs_stream_weights: the grid line at the %.0f points whose upstream points are inside the hull or outside the grid, the stream "
+              "at all others; a linear field exact within %.1e there", in, lin));
+    // upwind, three points: the stream crosses 0.2 - 0.8 rows per column; a wave of two rows marched over 25 columns, the middle rows
+    const int mx = 28, my = 81;
+    std::vector<Vec3> q;
+    for(int j = 0; j < my; ++j) for(int i = 0; i < mx; ++i) q.push_back(Vec3(-dx*i, dx*j, 0.0));
+    double gain = 0.0;
+    for(double s : {0.2, 0.3, 0.4, 0.5, 0.6, 0.8})
+    {
+        std::vector<fs_weights> u(q.size());
+        fs_stream_weights(q, mx, std::vector<Vec3>(q.size(), Vec3(-1.0, s, 0.0)), 3, u);
+        std::vector<double> f(q.size(), 0.0);
+        for(int j = 0; j < my; ++j) for(int i = 0; i < 2; ++i) f[j*mx + i] = j%2 ? 1.0 : -1.0;
+        for(int i = 2; i < mx; ++i)
+            for(int j = 0; j < my; ++j)
+            {
+                double r = 0.0, wk = 0.0;
+                for(const auto &e : u[j*mx + i]) (e.first == j*mx + i ? wk : r) += e.first == j*mx + i ? e.second : e.second*f[e.first];
+                if(wk > 0.0) f[j*mx + i] = -r/wk;
+            }
+        // (rows the values at the two edges do not reach)
+        gain = std::max(gain, std::fabs(f[40*mx + 27]));
+    }
+    check(gain < 2.0, fmt("fs_stream_weights, upwind: a wave of two rows after 25 columns %.2f of its start (530 with the rows nearest "
+                          "to each point)", gain));
+}
+
 // fs_cross (rankine_options::fs_cross): W . grad of the free-surface condition along the stream, not along the grid line. A
 // blunt modified Wigley hull (Kashiwagi 2020: L 2.5, B 0.5, d 0.175 m), Fn 0.2, lambda/L 1.1, with fs_phizz: the condition
 // then conserves energy, on which Maruo's formula rests, and the far field of the free ship comes to the near field (measured
-// R/(rho g A^2 B^2/L) 8.7 - 9.7); dense and iterative agree; the slender Wigley III hardly changes; not with two ships
+// R/(rho g A^2 B^2/L) 8.7 - 9.7); dense and iterative agree; the slender Wigley III hardly changes; not with two ships. With the
+// damping zones as with the upwind radiation condition: until coral 224 the central difference there let waves of two to three
+// panels grow along the stream (far field 12.3 - 15 instead of 9 here, sigma 412 instead of 6 on the RIOS bulk carrier)
 static void test_rankine_fs_cross()
 {
     const double g = 9.81, rho = 1000.0;
@@ -3806,10 +3875,11 @@ static void test_rankine_fs_cross()
             }
         return h;
     };
-    auto run = [&](const panel_mesh &pm, double L, double Fn, double lam, double kyy, double zg, bool cross, int solver)
+    auto run = [&](const panel_mesh &pm, double L, double Fn, double lam, double kyy, double zg, bool cross, int solver, bool zones = false)
     {
         rankine_options ro;
         ro.rho = rho; ro.g = g; ro.fs_per_wave = 10; ro.verbose = false; ro.fs_phizz = true; ro.fs_cross = cross; ro.solver = solver;
+        if(zones) {ro.radiation = 2; ro.beach_width = 0.25;}
         seakeeping_options so;
         so.U = Fn*std::sqrt(g*L);
         so.cog = Vec3(0.0, 0.0, zg);
@@ -3831,6 +3901,11 @@ static void test_rankine_fs_cross()
     const double ds = std::max({std::fabs(b.raw/c.raw - 1.0), std::fabs(b.raw_near/c.raw_near - 1.0), std::abs(b.xi(2) - c.xi(2))/std::abs(c.xi(2)),
                                 std::abs(b.xi(4) - c.xi(4))/std::abs(c.xi(4))});
     check(ds < 3e-3, fmt("fs_cross: dense and iterative solver agree within %.1e (motions, far and near field)", ds));
+    const seakeeping_result z = run(pm, 2.5, 0.2, 1.1, 0.59, -0.03, true, 1, true);
+    check(std::max({std::fabs(z.raw/b.raw - 1.0), std::fabs(z.raw_near/b.raw_near - 1.0), std::fabs(z.raw_fixed/b.raw_fixed - 1.0),
+                    std::fabs(z.raw_near_fixed/b.raw_near_fixed - 1.0)}) < 0.1,
+          fmt("fs_cross with the damping zones, blunt hull: free, far / near %.2f / %.2f, held %.2f / %.2f", z.raw/n, z.raw_near/n, z.raw_fixed/n,
+              z.raw_near_fixed/n));
     panel_mesh w;
     w.append(panel_mesh::wigley(3.0, 0.3, 0.1875, 30, 6, 0.2), 0, 1.0, 0.0, Vec3::Zero());
     const seakeeping_result e = run(w, 3.0, 0.3, 1.5, 0.75, -0.0175, false, 1), f = run(w, 3.0, 0.3, 1.5, 0.75, -0.0175, true, 1);
@@ -4100,6 +4175,7 @@ int main()
     test_rankine_steady_wave();
     test_rankine_fs_dawson();
     test_rankine_fs_phizz();
+    test_fs_stream_weights();
     test_rankine_fs_cross();
     test_rankine_steady_surface();
     test_hull_cut();

@@ -1211,7 +1211,7 @@ strip (`wl_min_nh` 1.5 spoils it: -2090.9); without `kochin_strip` the option do
 Up to coral 216 W . grad along the grid lines took Dawson's 4 points upstream. The symbol of that difference has
 Re D = (1 - c)^2 (1 - 4 c)/(3 dx), c = cos(k dx): negative for every wave longer than 4.77 panels, which it feeds on the way
 downstream. With 3 points Re D = (1 - c)^2/dx, never negative. `fs_points 4` gives the former results. The damping zones keep
-their central difference; the steady solver's `fs_points` (default 4) is a separate option.
+their central difference (with `fs_cross` upwind there too, coral 230); the steady solver's `fs_points` (default 4) is a separate option.
 - Modified Wigley held fixed (fnpf-coral validation/29_fixed_modified_wigley, slender model, Fn 0.2, lambda/L 1.1), max |phi|
   next to the hull and the centre plane, bow to the end of the grid: 4 points 0.46 -> 10.1, 3 points 0.45 -> 0.65.
 - Its added resistance R/(rho g A^2 B^2/L), far / near, 12, 15, 18 panels per wave: 4 points 0.65 / 0.73, 1.21 / 0.62, 4.65 / -0.26;
@@ -1471,7 +1471,7 @@ Why the default (fnpf-coral validation/34_fs_defaults; rms deviation from the ex
 heave 9 -> 10, pitch 5 -> 4, σ 16 -> 7; Fn 0.40 heave 6 -> 2, pitch 12 -> 15, σ 6 -> 13; IIHR model mu 45 heave 26 -> 29, pitch 9 -> 11, mu 135
 heave 8 -> 5, mu 180 heave 6 -> 8, pitch 48 -> 50; RIOS heave 19 -> 20, pitch 15 -> 13, σ 34 -> 29; Wigley III Fn 0.3 heave 5 -> 7, pitch
 12 -> 14, σ 24 -> 26. It conserves energy (below) and mends the added resistance in short waves (KCS λ/L 0.5 -31 -> -11 %); the motions do not
-get better on the whole. `fs_cross` stays off: unstable on RIOS (λ/L 1.25).
+get better on the whole. `fs_cross` stays off (what made it fail on RIOS is fixed in coral 230, below).
 
 Unit test (Wigley III 30 x 6, Fn 0.3, λ/L 1.5): heave 1.008 -> 1.070 (measured 1.03), pitch 1.175 -> 1.165, Raw 1561 ->
 1283; dense and iterative within 4e-7; about the uniform stream nothing changes.
@@ -1486,18 +1486,19 @@ of the interaction with the incident wave. Without it both fields of the held sh
 3.45 / 5.82 -> 7.29 / 8.68 N/m2, the balance's error -2.5 -> -0.001 of 8.7; KCS σ (near field, faded flow, λ/L 0.5 / 1.15 / 1.33 / 1.5 / 2.0)
 1.72 / 9.66 / 8.49 / 5.77 / 2.12 -> 2.23 / 10.60 / 8.60 / 5.75 / 2.08 (measured 2.5 / 11.05 / 8.62 / 5.7 / 1.9). No gain on Wigley III against Journee.
 
-### W . grad along the stream (`fs_cross`; coral 219)
+### W . grad along the stream (`fs_cross`; coral 219, 225)
 
 `seakeeping ... method rankine fs_cross`: the free-surface condition has (W . grad)^2 phi. Without the option it is taken along the grid line,
 |W| d/dl (|W| phi_W), as if the stream followed the line (Dawson's). The lines are the waterline moved outwards; at a blunt bow the stream
 crosses them, an error that does not fall with the grid. With the option the difference's upstream points are where the line through the panel
 centre along W meets the grid's columns i - 1, i - 2 (`fs_points`), the values there interpolated between the rows (three-point, in the distance
-from that line). Where such a point is not on the water (more than half a cell inside the hull or outside the grid) the grid line as before
-(0 - 4 of 20000 points on the KVLCC2). With the damping zones the central difference the same way. Also W . grad W (the incident wave's forcing) and the
-Kochin data (there phi_xx along x). Uniform stream too. One ship; not with `pair`, `ships`, `steady_surface`. Off by default (then the results are
+from that line). Where one of these points is not on the water (more than half a cell inside the hull or outside the grid) the grid line as before
+(0 - 4 of 20000 points on the KVLCC2). The same upwind difference with the damping zones, in place of their central one (coral 230). Also W . grad W
+(the incident wave's forcing) and the Kochin data (there phi_xx along x), both central. Uniform stream too. One ship; not with `pair`, `ships`, `steady_surface`. Off by default (then the results are
 the former ones to the last digit).
 
-Measured with `fs_phizz` (validation/30_far_near_energy), without -> with:
+Measured with `fs_phizz` (validation/30_far_near_energy), without -> with (coral 219; the upwind rule of coral 230 moves the near field of the
+blunt hull by up to 2 %, of the KCS by up to 0.7 %; KVLCC2 not run again):
 - Kashiwagi's blunt modified Wigley, Fn 0.2, λ/L 1.1, R/(ρgA²B²/L): free, far / near 5.81 / 9.70 -> 9.16 / 9.26 (dynamometer 8.7 - 9.7), held 0.91 / 1.82
   -> 1.41 / 1.74; the error of the energy balance -0.18 -> -0.03. Slender one: free 10.91 / 13.06 -> 11.65 / 12.85 (11.5 - 12).
 - KVLCC2, Fn 0.142, λ/L 0.7, unfaded: the balance's error -0.40 -> +0.03 of its |H|² part; near field σ 3.18 - 3.22 on hulls of 100 - 220 stations and 8 -
@@ -1508,8 +1509,22 @@ Measured with `fs_phizz` (validation/30_far_near_energy), without -> with:
 - Where the ship moves (KVLCC2 λ/L 0.9 - 1.4, unfaded) σ stays 40 - 80 % above the measurement; there it grew with the hull mesh without the option
   (with it only 160 stations were run): not this term.
 
-Unit test `test_rankine_fs_cross` (blunt hull 48 x 8, 10 per wave): free, far / near 5.48 / 9.90 -> 8.59 / 9.48; dense and iterative within 2e-6;
-Wigley III heave 1.069 -> 1.075, pitch unchanged; refused with `pair`.
+Coral 230: the option failed with the damping zones (RIOS bulk carrier, Fn 0.18, tau 0.42 - 0.57; σ at λ/L 1.25 on 12 / 16 / 20 per wave 7.05 / 412 /
+7.33; fnpf-coral validation/34_fs_defaults). Cause and change:
+- The zones' central difference has no damping, not even for waves of 2.5 - 3 panels, which it carries as free waves (most of the short-wave power on
+  RIOS is at 0.71 and 0.80 of the Nyquist wave number). Along the grid line it neither damps nor feeds them; interpolated between the rows it feeds them. Worst
+  where the stream leaves the hull (the faded flow at the stern): the upstream point is inside the hull, was dropped, and the difference was a downwind one
+  (eigenvalues of W . grad down to -0.85 U/dx, source strength there 465 against 32). Without that alone σ is 6.6 / 6.5 / 9.2: the damping is what is missing.
+- The upwind difference of `fs_points` is taken with the zones too; σ 5.89 / 5.86 / 5.84, far field 5.31 on all three; λ/L 1.5
+  3.41 / 3.30 / 3.20, 2.0 0.52 / 0.50 / 0.49 (`fs_phizz` alone: 6.32 / 6.08 / 6.25, 3.37 / 3.26 / 3.44, 0.50 / 0.51 / 0.48). Along the grid line the
+  two differences give the same σ (6.10 central, 6.09 upwind; small grid).
+- The rows for the interpolation are one grid line's for both upstream columns, not the nearest to each point (a wave of two rows grew by up to 30 % per
+  column between them), and all upstream points must be on the water, else the grid line.
+- Without the option the results are the former ones to the last digit. With it and tau above `damping_tau` only the rows' rule changes them.
+
+Unit tests. `test_fs_stream_weights`: a grid about a blunt waterline with a stream through the hull: the grid line only where an upstream point is not
+on the water; a linear field exact; a wave of two rows after 25 columns 1.6 of its start (530 before). `test_rankine_fs_cross` (blunt hull 48 x 8, 10
+per wave): free, far / near 5.48 / 9.90 -> 8.80 / 9.63; with the damping zones 9.04 / 9.91 (coral 219: 14.98 / 10.14); dense and iterative within 2e-6; Wigley III heave 1.069 -> 1.075, pitch unchanged; refused with `pair`.
 
 ### The linearisation on the steady wave surface (`steady_surface`; 2026-12-21, not yet committed)
 
