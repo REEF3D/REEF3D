@@ -22,8 +22,8 @@ Author: Hans Bihs
 
 #include"fnpf_ice.h"
 #include"lexer.h"
-#include"fdm_fnpf.h"
 #include"ghostcell.h"
+#include"seastate_ice.h"
 #include<algorithm>
 
 void fnpf_ice::kinematics(fnpf_ice_floe &fl)
@@ -175,7 +175,51 @@ double fnpf_ice::coverage(lexer *p, const fnpf_ice_floe &fl, int ii, int jj) con
     return sum/double(nsub*nsub);
 }
 
-void fnpf_ice::footprint(lexer *p, fdm_fnpf *c)
+double fnpf_ice::coverage_exact(lexer *p, const fnpf_ice_floe &fl, int ii, int jj, double &xc, double &yc) const
+{
+    // share of the cell area under the floe: the footprint polygon cut to the cell, and the centroid of that part, where
+    // its loads act (the cell centre can lie far outside of a small floe)
+    const double x0 = p->XN[ii+marge], x1 = p->XN[ii+1+marge];
+
+    if(is2D)
+    {
+    const double a = MAX(x0,fl.bbox[0]), b = MIN(x1,fl.bbox[1]);
+    xc = 0.5*(a+b);
+    return MAX(0.0,b-a)/(x1-x0);
+    }
+
+    const double y0 = p->YN[jj+marge], y1 = p->YN[jj+1+marge];
+
+    if(x1<=fl.bbox[0] || x0>=fl.bbox[1] || y1<=fl.bbox[2] || y0>=fl.bbox[3])
+    return 0.0;
+
+    vector<double> ax,ay,bx,by;
+    clip_halfplane(fl.wx,fl.wy,1.0,0.0,x1, 1.0,ax,ay);
+    clip_halfplane(ax,ay,1.0,0.0,x0,-1.0,bx,by);
+    clip_halfplane(bx,by,0.0,1.0,y1, 1.0,ax,ay);
+    clip_halfplane(ax,ay,0.0,1.0,y0,-1.0,bx,by);
+
+    // relative to the first vertex: small areas far from the origin
+    double A=0.0, sx=0.0, sy=0.0;
+    const int n=int(bx.size());
+    for(int q=1; q+1<n; ++q)
+    {
+    const double ax_ = bx[q]-bx[0], ay_ = by[q]-by[0];
+    const double cx_ = bx[q+1]-bx[0], cy_ = by[q+1]-by[0];
+    const double t = 0.5*(ax_*cy_-cx_*ay_);
+    A  += t;
+    sx += t*(ax_+cx_)/3.0;
+    sy += t*(ay_+cy_)/3.0;
+    }
+    if(A==0.0)
+    return 0.0;
+
+    xc = bx[0] + sx/A;
+    yc = by[0] + sy/A;
+    return fabs(A)/((x1-x0)*(y1-y0));
+}
+
+void fnpf_ice::footprint(lexer *p)
 {
     cell.clear();
     
@@ -191,6 +235,11 @@ void fnpf_ice::footprint(lexer *p, fdm_fnpf *c)
         
         // taper at most a quarter of the floe width, small floes keep a sharper edge
         fl.tap = MIN(taper, 0.25*fl.wmin);
+
+        // planar floes of a few cells and less: no taper, the exact share of every cell
+        const bool exact = planar==1 && (is2D ? fl.area/fl.width2D : fl.wmin) < 4.0*dxmean;
+        if(exact)
+        fl.tap = 0.0;
         const double tp = fl.tap;
         
         // local cell range of the bounding box
@@ -212,7 +261,9 @@ void fnpf_ice::footprint(lexer *p, fdm_fnpf *c)
         {
             PSLICECHECK4
             {
-            const double phi = coverage(p,fl,i,j);
+            double xc = p->XP[IP];
+            double yc = is2D ? fl.x[1] : p->YP[JP];
+            const double phi = exact ? coverage_exact(p,fl,i,j,xc,yc) : coverage(p,fl,i,j);
             
             if(phi>1.0e-12)
             {
@@ -226,8 +277,8 @@ void fnpf_ice::footprint(lexer *p, fdm_fnpf *c)
             e.off = 0.0;
             e.area = is2D ? p->DXN[IP]*fl.width2D : p->DXN[IP]*p->DYN[JP];
             
-            e.xc = p->XP[IP];
-            e.yc = is2D ? fl.x[1] : p->YP[JP];
+            e.xc = xc;
+            e.yc = yc;
             cell.push_back(e);
             }
             }
@@ -341,13 +392,22 @@ void fnpf_ice::footprint(lexer *p, fdm_fnpf *c)
     pgc_->gcsl_start4(p,dtot,50);
 }
 
-void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
+void fnpf_ice::stage_forces(lexer *p, slice &K, slice &eta)
 {
     // per floe: F[3], M[3], Awet, net overwash inflow
-    const int nv = 10;
+    // planar floes: and the moments of the surface plane under the floe
+    const int nv = planar ? 20 : 10;
     vector<double> sum(nv*floe.size(),0.0);
     const double wrk = (stage<=nstage) ? rkweight() : 0.0;
     
+    // drag of the floes on the water, where the model carries it
+    if(tauwx!=nullptr)
+    SLICELOOP4
+    {
+    (*tauwx)(i,j) = 0.0;
+    (*tauwy)(i,j) = 0.0;
+    }
+
     for(auto &e : cell)
     {
         i=e.i;
@@ -371,6 +431,55 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         
         double arg = pwe + fl.klid*(wd + eta(i,j) - zb) + fl.clid*(etat(i,j) - zbt);
         
+        // planar floes: the weight, on the surface as it is
+        if(planar==1)
+        {
+        arg = pwe;
+
+        const double w = e.phi*e.area;
+        const double rx = e.xc - fl.x[0];
+        const double ry = is2D ? 0.0 : e.yc - fl.x[1];
+        const double ze = wd + eta(i,j) + dtot(i,j);
+        s[10] += w;
+        s[11] += w*rx;
+        s[12] += w*ry;
+        s[13] += w*rx*rx;
+        s[14] += w*rx*ry;
+        s[15] += w*ry*ry;
+        s[16] += w*ze;
+        s[17] += w*ze*rx;
+        s[18] += w*ze*ry;
+
+        // grounded: the part of the weight the water is too shallow to carry
+        const double dgr = draft_eff(fl) - (water_depth(p,i,j) + eta(i,j) + dtot(i,j));
+        if(dgr>0.0)
+        s[19] += rhow*g*MIN(dgr,draft_eff(fl))*w;
+        }
+
+        // Coriolis force on the floe (W 211), spread over its footprint as its mass
+        if(!is2D && fl.type==0)
+        {
+        const double fc = coriolis(i,j);
+        if(fc!=0.0)
+        {
+        const double me = (fl.rho*fl.h + rhow*ho)*e.phi*e.area;
+        s[0] += me*fc*fl.v[1];
+        s[1] -= me*fc*fl.v[0];
+        }
+        }
+
+        // force of the waves on the ice (SEASTATE)
+        {
+        if(fl.type==0 && pwaves!=nullptr)
+        {
+        const double wx = pwaves->tx(i,j), wy = pwaves->ty(i,j);
+        const double A = e.phi*e.area;
+        s[0] += A*wx;
+        s[1] += is2D ? 0.0 : A*wy;
+        s[5] += (e.xc - fl.x[0])*A*wy - (e.yc - fl.x[1])*A*wx;
+        }
+        }
+
         // The net load a floe can carry is its full-submergence buoyancy (plus the water on its top):
         // where the surface stands above the floe top (a pitching edge under a crest), the stiff lid
         // spring would otherwise press the surface down by k*(eta - z_b) >> rho_w*g*h and squeeze out a
@@ -431,8 +540,10 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         const double rz = zbottom(fl,e.xc,e.yc) + e.off + fl.h - fl.x[2];
         const double upx = fl.v[0] + fl.w[1]*rz - fl.w[2]*ry;
         const double upy = is2D ? 0.0 : fl.v[1] + fl.w[2]*rx - fl.w[0]*rz;
-        const double du = Uwx - upx;
-        const double dv = Uwy - upy;
+        double ua,va;
+        air_velocity(p,i,j,ua,va);
+        const double du = ua - upx;
+        const double dv = is2D ? 0.0 : va - upy;
         const double mag = sqrt(du*du + dv*dv);
         const double fx = rhoa*Cai*A*mag*du;
         const double fy = rhoa*Cai*A*mag*dv;
@@ -461,14 +572,24 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         const double rx = e.xc - fl.x[0];
         const double ry = e.yc - fl.x[1];
         const double rz = zbottom(fl,e.xc,e.yc) + e.off + 0.5*d - fl.x[2];
-        const double us = c->Fx(i,j) - c->Ex(i,j)*c->Fz(i,j);
-        const double vs = is2D ? 0.0 : c->Fy(i,j) - c->Ey(i,j)*c->Fz(i,j);
+        double us,vs;
+        surface_velocity(p,i,j,us,vs);
+        if(pwaves!=nullptr)
+        {
+        us += pwaves->us(i,j);
+        vs += pwaves->vs(i,j);
+        }
         const double upx = fl.v[0] + fl.w[1]*rz - fl.w[2]*ry;
         const double upy = is2D ? 0.0 : fl.v[1] + fl.w[2]*rx - fl.w[0]*rz;
         const double dun = (us - upx)*nx + (vs - upy)*ny;
         const double fn  = 0.5*rhow*Ce*d*len*fabs(dun)*dun;
         const double fx = fn*nx;
         const double fy = fn*ny;
+        if(tauwx!=nullptr)
+        {
+        (*tauwx)(i,j) -= fx/e.area;
+        (*tauwy)(i,j) -= fy/e.area;
+        }
         s[0] += fx;
         s[1] += fy;
         s[3] += -rz*fy;
@@ -477,6 +598,31 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         }
         }
         
+        // Form drag of floes smaller than a few cells (no taper): the same edge pressure integrated around a disc of the
+        // floe area, F = 1/2 rho_w C_e d (4/3) D |du| du, spread over the footprint
+        if(Ce>0.0 && fl.type==0 && fl.tap<=0.0 && fl.area>0.0)
+        {
+        double us,vs;
+        surface_velocity(p,i,j,us,vs);
+        if(pwaves!=nullptr)
+        {
+        us += pwaves->us(i,j);
+        vs += pwaves->vs(i,j);
+        }
+        const double du = us - fl.v[0], dv = is2D ? 0.0 : vs - fl.v[1];
+        const double le = is2D ? 2.0*fl.width2D : 4.0/3.0*2.0*sqrt(fl.area/PI);
+        const double cf_ = 0.5*rhow*Ce*draft_eff(fl)*le/fl.area*e.phi*sqrt(du*du + dv*dv);
+        const double A = e.area;
+        s[0] += cf_*A*du;
+        s[1] += cf_*A*dv;
+        s[5] += (e.xc - fl.x[0])*cf_*A*dv - (e.yc - fl.x[1])*cf_*A*du;
+        if(tauwx!=nullptr)
+        {
+        (*tauwx)(i,j) -= cf_*du;
+        (*tauwy)(i,j) -= cf_*dv;
+        }
+        }
+
         // Overwash over the outer half of the edge taper (phi <= 1/2, a band of width tap along the edge,
         // so each cell carries the edge length A/tap). Outside level: surface without the equilibrium
         // depression of the footprint. Weir flow onto the top when it stands above top + h_o, off the
@@ -504,8 +650,13 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         const double rx = e.xc - fl.x[0];
         const double ry = e.yc - fl.x[1];
         const double rz = zt - fl.x[2];
-        const double us = c->Fx(i,j) - c->Ex(i,j)*c->Fz(i,j);
-        const double vs = is2D ? 0.0 : c->Fy(i,j) - c->Ey(i,j)*c->Fz(i,j);
+        double us,vs;
+        surface_velocity(p,i,j,us,vs);
+        if(pwaves!=nullptr)
+        {
+        us += pwaves->us(i,j);
+        vs += pwaves->vs(i,j);
+        }
         const double upx = fl.v[0] + fl.w[1]*rz - fl.w[2]*ry;
         const double upy = is2D ? 0.0 : fl.v[1] + fl.w[2]*rx - fl.w[0]*rz;
         const double fx = rhow*q*(us - upx);
@@ -552,8 +703,13 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         // ice-water skin drag on the relative horizontal velocity at the surface
         if(Cd>0.0)
         {
-        const double us = c->Fx(i,j) - c->Ex(i,j)*c->Fz(i,j);
-        const double vs = is2D ? 0.0 : c->Fy(i,j) - c->Ey(i,j)*c->Fz(i,j);
+        double us,vs;
+        surface_velocity(p,i,j,us,vs);
+        if(pwaves!=nullptr)
+        {
+        us += pwaves->us(i,j);
+        vs += pwaves->vs(i,j);
+        }
         
         const double upx = fl.v[0] + fl.w[1]*rz - fl.w[2]*ry;
         const double upy = fl.v[1] + fl.w[2]*rx - fl.w[0]*rz;
@@ -564,6 +720,11 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         
         fx += rhow*Cd*A*mag*du;
         fy += rhow*Cd*A*mag*dv;
+        if(tauwx!=nullptr)
+        {
+        (*tauwx)(i,j) -= rhow*Cd*e.phi*mag*du;
+        (*tauwy)(i,j) -= rhow*Cd*e.phi*mag*dv;
+        }
         }
         
         s[0] += fx;
@@ -607,7 +768,85 @@ void fnpf_ice::stage_forces(lexer *p, fdm_fnpf *c, slice &K, slice &eta)
         else
         fl.hoe = ho;
         }
+
+        if(planar==1 && fl.type==0)
+        {
+        surface_plane(p,s+10,fl);
+        fl.Ngr = s[19];
+        }
     }
+}
+
+void fnpf_ice::attach_waves(lexer *p, seastate_f *pwave)
+{
+    if(pwaves==nullptr)
+    pwaves = new ice_waves(p,pwave,true);
+}
+
+void fnpf_ice::wave_fields(lexer *p)
+{
+    // concentration (the sum of the coverages, at most 1), mean thickness and floe diameter of the ice in the cells
+    if(pwaves==nullptr)
+    return;
+
+    SLICELOOP4
+    {
+    pwaves->c(i,j) = 0.0;
+    pwaves->h(i,j) = 0.0;
+    pwaves->D(i,j) = 0.0;
+    }
+
+    for(auto &e : cell)
+    if(floe[e.f].type==0)
+    {
+    pwaves->c(e.i,e.j) += e.phi;
+    pwaves->h(e.i,e.j) += e.phi*floe[e.f].h;
+    pwaves->D(e.i,e.j) += e.phi*(is2D ? floe[e.f].area/floe[e.f].width2D : 2.0*sqrt(floe[e.f].area/PI));
+    }
+
+    SLICELOOP4
+    if(pwaves->c(i,j)>0.0)
+    {
+    pwaves->h(i,j) /= pwaves->c(i,j);
+    pwaves->D(i,j) /= pwaves->c(i,j);
+    if(pwaves->D(i,j) >= (is2D ? p->DXN[IP] : MIN(p->DXN[IP],p->DYN[JP])))
+    pwaves->D(i,j) = 0.0;
+    pwaves->c(i,j) = MIN(1.0,pwaves->c(i,j));
+    }
+}
+
+void fnpf_ice::surface_plane(lexer *p, const double *m, fnpf_ice_floe &fl)
+{
+    // Planar floes: the plane z = z0 + a rx + b ry of the surface (without the depression of the floes) under
+    // the footprint by weighted least squares; m: sum w, w rx, w ry, w rx^2, w rx ry, w ry^2, w z, w z rx, w z ry
+    if(m[0]<=0.0)
+    return;
+
+    const double xm = m[1]/m[0], ym = m[2]/m[0], zm = m[6]/m[0];
+    const double cxx = m[3]/m[0] - xm*xm;
+    const double cxy = m[4]/m[0] - xm*ym;
+    const double cyy = m[5]/m[0] - ym*ym;
+    const double czx = m[7]/m[0] - zm*xm;
+    const double czy = m[8]/m[0] - zm*ym;
+
+    double a=0.0, b=0.0;
+    const double det = cxx*cyy - cxy*cxy;
+
+    // a floe in one or two cells has no plane (the centroids of its parts in one point or on one line): level only
+    const double r2 = 1.0e-3*fl.rbound*fl.rbound;
+
+    if(is2D)
+    a = (cxx>r2) ? czx/cxx : 0.0;
+
+    else if(cxx+cyy>r2 && det>1.0e-3*(cxx+cyy)*(cxx+cyy))
+    {
+    a = (czx*cyy - czy*cxy)/det;
+    b = (czy*cxx - czx*cxy)/det;
+    }
+
+    fl.sf[0] = zm - a*xm - b*ym;
+    fl.sf[1] = MAX(-0.5,MIN(0.5,a));
+    fl.sf[2] = MAX(-0.5,MIN(0.5,b));
 }
 
 void fnpf_ice::quat_to_matrix(const double *q, double (*R)[3])

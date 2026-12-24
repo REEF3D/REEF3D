@@ -174,12 +174,12 @@ reefrun_ckpt& driver::ckpt()
             ck.blob("sixdof_void",sd);
         }
 
-        // FNPF ice floes (A 380): global, rank 0's state
-        if(p->A10==3 && pfice!=nullptr)
+        // ice floes (A 380): global, rank 0's state
+        if(pfice!=nullptr)
         {
             vector<double> is;
             pfice->ckpt_state(is);
-            ck.blob("fnpf_ice",is);
+            ck.blob(p->A10==3 ? "fnpf_ice" : "ice",is);
         }
 
         // REEF3D::CORAL (the same on all ranks), its outputs on disk up to the checkpoint
@@ -354,9 +354,10 @@ reefrun_ckpt& driver::ckpt()
             return false;
         }
 
-        // FNPF ice floes (A 380)
-        if(p->A10==3 && pfice!=nullptr)
-        if(!ck.has("fnpf_ice") || !pfice->ckpt_restore(p,ck.get_blob("fnpf_ice")))
+        // ice floes (A 380)
+        const char *icen = p->A10==3 ? "fnpf_ice" : "ice";
+        if(pfice!=nullptr)
+        if(!ck.has(icen) || !pfice->ckpt_restore(p,ck.get_blob(icen)))
         {
             msg = "the checkpoint has no ice floe state that fits this run (A 380)";
             return false;

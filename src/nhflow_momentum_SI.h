@@ -637,6 +637,11 @@ private:
     slice1 shx;
     slice2 shy;
     void ship_step(lexer*, fdm_nhf*, ghostcell*);
+    void ship_faces(lexer*, ghostcell*);
+
+    // ice floes (A 380, nhflow_ice): their lid pressure, added to the level shL
+    void ice_step(lexer*, fdm_nhf*, ghostcell*);
+    bool surfp = false;     // a pressure on the surface (ship or ice): shx, shy set
 
     // nets (X 320, net_interface::dlm_nhflow; nhflow_momentum_SI_6dof.cpp): the forces of the net elements on the fluid
     // (Fext, Gext, Hext) once per step at its start (fixed nets: net_step; on a floating body: fb_step), kept for every

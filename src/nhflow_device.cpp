@@ -240,6 +240,7 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->P133>0 || p->P134>0,"run-up output (P 133, P 134)");
     no(p->P186>0,"averaged surface output (P 186)");
     no(d->Fext!=nullptr || d->Gext!=nullptr || d->Hext!=nullptr,"external momentum sources");
+    no(p->A380>0,"ice floes (A 380)");
     no(d->zeta!=nullptr || d->hull!=nullptr,"a hull on the water (X 13 2)");
     // met_forcing with the Coriolis force only (W 211 without W 200): on the device
     no(d->wave!=nullptr || (d->met!=nullptr && (d->met->wind || d->met->pressure)) || d->slide!=nullptr || d->thinbody!=nullptr,

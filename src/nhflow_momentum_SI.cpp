@@ -60,6 +60,7 @@ Architect: Hans Bihs
 #include"nhflow_tracer_SI.h"
 #include"nhflow_forcing.h"
 #include"nhflow_fsf_body.h"
+#include"nhflow_ice.h"
 #include<cstring>
 #include<sys/stat.h>
 #include<sys/types.h>
@@ -810,6 +811,10 @@ void nhflow_momentum_SI::step_single(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflo
     // the ship pressure (X 10 3): the ship to t^{n+1}, the level of its pressure over the step
     if(shipon)
     ship_step(p,d,pgc);
+
+    // ice floes (A 380): the floes to t^{n+1}, the level of their pressure
+    if(d->ice!=nullptr)
+    ice_step(p,d,pgc);
 
     // nets (X 320): the forces of the net elements with the velocities of t^n (on a floating body from fb_step), kept
     // for every predictor stage and pass
@@ -2396,6 +2401,8 @@ void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     pmet->source_nhflow(p,pgc,d->F,0,WL0,lfull(p,UHs,0),lfull(p,VHs,1));   // read only
     if(d->wave!=nullptr)
     d->wave->u_source(p,d);
+    if(d->ice!=nullptr)
+    d->ice->drag(p,d,0,d->F);
     irhs(p,d,pgc);
 
     if(FSx!=nullptr)
@@ -2409,6 +2416,8 @@ void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     pmet->source_nhflow(p,pgc,d->G,1,WL0,lfull(p,UHs,0),lfull(p,VHs,1));   // read only
     if(d->wave!=nullptr)
     d->wave->v_source(p,d);
+    if(d->ice!=nullptr)
+    d->ice->drag(p,d,1,d->G);
     jrhs(p,d,pgc);
 
     if(FSy!=nullptr)
@@ -3423,7 +3432,7 @@ void nhflow_momentum_SI::si_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc)
         alx(i,j) += p->DZN[KP]*Rx[PIJK];
         }
 
-        qxE(i,j) = qh - dt*g*Hx(i,j)*alx(i,j)*((1.0-theta)*gx0(i,j) + theta*cx0(i,j) + (shipon ? shx(i,j) : 0.0));
+        qxE(i,j) = qh - dt*g*Hx(i,j)*alx(i,j)*((1.0-theta)*gx0(i,j) + theta*cx0(i,j) + (surfp ? shx(i,j) : 0.0));
 
         K = dissipation(p,qxn(i,j),Hx(i,j),dn);
 
@@ -3545,7 +3554,7 @@ void nhflow_momentum_SI::si_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc)
         aly(i,j) += p->DZN[KP]*Ry[PIJK];
         }
 
-        qyE(i,j) = qh - dt*g*Hy(i,j)*aly(i,j)*((1.0-theta)*gy0(i,j) + theta*cy0(i,j) + (shipon ? shy(i,j) : 0.0));
+        qyE(i,j) = qh - dt*g*Hy(i,j)*aly(i,j)*((1.0-theta)*gy0(i,j) + theta*cy0(i,j) + (surfp ? shy(i,j) : 0.0));
 
         K = dissipation(p,qyn(i,j),Hy(i,j),dn);
 
@@ -3773,7 +3782,7 @@ void nhflow_momentum_SI::face_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(Hx(i,j)>0.0)
         {
         G1 = (etaI(i+1,j) - etaI(i,j))/fdn(p,1,i,j) + cx0(i,j);
-        G = dt*g*Hx(i,j)*(theta*G1 + (1.0-theta)*gx0(i,j) + (shipon ? shx(i,j) : 0.0));
+        G = dt*g*Hx(i,j)*(theta*G1 + (1.0-theta)*gx0(i,j) + (surfp ? shx(i,j) : 0.0));
 
             for(k=0;k<p->knoz;++k)
             {
@@ -3804,7 +3813,7 @@ void nhflow_momentum_SI::face_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(Hy(i,j)>0.0)
         {
         G1 = (etaI(i,j+1) - etaI(i,j))/fdn(p,2,i,j) + cy0(i,j);
-        G = dt*g*Hy(i,j)*(theta*G1 + (1.0-theta)*gy0(i,j) + (shipon ? shy(i,j) : 0.0));
+        G = dt*g*Hy(i,j)*(theta*G1 + (1.0-theta)*gy0(i,j) + (surfp ? shy(i,j) : 0.0));
 
             for(k=0;k<p->knoz;++k)
             {
@@ -4156,9 +4165,9 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
         wsum = MAX(we + ww + wx1,1.0);
 
         gu = (dt*g*(ww*Hx(i-1,j)*(theta*((etaI(i,j) - etaI(i-1,j))/p->DXP[IM1] + (hoX ? cx0(i-1,j) : 0.0)) + (1.0-theta)*gx0(i-1,j)
-                            + (shipon ? shx(i-1,j) : 0.0))
+                            + (surfp ? shx(i-1,j) : 0.0))
                   + we*Hx(i,j)*(theta*((etaI(i+1,j) - etaI(i,j))/p->DXP[IP] + (hoX ? cx0(i,j) : 0.0)) + (1.0-theta)*gx0(i,j)
-                                + (shipon ? shx(i,j) : 0.0)))
+                                + (surfp ? shx(i,j) : 0.0)))
               + (wx1>0.0 ? wx1*wfor(FSx,Bx) : 0.0))/wsum;
         gv = 0.0;
 
@@ -4170,9 +4179,9 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
             wsum = MAX(we + ww + wy1,1.0);
 
             gv = (dt*g*(ww*Hy(i,j-1)*(theta*((etaI(i,j) - etaI(i,j-1))/p->DYP[JM1] + (hoX ? cy0(i,j-1) : 0.0)) + (1.0-theta)*gy0(i,j-1)
-                                + (shipon ? shy(i,j-1) : 0.0))
+                                + (surfp ? shy(i,j-1) : 0.0))
                       + we*Hy(i,j)*(theta*((etaI(i,j+1) - etaI(i,j))/p->DYP[JP] + (hoX ? cy0(i,j) : 0.0)) + (1.0-theta)*gy0(i,j)
-                                    + (shipon ? shy(i,j) : 0.0)))
+                                    + (surfp ? shy(i,j) : 0.0)))
                   + (wy1>0.0 ? wy1*wfor(FSy,By) : 0.0))/wsum;
             }
 

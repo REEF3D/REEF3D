@@ -80,6 +80,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"nhflow_ice.h"
 #include"6DOF.h"
 #include"vrans_definitions.h"
 #include<cmath>
@@ -423,6 +424,26 @@ void nhflow_momentum_SI::ship_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const double ps = first ? shL(i,j) : 0.5*(shA(i,j) + shL(i,j));
     shL(i,j) = -ps/(p->W1*g);
     }
+
+    ship_faces(p,pgc);
+}
+
+void nhflow_momentum_SI::ice_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    // the pressure of the floes p/(rho g) joins the level of the ship (none without a ship)
+    if(!shipon)
+    for(i=p->imin; i<p->imin+p->imax; ++i)
+    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
+    shL(i,j) = 0.0;
+
+    d->ice->step_SI(p,d,pgc,shL);
+
+    ship_faces(p,pgc);
+}
+
+void nhflow_momentum_SI::ship_faces(lexer *p, ghostcell *pgc)
+{
+    surfp = true;
 
     exchange4(p,pgc,shL);
 

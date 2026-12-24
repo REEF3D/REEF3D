@@ -97,7 +97,7 @@ void fnpf_ice::read_file(lexer *p)
 
     if(!in.is_open())
     {
-    cout<<"!!! FNPF ice (A 380): could not open ice_floes.dat !!!"<<endl;
+    cout<<"!!! "<<mdl<<" ice (A 380): could not open ice_floes.dat !!!"<<endl;
     return;
     }
 
@@ -229,7 +229,7 @@ void fnpf_ice::read_file(lexer *p)
         }
         
         else
-        cout<<"FNPF ice: unknown entry '"<<key<<"' in ice_floes.dat, line "<<lnum<<endl;
+        cout<<mdl<<" ice: unknown entry '"<<key<<"' in ice_floes.dat, line "<<lnum<<endl;
     }
 
     in.close();
@@ -428,7 +428,7 @@ void fnpf_ice::floe_field(lexer *p, double xs, double xe, double ys, double ye, 
     }
 
     if(p->mpirank==0)
-    cout<<"FNPF ice: floe field with "<<floe.size()-n0<<" floes, concentration "<<acov/MAX(atot,1.0e-20)<<" (target "<<conc<<")"<<endl;
+    cout<<mdl<<" ice: floe field with "<<floe.size()-n0<<" floes, concentration "<<acov/MAX(atot,1.0e-20)<<" (target "<<conc<<")"<<endl;
 }
 
 void fnpf_ice::geometry(fnpf_ice_floe &fl)

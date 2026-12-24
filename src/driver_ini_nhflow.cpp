@@ -44,6 +44,7 @@ Author: Hans Bihs
 #include"nhflow_header.h"
 #include"nhflow_thinbody.h"
 #include"seastate_nhflow.h"
+#include"nhflow_ice.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -86,6 +87,15 @@ void driver::driver_ini_nhflow()
 	pflow->discharge_nhflow(p,d,pgc);
     pflow->wavegen_precalc_nhflow(p,d,pgc);
     
+    // ice floes (A 380): read, place at the equilibrium draft, depress eta under the footprints
+    if(p->A380>0)
+    {
+    nhflow_ice::check(p,pgc);
+    d->ice = new nhflow_ice(p,d,pgc);
+    pfice = d->ice;
+    d->ice->ini(p,d,pgc);
+    }
+
     SLICELOOP4
     d->WL(i,j) = d->eta(i,j) + d->depth(i,j);
     
@@ -248,6 +258,9 @@ void driver::driver_ini_nhflow()
 
     // the time step of the first step from the initial fields (A 510 11/12/13)
     pnhfstep->ini_end(p,d,pgc);
+
+    if(d->ice!=nullptr)
+    d->ice->timestep(p,d,pgc);
 
     // restart from the latest checkpoint (I 45), on any decomposition
     if(p->I45==1)

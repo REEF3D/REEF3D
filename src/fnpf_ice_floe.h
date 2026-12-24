@@ -89,6 +89,8 @@ struct fnpf_ice_floe
     double Afp = 0.0;               // loaded footprint area sum(phi*A) after the rescale (less than area when cut by the domain)
     double qo = 0.0;                // net overwash inflow of the step, RK-weighted [m^3/s]
     int ncontact = 0;
+    double Ngr = 0.0;               // planar floes: weight on the bed where the water is shallower than the draft [N]
+    double sf[3] = {0.0};           // planar floes: level of the surface at the centre of mass and its slopes in x and y
 };
 
 #endif
