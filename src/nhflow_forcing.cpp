@@ -28,7 +28,7 @@ Author: Hans Bihs
 #include"nhflow_geometry.h"
 #include"6DOF.h"
 #include"vrans.h"
-#include"rodtree_coupling.h"
+#include"coral/reef3d/coral_rodtree_link.h"
 #include"fem_coupling.h"
 #include"dem.h"
 #include"nhflow_hullbody.h"
@@ -52,7 +52,7 @@ nhflow_forcing::nhflow_forcing(lexer *p, fdm_nhf *d, ghostcell *pgc) : nhflow_ge
     
     prodtree = nullptr;
     if(p->Z20>0)
-    prodtree = new rodtree_coupling(p,pgc);
+    prodtree = new coral_rodtree_link(p,pgc);
     
     pfem = nullptr;
     if(p->Z30>0)

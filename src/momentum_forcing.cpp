@@ -30,7 +30,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"turbulence.h"
 #include"fsi_interface.h"
-#include"rodtree_coupling.h"
+#include"coral/reef3d/coral_rodtree_link.h"
 #include"fem_coupling.h"
 #include"dem.h"
 #include"sediment.h"
@@ -85,7 +85,7 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         if(p->Z20>0 && p->amr_patch==0)
         {
             if(prodtree==nullptr)
-            prodtree = new rodtree_coupling(p,pgc);
+            prodtree = new coral_rodtree_link(p,pgc);
             
             prodtree->start_cfd(p,a,pgc,alpha,u,v,w,fx,fy,fz,final);
         }

@@ -35,7 +35,7 @@ Architect: Hans Bihs
 #include"heaviside.h"
 #include"interface_width.h"
 #include"momentum_rk.h"
-#include"rodtree_coupling.h"
+#include"coral/reef3d/coral_rodtree_link.h"
 #include"pjm_corr.h"
 #include"poisson_pcorr.h"
 #include"convection.h"
@@ -295,7 +295,7 @@ void cfd_amr::net_forces()
 }
 
 // --------------------------------------------------------------------- rod trees
-//  The rod trees (Z 20) live on level 0 (momentum_forcing, rodtree_coupling::start_cfd): sampled
+//  The rod trees (Z 20) live on level 0 (momentum_forcing, coral_rodtree_link::start_cfd): sampled
 //  there, loaded, their reaction spread to the faces of level 0, advanced in the final stage.  With
 //  the refinement every point takes the velocity of the patch whose leaf cells hold it (the level of
 //  kernel_level, as the kernel of the nets), sampled before the momentum of level 0 (the velocity of
@@ -304,7 +304,7 @@ void cfd_amr::net_forces()
 //  with the kernel of net_forces, so the momentum of the patches in the same stage takes it.
 void cfd_amr::rod_sample()
 {
-    rodtree_coupling *rc = mom0->rodtrees();
+    coral_rodtree_link *rc = mom0->rodtrees();
     if(rc==nullptr)
     return;
 
@@ -339,7 +339,7 @@ void cfd_amr::rod_sample()
 
 void cfd_amr::rod_forces()
 {
-    rodtree_coupling *rc = mom0->rodtrees();
+    coral_rodtree_link *rc = mom0->rodtrees();
     if(rc==nullptr)
     return;
 

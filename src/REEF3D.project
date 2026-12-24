@@ -940,6 +940,7 @@
           <File Name="coral/structure/coral_blade_table.h"/>
           <File Name="coral/structure/coral_drivetrain.h"/>
           <File Name="coral/structure/coral_pitch_actuator.h"/>
+          <File Name="coral/structure/coral_rodtree.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Linear">
           <File Name="coral/linear/README.md"/>
@@ -1065,6 +1066,7 @@
           <File Name="coral/reef3d/coral_cages.h"/>
           <File Name="coral/reef3d/coral_farm_link.h"/>
           <File Name="coral/reef3d/coral_reef3d.h"/>
+          <File Name="coral/reef3d/coral_rodtree_link.h"/>
           <File Name="coral/reef3d/coral_sheet_fnpf.h"/>
           <File Name="coral/reef3d/coral_sixdof_mooring.h"/>
           <File Name="coral/reef3d/coral_sixdof_net.h"/>
@@ -1145,10 +1147,6 @@
         <File Name="fem_coupling.h"/>
       </VirtualDirectory>
       <VirtualDirectory Name="FSI">
-        <VirtualDirectory Name="Rodtree">
-          <File Name="rodtree.h"/>
-          <File Name="rodtree_coupling.h"/>
-        </VirtualDirectory>
       </VirtualDirectory>
       <VirtualDirectory Name="Sediment">
         <VirtualDirectory Name="Soil Stress">
@@ -2756,6 +2754,7 @@
           <File Name="coral/structure/coral_blade_table.cpp"/>
           <File Name="coral/structure/coral_drivetrain.cpp"/>
           <File Name="coral/structure/coral_pitch_actuator.cpp"/>
+          <File Name="coral/structure/coral_rodtree.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Linear">
           <File Name="coral/linear/coral_modes.cpp"/>
@@ -2872,6 +2871,9 @@
           <File Name="coral/reef3d/coral_cages.cpp"/>
           <File Name="coral/reef3d/coral_farm_link.cpp"/>
           <File Name="coral/reef3d/coral_reef3d.cpp"/>
+          <File Name="coral/reef3d/coral_rodtree_cfd.cpp"/>
+          <File Name="coral/reef3d/coral_rodtree_link.cpp"/>
+          <File Name="coral/reef3d/coral_rodtree_nhflow.cpp"/>
           <File Name="coral/reef3d/coral_sixdof_pto.cpp"/>
           <File Name="coral/reef3d/coral_strips.cpp"/>
           <File Name="coral/reef3d/coral_sixdof_mooring.cpp"/>
@@ -3064,12 +3066,6 @@
         </VirtualDirectory>
       </VirtualDirectory>
       <VirtualDirectory Name="FSI">
-        <VirtualDirectory Name="Rodtree">
-          <File Name="rodtree.cpp"/>
-          <File Name="rodtree_coupling.cpp"/>
-          <File Name="rodtree_coupling_nhflow.cpp"/>
-          <File Name="rodtree_coupling_cfd.cpp"/>
-        </VirtualDirectory>
       </VirtualDirectory>
       <VirtualDirectory Name="Benchmarks">
         <File Name="benchmark_disk_xy.cpp"/>

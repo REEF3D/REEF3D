@@ -17,10 +17,10 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"rodtree_coupling.h"
+#include"coral/reef3d/coral_rodtree_link.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -29,7 +29,7 @@ Author: Hans Bihs
 #include<algorithm>
 #include<mpi.h>
 
-void rodtree_coupling::start_cfd(lexer *p, fdm *a, ghostcell *pgc, double alpha,
+void coral_rodtree_link::start_cfd(lexer *p, fdm *a, ghostcell *pgc, double alpha,
                                  field &u, field &v, field &w, field &fx, field &fy, field &fz, bool finalize)
 {
     // ------------------------------------------------------------------
@@ -177,7 +177,7 @@ void rodtree_coupling::start_cfd(lexer *p, fdm *a, ghostcell *pgc, double alpha,
     finish_step(p,pgc,finalize);
 }
 
-double rodtree_coupling::fluid_scale(lexer *p, fdm *a, int comp, int ii, int jj, int kk, int rx, int ry, int rz,
+double coral_rodtree_link::fluid_scale(lexer *p, fdm *a, int comp, int ii, int jj, int kk, int rx, int ry, int rz,
                                      const std::function<double(int,int,int,int)> &D) const
 {
     if(p->solidread==0 && p->toporead==0)
@@ -216,14 +216,14 @@ double rodtree_coupling::fluid_scale(lexer *p, fdm *a, int comp, int ii, int jj,
 
 
 // --------------------------------------------------------------------- mesh refinement
-void rodtree_coupling::amr_sample_begin()
+void coral_rodtree_link::amr_sample_begin()
 {
     abuf.assign(5*npts,0.0);
     amr_sampled = true;
 }
 
 // the points of this patch (mine): the fluid velocity of the patch, water phase only
-void rodtree_coupling::amr_sample(lexer *p, fdm *a, const std::function<bool(const double*)> &mine)
+void coral_rodtree_link::amr_sample(lexer *p, fdm *a, const std::function<bool(const double*)> &mine)
 {
     for(int e=0; e<rt.nelem(); ++e)
     for(int q=0; q<nq[e]; ++q)
@@ -248,7 +248,7 @@ void rodtree_coupling::amr_sample(lexer *p, fdm *a, const std::function<bool(con
 
 // the reaction of the last evaluation (start_cfd of level 0 in this stage) on the faces of the
 // patch, as an acceleration into Fext, Gext, Hext (added to the right-hand side of the momentum)
-void rodtree_coupling::amr_spread(lexer *p, fdm *a, const std::function<void(const double*,int*)> &width)
+void coral_rodtree_link::amr_spread(lexer *p, fdm *a, const std::function<void(const double*,int*)> &width)
 {
     // the box of the faces of the patch, with its margin
     const int ia0 = p->imin, ib0 = p->imin + p->imax - 1;

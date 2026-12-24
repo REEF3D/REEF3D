@@ -17,10 +17,10 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"rodtree_coupling.h"
+#include"coral/reef3d/coral_rodtree_link.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -77,7 +77,7 @@ namespace
     }
 }
 
-void rodtree_coupling::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha,
+void coral_rodtree_link::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha,
                                     double *UH, double *VH, double *WH, slice &WL, bool finalize)
 {
     // ------------------------------------------------------------------

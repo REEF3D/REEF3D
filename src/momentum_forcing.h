@@ -36,7 +36,7 @@ class sixdof;
 class vrans;
 class mooring;
 class fsi;
-class rodtree_coupling;
+class coral_rodtree_link;
 class fem_coupling;
 class dem;
 class sediment;
@@ -60,7 +60,7 @@ public:
 
     // the rod trees of level 0 (Z 20; nullptr before the first forcing), for the patches of the CFD
     // mesh refinement (cfd_amr::rod_sample, rod_forces)
-    rodtree_coupling* rodtrees() const {return prodtree;}
+    coral_rodtree_link* rodtrees() const {return prodtree;}
 
 private:
 	double uplus,ks_plus,dist,ks,ustar;
@@ -70,7 +70,7 @@ private:
     double starttime, endtime;
     
     // flexible rod trees (Z 20), created on first use
-    rodtree_coupling *prodtree;
+    coral_rodtree_link *prodtree;
 
     // FEM solid structures (Z 30), created on first use
     fem_coupling *pfem;

@@ -17,10 +17,10 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"rodtree.h"
+#include"coral/structure/coral_rodtree.h"
 #include<cmath>
 #include<map>
 #include<sstream>
@@ -28,6 +28,9 @@ Author: Hans Bihs
 #include<iomanip>
 #include<stdexcept>
 #include<algorithm>
+
+namespace coral
+{
 
 namespace
 {
@@ -1285,4 +1288,6 @@ void rodtree::write_vtp(const std::string& filename) const
     for(int e=0; e<ne; ++e)
     out<<2*e+2<<"\n";
     out<<"</DataArray>\n</Lines>\n</Piece>\n</PolyData>\n</VTKFile>\n";
+}
+
 }

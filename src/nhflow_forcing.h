@@ -35,7 +35,7 @@ class sixdof;
 class mooring;
 class fsi;
 class dem;
-class rodtree_coupling;
+class coral_rodtree_link;
 class fem_coupling;
 class nhflow_pressure;
 class solver;
@@ -108,7 +108,7 @@ private:
     int gcval_uh, gcval_vh, gcval_wh;
     
     // flexible rod trees (Z 20)
-    rodtree_coupling *prodtree;
+    coral_rodtree_link *prodtree;
 
     // FEM solid structures (Z 30)
     fem_coupling *pfem;

@@ -17,11 +17,11 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#ifndef RODTREE_H_
-#define RODTREE_H_
+#ifndef CORAL_RODTREE_H_
+#define CORAL_RODTREE_H_
 
 // Branching flexible rods (soft corals, gorgonians, flexible vegetation).
 //
@@ -64,14 +64,18 @@ Author: Hans Bihs
 // multiplies the fluid reaction by the weight and widens the horizontal
 // kernel to the representative spacing.
 //
-// This file has no REEF3D dependencies (Eigen + STL only) so the solver
-// can be tested standalone (tests/rodtree).
+// The rods have a solver of their own instead of coral_beam and timeint: one linear solve per step along the tree, for
+// canopies of many thousand elements. No REEF3D dependencies (Eigen + STL only) so the solver
+// can be tested standalone (Regression/unit/coral_rodtree_test.cpp).
 
 #include<vector>
 #include<string>
 #include<iosfwd>
 #include<Eigen/Dense>
 #include<Eigen/Sparse>
+
+namespace coral
+{
 
 class rodtree
 {
@@ -252,5 +256,7 @@ private:
     void step_explicit(double h);
     double explicit_dt() const;
 };
+
+}
 
 #endif

@@ -17,10 +17,10 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"rodtree_coupling.h"
+#include"coral/reef3d/coral_rodtree_link.h"
 #include"lexer.h"
 #include"ghostcell.h"
 #include<mpi.h>
@@ -34,9 +34,9 @@ Author: Hans Bihs
 #include<sys/types.h>
 #include"runlog.h"
 
-const rodtree_coupling* rodtree_coupling::act = nullptr;
+const coral_rodtree_link* coral_rodtree_link::act = nullptr;
 
-rodtree_coupling::rodtree_coupling(lexer *p, ghostcell *pgc) : npts(0), amr_sampled(false), tprev(0.0), have_prev(false), printtime(0.0), printcount(0)
+coral_rodtree_link::coral_rodtree_link(lexer *p, ghostcell *pgc) : npts(0), amr_sampled(false), tprev(0.0), have_prev(false), printtime(0.0), printcount(0)
 {
     // rank 0 reads rodtree.dat, everybody parses the broadcast content
     std::string content;
@@ -114,13 +114,13 @@ rodtree_coupling::rodtree_coupling(lexer *p, ghostcell *pgc) : npts(0), amr_samp
     }
 }
 
-rodtree_coupling::~rodtree_coupling()
+coral_rodtree_link::~coral_rodtree_link()
 {
     if(act==this)
     act = nullptr;
 }
 
-int rodtree_coupling::root_force_box(double xs, double xe, double ys, double ye, double zs, double ze, double *F) const
+int coral_rodtree_link::root_force_box(double xs, double xe, double ys, double ye, double zs, double ze, double *F) const
 {
     int nr = 0;
 
@@ -132,7 +132,7 @@ int rodtree_coupling::root_force_box(double xs, double xe, double ys, double ye,
 
         for(int jn : rt.colony(c).roots)
         {
-            const rodtree::joint &J = rt.jnt(jn);
+            const coral::rodtree::joint &J = rt.jnt(jn);
 
             // root joint (a = -1): pa is the attachment point in the world frame
             const Eigen::Vector3d &x = J.pa;
@@ -152,7 +152,7 @@ int rodtree_coupling::root_force_box(double xs, double xe, double ys, double ye,
     return nr;
 }
 
-void rodtree_coupling::ini_points(lexer *p, ghostcell *pgc)
+void coral_rodtree_link::ini_points(lexer *p, ghostcell *pgc)
 {
     // Lagrangian spacing <= smallest horizontal cell size
     double h = 1.0e20;
@@ -190,19 +190,19 @@ void rodtree_coupling::ini_points(lexer *p, ghostcell *pgc)
     shk.resize(ne);
     for(int e=0; e<ne; ++e)
     {
-        const rodtree::colony_info& c = rt.colony(rt.elem(e).colony);
+        const coral::rodtree::colony_info& c = rt.colony(rt.elem(e).colony);
         wgt[e] = c.weight;
         shk[e] = std::max(1.0, c.spacing/h);
     }
 }
 
-void rodtree_coupling::reduce_samples(ghostcell *pgc)
+void coral_rodtree_link::reduce_samples(ghostcell *pgc)
 {
     if(npts>0)
     MPI_Allreduce(MPI_IN_PLACE,buf.data(),4*npts,MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
 }
 
-void rodtree_coupling::apply_samples()
+void coral_rodtree_link::apply_samples()
 {
     for(int e=0; e<rt.nelem(); ++e)
     {
@@ -219,13 +219,13 @@ void rodtree_coupling::apply_samples()
             }
         }
 
-        rodtree::element& E = rt.elem(e);
+        coral::rodtree::element& E = rt.elem(e);
         E.chi = double(nin)/double(nq[e]);
         E.uf = nin>0 ? Eigen::Vector3d(us/double(nin)) : Eigen::Vector3d::Zero();
     }
 }
 
-void rodtree_coupling::finish_step(lexer *p, ghostcell *pgc, bool finalize)
+void coral_rodtree_link::finish_step(lexer *p, ghostcell *pgc, bool finalize)
 {
     if(!finalize)
     return;
@@ -233,7 +233,7 @@ void rodtree_coupling::finish_step(lexer *p, ghostcell *pgc, bool finalize)
     // local fluid acceleration at the elements (backward difference over the step)
     for(int e=0; e<rt.nelem(); ++e)
     {
-        rodtree::element& E = rt.elem(e);
+        coral::rodtree::element& E = rt.elem(e);
         E.af = (have_prev && p->dt>0.0) ? Eigen::Vector3d((E.uf - ufprev[e])/p->dt) : Eigen::Vector3d::Zero();
         ufprev[e] = E.uf;
     }
@@ -253,7 +253,7 @@ void rodtree_coupling::finish_step(lexer *p, ghostcell *pgc, bool finalize)
     print(p);
 }
 
-void rodtree_coupling::print(lexer *p)
+void coral_rodtree_link::print(lexer *p)
 {
     if(p->mpirank!=0)
     return;
@@ -282,13 +282,13 @@ void rodtree_coupling::print(lexer *p)
     }
 }
 
-double rodtree_coupling::kernel(double r) const
+double coral_rodtree_link::kernel(double r) const
 {
     r = std::fabs(r);
     return r<2.0 ? 0.25*(1.0 + std::cos(0.5*PI*r)) : 0.0;
 }
 
-double rodtree_coupling::self_weight_s(double frac, double s) const
+double coral_rodtree_link::self_weight_s(double frac, double s) const
 {
     // sum of squared widened 1D kernel weights (s = 1: self_weight)
     const int K = (int)std::ceil(2.0*s) + 1;
@@ -301,7 +301,7 @@ double rodtree_coupling::self_weight_s(double frac, double s) const
     return sum;
 }
 
-double rodtree_coupling::self_weight(double frac) const
+double coral_rodtree_link::self_weight(double frac) const
 {
     // sum of squared 1D kernel weights on a uniform grid for a point at
     // offset frac (cell units) from a cell centre: fluid response of one

@@ -17,11 +17,11 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#ifndef RODTREE_COUPLING_H_
-#define RODTREE_COUPLING_H_
+#ifndef CORAL_RODTREE_LINK_H_
+#define CORAL_RODTREE_LINK_H_
 
 // Unresolved (actuator-line type) two-way coupling of the rod-tree solver
 // with REEF3D::NHFLOW and REEF3D::CFD.   ctrl.txt: Z 20 1, Z 21 dt_print
@@ -39,7 +39,7 @@ Author: Hans Bihs
 // with identical, all-reduced fluid data.
 
 #include"increment.h"
-#include"rodtree.h"
+#include"coral/structure/coral_rodtree.h"
 #include<vector>
 #include<algorithm>
 #include<cmath>
@@ -53,11 +53,11 @@ class ghostcell;
 class field;
 class slice;
 
-class rodtree_coupling : public increment
+class coral_rodtree_link : public increment
 {
 public:
-    rodtree_coupling(lexer*, ghostcell*);
-    virtual ~rodtree_coupling();
+    coral_rodtree_link(lexer*, ghostcell*);
+    virtual ~coral_rodtree_link();
 
     // NHFLOW: applies the spread acceleration directly to U,V,W and UH,VH,WH
     void start_nhflow(lexer*, fdm_nhf*, ghostcell*, double alpha, double*, double*, double*, slice&, bool finalize);
@@ -84,10 +84,10 @@ public:
     int root_force_box(double xs, double xe, double ys, double ye, double zs, double ze, double *F) const;
 
     // the rod-tree coupling of this run (one per run, NHFLOW or CFD), nullptr without Z 20
-    static const rodtree_coupling* active() {return act;}
+    static const coral_rodtree_link* active() {return act;}
 
 private:
-    static const rodtree_coupling *act;
+    static const coral_rodtree_link *act;
 
     void ini_points(lexer*, ghostcell*);
     void reduce_samples(ghostcell*);
@@ -101,7 +101,7 @@ private:
     double self_weight_s(double frac, double s) const;
     int stencil_h(double s) const {return std::max(2,(int)std::ceil(2.0*s));}
 
-    rodtree rt;
+    coral::rodtree rt;
 
     // Lagrangian points: nq per element
     std::vector<int> nq, first;                 // points per element, offset
