@@ -1,0 +1,55 @@
+# CORAL: aqua/
+
+Nets, ropes, fabric and pipes of fish farms and other aquaculture structures. Replaces the net and mooring classes of the
+6DOF bodies (`net_barDyn`, `net_barQuasiStatic`, `net_sheet`, `mooring_*`, ctrl.txt X 320 and X 310), whose keys now run
+on these elements through adapters in `reef3d/`.
+
+## Content
+
+* `coral_net.h/.cpp`, `coral_net_setup.cpp`: `net_system`, the nets, ropes, weights and fabric that belong together (one
+  pen, one frame mooring) as one load of the model. Its nodes have three generalized coordinates each, or sit on bodies,
+  on the ground or on supports moved from outside. All forces come with their tangents (3 x 3 blocks,
+  `coral_net_blocks.h`), so that the nets are in the implicit time integration (generalized-alpha) with the rest of the
+  structure: neither the stiffness of the twines nor the drag on light nodes limits the time step
+  * a bar between two nodes stands for the twines of its tributary width; tension only, `T = EA (s + k2 s^2)`, exactly
+    zero in a slack bar; stiffness-proportional damping within the tension
+  * panels with the screen force, ropes with Morison drag and added mass, bending stiffness for fronds and hoses,
+    weights and buoys that cross the free surface, breaking loads, a rope that lets go at a given time
+* `coral_screen.h/.cpp`: the force on a panel (Kristiansen and Faltinsen 2012: drag and lift from the solidity, the
+  Reynolds number of the twine and the angle of the flow), smooth in the velocity and the area vector; the solidity of a
+  sheared panel; the velocity upstream from the one at the net (momentum theory) where the fluid feels the net
+* `coral_net_mesh.h/.cpp`: sheets, circular pens with a cone or a flat floor, box pens
+* `coral_net_shield.h/.cpp`: without a fluid that feels the nets, the current behind a panel is reduced by
+  `1 - 0.46 cd` (Loland 1991), within a pen and from pen to pen, on the deformed nets; also in the static equilibrium
+* `coral_net_contact.cpp`: nets against the pipes of collar and sinker tube, chains against nets, nodes on the seabed:
+  penalty with damping, regularized friction, the work of the friction as a measure of the wear
+* `coral_net_cloth.cpp`: membrane triangles with tension field theory (no compression, wrinkles), for closed cages and
+  lice skirts
+* `coral_net_bag.cpp`: the water in a closed cage: its level follows from the volume, the head loads the fabric, its
+  inertia and its first sloshing mode go to the nodes; pump, leakage, flow over the rim
+* `coral_biofouling.h/.cpp`: solidity, twine diameter and mass that grow over a deployment (table or logistic curve, less
+  with depth, washing)
+* `coral_float_pipe.h/.cpp`: buoyancy, drag and added mass of partly submerged pipes on beam elements (floating collar,
+  sinker tube)
+* `coral_ballast.h`: water taken in or given off by a body (submersible cages)
+* `coral_hung.h/.cpp`: a net system on supports moved from outside with its own time integration (the adapters of X 310
+  and X 320)
+
+Input: `io/coral_input_farm.h` (keywords `net`, `rope`, `collar`, `sinker_tube`, `mooring_grid`, `skirt`, `bag`, `fouling`,
+`longline`, `seaweed`, `barge`, ...). Coupling with the resolved fluid: `reef3d/coral_farm_link`. Load cases:
+`loadcase/coral_ns9415`. Tests: `Regression/unit/coral_net_test.cpp`, `coral_farm_test.cpp`.
+
+## Limits
+
+* a closed cage in a resolved fluid acts on it with its drag, the fluid does not see an impermeable wall; the membranes
+  of X 330 (`net_membrane`, NHFLOW) with their sharp or porous layer in the grid are still there for that
+* a net swept nearly flat (its weight in water a small part of its drag) has an uncertain drag: the screen force has none along
+  the net, what is left comes from folded panels. The 12 m pen with 400 kg at 1 m/s takes 4.9 kN here, 9.3 kN with the former net
+  code (it held the solidity of folded meshes at 0.45); no measurement decides. At 1200 kg 15.2 and 17.5 kN; on the model cage of
+  Lader and Enerhaug (2005) both within 4 % of each other
+* the wake factors hold for current; the orbital motion of waves is not reduced
+* the collar is not a contact partner for ropes, only for net nodes
+
+## May include from
+
+`core`, `structure`, `hydro`, `mooring`

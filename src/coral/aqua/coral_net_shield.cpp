@@ -1,0 +1,142 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"coral/aqua/coral_net_shield.h"
+#include"coral/aqua/coral_net.h"
+#include<algorithm>
+#include<cmath>
+#include<cstdint>
+#include<unordered_map>
+
+namespace coral
+{
+
+void net_shield::add(net_system *s)
+{
+    if(std::find(nets_.begin(), nets_.end(), s) == nets_.end()) nets_.push_back(s);
+}
+
+void net_shield::remove(net_system *s)
+{
+    nets_.erase(std::remove(nets_.begin(), nets_.end(), s), nets_.end());
+}
+
+namespace
+{
+    using Vec2 = Eigen::Vector2d;
+    double cross(const Vec2 &a, const Vec2 &b) {return a(0)*b(1) - a(1)*b(0);}
+    bool inside(const Vec2 &p, const Vec2 &a, const Vec2 &b, const Vec2 &c)
+    {
+        const double d1 = cross(b - a, p - a), d2 = cross(c - b, p - b), d3 = cross(a - c, p - c);
+        return (d1 >= 0.0 && d2 >= 0.0 && d3 >= 0.0) || (d1 <= 0.0 && d2 <= 0.0 && d3 <= 0.0);
+    }
+}
+
+void net_shield::update(net_system &s, double t) const
+{
+    std::fill(s.sh_.begin(), s.sh_.end(), 1.0);
+    for(net_system *n : nets_) if(n != &s) n->first_cd(t);
+    // the direction of the current: that of the mean over the panels of s
+    Vec3 e = Vec3::Zero();
+    for(const auto &p : s.panel_) e += s.current_at(s.xc_[p.n[0]](2), t);
+    if(e.norm() < 1.0e-9*std::max<size_t>(1, s.panel_.size()))
+    {
+        // before the current has started: that of its full strength
+        e.setZero();
+        const double r = s.ramp_;
+        s.ramp_ = 0.0;
+        for(const auto &p : s.panel_) e += s.current_at(s.xc_[p.n[0]](2), t);
+        s.ramp_ = r;
+        if(e.norm() < 1.0e-9*std::max<size_t>(1, s.panel_.size()))
+            return;
+    }
+    e.normalize();
+    const Vec3 e1 = (std::fabs(e(2)) < 0.9 ? Vec3(Vec3::UnitZ()) : Vec3(Vec3::UnitX())).cross(e).normalized(), e2 = e.cross(e1);
+    auto flat = [&](const Vec3 &x) {return Vec2(x.dot(e1), x.dot(e2));};
+
+    // all panels in the plane across the current, sorted into cells of the size of the largest
+    struct shade {Vec2 q[4]; int np; double s, size, cd; const net_system *own; int k;};
+    std::vector<shade> all;
+    double cell = 1.0e-6;
+    for(const net_system *n : nets_)
+        for(int k=0; k<(int)n->panel_.size(); ++k)
+        {
+            const auto &p = n->panel_[k];
+            shade h;
+            h.np = p.np;
+            Vec3 c = Vec3::Zero();
+            for(int i=0; i<p.np; ++i)
+            {
+                h.q[i] = flat(n->xc_[p.n[i]]);
+                c += n->xc_[p.n[i]]/p.np;
+            }
+            h.s = c.dot(e);
+            h.size = std::sqrt(p.A0);
+            h.cd = n->panel_cd(k);
+            h.own = n;
+            h.k = k;
+            for(int i=0; i<p.np; ++i)
+                for(int d=0; d<2; ++d) cell = std::max(cell, std::fabs(h.q[i](d) - h.q[(i+1)%p.np](d)));
+            all.push_back(h);
+        }
+    auto key = [&](long i, long j) {return ((std::int64_t)i << 32) ^ (std::int64_t)(std::uint32_t)j;};
+    std::unordered_map<std::int64_t, std::vector<int>> grid;
+    for(int k=0; k<(int)all.size(); ++k)
+    {
+        Vec2 lo = all[k].q[0], hi = lo;
+        for(int i=1; i<all[k].np; ++i) {lo = lo.cwiseMin(all[k].q[i]); hi = hi.cwiseMax(all[k].q[i]);}
+        for(long i=(long)std::floor(lo(0)/cell); i<=(long)std::floor(hi(0)/cell); ++i)
+            for(long j=(long)std::floor(lo(1)/cell); j<=(long)std::floor(hi(1)/cell); ++j)
+                grid[key(i, j)].push_back(k);
+    }
+    // at 3 x 3 points of the panel: a panel at the edge of a wake is in it with a part of its area
+    for(int k=0; k<(int)s.panel_.size(); ++k)
+    {
+        const auto &p = s.panel_[k];
+        const Vec3 &x0 = s.xc_[p.n[0]], &x1 = s.xc_[p.n[1]], &x2 = s.xc_[p.n[2]], &x3 = s.xc_[p.n[p.np==4 ? 3 : 2]];
+        double sum = 0.0;
+        for(int a=0; a<3; ++a)
+            for(int b=0; b<3; ++b)
+            {
+                const double u = (a + 0.5)/3.0, v = (b + 0.5)/3.0;
+                const Vec3 c = (1.0 - u)*((1.0 - v)*x0 + v*x3) + u*((1.0 - v)*x1 + v*x2);
+                const Vec2 q = flat(c);
+                const double sc = c.dot(e);
+                double r = 1.0;
+                const auto g = grid.find(key((long)std::floor(q(0)/cell), (long)std::floor(q(1)/cell)));
+                if(g != grid.end())
+                    for(int j : g->second)
+                    {
+                        const shade &h = all[j];
+                        const double ds = sc - h.s;
+                        if((h.own == &s && h.k == k) || ds < 0.1*h.size) continue;
+                        if(!inside(q, h.q[0], h.q[1], h.q[2]) && !(h.np==4 && inside(q, h.q[0], h.q[2], h.q[3]))) continue;
+                        const double f = wake_factor(h.cd);
+                        r *= recovery_ > 0.0 ? 1.0 - (1.0 - f)*std::exp(-ds/recovery_) : f;
+                    }
+                sum += r/9.0;
+            }
+        s.sh_[k] = sum;
+    }
+}
+
+}

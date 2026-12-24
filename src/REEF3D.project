@@ -956,6 +956,15 @@
           <File Name="coral/aero/coral_rotor_aero.h"/>
           <File Name="coral/aero/coral_rotor_tune.h"/>
           <File Name="coral/aero/coral_wake.h"/>
+          <File Name="coral/aqua/coral_ballast.h"/>
+          <File Name="coral/aqua/coral_biofouling.h"/>
+          <File Name="coral/aqua/coral_float_pipe.h"/>
+          <File Name="coral/aqua/coral_hung.h"/>
+          <File Name="coral/aqua/coral_net.h"/>
+          <File Name="coral/aqua/coral_net_blocks.h"/>
+          <File Name="coral/aqua/coral_net_mesh.h"/>
+          <File Name="coral/aqua/coral_net_shield.h"/>
+          <File Name="coral/aqua/coral_screen.h"/>
           <File Name="coral/aero/coral_lifting.h"/>
           <File Name="coral/aero/coral_unsteady_aero.h"/>
         </VirtualDirectory>
@@ -2769,6 +2778,17 @@
           <File Name="coral/aero/coral_rotor_aero.cpp"/>
           <File Name="coral/aero/coral_rotor_tune.cpp"/>
           <File Name="coral/aero/coral_wake.cpp"/>
+          <File Name="coral/aqua/coral_biofouling.cpp"/>
+          <File Name="coral/aqua/coral_float_pipe.cpp"/>
+          <File Name="coral/aqua/coral_hung.cpp"/>
+          <File Name="coral/aqua/coral_net.cpp"/>
+          <File Name="coral/aqua/coral_net_bag.cpp"/>
+          <File Name="coral/aqua/coral_net_cloth.cpp"/>
+          <File Name="coral/aqua/coral_net_contact.cpp"/>
+          <File Name="coral/aqua/coral_net_mesh.cpp"/>
+          <File Name="coral/aqua/coral_net_setup.cpp"/>
+          <File Name="coral/aqua/coral_net_shield.cpp"/>
+          <File Name="coral/aqua/coral_screen.cpp"/>
           <File Name="coral/aero/coral_lifting.cpp"/>
           <File Name="coral/aero/coral_unsteady_aero.cpp"/>
         </VirtualDirectory>

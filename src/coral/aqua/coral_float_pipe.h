@@ -1,0 +1,99 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+// REEF3D::CORAL: water loads on slender floating or sunken pipes made of beam elements: the pipes of a floating collar, a
+// sinker tube. Unlike the Morison members of hydro/, whose strips are wet or dry, a pipe lying in the free surface is
+// partly submerged: per strip, with the depth h of its axis below the surface and x = h/R,
+//   submerged section   A(h) = R^2 (acos(-x) + x sqrt(1 - x^2)),  0 above and pi R^2 below
+//   buoyancy            rho g A, upwards
+//   inertia             rho A ((1 + Ca) a_w - Ca a_s), normal to the axis
+//   drag                1/2 rho D s (Cd |u_n| u_n + pi Cdt |u_t| u_t),  s = (1 + x)/2 between 0 and 1
+// The slope of A (the width of the waterline) is the hydrostatic stiffness of the collar: the load has an analytic
+// tangent. Water at the strips' converged positions at the time of the evaluation, as for the nets.
+
+#ifndef CORAL_FLOAT_PIPE_H_
+#define CORAL_FLOAT_PIPE_H_
+
+#include"coral/core/coral_load.h"
+#include"coral/hydro/coral_waves.h"
+#include<limits>
+#include<memory>
+#include<string>
+#include<vector>
+
+namespace coral
+{
+    struct float_pipe_props
+    {
+        double D = 0.5;
+        double Cd = 1.0, Cdt = 0.02, Ca = 1.0;
+        int n = 2;                   // strips per element
+    };
+
+    class float_pipe : public load
+    {
+    public:
+        struct element {int a = -1, b = -1; Vec3 pa, pb; double D = -1.0;};     // bodies and global points of the ends (at
+                                                                                // creation), D < 0: that of the props
+        float_pipe(const model&, const std::vector<element>&, const float_pipe_props&, std::shared_ptr<const wave_kinematics>,
+                   double rho, double g, const Vec3 &current, const std::string &name);
+
+        std::string name() const override {return name_;}
+        coupling_kind coupling() const override {return coupling_kind::local;}
+        void coupled_bodies(std::vector<int>&) const override;
+        bool has_tangent() const override {return true;}
+        void initialize(const model&, double t0) override;
+        void eval(const model&, double t, VecX &f) const override;
+        void tangent(const model&, double t, double cK, double cC, double cM, std::vector<triplet>&) const override;
+        void commit(const model&, double t, double dt) override;
+        void kinematics_points(const model&, const void *source, std::vector<Vec3>&) const override;
+        void channel_names(std::vector<std::string>&) const override;
+        void channel_values(const model&, double t, std::vector<double>&) const override;
+        void save_state(std::vector<double>&) const override;
+        bool load_state(const std::vector<double>&, size_t &k) override;
+
+        // total force, and the submerged share of the volume of the pipes
+        Vec3 total(const model&, double t, double *submerged=nullptr) const;
+        void set_current_ramp(double t) {ramp_ = t;}
+
+    private:
+        struct elem_t {int a, b; Vec3 sa, sb; double D;};
+        struct strip_t {Vec3 p, u, a, e; double L;};          // centre, velocity, acceleration, axis, length
+        struct water_t {double t = std::numeric_limits<double>::quiet_NaN(); long gen = -1; std::vector<Vec3> u, a; std::vector<double> eta;};
+        void positions(const model&, std::vector<Vec3>&) const;
+        const water_t &water(double t) const;
+        // force on a strip; K: with its height, C: with its velocity, M: with its acceleration
+        Vec3 strip_force(double D, const strip_t&, double eta, const Vec3 &uw, const Vec3 &aw, Vec3 *Kz, Mat3 *C, Mat3 *M) const;
+        template<class Sink> void strips(const model&, double t, Sink sink, bool derivatives) const;
+
+        std::string name_;
+        std::vector<elem_t> el_;
+        float_pipe_props p_;
+        std::shared_ptr<const wave_kinematics> waves_;
+        double rho_, g_, ramp_ = 0.0;
+        Vec3 current_;
+        std::vector<Vec3> xc_;
+        long gen_ = 0;
+        mutable water_t w_;
+    };
+}
+
+#endif
