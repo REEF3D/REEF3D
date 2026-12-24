@@ -684,6 +684,16 @@ void dem_f::set_loads(lexer *p, ghostcell *pgc)
         if(B.ghost)
         continue;
 
+        // acceleration and angular acceleration of the last step by the loads alone, without the contacts
+        // (resolved particles, below; the loads of the last step are still in the body). With the contacts an
+        // impact would act again in the next step, through the virtual mass
+        dem_vec aold = dem_vec::Zero(), alold = dem_vec::Zero();
+        if(B.madd>0.0 && B.mode==1 && B.m>0.0)
+        {
+            aold = (B.F + B.m*g + B.madd*B.af)/(B.m + B.madd);
+            alold = B.invI*B.T;
+        }
+
         core.bodies[n].cpl.Flift.setZero();
         B.F.setZero();
         B.T.setZero();
@@ -770,11 +780,42 @@ void dem_f::set_loads(lexer *p, ghostcell *pgc)
             if(solver==6)
             B.F -= core.bodies[n].cpl.mfl*g;         // gravity acts on the forced fluid in CFD, Uhlmann (2005)
 
+            // CFD, first step: no forcing has been done yet, so there is no forcing integral and no forced
+            // fluid mass, and the particle would fall freely for one step (g dt for every density). Its
+            // buoyancy in the fluid at its centre instead
+            if(solver==6 && dt_old<=0.0 && core.bodies[n].cpl.mfl<=0.0 && core.bodies[n].cpl.fluidcount>0)
+            B.F -= core.bodies[n].cpl.rhof*S.volume*g;
 
             if(solver==5)
             {
                 B.F += core.bodies[n].cpl.Fb;        // hydrostatic pressure is not part of the NHFLOW pressure
                 B.T += core.bodies[n].cpl.Tb;
+            }
+
+            // virtual mass and inertia (Schwarz, Kempe & Froehlich 2015). The forcing integral of this step
+            // answers the motion of the particle in the step before: the fluid that is forced to move with
+            // the particle acts one step late. If that fluid outweighs the particle, the particle overshoots
+            // more in every step (CFD, density ratio 0.94: 17 m/s after 0.3 s instead of rising slowly;
+            // NHFLOW, density ratio 1.05: the sphere spun up from round-off to 5000 rad/s in 0.76 s). The
+            // inertia of the forced fluid is added on both sides, on the right with the acceleration of the
+            // last step: (m + m_v) a = F + m g + m_v a_old, and the same for the rotation. The equation is
+            // unchanged once the acceleration changes slowly, and the lagged load can no longer exceed the
+            // inertia. The forced fluid is that of the particle with the band of the indicator around it
+            // (half width eps): its mass is taken as (1 + 2 eps/d)^3 and its moment of inertia as
+            // (1 + 2 eps/d)^5 of those of the displaced fluid, which is all of the band and so on the safe side.
+            if(core.bodies[n].cpl.fluidcount>0 && core.bodies[n].cpl.rhof>0.0 && B.m>0.0)
+            {
+                double fsub = solver==5 ? std::min(1.0,core.bodies[n].cpl.vsub/S.volume) : 1.0;
+                double band = 1.0 + 2.0*hs_factor*dxs/S.deq;
+                double mdis = core.bodies[n].cpl.rhof*S.volume*fsub;
+
+                B.madd = band*band*band*mdis;
+                B.af = aold;
+
+                // rotation: (I + I_v) alpha = T + I_v alpha_old with I_v = k I, as a torque on the particle
+                double k = band*band*band*band*band*mdis/B.m;
+                dem_mat Iw = B.R*B.Ib.asDiagonal()*B.R.transpose();
+                B.T = (B.T + k*(Iw*alold))/(1.0 + k);
             }
         }
     }
@@ -1542,6 +1583,9 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
         continue;
         dem_vec ap = (B.v - B.cpl.vprev)/p->dt;
         B.cpl.Fhyd = B.F + B.K*(B.uf - B.v) + B.madd*(B.af - ap);
+        // resolved: the load itself, the virtual mass is not a force of the fluid
+        if(B.mode==1)
+        B.cpl.Fhyd = B.F;
 
         // a fixed resolved particle takes no load in set_loads; its output is the force of the fluid on it,
         // with the terms of a moving resolved particle: forcing integral, rate of change of the fluid

@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_ship_squat",
+ "ctrl_add": [
+  "A 218 1"
+ ],
+ "description": "sflow_2d_ship_squat with the friction in the momentum (A 218 1): the shear stress between hull and water, its reaction in the viscous columns of REEF3D_6DOF_forces and in the loads of REEF3D_6DOF_squat.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "friction"
+ ],
+ "covers": [
+  "sixdof_sflow::sflow_hull_friction, hull_stress"
+ ],
+ "architect": "Hans Bihs"
+}

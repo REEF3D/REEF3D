@@ -1,0 +1,21 @@
+{
+ "base": "cfd_2d_dambreak",
+ "same_as": "cfd_2d_dambreak",
+ "ctrl_set": {
+  "P 182": "0.05"
+ },
+ "tags": [
+  "quick",
+  "2d",
+  "cfd",
+  "levelset"
+ ],
+ "description": "cfd_2d_dambreak with an interval of the free surface output (P 182) and the output itself off (P 180 0, the default): before patch LAGOON/0046 a segmentation fault at the first output.",
+ "covers": [
+  "printer_CFD::start, P 182 without P 180"
+ ],
+ "folders_absent": [
+  "REEF3D_CFD_FSF"
+ ],
+ "architect": "Hans Bihs"
+}

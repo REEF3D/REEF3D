@@ -1,0 +1,30 @@
+{
+ "base": "cfd_3d_dambreak_obstacle",
+ "np": 4,
+ "steps": 40,
+ "same_as": "cfd_3d_dambreak_obstacle",
+ "ctrl_set": {
+  "P 18": "2",
+  "P 180": "1",
+  "P 181": "10"
+ },
+ "tags": [
+  "quick",
+  "3d",
+  "cfd",
+  "levelset",
+  "lagoon",
+  "mpi"
+ ],
+ "description": "cfd_3d_dambreak_obstacle with its free surface every 10 steps (P 180) as .vtp files and in the LAGOON store (P 18 2): the particle set cfd_fsf, the triangles of the 4 ranks with shared corners, all facing the water, with the velocity; the run bitwise that of the case without the output (needs patch LAGOON/0047).",
+ "covers": [
+  "fsf_vtp::store",
+  "interpolation::ccipol1_print, ccipol2_print, ccipol3_print"
+ ],
+ "files_present": [
+  "REEF3D_CFD_FSF/*.pvtp",
+  "REEF3D_CFD.lagoon/particles/cfd_fsf/time/c/0",
+  "REEF3D_CFD.lagoon/particles/cfd_fsf/point_data/velocity/zarr.json"
+ ],
+ "architect": "Hans Bihs"
+}

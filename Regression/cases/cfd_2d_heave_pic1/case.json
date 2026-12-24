@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_heave_pic2",
+ "ctrl_set": {
+  "F 81": "1"
+ },
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "pic"
+ ],
+ "description": "cfd_2d_heave_pic2 with the single phase of the PIC particles (F 81 1, PICFSF patch 0019): the faces of the water at the free surface have the density of the water (W 3 = W 1), so the pressure on the body is that of the depth (before: 73 Pa too low at dx 0.02 m, the body sat 7 mm too deep)",
+ "covers": [
+  "driver_logic_cfd: W 3, W 4 of F 81 1",
+  "pic_gfm with a floating body (density_df)"
+ ],
+ "architect": "Hans Bihs"
+}

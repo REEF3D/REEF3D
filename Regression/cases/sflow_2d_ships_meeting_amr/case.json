@@ -1,0 +1,29 @@
+{
+ "base": "sflow_2d_ships_meeting",
+ "steps": 80,
+ "ctrl_set": {
+  "A 210": "3"
+ },
+ "ctrl_add": [
+  "G 1 1",
+  "G 2 4",
+  "G 3 2",
+  "G 4 8",
+  "G 12 0.5"
+ ],
+ "description": "The two ships of sflow_2d_ships_meeting with one level of refinement that follows each of them; the loads in the steps with a regrid (the pressure of the start of the step on the new patches).",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "amr"
+ ],
+ "covers": [
+  "sflow_amr::ship_loads after a regrid",
+  "sflow_amr::ship_level"
+ ],
+ "architect": "Hans Bihs"
+}

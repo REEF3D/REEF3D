@@ -1,0 +1,22 @@
+{
+ "base": "cfd_2d_soil_stress_s217_mpi2",
+ "ctrl_add": [
+  "S 220 1"
+ ],
+ "np": 2,
+ "steps": 60,
+ "description": "cfd_2d_soil_stress_s217_mpi2 with the preconditioner per rank (S 220 1, block Jacobi over the ranks; the default on several ranks is S 220 2, the whole soil on rank 0) (needs Soil Stress patch 0004)",
+ "tags": [
+  "quick",
+  "2d",
+  "cfd",
+  "sediment",
+  "soil",
+  "periodic",
+  "mpi"
+ ],
+ "covers": [
+  "soil_stress::factorize S 220 1"
+ ],
+ "architect": "Hans Bihs"
+}

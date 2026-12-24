@@ -1,7 +1,8 @@
 {
  "base": "fnpf_3d_basin_break",
  "ctrl_set": {
-  "A 310": "5"
+  "A 310": "5",
+  "N 55": "1.5"
  },
  "description": "fnpf_3d_basin_break (breaking A 350 1 with low thresholds, A 352 5) with the theta-Robin time integration (A 310 5), with its breaking criterion eta > gamma h (gamma 0.36). The CPU partner of fnpf_3d_basin_break_theta_robin_n60_3.",
  "tags": [

@@ -1,0 +1,22 @@
+{
+ "description": "Free outfall (F 50 2, F 62 at the bed of the last cell) of the semi-implicit step (A 210 13): 5 m3/s per m from a REEF3D::HYDRO point source (R 40) into a flat channel of 100 m (1 m cells, n 0.0108), outflow over the brink. Patch 0011: the outflow face takes critical flow for the specific energy of the boundary cell (h u where supercritical), implicit in eta; the steady depth 30 m upstream of the brink is 1.56 m against 1.57 m of the backwater curve from critical depth 1.37 m at the brink. Before, the level F 62 emptied the boundary cell and the face throttled the outflow: 2.43 m (A 210 13), 2.47 m (A 210 11). 3000 steps (about 540 s): steady.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 3000,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "hydro",
+  "semi_implicit",
+  "boundary"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_setup free outfall (si_outfall)",
+  "ioflow_f::waterlevel2D, sflow_eta::depth_update: no level in the boundary cell of a free outfall (SI)"
+ ],
+ "architect": "Hans Bihs"
+}

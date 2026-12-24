@@ -246,6 +246,50 @@ int main()
     check(close(total(g,out,lp,lp+1).m0,1.25*total(g,N2,lp,lp+1).m0,1.0e-4),"no companion energy in the cell: K is added");
     check(t.inside(300.0,200.0) && !t.inside(99.0,200.0) && !t.inside(300.0,351.0),"the cells inside the box");
 
+    std::cout<<"the loss in a shadow is that of its surroundings"<<std::endl;
+    {
+    // half of the box lit with 0.3 of the companion energy left (ice, friction), half without waves of SEASTATE
+    const std::vector<float> Gl = comp(g,t), Z(g.nbin,0.0f);
+    std::vector<float> Nl(g.nbin);
+    for(int b=0; b<g.nbin; ++b)
+    Nl[b] = 0.3f*Gl[b];
+    const double full = [&]{t.merge(g,10,7,Gl.data(),Gl.data(),0.0,out); return total(g,out,lp,lp+1).m0;}();
+    const int ni = int(xf.size())-1, nj = int(yf.size())-1, jh = nj/2;
+    double ya = 1.0e30, ye = -1.0e30, xa = 1.0e30, xe = -1.0e30;
+    for(int i=0; i<ni; ++i)
+    for(int j=0; j<nj; ++j)
+    if(t.covers(i,j))
+    {
+    xa = std::min(xa,xf[i]); xe = std::max(xe,xf[i+1]); ya = std::min(ya,yf[j]); ye = std::max(ye,yf[j+1]);
+    }
+    int jd = nj-1;
+    while(jd>jh && !t.covers(10,jd)) --jd;
+    t.merge(g,10,jd,Z.data(),Z.data(),0.0,out);
+    const double dark = total(g,out,lp,lp+1).m0;
+        auto run = [&](double r)
+        {
+        for(int b=0; b<g.nbin; ++b)
+        Nl[b] = float(r)*Gl[b];
+        t.loss_start(g,xa,ya,xe,ye);
+        for(int i=0; i<ni; ++i)
+        for(int j=0; j<nj; ++j)
+        if(t.covers(i,j))
+        t.loss_add(g,i,j,(xf[i+1]-xf[i])*(yf[j+1]-yf[j]),j<jh ? Nl.data() : Z.data(),j<jh ? Gl.data() : Z.data());
+        t.loss_finish(g);
+        };
+    run(1.0);
+    t.merge(g,10,jd,Z.data(),Z.data(),0.0,out);
+    check(close(total(g,out,lp,lp+1).m0,dark,1.0e-6),"no loss: K alone in the shadow");
+    run(0.3);
+    t.merge(g,10,jd,Z.data(),Z.data(),0.0,out);
+    const double q = total(g,out,lp,lp+1).m0/dark;
+    std::cout<<"        "<<q<<" of the energy left in the shadow, 0.3 in the lit half"<<std::endl;
+    check(q>0.3 && q<0.4,"0.3 left in the lit half: 0.3 to 0.4 in the shadow");
+    t.merge(g,10,2,Nl.data(),Gl.data(),0.0,out);
+    check(!t.covers(10,2) || close(total(g,out,lp,lp+1).m0,0.3*full,0.02),"0.3 in the lit half");
+    }
+
+
     std::cout<<"other direction grids"<<std::endl;
     write(s,one,[](int,int,int,int){return 0.25f;},along);
     t.open(name,err);

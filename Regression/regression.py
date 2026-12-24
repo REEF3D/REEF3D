@@ -80,6 +80,7 @@ TEXT_OUTPUT_GLOBS = [
     "REEF3D_CFD_CPM_Particle/*.dat",
     "REEF3D_CFD_Beam/*.dat",            # flexible strips (Z 10)
     "REEF3D_CFD_Soil/*.dat",            # soil stress probes (S 216)
+    "REEF3D_NHFLOW_Soil/*.dat",         # soil stress probes (S 216), NHFLOW
     "REEF3D_CFD_Sound/*.dat",           # underwater sound (W 60): hydrophones, levels, map
     "REEF3D_RodTree/*.dat",             # rod trees (Z 20)
     "REEF3D_FEM/*.dat",
@@ -93,6 +94,7 @@ TEXT_OUTPUT_GLOBS = [
     "REEF3D_NHFLOW_Tidal/*.txt",
     "REEF3D_NHFLOW_Particles/*.dat",
     "REEF3D_NHFLOW_Boom/*.dat",
+    "REEF3D_NHFLOW_Lock/*.dat",         # ship lock (lock.txt)
     "REEF3D_NHFLOW_Log/REEF3D_NHFLOW_tracer*.dat",   # tracers (A 600): log and gauges
     "REEF3D_DEM/*.dat",
     "REEF3D_NHFLOW_Human/*.dat",        # people in the flood (Z 50): logs and events

@@ -382,6 +382,70 @@ int main()
         check(fell==0,"a bore of 0.25 m and 2.3 m/s against persons who brace: "+std::to_string(fell)+" of 6 fall, "+std::to_string(steps)+" steps");
     }
 
+    // knocked over in deeper water, with a current: the feet down and up again
+    {
+        int up = 0, down = 0; double tm = 0.0;
+        for(double d : {0.70,0.85,1.00})
+        for(int k=0; k<4; ++k)
+        {
+            const bool f = k%2==1; const double M = f ? 61.0 : 78.0, a = 1.571*k;
+            sim s(f ? 1.66 : 1.80,M,f);
+            double tf = -1.0, tu = -1.0;
+            for(int n=0; n<14000 && tu<0.0; ++n)
+            {
+                const double t = n*s.h;
+                s.water(d,vec(0.4*std::min(1.0,t),0.0,0.0));
+                s.b.xext = vec(0.0,0.0,0.3); s.b.Fext = t>2.0 && t<2.4 ? vec(7.0*M*std::cos(a),7.0*M*std::sin(a),0.0) : vec(0.0,0.0,0.0);
+                s.step();
+                if(tf<0.0 && s.m.falls()>0) tf = t;
+                if(tf>0.0 && (s.m.mode()==human_motor::STAND || s.m.mode()==human_motor::WALK) && s.b.seg[human_body::THORAX].R(2,2)>0.9) tu = t;
+            }
+            if(tf>0.0) {++down; if(tu>0.0) {++up; tm = std::max(tm,tu-tf);}}
+        }
+        check(down>8 && up==down,"knocked over in water of 0.70 to 1.00 m with 0.4 m/s: "+std::to_string(up)+" of "+std::to_string(down)+" up again, the last after "+num(tm,"%.1f")+" s");
+    }
+
+    // wading through still water, ankle to waist deep: nobody falls or is lifted off the feet
+    {
+        int lost = 0; double r = 0.0;
+        const double d[4] = {0.20,0.45,0.75,0.90}, v[4] = {1.20,0.90,0.75,0.60};
+        for(int n=0; n<4; ++n)
+        for(int k=0; k<4; ++k)
+        {
+            const bool f = k%2==1; const double H = f ? 1.66+0.02*k : 1.80+0.02*k;
+            sim s(H,(f ? 22.0 : 24.0)*H*H,f);
+            double x0 = 0.0; bool on = true;
+            for(int i=0; i<12000 && on; ++i)
+            {
+                s.m.vwant = vec2(i<500 ? 0.0 : v[n],0.0);
+                s.water(d[n],vec::Zero()); s.step();
+                if(i==4000) x0 = s.b.com(0);
+                on = s.m.falls()==0 && s.m.mode()!=human_motor::FLOAT;
+            }
+            if(!on) ++lost; else r += (s.b.com(0)-x0)/8.0/v[n];
+        }
+        check(lost<=1 && r/(16-lost)>0.75,"wading in 0.20 to 0.90 m: "+std::to_string(lost)+" of 16 lose their feet, at "+num(100.0*r/std::max(1,16-lost),"%.0f")+" % of the speed they want");
+    }
+
+    // a push from the side while walking (0.45 m/s in 0.2 s)
+    {
+        int fell = 0;
+        for(int k=0; k<16; ++k)
+        {
+            const bool f = k%2==1; const double M = f ? 61.0 : 78.0, F = 0.45*M/0.2*(k%4<2 ? 1.0 : -1.0), t0 = 3.5+0.07*k;
+            sim s(f ? 1.66 : 1.80,M,f);
+            for(int n=0; n<9000 && s.m.falls()==0; ++n)
+            {
+                const double t = n*s.h;
+                s.m.vwant = vec2(t<0.3 ? 0.0 : 1.2,0.0);
+                s.b.xext = vec(0.0,0.0,0.25); s.b.Fext = vec(0.0,t>t0 && t<t0+0.2 ? F : 0.0,0.0);
+                s.water(0.0,vec::Zero()); s.step();
+            }
+            if(s.m.falls()>0) ++fell;
+        }
+        check(fell<=2,"pushed from the side while walking: "+std::to_string(fell)+" of 16 fall");
+    }
+
     // running: from standing to a run, and to standing again
     for(int k=0; k<4; ++k)
     {

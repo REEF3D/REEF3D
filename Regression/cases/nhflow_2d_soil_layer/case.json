@@ -1,0 +1,18 @@
+{
+ "description": "NHFLOW 2D wave tank (linear waves 0.06 m, L 2.8 m, h 0.5 m) over the NHFLOW soil layer of the soil stress model (S 200 1, S 225 0.4 8: 0.4 m of soil below the bed in 8 cells): the bed pressure from the hydrostatic and non-hydrostatic NHFLOW pressure at the bed, soil probes (needs Soil Stress patch 0004)",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 200,
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "waves",
+  "soil"
+ ],
+ "covers": [
+  "soil_stress NHFLOW layer (setup, bed_pressure, ZN/ZP)",
+  "REEF3D_NHFLOW_Soil probes"
+ ],
+ "architect": "Hans Bihs"
+}

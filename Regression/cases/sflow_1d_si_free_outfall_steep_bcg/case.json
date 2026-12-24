@@ -1,0 +1,21 @@
+{
+ "description": "Steep channel (400 m, slope 0.1, 50 m3/s from a point source, Fr 2.6) to a free outfall with the one-step predictor (A 210 11): supercritical flow arriving at the brink leaves with the discharge of the cell (patch 0011). Before, a hydraulic jump formed 50 m upstream of the outlet and the water ponded up to 10.3 m (normal depth 2.13 m); now 2.16 m to the brink. 3000 steps (about 160 s).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 3000,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "hydro",
+  "semi_implicit",
+  "boundary"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_setup free outfall, supercritical branch"
+ ],
+ "architect": "Hans Bihs"
+}

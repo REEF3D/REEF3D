@@ -1,0 +1,7 @@
+{
+ "description": "Two drops, boxes of 4 x 4 and 2 x 2 cells, fall 0.6 m above a pool with the single phase of the PIC particles (F 81 1, PICFSF patch 0018). The small one has mostly no cell in the water: its particles give their velocity to the faces in the air around them, and it falls with gravity as the large one (z0 - g t^2/2). Before, it took the velocity of the air, 0, and hung where it was.",
+ "np": 1, "steps": 60,
+ "tags": ["quick", "2d", "pic"],
+ "covers": ["pic_f_flip: step_begin, the faces in the air with particles (carried)", "pic_f_extend: those faces keep their velocity", "pic_f_volume: drops"],
+ "architect": "Hans Bihs"
+}

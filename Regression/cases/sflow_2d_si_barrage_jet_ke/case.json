@@ -1,0 +1,21 @@
+{
+ "description": "SFLOW semi-implicit A 210 11, hydrostatic, k-epsilon: river barrage of three fields (geo.dat), one gate failed and overtopped, 2075 m3/s, jets and eddies behind it, 290 s. With the advecting discharge extrapolated to t^{n+1/2} grid-scale noise grew in the jets and k-epsilon ran away from t = 210 s (k 64 m2/s2, later 4 m of false backwater); with the limited extrapolation k stays near 1 m2/s2.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 2500,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "river",
+  "semi_implicit",
+  "turbulence"
+ ],
+ "covers": [
+  "sflow_momentum_SI::nh_levels, qlim: limited advecting discharge of the hydrostatic A 210 11",
+  "sflow_turb_ke_IM1"
+ ],
+ "architect": "Hans Bihs"
+}

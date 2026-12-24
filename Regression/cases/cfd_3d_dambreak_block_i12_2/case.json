@@ -1,0 +1,17 @@
+{
+ "description": "CFD: a column of water (F 72) let go in a tank with a dry floor (F 60 0) and a square block, the start with the hydrostatic pressure I 12 2: with the density of iniphi, of the level set before it was a distance, the air on the floor had -1200 Pa and 39 m/s next to the block after the first step.",
+ "solver": "cfd",
+ "np": 1,
+ "steps": 40,
+ "tags": [
+  "quick",
+  "3d",
+  "dambreak",
+  "levelset",
+  "solid"
+ ],
+ "covers": [
+  "initialize::hydrostatic, I 12 2",
+  "initialize::heaviside_ini"
+ ]
+}

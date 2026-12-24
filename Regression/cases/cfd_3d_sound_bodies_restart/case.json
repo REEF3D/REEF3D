@@ -1,0 +1,29 @@
+{
+ "base": "cfd_3d_sound_bodies",
+ "same_as": "cfd_3d_sound_bodies",
+ "chain": [
+  {
+   "case": "cfd_3d_sound_bodies",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_Sound",
+    "REEF3D_CFD_6DOF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "6"
+ },
+ "tags": [
+  "3d",
+  "6dof",
+  "floating",
+  "sound",
+  "mpi",
+  "checkpoint"
+ ],
+ "description": "The restart of cfd_3d_sound_bodies from step 6, within the sound: the sphere, its share of the cells, its velocity and the water continue; regression.py ranks: the text outputs those of the uninterrupted run.",
+ "covers": [
+  "sound_field::state, restore with bodies"
+ ]
+}

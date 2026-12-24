@@ -1,0 +1,7 @@
+# a gate that closes behind a barge under way
+# Architect: Hans Bihs
+gate lower 9 11 -1 9 crest 0 0 0.5 0 5 7
+gauge 5 4
+gauge 13 4
+gauge 32 4
+output 0.2
