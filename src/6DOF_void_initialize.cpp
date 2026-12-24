@@ -21,15 +21,11 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #include"6DOF_void.h"
 #include"lexer.h"
+#include"coral/reef3d/coral_sixdof_mooring.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"net_interface.h"
 #include<sys/stat.h>
-#include"mooring_void.h"
-#include"mooring_barQuasiStatic.h"
-#include"mooring_Catenary.h"
-#include"mooring_Spring.h"
-#include"mooring_dynamic.h"
 
 void sixdof_void::initialize(lexer *p, fdm2D *b, ghostcell *pgc)
 {
@@ -40,45 +36,7 @@ void sixdof_void::initialize(lexer *p, fdm *a, ghostcell *pgc)
     if(p->mpirank==0 && (p->X310>0 || p->X320>0))
     cout<<"6DOF: ini mooring/net"<<endl;
     
-	if(p->X310==0)
-	{
-		pmooring.push_back(new mooring_void());
-	}
-	else
-	{
-		pgc->bcast_int(&p->mooring_count,1);	
-        
-        Xme.resize(p->mooring_count);
-		Yme.resize(p->mooring_count);
-		Zme.resize(p->mooring_count);
-		Kme.resize(p->mooring_count);
-		Mme.resize(p->mooring_count);
-		Nme.resize(p->mooring_count);
-
-		pmooring.reserve(p->mooring_count);
-			
-		for (int i=0; i < p->mooring_count; i++)
-		{
-			if(p->X310==1)
-			{
-				pmooring.push_back(new mooring_Catenary(i));
-			}	
-			else if(p->X310==2)
-			{
-				pmooring.push_back(new mooring_barQuasiStatic(i)); 
-			}	
-			else if(p->X310==3)
-			{
-				pmooring.push_back(new mooring_dynamic(i));
-			}
-			else if(p->X310==4)
-			{
-                pmooring.push_back(new mooring_Spring(i));
-			}
-		
-			pmooring[i]->initialize(p,pgc);
-		}
-	}
+    coral_sixdof_mooring::create(p,pgc,pmooring);
 
      pnetinter->initialize_cfd(p,a,pgc);
     
@@ -109,54 +67,7 @@ void sixdof_void::initialize(lexer *p, fdm_nhf *d, ghostcell *pgc)
     cout<<"6DOF: ini mooring/net"<<endl;
     
     // Mooring
-	if(p->X310==0)
-	{
-		pmooring.push_back(new mooring_void());
-	}
-    
-	else
-	{
-		pgc->bcast_int(&p->mooring_count,1);	
-
-		Xme.resize(p->mooring_count);
-		Yme.resize(p->mooring_count);
-		Zme.resize(p->mooring_count);
-		Kme.resize(p->mooring_count);
-		Mme.resize(p->mooring_count);
-		Nme.resize(p->mooring_count);
-
-
-		pmooring.reserve(p->mooring_count);
-		X311_xen.resize(p->mooring_count,0.0);
-		X311_yen.resize(p->mooring_count,0.0);
-		X311_zen.resize(p->mooring_count,0.0);
-			
-		for (int i=0; i < p->mooring_count; i++)
-		{
-			if(p->X310==1)
-			{
-				pmooring.push_back(new mooring_Catenary(i));
-			}	
-			else if(p->X310==2)
-			{
-				pmooring.push_back(new mooring_barQuasiStatic(i)); 
-			}	
-			else if(p->X310==3)
-			{
-                pmooring.push_back(new mooring_dynamic(i));
-			}
-			else if(p->X310==4)
-			{
-				pmooring.push_back(new mooring_Spring(i));
-			}
-		
-			X311_xen[i] = p->X311_xe[i] - p->xg;
-			X311_yen[i] = p->X311_ye[i] - p->yg;
-			X311_zen[i] = p->X311_ze[i] - p->zg;
-		
-			pmooring[i]->initialize(p,pgc);
-		}
-	}	
+    coral_sixdof_mooring::create(p,pgc,pmooring);	
     
     // Net
     pnetinter->initialize_nhflow(p,d,pgc);

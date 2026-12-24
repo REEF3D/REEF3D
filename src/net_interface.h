@@ -26,10 +26,10 @@ Author: Hans Bihs
 #include"6DOF.h"
 #include"6DOF_obj.h"
 #include<vector>
-#include<functional>
+#include<memory>
 
-class mooring;
-class net;
+class coral_sixdof_net;
+class coral_fluid_sampler;
 class net_membrane;
 class slice;
 class ddweno_f_nug;
@@ -42,19 +42,13 @@ public:
 	net_interface(lexer*, ghostcell*);
 	virtual ~net_interface();
 
-    void start_cfd(lexer*, fdm*, ghostcell*, double, Eigen::Matrix3d, bool) {};
-    void start_nhflow(lexer*, fdm_nhf*, ghostcell*, double, Eigen::Matrix3d, bool) {};
-
+    // the nets of ctrl.txt (X 320), on the net element of REEF3D::CORAL (coral/reef3d/coral_sixdof_net): moved in the last
+    // stage; force on the body and moment about its centre of gravity per net. Their force on the water: momentum_sink
     void netForces_cfd(lexer*, fdm*, ghostcell*, double, Eigen::Matrix3d, vector<double>&, vector<double>&, 
                         vector<double>&, vector<double>&, vector<double>&, vector<double>&, bool);
                         
     void netForces_nhflow(lexer*, fdm_nhf*, ghostcell*, double, Eigen::Matrix3d, vector<double>&, vector<double>&, 
                         vector<double>&, vector<double>&, vector<double>&, vector<double>&, bool);
-    
-
-    void dlm_cfd(lexer*, fdm*, ghostcell*, int);
-    void dlm_cfd_amr(lexer*, fdm*, int, const std::function<void(const double*,int*)>&);     // CFD mesh refinement: the forces of the nets onto the grid of a patch
-    void dlm_nhflow(lexer*, fdm_nhf*, ghostcell*, int);
     
     void initialize_cfd(lexer*, fdm*, ghostcell*);
     void initialize_nhflow(lexer*, fdm_nhf*, ghostcell*);
@@ -82,14 +76,12 @@ public:
     bool ckpt_restore(const std::vector<double>&);
 
 private:
-    void dlm_cfd_spread(lexer*, fdm*, int);
-    void dlm_cfd_spread_amr(lexer*, fdm*, int, int, const std::function<void(const double*,int*)>&);
-    
-    vector<net*> pnet;
+    void net_step(lexer*, ghostcell*, const Eigen::Matrix3d&, vector<double>&, vector<double>&, vector<double>&, vector<double>&,
+                  vector<double>&, vector<double>&, bool);
+
+    std::vector<std::unique_ptr<coral_sixdof_net>> pnet;
+    std::unique_ptr<coral_fluid_sampler> psampler;
     vector<net_membrane*> pmem;
-   
-   double kernel_peskin(const double&);
-   
 };
 
 #endif

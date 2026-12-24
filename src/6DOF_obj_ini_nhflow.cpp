@@ -27,11 +27,6 @@ Author: Tobias Martin
 #include"ghostcell.h"
 #include"nhflow_hullbody.h"
 #include<sys/stat.h>
-#include"mooring_void.h"
-#include"mooring_barQuasiStatic.h"
-#include"mooring_Catenary.h"
-#include"mooring_Spring.h"
-#include"mooring_dynamic.h"
 #include"net_interface.h"
 
 sixdof_obj_nhflow::sixdof_obj_nhflow(lexer *p, ghostcell *pgc, int number) : sixdof_obj_2D(p,pgc,number)
@@ -121,57 +116,7 @@ void sixdof_obj_nhflow::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 
 	// Mooring
-	if(p->X310==0)
-	{
-		pmooring.push_back(new mooring_void());
-	}
-	else
-	{
-		pgc->bcast_int(&p->mooring_count,1);	
-
-		Xme.resize(p->mooring_count);
-		Yme.resize(p->mooring_count);
-		Zme.resize(p->mooring_count);
-		Kme.resize(p->mooring_count);
-		Mme.resize(p->mooring_count);
-		Nme.resize(p->mooring_count);
-
-
-		pmooring.reserve(p->mooring_count);
-		X311_xen.resize(p->mooring_count,0.0);
-		X311_yen.resize(p->mooring_count,0.0);
-		X311_zen.resize(p->mooring_count,0.0);
-			
-		for (int i=0; i < p->mooring_count; i++)
-		{
-			if(p->X310==1)
-			{
-				pmooring.push_back(new mooring_Catenary(i));
-			}	
-			else if(p->X310==2)
-			{
-				pmooring.push_back(new mooring_barQuasiStatic(i)); 
-			}	
-			else if(p->X310==3)
-			{
-                pmooring.push_back(new mooring_dynamic(i));
-			}
-			else if(p->X310==4)
-			{
-				pmooring.push_back(new mooring_Spring(i));
-			}
-		
-			// Fairlead offset in the body frame: mooringForces() applies R_*offset,
-			// so remove the initial rotation (X101) here to avoid rotating twice
-			Eigen::Vector3d fl(p->X311_xe[i] - p->xg, p->X311_ye[i] - p->yg, p->X311_ze[i] - p->zg);
-			fl = R_.transpose()*fl;
-			X311_xen[i] = fl(0);
-			X311_yen[i] = fl(1);
-			X311_zen[i] = fl(2);
-		
-			pmooring[i]->initialize(p,pgc);
-		}
-	}	
+    ini_mooring(p,pgc);	
 
     // Net
     pnetinter->initialize_nhflow(p,d,pgc);

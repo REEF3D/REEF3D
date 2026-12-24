@@ -32,6 +32,7 @@ Architect: Hans Bihs
 #include"si_eta2D.h"
 #include"bc_zone.h"
 #include"geo_mesh.h"
+#include"momentum_sink.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"slide2D.h"
@@ -675,7 +676,7 @@ void nhflow_momentum_SI::check(lexer *p)
     if(p->X13>2)
     msg("X 13 other than 0 or 1 is");
 
-    // nets (X 320): the forces of the net elements on the fluid (net_interface::dlm_nhflow, Fext) once per step at its
+    // nets (X 320): the forces of the net elements on the fluid (momentum_sink::nhflow, Fext) once per step at its
     // start with the velocities of t^n, in every predictor stage and pass (net_step); on a floating body with its
     // loads (X 10 1), fixed nets without a body (X 10 0)
 
@@ -822,9 +823,15 @@ void nhflow_momentum_SI::step_single(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflo
     {
     if(!fbon && !shipon)
     net_step(p,d,pgc);
-
-    net_save(p,d);
     }
+
+    // the nets of CORAL (Z 40) and the fish: the mean forces of the last step on the water, once per step as well
+    sinkon = momentum_sink::any() && d->Fext!=nullptr;
+    if(sinkon)
+    sink_step(p,d,pgc);
+
+    if(netson || sinkon)
+    net_save(p,d);
 
     si_begin(p,d,pgc,S);
 
@@ -2390,7 +2397,7 @@ void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     const double alpha = 1.0-a;
 
     // nets (X 320): the forces of the step in every stage and pass (irhs, jrhs, krhs take them out of Fext, Gext, Hext)
-    if(netson)
+    if(netson || sinkon)
     net_restore(p,d);
 
     // sources (as the explicit stage, without the pressure terms and the bed friction)

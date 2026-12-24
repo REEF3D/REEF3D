@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"cfd_gravitywave_dt.h"
 #include"reef3d_mpmd.h"
 #include"patchBC_codes.h"
+#include"momentum_sink.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -256,10 +257,9 @@ bool cfd_amr::scope(lexer *p, ghostcell *pgc)
 }
 
 // --------------------------------------------------------------------- nets
-//  The nets (X 320; of a floating body or fixed, sixdof_void) are moved on level 0 with the fluid
-//  velocity of level 0 at their knots (under a patch the restricted one), where their forces on the
-//  fluid are spread to the faces around every knot (net_interface::dlm_cfd, into Fext, Gext, Hext,
-//  which the momentum of the next stage takes).  The patches get the same forces at their faces:
+//  The nets (X 320 and coral.txt) and the fish of X 340 take the fluid velocity of level 0 (under a patch
+//  the restricted one), where their forces on the water are spread to the faces around every point
+//  (momentum_sink, into Fext, Gext, Hext, which the momentum of the next stage takes).  The patches get the same forces at their faces:
 //  without them the fluid of a patch did not feel the net, and level 0 under it takes the
 //  velocities of the patch.  The kernel of a knot: that of the cells of the finest level that
 //  reaches well around the knot, with its coarser levels (reefamr3d::kernel_level), on that level
@@ -289,7 +289,8 @@ void cfd_amr::net_forces()
         std::fill(fa->Gext.V, fa->Gext.V + n, 0.0);
         std::fill(fa->Hext.V, fa->Hext.V + n, 0.0);
 
-        nets6->amr_net_forces(pp,fa,fmax,width);
+        cfd_amr_scope ps(pgc0,fa,a0);
+        momentum_sink::cfd_patch(pp,fa,fmax,width);
     }
 }
 
@@ -349,7 +350,7 @@ void cfd_amr::rod_forces()
         const int L = CP(id)->lev;
 
         // net_forces zeroes the external forces of the patches before the momentum of level 0
-        if(nets6==nullptr)
+        if(!momentum_sink::any())
         {
         const size_t n = size_t(pp->imax)*pp->jmax*pp->kmax;
         std::fill(fa->Fext.V, fa->Fext.V + n, 0.0);
@@ -397,9 +398,6 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     // floating bodies: moved on level 0, the hull and its forcing on every grid
     b6 = (p->X10==1) ? dynamic_cast<sixdof_cfd*>(p6dof) : nullptr;
     bodies = (b6!=nullptr && b6->objects()>0) ? 1 : 0;
-
-    // nets (X 320): their forces on the fluid on the patches as well (net_forces)
-    nets6 = (p->X320>0) ? p6dof : nullptr;
 
     // rod trees (Z 20): sampled and forced on the patches as well (rod_sample, rod_forces)
     rods = (p->Z20>0) ? 1 : 0;
@@ -2525,7 +2523,7 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
 
         // the forces of the nets on the patches: those of their last stage, which level 0 holds for
         // this stage (before its forcing takes the nets to this stage)
-        if(nets6!=nullptr)
+        if(momentum_sink::any())
         net_forces();
 
         // the rod trees: the velocity of the patches at their points, for level 0

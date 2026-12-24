@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"momentum_forcing.h"
 #include<algorithm>
 #include"6DOF.h"
+#include"momentum_sink.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -71,6 +72,11 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         lap(1);
         
         p6dof->start_cfd(p,a,pgc,iter,u,v,w,fx,fy,fz,final);
+        
+        // nets and fish: their forces on the water, for the momentum of the next stage (the patches of the mesh
+        // refinement: cfd_amr::net_forces)
+        if(momentum_sink::any() && p->amr_patch==0)
+        momentum_sink::cfd(p,a,pgc);
         
         pfsi->forcing(p,a,pgc,alpha,u,v,w,fx,fy,fz,final);
         

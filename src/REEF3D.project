@@ -288,6 +288,7 @@
         <VirtualDirectory Name="Momentum">
           <File Name="momentum_void.h"/>
           <File Name="momentum_rk.h"/>
+          <File Name="momentum_sink.h"/>
           <File Name="momentum_RK3_PLIC.h"/>
           <File Name="momentum_forcing.h"/>
           <File Name="momentum_FCC3_PLIC.h"/>
@@ -1061,6 +1062,8 @@
           <File Name="coral/reef3d/coral_fluid_sampler.h"/>
           <File Name="coral/reef3d/coral_reef3d.h"/>
           <File Name="coral/reef3d/coral_sheet_fnpf.h"/>
+          <File Name="coral/reef3d/coral_sixdof_mooring.h"/>
+          <File Name="coral/reef3d/coral_sixdof_net.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="App">
           <File Name="coral/app/README.md"/>
@@ -1330,18 +1333,9 @@
         <File Name="6DOF_prof.h"/>
         <File Name="6DOF_sflow.h"/>
         <VirtualDirectory Name="Mooring">
-          <File Name="mooring_dynamic.h"/>
-          <File Name="mooring_Spring.h"/>
-          <File Name="mooring_barQuasiStatic.h"/>
-          <File Name="mooring_void.h"/>
-          <File Name="mooring_Catenary.h"/>
           <File Name="mooring.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Net">
-          <File Name="net_sheet.h"/>
-          <File Name="net_barQuasiStatic.h"/>
-          <File Name="net_barDyn.h"/>
-          <File Name="net_void.h"/>
           <File Name="net.h"/>
           <File Name="fish_forcing.h"/>
         </VirtualDirectory>
@@ -2114,6 +2108,7 @@
         <VirtualDirectory Name="Momentum">
           <File Name="momentum_void.cpp"/>
           <File Name="momentum_rk.cpp"/>
+          <File Name="momentum_sink.cpp"/>
           <File Name="momentum_RK3_PLIC.cpp"/>
           <File Name="momentum_FCC3_PLIC.cpp"/>
           <File Name="momentum_FC3_PLIC.cpp"/>
@@ -2883,6 +2878,8 @@
           <File Name="coral/reef3d/coral_fluid_sampler.cpp"/>
           <File Name="coral/reef3d/coral_reef3d.cpp"/>
           <File Name="coral/reef3d/coral_sixdof_pto.cpp"/>
+          <File Name="coral/reef3d/coral_sixdof_mooring.cpp"/>
+          <File Name="coral/reef3d/coral_sixdof_net.cpp"/>
           <File Name="coral/reef3d/coral_sheet_fnpf.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="App"/>
@@ -3288,13 +3285,6 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Net Interface">
           <File Name="net_interface_membrane_nhflow.cpp"/>
-          <File Name="net_interface_netForces_nhflow.cpp"/>
-          <File Name="net_interface_netForces_cfd.cpp"/>
-          <File Name="net_interface_dlm_nhflow.cpp"/>
-          <File Name="net_interface_dlm_cfd.cpp"/>
-          <File Name="net_interface_ini_nhflow.cpp"/>
-          <File Name="net_interface_ini_cfd.cpp"/>
-          <File Name="net_interface_dlm_kernel.cpp"/>
           <File Name="fish_forcing.cpp"/>
           <File Name="net_interface.cpp"/>
         </VirtualDirectory>
@@ -3441,68 +3431,21 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Net">
           <VirtualDirectory Name="StaticSheet">
-            <File Name="net_sheet_coupling_nhflow.cpp"/>
-            <File Name="net_sheet_coupling_cfd.cpp"/>
-            <File Name="net_sheet_update_vel_nhflow.cpp"/>
-            <File Name="net_sheet_update_vel_cfd.cpp"/>
-            <File Name="net_sheet_print.cpp"/>
-            <File Name="net_sheet_ini.cpp"/>
-            <File Name="net_sheet_forces.cpp"/>
-            <File Name="net_sheet.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="BarQuasiStatic">
-            <File Name="net_barQuasiStatic_update_vel_nhflow.cpp"/>
-            <File Name="net_barQuasiStatic_update_vel_cfd.cpp"/>
-            <File Name="net_barQuasiStatic_coupling_nhflow.cpp"/>
-            <File Name="net_barQuasiStatic_coupling_cfd.cpp"/>
-            <File Name="net_barQuasiStatic_ini.cpp"/>
-            <File Name="net_barQuasiStatic_wall_ini.cpp"/>
-            <File Name="net_barQuasiStatic_print.cpp"/>
-            <File Name="net_barQuasiStatic_forces.cpp"/>
-            <File Name="net_barQuasiStatic_cyl_ini.cpp"/>
-            <File Name="net_barQuasiStatic_bag_ini.cpp"/>
-            <File Name="net_barQuasiStatic.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="BarDyn">
-            <File Name="net_barDyn_coupling_nhflow.cpp"/>
-            <File Name="net_barDyn_coupling_cfd.cpp"/>
-            <File Name="net_barDyn_update_acc.cpp"/>
-            <File Name="net_barDyn_update_vel_nhflow.cpp"/>
-            <File Name="net_barDyn_update_vel_cfd.cpp"/>
-            <File Name="net_barDyn_ini.cpp"/>
-            <File Name="net_barDyn_triangulation.cpp"/>
-            <File Name="net_barDyn_wall_ini.cpp"/>
-            <File Name="net_barDyn_print.cpp"/>
-            <File Name="net_barDyn_nonlin.cpp"/>
-            <File Name="net_barDyn_lin.cpp"/>
-            <File Name="net_barDyn_forces.cpp"/>
-            <File Name="net_barDyn_cyl_ini.cpp"/>
-            <File Name="net_barDyn_cone_ini.cpp"/>
-            <File Name="net_barDyn.cpp"/>
           </VirtualDirectory>
-          <File Name="net_void.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Mooring">
           <VirtualDirectory Name="Spring">
-            <File Name="mooring_Spring_print.cpp"/>
-            <File Name="mooring_Spring.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="BarQuasiStatic">
-            <File Name="mooring_barQuasiStatic_print.cpp"/>
-            <File Name="mooring_barQuasiStatic_ini.cpp"/>
-            <File Name="mooring_barQuasiStatic.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="DynamicFDM">
-            <File Name="mooring_dynamic_rhs.cpp"/>
-            <File Name="mooring_dynamic_ini.cpp"/>
-            <File Name="mooring_dynamic.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Catenary">
-            <File Name="mooring_Catenary_print.cpp"/>
-            <File Name="mooring_Catenary_ini.cpp"/>
-            <File Name="mooring_Catenary.cpp"/>
           </VirtualDirectory>
-          <File Name="mooring_void.cpp"/>
         </VirtualDirectory>
       </VirtualDirectory>
       <VirtualDirectory Name="Concentration">

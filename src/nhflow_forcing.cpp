@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_forcing.h"
+#include"momentum_sink.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -93,6 +94,10 @@ void nhflow_forcing::forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof
     // DEM: resolved particle forcing and unresolved momentum source
     if(pdem!=nullptr)
     pdem->forcing_nhflow(p,d,pgc,iter,alpha,UH,VH,WH,WL,finalize,false);
+
+    // nets and fish: their forces on the water (explicit NHFLOW; the semi-implicit step: nhflow_momentum_SI::sink_step)
+    if(momentum_sink::any() && p->amr_patch==0)
+    momentum_sink::nhflow(p,d,pgc);
 
     // nothing to force (no solids, floating bodies, DLM, 6DOF, moorings or nets): the remaining
     // halo updates of eta, WL, bed, U, V, W, UH, VH, WH would all be redundant

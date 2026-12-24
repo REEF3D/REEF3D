@@ -13,7 +13,9 @@
 // curvature (a cantilever in a current that turns: the damage of N equal cycles in closed form, the place around the
 // cross-section, tension alone, restart, the table and the sum over sea states, the keywords), stick and slip of the armour (a bending bench: the
 // closed form of a layer of helical wires, loops and their energy, restart, sections, a bench that turns, bending that goes
-// around, the limit over the tension, its stress in the fatigue, the keywords).
+// around, the limit over the tension, its stress in the fatigue, the keywords), a tether on the junction of a cable's sections
+// (a beam over a middle support with a bend stiffener on both sides of it against beam theory, the same as lines that meet
+// in a point, the keywords).
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_timeint.h"
@@ -738,6 +740,87 @@ static void test_armour()
           && !err_of("M_slip 500").empty(), "keywords EI_stick, M_slip, M_slip_T: a stick stiffness below EI, one without the other refused");
 }
 
+// a tether that ends on the junction of the sections of a cable, bend stiffeners on both sides of it
+static const mooring_system* system_of(const coral_case &c)
+{
+    for(const auto &l : c.m.load_list)
+        if(const auto *q = dynamic_cast<const mooring_system*>(l.get()))
+            return q;
+    return nullptr;
+}
+static void test_tether()
+{
+    std::cout<<"a tether on the junction of a cable's sections"<<std::endl;
+    // a beam of 20 m in air (10 kg/m) pinned at both ends and hung up in its middle: each half a propped cantilever. The
+    // reaction R of the pinned end: R int x^2/EI ds = w/2 int x^3/EI ds, x from that end; M = R L - w L^2/2 at the tether
+    const double L = 10.0, EI = 2.0e5, w = 10.0*9.80665;
+    for(int k=0; k<2; ++k)
+    {
+        double i2 = 0.0, i3 = 0.0, E0 = EI;
+        const int n = 20000;
+        for(int i=0; i<n; ++i)
+        {
+            const double s = (i + 0.5)*L/n, D = 0.30 + (0.08 - 0.30)*s/3.0, x = L - s;
+            const double e = k==1 && s < 3.0 ? EI + 5.0e9*M_PI/64.0*(std::pow(D, 4) - std::pow(0.05, 4)) : EI;
+            if(i==0) E0 = e;
+            i2 += x*x/e*L/n;
+            i3 += x*x*x/e*L/n;
+        }
+        const double R = 0.5*w*i3/i2, M = 0.5*w*L*L - R*L, T = 2.0*(w*L - R);
+        coral_case c;
+        c.read_string("gravity 0 0 -9.80665\nrho 0.001\ntime dt 0.01 end 1\nline_type beam d 0.05 mass 10 EA 1e6 EI 2e5 Cdn 0 Cdt 0 Can 0\n"
+                      "mooring q dynamic a ground -10 0 0 b ground 10 0 0 no_seabed section beam 10 40 section beam 10 40"
+                      + std::string(k==1 ? " bend_stiffener_p1 3 0.30 0.08 5e9" : "") + "\n"
+                      "mooring t dynamic a ground 0 0 5 b q.p1 L 5 nseg 2 no_seabed d 0.01 mass 0.01 EA 1e8 Cdn 0 Cdt 0 Can 0\n");
+        timeint ti(c.run.ti);
+        ti.initialize(c.m, 0.0);
+        const mooring_system *s = system_of(c);
+        const bool ok = s && s->nlines()==3 && s->npoints()==1;
+        const double Tt = ok ? s->line_tension(2, 1) : 0.0;
+        const std::vector<double> a = ok ? s->line_curvature(0) : std::vector<double>(1), b = ok ? s->line_curvature(1) : std::vector<double>(1);
+        check(ok && std::fabs(Tt - T) < 0.002*T && std::fabs(a.back()*E0/M - 1.0) < 0.01 && std::fabs(a.back() - b.front()) < 1.0e-9,
+              fmt(k==0 ? "beam over a middle support: tether %.1f N (%.1f N), moment there %.1f N m (%.1f N m)"
+                       : "with bend stiffeners on both sides of it: %.1f N (%.1f N), %.1f N m (%.1f N m)", Tt, T, a.back()*E0, M));
+    }
+    // without bending the same as lines that meet in a point
+    {
+        const std::string head = "time dt 0.05 end 5\nrho 1025\nbody b mass 1e7 cog 0 0 0\njoint f fixed ground b point 0 0 0\n"
+                                 "waves depth 50\nwaves regular H 4 T 8\n",
+                          p = "d 0.1 mass 20 EA 1e7 BA -0.5 Cdn 1.2 ", rope = " L 21 nseg 6 d 0.04 mass 2 EA 1e6 BA -0.5 current 0.5 0 0\n";
+        coral_case A, B;
+        A.read_string(head + "line_type c " + p + "\nmooring q dynamic a ground 80 0 -50 b b 0 0 0 section c 40 20 section c 65 32 current 0.5 0 0\n"
+                      "mooring t dynamic a ground 40 10 -50 b q.p1" + rope);
+        B.read_string(head + "point j 45 0 -40\nmooring q1 dynamic a ground 80 0 -50 b j L 40 nseg 20 " + p + "current 0.5 0 0\n"
+                      "mooring q2 dynamic a j b b 0 0 0 L 65 nseg 32 " + p + "current 0.5 0 0\nmooring t dynamic a ground 40 10 -50 b j" + rope);
+        double d = 1.0e9, v = 0.0;
+        const mooring_system *sa = system_of(A), *sb = system_of(B);
+        if(sa && sb && sa->nlines()==3 && sb->nlines()==3)
+        {
+            timeint ta(A.run.ti), tb(B.run.ti);
+            ta.initialize(A.m, 0.0);
+            tb.initialize(B.m, 0.0);
+            const Vec3 x0 = sa->point_position(0);
+            for(int i=0; i<100; ++i) {ta.step(A.m, 0.05*i, 0.05); tb.step(B.m, 0.05*i, 0.05);}
+            d = (sa->point_position(0) - sb->point_position(0)).norm();
+            for(int k=0; k<3; ++k) d = std::max(d, std::fabs(sa->line_tension(k, 0) - sb->line_tension(k, 0))/1.0e4);
+            v = (sa->point_position(0) - x0).norm();
+        }
+        check(d < 1.0e-4 && v > 0.01, fmt("5 s in waves as lines that meet in a point: within %.1e m, moved %.3f m", d, v));
+    }
+    auto err = [](const std::string &t) -> std::string
+    {
+        try {coral_case c; c.read_string("time dt 0.05 end 1\nline_type c d 0.1 mass 20 EA 1e7 EI 1e3\n" + t, ".");}
+        catch(const std::exception &e) {return e.what();}
+        return "";
+    };
+    const std::string q = "mooring q dynamic a ground 80 0 -50 b ground 0 0 0 section c 40 20 section c 65 32",
+                      t = "mooring t dynamic a ground 40 0 -50 b q.p1 L 21 d 0.04 mass 2 EA 1e6\n";
+    check(err(q + "\n" + t).empty() && err(t + q + "\n").find("must stand before") != std::string::npos, "the tether after the cable; before it refused");
+    check(err(q + " bend_stiffener_p2 2 0.3 0.12 1e8\n").find("no such junction") != std::string::npos
+          && !err("point q.p1 0 0 0\n" + q + "\n").empty() && !err(q + "\nmooring t dynamic a ground 40 0 -50 b q.p2 L 21 d 0.04 mass 2 EA 1e6\n").empty(),
+          "a junction that is not there, a point with its name refused");
+}
+
 int main()
 {
     test_joint();
@@ -748,6 +831,7 @@ int main()
     test_coupled();
     test_fatigue();
     test_armour();
+    test_tether();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

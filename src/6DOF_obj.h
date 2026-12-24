@@ -194,6 +194,7 @@ protected:
     void ini_fbvel(lexer*, ghostcell*);
     void maxvel(lexer*, ghostcell*);
     
+    void ini_mooring(lexer*, ghostcell*);
     void mooringForces(lexer*,  ghostcell*, double);
     void update_forces(lexer*);
     

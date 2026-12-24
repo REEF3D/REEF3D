@@ -643,12 +643,14 @@ private:
     void ice_step(lexer*, fdm_nhf*, ghostcell*);
     bool surfp = false;     // a pressure on the surface (ship or ice): shx, shy set
 
-    // nets (X 320, net_interface::dlm_nhflow; nhflow_momentum_SI_6dof.cpp): the forces of the net elements on the fluid
+    // nets (X 320, momentum_sink::nhflow; nhflow_momentum_SI_6dof.cpp): the forces of the net elements on the fluid
     // (Fext, Gext, Hext) once per step at its start (fixed nets: net_step; on a floating body: fb_step), kept for every
     // predictor stage and pass (irhs, jrhs, krhs consume them)
     bool netson = false;
+    bool sinkon = false;        // forces of CORAL's nets and of fish (momentum_sink)
     std::vector<double> netF, netG, netH;
     void net_step(lexer*, fdm_nhf*, ghostcell*);
+    void sink_step(lexer*, fdm_nhf*, ghostcell*);
     void net_save(lexer*, fdm_nhf*);
     void net_restore(lexer*, fdm_nhf*);
 

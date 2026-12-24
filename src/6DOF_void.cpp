@@ -24,14 +24,10 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"fdm.h"
 #include"ghostcell.h"
 #include"net_interface.h"
+#include"mooring.h"
 #include"fish_forcing.h"
 #include<sys/stat.h>
 
-#include"mooring_void.h"
-#include"mooring_barQuasiStatic.h"
-#include"mooring_Catenary.h"
-#include"mooring_Spring.h"
-#include"mooring_dynamic.h"
     
 sixdof_void::sixdof_void(lexer *p, ghostcell *pgc)
 {
@@ -124,11 +120,6 @@ void sixdof_void::ini(lexer *p, ghostcell *pgc)
 {
 }
 
-void sixdof_void::amr_net_forces(lexer *p, fdm *a, int fmax, const std::function<void(const double*,int*)> &width)
-{
-    pnetinter->dlm_cfd_amr(p,a,fmax,width);
-}
-
 void sixdof_void::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uvel, field &vvel, field &wvel, field &fx, field &fy, field &fz, bool finalize)
 {
     // Mooring
@@ -142,7 +133,7 @@ void sixdof_void::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &u
     
     // the forces of a school of fish on the water (X 340)
     if(pfish!=nullptr)
-    pfish->spread_cfd(p,a,pgc);
+    pfish->update(p);
 
     // print counter
     if((((p->count%p->P20==0) && p->P30<0.0)  || (p->simtime>printtime && p->P30>0.0)   || p->count==0) && finalize==true)
@@ -165,6 +156,10 @@ void sixdof_void::start_nhflow(lexer* p, fdm_nhf* d, ghostcell* pgc, int iter,
     // Net (fixed nets, no floating body)
     if(p->X320>0)
     pnetinter->netForces_nhflow(p,d,pgc,1.0,quatRotMat,Xne,Yne,Zne,Kne,Mne,Nne,finalize);
+    
+    // the forces of a school of fish on the water (X 340)
+    if(pfish!=nullptr)
+    pfish->update(p);
     
     // print counter
     if((((p->count%p->P20==0) && p->P30<0.0)  || (p->simtime>printtime && p->P30>0.0)   || p->count==0) && finalize==true)

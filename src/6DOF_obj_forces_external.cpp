@@ -27,6 +27,7 @@ Author: Tobias Martin
 #include"fdm.h"
 #include"ghostcell.h"
 #include"mooring.h"
+#include"coral/reef3d/coral_sixdof_mooring.h"
 #include"net_interface.h"
 
 void sixdof_obj_cfd::externalForces_cfd(lexer *p, fdm* a, ghostcell *pgc, double alpha, bool finalize)
@@ -220,6 +221,31 @@ void sixdof_obj_nhflow::membrane_reaction_nhflow(lexer *p, fdm_nhf *d, ghostcell
     pnetinter->membrane_reaction_nhflow(p,d,pgc,alpha,WL,finalize);
 }
 
+// the mooring lines of ctrl.txt (X 310), on the elements of REEF3D::CORAL
+void sixdof_obj::ini_mooring(lexer *p, ghostcell *pgc)
+{
+    if(p->X310==0)
+    return;
+
+    pgc->bcast_int(&p->mooring_count,1);
+    const int n = p->mooring_count;
+
+    for(auto *v : {&Xme,&Yme,&Zme,&Kme,&Mme,&Nme,&X311_xen,&X311_yen,&X311_zen})
+    v->resize(n,0.0);
+
+    // Fairlead offset in the body frame: mooringForces() applies R_*offset, so remove the initial rotation (X101)
+    // here to avoid rotating twice
+    for(int i=0; i<n; ++i)
+    {
+        const Eigen::Vector3d fl = R_.transpose()*Eigen::Vector3d(p->X311_xe[i] - p->xg, p->X311_ye[i] - p->yg, p->X311_ze[i] - p->zg);
+        X311_xen[i] = fl(0);
+        X311_yen[i] = fl(1);
+        X311_zen[i] = fl(2);
+    }
+
+    coral_sixdof_mooring::create(p,pgc,pmooring);
+}
+
 void sixdof_obj::mooringForces(lexer *p, ghostcell *pgc, double alpha)
 {
 	for (int ii=0; ii<p->mooring_count; ii++)
@@ -277,11 +303,6 @@ void sixdof_obj_cfd::netForces_cfd(lexer *p, fdm* a, ghostcell *pgc, double alph
         Mext += Mne[n];
         Next += Nne[n];
     }
-}
-
-void sixdof_obj_cfd::amr_net_forces(lexer *p, fdm *a, int fmax, const std::function<void(const double*,int*)> &width)
-{
-    pnetinter->dlm_cfd_amr(p,a,fmax,width);
 }
 
 void sixdof_obj_nhflow::netForces_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, bool finalize)
