@@ -19,6 +19,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
 --------------------------------------------------------------------*/
 
+#include"cfd_ice.h"
 #include"driver.h"
 #include"ghostcell.h"
 #include"lexer.h"
@@ -188,6 +189,17 @@ void driver::driver_ini_cfd()
         pfsf->update(p,a,pgc,a->phi);        
     }
 
+    // ice floes (A 380): read, place at the equilibrium draft, depress the free surface under the footprints
+    if(p->A380>0)
+    {
+    cfd_ice::check(p,pgc);
+    a->ice = new cfd_ice(p,a,pgc);
+    pfice = a->ice;
+    a->ice->ini(p,a,pgc);
+    preini->start(a,p,a->phi,pgc,pflow);
+    pfsf->update(p,a,pgc,a->phi);
+    }
+
 	pini->iniphi_io(a,p,pgc);
 	pflow->discharge(p,a,pgc);
 	pflow->inflow(p,a,pgc,a->u,a->v,a->w);
@@ -269,6 +281,9 @@ void driver::driver_ini_cfd()
     pturb->ktimesave(p,a,pgc);
     pturb->etimesave(p,a,pgc);
     }
+
+    if(a->ice!=nullptr)
+    a->ice->timestep(p,a,pgc);
 
     // the flags of the direct forcing (DF, DF1-3) before the first step: momentum_forcing_start sets
     // them after the first diffusion, and until then the implicit diffusion (D 22 1) found DF = 0, did
