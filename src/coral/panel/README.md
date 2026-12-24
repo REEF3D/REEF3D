@@ -1345,11 +1345,19 @@ phase [deg] ahead of the wave at the centre of gravity:
 
 At 0.872 m/s the hull is given at its measured mean sinkage (7 mm); at the rest position the aft amplitude is 0.234. With the tank's walls (a row
 of ships 7 m apart in the zero-speed solver) U 0 becomes 0.311, 42 / 0.543, 180 and 0.338, 34 / 0.493, 173. Added resistance at
-0.872 m/s, h/T 2.0, sigma at lambda/L 0.55 / 0.65 / 0.75 / 0.95 / 1.05: measured 2.3 / 3.0 / 4.6 / 4.4 / 3.4 (Mei et al. 2019, scatter up to a factor of
-two above 0.9), far field with `kochin_strip m_panel 2` 2.1 / 3.0 / 4.2 / 5.9 / 4.2 on
-8 panels per wave, 2.0 / - / 4.3 / 3.7 on 12, near field 3.2 / 5.2 / 7.5 / 10.0 / 7.8. The near
-field of this hull is as high in deep water (10.4 against 4.8 in the far field and 4.9 - 6.0 measured at lambda/L 0.95 - 1.0): not from
-the depth, the cause is open. At h/T 1.2 the measured 11 - 18 are two to six times the computed; the waves there are 20 mm high.
+0.872 m/s, h/T 2.0, 12 panels per wave (Mei et al. 2019, read off a figure; the tests scatter by up to a factor of two above lambda/L 0.9):
+
+| lambda/L | 0.55 | 0.65 | 0.75 | 0.95 | 1.05 | 1.2 |
+|---|---|---|---|---|---|---|
+| sigma, measured | 2.3 | 3.0 | 4.6 | 4.4 | 3.4 | 3.5 |
+| near field | 2.4 | 4.0 | 6.0 | 5.7 | 5.1 | 4.2 |
+| far field (`kochin_strip m_panel 2`) | 2.0 | 3.4 | 4.3 | 3.7 | 3.3 | 2.6 |
+
+Over all 15 points computed/measured is 1.10 (near field, scatter a factor of 1.36) and 0.77 (far field, 1.43); in deep water, 6 points,
+1.26 and 0.84. At the running position and lambda/L 0.55 the near field is 2.43, measured 2.33 - 2.38. 8 panels per wave are not enough at
+lambda/L 0.95 (near 3.4, far 5.9). At h/T 1.2 the measured is 1.6 to 5 times the computed; the waves there are 20 mm high. At 0.327 m/s take the
+near field (1.9): the far field is 3.6 with `m_panel 2`, 14.6 without. (The text of coral 232 called the near field 1.5 - 2 times too
+high: it had one of its parts, column 27 of the save file, for the near field, column 25.)
 
 Limits: one hull and one wave length compared for the motions in shallow water. Speeds below (g h)^(1/2), more is refused; near it the linear theory fails
 earlier (nothing checked above Fn_h 0.69). Refused with `steady_wave` and `steady_surface`, whose steady wave is of deep water;
