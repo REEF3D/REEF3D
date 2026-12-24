@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"6DOF_obj_cfd.h"
 #include"6DOF_deform.h"
 #include"6DOF_output_dir.h"
+#include"fish_cage.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -339,6 +340,10 @@ std::vector<double> sixdof_obj_cfd::vision(lexer *p, fdm *a, ghostcell *pgc)
             hit = pgc->globalmin(hit);
             dist[r] = std::min(dist[r], hit);
         }
+        
+        // the nets of a cage (REEF3D::CORAL, coral.txt fish)
+        if(fish_cage::instance()!=nullptr)
+        dist[r] = fish_cage::instance()->see(O.data(), e.data(), dist[r]);
     }
     
     return dist;

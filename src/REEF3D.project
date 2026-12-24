@@ -1060,6 +1060,8 @@
         <VirtualDirectory Name="REEF3D">
           <File Name="coral/reef3d/README.md"/>
           <File Name="coral/reef3d/coral_fluid_sampler.h"/>
+          <File Name="coral/reef3d/coral_cages.h"/>
+          <File Name="coral/reef3d/coral_farm_link.h"/>
           <File Name="coral/reef3d/coral_reef3d.h"/>
           <File Name="coral/reef3d/coral_sheet_fnpf.h"/>
           <File Name="coral/reef3d/coral_sixdof_mooring.h"/>
@@ -1338,6 +1340,7 @@
         <VirtualDirectory Name="Net">
           <File Name="net.h"/>
           <File Name="fish_forcing.h"/>
+          <File Name="fish_cage.h"/>
         </VirtualDirectory>
         <File Name="6DOF.h"/>
         <File Name="6DOF_void.h"/>
@@ -2876,6 +2879,8 @@
         <VirtualDirectory Name="Post"/>
         <VirtualDirectory Name="REEF3D">
           <File Name="coral/reef3d/coral_fluid_sampler.cpp"/>
+          <File Name="coral/reef3d/coral_cages.cpp"/>
+          <File Name="coral/reef3d/coral_farm_link.cpp"/>
           <File Name="coral/reef3d/coral_reef3d.cpp"/>
           <File Name="coral/reef3d/coral_sixdof_pto.cpp"/>
           <File Name="coral/reef3d/coral_sixdof_mooring.cpp"/>

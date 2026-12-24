@@ -45,7 +45,7 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   SFLOW's own bodies stay SFLOW's: a passing ship as a pressure patch (`X 10 3`) and a ship moored in CORAL (`hull_flow`).
   The water under the patch is shallow water of the depth under her keel: from about 0.6 sqrt(g (h - T)) on it runs
   critical under the hull and the ship's waves come out too high (validation 66); a deep hull at speed belongs to NHFLOW
-* resolved kinematics (`fluid_kinematics`, FNPF, NHFLOW and SFLOW): `coral_fluid_sampler.h/.cpp` interpolate
+* resolved kinematics (`fluid_kinematics`, FNPF, NHFLOW, SFLOW and CFD: staggered velocities, the surface from the level set in the column): `coral_fluid_sampler.h/.cpp` interpolate
   velocity and free surface of the fluid grid at the CORAL points (FNPF: sigma grid, the top cell
   sampled just below the surface; NHFLOW: cell centres), once per fluid step, reduced over the ranks.
   FNPF with mesh refinement (G 1): a point reads the finest patch that holds it two cells inside its
@@ -62,10 +62,20 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   sampling: pitch +8.3 → −0.1 %, face member Fx −25.0 → −1.1 %, bottom members Fz +157/+166 →
   +0.4/+1.5 %, pressure moment My −30.8 → +0.3 %, line tensions +2.1/+2.7 → 0.0/−0.2 %.
   NHFLOW still reads level 0.
+* nets (`coral_farm_link.h/.cpp`): with `fluid_kinematics` in CFD and NHFLOW (explicit and semi-implicit) the nets, ropes and
+  fabric of `coral.txt` act on the water: their mean force of a fluid step, at points on the panels at most a cell apart, goes
+  into the momentum of the next one (`momentum_sink.h` in `src/`: one kernel for CFD, its refined patches and NHFLOW,
+  normalized over the water cells, so that no force is lost at the surface, the bed or a wall). The panels then take the
+  velocity at the net, without wake factors. FNPF, NHFLOW with refinement, CFD with subcycling and `no_net_reaction`: one-way
+  with wake factors
+* fish (`coral_cages.h/.cpp`, `fish_cage.h` in `src/`): the forces (X 340) and the oxygen (C 30) of a school inside a net named by
+  `fish <net>` move and deform with it; a fish with a brain (X 193) sees the nets
+* `coral_sixdof_mooring.h/.cpp`, `coral_sixdof_net.h/.cpp`: the mooring lines (X 310) and nets (X 320) of ctrl.txt on CORAL's
+  elements: catenary, implicit dynamic line, spring; rigid and flexible nets
 * record and replay: `fluid_coupling record <file>` writes every fluid input into
   `REEF3D_CORAL/<file>`; the standalone `CORAL` replays it without the fluid (a changed structure
   with the same fluid points and strips: a tower, an RNA, a controller study on the same loads)
-* LAGOON store (`P 18`): the mooring lines (`particles/coral_mooring`, role mooring, hawsers too, `Tension` at the points, each segment a line cell with its line number) and the
+* LAGOON store (`P 18`): the nets (`particles/coral_net`, role net, `Tension` per twine), the mooring lines and ropes (`particles/coral_mooring`, role mooring, hawsers too, `Tension` at the points, each segment a line cell with its line number) and the
   shape of the structure (`particles/coral_structure`, role structure, triangles: `coral/io/coral_shape.h`; the CORAL
   body of each point, the part of each triangle: 1 hulls and members, 2 beam elements, 3 blades, 4 hub and nacelle),
   and the bodies with a shape (`shape <body> stl ...`) as rigid bodies (`bodies/nhflow_body` etc., the set LAGOON plays as floating bodies; beside
@@ -87,7 +97,7 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
 * several NHFLOW bodies, CFD bodies with the subcycling of the mesh refinement (G 7 1)
 * strong coupling with the fluid where needed: sub-iterations (Aitken, IQN-ILS)
 * actuator line and actuator disk in the air phase
-* adapters to existing REEF3D code until it moves into CORAL: `beam.h`, `mooring_*`, `6DOF_obj_*`
+* adapters to existing REEF3D code until it moves into CORAL: `beam.h`, `6DOF_obj_*`
 * MPI: the structural system is solved on every rank after one reduction of the loads
 
 ## May include from

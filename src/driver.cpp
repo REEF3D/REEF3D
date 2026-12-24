@@ -356,6 +356,9 @@ void driver::coral_ini()
         if(p->A10==5)
         pcoral->set_sampler(new coral_sampler_nhflow(p,d));
         
+        if(p->A10==6)
+        pcoral->set_sampler(new coral_sampler_cfd(p,a,pgc));
+        
         // shells on the free surface (fluid_sheet)
         if(p->A10==3)
         pcoral->set_fnpf(p,c,pgc);

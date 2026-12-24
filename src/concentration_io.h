@@ -65,12 +65,17 @@ public:
     // before the first "time" line stay at all times
     vector<double> Sb_t;
     vector<field4*> Sb;
+    // the points of S (the first) and of each time block, 4 values each: a school in a cage of coral.txt moves with it
+    // (fish_cage), the sinks are spread again when the cage has moved
+    vector<vector<double>> Sp;
+    long S_moves = -1;
     // without C 30: the concentration as a scent, its sources in scent_sources.dat (when the file is there): points
     // "x y z m" (m the scent released, concentration times m3/s), "factor", "time" as above, and "hold x0 x1 y0 y1 z0 z1 c":
     // in this box it is held at c (a tributary, the attraction flow of a fishway, the inflow)
     struct held {double b[6], c;};
     vector<held> S_hold;
     double source_factor(double);
+    void source_spread(lexer*, field4&, const vector<double>&);
     void source_ini(lexer*, ghostcell*);
     void add_source(lexer*, fdm*);
 

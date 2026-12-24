@@ -22,6 +22,8 @@ Architect: Hans Bihs
 
 #include"coral/reef3d/coral_reef3d.h"
 #include"coral/reef3d/coral_fluid_sampler.h"
+#include"coral/reef3d/coral_farm_link.h"
+#include"coral/aqua/coral_net.h"
 #include"coral/reef3d/coral_sheet_fnpf.h"
 #include"coral/io/coral_coupling.h"
 #include"coral/io/coral_input.h"
@@ -188,7 +190,7 @@ void coral_reef3d::sample_kinematics(double t)
     if(!sampler_)
     {
         if(!sampler_told_ && p_->mpirank==0)
-            std::cout<<"CORAL: WARNING fluid_kinematics needs FNPF, NHFLOW or SFLOW, the waves of coral.txt are used"<<std::endl;
+            std::cout<<"CORAL: WARNING fluid_kinematics needs FNPF, NHFLOW, SFLOW or CFD, the waves of coral.txt are used"<<std::endl;
         sampler_told_ = true;
         return;
     }
@@ -197,41 +199,12 @@ void coral_reef3d::sample_kinematics(double t)
     const int n = (int)pts.size();
     if(n == 0)
         return;
-    const int nv = coral_fluid_sampler::nval;
-    std::vector<double> xyz(3*n), loc, sum(nv*n, 0.0);
-    for(int q=0; q<n; ++q)
-        for(int d=0; d<3; ++d)
-            xyz[3*q+d] = pts[q](d);
-    sampler_->sample(xyz, loc);
-    MPI_Allreduce(loc.data(), sum.data(), nv*n, MPI_DOUBLE, MPI_SUM, pgc_->mpi_comm);
-    bcast(sum.data(), nv*n);
-    std::vector<coral::Vec3> u(n, coral::Vec3::Zero());
-    std::vector<double> eta(n, 0.0), bed;
-    std::vector<int> in(n, 0);
-    // the bed under the points only for the mooring lines with bathymetry fluid
-    if(cp_->wants_bed())
-        bed.assign(n, std::numeric_limits<double>::quiet_NaN());
-    // the velocity potential of the fluid at the points (FNPF), for the dynamic pressure
-    std::vector<double> phi(n, 0.0);
-    bool has_phi = false;
-    int nin = 0;
-    for(int q=0; q<n; ++q)
-    {
-        const double c = sum[nv*q+4];
-        if(c > 0.5)
-        {
-            u[q] = coral::Vec3(sum[nv*q], sum[nv*q+1], sum[nv*q+2])/c;
-            eta[q] = sum[nv*q+3]/c;
-            in[q] = sum[nv*q+6]/c > 0.5 ? 2 : 1;      // 2: breaking flagged there
-            if(!bed.empty()) bed[q] = sum[nv*q+5]/c;
-            phi[q] = sum[nv*q+7]/c;
-            has_phi = has_phi || sum[nv*q+8]/c > 0.5;
-            ++nin;
-        }
-    }
-    if(!has_phi)
-        phi.clear();
-    cp_->kinematics(t, u, eta, in, bed, phi);
+    coral_fluid_sample f;
+    const int nin = coral_sample_fluid(*sampler_, pgc_, pts, f);
+    // the bed under the points only for the lines and nets with bathymetry fluid
+    if(!cp_->wants_bed())
+        f.bed.clear();
+    cp_->kinematics(t, f.u, f.eta, f.in, f.bed, f.phi);
     if(!sampler_told_ && p_->mpirank==0)
     {
         std::cout<<"CORAL: fluid kinematics from "<<sampler_->name()<<" at "<<n<<" points ("<<nin<<" in the fluid domain)"<<std::endl;
@@ -241,6 +214,7 @@ void coral_reef3d::sample_kinematics(double t)
 
 void coral_reef3d::ini(lexer *p, ghostcell*)
 {
+    farm_ = coral_farm_link::create(p, *case_, p->mpirank==0 ? std::cout : nullout);
     // P 18 with 6DOF bodies in the grid that CORAL does not drive (a passing ship): CORAL's objects go with their outputs
     if(p->P18>0 && p->X10>0 && sixdof_external::instance()==nullptr)
         sixdof_external::attach_store(this);
@@ -278,6 +252,8 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
         }
         if(p->P18>0 && p->mpirank==0 && !case_->body_shapes.empty())
             std::cout<<"CORAL: the bodies with a shape are not written to the LAGOON store after a restart"<<std::endl;
+        if(farm_)
+            farm_->restarted();
         restart_state_.clear();
         restart_state_.shrink_to_fit();
         check_ranks("restart");
@@ -366,13 +342,19 @@ void coral_reef3d::step_to(lexer *p, double t1)
 {
     // the fluid bodies have already advanced CORAL within the fluid step
     if(t1 <= cp_->time() + 1.0e-12*std::max(1.0, std::fabs(t1)))
+    {
+        if(farm_)
+            farm_->after_step();
         return;
+    }
     try
     {
         // the fluid at the end of its step: the CORAL step interpolates the kinematics
         sample_kinematics(t1);
         cp_->step_to(t1);
         check_ranks("step");
+        if(farm_)
+            farm_->after_step();
     }
     catch(const std::exception &e)
     {
@@ -391,6 +373,8 @@ void coral_reef3d::ckpt_state(std::vector<double> &v) const
     v.push_back(1.0);   // version
     v.push_back(sampler_told_ ? 1.0 : 0.0);
     v.push_back(rank_diff_told_ ? 1.0 : 0.0);
+    if(farm_)
+        farm_->ckpt_state(v);
     cp_->save_state(v);
 }
 
@@ -406,7 +390,10 @@ bool coral_reef3d::load_state(const std::vector<double> &v)
         return false;
     sampler_told_ = v[1] > 0.5;
     rank_diff_told_ = v[2] > 0.5;
-    return cp_->load_state(std::vector<double>(v.begin() + 3, v.end()));
+    size_t k = 3;
+    if(farm_ && !farm_->restart(v, k))
+        return false;
+    return cp_->load_state(std::vector<double>(v.begin() + k, v.end()));
 }
 
 void coral_reef3d::flush()
@@ -540,6 +527,7 @@ void coral_reef3d::store_output(lexer *p, double t, long long step)
     if(p->mpirank!=0)
         return;
     store_mooring(p, t, step);
+    store_nets(p, t, step);
     store_structure(p, t, step);
     if(body_out_)
         body_out_->output(t, step, cp_->time());
@@ -610,6 +598,28 @@ void coral_reef3d::store_mooring(lexer *p, double t, long long step)
             qs->shape(m, 20, x, T);
             add(x, T);
         }
+        // the ropes and chains of the net systems
+        else if(const auto *ns = dynamic_cast<const coral::net_system*>(l.get()))
+            for(int k=0; k<ns->nparts(); ++k)
+            {
+                if(ns->part_kind(k) != coral::net_system::kind::rope)
+                    continue;
+                std::vector<coral::Vec3> x;
+                std::vector<double> T;
+                for(int b=0; b<ns->nbars(); ++b)
+                {
+                    const auto &q = ns->bars()[b];
+                    if(q.part != k)
+                        continue;
+                    const double t = ns->bar_tension(m, b);
+                    if(x.empty()) {x.push_back(ns->position(m, q.a)); T.push_back(t);}
+                    else T.back() = 0.5*(T.back() + t);
+                    x.push_back(ns->position(m, q.b));
+                    T.push_back(t);
+                }
+                if(!x.empty())
+                    add(x, T);
+            }
     }
     if(!lagoon_mooring_)
     {
@@ -632,6 +642,72 @@ void coral_reef3d::store_mooring(lexer *p, double t, long long step)
     {
         lagoon_mooring_off_ = true;
         std::cout<<"CORAL: WARNING the mooring lines could not be written to the LAGOON store, no more outputs of them"<<std::endl;
+    }
+}
+
+// the nets and the fabric of closed cages and skirts: their bars, and the edges of the fabric's triangles
+void coral_reef3d::store_nets(lexer *p, double t, long long step)
+{
+    if(lagoon_net_off_ || case_->nets.empty())
+        return;
+    const coral::model &m = case_->m;
+    std::vector<float> xyz, tension;
+    std::vector<int32_t> connectivity, offsets, net;
+    int32_t part0 = 0;
+    for(const coral::net_system *s : case_->nets)
+    {
+        const int32_t base = int32_t(xyz.size()/3);
+        const int n = s->nnodes();
+        std::vector<float> T(n, 0.0f), w(n, 0.0f);
+        auto edge = [&](int a, int b, int part, double f)
+        {
+            connectivity.push_back(base + a);
+            connectivity.push_back(base + b);
+            offsets.push_back(int32_t(connectivity.size()));
+            net.push_back(part0 + part);
+            for(int k : {a, b}) {T[k] += float(f); w[k] += 1.0f;}
+        };
+        for(int b=0; b<s->nbars(); ++b)
+        {
+            const auto &q = s->bars()[b];
+            if(s->part_kind(q.part) == coral::net_system::kind::net)
+                edge(q.a, q.b, q.part, s->twine_tension(m, b));
+        }
+        for(size_t k=0; k<s->cloths().size(); ++k)
+        {
+            const auto &q = s->cloths()[k];
+            const double f = s->fabric_force(m, (int)k);
+            for(int i=0; i<3; ++i)
+                edge(q.n[i], q.n[(i+1)%3], q.part, f);
+        }
+        for(int i=0; i<n; ++i)
+        {
+            const coral::Vec3 x = s->position(m, i) + case_->fluid_origin;
+            for(int d=0; d<3; ++d) xyz.push_back(float(x(d)));
+            tension.push_back(w[i] > 0.0f ? T[i]/w[i] : 0.0f);
+        }
+        part0 += s->nparts();
+    }
+    if(net.empty())
+    {
+        lagoon_net_off_ = true;
+        return;
+    }
+    if(!lagoon_net_)
+    {
+        const std::string solver = p->A10==6 ? "CFD" : p->A10==3 ? "FNPF" : p->A10==2 ? "SFLOW" : "NHFLOW";
+        std::string run;
+        if(p->plog)
+            run = "{\"type\": \"run\", \"run\": " + lagoon_store::json_string(p->plog->id()) + "}";
+        lagoon_net_ = std::make_unique<lagoon_particles>("./REEF3D_" + solver + ".lagoon", solver, "coral_net", "net", "REEF3D_CORAL", run,
+                                                         std::vector<lagoon_particles::field>{{"Tension", 1, false}}, 1, "lines",
+                                                         std::vector<lagoon_particles::field>{{"net", 1, true}});
+        std::cout<<"CORAL: "<<net.size()<<" bars of nets in the LAGOON store (particles/coral_net)"<<std::endl;
+    }
+    if(!lagoon_net_->output(t, step, xyz.size()/3, xyz.data(), {tension.data()}, connectivity, offsets, {net.data()}))
+    {
+        lagoon_net_off_ = true;
+        std::cout<<"CORAL: WARNING the nets could not be written to the LAGOON store, no more outputs of them"<<std::endl;
     }
 }
 
