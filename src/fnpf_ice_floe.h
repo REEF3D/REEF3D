@@ -30,12 +30,13 @@ using namespace std;
 // Rigid ice floe: prism of thickness h over a convex planform.
 // Body frame: origin at the centre of mass (planform centroid, mid-thickness),
 // planform vertices bx,by counter-clockwise, bottom face at z_body = -h/2.
-// Obstacles (type 1) are fixed convex polygons that take part in contact only.
+// Obstacles (type 1) are convex polygons that take part in contact only, fixed or moving at a
+// constant velocity v (a hull moving through the ice).
 
 struct fnpf_ice_floe
 {
     int id = 0;
-    int type = 0;                   // 0: floe, 1: fixed obstacle (contact only, load logged), 2: removed,
+    int type = 0;                   // 0: floe, 1: obstacle (contact only, load logged, fixed or at constant v), 2: removed,
                                     // 3: spalled rubble, fixed, no contact, its lid fades out (A 402)
     double t0 = 0.0;                // rubble: time of spalling
     double fade = 1.0;              // rubble: lid factor 1 - (t - t0)/t_r

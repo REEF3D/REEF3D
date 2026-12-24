@@ -175,6 +175,15 @@ void fnpf_ice::contact(lexer *p)
     // (x += dt*du), as in Moreau-Jean time stepping.
     const double dt = p->dt;
 
+    // moving obstacles (vel after an obstacle in ice_floes.dat) to t^n+1 at their constant velocity,
+    // where the floes are after the RK step; the contact sees them as bodies of infinite mass moving at v
+    for(auto &fl : floe)
+    if(fl.type==1)
+    {
+    fl.x[0] += dt*fl.v[0];
+    fl.x[1] += dt*fl.v[1];
+    }
+
     // floes that left the domain are taken out (type 2)
     for(auto &fl : floe)
     if(fl.type==0 && fl.Awet<=0.0)

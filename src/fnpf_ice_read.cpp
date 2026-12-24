@@ -40,7 +40,8 @@ Author: Hans Bihs
 //                                              until the area concentration conc is reached
 //   obstacle n x1 y1 ... xn yn                 fixed convex polygon, contact only, ice load is logged
 //   disp     dz roll pitch                     initial offset of the previous floe from equilibrium
-//   vel      u v                               initial drift velocity of the previous floe
+//   vel      u v                               initial drift velocity of the previous floe; after an obstacle
+//                                              its constant velocity: a hull moving through the ice (icebreaker)
 //
 // 2D flume (j_dir 0): only rect is meaningful, yc and yaw are ignored, Ly is the floe width
 // the pressure acts on (per-unit-width results for Ly = 1).
@@ -220,7 +221,7 @@ void fnpf_ice::read_file(lexer *p)
         double u=0.0,v=0.0;
         ss>>u>>v;
         
-        if(!floe.empty() && floe.back().type==0)
+        if(!floe.empty() && (floe.back().type==0 || floe.back().type==1))
         {
         floe.back().v[0]=u;
         floe.back().v[1]=is2D ? 0.0 : v;

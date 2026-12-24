@@ -420,6 +420,10 @@ void fnpf_ice::timestep(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     double vmax=0.0;
     double omax=0.0;
     for(auto &fl : floe)
+    if(fl.type==1)
+    vmax = MAX(vmax, sqrt(fl.v[0]*fl.v[0] + fl.v[1]*fl.v[1]));
+
+    for(auto &fl : floe)
     if(fl.type==0)
     {
     vmax = MAX(vmax, sqrt(fl.v[0]*fl.v[0] + fl.v[1]*fl.v[1]) + fabs(fl.w[2])*fl.rbound);
