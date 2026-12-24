@@ -140,6 +140,21 @@ PCH_FLAGS    := -include $(PCH_DIR)/reef3d_pch.h
 PCH_CXXFLAGS := $(CXXFLAGS) $(OMPFLAGS) $(INCLUDE)
 endif
 
+# ── compiler flags the objects were built with ───────────────────────────────
+# A stamp file that changes with the compiler or its flags recompiles the precompiled header and every object of this
+# configuration. Without it a header built with other flags stops the compiler ("OpenMP support differs in PCH file vs.
+# current file", e.g. after libomp was installed), and objects of old and new flags end up in one executable
+FLAGS_STAMP  := $(OBJ_DIR)/flags.txt
+# the letters of the short options come first in MAKEFLAGS; make -n writes nothing
+_OPTIONS     := $(if $(findstring =,$(firstword $(MAKEFLAGS))),,$(filter-out -%,$(firstword $(MAKEFLAGS))))
+ifeq ($(filter clean info,$(MAKECMDGOALS))$(findstring n,$(_OPTIONS)),)
+_FLAGS_LINE  := $(strip $(shell $(CXX) --version 2>/dev/null | head -1) $(CXXFLAGS) $(OMPFLAGS) $(INCLUDE))
+_FLAGS_OLD   := $(strip $(shell cat $(FLAGS_STAMP) 2>/dev/null))
+ifneq ($(_FLAGS_LINE),$(_FLAGS_OLD))
+_DUMMY       := $(shell mkdir -p $(OBJ_DIR) && printf '%s\n' '$(_FLAGS_LINE)' > $(FLAGS_STAMP))
+endif
+endif
+
 # ── git version: only driver.cpp and driver_log.cpp print it ─────────────────
 # A stamp file that changes with the branch/commit/dirty state recompiles just these two files,
 # so a new commit neither rebuilds everything nor leaves a stale version in the executable
@@ -179,7 +194,7 @@ endif
 $(OBJ_DIR)/src/wave_lib_irregular_2nd_a.o $(OBJ_DIR)/src/wave_lib_irregular_2nd_b.o: CXXFLAGS += -fopenmp-simd
 
 ifeq ($(USE_PCH),1)
-$(PCH_OUT): src/reef3d_pch.h
+$(PCH_OUT): src/reef3d_pch.h $(FLAGS_STAMP)
 	@mkdir -p $(@D)
 	@cp src/reef3d_pch.h $(PCH_DIR)/reef3d_pch.h
 	$(CXX) $(PCH_CXXFLAGS) -x c++-header -MMD -MP -MT $@ -MF $@.d -c $(PCH_DIR)/reef3d_pch.h -o $@
@@ -188,6 +203,10 @@ $(OBJECTS): $(PCH_OUT)
 
 -include $(PCH_OUT).d
 endif
+
+$(OBJECTS): $(FLAGS_STAMP)
+# written above; the empty rule is for make -n in a tree that was never built
+$(FLAGS_STAMP): ;
 
 $(OBJ_DIR)/%.o: %.cpp
 	@mkdir -p $(@D)
@@ -203,6 +222,8 @@ CORAL_SRC     := $(shell find src/coral -name '*.cpp' -not -path 'src/coral/reef
 CORAL_OBJECTS := $(CORAL_SRC:%.cpp=$(OBJ_DIR)/%.o)
 
 coral: $(CORAL_APP)
+
+$(CORAL_OBJECTS): $(FLAGS_STAMP)
 
 $(CORAL_APP): $(CORAL_OBJECTS)
 	@mkdir -p $(@D)
