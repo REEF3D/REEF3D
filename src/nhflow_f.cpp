@@ -92,8 +92,8 @@ void nhflow_f::ini(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow, nhflow_f
     p->cellnumtot2D=pgc->globalisum(p->cellnum2D);
     
 // --
-    p->cellnumtot=pgc->globalisum(p->cellnum);
-    p->pointnumtot=pgc->globalisum(p->pointnum);
+    p->cellnumtot=(long long)(pgc->globalsum(double(p->cellnum))+0.5);
+    p->pointnumtot=(long long)(pgc->globalsum(double(p->pointnum))+0.5);
 
 
     if(p->mpirank==0)
