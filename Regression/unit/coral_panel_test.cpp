@@ -3474,6 +3474,32 @@ static void test_fs_damping_drift()
     m2.add_damping(1.5, 2.5, -0.5, 0.5, 0.25);
     const int c2 = refused(m2, 0.1, 2.0), n2 = refused(m2, 0.1, 1.2), z2 = refused(m2, 0.0, 2.0);
     check(c2 == 1 && n2 == 0 && z2 == 0, "two bodies: refused if the cylinder of body 2 cuts the patch");
+    // the input: two boxes side by side with the gap damped take the near field without drift_method (as with gap_lid), with
+    // drift_control the control surface (here refused); eps 0 leaves the default, the control surface
+    auto input = [](const std::string &gap, const std::string &words, hydro_db &d)
+    {
+        const std::string db = "coral_panel_test_gap.db", bx = " panel box 1.0 0.3 0.1 8 3 2 at 0 ";
+        coral_case c;
+        try
+        {
+            c.read_string("gravity 0 0 -9.81\nrho 1000\ntime dt 0.01 end 0.1\nbody a mass 30 inertia 1 1 1\nbody b mass 30 inertia 1 1 1\n"
+                          "hydro h" + bx + gap + " 0" + bx + "-" + gap + " 0 bodies a b ref 1 0 " + gap + " 0 ref 2 0 -" + gap
+                          + " 0 frequencies 5 6 2 headings 90 drift fixed " + words + " save " + db + "\n");
+        }
+        catch(const std::exception &e) {return std::string(e.what());}
+        d.read(db);
+        std::remove(db.c_str());
+        return std::string();
+    };
+    auto same = [](const hydro_db &a, const hydro_db &b) {return (a.D[1][0] - b.D[1][0]).norm() < 1e-9*a.D[1][0].norm();};
+    const std::string patch = " -0.5 0.5 -0.05 0.05 0.05";
+    hydro_db da, dn, dc, d0, d0c;
+    const std::string ea = input("0.2", "fs_damping 0.05" + patch, da), en = input("0.2", "drift_method near fs_damping 0.05" + patch, dn);
+    const std::string er = input("0.2", "drift_control 1.2 fs_damping 0.05" + patch, dc);
+    const std::string e0 = input("0.8", "fs_damping 0" + patch, d0), e0c = input("0.8", "drift_method control fs_damping 0" + patch, d0c);
+    check(ea.empty() && en.empty() && same(da, dn) && er.find("control surface") != std::string::npos,
+          fmt("input: two boxes with a damped gap: the near field by itself (sway of box a %.2f N/m^2)", ea.empty() ? da.D[1][0](1) : 0.0) + ea + en);
+    check(e0.empty() && e0c.empty() && same(d0, d0c), "input: eps 0 leaves the control surface " + e0 + e0c);
 }
 
 // The steady wave of Dawson's method in the Rankine base flow (rankine_options::steady_wave), Wigley III: Dawson's wave

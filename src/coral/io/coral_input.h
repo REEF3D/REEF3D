@@ -114,7 +114,7 @@ Architect: Hans Bihs
 //          'damping' entries and drift_stiffness (moorings, linear) in its motions; far field (momentum, one body,
 //          the default for one body), near field (pressure, each body) or control surface (momentum through a
 //          cylinder about each body, radius drift_control (1.2) times the body's; surge, sway and yaw; the default
-//          for several bodies) in surge and sway; heave, roll and pitch from the near field; qtf: the
+//          for several bodies, with gap_lid or fs_damping > 0 the near field) in surge and sway; heave, roll and pitch from the near field; qtf: the
 //          difference-frequency QTF of all frequency and heading pairs (near field, six modes); qtf_potential: with the
 //          second-order potential's part (indirect method) for the pairs with w_k - w_l <= dw (0.5 rad/s), the
 //          free-surface integral out to factor (4) times the bodies' radius, cells ds (0: a sixth of the shortest wave);

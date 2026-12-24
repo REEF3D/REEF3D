@@ -141,6 +141,13 @@ control surface about body and patch 5e-5 (held, free, depth 3 m; headings 0 and
 scattered on the coarse mesh (the code before coral 222 fails both, 0.40 and 0.63); refused through the patch, also where
 the cylinder enters a cell between two corners, and for the second of two bodies; not refused outside, about it or with eps 0.
 
+Several bodies with a patch of eps > 0 and no `drift_method` take the near field by themselves (2026-12-24; as with
+`gap_lid`); `drift_control <factor>` in the line keeps the control surface, eps 0 the default as without a patch. Before,
+the default was the control surface, which two hulls side by side cannot have: two boxes 1.0 x 0.3 x 0.1 m, gap 0.1 m,
+eps 0.05 stopped with "the control surface of body 1 reaches body 2"; now the near field (sway of the first box 1100.9
+N/m^2 at 6 rad/s, identical to `drift_method near`; unit test through the input). The near field converges slowly: the two
+barges above (28 x 7 x 5 panels each) come out 10 - 22 % above the far field of both together.
+
 `interaction` (several bodies that are translated copies of body 1, not rotated, references translated with them):
 the isolated body is solved once per frequency and the bodies are coupled through cylindrical partial waves
 (Kagemoto & Yue 1986): the diffraction of each incident partial wave and the radiation of each mode give the body's
