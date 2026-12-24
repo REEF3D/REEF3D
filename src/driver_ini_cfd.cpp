@@ -39,7 +39,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"sound_cfd.h"
 #include"benchmark_header.h"
 #include"6DOF_header.h"
-#include"FSI_header.h"
+#include"fsi_interface.h"
 #include"waves_header.h"
 #include"6DOF_cfd.h"
 #include"6DOF_obj.h"

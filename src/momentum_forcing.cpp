@@ -29,7 +29,7 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"turbulence.h"
-#include"FSI.h"
+#include"fsi_interface.h"
 #include"rodtree_coupling.h"
 #include"fem_coupling.h"
 #include"dem.h"

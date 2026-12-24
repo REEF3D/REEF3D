@@ -45,6 +45,10 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   SFLOW's own bodies stay SFLOW's: a passing ship as a pressure patch (`X 10 3`) and a ship moored in CORAL (`hull_flow`).
   The water under the patch is shallow water of the depth under her keel: from about 0.6 sqrt(g (h - T)) on it runs
   critical under the hull and the ship's waves come out too high (validation 66); a deep hull at speed belongs to NHFLOW
+* flexible strips of CFD (`Z 10 1`, `Z 11`, `Z 12`, `Y 2`): `coral_strips.h/.cpp` behind the small interface `src/fsi_interface.h`
+  of the momentum steps: velocities interpolated to the points of `structure/coral_strip` and forces spread with the
+  three-point kernel of Roma et al. (1999), omega of the k-omega model at the strips (T 10 2), output in `REEF3D_CFD_Beam`
+  (X 19) and `REEF3D_CFD_Beam_STL` (P 20, P 30). Without `coral.txt`; not with the mesh refinement (G 1) and checkpoints
 * resolved kinematics (`fluid_kinematics`, FNPF, NHFLOW, SFLOW and CFD: staggered velocities, the surface from the level set in the column): `coral_fluid_sampler.h/.cpp` interpolate
   velocity and free surface of the fluid grid at the CORAL points (FNPF: sigma grid, the top cell
   sampled just below the surface; NHFLOW: cell centres), once per fluid step, reduced over the ranks.

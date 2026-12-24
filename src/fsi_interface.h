@@ -17,31 +17,26 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Authors: Tobias Martin, Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#ifndef FSI_H_
-#define FSI_H_
-
-#include"field1.h"
-#include"field2.h"
-#include"field3.h"
-#include"field4.h"
+#ifndef FSI_INTERFACE_H_
+#define FSI_INTERFACE_H_
 
 class lexer;
 class fdm;
 class ghostcell;
 class turbulence;
+class field;
 
-using namespace std;
-
+// flexible structures in the momentum steps of CFD (Z 10): forcing() is called in every stage with the velocities before
+// the forcing and adds to the forces per mass fx, fy, fz; last: the last stage of the step. This class: no structures
 class fsi
 {
 public:
-
-	virtual void start(lexer*,fdm*,ghostcell*)=0;
-	virtual void initialize(lexer*,fdm*,ghostcell*,turbulence*)=0;
-    virtual void forcing(lexer*,fdm*,ghostcell*,double,field&,field&,field&,field&,field&,field&,bool)=0;
+    virtual ~fsi() = default;
+    virtual void initialize(lexer*, fdm*, ghostcell*, turbulence*) {}
+    virtual void forcing(lexer*, fdm*, ghostcell*, double /*alpha*/, field&, field&, field&, field&, field&, field&, bool /*last*/) {}
 };
 
 #endif

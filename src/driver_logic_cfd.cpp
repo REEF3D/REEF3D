@@ -38,7 +38,8 @@ Author: Hans Bihs
 #include"benchmark_header.h"
 #include"6DOF_header.h"
 #include"dem_header.h"
-#include"FSI_header.h"
+#include"fsi_interface.h"
+#include"coral/reef3d/coral_strips.h"
 #include"vrans_header.h"
 #include"waves_header.h"
 #include"pic_f.h"
@@ -811,10 +812,10 @@ void driver::logic_cfd()
 
 // FSI
     if(p->Z10==0)
-    pfsi = new fsi_void(p,pgc);
+    pfsi = new fsi();
 	
     if(p->Z10==1)
-    pfsi = new fsi_strips(p,pgc);
+    pfsi = new coral_strips(p,pgc);
 
 
 // Velocities
