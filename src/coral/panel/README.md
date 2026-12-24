@@ -332,7 +332,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]   with ship2: [roll_linear2 <B44>] [roll_og2 <OG>] [roll_bilge_keel2 <b> <x0> <x1>]
   rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
            [pair <d> [whole]] [ship2 <mesh> [scale <s>] at <x> <y> <z> gyration2 <kxx> <kyy> <kzz> [mass2 <m>] [cog2 <x> <y> <z>]] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
-           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip [all]] [fs_dawson] [fs_phizz] [fs_cross]
+           [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip [all]] [fs_dawson] [no_fs_phizz] [fs_cross]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>] [precond_block <n>] [precond_overlap <grid steps>]
 ```
@@ -364,7 +364,8 @@ coefficients. The Rankine method below has the double-body m-terms and the forwa
 `rankine_seakeeping` (coral_panel_rankine.cpp): Rankine sources on the half hull (y > 0) and on Dawson's free-surface
 grid with the images about y = 0 of parity +1 (modes 1, 3, 5) and -1 (2, 4, 6; oblique waves only), the grid made per
 frequency (its panels from the shortest wave, Kashiwagi's k1-wave behind the ship). The unsteady potential is linearised
-about the double-body flow W: on z = 0, -w^2 phi - 2 i w W.grad phi + W.grad(W.grad phi) + g phi_z = 0 with the outer
+about the double-body flow W: on z = 0, -w^2 phi - 2 i w W.grad phi + W.grad(W.grad phi) + div_h W (-i w + W.grad) phi + g phi_z = 0
+(the div_h W term: `fs_phizz` below, `no_fs_phizz` without it) with the outer
 derivative by an upwind difference of `fs_points` (3) points along the grid lines (the radiation condition; tau = U w_e/g > 1/4, no
 waves ahead), the incident wave forcing it by the difference of the conditions about W and about -U e_x; the body
 condition with the m-terms of W, dW/dn from surface derivatives (W.n = 0 and curl W = 0 on the hull give
@@ -1380,15 +1381,21 @@ unchanged, σ +1 to +11 %; following waves λ/L 1.25 / 1.5 / 2.0 pitch 0.352 / 0
 (measured 0.23 / 0.33 / 0.54), A33 and A55 near τ = 1/4 within 1 %. A correction of the linearisation, not the cause
 of the following-wave pitch.
 
-### The transfer term on z = 0 (`fs_phizz`; coral 212)
+### The transfer term on z = 0 (`fs_phizz`; coral 212, the default since coral 224; `no_fs_phizz` without it)
 
-`seakeeping ... method rankine fs_phizz`: the linearisation about a steady flow Phi transfers the kinematic condition to
+`seakeeping ... method rankine`: the linearisation about a steady flow Phi transfers the kinematic condition to
 the steady surface with the term eta d/dz (Phi_x zeta_x + Phi_y zeta_y - Phi_z); about the double body on z = 0 this is
 -Phi_zz eta, and with eta = -(-i w + W . grad) phi/g the condition gains -Phi_zz (-i w + W . grad) phi (Bunnik 1999,
 eq. 1.12, "transfer term"; with `fs_dawson` the condition is Nakos and Sclavounos's double-body linearisation).
 -Phi_zz = div_h W, taken as -W_z(x, y, h)/h (W_z is odd in z; h 1e-3 of the panel's size); zero about the uniform
 stream. In the dense and the iterative operator, the preconditioner, the incident wave's forcing and the Kochin data.
-Off by default.
+`no_fs_phizz` gives the former results to the last digit; `fs_phizz` is still accepted.
+
+Why the default (fnpf-coral validation/34_fs_defaults; rms deviation from the experiment without -> with it, in %): KCS Fn 0.26 head waves
+heave 9 -> 10, pitch 5 -> 4, σ 16 -> 7; Fn 0.40 heave 6 -> 2, pitch 12 -> 15, σ 6 -> 13; IIHR model mu 45 heave 26 -> 29, pitch 9 -> 11, mu 135
+heave 8 -> 5, mu 180 heave 6 -> 8, pitch 48 -> 50; RIOS heave 19 -> 20, pitch 15 -> 13, σ 34 -> 29; Wigley III Fn 0.3 heave 5 -> 7, pitch
+12 -> 14, σ 24 -> 26. It conserves energy (below) and mends the added resistance in short waves (KCS λ/L 0.5 -31 -> -11 %); the motions do not
+get better on the whole. `fs_cross` stays off: unstable on RIOS (λ/L 1.25).
 
 Unit test (Wigley III 30 x 6, Fn 0.3, λ/L 1.5): heave 1.008 -> 1.070 (measured 1.03), pitch 1.175 -> 1.165, Raw 1561 ->
 1283; dense and iterative within 4e-7; about the uniform stream nothing changes.

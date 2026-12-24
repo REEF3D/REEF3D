@@ -1709,7 +1709,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         {
         M.resize(N, N);
         Sh.resize(nH, N); Tl.resize(nF, N); Gx.resize(nF, N); Gy.resize(nF, N);
-        if(o.fs_phizz || o.steady_surface) Sf.resize(nF, N);
+        const bool sf = (o.fs_phizz && o.double_body) || o.steady_surface;
+        if(sf) Sf.resize(nF, N);
         if(near || direct) for(int d = 0; d < 3; ++d) Gh[d].resize(nH, N);
         for(int a = 0; a < N; ++a)
         {
@@ -1730,7 +1731,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     Tl(k, j) = Pl[k] > 0.0 ? (Wf[k](0)*gv(0) + Wf[k](1)*gv(1) + Wf[k](2)*gv(2))/Pl[k] : 0.0;
                     Gx(k, j) = gv(0);
                     Gy(k, j) = gv(1);
-                    if(o.fs_phizz || o.steady_surface) Sf(k, j) = f4*s;
+                    if(sf) Sf(k, j) = f4*s;
                     const cplx d = -I*weq + nu[k];
                     M(a, j) = (d*d + af[k]*d)*f4*s + g*gv(2);
                     if(o.fs_dawson || o.steady_surface) M(a, j) += WgW[k](0)*gv(0) + WgW[k](1)*gv(1) + WgW[k](2)*gv(2);

@@ -145,8 +145,8 @@ namespace coral
         // eta = -(-i w + W . grad) phi/g), which the condition left out. About the double body -Phi_zz = div_h W on z = 0,
         // taken as -W_z(x, y, h)/h (W_z odd in z, h 1e-3 of the panel's size); zero about the uniform stream. With
         // fs_dawson the condition is Nakos and Sclavounos's (1990) double-body linearisation. In the operator (dense,
-        // iterative, the preconditioner), the incident wave's forcing and the Kochin data. Off: as before (coral 211)
-        bool fs_phizz = false;
+        // iterative, the preconditioner), the incident wave's forcing and the Kochin data. On since coral 224; off: as before (coral 211)
+        bool fs_phizz = true;
         // fs_cross: W . grad of the free-surface condition along the stream itself. Off: along the grid line, |W| d/dl, as if
         // the stream followed the line (Dawson's); the lines are the waterline moved outwards and at a blunt bow the stream
         // crosses them. On: the upstream points are those where the line through the point along W meets the grid's columns

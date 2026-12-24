@@ -3608,7 +3608,7 @@ static void test_rankine_fs_dawson()
 
 // fs_phizz: the term -Phi_zz (-i w + W . grad) phi in the Rankine free-surface condition (the kinematic condition's Taylor
 // term); the dense and the iterative solver must agree with it, it must change the motions about the double body and
-// nothing about the uniform stream (Phi_zz = 0)
+// nothing about the uniform stream (Phi_zz = 0). The default since coral 224; the keyword no_fs_phizz switches it off
 static void test_rankine_fs_phizz()
 {
     const double L = 3.0, g = 9.81, rho = 999.1;
@@ -3644,6 +3644,22 @@ static void test_rankine_fs_phizz()
     check(dch > 1e-3, fmt("fs_phizz: Raw %.4g -> %.4g; with fs_dawson heave %.4f, pitch %.4f", r0, r1, z5, t5));
     check(dsv < 2e-3, fmt("fs_phizz: dense and iterative solver agree within %.1e (motions and Raw)", dsv));
     check(z4 == z3 && t4 == t3 && r4 == r3, "fs_phizz: about the uniform stream (no double body) nothing changes");
+    // the keyword: nothing = fs_phizz, no_fs_phizz = without it
+    auto heave = [&](const std::string &opt)
+    {
+        const std::string f = "coral_panel_test_phizz.dat";
+        coral_case c;
+        c.read_string("rho 999.1\ngravity 0 0 -9.81\ntime dt 1 end 0\nseakeeping w3 panel wigley 3.0 0.3 0.1875 20 4 a2 0.2 froude 0.3 heading 180 "
+                      "wavelengths 1.5 1.5 1 cog 0 0 -0.0175 gyration 0.75 0.75 0.75 free 3 5 method rankine " + opt + " fs_per_wave 6 save " + f + "\n");
+        std::ifstream i(f); std::string l; double v = 0.0;
+        while(std::getline(i, l)) if(!l.empty() && l[0] != '#') {std::istringstream s(l); for(int k = 0; k < 7; ++k) s >> v;}
+        std::remove(f.c_str());
+        return v;
+    };
+    const double h0 = heave(""), h1 = heave("fs_phizz"), h2 = heave("no_fs_phizz");
+    auto err = [&](const std::string &opt) {try {heave(opt);} catch(const std::exception &x) {return std::string(x.what()).find("not both") != std::string::npos;} return false;};
+    check(rankine_options().fs_phizz && h0 > 0.0 && h0 == h1 && std::fabs(h2/h0 - 1.0) > 1e-3 && err("fs_phizz no_fs_phizz"),
+          fmt("fs_phizz is the default: heave %.4f, with the keyword %.4f, no_fs_phizz %.4f; both together fail", h0, h1, h2));
 }
 
 // fs_cross (rankine_options::fs_cross): W . grad of the free-surface condition along the stream, not along the grid line. A

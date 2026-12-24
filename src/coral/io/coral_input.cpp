@@ -3993,8 +3993,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.sw_fade = it.has("sw_fade");
                 rk.fs_dawson = it.has("fs_dawson");
                 if(rk.fs_dawson && !rankine) it.fail("fs_dawson: method rankine");
-                rk.fs_phizz = it.has("fs_phizz");
-                if(rk.fs_phizz && !rankine) it.fail("fs_phizz: method rankine");
+                // fs_phizz is the default (coral 224); no_fs_phizz: the condition without the transfer term, as before
+                if((it.has("fs_phizz") || it.has("no_fs_phizz")) && !rankine) it.fail("fs_phizz, no_fs_phizz: method rankine");
+                if(it.has("fs_phizz") && it.has("no_fs_phizz")) it.fail("fs_phizz or no_fs_phizz, not both");
+                rk.fs_phizz = !it.has("no_fs_phizz");
                 rk.fs_cross = it.has("fs_cross");
                 if(rk.fs_cross && !rankine) it.fail("fs_cross: method rankine");
                 // steady_surface [ss_band <m>] [ss_scale <s>]: the linearisation on Dawson's steady wave surface
