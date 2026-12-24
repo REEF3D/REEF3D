@@ -88,6 +88,10 @@ namespace coral
         bool solve(model&, double t, double h);
         void accept(model&, double t, double h);
         void retry(model&);
+        // a jump of the loads between two steps (a force that is constant over each step of a fluid solver): da, the jump
+        // of the accelerations, M^-1 df, enters the accelerations of the start of the next step, so that a free mass
+        // takes exactly the impulse df h. For models without constraints
+        void jump(model&, const VecX &da);
         // why the last step failed (empty after a step that converged): per Newton attempt the iterations,
         // the increments of the accelerations against the thresholds, and the reason (no convergence,
         // non-finite residual with its degree of freedom, non-finite increment)

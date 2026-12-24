@@ -30,7 +30,8 @@ Architect: Hans Bihs
 // The generalized forces on the attached bodies are -B^T f with B = dd/dq analytic (q: position global,
 // rotation body frame of each attached body): the spin of the element frame follows from the chord and
 // the mean y axis of the end triads, the end rotations through the inverse left Jacobian of SO(3).
-// Stiffness-proportional damping beta K. Analytic tangent: material and geometric stiffness by
+// Stiffness-proportional damping beta K, and viscous damping of the section (beam_damping): force and moment per rate of
+// the axial strain, the shear strains and the curvatures, integrated over the element with the strains of K. Analytic tangent: material and geometric stiffness by
 // central differences of -B^T f (with the analytic B), damping -beta B^T K B.
 // The mass is lumped on the nodes by the frame builder (coral_frame).
 // Local axes: x along the chord, y from the orientation vector at creation, z = x cross y.
@@ -58,6 +59,14 @@ namespace coral
         static beam_section blend(const beam_section &a, const beam_section &b, double s);    // (1-s) a + s b
     };
 
+    // viscous damping of a section in its local axes: force per strain rate [N s], moment per curvature rate [N m^2 s]
+    struct beam_damping
+    {
+        double axial = 0.0, shear_y = 0.0, shear_z = 0.0;
+        double torsion = 0.0, bend_y = 0.0, bend_z = 0.0;
+        bool any() const {return axial != 0.0 || shear_y != 0.0 || shear_z != 0.0 || torsion != 0.0 || bend_y != 0.0 || bend_z != 0.0;}
+    };
+
     struct beam_end
     {
         int body = -1;               // -1: ground
@@ -80,6 +89,8 @@ namespace coral
 
         // B = dd/dq of the current state (7 x 12: dx_a, dtheta_a, dx_b, dtheta_b), for tests
         Eigen::Matrix<double,7,12> strain_matrix(const model&) const;
+
+        void set_damping(const beam_damping&);
 
         double length0() const {return L0_;}
         const beam_section &section() const {return s_;}
@@ -119,6 +130,8 @@ namespace coral
         double L0_;
         beam_section s_;
         double beta_;
+        bool viscous_ = false;
+        Eigen::Matrix<double,7,7> Dl_ = Eigen::Matrix<double,7,7>::Zero();    // local viscous damping of the section
     };
 }
 

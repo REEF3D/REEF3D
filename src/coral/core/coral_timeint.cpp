@@ -359,6 +359,14 @@ void timeint::retry(model &m)
     warm_ = true;
 }
 
+void timeint::jump(model &m, const VecX &da)
+{
+    if(da.size() != dnun_.size()) return;
+    dnun_ += da;
+    an_ += da;
+    restore(m);
+}
+
 void timeint::accept(model &m, double t, double h)
 {
     const int n = m.ndof(), nc = m.ncon();

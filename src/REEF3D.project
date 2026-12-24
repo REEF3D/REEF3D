@@ -929,6 +929,7 @@
           <File Name="coral/structure/coral_curve.h"/>
           <File Name="coral/structure/coral_mass_transfer.h"/>
           <File Name="coral/structure/coral_spring.h"/>
+          <File Name="coral/structure/coral_strip.h"/>
           <File Name="coral/structure/coral_winch.h"/>
           <File Name="coral/structure/coral_shell.h"/>
           <File Name="coral/structure/coral_shell_mesh.h"/>
@@ -2757,6 +2758,7 @@
           <File Name="coral/structure/coral_contact.cpp"/>
           <File Name="coral/structure/coral_mass_transfer.cpp"/>
           <File Name="coral/structure/coral_spring.cpp"/>
+          <File Name="coral/structure/coral_strip.cpp"/>
           <File Name="coral/structure/coral_winch.cpp"/>
           <File Name="coral/structure/coral_shell.cpp"/>
           <File Name="coral/structure/coral_shell_mesh.cpp"/>

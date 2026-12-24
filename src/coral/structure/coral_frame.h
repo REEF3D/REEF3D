@@ -48,6 +48,7 @@ namespace coral
         bool tapered = false;          // false: s1 everywhere
         Vec3 orient = Vec3::UnitZ();   // local y axis (projected normal to the member)
         double beta = 0.0;             // stiffness-proportional damping [s]
+        beam_damping viscous;          // viscous damping of the section
         int body1 = -2, body2 = -2;    // -2: node; -1: ground; >= 0: the end sits on that rigid body
     };
 
