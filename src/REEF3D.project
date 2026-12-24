@@ -1063,6 +1063,10 @@
         <File Name="ice_contact_nscd.h"/>
         <File Name="fnpf_ice.h"/>
         <File Name="fnpf_ice_floe.h"/>
+        <File Name="nhflow_ice.h"/>
+        <File Name="sflow_ice.h"/>
+        <File Name="cfd_ice.h"/>
+        <File Name="seastate_ice.h"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Particles">
         <File Name="nhflow_particle.h"/>
@@ -2869,6 +2873,10 @@
         <File Name="fnpf_ice_lid.cpp"/>
         <File Name="fnpf_ice_dynamics.cpp"/>
         <File Name="fnpf_ice_breaking.cpp"/>
+        <File Name="nhflow_ice.cpp"/>
+        <File Name="sflow_ice.cpp"/>
+        <File Name="cfd_ice.cpp"/>
+        <File Name="seastate_ice.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Particles">
         <File Name="nhflow_particle_f.cpp"/>

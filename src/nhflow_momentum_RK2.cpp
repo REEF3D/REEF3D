@@ -46,6 +46,7 @@ Author: Hans Bihs
 #include"met_forcing.h"
 #include"sediment_f.h"
 #include"nhflow_thinbody.h"
+#include"nhflow_ice.h"
 
 #define WLVL (fabs(WL(i,j))>(1.0*p->A544)?WL(i,j):1.0e20)
 
@@ -174,6 +175,10 @@ void nhflow_momentum_RK2::phase_F(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     if(p->B95!=0.0)
     pflow->wavegen_stage_nhflow(p,d,pgc,p->simtime + p->dt);
     
+    // ice floes (A 380): their loads and the level of the hydrostatic terms at the stage input
+    if(d->ice!=nullptr)
+    d->ice->stage(p,d,pgc,s==0 ? d->UH : stage_UH(d,s-1,0),s==0 ? d->VH : stage_UH(d,s-1,1));
+
     if(s==0)
     {
     sigma_update(p,d,pgc,d->WL);
@@ -247,6 +252,8 @@ void nhflow_momentum_RK2::phase_M(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
 	pflow->isource_nhflow(p,d,pgc,pvrans,WL); 
 	ppress->upgrad(p,d,WL);
     phull->upgrad(p,d,WL);
+    if(d->ice!=nullptr)
+    d->ice->source(p,d,0,d->F);
     p6dof->isource(p,d,pgc,WL);
     pwind->wind_forcing_nhf_x(p,d,pgc,d->U,d->V, d->F, WL, d->eta);
     if(pmet!=nullptr)
@@ -289,6 +296,8 @@ void nhflow_momentum_RK2::phase_M(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
 	pnhfturb->jsource(p,d);
 	pflow->jsource_nhflow(p,d,pgc,pvrans,WL); 
     ppress->vpgrad(p,d,WL);
+    if(d->ice!=nullptr)
+    d->ice->source(p,d,1,d->G);
     p6dof->jsource(p,d,pgc,WL);
     pwind->wind_forcing_nhf_y(p,d,pgc,d->U,d->V, d->G, WL, d->eta);
     if(pmet!=nullptr)

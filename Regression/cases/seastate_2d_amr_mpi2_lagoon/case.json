@@ -1,0 +1,27 @@
+{
+ "base": "seastate_2d_amr_mpi2",
+ "ctrl_set": {
+  "P 18": "2"
+ },
+ "same_as": "seastate_2d_amr_mpi2",
+ "tags": [
+  "2d",
+  "seastate",
+  "amr",
+  "mpi",
+  "lagoon"
+ ],
+ "description": "seastate_2d_amr_mpi2 with its maps and its refined patches as VTP, .vtr and .vtm files and in the LAGOON store ./REEF3D_SEASTATE.lagoon (P 18 2): the output seastate and the AMR set seastate_amr; the run bitwise that of the case without the store (needs patch LAGOON/0042).",
+ "covers": [
+  "seastate_vtp::print2D into lagoon_surface",
+  "seastate_amr::print_lagoon",
+  "lagoon_output::poll_all, finish_all in seastate_f::start"
+ ],
+ "files_present": [
+  "REEF3D_SEASTATE_VTP/*.pvtp",
+  "REEF3D_SEASTATE_AMR/*.vtm",
+  "REEF3D_SEASTATE.lagoon/seastate/time/c/0",
+  "REEF3D_SEASTATE.lagoon/amr/seastate_amr/time/c/0"
+ ],
+ "architect": "Hans Bihs"
+}

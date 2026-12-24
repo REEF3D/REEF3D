@@ -110,6 +110,10 @@ public:
 
     bool wind = false, pressure = false, coriolis = false;
 
+    // ice cover of the cells (ice floes A 380), nullptr without: the wind stress acts on the open water, the floes
+    // take their own wind drag
+    slice4 *ice = nullptr;
+
     // a device that evaluates the forcing itself (SFLOW N 60, sflow_device::met_step): the provider, and the fields of
     // the host only when it writes them (update stays as it is)
     met_provider* provider() const {return pm;}

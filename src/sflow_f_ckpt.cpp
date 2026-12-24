@@ -35,6 +35,7 @@ Author: Hans Bihs
 #include"sflow_f.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"sflow_ice.h"
 #include"ghostcell.h"
 #include"reefckpt.h"
 #include"reefrun_ckpt.h"
@@ -168,6 +169,14 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             ck.blob("hydro_couple",cv);
         }
 
+        // ice floes (A 380): global, rank 0's state
+        if(b->ice!=nullptr)
+        {
+            vector<double> is;
+            b->ice->ckpt_state(is);
+            ck.blob("ice",is);
+        }
+
         // the state of the boundary conditions (local to the rank)
         vector<double> io;
         pflow->ckpt_state(p,io);
@@ -269,6 +278,14 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             }
         }
 
+        // ice floes (A 380)
+        if(b->ice!=nullptr)
+        if(!ck.has("ice") || !b->ice->ckpt_restore(p,ck.get_blob("ice")))
+        {
+            msg = "the checkpoint has no ice floe state that fits this run (A 380)";
+            return false;
+        }
+
         // the state of the boundary conditions: on the same decomposition (else they start again)
         if(ck.same_decomposition())
         pflow->ckpt_restore(p,ck.get_rank_blob("ioflow",p->mpirank));
@@ -291,9 +308,11 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
     h.printer_state = [this](vector<double> &v){ pprintbed->ckpt_state(v); };
     h.printer_restore = [this](const vector<double> &v){ size_t k=0; pprintbed->ckpt_restore(v,k); };
 
-    h.flush = [this]()
+    h.flush = [this,b]()
     {
         pprint->flush_outputs();
+        if(b->ice!=nullptr)
+        b->ice->flush_outputs();
         if(pamr!=nullptr)
         pamr->flush_outputs();
         if(pcpl!=nullptr)

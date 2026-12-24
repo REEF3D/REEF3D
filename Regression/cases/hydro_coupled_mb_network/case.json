@@ -1,0 +1,39 @@
+{
+ "base": "sflow_2d_si_mb_edges",
+ "np": 1,
+ "steps": 300,
+ "ctrl_add": [
+  "R 90 0.5",
+  "R 100 2",
+  "R 101 0.5",
+  "R 102 0.5",
+  "R 106 1",
+  "R 120 1"
+ ],
+ "files": [
+  "hydro_grid.dat",
+  "hydro_param.dat",
+  "hydro_forcing.dat",
+  "hydro_sewer.inp",
+  "hydro_sewer_inlets.dat"
+ ],
+ "description": "REEF3D::HYDRO on a multi-block grid (R 100 2, R 120 1): the tidal channel of three blocks (sflow_2d_si_mb_edges) with three hydrology cells outside the grid. The first enters SFLOW in block 1, the second in block 0, the third gives its discharge in two shares to the manholes of a pipe that ends in block 2 (line river of hydro_sewer_inlets.dat). No rain on the SFLOW cells: the treatment of sheet flow is off (hydro_sflow::sheet). The coupled budget closes over the catchment model, the blocks with their open edges and the pipes.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "catchment",
+  "coupled",
+  "sewer",
+  "multiblock",
+  "semi_implicit"
+ ],
+ "covers": [
+  "hydro_couple on the blocks of a multi-block grid",
+  "hydro_sflow_sewer: outfall in a block, line river",
+  "sflow_amr::hydro_grids, hydro_sinks: discharges over the open faces of the blocks",
+  "hydro_sflow::sheet"
+ ],
+ "architect": "Hans Bihs"
+}

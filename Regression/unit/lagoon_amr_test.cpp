@@ -143,7 +143,7 @@ int main()
           "kind and refinement");
     check(attrs.find("\"wetdry\": {\"components\": 1, \"data_type\": \"int32\", \"array\": \"wetdry\"}")!=std::string::npos,
           "an integer field");
-    check(slurp(path + "/zarr.json").find("\"version\": \"0.5\"")!=std::string::npos, "format version 0.5");
+    check(slurp(path + "/zarr.json").find("\"version\": \"0.6\"")!=std::string::npos, "format version 0.6");
     check(slurp(path + "/amr/zarr.json").find("\"node_type\": \"group\"")!=std::string::npos, "the amr group");
     check(slurp(set + "/time/zarr.json").find("\"shape\": [4]")!=std::string::npos, "time counts 4 outputs");
     check(slurp(set + "/grid_end/zarr.json").find("\"shape\": [4]")!=std::string::npos, "grid_end per output");
@@ -156,6 +156,23 @@ int main()
     const long long cells = 3*(48+48+64+144) + (48+48+64);
     check(slurp(set + "/cell_data/eta/zarr.json").find("\"shape\": [" + std::to_string(cells) + "]")!=std::string::npos,
           "every cell");
+
+    // maps of the run so far: a role of their own, the newest output alone
+    {
+        lagoon_amr maps(path, "NHFLOW", "nhflow_maxima", "test", "{\"type\": \"run\", \"run\": \"test\"}", fields, 1, "maxima", true);
+        bool fine = true;
+        for(int t=0; t<3; ++t)
+            fine = maps.output(0.5*t, 0, grids(t)) && fine;
+        const std::string mdir = path + "/amr/nhflow_maxima";
+        check(fine && slurp(mdir + "/zarr.json").find("\"role\": \"maxima\"")!=std::string::npos, "a set with the role maxima");
+        check(attrs.find("\"role\": \"amr\"")!=std::string::npos, "the free surface's: amr");
+        check(slurp(mdir + "/time/zarr.json").find("\"shape\": [1]")!=std::string::npos
+              && slurp(mdir + "/grid_end/zarr.json").find("\"shape\": [1]")!=std::string::npos, "one output, the newest");
+        const std::string when = slurp(mdir + "/time/c/0");
+        double t0; std::memcpy(&t0, when.data(), 8);
+        check(t0==1.0, "its time");
+        check(slurp(mdir + "/cell_data/eta/zarr.json").find("\"shape\": [304]")!=std::string::npos, "the cells of its 4 grids alone");
+    }
 
     // read back: the level of every grid, a patch's x, a value
     std::vector<unsigned char> level = inner(set + "/grids/level/c/0", 0, lagoon_rows::ROWS, 4);

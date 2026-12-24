@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"geo_mesh.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"sflow_ice.h"
 #include"met_forcing.h"
 #include"seastate_sflow.h"
 #include"hydro_sflow.h"
@@ -281,6 +282,10 @@ void sflow_momentum_SI::step_single(lexer *p, fdm2D* b, ghostcell* pgc)
     // the mean of the two goes with the gravity term (ship_level, si_assemble, cell_update)
     if(p->X10==3)
     ship_begin(p,b,pgc,true);
+
+    // ice floes (A 380): their pressure as that of the ship
+    else if(b->ice!=nullptr)
+    ship_level(p,b,pgc);
 
     si_begin(p,b,pgc);
 
@@ -1645,6 +1650,8 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     pmet->source_sflow(p,pgc,b->F,0,WL0,UHs,VHs);
     if(b->wave!=nullptr)
     b->wave->u_source(p,b);
+    if(b->ice!=nullptr)
+    b->ice->drag(p,b,0,b->F);
     // S 98: the dispersion of the main-flow momentum by the spiral flow (sflow_momentum_func::spiral_source)
     if(p->S98>0.0)
     spiral_source(p,b,pgc,WL0,0);
@@ -1664,6 +1671,8 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     pmet->source_sflow(p,pgc,b->G,1,WL0,UHs,VHs);
     if(b->wave!=nullptr)
     b->wave->v_source(p,b);
+    if(b->ice!=nullptr)
+    b->ice->drag(p,b,1,b->G);
     if(p->S98>0.0)
     spiral_source(p,b,pgc,WL0,1);
     jrhs(p,b);
@@ -3096,6 +3105,17 @@ void sflow_momentum_SI::ship_level(lexer *p, fdm2D *b, ghostcell *pgc)
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
     sps(ii,jj) = -sps(ii,jj)/(p->W1*g);
+
+    // ice floes (A 380): the floes to the end of the step, the level of their pressure p/(rho g)
+    if(b->ice!=nullptr)
+    {
+    if(!ship)
+    for(int n=0; n<p->imax*p->jmax; ++n)
+    sps.V[n] = 0.0;
+
+    b->ice->step_SI(p,b,pgc,sps);
+    ship = true;
+    }
 
     exchange4(p,pgc,sps);
 }

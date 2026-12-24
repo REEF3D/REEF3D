@@ -32,6 +32,7 @@ Author: Hans Bihs
 #include<mpi.h>
 #include<map>
 #include<random>
+#include<string>
 
 class lexer;
 class fdm_fnpf;
@@ -39,10 +40,15 @@ class ghostcell;
 class slice;
 class ice_contact;
 class lagoon_particles;
+class ice_waves;
+class seastate_f;
 
 using namespace std;
 
-// REEF3D::FNPF rigid ice floes, compliant-lid coupling (A 380).
+// Rigid ice floes, compliant-lid coupling (A 380): the floe core of all hydrodynamic models and its FNPF
+// coupling. NHFLOW (nhflow_ice), SFLOW (sflow_ice), CFD (cfd_ice) and SEASTATE (seastate_ice) derive from
+// this class and give it their free surface, its rate of change and the surface velocity at the cells
+// (surface_velocity); the floes, the contact, the breaking, the outputs and the checkpoints are the same.
 //
 // Each floe acts on the free surface through the pressure
 //
@@ -79,6 +85,11 @@ using namespace std;
 // Edge form drag (A 417, default off): 1/2 rho_w C_e d |du_n| du_n per edge length on the submerged
 // edges, with the surface velocity relative to the floe normal to the edge.
 //
+// Planar floes (A 381 0, SEASTATE always): no lid spring, the floes ride on the surface at their
+// equilibrium draft, with the tilt of the surface under them; surge, sway and yaw follow from the drag, the
+// surface slope, the wind and the contact. For long steps and long runs (drift, jams), where the heave of
+// a floe on the lid (seconds and less) is not of interest.
+//
 // Floes are global: every rank sums its own cells, one MPI_Allreduce per stage, every rank advances
 // the floes, rank 0 solves the contact and broadcasts the state.
 
@@ -104,7 +115,54 @@ public:
     // the wind wave growth (A 373 3, 4) acts on the open water only (wind_f_fnpf.cpp)
     slice4& coverage() {return cover;}
 
-private:
+    int floes() const {return nfloe;}
+
+    // floes of a host model with SEASTATE in-process (A 750 1): the spectra act on the floes and the floes on the
+    // spectra (seastate_ice.h)
+    void attach_waves(lexer*, seastate_f*);
+    void wave_fields(lexer*);       // concentration and thickness for the wave step
+    ice_waves* waves() const {return pwaves;}
+
+protected:
+    // the floes for another model: its name (outputs), its RK stages, the datum of eta
+    fnpf_ice(lexer*, ghostcell*, const char*, int, double);
+    void setup(lexer*, ghostcell*);
+    void wind(lexer*, int, double, double, int, double, double, double, double);    // the wind on the floes
+
+    // horizontal velocity of the water at the surface of cell i,j
+    virtual void surface_velocity(lexer*, int, int, double&, double&);
+
+    // wind 10 m above the ice of cell i,j; Coriolis parameter [1/s]
+    virtual void air_velocity(lexer*, int, int, double &ua, double &va) {ua=Uwx; va=Uwy;}
+    virtual double coriolis(int, int) {return 0.0;}
+
+    // depth of the still water at cell i,j for the grounding of planar floes
+    virtual double water_depth(lexer*, int, int) {return 1.0e20;}
+
+    void wave_breaking(lexer*);     // flexural failure by the wave spectra (SEASTATE)
+    double coverage_exact(lexer*, const fnpf_ice_floe&, int, int, double&, double&) const;
+
+    void ini_floes(lexer*, ghostcell*, slice&, int);
+    void prestep_floes(lexer*);
+    void stage_floes(lexer*, slice&, slice&);
+    void poststep_floes(lexer*, ghostcell*, slice&, int);
+    void timestep_floes(lexer*, ghostcell*);
+    void surface_plane(lexer*, const double*, fnpf_ice_floe&);
+
+    string mdl;                     // FNPF, NHFLOW, SFLOW, CFD, SEASTATE
+    fdm_fnpf *cf = nullptr;         // FNPF
+    int lidmode = 0;                // dispersion of the lid modes in the time step limit: 0 full (tanh), 1 hydrostatic,
+                                    // 2 one non-hydrostatic layer
+    double lamlid = 0.0;            // k tanh(kd) of the fastest surface mode under the lid [1/m]
+    double depth0 = -1.0;           // water depth of the lid modes, <= 0: the datum wd (bed at z = 0)
+    double pairlim = 1.0;           // time step limit of floe and water on the lid spring, in units of 1/omega
+    int owoff = 0;                  // no overwash in this model or scheme
+    ice_waves *pwaves = nullptr;    // the spectra of SEASTATE
+    int wavestep = 0;
+    int planar;                     // floes ride on the surface (A 381 0)
+    slice4 *tauwx = nullptr;        // drag of the floes on the water per area of the cell [Pa], where the
+    slice4 *tauwy = nullptr;        // model carries it (not FNPF)
+
     // input and geometry
     void read(lexer*, ghostcell*);
     void read_file(lexer*);
@@ -117,17 +175,21 @@ private:
 
     // footprint and lid
     void kinematics(fnpf_ice_floe&);
-    void footprint(lexer*, fdm_fnpf*);
+    void footprint(lexer*);
     double zbottom(const fnpf_ice_floe&, double, double) const;
     double zbottom_t(const fnpf_ice_floe&, double, double, double) const;
     double coverage(lexer*, const fnpf_ice_floe&, int, int) const;
     double edge_distance(const fnpf_ice_floe&, double, double) const;
     double ramp(double, double) const;
-    void stage_forces(lexer*, fdm_fnpf*, slice&, slice&);
+    void stage_forces(lexer*, slice&, slice&);
 
     // dynamics
     void derivative(const fnpf_ice_floe&, double*) const;
     void rk_stage(lexer*);
+    void ride(fnpf_ice_floe&);
+    void ground(lexer*, const fnpf_ice_floe&, double*) const;
+    void position_step(lexer*, double, double);     // x <- a x^n + b (x + dt v) and the orientation
+    void velocity_step(lexer*, double, double);     // v <- a v^n + b (v + dt F/m) and the angular velocity
     void contact(lexer*);
     void broadcast_state(lexer*, ghostcell*);
     static void get_state(const fnpf_ice_floe&, double*);
@@ -179,7 +241,7 @@ private:
 
     // output
     void print_ini(lexer*);
-    void print(lexer*, fdm_fnpf*, ghostcell*);
+    void print(lexer*);
     void print_vtp(lexer*, int);
     void print_log(lexer*);
 

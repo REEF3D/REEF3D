@@ -33,6 +33,7 @@ Author: Hans Bihs
 #include"convection.h"
 #include"godunov.h"
 #include"cfd_singlephase.h"
+#include"cfd_ice.h"
 #include"diffusion.h"
 #include"pressure.h"
 #include"6DOF.h"
@@ -368,6 +369,10 @@ void momentum_rk::step_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixd
     {
         cfd_step_clock::lap(cfd_step_clock::BEGIN);
 
+        // ice floes (A 380): their loads on the surface of the step
+        if(a->ice!=nullptr)
+        a->ice->stage(p,a,pgc,0,1,0.0,1.0,a->u,a->v,a->w);
+
         amr_momentum(p,a,pgc,pvrans,p6dof,0,1);
         cfd_step_clock::lap(cfd_step_clock::MOMENTUM);
 
@@ -397,6 +402,10 @@ void momentum_rk::step_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixd
         // PIC (F 81 1, 2, F 76 1): the particles and their surface to the time of the stage
         if(ppic!=nullptr && stages==3 && s>0)
         ppic->stage(p,a,pgc,s,vel(a,0,s-1),vel(a,1,s-1),vel(a,2,s-1));
+
+        // ice floes (A 380): the floes of the stage and their loads on the new surface
+        if(a->ice!=nullptr)
+        a->ice->stage(p,a,pgc,s,stages,ssp_a[s],ssp_b[s],vel(a,0,s),vel(a,1,s),vel(a,2,s));
 
         amr_momentum(p,a,pgc,pvrans,p6dof,s,1);
 
@@ -1724,6 +1733,9 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     // fluid, over their new density: (1/rho_new - 1/rho_old) grad p(n) is not a gradient, the projection
     // does not remove it, and it grows with the distance the interface moves in a step (N 47). Without
     // it (the first step, a new patch of the mesh refinement) the current level set.
+    if(a->ice!=nullptr)
+    a->ice->source(p,a,c);
+
     const bool pold = (pgold && phiold_valid>0.5);
     auto pswap = [&](){ if(pold) std::swap(a->phi.V,frk1->V); };
 

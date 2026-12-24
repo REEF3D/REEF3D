@@ -1,0 +1,9 @@
+{
+ "description": "NHFLOW 3D, a pressure ship (X 10 3, X 400 10) towed along a channel with a 1:2 bank that rises above the water: the level under the hull is set on the depth of the column (after the bed sweeps of A 509), no waves from the bank in the first steps.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 30,
+ "files": ["geo.dat"],
+ "tags": ["3d", "nhflow", "6dof", "ship"],
+ "covers": ["sixdof_nhflow::initialize", "sixdof_obj_2D::initialize_shipwave", "updateForcing_stl"]
+}

@@ -102,6 +102,117 @@ void fnpf_ice::derivative(const fnpf_ice_floe &fl, double *D) const
     D[10] = 0.0;
     D[12] = 0.0;
     }
+
+    // planar floes: surge, sway and yaw; the level and the tilt follow the surface (ride)
+    if(planar==1)
+    {
+    double Izz=0.0;
+    for(int k1=0;k1<3;++k1)
+    for(int k2=0;k2<3;++k2)
+    Izz += fl.R[2][k1]*fl.Ib[k1][k2]*fl.R[2][k2];
+
+    D[2]  = 0.0;
+    D[9]  = 0.0;
+    D[10] = 0.0;
+    D[11] = 0.0;
+    D[12] = (is2D || Izz<=0.0) ? 0.0 : fl.M[2]/Izz;
+    }
+}
+
+void fnpf_ice::ground(lexer *p, const fnpf_ice_floe &fl, double *Y) const
+{
+    // planar floes: Coulomb friction (A 384) of the weight on the bed, at most to rest
+    if(planar==0 || fl.Ngr<=0.0)
+    return;
+
+    const double v = sqrt(Y[7]*Y[7] + Y[8]*Y[8]);
+    const double f = v>0.0 ? MAX(0.0, 1.0 - p->dt*p->A384_mu*fl.Ngr/(fl.mass*v)) : 0.0;
+    Y[7]  *= f;
+    Y[8]  *= f;
+    Y[12] *= f;
+}
+
+void fnpf_ice::ride(fnpf_ice_floe &fl)
+{
+    // planar floes: the yaw of the floe, its level and tilt from the surface plane under it (surface_plane)
+    double roll,pitch,yaw;
+    quat_to_euler(fl.q,roll,pitch,yaw);
+
+    const double sx = fl.sf[1], sy = fl.sf[2];
+    const double nz = 1.0/sqrt(1.0 + sx*sx + sy*sy);
+    fl.x[2] = fl.sf[0] - draft_eff(fl) + 0.5*fl.h*nz;
+    fl.v[2] = fl.w[0] = fl.w[1] = 0.0;
+
+    // q = q_tilt*q_yaw, q_tilt the shortest rotation of e_z to the surface normal n = (-sx,-sy,1)/|.|
+    double qt[4] = {1.0 + nz, sy*nz, -sx*nz, 0.0};
+    quat_normalize(qt);
+    const double c = cos(0.5*yaw), s = sin(0.5*yaw);
+    fl.q[0] = qt[0]*c - qt[3]*s;
+    fl.q[1] = qt[1]*c + qt[2]*s;
+    fl.q[2] = qt[2]*c - qt[1]*s;
+    fl.q[3] = qt[3]*c + qt[0]*s;
+    quat_normalize(fl.q);
+}
+
+// Models that move the free surface before the momentum in every stage (CFD): the floes in the same order,
+// position_step with the velocity of the stage input, the loads on the new surface, velocity_step
+void fnpf_ice::position_step(lexer *p, double a, double b)
+{
+    double D[NY], Y[NY];
+
+    for(size_t n=0; n<floe.size(); ++n)
+    {
+        fnpf_ice_floe &fl = floe[n];
+
+        if(fl.type!=0)
+        continue;
+
+        derivative(fl,D);
+        get_state(fl,Y);
+
+        for(int q=0;q<7;++q)
+        Y[q] = a*Yn[n][q] + b*(Y[q] + p->dt*D[q]);
+
+        set_state(fl,Y);
+        quat_normalize(fl.q);
+
+        if(planar==1)
+        ride(fl);
+    }
+}
+
+void fnpf_ice::velocity_step(lexer *p, double a, double b)
+{
+    double D[NY], Y[NY];
+
+    for(size_t n=0; n<floe.size(); ++n)
+    {
+        fnpf_ice_floe &fl = floe[n];
+
+        if(fl.type!=0)
+        continue;
+
+        derivative(fl,D);
+        get_state(fl,Y);
+
+        for(int q=0;q<3;++q)
+        {
+        fl.acc[q] = D[7+q];
+        fl.alp[q] = D[10+q];
+        if(stage==1)
+        {
+        fl.acc1[q] = D[7+q];
+        fl.alp1[q] = D[10+q];
+        }
+        }
+
+        for(int q=7;q<NY;++q)
+        Y[q] = a*Yn[n][q] + b*(Y[q] + p->dt*D[q]);
+
+        ground(p,fl,Y);
+
+        set_state(fl,Y);
+    }
 }
 
 void fnpf_ice::rk_stage(lexer *p)
@@ -109,6 +220,17 @@ void fnpf_ice::rk_stage(lexer *p)
     // Same stage combination as the free surface (fnpf_RK3: SSP-RK3, fnpf_RK4: classical RK4),
     // called once per stage after the stage loads F, M are known. On exit the floes hold the state
     // of the next stage, after the last stage the state at t^n+1.
+    //
+    // SSP-RK2 (NHFLOW, SFLOW) as the free surface there. One stage (the semi-implicit steps): the velocity
+    // first, then the position with the new velocity (symplectic Euler): the lid spring is neither damped nor
+    // amplified by the step, the forward Euler step would amplify it.
+    if(nstage==1)
+    {
+    velocity_step(p,0.0,1.0);
+    position_step(p,0.0,1.0);
+    return;
+    }
+
     const double dt = p->dt;
     double D[NY], Y[NY];
 
@@ -135,6 +257,15 @@ void fnpf_ice::rk_stage(lexer *p)
         }
 
         const double *Y0 = Yn[n].data();
+
+        if(nstage==2)
+        {
+            if(stage==1)
+            for(int a=0;a<NY;++a) Y[a] = Y0[a] + dt*D[a];
+
+            if(stage==2)
+            for(int a=0;a<NY;++a) Y[a] = 0.5*Y0[a] + 0.5*(Y[a] + dt*D[a]);
+        }
 
         if(nstage==3)
         {
@@ -163,8 +294,13 @@ void fnpf_ice::rk_stage(lexer *p)
             for(int a=0;a<NY;++a) Y[a] = Y0[a] + (dt/6.0)*(D1[n][a] + 2.0*D2[n][a] + 2.0*D3[n][a] + D[a]);
         }
 
+        ground(p,fl,Y);
+
         set_state(fl,Y);
         quat_normalize(fl.q);
+
+        if(planar==1)
+        ride(fl);
     }
 }
 
@@ -175,13 +311,22 @@ void fnpf_ice::contact(lexer *p)
     // (x += dt*du), as in Moreau-Jean time stepping.
     const double dt = p->dt;
 
+    // moving obstacles (vel after an obstacle in ice_floes.dat) to t^n+1 at their constant velocity,
+    // where the floes are after the RK step; the contact sees them as bodies of infinite mass moving at v
+    for(auto &fl : floe)
+    if(fl.type==1)
+    {
+    fl.x[0] += dt*fl.v[0];
+    fl.x[1] += dt*fl.v[1];
+    }
+
     // floes that left the domain are taken out (type 2)
     for(auto &fl : floe)
     if(fl.type==0 && fl.Awet<=0.0)
     if(fl.x[0]<p->global_xmin || fl.x[0]>p->global_xmax || (!is2D && (fl.x[1]<p->global_ymin || fl.x[1]>p->global_ymax)))
     {
     fl.type=2;
-    cout<<"FNPF ice: floe "<<fl.id<<" left the domain at t = "<<p->simtime+dt<<" and is removed"<<endl;
+    cout<<mdl<<" ice: floe "<<fl.id<<" left the domain at t = "<<p->simtime+dt<<" and is removed"<<endl;
     }
 
     cmap.clear();

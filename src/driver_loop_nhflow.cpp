@@ -52,6 +52,7 @@ Author: Hans Bihs
 #include"wave_lib_fnpf_couple.h"
 #include"nhflow_rankprof.h"
 #include"6DOF_prof.h"
+#include"nhflow_ice.h"
 
 void driver::loop_nhflow()
 {
@@ -115,6 +116,10 @@ void driver::loop_nhflow()
         // DEM
         pdem->start_nhflow(p,d,pgc);
         
+        // ice floes (A 380): their state and footprints at t^n
+        if(d->ice!=nullptr)
+        d->ice->prestep(p,d,pgc);
+
         // FEM strong coupling (Z 30): the momentum step is repeated until the motion of the
         // rigid bodies converges (no repetition without it)
         pnhfdf->fem_step_begin(p,d,pgc);
@@ -124,6 +129,10 @@ void driver::loop_nhflow()
                        pnhpress,ppoissonsolv,psolv,pnhf,pnhfsf,pnhfturb,pnhfvrans); 
         }
         while(pnhfdf->fem_step_redo(p,d,pgc));
+
+        // ice floes: contact, breaking, output
+        if(d->ice!=nullptr)
+        d->ice->poststep(p,d,pgc);
 
         //save previous timestep
         pnhfturb->ktimesave(p,d,pgc);
@@ -145,6 +154,9 @@ void driver::loop_nhflow()
         
         pnhfstep->start(p,d,pgc);
         
+        if(d->ice!=nullptr)
+        d->ice->timestep(p,d,pgc);
+
         // printer
         pprint->start(p,d,pgc,pflow,pnhfturb,psed);
         lagoon_output::poll_all(p,pgc);  // outputs of the LAGOON store written by now (P 18)

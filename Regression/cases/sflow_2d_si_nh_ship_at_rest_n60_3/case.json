@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si_nh_ship_at_rest",
+ "ctrl_add": [
+  "N 60 3", "A 246 0"
+ ],
+ "description": "sflow_2d_si_nh_ship_at_rest on the reference device in double (N 60 3).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "ship",
+  "6dof",
+  "device",
+  "well_balanced"
+ ],
+ "covers": [
+  "nhs_phi with sps"
+ ],
+ "check_atol": 1e-06,
+ "architect": "Hans Bihs"
+}

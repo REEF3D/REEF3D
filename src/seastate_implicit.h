@@ -294,6 +294,9 @@ public:
     // vegetation field (A 756 1): stems per m^2 per cell for the source terms
     void vegetation_field(slice *nv) {vN = nv;}
 
+    // ice floes (A 380): concentration, thickness and floe diameter of the ice of every cell
+    void ice_field(slice *c, slice *h, slice *D) {icC = c; icH = h; icD = D;}
+
     // surfbeat (A 775 2): Crank-Nicolson, second-order geographic fluxes (cell_surfbeat);
     // needs N0 (2 iterations) and 2 halo layers
     void second_order(bool s) {second = s;}
@@ -534,6 +537,7 @@ private:
     const vector<float> *Nbs[4], *Nbs0[4];
     slice *wU, *wD;
     slice *vN = nullptr;
+    slice *icC = nullptr, *icH = nullptr, *icD = nullptr;
     bool second;
     bool ranged = false;
     int ri0 = 0, ri1 = -1, rj0 = 0, rj1 = -1;

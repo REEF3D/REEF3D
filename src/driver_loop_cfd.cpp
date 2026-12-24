@@ -54,6 +54,7 @@ Author: Hans Bihs
 #include"step_repeat.h"
 #include"6DOF_prof.h"
 #include"cfd_device.h"
+#include"cfd_ice.h"
 
 
 namespace
@@ -135,6 +136,7 @@ void driver::loop_cfd(fdm* a)
         else if(p->X10>0) refuse = "floating bodies X 10";
         else if(p->S10>0) refuse = "sediment S 10";
         else if(p->E10>0) refuse = "DEM E 10";
+        else if(p->A380>0) refuse = "ice floes A 380";
         else if(p->F81>0) refuse = "PIC F 81";
         else if(p->Z10>0 || p->Z30>0 || p->Z40>0) refuse = "FSI, FEM or CORAL";
         else if(p->W140>0) refuse = "the three-phase slide W 140";
@@ -192,11 +194,17 @@ void driver::loop_cfd(fdm* a)
         if(psound!=nullptr)
         psound->step(p,a,pgc);
         cfd_step_clock::lap(cfd_step_clock::PARTICLES);
+        // ice floes (A 380): their state and footprints at t^n
+        if(a->ice!=nullptr)
+        a->ice->prestep(p,a,pgc);
         if(pcfdamr!=nullptr)
         pcfdamr->step(p,a,pgc,pvrans,p6dof);
         else
         pmom->start(p,a,pgc,pvrans,p6dof); 
         cfd_step_clock::lap(cfd_step_clock::MOMOTHER);
+        // ice floes: contact, breaking, output
+        if(a->ice!=nullptr)
+        a->ice->poststep(p,a,pgc);
         pbench->start(p,a,pgc,pconvec);
 		
         //save previous timestep
@@ -221,6 +229,8 @@ void driver::loop_cfd(fdm* a)
 
         cfd_step_clock::lap(cfd_step_clock::SAVE);
         ptstep->start(a,p,pgc,pturb);
+        if(a->ice!=nullptr)
+        a->ice->timestep(p,a,pgc);
         cfd_step_clock::lap(cfd_step_clock::TIMESTEP);
 
         // floating bodies with free DOFs and the one-step scheme (N 40 5): the loads of p(n) answer

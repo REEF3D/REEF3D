@@ -40,7 +40,8 @@ Author: Hans Bihs
 //                                              until the area concentration conc is reached
 //   obstacle n x1 y1 ... xn yn                 fixed convex polygon, contact only, ice load is logged
 //   disp     dz roll pitch                     initial offset of the previous floe from equilibrium
-//   vel      u v                               initial drift velocity of the previous floe
+//   vel      u v                               initial drift velocity of the previous floe; after an obstacle
+//                                              its constant velocity: a hull moving through the ice (icebreaker)
 //
 // 2D flume (j_dir 0): only rect is meaningful, yc and yaw are ignored, Ly is the floe width
 // the pressure acts on (per-unit-width results for Ly = 1).
@@ -96,7 +97,7 @@ void fnpf_ice::read_file(lexer *p)
 
     if(!in.is_open())
     {
-    cout<<"!!! FNPF ice (A 380): could not open ice_floes.dat !!!"<<endl;
+    cout<<"!!! "<<mdl<<" ice (A 380): could not open ice_floes.dat !!!"<<endl;
     return;
     }
 
@@ -220,7 +221,7 @@ void fnpf_ice::read_file(lexer *p)
         double u=0.0,v=0.0;
         ss>>u>>v;
         
-        if(!floe.empty() && floe.back().type==0)
+        if(!floe.empty() && (floe.back().type==0 || floe.back().type==1))
         {
         floe.back().v[0]=u;
         floe.back().v[1]=is2D ? 0.0 : v;
@@ -228,7 +229,7 @@ void fnpf_ice::read_file(lexer *p)
         }
         
         else
-        cout<<"FNPF ice: unknown entry '"<<key<<"' in ice_floes.dat, line "<<lnum<<endl;
+        cout<<mdl<<" ice: unknown entry '"<<key<<"' in ice_floes.dat, line "<<lnum<<endl;
     }
 
     in.close();
@@ -427,7 +428,7 @@ void fnpf_ice::floe_field(lexer *p, double xs, double xe, double ys, double ye, 
     }
 
     if(p->mpirank==0)
-    cout<<"FNPF ice: floe field with "<<floe.size()-n0<<" floes, concentration "<<acov/MAX(atot,1.0e-20)<<" (target "<<conc<<")"<<endl;
+    cout<<mdl<<" ice: floe field with "<<floe.size()-n0<<" floes, concentration "<<acov/MAX(atot,1.0e-20)<<" (target "<<conc<<")"<<endl;
 }
 
 void fnpf_ice::geometry(fnpf_ice_floe &fl)

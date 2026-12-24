@@ -42,6 +42,7 @@ class seastate_sflow;
 class met_forcing;
 class hydro_sflow;
 class slide2D;
+class sflow_ice;
 
 using namespace std;
 
@@ -112,7 +113,8 @@ public:
 	slice2 hy;
 	slice4 hp;
     slice4 test;
-    slice4 pbh;     // body pressure head press/(rho g) [m] of the X 10 3 pressure patch (<= 0)
+    slice4 pbh;     // body pressure head press/(rho g) [m] of the X 10 3 pressure patch (<= 0), of the ice floes (A 380)
+    int pbhon = 0;  // 1: pbh in the hydrostatic flux (X 10 3 with X 402 1, A 380)
     slice4 Hs,fs;
     slice1 fx;
     slice2 fy;
@@ -151,6 +153,9 @@ public:
 
     // two-layer landslide (W 150): the slide layer under the water, nullptr otherwise
     slide2D *slide = nullptr;
+
+    // ice floes (A 380, sflow_ice.h), nullptr otherwise
+    sflow_ice *ice = nullptr;
 
 	matrix2D M;
 

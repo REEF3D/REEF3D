@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_2d_si_harmonic_p160",
+ "steps": 3100,
+ "ctrl_set": {
+  "P 18": "2"
+ },
+ "tags": [
+  "2d",
+  "nhflow",
+  "semi_implicit",
+  "tide",
+  "longrun",
+  "lagoon"
+ ],
+ "description": "nhflow_2d_si_harmonic_p160 to day 21.5 with its maps (P 160, day 11 and 21) as .vts files and in the LAGOON store (P 18 2): the set nhflow_tidal with the fields of all constituents the run can resolve, NaN while the record is too short for one (needs patch LAGOON/0043).",
+ "covers": [
+  "nhflow_longrun::store"
+ ],
+ "files_present": [
+  "REEF3D_NHFLOW_Tidal/*.vtm",
+  "REEF3D_NHFLOW.lagoon/amr/nhflow_tidal/time/c/0"
+ ],
+ "architect": "Hans Bihs"
+}

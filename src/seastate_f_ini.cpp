@@ -35,6 +35,7 @@ Architect: Hans Bihs
 #include"seastate_amr.h"
 #include"seastate_fas2.h"
 #include"seastate_bathy.h"
+#include"seastate_ice.h"
 #include"seastate_obstacle.h"
 #include"slice4.h"
 #include"lexer.h"
@@ -238,7 +239,7 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     // seastate_amr::active_set). Off by itself in stationary runs (with the pseudo time step of the wind sea a cell
     // changes little per iteration long before it has converged, and no new step solves it again), with the surfbeat
     // model, the spectral sparsity and the FAS correction (their sweeps do not keep the marks)
-    active = (p->A782>0.0 && p->A700==1 && p->A770!=1 && !(p->A795>0.0) && p->A758_n<=0);
+    active = (p->A782>0.0 && p->A700==1 && p->A770!=1 && !(p->A795>0.0) && p->A758_n<=0 && p->A380==0);
     psolv->active_set(active ? p->A782 : 0.0,p);
     psolv->lagging(seastate_implicit::lag_wanted(p->A700,p->A730,p->A732,p->A768,p->A770),p);
 
@@ -400,6 +401,16 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     {
     pprint->add_field("U10x",wUx);
     pprint->add_field("U10y",wUy);
+    }
+
+    // ice floes (A 380) of a stand-alone run
+    if(p->A380>0 && !coupled)
+    {
+    pfloes = new seastate_ice(p,pgc,this);
+    ice_attach(pfloes->waves());
+    pfloes->ini(p,pgc);
+    pprint->add_field("ice_cover",&pfloes->coverage());
+    pprint->add_field("ice_thickness",&pfloes->thickness);
     }
 
     if(proll!=nullptr)
@@ -690,6 +701,10 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 755: vegetation needs a positive height, stem diameter and number of stems per m^2, and a drag coefficient >= 0";
     else if(p->A754>0 && p->A770==1)
     msg = "A 754: vegetation is not available with the surfbeat model (A 770 1)";
+    else if(p->A380>0 && remote)
+    msg = "A 380: ice floes with the remote waves (A 750 2) are not available: run the waves in-process (A 750 1)";
+    else if(p->A380>0 && (g1>0 || p->A758_n>0 || p->A770==1))
+    msg = "A 380: ice floes are not available with mesh refinement (G 1), the FAS correction (A 758) and the surfbeat model (A 770 1)";
     else if(p->A756!=0 && p->A756!=1)
     msg = "A 756: the vegetation field must be 0 (A 755) or 1 (seastate-vegetation.dat)";
 
@@ -732,6 +747,8 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
 
         if(!dia && !others)
         dev_why = "the device needs the DIA quadruplets (A 732 >= 1 with A 733 1), or wind input (A 730) with source terms it covers (not A 754)";
+        else if(p->A380>0)
+        dev_why = "the device does not cover ice floes (A 380)";
         else if(p->A767!=1)
         dev_why = "the device needs the source terms once per iteration (A 767 1, the default with N 60; here A 767 0 is set)";
         else if(p->mpi_size>1 || g1>0 || coupled)
@@ -1108,6 +1125,8 @@ void seastate_f::sources(lexer *p, ghostcell *pgc)
     sp.vn  = p->A755_n;
     sp.vcd = p->A755_cd;
 
+    sp.ice = (p->A380>0);
+
     if(!sp.any())
     return;
 
@@ -1149,6 +1168,8 @@ void seastate_f::sources(lexer *p, ghostcell *pgc)
     cout<<" maximum energy (gamma d)^2/4,";
     if(sp.triads)
     cout<<" triads (LTA, alpha "<<sp.alphaEB<<", cutfr "<<sp.cutfr<<", urcrit "<<sp.urcrit<<", urslim "<<sp.urslim<<"),";
+    if(sp.ice)
+    cout<<" sea ice (floes A 380: k_i = 0.1274/h (sig sqrt(h/g))^4.5, wind input and whitecapping on the open water),";
     if(sp.vegetation>0)
     cout<<" vegetation ("<<(sp.vegetation==1 ? "Dalrymple, Suzuki et al. 2011" : "per frequency, Jacobsen et al. 2019")<<", height "<<sp.vh<<" m, diameter "<<sp.vd
         <<" m, "<<(p->A756==1 ? std::string("stems from seastate-vegetation.dat") : fmt(sp.vn)+" stems/m^2")<<", Cd "<<sp.vcd<<"),";

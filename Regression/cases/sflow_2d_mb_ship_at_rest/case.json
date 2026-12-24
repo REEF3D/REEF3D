@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_mb_ship_loads",
+ "steps": 40,
+ "ctrl_set": {
+  "X 210": "0.0 0.0 0.0"
+ },
+ "check_atol": 1e-09,
+ "description": "The hull of sflow_2d_mb_ship_loads at rest (X 210 0) over the edges of the blocks, two refinement levels: no sinkage and no horizontal load, to rounding.",
+ "tags": [
+  "2d",
+  "sflow",
+  "curvilinear",
+  "multiblock",
+  "6dof",
+  "ship",
+  "amr",
+  "well_balanced"
+ ],
+ "covers": [
+  "sflow_amr::ship_parts",
+  "sflow_amr::fill_run0 for eta + draft"
+ ],
+ "architect": "Hans Bihs"
+}

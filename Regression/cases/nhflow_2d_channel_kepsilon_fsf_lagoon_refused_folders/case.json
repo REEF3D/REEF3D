@@ -11,16 +11,15 @@
   "lagoon",
   "folders"
  ],
- "description": "nhflow_2d_channel_kepsilon_fsf_lagoon (free surface in the store, P 18 1, no 3D output) with B 180 1: the store refuses the grid at the first free surface output, its pieces are written as VTP files, and the parallel file of that output REEF3D-NHFLOW-FSF-00000000.pvtp is written after them (patch 0033); REEF3D_NHFLOW_VTP_FSF made with the first file, no empty REEF3D_* folder",
+ "description": "nhflow_2d_channel_kepsilon_fsf_lagoon (free surface in the store, P 18 1, no 3D output) with B 180 1: the free surface goes into the LAGOON store (the store refused B 180 before patch LAGOON/0039, the VTP files were written after all; the name is from then); no REEF3D_NHFLOW_VTP_FSF, no empty REEF3D_* folder",
  "covers": [
-  "nhflow_vtp_fsf::print2D (the parallel file after the store gave up)",
-  "lagoon_surface::piece"
- ],
- "folders_present": [
-  "REEF3D_NHFLOW_VTP_FSF"
+  "lagoon_surface::start with B 180"
  ],
  "files_present": [
-  "REEF3D_NHFLOW_VTP_FSF/*-00000000.pvtp"
+  "REEF3D_NHFLOW.lagoon/free_surface/time/c/0"
  ],
- "no_empty_folders": true
+ "no_empty_folders": true,
+ "folders_absent": [
+  "REEF3D_NHFLOW_VTP_FSF"
+ ]
 }

@@ -254,7 +254,7 @@ void sflow_HLL::flux_HLL(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy)
 {
     const int nj = p->jmax;
     const double g = fabs(p->W22);
-    const bool wb = (p->X10==3 && p->X402==1);
+    const bool wb = (b->pbhon==1);
     const bool bq = (p->A220==4);
     const double *const pbh = b->pbh.V;
     
@@ -558,7 +558,7 @@ void sflow_HLL::flux_bc(lexer *p, fdm2D *b, int ipol)
     
     // X 402 1: hydrostatic wall flux with the pressure-head surface zeta = eta - pbh and the
     // face depth d + ps, as in sflow_flux_build_f (ps = zeta = 0 offsets without a pressure patch)
-    const double wb = (p->X10==3 && p->X402==1)?1.0:0.0;
+    const double wb = (b->pbhon==1)?1.0:0.0;
     double ze,ps;
     
     // hydrostatic flux of a boundary ghost state (surface e, pressure head pc of the ghost cell,

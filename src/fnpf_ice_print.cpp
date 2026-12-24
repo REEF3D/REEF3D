@@ -22,7 +22,6 @@ Author: Hans Bihs
 
 #include"fnpf_ice.h"
 #include"lexer.h"
-#include"fdm_fnpf.h"
 #include"ghostcell.h"
 #include<sys/stat.h>
 #include<sys/types.h>
@@ -41,17 +40,20 @@ void fnpf_ice::print_ini(lexer *p)
     if(p->mpirank!=0)
     return;
 
-    mkdir("./REEF3D_FNPF_ICE",0777);
+    // REEF3D_<model>_ICE/REEF3D-<model>-ICE-...
+    const string dir = "./REEF3D_" + mdl + "_ICE";
+    const string pre = dir + "/REEF3D-" + mdl + "-ICE-";
+    mkdir(dir.c_str(),0777);
 
     // a restart (I 45): the files of the checkpoint continue (cut back to it), their headers are there
-    if(reefckpt_open(logout,"./REEF3D_FNPF_ICE/REEF3D-FNPF-ICE-floes.dat",p->I45))
+    if(reefckpt_open(logout,(pre+"floes.dat").c_str(),p->I45))
     {
-    logout<<"# FNPF ice floes: time, id, centre of mass, Euler angles ZYX [deg], velocity, hydrodynamic force, contact force (planar), loaded area, flexural strength, largest flexural stress of the last breaking check, overwash water depth on the top (A 414)"<<endl;
+    logout<<"# "<<mdl<<" ice floes: time, id, centre of mass, Euler angles ZYX [deg], velocity, hydrodynamic force, contact force (planar), loaded area, flexural strength, largest flexural stress of the last breaking check, overwash water depth on the top (A 414)"<<endl;
     logout<<"# t id x y z roll pitch yaw u v w Fx_hyd Fy_hyd Fz_hyd Fx_c Fy_c A_wet sigma_f sigma_max h_over"<<endl;
     }
 
     if(breakflag>0)
-    if(reefckpt_open(breakout,"./REEF3D_FNPF_ICE/REEF3D-FNPF-ICE-breaking.dat",p->I45))
+    if(reefckpt_open(breakout,(pre+"breaking.dat").c_str(),p->I45))
     {
     breakout<<"# ice breaking events: mech 1 flexural (value, limit: stress, strength [Pa]), 2 contact splitting (force, splitting load [N]),"<<endl;
     breakout<<"# 3 spalling (crushed depth, spall length [m]); new_id -2: chip cleared as rubble"<<endl;
@@ -59,7 +61,7 @@ void fnpf_ice::print_ini(lexer *p)
     }
     
     if(p->A398>0.0)
-    if(reefckpt_open(crushout,"./REEF3D_FNPF_ICE/REEF3D-FNPF-ICE-crushing.dat",p->I45))
+    if(reefckpt_open(crushout,(pre+"crushing.dat").c_str(),p->I45))
     {
     crushout<<"# ice crushing contacts, every time step with a capped or penetrating pair (A 398 sigma_c = "<<p->A398<<" Pa)"<<endl;
     crushout<<"# id_b < 0: domain wall. depth: crushed depth (overlap), volume = h*width*depth"<<endl;
@@ -67,7 +69,7 @@ void fnpf_ice::print_ini(lexer *p)
     }
 
     if(nobst>0)
-    if(reefckpt_open(obstout,"./REEF3D_FNPF_ICE/REEF3D-FNPF-ICE-obstacle-loads.dat",p->I45))
+    if(reefckpt_open(obstout,(pre+"obstacle-loads.dat").c_str(),p->I45))
     {
     obstout<<"# ice loads on the obstacles (contact force, planar), every time step"<<endl;
     obstout<<"# t";
@@ -78,7 +80,7 @@ void fnpf_ice::print_ini(lexer *p)
     }
 }
 
-void fnpf_ice::print(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+void fnpf_ice::print(lexer *p)
 {
     if(p->mpirank!=0)
     return;
@@ -151,7 +153,7 @@ void fnpf_ice::print_log(lexer *p)
 void fnpf_ice::print_vtp(lexer *p, int num)
 {
     char name[256];
-    snprintf(name,sizeof(name),"./REEF3D_FNPF_ICE/REEF3D-FNPF-ICE-%08i.vtp",num);
+    snprintf(name,sizeof(name),"./REEF3D_%s_ICE/REEF3D-%s-ICE-%08i.vtp",mdl.c_str(),mdl.c_str(),num);
 
     // removed floes are not drawn, rubble (type 3) as floes
     vector<fnpf_ice_floe> vis;
@@ -177,7 +179,10 @@ void fnpf_ice::print_vtp(lexer *p, int num)
             std::string run;
             if(p->plog)
             run = "{\"type\": \"run\", \"run\": " + lagoon_store::json_string(p->plog->id()) + "}";
-            lagwriter = new lagoon_particles("./REEF3D_FNPF.lagoon", "FNPF", "fnpf_ice", "ice", "REEF3D_FNPF_ICE", run,
+            string low = mdl;
+            for(char &ch : low)
+            ch = char(tolower(ch));
+            lagwriter = new lagoon_particles("./REEF3D_"+mdl+".lagoon", mdl, low+"_ice", "ice", "REEF3D_"+mdl+"_ICE", run,
                                           {}, 1, "polys",
                                           owflag ? std::vector<lagoon_particles::field>{{"id", 1, true}, {"type", 1, true}, {"speed", 1, false}, {"contact_force", 1, false}, {"h_over", 1, false}}
                                                  : std::vector<lagoon_particles::field>{{"id", 1, true}, {"type", 1, true}, {"speed", 1, false}, {"contact_force", 1, false}});

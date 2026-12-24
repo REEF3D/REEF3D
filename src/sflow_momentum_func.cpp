@@ -49,6 +49,7 @@ Author: Hans Bihs
 #include"sflow_rheology_core.h"
 #include"solver2D.h"
 #include"6DOF.h"
+#include"sflow_ice.h"
 #include"sflow_boussinesq.h"
 
 #define WLVL (fabs(WL(i,j))>p->A244?WL(i,j):1.0e20)
@@ -103,9 +104,6 @@ sflow_momentum_func::sflow_momentum_func(lexer *p, fdm2D *b, ghostcell *pgc, sfl
     
     nhp  = (p->A220>=1 && p->A220<=3)?1:0;
     bous = (p->A220==4)?1:0;
-    
-    // well-balanced pressure patch (X 10 3, X 402 1)
-    wbpatch = (p->X10==3 && p->X402==1)?1:0;
     
     if(bous==1)
     {
@@ -328,6 +326,10 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     }
     
     
+    // ice floes (A 380): their loads and pressure head at the stage input
+    if(b->ice!=nullptr)
+    b->ice->stage(p,b,pgc,UHs,VHs);
+
     reconstruct(p,b,pgc,WLs,UHs,VHs,WHs);
     
     // FSF flux
@@ -345,6 +347,8 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     if(b->slide!=nullptr)
     b->slide->u_source(p,b,b->U,b->V,WLs);
     p6dof->isource2D(p,b,pgc);
+    if(b->ice!=nullptr)
+    b->ice->source(p,b,WLs,0,b->F);
     if(b->wave!=nullptr)
     b->wave->u_source(p,b);
     if(pmet!=nullptr)
@@ -365,6 +369,8 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     if(b->slide!=nullptr)
     b->slide->v_source(p,b,b->U,b->V,WLs);
     p6dof->jsource2D(p,b,pgc);
+    if(b->ice!=nullptr)
+    b->ice->source(p,b,WLs,1,b->G);
     if(b->wave!=nullptr)
     b->wave->v_source(p,b);
     if(pmet!=nullptr)
@@ -556,17 +562,17 @@ void sflow_momentum_func::reconstruct(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     precon->prepare(p);
     
     // eta and face water depth
-    if(wbpatch==0)
+    if(b->pbhon==0)
     {
     precon->reconstruct_x(p, pgc, b, b->eta, b->ETAs, b->ETAn);
     precon->reconstruct_y(p, pgc, b, b->eta, b->ETAe, b->ETAw);
     }
     
-    // X 402 1: reconstruct the pressure-head surface zeta = eta - pbh, which is flat under a
+    // X 402 1 and ice floes (A 380): reconstruct the pressure-head surface zeta = eta - pbh, which is flat under a
     // hull at rest, and recover eta at the faces with the face pressure head (arithmetic mean,
     // the same as in sflow_flux_build_f and the hydrostatic source); then the HLL dissipation
     // (Dn - Ds = zeta_n - zeta_s) and the hydrostatic flux vanish for the equilibrium depression
-    if(wbpatch==1)
+    if(b->pbhon==1)
     {
     for(i=p->imin; i<p->imin+p->imax; ++i)
     for(j=p->jmin; j<p->jmin+p->jmax; ++j)
