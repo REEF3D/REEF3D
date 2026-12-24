@@ -1,0 +1,25 @@
+{
+ "base": "hydro_coupled_mb_network",
+ "np": 2,
+ "steps": 300,
+ "ctrl_add": [
+  "G 55 2"
+ ],
+ "description": "hydro_coupled_mb_network on 2 ranks (G 55 2: the blocks in pieces): the entry points, the outfall and the pipes are found on one rank each.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "catchment",
+  "coupled",
+  "sewer",
+  "multiblock",
+  "semi_implicit",
+  "mpi"
+ ],
+ "covers": [
+  "hydro_couple and hydro_sflow_sewer on 2 ranks with blocks"
+ ],
+ "architect": "Hans Bihs"
+}
